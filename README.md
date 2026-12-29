@@ -11,44 +11,44 @@ repository. It runs on Windows, macOS and Linux as a single small executable.
 ## Podium
 
 <table>
-<tr><td align="center" valign="bottom"><br><br>🥈<br><b>Firefox</b><br>36 gold, 5 silver, 4 bronze</td><td align="center" valign="bottom">🥇<br><b>Chrome</b><br>36 gold, 10 silver, 4 bronze<br><br></td><td align="center" valign="bottom"><br><br><br>🥉<br><b>Edge</b><br>36 gold, 3 silver, 6 bronze</td></tr>
+<tr><td align="center" valign="bottom"><br><br>🥈<br><b>Edge</b><br>37 gold, 2 silver, 0 bronze</td><td align="center" valign="bottom">🥇<br><b>Chrome</b><br>37 gold, 11 silver, 4 bronze<br><br></td><td align="center" valign="bottom"><br><br><br>🥉<br><b>Firefox</b><br>36 gold, 5 silver, 10 bronze</td></tr>
 <tr><td align="center">2nd</td><td align="center">1st</td><td align="center">3rd</td></tr>
 </table>
 
 | Place | Browser | 🥇 Gold | 🥈 Silver | 🥉 Bronze | Total |
 |---:|---|---:|---:|---:|---:|
-| 1 | Chrome | 36 | 10 | 4 | 50 |
-| 2 | Firefox | 36 | 5 | 4 | 45 |
-| 3 | Edge | 36 | 3 | 6 | 45 |
-| 4 | browser (ours) | 17 | 8 | 0 | 25 |
+| 1 | Chrome | 37 | 11 | 4 | 52 |
+| 2 | Edge | 37 | 2 | 0 | 39 |
+| 3 | Firefox | 36 | 5 | 10 | 51 |
+| 4 | browser (ours) | 18 | 8 | 0 | 26 |
 
 Standings are ordered by golds, then silvers, then bronzes.
 
 ### Measured events
 
-Ranked on results from the CI run (Windows; averaged where an event ran on more than one system). Lower is better for time, memory and size; higher is better for scores.
+Ranked on results from the CI run (Linux, Windows; averaged where an event ran on more than one system). Lower is better for time, memory and size; higher is better for scores.
 
 | Event | 🥇 Gold | 🥈 Silver | 🥉 Bronze | 4th |
 |---|---|---|---|---|
 | **Speed** | | | | |
-| Launch to pixels: blank page | browser (ours) (47 ms) | Edge (1976 ms) | Chrome (2372 ms) | Firefox (3169 ms) |
-| Launch to pixels: long article | browser (ours) (119 ms) | Chrome (1397 ms) | Edge (2710 ms) | Firefox (no result) |
-| Launch to pixels: 1,500-row table | browser (ours) (194 ms) | Chrome (2290 ms) | Edge (2986 ms) | Firefox (3124 ms) |
-| Launch to pixels: 600 floats | browser (ours) (70 ms) | Chrome (1420 ms) | Edge (2180 ms) | Firefox (3200 ms) |
-| Launch to pixels: deeply nested boxes | browser (ours) (64 ms) | Chrome (1141 ms) | Edge (1860 ms) | Firefox (2332 ms) |
-| Launch to pixels: 55,000-node document | browser (ours) (195 ms) | Chrome (1778 ms) | Firefox (2716 ms) | Edge (2787 ms) |
+| Launch to pixels: blank page | browser (ours) (13 ms) | Chrome (922 ms) | Firefox (1020 ms) | Edge (1615 ms) |
+| Launch to pixels: long article | browser (ours) (30 ms) | Chrome (997 ms) | Firefox (1037 ms) | Edge (1751 ms) |
+| Launch to pixels: 1,500-row table | browser (ours) (92 ms) | Firefox (1048 ms) | Chrome (1141 ms) | Edge (1801 ms) |
+| Launch to pixels: 600 floats | browser (ours) (31 ms) | Firefox (1001 ms) | Chrome (1005 ms) | Edge (1670 ms) |
+| Launch to pixels: deeply nested boxes | browser (ours) (23 ms) | Chrome (977 ms) | Firefox (1318 ms) | Edge (1663 ms) |
+| Launch to pixels: 55,000-node document | browser (ours) (108 ms) | Chrome (1124 ms) | Firefox (1484 ms) | Edge (1913 ms) |
 | **Memory** | | | | |
-| Peak memory: blank page | browser (ours) (2 MB) | Chrome (105 MB) | Firefox (134 MB) | Edge (165 MB) |
-| Peak memory: long article | browser (ours) (11 MB) | Chrome (135 MB) | Edge (186 MB) | Firefox (no result) |
-| Peak memory: 1,500-row table | browser (ours) (22 MB) | Firefox (146 MB) | Edge (239 MB) | Chrome (252 MB) |
-| Peak memory: 600 floats | browser (ours) (14 MB) | Chrome (128 MB) | Firefox (144 MB) | Edge (171 MB) |
-| Peak memory: deeply nested boxes | browser (ours) (7 MB) | Firefox (135 MB) | Chrome (135 MB) | Edge (177 MB) |
-| Peak memory: 55,000-node document | browser (ours) (60 MB) | Firefox (184 MB) | Chrome (231 MB) | Edge (240 MB) |
+| Peak memory: blank page | browser (ours) (4 MB) | Chrome (169 MB) | Firefox (205 MB) | Edge (235 MB) |
+| Peak memory: long article | browser (ours) (17 MB) | Chrome (187 MB) | Firefox (231 MB) | Edge (260 MB) |
+| Peak memory: 1,500-row table | browser (ours) (27 MB) | Firefox (228 MB) | Chrome (281 MB) | Edge (375 MB) |
+| Peak memory: 600 floats | browser (ours) (14 MB) | Chrome (181 MB) | Firefox (218 MB) | Edge (252 MB) |
+| Peak memory: deeply nested boxes | browser (ours) (12 MB) | Chrome (183 MB) | Firefox (199 MB) | Edge (254 MB) |
+| Peak memory: 55,000-node document | browser (ours) (64 MB) | Chrome (246 MB) | Firefox (255 MB) | Edge (323 MB) |
 | **Footprint** | | | | |
-| Install size | browser (ours) (2.6 MB) | Firefox (364.6 MB) | Chrome (1052.8 MB) | Edge (2322.1 MB) |
+| Install size | browser (ours) (3.6 MB) | Firefox (337.8 MB) | Chrome (491.1 MB) | Edge (928.9 MB) |
 | **Conformance** | | | | |
 | Acid3 score (out of 100) | Chrome (96), Firefox (96), Edge (96) |  |  | browser (ours) (0, cannot run it yet) |
-| HTML5test score (out of 555) | Chrome (523), Edge (523) |  | Firefox (515) | browser (ours) (0, cannot run it yet) |
+| HTML5test score (out of 555) | Chrome (521), Edge (521) |  | Firefox (513) | browser (ours) (0, cannot run it yet) |
 
 ### Feature events
 
@@ -102,8 +102,9 @@ Ranked on results from the CI run (Windows; averaged where an event ran on more 
 | No telemetry, accounts or background services | 🥇 |  |  |  | The others collect telemetry by default |
 | Engine written in a memory-safe language | 🥇 | 🥈 | 🥈 | 🥈 | The others are mostly C++ with some Rust components |
 | Fully open source | 🥇 | 🥈 | 🥇 | 🥈 | Chromium is open; the Chrome and Edge products are not |
+| Acid1 renders correctly | 🥇 | 🥇 |  | 🥇 | |
 
-Left out because all four browsers take gold: Forms: rendering; Cascade, specificity, inheritance, !important; Block layout, margin collapsing, floats (Acid1); Latin text layout with system fonts; PNG images; HTTPS with TLS 1.3; Address bar, back/forward, reload, link navigation; Headless screenshots from the command line; Acid1 (all four render it correctly); Acid2 (all four render it correctly).
+Left out because all four browsers take gold: Forms: rendering; Cascade, specificity, inheritance, !important; Block layout, margin collapsing, floats (Acid1); Latin text layout with system fonts; PNG images; HTTPS with TLS 1.3; Address bar, back/forward, reload, link navigation; Headless screenshots from the command line; Acid2 (all four render it correctly).
 
 Our column is kept in step with the code by hand; the Chrome, Firefox and Edge feature columns are curated and may lag their latest releases. Chrome, Firefox and Edge are complete browsers with JavaScript engines, GPU compositors and sandboxes, so they do far more work at start-up than this engine does yet: the speed and memory medals will get harder to keep as features land. Generated by `scripts/podium.py`.
 

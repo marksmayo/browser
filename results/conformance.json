@@ -1,14 +1,14 @@
 {
   "acid1": {
-    "ours": 98.86,
+    "ours": 98.98,
     "chrome": 100.0,
-    "firefox": 98.44,
+    "firefox": 97.76,
     "edge": 100.0
   },
   "acid2": {
-    "ours": 99.93,
+    "ours": 99.95,
     "chrome": 100.0,
-    "firefox": 99.92,
+    "firefox": 99.76,
     "edge": 100.0
   },
   "acid3": {
@@ -19,8 +19,8 @@
   },
   "html5test": {
     "ours": 0,
-    "chrome": 523,
-    "firefox": 515,
-    "edge": 523
+    "chrome": 521,
+    "firefox": 513,
+    "edge": 521
   }
 }
