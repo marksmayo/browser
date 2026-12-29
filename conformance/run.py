@@ -154,7 +154,10 @@ def reference(name, out):
                 print(f"{name}/{test}: {str(e).splitlines()[0]}", file=sys.stderr)
                 res[test] = {"error": True}
     finally:
-        d.quit()
+        try:
+            d.quit()
+        except Exception:
+            pass
     return res
 
 
@@ -169,7 +172,14 @@ def main():
 
     refs = {}
     for name in [r for r in args.refs.split(",") if r]:
-        r = reference(name, out)
+        # A reference browser's driver can hang on a busy CI runner: try twice, then go on without it.
+        r = None
+        for attempt in (1, 2):
+            try:
+                r = reference(name, out)
+                break
+            except Exception as e:
+                print(f"{name}: attempt {attempt} failed ({str(e).splitlines()[0] or type(e).__name__})", file=sys.stderr)
         if r is not None:
             refs[name] = r
 
