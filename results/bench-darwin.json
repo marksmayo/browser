@@ -1,0 +1,356 @@
+{
+  "os": "Darwin 25.6.0 (arm64)",
+  "runs": 7,
+  "browsers": {
+    "ours": {
+      "path": "/Users/runner/work/browser/browser/target/release/browser",
+      "version": "browser 0.1.0",
+      "install_bytes": 8858048,
+      "install_path": "/Users/runner/work/browser/browser/target/release/browser"
+    },
+    "chrome": {
+      "path": "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+      "version": "Google Chrome 159.0.8154.59",
+      "install_bytes": 790704554,
+      "install_path": "/Applications/Google Chrome.app"
+    },
+    "firefox": {
+      "path": "/Applications/Firefox.app/Contents/MacOS/firefox",
+      "version": "Mozilla Firefox 162.0",
+      "install_bytes": 555284823,
+      "install_path": "/Applications/Firefox.app"
+    },
+    "edge": {
+      "path": "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge",
+      "version": "Microsoft Edge 159.0.4402.55",
+      "install_bytes": 1002574857,
+      "install_path": "/Applications/Microsoft Edge.app"
+    }
+  },
+  "pages": {
+    "blank": {
+      "ours": {
+        "ok": true,
+        "median_ms": 18.77729199998157,
+        "min_ms": 17.566459000022405,
+        "max_ms": 27.763332999995782,
+        "rss": 17039360,
+        "uss": 0
+      },
+      "chrome": {
+        "ok": true,
+        "median_ms": 1276.8637909999825,
+        "min_ms": 1021.1871669999937,
+        "max_ms": 1682.2647500000016,
+        "rss": 938229760,
+        "uss": 0
+      },
+      "firefox": {
+        "ok": true,
+        "median_ms": 1556.991000000039,
+        "min_ms": 1445.7980419999785,
+        "max_ms": 2241.555332999951,
+        "rss": 917635072,
+        "uss": 0
+      },
+      "edge": {
+        "ok": true,
+        "median_ms": 1424.795999999958,
+        "min_ms": 1198.340250000001,
+        "max_ms": 1857.2122909999962,
+        "rss": 1242513408,
+        "uss": 0
+      }
+    },
+    "script": {
+      "ours": {
+        "ok": true,
+        "median_ms": 498.8046249999911,
+        "min_ms": 388.6804169999891,
+        "max_ms": 558.4919579999905,
+        "rss": 67485696,
+        "uss": 0
+      },
+      "chrome": {
+        "ok": true,
+        "median_ms": 1215.0876670000343,
+        "min_ms": 877.7857079999762,
+        "max_ms": 2305.2472499999794,
+        "rss": 1009205248,
+        "uss": 0
+      },
+      "firefox": {
+        "ok": true,
+        "median_ms": 1826.344333999998,
+        "min_ms": 1596.4135419999934,
+        "max_ms": 2171.8044159999863,
+        "rss": 936329216,
+        "uss": 0
+      },
+      "edge": {
+        "ok": true,
+        "median_ms": 1916.2272920000305,
+        "min_ms": 1643.7250419999714,
+        "max_ms": 3147.526999999968,
+        "rss": 1317076992,
+        "uss": 0
+      }
+    },
+    "nested": {
+      "ours": {
+        "ok": true,
+        "median_ms": 17.5225419999947,
+        "min_ms": 16.46183299999393,
+        "max_ms": 28.563750000046184,
+        "rss": 22429696,
+        "uss": 0
+      },
+      "chrome": {
+        "ok": true,
+        "median_ms": 1332.1145829999637,
+        "min_ms": 1159.6942500000296,
+        "max_ms": 2207.3500829999944,
+        "rss": 965246976,
+        "uss": 0
+      },
+      "firefox": {
+        "ok": true,
+        "median_ms": 1685.5167080000228,
+        "min_ms": 1482.9061249999995,
+        "max_ms": 2316.597124999987,
+        "rss": 903987200,
+        "uss": 0
+      },
+      "edge": {
+        "ok": true,
+        "median_ms": 1597.2077080000417,
+        "min_ms": 1482.799833999934,
+        "max_ms": 3169.6407079999744,
+        "rss": 1283948544,
+        "uss": 0
+      }
+    },
+    "floats": {
+      "ours": {
+        "ok": true,
+        "median_ms": 17.995125000084045,
+        "min_ms": 17.269458000100713,
+        "max_ms": 27.71945799997866,
+        "rss": 23691264,
+        "uss": 0
+      },
+      "chrome": {
+        "ok": true,
+        "median_ms": 1198.791834000076,
+        "min_ms": 1058.8529999999992,
+        "max_ms": 1286.5840829999797,
+        "rss": 971718656,
+        "uss": 0
+      },
+      "firefox": {
+        "ok": true,
+        "median_ms": 1525.7405840000047,
+        "min_ms": 1413.9189579999538,
+        "max_ms": 1831.9270829999823,
+        "rss": 906280960,
+        "uss": 0
+      },
+      "edge": {
+        "ok": true,
+        "median_ms": 1575.666541999908,
+        "min_ms": 1509.3280419999928,
+        "max_ms": 1900.0183750000588,
+        "rss": 1275592704,
+        "uss": 0
+      }
+    },
+    "article": {
+      "ours": {
+        "ok": true,
+        "median_ms": 20.962916000030418,
+        "min_ms": 19.52004199995372,
+        "max_ms": 36.7699169999014,
+        "rss": 29179904,
+        "uss": 0
+      },
+      "chrome": {
+        "ok": true,
+        "median_ms": 1175.6524170000375,
+        "min_ms": 1087.7085409999836,
+        "max_ms": 1335.014000000001,
+        "rss": 977387520,
+        "uss": 0
+      },
+      "firefox": {
+        "ok": true,
+        "median_ms": 1610.4705419999163,
+        "min_ms": 1472.3769589999165,
+        "max_ms": 2000.754332999918,
+        "rss": 937934848,
+        "uss": 0
+      },
+      "edge": {
+        "ok": true,
+        "median_ms": 1852.7258330000222,
+        "min_ms": 1585.9356659999548,
+        "max_ms": 2336.554500000034,
+        "rss": 1289551872,
+        "uss": 0
+      }
+    },
+    "table": {
+      "ours": {
+        "ok": true,
+        "median_ms": 39.4104580000203,
+        "min_ms": 36.66958300004808,
+        "max_ms": 50.5620410000347,
+        "rss": 45563904,
+        "uss": 0
+      },
+      "chrome": {
+        "ok": true,
+        "median_ms": 1288.7555419999899,
+        "min_ms": 1156.7710420000594,
+        "max_ms": 2068.695875000003,
+        "rss": 1054801920,
+        "uss": 0
+      },
+      "firefox": {
+        "ok": true,
+        "median_ms": 1649.8579999999947,
+        "min_ms": 1363.6280000000625,
+        "max_ms": 1819.1884999999957,
+        "rss": 881115136,
+        "uss": 0
+      },
+      "edge": {
+        "ok": true,
+        "median_ms": 1916.8637919999583,
+        "min_ms": 1606.965917000025,
+        "max_ms": 2715.1375000000826,
+        "rss": 1404551168,
+        "uss": 0
+      }
+    },
+    "big": {
+      "ours": {
+        "ok": true,
+        "median_ms": 65.04449999999906,
+        "min_ms": 58.85829200008175,
+        "max_ms": 74.67241699998795,
+        "rss": 93126656,
+        "uss": 0
+      },
+      "chrome": {
+        "ok": true,
+        "median_ms": 1521.2240409999822,
+        "min_ms": 1257.850041000097,
+        "max_ms": 2227.2544160000507,
+        "rss": 1043628032,
+        "uss": 0
+      },
+      "firefox": {
+        "ok": true,
+        "median_ms": 1314.5313750000014,
+        "min_ms": 1165.5375420000382,
+        "max_ms": 1832.626084000026,
+        "rss": 901251072,
+        "uss": 0
+      },
+      "edge": {
+        "ok": true,
+        "median_ms": 1991.9821250000496,
+        "min_ms": 1837.5434170000062,
+        "max_ms": 2333.139000000074,
+        "rss": 1368965120,
+        "uss": 0
+      }
+    }
+  },
+  "engine": {
+    "blank": {
+      "fetch_ms": 0.083,
+      "parse_ms": 0.062,
+      "style_ms": 0.299,
+      "layout_ms": 0.532,
+      "paint_ms": 0.118,
+      "script_ms": 0.0,
+      "encode_ms": 1.722,
+      "total_ms": 3.313,
+      "nodes": 10,
+      "doc_height": 768
+    },
+    "script": {
+      "fetch_ms": 1.748,
+      "parse_ms": 1.381,
+      "style_ms": 4.51,
+      "layout_ms": 24.4,
+      "paint_ms": 1.884,
+      "script_ms": 427.76,
+      "encode_ms": 2.683,
+      "total_ms": 471.686,
+      "nodes": 21020,
+      "doc_height": 75132
+    },
+    "nested": {
+      "fetch_ms": 1.407,
+      "parse_ms": 4.183,
+      "style_ms": 4.109,
+      "layout_ms": 4.54,
+      "paint_ms": 0.718,
+      "script_ms": 0.0,
+      "encode_ms": 8.537,
+      "total_ms": 29.307,
+      "nodes": 3333,
+      "doc_height": 23176
+    },
+    "floats": {
+      "fetch_ms": 0.256,
+      "parse_ms": 1.38,
+      "style_ms": 2.139,
+      "layout_ms": 3.601,
+      "paint_ms": 1.409,
+      "script_ms": 0.0,
+      "encode_ms": 3.496,
+      "total_ms": 13.093,
+      "nodes": 3059,
+      "doc_height": 20316
+    },
+    "article": {
+      "fetch_ms": 1.576,
+      "parse_ms": 5.767,
+      "style_ms": 5.105,
+      "layout_ms": 9.656,
+      "paint_ms": 0.878,
+      "script_ms": 0.0,
+      "encode_ms": 6.914,
+      "total_ms": 35.72,
+      "nodes": 8534,
+      "doc_height": 43763
+    },
+    "table": {
+      "fetch_ms": 1.482,
+      "parse_ms": 9.783,
+      "style_ms": 10.381,
+      "layout_ms": 21.744,
+      "paint_ms": 2.878,
+      "script_ms": 0.0,
+      "encode_ms": 6.491,
+      "total_ms": 59.744,
+      "nodes": 19527,
+      "doc_height": 41334
+    },
+    "big": {
+      "fetch_ms": 2.574,
+      "parse_ms": 30.718,
+      "style_ms": 18.278,
+      "layout_ms": 39.036,
+      "paint_ms": 3.146,
+      "script_ms": 0.0,
+      "encode_ms": 7.414,
+      "total_ms": 114.476,
+      "nodes": 55011,
+      "doc_height": 14016
+    }
+  }
+}
