@@ -120,7 +120,7 @@ This is an early engine, and the numbers below are measured, not aspirational.
 | Acid2 | Passes: the smiley face renders correctly, 99.93% of pixels identical to Chrome's render (Firefox: 99.92%) |
 | Acid3 | 90/100 (Chrome, Firefox and Edge score 96/100 today). Still failing: SVG DOM, media queries, a few layout-dependent checks |
 | HTML5test | 80/555 (Chrome and Edge 523, Firefox 515): the test now runs, but most of the APIs it looks for are not built yet |
-| JavaScript | Runs, in the Boa interpreter. It is slow: a page that builds 3,000 table rows by script takes several seconds, where the others take about one |
+| JavaScript | Runs, in the Boa interpreter (no JIT). Ordinary page scripts are quick enough that the script-built benchmark page still wins on CI; heavy computation is far slower than in the others |
 | Speed | 9x to 40x faster from launch to pixels than Chrome, Firefox and Edge on the benchmark pages |
 | Memory | 2 to 60 MB against 105 to 250 MB for the others (memory unique to the process tree) |
 | Install size | 10 MB against 365 MB to 2.3 GB |
