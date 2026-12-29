@@ -23,8 +23,9 @@
     {"category": "Text", "event": "Latin text layout with system fonts", "ours": "gold", "chrome": "gold", "firefox": "gold", "edge": "gold"},
     {"category": "Text", "event": "Complex shaping, bidirectional text, font fallback", "ours": "none", "chrome": "gold", "firefox": "gold", "edge": "gold"},
 
-    {"category": "Scripting", "event": "JavaScript", "ours": "none", "chrome": "gold", "firefox": "gold", "edge": "gold"},
-    {"category": "Scripting", "event": "DOM and Web APIs", "ours": "none", "chrome": "gold", "firefox": "gold", "edge": "gold"},
+    {"category": "Scripting", "event": "JavaScript JIT compiler", "ours": "none", "chrome": "gold", "firefox": "gold", "edge": "gold", "note": "Ours runs JavaScript in the Boa interpreter"},
+    {"category": "Scripting", "event": "JavaScript", "ours": "gold", "chrome": "gold", "firefox": "gold", "edge": "gold"},
+    {"category": "Scripting", "event": "DOM and Web APIs", "ours": "silver", "chrome": "gold", "firefox": "gold", "edge": "gold", "note": "Ours: core DOM, events, traversal, ranges, timers, XMLHttpRequest; no canvas, storage, workers or media APIs"},
     {"category": "Scripting", "event": "WebAssembly", "ours": "none", "chrome": "gold", "firefox": "gold", "edge": "gold"},
 
     {"category": "Graphics and media", "event": "PNG images", "ours": "gold", "chrome": "gold", "firefox": "gold", "edge": "gold"},
@@ -40,7 +41,7 @@
     {"category": "Networking", "event": "HTTP cache", "ours": "none", "chrome": "gold", "firefox": "gold", "edge": "gold"},
 
     {"category": "Browser", "event": "Address bar, back/forward, reload, link navigation", "ours": "gold", "chrome": "gold", "firefox": "gold", "edge": "gold"},
-    {"category": "Browser", "event": "Tabs", "ours": "none", "chrome": "gold", "firefox": "gold", "edge": "gold"},
+    {"category": "Browser", "event": "Tabs", "ours": "gold", "chrome": "gold", "firefox": "gold", "edge": "gold"},
     {"category": "Browser", "event": "Bookmarks and history", "ours": "silver", "chrome": "gold", "firefox": "gold", "edge": "gold", "note": "Session history only"},
     {"category": "Browser", "event": "Find in page, text selection, copy", "ours": "none", "chrome": "gold", "firefox": "gold", "edge": "gold"},
     {"category": "Browser", "event": "Downloads and printing", "ours": "none", "chrome": "gold", "firefox": "gold", "edge": "gold"},

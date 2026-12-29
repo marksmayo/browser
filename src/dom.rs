@@ -17,11 +17,13 @@ pub struct Element {
     pub attrs: Vec<(String, String)>,
     pub id: Option<String>,
     pub classes: Vec<String>,
+    /// Checkedness set by script or user, overriding the `checked` attribute.
+    pub checked: Option<bool>,
 }
 
 impl Element {
     pub fn new(tag: &str, attrs: Vec<(String, String)>) -> Element {
-        let mut e = Element { tag: tag.to_string(), attrs, id: None, classes: Vec::new() };
+        let mut e = Element { tag: tag.to_string(), attrs, id: None, classes: Vec::new(), checked: None };
         e.refresh();
         e
     }

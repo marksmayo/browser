@@ -19,6 +19,7 @@ pub struct Timing {
     pub style_ms: f64,
     pub layout_ms: f64,
     pub paint_ms: f64,
+    pub script_ms: f64,
 }
 
 pub struct Page {
@@ -104,8 +105,9 @@ impl Page {
     pub fn from_html(url: &Url, html: &str, net: &mut Net, fonts: &mut Fonts, vw: f32, vh: f32) -> Page {
         let mut timing = Timing::default();
         let t = Instant::now();
-        let dom = crate::html::parse(html);
+        let mut dom = crate::html::parse(html);
         timing.parse_ms = ms(t);
+        timing.script_ms = run_scripts(&mut dom, url, net, vw, vh);
 
         let mut base = url.clone();
         if let Some(b) = dom.find_tag("base").and_then(|n| dom.element(n)).and_then(|e| e.attr("href")) {
@@ -277,7 +279,48 @@ impl Page {
     }
 }
 
-fn load_sheet(src: &str, base: &Url, net: &mut Net, out: &mut Vec<Rc<Stylesheet>>, depth: usize) {
+/// Run the document's scripts, then its load handlers and timers. Returns the time spent, in ms.
+/// Pages without scripts never start the JavaScript engine.
+fn run_scripts(dom: &mut Dom, url: &Url, net: &mut Net, vw: f32, vh: f32) -> f64 {
+    let mut scripts = Vec::new();
+    let mut handlers = false;
+    for n in dom.descendants(Dom::ROOT) {
+        let Some(e) = dom.element(n) else { continue };
+        if e.tag == "body" && e.attr("onload").is_some() {
+            handlers = true;
+        }
+        if e.tag != "script" {
+            continue;
+        }
+        let kind = e.attr("type").or(e.attr("language")).unwrap_or("").trim().to_ascii_lowercase();
+        if !(kind.is_empty() || kind.contains("javascript") || kind.contains("ecmascript") || kind == "jscript") {
+            continue;
+        }
+        match e.attr("src") {
+            Some(src) => {
+                if let Some(r) = url.join(src.trim()).ok().and_then(|u| net.fetch(&u).ok()) {
+                    scripts.push((n, decode_text(&r.bytes, &r.content_type), src.to_string()));
+                }
+            }
+            None => scripts.push((n, dom.text_content(n), "inline script".to_string())),
+        }
+    }
+    if scripts.is_empty() && !handlers && crate::js::EVAL.lock().map(|e| e.is_none()).unwrap_or(true) {
+        return 0.0;
+    }
+    let t = Instant::now();
+    let mut js = crate::js::Js::new();
+    js.enter(dom, net, url, (vw, vh), |js| {
+        js.boot();
+        for (node, src, name) in &scripts {
+            js.run_script(*node, src, name);
+        }
+        js.settle(30000.0);
+    });
+    ms(t)
+}
+
+pub(crate) fn load_sheet(src: &str, base: &Url, net: &mut Net, out: &mut Vec<Rc<Stylesheet>>, depth: usize) {
     let mut sheet = parse_stylesheet(src);
     if depth < 8 {
         for imp in std::mem::take(&mut sheet.imports) {

@@ -97,7 +97,28 @@ def big(rng):
     return page("Big", css, "\n".join(parts))
 
 
-PAGES = {"blank": blank, "article": article, "table": table, "floats": floats, "nested": nested, "big": big}
+def script(rng):
+    """A page built by JavaScript: 3,000 rows created, sorted and styled through the DOM."""
+    body = """<h1>Built by script</h1><table id="t"></table><p id="sum"></p>
+<script>
+var rows = [], seed = 42;
+function rnd() { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return seed; }
+for (var i = 0; i < 3000; i++) rows.push({ id: i, score: rnd() % 10000, name: 'row ' + (rnd() % 997).toString(36) });
+rows.sort(function (a, b) { return a.score - b.score || a.id - b.id; });
+var t = document.getElementById('t'), total = 0;
+for (var i = 0; i < rows.length; i++) {
+  var tr = document.createElement('tr');
+  for (var k of ['id', 'name', 'score']) { var td = document.createElement('td'); td.textContent = rows[i][k]; tr.appendChild(td); }
+  if (i % 2) tr.className = 'odd';
+  t.appendChild(tr);
+  total += rows[i].score;
+}
+document.getElementById('sum').textContent = document.querySelectorAll('tr.odd').length + ' odd rows, total ' + total;
+</script>"""
+    return page("Script", "body{font-family:sans-serif} td{padding:2px 12px;border-bottom:1px solid #ddd} .odd{background:#f4f4f4}", body)
+
+
+PAGES = {"blank": blank, "article": article, "table": table, "floats": floats, "nested": nested, "big": big, "script": script}
 
 
 def main():

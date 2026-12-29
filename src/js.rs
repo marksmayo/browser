@@ -1,0 +1,723 @@
+//! JavaScript: the Boa engine plus DOM bindings.
+//!
+//! The Rust side exposes a small set of primitives that work on node ids. The DOM
+//! API itself (Node, Element, Document, events, timers, traversal) is written in
+//! JavaScript in `dom.js` on top of those primitives.
+
+use crate::css;
+use crate::dom::{Dom, Element, NodeData, NodeId};
+use crate::net::{decode_text, Net};
+use crate::css::Stylesheet;
+use crate::style::{self, LineH, Size, Style, StyleTree, VAlignC};
+use std::collections::HashMap;
+use std::rc::Rc;
+use boa_engine::object::builtins::JsArray;
+use boa_engine::{Context, JsResult, JsString, JsValue, NativeFunction, Source};
+use std::cell::RefCell;
+use std::time::Instant;
+use url::Url;
+
+const PRELUDE: &str = include_str!("dom.js");
+const VOID: &[&str] = &["area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "param", "source", "track", "wbr"];
+
+/// State the native functions work on while a script runs.
+struct Host {
+    dom: Dom,
+    net: *mut Net,
+    base: Url,
+    viewport: (f32, f32),
+    console: bool,
+    dirty: bool,
+    start: Instant,
+    /// Computed styles of the document rooted at the given node, valid until the next mutation.
+    styles: Option<(NodeId, StyleTree)>,
+    /// Linked stylesheets already fetched, by URL.
+    linked: HashMap<String, Vec<Rc<Stylesheet>>>,
+}
+
+impl Host {
+    fn touch(&mut self) {
+        self.dirty = true;
+        self.styles = None;
+    }
+
+    fn net(&mut self) -> &mut Net {
+        // SAFETY: the pointer is set by `Js::enter`, which holds the unique borrow for the whole call.
+        unsafe { &mut *self.net }
+    }
+
+    /// The computed style of an element, computing its document's styles if needed.
+    fn style_of(&mut self, n: NodeId) -> Option<Rc<Style>> {
+        let mut root = n;
+        while let Some(p) = self.dom.nodes[root].parent {
+            root = p;
+        }
+        if !matches!(self.dom.nodes[root].data, NodeData::Document) {
+            return None;
+        }
+        if self.styles.as_ref().map(|s| s.0) != Some(root) {
+            let mut sheets = Vec::new();
+            for e in self.dom.descendants(root) {
+                let Some(el) = self.dom.element(e) else { continue };
+                if el.tag == "style" {
+                    let text = self.dom.text_content(e);
+                    let base = self.base.clone();
+                    crate::page::load_sheet(&text, &base, self.net(), &mut sheets, 0);
+                } else if el.tag == "link" && el.attr("rel").is_some_and(|r| r.to_ascii_lowercase().split_ascii_whitespace().any(|r| r == "stylesheet")) {
+                    let Some(u) = el.attr("href").and_then(|h| self.base.join(h.trim()).ok()) else { continue };
+                    if !self.linked.contains_key(u.as_str()) {
+                        let mut out = Vec::new();
+                        if let Ok(r) = self.net().fetch(&u) {
+                            if !r.content_type.starts_with("text/html") {
+                                crate::page::load_sheet(&decode_text(&r.bytes, &r.content_type), &r.url, self.net(), &mut out, 0);
+                            }
+                        }
+                        self.linked.insert(u.to_string(), out);
+                    }
+                    sheets.extend(self.linked[u.as_str()].iter().cloned());
+                }
+            }
+            let tree = style::compute_from(&self.dom, root, &sheets, self.viewport.0, self.viewport.1);
+            self.styles = Some((root, tree));
+        }
+        self.styles.as_ref().and_then(|s| s.1.styles[n].clone())
+    }
+}
+
+fn kebab(debug: String) -> String {
+    let mut out = String::new();
+    for (i, c) in debug.chars().enumerate() {
+        if c.is_ascii_uppercase() && i > 0 {
+            out.push('-');
+        }
+        out.push(c.to_ascii_lowercase());
+    }
+    out
+}
+
+fn px(v: f32) -> String {
+    if v == v.round() { format!("{}px", v as i64) } else { format!("{}px", (v * 1000.0).round() / 1000.0) }
+}
+
+fn size(s: Size, auto: &str) -> String {
+    match s {
+        Size::Auto => auto.to_string(),
+        Size::Px(v) => px(v),
+        Size::Pct(p) => format!("{p}%"),
+    }
+}
+
+fn color(c: css::Color) -> String {
+    if c.a == 255 {
+        format!("rgb({}, {}, {})", c.r, c.g, c.b)
+    } else {
+        format!("rgba({}, {}, {}, {})", c.r, c.g, c.b, (c.a as f32 / 255.0 * 1000.0).round() / 1000.0)
+    }
+}
+
+/// Serialise one property of a computed style, as getComputedStyle reports it.
+fn computed(st: &Style, prop: &str) -> Option<String> {
+    let side = |p: &str| ["top", "right", "bottom", "left"].iter().position(|s| p.contains(s));
+    Some(match prop {
+        "display" => kebab(format!("{:?}", st.display)),
+        "position" => kebab(format!("{:?}", st.position)),
+        "float" | "css-float" => kebab(format!("{:?}", st.float)),
+        "clear" => kebab(format!("{:?}", st.clear)),
+        "visibility" => kebab(format!("{:?}", st.visibility)),
+        "overflow" | "overflow-x" | "overflow-y" => kebab(format!("{:?}", st.overflow)),
+        "white-space" => kebab(format!("{:?}", st.white_space)),
+        "text-align" => kebab(format!("{:?}", st.text_align)),
+        "text-transform" => kebab(format!("{:?}", st.text_transform)),
+        "z-index" => st.z_index.map(|z| z.to_string()).unwrap_or("auto".into()),
+        "color" => color(st.color),
+        "background-color" => color(st.background_color),
+        "background-image" => st.background_image.as_ref().map(|u| format!("url(\"{u}\")")).unwrap_or("none".into()),
+        "font-size" => px(st.font_size),
+        "font-weight" => st.font_weight.to_string(),
+        "font-style" => if st.italic { "italic" } else { "normal" }.to_string(),
+        "font-family" => st.font_family.join(", "),
+        "line-height" => match st.line_height {
+            LineH::Normal => "normal".to_string(),
+            LineH::Number(n) => px(n * st.font_size),
+            LineH::Px(v) => px(v),
+        },
+        "width" => size(st.width, "auto"),
+        "height" => size(st.height, "auto"),
+        "min-width" => size(st.min_width, "0px"),
+        "min-height" => size(st.min_height, "0px"),
+        "max-width" => size(st.max_width, "none"),
+        "max-height" => size(st.max_height, "none"),
+        "top" | "right" | "bottom" | "left" => size(st.offset[side(prop)?], "auto"),
+        "opacity" => st.opacity.to_string(),
+        "text-indent" => size(st.text_indent, "0px"),
+        "letter-spacing" => if st.letter_spacing == 0.0 { "normal".to_string() } else { px(st.letter_spacing) },
+        "word-spacing" => px(st.word_spacing),
+        "border-collapse" => if st.border_collapse { "collapse" } else { "separate" }.to_string(),
+        "border-spacing" => format!("{0} {0}", px(st.border_spacing)),
+        "box-sizing" => if st.border_box { "border-box" } else { "content-box" }.to_string(),
+        "vertical-align" => match st.vertical_align {
+            VAlignC::Px(v) => px(v),
+            VAlignC::Pct(p) => format!("{p}%"),
+            other => kebab(format!("{other:?}")),
+        },
+        p if p.starts_with("margin-") => size(st.margin[side(p)?], "auto"),
+        p if p.starts_with("padding-") => size(st.padding[side(p)?], "0px"),
+        p if p.starts_with("border-") && p.ends_with("-width") => px(st.bw(side(p)?)),
+        p if p.starts_with("border-") && p.ends_with("-style") => kebab(format!("{:?}", st.border_style[side(p)?])),
+        p if p.starts_with("border-") && p.ends_with("-color") => color(st.bc(side(p)?)),
+        _ => return None,
+    })
+}
+
+/// Print console output and uncaught script errors to stderr.
+pub static CONSOLE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Script to evaluate once the page has settled; its result is printed (the --eval flag).
+pub static EVAL: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+
+thread_local! {
+    static HOST: RefCell<Option<Host>> = const { RefCell::new(None) };
+}
+
+fn host<R>(f: impl FnOnce(&mut Host) -> R) -> R {
+    HOST.with(|h| f(h.borrow_mut().as_mut().expect("script host is not active")))
+}
+
+pub struct Js {
+    ctx: Context,
+    console: bool,
+    start: Instant,
+}
+
+fn id_arg(args: &[JsValue], i: usize) -> Option<NodeId> {
+    let n = args.get(i)?.as_number()?;
+    host(|h| if n >= 0.0 && (n as usize) < h.dom.nodes.len() { Some(n as usize) } else { None })
+}
+
+fn str_arg(args: &[JsValue], i: usize, ctx: &mut Context) -> JsResult<String> {
+    match args.get(i) {
+        Some(v) => Ok(v.to_string(ctx)?.to_std_string_escaped()),
+        None => Ok(String::new()),
+    }
+}
+
+fn s(v: &str) -> JsValue {
+    JsValue::from(JsString::from(v))
+}
+
+fn opt_id(v: Option<NodeId>) -> JsValue {
+    match v {
+        Some(n) => JsValue::from(n as f64),
+        None => JsValue::null(),
+    }
+}
+
+fn ids(v: Vec<NodeId>, ctx: &mut Context) -> JsValue {
+    JsArray::from_iter(v.into_iter().map(|n| JsValue::from(n as f64)), ctx).into()
+}
+
+fn detach(dom: &mut Dom, child: NodeId) {
+    if let Some(p) = dom.nodes[child].parent.take() {
+        dom.nodes[p].children.retain(|&c| c != child);
+    }
+}
+
+fn escape(text: &str, attr: bool, out: &mut String) {
+    for c in text.chars() {
+        match c {
+            '&' => out.push_str("&amp;"),
+            '<' if !attr => out.push_str("&lt;"),
+            '>' if !attr => out.push_str("&gt;"),
+            '"' if attr => out.push_str("&quot;"),
+            '\u{a0}' => out.push_str("&nbsp;"),
+            c => out.push(c),
+        }
+    }
+}
+
+pub fn serialize(dom: &Dom, n: NodeId, outer: bool, out: &mut String) {
+    let node = &dom.nodes[n];
+    match &node.data {
+        NodeData::Text(t) => {
+            let raw = node.parent.is_some_and(|p| matches!(dom.tag(p), "script" | "style" | "xmp" | "iframe" | "noembed" | "noframes" | "plaintext"));
+            if raw {
+                out.push_str(t)
+            } else {
+                escape(t, false, out)
+            }
+        }
+        NodeData::Comment(c) => {
+            out.push_str("<!--");
+            out.push_str(c);
+            out.push_str("-->");
+        }
+        NodeData::Doctype(d) => {
+            out.push_str("<!DOCTYPE ");
+            out.push_str(d);
+            out.push('>');
+        }
+        NodeData::Document => {
+            for &c in &node.children {
+                serialize(dom, c, true, out);
+            }
+        }
+        NodeData::Element(e) => {
+            let wrap = outer && !e.tag.starts_with('#');
+            if wrap {
+                out.push('<');
+                out.push_str(&e.tag);
+                for (k, v) in &e.attrs {
+                    out.push(' ');
+                    out.push_str(k);
+                    out.push_str("=\"");
+                    escape(v, true, out);
+                    out.push('"');
+                }
+                out.push('>');
+                if VOID.contains(&e.tag.as_str()) {
+                    return;
+                }
+            }
+            for &c in &node.children {
+                serialize(dom, c, true, out);
+            }
+            if wrap {
+                out.push_str("</");
+                out.push_str(&e.tag);
+                out.push('>');
+            }
+        }
+    }
+}
+
+/// Copy a subtree from one DOM into another, returning the new root.
+fn import(src: &Dom, n: NodeId, dst: &mut Dom) -> NodeId {
+    let data = match &src.nodes[n].data {
+        NodeData::Element(e) => NodeData::Element(Element::new(&e.tag, e.attrs.clone())),
+        NodeData::Text(t) => NodeData::Text(t.clone()),
+        NodeData::Comment(t) => NodeData::Comment(t.clone()),
+        NodeData::Doctype(t) => NodeData::Doctype(t.clone()),
+        NodeData::Document => NodeData::Element(Element::new("#document-fragment", Vec::new())),
+    };
+    let id = dst.create(data);
+    for &c in &src.nodes[n].children {
+        let k = import(src, c, dst);
+        dst.append(id, k);
+    }
+    id
+}
+
+fn clone_node(dom: &mut Dom, n: NodeId, deep: bool) -> NodeId {
+    let data = match &dom.nodes[n].data {
+        NodeData::Element(e) => NodeData::Element(Element::new(&e.tag, e.attrs.clone())),
+        NodeData::Text(t) => NodeData::Text(t.clone()),
+        NodeData::Comment(t) => NodeData::Comment(t.clone()),
+        NodeData::Doctype(t) => NodeData::Doctype(t.clone()),
+        NodeData::Document => NodeData::Element(Element::new("#document-fragment", Vec::new())),
+    };
+    let id = dom.create(data);
+    if deep {
+        for c in dom.nodes[n].children.clone() {
+            let k = clone_node(dom, c, true);
+            dom.append(id, k);
+        }
+    }
+    id
+}
+
+fn selectors(text: &str) -> Option<Vec<css::Selector>> {
+    let toks = css::tokenize(text);
+    let mut out = Vec::new();
+    for part in toks.split(|t| matches!(t, css::Tok::Comma)) {
+        out.push(css::parse_selector(part)?);
+    }
+    Some(out)
+}
+
+fn matches_any(dom: &Dom, n: NodeId, sels: &[css::Selector]) -> bool {
+    sels.iter().any(|sel| style::matches(dom, n, sel, sel.compounds.len() - 1))
+}
+
+type Native = fn(&JsValue, &[JsValue], &mut Context) -> JsResult<JsValue>;
+
+fn natives() -> Vec<(&'static str, Native)> {
+    let mut v: Vec<(&'static str, Native)> = Vec::new();
+    v.push(("__type", |_, a, _| {
+        let Some(n) = id_arg(a, 0) else { return Ok(JsValue::from(0)) };
+        Ok(JsValue::from(host(|h| match &h.dom.nodes[n].data {
+            NodeData::Document => 9,
+            NodeData::Doctype(_) => 10,
+            NodeData::Element(e) if e.tag == "#document-fragment" => 11,
+            NodeData::Element(_) => 1,
+            NodeData::Text(_) => 3,
+            NodeData::Comment(_) => 8,
+        })))
+    }));
+    v.push(("__name", |_, a, _| {
+        let Some(n) = id_arg(a, 0) else { return Ok(JsValue::null()) };
+        Ok(host(|h| match &h.dom.nodes[n].data {
+            NodeData::Element(e) => s(&e.tag),
+            NodeData::Doctype(d) => s(d.split_whitespace().next().unwrap_or("")),
+            _ => JsValue::null(),
+        }))
+    }));
+    v.push(("__doctype", |_, a, _| {
+        let Some(n) = id_arg(a, 0) else { return Ok(JsValue::null()) };
+        Ok(host(|h| match &h.dom.nodes[n].data {
+            NodeData::Doctype(d) => s(d),
+            _ => JsValue::null(),
+        }))
+    }));
+    v.push(("__parent", |_, a, _| Ok(opt_id(id_arg(a, 0).and_then(|n| host(|h| h.dom.nodes[n].parent))))));
+    v.push(("__children", |_, a, ctx| {
+        let kids = id_arg(a, 0).map(|n| host(|h| h.dom.nodes[n].children.clone())).unwrap_or_default();
+        Ok(ids(kids, ctx))
+    }));
+    v.push(("__data", |_, a, _| {
+        let Some(n) = id_arg(a, 0) else { return Ok(JsValue::null()) };
+        Ok(host(|h| match &h.dom.nodes[n].data {
+            NodeData::Text(t) | NodeData::Comment(t) => s(t),
+            _ => JsValue::null(),
+        }))
+    }));
+    v.push(("__setData", |_, a, ctx| {
+        let text = str_arg(a, 1, ctx)?;
+        if let Some(n) = id_arg(a, 0) {
+            host(|h| {
+                if let NodeData::Text(t) | NodeData::Comment(t) = &mut h.dom.nodes[n].data {
+                    *t = text;
+                    h.touch();
+                }
+            });
+        }
+        Ok(JsValue::undefined())
+    }));
+    v.push(("__text", |_, a, _| Ok(id_arg(a, 0).map(|n| host(|h| s(&h.dom.text_content(n)))).unwrap_or(JsValue::null()))));
+    v.push(("__getAttr", |_, a, ctx| {
+        let name = str_arg(a, 1, ctx)?;
+        let Some(n) = id_arg(a, 0) else { return Ok(JsValue::null()) };
+        Ok(host(|h| h.dom.element(n).and_then(|e| e.attr(&name)).map(s).unwrap_or(JsValue::null())))
+    }));
+    v.push(("__setAttr", |_, a, ctx| {
+        let (name, value) = (str_arg(a, 1, ctx)?, str_arg(a, 2, ctx)?);
+        if let Some(n) = id_arg(a, 0) {
+            host(|h| {
+                if let NodeData::Element(e) = &mut h.dom.nodes[n].data {
+                    match e.attrs.iter_mut().find(|(k, _)| *k == name) {
+                        Some(slot) => slot.1 = value,
+                        None => e.attrs.push((name, value)),
+                    }
+                    e.refresh();
+                    h.touch();
+                }
+            });
+        }
+        Ok(JsValue::undefined())
+    }));
+    v.push(("__removeAttr", |_, a, ctx| {
+        let name = str_arg(a, 1, ctx)?;
+        if let Some(n) = id_arg(a, 0) {
+            host(|h| {
+                if let NodeData::Element(e) = &mut h.dom.nodes[n].data {
+                    e.attrs.retain(|(k, _)| *k != name);
+                    e.refresh();
+                    h.touch();
+                }
+            });
+        }
+        Ok(JsValue::undefined())
+    }));
+    v.push(("__attrNames", |_, a, ctx| {
+        let names: Vec<String> = id_arg(a, 0).map(|n| host(|h| h.dom.element(n).map(|e| e.attrs.iter().map(|(k, _)| k.clone()).collect()).unwrap_or_default())).unwrap_or_default();
+        Ok(JsArray::from_iter(names.iter().map(|n| s(n)), ctx).into())
+    }));
+    // __create(nodeType, nameOrData)
+    v.push(("__create", |_, a, ctx| {
+        let kind = a.first().and_then(|v| v.as_number()).unwrap_or(1.0) as i32;
+        let text = str_arg(a, 1, ctx)?;
+        let data = match kind {
+            3 => NodeData::Text(text),
+            8 => NodeData::Comment(text),
+            10 => NodeData::Doctype(text),
+            9 => NodeData::Document,
+            11 => NodeData::Element(Element::new("#document-fragment", Vec::new())),
+            _ => NodeData::Element(Element::new(&text, Vec::new())),
+        };
+        Ok(JsValue::from(host(|h| h.dom.create(data)) as f64))
+    }));
+    // __insert(parent, child, before|null)
+    v.push(("__insert", |_, a, _| {
+        let (Some(p), Some(c)) = (id_arg(a, 0), id_arg(a, 1)) else { return Ok(JsValue::undefined()) };
+        let before = id_arg(a, 2);
+        host(|h| {
+            detach(&mut h.dom, c);
+            let kids = &mut h.dom.nodes[p].children;
+            let at = before.and_then(|b| kids.iter().position(|&k| k == b)).unwrap_or(kids.len());
+            kids.insert(at, c);
+            h.dom.nodes[c].parent = Some(p);
+            h.touch();
+        });
+        Ok(JsValue::undefined())
+    }));
+    v.push(("__remove", |_, a, _| {
+        if let Some(c) = id_arg(a, 0) {
+            host(|h| {
+                detach(&mut h.dom, c);
+                h.touch();
+            });
+        }
+        Ok(JsValue::undefined())
+    }));
+    v.push(("__clone", |_, a, _| {
+        let Some(n) = id_arg(a, 0) else { return Ok(JsValue::null()) };
+        let deep = a.get(1).is_some_and(|v| v.to_boolean());
+        Ok(JsValue::from(host(|h| clone_node(&mut h.dom, n, deep)) as f64))
+    }));
+    // __parse(html) -> id of a detached fragment holding the parsed nodes
+    v.push(("__parse", |_, a, ctx| {
+        let html = str_arg(a, 0, ctx)?;
+        let parsed = crate::html::parse(&format!("<!DOCTYPE html><body>{html}"));
+        let id = host(|h| {
+            let frag = h.dom.create(NodeData::Element(Element::new("#document-fragment", Vec::new())));
+            // Content the parser moved to the head (style, script, ...) is kept ahead of the body's.
+            let mut roots = Vec::new();
+            for tag in ["head", "body"] {
+                if let Some(b) = parsed.find_tag(tag) {
+                    roots.extend(parsed.nodes[b].children.iter().copied());
+                }
+            }
+            for c in roots {
+                let k = import(&parsed, c, &mut h.dom);
+                h.dom.append(frag, k);
+            }
+            frag
+        });
+        Ok(JsValue::from(id as f64))
+    }));
+    v.push(("__serialize", |_, a, _| {
+        let Some(n) = id_arg(a, 0) else { return Ok(s("")) };
+        let outer = a.get(1).is_some_and(|v| v.to_boolean());
+        Ok(host(|h| {
+            let mut out = String::new();
+            serialize(&h.dom, n, outer, &mut out);
+            s(&out)
+        }))
+    }));
+    // __query(root, selector, firstOnly) -> ids, or null for an invalid selector
+    v.push(("__query", |_, a, ctx| {
+        let sel = str_arg(a, 1, ctx)?;
+        let first = a.get(2).is_some_and(|v| v.to_boolean());
+        let Some(root) = id_arg(a, 0) else { return Ok(JsValue::null()) };
+        let Some(sels) = selectors(&sel) else { return Ok(JsValue::null()) };
+        let found = host(|h| {
+            let mut out = Vec::new();
+            for n in h.dom.descendants(root) {
+                if h.dom.element(n).is_some() && matches_any(&h.dom, n, &sels) {
+                    out.push(n);
+                    if first {
+                        break;
+                    }
+                }
+            }
+            out
+        });
+        Ok(ids(found, ctx))
+    }));
+    v.push(("__matches", |_, a, ctx| {
+        let sel = str_arg(a, 1, ctx)?;
+        let Some(n) = id_arg(a, 0) else { return Ok(JsValue::from(false)) };
+        let Some(sels) = selectors(&sel) else { return Ok(JsValue::null()) };
+        Ok(JsValue::from(host(|h| matches_any(&h.dom, n, &sels))))
+    }));
+    v.push(("__log", |_, a, ctx| {
+        let text = str_arg(a, 0, ctx)?;
+        if host(|h| h.console) {
+            eprintln!("{text}");
+        }
+        Ok(JsValue::undefined())
+    }));
+    v.push(("__now", |_, _, _| Ok(JsValue::from(host(|h| h.start.elapsed().as_secs_f64() * 1000.0)))));
+    v.push(("__env", |_, a, ctx| {
+        let key = str_arg(a, 0, ctx)?;
+        Ok(host(|h| match key.as_str() {
+            "url" => s(h.base.as_str()),
+            "width" => JsValue::from(h.viewport.0 as f64),
+            "height" => JsValue::from(h.viewport.1 as f64),
+            "quirks" => JsValue::from(h.dom.quirks),
+            _ => JsValue::undefined(),
+        }))
+    }));
+    v.push(("__resolve", |_, a, ctx| {
+        let rel = str_arg(a, 0, ctx)?;
+        Ok(host(|h| h.base.join(rel.trim()).map(|u| s(u.as_str())).unwrap_or(s(&rel))))
+    }));
+    // __checked(id) -> bool|null, __setChecked(id, bool)
+    v.push(("__checked", |_, a, _| {
+        let Some(n) = id_arg(a, 0) else { return Ok(JsValue::null()) };
+        Ok(host(|h| h.dom.element(n).and_then(|e| e.checked).map(JsValue::from).unwrap_or(JsValue::null())))
+    }));
+    v.push(("__setChecked", |_, a, _| {
+        let on = a.get(1).is_some_and(|v| v.to_boolean());
+        if let Some(n) = id_arg(a, 0) {
+            host(|h| {
+                if let NodeData::Element(e) = &mut h.dom.nodes[n].data {
+                    e.checked = Some(on);
+                    h.touch();
+                }
+            });
+        }
+        Ok(JsValue::undefined())
+    }));
+    v.push(("__computed", |_, a, ctx| {
+        let prop = str_arg(a, 1, ctx)?;
+        let Some(n) = id_arg(a, 0) else { return Ok(JsValue::undefined()) };
+        Ok(host(|h| h.style_of(n).and_then(|st| computed(&st, &prop)).map(|v| s(&v)).unwrap_or(JsValue::undefined())))
+    }));
+    // __loadDoc(url) -> id of a new document node holding the parsed resource (or an empty document)
+    v.push(("__loadDoc", |_, a, ctx| {
+        let rel = str_arg(a, 0, ctx)?;
+        let id = host(|h| {
+            let doc = h.dom.create(NodeData::Document);
+            let mut loaded = false;
+            let url = if rel.trim().is_empty() { None } else { h.base.join(rel.trim()).ok().filter(|u| u.scheme() != "about") };
+            if let Some(r) = url.and_then(|u| h.net().fetch(&u).ok()) {
+                if r.content_type.contains("html") || r.content_type.contains("xml") {
+                    let parsed = crate::html::parse(&decode_text(&r.bytes, &r.content_type));
+                    for &c in &parsed.nodes[Dom::ROOT].children {
+                        let k = import(&parsed, c, &mut h.dom);
+                        h.dom.append(doc, k);
+                    }
+                    loaded = true;
+                }
+            }
+            if !loaded {
+                let html = h.dom.create(NodeData::Element(Element::new("html", Vec::new())));
+                h.dom.append(doc, html);
+                for tag in ["head", "body"] {
+                    let k = h.dom.create(NodeData::Element(Element::new(tag, Vec::new())));
+                    h.dom.append(html, k);
+                }
+            }
+            doc
+        });
+        Ok(JsValue::from(id as f64))
+    }));
+    // __fetch(url) -> [status, contentType, body] or null
+    v.push(("__fetch", |_, a, ctx| {
+        let rel = str_arg(a, 0, ctx)?;
+        let res = host(|h| {
+            let url = h.base.join(rel.trim()).ok()?;
+            h.net().fetch(&url).ok()
+        });
+        Ok(match res {
+            Some(r) => {
+                let body = decode_text(&r.bytes, &r.content_type);
+                JsArray::from_iter([JsValue::from(200), s(&r.content_type), s(&body)], ctx).into()
+            }
+            None => JsValue::null(),
+        })
+    }));
+    v
+}
+
+impl Js {
+    pub fn new() -> Js {
+        let console = CONSOLE.load(std::sync::atomic::Ordering::Relaxed);
+        let mut ctx = Context::default();
+        // A page that never stops looping must not hang the browser.
+        ctx.runtime_limits_mut().set_loop_iteration_limit(200_000_000);
+        for (name, f) in natives() {
+            let _ = ctx.register_global_callable(JsString::from(name), 0, NativeFunction::from_fn_ptr(f));
+        }
+        Js { ctx, console, start: Instant::now() }
+    }
+
+    /// Run `f` with the DOM made available to scripts. Returns `f`'s result and whether the DOM changed.
+    pub fn enter<R>(&mut self, dom: &mut Dom, net: &mut Net, base: &Url, viewport: (f32, f32), f: impl FnOnce(&mut Js) -> R) -> (R, bool) {
+        let state = Host { dom: std::mem::replace(dom, Dom::new()), net, base: base.clone(), viewport, console: self.console, dirty: false, start: self.start, styles: None, linked: HashMap::new() };
+        HOST.with(|h| *h.borrow_mut() = Some(state));
+        let out = f(self);
+        let state = HOST.with(|h| h.borrow_mut().take()).expect("script host vanished");
+        *dom = state.dom;
+        (out, state.dirty)
+    }
+
+    /// Install the DOM API. Must be called inside `enter`, once.
+    pub fn boot(&mut self) {
+        self.exec(PRELUDE, "dom.js");
+    }
+
+    pub fn exec(&mut self, src: &str, name: &str) {
+        // HTML comment markers at the start of a line are single-line comments in scripts.
+        let src = if src.contains("<!--") || src.contains("-->") {
+            src.lines()
+                .map(|l| {
+                    let t = l.trim_start();
+                    if t.starts_with("<!--") || t.starts_with("-->") { "//" } else { l }
+                })
+                .collect::<Vec<_>>()
+                .join("\n")
+        } else {
+            src.to_string()
+        };
+        if let Err(e) = self.ctx.eval(Source::from_bytes(src.as_bytes())) {
+            self.report(name, &e.to_string());
+        }
+        self.jobs();
+    }
+
+    fn jobs(&mut self) {
+        if let Err(e) = self.ctx.run_jobs() {
+            self.report("job", &e.to_string());
+        }
+    }
+
+    fn report(&self, origin: &str, msg: &str) {
+        if self.console {
+            eprintln!("[js error] {origin}: {msg}");
+        }
+    }
+
+    /// Call a function on the global object by name.
+    pub fn call(&mut self, name: &str, args: &[JsValue]) -> JsValue {
+        let global = self.ctx.global_object();
+        let out = match global.get(JsString::from(name), &mut self.ctx) {
+            Ok(f) => match f.as_callable() {
+                Some(f) => f.call(&JsValue::undefined(), args, &mut self.ctx),
+                None => Ok(JsValue::undefined()),
+            },
+            Err(e) => Err(e),
+        };
+        let out = out.unwrap_or_else(|e| {
+            self.report(name, &e.to_string());
+            JsValue::undefined()
+        });
+        self.jobs();
+        out
+    }
+
+    /// Run a script element's source with `document.currentScript` set.
+    pub fn run_script(&mut self, node: NodeId, src: &str, name: &str) {
+        self.call("__setCurrentScript", &[JsValue::from(node as f64)]);
+        self.exec(src, name);
+        self.call("__setCurrentScript", &[JsValue::null()]);
+    }
+
+    /// Fire DOMContentLoaded and load, then run timers in virtual time until
+    /// the queue is empty or the budget runs out.
+    pub fn settle(&mut self, wall_ms: f64) {
+        self.call("__fireLoad", &[]);
+        let t = Instant::now();
+        while t.elapsed().as_secs_f64() * 1000.0 < wall_ms {
+            if !self.call("__tick", &[]).to_boolean() {
+                break;
+            }
+        }
+        if let Some(code) = EVAL.lock().ok().and_then(|mut e| e.take()) {
+            match self.ctx.eval(Source::from_bytes(code.as_bytes())) {
+                Ok(v) => println!("{}", v.to_string(&mut self.ctx).map(|s| s.to_std_string_escaped()).unwrap_or_default()),
+                Err(e) => println!("eval error: {e}"),
+            }
+        }
+    }
+}

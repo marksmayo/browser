@@ -199,3 +199,25 @@ fn layout_table_columns() {
     assert_eq!((a.x, a.w, b.x, b.w), (0.0, 50.0, 50.0, 70.0));
     assert_eq!((c.x, c.w, c.h), (0.0, 120.0, 10.0));
 }
+
+#[test]
+fn script_changes_the_dom() {
+    let mut dom = crate::html::parse("<!DOCTYPE html><p id=a class=x>one</p><p>two</p>");
+    let mut net = crate::net::Net::default();
+    let url = url::Url::parse("about:blank").unwrap();
+    let mut js = crate::js::Js::new();
+    js.enter(&mut dom, &mut net, &url, (800.0, 600.0), |js| {
+        js.boot();
+        js.exec(
+            "var a = document.getElementById('a');
+             var d = document.createElement('div');
+             d.innerHTML = '<b>bold</b>';
+             document.body.appendChild(d);
+             setTimeout(function () { a.textContent = [document.querySelectorAll('p').length, a.className, d.firstChild.tagName, getComputedStyle(a).display].join(' '); }, 10);",
+            "test",
+        );
+        js.settle(1000.0);
+    });
+    let a = dom.descendants(crate::dom::Dom::ROOT).into_iter().find(|&n| dom.element(n).is_some_and(|e| e.id.as_deref() == Some("a"))).unwrap();
+    assert_eq!(dom.text_content(a), "2 x B block");
+}

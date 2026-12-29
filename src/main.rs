@@ -4,6 +4,7 @@ mod css;
 mod dom;
 mod font;
 mod html;
+mod js;
 mod layout;
 mod net;
 mod page;
@@ -22,9 +23,12 @@ Usage: browser [OPTIONS] [URL]
 Options:
   --screenshot=FILE     Render URL to a PNG and exit (no window)
   --window-size=W,H     Viewport size in CSS pixels (default 1024,768)
+  --window-screenshot=FILE  Render the whole window, tabs and toolbar included, to a PNG (one tab per URL)
   --full-page           With --screenshot: capture the whole document height
   --dump-text           Print the document's text content and exit
   --dump-layout         Print the laid-out box tree and exit
+  --eval=CODE           Evaluate JavaScript once the page has loaded and print the result
+  --console             Print console output and script errors to stderr
   --query=SELECTOR      Print the text of the first element matching a CSS selector and exit
   --timing              Print per-phase timings as JSON on stderr
   --hold-ms=N           Stay alive N ms after rendering (for memory measurement)
@@ -72,6 +76,8 @@ fn main() {
     let mut target: Option<String> = None;
     let mut hold_ms = 0u64;
     let mut query: Option<String> = None;
+    let mut window_shot: Option<String> = None;
+    let mut targets: Vec<String> = Vec::new();
 
     let args: Vec<String> = std::env::args().skip(1).collect();
     let mut i = 0;
@@ -87,7 +93,9 @@ fn main() {
                 None
             }
         };
-        if let Some(v) = value("--screenshot") {
+        if let Some(v) = value("--window-screenshot") {
+            window_shot = Some(v);
+        } else if let Some(v) = value("--screenshot") {
             screenshot = Some(v);
         } else if let Some(v) = value("--window-size") {
             let mut it = v.split([',', 'x']).filter_map(|s| s.trim().parse::<u32>().ok());
@@ -100,6 +108,10 @@ fn main() {
             dump_text = true;
         } else if let Some(v) = value("--query") {
             query = Some(v);
+        } else if let Some(v) = value("--eval") {
+            *js::EVAL.lock().unwrap() = Some(v);
+        } else if a == "--console" {
+            js::CONSOLE.store(true, std::sync::atomic::Ordering::Relaxed);
         } else if a == "--dump-layout" {
             dump_layout = true;
         } else if a == "--timing" {
@@ -116,13 +128,25 @@ fn main() {
             // Unknown flags (e.g. --headless) are accepted for command-line compatibility.
         } else {
             target = Some(a.clone());
+            targets.push(a.clone());
         }
         i += 1;
     }
 
     let url = target.as_deref().map(to_url).unwrap_or_else(|| Url::parse("about:blank").unwrap());
 
-    if screenshot.is_none() && !dump_text && !dump_layout && query.is_none() {
+    if let Some(path) = &window_shot {
+        let urls: Vec<Url> = if targets.is_empty() { vec![url.clone()] } else { targets.iter().map(|t| to_url(t)).collect() };
+        let canvas = shell::snapshot(&urls, size, 1.0);
+        if let Err(e) = write_png(path, &canvas) {
+            eprintln!("error: {e}");
+            std::process::exit(1);
+        }
+        return;
+    }
+
+    let has_eval = js::EVAL.lock().map(|e| e.is_some()).unwrap_or(false);
+    if screenshot.is_none() && !dump_text && !dump_layout && query.is_none() && !has_eval {
         shell::run(url, size);
         return;
     }
@@ -173,12 +197,13 @@ fn main() {
     if timing {
         let t = page.timing;
         eprintln!(
-            "{{\"fetch_ms\":{:.3},\"parse_ms\":{:.3},\"style_ms\":{:.3},\"layout_ms\":{:.3},\"paint_ms\":{:.3},\"encode_ms\":{:.3},\"total_ms\":{:.3},\"nodes\":{},\"doc_height\":{:.0}}}",
+            "{{\"fetch_ms\":{:.3},\"parse_ms\":{:.3},\"style_ms\":{:.3},\"layout_ms\":{:.3},\"paint_ms\":{:.3},\"script_ms\":{:.3},\"encode_ms\":{:.3},\"total_ms\":{:.3},\"nodes\":{},\"doc_height\":{:.0}}}",
             t.fetch_ms,
             t.parse_ms,
             t.style_ms,
             t.layout_ms,
             t.paint_ms,
+            t.script_ms,
             encode_ms,
             start.elapsed().as_secs_f64() * 1000.0,
             page.dom.nodes.len(),

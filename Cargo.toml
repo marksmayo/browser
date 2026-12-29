@@ -5,6 +5,7 @@ edition = "2024"
 
 [dependencies]
 ab_glyph = "0.2.33"
+boa_engine = { version = "0.22", features = ["annex-b"] }
 fontdb = "0.24.0"
 png = "0.18.1"
 softbuffer = "0.4"

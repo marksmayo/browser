@@ -274,7 +274,7 @@ def report(res):
         "",
         "Notes: every run is a fresh process with a fresh profile, headless, writing a 1024x768 PNG. "
         "RSS double counts memory shared between a browser's processes; USS does not. "
-        "Chrome, Firefox and Edge are complete browsers with JavaScript engines, GPU compositors and sandboxes "
+        "Chrome, Firefox and Edge are complete browsers with JIT-compiling JavaScript engines, GPU compositors and sandboxes "
         "that this engine does not have yet, so they do far more work at start-up.",
         "",
     ]

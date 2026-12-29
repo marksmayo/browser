@@ -471,7 +471,7 @@ fn matches_compound(dom: &Dom, node: NodeId, e: &Element, c: &Compound) -> bool 
                 NodeData::Text(t) => t.is_empty(),
                 _ => true,
             }),
-            Pseudo::Checked => e.attr("checked").is_some() || e.attr("selected").is_some(),
+            Pseudo::Checked => e.checked.unwrap_or(e.attr("checked").is_some() || e.attr("selected").is_some()),
             Pseudo::Disabled => e.attr("disabled").is_some(),
             Pseudo::Enabled => {
                 matches!(e.tag.as_str(), "input" | "button" | "select" | "textarea" | "option") && e.attr("disabled").is_none()
@@ -491,6 +491,10 @@ fn matches_compound(dom: &Dom, node: NodeId, e: &Element, c: &Compound) -> bool 
                 found
             }
             Pseudo::FirstChild | Pseudo::LastChild | Pseudo::OnlyChild | Pseudo::FirstOfType | Pseudo::LastOfType | Pseudo::OnlyOfType | Pseudo::Nth(..) => {
+                // The root element has no parent, so it is nobody's child.
+                if parent_element(dom, node).is_none() {
+                    return false;
+                }
                 let (sibs, idx) = element_siblings(dom, node);
                 let same: Vec<NodeId> = sibs.iter().copied().filter(|&s| dom.tag(s) == e.tag).collect();
                 let tidx = same.iter().position(|&s| s == node).unwrap_or(0);
@@ -842,6 +846,11 @@ fn build<'a>(hit: &[&'a Entry<'a>], which: PseudoEl, hints: &'a [Decl], inline: 
 }
 
 pub fn compute(dom: &Dom, author: &[Rc<Stylesheet>], vw: f32, vh: f32) -> StyleTree {
+    compute_from(dom, Dom::ROOT, author, vw, vh)
+}
+
+/// Compute styles for the document rooted at `root` (the main document, or one held by a frame).
+pub fn compute_from(dom: &Dom, root: NodeId, author: &[Rc<Stylesheet>], vw: f32, vh: f32) -> StyleTree {
     let ua = UA_SHEET.with(|s| s.clone());
     let mut index = Index::default();
     let mut order = 0u64;
@@ -857,7 +866,7 @@ pub fn compute(dom: &Dom, author: &[Rc<Stylesheet>], vw: f32, vh: f32) -> StyleT
     let mut hint_decls: Vec<Decl> = Vec::new();
 
     // Document order guarantees parents are styled before children.
-    let mut stack: Vec<NodeId> = dom.nodes[Dom::ROOT].children.iter().rev().copied().collect();
+    let mut stack: Vec<NodeId> = dom.nodes[root].children.iter().rev().copied().collect();
     while let Some(node) = stack.pop() {
         let Some(e) = dom.element(node) else { continue };
         let parent_el = parent_element(dom, node);
