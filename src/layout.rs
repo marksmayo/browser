@@ -1,0 +1,2032 @@
+//! Box tree construction and layout: block formatting with margin
+//! collapsing, floats, inline formatting (line boxes), tables, and
+//! relative / absolute / fixed positioning.
+
+use crate::css::*;
+use crate::dom::{Dom, NodeData, NodeId};
+use crate::font::Fonts;
+use crate::style::*;
+use std::collections::HashMap;
+use std::rc::Rc;
+
+pub struct Image {
+    pub w: u32,
+    pub h: u32,
+    pub rgba: Vec<u8>,
+}
+
+pub enum Replaced {
+    Image(Option<Rc<Image>>),
+    Checkbox(bool),
+    Radio(bool),
+    Empty,
+}
+
+pub enum Kind {
+    Block,
+    Inline,
+    Text(String),
+    Br,
+    Replaced(Replaced),
+}
+
+pub enum FragKind {
+    Text { text: String, font: usize },
+    /// A piece of an inline box; flags say whether its left/right edges are on this line.
+    Box { left: bool, right: bool },
+    Atomic(Box<LBox>),
+}
+
+pub struct Frag {
+    pub x: f32,
+    pub y: f32,
+    pub w: f32,
+    pub h: f32,
+    pub style: Rc<Style>,
+    pub node: Option<NodeId>,
+    pub kind: FragKind,
+    asc: f32,
+    desc: f32,
+    shift: f32,
+    /// Font ascent used to place the content area on the baseline.
+    font_asc: f32,
+    valign: VAlignC,
+}
+
+pub struct Line {
+    pub frags: Vec<Frag>,
+    pub y: f32,
+    pub h: f32,
+    pub baseline: f32,
+}
+
+pub struct LBox {
+    pub style: Rc<Style>,
+    pub node: Option<NodeId>,
+    pub kind: Kind,
+    pub children: Vec<LBox>,
+    /// Content box, in document coordinates.
+    pub x: f32,
+    pub y: f32,
+    pub w: f32,
+    pub h: f32,
+    /// Used margin / padding / border: top, right, bottom, left.
+    pub m: [f32; 4],
+    pub p: [f32; 4],
+    pub b: [f32; 4],
+    pub lines: Vec<Line>,
+    pub marker: Option<String>,
+    pub baseline: Option<f32>,
+    mb: (f32, f32),
+    static_pos: (f32, f32),
+    forced_h: Option<f32>,
+    colspan: usize,
+    rowspan: usize,
+}
+
+impl LBox {
+    fn new(style: Rc<Style>, node: Option<NodeId>, kind: Kind) -> LBox {
+        LBox {
+            style,
+            node,
+            kind,
+            children: Vec::new(),
+            x: 0.0,
+            y: 0.0,
+            w: 0.0,
+            h: 0.0,
+            m: [0.0; 4],
+            p: [0.0; 4],
+            b: [0.0; 4],
+            lines: Vec::new(),
+            marker: None,
+            baseline: None,
+            mb: (0.0, 0.0),
+            static_pos: (0.0, 0.0),
+            forced_h: None,
+            colspan: 1,
+            rowspan: 1,
+        }
+    }
+    /// Border box as (x0, y0, x1, y1).
+    pub fn border_box(&self) -> (f32, f32, f32, f32) {
+        (
+            self.x - self.p[3] - self.b[3],
+            self.y - self.p[0] - self.b[0],
+            self.x + self.w + self.p[1] + self.b[1],
+            self.y + self.h + self.p[2] + self.b[2],
+        )
+    }
+    pub fn padding_box(&self) -> (f32, f32, f32, f32) {
+        (self.x - self.p[3], self.y - self.p[0], self.x + self.w + self.p[1], self.y + self.h + self.p[2])
+    }
+    fn hextra(&self) -> f32 {
+        self.p[1] + self.p[3] + self.b[1] + self.b[3]
+    }
+    fn is_replaced(&self) -> bool {
+        matches!(self.kind, Kind::Replaced(_))
+    }
+    fn is_table(&self) -> bool {
+        matches!(self.style.display, Display::Table | Display::InlineTable) && matches!(self.kind, Kind::Block)
+    }
+    fn out_of_flow(&self) -> bool {
+        // Text and line breaks share their parent's style but are never out of flow themselves.
+        !matches!(self.kind, Kind::Text(_) | Kind::Br) && (self.style.is_abs() || self.style.float != Float::None)
+    }
+    fn block_level(&self) -> bool {
+        match self.kind {
+            Kind::Text(_) | Kind::Br | Kind::Inline => false,
+            _ => !matches!(self.style.display, Display::Inline | Display::InlineBlock | Display::InlineTable),
+        }
+    }
+    fn inline_content(&self) -> bool {
+        !self.children.is_empty() && self.children.iter().all(|c| c.out_of_flow() || !c.block_level())
+            && self.children.iter().any(|c| !c.out_of_flow())
+    }
+    fn bfc_root(&self) -> bool {
+        let s = &self.style;
+        s.float != Float::None
+            || s.is_abs()
+            || s.overflow != Overflow::Visible
+            || matches!(s.display, Display::InlineBlock | Display::TableCell | Display::TableCaption | Display::Table | Display::InlineTable)
+            || self.node == Some(usize::MAX)
+    }
+}
+
+// ───────────────────────────── box tree ─────────────────────────────
+
+pub struct Builder<'a> {
+    pub dom: &'a Dom,
+    pub styles: &'a StyleTree,
+    pub images: &'a HashMap<NodeId, Rc<Image>>,
+}
+
+fn table_part(d: Display) -> bool {
+    matches!(
+        d,
+        Display::TableRow | Display::TableRowGroup | Display::TableHeaderGroup | Display::TableFooterGroup | Display::TableCell | Display::TableCaption
+    )
+}
+
+fn roman(mut n: usize, upper: bool) -> String {
+    const T: [(usize, &str); 13] =
+        [(1000, "m"), (900, "cm"), (500, "d"), (400, "cd"), (100, "c"), (90, "xc"), (50, "l"), (40, "xl"), (10, "x"), (9, "ix"), (5, "v"), (4, "iv"), (1, "i")];
+    let mut s = String::new();
+    for (v, r) in T {
+        while n >= v {
+            s.push_str(r);
+            n -= v;
+        }
+    }
+    if upper { s.to_uppercase() } else { s }
+}
+
+fn alpha(mut n: usize, upper: bool) -> String {
+    let mut s = Vec::new();
+    while n > 0 {
+        n -= 1;
+        s.push((if upper { b'A' } else { b'a' }) + (n % 26) as u8);
+        n /= 26;
+    }
+    s.reverse();
+    String::from_utf8(s).unwrap()
+}
+
+impl<'a> Builder<'a> {
+    pub fn build_root(&self) -> Option<LBox> {
+        let html = self.dom.nodes[Dom::ROOT].children.iter().copied().find(|&c| self.dom.element(c).is_some())?;
+        let mut v = self.build(html);
+        let mut root = v.pop()?;
+        // Mark the root so it establishes the initial block formatting context.
+        let mut holder = LBox::new(Rc::new(Style { display: Display::Block, ..Style::initial() }), Some(usize::MAX), Kind::Block);
+        std::mem::swap(&mut holder, &mut root);
+        root.children.push(holder);
+        Some(root)
+    }
+
+    fn with_style(&self, st: &Rc<Style>, f: impl FnOnce(&mut Style)) -> Rc<Style> {
+        let mut s = (**st).clone();
+        f(&mut s);
+        Rc::new(s)
+    }
+
+    fn text_box(&self, style: &Rc<Style>, node: Option<NodeId>, text: &str) -> LBox {
+        // Text inherits; it must not carry its parent's box properties.
+        LBox::new(style.clone(), node, Kind::Text(text.to_string()))
+    }
+
+    fn marker_text(&self, node: NodeId, st: &Style) -> Option<String> {
+        Some(match st.list_style_type {
+            ListType::None => return None,
+            ListType::Disc => "\u{2022}".into(),
+            ListType::Circle => "\u{25E6}".into(),
+            ListType::Square => "\u{25AA}".into(),
+            t => {
+                let parent = self.dom.nodes[node].parent?;
+                let mut n = self.dom.element(parent).and_then(|p| p.attr("start")).and_then(|s| s.trim().parse::<i64>().ok()).unwrap_or(1);
+                for &c in &self.dom.nodes[parent].children {
+                    if self.dom.tag(c) == "li" {
+                        if let Some(v) = self.dom.element(c).and_then(|e| e.attr("value")).and_then(|s| s.trim().parse::<i64>().ok()) {
+                            n = v;
+                        }
+                        if c == node {
+                            break;
+                        }
+                        n += 1;
+                    }
+                }
+                let u = n.max(0) as usize;
+                let s = match t {
+                    ListType::LowerAlpha if u > 0 => alpha(u, false),
+                    ListType::UpperAlpha if u > 0 => alpha(u, true),
+                    ListType::LowerRoman if u > 0 => roman(u, false),
+                    ListType::UpperRoman if u > 0 => roman(u, true),
+                    _ => n.to_string(),
+                };
+                format!("{s}.")
+            }
+        })
+    }
+
+    fn build(&self, node: NodeId) -> Vec<LBox> {
+        let dom = self.dom;
+        match &dom.nodes[node].data {
+            NodeData::Text(t) => {
+                let parent = dom.nodes[node].parent.unwrap_or(Dom::ROOT);
+                match &self.styles.styles[parent] {
+                    Some(st) => vec![self.text_box(st, Some(node), t)],
+                    None => Vec::new(),
+                }
+            }
+            NodeData::Element(e) => {
+                let Some(st) = self.styles.styles[node].clone() else { return Vec::new() };
+                if st.display == Display::None {
+                    return Vec::new();
+                }
+                let tag = e.tag.as_str();
+                let mut b = match tag {
+                    "br" => return vec![LBox::new(st, Some(node), Kind::Br)],
+                    "img" => LBox::new(st, Some(node), Kind::Replaced(Replaced::Image(self.images.get(&node).cloned()))),
+                    "object" if self.images.contains_key(&node) => {
+                        LBox::new(st, Some(node), Kind::Replaced(Replaced::Image(self.images.get(&node).cloned())))
+                    }
+                    "canvas" | "iframe" | "video" | "embed" | "svg" | "audio" => LBox::new(st, Some(node), Kind::Replaced(Replaced::Empty)),
+                    "input" => {
+                        let ty = e.attr("type").unwrap_or("text").to_ascii_lowercase();
+                        match ty.as_str() {
+                            "hidden" => return Vec::new(),
+                            "checkbox" => LBox::new(st, Some(node), Kind::Replaced(Replaced::Checkbox(e.attr("checked").is_some()))),
+                            "radio" => LBox::new(st, Some(node), Kind::Replaced(Replaced::Radio(e.attr("checked").is_some()))),
+                            "image" => LBox::new(st, Some(node), Kind::Replaced(Replaced::Image(self.images.get(&node).cloned()))),
+                            "submit" | "button" | "reset" => {
+                                let label = e.attr("value").map(|s| s.to_string()).unwrap_or_else(|| match ty.as_str() {
+                                    "submit" => "Submit".into(),
+                                    "reset" => "Reset".into(),
+                                    _ => String::new(),
+                                });
+                                let mut b = LBox::new(st.clone(), Some(node), Kind::Block);
+                                let inner = Rc::new(Style::inherit(&st));
+                                b.children.push(self.text_box(&inner, Some(node), if label.is_empty() { "\u{A0}" } else { &label }));
+                                b
+                            }
+                            _ => {
+                                let size: f32 = e.attr("size").and_then(|s| s.parse().ok()).unwrap_or(20.0);
+                                let sized = if st.width.is_auto() { self.with_style(&st, |s| s.width = Size::Px((size * s.font_size * 0.55).round())) } else { st.clone() };
+                                let sized = self.with_style(&sized, |s| s.overflow = Overflow::Hidden);
+                                let mut b = LBox::new(sized, Some(node), Kind::Block);
+                                let value = e.attr("value").filter(|v| !v.is_empty());
+                                let mut inner = Style::inherit(&st);
+                                let shown = match value {
+                                    Some(v) if ty == "password" => "\u{2022}".repeat(v.chars().count()),
+                                    Some(v) => v.to_string(),
+                                    None => {
+                                        inner.color = Color::rgb(117, 117, 117);
+                                        e.attr("placeholder").unwrap_or("").to_string()
+                                    }
+                                };
+                                b.children.push(self.text_box(&Rc::new(inner), Some(node), if shown.is_empty() { "\u{A0}" } else { &shown }));
+                                b
+                            }
+                        }
+                    }
+                    "select" => {
+                        let opts: Vec<NodeId> = dom.descendants(node).into_iter().filter(|&n| dom.tag(n) == "option").collect();
+                        let chosen = opts.iter().copied().find(|&o| dom.element(o).unwrap().attr("selected").is_some()).or(opts.first().copied());
+                        let label = chosen.map(|o| dom.text_content(o)).unwrap_or_default();
+                        let mut b = LBox::new(st.clone(), Some(node), Kind::Block);
+                        let inner = Rc::new(Style::inherit(&st));
+                        b.children.push(self.text_box(&inner, Some(node), &format!("{} \u{25BE}", label.trim())));
+                        b
+                    }
+                    "textarea" => {
+                        let cols: f32 = e.attr("cols").and_then(|s| s.parse().ok()).unwrap_or(20.0);
+                        let rows: f32 = e.attr("rows").and_then(|s| s.parse().ok()).unwrap_or(2.0);
+                        let sized = self.with_style(&st, |s| {
+                            if s.width.is_auto() {
+                                s.width = Size::Px((cols * s.font_size * 0.6).round());
+                            }
+                            if s.height.is_auto() {
+                                s.height = Size::Px((rows * s.font_size * 1.2).round());
+                            }
+                            s.overflow = Overflow::Hidden;
+                        });
+                        let mut b = LBox::new(sized, Some(node), Kind::Block);
+                        let inner = Rc::new(Style::inherit(&st));
+                        b.children.push(self.text_box(&inner, Some(node), &dom.text_content(node)));
+                        b
+                    }
+                    _ => {
+                        let kind = if st.display == Display::Inline { Kind::Inline } else { Kind::Block };
+                        let mut b = LBox::new(st.clone(), Some(node), kind);
+                        if let Some(ps) = self.styles.before.get(&node) {
+                            b.children.extend(self.pseudo(node, ps));
+                        }
+                        for &c in &dom.nodes[node].children {
+                            b.children.extend(self.build(c));
+                        }
+                        if let Some(ps) = self.styles.after.get(&node) {
+                            b.children.extend(self.pseudo(node, ps));
+                        }
+                        if st.display == Display::ListItem {
+                            if let Some(m) = self.marker_text(node, &st) {
+                                if st.list_style_inside {
+                                    let inner = Rc::new(Style::inherit(&st));
+                                    b.children.insert(0, self.text_box(&inner, Some(node), &format!("{m} ")));
+                                } else {
+                                    b.marker = Some(m);
+                                }
+                            }
+                        }
+                        if matches!(tag, "td" | "th") {
+                            b.colspan = e.attr("colspan").and_then(|s| s.trim().parse().ok()).unwrap_or(1).clamp(1, 1000);
+                            b.rowspan = e.attr("rowspan").and_then(|s| s.trim().parse().ok()).unwrap_or(1).clamp(1, 1000);
+                        }
+                        b
+                    }
+                };
+                self.fixup(&mut b);
+                vec![b]
+            }
+            _ => Vec::new(),
+        }
+    }
+
+    fn pseudo(&self, node: NodeId, ps: &Rc<Style>) -> Vec<LBox> {
+        let mut text = String::new();
+        for item in ps.content.as_deref().unwrap_or(&[]) {
+            match item {
+                ContentItem::Str(s) => text.push_str(s),
+                ContentItem::Attr(a) => text.push_str(self.dom.element(node).and_then(|e| e.attr(a)).unwrap_or("")),
+            }
+        }
+        let kind = if ps.display == Display::Inline { Kind::Inline } else { Kind::Block };
+        let mut b = LBox::new(ps.clone(), Some(node), kind);
+        if !text.is_empty() {
+            let inner = Rc::new(Style::inherit(ps));
+            b.children.push(self.text_box(&inner, Some(node), &text));
+        }
+        self.fixup(&mut b);
+        vec![b]
+    }
+
+    fn anon(&self, parent: &Rc<Style>, display: Display) -> LBox {
+        let mut s = Style::inherit(parent);
+        s.display = display;
+        // Anonymous boxes must not repeat the decoration of their parent.
+        s.text_decoration = parent.text_decoration;
+        LBox::new(Rc::new(s), None, Kind::Block)
+    }
+
+    /// Normalise children so that layout sees well-formed block / inline / table structure.
+    fn fixup(&self, b: &mut LBox) {
+        if matches!(b.kind, Kind::Text(_) | Kind::Br | Kind::Replaced(_)) {
+            return;
+        }
+        let disp = b.style.display;
+
+        // Tables: dissolve row groups, wrap stray content so children are captions and rows of cells.
+        if matches!(disp, Display::Table | Display::InlineTable) {
+            let kids = std::mem::take(&mut b.children);
+            let (mut head, mut body, mut foot, mut caps): (Vec<LBox>, Vec<LBox>, Vec<LBox>, Vec<LBox>) = (vec![], vec![], vec![], vec![]);
+            let mut loose: Vec<LBox> = Vec::new();
+            let flush = |loose: &mut Vec<LBox>, body: &mut Vec<LBox>, me: &Builder, st: &Rc<Style>| {
+                if !loose.is_empty() {
+                    let mut row = me.anon(st, Display::TableRow);
+                    row.children = std::mem::take(loose);
+                    body.push(row);
+                }
+            };
+            for c in kids {
+                if matches!(&c.kind, Kind::Text(t) if t.trim().is_empty()) {
+                    continue;
+                }
+                match c.style.display {
+                    Display::TableCaption => caps.push(c),
+                    Display::TableRow => {
+                        flush(&mut loose, &mut body, self, &b.style);
+                        body.push(c)
+                    }
+                    Display::TableRowGroup | Display::TableHeaderGroup | Display::TableFooterGroup => {
+                        flush(&mut loose, &mut body, self, &b.style);
+                        let target = match c.style.display {
+                            Display::TableHeaderGroup => &mut head,
+                            Display::TableFooterGroup => &mut foot,
+                            _ => &mut body,
+                        };
+                        let mut gl: Vec<LBox> = Vec::new();
+                        for r in c.children {
+                            if matches!(&r.kind, Kind::Text(t) if t.trim().is_empty()) {
+                                continue;
+                            }
+                            if r.style.display == Display::TableRow {
+                                flush(&mut gl, target, self, &c.style);
+                                target.push(r);
+                            } else {
+                                gl.push(r);
+                            }
+                        }
+                        flush(&mut gl, target, self, &c.style);
+                    }
+                    Display::TableColumn | Display::TableColumnGroup => {}
+                    _ => loose.push(c),
+                }
+            }
+            flush(&mut loose, &mut body, self, &b.style);
+            let mut rows = head;
+            rows.append(&mut body);
+            rows.append(&mut foot);
+            for row in &mut rows {
+                let cells = std::mem::take(&mut row.children);
+                let mut run: Vec<LBox> = Vec::new();
+                for c in cells {
+                    if c.style.display == Display::TableCell {
+                        if run.iter().any(|x| !matches!(&x.kind, Kind::Text(t) if t.trim().is_empty())) {
+                            let mut cell = self.anon(&row.style, Display::TableCell);
+                            cell.children = std::mem::take(&mut run);
+                            self.fixup(&mut cell);
+                            row.children.push(cell);
+                        }
+                        run.clear();
+                        row.children.push(c);
+                    } else {
+                        run.push(c);
+                    }
+                }
+                if run.iter().any(|x| !matches!(&x.kind, Kind::Text(t) if t.trim().is_empty())) {
+                    let mut cell = self.anon(&row.style, Display::TableCell);
+                    cell.children = run;
+                    self.fixup(&mut cell);
+                    row.children.push(cell);
+                }
+            }
+            b.children = caps;
+            b.children.append(&mut rows);
+            return;
+        }
+        if matches!(disp, Display::TableRow | Display::TableRowGroup | Display::TableHeaderGroup | Display::TableFooterGroup) {
+            return; // handled by the enclosing table
+        }
+
+        // Table parts without a table get an anonymous one.
+        if b.children.iter().any(|c| table_part(c.style.display) && !c.out_of_flow() && !matches!(c.kind, Kind::Text(_))) {
+            let kids = std::mem::take(&mut b.children);
+            let mut run: Vec<LBox> = Vec::new();
+            let inline_parent = matches!(b.kind, Kind::Inline);
+            let mut close = |run: &mut Vec<LBox>, out: &mut Vec<LBox>, me: &Builder, st: &Rc<Style>| {
+                if !run.is_empty() {
+                    let mut t = me.anon(st, if inline_parent { Display::InlineTable } else { Display::Table });
+                    t.children = std::mem::take(run);
+                    me.fixup(&mut t);
+                    out.push(t);
+                }
+            };
+            let mut out = Vec::new();
+            for c in kids {
+                let is_part = table_part(c.style.display) && !c.out_of_flow() && !matches!(c.kind, Kind::Text(_));
+                let ws = matches!(&c.kind, Kind::Text(t) if t.trim().is_empty());
+                if is_part || (ws && !run.is_empty()) {
+                    run.push(c);
+                } else {
+                    close(&mut run, &mut out, self, &b.style);
+                    out.push(c);
+                }
+            }
+            close(&mut run, &mut out, self, &b.style);
+            b.children = out;
+        }
+
+        let has_block = b.children.iter().any(|c| c.block_level() && !c.out_of_flow());
+        if matches!(b.kind, Kind::Inline) {
+            if has_block {
+                // A block inside an inline: promote the inline to a block container.
+                b.style = self.with_style(&b.style, |s| s.display = Display::Block);
+                b.kind = Kind::Block;
+            } else {
+                return;
+            }
+        }
+        if !has_block {
+            return;
+        }
+        let kids = std::mem::take(&mut b.children);
+        let mut run: Vec<LBox> = Vec::new();
+        let mut out: Vec<LBox> = Vec::new();
+        let close = |run: &mut Vec<LBox>, out: &mut Vec<LBox>, me: &Builder, st: &Rc<Style>| {
+            if run.is_empty() {
+                return;
+            }
+            let meaningful = run.iter().any(|c| !c.out_of_flow() && !matches!(&c.kind, Kind::Text(t) if t.chars().all(|ch| ch.is_ascii_whitespace())));
+            if meaningful {
+                let mut a = me.anon(st, Display::Block);
+                a.children = std::mem::take(run);
+                out.push(a);
+            } else {
+                out.extend(run.drain(..).filter(|c| c.out_of_flow()));
+            }
+        };
+        for c in kids {
+            if c.block_level() && !c.out_of_flow() {
+                close(&mut run, &mut out, self, &b.style);
+                out.push(c);
+            } else {
+                run.push(c);
+            }
+        }
+        close(&mut run, &mut out, self, &b.style);
+        b.children = out;
+    }
+}
+
+// ───────────────────────────── floats ─────────────────────────────
+
+#[derive(Default)]
+pub struct Floats {
+    left: Vec<[f32; 4]>,
+    right: Vec<[f32; 4]>,
+    last_top: f32,
+}
+
+impl Floats {
+    fn new() -> Floats {
+        Floats { left: Vec::new(), right: Vec::new(), last_top: f32::MIN }
+    }
+    fn band(&self, y: f32, h: f32, x0: f32, x1: f32) -> (f32, f32) {
+        let (mut l, mut r) = (x0, x1);
+        let y1 = y + h.max(0.01);
+        for f in &self.left {
+            if f[3] > y && f[1] < y1 && f[2] > f[0] {
+                l = l.max(f[2]);
+            }
+        }
+        for f in &self.right {
+            if f[3] > y && f[1] < y1 && f[2] > f[0] {
+                r = r.min(f[0]);
+            }
+        }
+        (l, r)
+    }
+    fn next_y(&self, y: f32) -> Option<f32> {
+        self.left.iter().chain(&self.right).map(|f| f[3]).filter(|&b| b > y).min_by(|a, b| a.total_cmp(b))
+    }
+    fn clear_y(&self, c: Clear) -> f32 {
+        let mut y = f32::MIN;
+        if matches!(c, Clear::Left | Clear::Both) {
+            for f in &self.left {
+                y = y.max(f[3]);
+            }
+        }
+        if matches!(c, Clear::Right | Clear::Both) {
+            for f in &self.right {
+                y = y.max(f[3]);
+            }
+        }
+        y
+    }
+    fn bottom(&self) -> f32 {
+        self.left.iter().chain(&self.right).map(|f| f[3]).fold(f32::MIN, f32::max)
+    }
+    fn any(&self) -> bool {
+        !self.left.is_empty() || !self.right.is_empty()
+    }
+}
+
+// ───────────────────────────── layout ─────────────────────────────
+
+fn split(m: f32) -> (f32, f32) {
+    if m >= 0.0 { (m, 0.0) } else { (0.0, m) }
+}
+fn merge(a: (f32, f32), b: (f32, f32)) -> (f32, f32) {
+    (a.0.max(b.0), a.1.min(b.1))
+}
+fn sum(m: (f32, f32)) -> f32 {
+    m.0 + m.1
+}
+
+pub fn shift(b: &mut LBox, dx: f32, dy: f32) {
+    if dx == 0.0 && dy == 0.0 {
+        return;
+    }
+    b.x += dx;
+    b.y += dy;
+    b.static_pos.0 += dx;
+    b.static_pos.1 += dy;
+    if let Some(bl) = &mut b.baseline {
+        *bl += dy;
+    }
+    for c in &mut b.children {
+        shift(c, dx, dy);
+    }
+    for l in &mut b.lines {
+        l.y += dy;
+        l.baseline += dy;
+        for f in &mut l.frags {
+            f.x += dx;
+            f.y += dy;
+            if let FragKind::Atomic(a) = &mut f.kind {
+                shift(a, dx, dy);
+            }
+        }
+    }
+}
+
+enum Item {
+    Text(String, Rc<Style>, Option<NodeId>),
+    Start(Rc<Style>, Option<NodeId>),
+    End,
+    Atomic(LBox),
+    Float(LBox),
+    Abs(LBox),
+    Br(Rc<Style>),
+}
+
+fn flatten(children: Vec<LBox>, out: &mut Vec<Item>) {
+    for c in children {
+        match c.kind {
+            Kind::Text(t) => out.push(Item::Text(t, c.style, c.node)),
+            Kind::Br => out.push(Item::Br(c.style)),
+            Kind::Inline if !c.out_of_flow() => {
+                out.push(Item::Start(c.style, c.node));
+                flatten(c.children, out);
+                out.push(Item::End);
+            }
+            _ => {
+                if c.style.is_abs() {
+                    out.push(Item::Abs(c))
+                } else if c.style.float != Float::None {
+                    out.push(Item::Float(c))
+                } else {
+                    out.push(Item::Atomic(c))
+                }
+            }
+        }
+    }
+}
+
+struct Open {
+    style: Rc<Style>,
+    node: Option<NodeId>,
+    start_x: f32,
+    frag_idx: usize,
+    left_edge: bool,
+    shift: f32,
+    metrics: (f32, f32, f32, f32), // asc, desc (with half-leading), font ascent, font descent
+}
+
+struct Ifc {
+    frags: Vec<Frag>,
+    x: f32,
+    y: f32,
+    left: f32,
+    right: f32,
+    has_content: bool,
+    last_space: bool,
+    trail_w: f32,
+    open: Vec<Open>,
+    lines: Vec<Line>,
+    bx: f32,
+    bw: f32,
+    strut: (f32, f32),
+    align: TextAlign,
+    deferred: Vec<LBox>,
+    oof: Vec<LBox>,
+    cb_h: Option<f32>,
+    shift: f32,
+}
+
+enum Seg<'a> {
+    Word(&'a str),
+    Space,
+    Pre(&'a str),
+    Newline,
+}
+
+fn segments(text: &str, ws: WhiteSpace) -> Vec<Seg<'_>> {
+    let collapse = matches!(ws, WhiteSpace::Normal | WhiteSpace::Nowrap | WhiteSpace::PreLine);
+    let keep_nl = !matches!(ws, WhiteSpace::Normal | WhiteSpace::Nowrap);
+    let mut out = Vec::new();
+    let b = text.as_bytes();
+    let mut i = 0;
+    while i < b.len() {
+        let c = b[i];
+        if c == b'\n' && keep_nl {
+            out.push(Seg::Newline);
+            i += 1;
+        } else if c == b'\r' && keep_nl {
+            i += 1;
+        } else if matches!(c, b' ' | b'\t' | b'\n' | b'\r' | 0x0C) {
+            let s = i;
+            while i < b.len() && matches!(b[i], b' ' | b'\t' | 0x0C) || (i < b.len() && !keep_nl && matches!(b[i], b'\n' | b'\r')) {
+                i += 1;
+            }
+            if collapse {
+                out.push(Seg::Space);
+            } else {
+                out.push(Seg::Pre(&text[s..i]));
+            }
+        } else {
+            let s = i;
+            while i < b.len() && !matches!(b[i], b' ' | b'\t' | b'\n' | b'\r' | 0x0C) {
+                i += 1;
+            }
+            out.push(Seg::Word(&text[s..i]));
+        }
+    }
+    out
+}
+
+fn transform(text: &str, t: TextTransform) -> std::borrow::Cow<'_, str> {
+    match t {
+        TextTransform::None => text.into(),
+        TextTransform::Uppercase => text.to_uppercase().into(),
+        TextTransform::Lowercase => text.to_lowercase().into(),
+        TextTransform::Capitalize => {
+            let mut out = String::with_capacity(text.len());
+            let mut start = true;
+            for c in text.chars() {
+                if start && c.is_alphabetic() {
+                    out.extend(c.to_uppercase());
+                    start = false;
+                } else {
+                    out.push(c);
+                    if c.is_whitespace() {
+                        start = true;
+                    }
+                }
+            }
+            out.into()
+        }
+    }
+}
+
+pub struct Lay<'a> {
+    pub fonts: &'a mut Fonts,
+    pub vw: f32,
+    pub vh: f32,
+    font_cache: HashMap<(usize, bool, bool), usize>,
+}
+
+impl<'a> Lay<'a> {
+    pub fn new(fonts: &'a mut Fonts, vw: f32, vh: f32) -> Lay<'a> {
+        Lay { fonts, vw, vh, font_cache: HashMap::new() }
+    }
+
+    pub fn font_for(&mut self, st: &Style) -> usize {
+        let key = (Rc::as_ptr(&st.font_family) as *const u8 as usize, st.font_weight >= 600, st.italic);
+        if let Some(&f) = self.font_cache.get(&key) {
+            return f;
+        }
+        let f = self.fonts.resolve(&st.font_family, st.font_weight, st.italic);
+        self.font_cache.insert(key, f);
+        f
+    }
+
+    fn text_width(&mut self, st: &Style, font: usize, text: &str) -> f32 {
+        let mut w = self.fonts.measure(font, st.font_size, text);
+        if st.letter_spacing != 0.0 {
+            w += st.letter_spacing * text.chars().count() as f32;
+        }
+        w
+    }
+
+    /// (asc, desc) including half-leading, plus raw font ascent and descent.
+    fn metrics(&mut self, st: &Style) -> (f32, f32, f32, f32) {
+        let f = self.font_for(st);
+        let face = self.fonts.face(f);
+        let (a, d) = (face.ascent * st.font_size, face.descent * st.font_size);
+        let normal = a + d + face.line_gap * st.font_size;
+        let lh = st.line_height_px(normal);
+        let hl = (lh - (a + d)) / 2.0;
+        (a + hl, d + hl, a, d)
+    }
+
+    pub fn layout_root(&mut self, root: &mut LBox) {
+        let mut fl = Floats::new();
+        let (vw, vh) = (self.vw, self.vh);
+        root.forced_h = Some(vh);
+        self.layout_block(root, 0.0, vw, Some(vh), 0.0, &mut fl, None);
+        self.finalize(root, (0.0, 0.0, vw, vh), Some(vh));
+    }
+
+    fn replaced_size(&self, b: &LBox) -> (f32, f32) {
+        match &b.kind {
+            Kind::Replaced(Replaced::Image(Some(i))) => (i.w as f32, i.h as f32),
+            Kind::Replaced(Replaced::Image(None)) => (0.0, 0.0),
+            Kind::Replaced(Replaced::Checkbox(_)) | Kind::Replaced(Replaced::Radio(_)) => (13.0, 13.0),
+            Kind::Replaced(Replaced::Empty) => (300.0, 150.0),
+            _ => (0.0, 0.0),
+        }
+    }
+
+    fn spec_width(&self, b: &LBox, cb_w: f32) -> Option<f32> {
+        let st = &b.style;
+        st.width.resolve(cb_w).map(|w| if st.border_box { (w - self.px_hextra(st, cb_w)).max(0.0) } else { w })
+    }
+    fn px_hextra(&self, st: &Style, cb_w: f32) -> f32 {
+        st.padding[1].or0(cb_w) + st.padding[3].or0(cb_w) + st.bw(1) + st.bw(3)
+    }
+    fn px_vextra(&self, st: &Style, cb_w: f32) -> f32 {
+        st.padding[0].or0(cb_w) + st.padding[2].or0(cb_w) + st.bw(0) + st.bw(2)
+    }
+    fn clamp_w(&self, st: &Style, w: f32, cb_w: f32) -> f32 {
+        let adj = if st.border_box { self.px_hextra(st, cb_w) } else { 0.0 };
+        let mut w = w;
+        if let Some(mx) = st.max_width.resolve(cb_w) {
+            w = w.min((mx - adj).max(0.0));
+        }
+        if let Some(mn) = st.min_width.resolve(cb_w) {
+            w = w.max(mn - adj);
+        }
+        w.max(0.0)
+    }
+
+    // ── intrinsic widths ──
+
+    /// Min/max content widths of the box's margin box.
+    fn intrinsic_outer(&mut self, b: &LBox) -> (f32, f32) {
+        let st = b.style.clone();
+        let extra = self.px_hextra(&st, 0.0) + st.margin[1].or0(0.0) + st.margin[3].or0(0.0);
+        let (mut mn, mut mx) = match st.width {
+            Size::Px(w) if !b.is_table() => {
+                let w = if st.border_box { (w - self.px_hextra(&st, 0.0)).max(0.0) } else { w };
+                (w, w)
+            }
+            _ => self.intrinsic_content(b),
+        };
+        if let Size::Px(m) = st.max_width {
+            mn = mn.min(m);
+            mx = mx.min(m);
+        }
+        if let Size::Px(m) = st.min_width {
+            mn = mn.max(m);
+            mx = mx.max(m);
+        }
+        (mn + extra, mx + extra)
+    }
+
+    fn intrinsic_content(&mut self, b: &LBox) -> (f32, f32) {
+        if b.is_replaced() {
+            let (w, h) = self.replaced_size(b);
+            let w = match (b.style.width, b.style.height) {
+                (Size::Px(w), _) => w,
+                (_, Size::Px(sh)) if h > 0.0 => sh * w / h,
+                _ => w,
+            };
+            return (w, w);
+        }
+        if b.is_table() {
+            let (cols, spacing) = self.table_columns(b);
+            let n = cols.len() as f32;
+            let sp = if n > 0.0 { spacing * (n + 1.0) } else { 0.0 };
+            let mn: f32 = cols.iter().map(|c| c.0).sum::<f32>() + sp;
+            let mx: f32 = cols.iter().map(|c| c.1).sum::<f32>() + sp;
+            let mn = match b.style.width {
+                Size::Px(w) => mn.max(w),
+                _ => mn,
+            };
+            return (mn, mx.max(mn));
+        }
+        if b.inline_content() {
+            let mut s = Intr::default();
+            self.inline_intrinsic(&b.children, &mut s);
+            s.end_line();
+            return (s.min, s.max);
+        }
+        let (mut mn, mut mx) = (0.0f32, 0.0f32);
+        let mut float_run = 0.0f32;
+        for c in &b.children {
+            if c.style.is_abs() {
+                continue;
+            }
+            let (a, z) = self.intrinsic_outer(c);
+            mn = mn.max(a);
+            if c.style.float != Float::None {
+                float_run += z;
+                mx = mx.max(float_run);
+            } else {
+                float_run = 0.0;
+                mx = mx.max(z);
+            }
+        }
+        (mn, mx)
+    }
+
+    fn inline_intrinsic(&mut self, children: &[LBox], s: &mut Intr) {
+        for c in children {
+            match &c.kind {
+                Kind::Text(t) => {
+                    let st = c.style.clone();
+                    let font = self.font_for(&st);
+                    let wrap = !matches!(st.white_space, WhiteSpace::Nowrap | WhiteSpace::Pre);
+                    let text = transform(t, st.text_transform);
+                    let sw = self.fonts.advance(font, st.font_size, ' ') + st.word_spacing + st.letter_spacing;
+                    for seg in segments(&text, st.white_space) {
+                        match seg {
+                            Seg::Word(w) => {
+                                let ww = self.text_width(&st, font, w);
+                                s.add(ww);
+                            }
+                            Seg::Space => s.space(sw, wrap),
+                            Seg::Pre(p) => {
+                                let ww = self.text_width(&st, font, p);
+                                s.add(ww);
+                                if wrap {
+                                    s.break_op();
+                                }
+                            }
+                            Seg::Newline => s.end_line(),
+                        }
+                    }
+                }
+                Kind::Br => s.end_line(),
+                Kind::Inline if !c.out_of_flow() => {
+                    let st = &c.style;
+                    s.add(st.margin[3].or0(0.0) + st.bw(3) + st.padding[3].or0(0.0));
+                    self.inline_intrinsic(&c.children, s);
+                    s.add(st.margin[1].or0(0.0) + st.bw(1) + st.padding[1].or0(0.0));
+                }
+                _ => {
+                    if c.style.is_abs() {
+                        continue;
+                    }
+                    let (a, z) = self.intrinsic_outer(c);
+                    s.break_op();
+                    s.min = s.min.max(a);
+                    s.pending_space = 0.0_f32.max(s.pending_space);
+                    s.line += s.pending_space + z;
+                    s.pending_space = 0.0;
+                    s.started = true;
+                    s.break_op();
+                }
+            }
+        }
+    }
+
+    // ── block layout ──
+
+    fn top_margin(&mut self, c: &LBox, cw: f32) -> (f32, f32) {
+        let own = split(c.style.margin[0].or0(cw));
+        if c.bfc_root() || c.is_replaced() || c.is_table() || c.p[0] != 0.0 {
+            return own;
+        }
+        let st = &c.style;
+        if st.padding[0].or0(cw) != 0.0 || st.bw(0) != 0.0 || c.inline_content() {
+            return own;
+        }
+        match c.children.iter().find(|k| !k.out_of_flow()) {
+            Some(k) if k.style.clear == Clear::None => merge(own, self.top_margin(k, cw)),
+            _ => own,
+        }
+    }
+
+    /// Lay out a block-level box whose border-box top edge is at `y`.
+    #[allow(clippy::too_many_arguments)]
+    fn layout_block(&mut self, b: &mut LBox, cb_x: f32, cb_w: f32, cb_h: Option<f32>, y: f32, fl: &mut Floats, forced_w: Option<f32>) {
+        let st = b.style.clone();
+        for i in 0..4 {
+            b.p[i] = st.padding[i].or0(cb_w);
+            b.b[i] = st.bw(i);
+        }
+        let extras = b.hextra();
+        let mut ml = st.margin[3].or0(cb_w);
+        let mut mr = st.margin[1].or0(cb_w);
+        let in_flow_block = forced_w.is_none() && !b.out_of_flow() && b.block_level();
+        let replaced = b.is_replaced();
+        let is_table = b.is_table();
+
+        let spec_h = b.forced_h.or_else(|| match st.height {
+            Size::Auto => None,
+            Size::Px(h) => Some(h),
+            Size::Pct(p) => cb_h.map(|c| c * p / 100.0),
+        }
+        .map(|h| if st.border_box { (h - self.px_vextra(&st, cb_w)).max(0.0) } else { h }));
+
+        let mut definite = true;
+        let mut w = if replaced {
+            let (iw, ih) = self.replaced_size(b);
+            match (self.spec_width(b, cb_w), spec_h) {
+                (Some(w), _) => w,
+                (None, Some(h)) if ih > 0.0 => h * iw / ih,
+                _ => iw,
+            }
+        } else if let Some(w) = forced_w {
+            w
+        } else if is_table {
+            let (mn, mx) = self.intrinsic_content(b);
+            let avail = (cb_w - extras - ml - mr).max(0.0);
+            match self.spec_width(b, cb_w) {
+                Some(w) => w.max(mn),
+                None => mx.min(avail).max(mn),
+            }
+        } else {
+            match self.spec_width(b, cb_w) {
+                Some(w) => w,
+                None => {
+                    definite = false;
+                    cb_w - extras - ml - mr
+                }
+            }
+        };
+        if forced_w.is_none() || replaced {
+            w = self.clamp_w(&st, w, cb_w);
+        }
+        if in_flow_block && (definite || w + extras + ml + mr != cb_w) {
+            let rem = cb_w - w - extras;
+            let (la, ra) = (st.margin[3].is_auto(), st.margin[1].is_auto());
+            if la && ra {
+                ml = (rem / 2.0).max(0.0);
+                mr = rem - ml;
+            } else if la {
+                ml = rem - mr;
+            } else {
+                mr = rem - ml;
+            }
+        }
+        b.m = [st.margin[0].or0(cb_w), mr, st.margin[2].or0(cb_w), ml];
+        b.mb = split(b.m[2]);
+        b.w = w;
+        b.x = cb_x + ml + b.b[3] + b.p[3];
+        b.y = y + b.b[0] + b.p[0];
+
+        if replaced {
+            let (iw, ih) = self.replaced_size(b);
+            b.h = spec_h.unwrap_or(if iw > 0.0 { w * ih / iw } else { ih });
+        } else if is_table {
+            let h = self.layout_table(b, spec_h);
+            b.h = spec_h.map_or(h, |s| s.max(h));
+        } else {
+            let root = b.bfc_root();
+            let mut own = Floats::new();
+            let flr: &mut Floats = if root { &mut own } else { fl };
+            let content_h = if b.inline_content() { self.layout_inline(b, spec_h, flr) } else { self.layout_block_children(b, spec_h, flr) };
+            let mut h = content_h;
+            if root && own.any() {
+                h = h.max(own.bottom() - b.y);
+            }
+            b.h = spec_h.unwrap_or(h);
+        }
+        // min/max height
+        let adj = if st.border_box { self.px_vextra(&st, cb_w) } else { 0.0 };
+        let res = |s: Size| match s {
+            Size::Px(v) => Some(v - adj),
+            Size::Pct(p) => cb_h.map(|c| c * p / 100.0 - adj),
+            Size::Auto => None,
+        };
+        if b.forced_h.is_none() {
+            if let Some(mx) = res(st.max_height) {
+                b.h = b.h.min(mx.max(0.0));
+            }
+            if let Some(mn) = res(st.min_height) {
+                b.h = b.h.max(mn);
+            }
+        }
+        if replaced {
+            b.baseline = None;
+        }
+    }
+
+    fn layout_block_children(&mut self, b: &mut LBox, spec_h: Option<f32>, fl: &mut Floats) -> f32 {
+        let st = b.style.clone();
+        let root = b.bfc_root();
+        let top_through = !root && b.p[0] == 0.0 && b.b[0] == 0.0;
+        let (cx, cw) = (b.x, b.w);
+        let mut y = b.y;
+        let mut pending = (0.0f32, 0.0f32);
+        let mut first = true;
+        let mut children = std::mem::take(&mut b.children);
+        for c in &mut children {
+            if c.style.is_abs() {
+                c.static_pos = (cx, y + sum(pending));
+                continue;
+            }
+            if c.style.float != Float::None {
+                let fy = if first && top_through { y } else { y + sum(pending) };
+                self.layout_float(c, cx, cw, spec_h, fy, fl);
+                continue;
+            }
+            let cmt = self.top_margin(c, cw);
+            let m = merge(pending, cmt);
+            let mut top = if first && top_through { y } else { y + sum(m) };
+            if c.style.clear != Clear::None {
+                let cy = fl.clear_y(c.style.clear);
+                if cy > top {
+                    top = cy;
+                }
+            }
+            // Blocks that establish a formatting context must not overlap floats.
+            if (c.bfc_root() || c.is_replaced()) && fl.any() {
+                let need = match c.style.width {
+                    Size::Px(w) => w + self.px_hextra(&c.style, cw),
+                    _ => 0.0,
+                };
+                loop {
+                    let (l, r) = fl.band(top, 1.0, cx, cx + cw);
+                    if (l == cx && r == cx + cw) || r - l >= need.max(1.0) {
+                        if l > cx || r < cx + cw {
+                            // Lay out in the narrowed band.
+                            self.layout_block(c, l, r - l, spec_h, top, fl, None);
+                        } else {
+                            self.layout_block(c, cx, cw, spec_h, top, fl, None);
+                        }
+                        break;
+                    }
+                    match fl.next_y(top) {
+                        Some(ny) => top = ny,
+                        None => {
+                            self.layout_block(c, cx, cw, spec_h, top, fl, None);
+                            break;
+                        }
+                    }
+                }
+            } else {
+                self.layout_block(c, cx, cw, spec_h, top, fl, None);
+            }
+            let bottom = c.y + c.h + c.p[2] + c.b[2];
+            let border_top = c.y - c.p[0] - c.b[0];
+            let collapsing = bottom == border_top && c.lines.is_empty() && !c.bfc_root() && c.style.height.is_auto() && !c.is_replaced();
+            if collapsing {
+                pending = merge(m, c.mb);
+            } else {
+                y = bottom;
+                pending = c.mb;
+                first = false;
+            }
+            if b.baseline.is_none() || c.baseline.is_some() {
+                b.baseline = c.baseline.or(b.baseline);
+            }
+        }
+        b.children = children;
+        let bottom_through = !root && st.height.is_auto() && b.forced_h.is_none() && b.p[2] == 0.0 && b.b[2] == 0.0 && st.min_height == Size::Px(0.0);
+        if bottom_through {
+            b.mb = merge(pending, split(b.m[2]));
+            y - b.y
+        } else {
+            y + sum(pending) - b.y
+        }
+    }
+
+    fn shrink_width(&mut self, c: &LBox, cw: f32) -> Option<f32> {
+        if c.is_replaced() || c.is_table() {
+            return None;
+        }
+        Some(match self.spec_width(c, cw) {
+            Some(w) => self.clamp_w(&c.style, w, cw),
+            None => {
+                let (mn, mx) = self.intrinsic_content(c);
+                let st = &c.style;
+                let avail = cw - self.px_hextra(st, cw) - st.margin[1].or0(cw) - st.margin[3].or0(cw);
+                self.clamp_w(st, mx.min(avail.max(mn)), cw)
+            }
+        })
+    }
+
+    fn layout_float(&mut self, c: &mut LBox, cx: f32, cw: f32, cb_h: Option<f32>, y_min: f32, fl: &mut Floats) {
+        let fw = self.shrink_width(c, cw);
+        let mut inner = Floats::new();
+        self.layout_block(c, 0.0, cw, cb_h, 0.0, &mut inner, fw);
+        let mw = c.w + c.hextra() + c.m[1] + c.m[3];
+        let mh = c.h + c.p[0] + c.p[2] + c.b[0] + c.b[2] + c.m[0] + c.m[2];
+        let mut y = y_min.max(fl.last_top);
+        if c.style.clear != Clear::None {
+            y = y.max(fl.clear_y(c.style.clear));
+        }
+        let (l, r) = loop {
+            let (l, r) = fl.band(y, mh, cx, cx + cw);
+            if r - l >= mw - 0.01 || (l <= cx && r >= cx + cw) {
+                break (l, r);
+            }
+            match fl.next_y(y) {
+                Some(ny) => y = ny,
+                None => break (l, r),
+            }
+        };
+        let x = if c.style.float == Float::Left { l } else { r - mw };
+        shift(c, x, y + c.m[0]);
+        let rect = [x, y, x + mw, y + mh];
+        if c.style.float == Float::Left { fl.left.push(rect) } else { fl.right.push(rect) }
+        fl.last_top = y;
+    }
+
+    // ── inline layout ──
+
+    fn new_band(&self, ifc: &mut Ifc, fl: &Floats) {
+        let (l, r) = fl.band(ifc.y, ifc.strut.0 + ifc.strut.1, ifc.bx, ifc.bx + ifc.bw);
+        ifc.left = l;
+        ifc.right = r;
+    }
+
+    fn finish_line(&mut self, ifc: &mut Ifc, fl: &mut Floats, forced: bool) {
+        // Drop a collapsible trailing space.
+        if ifc.last_space && ifc.trail_w > 0.0 {
+            if let Some(f) = ifc.frags.last_mut() {
+                if let FragKind::Text { text, .. } = &mut f.kind {
+                    if text.ends_with(' ') {
+                        text.pop();
+                        f.w -= ifc.trail_w;
+                        ifc.x -= ifc.trail_w;
+                        if text.is_empty() {
+                            ifc.frags.pop();
+                        }
+                    }
+                }
+            }
+        }
+        ifc.trail_w = 0.0;
+        ifc.last_space = true;
+        if !ifc.has_content && !forced {
+            return;
+        }
+        // Emit pieces for inline boxes still open at the end of this line.
+        for i in (0..ifc.open.len()).rev() {
+            let o = &mut ifc.open[i];
+            let st = o.style.clone();
+            let w = ifc.x - o.start_x;
+            let frag = Frag {
+                x: o.start_x,
+                y: 0.0,
+                w,
+                h: o.metrics.2 + o.metrics.3,
+                style: st,
+                node: o.node,
+                kind: FragKind::Box { left: o.left_edge, right: false },
+                asc: o.metrics.0,
+                desc: o.metrics.1,
+                shift: o.shift,
+                font_asc: o.metrics.2,
+                valign: VAlignC::Baseline,
+            };
+            let idx = o.frag_idx.min(ifc.frags.len());
+            o.start_x = 0.0;
+            o.frag_idx = 0;
+            o.left_edge = false;
+            ifc.frags.insert(idx, frag);
+        }
+        let mut frags = std::mem::take(&mut ifc.frags);
+        let (mut asc, mut desc) = ifc.strut;
+        for f in &frags {
+            if matches!(f.valign, VAlignC::Top | VAlignC::Bottom) {
+                continue;
+            }
+            asc = asc.max(f.asc - f.shift);
+            desc = desc.max(f.desc + f.shift);
+        }
+        let mut h = asc + desc;
+        for f in &frags {
+            if matches!(f.valign, VAlignC::Top | VAlignC::Bottom) {
+                let fh = f.asc + f.desc;
+                if fh > h {
+                    if f.valign == VAlignC::Top {
+                        desc += fh - h;
+                    } else {
+                        asc += fh - h;
+                    }
+                    h = fh;
+                }
+            }
+        }
+        let baseline = ifc.y + asc;
+        let avail = ifc.right - ifc.left;
+        let off = match ifc.align {
+            TextAlign::Right => (avail - ifc.x).max(0.0),
+            TextAlign::Center => ((avail - ifc.x) / 2.0).max(0.0),
+            _ => 0.0,
+        };
+        for f in &mut frags {
+            f.x += ifc.left + off;
+            let base = match f.valign {
+                VAlignC::Top => ifc.y + f.asc,
+                VAlignC::Bottom => ifc.y + h - f.desc,
+                _ => baseline + f.shift,
+            };
+            match &mut f.kind {
+                FragKind::Text { .. } => {
+                    f.y = base - f.font_asc;
+                }
+                FragKind::Box { .. } => {
+                    let st = &f.style;
+                    let top = st.bw(0) + st.padding[0].or0(ifc.bw);
+                    let bot = st.bw(2) + st.padding[2].or0(ifc.bw);
+                    f.h += top + bot;
+                    f.y = base - f.font_asc - top;
+                }
+                FragKind::Atomic(a) => {
+                    let top = base - f.asc;
+                    f.y = top;
+                    shift(a, f.x, top + a.m[0]);
+                }
+            }
+        }
+        ifc.lines.push(Line { frags, y: ifc.y, h, baseline });
+        ifc.y += h;
+        ifc.x = 0.0;
+        ifc.has_content = false;
+        // Floats that did not fit beside the finished line go below it.
+        let deferred = std::mem::take(&mut ifc.deferred);
+        for mut c in deferred {
+            self.layout_float(&mut c, ifc.bx, ifc.bw, ifc.cb_h, ifc.y, fl);
+            ifc.oof.push(c);
+        }
+        self.new_band(ifc, fl);
+    }
+
+    /// Make room for `w` on the current line, wrapping or moving below floats as needed.
+    fn make_room(&mut self, ifc: &mut Ifc, fl: &mut Floats, w: f32, wrap: bool) {
+        if wrap && ifc.has_content && ifc.x + w > ifc.right - ifc.left + 0.01 {
+            self.finish_line(ifc, fl, false);
+        }
+        if !ifc.has_content && wrap {
+            // Nothing on the line yet: if floats make it too narrow, move down past them.
+            while ifc.x + w > ifc.right - ifc.left + 0.01 && (ifc.left > ifc.bx || ifc.right < ifc.bx + ifc.bw) {
+                match fl.next_y(ifc.y) {
+                    Some(ny) => {
+                        ifc.y = ny;
+                        self.new_band(ifc, fl);
+                    }
+                    None => break,
+                }
+            }
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn push_text(&mut self, ifc: &mut Ifc, s: &str, w: f32, st: &Rc<Style>, node: Option<NodeId>, font: usize, m: (f32, f32, f32, f32)) {
+        if let Some(f) = ifc.frags.last_mut() {
+            if let FragKind::Text { text, font: ff } = &mut f.kind {
+                if *ff == font && Rc::ptr_eq(&f.style, st) && f.node == node && (f.x + f.w - ifc.x).abs() < 0.01 {
+                    text.push_str(s);
+                    f.w += w;
+                    ifc.x += w;
+                    ifc.has_content = true;
+                    return;
+                }
+            }
+        }
+        let depth_shift = ifc.shift;
+        ifc.frags.push(Frag {
+            x: ifc.x,
+            y: 0.0,
+            w,
+            h: m.2 + m.3,
+            style: st.clone(),
+            node,
+            kind: FragKind::Text { text: s.to_string(), font },
+            asc: m.0,
+            desc: m.1,
+            shift: depth_shift,
+            font_asc: m.2,
+            valign: VAlignC::Baseline,
+        });
+        ifc.x += w;
+        ifc.has_content = true;
+    }
+
+    fn layout_inline(&mut self, b: &mut LBox, spec_h: Option<f32>, fl: &mut Floats) -> f32 {
+        let st = b.style.clone();
+        let mut items = Vec::new();
+        flatten(std::mem::take(&mut b.children), &mut items);
+        let sm = self.metrics(&st);
+        let mut ifc = Ifc {
+            frags: Vec::new(),
+            x: st.text_indent.or0(b.w),
+            y: b.y,
+            left: b.x,
+            right: b.x + b.w,
+            has_content: false,
+            last_space: true,
+            trail_w: 0.0,
+            open: Vec::new(),
+            lines: Vec::new(),
+            bx: b.x,
+            bw: b.w,
+            strut: (sm.0, sm.1),
+            align: st.text_align,
+            deferred: Vec::new(),
+            oof: Vec::new(),
+            cb_h: spec_h,
+            shift: 0.0,
+        };
+        self.new_band(&mut ifc, fl);
+
+        for item in items {
+            match item {
+                Item::Text(t, ts, node) => {
+                    let font = self.font_for(&ts);
+                    let m = self.metrics(&ts);
+                    let ws = ts.white_space;
+                    let wrap = !matches!(ws, WhiteSpace::Nowrap | WhiteSpace::Pre);
+                    let text = transform(&t, ts.text_transform);
+                    let sw = self.fonts.advance(font, ts.font_size, ' ') + ts.word_spacing + ts.letter_spacing;
+                    for seg in segments(&text, ws) {
+                        match seg {
+                            Seg::Word(w) => {
+                                let ww = self.text_width(&ts, font, w);
+                                self.make_room(&mut ifc, fl, ww, wrap);
+                                self.push_text(&mut ifc, w, ww, &ts, node, font, m);
+                                ifc.last_space = false;
+                                ifc.trail_w = 0.0;
+                            }
+                            Seg::Space => {
+                                if !ifc.last_space && (ifc.has_content || !ifc.frags.is_empty()) {
+                                    self.push_text(&mut ifc, " ", sw, &ts, node, font, m);
+                                    ifc.last_space = true;
+                                    ifc.trail_w = sw;
+                                }
+                            }
+                            Seg::Pre(p) => {
+                                let expanded = p.replace('\t', "        ");
+                                let ww = self.text_width(&ts, font, &expanded);
+                                self.push_text(&mut ifc, &expanded, ww, &ts, node, font, m);
+                                ifc.last_space = false;
+                                ifc.trail_w = 0.0;
+                            }
+                            Seg::Newline => {
+                                ifc.trail_w = 0.0;
+                                self.finish_line(&mut ifc, fl, true);
+                            }
+                        }
+                    }
+                }
+                Item::Br(_) => {
+                    self.finish_line(&mut ifc, fl, true);
+                }
+                Item::Start(s, node) => {
+                    let m = self.metrics(&s);
+                    let ml = s.margin[3].or0(b.w);
+                    let edge = s.bw(3) + s.padding[3].or0(b.w);
+                    let parent_fs = ifc.open.last().map(|o| o.style.font_size).unwrap_or(st.font_size);
+                    let own = match s.vertical_align {
+                        VAlignC::Sub => parent_fs * 0.2,
+                        VAlignC::Super => -parent_fs * 0.34,
+                        VAlignC::Px(v) => -v,
+                        VAlignC::Pct(p) => -(m.0 + m.1) * p / 100.0,
+                        VAlignC::Middle => -(parent_fs * 0.25) + (m.2 - m.3) / 2.0,
+                        _ => 0.0,
+                    };
+                    ifc.shift += own;
+                    ifc.open.push(Open { style: s, node, start_x: ifc.x + ml, frag_idx: ifc.frags.len(), left_edge: true, shift: ifc.shift, metrics: m });
+                    ifc.x += ml + edge;
+                    if ml + edge != 0.0 {
+                        ifc.has_content = true;
+                    }
+                }
+                Item::End => {
+                    if let Some(o) = ifc.open.pop() {
+                        let s = o.style.clone();
+                        let edge = s.padding[1].or0(b.w) + s.bw(1);
+                        ifc.x += edge;
+                        if edge != 0.0 {
+                            ifc.has_content = true;
+                        }
+                        let own = o.shift - ifc.open.last().map(|p| p.shift).unwrap_or(0.0);
+                        ifc.shift -= own;
+                        let frag = Frag {
+                            x: o.start_x,
+                            y: 0.0,
+                            w: ifc.x - o.start_x,
+                            h: o.metrics.2 + o.metrics.3,
+                            style: s.clone(),
+                            node: o.node,
+                            kind: FragKind::Box { left: o.left_edge, right: true },
+                            asc: o.metrics.0,
+                            desc: o.metrics.1,
+                            shift: o.shift,
+                            font_asc: o.metrics.2,
+                            valign: VAlignC::Baseline,
+                        };
+                        let idx = o.frag_idx.min(ifc.frags.len());
+                        ifc.frags.insert(idx, frag);
+                        ifc.x += s.margin[1].or0(b.w);
+                    }
+                }
+                Item::Atomic(mut a) => {
+                    let fw = self.shrink_width(&a, b.w);
+                    let mut inner = Floats::new();
+                    self.layout_block(&mut a, 0.0, b.w, spec_h, 0.0, &mut inner, fw);
+                    let mw = a.w + a.hextra() + a.m[1] + a.m[3];
+                    let mh = a.h + a.p[0] + a.p[2] + a.b[0] + a.b[2] + a.m[0] + a.m[2];
+                    let wrap = !matches!(st.white_space, WhiteSpace::Nowrap | WhiteSpace::Pre);
+                    self.make_room(&mut ifc, fl, mw, wrap);
+                    // Baseline: last line box of an inline-block, else the bottom margin edge.
+                    let use_baseline = a.style.overflow == Overflow::Visible && !a.is_replaced();
+                    let mut asc = match a.baseline {
+                        Some(bl) if use_baseline => bl + a.m[0],
+                        _ => mh,
+                    };
+                    let mut desc = mh - asc;
+                    let va = a.style.vertical_align;
+                    let mut shift_v = ifc.shift;
+                    match va {
+                        VAlignC::Middle => {
+                            let xh = st.font_size * 0.5;
+                            asc = mh / 2.0 + xh / 2.0;
+                            desc = mh - asc;
+                        }
+                        VAlignC::Sub => shift_v += st.font_size * 0.2,
+                        VAlignC::Super => shift_v -= st.font_size * 0.34,
+                        VAlignC::Px(v) => shift_v -= v,
+                        VAlignC::Pct(p) => shift_v -= (sm.0 + sm.1) * p / 100.0,
+                        VAlignC::TextTop => {
+                            asc = sm.2;
+                            desc = mh - asc;
+                        }
+                        VAlignC::TextBottom => {
+                            desc = sm.3;
+                            asc = mh - desc;
+                        }
+                        _ => {}
+                    }
+                    let style = a.style.clone();
+                    let node = a.node;
+                    ifc.frags.push(Frag {
+                        x: ifc.x,
+                        y: 0.0,
+                        w: mw,
+                        h: mh,
+                        style,
+                        node,
+                        kind: FragKind::Atomic(Box::new(a)),
+                        asc,
+                        desc,
+                        shift: shift_v,
+                        font_asc: 0.0,
+                        valign: if matches!(va, VAlignC::Top | VAlignC::Bottom) { va } else { VAlignC::Baseline },
+                    });
+                    ifc.x += mw;
+                    ifc.has_content = true;
+                    ifc.last_space = false;
+                    ifc.trail_w = 0.0;
+                }
+                Item::Float(mut c) => {
+                    // Measure first: does it fit beside what is already on this line?
+                    let (mn, _) = self.intrinsic_outer(&c);
+                    let need = match self.shrink_width(&c, b.w) {
+                        Some(w) => w + self.px_hextra(&c.style, b.w) + c.style.margin[1].or0(b.w) + c.style.margin[3].or0(b.w),
+                        None => mn,
+                    };
+                    if ifc.has_content && ifc.x + need > ifc.right - ifc.left + 0.01 {
+                        ifc.deferred.push(c);
+                    } else {
+                        self.layout_float(&mut c, ifc.bx, ifc.bw, spec_h, ifc.y, fl);
+                        ifc.oof.push(c);
+                        self.new_band(&mut ifc, fl);
+                    }
+                }
+                Item::Abs(mut c) => {
+                    c.static_pos = (ifc.left + ifc.x, ifc.y);
+                    ifc.oof.push(c);
+                }
+            }
+        }
+        self.finish_line(&mut ifc, fl, false);
+        b.baseline = ifc.lines.last().map(|l| l.baseline);
+        b.lines = ifc.lines;
+        b.children = ifc.oof;
+        ifc.y - b.y
+    }
+
+    // ── tables ──
+
+    /// Column (min, max) widths and the border spacing.
+    fn table_columns(&mut self, b: &LBox) -> (Vec<(f32, f32)>, f32) {
+        let spacing = if b.style.border_collapse { 0.0 } else { b.style.border_spacing };
+        let mut cols: Vec<(f32, f32)> = Vec::new();
+        let mut spans: Vec<(usize, usize, f32, f32)> = Vec::new();
+        let mut occupied: Vec<usize> = Vec::new(); // remaining rowspan per column
+        for row in b.children.iter().filter(|c| c.style.display == Display::TableRow) {
+            let mut col = 0;
+            for cell in &row.children {
+                while col < occupied.len() && occupied[col] > 0 {
+                    col += 1;
+                }
+                let (mn, mx) = self.intrinsic_outer(cell);
+                let span = cell.colspan;
+                while cols.len() < col + span {
+                    cols.push((0.0, 0.0));
+                }
+                while occupied.len() < col + span {
+                    occupied.push(0);
+                }
+                if span == 1 {
+                    cols[col].0 = cols[col].0.max(mn);
+                    cols[col].1 = cols[col].1.max(mx);
+                } else {
+                    spans.push((col, span, mn, mx));
+                }
+                for o in &mut occupied[col..col + span] {
+                    *o = cell.rowspan;
+                }
+                col += span;
+            }
+            for o in &mut occupied {
+                *o = o.saturating_sub(1);
+            }
+        }
+        for (col, span, mn, mx) in spans {
+            let gaps = spacing * (span as f32 - 1.0);
+            let cur_min: f32 = cols[col..col + span].iter().map(|c| c.0).sum::<f32>() + gaps;
+            let cur_max: f32 = cols[col..col + span].iter().map(|c| c.1).sum::<f32>() + gaps;
+            if mn > cur_min {
+                let add = (mn - cur_min) / span as f32;
+                for c in &mut cols[col..col + span] {
+                    c.0 += add;
+                }
+            }
+            if mx > cur_max {
+                let add = (mx - cur_max) / span as f32;
+                for c in &mut cols[col..col + span] {
+                    c.1 += add;
+                }
+            }
+        }
+        for c in &mut cols {
+            c.1 = c.1.max(c.0);
+        }
+        (cols, spacing)
+    }
+
+    fn layout_table(&mut self, b: &mut LBox, spec_h: Option<f32>) -> f32 {
+        let (cols, spacing) = self.table_columns(b);
+        let n = cols.len();
+        let total_sp = if n > 0 { spacing * (n as f32 + 1.0) } else { 0.0 };
+        let avail = (b.w - total_sp).max(0.0);
+        let sum_min: f32 = cols.iter().map(|c| c.0).sum();
+        let sum_max: f32 = cols.iter().map(|c| c.1).sum();
+        let widths: Vec<f32> = if avail >= sum_max {
+            let extra = avail - sum_max;
+            cols.iter().map(|c| if sum_max > 0.0 { c.1 + extra * c.1 / sum_max } else { c.1 + extra / n.max(1) as f32 }).collect()
+        } else if sum_max > sum_min {
+            let t = ((avail - sum_min) / (sum_max - sum_min)).max(0.0);
+            cols.iter().map(|c| c.0 + (c.1 - c.0) * t).collect()
+        } else {
+            cols.iter().map(|c| c.0).collect()
+        };
+        let mut xs = Vec::with_capacity(n + 1);
+        let mut x = b.x + spacing;
+        for w in &widths {
+            xs.push(x);
+            x += w + spacing;
+        }
+
+        let mut y = b.y;
+        let mut children = std::mem::take(&mut b.children);
+        // Captions sit above the grid.
+        for c in children.iter_mut().filter(|c| c.style.display == Display::TableCaption) {
+            let mut fl = Floats::new();
+            let mt = c.style.margin[0].or0(b.w);
+            self.layout_block(c, b.x, b.w, None, y + mt, &mut fl, None);
+            y = c.y + c.h + c.p[2] + c.b[2] + c.m[2];
+        }
+        let grid_top = y;
+        y += spacing;
+        let mut occupied: Vec<usize> = vec![0; n];
+        // (row index it ends on, bottom needed) for row-spanning cells
+        let mut pending: Vec<(usize, f32)> = Vec::new();
+        let nrows = children.iter().filter(|c| c.style.display == Display::TableRow).count();
+        let mut ri = 0;
+        for row in children.iter_mut().filter(|c| c.style.display == Display::TableRow) {
+            let mut col = 0;
+            let mut row_h = row.style.height.resolve(0.0).unwrap_or(0.0);
+            let mut placed: Vec<(usize, usize)> = Vec::new(); // (cell index, rowspan)
+            for (ci, cell) in row.children.iter_mut().enumerate() {
+                while col < n && occupied[col] > 0 {
+                    col += 1;
+                }
+                if col >= n {
+                    break;
+                }
+                let span = cell.colspan.min(n - col);
+                let cw: f32 = widths[col..col + span].iter().sum::<f32>() + spacing * (span as f32 - 1.0);
+                let st = cell.style.clone();
+                let inner = (cw - self.px_hextra(&st, b.w)).max(0.0);
+                let mut fl = Floats::new();
+                // Cells ignore margins.
+                self.layout_block(cell, xs[col], b.w, None, y, &mut fl, Some(inner));
+                shift(cell, -cell.m[3], 0.0);
+                cell.m = [0.0; 4];
+                let mut ch = cell.h + cell.p[0] + cell.p[2] + cell.b[0] + cell.b[2];
+                if let Size::Px(h) = st.height {
+                    ch = ch.max(h);
+                }
+                let rs = cell.rowspan.min(nrows - ri);
+                if rs <= 1 {
+                    row_h = row_h.max(ch);
+                } else {
+                    pending.push((ri + rs - 1, y + ch));
+                }
+                for o in &mut occupied[col..col + span] {
+                    *o = rs;
+                }
+                placed.push((ci, rs));
+                col += span;
+            }
+            for &(end, bottom) in &pending {
+                if end == ri {
+                    row_h = row_h.max(bottom - y);
+                }
+            }
+            for o in &mut occupied {
+                *o = o.saturating_sub(1);
+            }
+            // Stretch cells to the row height and apply vertical alignment.
+            for (ci, rs) in placed {
+                if rs > 1 {
+                    continue;
+                }
+                let cell = &mut row.children[ci];
+                let cur = cell.h + cell.p[0] + cell.p[2] + cell.b[0] + cell.b[2];
+                let extra = row_h - cur;
+                if extra > 0.0 {
+                    let dy = match cell.style.vertical_align {
+                        VAlignC::Top => 0.0,
+                        VAlignC::Bottom => extra,
+                        VAlignC::Middle => extra / 2.0,
+                        _ => 0.0,
+                    };
+                    cell.h += extra;
+                    if dy > 0.0 {
+                        for k in &mut cell.children {
+                            shift(k, 0.0, dy);
+                        }
+                        for l in &mut cell.lines {
+                            l.y += dy;
+                            l.baseline += dy;
+                            for f in &mut l.frags {
+                                f.y += dy;
+                                if let FragKind::Atomic(a) = &mut f.kind {
+                                    shift(a, 0.0, dy);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            row.x = b.x + spacing;
+            row.y = y;
+            row.w = (b.w - 2.0 * spacing).max(0.0);
+            row.h = row_h;
+            y += row_h + spacing;
+            ri += 1;
+        }
+        b.children = children;
+        if ri == 0 {
+            y = grid_top;
+        }
+        let h = y - b.y;
+        let _ = spec_h;
+        h
+    }
+
+    // ── positioning pass ──
+
+    /// Apply relative offsets and lay out absolutely positioned descendants.
+    /// `cb` is the padding box of the nearest positioned ancestor.
+    fn finalize(&mut self, b: &mut LBox, cb: (f32, f32, f32, f32), parent_h: Option<f32>) {
+        let st = b.style.clone();
+        let mut cb = cb;
+        if st.position == Position::Relative {
+            let dx = match (st.offset[3], st.offset[1]) {
+                (l, _) if !l.is_auto() => l.or0(cb.2),
+                (_, r) if !r.is_auto() => -r.or0(cb.2),
+                _ => 0.0,
+            };
+            let ph = parent_h.unwrap_or(0.0);
+            let dy = match (st.offset[0], st.offset[2]) {
+                (t, _) if !t.is_auto() => t.or0(ph),
+                (_, bo) if !bo.is_auto() => -bo.or0(ph),
+                _ => 0.0,
+            };
+            shift(b, dx, dy);
+        }
+        if st.is_positioned() || b.node == Some(usize::MAX) {
+            let pb = b.padding_box();
+            cb = (pb.0, pb.1, pb.2 - pb.0, pb.3 - pb.1);
+            if b.node == Some(usize::MAX) {
+                cb = (0.0, 0.0, self.vw, self.vh.max(pb.3));
+                cb.3 = self.vh;
+            }
+        }
+        let h = Some(b.h);
+        let mut children = std::mem::take(&mut b.children);
+        for c in &mut children {
+            if c.style.is_abs() {
+                let ccb = if c.style.position == Position::Fixed { (0.0, 0.0, self.vw, self.vh) } else { cb };
+                self.layout_abs(c, ccb);
+            }
+            self.finalize(c, cb, h);
+        }
+        b.children = children;
+        let mut lines = std::mem::take(&mut b.lines);
+        for l in &mut lines {
+            for f in &mut l.frags {
+                if let FragKind::Atomic(a) = &mut f.kind {
+                    self.finalize(a, cb, h);
+                }
+            }
+        }
+        b.lines = lines;
+    }
+
+    fn layout_abs(&mut self, c: &mut LBox, cb: (f32, f32, f32, f32)) {
+        let st = c.style.clone();
+        let (cbx, cby, cbw, cbh) = cb;
+        let left = st.offset[3].resolve(cbw);
+        let right = st.offset[1].resolve(cbw);
+        let top = st.offset[0].resolve(cbh);
+        let bottom = st.offset[2].resolve(cbh);
+        let hx = self.px_hextra(&st, cbw);
+        let vx = self.px_vextra(&st, cbw);
+        let (ml, mr) = (st.margin[3].or0(cbw), st.margin[1].or0(cbw));
+        let (mt, mb) = (st.margin[0].or0(cbw), st.margin[2].or0(cbw));
+
+        let mut fw = None;
+        if !c.is_replaced() && !c.is_table() {
+            fw = Some(match self.spec_width(c, cbw) {
+                Some(w) => self.clamp_w(&st, w, cbw),
+                None => match (left, right) {
+                    (Some(l), Some(r)) => self.clamp_w(&st, cbw - l - r - hx - ml - mr, cbw),
+                    _ => {
+                        let (mn, mx) = self.intrinsic_content(c);
+                        let avail = cbw - left.unwrap_or(0.0) - right.unwrap_or(0.0) - hx - ml - mr;
+                        self.clamp_w(&st, mx.min(avail.max(mn)), cbw)
+                    }
+                },
+            });
+        }
+        if st.height.is_auto() && !c.is_replaced() {
+            if let (Some(t), Some(bo)) = (top, bottom) {
+                c.forced_h = Some((cbh - t - bo - vx - mt - mb).max(0.0));
+            }
+        }
+        let static_pos = c.static_pos;
+        let mut fl = Floats::new();
+        self.layout_block(c, 0.0, cbw, Some(cbh), 0.0, &mut fl, fw);
+        let bw = c.w + c.hextra();
+        let bh = c.h + c.p[0] + c.p[2] + c.b[0] + c.b[2];
+        // After layout the border box sits at (ml, 0).
+        let x = match (left, right) {
+            (Some(l), Some(r)) => {
+                let (la, ra) = (st.margin[3].is_auto(), st.margin[1].is_auto());
+                let free = cbw - l - r - bw;
+                if la && ra && !st.width.is_auto() {
+                    cbx + l + (free / 2.0).max(0.0)
+                } else if la && !st.width.is_auto() {
+                    cbx + l + free - mr
+                } else {
+                    cbx + l + ml
+                }
+            }
+            (Some(l), None) => cbx + l + ml,
+            (None, Some(r)) => cbx + cbw - r - mr - bw,
+            (None, None) => static_pos.0 + ml,
+        };
+        let y = match (top, bottom) {
+            (Some(t), Some(bo)) => {
+                let (ta, ba) = (st.margin[0].is_auto(), st.margin[2].is_auto());
+                let free = cbh - t - bo - bh;
+                if ta && ba && !st.height.is_auto() { cby + t + (free / 2.0).max(0.0) } else { cby + t + mt }
+            }
+            (Some(t), None) => cby + t + mt,
+            (None, Some(bo)) => cby + cbh - bo - mb - bh,
+            (None, None) => static_pos.1 + mt,
+        };
+        shift(c, x - c.m[3], y);
+        c.forced_h = None;
+    }
+}
+
+#[derive(Default)]
+struct Intr {
+    min: f32,
+    max: f32,
+    line: f32,
+    word: f32,
+    pending_space: f32,
+    started: bool,
+}
+impl Intr {
+    fn add(&mut self, w: f32) {
+        if w == 0.0 {
+            return;
+        }
+        self.line += self.pending_space + w;
+        self.pending_space = 0.0;
+        self.word += w;
+        self.min = self.min.max(self.word);
+        self.started = true;
+    }
+    fn space(&mut self, w: f32, wrap: bool) {
+        if !self.started {
+            return;
+        }
+        if wrap {
+            self.word = 0.0;
+        } else if self.pending_space == 0.0 {
+            self.word += w;
+        }
+        if self.pending_space == 0.0 {
+            self.pending_space = w;
+        }
+    }
+    fn break_op(&mut self) {
+        self.word = 0.0;
+    }
+    fn end_line(&mut self) {
+        self.max = self.max.max(self.line);
+        self.line = 0.0;
+        self.word = 0.0;
+        self.pending_space = 0.0;
+        self.started = false;
+    }
+}
+
+/// Lowest point of any box, for the scrollable document height.
+pub fn extent(b: &LBox) -> f32 {
+    let mut bottom = b.border_box().3 + b.m[2].max(0.0);
+    if b.style.overflow == Overflow::Hidden {
+        return bottom;
+    }
+    for c in &b.children {
+        bottom = bottom.max(extent(c));
+    }
+    for l in &b.lines {
+        bottom = bottom.max(l.y + l.h);
+        for f in &l.frags {
+            if let FragKind::Atomic(a) = &f.kind {
+                bottom = bottom.max(extent(a));
+            }
+        }
+    }
+    bottom
+}
+
+/// Deepest DOM node whose box contains the point.
+pub fn hit(b: &LBox, x: f32, y: f32) -> Option<NodeId> {
+    let mut found = None;
+    let bb = b.border_box();
+    if x >= bb.0 && x < bb.2 && y >= bb.1 && y < bb.3 {
+        found = b.node.filter(|&n| n != usize::MAX);
+    }
+    for l in &b.lines {
+        for f in &l.frags {
+            if x >= f.x && x < f.x + f.w && y >= f.y && y < f.y + f.h.max(l.h.min(1.0)) {
+                match &f.kind {
+                    FragKind::Atomic(a) => {
+                        if let Some(n) = hit(a, x, y) {
+                            found = Some(n);
+                        }
+                    }
+                    _ => {
+                        if f.node.is_some() {
+                            found = f.node;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    for c in &b.children {
+        if let Some(n) = hit(c, x, y) {
+            found = Some(n);
+        }
+    }
+    found
+}
+
+/// Document-space top of the box generated for `node`, if it has one.
+pub fn find_y(b: &LBox, node: NodeId) -> Option<f32> {
+    if b.node == Some(node) {
+        return Some(b.border_box().1);
+    }
+    for l in &b.lines {
+        for f in &l.frags {
+            if f.node == Some(node) {
+                return Some(l.y);
+            }
+            if let FragKind::Atomic(a) = &f.kind {
+                if let Some(y) = find_y(a, node) {
+                    return Some(y);
+                }
+            }
+        }
+    }
+    b.children.iter().find_map(|c| find_y(c, node))
+}

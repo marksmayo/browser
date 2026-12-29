@@ -1,0 +1,163 @@
+//! A web browser written from scratch in Rust.
+
+mod css;
+mod dom;
+mod font;
+mod html;
+mod layout;
+mod net;
+mod page;
+mod paint;
+mod shell;
+mod style;
+#[cfg(test)]
+mod tests;
+
+use std::time::Instant;
+use url::Url;
+
+const USAGE: &str = "\
+Usage: browser [OPTIONS] [URL]
+
+Options:
+  --screenshot=FILE     Render URL to a PNG and exit (no window)
+  --window-size=W,H     Viewport size in CSS pixels (default 1024,768)
+  --full-page           With --screenshot: capture the whole document height
+  --dump-text           Print the document's text content and exit
+  --timing              Print per-phase timings as JSON on stderr
+  --hold-ms=N           Stay alive N ms after rendering (for memory measurement)
+  --version             Print version and exit
+";
+
+pub fn to_url(arg: &str) -> Url {
+    if let Ok(u) = Url::parse(arg) {
+        // "C:\path" parses as scheme "c"; treat single-letter schemes as paths.
+        if u.scheme().len() > 1 {
+            return u;
+        }
+    }
+    let p = std::path::Path::new(arg);
+    if p.exists() {
+        if let Ok(abs) = std::fs::canonicalize(p) {
+            if let Ok(u) = Url::from_file_path(&abs) {
+                return u;
+            }
+        }
+    }
+    Url::parse(&format!("https://{arg}")).unwrap_or_else(|_| Url::parse("about:blank").unwrap())
+}
+
+fn write_png(path: &str, canvas: &paint::Canvas) -> Result<(), String> {
+    let file = std::fs::File::create(path).map_err(|e| format!("{path}: {e}"))?;
+    let mut enc = png::Encoder::new(std::io::BufWriter::new(file), canvas.w as u32, canvas.h as u32);
+    enc.set_color(png::ColorType::Rgb);
+    enc.set_depth(png::BitDepth::Eight);
+    enc.set_compression(png::Compression::Fast);
+    let mut w = enc.write_header().map_err(|e| e.to_string())?;
+    let mut rgb = Vec::with_capacity(canvas.px.len() * 3);
+    for &p in &canvas.px {
+        rgb.extend_from_slice(&[(p >> 16) as u8, (p >> 8) as u8, p as u8]);
+    }
+    w.write_image_data(&rgb).map_err(|e| e.to_string())?;
+    w.finish().map_err(|e| e.to_string())
+}
+
+fn main() {
+    let start = Instant::now();
+    let mut screenshot: Option<String> = None;
+    let mut size = (1024u32, 768u32);
+    let (mut dump_text, mut timing, mut full_page) = (false, false, false);
+    let mut target: Option<String> = None;
+    let mut hold_ms = 0u64;
+
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let mut i = 0;
+    while i < args.len() {
+        let a = &args[i];
+        let mut value = |name: &str| -> Option<String> {
+            if let Some(v) = a.strip_prefix(&format!("{name}=")) {
+                Some(v.to_string())
+            } else if a == name {
+                i += 1;
+                args.get(i).cloned()
+            } else {
+                None
+            }
+        };
+        if let Some(v) = value("--screenshot") {
+            screenshot = Some(v);
+        } else if let Some(v) = value("--window-size") {
+            let mut it = v.split([',', 'x']).filter_map(|s| s.trim().parse::<u32>().ok());
+            if let (Some(w), Some(h)) = (it.next(), it.next()) {
+                size = (w.clamp(1, 16384), h.clamp(1, 16384));
+            }
+        } else if let Some(v) = value("--hold-ms") {
+            hold_ms = v.parse().unwrap_or(0);
+        } else if a == "--dump-text" {
+            dump_text = true;
+        } else if a == "--timing" {
+            timing = true;
+        } else if a == "--full-page" {
+            full_page = true;
+        } else if a == "--version" || a == "-V" {
+            println!("browser {}", env!("CARGO_PKG_VERSION"));
+            return;
+        } else if a == "--help" || a == "-h" {
+            print!("{USAGE}");
+            return;
+        } else if a.starts_with("--") {
+            // Unknown flags (e.g. --headless) are accepted for command-line compatibility.
+        } else {
+            target = Some(a.clone());
+        }
+        i += 1;
+    }
+
+    let url = target.as_deref().map(to_url).unwrap_or_else(|| Url::parse("about:blank").unwrap());
+
+    if screenshot.is_none() && !dump_text {
+        shell::run(url, size);
+        return;
+    }
+
+    let mut fonts = font::Fonts::new();
+    let mut net = net::Net::default();
+    let (vw, vh) = (size.0 as f32, size.1 as f32);
+    let mut page = page::Page::load(&url, &mut net, &mut fonts, vw, vh);
+    if dump_text {
+        if let Some(body) = page.dom.find_tag("body") {
+            println!("{}", page.dom.text_content(body).trim());
+        }
+    }
+    let mut encode_ms = 0.0;
+    if let Some(path) = &screenshot {
+        let h = if full_page { (page.height.ceil() as usize).clamp(1, 32768) } else { size.1 as usize };
+        let mut canvas = paint::Canvas::new(size.0 as usize, h);
+        let scroll = if full_page { 0.0 } else { page.fragment_scroll(vh) };
+        page.paint(&mut canvas, &mut fonts, 0.0, scroll);
+        let t = Instant::now();
+        if let Err(e) = write_png(path, &canvas) {
+            eprintln!("error: {e}");
+            std::process::exit(1);
+        }
+        encode_ms = t.elapsed().as_secs_f64() * 1000.0;
+    }
+    if hold_ms > 0 {
+        std::thread::sleep(std::time::Duration::from_millis(hold_ms));
+    }
+    if timing {
+        let t = page.timing;
+        eprintln!(
+            "{{\"fetch_ms\":{:.3},\"parse_ms\":{:.3},\"style_ms\":{:.3},\"layout_ms\":{:.3},\"paint_ms\":{:.3},\"encode_ms\":{:.3},\"total_ms\":{:.3},\"nodes\":{},\"doc_height\":{:.0}}}",
+            t.fetch_ms,
+            t.parse_ms,
+            t.style_ms,
+            t.layout_ms,
+            t.paint_ms,
+            encode_ms,
+            start.elapsed().as_secs_f64() * 1000.0,
+            page.dom.nodes.len(),
+            page.height
+        );
+    }
+}

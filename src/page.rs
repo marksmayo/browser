@@ -1,0 +1,306 @@
+//! A loaded document: fetch, parse, style, layout and paint.
+
+use crate::css::{parse_stylesheet, Color, Stylesheet, Val};
+use crate::dom::{Dom, NodeId};
+use crate::font::Fonts;
+use crate::layout::{self, Builder, Image, LBox, Lay};
+use crate::net::{decode_text, Net};
+use crate::paint::{Canvas, Painter};
+use crate::style::{self, StyleTree};
+use std::collections::HashMap;
+use std::rc::Rc;
+use std::time::Instant;
+use url::Url;
+
+#[derive(Default, Clone, Copy)]
+pub struct Timing {
+    pub fetch_ms: f64,
+    pub parse_ms: f64,
+    pub style_ms: f64,
+    pub layout_ms: f64,
+    pub paint_ms: f64,
+}
+
+pub struct Page {
+    pub url: Url,
+    pub base: Url,
+    pub dom: Dom,
+    pub title: String,
+    pub sheets: Vec<Rc<Stylesheet>>,
+    pub images: HashMap<NodeId, Rc<Image>>,
+    pub bg_images: HashMap<String, Option<Rc<Image>>>,
+    pub styles: Option<StyleTree>,
+    pub root: Option<LBox>,
+    pub height: f32,
+    pub canvas_bg: Color,
+    pub timing: Timing,
+    laid_out_for: (f32, f32),
+}
+
+fn ms(t: Instant) -> f64 {
+    t.elapsed().as_secs_f64() * 1000.0
+}
+
+pub fn decode_image(bytes: &[u8]) -> Option<Image> {
+    if !bytes.starts_with(&[0x89, b'P', b'N', b'G']) {
+        return None;
+    }
+    let mut decoder = png::Decoder::new(std::io::Cursor::new(bytes));
+    decoder.set_transformations(png::Transformations::normalize_to_color8());
+    let mut reader = decoder.read_info().ok()?;
+    let mut buf = vec![0u8; reader.output_buffer_size()?];
+    let info = reader.next_frame(&mut buf).ok()?;
+    let n = (info.width * info.height) as usize;
+    let mut rgba = Vec::with_capacity(n * 4);
+    match info.color_type {
+        png::ColorType::Rgba => rgba.extend_from_slice(&buf[..n * 4]),
+        png::ColorType::Rgb => {
+            for p in buf[..n * 3].chunks_exact(3) {
+                rgba.extend_from_slice(&[p[0], p[1], p[2], 255]);
+            }
+        }
+        png::ColorType::Grayscale => {
+            for &g in &buf[..n] {
+                rgba.extend_from_slice(&[g, g, g, 255]);
+            }
+        }
+        png::ColorType::GrayscaleAlpha => {
+            for p in buf[..n * 2].chunks_exact(2) {
+                rgba.extend_from_slice(&[p[0], p[0], p[0], p[1]]);
+            }
+        }
+        _ => return None,
+    }
+    Some(Image { w: info.width, h: info.height, rgba })
+}
+
+impl Page {
+    pub fn load(url: &Url, net: &mut Net, fonts: &mut Fonts, vw: f32, vh: f32) -> Page {
+        let t = Instant::now();
+        let (html, final_url) = match net.fetch(url) {
+            Ok(r) => {
+                let text = decode_text(&r.bytes, &r.content_type);
+                if r.content_type.starts_with("text/plain") {
+                    (format!("<!DOCTYPE html><pre>{}</pre>", text.replace('&', "&amp;").replace('<', "&lt;")), r.url)
+                } else {
+                    (text, r.url)
+                }
+            }
+            Err(e) => (
+                format!(
+                    "<!DOCTYPE html><title>Error</title><body style='font-family:sans-serif;margin:40px'><h1>This page can't be loaded</h1><p>{}</p><p style='color:gray'>{}</p>",
+                    url.as_str().replace('<', "&lt;"),
+                    e.replace('<', "&lt;")
+                ),
+                url.clone(),
+            ),
+        };
+        let fetch_ms = ms(t);
+        let mut page = Page::from_html(&final_url, &html, net, fonts, vw, vh);
+        page.timing.fetch_ms += fetch_ms;
+        page
+    }
+
+    pub fn from_html(url: &Url, html: &str, net: &mut Net, fonts: &mut Fonts, vw: f32, vh: f32) -> Page {
+        let mut timing = Timing::default();
+        let t = Instant::now();
+        let dom = crate::html::parse(html);
+        timing.parse_ms = ms(t);
+
+        let mut base = url.clone();
+        if let Some(b) = dom.find_tag("base").and_then(|n| dom.element(n)).and_then(|e| e.attr("href")) {
+            if let Ok(u) = url.join(b) {
+                base = u;
+            }
+        }
+        let title = dom.find_tag("title").map(|n| dom.text_content(n).split_whitespace().collect::<Vec<_>>().join(" ")).unwrap_or_default();
+
+        // Stylesheets, in document order.
+        let t = Instant::now();
+        let mut sheets = Vec::new();
+        let mut images = HashMap::new();
+        let mut sub_ms = 0.0;
+        for n in dom.descendants(Dom::ROOT) {
+            let Some(e) = dom.element(n) else { continue };
+            match e.tag.as_str() {
+                "style" => {
+                    let media = e.attr("media").unwrap_or("all").to_ascii_lowercase();
+                    if media.is_empty() || media.contains("all") || media.contains("screen") {
+                        load_sheet(&dom.text_content(n), &base, net, &mut sheets, 0);
+                    }
+                }
+                "link" => {
+                    let rel = e.attr("rel").unwrap_or("").to_ascii_lowercase();
+                    let media = e.attr("media").unwrap_or("all").to_ascii_lowercase();
+                    let media_ok = media.is_empty() || media.contains("all") || media.contains("screen");
+                    if rel.split_ascii_whitespace().any(|r| r == "stylesheet") && !rel.contains("alternate") && media_ok {
+                        if let Some(u) = e.attr("href").and_then(|h| base.join(h.trim()).ok()) {
+                            let ft = Instant::now();
+                            let res = net.fetch(&u);
+                            sub_ms += ms(ft);
+                            if let Ok(r) = res {
+                                // A stylesheet served as HTML (e.g. a 404 page) must be ignored.
+                                if !r.content_type.starts_with("text/html") {
+                                    load_sheet(&decode_text(&r.bytes, &r.content_type), &r.url, net, &mut sheets, 0);
+                                }
+                            }
+                        }
+                    }
+                }
+                "img" | "input" | "object" => {
+                    let attr = if e.tag == "object" { "data" } else { "src" };
+                    if e.tag == "input" && e.attr("type").map(|t| t.eq_ignore_ascii_case("image")) != Some(true) {
+                        continue;
+                    }
+                    if let Some(u) = e.attr(attr).filter(|s| !s.trim().is_empty()).and_then(|s| base.join(s.trim()).ok()) {
+                        let ft = Instant::now();
+                        if let Ok(r) = net.fetch(&u) {
+                            if let Some(img) = decode_image(&r.bytes) {
+                                images.insert(n, Rc::new(img));
+                            }
+                        }
+                        sub_ms += ms(ft);
+                    }
+                }
+                _ => {}
+            }
+        }
+        timing.fetch_ms = sub_ms;
+        timing.parse_ms += ms(t) - sub_ms;
+
+        let mut page = Page {
+            url: url.clone(),
+            base,
+            dom,
+            title,
+            sheets,
+            images,
+            bg_images: HashMap::new(),
+            styles: None,
+            root: None,
+            height: 0.0,
+            canvas_bg: Color::WHITE,
+            timing,
+            laid_out_for: (0.0, 0.0),
+        };
+        page.layout(net, fonts, vw, vh);
+        page
+    }
+
+    pub fn layout(&mut self, net: &mut Net, fonts: &mut Fonts, vw: f32, vh: f32) {
+        if self.root.is_some() && self.laid_out_for == (vw, vh) {
+            return;
+        }
+        let t = Instant::now();
+        let styles = style::compute(&self.dom, &self.sheets, vw, vh);
+        self.timing.style_ms = ms(t);
+
+        // Background images referenced by computed styles.
+        for st in styles.styles.iter().flatten().chain(styles.before.values()).chain(styles.after.values()) {
+            if let Some(u) = &st.background_image {
+                if !self.bg_images.contains_key(&**u) {
+                    let img = self.base.join(u).ok().and_then(|abs| net.fetch(&abs).ok()).and_then(|r| decode_image(&r.bytes)).map(Rc::new);
+                    self.bg_images.insert(u.to_string(), img);
+                }
+            }
+        }
+
+        let t = Instant::now();
+        let builder = Builder { dom: &self.dom, styles: &styles, images: &self.images };
+        let mut root = builder.build_root();
+        if let Some(r) = &mut root {
+            let mut lay = Lay::new(fonts, vw, vh);
+            lay.layout_root(r);
+            self.height = layout::extent(r).max(vh);
+        }
+        self.timing.layout_ms = ms(t);
+
+        // The canvas takes the root element's background, or the body's if the root has none.
+        self.canvas_bg = Color::WHITE;
+        let html = self.dom.find_tag("html");
+        let body = self.dom.find_tag("body");
+        for n in [html, body].into_iter().flatten() {
+            if let Some(st) = &styles.styles[n] {
+                if st.background_color.a > 0 {
+                    self.canvas_bg = st.background_color;
+                    break;
+                }
+            }
+        }
+        self.styles = Some(styles);
+        self.root = root;
+        self.laid_out_for = (vw, vh);
+    }
+
+    /// Paint the page into `canvas`, offset `top` pixels down, scrolled by `scroll_y`.
+    pub fn paint(&mut self, canvas: &mut Canvas, fonts: &mut Fonts, top: f32, scroll_y: f32) {
+        let t = Instant::now();
+        let old = canvas.set_clip(0.0, top, canvas.w as f32, canvas.h as f32);
+        canvas.fill_rect(0.0, top, canvas.w as f32, canvas.h as f32, Color::WHITE);
+        canvas.fill_rect(0.0, top, canvas.w as f32, canvas.h as f32, self.canvas_bg);
+        if let Some(root) = &self.root {
+            let bg = &self.bg_images;
+            let lookup = |u: &str| bg.get(u).cloned().flatten();
+            let mut p = Painter { canvas, fonts, images: &lookup, ox: 0.0, oy: top - scroll_y };
+            p.paint(root);
+        }
+        canvas.restore_clip(old);
+        self.timing.paint_ms = ms(t);
+    }
+
+    /// Scroll offset that brings the URL fragment's target to the top of the viewport.
+    pub fn fragment_scroll(&self, vh: f32) -> f32 {
+        let Some(frag) = self.url.fragment().filter(|f| !f.is_empty()) else { return 0.0 };
+        let target = self.dom.descendants(Dom::ROOT).into_iter().find(|&n| {
+            self.dom.element(n).is_some_and(|e| e.id.as_deref() == Some(frag) || (e.tag == "a" && e.attr("name") == Some(frag)))
+        });
+        let y = target.and_then(|n| {
+            // An element without a box of its own (e.g. an empty anchor) scrolls to its nearest boxed ancestor.
+            let mut cur = Some(n);
+            while let Some(c) = cur {
+                if let Some(y) = self.root.as_ref().and_then(|r| layout::find_y(r, c)) {
+                    return Some(y);
+                }
+                cur = self.dom.nodes[c].parent;
+            }
+            None
+        });
+        y.unwrap_or(0.0).clamp(0.0, (self.height - vh).max(0.0))
+    }
+
+    /// The link target under a document-space point, if any.
+    pub fn link_at(&self, x: f32, y: f32) -> Option<Url> {
+        let node = layout::hit(self.root.as_ref()?, x, y)?;
+        let a = self.dom.closest(node, "a")?;
+        let href = self.dom.element(a)?.attr("href")?;
+        self.base.join(href.trim()).ok()
+    }
+}
+
+fn load_sheet(src: &str, base: &Url, net: &mut Net, out: &mut Vec<Rc<Stylesheet>>, depth: usize) {
+    let mut sheet = parse_stylesheet(src);
+    if depth < 8 {
+        for imp in std::mem::take(&mut sheet.imports) {
+            if let Ok(u) = base.join(&imp) {
+                if let Ok(r) = net.fetch(&u) {
+                    if !r.content_type.starts_with("text/html") {
+                        load_sheet(&decode_text(&r.bytes, &r.content_type), &r.url, net, out, depth + 1);
+                    }
+                }
+            }
+        }
+    }
+    // Make url() values absolute: they are relative to the stylesheet, not the document.
+    for rule in &mut sheet.rules {
+        if let Some(decls) = Rc::get_mut(&mut rule.decls) {
+            for d in decls.iter_mut() {
+                if let Val::Url(Some(u)) = &d.1 {
+                    if let Ok(abs) = base.join(u) {
+                        d.1 = Val::Url(Some(abs.as_str().into()));
+                    }
+                }
+            }
+        }
+    }
+    out.push(Rc::new(sheet));
+}

@@ -1,0 +1,217 @@
+#!/usr/bin/env python3
+"""Run the Acid1, Acid2, Acid3 and HTML5test conformance tests.
+
+Our browser is driven through its command line. Chrome, Firefox and Edge are
+driven through Selenium so their scores can be read back for comparison.
+
+* Acid1 / Acid2 are visual tests: the score is the percentage of pixels that
+  match Chrome's rendering of the same page at the same viewport size
+  (font anti-aliasing differs between engines, so a small tolerance applies).
+* Acid3 reports its own score out of 100.
+* HTML5test reports its own point total.
+
+Nothing here is hard-coded: a browser that cannot run a test scores 0.
+"""
+import argparse
+import json
+import os
+import re
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+from PIL import Image, ImageChops
+
+HERE = Path(__file__).resolve().parent
+W, H = 800, 600
+
+TESTS = {
+    "acid1": {"url": "https://www.w3.org/Style/CSS/Test/CSS1/current/test5526c.htm", "kind": "visual", "target": "100% match"},
+    "acid2": {"url": "http://acid2.acidtests.org/#top", "kind": "visual", "target": "100% match"},
+    "acid3": {"url": "http://acid3.acidtests.org/", "kind": "score", "max": 100, "target": "100/100"},
+    "html5test": {"url": "https://html5test.com/", "kind": "score", "max": 555, "target": "highest of the four"},
+}
+
+
+def similarity(a_path, b_path, diff_path=None, tolerance=64):
+    a = Image.open(a_path).convert("RGB")
+    b = Image.open(b_path).convert("RGB")
+    if a.size != b.size:
+        b = b.crop((0, 0, a.size[0], a.size[1])) if b.size[0] >= a.size[0] and b.size[1] >= a.size[1] else b.resize(a.size)
+    diff = ImageChops.difference(a, b).convert("L").point(lambda v: 255 if v > tolerance else 0)
+    bad = sum(1 for v in diff.getdata() if v)
+    if diff_path:
+        diff.save(diff_path)
+    return 100.0 * (1.0 - bad / (a.size[0] * a.size[1]))
+
+
+def ours_visual(exe, url, png):
+    try:
+        subprocess.run([exe, f"--screenshot={png}", f"--window-size={W},{H}", url], timeout=120, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        return os.path.exists(png)
+    except Exception as e:
+        print(f"ours failed on {url}: {e}", file=sys.stderr)
+        return False
+
+
+def ours_score(exe, name, url, png):
+    try:
+        out = subprocess.run([exe, "--dump-text", f"--screenshot={png}", f"--window-size={W},{H}", url], timeout=180, capture_output=True, text=True, encoding="utf-8", errors="replace")
+        text = out.stdout
+    except Exception as e:
+        print(f"ours failed on {url}: {e}", file=sys.stderr)
+        return 0
+    if name == "acid3":
+        m = re.search(r"(\d{1,3})\s*/\s*100", text)
+    else:
+        m = re.search(r"scores?\s*(\d+)\s*out of", text, re.I)
+    return int(m.group(1)) if m else 0
+
+
+def make_driver(name):
+    from selenium import webdriver
+
+    if name == "chrome":
+        o = webdriver.ChromeOptions()
+        for a in ("--headless=new", "--no-sandbox", "--hide-scrollbars", "--disable-gpu", "--force-device-scale-factor=1"):
+            o.add_argument(a)
+        return webdriver.Chrome(options=o)
+    if name == "edge":
+        o = webdriver.EdgeOptions()
+        for a in ("--headless=new", "--no-sandbox", "--hide-scrollbars", "--disable-gpu", "--force-device-scale-factor=1"):
+            o.add_argument(a)
+        return webdriver.Edge(options=o)
+    if name == "firefox":
+        o = webdriver.FirefoxOptions()
+        o.add_argument("--headless")
+        o.set_preference("layout.css.devPixelsPerPx", "1.0")
+        return webdriver.Firefox(options=o)
+    raise ValueError(name)
+
+
+def set_viewport(d):
+    d.set_window_size(W, H)
+    iw, ih = d.execute_script("return [window.innerWidth, window.innerHeight]")
+    d.set_window_size(W + (W - iw), H + (H - ih))
+
+
+def reference(name, out):
+    """Run every test in one reference browser. Returns {test: result}."""
+    res = {}
+    try:
+        d = make_driver(name)
+    except Exception as e:
+        print(f"{name}: unavailable ({str(e).splitlines()[0]})", file=sys.stderr)
+        return None
+    try:
+        set_viewport(d)
+        d.set_page_load_timeout(90)
+        for test, spec in TESTS.items():
+            png = str(out / f"{test}-{name}.png")
+            try:
+                d.get("about:blank")
+                d.get(spec["url"])
+                if spec["kind"] == "visual":
+                    time.sleep(2)
+                    d.save_screenshot(png)
+                    res[test] = {"png": png}
+                elif test == "acid3":
+                    score, stable, last = 0, 0, None
+                    for _ in range(120):
+                        time.sleep(0.5)
+                        txt = d.execute_script("var e=document.getElementById('score'); return e ? e.textContent : ''") or ""
+                        m = re.search(r"\d+", txt)
+                        score = int(m.group(0)) if m else 0
+                        stable = stable + 1 if txt == last else 0
+                        last = txt
+                        if stable >= 8:
+                            break
+                    d.save_screenshot(png)
+                    res[test] = {"score": score, "png": png}
+                else:
+                    score = 0
+                    for _ in range(120):
+                        time.sleep(0.5)
+                        m = re.search(r"scores?\s*</span>\s*<strong>\s*(\d+)\s*</strong>", d.page_source, re.I) or re.search(
+                            r"<strong>\s*(\d+)\s*</strong>\s*(?:<[^>]+>\s*)*out of", d.page_source, re.I
+                        )
+                        if m:
+                            score = int(m.group(1))
+                            break
+                    d.save_screenshot(png)
+                    res[test] = {"score": score, "png": png}
+            except Exception as e:
+                print(f"{name}/{test}: {str(e).splitlines()[0]}", file=sys.stderr)
+                res[test] = {"error": True}
+    finally:
+        d.quit()
+    return res
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--ours", default=str(HERE.parent / "target" / "release" / ("browser.exe" if os.name == "nt" else "browser")))
+    ap.add_argument("--out", default=str(HERE / "results"))
+    ap.add_argument("--refs", default="chrome,firefox,edge")
+    args = ap.parse_args()
+    out = Path(args.out)
+    out.mkdir(parents=True, exist_ok=True)
+
+    refs = {}
+    for name in [r for r in args.refs.split(",") if r]:
+        r = reference(name, out)
+        if r is not None:
+            refs[name] = r
+
+    table = {}
+    for test, spec in TESTS.items():
+        row = {}
+        png = str(out / f"{test}-ours.png")
+        if spec["kind"] == "visual":
+            ok = ours_visual(args.ours, spec["url"], png)
+            base = refs.get("chrome", {}).get(test, {}).get("png") or next((r[test]["png"] for r in refs.values() if r.get(test, {}).get("png")), None)
+            if ok and base:
+                row["ours"] = round(similarity(png, base, str(out / f"{test}-diff.png")), 2)
+            else:
+                row["ours"] = None if ok else 0.0
+            for name, r in refs.items():
+                p = r.get(test, {}).get("png")
+                row[name] = round(similarity(p, base), 2) if p and base else None
+        else:
+            row["ours"] = ours_score(args.ours, test, spec["url"], png)
+            for name, r in refs.items():
+                row[name] = r.get(test, {}).get("score")
+        table[test] = row
+
+    names = ["ours"] + list(refs)
+    label = {"ours": "**browser** (ours)", "chrome": "Chrome", "firefox": "Firefox", "edge": "Edge"}
+
+    def cell(test, v):
+        if v is None:
+            return "n/a"
+        if TESTS[test]["kind"] == "visual":
+            return f"{v:.2f}%"
+        return f"{v}/{TESTS[test]['max']}"
+
+    md = ["## Conformance", "", "| Test | " + " | ".join(label[n] for n in names) + " | Target |", "|---|" + "---:|" * len(names) + "---|"]
+    for test, row in table.items():
+        md.append(f"| {test} | " + " | ".join(cell(test, row.get(n)) for n in names) + f" | {TESTS[test]['target']} |")
+    md += [
+        "",
+        "Acid1 and Acid2 are scored as the share of pixels matching Chrome's rendering of the same page "
+        "(so Chrome is 100% by definition; text anti-aliasing accounts for the last fraction of a percent). "
+        "Acid3 and HTML5test report their own scores and need JavaScript.",
+        "",
+    ]
+    md = "\n".join(md)
+    (out / "conformance.json").write_text(json.dumps(table, indent=2))
+    (out / "conformance.md").write_text(md, encoding="utf-8")
+    if os.environ.get("GITHUB_STEP_SUMMARY"):
+        with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as f:
+            f.write(md + "\n")
+    print(md)
+
+
+if __name__ == "__main__":
+    main()

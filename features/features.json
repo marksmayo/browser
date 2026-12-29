@@ -1,0 +1,61 @@
+{
+  "_comment": "One entry per 'event'. Values: gold (has it), silver (partly), none. Our column must describe what is actually implemented today. Entries for Chrome/Firefox/Edge are curated by hand and may lag their latest releases. Events where every browser takes gold are dropped from the published table.",
+  "events": [
+    {"category": "HTML", "event": "HTML parsing with implied tags and error recovery", "ours": "silver", "chrome": "gold", "firefox": "gold", "edge": "gold", "note": "No adoption-agency or foster-parenting yet"},
+    {"category": "HTML", "event": "Character references", "ours": "silver", "chrome": "gold", "firefox": "gold", "edge": "gold", "note": "Common named entities only"},
+    {"category": "HTML", "event": "Forms: rendering", "ours": "gold", "chrome": "gold", "firefox": "gold", "edge": "gold"},
+    {"category": "HTML", "event": "Forms: typing and submission", "ours": "none", "chrome": "gold", "firefox": "gold", "edge": "gold"},
+
+    {"category": "CSS", "event": "Cascade, specificity, inheritance, !important", "ours": "gold", "chrome": "gold", "firefox": "gold", "edge": "gold"},
+    {"category": "CSS", "event": "Block layout, margin collapsing, floats (Acid1)", "ours": "gold", "chrome": "gold", "firefox": "gold", "edge": "gold"},
+    {"category": "CSS", "event": "Relative, absolute and fixed positioning", "ours": "silver", "chrome": "gold", "firefox": "gold", "edge": "gold", "note": "Fixed boxes do not stay put while scrolling"},
+    {"category": "CSS", "event": "Selectors Level 3", "ours": "silver", "chrome": "gold", "firefox": "gold", "edge": "gold", "note": "No :hover/:focus/:visited state"},
+    {"category": "CSS", "event": "Tables", "ours": "silver", "chrome": "gold", "firefox": "gold", "edge": "gold", "note": "Auto layout with col/rowspan; no collapsed borders"},
+    {"category": "CSS", "event": "Generated content (::before, ::after)", "ours": "silver", "chrome": "gold", "firefox": "gold", "edge": "gold", "note": "No counters"},
+    {"category": "CSS", "event": "Media queries", "ours": "silver", "chrome": "gold", "firefox": "gold", "edge": "gold", "note": "Media types only"},
+    {"category": "CSS", "event": "Flexbox", "ours": "none", "chrome": "gold", "firefox": "gold", "edge": "gold"},
+    {"category": "CSS", "event": "Grid", "ours": "none", "chrome": "gold", "firefox": "gold", "edge": "gold"},
+    {"category": "CSS", "event": "Web fonts (@font-face)", "ours": "none", "chrome": "gold", "firefox": "gold", "edge": "gold"},
+    {"category": "CSS", "event": "Rounded corners, shadows, gradients", "ours": "none", "chrome": "gold", "firefox": "gold", "edge": "gold"},
+    {"category": "CSS", "event": "Transforms, transitions, animations", "ours": "none", "chrome": "gold", "firefox": "gold", "edge": "gold"},
+    {"category": "CSS", "event": "Custom properties and calc()", "ours": "none", "chrome": "gold", "firefox": "gold", "edge": "gold"},
+
+    {"category": "Text", "event": "Latin text layout with system fonts", "ours": "gold", "chrome": "gold", "firefox": "gold", "edge": "gold"},
+    {"category": "Text", "event": "Complex shaping, bidirectional text, font fallback", "ours": "none", "chrome": "gold", "firefox": "gold", "edge": "gold"},
+
+    {"category": "Scripting", "event": "JavaScript", "ours": "none", "chrome": "gold", "firefox": "gold", "edge": "gold"},
+    {"category": "Scripting", "event": "DOM and Web APIs", "ours": "none", "chrome": "gold", "firefox": "gold", "edge": "gold"},
+    {"category": "Scripting", "event": "WebAssembly", "ours": "none", "chrome": "gold", "firefox": "gold", "edge": "gold"},
+
+    {"category": "Graphics and media", "event": "PNG images", "ours": "gold", "chrome": "gold", "firefox": "gold", "edge": "gold"},
+    {"category": "Graphics and media", "event": "JPEG, GIF, WebP, AVIF images", "ours": "none", "chrome": "gold", "firefox": "gold", "edge": "gold"},
+    {"category": "Graphics and media", "event": "SVG", "ours": "none", "chrome": "gold", "firefox": "gold", "edge": "gold"},
+    {"category": "Graphics and media", "event": "Canvas 2D and WebGL", "ours": "none", "chrome": "gold", "firefox": "gold", "edge": "gold"},
+    {"category": "Graphics and media", "event": "Audio and video playback", "ours": "none", "chrome": "gold", "firefox": "gold", "edge": "gold"},
+    {"category": "Graphics and media", "event": "GPU-accelerated compositing", "ours": "none", "chrome": "gold", "firefox": "gold", "edge": "gold", "note": "We rasterise on the CPU"},
+
+    {"category": "Networking", "event": "HTTPS with TLS 1.3", "ours": "gold", "chrome": "gold", "firefox": "gold", "edge": "gold"},
+    {"category": "Networking", "event": "HTTP/2 and HTTP/3", "ours": "none", "chrome": "gold", "firefox": "gold", "edge": "gold"},
+    {"category": "Networking", "event": "Cookies and persistent storage", "ours": "none", "chrome": "gold", "firefox": "gold", "edge": "gold"},
+    {"category": "Networking", "event": "HTTP cache", "ours": "none", "chrome": "gold", "firefox": "gold", "edge": "gold"},
+
+    {"category": "Browser", "event": "Address bar, back/forward, reload, link navigation", "ours": "gold", "chrome": "gold", "firefox": "gold", "edge": "gold"},
+    {"category": "Browser", "event": "Tabs", "ours": "none", "chrome": "gold", "firefox": "gold", "edge": "gold"},
+    {"category": "Browser", "event": "Bookmarks and history", "ours": "silver", "chrome": "gold", "firefox": "gold", "edge": "gold", "note": "Session history only"},
+    {"category": "Browser", "event": "Find in page, text selection, copy", "ours": "none", "chrome": "gold", "firefox": "gold", "edge": "gold"},
+    {"category": "Browser", "event": "Downloads and printing", "ours": "none", "chrome": "gold", "firefox": "gold", "edge": "gold"},
+    {"category": "Browser", "event": "Developer tools", "ours": "none", "chrome": "gold", "firefox": "gold", "edge": "gold"},
+    {"category": "Browser", "event": "Extensions", "ours": "none", "chrome": "gold", "firefox": "gold", "edge": "gold"},
+    {"category": "Browser", "event": "Accessibility tree and screen-reader support", "ours": "none", "chrome": "gold", "firefox": "gold", "edge": "gold"},
+    {"category": "Browser", "event": "Process sandboxing and site isolation", "ours": "none", "chrome": "gold", "firefox": "gold", "edge": "gold"},
+    {"category": "Browser", "event": "Headless screenshots from the command line", "ours": "gold", "chrome": "gold", "firefox": "gold", "edge": "gold"},
+
+    {"category": "Footprint", "event": "Launch to first pixels in under 250 ms", "ours": "gold", "chrome": "none", "firefox": "none", "edge": "none", "note": "Measured by the benchmark job"},
+    {"category": "Footprint", "event": "Install size under 10 MB", "ours": "gold", "chrome": "none", "firefox": "none", "edge": "none", "note": "Measured by the benchmark job"},
+    {"category": "Footprint", "event": "Under 50 MB of memory for a simple page", "ours": "gold", "chrome": "none", "firefox": "none", "edge": "none", "note": "Measured by the benchmark job"},
+    {"category": "Footprint", "event": "Single self-contained executable", "ours": "gold", "chrome": "none", "firefox": "none", "edge": "none"},
+    {"category": "Footprint", "event": "No telemetry, accounts or background services", "ours": "gold", "chrome": "none", "firefox": "none", "edge": "none", "note": "The others collect telemetry by default"},
+    {"category": "Footprint", "event": "Engine written in a memory-safe language", "ours": "gold", "chrome": "silver", "firefox": "silver", "edge": "silver", "note": "The others are mostly C++ with some Rust components"},
+    {"category": "Footprint", "event": "Fully open source", "ours": "gold", "chrome": "silver", "firefox": "gold", "edge": "silver", "note": "Chromium is open; the Chrome and Edge products are not"}
+  ]
+}

@@ -1,0 +1,133 @@
+//! Resource loading: file:, data:, about: and http(s): URLs.
+
+use std::io::Read;
+use std::time::Duration;
+use url::Url;
+
+pub struct Resource {
+    pub bytes: Vec<u8>,
+    pub content_type: String,
+    pub url: Url,
+}
+
+#[derive(Default)]
+pub struct Net {
+    /// Created on first network use so local pages pay no TLS set-up cost.
+    agent: Option<ureq::Agent>,
+}
+
+const MAX_BODY: u64 = 64 * 1024 * 1024;
+
+fn guess_type(path: &str) -> &'static str {
+    let ext = path.rsplit('.').next().unwrap_or("").to_ascii_lowercase();
+    match ext.as_str() {
+        "html" | "htm" | "xhtml" => "text/html",
+        "css" => "text/css",
+        "png" => "image/png",
+        "jpg" | "jpeg" => "image/jpeg",
+        "gif" => "image/gif",
+        "svg" => "image/svg+xml",
+        "js" => "text/javascript",
+        "txt" => "text/plain",
+        _ => "application/octet-stream",
+    }
+}
+
+pub fn base64_decode(s: &str) -> Vec<u8> {
+    let mut out = Vec::with_capacity(s.len() * 3 / 4);
+    let (mut acc, mut bits) = (0u32, 0);
+    for c in s.bytes() {
+        let v = match c {
+            b'A'..=b'Z' => c - b'A',
+            b'a'..=b'z' => c - b'a' + 26,
+            b'0'..=b'9' => c - b'0' + 52,
+            b'+' | b'-' => 62,
+            b'/' | b'_' => 63,
+            _ => continue,
+        };
+        acc = (acc << 6) | v as u32;
+        bits += 6;
+        if bits >= 8 {
+            bits -= 8;
+            out.push((acc >> bits) as u8);
+        }
+    }
+    out
+}
+
+fn percent_decode(s: &str) -> Vec<u8> {
+    let b = s.as_bytes();
+    let mut out = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] == b'%' {
+            if let Some(v) = s.get(i + 1..i + 3).and_then(|h| u8::from_str_radix(h, 16).ok()) {
+                out.push(v);
+                i += 3;
+                continue;
+            }
+        }
+        out.push(b[i]);
+        i += 1;
+    }
+    out
+}
+
+impl Net {
+    pub fn fetch(&mut self, url: &Url) -> Result<Resource, String> {
+        match url.scheme() {
+            "about" => Ok(Resource { bytes: Vec::new(), content_type: "text/html".into(), url: url.clone() }),
+            "file" => {
+                let path = url.to_file_path().map_err(|_| format!("bad file URL {url}"))?;
+                let bytes = std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+                Ok(Resource { bytes, content_type: guess_type(url.path()).into(), url: url.clone() })
+            }
+            "data" => {
+                let s = url.as_str();
+                let rest = &s[5..];
+                let comma = rest.find(',').ok_or("malformed data URL")?;
+                let (meta, payload) = (&rest[..comma], &rest[comma + 1..]);
+                let is_b64 = meta.to_ascii_lowercase().ends_with(";base64");
+                let mime = meta.split(';').next().unwrap_or("");
+                let bytes = if is_b64 { base64_decode(&String::from_utf8_lossy(&percent_decode(payload))) } else { percent_decode(payload) };
+                Ok(Resource { bytes, content_type: if mime.is_empty() { "text/plain".into() } else { mime.to_ascii_lowercase() }, url: url.clone() })
+            }
+            "http" | "https" => {
+                let agent = self.agent.get_or_insert_with(|| {
+                    ureq::AgentBuilder::new()
+                        .timeout_connect(Duration::from_secs(10))
+                        .timeout(Duration::from_secs(30))
+                        .user_agent("Mozilla/5.0 (compatible; browser/0.1)")
+                        .build()
+                });
+                let resp = match agent.get(url.as_str()).call() {
+                    Ok(r) => r,
+                    Err(ureq::Error::Status(_, r)) => r,
+                    Err(e) => return Err(e.to_string()),
+                };
+                let final_url = Url::parse(resp.get_url()).unwrap_or_else(|_| url.clone());
+                let content_type = resp.header("content-type").unwrap_or("").to_ascii_lowercase();
+                let mut bytes = Vec::new();
+                resp.into_reader().take(MAX_BODY).read_to_end(&mut bytes).map_err(|e| e.to_string())?;
+                Ok(Resource { bytes, content_type, url: final_url })
+            }
+            other => Err(format!("unsupported URL scheme: {other}")),
+        }
+    }
+}
+
+/// Decode bytes to text, honouring a BOM or declared legacy single-byte charset.
+pub fn decode_text(bytes: &[u8], content_type: &str) -> String {
+    if bytes.starts_with(&[0xEF, 0xBB, 0xBF]) {
+        return String::from_utf8_lossy(&bytes[3..]).into_owned();
+    }
+    let head = String::from_utf8_lossy(&bytes[..bytes.len().min(1024)]).to_ascii_lowercase();
+    let declared_latin = |s: &str| s.contains("iso-8859-1") || s.contains("windows-1252") || s.contains("latin1") || s.contains("us-ascii");
+    match std::str::from_utf8(bytes) {
+        Ok(s) => s.to_string(),
+        Err(_) if declared_latin(content_type) || declared_latin(&head) || !content_type.contains("utf-8") => {
+            bytes.iter().map(|&b| b as char).collect()
+        }
+        Err(_) => String::from_utf8_lossy(bytes).into_owned(),
+    }
+}
