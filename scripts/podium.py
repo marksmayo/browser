@@ -93,8 +93,9 @@ def measured_events():
         for test, label in (("acid1", "Acid1"), ("acid2", "Acid2")):
             row = conf.get(test)
             if row:
-                # Visual tests: pass means matching the reference render apart from font anti-aliasing.
-                ok = {b: row.get(b) is not None and row[b] >= 98.0 for b in BROWSERS}
+                # Visual tests: pass means matching the reference render apart from font anti-aliasing,
+                # which alone costs a few percent between engines (Firefox against Chrome is about 98%).
+                ok = {b: row.get(b) is not None and row[b] >= 95.0 for b in BROWSERS}
                 passed.append((label, ok, row))
     return events, passed, systems
 
