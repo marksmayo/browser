@@ -24,6 +24,8 @@ Options:
   --window-size=W,H     Viewport size in CSS pixels (default 1024,768)
   --full-page           With --screenshot: capture the whole document height
   --dump-text           Print the document's text content and exit
+  --dump-layout         Print the laid-out box tree and exit
+  --query=SELECTOR      Print the text of the first element matching a CSS selector and exit
   --timing              Print per-phase timings as JSON on stderr
   --hold-ms=N           Stay alive N ms after rendering (for memory measurement)
   --version             Print version and exit
@@ -66,9 +68,10 @@ fn main() {
     let start = Instant::now();
     let mut screenshot: Option<String> = None;
     let mut size = (1024u32, 768u32);
-    let (mut dump_text, mut timing, mut full_page) = (false, false, false);
+    let (mut dump_text, mut timing, mut full_page, mut dump_layout) = (false, false, false, false);
     let mut target: Option<String> = None;
     let mut hold_ms = 0u64;
+    let mut query: Option<String> = None;
 
     let args: Vec<String> = std::env::args().skip(1).collect();
     let mut i = 0;
@@ -95,6 +98,10 @@ fn main() {
             hold_ms = v.parse().unwrap_or(0);
         } else if a == "--dump-text" {
             dump_text = true;
+        } else if let Some(v) = value("--query") {
+            query = Some(v);
+        } else if a == "--dump-layout" {
+            dump_layout = true;
         } else if a == "--timing" {
             timing = true;
         } else if a == "--full-page" {
@@ -115,7 +122,7 @@ fn main() {
 
     let url = target.as_deref().map(to_url).unwrap_or_else(|| Url::parse("about:blank").unwrap());
 
-    if screenshot.is_none() && !dump_text {
+    if screenshot.is_none() && !dump_text && !dump_layout && query.is_none() {
         shell::run(url, size);
         return;
     }
@@ -127,6 +134,24 @@ fn main() {
     if dump_text {
         if let Some(body) = page.dom.find_tag("body") {
             println!("{}", page.dom.text_content(body).trim());
+        }
+    }
+    if let Some(q) = &query {
+        if let Some(sel) = css::parse_selector(&css::tokenize(q)) {
+            let hit = page.dom.descendants(dom::Dom::ROOT).into_iter().find(|&n| style::matches(&page.dom, n, &sel, sel.compounds.len() - 1));
+            if let Some(n) = hit {
+                println!("{}", page.dom.text_content(n).trim());
+            }
+        } else {
+            eprintln!("error: invalid selector");
+            std::process::exit(2);
+        }
+    }
+    if dump_layout {
+        if let Some(root) = &page.root {
+            let mut out = String::new();
+            layout::dump(root, &page.dom, 0, &mut out);
+            print!("{out}");
         }
     }
     let mut encode_ms = 0.0;

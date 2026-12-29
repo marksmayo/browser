@@ -241,7 +241,7 @@ impl Page {
         if let Some(root) = &self.root {
             let bg = &self.bg_images;
             let lookup = |u: &str| bg.get(u).cloned().flatten();
-            let mut p = Painter { canvas, fonts, images: &lookup, ox: 0.0, oy: top - scroll_y };
+            let mut p = Painter { canvas, fonts, images: &lookup, ox: 0.0, oy: top - scroll_y, scroll: scroll_y, in_fixed: false };
             p.paint(root);
         }
         canvas.restore_clip(old);

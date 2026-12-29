@@ -12,10 +12,10 @@ This is an early engine, and the numbers below are measured, not aspirational.
 
 | Goal | Today |
 |---|---|
-| Acid1 | Renders correctly; matches Chrome's output apart from font anti-aliasing and form-widget styling |
-| Acid2 | Not passing yet (in progress) |
-| Acid3 | 0/100: needs JavaScript and the DOM APIs, which do not exist yet |
-| HTML5test | 0 points: needs JavaScript |
+| Acid1 | Passes: 98.9% of pixels identical to Chrome's render (Firefox scores 98.4% on the same measure; the rest is font anti-aliasing) |
+| Acid2 | Passes: the smiley face renders correctly, 99.93% of pixels identical to Chrome's render (Firefox: 99.92%) |
+| Acid3 | 0/100: needs JavaScript and the DOM APIs, which do not exist yet (Chrome, Firefox and Edge score 96/100 today) |
+| HTML5test | 0/555: needs JavaScript (Chrome and Edge 523, Firefox 515) |
 | Speed | 9x to 40x faster from launch to pixels than Chrome, Firefox and Edge on the benchmark pages |
 | Memory | 2 to 60 MB against 105 to 250 MB for the others (memory unique to the process tree) |
 | Install size | 2.6 MB against 365 MB to 2.3 GB |
@@ -97,11 +97,9 @@ by id, class and tag.
 
 ## Roadmap
 
-1. Acid2: generated content details, table edge cases, `object` fallback, fixed backgrounds, min/max
-   sizing corner cases.
-2. A JavaScript engine and DOM bindings, which unlock Acid3 and HTML5test.
-3. JPEG/GIF/WebP, web fonts, flexbox and grid.
-4. Tabs, text selection, find in page.
+1. A JavaScript engine and DOM bindings, which unlock Acid3 and HTML5test.
+2. JPEG/GIF/WebP, web fonts, flexbox and grid.
+3. Tabs, text selection, find in page.
 
 ## Licence
 

@@ -40,7 +40,7 @@ def similarity(a_path, b_path, diff_path=None, tolerance=64):
     if a.size != b.size:
         b = b.crop((0, 0, a.size[0], a.size[1])) if b.size[0] >= a.size[0] and b.size[1] >= a.size[1] else b.resize(a.size)
     diff = ImageChops.difference(a, b).convert("L").point(lambda v: 255 if v > tolerance else 0)
-    bad = sum(1 for v in diff.getdata() if v)
+    bad = sum(diff.histogram()[1:])
     if diff_path:
         diff.save(diff_path)
     return 100.0 * (1.0 - bad / (a.size[0] * a.size[1]))
@@ -56,17 +56,24 @@ def ours_visual(exe, url, png):
 
 
 def ours_score(exe, name, url, png):
+    # Read the score out of the element the test's own script writes it to.
+    # Without a JavaScript engine that element never holds a number, so the score is 0.
+    selector = "#score" if name == "acid3" else ".pointsPanel strong"
     try:
-        out = subprocess.run([exe, "--dump-text", f"--screenshot={png}", f"--window-size={W},{H}", url], timeout=180, capture_output=True, text=True, encoding="utf-8", errors="replace")
-        text = out.stdout
+        out = subprocess.run([exe, f"--query={selector}", f"--screenshot={png}", f"--window-size={W},{H}", url], timeout=180, capture_output=True, text=True, encoding="utf-8", errors="replace")
+        text = out.stdout.strip()
     except Exception as e:
         print(f"ours failed on {url}: {e}", file=sys.stderr)
         return 0
-    if name == "acid3":
-        m = re.search(r"(\d{1,3})\s*/\s*100", text)
-    else:
-        m = re.search(r"scores?\s*(\d+)\s*out of", text, re.I)
+    m = re.fullmatch(r"(\d+)", text)
     return int(m.group(1)) if m else 0
+
+
+# The Acid tests are only served over plain http, which Chromium would otherwise try to upgrade and then block.
+CHROMIUM_ARGS = (
+    "--headless=new", "--no-sandbox", "--hide-scrollbars", "--disable-gpu", "--force-device-scale-factor=1",
+    "--disable-features=HttpsUpgrades,HttpsFirstBalancedModeAutoEnable,HttpsFirstModeV2",
+)
 
 
 def make_driver(name):
@@ -74,18 +81,20 @@ def make_driver(name):
 
     if name == "chrome":
         o = webdriver.ChromeOptions()
-        for a in ("--headless=new", "--no-sandbox", "--hide-scrollbars", "--disable-gpu", "--force-device-scale-factor=1"):
+        for a in CHROMIUM_ARGS:
             o.add_argument(a)
         return webdriver.Chrome(options=o)
     if name == "edge":
         o = webdriver.EdgeOptions()
-        for a in ("--headless=new", "--no-sandbox", "--hide-scrollbars", "--disable-gpu", "--force-device-scale-factor=1"):
+        for a in CHROMIUM_ARGS:
             o.add_argument(a)
         return webdriver.Edge(options=o)
     if name == "firefox":
         o = webdriver.FirefoxOptions()
         o.add_argument("--headless")
         o.set_preference("layout.css.devPixelsPerPx", "1.0")
+        o.set_preference("dom.security.https_first", False)
+        o.set_preference("dom.security.https_only_mode", False)
         return webdriver.Firefox(options=o)
     raise ValueError(name)
 

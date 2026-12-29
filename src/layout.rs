@@ -80,6 +80,8 @@ pub struct LBox {
     mb: (f32, f32),
     static_pos: (f32, f32),
     forced_h: Option<f32>,
+    /// True when the used height comes from the content (auto, or a percentage of an auto height).
+    auto_h: bool,
     colspan: usize,
     rowspan: usize,
 }
@@ -104,6 +106,7 @@ impl LBox {
             mb: (0.0, 0.0),
             static_pos: (0.0, 0.0),
             forced_h: None,
+            auto_h: true,
             colspan: 1,
             rowspan: 1,
         }
@@ -812,11 +815,13 @@ impl<'a> Lay<'a> {
     fn metrics(&mut self, st: &Style) -> (f32, f32, f32, f32) {
         let f = self.font_for(st);
         let face = self.fonts.face(f);
-        let (a, d) = (face.ascent * st.font_size, face.descent * st.font_size);
-        let normal = a + d + face.line_gap * st.font_size;
+        // Whole-pixel font metrics, as the mainstream engines use, keep baselines on the pixel grid.
+        let (a, d) = ((face.ascent * st.font_size).round(), (face.descent * st.font_size).round());
+        let normal = a + d + (face.line_gap * st.font_size).round();
         let lh = st.line_height_px(normal);
-        let hl = (lh - (a + d)) / 2.0;
-        (a + hl, d + hl, a, d)
+        // Half-leading is floored above the text so baselines stay on whole pixels.
+        let asc = a + ((lh - (a + d)) / 2.0).floor();
+        (asc, lh - asc, a, d)
     }
 
     pub fn layout_root(&mut self, root: &mut LBox) {
@@ -1020,6 +1025,7 @@ impl<'a> Lay<'a> {
         }
         .map(|h| if st.border_box { (h - self.px_vextra(&st, cb_w)).max(0.0) } else { h }));
 
+        b.auto_h = spec_h.is_none();
         let mut definite = true;
         let mut w = if replaced {
             let (iw, ih) = self.replaced_size(b);
@@ -1162,7 +1168,7 @@ impl<'a> Lay<'a> {
             }
             let bottom = c.y + c.h + c.p[2] + c.b[2];
             let border_top = c.y - c.p[0] - c.b[0];
-            let collapsing = bottom == border_top && c.lines.is_empty() && !c.bfc_root() && c.style.height.is_auto() && !c.is_replaced();
+            let collapsing = bottom == border_top && c.lines.is_empty() && !c.bfc_root() && c.auto_h && !c.is_replaced();
             if collapsing {
                 pending = merge(m, c.mb);
             } else {
@@ -1175,7 +1181,7 @@ impl<'a> Lay<'a> {
             }
         }
         b.children = children;
-        let bottom_through = !root && st.height.is_auto() && b.forced_h.is_none() && b.p[2] == 0.0 && b.b[2] == 0.0 && st.min_height == Size::Px(0.0);
+        let bottom_through = !root && b.auto_h && b.p[2] == 0.0 && b.b[2] == 0.0 && st.min_height == Size::Px(0.0);
         if bottom_through {
             b.mb = merge(pending, split(b.m[2]));
             y - b.y
@@ -2029,4 +2035,57 @@ pub fn find_y(b: &LBox, node: NodeId) -> Option<f32> {
         }
     }
     b.children.iter().find_map(|c| find_y(c, node))
+}
+/// Human-readable dump of the box tree, for debugging layout.
+pub fn dump(b: &LBox, dom: &Dom, depth: usize, out: &mut String) {
+    use std::fmt::Write;
+    let name = match b.node.filter(|&n| n != usize::MAX).and_then(|n| dom.element(n)) {
+        Some(e) => {
+            let mut s = e.tag.clone();
+            if let Some(id) = &e.id {
+                s.push('#');
+                s.push_str(id);
+            }
+            for c in &e.classes {
+                s.push('.');
+                s.push_str(c);
+            }
+            s
+        }
+        None => "(anon)".to_string(),
+    };
+    let bb = b.border_box();
+    let _ = writeln!(
+        out,
+        "{:indent$}{name} [{:?}{}{}] border-box ({:.1},{:.1}) {:.1}x{:.1} content {:.1}x{:.1} margin {:?}",
+        "",
+        b.style.display,
+        if b.style.float != Float::None { " float" } else { "" },
+        if b.style.is_positioned() { " positioned" } else { "" },
+        bb.0,
+        bb.1,
+        bb.2 - bb.0,
+        bb.3 - bb.1,
+        b.w,
+        b.h,
+        b.m,
+        indent = depth * 2
+    );
+    for l in &b.lines {
+        let _ = writeln!(out, "{:indent$}line y={:.1} h={:.1} baseline={:.1}", "", l.y, l.h, l.baseline, indent = depth * 2 + 2);
+        for f in &l.frags {
+            match &f.kind {
+                FragKind::Text { text, .. } => {
+                    let _ = writeln!(out, "{:indent$}text ({:.1},{:.1}) {:.1}x{:.1} {:?}", "", f.x, f.y, f.w, f.h, text, indent = depth * 2 + 4);
+                }
+                FragKind::Box { .. } => {
+                    let _ = writeln!(out, "{:indent$}inline-box ({:.1},{:.1}) {:.1}x{:.1}", "", f.x, f.y, f.w, f.h, indent = depth * 2 + 4);
+                }
+                FragKind::Atomic(a) => dump(a, dom, depth + 2, out),
+            }
+        }
+    }
+    for c in &b.children {
+        dump(c, dom, depth + 1, out);
+    }
 }

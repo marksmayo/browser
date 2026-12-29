@@ -73,41 +73,64 @@ impl Canvas {
         }
     }
 
-    /// Fill a convex polygon, sampling at pixel centres.
+    /// Fill a convex polygon with anti-aliased edges (4 sub-scanlines per row, exact horizontal coverage).
     pub fn fill_poly(&mut self, pts: &[(f32, f32)], c: Color) {
         if c.a == 0 || pts.len() < 3 {
             return;
         }
         let ymin = pts.iter().map(|p| p.1).fold(f32::MAX, f32::min);
         let ymax = pts.iter().map(|p| p.1).fold(f32::MIN, f32::max);
-        let ya = ((ymin - 0.5).ceil() as i32).max(self.clip.1);
-        let yb = ((ymax - 0.5).floor() as i32 + 1).min(self.clip.3);
-        let a = c.a as u32;
+        let xmin = pts.iter().map(|p| p.0).fold(f32::MAX, f32::min);
+        let xmax = pts.iter().map(|p| p.0).fold(f32::MIN, f32::max);
+        let ya = (ymin.floor() as i32).max(self.clip.1);
+        let yb = (ymax.ceil() as i32).min(self.clip.3);
+        let xa = (xmin.floor() as i32).max(self.clip.0);
+        let xb = (xmax.ceil() as i32).min(self.clip.2);
+        if xa >= xb || ya >= yb {
+            return;
+        }
+        const SUB: usize = 4;
+        let width = (xb - xa) as usize;
+        let mut cov = vec![0f32; width];
         for y in ya..yb {
-            let yc = y as f32 + 0.5;
-            let (mut xl, mut xr) = (f32::MAX, f32::MIN);
-            for i in 0..pts.len() {
-                let (p, q) = (pts[i], pts[(i + 1) % pts.len()]);
-                if (p.1 <= yc && q.1 > yc) || (q.1 <= yc && p.1 > yc) {
-                    let x = p.0 + (yc - p.1) / (q.1 - p.1) * (q.0 - p.0);
-                    xl = xl.min(x);
-                    xr = xr.max(x);
+            cov.fill(0.0);
+            let mut any = false;
+            for s in 0..SUB {
+                let yc = y as f32 + (s as f32 + 0.5) / SUB as f32;
+                let (mut xl, mut xr) = (f32::MAX, f32::MIN);
+                for i in 0..pts.len() {
+                    let (p, q) = (pts[i], pts[(i + 1) % pts.len()]);
+                    if (p.1 <= yc && q.1 > yc) || (q.1 <= yc && p.1 > yc) {
+                        let x = p.0 + (yc - p.1) / (q.1 - p.1) * (q.0 - p.0);
+                        xl = xl.min(x);
+                        xr = xr.max(x);
+                    }
+                }
+                if xl >= xr {
+                    continue;
+                }
+                any = true;
+                let (l, r) = ((xl - xa as f32).max(0.0), (xr - xa as f32).min(width as f32));
+                if l >= r {
+                    continue;
+                }
+                let (li, ri) = (l.floor() as usize, (r.ceil() as usize).min(width));
+                for (i, cv) in cov.iter_mut().enumerate().take(ri).skip(li) {
+                    let span = (r.min(i as f32 + 1.0) - l.max(i as f32)).max(0.0);
+                    *cv += span / SUB as f32;
                 }
             }
-            if xl > xr {
+            if !any {
                 continue;
             }
-            let xa = ((xl - 0.5).ceil() as i32).max(self.clip.0);
-            let xb = ((xr - 0.5).floor() as i32 + 1).min(self.clip.2);
-            if xa >= xb {
-                continue;
-            }
-            for p in &mut self.px[y as usize * self.w + xa as usize..y as usize * self.w + xb as usize] {
-                *p = blend(*p, c, a);
+            let row = &mut self.px[y as usize * self.w + xa as usize..y as usize * self.w + xb as usize];
+            for (p, &cv) in row.iter_mut().zip(&cov) {
+                if cv > 0.003 {
+                    *p = blend(*p, c, (cv.min(1.0) * c.a as f32 + 0.5) as u32);
+                }
             }
         }
     }
-
     pub fn fill_circle(&mut self, cx: f32, cy: f32, r: f32, c: Color) {
         let ya = ((cy - r).floor() as i32).max(self.clip.1);
         let yb = ((cy + r).ceil() as i32).min(self.clip.3);
@@ -205,6 +228,9 @@ pub struct Painter<'a> {
     /// Translation from document to canvas coordinates.
     pub ox: f32,
     pub oy: f32,
+    /// Scroll offset, added back for fixed-position boxes so they stay put in the viewport.
+    pub scroll: f32,
+    pub in_fixed: bool,
 }
 
 const BG: u8 = 0;
@@ -221,8 +247,9 @@ impl<'a> Painter<'a> {
     }
 
     fn borders(&mut self, st: &Style, r: (f32, f32, f32, f32), widths: [f32; 4], edges: (bool, bool)) {
-        let (x0, y0, x1, y1) = (r.0 + self.ox, r.1 + self.oy, r.2 + self.ox, r.3 + self.oy);
-        let mut w = widths;
+        // Snap the border box to whole pixels so straight edges stay crisp.
+        let (x0, y0, x1, y1) = ((r.0 + self.ox).round(), (r.1 + self.oy).round(), (r.2 + self.ox).round(), (r.3 + self.oy).round());
+        let mut w = widths.map(|v| if v > 0.0 { v.round().max(1.0) } else { 0.0 });
         if !edges.0 {
             w[3] = 0.0;
         }
@@ -427,6 +454,14 @@ impl<'a> Painter<'a> {
     /// Paint a box and its descendants as one layer. `real` is true for
     /// positioned boxes and the root, which also own positioned descendants.
     fn ctx(&mut self, b: &LBox, real: bool) {
+        if b.style.position == Position::Fixed && !self.in_fixed {
+            self.in_fixed = true;
+            self.oy += self.scroll;
+            self.ctx(b, real);
+            self.oy -= self.scroll;
+            self.in_fixed = false;
+            return;
+        }
         self.decor(b);
         let clip = self.clip_for(b);
         let mut positioned = Vec::new();
@@ -498,7 +533,7 @@ impl<'a> Painter<'a> {
                             continue;
                         }
                         let face = self.fonts.face(*font);
-                        let asc = face.ascent * st.font_size;
+                        let asc = (face.ascent * st.font_size).round();
                         let baseline = f.y + asc;
                         self.canvas.text(self.fonts, *font, st.font_size, f.x + self.ox, baseline + self.oy, text, st.color, st.letter_spacing);
                         if st.text_decoration != 0 {
