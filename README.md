@@ -6,6 +6,109 @@ Nothing is borrowed from an existing engine: the HTML parser, CSS parser, select
 layout (blocks, floats, inline text, tables, positioning) and the software rasteriser all live in this
 repository. It runs on Windows, macOS and Linux as a single small executable.
 
+<!-- podium:start -->
+
+## Podium
+
+<table>
+<tr><td align="center" valign="bottom"><br><br>🥈<br><b>Firefox</b><br>36 gold, 5 silver, 4 bronze</td><td align="center" valign="bottom">🥇<br><b>Chrome</b><br>36 gold, 10 silver, 4 bronze<br><br></td><td align="center" valign="bottom"><br><br><br>🥉<br><b>Edge</b><br>36 gold, 3 silver, 6 bronze</td></tr>
+<tr><td align="center">2nd</td><td align="center">1st</td><td align="center">3rd</td></tr>
+</table>
+
+| Place | Browser | 🥇 Gold | 🥈 Silver | 🥉 Bronze | Total |
+|---:|---|---:|---:|---:|---:|
+| 1 | Chrome | 36 | 10 | 4 | 50 |
+| 2 | Firefox | 36 | 5 | 4 | 45 |
+| 3 | Edge | 36 | 3 | 6 | 45 |
+| 4 | browser (ours) | 17 | 8 | 0 | 25 |
+
+Standings are ordered by golds, then silvers, then bronzes.
+
+### Measured events
+
+Ranked on results from the CI run (Windows; averaged where an event ran on more than one system). Lower is better for time, memory and size; higher is better for scores.
+
+| Event | 🥇 Gold | 🥈 Silver | 🥉 Bronze | 4th |
+|---|---|---|---|---|
+| **Speed** | | | | |
+| Launch to pixels: blank page | browser (ours) (47 ms) | Edge (1976 ms) | Chrome (2372 ms) | Firefox (3169 ms) |
+| Launch to pixels: long article | browser (ours) (119 ms) | Chrome (1397 ms) | Edge (2710 ms) | Firefox (no result) |
+| Launch to pixels: 1,500-row table | browser (ours) (194 ms) | Chrome (2290 ms) | Edge (2986 ms) | Firefox (3124 ms) |
+| Launch to pixels: 600 floats | browser (ours) (70 ms) | Chrome (1420 ms) | Edge (2180 ms) | Firefox (3200 ms) |
+| Launch to pixels: deeply nested boxes | browser (ours) (64 ms) | Chrome (1141 ms) | Edge (1860 ms) | Firefox (2332 ms) |
+| Launch to pixels: 55,000-node document | browser (ours) (195 ms) | Chrome (1778 ms) | Firefox (2716 ms) | Edge (2787 ms) |
+| **Memory** | | | | |
+| Peak memory: blank page | browser (ours) (2 MB) | Chrome (105 MB) | Firefox (134 MB) | Edge (165 MB) |
+| Peak memory: long article | browser (ours) (11 MB) | Chrome (135 MB) | Edge (186 MB) | Firefox (no result) |
+| Peak memory: 1,500-row table | browser (ours) (22 MB) | Firefox (146 MB) | Edge (239 MB) | Chrome (252 MB) |
+| Peak memory: 600 floats | browser (ours) (14 MB) | Chrome (128 MB) | Firefox (144 MB) | Edge (171 MB) |
+| Peak memory: deeply nested boxes | browser (ours) (7 MB) | Firefox (135 MB) | Chrome (135 MB) | Edge (177 MB) |
+| Peak memory: 55,000-node document | browser (ours) (60 MB) | Firefox (184 MB) | Chrome (231 MB) | Edge (240 MB) |
+| **Footprint** | | | | |
+| Install size | browser (ours) (2.6 MB) | Firefox (364.6 MB) | Chrome (1052.8 MB) | Edge (2322.1 MB) |
+| **Conformance** | | | | |
+| Acid3 score (out of 100) | Chrome (96), Firefox (96), Edge (96) |  |  | browser (ours) (0, cannot run it yet) |
+| HTML5test score (out of 555) | Chrome (523), Edge (523) |  | Firefox (515) | browser (ours) (0, cannot run it yet) |
+
+### Feature events
+
+🥇 has the feature, 🥈 has it partly, blank means not at all. There is no bronze in a feature event.
+
+| Event | browser (ours) | Chrome | Firefox | Edge | Notes |
+|---|:---:|:---:|:---:|:---:|---|
+| **HTML** | | | | | |
+| HTML parsing with implied tags and error recovery | 🥈 | 🥇 | 🥇 | 🥇 | No adoption-agency or foster-parenting yet |
+| Character references | 🥈 | 🥇 | 🥇 | 🥇 | Common named entities only |
+| Forms: typing and submission |  | 🥇 | 🥇 | 🥇 |  |
+| **CSS** | | | | | |
+| Relative, absolute and fixed positioning | 🥈 | 🥇 | 🥇 | 🥇 | Fixed boxes do not stay put while scrolling |
+| Selectors Level 3 | 🥈 | 🥇 | 🥇 | 🥇 | No :hover/:focus/:visited state |
+| Tables | 🥈 | 🥇 | 🥇 | 🥇 | Auto layout with col/rowspan; no collapsed borders |
+| Generated content (::before, ::after) | 🥈 | 🥇 | 🥇 | 🥇 | No counters |
+| Media queries | 🥈 | 🥇 | 🥇 | 🥇 | Media types only |
+| Flexbox |  | 🥇 | 🥇 | 🥇 |  |
+| Grid |  | 🥇 | 🥇 | 🥇 |  |
+| Web fonts (@font-face) |  | 🥇 | 🥇 | 🥇 |  |
+| Rounded corners, shadows, gradients |  | 🥇 | 🥇 | 🥇 |  |
+| Transforms, transitions, animations |  | 🥇 | 🥇 | 🥇 |  |
+| Custom properties and calc() |  | 🥇 | 🥇 | 🥇 |  |
+| **Text** | | | | | |
+| Complex shaping, bidirectional text, font fallback |  | 🥇 | 🥇 | 🥇 |  |
+| **Scripting** | | | | | |
+| JavaScript |  | 🥇 | 🥇 | 🥇 |  |
+| DOM and Web APIs |  | 🥇 | 🥇 | 🥇 |  |
+| WebAssembly |  | 🥇 | 🥇 | 🥇 |  |
+| **Graphics and media** | | | | | |
+| JPEG, GIF, WebP, AVIF images |  | 🥇 | 🥇 | 🥇 |  |
+| SVG |  | 🥇 | 🥇 | 🥇 |  |
+| Canvas 2D and WebGL |  | 🥇 | 🥇 | 🥇 |  |
+| Audio and video playback |  | 🥇 | 🥇 | 🥇 |  |
+| GPU-accelerated compositing |  | 🥇 | 🥇 | 🥇 | We rasterise on the CPU |
+| **Networking** | | | | | |
+| HTTP/2 and HTTP/3 |  | 🥇 | 🥇 | 🥇 |  |
+| Cookies and persistent storage |  | 🥇 | 🥇 | 🥇 |  |
+| HTTP cache |  | 🥇 | 🥇 | 🥇 |  |
+| **Browser** | | | | | |
+| Tabs |  | 🥇 | 🥇 | 🥇 |  |
+| Bookmarks and history | 🥈 | 🥇 | 🥇 | 🥇 | Session history only |
+| Find in page, text selection, copy |  | 🥇 | 🥇 | 🥇 |  |
+| Downloads and printing |  | 🥇 | 🥇 | 🥇 |  |
+| Developer tools |  | 🥇 | 🥇 | 🥇 |  |
+| Extensions |  | 🥇 | 🥇 | 🥇 |  |
+| Accessibility tree and screen-reader support |  | 🥇 | 🥇 | 🥇 |  |
+| Process sandboxing and site isolation |  | 🥇 | 🥇 | 🥇 |  |
+| **Footprint** | | | | | |
+| Single self-contained executable | 🥇 |  |  |  |  |
+| No telemetry, accounts or background services | 🥇 |  |  |  | The others collect telemetry by default |
+| Engine written in a memory-safe language | 🥇 | 🥈 | 🥈 | 🥈 | The others are mostly C++ with some Rust components |
+| Fully open source | 🥇 | 🥈 | 🥇 | 🥈 | Chromium is open; the Chrome and Edge products are not |
+
+Left out because all four browsers take gold: Forms: rendering; Cascade, specificity, inheritance, !important; Block layout, margin collapsing, floats (Acid1); Latin text layout with system fonts; PNG images; HTTPS with TLS 1.3; Address bar, back/forward, reload, link navigation; Headless screenshots from the command line; Acid1 (all four render it correctly); Acid2 (all four render it correctly).
+
+Our column is kept in step with the code by hand; the Chrome, Firefox and Edge feature columns are curated and may lag their latest releases. Chrome, Firefox and Edge are complete browsers with JavaScript engines, GPU compositors and sandboxes, so they do far more work at start-up than this engine does yet: the speed and memory medals will get harder to keep as features land. Generated by `scripts/podium.py`.
+
+<!-- podium:end -->
+
 ## Where it stands
 
 This is an early engine, and the numbers below are measured, not aspirational.
@@ -25,9 +128,6 @@ with JavaScript engines, GPU compositors and sandboxes. This engine does much le
 start up. The benchmark pages only use features all four browsers support, so the output is comparable,
 but the gap will narrow as features land. The CI run on every push keeps the comparison honest.
 
-See [FEATURES.md](FEATURES.md) for the feature medal table: gold where a browser has a feature, silver
-where it partly does, nothing where it does not.
-
 ## Results
 
 Every push runs three jobs in GitHub Actions (see the run summary for the tables):
@@ -38,16 +138,7 @@ Every push runs three jobs in GitHub Actions (see the run summary for the tables
 * **Conformance**: Acid1, Acid2, Acid3 and HTML5test, with scores read back from each browser.
 * **Build and test** on all three platforms.
 
-Sample from a local Windows 11 run (median of cold runs, milliseconds):
-
-| Page | browser | Chrome | Firefox | Edge |
-|---|---:|---:|---:|---:|
-| blank | 47 | 2372 | 3169 | 1976 |
-| nested | 64 | 1141 | 2332 | 1860 |
-| floats | 70 | 1420 | 3200 | 2180 |
-| article | 119 | 1397 | n/a | 2710 |
-| table | 194 | 2290 | 3124 | 2986 |
-| big (55k nodes) | 195 | 1778 | 2716 | 2787 |
+A final job regenerates the podium above from those results and commits it.
 
 ## Build and run
 
@@ -74,7 +165,7 @@ pip install psutil pillow selenium
 python bench/gen_pages.py        # generate the page corpus
 python bench/run.py              # time, memory and install size against installed browsers
 python conformance/run.py        # Acid1-3 and HTML5test
-python features/medals.py        # regenerate FEATURES.md
+python scripts/podium.py         # rebuild the podium from results/*.json
 ```
 
 ## How it is put together

@@ -1,0 +1,218 @@
+#!/usr/bin/env python3
+"""Build the medal podium in README.md from measured results and the feature list.
+
+Inputs
+  results/bench-<os>.json    written by bench/run.py (one per operating system)
+  results/conformance.json   written by conformance/run.py
+  features/features.json     hand-curated feature events
+
+Measured events are ranked: gold, silver and bronze go to the best three
+browsers (ties share a medal). Feature events award gold for having the
+feature and silver for having it partly. Events in which every browser takes
+gold are left out, because they do not separate the field.
+
+The section between the podium markers in README.md is replaced.
+"""
+import json
+import statistics
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+BROWSERS = ["ours", "chrome", "firefox", "edge"]
+NAME = {"ours": "browser (ours)", "chrome": "Chrome", "firefox": "Firefox", "edge": "Edge"}
+GOLD, SILVER, BRONZE = "\U0001F947", "\U0001F948", "\U0001F949"
+MEDALS = [GOLD, SILVER, BRONZE]
+START, END = "<!-- podium:start -->", "<!-- podium:end -->"
+PAGES = {
+    "blank": "blank page",
+    "article": "long article",
+    "table": "1,500-row table",
+    "floats": "600 floats",
+    "nested": "deeply nested boxes",
+    "big": "55,000-node document",
+}
+
+
+def load(path):
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+
+
+def rank(values, higher_is_better):
+    """values: {browser: number or None}. Returns {browser: place (1-based)}; ties share a place."""
+    scored = {b: v for b, v in values.items() if v is not None}
+    order = sorted(scored, key=lambda b: scored[b], reverse=higher_is_better)
+    places = {}
+    for i, b in enumerate(order):
+        places[b] = places[order[i - 1]] if i and scored[order[i - 1]] == scored[b] else i + 1
+    return places
+
+
+def measured_events():
+    events = []
+    benches = [b for b in (load(p) for p in sorted((ROOT / "results").glob("bench-*.json"))) if b]
+    systems = ", ".join(sorted({b["os"].split()[0].replace("Darwin", "macOS") for b in benches}))
+
+    def mean_over_os(getter):
+        out = {}
+        for b in BROWSERS:
+            vals = [v for v in (getter(bench, b) for bench in benches) if v]
+            out[b] = statistics.mean(vals) if vals else None
+        return out
+
+    if benches:
+        pages = [p for p in PAGES if any(p in b["pages"] for b in benches)]
+        for page in pages:
+            def t(bench, b, page=page):
+                r = bench["pages"].get(page, {}).get(b)
+                return r["median_ms"] if r and r["ok"] else None
+            events.append({"group": "Speed", "event": f"Launch to pixels: {PAGES[page]}", "values": mean_over_os(t), "fmt": "{:.0f} ms", "higher": False})
+        for page in pages:
+            def m(bench, b, page=page):
+                r = bench["pages"].get(page, {}).get(b)
+                return r["uss"] / 1048576 if r and r["ok"] and r["uss"] else None
+            events.append({"group": "Memory", "event": f"Peak memory: {PAGES[page]}", "values": mean_over_os(m), "fmt": "{:.0f} MB", "higher": False})
+
+        def size(bench, b):
+            info = bench["browsers"].get(b)
+            return info["install_bytes"] / 1048576 if info else None
+        events.append({"group": "Footprint", "event": "Install size", "values": mean_over_os(size), "fmt": "{:.1f} MB", "higher": False})
+
+    conf = load(ROOT / "results" / "conformance.json")
+    passed = []
+    if conf:
+        for test, label, out_of in (("acid3", "Acid3", 100), ("html5test", "HTML5test", 555)):
+            row = conf.get(test)
+            if row:
+                # A score of zero means the test could not run: no placing.
+                vals = {b: (row.get(b) or None) for b in BROWSERS}
+                events.append({"group": "Conformance", "event": f"{label} score (out of {out_of})", "values": vals, "fmt": "{:.0f}", "higher": True, "unplaced": "0, cannot run it yet"})
+        for test, label in (("acid1", "Acid1"), ("acid2", "Acid2")):
+            row = conf.get(test)
+            if row:
+                # Visual tests: pass means matching the reference render apart from font anti-aliasing.
+                ok = {b: row.get(b) is not None and row[b] >= 98.0 for b in BROWSERS}
+                passed.append((label, ok, row))
+    return events, passed, systems
+
+
+def main():
+    events, visual, systems = measured_events()
+    features = load(ROOT / "features" / "features.json")["events"]
+    tally = {b: [0, 0, 0] for b in BROWSERS}
+
+    rows = []
+    group = None
+    for e in events:
+        places = rank(e["values"], e["higher"])
+        cells = {1: [], 2: [], 3: [], 4: []}
+        for b, p in places.items():
+            cells[min(p, 4)].append(f"{NAME[b]} ({e['fmt'].format(e['values'][b])})")
+            if p <= 3:
+                tally[b][p - 1] += 1
+        unplaced = [NAME[b] for b in BROWSERS if b not in places]
+        fourth = ", ".join(cells[4] + [f"{n} ({e.get('unplaced', 'no result')})" for n in unplaced])
+        if e["group"] != group:
+            group = e["group"]
+            rows.append(f"| **{group}** | | | | |")
+        rows.append(f"| {e['event']} | " + " | ".join(", ".join(cells[p]) for p in (1, 2, 3)) + f" | {fourth} |")
+
+    feature_rows = []
+    dropped = []
+    category = None
+    for f in features:
+        if all(f[b] == "gold" for b in BROWSERS):
+            dropped.append(f["event"])
+            continue
+        for b in BROWSERS:
+            if f[b] == "gold":
+                tally[b][0] += 1
+            elif f[b] == "silver":
+                tally[b][1] += 1
+        if f["category"] != category:
+            category = f["category"]
+            feature_rows.append(f"| **{category}** | | | | | |")
+        medal = {"gold": GOLD, "silver": SILVER, "none": ""}
+        feature_rows.append(f"| {f['event']} | " + " | ".join(medal[f[b]] for b in BROWSERS) + f" | {f.get('note', '')} |")
+    for label, ok, _row in visual:
+        if all(ok.values()):
+            dropped.append(f"{label} (all four render it correctly)")
+        else:
+            for b in BROWSERS:
+                if ok[b]:
+                    tally[b][0] += 1
+            feature_rows.append(f"| {label} renders correctly | " + " | ".join(GOLD if ok[b] else "" for b in BROWSERS) + " | |")
+
+    standing = sorted(BROWSERS, key=lambda b: tally[b], reverse=True)
+
+    def block(i):
+        b = standing[i]
+        g, s, z = tally[b]
+        return f"{MEDALS[i]}<br><b>{NAME[b]}</b><br>{g} gold, {s} silver, {z} bronze"
+
+    out = [START, "", "## Podium", ""]
+    out += [
+        "<table>",
+        f'<tr><td align="center" valign="bottom"><br><br>{block(1)}</td>'
+        f'<td align="center" valign="bottom">{block(0)}<br><br></td>'
+        f'<td align="center" valign="bottom"><br><br><br>{block(2)}</td></tr>',
+        '<tr><td align="center">2nd</td><td align="center">1st</td><td align="center">3rd</td></tr>',
+        "</table>",
+        "",
+        f"| Place | Browser | {GOLD} Gold | {SILVER} Silver | {BRONZE} Bronze | Total |",
+        "|---:|---|---:|---:|---:|---:|",
+    ]
+    for i, b in enumerate(standing):
+        g, s, z = tally[b]
+        out.append(f"| {i + 1} | {NAME[b]} | {g} | {s} | {z} | {g + s + z} |")
+    out += ["", "Standings are ordered by golds, then silvers, then bronzes.", ""]
+
+    if rows:
+        out += [
+            "### Measured events",
+            "",
+            f"Ranked on results from the CI run ({systems}; averaged where an event ran on more than one system). "
+            "Lower is better for time, memory and size; higher is better for scores.",
+            "",
+            f"| Event | {GOLD} Gold | {SILVER} Silver | {BRONZE} Bronze | 4th |",
+            "|---|---|---|---|---|",
+        ]
+        out += rows
+        out.append("")
+    out += [
+        "### Feature events",
+        "",
+        f"{GOLD} has the feature, {SILVER} has it partly, blank means not at all. There is no bronze in a feature event.",
+        "",
+        "| Event | " + " | ".join(NAME[b] for b in BROWSERS) + " | Notes |",
+        "|---|" + ":---:|" * len(BROWSERS) + "---|",
+    ]
+    out += feature_rows
+    out += [
+        "",
+        f"Left out because all four browsers take gold: {'; '.join(dropped)}.",
+        "",
+        "Our column is kept in step with the code by hand; the Chrome, Firefox and Edge feature columns are curated and may lag "
+        "their latest releases. Chrome, Firefox and Edge are complete browsers with JavaScript engines, GPU compositors and "
+        "sandboxes, so they do far more work at start-up than this engine does yet: the speed and memory medals will get "
+        "harder to keep as features land. Generated by `scripts/podium.py`.",
+        "",
+        END,
+    ]
+    section = "\n".join(out)
+
+    readme = ROOT / "README.md"
+    text = readme.read_text(encoding="utf-8")
+    if START in text and END in text:
+        text = text[: text.index(START)] + section + text[text.index(END) + len(END):]
+    else:
+        sys.exit("README.md has no podium markers")
+    readme.write_text(text, encoding="utf-8", newline="\n")
+    print("podium:", ", ".join(f"{NAME[b]} {tally[b]}" for b in standing))
+
+
+if __name__ == "__main__":
+    main()

@@ -50,9 +50,6 @@
     {"category": "Browser", "event": "Process sandboxing and site isolation", "ours": "none", "chrome": "gold", "firefox": "gold", "edge": "gold"},
     {"category": "Browser", "event": "Headless screenshots from the command line", "ours": "gold", "chrome": "gold", "firefox": "gold", "edge": "gold"},
 
-    {"category": "Footprint", "event": "Launch to first pixels in under 250 ms", "ours": "gold", "chrome": "none", "firefox": "none", "edge": "none", "note": "Measured by the benchmark job"},
-    {"category": "Footprint", "event": "Install size under 10 MB", "ours": "gold", "chrome": "none", "firefox": "none", "edge": "none", "note": "Measured by the benchmark job"},
-    {"category": "Footprint", "event": "Under 50 MB of memory for a simple page", "ours": "gold", "chrome": "none", "firefox": "none", "edge": "none", "note": "Measured by the benchmark job"},
     {"category": "Footprint", "event": "Single self-contained executable", "ours": "gold", "chrome": "none", "firefox": "none", "edge": "none"},
     {"category": "Footprint", "event": "No telemetry, accounts or background services", "ours": "gold", "chrome": "none", "firefox": "none", "edge": "none", "note": "The others collect telemetry by default"},
     {"category": "Footprint", "event": "Engine written in a memory-safe language", "ours": "gold", "chrome": "silver", "firefox": "silver", "edge": "silver", "note": "The others are mostly C++ with some Rust components"},
