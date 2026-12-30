@@ -6,10 +6,10 @@ from html import escape
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-NAME = {"ours": "browser (ours)", "chrome": "Chrome", "firefox": "Firefox", "edge": "Edge"}
+NAME = {"ours": "browser (ours)", "chrome": "Chrome", "firefox": "Firefox", "edge": "Edge", "safari": "Safari", "opera": "Opera"}
 THEMES = {
-    "light": {"surface": "#ffffff", "text": "#191919", "soft": "#666666", "grid": "#e6e6e6", "ours": "#257de0", "chrome": "#f47230", "firefox": "#00b894", "edge": "#f2a600"},
-    "dark": {"surface": "#191919", "text": "#efefef", "soft": "#9c9c9c", "grid": "#333333", "ours": "#338ced", "chrome": "#e76624", "firefox": "#00a888", "edge": "#d28e05"},
+    "light": {"surface": "#ffffff", "text": "#191919", "soft": "#666666", "grid": "#e6e6e6", "ours": "#257de0", "chrome": "#f47230", "firefox": "#00b894", "edge": "#f2a600", "safari": "#6f42c1", "opera": "#e0457b"},
+    "dark": {"surface": "#191919", "text": "#efefef", "soft": "#9c9c9c", "grid": "#333333", "ours": "#338ced", "chrome": "#e76624", "firefox": "#00a888", "edge": "#d28e05", "safari": "#7d5bd0", "opera": "#cf3f74"},
 }
 W, H = 860, 440
 LEFT, RIGHT, TOP, BOTTOM = 56, 176, 104, 52

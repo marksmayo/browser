@@ -48,7 +48,7 @@ jobs:
           if-no-files-found: error
 
   bench:
-    name: Benchmark vs Chrome, Firefox, Edge (${{ matrix.os }})
+    name: Benchmark vs other browsers (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -65,6 +65,11 @@ jobs:
           python-version: "3.12"
       - name: Python dependencies
         run: python -m pip install --quiet psutil
+      - name: Opera
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash scripts/get_opera.sh
       - name: Generate page corpus
         run: python bench/gen_pages.py
       - name: Run benchmarks
@@ -75,9 +80,9 @@ jobs:
           name: bench-${{ matrix.os }}
           path: bench/results/
 
-  linux:
+  suites:
     name: Build for the test suites
-    runs-on: ubuntu-latest
+    runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
       - name: Rust toolchain
@@ -91,10 +96,11 @@ jobs:
           if-no-files-found: error
 
   # The long suites run on a machine each, so that none of them holds up or takes down the others.
+  # All on macOS: it is the one system that has every browser, and scores compare only on like machines.
   conformance:
     name: Conformance (${{ matrix.name }})
-    needs: linux
-    runs-on: ubuntu-latest
+    needs: suites
+    runs-on: macos-latest
     timeout-minutes: 120
     strategy:
       fail-fast: false
@@ -124,6 +130,12 @@ jobs:
           python-version: "3.12"
       - name: Python dependencies
         run: python -m pip install --quiet pillow selenium
+      - name: Safari and Opera
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          sudo safaridriver --enable
+          bash scripts/get_opera.sh
       - name: Run
         run: python conformance/run.py --only ${{ matrix.tests }}
       - uses: actions/upload-artifact@v4

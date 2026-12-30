@@ -153,6 +153,11 @@ CHROMIUM_ARGS = (
 )
 
 
+if sys.platform == "darwin":
+    # The machines the results come from have a GPU, which Safari uses too.
+    CHROMIUM_ARGS = tuple(a for a in CHROMIUM_ARGS if a != "--disable-gpu")
+
+
 def make_driver(name):
     from selenium import webdriver
 
@@ -173,7 +178,28 @@ def make_driver(name):
         o.set_preference("dom.security.https_first", False)
         o.set_preference("dom.security.https_only_mode", False)
         return webdriver.Firefox(options=o)
+    if name == "safari":
+        # Only on macOS, once `safaridriver --enable` has been run; it has no headless mode.
+        return webdriver.Safari()
+    if name == "opera":
+        exe = next((p for p in OPERA if Path(p).exists()), None)
+        if not exe or not os.environ.get("OPERADRIVER"):
+            raise RuntimeError("needs Opera, and OPERADRIVER set to the path of its driver")
+        o = webdriver.ChromeOptions()
+        o.binary_location = exe
+        for a in CHROMIUM_ARGS:
+            o.add_argument(a)
+        o.add_experimental_option("w3c", True)
+        return webdriver.Chrome(service=webdriver.ChromeService(os.environ["OPERADRIVER"]), options=o)
     raise ValueError(name)
+
+
+OPERA = [
+    "/Applications/Opera.app/Contents/MacOS/Opera",
+    "/usr/bin/opera",
+    os.path.expandvars(r"%ProgramFiles%\Opera\opera.exe"),
+    os.path.expandvars(r"%LOCALAPPDATA%\Programs\Opera\opera.exe"),
+]
 
 
 def set_viewport(d):
@@ -185,10 +211,13 @@ def set_viewport(d):
 def version_of(d):
     """The version of the browser a driver runs, for example "Chrome 148.0.7778.97"."""
     c = d.capabilities
+    opera = re.search(r"OPR/([\d.]+)", d.execute_script("return navigator.userAgent"))
+    if opera:
+        return f"Opera {opera.group(1)}"
     return f"{LABELS[c['browserName'].lower()]} {c['browserVersion']}"
 
 
-LABELS = {"chrome": "Chrome", "firefox": "Firefox", "microsoftedge": "Edge", "msedge": "Edge"}
+LABELS = {"chrome": "Chrome", "firefox": "Firefox", "microsoftedge": "Edge", "msedge": "Edge", "safari": "Safari"}
 
 
 def our_version(exe):
@@ -270,7 +299,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--ours", default=str(HERE.parent / "target" / "release" / ("browser.exe" if os.name == "nt" else "browser")))
     ap.add_argument("--out", default=str(HERE / "results"))
-    ap.add_argument("--refs", default="chrome,firefox,edge")
+    ap.add_argument("--refs", default="chrome,firefox,edge,safari,opera")
     ap.add_argument("--only", default="", help="comma-separated test names to run")
     args = ap.parse_args()
     out = Path(args.out)
@@ -320,7 +349,7 @@ def main():
     today = datetime.date.today().isoformat()
 
     names = ["ours"] + list(refs)
-    label = {"ours": "**browser** (ours)", "chrome": "Chrome", "firefox": "Firefox", "edge": "Edge"}
+    label = {"ours": "**browser** (ours)", "chrome": "Chrome", "firefox": "Firefox", "edge": "Edge", "safari": "Safari", "opera": "Opera"}
 
     def cell(test, v):
         if v is None:

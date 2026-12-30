@@ -2,12 +2,14 @@
 import random
 from html import escape
 
-W, H, FLOOR = 960, 520, 452
+W, H, FLOOR = 1160, 520, 452
 BLOCK = 196
 # Where each place stands (its left edge), and how high.
-STEPS = [(382, 206), (178, 150), (586, 126), (790, 30)]
+STEPS = [(482, 206), (278, 150), (686, 126), (890, 40), (150, 32), (1018, 24)]
+# How wide the steps from the fourth place on are.
+SMALL = 120
 METAL = [("#ffe9a3", "#f5b921", "#a86a05"), ("#ffffff", "#b9c4d3", "#64718a"), ("#ffd3ae", "#d5854a", "#7f431a"), ("#56618a", "#39426a", "#232a4a")]
-COLOUR = {"ours": "#338ced", "chrome": "#f47230", "firefox": "#00b894", "edge": "#f2a600"}
+COLOUR = {"ours": "#338ced", "chrome": "#f47230", "firefox": "#00b894", "edge": "#f2a600", "safari": "#7d5bd0", "opera": "#e0457b"}
 STYLE = """
 text{font-family:'Segoe UI',system-ui,-apple-system,'Helvetica Neue',Arial,sans-serif;fill:#fff;text-anchor:middle}
 .rise{animation:rise .8s cubic-bezier(.2,.9,.3,1.15) backwards}
@@ -58,7 +60,7 @@ def draw(standing, names, tally, kinds):
     out.append(f'</defs><g clip-path="url(#card)"><rect width="{W}" height="{H}" fill="url(#sky)"/>')
     for _ in range(46):
         out.append(f'<circle cx="{rnd.randrange(W)}" cy="{rnd.randrange(250)}" r="{rnd.choice((.7, 1, 1.5))}" fill="#fff" opacity="{rnd.uniform(.25, .8):.2f}"/>')
-    for x, lean, late in ((130, 330, 0), (480, 0, -3), (830, -330, -6)):
+    for x, lean, late in ((180, 380, 0), (580, 0, -3), (980, -380, -6)):
         out.append(f'<g class="beam" style="transform-origin:{x}px 0;animation-delay:{late}s"><path d="M{x - 16} -12h32L{x + lean + 120} {FLOOR}H{x + lean - 120}z" fill="url(#beam)"/></g>')
     out.append(f'<rect y="{FLOOR}" width="{W}" height="{H - FLOOR}" fill="url(#floor)"/><path d="M0 {FLOOR}H{W}" stroke="#8f7bff" stroke-opacity=".6"/>')
     out.append(f'<ellipse class="glow" cx="{STEPS[0][0] + BLOCK / 2}" cy="{FLOOR - STEPS[0][1] - 70}" rx="150" ry="120" fill="url(#halo)"/>')
@@ -68,26 +70,27 @@ def draw(standing, names, tally, kinds):
     out.append(f'<text x="{under}" y="{FLOOR + 48}" font-size="13" fill-opacity=".7">{escape("  ·  ".join(kinds))}</text>')
 
     # The outer steps first, so that the winner's stands in front.
-    for i in (3, 2, 1, 0):
+    for i in (5, 4, 3, 2, 1, 0):
         if i >= len(standing):
             continue
         b, (x, h) = standing[i], STEPS[i]
-        wide = BLOCK if i < 3 else 148
-        mid, top, wait = x + wide / 2, FLOOR - h, (.6, .3, 0, .9)[i]
-        light = METAL[i][0]
+        wide = BLOCK if i < 3 else SMALL
+        mid, top, wait = x + wide / 2, FLOOR - h, (.6, .3, 0, .9, 1.1, 1.3)[i]
+        metal = min(i, 3)
+        light = METAL[metal][0]
         out.append(f'<g class="rise" style="animation-delay:{wait}s">')
-        out.append(f'<path d="M{x} {top}l16 -14h{wide - 32}l16 14z" fill="{light}"/><rect x="{x}" y="{top}" width="{wide}" height="{h}" fill="url(#f{i})"/><path d="M{x} {top + .75}h{wide}" stroke="#fff" stroke-opacity=".7" stroke-width="1.5"/>')
+        out.append(f'<path d="M{x} {top}l16 -14h{wide - 32}l16 14z" fill="{light}"/><rect x="{x}" y="{top}" width="{wide}" height="{h}" fill="url(#f{metal})"/><path d="M{x} {top + .75}h{wide}" stroke="#fff" stroke-opacity=".7" stroke-width="1.5"/>')
         if i < 3:
             out.append(f'<text x="{mid}" y="{top + 72 - 10 * (i == 2)}" font-size="{(68, 60, 50)[i]}" font-weight="900" fill-opacity=".92">{i + 1}</text>')
             for k in range(3):
                 out.append(medal(mid - 54 + 54 * k, FLOOR - 24, 15, k, tally[b][k]))
         else:
-            out.append(f'<text x="{mid}" y="{top + 22}" font-size="19" font-weight="900">4</text>')
+            out.append(f'<text x="{mid}" y="{top + 22}" font-size="19" font-weight="900">{i + 1}</text>')
             for k in range(3):
-                out.append(medal(mid - 42 + 42 * k, FLOOR + 38, 13, k, tally[b][k]))
+                out.append(medal(mid - 36 + 36 * k, FLOOR + 38, 13, k, tally[b][k]))
         out.append("</g>")
         # Whoever stands on it.
-        r = (46, 39, 36, 31)[i]
+        r = (46, 39, 36, 31, 28, 26)[i]
         y = top - r - 18
         mark = "b" if b == "ours" else names[b][0]
         out.append(f'<g class="show" style="animation-delay:{wait + .6:.1f}s"><ellipse cx="{mid}" cy="{top - 7}" rx="{r * .8:.0f}" ry="5" fill="#000" opacity=".3"/>')
@@ -96,7 +99,7 @@ def draw(standing, names, tally, kinds):
         if i == 0:
             c = y - r - 4
             out.append(f'<path d="M{mid - 30} {c}l-6 -30 18 13 18 -23 18 23 18 -13 -6 30z" fill="url(#m0)" stroke="{METAL[0][2]}" stroke-width="1.5" stroke-linejoin="round"/>')
-        out.append(f'<text x="{mid}" y="{y - r - (46 if i == 0 else 14)}" font-size="{(25, 21, 21, 17)[i]}" font-weight="700">{escape(names[b])}</text></g>')
+        out.append(f'<text x="{mid}" y="{y - r - (46 if i == 0 else 14)}" font-size="{(25, 21, 21, 17, 17, 17)[i]}" font-weight="700">{escape(names[b])}</text></g>')
 
     for _ in range(38):
         x, y, late = rnd.randrange(20, W - 20), rnd.randrange(20, 400), rnd.uniform(-7, 0)

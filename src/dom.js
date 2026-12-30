@@ -2,7 +2,7 @@
 (function (g) {
   const N = {};
   for (const k of ['type', 'name', 'parent', 'children', 'data', 'setData', 'text', 'getAttr', 'setAttr', 'removeAttr', 'attrNames',
-    'create', 'insert', 'remove', 'clone', 'parse', 'serialize', 'query', 'matches', 'log', 'now', 'env', 'resolve', 'fetch', 'computed', 'loadDoc', 'checked', 'setChecked', 'doctype', 'ns', 'parseDoc', 'setSheet', 'navigate', 'scrollTo', 'extGet', 'extSet', 'value', 'setValue', 'resetValue', 'validity', 'custom', 'setCustom', 'rect', 'urlParse', 'random', 'digest', 'storeGet', 'storeSet', 'setUrl', 'historyGo', 'media', 'cssSupports', 'activation', 'submit', 'focus', 'selection', 'setSelection', 'selected', 'select', 'animate', 'send', 'arrived', 'busy', 'image', 'settleImages', 'module', 'socket', 'say', 'cookies', 'setCookie', 'cv', 'cvs', 'cvDraw', 'cvPattern', 'cvRead', 'cvWrite', 'cvEncode', 'cvDecode', 'world', 'runIn', 'dropDoc', 'importMap', 'attachShadow', 'shadow', 'host', 'up', 'top', 'tpl', 'assigned', 'slotOf', 'allUnder', 'adopt', 'shadowed']) {
+    'create', 'insert', 'remove', 'clone', 'parse', 'serialize', 'query', 'matches', 'log', 'now', 'env', 'resolve', 'fetch', 'computed', 'loadDoc', 'checked', 'setChecked', 'doctype', 'ns', 'parseDoc', 'setSheet', 'navigate', 'scrollTo', 'extGet', 'extSet', 'value', 'setValue', 'resetValue', 'validity', 'custom', 'setCustom', 'rect', 'urlParse', 'random', 'digest', 'storeGet', 'storeSet', 'setUrl', 'historyGo', 'media', 'cssSupports', 'activation', 'submit', 'focus', 'selection', 'setSelection', 'selected', 'select', 'animate', 'send', 'arrived', 'busy', 'image', 'settleImages', 'module', 'socket', 'say', 'cookies', 'setCookie', 'cv', 'cvs', 'cvDraw', 'cvPattern', 'cvRead', 'cvWrite', 'cvEncode', 'cvDecode', 'world', 'runIn', 'dropDoc', 'importMap', 'attachShadow', 'shadow', 'host', 'up', 'top', 'tpl', 'assigned', 'slotOf', 'allUnder', 'adopt', 'shadowed', 'textRects']) {
     N[k] = g['__' + k];
     try { delete g['__' + k]; } catch (e) { /* stays as a harmless global */ }
   }
@@ -443,6 +443,7 @@
     const view = doc._view;
     if (view) for (let i = timers.length - 1; i >= 0; i--) if (timers[i].view === view) timers.splice(i, 1);
     frameDocs.delete(doc[ID]);
+    registries.delete(doc[ID]);
     N.dropDoc(doc[ID]);
     for (const inner of [...frameDocs.values()]) if (inside(doc[ID], inner._frame[ID])) unloadFrame(inner._frame);
   }
@@ -618,7 +619,7 @@
     cloneNode(deep) {
       const c = wrap(N.clone(this[ID], !!deep));
       if (this._ns !== undefined) def(c, '_ns', this._ns);
-      if (registry.size && shown(this)) for (const id of customIn(c[ID])) upgrade(wrap(id));
+      if (registries.size && shown(this)) for (const id of customIn(c[ID])) upgrade(wrap(id));
       return c;
     }
     contains(o) { return isNode(o) && ancestorOrSelf(this, o); }
@@ -816,7 +817,7 @@
       if (!this._sheets) def(this, '_sheets', live(() => nodes(N.query(this[ID], 'style, link[rel~=stylesheet]', false) || []).map(sheetOf), StyleSheetList.prototype));
       return this._sheets;
     }
-    getSelection() { return g.getSelection(); }
+    getSelection() { return this.ownerDocument.getSelection(); }
     elementsFromPoint(x, y) { return boxesAt(N.children(this[ID], true).map(wrap), x, y); }
     elementFromPoint(x, y) { const all = this.elementsFromPoint(x, y); return all.length ? all[0] : this.host; }
     getAnimations() { return []; }
@@ -2103,6 +2104,34 @@
     setEndAfter(n) { this._rel(n, false, true); }
     collapse(toStart) { if (toStart) { this.ec = this.sc; this.eo = this.so; } else { this.sc = this.ec; this.so = this.eo; } }
     selectNode(n) { const p = n.parentNode; if (!p) fail('InvalidNodeTypeError'); const i = indexOf(n); this.sc = this.ec = p; this.so = i; this.eo = i + 1; }
+    getClientRects() {
+      const out = [];
+      const add = (a) => { for (let i = 0; i < a.length; i += 4) out.push(new DOMRect(a[i] - g.scrollX, a[i + 1] - g.scrollY, a[i + 2] - a[i], a[i + 3] - a[i + 1])); };
+      const { sc, so, ec, eo } = this;
+      const text = (id, from, to) => add(N.textRects(id, from, to));
+      if (sc === ec && isText(sc)) { text(sc[ID], so, eo); return out; }
+      const visit = (id) => {
+        const n = wrap(id), t = N.type(id);
+        if (!this.intersectsNode(n)) return;
+        if (t === 3) text(id, n === sc ? so : 0, n === ec ? eo : n.data.length);
+        else if (t === 1) {
+          const p = n.parentNode, i = indexOf(n);
+          // An element wholly inside counts as its own box, and nothing in it is counted again.
+          if (cmpPoints(sc, so, p, i) <= 0 && cmpPoints(p, i + 1, ec, eo) <= 0) for (const r of n.getClientRects()) out.push(r);
+          else for (const c of N.children(id)) visit(c);
+        }
+      };
+      const top = this.commonAncestorContainer;
+      for (const c of N.children(top[ID])) visit(c);
+      return out;
+    }
+    getBoundingClientRect() {
+      const all = this.getClientRects();
+      const rs = all.some((r) => r.width || r.height) ? all.filter((r) => r.width || r.height) : all.slice(0, 1);
+      if (!rs.length) return new DOMRect(0, 0, 0, 0);
+      const l = Math.min(...rs.map((r) => r.left)), t = Math.min(...rs.map((r) => r.top));
+      return new DOMRect(l, t, Math.max(...rs.map((r) => r.right)) - l, Math.max(...rs.map((r) => r.bottom)) - t);
+    }
     selectNodeContents(n) { if (typeOf(n) === 10) fail('InvalidNodeTypeError'); this.sc = this.ec = n; this.so = 0; this.eo = nodeLen(n); }
     compareBoundaryPoints(how, r) {
       if (how > 3 || how < 0) fail('NotSupportedError');
@@ -2276,12 +2305,14 @@
         timer(() => dispatch(view, new MessageEvent('message', { data: copy, origin: g.location.origin, source: parent })), 0, [], false);
       },
       scrollTo() {}, scrollBy() {}, scroll() {},
+      getSelection() { return doc.getSelection(); },
       fetch: (input, init) => g.fetch(typeof input === 'string' || input instanceof URL ? at(input) : input, init),
       XMLHttpRequest: class XMLHttpRequest extends g.XMLHttpRequest { open(method, url, ...rest) { super.open(method, at(url), ...rest); } },
       Request: class Request extends g.Request { constructor(input, init) { super(typeof input === 'string' || input instanceof URL ? at(input) : input, init); } },
       Image: function Image(w, h) { const i = doc.createElement('img'); if (w !== undefined) i.width = w; if (h !== undefined) i.height = h; return i; },
       onload: null, onmessage: null, onhashchange: null, onpopstate: null, onerror: null, onresize: null,
     };
+    own.customElements = makeRegistry(doc[ID]);
     own.Image.prototype = g.Image.prototype;
     for (const k in own) def(view, k, own[k]);
     for (const [k, side] of [['innerWidth', 'clientWidth'], ['innerHeight', 'clientHeight'], ['outerWidth', 'clientWidth'], ['outerHeight', 'clientHeight']]) Object.defineProperty(view, k, { get() { return el[side]; }, configurable: true });
@@ -2411,7 +2442,12 @@
     set cookie(v) { if (this === document || frameDocs.has(this[ID])) N.setCookie(String(v)); }
     get currentScript() { return currentScript; }
     get activeElement() { return this._active ? retarget(this._active, this) : this.body; }
-    getSelection() { return this === document ? theSelection : null; }
+    getSelection() {
+      if (this === document) return theSelection;
+      if (!frameDocs.has(this[ID])) return null;
+      if (!this._chosen) def(this, '_chosen', new Selection());
+      return this._chosen;
+    }
     get hidden() { return false; }
     get visibilityState() { return 'visible'; }
     get forms() { return this._col('form'); }
@@ -2443,8 +2479,9 @@
       const w = Object.create(protoFor[tag] || (tag.includes('-') ? HTMLElement.prototype : HTMLUnknownElement.prototype));
       def(w, ID, id);
       cache.set(id, w);
-      if (registry.size && registry.has(tag)) upgrade(w);
-      return this === document ? w : this._own(w);
+      if (this !== document) this._own(w);
+      if (registries.size && tag.includes('-')) upgrade(w);
+      return w;
     }
     _own(n) { if (this !== document) def(n, '_doc', this); return n; }
     createRange() { return new Range(this); }
@@ -2483,7 +2520,8 @@
     getElementsByName(name) { name = String(name); return live(() => nodes(N.query(this[ID], '*', false)).filter((e) => e.getAttribute('name') === name), NodeList.prototype); }
     importNode(n, deep) {
       const c = n.cloneNode(deep);
-      if (registry.size && this === document) for (const id of customIn(c[ID])) upgrade(wrap(id));
+      if (this !== document) this._own(c); else if (c._doc) def(c, '_doc', undefined);
+      if (registries.size) for (const id of customIn(c[ID])) upgrade(wrap(id));
       return c;
     }
     adoptNode(n) { if (typeOf(n) === 9) fail('NotSupportedError'); remove(n); return n; }
@@ -2922,11 +2960,18 @@
     takeRecords() { return this._queue.splice(0); }
   }
   // ---------------------------------------------------------------- custom elements
-  const registry = new Map(), whenDefined = new Map(), constructing = [];
-  const connected = (id) => N.top(id) === 0;
+  // Each document with a window has a registry of its own.
+  const registries = new Map(), constructing = [];
+  const NONE = new Map();
+  const connected = (id) => { const top = N.top(id); return top === 0 || frameDocs.has(top); };
+  function registryOf(id) {
+    let doc = N.top(id);
+    if (N.type(doc) !== 9) { const own = wrap(doc)._doc; doc = own ? own[ID] : 0; }
+    return registries.get(doc) || NONE;
+  }
   const call = (el, name, args) => { const f = el[name]; if (typeof f === 'function') { try { f.apply(el, args); } catch (e) { report(e); } } };
   function upgrade(el) {
-    const d = registry.get(el.localName);
+    const d = registryOf(el[ID]).get(el.localName);
     if (!d || el._custom) return;
     def(el, '_custom', true);
     Object.setPrototypeOf(el, d.ctor.prototype);
@@ -2940,9 +2985,10 @@
   function constructElement(target) {
     const now = constructing[constructing.length - 1];
     if (now && now.ctor === target && !now.used) { now.used = true; return now.el; }
-    for (const [name, d] of registry) {
+    for (const [doc, registry] of registries) for (const [name, d] of registry) {
       if (d.ctor === target) {
         const el = wrap(N.create(1, name, null));
+        if (doc !== 0) def(el, '_doc', wrap(doc));
         def(el, '_custom', true);
         Object.setPrototypeOf(el, target.prototype);
         return el;
@@ -2950,15 +2996,18 @@
     }
     throw new TypeError('Illegal constructor');
   }
-  const customElements = {
+  function makeRegistry(doc) {
+  const registry = new Map(), whenDefined = new Map();
+  return {
     define(name, ctor) {
       name = String(name);
       if (!/^[a-z][a-z0-9._]*-[a-z0-9._-]*$/.test(name) || /^(annotation-xml|color-profile|font-face|font-face-src|font-face-uri|font-face-format|font-face-name|missing-glyph)$/.test(name)) fail('SyntaxError', 'not a valid custom element name: ' + name);
       if (typeof ctor !== 'function') throw new TypeError('not a constructor');
       if (registry.has(name) || Array.from(registry.values()).some((d) => d.ctor === ctor)) fail('NotSupportedError', name + ' is already defined');
       registry.set(name, { ctor, observed: new Set(Array.from(ctor.observedAttributes || [], String)) });
+      registries.set(doc, registry);
       watching = true;
-      for (const id of N.shadowed() ? N.allUnder(0).filter((k) => N.name(k) === name) : N.query(0, name, false) || []) upgrade(wrap(id));
+      for (const id of N.shadowed() ? N.allUnder(doc).filter((k) => N.name(k) === name) : N.query(doc, name, false) || []) upgrade(wrap(id));
       const w = whenDefined.get(name);
       if (w) { whenDefined.delete(name); w.resolve(ctor); }
     },
@@ -2973,19 +3022,21 @@
     },
     upgrade(root) { if (isNode(root)) for (const id of [root[ID]].concat(N.query(root[ID], '*', false) || [])) if (N.type(id) === 1) upgrade(wrap(id)); },
   };
+  }
+  const customElements = makeRegistry(0);
   const customIn = (id) => [id].concat(N.shadowed() ? N.allUnder(id) : N.children(id).length ? N.query(id, '*', false) || [] : []).filter((n) => N.type(n) === 1 && N.name(n).includes('-'));
   function attrMutated(id, name, old) {
     queueMutation(id, 'attributes', (o) => o.attributes && (!o.attributeFilter || o.attributeFilter.includes(name)), (rec, o) => { rec.attributeName = name; if (o.attributeOldValue) rec.oldValue = old; });
     if (name === 'slot' && N.shadowed() && N.parent(id) !== null && N.shadow(N.parent(id)) !== null) { slotChanged(slotNamed(N.parent(id), old || '')); slotChanged(N.slotOf(id)); }
-    if (registry.size) {
-      const el = wrap(id), d = registry.get(N.name(id));
+    if (registries.size && N.name(id).includes('-')) {
+      const el = wrap(id), d = registryOf(id).get(N.name(id));
       if (d && el._custom && d.observed.has(name)) call(el, 'attributeChangedCallback', [name, old, N.getAttr(id, name), null]);
     }
   }
   function childMutated(parent, added, removed, prev, next) {
     queueMutation(parent, 'childList', (o) => o.childList, (rec) => { rec.addedNodes = added.map(wrap); rec.removedNodes = removed.map(wrap); rec.previousSibling = wrap(prev); rec.nextSibling = wrap(next); });
     if (N.shadowed()) slotsTouched(parent, added, removed);
-    if (!registry.size) return;
+    if (!registries.size) return;
     if (connected(parent)) {
       for (const a of added) for (const id of customIn(a)) { const el = wrap(id); if (el._custom) call(el, 'connectedCallback', []); else upgrade(el); }
     }

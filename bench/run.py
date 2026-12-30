@@ -75,6 +75,16 @@ def discover(ours):
             "/Applications/Firefox.app/Contents/MacOS/firefox",
         ],
     )
+    opera = find(
+        {"env": ["OPERA_BIN"], "which": ["opera", "opera-stable"]},
+        [
+            r"%ProgramFiles%\Opera\opera.exe",
+            r"%LOCALAPPDATA%\Programs\Opera\opera.exe",
+            "/Applications/Opera.app/Contents/MacOS/Opera",
+        ],
+    )
+    if opera:
+        b["opera"] = opera
     if chrome:
         b["chrome"] = chrome
     if firefox:
@@ -227,7 +237,7 @@ def engine_timing(exe, url, workdir):
         return None
 
 
-LABEL = {"ours": "**browser** (ours)", "chrome": "Chrome", "firefox": "Firefox", "edge": "Edge"}
+LABEL = {"ours": "**browser** (ours)", "chrome": "Chrome", "firefox": "Firefox", "edge": "Edge", "opera": "Opera"}
 
 
 def mb(n):
@@ -235,13 +245,14 @@ def mb(n):
 
 
 def report(res):
-    order = [b for b in ("ours", "chrome", "firefox", "edge") if b in res["browsers"]]
+    order = [b for b in ("ours", "chrome", "firefox", "edge", "opera") if b in res["browsers"]]
     out = [f"## Benchmark: {res['os']}", ""]
     out.append("| Browser | Version | Install size |")
     out.append("|---|---|---:|")
     for b in order:
         info = res["browsers"][b]
         out.append(f"| {LABEL[b]} | {info['version']} | {mb(info['install_bytes'])} MB |")
+    order = [b for b in order if b != "opera"]
     out += ["", f"### Launch to pixels (median of {res['runs']} cold runs, ms, lower is better)", ""]
     out.append("| Page | " + " | ".join(LABEL[b] for b in order) + " | Fastest |")
     out.append("|---|" + "---:|" * len(order) + "---|")
@@ -314,6 +325,9 @@ def main():
         size, where = install_size(name, exe)
         res["browsers"][name] = {"path": exe, "version": version(name, exe), "install_bytes": size, "install_path": where}
         print(f"{name}: {exe}  ({mb(size)} MB at {where})", flush=True)
+
+    # Opera does not write a screenshot when asked to on the command line, so only its size is known.
+    browsers.pop("opera", None)
 
     with tempfile.TemporaryDirectory(prefix="bench-") as work:
         for name, exe in browsers.items():

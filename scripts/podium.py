@@ -24,8 +24,8 @@ from pathlib import Path
 import stage
 
 ROOT = Path(__file__).resolve().parent.parent
-BROWSERS = ["ours", "chrome", "firefox", "edge"]
-NAME = {"ours": "browser (ours)", "chrome": "Chrome", "firefox": "Firefox", "edge": "Edge"}
+BROWSERS = ["ours", "chrome", "firefox", "edge", "safari", "opera"]
+NAME = {"ours": "browser (ours)", "chrome": "Chrome", "firefox": "Firefox", "edge": "Edge", "safari": "Safari", "opera": "Opera"}
 GOLD, SILVER, BRONZE = "\U0001F947", "\U0001F948", "\U0001F949"
 TICK = "\u2705"
 MEDALS = [GOLD, SILVER, BRONZE]
@@ -65,6 +65,10 @@ def rank(values, higher_is_better):
     return places
 
 
+def heading(name, more=0):
+    return f"| **{name}** |" + " |" * (len(BROWSERS) + more)
+
+
 def measured_events():
     events = []
     benches = [b for b in (load(p) for p in sorted((ROOT / "results").glob("bench-*.json"))) if b]
@@ -77,6 +81,7 @@ def measured_events():
             out[b] = statistics.mean(vals) if vals else None
         return out
 
+    before = len(events)
     if benches:
         pages = [p for p in PAGES if any(p in b["pages"] for b in benches)]
         for page in pages:
@@ -105,6 +110,9 @@ def measured_events():
             events.append({"group": "Footprint", "event": "Processes started to show one page", "values": mean_over_os(big("procs", 1)), "fmt": "{:.0f}", "higher": False})
             events.append({"group": "Footprint", "event": "CPU time to show the 55,000-node document", "values": mean_over_os(big("cpu_ms", 1)), "fmt": "{:.0f} ms", "higher": False})
             events.append({"group": "Footprint", "event": "Disk written by a first run (new profile)", "values": mean_over_os(big("disk", 1048576), zero_ok=True), "fmt": "{:.1f} MB", "higher": False})
+
+    for e in events[before:]:
+        e["unmeasured"] = ("safari",) if e["event"] == "Install size" else ("safari", "opera")
 
     sites = load(ROOT / "results" / "sites.json")
     if sites:
@@ -218,7 +226,7 @@ def main():
         for b in BROWSERS:
             p = places.get(b)
             if p is None:
-                cells.append(e.get("unplaced", "no result"))
+                cells.append("not measured" if b in e.get("unmeasured", ()) else e.get("unplaced", "no result"))
                 continue
             value = e["fmt"].format(e["values"][b])
             if p <= 3:
@@ -227,7 +235,7 @@ def main():
             cells.append(value)
         if e["group"] != group:
             group = e["group"]
-            rows.append(f"| **{group}** | | | | |")
+            rows.append(heading(group))
         rows.append(f"| {e['event']} | " + " | ".join(cells) + " |")
 
     feature_rows = []
@@ -244,11 +252,11 @@ def main():
                 award("Features", b, 1)
         if f["category"] != category:
             category = f["category"]
-            feature_rows.append(f"| **{category}** | | | | | |")
+            feature_rows.append(heading(category, 1))
         medal = {"gold": TICK, "silver": "partly", "none": ""} if tick else {"gold": GOLD, "silver": SILVER, "none": ""}
         feature_rows.append(f"| {f['event']} | " + " | ".join(medal[f[b]] for b in BROWSERS) + f" | {f.get('note', '')} |")
     if visual:
-        feature_rows.append("| **Rendering tests** | | | | | |")
+        feature_rows.append(heading("Rendering tests", 1))
     for label, ok, _row in visual:
         tick = shared(ok)
         ticked += tick
@@ -289,7 +297,9 @@ def main():
             "### Measured events",
             "",
             f"Ranked on results from the CI run ({systems}; averaged where an event ran on more than one system). "
-            "Lower is better for time, memory and size; higher is better for scores.",
+            "Lower is better for time, memory and size; higher is better for scores. Popular sites and conformance run on macOS, the one "
+            "system that has all six browsers. Safari and Opera cannot be told to load a page and write a picture of it from the command line, "
+            "which is how speed and memory are measured; Safari's engine is part of macOS, so its size cannot be told apart.",
             "",
             "| Event | " + " | ".join(NAME[b] for b in BROWSERS) + " |",
             "|---|" + "---:|" * len(BROWSERS),
@@ -327,8 +337,8 @@ def main():
     out += feature_rows
     out += [
         "",
-        "Our column is kept in step with the code by hand; the Chrome, Firefox and Edge feature columns are curated and may lag "
-        "their latest releases. Chrome, Firefox and Edge are complete browsers with JIT-compiling JavaScript engines, GPU compositors and "
+        "Our column is kept in step with the code by hand; the other feature columns are curated and may lag "
+        "their latest releases. The others are complete browsers with JIT-compiling JavaScript engines, GPU compositors and "
         "sandboxes, so they do far more work at start-up than this engine does yet: the speed and memory medals will get "
         "harder to keep as features land. Generated by `scripts/podium.py`.",
         "",

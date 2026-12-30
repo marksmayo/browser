@@ -460,6 +460,32 @@ impl Context {
     /// are completely removed of runtime checks because the specification guarantees that runtime
     /// semantics cannot add or remove lexical bindings.
     pub(crate) fn find_runtime_binding(&mut self, locator: &mut BindingLocator) -> JsResult<()> {
+        self.find_compiled_binding(locator)?;
+        self.find_later_global(locator);
+        Ok(())
+    }
+
+    /// A name that nothing declared when the code was compiled may since have been declared by the
+    /// `let`, `const` or `class` of a later script, which outranks a property of the global object.
+    pub(crate) fn find_later_global(&self, locator: &mut BindingLocator) {
+        if !locator.is_global() {
+            return;
+        }
+        let realm = &self.vm.frame().realm;
+        if let Some(b) = realm.scope().get_binding(locator.name())
+            && realm
+                .environment()
+                .kind()
+                .as_global()
+                .is_some_and(|env| (b.binding_index() as usize) < env.bindings().borrow().len())
+        {
+            locator.set_scope(b.scope());
+            locator.set_binding_index(b.binding_index());
+        }
+    }
+
+    /// Finds a binding among those known when the code was compiled.
+    pub(crate) fn find_compiled_binding(&mut self, locator: &mut BindingLocator) -> JsResult<()> {
         let deleted_binding = self.is_deleted_binding(locator);
 
         let global = self.vm.frame().realm.environment();

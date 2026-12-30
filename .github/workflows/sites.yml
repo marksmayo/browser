@@ -1,6 +1,6 @@
 name: Popular sites
 
-# Visits a hundred live sites in four browsers, so it runs weekly rather than on every push.
+# Visits a hundred live sites in six browsers, so it runs weekly rather than on every push.
 on:
   schedule:
     - cron: "17 3 * * 1"
@@ -19,7 +19,7 @@ concurrency:
 jobs:
   tour:
     name: Visit 100 sites in a row
-    runs-on: ubuntu-latest
+    runs-on: macos-latest
     timeout-minutes: 240
     steps:
       - uses: actions/checkout@v4
@@ -32,6 +32,12 @@ jobs:
           python-version: "3.12"
       - name: Python dependencies
         run: python -m pip install --quiet pillow selenium
+      - name: Safari and Opera
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          sudo safaridriver --enable
+          bash scripts/get_opera.sh
       - name: Visit the sites
         run: python bench/sites.py
       - uses: actions/upload-artifact@v4

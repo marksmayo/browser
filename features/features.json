@@ -1,5 +1,5 @@
 {
-  "_comment": "One entry per 'event'. Values: gold (has it), silver (partly), none. Our column must describe what is actually implemented today. Entries for Chrome/Firefox/Edge are curated by hand and may lag their latest releases. A feature that we and at least one other browser have in full is not an event: the published table ticks who has it in full and gives no medals.",
+  "_comment": "One entry per 'event'. Values: gold (has it), silver (partly), none. Our column must describe what is actually implemented today. Entries for Chrome/Firefox/Edge/Safari/Opera are curated by hand and may lag their latest releases. A feature that we and at least one other browser have in full is not an event: the published table ticks who has it in full and gives no medals.",
   "events": [
     {
       "category": "HTML",
@@ -8,6 +8,8 @@
       "chrome": "gold",
       "firefox": "gold",
       "edge": "gold",
+      "safari": "gold",
+      "opera": "gold",
       "note": "No adoption-agency or foster-parenting yet"
     },
     {
@@ -17,6 +19,8 @@
       "chrome": "gold",
       "firefox": "gold",
       "edge": "gold",
+      "safari": "gold",
+      "opera": "gold",
       "note": "Common named entities only"
     },
     {
@@ -25,7 +29,9 @@
       "ours": "gold",
       "chrome": "gold",
       "firefox": "gold",
-      "edge": "gold"
+      "edge": "gold",
+      "safari": "gold",
+      "opera": "gold"
     },
     {
       "category": "HTML",
@@ -34,6 +40,8 @@
       "chrome": "gold",
       "firefox": "gold",
       "edge": "gold",
+      "safari": "gold",
+      "opera": "gold",
       "note": "Ours: text editing with selection, clipboard and undo, lists, checkboxes, validation, keyboard focus, GET and POST; no date, colour or file pickers, no contenteditable"
     },
     {
@@ -43,6 +51,8 @@
       "chrome": "gold",
       "firefox": "gold",
       "edge": "gold",
+      "safari": "gold",
+      "opera": "gold",
       "note": "Ours: strict namespace-aware parser, used for documents in frames; no XSLT or DTD entities"
     },
     {
@@ -52,6 +62,8 @@
       "chrome": "gold",
       "firefox": "gold",
       "edge": "gold",
+      "safari": "gold",
+      "opera": "gold",
       "note": "Ours: frame documents load, run scripts and can be scripted, but are not drawn"
     },
     {
@@ -60,7 +72,9 @@
       "ours": "gold",
       "chrome": "gold",
       "firefox": "gold",
-      "edge": "gold"
+      "edge": "gold",
+      "safari": "gold",
+      "opera": "gold"
     },
     {
       "category": "CSS",
@@ -68,7 +82,9 @@
       "ours": "gold",
       "chrome": "gold",
       "firefox": "gold",
-      "edge": "gold"
+      "edge": "gold",
+      "safari": "gold",
+      "opera": "gold"
     },
     {
       "category": "CSS",
@@ -76,7 +92,9 @@
       "ours": "gold",
       "chrome": "gold",
       "firefox": "gold",
-      "edge": "gold"
+      "edge": "gold",
+      "safari": "gold",
+      "opera": "gold"
     },
     {
       "category": "CSS",
@@ -85,6 +103,8 @@
       "chrome": "gold",
       "firefox": "gold",
       "edge": "gold",
+      "safari": "gold",
+      "opera": "gold",
       "note": "Ours: all of it but :visited, ::first-line and ::first-letter"
     },
     {
@@ -93,7 +113,9 @@
       "ours": "gold",
       "chrome": "gold",
       "firefox": "gold",
-      "edge": "gold"
+      "edge": "gold",
+      "safari": "gold",
+      "opera": "gold"
     },
     {
       "category": "CSS",
@@ -102,6 +124,8 @@
       "chrome": "gold",
       "firefox": "gold",
       "edge": "gold",
+      "safari": "gold",
+      "opera": "gold",
       "note": "No counters"
     },
     {
@@ -111,6 +135,8 @@
       "chrome": "gold",
       "firefox": "gold",
       "edge": "gold",
+      "safari": "gold",
+      "opera": "gold",
       "note": "Width, height, orientation and colour features, tested when the page loads; not re-tested on resize"
     },
     {
@@ -120,6 +146,8 @@
       "chrome": "gold",
       "firefox": "gold",
       "edge": "gold",
+      "safari": "gold",
+      "opera": "gold",
       "note": "Ours: rows, columns, wrapping, alignment, gaps and flexible sizes; not yet checked against the flexbox test suite"
     },
     {
@@ -129,6 +157,8 @@
       "chrome": "gold",
       "firefox": "gold",
       "edge": "gold",
+      "safari": "gold",
+      "opera": "gold",
       "note": "Ours: named lines and areas, flexible and repeated tracks, dense packing; subgrid for columns only"
     },
     {
@@ -138,6 +168,8 @@
       "chrome": "gold",
       "firefox": "gold",
       "edge": "gold",
+      "safari": "gold",
+      "opera": "gold",
       "note": "Ours: TrueType, OpenType, WOFF and WOFF2, variable weights, unicode-range; no font-feature-settings"
     },
     {
@@ -146,7 +178,9 @@
       "ours": "gold",
       "chrome": "gold",
       "firefox": "gold",
-      "edge": "gold"
+      "edge": "gold",
+      "safari": "gold",
+      "opera": "gold"
     },
     {
       "category": "CSS",
@@ -155,6 +189,8 @@
       "chrome": "gold",
       "firefox": "gold",
       "edge": "gold",
+      "safari": "gold",
+      "opera": "gold",
       "note": "Ours: transitions, @keyframes, element.animate() and 2D transforms; 3D ones are flattened"
     },
     {
@@ -163,7 +199,9 @@
       "ours": "gold",
       "chrome": "gold",
       "firefox": "gold",
-      "edge": "gold"
+      "edge": "gold",
+      "safari": "gold",
+      "opera": "gold"
     },
     {
       "category": "CSS",
@@ -172,6 +210,8 @@
       "chrome": "gold",
       "firefox": "gold",
       "edge": "gold",
+      "safari": "gold",
+      "opera": "gold",
       "note": "Ours: rules can be read, inserted and deleted; computed values for the properties the engine supports"
     },
     {
@@ -180,7 +220,9 @@
       "ours": "none",
       "chrome": "gold",
       "firefox": "gold",
-      "edge": "gold"
+      "edge": "gold",
+      "safari": "gold",
+      "opera": "gold"
     },
     {
       "category": "CSS",
@@ -189,6 +231,8 @@
       "chrome": "gold",
       "firefox": "gold",
       "edge": "gold",
+      "safari": "gold",
+      "opera": "gold",
       "note": "Ours: boxes stick to the top of the window; not to other edges or inside scrolling boxes"
     },
     {
@@ -198,6 +242,8 @@
       "chrome": "gold",
       "firefox": "gold",
       "edge": "gold",
+      "safari": "gold",
+      "opera": "gold",
       "note": "Ours: every filter function, backdrop-filter, mix-blend-mode, one mask image or gradient; no SVG filters"
     },
     {
@@ -206,7 +252,9 @@
       "ours": "none",
       "chrome": "gold",
       "firefox": "gold",
-      "edge": "gold"
+      "edge": "gold",
+      "safari": "gold",
+      "opera": "gold"
     },
     {
       "category": "Text",
@@ -214,7 +262,9 @@
       "ours": "gold",
       "chrome": "gold",
       "firefox": "gold",
-      "edge": "gold"
+      "edge": "gold",
+      "safari": "gold",
+      "opera": "gold"
     },
     {
       "category": "Text",
@@ -222,7 +272,9 @@
       "ours": "none",
       "chrome": "gold",
       "firefox": "gold",
-      "edge": "gold"
+      "edge": "gold",
+      "safari": "gold",
+      "opera": "gold"
     },
     {
       "category": "Scripting",
@@ -231,6 +283,8 @@
       "chrome": "gold",
       "firefox": "gold",
       "edge": "gold",
+      "safari": "gold",
+      "opera": "gold",
       "note": "Ours runs JavaScript in the Boa interpreter"
     },
     {
@@ -239,7 +293,9 @@
       "ours": "gold",
       "chrome": "gold",
       "firefox": "gold",
-      "edge": "gold"
+      "edge": "gold",
+      "safari": "gold",
+      "opera": "gold"
     },
     {
       "category": "Scripting",
@@ -248,6 +304,8 @@
       "chrome": "gold",
       "firefox": "gold",
       "edge": "gold",
+      "safari": "gold",
+      "opera": "gold",
       "note": "Ours: core DOM, events, ranges, timers, fetch, storage, History, observers (mutation, resize, intersection, performance), custom elements; no canvas, workers, IndexedDB or media APIs"
     },
     {
@@ -256,7 +314,9 @@
       "ours": "none",
       "chrome": "gold",
       "firefox": "gold",
-      "edge": "gold"
+      "edge": "gold",
+      "safari": "gold",
+      "opera": "gold"
     },
     {
       "category": "Scripting",
@@ -265,6 +325,8 @@
       "chrome": "gold",
       "firefox": "gold",
       "edge": "gold",
+      "safari": "gold",
+      "opera": "gold",
       "note": "Ours: the Boa interpreter passes most, not all, of the test262 suite"
     },
     {
@@ -273,7 +335,9 @@
       "ours": "gold",
       "chrome": "gold",
       "firefox": "gold",
-      "edge": "gold"
+      "edge": "gold",
+      "safari": "gold",
+      "opera": "gold"
     },
     {
       "category": "Browser",
@@ -282,6 +346,8 @@
       "chrome": "gold",
       "firefox": "gold",
       "edge": "gold",
+      "safari": "gold",
+      "opera": "gold",
       "note": "Ours: content scripts, injected styles, storage and i18n; no background scripts, toolbar buttons or request blocking yet"
     },
     {
@@ -291,7 +357,9 @@
       "chrome": "silver",
       "firefox": "silver",
       "edge": "silver",
-      "note": "Chrome and Edge take Chrome packages, Firefox takes its own; ours unpacks both but runs only the parts listed above"
+      "safari": "silver",
+      "opera": "silver",
+      "note": "Chrome, Edge and Opera take Chrome packages, Firefox takes its own and Safari its own converted form; ours unpacks both but runs only the parts listed above"
     },
     {
       "category": "Scripting",
@@ -299,7 +367,9 @@
       "ours": "gold",
       "chrome": "gold",
       "firefox": "gold",
-      "edge": "gold"
+      "edge": "gold",
+      "safari": "gold",
+      "opera": "gold"
     },
     {
       "category": "Scripting",
@@ -307,7 +377,9 @@
       "ours": "none",
       "chrome": "gold",
       "firefox": "gold",
-      "edge": "gold"
+      "edge": "gold",
+      "safari": "gold",
+      "opera": "gold"
     },
     {
       "category": "Scripting",
@@ -315,7 +387,9 @@
       "ours": "gold",
       "chrome": "gold",
       "firefox": "gold",
-      "edge": "gold"
+      "edge": "gold",
+      "safari": "gold",
+      "opera": "gold"
     },
     {
       "category": "Scripting",
@@ -324,6 +398,8 @@
       "chrome": "gold",
       "firefox": "gold",
       "edge": "gold",
+      "safari": "gold",
+      "opera": "gold",
       "note": "Ours: custom elements, templates and shadow DOM; no ElementInternals"
     },
     {
@@ -333,6 +409,8 @@
       "chrome": "gold",
       "firefox": "gold",
       "edge": "gold",
+      "safari": "gold",
+      "opera": "gold",
       "note": "Ours: localStorage and sessionStorage; no IndexedDB"
     },
     {
@@ -341,7 +419,9 @@
       "ours": "gold",
       "chrome": "gold",
       "firefox": "gold",
-      "edge": "gold"
+      "edge": "gold",
+      "safari": "gold",
+      "opera": "gold"
     },
     {
       "category": "Graphics and media",
@@ -350,6 +430,8 @@
       "chrome": "gold",
       "firefox": "gold",
       "edge": "gold",
+      "safari": "gold",
+      "opera": "gold",
       "note": "Ours: JPEG, WebP and the first frame of a GIF; no AVIF or animation"
     },
     {
@@ -359,6 +441,8 @@
       "chrome": "gold",
       "firefox": "gold",
       "edge": "gold",
+      "safari": "gold",
+      "opera": "gold",
       "note": "Ours: inline and as images, with shapes, gradients, patterns, clipping, masks and text; no filters, markers or text on a path"
     },
     {
@@ -368,6 +452,8 @@
       "chrome": "gold",
       "firefox": "gold",
       "edge": "gold",
+      "safari": "gold",
+      "opera": "gold",
       "note": "Ours: canvas 2D; no WebGL"
     },
     {
@@ -376,7 +462,9 @@
       "ours": "none",
       "chrome": "gold",
       "firefox": "gold",
-      "edge": "gold"
+      "edge": "gold",
+      "safari": "gold",
+      "opera": "gold"
     },
     {
       "category": "Graphics and media",
@@ -385,6 +473,8 @@
       "chrome": "gold",
       "firefox": "gold",
       "edge": "gold",
+      "safari": "gold",
+      "opera": "gold",
       "note": "We rasterise on the CPU"
     },
     {
@@ -393,7 +483,9 @@
       "ours": "none",
       "chrome": "gold",
       "firefox": "gold",
-      "edge": "gold"
+      "edge": "gold",
+      "safari": "gold",
+      "opera": "gold"
     },
     {
       "category": "Graphics and media",
@@ -402,6 +494,8 @@
       "chrome": "gold",
       "firefox": "silver",
       "edge": "gold",
+      "safari": "gold",
+      "opera": "gold",
       "note": "Firefox: shipped on some platforms only"
     },
     {
@@ -410,7 +504,9 @@
       "ours": "none",
       "chrome": "gold",
       "firefox": "gold",
-      "edge": "gold"
+      "edge": "gold",
+      "safari": "gold",
+      "opera": "gold"
     },
     {
       "category": "Graphics and media",
@@ -418,7 +514,9 @@
       "ours": "none",
       "chrome": "gold",
       "firefox": "gold",
-      "edge": "gold"
+      "edge": "gold",
+      "safari": "gold",
+      "opera": "gold"
     },
     {
       "category": "Networking",
@@ -426,7 +524,9 @@
       "ours": "gold",
       "chrome": "gold",
       "firefox": "gold",
-      "edge": "gold"
+      "edge": "gold",
+      "safari": "gold",
+      "opera": "gold"
     },
     {
       "category": "Networking",
@@ -434,7 +534,9 @@
       "ours": "none",
       "chrome": "gold",
       "firefox": "gold",
-      "edge": "gold"
+      "edge": "gold",
+      "safari": "gold",
+      "opera": "gold"
     },
     {
       "category": "Networking",
@@ -442,7 +544,9 @@
       "ours": "gold",
       "chrome": "gold",
       "firefox": "gold",
-      "edge": "gold"
+      "edge": "gold",
+      "safari": "gold",
+      "opera": "gold"
     },
     {
       "category": "Networking",
@@ -450,7 +554,9 @@
       "ours": "gold",
       "chrome": "gold",
       "firefox": "gold",
-      "edge": "gold"
+      "edge": "gold",
+      "safari": "gold",
+      "opera": "gold"
     },
     {
       "category": "Networking",
@@ -459,7 +565,9 @@
       "chrome": "gold",
       "firefox": "none",
       "edge": "gold",
-      "note": "Firefox does not implement these"
+      "safari": "none",
+      "opera": "gold",
+      "note": "Firefox and Safari do not implement these"
     },
     {
       "category": "Networking",
@@ -467,7 +575,9 @@
       "ours": "none",
       "chrome": "gold",
       "firefox": "gold",
-      "edge": "gold"
+      "edge": "gold",
+      "safari": "gold",
+      "opera": "gold"
     },
     {
       "category": "Browser",
@@ -475,7 +585,9 @@
       "ours": "gold",
       "chrome": "gold",
       "firefox": "gold",
-      "edge": "gold"
+      "edge": "gold",
+      "safari": "gold",
+      "opera": "gold"
     },
     {
       "category": "Browser",
@@ -483,7 +595,9 @@
       "ours": "gold",
       "chrome": "gold",
       "firefox": "gold",
-      "edge": "gold"
+      "edge": "gold",
+      "safari": "gold",
+      "opera": "gold"
     },
     {
       "category": "Browser",
@@ -492,6 +606,8 @@
       "chrome": "gold",
       "firefox": "gold",
       "edge": "gold",
+      "safari": "gold",
+      "opera": "gold",
       "note": "Session history only"
     },
     {
@@ -500,7 +616,9 @@
       "ours": "none",
       "chrome": "gold",
       "firefox": "gold",
-      "edge": "gold"
+      "edge": "gold",
+      "safari": "gold",
+      "opera": "gold"
     },
     {
       "category": "Browser",
@@ -508,7 +626,9 @@
       "ours": "none",
       "chrome": "gold",
       "firefox": "gold",
-      "edge": "gold"
+      "edge": "gold",
+      "safari": "gold",
+      "opera": "gold"
     },
     {
       "category": "Browser",
@@ -516,7 +636,9 @@
       "ours": "none",
       "chrome": "gold",
       "firefox": "gold",
-      "edge": "gold"
+      "edge": "gold",
+      "safari": "gold",
+      "opera": "gold"
     },
     {
       "category": "Browser",
@@ -524,7 +646,9 @@
       "ours": "none",
       "chrome": "gold",
       "firefox": "gold",
-      "edge": "gold"
+      "edge": "gold",
+      "safari": "gold",
+      "opera": "gold"
     },
     {
       "category": "Browser",
@@ -532,7 +656,9 @@
       "ours": "none",
       "chrome": "gold",
       "firefox": "gold",
-      "edge": "gold"
+      "edge": "gold",
+      "safari": "gold",
+      "opera": "gold"
     },
     {
       "category": "Browser",
@@ -540,7 +666,10 @@
       "ours": "gold",
       "chrome": "gold",
       "firefox": "gold",
-      "edge": "gold"
+      "edge": "gold",
+      "safari": "none",
+      "opera": "gold",
+      "note": "Safari has no headless mode"
     },
     {
       "category": "Browser",
@@ -548,7 +677,9 @@
       "ours": "none",
       "chrome": "gold",
       "firefox": "gold",
-      "edge": "gold"
+      "edge": "gold",
+      "safari": "gold",
+      "opera": "gold"
     },
     {
       "category": "Browser",
@@ -556,7 +687,9 @@
       "ours": "none",
       "chrome": "gold",
       "firefox": "gold",
-      "edge": "gold"
+      "edge": "gold",
+      "safari": "gold",
+      "opera": "gold"
     },
     {
       "category": "Browser",
@@ -565,7 +698,9 @@
       "chrome": "gold",
       "firefox": "silver",
       "edge": "gold",
-      "note": "Firefox: limited on desktop"
+      "safari": "gold",
+      "opera": "none",
+      "note": "Firefox: limited on desktop; Opera: not on desktop"
     },
     {
       "category": "Browser",
@@ -574,7 +709,9 @@
       "chrome": "none",
       "firefox": "gold",
       "edge": "gold",
-      "note": "Chrome does not block trackers by default"
+      "safari": "gold",
+      "opera": "none",
+      "note": "Chrome does not block trackers by default; Opera has a blocker that is off until switched on"
     },
     {
       "category": "Browser",
@@ -582,7 +719,10 @@
       "ours": "none",
       "chrome": "gold",
       "firefox": "gold",
-      "edge": "gold"
+      "edge": "gold",
+      "safari": "gold",
+      "opera": "silver",
+      "note": "Opera: built in, but may have to be switched on under opera://flags"
     },
     {
       "category": "Browser",
@@ -590,7 +730,9 @@
       "ours": "gold",
       "chrome": "gold",
       "firefox": "gold",
-      "edge": "gold"
+      "edge": "gold",
+      "safari": "gold",
+      "opera": "gold"
     },
     {
       "category": "Footprint",
@@ -598,7 +740,9 @@
       "ours": "gold",
       "chrome": "none",
       "firefox": "none",
-      "edge": "none"
+      "edge": "none",
+      "safari": "none",
+      "opera": "none"
     },
     {
       "category": "Footprint",
@@ -607,6 +751,8 @@
       "chrome": "none",
       "firefox": "none",
       "edge": "none",
+      "safari": "none",
+      "opera": "none",
       "note": "The others collect telemetry by default"
     },
     {
@@ -616,6 +762,8 @@
       "chrome": "silver",
       "firefox": "silver",
       "edge": "silver",
+      "safari": "none",
+      "opera": "silver",
       "note": "The others are mostly C++ with some Rust components"
     },
     {
@@ -625,7 +773,9 @@
       "chrome": "silver",
       "firefox": "gold",
       "edge": "silver",
-      "note": "Chromium is open; the Chrome and Edge products are not"
+      "safari": "silver",
+      "opera": "silver",
+      "note": "Chromium and WebKit are open; the Chrome, Edge, Opera and Safari products are not"
     },
     {
       "category": "Footprint",
@@ -634,6 +784,8 @@
       "chrome": "none",
       "firefox": "none",
       "edge": "none",
+      "safari": "none",
+      "opera": "none",
       "note": "Measured in the launch benchmarks above"
     },
     {
@@ -643,6 +795,8 @@
       "chrome": "none",
       "firefox": "none",
       "edge": "none",
+      "safari": "none",
+      "opera": "none",
       "note": "The others start several helper processes"
     },
     {
@@ -652,6 +806,8 @@
       "chrome": "none",
       "firefox": "silver",
       "edge": "none",
+      "safari": "none",
+      "opera": "none",
       "note": "cargo build; the others need hours and a large toolchain"
     }
   ]

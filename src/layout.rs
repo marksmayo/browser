@@ -197,6 +197,76 @@ fn spots(b: &LBox, text: &str, fonts: &mut Fonts) -> Vec<Spot> {
     out
 }
 
+/// Where characters `from` to `to` of a text node show, one rectangle for each stretch of a line.
+/// With `from` and `to` equal, the place a caret there would have.
+pub fn text_rects(root: &LBox, node: NodeId, text: &str, from: usize, to: usize, fonts: &mut Fonts) -> Vec<(f32, f32, f32, f32)> {
+    fn frags<'a>(b: &'a LBox, node: NodeId, out: &mut Vec<&'a Frag>) {
+        for f in b.lines.iter().flat_map(|l| &l.frags) {
+            match &f.kind {
+                FragKind::Atomic(a) => frags(a, node, out),
+                FragKind::Text { .. } if f.node == Some(node) => out.push(f),
+                _ => {}
+            }
+        }
+        b.children.iter().for_each(|c| frags(c, node, out));
+    }
+    let mut mine = Vec::new();
+    frags(root, node, &mut mine);
+    let text: Vec<char> = text.chars().collect();
+    let same = |a: char, b: char| a == b || (a.is_whitespace() && b.is_whitespace()) || a.to_lowercase().eq(b.to_lowercase());
+    let mut out = Vec::new();
+    let mut at = 0;
+    for f in mine {
+        let FragKind::Text { text: shown, font } = &f.kind else { continue };
+        let mut x = f.x;
+        let mut span: Option<(f32, f32)> = None;
+        for c in shown.chars() {
+            // White space that the layout left out takes no room.
+            let mut skip = at;
+            while skip < text.len() && !same(text[skip], c) {
+                skip += 1;
+            }
+            if skip < text.len() {
+                at = skip;
+            }
+            let next = x + fonts.advance(*font, f.style.font_size, c) + f.style.letter_spacing;
+            if at >= from && at < to {
+                span = Some((span.map_or(x, |s| s.0), next));
+            } else if from == to && at == from && out.is_empty() {
+                out.push((x, f.y, x, f.y + f.h));
+            }
+            x = next;
+            at += 1;
+        }
+        if let Some((a, b)) = span {
+            out.push((a, f.y, b, f.y + f.h));
+        } else if from == to && at == from && out.is_empty() {
+            out.push((x, f.y, x, f.y + f.h));
+        }
+    }
+    out
+}
+
+/// The used width and height of an element's box, as its `box-sizing` counts them.
+pub fn used_size(root: &LBox, node: NodeId) -> Option<(f32, f32)> {
+    fn find(b: &LBox, node: NodeId) -> Option<&LBox> {
+        if b.node == Some(node) && !matches!(b.kind, Kind::Text(_)) {
+            return Some(b);
+        }
+        let atoms = b.lines.iter().flat_map(|l| &l.frags).filter_map(|f| if let FragKind::Atomic(a) = &f.kind { Some(&**a) } else { None });
+        b.children.iter().chain(atoms).find_map(|c| find(c, node))
+    }
+    let b = find(root, node)?;
+    if matches!(b.kind, Kind::Inline) {
+        return None;
+    }
+    if b.style.border_box {
+        let r = b.frame();
+        return Some((r.2 - r.0, r.3 - r.1));
+    }
+    Some((b.w, b.h))
+}
+
 /// Give boxes new styles that do not change the layout. `swap` maps old styles, by address, to new
 /// ones; `nodes` has the new styles by element, for boxes whose style was derived from it.
 pub fn restyle(root: &mut LBox, swap: &HashMap<*const Style, Rc<Style>>, nodes: &HashMap<NodeId, Rc<Style>>) {

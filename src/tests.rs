@@ -1162,3 +1162,17 @@ fn shadow_trees_keep_to_themselves() {
     let p = Hands::at(talk(answer));
     assert_eq!(p.page.dom.text_content(p.page.dom.find_tag("title").unwrap()), "0,undefined,3,4,2,5,,h,p,6,s");
 }
+
+#[test]
+fn functions_see_what_later_scripts_declare() {
+    fn answer(_: &str, _: &str) -> String {
+        reply(
+            "200 OK",
+            "Content-Type: text/html\r\n",
+            "<!DOCTYPE html><title>-</title><script>function f(){return [typeof A,typeof D,B,C()].join()}function g(){B=5;return B}</script>\
+             <script>class A{};let B=1;const C=()=>'c'</script><script>document.title=[f(),g(),f()].join('|')</script>",
+        )
+    }
+    let p = Hands::at(talk(answer));
+    assert_eq!(p.page.dom.text_content(p.page.dom.find_tag("title").unwrap()), "function,undefined,1,c|5|function,undefined,5,c");
+}

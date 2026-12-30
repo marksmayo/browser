@@ -1409,7 +1409,43 @@ fn natives() -> Vec<(&'static str, Native)> {
     v.push(("__computed", |_, a, ctx| {
         let prop = str_arg(a, 1, ctx)?;
         let Some(n) = id_arg(a, 0) else { return Ok(JsValue::undefined()) };
-        Ok(host(|h| h.style_of(n).and_then(|st| computed(&st, &prop)).map(|v| s(&v)).unwrap_or(JsValue::undefined())))
+        Ok(host(|h| {
+            let Some(st) = h.style_of(n) else { return JsValue::undefined() };
+            // Of a box that is shown, the size it came out at.
+            if matches!(prop.as_str(), "width" | "height") && !matches!(st.display, css::Display::None | css::Display::Contents) && h.rect_of(n).is_some() {
+                let mut root = n;
+                while let Some(p) = h.dom.up(root) {
+                    root = p;
+                }
+                let used = h.layouts.get(&root).and_then(|l| l.as_ref()).and_then(|l| crate::layout::used_size(l, n));
+                if let Some((w, tall)) = used {
+                    return s(&px(if prop == "width" { w } else { tall }));
+                }
+            }
+            computed(&st, &prop).map(|v| s(&v)).unwrap_or(JsValue::undefined())
+        }))
+    }));
+    // __textRects(text node, from, to) -> [left, top, right, bottom, ...]; offsets count UTF-16 units
+    v.push(("__textRects", |_, a, ctx| {
+        let Some(n) = id_arg(a, 0) else { return Ok(JsValue::null()) };
+        let at = |i: usize| a.get(i).and_then(|v| v.as_number()).unwrap_or(0.0) as usize;
+        let (from, to) = (at(1), at(2));
+        let rects = host(|h| {
+            h.rect_of(n);
+            let mut root = n;
+            while let Some(p) = h.dom.up(root) {
+                root = p;
+            }
+            let NodeData::Text(text) = &h.dom.nodes[n].data else { return Vec::new() };
+            let chars = |units: usize| {
+                let mut left = units;
+                text.chars().take_while(|c| { let fits = left >= c.len_utf16(); left = left.saturating_sub(c.len_utf16()); fits }).count()
+            };
+            let Some(Some(l)) = h.layouts.get(&root) else { return Vec::new() };
+            // SAFETY: the pointer is set by `Js::enter`, which holds the unique borrow for the whole call.
+            crate::layout::text_rects(l, n, text, chars(from), chars(to), unsafe { &mut *h.fonts })
+        });
+        Ok(JsArray::from_iter(rects.into_iter().flat_map(|r| [r.0, r.1, r.2, r.3]).map(|v| JsValue::from(v as f64)), ctx).into())
     }));
     // __loadDoc(url, frame|null) -> [id, kind]: a new document node holding the parsed resource.
     // kind is "html" or "xml", or "" when nothing could be shown (the document is then empty HTML).
@@ -1700,9 +1736,9 @@ fn natives() -> Vec<(&'static str, Native)> {
         let (code, at) = (str_arg(a, 1, ctx)?, str_arg(a, 2, ctx)?);
         let realm = realm_arg(a, 0, ctx);
         let code = without_markers(&code);
-        let script = boa_engine::Script::parse(Source::from_bytes(code.as_bytes()).with_path(std::path::Path::new(&at)), Some(realm.clone()), ctx)?;
-        let was = ctx.enter_realm(realm);
-        let out = script.evaluate(ctx);
+        // Entered for parsing too: the parser notes the script's names in the scope of the current realm.
+        let was = ctx.enter_realm(realm.clone());
+        let out = boa_engine::Script::parse(Source::from_bytes(code.as_bytes()).with_path(std::path::Path::new(&at)), Some(realm), ctx).and_then(|s| s.evaluate(ctx));
         ctx.enter_realm(was);
         out
     }));

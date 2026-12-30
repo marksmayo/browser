@@ -52,7 +52,7 @@ impl GetNameGlobal {
     ) -> JsResult<()> {
         let mut binding_locator =
             context.vm.frame().code_block.bindings[usize::from(index)].clone();
-        context.find_runtime_binding(&mut binding_locator)?;
+        context.find_compiled_binding(&mut binding_locator)?;
 
         if binding_locator.is_global() {
             let object = context.global_object();
@@ -82,7 +82,12 @@ impl GetNameGlobal {
             }
 
             drop(object_borrowed);
+            context.find_later_global(&mut binding_locator);
+        }
 
+        if binding_locator.is_global() {
+            let object = context.global_object();
+            let ic = &context.vm.frame().code_block().ic[usize::from(ic_index)];
             let key: PropertyKey = ic.name.clone().into();
 
             let context = &mut InternalMethodPropertyContext::new(context);

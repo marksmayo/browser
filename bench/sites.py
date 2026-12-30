@@ -136,7 +136,7 @@ def report(name, n, sites, r):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--ours", default=str(ROOT / "target" / "release" / ("browser.exe" if os.name == "nt" else "browser")))
-    ap.add_argument("--refs", default="chrome,firefox,edge")
+    ap.add_argument("--refs", default="chrome,firefox,edge,safari,opera")
     ap.add_argument("--first", type=int, default=0, help="only the first so many sites")
     ap.add_argument("--out", default=str(ROOT / "results" / "sites.json"))
     args = ap.parse_args()
