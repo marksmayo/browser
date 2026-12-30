@@ -63,6 +63,23 @@ fn intern(c: Calc) -> u32 {
     })
 }
 
+/// A distance measured back from the far end: 100% less it.
+pub fn from_end(l: Len) -> Len {
+    let mut c = match l {
+        Len::Px(v) => Calc { px: v, ..Calc::default() },
+        Len::Em(v) => Calc { em: v, ..Calc::default() },
+        Len::Rem(v) => Calc { rem: v, ..Calc::default() },
+        Len::Pct(v) => return Len::Pct(100.0 - v),
+        Len::Vw(v) => Calc { vw: v, ..Calc::default() },
+        Len::Vh(v) => Calc { vh: v, ..Calc::default() },
+        Len::Calc(i) => calc_get(i),
+        Len::Auto => return Len::Pct(100.0),
+    }
+    .scale(-1.0);
+    c.pct += 100.0;
+    Len::Calc(intern(c))
+}
+
 /// The expression behind a `Len::Calc`.
 pub fn calc_get(i: u32) -> Calc {
     CALCS.with(|cell| cell.borrow().0.get(i as usize).copied().unwrap_or_default())

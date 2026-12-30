@@ -462,14 +462,36 @@ kw_enum!(Justify {
 kw_enum!(Align { Normal = "normal", Stretch = "stretch", Start = "flex-start", End = "flex-end", Center = "center", Baseline = "baseline" });
 kw_enum!(ObjectFit { Fill = "fill", Contain = "contain", Cover = "cover", None = "none", ScaleDown = "scale-down" });
 
-/// A linear or radial gradient image.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum GradientKind {
+    Linear,
+    Radial,
+    Conic,
+}
+
+/// How far a radial gradient reaches.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Reach {
+    ClosestSide,
+    FarthestSide,
+    ClosestCorner,
+    FarthestCorner,
+    Len(Len, Len),
+}
+
+/// A gradient image.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Gradient {
-    pub radial: bool,
+    pub kind: GradientKind,
+    pub repeating: bool,
     /// The direction in degrees (0 is up, 90 is right), unless `corner` is set.
     pub angle: f32,
     /// "to <side or corner>": the signs of the direction on each axis.
     pub corner: Option<(i8, i8)>,
+    pub circle: bool,
+    pub reach: Reach,
+    /// The centre of a radial or conic gradient.
+    pub at: (Len, Len),
     /// Colour stops; a position is a percentage or a length along the gradient line.
     pub stops: Vec<(Color, Option<Len>)>,
 }
@@ -485,19 +507,43 @@ pub struct Shadow {
     pub inset: bool,
 }
 
-/// Parse `linear-gradient()`, `radial-gradient()` and their repeating and prefixed forms.
+/// Parse `linear-gradient()`, `radial-gradient()`, `conic-gradient()` and their repeating and prefixed forms.
 pub fn parse_gradient(t: &Tok) -> Option<Gradient> {
     let Tok::Function(name, args) = t else { return None };
     let name = name.to_ascii_lowercase();
-    let name = name.trim_start_matches("-webkit-").trim_start_matches("-moz-").trim_start_matches("repeating-");
-    let radial = match name {
-        "linear-gradient" => false,
-        "radial-gradient" | "conic-gradient" => true,
+    let old = name.starts_with('-');
+    let name = name.trim_start_matches("-webkit-").trim_start_matches("-moz-");
+    let kind = match name.trim_start_matches("repeating-") {
+        "linear-gradient" => GradientKind::Linear,
+        "radial-gradient" => GradientKind::Radial,
+        "conic-gradient" => GradientKind::Conic,
         _ => return None,
     };
     let simplified = crate::cssx::simplify(args);
     let args = simplified.as_ref().unwrap_or(args);
-    let mut g = Gradient { radial, angle: 180.0, corner: None, stops: Vec::new() };
+    let center = (Len::Pct(50.0), Len::Pct(50.0));
+    let conic = kind == GradientKind::Conic;
+    let mut g = Gradient {
+        kind,
+        repeating: name.starts_with("repeating-"),
+        angle: if conic { 0.0 } else { 180.0 },
+        corner: None,
+        circle: false,
+        reach: Reach::FarthestCorner,
+        at: center,
+        stops: Vec::new(),
+    };
+    let degrees = |t: &Tok| match t {
+        Tok::Dim(n, u) => match u.as_str() {
+            "deg" => Some(*n),
+            "turn" => Some(n * 360.0),
+            "rad" => Some(n.to_degrees()),
+            "grad" => Some(n * 0.9),
+            _ => None,
+        },
+        Tok::Num(n, _) if *n == 0.0 || old => Some(*n),
+        _ => None,
+    };
     for (k, part) in args.split(|t| matches!(t, Tok::Comma)).enumerate() {
         let v: Vec<&Tok> = part.iter().filter(|t| !matches!(t, Tok::Ws)).collect();
         let mut color = None;
@@ -506,40 +552,68 @@ pub fn parse_gradient(t: &Tok) -> Option<Gradient> {
             match parse_color(t) {
                 Some(c) if color.is_none() => color = Some(c.unwrap_or(Color::BLACK)),
                 _ => {
-                    if let Some(l) = len_pct(t) {
+                    if let (true, Some(a)) = (conic, degrees(t)) {
+                        places.push(Len::Pct(a / 3.6));
+                    } else if let Some(l) = len_pct(t) {
                         places.push(l);
                     }
                 }
             }
         }
         let Some(color) = color else {
-            // No colour: the first argument describes the direction or shape.
             if k != 0 {
+                // A lone position between two stops moves the midpoint of their blend: not applied.
+                if v.len() == 1 && places.len() == 1 {
+                    continue;
+                }
                 return None;
             }
-            let words: Vec<String> = v.iter().filter_map(|t| ident(t)).collect();
-            if words.first().map(String::as_str) == Some("to") {
-                let (mut dx, mut dy) = (0i8, 0i8);
-                for w in &words[1..] {
-                    match w.as_str() {
-                        "left" => dx = -1,
-                        "right" => dx = 1,
-                        "top" => dy = -1,
-                        "bottom" => dy = 1,
-                        _ => {}
+            // No colour: the first argument describes the direction or shape, then the centre.
+            let split = v.iter().position(|t| ident(t).as_deref() == Some("at"));
+            let (shape, place) = (&v[..split.unwrap_or(v.len())], split.map(|i| &v[i + 1..]));
+            if let Some(place) = place {
+                g.at = bg_position(place)?;
+            }
+            let words: Vec<String> = shape.iter().filter_map(|t| ident(t)).collect();
+            match kind {
+                GradientKind::Linear => {
+                    if words.first().map(String::as_str) == Some("to") || (old && !words.is_empty()) {
+                        let (mut dx, mut dy) = (0i8, 0i8);
+                        for w in &words {
+                            match w.as_str() {
+                                "left" => dx = -1,
+                                "right" => dx = 1,
+                                "top" => dy = -1,
+                                "bottom" => dy = 1,
+                                _ => {}
+                            }
+                        }
+                        // The prefixed form names the side it starts from, not the one it goes to.
+                        g.corner = Some(if old { (-dx, -dy) } else { (dx, dy) });
+                    } else if let Some(a) = shape.first().and_then(|t| degrees(t)) {
+                        g.angle = if old { 90.0 - a } else { a };
                     }
                 }
-                g.corner = Some((dx, dy));
-            } else if let Some(Tok::Dim(n, u)) = v.first() {
-                g.angle = match u.to_ascii_lowercase().as_str() {
-                    "deg" => *n,
-                    "turn" => n * 360.0,
-                    "rad" => n.to_degrees(),
-                    "grad" => n * 0.9,
-                    _ => 180.0,
-                };
-            } else if let Some(Tok::Num(n, _)) = v.first() {
-                g.angle = *n;
+                GradientKind::Conic => {
+                    if words.first().map(String::as_str) == Some("from") {
+                        g.angle = shape.get(1).and_then(|t| degrees(t))?;
+                    }
+                }
+                GradientKind::Radial => {
+                    let lens: Vec<Len> = shape.iter().filter_map(|t| len_pct(t)).collect();
+                    g.circle = words.iter().any(|w| w == "circle") || (lens.len() == 1 && !words.iter().any(|w| w == "ellipse"));
+                    for w in &words {
+                        g.reach = match w.as_str() {
+                            "closest-side" | "contain" => Reach::ClosestSide,
+                            "farthest-side" => Reach::FarthestSide,
+                            "closest-corner" => Reach::ClosestCorner,
+                            _ => g.reach,
+                        };
+                    }
+                    if let Some(a) = lens.first() {
+                        g.reach = Reach::Len(*a, *lens.get(1).unwrap_or(a));
+                    }
+                }
             }
             continue;
         };
@@ -660,6 +734,7 @@ pub enum Prop {
     GridTemplateColumns, GridTemplateRows, GridColumnStart, GridColumnEnd, GridRowStart, GridRowEnd, GridAutoFlow,
     BorderTopLeftRadius, BorderTopRightRadius, BorderBottomRightRadius, BorderBottomLeftRadius,
     AspectRatio, ObjectFit, Translate, TextOverflow, BackgroundSize, BoxShadow, ContainerType, ContainerName, Fill, Stroke, StrokeWidth, FillRule, MaskImage, Clip, LineClamp, HeightFit,
+    BackgroundClip, BackgroundOrigin, Transform, TransformOrigin, Rotate, Scale, Filter, BackdropFilter, MixBlendMode, PointerEvents,
     /// A custom property (`--name`): its value is `Val::Tokens`.
     Custom,
     /// A declaration that uses `var()`: parsed once the variables are known, at cascade time.
@@ -685,7 +760,6 @@ pub enum Val {
     Visibility(Visibility),
     Cursor(Cursor),
     ListType(ListType),
-    BgRepeat(BgRepeat),
     VAlign(VAlign),
     LineHeight(LineHeight),
     FontSize(FontSize),
@@ -704,6 +778,14 @@ pub enum Val {
     ObjectFit(ObjectFit),
     Tracks(Rc<[Track]>),
     GridLine(GridLine),
+    Images(Rc<[crate::effects::BgImage]>),
+    BgSizes(Rc<[crate::effects::BgSize<Len>]>),
+    Positions(Rc<[(Len, Len)]>),
+    Repeats(Rc<[BgRepeat]>),
+    Boxes(Rc<[u8]>),
+    Transform(Rc<[crate::effects::Step<Len>]>),
+    Filters(Rc<[crate::effects::Filter<Len>]>),
+    Blend(crate::effects::Blend),
     Gradient(Rc<Gradient>),
     Shadows(Rc<[Shadow]>),
     /// What of a box shows: `clip: rect()` edges measured from its top left corner (true), or
@@ -738,7 +820,7 @@ pub fn parse_len(t: &Tok) -> Option<Len> {
         _ => None,
     }
 }
-fn len_pct(t: &Tok) -> Option<Len> {
+pub fn len_pct(t: &Tok) -> Option<Len> {
     match t {
         Tok::Pct(v) => Some(Len::Pct(*v)),
         _ => parse_len(t),
@@ -759,7 +841,7 @@ fn len_pct_auto(t: &Tok) -> Option<Len> {
 fn size(t: &Tok) -> Option<Len> {
     len_pct_auto(t).filter(|l| !is_neg(l))
 }
-fn ident(t: &Tok) -> Option<String> {
+pub fn ident(t: &Tok) -> Option<String> {
     match t {
         Tok::Ident(s) => Some(s.to_ascii_lowercase()),
         _ => None,
@@ -1025,9 +1107,10 @@ fn families(toks: &[Tok]) -> Option<Val> {
     Some(Val::Families(out.into()))
 }
 
-fn bg_position(v: &[&Tok]) -> Option<Val> {
+/// A position in a box: from its top left corner, in percentages of the room left over.
+pub fn bg_position(v: &[&Tok]) -> Option<(Len, Len)> {
+    // (value, axis hint: 0 either, 1 horizontal, 2 vertical)
     let one = |t: &Tok| -> Option<(Len, u8)> {
-        // (value, axis hint: 0 either, 1 horizontal, 2 vertical)
         match ident(t).as_deref() {
             Some("left") => Some((Len::Pct(0.0), 1)),
             Some("right") => Some((Len::Pct(100.0), 1)),
@@ -1041,19 +1124,44 @@ fn bg_position(v: &[&Tok]) -> Option<Val> {
     match v.len() {
         1 => {
             let (a, ax) = one(v[0])?;
-            Some(if ax == 2 { Val::Pos(Len::Pct(50.0), a) } else { Val::Pos(a, Len::Pct(50.0)) })
+            Some(if ax == 2 { (Len::Pct(50.0), a) } else { (a, Len::Pct(50.0)) })
         }
         2 => {
             let (a, ax) = one(v[0])?;
             let (b, bx) = one(v[1])?;
             if ax == 2 || bx == 1 {
-                if ax == 1 || bx == 2 {
+                // Vertical first is fine for two keywords, not for a keyword and a length.
+                if ax == 1 || bx == 2 || ident(v[0]).is_none() || ident(v[1]).is_none() {
                     return None;
                 }
-                Some(Val::Pos(b, a))
+                Some((b, a))
             } else {
-                Some(Val::Pos(a, b))
+                Some((a, b))
             }
+        }
+        3 | 4 => {
+            // "right 10px top 20%": offsets from the named edges.
+            let (mut x, mut y) = (Len::Pct(50.0), Len::Pct(50.0));
+            let mut i = 0;
+            while i < v.len() {
+                let (edge, axis) = one(v[i]).filter(|_| ident(v[i]).is_some())?;
+                i += 1;
+                let mut place = edge;
+                if let Some(off) = v.get(i).filter(|t| ident(t).is_none()).and_then(|t| len_pct(t)) {
+                    i += 1;
+                    place = match (edge, off) {
+                        (Len::Pct(0.0), off) => off,
+                        (Len::Pct(100.0), off) => crate::cssx::from_end(off),
+                        _ => return None,
+                    };
+                }
+                match axis {
+                    1 => x = place,
+                    2 => y = place,
+                    _ => {}
+                }
+            }
+            Some((x, y))
         }
         _ => None,
     }
@@ -1073,7 +1181,7 @@ fn longhands(name: &str) -> Option<Vec<Prop>> {
         "border-right" => vec![BorderRightWidth, BorderRightStyle, BorderRightColor],
         "border-bottom" => vec![BorderBottomWidth, BorderBottomStyle, BorderBottomColor],
         "border-left" => vec![BorderLeftWidth, BorderLeftStyle, BorderLeftColor],
-        "background" => vec![BackgroundColor, BackgroundImage, BackgroundRepeat, BackgroundPosition, BackgroundAttachment],
+        "background" => vec![BackgroundColor, BackgroundImage, BackgroundRepeat, BackgroundPosition, BackgroundAttachment, BackgroundSize, BackgroundClip, BackgroundOrigin],
         "font" => vec![FontFamily, FontSize, FontWeight, FontStyle, LineHeight],
         "list-style" => vec![ListStyleType, ListStyleInside],
         "overflow" => vec![Overflow],
@@ -1177,8 +1285,17 @@ fn longhand(name: &str) -> Option<Prop> {
         "aspect-ratio" => AspectRatio,
         "object-fit" => ObjectFit,
         "translate" => Translate,
+        "transform" | "-webkit-transform" => Transform,
+        "transform-origin" | "-webkit-transform-origin" => TransformOrigin,
+        "rotate" => Rotate,
+        "scale" => Scale,
+        "filter" | "-webkit-filter" => Filter,
+        "backdrop-filter" | "-webkit-backdrop-filter" => BackdropFilter,
+        "mix-blend-mode" => MixBlendMode,
         "text-overflow" => TextOverflow,
-        "background-size" => BackgroundSize,
+        "background-size" | "-webkit-background-size" => BackgroundSize,
+        "background-clip" | "-webkit-background-clip" => BackgroundClip,
+        "background-origin" => BackgroundOrigin,
         "box-shadow" => BoxShadow,
         "clip" | "clip-path" => Clip,
         "line-clamp" | "-webkit-line-clamp" => LineClamp,
@@ -1190,6 +1307,7 @@ fn longhand(name: &str) -> Option<Prop> {
         "mask-image" | "-webkit-mask-image" => MaskImage,
         "container-name" => ContainerName,
         "visibility" => Visibility,
+        "pointer-events" => PointerEvents,
         "cursor" => Cursor,
         "list-style-type" => ListStyleType,
         "list-style-position" => ListStyleInside,
@@ -1315,6 +1433,20 @@ fn parse_value(name: &str, v: &[&Tok], raw: &[Tok], out: &mut Vec<(Prop, Val)>) 
             }
         }};
     }
+    /// A value for each background layer.
+    macro_rules! layers {
+        ($prop:expr, $val:expr, $parse:expr) => {{
+            let list: Option<Vec<_>> = raw.split(|t| matches!(t, Tok::Comma)).map(|p| p.iter().filter(|t| !matches!(t, Tok::Ws)).collect::<Vec<_>>()).map(|p| if p.is_empty() { None } else { $parse(&p) }).collect();
+            match list {
+                Some(l) => {
+                    out.push(($prop, $val(l.into())));
+                    true
+                }
+                None => false,
+            }
+        }};
+    }
+    use crate::effects::{parse_box, parse_image, parse_layer, parse_repeat, parse_size, Layer};
     let kw = ident(v[0]);
     let kws = kw.as_deref().unwrap_or("");
     match name {
@@ -1551,28 +1683,45 @@ fn parse_value(name: &str, v: &[&Tok], raw: &[Tok], out: &mut Vec<(Prop, Val)>) 
                 _ => false,
             }
         }
-        "transform" | "-webkit-transform" => {
-            // Only translations move the box; other transforms are accepted and not applied.
-            let (mut x, mut y) = (Len::Px(0.0), Len::Px(0.0));
-            if kws != "none" {
-                for t in v {
-                    let Tok::Function(f, args) = t else { return false };
-                    let a: Vec<&Tok> = args.iter().filter(|t| !matches!(t, Tok::Ws | Tok::Comma)).collect();
-                    match (f.to_ascii_lowercase().as_str(), a.as_slice()) {
-                        ("translate", [tx]) => x = match len_pct(tx) { Some(l) => l, None => return false },
-                        ("translate" | "translate3d", [tx, ty, ..]) => match (len_pct(tx), len_pct(ty)) {
-                            (Some(a), Some(b)) => (x, y) = (a, b),
-                            _ => return false,
-                        },
-                        ("translatex", [tx]) => x = match len_pct(tx) { Some(l) => l, None => return false },
-                        ("translatey", [ty]) => y = match len_pct(ty) { Some(l) => l, None => return false },
-                        _ => {}
-                    }
-                }
+        "transform" | "-webkit-transform" => match if kws == "none" { Some(Vec::new()) } else { crate::effects::parse_transform(v) } {
+            Some(list) => {
+                out.push((P::Transform, Val::Transform(list.into())));
+                true
             }
-            out.push((P::Translate, Val::Pos(x, y)));
-            true
+            None => false,
+        },
+        "transform-origin" | "-webkit-transform-origin" => match bg_position(&v[..v.len().min(2)]) {
+            Some((x, y)) => {
+                out.push((P::TransformOrigin, Val::Pos(x, y)));
+                true
+            }
+            None => false,
+        },
+        "rotate" => match if kws == "none" { Some(0.0) } else { crate::effects::parse_rotate(v) } {
+            Some(a) => {
+                out.push((P::Rotate, Val::Num(a)));
+                true
+            }
+            None => false,
+        },
+        "scale" => match if kws == "none" { Some((1.0, 1.0)) } else { crate::effects::parse_scale(v) } {
+            Some((x, y)) => {
+                out.push((P::Scale, Val::Pos(Len::Px(x), Len::Px(y))));
+                true
+            }
+            None => false,
+        },
+        "filter" | "-webkit-filter" | "backdrop-filter" | "-webkit-backdrop-filter" => {
+            let prop = longhand(name).unwrap();
+            match if kws == "none" { Some(Vec::new()) } else { crate::effects::parse_filters(v) } {
+                Some(list) => {
+                    out.push((prop, Val::Filters(list.into())));
+                    true
+                }
+                None => false,
+            }
         }
+        "mix-blend-mode" => one!(P::MixBlendMode, crate::effects::parse_blend(kws).map(Val::Blend)),
         "text-overflow" => one!(P::TextOverflow, match kws {
             "clip" => Some(Val::Bool(false)),
             "ellipsis" => Some(Val::Bool(true)),
@@ -1676,6 +1825,7 @@ fn parse_value(name: &str, v: &[&Tok], raw: &[Tok], out: &mut Vec<(Prop, Val)>) 
             }) {
                 Some(u) => out.push((P::MaskImage, u)),
                 None if kws == "none" => out.push((P::MaskImage, Val::Url(None))),
+                None if v.iter().any(|t| parse_gradient(t).is_some()) => out.push((P::MaskImage, Val::Gradient(Rc::new(v.iter().find_map(|t| parse_gradient(t)).unwrap())))),
                 None => return false,
             }
             true
@@ -1747,85 +1897,33 @@ fn parse_value(name: &str, v: &[&Tok], raw: &[Tok], out: &mut Vec<(Prop, Val)>) 
                 None => false,
             }
         }
-        "background-image" if v.iter().any(|t| matches!(t, Tok::Function(..))) => {
-            // The first layer that is a gradient is the one painted.
-            match v.iter().find_map(|t| parse_gradient(t)) {
-                Some(g) => {
-                    out.push((P::BackgroundImage, Val::Gradient(Rc::new(g))));
-                    true
-                }
-                None => false,
-            }
-        }
-        "background-image" => one!(P::BackgroundImage, match v[0] {
-            Tok::Url(u) => Some(Val::Url(Some(u.as_str().into()))),
-            _ if kws == "none" => Some(Val::Url(None)),
-            _ => None,
-        }),
-        "background-repeat" => one!(P::BackgroundRepeat, BgRepeat::parse(kws).map(Val::BgRepeat)),
+        "background-image" => layers!(P::BackgroundImage, Val::Images, |p: &[&Tok]| if p.len() == 1 { parse_image(p[0]) } else { None }),
+        "background-repeat" => layers!(P::BackgroundRepeat, Val::Repeats, |p: &[&Tok]| parse_repeat(p)),
+        "background-size" | "-webkit-background-size" => layers!(P::BackgroundSize, Val::BgSizes, |p: &[&Tok]| parse_size(p)),
+        "background-position" => layers!(P::BackgroundPosition, Val::Positions, |p: &[&Tok]| bg_position(p)),
+        "background-clip" | "-webkit-background-clip" => layers!(P::BackgroundClip, Val::Boxes, |p: &[&Tok]| if p.len() == 1 { ident(p[0]).and_then(|k| parse_box(&k)) } else { None }),
+        "background-origin" => layers!(P::BackgroundOrigin, Val::Boxes, |p: &[&Tok]| if p.len() == 1 { ident(p[0]).and_then(|k| parse_box(&k)) } else { None }),
         "background-attachment" => one!(P::BackgroundAttachment, match kws {
             "fixed" => Some(Val::Bool(true)),
             "scroll" | "local" => Some(Val::Bool(false)),
             _ => None,
         }),
-        "background-position" => match bg_position(v) {
-            Some(p) => {
-                out.push((P::BackgroundPosition, p));
-                true
-            }
-            None => false,
-        },
         "background" => {
-            let (mut color, mut image, mut repeat, mut attach) = (None, None, None, None);
-            let mut pos: Vec<&Tok> = Vec::new();
-            for t in v {
-                let k = ident(t);
-                let k = k.as_deref().unwrap_or("");
-                if let Tok::Url(u) = t {
-                    if image.is_some() {
-                        return false;
-                    }
-                    image = Some(Val::Url(Some(u.as_str().into())));
-                } else if let Some(g) = parse_gradient(t) {
-                    image.get_or_insert(Val::Gradient(Rc::new(g)));
-                } else if matches!(t, Tok::Comma | Tok::Delim('/')) || matches!(k, "cover" | "contain" | "border-box" | "padding-box" | "content-box" | "local") {
-                    // Further layers, sizes and boxes are accepted; only the first image is painted.
-                } else if k == "none" && image.is_none() {
-                    image = Some(Val::Url(None));
-                } else if let Some(r) = BgRepeat::parse(k) {
-                    if repeat.is_some() {
-                        return false;
-                    }
-                    repeat = Some(Val::BgRepeat(r));
-                } else if k == "fixed" || k == "scroll" {
-                    if attach.is_some() {
-                        return false;
-                    }
-                    attach = Some(Val::Bool(k == "fixed"));
-                } else if matches!(k, "left" | "right" | "top" | "bottom" | "center") || len_pct(t).is_some() {
-                    pos.push(t);
-                } else if let Some(c) = color_val(t) {
-                    if color.is_some() {
-                        return false;
-                    }
-                    color = Some(c);
-                } else {
-                    return false;
-                }
+            let parts: Option<Vec<Layer>> = raw.split(|t| matches!(t, Tok::Comma)).map(|p| p.iter().filter(|t| !matches!(t, Tok::Ws)).collect::<Vec<_>>()).map(|p| if p.is_empty() { None } else { parse_layer(&p) }).collect();
+            let Some(parts) = parts else { return false };
+            // Only the last layer may name a colour.
+            let last = parts.len() - 1;
+            if parts[..last].iter().any(|l| l.color.is_some()) {
+                return false;
             }
-            let pos = if pos.is_empty() {
-                Val::Pos(Len::Pct(0.0), Len::Pct(0.0))
-            } else {
-                match bg_position(&pos) {
-                    Some(p) => p,
-                    None => return false,
-                }
-            };
-            out.push((P::BackgroundColor, color.unwrap_or(Val::Color(Some(Color::TRANSPARENT)))));
-            out.push((P::BackgroundImage, image.unwrap_or(Val::Url(None))));
-            out.push((P::BackgroundRepeat, repeat.unwrap_or(Val::BgRepeat(BgRepeat::Repeat))));
-            out.push((P::BackgroundAttachment, attach.unwrap_or(Val::Bool(false))));
-            out.push((P::BackgroundPosition, pos));
+            out.push((P::BackgroundColor, Val::Color(parts[last].color.unwrap_or(Some(Color::TRANSPARENT)))));
+            out.push((P::BackgroundRepeat, Val::Repeats(parts.iter().map(|l| l.repeat).collect())));
+            out.push((P::BackgroundAttachment, Val::Bool(parts.iter().any(|l| l.fixed))));
+            out.push((P::BackgroundPosition, Val::Positions(parts.iter().map(|l| l.position).collect())));
+            out.push((P::BackgroundSize, Val::BgSizes(parts.iter().map(|l| l.size).collect())));
+            out.push((P::BackgroundClip, Val::Boxes(parts.iter().map(|l| l.clip).collect())));
+            out.push((P::BackgroundOrigin, Val::Boxes(parts.iter().map(|l| l.origin).collect())));
+            out.push((P::BackgroundImage, Val::Images(parts.into_iter().map(|l| l.image).collect())));
             true
         }
         "font-family" => match families(raw) {
@@ -1961,6 +2059,7 @@ fn parse_value(name: &str, v: &[&Tok], raw: &[Tok], out: &mut Vec<(Prop, Val)>) 
                 None => false,
             }
         }
+        "pointer-events" => one!(P::PointerEvents, kw.as_ref().map(|k| Val::Bool(k != "none"))),
         "visibility" => one!(P::Visibility, Visibility::parse(kws).map(Val::Visibility)),
         "cursor" => one!(P::Cursor, Cursor::parse(kws).map(Val::Cursor)),
         "list-style-type" => one!(P::ListStyleType, list_type(kws)),

@@ -2,6 +2,7 @@
 //! into a pixel buffer in CSS painting order, with no intermediate display list.
 
 use crate::css::*;
+use crate::effects::{around, invert, map_rect, BgImage, BgSize, Blend, Filter, IDENTITY};
 use crate::font::Fonts;
 use crate::layout::*;
 use crate::style::Style;
@@ -9,30 +10,45 @@ use crate::style::Style;
 pub struct Canvas {
     pub w: usize,
     pub h: usize,
-    /// 0x00RRGGBB per pixel.
+    /// 0xAARRGGBB per pixel, colours multiplied by the alpha. A page's own canvas is opaque throughout.
     pub px: Vec<u32>,
     clip: (i32, i32, i32, i32),
 }
 
+/// Paint a colour over a pixel; `a` is its alpha.
 #[inline]
 fn blend(dst: u32, c: Color, a: u32) -> u32 {
     if a >= 255 {
-        return ((c.r as u32) << 16) | ((c.g as u32) << 8) | c.b as u32;
+        return 0xFF00_0000 | ((c.r as u32) << 16) | ((c.g as u32) << 8) | c.b as u32;
     }
     let ia = 255 - a;
     let r = ((c.r as u32) * a + ((dst >> 16) & 0xFF) * ia + 127) / 255;
     let g = ((c.g as u32) * a + ((dst >> 8) & 0xFF) * ia + 127) / 255;
     let b = ((c.b as u32) * a + (dst & 0xFF) * ia + 127) / 255;
-    (r << 16) | (g << 8) | b
+    let o = a + ((dst >> 24) * ia + 127) / 255;
+    (o << 24) | (r << 16) | (g << 8) | b
+}
+
+/// Between two pixels: `a` (of 255) of the way from `old` to `new`.
+#[inline]
+fn mix(old: u32, new: u32, a: u32) -> u32 {
+    let a = a.min(255);
+    (0..4).fold(0, |v, i| {
+        let s = 24 - 8 * i;
+        v << 8 | ((new >> s & 0xFF) * a + (old >> s & 0xFF) * (255 - a) + 127) / 255
+    })
 }
 
 impl Canvas {
     pub fn new(w: usize, h: usize) -> Canvas {
-        Canvas { w, h, px: vec![0x00FF_FFFF; w * h], clip: (0, 0, w as i32, h as i32) }
+        Canvas { w, h, px: vec![0xFFFF_FFFF; w * h], clip: (0, 0, w as i32, h as i32) }
     }
-    pub fn clear(&mut self, c: Color) {
-        let v = blend(0x00FF_FFFF, c, c.a as u32);
-        self.px.fill(v);
+    /// A canvas with nothing on it.
+    pub fn transparent(w: usize, h: usize) -> Canvas {
+        Canvas { w, h, px: vec![0; w * h], clip: (0, 0, w as i32, h as i32) }
+    }
+    pub fn clip(&self) -> (i32, i32, i32, i32) {
+        self.clip
     }
     pub fn set_clip(&mut self, x0: f32, y0: f32, x1: f32, y1: f32) -> (i32, i32, i32, i32) {
         let old = self.clip;
@@ -217,10 +233,11 @@ impl Canvas {
     }
 
     /// The outline between a rounded rectangle and the one inset by `widths` (top, right, bottom, left).
-    pub fn stroke_rrect(&mut self, r: (f32, f32, f32, f32), radii: [f32; 4], widths: [f32; 4], c: Color) {
-        if c.a == 0 {
+    pub fn stroke_rrect(&mut self, r: (f32, f32, f32, f32), radii: [f32; 4], widths: [f32; 4], colors: [Color; 4]) {
+        if colors.iter().all(|c| c.a == 0) {
             return;
         }
+        let same = colors.iter().all(|c| *c == colors[0]);
         let inner = (r.0 + widths[3], r.1 + widths[0], r.2 - widths[1], r.3 - widths[2]);
         let inner_radii = [
             (radii[0] - widths[3].max(widths[0])).max(0.0),
@@ -246,6 +263,22 @@ impl Canvas {
                 }
                 let cov = rr_cov(fx, fy, r, radii) - if inner.2 > inner.0 && inner.3 > inner.1 { rr_cov(fx, fy, inner, inner_radii) } else { 0.0 };
                 if cov > 0.003 {
+                    // The colour changes where two sides meet, on the line from the outer to the inner corner.
+                    let c = if same {
+                        colors[0]
+                    } else {
+                        let far = |d: f32, w: f32| if w > 0.0 { d / w } else { f32::INFINITY };
+                        let d = [far(fy - r.1, widths[0]), far(r.2 - fx, widths[1]), far(r.3 - fy, widths[2]), far(fx - r.0, widths[3])];
+                        let round = radii.iter().any(|v| *v > widths[0].max(widths[1]).max(widths[2]).max(widths[3]));
+                        let side = if round {
+                            // On a wide curve the sides meet at its middle.
+                            let (dx, dy) = ((fx - (r.0 + r.2) / 2.0) / (r.2 - r.0), (fy - (r.1 + r.3) / 2.0) / (r.3 - r.1));
+                            if dy.abs() > dx.abs() { if dy < 0.0 { 0 } else { 2 } } else if dx > 0.0 { 1 } else { 3 }
+                        } else {
+                            (0..4).min_by(|a, b| d[*a].total_cmp(&d[*b])).unwrap()
+                        };
+                        colors[side]
+                    };
                     let i = y as usize * self.w + x as usize;
                     self.px[i] = blend(self.px[i], c, (cov.min(1.0) * c.a as f32 + 0.5) as u32);
                 }
@@ -282,9 +315,7 @@ impl Canvas {
             let (x, y) = (i as usize % self.w, i as usize / self.w);
             let cov = rr_cov(x as f32 + 0.5, y as f32 + 0.5, r, radii);
             if cov < 0.997 {
-                let cur = self.px[i as usize];
-                let c = Color { r: (cur >> 16) as u8, g: (cur >> 8) as u8, b: cur as u8, a: 255 };
-                self.px[i as usize] = blend(old, c, (cov * 255.0 + 0.5) as u32);
+                self.px[i as usize] = mix(old, self.px[i as usize], (cov * 255.0 + 0.5) as u32);
             }
         }
     }
@@ -318,19 +349,31 @@ impl Canvas {
             let before = &old[(y - ya) as usize * width..(y - ya + 1) as usize * width];
             for (p, &o) in row.iter_mut().zip(before) {
                 if *p != o {
-                    let c = Color { r: (*p >> 16) as u8, g: (*p >> 8) as u8, b: *p as u8, a: 255 };
-                    *p = blend(o, c, a);
+                    *p = mix(o, *p, a);
                 }
             }
         }
     }
 
     /// Fill a rectangle with a gradient.
-    pub fn fill_gradient(&mut self, r: (f32, f32, f32, f32), g: &crate::css::Gradient) {
+    pub fn fill_gradient(&mut self, r: (f32, f32, f32, f32), g: &Gradient) {
         let (w, h) = (r.2 - r.0, r.3 - r.1);
         if w <= 0.0 || h <= 0.0 {
             return;
         }
+        // Lengths in units that need a font are taken at the usual 16 pixels.
+        let length_of = |l: Len, of: f32| match l {
+            Len::Px(v) => v,
+            Len::Pct(p) => p / 100.0 * of,
+            Len::Em(v) | Len::Rem(v) => v * 16.0,
+            Len::Vw(v) => v / 100.0 * media_viewport().0,
+            Len::Vh(v) => v / 100.0 * media_viewport().1,
+            Len::Calc(i) => {
+                let c = crate::cssx::calc_get(i);
+                c.px + (c.em + c.rem) * 16.0 + c.pct / 100.0 * of
+            }
+            Len::Auto => 0.0,
+        };
         // The direction of the gradient line and its length across the box.
         let (dx, dy) = match g.corner {
             Some((sx, sy)) if sx != 0 && sy != 0 => {
@@ -343,14 +386,31 @@ impl Canvas {
                 (a.sin(), -a.cos())
             }
         };
-        let length = if g.radial { (w * w + h * h).sqrt() / 2.0 } else { (w * dx).abs() + (h * dy).abs() }.max(0.001);
+        let (ax, ay) = if g.kind == GradientKind::Linear { (w / 2.0, h / 2.0) } else { (length_of(g.at.0, w), length_of(g.at.1, h)) };
+        // The radii of a radial gradient.
+        let (near_x, far_x) = (ax.abs().min((w - ax).abs()), ax.abs().max((w - ax).abs()));
+        let (near_y, far_y) = (ay.abs().min((h - ay).abs()), ay.abs().max((h - ay).abs()));
+        let (rx, ry) = match (g.reach, g.circle) {
+            (Reach::ClosestSide, true) => (near_x.min(near_y), near_x.min(near_y)),
+            (Reach::FarthestSide, true) => (far_x.max(far_y), far_x.max(far_y)),
+            (Reach::ClosestCorner, true) => (near_x.hypot(near_y), near_x.hypot(near_y)),
+            (Reach::FarthestCorner, true) => (far_x.hypot(far_y), far_x.hypot(far_y)),
+            (Reach::ClosestSide, false) => (near_x, near_y),
+            (Reach::FarthestSide, false) => (far_x, far_y),
+            (Reach::ClosestCorner, false) => (near_x * std::f32::consts::SQRT_2, near_y * std::f32::consts::SQRT_2),
+            (Reach::FarthestCorner, false) => (far_x * std::f32::consts::SQRT_2, far_y * std::f32::consts::SQRT_2),
+            (Reach::Len(a, b), _) => (length_of(a, w), length_of(b, h)),
+        };
+        let (rx, ry) = (rx.max(0.001), ry.max(0.001));
+        let length = match g.kind {
+            GradientKind::Linear => (w * dx).abs() + (h * dy).abs(),
+            GradientKind::Radial => rx,
+            GradientKind::Conic => 360.0,
+        }
+        .max(0.001);
         // Stop positions as fractions; the ones left out are spread evenly between their neighbours.
         let n = g.stops.len();
-        let mut at: Vec<Option<f32>> = g.stops.iter().map(|s| match s.1 {
-            Some(crate::css::Len::Pct(p)) => Some(p / 100.0),
-            Some(crate::css::Len::Px(v)) => Some(v / length),
-            _ => None,
-        }).collect();
+        let mut at: Vec<Option<f32>> = g.stops.iter().map(|s| s.1.map(|l| length_of(l, length) / length)).collect();
         if at[0].is_none() {
             at[0] = Some(0.0);
         }
@@ -373,6 +433,11 @@ impl Canvas {
         for j in 1..n {
             pos[j] = pos[j].max(pos[j - 1]);
         }
+        // A repeating gradient is worked out over one period, from its first stop to its last.
+        let (start, period) = if g.repeating { (pos[0], (pos[n - 1] - pos[0]).max(1e-4)) } else { (0.0, 1.0) };
+        if g.repeating {
+            pos.iter_mut().for_each(|p| *p = (*p - start) / period);
+        }
         // A table of colours along the line, mixed premultiplied.
         const STEPS: usize = 256;
         let mut table = [Color::TRANSPARENT; STEPS];
@@ -391,12 +456,17 @@ impl Canvas {
         let ya = (r.1.round() as i32).max(self.clip.1);
         let xb = (r.2.round() as i32).min(self.clip.2);
         let yb = (r.3.round() as i32).min(self.clip.3);
-        let (cx, cy) = ((r.0 + r.2) / 2.0, (r.1 + r.3) / 2.0);
+        let (cx, cy) = (r.0 + ax, r.1 + ay);
         for y in ya..yb {
             for x in xa..xb {
                 let (px, py) = (x as f32 + 0.5 - cx, y as f32 + 0.5 - cy);
-                let t = if g.radial { (px * px + py * py).sqrt() / length } else { (px * dx + py * dy) / length + 0.5 };
-                let c = table[((t.clamp(0.0, 1.0)) * (STEPS - 1) as f32) as usize];
+                let t = match g.kind {
+                    GradientKind::Linear => (px * dx + py * dy) / length + 0.5,
+                    GradientKind::Radial => (px / rx).hypot(py / ry),
+                    GradientKind::Conic => ((px.atan2(-py).to_degrees() - g.angle) / 360.0).rem_euclid(1.0),
+                };
+                let t = if g.repeating { ((t - start) / period).rem_euclid(1.0) } else { t.clamp(0.0, 1.0) };
+                let c = table[(t * (STEPS - 1) as f32) as usize];
                 if c.a != 0 {
                     let i = y as usize * self.w + x as usize;
                     self.px[i] = blend(self.px[i], c, c.a as u32);
@@ -528,6 +598,10 @@ pub struct Painter<'a> {
     pub in_sticky: bool,
     /// Set while the box whose opacity is being applied paints itself.
     pub fading: bool,
+    /// Set while a box is painted on a canvas of its own (see `group`).
+    pub grouping: bool,
+    /// Painting letters as a mask for `background-clip: text`.
+    pub stencil: bool,
 }
 
 /// Coverage of the pixel centred at (x, y) by a rounded rectangle.
@@ -546,6 +620,45 @@ fn rr_cov(x: f32, y: f32, r: (f32, f32, f32, f32), radii: [f32; 4]) -> f32 {
 }
 
 /// The corner radii of a box in pixels, cut down so that neighbouring corners do not overlap.
+/// The area a box and what is inside it may paint on.
+fn ink(b: &LBox) -> (f32, f32, f32, f32) {
+    let mut r = b.border_box();
+    for s in b.style.box_shadow.iter().filter(|s| !s.inset) {
+        let by = s.blur + s.spread;
+        let bb = b.border_box();
+        r = (r.0.min(bb.0 + s.x - by), r.1.min(bb.1 + s.y - by), r.2.max(bb.2 + s.x + by), r.3.max(bb.3 + s.y + by));
+    }
+    let mut add = |o: (f32, f32, f32, f32)| r = (r.0.min(o.0), r.1.min(o.1), r.2.max(o.2), r.3.max(o.3));
+    if let Some(m) = &b.marker {
+        let bb = b.border_box();
+        add((bb.0 - (m.chars().count() as f32 + 2.0) * b.style.font_size, bb.1, bb.2, bb.3));
+    }
+    if b.style.overflow != Overflow::Visible {
+        return r;
+    }
+    let mut inside = |c: &LBox| {
+        let o = ink(c);
+        add(c.matrix.as_ref().map_or(o, |m| map_rect(m, o)));
+    };
+    b.children.iter().for_each(&mut inside);
+    for l in &b.lines {
+        for f in &l.frags {
+            match &f.kind {
+                FragKind::Atomic(a) => inside(a),
+                _ => {}
+            }
+        }
+    }
+    for l in &b.lines {
+        for f in &l.frags {
+            // Letters may stick out of their line a little.
+            let by = f.style.font_size * 0.3;
+            r = (r.0.min(f.x - by), r.1.min(f.y - by), r.2.max(f.x + f.w + by), r.3.max(f.y + f.h + by));
+        }
+    }
+    r
+}
+
 fn radii_of(b: &LBox) -> [f32; 4] {
     let bb = b.border_box();
     let (w, h) = (bb.2 - bb.0, bb.3 - bb.1);
@@ -614,8 +727,16 @@ impl<'a> Painter<'a> {
                 BorderStyle::Dotted | BorderStyle::Dashed => {
                     let horiz = side == 0 || side == 2;
                     let t = w[side];
-                    let (on, off) = if style == BorderStyle::Dotted { (t, t) } else { (t * 3.0, t * 3.0) };
                     let (a, b) = if horiz { (x0, x1) } else { (y0, y1) };
+                    let (on, off) = if style == BorderStyle::Dotted {
+                        (t, t)
+                    } else {
+                        // Dashes two or three times as long as they are thick, spaced so that one ends at each corner.
+                        let on = if t >= 3.0 { t * 2.0 } else { t * 3.0 };
+                        let gap = if t >= 3.0 { t } else { t * 2.0 };
+                        let n = ((b - a - on) / (on + gap)).round().max(1.0);
+                        (on, ((b - a - on) / n - on).max(1.0))
+                    };
                     let mut p = a;
                     while p < b {
                         let e = (p + on).min(b);
@@ -647,7 +768,7 @@ impl<'a> Painter<'a> {
         }
     }
 
-    fn background(&mut self, st: &Style, border: (f32, f32, f32, f32), padding: (f32, f32, f32, f32)) {
+    fn background(&mut self, st: &Style, border: (f32, f32, f32, f32), padding: (f32, f32, f32, f32), content: (f32, f32, f32, f32)) {
         // A masked box shows its background colour only through the mask image, which is how
         // single-colour icons are drawn. The image is centred and scaled to fit.
         if let Some(url) = &st.mask_image {
@@ -663,66 +784,79 @@ impl<'a> Painter<'a> {
             }
             return;
         }
-        self.canvas.fill_rect(border.0 + self.ox, border.1 + self.oy, border.2 + self.ox, border.3 + self.oy, st.background_color);
-        if let Some(g) = &st.background_gradient {
-            let top = border.1.max(-self.oy - 1.0);
-            let bottom = border.3.min(-self.oy + self.canvas.h as f32 + 1.0);
-            if bottom > top {
-                // Only the visible rows are filled, but the gradient spans the whole box.
-                let old = self.canvas.set_clip(border.0 + self.ox, top + self.oy, border.2 + self.ox, bottom + self.oy);
-                self.canvas.fill_gradient((border.0 + self.ox, border.1 + self.oy, border.2 + self.ox, border.3 + self.oy), g);
-                self.canvas.restore_clip(old);
+        let boxes = [border, padding, content];
+        let last = st.bg.images.len().max(1) - 1;
+        let under = boxes[(st.bg.clips[last % st.bg.clips.len()] as usize).min(2)];
+        self.canvas.fill_rect(under.0 + self.ox, under.1 + self.oy, under.2 + self.ox, under.3 + self.oy, st.background_color);
+        for (k, image) in st.bg.images.iter().enumerate().rev() {
+            // Where the layer shows, and the area its image is sized and placed against.
+            let mut area = boxes[(st.bg.clips[k % st.bg.clips.len()] as usize).min(2)];
+            let place = if st.bg.fixed { (-self.ox, -self.oy, self.canvas.w as f32 - self.ox, self.canvas.h as f32 - self.oy) } else { boxes[(st.bg.origins[k % st.bg.origins.len()] as usize).min(2)] };
+            let (pw, ph) = (place.2 - place.0, place.3 - place.1);
+            // Never paint outside the visible canvas.
+            area = (area.0.max(-self.ox), area.1.max(-self.oy), area.2.min(self.canvas.w as f32 - self.ox), area.3.min(self.canvas.h as f32 - self.oy));
+            if area.2 <= area.0 || area.3 <= area.1 || pw <= 0.0 || ph <= 0.0 {
+                continue;
             }
-        }
-        let Some(url) = &st.background_image else { return };
-        let Some(img) = (self.images)(url) else { return };
-        let (iw, ih) = img.natural();
-        if iw <= 0.0 || ih <= 0.0 {
-            return;
-        }
-        let (pw, ph) = (padding.2 - padding.0, padding.3 - padding.1);
-        let (mut area, mut origin) = (border, (padding.0, padding.1));
-        let mut extent = (pw, ph);
-        if st.background_fixed {
-            origin = (-self.ox, -self.oy);
-            extent = (self.canvas.w as f32, self.canvas.h as f32);
-        }
-        let pos = |s: crate::style::Size, room: f32| match s {
-            crate::style::Size::Pct(p) => room * p / 100.0,
-            crate::style::Size::Px(v) => v,
-            crate::style::Size::Calc(v, p) => v + room * p / 100.0,
-            _ => 0.0,
-        };
-        let bx = origin.0 + pos(st.background_position.0, extent.0 - iw);
-        let by = origin.1 + pos(st.background_position.1, extent.1 - ih);
-        let (rx, ry) = match st.background_repeat {
-            BgRepeat::Repeat => (true, true),
-            BgRepeat::RepeatX => (true, false),
-            BgRepeat::RepeatY => (false, true),
-            BgRepeat::NoRepeat => (false, false),
-        };
-        // Never paint outside the visible canvas.
-        area.1 = area.1.max(-self.oy);
-        area.3 = area.3.min(-self.oy + self.canvas.h as f32);
-        let old = self.canvas.set_clip(area.0 + self.ox, area.1 + self.oy, area.2 + self.ox, area.3 + self.oy);
-        let x_start = if rx { bx - ((bx - area.0) / iw).ceil() * iw } else { bx };
-        let y_start = if ry { by - ((by - area.1) / ih).ceil() * ih } else { by };
-        let mut y = y_start;
-        while y < area.3 {
-            let mut x = x_start;
-            while x < area.2 {
-                self.canvas.image(&img, x + self.ox, y + self.oy, iw, ih);
-                if !rx {
+            let img = match image {
+                BgImage::None => continue,
+                BgImage::Url(u) => match (self.images)(u) {
+                    Some(img) => Some(img),
+                    None => continue,
+                },
+                BgImage::Gradient(_) => None,
+            };
+            let natural = img.as_ref().map_or((pw, ph), |i| i.natural());
+            if natural.0 <= 0.0 || natural.1 <= 0.0 {
+                continue;
+            }
+            let ratio = natural.0 / natural.1;
+            let (iw, ih) = match st.bg.sizes[k % st.bg.sizes.len()] {
+                BgSize::Cover | BgSize::Contain if img.is_none() => (pw, ph),
+                BgSize::Cover => { let s = (pw / natural.0).max(ph / natural.1); (natural.0 * s, natural.1 * s) }
+                BgSize::Contain => { let s = (pw / natural.0).min(ph / natural.1); (natural.0 * s, natural.1 * s) }
+                BgSize::Len(w, h) => match (w.resolve(pw), h.resolve(ph)) {
+                    (None, None) => natural,
+                    (Some(w), Some(h)) => (w, h),
+                    (Some(w), None) => (w, if img.is_some() { w / ratio } else { ph }),
+                    (None, Some(h)) => (if img.is_some() { h * ratio } else { pw }, h),
+                },
+            };
+            if iw < 0.5 || ih < 0.5 {
+                continue;
+            }
+            let (px, py) = st.bg.positions[k % st.bg.positions.len()];
+            let (bx, by) = (place.0 + px.or0(pw - iw), place.1 + py.or0(ph - ih));
+            let (rx, ry) = match st.bg.repeats[k % st.bg.repeats.len()] {
+                BgRepeat::Repeat => (true, true),
+                BgRepeat::RepeatX => (true, false),
+                BgRepeat::RepeatY => (false, true),
+                BgRepeat::NoRepeat => (false, false),
+            };
+            let old = self.canvas.set_clip(area.0 + self.ox, area.1 + self.oy, area.2 + self.ox, area.3 + self.oy);
+            let x_start = if rx { bx - ((bx - area.0) / iw).ceil() * iw } else { bx };
+            let y_start = if ry { by - ((by - area.1) / ih).ceil() * ih } else { by };
+            let mut y = y_start;
+            while y < area.3 {
+                let mut x = x_start;
+                while x < area.2 {
+                    match (&img, image) {
+                        (Some(img), _) => self.canvas.image(img, x + self.ox, y + self.oy, iw, ih),
+                        (None, BgImage::Gradient(g)) => self.canvas.fill_gradient((x + self.ox, y + self.oy, x + self.ox + iw, y + self.oy + ih), g),
+                        _ => {}
+                    }
+                    if !rx {
+                        break;
+                    }
+                    x += iw;
+                }
+                if !ry {
                     break;
                 }
-                x += iw;
+                y += ih;
             }
-            if !ry {
-                break;
-            }
-            y += ih;
+            self.canvas.restore_clip(old);
         }
-        self.canvas.restore_clip(old);
     }
 
     /// Background, borders and replaced content of one box.
@@ -737,20 +871,26 @@ impl<'a> Painter<'a> {
         let on_canvas = (bb.0 + self.ox, bb.1 + self.oy, bb.2 + self.ox, bb.3 + self.oy);
         // The root wrapper and the canvas-propagated background are painted separately.
         if b.node != Some(usize::MAX) {
-            let painted = st.background_color.a > 0 || st.background_gradient.is_some() || st.background_image.is_some();
+            let painted = st.background_color.a > 0 || !st.bg.images.is_empty() || st.mask_image.is_some();
             if !self.shadowed.is_some_and(|p| std::ptr::eq(p, b)) {
                 self.shadows(b);
             }
             let saved = if rounded && painted { Some(self.canvas.save_corners(on_canvas, radii)) } else { None };
-            self.background(st, bb, b.padding_box());
+            let content = (b.x, b.y, b.x + b.w, b.y + b.h);
+            if painted && st.bg.clips[0] == 3 {
+                self.text_background(b, content);
+            } else if painted {
+                self.background(st, bb, b.padding_box(), content);
+            }
             if let Some(saved) = &saved {
                 self.canvas.round_corners(saved, on_canvas, radii);
             }
             let solid = (0..4).all(|i| b.b[i] == 0.0 || matches!(st.border_style[i], BorderStyle::Solid | BorderStyle::None | BorderStyle::Hidden));
             if rounded && solid {
                 let widths: [f32; 4] = std::array::from_fn(|i| if matches!(st.border_style[i], BorderStyle::Solid) { b.b[i] } else { 0.0 });
-                if let Some(side) = (0..4).find(|&i| widths[i] > 0.0) {
-                    self.canvas.stroke_rrect(on_canvas, radii, widths, st.bc(side));
+                if widths.iter().any(|w| *w > 0.0) {
+                    let first = (0..4).find(|&i| widths[i] > 0.0).unwrap();
+                    self.canvas.stroke_rrect(on_canvas, radii, widths, std::array::from_fn(|i| st.bc(if widths[i] > 0.0 { i } else { first })));
                 }
             } else {
                 self.borders(st, bb, b.b, (true, true));
@@ -807,6 +947,99 @@ impl<'a> Painter<'a> {
         }
     }
 
+    /// Paint a box and everything in it on a canvas of its own, then transform, filter and blend the result.
+    fn group(&mut self, b: &LBox, real: bool) {
+        let fx = b.style.fx.clone();
+        let m = b.matrix.as_ref().map_or(IDENTITY, |m| around(m, self.ox, self.oy));
+        // How far a filter spreads what is painted.
+        let spread = fx.filter.iter().fold(0.0f32, |s, f| match f {
+            Filter::Blur(v) => s + v * 3.0,
+            Filter::Shadow(x, y, v, _) => s + x.abs().max(y.abs()) + v * 3.0,
+            _ => s,
+        });
+        let r = ink(b);
+        let r = (r.0 + self.ox - spread, r.1 + self.oy - spread, r.2 + self.ox + spread, r.3 + self.oy + spread);
+        // Only the part that ends up on the canvas is needed.
+        let clip = self.canvas.clip();
+        let Some(inv) = invert(&m) else { return };
+        let seen = map_rect(&inv, (clip.0 as f32 - 1.0, clip.1 as f32 - 1.0, clip.2 as f32 + 1.0, clip.3 as f32 + 1.0));
+        let (x0, y0) = (r.0.max(seen.0 - spread).floor(), r.1.max(seen.1 - spread).floor());
+        let (x1, y1) = (r.2.min(seen.2 + spread).ceil(), r.3.min(seen.3 + spread).ceil());
+        if x1 <= x0 || y1 <= y0 || (x1 - x0) * (y1 - y0) > 64e6 {
+            return;
+        }
+        let mut pic = Canvas::transparent((x1 - x0) as usize, (y1 - y0) as usize);
+        std::mem::swap(self.canvas, &mut pic);
+        let (ox, oy) = (self.ox, self.oy);
+        self.ox -= x0;
+        self.oy -= y0;
+        // The opacity goes on at the end.
+        let (fading, clipping) = (std::mem::replace(&mut self.fading, true), std::mem::replace(&mut self.clipping, false));
+        self.grouping = true;
+        self.ctx(b, real);
+        self.grouping = false;
+        (self.fading, self.clipping) = (fading, clipping);
+        if let Some(g) = &fx.mask {
+            let bb = b.border_box();
+            let mut mask = Canvas::transparent(self.canvas.w, self.canvas.h);
+            mask.fill_gradient((bb.0 + self.ox, bb.1 + self.oy, bb.2 + self.ox, bb.3 + self.oy), g);
+            for (p, k) in self.canvas.px.iter_mut().zip(&mask.px) {
+                *p = mix(0, *p, k >> 24);
+            }
+        }
+        (self.ox, self.oy) = (ox, oy);
+        std::mem::swap(self.canvas, &mut pic);
+        let (w, h) = (pic.w, pic.h);
+        crate::effects::filter(&mut pic.px, w, h, &fx.filter);
+        crate::effects::composite(self.canvas, &pic, (x0, y0), &m, b.style.opacity, fx.blend);
+    }
+
+    /// Filter what is already painted behind a box.
+    fn backdrop(&mut self, r: (f32, f32, f32, f32), radii: [f32; 4], list: &[Filter<f32>]) {
+        let ((xa, ya, xb, yb), mut px) = self.canvas.snapshot(r);
+        if px.is_empty() {
+            return;
+        }
+        let w = (xb - xa) as usize;
+        crate::effects::filter(&mut px, w, (yb - ya) as usize, list);
+        for y in ya..yb {
+            for x in xa..xb {
+                let cov = rr_cov(x as f32 + 0.5, y as f32 + 0.5, r, radii);
+                let d = &mut self.canvas.px[y as usize * self.canvas.w + x as usize];
+                *d = mix(*d, px[(y - ya) as usize * w + (x - xa) as usize], (cov * 255.0 + 0.5) as u32);
+            }
+        }
+    }
+
+    /// `background-clip: text`: the background shows only through the box's text.
+    fn text_background(&mut self, b: &LBox, content: (f32, f32, f32, f32)) {
+        let bb = b.border_box();
+        let clip = self.canvas.clip();
+        let (x0, y0) = ((bb.0 + self.ox).floor().max(clip.0 as f32), (bb.1 + self.oy).floor().max(clip.1 as f32));
+        let (x1, y1) = ((bb.2 + self.ox).ceil().min(clip.2 as f32), (bb.3 + self.oy).ceil().min(clip.3 as f32));
+        if x1 <= x0 || y1 <= y0 {
+            return;
+        }
+        let (ox, oy) = (self.ox, self.oy);
+        let mut pic = Canvas::transparent((x1 - x0) as usize, (y1 - y0) as usize);
+        let mut mask = Canvas::transparent(pic.w, pic.h);
+        self.ox -= x0;
+        self.oy -= y0;
+        std::mem::swap(self.canvas, &mut pic);
+        self.background(&b.style, bb, b.padding_box(), content);
+        std::mem::swap(self.canvas, &mut pic);
+        std::mem::swap(self.canvas, &mut mask);
+        let was = std::mem::replace(&mut self.stencil, true);
+        self.layer(b, INLINE);
+        self.stencil = was;
+        std::mem::swap(self.canvas, &mut mask);
+        (self.ox, self.oy) = (ox, oy);
+        for (p, k) in pic.px.iter_mut().zip(&mask.px) {
+            *p = mix(0, *p, k >> 24);
+        }
+        crate::effects::composite(self.canvas, &pic, (x0, y0), &IDENTITY, 1.0, Blend::Normal);
+    }
+
     fn clip_for(&mut self, b: &LBox) -> Option<(i32, i32, i32, i32)> {
         if b.style.overflow == Overflow::Visible || b.node == Some(usize::MAX) {
             return None;
@@ -817,7 +1050,7 @@ impl<'a> Painter<'a> {
 
     fn collect_positioned<'b>(&self, b: &'b LBox, out: &mut Vec<&'b LBox>) {
         for c in &b.children {
-            if c.style.is_positioned() {
+            if c.style.layered() {
                 out.push(c);
             } else {
                 self.collect_positioned(c, out);
@@ -826,7 +1059,7 @@ impl<'a> Painter<'a> {
         for l in &b.lines {
             for f in &l.frags {
                 if let FragKind::Atomic(a) = &f.kind {
-                    if a.style.is_positioned() {
+                    if a.style.layered() {
                         out.push(a);
                     } else {
                         self.collect_positioned(a, out);
@@ -843,7 +1076,7 @@ impl<'a> Painter<'a> {
         let radii = radii_of(b);
         let on_canvas = (bb.0 + self.ox, bb.1 + self.oy, bb.2 + self.ox, bb.3 + self.oy);
         // Shadows are drawn under boxes that hide them; a see-through box would show its own shadow.
-        if st.background_color.a > 200 || st.background_gradient.is_some() {
+        if st.background_color.a > 200 || st.bg.has_gradient() {
             for sh in st.box_shadow.iter().rev().filter(|s| !s.inset && s.color.a > 0) {
                 let grow = |r: (f32, f32, f32, f32), by: f32| (r.0 - by, r.1 - by, r.2 + by, r.3 + by);
                 let base = grow((on_canvas.0 + sh.x, on_canvas.1 + sh.y, on_canvas.2 + sh.x, on_canvas.3 + sh.y), sh.spread);
@@ -868,6 +1101,7 @@ impl<'a> Painter<'a> {
     /// Paint a box and its descendants as one layer. `real` is true for
     /// positioned boxes and the root, which also own positioned descendants.
     fn ctx(&mut self, b: &LBox, real: bool) {
+        // Sticky and fixed boxes are moved first, then transformed in place.
         if b.style.position == Position::Fixed && !self.in_fixed {
             self.in_fixed = true;
             self.oy += self.scroll;
@@ -888,6 +1122,11 @@ impl<'a> Painter<'a> {
                 self.in_sticky = false;
                 return;
             }
+        }
+        let grouping = std::mem::replace(&mut self.grouping, false);
+        if (b.matrix.is_some() || b.style.fx.grouped()) && !grouping {
+            self.group(b, real);
+            return;
         }
         if let (Some((rect, e)), false) = (b.style.clip, self.clipping) {
             // clip applies to absolutely positioned boxes only; clip-path to any.
@@ -916,7 +1155,7 @@ impl<'a> Painter<'a> {
             if b.style.opacity <= 0.003 {
                 return;
             }
-            let bb = b.border_box();
+            let bb = ink(b);
             let snap = self.canvas.snapshot((bb.0 + self.ox, bb.1 + self.oy, bb.2 + self.ox, bb.3 + self.oy));
             self.fading = true;
             self.ctx(b, real);
@@ -933,6 +1172,9 @@ impl<'a> Painter<'a> {
             // The shadow goes down before the corners are set aside, or cutting them would cut it too.
             self.shadows(b);
             self.shadowed = Some(b as *const LBox);
+        }
+        if !b.style.fx.backdrop.is_empty() {
+            self.backdrop(on_canvas, radii, &b.style.fx.backdrop);
         }
         let corners = if b.style.overflow != Overflow::Visible && radii.iter().any(|r| *r > 0.25) && self.visible(bb.1, bb.3) {
             Some(self.canvas.save_corners(on_canvas, radii))
@@ -972,7 +1214,7 @@ impl<'a> Painter<'a> {
 
     fn layer(&mut self, b: &LBox, phase: u8) {
         for c in &b.children {
-            if c.style.is_positioned() {
+            if c.style.layered() {
                 continue;
             }
             if c.style.float != Float::None {
@@ -984,7 +1226,7 @@ impl<'a> Painter<'a> {
             // A see-through box is painted whole, in one go, so that it can be faded as a unit.
             // So is a box that clips to rounded corners, which are cut out of everything painted inside it.
             let rounded_clip = c.style.overflow != Overflow::Visible && radii_of(c).iter().any(|r| *r > 0.25);
-            if c.style.opacity < 0.999 || c.style.clip.is_some() || rounded_clip {
+            if c.style.clip.is_some() || rounded_clip {
                 if phase == INLINE {
                     self.ctx(c, false);
                 }
@@ -1025,7 +1267,8 @@ impl<'a> Painter<'a> {
                         let face = self.fonts.face(*font);
                         let asc = (face.ascent * st.font_size).round();
                         let baseline = f.y + asc;
-                        self.canvas.text(self.fonts, *font, st.font_size, f.x + self.ox, baseline + self.oy, text, st.color, st.letter_spacing);
+                        let color = if self.stencil { Color::BLACK } else { st.color };
+                        self.canvas.text(self.fonts, *font, st.font_size, f.x + self.ox, baseline + self.oy, text, color, st.letter_spacing);
                         if st.text_decoration != 0 {
                             let t = (st.font_size / 16.0).round().max(1.0);
                             let (x0, x1) = (f.x + self.ox, f.x + f.w + self.ox);
@@ -1044,7 +1287,7 @@ impl<'a> Painter<'a> {
                         }
                     }
                     FragKind::Atomic(a) => {
-                        if !a.style.is_positioned() {
+                        if !a.style.layered() {
                             self.ctx(a, false);
                         }
                     }

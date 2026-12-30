@@ -153,6 +153,10 @@ pub struct LBox {
     /// For a sticky box: how far below the top of the viewport it stays as the page scrolls,
     /// and the bottom edge (of its parent) it may not pass.
     pub stick: Option<(f32, f32)>,
+    /// A transform other than a plain move: maps where the box was laid out to where it shows.
+    pub matrix: Option<Box<crate::effects::Matrix>>,
+    /// Set on the root box when any box has a `matrix`.
+    warped: bool,
     /// True when the used height comes from the content (auto, or a percentage of an auto height).
     auto_h: bool,
     colspan: usize,
@@ -182,6 +186,8 @@ impl LBox {
             static_pos: (0.0, 0.0),
             forced_h: None,
             stick: None,
+            matrix: None,
+            warped: false,
             auto_h: true,
             colspan: 1,
             rowspan: 1,
@@ -853,6 +859,9 @@ pub fn shift(b: &mut LBox, dx: f32, dy: f32) {
     b.y += dy;
     b.static_pos.0 += dx;
     b.static_pos.1 += dy;
+    if let Some(m) = &mut b.matrix {
+        **m = crate::effects::around(m, dx, dy);
+    }
     if let Some(bl) = &mut b.baseline {
         *bl += dy;
     }
@@ -1006,11 +1015,12 @@ pub struct Lay<'a> {
     pub vw: f32,
     pub vh: f32,
     font_cache: HashMap<(usize, u16, bool), usize>,
+    warped: bool,
 }
 
 impl<'a> Lay<'a> {
     pub fn new(fonts: &'a mut Fonts, vw: f32, vh: f32) -> Lay<'a> {
-        Lay { fonts, vw, vh, font_cache: HashMap::new() }
+        Lay { fonts, vw, vh, font_cache: HashMap::new(), warped: false }
     }
 
     pub fn font_for(&mut self, st: &Style) -> usize {
@@ -1049,7 +1059,9 @@ impl<'a> Lay<'a> {
         let (vw, vh) = (self.vw, self.vh);
         root.forced_h = Some(vh);
         self.layout_block(root, 0.0, vw, Some(vh), 0.0, &mut fl, None);
+        self.warped = false;
         self.finalize(root, (0.0, 0.0, vw, vh), Some(vh));
+        root.warped = self.warped;
     }
 
     fn replaced_size(&self, b: &LBox) -> (f32, f32) {
@@ -2783,12 +2795,18 @@ impl<'a> Lay<'a> {
             };
             shift(b, dx, dy);
         }
-        if st.translate != (Size::Px(0.0), Size::Px(0.0)) {
-            // translate moves the box by lengths or by fractions of its own border box.
+        if st.fx.moves() {
+            // A plain move shifts the box itself; anything else is applied when it is painted.
             let bb = b.border_box();
-            shift(b, st.translate.0.or0(bb.2 - bb.0), st.translate.1.or0(bb.3 - bb.1));
+            let m = st.fx.matrix(bb.2 - bb.0, bb.3 - bb.1);
+            if (0..4).all(|i| (m[i] - crate::effects::IDENTITY[i]).abs() < 1e-5) {
+                shift(b, m[4], m[5]);
+            } else {
+                b.matrix = Some(Box::new(crate::effects::around(&m, bb.0, bb.1)));
+                self.warped = true;
+            }
         }
-        if st.is_positioned() || b.node == Some(usize::MAX) {
+        if st.contains_abs() || b.node == Some(usize::MAX) {
             let pb = b.padding_box();
             cb = (pb.0, pb.1, pb.2 - pb.0, pb.3 - pb.1);
             if b.node == Some(usize::MAX) {
@@ -2957,6 +2975,33 @@ pub fn extent(b: &LBox) -> f32 {
 /// Where a node was laid out: its border box and padding box as (left, top, right, bottom), in
 /// document coordinates. An inline element's box is the union of its pieces on every line.
 pub fn rect_of(root: &LBox, dom: &Dom, node: NodeId) -> Option<[(f32, f32, f32, f32); 2]> {
+    let rects = laid_rect_of(root, dom, node)?;
+    if !root.warped {
+        return Some(rects);
+    }
+    // Transforms on the box and on those around it move where it shows.
+    fn matrices(b: &LBox, wanted: &std::collections::HashSet<NodeId>, node: NodeId, m: crate::effects::Matrix) -> Option<crate::effects::Matrix> {
+        let m = b.matrix.as_ref().map_or(m, |own| crate::effects::mul(&m, own));
+        if b.node == Some(node) || b.lines.iter().any(|l| l.frags.iter().any(|f| f.node == Some(node))) {
+            return Some(m);
+        }
+        if b.node.is_some_and(|n| n != usize::MAX && !wanted.contains(&n)) {
+            return None;
+        }
+        let atoms = b.lines.iter().flat_map(|l| &l.frags).filter_map(|f| if let FragKind::Atomic(a) = &f.kind { Some(&**a) } else { None });
+        b.children.iter().chain(atoms).find_map(|c| matrices(c, wanted, node, m))
+    }
+    let mut wanted = std::collections::HashSet::new();
+    let mut cur = Some(node);
+    while let Some(n) = cur {
+        wanted.insert(n);
+        cur = dom.nodes[n].parent;
+    }
+    let m = matrices(root, &wanted, node, crate::effects::IDENTITY).unwrap_or(crate::effects::IDENTITY);
+    Some(if m == crate::effects::IDENTITY { rects } else { rects.map(|r| crate::effects::map_rect(&m, r)) })
+}
+
+fn laid_rect_of(root: &LBox, dom: &Dom, node: NodeId) -> Option<[(f32, f32, f32, f32); 2]> {
     fn find<'a>(b: &'a LBox, node: NodeId) -> Option<&'a LBox> {
         if b.node == Some(node) {
             return Some(b);
@@ -3021,37 +3066,75 @@ pub fn rect_of(root: &LBox, dom: &Dom, node: NodeId) -> Option<[(f32, f32, f32, 
     out.map(|r| [r, r])
 }
 
-/// Deepest DOM node whose box contains the point.
-pub fn hit(b: &LBox, x: f32, y: f32) -> Option<NodeId> {
-    let mut found = None;
-    let bb = b.border_box();
-    if x >= bb.0 && x < bb.2 && y >= bb.1 && y < bb.3 {
-        found = b.node.filter(|&n| n != usize::MAX);
+/// The element under a point in document space, taking boxes in the reverse of the order they are
+/// painted in. `scroll` is how far the page is scrolled, which moves fixed and sticky boxes.
+pub fn hit(root: &LBox, x: f32, y: f32, scroll: f32) -> Option<NodeId> {
+    hit_layer(root, x, y, scroll, true, false)
+}
+
+fn layered_under<'b>(b: &'b LBox, out: &mut Vec<&'b LBox>) {
+    let atoms = b.lines.iter().flat_map(|l| &l.frags).filter_map(|f| if let FragKind::Atomic(a) = &f.kind { Some(&**a) } else { None });
+    for c in b.children.iter().chain(atoms) {
+        if c.style.layered() { out.push(c) } else { layered_under(c, out) }
     }
-    for l in &b.lines {
-        for f in &l.frags {
-            if x >= f.x && x < f.x + f.w && y >= f.y && y < f.y + f.h.max(l.h.min(1.0)) {
-                match &f.kind {
-                    FragKind::Atomic(a) => {
-                        if let Some(n) = hit(a, x, y) {
-                            found = Some(n);
-                        }
-                    }
-                    _ => {
-                        if f.node.is_some() {
-                            found = f.node;
-                        }
+}
+
+/// A box painted as a layer, with the layers inside it.
+fn hit_layer(b: &LBox, x: f32, mut y: f32, scroll: f32, real: bool, fixed: bool) -> Option<NodeId> {
+    let mut fixed = fixed;
+    if b.style.position == Position::Fixed && !fixed {
+        y -= scroll;
+        fixed = true;
+    } else if let (Some((top, limit)), false) = (b.stick, fixed) {
+        let bb = b.border_box();
+        let dy = (scroll + top).min(limit - (bb.3 - bb.1)) - bb.1;
+        if dy > 0.0 {
+            y -= dy;
+        }
+    }
+    let (mut x, mut y) = (x, y);
+    if let Some(m) = &b.matrix {
+        (x, y) = crate::effects::apply(&crate::effects::invert(m)?, x, y);
+    }
+    let bb = b.border_box();
+    let within = x >= bb.0 && x < bb.2 && y >= bb.1 && y < bb.3;
+    if b.style.overflow != Overflow::Visible && !within && b.node != Some(usize::MAX) {
+        return None;
+    }
+    let mut above = Vec::new();
+    if real {
+        layered_under(b, &mut above);
+        above.sort_by_key(|p| p.style.z_index.unwrap_or(0));
+    }
+    let split = above.partition_point(|p| p.style.z_index.unwrap_or(0) < 0);
+    above[split..]
+        .iter()
+        .rev()
+        .find_map(|p| hit_layer(p, x, y, scroll, true, fixed))
+        .or_else(|| hit_flow(b, x, y, scroll, fixed))
+        .or_else(|| above[..split].iter().rev().find_map(|p| hit_layer(p, x, y, scroll, true, fixed)))
+        .or_else(|| (within && b.style.pointer_events && b.style.visibility == Visibility::Visible).then_some(b.node).flatten().filter(|&n| n != usize::MAX))
+}
+
+/// What a box holds in the normal flow: text first, then floats and blocks.
+fn hit_flow(b: &LBox, x: f32, y: f32, scroll: f32, fixed: bool) -> Option<NodeId> {
+    for l in b.lines.iter().rev() {
+        for f in l.frags.iter().rev() {
+            if let FragKind::Atomic(a) = &f.kind {
+                if !a.style.layered() {
+                    if let Some(n) = hit_layer(a, x, y, scroll, false, fixed) {
+                        return Some(n);
                     }
                 }
+            } else if f.node.is_some() && f.style.pointer_events && f.style.visibility == Visibility::Visible && x >= f.x && x < f.x + f.w && y >= f.y && y < f.y + f.h.max(l.h.min(1.0)) {
+                return f.node;
             }
         }
     }
-    for c in &b.children {
-        if let Some(n) = hit(c, x, y) {
-            found = Some(n);
-        }
-    }
-    found
+    let kids = || b.children.iter().rev().filter(|c| !c.style.layered());
+    let floats = kids().filter(|c| c.style.float != Float::None);
+    let blocks = kids().filter(|c| c.style.float == Float::None);
+    floats.chain(blocks).find_map(|c| hit_layer(c, x, y, scroll, false, fixed))
 }
 
 /// Document-space top of the box generated for `node`, if it has one.

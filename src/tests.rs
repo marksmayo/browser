@@ -568,3 +568,17 @@ fn font_face_rules() {
     // The sibling selector after them is still a rule.
     assert_eq!(sheet.rules.len(), 1);
 }
+
+#[test]
+fn transforms_move_where_a_box_shows() {
+    let html = "<!DOCTYPE html><body style='margin:0'><div id=a style='width:100px;height:50px;transform:scale(2);transform-origin:0 0'><b id=b style='display:block;width:10px;height:10px;margin-left:20px'></b></div>\
+        <div id=c style='width:100px;height:100px;transform:rotate(90deg) translateX(10px)'></div><div id=d style='width:50px;height:10px;translate:50% 5px'></div><pre id=out></pre>";
+    let script = "var r = function (i) { var q = document.getElementById(i).getBoundingClientRect(); return [q.x, q.y, q.width, q.height].map(Math.round).join(); };
+        document.getElementById('out').textContent = ['a', 'b', 'c', 'd'].map(r).join('|') + '|' + getComputedStyle(document.getElementById('a')).transform;";
+    assert_eq!(run_script(html, script), "0,0,200,100|40,0,20,20|0,60,100,100|25,155,50,10|matrix(2, 0, 0, 2, 0, 0)");
+    let page = load(html);
+    let root = page.root.as_ref().unwrap();
+    let id = |n: Option<usize>| n.and_then(|n| page.dom.element(n)).and_then(|e| e.id.clone());
+    assert_eq!(id(crate::layout::hit(root, 45.0, 15.0, 0.0)).as_deref(), Some("b"));
+    assert_eq!(id(crate::layout::hit(root, 190.0, 90.0, 0.0)).as_deref(), Some("a"));
+}

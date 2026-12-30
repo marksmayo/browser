@@ -4,6 +4,7 @@ mod css;
 mod cssx;
 mod svg;
 mod dom;
+mod effects;
 mod entities;
 mod ext;
 mod font;

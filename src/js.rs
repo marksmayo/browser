@@ -362,6 +362,7 @@ fn computed(st: &Style, prop: &str) -> Option<String> {
         "position" => kebab(format!("{:?}", st.position)),
         "float" | "css-float" => kebab(format!("{:?}", st.float)),
         "clear" => kebab(format!("{:?}", st.clear)),
+        "pointer-events" => if st.pointer_events { "auto" } else { "none" }.to_string(),
         "visibility" => kebab(format!("{:?}", st.visibility)),
         "cursor" => kebab(format!("{:?}", st.cursor)),
         "overflow" | "overflow-x" | "overflow-y" => kebab(format!("{:?}", st.overflow)),
@@ -371,7 +372,14 @@ fn computed(st: &Style, prop: &str) -> Option<String> {
         "z-index" => st.z_index.map(|z| z.to_string()).unwrap_or("auto".into()),
         "color" => color(st.color),
         "background-color" => color(st.background_color),
-        "background-image" => st.background_image.as_ref().map(|u| format!("url(\"{u}\")")).unwrap_or("none".into()),
+        "background-image" => st.bg.urls().next().map(|u| format!("url(\"{u}\")")).unwrap_or(if st.bg.has_gradient() { "linear-gradient()" } else { "none" }.into()),
+        "transform" => {
+            // Percentages would need the box: they count for nothing here, as in a box without a size.
+            let m = crate::effects::Effects { translate: (Size::Px(0.0), Size::Px(0.0)), rotate: 0.0, scale: (1.0, 1.0), origin: (Size::Px(0.0), Size::Px(0.0)), ..(*st.fx).clone() }.matrix(0.0, 0.0);
+            if st.fx.transform.is_empty() { "none".to_string() } else { format!("matrix({}, {}, {}, {}, {}, {})", m[0], m[1], m[2], m[3], m[4], m[5]) }
+        }
+        "filter" => if st.fx.filter.is_empty() { "none" } else { "blur(0px)" }.to_string(),
+        "backdrop-filter" => if st.fx.backdrop.is_empty() { "none" } else { "blur(0px)" }.to_string(),
         "font-size" => px(st.font_size),
         "font-weight" => st.font_weight.to_string(),
         "font-style" => if st.italic { "italic" } else { "normal" }.to_string(),

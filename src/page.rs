@@ -262,7 +262,7 @@ impl Page {
     /// Deliver an input event ("click", "mousedown", "keydown", ...) to scripts. `at` is a point in
     /// document space. Returns whether the default action should go ahead, and whether the document changed.
     pub fn input(&mut self, net: &mut Net, fonts: &mut Fonts, kind: &str, at: Option<(f32, f32)>, detail: &str, vw: f32, vh: f32) -> (bool, bool) {
-        let node = at.and_then(|(x, y)| layout::hit(self.root.as_ref()?, x, y));
+        let node = at.and_then(|(x, y)| layout::hit(self.root.as_ref()?, x, y, self.told.0));
         let Some(js) = &mut self.js else { return (true, false) };
         let (x, y) = at.unwrap_or((0.0, 0.0));
         let (go, dirty) = js.enter(&mut self.dom, net, fonts, &self.url, (vw, vh), |js| js.input(kind, node, x, y, detail));
@@ -388,7 +388,7 @@ impl Page {
 
         // Background images referenced by computed styles.
         for st in styles.styles.iter().flatten().chain(styles.before.values()).chain(styles.after.values()) {
-            for u in [&st.background_image, &st.mask_image].into_iter().flatten() {
+            for u in st.bg.urls().chain(&st.mask_image) {
                 if !self.bg_images.contains_key(&**u) {
                     let img = self.base.join(u).ok().and_then(|abs| net.fetch(&abs).ok()).and_then(|r| decode_image(&r.bytes)).map(Rc::new);
                     self.bg_images.insert(u.to_string(), img);
@@ -432,7 +432,7 @@ impl Page {
         if let Some(root) = &self.root {
             let bg = &self.bg_images;
             let lookup = |u: &str| bg.get(u).cloned().flatten();
-            let mut p = Painter { canvas, fonts, images: &lookup, ox: 0.0, oy: top - scroll_y, scroll: scroll_y, in_fixed: false, clipping: false, shadowed: None, in_sticky: false, fading: false };
+            let mut p = Painter { canvas, fonts, images: &lookup, ox: 0.0, oy: top - scroll_y, scroll: scroll_y, in_fixed: false, clipping: false, shadowed: None, in_sticky: false, fading: false, grouping: false, stencil: false };
             p.paint(root);
         }
         canvas.restore_clip(old);
@@ -461,7 +461,7 @@ impl Page {
 
     /// The link target under a document-space point, if any.
     pub fn link_at(&self, x: f32, y: f32) -> Option<Url> {
-        let node = layout::hit(self.root.as_ref()?, x, y)?;
+        let node = layout::hit(self.root.as_ref()?, x, y, self.told.0)?;
         let a = self.dom.closest(node, "a")?;
         let href = self.dom.element(a)?.attr("href")?;
         self.base.join(href.trim()).ok()
@@ -554,10 +554,22 @@ pub(crate) fn load_sheet(src: &str, base: &Url, net: &mut Net, out: &mut Vec<Rc<
     for rule in &mut sheet.rules {
         if let Some(decls) = Rc::get_mut(&mut rule.decls) {
             for d in decls.iter_mut() {
-                if let Val::Url(Some(u)) = &d.1 {
-                    if let Ok(abs) = base.join(u) {
-                        d.1 = Val::Url(Some(abs.as_str().into()));
+                match &mut d.1 {
+                    Val::Url(Some(u)) => {
+                        if let Ok(abs) = base.join(u) {
+                            *u = abs.as_str().into();
+                        }
                     }
+                    Val::Images(list) => {
+                        *list = list
+                            .iter()
+                            .map(|i| match i {
+                                crate::effects::BgImage::Url(u) => crate::effects::BgImage::Url(base.join(u).map_or(u.clone(), |abs| abs.as_str().into())),
+                                other => other.clone(),
+                            })
+                            .collect();
+                    }
+                    _ => {}
                 }
             }
         }

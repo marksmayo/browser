@@ -261,8 +261,8 @@ impl Fonts {
             let file = match (weight, italic) {
                 (..=300, false) => "segoeuil.ttf",
                 (..=300, true) => "seguili.ttf",
-                (600..=650, false) => "seguisb.ttf",
-                (600..=650, true) => "seguisbi.ttf",
+                (500..=650, false) => "seguisb.ttf",
+                (500..=650, true) => "seguisbi.ttf",
                 (800.., false) => "seguibl.ttf",
                 (800.., true) => "seguibli.ttf",
                 _ => "",
@@ -482,7 +482,8 @@ impl Fonts {
         } else {
             match weight {
                 0..=300 => 300,
-                301..=599 => 400,
+                301..=499 => 400,
+                500..=599 => 500,
                 600..=650 => 600,
                 651..=799 => 700,
                 _ => 900,

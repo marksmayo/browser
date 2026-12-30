@@ -2,6 +2,7 @@
 
 use crate::css::*;
 use crate::dom::{Dom, Element, NodeData, NodeId};
+use crate::effects::{Backgrounds, BgSize, Effects, Filter, Step};
 use std::collections::HashMap;
 use std::rc::Rc;
 
@@ -92,10 +93,7 @@ pub struct Style {
     pub offset: [Size; 4],
     pub color: Color,
     pub background_color: Color,
-    pub background_image: Option<Rc<str>>,
-    pub background_repeat: BgRepeat,
-    pub background_position: (Size, Size),
-    pub background_fixed: bool,
+    pub bg: Rc<Backgrounds>,
     pub font_family: Rc<[String]>,
     pub font_size: f32,
     pub font_weight: u16,
@@ -110,6 +108,7 @@ pub struct Style {
     pub z_index: Option<i32>,
     pub overflow: Overflow,
     pub visibility: Visibility,
+    pub pointer_events: bool,
     pub cursor: Cursor,
     pub list_style_type: ListType,
     pub list_style_inside: bool,
@@ -150,9 +149,8 @@ pub struct Style {
     /// Width over height, or 0 for none.
     pub aspect_ratio: f32,
     pub object_fit: ObjectFit,
-    pub translate: (Size, Size),
+    pub fx: Rc<Effects>,
     pub text_ellipsis: bool,
-    pub background_gradient: Option<Rc<Gradient>>,
     /// SVG painting: inherited.
     pub fill: Color,
     pub stroke: Color,
@@ -171,6 +169,8 @@ pub struct Style {
 }
 
 thread_local! {
+    static NO_BACKGROUNDS: Rc<Backgrounds> = Rc::new(Backgrounds::none());
+    static NO_EFFECTS: Rc<Effects> = Rc::new(Effects::none());
     static NO_TRACKS: Rc<[TrackC]> = Rc::from(Vec::new());
     static NO_SHADOWS: Rc<[ShadowC]> = Rc::from(Vec::new());
     static EMPTY_VARS: Rc<crate::cssx::Vars> = Rc::new(crate::cssx::Vars::new());
@@ -198,10 +198,7 @@ impl Style {
             offset: [Size::Auto; 4],
             color: Color::BLACK,
             background_color: Color::TRANSPARENT,
-            background_image: None,
-            background_repeat: BgRepeat::Repeat,
-            background_position: (Size::Pct(0.0), Size::Pct(0.0)),
-            background_fixed: false,
+            bg: NO_BACKGROUNDS.with(|b| b.clone()),
             font_family: DEFAULT_FAMILY.with(|f| f.clone()),
             font_size: 16.0,
             font_weight: 400,
@@ -216,6 +213,7 @@ impl Style {
             z_index: None,
             overflow: Overflow::Visible,
             visibility: Visibility::Visible,
+            pointer_events: true,
             cursor: Cursor::Auto,
             list_style_type: ListType::Disc,
             list_style_inside: false,
@@ -249,9 +247,8 @@ impl Style {
             height_fit: false,
             aspect_ratio: 0.0,
             object_fit: ObjectFit::Fill,
-            translate: (Size::Px(0.0), Size::Px(0.0)),
+            fx: NO_EFFECTS.with(|e| e.clone()),
             text_ellipsis: false,
-            background_gradient: None,
             container_type: 0,
             container_name: None,
             fill: Color::BLACK,
@@ -280,6 +277,7 @@ impl Style {
             text_transform: parent.text_transform,
             white_space: parent.white_space,
             visibility: parent.visibility,
+            pointer_events: parent.pointer_events,
             cursor: parent.cursor,
             list_style_type: parent.list_style_type,
             list_style_inside: parent.list_style_inside,
@@ -312,6 +310,14 @@ impl Style {
     }
     pub fn is_positioned(&self) -> bool {
         self.position != Position::Static
+    }
+    /// Whether the box is painted as a layer of its own, above the text around it.
+    pub fn layered(&self) -> bool {
+        self.position != Position::Static || self.opacity < 0.999 || self.fx.grouped() || self.fx.moves() || !self.fx.backdrop.is_empty()
+    }
+    /// Whether it is what absolutely positioned boxes inside it are placed against.
+    pub fn contains_abs(&self) -> bool {
+        self.position != Position::Static || self.fx.moves() || !self.fx.filter.is_empty() || !self.fx.backdrop.is_empty()
     }
     pub fn is_abs(&self) -> bool {
         matches!(self.position, Position::Absolute | Position::Fixed)
@@ -391,10 +397,17 @@ fn copy_prop(st: &mut Style, from: &Style, prop: Prop) {
         Left => st.offset[3] = from.offset[3],
         Color => st.color = from.color,
         BackgroundColor => st.background_color = from.background_color,
-        BackgroundImage => {
-            st.background_image = from.background_image.clone();
-            st.background_gradient = from.background_gradient.clone();
-        }
+        BackgroundImage => Rc::make_mut(&mut st.bg).images = from.bg.images.clone(),
+        BackgroundSize => Rc::make_mut(&mut st.bg).sizes = from.bg.sizes.clone(),
+        BackgroundClip => Rc::make_mut(&mut st.bg).clips = from.bg.clips.clone(),
+        BackgroundOrigin => Rc::make_mut(&mut st.bg).origins = from.bg.origins.clone(),
+        Transform => Rc::make_mut(&mut st.fx).transform = from.fx.transform.clone(),
+        TransformOrigin => Rc::make_mut(&mut st.fx).origin = from.fx.origin,
+        Rotate => Rc::make_mut(&mut st.fx).rotate = from.fx.rotate,
+        Scale => Rc::make_mut(&mut st.fx).scale = from.fx.scale,
+        Filter => Rc::make_mut(&mut st.fx).filter = from.fx.filter.clone(),
+        BackdropFilter => Rc::make_mut(&mut st.fx).backdrop = from.fx.backdrop.clone(),
+        MixBlendMode => Rc::make_mut(&mut st.fx).blend = from.fx.blend,
         BoxShadow => st.box_shadow = from.box_shadow.clone(),
         Clip => st.clip = from.clip,
         LineClamp => st.line_clamp = from.line_clamp,
@@ -404,11 +417,16 @@ fn copy_prop(st: &mut Style, from: &Style, prop: Prop) {
         Stroke => st.stroke = from.stroke,
         StrokeWidth => st.stroke_width = from.stroke_width,
         FillRule => st.fill_evenodd = from.fill_evenodd,
-        MaskImage => st.mask_image = from.mask_image.clone(),
+        MaskImage => {
+            st.mask_image = from.mask_image.clone();
+            if st.fx.mask != from.fx.mask {
+                Rc::make_mut(&mut st.fx).mask = from.fx.mask.clone();
+            }
+        }
         ContainerName => st.container_name = from.container_name.clone(),
-        BackgroundRepeat => st.background_repeat = from.background_repeat,
-        BackgroundPosition => st.background_position = from.background_position,
-        BackgroundAttachment => st.background_fixed = from.background_fixed,
+        BackgroundRepeat => Rc::make_mut(&mut st.bg).repeats = from.bg.repeats.clone(),
+        BackgroundPosition => Rc::make_mut(&mut st.bg).positions = from.bg.positions.clone(),
+        BackgroundAttachment => Rc::make_mut(&mut st.bg).fixed = from.bg.fixed,
         FontFamily => st.font_family = from.font_family.clone(),
         FontSize => st.font_size = from.font_size,
         FontWeight => st.font_weight = from.font_weight,
@@ -423,6 +441,7 @@ fn copy_prop(st: &mut Style, from: &Style, prop: Prop) {
         ZIndex => st.z_index = from.z_index,
         Overflow => st.overflow = from.overflow,
         Visibility => st.visibility = from.visibility,
+        PointerEvents => st.pointer_events = from.pointer_events,
         Cursor => st.cursor = from.cursor,
         ListStyleType => st.list_style_type = from.list_style_type,
         ListStyleInside => st.list_style_inside = from.list_style_inside,
@@ -460,9 +479,8 @@ fn copy_prop(st: &mut Style, from: &Style, prop: Prop) {
         BorderBottomLeftRadius => st.radius[3] = from.radius[3],
         AspectRatio => st.aspect_ratio = from.aspect_ratio,
         ObjectFit => st.object_fit = from.object_fit,
-        Translate => st.translate = from.translate,
+        Translate => Rc::make_mut(&mut st.fx).translate = from.fx.translate,
         TextOverflow => st.text_ellipsis = from.text_ellipsis,
-        BackgroundSize => {}
         Custom | Deferred => {}
     }
 }
@@ -519,20 +537,96 @@ fn apply(st: &mut Style, parent: &Style, prop: Prop, val: &Val, cx: &Ctx) {
         (P::Top | P::Right | P::Bottom | P::Left, Val::Len(l)) => st.offset[prop as usize - P::Top as usize] = size(l),
         (P::Color, Val::Color(c)) => st.color = c.unwrap_or(parent.color),
         (P::BackgroundColor, Val::Color(c)) => st.background_color = c.unwrap_or(st.color),
-        (P::BackgroundImage, Val::Url(u)) => {
-            st.background_image = u.clone();
-            st.background_gradient = None;
+        (P::BackgroundImage, Val::Images(list)) => {
+            let none = list.iter().all(|i| matches!(i, crate::effects::BgImage::None));
+            if !(none && st.bg.images.is_empty()) {
+                Rc::make_mut(&mut st.bg).images = if none { Vec::new() } else { list.to_vec() };
+            }
         }
-        (P::BackgroundImage, Val::Gradient(g)) => {
-            st.background_image = None;
-            st.background_gradient = Some(g.clone());
+        // The rest is often reset to its initial value by the shorthand: only a change needs a copy.
+        (P::BackgroundRepeat, Val::Repeats(r)) => {
+            if st.bg.repeats[..] != r[..] {
+                Rc::make_mut(&mut st.bg).repeats = r.to_vec();
+            }
+        }
+        (P::BackgroundPosition, Val::Positions(list)) => {
+            let list: Vec<(Size, Size)> = list.iter().map(|(x, y)| (size(x), size(y))).collect();
+            if st.bg.positions != list {
+                Rc::make_mut(&mut st.bg).positions = list;
+            }
+        }
+        (P::BackgroundSize, Val::BgSizes(list)) => {
+            let list: Vec<BgSize<Size>> = list
+                .iter()
+                .map(|s| match s {
+                    BgSize::Cover => BgSize::Cover,
+                    BgSize::Contain => BgSize::Contain,
+                    BgSize::Len(w, h) => BgSize::Len(size(w), size(h)),
+                })
+                .collect();
+            if st.bg.sizes != list {
+                Rc::make_mut(&mut st.bg).sizes = list;
+            }
+        }
+        (P::BackgroundClip, Val::Boxes(b)) => {
+            if st.bg.clips[..] != b[..] {
+                Rc::make_mut(&mut st.bg).clips = b.to_vec();
+            }
+        }
+        (P::BackgroundOrigin, Val::Boxes(b)) => {
+            if st.bg.origins[..] != b[..] {
+                Rc::make_mut(&mut st.bg).origins = b.to_vec();
+            }
+        }
+        (P::BackgroundAttachment, Val::Bool(b)) => {
+            if st.bg.fixed != *b {
+                Rc::make_mut(&mut st.bg).fixed = *b;
+            }
+        }
+        (P::Transform, Val::Transform(list)) => {
+            if !(list.is_empty() && st.fx.transform.is_empty()) {
+                Rc::make_mut(&mut st.fx).transform = list
+                    .iter()
+                    .map(|s| match s {
+                        Step::Move(x, y) => Step::Move(size(x), size(y)),
+                        Step::Matrix(m) => Step::Matrix(*m),
+                    })
+                    .collect();
+            }
+        }
+        (P::TransformOrigin, Val::Pos(x, y)) => Rc::make_mut(&mut st.fx).origin = (size(x), size(y)),
+        (P::Rotate, Val::Num(n)) => Rc::make_mut(&mut st.fx).rotate = *n,
+        (P::Scale, Val::Pos(Len::Px(x), Len::Px(y))) => Rc::make_mut(&mut st.fx).scale = (*x, *y),
+        (P::Filter | P::BackdropFilter, Val::Filters(list)) => {
+            let color = st.color;
+            let list: Vec<Filter<f32>> = list
+                .iter()
+                .map(|f| match f {
+                    Filter::Blur(l) => Filter::Blur(to_px(*l, em, cx)),
+                    Filter::Colors(m) => Filter::Colors(*m),
+                    Filter::Opacity(o) => Filter::Opacity(*o),
+                    Filter::Shadow(x, y, b, c) => Filter::Shadow(to_px(*x, em, cx), to_px(*y, em, cx), to_px(*b, em, cx), Some(c.unwrap_or(color))),
+                })
+                .collect();
+            let fx = Rc::make_mut(&mut st.fx);
+            if prop == P::Filter { fx.filter = list } else { fx.backdrop = list }
+        }
+        (P::MixBlendMode, Val::Blend(b)) => Rc::make_mut(&mut st.fx).blend = *b,
+        (P::MaskImage, Val::Gradient(g)) => {
+            st.mask_image = None;
+            Rc::make_mut(&mut st.fx).mask = Some(g.clone());
         }
         (P::Fill, Val::Color(c)) => st.fill = c.unwrap_or(st.color),
         (P::Stroke, Val::Color(c)) => st.stroke = c.unwrap_or(st.color),
         (P::StrokeWidth, Val::Num(n)) => st.stroke_width = *n,
         (P::StrokeWidth, Val::Len(l)) => st.stroke_width = to_px(*l, em, cx),
         (P::FillRule, Val::Bool(b)) => st.fill_evenodd = *b,
-        (P::MaskImage, Val::Url(u)) => st.mask_image = u.clone(),
+        (P::MaskImage, Val::Url(u)) => {
+            st.mask_image = u.clone();
+            if st.fx.mask.is_some() {
+                Rc::make_mut(&mut st.fx).mask = None;
+            }
+        }
         (P::ContainerType, Val::Num(n)) => st.container_type = *n as u8,
         (P::ContainerName, Val::Families(n)) => st.container_name = if n.is_empty() { None } else { Some(n.join(" ").as_str().into()) },
         (P::Clip, Val::Clip(c)) => st.clip = c.as_ref().map(|c| (c.0, [size(&c.1[0]), size(&c.1[1]), size(&c.1[2]), size(&c.1[3])])),
@@ -543,9 +637,6 @@ fn apply(st: &mut Style, parent: &Style, prop: Prop, val: &Val, cx: &Ctx) {
                 .map(|s| ShadowC { x: to_px(s.x, em, cx), y: to_px(s.y, em, cx), blur: to_px(s.blur, em, cx).max(0.0), spread: to_px(s.spread, em, cx), color: s.color.unwrap_or(color), inset: s.inset })
                 .collect();
         }
-        (P::BackgroundRepeat, Val::BgRepeat(r)) => st.background_repeat = *r,
-        (P::BackgroundPosition, Val::Pos(x, y)) => st.background_position = (size(x), size(y)),
-        (P::BackgroundAttachment, Val::Bool(b)) => st.background_fixed = *b,
         (P::FontFamily, Val::Families(f)) => st.font_family = f.clone(),
         (P::FontSize, Val::FontSize(f)) => {
             st.font_size = match f {
@@ -595,6 +686,7 @@ fn apply(st: &mut Style, parent: &Style, prop: Prop, val: &Val, cx: &Ctx) {
         (P::HeightFit, Val::Bool(b)) => st.height_fit = *b,
         (P::LineClamp, Val::Int(i)) => st.line_clamp = i.map(|n| n.max(0) as u32),
         (P::Overflow, Val::Overflow(o)) => st.overflow = *o,
+        (P::PointerEvents, Val::Bool(b)) => st.pointer_events = *b,
         (P::Visibility, Val::Visibility(v)) => st.visibility = *v,
         (P::Cursor, Val::Cursor(v)) => st.cursor = *v,
         (P::ListStyleType, Val::ListType(l)) => st.list_style_type = *l,
@@ -643,7 +735,7 @@ fn apply(st: &mut Style, parent: &Style, prop: Prop, val: &Val, cx: &Ctx) {
         (P::BorderBottomLeftRadius, Val::Len(l)) => st.radius[3] = size(l),
         (P::AspectRatio, Val::Num(n)) => st.aspect_ratio = *n,
         (P::ObjectFit, Val::ObjectFit(o)) => st.object_fit = *o,
-        (P::Translate, Val::Pos(x, y)) => st.translate = (size(x), size(y)),
+        (P::Translate, Val::Pos(x, y)) => Rc::make_mut(&mut st.fx).translate = (size(x), size(y)),
         (P::TextOverflow, Val::Bool(b)) => st.text_ellipsis = *b,
         _ => {}
     }
