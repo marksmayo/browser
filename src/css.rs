@@ -1219,6 +1219,8 @@ pub fn parse_declaration(name: &str, toks: &[Tok], out: &mut Vec<(Prop, Val)>) -
     }
     let start = out.len();
     let ok = match logical(name) {
+        // A flow-relative border shorthand takes the whole value for each side it stands for.
+        Some(physical) if matches!(name, "border-inline-start" | "border-inline-end" | "border-block-start" | "border-block-end" | "border-inline" | "border-block") => physical.iter().all(|n| parse_value(n, &v, toks, out)),
         // A flow-relative property sets its physical counterparts: one value for both ends, or one each.
         Some(physical) => v.len() <= physical.len() && physical.iter().enumerate().all(|(i, n)| parse_value(n, &[v[i.min(v.len() - 1)]], toks, out)),
         None => parse_value(name, &v, toks, out),
@@ -1250,6 +1252,12 @@ fn logical(name: &str) -> Option<&'static [&'static str]> {
         "inset-inline-end" => &["right"],
         "inset-block-start" => &["top"],
         "inset-block-end" => &["bottom"],
+        "border-inline-start" => &["border-left"],
+        "border-inline-end" => &["border-right"],
+        "border-block-start" => &["border-top"],
+        "border-block-end" => &["border-bottom"],
+        "border-inline" => &["border-left", "border-right"],
+        "border-block" => &["border-top", "border-bottom"],
         "border-inline-width" => &["border-left-width", "border-right-width"],
         "border-block-width" => &["border-top-width", "border-bottom-width"],
         "border-inline-style" => &["border-left-style", "border-right-style"],

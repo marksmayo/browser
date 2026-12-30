@@ -54,19 +54,21 @@ password-manager content script) plus per-API unit tests.
 ## 3. Engine
 
 ### JavaScript and DOM
-- Scripts stay alive in the window: **partial**. Timers follow the real clock; clicks, key presses,
-  scrolling and resizing reach the page; `location` changes and `scrollTo` act on the window; the
-  page is restyled and repainted when a script changes it. Left: hover and focus events, typing
-  into form fields, `mousemove`, a full restyle on every change (see incremental layout), and
+- Each tab's page runs on its own thread, so the window never waits for a page. Left: stopping a
+  load that is under way (a new address waits for the running script to finish), hit testing that
+  knows about sticky and fixed boxes, hover and focus events, typing into form fields, `mousemove`,
   frames having their own timers.
+- Scripts that add scripts or fetch still block that page's thread: make both asynchronous.
 - Wrapper objects and removed nodes are never freed: add collection for both.
 - Live collections recompute on any tree change: cache per collection and invalidate narrowly.
-- Speed: Boa is an interpreter. Options are contributing to Boa, a bytecode cache, or a second
-  engine behind the same binding layer. Measure with Octane and Speedometer first.
+- Speed: Boa is an interpreter, and on heavy pages (cnn.com: about 14 s of script) it is where
+  the time goes. Options are contributing to Boa, a bytecode cache, or a second engine behind the
+  same binding layer. Measure with Octane and Speedometer first.
 - ES modules, dynamic `import()`, `async` scripts and `defer` ordering.
-- Missing APIs: `fetch`, `URL`, `URLSearchParams`, `FormData`, `MutationObserver`,
-  `IntersectionObserver`, `ResizeObserver`, `localStorage` / `sessionStorage`, IndexedDB, cookies,
-  History API, `postMessage`, Web Workers, Service Workers, WebSockets, custom elements, shadow DOM.
+- Done: `fetch`, `URL`, `FormData`, `MutationObserver`, `ResizeObserver`, `IntersectionObserver`,
+  `PerformanceObserver`, storage, History API, custom elements, `Intl` (English only),
+  `BroadcastChannel`. Missing: IndexedDB, cookies, Web Workers, Service Workers, WebSockets,
+  shadow DOM, `Intl` for other locales, dialogs for `alert` / `confirm` / `prompt`.
 - Frames: each frame should get its own global object; frames should be drawn.
 - Forms: typing, focus, selection, validation, submission (GET and POST).
 
@@ -77,25 +79,33 @@ password-manager content script) plus per-API unit tests.
 - Encodings beyond UTF-8 and Latin-1.
 
 ### CSS and layout
-- Flexbox, then grid.
-- Custom properties, `calc()`, `min()` / `max()` / `clamp()`, viewport and `rem` units audit.
-- `:hover`, `:focus`, `:active`, `:visited`; attribute and structural selectors audit; `:is()`, `:where()`, `:has()`.
+- Done: flexbox, grid (explicit placement, areas by line, auto placement), custom properties,
+  `calc()`, `@layer`, `@supports`, nesting, container queries, `:is()` / `:where()` / `:has()`,
+  rounded corners, box shadows, gradients, opacity, masks, `clip` and `clip-path: inset()`,
+  sticky positioning, `line-clamp`, `text-overflow`, `display: contents`, logical properties.
+- Styles for scripts are computed on demand and redone only where a change can reach. Left: the
+  same for layout (a script that asks for a rectangle still lays the whole page out), and for
+  insertions and removals when a sheet uses `:has()` with structural pseudo-classes.
+- `:hover`, `:focus`, `:active`, `:visited`.
+- Grid: named areas, `minmax()` and `auto-fit` audit, subgrid.
 - Collapsed table borders, fixed table layout, `caption-side`.
-- Rounded corners, box shadows, gradients, `background-size`, multiple backgrounds, `outline`.
-- Transforms, transitions, animations, opacity groups, filters, blend modes.
-- Sticky positioning, multi-column layout, `overflow: scroll` with real scrolling boxes.
+- `background-size` audit, multiple backgrounds, `outline`, `clip-path` shapes other than `inset()`.
+- Transforms, transitions, animations, filters, `backdrop-filter`, blend modes.
+- Multi-column layout, `overflow: scroll` with real scrolling boxes.
 - Media queries re-evaluated on resize; print styles.
-- Incremental style and layout (only redo what changed) instead of full recomputation.
 
 ### Text
-- Web fonts (`@font-face`, WOFF and WOFF2), font fallback across scripts.
-- Shaping for complex scripts, bidirectional text, hyphenation, `text-overflow`, justification quality.
+- Web fonts (`@font-face`, WOFF and WOFF2): the largest remaining difference on most sites, since
+  text set in a system font wraps differently. Font fallback across scripts.
+- Shaping for complex scripts, bidirectional text, hyphenation, justification quality.
 - Text selection, copy, find in page.
 
 ### Graphics and media
-- JPEG, GIF (animated), WebP, AVIF, SVG images, ICO; favicons in tabs.
+- Done: PNG, JPEG, WebP, GIF (first frame), SVG (inline and as images; paths, basic shapes,
+  `<use>`, fills and strokes). Left: animated GIF, AVIF, ICO; favicons in tabs; SVG gradients,
+  text, clipping and filters.
+- Video posters and `<picture>` / `srcset` selection.
 - Canvas 2D, then WebGL (through `wgpu`), then WebGPU.
-- SVG rendering (the DOM interfaces exist; nothing is drawn).
 - `<audio>` and `<video>` playback, Web Audio, WebRTC.
 - GPU compositing and smooth scrolling; damage tracking so only changed areas repaint.
 

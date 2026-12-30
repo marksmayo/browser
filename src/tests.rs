@@ -222,6 +222,79 @@ fn script_changes_the_dom() {
     assert_eq!(dom.text_content(a), "2 x B block");
 }
 
+/// Run a script against a document and return what it leaves in the element with id "out".
+#[cfg(test)]
+fn run_script(html: &str, script: &str) -> String {
+    let mut dom = crate::html::parse(html);
+    let mut net = crate::net::Net::default();
+    let url = url::Url::parse("about:blank").unwrap();
+    let mut js = crate::js::Js::new();
+    js.enter(&mut dom, &mut net, &mut crate::font::Fonts::new(), &url, (800.0, 600.0), |js| {
+        js.boot();
+        js.exec(script, "test");
+        js.settle(1000.0);
+    });
+    let out = dom.descendants(crate::dom::Dom::ROOT).into_iter().find(|&n| dom.element(n).is_some_and(|e| e.id.as_deref() == Some("out"))).unwrap();
+    dom.text_content(out)
+}
+
+#[test]
+fn styles_follow_changes_a_script_makes() {
+    // Each answer must be the same as if every style were computed afresh.
+    let html = "<!DOCTYPE html><style>.a{color:rgb(255,0,0)} .a + p{color:rgb(0,0,255)} div:has(.z) span{color:rgb(0,128,0)} \
+        #w p:first-child{font-size:30px} #q{color:rgb(5,5,5)} #q b{border-top-color:inherit;border-top-style:solid} \
+        .anc i{color:rgb(7,7,7)} [data-x] + u{color:rgb(8,8,8)}</style>\
+        <div id=w><p id=p1>one</p><p id=p2>two</p><span id=s>s</span></div>\
+        <div id=q><b id=qb>b</b><i id=qi>i</i></div><u id=qu>u</u><pre id=out></pre>";
+    let script = "var o = [], $ = function (i) { return document.getElementById(i); }, c = function (i, p) { return getComputedStyle($(i))[p || 'color']; };
+        o.push(c('p2')); $('p1').className = 'a'; o.push(c('p1'), c('p2'));
+        $('p1').style.color = 'rgb(1,2,3)'; o.push(c('p1'));
+        $('p2').className = 'z'; o.push(c('s')); $('p2').className = ''; o.push(c('s'));
+        var n = document.createElement('p'); $('w').insertBefore(n, $('p1')); o.push(c('p1', 'fontSize')); $('w').removeChild(n); o.push(c('p1', 'fontSize'));
+        var st = document.createElement('style'); st.textContent = '#s{color:rgb(9,9,9)}'; document.head.appendChild(st); o.push(c('s'));
+        $('q').style.borderTopColor = 'rgb(1,1,1)'; o.push(c('qb', 'borderTopColor'));
+        $('q').style.color = 'rgb(2,2,2)'; o.push(c('qi'));
+        $('q').className = 'anc'; o.push(c('qi'));
+        $('q').setAttribute('data-x', '1'); o.push(c('qu'));
+        $('q').style.display = 'none'; o.push($('qi').getBoundingClientRect().height); $('q').style.display = ''; o.push($('qi').getBoundingClientRect().height > 0);
+        $('out').textContent = o.join('|');";
+    assert_eq!(
+        run_script(html, script),
+        "rgb(0, 0, 0)|rgb(255, 0, 0)|rgb(0, 0, 255)|rgb(1, 2, 3)|rgb(0, 128, 0)|rgb(0, 0, 0)|16px|30px|rgb(9, 9, 9)|rgb(1, 1, 1)|rgb(2, 2, 2)|rgb(7, 7, 7)|rgb(8, 8, 8)|0|true"
+    );
+}
+
+#[test]
+fn observers_report_geometry() {
+    let html = "<!DOCTYPE html><body style='margin:0'><div id=a style='width:200px;height:50px;padding:5px'>x</div><div style='height:3000px'></div><div id=b>far</div><pre id=out></pre>";
+    let script = "var o = [], a = document.getElementById('a'), b = document.getElementById('b');
+        new ResizeObserver(function (es) { o.push('RO ' + es[0].contentRect.width + 'x' + es[0].contentRect.height); }).observe(a);
+        var io = new IntersectionObserver(function (es) { es.forEach(function (e) { o.push('IO ' + e.target.id + ' ' + e.isIntersecting); }); });
+        io.observe(a); io.observe(b);
+        performance.mark('m'); performance.measure('x', 'm');
+        new PerformanceObserver(function (l) { o.push('PO ' + l.getEntries().map(function (e) { return e.name; }).join(',')); }).observe({ entryTypes: ['mark', 'measure'], buffered: true });
+        o.push(CSS.supports('display', 'grid'), CSS.supports('(display: wibble)'), CSS.escape('1a.b'));
+        setTimeout(function () { document.getElementById('out').textContent = o.join('|'); }, 50);";
+    assert_eq!(run_script(html, script), "true|false|\\31 a\\.b|PO m,x|RO 200x50|IO a true|IO b false");
+}
+
+#[test]
+fn modern_layout_details() {
+    // Sticky boxes stay in flow, clipped boxes keep their place, and clamped text loses lines.
+    let page = load(
+        "<!DOCTYPE html><body style='margin:0;font:16px/20px sans-serif'>\
+         <div id=s style='position:sticky;top:80px;height:10px'></div>\
+         <div id=c style='width:100px;-webkit-line-clamp:2;overflow:hidden'>one two three four five six seven eight nine ten eleven twelve</div>\
+         <button id=b style='border:0;padding:0;font:16px sans-serif'>\n    <span style='display:inline-block;width:24px;height:24px'></span>\n   </button>\
+         <div id=t style='border-inline-start:6px solid black'>t</div>",
+    );
+    let root = page.root.as_ref().unwrap();
+    assert_eq!(find(root, &page.dom, "s").unwrap().y, 0.0);
+    assert_eq!(find(root, &page.dom, "c").unwrap().h, 40.0);
+    assert_eq!(find(root, &page.dom, "b").unwrap().w, 24.0);
+    assert_eq!(find(root, &page.dom, "t").unwrap().b[3], 6.0);
+}
+
 #[test]
 fn xml_is_strict_and_namespaced() {
     let dom = crate::xml::parse(b"<a xmlns='urn:x' xmlns:h='http://www.w3.org/1999/xhtml'><h:p id='k'>t &amp; u</h:p><b/></a>").unwrap();
