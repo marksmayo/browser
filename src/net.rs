@@ -24,6 +24,49 @@ impl Resource {
 pub struct Net {
     /// Created on first network use so local pages pay no TLS set-up cost.
     agent: Option<ureq::Agent>,
+    /// Responses fetched ahead of time (see `prefetch`), each handed out once.
+    pub warm: std::collections::HashMap<String, Resource>,
+}
+
+/// Fetch a page and the stylesheets, scripts and images its markup names, several at a time.
+/// Runs on a worker thread so a window stays responsive; the result goes into `Net::warm`.
+pub fn prefetch(url: &Url) -> std::collections::HashMap<String, Resource> {
+    let mut out = std::collections::HashMap::new();
+    let Ok(main) = Net::default().fetch(url) else { return out };
+    let mut wanted: Vec<Url> = Vec::new();
+    if main.content_type.is_empty() || main.content_type.contains("html") {
+        let dom = crate::html::parse(&decode_text(&main.bytes, &main.content_type));
+        for node in &dom.nodes {
+            let crate::dom::NodeData::Element(e) = &node.data else { continue };
+            let link = match e.tag.as_str() {
+                "link" if e.attr("rel").is_some_and(|r| r.to_ascii_lowercase().split_ascii_whitespace().any(|t| t == "stylesheet")) => e.attr("href"),
+                "script" | "img" => e.attr("src"),
+                _ => None,
+            };
+            let Some(u) = link.and_then(|l| main.url.join(l.trim()).ok()) else { continue };
+            if matches!(u.scheme(), "http" | "https") && !wanted.contains(&u) && wanted.len() < 160 {
+                wanted.push(u);
+            }
+        }
+    }
+    out.insert(url.to_string(), main);
+    let queue = std::sync::Mutex::new(wanted.into_iter());
+    let done = std::sync::Mutex::new(Vec::new());
+    std::thread::scope(|scope| {
+        for _ in 0..12 {
+            scope.spawn(|| {
+                let mut net = Net::default();
+                loop {
+                    let Some(u) = queue.lock().unwrap().next() else { break };
+                    if let Ok(r) = net.fetch(&u) {
+                        done.lock().unwrap().push((u.to_string(), r));
+                    }
+                }
+            });
+        }
+    });
+    out.extend(done.into_inner().unwrap());
+    out
 }
 
 const MAX_BODY: u64 = 64 * 1024 * 1024;
@@ -90,6 +133,11 @@ impl Net {
 
     /// Load a URL with the given HTTP method, request headers and body (which only http(s) uses).
     pub fn request(&mut self, url: &Url, method: &str, headers: &[(String, String)], body: Option<&[u8]>) -> Result<Resource, String> {
+        if method == "GET" && !self.warm.is_empty() {
+            if let Some(r) = self.warm.remove(url.as_str()) {
+                return Ok(r);
+            }
+        }
         match url.scheme() {
             "about" => Ok(Resource::local(Vec::new(), "text/html".into(), url)),
             "file" => {

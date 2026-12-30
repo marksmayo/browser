@@ -63,7 +63,16 @@ enum Hit {
     Page,
 }
 
+/// A page on its way: a worker thread is fetching it and what it links to.
+struct Loading {
+    rx: std::sync::mpsc::Receiver<std::collections::HashMap<String, crate::net::Resource>>,
+    url: Url,
+    push: bool,
+    since: std::time::Instant,
+}
+
 struct Tab {
+    loading: Option<Loading>,
     page: Option<Page>,
     scroll: f32,
     history: Vec<Url>,
@@ -249,7 +258,28 @@ impl App {
         }
     }
 
+    /// Go to a URL. In a window the network work happens on a worker thread while the window
+    /// stays responsive and shows progress; `finish_load` then builds the page.
     fn load(&mut self, url: Url, push: bool) {
+        if self.window.is_some() && matches!(url.scheme(), "http" | "https") {
+            let (tx, rx) = std::sync::mpsc::channel();
+            let target = url.clone();
+            std::thread::spawn(move || {
+                let _ = tx.send(crate::net::prefetch(&target));
+            });
+            self.address = url.to_string();
+            self.editing = false;
+            self.selected = false;
+            self.tab().loading = Some(Loading { rx, url, push, since: std::time::Instant::now() });
+            self.redraw();
+            return;
+        }
+        self.tab().loading = None;
+        let active = self.active;
+        self.finish_load(active, url, push);
+    }
+
+    fn finish_load(&mut self, index: usize, url: Url, push: bool) {
         let (vw, vh) = self.viewport();
         let page = if url.as_str() == "about:blank" {
             Page::from_html(&url, START_PAGE, &mut self.net, &mut self.fonts, vw, vh)
@@ -259,7 +289,8 @@ impl App {
         } else {
             Page::load(&url, &mut self.net, &mut self.fonts, vw, vh)
         };
-        let tab = self.tab();
+        self.net.warm.clear();
+        let tab = &mut self.tabs[index];
         if push {
             tab.history.truncate(tab.hist_pos + 1);
             if tab.history.last() != Some(&page.url) {
@@ -269,8 +300,10 @@ impl App {
         }
         tab.scroll = 0.0;
         tab.page = Some(page);
-        self.status = None;
-        self.sync_address();
+        if index == self.active {
+            self.status = None;
+            self.sync_address();
+        }
         self.redraw();
     }
 
@@ -297,6 +330,26 @@ impl App {
             self.redraw();
         }
         let tab = &mut self.tabs[self.active];
+        if let Some(page) = tab.page.as_mut().filter(|p| p.url_changed) {
+            // history.pushState: a new entry for the same document.
+            page.url_changed = false;
+            let url = page.url.clone();
+            if tab.history.get(tab.hist_pos) != Some(&url) {
+                tab.history.truncate(tab.hist_pos + 1);
+                tab.history.push(url);
+                tab.hist_pos = tab.history.len() - 1;
+            }
+            if !self.editing {
+                self.sync_address();
+            }
+            self.redraw();
+        }
+        let tab = &mut self.tabs[self.active];
+        if let Some(d) = tab.page.as_mut().and_then(|p| p.pending_history.take()) {
+            self.go(d as isize);
+            return;
+        }
+        let tab = &mut self.tabs[self.active];
         if let Some(u) = tab.page.as_mut().and_then(|p| p.pending_nav.take()) {
             self.load(u, true);
         }
@@ -319,7 +372,7 @@ impl App {
     }
 
     fn new_tab(&mut self) {
-        self.tabs.push(Tab { page: None, scroll: 0.0, history: Vec::new(), hist_pos: 0 });
+        self.tabs.push(Tab { loading: None, page: None, scroll: 0.0, history: Vec::new(), hist_pos: 0 });
         self.active = self.tabs.len() - 1;
         self.load(Url::parse("about:blank").unwrap(), true);
         self.focus_address();
@@ -570,6 +623,24 @@ impl App {
             }
         }
         c.restore_clip(old);
+
+        // A page on its way: a bar that sweeps along the bottom edge of the toolbar, and what we wait for.
+        if let Some(l) = &self.tabs[self.active].loading {
+            let t = l.since.elapsed().as_secs_f32();
+            let phase = (t * 0.9).fract();
+            let (len, y1) = (vw * 0.3, top);
+            let x0 = phase * (vw + len) - len;
+            c.fill_rect(0.0, y1 - 2.5 * s, vw, y1, Color { r: 232, g: 233, b: 238, a: 255 });
+            c.fill_rect(x0.max(0.0), y1 - 2.5 * s, (x0 + len).min(vw), y1, EMBER);
+            if self.status.is_none() {
+                let label = format!("Loading {}…", l.url.host_str().unwrap_or(""));
+                let size_px = 12.0 * s;
+                let tw = self.fonts.measure(self.ui_font, size_px, &label);
+                let (bx1, by0) = (tw + 22.0 * s, h as f32 - 24.0 * s);
+                tab_shape(c, -10.0 * s, by0, bx1, h as f32, 7.0 * s, INK);
+                c.text(&mut self.fonts, self.ui_font, size_px, 10.0 * s, h as f32 - 8.0 * s, &label, Color::rgb(232, 233, 238), 0.0);
+            }
+        }
     }
 }
 
@@ -739,6 +810,27 @@ impl ApplicationHandler for App {
     fn about_to_wait(&mut self, el: &ActiveEventLoop) {
         let (vw, vh) = self.viewport();
         let mut next: Option<std::time::Duration> = None;
+        // Pages whose network work has finished are built; while any is on its way the bar animates.
+        for i in 0..self.tabs.len() {
+            let Some(l) = &self.tabs[i].loading else { continue };
+            match l.rx.try_recv() {
+                Ok(fetched) => {
+                    let l = self.tabs[i].loading.take().unwrap();
+                    self.net.warm = fetched;
+                    self.finish_load(i, l.url, l.push);
+                }
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                    let l = self.tabs[i].loading.take().unwrap();
+                    self.finish_load(i, l.url, l.push);
+                }
+                Err(std::sync::mpsc::TryRecvError::Empty) => {
+                    next = Some(std::time::Duration::from_millis(16));
+                    if i == self.active {
+                        self.redraw();
+                    }
+                }
+            }
+        }
         for i in 0..self.tabs.len() {
             let tab = &mut self.tabs[i];
             let scroll = tab.scroll;
@@ -784,7 +876,7 @@ fn new_app(url: Url, size: (u32, u32)) -> App {
         surface: None,
         fonts,
         net: Net::default(),
-        tabs: vec![Tab { page: None, scroll: 0.0, history: Vec::new(), hist_pos: 0 }],
+        tabs: vec![Tab { loading: None, page: None, scroll: 0.0, history: Vec::new(), hist_pos: 0 }],
         active: 0,
         canvas: Canvas::new(1, 1),
         initial: url,
@@ -818,7 +910,7 @@ pub fn snapshot(urls: &[Url], size: (u32, u32), scale: f32) -> Canvas {
     app.canvas = Canvas::new(w as usize, h as usize);
     for (i, u) in urls.iter().enumerate() {
         if i > 0 {
-            app.tabs.push(Tab { page: None, scroll: 0.0, history: Vec::new(), hist_pos: 0 });
+            app.tabs.push(Tab { loading: None, page: None, scroll: 0.0, history: Vec::new(), hist_pos: 0 });
         }
         app.active = i;
         app.load(u.clone(), true);
