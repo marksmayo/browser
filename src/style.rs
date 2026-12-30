@@ -896,6 +896,7 @@ input, button, select, textarea { display: inline-block; font-family: sans-serif
         color: black; line-height: normal; text-align: left; text-indent: 0; text-transform: none;
         white-space: pre; font-weight: normal; font-style: normal }
 input, textarea, select { border: 2px inset #767676; background-color: white; padding: 1px 2px }
+button, select { white-space: normal }
 input[type=hidden] { display: none }
 input[type=checkbox], input[type=radio] { border: 0; padding: 0; margin: 3px 3px 0 5px; background-color: transparent }
 input[type=submit], input[type=button], input[type=reset], button { border: 2px outset #767676;
