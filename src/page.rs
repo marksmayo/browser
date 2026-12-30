@@ -40,8 +40,8 @@ pub struct Page {
     laid_out_for: (f32, f32),
     /// The script engine of a page that stays alive in a window.
     js: Option<crate::js::Js>,
-    /// Decoded images by URL, so a script-driven refresh does not fetch them again.
-    image_cache: HashMap<String, Option<Rc<Image>>>,
+    /// It has been put together once.
+    built: bool,
     /// Linked stylesheets by URL, for the same reason.
     sheet_cache: HashMap<String, Vec<Rc<Stylesheet>>>,
     /// Styles added by extensions.
@@ -191,6 +191,8 @@ impl Page {
     pub(crate) fn build(url: &Url, html: &str, net: &mut Net, fonts: &mut Fonts, vw: f32, vh: f32, live: bool) -> Page {
         let mut timing = Timing::default();
         fonts.new_page();
+        crate::loads::new_page();
+        crate::css::set_media_viewport(vw, vh);
         let t = Instant::now();
         let mut dom = crate::html::parse(html);
         timing.parse_ms = ms(t);
@@ -218,7 +220,7 @@ impl Page {
             timing,
             laid_out_for: (0.0, 0.0),
             js,
-            image_cache: HashMap::new(),
+            built: false,
             sheet_cache: HashMap::new(),
             ext_sheets,
             told: (0.0, vw, vh),
@@ -238,6 +240,7 @@ impl Page {
         page.dom.ui.target = page.target();
         page.take_requests();
         page.collect(net, vw, vh);
+        page.built = true;
         page.layout(net, fonts, vw, vh);
         page
     }
@@ -440,13 +443,7 @@ impl Page {
     /// `layout` call redoes it.
     fn collect(&mut self, net: &mut Net, vw: f32, vh: f32) {
         let dom = &self.dom;
-        let url = &self.url;
-        let mut base = url.clone();
-        if let Some(b) = dom.find_tag("base").and_then(|n| dom.element(n)).and_then(|e| e.attr("href")) {
-            if let Ok(u) = url.join(b) {
-                base = u;
-            }
-        }
+        let base = crate::loads::base(dom, &self.url);
         let title = dom.find_tag("title").map(|n| dom.text_content(n).split_whitespace().collect::<Vec<_>>().join(" ")).unwrap_or_default();
 
         // Stylesheets, in document order.
@@ -454,6 +451,7 @@ impl Page {
         let t = Instant::now();
         let mut sheets = Vec::new();
         let mut images = HashMap::new();
+        let mut pictures = Vec::new();
         let mut sub_ms = 0.0;
         for n in dom.descendants(Dom::ROOT) {
             let Some(e) = dom.element(n) else { continue };
@@ -486,24 +484,25 @@ impl Page {
                         }
                     }
                 }
-                "img" | "input" | "object" => {
-                    let attr = if e.tag == "object" { "data" } else { "src" };
-                    if e.tag == "input" && e.attr("type").map(|t| t.eq_ignore_ascii_case("image")) != Some(true) {
-                        continue;
-                    }
-                    if let Some(u) = e.attr(attr).filter(|s| !s.trim().is_empty()).and_then(|s| base.join(s.trim()).ok()) {
-                        if !self.image_cache.contains_key(u.as_str()) {
-                            let ft = Instant::now();
-                            let img = net.fetch(&u).ok().and_then(|r| decode_image(&r.bytes)).map(Rc::new);
-                            sub_ms += ms(ft);
-                            self.image_cache.insert(u.to_string(), img);
-                        }
-                        if let Some(img) = &self.image_cache[u.as_str()] {
-                            images.insert(n, img.clone());
-                        }
+                "img" | "input" | "object" | "video" => {
+                    let Some((src, density)) = crate::loads::image_source(dom, n) else { continue };
+                    if let Ok(u) = base.join(&src) {
+                        crate::loads::image(net, &u, density);
+                        pictures.push((n, u, density));
                     }
                 }
                 _ => {}
+            }
+        }
+        // The page is first shown with all its pictures; ones that scripts add later turn up when they do.
+        if !self.built {
+            let ft = Instant::now();
+            crate::loads::settle_images();
+            sub_ms += ms(ft);
+        }
+        for (n, u, density) in pictures {
+            if let Some(Some(img)) = crate::loads::image(net, &u, density) {
+                images.insert(n, img);
             }
         }
         self.timing.fetch_ms += sub_ms;
@@ -659,12 +658,31 @@ impl Page {
     }
 }
 
+#[derive(Clone, Copy, PartialEq)]
+pub enum ScriptKind {
+    Classic,
+    Module,
+    ImportMap,
+}
+
+/// A script the page's markup brings.
+pub struct PageScript {
+    pub node: NodeId,
+    pub kind: ScriptKind,
+    pub external: bool,
+    pub url: Url,
+    /// `None` if it could not be fetched.
+    pub code: Option<String>,
+}
+
 /// Run the document's scripts, then its load handlers and timers. Returns the time spent, in ms.
 /// Pages without scripts never start the JavaScript engine.
 fn run_scripts(dom: &mut Dom, url: &Url, net: &mut Net, fonts: &mut Fonts, vw: f32, vh: f32, live: bool, injections: &[crate::ext::Injection]) -> (f64, Option<crate::js::Js>) {
-    let mut scripts = Vec::new();
+    // Scripts that run where they stand, and those that wait until the page has been read.
+    let (mut scripts, mut later) = (Vec::new(), Vec::new());
     let mut handlers = false;
     let off = crate::js::NO_SCRIPT.load(std::sync::atomic::Ordering::Relaxed);
+    let base = crate::loads::base(dom, url);
     for n in dom.descendants(Dom::ROOT).into_iter().filter(|_| !off) {
         let Some(e) = dom.element(n) else { continue };
         if e.tag == "body" && e.attr("onload").is_some() {
@@ -674,20 +692,28 @@ fn run_scripts(dom: &mut Dom, url: &Url, net: &mut Net, fonts: &mut Fonts, vw: f
             continue;
         }
         let kind = e.attr("type").or(e.attr("language")).unwrap_or("").trim().to_ascii_lowercase();
-        if !(kind.is_empty() || kind.contains("javascript") || kind.contains("ecmascript") || kind == "jscript") {
+        let kind = match kind.as_str() {
+            "module" => ScriptKind::Module,
+            "importmap" => ScriptKind::ImportMap,
+            k if k.is_empty() || k.contains("javascript") || k.contains("ecmascript") || k == "jscript" => ScriptKind::Classic,
+            _ => continue,
+        };
+        if kind == ScriptKind::Classic && e.attr("nomodule").is_some() {
             continue;
         }
-        match e.attr("src") {
-            Some(src) => {
-                if let Some(r) = url.join(src.trim()).ok().and_then(|u| net.fetch(&u).ok()) {
-                    scripts.push((n, decode_text(&r.bytes, &r.content_type), src.to_string()));
-                }
-            }
-            None => scripts.push((n, dom.text_content(n), "inline script".to_string())),
-        }
+        let src = e.attr("src").filter(|_| kind != ScriptKind::ImportMap);
+        let waits = kind == ScriptKind::Module || (src.is_some() && (e.attr("defer").is_some() || e.attr("async").is_some()));
+        let at = src.map_or(Some(url.clone()), |s| base.join(s.trim()).ok());
+        let code = match (src, &at) {
+            (None, _) => Some(dom.text_content(n)),
+            (Some(_), Some(u)) => net.fetch(u).ok().filter(|r| r.status < 400).map(|r| decode_text(&r.bytes, &r.content_type)),
+            _ => None,
+        };
+        let s = PageScript { node: n, kind, external: src.is_some(), url: at.unwrap_or_else(|| url.clone()), code };
+        if waits { later.push(s) } else { scripts.push(s) }
     }
     let injected = injections.iter().any(|i| !(i.js_start.is_empty() && i.js_end.is_empty()));
-    if scripts.is_empty() && !handlers && !injected && crate::js::EVAL.lock().map(|e| e.is_none()).unwrap_or(true) {
+    if scripts.is_empty() && later.is_empty() && !handlers && !injected && crate::js::EVAL.lock().map(|e| e.is_none()).unwrap_or(true) {
         return (0.0, None);
     }
     let t = Instant::now();
@@ -698,11 +724,14 @@ fn run_scripts(dom: &mut Dom, url: &Url, net: &mut Net, fonts: &mut Fonts, vw: f
             js.content_script(inj);
         }
         let trace = std::env::var_os("BROWSER_TRACE").is_some();
-        for (node, src, name) in &scripts {
+        for (i, s) in scripts.iter().chain(&later).enumerate() {
+            if i == scripts.len() {
+                js.document_read();
+            }
             let t = Instant::now();
-            js.run_script(*node, src, name);
+            js.run_page_script(s);
             if trace && ms(t) > 50.0 {
-                eprintln!("[trace] {:.0} ms, {} bytes: {}", ms(t), src.len(), name.chars().take(120).collect::<String>());
+                eprintln!("[trace] {:.0} ms, {} bytes: {}", ms(t), s.code.as_ref().map_or(0, |c| c.len()), s.url.as_str().chars().take(120).collect::<String>());
             }
         }
         js.content_scripts_end();

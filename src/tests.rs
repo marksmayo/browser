@@ -597,6 +597,11 @@ impl Hands {
         let page = Page::build(&url, html, &mut net, &mut fonts, 800.0, 600.0, true);
         Hands { net, fonts, page }
     }
+    fn at(url: Url) -> Hands {
+        let (mut net, mut fonts) = (crate::net::Net::default(), crate::font::Fonts::new());
+        let page = Page::load_live(&url, &mut net, &mut fonts, 800.0, 600.0);
+        Hands { net, fonts, page }
+    }
     fn id(&self, id: &str) -> usize {
         self.page.dom.descendants(crate::dom::Dom::ROOT).into_iter().find(|&n| self.page.dom.element(n).is_some_and(|e| e.id.as_deref() == Some(id))).unwrap()
     }
@@ -779,4 +784,82 @@ fn scripts_animate_elements() {
     p.page.js_eval("a.finished.then(() => { document.title = 'over' }); a.finish()", &mut p.net, &mut p.fonts);
     assert_eq!(look(&mut p, 0), (0.0, 0.0, 0.0));
     assert_eq!(p.page.dom.text_content(p.page.dom.find_tag("title").unwrap()), "over");
+}
+
+/// A little web server: answers each path with its text, slowly if the path says so.
+fn serve(files: &'static [(&'static str, &'static str, &'static str)]) -> Url {
+    use std::io::{Read, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let Ok(mut stream) = stream else { return };
+            std::thread::spawn(move || {
+                let mut buf = [0u8; 4096];
+                let n = stream.read(&mut buf).unwrap_or(0);
+                let head = String::from_utf8_lossy(&buf[..n]).to_string();
+                let path = head.split(' ').nth(1).unwrap_or("/").to_string();
+                if path.contains("slow") {
+                    std::thread::sleep(std::time::Duration::from_millis(150));
+                }
+                let (status, kind, body) = files.iter().find(|f| f.0 == path.split('?').next().unwrap()).map_or(("404 Not Found", "text/plain", "none"), |f| ("200 OK", f.1, f.2));
+                let _ = write!(stream, "HTTP/1.1 {status}\r\nContent-Type: {kind}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
+            });
+        }
+    });
+    Url::parse(&format!("http://127.0.0.1:{port}/")).unwrap()
+}
+
+const SITE: &[(&str, &str, &str)] = &[
+    ("/", "text/html", "<!DOCTYPE html><title>-</title><script type=importmap>{\"imports\":{\"lib\":\"/lib.js\",\"kit/\":\"/kit/\"}}</script>\
+        <script>var log=[];const say=x=>{log.push(x);document.title=log.join(' ')};document.addEventListener('DOMContentLoaded',()=>say('ready'));addEventListener('load',()=>say('load:'+document.getElementById('i').naturalWidth))</script>\
+        <script type=module src=/main.js></script><script defer src=/defer.js onload=\"say('onload')\"></script><script nomodule>say('old')</script><script src=/none.js onerror=\"say('missing')\"></script><script>say('inline')</script>\
+        <img id=i srcset='/none.svg 1w, /w20.svg 400w, /none2.svg 4000w' sizes='(min-width: 2000px) 10px, 400px' src=/none.svg><picture><source media='(min-width:99999px)' srcset=/none.svg><source type=image/avif srcset=/none.svg><source srcset='/w20.svg 2x'><img id=p src=/none.svg></picture>"),
+    ("/main.js", "text/javascript", "import lib, {two} from 'lib'; import {k} from 'kit/k.js'; import data from './d.json' with {type:'json'}; say('module:'+lib+two+k+data.x+new URL(import.meta.url).pathname+import.meta.resolve('lib').slice(-6)+(this===undefined)); const m = await import('./lib.js'); say('dynamic:'+m.two); import('./bad.js').catch(e=>say(e.name))"),
+    ("/lib.js", "text/javascript", "export default 1; export const two = 2;"),
+    ("/kit/k.js", "text/javascript", "export {two as k} from '../lib.js'"),
+    ("/d.json", "application/json", "{\"x\":7}"),
+    ("/defer.js", "text/javascript", "say('defer')"),
+    ("/slow.txt", "text/plain", "slow"),
+    ("/fast.txt", "text/plain", "fast"),
+    ("/slow.js", "text/javascript", "say('A')"),
+    ("/b.js", "text/javascript", "say('B')"),
+    ("/w20.svg", "image/svg+xml", "<svg xmlns='http://www.w3.org/2000/svg' width='20' height='10'><rect width='20' height='10'/></svg>"),
+];
+
+#[test]
+fn scripts_modules_and_images_load_in_order() {
+    let url = serve(SITE);
+    let mut p = Hands::at(url);
+    let title = |p: &Hands| p.page.dom.text_content(p.page.dom.find_tag("title").unwrap());
+    assert_eq!(title(&p), "missing inline module:1227/main.jslib.jstrue dynamic:2 TypeError defer onload ready load:20");
+    p.page.layout(&mut p.net, &mut p.fonts, 800.0, 600.0);
+    let wide = |p: &Hands, id: &str| find(p.page.root.as_ref().unwrap(), &p.page.dom, id).unwrap().w;
+    assert_eq!((wide(&p, "i"), wide(&p, "p")), (20.0, 10.0));
+    // Requests made by a page that is up do not hold it: answers come in the order they arrive.
+    let began = std::time::Instant::now();
+    p.page.js_eval(
+        "log=[];for(const f of ['slow','fast'])fetch('/'+f+'.txt').then(r=>r.text()).then(say);const c=new AbortController();fetch('/slow.txt',{signal:c.signal}).catch(e=>say(e.name));c.abort();\
+        const x=new XMLHttpRequest();x.open('GET','/slow.txt');x.timeout=30;x.ontimeout=()=>say('timeout');x.send();\
+        const i=new Image();i.onload=()=>say('img'+i.naturalWidth+i.complete);i.src='/w20.svg?slow';const j=new Image();j.onerror=()=>say('broken');j.src='/none.svg?slow';say(i.complete)",
+        &mut p.net,
+        &mut p.fonts,
+    );
+    assert!(began.elapsed().as_millis() < 100, "the page waited for the network");
+    for _ in 0..200 {
+        p.page.pump(&mut p.net, &mut p.fonts, 0.0, 800.0, 600.0);
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    let t = title(&p);
+    let mut words: Vec<&str> = t.split(' ').collect();
+    assert!(words.iter().position(|w| *w == "fast") < words.iter().position(|w| *w == "slow"), "{t}");
+    words.sort();
+    assert_eq!(words, ["AbortError", "broken", "false", "fast", "img20true", "slow", "timeout"]);
+    // Scripts whose `async` is switched off run in the order they were added.
+    p.page.js_eval("log=[];for(const f of ['slow','b']){const s=document.createElement('script');s.async=false;s.src='/'+f+'.js';document.head.append(s)}", &mut p.net, &mut p.fonts);
+    for _ in 0..80 {
+        p.page.pump(&mut p.net, &mut p.fonts, 0.0, 800.0, 600.0);
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    assert_eq!(title(&p), "A B");
 }

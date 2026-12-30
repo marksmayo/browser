@@ -2,7 +2,7 @@
 (function (g) {
   const N = {};
   for (const k of ['type', 'name', 'parent', 'children', 'data', 'setData', 'text', 'getAttr', 'setAttr', 'removeAttr', 'attrNames',
-    'create', 'insert', 'remove', 'clone', 'parse', 'serialize', 'query', 'matches', 'log', 'now', 'env', 'resolve', 'fetch', 'computed', 'loadDoc', 'checked', 'setChecked', 'doctype', 'ns', 'parseDoc', 'setSheet', 'navigate', 'scrollTo', 'extGet', 'extSet', 'value', 'setValue', 'resetValue', 'validity', 'custom', 'setCustom', 'rect', 'urlParse', 'random', 'digest', 'storeGet', 'storeSet', 'setUrl', 'historyGo', 'media', 'cssSupports', 'activation', 'submit', 'focus', 'selection', 'setSelection', 'selected', 'select', 'animate']) {
+    'create', 'insert', 'remove', 'clone', 'parse', 'serialize', 'query', 'matches', 'log', 'now', 'env', 'resolve', 'fetch', 'computed', 'loadDoc', 'checked', 'setChecked', 'doctype', 'ns', 'parseDoc', 'setSheet', 'navigate', 'scrollTo', 'extGet', 'extSet', 'value', 'setValue', 'resetValue', 'validity', 'custom', 'setCustom', 'rect', 'urlParse', 'random', 'digest', 'storeGet', 'storeSet', 'setUrl', 'historyGo', 'media', 'cssSupports', 'activation', 'submit', 'focus', 'selection', 'setSelection', 'selected', 'select', 'animate', 'send', 'arrived', 'busy', 'image', 'settleImages', 'module']) {
     N[k] = g['__' + k];
     try { delete g['__' + k]; } catch (e) { /* stays as a harmless global */ }
   }
@@ -256,18 +256,56 @@
   const iterators = [];
   let booted = false;
   // Scripts added to the document by other scripts run asynchronously, in insertion order.
+  // One whose `async` was switched off keeps its place among others like it.
+  const inOrder = [];
   function runScript(el) {
-    const kind = lower(el.getAttribute('type') || '');
-    if (kind && !/javascript|ecmascript/.test(kind)) return;
-    let code = null;
+    const kind = lower(el.getAttribute('type') || '').trim(), mod = kind === 'module';
+    if (kind && !mod && !/javascript|ecmascript/.test(kind)) return;
+    if (!mod && el.hasAttribute('nomodule')) return;
     const src = el.getAttribute('src');
-    if (src !== null) { const r = N.fetch(src); if (r !== null) code = r[2]; } else code = el.textContent;
-    if (code === null) { dispatch(el, new Event('error')); return; }
-    const prev = currentScript;
-    currentScript = el;
-    try { (0, eval)(code); } catch (e) { report(e); }
-    currentScript = prev;
-    if (src !== null) dispatch(el, new Event('load'));
+    const run = (code, url) => {
+      if (code === null) { dispatch(el, new Event('error')); return; }
+      if (mod) { runModule(el, code, url); return; }
+      const prev = currentScript;
+      currentScript = el;
+      try { (0, eval)(code); } catch (e) { report(e); }
+      currentScript = prev;
+      if (src !== null) dispatch(el, new Event('load'));
+    };
+    if (src === null) { run(el.textContent, N.env('url')); return; }
+    const url = N.resolve(src);
+    const slot = el._inOrder ? { done: false, go: null } : null;
+    if (slot) inOrder.push(slot);
+    transferLater(url, 'GET', [], null, (r) => {
+      const go = () => run(r === null || r.status >= 400 ? null : decodeText(r), r === null ? url : r.url);
+      if (!slot) { go(); return; }
+      slot.go = go;
+      while (inOrder.length && inOrder[0].go) inOrder.shift().go();
+    });
+  }
+  function runModule(el, code, url) {
+    let done;
+    try { done = N.module(code, url); } catch (e) { report(e); return; }
+    if (done && done.then) done.then(() => { if (el.hasAttribute('src')) dispatch(el, new Event('load')); }, (e) => { report(e); if (el.hasAttribute('src')) dispatch(el, new Event('error')); });
+  }
+  // ---------------------------------------------------------------- images
+  // Elements to be told when their image is here.
+  const awaited = new Set();
+  function imageChanged(el) {
+    const st = N.image(el[ID]);
+    if (st === null || el._img === st[3]) return;
+    def(el, '_img', st[3]);
+    if (st[0] === 0) { awaited.delete(el); return; }
+    awaited.add(el);
+    if (st[0] > 1) addTimer(checkImages, 0, [], false);
+  }
+  function checkImages() {
+    for (const el of [...awaited]) {
+      const st = N.image(el[ID])[0];
+      if (st === 1) continue;
+      awaited.delete(el);
+      if (st > 1) dispatch(el, new Event(st === 2 ? 'load' : 'error'));
+    }
   }
   const typeOf = (n) => N.type(n[ID]);
   function isNode(n) { return n !== null && typeof n === 'object' && n[ID] !== undefined; }
@@ -336,6 +374,7 @@
   // An attribute changed: a frame whose address changes after it has loaded loads again.
   function attrChanged(el, attr) {
     const tag = N.name(el[ID]);
+    if (tag === 'img' && (attr === 'src' || attr === 'srcset')) { if (attr === 'src') def(el, '_img', undefined); imageChanged(el); return; }
     if (!((attr === 'src' && tag === 'iframe') || (attr === 'data' && tag === 'object'))) return;
     if (el._cdoc === undefined && !el._ran) return;
     delete el._cdoc; delete el._ran;
@@ -374,10 +413,10 @@
     if (ancestorOrSelf(document, parent)) {
       for (const m of moved) {
         if (N.type(m) !== 1) continue;
-        const inner = N.children(m).length ? N.query(m, 'script, iframe, object', false) || [] : [];
+        const inner = N.children(m).length ? N.query(m, 'script, iframe, object, img', false) || [] : [];
         for (const s of [m].concat(inner)) {
           const el = wrap(s), tag = N.name(s);
-          if (tag === 'script') { if (!el._ran) { def(el, '_ran', true); addTimer(() => runScript(el), 0, [], false); } } else if (tag === 'iframe' || tag === 'object') loadFrame(el);
+          if (tag === 'script') { if (!el._ran) { def(el, '_ran', true); addTimer(() => runScript(el), 0, [], false); } } else if (tag === 'iframe' || tag === 'object') loadFrame(el); else if (tag === 'img') imageChanged(el);
         }
       }
     }
@@ -908,7 +947,7 @@
     h1: ['Heading', { align: 's' }], h2: ['Heading', {}], h3: ['Heading', {}], h4: ['Heading', {}], h5: ['Heading', {}], h6: ['Heading', {}],
     head: ['Head', {}], hr: ['HR', { align: 's', size: 's', width: 's', noShade: 'b' }], html: ['Html', { version: 's' }],
     iframe: ['IFrame', { src: 'u', name: 's', width: 's', height: 's', frameBorder: 's', scrolling: 's' }],
-    img: ['Image', { src: 'u', alt: 's', name: 's', width: 'i', height: 'i', useMap: 's', isMap: 'b', border: 's', align: 's', hspace: 'i', vspace: 'i', longDesc: 'u' }],
+    img: ['Image', { srcset: 's', sizes: 's', loading: 's', decoding: 's', src: 'u', alt: 's', name: 's', width: 'i', height: 'i', useMap: 's', isMap: 'b', border: 's', align: 's', hspace: 'i', vspace: 'i', longDesc: 'u' }],
     input: ['Input', { name: 's', disabled: 'b', readOnly: 'b', required: 'b', multiple: 'b', placeholder: 's', src: 'u', alt: 's', accept: 's', maxLength: 'i', size: 'i', min: 's', max: 's', step: 's', pattern: 's', autofocus: 'b', defaultValue: 's:value', defaultChecked: 'b:checked',
       autocomplete: 's', dirName: 's', minLength: 'i', formAction: 'u', formEnctype: 's', formMethod: 's', formNoValidate: 'b', formTarget: 's' }],
     label: ['Label', { htmlFor: 's:for' }], legend: ['Legend', { align: 's' }], li: ['LI', { value: 'i', type: 's' }],
@@ -1320,7 +1359,14 @@
     },
   });
   ifaces.HTMLDialogElement.prototype.returnValue = '';
-  own('HTMLImageElement', { complete() { return true; }, naturalWidth() { return 0; }, naturalHeight() { return 0; } });
+  Object.defineProperty(ifaces.HTMLScriptElement.prototype, 'async', { configurable: true, enumerable: true, get() { return this.hasAttribute('async'); }, set(v) { this.toggleAttribute('async', !!v); def(this, '_inOrder', !v); } });
+  own('HTMLImageElement', { complete() { return N.image(this[ID])[0] !== 1 && !awaited.has(this); }, naturalWidth() { return N.image(this[ID])[1]; }, naturalHeight() { return N.image(this[ID])[2]; }, currentSrc() { return N.image(this[ID])[3]; } });
+  def(ifaces.HTMLImageElement.prototype, 'decode', function () {
+    return new Promise((ok, no) => {
+      const look = () => { const st = N.image(this[ID])[0]; if (st === 2) ok(); else if (st === 1) addTimer(look, 10, [], false); else no(new DOMException('The image cannot be decoded', 'EncodingError')); };
+      look();
+    });
+  });
   // width and height give the rendered size: from the style if it sets one, else from the attribute.
   for (const dim of ['width', 'height']) {
     Object.defineProperty(ifaces.HTMLImageElement.prototype, dim, {
@@ -2143,18 +2189,37 @@
     return t.id;
   }
   const clearTimer = (id) => { const i = timers.findIndex((t) => t.id === id); if (i >= 0) timers.splice(i, 1); };
+  // What has arrived from the network, waiting for it if asked to.
+  function arrive(wait) {
+    const got = N.arrived(wait);
+    if (got === null) return false;
+    if (got === true) { checkImages(); return true; }
+    const then = requests.get(got[0]);
+    requests.delete(got[0]);
+    lastStep = got[1] ? got[1][3] : 'a failed request';
+    if (then) try { then(got[1]); } catch (e) { report(e); }
+    return true;
+  }
+  const requests = new Map();
+  // What the last step was, for the trace.
+  let lastStep = '';
+  g.__lastStep = () => String(lastStep).slice(0, 200);
+  // Do the next thing there is to do; answers the time by the virtual clock, or false if there is nothing.
   g.__tick = function () {
+    // The network takes no time at all by the virtual clock.
+    if (N.busy() && (arrive(0) || (!timers.some((t) => t.at <= vnow) && arrive(35000)))) return vnow;
     if (!timers.length) return false;
     let best = 0;
     for (let i = 1; i < timers.length; i++) if (timers[i].at < timers[best].at || (timers[i].at === timers[best].at && timers[i].seq < timers[best].seq)) best = i;
     const t = timers[best];
+    lastStep = t.fn;
     if (t.at > VIRTUAL_LIMIT) return false;
     vnow = Math.max(vnow, t.at);
     if (t.every >= 0) { t.at = vnow + t.every; t.seq = seq++; } else timers.splice(best, 1);
     try {
       if (typeof t.fn === 'function') t.fn.apply(g, t.args); else (0, eval)(String(t.fn));
     } catch (e) { report(e); }
-    return true;
+    return vnow;
   };
   g.__goLive = function () {
     const now = N.now();
@@ -2165,11 +2230,13 @@
   g.__pump = function () {
     const began = N.now();
     for (;;) {
-      if (!timers.length) return -1;
+      while (N.now() - began <= 8 && arrive(0)) { /* the next */ }
+      const most = N.busy() ? 8 : -1;
+      if (!timers.length) return most;
       let best = 0;
       for (let i = 1; i < timers.length; i++) if (timers[i].at < timers[best].at || (timers[i].at === timers[best].at && timers[i].seq < timers[best].seq)) best = i;
       const t = timers[best], now = N.now();
-      if (t.at > now) return t.at - now;
+      if (t.at > now) return most < 0 ? t.at - now : Math.min(most, t.at - now);
       if (now - began > 8) return 0;
       vnow = now;
       if (t.every >= 0) { t.at = now + t.every; t.seq = seq++; } else timers.splice(best, 1);
@@ -2383,11 +2450,21 @@
   };
   g.__contentEnd = function () { for (const f of waiting.splice(0)) f(); };
   g.__setCurrentScript = function (id) { currentScript = id === null ? null : wrap(id); };
-  g.__fireLoad = function () {
-    booted = true;
+  g.__scriptDone = function (id, ok) { dispatch(wrap(id), new Event(ok ? 'load' : 'error')); };
+  g.__runModule = function (id, code, url) { runModule(wrap(id), code, url); };
+  g.__documentRead = function () {
+    if (document.readyState !== 'loading') return;
     document.readyState = 'interactive';
     dispatch(document, new Event('readystatechange'));
+  };
+  g.__fireLoad = function () {
+    g.__documentRead();
+    booted = true;
     dispatch(document, new Event('DOMContentLoaded', { bubbles: true }));
+    const pictures = (N.query(0, 'img', false) || []).map(wrap);
+    for (const el of pictures) if (N.image(el[ID])[0]) awaited.add(el);
+    N.settleImages();
+    checkImages();
     document.readyState = 'complete';
     dispatch(document, new Event('readystatechange'));
     const body = document.body;
@@ -2911,29 +2988,40 @@
   function transfer(url, method, headers, body) {
     const blob = blobUrls.get(url);
     if (blob) return method === 'GET' ? { status: 200, type: blob.type, bytes: blob._bytes, url, headers: [['content-type', blob.type], ['content-length', String(blob.size)]] } : null;
-    const r = N.fetch(url, method, body ? toByteString(body) : null, JSON.stringify(headers), true);
+    return answer(N.fetch(url, method, body ? toByteString(body) : null, JSON.stringify(headers), true));
+  }
+  function answer(r) {
     if (r === null) return null;
     let list = [];
     try { list = JSON.parse(r[4]); } catch (e) { /* no headers */ }
     if (!list.some((h) => h[0] === 'content-type') && r[1]) list.push(['content-type', r[1]]);
     return { status: r[0], type: r[1], bytes: fromByteString(r[2]), url: r[3], headers: list };
   }
+  // The same without waiting for it: `then` gets the answer. Answers a function that calls it off.
+  function transferLater(url, method, headers, body, then) {
+    if (blobUrls.has(url)) { const t = addTimer(() => then(transfer(url, method, headers, body)), 0, [], false); return () => clearTimer(t); }
+    const id = N.send(url, method, body ? toByteString(body) : null, JSON.stringify(headers));
+    if (!id) { addTimer(() => then(null), 0, [], false); return () => {}; }
+    requests.set(id, (r) => then(answer(r)));
+    return () => requests.delete(id);
+  }
+  function decodeText(r) {
+    const cs = /charset=([^;]+)/i.exec(r.type || '');
+    try { return new TextDecoder(cs ? cs[1].trim().replace(/"/g, '') : 'utf-8').decode(r.bytes); } catch (e) { return new TextDecoder().decode(r.bytes); }
+  }
   function fetch(input, init) {
     return new Promise((resolve, reject) => {
       const req = new Request(input, init), signal = req.signal;
       if (signal.aborted) { reject(signal.reason); return; }
-      let settled = false;
-      signal.addEventListener('abort', () => { if (!settled) { settled = true; reject(signal.reason); } });
-      addTimer(() => {
-        if (settled) return;
-        settled = true;
-        const r = transfer(req.url, req.method, Array.from(req.headers), req._body);
+      let stop = null;
+      signal.addEventListener('abort', () => { if (stop) stop(); reject(signal.reason); });
+      stop = transferLater(req.url, req.method, Array.from(req.headers), req._body, (r) => {
         if (r === null) { reject(new TypeError('Failed to fetch')); return; }
         const res = new Response(null);
         def(res, '_body', r.bytes); def(res, '_status', r.status); def(res, '_statusText', STATUS_TEXT[r.status] || ''); def(res, '_headers', new Headers(r.headers));
         def(res, '_url', r.url); def(res, '_type', 'basic'); def(res, '_redirected', r.url !== req.url);
         resolve(res);
-      }, 0, [], false);
+      });
     });
   }
   // ---------------------------------------------------------------- storage
@@ -3039,7 +3127,7 @@
   class XMLHttpRequest extends XMLHttpRequestEventTarget {
     constructor() {
       super(); this.readyState = 0; this.status = 0; this.statusText = ''; this.responseType = ''; this.withCredentials = false; this.timeout = 0; this.responseURL = '';
-      def(this, '_upload', new XMLHttpRequestUpload()); def(this, '_req', []); def(this, '_res', null); def(this, '_mime', null);
+      def(this, '_upload', new XMLHttpRequestUpload()); def(this, '_req', []); def(this, '_stop', null); def(this, '_timer', 0); def(this, '_res', null); def(this, '_mime', null);
     }
     get upload() { return this._upload; }
     open(method, url, async) {
@@ -3051,7 +3139,7 @@
     }
     setRequestHeader(n, v) { if (this.readyState !== 1 || this._sent) fail('InvalidStateError'); this._req.push([String(n), String(v)]); }
     overrideMimeType(m) { def(this, '_mime', String(m)); }
-    abort() { if (this._job !== undefined) clearTimer(this._job); const busy = this._sent && this.readyState !== 4; def(this, '_sent', false); def(this, '_res', null); this.status = 0; if (busy) { this._state(4); this._fire('abort'); this._fire('loadend'); } this.readyState = 0; }
+    abort() { if (this._job !== undefined) clearTimer(this._job); if (this._timer) { clearTimer(this._timer); this._timer = 0; } if (this._stop) this._stop(); const busy = this._sent && this.readyState !== 4; def(this, '_sent', false); def(this, '_res', null); this.status = 0; if (busy) { this._state(4); this._fire('abort'); this._fire('loadend'); } this.readyState = 0; }
     getResponseHeader(n) { if (!this._res) return null; const k = lower(n), v = this._res.headers.filter((h) => h[0] === k).map((h) => h[1]); return v.length ? v.join(', ') : null; }
     getAllResponseHeaders() { return this._res ? this._res.headers.map((h) => h[0] + ': ' + h[1] + '\r\n').join('') : ''; }
     _state(s) { this.readyState = s; dispatch(this, new Event('readystatechange')); }
@@ -3105,7 +3193,10 @@
       const run = () => {
         this._fire('loadstart');
         if (enc[0]) { for (const t of ['loadstart', 'progress', 'load', 'loadend']) dispatch(this._upload, new ProgressEvent(t, { lengthComputable: true, loaded: enc[0].length, total: enc[0].length })); }
-        const r = transfer(this._url, this._method, headers, enc[0]);
+        if (this._async) this._stop = transferLater(this._url, this._method, headers, enc[0], done); else done(transfer(this._url, this._method, headers, enc[0]));
+      };
+      const done = (r) => {
+        if (this._timer) { clearTimer(this._timer); this._timer = 0; }
         if (r === null) { this._state(4); def(this, '_sent', false); this._fire('error'); this._fire('loadend'); if (!this._async) fail('NetworkError'); return; }
         def(this, '_res', r);
         this.status = r.status; this.statusText = STATUS_TEXT[r.status] || ''; this.responseURL = r.url;
@@ -3113,7 +3204,15 @@
         def(this, '_sent', false);
         this._fire('load'); this._fire('loadend');
       };
-      if (this._async) def(this, '_job', addTimer(run, 0, [], false)); else run();
+      if (this._async) {
+        def(this, '_job', addTimer(run, 0, [], false));
+        if (+this.timeout > 0) this._timer = addTimer(() => {
+          this._timer = 0;
+          if (!this._sent) return;
+          if (this._stop) this._stop();
+          this._state(4); def(this, '_sent', false); this._fire('timeout'); this._fire('loadend');
+        }, +this.timeout, [], false);
+      } else run();
     }
   }
   handlerProp(XMLHttpRequestEventTarget, ['loadstart', 'progress', 'abort', 'error', 'load', 'timeout', 'loadend']);

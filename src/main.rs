@@ -14,6 +14,8 @@ mod html;
 mod interact;
 mod js;
 mod layout;
+mod loads;
+mod modules;
 mod net;
 mod page;
 mod paint;

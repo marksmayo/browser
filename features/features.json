@@ -299,7 +299,7 @@
     {
       "category": "Scripting",
       "event": "ES modules and dynamic import",
-      "ours": "none",
+      "ours": "gold",
       "chrome": "gold",
       "firefox": "gold",
       "edge": "gold"

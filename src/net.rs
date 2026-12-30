@@ -38,14 +38,17 @@ pub fn prefetch(url: &Url) -> std::collections::HashMap<String, Resource> {
     let mut wanted: Vec<Url> = Vec::new();
     if main.content_type.is_empty() || main.content_type.contains("html") {
         let dom = crate::html::parse(&decode_text(&main.bytes, &main.content_type));
-        for node in &dom.nodes {
+        let base = crate::loads::base(&dom, &main.url);
+        for (at, node) in dom.nodes.iter().enumerate() {
             let crate::dom::NodeData::Element(e) = &node.data else { continue };
             let link = match e.tag.as_str() {
                 "link" if e.attr("rel").is_some_and(|r| r.to_ascii_lowercase().split_ascii_whitespace().any(|t| t == "stylesheet")) => e.attr("href"),
-                "script" | "img" => e.attr("src"),
+                "link" if e.attr("rel").is_some_and(|r| r.eq_ignore_ascii_case("modulepreload")) => e.attr("href"),
+                "script" => e.attr("src"),
                 _ => None,
             };
-            let Some(u) = link.and_then(|l| main.url.join(l.trim()).ok()) else { continue };
+            let image = if link.is_none() { crate::loads::image_source(&dom, at).map(|s| s.0) } else { None };
+            let Some(u) = link.or(image.as_deref()).and_then(|l| base.join(l.trim()).ok()) else { continue };
             if matches!(u.scheme(), "http" | "https") && !wanted.contains(&u) && wanted.len() < 160 {
                 wanted.push(u);
             }

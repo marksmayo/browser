@@ -467,8 +467,31 @@ fn host<R>(f: impl FnOnce(&mut Host) -> R) -> R {
     HOST.with(|h| f(h.borrow_mut().as_mut().expect("script host is not active")))
 }
 
+/// Fetch something for a running script, waiting for it.
+pub fn fetch(url: &Url) -> Option<crate::net::Resource> {
+    host(|h| h.net().fetch(url).ok())
+}
+
+/// The address relative ones in the running page are taken against.
+pub fn base() -> Url {
+    host(|h| crate::loads::base(&h.dom, &h.base))
+}
+
+/// What a request brought, as scripts get it: [status, type, body, address, headers as JSON].
+fn response(r: Option<crate::net::Resource>, binary: bool, ctx: &mut Context) -> JsValue {
+    match r {
+        Some(r) => {
+            let body = if binary { byte_string(&r.bytes) } else { s(&decode_text(&r.bytes, &r.content_type)) };
+            let headers = serde_json::to_string(&r.headers).unwrap_or_else(|_| "[]".into());
+            JsArray::from_iter([JsValue::from(r.status as i32), s(&r.content_type), body, s(r.url.as_str()), s(&headers)], ctx).into()
+        }
+        None => JsValue::null(),
+    }
+}
+
 pub struct Js {
     ctx: Context,
+    loader: Rc<crate::modules::Loader>,
     console: bool,
     start: Instant,
     frames: HashMap<NodeId, NodeId>,
@@ -1243,14 +1266,62 @@ fn natives() -> Vec<(&'static str, Native)> {
         if std::env::var_os("BROWSER_TRACE").is_some() {
             eprintln!("[trace] script fetch: {:.0} ms {method} {}", t.elapsed().as_secs_f64() * 1000.0, rel.chars().take(100).collect::<String>());
         }
-        Ok(match res {
-            Some(r) => {
-                let body = if binary { byte_string(&r.bytes) } else { s(&decode_text(&r.bytes, &r.content_type)) };
-                let headers = serde_json::to_string(&r.headers).unwrap_or_else(|_| "[]".into());
-                JsArray::from_iter([JsValue::from(r.status as i32), s(&r.content_type), body, s(r.url.as_str()), s(&headers)], ctx).into()
-            }
+        Ok(response(res, binary, ctx))
+    }));
+    // __send(url, method, body, headers) -> a number under which `__arrived` gives the answer, or 0
+    v.push(("__send", |_, a, ctx| {
+        let (rel, method) = (str_arg(a, 0, ctx)?, str_arg(a, 1, ctx)?.to_ascii_uppercase());
+        let body = match a.get(2) {
+            Some(v) if !v.is_null_or_undefined() => Some(bytes_arg(a, 2, ctx)?),
+            _ => None,
+        };
+        let headers = serde_json::from_str::<Vec<(String, String)>>(&str_arg(a, 3, ctx)?).unwrap_or_default();
+        let id = host(|h| h.base.join(rel.trim()).ok().map(|url| crate::loads::send(h.net(), url, &method, headers, body)));
+        Ok(JsValue::from(id.unwrap_or(0)))
+    }));
+    // __arrived(wait) -> [number, answer, its text] for a request, true for an image, or null if nothing came within `wait` ms
+    v.push(("__arrived", |_, a, ctx| {
+        let wait = a.first().map(|v| v.to_number(ctx)).transpose()?.unwrap_or(0.0).max(0.0);
+        Ok(match crate::loads::arrived(std::time::Duration::from_secs_f64(wait / 1000.0)) {
             None => JsValue::null(),
+            Some(crate::loads::Arrival::Image) => {
+                host(|h| h.touch());
+                JsValue::from(true)
+            }
+            Some(crate::loads::Arrival::Data(id, r)) => {
+                let answer = response(r, true, ctx);
+                JsArray::from_iter([JsValue::from(id), answer], ctx).into()
+            }
         })
+    }));
+    v.push(("__busy", |_, _, _| Ok(JsValue::from(crate::loads::busy()))));
+    // __image(id) -> [state, width, height, address]: 0 no image, 1 on its way, 2 here, 3 broken
+    v.push(("__image", |_, a, ctx| {
+        let Some(n) = id_arg(a, 0) else { return Ok(JsValue::null()) };
+        let (state, size, url) = host(|h| {
+            css::set_media_viewport(h.viewport.0, h.viewport.1);
+            let Some((src, density)) = crate::loads::image_source(&h.dom, n) else { return (0, (0.0, 0.0), String::new()) };
+            let Ok(u) = crate::loads::base(&h.dom, &h.base).join(&src) else { return (3, (0.0, 0.0), src) };
+            match crate::loads::image(h.net(), &u, density) {
+                None => (1, (0.0, 0.0), u.into()),
+                Some(Some(i)) => (2, i.natural(), u.into()),
+                Some(None) => (3, (0.0, 0.0), u.into()),
+            }
+        });
+        Ok(JsArray::from_iter([JsValue::from(state), JsValue::from(size.0.round()), JsValue::from(size.1.round()), s(&url)], ctx).into())
+    }));
+    // __settleImages(): wait for every image asked for
+    v.push(("__settleImages", |_, _, _| {
+        crate::loads::settle_images();
+        Ok(JsValue::undefined())
+    }));
+    // __module(code, address) -> a promise for the module having run
+    v.push(("__module", |_, a, ctx| {
+        let (code, at) = (str_arg(a, 0, ctx)?, str_arg(a, 1, ctx)?);
+        let url = Url::parse(&at).unwrap_or_else(|_| base());
+        let Some(loader) = ctx.downcast_module_loader::<crate::modules::Loader>() else { return Ok(JsValue::undefined()) };
+        let m = loader.parse(&code, &url, ctx)?;
+        Ok(m.load_link_evaluate(ctx).into())
     }));
     // __urlParse(href, base) -> [href, protocol, username, password, hostname, port, pathname, search, hash, origin] or null
     v.push(("__urlParse", |_, a, ctx| {
@@ -1342,7 +1413,8 @@ fn natives() -> Vec<(&'static str, Native)> {
 impl Js {
     pub fn new() -> Js {
         let console = CONSOLE.load(std::sync::atomic::Ordering::Relaxed);
-        let mut ctx = Context::default();
+        let loader = Rc::new(crate::modules::Loader::default());
+        let mut ctx = Context::builder().module_loader(loader.clone()).build().unwrap_or_default();
         // A page that never stops looping must not hang the browser.
         ctx.runtime_limits_mut().set_loop_iteration_limit(200_000_000);
         let profile = std::env::var_os("BROWSER_TRACE").is_some();
@@ -1366,7 +1438,7 @@ impl Js {
             };
             let _ = ctx.register_global_callable(JsString::from(name), 0, native);
         }
-        Js { ctx, console, start: Instant::now(), frames: HashMap::new(), linked: HashMap::new(), engines: HashMap::new(), nav: None, scroll_to: None, url_change: None, history_go: None }
+        Js { ctx, loader, console, start: Instant::now(), frames: HashMap::new(), linked: HashMap::new(), engines: HashMap::new(), nav: None, scroll_to: None, url_change: None, history_go: None }
     }
 
     /// Run `f` with the DOM made available to scripts. Returns `f`'s result and whether the DOM changed.
@@ -1448,11 +1520,39 @@ impl Js {
         out
     }
 
-    /// Run a script element's source with `document.currentScript` set.
-    pub fn run_script(&mut self, node: NodeId, src: &str, name: &str) {
-        self.call("__setCurrentScript", &[JsValue::from(node as f64)]);
-        self.exec(src, name);
-        self.call("__setCurrentScript", &[JsValue::null()]);
+    /// Run a script from the page's markup, and tell its element how that went.
+    pub fn run_page_script(&mut self, script: &crate::page::PageScript) {
+        use crate::page::ScriptKind;
+        let node = JsValue::from(script.node as f64);
+        let Some(code) = &script.code else {
+            self.report(script.url.as_str(), "could not be fetched");
+            self.call("__scriptDone", &[node, JsValue::from(false)]);
+            return;
+        };
+        match script.kind {
+            ScriptKind::ImportMap => {
+                let base = base();
+                if let Err(e) = self.loader.import_map(code, &base) {
+                    self.report("import map", &e);
+                }
+            }
+            ScriptKind::Module => {
+                self.call("__runModule", &[node, s(code), s(script.url.as_str())]);
+            }
+            ScriptKind::Classic => {
+                self.call("__setCurrentScript", &[node.clone()]);
+                self.exec(code, if script.external { script.url.as_str() } else { "inline script" });
+                self.call("__setCurrentScript", &[JsValue::null()]);
+                if script.external {
+                    self.call("__scriptDone", &[node, JsValue::from(true)]);
+                }
+            }
+        }
+    }
+
+    /// The document has been read to its end: what waited for that runs next.
+    pub fn document_read(&mut self) {
+        self.call("__documentRead", &[]);
     }
 
     /// Run an extension's content script for this page.
@@ -1491,12 +1591,27 @@ impl Js {
     /// the queue is empty or the budget runs out.
     pub fn settle(&mut self, wall_ms: f64) {
         self.call("__fireLoad", &[]);
+        // With an expression to evaluate, everything the page does may matter. For a picture it is
+        // enough that nothing has changed for a while, whatever scripts go on polling.
+        let thorough = EVAL.lock().is_ok_and(|e| e.is_some());
+        let wall_ms = if thorough { wall_ms } else { wall_ms.min(10000.0) };
         let t = Instant::now();
+        let mut changed = host(|h| std::mem::take(&mut h.dirty));
+        let mut last = 0.0;
         while t.elapsed().as_secs_f64() * 1000.0 < wall_ms {
-            if !self.call("__tick", &[]).to_boolean() {
+            let step = Instant::now();
+            let Some(now) = self.call("__tick", &[]).as_number() else { break };
+            if step.elapsed().as_millis() > 200 && std::env::var_os("BROWSER_TRACE").is_some() {
+                eprintln!("[trace] a step of {} ms at {now:.0}, {:.0} ms after load: {}", step.elapsed().as_millis(), t.elapsed().as_secs_f64() * 1000.0, self.call("__lastStep", &[]).to_string(&mut self.ctx).map(|s| s.to_std_string_lossy()).unwrap_or_default());
+            }
+            if host(|h| std::mem::take(&mut h.dirty)) {
+                changed = true;
+                last = now;
+            } else if !thorough && now - last > 3000.0 {
                 break;
             }
         }
+        host(|h| h.dirty |= changed);
         if let Some(code) = EVAL.lock().ok().and_then(|mut e| e.take()) {
             match self.ctx.eval(Source::from_bytes(code.as_bytes())) {
                 Ok(v) => println!("{}", v.to_string(&mut self.ctx).map(|s| s.to_std_string_lossy()).unwrap_or_default()),

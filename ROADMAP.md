@@ -58,13 +58,16 @@ password-manager content script) plus per-API unit tests.
 - Each tab's page runs on its own thread, so the window never waits for a page. Left: stopping a
   load that is under way (a new address waits for the running script to finish), `wheel`, touch and
   drag events, frames having their own timers.
-- Scripts that add scripts or fetch still block that page's thread: make both asynchronous.
+- Done: requests by scripts, added scripts and added images load while the page goes on. Left: a
+  module's imports are fetched one after another, on the page's thread; streaming response bodies.
 - Wrapper objects and removed nodes are never freed: add collection for both.
 - Live collections recompute on any tree change: cache per collection and invalidate narrowly.
 - Speed: Boa is an interpreter, and on heavy pages (cnn.com: about 14 s of script) it is where
   the time goes. Options are contributing to Boa, a bytecode cache, or a second engine behind the
   same binding layer. Measure with Octane and Speedometer first.
-- ES modules, dynamic `import()`, `async` scripts and `defer` ordering.
+- Done: ES modules, dynamic `import()`, import maps, `defer` and ordered added scripts. Left:
+  `async` scripts in markup run after the page is read, CSS modules, top-level `await` across a
+  timer in a module graph audit.
 - Done: `fetch`, `URL`, `FormData`, `MutationObserver`, `ResizeObserver`, `IntersectionObserver`,
   `PerformanceObserver`, storage, History API, custom elements, `Intl` (English only),
   `BroadcastChannel`. Missing: IndexedDB, cookies, Web Workers, Service Workers, WebSockets,
@@ -114,7 +117,8 @@ password-manager content script) plus per-API unit tests.
 - Done: PNG, JPEG, WebP, GIF (first frame), SVG (inline and as images; paths, basic shapes,
   `<use>`, fills and strokes). Left: animated GIF, AVIF, ICO; favicons in tabs; SVG gradients,
   text, clipping and filters.
-- Video posters and `<picture>` / `srcset` selection.
+- Done: `<picture>`, `srcset` and `sizes`. Left: video posters drawn, choosing again on resize,
+  `loading=lazy`.
 - Canvas 2D, then WebGL (through `wgpu`), then WebGPU.
 - `<audio>` and `<video>` playback, Web Audio, WebRTC.
 - Built-in PDF viewer.
