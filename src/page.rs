@@ -175,6 +175,7 @@ impl Page {
 
     pub(crate) fn build(url: &Url, html: &str, net: &mut Net, fonts: &mut Fonts, vw: f32, vh: f32, live: bool) -> Page {
         let mut timing = Timing::default();
+        fonts.new_page();
         let t = Instant::now();
         let mut dom = crate::html::parse(html);
         timing.parse_ms = ms(t);
@@ -364,6 +365,7 @@ impl Page {
         let t = Instant::now();
         style::set_container_sizes(Default::default());
         let mut styles = style::compute(&self.dom, &self.sheets, vw, vh);
+        crate::webfont::ensure(fonts, net, &self.sheets, &styles, &self.dom);
         // Container queries ask about sizes that only layout knows: lay the page out, then style it
         // again with the sizes found, until they stop changing (containers may nest).
         if self.sheets.iter().any(|s| s.rules.iter().any(|r| r.container.is_some())) {
@@ -542,6 +544,13 @@ pub(crate) fn load_sheet(src: &str, base: &Url, net: &mut Net, out: &mut Vec<Rc<
         }
     }
     // Make url() values absolute: they are relative to the stylesheet, not the document.
+    for source in sheet.fonts.iter_mut().flat_map(|f| f.sources.iter_mut()) {
+        if let crate::webfont::Source::Url(u) = source {
+            if let Ok(abs) = base.join(u) {
+                *u = abs.into();
+            }
+        }
+    }
     for rule in &mut sheet.rules {
         if let Some(decls) = Rc::get_mut(&mut rule.decls) {
             for d in decls.iter_mut() {

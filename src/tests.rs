@@ -550,3 +550,21 @@ fn script_forms_validation_and_geometry() {
         "214,64,210,10,10,true,224 true truetrue 45true45 true true notrue true 2024-03-011 50#000000true 2025-W01 1truetruetruefalse true"
     );
 }
+
+#[test]
+fn font_face_rules() {
+    use crate::webfont::Source;
+    let sheet = crate::css::parse_stylesheet(
+        "@font-face { font-family: 'My Font'; font-weight: 100 900; font-style: italic; unicode-range: U+0000-00FF, u+4??, U+1E00-1E9F;\
+           src: url(a.eot); src: local('Arial'), url(a.svg) format('svg'), url('a.woff2') format('woff2') }\
+         @font-face { font-family: nothing }\
+         u+a { color: red }",
+    );
+    assert_eq!(sheet.fonts.len(), 1);
+    let f = &sheet.fonts[0];
+    assert_eq!((f.family.as_str(), f.weight, f.italic), ("my font", (100, 900), true));
+    assert_eq!(f.sources, [Source::Local("arial".into()), Source::Url("a.woff2".into())]);
+    assert_eq!(&f.ranges[..], [(0, 0xFF), (0x400, 0x4FF), (0x1E00, 0x1E9F)]);
+    // The sibling selector after them is still a rule.
+    assert_eq!(sheet.rules.len(), 1);
+}

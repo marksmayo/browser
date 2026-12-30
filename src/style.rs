@@ -1472,7 +1472,7 @@ impl HasDeps {
 pub struct Engine {
     index: Index<'static>,
     /// Keeps alive what the index points into.
-    sheets: Vec<Rc<Stylesheet>>,
+    pub sheets: Vec<Rc<Stylesheet>>,
     cx: Ctx,
     root_style: Rc<Style>,
     sizes: HashMap<NodeId, (f32, f32)>,

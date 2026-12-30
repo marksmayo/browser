@@ -228,7 +228,10 @@ impl Host {
             let mut lbox = builder.build_root_of(root);
             if let Some(r) = &mut lbox {
                 // SAFETY: the pointer is set by `Js::enter`, which holds the unique borrow for the whole call.
-                let fonts = unsafe { &mut *self.fonts };
+                let (fonts, net) = unsafe { (&mut *self.fonts, &mut *self.net) };
+                if let Some(engine) = self.engines.get(&root) {
+                    crate::webfont::ensure(fonts, net, &engine.sheets, tree, &self.dom);
+                }
                 crate::layout::Lay::new(fonts, vw, vh).layout_root(r);
             }
             if std::env::var_os("BROWSER_TRACE").is_some() {

@@ -4,9 +4,11 @@
 //! usual file locations, and the (slow) system font scan only happens the
 //! first time a page asks for a family we cannot find that way.
 
-use ab_glyph::{Font, FontVec, GlyphId, PxScale};
+use crate::webfont::{FontRule, Source};
+use ab_glyph::{Font, FontVec, GlyphId, PxScale, VariableFont};
 use std::collections::HashMap;
 use std::path::PathBuf;
+use std::rc::Rc;
 
 pub struct Face {
     font: FontVec,
@@ -16,6 +18,9 @@ pub struct Face {
     pub line_gap: f32,
     ascii_adv: [f32; 128], // in em units
     ascii_gid: [u16; 128],
+    /// Drawn heavier or slanted, for a family that has no such face of its own.
+    bold: bool,
+    slant: bool,
 }
 
 pub struct Glyph {
@@ -26,13 +31,73 @@ pub struct Glyph {
     pub cov: Vec<u8>,
 }
 
+/// What a font-family list, weight and slant come down to: the faces to look in, character by
+/// character. Layout and paint refer to one of these by its index.
+struct Stack {
+    families: Vec<String>,
+    weight: u16,
+    italic: bool,
+    /// The faces found so far, each with the characters it is for (none: all).
+    faces: Vec<(usize, Option<Rc<[(u32, u32)]>>)>,
+    /// How many of the families have been looked up.
+    looked: usize,
+    /// The first face with a space: its metrics are the line's.
+    primary: usize,
+    ascii: [(u32, u16, f32); 128],
+    /// Where other characters were found: face, glyph and advance in em units.
+    other: HashMap<char, (u32, u16, f32)>,
+}
+
+struct WebFace {
+    rule: FontRule,
+    /// Where its data came from, once it is loaded.
+    loaded: Option<Loaded>,
+    failed: bool,
+}
+
+#[derive(Clone)]
+enum Loaded {
+    Data(String),
+    Face(usize),
+}
+
 pub struct Fonts {
-    faces: Vec<Face>,
+    faces: Vec<Option<Face>>,
+    stacks: Vec<Stack>,
+    by_stack: HashMap<(Vec<String>, u16, bool), usize>,
     by_key: HashMap<(String, bool, bool), Option<usize>>,
     by_path: HashMap<(PathBuf, u32), usize>,
     db: Option<fontdb::Database>,
     glyphs: HashMap<(u32, u16, u32), Glyph>,
     fallback: Option<usize>,
+    web: Vec<WebFace>,
+    /// Unpacked font files by URL; `None` for one that could not be used.
+    web_data: HashMap<String, Option<Vec<u8>>>,
+    /// Faces made from them, by URL, weight (of a variable font) and synthetic bold and slant.
+    web_faces: HashMap<(String, u16, bool, bool), usize>,
+    /// Blocks of 128 characters that no system font covers.
+    barren: std::collections::HashSet<u32>,
+}
+
+/// Fonts to look in for characters the page's own fonts lack.
+#[cfg(windows)]
+const FALLBACK: &[(&str, u32)] = &[
+    ("segoeui.ttf", 0), ("seguisym.ttf", 0), ("seguiemj.ttf", 0), ("msyh.ttc", 0), ("YuGothM.ttc", 0), ("malgun.ttf", 0),
+    ("Nirmala.ttc", 0), ("Nirmala.ttf", 0), ("LeelawUI.ttf", 0), ("ebrima.ttf", 0), ("gadugi.ttf", 0), ("mmrtext.ttf", 0), ("himalaya.ttf", 0),
+];
+#[cfg(target_os = "macos")]
+const FALLBACK: &[(&str, u32)] = &[
+    ("Supplemental/Arial Unicode.ttf", 0), ("Apple Symbols.ttf", 0), ("PingFang.ttc", 0), ("Hiragino Sans GB.ttc", 0), ("AppleSDGothicNeo.ttc", 0),
+];
+#[cfg(not(any(windows, target_os = "macos")))]
+const FALLBACK: &[(&str, u32)] = &[
+    ("truetype/dejavu/DejaVuSans.ttf", 0), ("opentype/noto/NotoSansCJK-Regular.ttc", 0), ("truetype/noto/NotoSansSymbols2-Regular.ttf", 0),
+    ("truetype/noto/NotoSansArabic-Regular.ttf", 0), ("truetype/noto/NotoSansDevanagari-Regular.ttf", 0), ("truetype/noto/NotoSansThai-Regular.ttf", 0),
+];
+
+/// Characters that take no space and are never drawn.
+fn invisible(c: char) -> bool {
+    matches!(c as u32, 0..=0x1F | 0x7F..=0x9F | 0xAD | 0x200B..=0x200F | 0x202A..=0x202E | 0x2060..=0x206F | 0xFE00..=0xFE0F | 0xFEFF)
 }
 
 const SERIF: &[&str] = &["times new roman", "liberation serif", "dejavu serif", "noto serif", "times", "georgia"];
@@ -89,11 +154,31 @@ fn font_dir() -> PathBuf {
 
 impl Fonts {
     pub fn new() -> Fonts {
-        Fonts { faces: Vec::new(), by_key: HashMap::new(), by_path: HashMap::new(), db: None, glyphs: HashMap::new(), fallback: None }
+        Fonts {
+            faces: Vec::new(),
+            stacks: Vec::new(),
+            by_stack: HashMap::new(),
+            by_key: HashMap::new(),
+            by_path: HashMap::new(),
+            db: None,
+            glyphs: HashMap::new(),
+            fallback: None,
+            web: Vec::new(),
+            web_data: HashMap::new(),
+            web_faces: HashMap::new(),
+            barren: Default::default(),
+        }
     }
 
     fn add_face(&mut self, data: Vec<u8>, index: u32) -> Option<usize> {
-        let font = FontVec::try_from_vec_and_index(data, index).ok()?;
+        self.add_face_with(data, index, None, false, false)
+    }
+
+    fn add_face_with(&mut self, data: Vec<u8>, index: u32, weight: Option<u16>, bold: bool, slant: bool) -> Option<usize> {
+        let mut font = FontVec::try_from_vec_and_index(data, index).ok()?;
+        if let Some(w) = weight {
+            font.set_variation(b"wght", w as f32);
+        }
         let upm = font.units_per_em().unwrap_or(1000.0);
         let mut ascii_adv = [0.0; 128];
         let mut ascii_gid = [0u16; 128];
@@ -110,8 +195,15 @@ impl Fonts {
             font,
             ascii_adv,
             ascii_gid,
+            bold,
+            slant,
         };
-        self.faces.push(face);
+        // Reuse the place of a face an earlier page left behind.
+        if let Some(i) = self.faces.iter().position(|f| f.is_none()) {
+            self.faces[i] = Some(face);
+            return Some(i);
+        }
+        self.faces.push(Some(face));
         Some(self.faces.len() - 1)
     }
 
@@ -160,13 +252,38 @@ impl Fonts {
         found
     }
 
-    /// Resolve a CSS font-family list to a face index.
-    pub fn resolve(&mut self, families: &[String], weight: u16, italic: bool) -> usize {
+    /// The system face for one CSS family name, generic families included.
+    fn system_face(&mut self, fam: &str, weight: u16, italic: bool) -> Option<usize> {
         let bold = weight >= 600;
-        for fam in families {
-            let list: &[&str] = match fam.as_str() {
+        // Segoe UI has more weights than the usual two.
+        #[cfg(windows)]
+        if matches!(fam, "segoe ui" | "system-ui" | "ui-sans-serif") {
+            let file = match (weight, italic) {
+                (..=300, false) => "segoeuil.ttf",
+                (..=300, true) => "seguili.ttf",
+                (600..=650, false) => "seguisb.ttf",
+                (600..=650, true) => "seguisbi.ttf",
+                (800.., false) => "seguibl.ttf",
+                (800.., true) => "seguibli.ttf",
+                _ => "",
+            };
+            if let Some(i) = Some(file).filter(|f| !f.is_empty()).and_then(|f| self.load_path(font_dir().join(f), 0)) {
+                return Some(i);
+            }
+        }
+        // Names that only mean something on a Mac: no need to search the system for them.
+        #[cfg(not(target_os = "macos"))]
+        if matches!(fam, "-apple-system" | "blinkmacsystemfont") {
+            return None;
+        }
+        {
+            let list: &[&str] = match fam {
                 "serif" => SERIF,
-                "sans-serif" | "system-ui" | "ui-sans-serif" | "-apple-system" | "blinkmacsystemfont" => SANS,
+                "sans-serif" => SANS,
+                // The interface font: Segoe UI on Windows.
+                #[cfg(target_os = "macos")]
+                "-apple-system" | "blinkmacsystemfont" => SANS,
+                "system-ui" | "ui-sans-serif" => &["segoe ui", "cantarell", "ubuntu", "arial", "liberation sans", "dejavu sans"],
                 "monospace" | "ui-monospace" => MONO,
                 "cursive" | "fantasy" => SANS,
                 "helvetica" => &["helvetica", "arial", "liberation sans", "dejavu sans"],
@@ -176,16 +293,21 @@ impl Fonts {
             };
             if list.is_empty() {
                 if let Some(i) = self.find_named(fam, bold, italic) {
-                    return i;
+                    return Some(i);
                 }
             } else {
                 for cand in list {
                     if let Some(i) = self.find_named(cand, bold, italic) {
-                        return i;
+                        return Some(i);
                     }
                 }
             }
         }
+        None
+    }
+
+    /// The face used when no family in the list exists.
+    fn default_face(&mut self, bold: bool, italic: bool) -> usize {
         for cand in SERIF.iter().chain(SANS) {
             if let Some(i) = self.find_named(cand, bold, italic) {
                 return i;
@@ -212,59 +334,402 @@ impl Fonts {
         panic!("no usable fonts found on this system");
     }
 
-    pub fn face(&self, i: usize) -> &Face {
-        &self.faces[i]
+    // ── web fonts ──
+
+    /// Forget the last page's web fonts and everything resolved for it.
+    pub fn new_page(&mut self) {
+        let gone: Vec<usize> = self.web_faces.drain().map(|(_, i)| i).collect();
+        if !gone.is_empty() {
+            self.glyphs.retain(|k, _| !gone.contains(&(k.0 as usize)));
+            for i in gone {
+                self.faces[i] = None;
+            }
+        }
+        self.web.clear();
+        self.web_data.clear();
+        self.stacks.clear();
+        self.by_stack.clear();
     }
 
-    pub fn advance(&self, face: usize, px: f32, ch: char) -> f32 {
-        let f = &self.faces[face];
-        if (ch as u32) < 128 && ch >= ' ' {
-            return f.ascii_adv[ch as usize] * px;
+    /// Set the page's `@font-face` rules, keeping what is loaded.
+    pub fn set_web(&mut self, rules: Vec<FontRule>) {
+        if self.web.len() == rules.len() && self.web.iter().zip(&rules).all(|(w, r)| w.rule == *r) {
+            return;
+        }
+        let mut old = std::mem::take(&mut self.web);
+        self.web = rules
+            .into_iter()
+            .map(|rule| match old.iter().position(|w| w.rule == rule) {
+                Some(i) => old.swap_remove(i),
+                None => WebFace { rule, loaded: None, failed: false },
+            })
+            .collect();
+        // Text laid out before keeps the stacks it refers to; new lookups make new ones.
+        self.by_stack.clear();
+    }
+
+    /// The `@font-face` rules of a family that best match a weight and slant.
+    fn web_matches(&self, family: &str, weight: u16, italic: bool) -> Vec<usize> {
+        let all: Vec<usize> = (0..self.web.len()).filter(|&i| self.web[i].rule.family == family).collect();
+        let slanted = all.iter().any(|&i| self.web[i].rule.italic == italic);
+        let styled = all.into_iter().filter(|&i| !slanted || self.web[i].rule.italic == italic);
+        // How far a face's weight is from the one asked for, in the order CSS prefers them.
+        let distance = |(lo, hi): (u16, u16)| -> u32 {
+            let (w, lo, hi) = (weight as u32, lo as u32, hi as u32);
+            if lo <= w && w <= hi {
+                return 0;
+            }
+            let (above, gap) = if lo > w { (true, lo - w) } else { (false, w - hi) };
+            let first = match w {
+                400..=500 => above && lo <= 500,
+                0..=399 => !above,
+                _ => above,
+            };
+            let second = (400..=500).contains(&w) && !above;
+            gap + if first { 0 } else if second { 1000 } else { 2000 }
+        };
+        let mut best = u32::MAX;
+        let mut out = Vec::new();
+        for i in styled {
+            let d = distance(self.web[i].rule.weight);
+            if d < best {
+                best = d;
+                out.clear();
+            }
+            if d == best {
+                out.push(i);
+            }
+        }
+        // Where ranges overlap, the rule that comes last wins.
+        out.reverse();
+        out
+    }
+
+    /// The faces still to be loaded for text in these families: ASCII, and the characters given.
+    pub fn web_needed(&self, families: &[String], weight: u16, italic: bool, chars: &std::collections::HashSet<char>, out: &mut Vec<usize>) {
+        for fam in families {
+            for i in self.web_matches(fam, weight, italic) {
+                let w = &self.web[i];
+                let needed = w.rule.ranges.is_empty() || w.rule.ranges.iter().any(|&(a, b)| (a <= 0x7E && b >= 0x21) || chars.iter().any(|&c| (a..=b).contains(&(c as u32))));
+                if needed && w.loaded.is_none() && !w.failed {
+                    out.push(i);
+                }
+            }
+        }
+    }
+
+    pub fn web_source(&self, i: usize, n: usize) -> Option<Source> {
+        self.web[i].rule.sources.get(n).cloned()
+    }
+
+    /// Whether a font file has been fetched, and if so whether it can be used.
+    pub fn web_known(&self, url: &str) -> Option<bool> {
+        self.web_data.get(url).map(|d| d.is_some())
+    }
+
+    pub fn remember(&mut self, url: String, data: Option<Vec<u8>>) {
+        let good = data.filter(|d| ab_glyph::FontRef::try_from_slice_and_index(d, 0).is_ok());
+        self.web_data.insert(url, good);
+    }
+
+    /// Settle a web face: its data came from `url`, or it cannot be loaded.
+    pub fn provide(&mut self, i: usize, url: Option<String>) {
+        self.web[i].failed = url.is_none();
+        self.web[i].loaded = url.map(Loaded::Data);
+        self.by_stack.clear();
+    }
+
+    /// Settle a web face with a font installed on the system, if there is one of that name.
+    pub fn provide_local(&mut self, i: usize, name: &str) -> bool {
+        let rule = &self.web[i].rule;
+        let (bold, italic) = (rule.weight.0 >= 600, rule.italic);
+        let found = self.find_named(name, bold, italic);
+        if let Some(f) = found {
+            self.web[i].loaded = Some(Loaded::Face(f));
+            self.by_stack.clear();
+        }
+        found.is_some()
+    }
+
+    /// The face for a loaded web font at a weight and slant.
+    fn web_face(&mut self, i: usize, weight: u16, italic: bool) -> Option<usize> {
+        let w = &self.web[i];
+        let url = match w.loaded.clone()? {
+            Loaded::Face(f) => return Some(f),
+            Loaded::Data(url) => url,
+        };
+        let (lo, hi) = w.rule.weight;
+        let variation = (lo != hi).then(|| weight.clamp(lo, hi));
+        let bold = weight >= 600 && hi < 600;
+        let slant = italic && !w.rule.italic;
+        let key = (url, variation.unwrap_or(0), bold, slant);
+        if let Some(&f) = self.web_faces.get(&key) {
+            return Some(f);
+        }
+        let data = self.web_data.get(&key.0)?.clone()?;
+        let f = self.add_face_with(data, 0, variation, bold, slant)?;
+        self.web_faces.insert(key, f);
+        Some(f)
+    }
+
+    // ── lookup ──
+
+    /// Resolve a CSS font-family list to a stack of faces.
+    pub fn resolve(&mut self, families: &[String], weight: u16, italic: bool) -> usize {
+        // System families come in few weights, so there is no need to tell the others apart.
+        let weight = if !self.web.is_empty() {
+            weight
+        } else {
+            match weight {
+                0..=300 => 300,
+                301..=599 => 400,
+                600..=650 => 600,
+                651..=799 => 700,
+                _ => 900,
+            }
+        };
+        let key = (families.to_vec(), weight, italic);
+        if let Some(&i) = self.by_stack.get(&key) {
+            return i;
+        }
+        let mut stack = Stack { families: families.to_vec(), weight, italic, faces: Vec::new(), looked: 0, primary: usize::MAX, ascii: [(u32::MAX, 0, 0.0); 128], other: HashMap::new() };
+        // Look through the families until every ASCII character has a glyph.
+        let mut missing = 95;
+        while missing > 0 && self.look_further(&mut stack) {
+            missing = self.fill_ascii(&mut stack);
+        }
+        if stack.primary == usize::MAX || missing > 0 {
+            let f = self.default_face(weight >= 600, italic);
+            stack.faces.push((f, None));
+            self.fill_ascii(&mut stack);
+            if stack.primary == usize::MAX {
+                stack.primary = f;
+            }
+        }
+        for c in 32..127 {
+            if stack.ascii[c].0 == u32::MAX {
+                stack.ascii[c] = (stack.primary as u32, 0, self.faces[stack.primary].as_ref().map_or(0.0, |f| f.ascii_adv[c]));
+            }
+        }
+        self.stacks.push(stack);
+        self.by_stack.insert(key, self.stacks.len() - 1);
+        self.stacks.len() - 1
+    }
+
+    /// Add the faces of the next family in the list. False when there are no more.
+    fn look_further(&mut self, stack: &mut Stack) -> bool {
+        let Some(fam) = stack.families.get(stack.looked).cloned() else { return false };
+        stack.looked += 1;
+        let web = self.web_matches(&fam, stack.weight, stack.italic);
+        if web.is_empty() {
+            if let Some(f) = self.system_face(&fam, stack.weight, stack.italic) {
+                stack.faces.push((f, None));
+            }
+        }
+        for i in web {
+            if let Some(f) = self.web_face(i, stack.weight, stack.italic) {
+                let ranges = self.web[i].rule.ranges.clone();
+                stack.faces.push((f, (!ranges.is_empty()).then_some(ranges)));
+            }
+        }
+        true
+    }
+
+    /// Find the ASCII characters among the stack's faces; returns how many are missing.
+    fn fill_ascii(&self, stack: &mut Stack) -> usize {
+        let mut missing = 0;
+        for c in 32..127usize {
+            if stack.ascii[c].0 != u32::MAX {
+                continue;
+            }
+            let hit = stack.faces.iter().find_map(|(f, ranges)| {
+                let face = self.faces[*f].as_ref()?;
+                (face.ascii_gid[c] != 0 && in_ranges(ranges, c as u32)).then(|| (*f as u32, face.ascii_gid[c], face.ascii_adv[c]))
+            });
+            match hit {
+                Some(h) => {
+                    if c == 32 && stack.primary == usize::MAX {
+                        stack.primary = h.0 as usize;
+                    }
+                    stack.ascii[c] = h;
+                }
+                None => missing += 1,
+            }
+        }
+        missing
+    }
+
+    fn glyph_in(&self, f: usize, ch: char) -> Option<(u32, u16, f32)> {
+        let face = self.faces[f].as_ref()?;
+        let g = face.font.glyph_id(ch);
+        (g.0 != 0).then(|| (f as u32, g.0, face.font.h_advance_unscaled(g) / face.upm))
+    }
+
+    /// The face, glyph and advance (in em units) for a character.
+    #[inline]
+    fn find(&mut self, stack: usize, ch: char) -> (u32, u16, f32) {
+        let c = ch as usize;
+        if (32..127).contains(&c) {
+            return self.stacks[stack].ascii[c];
         }
         if ch == '\u{A0}' {
-            return f.ascii_adv[32] * px;
+            return self.stacks[stack].ascii[32];
         }
-        f.font.h_advance_unscaled(f.font.glyph_id(ch)) / f.upm * px
+        if let Some(&hit) = self.stacks[stack].other.get(&ch) {
+            return hit;
+        }
+        let hit = self.find_slow(stack, ch);
+        self.stacks[stack].other.insert(ch, hit);
+        hit
     }
 
-    pub fn measure(&self, face: usize, px: f32, text: &str) -> f32 {
-        let f = &self.faces[face];
+    fn find_slow(&mut self, stack: usize, ch: char) -> (u32, u16, f32) {
+        let primary = self.stacks[stack].primary;
+        if invisible(ch) {
+            return (primary as u32, 0, 0.0);
+        }
+        let mut seen = 0;
+        loop {
+            while let Some((f, ranges)) = self.stacks[stack].faces.get(seen) {
+                seen += 1;
+                if in_ranges(ranges, ch as u32) {
+                    if let Some(hit) = self.glyph_in(*f, ch) {
+                        return hit;
+                    }
+                }
+            }
+            // The rest of the page's own list, then fonts the system has for other scripts.
+            let mut s = std::mem::replace(&mut self.stacks[stack], Stack { families: Vec::new(), weight: 400, italic: false, faces: Vec::new(), looked: 0, primary, ascii: [(0, 0, 0.0); 128], other: HashMap::new() });
+            let more = self.look_further(&mut s);
+            self.stacks[stack] = s;
+            if !more {
+                break;
+            }
+        }
+        // Private-use characters mean nothing outside the font they were made for.
+        let private = matches!(ch as u32, 0xE000..=0xF8FF | 0xF0000..);
+        let block = ch as u32 >> 7;
+        if !private && !self.barren.contains(&block) {
+            for (name, index) in FALLBACK {
+                if let Some(hit) = self.load_path(font_dir().join(name), *index).and_then(|f| self.glyph_in(f, ch)) {
+                    return hit;
+                }
+            }
+            #[cfg(not(windows))]
+            {
+                let db = self.db.get_or_insert_with(system_fonts);
+                let ids: Vec<fontdb::ID> = db.faces().map(|f| f.id).collect();
+                for id in ids {
+                    let has = db.with_face_data(id, |d, i| ab_glyph::FontRef::try_from_slice_and_index(d, i).is_ok_and(|f| f.glyph_id(ch).0 != 0));
+                    let source = db.face(id).map(|f| (f.source.clone(), f.index));
+                    if let (Some(true), Some((fontdb::Source::File(p), index))) = (has, source) {
+                        if let Some(hit) = self.load_path(p, index).and_then(|f| self.glyph_in(f, ch)) {
+                            return hit;
+                        }
+                        break;
+                    }
+                }
+            }
+            self.barren.insert(block);
+        }
+        let adv = self.faces[primary].as_ref().map_or(0.5, |f| f.font.h_advance_unscaled(GlyphId(0)) / f.upm);
+        (primary as u32, 0, adv)
+    }
+
+    /// The face whose metrics a stack's lines take.
+    pub fn face(&self, stack: usize) -> &Face {
+        self.faces[self.stacks[stack].primary].as_ref().expect("the face of a live stack")
+    }
+
+    pub fn advance(&mut self, stack: usize, px: f32, ch: char) -> f32 {
+        self.find(stack, ch).2 * px
+    }
+
+    pub fn measure(&mut self, stack: usize, px: f32, text: &str) -> f32 {
         let mut w = 0.0;
         for ch in text.chars() {
-            if (ch as u32) < 128 {
-                w += f.ascii_adv[ch as usize];
-            } else if ch == '\u{A0}' {
-                w += f.ascii_adv[32];
-            } else {
-                w += f.font.h_advance_unscaled(f.font.glyph_id(ch)) / f.upm;
-            }
+            w += self.find(stack, ch).2;
         }
         w * px
     }
 
     /// Rasterise (or fetch from cache) the glyph for `ch` at `px` em size.
-    pub fn glyph(&mut self, face: usize, px: f32, ch: char) -> &Glyph {
-        let f = &self.faces[face];
-        let gid = if (ch as u32) < 128 && ch >= ' ' { f.ascii_gid[ch as usize] } else { f.font.glyph_id(ch).0 };
-        let key = (face as u32, gid, px.to_bits());
+    pub fn glyph(&mut self, stack: usize, px: f32, ch: char) -> &Glyph {
+        let (face, gid, adv) = self.find(stack, ch);
+        let key = (face, gid, px.to_bits());
+        let blank = adv == 0.0 && gid == 0;
+        let faces = &self.faces;
         self.glyphs.entry(key).or_insert_with(|| {
+            let empty = Glyph { w: 0, h: 0, left: 0, top: 0, cov: Vec::new() };
+            let Some(f) = faces[face as usize].as_ref().filter(|_| !blank) else { return empty };
             let scale = PxScale::from(px * f.font.height_unscaled() / f.upm);
             let g = GlyphId(gid).with_scale_and_position(scale, ab_glyph::point(0.0, 0.0));
-            match f.font.outline_glyph(g) {
-                Some(o) => {
-                    let b = o.px_bounds();
-                    let (w, h) = (b.width().ceil() as usize, b.height().ceil() as usize);
-                    let mut cov = vec![0u8; w * h];
-                    o.draw(|x, y, c| {
-                        let i = y as usize * w + x as usize;
-                        if i < cov.len() {
-                            cov[i] = (c.clamp(0.0, 1.0) * 255.0 + 0.5) as u8;
+            let outlined = if f.slant {
+                f.font.outline(GlyphId(gid)).map(|mut o| {
+                    // Lean to the right by about 14 degrees, as browsers do.
+                    let lean = |p: &mut ab_glyph::Point| p.x += p.y * 0.25;
+                    for c in &mut o.curves {
+                        match c {
+                            ab_glyph::OutlineCurve::Line(a, b) => [a, b].into_iter().for_each(lean),
+                            ab_glyph::OutlineCurve::Quad(a, b, c) => [a, b, c].into_iter().for_each(lean),
+                            ab_glyph::OutlineCurve::Cubic(a, b, c, d) => [a, b, c, d].into_iter().for_each(lean),
                         }
-                    });
-                    Glyph { w, h, left: b.min.x.floor() as i32, top: b.min.y.floor() as i32, cov }
+                    }
+                    let h = (o.bounds.max.y.abs().max(o.bounds.min.y.abs())) * 0.25;
+                    o.bounds.min.x -= h;
+                    o.bounds.max.x += h;
+                    let k = f.font.as_scaled(scale);
+                    use ab_glyph::ScaleFont;
+                    ab_glyph::OutlinedGlyph::new(g, o, ab_glyph::PxScaleFactor { horizontal: k.h_scale_factor(), vertical: k.v_scale_factor() })
+                })
+            } else {
+                f.font.outline_glyph(g)
+            };
+            let Some(o) = outlined else { return empty };
+            let b = o.px_bounds();
+            let (w, h) = (b.width().ceil() as usize, b.height().ceil() as usize);
+            let mut cov = vec![0u8; w * h];
+            o.draw(|x, y, c| {
+                let i = y as usize * w + x as usize;
+                if i < cov.len() {
+                    cov[i] = (c.clamp(0.0, 1.0) * 255.0 + 0.5) as u8;
                 }
-                None => Glyph { w: 0, h: 0, left: 0, top: 0, cov: Vec::new() },
+            });
+            let (left, top) = (b.min.x.floor() as i32, b.min.y.floor() as i32);
+            if !f.bold || w == 0 {
+                return Glyph { w, h, left, top, cov };
             }
+            // Thicken the strokes sideways by about a twenty-fourth of the size.
+            let extra = (px / 24.0).max(0.5);
+            let (whole, part) = (extra.floor() as usize, extra.fract());
+            let wide = w + whole + 1;
+            let mut out = vec![0u8; wide * h];
+            for y in 0..h {
+                for x in 0..w {
+                    let c = cov[y * w + x];
+                    if c == 0 {
+                        continue;
+                    }
+                    for k in 0..=whole + 1 {
+                        let v = if k <= whole { c } else { (c as f32 * part) as u8 };
+                        if let Some(d) = out[y * wide..(y + 1) * wide].get_mut(x + k) {
+                            *d = (*d).max(v);
+                        }
+                    }
+                }
+            }
+            Glyph { w: wide, h, left, top, cov: out }
         })
     }
+}
+
+fn in_ranges(ranges: &Option<Rc<[(u32, u32)]>>, c: u32) -> bool {
+    ranges.as_ref().is_none_or(|r| r.iter().any(|&(a, b)| (a..=b).contains(&c)))
+}
+
+#[cfg(not(windows))]
+fn system_fonts() -> fontdb::Database {
+    let mut db = fontdb::Database::new();
+    db.load_system_fonts();
+    db
 }

@@ -17,6 +17,7 @@ mod paint;
 mod shell;
 mod style;
 mod tabhost;
+mod webfont;
 #[cfg(test)]
 mod tests;
 mod xml;

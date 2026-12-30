@@ -35,6 +35,8 @@ struct Lexer<'a> {
     s: &'a str,
     b: &'a [u8],
     i: usize,
+    /// Inside a `unicode-range` descriptor, whose "U+26" values are not ordinary tokens.
+    range: bool,
 }
 
 fn is_name_start(c: u8) -> bool {
@@ -45,7 +47,7 @@ fn is_name(c: u8) -> bool {
 }
 
 pub fn tokenize(s: &str) -> Vec<Tok> {
-    let mut lx = Lexer { s, b: s.as_bytes(), i: 0 };
+    let mut lx = Lexer { s, b: s.as_bytes(), i: 0, range: false };
     lx.list(0)
 }
 
@@ -286,6 +288,7 @@ impl<'a> Lexer<'a> {
                 b'{' => {
                     self.i += 1;
                     out.push(Tok::Curly(self.list(b'}')));
+                    self.range = false;
                 }
                 b'[' => {
                     self.i += 1;
@@ -301,6 +304,7 @@ impl<'a> Lexer<'a> {
                 }
                 b';' => {
                     self.i += 1;
+                    self.range = false;
                     out.push(Tok::Semi);
                 }
                 b',' => {
@@ -322,6 +326,14 @@ impl<'a> Lexer<'a> {
                 b'-' if self.s[self.i..].starts_with("-->") => {
                     self.i += 3;
                     out.push(Tok::Ws);
+                }
+                b'u' | b'U' if self.range && self.peek(1) == b'+' => {
+                    let start = self.i;
+                    self.i += 2;
+                    while self.peek(0).is_ascii_hexdigit() || matches!(self.peek(0), b'?' | b'-') {
+                        self.i += 1;
+                    }
+                    out.push(Tok::Ident(self.s[start..self.i].to_ascii_lowercase()));
                 }
                 _ if self.starts_number() => out.push(self.number()),
                 _ if self.starts_ident(0) => {
@@ -349,6 +361,7 @@ impl<'a> Lexer<'a> {
                             out.push(Tok::Function(name.to_ascii_lowercase(), self.list(b')')));
                         }
                     } else {
+                        self.range |= name.eq_ignore_ascii_case("unicode-range");
                         out.push(Tok::Ident(name));
                     }
                 }
@@ -2546,6 +2559,8 @@ pub struct Stylesheet {
     /// Cascade layer names, in the order they were first named.
     pub layers: Vec<String>,
     pub properties: Vec<Property>,
+    /// The `@font-face` rules.
+    pub fonts: Vec<crate::webfont::FontRule>,
 }
 
 /// Parse the contents of a declaration block (or a style attribute).
@@ -2937,7 +2952,11 @@ fn group_rule(name: &str, prelude: &[Tok], body: Option<&Vec<Tok>>, sheet: &mut 
             CONTAINERS.with(|c| *c.borrow_mut() = outer);
             return;
         }
-        // @scope, @starting-style, @keyframes, @font-face, @page and the rest: not applied.
+        "font-face" => {
+            sheet.fonts.extend(body.and_then(|b| crate::webfont::parse_rule(b)));
+            return;
+        }
+        // @scope, @starting-style, @keyframes, @page and the rest: not applied.
         _ => false,
     };
     let Some(body) = body else { return };

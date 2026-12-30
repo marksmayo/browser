@@ -22,8 +22,8 @@ impl Resource {
 
 #[derive(Default)]
 pub struct Net {
-    /// Created on first network use so local pages pay no TLS set-up cost.
-    agent: Option<ureq::Agent>,
+    /// How long a request may take, when shorter than usual.
+    pub patience: Option<Duration>,
     /// Responses fetched ahead of time (see `prefetch`), each handed out once.
     pub warm: std::collections::HashMap<String, Resource>,
 }
@@ -67,6 +67,21 @@ pub fn prefetch(url: &Url) -> std::collections::HashMap<String, Resource> {
     });
     out.extend(done.into_inner().unwrap());
     out
+}
+
+/// The connections every page and worker shares. Made on first network use, so local pages pay no
+/// TLS set-up cost.
+fn agent() -> &'static ureq::Agent {
+    static AGENT: std::sync::OnceLock<ureq::Agent> = std::sync::OnceLock::new();
+    AGENT.get_or_init(|| {
+        ureq::AgentBuilder::new()
+            .timeout_connect(Duration::from_secs(10))
+            .timeout(Duration::from_secs(30))
+            .max_idle_connections(64)
+            .max_idle_connections_per_host(12)
+            .user_agent("Mozilla/5.0 (compatible; browser/0.1)")
+            .build()
+    })
 }
 
 const MAX_BODY: u64 = 64 * 1024 * 1024;
@@ -156,14 +171,10 @@ impl Net {
                 Ok(Resource::local(bytes, if mime.is_empty() { "text/plain".into() } else { mime.to_ascii_lowercase() }, url))
             }
             "http" | "https" => {
-                let agent = self.agent.get_or_insert_with(|| {
-                    ureq::AgentBuilder::new()
-                        .timeout_connect(Duration::from_secs(10))
-                        .timeout(Duration::from_secs(30))
-                        .user_agent("Mozilla/5.0 (compatible; browser/0.1)")
-                        .build()
-                });
-                let mut req = agent.request(method, url.as_str());
+                let mut req = agent().request(method, url.as_str());
+                if let Some(t) = self.patience {
+                    req = req.timeout(t);
+                }
                 for (k, v) in headers {
                     req = req.set(k, v);
                 }

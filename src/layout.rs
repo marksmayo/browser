@@ -1005,7 +1005,7 @@ pub struct Lay<'a> {
     pub fonts: &'a mut Fonts,
     pub vw: f32,
     pub vh: f32,
-    font_cache: HashMap<(usize, bool, bool), usize>,
+    font_cache: HashMap<(usize, u16, bool), usize>,
 }
 
 impl<'a> Lay<'a> {
@@ -1014,7 +1014,7 @@ impl<'a> Lay<'a> {
     }
 
     pub fn font_for(&mut self, st: &Style) -> usize {
-        let key = (Rc::as_ptr(&st.font_family) as *const u8 as usize, st.font_weight >= 600, st.italic);
+        let key = (Rc::as_ptr(&st.font_family) as *const u8 as usize, st.font_weight, st.italic);
         if let Some(&f) = self.font_cache.get(&key) {
             return f;
         }
