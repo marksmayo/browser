@@ -192,6 +192,59 @@ impl Vm {
         }
         Ok(())
     }
+    /// Where an element is, if there is one. Answers what kind it is, too.
+    #[inline(always)]
+    fn element(o: Gc<Obj>, i: usize) -> Option<(Kind, *mut u8)> {
+        let t = o.typed()?;
+        let b = t.buffer.buffer()?;
+        let (size, room) = (t.kind.size(), b.bytes.len());
+        // A view that reaches out of its buffer has no elements at all.
+        let fits = match t.len {
+            Some(n) => i < n && t.offset + n * size <= room,
+            None => t.offset + (i + 1) * size <= room,
+        };
+        (fits && !b.detached).then(|| (t.kind, unsafe { b.bytes.as_mut_ptr().add(t.offset + i * size) }))
+    }
+    /// An element of a typed array the quick way; nothing if there is none, or no quick way.
+    #[inline(always)]
+    pub fn quick_get(o: Gc<Obj>, i: u32) -> Option<Value> {
+        let (k, p) = Vm::element(o, i as usize)?;
+        // The place was checked, and need not be even.
+        unsafe {
+            Some(match k {
+                U8 | U8C => Value::int(*p as i32),
+                I8 => Value::int(*p as i8 as i32),
+                I16 => Value::int((p as *const i16).read_unaligned() as i32),
+                U16 => Value::int((p as *const u16).read_unaligned() as i32),
+                I32 => Value::int((p as *const i32).read_unaligned()),
+                U32 => Value::num((p as *const u32).read_unaligned() as f64),
+                F32 => Value::num((p as *const f32).read_unaligned() as f64),
+                F64 => Value::num((p as *const f64).read_unaligned()),
+                F16 | I64 | U64 => return None,
+            })
+        }
+    }
+    /// The same for writing; answers whether it is done.
+    #[inline(always)]
+    pub fn quick_set(o: Gc<Obj>, i: u32, v: Value) -> bool {
+        if !v.is_num() {
+            return false;
+        }
+        let Some((k, p)) = Vm::element(o, i as usize) else { return false };
+        let n = || if v.is_int() { v.as_int() } else { to_int32(v.as_num()) };
+        unsafe {
+            match k {
+                U8 | I8 => *p = n() as u8,
+                I16 | U16 => (p as *mut i16).write_unaligned(n() as i16),
+                I32 | U32 => (p as *mut i32).write_unaligned(n()),
+                F32 => (p as *mut f32).write_unaligned(v.as_num() as f32),
+                F64 => (p as *mut f64).write_unaligned(v.as_num()),
+                U8C if v.is_int() => *p = v.as_int().clamp(0, 255) as u8,
+                U8C | F16 | I64 | U64 => return false,
+            }
+        }
+        true
+    }
     pub fn typed_len(&self, o: Gc<Obj>) -> Option<usize> {
         o.typed()?.count()
     }

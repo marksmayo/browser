@@ -1389,6 +1389,11 @@ impl Vm {
                                         r!(d) = v;
                                         continue;
                                     }
+                                } else if p.class == Class::Typed {
+                                    if let Some(v) = Vm::quick_get(p, i.as_int() as u32) {
+                                        r!(d) = v;
+                                        continue;
+                                    }
                                 }
                             }
                             let v = t!(self.get_elem(o, i));
@@ -1411,6 +1416,8 @@ impl Vm {
                                             continue;
                                         }
                                     }
+                                } else if p.class == Class::Typed && Vm::quick_set(p, i.as_int() as u32, r!(x)) {
+                                    continue;
                                 }
                             }
                             t!(self.set_elem(o, i, r!(x), (*(*fp).code).strict));
