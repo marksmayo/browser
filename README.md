@@ -31,13 +31,13 @@ repository. It runs on Windows, macOS and Linux as a single small executable.
 
 ## Podium
 
-<p align="center"><img alt="1. Chrome, 55 gold; 2. Edge, 52 gold; 3. Firefox, 51 gold; 4. browser (ours), 39 gold" src="docs/podium.svg" width="860"></p>
+<p align="center"><img alt="1. Chrome, 56 gold; 2. Edge, 52 gold; 3. Firefox, 50 gold; 4. browser (ours), 39 gold" src="docs/podium.svg" width="860"></p>
 
 | Place | Browser | 🥇 Gold | 🥈 Silver | 🥉 Bronze | Total |
 |---:|---|---:|---:|---:|---:|
-| 1 | Chrome | 55 | 33 | 6 | 94 |
+| 1 | Chrome | 56 | 32 | 6 | 94 |
 | 2 | Edge | 52 | 8 | 5 | 65 |
-| 3 | Firefox | 51 | 10 | 31 | 92 |
+| 3 | Firefox | 50 | 11 | 31 | 92 |
 | 4 | browser (ours) | 39 | 27 | 0 | 66 |
 
 Placings count the medals of every event on this page, ordered by golds, then silvers, then bronzes. Where they come from (🥇 / 🥈 / 🥉):
@@ -47,10 +47,10 @@ Placings count the medals of every event on this page, ordered by golds, then si
 | Speed | 0 / 13 / 1 | 0 / 0 / 0 | 0 / 1 / 13 | 14 / 0 / 0 |
 | Memory | 0 / 13 / 1 | 0 / 0 / 0 | 0 / 1 / 13 | 14 / 0 / 0 |
 | Footprint | 0 / 2 / 2 | 0 / 0 / 2 | 0 / 2 / 0 | 4 / 0 / 0 |
-| Popular sites | 0 / 1 / 2 | 0 / 0 / 3 | 3 / 0 / 0 | 0 / 2 / 0 |
+| Popular sites | 1 / 0 / 2 | 0 / 0 / 3 | 2 / 1 / 0 | 0 / 2 / 0 |
 | Conformance | 7 / 2 / 0 | 3 / 6 / 0 | 2 / 1 / 5 | 1 / 0 / 0 |
 | Features | 48 / 2 / 0 | 49 / 2 / 0 | 46 / 5 / 0 | 6 / 25 / 0 |
-| **All events** | **55 / 33 / 6** | **52 / 8 / 5** | **51 / 10 / 31** | **39 / 27 / 0** |
+| **All events** | **56 / 32 / 6** | **52 / 8 / 5** | **50 / 11 / 31** | **39 / 27 / 0** |
 
 ### Measured events
 
@@ -94,9 +94,9 @@ Ranked on results from the CI run (Linux, Windows, macOS; averaged where an even
 | CPU time to show the 55,000-node document | 🥇 108 ms | 🥈 1720 ms | 2280 ms | 🥉 2272 ms |
 | Disk written by a first run (new profile) | 🥇 0.0 MB | 🥈 2.9 MB | 14.9 MB | 🥉 5.6 MB |
 | **Popular sites** | | | | |
-| Sites loaded without an error (of the 100 most popular) | 🥈 77 | 🥉 70 | 🥇 84 | 🥉 70 |
-| Most sites in a row without an error | 🥈 16 | 🥉 13 | 🥇 30 | 🥉 13 |
-| Median time to load a site (68 that all of them loaded) | 3.0 s | 🥈 1.2 s | 🥇 1.1 s | 🥉 1.3 s |
+| Sites loaded without an error (of the 100 most popular) | 🥈 78 | 🥉 70 | 🥇 84 | 🥉 70 |
+| Most sites in a row without an error | 🥈 22 | 🥉 13 | 🥇 29 | 🥉 13 |
+| Median time to load a site (67 that all of them loaded) | 3.1 s | 🥇 1.3 s | 🥈 1.4 s | 🥉 1.5 s |
 | **Conformance** | | | | |
 | Acid3 score (out of 100) | 🥇 100 | 🥈 96 | 🥈 96 | 🥈 96 |
 | HTML5test score (out of 555) | 262 | 🥇 521 | 🥉 513 | 🥇 521 |
@@ -116,9 +116,9 @@ Ranked on results from the CI run (Linux, Windows, macOS; averaged where an even
 
 Each browser visits the sites of `bench/sites.txt` one after another in one session. A site has loaded without error if its server answered with a page rather than an error and something shows on it. These are live sites reached from a data centre, some of which turn robots away, so results move a little from run to run.
 
-<details><summary>Sites that failed in ours (23)</summary>
+<details><summary>Sites that failed in ours (22)</summary>
 
-microsoft.com (turned away), adobe.com (HTTP 403), epicgames.com (HTTP 403), reddit.com (HTTP 403), msn.com (blank page), webex.com (HTTP 403), nih.gov (HTTP 403), nytimes.com (HTTP 403), paypal.com (HTTP 403), ebay.com (HTTP 403), medium.com (HTTP 403), sciencedirect.com (HTTP 403), oracle.com (HTTP 403), godaddy.com (HTTP 403), forbes.com (HTTP 403), cisco.com (HTTP 403), sourceforge.net (HTTP 403), researchgate.net (HTTP 403), namecheap.com (HTTP 403), ozon.ru (HTTP 403), reuters.com (HTTP 401), springer.com (HTTP 503), wsj.com (HTTP 401)
+adobe.com (HTTP 403), epicgames.com (HTTP 403), chatgpt.com (crashed), reddit.com (HTTP 403), msn.com (blank page), webex.com (HTTP 403), nih.gov (HTTP 403), ebay.com (HTTP 403), medium.com (HTTP 403), sciencedirect.com (HTTP 403), oracle.com (HTTP 403), godaddy.com (HTTP 403), forbes.com (HTTP 403), cisco.com (HTTP 403), sourceforge.net (HTTP 403), researchgate.net (HTTP 403), namecheap.com (HTTP 403), canva.com (HTTP 403), ozon.ru (HTTP 403), reuters.com (HTTP 401), springer.com (HTTP 503), wsj.com (HTTP 401)
 
 </details>
 
@@ -129,6 +129,7 @@ microsoft.com (turned away), adobe.com (HTTP 403), epicgames.com (HTTP 403), red
 | Speed, memory and footprint (macOS) | 0.1.0 | 159.0.8154.59 | 162.0 | 159.0.4402.55 |  |
 | Speed, memory and footprint (Linux) | 0.1.0 | 159.0.8154.58 | 162.0 | 159.0.4402.55 |  |
 | Speed, memory and footprint (Windows) | 0.1.0 | 159.0.8154.59 | 162.0 | 159.0.4402.55 |  |
+| Popular sites | 0.1.0 (956681e) | 159.0.8154.58 | 162.0 | 159.0.4402.55 | 2026-12-30 |
 
 </details>
 
