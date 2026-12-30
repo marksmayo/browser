@@ -15,11 +15,18 @@ pub struct Image {
     pub rgba: Vec<u8>,
     /// Half-size copies, made the first time the image is drawn much smaller than it is.
     mips: std::cell::OnceCell<Vec<Image>>,
+    /// Image pixels per CSS pixel: above 1 for vector images drawn larger than their own size.
+    pub density: f32,
 }
 
 impl Image {
     pub fn new(w: u32, h: u32, rgba: Vec<u8>) -> Image {
-        Image { w, h, rgba, mips: std::cell::OnceCell::new() }
+        Image { w, h, rgba, mips: std::cell::OnceCell::new(), density: 1.0 }
+    }
+
+    /// The image's own size in CSS pixels.
+    pub fn natural(&self) -> (f32, f32) {
+        (self.w as f32 / self.density, self.h as f32 / self.density)
     }
 
     fn halve(&self) -> Image {
@@ -360,7 +367,29 @@ impl<'a> Builder<'a> {
                     "object" if self.images.contains_key(&node) => {
                         LBox::new(st, Some(node), Kind::Replaced(Replaced::Image(self.images.get(&node).cloned())))
                     }
-                    "canvas" | "iframe" | "video" | "embed" | "svg" | "audio" => LBox::new(st, Some(node), Kind::Replaced(Replaced::Empty)),
+                    "svg" => {
+                        // Drawn at the size the style gives it, else at its own.
+                        let (nw, nh) = crate::svg::natural_size(e);
+                        let (w, h) = match (st.width, st.height) {
+                            (Size::Px(w), Size::Px(h)) => (w, h),
+                            (Size::Px(w), _) => (w, w * nh / nw),
+                            (_, Size::Px(h)) => (h * nw / nh, h),
+                            _ => (nw, nh),
+                        };
+                        match crate::svg::render_node(dom, self.styles, node, w, h) {
+                            Some(mut img) => {
+                                if (w, h) != (nw, nh) && !(matches!(st.width, Size::Px(_)) && matches!(st.height, Size::Px(_))) {
+                                    // Its own size still decides the layout when the style leaves it open.
+                                    let mut copy = Image::new(img.w, img.h, img.rgba.clone());
+                                    copy.density = img.w as f32 / nw.max(0.01);
+                                    img = Rc::new(copy);
+                                }
+                                LBox::new(st, Some(node), Kind::Replaced(Replaced::Image(Some(img))))
+                            }
+                            None => LBox::new(st, Some(node), Kind::Replaced(Replaced::Image(None))),
+                        }
+                    }
+                    "canvas" | "iframe" | "video" | "embed" | "audio" => LBox::new(st, Some(node), Kind::Replaced(Replaced::Empty)),
                     "input" => {
                         let ty = e.attr("type").unwrap_or("text").to_ascii_lowercase();
                         match ty.as_str() {
@@ -1018,7 +1047,7 @@ impl<'a> Lay<'a> {
 
     fn replaced_size(&self, b: &LBox) -> (f32, f32) {
         match &b.kind {
-            Kind::Replaced(Replaced::Image(Some(i))) => (i.w as f32, i.h as f32),
+            Kind::Replaced(Replaced::Image(Some(i))) => i.natural(),
             Kind::Replaced(Replaced::Image(None)) => (0.0, 0.0),
             Kind::Replaced(Replaced::Checkbox(_)) | Kind::Replaced(Replaced::Radio(_)) => (13.0, 13.0),
             Kind::Replaced(Replaced::Empty) => (300.0, 150.0),

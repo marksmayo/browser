@@ -62,6 +62,9 @@ fn ms(t: Instant) -> f64 {
 
 /// Decode a PNG, JPEG, WebP or GIF (first frame) to RGBA.
 pub fn decode_image(bytes: &[u8]) -> Option<Image> {
+    if bytes.first().is_some_and(|b| *b == b'<' || *b == 0xEF || b.is_ascii_whitespace()) && crate::svg::sniff(bytes) {
+        return crate::svg::render_file(bytes);
+    }
     if bytes.starts_with(&[0xFF, 0xD8]) {
         let options = zune_jpeg::zune_core::options::DecoderOptions::default().jpeg_set_out_colorspace(zune_jpeg::zune_core::colorspace::ColorSpace::RGBA);
         let mut decoder = zune_jpeg::JpegDecoder::new_with_options(std::io::Cursor::new(bytes), options);
@@ -383,7 +386,7 @@ impl Page {
 
         // Background images referenced by computed styles.
         for st in styles.styles.iter().flatten().chain(styles.before.values()).chain(styles.after.values()) {
-            if let Some(u) = &st.background_image {
+            for u in [&st.background_image, &st.mask_image].into_iter().flatten() {
                 if !self.bg_images.contains_key(&**u) {
                     let img = self.base.join(u).ok().and_then(|abs| net.fetch(&abs).ok()).and_then(|r| decode_image(&r.bytes)).map(Rc::new);
                     self.bg_images.insert(u.to_string(), img);

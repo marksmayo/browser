@@ -405,6 +405,45 @@ impl Canvas {
         }
     }
 
+    /// Fill with one colour wherever the image is opaque.
+    pub fn mask_fill(&mut self, img: &Image, dx: f32, dy: f32, dw: f32, dh: f32, c: Color) {
+        if img.w == 0 || img.h == 0 || dw <= 0.0 || dh <= 0.0 || c.a == 0 {
+            return;
+        }
+        let img = img.for_size(dw, dh);
+        let xa = (dx.floor() as i32).max(self.clip.0);
+        let ya = (dy.floor() as i32).max(self.clip.1);
+        let xb = ((dx + dw).ceil() as i32).min(self.clip.2);
+        let yb = ((dy + dh).ceil() as i32).min(self.clip.3);
+        let (sx, sy) = (img.w as f32 / dw, img.h as f32 / dh);
+        let (iw, ih) = (img.w as usize, img.h as usize);
+        for y in ya..yb {
+            let v = (y as f32 + 0.5 - dy) * sy - 0.5;
+            if v < -0.5 || v > ih as f32 - 0.5 {
+                continue;
+            }
+            let v = v.clamp(0.0, ih as f32 - 1.0);
+            let (v0, fv) = (v as usize, v.fract());
+            let v1 = (v0 + 1).min(ih - 1);
+            for x in xa..xb {
+                let u = (x as f32 + 0.5 - dx) * sx - 0.5;
+                if u < -0.5 || u > iw as f32 - 0.5 {
+                    continue;
+                }
+                let u = u.clamp(0.0, iw as f32 - 1.0);
+                let (u0, fu) = (u as usize, u.fract());
+                let u1 = (u0 + 1).min(iw - 1);
+                let p = |uu: usize, vv: usize| img.rgba[(vv * iw + uu) * 4 + 3] as f32;
+                let a = (p(u0, v0) * (1.0 - fu) + p(u1, v0) * fu) * (1.0 - fv) + (p(u0, v1) * (1.0 - fu) + p(u1, v1) * fu) * fv;
+                let a = (a * c.a as f32 / 255.0) as u32;
+                if a > 0 {
+                    let d = y as usize * self.w + x as usize;
+                    self.px[d] = blend(self.px[d], c, a);
+                }
+            }
+        }
+    }
+
     /// Draw an image scaled to a rectangle, smoothly: a half-size copy close to the target size, sampled bilinearly.
     pub fn image(&mut self, img: &Image, dx: f32, dy: f32, dw: f32, dh: f32) {
         if img.w == 0 || img.h == 0 || dw <= 0.0 || dh <= 0.0 {
@@ -603,6 +642,21 @@ impl<'a> Painter<'a> {
     }
 
     fn background(&mut self, st: &Style, border: (f32, f32, f32, f32), padding: (f32, f32, f32, f32)) {
+        // A masked box shows its background colour only through the mask image, which is how
+        // single-colour icons are drawn. The image is centred and scaled to fit.
+        if let Some(url) = &st.mask_image {
+            if let Some(img) = (self.images)(url) {
+                let (iw, ih) = img.natural();
+                let (bw, bh) = (border.2 - border.0, border.3 - border.1);
+                if iw > 0.0 && ih > 0.0 && bw > 0.0 && bh > 0.0 {
+                    let s = (bw / iw).min(bh / ih);
+                    let (dw, dh) = (iw * s, ih * s);
+                    let color = if st.background_color.a > 0 { st.background_color } else { st.color };
+                    self.canvas.mask_fill(&img, border.0 + self.ox + (bw - dw) / 2.0, border.1 + self.oy + (bh - dh) / 2.0, dw, dh, color);
+                }
+            }
+            return;
+        }
         self.canvas.fill_rect(border.0 + self.ox, border.1 + self.oy, border.2 + self.ox, border.3 + self.oy, st.background_color);
         if let Some(g) = &st.background_gradient {
             let top = border.1.max(-self.oy - 1.0);
@@ -616,7 +670,7 @@ impl<'a> Painter<'a> {
         }
         let Some(url) = &st.background_image else { return };
         let Some(img) = (self.images)(url) else { return };
-        let (iw, ih) = (img.w as f32, img.h as f32);
+        let (iw, ih) = img.natural();
         if iw <= 0.0 || ih <= 0.0 {
             return;
         }
@@ -717,7 +771,7 @@ impl<'a> Painter<'a> {
         match &b.kind {
             Kind::Replaced(Replaced::Image(Some(img))) => {
                 // object-fit: where the image goes inside the content box; what falls outside is clipped.
-                let (bw, bh, iw, ih) = (b.w, b.h, img.w as f32, img.h as f32);
+                let (bw, bh, (iw, ih)) = (b.w, b.h, img.natural());
                 let scale = match st.object_fit {
                     ObjectFit::Fill => None,
                     ObjectFit::Cover => Some((bw / iw).max(bh / ih)),

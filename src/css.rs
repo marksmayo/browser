@@ -646,7 +646,7 @@ pub enum Prop {
     FlexGrow, FlexShrink, FlexBasis, Order, RowGap, ColumnGap,
     GridTemplateColumns, GridTemplateRows, GridColumnStart, GridColumnEnd, GridRowStart, GridRowEnd, GridAutoFlow,
     BorderTopLeftRadius, BorderTopRightRadius, BorderBottomRightRadius, BorderBottomLeftRadius,
-    AspectRatio, ObjectFit, Translate, TextOverflow, BackgroundSize, BoxShadow, ContainerType, ContainerName,
+    AspectRatio, ObjectFit, Translate, TextOverflow, BackgroundSize, BoxShadow, ContainerType, ContainerName, Fill, Stroke, StrokeWidth, FillRule, MaskImage,
     /// A custom property (`--name`): its value is `Val::Tokens`.
     Custom,
     /// A declaration that uses `var()`: parsed once the variables are known, at cascade time.
@@ -1067,6 +1067,7 @@ fn longhands(name: &str) -> Option<Vec<Prop>> {
         "grid-column" => vec![GridColumnStart, GridColumnEnd],
         "grid-area" => vec![GridRowStart, GridColumnStart, GridRowEnd, GridColumnEnd],
         "container" => vec![ContainerName, ContainerType],
+        "mask" | "-webkit-mask" => vec![MaskImage],
         "grid-row" => vec![GridRowStart, GridRowEnd],
         "border-radius" => vec![BorderTopLeftRadius, BorderTopRightRadius, BorderBottomRightRadius, BorderBottomLeftRadius],
         "place-items" => vec![AlignItems, JustifyItems],
@@ -1164,6 +1165,11 @@ fn longhand(name: &str) -> Option<Prop> {
         "background-size" => BackgroundSize,
         "box-shadow" => BoxShadow,
         "container-type" => ContainerType,
+        "fill" => Fill,
+        "stroke" => Stroke,
+        "stroke-width" => StrokeWidth,
+        "fill-rule" => FillRule,
+        "mask-image" | "-webkit-mask-image" => MaskImage,
         "container-name" => ContainerName,
         "visibility" => Visibility,
         "cursor" => Cursor,
@@ -1610,6 +1616,36 @@ fn parse_value(name: &str, v: &[&Tok], raw: &[Tok], out: &mut Vec<(Prop, Val)>) 
         }
         "color" => one!(P::Color, color_val(v[0])),
         "background-color" => one!(P::BackgroundColor, color_val(v[0])),
+        "fill" | "stroke" => {
+            let p = if name == "fill" { P::Fill } else { P::Stroke };
+            one!(p, match v[0] {
+                _ if kws == "none" => Some(Val::Color(Some(Color::TRANSPARENT))),
+                // context-fill and friends, and paint servers (handled where the shape is drawn).
+                Tok::Url(_) => None,
+                t => parse_color(t).map(Val::Color),
+            })
+        }
+        "stroke-width" => one!(P::StrokeWidth, match v[0] {
+            Tok::Num(n, _) if *n >= 0.0 => Some(Val::Num(*n)),
+            t => parse_len(t).filter(|l| !is_neg(l)).map(Val::Len),
+        }),
+        "fill-rule" => one!(P::FillRule, match kws {
+            "nonzero" => Some(Val::Bool(false)),
+            "evenodd" => Some(Val::Bool(true)),
+            _ => None,
+        }),
+        "mask" | "-webkit-mask" | "mask-image" | "-webkit-mask-image" => {
+            // Only the image is kept: it is drawn centred and scaled to fit, as icon masks are.
+            match v.iter().find_map(|t| match t {
+                Tok::Url(u) => Some(Val::Url(Some(u.as_str().into()))),
+                _ => None,
+            }) {
+                Some(u) => out.push((P::MaskImage, u)),
+                None if kws == "none" => out.push((P::MaskImage, Val::Url(None))),
+                None => return false,
+            }
+            true
+        }
         "container-type" => one!(P::ContainerType, match kws {
             "normal" => Some(Val::Num(0.0)),
             "inline-size" => Some(Val::Num(1.0)),

@@ -147,6 +147,13 @@ pub struct Style {
     pub translate: (Size, Size),
     pub text_ellipsis: bool,
     pub background_gradient: Option<Rc<Gradient>>,
+    /// SVG painting: inherited.
+    pub fill: Color,
+    pub stroke: Color,
+    pub stroke_width: f32,
+    pub fill_evenodd: bool,
+    /// The box's background is painted only where this image is opaque.
+    pub mask_image: Option<Rc<str>>,
     /// 0: not a query container; 1: for its inline size; 2: for both sizes.
     pub container_type: u8,
     pub container_name: Option<Rc<str>>,
@@ -238,6 +245,11 @@ impl Style {
             background_gradient: None,
             container_type: 0,
             container_name: None,
+            fill: Color::BLACK,
+            stroke: Color::TRANSPARENT,
+            stroke_width: 1.0,
+            fill_evenodd: false,
+            mask_image: None,
             box_shadow: NO_SHADOWS.with(|t| t.clone()),
             vars: EMPTY_VARS.with(|v| v.clone()),
             local_vars: EMPTY_VARS.with(|v| v.clone()),
@@ -267,6 +279,10 @@ impl Style {
             letter_spacing: parent.letter_spacing,
             word_spacing: parent.word_spacing,
             vars: parent.vars.clone(),
+            fill: parent.fill,
+            stroke: parent.stroke,
+            stroke_width: parent.stroke_width,
+            fill_evenodd: parent.fill_evenodd,
             ..Style::initial()
         }
     }
@@ -372,6 +388,11 @@ fn copy_prop(st: &mut Style, from: &Style, prop: Prop) {
         }
         BoxShadow => st.box_shadow = from.box_shadow.clone(),
         ContainerType => st.container_type = from.container_type,
+        Fill => st.fill = from.fill,
+        Stroke => st.stroke = from.stroke,
+        StrokeWidth => st.stroke_width = from.stroke_width,
+        FillRule => st.fill_evenodd = from.fill_evenodd,
+        MaskImage => st.mask_image = from.mask_image.clone(),
         ContainerName => st.container_name = from.container_name.clone(),
         BackgroundRepeat => st.background_repeat = from.background_repeat,
         BackgroundPosition => st.background_position = from.background_position,
@@ -494,6 +515,12 @@ fn apply(st: &mut Style, parent: &Style, prop: Prop, val: &Val, cx: &Ctx) {
             st.background_image = None;
             st.background_gradient = Some(g.clone());
         }
+        (P::Fill, Val::Color(c)) => st.fill = c.unwrap_or(st.color),
+        (P::Stroke, Val::Color(c)) => st.stroke = c.unwrap_or(st.color),
+        (P::StrokeWidth, Val::Num(n)) => st.stroke_width = *n,
+        (P::StrokeWidth, Val::Len(l)) => st.stroke_width = to_px(*l, em, cx),
+        (P::FillRule, Val::Bool(b)) => st.fill_evenodd = *b,
+        (P::MaskImage, Val::Url(u)) => st.mask_image = u.clone(),
         (P::ContainerType, Val::Num(n)) => st.container_type = *n as u8,
         (P::ContainerName, Val::Families(n)) => st.container_name = if n.is_empty() { None } else { Some(n.join(" ").as_str().into()) },
         (P::BoxShadow, Val::Shadows(list)) => {
@@ -988,6 +1015,17 @@ fn legacy_color(v: &str) -> Option<Color> {
 /// Presentational hints from HTML attributes, as zero-specificity author declarations.
 fn hints(dom: &Dom, node: NodeId, e: &Element, out: &mut Vec<Decl>) {
     use Prop as P;
+    // SVG presentation attributes.
+    if e.ns.as_deref() == Some(crate::html::SVG_NS) {
+        let mut found = Vec::new();
+        for name in ["fill", "stroke", "stroke-width", "fill-rule", "opacity", "color", "display", "visibility"] {
+            if let Some(v) = e.attr(name) {
+                parse_declaration(name, &tokenize(v), &mut found);
+            }
+        }
+        out.extend(found.into_iter().map(|(p, v)| (p, v, false)));
+        return;
+    }
     let mut push = |p: Prop, v: Val| out.push((p, v, false));
     let tag = e.tag.as_str();
     if let Some(c) = e.attr("bgcolor").and_then(legacy_color) {
