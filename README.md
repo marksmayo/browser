@@ -14,8 +14,8 @@
 [![HTML5test: 268/555](https://img.shields.io/badge/HTML5test-268%2F555-yellow)](#podium)
 [![install size: 13.3 MB](https://img.shields.io/badge/install%20size-13.3%20MB-informational)](#podium)
 
-[![lines of code: 36,343](https://img.shields.io/badge/lines%20of%20code-36%2C343-informational)](https://github.com/marksmayo/browser)
-[![Rust: 29,572](https://img.shields.io/badge/Rust-29%2C572-dea584?logo=rust&logoColor=white)](https://github.com/marksmayo/browser/search?l=Rust)
+[![lines of code: 38,592](https://img.shields.io/badge/lines%20of%20code-38%2C592-informational)](https://github.com/marksmayo/browser)
+[![Rust: 31,821](https://img.shields.io/badge/Rust-31%2C821-dea584?logo=rust&logoColor=white)](https://github.com/marksmayo/browser/search?l=Rust)
 [![JavaScript: 4,892](https://img.shields.io/badge/JavaScript-4%2C892-f1e05a?logo=javascript&logoColor=white)](https://github.com/marksmayo/browser/search?l=JavaScript)
 [![Python: 1,589](https://img.shields.io/badge/Python-1%2C589-3572a5?logo=python&logoColor=white)](https://github.com/marksmayo/browser/search?l=Python)
 [![YAML: 287](https://img.shields.io/badge/YAML-287-cb171e?logo=yaml&logoColor=white)](https://github.com/marksmayo/browser/search?l=YAML)
@@ -35,7 +35,7 @@ repository. It runs on Windows, macOS and Linux as a single small executable.
 
 ## Podium
 
-<p align="center"><img alt="1. Chrome, 56 gold; 2. Firefox, 52 gold; 3. Edge, 52 gold; 4. Safari, 48 gold; 5. Opera, 46 gold; 6. Swish (ours), 39 gold" src="docs/podium.svg" width="860"></p>
+<p align="center"><img alt="1. Chrome, 56 gold; 2. Firefox, 52 gold; 3. Edge, 52 gold; 4. Safari, 48 gold; 5. Opera, 46 gold; 6. Swish, 39 gold" src="docs/podium.svg" width="860"></p>
 
 | Place | Browser | 🥇 Gold | 🥈 Silver | 🥉 Bronze | Total |
 |---:|---|---:|---:|---:|---:|
@@ -44,11 +44,11 @@ repository. It runs on Windows, macOS and Linux as a single small executable.
 | 3 | <img src="docs/logos/edge.png" width="20" alt=""> Edge | 52 | 8 | 5 | 65 |
 | 4 | <img src="docs/logos/safari.png" width="20" alt=""> Safari | 48 | 1 | 0 | 49 |
 | 5 | <img src="docs/logos/opera.png" width="20" alt=""> Opera | 46 | 3 | 0 | 49 |
-| 6 | <img src="docs/logos/ours.png" width="20" alt=""> Swish (ours) | 39 | 27 | 0 | 66 |
+| 6 | <img src="docs/logos/ours.png" width="20" alt=""> Swish | 39 | 27 | 0 | 66 |
 
 Placings count the medals of every event on this page, ordered by golds, then silvers, then bronzes. Where they come from (🥇 / 🥈 / 🥉):
 
-| Events | <img src="docs/logos/chrome.png" width="20" alt=""> Chrome | <img src="docs/logos/firefox.png" width="20" alt=""> Firefox | <img src="docs/logos/edge.png" width="20" alt=""> Edge | <img src="docs/logos/safari.png" width="20" alt=""> Safari | <img src="docs/logos/opera.png" width="20" alt=""> Opera | <img src="docs/logos/ours.png" width="20" alt=""> Swish (ours) |
+| Events | <img src="docs/logos/chrome.png" width="20" alt=""> Chrome | <img src="docs/logos/firefox.png" width="20" alt=""> Firefox | <img src="docs/logos/edge.png" width="20" alt=""> Edge | <img src="docs/logos/safari.png" width="20" alt=""> Safari | <img src="docs/logos/opera.png" width="20" alt=""> Opera | <img src="docs/logos/ours.png" width="20" alt=""> Swish |
 |---|:---:|:---:|:---:|:---:|:---:|:---:|
 | Speed | 0 / 10 / 4 | 0 / 4 / 10 | 0 / 0 / 0 | 0 / 0 / 0 | 0 / 0 / 0 | 14 / 0 / 0 |
 | Memory | 0 / 13 / 1 | 0 / 1 / 13 | 0 / 0 / 0 | 0 / 0 / 0 | 0 / 0 / 0 | 14 / 0 / 0 |
@@ -62,7 +62,7 @@ Placings count the medals of every event on this page, ordered by golds, then si
 
 Ranked on results from the CI run (Linux, Windows, macOS; averaged where an event ran on more than one system). Lower is better for time, memory and size; higher is better for scores. Popular sites and conformance run on Linux, but Safari only exists on a Mac, and it and Opera are run there: † marks a result that depends on the speed of that other machine, which is shown but earns no medal. Safari and Opera cannot be told to load a page and write a picture of it from the command line, which is how speed and memory are measured; Safari's engine is part of macOS, so its size cannot be told apart.
 
-| Event | <img src="docs/logos/ours.png" width="20" alt=""> Swish (ours) | <img src="docs/logos/chrome.png" width="20" alt=""> Chrome | <img src="docs/logos/firefox.png" width="20" alt=""> Firefox | <img src="docs/logos/edge.png" width="20" alt=""> Edge | <img src="docs/logos/safari.png" width="20" alt=""> Safari | <img src="docs/logos/opera.png" width="20" alt=""> Opera |
+| Event | <img src="docs/logos/ours.png" width="20" alt=""> Swish | <img src="docs/logos/chrome.png" width="20" alt=""> Chrome | <img src="docs/logos/firefox.png" width="20" alt=""> Firefox | <img src="docs/logos/edge.png" width="20" alt=""> Edge | <img src="docs/logos/safari.png" width="20" alt=""> Safari | <img src="docs/logos/opera.png" width="20" alt=""> Opera |
 |---|---:|---:|---:|---:|---:|---:|
 | **Speed** | | | | | | |
 | Launch to pixels: blank page | 🥇 19 ms | 🥉 1610 ms | 🥈 1221 ms | 1988 ms | not measured | not measured |
@@ -123,7 +123,7 @@ Ranked on results from the CI run (Linux, Windows, macOS; averaged where an even
 
 Each browser visits the sites of `bench/sites.txt` one after another in one session. A site has loaded without error if its server answered with a page rather than an error and something shows on it. These are live sites reached from a data centre, some of which turn robots away, so results move a little from run to run.
 
-<details><summary>Sites that failed in ours (22)</summary>
+<details><summary>Sites that failed in Swish (22)</summary>
 
 adobe.com (HTTP 403), epicgames.com (HTTP 403), chatgpt.com (crashed), wordpress.com (timed out), reddit.com (HTTP 403), webex.com (HTTP 403), vk.com (crashed), ebay.com (HTTP 403), medium.com (HTTP 403), sciencedirect.com (HTTP 403), oracle.com (HTTP 403), godaddy.com (HTTP 403), forbes.com (HTTP 403), cisco.com (HTTP 403), sourceforge.net (HTTP 403), researchgate.net (HTTP 403), namecheap.com (HTTP 403), canva.com (HTTP 403), ozon.ru (HTTP 403), reuters.com (HTTP 401), springer.com (HTTP 503), wsj.com (HTTP 401)
 
@@ -131,7 +131,7 @@ adobe.com (HTTP 403), epicgames.com (HTTP 403), chatgpt.com (crashed), wordpress
 
 <details><summary>Browser versions tested, for each test</summary>
 
-| Test | <img src="docs/logos/ours.png" width="20" alt=""> Swish (ours) | <img src="docs/logos/chrome.png" width="20" alt=""> Chrome | <img src="docs/logos/firefox.png" width="20" alt=""> Firefox | <img src="docs/logos/edge.png" width="20" alt=""> Edge | <img src="docs/logos/safari.png" width="20" alt=""> Safari | <img src="docs/logos/opera.png" width="20" alt=""> Opera | Date |
+| Test | <img src="docs/logos/ours.png" width="20" alt=""> Swish | <img src="docs/logos/chrome.png" width="20" alt=""> Chrome | <img src="docs/logos/firefox.png" width="20" alt=""> Firefox | <img src="docs/logos/edge.png" width="20" alt=""> Edge | <img src="docs/logos/safari.png" width="20" alt=""> Safari | <img src="docs/logos/opera.png" width="20" alt=""> Opera | Date |
 |---|---|---|---|---|---|---|---|
 | Speed, memory and footprint (macOS) | 0.1.0 (2aea938) | 159.0.8154.59 | 162.0 | 159.0.4402.55 | not recorded | not recorded | 2026-12-30 |
 | Speed, memory and footprint (Linux) | 0.1.0 (2aea938) | 159.0.8154.58 | 162.0 | 159.0.4402.55 | not recorded | not recorded | 2026-12-30 |
@@ -158,7 +158,7 @@ adobe.com (HTTP 403), epicgames.com (HTTP 403), chatgpt.com (crashed), wordpress
 
 ✅ marks a feature that we and at least one other browser have in full. Those 23 are not events and earn no medals: the tick only shows who has them in full.
 
-| Event | <img src="docs/logos/ours.png" width="20" alt=""> Swish (ours) | <img src="docs/logos/chrome.png" width="20" alt=""> Chrome | <img src="docs/logos/firefox.png" width="20" alt=""> Firefox | <img src="docs/logos/edge.png" width="20" alt=""> Edge | <img src="docs/logos/safari.png" width="20" alt=""> Safari | <img src="docs/logos/opera.png" width="20" alt=""> Opera | Notes |
+| Event | <img src="docs/logos/ours.png" width="20" alt=""> Swish | <img src="docs/logos/chrome.png" width="20" alt=""> Chrome | <img src="docs/logos/firefox.png" width="20" alt=""> Firefox | <img src="docs/logos/edge.png" width="20" alt=""> Edge | <img src="docs/logos/safari.png" width="20" alt=""> Safari | <img src="docs/logos/opera.png" width="20" alt=""> Opera | Notes |
 |---|:---:|:---:|:---:|:---:|:---:|:---:|---|
 | **HTML** | | | | | | | |
 | HTML parsing with implied tags and error recovery | 🥈 | 🥇 | 🥇 | 🥇 | 🥇 | 🥇 | No adoption-agency or foster-parenting yet |

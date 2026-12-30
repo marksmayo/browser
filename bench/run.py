@@ -237,7 +237,7 @@ def engine_timing(exe, url, workdir):
         return None
 
 
-LABEL = {"ours": "**Swish** (ours)", "chrome": "Chrome", "firefox": "Firefox", "edge": "Edge", "opera": "Opera"}
+LABEL = {"ours": "**Swish**", "chrome": "Chrome", "firefox": "Firefox", "edge": "Edge", "opera": "Opera"}
 
 
 def mb(n):

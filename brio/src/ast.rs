@@ -134,18 +134,28 @@ pub enum Stmt {
     Block(Block),
     Labeled(Vec<Key>, Box<Stmt>),
     With(Expr, ScopeId, Box<Stmt>, Pos),
-    /// `export default` of an expression.
-    Default(Expr),
+    /// A field of the object being made. The name may be a variable of the class.
+    Field(PropKey, Option<Expr>),
+    /// A private method of it: its kind, name, and the variable that holds the function.
+    PrivateMember(MemberKind, Key, Key),
 }
 
-pub enum MemberKind { Method, Get, Set, Field, Block }
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum MemberKind {
+    Method,
+    Get,
+    Set,
+    /// The computed name of a field, to be kept until objects are made.
+    Key,
+}
 
 pub struct Member {
     pub fixed: bool,
     pub kind: MemberKind,
     pub key: PropKey,
-    /// The method; or a function that gives the value of the field, or runs the static block.
     pub func: Option<Rc<Func>>,
+    /// The variable of the class to keep the key or the private method in.
+    pub var: Key,
 }
 
 pub struct Class {
@@ -155,6 +165,10 @@ pub struct Class {
     pub parent: Option<Expr>,
     pub ctor: Option<Rc<Func>>,
     pub members: Vec<Member>,
+    /// Sets up the fields of a new object.
+    pub init: Option<Rc<Func>>,
+    /// Sets up the static fields and runs the static blocks.
+    pub fixed_init: Option<Rc<Func>>,
     pub start: Pos,
     pub end: Pos,
 }

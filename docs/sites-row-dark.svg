@@ -1,18 +1,18 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 860 440" width="860" height="440" role="img" font-family="system-ui, -apple-system, Segoe UI, Helvetica, Arial, sans-serif">
-<title>The 100 most popular sites, one after another</title><desc>Swish (ours): 10.3 min, 22 failed; Chrome: 4.7 min, 30 failed; Firefox: 4.0 min, 15 failed; Edge: 4.1 min, 29 failed</desc>
+<title>The 100 most popular sites, one after another</title><desc>Swish: 10.3 min, 22 failed; Chrome: 4.7 min, 30 failed; Firefox: 4.0 min, 15 failed; Edge: 4.1 min, 29 failed</desc>
 <rect width="860" height="440" fill="#191919"/>
 <text x="16.0" y="28.0" font-size="17" fill="#efefef" font-weight="600">The 100 most popular sites, one after another</text>
 <text x="16.0" y="48.0" font-size="12.5" fill="#9c9c9c" >Minutes gone by after each site, in one session per browser (Linux, 2026-12-30)</text>
 <line x1="16" y1="74" x2="34" y2="74" stroke="#338ced" stroke-width="2" stroke-linecap="round"/>
-<text x="40.0" y="78.0" font-size="12" fill="#efefef" >Swish (ours)</text>
-<line x1="146" y1="74" x2="164" y2="74" stroke="#e76624" stroke-width="2" stroke-linecap="round"/>
-<text x="170.0" y="78.0" font-size="12" fill="#efefef" >Chrome</text>
-<line x1="234" y1="74" x2="252" y2="74" stroke="#00a888" stroke-width="2" stroke-linecap="round"/>
-<text x="258.0" y="78.0" font-size="12" fill="#efefef" >Firefox</text>
-<line x1="329" y1="74" x2="347" y2="74" stroke="#d28e05" stroke-width="2" stroke-linecap="round"/>
-<text x="353.0" y="78.0" font-size="12" fill="#efefef" >Edge</text>
-<path d="M403 70l8 8m0 -8l-8 8" stroke="#efefef" stroke-width="1.5"/>
-<text x="417.0" y="78.0" font-size="12" fill="#9c9c9c" >a site that did not load</text>
+<text x="40.0" y="78.0" font-size="12" fill="#efefef" >Swish</text>
+<line x1="97" y1="74" x2="115" y2="74" stroke="#e76624" stroke-width="2" stroke-linecap="round"/>
+<text x="121.0" y="78.0" font-size="12" fill="#efefef" >Chrome</text>
+<line x1="185" y1="74" x2="203" y2="74" stroke="#00a888" stroke-width="2" stroke-linecap="round"/>
+<text x="209.0" y="78.0" font-size="12" fill="#efefef" >Firefox</text>
+<line x1="280" y1="74" x2="298" y2="74" stroke="#d28e05" stroke-width="2" stroke-linecap="round"/>
+<text x="304.0" y="78.0" font-size="12" fill="#efefef" >Edge</text>
+<path d="M354 70l8 8m0 -8l-8 8" stroke="#efefef" stroke-width="1.5"/>
+<text x="368.0" y="78.0" font-size="12" fill="#9c9c9c" >a site that did not load</text>
 <line x1="56" y1="388.0" x2="684" y2="388.0" stroke="#333333"/>
 <text x="48.0" y="392.0" font-size="12" fill="#9c9c9c" text-anchor="end">0</text>
 <line x1="56" y1="293.3" x2="684" y2="293.3" stroke="#333333"/>
@@ -225,7 +225,7 @@
 <path d="M674.2 307.5l7 7m0 -7l-7 7" stroke="#191919" stroke-width="4"/>
 <path d="M674.2 307.5l7 7m0 -7l-7 7" stroke="#efefef" stroke-width="1.5"/>
 <circle cx="684.0" cy="193.5" r="6" fill="#191919"/><circle cx="684.0" cy="193.5" r="4" fill="#338ced"/>
-<text x="702.0" y="192.5" font-size="12" fill="#efefef" font-weight="600">Swish (ours)</text>
+<text x="702.0" y="192.5" font-size="12" fill="#efefef" font-weight="600">Swish</text>
 <text x="702.0" y="206.5" font-size="11.5" fill="#9c9c9c" >10.3 min, 22 failed</text>
 <circle cx="684.0" cy="298.1" r="6" fill="#191919"/><circle cx="684.0" cy="298.1" r="4" fill="#e76624"/>
 <text x="702.0" y="297.1" font-size="12" fill="#efefef" font-weight="600">Chrome</text>

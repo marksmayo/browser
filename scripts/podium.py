@@ -25,7 +25,7 @@ import stage
 
 ROOT = Path(__file__).resolve().parent.parent
 BROWSERS = ["ours", "chrome", "firefox", "edge", "safari", "opera"]
-NAME = {"ours": "Swish (ours)", "chrome": "Chrome", "firefox": "Firefox", "edge": "Edge", "safari": "Safari", "opera": "Opera"}
+NAME = {"ours": "Swish", "chrome": "Chrome", "firefox": "Firefox", "edge": "Edge", "safari": "Safari", "opera": "Opera"}
 # With its logo, for the tables.
 LOGO = {b: f'<img src="docs/logos/{b}.png" width="20" alt=""> {n}' for b, n in NAME.items()}
 GOLD, SILVER, BRONZE = "\U0001F947", "\U0001F948", "\U0001F949"
@@ -407,7 +407,7 @@ def main():
             "",
         ]
         if failed:
-            out += [f"<details><summary>Sites that failed in ours ({len(failed)})</summary>", "", ", ".join(failed), "", "</details>", ""]
+            out += [f"<details><summary>Sites that failed in Swish ({len(failed)})</summary>", "", ", ".join(failed), "", "</details>", ""]
     out += versions_tested()
     out += [
         "### Feature events",

@@ -379,7 +379,7 @@ def main():
     today = datetime.date.today().isoformat()
 
     names = ["ours"] + list(refs)
-    label = {"ours": "**Swish** (ours)", "chrome": "Chrome", "firefox": "Firefox", "edge": "Edge", "safari": "Safari", "opera": "Opera"}
+    label = {"ours": "**Swish**", "chrome": "Chrome", "firefox": "Firefox", "edge": "Edge", "safari": "Safari", "opera": "Opera"}
 
     def cell(test, v):
         if v is None:

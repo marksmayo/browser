@@ -133,7 +133,8 @@ impl Core {
     fn add(&mut self, units: &[u16]) -> Key {
         let k = Key(self.atoms.list.len() as u32);
         let mut s = self.units(units);
-        s.key = k;
+        // One that looks like an index is that as a key.
+        s.key = index_of(units).map_or(k, Key::index);
         self.atoms.list.push(Value::str(s));
         self.atoms.map.insert(units.into(), k.0);
         k
@@ -207,6 +208,11 @@ impl Core {
         };
         s.key = k;
         k
+    }
+
+    /// The key of a string constant, which is an atom but may look like an index.
+    pub fn key_of_plain(&mut self, s: Gc<Str>) -> Key {
+        index_of(&s.chars().units()).map_or(s.key, Key::index)
     }
 
     pub fn units(&mut self, u: &[u16]) -> Gc<Str> {
