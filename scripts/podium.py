@@ -58,7 +58,7 @@ def load(path):
 
 
 # Tests whose result depends on how fast the machine is.
-TIMED = ("octane", "speedometer", "jetstream", "motionmark")
+TIMED = ("octane", "speedometer", "jetstream", "motionmark", "kraken", "ares6")
 
 
 def load_sites():
@@ -186,11 +186,16 @@ def measured_events():
             ("speedometer", "Speedometer 3.1 (runs per minute)", "{:.1f}"),
             ("jetstream", "JetStream 3 (JavaScript and WebAssembly)", "{:.1f}"),
             ("motionmark", "MotionMark 1.3.2 (animation)", "{:.1f}"),
+            ("kraken", "Kraken 1.1 (Mozilla's JavaScript suite)", "{:.0f} ms"),
+            ("ares6", "ARES-6 (newer JavaScript)", "{:.1f} ms"),
+            ("badssl", "badssl.com (servers with good and bad security, treated as they should be)", "{:.0f}"),
+            ("wpt-css", "Web Platform Tests: CSS subset (subtests passed)", "{:.0f}"),
+            ("wpt-csp", "Web Platform Tests: Content Security Policy subset (subtests passed)", "{:.0f}"),
         ):
             row = conf.get(test)
             if row and any(row.get(b) for b in BROWSERS):
                 vals = {b: (row.get(b) or None) for b in BROWSERS}
-                events.append({"group": "Conformance", "event": label, "values": vals, "fmt": fmt, "higher": True, "apart": row["apart"] if test in TIMED else ()})
+                events.append({"group": "Conformance", "event": label, "values": vals, "fmt": fmt, "higher": not fmt.endswith(" ms"), "apart": row["apart"] if test in TIMED else ()})
         for test, label in (("acid1", "Acid1"), ("acid2", "Acid2")):
             row = conf.get(test)
             if row:
@@ -203,7 +208,49 @@ def measured_events():
 
 TESTS = {"acid1": "Acid1", "acid2": "Acid2", "acid3": "Acid3", "html5test": "HTML5test", "css3test": "CSS3 Test", "wpt-dom": "Web Platform Tests: DOM",
          "wpt-webrtc": "Web Platform Tests: WebRTC", "octane": "Octane 2.0", "speedometer": "Speedometer 3.1", "jetstream": "JetStream 3",
-         "motionmark": "MotionMark 1.3.2", "browseraudit": "BrowserAudit"}
+         "motionmark": "MotionMark 1.3.2", "browseraudit": "BrowserAudit", "kraken": "Kraken 1.1", "ares6": "ARES-6", "badssl": "badssl.com",
+         "wpt-css": "Web Platform Tests: CSS", "wpt-csp": "Web Platform Tests: CSP"}
+
+
+def where_it_stands():
+    """The table of goals and how far we are, from the last results."""
+    conf = load_conformance()
+    benches = [b for b in (load(p) for p in sorted((ROOT / "results").glob("bench-*.json"))) if b]
+    out = ["| Goal | Today |", "|---|---|"]
+    others = [b for b in BROWSERS if b != "ours"]
+
+    def against(row, fmt):
+        return ", ".join(f"{NAME[b]} {fmt.format(row[b])}" for b in others if row.get(b) is not None)
+    for test, name in (("acid1", "Acid1"), ("acid2", "Acid2")):
+        row = conf.get(test, {})
+        if row.get("ours") is not None:
+            out.append(f"| {name} | {'Passes' if row['ours'] >= 95 else 'Fails'}: {row['ours']:.2f}% of pixels as in Chrome's picture ({against({b: v for b, v in row.items() if b != 'chrome'}, '{:.2f}%')}); between engines, font anti-aliasing accounts for the last few |")
+    for test, name, most in (("acid3", "Acid3", 100), ("html5test", "HTML5test", 555)):
+        row = conf.get(test, {})
+        if row.get("ours") is not None:
+            out.append(f"| {name} | {row['ours']}/{most} ({against(row, '{}')}) |")
+
+    def span(field, scale, fmt):
+        """Ours and theirs over all pages and systems, from the least to the most."""
+        v = {True: [], False: []}
+        for bench in benches:
+            for page in bench["pages"].values():
+                for b, r in page.items():
+                    if r and r.get("ok") and r.get(field):
+                        v[b == "ours"].append(r[field] / scale)
+        return [f"{fmt.format(min(x))} to {fmt.format(max(x))}" for x in (v[True], v[False])] if v[True] and v[False] else None
+    if (s := span("median_ms", 1, "{:.0f}")):
+        out.append(f"| Speed | {s[0]} ms from launch to pixels on the benchmark pages, against {s[1]} ms for the others |")
+    if (s := span("uss", 1048576, "{:.0f}")):
+        out.append(f"| Memory | {s[0]} MB, against {s[1]} MB for the others (memory unique to the process tree) |")
+    sizes = {True: [], False: []}
+    for bench in benches:
+        for b, info in bench["browsers"].items():
+            if info and info.get("install_bytes"):
+                sizes[b == "ours"].append(info["install_bytes"] / 1048576)
+    if sizes[True] and sizes[False]:
+        out.append(f"| Install size | {min(sizes[True]):.0f} to {max(sizes[True]):.0f} MB, against {min(sizes[False]):.0f} to {max(sizes[False]):.0f} MB |")
+    return out
 
 
 def versions_tested():
@@ -391,6 +438,9 @@ def main():
         text = text[: text.index(START)] + section + text[text.index(END) + len(END):]
     else:
         sys.exit("README.md has no podium markers")
+    a, b = "<!-- stands:start -->\n", "<!-- stands:end -->"
+    if a in text and b in text:
+        text = text[: text.index(a) + len(a)] + "\n".join(where_it_stands()) + "\n" + text[text.index(b):]
     readme.write_text(text, encoding="utf-8", newline="\n")
     print("podium:", ", ".join(f"{NAME[b]} {tally[b]}" for b in standing))
 

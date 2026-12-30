@@ -14,11 +14,11 @@
 [![HTML5test: 268/555](https://img.shields.io/badge/HTML5test-268%2F555-yellow)](#podium)
 [![install size: 13.3 MB](https://img.shields.io/badge/install%20size-13.3%20MB-informational)](#podium)
 
-[![lines of code: 36,263](https://img.shields.io/badge/lines%20of%20code-36%2C263-informational)](https://github.com/marksmayo/browser)
+[![lines of code: 36,343](https://img.shields.io/badge/lines%20of%20code-36%2C343-informational)](https://github.com/marksmayo/browser)
 [![Rust: 29,572](https://img.shields.io/badge/Rust-29%2C572-dea584?logo=rust&logoColor=white)](https://github.com/marksmayo/browser/search?l=Rust)
 [![JavaScript: 4,892](https://img.shields.io/badge/JavaScript-4%2C892-f1e05a?logo=javascript&logoColor=white)](https://github.com/marksmayo/browser/search?l=JavaScript)
-[![Python: 1,527](https://img.shields.io/badge/Python-1%2C527-3572a5?logo=python&logoColor=white)](https://github.com/marksmayo/browser/search?l=Python)
-[![YAML: 269](https://img.shields.io/badge/YAML-269-cb171e?logo=yaml&logoColor=white)](https://github.com/marksmayo/browser/search?l=YAML)
+[![Python: 1,589](https://img.shields.io/badge/Python-1%2C589-3572a5?logo=python&logoColor=white)](https://github.com/marksmayo/browser/search?l=Python)
+[![YAML: 287](https://img.shields.io/badge/YAML-287-cb171e?logo=yaml&logoColor=white)](https://github.com/marksmayo/browser/search?l=YAML)
 [![CSS: 3](https://img.shields.io/badge/CSS-3-663399?logo=css&logoColor=white)](https://github.com/marksmayo/browser/search?l=CSS)
 <!-- badges:end -->
 
@@ -255,18 +255,19 @@ Our column is kept in step with the code by hand; the other feature columns are 
 
 ## Where it stands
 
-This is an early engine, and the numbers below are measured, not aspirational.
+This is an early engine. The numbers below are measured anew by CI on every push.
 
+<!-- stands:start -->
 | Goal | Today |
 |---|---|
-| Acid1 | Passes: 98.9% of pixels identical to Chrome's render (Firefox scores 98.4% on the same measure; the rest is font anti-aliasing) |
-| Acid2 | Passes: the smiley face renders correctly, 99.93% of pixels identical to Chrome's render (Firefox: 99.92%) |
-| Acid3 | 100/100 on the test's own score (Chrome, Firefox and Edge score 96/100 today). The pixel-perfect final render the test also asks for is not checked yet |
-| HTML5test | 80/555 (Chrome and Edge 523, Firefox 515): the test now runs, but most of the APIs it looks for are not built yet |
-| JavaScript | Runs, in the Boa interpreter (no JIT). Ordinary page scripts are quick enough that the script-built benchmark page still wins on CI; heavy computation is far slower than in the others |
-| Speed | 9x to 40x faster from launch to pixels than Chrome, Firefox and Edge on the benchmark pages |
-| Memory | 2 to 60 MB against 105 to 250 MB for the others (memory unique to the process tree) |
-| Install size | 10 MB against 365 MB to 2.3 GB |
+| Acid1 | Passes: 98.98% of pixels as in Chrome's picture (Firefox 97.76%, Edge 100.00%); between engines, font anti-aliasing accounts for the last few |
+| Acid2 | Passes: 99.95% of pixels as in Chrome's picture (Firefox 99.76%, Edge 100.00%); between engines, font anti-aliasing accounts for the last few |
+| Acid3 | 100/100 (Chrome 96, Firefox 96, Edge 96) |
+| HTML5test | 268/555 (Chrome 521, Firefox 513, Edge 521) |
+| Speed | 8 to 780 ms from launch to pixels on the benchmark pages, against 385 to 4737 ms for the others |
+| Memory | 7 to 90 MB, against 149 to 414 MB for the others (memory unique to the process tree) |
+| Install size | 11 to 16 MB, against 314 to 1171 MB |
+<!-- stands:end -->
 
 The speed and size results come with an obvious caveat: Chrome, Firefox and Edge are complete browsers
 with JIT-compiling JavaScript engines, GPU compositors and sandboxes. This engine does much less, so it has much less to
@@ -303,7 +304,9 @@ cargo build --release
 ./target/release/swish --screenshot=out.png --timing page.html
 ```
 
-![The browser window](docs/window.png)
+![A new tab in Swish](docs/window.png)
+
+![Swish's help page](docs/help.png)
 
 ### Extensions
 

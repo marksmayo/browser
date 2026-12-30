@@ -8,10 +8,10 @@ main() {
   git config user.name "github-actions[bot]"
   git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
   new=$(mktemp -d)
-  cp results/*.json "$new"
   # Only what this run measured: the rest may be newer on main.
-  git diff --name-only --diff-filter=d HEAD -- results > "$new/changed"
-  git ls-files --others --exclude-standard results >> "$new/changed"
+  git diff --name-only --diff-filter=d HEAD -- results docs/window.png docs/help.png > "$new/changed"
+  git ls-files --others --exclude-standard results docs/window.png docs/help.png >> "$new/changed"
+  while read -r f; do cp "$f" "$new/$(basename "$f")"; done < "$new/changed"
   for try in 1 2 3 4 5; do
     git fetch -q origin main
     git checkout -q -f -B main origin/main

@@ -48,6 +48,16 @@ TESTS = {
     "browseraudit": {"url": "https://browseraudit.com/test?sendresults=false&displaymode=summary", "kind": "suite", "selector": "#browseraudit-tally-pass",
                      "read": "/finished/.test(document.querySelector('#notification-bar').textContent) ? document.querySelector('#browseraudit-tally-pass').textContent : ''",
                      "regex": r"^\s*(\d+)\s*$", "timeout": 600, "target": "security tests passed, higher is better"},
+    # Mozilla's JavaScript suite goes to a page with the times when it is done, in milliseconds.
+    "kraken": {"url": "https://mozilla.github.io/krakenbenchmark.mozilla.org/kraken-1.1/driver.html", "kind": "suite", "selector": "#console",
+               "regex": r"(?i)total:\s*(\d+(?:\.\d+)?)\s*ms", "timeout": 900, "target": "milliseconds, lower is better"},
+    "ares6": {"url": "https://browserbench.org/ARES-6/", "kind": "suite", "selector": "#Geomean .value", "start": "document.querySelector('#trigger').click()",
+              "read": "/Restart/.test(document.querySelector('#status').textContent) ? document.querySelector('#Geomean .value').textContent : ''",
+              "regex": r"^\s*(\d+(?:\.\d+)?)", "timeout": 900, "target": "milliseconds, lower is better"},
+    # Servers with good, outdated and broken certificates and ciphers: how many of them the browser treats as it should.
+    "badssl": {"url": "https://badssl.com/dashboard/", "kind": "suite", "selector": "#table-wrapper",
+               "read": "(function () { var r = [].slice.call(document.querySelectorAll('#table-wrapper tbody tr')); return r.length && r.every(function (t) { return /expected-/.test(t.className); }) ? r.filter(function (t) { return !/expected-no/.test(t.className); }).length + '' : ''; })()",
+               "regex": r"^\s*(\d+)\s*$", "timeout": 180, "target": "servers treated as they should be, higher is better"},
     # Web Platform Tests: the number of subtests passed across a fixed set of test files.
     "wpt-webrtc": {"urls": [f"https://wpt.live/webrtc/{t}.html" for t in (
                        "RTCPeerConnection-constructor", "RTCPeerConnection-createDataChannel", "RTCPeerConnection-createOffer",
@@ -57,6 +67,16 @@ TESTS = {
                     "nodes/Node-appendChild", "nodes/Node-cloneNode", "nodes/Element-classlist", "nodes/Document-createElement",
                     "nodes/ParentNode-querySelector-All", "events/Event-dispatch-order", "ranges/Range-compareBoundaryPoints", "traversal/TreeWalker")],
                 "kind": "suite", "selector": "#summary", "regex": r"(\d+)\s*Pass", "timeout": 120, "target": "subtests passed, higher is better"},
+    "wpt-css": {"urls": [f"https://wpt.live/css/{t}.html" for t in (
+                    "css-flexbox/parsing/flex-computed", "css-flexbox/parsing/flex-shorthand", "css-flexbox/parsing/flex-flow-shorthand",
+                    "css-grid/grid-layout-properties", "css-variables/variable-css-wide-keywords", "css-variables/variable-cssText",
+                    "css-cascade/layer-basic", "css-cascade/import-conditions", "selectors/child-indexed-pseudo-class", "selectors/dir-selector-querySelector")],
+                "kind": "suite", "selector": "#summary", "regex": r"(\d+)\s*Pass", "timeout": 90, "target": "subtests passed, higher is better"},
+    "wpt-csp": {"urls": [f"https://wpt.live/content-security-policy/{t}.html" for t in (
+                    "script-src/injected-inline-script-blocked.sub", "script-src/script-src-1_1", "script-src/script-src-1_10", "script-src/nonce-enforce-blocked",
+                    "script-src/script-src-strict_dynamic_eval", "script-src/script-src-overrides-default-src.sub", "img-src/img-src-none-blocks",
+                    "img-src/img-src-4_1.sub", "generic/generic-0_2", "generic/generic-0_10.sub")],
+                "kind": "suite", "selector": "#summary", "regex": r"(\d+)\s*Pass", "timeout": 60, "target": "subtests passed, higher is better"},
 }
 
 

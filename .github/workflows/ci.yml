@@ -40,6 +40,20 @@ jobs:
           printf '<!DOCTYPE html><h1>Hello</h1><p>Smoke <b>test</b></p>' > smoke.html
           ./target/release/swish --screenshot=smoke.png --window-size=640,480 --timing smoke.html
           test -s smoke.png
+      # The pictures in the README, with the fonts of Windows.
+      - name: Window screenshots
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          mkdir shots
+          ./target/release/swish --window-screenshot=shots/window.png --window-size=1100,640
+          ./target/release/swish --window-screenshot=shots/help.png --window-size=1100,700 about:help
+          test -s shots/window.png && test -s shots/help.png
+      - uses: actions/upload-artifact@v4
+        if: runner.os == 'Windows'
+        with:
+          name: window-shots
+          path: shots
       - uses: actions/upload-artifact@v4
         with:
           name: swish-${{ matrix.os }}
@@ -133,7 +147,11 @@ jobs:
       matrix:
         include:
           - name: pages
-            tests: acid1,acid2,acid3,html5test,css3test,wpt-webrtc,wpt-dom
+            tests: acid1,acid2,acid3,html5test,css3test,badssl
+          - name: wpt
+            tests: wpt-webrtc,wpt-dom,wpt-css,wpt-csp
+          - name: kraken
+            tests: kraken,ares6
           - name: octane
             tests: octane
           - name: speedometer
@@ -166,7 +184,7 @@ jobs:
 
   podium:
     name: Update README podium
-    needs: [bench, conformance, coverage]
+    needs: [test, bench, conformance, coverage]
     if: ${{ !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-latest
     permissions:
@@ -186,6 +204,7 @@ jobs:
             mv merged.json results/conformance.json
           fi
           cp artifacts/coverage/coverage.json results/ 2>/dev/null || true
+          cp artifacts/window-shots/*.png docs/ 2>/dev/null || true
           ls -l results
       - name: Publish
         run: bash scripts/publish.sh "Update podium from CI results [skip ci]"
