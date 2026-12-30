@@ -99,7 +99,9 @@ password-manager content script) plus per-API unit tests.
 - Grid: named areas, `minmax()` and `auto-fit` audit, subgrid.
 - Collapsed table borders, fixed table layout, `caption-side`.
 - `clip-path` shapes other than `inset()`; `border-image`; several mask layers.
-- Transitions and animations (`@keyframes`).
+- Done: transitions, `@keyframes` and `element.animate()`. Left: transitions of custom properties,
+  `@starting-style`, `animation-composition`, scroll-driven animations, `getAnimations()` for CSS
+  animations, and `getComputedStyle` part way through one (it gives the end state).
 - Multi-column layout, `overflow: scroll` with real scrolling boxes.
 - Media queries re-evaluated on resize; print styles.
 

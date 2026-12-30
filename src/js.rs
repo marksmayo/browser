@@ -362,6 +362,18 @@ fn computed(st: &Style, prop: &str) -> Option<String> {
         "position" => kebab(format!("{:?}", st.position)),
         "float" | "css-float" => kebab(format!("{:?}", st.float)),
         "clear" => kebab(format!("{:?}", st.clear)),
+        "transition-duration" => list(&st.anim.t_time, |t| format!("{}s", t / 1000.0)),
+        "transition-delay" => list(&st.anim.t_delay, |t| format!("{}s", t / 1000.0)),
+        "transition-property" => list(&st.anim.which, |w| match w {
+            crate::anim::Which::All => "all".to_string(),
+            crate::anim::Which::None => "none".to_string(),
+            crate::anim::Which::Props(n, _) => n.to_string(),
+        }),
+        "animation-name" => list(&st.anim.names, |n| n.as_deref().unwrap_or("none").to_string()),
+        "animation-duration" => list(&st.anim.time, |t| format!("{}s", t / 1000.0)),
+        "animation-delay" => list(&st.anim.delay, |t| format!("{}s", t / 1000.0)),
+        "animation-iteration-count" => list(&st.anim.count, |c| if c.is_finite() { c.to_string() } else { "infinite".to_string() }),
+        "animation-play-state" => list(&st.anim.paused, |p| if *p { "paused" } else { "running" }.to_string()),
         "pointer-events" => if st.pointer_events { "auto" } else { "none" }.to_string(),
         "visibility" => kebab(format!("{:?}", st.visibility)),
         "cursor" => kebab(format!("{:?}", st.cursor)),
@@ -469,6 +481,10 @@ pub struct Js {
     /// The document's address, when a script changed it without loading (pushState).
     pub url_change: Option<Url>,
     pub history_go: Option<i32>,
+}
+
+fn list<T>(items: &[T], f: impl Fn(&T) -> String) -> String {
+    items.iter().map(f).collect::<Vec<_>>().join(", ")
 }
 
 fn id_arg(args: &[JsValue], i: usize) -> Option<NodeId> {
@@ -995,6 +1011,54 @@ fn natives() -> Vec<(&'static str, Native)> {
                 h.complete.clear();
                 h.layouts.clear();
             }
+        });
+        Ok(JsValue::undefined())
+    }));
+    // __animate(id, animation, keyframes css|null, easing, [duration, delay, iterations, direction, fill, current time, paused])
+    v.push(("__animate", |_, a, ctx| {
+        let Some(n) = id_arg(a, 0) else { return Ok(JsValue::undefined()) };
+        let which = a.get(1).map(|v| v.to_number(ctx)).transpose()?.unwrap_or(0.0) as u32;
+        let mut t = [0.0f64; 7];
+        if let Some(o) = a.get(4).and_then(|v| v.as_object()) {
+            for (i, x) in t.iter_mut().enumerate() {
+                *x = o.get(i as u32, ctx)?.to_number(ctx)?;
+            }
+        }
+        let text = |i: usize, ctx: &mut Context| match a.get(i) {
+            Some(v) if !v.is_null_or_undefined() => v.to_string(ctx).map(|s| Some(s.to_std_string_lossy())),
+            _ => Ok(None),
+        };
+        let (css, ease) = (text(2, ctx)?, text(3, ctx)?.unwrap_or_default());
+        thread_local!(static COUNT: std::cell::Cell<u32> = const { std::cell::Cell::new(0) });
+        let count = COUNT.with(|c| c.replace(c.get() + 1));
+        host(|h| {
+            let list = h.dom.animations.entry(n).or_default();
+            let old = list.iter().position(|s| s.id == which);
+            let new = css.map(|css| Rc::new(crate::anim::Scripted {
+                id: which,
+                name: format!("\u{0}{count}").into(),
+                frames: Rc::new(crate::anim::parse_keyframes(&crate::css::tokenize(&css))),
+                time: t[0] as f32,
+                delay: t[1] as f32,
+                count: t[2] as f32,
+                direction: t[3] as u8,
+                fill: t[4] as u8,
+                ease: crate::css::tokenize(&ease).first().and_then(crate::anim::Ease::parse).unwrap_or(crate::anim::Ease::Linear),
+                at: t[5],
+                paused: t[6] != 0.0,
+            }));
+            match (old, new) {
+                (Some(i), Some(s)) => list[i] = s,
+                (None, Some(s)) => list.push(s),
+                (Some(i), None) => {
+                    list.remove(i);
+                }
+                (None, None) => return,
+            }
+            if list.is_empty() {
+                h.dom.animations.remove(&n);
+            }
+            h.touch();
         });
         Ok(JsValue::undefined())
     }));

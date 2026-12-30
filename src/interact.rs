@@ -461,7 +461,7 @@ impl Page {
 
     /// Everything about the page's look may have changed.
     fn stale(&mut self) {
-        self.styled = false;
+        self.unstyle();
         self.root = None;
         self.repaint = true;
     }

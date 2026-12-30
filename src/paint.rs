@@ -1192,7 +1192,7 @@ impl<'a> Painter<'a> {
             }
         }
         let grouping = std::mem::replace(&mut self.grouping, false);
-        if (b.matrix.is_some() || b.style.fx.grouped()) && !grouping {
+        if (b.matrix.as_ref().is_some_and(|m| **m != IDENTITY) || b.style.fx.grouped()) && !grouping {
             self.group(b, real);
             return;
         }

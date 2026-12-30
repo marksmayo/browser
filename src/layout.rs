@@ -188,6 +188,54 @@ fn spots(b: &LBox, text: &str, fonts: &mut Fonts) -> Vec<Spot> {
     out
 }
 
+/// Give boxes new styles that do not change the layout. `swap` maps old styles, by address, to new
+/// ones; `nodes` has the new styles by element, for boxes whose style was derived from it.
+pub fn restyle(root: &mut LBox, swap: &HashMap<*const Style, Rc<Style>>, nodes: &HashMap<NodeId, Rc<Style>>) {
+    fn one(b: &mut LBox, swap: &HashMap<*const Style, Rc<Style>>, nodes: &HashMap<NodeId, Rc<Style>>, warped: &mut bool) {
+        let derived = |st: &mut Rc<Style>, node: Option<NodeId>, text: bool| -> bool {
+            if let Some(new) = swap.get(&Rc::as_ptr(st)) {
+                *st = new.clone();
+                return true;
+            }
+            let Some(new) = node.and_then(|n| nodes.get(&n)) else { return false };
+            let mut c = (**st).clone();
+            (c.color, c.visibility, c.pointer_events, c.cursor) = (new.color, new.visibility, new.pointer_events, new.cursor);
+            if !text {
+                (c.fx, c.bg, c.box_shadow, c.outline, c.radius) = (new.fx.clone(), new.bg.clone(), new.box_shadow.clone(), new.outline, new.radius);
+                (c.background_color, c.border_color, c.border_style, c.opacity, c.z_index) = (new.background_color, new.border_color, new.border_style, new.opacity, new.z_index);
+            }
+            *st = Rc::new(c);
+            true
+        };
+        let text = matches!(b.kind, Kind::Text(_));
+        if derived(&mut b.style, b.node, text) && b.style.anim.any() && !text {
+            let bb = b.border_box();
+            b.matrix = b.style.fx.moves().then(|| Box::new(crate::effects::around(&b.style.fx.matrix(bb.2 - bb.0, bb.3 - bb.1), bb.0, bb.1)));
+        }
+        *warped |= b.matrix.is_some();
+        for l in &mut b.lines {
+            for f in &mut l.frags {
+                match &mut f.kind {
+                    FragKind::Atomic(a) => {
+                        one(a, swap, nodes, warped);
+                        f.style = a.style.clone();
+                    }
+                    k => {
+                        let text = matches!(k, FragKind::Text { .. });
+                        derived(&mut f.style, f.node, text);
+                    }
+                }
+            }
+        }
+        for c in &mut b.children {
+            one(c, swap, nodes, warped);
+        }
+    }
+    let mut warped = false;
+    one(root, swap, nodes, &mut warped);
+    root.warped |= warped;
+}
+
 /// The laid-out box of an element.
 fn box_mut(b: &mut LBox, node: NodeId) -> Option<&mut LBox> {
     if b.node == Some(node) && !matches!(b.kind, Kind::Text(_)) {
@@ -2929,7 +2977,8 @@ impl<'a> Lay<'a> {
             // A plain move shifts the box itself; anything else is applied when it is painted.
             let bb = b.border_box();
             let m = st.fx.matrix(bb.2 - bb.0, bb.3 - bb.1);
-            if (0..4).all(|i| (m[i] - crate::effects::IDENTITY[i]).abs() < 1e-5) {
+            // Boxes that may be animated keep the matrix, so that it can change without a new layout.
+            if !st.anim.any() && (0..4).all(|i| (m[i] - crate::effects::IDENTITY[i]).abs() < 1e-5) {
                 shift(b, m[4], m[5]);
             } else {
                 b.matrix = Some(Box::new(crate::effects::around(&m, bb.0, bb.1)));

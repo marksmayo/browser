@@ -94,7 +94,7 @@ Ranked on results from the CI run (Linux, Windows, macOS; averaged where an even
 | Flexbox | 🥈 | 🥇 | 🥇 | 🥇 | Ours: rows, columns, wrapping, alignment, gaps and flexible sizes; not yet checked against the flexbox test suite |
 | Grid | 🥈 | 🥇 | 🥇 | 🥇 | Ours: explicit tracks, placement by line and automatic placement; no named areas or subgrid |
 | Web fonts (@font-face) | 🥈 | 🥇 | 🥇 | 🥇 | Ours: TrueType, OpenType, WOFF and WOFF2, variable weights, unicode-range; no font-feature-settings |
-| Transforms, transitions, animations | 🥈 | 🥇 | 🥇 | 🥇 | Ours: 2D transforms, 3D ones flattened; no transitions or animations yet |
+| Transforms, transitions, animations | 🥈 | 🥇 | 🥇 | 🥇 | Ours: transitions, @keyframes, element.animate() and 2D transforms; 3D ones are flattened |
 | Custom properties and calc() | 🥈 | 🥇 | 🥇 | 🥇 | Ours: var(), fallbacks, calc(), min(), max() and clamp(); no registered properties (@property) |
 | CSS Object Model (styleSheets, insertRule, getComputedStyle) | 🥈 | 🥇 | 🥇 | 🥇 | Ours: rules can be read, inserted and deleted; computed values for the properties the engine supports |
 | Multi-column layout |  | 🥇 | 🥇 | 🥇 |  |

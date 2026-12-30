@@ -12,6 +12,8 @@ use std::rc::Rc;
 use std::time::Instant;
 use url::Url;
 
+type OldStyles = (Vec<Option<Rc<style::Style>>>, HashMap<NodeId, Rc<style::Style>>, HashMap<NodeId, Rc<style::Style>>);
+
 #[derive(Default, Clone, Copy)]
 pub struct Timing {
     pub fetch_ms: f64,
@@ -61,6 +63,11 @@ pub struct Page {
     /// `styles` is up to date with the document; only the layout has to be redone.
     pub(crate) styled: bool,
     engine: Option<style::Engine>,
+    /// Animations under way, while there is no engine to hold them.
+    clock: crate::anim::Clock,
+    /// The page is shown in a window: time passes in it.
+    pub lives: bool,
+    pub(crate) born: Instant,
     pub input: crate::interact::Input,
 }
 
@@ -223,6 +230,9 @@ impl Page {
             repaint: true,
             styled: false,
             engine: None,
+            clock: Default::default(),
+            lives: live,
+            born: Instant::now(),
             input: Default::default(),
         };
         page.dom.ui.target = page.target();
@@ -248,7 +258,7 @@ impl Page {
                 self.url = u;
                 self.url_changed = true;
                 self.dom.ui.target = self.target();
-                self.styled = false;
+                self.unstyle();
                 self.root = None;
             }
         }
@@ -310,11 +320,98 @@ impl Page {
         }
         if let (Some(engine), Some(tree)) = (&mut self.engine, &mut self.styles) {
             crate::css::set_media_viewport(self.view.1, self.view.2);
+            engine.clock.now = self.born.elapsed().as_secs_f64() * 1000.0;
+            let old = (tree.styles.clone(), tree.before.clone(), tree.after.clone());
             if engine.state_changed(&self.dom, tree, nodes) {
-                self.root = None;
-                self.repaint = true;
+                self.adopt(old);
             }
         }
+    }
+
+    fn now(&self) -> f64 {
+        self.born.elapsed().as_secs_f64() * 1000.0
+    }
+
+    /// The document or its sheets changed: every style is to be worked out afresh.
+    pub(crate) fn unstyle(&mut self) {
+        if let Some(e) = self.engine.take() {
+            self.clock = e.clock;
+        }
+        self.styled = false;
+    }
+
+    /// Styles changed from `old` to what the tree now has. If only the look of boxes changed, give
+    /// it to them; otherwise the page has to be laid out again. Answers whether anything did.
+    fn adopt(&mut self, old: OldStyles) -> bool {
+        let Some(tree) = &self.styles else { return false };
+        let mut swap = HashMap::new();
+        let mut nodes = HashMap::new();
+        let mut layout = tree.styles.len() != old.0.len();
+        for (n, (a, b)) in old.0.iter().zip(&tree.styles).enumerate() {
+            match (a, b) {
+                (Some(a), Some(b)) if !Rc::ptr_eq(a, b) && **a != **b => {
+                    layout |= !crate::anim::only_paint(a, b) || self.dom.element(n).is_some_and(|e| e.ns.is_some());
+                    swap.insert(Rc::as_ptr(a), b.clone());
+                    nodes.insert(n, b.clone());
+                }
+                (Some(a), Some(b)) if !Rc::ptr_eq(a, b) => {
+                    swap.insert(Rc::as_ptr(a), b.clone());
+                }
+                (None, Some(_)) | (Some(_), None) => layout = true,
+                _ => {}
+            }
+        }
+        let mut pseudo = nodes.len();
+        for (was, is) in [(&old.1, &tree.before), (&old.2, &tree.after)] {
+            layout |= was.len() != is.len();
+            for (n, a) in was {
+                match is.get(n) {
+                    Some(b) if Rc::ptr_eq(a, b) => {}
+                    Some(b) => {
+                        layout |= !crate::anim::only_paint(a, b);
+                        pseudo += (**a != **b) as usize;
+                        swap.insert(Rc::as_ptr(a), b.clone());
+                    }
+                    None => layout = true,
+                }
+            }
+        }
+        if swap.is_empty() && !layout {
+            return false;
+        }
+        match &mut self.root {
+            Some(r) if !layout => layout::restyle(r, &swap, &nodes),
+            _ => self.root = None,
+        }
+        let changed = layout || pseudo > 0;
+        self.repaint |= changed;
+        changed
+    }
+
+    /// Move the animations on. Answers how soon the next frame is due, if anything moves.
+    pub fn animate(&mut self, net: &mut Net, fonts: &mut Fonts) -> Option<std::time::Duration> {
+        let now = self.now();
+        let (Some(engine), Some(tree), true) = (&mut self.engine, &mut self.styles, self.styled) else { return None };
+        if engine.clock.moving.is_empty() && engine.clock.events.is_empty() {
+            return None;
+        }
+        // No more than sixty frames a second.
+        let next = engine.clock.now + 15.0;
+        if now < next && !engine.clock.moving.is_empty() {
+            return Some(std::time::Duration::from_secs_f64((next - now) / 1000.0));
+        }
+        crate::css::set_media_viewport(self.view.1, self.view.2);
+        let old = (tree.styles.clone(), tree.before.clone(), tree.after.clone());
+        engine.tick(&self.dom, tree, now);
+        let events = std::mem::take(&mut engine.clock.events);
+        self.adopt(old);
+        if self.is_live() {
+            for e in events {
+                let detail = format!("{}:{}", e.elapsed, e.name);
+                self.deliver(net, fonts, e.kind, Some(e.node), (0.0, 0.0), &detail, self.view.1, self.view.2);
+            }
+        }
+        self.engine.as_ref().filter(|e| !e.clock.moving.is_empty()).map(|_| std::time::Duration::from_millis(15))
     }
 
     /// The element the address's fragment names.
@@ -326,7 +423,10 @@ impl Page {
     #[cfg(test)]
     pub fn js_eval(&mut self, code: &str, net: &mut Net, fonts: &mut Fonts) {
         if let Some(js) = &mut self.js {
-            js.enter(&mut self.dom, net, fonts, &self.url, (800.0, 600.0), |js| js.exec(code, "test"));
+            if js.enter(&mut self.dom, net, fonts, &self.url, (800.0, 600.0), |js| js.exec(code, "test")).1 {
+                self.unstyle();
+                self.root = None;
+            }
         }
         self.take_requests();
     }
@@ -414,7 +514,7 @@ impl Page {
         self.sheets = sheets;
         self.images = images;
         self.root = None;
-        self.styled = false;
+        self.unstyle();
         self.repaint = true;
     }
 
@@ -428,6 +528,10 @@ impl Page {
         let (mut engine, mut styles) = kept.unwrap_or_else(|| {
             style::set_container_sizes(Default::default());
             let mut engine = style::Engine::new(&self.sheets, vw, vh);
+            engine.clock = std::mem::take(&mut self.clock);
+            engine.clock.keep(|n| n < self.dom.nodes.len());
+            engine.clock.now = self.now();
+            engine.clock.live = self.lives;
             let styles = engine.compute_all(&self.dom, Dom::ROOT);
             (engine, styles)
         });
@@ -447,7 +551,9 @@ impl Page {
                 }
                 known = sizes;
                 style::set_container_sizes(known.clone());
+                let clock = std::mem::take(&mut engine.clock);
                 engine = style::Engine::new(&self.sheets, vw, vh);
+                engine.clock = clock;
                 styles = engine.compute_all(&self.dom, Dom::ROOT);
             }
         }

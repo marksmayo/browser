@@ -1,5 +1,6 @@
 //! A web browser written from scratch in Rust.
 
+mod anim;
 mod css;
 mod cssx;
 mod svg;

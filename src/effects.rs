@@ -54,6 +54,23 @@ pub fn map_rect(m: &Matrix, r: (f32, f32, f32, f32)) -> (f32, f32, f32, f32) {
 pub enum Step<L> {
     Move(L, L),
     Matrix(Matrix),
+    /// Radians, clockwise.
+    Rotate(f32),
+    Scale(f32, f32),
+    Skew(f32, f32),
+}
+
+impl Step<Size> {
+    /// The step as a matrix, for a box of this size.
+    pub fn matrix(&self, w: f32, h: f32) -> Matrix {
+        match self {
+            Step::Move(x, y) => [1.0, 0.0, 0.0, 1.0, x.or0(w), y.or0(h)],
+            Step::Matrix(n) => *n,
+            Step::Rotate(a) => rotation(*a),
+            Step::Scale(x, y) => [*x, 0.0, 0.0, *y, 0.0, 0.0],
+            Step::Skew(x, y) => [1.0, y.tan(), x.tan(), 1.0, 0.0, 0.0],
+        }
+    }
 }
 
 fn angle(t: &Tok) -> Option<f32> {
@@ -101,16 +118,16 @@ pub fn parse_transform(v: &[&Tok]) -> Option<Vec<Step<Len>>> {
             "translatez" | "perspective" => Step::Move(zero, zero),
             "scale" => {
                 let n = nums()?;
-                Step::Matrix([n[0], 0.0, 0.0, *n.get(1).unwrap_or(&n[0]), 0.0, 0.0])
+                Step::Scale(n[0], *n.get(1).unwrap_or(&n[0]))
             }
             "scale3d" => {
                 let n = nums()?;
-                Step::Matrix([n[0], 0.0, 0.0, *n.get(1)?, 0.0, 0.0])
+                Step::Scale(n[0], *n.get(1)?)
             }
-            "scalex" => Step::Matrix([number(first)?, 0.0, 0.0, 1.0, 0.0, 0.0]),
-            "scaley" => Step::Matrix([1.0, 0.0, 0.0, number(first)?, 0.0, 0.0]),
-            "scalez" => Step::Matrix(IDENTITY),
-            "rotate" | "rotatez" => Step::Matrix(rotation(angle(first)?)),
+            "scalex" => Step::Scale(number(first)?, 1.0),
+            "scaley" => Step::Scale(1.0, number(first)?),
+            "scalez" => Step::Scale(1.0, 1.0),
+            "rotate" | "rotatez" => Step::Rotate(angle(first)?),
             "rotatex" => Step::Matrix([1.0, 0.0, 0.0, angle(first)?.cos(), 0.0, 0.0]),
             "rotatey" => Step::Matrix([angle(first)?.cos(), 0.0, 0.0, 1.0, 0.0, 0.0]),
             "rotate3d" => {
@@ -121,9 +138,9 @@ pub fn parse_transform(v: &[&Tok]) -> Option<Vec<Step<Len>>> {
                 let k = 1.0 - c;
                 Step::Matrix([c + x * x * k, y * x * k + z * s, x * y * k - z * s, c + y * y * k, 0.0, 0.0])
             }
-            "skew" => Step::Matrix([1.0, a.get(1).map_or(Some(0.0), |t| angle(t))?.tan(), angle(first)?.tan(), 1.0, 0.0, 0.0]),
-            "skewx" => Step::Matrix([1.0, 0.0, angle(first)?.tan(), 1.0, 0.0, 0.0]),
-            "skewy" => Step::Matrix([1.0, angle(first)?.tan(), 0.0, 1.0, 0.0, 0.0]),
+            "skew" => Step::Skew(angle(first)?, a.get(1).map_or(Some(0.0), |t| angle(t))?),
+            "skewx" => Step::Skew(angle(first)?, 0.0),
+            "skewy" => Step::Skew(0.0, angle(first)?),
             "matrix" => Step::Matrix(nums()?.try_into().ok()?),
             "matrix3d" => {
                 let n = nums().filter(|n| n.len() == 16)?;
@@ -329,10 +346,7 @@ impl Effects {
         }
         m = mul(&m, &[self.scale.0, 0.0, 0.0, self.scale.1, 0.0, 0.0]);
         for s in &self.transform {
-            m = mul(&m, &match s {
-                Step::Move(x, y) => [1.0, 0.0, 0.0, 1.0, x.or0(w), y.or0(h)],
-                Step::Matrix(n) => *n,
-            });
+            m = mul(&m, &s.matrix(w, h));
         }
         around(&m, ox, oy)
     }

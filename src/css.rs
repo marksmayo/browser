@@ -735,6 +735,8 @@ pub enum Prop {
     BorderTopLeftRadius, BorderTopRightRadius, BorderBottomRightRadius, BorderBottomLeftRadius,
     AspectRatio, ObjectFit, Translate, TextOverflow, BackgroundSize, BoxShadow, ContainerType, ContainerName, Fill, Stroke, StrokeWidth, FillRule, MaskImage, Clip, LineClamp, HeightFit,
     BackgroundClip, BackgroundOrigin, Transform, TransformOrigin, Rotate, Scale, Filter, BackdropFilter, MixBlendMode, PointerEvents, OutlineWidth, OutlineStyle, OutlineColor, OutlineOffset,
+    TransitionProperty, TransitionDuration, TransitionTiming, TransitionDelay, AnimationName, AnimationDuration, AnimationTiming, AnimationDelay,
+    AnimationCount, AnimationDirection, AnimationFill, AnimationPlay,
     /// A custom property (`--name`): its value is `Val::Tokens`.
     Custom,
     /// A declaration that uses `var()`: parsed once the variables are known, at cascade time.
@@ -743,6 +745,8 @@ pub enum Prop {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Val {
+    /// The transition and animation longhands.
+    Anim(Rc<crate::anim::Spec>),
     Inherit,
     Initial,
     Len(Len),
@@ -1168,7 +1172,7 @@ pub fn bg_position(v: &[&Tok]) -> Option<(Len, Len)> {
 }
 
 /// Longhands reset by a shorthand (used for `inherit` / `initial`).
-fn longhands(name: &str) -> Option<Vec<Prop>> {
+pub fn longhands(name: &str) -> Option<Vec<Prop>> {
     use Prop::*;
     Some(match name {
         "margin" => SIDES_MARGIN.to_vec(),
@@ -1194,6 +1198,10 @@ fn longhands(name: &str) -> Option<Vec<Prop>> {
         "mask" | "-webkit-mask" => vec![MaskImage],
         "grid-row" => vec![GridRowStart, GridRowEnd],
         "border-radius" => vec![BorderTopLeftRadius, BorderTopRightRadius, BorderBottomRightRadius, BorderBottomLeftRadius],
+        "transition" => crate::anim::TRANSITION.to_vec(),
+        "animation" => crate::anim::ANIMATION.to_vec(),
+        "outline" => vec![OutlineWidth, OutlineStyle, OutlineColor],
+        "inset" => vec![Top, Right, Bottom, Left],
         "place-items" => vec![AlignItems, JustifyItems],
         "place-content" => vec![AlignContent, JustifyContent],
         "place-self" => vec![AlignSelf, JustifySelf],
@@ -1308,6 +1316,18 @@ fn longhand(name: &str) -> Option<Prop> {
         "container-name" => ContainerName,
         "visibility" => Visibility,
         "pointer-events" => PointerEvents,
+        "transition-property" => TransitionProperty,
+        "transition-duration" => TransitionDuration,
+        "transition-timing-function" => TransitionTiming,
+        "transition-delay" => TransitionDelay,
+        "animation-name" => AnimationName,
+        "animation-duration" => AnimationDuration,
+        "animation-timing-function" => AnimationTiming,
+        "animation-delay" => AnimationDelay,
+        "animation-iteration-count" => AnimationCount,
+        "animation-direction" => AnimationDirection,
+        "animation-fill-mode" => AnimationFill,
+        "animation-play-state" => AnimationPlay,
         "outline-width" => OutlineWidth,
         "outline-style" => OutlineStyle,
         "outline-color" => OutlineColor,
@@ -1454,6 +1474,14 @@ fn parse_value(name: &str, v: &[&Tok], raw: &[Tok], out: &mut Vec<(Prop, Val)>) 
     let kw = ident(v[0]);
     let kws = kw.as_deref().unwrap_or("");
     match name {
+        _ if name.starts_with("transition") || name.starts_with("animation") => match crate::anim::parse(name, raw) {
+            Some((props, spec)) => {
+                let spec = Rc::new(spec);
+                out.extend(props.into_iter().map(|p| (p, Val::Anim(spec.clone()))));
+                true
+            }
+            None => false,
+        },
         "display" => one!(P::Display, match kws {
             "flow-root" | "run-in" | "-webkit-box" => Some(Val::Display(Display::Block)),
             "-webkit-flex" => Some(Val::Display(Display::Flex)),
@@ -2689,6 +2717,8 @@ pub struct Stylesheet {
     pub properties: Vec<Property>,
     /// The `@font-face` rules.
     pub fonts: Vec<crate::webfont::FontRule>,
+    /// The `@keyframes` rules, by name.
+    pub keyframes: Vec<(String, Rc<crate::anim::Keyframes>)>,
 }
 
 /// Parse the contents of a declaration block (or a style attribute).
@@ -3107,7 +3137,14 @@ fn group_rule(name: &str, prelude: &[Tok], body: Option<&Vec<Tok>>, sheet: &mut 
             sheet.fonts.extend(body.and_then(|b| crate::webfont::parse_rule(b)));
             return;
         }
-        // @scope, @starting-style, @keyframes, @page and the rest: not applied.
+        "keyframes" | "-webkit-keyframes" => {
+            let name = prelude.iter().find_map(|t| if let Tok::Ident(n) | Tok::Str(n) = t { Some(n.clone()) } else { None });
+            if let (Some(n), Some(b)) = (name, body) {
+                sheet.keyframes.push((n, Rc::new(crate::anim::parse_keyframes(b))));
+            }
+            return;
+        }
+        // @scope, @starting-style, @page and the rest: not applied.
         _ => false,
     };
     let Some(body) = body else { return };

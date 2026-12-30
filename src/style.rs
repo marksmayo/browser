@@ -112,6 +112,7 @@ pub struct Style {
     /// Width, style, colour (`None` is the text's) and distance from the border box.
     pub outline: (f32, BorderStyle, Option<Color>, f32),
     pub cursor: Cursor,
+    pub anim: Rc<crate::anim::Spec>,
     pub list_style_type: ListType,
     pub list_style_inside: bool,
     pub content: Option<Rc<[ContentItem]>>,
@@ -172,6 +173,7 @@ pub struct Style {
 
 thread_local! {
     static NO_BACKGROUNDS: Rc<Backgrounds> = Rc::new(Backgrounds::none());
+    static STILL: Rc<crate::anim::Spec> = Rc::new(crate::anim::Spec::none());
     static NO_EFFECTS: Rc<Effects> = Rc::new(Effects::none());
     static NO_TRACKS: Rc<[TrackC]> = Rc::from(Vec::new());
     static NO_SHADOWS: Rc<[ShadowC]> = Rc::from(Vec::new());
@@ -218,6 +220,7 @@ impl Style {
             pointer_events: true,
             outline: (3.0, BorderStyle::None, None, 0.0),
             cursor: Cursor::Auto,
+            anim: STILL.with(|s| s.clone()),
             list_style_type: ListType::Disc,
             list_style_inside: false,
             content: None,
@@ -361,7 +364,7 @@ fn to_px(l: Len, em: f32, cx: &Ctx) -> f32 {
     }
 }
 
-fn copy_prop(st: &mut Style, from: &Style, prop: Prop) {
+pub fn copy_prop(st: &mut Style, from: &Style, prop: Prop) {
     use Prop::*;
     match prop {
         Display => st.display = from.display,
@@ -488,6 +491,8 @@ fn copy_prop(st: &mut Style, from: &Style, prop: Prop) {
         ObjectFit => st.object_fit = from.object_fit,
         Translate => Rc::make_mut(&mut st.fx).translate = from.fx.translate,
         TextOverflow => st.text_ellipsis = from.text_ellipsis,
+        TransitionProperty | TransitionDuration | TransitionTiming | TransitionDelay | AnimationName | AnimationDuration | AnimationTiming
+        | AnimationDelay | AnimationCount | AnimationDirection | AnimationFill | AnimationPlay => Rc::make_mut(&mut st.anim).copy(&from.anim, prop),
         Custom | Deferred => {}
     }
 }
@@ -597,6 +602,9 @@ fn apply(st: &mut Style, parent: &Style, prop: Prop, val: &Val, cx: &Ctx) {
                     .map(|s| match s {
                         Step::Move(x, y) => Step::Move(size(x), size(y)),
                         Step::Matrix(m) => Step::Matrix(*m),
+                        Step::Rotate(a) => Step::Rotate(*a),
+                        Step::Scale(x, y) => Step::Scale(*x, *y),
+                        Step::Skew(x, y) => Step::Skew(*x, *y),
                     })
                     .collect();
             }
@@ -697,6 +705,7 @@ fn apply(st: &mut Style, parent: &Style, prop: Prop, val: &Val, cx: &Ctx) {
         (P::OutlineStyle, Val::BorderStyle(b)) => st.outline.1 = *b,
         (P::OutlineColor, Val::Color(c)) => st.outline.2 = *c,
         (P::OutlineOffset, Val::Len(l)) => st.outline.3 = to_px(*l, em, cx),
+        (_, Val::Anim(s)) => Rc::make_mut(&mut st.anim).copy(s, prop),
         (P::PointerEvents, Val::Bool(b)) => st.pointer_events = *b,
         (P::Visibility, Val::Visibility(v)) => st.visibility = *v,
         (P::Cursor, Val::Cursor(v)) => st.cursor = *v,
@@ -1476,6 +1485,14 @@ fn cascade_plain(st: &mut Style, parent: &Style, matched: &[(&Decl, bool)], cx: 
     }
 }
 
+/// The style a keyframe's declarations give an element.
+fn keyframe(base: &Style, parent: &Style, decls: &[Decl], cx: &Ctx) -> Style {
+    let mut st = base.clone();
+    let matched: Vec<(&Decl, bool)> = decls.iter().map(|d| (d, false)).collect();
+    cascade(&mut st, parent, &matched, cx);
+    st
+}
+
 fn build<'a>(hit: &[&'a Entry<'a>], which: PseudoEl, hints: &'a [Decl], inline: &'a [Decl]) -> Vec<(&'a Decl, bool)> {
     let mut m: Vec<(&Decl, bool)> = Vec::new();
     let mut hints_done = false;
@@ -1599,6 +1616,8 @@ pub struct Engine {
     /// The parts of selectors that depend on what the user is doing (`:hover`, `:focus`) or on what
     /// is in a form control, less those conditions, with how far a change reaches.
     states: Vec<(Compound, u8)>,
+    keyframes: HashMap<String, Rc<crate::anim::Keyframes>>,
+    pub clock: crate::anim::Clock,
     /// Such a condition stands inside a `:has()`.
     state_in_has: bool,
 }
@@ -1701,6 +1720,7 @@ impl Engine {
         let mut index = Index::default();
         let mut has = HasDeps::default();
         let mut names = HashMap::new();
+        let mut keyframes = HashMap::new();
         let (mut states, mut state_in_has) = (Vec::new(), false);
         let mut order = 0u64;
         let mut layers = Vec::new();
@@ -1720,6 +1740,7 @@ impl Engine {
             if i == 0 {
                 continue;
             }
+            keyframes.extend(s.keyframes.iter().cloned());
             for p in &s.properties {
                 if p.inherits {
                     if let Some(v) = &p.initial {
@@ -1736,7 +1757,7 @@ impl Engine {
         let mut root = Style::initial();
         root.vars = Rc::new(inherited_init.clone());
         let cx = Ctx { root_font: 16.0, vw, vh, local_init: Rc::new(local_init), inherited_init, local_names };
-        Engine { index, sheets, cx, root_style: Rc::new(root), sizes: CONTAINER_SIZES.with(|c| c.borrow().clone()), viewport: (vw, vh), has, names, states, state_in_has }
+        Engine { index, sheets, cx, root_style: Rc::new(root), sizes: CONTAINER_SIZES.with(|c| c.borrow().clone()), viewport: (vw, vh), has, names, states, state_in_has, keyframes, clock: Default::default() }
     }
 
     /// Was the engine built from exactly these sheets?
@@ -1834,6 +1855,7 @@ impl Engine {
         let parent: Rc<Style> = parent_el.and_then(|p| tree.styles[p].clone()).unwrap_or_else(|| self.root_style.clone());
         if parent_el.is_some() && parent.display == Display::None {
             // Nothing under display:none generates boxes.
+            self.clock.forget(node);
             tree.styles[node] = Some(parent.clone());
             return;
         }
@@ -1879,7 +1901,13 @@ impl Engine {
         if is_root {
             self.cx.root_font = st.font_size;
         }
-        let st = Rc::new(st);
+        let scripted = dom.animations.get(&node).map_or(&[][..], |l| l);
+        let st = if st.anim.any() || !scripted.is_empty() || self.clock.knows(node, 0) {
+            let frame = |base: &Style, decls: &[Decl]| keyframe(base, &parent, decls, &self.cx);
+            self.clock.show(node, 0, Rc::new(st), &self.keyframes, scripted, &frame)
+        } else {
+            Rc::new(st)
+        };
 
         tree.before.remove(&node);
         tree.after.remove(&node);
@@ -1892,13 +1920,35 @@ impl Engine {
                     cascade(&mut ps, &st, &m, &self.cx);
                     finish(&mut ps, false);
                     if ps.content.is_some() && ps.display != Display::None {
+                        let nth = if which == PseudoEl::Before { 1 } else { 2 };
+                        let shown = (ps.anim.any() || self.clock.knows(node, nth)).then(|| {
+                            let frame = |base: &Style, decls: &[Decl]| keyframe(base, &st, decls, &self.cx);
+                            self.clock.show(node, nth, Rc::new(ps.clone()), &self.keyframes, &[], &frame)
+                        });
                         let map = if which == PseudoEl::Before { &mut tree.before } else { &mut tree.after };
-                        map.insert(node, Rc::new(ps));
+                        let ps = shown.unwrap_or_else(|| Rc::new(ps));
+                        map.insert(node, ps);
                     }
                 }
             }
         }
         tree.styles[node] = Some(st);
+    }
+
+    /// Move the animations on to `now` (milliseconds) and style again what they change.
+    pub fn tick(&mut self, dom: &Dom, tree: &mut StyleTree, now: f64) {
+        self.clock.now = now;
+        let moving = std::mem::take(&mut self.clock.moving);
+        let mut some = false;
+        for n in moving {
+            if n < dom.nodes.len() && dom.element(n).is_some() {
+                self.restyle(dom, tree, n);
+                some = true;
+            }
+        }
+        if some {
+            self.fill(dom, tree, Dom::ROOT);
+        }
     }
 
     /// Style a whole document.

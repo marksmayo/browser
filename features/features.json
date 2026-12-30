@@ -156,7 +156,7 @@
       "chrome": "gold",
       "firefox": "gold",
       "edge": "gold",
-      "note": "Ours: 2D transforms, 3D ones flattened; no transitions or animations yet"
+      "note": "Ours: transitions, @keyframes, element.animate() and 2D transforms; 3D ones are flattened"
     },
     {
       "category": "CSS",

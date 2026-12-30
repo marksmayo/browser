@@ -266,6 +266,13 @@ fn run(cmds: Receiver<Cmd>, notes: Sender<Note>, wake: impl Fn()) {
             wait = next.map(|d| d.max(floor));
             host.requests();
         }
+        if host.visible {
+            let due = host.act(|p, net, fonts| p.animate(net, fonts)).flatten();
+            wait = match (wait, due) {
+                (Some(a), Some(b)) => Some(a.min(b)),
+                (a, b) => a.or(b),
+            };
+        }
         if let Some((x, y)) = hover {
             if let Some((link, cursor)) = host.act(|p, net, fonts| p.pointer_move(net, fonts, x, y)) {
                 host.tell(Note::Link(link, cursor));

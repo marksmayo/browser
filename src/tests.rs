@@ -719,3 +719,64 @@ fn scripts_hear_about_input() {
     assert_eq!(url.as_str(), "http://site.example/search?old=1");
     assert_eq!(String::from_utf8(body.unwrap().1).unwrap(), "q=aby&t=&c=on&r=1&s=one&k=x+y");
 }
+
+#[test]
+fn transitions_and_animations_take_their_time() {
+    let mut p = Hands::on("<!DOCTYPE html><style>#a{width:100px;height:20px;opacity:0;margin-left:0;transition:margin-left 1000s linear,opacity 100s linear}\
+        #a:hover{margin-left:200px;opacity:1} @keyframes go{from{transform:translateX(0)}to{transform:translateX(100px)}} #b{animation:go 1000s linear 100s 2 alternate both}\
+        #c{animation:go 1000s steps(4)}</style><div id=a>a</div><div id=b>b</div><div id=c>c</div><script>var log=[];for(const t of ['transitionend','animationstart','animationiteration','animationend'])\
+        document.addEventListener(t,e=>{log.push(t+':'+e.target.id+':'+(e.propertyName||e.animationName)+':'+e.elapsedTime);document.title=log.join(' ')})</script>");
+    let near = |a: f32, b: f32| assert!((a - b).abs() < 1.0, "{a} is not near {b}");
+    let look = |p: &mut Hands, secs: u64| {
+        p.page.born -= std::time::Duration::from_secs(secs);
+        p.page.animate(&mut p.net, &mut p.fonts);
+        p.page.layout(&mut p.net, &mut p.fonts, 800.0, 600.0);
+        let st = |id: &str| p.page.styles.as_ref().unwrap().styles[p.id(id)].clone().unwrap();
+        let x = |id: &str| st(id).fx.matrix(0.0, 0.0)[4];
+        (st("a").margin[3].or0(0.0), st("a").opacity * 100.0, x("b"), x("c"))
+    };
+    let s = look(&mut p, 0);
+    (near(s.0, 0.0), near(s.2, 0.0), near(s.3, 0.0));
+    p.over("a");
+    let s = look(&mut p, 50);
+    (near(s.0, 10.0), near(s.1, 50.0), near(s.2, 0.0), near(s.3, 0.0));
+    let s = look(&mut p, 450);
+    (near(s.0, 100.0), near(s.1, 100.0), near(s.2, 40.0), near(s.3, 50.0));
+    // Turning back half way goes from what shows, and the other animations go on.
+    p.over("c");
+    let s = look(&mut p, 500);
+    (near(s.0, 50.0), near(s.2, 90.0), near(s.3, 0.0));
+    let s = look(&mut p, 300);
+    (near(s.2, 80.0), near(s.3, 0.0));
+    look(&mut p, 1000);
+    assert_eq!(look(&mut p, 0).2, 0.0);
+    p.page.js_eval("document.title = log.join(' ')", &mut p.net, &mut p.fonts);
+    let title = p.page.dom.text_content(p.page.dom.find_tag("title").unwrap());
+    for want in ["transitionend:a:opacity:100", "animationstart:b:go:0", "animationiteration:b:go:1000", "animationend:b:go:2000", "animationend:c:go:1000"] {
+        assert!(title.contains(want), "{want} is not in {title}");
+    }
+}
+
+#[test]
+fn scripts_animate_elements() {
+    let mut p = Hands::on("<!DOCTYPE html><style>#a{width:10px}</style><div id=a>a</div><div id=b>b</div><script>\
+        var a=document.getElementById('a').animate({marginLeft:['0px','100px'],opacity:[0,1]},{duration:1000000,fill:'forwards',iterations:2,direction:'alternate'});\
+        var b=document.getElementById('b').animate([{width:'100px'},{width:'200px',offset:0.25},{width:'0px'}],1000000);b.pause();b.currentTime=125000;</script>");
+    let look = |p: &mut Hands, secs: u64| {
+        p.page.born -= std::time::Duration::from_secs(secs);
+        p.page.layout(&mut p.net, &mut p.fonts, 800.0, 600.0);
+        p.page.animate(&mut p.net, &mut p.fonts);
+        p.page.layout(&mut p.net, &mut p.fonts, 800.0, 600.0);
+        let st = |id: &str| p.page.styles.as_ref().unwrap().styles[p.id(id)].clone().unwrap();
+        (st("a").margin[3].or0(0.0).round(), (st("a").opacity * 100.0).round(), st("b").width.or0(0.0).round())
+    };
+    assert_eq!(look(&mut p, 0), (0.0, 0.0, 150.0));
+    assert_eq!(look(&mut p, 250), (25.0, 25.0, 150.0));
+    assert_eq!(look(&mut p, 1000), (75.0, 75.0, 150.0));
+    p.page.js_eval("a.currentTime = 500000; b.cancel(); document.title = [a.playState, b.playState, document.getAnimations().length, a.effect.getComputedTiming().progress.toFixed(2), a.effect.getKeyframes()[1].opacity].join()", &mut p.net, &mut p.fonts);
+    assert_eq!(p.page.dom.text_content(p.page.dom.find_tag("title").unwrap()), "running,idle,1,0.50,1");
+    assert_eq!(look(&mut p, 0), (50.0, 50.0, 0.0));
+    p.page.js_eval("a.finished.then(() => { document.title = 'over' }); a.finish()", &mut p.net, &mut p.fonts);
+    assert_eq!(look(&mut p, 0), (0.0, 0.0, 0.0));
+    assert_eq!(p.page.dom.text_content(p.page.dom.find_tag("title").unwrap()), "over");
+}

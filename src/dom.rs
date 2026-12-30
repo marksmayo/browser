@@ -80,13 +80,15 @@ pub struct Dom {
     /// Messages set with `setCustomValidity`.
     pub custom_errors: HashMap<NodeId, String>,
     pub ui: Ui,
+    /// Animations started by scripts (`element.animate`), oldest first.
+    pub animations: HashMap<NodeId, Vec<std::rc::Rc<crate::anim::Scripted>>>,
 }
 
 impl Dom {
     pub const ROOT: NodeId = 0;
 
     pub fn new() -> Dom {
-        Dom { nodes: vec![Node { parent: None, children: Vec::new(), data: NodeData::Document }], quirks: false, sheets: HashMap::new(), values: HashMap::new(), custom_errors: HashMap::new(), ui: Ui::default() }
+        Dom { nodes: vec![Node { parent: None, children: Vec::new(), data: NodeData::Document }], quirks: false, sheets: HashMap::new(), values: HashMap::new(), custom_errors: HashMap::new(), ui: Ui::default(), animations: HashMap::new() }
     }
     pub fn create(&mut self, data: NodeData) -> NodeId {
         self.nodes.push(Node { parent: None, children: Vec::new(), data });

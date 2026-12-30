@@ -2,7 +2,7 @@
 (function (g) {
   const N = {};
   for (const k of ['type', 'name', 'parent', 'children', 'data', 'setData', 'text', 'getAttr', 'setAttr', 'removeAttr', 'attrNames',
-    'create', 'insert', 'remove', 'clone', 'parse', 'serialize', 'query', 'matches', 'log', 'now', 'env', 'resolve', 'fetch', 'computed', 'loadDoc', 'checked', 'setChecked', 'doctype', 'ns', 'parseDoc', 'setSheet', 'navigate', 'scrollTo', 'extGet', 'extSet', 'value', 'setValue', 'resetValue', 'validity', 'custom', 'setCustom', 'rect', 'urlParse', 'random', 'digest', 'storeGet', 'storeSet', 'setUrl', 'historyGo', 'media', 'cssSupports', 'activation', 'submit', 'focus', 'selection', 'setSelection', 'selected', 'select']) {
+    'create', 'insert', 'remove', 'clone', 'parse', 'serialize', 'query', 'matches', 'log', 'now', 'env', 'resolve', 'fetch', 'computed', 'loadDoc', 'checked', 'setChecked', 'doctype', 'ns', 'parseDoc', 'setSheet', 'navigate', 'scrollTo', 'extGet', 'extSet', 'value', 'setValue', 'resetValue', 'validity', 'custom', 'setCustom', 'rect', 'urlParse', 'random', 'digest', 'storeGet', 'storeSet', 'setUrl', 'historyGo', 'media', 'cssSupports', 'activation', 'submit', 'focus', 'selection', 'setSelection', 'selected', 'select', 'animate']) {
     N[k] = g['__' + k];
     try { delete g['__' + k]; } catch (e) { /* stays as a harmless global */ }
   }
@@ -2248,6 +2248,11 @@
       return dispatch(wrap(id), trusted(kind === 'change' ? new Event('change', { bubbles: true }) : new InputEvent(kind, { bubbles: true, cancelable: kind === 'beforeinput', view: g, inputType: at < 0 ? '' : detail.slice(0, at), data: at < 0 || at === detail.length - 1 ? null : detail.slice(at + 1) })));
     }
     if (kind === 'submit') { submitForm(wrap(id), null); return true; }
+    if (/^(transition|animation)/.test(kind)) {
+      const at = detail.indexOf(':'), elapsedTime = +detail.slice(0, at), name = detail.slice(at + 1), el = wrap(id);
+      if (el.isConnected) dispatch(el, trusted(kind[0] === 't' ? new TransitionEvent(kind, { bubbles: true, propertyName: name, elapsedTime }) : new AnimationEvent(kind, { bubbles: true, animationName: name, elapsedTime })));
+      return true;
+    }
     const target = id === null ? document.documentElement : wrap(id);
     if (!target) return true;
     // Text nodes are not event targets: the event goes to the element that holds them.
@@ -3278,7 +3283,190 @@
   if (!('scrollBy' in Element.prototype)) def(Element.prototype, 'scrollBy', function (x, y) { const o = typeof x === 'object' && x !== null ? x : { left: x, top: y }; this.scrollTop += +o.top || 0; this.scrollLeft += +o.left || 0; });
   for (const k of ['setPointerCapture', 'releasePointerCapture']) if (!(k in Element.prototype)) def(Element.prototype, k, function () {});
   if (!('hasPointerCapture' in Element.prototype)) def(Element.prototype, 'hasPointerCapture', function () { return false; });
-  if (!('getAnimations' in Element.prototype)) def(Element.prototype, 'getAnimations', function () { return []; });
+  // Web Animations: the style engine moves things, this keeps the time.
+  const running = new Set(), dash = (k) => k === 'cssFloat' ? 'float' : k === 'cssOffset' ? 'offset' : k.replace(/[A-Z]/g, (c) => '-' + c.toLowerCase());
+  const DIRECTIONS = ['normal', 'reverse', 'alternate', 'alternate-reverse'], FILLS = ['none', 'forwards', 'backwards', 'both'];
+  let animations = 0;
+  function normalFrames(k) {
+    const meta = (p) => p === 'offset' || p === 'easing' || p === 'composite';
+    let out = [];
+    if (k === null || k === undefined) return out;
+    if (typeof k !== 'object') throw new TypeError('Keyframes must be an object or an array');
+    if (typeof k[Symbol.iterator] === 'function') {
+      for (const f of k) out.push(Object.assign({ offset: null, easing: 'linear', composite: 'auto' }, f));
+      for (const f of out) if (f.offset !== null) { f.offset = +f.offset; if (!(f.offset >= 0 && f.offset <= 1)) throw new TypeError('Offsets must be between 0 and 1'); }
+    } else {
+      const at = new Map(), list = (v) => Array.isArray(v) ? v : [v];
+      for (const p of Object.keys(k)) if (!meta(p)) {
+        const l = list(k[p]);
+        l.forEach((v, i) => { const o = l.length === 1 ? 1 : i / (l.length - 1); if (!at.has(o)) at.set(o, { offset: o, easing: 'linear', composite: 'auto' }); at.get(o)[p] = v; });
+      }
+      out = [...at.values()].sort((a, b) => a.offset - b.offset);
+      if (k.offset !== undefined) list(k.offset).forEach((o, i) => { if (out[i]) out[i].offset = o; });
+      if (k.easing !== undefined) { const e = list(k.easing); out.forEach((f, i) => { f.easing = e[i % e.length]; }); }
+    }
+    const n = out.length;
+    for (const f of out) f.computedOffset = f.offset;
+    if (n) {
+      if (out[n - 1].computedOffset === null) out[n - 1].computedOffset = 1;
+      if (n > 1 && out[0].computedOffset === null) out[0].computedOffset = 0;
+      for (let i = 1; i < n; i++) if (out[i].computedOffset === null) {
+        let j = i; while (out[j].computedOffset === null) j++;
+        const a = out[i - 1].computedOffset, b = out[j].computedOffset;
+        for (let m = i; m < j; m++) out[m].computedOffset = a + (b - a) * (m - i + 1) / (j - i + 1);
+      }
+    }
+    return out;
+  }
+  const frameCss = (frames) => frames.map((f) => {
+    let s = (f.computedOffset * 100).toFixed(4) + '%{animation-timing-function:' + f.easing + ';';
+    for (const p of Object.keys(f)) if (p !== 'offset' && p !== 'easing' && p !== 'composite' && p !== 'computedOffset') s += dash(p) + ':' + f[p] + ';';
+    return s + '}';
+  }).join('');
+  class AnimationEffect {
+    constructor() { this._t = { delay: 0, direction: 'normal', duration: 'auto', easing: 'linear', endDelay: 0, fill: 'auto', iterationStart: 0, iterations: 1 }; def(this, '_a', null); }
+    getTiming() { return Object.assign({}, this._t); }
+    updateTiming(o) {
+      const t = Object.assign({}, this._t);
+      for (const k in o || {}) if (k in t && o[k] !== undefined) t[k] = o[k];
+      if (t.duration !== 'auto' && !(+t.duration >= 0)) throw new TypeError('Invalid duration');
+      if (!(+t.iterations >= 0)) throw new TypeError('Invalid iterations');
+      if (!DIRECTIONS.includes(t.direction)) throw new TypeError('Invalid direction');
+      if (t.fill !== 'auto' && !FILLS.includes(t.fill)) throw new TypeError('Invalid fill');
+      this._t = t;
+      if (this._a) this._a._sync();
+    }
+    get _active() { const d = this._t.duration === 'auto' ? 0 : +this._t.duration; return d === 0 ? 0 : d * this._t.iterations; }
+    get _end() { return Math.max(0, +this._t.delay + this._active + +this._t.endDelay); }
+    getComputedTiming() {
+      const t = this.getTiming(), a = this._a, now = a ? a.currentTime : null;
+      if (t.duration === 'auto') t.duration = 0;
+      if (t.fill === 'auto') t.fill = 'none';
+      t.activeDuration = this._active; t.endTime = this._end; t.localTime = now; t.progress = null; t.currentIteration = null;
+      if (now !== null) {
+        const x = now - t.delay, f = FILLS.indexOf(t.fill), over = x >= t.activeDuration;
+        if ((x >= 0 || f & 2) && (!over || f & 1)) {
+          const all = over ? t.iterations : x < 0 || !t.duration ? 0 : x / t.duration;
+          const whole = over && all > 0 && all % 1 === 0;
+          t.currentIteration = whole ? all - 1 : Math.floor(all);
+          const p = whole ? 1 : all % 1, d = DIRECTIONS.indexOf(t.direction);
+          t.progress = d === 1 || (d > 1 && (t.currentIteration % 2 === 1) === (d === 2)) ? 1 - p : p;
+        }
+      }
+      return t;
+    }
+  }
+  class KeyframeEffect extends AnimationEffect {
+    constructor(target, frames, o) {
+      super();
+      if (target instanceof KeyframeEffect) { o = target._t; frames = target._f; target = target.target; }
+      def(this, 'target', target); def(this, '_f', normalFrames(frames)); this.composite = 'replace'; this.iterationComposite = 'replace'; this.pseudoElement = (o && o.pseudoElement) || null;
+      this.updateTiming(typeof o === 'number' ? { duration: o } : o);
+    }
+    getKeyframes() { return this._f.map((f) => Object.assign({}, f)); }
+    setKeyframes(f) { def(this, '_f', normalFrames(f)); if (this._a) this._a._sync(); }
+  }
+  class Animation extends EventTarget {
+    constructor(effect, timeline) {
+      super();
+      def(this, '_id', ++animations); def(this, '_s', { hold: null, start: null, rate: 1, timer: 0, done: false });
+      this.id = ''; this.onfinish = this.oncancel = this.onremove = null; this.timeline = timeline === undefined ? document.timeline : timeline; this.replaceState = 'active';
+      def(this, '_e', effect || null); if (effect) effect._a = this;
+      this._promise();
+      this.ready = Promise.resolve(this);
+    }
+    _promise() { let ok, no; this.finished = new Promise((a, b) => { ok = a; no = b; }); this.finished.catch(() => {}); def(this, '_ok', ok); def(this, '_no', no); this._s.done = false; }
+    get effect() { return this._e; }
+    set effect(e) { if (this._e) this._e._a = null; def(this, '_e', e); if (e) e._a = this; this._sync(); }
+    get pending() { return false; }
+    get startTime() { return this._s.start; }
+    set startTime(v) { const t = this.currentTime; if (v === null) { this._s.hold = t; this._s.start = null; } else { this._s.start = +v; this._s.hold = null; } this._sync(); }
+    get currentTime() {
+      const s = this._s;
+      if (s.hold !== null) return s.hold;
+      if (s.start === null) return null;
+      const t = (N.now() - s.start) * s.rate, end = this._e ? this._e._end : 0;
+      return s.rate > 0 ? Math.min(t, end) : Math.max(t, 0);
+    }
+    set currentTime(v) {
+      const s = this._s;
+      if (v === null) return;
+      if (s.start === null) s.hold = +v; else { s.hold = null; s.start = N.now() - v / s.rate; }
+      this._sync();
+    }
+    get playbackRate() { return this._s.rate; }
+    set playbackRate(r) { const t = this.currentTime; this._s.rate = +r; if (t !== null) this.currentTime = t; }
+    updatePlaybackRate(r) { this.playbackRate = r; }
+    get playState() {
+      const t = this.currentTime, s = this._s;
+      if (t === null) return 'idle';
+      if (s.start === null) return 'paused';
+      return s.rate > 0 ? (t >= (this._e ? this._e._end : 0) ? 'finished' : 'running') : s.rate < 0 && t <= 0 ? 'finished' : 'running';
+    }
+    play() {
+      const s = this._s, end = this._e ? this._e._end : 0;
+      let t = this.currentTime;
+      if (t === null || (s.rate > 0 && t >= end)) t = s.rate < 0 ? end : 0; else if (s.rate < 0 && t <= 0) t = end;
+      if (s.done) this._promise();
+      s.hold = null; s.start = N.now() - t / (s.rate || 1);
+      this._sync();
+    }
+    pause() { const t = this.currentTime; this._s.hold = t === null ? 0 : t; this._s.start = null; this._sync(); }
+    reverse() { this.playbackRate = -this._s.rate; this.play(); }
+    finish() {
+      const s = this._s, end = this._e ? this._e._end : 0;
+      if (!s.rate || (s.rate > 0 && end === Infinity)) fail('InvalidStateError');
+      s.hold = null; s.start = N.now() - (s.rate > 0 ? end / s.rate : 0);
+      this._sync();
+    }
+    cancel() {
+      const s = this._s, was = this.playState;
+      s.hold = s.start = null;
+      this._sync();
+      if (was === 'idle') return;
+      this._no(new DOMException('The animation was cancelled', 'AbortError')); this._promise();
+      this._tell('cancel');
+    }
+    persist() { this.replaceState = 'persisted'; }
+    commitStyles() { const e = this._e; if (!e || !e.target) return; const st = computedStyle(e.target); for (const f of e._f) for (const p of Object.keys(f)) { const k = dash(p), v = st.getPropertyValue(k); if (v) e.target.style.setProperty(k, v); } }
+    _tell(kind) {
+      const e = new Event(kind); e.currentTime = kind === 'finish' ? this.currentTime : null; e.timelineTime = N.now();
+      addTimer(() => { const h = this['on' + kind]; if (typeof h === 'function') h.call(this, e); this.dispatchEvent(e); }, 0, [], false);
+    }
+    _sync() {
+      const s = this._s, e = this._e, state = this.playState;
+      if (s.timer) { clearTimer(s.timer); s.timer = 0; }
+      if (state === 'idle' || !e) running.delete(this); else running.add(this);
+      const over = state === 'finished', fill = e ? Math.max(0, FILLS.indexOf(e._t.fill)) : 0;
+      if (over && !(fill & 1)) running.delete(this);
+      if (e && e.target) {
+        if (state === 'idle' || (over && !(fill & (s.rate < 0 ? 2 : 1)))) N.animate(e.target[ID], this._id, null, '', []);
+        else {
+          const t = e._t, rate = Math.abs(s.rate) || 1, end = e._end, back = s.rate < 0;
+          let direction = DIRECTIONS.indexOf(t.direction), now = this.currentTime;
+          // Played backwards it is the same animation from the other end.
+          if (back) { now = end - now; if (t.iterations % 2 === 1 || direction < 2) direction ^= 1; }
+          N.animate(e.target[ID], this._id, frameCss(e._f), t.easing, [(t.duration === 'auto' ? 0 : +t.duration) / rate, (back ? +t.endDelay : +t.delay) / rate, t.iterations, direction, back ? (fill >> 1) | ((fill & 1) << 1) : fill, now / rate, state !== 'running' ? 1 : 0]);
+        }
+      }
+      if (over && !s.done) { s.done = true; this._ok(this); this._tell('finish'); }
+      if (state === 'running' && s.rate) {
+        const left = (s.rate > 0 ? e ? e._end - this.currentTime : 0 : this.currentTime) / Math.abs(s.rate);
+        if (left < 2 ** 31) s.timer = addTimer(() => { s.timer = 0; this._sync(); }, Math.max(0, left), [], false);
+      }
+    }
+  }
+  const timeline = { get currentTime() { return N.now(); } };
+  Object.defineProperty(Document.prototype, 'timeline', { configurable: true, get() { return timeline; } });
+  for (const c of [AnimationEffect, KeyframeEffect, Animation]) def(g, c.name, c);
+  def(Element.prototype, 'animate', function (frames, o) {
+    const a = new Animation(new KeyframeEffect(this, frames, o));
+    if (o && typeof o === 'object' && o.id !== undefined) a.id = String(o.id);
+    a.play();
+    return a;
+  });
+  const under = (el, deep) => [...running].filter((a) => a._e && a._e.target && (a._e.target === el || (deep && el.contains(a._e.target))));
+  def(Element.prototype, 'getAnimations', function (o) { return under(this, o && o.subtree); });
   // Document odds and ends.
   const docProps = {
     scrollingElement: { get() { return this.documentElement; } },
@@ -3289,7 +3477,7 @@
     prerendering: { get() { return false; } }, wasDiscarded: { get() { return false; } },
   };
   for (const k in docProps) if (!(k in Document.prototype)) Object.defineProperty(Document.prototype, k, Object.assign({ configurable: true }, docProps[k]));
-  if (!('getAnimations' in Document.prototype)) def(Document.prototype, 'getAnimations', function () { return []; });
+  if (!('getAnimations' in Document.prototype)) def(Document.prototype, 'getAnimations', function () { return under(this, true); });
   if (!('execCommand' in Document.prototype)) def(Document.prototype, 'execCommand', function () { return false; });
   if (!('exitFullscreen' in Document.prototype)) def(Document.prototype, 'exitFullscreen', function () { return Promise.resolve(); });
   if (!('elementsFromPoint' in Document.prototype)) {
