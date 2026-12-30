@@ -60,7 +60,43 @@ fn ms(t: Instant) -> f64 {
     t.elapsed().as_secs_f64() * 1000.0
 }
 
+/// Decode a PNG, JPEG, WebP or GIF (first frame) to RGBA.
 pub fn decode_image(bytes: &[u8]) -> Option<Image> {
+    if bytes.starts_with(&[0xFF, 0xD8]) {
+        let options = zune_jpeg::zune_core::options::DecoderOptions::default().jpeg_set_out_colorspace(zune_jpeg::zune_core::colorspace::ColorSpace::RGBA);
+        let mut decoder = zune_jpeg::JpegDecoder::new_with_options(std::io::Cursor::new(bytes), options);
+        let rgba = decoder.decode().ok()?;
+        let info = decoder.info()?;
+        return Some(Image::new(info.width as u32, info.height as u32, rgba));
+    }
+    if bytes.len() > 12 && &bytes[..4] == b"RIFF" && &bytes[8..12] == b"WEBP" {
+        let mut decoder = image_webp::WebPDecoder::new(std::io::Cursor::new(bytes)).ok()?;
+        let (w, h) = decoder.dimensions();
+        let mut buf = vec![0u8; decoder.output_buffer_size()?];
+        decoder.read_image(&mut buf).ok()?;
+        let rgba = if decoder.has_alpha() { buf } else { buf.chunks_exact(3).flat_map(|p| [p[0], p[1], p[2], 255]).collect() };
+        return Some(Image::new(w, h, rgba));
+    }
+    if bytes.starts_with(b"GIF8") {
+        let mut options = gif::DecodeOptions::new();
+        options.set_color_output(gif::ColorOutput::RGBA);
+        let mut decoder = options.read_info(std::io::Cursor::new(bytes)).ok()?;
+        let (w, h) = (decoder.width() as u32, decoder.height() as u32);
+        let frame = decoder.read_next_frame().ok()??;
+        // The first frame may cover only part of the canvas.
+        let mut rgba = vec![0u8; (w * h * 4) as usize];
+        for row in 0..frame.height as u32 {
+            let y = frame.top as u32 + row;
+            if y >= h {
+                break;
+            }
+            let n = (frame.width as u32).min(w.saturating_sub(frame.left as u32)) as usize * 4;
+            let src = (row * frame.width as u32 * 4) as usize;
+            let dst = ((y * w + frame.left as u32) * 4) as usize;
+            rgba[dst..dst + n].copy_from_slice(&frame.buffer[src..src + n]);
+        }
+        return Some(Image::new(w, h, rgba));
+    }
     if !bytes.starts_with(&[0x89, b'P', b'N', b'G']) {
         return None;
     }
@@ -90,7 +126,7 @@ pub fn decode_image(bytes: &[u8]) -> Option<Image> {
         }
         _ => return None,
     }
-    Some(Image { w: info.width, h: info.height, rgba })
+    Some(Image::new(info.width, info.height, rgba))
 }
 
 impl Page {
@@ -372,7 +408,7 @@ impl Page {
         if let Some(root) = &self.root {
             let bg = &self.bg_images;
             let lookup = |u: &str| bg.get(u).cloned().flatten();
-            let mut p = Painter { canvas, fonts, images: &lookup, ox: 0.0, oy: top - scroll_y, scroll: scroll_y, in_fixed: false };
+            let mut p = Painter { canvas, fonts, images: &lookup, ox: 0.0, oy: top - scroll_y, scroll: scroll_y, in_fixed: false, fading: false };
             p.paint(root);
         }
         canvas.restore_clip(old);

@@ -184,8 +184,258 @@ impl Canvas {
     }
 
     /// Draw `img` scaled into the destination rectangle, tiled across `area` if requested.
+    /// Fill a rectangle with rounded corners (radii: top-left, top-right, bottom-right, bottom-left).
+    pub fn fill_rrect(&mut self, r: (f32, f32, f32, f32), radii: [f32; 4], c: Color) {
+        if c.a == 0 || r.2 <= r.0 || r.3 <= r.1 {
+            return;
+        }
+        if radii.iter().all(|v| *v <= 0.25) {
+            return self.fill_rect(r.0, r.1, r.2, r.3, c);
+        }
+        let (top, bottom) = (radii[0].max(radii[1]), radii[2].max(radii[3]));
+        // The band between the corners is a plain rectangle.
+        self.fill_rect(r.0, (r.1 + top).ceil(), r.2, (r.3 - bottom).floor().max((r.1 + top).ceil()), c);
+        for (y0, y1, left, right) in [(r.1, (r.1 + top).ceil(), radii[0], radii[1]), ((r.3 - bottom).floor().max((r.1 + top).ceil()), r.3, radii[3], radii[2])] {
+            let ya = (y0.floor() as i32).max(self.clip.1);
+            let yb = (y1.ceil() as i32).min(self.clip.3);
+            let xa = (r.0.floor() as i32).max(self.clip.0);
+            let xb = (r.2.ceil() as i32).min(self.clip.2);
+            let (in0, in1) = ((r.0 + left).ceil() as i32, (r.2 - right).floor() as i32);
+            for y in ya..yb {
+                if (y as f32) < y0.floor() || y as f32 >= y1.ceil() {
+                    continue;
+                }
+                for x in xa..xb {
+                    let cov = if x >= in0 && x < in1 && y as f32 >= r.1.ceil() && (y as f32) < r.3.floor() { 1.0 } else { rr_cov(x as f32 + 0.5, y as f32 + 0.5, r, radii) };
+                    if cov > 0.003 {
+                        let i = y as usize * self.w + x as usize;
+                        self.px[i] = blend(self.px[i], c, (cov * c.a as f32 + 0.5) as u32);
+                    }
+                }
+            }
+        }
+    }
+
+    /// The outline between a rounded rectangle and the one inset by `widths` (top, right, bottom, left).
+    pub fn stroke_rrect(&mut self, r: (f32, f32, f32, f32), radii: [f32; 4], widths: [f32; 4], c: Color) {
+        if c.a == 0 {
+            return;
+        }
+        let inner = (r.0 + widths[3], r.1 + widths[0], r.2 - widths[1], r.3 - widths[2]);
+        let inner_radii = [
+            (radii[0] - widths[3].max(widths[0])).max(0.0),
+            (radii[1] - widths[1].max(widths[0])).max(0.0),
+            (radii[2] - widths[1].max(widths[2])).max(0.0),
+            (radii[3] - widths[3].max(widths[2])).max(0.0),
+        ];
+        let ya = (r.1.floor() as i32).max(self.clip.1);
+        let yb = (r.3.ceil() as i32).min(self.clip.3);
+        let xa = (r.0.floor() as i32).max(self.clip.0);
+        let xb = (r.2.ceil() as i32).min(self.clip.2);
+        let reach = radii.iter().fold(0.0f32, |a, b| a.max(*b)) + widths.iter().fold(0.0f32, |a, b| a.max(*b)) + 1.0;
+        for y in ya..yb {
+            let fy = y as f32 + 0.5;
+            let edge_row = fy < r.1 + reach || fy > r.3 - reach;
+            let mut x = xa;
+            while x < xb {
+                let fx = x as f32 + 0.5;
+                // Away from the edges nothing is drawn: skip the middle of the row.
+                if !edge_row && fx > r.0 + reach && fx < r.2 - reach {
+                    x = ((r.2 - reach).floor() as i32).max(x + 1);
+                    continue;
+                }
+                let cov = rr_cov(fx, fy, r, radii) - if inner.2 > inner.0 && inner.3 > inner.1 { rr_cov(fx, fy, inner, inner_radii) } else { 0.0 };
+                if cov > 0.003 {
+                    let i = y as usize * self.w + x as usize;
+                    self.px[i] = blend(self.px[i], c, (cov.min(1.0) * c.a as f32 + 0.5) as u32);
+                }
+                x += 1;
+            }
+        }
+    }
+
+    /// Remember the pixels in the corners of a rounded rectangle, to cut the corners off what is drawn next.
+    pub fn save_corners(&self, r: (f32, f32, f32, f32), radii: [f32; 4]) -> Vec<(u32, u32)> {
+        let mut saved = Vec::new();
+        let corners = [(r.0, r.1, radii[0]), (r.2 - radii[1], r.1, radii[1]), (r.2 - radii[2], r.3 - radii[2], radii[2]), (r.0, r.3 - radii[3], radii[3])];
+        for (x0, y0, rad) in corners {
+            if rad <= 0.25 {
+                continue;
+            }
+            let xa = (x0.floor() as i32).max(self.clip.0);
+            let xb = ((x0 + rad).ceil() as i32).min(self.clip.2);
+            let ya = (y0.floor() as i32).max(self.clip.1);
+            let yb = ((y0 + rad).ceil() as i32).min(self.clip.3);
+            for y in ya..yb {
+                for x in xa..xb {
+                    let i = y as usize * self.w + x as usize;
+                    saved.push((i as u32, self.px[i]));
+                }
+            }
+        }
+        saved
+    }
+
+    /// Put back what was outside the rounded rectangle when `save_corners` ran.
+    pub fn round_corners(&mut self, saved: &[(u32, u32)], r: (f32, f32, f32, f32), radii: [f32; 4]) {
+        for &(i, old) in saved {
+            let (x, y) = (i as usize % self.w, i as usize / self.w);
+            let cov = rr_cov(x as f32 + 0.5, y as f32 + 0.5, r, radii);
+            if cov < 0.997 {
+                let cur = self.px[i as usize];
+                let c = Color { r: (cur >> 16) as u8, g: (cur >> 8) as u8, b: cur as u8, a: 255 };
+                self.px[i as usize] = blend(old, c, (cov * 255.0 + 0.5) as u32);
+            }
+        }
+    }
+
+    /// A copy of the pixels of a rectangle, for fading what is drawn over it.
+    pub fn snapshot(&self, r: (f32, f32, f32, f32)) -> ((i32, i32, i32, i32), Vec<u32>) {
+        let xa = (r.0.floor() as i32).max(self.clip.0);
+        let ya = (r.1.floor() as i32).max(self.clip.1);
+        let xb = (r.2.ceil() as i32).min(self.clip.2);
+        let yb = (r.3.ceil() as i32).min(self.clip.3);
+        let mut px = Vec::new();
+        if xa < xb && ya < yb {
+            px.reserve(((xb - xa) * (yb - ya)) as usize);
+            for y in ya..yb {
+                px.extend_from_slice(&self.px[y as usize * self.w + xa as usize..y as usize * self.w + xb as usize]);
+            }
+        }
+        ((xa, ya, xb, yb), px)
+    }
+
+    /// Mix what was drawn since `snapshot` with what was there, at the given opacity.
+    pub fn fade(&mut self, snap: &((i32, i32, i32, i32), Vec<u32>), opacity: f32) {
+        let ((xa, ya, xb, yb), old) = snap;
+        if old.is_empty() {
+            return;
+        }
+        let a = (opacity.clamp(0.0, 1.0) * 255.0 + 0.5) as u32;
+        let width = (xb - xa) as usize;
+        for y in *ya..*yb {
+            let row = &mut self.px[y as usize * self.w + *xa as usize..y as usize * self.w + *xb as usize];
+            let before = &old[(y - ya) as usize * width..(y - ya + 1) as usize * width];
+            for (p, &o) in row.iter_mut().zip(before) {
+                if *p != o {
+                    let c = Color { r: (*p >> 16) as u8, g: (*p >> 8) as u8, b: *p as u8, a: 255 };
+                    *p = blend(o, c, a);
+                }
+            }
+        }
+    }
+
+    /// Fill a rectangle with a gradient.
+    pub fn fill_gradient(&mut self, r: (f32, f32, f32, f32), g: &crate::css::Gradient) {
+        let (w, h) = (r.2 - r.0, r.3 - r.1);
+        if w <= 0.0 || h <= 0.0 {
+            return;
+        }
+        // The direction of the gradient line and its length across the box.
+        let (dx, dy) = match g.corner {
+            Some((sx, sy)) if sx != 0 && sy != 0 => {
+                let n = (w * w + h * h).sqrt();
+                (sx as f32 * h / n, sy as f32 * w / n)
+            }
+            Some((sx, sy)) => (sx as f32, sy as f32),
+            None => {
+                let a = g.angle.to_radians();
+                (a.sin(), -a.cos())
+            }
+        };
+        let length = if g.radial { (w * w + h * h).sqrt() / 2.0 } else { (w * dx).abs() + (h * dy).abs() }.max(0.001);
+        // Stop positions as fractions; the ones left out are spread evenly between their neighbours.
+        let n = g.stops.len();
+        let mut at: Vec<Option<f32>> = g.stops.iter().map(|s| match s.1 {
+            Some(crate::css::Len::Pct(p)) => Some(p / 100.0),
+            Some(crate::css::Len::Px(v)) => Some(v / length),
+            _ => None,
+        }).collect();
+        if at[0].is_none() {
+            at[0] = Some(0.0);
+        }
+        if at[n - 1].is_none() {
+            at[n - 1] = Some(1.0);
+        }
+        let mut k = 0;
+        while k < n {
+            if at[k].is_none() {
+                let end = (k..n).find(|&j| at[j].is_some()).unwrap();
+                let (a, b) = (at[k - 1].unwrap(), at[end].unwrap());
+                for j in k..end {
+                    at[j] = Some(a + (b - a) * (j - k + 1) as f32 / (end - k + 1) as f32);
+                }
+                k = end;
+            }
+            k += 1;
+        }
+        let mut pos: Vec<f32> = at.into_iter().map(|v| v.unwrap()).collect();
+        for j in 1..n {
+            pos[j] = pos[j].max(pos[j - 1]);
+        }
+        // A table of colours along the line, mixed premultiplied.
+        const STEPS: usize = 256;
+        let mut table = [Color::TRANSPARENT; STEPS];
+        for (i, slot) in table.iter_mut().enumerate() {
+            let t = i as f32 / (STEPS - 1) as f32;
+            let j = pos.iter().rposition(|p| *p <= t).unwrap_or(0);
+            let (c0, c1) = (g.stops[j].0, g.stops[(j + 1).min(n - 1)].0);
+            let span = pos[(j + 1).min(n - 1)] - pos[j];
+            let f = if t <= pos[0] { 0.0 } else if span <= 0.0 { if j + 1 < n { 1.0 } else { 0.0 } } else { ((t - pos[j]) / span).clamp(0.0, 1.0) };
+            let (a0, a1) = (c0.a as f32, c1.a as f32);
+            let a = a0 + (a1 - a0) * f;
+            let ch = |x: u8, y: u8| if a <= 0.0 { 0 } else { ((x as f32 * a0 * (1.0 - f) + y as f32 * a1 * f) / a).round().clamp(0.0, 255.0) as u8 };
+            *slot = Color { r: ch(c0.r, c1.r), g: ch(c0.g, c1.g), b: ch(c0.b, c1.b), a: a.round() as u8 };
+        }
+        let xa = (r.0.round() as i32).max(self.clip.0);
+        let ya = (r.1.round() as i32).max(self.clip.1);
+        let xb = (r.2.round() as i32).min(self.clip.2);
+        let yb = (r.3.round() as i32).min(self.clip.3);
+        let (cx, cy) = ((r.0 + r.2) / 2.0, (r.1 + r.3) / 2.0);
+        for y in ya..yb {
+            for x in xa..xb {
+                let (px, py) = (x as f32 + 0.5 - cx, y as f32 + 0.5 - cy);
+                let t = if g.radial { (px * px + py * py).sqrt() / length } else { (px * dx + py * dy) / length + 0.5 };
+                let c = table[((t.clamp(0.0, 1.0)) * (STEPS - 1) as f32) as usize];
+                if c.a != 0 {
+                    let i = y as usize * self.w + x as usize;
+                    self.px[i] = blend(self.px[i], c, c.a as u32);
+                }
+            }
+        }
+    }
+
+    /// Draw an image scaled to a rectangle, smoothly: a half-size copy close to the target size, sampled bilinearly.
     pub fn image(&mut self, img: &Image, dx: f32, dy: f32, dw: f32, dh: f32) {
         if img.w == 0 || img.h == 0 || dw <= 0.0 || dh <= 0.0 {
+            return;
+        }
+        let img = img.for_size(dw, dh);
+        if (img.w as f32 - dw).abs() > 0.5 || (img.h as f32 - dh).abs() > 0.5 {
+            let xa = (dx.round() as i32).max(self.clip.0);
+            let ya = (dy.round() as i32).max(self.clip.1);
+            let xb = ((dx + dw).round() as i32).min(self.clip.2);
+            let yb = ((dy + dh).round() as i32).min(self.clip.3);
+            let (sx, sy) = (img.w as f32 / dw, img.h as f32 / dh);
+            let (iw, ih) = (img.w as usize, img.h as usize);
+            for y in ya..yb {
+                let v = ((y as f32 + 0.5 - dy) * sy - 0.5).clamp(0.0, ih as f32 - 1.0);
+                let (v0, fv) = (v as usize, v.fract());
+                let v1 = (v0 + 1).min(ih - 1);
+                for x in xa..xb {
+                    let u = ((x as f32 + 0.5 - dx) * sx - 0.5).clamp(0.0, iw as f32 - 1.0);
+                    let (u0, fu) = (u as usize, u.fract());
+                    let u1 = (u0 + 1).min(iw - 1);
+                    let p = |uu: usize, vv: usize, k: usize| img.rgba[(vv * iw + uu) * 4 + k] as f32;
+                    let mix = |k: usize| (p(u0, v0, k) * (1.0 - fu) + p(u1, v0, k) * fu) * (1.0 - fv) + (p(u0, v1, k) * (1.0 - fu) + p(u1, v1, k) * fu) * fv;
+                    let a = mix(3);
+                    if a >= 0.5 {
+                        let c = Color { r: mix(0) as u8, g: mix(1) as u8, b: mix(2) as u8, a: 255 };
+                        let d = y as usize * self.w + x as usize;
+                        self.px[d] = blend(self.px[d], c, a as u32);
+                    }
+                }
+            }
             return;
         }
         let xa = (dx.round() as i32).max(self.clip.0);
@@ -231,6 +481,31 @@ pub struct Painter<'a> {
     /// Scroll offset, added back for fixed-position boxes so they stay put in the viewport.
     pub scroll: f32,
     pub in_fixed: bool,
+    /// Set while the box whose opacity is being applied paints itself.
+    pub fading: bool,
+}
+
+/// Coverage of the pixel centred at (x, y) by a rounded rectangle.
+fn rr_cov(x: f32, y: f32, r: (f32, f32, f32, f32), radii: [f32; 4]) -> f32 {
+    let (cx, cy) = ((r.0 + r.2) / 2.0, (r.1 + r.3) / 2.0);
+    let rad = match (x < cx, y < cy) {
+        (true, true) => radii[0],
+        (false, true) => radii[1],
+        (false, false) => radii[2],
+        (true, false) => radii[3],
+    };
+    let qx = (x - cx).abs() - ((r.2 - r.0) / 2.0 - rad);
+    let qy = (y - cy).abs() - ((r.3 - r.1) / 2.0 - rad);
+    let d = qx.max(0.0).hypot(qy.max(0.0)) + qx.max(qy).min(0.0) - rad;
+    (0.5 - d).clamp(0.0, 1.0)
+}
+
+/// The corner radii of a box in pixels, cut down so that neighbouring corners do not overlap.
+fn radii_of(b: &LBox) -> [f32; 4] {
+    let bb = b.border_box();
+    let (w, h) = (bb.2 - bb.0, bb.3 - bb.1);
+    let limit = w.min(h) / 2.0;
+    b.style.radius.map(|r| r.or0(w).clamp(0.0, limit.max(0.0)))
 }
 
 const BG: u8 = 0;
@@ -329,6 +604,16 @@ impl<'a> Painter<'a> {
 
     fn background(&mut self, st: &Style, border: (f32, f32, f32, f32), padding: (f32, f32, f32, f32)) {
         self.canvas.fill_rect(border.0 + self.ox, border.1 + self.oy, border.2 + self.ox, border.3 + self.oy, st.background_color);
+        if let Some(g) = &st.background_gradient {
+            let top = border.1.max(-self.oy - 1.0);
+            let bottom = border.3.min(-self.oy + self.canvas.h as f32 + 1.0);
+            if bottom > top {
+                // Only the visible rows are filled, but the gradient spans the whole box.
+                let old = self.canvas.set_clip(border.0 + self.ox, top + self.oy, border.2 + self.ox, bottom + self.oy);
+                self.canvas.fill_gradient((border.0 + self.ox, border.1 + self.oy, border.2 + self.ox, border.3 + self.oy), g);
+                self.canvas.restore_clip(old);
+            }
+        }
         let Some(url) = &st.background_image else { return };
         let Some(img) = (self.images)(url) else { return };
         let (iw, ih) = (img.w as f32, img.h as f32);
@@ -387,13 +672,70 @@ impl<'a> Painter<'a> {
         if !self.visible(bb.1, bb.3) || st.visibility != Visibility::Visible {
             return;
         }
+        let radii = radii_of(b);
+        let rounded = radii.iter().any(|r| *r > 0.25);
+        let on_canvas = (bb.0 + self.ox, bb.1 + self.oy, bb.2 + self.ox, bb.3 + self.oy);
         // The root wrapper and the canvas-propagated background are painted separately.
         if b.node != Some(usize::MAX) {
+            let painted = st.background_color.a > 0 || st.background_gradient.is_some() || st.background_image.is_some();
+            // Shadows are drawn under boxes that hide them; a see-through box would show its own shadow.
+            if st.background_color.a > 200 || st.background_gradient.is_some() {
+                for sh in st.box_shadow.iter().rev().filter(|s| !s.inset && s.color.a > 0) {
+                    let grow = |r: (f32, f32, f32, f32), by: f32| (r.0 - by, r.1 - by, r.2 + by, r.3 + by);
+                    let base = grow((on_canvas.0 + sh.x, on_canvas.1 + sh.y, on_canvas.2 + sh.x, on_canvas.3 + sh.y), sh.spread);
+                    if sh.blur < 1.0 {
+                        self.canvas.fill_rrect(base, radii.map(|r| (r + sh.spread).max(0.0)), sh.color);
+                        continue;
+                    }
+                    // A blur is built from layers that step outwards and fade.
+                    let steps = (sh.blur / 1.5).clamp(3.0, 12.0) as usize;
+                    let alpha = (sh.color.a as f32 / steps as f32 * 1.15).clamp(1.0, 255.0) as u8;
+                    for k in 0..steps {
+                        let by = sh.blur / 2.0 - sh.blur * k as f32 / (steps - 1) as f32;
+                        let r = grow(base, by);
+                        if r.2 > r.0 && r.3 > r.1 {
+                            self.canvas.fill_rrect(r, radii.map(|v| (v + sh.spread + by).max(0.0)), Color { a: alpha, ..sh.color });
+                        }
+                    }
+                }
+            }
+            let saved = if rounded && painted { Some(self.canvas.save_corners(on_canvas, radii)) } else { None };
             self.background(st, bb, b.padding_box());
-            self.borders(st, bb, b.b, (true, true));
+            if let Some(saved) = &saved {
+                self.canvas.round_corners(saved, on_canvas, radii);
+            }
+            let solid = (0..4).all(|i| b.b[i] == 0.0 || matches!(st.border_style[i], BorderStyle::Solid | BorderStyle::None | BorderStyle::Hidden));
+            if rounded && solid {
+                let widths: [f32; 4] = std::array::from_fn(|i| if matches!(st.border_style[i], BorderStyle::Solid) { b.b[i] } else { 0.0 });
+                if let Some(side) = (0..4).find(|&i| widths[i] > 0.0) {
+                    self.canvas.stroke_rrect(on_canvas, radii, widths, st.bc(side));
+                }
+            } else {
+                self.borders(st, bb, b.b, (true, true));
+            }
         }
         match &b.kind {
-            Kind::Replaced(Replaced::Image(Some(img))) => self.canvas.image(img, b.x + self.ox, b.y + self.oy, b.w, b.h),
+            Kind::Replaced(Replaced::Image(Some(img))) => {
+                // object-fit: where the image goes inside the content box; what falls outside is clipped.
+                let (bw, bh, iw, ih) = (b.w, b.h, img.w as f32, img.h as f32);
+                let scale = match st.object_fit {
+                    ObjectFit::Fill => None,
+                    ObjectFit::Cover => Some((bw / iw).max(bh / ih)),
+                    ObjectFit::Contain => Some((bw / iw).min(bh / ih)),
+                    ObjectFit::None => Some(1.0),
+                    ObjectFit::ScaleDown => Some((bw / iw).min(bh / ih).min(1.0)),
+                };
+                let (dw, dh) = scale.map_or((bw, bh), |s| (iw * s, ih * s));
+                let (x, y) = (b.x + self.ox + (bw - dw) / 2.0, b.y + self.oy + (bh - dh) / 2.0);
+                let content = (b.x + self.ox, b.y + self.oy, b.x + self.ox + bw, b.y + self.oy + bh);
+                let saved = if rounded { Some(self.canvas.save_corners(on_canvas, radii)) } else { None };
+                let old = self.canvas.set_clip(content.0, content.1, content.2, content.3);
+                self.canvas.image(img, x, y, dw, dh);
+                self.canvas.restore_clip(old);
+                if let Some(saved) = &saved {
+                    self.canvas.round_corners(saved, on_canvas, radii);
+                }
+            }
             Kind::Replaced(Replaced::Checkbox(on)) => {
                 let (x, y) = (b.x + self.ox, b.y + self.oy);
                 self.canvas.fill_rect(x, y, x + b.w, y + b.h, Color::rgb(118, 118, 118));
@@ -463,6 +805,29 @@ impl<'a> Painter<'a> {
             self.in_fixed = false;
             return;
         }
+        // A faded box is painted as usual, then mixed with what was under it.
+        if b.style.opacity < 0.999 && !self.fading {
+            if b.style.opacity <= 0.003 {
+                return;
+            }
+            let bb = b.border_box();
+            let snap = self.canvas.snapshot((bb.0 + self.ox, bb.1 + self.oy, bb.2 + self.ox, bb.3 + self.oy));
+            self.fading = true;
+            self.ctx(b, real);
+            self.fading = false;
+            self.canvas.fade(&snap, b.style.opacity);
+            return;
+        }
+        let was_fading = std::mem::replace(&mut self.fading, false);
+        // A rounded box that clips: its corners are cut off everything painted inside it.
+        let radii = radii_of(b);
+        let bb = b.border_box();
+        let on_canvas = (bb.0 + self.ox, bb.1 + self.oy, bb.2 + self.ox, bb.3 + self.oy);
+        let corners = if b.style.overflow != Overflow::Visible && radii.iter().any(|r| *r > 0.25) && self.visible(bb.1, bb.3) {
+            Some(self.canvas.save_corners(on_canvas, radii))
+        } else {
+            None
+        };
         self.decor(b);
         let clip = self.clip_for(b);
         let mut positioned = Vec::new();
@@ -488,6 +853,10 @@ impl<'a> Painter<'a> {
         if let Some(c) = clip2 {
             self.canvas.restore_clip(c);
         }
+        if let Some(saved) = &corners {
+            self.canvas.round_corners(saved, on_canvas, radii);
+        }
+        self.fading = was_fading;
     }
 
     fn layer(&mut self, b: &LBox, phase: u8) {

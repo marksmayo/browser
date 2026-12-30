@@ -30,6 +30,17 @@ impl Size {
     }
 }
 
+/// A box shadow with its lengths in pixels.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ShadowC {
+    pub x: f32,
+    pub y: f32,
+    pub blur: f32,
+    pub spread: f32,
+    pub color: Color,
+    pub inset: bool,
+}
+
 /// A grid track with its lengths computed.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum TrackC {
@@ -135,6 +146,8 @@ pub struct Style {
     pub object_fit: ObjectFit,
     pub translate: (Size, Size),
     pub text_ellipsis: bool,
+    pub background_gradient: Option<Rc<Gradient>>,
+    pub box_shadow: Rc<[ShadowC]>,
     /// Custom properties that inherit.
     pub vars: Rc<crate::cssx::Vars>,
     /// Registered custom properties that do not inherit (`@property ... inherits: false`).
@@ -143,6 +156,7 @@ pub struct Style {
 
 thread_local! {
     static NO_TRACKS: Rc<[TrackC]> = Rc::from(Vec::new());
+    static NO_SHADOWS: Rc<[ShadowC]> = Rc::from(Vec::new());
     static EMPTY_VARS: Rc<crate::cssx::Vars> = Rc::new(crate::cssx::Vars::new());
     static DEFAULT_FAMILY: Rc<[String]> = Rc::from(vec!["serif".to_string()]);
 }
@@ -218,6 +232,8 @@ impl Style {
             object_fit: ObjectFit::Fill,
             translate: (Size::Px(0.0), Size::Px(0.0)),
             text_ellipsis: false,
+            background_gradient: None,
+            box_shadow: NO_SHADOWS.with(|t| t.clone()),
             vars: EMPTY_VARS.with(|v| v.clone()),
             local_vars: EMPTY_VARS.with(|v| v.clone()),
         }
@@ -345,7 +361,11 @@ fn copy_prop(st: &mut Style, from: &Style, prop: Prop) {
         Left => st.offset[3] = from.offset[3],
         Color => st.color = from.color,
         BackgroundColor => st.background_color = from.background_color,
-        BackgroundImage => st.background_image = from.background_image.clone(),
+        BackgroundImage => {
+            st.background_image = from.background_image.clone();
+            st.background_gradient = from.background_gradient.clone();
+        }
+        BoxShadow => st.box_shadow = from.box_shadow.clone(),
         BackgroundRepeat => st.background_repeat = from.background_repeat,
         BackgroundPosition => st.background_position = from.background_position,
         BackgroundAttachment => st.background_fixed = from.background_fixed,
@@ -459,7 +479,21 @@ fn apply(st: &mut Style, parent: &Style, prop: Prop, val: &Val, cx: &Ctx) {
         (P::Top | P::Right | P::Bottom | P::Left, Val::Len(l)) => st.offset[prop as usize - P::Top as usize] = size(l),
         (P::Color, Val::Color(c)) => st.color = c.unwrap_or(parent.color),
         (P::BackgroundColor, Val::Color(c)) => st.background_color = c.unwrap_or(st.color),
-        (P::BackgroundImage, Val::Url(u)) => st.background_image = u.clone(),
+        (P::BackgroundImage, Val::Url(u)) => {
+            st.background_image = u.clone();
+            st.background_gradient = None;
+        }
+        (P::BackgroundImage, Val::Gradient(g)) => {
+            st.background_image = None;
+            st.background_gradient = Some(g.clone());
+        }
+        (P::BoxShadow, Val::Shadows(list)) => {
+            let color = st.color;
+            st.box_shadow = list
+                .iter()
+                .map(|s| ShadowC { x: to_px(s.x, em, cx), y: to_px(s.y, em, cx), blur: to_px(s.blur, em, cx).max(0.0), spread: to_px(s.spread, em, cx), color: s.color.unwrap_or(color), inset: s.inset })
+                .collect();
+        }
         (P::BackgroundRepeat, Val::BgRepeat(r)) => st.background_repeat = *r,
         (P::BackgroundPosition, Val::Pos(x, y)) => st.background_position = (size(x), size(y)),
         (P::BackgroundAttachment, Val::Bool(b)) => st.background_fixed = *b,

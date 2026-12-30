@@ -508,7 +508,7 @@ fn supports_test(t: &Tok) -> Option<bool> {
 pub fn supports(prelude: &[Tok]) -> bool {
     let v: Vec<&Tok> = prelude.iter().filter(|t| !matches!(t, Tok::Ws)).collect();
     let mut i = 0;
-    let mut term = |i: &mut usize| -> Option<bool> {
+    let term = |i: &mut usize| -> Option<bool> {
         let negate = matches!(v.get(*i), Some(Tok::Ident(s)) if s.eq_ignore_ascii_case("not"));
         if negate {
             *i += 1;

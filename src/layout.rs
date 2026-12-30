@@ -13,8 +13,64 @@ pub struct Image {
     pub w: u32,
     pub h: u32,
     pub rgba: Vec<u8>,
+    /// Half-size copies, made the first time the image is drawn much smaller than it is.
+    mips: std::cell::OnceCell<Vec<Image>>,
 }
 
+impl Image {
+    pub fn new(w: u32, h: u32, rgba: Vec<u8>) -> Image {
+        Image { w, h, rgba, mips: std::cell::OnceCell::new() }
+    }
+
+    fn halve(&self) -> Image {
+        let (w, h) = ((self.w / 2).max(1), (self.h / 2).max(1));
+        let mut out = Vec::with_capacity((w * h * 4) as usize);
+        let at = |x: u32, y: u32, k: usize| self.rgba[((y.min(self.h - 1) * self.w + x.min(self.w - 1)) * 4) as usize + k] as u32;
+        for y in 0..h {
+            for x in 0..w {
+                // Average premultiplied, so transparent pixels do not darken edges.
+                let mut sum = [0u32; 4];
+                for (dx, dy) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
+                    let a = at(x * 2 + dx, y * 2 + dy, 3);
+                    for (k, s) in sum.iter_mut().enumerate().take(3) {
+                        *s += at(x * 2 + dx, y * 2 + dy, k) * a;
+                    }
+                    sum[3] += a;
+                }
+                for s in sum.iter().take(3) {
+                    out.push(if sum[3] == 0 { 0 } else { (s / sum[3]) as u8 });
+                }
+                out.push((sum[3] / 4) as u8);
+            }
+        }
+        Image::new(w, h, out)
+    }
+
+    /// The image, or the smallest half-size copy that still has at least `w` by `h` pixels.
+    pub fn for_size(&self, w: f32, h: f32) -> &Image {
+        if self.w as f32 <= w * 2.0 || self.h as f32 <= h * 2.0 || self.w < 4 || self.h < 4 {
+            return self;
+        }
+        let mips = self.mips.get_or_init(|| {
+            let mut list = vec![self.halve()];
+            while list.last().is_some_and(|m| m.w > 8 && m.h > 8) && list.len() < 8 {
+                let next = list.last().unwrap().halve();
+                list.push(next);
+            }
+            list
+        });
+        let mut best = self;
+        for m in mips {
+            if (m.w as f32) < w || (m.h as f32) < h {
+                break;
+            }
+            best = m;
+        }
+        best
+    }
+}
+
+#[derive(Clone)]
 pub enum Replaced {
     Image(Option<Rc<Image>>),
     Checkbox(bool),
@@ -22,6 +78,7 @@ pub enum Replaced {
     Empty,
 }
 
+#[derive(Clone)]
 pub enum Kind {
     Block,
     Inline,
@@ -30,6 +87,7 @@ pub enum Kind {
     Replaced(Replaced),
 }
 
+#[derive(Clone)]
 pub enum FragKind {
     Text { text: String, font: usize },
     /// A piece of an inline box; flags say whether its left/right edges are on this line.
@@ -37,6 +95,7 @@ pub enum FragKind {
     Atomic(Box<LBox>),
 }
 
+#[derive(Clone)]
 pub struct Frag {
     pub x: f32,
     pub y: f32,
@@ -53,6 +112,7 @@ pub struct Frag {
     valign: VAlignC,
 }
 
+#[derive(Clone)]
 pub struct Line {
     pub frags: Vec<Frag>,
     pub y: f32,
@@ -60,6 +120,7 @@ pub struct Line {
     pub baseline: f32,
 }
 
+#[derive(Clone)]
 pub struct LBox {
     pub style: Rc<Style>,
     pub node: Option<NodeId>,
@@ -639,6 +700,15 @@ impl<'a> Builder<'a> {
         close(&mut run, &mut out, self, &b.style);
         b.children = out;
     }
+}
+
+/// Does the inside of this box depend on its height? True when it, or a box that takes its
+/// height from it, is a flex or grid container or has a percentage height.
+fn height_sensitive(b: &LBox) -> bool {
+    if b.is_flex() || b.is_grid() {
+        return true;
+    }
+    b.children.iter().any(|c| !matches!(c.kind, Kind::Text(_) | Kind::Br) && matches!(c.style.height, Size::Pct(_) | Size::Calc(..)) || matches!(c.style.min_height, Size::Pct(_)))
 }
 
 // ───────────────────────────── floats ─────────────────────────────
@@ -1321,6 +1391,22 @@ impl<'a> Lay<'a> {
 
     // ── flexbox ──
 
+    /// Give an item that has been laid out a new height. Inline layout uses its boxes up, so a
+    /// box whose insides depend on its height is laid out again from the copy made beforehand.
+    fn set_height(&mut self, c: &mut LBox, fresh: Option<LBox>, h: f32, cw: f32, cb_h: Option<f32>, fw: Option<f32>) {
+        match fresh {
+            Some(mut fresh) => {
+                fresh.forced_h = Some(h);
+                self.layout_block(&mut fresh, 0.0, cw, cb_h, 0.0, &mut Floats::new(), fw);
+                *c = fresh;
+            }
+            None => {
+                c.h = h;
+                c.auto_h = false;
+            }
+        }
+    }
+
     /// Lay out the items of a flex container. Returns the height of its content.
     fn layout_flex(&mut self, b: &mut LBox, spec_h: Option<f32>, cb_h: Option<f32>) -> f32 {
         let st = b.style.clone();
@@ -1448,9 +1534,12 @@ impl<'a> Lay<'a> {
                 }
                 // Lay the items out at their widths; the tallest sets the line's height.
                 let mut cross = 0.0f32;
+                let mut copies: Vec<Option<LBox>> = Vec::with_capacity(n);
                 for it in &items[line.clone()] {
                     let c = &mut children[it.i];
                     c.forced_h = None;
+                    let may_stretch = align_of(c) == Align::Stretch && c.style.height.is_auto() && !c.is_replaced();
+                    copies.push(if may_stretch && height_sensitive(c) { Some(c.clone()) } else { None });
                     self.layout_block(c, 0.0, cw, spec_h, 0.0, &mut Floats::new(), Some(it.main));
                     cross = cross.max(c.outer_h());
                 }
@@ -1486,7 +1575,7 @@ impl<'a> Lay<'a> {
                     }
                 }
                 let auto_share = if autos > 0 { free / autos as f32 } else { 0.0 };
-                for it in &items[line.clone()] {
+                for (it, copy) in items[line.clone()].iter().zip(copies) {
                     let c = &mut children[it.i];
                     let s = c.style.clone();
                     if s.margin[3].is_auto() {
@@ -1504,8 +1593,7 @@ impl<'a> Lay<'a> {
                                 Some(m) if !matches!(s.max_height, Size::Pct(_)) || spec_h.is_some() => target.min((m - adj).max(0.0)),
                                 _ => target,
                             };
-                            c.forced_h = Some(target);
-                            self.layout_block(c, 0.0, cw, spec_h, 0.0, &mut Floats::new(), Some(it.main));
+                            self.set_height(c, copy, target, cw, spec_h, Some(it.main));
                         }
                     }
                     let spare = cross - c.outer_h();
@@ -1538,6 +1626,7 @@ impl<'a> Lay<'a> {
             let n = order.len();
             let mut total = 0.0f32;
             let mut widths: Vec<Option<f32>> = Vec::with_capacity(n);
+            let mut copies: Vec<Option<LBox>> = Vec::with_capacity(n);
             for &i in &order {
                 let c = &mut children[i];
                 let s = c.style.clone();
@@ -1551,15 +1640,20 @@ impl<'a> Lay<'a> {
                     self.shrink_width(c, cw)
                 };
                 c.forced_h = None;
+                let may_resize = s.flex_grow > 0.0 || s.overflow != Overflow::Visible || matches!(s.flex_basis, Size::Px(_));
+                let mut copy = if may_resize && height_sensitive(c) { Some(c.clone()) } else { None };
                 self.layout_block(c, 0.0, cw, spec_h, 0.0, &mut Floats::new(), fw);
                 // A definite flex-basis replaces the content height.
                 if let Size::Px(basis) = s.flex_basis {
                     let adj = if s.border_box { c.p[0] + c.p[2] + c.b[0] + c.b[2] } else { 0.0 };
                     if s.flex_grow == 0.0 && (basis - adj - c.h).abs() > 0.5 {
-                        c.forced_h = Some((basis - adj).max(0.0));
-                        self.layout_block(c, 0.0, cw, spec_h, 0.0, &mut Floats::new(), fw);
+                        self.set_height(c, copy.clone(), (basis - adj).max(0.0), cw, spec_h, fw);
                     }
                 }
+                if !(s.flex_grow > 0.0 || s.overflow != Overflow::Visible) {
+                    copy = None;
+                }
+                copies.push(copy);
                 widths.push(fw);
                 total += c.outer_h();
             }
@@ -1576,8 +1670,8 @@ impl<'a> Lay<'a> {
                         let c = &mut children[i];
                         let g = c.style.flex_grow;
                         if g > 0.0 {
-                            c.forced_h = Some(c.h + free * g / grow.max(1.0));
-                            self.layout_block(c, 0.0, cw, spec_h, 0.0, &mut Floats::new(), widths[k]);
+                            let h = c.h + free * g / grow.max(1.0);
+                            self.set_height(c, copies[k].take(), h, cw, spec_h, widths[k]);
                         }
                     }
                 } else if free < -0.5 && shrink > 0.0 {
@@ -1586,8 +1680,8 @@ impl<'a> Lay<'a> {
                         let c = &mut children[i];
                         if c.style.overflow != Overflow::Visible {
                             let cut = -free * c.style.flex_shrink * c.h / shrink;
-                            c.forced_h = Some((c.h - cut).max(0.0));
-                            self.layout_block(c, 0.0, cw, spec_h, 0.0, &mut Floats::new(), widths[k]);
+                            let h = (c.h - cut).max(0.0);
+                            self.set_height(c, copies[k].take(), h, cw, spec_h, widths[k]);
                         }
                     }
                 } else if free > 0.0 {
@@ -1820,6 +1914,7 @@ impl<'a> Lay<'a> {
             }
         }
         let mut forced: Vec<Option<f32>> = Vec::with_capacity(cells.len());
+        let mut copies: Vec<Option<LBox>> = Vec::with_capacity(cells.len());
         for cell in &cells {
             let c = &mut children[cell.i];
             let s = c.style.clone();
@@ -1837,6 +1932,7 @@ impl<'a> Lay<'a> {
                 self.shrink_width(c, area)
             };
             c.forced_h = None;
+            copies.push(if s.height.is_auto() && !c.is_replaced() && height_sensitive(c) { Some(c.clone()) } else { None });
             self.layout_block(c, 0.0, area, None, 0.0, &mut Floats::new(), fw);
             forced.push(fw);
             let last = cell.row + cell.rows - 1;
@@ -1870,8 +1966,7 @@ impl<'a> Lay<'a> {
             if matches!(align, Align::Normal | Align::Stretch) && s.height.is_auto() && !c.is_replaced() && s.aspect_ratio == 0.0 && !s.margin[0].is_auto() && !s.margin[2].is_auto() {
                 let target = (area_h - (c.outer_h() - c.h)).max(0.0);
                 if (target - c.h).abs() > 0.5 {
-                    c.forced_h = Some(target);
-                    self.layout_block(c, 0.0, area_w, None, 0.0, &mut Floats::new(), forced[k]);
+                    self.set_height(c, copies[k].take(), target, area_w, None, forced[k]);
                 }
             }
             let justify = match s.justify_self {

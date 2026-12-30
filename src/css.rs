@@ -448,6 +448,126 @@ kw_enum!(Justify {
 kw_enum!(Align { Normal = "normal", Stretch = "stretch", Start = "flex-start", End = "flex-end", Center = "center", Baseline = "baseline" });
 kw_enum!(ObjectFit { Fill = "fill", Contain = "contain", Cover = "cover", None = "none", ScaleDown = "scale-down" });
 
+/// A linear or radial gradient image.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Gradient {
+    pub radial: bool,
+    /// The direction in degrees (0 is up, 90 is right), unless `corner` is set.
+    pub angle: f32,
+    /// "to <side or corner>": the signs of the direction on each axis.
+    pub corner: Option<(i8, i8)>,
+    /// Colour stops; a position is a percentage or a length along the gradient line.
+    pub stops: Vec<(Color, Option<Len>)>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Shadow {
+    pub x: Len,
+    pub y: Len,
+    pub blur: Len,
+    pub spread: Len,
+    /// `None` is currentcolor.
+    pub color: Option<Color>,
+    pub inset: bool,
+}
+
+/// Parse `linear-gradient()`, `radial-gradient()` and their repeating and prefixed forms.
+pub fn parse_gradient(t: &Tok) -> Option<Gradient> {
+    let Tok::Function(name, args) = t else { return None };
+    let name = name.to_ascii_lowercase();
+    let name = name.trim_start_matches("-webkit-").trim_start_matches("-moz-").trim_start_matches("repeating-");
+    let radial = match name {
+        "linear-gradient" => false,
+        "radial-gradient" | "conic-gradient" => true,
+        _ => return None,
+    };
+    let simplified = crate::cssx::simplify(args);
+    let args = simplified.as_ref().unwrap_or(args);
+    let mut g = Gradient { radial, angle: 180.0, corner: None, stops: Vec::new() };
+    for (k, part) in args.split(|t| matches!(t, Tok::Comma)).enumerate() {
+        let v: Vec<&Tok> = part.iter().filter(|t| !matches!(t, Tok::Ws)).collect();
+        let mut color = None;
+        let mut places: Vec<Len> = Vec::new();
+        for t in &v {
+            match parse_color(t) {
+                Some(c) if color.is_none() => color = Some(c.unwrap_or(Color::BLACK)),
+                _ => {
+                    if let Some(l) = len_pct(t) {
+                        places.push(l);
+                    }
+                }
+            }
+        }
+        let Some(color) = color else {
+            // No colour: the first argument describes the direction or shape.
+            if k != 0 {
+                return None;
+            }
+            let words: Vec<String> = v.iter().filter_map(|t| ident(t)).collect();
+            if words.first().map(String::as_str) == Some("to") {
+                let (mut dx, mut dy) = (0i8, 0i8);
+                for w in &words[1..] {
+                    match w.as_str() {
+                        "left" => dx = -1,
+                        "right" => dx = 1,
+                        "top" => dy = -1,
+                        "bottom" => dy = 1,
+                        _ => {}
+                    }
+                }
+                g.corner = Some((dx, dy));
+            } else if let Some(Tok::Dim(n, u)) = v.first() {
+                g.angle = match u.to_ascii_lowercase().as_str() {
+                    "deg" => *n,
+                    "turn" => n * 360.0,
+                    "rad" => n.to_degrees(),
+                    "grad" => n * 0.9,
+                    _ => 180.0,
+                };
+            } else if let Some(Tok::Num(n, _)) = v.first() {
+                g.angle = *n;
+            }
+            continue;
+        };
+        match places.as_slice() {
+            [] => g.stops.push((color, None)),
+            [a] => g.stops.push((color, Some(*a))),
+            [a, b, ..] => {
+                g.stops.push((color, Some(*a)));
+                g.stops.push((color, Some(*b)));
+            }
+        }
+    }
+    if g.stops.is_empty() { None } else { Some(g) }
+}
+
+fn parse_shadows(raw: &[Tok]) -> Option<Vec<Shadow>> {
+    let mut out = Vec::new();
+    for part in raw.split(|t| matches!(t, Tok::Comma)) {
+        let v: Vec<&Tok> = part.iter().filter(|t| !matches!(t, Tok::Ws)).collect();
+        let mut lens: Vec<Len> = Vec::new();
+        let mut color = None;
+        let mut inset = false;
+        for t in v {
+            if ident(t).as_deref() == Some("inset") {
+                inset = true;
+            } else if let Some(l) = parse_len(t) {
+                lens.push(l);
+            } else if let Some(c) = parse_color(t) {
+                color = c;
+            } else {
+                return None;
+            }
+        }
+        if !(2..=4).contains(&lens.len()) {
+            return None;
+        }
+        let at = |i: usize| lens.get(i).copied().unwrap_or(Len::Px(0.0));
+        out.push(Shadow { x: at(0), y: at(1), blur: at(2), spread: at(3), color, inset });
+    }
+    Some(out)
+}
+
 /// One column or row of a grid.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Track {
@@ -525,7 +645,7 @@ pub enum Prop {
     FlexGrow, FlexShrink, FlexBasis, Order, RowGap, ColumnGap,
     GridTemplateColumns, GridTemplateRows, GridColumnStart, GridColumnEnd, GridRowStart, GridRowEnd, GridAutoFlow,
     BorderTopLeftRadius, BorderTopRightRadius, BorderBottomRightRadius, BorderBottomLeftRadius,
-    AspectRatio, ObjectFit, Translate, TextOverflow, BackgroundSize,
+    AspectRatio, ObjectFit, Translate, TextOverflow, BackgroundSize, BoxShadow,
     /// A custom property (`--name`): its value is `Val::Tokens`.
     Custom,
     /// A declaration that uses `var()`: parsed once the variables are known, at cascade time.
@@ -570,6 +690,8 @@ pub enum Val {
     ObjectFit(ObjectFit),
     Tracks(Rc<[Track]>),
     GridLine(GridLine),
+    Gradient(Rc<Gradient>),
+    Shadows(Rc<[Shadow]>),
     /// The property name and the unparsed value of a custom or deferred declaration.
     Tokens(Rc<(String, Vec<Tok>)>),
 }
@@ -1037,6 +1159,7 @@ fn longhand(name: &str) -> Option<Prop> {
         "translate" => Translate,
         "text-overflow" => TextOverflow,
         "background-size" => BackgroundSize,
+        "box-shadow" => BoxShadow,
         "visibility" => Visibility,
         "cursor" => Cursor,
         "list-style-type" => ListStyleType,
@@ -1464,6 +1587,29 @@ fn parse_value(name: &str, v: &[&Tok], raw: &[Tok], out: &mut Vec<(Prop, Val)>) 
         }
         "color" => one!(P::Color, color_val(v[0])),
         "background-color" => one!(P::BackgroundColor, color_val(v[0])),
+        "box-shadow" => {
+            if kws == "none" && v.len() == 1 {
+                out.push((P::BoxShadow, Val::Shadows(Rc::from(Vec::new()))));
+                return true;
+            }
+            match parse_shadows(raw) {
+                Some(list) => {
+                    out.push((P::BoxShadow, Val::Shadows(Rc::from(list))));
+                    true
+                }
+                None => false,
+            }
+        }
+        "background-image" if v.iter().any(|t| matches!(t, Tok::Function(..))) => {
+            // The first layer that is a gradient is the one painted.
+            match v.iter().find_map(|t| parse_gradient(t)) {
+                Some(g) => {
+                    out.push((P::BackgroundImage, Val::Gradient(Rc::new(g))));
+                    true
+                }
+                None => false,
+            }
+        }
         "background-image" => one!(P::BackgroundImage, match v[0] {
             Tok::Url(u) => Some(Val::Url(Some(u.as_str().into()))),
             _ if kws == "none" => Some(Val::Url(None)),
@@ -1493,6 +1639,10 @@ fn parse_value(name: &str, v: &[&Tok], raw: &[Tok], out: &mut Vec<(Prop, Val)>) 
                         return false;
                     }
                     image = Some(Val::Url(Some(u.as_str().into())));
+                } else if let Some(g) = parse_gradient(t) {
+                    image.get_or_insert(Val::Gradient(Rc::new(g)));
+                } else if matches!(t, Tok::Comma | Tok::Delim('/')) || matches!(k, "cover" | "contain" | "border-box" | "padding-box" | "content-box" | "local") {
+                    // Further layers, sizes and boxes are accepted; only the first image is painted.
                 } else if k == "none" && image.is_none() {
                     image = Some(Val::Url(None));
                 } else if let Some(r) = BgRepeat::parse(k) {
