@@ -18,7 +18,7 @@
     "edge": 96
   },
   "html5test": {
-    "ours": 238,
+    "ours": 262,
     "chrome": 521,
     "firefox": 513,
     "edge": 521
@@ -31,15 +31,15 @@
   },
   "octane": {
     "ours": null,
-    "chrome": 53415,
-    "firefox": 39344,
-    "edge": 51546
+    "chrome": 51188,
+    "firefox": 38129,
+    "edge": 49937
   },
   "speedometer": {
     "ours": null,
-    "chrome": 19.2,
-    "firefox": 13,
-    "edge": 15.5
+    "chrome": 18.6,
+    "firefox": 12.3,
+    "edge": 15
   },
   "wpt-webrtc": {
     "ours": null,
