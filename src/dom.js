@@ -2,7 +2,7 @@
 (function (g) {
   const N = {};
   for (const k of ['type', 'name', 'parent', 'children', 'data', 'setData', 'text', 'getAttr', 'setAttr', 'removeAttr', 'attrNames',
-    'create', 'insert', 'remove', 'clone', 'parse', 'serialize', 'query', 'matches', 'log', 'now', 'env', 'resolve', 'fetch', 'computed', 'loadDoc', 'checked', 'setChecked', 'doctype', 'ns', 'parseDoc', 'setSheet', 'navigate', 'scrollTo', 'extGet', 'extSet', 'value', 'setValue', 'resetValue', 'validity', 'custom', 'setCustom', 'rect', 'urlParse', 'random', 'digest', 'storeGet', 'storeSet', 'setUrl', 'historyGo', 'media', 'cssSupports', 'activation', 'submit', 'focus', 'selection', 'setSelection', 'selected', 'select', 'animate', 'send', 'arrived', 'busy', 'image', 'settleImages', 'module', 'socket', 'say', 'cookies', 'setCookie', 'cv', 'cvs', 'cvDraw', 'cvPattern', 'cvRead', 'cvWrite', 'cvEncode', 'cvDecode', 'world', 'runIn', 'dropDoc', 'importMap']) {
+    'create', 'insert', 'remove', 'clone', 'parse', 'serialize', 'query', 'matches', 'log', 'now', 'env', 'resolve', 'fetch', 'computed', 'loadDoc', 'checked', 'setChecked', 'doctype', 'ns', 'parseDoc', 'setSheet', 'navigate', 'scrollTo', 'extGet', 'extSet', 'value', 'setValue', 'resetValue', 'validity', 'custom', 'setCustom', 'rect', 'urlParse', 'random', 'digest', 'storeGet', 'storeSet', 'setUrl', 'historyGo', 'media', 'cssSupports', 'activation', 'submit', 'focus', 'selection', 'setSelection', 'selected', 'select', 'animate', 'send', 'arrived', 'busy', 'image', 'settleImages', 'module', 'socket', 'say', 'cookies', 'setCookie', 'cv', 'cvs', 'cvDraw', 'cvPattern', 'cvRead', 'cvWrite', 'cvEncode', 'cvDecode', 'world', 'runIn', 'dropDoc', 'importMap', 'attachShadow', 'shadow', 'host', 'up', 'top', 'tpl', 'assigned', 'slotOf', 'allUnder', 'adopt', 'shadowed']) {
     N[k] = g['__' + k];
     try { delete g['__' + k]; } catch (e) { /* stays as a harmless global */ }
   }
@@ -18,7 +18,7 @@
   // once; until something asks to watch, each call costs one boolean test.
   let watching = false;
   const raw = { setAttr: N.setAttr, removeAttr: N.removeAttr, insert: N.insert, remove: N.remove, setData: N.setData };
-  const around = (id) => { const p = N.parent(id); if (p === null) return [null, null, null]; const k = N.children(p), i = k.indexOf(id); return [p, i > 0 ? k[i - 1] : null, i + 1 < k.length ? k[i + 1] : null]; };
+  const around = (id) => { const p = N.parent(id); if (p === null) return [null, null, null]; if (!observers.size) return [p, null, null]; const k = N.children(p), i = k.indexOf(id); return [p, i > 0 ? k[i - 1] : null, i + 1 < k.length ? k[i + 1] : null]; };
   N.setAttr = (id, name, value) => {
     if (!watching) return raw.setAttr(id, name, value);
     const old = N.getAttr(id, name);
@@ -97,7 +97,7 @@
     get srcElement() { return this.target; }
     get cancelBubble() { return this._stop; }
     set cancelBubble(v) { if (v) this._stop = true; }
-    composedPath() { return this._path ? this._path.slice() : []; }
+    composedPath() { return this._path ? seenFrom(this._path, this.currentTarget) : []; }
   }
   Object.assign(Event, { NONE: 0, CAPTURING_PHASE: 1, AT_TARGET: 2, BUBBLING_PHASE: 3 });
   Object.assign(Event.prototype, { NONE: 0, CAPTURING_PHASE: 1, AT_TARGET: 2, BUBBLING_PHASE: 3 });
@@ -160,7 +160,7 @@
     if (!list) return;
     for (const l of list.slice()) {
       if (l.removed || ev._stopNow) continue;
-      if (ev.eventPhase !== 2 && l.capture !== capturePhase) continue;
+      if (l.capture !== capturePhase) continue;
       if (l.once) removeListener(cur, ev.type, l.fn, l.capture);
       try {
         if (typeof l.fn === 'function') l.fn.call(cur, ev);
@@ -175,26 +175,72 @@
     const i = list.findIndex((l) => l.fn === fn && l.capture === capture);
     if (i >= 0) { list[i].removed = true; list.splice(i, 1); }
   }
+  // ---------------------------------------------------------------- shadow trees
+  const treeRoot = (id) => { for (let p = N.parent(id); p !== null; p = N.parent(id)) id = p; return id; };
+  // Is `id` in the tree of `root`, or in a shadow tree under it?
+  const holds = (root, id) => { for (let p = id; p !== null; p = N.up(p)) if (p === root) return true; return false; };
+  // What stands for a node in the eyes of `viewer`: itself, or the host of the shadow tree it is hidden in.
+  function retarget(node, viewer) {
+    let id = node[ID];
+    for (;;) {
+      const root = treeRoot(id), host = N.host(root);
+      if (host === null || (viewer[ID] !== undefined && holds(root, viewer[ID]))) return wrap(id);
+      id = host;
+    }
+  }
+  // The part of an event's path that is open to `viewer`: closed shadow trees keep theirs hidden.
+  function seenFrom(path, viewer) {
+    if (!N.shadowed()) return path.slice();
+    return path.filter((n) => {
+      if (n[ID] === undefined) return true;
+      for (let r = treeRoot(n[ID]), h = N.host(r); h !== null; r = treeRoot(h), h = N.host(r)) {
+        if (!N.shadow(h)[1] && !(viewer && viewer[ID] !== undefined && holds(r, viewer[ID]))) return false;
+      }
+      return true;
+    });
+  }
   function dispatch(target, ev) {
     if (!(ev instanceof Event)) throw new TypeError('not an Event');
     if (ev._dispatching || !ev._init) fail('InvalidStateError');
     ev._dispatching = true; ev._stop = false; ev._stopNow = false;
-    ev.target = target;
-    const path = [];
+    const path = [target], seen = [target];
+    const other = ev.relatedTarget, others = other && other[ID] !== undefined && N.shadowed() ? [] : null;
     if (target[ID] !== undefined) {
-      let p = N.parent(target[ID]);
-      while (p !== null) { path.push(wrap(p)); p = N.parent(p); }
-      const end = path.length ? path[path.length - 1] : target;
-      if (ev.type !== 'load') { if (end === document) path.push(g); else if (end._view) path.push(end._view); }
+      const shadows = N.shadowed();
+      let id = target[ID], end = target;
+      if (others) others.push(retarget(other, target));
+      for (;;) {
+        let next = shadows ? N.slotOf(id) : null;
+        if (next === null) next = N.parent(id);
+        if (next === null && shadows) {
+          const host = N.host(id);
+          if (host === null || (!ev.composed && treeRoot(target[ID]) === id)) break;
+          next = host;
+        }
+        if (next === null) break;
+        id = next; end = wrap(id);
+        let as = seen[seen.length - 1];
+        // Leaving a shadow tree, what happened inside it is said to have happened to its host.
+        if (shadows && as !== end && N.host(treeRoot(as[ID])) === id) as = end;
+        if (others) { const o = retarget(other, end); if (o === as && other !== target) break; others.push(o); }
+        path.push(end); seen.push(as);
+      }
+      const view = ev.type === 'load' ? null : end === document ? g : end._view;
+      if (view) { path.push(view); seen.push(seen[seen.length - 1]); if (others) others.push(others[others.length - 1]); }
     }
-    def(ev, '_path', [target].concat(path));
-    ev.eventPhase = 1;
-    for (let i = path.length - 1; i >= 0 && !ev._stop; i--) invoke(path[i], ev, true);
-    if (!ev._stop) { ev.eventPhase = 2; invoke(target, ev, false); }
-    if (ev.bubbles) {
-      ev.eventPhase = 3;
-      for (let i = 0; i < path.length && !ev._stop; i++) invoke(path[i], ev, false);
-    }
+    def(ev, '_path', path);
+    const at = (i, capture) => {
+      ev.target = seen[i];
+      if (others) ev.relatedTarget = others[i];
+      ev.eventPhase = seen[i] === path[i] ? 2 : capture ? 1 : 3;
+      invoke(path[i], ev, capture);
+    };
+    for (let i = path.length - 1; i >= 0 && !ev._stop; i--) at(i, true);
+    for (let i = 0; i < path.length && !ev._stop; i++) if (ev.bubbles || seen[i] === path[i]) at(i, false);
+    const last = seen[seen.length - 1];
+    ev.target = last;
+    if (others && N.host(treeRoot(last[ID])) !== null) ev.target = ev.relatedTarget = null;
+    def(ev, '_path', null);
     ev.eventPhase = 0; ev.currentTarget = null; ev._dispatching = false;
     return !ev.defaultPrevented;
   }
@@ -413,8 +459,7 @@
   }
   // Is a node in the page, or in the page of a frame?
   function shown(node) {
-    let r = node[ID];
-    for (let p = N.parent(r); p !== null; p = N.parent(r)) r = p;
+    const r = N.top(node[ID]);
     return r === document[ID] || frameDocs.has(r);
   }
   // Read a frame's document to its end: its scripts run in its own world, in the order of the
@@ -483,7 +528,7 @@
     if (shown(parent)) {
       for (const m of moved) {
         if (N.type(m) !== 1) continue;
-        const inner = N.children(m).length ? N.query(m, 'script, iframe, object, img', false) || [] : [];
+        const inner = N.shadowed() ? N.allUnder(m).filter((k) => /^(script|iframe|object|img)$/.test(N.name(k))) : N.children(m).length ? N.query(m, 'script, iframe, object, img', false) || [] : [];
         for (const s of [m].concat(inner)) {
           const el = wrap(s), tag = N.name(s);
           if (tag === 'script') { if (!el._ran) { def(el, '_ran', true); addTimer(() => runScript(el), 0, [], false); } } else if (tag === 'iframe' || tag === 'object') loadFrame(el); else if (tag === 'img') imageChanged(el);
@@ -543,13 +588,12 @@
     get nextSibling() { const s = siblings(this), i = s.indexOf(this[ID]); return i >= 0 && i + 1 < s.length ? wrap(s[i + 1]) : null; }
     get ownerDocument() {
       if (typeOf(this) === 9) return null;
-      let r = this[ID];
-      for (let p = N.parent(r); p !== null; p = N.parent(r)) r = p;
+      const r = N.top(this[ID]);
       return N.type(r) === 9 ? wrap(r) : wrap(r)._doc || document;
     }
     get isConnected() { return shown(this); }
     get baseURI() { return N.resolve('', this[ID]); }
-    getRootNode() { let n = this[ID]; for (let p = N.parent(n); p !== null; p = N.parent(n)) n = p; return wrap(n); }
+    getRootNode(o) { return wrap(o && o.composed ? N.top(this[ID]) : treeRoot(this[ID])); }
     hasChildNodes() { return N.children(this[ID]).length > 0; }
     appendChild(n) { return insert(this, n, null); }
     insertBefore(n, ref) { if (arguments.length < 2) throw new TypeError('2 arguments required'); return insert(this, n, ref || null); }
@@ -574,6 +618,7 @@
     cloneNode(deep) {
       const c = wrap(N.clone(this[ID], !!deep));
       if (this._ns !== undefined) def(c, '_ns', this._ns);
+      if (registry.size && shown(this)) for (const id of customIn(c[ID])) upgrade(wrap(id));
       return c;
     }
     contains(o) { return isNode(o) && ancestorOrSelf(this, o); }
@@ -732,10 +777,67 @@
     get internalSubset() { return null; }
   }
   mixin(DocumentType, null, ChildMethods);
+  function assignedSlot(n) { const s = N.shadowed() ? N.slotOf(n[ID]) : null; return s !== null && N.shadow(N.host(treeRoot(s)))[1] ? wrap(s) : null; }
   class DocumentFragment extends Node {
     getElementById(id) { return this.querySelector('[id="' + String(id).replace(/["\\]/g, '\\$&') + '"]'); }
   }
   mixin(DocumentFragment, ParentNode, ParentMethods);
+  // Hit testing by geometry: the deepest boxes containing the point, innermost first.
+  function boxesAt(tops, x, y) {
+    const out = [];
+    const visit = (el) => {
+      const cs = computedStyle(el);
+      if (cs.display === 'none') return;
+      for (const c of el.children) visit(c);
+      const r = el.getBoundingClientRect();
+      if (x >= r.left && x < r.right && y >= r.top && y < r.bottom && cs.visibility === 'visible' && cs.pointerEvents !== 'none') out.push(el);
+    };
+    tops.forEach(visit);
+    return out;
+  }
+  class ShadowRoot extends DocumentFragment {
+    get host() { return wrap(N.host(this[ID])); }
+    get mode() { return N.shadow(N.host(this[ID]))[1] ? 'open' : 'closed'; }
+    get delegatesFocus() { return !!this._delegates; }
+    get slotAssignment() { return 'named'; }
+    get clonable() { return false; }
+    get serializable() { return false; }
+    get innerHTML() { return N.serialize(this[ID], false); }
+    set innerHTML(html) { const f = wrap(N.parse(html === null ? '' : String(html), 'body', null)); for (const c of N.children(this[ID])) remove(wrap(c)); insert(this, f, null); }
+    setHTMLUnsafe(html) { this.innerHTML = html; }
+    getHTML() { return this.innerHTML; }
+    get activeElement() {
+      const el = document._active;
+      if (!el) return null;
+      const r = retarget(el, this);
+      return treeRoot(r[ID]) === this[ID] ? r : null;
+    }
+    get styleSheets() {
+      if (!this._sheets) def(this, '_sheets', live(() => nodes(N.query(this[ID], 'style, link[rel~=stylesheet]', false) || []).map(sheetOf), StyleSheetList.prototype));
+      return this._sheets;
+    }
+    getSelection() { return g.getSelection(); }
+    elementsFromPoint(x, y) { return boxesAt(N.children(this[ID], true).map(wrap), x, y); }
+    elementFromPoint(x, y) { const all = this.elementsFromPoint(x, y); return all.length ? all[0] : this.host; }
+    getAnimations() { return []; }
+  }
+  const HOSTS = /^(article|aside|blockquote|body|div|footer|h[1-6]|header|main|nav|p|section|span)$/;
+  // The slots whose contents changed hear of it once the script is done.
+  const slotted = new Set();
+  function slotChanged(id) {
+    if (id === null) return;
+    if (!slotted.size) Promise.resolve().then(() => { const all = [...slotted]; slotted.clear(); for (const s of all) dispatch(wrap(s), new Event('slotchange', { bubbles: true })); });
+    slotted.add(id);
+  }
+  // The slot of a host that shows children of a given name.
+  const slotNamed = (host, name) => { const sh = N.shadow(host); const s = sh && (N.query(sh[0], 'slot', false) || []).find((k) => (N.getAttr(k, 'name') || '') === name); return s === undefined ? null : s; };
+  const slotName = (id) => { const t = N.type(id); return t === 1 ? N.getAttr(id, 'slot') || '' : t === 3 ? '' : null; };
+  function slotsTouched(parent, added, removed) {
+    if (N.shadow(parent) !== null) for (const id of added.concat(removed)) { const name = slotName(id); if (name !== null) slotChanged(slotNamed(parent, name)); }
+    if (added.length && N.host(treeRoot(parent)) !== null) {
+      for (const id of added) if (N.type(id) === 1) for (const s of [id].concat(N.query(id, 'slot', false) || [])) if (N.name(s) === 'slot' && N.assigned(s).length) slotChanged(s);
+    }
+  }
   // ---------------------------------------------------------------- Element
   class Attr {
     constructor(owner, name) { def(this, '_owner', owner); def(this, '_name', name); def(this, '_value', ''); }
@@ -911,9 +1013,22 @@
     get innerHTML() { return N.serialize(this[ID], false); }
     set innerHTML(html) {
       const frag = wrap(N.parse(html === null ? '' : String(html), this.localName, N.ns(this[ID])));
-      for (const c of N.children(this[ID])) remove(wrap(c));
-      insert(this, frag, null);
+      const into = this.localName === 'template' && N.ns(this[ID]) === null ? this.content : this;
+      for (const c of N.children(into[ID])) remove(wrap(c));
+      insert(into, frag, null);
     }
+    attachShadow(init) {
+      if (init === null || typeof init !== 'object' || !/^(open|closed)$/.test(init.mode)) throw new TypeError("attachShadow needs a mode of 'open' or 'closed'");
+      const name = this.localName;
+      if (N.ns(this[ID]) !== null || !(HOSTS.test(name) || name.includes('-')) || N.shadow(this[ID]) !== null) fail('NotSupportedError', 'no shadow root can be attached to this element');
+      watching = true;
+      const root = wrap(N.attachShadow(this[ID], init.mode === 'open'));
+      if (init.delegatesFocus) def(root, '_delegates', true);
+      ver++;
+      return root;
+    }
+    get shadowRoot() { const s = N.shadow(this[ID]); return s !== null && s[1] ? wrap(s[0]) : null; }
+    get assignedSlot() { return assignedSlot(this); }
     get outerHTML() { return N.serialize(this[ID], true); }
     set outerHTML(html) { const p = this.parentNode; if (p) { const frag = wrap(N.parse(String(html), p.nodeType === 1 ? p.localName : 'body', p.nodeType === 1 ? N.ns(p[ID]) : null)); const next = this.nextSibling; remove(this); insert(p, frag, next); } }
     insertAdjacentElement(where, el) {
@@ -1000,6 +1115,7 @@
   }
   reflect(HTMLElement, { title: 's', lang: 's', dir: 's', accessKey: 's' });
   const TAGS = {
+    slot: ['Slot', { name: 's' }], template: ['Template', { shadowRootMode: 's' }],
     a: ['Anchor', { href: 'u', target: 's', rel: 's', name: 's', type: 's', hreflang: 's', download: 's', ping: 's', referrerPolicy: 's' }],
     area: ['Area', { href: 'u', alt: 's', coords: 's', shape: 's', target: 's' }],
     audio: ['Audio', { src: 'u' }], base: ['Base', { href: 'u', target: 's' }],
@@ -1058,6 +1174,18 @@
   const own = (cls, getters, methods) => mixin(ifaces[cls], getters, methods);
   const within = (el, sel) => nodes(N.query(el[ID], sel, false) || []);
   const up = (el, tag) => { for (let p = el.parentElement; p; p = p.parentElement) if (p.localName === tag) return p; return null; };
+  own('HTMLTemplateElement', { content() { return wrap(N.tpl(this[ID])); } });
+  own('HTMLSlotElement', {}, {
+    assignedNodes(o) {
+      const given = N.assigned(this[ID]);
+      if (!o || !o.flatten) return nodes(given);
+      const out = [];
+      const add = (id) => { if (N.type(id) === 1 && N.name(id) === 'slot' && N.host(treeRoot(id)) !== null) out.push(...wrap(id).assignedNodes(o)); else if (N.type(id) === 1 || N.type(id) === 3) out.push(wrap(id)); };
+      for (const id of given.length || N.host(treeRoot(this[ID])) === null ? given : N.children(this[ID])) add(id);
+      return out;
+    },
+    assignedElements(o) { return this.assignedNodes(o).filter((n) => typeOf(n) === 1); },
+  });
   // Forms.
   const valueProp = {
     get() { return N.value(this[ID]); },
@@ -1586,16 +1714,34 @@
   // The sheet of a <style> or <link rel=stylesheet> element. Its rules follow the element's text
   // until insertRule or deleteRule changes them; the style engine then uses the changed rules.
   class CSSStyleSheet extends StyleSheet {
-    constructor(owner) { super(); def(this, 'ownerNode', owner); }
+    constructor(owner) {
+      super();
+      def(this, 'ownerNode', isNode(owner) ? owner : null);
+      if (this.ownerNode) return;
+      // Made by a script, for documents and shadow roots to adopt.
+      def(this, '_css', ''); def(this, '_users', new Set()); def(this, '_off', !!(owner && owner.disabled));
+      def(this, '_media', owner && owner.media ? String(owner.media.mediaText === undefined ? owner.media : owner.media.mediaText) : '');
+    }
+    replaceSync(text) {
+      if (this.ownerNode) fail('NotAllowedError');
+      this._css = splitRules(String(text)).filter((r) => !/^@import/i.test(r)).join('\n');
+      this._key = undefined;
+      this._tell();
+    }
+    replace(text) { try { this.replaceSync(text); return Promise.resolve(this); } catch (e) { return Promise.reject(e); } }
+    _tell() { ver++; for (const root of this._users) adoptAll(root); }
+    _text() { return this._off ? '' : this._media ? '@media ' + this._media + ' {' + this._css + '}' : this._css; }
     get type() { return 'text/css'; }
-    get href() { return this.ownerNode.localName === 'link' ? this.ownerNode.href : null; }
-    get title() { return this.ownerNode.getAttribute('title'); }
-    get media() { const o = this.ownerNode; return { get mediaText() { return o.getAttribute('media') || ''; }, get length() { return (o.getAttribute('media') || '').split(',').filter((m) => m.trim()).length; } }; }
-    get disabled() { return false; }
+    get href() { const o = this.ownerNode; return o && o.localName === 'link' ? o.href : null; }
+    get title() { return this.ownerNode ? this.ownerNode.getAttribute('title') : null; }
+    get media() { const me = this, o = this.ownerNode || { getAttribute() { return me._media; } }; return { get mediaText() { return o.getAttribute('media') || ''; }, get length() { return (o.getAttribute('media') || '').split(',').filter((m) => m.trim()).length; } }; }
+    get disabled() { return !!this._off; }
+    set disabled(v) { if (!this.ownerNode) { this._off = !!v; this._tell(); } }
     get parentStyleSheet() { return null; }
     get ownerRule() { return null; }
     _source() {
       const o = this.ownerNode;
+      if (!o) return this._css;
       if (o.localName !== 'link') return o.textContent;
       const href = o.getAttribute('href') || '';
       if (this._from !== href) {
@@ -1609,7 +1755,10 @@
       if (this._key !== key || !this._rules) { def(this, '_key', key); def(this, '_rules', splitRules(key).map((t) => new CSSRule(this, t))); }
       return this._rules;
     }
-    _commit() { N.setSheet(this.ownerNode[ID], this._list().map((r) => r._text).join('\n')); ver++; }
+    _commit() {
+      if (!this.ownerNode) { this._css = this._key = this._list().map((r) => r._text).join('\n'); this._tell(); return; }
+      N.setSheet(this.ownerNode[ID], this._list().map((r) => r._text).join('\n')); ver++;
+    }
     get cssRules() { if (!this._live) def(this, '_live', live(() => this._list().slice(), CSSRuleList.prototype)); return this._live; }
     get rules() { return this.cssRules; }
     insertRule(text, index) {
@@ -1632,6 +1781,38 @@
     addRule(selector, style, index) { this.insertRule(selector + ' { ' + style + ' }', index === undefined ? this._list().length : index); return -1; }
     removeRule(index) { this.deleteRule(index === undefined ? 0 : index); }
   }
+  function adoptAll(root) { N.adopt(root[ID], ...(root._adopted || []).map((s) => s._text())); }
+  const adopting = {
+    get() {
+      if (!this._adoptedList) {
+        const root = this;
+        def(this, '_adopted', []);
+        // Changes to the list itself count too: `adoptedStyleSheets.push(sheet)`.
+        def(this, '_adoptedList', new Proxy(this._adopted, {
+          set(t, k, v) {
+            if (typeof k === 'string' && /^\d+$/.test(k)) { checkSheet(v); v._users.add(root); }
+            t[k] = v;
+            if (k !== 'length' || t.every((s) => s)) { ver++; adoptAll(root); }
+            return true;
+          },
+          deleteProperty(t, k) { delete t[k]; return true; },
+        }));
+      }
+      return this._adoptedList;
+    },
+    set(v) {
+      const list = Array.from(v);
+      list.forEach(checkSheet);
+      this.adoptedStyleSheets;
+      for (const s of this._adopted) if (s) s._users.delete(this);
+      this._adopted.splice(0, this._adopted.length, ...list);
+      for (const s of list) s._users.add(this);
+      ver++;
+      adoptAll(this);
+    }, configurable: true, enumerable: true,
+  };
+  function checkSheet(s) { if (!(s instanceof CSSStyleSheet)) throw new TypeError('not a CSSStyleSheet'); if (s.ownerNode) fail('NotAllowedError', 'only constructed style sheets can be adopted'); }
+  Object.defineProperty(ShadowRoot.prototype, 'adoptedStyleSheets', adopting);
   const sheetOf = (el) => { if (!el._sheet) def(el, '_sheet', new CSSStyleSheet(el)); return el._sheet; };
   own('HTMLStyleElement', { sheet() { return sheetOf(this); } });
   own('HTMLLinkElement', { sheet() { return /(^|\s)stylesheet(\s|$)/i.test(this.getAttribute('rel') || '') ? sheetOf(this) : null; } });
@@ -1715,7 +1896,7 @@
       case 8: proto = Comment.prototype; break;
       case 9: proto = Document.prototype; break;
       case 10: proto = DocumentType.prototype; break;
-      default: proto = DocumentFragment.prototype;
+      default: proto = N.host(id) === null ? DocumentFragment.prototype : ShadowRoot.prototype;
     }
     w = Object.create(proto);
     def(w, ID, id);
@@ -2229,7 +2410,8 @@
     get cookie() { return this === document || frameDocs.has(this[ID]) ? N.cookies() : ''; }
     set cookie(v) { if (this === document || frameDocs.has(this[ID])) N.setCookie(String(v)); }
     get currentScript() { return currentScript; }
-    get activeElement() { return this._active || this.body; }
+    get activeElement() { return this._active ? retarget(this._active, this) : this.body; }
+    getSelection() { return this === document ? theSelection : null; }
     get hidden() { return false; }
     get visibilityState() { return 'visible'; }
     get forms() { return this._col('form'); }
@@ -2299,7 +2481,11 @@
     }
     getElementById(id) { const r = N.query(this[ID], '[id="' + String(id).replace(/["\\]/g, '\\$&') + '"]', true); return r && r.length ? wrap(r[0]) : null; }
     getElementsByName(name) { name = String(name); return live(() => nodes(N.query(this[ID], '*', false)).filter((e) => e.getAttribute('name') === name), NodeList.prototype); }
-    importNode(n, deep) { return n.cloneNode(deep); }
+    importNode(n, deep) {
+      const c = n.cloneNode(deep);
+      if (registry.size && this === document) for (const id of customIn(c[ID])) upgrade(wrap(id));
+      return c;
+    }
     adoptNode(n) { if (typeOf(n) === 9) fail('NotSupportedError'); remove(n); return n; }
     hasFocus() { return true; }
     write(...parts) {
@@ -2437,6 +2623,7 @@
       } catch (e) { report(e); }
     }
   };
+  Object.defineProperty(Document.prototype, 'adoptedStyleSheets', adopting);
   const KEY_CODES = { Enter: 13, Escape: 27, ' ': 32, ArrowLeft: 37, ArrowUp: 38, ArrowRight: 39, ArrowDown: 40, Backspace: 8, Tab: 9, Delete: 46, PageUp: 33, PageDown: 34, End: 35, Home: 36 };
   // Input from the window. Answers false when the page cancelled the default action.
   let overEl = null;
@@ -2498,7 +2685,7 @@
       const ev = trusted(new KeyboardEvent(kind, Object.assign({ bubbles: true, cancelable: true, view: g, key, code, keyCode }, held)));
       ev.which = ev.charCode = keyCode;
       if (kind !== 'keypress') ev.charCode = 0;
-      return dispatch(document.activeElement || document, ev);
+      return dispatch(document._active || document.body || document, ev);
     }
     if (kind === 'focus') { moveFocus(id === null ? null : wrap(id)); return true; }
     if (kind === 'beforeinput' || kind === 'input' || kind === 'change') {
@@ -2515,7 +2702,9 @@
     const target = id === null ? document.documentElement : wrap(id);
     if (!target) return true;
     // Text nodes are not event targets: the event goes to the element that holds them.
-    const el = target.nodeType === 1 ? target : target.parentNode || document.documentElement;
+    let on = target[ID];
+    while (on !== null && N.type(on) !== 1) on = N.up(on);
+    const el = on === null ? document.documentElement : wrap(on);
     const down = kind === 'mousedown' || (kind === 'mousemove' && detail === 'down');
     const init = Object.assign({ bubbles: true, cancelable: true, composed: true, view: g, clientX: x, clientY: y - g.scrollY, screenX: x, screenY: y - g.scrollY, detail: kind === 'mousemove' ? 0 : +detail || 1, buttons: down ? 1 : 0 }, held);
     const make = (C, type, more) => { const ev = trusted(new C(type, Object.assign({}, init, C === PointerEvent ? { pointerId: 1, pointerType: 'mouse', isPrimary: true, pressure: down ? 0.5 : 0 } : null, more))); ev.pageX = x; ev.pageY = y; ev.x = init.clientX; ev.y = init.clientY; return ev; };
@@ -2523,7 +2712,7 @@
       const old = overEl && overEl.isConnected ? overEl : null;
       if (old !== el) {
         overEl = el;
-        const chain = (n) => { const out = []; for (; n && n.nodeType === 1; n = n.parentNode) out.push(n); return out; };
+        const chain = (n) => { const out = []; for (let id = n ? n[ID] : null; id !== null; id = N.up(id)) if (N.type(id) === 1) out.push(wrap(id)); return out; };
         const from = chain(old), to = chain(el);
         for (const [C, p] of [[PointerEvent, 'pointer'], [MouseEvent, 'mouse']]) {
           if (old) dispatch(old, make(C, p + 'out', { relatedTarget: el }));
@@ -2734,14 +2923,14 @@
   }
   // ---------------------------------------------------------------- custom elements
   const registry = new Map(), whenDefined = new Map(), constructing = [];
-  const connected = (id) => inside(0, id);
+  const connected = (id) => N.top(id) === 0;
   const call = (el, name, args) => { const f = el[name]; if (typeof f === 'function') { try { f.apply(el, args); } catch (e) { report(e); } } };
   function upgrade(el) {
     const d = registry.get(el.localName);
     if (!d || el._custom) return;
     def(el, '_custom', true);
     Object.setPrototypeOf(el, d.ctor.prototype);
-    constructing.push(el);
+    constructing.push({ el, ctor: d.ctor, used: false });
     try { new d.ctor(); } catch (e) { report(e); } finally { constructing.pop(); }
     for (const name of N.attrNames(el[ID])) if (d.observed.has(name)) call(el, 'attributeChangedCallback', [name, null, N.getAttr(el[ID], name), null]);
     if (connected(el[ID])) call(el, 'connectedCallback', []);
@@ -2749,7 +2938,8 @@
   // HTMLElement's constructor: during an upgrade it hands back the element being upgraded;
   // called directly (new MyElement()) it makes a fresh element of the registered name.
   function constructElement(target) {
-    if (constructing.length) return constructing[constructing.length - 1];
+    const now = constructing[constructing.length - 1];
+    if (now && now.ctor === target && !now.used) { now.used = true; return now.el; }
     for (const [name, d] of registry) {
       if (d.ctor === target) {
         const el = wrap(N.create(1, name, null));
@@ -2768,7 +2958,7 @@
       if (registry.has(name) || Array.from(registry.values()).some((d) => d.ctor === ctor)) fail('NotSupportedError', name + ' is already defined');
       registry.set(name, { ctor, observed: new Set(Array.from(ctor.observedAttributes || [], String)) });
       watching = true;
-      for (const id of N.query(0, name, false) || []) upgrade(wrap(id));
+      for (const id of N.shadowed() ? N.allUnder(0).filter((k) => N.name(k) === name) : N.query(0, name, false) || []) upgrade(wrap(id));
       const w = whenDefined.get(name);
       if (w) { whenDefined.delete(name); w.resolve(ctor); }
     },
@@ -2783,9 +2973,10 @@
     },
     upgrade(root) { if (isNode(root)) for (const id of [root[ID]].concat(N.query(root[ID], '*', false) || [])) if (N.type(id) === 1) upgrade(wrap(id)); },
   };
-  const customIn = (id) => (N.type(id) !== 1 ? [] : [id].concat(N.children(id).length ? N.query(id, '*', false) || [] : []).filter((n) => N.name(n).includes('-')));
+  const customIn = (id) => [id].concat(N.shadowed() ? N.allUnder(id) : N.children(id).length ? N.query(id, '*', false) || [] : []).filter((n) => N.type(n) === 1 && N.name(n).includes('-'));
   function attrMutated(id, name, old) {
     queueMutation(id, 'attributes', (o) => o.attributes && (!o.attributeFilter || o.attributeFilter.includes(name)), (rec, o) => { rec.attributeName = name; if (o.attributeOldValue) rec.oldValue = old; });
+    if (name === 'slot' && N.shadowed() && N.parent(id) !== null && N.shadow(N.parent(id)) !== null) { slotChanged(slotNamed(N.parent(id), old || '')); slotChanged(N.slotOf(id)); }
     if (registry.size) {
       const el = wrap(id), d = registry.get(N.name(id));
       if (d && el._custom && d.observed.has(name)) call(el, 'attributeChangedCallback', [name, old, N.getAttr(id, name), null]);
@@ -2793,6 +2984,7 @@
   }
   function childMutated(parent, added, removed, prev, next) {
     queueMutation(parent, 'childList', (o) => o.childList, (rec) => { rec.addedNodes = added.map(wrap); rec.removedNodes = removed.map(wrap); rec.previousSibling = wrap(prev); rec.nextSibling = wrap(next); });
+    if (N.shadowed()) slotsTouched(parent, added, removed);
     if (!registry.size) return;
     if (connected(parent)) {
       for (const a of added) for (const id of customIn(a)) { const el = wrap(id); if (el._custom) call(el, 'connectedCallback', []); else upgrade(el); }
@@ -4007,7 +4199,7 @@
     scroll(x, y) { N.scrollTo(typeof x === 'object' && x !== null ? x.top : y); }, focus() {}, blur() {}, close() {}, stop() {},
     addEventListener: EventTarget.prototype.addEventListener, removeEventListener: EventTarget.prototype.removeEventListener,
     dispatchEvent: EventTarget.prototype.dispatchEvent,
-    Node, Element, HTMLElement, HTMLUnknownElement, Document, HTMLDocument, DocumentFragment, DocumentType, CharacterData, Text, Comment, Attr,
+    Node, Element, HTMLElement, HTMLUnknownElement, Document, HTMLDocument, DocumentFragment, ShadowRoot, DocumentType, CharacterData, Text, Comment, Attr,
     NodeList, HTMLCollection, NamedNodeMap, DOMTokenList, DOMException, DOMImplementation, NodeFilter, NodeIterator, TreeWalker,
     Event, CustomEvent, UIEvent, MouseEvent, KeyboardEvent, EventTarget, XMLHttpRequest, Range, DOMRect, DOMRectReadOnly, ValidityState, FileList,
     StyleSheet, CSSStyleSheet, CSSRule, CSSRuleList, StyleSheetList,
@@ -4285,19 +4477,7 @@
   if (!('execCommand' in Document.prototype)) def(Document.prototype, 'execCommand', function () { return false; });
   if (!('exitFullscreen' in Document.prototype)) def(Document.prototype, 'exitFullscreen', function () { return Promise.resolve(); });
   if (!('elementsFromPoint' in Document.prototype)) {
-    // Hit testing by geometry: the deepest boxes containing the point, innermost first.
-    def(Document.prototype, 'elementsFromPoint', function (x, y) {
-      const out = [];
-      const visit = (el) => {
-        const cs = computedStyle(el);
-        if (cs.display === 'none') return;
-        for (const c of el.children) visit(c);
-        const r = el.getBoundingClientRect();
-        if (x >= r.left && x < r.right && y >= r.top && y < r.bottom && cs.visibility === 'visible' && cs.pointerEvents !== 'none') out.push(el);
-      };
-      if (this.documentElement) visit(this.documentElement);
-      return out;
-    });
+    def(Document.prototype, 'elementsFromPoint', function (x, y) { const top = this.documentElement; return top ? boxesAt([top], x, y) : []; });
     def(Document.prototype, 'elementFromPoint', function (x, y) { const all = this.elementsFromPoint(x, y); return all.length ? all[0] : null; });
   }
   // Fonts: the faces the system provides are always ready.

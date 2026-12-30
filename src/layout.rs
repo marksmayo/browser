@@ -559,7 +559,7 @@ impl<'a> Builder<'a> {
         let dom = self.dom;
         match &dom.nodes[node].data {
             NodeData::Text(t) => {
-                let parent = dom.nodes[node].parent.unwrap_or(Dom::ROOT);
+                let parent = dom.shown_in(node).unwrap_or(Dom::ROOT);
                 match &self.styles.styles[parent] {
                     Some(st) => vec![self.text_box(st, Some(node), t)],
                     None => Vec::new(),
@@ -675,7 +675,7 @@ impl<'a> Builder<'a> {
                         if let Some(ps) = self.styles.before.get(&node) {
                             out.extend(self.pseudo(node, ps));
                         }
-                        for &c in &dom.nodes[node].children {
+                        for &c in dom.shown(node).iter() {
                             out.extend(self.build(c));
                         }
                         if let Some(ps) = self.styles.after.get(&node) {
@@ -692,7 +692,7 @@ impl<'a> Builder<'a> {
                         // A closed <details> shows only its summary.
                         let closed = tag == "details" && e.ns.is_none() && e.attr("open").is_none();
                         let summary = dom.nodes[node].children.iter().copied().find(|&c| dom.tag(c) == "summary");
-                        for &c in &dom.nodes[node].children {
+                        for &c in dom.shown(node).iter() {
                             if closed && Some(c) != summary {
                                 continue;
                             }
@@ -2642,7 +2642,7 @@ pub fn rect_of(root: &LBox, dom: &Dom, node: NodeId) -> Option<[(f32, f32, f32, 
     let mut cur = Some(node);
     while let Some(n) = cur {
         wanted.insert(n);
-        cur = dom.nodes[n].parent;
+        cur = dom.up(n);
     }
     let m = matrices(root, &wanted, node, crate::effects::IDENTITY).unwrap_or(crate::effects::IDENTITY);
     Some(if m == crate::effects::IDENTITY { rects } else { rects.map(|r| crate::effects::map_rect(&m, r)) })
@@ -2704,7 +2704,7 @@ fn laid_rect_of(root: &LBox, dom: &Dom, node: NodeId) -> Option<[(f32, f32, f32,
             if c == node {
                 return true;
             }
-            cur = dom.nodes[c].parent;
+            cur = dom.up(c);
         }
         false
     };

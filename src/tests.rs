@@ -1141,3 +1141,24 @@ fn frames_have_worlds_of_their_own() {
     }
     assert_eq!(title(&p), "there|page,frame,false,true,true,7|loading,deferred w,module,read,load#x");
 }
+
+#[test]
+fn shadow_trees_keep_to_themselves() {
+    fn answer(_: &str, _: &str) -> String {
+        reply(
+            "200 OK",
+            "Content-Type: text/html\r\n",
+            "<!DOCTYPE html><title>-</title><style>p{color:rgb(1,1,1)} x-box::part(cap){color:rgb(2,2,2)}</style>\
+             <template id=t><p>x<script>window.bad=1</script></template><x-box id=h><b id=a slot=s>A</b></x-box><script>\
+             customElements.define('x-box',class extends HTMLElement{constructor(){super();this.attachShadow({mode:'open'}).innerHTML=\
+             '<style>:host{color:rgb(3,3,3)} ::slotted(b){color:rgb(4,4,4)} i{color:rgb(5,5,5)}</style><p id=p part=cap>P</p><i id=i>I</i><slot name=s></slot>'}});\
+             const r=h.shadowRoot,q=k=>r.getElementById(k),c=e=>getComputedStyle(e).color.replace(/[^\\d,]/g,'')[0],log=[t.childNodes.length,typeof bad,c(h),c(a),c(q('p')),c(q('i')),document.querySelector('i')];\
+             document.addEventListener('z',e=>log.push(e.target.id,e.composedPath()[0].id));\
+             q('p').dispatchEvent(new Event('z',{bubbles:true,composed:true}));q('p').dispatchEvent(new Event('z',{bubbles:true}));\
+             const s=new CSSStyleSheet();s.replaceSync('i{color:rgb(6,6,6)}');r.adoptedStyleSheets=[s];log.push(c(q('i')),a.assignedSlot.name);\
+             document.title=log.join()</script>",
+        )
+    }
+    let p = Hands::at(talk(answer));
+    assert_eq!(p.page.dom.text_content(p.page.dom.find_tag("title").unwrap()), "0,undefined,3,4,2,5,,h,p,6,s");
+}

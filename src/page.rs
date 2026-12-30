@@ -49,6 +49,8 @@ pub struct Page {
     sheet_cache: HashMap<String, Vec<Rc<Stylesheet>>>,
     /// Styles added by extensions.
     ext_sheets: Vec<Rc<Stylesheet>>,
+    /// The shadow trees, each with the sheets it brings.
+    scopes: Vec<(crate::dom::NodeId, Vec<Rc<Stylesheet>>)>,
     /// Scroll position and viewport last reported to scripts.
     told: (f32, f32, f32),
     /// Scroll position and viewport as the window has them.
@@ -238,6 +240,7 @@ impl Page {
             built: false,
             sheet_cache: HashMap::new(),
             ext_sheets,
+            scopes: Vec::new(),
             told: (0.0, vw, vh),
             view: (0.0, vw, vh),
             pending_nav: None,
@@ -470,8 +473,12 @@ impl Page {
         let mut images = HashMap::new();
         let mut pictures = Vec::new();
         let mut sub_ms = 0.0;
-        for n in dom.descendants(Dom::ROOT) {
+        for n in dom.all_under(Dom::ROOT) {
             let Some(e) = dom.element(n) else { continue };
+            // The sheets of shadow trees hold only in them.
+            if matches!(e.tag.as_str(), "style" | "link") && dom.has_shadows() && dom.tree_root(n) != Dom::ROOT {
+                continue;
+            }
             match e.tag.as_str() {
                 "style" => {
                     if crate::css::media_attr_matches(e.attr("media").unwrap_or("")) {
@@ -528,6 +535,8 @@ impl Page {
         self.base = base;
         self.title = title;
         sheets.extend(self.ext_sheets.iter().cloned());
+        sheets.extend(crate::shadow::adopted(dom, Dom::ROOT, &self.base, (vw, vh), net));
+        self.scopes = crate::shadow::scopes(dom, Dom::ROOT, &self.base, (vw, vh), net);
         self.sheets = sheets;
         self.images = images;
         self.root = None;
@@ -545,6 +554,7 @@ impl Page {
         let (mut engine, mut styles) = kept.unwrap_or_else(|| {
             style::set_container_sizes(Default::default());
             let mut engine = style::Engine::new(&self.sheets, vw, vh);
+            engine.set_scopes(self.scopes.clone());
             engine.clock = std::mem::take(&mut self.clock);
             engine.clock.keep(|n| n < self.dom.nodes.len());
             engine.clock.now = self.now();
@@ -570,6 +580,7 @@ impl Page {
                 style::set_container_sizes(known.clone());
                 let clock = std::mem::take(&mut engine.clock);
                 engine = style::Engine::new(&self.sheets, vw, vh);
+                engine.set_scopes(self.scopes.clone());
                 engine.clock = clock;
                 styles = engine.compute_all(&self.dom, Dom::ROOT);
             }
@@ -656,7 +667,7 @@ impl Page {
                 if let Some(y) = self.root.as_ref().and_then(|r| layout::find_y(r, c)) {
                     return Some(y);
                 }
-                cur = self.dom.nodes[c].parent;
+                cur = self.dom.up(c);
             }
             None
         });

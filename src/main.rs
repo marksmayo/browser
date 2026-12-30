@@ -26,6 +26,7 @@ mod page;
 mod paint;
 mod shell;
 mod socket;
+mod shadow;
 mod style;
 mod tabhost;
 mod vector;

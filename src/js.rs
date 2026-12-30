@@ -38,6 +38,8 @@ struct Host {
     complete: std::collections::HashSet<NodeId>,
     /// The frame element each loaded frame document belongs to.
     frames: HashMap<NodeId, NodeId>,
+    /// The documents whose engines know the shadow trees as they are now.
+    scoped: std::collections::HashSet<NodeId>,
     /// The addresses of the documents in frames, where they have one of their own.
     addresses: HashMap<NodeId, Url>,
     /// Linked stylesheets already fetched, by URL.
@@ -62,7 +64,7 @@ impl Host {
     /// Is the node in a document (and not in a tree a script is still putting together)?
     fn connected(&self, n: NodeId) -> bool {
         let mut root = n;
-        while let Some(p) = self.dom.nodes[root].parent {
+        while let Some(p) = self.dom.up(root) {
             root = p;
         }
         matches!(self.dom.nodes[root].data, NodeData::Document)
@@ -78,7 +80,7 @@ impl Host {
     /// The address that relative ones in the document of `n` are taken against.
     fn base_of(&self, n: NodeId) -> Url {
         let mut root = n;
-        while let Some(p) = self.dom.nodes[root].parent {
+        while let Some(p) = self.dom.up(root) {
             root = p;
         }
         if root == Dom::ROOT || !self.frames.contains_key(&root) {
@@ -98,7 +100,7 @@ impl Host {
     fn invalidate(&mut self, top: NodeId) {
         self.dirty = true;
         let mut root = top;
-        while let Some(p) = self.dom.nodes[root].parent {
+        while let Some(p) = self.dom.up(root) {
             root = p;
         }
         if !matches!(self.dom.nodes[root].data, NodeData::Document) {
@@ -119,8 +121,18 @@ impl Host {
     /// The element whose subtree holds everything a change to `n` (its attributes, or its being
     /// added or removed) can restyle: its parent, since rules reach siblings and descendants.
     fn scope_of(&self, n: NodeId) -> NodeId {
+        if self.dom.has_shadows() {
+            if let Some(host) = self.dom.host_of(self.dom.tree_root(n)) {
+                // Slots coming and going change where the children of the host are shown.
+                let slots = |k: NodeId| self.dom.tag(k) == "slot";
+                if slots(n) || self.dom.descendants(n).into_iter().any(slots) {
+                    return host;
+                }
+            }
+        }
         match self.dom.nodes[n].parent {
             Some(p) if self.dom.element(p).is_some() => p,
+            Some(p) => self.dom.host_of(p).unwrap_or(n),
             _ => n,
         }
     }
@@ -128,7 +140,7 @@ impl Host {
     /// Can a :has() selector somewhere see `n` or anything under it? Then no style is safe.
     fn seen_by_has(&self, n: NodeId) -> bool {
         let mut root = n;
-        while let Some(p) = self.dom.nodes[root].parent {
+        while let Some(p) = self.dom.up(root) {
             root = p;
         }
         let Some(engine) = self.engines.get(&root) else { return false };
@@ -164,12 +176,13 @@ impl Host {
             return;
         }
         let mut root = n;
-        while let Some(p) = self.dom.nodes[root].parent {
+        while let Some(p) = self.dom.up(root) {
             root = p;
         }
         let sheet = self.dom.element(n).is_some_and(|e| e.tag == "style" || e.tag == "link");
         let seen = self.engines.get(&root).is_some_and(|e| name != "style" && e.has.attribute(name, old, new));
-        if sheet || seen {
+        let placed = self.dom.has_shadows() && (matches!(name, "slot" | "part" | "exportparts") || (name == "name" && self.dom.tag(n) == "slot"));
+        if sheet || seen || placed {
             self.touch();
             return;
         }
@@ -194,7 +207,20 @@ impl Host {
     fn tree_changed(&mut self, n: NodeId) {
         if !self.connected(n) {
             self.dirty = true;
-        } else if self.holds_sheet(n) || self.seen_by_has(n) {
+            return;
+        }
+        if self.dom.has_shadows() {
+            let host = self.dom.host_of(self.dom.tree_root(n));
+            if host.is_some() || !self.dom.shadows_under(n).is_empty() {
+                // Which shadow trees there are, or what sheets they bring, may be different now.
+                self.scoped.clear();
+            }
+            if let Some(host) = host.filter(|_| self.holds_sheet(n)) {
+                self.invalidate(host);
+                return;
+            }
+        }
+        if self.holds_sheet(n) || self.seen_by_has(n) {
             self.touch();
         } else {
             self.invalidate(self.scope_of(n));
@@ -203,6 +229,7 @@ impl Host {
 
     fn touch(&mut self) {
         self.dirty = true;
+        self.scoped.clear();
         if std::env::var_os("BROWSER_TRACE").is_some() && !self.styles.is_empty() {
             eprintln!("[trace] styles dropped: {}", WHY.with(|w| w.borrow().clone()));
         }
@@ -239,7 +266,7 @@ impl Host {
     /// Where an element is on the page: its border box and padding box, laying its document out if needed.
     fn rect_of(&mut self, n: NodeId) -> Option<[(f32, f32, f32, f32); 2]> {
         let mut root = n;
-        while let Some(p) = self.dom.nodes[root].parent {
+        while let Some(p) = self.dom.up(root) {
             root = p;
         }
         if !self.layouts.contains_key(&root) {
@@ -271,7 +298,7 @@ impl Host {
     /// The computed style of an element, computing its document's styles if needed.
     fn style_of(&mut self, n: NodeId) -> Option<Rc<Style>> {
         let mut root = n;
-        while let Some(p) = self.dom.nodes[root].parent {
+        while let Some(p) = self.dom.up(root) {
             root = p;
         }
         if !matches!(self.dom.nodes[root].data, NodeData::Document) {
@@ -321,12 +348,27 @@ impl Host {
                     sheets.extend(self.linked[u.as_str()].iter().cloned());
                 }
             }
+            // SAFETY: the pointer is set by `Js::enter`, which holds the unique borrow for the whole call.
+            sheets.extend(crate::shadow::adopted(&self.dom, root, &home, (vw, vh), unsafe { &mut *self.net }));
             if !self.engines.get(&root).is_some_and(|e| e.is_for(&sheets, vw, vh)) {
                 self.engines.insert(root, style::Engine::new(&sheets, vw, vh));
             }
             self.styles.insert(root, style::Engine::empty_tree(&self.dom));
             self.complete.remove(&root);
             css::set_media_viewport(self.viewport.0, self.viewport.1);
+            self.scoped.clear();
+        }
+        if self.dom.has_shadows() && !self.scoped.contains(&root) {
+            let size = self.viewport_of(root);
+            css::set_media_viewport(size.0, size.1);
+            let home = self.base_of(root);
+            // SAFETY: the pointer is set by `Js::enter`, which holds the unique borrow for the whole call.
+            let scopes = crate::shadow::scopes(&self.dom, root, &home, size, unsafe { &mut *self.net });
+            if let Some(engine) = self.engines.get_mut(&root) {
+                engine.set_scopes(scopes);
+            }
+            css::set_media_viewport(self.viewport.0, self.viewport.1);
+            self.scoped.insert(root);
         }
         let (engine, tree) = (self.engines.get_mut(&root)?, self.styles.get_mut(&root)?);
         engine.ensure(&self.dom, tree, n);
@@ -716,7 +758,7 @@ pub fn serialize(dom: &Dom, n: NodeId, outer: bool, out: &mut String) {
                     return;
                 }
             }
-            for &c in &node.children {
+            for &c in &dom.nodes[dom.content(n).unwrap_or(n)].children {
                 serialize(dom, c, true, out);
             }
             if wrap {
@@ -742,6 +784,20 @@ fn import(src: &Dom, n: NodeId, dst: &mut Dom) -> NodeId {
         let k = import(src, c, dst);
         dst.append(id, k);
     }
+    if let Some(content) = src.content(n) {
+        let into = dst.content_of(id);
+        for &c in &src.nodes[content].children {
+            let k = import(src, c, dst);
+            dst.append(into, k);
+        }
+    }
+    if let Some((root, open)) = src.shadow_of(n) {
+        let into = dst.attach_shadow(id, open);
+        for &c in &src.nodes[root].children {
+            let k = import(src, c, dst);
+            dst.append(into, k);
+        }
+    }
     id
 }
 
@@ -759,6 +815,13 @@ fn clone_node(dom: &mut Dom, n: NodeId, deep: bool) -> NodeId {
             let k = clone_node(dom, c, true);
             dom.append(id, k);
         }
+        if let Some(content) = dom.content(n) {
+            let into = dom.content_of(id);
+            for c in dom.nodes[content].children.clone() {
+                let k = clone_node(dom, c, true);
+                dom.append(into, k);
+            }
+        }
     }
     id
 }
@@ -773,7 +836,7 @@ fn selectors(text: &str) -> Option<Vec<css::Selector>> {
 }
 
 fn matches_any(dom: &Dom, n: NodeId, sels: &[css::Selector]) -> bool {
-    sels.iter().any(|sel| style::matches(dom, n, sel, sel.compounds.len() - 1))
+    sels.iter().filter(|sel| sel.pseudo_el == css::PseudoEl::None).any(|sel| style::matches(dom, n, sel, sel.compounds.len() - 1))
 }
 
 type Native = fn(&JsValue, &[JsValue], &mut Context) -> JsResult<JsValue>;
@@ -783,6 +846,7 @@ fn natives() -> Vec<(&'static str, Native)> {
     v.push(("__type", |_, a, _| {
         let Some(n) = id_arg(a, 0) else { return Ok(JsValue::from(0)) };
         Ok(JsValue::from(host(|h| match &h.dom.nodes[n].data {
+            NodeData::Document if h.dom.host_of(n).is_some() => 11,
             NodeData::Document => 9,
             NodeData::Doctype(_) => 10,
             NodeData::Element(e) if e.tag == "#document-fragment" => 11,
@@ -836,6 +900,65 @@ fn natives() -> Vec<(&'static str, Native)> {
                 let src = h.dom.text_content(n);
                 h.dom.sheets.insert(n, (src, css));
                 h.touch();
+            });
+        }
+        Ok(JsValue::undefined())
+    }));
+    // Shadow trees: __attachShadow(host, open) -> root; __shadow(host) -> [root, open]; __host(root).
+    v.push(("__attachShadow", |_, a, _| {
+        let Some(n) = id_arg(a, 0) else { return Ok(JsValue::null()) };
+        let open = a.get(1).is_some_and(|v| v.to_boolean());
+        Ok(JsValue::from(host(|h| {
+            let root = h.dom.attach_shadow(n, open);
+            if h.connected(n) {
+                h.scoped.clear();
+                h.invalidate(n);
+            }
+            root
+        }) as f64))
+    }));
+    v.push(("__shadow", |_, a, ctx| {
+        let found = id_arg(a, 0).and_then(|n| host(|h| h.dom.shadow_of(n)));
+        Ok(match found {
+            Some((root, open)) => JsArray::from_iter([JsValue::from(root as f64), JsValue::from(open)], ctx).into(),
+            None => JsValue::null(),
+        })
+    }));
+    v.push(("__shadowed", |_, _, _| Ok(JsValue::from(host(|h| h.dom.has_shadows())))));
+    v.push(("__host", |_, a, _| Ok(opt_id(id_arg(a, 0).and_then(|n| host(|h| h.dom.host_of(n)))))));
+    v.push(("__up", |_, a, _| Ok(opt_id(id_arg(a, 0).and_then(|n| host(|h| h.dom.up(n)))))));
+    v.push(("__top", |_, a, _| Ok(opt_id(id_arg(a, 0).map(|n| host(|h| h.dom.top(n)))))));
+    v.push(("__tpl", |_, a, _| Ok(opt_id(id_arg(a, 0).map(|n| host(|h| h.dom.content_of(n)))))));
+    v.push(("__assigned", |_, a, ctx| {
+        let v = id_arg(a, 0).map(|n| host(|h| h.dom.assigned(n))).unwrap_or_default();
+        Ok(ids(v, ctx))
+    }));
+    v.push(("__slotOf", |_, a, _| Ok(opt_id(id_arg(a, 0).and_then(|n| host(|h| h.dom.slot_of(n)))))));
+    // __allUnder(node): the elements under a node, those in shadow trees too
+    v.push(("__allUnder", |_, a, ctx| {
+        let v = id_arg(a, 0).map(|n| host(|h| h.dom.all_under(n).into_iter().filter(|&k| h.dom.element(k).is_some()).collect())).unwrap_or_default();
+        Ok(ids(v, ctx))
+    }));
+    // __adopt(root, ...texts): the sheets a document or shadow root has adopted
+    v.push(("__adopt", |_, a, ctx| {
+        let mut texts: Vec<Rc<str>> = Vec::new();
+        for i in 1..a.len() {
+            texts.push(str_arg(a, i, ctx)?.as_str().into());
+        }
+        if let Some(n) = id_arg(a, 0) {
+            host(|h| {
+                if h.dom.shadows.adopted.get(&n).map_or(&[][..], |v| v) == &texts[..] {
+                    return;
+                }
+                h.dom.shadows.adopted.insert(n, texts);
+                match h.dom.host_of(n) {
+                    Some(host) if h.connected(host) => {
+                        h.scoped.clear();
+                        h.invalidate(host);
+                    }
+                    Some(_) => h.dirty = true,
+                    None => h.touch(),
+                }
             });
         }
         Ok(JsValue::undefined())
@@ -1718,7 +1841,7 @@ impl Js {
 
     /// Run `f` with the DOM made available to scripts. Returns `f`'s result and whether the DOM changed.
     pub fn enter<R>(&mut self, dom: &mut Dom, net: &mut Net, fonts: &mut crate::font::Fonts, base: &Url, viewport: (f32, f32), f: impl FnOnce(&mut Js) -> R) -> (R, bool) {
-        let state = Host { dom: std::mem::replace(dom, Dom::new()), net, fonts, layouts: HashMap::new(), base: base.clone(), viewport, console: self.console, dirty: false, start: self.start, styles: HashMap::new(), engines: std::mem::take(&mut self.engines), complete: Default::default(), frames: std::mem::take(&mut self.frames), addresses: std::mem::take(&mut self.addresses), linked: std::mem::take(&mut self.linked), nav: None, scroll_to: None, url_change: None, history_go: None };
+        let state = Host { dom: std::mem::replace(dom, Dom::new()), net, fonts, layouts: HashMap::new(), base: base.clone(), viewport, console: self.console, dirty: false, start: self.start, styles: HashMap::new(), engines: std::mem::take(&mut self.engines), complete: Default::default(), scoped: Default::default(), frames: std::mem::take(&mut self.frames), addresses: std::mem::take(&mut self.addresses), linked: std::mem::take(&mut self.linked), nav: None, scroll_to: None, url_change: None, history_go: None };
         HOST.with(|h| *h.borrow_mut() = Some(state));
         let out = f(self);
         let state = HOST.with(|h| h.borrow_mut().take()).expect("script host vanished");

@@ -70,7 +70,8 @@ password-manager content script) plus per-API unit tests.
   timer in a module graph audit.
 - Done: `fetch`, `URL`, `FormData`, `MutationObserver`, `ResizeObserver`, `IntersectionObserver`,
   `PerformanceObserver`, storage, History API, custom elements, `Intl` (English only),
-  `BroadcastChannel`, cookies, WebSocket. Missing: IndexedDB, Web Workers, Service Workers, shadow DOM,
+  `BroadcastChannel`, cookies, WebSocket. shadow DOM with slots, parts and
+  constructed style sheets. Missing: IndexedDB, Web Workers, Service Workers, `ElementInternals`,
   `Intl` for other locales, dialogs for `alert` / `confirm` / `prompt`.
 - WebAssembly (Boa has none: needs an interpreter such as `wasmi` behind a `WebAssembly` object).
 - `vendor/boa_ast` is Boa's syntax tree with one fix (`this` in nested arrow functions): send it
@@ -83,7 +84,7 @@ password-manager content script) plus per-API unit tests.
   pickers, sliders, input methods for composed text, messages for invalid fields, a blinking caret.
 
 ### HTML
-- Finish the HTML5 tree builder: adoption agency algorithm, foster parenting, `<template>`,
+- Finish the HTML5 tree builder: adoption agency algorithm, foster parenting,
   full named character reference table, `<script>` that blocks the parser mid-document.
 - Incremental parsing and rendering while the page downloads.
 - Encodings beyond UTF-8 and Latin-1.
@@ -149,7 +150,13 @@ password-manager content script) plus per-API unit tests.
 - Developer tools: console first, then DOM inspector and network log.
 - Accessibility tree with platform screen-reader support; keyboard navigation of pages.
 - Process isolation and sandboxing per site.
-- Auto-update and signed installers for Windows, macOS and Linux.
+- **Auto-update.** Check for a new release in the background, download only what changed, verify its
+  signature against a key built into the browser, and swap it in at the next start with the tabs
+  restored. Keep the previous version to roll back to if the new one fails to start. Needs release
+  builds published by CI with a signed manifest, stable and preview channels, a setting to turn it off,
+  and the current version and update state shown on an about page. Linux packages leave updating to the
+  package manager.
+- Signed installers for Windows, macOS and Linux.
 
 ## 5. Benchmarks and conformance tracking
 - Running in CI now: launch-to-pixels on 14 pages, peak memory, install size, process count, CPU

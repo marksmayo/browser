@@ -84,6 +84,7 @@ pub fn parse(src: &str) -> Dom {
     if !p.saw_doctype {
         p.dom.quirks = true;
     }
+    p.dom.set_templates_apart(true);
     p.dom
 }
 
@@ -97,6 +98,7 @@ pub fn parse_fragment(src: &str, context: &str, ns: Option<&str>) -> (Dom, NodeI
         p.flush_text();
         p.ensure_body();
         let html = p.html.unwrap_or(Dom::ROOT);
+        p.dom.set_templates_apart(false);
         return (p.dom, html);
     }
     let mut p = new_parser("");
@@ -121,6 +123,10 @@ pub fn parse_fragment(src: &str, context: &str, ns: Option<&str>) -> (Dom, NodeI
     }
     p.run();
     p.flush_text();
+    p.dom.set_templates_apart(false);
+    if ns.is_none() && context == "template" {
+        root = p.dom.content_of(root);
+    }
     (p.dom, root)
 }
 
@@ -283,6 +289,11 @@ impl<'a> Parser<'a> {
         n
     }
 
+    /// Whether a `<template>` is open: what is in it has nothing to do with the page around it.
+    fn in_template(&self) -> bool {
+        self.stack.iter().any(|&n| self.dom.tag(n) == "template")
+    }
+
     /// Whether the current node is a table context, where stray content is moved in front of the table.
     fn in_table_context(&self) -> bool {
         matches!(self.cur_tag(), "table" | "tbody" | "thead" | "tfoot" | "tr") && !self.is_foreign(self.cur())
@@ -290,7 +301,7 @@ impl<'a> Parser<'a> {
 
     /// Put a node where stray table content goes: just before the innermost open table.
     fn foster(&mut self, node: NodeId) {
-        let table = self.stack.iter().rev().copied().find(|&n| self.dom.tag(n) == "table");
+        let table = self.stack.iter().rev().copied().take_while(|&n| self.dom.tag(n) != "template").find(|&n| self.dom.tag(n) == "table");
         match table.and_then(|t| self.dom.nodes[t].parent.map(|p| (p, t))) {
             Some((parent, t)) => self.dom.insert_before(parent, node, t),
             None => {
@@ -526,7 +537,7 @@ impl<'a> Parser<'a> {
         }
         let text = std::mem::take(&mut self.text);
         let ws_only = text.bytes().all(|b| b.is_ascii_whitespace());
-        if self.body.is_none() {
+        if self.body.is_none() && !self.in_template() {
             if ws_only {
                 return;
             }
@@ -539,7 +550,7 @@ impl<'a> Parser<'a> {
         }
         if !ws_only && self.in_table_context() {
             // Text directly inside a table is moved in front of it.
-            let table = self.stack.iter().rev().copied().find(|&n| self.dom.tag(n) == "table");
+            let table = self.stack.iter().rev().copied().take_while(|&n| self.dom.tag(n) != "template").find(|&n| self.dom.tag(n) == "table");
             if let Some((parent, t)) = table.and_then(|t| self.dom.nodes[t].parent.map(|p| (p, t))) {
                 let at = self.dom.nodes[parent].children.iter().position(|&c| c == t).unwrap_or(0);
                 if at > 0 {
@@ -652,7 +663,7 @@ impl<'a> Parser<'a> {
 
     /// Pop until the current node is one of `tags` (used for table contexts).
     fn pop_until_cur_is(&mut self, tags: &[&str]) {
-        while self.stack.len() > self.base && !tags.contains(&self.cur_tag()) {
+        while self.stack.len() > self.base && !tags.contains(&self.cur_tag()) && self.cur_tag() != "template" {
             if matches!(self.cur_tag(), "td" | "th" | "caption") {
                 self.clear_afe_to_marker();
             }
@@ -661,7 +672,7 @@ impl<'a> Parser<'a> {
     }
 
     fn in_table_part(&self) -> bool {
-        self.stack.iter().rev().any(|&n| matches!(self.dom.tag(n), "table" | "tbody" | "thead" | "tfoot" | "tr"))
+        self.stack.iter().rev().take_while(|&&n| self.dom.tag(n) != "template").any(|&n| matches!(self.dom.tag(n), "table" | "tbody" | "thead" | "tfoot" | "tr"))
     }
 
     fn start_tag(&mut self, name: &str, attrs: Vec<(String, String)>, self_closing: bool) {
@@ -678,6 +689,10 @@ impl<'a> Parser<'a> {
             while self.stack.len() > self.base && self.foreign_ns().is_some() {
                 self.stack.pop();
             }
+        }
+        let apart = self.in_template();
+        if apart && matches!(name, "html" | "head" | "body") {
+            return;
         }
         match name {
             "html" => {
@@ -704,7 +719,7 @@ impl<'a> Parser<'a> {
             _ => {}
         }
 
-        if self.body.is_none() && HEAD_ONLY.contains(&name) {
+        if self.body.is_none() && !apart && HEAD_ONLY.contains(&name) {
             let head = self.ensure_head();
             let html = self.ensure_html();
             self.stack.truncate(1);
@@ -715,13 +730,16 @@ impl<'a> Parser<'a> {
                 self.raw_text(n, name);
             } else if !VOID.contains(&name) && !self_closing {
                 // <noscript> in head: parse children as head content.
+                if name == "template" {
+                    self.afe.push(None);
+                }
                 self.stack.push(n);
                 return;
             }
             self.stack.truncate(1);
             return;
         }
-        if self.body.is_none() {
+        if self.body.is_none() && !apart {
             self.ensure_body();
         }
 
@@ -823,7 +841,7 @@ impl<'a> Parser<'a> {
         }
         if FORMATTING.contains(&name) {
             self.afe.push(Some(n));
-        } else if matches!(name, "td" | "th" | "caption" | "applet" | "object" | "marquee") {
+        } else if matches!(name, "td" | "th" | "caption" | "applet" | "object" | "marquee" | "template") {
             self.afe.push(None);
         }
         if RAW_TEXT.contains(&name) || RCDATA.contains(&name) {
@@ -908,10 +926,12 @@ impl<'a> Parser<'a> {
                 }
             }
         }
-        if FORMATTING.contains(&name) && self.body.is_some() && self.adoption_agency(name) {
+        if FORMATTING.contains(&name) && (self.body.is_some() || self.in_template()) && self.adoption_agency(name) {
             return;
         }
+        let apart = self.in_template();
         match name {
+            "head" if apart => return,
             "html" | "body" => return,
             "head" => {
                 if self.body.is_none() {
@@ -924,7 +944,7 @@ impl<'a> Parser<'a> {
                 return;
             }
             "p" => {
-                if self.body.is_none() {
+                if self.body.is_none() && !apart {
                     self.ensure_body();
                 }
                 if !self.in_scope("p", &["button"]) {
@@ -936,7 +956,7 @@ impl<'a> Parser<'a> {
             }
             _ => {}
         }
-        if self.body.is_none() {
+        if self.body.is_none() && !apart {
             // End tag for a head-level element (e.g. </noscript>).
             if self.stack.len() > 1 && self.cur_tag() == name {
                 self.stack.pop();
@@ -957,17 +977,19 @@ impl<'a> Parser<'a> {
             return;
         }
         let table_part = matches!(name, "table" | "tbody" | "thead" | "tfoot" | "tr" | "td" | "th" | "caption");
-        for i in (self.base..self.stack.len()).rev() {
+        // The head's templates stand lower in the stack than a body would.
+        let base = if apart { self.stack.iter().position(|&n| self.dom.tag(n) == "template").unwrap_or(0).min(self.base) } else { self.base };
+        for i in (base..self.stack.len()).rev() {
             let t = self.dom.tag(self.stack[i]);
             if t == name {
                 self.stack.truncate(i);
-                if matches!(name, "td" | "th" | "caption" | "applet" | "object" | "marquee") {
+                if matches!(name, "td" | "th" | "caption" | "applet" | "object" | "marquee" | "template") {
                     self.clear_afe_to_marker();
                 }
                 return;
             }
             if table_part {
-                if t == "table" {
+                if t == "table" || t == "template" {
                     return;
                 }
             } else if SPECIAL.contains(&t) && !SPECIAL.contains(&name) {

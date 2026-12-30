@@ -36,7 +36,7 @@ pub enum Action {
 pub fn activation(dom: &Dom, node: NodeId) -> Action {
     let mut cur = Some(node);
     while let Some(n) = cur {
-        cur = dom.nodes[n].parent;
+        cur = dom.up(n);
         let Some(e) = dom.element(n) else { continue };
         let kind = match e.tag.as_str() {
             "input" => forms::input_type(e),
@@ -199,7 +199,7 @@ impl Page {
             let mut out = Vec::new();
             while let Some(k) = n {
                 out.push(k);
-                n = self.dom.nodes[k].parent;
+                n = self.dom.up(k);
             }
             out
         };
@@ -239,7 +239,7 @@ impl Page {
 
     /// The element a node is, or the one that holds it.
     fn element_of(&self, n: NodeId) -> Option<NodeId> {
-        if self.dom.element(n).is_some() { Some(n) } else { self.dom.nodes[n].parent }
+        if self.dom.element(n).is_some() { Some(n) } else { self.dom.up(n) }
     }
 
     /// The pointer moved. Answers the link under it and the shape it should take.
@@ -322,7 +322,7 @@ impl Page {
                 goal = labelled(&self.dom, n);
                 break;
             }
-            goal = self.dom.nodes[n].parent;
+            goal = self.dom.up(n);
         }
         self.focus(net, fonts, goal, false);
         let Some(n) = goal.filter(|_| self.dom.ui.focus == goal) else { return };
@@ -365,7 +365,7 @@ impl Page {
             if self.dom.holds(t, pressed) {
                 break;
             }
-            target = self.dom.nodes[t].parent;
+            target = self.dom.up(t);
         }
         if let (Some(t), Some(_)) = (target, pressed) {
             self.click(net, fonts, t, (x, y), clicks);
@@ -473,7 +473,7 @@ impl Page {
             let mut cur = Some(n);
             while let Some(k) = cur {
                 all.push(k);
-                cur = self.dom.nodes[k].parent;
+                cur = self.dom.up(k);
             }
         }
         all.sort_unstable();

@@ -82,13 +82,15 @@ pub struct Dom {
     pub ui: Ui,
     /// Animations started by scripts (`element.animate`), oldest first.
     pub animations: HashMap<NodeId, Vec<std::rc::Rc<crate::anim::Scripted>>>,
+    /// Shadow trees and the contents of templates.
+    pub shadows: crate::shadow::Shadows,
 }
 
 impl Dom {
     pub const ROOT: NodeId = 0;
 
     pub fn new() -> Dom {
-        Dom { nodes: vec![Node { parent: None, children: Vec::new(), data: NodeData::Document }], quirks: false, sheets: HashMap::new(), values: HashMap::new(), custom_errors: HashMap::new(), ui: Ui::default(), animations: HashMap::new() }
+        Dom { nodes: vec![Node { parent: None, children: Vec::new(), data: NodeData::Document }], quirks: false, sheets: HashMap::new(), values: HashMap::new(), custom_errors: HashMap::new(), ui: Ui::default(), animations: HashMap::new(), shadows: Default::default() }
     }
     pub fn create(&mut self, data: NodeData) -> NodeId {
         self.nodes.push(Node { parent: None, children: Vec::new(), data });
@@ -118,7 +120,7 @@ impl Dom {
             if n == node {
                 return true;
             }
-            cur = self.nodes[n].parent;
+            cur = self.up(n);
         }
         false
     }
@@ -177,7 +179,7 @@ impl Dom {
             if self.tag(id) == tag {
                 return Some(id);
             }
-            id = self.nodes[id].parent?;
+            id = self.up(id)?;
         }
     }
 }

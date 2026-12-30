@@ -2221,6 +2221,14 @@ pub enum Pseudo {
     /// (a, b, of_type, from_end)
     Nth(i32, i32, bool, bool),
     Lang(String),
+    /// The host of the shadow tree the sheet is in; with a list, one that also matches that.
+    Host(Option<Rc<Vec<Selector>>>),
+    /// The same, when the host or something around it matches.
+    HostContext(Rc<Vec<Selector>>),
+    /// Stands with `PseudoEl::Slotted`: what the slotted element must match.
+    Slotted(Rc<Vec<Selector>>),
+    /// Stands with `PseudoEl::Part`: the names the part must have.
+    Part(Vec<String>),
     /// Valid but never matches in a static, non-interactive render.
     Never,
 }
@@ -2247,6 +2255,10 @@ pub enum PseudoEl {
     None,
     Before,
     After,
+    /// An element shown in the slot the rest of the selector is about.
+    Slotted,
+    /// A named part of the shadow tree of what the rest of the selector is about.
+    Part,
     /// Parsed but not rendered (first-line, first-letter, selection, ...).
     Other,
 }
@@ -2423,9 +2435,10 @@ fn parse_compound(toks: &[Tok], i: &mut usize, pseudo_el: &mut PseudoEl) -> Opti
                                 "placeholder-shown" => Pseudo::PlaceholderShown,
                                 "open" => Pseudo::Open,
                                 "defined" => Pseudo::Always,
+                                "host" => Pseudo::Host(None),
                                 "visited" | "indeterminate" | "default" | "autofill" | "user-invalid" | "user-valid"
                                 | "popover-open" | "modal" | "fullscreen" | "picture-in-picture" | "playing" | "paused"
-                                | "host" | "target-within" | "local-link" | "current" | "past" | "future" => Pseudo::Never,
+                                | "target-within" | "local-link" | "current" | "past" | "future" => Pseudo::Never,
                                 // Vendor states never hold here.
                                 _ if s.starts_with('-') => Pseudo::Never,
                                 _ => return None,
@@ -2473,7 +2486,17 @@ fn parse_compound(toks: &[Tok], i: &mut usize, pseudo_el: &mut PseudoEl) -> Opti
                                 }
                                 Pseudo::Has(Rc::new(list))
                             }
-                            "dir" | "state" | "host" | "host-context" | "nth-col" | "nth-last-col" => Pseudo::Never,
+                            "host" => Pseudo::Host(Some(Rc::new(parse_selector_list(args)?))),
+                            "host-context" => Pseudo::HostContext(Rc::new(parse_selector_list(args)?)),
+                            "slotted" if double => {
+                                *pseudo_el = PseudoEl::Slotted;
+                                Pseudo::Slotted(Rc::new(parse_selector_list(args)?))
+                            }
+                            "part" if double => {
+                                *pseudo_el = PseudoEl::Part;
+                                Pseudo::Part(args.iter().filter_map(|t| if let Tok::Ident(n) = t { Some(n.clone()) } else { None }).collect())
+                            }
+                            "dir" | "state" | "nth-col" | "nth-last-col" => Pseudo::Never,
                             "nth-child" | "nth-last-child" | "nth-of-type" | "nth-last-of-type" => {
                                 let (a, b) = nth(args)?;
                                 Pseudo::Nth(a, b, f.contains("of-type"), f.contains("last"))
@@ -2509,6 +2532,9 @@ fn compound_specificity(c: &Compound) -> u32 {
         match p {
             Pseudo::Not(inner) => s += compound_specificity(inner),
             Pseudo::Is(_, spec) | Pseudo::NotAny(_, spec) => s += spec,
+            Pseudo::Host(Some(l)) | Pseudo::HostContext(l) => s += (1 << 8) + l.iter().map(|s| s.specificity).max().unwrap_or(0),
+            Pseudo::Slotted(l) => s += l.iter().map(|s| s.specificity).max().unwrap_or(0),
+            Pseudo::Part(_) => {}
             _ => s += 1 << 8,
         }
     }

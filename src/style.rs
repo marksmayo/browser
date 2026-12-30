@@ -811,6 +811,31 @@ fn parent_element(dom: &Dom, node: NodeId) -> Option<NodeId> {
     dom.nodes[node].parent.filter(|&p| dom.element(p).is_some())
 }
 
+/// The element around a node, stepping out of a shadow tree to its host.
+fn outer_element(dom: &Dom, node: NodeId) -> Option<NodeId> {
+    let p = dom.nodes[node].parent?;
+    if dom.element(p).is_some() { Some(p) } else { dom.host_of(p) }
+}
+
+/// Does the compound speak of the host of the shadow tree its sheet is in?
+fn is_host(c: &Compound) -> bool {
+    c.pseudos.iter().any(|p| matches!(p, Pseudo::Host(_) | Pseudo::HostContext(_)))
+}
+
+/// `top` stands at the top of a shadow tree: does its host match the compound?
+fn at_host(dom: &Dom, top: NodeId, sel: &Selector, idx: usize) -> bool {
+    let c = &sel.compounds[idx];
+    if idx != 0 || !is_host(c) {
+        return false;
+    }
+    let host = dom.nodes[top].parent.and_then(|p| dom.host_of(p));
+    host.and_then(|h| Some((h, dom.element(h)?))).is_some_and(|(h, e)| matches_compound(dom, h, e, c))
+}
+
+fn any_matches(dom: &Dom, node: NodeId, list: &[Selector]) -> bool {
+    list.iter().any(|s| s.pseudo_el == PseudoEl::None && matches(dom, node, s, s.compounds.len() - 1))
+}
+
 fn matches_compound(dom: &Dom, node: NodeId, e: &Element, c: &Compound) -> bool {
     if let Some(t) = &c.tag {
         if *t != e.tag {
@@ -846,7 +871,19 @@ fn matches_compound(dom: &Dom, node: NodeId, e: &Element, c: &Compound) -> bool 
         let ok = match p {
             Pseudo::Never => false,
             Pseudo::Link => matches!(e.tag.as_str(), "a" | "area") && e.attr("href").is_some(),
-            Pseudo::Root => parent_element(dom, node).is_none(),
+            Pseudo::Root => outer_element(dom, node).is_none(),
+            Pseudo::Host(list) => dom.shadow_of(node).is_some() && list.as_ref().is_none_or(|l| any_matches(dom, node, l)),
+            Pseudo::HostContext(list) => {
+                let mut cur = dom.shadow_of(node).map(|_| node);
+                while let Some(n) = cur.filter(|&n| !any_matches(dom, n, list)) {
+                    cur = outer_element(dom, n);
+                }
+                cur.is_some()
+            }
+            // The slot is what the compound is about; what it shows is asked separately.
+            Pseudo::Slotted(_) => true,
+            // Likewise for a part, which the rest of the compound is about.
+            Pseudo::Part(_) => return true,
             Pseudo::Empty => dom.nodes[node].children.iter().all(|&ch| match &dom.nodes[ch].data {
                 NodeData::Element(_) => false,
                 NodeData::Text(t) => t.is_empty(),
@@ -928,13 +965,13 @@ fn matches_compound(dom: &Dom, node: NodeId, e: &Element, c: &Compound) -> bool 
                         found = v == *l || (v.starts_with(l.as_str()) && v.as_bytes().get(l.len()) == Some(&b'-'));
                         break;
                     }
-                    cur = dom.nodes[n].parent;
+                    cur = dom.up(n);
                 }
                 found
             }
             Pseudo::FirstChild | Pseudo::LastChild | Pseudo::OnlyChild | Pseudo::FirstOfType | Pseudo::LastOfType | Pseudo::OnlyOfType | Pseudo::Nth(..) => {
                 // The root element has no parent, so it is nobody's child.
-                if parent_element(dom, node).is_none() {
+                if outer_element(dom, node).is_none() {
                     return false;
                 }
                 let (sibs, idx) = element_siblings(dom, node);
@@ -965,23 +1002,29 @@ fn matches_compound(dom: &Dom, node: NodeId, e: &Element, c: &Compound) -> bool 
 
 pub fn matches(dom: &Dom, node: NodeId, sel: &Selector, idx: usize) -> bool {
     let Some(e) = dom.element(node) else { return false };
-    if !matches_compound(dom, node, e, &sel.compounds[idx]) {
+    // A host is found from inside its shadow tree, never as one element among others.
+    if is_host(&sel.compounds[idx]) || !matches_compound(dom, node, e, &sel.compounds[idx]) {
         return false;
     }
     if idx == 0 {
         return true;
     }
     match sel.combs[idx - 1] {
-        Comb::Child => parent_element(dom, node).is_some_and(|p| matches(dom, p, sel, idx - 1)),
+        Comb::Child => match parent_element(dom, node) {
+            Some(p) => matches(dom, p, sel, idx - 1),
+            None => at_host(dom, node, sel, idx - 1),
+        },
         Comb::Descendant => {
             let mut cur = parent_element(dom, node);
+            let mut top = node;
             while let Some(p) = cur {
                 if matches(dom, p, sel, idx - 1) {
                     return true;
                 }
+                top = p;
                 cur = parent_element(dom, p);
             }
-            false
+            at_host(dom, top, sel, idx - 1)
         }
         Comb::Next => prev_element(dom, node).is_some_and(|p| matches(dom, p, sel, idx - 1)),
         Comb::Later => {
@@ -1068,6 +1111,7 @@ a:link { cursor: pointer }
 textarea { white-space: pre-wrap; cursor: text; font-family: monospace; vertical-align: text-bottom }
 fieldset { border: 2px groove #c0c0c0; padding: .35em .75em .625em; margin: 0 2px }
 iframe { border: 2px inset }
+slot { display: contents }
 "#;
 
 thread_local! {
@@ -1088,7 +1132,7 @@ pub fn set_container_sizes(sizes: HashMap<NodeId, (f32, f32)>) {
 /// that is a container (of the right name); with no such ancestor, or before its size is known, it fails.
 fn containers_match(dom: &Dom, tree: &StyleTree, node: NodeId, queries: &[Rc<ContainerQuery>], sizes: &HashMap<NodeId, (f32, f32)>) -> bool {
     queries.iter().all(|q| {
-        let mut p = parent_element(dom, node);
+        let mut p = dom.shown_in(node);
         while let Some(n) = p {
             if let Some(st) = &tree.styles[n] {
                 let named = match &q.name {
@@ -1099,7 +1143,7 @@ fn containers_match(dom: &Dom, tree: &StyleTree, node: NodeId, queries: &[Rc<Con
                     return sizes.get(&n).is_some_and(|&(w, h)| q.matches(w, h));
                 }
             }
-            p = parent_element(dom, n);
+            p = dom.shown_in(n);
         }
         false
     })
@@ -1179,6 +1223,48 @@ struct Index<'a> {
     by_class: HashMap<&'a str, Vec<Entry<'a>>>,
     by_tag: HashMap<&'a str, Vec<Entry<'a>>>,
     universal: Vec<Entry<'a>>,
+    /// Rules of a shadow tree about its host, about what its slots show, and rules about the parts
+    /// of the shadow trees in the tree the sheet belongs to.
+    host: Vec<Entry<'a>>,
+    slotted: Vec<Entry<'a>>,
+    parts: Vec<Entry<'a>>,
+}
+
+/// The rules that hold in one shadow tree, or in several with the same sheets.
+pub struct Scope {
+    index: Index<'static>,
+    sheets: Vec<Rc<Stylesheet>>,
+}
+
+thread_local! {
+    static SCOPES: std::cell::RefCell<HashMap<Vec<usize>, Rc<Scope>>> = std::cell::RefCell::new(HashMap::new());
+}
+
+impl Scope {
+    fn of(author: Vec<Rc<Stylesheet>>) -> Rc<Scope> {
+        let key: Vec<usize> = author.iter().map(|s| Rc::as_ptr(s) as usize).collect();
+        if let Some(s) = SCOPES.with(|c| c.borrow().get(&key).cloned()) {
+            return s;
+        }
+        let mut sheets = vec![UA_SHEET.with(|s| s.clone())];
+        sheets.extend(author);
+        let (mut index, mut order, mut layers) = (Index::default(), 0, Vec::new());
+        for (i, s) in sheets.iter().enumerate() {
+            // SAFETY: as in `Engine::new`: the scope holds the sheets for as long as the index.
+            let s: &'static Stylesheet = unsafe { &*Rc::as_ptr(s) };
+            index.add(s, if i == 0 { 0 } else { 2 }, &mut order, &mut layers);
+        }
+        let scope = Rc::new(Scope { index, sheets });
+        SCOPES.with(|c| {
+            let mut c = c.borrow_mut();
+            // The key names sheets by where they are, which the scopes kept here keep true.
+            if c.len() > 500 {
+                c.clear();
+            }
+            c.insert(key, scope.clone());
+        });
+        scope
+    }
 }
 
 impl<'a> Index<'a> {
@@ -1203,10 +1289,29 @@ impl<'a> Index<'a> {
                     continue;
                 }
                 *order += 1;
+                let last = sel.compounds.last().unwrap();
+                let special = last.pseudos.iter().find_map(|p| match p {
+                    Pseudo::Host(_) | Pseudo::HostContext(_) => Some(1),
+                    Pseudo::Slotted(_) => Some(2),
+                    Pseudo::Part(_) => Some(3),
+                    _ => None,
+                });
+                // What a tree says about its own elements outranks what a shadow tree says about
+                // its host and slotted elements, and is outranked by rules for parts from outside.
+                let origin = match special {
+                    Some(1 | 2) => 1,
+                    Some(_) => 3,
+                    None => origin,
+                };
                 let key = (origin << 56) | (layer << 48) | ((sel.specificity.min(0xFF_FFFF) as u64) << 24) | (*order & 0xFF_FFFF);
                 let e = Entry { sel, decls: &rule.decls, key, container: rule.container.as_ref().map(|c| c.as_slice()), need: ancestor_needs(sel) };
-                let last = sel.compounds.last().unwrap();
-                if let Some(id) = &last.id {
+                if let Some(kind) = special {
+                    match kind {
+                        1 => self.host.push(e),
+                        2 => self.slotted.push(e),
+                        _ => self.parts.push(e),
+                    }
+                } else if let Some(id) = &last.id {
                     self.by_id.entry(id).or_default().push(e);
                 } else if let Some(c) = last.classes.first() {
                     self.by_class.entry(c).or_default().push(e);
@@ -1231,7 +1336,18 @@ pub struct StyleTree {
 impl StyleTree {
     /// Forget the styles of everything under `top`, and of `top` itself if asked.
     pub fn forget(&mut self, dom: &Dom, top: NodeId, itself: bool) -> usize {
-        let mut stack: Vec<NodeId> = if itself { vec![top] } else { dom.nodes[top].children.clone() };
+        let shadows = dom.has_shadows();
+        let below = |n: NodeId, stack: &mut Vec<NodeId>| {
+            stack.extend(dom.nodes[n].children.iter().copied());
+            if shadows {
+                if let Some((root, _)) = dom.shadow_of(n) {
+                    stack.extend(dom.nodes[root].children.iter().copied());
+                }
+                stack.extend(dom.assigned(n));
+            }
+        };
+        let mut stack = Vec::new();
+        if itself { stack.push(top) } else { below(top, &mut stack) }
         let mut count = 0;
         while let Some(n) = stack.pop() {
             count += 1;
@@ -1241,7 +1357,7 @@ impl StyleTree {
             self.before.remove(&n);
             self.after.remove(&n);
             self.explicit.remove(&n);
-            stack.extend(dom.nodes[n].children.iter().copied());
+            below(n, &mut stack);
         }
         count
     }
@@ -1545,10 +1661,18 @@ fn keyframe(base: &Style, parent: &Style, decls: &[Decl], cx: &Ctx) -> Style {
     st
 }
 
+/// The box a rule is for: a slotted element's or a part's own, or a pseudo-element's.
+fn shows_as(sel: &Selector) -> PseudoEl {
+    match sel.pseudo_el {
+        PseudoEl::Slotted | PseudoEl::Part => PseudoEl::None,
+        other => other,
+    }
+}
+
 fn build<'a>(hit: &[&'a Entry<'a>], which: PseudoEl, hints: &'a [Decl], inline: &'a [Decl]) -> Vec<(&'a Decl, bool)> {
     let mut m: Vec<(&Decl, bool)> = Vec::new();
     let mut hints_done = false;
-    for en in hit.iter().filter(|en| en.sel.pseudo_el == which) {
+    for en in hit.iter().filter(|en| shows_as(en.sel) == which) {
         let is_ua = en.key >> 56 == 0;
         if !is_ua && !hints_done {
             hints_done = true;
@@ -1654,8 +1778,69 @@ impl HasDeps {
 
 /// The rules of a set of sheets, indexed and ready to style elements: a whole document at once,
 /// or one element at a time as a script asks about them.
-pub struct Engine {
+/// The rules of a document and of the shadow trees in it.
+struct Rules {
     index: Index<'static>,
+    /// By shadow root.
+    scopes: HashMap<NodeId, Rc<Scope>>,
+}
+
+impl Rules {
+    /// The rules for the tree that `node` is in.
+    fn index_for(&self, dom: &Dom, node: NodeId) -> &Index<'static> {
+        if self.scopes.is_empty() {
+            return &self.index;
+        }
+        self.scopes.get(&dom.tree_root(node)).map_or(&self.index, |s| &s.index)
+    }
+
+    /// The rules that reach an element from other trees: the shadow tree it hosts, those whose
+    /// slots show it, and those outside that name the part it is.
+    fn from_other_trees<'s>(&'s self, dom: &Dom, node: NodeId, e: &Element, out: &mut Vec<&'s Entry<'static>>) {
+        if let Some(scope) = dom.shadow_of(node).and_then(|(root, _)| self.scopes.get(&root)) {
+            out.extend(scope.index.host.iter().filter(|en| en.sel.compounds.len() == 1 && matches_compound(dom, node, e, &en.sel.compounds[0])));
+        }
+        let mut slot = dom.slot_of(node);
+        while let Some(s) = slot {
+            if let Some(scope) = self.scopes.get(&dom.tree_root(s)) {
+                out.extend(scope.index.slotted.iter().filter(|en| {
+                    let last = en.sel.compounds.len() - 1;
+                    let wanted = en.sel.compounds[last].pseudos.iter().find_map(|p| if let Pseudo::Slotted(l) = p { Some(l) } else { None });
+                    wanted.is_some_and(|l| any_matches(dom, node, l)) && matches(dom, s, en.sel, last)
+                }));
+            }
+            slot = dom.slot_of(s);
+        }
+        let Some(part) = e.attr("part") else { return };
+        let mut names: Vec<String> = part.split_ascii_whitespace().map(|p| p.to_string()).collect();
+        let mut host = dom.host_of(dom.tree_root(node));
+        while let Some(h) = host.filter(|_| !names.is_empty()) {
+            out.extend(self.index_for(dom, h).parts.iter().filter(|en| {
+                let last = en.sel.compounds.len() - 1;
+                let c = &en.sel.compounds[last];
+                let Some(at) = c.pseudos.iter().position(|p| matches!(p, Pseudo::Part(_))) else { return false };
+                let Pseudo::Part(wanted) = &c.pseudos[at] else { return false };
+                let rest = &c.pseudos[at + 1..];
+                wanted.iter().all(|w| names.contains(w))
+                    && matches(dom, h, en.sel, last)
+                    && (rest.is_empty() || matches_compound(dom, node, e, &Compound { pseudos: rest.to_vec(), ..Default::default() }))
+            }));
+            // A host may pass parts on, under other names: "inner: outer, same".
+            let exported = dom.element(h).and_then(|e| e.attr("exportparts")).unwrap_or("");
+            names = exported
+                .split(',')
+                .filter_map(|x| {
+                    let (inner, outer) = x.split_once(':').unwrap_or((x, x));
+                    names.iter().any(|n| n == inner.trim()).then(|| outer.trim().to_string())
+                })
+                .collect();
+            host = dom.host_of(dom.tree_root(h));
+        }
+    }
+}
+
+pub struct Engine {
+    rules: Rules,
     /// Keeps alive what the index points into.
     pub sheets: Vec<Rc<Stylesheet>>,
     cx: Ctx,
@@ -1672,6 +1857,8 @@ pub struct Engine {
     pub clock: crate::anim::Clock,
     /// Such a condition stands inside a `:has()`.
     state_in_has: bool,
+    /// The scopes whose names and states are noted above.
+    noted: Vec<Rc<Scope>>,
 }
 
 /// Does this depend on the state of the page rather than on the document?
@@ -1682,6 +1869,7 @@ fn has_state(p: &Pseudo) -> bool {
         Pseudo::Not(c) => c.pseudos.iter().any(has_state),
         Pseudo::Is(l, _) | Pseudo::NotAny(l, _) => l.iter().any(|s| s.compounds.iter().any(|c| c.pseudos.iter().any(has_state))),
         Pseudo::Has(l) => l.iter().any(|(_, s)| s.compounds.iter().any(|c| c.pseudos.iter().any(has_state))),
+        Pseudo::Host(Some(l)) | Pseudo::HostContext(l) => l.iter().any(|s| s.compounds.iter().any(|c| c.pseudos.iter().any(has_state))),
         _ => false,
     }
 }
@@ -1697,6 +1885,7 @@ fn stateless(c: &Compound) -> Compound {
                 Rc::new(l.iter().map(|s| Selector { compounds: s.compounds.iter().map(stateless).collect(), ..s.clone() }).collect()),
                 *n,
             )),
+            Pseudo::Host(_) if has_state(p) => Some(Pseudo::Host(None)),
             _ if has_state(p) => None,
             _ => Some(p.clone()),
         })
@@ -1707,12 +1896,24 @@ fn stateless(c: &Compound) -> Compound {
 fn note_states(states: &mut Vec<(Compound, u8)>, in_has: &mut bool, sel: &Selector, outer: u8) {
     let last = sel.compounds.len() - 1;
     for (i, c) in sel.compounds.iter().enumerate() {
+        if let Some(at) = c.pseudos.iter().position(|p| matches!(p, Pseudo::Part(_))) {
+            // The states of a part are those of the element that carries the name.
+            if c.pseudos[at..].iter().any(has_state) {
+                states.push((Compound { attrs: vec![crate::css::AttrSel { name: "part".into(), op: AttrOp::Exists, value: String::new() }], ..Default::default() }, REACH_SELF));
+            }
+        }
+        for p in &c.pseudos {
+            if let Pseudo::Slotted(l) = p {
+                l.iter().for_each(|s| note_states(states, in_has, s, REACH_SELF));
+            }
+        }
         if !c.pseudos.iter().any(has_state) {
             continue;
         }
-        let reach = if i == last {
+        let through = c.pseudos.iter().any(|p| matches!(p, Pseudo::Slotted(_) | Pseudo::Part(_)));
+        let reach = if i == last && !through {
             REACH_SELF
-        } else if matches!(sel.combs[i], Comb::Next | Comb::Later) {
+        } else if i < last && matches!(sel.combs[i], Comb::Next | Comb::Later) {
             REACH_SIBLINGS
         } else {
             REACH_UNDER
@@ -1722,7 +1923,7 @@ fn note_states(states: &mut Vec<(Compound, u8)>, in_has: &mut bool, sel: &Select
         for p in &c.pseudos {
             match p {
                 Pseudo::Is(l, _) | Pseudo::NotAny(l, _) => l.iter().filter(|s| s.compounds.len() > 1).for_each(|s| note_states(states, in_has, s, reach)),
-                Pseudo::Has(_) if has_state(p) => *in_has = true,
+                Pseudo::Has(_) | Pseudo::HostContext(_) if has_state(p) => *in_has = true,
                 _ => {}
             }
         }
@@ -1739,9 +1940,10 @@ const REACH_SIBLINGS: u8 = 3;
 fn note_selector(names: &mut HashMap<String, u8>, sel: &Selector, outer: u8) {
     let last = sel.compounds.len() - 1;
     for (i, c) in sel.compounds.iter().enumerate() {
-        let reach = if i == last {
+        let through = c.pseudos.iter().any(|p| matches!(p, Pseudo::Slotted(_) | Pseudo::Part(_)));
+        let reach = if i == last && !through {
             REACH_SELF
-        } else if matches!(sel.combs[i], Comb::Next | Comb::Later) {
+        } else if i < last && matches!(sel.combs[i], Comb::Next | Comb::Later) {
             REACH_SIBLINGS
         } else {
             REACH_UNDER
@@ -1760,6 +1962,9 @@ fn note_compound(names: &mut HashMap<String, u8>, c: &Compound, reach: u8) {
         match p {
             Pseudo::Is(list, _) | Pseudo::NotAny(list, _) => list.iter().for_each(|s| note_selector(names, s, reach)),
             Pseudo::Not(inner) => note_compound(names, inner, reach),
+            Pseudo::Host(Some(list)) => list.iter().for_each(|s| note_selector(names, s, reach)),
+            Pseudo::HostContext(list) => list.iter().for_each(|s| note_selector(names, s, REACH_UNDER)),
+            Pseudo::Slotted(list) => list.iter().for_each(|s| note_selector(names, s, REACH_SELF)),
             _ => {}
         }
     }
@@ -1809,7 +2014,28 @@ impl Engine {
         let mut root = Style::initial();
         root.vars = Rc::new(inherited_init.clone());
         let cx = Ctx { root_font: 16.0, vw, vh, local_init: Rc::new(local_init), inherited_init, local_names };
-        Engine { index, sheets, cx, root_style: Rc::new(root), sizes: CONTAINER_SIZES.with(|c| c.borrow().clone()), viewport: (vw, vh), has, names, states, state_in_has, keyframes, clock: Default::default() }
+        Engine { rules: Rules { index, scopes: HashMap::new() }, sheets, cx, root_style: Rc::new(root), sizes: CONTAINER_SIZES.with(|c| c.borrow().clone()), viewport: (vw, vh), has, names, states, state_in_has, keyframes, clock: Default::default(), noted: Vec::new() }
+    }
+
+    /// Give each shadow tree the sheets it brings.
+    pub fn set_scopes(&mut self, scopes: Vec<(NodeId, Vec<Rc<Stylesheet>>)>) {
+        self.rules.scopes = scopes.into_iter().map(|(root, sheets)| (root, Scope::of(sheets))).collect();
+        for scope in self.rules.scopes.values() {
+            if self.noted.iter().any(|s| Rc::ptr_eq(s, scope)) {
+                continue;
+            }
+            for s in &scope.sheets[1..] {
+                for sel in s.rules.iter().flat_map(|r| &r.selectors) {
+                    self.has.selector(sel, false);
+                    note_selector(&mut self.names, sel, 0);
+                    note_states(&mut self.states, &mut self.state_in_has, sel, 0);
+                }
+                for (name, k) in &s.keyframes {
+                    self.keyframes.entry(name.clone()).or_insert_with(|| k.clone());
+                }
+            }
+            self.noted.push(scope.clone());
+        }
     }
 
     /// Was the engine built from exactly these sheets?
@@ -1853,7 +2079,11 @@ impl Engine {
             return;
         }
         // Only children that ask to inherit what is not inherited can tell the difference.
-        for c in dom.nodes[node].children.clone() {
+        let mut below = dom.nodes[node].children.clone();
+        if dom.has_shadows() {
+            below.extend(dom.shown(node).iter());
+        }
+        for c in below {
             if tree.explicit.contains(&c) {
                 self.restyle(dom, tree, c);
             }
@@ -1880,7 +2110,7 @@ impl Engine {
                     any |= old != tree.styles.get(n).cloned().flatten() || pseudos != (tree.before.get(&n).cloned(), tree.after.get(&n).cloned());
                 }
                 Some(r) => {
-                    let top = if r == REACH_UNDER { n } else { parent_element(dom, n).unwrap_or(n) };
+                    let top = if r == REACH_UNDER { n } else { outer_element(dom, n).unwrap_or(n) };
                     tree.forget(dom, top, true);
                     any = true;
                 }
@@ -1903,7 +2133,7 @@ impl Engine {
         if tree.styles.len() < dom.nodes.len() {
             tree.styles.resize(dom.nodes.len(), None);
         }
-        let parent_el = parent_element(dom, node);
+        let parent_el = dom.shown_in(node);
         let parent: Rc<Style> = parent_el.and_then(|p| tree.styles[p].clone()).unwrap_or_else(|| self.root_style.clone());
         if parent_el.is_some() && parent.display == Display::None {
             // Nothing under display:none generates boxes.
@@ -1912,7 +2142,7 @@ impl Engine {
             return;
         }
 
-        let index = &self.index;
+        let index = self.rules.index_for(dom, node);
         let mut cands: Vec<&Entry> = Vec::new();
         if let Some(id) = &e.id {
             if let Some(v) = index.by_id.get(id.as_str()) {
@@ -1934,8 +2164,16 @@ impl Engine {
             .filter(|en| matches(dom, node, en.sel, en.sel.compounds.len() - 1))
             .filter(|en| en.container.is_none_or(|qs| containers_match(dom, tree, node, qs, &self.sizes)))
             .collect();
+        if dom.has_shadows() {
+            let own = hit.len();
+            self.rules.from_other_trees(dom, node, e, &mut hit);
+            let mut i = own;
+            while i < hit.len() {
+                if hit[i].container.is_none_or(|qs| containers_match(dom, tree, node, qs, &self.sizes)) { i += 1 } else { drop(hit.remove(i)) }
+            }
+        }
         hit.sort_by_key(|en| en.key);
-        hit.dedup_by_key(|en| en.key);
+        hit.dedup_by_key(|en| (en.key, Rc::as_ptr(en.decls)));
 
         let mut hint_decls: Vec<Decl> = Vec::new();
         hints(dom, node, e, &mut hint_decls);
@@ -2032,11 +2270,16 @@ impl Engine {
             if tree.styles.get(node).is_none_or(|s| s.is_none()) {
                 self.style_node(dom, tree, node, filter.then_some(&ancestors));
             }
-            if filter && !dom.nodes[node].children.is_empty() {
+            let shadow = dom.shadow_of(node);
+            if filter && (shadow.is_some() || !dom.nodes[node].children.is_empty()) {
                 ancestors.change(e, true);
                 stack.push(node | LEAVE);
             }
             stack.extend(dom.nodes[node].children.iter().rev().copied());
+            // The shadow tree goes first: the children of the host inherit from its slots.
+            if let Some((root, _)) = shadow {
+                stack.extend(dom.nodes[root].children.iter().rev().copied());
+            }
         }
         if trace {
             eprintln!("[trace] style: {:.0} ms", started.elapsed().as_secs_f64() * 1000.0);
@@ -2052,7 +2295,7 @@ impl Engine {
                 break;
             }
             chain.push(n);
-            at = dom.nodes[n].parent;
+            at = dom.shown_in(n);
         }
         for n in chain.into_iter().rev() {
             self.style_node(dom, tree, n, None);
