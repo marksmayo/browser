@@ -411,7 +411,7 @@ kw_enum!(Display {
     Table = "table", InlineTable = "inline-table", TableRowGroup = "table-row-group",
     TableHeaderGroup = "table-header-group", TableFooterGroup = "table-footer-group", TableRow = "table-row",
     TableCell = "table-cell", TableColumn = "table-column", TableColumnGroup = "table-column-group",
-    TableCaption = "table-caption",
+    TableCaption = "table-caption", Flex = "flex", InlineFlex = "inline-flex", Grid = "grid", InlineGrid = "inline-grid",
 });
 kw_enum!(Position { Static = "static", Relative = "relative", Absolute = "absolute", Fixed = "fixed" });
 kw_enum!(Float { None = "none", Left = "left", Right = "right" });
@@ -439,6 +439,32 @@ kw_enum!(Cursor {
     AllScroll = "all-scroll", ZoomIn = "zoom-in", ZoomOut = "zoom-out",
 });
 kw_enum!(BgRepeat { Repeat = "repeat", RepeatX = "repeat-x", RepeatY = "repeat-y", NoRepeat = "no-repeat" });
+
+kw_enum!(FlexDir { Row = "row", RowReverse = "row-reverse", Column = "column", ColumnReverse = "column-reverse" });
+kw_enum!(Justify {
+    Normal = "normal", Start = "flex-start", End = "flex-end", Center = "center", Between = "space-between",
+    Around = "space-around", Evenly = "space-evenly", Stretch = "stretch",
+});
+kw_enum!(Align { Normal = "normal", Stretch = "stretch", Start = "flex-start", End = "flex-end", Center = "center", Baseline = "baseline" });
+kw_enum!(ObjectFit { Fill = "fill", Contain = "contain", Cover = "cover", None = "none", ScaleDown = "scale-down" });
+
+/// One column or row of a grid.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Track {
+    Len(Len),
+    Fr(f32),
+    Auto,
+    /// repeat(auto-fill / auto-fit, ...): as many tracks of at least this width as fit.
+    AutoRepeat(Len),
+}
+
+/// Where a grid item starts or ends.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum GridLine {
+    Auto,
+    Line(i32),
+    Span(i32),
+}
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum VAlign {
@@ -495,6 +521,11 @@ pub enum Prop {
     TextAlign, TextDecoration, TextIndent, TextTransform, WhiteSpace, VerticalAlign,
     ZIndex, Overflow, Visibility, ListStyleType, ListStyleInside, Content,
     BorderCollapse, BorderSpacing, LetterSpacing, WordSpacing, BoxSizing, Opacity, Cursor,
+    FlexDirection, FlexWrap, JustifyContent, AlignItems, AlignSelf, JustifyItems, JustifySelf, AlignContent,
+    FlexGrow, FlexShrink, FlexBasis, Order, RowGap, ColumnGap,
+    GridTemplateColumns, GridTemplateRows, GridColumnStart, GridColumnEnd, GridRowStart, GridRowEnd, GridAutoFlow,
+    BorderTopLeftRadius, BorderTopRightRadius, BorderBottomRightRadius, BorderBottomLeftRadius,
+    AspectRatio, ObjectFit, Translate, TextOverflow, BackgroundSize,
     /// A custom property (`--name`): its value is `Val::Tokens`.
     Custom,
     /// A declaration that uses `var()`: parsed once the variables are known, at cascade time.
@@ -533,6 +564,12 @@ pub enum Val {
     Bits(u8),
     Int(Option<i32>),
     Num(f32),
+    FlexDir(FlexDir),
+    Justify(Justify),
+    Align(Align),
+    ObjectFit(ObjectFit),
+    Tracks(Rc<[Track]>),
+    GridLine(GridLine),
     /// The property name and the unparsed value of a custom or deferred declaration.
     Tokens(Rc<(String, Vec<Tok>)>),
 }
@@ -901,6 +938,15 @@ fn longhands(name: &str) -> Option<Vec<Prop>> {
         "font" => vec![FontFamily, FontSize, FontWeight, FontStyle, LineHeight],
         "list-style" => vec![ListStyleType, ListStyleInside],
         "overflow" => vec![Overflow],
+        "flex" => vec![FlexGrow, FlexShrink, FlexBasis],
+        "flex-flow" => vec![FlexDirection, FlexWrap],
+        "gap" | "grid-gap" => vec![RowGap, ColumnGap],
+        "grid-column" => vec![GridColumnStart, GridColumnEnd],
+        "grid-row" => vec![GridRowStart, GridRowEnd],
+        "border-radius" => vec![BorderTopLeftRadius, BorderTopRightRadius, BorderBottomRightRadius, BorderBottomLeftRadius],
+        "place-items" => vec![AlignItems, JustifyItems],
+        "place-content" => vec![AlignContent, JustifyContent],
+        "place-self" => vec![AlignSelf, JustifySelf],
         _ => vec![longhand(name)?],
     })
 }
@@ -961,6 +1007,36 @@ fn longhand(name: &str) -> Option<Prop> {
         "vertical-align" => VerticalAlign,
         "z-index" => ZIndex,
         "overflow-x" | "overflow-y" => Overflow,
+        "flex-direction" => FlexDirection,
+        "flex-wrap" => FlexWrap,
+        "justify-content" => JustifyContent,
+        "align-items" => AlignItems,
+        "align-self" => AlignSelf,
+        "justify-items" => JustifyItems,
+        "justify-self" => JustifySelf,
+        "align-content" => AlignContent,
+        "flex-grow" => FlexGrow,
+        "flex-shrink" => FlexShrink,
+        "flex-basis" => FlexBasis,
+        "order" => Order,
+        "row-gap" | "grid-row-gap" => RowGap,
+        "column-gap" | "grid-column-gap" => ColumnGap,
+        "grid-template-columns" => GridTemplateColumns,
+        "grid-template-rows" => GridTemplateRows,
+        "grid-column-start" => GridColumnStart,
+        "grid-column-end" => GridColumnEnd,
+        "grid-row-start" => GridRowStart,
+        "grid-row-end" => GridRowEnd,
+        "grid-auto-flow" => GridAutoFlow,
+        "border-top-left-radius" => BorderTopLeftRadius,
+        "border-top-right-radius" => BorderTopRightRadius,
+        "border-bottom-right-radius" => BorderBottomRightRadius,
+        "border-bottom-left-radius" => BorderBottomLeftRadius,
+        "aspect-ratio" => AspectRatio,
+        "object-fit" => ObjectFit,
+        "translate" => Translate,
+        "text-overflow" => TextOverflow,
+        "background-size" => BackgroundSize,
         "visibility" => Visibility,
         "cursor" => Cursor,
         "list-style-type" => ListStyleType,
@@ -1083,9 +1159,246 @@ fn parse_value(name: &str, v: &[&Tok], raw: &[Tok], out: &mut Vec<(Prop, Val)>) 
     let kws = kw.as_deref().unwrap_or("");
     match name {
         "display" => one!(P::Display, match kws {
-            "flex" | "grid" | "flow-root" | "run-in" => Some(Val::Display(Display::Block)),
-            "inline-flex" | "inline-grid" => Some(Val::Display(Display::InlineBlock)),
+            "flow-root" | "run-in" | "-webkit-box" => Some(Val::Display(Display::Block)),
+            "contents" => Some(Val::Display(Display::Inline)),
+            "-webkit-flex" => Some(Val::Display(Display::Flex)),
             _ => Display::parse(kws).map(Val::Display),
+        }),
+        "flex-direction" => one!(P::FlexDirection, FlexDir::parse(kws).map(Val::FlexDir)),
+        "flex-wrap" => one!(P::FlexWrap, match kws {
+            "nowrap" => Some(Val::Bool(false)),
+            "wrap" | "wrap-reverse" => Some(Val::Bool(true)),
+            _ => None,
+        }),
+        "flex-flow" => {
+            let mut any = false;
+            for t in v {
+                let k = ident(t).unwrap_or_default();
+                if let Some(d) = FlexDir::parse(&k) {
+                    out.push((P::FlexDirection, Val::FlexDir(d)));
+                } else if matches!(k.as_str(), "nowrap" | "wrap" | "wrap-reverse") {
+                    out.push((P::FlexWrap, Val::Bool(k != "nowrap")));
+                } else {
+                    return false;
+                }
+                any = true;
+            }
+            any
+        }
+        "justify-content" | "align-content" | "justify-items" | "justify-self" | "align-items" | "align-self" | "place-items" | "place-content" | "place-self" => {
+            // "safe"/"unsafe" and "first"/"last" only qualify the keyword that follows.
+            let words: Vec<String> = v.iter().filter_map(|t| ident(t)).filter(|k| !matches!(k.as_str(), "safe" | "unsafe" | "first" | "last")).collect();
+            if words.is_empty() || words.len() > 2 {
+                return false;
+            }
+            let justify = |k: &str| match k {
+                "start" | "left" => Some(Justify::Start),
+                "end" | "right" => Some(Justify::End),
+                _ => Justify::parse(k),
+            };
+            let align = |k: &str| match k {
+                "start" | "self-start" | "left" => Some(Align::Start),
+                "end" | "self-end" | "right" => Some(Align::End),
+                "auto" => Some(Align::Normal),
+                _ => Align::parse(k),
+            };
+            let second = words.get(1).unwrap_or(&words[0]).as_str();
+            let first = words[0].as_str();
+            let vals: Option<Vec<(Prop, Val)>> = match name {
+                "justify-content" => justify(first).map(|j| vec![(P::JustifyContent, Val::Justify(j))]),
+                "align-content" => justify(first).map(|j| vec![(P::AlignContent, Val::Justify(j))]),
+                "place-content" => justify(first).zip(justify(second)).map(|(a, j)| vec![(P::AlignContent, Val::Justify(a)), (P::JustifyContent, Val::Justify(j))]),
+                "align-items" => align(first).map(|a| vec![(P::AlignItems, Val::Align(a))]),
+                "align-self" => align(first).map(|a| vec![(P::AlignSelf, Val::Align(a))]),
+                "justify-items" => align(first).map(|a| vec![(P::JustifyItems, Val::Align(a))]),
+                "justify-self" => align(first).map(|a| vec![(P::JustifySelf, Val::Align(a))]),
+                "place-items" => align(first).zip(align(second)).map(|(a, j)| vec![(P::AlignItems, Val::Align(a)), (P::JustifyItems, Val::Align(j))]),
+                _ => align(first).zip(align(second)).map(|(a, j)| vec![(P::AlignSelf, Val::Align(a)), (P::JustifySelf, Val::Align(j))]),
+            };
+            match vals {
+                Some(list) if name.starts_with("place") || words.len() == 1 => {
+                    out.extend(list);
+                    true
+                }
+                _ => false,
+            }
+        }
+        "flex-grow" | "flex-shrink" => one!(longhand(name).unwrap(), match v[0] {
+            Tok::Num(n, _) if *n >= 0.0 => Some(Val::Num(*n)),
+            _ => None,
+        }),
+        "flex-basis" => one!(P::FlexBasis, if matches!(kws, "content" | "max-content" | "min-content" | "fit-content") { Some(Val::Len(Len::Auto)) } else { size(v[0]).map(Val::Len) }),
+        "flex" => {
+            let (mut grow, mut shrink, mut basis) = (None, None, None);
+            match kws {
+                "none" if v.len() == 1 => (grow, shrink, basis) = (Some(0.0), Some(0.0), Some(Len::Auto)),
+                "auto" if v.len() == 1 => (grow, shrink, basis) = (Some(1.0), Some(1.0), Some(Len::Auto)),
+                _ => {
+                    for t in v {
+                        match t {
+                            Tok::Num(n, _) if grow.is_none() => grow = Some(*n),
+                            Tok::Num(n, _) if shrink.is_none() => shrink = Some(*n),
+                            // A unitless zero after the numbers is the basis.
+                            Tok::Num(n, _) if *n == 0.0 && basis.is_none() => basis = Some(Len::Px(0.0)),
+                            other => match size(other) {
+                                Some(l) if basis.is_none() => basis = Some(l),
+                                _ => return false,
+                            },
+                        }
+                    }
+                    // With a number given, an omitted basis is zero: "flex: 1" shares space evenly.
+                    if grow.is_some() && basis.is_none() {
+                        basis = Some(Len::Pct(0.0));
+                    }
+                }
+            }
+            out.push((P::FlexGrow, Val::Num(grow.unwrap_or(1.0))));
+            out.push((P::FlexShrink, Val::Num(shrink.unwrap_or(1.0))));
+            out.push((P::FlexBasis, Val::Len(basis.unwrap_or(Len::Auto))));
+            true
+        }
+        "order" => one!(P::Order, match v[0] {
+            Tok::Num(n, true) => Some(Val::Int(Some(*n as i32))),
+            _ => None,
+        }),
+        "row-gap" | "column-gap" | "grid-row-gap" | "grid-column-gap" => {
+            one!(longhand(name).unwrap(), if kws == "normal" { Some(Val::Len(Len::Px(0.0))) } else { len_pct(v[0]).filter(|l| !is_neg(l)).map(Val::Len) })
+        }
+        "gap" | "grid-gap" => {
+            if v.len() > 2 {
+                return false;
+            }
+            let get = |t: &Tok| if ident(t).as_deref() == Some("normal") { Some(Len::Px(0.0)) } else { len_pct(t).filter(|l| !is_neg(l)) };
+            match (get(v[0]), get(v[v.len() - 1])) {
+                (Some(r), Some(c)) => {
+                    out.push((P::RowGap, Val::Len(r)));
+                    out.push((P::ColumnGap, Val::Len(c)));
+                    true
+                }
+                _ => false,
+            }
+        }
+        "grid-template-columns" | "grid-template-rows" => match tracks(v) {
+            Some(t) => {
+                out.push((longhand(name).unwrap(), Val::Tracks(Rc::from(t))));
+                true
+            }
+            None => false,
+        },
+        "grid-column-start" | "grid-column-end" | "grid-row-start" | "grid-row-end" => match grid_line(v) {
+            Some(l) => {
+                out.push((longhand(name).unwrap(), Val::GridLine(l)));
+                true
+            }
+            None => false,
+        },
+        "grid-column" | "grid-row" => {
+            let mut sides = v.split(|t| matches!(t, Tok::Delim('/')));
+            let Some(start) = sides.next().and_then(grid_line) else { return false };
+            let end = match sides.next() {
+                Some(e) => match grid_line(e) {
+                    Some(l) => l,
+                    None => return false,
+                },
+                None => GridLine::Auto,
+            };
+            let (a, b) = if name == "grid-column" { (P::GridColumnStart, P::GridColumnEnd) } else { (P::GridRowStart, P::GridRowEnd) };
+            out.push((a, Val::GridLine(start)));
+            out.push((b, Val::GridLine(end)));
+            true
+        }
+        "grid-auto-flow" => one!(P::GridAutoFlow, match kws {
+            "row" | "dense" => Some(Val::Bool(false)),
+            "column" => Some(Val::Bool(true)),
+            _ => None,
+        }),
+        "border-top-left-radius" | "border-top-right-radius" | "border-bottom-right-radius" | "border-bottom-left-radius"
+        | "border-start-start-radius" | "border-start-end-radius" | "border-end-end-radius" | "border-end-start-radius" => {
+            let prop = match name {
+                "border-top-left-radius" | "border-start-start-radius" => P::BorderTopLeftRadius,
+                "border-top-right-radius" | "border-start-end-radius" => P::BorderTopRightRadius,
+                "border-bottom-right-radius" | "border-end-end-radius" => P::BorderBottomRightRadius,
+                _ => P::BorderBottomLeftRadius,
+            };
+            match len_pct(v[0]).filter(|l| !is_neg(l)) {
+                Some(l) if v.len() <= 2 => {
+                    out.push((prop, Val::Len(l)));
+                    true
+                }
+                _ => false,
+            }
+        }
+        "border-radius" => {
+            // Only the horizontal radii (before any "/") are used: corners are drawn round, not elliptical.
+            let h: Vec<&Tok> = v.iter().take_while(|t| !matches!(t, Tok::Delim('/'))).copied().collect();
+            box4(&h, [P::BorderTopLeftRadius, P::BorderTopRightRadius, P::BorderBottomRightRadius, P::BorderBottomLeftRadius], |t| len_pct(t).filter(|l| !is_neg(l)).map(Val::Len), out)
+        }
+        "aspect-ratio" => {
+            let nums: Vec<f32> = v.iter().filter_map(|t| match t {
+                Tok::Num(n, _) => Some(*n),
+                _ => None,
+            }).collect();
+            let ratio = match nums.as_slice() {
+                [a] => Some(*a),
+                [a, b] if *b > 0.0 => Some(a / b),
+                _ => None,
+            };
+            match ratio {
+                Some(r) if r > 0.0 => {
+                    out.push((P::AspectRatio, Val::Num(r)));
+                    true
+                }
+                _ if kws == "auto" && v.len() == 1 => {
+                    out.push((P::AspectRatio, Val::Num(0.0)));
+                    true
+                }
+                _ => false,
+            }
+        }
+        "object-fit" => one!(P::ObjectFit, ObjectFit::parse(kws).map(Val::ObjectFit)),
+        "translate" => {
+            if kws == "none" && v.len() == 1 {
+                out.push((P::Translate, Val::Pos(Len::Px(0.0), Len::Px(0.0))));
+                return true;
+            }
+            match (len_pct(v[0]), v.get(1).map(|t| len_pct(t))) {
+                (Some(x), None) => {
+                    out.push((P::Translate, Val::Pos(x, Len::Px(0.0))));
+                    true
+                }
+                (Some(x), Some(Some(y))) if v.len() <= 3 => {
+                    out.push((P::Translate, Val::Pos(x, y)));
+                    true
+                }
+                _ => false,
+            }
+        }
+        "transform" | "-webkit-transform" => {
+            // Only translations move the box; other transforms are accepted and not applied.
+            let (mut x, mut y) = (Len::Px(0.0), Len::Px(0.0));
+            if kws != "none" {
+                for t in v {
+                    let Tok::Function(f, args) = t else { return false };
+                    let a: Vec<&Tok> = args.iter().filter(|t| !matches!(t, Tok::Ws | Tok::Comma)).collect();
+                    match (f.to_ascii_lowercase().as_str(), a.as_slice()) {
+                        ("translate", [tx]) => x = match len_pct(tx) { Some(l) => l, None => return false },
+                        ("translate" | "translate3d", [tx, ty, ..]) => match (len_pct(tx), len_pct(ty)) {
+                            (Some(a), Some(b)) => (x, y) = (a, b),
+                            _ => return false,
+                        },
+                        ("translatex", [tx]) => x = match len_pct(tx) { Some(l) => l, None => return false },
+                        ("translatey", [ty]) => y = match len_pct(ty) { Some(l) => l, None => return false },
+                        _ => {}
+                    }
+                }
+            }
+            out.push((P::Translate, Val::Pos(x, y)));
+            true
+        }
+        "text-overflow" => one!(P::TextOverflow, match kws {
+            "clip" => Some(Val::Bool(false)),
+            "ellipsis" => Some(Val::Bool(true)),
+            _ => None,
         }),
         "position" => one!(P::Position, match kws {
             "sticky" => Some(Val::Position(Position::Relative)),
@@ -1428,6 +1741,68 @@ fn parse_value(name: &str, v: &[&Tok], raw: &[Tok], out: &mut Vec<(Prop, Val)>) 
             _ => None,
         }),
         _ => false,
+    }
+}
+
+/// A grid track list: lengths, fractions, `auto`, `minmax()` and `repeat()`.
+fn tracks(v: &[&Tok]) -> Option<Vec<Track>> {
+    fn one(t: &Tok) -> Option<Track> {
+        match t {
+            Tok::Dim(n, u) if u.eq_ignore_ascii_case("fr") => Some(Track::Fr(*n)),
+            Tok::Ident(k) if matches!(k.to_ascii_lowercase().as_str(), "auto" | "min-content" | "max-content") => Some(Track::Auto),
+            Tok::Function(f, args) if f.eq_ignore_ascii_case("minmax") => {
+                // The larger bound decides how the track shares space.
+                let parts: Vec<&[Tok]> = args.split(|t| matches!(t, Tok::Comma)).collect();
+                let last = parts.last()?.iter().find(|t| !matches!(t, Tok::Ws))?;
+                one(last)
+            }
+            Tok::Function(f, _) if f.eq_ignore_ascii_case("fit-content") => Some(Track::Auto),
+            other => len_pct(other).filter(|l| !is_neg(l)).map(Track::Len),
+        }
+    }
+    let mut out = Vec::new();
+    if v.len() == 1 && matches!(ident(v[0]).as_deref(), Some("none" | "subgrid" | "masonry")) {
+        return Some(out);
+    }
+    for t in v {
+        match t {
+            Tok::Square(_) => {}
+            Tok::Function(f, args) if f.eq_ignore_ascii_case("repeat") => {
+                let comma = args.iter().position(|t| matches!(t, Tok::Comma))?;
+                let count = args[..comma].iter().find(|t| !matches!(t, Tok::Ws))?;
+                let inner: Vec<&Tok> = args[comma + 1..].iter().filter(|t| !matches!(t, Tok::Ws | Tok::Square(_))).collect();
+                match count {
+                    Tok::Num(n, true) if *n >= 1.0 => {
+                        let list: Vec<Track> = inner.iter().map(|t| one(t)).collect::<Option<_>>()?;
+                        for _ in 0..(*n as usize).min(1000) {
+                            out.extend(list.iter().copied());
+                        }
+                    }
+                    Tok::Ident(k) if k.eq_ignore_ascii_case("auto-fill") || k.eq_ignore_ascii_case("auto-fit") => {
+                        // The smallest size of the repeated track: the first argument of its minmax(), or its length.
+                        let min = match inner.first()? {
+                            Tok::Function(f, a) if f.eq_ignore_ascii_case("minmax") => len_pct(a.iter().find(|t| !matches!(t, Tok::Ws))?).unwrap_or(Len::Px(0.0)),
+                            other => len_pct(other)?,
+                        };
+                        out.push(Track::AutoRepeat(min));
+                    }
+                    _ => return None,
+                }
+            }
+            other => out.push(one(other)?),
+        }
+    }
+    Some(out)
+}
+
+fn grid_line(v: &[&Tok]) -> Option<GridLine> {
+    match v {
+        [Tok::Ident(k)] if k.eq_ignore_ascii_case("auto") => Some(GridLine::Auto),
+        [Tok::Num(n, true)] if *n != 0.0 => Some(GridLine::Line(*n as i32)),
+        [Tok::Ident(k), Tok::Num(n, true)] | [Tok::Num(n, true), Tok::Ident(k)] if k.eq_ignore_ascii_case("span") && *n >= 1.0 => Some(GridLine::Span(*n as i32)),
+        // Named lines are not tracked: the item is placed automatically.
+        [Tok::Ident(_)] => Some(GridLine::Auto),
+        _ => None,
     }
 }
 

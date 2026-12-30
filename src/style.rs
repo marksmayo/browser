@@ -30,6 +30,15 @@ impl Size {
     }
 }
 
+/// A grid track with its lengths computed.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum TrackC {
+    Size(Size),
+    Fr(f32),
+    Auto,
+    AutoRepeat(Size),
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum LineH {
     Normal,
@@ -100,6 +109,32 @@ pub struct Style {
     pub word_spacing: f32,
     pub border_box: bool,
     pub opacity: f32,
+    pub flex_direction: FlexDir,
+    pub flex_wrap: bool,
+    pub justify_content: Justify,
+    pub align_content: Justify,
+    pub align_items: Align,
+    pub align_self: Align,
+    pub justify_items: Align,
+    pub justify_self: Align,
+    pub flex_grow: f32,
+    pub flex_shrink: f32,
+    pub flex_basis: Size,
+    pub order: i32,
+    /// Row gap, column gap.
+    pub gap: (Size, Size),
+    pub grid_columns: Rc<[TrackC]>,
+    pub grid_rows: Rc<[TrackC]>,
+    /// Column start and end, row start and end.
+    pub grid_place: [GridLine; 4],
+    pub grid_flow_column: bool,
+    /// Corner radii: top-left, top-right, bottom-right, bottom-left.
+    pub radius: [Size; 4],
+    /// Width over height, or 0 for none.
+    pub aspect_ratio: f32,
+    pub object_fit: ObjectFit,
+    pub translate: (Size, Size),
+    pub text_ellipsis: bool,
     /// Custom properties that inherit.
     pub vars: Rc<crate::cssx::Vars>,
     /// Registered custom properties that do not inherit (`@property ... inherits: false`).
@@ -107,6 +142,7 @@ pub struct Style {
 }
 
 thread_local! {
+    static NO_TRACKS: Rc<[TrackC]> = Rc::from(Vec::new());
     static EMPTY_VARS: Rc<crate::cssx::Vars> = Rc::new(crate::cssx::Vars::new());
     static DEFAULT_FAMILY: Rc<[String]> = Rc::from(vec!["serif".to_string()]);
 }
@@ -120,9 +156,9 @@ impl Style {
             clear: Clear::None,
             width: Size::Auto,
             height: Size::Auto,
-            min_width: Size::Px(0.0),
+            min_width: Size::Auto,
             max_width: Size::Auto,
-            min_height: Size::Px(0.0),
+            min_height: Size::Auto,
             max_height: Size::Auto,
             margin: [Size::Px(0.0); 4],
             padding: [Size::Px(0.0); 4],
@@ -160,6 +196,28 @@ impl Style {
             word_spacing: 0.0,
             border_box: false,
             opacity: 1.0,
+            flex_direction: FlexDir::Row,
+            flex_wrap: false,
+            justify_content: Justify::Normal,
+            align_content: Justify::Normal,
+            align_items: Align::Normal,
+            align_self: Align::Normal,
+            justify_items: Align::Normal,
+            justify_self: Align::Normal,
+            flex_grow: 0.0,
+            flex_shrink: 1.0,
+            flex_basis: Size::Auto,
+            order: 0,
+            gap: (Size::Px(0.0), Size::Px(0.0)),
+            grid_columns: NO_TRACKS.with(|t| t.clone()),
+            grid_rows: NO_TRACKS.with(|t| t.clone()),
+            grid_place: [GridLine::Auto; 4],
+            grid_flow_column: false,
+            radius: [Size::Px(0.0); 4],
+            aspect_ratio: 0.0,
+            object_fit: ObjectFit::Fill,
+            translate: (Size::Px(0.0), Size::Px(0.0)),
+            text_ellipsis: false,
             vars: EMPTY_VARS.with(|v| v.clone()),
             local_vars: EMPTY_VARS.with(|v| v.clone()),
         }
@@ -315,6 +373,36 @@ fn copy_prop(st: &mut Style, from: &Style, prop: Prop) {
         WordSpacing => st.word_spacing = from.word_spacing,
         BoxSizing => st.border_box = from.border_box,
         Opacity => st.opacity = from.opacity,
+        FlexDirection => st.flex_direction = from.flex_direction,
+        FlexWrap => st.flex_wrap = from.flex_wrap,
+        JustifyContent => st.justify_content = from.justify_content,
+        AlignContent => st.align_content = from.align_content,
+        AlignItems => st.align_items = from.align_items,
+        AlignSelf => st.align_self = from.align_self,
+        JustifyItems => st.justify_items = from.justify_items,
+        JustifySelf => st.justify_self = from.justify_self,
+        FlexGrow => st.flex_grow = from.flex_grow,
+        FlexShrink => st.flex_shrink = from.flex_shrink,
+        FlexBasis => st.flex_basis = from.flex_basis,
+        Order => st.order = from.order,
+        RowGap => st.gap.0 = from.gap.0,
+        ColumnGap => st.gap.1 = from.gap.1,
+        GridTemplateColumns => st.grid_columns = from.grid_columns.clone(),
+        GridTemplateRows => st.grid_rows = from.grid_rows.clone(),
+        GridColumnStart => st.grid_place[0] = from.grid_place[0],
+        GridColumnEnd => st.grid_place[1] = from.grid_place[1],
+        GridRowStart => st.grid_place[2] = from.grid_place[2],
+        GridRowEnd => st.grid_place[3] = from.grid_place[3],
+        GridAutoFlow => st.grid_flow_column = from.grid_flow_column,
+        BorderTopLeftRadius => st.radius[0] = from.radius[0],
+        BorderTopRightRadius => st.radius[1] = from.radius[1],
+        BorderBottomRightRadius => st.radius[2] = from.radius[2],
+        BorderBottomLeftRadius => st.radius[3] = from.radius[3],
+        AspectRatio => st.aspect_ratio = from.aspect_ratio,
+        ObjectFit => st.object_fit = from.object_fit,
+        Translate => st.translate = from.translate,
+        TextOverflow => st.text_ellipsis = from.text_ellipsis,
+        BackgroundSize => {}
         Custom | Deferred => {}
     }
 }
@@ -349,9 +437,9 @@ fn apply(st: &mut Style, parent: &Style, prop: Prop, val: &Val, cx: &Ctx) {
         (P::Clear, Val::Clear(c)) => st.clear = *c,
         (P::Width, Val::Len(l)) => st.width = size(l),
         (P::Height, Val::Len(l)) => st.height = size(l),
-        (P::MinWidth, Val::Len(l)) => st.min_width = if *l == Len::Auto { Size::Px(0.0) } else { size(l) },
+        (P::MinWidth, Val::Len(l)) => st.min_width = size(l),
         (P::MaxWidth, Val::Len(l)) => st.max_width = size(l),
-        (P::MinHeight, Val::Len(l)) => st.min_height = if *l == Len::Auto { Size::Px(0.0) } else { size(l) },
+        (P::MinHeight, Val::Len(l)) => st.min_height = size(l),
         (P::MaxHeight, Val::Len(l)) => st.max_height = size(l),
         (P::MarginTop | P::MarginRight | P::MarginBottom | P::MarginLeft, Val::Len(l)) => {
             st.margin[prop as usize - P::MarginTop as usize] = size(l)
@@ -433,6 +521,45 @@ fn apply(st: &mut Style, parent: &Style, prop: Prop, val: &Val, cx: &Ctx) {
         (P::WordSpacing, Val::Len(l)) => st.word_spacing = to_px(*l, em, cx),
         (P::BoxSizing, Val::Bool(b)) => st.border_box = *b,
         (P::Opacity, Val::Num(n)) => st.opacity = *n,
+        (P::FlexDirection, Val::FlexDir(d)) => st.flex_direction = *d,
+        (P::FlexWrap, Val::Bool(b)) => st.flex_wrap = *b,
+        (P::JustifyContent, Val::Justify(j)) => st.justify_content = *j,
+        (P::AlignContent, Val::Justify(j)) => st.align_content = *j,
+        (P::AlignItems, Val::Align(a)) => st.align_items = *a,
+        (P::AlignSelf, Val::Align(a)) => st.align_self = *a,
+        (P::JustifyItems, Val::Align(a)) => st.justify_items = *a,
+        (P::JustifySelf, Val::Align(a)) => st.justify_self = *a,
+        (P::FlexGrow, Val::Num(n)) => st.flex_grow = *n,
+        (P::FlexShrink, Val::Num(n)) => st.flex_shrink = *n,
+        (P::FlexBasis, Val::Len(l)) => st.flex_basis = size(l),
+        (P::Order, Val::Int(i)) => st.order = i.unwrap_or(0),
+        (P::RowGap, Val::Len(l)) => st.gap.0 = size(l),
+        (P::ColumnGap, Val::Len(l)) => st.gap.1 = size(l),
+        (P::GridTemplateColumns | P::GridTemplateRows, Val::Tracks(t)) => {
+            let list: Vec<TrackC> = t
+                .iter()
+                .map(|t| match t {
+                    Track::Len(l) => TrackC::Size(size(l)),
+                    Track::Fr(f) => TrackC::Fr(*f),
+                    Track::Auto => TrackC::Auto,
+                    Track::AutoRepeat(l) => TrackC::AutoRepeat(size(l)),
+                })
+                .collect();
+            if prop == P::GridTemplateColumns { st.grid_columns = Rc::from(list) } else { st.grid_rows = Rc::from(list) }
+        }
+        (P::GridColumnStart, Val::GridLine(l)) => st.grid_place[0] = *l,
+        (P::GridColumnEnd, Val::GridLine(l)) => st.grid_place[1] = *l,
+        (P::GridRowStart, Val::GridLine(l)) => st.grid_place[2] = *l,
+        (P::GridRowEnd, Val::GridLine(l)) => st.grid_place[3] = *l,
+        (P::GridAutoFlow, Val::Bool(b)) => st.grid_flow_column = *b,
+        (P::BorderTopLeftRadius, Val::Len(l)) => st.radius[0] = size(l),
+        (P::BorderTopRightRadius, Val::Len(l)) => st.radius[1] = size(l),
+        (P::BorderBottomRightRadius, Val::Len(l)) => st.radius[2] = size(l),
+        (P::BorderBottomLeftRadius, Val::Len(l)) => st.radius[3] = size(l),
+        (P::AspectRatio, Val::Num(n)) => st.aspect_ratio = *n,
+        (P::ObjectFit, Val::ObjectFit(o)) => st.object_fit = *o,
+        (P::Translate, Val::Pos(x, y)) => st.translate = (size(x), size(y)),
+        (P::TextOverflow, Val::Bool(b)) => st.text_ellipsis = *b,
         _ => {}
     }
 }
@@ -889,6 +1016,8 @@ fn blockify(d: Display) -> Display {
         | Display::TableFooterGroup | Display::TableRow | Display::TableCell | Display::TableColumn
         | Display::TableColumnGroup | Display::TableCaption => Display::Block,
         Display::InlineTable => Display::Table,
+        Display::InlineFlex => Display::Flex,
+        Display::InlineGrid => Display::Grid,
         other => other,
     }
 }
