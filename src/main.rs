@@ -200,7 +200,9 @@ fn run() {
         } else if a == "--full-page" {
             full_page = true;
         } else if a == "--version" || a == "-V" {
-            println!("browser {}", env!("CARGO_PKG_VERSION"));
+            // Builds made by CI say which commit they are of.
+            let commit = option_env!("GITHUB_SHA").and_then(|c| c.get(..7)).map(|c| format!(" ({c})")).unwrap_or_default();
+            println!("browser {}{commit}", env!("CARGO_PKG_VERSION"));
             return;
         } else if a == "--help" || a == "-h" {
             print!("{USAGE}");

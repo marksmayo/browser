@@ -14,6 +14,7 @@ Results go to a JSON file and a Markdown report (also appended to
 $GITHUB_STEP_SUMMARY when set).
 """
 import argparse
+import datetime
 import json
 import os
 import platform
@@ -308,7 +309,7 @@ def main():
         sys.exit("no pages; run bench/gen_pages.py first")
     Path(args.out).mkdir(parents=True, exist_ok=True)
 
-    res = {"os": f"{platform.system()} {platform.release()} ({platform.machine()})", "runs": args.runs, "browsers": {}, "pages": {}, "engine": {}}
+    res = {"date": datetime.date.today().isoformat(), "os": f"{platform.system()} {platform.release()} ({platform.machine()})", "runs": args.runs, "browsers": {}, "pages": {}, "engine": {}}
     for name, exe in browsers.items():
         size, where = install_size(name, exe)
         res["browsers"][name] = {"path": exe, "version": version(name, exe), "install_bytes": size, "install_path": where}

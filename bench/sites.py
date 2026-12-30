@@ -68,8 +68,12 @@ def tour_ours(exe, sites):
     return out
 
 
+# The version of each browser that went on the tour.
+VERSIONS = {}
+
+
 def tour_reference(name, sites):
-    from run import make_driver
+    from run import make_driver, version_of
     from selenium.common.exceptions import TimeoutException, WebDriverException
 
     def start():
@@ -78,6 +82,7 @@ def tour_reference(name, sites):
         d.set_page_load_timeout(LIMIT)
         return d
     d = start()
+    VERSIONS[name] = version_of(d)
     out = []
     for site in sites:
         began = time.time()
@@ -138,13 +143,16 @@ def main():
     sites = [s for s in (line.strip() for line in (ROOT / "bench" / "sites.txt").read_text().splitlines()) if s and not s.startswith("#")]
     if args.first:
         sites = sites[: args.first]
+    from run import our_version
+
+    VERSIONS["ours"] = our_version(args.ours)
     tours = {"ours": refusals(tour_ours(args.ours, sites))}
     for name in filter(None, args.refs.split(",")):
         try:
             tours[name] = refusals(tour_reference(name, sites))
         except Exception as e:
             print(f"{name}: unavailable ({str(e).splitlines()[0] if str(e) else type(e).__name__})", file=sys.stderr)
-    data = {"date": datetime.date.today().isoformat(), "os": platform.system(), "window": [W, H], "sites": sites, "browsers": tours}
+    data = {"date": datetime.date.today().isoformat(), "os": platform.system(), "window": [W, H], "versions": VERSIONS, "sites": sites, "browsers": tours}
     Path(args.out).parent.mkdir(parents=True, exist_ok=True)
     Path(args.out).write_text(json.dumps(data, indent=1, ensure_ascii=False), encoding="utf-8")
 

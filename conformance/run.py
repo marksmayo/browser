@@ -13,6 +13,7 @@ driven through Selenium so their scores can be read back for comparison.
 Nothing here is hard-coded: a browser that cannot run a test scores 0.
 """
 import argparse
+import datetime
 import json
 import os
 import re
@@ -181,6 +182,22 @@ def set_viewport(d):
     d.set_window_size(W + (W - iw), H + (H - ih))
 
 
+def version_of(d):
+    """The version of the browser a driver runs, for example "Chrome 148.0.7778.97"."""
+    c = d.capabilities
+    return f"{LABELS[c['browserName'].lower()]} {c['browserVersion']}"
+
+
+LABELS = {"chrome": "Chrome", "firefox": "Firefox", "microsoftedge": "Edge", "msedge": "Edge"}
+
+
+def our_version(exe):
+    try:
+        return subprocess.run([exe, "--version"], timeout=30, capture_output=True, text=True).stdout.strip() or None
+    except Exception:
+        return None
+
+
 def reference(name, out):
     """Run every test in one reference browser. Returns {test: result}."""
     res = {}
@@ -192,6 +209,7 @@ def reference(name, out):
     try:
         set_viewport(d)
         d.set_page_load_timeout(90)
+        res["version"] = version_of(d)
         for test, spec in TESTS.items():
             png = str(out / f"{test}-{name}.png")
             try:
@@ -238,6 +256,8 @@ def reference(name, out):
                 except Exception:
                     pass
                 d = make_driver(name)
+                set_viewport(d)
+                d.set_page_load_timeout(90)
     finally:
         try:
             d.quit()
@@ -296,6 +316,9 @@ def main():
                 row[name] = r.get(test, {}).get("score")
         table[test] = row
 
+    versions = {"ours": our_version(args.ours), **{name: r.get("version") for name, r in refs.items()}}
+    today = datetime.date.today().isoformat()
+
     names = ["ours"] + list(refs)
     label = {"ours": "**browser** (ours)", "chrome": "Chrome", "firefox": "Firefox", "edge": "Edge"}
 
@@ -321,6 +344,11 @@ def main():
         "",
     ]
     md = "\n".join(md)
+    md += "\nVersions tested: " + ", ".join(v for v in versions.values() if v) + ".\n"
+    # Kept with each test, as tests can come from different runs.
+    for row in table.values():
+        row["versions"] = versions
+        row["date"] = today
     (out / "conformance.json").write_text(json.dumps(table, indent=2))
     (out / "conformance.md").write_text(md, encoding="utf-8")
     if os.environ.get("GITHUB_STEP_SUMMARY"):

@@ -16,6 +16,7 @@ table only ticks the browsers that have it in full.
 The section between the podium markers in README.md is replaced.
 """
 import json
+import re
 import statistics
 import sys
 from pathlib import Path
@@ -159,6 +160,41 @@ def measured_events():
     return events, passed, systems
 
 
+TESTS = {"acid1": "Acid1", "acid2": "Acid2", "acid3": "Acid3", "html5test": "HTML5test", "css3test": "CSS3 Test", "wpt-dom": "Web Platform Tests: DOM",
+         "wpt-webrtc": "Web Platform Tests: WebRTC", "octane": "Octane 2.0", "speedometer": "Speedometer 3.1", "jetstream": "JetStream 3",
+         "motionmark": "MotionMark 1.3.2", "browseraudit": "BrowserAudit"}
+
+
+def versions_tested():
+    """A table of the browser versions behind each result."""
+    rows = []
+
+    def add(what, versions, date):
+        # "Google Chrome 148.0.7778.97 beta" -> "148.0.7778.97"; ours keeps its commit.
+        def short(b):
+            v = versions.get(b) or ""
+            m = re.search(r"\d+(?:\.\d+)+(?: \([0-9a-f]{7}\))?", v)
+            return m.group(0) if m else v or "not recorded"
+        if versions:
+            rows.append(f"| {what} | " + " | ".join(short(b) for b in BROWSERS) + f" | {date or ''} |")
+
+    for path in sorted((ROOT / "results").glob("bench-*.json")):
+        bench = load(path)
+        if bench:
+            system = bench["os"].split()[0].replace("Darwin", "macOS")
+            add(f"Speed, memory and footprint ({system})", {b: i["version"] for b, i in bench["browsers"].items()}, bench.get("date"))
+    sites = load(ROOT / "results" / "sites.json")
+    if sites:
+        add("Popular sites", sites.get("versions"), sites.get("date"))
+    conf = load(ROOT / "results" / "conformance.json") or {}
+    for test, row in conf.items():
+        add(TESTS.get(test, test), row.get("versions"), row.get("date"))
+    if not rows:
+        return []
+    return ["<details><summary>Browser versions tested, for each test</summary>", "", "| Test | " + " | ".join(NAME[b] for b in BROWSERS) + " | Date |",
+            "|---|" + "---|" * (len(BROWSERS) + 1), *rows, "", "</details>", ""]
+
+
 def shared(full):
     """Do we have it in full, and somebody else too? full: {browser: bool}."""
     return full["ours"] and any(full[b] for b in BROWSERS if b != "ours")
@@ -276,6 +312,7 @@ def main():
         ]
         if failed:
             out += [f"<details><summary>Sites that failed in ours ({len(failed)})</summary>", "", ", ".join(failed), "", "</details>", ""]
+    out += versions_tested()
     out += [
         "### Feature events",
         "",

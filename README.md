@@ -13,10 +13,10 @@
 [![HTML5test: 262/555](https://img.shields.io/badge/HTML5test-262%2F555-yellow)](#podium)
 [![install size: 13.1 MB](https://img.shields.io/badge/install%20size-13.1%20MB-informational)](#podium)
 
-[![lines of code: 34,542](https://img.shields.io/badge/lines%20of%20code-34%2C542-informational)](https://github.com/marksmayo/browser)
-[![Rust: 28,374](https://img.shields.io/badge/Rust-28%2C374-dea584?logo=rust&logoColor=white)](https://github.com/marksmayo/browser/search?l=Rust)
+[![lines of code: 34,594](https://img.shields.io/badge/lines%20of%20code-34%2C594-informational)](https://github.com/marksmayo/browser)
+[![Rust: 28,375](https://img.shields.io/badge/Rust-28%2C375-dea584?logo=rust&logoColor=white)](https://github.com/marksmayo/browser/search?l=Rust)
 [![JavaScript: 4,624](https://img.shields.io/badge/JavaScript-4%2C624-f1e05a?logo=javascript&logoColor=white)](https://github.com/marksmayo/browser/search?l=JavaScript)
-[![Python: 1,358](https://img.shields.io/badge/Python-1%2C358-3572a5?logo=python&logoColor=white)](https://github.com/marksmayo/browser/search?l=Python)
+[![Python: 1,409](https://img.shields.io/badge/Python-1%2C409-3572a5?logo=python&logoColor=white)](https://github.com/marksmayo/browser/search?l=Python)
 [![YAML: 183](https://img.shields.io/badge/YAML-183-cb171e?logo=yaml&logoColor=white)](https://github.com/marksmayo/browser/search?l=YAML)
 [![CSS: 3](https://img.shields.io/badge/CSS-3-663399?logo=css&logoColor=white)](https://github.com/marksmayo/browser/search?l=CSS)
 <!-- badges:end -->
@@ -117,6 +117,16 @@ Each browser visits the sites of `bench/sites.txt` one after another in one sess
 <details><summary>Sites that failed in ours (23)</summary>
 
 microsoft.com (turned away), adobe.com (HTTP 403), epicgames.com (HTTP 403), reddit.com (HTTP 403), msn.com (blank page), webex.com (HTTP 403), nih.gov (HTTP 403), nytimes.com (HTTP 403), paypal.com (HTTP 403), ebay.com (HTTP 403), medium.com (HTTP 403), sciencedirect.com (HTTP 403), oracle.com (HTTP 403), godaddy.com (HTTP 403), forbes.com (HTTP 403), cisco.com (HTTP 403), sourceforge.net (HTTP 403), researchgate.net (HTTP 403), namecheap.com (HTTP 403), ozon.ru (HTTP 403), reuters.com (HTTP 401), springer.com (HTTP 503), wsj.com (HTTP 401)
+
+</details>
+
+<details><summary>Browser versions tested, for each test</summary>
+
+| Test | browser (ours) | Chrome | Firefox | Edge | Date |
+|---|---|---|---|---|---|
+| Speed, memory and footprint (macOS) | 0.1.0 | 159.0.8154.59 | 162.0 | 159.0.4402.55 |  |
+| Speed, memory and footprint (Linux) | 0.1.0 | 159.0.8154.58 | 162.0 | 159.0.4402.55 |  |
+| Speed, memory and footprint (Windows) | 0.1.0 | 159.0.8154.59 | 162.0 | 159.0.4402.55 |  |
 
 </details>
 
