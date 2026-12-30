@@ -912,6 +912,7 @@ fn draw(dom: &Dom, styles: Option<&StyleTree>, node: NodeId, w: f32, h: f32, den
     }
     let mut img = Image::new(pw as u32, ph as u32, cx.out.px);
     img.density = density;
+    img.inline_svg = styles.is_some();
     Some(img)
 }
 

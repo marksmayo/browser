@@ -414,7 +414,7 @@ kw_enum!(Display {
     TableCaption = "table-caption", Flex = "flex", InlineFlex = "inline-flex", Grid = "grid", InlineGrid = "inline-grid",
     Contents = "contents",
 });
-kw_enum!(Position { Static = "static", Relative = "relative", Absolute = "absolute", Fixed = "fixed" });
+kw_enum!(Position { Static = "static", Relative = "relative", Absolute = "absolute", Fixed = "fixed", Sticky = "sticky" });
 kw_enum!(Float { None = "none", Left = "left", Right = "right" });
 kw_enum!(Clear { None = "none", Left = "left", Right = "right", Both = "both" });
 kw_enum!(BorderStyle {
@@ -646,7 +646,7 @@ pub enum Prop {
     FlexGrow, FlexShrink, FlexBasis, Order, RowGap, ColumnGap,
     GridTemplateColumns, GridTemplateRows, GridColumnStart, GridColumnEnd, GridRowStart, GridRowEnd, GridAutoFlow,
     BorderTopLeftRadius, BorderTopRightRadius, BorderBottomRightRadius, BorderBottomLeftRadius,
-    AspectRatio, ObjectFit, Translate, TextOverflow, BackgroundSize, BoxShadow, ContainerType, ContainerName, Fill, Stroke, StrokeWidth, FillRule, MaskImage,
+    AspectRatio, ObjectFit, Translate, TextOverflow, BackgroundSize, BoxShadow, ContainerType, ContainerName, Fill, Stroke, StrokeWidth, FillRule, MaskImage, Clip, LineClamp,
     /// A custom property (`--name`): its value is `Val::Tokens`.
     Custom,
     /// A declaration that uses `var()`: parsed once the variables are known, at cascade time.
@@ -693,6 +693,9 @@ pub enum Val {
     GridLine(GridLine),
     Gradient(Rc<Gradient>),
     Shadows(Rc<[Shadow]>),
+    /// What of a box shows: `clip: rect()` edges measured from its top left corner (true), or
+    /// `clip-path: inset()` distances in from each edge (false). Top, right, bottom, left.
+    Clip(Option<Rc<(bool, [Len; 4])>>),
     /// The property name and the unparsed value of a custom or deferred declaration.
     Tokens(Rc<(String, Vec<Tok>)>),
 }
@@ -1164,6 +1167,8 @@ fn longhand(name: &str) -> Option<Prop> {
         "text-overflow" => TextOverflow,
         "background-size" => BackgroundSize,
         "box-shadow" => BoxShadow,
+        "clip" | "clip-path" => Clip,
+        "line-clamp" | "-webkit-line-clamp" => LineClamp,
         "container-type" => ContainerType,
         "fill" => Fill,
         "stroke" => Stroke,
@@ -1553,7 +1558,7 @@ fn parse_value(name: &str, v: &[&Tok], raw: &[Tok], out: &mut Vec<(Prop, Val)>) 
             _ => None,
         }),
         "position" => one!(P::Position, match kws {
-            "sticky" => Some(Val::Position(Position::Relative)),
+            "-webkit-sticky" => Some(Val::Position(Position::Sticky)),
             _ => Position::parse(kws).map(Val::Position),
         }),
         "float" => one!(P::Float, Float::parse(kws).map(Val::Float)),
@@ -1666,6 +1671,38 @@ fn parse_value(name: &str, v: &[&Tok], raw: &[Tok], out: &mut Vec<(Prop, Val)>) 
             if name == "container" {
                 out.push((P::ContainerType, Val::Num(ty)));
             }
+            true
+        }
+        "clip" | "clip-path" => {
+            let rect = name == "clip";
+            if v.len() == 1 && (kws == "auto" || kws == "none") {
+                out.push((P::Clip, Val::Clip(None)));
+                return true;
+            }
+            let [Tok::Function(f, args)] = &v[..] else { return false };
+            if !f.eq_ignore_ascii_case(if rect { "rect" } else { "inset" }) {
+                return false;
+            }
+            // inset() may round its corners; the clip stays square.
+            let mut edges: Vec<Len> = Vec::new();
+            for t in args.iter().filter(|t| !matches!(t, Tok::Ws | Tok::Comma)) {
+                match t {
+                    Tok::Ident(k) if k.eq_ignore_ascii_case("round") => break,
+                    Tok::Ident(k) if rect && k.eq_ignore_ascii_case("auto") => edges.push(Len::Auto),
+                    t => match len_pct(t) {
+                        Some(l) => edges.push(l),
+                        None => return false,
+                    },
+                }
+            }
+            let edges: [Len; 4] = match (rect, edges.as_slice()) {
+                (_, [a, b, c, d]) => [*a, *b, *c, *d],
+                (false, [a, b, c]) => [*a, *b, *c, *b],
+                (false, [a, b]) => [*a, *b, *a, *b],
+                (false, [a]) => [*a; 4],
+                _ => return false,
+            };
+            out.push((P::Clip, Val::Clip(Some(Rc::new((rect, edges))))));
             true
         }
         "box-shadow" => {
@@ -1871,6 +1908,11 @@ fn parse_value(name: &str, v: &[&Tok], raw: &[Tok], out: &mut Vec<(Prop, Val)>) 
             "bottom" => Some(Val::VAlign(VAlign::Bottom)),
             "text-bottom" => Some(Val::VAlign(VAlign::TextBottom)),
             "" => len_pct(v[0]).map(|l| Val::VAlign(VAlign::Len(l))),
+            _ => None,
+        }),
+        "line-clamp" | "-webkit-line-clamp" => one!(P::LineClamp, match v[0] {
+            Tok::Num(n, true) if *n >= 1.0 => Some(Val::Int(Some(*n as i32))),
+            _ if kws == "none" => Some(Val::Int(None)),
             _ => None,
         }),
         "z-index" => one!(P::ZIndex, match v[0] {

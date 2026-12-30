@@ -520,6 +520,12 @@ pub struct Painter<'a> {
     /// Scroll offset, added back for fixed-position boxes so they stay put in the viewport.
     pub scroll: f32,
     pub in_fixed: bool,
+    /// Painting a box whose clip is already in force.
+    pub clipping: bool,
+    /// The box whose shadows are already painted.
+    pub shadowed: Option<*const LBox>,
+    /// Painting inside a sticky box that scrolling has moved.
+    pub in_sticky: bool,
     /// Set while the box whose opacity is being applied paints itself.
     pub fading: bool,
 }
@@ -732,26 +738,8 @@ impl<'a> Painter<'a> {
         // The root wrapper and the canvas-propagated background are painted separately.
         if b.node != Some(usize::MAX) {
             let painted = st.background_color.a > 0 || st.background_gradient.is_some() || st.background_image.is_some();
-            // Shadows are drawn under boxes that hide them; a see-through box would show its own shadow.
-            if st.background_color.a > 200 || st.background_gradient.is_some() {
-                for sh in st.box_shadow.iter().rev().filter(|s| !s.inset && s.color.a > 0) {
-                    let grow = |r: (f32, f32, f32, f32), by: f32| (r.0 - by, r.1 - by, r.2 + by, r.3 + by);
-                    let base = grow((on_canvas.0 + sh.x, on_canvas.1 + sh.y, on_canvas.2 + sh.x, on_canvas.3 + sh.y), sh.spread);
-                    if sh.blur < 1.0 {
-                        self.canvas.fill_rrect(base, radii.map(|r| (r + sh.spread).max(0.0)), sh.color);
-                        continue;
-                    }
-                    // A blur is built from layers that step outwards and fade.
-                    let steps = (sh.blur / 1.5).clamp(3.0, 12.0) as usize;
-                    let alpha = (sh.color.a as f32 / steps as f32 * 1.15).clamp(1.0, 255.0) as u8;
-                    for k in 0..steps {
-                        let by = sh.blur / 2.0 - sh.blur * k as f32 / (steps - 1) as f32;
-                        let r = grow(base, by);
-                        if r.2 > r.0 && r.3 > r.1 {
-                            self.canvas.fill_rrect(r, radii.map(|v| (v + sh.spread + by).max(0.0)), Color { a: alpha, ..sh.color });
-                        }
-                    }
-                }
+            if !self.shadowed.is_some_and(|p| std::ptr::eq(p, b)) {
+                self.shadows(b);
             }
             let saved = if rounded && painted { Some(self.canvas.save_corners(on_canvas, radii)) } else { None };
             self.background(st, bb, b.padding_box());
@@ -848,6 +836,35 @@ impl<'a> Painter<'a> {
         }
     }
 
+    /// The shadows a box casts outside itself.
+    fn shadows(&mut self, b: &LBox) {
+        let st = &b.style;
+        let bb = b.border_box();
+        let radii = radii_of(b);
+        let on_canvas = (bb.0 + self.ox, bb.1 + self.oy, bb.2 + self.ox, bb.3 + self.oy);
+        // Shadows are drawn under boxes that hide them; a see-through box would show its own shadow.
+        if st.background_color.a > 200 || st.background_gradient.is_some() {
+            for sh in st.box_shadow.iter().rev().filter(|s| !s.inset && s.color.a > 0) {
+                let grow = |r: (f32, f32, f32, f32), by: f32| (r.0 - by, r.1 - by, r.2 + by, r.3 + by);
+                let base = grow((on_canvas.0 + sh.x, on_canvas.1 + sh.y, on_canvas.2 + sh.x, on_canvas.3 + sh.y), sh.spread);
+                if sh.blur < 1.0 {
+                    self.canvas.fill_rrect(base, radii.map(|r| (r + sh.spread).max(0.0)), sh.color);
+                    continue;
+                }
+                // A blur is built from layers that step outwards and fade.
+                let steps = (sh.blur / 1.5).clamp(3.0, 12.0) as usize;
+                let alpha = (sh.color.a as f32 / steps as f32 * 1.15).clamp(1.0, 255.0) as u8;
+                for k in 0..steps {
+                    let by = sh.blur / 2.0 - sh.blur * k as f32 / (steps - 1) as f32;
+                    let r = grow(base, by);
+                    if r.2 > r.0 && r.3 > r.1 {
+                        self.canvas.fill_rrect(r, radii.map(|v| (v + sh.spread + by).max(0.0)), Color { a: alpha, ..sh.color });
+                    }
+                }
+            }
+        }
+    }
+
     /// Paint a box and its descendants as one layer. `real` is true for
     /// positioned boxes and the root, which also own positioned descendants.
     fn ctx(&mut self, b: &LBox, real: bool) {
@@ -858,6 +875,41 @@ impl<'a> Painter<'a> {
             self.oy -= self.scroll;
             self.in_fixed = false;
             return;
+        }
+        if let (Some((top, limit)), false, false) = (b.stick, self.in_sticky, self.in_fixed) {
+            // A sticky box is held below the top of the viewport, but not past the end of its parent.
+            let bb = b.border_box();
+            let dy = (self.scroll + top).min(limit - (bb.3 - bb.1)) - bb.1;
+            if dy > 0.0 {
+                self.in_sticky = true;
+                self.oy += dy;
+                self.ctx(b, real);
+                self.oy -= dy;
+                self.in_sticky = false;
+                return;
+            }
+        }
+        if let (Some((rect, e)), false) = (b.style.clip, self.clipping) {
+            // clip applies to absolutely positioned boxes only; clip-path to any.
+            if !rect || b.style.is_abs() {
+                let bb = b.border_box();
+                let (w, h) = (bb.2 - bb.0, bb.3 - bb.1);
+                let edge = |s: crate::style::Size, of: f32, auto: f32| if s.is_auto() { auto } else { s.or0(of) };
+                let (x0, y0, x1, y1) = if rect {
+                    (bb.0 + edge(e[3], w, 0.0), bb.1 + edge(e[0], h, 0.0), bb.0 + edge(e[1], w, w), bb.1 + edge(e[2], h, h))
+                } else {
+                    (bb.0 + e[3].or0(w), bb.1 + e[0].or0(h), bb.2 - e[1].or0(w), bb.3 - e[2].or0(h))
+                };
+                if x1 <= x0 || y1 <= y0 {
+                    return;
+                }
+                let old = self.canvas.set_clip(x0 + self.ox, y0 + self.oy, x1 + self.ox, y1 + self.oy);
+                self.clipping = true;
+                self.ctx(b, real);
+                self.clipping = false;
+                self.canvas.restore_clip(old);
+                return;
+            }
         }
         // A faded box is painted as usual, then mixed with what was under it.
         if b.style.opacity < 0.999 && !self.fading {
@@ -877,6 +929,11 @@ impl<'a> Painter<'a> {
         let radii = radii_of(b);
         let bb = b.border_box();
         let on_canvas = (bb.0 + self.ox, bb.1 + self.oy, bb.2 + self.ox, bb.3 + self.oy);
+        if b.style.overflow != Overflow::Visible && radii.iter().any(|r| *r > 0.25) && !b.style.box_shadow.is_empty() && b.node != Some(usize::MAX) && self.visible(bb.1 - 200.0, bb.3 + 200.0) {
+            // The shadow goes down before the corners are set aside, or cutting them would cut it too.
+            self.shadows(b);
+            self.shadowed = Some(b as *const LBox);
+        }
         let corners = if b.style.overflow != Overflow::Visible && radii.iter().any(|r| *r > 0.25) && self.visible(bb.1, bb.3) {
             Some(self.canvas.save_corners(on_canvas, radii))
         } else {
@@ -925,7 +982,9 @@ impl<'a> Painter<'a> {
                 continue;
             }
             // A see-through box is painted whole, in one go, so that it can be faded as a unit.
-            if c.style.opacity < 0.999 {
+            // So is a box that clips to rounded corners, which are cut out of everything painted inside it.
+            let rounded_clip = c.style.overflow != Overflow::Visible && radii_of(c).iter().any(|r| *r > 0.25);
+            if c.style.opacity < 0.999 || c.style.clip.is_some() || rounded_clip {
                 if phase == INLINE {
                     self.ctx(c, false);
                 }

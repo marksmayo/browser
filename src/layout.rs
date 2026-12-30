@@ -17,11 +17,13 @@ pub struct Image {
     mips: std::cell::OnceCell<Vec<Image>>,
     /// Image pixels per CSS pixel: above 1 for vector images drawn larger than their own size.
     pub density: f32,
+    /// Drawn from an <svg> element in the page, which has no size of its own to insist on.
+    pub inline_svg: bool,
 }
 
 impl Image {
     pub fn new(w: u32, h: u32, rgba: Vec<u8>) -> Image {
-        Image { w, h, rgba, mips: std::cell::OnceCell::new(), density: 1.0 }
+        Image { w, h, rgba, mips: std::cell::OnceCell::new(), density: 1.0, inline_svg: false }
     }
 
     /// The image's own size in CSS pixels.
@@ -148,6 +150,9 @@ pub struct LBox {
     mb: (f32, f32),
     static_pos: (f32, f32),
     forced_h: Option<f32>,
+    /// For a sticky box: how far below the top of the viewport it stays as the page scrolls,
+    /// and the bottom edge (of its parent) it may not pass.
+    pub stick: Option<(f32, f32)>,
     /// True when the used height comes from the content (auto, or a percentage of an auto height).
     auto_h: bool,
     colspan: usize,
@@ -176,6 +181,7 @@ impl LBox {
             mb: (0.0, 0.0),
             static_pos: (0.0, 0.0),
             forced_h: None,
+            stick: None,
             auto_h: true,
             colspan: 1,
             rowspan: 1,
@@ -381,6 +387,7 @@ impl<'a> Builder<'a> {
                                 if (w, h) != (nw, nh) && !(matches!(st.width, Size::Px(_)) && matches!(st.height, Size::Px(_))) {
                                     // Its own size still decides the layout when the style leaves it open.
                                     let mut copy = Image::new(img.w, img.h, img.rgba.clone());
+                                    copy.inline_svg = true;
                                     copy.density = img.w as f32 / nw.max(0.01);
                                     img = Rc::new(copy);
                                 }
@@ -1518,6 +1525,8 @@ impl<'a> Lay<'a> {
                 // min-width: auto keeps an item from shrinking below its content, unless it clips.
                 let min = match s.min_width {
                     Size::Auto if s.overflow != Overflow::Visible => 0.0,
+                    // An <svg> gives way like anything else that has no content to protect.
+                    Size::Auto if matches!(&c.kind, Kind::Replaced(Replaced::Image(Some(img))) if img.inline_svg) => 0.0,
                     Size::Auto => match s.width.resolve(cw) {
                         Some(w) => content.0.min((w - adj).max(0.0)),
                         None => content.0.min(base),
@@ -2516,10 +2525,49 @@ impl<'a> Lay<'a> {
             }
         }
         self.finish_line(&mut ifc, fl, false);
+        let mut height = ifc.y - b.y;
+        let edge = b.x + b.w;
+        if let Some(n) = st.line_clamp.filter(|&n| n > 0 && ifc.lines.len() > n as usize) {
+            // Only so many lines are shown, and the last says there was more.
+            ifc.lines.truncate(n as usize);
+            if let Some(l) = ifc.lines.last_mut() {
+                self.ellipsis(l, edge, true);
+                height = l.y + l.h - b.y;
+            }
+        } else if st.text_ellipsis && st.overflow != Overflow::Visible {
+            for l in &mut ifc.lines {
+                self.ellipsis(l, edge, false);
+            }
+        }
         b.baseline = ifc.lines.last().map(|l| l.baseline);
         b.lines = ifc.lines;
         b.children = ifc.oof;
-        ifc.y - b.y
+        height
+    }
+
+    /// End a line with an ellipsis: always, or only if it runs past `edge`.
+    fn ellipsis(&mut self, line: &mut Line, edge: f32, always: bool) {
+        if !always && !line.frags.iter().any(|f| f.x + f.w > edge + 0.5) {
+            return;
+        }
+        // What starts beyond the edge is not shown at all.
+        line.frags.retain(|f| f.x < edge || matches!(f.kind, FragKind::Box { .. }));
+        let Some(f) = line.frags.iter_mut().rev().find(|f| matches!(f.kind, FragKind::Text { .. })) else { return };
+        let (size, room) = (f.style.font_size, edge - f.x);
+        if let FragKind::Text { text, font } = &mut f.kind {
+            let mut kept = text.trim_end().to_string();
+            loop {
+                let shown = format!("{kept}\u{2026}");
+                let w = self.fonts.measure(*font, size, &shown);
+                if w <= room || kept.is_empty() {
+                    *text = shown;
+                    f.w = w;
+                    break;
+                }
+                kept.pop();
+                kept.truncate(kept.trim_end().len());
+            }
+        }
     }
 
     // ── tables ──
@@ -2751,6 +2799,10 @@ impl<'a> Lay<'a> {
         let h = Some(b.h);
         let mut children = std::mem::take(&mut b.children);
         for c in &mut children {
+            if c.style.position == Position::Sticky && !c.style.offset[0].is_auto() {
+                // It stays where the flow put it; scrolling may hold it back, inside its parent.
+                c.stick = Some((c.style.offset[0].or0(self.vh), b.y + b.h));
+            }
             if c.style.is_abs() {
                 let ccb = if c.style.position == Position::Fixed { (0.0, 0.0, self.vw, self.vh) } else { cb };
                 self.layout_abs(c, ccb);

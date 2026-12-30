@@ -141,6 +141,10 @@ pub struct Style {
     pub grid_flow_column: bool,
     /// Corner radii: top-left, top-right, bottom-right, bottom-left.
     pub radius: [Size; 4],
+    /// The most lines of text the box shows; the last one then ends in an ellipsis.
+    pub line_clamp: Option<u32>,
+    /// What of the box shows (see `Val::Clip`).
+    pub clip: Option<(bool, [Size; 4])>,
     /// Width over height, or 0 for none.
     pub aspect_ratio: f32,
     pub object_fit: ObjectFit,
@@ -238,6 +242,8 @@ impl Style {
             grid_place: [GridLine::Auto; 4],
             grid_flow_column: false,
             radius: [Size::Px(0.0); 4],
+            clip: None,
+            line_clamp: None,
             aspect_ratio: 0.0,
             object_fit: ObjectFit::Fill,
             translate: (Size::Px(0.0), Size::Px(0.0)),
@@ -387,6 +393,8 @@ fn copy_prop(st: &mut Style, from: &Style, prop: Prop) {
             st.background_gradient = from.background_gradient.clone();
         }
         BoxShadow => st.box_shadow = from.box_shadow.clone(),
+        Clip => st.clip = from.clip,
+        LineClamp => st.line_clamp = from.line_clamp,
         ContainerType => st.container_type = from.container_type,
         Fill => st.fill = from.fill,
         Stroke => st.stroke = from.stroke,
@@ -523,6 +531,7 @@ fn apply(st: &mut Style, parent: &Style, prop: Prop, val: &Val, cx: &Ctx) {
         (P::MaskImage, Val::Url(u)) => st.mask_image = u.clone(),
         (P::ContainerType, Val::Num(n)) => st.container_type = *n as u8,
         (P::ContainerName, Val::Families(n)) => st.container_name = if n.is_empty() { None } else { Some(n.join(" ").as_str().into()) },
+        (P::Clip, Val::Clip(c)) => st.clip = c.as_ref().map(|c| (c.0, [size(&c.1[0]), size(&c.1[1]), size(&c.1[2]), size(&c.1[3])])),
         (P::BoxShadow, Val::Shadows(list)) => {
             let color = st.color;
             st.box_shadow = list
@@ -579,6 +588,7 @@ fn apply(st: &mut Style, parent: &Style, prop: Prop, val: &Val, cx: &Ctx) {
             }
         }
         (P::ZIndex, Val::Int(i)) => st.z_index = *i,
+        (P::LineClamp, Val::Int(i)) => st.line_clamp = i.map(|n| n.max(0) as u32),
         (P::Overflow, Val::Overflow(o)) => st.overflow = *o,
         (P::Visibility, Val::Visibility(v)) => st.visibility = *v,
         (P::Cursor, Val::Cursor(v)) => st.cursor = *v,
