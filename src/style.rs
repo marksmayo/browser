@@ -926,6 +926,7 @@ fn matches_compound(dom: &Dom, node: NodeId, e: &Element, c: &Compound) -> bool 
             Pseudo::Never => false,
             Pseudo::Link => matches!(e.tag.as_str(), "a" | "area") && e.attr("href").is_some(),
             Pseudo::Visited(want) => matches!(e.tag.as_str(), "a" | "area") && e.attr("href").is_some_and(|h| was_visited(h) == *want),
+            Pseudo::State(name) => dom.states.get(&node).is_some_and(|s| s.iter().any(|x| x == name)),
             Pseudo::Root => outer_element(dom, node).is_none(),
             Pseudo::Host(list) => dom.shadow_of(node).is_some() && list.as_ref().is_none_or(|l| any_matches(dom, node, l)),
             Pseudo::HostContext(list) => {

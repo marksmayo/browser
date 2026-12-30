@@ -77,7 +77,8 @@ password-manager content script) plus per-API unit tests.
   constructed style sheets. Web Workers on threads of their own
   (ports, nested workers, modules, `importScripts`), `blob:` addresses, streams and compression.
   IndexedDB (`src/idb.rs`, `src/idb.js`), kept in a log file per database and shared by tabs and workers.
-  Missing: shared and service workers, `ElementInternals`,
+  `ElementInternals` (form values, validity, labels, the form callbacks, states for `:state()`).
+  Missing: shared and service workers,
   `Intl` for other locales, dialogs for `alert` / `confirm` / `prompt`.
 - WebAssembly: an interpreter of our own in Brio, behind a `WebAssembly` object.
 - A JIT compiler is a medal-table event we do not plan to win soon; see Speed above.

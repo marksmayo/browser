@@ -1582,6 +1582,24 @@ fn natives() -> Vec<(&'static str, NativeFn)> {
         Ok(Value::from(id_arg(a, 0).and_then(|n| host(|h| crate::forms::validity(&h.dom, n))).map(|f| f as i32).unwrap_or(-1)))
     }));
     v.push(("__custom", |ctx, _, a| Ok(id_arg(a, 0).map(|n| s(host(|h| h.dom.custom_errors.get(&n).cloned().unwrap_or_default()).as_str(), ctx)).unwrap_or(s("", ctx)))));
+    // __formValue(id, JSON of [name, value] pairs) and __states(id, JSON of names): what a custom element keeps to itself
+    v.push(("__formValue", |ctx, _, a| {
+        let list: Vec<(String, String)> = serde_json::from_str(&str_arg(a, 1, ctx)?).unwrap_or_default();
+        if let Some(n) = id_arg(a, 0) {
+            host(|h| drop(h.dom.internals.insert(n, list)));
+        }
+        Ok(UNDEFINED)
+    }));
+    v.push(("__states", |ctx, _, a| {
+        let list: Vec<String> = serde_json::from_str(&str_arg(a, 1, ctx)?).unwrap_or_default();
+        if let Some(n) = id_arg(a, 0) {
+            host(|h| {
+                h.dom.states.insert(n, list);
+                h.touch_in(n);
+            });
+        }
+        Ok(UNDEFINED)
+    }));
     v.push(("__setCustom", |ctx, _, a| {
         let text = str_arg(a, 1, ctx)?;
         if let Some(n) = id_arg(a, 0) {

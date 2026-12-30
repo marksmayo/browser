@@ -2284,6 +2284,8 @@ pub struct AttrSel {
 #[derive(Clone, Debug)]
 pub enum Pseudo {
     Link,
+    /// A state a custom element says it is in.
+    State(String),
     /// A link that has been followed (true: `:visited`) or has not (`:link`).
     Visited(bool),
     FirstChild,
@@ -2613,7 +2615,11 @@ fn parse_compound(toks: &[Tok], i: &mut usize, pseudo_el: &mut PseudoEl) -> Opti
                                 *pseudo_el = PseudoEl::Part;
                                 Pseudo::Part(args.iter().filter_map(|t| if let Tok::Ident(n) = t { Some(n.clone()) } else { None }).collect())
                             }
-                            "dir" | "state" | "nth-col" | "nth-last-col" => Pseudo::Never,
+                            "state" => match args.iter().filter(|t| !matches!(t, Tok::Ws)).collect::<Vec<_>>().as_slice() {
+                                [Tok::Ident(n)] => Pseudo::State(n.clone()),
+                                _ => return None,
+                            },
+                            "dir" | "nth-col" | "nth-last-col" => Pseudo::Never,
                             "nth-child" | "nth-last-child" | "nth-of-type" | "nth-last-of-type" => {
                                 let (a, b) = nth(args)?;
                                 Pseudo::Nth(a, b, f.contains("of-type"), f.contains("last"))

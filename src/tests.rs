@@ -1773,3 +1773,52 @@ fn what_is_fetched_must_be_what_was_asked_for() {
     let b = find(p.page.root.as_ref().unwrap(), &p.page.dom, "p").unwrap();
     assert!(b.w == 10.0 && b.h != 10.0, "{} {}", b.w, b.h);
 }
+
+#[test]
+fn custom_elements_have_internals() {
+    let mut p = Hands::on("<!DOCTYPE html><title>-</title><style>my-box:state(on) { width: 77px } my-box { display: block; width: 10px }</style>\
+        <form id=f action=/go><my-box id=b name=box></my-box><input name=i value=1><label id=l for=b>l</label><plain-one id=o></plain-one></form>\
+        <script>var log = []; const say = (x) => { log.push(x); document.title = log.join(' '); };
+        class Box extends HTMLElement {
+          static formAssociated = true;
+          constructor() { super(); this.own = this.attachInternals(); }
+          formAssociatedCallback(f) { say('form:' + (f && f.id)); }
+          formResetCallback() { say('reset'); this.own.setFormValue(null); }
+          formDisabledCallback(d) { say('disabled:' + d); }
+        }
+        customElements.define('my-box', Box);
+        customElements.define('plain-one', class extends HTMLElement { constructor() { super(); this.own = this.attachInternals(); } });
+        const b = document.getElementById('b'), i = b.own, f = document.getElementById('f');
+        say(i instanceof ElementInternals && i.form === f && i.labels.length === 1 && i.labels[0].id === 'l' && f.elements.length === 2 && f.elements[0] === b);
+        try { b.attachInternals(); } catch (e) { say(e.name); }
+        try { document.getElementById('o').own.setFormValue('x'); } catch (e) { say(e.name); }
+        try { document.createElement('div').attachInternals(); } catch (e) { say(e.name); }
+        say(i.shadowRoot === null && i.role === null); i.ariaLabel = 'a box'; say(i.ariaLabel);
+        // What it sends: one value under its name, or a list of its own.
+        i.setFormValue('v'); say(new URLSearchParams(new FormData(f)).toString());
+        b.setAttribute('name', 'other'); say(new FormData(f).get('other'));
+        const many = new FormData(); many.append('x', '1'); many.append('y', '2'); i.setFormValue(many); say(new URLSearchParams(new FormData(f)).toString());
+        b.setAttribute('disabled', ''); say(new URLSearchParams(new FormData(f)).toString() + '/' + i.willValidate); b.removeAttribute('disabled');
+        // Validity is what it says it is, and holds the form back.
+        say(i.validity.valid + '/' + i.checkValidity());
+        b.addEventListener('invalid', () => say('invalid'));
+        try { i.setValidity({ valueMissing: true }); } catch (e) { say(e.name); }
+        i.setValidity({ valueMissing: true }, 'needed'); say(i.validity.valueMissing + '/' + i.validity.valid + '/' + i.validationMessage + '/' + i.checkValidity() + '/' + f.checkValidity());
+        f.addEventListener('submit', (e) => { say('submit'); e.preventDefault(); });
+        f.requestSubmit(); i.setValidity({}); f.requestSubmit();
+        // States show in selectors.
+        say(i.states.size + '/' + b.matches(':state(on)')); i.states.add('on'); say(i.states.has('on') + '/' + b.matches(':state(on)') + '/' + [...i.states].join() + '/' + document.querySelectorAll(':state(on)').length);
+        f.reset(); say(new URLSearchParams(new FormData(f)).toString());
+        </script>");
+    assert_eq!(
+        p.page.dom.text_content(p.page.dom.find_tag("title").unwrap()),
+        "form:f true NotSupportedError NotSupportedError NotSupportedError true a box box=v&i=1 v x=1&y=2&i=1 disabled:true i=1/false disabled:false true/true TypeError \
+         invalid invalid true/false/needed/false/false invalid submit 0/false true/true/on/1 reset i=1"
+    );
+    p.page.layout(&mut p.net, &mut p.fonts, 800.0, 600.0);
+    assert_eq!(find(p.page.root.as_ref().unwrap(), &p.page.dom, "b").unwrap().w, 77.0);
+    // What is sent is what the element said.
+    let (b, f) = (p.id("b"), p.id("f"));
+    p.page.dom.internals.insert(b, vec![("k".to_string(), "v w".to_string())]);
+    assert_eq!(crate::forms::entries(&p.page.dom, f, None), [("k".to_string(), "v w".to_string()), ("i".to_string(), "1".to_string())]);
+}

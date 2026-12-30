@@ -79,6 +79,10 @@ pub struct Dom {
     pub values: HashMap<NodeId, String>,
     /// Messages set with `setCustomValidity`.
     pub custom_errors: HashMap<NodeId, String>,
+    /// What custom elements send with their form (`ElementInternals.setFormValue`): names and values.
+    pub internals: HashMap<NodeId, Vec<(String, String)>>,
+    /// The states custom elements say they are in, for `:state()`.
+    pub states: HashMap<NodeId, Vec<String>>,
     pub ui: Ui,
     /// Animations started by scripts (`element.animate`), oldest first.
     pub animations: HashMap<NodeId, Vec<std::rc::Rc<crate::anim::Scripted>>>,
@@ -94,7 +98,7 @@ impl Dom {
     pub const ROOT: NodeId = 0;
 
     pub fn new() -> Dom {
-        Dom { nodes: vec![Node { parent: None, children: Vec::new(), data: NodeData::Document }], quirks: false, sheets: HashMap::default(), values: HashMap::default(), custom_errors: HashMap::default(), ui: Ui::default(), animations: HashMap::default(), shadows: Default::default(), frames: HashMap::default(), addresses: HashMap::default() }
+        Dom { nodes: vec![Node { parent: None, children: Vec::new(), data: NodeData::Document }], quirks: false, sheets: HashMap::default(), values: HashMap::default(), custom_errors: HashMap::default(), internals: HashMap::default(), states: HashMap::default(), ui: Ui::default(), animations: HashMap::default(), shadows: Default::default(), frames: HashMap::default(), addresses: HashMap::default() }
     }
     pub fn create(&mut self, data: NodeData) -> NodeId {
         self.nodes.push(Node { parent: None, children: Vec::new(), data });

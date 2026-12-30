@@ -277,7 +277,7 @@ pub fn owner(dom: &Dom, n: NodeId) -> Option<NodeId> {
 
 /// The controls that belong to a form.
 pub fn controls(dom: &Dom, form: NodeId) -> Vec<NodeId> {
-    let control = |&n: &NodeId| matches!(dom.tag(n), "input" | "button" | "select" | "textarea");
+    let control = |&n: &NodeId| matches!(dom.tag(n), "input" | "button" | "select" | "textarea") || dom.internals.contains_key(&n);
     dom.descendants(Dom::ROOT).into_iter().filter(control).filter(|&n| owner(dom, n) == Some(form)).collect()
 }
 
@@ -302,6 +302,13 @@ pub fn entries(dom: &Dom, form: NodeId, submitter: Option<NodeId>) -> Vec<(Strin
     let mut out = Vec::new();
     for n in controls(dom, form) {
         let Some(e) = dom.element(n) else { continue };
+        // A custom element sends what it has said it sends.
+        if let Some(own) = dom.internals.get(&n) {
+            if e.attr("disabled").is_none() {
+                out.extend(own.iter().cloned());
+            }
+            continue;
+        }
         let kind = if e.tag == "input" { input_type(e) } else { e.tag.clone() };
         let name = e.attr("name").unwrap_or("").to_string();
         if disabled(dom, n) || dom.nodes[n].parent.is_some_and(|p| dom.closest(p, "datalist").is_some()) {

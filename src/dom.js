@@ -4,7 +4,7 @@
   const native = new Set(Object.getOwnPropertyNames(g));
   const N = {};
   for (const k of ['type', 'name', 'parent', 'children', 'data', 'setData', 'text', 'getAttr', 'setAttr', 'removeAttr', 'attrNames',
-    'intact', 'create', 'insert', 'remove', 'clone', 'parse', 'serialize', 'query', 'matches', 'log', 'now', 'env', 'resolve', 'fetch', 'computed', 'loadDoc', 'checked', 'setChecked', 'doctype', 'ns', 'parseDoc', 'setSheet', 'navigate', 'scrollTo', 'extGet', 'extSet', 'value', 'setValue', 'resetValue', 'validity', 'custom', 'setCustom', 'rect', 'urlParse', 'random', 'digest', 'storeGet', 'storeSet', 'setUrl', 'historyGo', 'media', 'cssSupports', 'activation', 'submit', 'focus', 'selection', 'setSelection', 'selected', 'select', 'animate', 'send', 'arrived', 'busy', 'image', 'settleImages', 'module', 'socket', 'listen', 'say', 'cookies', 'setCookie', 'cv', 'cvs', 'cvDraw', 'cvPattern', 'cvRead', 'cvWrite', 'cvEncode', 'cvDecode', 'world', 'runIn', 'dropDoc', 'importMap', 'attachShadow', 'shadow', 'host', 'up', 'top', 'tpl', 'assigned', 'slotOf', 'allUnder', 'adopt', 'shadowed', 'textRects', 'utf8', 'fromUtf8', 'bytes', 'byteString', 'base64', 'unbase64', 'holds', 'pack', 'worker', 'tellWorker', 'endWorker', 'workerPost', 'workerError', 'workerClose', 'portPair', 'portHere', 'portLeaves', 'portSay', 'blobPut', 'blobGet', 'blobDrop', 'jobs', 'rest', 'dbOrigin', 'dbLock', 'dbClose', 'dbVersion', 'dbOthers', 'dbConnect', 'dbDestroy', 'dbList', 'dbSchema', 'dbBegin', 'dbReady', 'dbEnd', 'dbChange', 'dbNext', 'dbBump', 'dbPut', 'dbEntry', 'dbDelete', 'dbCount', 'dbWalk']) {
+    'intact', 'formValue', 'states', 'create', 'insert', 'remove', 'clone', 'parse', 'serialize', 'query', 'matches', 'log', 'now', 'env', 'resolve', 'fetch', 'computed', 'loadDoc', 'checked', 'setChecked', 'doctype', 'ns', 'parseDoc', 'setSheet', 'navigate', 'scrollTo', 'extGet', 'extSet', 'value', 'setValue', 'resetValue', 'validity', 'custom', 'setCustom', 'rect', 'urlParse', 'random', 'digest', 'storeGet', 'storeSet', 'setUrl', 'historyGo', 'media', 'cssSupports', 'activation', 'submit', 'focus', 'selection', 'setSelection', 'selected', 'select', 'animate', 'send', 'arrived', 'busy', 'image', 'settleImages', 'module', 'socket', 'listen', 'say', 'cookies', 'setCookie', 'cv', 'cvs', 'cvDraw', 'cvPattern', 'cvRead', 'cvWrite', 'cvEncode', 'cvDecode', 'world', 'runIn', 'dropDoc', 'importMap', 'attachShadow', 'shadow', 'host', 'up', 'top', 'tpl', 'assigned', 'slotOf', 'allUnder', 'adopt', 'shadowed', 'textRects', 'utf8', 'fromUtf8', 'bytes', 'byteString', 'base64', 'unbase64', 'holds', 'pack', 'worker', 'tellWorker', 'endWorker', 'workerPost', 'workerError', 'workerClose', 'portPair', 'portHere', 'portLeaves', 'portSay', 'blobPut', 'blobGet', 'blobDrop', 'jobs', 'rest', 'dbOrigin', 'dbLock', 'dbClose', 'dbVersion', 'dbOthers', 'dbConnect', 'dbDestroy', 'dbList', 'dbSchema', 'dbBegin', 'dbReady', 'dbEnd', 'dbChange', 'dbNext', 'dbBump', 'dbPut', 'dbEntry', 'dbDelete', 'dbCount', 'dbWalk']) {
     N[k] = g['__' + k];
     try { delete g['__' + k]; } catch (e) { /* stays as a harmless global */ }
   }
@@ -1293,6 +1293,8 @@
     }, configurable: true, enumerable: true,
   });
   // A control belongs to the form its `form` attribute names, else to the form it is inside.
+  // The names of the custom elements that are controls of forms, as the end of a selector.
+  let customControls = '';
   const formGetter = { form() {
     const id = this.localName === 'label' ? null : N.getAttr(this[ID], 'form');
     if (id === null) return up(this, 'form');
@@ -1336,14 +1338,14 @@
     set(v) { within(this, 'option').forEach((o) => { N.select(o[ID], o.value === String(v)); }); }, configurable: true, enumerable: true,
   });
   own('HTMLFormElement', {
-    elements() { if (!this._elements) def(this, '_elements', live(() => within(this, 'input,button,select,textarea,fieldset,object'), HTMLCollection.prototype, byName)); return this._elements; },
+    elements() { if (!this._elements) def(this, '_elements', live(() => within(this, 'input,button,select,textarea,fieldset,object' + customControls), HTMLCollection.prototype, byName)); return this._elements; },
     length() { return this.elements.length; },
   }, {
     submit() { N.submit(this[ID], null); },
     requestSubmit(by) { submitForm(this, by || null); },
     reset() {
       if (!dispatch(this, new Event('reset', { bubbles: true, cancelable: true }))) return;
-      for (const e of this.elements) N.resetValue(e[ID]);
+      for (const e of this.elements) { if (e._internals) call(e, 'formResetCallback', []); else N.resetValue(e[ID]); }
       for (const o of within(this, 'option')) N.resetValue(o[ID]);
       ver++;
     },
@@ -1473,8 +1475,8 @@
     reportValidity() { return this.checkValidity(); },
   }];
   for (const c of ['HTMLInputElement', 'HTMLButtonElement', 'HTMLSelectElement', 'HTMLTextAreaElement', 'HTMLFieldSetElement', 'HTMLOutputElement', 'HTMLObjectElement']) own(c, validation[0], validation[1]);
-  const formControls = (root) => within(root, 'input,button,select,textarea,fieldset,object,output');
-  const checkAll = (root) => { let ok = true; for (const e of formControls(root)) if (!e.checkValidity()) ok = false; return ok; };
+  const formControls = (root) => within(root, 'input,button,select,textarea,fieldset,object,output' + customControls);
+  const checkAll = (root) => { let ok = true; for (const e of formControls(root)) if (e._internals ? !e._internals.checkValidity() : typeof e.checkValidity === 'function' && !e.checkValidity()) ok = false; return ok; };
   own('HTMLFormElement', {}, { checkValidity() { return checkAll(this); }, reportValidity() { return checkAll(this); } });
   own('HTMLFieldSetElement', {
     type() { return 'fieldset'; },
@@ -2869,9 +2871,9 @@
     if (!form.isConnected) return;
     if (!form.hasAttribute('novalidate') && !(by && by.hasAttribute('formnovalidate'))) {
       let first = null;
-      for (const c of form.elements) if (c.willValidate && !c.validity.valid) { if (dispatch(c, new Event('invalid', { cancelable: true })) && !first) first = c; }
+      for (const c of form.elements) if (unfit(c)) { if (dispatch(c, new Event('invalid', { cancelable: true })) && !first) first = c; }
       if (first) { first.focus(); first.scrollIntoView({ block: 'nearest' }); return; }
-      if (Array.prototype.some.call(form.elements, (c) => c.willValidate && !c.validity.valid)) return;
+      if (Array.prototype.some.call(form.elements, unfit)) return;
     }
     if (!dispatch(form, new SubmitEvent('submit', { bubbles: true, cancelable: true, submitter: by }))) return;
     const how = lower((by && by.getAttribute('formmethod')) || form.getAttribute('method') || '');
@@ -3180,7 +3182,7 @@
     constructing.push({ el, ctor: d.ctor, used: false });
     try { new d.ctor(); } catch (e) { report(e); } finally { constructing.pop(); }
     for (const name of N.attrNames(el[ID])) if (d.observed.has(name)) call(el, 'attributeChangedCallback', [name, null, N.getAttr(el[ID], name), null]);
-    if (connected(el[ID])) call(el, 'connectedCallback', []);
+    if (connected(el[ID])) { call(el, 'connectedCallback', []); joined(el); }
   }
   // HTMLElement's constructor: during an upgrade it hands back the element being upgraded;
   // called directly (new MyElement()) it makes a fresh element of the registered name.
@@ -3207,6 +3209,7 @@
       if (typeof ctor !== 'function') throw new TypeError('not a constructor');
       if (registry.has(name) || Array.from(registry.values()).some((d) => d.ctor === ctor)) fail('NotSupportedError', name + ' is already defined');
       registry.set(name, { ctor, observed: new Set(Array.from(ctor.observedAttributes || [], String)) });
+      if (ctor.formAssociated && !customControls.split(',').includes(name)) customControls += ',' + name;
       registries.set(doc, registry);
       watching = true;
       for (const id of N.shadowed() ? N.allUnder(doc).filter((k) => N.name(k) === name) : N.query(doc, name, false) || []) upgrade(wrap(id));
@@ -3226,8 +3229,100 @@
   };
   }
   const customElements = makeRegistry(0);
+  // ---- what a custom element keeps to itself: its place in a form, its validity, its states
+  const ARIA = ('role ariaAtomic ariaAutoComplete ariaBusy ariaChecked ariaColCount ariaColIndex ariaColSpan ariaCurrent ariaDescription ariaDisabled ariaExpanded ariaHasPopup ariaHidden ariaInvalid ariaKeyShortcuts ariaLabel ariaLevel ariaLive ariaModal ' +
+    'ariaMultiLine ariaMultiSelectable ariaOrientation ariaPlaceholder ariaPosInSet ariaPressed ariaReadOnly ariaRequired ariaRoleDescription ariaRowCount ariaRowIndex ariaRowSpan ariaSelected ariaSetSize ariaSort ariaValueMax ariaValueMin ariaValueNow ariaValueText').split(' ');
+  const tellStates = (s) => { N.states(s._el[ID], JSON.stringify([...s._set])); ver++; };
+  class CustomStateSet {
+    constructor() { throw new TypeError('Illegal constructor'); }
+    get size() { return this._set.size; }
+    has(v) { return this._set.has(String(v)); }
+    add(v) { v = String(v); if (!this._set.has(v)) { this._set.add(v); tellStates(this); } return this; }
+    delete(v) { const had = this._set.delete(String(v)); if (had) tellStates(this); return had; }
+    clear() { if (this._set.size) { this._set.clear(); tellStates(this); } }
+    forEach(f, self) { for (const v of [...this._set]) f.call(self, v, v, this); }
+    keys() { return this._set.values(); }
+    values() { return this._set.values(); }
+    entries() { return this._set.entries(); }
+    [Symbol.iterator]() { return this._set.values(); }
+  }
+  const formy = (i) => { if (!i._el.constructor.formAssociated) fail('NotSupportedError', 'the element is not a control of forms'); };
+  const plain = (v) => (typeof v === 'string' ? v : v && v.name !== undefined ? String(v.name) : String(v));
+  // What the element sends with its form, by the name it has now.
+  function formValue(i) {
+    const name = i._el.getAttribute('name'), v = i._value;
+    const list = v instanceof FormData ? v._list.map((e) => e.slice()) : v !== null && v !== undefined && name ? [[name, v]] : [];
+    i._entries = list;
+    N.formValue(i._el[ID], JSON.stringify(list.map((e) => [e[0], plain(e[1])])));
+  }
+  class ElementInternals {
+    constructor() { throw new TypeError('Illegal constructor'); }
+    get shadowRoot() { const s = N.shadow(this._el[ID]); return s === null ? null : wrap(s[0]); }
+    get states() { return this._states; }
+    get form() { formy(this); return formGetter.form.call(this._el); }
+    get labels() { formy(this); const me = this._el; return staticList(nodes(N.query(0, 'label', false) || []).filter((l) => (l.htmlFor ? document.getElementById(l.htmlFor) : l.querySelector('input,button,select,textarea' + customControls)) === me)); }
+    setFormValue(value, state) {
+      formy(this);
+      this._value = value instanceof FormData || value === null || value === undefined || (typeof File === 'function' && value instanceof File) ? value : String(value);
+      this._state = state === undefined ? this._value : state;
+      formValue(this);
+    }
+    setValidity(flags, message, anchor) {
+      formy(this);
+      let f = 0;
+      if (flags !== undefined && flags !== null) { if (typeof flags !== 'object') throw new TypeError('the flags must be an object'); for (const k in FLAGS) if (flags[k]) f |= FLAGS[k]; }
+      if (f && (message === undefined || message === '')) throw new TypeError('a message is needed for what is not valid');
+      this._flags = f; this._message = f ? String(message) : ''; this._anchor = anchor || null;
+    }
+    get willValidate() { formy(this); const el = this._el; return !el.hasAttribute('disabled') && !el.hasAttribute('readonly') && !up(el, 'datalist') && !el.parentElement.closest('fieldset[disabled]'); }
+    get validity() {
+      formy(this);
+      if (!this._validity) {
+        const v = Object.create(ValidityState.prototype), me = this;
+        for (const k in FLAGS) Object.defineProperty(v, k, { get() { return (me._flags & FLAGS[k]) !== 0; }, enumerable: true });
+        Object.defineProperty(v, 'valid', { get() { return me._flags === 0; }, enumerable: true });
+        this._validity = v;
+      }
+      return this._validity;
+    }
+    get validationMessage() { formy(this); return this._message; }
+    checkValidity() { formy(this); if (!this.willValidate || !this._flags) return true; dispatch(this._el, new Event('invalid', { cancelable: true })); return false; }
+    reportValidity() { return this.checkValidity(); }
+  }
+  for (const k of ['_el', '_states', '_value', '_state', '_entries', '_flags', '_message', '_anchor', '_validity', '_form']) Object.defineProperty(ElementInternals.prototype, k, { value: null, writable: true, enumerable: false });
+  for (const k of ARIA) Object.defineProperty(ElementInternals.prototype, k, { get() { const v = this._aria && this._aria[k]; return v === undefined ? null : v; }, set(v) { if (!this._aria) def(this, '_aria', {}); this._aria[k] = v === null ? null : String(v); }, configurable: true, enumerable: true });
+  HTMLElement.prototype.attachInternals = function () {
+    if (!this._custom || Array.from(this.constructor.disabledFeatures || []).includes('internals')) fail('NotSupportedError', 'only a custom element that allows it has internals');
+    if (this._internals) fail('NotSupportedError', 'the internals are attached already');
+    const i = Object.create(ElementInternals.prototype), s = Object.create(CustomStateSet.prototype);
+    def(s, '_set', new Set()); def(s, '_el', this);
+    for (const [k, v] of [['_el', this], ['_states', s], ['_entries', []], ['_flags', 0], ['_message', '']]) def(i, k, v);
+    def(this, '_internals', i);
+    internalsMade++;
+    return i;
+  };
+  let internalsMade = 0;
+  // Is a control of a form not fit to be sent?
+  const unfit = (c) => (c._internals ? c.constructor.formAssociated && c._internals.willValidate && c._internals._flags !== 0 : c.willValidate && !c.validity.valid);
+  // A custom control is told of the form it has come to belong to.
+  function joined(el) {
+    const i = el._internals;
+    if (!i || !el.constructor.formAssociated) return;
+    const form = connected(el[ID]) ? formGetter.form.call(el) : null;
+    if (form === i._form) return;
+    i._form = form;
+    call(el, 'formAssociatedCallback', [form]);
+  }
   const customIn = (id) => [id].concat(N.shadowed() ? N.allUnder(id) : N.children(id).length ? N.query(id, '*', false) || [] : []).filter((n) => N.type(n) === 1 && N.name(n).includes('-'));
   function attrMutated(id, name, old) {
+    if (internalsMade) {
+      const el = wrap(id), i = el._internals;
+      if (i && el.constructor.formAssociated) {
+        if (name === 'name' && i._value !== null && i._value !== undefined) formValue(i);
+        else if (name === 'form') joined(el);
+        else if (name === 'disabled' && (old === null) !== (N.getAttr(id, 'disabled') === null)) call(el, 'formDisabledCallback', [old === null]);
+      }
+    }
     queueMutation(id, 'attributes', (o) => o.attributes && (!o.attributeFilter || o.attributeFilter.includes(name)), (rec, o) => { rec.attributeName = name; if (o.attributeOldValue) rec.oldValue = old; });
     if (name === 'slot' && N.shadowed() && N.parent(id) !== null && N.shadow(N.parent(id)) !== null) { slotChanged(slotNamed(N.parent(id), old || '')); slotChanged(N.slotOf(id)); }
     if (registries.size && N.name(id).includes('-')) {
@@ -3240,7 +3335,7 @@
     if (N.shadowed()) slotsTouched(parent, added, removed);
     if (!registries.size) return;
     if (connected(parent)) {
-      for (const a of added) for (const id of customIn(a)) { const el = wrap(id); if (el._custom) call(el, 'connectedCallback', []); else upgrade(el); }
+      for (const a of added) for (const id of customIn(a)) { const el = wrap(id); if (el._custom) { call(el, 'connectedCallback', []); joined(el); } else upgrade(el); }
     }
     for (const r of removed) if (!connected(r)) for (const id of customIn(r)) { const el = wrap(id); if (el._custom) call(el, 'disconnectedCallback', []); }
   }
@@ -3482,7 +3577,8 @@
       if (form === undefined || form === null) return;
       if (!isNode(form) || form.localName !== 'form') throw new TypeError('not a form');
       // The form's successful controls, in tree order.
-      for (const el of within(form, 'input,select,textarea,button')) {
+      for (const el of within(form, 'input,select,textarea,button' + customControls)) {
+        if (el._internals) { if (!el.hasAttribute('disabled')) for (const e of el._internals._entries) this._list.push(e.slice()); continue; }
         const name = el.getAttribute('name'), type = el.type;
         if (!name || el.disabled || /^(button|reset|submit|image|file)$/.test(type) || el.localName === 'button') continue;
         if ((type === 'checkbox' || type === 'radio') && !el.checked) continue;
@@ -4539,7 +4635,7 @@
     },
     requestIdleCallback(fn, opts) { const start = N.now(); return addTimer(() => fn({ didTimeout: false, timeRemaining() { return Math.max(0, 50 - (N.now() - start)); } }), 1, [], false); },
     cancelIdleCallback: clearTimer,
-    MutationObserver, URL, URLSearchParams, Blob, File, FileReader, FormData, Headers, Request, Response, AbortController, AbortSignal,
+    MutationObserver, URL, URLSearchParams, Blob, File, FileReader, FormData, ElementInternals, CustomStateSet, Headers, Request, Response, AbortController, AbortSignal,
     TextEncoder, TextDecoder, Storage, Selection, DOMParser, XMLSerializer, MediaQueryList, MessageEvent, MessageChannel, MessagePort, ErrorEvent,
     PopStateEvent, HashChangeEvent, ProgressEvent, PointerEvent, XMLHttpRequestUpload, XMLHttpRequestEventTarget,
     CustomElementRegistry: function CustomElementRegistry() { throw new TypeError('Illegal constructor'); }, Crypto: function Crypto() { throw new TypeError('Illegal constructor'); },

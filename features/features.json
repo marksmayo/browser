@@ -394,13 +394,13 @@
     {
       "category": "Scripting",
       "event": "Web Components (custom elements, shadow DOM)",
-      "ours": "silver",
+      "ours": "gold",
       "chrome": "gold",
       "firefox": "gold",
       "edge": "gold",
       "safari": "gold",
       "opera": "gold",
-      "note": "Swish: custom elements, templates and shadow DOM; no ElementInternals"
+      "note": "Swish: custom elements, templates, shadow DOM with slots and parts, ElementInternals and :state()"
     },
     {
       "category": "Scripting",

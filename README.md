@@ -54,16 +54,16 @@ repository. It runs on Windows, macOS and Linux as a single small executable.
 
 ## Podium
 
-<p align="center"><img alt="1. Chrome, 55 gold; 2. Edge, 51 gold; 3. Safari, 48 gold; 4. Opera, 47 gold; 5. Firefox, 44 gold; 6. Swish, 39 gold" src="docs/podium.svg" width="860"></p>
+<p align="center"><img alt="1. Chrome, 54 gold; 2. Edge, 50 gold; 3. Safari, 47 gold; 4. Opera, 46 gold; 5. Firefox, 43 gold; 6. Swish, 39 gold" src="docs/podium.svg" width="860"></p>
 
 | Place | Browser | 🥇 Gold | 🥈 Silver | 🥉 Bronze | Total |
 |---:|---|---:|---:|---:|---:|
-| 1 | <img src="docs/logos/chrome.png" width="20" alt=""> Chrome | 55 | 33 | 4 | 92 |
-| 2 | <img src="docs/logos/edge.png" width="20" alt=""> Edge | 51 | 11 | 1 | 63 |
-| 3 | <img src="docs/logos/safari.png" width="20" alt=""> Safari | 48 | 2 | 0 | 50 |
-| 4 | <img src="docs/logos/opera.png" width="20" alt=""> Opera | 47 | 4 | 2 | 53 |
-| 5 | <img src="docs/logos/firefox.png" width="20" alt=""> Firefox | 44 | 12 | 34 | 90 |
-| 6 | <img src="docs/logos/ours.png" width="20" alt=""> Swish | 39 | 20 | 2 | 61 |
+| 1 | <img src="docs/logos/chrome.png" width="20" alt=""> Chrome | 54 | 33 | 4 | 91 |
+| 2 | <img src="docs/logos/edge.png" width="20" alt=""> Edge | 50 | 11 | 1 | 62 |
+| 3 | <img src="docs/logos/safari.png" width="20" alt=""> Safari | 47 | 2 | 0 | 49 |
+| 4 | <img src="docs/logos/opera.png" width="20" alt=""> Opera | 46 | 4 | 2 | 52 |
+| 5 | <img src="docs/logos/firefox.png" width="20" alt=""> Firefox | 43 | 12 | 34 | 89 |
+| 6 | <img src="docs/logos/ours.png" width="20" alt=""> Swish | 39 | 19 | 2 | 60 |
 
 Placings count the medals of every event on this page, ordered by golds, then silvers, then bronzes. Where they come from (🥇 / 🥈 / 🥉):
 
@@ -74,8 +74,8 @@ Placings count the medals of every event on this page, ordered by golds, then si
 | Footprint | 0 / 2 / 1 | 0 / 0 / 1 | 0 / 0 / 0 | 0 / 0 / 1 | 0 / 2 / 1 | 4 / 0 / 0 |
 | Popular sites | 1 / 0 / 0 | 0 / 1 / 0 | 2 / 0 / 0 | 0 / 0 / 0 | 0 / 2 / 1 | 0 / 0 / 2 |
 | Conformance | 12 / 3 / 1 | 8 / 8 / 0 | 4 / 1 / 0 | 7 / 1 / 1 | 4 / 1 / 6 | 1 / 0 / 0 |
-| Features | 42 / 2 / 0 | 43 / 2 / 0 | 42 / 1 / 0 | 40 / 3 / 0 | 40 / 5 / 0 | 6 / 20 / 0 |
-| **All events** | **55 / 33 / 4** | **51 / 11 / 1** | **48 / 2 / 0** | **47 / 4 / 2** | **44 / 12 / 34** | **39 / 20 / 2** |
+| Features | 41 / 2 / 0 | 42 / 2 / 0 | 41 / 1 / 0 | 39 / 3 / 0 | 39 / 5 / 0 | 6 / 19 / 0 |
+| **All events** | **54 / 33 / 4** | **50 / 11 / 1** | **47 / 2 / 0** | **46 / 4 / 2** | **43 / 12 / 34** | **39 / 19 / 2** |
 
 ### Measured events
 
@@ -187,7 +187,7 @@ adobe.com (HTTP 403), epicgames.com (HTTP 403), chatgpt.com (crashed), reddit.co
 
 🥇 has the feature, 🥈 has it partly, blank means not at all. There is no bronze in a feature event.
 
-✅ marks a feature that Swish and at least one other browser have in full. Those 29 are not events and earn no medals: the tick only shows who has them in full.
+✅ marks a feature that Swish and at least one other browser have in full. Those 30 are not events and earn no medals: the tick only shows who has them in full.
 
 | Event | <img src="docs/logos/ours.png" width="20" alt=""> Swish | <img src="docs/logos/chrome.png" width="20" alt=""> Chrome | <img src="docs/logos/firefox.png" width="20" alt=""> Firefox | <img src="docs/logos/edge.png" width="20" alt=""> Edge | <img src="docs/logos/safari.png" width="20" alt=""> Safari | <img src="docs/logos/opera.png" width="20" alt=""> Opera | Notes |
 |---|:---:|:---:|:---:|:---:|:---:|:---:|---|
@@ -230,7 +230,7 @@ adobe.com (HTTP 403), epicgames.com (HTTP 403), chatgpt.com (crashed), reddit.co
 | ES modules and dynamic import | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |  |
 | Web Workers and Service Workers | 🥈 | 🥇 | 🥇 | 🥇 | 🥇 | 🥇 | Swish: dedicated workers with ports, nested workers and modules; no shared or service workers |
 | Fetch, XMLHttpRequest and WebSockets | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |  |
-| Web Components (custom elements, shadow DOM) | 🥈 | 🥇 | 🥇 | 🥇 | 🥇 | 🥇 | Swish: custom elements, templates and shadow DOM; no ElementInternals |
+| Web Components (custom elements, shadow DOM) | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | Swish: custom elements, templates, shadow DOM with slots and parts, ElementInternals and :state() |
 | IndexedDB and Web Storage | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |  |
 | **Browser** | | | | | | | |
 | Extensions (WebExtensions) | 🥈 | 🥇 | 🥇 | 🥇 | 🥇 | 🥇 | Swish: content scripts, injected styles, storage and i18n; no background scripts, toolbar buttons or request blocking yet |
