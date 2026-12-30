@@ -348,6 +348,9 @@ impl Vm {
         if x.is_num() && y.is_num() {
             return Ok(x.as_num().partial_cmp(&y.as_num()));
         }
+        if x.is_str() && y.is_str() {
+            return Ok(Some(crate::builtins::array::units_cmp(x.as_str().chars(), y.as_str().chars())));
+        }
         let (p, q) = if left_first {
             let p = self.to_prim(x, Hint::Number)?;
             (p, self.to_prim(y, Hint::Number)?)
@@ -356,11 +359,7 @@ impl Vm {
             (self.to_prim(x, Hint::Number)?, q)
         };
         if p.is_str() && q.is_str() {
-            let (p, q) = (p.as_str().chars(), q.as_str().chars());
-            return Ok(Some(match (p, q) {
-                (Chars::One(p), Chars::One(q)) => p.cmp(q),
-                _ => p.iter().cmp(q.iter()),
-            }));
+            return Ok(Some(crate::builtins::array::units_cmp(p.as_str().chars(), q.as_str().chars())));
         }
         if p.is_big() && q.is_str() {
             return Ok(self.parse_big(q.as_str()).map(|n| p.as_big().n.cmp(&n)));

@@ -841,6 +841,40 @@ fn any_matches(dom: &Dom, node: NodeId, list: &[Selector]) -> bool {
     list.iter().any(|s| s.pseudo_el == PseudoEl::None && matches(dom, node, s, s.compounds.len() - 1))
 }
 
+/// What the `:has()` conditions of elements came to, by element.
+type HasLog = HashMap<NodeId, Vec<(Rc<Vec<(Comb, Selector)>>, bool)>>;
+
+thread_local! {
+    /// Where to note what a `:has()` comes to, while an engine styles.
+    static HAS_LOG: std::cell::RefCell<Option<HasLog>> = const { std::cell::RefCell::new(None) };
+}
+
+fn has_match(dom: &Dom, node: NodeId, list: &[(Comb, Selector)]) -> bool {
+    list.iter().any(|(comb, s)| {
+        let hit = |n: NodeId| matches(dom, n, s, s.compounds.len() - 1);
+        match comb {
+            Comb::Child => dom.nodes[node].children.iter().any(|&c| hit(c)),
+            Comb::Descendant => {
+                let mut stack: Vec<NodeId> = dom.nodes[node].children.clone();
+                let mut found = false;
+                while let Some(n) = stack.pop() {
+                    if hit(n) {
+                        found = true;
+                        break;
+                    }
+                    stack.extend(dom.nodes[n].children.iter().copied());
+                }
+                found
+            }
+            Comb::Next | Comb::Later => {
+                let (sibs, idx) = element_siblings(dom, node);
+                let after = &sibs[(idx + 1).min(sibs.len())..];
+                if *comb == Comb::Next { after.first().is_some_and(|&n| hit(n)) } else { after.iter().any(|&n| hit(n)) }
+            }
+        }
+    })
+}
+
 fn matches_compound(dom: &Dom, node: NodeId, e: &Element, c: &Compound) -> bool {
     if let Some(t) = &c.tag {
         if *t != e.tag {
@@ -938,29 +972,19 @@ fn matches_compound(dom: &Dom, node: NodeId, e: &Element, c: &Compound) -> bool 
             Pseudo::Not(inner) => !matches_compound(dom, node, e, inner),
             Pseudo::Is(list, _) => list.iter().any(|s| s.pseudo_el == PseudoEl::None && matches(dom, node, s, s.compounds.len() - 1)),
             Pseudo::NotAny(list, _) => !list.iter().any(|s| matches(dom, node, s, s.compounds.len() - 1)),
-            Pseudo::Has(list) => list.iter().any(|(comb, s)| {
-                let hit = |n: NodeId| matches(dom, n, s, s.compounds.len() - 1);
-                match comb {
-                    Comb::Child => dom.nodes[node].children.iter().any(|&c| hit(c)),
-                    Comb::Descendant => {
-                        let mut stack: Vec<NodeId> = dom.nodes[node].children.clone();
-                        let mut found = false;
-                        while let Some(n) = stack.pop() {
-                            if hit(n) {
-                                found = true;
-                                break;
-                            }
-                            stack.extend(dom.nodes[n].children.iter().copied());
+            Pseudo::Has(list) => {
+                let found = has_match(dom, node, list);
+                HAS_LOG.with_borrow_mut(|log| {
+                    if let Some(log) = log {
+                        let of = log.entry(node).or_default();
+                        match of.iter_mut().find(|(l, _)| Rc::ptr_eq(l, list)) {
+                            Some(one) => one.1 = found,
+                            None => of.push((list.clone(), found)),
                         }
-                        found
                     }
-                    Comb::Next | Comb::Later => {
-                        let (sibs, idx) = element_siblings(dom, node);
-                        let after = &sibs[(idx + 1).min(sibs.len())..];
-                        if *comb == Comb::Next { after.first().is_some_and(|&n| hit(n)) } else { after.iter().any(|&n| hit(n)) }
-                    }
-                }
-            }),
+                });
+                found
+            }
             Pseudo::Lang(l) => {
                 let mut cur = Some(node);
                 let mut found = false;
@@ -1710,6 +1734,8 @@ pub struct HasDeps {
     pub any: bool,
     /// Some argument has a part that names nothing, or counts siblings: any element may affect it.
     pub wild: bool,
+    /// Some argument is about siblings of the element.
+    beside: bool,
     /// Some argument asks whether an element is :empty, which text decides too.
     pub text: bool,
     names: crate::map::HashSet<String>,
@@ -1736,7 +1762,8 @@ impl HasDeps {
             match p {
                 Pseudo::Has(list) => {
                     self.any = true;
-                    for (_, s) in list.iter() {
+                    for (comb, s) in list.iter() {
+                        self.beside |= matches!(comb, Comb::Next | Comb::Later);
                         self.selector(s, true);
                     }
                 }
@@ -1854,6 +1881,7 @@ pub struct Engine {
     sizes: HashMap<NodeId, (f32, f32)>,
     pub viewport: (f32, f32),
     pub has: HasDeps,
+    has_log: HasLog,
     /// How far a change to each name a selector mentions can reach (see `reach`).
     names: HashMap<String, u8>,
     /// The parts of selectors that depend on what the user is doing (`:hover`, `:focus`) or on what
@@ -1976,7 +2004,62 @@ fn note_compound(names: &mut HashMap<String, u8>, c: &Compound, reach: u8) {
     }
 }
 
+/// The attributes that values are taken from: `attr(data-label)`.
+fn note_attrs(names: &mut HashMap<String, u8>, decls: &[Decl]) {
+    fn within(names: &mut HashMap<String, u8>, toks: &[Tok], in_attr: bool) {
+        for t in toks {
+            match t {
+                Tok::Ident(n) if in_attr => {
+                    names.entry(format!("[{}", n.to_ascii_lowercase())).or_insert(REACH_SELF);
+                }
+                Tok::Function(f, args) => within(names, args, in_attr || f.eq_ignore_ascii_case("attr")),
+                Tok::Paren(l) | Tok::Square(l) | Tok::Curly(l) => within(names, l, in_attr),
+                _ => {}
+            }
+        }
+    }
+    for d in decls {
+        match &d.1 {
+            Val::Content(Some(items)) => items.iter().for_each(|i| {
+                if let crate::css::ContentItem::Attr(a) = i {
+                    names.entry(format!("[{a}")).or_insert(REACH_SELF);
+                }
+            }),
+            Val::Tokens(t) => within(names, &t.1, false),
+            _ => {}
+        }
+    }
+}
+
 impl Engine {
+    /// Something under `top`, or `top` itself, changed in a way that a `:has()` can see. Gives the
+    /// elements for which one comes to something else than it did when they were styled.
+    pub fn has_turned(&mut self, dom: &Dom, top: NodeId) -> Vec<NodeId> {
+        let mut out = Vec::new();
+        let log = &mut self.has_log;
+        let mut check = |n: NodeId| {
+            let Some(of) = log.get_mut(&n) else { return };
+            let mut turned = false;
+            for (list, was) in of {
+                let now = has_match(dom, n, list);
+                turned |= now != *was;
+                *was = now;
+            }
+            if turned {
+                out.push(n);
+            }
+        };
+        let mut at = Some(top);
+        while let Some(n) = at {
+            check(n);
+            if self.has.beside {
+                dom.nodes[n].children.iter().for_each(|&c| check(c));
+            }
+            at = dom.up(n);
+        }
+        out
+    }
+
     pub fn new(author: &[Rc<Stylesheet>], vw: f32, vh: f32) -> Engine {
         let mut sheets = vec![UA_SHEET.with(|s| s.clone())];
         sheets.extend(author.iter().cloned());
@@ -2000,6 +2083,7 @@ impl Engine {
                 note_selector(&mut names, sel, 0);
                 note_states(&mut states, &mut state_in_has, sel, 0);
             }
+            s.rules.iter().for_each(|r| note_attrs(&mut names, &r.decls));
             if i == 0 {
                 continue;
             }
@@ -2020,7 +2104,7 @@ impl Engine {
         let mut root = Style::initial();
         root.vars = Rc::new(inherited_init.clone());
         let cx = Ctx { root_font: 16.0, vw, vh, local_init: Rc::new(local_init), inherited_init, local_names };
-        Engine { rules: Rules { index, scopes: HashMap::default() }, sheets, cx, root_style: Rc::new(root), sizes: CONTAINER_SIZES.with(|c| c.borrow().clone()), viewport: (vw, vh), has, names, states, state_in_has, keyframes, clock: Default::default(), noted: Vec::new() }
+        Engine { rules: Rules { index, scopes: HashMap::default() }, sheets, cx, root_style: Rc::new(root), sizes: CONTAINER_SIZES.with(|c| c.borrow().clone()), viewport: (vw, vh), has, has_log: HasLog::default(), names, states, state_in_has, keyframes, clock: Default::default(), noted: Vec::new() }
     }
 
     /// Give each shadow tree the sheets it brings.
@@ -2036,6 +2120,7 @@ impl Engine {
                     note_selector(&mut self.names, sel, 0);
                     note_states(&mut self.states, &mut self.state_in_has, sel, 0);
                 }
+                s.rules.iter().for_each(|r| note_attrs(&mut self.names, &r.decls));
                 for (name, k) in &s.keyframes {
                     self.keyframes.entry(name.clone()).or_insert_with(|| k.clone());
                 }
@@ -2049,7 +2134,8 @@ impl Engine {
         self.viewport == (vw, vh) && CONTAINER_SIZES.with(|c| *c.borrow() == self.sizes) && self.sheets.len() == author.len() + 1 && self.sheets[1..].iter().zip(author).all(|(a, b)| Rc::ptr_eq(a, b))
     }
 
-    /// How far changing an attribute from `old` to `new` reaches: 1 for the element alone,
+    /// How far changing an attribute from `old` to `new` reaches: 0 if no style or box can hang
+    /// on it, 1 for the element alone,
     /// 2 for what is under it too, 3 for its later siblings as well.
     pub fn reach(&self, name: &str, old: &str, new: &str) -> u8 {
         let of = |key: String| self.names.get(&key).copied().unwrap_or(REACH_SELF);
@@ -2062,6 +2148,8 @@ impl Engine {
             "id" => of(format!("#{old}")).max(of(format!("#{new}"))),
             // These drive pseudo-classes that carry no name, wherever in a selector they stand.
             "checked" | "disabled" | "required" | "readonly" | "href" | "open" | "selected" | "value" | "type" | "lang" | "dir" | "min" | "max" | "pattern" => REACH_SIBLINGS,
+            // Notes for scripts and for assistive technology.
+            _ if name.starts_with("data-") || name.starts_with("aria-") || name.starts_with("on") || matches!(name, "role" | "rel" | "target" | "itemprop") => self.names.get(&format!("[{name}")).copied().unwrap_or(0),
             _ => of(format!("[{name}")),
         }
     }
@@ -2137,6 +2225,15 @@ impl Engine {
     /// Style one element, whose parent is already styled. `ancestors`, when given, is the set of
     /// names on the elements above it, which rules out most selectors without walking the tree.
     fn style_node(&mut self, dom: &Dom, tree: &mut StyleTree, node: NodeId, ancestors: Option<&Ancestors>) {
+        if !self.has.any {
+            return self.style_one(dom, tree, node, ancestors);
+        }
+        HAS_LOG.set(Some(std::mem::take(&mut self.has_log)));
+        self.style_one(dom, tree, node, ancestors);
+        self.has_log = HAS_LOG.take().unwrap_or_default();
+    }
+
+    fn style_one(&mut self, dom: &Dom, tree: &mut StyleTree, node: NodeId, ancestors: Option<&Ancestors>) {
         let Some(e) = dom.element(node) else { return };
         if tree.styles.len() < dom.nodes.len() {
             tree.styles.resize(dom.nodes.len(), None);

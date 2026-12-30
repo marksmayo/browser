@@ -99,6 +99,8 @@ pub struct Vm {
     /// Counts down in loops; at zero `interrupt` is asked whether to go on.
     pub fuel: u32,
     pub interrupt: Option<Box<dyn FnMut() -> bool>>,
+    /// Where scripts were found to be, when somebody wants to know what takes them long.
+    pub sampler: Option<Box<Sampler>>,
     /// Set while a script is being stopped, which no `catch` may prevent.
     pub stopping: bool,
     pub symbols: QuickMap<Key, Value>,
@@ -109,6 +111,15 @@ pub struct Vm {
     pub last_match: (Value, Vec<u32>),
     /// Where properties were found that no site in the code remembers.
     pub found: Box<[Found; FOUND]>,
+}
+
+/// Counts where scripts are, now and then: `due` is set by a clock, and looked at when a script
+/// goes round a loop or passes between the engine and what is around it.
+#[derive(Default)]
+pub struct Sampler {
+    pub due: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    /// The innermost functions, and how often they were found there.
+    pub seen: std::collections::HashMap<String, u32>,
 }
 
 pub const FOUND: usize = 1024;
@@ -231,6 +242,7 @@ impl Vm {
             at_jobs: false,
             fuel: 1 << 14,
             interrupt: None,
+            sampler: None,
             stopping: false,
             symbols: QuickMap::default(),
             rng: seed,
@@ -386,6 +398,19 @@ impl Vm {
         Value::obj(o)
     }
     /// Give an error its `stack`.
+    /// Note where the script is, if it is time to.
+    #[cold]
+    pub fn sample(&mut self) {
+        let Some(s) = &self.sampler else { return };
+        if !s.due.swap(false, std::sync::atomic::Ordering::Relaxed) {
+            return;
+        }
+        let at = self.trace();
+        let at = at.split('\n').skip(1).take(5).map(|l| l.trim_start().trim_start_matches("at ")).collect::<Vec<_>>().join(" < ");
+        let Some(s) = &mut self.sampler else { return };
+        *s.seen.entry(at).or_insert(0) += 1;
+    }
+
     pub fn capture_stack(&mut self, o: Gc<Obj>, msg: Option<&str>) {
         let name = match self.get(o, a::NAME) {
             Ok(v) if v.is_str() => v.as_str().to_string(),
@@ -516,6 +541,9 @@ impl Vm {
     }
 
     fn enter(&mut self, f: Value, this: Value, args: &[Value], new_target: Value) -> Res {
+        if self.sampler.is_some() {
+            self.sample();
+        }
         self.deeper()?;
         let at = self.top;
         let used = unsafe { at.offset_from(self.stack) } as usize;
@@ -799,7 +827,8 @@ impl Vm {
     #[cold]
     #[inline(never)]
     pub fn tick(&mut self) -> Res<()> {
-        self.fuel = 1 << 14;
+        self.fuel = 1 << if self.sampler.is_some() { 8 } else { 14 };
+        self.sample();
         if let Some(mut f) = self.interrupt.take() {
             let go = f();
             self.interrupt = Some(f);

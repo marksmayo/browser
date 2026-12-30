@@ -6,6 +6,7 @@ use crate::number;
 use crate::realm::P;
 use crate::value::*;
 use crate::vm::Vm;
+use std::cmp::Ordering;
 
 fn this_text(vm: &mut Vm, this: Value, name: &str) -> Res<Gc<Str>> {
     if this.is_str() {
@@ -121,25 +122,116 @@ impl Vm {
     }
 }
 
+/// What counts when text is put in order for people.
+#[derive(Clone, Copy)]
+pub struct Manner {
+    /// Runs of digits are ordered as the numbers they are.
+    pub numeric: bool,
+    pub accents: bool,
+    pub case: bool,
+}
+
+/// How each ASCII character sorts: its kind, then the character without its case.
+const KEYS: [u16; 128] = {
+    let mut keys = [0u16; 128];
+    let mut i = 0;
+    while i < 128 {
+        let c = i as u8;
+        let kind = match c {
+            9..=13 | b' ' => 0,
+            b'0'..=b'9' => 3,
+            b'a'..=b'z' | b'A'..=b'Z' => 4,
+            b'_' | b'-' => 1,
+            _ => 2,
+        };
+        keys[i] = kind << 8 | c.to_ascii_lowercase() as u16;
+        i += 1;
+    }
+    keys
+};
+
 /// Order for people: letters first, then accents, then case.
-pub fn compare(x: Chars, y: Chars) -> std::cmp::Ordering {
+pub fn compare(x: Chars, y: Chars, how: Manner) -> Ordering {
+    if let (Chars::One(a), Chars::One(b)) = (x, y) {
+        if a.is_ascii() && b.is_ascii() {
+            return compare_ascii(a, b, how);
+        }
+    }
     let split = |c: Chars| -> (Vec<(u8, char)>, Vec<char>, Vec<bool>) {
         let n = crate::normal::normalize(&c.units(), false, false);
         let (mut base, mut marks, mut upper) = (Vec::new(), Vec::new(), Vec::new());
+        let mut run: Option<usize> = None;
         for c in char::decode_utf16(n).map(|c| c.unwrap_or('\u{fffd}')) {
             if ('\u{300}'..='\u{36f}').contains(&c) {
-                marks.push(c);
+                if how.accents {
+                    marks.push(c);
+                }
                 continue;
             }
+            // A number is ordered by how many digits it has, and then by those.
+            if how.numeric && c.is_ascii_digit() {
+                let at = *run.get_or_insert_with(|| {
+                    base.push((3, '\0'));
+                    base.len() - 1
+                });
+                if c != '0' || base.len() > at + 1 {
+                    base.push((3, c));
+                    base[at].1 = char::from_u32((base.len() - 1 - at) as u32).unwrap_or(char::MAX);
+                }
+                continue;
+            }
+            run = None;
             let kind = if c.is_whitespace() { 0 } else if c.is_numeric() { 3 } else if c.is_alphabetic() { 4 } else if c == '_' || c == '-' { 1 } else { 2 };
             base.push((kind, c.to_lowercase().next().unwrap_or(c)));
-            marks.push('\0');
-            upper.push(c.is_uppercase());
+            if how.accents {
+                marks.push('\0');
+            }
+            if how.case {
+                upper.push(c.is_uppercase());
+            }
         }
         (base, marks, upper)
     };
-    let (a, b) = (split(x), split(y));
-    a.cmp(&b)
+    split(x).cmp(&split(y))
+}
+
+fn compare_ascii(a: &[u8], b: &[u8], how: Manner) -> Ordering {
+    let (mut i, mut j) = (0, 0);
+    let mut case = Ordering::Equal;
+    while i < a.len() && j < b.len() {
+        let (c, d) = (a[i], b[j]);
+        if how.numeric && c.is_ascii_digit() && d.is_ascii_digit() {
+            let run = |s: &[u8], mut at: usize| {
+                while at < s.len() && s[at] == b'0' {
+                    at += 1;
+                }
+                let from = at;
+                while at < s.len() && s[at].is_ascii_digit() {
+                    at += 1;
+                }
+                (from, at)
+            };
+            let (r, q) = (run(a, i), run(b, j));
+            let o = (r.1 - r.0).cmp(&(q.1 - q.0)).then_with(|| a[r.0..r.1].cmp(&b[q.0..q.1]));
+            if o != Ordering::Equal {
+                return o;
+            }
+            (i, j) = (r.1, q.1);
+            continue;
+        }
+        if c != d {
+            let o = KEYS[c as usize].cmp(&KEYS[d as usize]);
+            if o != Ordering::Equal {
+                return o;
+            }
+            if case == Ordering::Equal {
+                case = c.is_ascii_uppercase().cmp(&d.is_ascii_uppercase());
+            }
+        }
+        (i, j) = (i + 1, j + 1);
+    }
+    let rest = (a.len() - i).cmp(&(b.len() - j));
+    if rest == Ordering::Equal && how.case { case } else { rest }
 }
 
 fn pad(vm: &mut Vm, this: Value, args: Args, start: bool) -> Res {
@@ -382,7 +474,19 @@ pub fn setup(vm: &mut Vm) {
             ("localeCompare", 1, |vm, this, args| {
                 let s = this_text(vm, this, "localeCompare")?;
                 let t = vm.to_str(args.get(0))?;
-                Ok(Value::int(compare(s.chars(), t.chars()) as i32))
+                let mut how = Manner { numeric: false, accents: true, case: true };
+                if args.get(2).is_obj() {
+                    let o = args.get(2).as_obj();
+                    let (n, k) = (vm.intern_str("numeric"), vm.intern_str("sensitivity"));
+                    let v = vm.get(o, n)?;
+                    how.numeric = vm.truthy(v);
+                    let v = vm.get(o, k)?;
+                    if !v.is_undef() {
+                        let k = vm.to_text(v)?;
+                        (how.accents, how.case) = (k != "base" && k != "case", k != "base" && k != "accent");
+                    }
+                }
+                Ok(Value::int(compare(s.chars(), t.chars(), how) as i32))
             }),
             ("match", 1, |vm, this, args| regex_method(vm, this, args.get(0), sym::MATCH, "match")),
             ("matchAll", 1, |vm, this, args| regex_method(vm, this, args.get(0), sym::MATCH_ALL, "matchAll")),

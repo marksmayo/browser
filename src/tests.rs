@@ -1354,3 +1354,38 @@ fn form_controls_look_and_work_as_expected() {
     p.page.pointer_up(&mut p.net, &mut p.fonts, r.x + r.w - 1.0, y, 1);
     assert_eq!(p.text("log"), "input0 input100 change100 ");
 }
+
+#[test]
+fn has_keeps_up_with_changes() {
+    let mut p = Hands::on("<!DOCTYPE html><style>#a:has(.x) i{color:rgb(1,1,1)} body:has(#m[open]) #o{color:rgb(2,2,2)} .s:has(+ .t){color:rgb(3,3,3)} #e:not(:has(b)){color:rgb(4,4,4)}\
+        #l::before{content:attr(data-l)} #k:has(> u:last-child) em{color:rgb(5,5,5)}</style>\
+        <div id=a><p id=p></p><i id=i>i</i></div><div id=m></div><div id=o>o</div><div id=s class=s>s</div><div id=t>t</div><div id=e><span id=w></span></div><span id=l data-l=ab></span><div id=k><u>u</u><em id=em>e</em></div><script>1</script>");
+    let mut look = |js: &str| {
+        p.eval(&format!("(() => {{ const $ = (i) => document.getElementById(i), c = (i) => getComputedStyle($(i)).color.replace(/^rgb\\((\\d+),.*/, '$1'); {js}; return ['i', 'o', 's', 'e', 'em'].map(c).join(' ') + ' ' + $('l').offsetWidth; }})()"))
+    };
+    let first = look("");
+    let (colors, width) = first.rsplit_once(' ').unwrap();
+    let width: f32 = width.parse().unwrap();
+    assert_eq!(colors, "0 0 0 4 0");
+    for (js, want) in [
+        ("$('p').innerHTML = '<b><q class=x></q></b>'", "1 0 0 4 0"),
+        ("$('p').firstChild.remove()", "0 0 0 4 0"),
+        ("$('p').className = 'x'", "1 0 0 4 0"),
+        ("$('p').className = 'y'", "0 0 0 4 0"),
+        ("$('m').setAttribute('open', '')", "0 2 0 4 0"),
+        ("$('m').removeAttribute('open')", "0 0 0 4 0"),
+        ("$('t').className = 't'", "0 0 3 4 0"),
+        ("$('o').after($('t'))", "0 0 0 4 0"),
+        ("$('s').after($('t'))", "0 0 3 4 0"),
+        ("$('w').append(document.createElement('b'))", "0 0 3 0 0"),
+        ("$('w').textContent = ''", "0 0 3 4 0"),
+        ("$('k').append($('k').firstChild)", "0 0 3 4 5"),
+        ("$('k').append('text', document.createElement('s'))", "0 0 3 4 0"),
+    ] {
+        assert_eq!(look(js).rsplit_once(' ').unwrap().0, want, "after {js}");
+    }
+    // An attribute that a value is taken from still counts; one that nothing mentions does not.
+    assert_eq!(look("$('l').dataset.other = 'long text'").rsplit_once(' ').unwrap().1.parse::<f32>().unwrap(), width);
+    assert!(look("$('l').dataset.l = 'abababababab'").rsplit_once(' ').unwrap().1.parse::<f32>().unwrap() > width * 3.0);
+    assert_eq!(p.eval("[btoa('hi\\xff'), atob(' aGn/ '), (() => { try { atob('a'); } catch (e) { return e.name; } })(), (() => { try { btoa('\\u0100'); } catch (e) { return e.name; } })()].join()"), "aGn/,hi\u{ff},InvalidCharacterError,InvalidCharacterError");
+}

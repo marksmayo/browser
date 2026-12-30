@@ -4,7 +4,7 @@
   const native = new Set(Object.getOwnPropertyNames(g));
   const N = {};
   for (const k of ['type', 'name', 'parent', 'children', 'data', 'setData', 'text', 'getAttr', 'setAttr', 'removeAttr', 'attrNames',
-    'create', 'insert', 'remove', 'clone', 'parse', 'serialize', 'query', 'matches', 'log', 'now', 'env', 'resolve', 'fetch', 'computed', 'loadDoc', 'checked', 'setChecked', 'doctype', 'ns', 'parseDoc', 'setSheet', 'navigate', 'scrollTo', 'extGet', 'extSet', 'value', 'setValue', 'resetValue', 'validity', 'custom', 'setCustom', 'rect', 'urlParse', 'random', 'digest', 'storeGet', 'storeSet', 'setUrl', 'historyGo', 'media', 'cssSupports', 'activation', 'submit', 'focus', 'selection', 'setSelection', 'selected', 'select', 'animate', 'send', 'arrived', 'busy', 'image', 'settleImages', 'module', 'socket', 'say', 'cookies', 'setCookie', 'cv', 'cvs', 'cvDraw', 'cvPattern', 'cvRead', 'cvWrite', 'cvEncode', 'cvDecode', 'world', 'runIn', 'dropDoc', 'importMap', 'attachShadow', 'shadow', 'host', 'up', 'top', 'tpl', 'assigned', 'slotOf', 'allUnder', 'adopt', 'shadowed', 'textRects', 'utf8', 'fromUtf8', 'pack', 'worker', 'tellWorker', 'endWorker', 'workerPost', 'workerError', 'workerClose', 'portPair', 'portHere', 'portLeaves', 'portSay', 'blobPut', 'blobGet', 'blobDrop', 'jobs', 'rest', 'dbOrigin', 'dbLock', 'dbClose', 'dbVersion', 'dbOthers', 'dbConnect', 'dbDestroy', 'dbList', 'dbSchema', 'dbBegin', 'dbReady', 'dbEnd', 'dbChange', 'dbNext', 'dbBump', 'dbPut', 'dbEntry', 'dbDelete', 'dbCount', 'dbWalk']) {
+    'create', 'insert', 'remove', 'clone', 'parse', 'serialize', 'query', 'matches', 'log', 'now', 'env', 'resolve', 'fetch', 'computed', 'loadDoc', 'checked', 'setChecked', 'doctype', 'ns', 'parseDoc', 'setSheet', 'navigate', 'scrollTo', 'extGet', 'extSet', 'value', 'setValue', 'resetValue', 'validity', 'custom', 'setCustom', 'rect', 'urlParse', 'random', 'digest', 'storeGet', 'storeSet', 'setUrl', 'historyGo', 'media', 'cssSupports', 'activation', 'submit', 'focus', 'selection', 'setSelection', 'selected', 'select', 'animate', 'send', 'arrived', 'busy', 'image', 'settleImages', 'module', 'socket', 'say', 'cookies', 'setCookie', 'cv', 'cvs', 'cvDraw', 'cvPattern', 'cvRead', 'cvWrite', 'cvEncode', 'cvDecode', 'world', 'runIn', 'dropDoc', 'importMap', 'attachShadow', 'shadow', 'host', 'up', 'top', 'tpl', 'assigned', 'slotOf', 'allUnder', 'adopt', 'shadowed', 'textRects', 'utf8', 'fromUtf8', 'bytes', 'byteString', 'base64', 'unbase64', 'holds', 'pack', 'worker', 'tellWorker', 'endWorker', 'workerPost', 'workerError', 'workerClose', 'portPair', 'portHere', 'portLeaves', 'portSay', 'blobPut', 'blobGet', 'blobDrop', 'jobs', 'rest', 'dbOrigin', 'dbLock', 'dbClose', 'dbVersion', 'dbOthers', 'dbConnect', 'dbDestroy', 'dbList', 'dbSchema', 'dbBegin', 'dbReady', 'dbEnd', 'dbChange', 'dbNext', 'dbBump', 'dbPut', 'dbEntry', 'dbDelete', 'dbCount', 'dbWalk']) {
     N[k] = g['__' + k];
     try { delete g['__' + k]; } catch (e) { /* stays as a harmless global */ }
   }
@@ -3115,7 +3115,7 @@
   // ---------------------------------------------------------------- MutationObserver
   const observers = new Set();
   let delivering = false;
-  const inside = (ancestor, id) => { for (let p = id; p !== null; p = N.parent(p)) if (p === ancestor) return true; return false; };
+  const inside = (ancestor, id) => N.holds(ancestor, id);
   function deliverMutations() {
     delivering = false;
     for (const o of Array.from(observers)) {
@@ -3128,7 +3128,7 @@
     for (const o of observers) {
       let hit = null;
       for (const reg of o._targets) {
-        if ((reg.id === target || (reg.o.subtree && inside(reg.id, target))) && wants(reg.o)) { hit = reg; break; }
+        if (wants(reg.o) && (reg.id === target || (reg.o.subtree && N.holds(reg.id, target)))) { hit = reg; break; }
       }
       if (!hit) continue;
       const rec = { type, target: wrap(target), addedNodes: [], removedNodes: [], previousSibling: null, nextSibling: null, attributeName: null, attributeNamespace: null, oldValue: null };
@@ -3241,32 +3241,19 @@
     queueMutation(id, 'characterData', (o) => o.characterData, (rec, o) => { if (o.characterDataOldValue) rec.oldValue = old; });
   }
   // ---------------------------------------------------------------- bytes, text and base64
-  const B64 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
   function btoa(s) {
-    s = String(s);
-    let out = '';
-    for (let i = 0; i < s.length; i += 3) {
-      const a = s.charCodeAt(i), b = s.charCodeAt(i + 1), c = s.charCodeAt(i + 2);
-      if (a > 255 || b > 255 || c > 255) fail('InvalidCharacterError', 'btoa needs characters in the Latin-1 range');
-      const n = (a << 16) | ((b || 0) << 8) | (c || 0);
-      out += B64[n >> 18] + B64[(n >> 12) & 63] + (i + 1 < s.length ? B64[(n >> 6) & 63] : '=') + (i + 2 < s.length ? B64[n & 63] : '=');
-    }
+    const out = N.base64(String(s));
+    if (out === null) fail('InvalidCharacterError', 'btoa needs characters in the Latin-1 range');
     return out;
   }
   function atob(s) {
-    s = String(s).replace(/[\t\n\f\r ]/g, '');
-    if (s.length % 4 === 0) s = s.replace(/==?$/, '');
-    if (s.length % 4 === 1 || /[^A-Za-z0-9+/]/.test(s)) fail('InvalidCharacterError', 'not valid base64');
-    let out = '', bits = 0, n = 0;
-    for (const ch of s) {
-      n = (n << 6) | B64.indexOf(ch); bits += 6;
-      if (bits >= 8) { bits -= 8; out += String.fromCharCode((n >> bits) & 255); }
-    }
+    const out = N.unbase64(String(s));
+    if (out === null) fail('InvalidCharacterError', 'not valid base64');
     return out;
   }
   // Byte strings (one character per byte) are how bytes cross to and from the native side.
-  function toByteString(u8) { let out = ''; for (let i = 0; i < u8.length; i += 8192) out += String.fromCharCode.apply(null, u8.subarray(i, i + 8192)); return out; }
-  function fromByteString(s) { const u8 = new Uint8Array(s.length); for (let i = 0; i < s.length; i++) u8[i] = s.charCodeAt(i); return u8; }
+  const toByteString = (u8) => N.byteString(u8.buffer, u8.byteOffset, u8.length);
+  const fromByteString = (s) => new Uint8Array(N.bytes(s));
   const utf8Encode = (str) => new Uint8Array(N.utf8(String(str)));
   function utf8Decode(u8, fatal) {
     const out = N.fromUtf8(u8.buffer, u8.byteOffset, u8.length, fatal);
@@ -5101,13 +5088,8 @@
     }
     Object.defineProperty(Collator.prototype, 'compare', { get() {
       const o = this._o;
-      return (a, b) => {
-        a = String(a); b = String(b);
-        if (o.sensitivity === 'base' || o.sensitivity === 'accent') { a = a.toLowerCase(); b = b.toLowerCase(); }
-        if (o.numeric) { const x = parseFloat(a), y = parseFloat(b); if (!isNaN(x) && !isNaN(y) && x !== y) return x < y ? -1 : 1; }
-        const la = a.toLowerCase(), lb = b.toLowerCase();
-        return la < lb ? -1 : la > lb ? 1 : a < b ? 1 : a > b ? -1 : 0;
-      };
+      if (!o.numeric && (o.sensitivity === undefined || o.sensitivity === 'variant')) return (a, b) => String(a).localeCompare(String(b));
+      return (a, b) => String(a).localeCompare(String(b), undefined, o);
     }, configurable: true });
     class RelativeTimeFormat {
       constructor(locales, options) { this._l = localeOf(locales); this._o = Object.assign({}, options); }

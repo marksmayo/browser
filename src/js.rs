@@ -162,6 +162,9 @@ impl Host {
             return;
         }
         self.changed_in(root);
+        if std::env::var_os("BROWSER_TRACE").is_some() && self.styles.contains_key(&root) {
+            eprintln!("[trace] all styles dropped: {}", WHY.with(|w| w.borrow().clone()));
+        }
         self.scoped.remove(&root);
         self.styles.remove(&root);
     }
@@ -229,11 +232,15 @@ impl Host {
         let sheet = self.dom.element(n).is_some_and(|e| e.tag == "style" || e.tag == "link");
         let seen = self.engines.get(&root).is_some_and(|e| name != "style" && e.has.attribute(name, old, new));
         let placed = self.dom.has_shadows() && (matches!(name, "slot" | "part" | "exportparts") || (name == "name" && self.dom.tag(n) == "slot"));
-        if sheet || seen || placed {
+        if sheet || placed {
             self.touch_in(n);
             return;
         }
+        if seen {
+            self.has_seen(self.dom.up(n).unwrap_or(n));
+        }
         match self.engines.get(&root).map_or(3, |e| e.reach(name, old, new)) {
+            0 => {}
             1 => {
                 // The element alone can match differently; what is under it follows only if
                 // something it hands down changes.
@@ -247,10 +254,22 @@ impl Host {
         }
     }
 
-    /// `n` was put into the tree, or is about to be taken out of it.
-    fn tree_changed(&mut self, n: NodeId) {
+    /// A `:has()` may come to something else for `n` and those it is in: style again those for
+    /// which it does.
+    fn has_seen(&mut self, n: NodeId) {
+        let root = self.dom.top(n);
+        let Some(engine) = self.engines.get_mut(&root) else { return };
+        for k in engine.has_turned(&self.dom, n) {
+            self.note("has", k, "");
+            self.invalidate(self.scope_of(k));
+        }
+    }
+
+    /// `n` was put into the tree, or is about to be taken out of it. Is it something that a `:has()`
+    /// can see? Then `has_seen` is to follow, once the tree is as it will be.
+    fn tree_changed(&mut self, n: NodeId) -> bool {
         if !self.connected(n) {
-            return;
+            return false;
         }
         if self.dom.has_shadows() {
             let host = self.dom.host_of(self.dom.tree_root(n));
@@ -260,14 +279,15 @@ impl Host {
             }
             if let Some(host) = host.filter(|_| self.holds_sheet(n)) {
                 self.invalidate(host);
-                return;
+                return self.seen_by_has(n);
             }
         }
-        if self.holds_sheet(n) || self.seen_by_has(n) {
+        if self.holds_sheet(n) {
             self.touch_in(n);
-        } else {
-            self.invalidate(self.scope_of(n));
+            return false;
         }
+        self.invalidate(self.scope_of(n));
+        self.seen_by_has(n)
     }
 
     fn touch(&mut self) {
@@ -1154,7 +1174,9 @@ fn natives() -> Vec<(&'static str, NativeFn)> {
                 if let NodeData::Text(t) | NodeData::Comment(t) = &mut h.dom.nodes[n].data {
                     *t = text;
                     h.note("setData", n, "");
-                    h.tree_changed(n);
+                    if h.tree_changed(n) {
+                        h.has_seen(n);
+                    }
                 }
             });
         }
@@ -1234,14 +1256,20 @@ fn natives() -> Vec<(&'static str, NativeFn)> {
         let before = id_arg(a, 2);
         host(|h| {
             // A move also changes the place it leaves.
-            h.tree_changed(c);
+            let from = h.dom.up(c);
+            let seen = h.tree_changed(c);
             detach(&mut h.dom, c);
+            if let Some(from) = from.filter(|_| seen) {
+                h.has_seen(from);
+            }
             let kids = &mut h.dom.nodes[p].children;
             let at = before.and_then(|b| kids.iter().position(|&k| k == b)).unwrap_or(kids.len());
             kids.insert(at, c);
             h.dom.nodes[c].parent = Some(p);
             h.note("insert", c, "");
-            h.tree_changed(c);
+            if h.tree_changed(c) {
+                h.has_seen(h.dom.up(c).unwrap_or(c));
+            }
         });
         Ok(UNDEFINED)
     }));
@@ -1249,8 +1277,12 @@ fn natives() -> Vec<(&'static str, NativeFn)> {
         if let Some(c) = id_arg(a, 0) {
             host(|h| {
                 h.note("remove", c, "");
-                h.tree_changed(c);
+                let from = h.dom.up(c);
+                let seen = h.tree_changed(c);
                 detach(&mut h.dom, c);
+                if let Some(from) = from.filter(|_| seen) {
+                    h.has_seen(from);
+                }
             });
         }
         Ok(UNDEFINED)
@@ -2094,6 +2126,41 @@ fn natives() -> Vec<(&'static str, NativeFn)> {
             Err(_) => s(&String::from_utf8_lossy(&data), ctx),
         })
     }));
+    // __bytes(byte string) -> ArrayBuffer; __byteString(ArrayBuffer, from, length) -> byte string
+    v.push(("__bytes", |ctx, _, a| {
+        let b = bytes_arg(a, 0, ctx)?;
+        Ok(buffer(b, ctx))
+    }));
+    v.push(("__byteString", |ctx, _, a| Ok(match part(a, ctx)? {
+        Some(b) => byte_string(&b, ctx),
+        None => NULL,
+    })));
+    // __base64(byte string) and back: null for what cannot be turned
+    v.push(("__base64", |ctx, _, a| {
+        let text = ctx.to_str(a.get(0))?.chars();
+        let units = text.units();
+        if units.iter().any(|&u| u > 255) {
+            return Ok(NULL);
+        }
+        Ok(s(&crate::socket::base64(&units.iter().map(|&u| u as u8).collect::<Vec<_>>()), ctx))
+    }));
+    v.push(("__unbase64", |ctx, _, a| {
+        let text: Vec<u8> = str_arg(a, 0, ctx)?.bytes().filter(|b| !matches!(b, b'\t' | b'\n' | b'\x0c' | b'\r' | b' ')).collect();
+        let mut text = &text[..];
+        if text.len() % 4 == 0 {
+            text = text.strip_suffix(b"==").or(text.strip_suffix(b"=")).unwrap_or(text);
+        }
+        if text.len() % 4 == 1 || !text.iter().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'/')) {
+            return Ok(NULL);
+        }
+        let out = crate::net::base64_decode(std::str::from_utf8(text).unwrap_or(""));
+        Ok(byte_string(&out, ctx))
+    }));
+    // __holds(a, b) -> is b, or something it is in, a? (within one tree)
+    v.push(("__holds", |_, _, a| {
+        let (Some(top), Some(n)) = (id_arg(a, 0), id_arg(a, 1)) else { return Ok(Value::from(false)) };
+        Ok(Value::from(host(|h| std::iter::successors(Some(n), |&n| h.dom.nodes[n].parent).any(|n| n == top))))
+    }));
     // __pack(ArrayBuffer, from, length, format, back) -> bytes made smaller or, with `back`, larger
     // again, as an ArrayBuffer; null for those that are not of the format
     v.push(("__pack", |ctx, _, a| {
@@ -2154,6 +2221,7 @@ impl Js {
             }
             // Time what the page's scripts spend inside the browser, by entry point.
             let timed = ctx.host_function(name, 0, Rc::new(move |vm, this, args| {
+                vm.sample();
                 let t = Instant::now();
                 let r = f(vm, this, args);
                 let spent = t.elapsed().as_secs_f64();
@@ -2167,7 +2235,40 @@ impl Js {
             }));
             ctx.put_name(global, name, Value::obj(timed), HIDDEN);
         }
+        if profile {
+            let s = Box::<brio::vm::Sampler>::default();
+            let due = std::sync::Arc::downgrade(&s.due);
+            std::thread::spawn(move || {
+                while let Some(d) = due.upgrade() {
+                    d.store(true, std::sync::atomic::Ordering::Relaxed);
+                    drop(d);
+                    std::thread::sleep(std::time::Duration::from_millis(1));
+                }
+            });
+            ctx.sampler = Some(s);
+        }
         Js { ctx, prelude: Vec::new(), stop: None, begun, loader, console, start: Instant::now(), kept: Default::default(), images: Default::default(), outer: false, linked: HashMap::default(), engines: HashMap::default(), nav: None, scroll_to: None, url_change: None, history_go: None }
+    }
+
+    /// Print where scripts spent their time: the functions they were in, and how they got there.
+    pub fn print_samples(&self) {
+        let Some(s) = &self.ctx.sampler else { return };
+        let total: u32 = s.seen.values().sum();
+        let mut inner: HashMap<&str, u32> = HashMap::default();
+        for (at, n) in &s.seen {
+            *inner.entry(at.split(" < ").next().unwrap_or("")).or_insert(0) += n;
+        }
+        eprintln!("[trace] {total} samples of scripts");
+        let mut rows: Vec<_> = inner.into_iter().collect();
+        rows.sort_by(|a, b| b.1.cmp(&a.1));
+        for (at, n) in rows.iter().take(25) {
+            eprintln!("[trace]   {n:>6}  {at}");
+        }
+        let mut rows: Vec<_> = s.seen.iter().collect();
+        rows.sort_by(|a, b| b.1.cmp(a.1));
+        for (at, n) in rows.iter().take(12) {
+            eprintln!("[trace]   {n:>6}  {at}");
+        }
     }
 
     /// Run `f` with the DOM made available to scripts. Returns `f`'s result and whether the DOM changed.

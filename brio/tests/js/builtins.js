@@ -99,3 +99,10 @@
 {
   const i = new Int32Array(new SharedArrayBuffer(8)); same([Atomics.add(i, 0, 5), Atomics.sub(i, 0, 1), Atomics.or(i, 0, 3), Atomics.and(i, 0, 6), Atomics.xor(i, 0, 1), Atomics.exchange(i, 0, 9), Atomics.compareExchange(i, 0, 9, 1), Atomics.load(i, 0), Atomics.store(i, 1, 2), Atomics.isLockFree(4), Atomics.notify(i, 0, 1)], [0, 5, 4, 7, 6, 7, 9, 1, 2, true, 0]);
 }
+// Order for people.
+{
+  const order = (l, o) => [...l].sort((a, b) => a.localeCompare(b, undefined, o)).join(' ');
+  same([order(['b', 'a', 'B', 'A', 'á', '_', '1', 'aa']), order(['f10', 'f9', 'F2', 'f02', 'f1b']), order(['f10', 'f9', 'F2', 'f1b'], { numeric: true }), order(['é10', 'é9', 'e2'], { numeric: true })], ['_ 1 a A á aa b B', 'f02 f10 f1b F2 f9', 'f1b F2 f9 f10', 'e2 é9 é10']);
+  const c = (a, b, sensitivity, numeric) => a.localeCompare(b, 'en', { sensitivity, numeric });
+  same([c('a', 'A', 'base'), c('a', 'á', 'base'), c('a', 'á', 'accent'), c('a', 'A', 'accent'), c('a', 'A', 'case'), c('a', 'á', 'case'), c('01', '1', 'base', true), c('x007', 'x7a', 'base', true), c('é007', 'é7a', 'base', true)], [0, 0, -1, 0, -1, 0, 0, -1, -1]);
+}

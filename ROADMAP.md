@@ -104,8 +104,7 @@ password-manager content script) plus per-API unit tests.
   `:hover` / `:focus` / `:active`, `clip` and `clip-path: inset()`,
   sticky positioning, `line-clamp`, `text-overflow`, `display: contents`, logical properties.
 - Styles for scripts are computed on demand and redone only where a change can reach. Left: the
-  same for layout (a script that asks for a rectangle still lays the whole page out), and for
-  insertions and removals when a sheet uses `:has()` with structural pseudo-classes.
+  same for layout (a script that asks for a rectangle still lays the whole page out).
 - `:visited`, `::first-line`, `::first-letter`, `::placeholder`, `::selection`, `::marker`.
 - Counters (`counter-reset`, `counter-increment`, `counter()` in generated content).
 - Transforms with real depth: 3D ones are flattened, with no `perspective`.
