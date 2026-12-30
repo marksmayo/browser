@@ -680,7 +680,7 @@ impl<'a> Builder<'a> {
             let kids = std::mem::take(&mut b.children);
             let mut run: Vec<LBox> = Vec::new();
             let inline_parent = matches!(b.kind, Kind::Inline);
-            let mut close = |run: &mut Vec<LBox>, out: &mut Vec<LBox>, me: &Builder, st: &Rc<Style>| {
+            let close = |run: &mut Vec<LBox>, out: &mut Vec<LBox>, me: &Builder, st: &Rc<Style>| {
                 if !run.is_empty() {
                     let mut t = me.anon(st, if inline_parent { Display::InlineTable } else { Display::Table });
                     t.children = std::mem::take(run);
@@ -1348,7 +1348,7 @@ impl<'a> Lay<'a> {
             if root && own.any() {
                 h = h.max(own.bottom() - b.y);
             }
-            b.h = spec_h.unwrap_or(h);
+            b.h = spec_h.unwrap_or(h.max(0.0));
         }
         // min/max height
         let adj = if st.border_box { self.px_vextra(&st, cb_w) } else { 0.0 };

@@ -522,6 +522,7 @@ fn run_scripts(dom: &mut Dom, url: &Url, net: &mut Net, fonts: &mut Fonts, vw: f
         }
         if trace {
             eprintln!("[trace] {:.0} ms settling", ms(t));
+            crate::js::print_profile();
         }
     });
     (ms(t), live.then_some(js))

@@ -71,7 +71,7 @@ pub enum VAlignC {
     Pct(f32),
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Style {
     pub display: Display,
     pub position: Position,
@@ -1050,6 +1050,27 @@ pub struct StyleTree {
     pub styles: Vec<Option<Rc<Style>>>,
     pub before: HashMap<NodeId, Rc<Style>>,
     pub after: HashMap<NodeId, Rc<Style>>,
+    /// The elements with a declaration that says `inherit`: they follow any change to their parent.
+    pub explicit: std::collections::HashSet<NodeId>,
+}
+
+impl StyleTree {
+    /// Forget the styles of everything under `top`, and of `top` itself if asked.
+    pub fn forget(&mut self, dom: &Dom, top: NodeId, itself: bool) -> usize {
+        let mut stack: Vec<NodeId> = if itself { vec![top] } else { dom.nodes[top].children.clone() };
+        let mut count = 0;
+        while let Some(n) = stack.pop() {
+            count += 1;
+            if let Some(slot) = self.styles.get_mut(n) {
+                *slot = None;
+            }
+            self.before.remove(&n);
+            self.after.remove(&n);
+            self.explicit.remove(&n);
+            stack.extend(dom.nodes[n].children.iter().copied());
+        }
+        count
+    }
 }
 
 fn px_or_pct(v: &str) -> Option<Len> {
@@ -1347,69 +1368,251 @@ pub fn compute(dom: &Dom, author: &[Rc<Stylesheet>], vw: f32, vh: f32) -> StyleT
 
 /// Compute styles for the document rooted at `root` (the main document, or one held by a frame).
 pub fn compute_from(dom: &Dom, doc_root: NodeId, author: &[Rc<Stylesheet>], vw: f32, vh: f32) -> StyleTree {
-    let ua = UA_SHEET.with(|s| s.clone());
-    let mut index = Index::default();
-    let mut order = 0u64;
-    let mut layers = Vec::new();
-    index.add(&ua, 0, &mut order, &mut layers);
-    let mut local_init = crate::cssx::Vars::new();
-    let mut inherited_init = crate::cssx::Vars::new();
-    let mut local_names = std::collections::HashSet::new();
-    for s in author {
-        index.add(s, 2, &mut order, &mut layers);
-        for p in &s.properties {
-            if p.inherits {
-                if let Some(v) = &p.initial {
-                    inherited_init.insert(p.name.clone(), v.clone());
+    Engine::new(author, vw, vh).compute_all(dom, doc_root)
+}
+
+/// What the arguments of the :has() selectors in a set of sheets mention. A change elsewhere in
+/// the tree can only alter what such a selector matches if it involves one of these names.
+#[derive(Default)]
+pub struct HasDeps {
+    /// Is there any :has() at all?
+    pub any: bool,
+    /// Some argument has a part that names nothing, or counts siblings: any element may affect it.
+    pub wild: bool,
+    /// Some argument asks whether an element is :empty, which text decides too.
+    pub text: bool,
+    names: std::collections::HashSet<String>,
+}
+
+impl HasDeps {
+    fn selector(&mut self, sel: &Selector, inside: bool) {
+        for c in &sel.compounds {
+            self.compound(c, inside);
+        }
+    }
+
+    fn compound(&mut self, c: &Compound, inside: bool) {
+        if inside {
+            if c.tag.is_none() && c.id.is_none() && c.classes.is_empty() && c.attrs.is_empty() {
+                self.wild = true;
+            }
+            self.names.extend(c.tag.iter().map(|t| t.to_ascii_lowercase()));
+            self.names.extend(c.id.iter().map(|i| format!("#{i}")));
+            self.names.extend(c.classes.iter().map(|k| format!(".{k}")));
+            self.names.extend(c.attrs.iter().map(|a| format!("[{}", a.name.to_ascii_lowercase())));
+        }
+        for p in &c.pseudos {
+            match p {
+                Pseudo::Has(list) => {
+                    self.any = true;
+                    for (_, s) in list.iter() {
+                        self.selector(s, true);
+                    }
                 }
-            } else {
-                local_names.insert(p.name.clone());
-                if let Some(v) = &p.initial {
-                    local_init.insert(p.name.clone(), v.clone());
+                Pseudo::Is(list, _) | Pseudo::NotAny(list, _) => {
+                    for s in list.iter() {
+                        self.selector(s, inside);
+                    }
                 }
+                Pseudo::Not(inner) => self.compound(inner, inside),
+                Pseudo::Empty if inside => {
+                    self.wild = true;
+                    self.text = true;
+                }
+                Pseudo::FirstChild | Pseudo::LastChild | Pseudo::OnlyChild | Pseudo::FirstOfType | Pseudo::LastOfType | Pseudo::OnlyOfType | Pseudo::Nth(..) if inside => self.wild = true,
+                _ => {}
             }
         }
     }
 
-    let sizes = CONTAINER_SIZES.with(|c| c.borrow().clone());
-    let trace = std::env::var_os("BROWSER_TRACE").is_some();
-    let started = std::time::Instant::now();
-    let (mut t_match, mut t_cascade, mut n_cands, mut n_hits) = (0.0f64, 0.0f64, 0usize, 0usize);
-    if trace {
-        let total: usize = index.by_id.values().chain(index.by_class.values()).chain(index.by_tag.values()).map(|v| v.len()).sum();
-        eprintln!("[trace] style index: {} entries, {} universal, built in {:.0} ms", total + index.universal.len(), index.universal.len(), started.elapsed().as_secs_f64() * 1000.0);
+    /// Could a change to an element with this tag, id and classes alter what a :has() matches?
+    pub fn element(&self, e: &crate::dom::Element) -> bool {
+        // Scripts and metadata come and go without a rule caring, unless one names them.
+        let quiet = matches!(e.tag.as_str(), "script" | "meta" | "title" | "noscript" | "template" | "base");
+        self.any && ((self.wild && !quiet) || self.names.contains(e.tag.as_str()) || e.id.as_ref().is_some_and(|i| self.names.contains(&format!("#{i}"))) || e.classes.iter().any(|k| self.names.contains(&format!(".{k}"))) || e.attrs.iter().any(|(k, _)| k != "class" && k != "id" && k != "style" && self.names.contains(&format!("[{k}"))))
     }
-    let mut tree = StyleTree { styles: (0..dom.nodes.len()).map(|_| None).collect(), before: HashMap::new(), after: HashMap::new() };
-    let mut root = Style::initial();
-    root.vars = Rc::new(inherited_init.clone());
-    let mut cx = Ctx { root_font: 16.0, vw, vh, local_init: Rc::new(local_init), inherited_init, local_names };
-    let root_style = Rc::new(root);
-    let mut inline_decls: Vec<Decl>;
-    let mut hint_decls: Vec<Decl> = Vec::new();
 
-    // Document order guarantees parents are styled before children. A node is seen twice: to be
-    // styled, and again (marked) when its subtree is done, to leave the set of ancestors.
-    const LEAVE: usize = 1 << (usize::BITS - 1);
-    let mut ancestors = Ancestors::new();
-    // Selectors may look past the root of a frame's document, where the set knows nothing.
-    let filter = doc_root == Dom::ROOT;
-    let mut stack: Vec<NodeId> = dom.nodes[doc_root].children.iter().rev().copied().collect();
-    while let Some(node) = stack.pop() {
-        if node & LEAVE != 0 {
-            if let Some(e) = dom.element(node & !LEAVE) {
-                ancestors.change(e, false);
-            }
-            continue;
+    /// Could changing this attribute from `old` to `new` alter what a :has() matches?
+    pub fn attribute(&self, name: &str, old: &str, new: &str) -> bool {
+        // A part that names nothing looks at structure and state, which no other attribute changes.
+        if !self.any {
+            return false;
         }
-        let Some(e) = dom.element(node) else { continue };
+        match name {
+            "class" => {
+                let (a, b): (Vec<&str>, Vec<&str>) = (old.split_ascii_whitespace().collect(), new.split_ascii_whitespace().collect());
+                a.iter().filter(|k| !b.contains(k)).chain(b.iter().filter(|k| !a.contains(k))).any(|k| self.names.contains(&format!(".{k}")))
+            }
+            "id" => self.names.contains(&format!("#{old}")) || self.names.contains(&format!("#{new}")),
+            // These drive pseudo-classes (:checked, :disabled, :link and the like) that carry no name.
+            "checked" | "disabled" | "required" | "readonly" | "href" | "open" | "selected" | "value" | "type" | "lang" | "min" | "max" | "pattern" => true,
+            _ => self.names.contains(&format!("[{name}")),
+        }
+    }
+}
+
+/// The rules of a set of sheets, indexed and ready to style elements: a whole document at once,
+/// or one element at a time as a script asks about them.
+pub struct Engine {
+    index: Index<'static>,
+    /// Keeps alive what the index points into.
+    sheets: Vec<Rc<Stylesheet>>,
+    cx: Ctx,
+    root_style: Rc<Style>,
+    sizes: HashMap<NodeId, (f32, f32)>,
+    pub viewport: (f32, f32),
+    pub has: HasDeps,
+    /// How far a change to each name a selector mentions can reach (see `reach`).
+    names: HashMap<String, u8>,
+}
+
+/// A change to a name restyles: only the element that carries it,
+const REACH_SELF: u8 = 1;
+/// the elements under it too,
+const REACH_UNDER: u8 = 2;
+/// or its later siblings and what is under them as well.
+const REACH_SIBLINGS: u8 = 3;
+
+fn note_selector(names: &mut HashMap<String, u8>, sel: &Selector, outer: u8) {
+    let last = sel.compounds.len() - 1;
+    for (i, c) in sel.compounds.iter().enumerate() {
+        let reach = if i == last {
+            REACH_SELF
+        } else if matches!(sel.combs[i], Comb::Next | Comb::Later) {
+            REACH_SIBLINGS
+        } else {
+            REACH_UNDER
+        };
+        note_compound(names, c, reach.max(outer));
+    }
+}
+
+fn note_compound(names: &mut HashMap<String, u8>, c: &Compound, reach: u8) {
+    let keys = c.id.iter().map(|i| format!("#{i}")).chain(c.classes.iter().map(|k| format!(".{k}"))).chain(c.attrs.iter().map(|a| format!("[{}", a.name.to_ascii_lowercase())));
+    for k in keys {
+        let slot = names.entry(k).or_insert(0);
+        *slot = (*slot).max(reach);
+    }
+    for p in &c.pseudos {
+        match p {
+            Pseudo::Is(list, _) | Pseudo::NotAny(list, _) => list.iter().for_each(|s| note_selector(names, s, reach)),
+            Pseudo::Not(inner) => note_compound(names, inner, reach),
+            _ => {}
+        }
+    }
+}
+
+impl Engine {
+    pub fn new(author: &[Rc<Stylesheet>], vw: f32, vh: f32) -> Engine {
+        let mut sheets = vec![UA_SHEET.with(|s| s.clone())];
+        sheets.extend(author.iter().cloned());
+        let mut index = Index::default();
+        let mut has = HasDeps::default();
+        let mut names = HashMap::new();
+        let mut order = 0u64;
+        let mut layers = Vec::new();
+        let mut local_init = crate::cssx::Vars::new();
+        let mut inherited_init = crate::cssx::Vars::new();
+        let mut local_names = std::collections::HashSet::new();
+        for (i, s) in sheets.iter().enumerate() {
+            // SAFETY: a sheet is never changed once parsed, it lives on the heap behind its Rc, and
+            // the engine holds that Rc for as long as it holds the index.
+            let s: &'static Stylesheet = unsafe { &*Rc::as_ptr(s) };
+            index.add(s, if i == 0 { 0 } else { 2 }, &mut order, &mut layers);
+            for sel in s.rules.iter().flat_map(|r| &r.selectors) {
+                has.selector(sel, false);
+                note_selector(&mut names, sel, 0);
+            }
+            if i == 0 {
+                continue;
+            }
+            for p in &s.properties {
+                if p.inherits {
+                    if let Some(v) = &p.initial {
+                        inherited_init.insert(p.name.clone(), v.clone());
+                    }
+                } else {
+                    local_names.insert(p.name.clone());
+                    if let Some(v) = &p.initial {
+                        local_init.insert(p.name.clone(), v.clone());
+                    }
+                }
+            }
+        }
+        let mut root = Style::initial();
+        root.vars = Rc::new(inherited_init.clone());
+        let cx = Ctx { root_font: 16.0, vw, vh, local_init: Rc::new(local_init), inherited_init, local_names };
+        Engine { index, sheets, cx, root_style: Rc::new(root), sizes: CONTAINER_SIZES.with(|c| c.borrow().clone()), viewport: (vw, vh), has, names }
+    }
+
+    /// Was the engine built from exactly these sheets?
+    pub fn is_for(&self, author: &[Rc<Stylesheet>], vw: f32, vh: f32) -> bool {
+        self.viewport == (vw, vh) && CONTAINER_SIZES.with(|c| *c.borrow() == self.sizes) && self.sheets.len() == author.len() + 1 && self.sheets[1..].iter().zip(author).all(|(a, b)| Rc::ptr_eq(a, b))
+    }
+
+    /// How far changing an attribute from `old` to `new` reaches: 1 for the element alone,
+    /// 2 for what is under it too, 3 for its later siblings as well.
+    pub fn reach(&self, name: &str, old: &str, new: &str) -> u8 {
+        let of = |key: String| self.names.get(&key).copied().unwrap_or(REACH_SELF);
+        match name {
+            "style" => REACH_SELF,
+            "class" => {
+                let (a, b): (Vec<&str>, Vec<&str>) = (old.split_ascii_whitespace().collect(), new.split_ascii_whitespace().collect());
+                a.iter().filter(|k| !b.contains(k)).chain(b.iter().filter(|k| !a.contains(k))).map(|k| of(format!(".{k}"))).max().unwrap_or(REACH_SELF)
+            }
+            "id" => of(format!("#{old}")).max(of(format!("#{new}"))),
+            // These drive pseudo-classes that carry no name, wherever in a selector they stand.
+            "checked" | "disabled" | "required" | "readonly" | "href" | "open" | "selected" | "value" | "type" | "lang" | "dir" | "min" | "max" | "pattern" => REACH_SIBLINGS,
+            _ => of(format!("[{name}")),
+        }
+    }
+
+    /// Style `node` again after a change that reaches no further than itself. What is under it
+    /// keeps its styles unless something they inherit came out different.
+    pub fn restyle(&mut self, dom: &Dom, tree: &mut StyleTree, node: NodeId) {
+        let Some(old) = tree.styles.get_mut(node).and_then(|s| s.take()) else {
+            // Never styled, so neither is anything under it.
+            return;
+        };
+        tree.explicit.remove(&node);
+        self.style_node(dom, tree, node, None);
+        let Some(new) = tree.styles[node].clone() else { return };
+        if *old == *new {
+            return;
+        }
+        let hidden = |s: &Style| s.display == Display::None;
+        if hidden(&old) != hidden(&new) || old.container_type != new.container_type || old.container_name != new.container_name || Style::inherit(&old) != Style::inherit(&new) {
+            tree.forget(dom, node, false);
+            return;
+        }
+        // Only children that ask to inherit what is not inherited can tell the difference.
+        for c in dom.nodes[node].children.clone() {
+            if tree.explicit.contains(&c) {
+                self.restyle(dom, tree, c);
+            }
+        }
+    }
+
+    pub fn empty_tree(dom: &Dom) -> StyleTree {
+        StyleTree { styles: (0..dom.nodes.len()).map(|_| None).collect(), before: HashMap::new(), after: HashMap::new(), explicit: Default::default() }
+    }
+
+    /// Style one element, whose parent is already styled. `ancestors`, when given, is the set of
+    /// names on the elements above it, which rules out most selectors without walking the tree.
+    fn style_node(&mut self, dom: &Dom, tree: &mut StyleTree, node: NodeId, ancestors: Option<&Ancestors>) {
+        let Some(e) = dom.element(node) else { return };
+        if tree.styles.len() < dom.nodes.len() {
+            tree.styles.resize(dom.nodes.len(), None);
+        }
         let parent_el = parent_element(dom, node);
-        let parent: Rc<Style> = parent_el.and_then(|p| tree.styles[p].clone()).unwrap_or_else(|| root_style.clone());
+        let parent: Rc<Style> = parent_el.and_then(|p| tree.styles[p].clone()).unwrap_or_else(|| self.root_style.clone());
         if parent_el.is_some() && parent.display == Display::None {
             // Nothing under display:none generates boxes.
             tree.styles[node] = Some(parent.clone());
-            continue;
+            return;
         }
 
+        let index = &self.index;
         let mut cands: Vec<&Entry> = Vec::new();
         if let Some(id) = &e.id {
             if let Some(v) = index.by_id.get(id.as_str()) {
@@ -1425,42 +1628,42 @@ pub fn compute_from(dom: &Dom, doc_root: NodeId, author: &[Rc<Stylesheet>], vw: 
             cands.extend(v);
         }
         cands.extend(&index.universal);
-        n_cands += cands.len();
-        let t0 = std::time::Instant::now();
         let mut hit: Vec<&Entry> = cands
             .into_iter()
-            .filter(|en| !filter || ancestors.may_have(en.need))
+            .filter(|en| ancestors.is_none_or(|a| a.may_have(en.need)))
             .filter(|en| matches(dom, node, en.sel, en.sel.compounds.len() - 1))
-            .filter(|en| en.container.is_none_or(|qs| containers_match(dom, &tree, node, qs, &sizes)))
+            .filter(|en| en.container.is_none_or(|qs| containers_match(dom, tree, node, qs, &self.sizes)))
             .collect();
         hit.sort_by_key(|en| en.key);
         hit.dedup_by_key(|en| en.key);
-        n_hits += hit.len();
-        t_match += t0.elapsed().as_secs_f64();
-        let t0 = std::time::Instant::now();
 
-        hint_decls.clear();
+        let mut hint_decls: Vec<Decl> = Vec::new();
         hints(dom, node, e, &mut hint_decls);
-        inline_decls = e.attr("style").map(|s| parse_declarations(&tokenize(s))).unwrap_or_default();
+        let inline_decls = e.attr("style").map(|s| parse_declarations(&tokenize(s))).unwrap_or_default();
 
         let matched = build(&hit, PseudoEl::None, &hint_decls, &inline_decls);
+        if matched.iter().any(|(d, _)| matches!(d.1, Val::Inherit)) {
+            tree.explicit.insert(node);
+        }
         let mut st = Style::inherit(&parent);
-        st.local_vars = cx.local_init.clone();
-        cascade(&mut st, &parent, &matched, &cx);
+        st.local_vars = self.cx.local_init.clone();
+        cascade(&mut st, &parent, &matched, &self.cx);
         let is_root = parent_el.is_none();
         finish(&mut st, is_root);
         if is_root {
-            cx.root_font = st.font_size;
+            self.cx.root_font = st.font_size;
         }
         let st = Rc::new(st);
 
+        tree.before.remove(&node);
+        tree.after.remove(&node);
         if st.display != Display::None {
             for which in [PseudoEl::Before, PseudoEl::After] {
                 if hit.iter().any(|en| en.sel.pseudo_el == which) {
                     let m = build(&hit, which, &[], &[]);
                     let mut ps = Style::inherit(&st);
-                    ps.local_vars = cx.local_init.clone();
-                    cascade(&mut ps, &st, &m, &cx);
+                    ps.local_vars = self.cx.local_init.clone();
+                    cascade(&mut ps, &st, &m, &self.cx);
                     finish(&mut ps, false);
                     if ps.content.is_some() && ps.display != Display::None {
                         let map = if which == PseudoEl::Before { &mut tree.before } else { &mut tree.after };
@@ -1470,15 +1673,61 @@ pub fn compute_from(dom: &Dom, doc_root: NodeId, author: &[Rc<Stylesheet>], vw: 
             }
         }
         tree.styles[node] = Some(st);
-        if filter && !dom.nodes[node].children.is_empty() {
-            ancestors.change(e, true);
-            stack.push(node | LEAVE);
+    }
+
+    /// Style a whole document.
+    pub fn compute_all(&mut self, dom: &Dom, doc_root: NodeId) -> StyleTree {
+        let mut tree = Engine::empty_tree(dom);
+        self.fill(dom, &mut tree, doc_root);
+        tree
+    }
+
+    /// Style every element under `top` that has no style yet (the root of a document, or an element).
+    pub fn fill(&mut self, dom: &Dom, tree: &mut StyleTree, top: NodeId) {
+        let trace = std::env::var("BROWSER_TRACE").is_ok_and(|v| v == "2");
+        let started = std::time::Instant::now();
+        // Document order guarantees parents are styled before children. A node is seen twice: to be
+        // styled, and again (marked) when its subtree is done, to leave the set of ancestors.
+        const LEAVE: usize = 1 << (usize::BITS - 1);
+        let mut ancestors = Ancestors::new();
+        // Selectors may look past the root of a frame's document, where the set knows nothing.
+        let filter = top == Dom::ROOT;
+        let mut stack: Vec<NodeId> = dom.nodes[top].children.iter().rev().copied().collect();
+        while let Some(node) = stack.pop() {
+            if node & LEAVE != 0 {
+                if let Some(e) = dom.element(node & !LEAVE) {
+                    ancestors.change(e, false);
+                }
+                continue;
+            }
+            let Some(e) = dom.element(node) else { continue };
+            if tree.styles.get(node).is_none_or(|s| s.is_none()) {
+                self.style_node(dom, tree, node, filter.then_some(&ancestors));
+            }
+            if filter && !dom.nodes[node].children.is_empty() {
+                ancestors.change(e, true);
+                stack.push(node | LEAVE);
+            }
+            stack.extend(dom.nodes[node].children.iter().rev().copied());
         }
-        stack.extend(dom.nodes[node].children.iter().rev().copied());
-        t_cascade += t0.elapsed().as_secs_f64();
+        if trace {
+            eprintln!("[trace] style: {:.0} ms", started.elapsed().as_secs_f64() * 1000.0);
+        }
     }
-    if trace {
-        eprintln!("[trace] style: {:.0} ms total, matching {:.0} ms ({} candidates, {} hits), cascade {:.0} ms", started.elapsed().as_secs_f64() * 1000.0, t_match * 1000.0, n_cands, n_hits, t_cascade * 1000.0);
+
+    /// Make sure `node` has a style, styling only it and the elements above it.
+    pub fn ensure(&mut self, dom: &Dom, tree: &mut StyleTree, node: NodeId) {
+        let mut chain = Vec::new();
+        let mut at = Some(node);
+        while let Some(n) = at {
+            if dom.element(n).is_none() || tree.styles.get(n).is_some_and(|s| s.is_some()) {
+                break;
+            }
+            chain.push(n);
+            at = dom.nodes[n].parent;
+        }
+        for n in chain.into_iter().rev() {
+            self.style_node(dom, tree, n, None);
+        }
     }
-    tree
 }

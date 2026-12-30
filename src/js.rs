@@ -32,6 +32,10 @@ struct Host {
     start: Instant,
     /// Computed styles of the document rooted at the given node, valid until the next mutation.
     styles: HashMap<NodeId, StyleTree>,
+    /// The indexed rules behind each document's styles, kept while its sheets stay the same.
+    engines: HashMap<NodeId, style::Engine>,
+    /// The documents whose every element is styled, not only the ones a script asked about.
+    complete: std::collections::HashSet<NodeId>,
     /// The frame element each loaded frame document belongs to.
     frames: HashMap<NodeId, NodeId>,
     /// Linked stylesheets already fetched, by URL.
@@ -49,9 +53,137 @@ struct Host {
 }
 
 impl Host {
+    /// Is the node in a document (and not in a tree a script is still putting together)?
+    fn connected(&self, n: NodeId) -> bool {
+        let mut root = n;
+        while let Some(p) = self.dom.nodes[root].parent {
+            root = p;
+        }
+        matches!(self.dom.nodes[root].data, NodeData::Document)
+    }
+
+    fn note(&self, what: &str, n: NodeId, detail: &str) {
+        if std::env::var_os("BROWSER_TRACE").is_some() {
+            let parent = self.dom.nodes[n].parent.map(|p| self.dom.tag(p).to_string()).unwrap_or_default();
+            WHY.with(|w| *w.borrow_mut() = format!("{what} {detail} on <{}> in <{parent}>{}", self.dom.tag(n), if self.connected(n) { "" } else { " (detached)" }));
+        }
+    }
+
+    /// A script changed part of a document. Forget the styles that could now be different:
+    /// those of `top` and of everything under it. Styles elsewhere stay as they were.
+    fn invalidate(&mut self, top: NodeId) {
+        self.dirty = true;
+        let mut root = top;
+        while let Some(p) = self.dom.nodes[root].parent {
+            root = p;
+        }
+        if !matches!(self.dom.nodes[root].data, NodeData::Document) {
+            // A tree that is not in any document is not shown, and has no styles to forget.
+            return;
+        }
+        self.layouts.clear();
+        // A frame's size may hang on a style of this document.
+        self.styles.retain(|r, _| *r == root);
+        self.complete.clear();
+        let Some(tree) = self.styles.get_mut(&root) else { return };
+        let count = tree.forget(&self.dom, top, true);
+        if count > 500 && std::env::var_os("BROWSER_TRACE").is_some() {
+            eprintln!("[trace] {count} styles to redo: {}", WHY.with(|w| w.borrow().clone()));
+        }
+    }
+
+    /// The element whose subtree holds everything a change to `n` (its attributes, or its being
+    /// added or removed) can restyle: its parent, since rules reach siblings and descendants.
+    fn scope_of(&self, n: NodeId) -> NodeId {
+        match self.dom.nodes[n].parent {
+            Some(p) if self.dom.element(p).is_some() => p,
+            _ => n,
+        }
+    }
+
+    /// Can a :has() selector somewhere see `n` or anything under it? Then no style is safe.
+    fn seen_by_has(&self, n: NodeId) -> bool {
+        let mut root = n;
+        while let Some(p) = self.dom.nodes[root].parent {
+            root = p;
+        }
+        let Some(engine) = self.engines.get(&root) else { return false };
+        if !engine.has.any {
+            return false;
+        }
+        let mut stack = vec![n];
+        while let Some(k) = stack.pop() {
+            match &self.dom.nodes[k].data {
+                NodeData::Element(e) if engine.has.element(e) => return true,
+                // Text matters only to :empty.
+                NodeData::Text(_) if engine.has.text => return true,
+                _ => {}
+            }
+            stack.extend(self.dom.nodes[k].children.iter().copied());
+        }
+        false
+    }
+
+    /// Does `n`, or anything under it, bring style rules with it?
+    fn holds_sheet(&self, n: NodeId) -> bool {
+        let is_sheet = |k: NodeId| self.dom.element(k).is_some_and(|e| e.tag == "style" || e.tag == "link");
+        is_sheet(n) || self.dom.nodes[n].parent.is_some_and(is_sheet) || self.dom.descendants(n).into_iter().any(is_sheet)
+    }
+
+    /// An attribute of `n` changed.
+    fn attr_changed(&mut self, n: NodeId, name: &str, old: &str, new: &str, had: bool) {
+        if had && old == new {
+            return;
+        }
+        if !self.connected(n) {
+            self.dirty = true;
+            return;
+        }
+        let mut root = n;
+        while let Some(p) = self.dom.nodes[root].parent {
+            root = p;
+        }
+        let sheet = self.dom.element(n).is_some_and(|e| e.tag == "style" || e.tag == "link");
+        let seen = self.engines.get(&root).is_some_and(|e| name != "style" && e.has.attribute(name, old, new));
+        if sheet || seen {
+            self.touch();
+            return;
+        }
+        match self.engines.get(&root).map_or(3, |e| e.reach(name, old, new)) {
+            1 => {
+                // The element alone can match differently; what is under it follows only if
+                // something it hands down changes.
+                self.dirty = true;
+                self.layouts.clear();
+                self.styles.retain(|r, _| *r == root);
+                self.complete.clear();
+                if let (Some(engine), Some(tree)) = (self.engines.get_mut(&root), self.styles.get_mut(&root)) {
+                    engine.restyle(&self.dom, tree, n);
+                }
+            }
+            2 => self.invalidate(n),
+            _ => self.invalidate(self.scope_of(n)),
+        }
+    }
+
+    /// `n` was put into the tree, or is about to be taken out of it.
+    fn tree_changed(&mut self, n: NodeId) {
+        if !self.connected(n) {
+            self.dirty = true;
+        } else if self.holds_sheet(n) || self.seen_by_has(n) {
+            self.touch();
+        } else {
+            self.invalidate(self.scope_of(n));
+        }
+    }
+
     fn touch(&mut self) {
         self.dirty = true;
+        if std::env::var_os("BROWSER_TRACE").is_some() && !self.styles.is_empty() {
+            eprintln!("[trace] styles dropped: {}", WHY.with(|w| w.borrow().clone()));
+        }
         self.styles.clear();
+        self.complete.clear();
         self.layouts.clear();
     }
 
@@ -87,10 +219,9 @@ impl Host {
             root = p;
         }
         if !self.layouts.contains_key(&root) {
-            // Computing a style fills the cache for the whole document.
-            let first = self.dom.nodes[root].children.iter().copied().find(|&c| self.dom.element(c).is_some())?;
-            self.style_of(first)?;
+            self.style_all(root)?;
             let (vw, vh) = self.viewport_of(root);
+            let t = Instant::now();
             let images = HashMap::new();
             let tree = self.styles.get(&root)?;
             let builder = crate::layout::Builder { dom: &self.dom, styles: tree, images: &images };
@@ -99,6 +230,9 @@ impl Host {
                 // SAFETY: the pointer is set by `Js::enter`, which holds the unique borrow for the whole call.
                 let fonts = unsafe { &mut *self.fonts };
                 crate::layout::Lay::new(fonts, vw, vh).layout_root(r);
+            }
+            if std::env::var_os("BROWSER_TRACE").is_some() {
+                eprintln!("[trace] layout for a script: {:.0} ms", t.elapsed().as_secs_f64() * 1000.0);
             }
             self.layouts.insert(root, lbox);
         }
@@ -115,6 +249,8 @@ impl Host {
             return None;
         }
         if !self.styles.contains_key(&root) {
+            // Scripts ask about one element, change something and ask again: only the element
+            // asked about and those above it are styled, until a layout needs them all.
             let (vw, vh) = self.viewport_of(root);
             css::set_media_viewport(vw, vh);
             let mut sheets = Vec::new();
@@ -124,9 +260,18 @@ impl Host {
                     continue;
                 }
                 if el.tag == "style" {
+                    // Parsed once for each text and viewport: scripts ask for styles again after every change they make.
                     let text = self.dom.sheet_text(e);
-                    let base = self.base.clone();
-                    crate::page::load_sheet(&text, &base, self.net(), &mut sheets, 0);
+                    let mut h = std::collections::hash_map::DefaultHasher::new();
+                    std::hash::Hash::hash(&(text.as_str(), vw.to_bits(), vh.to_bits()), &mut h);
+                    let key = format!("inline:{:x}", std::hash::Hasher::finish(&h));
+                    if !self.linked.contains_key(&key) {
+                        let mut out = Vec::new();
+                        let base = self.base.clone();
+                        crate::page::load_sheet(&text, &base, self.net(), &mut out, 0);
+                        self.linked.insert(key.clone(), out);
+                    }
+                    sheets.extend(self.linked[&key].iter().cloned());
                 } else if el.tag == "link" && el.attr("rel").is_some_and(|r| r.to_ascii_lowercase().split_ascii_whitespace().any(|r| r == "stylesheet")) {
                     if let Some(css) = self.dom.sheet_override(e).map(|c| c.to_string()) {
                         let base = self.base.clone();
@@ -146,11 +291,31 @@ impl Host {
                     sheets.extend(self.linked[u.as_str()].iter().cloned());
                 }
             }
-            let tree = style::compute_from(&self.dom, root, &sheets, vw, vh);
-            self.styles.insert(root, tree);
+            if !self.engines.get(&root).is_some_and(|e| e.is_for(&sheets, vw, vh)) {
+                self.engines.insert(root, style::Engine::new(&sheets, vw, vh));
+            }
+            self.styles.insert(root, style::Engine::empty_tree(&self.dom));
+            self.complete.remove(&root);
             css::set_media_viewport(self.viewport.0, self.viewport.1);
         }
-        self.styles.get(&root).and_then(|t| t.styles[n].clone())
+        let (engine, tree) = (self.engines.get_mut(&root)?, self.styles.get_mut(&root)?);
+        engine.ensure(&self.dom, tree, n);
+        tree.styles.get(n).cloned().flatten()
+    }
+
+    /// Style every element of a document, as a layout needs.
+    fn style_all(&mut self, root: NodeId) -> Option<()> {
+        let first = self.dom.nodes[root].children.iter().copied().find(|&c| self.dom.element(c).is_some())?;
+        self.style_of(first)?;
+        if self.complete.insert(root) {
+            let t = Instant::now();
+            let (engine, tree) = (self.engines.get_mut(&root)?, self.styles.get_mut(&root)?);
+            engine.fill(&self.dom, tree, root);
+            if std::env::var_os("BROWSER_TRACE").is_some() {
+                eprintln!("[trace] script asked for a layout; styles took {:.0} ms", t.elapsed().as_secs_f64() * 1000.0);
+            }
+        }
+        Some(())
     }
 }
 
@@ -241,6 +406,28 @@ fn computed(st: &Style, prop: &str) -> Option<String> {
     })
 }
 
+thread_local! {
+    /// Calls and seconds spent in each native function, when tracing.
+    static PROFILE: std::cell::RefCell<HashMap<&'static str, (u64, f64)>> = std::cell::RefCell::new(HashMap::new());
+}
+
+/// Print where scripts spent their time inside the browser, slowest first.
+pub fn print_profile() {
+    PROFILE.with(|p| {
+        let mut rows: Vec<(&str, u64, f64)> = p.borrow().iter().map(|(k, v)| (*k, v.0, v.1)).collect();
+        rows.sort_by(|a, b| b.2.total_cmp(&a.2));
+        let total: f64 = rows.iter().map(|r| r.2).sum();
+        eprintln!("[trace] {:.0} ms inside natives (nested calls count twice)", total * 1000.0);
+        for (name, calls, secs) in rows.iter().take(14) {
+            eprintln!("[trace]   {:>7.0} ms {:>8} calls  {name}", secs * 1000.0, calls);
+        }
+    });
+}
+
+thread_local! {
+    /// The last change a script made to the document, for the trace.
+    static WHY: std::cell::RefCell<String> = const { std::cell::RefCell::new(String::new()) };
+}
 /// Print console output and uncaught script errors to stderr.
 pub static CONSOLE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 /// Set by `--no-script`: pages are rendered without running their scripts.
@@ -262,6 +449,7 @@ pub struct Js {
     console: bool,
     start: Instant,
     frames: HashMap<NodeId, NodeId>,
+    engines: HashMap<NodeId, style::Engine>,
     linked: HashMap<String, Vec<Rc<Stylesheet>>>,
     /// A navigation a script asked for, until the window takes it.
     pub nav: Option<Url>,
@@ -539,7 +727,8 @@ fn natives() -> Vec<(&'static str, Native)> {
             host(|h| {
                 if let NodeData::Text(t) | NodeData::Comment(t) = &mut h.dom.nodes[n].data {
                     *t = text;
-                    h.touch();
+                    h.note("setData", n, "");
+                    h.tree_changed(n);
                 }
             });
         }
@@ -556,12 +745,18 @@ fn natives() -> Vec<(&'static str, Native)> {
         if let Some(n) = id_arg(a, 0) {
             host(|h| {
                 if let NodeData::Element(e) = &mut h.dom.nodes[n].data {
-                    match e.attrs.iter_mut().find(|(k, _)| *k == name) {
-                        Some(slot) => slot.1 = value,
-                        None => e.attrs.push((name, value)),
-                    }
+                    let mut had = true;
+                    let old = match e.attrs.iter_mut().find(|(k, _)| *k == name) {
+                        Some(slot) => std::mem::replace(&mut slot.1, value.clone()),
+                        None => {
+                            had = false;
+                            e.attrs.push((name.clone(), value.clone()));
+                            String::new()
+                        }
+                    };
                     e.refresh();
-                    h.touch();
+                    h.note("setAttr", n, &name);
+                    h.attr_changed(n, &name, &old, &value, had);
                 }
             });
         }
@@ -572,9 +767,11 @@ fn natives() -> Vec<(&'static str, Native)> {
         if let Some(n) = id_arg(a, 0) {
             host(|h| {
                 if let NodeData::Element(e) = &mut h.dom.nodes[n].data {
+                    let Some(old) = e.attr(&name).map(|v| v.to_string()) else { return };
                     e.attrs.retain(|(k, _)| *k != name);
                     e.refresh();
-                    h.touch();
+                    h.note("removeAttr", n, &name);
+                    h.attr_changed(n, &name, &old, "", false);
                 }
             });
         }
@@ -610,20 +807,24 @@ fn natives() -> Vec<(&'static str, Native)> {
         let (Some(p), Some(c)) = (id_arg(a, 0), id_arg(a, 1)) else { return Ok(JsValue::undefined()) };
         let before = id_arg(a, 2);
         host(|h| {
+            // A move also changes the place it leaves.
+            h.tree_changed(c);
             detach(&mut h.dom, c);
             let kids = &mut h.dom.nodes[p].children;
             let at = before.and_then(|b| kids.iter().position(|&k| k == b)).unwrap_or(kids.len());
             kids.insert(at, c);
             h.dom.nodes[c].parent = Some(p);
-            h.touch();
+            h.note("insert", c, "");
+            h.tree_changed(c);
         });
         Ok(JsValue::undefined())
     }));
     v.push(("__remove", |_, a, _| {
         if let Some(c) = id_arg(a, 0) {
             host(|h| {
+                h.note("remove", c, "");
+                h.tree_changed(c);
                 detach(&mut h.dom, c);
-                h.touch();
             });
         }
         Ok(JsValue::undefined())
@@ -867,10 +1068,14 @@ fn natives() -> Vec<(&'static str, Native)> {
             _ => Vec::new(),
         };
         let binary = a.get(4).is_some_and(|v| v.to_boolean());
+        let t = Instant::now();
         let res = host(|h| {
             let url = h.base.join(rel.trim()).ok()?;
             h.net().request(&url, &method, &headers, body.as_deref()).ok()
         });
+        if std::env::var_os("BROWSER_TRACE").is_some() {
+            eprintln!("[trace] script fetch: {:.0} ms {method} {}", t.elapsed().as_secs_f64() * 1000.0, rel.chars().take(100).collect::<String>());
+        }
         Ok(match res {
             Some(r) => {
                 let body = if binary { byte_string(&r.bytes) } else { s(&decode_text(&r.bytes, &r.content_type)) };
@@ -912,6 +1117,8 @@ fn natives() -> Vec<(&'static str, Native)> {
     }));
     // __media(query) -> whether a media query list matches the window
     v.push(("__media", |_, a, ctx| Ok(JsValue::from(css::media_attr_matches(&str_arg(a, 0, ctx)?)))));
+    // __cssSupports(condition) -> whether an @supports condition holds
+    v.push(("__cssSupports", |_, a, ctx| Ok(JsValue::from(crate::cssx::supports(&css::tokenize(&str_arg(a, 0, ctx)?))))));
     // __random(n) -> n random bytes as a byte string
     v.push(("__random", |_, a, ctx| {
         let n = a.first().map(|v| v.to_number(ctx)).transpose()?.unwrap_or(0.0).clamp(0.0, 65536.0) as usize;
@@ -971,21 +1178,40 @@ impl Js {
         let mut ctx = Context::default();
         // A page that never stops looping must not hang the browser.
         ctx.runtime_limits_mut().set_loop_iteration_limit(200_000_000);
+        let profile = std::env::var_os("BROWSER_TRACE").is_some();
         for (name, f) in natives() {
-            let _ = ctx.register_global_callable(JsString::from(name), 0, NativeFunction::from_fn_ptr(f));
+            let native = if profile {
+                // Time what the page's scripts spend inside the browser, by entry point.
+                NativeFunction::from_copy_closure(move |this, args, ctx| {
+                    let t = Instant::now();
+                    let r = f(this, args, ctx);
+                    let spent = t.elapsed().as_secs_f64();
+                    PROFILE.with(|p| {
+                        let mut p = p.borrow_mut();
+                        let slot = p.entry(name).or_insert((0, 0.0));
+                        slot.0 += 1;
+                        slot.1 += spent;
+                    });
+                    r
+                })
+            } else {
+                NativeFunction::from_fn_ptr(f)
+            };
+            let _ = ctx.register_global_callable(JsString::from(name), 0, native);
         }
-        Js { ctx, console, start: Instant::now(), frames: HashMap::new(), linked: HashMap::new(), nav: None, scroll_to: None, url_change: None, history_go: None }
+        Js { ctx, console, start: Instant::now(), frames: HashMap::new(), linked: HashMap::new(), engines: HashMap::new(), nav: None, scroll_to: None, url_change: None, history_go: None }
     }
 
     /// Run `f` with the DOM made available to scripts. Returns `f`'s result and whether the DOM changed.
     pub fn enter<R>(&mut self, dom: &mut Dom, net: &mut Net, fonts: &mut crate::font::Fonts, base: &Url, viewport: (f32, f32), f: impl FnOnce(&mut Js) -> R) -> (R, bool) {
-        let state = Host { dom: std::mem::replace(dom, Dom::new()), net, fonts, layouts: HashMap::new(), base: base.clone(), viewport, console: self.console, dirty: false, start: self.start, styles: HashMap::new(), frames: std::mem::take(&mut self.frames), linked: std::mem::take(&mut self.linked), nav: None, scroll_to: None, url_change: None, history_go: None };
+        let state = Host { dom: std::mem::replace(dom, Dom::new()), net, fonts, layouts: HashMap::new(), base: base.clone(), viewport, console: self.console, dirty: false, start: self.start, styles: HashMap::new(), engines: std::mem::take(&mut self.engines), complete: Default::default(), frames: std::mem::take(&mut self.frames), linked: std::mem::take(&mut self.linked), nav: None, scroll_to: None, url_change: None, history_go: None };
         HOST.with(|h| *h.borrow_mut() = Some(state));
         let out = f(self);
         let state = HOST.with(|h| h.borrow_mut().take()).expect("script host vanished");
         *dom = state.dom;
         self.frames = state.frames;
         self.linked = state.linked;
+        self.engines = state.engines;
         if state.nav.is_some() {
             self.nav = state.nav;
         }

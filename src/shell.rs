@@ -5,9 +5,8 @@
 
 use crate::css::Color;
 use crate::font::Fonts;
-use crate::net::Net;
-use crate::page::Page;
 use crate::paint::Canvas;
+use crate::tabhost::{Cmd, Frame, Note, Remote};
 use std::num::NonZeroU32;
 use std::rc::Rc;
 use url::Url;
@@ -63,27 +62,52 @@ enum Hit {
     Page,
 }
 
-/// A page on its way: a worker thread is fetching it and what it links to.
+/// A page on its way: the tab's page thread is fetching and building it.
 struct Loading {
-    rx: std::sync::mpsc::Receiver<std::collections::HashMap<String, crate::net::Resource>>,
     url: Url,
-    push: bool,
     since: std::time::Instant,
+    /// What the page thread says it is doing.
+    stage: &'static str,
 }
 
+/// Called from page threads to wake the window when they have something for it.
+type Wake = std::sync::Arc<dyn Fn() + Send + Sync>;
+
 struct Tab {
+    /// The thread the tab's page lives on.
+    remote: Remote,
     loading: Option<Loading>,
-    page: Option<Page>,
+    /// Counts the loads asked for, so that the answer to an older one is not taken for the latest.
+    load_id: u64,
+    /// The page as the page thread last painted it.
+    frame: Option<Frame>,
+    title: String,
+    url: Option<Url>,
+    /// The height of the whole document.
+    height: f32,
+    /// The link under the pointer.
+    link: Option<Url>,
     scroll: f32,
+    /// The view the page thread was last told of: scroll offset and viewport size.
+    sent: (f32, f32, f32),
     history: Vec<Url>,
     hist_pos: usize,
+}
+
+impl Tab {
+    fn new(wake: &Wake) -> Tab {
+        let wake = wake.clone();
+        Tab { remote: crate::tabhost::spawn(move || wake()), loading: None, load_id: 0, frame: None, title: String::new(), url: None, height: 0.0, link: None, scroll: 0.0, sent: (0.0, 0.0, 0.0), history: Vec::new(), hist_pos: 0 }
+    }
 }
 
 struct App {
     window: Option<Rc<Window>>,
     surface: Option<softbuffer::Surface<Rc<Window>, Rc<Window>>>,
     fonts: Fonts,
-    net: Net,
+    wake: Wake,
+    /// Without a window (a snapshot) pages run their scripts to the end instead of staying live.
+    live: bool,
     tabs: Vec<Tab>,
     active: usize,
     canvas: Canvas,
@@ -245,135 +269,208 @@ impl App {
     }
 
     fn sync_address(&mut self) {
-        let url = self.tabs[self.active].page.as_ref().map(|p| p.url.clone());
+        let tab = &self.tabs[self.active];
+        let url = tab.loading.as_ref().map(|l| l.url.clone()).or_else(|| tab.url.clone());
         self.address = match url {
             Some(u) if u.as_str() != "about:blank" => u.to_string(),
             _ => String::new(),
         };
         self.editing = false;
         self.selected = false;
-        let title = self.tabs[self.active].page.as_ref().map(|p| p.title.clone()).unwrap_or_default();
+        let title = self.tabs[self.active].title.clone();
         if let Some(w) = &self.window {
             w.set_title(&if title.is_empty() { "browser".to_string() } else { format!("{title} - browser") });
         }
     }
 
-    /// Go to a URL. In a window the network work happens on a worker thread while the window
-    /// stays responsive and shows progress; `finish_load` then builds the page.
+    /// Tell a tab's page thread where the window is looking, if that changed.
+    fn send_view(&mut self, i: usize) {
+        let (vw, vh) = self.viewport();
+        let tab = &mut self.tabs[i];
+        let view = (tab.scroll, vw, vh);
+        if tab.sent != view {
+            tab.sent = view;
+            tab.remote.send(Cmd::View { scroll: view.0, vw, vh });
+        }
+    }
+
+    /// Go to a URL in the active tab.
     fn load(&mut self, url: Url, push: bool) {
-        if self.window.is_some() && matches!(url.scheme(), "http" | "https") {
-            let (tx, rx) = std::sync::mpsc::channel();
-            let target = url.clone();
-            std::thread::spawn(move || {
-                let _ = tx.send(crate::net::prefetch(&target));
-            });
-            self.address = url.to_string();
+        self.load_tab(self.active, url, push);
+    }
+
+    /// Go to a URL in a tab. The tab's page thread does the work; the window shows progress and
+    /// goes on answering until the thread says the page is built.
+    fn load_tab(&mut self, i: usize, url: Url, push: bool) {
+        self.send_view(i);
+        let start_page = (url.as_str() == "about:blank").then_some(START_PAGE);
+        let live = self.live;
+        let tab = &mut self.tabs[i];
+        tab.load_id += 1;
+        tab.remote.send(Cmd::Load { id: tab.load_id, url: url.clone(), push, start_page, live });
+        tab.loading = Some(Loading { url: url.clone(), since: std::time::Instant::now(), stage: "Loading" });
+        tab.link = None;
+        if i == self.active {
+            self.address = if start_page.is_some() { String::new() } else { url.to_string() };
             self.editing = false;
             self.selected = false;
-            self.tab().loading = Some(Loading { rx, url, push, since: std::time::Instant::now() });
-            self.redraw();
-            return;
-        }
-        self.tab().loading = None;
-        let active = self.active;
-        self.finish_load(active, url, push);
-    }
-
-    fn finish_load(&mut self, index: usize, url: Url, push: bool) {
-        let (vw, vh) = self.viewport();
-        let page = if url.as_str() == "about:blank" {
-            Page::from_html(&url, START_PAGE, &mut self.net, &mut self.fonts, vw, vh)
-        } else if self.window.is_some() {
-            // In a window the page's scripts stay alive.
-            Page::load_live(&url, &mut self.net, &mut self.fonts, vw, vh)
-        } else {
-            Page::load(&url, &mut self.net, &mut self.fonts, vw, vh)
-        };
-        self.net.warm.clear();
-        let tab = &mut self.tabs[index];
-        if push {
-            tab.history.truncate(tab.hist_pos + 1);
-            if tab.history.last() != Some(&page.url) {
-                tab.history.push(page.url.clone());
-            }
-            tab.hist_pos = tab.history.len() - 1;
-        }
-        tab.scroll = 0.0;
-        tab.page = Some(page);
-        if index == self.active {
             self.status = None;
-            self.sync_address();
+            self.redraw();
         }
-        self.redraw();
     }
 
-    /// Send an input event to the active page's scripts. Returns whether the default action should go ahead.
-    fn page_input(&mut self, kind: &str, at: Option<(f32, f32)>, detail: &str) -> bool {
-        let (vw, vh) = self.viewport();
-        let tab = &mut self.tabs[self.active];
-        let Some(page) = tab.page.as_mut().filter(|p| p.is_live()) else { return true };
-        let (go, dirty) = page.input(&mut self.net, &mut self.fonts, kind, at, detail, vw, vh);
-        if dirty {
-            page.layout(&mut self.net, &mut self.fonts, vw, vh);
+    /// Take in something a tab's page thread sent.
+    fn note(&mut self, i: usize, note: Note) {
+        let active = i == self.active;
+        let vh = self.viewport().1;
+        match note {
+            Note::Stage(stage) => {
+                if let Some(l) = &mut self.tabs[i].loading {
+                    l.stage = stage;
+                }
+            }
+            Note::Loaded { id, url, push } => {
+                let tab = &mut self.tabs[i];
+                if id != tab.load_id {
+                    // Another address was asked for since.
+                    return;
+                }
+                tab.loading = None;
+                if push {
+                    tab.history.truncate(tab.hist_pos + 1);
+                    if tab.history.last() != Some(&url) {
+                        tab.history.push(url.clone());
+                    }
+                    tab.hist_pos = tab.history.len() - 1;
+                }
+                tab.scroll = 0.0;
+                tab.sent.0 = 0.0;
+                tab.url = Some(url);
+                tab.title.clear();
+                if active {
+                    self.status = None;
+                    // Someone typing the next address keeps what they typed.
+                    if !self.editing {
+                        self.sync_address();
+                    }
+                }
+            }
+            Note::Frame(frame) => {
+                let tab = &mut self.tabs[i];
+                tab.height = frame.height;
+                if tab.loading.is_none() {
+                    tab.title = frame.title.clone();
+                    tab.url = Some(frame.url.clone());
+                }
+                tab.frame = Some(frame);
+                let max = (tab.height - vh).max(0.0);
+                if tab.scroll > max {
+                    tab.scroll = max;
+                    self.send_view(i);
+                }
+                if active {
+                    let title = self.tabs[i].title.clone();
+                    if let Some(w) = &self.window {
+                        w.set_title(&if title.is_empty() { "browser".to_string() } else { format!("{title} - browser") });
+                    }
+                }
+            }
+            Note::Link(link) => {
+                self.tabs[i].link = link;
+                if active && self.hover == Hit::Page {
+                    let link = self.tabs[i].link.as_ref().map(|u| u.to_string());
+                    if let Some(w) = &self.window {
+                        w.set_cursor(if link.is_some() { CursorIcon::Pointer } else { CursorIcon::Default });
+                    }
+                    self.status = link;
+                }
+            }
+            Note::Navigate(url) => self.load_tab(i, url, true),
+            Note::History(d) => self.go_tab(i, d as isize),
+            Note::ScrollTo(y) => {
+                let tab = &mut self.tabs[i];
+                tab.scroll = y.clamp(0.0, (tab.height - vh).max(0.0));
+                self.send_view(i);
+            }
+            Note::UrlChanged(url) => {
+                // history.pushState: a new entry for the same document.
+                let tab = &mut self.tabs[i];
+                if tab.history.get(tab.hist_pos) != Some(&url) {
+                    tab.history.truncate(tab.hist_pos + 1);
+                    tab.history.push(url.clone());
+                    tab.hist_pos = tab.history.len() - 1;
+                }
+                tab.url = Some(url);
+                if active && !self.editing {
+                    self.sync_address();
+                }
+            }
+            Note::KeyUnhandled(name) => {
+                if active {
+                    let page = vh * 0.9;
+                    match name.as_str() {
+                        "ArrowDown" => self.scroll_by(40.0),
+                        "ArrowUp" => self.scroll_by(-40.0),
+                        "PageDown" | " " => self.scroll_by(page),
+                        "PageUp" => self.scroll_by(-page),
+                        "Home" => self.scroll_by(-f32::MAX),
+                        "End" => self.scroll_by(f32::MAX),
+                        _ => {}
+                    }
+                }
+            }
+        }
+        if active {
             self.redraw();
         }
-        go
     }
 
-    /// Carry out what the active page's scripts asked of the window: scrolling and navigation.
-    fn page_requests(&mut self) {
-        let max = self.max_scroll();
-        let tab = &mut self.tabs[self.active];
-        let Some(page) = tab.page.as_mut() else { return };
-        if let Some(y) = page.pending_scroll.take() {
-            tab.scroll = y.clamp(0.0, max);
-            self.redraw();
-        }
-        let tab = &mut self.tabs[self.active];
-        if let Some(page) = tab.page.as_mut().filter(|p| p.url_changed) {
-            // history.pushState: a new entry for the same document.
-            page.url_changed = false;
-            let url = page.url.clone();
-            if tab.history.get(tab.hist_pos) != Some(&url) {
-                tab.history.truncate(tab.hist_pos + 1);
-                tab.history.push(url);
-                tab.hist_pos = tab.history.len() - 1;
+    /// Take in everything the page threads have sent. Returns whether there was anything.
+    fn read_notes(&mut self) -> bool {
+        let mut any = false;
+        for i in 0..self.tabs.len() {
+            let notes: Vec<Note> = self.tabs[i].remote.rx.try_iter().collect();
+            for n in notes {
+                any = true;
+                self.note(i, n);
             }
-            if !self.editing {
-                self.sync_address();
-            }
-            self.redraw();
         }
-        let tab = &mut self.tabs[self.active];
-        if let Some(d) = tab.page.as_mut().and_then(|p| p.pending_history.take()) {
-            self.go(d as isize);
-            return;
-        }
-        let tab = &mut self.tabs[self.active];
-        if let Some(u) = tab.page.as_mut().and_then(|p| p.pending_nav.take()) {
-            self.load(u, true);
-        }
+        any
     }
 
     fn go(&mut self, delta: isize) {
-        let tab = self.tab();
+        self.go_tab(self.active, delta);
+    }
+
+    fn go_tab(&mut self, i: usize, delta: isize) {
+        let tab = &mut self.tabs[i];
         let target = tab.hist_pos as isize + delta;
         if target >= 0 && (target as usize) < tab.history.len() {
             tab.hist_pos = target as usize;
             let url = tab.history[tab.hist_pos].clone();
-            self.load(url, false);
+            self.load_tab(i, url, false);
         }
     }
 
     fn reload(&mut self) {
-        if let Some(u) = self.tabs[self.active].page.as_ref().map(|p| p.url.clone()) {
+        let tab = &self.tabs[self.active];
+        if let Some(u) = tab.loading.as_ref().map(|l| l.url.clone()).or_else(|| tab.url.clone()) {
             self.load(u, false);
         }
     }
 
+    /// Make a tab the one on show.
+    fn show(&mut self, i: usize) {
+        for (j, t) in self.tabs.iter().enumerate() {
+            t.remote.send(Cmd::Visible(j == i));
+        }
+        self.active = i;
+        self.send_view(i);
+    }
+
     fn new_tab(&mut self) {
-        self.tabs.push(Tab { loading: None, page: None, scroll: 0.0, history: Vec::new(), hist_pos: 0 });
-        self.active = self.tabs.len() - 1;
+        self.tabs.push(Tab::new(&self.wake));
+        self.show(self.tabs.len() - 1);
         self.load(Url::parse("about:blank").unwrap(), true);
         self.focus_address();
     }
@@ -383,17 +480,19 @@ impl App {
             el.exit();
             return;
         }
+        // Dropping the tab ends its page thread.
         self.tabs.remove(i);
         if self.active > i || self.active >= self.tabs.len() {
             self.active = self.active.saturating_sub(1);
         }
+        self.show(self.active);
         self.sync_address();
         self.redraw();
     }
 
     fn switch_tab(&mut self, i: usize) {
         if i < self.tabs.len() {
-            self.active = i;
+            self.show(i);
             self.sync_address();
             self.redraw();
         }
@@ -407,7 +506,7 @@ impl App {
 
     fn max_scroll(&self) -> f32 {
         let vh = self.viewport().1;
-        self.tabs[self.active].page.as_ref().map(|p| (p.height - vh).max(0.0)).unwrap_or(0.0)
+        (self.tabs[self.active].height - vh).max(0.0)
     }
 
     fn scroll_by(&mut self, dy: f32) {
@@ -416,6 +515,8 @@ impl App {
         let s = (tab.scroll + dy).clamp(0.0, max);
         if s != tab.scroll {
             tab.scroll = s;
+            // What is already painted moves at once; the page thread fills in the rest.
+            self.send_view(self.active);
             self.redraw();
         }
     }
@@ -460,21 +561,28 @@ impl App {
         let top = self.chrome();
         let (vw, vh) = (w as f32, (h as f32 - top).max(1.0));
 
-        // Page.
-        let active = self.active;
-        let tab = &mut self.tabs[active];
-        if let Some(page) = &mut tab.page {
-            page.layout(&mut self.net, &mut self.fonts, vw, vh);
-            let scroll = tab.scroll.clamp(0.0, (page.height - vh).max(0.0));
-            tab.scroll = scroll;
-            page.paint(&mut self.canvas, &mut self.fonts, top, scroll);
-            if page.height > vh + 1.0 {
-                let th = (vh * vh / page.height).max(28.0 * s);
-                let ty = top + (vh - th) * scroll / (page.height - vh);
+        // Page: the frame its thread last painted. It may be for another scroll offset or size
+        // (the thread is catching up, or busy): what overlaps is shown where it now belongs.
+        self.send_view(self.active);
+        let tab = &self.tabs[self.active];
+        self.canvas.fill_rect(0.0, top, vw, h as f32, if tab.frame.is_some() { Color::WHITE } else { PAPER });
+        if let Some(f) = &tab.frame {
+            let dy = (f.scroll - tab.scroll).round() as i64;
+            let (cw, ch, first) = (self.canvas.w, self.canvas.h as i64, top as i64);
+            let n = f.w.min(cw);
+            for row in 0..f.h as i64 {
+                let y = first + row + dy;
+                if y < first || y >= ch {
+                    continue;
+                }
+                let (dst, src) = (y as usize * cw, row as usize * f.w);
+                self.canvas.px[dst..dst + n].copy_from_slice(&f.px[src..src + n]);
+            }
+            if tab.height > vh + 1.0 {
+                let th = (vh * vh / tab.height).max(28.0 * s);
+                let ty = top + (vh - th) * tab.scroll / (tab.height - vh);
                 rrect(&mut self.canvas, vw - 10.0 * s, ty + 3.0 * s, vw - 4.0 * s, ty + th - 3.0 * s, 3.0 * s, Color { r: 60, g: 62, b: 72, a: 255 });
             }
-        } else {
-            self.canvas.fill_rect(0.0, top, vw, h as f32, PAPER);
         }
 
         // Status bubble for the hovered link.
@@ -497,10 +605,12 @@ impl App {
             let (x0, x1) = (TAB_LEFT * s + i as f32 * tw, TAB_LEFT * s + (i + 1) as f32 * tw);
             let is_active = i == self.active;
             let hovered = matches!(self.hover, Hit::Tab(j) | Hit::TabClose(j) if j == i);
-            let (title, host) = match &self.tabs[i].page {
-                Some(p) => {
-                    let host = p.url.host_str().unwrap_or("").trim_start_matches("www.").to_string();
-                    let title = if !p.title.is_empty() { p.title.clone() } else if !host.is_empty() { host.clone() } else { "New Tab".to_string() };
+            let tab = &self.tabs[i];
+            // A tab on its way somewhere is named for where it is going.
+            let (title, host) = match tab.loading.as_ref().map(|l| &l.url).or(tab.url.as_ref()) {
+                Some(u) => {
+                    let host = u.host_str().unwrap_or("").trim_start_matches("www.").to_string();
+                    let title = if tab.loading.is_none() && !tab.title.is_empty() { tab.title.clone() } else if !host.is_empty() { host.clone() } else { "New Tab".to_string() };
                     (title, host)
                 }
                 None => ("New Tab".to_string(), String::new()),
@@ -518,8 +628,16 @@ impl App {
             let cy = (6.0 * s + tabs_h) / 2.0 + 1.0 * s;
             // Site badge: a rounded square in the site's colour with its initial.
             let badge = if host.is_empty() { if is_active { FAINT } else { INK_HOVER } } else { site_color(&host) };
-            rrect(c, x0 + 12.0 * s, cy - 8.0 * s, x0 + 28.0 * s, cy + 8.0 * s, 4.5 * s, badge);
-            if let Some(ch) = host.chars().next() {
+            let spin = self.tabs[i].loading.as_ref().filter(|l| l.url.as_str() != "about:blank").map(|l| l.since.elapsed().as_secs_f32());
+            if let Some(t) = spin {
+                // A page on its way: a turning arc where the badge will be.
+                let from = t * 400.0;
+                arc(c, x0 + 20.0 * s, cy, 6.5 * s, 0.0, 360.0, 2.0 * s, if is_active { RULE } else { INK_HOVER });
+                arc(c, x0 + 20.0 * s, cy, 6.5 * s, from, from + 110.0, 2.0 * s, EMBER);
+            } else {
+                rrect(c, x0 + 12.0 * s, cy - 8.0 * s, x0 + 28.0 * s, cy + 8.0 * s, 4.5 * s, badge);
+            }
+            if let Some(ch) = host.chars().next().filter(|_| spin.is_none()) {
                 let letter = ch.to_uppercase().to_string();
                 let lw = self.fonts.measure(self.ui_bold, 11.0 * s, &letter);
                 c.text(&mut self.fonts, self.ui_bold, 11.0 * s, x0 + 20.0 * s - lw / 2.0, cy + 4.0 * s, &letter, Color::WHITE, 0.0);
@@ -628,12 +746,12 @@ impl App {
         if let Some(l) = &self.tabs[self.active].loading {
             let t = l.since.elapsed().as_secs_f32();
             let phase = (t * 0.9).fract();
-            let (len, y1) = (vw * 0.3, top);
+            let (len, y1) = (vw * 0.3, top + 1.5 * s);
             let x0 = phase * (vw + len) - len;
-            c.fill_rect(0.0, y1 - 2.5 * s, vw, y1, Color { r: 232, g: 233, b: 238, a: 255 });
-            c.fill_rect(x0.max(0.0), y1 - 2.5 * s, (x0 + len).min(vw), y1, EMBER);
+            c.fill_rect(0.0, y1 - 3.5 * s, vw, y1, EMBER_TINT);
+            c.fill_rect(x0.max(0.0), y1 - 3.5 * s, (x0 + len).min(vw), y1, EMBER);
             if self.status.is_none() {
-                let label = format!("Loading {}…", l.url.host_str().unwrap_or(""));
+                let label = format!("{} {}…", l.stage, l.url.host_str().unwrap_or(""));
                 let size_px = 12.0 * s;
                 let tw = self.fonts.measure(self.ui_font, size_px, &label);
                 let (bx1, by0) = (tw + 22.0 * s, h as f32 - 24.0 * s);
@@ -692,8 +810,14 @@ impl ApplicationHandler for App {
                 self.cursor = (position.x as f32, position.y as f32);
                 let hit = self.hit(self.cursor.0, self.cursor.1);
                 let top = self.chrome();
-                let tab = &self.tabs[self.active];
-                let link = if hit == Hit::Page { tab.page.as_ref().and_then(|p| p.link_at(self.cursor.0, self.cursor.1 - top + tab.scroll)) } else { None };
+                let tab = &mut self.tabs[self.active];
+                if hit == Hit::Page {
+                    // The page thread answers with the link there, if any.
+                    tab.remote.send(Cmd::Hover(self.cursor.0, self.cursor.1 - top + tab.scroll));
+                } else {
+                    tab.link = None;
+                }
+                let link = tab.link.clone();
                 let status = link.as_ref().map(|u| u.to_string());
                 if let Some(w) = &self.window {
                     w.set_cursor(match hit {
@@ -731,15 +855,8 @@ impl ApplicationHandler for App {
                         }
                         let top = self.chrome();
                         let at = (self.cursor.0, self.cursor.1 - top + self.tabs[self.active].scroll);
-                        self.page_input("mousedown", Some(at), "");
-                        self.page_input("mouseup", Some(at), "");
-                        let go = self.page_input("click", Some(at), "");
-                        let tab = &self.tabs[self.active];
-                        let link = tab.page.as_ref().and_then(|p| p.link_at(at.0, at.1));
-                        match link {
-                            Some(u) if go => self.load(u, true),
-                            _ => self.page_requests(),
-                        }
+                        // The page's scripts see the click first; a link is followed if they let it be.
+                        self.tabs[self.active].remote.send(Cmd::Click(at.0, at.1));
                         self.redraw();
                     }
                     _ => {}
@@ -748,7 +865,6 @@ impl ApplicationHandler for App {
             WindowEvent::KeyboardInput { event, .. } if event.state == ElementState::Pressed => {
                 let ctrl = self.mods.control_key() || self.mods.super_key();
                 let alt = self.mods.alt_key();
-                let vh = self.viewport().1;
                 match &event.logical_key {
                     Key::Named(NamedKey::Enter) if self.editing => self.submit_address(),
                     Key::Named(NamedKey::Escape) if self.editing => self.sync_address(),
@@ -786,78 +902,34 @@ impl ApplicationHandler for App {
                             }
                         }
                     }
-                    // Keys go to the page first; it can cancel the window's own handling.
-                    k if !ctrl && !alt && !self.page_input("keydown", None, &key_name(k)) => self.page_requests(),
-                    Key::Named(NamedKey::ArrowDown) => self.scroll_by(40.0),
-                    Key::Named(NamedKey::ArrowUp) => self.scroll_by(-40.0),
-                    Key::Named(NamedKey::PageDown) | Key::Named(NamedKey::Space) => self.scroll_by(vh * 0.9),
-                    Key::Named(NamedKey::PageUp) => self.scroll_by(-vh * 0.9),
-                    Key::Named(NamedKey::Home) => self.scroll_by(-f32::MAX),
-                    Key::Named(NamedKey::End) => self.scroll_by(f32::MAX),
+                    // Keys go to the page first; what it leaves alone comes back for the window to act on.
+                    k if !ctrl && !alt => self.tabs[self.active].remote.send(Cmd::Key { name: key_name(k), down: true }),
                     _ => {}
                 }
                 self.redraw();
             }
             WindowEvent::KeyboardInput { event, .. } if !self.editing => {
-                self.page_input("keyup", None, &key_name(&event.logical_key));
-                self.page_requests();
+                self.tabs[self.active].remote.send(Cmd::Key { name: key_name(&event.logical_key), down: false });
             }
             _ => {}
         }
     }
 
-    /// Between window events: run page timers that have come due, and sleep until the next one.
+    /// Between window events: take in what the page threads sent. They wake the window when
+    /// they have something; while a page is on its way the progress bar keeps moving.
     fn about_to_wait(&mut self, el: &ActiveEventLoop) {
-        let (vw, vh) = self.viewport();
-        let mut next: Option<std::time::Duration> = None;
-        // Pages whose network work has finished are built; while any is on its way the bar animates.
-        for i in 0..self.tabs.len() {
-            let Some(l) = &self.tabs[i].loading else { continue };
-            match l.rx.try_recv() {
-                Ok(fetched) => {
-                    let l = self.tabs[i].loading.take().unwrap();
-                    self.net.warm = fetched;
-                    self.finish_load(i, l.url, l.push);
-                }
-                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
-                    let l = self.tabs[i].loading.take().unwrap();
-                    self.finish_load(i, l.url, l.push);
-                }
-                Err(std::sync::mpsc::TryRecvError::Empty) => {
-                    next = Some(std::time::Duration::from_millis(16));
-                    if i == self.active {
-                        self.redraw();
-                    }
-                }
+        self.read_notes();
+        if self.tabs.iter().any(|t| t.loading.is_some()) {
+            if self.tabs[self.active].loading.is_some() {
+                self.redraw();
             }
+            el.set_control_flow(ControlFlow::WaitUntil(std::time::Instant::now() + std::time::Duration::from_millis(16)));
+        } else {
+            el.set_control_flow(ControlFlow::Wait);
         }
-        for i in 0..self.tabs.len() {
-            let tab = &mut self.tabs[i];
-            let scroll = tab.scroll;
-            let Some(page) = tab.page.as_mut().filter(|p| p.is_live()) else { continue };
-            let (dirty, wait) = page.pump(&mut self.net, &mut self.fonts, scroll, vw, vh);
-            if dirty && i == self.active {
-                page.layout(&mut self.net, &mut self.fonts, vw, vh);
-                if let Some(w) = &self.window {
-                    w.set_title(&if page.title.is_empty() { "browser".to_string() } else { format!("{} - browser", page.title) });
-                    w.request_redraw();
-                }
-            }
-            if let Some(w) = wait {
-                // A background tab's timers are checked at most once a second.
-                let w = if i == self.active { w } else { w.max(std::time::Duration::from_secs(1)) };
-                next = Some(next.map_or(w, |n| n.min(w)));
-            }
-        }
-        self.page_requests();
-        el.set_control_flow(match next {
-            Some(w) => ControlFlow::WaitUntil(std::time::Instant::now() + w.max(std::time::Duration::from_millis(1))),
-            None => ControlFlow::Wait,
-        });
     }
 }
 
-/// The DOM `key` value of a pressed key.
 fn key_name(k: &Key) -> String {
     match k {
         Key::Character(c) => c.to_string(),
@@ -867,7 +939,7 @@ fn key_name(k: &Key) -> String {
     }
 }
 
-fn new_app(url: Url, size: (u32, u32)) -> App {
+fn new_app(url: Url, size: (u32, u32), wake: Wake, live: bool) -> App {
     let mut fonts = Fonts::new();
     let ui_font = fonts.resolve(&["sans-serif".to_string()], 400, false);
     let ui_bold = fonts.resolve(&["sans-serif".to_string()], 700, false);
@@ -875,8 +947,9 @@ fn new_app(url: Url, size: (u32, u32)) -> App {
         window: None,
         surface: None,
         fonts,
-        net: Net::default(),
-        tabs: vec![Tab { loading: None, page: None, scroll: 0.0, history: Vec::new(), hist_pos: 0 }],
+        tabs: vec![Tab::new(&wake)],
+        wake,
+        live,
         active: 0,
         canvas: Canvas::new(1, 1),
         initial: url,
@@ -895,8 +968,12 @@ fn new_app(url: Url, size: (u32, u32)) -> App {
 }
 
 pub fn run(url: Url, size: (u32, u32)) {
-    let event_loop = EventLoop::new().expect("failed to create event loop");
-    let mut app = new_app(url, size);
+    let event_loop = EventLoop::<()>::with_user_event().build().expect("failed to create event loop");
+    let proxy = event_loop.create_proxy();
+    let wake: Wake = std::sync::Arc::new(move || {
+        let _ = proxy.send_event(());
+    });
+    let mut app = new_app(url, size, wake, true);
     if let Err(e) = event_loop.run_app(&mut app) {
         eprintln!("error: {e}");
     }
@@ -904,16 +981,21 @@ pub fn run(url: Url, size: (u32, u32)) {
 
 /// Render the window, chrome included, without opening it: one tab per URL, the first one active.
 pub fn snapshot(urls: &[Url], size: (u32, u32), scale: f32) -> Canvas {
-    let mut app = new_app(urls[0].clone(), size);
+    let mut app = new_app(urls[0].clone(), size, std::sync::Arc::new(|| {}), false);
     app.scale = scale;
     let (w, h) = (size.0, size.1 + ((TABS_H + TOOL_H) * scale) as u32);
     app.canvas = Canvas::new(w as usize, h as usize);
     for (i, u) in urls.iter().enumerate() {
         if i > 0 {
-            app.tabs.push(Tab { loading: None, page: None, scroll: 0.0, history: Vec::new(), hist_pos: 0 });
+            app.tabs.push(Tab::new(&app.wake));
         }
         app.active = i;
         app.load(u.clone(), true);
+        // Nothing is on screen to keep alive: wait for the page and its first frame.
+        while app.tabs[i].loading.is_some() || app.tabs[i].frame.is_none() {
+            let Ok(note) = app.tabs[i].remote.rx.recv() else { break };
+            app.note(i, note);
+        }
     }
     app.active = 0;
     app.sync_address();

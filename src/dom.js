@@ -2,7 +2,7 @@
 (function (g) {
   const N = {};
   for (const k of ['type', 'name', 'parent', 'children', 'data', 'setData', 'text', 'getAttr', 'setAttr', 'removeAttr', 'attrNames',
-    'create', 'insert', 'remove', 'clone', 'parse', 'serialize', 'query', 'matches', 'log', 'now', 'env', 'resolve', 'fetch', 'computed', 'loadDoc', 'checked', 'setChecked', 'doctype', 'ns', 'parseDoc', 'setSheet', 'navigate', 'scrollTo', 'extGet', 'extSet', 'value', 'setValue', 'resetValue', 'validity', 'custom', 'setCustom', 'rect', 'urlParse', 'random', 'digest', 'storeGet', 'storeSet', 'setUrl', 'historyGo', 'media']) {
+    'create', 'insert', 'remove', 'clone', 'parse', 'serialize', 'query', 'matches', 'log', 'now', 'env', 'resolve', 'fetch', 'computed', 'loadDoc', 'checked', 'setChecked', 'doctype', 'ns', 'parseDoc', 'setSheet', 'navigate', 'scrollTo', 'extGet', 'extSet', 'value', 'setValue', 'resetValue', 'validity', 'custom', 'setCustom', 'rect', 'urlParse', 'random', 'digest', 'storeGet', 'storeSet', 'setUrl', 'historyGo', 'media', 'cssSupports']) {
     N[k] = g['__' + k];
     try { delete g['__' + k]; } catch (e) { /* stays as a harmless global */ }
   }
@@ -3132,6 +3132,322 @@
   Object.defineProperty(g, 'location', { get() { return location; }, set(u) { N.navigate(String(u)); }, configurable: true });
   for (const k in svgClasses) def(g, k, svgClasses[k]);
   g.Window = function Window() { throw new TypeError('Illegal constructor'); };
+  // ---------------------------------------------------------------- more of the platform
+  // Event types that only add fields to their base.
+  const eventClass = (name, Base, fields) => {
+    const C = { [name]: class extends Base {
+      constructor(type, init) { super(type, init); init = init || {}; for (const k in fields) this[k] = k in init ? init[k] : fields[k]; }
+    } }[name];
+    def(g, name, C);
+    return C;
+  };
+  eventClass('InputEvent', UIEvent, { data: null, inputType: '', isComposing: false, dataTransfer: null });
+  eventClass('FocusEvent', UIEvent, { relatedTarget: null });
+  eventClass('WheelEvent', MouseEvent, { deltaX: 0, deltaY: 0, deltaZ: 0, deltaMode: 0 });
+  eventClass('AnimationEvent', Event, { animationName: '', elapsedTime: 0, pseudoElement: '' });
+  eventClass('TransitionEvent', Event, { propertyName: '', elapsedTime: 0, pseudoElement: '' });
+  eventClass('ClipboardEvent', Event, { clipboardData: null });
+  eventClass('DragEvent', MouseEvent, { dataTransfer: null });
+  eventClass('StorageEvent', Event, { key: null, oldValue: null, newValue: null, url: '', storageArea: null });
+  eventClass('BeforeUnloadEvent', Event, {});
+  eventClass('PageTransitionEvent', Event, { persisted: false });
+  eventClass('PromiseRejectionEvent', Event, { promise: null, reason: undefined });
+  eventClass('CloseEvent', Event, { wasClean: false, code: 0, reason: '' });
+  eventClass('SubmitEvent', Event, { submitter: null });
+  eventClass('MediaQueryListEvent', Event, { media: '', matches: false });
+  // Reflected attributes and small element methods.
+  const reflectBool = (name, attr) => Object.defineProperty(HTMLElement.prototype, name, { get() { return this.hasAttribute(attr); }, set(v) { if (v) this.setAttribute(attr, ''); else this.removeAttribute(attr); }, configurable: true });
+  const reflectText = (proto, name, attr, fallback) => Object.defineProperty(proto, name, { get() { const v = this.getAttribute(attr); return v === null ? fallback : v; }, set(v) { if (v === null || v === undefined) this.removeAttribute(attr); else this.setAttribute(attr, String(v)); }, configurable: true });
+  for (const [name, attr] of [['inert', 'inert'], ['autofocus', 'autofocus']]) if (!(name in HTMLElement.prototype)) reflectBool(name, attr);
+  for (const [name, attr, fallback] of [['nonce', 'nonce', ''], ['contentEditable', 'contenteditable', 'inherit'], ['enterKeyHint', 'enterkeyhint', ''], ['inputMode', 'inputmode', ''], ['slot', 'slot', '']]) {
+    if (!(name in HTMLElement.prototype)) reflectText(HTMLElement.prototype, name, attr, fallback);
+  }
+  for (const [name, attr] of [['role', 'role'], ['ariaLabel', 'aria-label'], ['ariaHidden', 'aria-hidden'], ['ariaExpanded', 'aria-expanded'], ['ariaChecked', 'aria-checked'], ['ariaSelected', 'aria-selected'], ['ariaDisabled', 'aria-disabled'], ['ariaCurrent', 'aria-current'], ['ariaPressed', 'aria-pressed'], ['ariaLive', 'aria-live']]) {
+    if (!(name in Element.prototype)) reflectText(Element.prototype, name, attr, null);
+  }
+  const enumerated = (name, attr, dflt) => Object.defineProperty(HTMLElement.prototype, name, { get() { const v = this.getAttribute(attr); return v === null ? dflt : v !== 'false'; }, set(v) { this.setAttribute(attr, v ? 'true' : 'false'); }, configurable: true });
+  if (!('draggable' in HTMLElement.prototype)) enumerated('draggable', 'draggable', false);
+  if (!('spellcheck' in HTMLElement.prototype)) enumerated('spellcheck', 'spellcheck', true);
+  if (!('isContentEditable' in HTMLElement.prototype)) {
+    Object.defineProperty(HTMLElement.prototype, 'isContentEditable', { get() { for (let n = this; n && n.nodeType === 1; n = n.parentNode) { const v = n.getAttribute('contenteditable'); if (v !== null) return v !== 'false'; } return false; }, configurable: true });
+  }
+  if (!('checkVisibility' in Element.prototype)) {
+    def(Element.prototype, 'checkVisibility', function (o) {
+      if (!this.isConnected) return false;
+      for (let n = this; n && n.nodeType === 1; n = n.parentNode) if (computedStyle(n).display === 'none') return false;
+      if (o && (o.checkVisibilityCSS || o.visibilityProperty) && computedStyle(this).visibility !== 'visible') return false;
+      if (o && (o.checkOpacity || o.opacityProperty)) for (let n = this; n && n.nodeType === 1; n = n.parentNode) if (+computedStyle(n).opacity === 0) return false;
+      return true;
+    });
+  }
+  for (const k of ['scrollTo', 'scroll']) if (!(k in Element.prototype)) def(Element.prototype, k, function (x, y) { const o = typeof x === 'object' && x !== null ? x : { left: x, top: y }; if (o.top !== undefined) this.scrollTop = +o.top || 0; if (o.left !== undefined) this.scrollLeft = +o.left || 0; });
+  if (!('scrollBy' in Element.prototype)) def(Element.prototype, 'scrollBy', function (x, y) { const o = typeof x === 'object' && x !== null ? x : { left: x, top: y }; this.scrollTop += +o.top || 0; this.scrollLeft += +o.left || 0; });
+  for (const k of ['setPointerCapture', 'releasePointerCapture']) if (!(k in Element.prototype)) def(Element.prototype, k, function () {});
+  if (!('hasPointerCapture' in Element.prototype)) def(Element.prototype, 'hasPointerCapture', function () { return false; });
+  if (!('getAnimations' in Element.prototype)) def(Element.prototype, 'getAnimations', function () { return []; });
+  // Document odds and ends.
+  const docProps = {
+    scrollingElement: { get() { return this.documentElement; } },
+    fullscreenElement: { get() { return null; } }, fullscreenEnabled: { get() { return false; } }, pictureInPictureEnabled: { get() { return false; } },
+    lastModified: { get() { const d = new Date(), p = (n) => (n < 10 ? '0' : '') + n; return p(d.getMonth() + 1) + '/' + p(d.getDate()) + '/' + d.getFullYear() + ' ' + p(d.getHours()) + ':' + p(d.getMinutes()) + ':' + p(d.getSeconds()); } },
+    designMode: { get() { return 'off'; }, set() {} },
+    dir: { get() { const e = this.documentElement; return e ? e.getAttribute('dir') || '' : ''; }, set(v) { const e = this.documentElement; if (e) e.setAttribute('dir', v); } },
+    prerendering: { get() { return false; } }, wasDiscarded: { get() { return false; } },
+  };
+  for (const k in docProps) if (!(k in Document.prototype)) Object.defineProperty(Document.prototype, k, Object.assign({ configurable: true }, docProps[k]));
+  if (!('getAnimations' in Document.prototype)) def(Document.prototype, 'getAnimations', function () { return []; });
+  if (!('execCommand' in Document.prototype)) def(Document.prototype, 'execCommand', function () { return false; });
+  if (!('exitFullscreen' in Document.prototype)) def(Document.prototype, 'exitFullscreen', function () { return Promise.resolve(); });
+  if (!('elementsFromPoint' in Document.prototype)) {
+    // Hit testing by geometry: the deepest boxes containing the point, innermost first.
+    def(Document.prototype, 'elementsFromPoint', function (x, y) {
+      const out = [];
+      const visit = (el) => {
+        const cs = computedStyle(el);
+        if (cs.display === 'none') return;
+        for (const c of el.children) visit(c);
+        const r = el.getBoundingClientRect();
+        if (x >= r.left && x < r.right && y >= r.top && y < r.bottom && cs.visibility === 'visible' && cs.pointerEvents !== 'none') out.push(el);
+      };
+      if (this.documentElement) visit(this.documentElement);
+      return out;
+    });
+    def(Document.prototype, 'elementFromPoint', function (x, y) { const all = this.elementsFromPoint(x, y); return all.length ? all[0] : null; });
+  }
+  // Fonts: the faces the system provides are always ready.
+  class FontFace {
+    constructor(family, source, descriptors) { this.family = String(family); this.source = source; Object.assign(this, { style: 'normal', weight: 'normal', stretch: 'normal', display: 'auto' }, descriptors); this.status = 'unloaded'; this.loaded = Promise.resolve(this); }
+    load() { this.status = 'loaded'; return Promise.resolve(this); }
+  }
+  class FontFaceSet extends EventTarget {
+    constructor() { super(); this._faces = new Set(); this.status = 'loaded'; this.ready = Promise.resolve(this); }
+    add(f) { this._faces.add(f); return this; }
+    delete(f) { return this._faces.delete(f); }
+    clear() { this._faces.clear(); }
+    has(f) { return this._faces.has(f); }
+    get size() { return this._faces.size; }
+    forEach(fn, self) { this._faces.forEach((f) => fn.call(self, f, f, this)); }
+    values() { return this._faces.values(); }
+    keys() { return this._faces.values(); }
+    entries() { return this._faces.entries(); }
+    [Symbol.iterator]() { return this._faces.values(); }
+    check() { return true; }
+    load() { return Promise.resolve([]); }
+  }
+  def(g, 'FontFace', FontFace);
+  def(g, 'FontFaceSet', FontFaceSet);
+  if (!('fonts' in Document.prototype)) { const set = new FontFaceSet(); Object.defineProperty(Document.prototype, 'fonts', { get() { return set; }, configurable: true }); }
+  // ---- performance timeline
+  const perf = g.performance;
+  const perfEntries = [];
+  const perfObservers = new Set();
+  class PerformanceEntry {
+    constructor(name, entryType, startTime, duration) { this.name = name; this.entryType = entryType; this.startTime = startTime; this.duration = duration; }
+    toJSON() { return Object.assign({}, this); }
+  }
+  const entryList = (list) => ({ getEntries: () => list.slice(), getEntriesByType: (t) => list.filter((e) => e.entryType === t), getEntriesByName: (n, t) => list.filter((e) => e.name === n && (t === undefined || e.entryType === t)) });
+  const flushPerf = (o) => {
+    if (o._due) return;
+    o._due = true;
+    Promise.resolve().then(() => { o._due = false; const list = o._queue.splice(0); if (list.length) try { o._fn(entryList(list), o); } catch (err) { report(err); } });
+  };
+  const addEntry = (e) => {
+    perfEntries.push(e);
+    if (perfEntries.length > 5000) perfEntries.splice(0, 1000);
+    for (const o of perfObservers) if (o._types.has(e.entryType)) { o._queue.push(e); flushPerf(o); }
+  };
+  const markTime = (v) => {
+    if (v === undefined) return undefined;
+    if (typeof v === 'number') return v;
+    for (let i = perfEntries.length - 1; i >= 0; i--) if (perfEntries[i].entryType === 'mark' && perfEntries[i].name === String(v)) return perfEntries[i].startTime;
+    if (perf.timing && typeof perf.timing[v] === 'number') return perf.timing[v] - perf.timeOrigin;
+    throw new DOMException("The mark '" + v + "' does not exist.", 'SyntaxError');
+  };
+  const navEntry = new PerformanceEntry(String(location.href), 'navigation', 0, 0);
+  Object.assign(navEntry, { type: 'navigate', initiatorType: 'navigation', redirectCount: 0, nextHopProtocol: '', fetchStart: 0, responseStart: 0, responseEnd: 0, domInteractive: 0, domContentLoadedEventStart: 0, domContentLoadedEventEnd: 0, domComplete: 0, loadEventStart: 0, loadEventEnd: 0, transferSize: 0, encodedBodySize: 0, decodedBodySize: 0 });
+  perfEntries.push(navEntry);
+  const origin = perf.timeOrigin;
+  const timing = { navigationStart: origin, fetchStart: origin, domainLookupStart: origin, domainLookupEnd: origin, connectStart: origin, connectEnd: origin, secureConnectionStart: 0, requestStart: origin, responseStart: origin, responseEnd: origin, redirectStart: 0, redirectEnd: 0, unloadEventStart: 0, unloadEventEnd: 0, domLoading: origin, domInteractive: 0, domContentLoadedEventStart: 0, domContentLoadedEventEnd: 0, domComplete: 0, loadEventStart: 0, loadEventEnd: 0 };
+  document.addEventListener('DOMContentLoaded', () => { const t = perf.now(); navEntry.domInteractive = navEntry.domContentLoadedEventStart = navEntry.domContentLoadedEventEnd = t; timing.domInteractive = timing.domContentLoadedEventStart = timing.domContentLoadedEventEnd = Math.round(origin + t); });
+  g.addEventListener('load', () => { const t = perf.now(); navEntry.domComplete = navEntry.loadEventStart = navEntry.loadEventEnd = navEntry.duration = t; timing.domComplete = timing.loadEventStart = timing.loadEventEnd = Math.round(origin + t); });
+  Object.assign(perf, {
+    timing, navigation: { type: 0, redirectCount: 0, TYPE_NAVIGATE: 0, TYPE_RELOAD: 1, TYPE_BACK_FORWARD: 2, TYPE_RESERVED: 255 },
+    mark(name, o) {
+      if (arguments.length === 0) throw new TypeError('mark needs a name');
+      const e = new PerformanceEntry(String(name), 'mark', o && o.startTime !== undefined ? +o.startTime : perf.now(), 0);
+      e.detail = o && o.detail !== undefined ? o.detail : null;
+      addEntry(e);
+      return e;
+    },
+    measure(name, a, b) {
+      let start, end, detail = null;
+      if (a !== null && typeof a === 'object') { start = markTime(a.start); end = markTime(a.end); detail = a.detail === undefined ? null : a.detail; if (a.duration !== undefined) { if (start === undefined) start = (end === undefined ? perf.now() : end) - a.duration; else if (end === undefined) end = start + +a.duration; } }
+      else { start = markTime(a === null ? undefined : a); end = markTime(b); }
+      if (start === undefined) start = 0;
+      if (end === undefined) end = perf.now();
+      const e = new PerformanceEntry(String(name), 'measure', start, end - start);
+      e.detail = detail;
+      addEntry(e);
+      return e;
+    },
+    getEntries() { return perfEntries.slice(); },
+    getEntriesByType(t) { return perfEntries.filter((e) => e.entryType === t); },
+    getEntriesByName(n, t) { return perfEntries.filter((e) => e.name === n && (t === undefined || e.entryType === t)); },
+    clearMarks(n) { for (let i = perfEntries.length - 1; i >= 0; i--) if (perfEntries[i].entryType === 'mark' && (n === undefined || perfEntries[i].name === n)) perfEntries.splice(i, 1); },
+    clearMeasures(n) { for (let i = perfEntries.length - 1; i >= 0; i--) if (perfEntries[i].entryType === 'measure' && (n === undefined || perfEntries[i].name === n)) perfEntries.splice(i, 1); },
+    clearResourceTimings() {}, setResourceTimingBufferSize() {},
+    toJSON() { return { timeOrigin: perf.timeOrigin, timing: Object.assign({}, timing), navigation: { type: 0, redirectCount: 0 } }; },
+  });
+  class PerformanceObserver {
+    constructor(fn) { if (typeof fn !== 'function') throw new TypeError('PerformanceObserver needs a callback'); this._fn = fn; this._types = new Set(); this._queue = []; this._due = false; }
+    observe(o) {
+      o = o || {};
+      const types = o.entryTypes ? Array.from(o.entryTypes) : o.type !== undefined ? [o.type] : null;
+      if (!types) throw new TypeError('observe() needs a type or entryTypes');
+      for (const t of types) this._types.add(String(t));
+      perfObservers.add(this);
+      if (o.buffered) for (const e of perfEntries) if (this._types.has(e.entryType)) this._queue.push(e);
+      if (this._queue.length) flushPerf(this);
+    }
+    disconnect() { perfObservers.delete(this); this._types.clear(); this._queue.length = 0; }
+    takeRecords() { return this._queue.splice(0); }
+  }
+  PerformanceObserver.supportedEntryTypes = ['mark', 'measure', 'navigation'];
+  def(g, 'PerformanceObserver', PerformanceObserver);
+  def(g, 'PerformanceEntry', PerformanceEntry);
+  // ---- observers of geometry. Boxes are measured when something is first observed, after
+  // the page loads, and whenever the window scrolls or changes size.
+  const sizeObservers = new Set(), viewObservers = new Set();
+  let geometryDue = false;
+  const checkGeometry = () => {
+    geometryDue = false;
+    for (const o of Array.from(sizeObservers)) o._check();
+    for (const o of Array.from(viewObservers)) o._check();
+  };
+  const geometryChanged = () => { if (!geometryDue && (sizeObservers.size || viewObservers.size)) { geometryDue = true; addTimer(checkGeometry, 0, [], false); } };
+  class ResizeObserver {
+    constructor(fn) { if (typeof fn !== 'function') throw new TypeError('ResizeObserver needs a callback'); this._fn = fn; this._seen = new Map(); }
+    observe(el) { if (!isNode(el)) throw new TypeError('not an Element'); if (!this._seen.has(el)) this._seen.set(el, null); sizeObservers.add(this); geometryChanged(); }
+    unobserve(el) { this._seen.delete(el); if (!this._seen.size) sizeObservers.delete(this); }
+    disconnect() { this._seen.clear(); sizeObservers.delete(this); }
+    _check() {
+      const entries = [];
+      for (const [el, old] of this._seen) {
+        const r = el.getBoundingClientRect();
+        const cs = computedStyle(el);
+        const px = (v) => parseFloat(v) || 0;
+        const w = Math.max(0, r.width - px(cs.paddingLeft) - px(cs.paddingRight) - px(cs.borderLeftWidth) - px(cs.borderRightWidth));
+        const h = Math.max(0, r.height - px(cs.paddingTop) - px(cs.paddingBottom) - px(cs.borderTopWidth) - px(cs.borderBottomWidth));
+        if (old && old[0] === w && old[1] === h) continue;
+        this._seen.set(el, [w, h]);
+        const box = (iw, ih) => [{ inlineSize: iw, blockSize: ih }];
+        entries.push({ target: el, contentRect: new DOMRect(px(cs.paddingLeft), px(cs.paddingTop), w, h), contentBoxSize: box(w, h), borderBoxSize: box(r.width, r.height), devicePixelContentBoxSize: box(w, h) });
+      }
+      if (entries.length) try { this._fn(entries, this); } catch (err) { report(err); }
+    }
+  }
+  def(g, 'ResizeObserver', ResizeObserver);
+  class IntersectionObserver {
+    constructor(fn, o) {
+      if (typeof fn !== 'function') throw new TypeError('IntersectionObserver needs a callback');
+      o = o || {};
+      this._fn = fn; this._seen = new Map(); this._queue = [];
+      this.root = o.root || null;
+      this.rootMargin = o.rootMargin === undefined ? '0px 0px 0px 0px' : String(o.rootMargin);
+      const t = o.threshold === undefined ? [0] : [].concat(o.threshold).map(Number).sort((a, b) => a - b);
+      this.thresholds = t.length ? t : [0];
+      const m = this.rootMargin.trim().split(/\s+/);
+      this._margin = [m[0], m[1] === undefined ? m[0] : m[1], m[2] === undefined ? m[0] : m[2], m[3] === undefined ? (m[1] === undefined ? m[0] : m[1]) : m[3]];
+    }
+    observe(el) { if (!isNode(el)) throw new TypeError('not an Element'); if (!this._seen.has(el)) this._seen.set(el, null); viewObservers.add(this); geometryChanged(); }
+    unobserve(el) { this._seen.delete(el); if (!this._seen.size) viewObservers.delete(this); }
+    disconnect() { this._seen.clear(); viewObservers.delete(this); }
+    takeRecords() { return this._queue.splice(0); }
+    _check() {
+      const rr = this.root && this.root.nodeType === 1 ? this.root.getBoundingClientRect() : new DOMRect(0, 0, g.innerWidth, g.innerHeight);
+      const len = (v, whole) => (/%$/.test(v) ? parseFloat(v) * whole / 100 : parseFloat(v)) || 0;
+      const [mt, mr, mb, ml] = [len(this._margin[0], rr.height), len(this._margin[1], rr.width), len(this._margin[2], rr.height), len(this._margin[3], rr.width)];
+      const root = { left: rr.left - ml, top: rr.top - mt, right: rr.right + mr, bottom: rr.bottom + mb };
+      const entries = [];
+      for (const [el, old] of this._seen) {
+        const r = el.getBoundingClientRect();
+        const shown = el.isConnected && !(r.width === 0 && r.height === 0 && r.left === 0 && r.top === 0);
+        const left = Math.max(r.left, root.left), top = Math.max(r.top, root.top), right = Math.min(r.right, root.right), bottom = Math.min(r.bottom, root.bottom);
+        const hit = shown && right >= left && bottom >= top;
+        const area = r.width * r.height;
+        const ratio = !hit ? 0 : area > 0 ? Math.min(1, ((right - left) * (bottom - top)) / area) : 1;
+        let step = -1;
+        if (hit) for (let i = 0; i < this.thresholds.length; i++) if (ratio >= this.thresholds[i]) step = i;
+        if (old !== null && old === step) continue;
+        this._seen.set(el, step);
+        entries.push({ target: el, time: N.now(), isIntersecting: step >= 0, intersectionRatio: ratio, boundingClientRect: r, rootBounds: new DOMRect(root.left, root.top, root.right - root.left, root.bottom - root.top), intersectionRect: hit ? new DOMRect(left, top, right - left, bottom - top) : new DOMRect(0, 0, 0, 0), isVisible: false });
+      }
+      if (entries.length) try { this._fn(entries, this); } catch (err) { report(err); }
+    }
+  }
+  def(g, 'IntersectionObserver', IntersectionObserver);
+  const input0 = g.__input;
+  g.__input = function (kind) { const r = input0.apply(this, arguments); if (kind === 'scroll' || kind === 'resize') geometryChanged(); return r; };
+  g.addEventListener('load', geometryChanged);
+  // ---- the window
+  Object.assign(g.navigator, {
+    hardwareConcurrency: 4, maxTouchPoints: 0, webdriver: false, doNotTrack: null, pdfViewerEnabled: false, plugins: [], mimeTypes: [],
+    sendBeacon(url, data) { try { fetch(String(url), { method: 'POST', body: data === undefined ? null : data, keepalive: true }).catch(() => {}); return true; } catch (e) { return false; } },
+    vibrate() { return false; },
+  });
+  Object.defineProperty(g, 'origin', { get() { return location.origin; }, configurable: true });
+  def(g, 'isSecureContext', /^(https:|file:)$/.test(location.protocol) || /^(localhost|127\.0\.0\.1)$/.test(location.hostname));
+  // There is no dialog UI yet: the message goes to the console and the page carries on.
+  def(g, 'alert', (m) => { N.log('[alert] ' + (m === undefined ? '' : String(m))); });
+  def(g, 'confirm', (m) => { N.log('[confirm] ' + (m === undefined ? '' : String(m))); return false; });
+  def(g, 'prompt', (m) => { N.log('[prompt] ' + (m === undefined ? '' : String(m))); return null; });
+  def(g, 'print', () => {});
+  def(g, 'open', () => null);
+  def(g, 'reportError', (e) => report(e));
+  const vv = new EventTarget();
+  Object.defineProperties(vv, { width: { get: () => g.innerWidth }, height: { get: () => g.innerHeight }, scale: { value: 1 }, offsetLeft: { value: 0 }, offsetTop: { value: 0 }, pageLeft: { get: () => g.scrollX }, pageTop: { get: () => g.scrollY } });
+  def(g, 'visualViewport', vv);
+  def(g, 'CSS', {
+    supports(a, b) { return N.cssSupports(b === undefined ? String(a) : '(' + a + ':' + b + ')'); },
+    escape(v) {
+      const s = String(v);
+      let out = '';
+      for (let i = 0; i < s.length; i++) {
+        const c = s.charCodeAt(i), ch = s[i];
+        if (c === 0) out += '\uFFFD';
+        else if ((c >= 1 && c <= 31) || c === 127 || (i === 0 && c >= 48 && c <= 57) || (i === 1 && c >= 48 && c <= 57 && s[0] === '-')) out += '\\' + c.toString(16) + ' ';
+        else if (i === 0 && s.length === 1 && ch === '-') out += '\\-';
+        else if (c >= 128 || ch === '-' || ch === '_' || /[0-9A-Za-z]/.test(ch)) out += ch;
+        else out += '\\' + ch;
+      }
+      return out;
+    },
+  });
+  const channels = new Map();
+  class BroadcastChannel extends EventTarget {
+    constructor(name) { super(); this.name = String(name); this._open = true; this.onmessage = null; if (!channels.has(this.name)) channels.set(this.name, new Set()); channels.get(this.name).add(this); }
+    postMessage(data) {
+      if (!this._open) throw new DOMException('The channel is closed', 'InvalidStateError');
+      const copy = structuredClone(data);
+      for (const other of channels.get(this.name) || []) {
+        if (other === this) continue;
+        addTimer(() => { if (!other._open) return; const ev = new MessageEvent('message', { data: copy, origin: location.origin }); if (typeof other.onmessage === 'function') try { other.onmessage(ev); } catch (e) { report(e); } dispatch(other, ev); }, 0, [], false);
+      }
+    }
+    close() { this._open = false; const set = channels.get(this.name); if (set) set.delete(this); }
+  }
+  def(g, 'BroadcastChannel', BroadcastChannel);
+  def(g, 'scheduler', {
+    postTask(fn, o) { return new Promise((resolve, reject) => { addTimer(() => { try { resolve(fn()); } catch (e) { reject(e); } }, (o && o.delay) || 0, [], false); }); },
+    yield() { return new Promise((resolve) => addTimer(resolve, 0, [], false)); },
+  });
+  for (const [name, obj] of [['Navigator', g.navigator], ['Screen', g.screen], ['Performance', perf], ['Location', location]]) {
+    if (typeof g[name] !== 'undefined') continue;
+    const C = function () { throw new TypeError('Illegal constructor'); };
+    Object.defineProperty(C, 'name', { value: name });
+    Object.defineProperty(C, Symbol.hasInstance, { value: (v) => v === obj });
+    def(g, name, C);
+  }
   // ---------------------------------------------------------------- Intl
   // English formatting in the local time zone: enough for pages that format dates, numbers and lists.
   if (typeof g.Intl === 'undefined') {

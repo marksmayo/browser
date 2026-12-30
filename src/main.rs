@@ -16,6 +16,7 @@ mod page;
 mod paint;
 mod shell;
 mod style;
+mod tabhost;
 #[cfg(test)]
 mod tests;
 mod xml;
