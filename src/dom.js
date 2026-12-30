@@ -4,7 +4,7 @@
   const native = new Set(Object.getOwnPropertyNames(g));
   const N = {};
   for (const k of ['type', 'name', 'parent', 'children', 'data', 'setData', 'text', 'getAttr', 'setAttr', 'removeAttr', 'attrNames',
-    'create', 'insert', 'remove', 'clone', 'parse', 'serialize', 'query', 'matches', 'log', 'now', 'env', 'resolve', 'fetch', 'computed', 'loadDoc', 'checked', 'setChecked', 'doctype', 'ns', 'parseDoc', 'setSheet', 'navigate', 'scrollTo', 'extGet', 'extSet', 'value', 'setValue', 'resetValue', 'validity', 'custom', 'setCustom', 'rect', 'urlParse', 'random', 'digest', 'storeGet', 'storeSet', 'setUrl', 'historyGo', 'media', 'cssSupports', 'activation', 'submit', 'focus', 'selection', 'setSelection', 'selected', 'select', 'animate', 'send', 'arrived', 'busy', 'image', 'settleImages', 'module', 'socket', 'listen', 'say', 'cookies', 'setCookie', 'cv', 'cvs', 'cvDraw', 'cvPattern', 'cvRead', 'cvWrite', 'cvEncode', 'cvDecode', 'world', 'runIn', 'dropDoc', 'importMap', 'attachShadow', 'shadow', 'host', 'up', 'top', 'tpl', 'assigned', 'slotOf', 'allUnder', 'adopt', 'shadowed', 'textRects', 'utf8', 'fromUtf8', 'bytes', 'byteString', 'base64', 'unbase64', 'holds', 'pack', 'worker', 'tellWorker', 'endWorker', 'workerPost', 'workerError', 'workerClose', 'portPair', 'portHere', 'portLeaves', 'portSay', 'blobPut', 'blobGet', 'blobDrop', 'jobs', 'rest', 'dbOrigin', 'dbLock', 'dbClose', 'dbVersion', 'dbOthers', 'dbConnect', 'dbDestroy', 'dbList', 'dbSchema', 'dbBegin', 'dbReady', 'dbEnd', 'dbChange', 'dbNext', 'dbBump', 'dbPut', 'dbEntry', 'dbDelete', 'dbCount', 'dbWalk']) {
+    'intact', 'create', 'insert', 'remove', 'clone', 'parse', 'serialize', 'query', 'matches', 'log', 'now', 'env', 'resolve', 'fetch', 'computed', 'loadDoc', 'checked', 'setChecked', 'doctype', 'ns', 'parseDoc', 'setSheet', 'navigate', 'scrollTo', 'extGet', 'extSet', 'value', 'setValue', 'resetValue', 'validity', 'custom', 'setCustom', 'rect', 'urlParse', 'random', 'digest', 'storeGet', 'storeSet', 'setUrl', 'historyGo', 'media', 'cssSupports', 'activation', 'submit', 'focus', 'selection', 'setSelection', 'selected', 'select', 'animate', 'send', 'arrived', 'busy', 'image', 'settleImages', 'module', 'socket', 'listen', 'say', 'cookies', 'setCookie', 'cv', 'cvs', 'cvDraw', 'cvPattern', 'cvRead', 'cvWrite', 'cvEncode', 'cvDecode', 'world', 'runIn', 'dropDoc', 'importMap', 'attachShadow', 'shadow', 'host', 'up', 'top', 'tpl', 'assigned', 'slotOf', 'allUnder', 'adopt', 'shadowed', 'textRects', 'utf8', 'fromUtf8', 'bytes', 'byteString', 'base64', 'unbase64', 'holds', 'pack', 'worker', 'tellWorker', 'endWorker', 'workerPost', 'workerError', 'workerClose', 'portPair', 'portHere', 'portLeaves', 'portSay', 'blobPut', 'blobGet', 'blobDrop', 'jobs', 'rest', 'dbOrigin', 'dbLock', 'dbClose', 'dbVersion', 'dbOthers', 'dbConnect', 'dbDestroy', 'dbList', 'dbSchema', 'dbBegin', 'dbReady', 'dbEnd', 'dbChange', 'dbNext', 'dbBump', 'dbPut', 'dbEntry', 'dbDelete', 'dbCount', 'dbWalk']) {
     N[k] = g['__' + k];
     try { delete g['__' + k]; } catch (e) { /* stays as a harmless global */ }
   }
@@ -333,12 +333,14 @@
     const slot = el._inOrder ? { done: false, go: null } : null;
     if (slot) inOrder.push(slot);
     transferLater(url, 'GET', [], null, mod ? 'cors' : 'script', 'same-origin', (r) => {
-      const go = () => run(r === null || r.status >= 400 ? null : decodeText(r), r === null ? url : r.url);
+      const go = () => run(r === null || r.status >= 400 || !intact(r, el.getAttribute('integrity')) ? null : decodeText(r), r === null ? url : r.url);
       if (!slot) { go(); return; }
       slot.go = go;
       while (inOrder.length && inOrder[0].go) inOrder.shift().go();
     });
   }
+  // Is an answer what the digests of an `integrity` say it must be?
+  const intact = (r, wanted) => !wanted || !/\S/.test(wanted) || N.intact(r.bytes.buffer, r.bytes.byteOffset, r.bytes.byteLength, String(wanted));
   function runCode(el, code, url) {
     const doc = frameDocs.size ? el.ownerDocument : document, prev = currentScript;
     currentScript = el;
@@ -1186,7 +1188,7 @@
     option: ['Option', { disabled: 'b', label: 's', defaultSelected: 'b:selected' }],
     p: ['Paragraph', { align: 's' }], param: ['Param', { name: 's', value: 's' }], pre: ['Pre', { width: 'i' }],
     q: ['Quote', { cite: 'u' }], blockquote: ['Quote', { cite: 'u' }],
-    script: ['Script', { src: 'u', type: 's', charset: 's', defer: 'b', async: 'b', event: 's', htmlFor: 's:for' }],
+    script: ['Script', { src: 'u', integrity: 's', type: 's', charset: 's', defer: 'b', async: 'b', event: 's', htmlFor: 's:for' }],
     select: ['Select', { name: 's', disabled: 'b', multiple: 'b', size: 'i', required: 'b' }],
     source: ['Source', { src: 'u', type: 's', media: 's' }], span: ['Span', {}], style: ['Style', { media: 's', type: 's' }],
     table: ['Table', { border: 's', cellPadding: 's', cellSpacing: 's', width: 's', summary: 's', align: 's', bgColor: 's', frame: 's', rules: 's' }],
@@ -3666,7 +3668,7 @@
       let stop = null;
       signal.addEventListener('abort', () => { if (stop) stop(); reject(signal.reason); });
       stop = transferLater(req.url, req.method, Array.from(req.headers), req._body, req.mode, req.credentials, (r) => {
-        if (r === null) { reject(new TypeError('Failed to fetch')); return; }
+        if (r === null || !intact(r, req.integrity)) { reject(new TypeError('Failed to fetch')); return; }
         const res = new Response(null);
         def(res, '_body', r.bytes); def(res, '_status', r.status); def(res, '_statusText', STATUS_TEXT[r.status] || ''); def(res, '_headers', new Headers(r.headers));
         def(res, '_url', r.url); def(res, '_type', r.status === 0 ? 'opaque' : N.urlParse(r.url)[9] === N.urlParse(N.env('url'))[9] ? 'basic' : 'cors'); def(res, '_redirected', r.url !== req.url);

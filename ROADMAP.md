@@ -148,7 +148,8 @@ password-manager content script) plus per-API unit tests.
   (`src/socket.rs`), server-sent events (`src/events.rs`: read as they come, asked for again when the
   stream breaks off). Left: HTTP/2, then HTTP/3; zstd; the full public suffix list; `SameSite=Strict`
   on links followed from another site; compressed WebSocket messages.
-- Content Security Policy, subresource integrity, the HSTS preload list, certificate error pages.
+- Done: subresource integrity (`integrity` on scripts and style sheets, and as an option of `fetch`).
+  Left: Content Security Policy, the HSTS preload list, certificate error pages.
 - Proxy settings, custom certificates, downloads.
 - Device APIs (WebUSB, Web Serial, Web Bluetooth): last, and only behind a permission prompt.
 

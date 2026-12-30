@@ -537,19 +537,22 @@ impl Page {
                         load_sheet(css, &base, net, &mut sheets, 0);
                     } else if rel.split_ascii_whitespace().any(|r| r == "stylesheet") && !rel.contains("alternate") && media_ok {
                         if let Some(u) = e.attr("href").and_then(|h| base.join(h.trim()).ok()) {
-                            if !self.sheet_cache.contains_key(u.as_str()) {
+                            // The same sheet may be asked for with a digest and without one.
+                            let wanted = e.attr("integrity").unwrap_or("").trim();
+                            let key = if wanted.is_empty() { u.to_string() } else { format!("{u} {wanted}") };
+                            if !self.sheet_cache.contains_key(&key) {
                                 let ft = Instant::now();
                                 let mut out = Vec::new();
                                 if let Ok(r) = net.fetch(&u) {
-                                    // A stylesheet served as HTML (e.g. a 404 page) must be ignored.
-                                    if !r.content_type.starts_with("text/html") {
+                                    // A stylesheet served as HTML (e.g. a 404 page) must be ignored, and so must one that is not what was asked for.
+                                    if !r.content_type.starts_with("text/html") && crate::net::intact(wanted, &r.bytes) {
                                         load_sheet(&decode_text(&r.bytes, &r.content_type), &r.url, net, &mut out, 0);
                                     }
                                 }
                                 sub_ms += ms(ft);
-                                self.sheet_cache.insert(u.to_string(), out);
+                                self.sheet_cache.insert(key.clone(), out);
                             }
-                            sheets.extend(self.sheet_cache[u.as_str()].iter().cloned());
+                            sheets.extend(self.sheet_cache[&key].iter().cloned());
                         }
                     }
                 }
@@ -841,7 +844,7 @@ fn run_scripts(dom: &mut Dom, url: &Url, net: &mut Net, fonts: &mut Fonts, vw: f
         let at = src.map_or(Some(url.clone()), |s| base.join(s.trim()).ok());
         let code = match (src, &at) {
             (None, _) => Some(dom.text_content(n)),
-            (Some(_), Some(u)) => net.fetch(u).ok().filter(|r| r.status < 400).map(|r| decode_text(&r.bytes, &r.content_type)),
+            (Some(_), Some(u)) => net.fetch(u).ok().filter(|r| r.status < 400 && crate::net::intact(e.attr("integrity").unwrap_or(""), &r.bytes)).map(|r| decode_text(&r.bytes, &r.content_type)),
             _ => None,
         };
         let s = PageScript { node: n, kind, external: src.is_some(), url: at.unwrap_or_else(|| url.clone()), code };

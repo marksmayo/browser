@@ -404,16 +404,18 @@ impl Host {
                         continue;
                     }
                     let Some(u) = el.attr("href").and_then(|h| home.join(h.trim()).ok()) else { continue };
-                    if !self.linked.contains_key(u.as_str()) {
+                    let wanted = el.attr("integrity").unwrap_or("").trim().to_string();
+                    let key = if wanted.is_empty() { u.to_string() } else { format!("{u} {wanted}") };
+                    if !self.linked.contains_key(&key) {
                         let mut out = Vec::new();
                         if let Ok(r) = self.net().fetch(&u) {
-                            if !r.content_type.starts_with("text/html") {
+                            if !r.content_type.starts_with("text/html") && crate::net::intact(&wanted, &r.bytes) {
                                 crate::page::load_sheet(&decode_text(&r.bytes, &r.content_type), &r.url, self.net(), &mut out, 0);
                             }
                         }
-                        self.linked.insert(u.to_string(), out);
+                        self.linked.insert(key.clone(), out);
                     }
-                    sheets.extend(self.linked[u.as_str()].iter().cloned());
+                    sheets.extend(self.linked[&key].iter().cloned());
                 }
             }
             // SAFETY: the pointer is set by `Js::enter`, which holds the unique borrow for the whole call.
@@ -2143,6 +2145,11 @@ fn natives() -> Vec<(&'static str, NativeFn)> {
     v.push(("__bytes", |ctx, _, a| {
         let b = bytes_arg(a, 0, ctx)?;
         Ok(buffer(b, ctx))
+    }));
+    // __intact(buffer, from, length, what an integrity attribute says) -> are the bytes what it asks for?
+    v.push(("__intact", |ctx, _, a| {
+        let wanted = str_arg(a, 3, ctx)?;
+        Ok(Value::from(part(a, ctx)?.is_some_and(|b| crate::net::intact(&wanted, &b))))
     }));
     v.push(("__byteString", |ctx, _, a| Ok(match part(a, ctx)? {
         Some(b) => byte_string(&b, ctx),

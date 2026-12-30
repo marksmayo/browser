@@ -1721,3 +1721,55 @@ fn the_wheel_is_told_to_scripts() {
     assert!(p.page.wheel(&mut p.net, &mut p.fonts, x, y, -50.0));
     assert_eq!(p.page.dom.text_content(p.page.dom.find_tag("title").unwrap()), format!("b -50 {x} true true"));
 }
+
+#[test]
+fn what_is_fetched_must_be_what_was_asked_for() {
+    fn answer(_: &str, path: &str) -> String {
+        use ring::digest::{digest, SHA256, SHA384, SHA512};
+        let sum = |kind: &str, text: &str| {
+            let d = match kind {
+                "sha256" => digest(&SHA256, text.as_bytes()),
+                "sha384" => digest(&SHA384, text.as_bytes()),
+                _ => digest(&SHA512, text.as_bytes()),
+            };
+            format!("{kind}-{}", crate::socket::base64(d.as_ref()))
+        };
+        let script = |name: &str| format!("say('{name}')");
+        match path {
+            "/" => {
+                let (a, b, c) = (script("a"), script("b"), script("c"));
+                let wrong = sum("sha256", "something else");
+                reply("200 OK", "Content-Type: text/html\r\n", &format!("<!DOCTYPE html><title>-</title><script>var log=[];const say=x=>{{log.push(x);document.title=log.join(' ')}}</script>\
+                    <link rel=stylesheet href=/s.css integrity='{}'><link rel=stylesheet href=/t.css integrity='{wrong}'>\
+                    <script src=/a.js integrity='{}'></script>\
+                    <script src=/b.js integrity='{wrong} {}'></script>\
+                    <script src=/c.js integrity='{} {}' onerror=\"say('no-c')\"></script>\
+                    <script src=/a.js integrity='md5-abc'></script><p id=p>x</p>\
+                    <script>const s = document.createElement('script'); s.src = '/b.js'; s.integrity = '{wrong}'; s.onerror = () => {{ say('no-b');\
+                      const t = document.createElement('script'); t.src = '/c.js'; t.integrity = '{}'; t.onload = () => say('yes-c'); document.head.append(t); }}; document.head.append(s);\
+                      fetch('/a.js', {{ integrity: '{wrong}' }}).then(() => say('fetched'), () => fetch('/a.js', {{ integrity: '{}' }}).then((r) => say('fetch ' + r.status)));</script>",
+                    sum("sha256", "#p { width: 10px }"), sum("sha384", &a), sum("sha512", &b), sum("sha256", &c), sum("sha512", "not c"), sum("sha256", &c), sum("sha384", &a)))
+            }
+            "/s.css" => reply("200 OK", "Content-Type: text/css\r\n", "#p { width: 10px }"),
+            "/t.css" => reply("200 OK", "Content-Type: text/css\r\n", "#p { height: 10px }"),
+            _ => reply("200 OK", "Content-Type: text/javascript\r\n", &script(&path[1..2])),
+        }
+    }
+    let mut p = Hands::at(talk(answer));
+    let title = |p: &Hands| p.page.dom.text_content(p.page.dom.find_tag("title").unwrap());
+    for _ in 0..200 {
+        p.page.pump(&mut p.net, &mut p.fonts, 0.0, 800.0, 600.0);
+        if title(&p).contains("yes-c") && title(&p).contains("fetch 200") {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    let mut said: Vec<String> = title(&p).split(' ').map(String::from).collect();
+    assert_eq!(said[..4], ["a", "b", "no-c", "a"]);
+    said.drain(..4);
+    said.sort();
+    assert_eq!(said.join(" "), "200 c fetch no-b yes-c");
+    p.page.layout(&mut p.net, &mut p.fonts, 800.0, 600.0);
+    let b = find(p.page.root.as_ref().unwrap(), &p.page.dom, "p").unwrap();
+    assert!(b.w == 10.0 && b.h != 10.0, "{} {}", b.w, b.h);
+}

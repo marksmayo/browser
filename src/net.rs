@@ -114,6 +114,37 @@ fn guess_type(path: &str) -> &'static str {
     }
 }
 
+/// Is this what an `integrity` attribute says it must be? Of the digests it names, those of the
+/// strongest kind count, and one of them must be the digest of the bytes. Naming none we know asks nothing.
+pub fn intact(wanted: &str, bytes: &[u8]) -> bool {
+    use ring::digest::{digest, SHA256, SHA384, SHA512};
+    let mut best = 0;
+    let mut digests: Vec<Vec<u8>> = Vec::new();
+    for token in wanted.split_ascii_whitespace() {
+        let Some((kind, rest)) = token.split_once('-') else { continue };
+        let rank = match kind.to_ascii_lowercase().as_str() {
+            "sha256" => 1,
+            "sha384" => 2,
+            "sha512" => 3,
+            _ => continue,
+        };
+        if rank > best {
+            best = rank;
+            digests.clear();
+        }
+        if rank == best {
+            digests.push(base64_decode(rest.split('?').next().unwrap_or("")));
+        }
+    }
+    let found = match best {
+        0 => return true,
+        1 => digest(&SHA256, bytes),
+        2 => digest(&SHA384, bytes),
+        _ => digest(&SHA512, bytes),
+    };
+    digests.iter().any(|d| d == found.as_ref())
+}
+
 pub fn base64_decode(s: &str) -> Vec<u8> {
     let mut out = Vec::with_capacity(s.len() * 3 / 4);
     let (mut acc, mut bits) = (0u32, 0);
