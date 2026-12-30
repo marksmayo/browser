@@ -118,6 +118,7 @@ impl Page {
         let title = dom.find_tag("title").map(|n| dom.text_content(n).split_whitespace().collect::<Vec<_>>().join(" ")).unwrap_or_default();
 
         // Stylesheets, in document order.
+        crate::css::set_media_viewport(vw, vh);
         let t = Instant::now();
         let mut sheets = Vec::new();
         let mut images = HashMap::new();
@@ -126,16 +127,16 @@ impl Page {
             let Some(e) = dom.element(n) else { continue };
             match e.tag.as_str() {
                 "style" => {
-                    let media = e.attr("media").unwrap_or("all").to_ascii_lowercase();
-                    if media.is_empty() || media.contains("all") || media.contains("screen") {
-                        load_sheet(&dom.text_content(n), &base, net, &mut sheets, 0);
+                    if crate::css::media_attr_matches(e.attr("media").unwrap_or("")) {
+                        load_sheet(&dom.sheet_text(n), &base, net, &mut sheets, 0);
                     }
                 }
                 "link" => {
                     let rel = e.attr("rel").unwrap_or("").to_ascii_lowercase();
-                    let media = e.attr("media").unwrap_or("all").to_ascii_lowercase();
-                    let media_ok = media.is_empty() || media.contains("all") || media.contains("screen");
-                    if rel.split_ascii_whitespace().any(|r| r == "stylesheet") && !rel.contains("alternate") && media_ok {
+                    let media_ok = crate::css::media_attr_matches(e.attr("media").unwrap_or(""));
+                    if let Some(css) = dom.sheet_override(n).filter(|_| media_ok) {
+                        load_sheet(css, &base, net, &mut sheets, 0);
+                    } else if rel.split_ascii_whitespace().any(|r| r == "stylesheet") && !rel.contains("alternate") && media_ok {
                         if let Some(u) = e.attr("href").and_then(|h| base.join(h.trim()).ok()) {
                             let ft = Instant::now();
                             let res = net.fetch(&u);

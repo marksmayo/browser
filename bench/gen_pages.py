@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """Generate the benchmark page corpus (deterministic, no network).
 
-Every page sticks to HTML/CSS that all four browsers render the same way
-(no JavaScript, flexbox or grid), so the comparison is like for like.
+Every page sticks to features that all four browsers support and render the
+same way (no flexbox or grid), so the comparison is like for like. Three pages
+(script, compute, query) do their work in JavaScript.
 """
 import random
 import sys
@@ -118,7 +119,126 @@ document.getElementById('sum').textContent = document.querySelectorAll('tr.odd')
     return page("Script", "body{font-family:sans-serif} td{padding:2px 12px;border-bottom:1px solid #ddd} .odd{background:#f4f4f4}", body)
 
 
-PAGES = {"blank": blank, "article": article, "table": table, "floats": floats, "nested": nested, "big": big, "script": script}
+def png(rng, w, h):
+    """A small truecolour PNG with a random gradient, built by hand."""
+    import struct, zlib
+    a, b = [rng.randrange(256) for _ in range(3)], [rng.randrange(256) for _ in range(3)]
+    raw = b""
+    for y in range(h):
+        raw += b"\0" + b"".join(bytes((a[c] + (b[c] - a[c]) * (x + y) // (w + h)) & 255 for c in range(3)) for x in range(w))
+    def chunk(kind, data):
+        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data) & 0xFFFFFFFF)
+    return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0)) + chunk(b"IDAT", zlib.compress(raw, 9)) + chunk(b"IEND", b"")
+
+
+def selectors(rng):
+    """Style matching: 1,500 rules of mixed selector kinds against 4,000 elements."""
+    rules = []
+    for i in range(1500):
+        c = f"#{rng.randrange(0x1000000):06x}"
+        kind = i % 6
+        sel = [f".c{i % 200}", f"div .c{i % 200} span", f"section > .c{i % 180}", f"[data-k=\"{i % 150}\"]", f"li.c{i % 90}:first-child", f"#s{i % 40} .c{i % 170} b"][kind]
+        rules.append(f"{sel}{{color:{c};padding-left:{i % 5}px}}")
+    parts = []
+    for sct in range(40):
+        items = []
+        for j in range(100):
+            k = sct * 100 + j
+            items.append(f'<div class="c{k % 200} c{(k * 7) % 180}" data-k="{k % 150}"><span class="c{k % 170}">{words(rng, 3)} <b>{k}</b></span></div>')
+        parts.append(f'<section id="s{sct}"><ul><li class="c{sct % 90}">first</li><li class="c{(sct + 1) % 90}">second</li></ul>' + "".join(items) + "</section>")
+    return page("Selectors", "body{font:12px sans-serif}" + "".join(rules), "\n".join(parts))
+
+
+def positioned(rng):
+    """Painting order: 1,500 overlapping absolutely positioned boxes with z-index."""
+    boxes = []
+    for i in range(1500):
+        x, y, w, h = rng.randrange(900), rng.randrange(4000), 40 + rng.randrange(200), 20 + rng.randrange(120)
+        boxes.append(f'<div style="position:absolute;left:{x}px;top:{y}px;width:{w}px;height:{h}px;z-index:{rng.randrange(-5, 50)};'
+                     f'background:#{rng.randrange(0x1000000):06x};border:{1 + i % 3}px solid #{rng.randrange(0x1000000):06x}">{i}</div>')
+    return page("Positioned", "body{margin:0;font:11px sans-serif} #stage{position:relative;height:4200px}", '<div id="stage">' + "".join(boxes) + "</div>")
+
+
+def inline(rng):
+    """Inline layout: long paragraphs of nested spans, links and mixed font sizes."""
+    paras = []
+    for p in range(150):
+        bits = []
+        for i in range(120):
+            w = words(rng, 2)
+            bits.append([f"{w}", f"<b>{w}</b>", f'<a href="#x{i}">{w}</a>', f'<span style="font-size:{10 + i % 9}px">{w}</span>', f"<em><code>{w}</code></em>", f'<span class="hl">{w}</span>'][i % 6])
+        paras.append("<p>" + " ".join(bits) + "</p>")
+    return page("Inline", "body{font:14px/1.5 serif;margin:20px} .hl{background:#ff0;border:1px solid #cc0;padding:0 2px} a{color:#06c}", "\n".join(paras))
+
+
+def images(rng):
+    """Image decoding: 200 different PNGs embedded as data URIs."""
+    import base64
+    tags = []
+    for i in range(200):
+        data = base64.b64encode(png(rng, 48 + i % 5 * 8, 48)).decode()
+        tags.append(f'<img alt="" width="{96 + i % 5 * 16}" height="96" src="data:image/png;base64,{data}">')
+    return page("Images", "body{margin:8px} img{margin:2px;border:1px solid #888}", "".join(tags))
+
+
+def forms(rng):
+    """1,200 form controls."""
+    rows = []
+    for i in range(200):
+        opts = "".join(f"<option>{words(rng, 1)}</option>" for _ in range(4))
+        rows.append(f'<p><label>{words(rng, 2)} <input type="text" value="{words(rng, 2)}"></label> <input type="checkbox"{" checked" if i % 2 else ""}> '
+                    f'<input type="radio" name="r{i // 4}"> <select>{opts}</select> <button type="button">{words(rng, 1)}</button> <textarea rows="1" cols="12">{words(rng, 3)}</textarea></p>')
+    return page("Forms", "body{font:13px sans-serif}", '<form action="#">' + "\n".join(rows) + "</form>")
+
+
+def compute(rng):
+    """Pure JavaScript computation: a prime sieve, a sort, string building and JSON."""
+    body = """<h1>Computed by script</h1><p id="out">not run</p>
+<script>
+var N = 200000, sieve = new Uint8Array(N + 1), primes = 0;
+for (var i = 2; i <= N; i++) { if (!sieve[i]) { primes++; for (var j = i * 2; j <= N; j += i) sieve[j] = 1; } }
+var seed = 7, a = [];
+function rnd() { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return seed; }
+for (var i = 0; i < 40000; i++) a.push(rnd() % 1000000);
+a.sort(function (x, y) { return x - y; });
+var s = '', h = 0;
+for (var i = 0; i < 20000; i++) s += (a[i] % 36).toString(36);
+for (var i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) | 0;
+var objs = []; for (var i = 0; i < 5000; i++) objs.push({ id: i, tags: ['a' + i % 7, 'b' + i % 11], v: a[i] / 3 });
+var back = JSON.parse(JSON.stringify(objs)), sum = 0;
+for (var i = 0; i < back.length; i++) sum += back[i].tags.length + back[i].id % 3;
+function fib(n) { return n < 2 ? n : fib(n - 1) + fib(n - 2); }
+document.getElementById('out').textContent = [primes, a[0], a[a.length - 1], h, sum, fib(22)].join(' ');
+</script>"""
+    return page("Compute", "body{font-family:sans-serif}", body)
+
+
+def query(rng):
+    """DOM work from JavaScript: build 2,000 items with innerHTML, then query, restyle and measure them."""
+    body = """<h1>Queried by script</h1><div id="list"></div><p id="out">not run</p>
+<script>
+var html = [];
+for (var i = 0; i < 2000; i++) html.push('<div class="item k' + (i % 13) + '" data-n="' + i + '"><span>item ' + i + '</span> <a href="#' + i + '">link</a></div>');
+var list = document.getElementById('list');
+list.innerHTML = html.join('');
+var hits = 0;
+for (var k = 0; k < 13; k++) {
+  var found = document.querySelectorAll('#list > .k' + k + ' a');
+  hits += found.length;
+  for (var i = 0; i < found.length; i += 3) found[i].parentNode.classList.add('on');
+}
+var on = list.getElementsByClassName('on'), wide = 0;
+for (var i = 0; i < on.length; i += 20) { on[i].style.fontWeight = 'bold'; if (getComputedStyle(on[i]).display === 'block') wide++; }
+var removed = 0;
+for (var i = list.children.length - 1; i >= 0; i -= 7) { list.removeChild(list.children[i]); removed++; }
+document.getElementById('out').textContent = [hits, on.length, wide, removed, list.children.length, list.textContent.length].join(' ');
+</script>"""
+    return page("Query", "body{font:12px sans-serif} .item{padding:1px 4px} .on{background:#def}", body)
+
+PAGES = {
+    "blank": blank, "article": article, "table": table, "floats": floats, "nested": nested, "big": big, "script": script,
+    "selectors": selectors, "positioned": positioned, "inline": inline, "images": images, "forms": forms, "compute": compute, "query": query,
+}
 
 
 def main():

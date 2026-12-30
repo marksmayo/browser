@@ -244,7 +244,7 @@ impl<'a> Parser<'a> {
             if !(self.stack.len() > 2) {
                 self.ensure_body();
             }
-        } else if ws_only && matches!(self.cur_tag(), "table" | "tbody" | "thead" | "tfoot" | "tr" | "html" | "colgroup") {
+        } else if ws_only && self.cur_tag() == "html" {
             return;
         }
         let parent = self.cur();

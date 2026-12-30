@@ -32,6 +32,13 @@ PAGES = {
     "nested": "deeply nested boxes",
     "big": "55,000-node document",
     "script": "3,000 rows built by JavaScript",
+    "selectors": "1,500 style rules on 4,000 elements",
+    "positioned": "1,500 overlapping positioned boxes",
+    "inline": "18,000 inline spans and links",
+    "images": "200 PNG images",
+    "forms": "1,200 form controls",
+    "compute": "JavaScript computation (sieve, sort, strings, JSON)",
+    "query": "DOM queries and updates from JavaScript",
 }
 
 
@@ -57,10 +64,10 @@ def measured_events():
     benches = [b for b in (load(p) for p in sorted((ROOT / "results").glob("bench-*.json"))) if b]
     systems = ", ".join(sorted({b["os"].split()[0].replace("Darwin", "macOS") for b in benches}))
 
-    def mean_over_os(getter):
+    def mean_over_os(getter, zero_ok=False):
         out = {}
         for b in BROWSERS:
-            vals = [v for v in (getter(bench, b) for bench in benches) if v]
+            vals = [v for v in (getter(bench, b) for bench in benches) if v or (zero_ok and v is not None)]
             out[b] = statistics.mean(vals) if vals else None
         return out
 
@@ -82,6 +89,17 @@ def measured_events():
             return info["install_bytes"] / 1048576 if info else None
         events.append({"group": "Footprint", "event": "Install size", "values": mean_over_os(size), "fmt": "{:.1f} MB", "higher": False})
 
+        # Measured while showing the largest page, where each browser is working hardest.
+        def big(field, scale):
+            def get(bench, b):
+                r = bench["pages"].get("big", {}).get(b)
+                return r[field] / scale if r and r["ok"] and field in r else None
+            return get
+        if any("procs" in r for b in benches for r in b["pages"].get("big", {}).values()):
+            events.append({"group": "Footprint", "event": "Processes started to show one page", "values": mean_over_os(big("procs", 1)), "fmt": "{:.0f}", "higher": False})
+            events.append({"group": "Footprint", "event": "CPU time to show the 55,000-node document", "values": mean_over_os(big("cpu_ms", 1)), "fmt": "{:.0f} ms", "higher": False})
+            events.append({"group": "Footprint", "event": "Disk written by a first run (new profile)", "values": mean_over_os(big("disk", 1048576), zero_ok=True), "fmt": "{:.1f} MB", "higher": False})
+
     conf = load(ROOT / "results" / "conformance.json")
     passed = []
     if conf:
@@ -91,6 +109,18 @@ def measured_events():
                 # A score of zero means the test could not run: no placing.
                 vals = {b: (row.get(b) or None) for b in BROWSERS}
                 events.append({"group": "Conformance", "event": f"{label} score (out of {out_of})", "values": vals, "fmt": "{:.0f}", "higher": True, "unplaced": "0"})
+        # Public suites and Web Platform Test subsets; a browser that produced no result is not placed.
+        for test, label, fmt in (
+            ("css3test", "CSS3 Test (percent of CSS features recognised)", "{:.0f}%"),
+            ("wpt-dom", "Web Platform Tests: DOM subset (subtests passed)", "{:.0f}"),
+            ("wpt-webrtc", "Web Platform Tests: WebRTC subset (subtests passed)", "{:.0f}"),
+            ("octane", "Octane 2.0 JavaScript score", "{:.0f}"),
+            ("speedometer", "Speedometer 3.1 (runs per minute)", "{:.1f}"),
+        ):
+            row = conf.get(test)
+            if row and any(row.get(b) for b in BROWSERS):
+                vals = {b: (row.get(b) or None) for b in BROWSERS}
+                events.append({"group": "Conformance", "event": label, "values": vals, "fmt": fmt, "higher": True})
         for test, label in (("acid1", "Acid1"), ("acid2", "Acid2")):
             row = conf.get(test)
             if row:

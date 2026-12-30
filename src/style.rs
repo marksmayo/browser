@@ -87,6 +87,7 @@ pub struct Style {
     pub z_index: Option<i32>,
     pub overflow: Overflow,
     pub visibility: Visibility,
+    pub cursor: Cursor,
     pub list_style_type: ListType,
     pub list_style_inside: bool,
     pub content: Option<Rc<[ContentItem]>>,
@@ -141,6 +142,7 @@ impl Style {
             z_index: None,
             overflow: Overflow::Visible,
             visibility: Visibility::Visible,
+            cursor: Cursor::Auto,
             list_style_type: ListType::Disc,
             list_style_inside: false,
             content: None,
@@ -168,6 +170,7 @@ impl Style {
             text_transform: parent.text_transform,
             white_space: parent.white_space,
             visibility: parent.visibility,
+            cursor: parent.cursor,
             list_style_type: parent.list_style_type,
             list_style_inside: parent.list_style_inside,
             border_collapse: parent.border_collapse,
@@ -281,6 +284,7 @@ fn copy_prop(st: &mut Style, from: &Style, prop: Prop) {
         ZIndex => st.z_index = from.z_index,
         Overflow => st.overflow = from.overflow,
         Visibility => st.visibility = from.visibility,
+        Cursor => st.cursor = from.cursor,
         ListStyleType => st.list_style_type = from.list_style_type,
         ListStyleInside => st.list_style_inside = from.list_style_inside,
         Content => st.content = from.content.clone(),
@@ -397,6 +401,7 @@ fn apply(st: &mut Style, parent: &Style, prop: Prop, val: &Val, cx: &Ctx) {
         (P::ZIndex, Val::Int(i)) => st.z_index = *i,
         (P::Overflow, Val::Overflow(o)) => st.overflow = *o,
         (P::Visibility, Val::Visibility(v)) => st.visibility = *v,
+        (P::Cursor, Val::Cursor(v)) => st.cursor = *v,
         (P::ListStyleType, Val::ListType(l)) => st.list_style_type = *l,
         (P::ListStyleInside, Val::Bool(b)) => st.list_style_inside = *b,
         (P::Content, Val::Content(c)) => st.content = c.clone(),
@@ -471,7 +476,14 @@ fn matches_compound(dom: &Dom, node: NodeId, e: &Element, c: &Compound) -> bool 
                 NodeData::Text(t) => t.is_empty(),
                 _ => true,
             }),
-            Pseudo::Checked => e.checked.unwrap_or(e.attr("checked").is_some() || e.attr("selected").is_some()),
+            Pseudo::Checked => match e.tag.as_str() {
+                "input" => {
+                    e.attr("type").is_some_and(|t| t.eq_ignore_ascii_case("checkbox") || t.eq_ignore_ascii_case("radio"))
+                        && e.checked.unwrap_or(e.attr("checked").is_some())
+                }
+                "option" => e.attr("selected").is_some(),
+                _ => false,
+            },
             Pseudo::Disabled => e.attr("disabled").is_some(),
             Pseudo::Enabled => {
                 matches!(e.tag.as_str(), "input" | "button" | "select" | "textarea" | "option") && e.attr("disabled").is_none()

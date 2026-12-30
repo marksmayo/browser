@@ -13,6 +13,7 @@ mod shell;
 mod style;
 #[cfg(test)]
 mod tests;
+mod xml;
 
 use std::time::Instant;
 use url::Url;

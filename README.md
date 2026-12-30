@@ -118,7 +118,7 @@ This is an early engine, and the numbers below are measured, not aspirational.
 |---|---|
 | Acid1 | Passes: 98.9% of pixels identical to Chrome's render (Firefox scores 98.4% on the same measure; the rest is font anti-aliasing) |
 | Acid2 | Passes: the smiley face renders correctly, 99.93% of pixels identical to Chrome's render (Firefox: 99.92%) |
-| Acid3 | 90/100 (Chrome, Firefox and Edge score 96/100 today). Still failing: SVG DOM, media queries, a few layout-dependent checks |
+| Acid3 | 100/100 on the test's own score (Chrome, Firefox and Edge score 96/100 today). The pixel-perfect final render the test also asks for is not checked yet |
 | HTML5test | 80/555 (Chrome and Edge 523, Firefox 515): the test now runs, but most of the APIs it looks for are not built yet |
 | JavaScript | Runs, in the Boa interpreter (no JIT). Ordinary page scripts are quick enough that the script-built benchmark page still wins on CI; heavy computation is far slower than in the others |
 | Speed | 9x to 40x faster from launch to pixels than Chrome, Firefox and Edge on the benchmark pages |
@@ -134,10 +134,11 @@ but the gap will narrow as features land. The CI run on every push keeps the com
 
 Every push runs three jobs in GitHub Actions (see the run summary for the tables):
 
-* **Benchmark** on Linux, Windows and macOS: launch-to-pixels time, peak memory and install size for
-  this browser, Chrome, Firefox and Edge across six generated pages (blank, long article, 1,500-row
-  table, 600 floats, deep nesting, 55,000-node document).
-* **Conformance**: Acid1, Acid2, Acid3 and HTML5test, with scores read back from each browser.
+* **Benchmark** on Linux, Windows and macOS: launch-to-pixels time and peak memory for this browser,
+  Chrome, Firefox and Edge across fourteen generated pages (layout, style matching, painting, images,
+  forms and three JavaScript workloads), plus install size, process count, CPU time and first-run disk use.
+* **Conformance**: Acid1, Acid2, Acid3, HTML5test, CSS3 Test, Octane 2.0, Speedometer 3.1 and fixed
+  subsets of the Web Platform Tests (DOM, WebRTC), with scores read back from each browser.
 * **Build and test** on all three platforms.
 
 A final job regenerates the podium above from those results and commits it.
@@ -169,7 +170,7 @@ reloads, and the mouse wheel, arrow keys, `PageUp` / `PageDown`, `Home` and `End
 pip install psutil pillow selenium
 python bench/gen_pages.py        # generate the page corpus
 python bench/run.py              # time, memory and install size against installed browsers
-python conformance/run.py        # Acid1-3 and HTML5test
+python conformance/run.py        # Acid1-3, HTML5test, CSS3 Test, Octane, Speedometer, WPT subsets
 python scripts/podium.py         # rebuild the podium from results/*.json
 ```
 
@@ -185,8 +186,9 @@ python scripts/podium.py         # rebuild the podium from results/*.json
 | `src/paint.rs` | Software rasteriser and painter in CSS painting order |
 | `src/font.rs` | Font discovery, metrics and glyph cache |
 | `src/net.rs` | `http(s):`, `file:`, `data:` loading |
+| `src/xml.rs` | Strict, namespace-aware XML parser (XHTML and SVG documents) |
 | `src/js.rs` | JavaScript: the [Boa](https://boajs.dev) engine and the native DOM primitives it calls |
-| `src/dom.js` | The DOM API itself (nodes, events, traversal, ranges, timers), written in JavaScript on those primitives |
+| `src/dom.js` | The DOM API itself (nodes, events, traversal, ranges, timers, style sheets, SVG interfaces), written in JavaScript on those primitives |
 | `src/shell.rs` | Window: tabs, toolbar, address bar, scrolling and navigation |
 
 Layout, style and painting are written from scratch. JavaScript is the one borrowed part: it runs in Boa,
@@ -199,10 +201,9 @@ by id, class and tag.
 
 ## Roadmap
 
-1. The last Acid3 tests: SVG DOM, media queries, layout of frames and images loaded by script.
-2. HTML5test: forms and input types, canvas, storage, the newer element and parsing rules.
-3. JPEG/GIF/WebP, web fonts, flexbox and grid.
-4. Scripts that keep running after load (timers and events in the window), text selection, find in page.
+See [ROADMAP.md](ROADMAP.md) for everything still to do, including support for Chrome and Firefox
+extensions. Next up: scripts that keep running after load, HTML5test features (canvas, storage, forms),
+image formats and web fonts, flexbox and grid.
 
 ## Licence
 

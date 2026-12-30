@@ -108,18 +108,22 @@ def tree(proc):
         return []
 
 
-def sample(proc):
-    rss = uss = 0
+def sample(proc, cpu):
+    """Memory of the process tree now, how many processes it has, and (into `cpu`) the CPU time each has used."""
+    rss = uss = count = 0
     for p in tree(proc):
         try:
             rss += p.memory_info().rss
+            count += 1
+            t = p.cpu_times()
+            cpu[p.pid] = max(cpu.get(p.pid, 0.0), t.user + t.system)
             try:
                 uss += p.memory_full_info().uss
             except (psutil.AccessDenied, AttributeError):
                 pass
         except psutil.Error:
             pass
-    return rss, uss
+    return rss, uss, count
 
 
 def kill(proc):
@@ -139,12 +143,13 @@ def run_once(name, exe, url, workdir, measure_memory, timeout=120):
     env = dict(os.environ, MOZ_HEADLESS="1")
     t0 = time.perf_counter()
     proc = psutil.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=env)
-    peak_rss = peak_uss = 0
+    peak_rss = peak_uss = peak_procs = 0
+    cpu = {}
     ok = True
     while True:
         if measure_memory:
-            rss, uss = sample(proc)
-            peak_rss, peak_uss = max(peak_rss, rss), max(peak_uss, uss)
+            rss, uss, count = sample(proc, cpu)
+            peak_rss, peak_uss, peak_procs = max(peak_rss, rss), max(peak_uss, uss), max(peak_procs, count)
         try:
             proc.wait(timeout=0.005 if measure_memory else 0.002)
             break
@@ -157,8 +162,10 @@ def run_once(name, exe, url, workdir, measure_memory, timeout=120):
     # Some browsers leave helper processes behind; make sure the tree is gone.
     kill(proc)
     ok = ok and os.path.exists(png) and os.path.getsize(png) > 0
+    # What the browser left on disk for a brand-new profile.
+    disk = dir_size(profile)
     shutil.rmtree(profile, ignore_errors=True)
-    return {"ok": ok, "ms": elapsed * 1000.0, "rss": peak_rss, "uss": peak_uss}
+    return {"ok": ok, "ms": elapsed * 1000.0, "rss": peak_rss, "uss": peak_uss, "procs": peak_procs, "cpu_ms": sum(cpu.values()) * 1000.0, "disk": disk}
 
 
 def dir_size(path):
@@ -320,12 +327,15 @@ def main():
                     r = run_once(name, exe, url, work, False)
                     ok = ok and r["ok"]
                     times.append(r["ms"])
-                rss = uss = 0
+                rss = uss = procs = disk = 0
+                cpu = []
                 for _ in range(args.mem_runs):
                     r = run_once(name, exe, url, work, True)
                     ok = ok and r["ok"]
-                    rss, uss = max(rss, r["rss"]), max(uss, r["uss"])
-                entry = {"ok": ok, "median_ms": statistics.median(times), "min_ms": min(times), "max_ms": max(times), "rss": rss, "uss": uss}
+                    rss, uss, procs, disk = max(rss, r["rss"]), max(uss, r["uss"]), max(procs, r["procs"]), max(disk, r["disk"])
+                    cpu.append(r["cpu_ms"])
+                entry = {"ok": ok, "median_ms": statistics.median(times), "min_ms": min(times), "max_ms": max(times), "rss": rss, "uss": uss,
+                         "procs": procs, "cpu_ms": statistics.median(cpu) if cpu else 0, "disk": disk}
                 res["pages"][page.stem][name] = entry
                 print(f"{page.stem:10} {name:8} {entry['median_ms']:8.1f} ms  rss {mb(rss):>7} MB  uss {mb(uss):>7} MB  {'ok' if ok else 'FAILED'}", flush=True)
             if "ours" in browsers:

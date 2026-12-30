@@ -107,8 +107,15 @@ impl Net {
                 };
                 let final_url = Url::parse(resp.get_url()).unwrap_or_else(|_| url.clone());
                 let content_type = resp.header("content-type").unwrap_or("").to_ascii_lowercase();
+                let length_known = resp.header("content-length").is_some();
                 let mut bytes = Vec::new();
-                resp.into_reader().take(MAX_BODY).read_to_end(&mut bytes).map_err(|e| e.to_string())?;
+                if let Err(e) = resp.into_reader().take(MAX_BODY).read_to_end(&mut bytes) {
+                    // A body with no declared length ends when the server closes the connection, and
+                    // many servers do that without a TLS close_notify: keep what arrived.
+                    if length_known || e.kind() != std::io::ErrorKind::UnexpectedEof {
+                        return Err(e.to_string());
+                    }
+                }
                 Ok(Resource { bytes, content_type, url: final_url })
             }
             other => Err(format!("unsupported URL scheme: {other}")),

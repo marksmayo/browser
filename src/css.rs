@@ -427,6 +427,15 @@ kw_enum!(ListType {
     Disc = "disc", Circle = "circle", Square = "square", Decimal = "decimal", LowerAlpha = "lower-alpha",
     UpperAlpha = "upper-alpha", LowerRoman = "lower-roman", UpperRoman = "upper-roman", None = "none",
 });
+kw_enum!(Cursor {
+    Auto = "auto", Default = "default", None = "none", ContextMenu = "context-menu", Help = "help", Pointer = "pointer",
+    Progress = "progress", Wait = "wait", Cell = "cell", Crosshair = "crosshair", Text = "text", VerticalText = "vertical-text",
+    Alias = "alias", Copy = "copy", Move = "move", NoDrop = "no-drop", NotAllowed = "not-allowed", Grab = "grab", Grabbing = "grabbing",
+    EResize = "e-resize", NResize = "n-resize", NeResize = "ne-resize", NwResize = "nw-resize", SResize = "s-resize",
+    SeResize = "se-resize", SwResize = "sw-resize", WResize = "w-resize", EwResize = "ew-resize", NsResize = "ns-resize",
+    NeswResize = "nesw-resize", NwseResize = "nwse-resize", ColResize = "col-resize", RowResize = "row-resize",
+    AllScroll = "all-scroll", ZoomIn = "zoom-in", ZoomOut = "zoom-out",
+});
 kw_enum!(BgRepeat { Repeat = "repeat", RepeatX = "repeat-x", RepeatY = "repeat-y", NoRepeat = "no-repeat" });
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -483,7 +492,7 @@ pub enum Prop {
     FontFamily, FontSize, FontWeight, FontStyle, LineHeight,
     TextAlign, TextDecoration, TextIndent, TextTransform, WhiteSpace, VerticalAlign,
     ZIndex, Overflow, Visibility, ListStyleType, ListStyleInside, Content,
-    BorderCollapse, BorderSpacing, LetterSpacing, WordSpacing, BoxSizing, Opacity,
+    BorderCollapse, BorderSpacing, LetterSpacing, WordSpacing, BoxSizing, Opacity, Cursor,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -503,6 +512,7 @@ pub enum Val {
     WhiteSpace(WhiteSpace),
     Overflow(Overflow),
     Visibility(Visibility),
+    Cursor(Cursor),
     ListType(ListType),
     BgRepeat(BgRepeat),
     VAlign(VAlign),
@@ -929,6 +939,7 @@ fn longhand(name: &str) -> Option<Prop> {
         "z-index" => ZIndex,
         "overflow-x" | "overflow-y" => Overflow,
         "visibility" => Visibility,
+        "cursor" => Cursor,
         "list-style-type" => ListStyleType,
         "list-style-position" => ListStyleInside,
         "content" => Content,
@@ -1251,6 +1262,7 @@ fn parse_value(name: &str, v: &[&Tok], raw: &[Tok], out: &mut Vec<(Prop, Val)>) 
             }
         }
         "visibility" => one!(P::Visibility, Visibility::parse(kws).map(Val::Visibility)),
+        "cursor" => one!(P::Cursor, Cursor::parse(kws).map(Val::Cursor)),
         "list-style-type" => one!(P::ListStyleType, list_type(kws)),
         "list-style-position" => one!(P::ListStyleInside, match kws {
             "inside" => Some(Val::Bool(true)),
@@ -1712,29 +1724,164 @@ pub fn parse_declarations(toks: &[Tok]) -> Vec<Decl> {
     out
 }
 
-fn media_matches(prelude: &[Tok]) -> bool {
-    // Comma-separated media queries; we are a colour screen device.
-    let mut any = false;
-    for q in prelude.split(|t| matches!(t, Tok::Comma)) {
-        let words: Vec<String> = q.iter().filter_map(ident).collect();
-        let has_feature = q.iter().any(|t| matches!(t, Tok::Paren(_)));
-        let negate = words.first().is_some_and(|w| w == "not");
-        let ty = words.iter().find(|w| !matches!(w.as_str(), "not" | "only" | "and"));
-        let m = match ty.map(|s| s.as_str()) {
-            None => !q.iter().all(|t| matches!(t, Tok::Ws)) || prelude.iter().all(|t| matches!(t, Tok::Ws)),
-            Some("all") | Some("screen") => true,
-            Some(_) => false,
-        };
-        // Media features are not evaluated yet; treat feature queries as non-matching
-        // unless they are the common width breakpoints we can ignore safely.
-        let m = if has_feature { m && false } else { m };
-        if m != negate {
-            any = true;
-        }
-    }
-    any
+thread_local! {
+    /// The viewport media queries are evaluated against, in CSS pixels.
+    static MEDIA_VIEWPORT: std::cell::Cell<(f32, f32)> = const { std::cell::Cell::new((1024.0, 768.0)) };
 }
 
+/// Set the viewport that `@media` rules in stylesheets parsed from now on are tested against.
+pub fn set_media_viewport(w: f32, h: f32) {
+    MEDIA_VIEWPORT.with(|v| v.set((w, h)));
+}
+
+/// Evaluate one `(feature)` or `(feature: value)` test. `None` means the feature is unknown or malformed.
+fn media_feature(body: &[Tok]) -> Option<bool> {
+    let toks: Vec<&Tok> = body.iter().filter(|t| !matches!(t, Tok::Ws)).collect();
+    let Some(Tok::Ident(name)) = toks.first() else { return None };
+    let name = name.to_ascii_lowercase();
+    let (vw, vh) = MEDIA_VIEWPORT.with(|v| v.get());
+    let value = match toks.len() {
+        1 => None,
+        3 if matches!(toks[1], Tok::Colon) => Some(toks[2]),
+        // A ratio: "16 / 9".
+        5 if matches!(toks[1], Tok::Colon) && matches!(toks[3], Tok::Delim('/')) => Some(toks[2]),
+        _ => return None,
+    };
+    let (bound, base) = match name.strip_prefix("min-") {
+        Some(b) => (1, b),
+        None => match name.strip_prefix("max-") {
+            Some(b) => (2, b),
+            None => (0, name.as_str()),
+        },
+    };
+    let number = |t: &Tok| match t {
+        Tok::Num(n, _) => Some(*n),
+        _ => None,
+    };
+    let length = |t: &Tok| match t {
+        Tok::Num(n, _) if *n == 0.0 => Some(0.0),
+        Tok::Dim(n, unit) => Some(match unit.to_ascii_lowercase().as_str() {
+            "px" => *n,
+            "em" | "rem" => n * 16.0,
+            "ex" | "ch" => n * 8.0,
+            "pt" => n * 96.0 / 72.0,
+            "pc" => n * 16.0,
+            "in" => n * 96.0,
+            "cm" => n * 96.0 / 2.54,
+            "mm" => n * 96.0 / 25.4,
+            _ => return None,
+        }),
+        _ => None,
+    };
+    // The device's value for the feature, and the queried value in the same unit.
+    let (have, want): (f32, Option<f32>) = match base {
+        "width" | "device-width" => (vw, value.map(length).map(|v| v.ok_or(())).transpose().ok()?),
+        "height" | "device-height" => (vh, value.map(length).map(|v| v.ok_or(())).transpose().ok()?),
+        "color" => (8.0, value.map(number).map(|v| v.ok_or(())).transpose().ok()?),
+        "monochrome" | "color-index" => (0.0, value.map(number).map(|v| v.ok_or(())).transpose().ok()?),
+        "aspect-ratio" | "device-aspect-ratio" => {
+            let want = match (value, toks.get(4)) {
+                (Some(a), Some(b)) => Some(number(a)? / number(b)?.max(f32::MIN_POSITIVE)),
+                (Some(a), None) => Some(number(a)?),
+                _ => None,
+            };
+            (if vh > 0.0 { vw / vh } else { 0.0 }, want)
+        }
+        "orientation" if bound == 0 => {
+            let Some(Tok::Ident(v)) = value else { return None };
+            let portrait = vh >= vw;
+            return match v.to_ascii_lowercase().as_str() {
+                "portrait" => Some(portrait),
+                "landscape" => Some(!portrait),
+                _ => None,
+            };
+        }
+        "prefers-color-scheme" | "prefers-reduced-motion" | "hover" | "pointer" | "any-hover" | "any-pointer" | "grid" if bound == 0 => {
+            let v = match value {
+                Some(Tok::Ident(v)) => v.to_ascii_lowercase(),
+                Some(Tok::Num(n, _)) => n.to_string(),
+                None => return Some(matches!(base, "hover" | "pointer" | "any-hover" | "any-pointer")),
+                _ => return None,
+            };
+            return Some(match base {
+                "prefers-color-scheme" => v == "light",
+                "prefers-reduced-motion" => v == "no-preference",
+                "hover" | "any-hover" => v == "hover",
+                "pointer" | "any-pointer" => v == "fine",
+                _ => v == "0",
+            });
+        }
+        _ => return None,
+    };
+    Some(match (bound, want) {
+        (0, None) => have != 0.0,
+        (0, Some(w)) => have == w,
+        (1, Some(w)) => have >= w,
+        (2, Some(w)) => have <= w,
+        // "min-"/"max-" need a value.
+        _ => return None,
+    })
+}
+
+/// Does a comma-separated media query list match? We are a colour screen device.
+pub fn media_matches(prelude: &[Tok]) -> bool {
+    if prelude.iter().all(|t| matches!(t, Tok::Ws)) {
+        return true;
+    }
+    prelude.split(|t| matches!(t, Tok::Comma)).any(|q| {
+        let toks: Vec<&Tok> = q.iter().filter(|t| !matches!(t, Tok::Ws)).collect();
+        let mut i = 0;
+        let mut negate = false;
+        let mut result = true;
+        let mut need_and = false;
+        if let Some(Tok::Ident(w)) = toks.first() {
+            let w = w.to_ascii_lowercase();
+            if w == "not" || w == "only" {
+                negate = w == "not";
+                i = 1;
+            }
+            // A media type must follow "not" or "only", and may start the query.
+            match toks.get(i) {
+                Some(Tok::Ident(ty)) => {
+                    let ty = ty.to_ascii_lowercase();
+                    if matches!(ty.as_str(), "and" | "not" | "only" | "or") {
+                        return false;
+                    }
+                    result = ty == "all" || ty == "screen";
+                    i += 1;
+                    need_and = true;
+                }
+                _ if i == 1 => return false,
+                _ => {}
+            }
+        }
+        if toks.is_empty() {
+            return false;
+        }
+        // Then "(feature)" tests joined by "and". Anything else makes the query malformed: it never matches.
+        while i < toks.len() {
+            if need_and {
+                match toks[i] {
+                    Tok::Ident(a) if a.eq_ignore_ascii_case("and") => i += 1,
+                    _ => return false,
+                }
+            }
+            let Some(Tok::Paren(body)) = toks.get(i) else { return false };
+            match media_feature(body) {
+                Some(ok) => result &= ok,
+                None => return false,
+            }
+            i += 1;
+            need_and = true;
+        }
+        result != negate
+    })
+}
+
+/// Does the text of a `media` attribute match?
+pub fn media_attr_matches(media: &str) -> bool {
+    media_matches(&tokenize(media))
+}
 pub fn parse_stylesheet(src: &str) -> Stylesheet {
     let toks = tokenize(src);
     let mut sheet = Stylesheet::default();

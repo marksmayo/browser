@@ -221,3 +221,61 @@ fn script_changes_the_dom() {
     let a = dom.descendants(crate::dom::Dom::ROOT).into_iter().find(|&n| dom.element(n).is_some_and(|e| e.id.as_deref() == Some("a"))).unwrap();
     assert_eq!(dom.text_content(a), "2 x B block");
 }
+
+#[test]
+fn xml_is_strict_and_namespaced() {
+    let dom = crate::xml::parse(b"<a xmlns='urn:x' xmlns:h='http://www.w3.org/1999/xhtml'><h:p id='k'>t &amp; u</h:p><b/></a>").unwrap();
+    let kids = dom.descendants(crate::dom::Dom::ROOT);
+    let a = dom.element(kids[0]).unwrap();
+    assert_eq!((a.tag.as_str(), a.ns.as_deref()), ("a", Some("urn:x")));
+    let p = dom.element(kids[1]).unwrap();
+    assert_eq!((p.tag.as_str(), p.ns.as_deref()), ("p", None));
+    assert_eq!(dom.text_content(kids[1]), "t & u");
+    for bad in ["<a><b></a>", "<a>", "<a/><b/>", "<a x=1/>", "<a>&nope;</a>", "<p:a/>", "<a x='1' x='2'/>", "text"] {
+        assert!(crate::xml::parse(bad.as_bytes()).is_err(), "{bad} should not parse");
+    }
+    assert!(crate::xml::parse(b"<a>\xff</a>").is_err(), "invalid UTF-8 should not parse");
+}
+
+#[test]
+fn media_queries() {
+    crate::css::set_media_viewport(800.0, 600.0);
+    let m = crate::css::media_attr_matches;
+    for q in ["", "all", "screen and (min-width: 50em)", "(max-width: 800px)", "not print", "(bogus), all", "(orientation: landscape)", "only screen and (color)"] {
+        assert!(m(q), "{q:?} should match");
+    }
+    for q in ["print", "(min-width: 801px)", "(bogus)", "not all and (bogus)", "all and color", "not screen", "(monochrome)"] {
+        assert!(!m(q), "{q:?} should not match");
+    }
+}
+
+#[test]
+fn script_cssom_svg_and_forms() {
+    let mut dom = crate::html::parse(
+        "<!DOCTYPE html><style>#a { color: red }</style><p id=a>x</p><input type=radio name=g id=r1><input type=radio name=g id=r2>\
+         <table><tr><td></tbody> </table>",
+    );
+    let mut net = crate::net::Net::default();
+    let url = url::Url::parse("about:blank").unwrap();
+    let mut js = crate::js::Js::new();
+    js.enter(&mut dom, &mut net, &url, (800.0, 600.0), |js| {
+        js.boot();
+        js.exec(
+            "var a = document.getElementById('a'), out = [];
+             var s = document.styleSheets[0], rules = s.cssRules;
+             s.insertRule('#a { cursor: pointer; }', rules.length);
+             out.push(getComputedStyle(a).cursor, rules.length, rules[0].selectorText);
+             var r = document.createElementNS('http://www.w3.org/2000/svg', 'rect');
+             r.setAttribute('width', '2in');
+             out.push(r.width.baseVal.value, r instanceof SVGElement, r.cloneNode(false).namespaceURI === r.namespaceURI);
+             var r1 = document.getElementById('r1'), r2 = document.getElementById('r2');
+             r1.checked = true; r2.checked = true;
+             out.push(r1.checked, document.querySelector('table').childNodes.length);
+             a.textContent = out.join(' ');",
+            "test",
+        );
+        js.settle(1000.0);
+    });
+    let a = dom.descendants(crate::dom::Dom::ROOT).into_iter().find(|&n| dom.element(n).is_some_and(|e| e.id.as_deref() == Some("a"))).unwrap();
+    assert_eq!(dom.text_content(a), "pointer 2 #a 192 true true false 2");
+}

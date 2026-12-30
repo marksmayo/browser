@@ -1,0 +1,125 @@
+# Roadmap
+
+What is still to do, in rough priority order inside each section. The medal table in the
+README is the scoreboard: every item here should end up moving an event there.
+
+Status words: **done** (shipped and tested), **partial** (works for common cases, gaps listed),
+**not started**.
+
+## 1. Targets we have committed to
+
+| Target | Status | What is left |
+|---|---|---|
+| Acid1 | partial: about 99% pixel match with Chrome | Remaining difference is text anti-aliasing; check sub-pixel glyph positioning |
+| Acid2 | partial: about 99.9% pixel match | Same as Acid1 |
+| Acid3 | 100/100 on the score | The test also asks for a pixel-perfect final render and smooth animation; neither is checked yet |
+| HTML5test | 80 of 555 | Almost everything below feeds this: canvas, media, storage, input types, workers, WebSockets, WebRTC, WebGL |
+| Fastest of the four | Ahead on launch, memory and install size | Keep it true as features land; JavaScript computation is behind (no JIT) |
+
+## 2. Extensions (Chrome and Firefox)
+
+Goal: install and run both Chrome extensions (`.crx`, Manifest V3) and Firefox add-ons (`.xpi`),
+which share the WebExtensions model. Not started. It depends on several items in section 3
+(scripts running after load, storage, fetch, messaging), so those come first.
+
+1. **Package loading.** Unpack `.crx` (v3 header, then zip) and `.xpi` (zip); read `manifest.json`;
+   accept both Manifest V2 and V3 keys and Firefox's `browser_specific_settings`. Also load an
+   unpacked folder for development.
+2. **Extension store on disk.** Per-profile folder, enabled/disabled state, an `about:extensions`
+   page to add, remove and toggle.
+3. **Content scripts.** Match patterns, `run_at` (document_start, document_end, document_idle),
+   injected CSS, and an isolated JavaScript world per extension that shares the page's DOM.
+4. **Background context.** Service worker (Chrome MV3) and event page or background scripts
+   (Firefox, MV2), each in its own JavaScript context with its own lifetime.
+5. **API surface, both namespaces.** `chrome.*` with callbacks and promises, and `browser.*` with
+   promises. First set: `runtime` (messaging, `getURL`, `onInstalled`), `storage` (local, sync as
+   local), `tabs`, `scripting`, `action` / `browserAction`, `alarms`, `i18n`, `permissions`.
+6. **Request control.** `declarativeNetRequest` (Chrome) and blocking `webRequest` (Firefox), so
+   content blockers work. Needs a hook in the network layer.
+7. **Extension UI.** Toolbar buttons, popups, options pages, context-menu entries, badges.
+8. **Permissions and safety.** Install-time prompt listing what the extension asks for, host
+   permission checks on every API call, `web_accessible_resources`, content security policy for
+   extension pages.
+9. **Later.** `cookies`, `downloads`, `history`, `bookmarks`, `commands`, `sidePanel` / `sidebarAction`,
+   native messaging, `devtools`. Installing straight from the Chrome Web Store and
+   addons.mozilla.org (signature checks, update manifests).
+
+Test plan: a small set of real extensions as fixtures (a content blocker, a dark-mode styler, a
+password-manager content script) plus per-API unit tests.
+
+## 3. Engine
+
+### JavaScript and DOM
+- Scripts stop once the page settles: **keep the script context alive in the window**, with real
+  timers, an event loop, and input events (click, key, scroll, focus) dispatched to the page.
+- Wrapper objects and removed nodes are never freed: add collection for both.
+- Live collections recompute on any tree change: cache per collection and invalidate narrowly.
+- Speed: Boa is an interpreter. Options are contributing to Boa, a bytecode cache, or a second
+  engine behind the same binding layer. Measure with Octane and Speedometer first.
+- ES modules, dynamic `import()`, `async` scripts and `defer` ordering.
+- Missing APIs: `fetch`, `URL`, `URLSearchParams`, `FormData`, `MutationObserver`,
+  `IntersectionObserver`, `ResizeObserver`, `localStorage` / `sessionStorage`, IndexedDB, cookies,
+  History API, `postMessage`, Web Workers, Service Workers, WebSockets, custom elements, shadow DOM.
+- Frames: each frame should get its own global object; frames should be drawn.
+- Forms: typing, focus, selection, validation, submission (GET and POST).
+
+### HTML
+- Finish the HTML5 tree builder: adoption agency algorithm, foster parenting, `<template>`,
+  full named character reference table, `<script>` that blocks the parser mid-document.
+- Incremental parsing and rendering while the page downloads.
+- Encodings beyond UTF-8 and Latin-1.
+
+### CSS and layout
+- Flexbox, then grid.
+- Custom properties, `calc()`, `min()` / `max()` / `clamp()`, viewport and `rem` units audit.
+- `:hover`, `:focus`, `:active`, `:visited`; attribute and structural selectors audit; `:is()`, `:where()`, `:has()`.
+- Collapsed table borders, fixed table layout, `caption-side`.
+- Rounded corners, box shadows, gradients, `background-size`, multiple backgrounds, `outline`.
+- Transforms, transitions, animations, opacity groups, filters, blend modes.
+- Sticky positioning, multi-column layout, `overflow: scroll` with real scrolling boxes.
+- Media queries re-evaluated on resize; print styles.
+- Incremental style and layout (only redo what changed) instead of full recomputation.
+
+### Text
+- Web fonts (`@font-face`, WOFF and WOFF2), font fallback across scripts.
+- Shaping for complex scripts, bidirectional text, hyphenation, `text-overflow`, justification quality.
+- Text selection, copy, find in page.
+
+### Graphics and media
+- JPEG, GIF (animated), WebP, AVIF, SVG images, ICO; favicons in tabs.
+- Canvas 2D, then WebGL (through `wgpu`), then WebGPU.
+- SVG rendering (the DOM interfaces exist; nothing is drawn).
+- `<audio>` and `<video>` playback, Web Audio, WebRTC.
+- GPU compositing and smooth scrolling; damage tracking so only changed areas repaint.
+
+### Networking
+- HTTP cache, cookies, redirects audit, compression (gzip, brotli, zstd), HTTP/2, then HTTP/3.
+- Parallel fetches with connection reuse; preload scanner.
+- Content Security Policy, CORS, mixed-content blocking, HSTS, certificate error pages.
+- Proxy settings, downloads.
+
+## 4. Browser features
+- Session restore, persistent history, bookmarks bar, downloads list, settings page.
+- Context menus, drag and drop of tabs, pinned tabs, tab search, zoom, full screen, print to PDF.
+- Private windows; profiles; password store.
+- Developer tools: console first, then DOM inspector and network log.
+- Accessibility tree with platform screen-reader support; keyboard navigation of pages.
+- Process isolation and sandboxing per site.
+- Auto-update and signed installers for Windows, macOS and Linux.
+
+## 5. Benchmarks and conformance tracking
+- Running in CI now: launch-to-pixels on 14 pages, peak memory, install size, process count, CPU
+  time, first-run disk use; Acid1 to Acid3; HTML5test; CSS3 Test; Octane 2.0; Speedometer 3.1;
+  fixed subsets of Web Platform Tests for DOM and WebRTC.
+- To add: JetStream 3, MotionMark 1.3 (needs stable frame pacing on the runner), a WebGL
+  conformance subset (Khronos suite with `include=`), the ECMAScript compatibility tables,
+  test262 run against the engine directly, larger Web Platform Test subsets per area (CSS,
+  HTML, fetch), scrolling and interaction latency once the window runs scripts, energy use.
+- Compare against published Web Platform Test results (wpt.fyi) instead of re-running the three
+  large browsers for every area.
+- Track results over time (a history file per run) so regressions show up as a trend, not a diff.
+
+## 6. Housekeeping
+- Unit tests for each new subsystem; fuzzing for the HTML, CSS and XML parsers.
+- Split `layout.rs`, `css.rs` and `dom.js` as they grow.
+- Document the script binding layer so a second JavaScript engine could plug in.

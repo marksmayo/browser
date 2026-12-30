@@ -30,7 +30,9 @@ struct Host {
     dirty: bool,
     start: Instant,
     /// Computed styles of the document rooted at the given node, valid until the next mutation.
-    styles: Option<(NodeId, StyleTree)>,
+    styles: HashMap<NodeId, StyleTree>,
+    /// The frame element each loaded frame document belongs to.
+    frames: HashMap<NodeId, NodeId>,
     /// Linked stylesheets already fetched, by URL.
     linked: HashMap<String, Vec<Rc<Stylesheet>>>,
 }
@@ -38,7 +40,26 @@ struct Host {
 impl Host {
     fn touch(&mut self) {
         self.dirty = true;
-        self.styles = None;
+        self.styles.clear();
+    }
+
+    /// The viewport of the document rooted at `root`: the window, or the frame that shows it.
+    fn viewport_of(&mut self, root: NodeId) -> (f32, f32) {
+        let Some(&frame) = self.frames.get(&root) else { return self.viewport };
+        let (pw, ph) = self.viewport;
+        let attr = |h: &Host, name: &str| h.dom.element(frame).and_then(|e| e.attr(name)).and_then(|v| v.trim().trim_end_matches("px").parse::<f32>().ok());
+        let (aw, ah) = (attr(self, "width").unwrap_or(300.0), attr(self, "height").unwrap_or(150.0));
+        match self.style_of(frame) {
+            Some(st) => {
+                let dim = |s: Size, auto: f32, of: f32| match s {
+                    Size::Auto => auto,
+                    Size::Px(v) => v,
+                    Size::Pct(p) => of * p / 100.0,
+                };
+                (dim(st.width, aw, pw), dim(st.height, ah, ph))
+            }
+            None => (aw, ah),
+        }
     }
 
     fn net(&mut self) -> &mut Net {
@@ -55,15 +76,25 @@ impl Host {
         if !matches!(self.dom.nodes[root].data, NodeData::Document) {
             return None;
         }
-        if self.styles.as_ref().map(|s| s.0) != Some(root) {
+        if !self.styles.contains_key(&root) {
+            let (vw, vh) = self.viewport_of(root);
+            css::set_media_viewport(vw, vh);
             let mut sheets = Vec::new();
             for e in self.dom.descendants(root) {
                 let Some(el) = self.dom.element(e) else { continue };
+                if el.ns.is_some() || !css::media_attr_matches(el.attr("media").unwrap_or("")) {
+                    continue;
+                }
                 if el.tag == "style" {
-                    let text = self.dom.text_content(e);
+                    let text = self.dom.sheet_text(e);
                     let base = self.base.clone();
                     crate::page::load_sheet(&text, &base, self.net(), &mut sheets, 0);
                 } else if el.tag == "link" && el.attr("rel").is_some_and(|r| r.to_ascii_lowercase().split_ascii_whitespace().any(|r| r == "stylesheet")) {
+                    if let Some(css) = self.dom.sheet_override(e).map(|c| c.to_string()) {
+                        let base = self.base.clone();
+                        crate::page::load_sheet(&css, &base, self.net(), &mut sheets, 0);
+                        continue;
+                    }
                     let Some(u) = el.attr("href").and_then(|h| self.base.join(h.trim()).ok()) else { continue };
                     if !self.linked.contains_key(u.as_str()) {
                         let mut out = Vec::new();
@@ -77,10 +108,11 @@ impl Host {
                     sheets.extend(self.linked[u.as_str()].iter().cloned());
                 }
             }
-            let tree = style::compute_from(&self.dom, root, &sheets, self.viewport.0, self.viewport.1);
-            self.styles = Some((root, tree));
+            let tree = style::compute_from(&self.dom, root, &sheets, vw, vh);
+            self.styles.insert(root, tree);
+            css::set_media_viewport(self.viewport.0, self.viewport.1);
         }
-        self.styles.as_ref().and_then(|s| s.1.styles[n].clone())
+        self.styles.get(&root).and_then(|t| t.styles[n].clone())
     }
 }
 
@@ -124,6 +156,7 @@ fn computed(st: &Style, prop: &str) -> Option<String> {
         "float" | "css-float" => kebab(format!("{:?}", st.float)),
         "clear" => kebab(format!("{:?}", st.clear)),
         "visibility" => kebab(format!("{:?}", st.visibility)),
+        "cursor" => kebab(format!("{:?}", st.cursor)),
         "overflow" | "overflow-x" | "overflow-y" => kebab(format!("{:?}", st.overflow)),
         "white-space" => kebab(format!("{:?}", st.white_space)),
         "text-align" => kebab(format!("{:?}", st.text_align)),
@@ -293,7 +326,7 @@ pub fn serialize(dom: &Dom, n: NodeId, outer: bool, out: &mut String) {
 /// Copy a subtree from one DOM into another, returning the new root.
 fn import(src: &Dom, n: NodeId, dst: &mut Dom) -> NodeId {
     let data = match &src.nodes[n].data {
-        NodeData::Element(e) => NodeData::Element(Element::new(&e.tag, e.attrs.clone())),
+        NodeData::Element(e) => NodeData::Element(Element { ns: e.ns.clone(), ..Element::new(&e.tag, e.attrs.clone()) }),
         NodeData::Text(t) => NodeData::Text(t.clone()),
         NodeData::Comment(t) => NodeData::Comment(t.clone()),
         NodeData::Doctype(t) => NodeData::Doctype(t.clone()),
@@ -309,7 +342,7 @@ fn import(src: &Dom, n: NodeId, dst: &mut Dom) -> NodeId {
 
 fn clone_node(dom: &mut Dom, n: NodeId, deep: bool) -> NodeId {
     let data = match &dom.nodes[n].data {
-        NodeData::Element(e) => NodeData::Element(Element::new(&e.tag, e.attrs.clone())),
+        NodeData::Element(e) => NodeData::Element(Element { ns: e.ns.clone(), ..Element::new(&e.tag, e.attrs.clone()) }),
         NodeData::Text(t) => NodeData::Text(t.clone()),
         NodeData::Comment(t) => NodeData::Comment(t.clone()),
         NodeData::Doctype(t) => NodeData::Doctype(t.clone()),
@@ -368,9 +401,55 @@ fn natives() -> Vec<(&'static str, Native)> {
             _ => JsValue::null(),
         }))
     }));
+    // __ns(id) -> null for an HTML element, "" for no namespace, otherwise the namespace URI
+    v.push(("__ns", |_, a, _| {
+        let Some(n) = id_arg(a, 0) else { return Ok(JsValue::null()) };
+        Ok(host(|h| h.dom.element(n).and_then(|e| e.ns.as_deref()).map(s).unwrap_or(JsValue::null())))
+    }));
+    // __parseDoc(doc, html): replace the document's content with the parsed markup
+    v.push(("__parseDoc", |_, a, ctx| {
+        let html = str_arg(a, 1, ctx)?;
+        let Some(doc) = id_arg(a, 0) else { return Ok(JsValue::undefined()) };
+        let parsed = crate::html::parse(&html);
+        host(|h| {
+            for c in h.dom.nodes[doc].children.clone() {
+                detach(&mut h.dom, c);
+            }
+            for &c in &parsed.nodes[Dom::ROOT].children {
+                let k = import(&parsed, c, &mut h.dom);
+                h.dom.append(doc, k);
+            }
+            h.touch();
+        });
+        Ok(JsValue::undefined())
+    }));
+    // __setSheet(owner, css): the CSSOM changed the rules of the sheet owned by this <style> or <link>
+    v.push(("__setSheet", |_, a, ctx| {
+        let css = str_arg(a, 1, ctx)?;
+        if let Some(n) = id_arg(a, 0) {
+            host(|h| {
+                let src = h.dom.text_content(n);
+                h.dom.sheets.insert(n, (src, css));
+                h.touch();
+            });
+        }
+        Ok(JsValue::undefined())
+    }));
     v.push(("__parent", |_, a, _| Ok(opt_id(id_arg(a, 0).and_then(|n| host(|h| h.dom.nodes[n].parent))))));
     v.push(("__children", |_, a, ctx| {
-        let kids = id_arg(a, 0).map(|n| host(|h| h.dom.nodes[n].children.clone())).unwrap_or_default();
+        // A true second argument keeps only the element children.
+        let only_elements = a.get(1).is_some_and(|v| v.to_boolean());
+        let kids = id_arg(a, 0)
+            .map(|n| {
+                host(|h| {
+                    let mut kids = h.dom.nodes[n].children.clone();
+                    if only_elements {
+                        kids.retain(|&k| h.dom.element(k).is_some());
+                    }
+                    kids
+                })
+            })
+            .unwrap_or_default();
         Ok(ids(kids, ctx))
     }));
     v.push(("__data", |_, a, _| {
@@ -441,7 +520,14 @@ fn natives() -> Vec<(&'static str, Native)> {
             10 => NodeData::Doctype(text),
             9 => NodeData::Document,
             11 => NodeData::Element(Element::new("#document-fragment", Vec::new())),
-            _ => NodeData::Element(Element::new(&text, Vec::new())),
+            _ => {
+                // A third argument gives the namespace: null for HTML, "" for none.
+                let ns = match a.get(2) {
+                    Some(v) if !v.is_null_or_undefined() => Some(v.to_string(ctx)?.to_std_string_escaped().as_str().into()),
+                    _ => None,
+                };
+                NodeData::Element(Element { ns, ..Element::new(&text, Vec::new()) })
+            }
         };
         Ok(JsValue::from(host(|h| h.dom.create(data)) as f64))
     }));
@@ -573,24 +659,48 @@ fn natives() -> Vec<(&'static str, Native)> {
         let Some(n) = id_arg(a, 0) else { return Ok(JsValue::undefined()) };
         Ok(host(|h| h.style_of(n).and_then(|st| computed(&st, &prop)).map(|v| s(&v)).unwrap_or(JsValue::undefined())))
     }));
-    // __loadDoc(url) -> id of a new document node holding the parsed resource (or an empty document)
+    // __loadDoc(url, frame|null) -> [id, kind]: a new document node holding the parsed resource.
+    // kind is "html" or "xml", or "" when nothing could be shown (the document is then empty HTML).
     v.push(("__loadDoc", |_, a, ctx| {
         let rel = str_arg(a, 0, ctx)?;
-        let id = host(|h| {
+        let frame = id_arg(a, 1);
+        let (id, kind) = host(|h| {
             let doc = h.dom.create(NodeData::Document);
-            let mut loaded = false;
+            if let Some(f) = frame {
+                h.frames.insert(doc, f);
+            }
+            let mut kind = "";
             let url = if rel.trim().is_empty() { None } else { h.base.join(rel.trim()).ok().filter(|u| u.scheme() != "about") };
             if let Some(r) = url.and_then(|u| h.net().fetch(&u).ok()) {
-                if r.content_type.contains("html") || r.content_type.contains("xml") {
+                let ty = r.content_type.to_ascii_lowercase();
+                if ty.contains("xml") && !ty.starts_with("text/html") {
+                    kind = "xml";
+                    match crate::xml::parse(&r.bytes) {
+                        Ok(parsed) => {
+                            for &c in &parsed.nodes[Dom::ROOT].children {
+                                let k = import(&parsed, c, &mut h.dom);
+                                h.dom.append(doc, k);
+                            }
+                        }
+                        Err(msg) => {
+                            // Not well formed: the document holds only a description of the error.
+                            let ns = Some("http://www.mozilla.org/newlayout/xml/parsererror.xml".into());
+                            let root = h.dom.create(NodeData::Element(Element { ns, ..Element::new("parsererror", Vec::new()) }));
+                            let text = h.dom.create(NodeData::Text(format!("XML parsing error: {msg}")));
+                            h.dom.append(root, text);
+                            h.dom.append(doc, root);
+                        }
+                    }
+                } else if ty.contains("html") {
+                    kind = "html";
                     let parsed = crate::html::parse(&decode_text(&r.bytes, &r.content_type));
                     for &c in &parsed.nodes[Dom::ROOT].children {
                         let k = import(&parsed, c, &mut h.dom);
                         h.dom.append(doc, k);
                     }
-                    loaded = true;
                 }
             }
-            if !loaded {
+            if kind.is_empty() {
                 let html = h.dom.create(NodeData::Element(Element::new("html", Vec::new())));
                 h.dom.append(doc, html);
                 for tag in ["head", "body"] {
@@ -598,9 +708,9 @@ fn natives() -> Vec<(&'static str, Native)> {
                     h.dom.append(html, k);
                 }
             }
-            doc
+            (doc, kind)
         });
-        Ok(JsValue::from(id as f64))
+        Ok(JsArray::from_iter([JsValue::from(id as f64), s(kind)], ctx).into())
     }));
     // __fetch(url) -> [status, contentType, body] or null
     v.push(("__fetch", |_, a, ctx| {
@@ -634,7 +744,7 @@ impl Js {
 
     /// Run `f` with the DOM made available to scripts. Returns `f`'s result and whether the DOM changed.
     pub fn enter<R>(&mut self, dom: &mut Dom, net: &mut Net, base: &Url, viewport: (f32, f32), f: impl FnOnce(&mut Js) -> R) -> (R, bool) {
-        let state = Host { dom: std::mem::replace(dom, Dom::new()), net, base: base.clone(), viewport, console: self.console, dirty: false, start: self.start, styles: None, linked: HashMap::new() };
+        let state = Host { dom: std::mem::replace(dom, Dom::new()), net, base: base.clone(), viewport, console: self.console, dirty: false, start: self.start, styles: HashMap::new(), frames: HashMap::new(), linked: HashMap::new() };
         HOST.with(|h| *h.borrow_mut() = Some(state));
         let out = f(self);
         let state = HOST.with(|h| h.borrow_mut().take()).expect("script host vanished");

@@ -1,5 +1,8 @@
 //! Arena-backed DOM tree.
 
+use std::collections::HashMap;
+use std::rc::Rc;
+
 pub type NodeId = usize;
 
 #[derive(Debug)]
@@ -19,11 +22,13 @@ pub struct Element {
     pub classes: Vec<String>,
     /// Checkedness set by script or user, overriding the `checked` attribute.
     pub checked: Option<bool>,
+    /// Namespace: `None` is HTML, `Some("")` is no namespace, otherwise the namespace URI.
+    pub ns: Option<Rc<str>>,
 }
 
 impl Element {
     pub fn new(tag: &str, attrs: Vec<(String, String)>) -> Element {
-        let mut e = Element { tag: tag.to_string(), attrs, id: None, classes: Vec::new(), checked: None };
+        let mut e = Element { tag: tag.to_string(), attrs, id: None, classes: Vec::new(), checked: None, ns: None };
         e.refresh();
         e
     }
@@ -50,13 +55,16 @@ pub struct Node {
 pub struct Dom {
     pub nodes: Vec<Node>,
     pub quirks: bool,
+    /// Stylesheets changed through the CSSOM (insertRule, deleteRule), by owner element:
+    /// the element's text when the change was made, and the sheet's rules since.
+    pub sheets: HashMap<NodeId, (String, String)>,
 }
 
 impl Dom {
     pub const ROOT: NodeId = 0;
 
     pub fn new() -> Dom {
-        Dom { nodes: vec![Node { parent: None, children: Vec::new(), data: NodeData::Document }], quirks: false }
+        Dom { nodes: vec![Node { parent: None, children: Vec::new(), data: NodeData::Document }], quirks: false, sheets: HashMap::new() }
     }
     pub fn create(&mut self, data: NodeData) -> NodeId {
         self.nodes.push(Node { parent: None, children: Vec::new(), data });
@@ -99,6 +107,18 @@ impl Dom {
             stack.extend(self.nodes[n].children.iter().rev().copied());
         }
         out
+    }
+    /// The CSS text of a `<style>` element's sheet: its text, unless the CSSOM has changed the rules since.
+    pub fn sheet_text(&self, id: NodeId) -> String {
+        let text = self.text_content(id);
+        match self.sheets.get(&id) {
+            Some((src, css)) if *src == text => css.clone(),
+            _ => text,
+        }
+    }
+    /// The rules the CSSOM gave a linked sheet, if it changed them.
+    pub fn sheet_override(&self, id: NodeId) -> Option<&str> {
+        self.sheets.get(&id).filter(|(src, _)| *src == self.text_content(id)).map(|(_, css)| css.as_str())
     }
     pub fn find_tag(&self, tag: &str) -> Option<NodeId> {
         self.descendants(Dom::ROOT).into_iter().find(|&n| self.tag(n) == tag)

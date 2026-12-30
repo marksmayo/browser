@@ -31,7 +31,69 @@ TESTS = {
     "acid2": {"url": "http://acid2.acidtests.org/#top", "kind": "visual", "target": "100% match"},
     "acid3": {"url": "http://acid3.acidtests.org/", "kind": "score", "max": 100, "target": "100/100"},
     "html5test": {"url": "https://html5test.com/", "kind": "score", "max": 555, "target": "highest of the four"},
+    # Public suites that write their result into the page. "selector" is the element, "regex" pulls the number out.
+    "css3test": {"url": "https://css3test.com/", "kind": "suite", "selector": "#score", "regex": r"(\d+)\s*%", "timeout": 120, "target": "percent, higher is better"},
+    "octane": {"url": "https://chromium.github.io/octane/?auto=1", "kind": "suite", "selector": "#main-banner", "regex": r"Octane Score:\s*(\d+)", "timeout": 300,
+               "target": "higher is better"},
+    "speedometer": {"url": "https://browserbench.org/Speedometer3.1/?startAutomatically&iterationCount=3", "kind": "suite", "selector": "#result-number",
+                    "regex": r"^\s*(\d+(?:\.\d+)?)\s*$", "timeout": 600, "target": "runs per minute, higher is better"},
+    # Web Platform Tests: the number of subtests passed across a fixed set of test files.
+    "wpt-webrtc": {"urls": [f"https://wpt.live/webrtc/{t}.html" for t in (
+                       "RTCPeerConnection-constructor", "RTCPeerConnection-createDataChannel", "RTCPeerConnection-createOffer",
+                       "RTCIceCandidate-constructor", "RTCConfiguration-iceServers", "RTCDataChannel-id")],
+                   "kind": "suite", "selector": "#summary", "regex": r"(\d+)\s*Pass", "timeout": 90, "target": "subtests passed, higher is better"},
+    "wpt-dom": {"urls": [f"https://wpt.live/dom/{t}.html" for t in (
+                    "nodes/Node-appendChild", "nodes/Node-cloneNode", "nodes/Element-classlist", "nodes/Document-createElement",
+                    "nodes/ParentNode-querySelector-All", "events/Event-dispatch-order", "ranges/Range-compareBoundaryPoints", "traversal/TreeWalker")],
+                "kind": "suite", "selector": "#summary", "regex": r"(\d+)\s*Pass", "timeout": 120, "target": "subtests passed, higher is better"},
 }
+
+
+def suite_urls(spec):
+    return spec.get("urls") or [spec["url"]]
+
+
+def number(text):
+    v = float(text)
+    return int(v) if v == int(v) else v
+
+
+def ours_suite(exe, spec):
+    """Sum of the suite's result over its pages, or None if our browser produced no result at all."""
+    total = None
+    for url in suite_urls(spec):
+        try:
+            out = subprocess.run([exe, f"--query={spec['selector']}", f"--window-size={W},{H}", url], timeout=240, capture_output=True, text=True, encoding="utf-8", errors="replace")
+        except Exception as e:
+            print(f"ours failed on {url}: {e}", file=sys.stderr)
+            continue
+        m = re.search(spec["regex"], out.stdout.strip())
+        if m:
+            total = (total or 0) + number(m.group(1))
+    return total
+
+
+def reference_suite(d, spec):
+    total = None
+    for url in suite_urls(spec):
+        d.get("about:blank")
+        d.get(url)
+        last, stable, value = None, 0, None
+        end = time.time() + spec["timeout"]
+        while time.time() < end:
+            time.sleep(1)
+            txt = d.execute_script("var e=document.querySelector(arguments[0]); return e ? e.textContent : ''", spec["selector"]) or ""
+            m = re.search(spec["regex"], txt)
+            stable = stable + 1 if m and txt == last else 0
+            last = txt
+            if m:
+                value = number(m.group(1))
+            # The number can climb while the suite runs: take it once it has stopped changing.
+            if stable >= 4:
+                break
+        if value is not None:
+            total = (total or 0) + value
+    return total
 
 
 def similarity(a_path, b_path, diff_path=None, tolerance=64):
@@ -119,6 +181,9 @@ def reference(name, out):
         for test, spec in TESTS.items():
             png = str(out / f"{test}-{name}.png")
             try:
+                if spec["kind"] == "suite":
+                    res[test] = {"score": reference_suite(d, spec)}
+                    continue
                 d.get("about:blank")
                 d.get(spec["url"])
                 if spec["kind"] == "visual":
@@ -166,9 +231,13 @@ def main():
     ap.add_argument("--ours", default=str(HERE.parent / "target" / "release" / ("browser.exe" if os.name == "nt" else "browser")))
     ap.add_argument("--out", default=str(HERE / "results"))
     ap.add_argument("--refs", default="chrome,firefox,edge")
+    ap.add_argument("--only", default="", help="comma-separated test names to run")
     args = ap.parse_args()
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
+    if args.only:
+        for name in [t for t in TESTS if t not in args.only.split(",")]:
+            del TESTS[name]
 
     refs = {}
     for name in [r for r in args.refs.split(",") if r]:
@@ -197,6 +266,10 @@ def main():
             for name, r in refs.items():
                 p = r.get(test, {}).get("png")
                 row[name] = round(similarity(p, base), 2) if p and base else None
+        elif spec["kind"] == "suite":
+            row["ours"] = ours_suite(args.ours, spec)
+            for name, r in refs.items():
+                row[name] = r.get(test, {}).get("score")
         else:
             row["ours"] = ours_score(args.ours, test, spec["url"], png)
             for name, r in refs.items():
@@ -211,6 +284,8 @@ def main():
             return "n/a"
         if TESTS[test]["kind"] == "visual":
             return f"{v:.2f}%"
+        if TESTS[test]["kind"] == "suite":
+            return str(v)
         return f"{v}/{TESTS[test]['max']}"
 
     md = ["## Conformance", "", "| Test | " + " | ".join(label[n] for n in names) + " | Target |", "|---|" + "---:|" * len(names) + "---|"]
@@ -220,7 +295,9 @@ def main():
         "",
         "Acid1 and Acid2 are scored as the share of pixels matching Chrome's rendering of the same page "
         "(so Chrome is 100% by definition; text anti-aliasing accounts for the last fraction of a percent). "
-        "Acid3 and HTML5test report their own scores and need JavaScript.",
+        "Acid3 and HTML5test report their own scores and need JavaScript. The other rows are public suites "
+        "(CSS3 Test, Octane 2.0, Speedometer 3.1) and fixed sets of Web Platform Tests, read from the page; "
+        "n/a means the browser produced no result.",
         "",
     ]
     md = "\n".join(md)

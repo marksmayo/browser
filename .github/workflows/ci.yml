@@ -67,7 +67,7 @@ jobs:
       - name: Generate page corpus
         run: python bench/gen_pages.py
       - name: Run benchmarks
-        run: python bench/run.py --runs 7 --mem-runs 3
+        run: python bench/run.py --runs 5 --mem-runs 3
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -75,7 +75,7 @@ jobs:
           path: bench/results/
 
   conformance:
-    name: Acid1, Acid2, Acid3, HTML5test
+    name: Conformance and public test suites
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
