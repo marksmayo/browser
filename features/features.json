@@ -1,5 +1,5 @@
 {
-  "_comment": "One entry per 'event'. Values: gold (has it), silver (partly), none. Our column must describe what is actually implemented today. Entries for Chrome/Firefox/Edge are curated by hand and may lag their latest releases. Events where every browser takes gold are dropped from the published table.",
+  "_comment": "One entry per 'event'. Values: gold (has it), silver (partly), none. Our column must describe what is actually implemented today. Entries for Chrome/Firefox/Edge are curated by hand and may lag their latest releases. A feature that we and at least one other browser have in full is not an event: the published table ticks who has it in full and gives no medals.",
   "events": [
     {
       "category": "HTML",
@@ -90,11 +90,10 @@
     {
       "category": "CSS",
       "event": "Tables",
-      "ours": "silver",
+      "ours": "gold",
       "chrome": "gold",
       "firefox": "gold",
-      "edge": "gold",
-      "note": "Auto layout with col/rowspan; no collapsed borders"
+      "edge": "gold"
     },
     {
       "category": "CSS",

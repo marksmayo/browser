@@ -710,7 +710,7 @@ pub enum Prop {
     FontFamily, FontSize, FontWeight, FontStyle, LineHeight,
     TextAlign, TextDecoration, TextIndent, TextTransform, WhiteSpace, VerticalAlign,
     ZIndex, Overflow, Visibility, ListStyleType, ListStyleInside, Content,
-    BorderCollapse, BorderSpacing, LetterSpacing, WordSpacing, BoxSizing, Opacity, Cursor,
+    BorderCollapse, BorderSpacing, BorderSpacingDown, CaptionSide, TableLayout, EmptyCells, LetterSpacing, WordSpacing, BoxSizing, Opacity, Cursor,
     FlexDirection, FlexWrap, JustifyContent, AlignItems, AlignSelf, JustifyItems, JustifySelf, AlignContent,
     FlexGrow, FlexShrink, FlexBasis, Order, RowGap, ColumnGap,
     GridTemplateColumns, GridTemplateRows, GridColumnStart, GridColumnEnd, GridRowStart, GridRowEnd, GridAutoFlow, GridTemplateAreas, GridAutoColumns, GridAutoRows,
@@ -1190,6 +1190,7 @@ pub fn longhands(name: &str) -> Option<Vec<Prop>> {
         "animation" => crate::anim::ANIMATION.to_vec(),
         "outline" => vec![OutlineWidth, OutlineStyle, OutlineColor],
         "inset" => vec![Top, Right, Bottom, Left],
+        "border-spacing" => vec![BorderSpacing, BorderSpacingDown],
         "place-items" => vec![AlignItems, JustifyItems],
         "place-content" => vec![AlignContent, JustifyContent],
         "place-self" => vec![AlignSelf, JustifySelf],
@@ -1329,6 +1330,9 @@ fn longhand(name: &str) -> Option<Prop> {
         "content" => Content,
         "border-collapse" => BorderCollapse,
         "border-spacing" => BorderSpacing,
+        "caption-side" => CaptionSide,
+        "table-layout" => TableLayout,
+        "empty-cells" => EmptyCells,
         "letter-spacing" => LetterSpacing,
         "word-spacing" => WordSpacing,
         "box-sizing" => BoxSizing,
@@ -2105,17 +2109,31 @@ fn parse_value(name: &str, v: &[&Tok], raw: &[Tok], out: &mut Vec<(Prop, Val)>) 
             _ => None,
         }),
         "border-spacing" => {
-            if v.len() > 2 {
-                return false;
-            }
-            match parse_len(v[0]).filter(|l| !is_neg(l)) {
-                Some(l) => {
-                    out.push((P::BorderSpacing, Val::Len(l)));
+            let all: Option<Vec<Len>> = v.iter().map(|t| parse_len(t).filter(|l| !is_neg(l))).collect();
+            match all.as_deref() {
+                Some([a, rest @ ..]) if rest.len() < 2 => {
+                    out.push((P::BorderSpacing, Val::Len(*a)));
+                    out.push((P::BorderSpacingDown, Val::Len(*rest.first().unwrap_or(a))));
                     true
                 }
-                None => false,
+                _ => false,
             }
         }
+        "caption-side" => one!(P::CaptionSide, match kws {
+            "top" | "block-start" => Some(Val::Bool(false)),
+            "bottom" | "block-end" => Some(Val::Bool(true)),
+            _ => None,
+        }),
+        "table-layout" => one!(P::TableLayout, match kws {
+            "auto" => Some(Val::Bool(false)),
+            "fixed" => Some(Val::Bool(true)),
+            _ => None,
+        }),
+        "empty-cells" => one!(P::EmptyCells, match kws {
+            "show" => Some(Val::Bool(false)),
+            "hide" => Some(Val::Bool(true)),
+            _ => None,
+        }),
         "letter-spacing" | "word-spacing" => one!(longhand(name).unwrap(), if kws == "normal" { Some(Val::Len(Len::Px(0.0))) } else { parse_len(v[0]).map(Val::Len) }),
         "box-sizing" => one!(P::BoxSizing, match kws {
             "border-box" => Some(Val::Bool(true)),

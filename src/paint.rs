@@ -904,7 +904,7 @@ impl<'a> Painter<'a> {
     /// Background, borders and replaced content of one box.
     fn decor(&mut self, b: &LBox) {
         let st = &b.style;
-        let bb = b.border_box();
+        let bb = b.frame();
         if !self.visible(bb.1, bb.3) || st.visibility != Visibility::Visible {
             return;
         }
@@ -922,7 +922,8 @@ impl<'a> Painter<'a> {
             if painted && st.bg.clips[0] == 3 {
                 self.text_background(b, content);
             } else if painted {
-                self.background(st, bb, b.padding_box(), content);
+                let padding = if b.table.is_some() { (bb.0 + b.b[3], bb.1 + b.b[0], bb.2 - b.b[1], bb.3 - b.b[2]) } else { b.padding_box() };
+                self.background(st, bb, padding, content);
             }
             if let Some(saved) = &saved {
                 self.canvas.round_corners(saved, on_canvas, radii);
@@ -1152,7 +1153,7 @@ impl<'a> Painter<'a> {
     /// The shadows a box casts outside itself.
     fn shadows(&mut self, b: &LBox) {
         let st = &b.style;
-        let bb = b.border_box();
+        let bb = b.frame();
         let radii = radii_of(b);
         let on_canvas = (bb.0 + self.ox, bb.1 + self.oy, bb.2 + self.ox, bb.3 + self.oy);
         // Shadows are drawn under boxes that hide them; a see-through box would show its own shadow.
@@ -1292,6 +1293,37 @@ impl<'a> Painter<'a> {
         self.fading = was_fading;
     }
 
+    /// The borders between the cells of a table with `border-collapse: collapse`.
+    fn shared_borders(&mut self, b: &LBox) {
+        let Some((table, edges)) = b.table.as_ref().and_then(|t| Some((t, t.edges.as_ref()?))) else { return };
+        if b.style.visibility != Visibility::Visible {
+            return;
+        }
+        let (x, y) = (b.x, b.y + table.above);
+        for (r, e, upright) in edges.pieces() {
+            let r = (r.0 + x, r.1 + y, r.2 + x, r.3 + y);
+            if !self.visible(r.1, r.3) {
+                continue;
+            }
+            let snap = |v: f32| self.canvas.snap(v);
+            let (x0, y0) = (snap(r.0 + self.ox), snap(r.1 + self.oy));
+            let thick = snap(e.w).max(1.0 / self.canvas.scale);
+            let (x1, y1) = if upright { (x0 + thick, snap(r.3 + self.oy)) } else { (snap(r.2 + self.ox), y0 + thick) };
+            if e.style == BorderStyle::Solid {
+                self.canvas.fill_rect(x0, y0, x1, y1, e.color);
+                continue;
+            }
+            let style = match e.style {
+                BorderStyle::Inset => BorderStyle::Ridge,
+                BorderStyle::Outset => BorderStyle::Groove,
+                s => s,
+            };
+            let st = Style { border_style: [style; 4], border_color: [Some(e.color); 4], ..(*b.style).clone() };
+            let widths = if upright { [0.0, 0.0, 0.0, e.w] } else { [e.w, 0.0, 0.0, 0.0] };
+            self.borders(&st, (x0 - self.ox, y0 - self.oy, x1 - self.ox, y1 - self.oy), widths, (true, true));
+        }
+    }
+
     fn layer(&mut self, b: &LBox, phase: u8) {
         for c in &b.children {
             if c.style.layered() {
@@ -1320,6 +1352,9 @@ impl<'a> Painter<'a> {
             if let Some(cl) = clip {
                 self.canvas.restore_clip(cl);
             }
+        }
+        if phase == BG {
+            self.shared_borders(b);
         }
         if phase != INLINE {
             return;

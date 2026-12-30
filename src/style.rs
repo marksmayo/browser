@@ -109,7 +109,11 @@ pub struct Style {
     pub list_style_inside: bool,
     pub content: Option<Rc<[ContentItem]>>,
     pub border_collapse: bool,
-    pub border_spacing: f32,
+    /// Across and down.
+    pub border_spacing: (f32, f32),
+    pub caption_below: bool,
+    pub table_fixed: bool,
+    pub empty_hide: bool,
     pub letter_spacing: f32,
     pub word_spacing: f32,
     pub border_box: bool,
@@ -224,7 +228,10 @@ impl Style {
             list_style_inside: false,
             content: None,
             border_collapse: false,
-            border_spacing: 0.0,
+            border_spacing: (0.0, 0.0),
+            caption_below: false,
+            table_fixed: false,
+            empty_hide: false,
             letter_spacing: 0.0,
             word_spacing: 0.0,
             border_box: false,
@@ -291,6 +298,8 @@ impl Style {
             list_style_inside: parent.list_style_inside,
             border_collapse: parent.border_collapse,
             border_spacing: parent.border_spacing,
+            caption_below: parent.caption_below,
+            empty_hide: parent.empty_hide,
             letter_spacing: parent.letter_spacing,
             word_spacing: parent.word_spacing,
             vars: parent.vars.clone(),
@@ -466,7 +475,11 @@ pub fn copy_prop(st: &mut Style, from: &Style, prop: Prop) {
         ListStyleInside => st.list_style_inside = from.list_style_inside,
         Content => st.content = from.content.clone(),
         BorderCollapse => st.border_collapse = from.border_collapse,
-        BorderSpacing => st.border_spacing = from.border_spacing,
+        BorderSpacing => st.border_spacing.0 = from.border_spacing.0,
+        BorderSpacingDown => st.border_spacing.1 = from.border_spacing.1,
+        CaptionSide => st.caption_below = from.caption_below,
+        TableLayout => st.table_fixed = from.table_fixed,
+        EmptyCells => st.empty_hide = from.empty_hide,
         LetterSpacing => st.letter_spacing = from.letter_spacing,
         WordSpacing => st.word_spacing = from.word_spacing,
         BoxSizing => st.border_box = from.border_box,
@@ -733,7 +746,11 @@ fn apply(st: &mut Style, parent: &Style, prop: Prop, val: &Val, cx: &Ctx) {
         (P::ListStyleInside, Val::Bool(b)) => st.list_style_inside = *b,
         (P::Content, Val::Content(c)) => st.content = c.clone(),
         (P::BorderCollapse, Val::Bool(b)) => st.border_collapse = *b,
-        (P::BorderSpacing, Val::Len(l)) => st.border_spacing = to_px(*l, em, cx),
+        (P::BorderSpacing, Val::Len(l)) => st.border_spacing.0 = to_px(*l, em, cx),
+        (P::BorderSpacingDown, Val::Len(l)) => st.border_spacing.1 = to_px(*l, em, cx),
+        (P::CaptionSide, Val::Bool(b)) => st.caption_below = *b,
+        (P::TableLayout, Val::Bool(b)) => st.table_fixed = *b,
+        (P::EmptyCells, Val::Bool(b)) => st.empty_hide = *b,
         (P::LetterSpacing, Val::Len(l)) => st.letter_spacing = to_px(*l, em, cx),
         (P::WordSpacing, Val::Len(l)) => st.word_spacing = to_px(*l, em, cx),
         (P::BoxSizing, Val::Bool(b)) => st.border_box = *b,
@@ -988,7 +1005,7 @@ center, dir, hr, menu, pre, article, aside, footer, header, hgroup, main, nav, s
 details, summary, legend, search, listing, xmp, plaintext, optgroup { display: block }
 li { display: list-item }
 head, script, style, title, meta, link, base, template, noembed, param, datalist, area, source, track,
-[hidden], option, colgroup, col { display: none }
+option { display: none }
 dialog:not([open]), rp, datalist, template { display: none }
 dialog { display: block }
 body { margin: 8px }
@@ -1021,13 +1038,16 @@ ol ul, ul ol, ul ul, ol ol { margin-top: 0; margin-bottom: 0 }
 center { text-align: center }
 nobr { white-space: nowrap }
 a:link { color: #0000EE; text-decoration: underline }
-table { display: table; border-spacing: 2px; border-color: gray; text-indent: 0; text-align: left;
+table { display: table; box-sizing: border-box; border-spacing: 2px; border-color: gray; text-indent: 0; text-align: left;
         font-size: inherit; line-height: normal; white-space: normal }
 caption { display: table-caption; text-align: center }
 thead { display: table-header-group; vertical-align: middle }
 tbody { display: table-row-group; vertical-align: middle }
 tfoot { display: table-footer-group; vertical-align: middle }
 tr { display: table-row; vertical-align: inherit }
+col { display: table-column }
+colgroup { display: table-column-group }
+[hidden] { display: none }
 td, th { display: table-cell; padding: 1px; vertical-align: inherit }
 th { text-align: center }
 img, object, embed, video, canvas, svg, iframe { display: inline-block }
@@ -1306,6 +1326,14 @@ fn hints(dom: &Dom, node: NodeId, e: &Element, out: &mut Vec<Decl>) {
             }
         }
     }
+    if tag == "br" {
+        match e.attr("clear").map(|c| c.to_ascii_lowercase()).as_deref() {
+            Some("left") => push(P::Clear, Val::Clear(Clear::Left)),
+            Some("right") => push(P::Clear, Val::Clear(Clear::Right)),
+            Some("all" | "both") => push(P::Clear, Val::Clear(Clear::Both)),
+            _ => {}
+        }
+    }
     if let Some(a) = e.attr("align") {
         let a = a.to_ascii_lowercase();
         if matches!(tag, "p" | "div" | "h1" | "h2" | "h3" | "h4" | "h5" | "h6" | "td" | "th" | "tr" | "center" | "caption") {
@@ -1319,7 +1347,12 @@ fn hints(dom: &Dom, node: NodeId, e: &Element, out: &mut Vec<Decl>) {
             push(P::Float, Val::Float(if a == "left" { Float::Left } else { Float::Right }));
         }
     }
-    if matches!(tag, "td" | "th" | "tr") {
+    if tag == "tr" {
+        if let Some(l) = e.attr("height").and_then(px_or_pct) {
+            push(P::Height, Val::Len(l));
+        }
+    }
+    if matches!(tag, "td" | "th" | "tr" | "tbody" | "thead" | "tfoot") {
         match e.attr("valign").map(|v| v.to_ascii_lowercase()).as_deref() {
             Some("top") => push(P::VerticalAlign, Val::VAlign(VAlign::Top)),
             Some("middle") => push(P::VerticalAlign, Val::VAlign(VAlign::Middle)),
@@ -1343,6 +1376,7 @@ fn hints(dom: &Dom, node: NodeId, e: &Element, out: &mut Vec<Decl>) {
     if tag == "table" {
         if let Some(s) = e.attr("cellspacing").and_then(|v| v.trim().parse::<f32>().ok()) {
             push(P::BorderSpacing, Val::Len(Len::Px(s)));
+            push(P::BorderSpacingDown, Val::Len(Len::Px(s)));
         }
     }
     if matches!(tag, "td" | "th") {

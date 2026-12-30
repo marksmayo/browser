@@ -1,5 +1,26 @@
 # browser
 
+<!-- badges:start -->
+[![CI](https://github.com/marksmayo/browser/actions/workflows/ci.yml/badge.svg)](https://github.com/marksmayo/browser/actions/workflows/ci.yml)
+[![license: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
+[![platforms: Windows | macOS | Linux](https://img.shields.io/badge/platforms-Windows%20%7C%20macOS%20%7C%20Linux-555)](https://github.com/marksmayo/browser/actions/workflows/ci.yml)
+[![engine: from scratch](https://img.shields.io/badge/engine-from%20scratch-8a2be2)](ROADMAP.md)
+[![Last commit](https://img.shields.io/github/last-commit/marksmayo/browser)](https://github.com/marksmayo/browser/commits/main)
+
+[![Acid1: pass](https://img.shields.io/badge/Acid1-pass-brightgreen)](#podium)
+[![Acid2: pass](https://img.shields.io/badge/Acid2-pass-brightgreen)](#podium)
+[![Acid3: 100/100](https://img.shields.io/badge/Acid3-100%2F100-brightgreen)](#podium)
+[![HTML5test: 238/555](https://img.shields.io/badge/HTML5test-238%2F555-yellow)](#podium)
+[![install size: 12.9 MB](https://img.shields.io/badge/install%20size-12.9%20MB-informational)](#podium)
+
+[![lines of code: 32,859](https://img.shields.io/badge/lines%20of%20code-32%2C859-informational)](https://github.com/marksmayo/browser)
+[![Rust: 27,355](https://img.shields.io/badge/Rust-27%2C355-dea584?logo=rust&logoColor=white)](https://github.com/marksmayo/browser/search?l=Rust)
+[![JavaScript: 4,415](https://img.shields.io/badge/JavaScript-4%2C415-f1e05a?logo=javascript&logoColor=white)](https://github.com/marksmayo/browser/search?l=JavaScript)
+[![Python: 964](https://img.shields.io/badge/Python-964-3572a5?logo=python&logoColor=white)](https://github.com/marksmayo/browser/search?l=Python)
+[![YAML: 122](https://img.shields.io/badge/YAML-122-cb171e?logo=yaml&logoColor=white)](https://github.com/marksmayo/browser/search?l=YAML)
+[![CSS: 3](https://img.shields.io/badge/CSS-3-663399?logo=css&logoColor=white)](https://github.com/marksmayo/browser/search?l=CSS)
+<!-- badges:end -->
+
 A cross-platform web browser with its own engine, written from scratch in Rust and built to be fast.
 
 Nothing is borrowed from an existing engine: the HTML parser, CSS parser, selector matching, cascade,
@@ -11,16 +32,16 @@ repository. It runs on Windows, macOS and Linux as a single small executable.
 ## Podium
 
 <table>
-<tr><td align="center" valign="bottom"><br><br>🥈<br><b>Edge</b><br>53 gold, 7 silver, 3 bronze</td><td align="center" valign="bottom">🥇<br><b>Chrome</b><br>54 gold, 33 silver, 4 bronze<br><br></td><td align="center" valign="bottom"><br><br><br>🥉<br><b>Firefox</b><br>50 gold, 10 silver, 29 bronze</td></tr>
+<tr><td align="center" valign="bottom"><br><br>🥈<br><b>Edge</b><br>52 gold, 6 silver, 3 bronze</td><td align="center" valign="bottom">🥇<br><b>Chrome</b><br>53 gold, 32 silver, 4 bronze<br><br></td><td align="center" valign="bottom"><br><br><br>🥉<br><b>Firefox</b><br>48 gold, 10 silver, 29 bronze</td></tr>
 <tr><td align="center">2nd</td><td align="center">1st</td><td align="center">3rd</td></tr>
 </table>
 
 | Place | Browser | 🥇 Gold | 🥈 Silver | 🥉 Bronze | Total |
 |---:|---|---:|---:|---:|---:|
-| 1 | Chrome | 54 | 33 | 4 | 91 |
-| 2 | Edge | 53 | 7 | 3 | 63 |
-| 3 | Firefox | 50 | 10 | 29 | 89 |
-| 4 | browser (ours) | 40 | 26 | 0 | 66 |
+| 1 | Chrome | 53 | 32 | 4 | 89 |
+| 2 | Edge | 52 | 6 | 3 | 61 |
+| 3 | Firefox | 48 | 10 | 29 | 87 |
+| 4 | browser (ours) | 39 | 25 | 0 | 64 |
 
 Standings are ordered by golds, then silvers, then bronzes.
 
@@ -78,43 +99,71 @@ Ranked on results from the CI run (Linux, Windows, macOS; averaged where an even
 
 🥇 has the feature, 🥈 has it partly, blank means not at all. There is no bronze in a feature event.
 
+✅ marks a feature that we and at least one other browser have in full. Those 23 are not events and earn no medals: the tick only shows who has them in full.
+
 | Event | browser (ours) | Chrome | Firefox | Edge | Notes |
 |---|:---:|:---:|:---:|:---:|---|
 | **HTML** | | | | | |
 | HTML parsing with implied tags and error recovery | 🥈 | 🥇 | 🥇 | 🥇 | No adoption-agency or foster-parenting yet |
 | Character references | 🥈 | 🥇 | 🥇 | 🥇 | Common named entities only |
+| Forms: rendering | ✅ | ✅ | ✅ | ✅ |  |
 | Forms: typing and submission | 🥈 | 🥇 | 🥇 | 🥇 | Ours: text editing with selection, clipboard and undo, lists, checkboxes, validation, keyboard focus, GET and POST; no date, colour or file pickers, no contenteditable |
 | XML and XHTML documents | 🥈 | 🥇 | 🥇 | 🥇 | Ours: strict namespace-aware parser, used for documents in frames; no XSLT or DTD entities |
 | Frames (iframe, object) | 🥈 | 🥇 | 🥇 | 🥇 | Ours: frame documents load, run scripts and can be scripted, but are not drawn |
 | **CSS** | | | | | |
+| Cascade, specificity, inheritance, !important | ✅ | ✅ | ✅ | ✅ |  |
+| Block layout, margin collapsing, floats (Acid1) | ✅ | ✅ | ✅ | ✅ |  |
+| Relative, absolute and fixed positioning | ✅ | ✅ | ✅ | ✅ |  |
 | Selectors Level 3 | 🥈 | 🥇 | 🥇 | 🥇 | Ours: all of it but :visited, ::first-line and ::first-letter |
-| Tables | 🥈 | 🥇 | 🥇 | 🥇 | Auto layout with col/rowspan; no collapsed borders |
+| Tables | ✅ | ✅ | ✅ | ✅ |  |
 | Generated content (::before, ::after) | 🥈 | 🥇 | 🥇 | 🥇 | No counters |
 | Media queries | 🥈 | 🥇 | 🥇 | 🥇 | Width, height, orientation and colour features, tested when the page loads; not re-tested on resize |
 | Flexbox | 🥈 | 🥇 | 🥇 | 🥇 | Ours: rows, columns, wrapping, alignment, gaps and flexible sizes; not yet checked against the flexbox test suite |
 | Grid | 🥈 | 🥇 | 🥇 | 🥇 | Ours: named lines and areas, flexible and repeated tracks, dense packing; subgrid for columns only |
 | Web fonts (@font-face) | 🥈 | 🥇 | 🥇 | 🥇 | Ours: TrueType, OpenType, WOFF and WOFF2, variable weights, unicode-range; no font-feature-settings |
+| Rounded corners, shadows, gradients | ✅ | ✅ | ✅ | ✅ |  |
 | Transforms, transitions, animations | 🥈 | 🥇 | 🥇 | 🥇 | Ours: transitions, @keyframes, element.animate() and 2D transforms; 3D ones are flattened |
+| Custom properties and calc() | ✅ | ✅ | ✅ | ✅ |  |
 | CSS Object Model (styleSheets, insertRule, getComputedStyle) | 🥈 | 🥇 | 🥇 | 🥇 | Ours: rules can be read, inserted and deleted; computed values for the properties the engine supports |
 | Multi-column layout |  | 🥇 | 🥇 | 🥇 |  |
 | Sticky positioning | 🥈 | 🥇 | 🥇 | 🥇 | Ours: boxes stick to the top of the window; not to other edges or inside scrolling boxes |
 | Filters, blend modes and masks | 🥈 | 🥇 | 🥇 | 🥇 | Ours: every filter function, backdrop-filter, mix-blend-mode, one mask image or gradient; no SVG filters |
 | Print and paged media |  | 🥇 | 🥇 | 🥇 |  |
 | **Text** | | | | | |
+| Latin text layout with system fonts | ✅ | ✅ | ✅ | ✅ |  |
 | Complex shaping, bidirectional text, font fallback |  | 🥇 | 🥇 | 🥇 |  |
 | **Scripting** | | | | | |
 | JavaScript JIT compiler |  | 🥇 | 🥇 | 🥇 | Ours runs JavaScript in the Boa interpreter |
+| JavaScript | ✅ | ✅ | ✅ | ✅ |  |
 | DOM and Web APIs | 🥈 | 🥇 | 🥇 | 🥇 | Ours: core DOM, events, ranges, timers, fetch, storage, History, observers (mutation, resize, intersection, performance), custom elements; no canvas, workers, IndexedDB or media APIs |
 | WebAssembly |  | 🥇 | 🥇 | 🥇 |  |
 | Modern ECMAScript (ES2015 and later) | 🥈 | 🥇 | 🥇 | 🥇 | Ours: the Boa interpreter passes most, not all, of the test262 suite |
+| Scripts keep running after load (timers, input events) | ✅ | ✅ | ✅ | ✅ |  |
+| ES modules and dynamic import | ✅ | ✅ | ✅ | ✅ |  |
+| Web Workers and Service Workers |  | 🥇 | 🥇 | 🥇 |  |
+| Fetch, XMLHttpRequest and WebSockets | ✅ | ✅ | ✅ | ✅ |  |
+| Web Components (custom elements, shadow DOM) | 🥈 | 🥇 | 🥇 | 🥇 | Ours: custom elements; no shadow DOM |
+| IndexedDB and Web Storage | 🥈 | 🥇 | 🥇 | 🥇 | Ours: localStorage and sessionStorage; no IndexedDB |
 | **Browser** | | | | | |
 | Extensions (WebExtensions) | 🥈 | 🥇 | 🥇 | 🥇 | Ours: content scripts, injected styles, storage and i18n; no background scripts, toolbar buttons or request blocking yet |
 | Installs both Chrome (.crx) and Firefox (.xpi) extension packages | 🥈 | 🥈 | 🥈 | 🥈 | Chrome and Edge take Chrome packages, Firefox takes its own; ours unpacks both but runs only the parts listed above |
-| **Scripting** | | | | | |
-| Web Workers and Service Workers |  | 🥇 | 🥇 | 🥇 |  |
-| Web Components (custom elements, shadow DOM) | 🥈 | 🥇 | 🥇 | 🥇 | Ours: custom elements; no shadow DOM |
-| IndexedDB and Web Storage | 🥈 | 🥇 | 🥇 | 🥇 | Ours: localStorage and sessionStorage; no IndexedDB |
+| Address bar, back/forward, reload, link navigation | ✅ | ✅ | ✅ | ✅ |  |
+| Tabs | ✅ | ✅ | ✅ | ✅ |  |
+| Bookmarks and history | 🥈 | 🥇 | 🥇 | 🥇 | Session history only |
+| Find in page, text selection, copy |  | 🥇 | 🥇 | 🥇 |  |
+| Downloads and printing |  | 🥇 | 🥇 | 🥇 |  |
+| Developer tools |  | 🥇 | 🥇 | 🥇 |  |
+| Accessibility tree and screen-reader support |  | 🥇 | 🥇 | 🥇 |  |
+| Process sandboxing and site isolation |  | 🥇 | 🥇 | 🥇 |  |
+| Headless screenshots from the command line | ✅ | ✅ | ✅ | ✅ |  |
+| Private browsing mode |  | 🥇 | 🥇 | 🥇 |  |
+| Password manager and sync across devices |  | 🥇 | 🥇 | 🥇 |  |
+| Installable web apps (PWA) |  | 🥇 | 🥈 | 🥇 | Firefox: limited on desktop |
+| Tracker blocking on by default |  |  | 🥇 | 🥇 | Chrome does not block trackers by default |
+| Reader mode |  | 🥇 | 🥇 | 🥇 |  |
+| Keyboard shortcuts for tabs and navigation | ✅ | ✅ | ✅ | ✅ |  |
 | **Graphics and media** | | | | | |
+| PNG images | ✅ | ✅ | ✅ | ✅ |  |
 | JPEG, GIF, WebP, AVIF images | 🥈 | 🥇 | 🥇 | 🥇 | Ours: JPEG, WebP and the first frame of a GIF; no AVIF or animation |
 | SVG | 🥈 | 🥇 | 🥇 | 🥇 | Ours: inline and as images, with shapes, gradients, patterns, clipping, masks and text; no filters, markers or text on a path |
 | Canvas 2D and WebGL | 🥈 | 🥇 | 🥇 | 🥇 | Ours: canvas 2D; no WebGL |
@@ -125,31 +174,23 @@ Ranked on results from the CI run (Linux, Windows, macOS; averaged where an even
 | Web Audio |  | 🥇 | 🥇 | 🥇 |  |
 | Built-in PDF viewer |  | 🥇 | 🥇 | 🥇 |  |
 | **Networking** | | | | | |
+| HTTPS with TLS 1.3 | ✅ | ✅ | ✅ | ✅ |  |
 | HTTP/2 and HTTP/3 |  | 🥇 | 🥇 | 🥇 |  |
+| Cookies and persistent storage | ✅ | ✅ | ✅ | ✅ |  |
+| HTTP cache | ✅ | ✅ | ✅ | ✅ |  |
 | Device APIs (WebUSB, Web Serial, Web Bluetooth) |  | 🥇 |  | 🥇 | Firefox does not implement these |
 | Proxy and custom certificate settings |  | 🥇 | 🥇 | 🥇 |  |
-| **Browser** | | | | | |
-| Bookmarks and history | 🥈 | 🥇 | 🥇 | 🥇 | Session history only |
-| Find in page, text selection, copy |  | 🥇 | 🥇 | 🥇 |  |
-| Downloads and printing |  | 🥇 | 🥇 | 🥇 |  |
-| Developer tools |  | 🥇 | 🥇 | 🥇 |  |
-| Accessibility tree and screen-reader support |  | 🥇 | 🥇 | 🥇 |  |
-| Process sandboxing and site isolation |  | 🥇 | 🥇 | 🥇 |  |
-| Private browsing mode |  | 🥇 | 🥇 | 🥇 |  |
-| Password manager and sync across devices |  | 🥇 | 🥇 | 🥇 |  |
-| Installable web apps (PWA) |  | 🥇 | 🥈 | 🥇 | Firefox: limited on desktop |
-| Tracker blocking on by default |  |  | 🥇 | 🥇 | Chrome does not block trackers by default |
-| Reader mode |  | 🥇 | 🥇 | 🥇 |  |
 | **Footprint** | | | | | |
 | Single self-contained executable | 🥇 |  |  |  |  |
 | No telemetry, accounts or background services | 🥇 |  |  |  | The others collect telemetry by default |
 | Engine written in a memory-safe language | 🥇 | 🥈 | 🥈 | 🥈 | The others are mostly C++ with some Rust components |
-| Fully open source | 🥇 | 🥈 | 🥇 | 🥈 | Chromium is open; the Chrome and Edge products are not |
+| Fully open source | ✅ | partly | ✅ | partly | Chromium is open; the Chrome and Edge products are not |
 | Starts in under 100 ms | 🥇 |  |  |  | Measured in the launch benchmarks above |
 | Runs as a single process | 🥇 |  |  |  | The others start several helper processes |
 | Builds from source in minutes with one command | 🥇 |  | 🥈 |  | cargo build; the others need hours and a large toolchain |
-
-Left out because all four browsers take gold: Forms: rendering; Cascade, specificity, inheritance, !important; Block layout, margin collapsing, floats (Acid1); Relative, absolute and fixed positioning; Rounded corners, shadows, gradients; Custom properties and calc(); Latin text layout with system fonts; JavaScript; Scripts keep running after load (timers, input events); ES modules and dynamic import; Fetch, XMLHttpRequest and WebSockets; PNG images; HTTPS with TLS 1.3; Cookies and persistent storage; HTTP cache; Address bar, back/forward, reload, link navigation; Tabs; Headless screenshots from the command line; Keyboard shortcuts for tabs and navigation; Acid1 (all four render it correctly); Acid2 (all four render it correctly).
+| **Rendering tests** | | | | | |
+| Acid1 renders correctly | ✅ | ✅ | ✅ | ✅ | |
+| Acid2 renders correctly | ✅ | ✅ | ✅ | ✅ | |
 
 Our column is kept in step with the code by hand; the Chrome, Firefox and Edge feature columns are curated and may lag their latest releases. Chrome, Firefox and Edge are complete browsers with JIT-compiling JavaScript engines, GPU compositors and sandboxes, so they do far more work at start-up than this engine does yet: the speed and memory medals will get harder to keep as features land. Generated by `scripts/podium.py`.
 
@@ -232,6 +273,7 @@ python bench/gen_pages.py        # generate the page corpus
 python bench/run.py              # time, memory and install size against installed browsers
 python conformance/run.py        # Acid1-3, HTML5test, CSS3 Test, Octane, Speedometer, WPT subsets
 python scripts/podium.py         # rebuild the podium from results/*.json
+python scripts/badges.py         # rebuild the badges, lines of code included
 ```
 
 ## How it is put together

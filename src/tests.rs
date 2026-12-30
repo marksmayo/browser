@@ -1100,3 +1100,22 @@ fn grids_have_named_areas_and_flexible_tracks() {
     );
     assert_eq!(p.page.dom.text_content(p.page.dom.find_tag("title").unwrap()), "110,290 0,400 0,195 205,195 0,93 30,340 0,400 273,127 70");
 }
+
+#[test]
+fn tables_share_borders_and_room() {
+    let html = "<!doctype html><style>body{margin:0}table{border-spacing:0}td{padding:0}</style>\
+        <table id=a style='border-collapse:collapse;border:4px solid'><caption style='caption-side:bottom;height:10px'></caption><tr><td id=b style='border:2px solid;height:20px;width:30px'><td id=c style='border:6px solid;width:30px'></table>\
+        <table id=d style='width:300px'><col style='width:50%'><col span=2><tr><td id=e><td><td id=f></table>\
+        <table style='width:300px;table-layout:fixed'><tr><td style='width:60px'><td id=g>Averyveryveryveryverylongword<td></table>\
+        <table id=h style='height:100px'><thead><tr><td>.</thead><tbody id=i><tr><td style='height:0'><div id=j style='height:100%'></div></table><title>-</title><script></script>";
+    let mut p = Hands::on(html);
+    p.page.layout(&mut p.net, &mut p.fonts, 800.0, 600.0);
+    p.page.js_eval(
+        "document.title=[...'abcdefghij'].map(i=>{const r=document.getElementById(i).getBoundingClientRect();return [r.x,r.width].concat('abi'.includes(i)?[r.height]:[]).map(Math.round)}).join(' ')\
+         +' '+(document.getElementById('j').offsetHeight==document.getElementById('i').offsetHeight)",
+        &mut p.net,
+        &mut p.fonts,
+    );
+    // As Edge has it.
+    assert_eq!(p.page.dom.text_content(p.page.dom.find_tag("title").unwrap()), "0,76,40 2,35,24 37,36 0,300 0,150 225,75 60,120 0,4 0,4,82 0,4 true");
+}

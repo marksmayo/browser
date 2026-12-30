@@ -116,7 +116,7 @@ jobs:
           cp artifacts/conformance/conformance.json results/ 2>/dev/null || true
           ls -l results
       - name: Rebuild podium
-        run: python3 scripts/podium.py
+        run: python3 scripts/podium.py && python3 scripts/badges.py
       - name: Commit
         run: |
           git config user.name "github-actions[bot]"

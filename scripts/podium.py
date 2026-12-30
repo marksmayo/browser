@@ -8,8 +8,9 @@ Inputs
 
 Measured events are ranked: gold, silver and bronze go to the best three
 browsers (ties share a medal). Feature events award gold for having the
-feature and silver for having it partly. Events in which every browser takes
-gold are left out, because they do not separate the field.
+feature and silver for having it partly. A feature that we and at least one
+other browser have in full is not an event: it earns nobody a medal, and the
+table only ticks the browsers that have it in full.
 
 The section between the podium markers in README.md is replaced.
 """
@@ -22,6 +23,7 @@ ROOT = Path(__file__).resolve().parent.parent
 BROWSERS = ["ours", "chrome", "firefox", "edge"]
 NAME = {"ours": "browser (ours)", "chrome": "Chrome", "firefox": "Firefox", "edge": "Edge"}
 GOLD, SILVER, BRONZE = "\U0001F947", "\U0001F948", "\U0001F949"
+TICK = "\u2705"
 MEDALS = [GOLD, SILVER, BRONZE]
 START, END = "<!-- podium:start -->", "<!-- podium:end -->"
 PAGES = {
@@ -131,6 +133,11 @@ def measured_events():
     return events, passed, systems
 
 
+def shared(full):
+    """Do we have it in full, and somebody else too? full: {browser: bool}."""
+    return full["ours"] and any(full[b] for b in BROWSERS if b != "ours")
+
+
 def main():
     events, visual, systems = measured_events()
     features = load(ROOT / "features" / "features.json")["events"]
@@ -153,13 +160,13 @@ def main():
         rows.append(f"| {e['event']} | " + " | ".join(", ".join(cells[p]) for p in (1, 2, 3)) + f" | {fourth} |")
 
     feature_rows = []
-    dropped = []
+    ticked = 0
     category = None
-    for f in features:
-        if all(f[b] == "gold" for b in BROWSERS):
-            dropped.append(f["event"])
-            continue
-        for b in BROWSERS:
+    categories = list(dict.fromkeys(f["category"] for f in features))
+    for f in sorted(features, key=lambda f: categories.index(f["category"])):
+        tick = shared({b: f[b] == "gold" for b in BROWSERS})
+        ticked += tick
+        for b in BROWSERS if not tick else []:
             if f[b] == "gold":
                 tally[b][0] += 1
             elif f[b] == "silver":
@@ -167,16 +174,18 @@ def main():
         if f["category"] != category:
             category = f["category"]
             feature_rows.append(f"| **{category}** | | | | | |")
-        medal = {"gold": GOLD, "silver": SILVER, "none": ""}
+        medal = {"gold": TICK, "silver": "partly", "none": ""} if tick else {"gold": GOLD, "silver": SILVER, "none": ""}
         feature_rows.append(f"| {f['event']} | " + " | ".join(medal[f[b]] for b in BROWSERS) + f" | {f.get('note', '')} |")
+    if visual:
+        feature_rows.append("| **Rendering tests** | | | | | |")
     for label, ok, _row in visual:
-        if all(ok.values()):
-            dropped.append(f"{label} (all four render it correctly)")
-        else:
-            for b in BROWSERS:
-                if ok[b]:
-                    tally[b][0] += 1
-            feature_rows.append(f"| {label} renders correctly | " + " | ".join(GOLD if ok[b] else "" for b in BROWSERS) + " | |")
+        tick = shared(ok)
+        ticked += tick
+        for b in BROWSERS:
+            if ok[b] and not tick:
+                tally[b][0] += 1
+        mark = TICK if tick else GOLD
+        feature_rows.append(f"| {label} renders correctly | " + " | ".join(mark if ok[b] else "" for b in BROWSERS) + " | |")
 
     standing = sorted(BROWSERS, key=lambda b: tally[b], reverse=True)
 
@@ -219,13 +228,14 @@ def main():
         "",
         f"{GOLD} has the feature, {SILVER} has it partly, blank means not at all. There is no bronze in a feature event.",
         "",
+        f"{TICK} marks a feature that we and at least one other browser have in full. Those {ticked} are not events and earn no medals: "
+        "the tick only shows who has them in full.",
+        "",
         "| Event | " + " | ".join(NAME[b] for b in BROWSERS) + " | Notes |",
         "|---|" + ":---:|" * len(BROWSERS) + "---|",
     ]
     out += feature_rows
     out += [
-        "",
-        f"Left out because all four browsers take gold: {'; '.join(dropped)}.",
         "",
         "Our column is kept in step with the code by hand; the Chrome, Firefox and Edge feature columns are curated and may lag "
         "their latest releases. Chrome, Firefox and Edge are complete browsers with JIT-compiling JavaScript engines, GPU compositors and "

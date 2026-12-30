@@ -4,6 +4,8 @@
 
 #[path = "grid.rs"]
 mod grid;
+#[path = "table.rs"]
+mod table;
 
 use crate::css::*;
 use crate::dom::{Dom, NodeData, NodeId};
@@ -346,6 +348,8 @@ pub struct LBox {
     auto_h: bool,
     colspan: usize,
     rowspan: usize,
+    /// Set for tables only.
+    pub table: Option<Box<table::Table>>,
     /// A flex or grid item: it is sized and placed by its container.
     item: bool,
 }
@@ -376,6 +380,7 @@ impl LBox {
             warped: false,
             auto_h: true,
             colspan: 1,
+            table: None,
             rowspan: 1,
             item: false,
         }
@@ -404,6 +409,11 @@ impl LBox {
     }
     pub fn padding_box(&self) -> (f32, f32, f32, f32) {
         (self.x - self.p[3], self.y - self.p[0], self.x + self.w + self.p[1], self.y + self.h + self.p[2])
+    }
+    /// The box its background and border are drawn for: a table's captions are outside it.
+    pub fn frame(&self) -> (f32, f32, f32, f32) {
+        let r = self.border_box();
+        self.table.as_ref().map_or(r, |t| (r.0, r.1 + t.above, r.2, r.3 - t.below))
     }
     fn hextra(&self) -> f32 {
         self.p[1] + self.p[3] + self.b[1] + self.b[3]
@@ -701,9 +711,12 @@ impl<'a> Builder<'a> {
                                 }
                             }
                         }
+                        if matches!(tag, "col" | "colgroup") {
+                            b.colspan = e.attr("span").and_then(|s| s.trim().parse().ok()).unwrap_or(1).clamp(1, 1000);
+                        }
                         if matches!(tag, "td" | "th") {
                             b.colspan = e.attr("colspan").and_then(|s| s.trim().parse().ok()).unwrap_or(1).clamp(1, 1000);
-                            b.rowspan = e.attr("rowspan").and_then(|s| s.trim().parse().ok()).unwrap_or(1).clamp(1, 1000);
+                            b.rowspan = e.attr("rowspan").and_then(|s| s.trim().parse().ok()).unwrap_or(1).min(65534);
                         }
                         b
                     }
@@ -796,83 +809,8 @@ impl<'a> Builder<'a> {
             return;
         }
 
-        // Tables: dissolve row groups, wrap stray content so children are captions and rows of cells.
         if matches!(disp, Display::Table | Display::InlineTable) {
-            let kids = std::mem::take(&mut b.children);
-            let (mut head, mut body, mut foot, mut caps): (Vec<LBox>, Vec<LBox>, Vec<LBox>, Vec<LBox>) = (vec![], vec![], vec![], vec![]);
-            let mut loose: Vec<LBox> = Vec::new();
-            let flush = |loose: &mut Vec<LBox>, body: &mut Vec<LBox>, me: &Builder, st: &Rc<Style>| {
-                if !loose.is_empty() {
-                    let mut row = me.anon(st, Display::TableRow);
-                    row.children = std::mem::take(loose);
-                    body.push(row);
-                }
-            };
-            for c in kids {
-                if matches!(&c.kind, Kind::Text(t) if t.trim().is_empty()) {
-                    continue;
-                }
-                match c.style.display {
-                    Display::TableCaption => caps.push(c),
-                    Display::TableRow => {
-                        flush(&mut loose, &mut body, self, &b.style);
-                        body.push(c)
-                    }
-                    Display::TableRowGroup | Display::TableHeaderGroup | Display::TableFooterGroup => {
-                        flush(&mut loose, &mut body, self, &b.style);
-                        let target = match c.style.display {
-                            Display::TableHeaderGroup => &mut head,
-                            Display::TableFooterGroup => &mut foot,
-                            _ => &mut body,
-                        };
-                        let mut gl: Vec<LBox> = Vec::new();
-                        for r in c.children {
-                            if matches!(&r.kind, Kind::Text(t) if t.trim().is_empty()) {
-                                continue;
-                            }
-                            if r.style.display == Display::TableRow {
-                                flush(&mut gl, target, self, &c.style);
-                                target.push(r);
-                            } else {
-                                gl.push(r);
-                            }
-                        }
-                        flush(&mut gl, target, self, &c.style);
-                    }
-                    Display::TableColumn | Display::TableColumnGroup => {}
-                    _ => loose.push(c),
-                }
-            }
-            flush(&mut loose, &mut body, self, &b.style);
-            let mut rows = head;
-            rows.append(&mut body);
-            rows.append(&mut foot);
-            for row in &mut rows {
-                let cells = std::mem::take(&mut row.children);
-                let mut run: Vec<LBox> = Vec::new();
-                for c in cells {
-                    if c.style.display == Display::TableCell {
-                        if run.iter().any(|x| !matches!(&x.kind, Kind::Text(t) if t.trim().is_empty())) {
-                            let mut cell = self.anon(&row.style, Display::TableCell);
-                            cell.children = std::mem::take(&mut run);
-                            self.fixup(&mut cell);
-                            row.children.push(cell);
-                        }
-                        run.clear();
-                        row.children.push(c);
-                    } else {
-                        run.push(c);
-                    }
-                }
-                if run.iter().any(|x| !matches!(&x.kind, Kind::Text(t) if t.trim().is_empty())) {
-                    let mut cell = self.anon(&row.style, Display::TableCell);
-                    cell.children = run;
-                    self.fixup(&mut cell);
-                    row.children.push(cell);
-                }
-            }
-            b.children = caps;
-            b.children.append(&mut rows);
+            self.build_table(b);
             return;
         }
         if matches!(disp, Display::TableRow | Display::TableRowGroup | Display::TableHeaderGroup | Display::TableFooterGroup) {
@@ -1209,11 +1147,13 @@ pub struct Lay<'a> {
     warped: bool,
     /// The column widths and gap a subgrid that is about to be laid out takes over.
     subgrid: Option<(Vec<f32>, f32)>,
+    /// The bottom of the table around what is being positioned.
+    table_end: f32,
 }
 
 impl<'a> Lay<'a> {
     pub fn new(fonts: &'a mut Fonts, vw: f32, vh: f32) -> Lay<'a> {
-        Lay { fonts, vw, vh, font_cache: HashMap::new(), warped: false, subgrid: None }
+        Lay { fonts, vw, vh, font_cache: HashMap::new(), warped: false, subgrid: None, table_end: 0.0 }
     }
 
     pub fn font_for(&mut self, st: &Style) -> usize {
@@ -1325,16 +1265,7 @@ impl<'a> Lay<'a> {
             return (w, w);
         }
         if b.is_table() {
-            let (cols, spacing) = self.table_columns(b);
-            let n = cols.len() as f32;
-            let sp = if n > 0.0 { spacing * (n + 1.0) } else { 0.0 };
-            let mn: f32 = cols.iter().map(|c| c.0).sum::<f32>() + sp;
-            let mx: f32 = cols.iter().map(|c| c.1).sum::<f32>() + sp;
-            let mn = match b.style.width {
-                Size::Px(w) => mn.max(w),
-                _ => mn,
-            };
-            return (mn, mx.max(mn));
+            return self.table_intrinsic(b);
         }
         if b.is_flex() && matches!(b.style.flex_direction, FlexDir::Row | FlexDir::RowReverse) {
             let gap = b.style.gap.1.or0(0.0);
@@ -1519,8 +1450,11 @@ impl<'a> Lay<'a> {
             let (iw, ih) = self.replaced_size(b);
             b.h = spec_h.unwrap_or(if iw > 0.0 { w * ih / iw } else { ih });
         } else if is_table {
-            let h = self.layout_table(b, spec_h);
-            b.h = spec_h.map_or(h, |s| s.max(h));
+            let least = match st.min_height {
+                Size::Px(m) => Some(if st.border_box { (m - self.px_vextra(&st, cb_w)).max(0.0) } else { m }),
+                _ => None,
+            };
+            b.h = self.layout_table(b, spec_h.map_or(least, |s| Some(s.max(least.unwrap_or(0.0)))));
         } else {
             let root = b.bfc_root();
             let mut own = Floats::new();
@@ -2296,8 +2230,11 @@ impl<'a> Lay<'a> {
                         }
                     }
                 }
-                Item::Br(_) => {
+                Item::Br(s) => {
                     self.finish_line(&mut ifc, fl, true);
+                    if s.clear != Clear::None {
+                        ifc.y = ifc.y.max(fl.clear_y(s.clear));
+                    }
                 }
                 Item::Start(s, node) => {
                     let m = self.metrics(&s);
@@ -2476,195 +2413,6 @@ impl<'a> Lay<'a> {
     // ── tables ──
 
     /// Column (min, max) widths and the border spacing.
-    fn table_columns(&mut self, b: &LBox) -> (Vec<(f32, f32)>, f32) {
-        let spacing = if b.style.border_collapse { 0.0 } else { b.style.border_spacing };
-        let mut cols: Vec<(f32, f32)> = Vec::new();
-        let mut spans: Vec<(usize, usize, f32, f32)> = Vec::new();
-        let mut occupied: Vec<usize> = Vec::new(); // remaining rowspan per column
-        for row in b.children.iter().filter(|c| c.style.display == Display::TableRow) {
-            let mut col = 0;
-            for cell in &row.children {
-                while col < occupied.len() && occupied[col] > 0 {
-                    col += 1;
-                }
-                let (mn, mx) = self.intrinsic_outer(cell);
-                let span = cell.colspan;
-                while cols.len() < col + span {
-                    cols.push((0.0, 0.0));
-                }
-                while occupied.len() < col + span {
-                    occupied.push(0);
-                }
-                if span == 1 {
-                    cols[col].0 = cols[col].0.max(mn);
-                    cols[col].1 = cols[col].1.max(mx);
-                } else {
-                    spans.push((col, span, mn, mx));
-                }
-                for o in &mut occupied[col..col + span] {
-                    *o = cell.rowspan;
-                }
-                col += span;
-            }
-            for o in &mut occupied {
-                *o = o.saturating_sub(1);
-            }
-        }
-        for (col, span, mn, mx) in spans {
-            let gaps = spacing * (span as f32 - 1.0);
-            let cur_min: f32 = cols[col..col + span].iter().map(|c| c.0).sum::<f32>() + gaps;
-            let cur_max: f32 = cols[col..col + span].iter().map(|c| c.1).sum::<f32>() + gaps;
-            if mn > cur_min {
-                let add = (mn - cur_min) / span as f32;
-                for c in &mut cols[col..col + span] {
-                    c.0 += add;
-                }
-            }
-            if mx > cur_max {
-                let add = (mx - cur_max) / span as f32;
-                for c in &mut cols[col..col + span] {
-                    c.1 += add;
-                }
-            }
-        }
-        for c in &mut cols {
-            c.1 = c.1.max(c.0);
-        }
-        (cols, spacing)
-    }
-
-    fn layout_table(&mut self, b: &mut LBox, spec_h: Option<f32>) -> f32 {
-        let (cols, spacing) = self.table_columns(b);
-        let n = cols.len();
-        let total_sp = if n > 0 { spacing * (n as f32 + 1.0) } else { 0.0 };
-        let avail = (b.w - total_sp).max(0.0);
-        let sum_min: f32 = cols.iter().map(|c| c.0).sum();
-        let sum_max: f32 = cols.iter().map(|c| c.1).sum();
-        let widths: Vec<f32> = if avail >= sum_max {
-            let extra = avail - sum_max;
-            cols.iter().map(|c| if sum_max > 0.0 { c.1 + extra * c.1 / sum_max } else { c.1 + extra / n.max(1) as f32 }).collect()
-        } else if sum_max > sum_min {
-            let t = ((avail - sum_min) / (sum_max - sum_min)).max(0.0);
-            cols.iter().map(|c| c.0 + (c.1 - c.0) * t).collect()
-        } else {
-            cols.iter().map(|c| c.0).collect()
-        };
-        let mut xs = Vec::with_capacity(n + 1);
-        let mut x = b.x + spacing;
-        for w in &widths {
-            xs.push(x);
-            x += w + spacing;
-        }
-
-        let mut y = b.y;
-        let mut children = std::mem::take(&mut b.children);
-        // Captions sit above the grid.
-        for c in children.iter_mut().filter(|c| c.style.display == Display::TableCaption) {
-            let mut fl = Floats::new();
-            let mt = c.style.margin[0].or0(b.w);
-            self.layout_block(c, b.x, b.w, None, y + mt, &mut fl, None);
-            y = c.y + c.h + c.p[2] + c.b[2] + c.m[2];
-        }
-        let grid_top = y;
-        y += spacing;
-        let mut occupied: Vec<usize> = vec![0; n];
-        // (row index it ends on, bottom needed) for row-spanning cells
-        let mut pending: Vec<(usize, f32)> = Vec::new();
-        let nrows = children.iter().filter(|c| c.style.display == Display::TableRow).count();
-        let mut ri = 0;
-        for row in children.iter_mut().filter(|c| c.style.display == Display::TableRow) {
-            let mut col = 0;
-            let mut row_h = row.style.height.resolve(0.0).unwrap_or(0.0);
-            let mut placed: Vec<(usize, usize)> = Vec::new(); // (cell index, rowspan)
-            for (ci, cell) in row.children.iter_mut().enumerate() {
-                while col < n && occupied[col] > 0 {
-                    col += 1;
-                }
-                if col >= n {
-                    break;
-                }
-                let span = cell.colspan.min(n - col);
-                let cw: f32 = widths[col..col + span].iter().sum::<f32>() + spacing * (span as f32 - 1.0);
-                let st = cell.style.clone();
-                let inner = (cw - self.px_hextra(&st, b.w)).max(0.0);
-                let mut fl = Floats::new();
-                // Cells ignore margins.
-                self.layout_block(cell, xs[col], b.w, None, y, &mut fl, Some(inner));
-                shift(cell, -cell.m[3], 0.0);
-                cell.m = [0.0; 4];
-                let mut ch = cell.h + cell.p[0] + cell.p[2] + cell.b[0] + cell.b[2];
-                if let Size::Px(h) = st.height {
-                    ch = ch.max(h);
-                }
-                let rs = cell.rowspan.min(nrows - ri);
-                if rs <= 1 {
-                    row_h = row_h.max(ch);
-                } else {
-                    pending.push((ri + rs - 1, y + ch));
-                }
-                for o in &mut occupied[col..col + span] {
-                    *o = rs;
-                }
-                placed.push((ci, rs));
-                col += span;
-            }
-            for &(end, bottom) in &pending {
-                if end == ri {
-                    row_h = row_h.max(bottom - y);
-                }
-            }
-            for o in &mut occupied {
-                *o = o.saturating_sub(1);
-            }
-            // Stretch cells to the row height and apply vertical alignment.
-            for (ci, rs) in placed {
-                if rs > 1 {
-                    continue;
-                }
-                let cell = &mut row.children[ci];
-                let cur = cell.h + cell.p[0] + cell.p[2] + cell.b[0] + cell.b[2];
-                let extra = row_h - cur;
-                if extra > 0.0 {
-                    let dy = match cell.style.vertical_align {
-                        VAlignC::Top => 0.0,
-                        VAlignC::Bottom => extra,
-                        VAlignC::Middle => extra / 2.0,
-                        _ => 0.0,
-                    };
-                    cell.h += extra;
-                    if dy > 0.0 {
-                        for k in &mut cell.children {
-                            shift(k, 0.0, dy);
-                        }
-                        for l in &mut cell.lines {
-                            l.y += dy;
-                            l.baseline += dy;
-                            for f in &mut l.frags {
-                                f.y += dy;
-                                if let FragKind::Atomic(a) = &mut f.kind {
-                                    shift(a, 0.0, dy);
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-            row.x = b.x + spacing;
-            row.y = y;
-            row.w = (b.w - 2.0 * spacing).max(0.0);
-            row.h = row_h;
-            y += row_h + spacing;
-            ri += 1;
-        }
-        b.children = children;
-        if ri == 0 {
-            y = grid_top;
-        }
-        let h = y - b.y;
-        let _ = spec_h;
-        h
-    }
-
     // ── positioning pass ──
 
     /// Apply relative offsets and lay out absolutely positioned descendants.
@@ -2707,11 +2455,17 @@ impl<'a> Lay<'a> {
             }
         }
         let h = Some(b.h);
+        let outer_end = self.table_end;
+        if b.is_table() {
+            self.table_end = b.y + b.h;
+        }
+        // Rows do not hold back the cells that stick: those go on to the end of the table.
+        let end = if table_part(b.style.display) && b.style.display != Display::TableCell && b.style.display != Display::TableCaption { self.table_end } else { b.y + b.h };
         let mut children = std::mem::take(&mut b.children);
         for c in &mut children {
             if c.style.position == Position::Sticky && !c.style.offset[0].is_auto() {
                 // It stays where the flow put it; scrolling may hold it back, inside its parent.
-                c.stick = Some((c.style.offset[0].or0(self.vh), b.y + b.h));
+                c.stick = Some((c.style.offset[0].or0(self.vh), end));
             }
             if c.style.is_abs() {
                 let ccb = if c.style.position == Position::Fixed { (0.0, 0.0, self.vw, self.vh) } else { cb };
@@ -2719,6 +2473,7 @@ impl<'a> Lay<'a> {
             }
             self.finalize(c, cb, h);
         }
+        self.table_end = outer_end;
         b.children = children;
         let mut lines = std::mem::take(&mut b.lines);
         for l in &mut lines {

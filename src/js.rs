@@ -419,7 +419,10 @@ fn computed(st: &Style, prop: &str) -> Option<String> {
         "letter-spacing" => if st.letter_spacing == 0.0 { "normal".to_string() } else { px(st.letter_spacing) },
         "word-spacing" => px(st.word_spacing),
         "border-collapse" => if st.border_collapse { "collapse" } else { "separate" }.to_string(),
-        "border-spacing" => format!("{0} {0}", px(st.border_spacing)),
+        "border-spacing" => format!("{} {}", px(st.border_spacing.0), px(st.border_spacing.1)),
+        "caption-side" => if st.caption_below { "bottom" } else { "top" }.to_string(),
+        "table-layout" => if st.table_fixed { "fixed" } else { "auto" }.to_string(),
+        "empty-cells" => if st.empty_hide { "hide" } else { "show" }.to_string(),
         "box-sizing" => if st.border_box { "border-box" } else { "content-box" }.to_string(),
         "vertical-align" => match st.vertical_align {
             VAlignC::Px(v) => px(v),
