@@ -142,7 +142,7 @@ impl Page {
                 load_sheet(css, url, net, &mut ext_sheets, 0);
             }
         }
-        let (script_ms, js) = run_scripts(&mut dom, url, net, vw, vh, live, &injections);
+        let (script_ms, js) = run_scripts(&mut dom, url, net, fonts, vw, vh, live, &injections);
         timing.script_ms = script_ms;
         let mut page = Page {
             url: url.clone(),
@@ -186,11 +186,11 @@ impl Page {
     /// Run the timers that have come due and tell scripts about scrolling and resizing. Returns
     /// whether the document changed (it then needs `layout` and a repaint) and how long until the
     /// next timer.
-    pub fn pump(&mut self, net: &mut Net, scroll: f32, vw: f32, vh: f32) -> (bool, Option<std::time::Duration>) {
+    pub fn pump(&mut self, net: &mut Net, fonts: &mut Fonts, scroll: f32, vw: f32, vh: f32) -> (bool, Option<std::time::Duration>) {
         let Some(js) = &mut self.js else { return (false, None) };
         let told = self.told;
         self.told = (scroll, vw, vh);
-        let (next, dirty) = js.enter(&mut self.dom, net, &self.url, (vw, vh), |js| {
+        let (next, dirty) = js.enter(&mut self.dom, net, fonts, &self.url, (vw, vh), |js| {
             if (told.1, told.2) != (vw, vh) {
                 js.input("resize", None, vw, vh, "");
             }
@@ -208,11 +208,11 @@ impl Page {
 
     /// Deliver an input event ("click", "mousedown", "keydown", ...) to scripts. `at` is a point in
     /// document space. Returns whether the default action should go ahead, and whether the document changed.
-    pub fn input(&mut self, net: &mut Net, kind: &str, at: Option<(f32, f32)>, detail: &str, vw: f32, vh: f32) -> (bool, bool) {
+    pub fn input(&mut self, net: &mut Net, fonts: &mut Fonts, kind: &str, at: Option<(f32, f32)>, detail: &str, vw: f32, vh: f32) -> (bool, bool) {
         let node = at.and_then(|(x, y)| layout::hit(self.root.as_ref()?, x, y));
         let Some(js) = &mut self.js else { return (true, false) };
         let (x, y) = at.unwrap_or((0.0, 0.0));
-        let (go, dirty) = js.enter(&mut self.dom, net, &self.url, (vw, vh), |js| js.input(kind, node, x, y, detail));
+        let (go, dirty) = js.enter(&mut self.dom, net, fonts, &self.url, (vw, vh), |js| js.input(kind, node, x, y, detail));
         self.take_requests();
         if dirty {
             self.collect(net, vw, vh);
@@ -397,7 +397,7 @@ impl Page {
 
 /// Run the document's scripts, then its load handlers and timers. Returns the time spent, in ms.
 /// Pages without scripts never start the JavaScript engine.
-fn run_scripts(dom: &mut Dom, url: &Url, net: &mut Net, vw: f32, vh: f32, live: bool, injections: &[crate::ext::Injection]) -> (f64, Option<crate::js::Js>) {
+fn run_scripts(dom: &mut Dom, url: &Url, net: &mut Net, fonts: &mut Fonts, vw: f32, vh: f32, live: bool, injections: &[crate::ext::Injection]) -> (f64, Option<crate::js::Js>) {
     let mut scripts = Vec::new();
     let mut handlers = false;
     for n in dom.descendants(Dom::ROOT) {
@@ -427,7 +427,7 @@ fn run_scripts(dom: &mut Dom, url: &Url, net: &mut Net, vw: f32, vh: f32, live: 
     }
     let t = Instant::now();
     let mut js = crate::js::Js::new();
-    js.enter(dom, net, url, (vw, vh), |js| {
+    js.enter(dom, net, fonts, url, (vw, vh), |js| {
         js.boot();
         for inj in injections {
             js.content_script(inj);

@@ -24,6 +24,7 @@ const VOID: &[&str] = &["area", "base", "br", "col", "embed", "hr", "img", "inpu
 struct Host {
     dom: Dom,
     net: *mut Net,
+    fonts: *mut crate::font::Fonts,
     base: Url,
     viewport: (f32, f32),
     console: bool,
@@ -35,6 +36,8 @@ struct Host {
     frames: HashMap<NodeId, NodeId>,
     /// Linked stylesheets already fetched, by URL.
     linked: HashMap<String, Vec<Rc<Stylesheet>>>,
+    /// The laid-out boxes of the document rooted at the given node, valid until the next mutation.
+    layouts: HashMap<NodeId, Option<crate::layout::LBox>>,
     /// Where a script asked the window to go (`location.href = ...`).
     nav: Option<Url>,
     /// Where a script asked the window to scroll.
@@ -45,6 +48,7 @@ impl Host {
     fn touch(&mut self) {
         self.dirty = true;
         self.styles.clear();
+        self.layouts.clear();
     }
 
     /// The viewport of the document rooted at `root`: the window, or the frame that shows it.
@@ -69,6 +73,31 @@ impl Host {
     fn net(&mut self) -> &mut Net {
         // SAFETY: the pointer is set by `Js::enter`, which holds the unique borrow for the whole call.
         unsafe { &mut *self.net }
+    }
+
+    /// Where an element is on the page: its border box and padding box, laying its document out if needed.
+    fn rect_of(&mut self, n: NodeId) -> Option<[(f32, f32, f32, f32); 2]> {
+        let mut root = n;
+        while let Some(p) = self.dom.nodes[root].parent {
+            root = p;
+        }
+        if !self.layouts.contains_key(&root) {
+            // Computing a style fills the cache for the whole document.
+            let first = self.dom.nodes[root].children.iter().copied().find(|&c| self.dom.element(c).is_some())?;
+            self.style_of(first)?;
+            let (vw, vh) = self.viewport_of(root);
+            let images = HashMap::new();
+            let tree = self.styles.get(&root)?;
+            let builder = crate::layout::Builder { dom: &self.dom, styles: tree, images: &images };
+            let mut lbox = builder.build_root_of(root);
+            if let Some(r) = &mut lbox {
+                // SAFETY: the pointer is set by `Js::enter`, which holds the unique borrow for the whole call.
+                let fonts = unsafe { &mut *self.fonts };
+                crate::layout::Lay::new(fonts, vw, vh).layout_root(r);
+            }
+            self.layouts.insert(root, lbox);
+        }
+        crate::layout::rect_of(self.layouts.get(&root)?.as_ref()?, &self.dom, n)
     }
 
     /// The computed style of an element, computing its document's styles if needed.
@@ -683,6 +712,51 @@ fn natives() -> Vec<(&'static str, Native)> {
         }
         Ok(JsValue::undefined())
     }));
+    // Form control state: __value(id), __setValue(id, text), __validity(id) -> flags or -1,
+    // __custom(id) -> message, __setCustom(id, message)
+    v.push(("__value", |_, a, _| Ok(id_arg(a, 0).map(|n| s(&host(|h| crate::forms::value(&h.dom, n)))).unwrap_or(s("")))));
+    v.push(("__setValue", |_, a, ctx| {
+        let text = str_arg(a, 1, ctx)?;
+        if let Some(n) = id_arg(a, 0) {
+            host(|h| {
+                h.dom.values.insert(n, text);
+                h.touch();
+            });
+        }
+        Ok(JsValue::undefined())
+    }));
+    v.push(("__resetValue", |_, a, _| {
+        if let Some(n) = id_arg(a, 0) {
+            host(|h| {
+                h.dom.values.remove(&n);
+                h.dom.custom_errors.remove(&n);
+                h.touch();
+            });
+        }
+        Ok(JsValue::undefined())
+    }));
+    v.push(("__validity", |_, a, _| {
+        Ok(JsValue::from(id_arg(a, 0).and_then(|n| host(|h| crate::forms::validity(&h.dom, n))).map(|f| f as i32).unwrap_or(-1)))
+    }));
+    v.push(("__custom", |_, a, _| Ok(id_arg(a, 0).map(|n| s(host(|h| h.dom.custom_errors.get(&n).cloned().unwrap_or_default()).as_str())).unwrap_or(s("")))));
+    v.push(("__setCustom", |_, a, ctx| {
+        let text = str_arg(a, 1, ctx)?;
+        if let Some(n) = id_arg(a, 0) {
+            host(|h| {
+                h.dom.custom_errors.insert(n, text);
+                h.touch();
+            });
+        }
+        Ok(JsValue::undefined())
+    }));
+    // __rect(id) -> [left, top, right, bottom] of the border box then of the padding box, or null if the node has no box
+    v.push(("__rect", |_, a, ctx| {
+        let Some(n) = id_arg(a, 0) else { return Ok(JsValue::null()) };
+        Ok(match host(|h| h.rect_of(n)) {
+            Some([b, p]) => JsArray::from_iter([b.0, b.1, b.2, b.3, p.0, p.1, p.2, p.3].map(|v| JsValue::from(v as f64)), ctx).into(),
+            None => JsValue::null(),
+        })
+    }));
     v.push(("__computed", |_, a, ctx| {
         let prop = str_arg(a, 1, ctx)?;
         let Some(n) = id_arg(a, 0) else { return Ok(JsValue::undefined()) };
@@ -772,8 +846,8 @@ impl Js {
     }
 
     /// Run `f` with the DOM made available to scripts. Returns `f`'s result and whether the DOM changed.
-    pub fn enter<R>(&mut self, dom: &mut Dom, net: &mut Net, base: &Url, viewport: (f32, f32), f: impl FnOnce(&mut Js) -> R) -> (R, bool) {
-        let state = Host { dom: std::mem::replace(dom, Dom::new()), net, base: base.clone(), viewport, console: self.console, dirty: false, start: self.start, styles: HashMap::new(), frames: std::mem::take(&mut self.frames), linked: std::mem::take(&mut self.linked), nav: None, scroll_to: None };
+    pub fn enter<R>(&mut self, dom: &mut Dom, net: &mut Net, fonts: &mut crate::font::Fonts, base: &Url, viewport: (f32, f32), f: impl FnOnce(&mut Js) -> R) -> (R, bool) {
+        let state = Host { dom: std::mem::replace(dom, Dom::new()), net, fonts, layouts: HashMap::new(), base: base.clone(), viewport, console: self.console, dirty: false, start: self.start, styles: HashMap::new(), frames: std::mem::take(&mut self.frames), linked: std::mem::take(&mut self.linked), nav: None, scroll_to: None };
         HOST.with(|h| *h.borrow_mut() = Some(state));
         let out = f(self);
         let state = HOST.with(|h| h.borrow_mut().take()).expect("script host vanished");

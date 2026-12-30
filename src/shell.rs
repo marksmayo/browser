@@ -279,7 +279,7 @@ impl App {
         let (vw, vh) = self.viewport();
         let tab = &mut self.tabs[self.active];
         let Some(page) = tab.page.as_mut().filter(|p| p.is_live()) else { return true };
-        let (go, dirty) = page.input(&mut self.net, kind, at, detail, vw, vh);
+        let (go, dirty) = page.input(&mut self.net, &mut self.fonts, kind, at, detail, vw, vh);
         if dirty {
             page.layout(&mut self.net, &mut self.fonts, vw, vh);
             self.redraw();
@@ -743,7 +743,7 @@ impl ApplicationHandler for App {
             let tab = &mut self.tabs[i];
             let scroll = tab.scroll;
             let Some(page) = tab.page.as_mut().filter(|p| p.is_live()) else { continue };
-            let (dirty, wait) = page.pump(&mut self.net, scroll, vw, vh);
+            let (dirty, wait) = page.pump(&mut self.net, &mut self.fonts, scroll, vw, vh);
             if dirty && i == self.active {
                 page.layout(&mut self.net, &mut self.fonts, vw, vh);
                 if let Some(w) = &self.window {

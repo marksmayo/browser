@@ -197,7 +197,12 @@ fn alpha(mut n: usize, upper: bool) -> String {
 
 impl<'a> Builder<'a> {
     pub fn build_root(&self) -> Option<LBox> {
-        let html = self.dom.nodes[Dom::ROOT].children.iter().copied().find(|&c| self.dom.element(c).is_some())?;
+        self.build_root_of(Dom::ROOT)
+    }
+
+    /// Build the box tree of the document rooted at `doc` (the page, or a frame's document).
+    pub fn build_root_of(&self, doc: NodeId) -> Option<LBox> {
+        let html = self.dom.nodes[doc].children.iter().copied().find(|&c| self.dom.element(c).is_some())?;
         let mut v = self.build(html);
         let mut root = v.pop()?;
         // Mark the root so it establishes the initial block formatting context.
@@ -278,8 +283,8 @@ impl<'a> Builder<'a> {
                         let ty = e.attr("type").unwrap_or("text").to_ascii_lowercase();
                         match ty.as_str() {
                             "hidden" => return Vec::new(),
-                            "checkbox" => LBox::new(st, Some(node), Kind::Replaced(Replaced::Checkbox(e.attr("checked").is_some()))),
-                            "radio" => LBox::new(st, Some(node), Kind::Replaced(Replaced::Radio(e.attr("checked").is_some()))),
+                            "checkbox" => LBox::new(st, Some(node), Kind::Replaced(Replaced::Checkbox(e.checked.unwrap_or(e.attr("checked").is_some())))),
+                            "radio" => LBox::new(st, Some(node), Kind::Replaced(Replaced::Radio(e.checked.unwrap_or(e.attr("checked").is_some())))),
                             "image" => LBox::new(st, Some(node), Kind::Replaced(Replaced::Image(self.images.get(&node).cloned()))),
                             "submit" | "button" | "reset" => {
                                 let label = e.attr("value").map(|s| s.to_string()).unwrap_or_else(|| match ty.as_str() {
@@ -297,7 +302,8 @@ impl<'a> Builder<'a> {
                                 let sized = if st.width.is_auto() { self.with_style(&st, |s| s.width = Size::Px((size * s.font_size * 0.55).round())) } else { st.clone() };
                                 let sized = self.with_style(&sized, |s| s.overflow = Overflow::Hidden);
                                 let mut b = LBox::new(sized, Some(node), Kind::Block);
-                                let value = e.attr("value").filter(|v| !v.is_empty());
+                                let value = crate::forms::value(dom, node);
+                                let value = Some(value.as_str()).filter(|v| !v.is_empty() && !matches!(ty.as_str(), "range" | "color" | "file"));
                                 let mut inner = Style::inherit(&st);
                                 let shown = match value {
                                     Some(v) if ty == "password" => "\u{2022}".repeat(v.chars().count()),
@@ -335,7 +341,7 @@ impl<'a> Builder<'a> {
                         });
                         let mut b = LBox::new(sized, Some(node), Kind::Block);
                         let inner = Rc::new(Style::inherit(&st));
-                        b.children.push(self.text_box(&inner, Some(node), &dom.text_content(node)));
+                        b.children.push(self.text_box(&inner, Some(node), &crate::forms::value(dom, node)));
                         b
                     }
                     _ => {
@@ -344,7 +350,13 @@ impl<'a> Builder<'a> {
                         if let Some(ps) = self.styles.before.get(&node) {
                             b.children.extend(self.pseudo(node, ps));
                         }
+                        // A closed <details> shows only its summary.
+                        let closed = tag == "details" && e.ns.is_none() && e.attr("open").is_none();
+                        let summary = dom.nodes[node].children.iter().copied().find(|&c| dom.tag(c) == "summary");
                         for &c in &dom.nodes[node].children {
+                            if closed && Some(c) != summary {
+                                continue;
+                            }
                             b.children.extend(self.build(c));
                         }
                         if let Some(ps) = self.styles.after.get(&node) {
@@ -1982,6 +1994,73 @@ pub fn extent(b: &LBox) -> f32 {
         }
     }
     bottom
+}
+
+/// Where a node was laid out: its border box and padding box as (left, top, right, bottom), in
+/// document coordinates. An inline element's box is the union of its pieces on every line.
+pub fn rect_of(root: &LBox, dom: &Dom, node: NodeId) -> Option<[(f32, f32, f32, f32); 2]> {
+    fn find<'a>(b: &'a LBox, node: NodeId) -> Option<&'a LBox> {
+        if b.node == Some(node) {
+            return Some(b);
+        }
+        for l in &b.lines {
+            for f in &l.frags {
+                if let FragKind::Atomic(a) = &f.kind {
+                    if let Some(hit) = find(a, node) {
+                        return Some(hit);
+                    }
+                }
+            }
+        }
+        b.children.iter().find_map(|c| find(c, node))
+    }
+    fn pieces(b: &LBox, inside: &dyn Fn(NodeId) -> bool, out: &mut Option<(f32, f32, f32, f32)>) {
+        let mut add = |r: (f32, f32, f32, f32)| {
+            *out = Some(match *out {
+                Some(o) => (o.0.min(r.0), o.1.min(r.1), o.2.max(r.2), o.3.max(r.3)),
+                None => r,
+            });
+        };
+        if b.node.is_some_and(inside) {
+            add(b.border_box());
+        }
+        for l in &b.lines {
+            for f in &l.frags {
+                if f.node.is_some_and(inside) {
+                    add((f.x, f.y, f.x + f.w, f.y + f.h));
+                }
+            }
+        }
+        for l in &b.lines {
+            for f in &l.frags {
+                if let FragKind::Atomic(a) = &f.kind {
+                    pieces(a, inside, out);
+                }
+            }
+        }
+        for c in &b.children {
+            pieces(c, inside, out);
+        }
+    }
+    if let Some(b) = find(root, node) {
+        if !matches!(b.kind, Kind::Text(_)) {
+            return Some([b.border_box(), b.padding_box()]);
+        }
+    }
+    let inside = |n: NodeId| {
+        // The root's marker box has no DOM node behind it.
+        let mut cur = Some(n).filter(|&n| n < dom.nodes.len());
+        while let Some(c) = cur {
+            if c == node {
+                return true;
+            }
+            cur = dom.nodes[c].parent;
+        }
+        false
+    };
+    let mut out = None;
+    pieces(root, &inside, &mut out);
+    out.map(|r| [r, r])
 }
 
 /// Deepest DOM node whose box contains the point.

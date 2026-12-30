@@ -5,6 +5,7 @@ mod dom;
 mod entities;
 mod ext;
 mod font;
+mod forms;
 mod html;
 mod js;
 mod layout;

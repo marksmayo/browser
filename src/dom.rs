@@ -58,13 +58,17 @@ pub struct Dom {
     /// Stylesheets changed through the CSSOM (insertRule, deleteRule), by owner element:
     /// the element's text when the change was made, and the sheet's rules since.
     pub sheets: HashMap<NodeId, (String, String)>,
+    /// Current values of form controls that a script or the user has set.
+    pub values: HashMap<NodeId, String>,
+    /// Messages set with `setCustomValidity`.
+    pub custom_errors: HashMap<NodeId, String>,
 }
 
 impl Dom {
     pub const ROOT: NodeId = 0;
 
     pub fn new() -> Dom {
-        Dom { nodes: vec![Node { parent: None, children: Vec::new(), data: NodeData::Document }], quirks: false, sheets: HashMap::new() }
+        Dom { nodes: vec![Node { parent: None, children: Vec::new(), data: NodeData::Document }], quirks: false, sheets: HashMap::new(), values: HashMap::new(), custom_errors: HashMap::new() }
     }
     pub fn create(&mut self, data: NodeData) -> NodeId {
         self.nodes.push(Node { parent: None, children: Vec::new(), data });

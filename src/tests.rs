@@ -206,7 +206,7 @@ fn script_changes_the_dom() {
     let mut net = crate::net::Net::default();
     let url = url::Url::parse("about:blank").unwrap();
     let mut js = crate::js::Js::new();
-    js.enter(&mut dom, &mut net, &url, (800.0, 600.0), |js| {
+    js.enter(&mut dom, &mut net, &mut crate::font::Fonts::new(), &url, (800.0, 600.0), |js| {
         js.boot();
         js.exec(
             "var a = document.getElementById('a');
@@ -258,7 +258,7 @@ fn script_cssom_svg_and_forms() {
     let mut net = crate::net::Net::default();
     let url = url::Url::parse("about:blank").unwrap();
     let mut js = crate::js::Js::new();
-    js.enter(&mut dom, &mut net, &url, (800.0, 600.0), |js| {
+    js.enter(&mut dom, &mut net, &mut crate::font::Fonts::new(), &url, (800.0, 600.0), |js| {
         js.boot();
         js.exec(
             "var a = document.getElementById('a'), out = [];
@@ -300,27 +300,27 @@ fn live_page_runs_timers_and_input() {
     };
     // The timer has not come due at load; it does once real time has passed.
     assert_eq!(text(&page, "t"), "waiting");
-    let (_, wait) = page.pump(&mut net, 0.0, 800.0, 600.0);
+    let (_, wait) = page.pump(&mut net, &mut fonts, 0.0, 800.0, 600.0);
     assert!(wait.is_some());
     std::thread::sleep(std::time::Duration::from_millis(60));
-    let (dirty, wait) = page.pump(&mut net, 0.0, 800.0, 600.0);
+    let (dirty, wait) = page.pump(&mut net, &mut fonts, 0.0, 800.0, 600.0);
     assert!(dirty && wait.is_none());
     assert_eq!(text(&page, "t"), "fired");
     page.layout(&mut net, &mut fonts, 800.0, 600.0);
     // A click reaches the element under the point; a handler returning false cancels the link.
-    let (go, dirty) = page.input(&mut net, "click", Some((10.0, 10.0)), "", 800.0, 600.0);
+    let (go, dirty) = page.input(&mut net, &mut fonts, "click", Some((10.0, 10.0)), "", 800.0, 600.0);
     assert!(go && dirty);
     assert_eq!(text(&page, "b"), "clicked");
     page.layout(&mut net, &mut fonts, 800.0, 600.0);
-    assert!(!page.input(&mut net, "click", Some((10.0, 60.0)), "", 800.0, 600.0).0);
+    assert!(!page.input(&mut net, &mut fonts, "click", Some((10.0, 60.0)), "", 800.0, 600.0).0);
     // Keys, scrolling and script-driven navigation.
-    page.input(&mut net, "keydown", None, "a", 800.0, 600.0);
+    page.input(&mut net, &mut fonts, "keydown", None, "a", 800.0, 600.0);
     assert_eq!(page.title, "atrue");
-    page.pump(&mut net, 120.0, 800.0, 600.0);
+    page.pump(&mut net, &mut fonts, 120.0, 800.0, 600.0);
     let body = page.dom.find_tag("body").unwrap();
     assert_eq!(page.dom.element(body).unwrap().attr("data-y"), Some("120"));
     assert_eq!(page.pending_scroll, Some(7.0));
-    page.input(&mut net, "keydown", None, "x", 800.0, 600.0);
+    page.input(&mut net, &mut fonts, "keydown", None, "x", 800.0, 600.0);
     assert_eq!(page.pending_nav.as_ref().map(|u| u.as_str()), Some("https://example.com/next"));
 }
 
@@ -451,4 +451,29 @@ fn html5_tree_building() {
     assert_eq!((el(fo).tag.as_str(), el(dom.nodes[fo].children[0]).ns.as_deref()), ("foreignObject", None));
     assert_eq!(dom.text_content(kids[0]), "x<t>");
     assert_eq!((el(kids[1]).ns.as_deref(), el(kids[2]).ns.as_deref()), (Some(html::MATHML_NS), None));
+}
+
+#[test]
+fn script_forms_validation_and_geometry() {
+    let html = "<!DOCTYPE html><body style='margin:10px'><div id=box style='width:200px;height:50px;padding:5px;border:2px solid;position:relative'><span id=sp>hi</span></div>
+        <form id=f><input id=n type=number min=40 max=50 required><input id=e type=email><input id=d type=date><input id=r type=range><input id=c type=color>
+        <input id=t pattern='[a-z]+' value='ABC'><input id=w type=week><label for=n id=lab>L</label></form><details id=det><summary>a</summary><p>hidden until open</p></details>
+        <script>
+        var out = [], $ = function (i) { return document.getElementById(i); };
+        var b = $('box'); out.push([b.offsetWidth, b.offsetHeight, b.clientWidth, b.offsetLeft, b.offsetTop, $('sp').offsetParent === b, b.getBoundingClientRect().right].join());
+        var n = $('n'); n.value = 'x'; out.push(n.value === '' && n.validity.valueMissing && document.querySelector('#n:invalid') === n && !$('f').checkValidity());
+        n.value = 100; out.push(n.validity.rangeOverflow + '' + !!document.querySelector('#n:out-of-range')); n.value = 42; n.stepUp(3); out.push(n.value + n.validity.valid + n.valueAsNumber);
+        var e = $('e'); e.value = 'foo'; out.push(e.validity.typeMismatch); e.value = 'a@b.org'; out.push(e.validity.valid); e.setCustomValidity('no'); out.push(e.validationMessage + !!document.querySelector('#e:invalid')); e.setCustomValidity('');
+        var d = $('d'); d.value = 'junk'; out.push(d.value === ''); d.value = '2024-02-29'; d.stepUp(); out.push(d.value + d.valueAsDate.getUTCDate());
+        out.push($('r').value + $('c').value + $('t').validity.patternMismatch);
+        var w = $('w'); w.value = '2024-W01'; w.stepUp(52); out.push(w.value);
+        out.push(n.labels.length + '' + (n.labels[0] === $('lab')) + (n.form === $('f')) + ('oninput' in n) + ('ondrag' in n));
+        var det = $('det'), h = det.offsetHeight; det.open = true; out.push(det.offsetHeight > h);
+        document.title = out.join(' ');
+        </script>";
+    let page = load(html);
+    assert_eq!(
+        page.title,
+        "214,64,210,10,10,true,224 true truetrue 45true45 true true notrue true 2024-03-011 50#000000true 2025-W01 1truetruetruefalse true"
+    );
 }

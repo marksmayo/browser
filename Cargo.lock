@@ -312,6 +312,7 @@ dependencies = [
  "fontdb",
  "miniz_oxide 0.8.9",
  "png",
+ "regress",
  "serde_json",
  "softbuffer",
  "ureq",

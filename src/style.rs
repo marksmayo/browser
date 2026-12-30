@@ -481,9 +481,29 @@ fn matches_compound(dom: &Dom, node: NodeId, e: &Element, c: &Compound) -> bool 
                     e.attr("type").is_some_and(|t| t.eq_ignore_ascii_case("checkbox") || t.eq_ignore_ascii_case("radio"))
                         && e.checked.unwrap_or(e.attr("checked").is_some())
                 }
-                "option" => e.attr("selected").is_some(),
+                "option" => e.checked.unwrap_or(e.attr("selected").is_some()),
                 _ => false,
             },
+            Pseudo::Valid | Pseudo::Invalid => match e.tag.as_str() {
+                // A form or fieldset is valid when every control in it is.
+                "form" | "fieldset" => {
+                    let all_ok = dom.descendants(node).into_iter().all(|c| crate::forms::validity(dom, c).unwrap_or(0) == 0);
+                    all_ok == matches!(p, Pseudo::Valid)
+                }
+                _ => crate::forms::validity(dom, node).is_some_and(|f| (f == 0) == matches!(p, Pseudo::Valid)),
+            },
+            Pseudo::InRange | Pseudo::OutOfRange => {
+                crate::forms::has_range(e)
+                    && crate::forms::validity(dom, node).is_some_and(|f| {
+                        let out = f & (crate::forms::RANGE_UNDERFLOW | crate::forms::RANGE_OVERFLOW) != 0;
+                        out == matches!(p, Pseudo::OutOfRange)
+                    })
+            }
+            Pseudo::Required | Pseudo::Optional => {
+                matches!(e.tag.as_str(), "input" | "select" | "textarea") && (e.attr("required").is_some() == matches!(p, Pseudo::Required))
+            }
+            Pseudo::ReadWrite => crate::forms::read_write(e),
+            Pseudo::ReadOnly => !crate::forms::read_write(e),
             Pseudo::Disabled => e.attr("disabled").is_some(),
             Pseudo::Enabled => {
                 matches!(e.tag.as_str(), "input" | "button" | "select" | "textarea" | "option") && e.attr("disabled").is_none()
@@ -576,6 +596,8 @@ details, summary, legend, search, listing, xmp, plaintext, optgroup { display: b
 li { display: list-item }
 head, script, style, title, meta, link, base, template, noembed, param, datalist, area, source, track,
 [hidden], option, colgroup, col { display: none }
+dialog:not([open]), rp, datalist, template { display: none }
+dialog { display: block }
 body { margin: 8px }
 h1 { font-size: 2em; margin: .67em 0 }
 h2 { font-size: 1.5em; margin: .83em 0 }
