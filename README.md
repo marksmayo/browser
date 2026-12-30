@@ -11,15 +11,15 @@ repository. It runs on Windows, macOS and Linux as a single small executable.
 ## Podium
 
 <table>
-<tr><td align="center" valign="bottom"><br><br>🥈<br><b>Edge</b><br>55 gold, 7 silver, 1 bronze</td><td align="center" valign="bottom">🥇<br><b>Chrome</b><br>56 gold, 32 silver, 5 bronze<br><br></td><td align="center" valign="bottom"><br><br><br>🥉<br><b>Firefox</b><br>52 gold, 11 silver, 30 bronze</td></tr>
+<tr><td align="center" valign="bottom"><br><br>🥈<br><b>Edge</b><br>55 gold, 7 silver, 3 bronze</td><td align="center" valign="bottom">🥇<br><b>Chrome</b><br>56 gold, 33 silver, 4 bronze<br><br></td><td align="center" valign="bottom"><br><br><br>🥉<br><b>Firefox</b><br>52 gold, 10 silver, 29 bronze</td></tr>
 <tr><td align="center">2nd</td><td align="center">1st</td><td align="center">3rd</td></tr>
 </table>
 
 | Place | Browser | 🥇 Gold | 🥈 Silver | 🥉 Bronze | Total |
 |---:|---|---:|---:|---:|---:|
-| 1 | Chrome | 56 | 32 | 5 | 93 |
-| 2 | Edge | 55 | 7 | 1 | 63 |
-| 3 | Firefox | 52 | 11 | 30 | 93 |
+| 1 | Chrome | 56 | 33 | 4 | 93 |
+| 2 | Edge | 55 | 7 | 3 | 65 |
+| 3 | Firefox | 52 | 10 | 29 | 91 |
 | 4 | browser (ours) | 40 | 27 | 0 | 67 |
 
 Standings are ordered by golds, then silvers, then bronzes.
@@ -31,48 +31,48 @@ Ranked on results from the CI run (Linux, Windows, macOS; averaged where an even
 | Event | 🥇 Gold | 🥈 Silver | 🥉 Bronze | 4th |
 |---|---|---|---|---|
 | **Speed** | | | | |
-| Launch to pixels: blank page | browser (ours) (25 ms) | Chrome (1042 ms) | Firefox (1477 ms) | Edge (1572 ms) |
-| Launch to pixels: long article | browser (ours) (28 ms) | Chrome (1143 ms) | Firefox (1418 ms) | Edge (1978 ms) |
-| Launch to pixels: 1,500-row table | browser (ours) (60 ms) | Chrome (1156 ms) | Firefox (1533 ms) | Edge (1795 ms) |
-| Launch to pixels: 600 floats | browser (ours) (23 ms) | Chrome (1090 ms) | Firefox (1490 ms) | Edge (1677 ms) |
-| Launch to pixels: deeply nested boxes | browser (ours) (21 ms) | Chrome (1033 ms) | Firefox (1621 ms) | Edge (1627 ms) |
-| Launch to pixels: 55,000-node document | browser (ours) (103 ms) | Chrome (1120 ms) | Firefox (1208 ms) | Edge (1677 ms) |
-| Launch to pixels: 3,000 rows built by JavaScript | browser (ours) (525 ms) | Chrome (1249 ms) | Firefox (1614 ms) | Edge (1671 ms) |
-| Launch to pixels: 1,500 style rules on 4,000 elements | browser (ours) (99 ms) | Chrome (1153 ms) | Firefox (1505 ms) | Edge (1705 ms) |
-| Launch to pixels: 1,500 overlapping positioned boxes | browser (ours) (27 ms) | Chrome (1180 ms) | Firefox (1469 ms) | Edge (1637 ms) |
-| Launch to pixels: 18,000 inline spans and links | browser (ours) (80 ms) | Firefox (1109 ms) | Chrome (1164 ms) | Edge (1640 ms) |
-| Launch to pixels: 200 PNG images | browser (ours) (34 ms) | Chrome (1095 ms) | Firefox (1204 ms) | Edge (1681 ms) |
-| Launch to pixels: 1,200 form controls | browser (ours) (26 ms) | Chrome (1158 ms) | Firefox (1276 ms) | Edge (1674 ms) |
-| Launch to pixels: JavaScript computation (sieve, sort, strings, JSON) | browser (ours) (637 ms) | Chrome (1128 ms) | Firefox (1455 ms) | Edge (1692 ms) |
-| Launch to pixels: DOM queries and updates from JavaScript | browser (ours) (328 ms) | Chrome (1080 ms) | Firefox (1556 ms) | Edge (1607 ms) |
+| Launch to pixels: blank page | browser (ours) (17 ms) | Chrome (1015 ms) | Firefox (1316 ms) | Edge (1521 ms) |
+| Launch to pixels: long article | browser (ours) (28 ms) | Chrome (1108 ms) | Edge (1626 ms) | Firefox (1643 ms) |
+| Launch to pixels: 1,500-row table | browser (ours) (59 ms) | Chrome (1133 ms) | Firefox (1163 ms) | Edge (1868 ms) |
+| Launch to pixels: 600 floats | browser (ours) (21 ms) | Chrome (1218 ms) | Firefox (1348 ms) | Edge (1530 ms) |
+| Launch to pixels: deeply nested boxes | browser (ours) (19 ms) | Chrome (1113 ms) | Firefox (1337 ms) | Edge (1487 ms) |
+| Launch to pixels: 55,000-node document | browser (ours) (109 ms) | Chrome (1242 ms) | Firefox (1528 ms) | Edge (1824 ms) |
+| Launch to pixels: 3,000 rows built by JavaScript | browser (ours) (412 ms) | Chrome (1002 ms) | Firefox (1328 ms) | Edge (1916 ms) |
+| Launch to pixels: 1,500 style rules on 4,000 elements | browser (ours) (95 ms) | Chrome (1069 ms) | Firefox (1185 ms) | Edge (1757 ms) |
+| Launch to pixels: 1,500 overlapping positioned boxes | browser (ours) (25 ms) | Chrome (1004 ms) | Firefox (1237 ms) | Edge (1582 ms) |
+| Launch to pixels: 18,000 inline spans and links | browser (ours) (80 ms) | Chrome (1119 ms) | Firefox (1352 ms) | Edge (2031 ms) |
+| Launch to pixels: 200 PNG images | browser (ours) (32 ms) | Firefox (1021 ms) | Chrome (1550 ms) | Edge (1554 ms) |
+| Launch to pixels: 1,200 form controls | browser (ours) (23 ms) | Chrome (1048 ms) | Firefox (1444 ms) | Edge (1679 ms) |
+| Launch to pixels: JavaScript computation (sieve, sort, strings, JSON) | browser (ours) (623 ms) | Chrome (1169 ms) | Edge (1469 ms) | Firefox (1979 ms) |
+| Launch to pixels: DOM queries and updates from JavaScript | browser (ours) (335 ms) | Chrome (1061 ms) | Firefox (1283 ms) | Edge (1604 ms) |
 | **Memory** | | | | |
-| Peak memory: blank page | browser (ours) (5 MB) | Chrome (162 MB) | Firefox (211 MB) | Edge (236 MB) |
-| Peak memory: long article | browser (ours) (20 MB) | Chrome (188 MB) | Firefox (228 MB) | Edge (267 MB) |
-| Peak memory: 1,500-row table | browser (ours) (34 MB) | Firefox (223 MB) | Chrome (289 MB) | Edge (388 MB) |
-| Peak memory: 600 floats | browser (ours) (16 MB) | Chrome (177 MB) | Firefox (222 MB) | Edge (255 MB) |
-| Peak memory: deeply nested boxes | browser (ours) (16 MB) | Chrome (178 MB) | Firefox (211 MB) | Edge (263 MB) |
-| Peak memory: 55,000-node document | browser (ours) (77 MB) | Chrome (247 MB) | Firefox (260 MB) | Edge (325 MB) |
-| Peak memory: 3,000 rows built by JavaScript | browser (ours) (53 MB) | Chrome (214 MB) | Firefox (228 MB) | Edge (290 MB) |
-| Peak memory: 1,500 style rules on 4,000 elements | browser (ours) (44 MB) | Chrome (216 MB) | Firefox (235 MB) | Edge (306 MB) |
-| Peak memory: 1,500 overlapping positioned boxes | browser (ours) (11 MB) | Chrome (187 MB) | Firefox (211 MB) | Edge (264 MB) |
-| Peak memory: 18,000 inline spans and links | browser (ours) (63 MB) | Firefox (229 MB) | Chrome (229 MB) | Edge (317 MB) |
-| Peak memory: 200 PNG images | browser (ours) (13 MB) | Chrome (180 MB) | Firefox (206 MB) | Edge (264 MB) |
-| Peak memory: 1,200 form controls | browser (ours) (14 MB) | Chrome (187 MB) | Firefox (229 MB) | Edge (271 MB) |
-| Peak memory: JavaScript computation (sieve, sort, strings, JSON) | browser (ours) (38 MB) | Chrome (173 MB) | Firefox (204 MB) | Edge (259 MB) |
-| Peak memory: DOM queries and updates from JavaScript | browser (ours) (39 MB) | Chrome (188 MB) | Firefox (234 MB) | Edge (275 MB) |
+| Peak memory: blank page | browser (ours) (8 MB) | Chrome (167 MB) | Firefox (198 MB) | Edge (237 MB) |
+| Peak memory: long article | browser (ours) (21 MB) | Chrome (188 MB) | Firefox (209 MB) | Edge (257 MB) |
+| Peak memory: 1,500-row table | browser (ours) (37 MB) | Firefox (233 MB) | Chrome (285 MB) | Edge (370 MB) |
+| Peak memory: 600 floats | browser (ours) (16 MB) | Chrome (179 MB) | Firefox (209 MB) | Edge (253 MB) |
+| Peak memory: deeply nested boxes | browser (ours) (15 MB) | Chrome (181 MB) | Firefox (201 MB) | Edge (258 MB) |
+| Peak memory: 55,000-node document | browser (ours) (79 MB) | Chrome (243 MB) | Firefox (262 MB) | Edge (324 MB) |
+| Peak memory: 3,000 rows built by JavaScript | browser (ours) (57 MB) | Chrome (216 MB) | Firefox (219 MB) | Edge (291 MB) |
+| Peak memory: 1,500 style rules on 4,000 elements | browser (ours) (43 MB) | Chrome (217 MB) | Firefox (236 MB) | Edge (293 MB) |
+| Peak memory: 1,500 overlapping positioned boxes | browser (ours) (16 MB) | Chrome (186 MB) | Firefox (235 MB) | Edge (257 MB) |
+| Peak memory: 18,000 inline spans and links | browser (ours) (65 MB) | Chrome (228 MB) | Firefox (231 MB) | Edge (304 MB) |
+| Peak memory: 200 PNG images | browser (ours) (16 MB) | Chrome (178 MB) | Firefox (235 MB) | Edge (257 MB) |
+| Peak memory: 1,200 form controls | browser (ours) (19 MB) | Chrome (190 MB) | Firefox (211 MB) | Edge (265 MB) |
+| Peak memory: JavaScript computation (sieve, sort, strings, JSON) | browser (ours) (38 MB) | Chrome (173 MB) | Firefox (209 MB) | Edge (247 MB) |
+| Peak memory: DOM queries and updates from JavaScript | browser (ours) (41 MB) | Chrome (192 MB) | Firefox (213 MB) | Edge (269 MB) |
 | **Footprint** | | | | |
-| Install size | browser (ours) (11.8 MB) | Firefox (401.7 MB) | Chrome (578.8 MB) | Edge (938.0 MB) |
+| Install size | browser (ours) (12.9 MB) | Firefox (401.7 MB) | Chrome (578.8 MB) | Edge (938.0 MB) |
 | Processes started to show one page | browser (ours) (1) | Firefox (6) | Chrome (12) | Edge (15) |
-| CPU time to show the 55,000-node document | browser (ours) (92 ms) | Chrome (1699 ms) | Firefox (1949 ms) | Edge (2574 ms) |
-| Disk written by a first run (new profile) | browser (ours) (0.0 MB) | Chrome (2.9 MB) | Edge (5.7 MB) | Firefox (14.8 MB) |
+| CPU time to show the 55,000-node document | browser (ours) (104 ms) | Chrome (1525 ms) | Firefox (1988 ms) | Edge (2312 ms) |
+| Disk written by a first run (new profile) | browser (ours) (0.0 MB) | Chrome (2.9 MB) | Edge (5.6 MB) | Firefox (14.0 MB) |
 | **Conformance** | | | | |
 | Acid3 score (out of 100) | browser (ours) (100) | Chrome (96), Firefox (96), Edge (96) |  |  |
-| HTML5test score (out of 555) | Chrome (521), Edge (521) |  | Firefox (513) | browser (ours) (207) |
+| HTML5test score (out of 555) | Chrome (521), Edge (521) |  | Firefox (513) | browser (ours) (238) |
 | CSS3 Test (percent of CSS features recognised) | Chrome (73%), Edge (73%) |  | Firefox (68%) | browser (ours) (no result) |
 | Web Platform Tests: DOM subset (subtests passed) | Chrome (13763), Firefox (13763), Edge (13763) |  |  | browser (ours) (2658) |
 | Web Platform Tests: WebRTC subset (subtests passed) | Firefox (265) | Chrome (220), Edge (220) |  | browser (ours) (no result) |
-| Octane 2.0 JavaScript score | Chrome (71590) | Edge (70196) | Firefox (51118) | browser (ours) (no result) |
-| Speedometer 3.1 (runs per minute) | Chrome (24.7) | Edge (20.8) | Firefox (17.4) | browser (ours) (no result) |
+| Octane 2.0 JavaScript score | Chrome (53415) | Edge (51546) | Firefox (39344) | browser (ours) (no result) |
+| Speedometer 3.1 (runs per minute) | Chrome (19.2) | Edge (15.5) | Firefox (13.0) | browser (ours) (no result) |
 
 ### Feature events
 
