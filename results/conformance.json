@@ -12,7 +12,7 @@
     "edge": 100.0
   },
   "acid3": {
-    "ours": 90,
+    "ours": 100,
     "chrome": 96,
     "firefox": 96,
     "edge": 96
@@ -22,5 +22,35 @@
     "chrome": 521,
     "firefox": 513,
     "edge": 521
+  },
+  "css3test": {
+    "ours": 0,
+    "chrome": 73,
+    "firefox": 68,
+    "edge": 73
+  },
+  "octane": {
+    "ours": null,
+    "chrome": 62867,
+    "firefox": 45158,
+    "edge": 58486
+  },
+  "speedometer": {
+    "ours": null,
+    "chrome": 20.6,
+    "firefox": 14.4,
+    "edge": 18.2
+  },
+  "wpt-webrtc": {
+    "ours": null,
+    "chrome": 220,
+    "firefox": 265,
+    "edge": 220
+  },
+  "wpt-dom": {
+    "ours": 2651,
+    "chrome": 13763,
+    "firefox": 13763,
+    "edge": 13763
   }
 }
