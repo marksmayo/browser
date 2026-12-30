@@ -239,7 +239,7 @@ fn replace(vm: &mut Vm, this: Value, args: Args) -> Res {
                 if !named.is_undef() {
                     named = Value::obj(vm.to_object(named)?);
                 }
-                vm.substitute(&mut piece, w.chars(), c, at, (at + t.len()).min(c.len()), &groups, named)?;
+                vm.substitute(&mut piece, w.chars(), c, at, t.chars(), &groups, named)?;
             }
         }
         if at >= from {
@@ -288,7 +288,7 @@ fn replace_fast(vm: &mut Vm, mut r: Gc<Obj>, s: Gc<Str>, with: Value, text: Opti
                 }
                 let named = vm.named(&p, &l);
                 match text {
-                    Some(t) => vm.substitute(&mut out, t.chars(), c, a, b, &l[1..], named)?,
+                    Some(t) => vm.substitute(&mut out, t.chars(), c, a, c.slice(a, b), &l[1..], named)?,
                     None => {
                         vm.last_match = (Value::str(s), m.clone());
                         l.extend([Value::int(a as i32), Value::str(s)]);

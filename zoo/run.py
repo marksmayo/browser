@@ -116,15 +116,21 @@ def main():
     ap.add_argument("--brio", default=str(ROOT / "target" / "release" / ("brio.exe" if os.name == "nt" else "brio")))
     ap.add_argument("--runs", type=int, default=5)
     ap.add_argument("--out", default=str(OUT))
+    ap.add_argument("--fetch", action="store_true", help="only fetch the tests; `cargo test -p brio` then runs them as well")
     args = ap.parse_args()
     zoo = prepare()
+    if args.fetch:
+        return
     engines = json.loads((WORK / "engines.json").read_text(encoding="utf-8"))
 
     def entry(e):
-        """The zoo's figures for the plain build of an engine."""
+        """The zoo's figures for the plain build of an engine: of the benchmarks that it can do,
+        as long as those are half of them."""
         for b in e.get("bench") or []:
-            if b.get("arch") == "amd64" and not b.get("variant") and all(isinstance(b.get(p), (int, float)) for p in PARTS):
-                return {p: b[p] for p in PARTS}
+            if b.get("arch") == "amd64" and not b.get("variant"):
+                parts = {p: b[p] for p in PARTS if isinstance(b.get(p), (int, float)) and b[p] > 0}
+                if len(parts) >= len(PARTS) / 2:
+                    return parts
 
     there = next(entry(e) for e in engines if e["id"] == "quickjs-ng")
     ref = reference()
@@ -148,7 +154,7 @@ def main():
         parts = entry(e)
         if parts:
             c = e.get("conformance") or {}
-            table.append({"name": e["title"], "url": e.get("homepage") or e.get("repository") or "", "language": e.get("language") or "", "jit": bool(e.get("jit")), "score": round(mean(parts.values())),
+            table.append({"name": e["title"], "url": e.get("homepage") or e.get("repository") or "", "language": e.get("language") or "", "jit": bool(e.get("jit")), "score": round(mean(parts.values())), "all": len(parts) == len(PARTS),
                           "es5": c.get("es1-es5"), "es6": c.get("kangax-es6"), "later": c.get("kangax-es2016plus")})
     table.sort(key=lambda e: -e["score"])
     result = {

@@ -77,8 +77,10 @@ jobs:
         run: |
           gh release download -R taiki-e/cargo-llvm-cov -p 'cargo-llvm-cov-x86_64-unknown-linux-gnu.tar.gz' -D "$RUNNER_TEMP"
           tar -xzf "$RUNNER_TEMP/cargo-llvm-cov-x86_64-unknown-linux-gnu.tar.gz" -C ~/.cargo/bin cargo-llvm-cov
+      - name: The conformance tests of the engines zoo
+        run: python3 zoo/run.py --fetch
       - name: Measure
-        run: cargo llvm-cov --workspace --json --summary-only --ignore-filename-regex 'vendor|/\.cargo/|src/tests' --output-path coverage-report.json
+        run: cargo llvm-cov --workspace --json --summary-only --ignore-filename-regex '/\.cargo/|src/tests' --output-path coverage-report.json
       - name: Compare with the floor
         run: |
           set -o pipefail

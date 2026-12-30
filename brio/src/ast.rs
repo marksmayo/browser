@@ -267,7 +267,8 @@ pub enum ExportEntry {
 
 #[derive(Default)]
 pub struct ModuleInfo {
-    pub requests: Vec<Key>,
+    /// Names of modules, and whether each is to be read as JSON.
+    pub requests: Vec<(Key, bool)>,
     pub imports: Vec<ImportEntry>,
     pub exports: Vec<ExportEntry>,
     pub has_await: bool,

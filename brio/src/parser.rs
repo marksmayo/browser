@@ -1148,22 +1148,29 @@ impl<'a> Parser<'a> {
         }
         let from = self.tok.name;
         self.advance()?;
+        let mut json = false;
         if self.eat_kw(a::WITH)? {
             self.expect(T::LBrace)?;
             while !self.eat(T::RBrace)? {
-                self.module_name()?;
+                let start = self.tok.start;
+                let key = self.module_name()?;
                 self.expect(T::Colon)?;
+                let value = self.tok.name;
                 self.expect(T::Str)?;
+                if self.core.text_of(key) != "type" || self.core.text_of(value) != "json" {
+                    return fail("Import attribute is not supported", start);
+                }
+                json = true;
                 if !self.is(T::RBrace) {
                     self.expect(T::Comma)?;
                 }
             }
         }
         let list = &mut self.module.requests;
-        Ok(match list.iter().position(|&r| r == from) {
+        Ok(match list.iter().position(|&r| r == (from, json)) {
             Some(i) => i as u32,
             None => {
-                list.push(from);
+                list.push((from, json));
                 list.len() as u32 - 1
             }
         })
@@ -1329,6 +1336,10 @@ impl<'a> Parser<'a> {
         let old = std::mem::take(&mut self.ctx);
         let method = matches!(kind, FuncKind::Method | FuncKind::Accessor | FuncKind::Ctor | FuncKind::DerivedCtor);
         self.ctx = Ctx { is_async, is_gen, returns: true, super_prop: method, super_call: kind == FuncKind::DerivedCtor, new_target: true, ..Ctx::default() };
+        if kind == FuncKind::DerivedCtor {
+            // Tells that `this` may be missing, even where `super` is never called.
+            self.refs.push((scope, a::CALLEE, 0));
+        }
         self.expect(T::LParen)?;
         self.ctx.params = true;
         let (params, rest) = self.params(T::RParen)?;

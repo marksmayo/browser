@@ -782,6 +782,40 @@ pub struct Bound {
     pub args: Vec<Value>,
 }
 
+impl std::fmt::Debug for Value {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        if self.is_num() {
+            return write!(f, "{}", self.as_num());
+        }
+        if self.is_str() {
+            return write!(f, "{:?}", self.as_str().to_string());
+        }
+        let name = if self.is_obj() { "object" } else if self.is_undef() { "undefined" } else if self.is_null() { "null" } else if self.is_bool() { ["false", "true"][(*self == TRUE) as usize] } else { "value" };
+        f.write_str(name)
+    }
+}
+
+impl From<bool> for Value {
+    fn from(b: bool) -> Value {
+        Value::bool(b)
+    }
+}
+impl From<i32> for Value {
+    fn from(i: i32) -> Value {
+        Value::int(i)
+    }
+}
+impl From<u32> for Value {
+    fn from(i: u32) -> Value {
+        Value::num(i as f64)
+    }
+}
+impl From<f64> for Value {
+    fn from(f: f64) -> Value {
+        Value::num(f)
+    }
+}
+
 /// The arguments of a call, where they lie on the stack of the machine.
 #[derive(Clone, Copy)]
 pub struct Args {

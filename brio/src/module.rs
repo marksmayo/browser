@@ -14,7 +14,10 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 pub struct Module {
+    /// The full name it is known by.
     pub name: String,
+    /// Where it was found, which the names in it are relative to.
+    pub address: String,
     pub program: Rc<Program>,
     pub realm: Gc<crate::realm::Realm>,
     pub env: Value,
@@ -67,9 +70,38 @@ impl Vm {
         self.module_list.iter().find(|m| m.name == name && m.realm == self.realm).cloned()
     }
 
+    /// The module that code at `from` calls `want`, loaded with all that it needs.
+    fn need_module(&mut self, want: &str, from: &str, json: bool) -> Res<Rc<Module>> {
+        let realm = self.realm;
+        let full = match self.host.resolve(want, from, realm) {
+            Ok(f) => f,
+            Err(e) => return self.type_err(&e),
+        };
+        let name = if json { format!("json {full}") } else { full.clone() };
+        if let Some(m) = self.find_module(&name) {
+            return Ok(m);
+        }
+        let (address, text) = match self.host.load(&full) {
+            Ok(x) => x,
+            Err(e) => return self.type_err(&e),
+        };
+        if !json {
+            return self.load_module(&name, &address, text);
+        }
+        // What JSON says is the default export of a module that does nothing.
+        let text = Value::str(self.core.units(&text));
+        let value = self.json_parse(text.as_str())?;
+        let m = self.load_module(&name, &address, "var value; export { value as default }".encode_utf16().collect())?;
+        let s = &m.program.scopes[0];
+        if let Some(slot) = s.vars.first().and_then(|v| v.slot) {
+            m.env.as_env().set(slot as usize, value);
+        }
+        Ok(m)
+    }
+
     /// Parse a module and all that it needs.
-    pub fn load_module(&mut self, name: &str, text: Vec<u16>) -> Res<Rc<Module>> {
-        let program = self.parse(text, name, Options { module: true, strict: true, outer: None, eval: false })?;
+    pub fn load_module(&mut self, name: &str, address: &str, text: Vec<u16>) -> Res<Rc<Module>> {
+        let program = self.parse(text, address, Options { module: true, strict: true, outer: None, eval: false })?;
         let n = program.scopes[0].cells as usize;
         let mut e = self.core.heap.env(UNDEFINED, n);
         for d in &program.scopes[0].vars {
@@ -79,6 +111,7 @@ impl Vm {
         }
         let m = Rc::new(Module {
             name: name.to_string(),
+            address: address.to_string(),
             program,
             realm: self.realm,
             env: Value::env(e),
@@ -91,23 +124,14 @@ impl Vm {
         });
         self.module_list.push(m.clone());
         for i in 0..m.program.module.requests.len() {
-            let want = self.core.text_of(m.program.module.requests[i]);
-            let (full, text) = match self.host.load(&want, name) {
-                Ok(x) => x,
+            let (want, json) = m.program.module.requests[i];
+            let want = self.core.text_of(want);
+            let need = match self.need_module(&want, address, json) {
+                Ok(n) => n,
                 Err(e) => {
                     self.module_list.retain(|x| !Rc::ptr_eq(x, &m));
-                    return self.type_err(&e);
+                    return Err(e);
                 }
-            };
-            let need = match self.find_module(&full) {
-                Some(n) => n,
-                None => match self.load_module(&full, text) {
-                    Ok(n) => n,
-                    Err(e) => {
-                        self.module_list.retain(|x| !Rc::ptr_eq(x, &m));
-                        return Err(e);
-                    }
-                },
             };
             m.needs.borrow_mut().push(need);
         }
@@ -336,17 +360,26 @@ impl Vm {
         let Some(m) = self.module_list.iter().find(|m| Rc::ptr_eq(&m.program, p)).cloned() else { return Ok(UNDEFINED) };
         if m.meta.get().is_undef() {
             let o = self.object_of(Class::Object, None, Data::None);
-            let u = self.str(&m.name);
+            let u = self.str(&m.address);
             self.put_name(o, "url", u, ALL);
+            let (address, realm) = (m.address.clone(), m.realm);
+            let f = self.host_function("resolve", 1, Rc::new(move |vm, _, args| {
+                let want = vm.to_text(args.get(0))?;
+                match vm.host.resolve(&want, &address, realm) {
+                    Ok(u) => Ok(vm.str(&u)),
+                    Err(e) => vm.type_err(&e),
+                }
+            }));
+            self.put_name(o, "resolve", Value::obj(f), ALL);
             m.meta.set(Value::obj(o));
         }
         Ok(m.meta.get())
     }
 
     /// `import(name)`: a promise for the module.
-    pub fn dynamic_import(&mut self, name: Value, _: Value, from: &str) -> Res {
+    pub fn dynamic_import(&mut self, name: Value, options: Value, from: &str) -> Res {
         let p = self.new_promise();
-        match self.import_now(name, from) {
+        match self.import_now(name, options, from) {
             Ok((ns, done)) => {
                 let give = self.host_function("", 1, Rc::new(|vm, _, _| Ok(vm.callee.as_obj().native().unwrap().data[0])));
                 give.native().unwrap().data.push(ns);
@@ -356,18 +389,34 @@ impl Vm {
         }
         Ok(Value::obj(p))
     }
-    fn import_now(&mut self, name: Value, from: &str) -> Res<(Value, Value)> {
+    fn import_now(&mut self, name: Value, options: Value, from: &str) -> Res<(Value, Value)> {
         let want = self.to_text(name)?;
-        let (full, text) = match self.host.load(&want, from) {
-            Ok(x) => x,
-            Err(e) => return self.type_err(&e),
-        };
-        let m = match self.find_module(&full) {
-            Some(m) => m,
-            None => self.load_module(&full, text)?,
-        };
+        let json = self.wants_json(options)?;
+        let m = self.need_module(&want, from, json)?;
         let done = self.evaluate(&m)?;
         Ok((self.namespace(&m), done))
+    }
+
+    /// Do the options of an import say `with: { type: "json" }`?
+    fn wants_json(&mut self, options: Value) -> Res<bool> {
+        if options.is_undef() {
+            return Ok(false);
+        }
+        let Some(o) = options.to_obj() else { return self.type_err("The second argument of import() must be an object") };
+        let with = self.get_name(o, "with")?;
+        if with.is_undef() {
+            return Ok(false);
+        }
+        let Some(w) = with.to_obj() else { return self.type_err("The 'with' option of import() must be an object") };
+        let mut json = false;
+        for k in self.own_keys(w)? {
+            let v = self.get(w, k)?;
+            if self.core.text_of(k) != "type" || !v.is_str() || v.as_str().to_string() != "json" {
+                return self.type_err("Import attribute is not supported");
+            }
+            json = true;
+        }
+        Ok(json)
     }
 
     // The object of a namespace.
@@ -509,7 +558,7 @@ impl Module {
 impl Vm {
     /// Run source as a module; the errors of its first run come back at once.
     pub fn eval_module(&mut self, text: &str, name: &str) -> Res {
-        let m = self.load_module(name, text.encode_utf16().collect())?;
+        let m = self.load_module(name, name, text.encode_utf16().collect())?;
         let done = self.evaluate(&m)?;
         if !m.error.get().is_empty() {
             if let Some(p) = done.as_obj().promise() {

@@ -107,7 +107,7 @@ impl Vm {
             self.jobs.push_back(Job::React(r, ok, v));
         }
         if !ok && !d.handled {
-            self.host.rejected(Value::obj(p), v, false);
+            self.uncaught.push((Value::obj(p), v));
         }
     }
     pub fn reject_promise(&mut self, p: Gc<Obj>, e: Value) {
@@ -131,7 +131,7 @@ impl Vm {
             Settled::No => d.reactions.push(r),
             s => {
                 if s == Settled::Bad && !d.handled {
-                    self.host.rejected(Value::obj(p), d.value, true);
+                    self.uncaught.retain(|u| u.0 != Value::obj(p));
                 }
                 self.jobs.push_back(Job::React(r, s == Settled::Good, d.value));
             }

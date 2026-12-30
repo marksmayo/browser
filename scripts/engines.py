@@ -25,7 +25,7 @@ def section(data):
         "## Brio among the JavaScript engines",
         "",
         f"**Brio is at place {place} with a score of {ours['score']:,}**, among the engines of the [JavaScript engines zoo](https://zoo.js.org/), "
-        "measured with the zoo's [own tests](https://github.com/ivankra/javascript-zoo).",
+        "by the zoo's [own tests](https://github.com/ivankra/javascript-zoo).",
         "",
         "| Place | Engine | Written in | JIT | Score | ES1–ES5 | ES6 | ES2016+ |",
         "|---:|---|---|:---:|---:|---:|---:|---:|",
@@ -35,17 +35,20 @@ def section(data):
         shown = shown[: TOP - 1] + [(place, rows[place - 1])]
     for i, e in shown:
         name = escape(e["name"]).replace("|", "\\|")
+        star = "" if e.get("all", True) else " ¹"
         if e["ours"]:
             cells = [f"**{i}**", '<img src="docs/logos/brio.png" width="18" alt=""> **Brio**', "**Rust**", ""]
             cells += [f"**{x}**" for x in (f"{e['score']:,}", share(e["es5"]), share(e["es6"]), share(e["later"]))]
         else:
-            cells = [str(i), f"[{name}]({e['url']})" if e["url"] else name, e["language"], "✓" if e["jit"] else "", f"{e['score']:,}", share(e["es5"]), share(e["es6"]), share(e["later"])]
+            cells = [str(i), (f"[{name}]({e['url']})" if e["url"] else name) + star, e["language"], "✓" if e["jit"] else "", f"{e['score']:,}", share(e["es5"]), share(e["es6"]), share(e["later"])]
         out.append("| " + " | ".join(cells) + " |")
     out += [
         "",
         f"The score is that of the V8 benchmark suite, version 7; higher is better, and the fastest engine has {best:,}. Those of the others are the zoo's, from its own machine. "
         f"Brio's is measured by CI and put on the same scale with {ref['name']}, which runs next to it: Brio got {ours['raw_score']:,} there and {ref['name']} {ref['raw_score']:,}, which has {ref['zoo_score']:,} in the zoo. "
         "Engines with a tick under JIT compile scripts to machine code; the others interpret them. The last columns are the shares of the zoo's conformance tests passed.",
+        "",
+        "¹ Does not get through all eight benchmarks; the score is the mean of those it can do.",
         "",
     ]
     return "\n".join(out)

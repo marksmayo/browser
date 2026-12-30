@@ -57,7 +57,7 @@ pub fn help_page() -> String {
          <p class=with>Version {} &middot; <a href='about:extensions'>Extensions</a> &middot; <a href='https://github.com/marksmayo/browser'>Source and roadmap</a></p>",
         card(SWISH, "Swish", "The browser: windows, tabs and everything around the page"),
         card(GLISS, "Gliss", "The engine: parses, styles, lays out and paints pages"),
-        card(BRIO, "Brio", "The JavaScript engine, in the making; until then Boa runs the scripts"),
+        card(BRIO, "Brio", "The JavaScript engine: compiles scripts to bytecode and runs them"),
         env!("CARGO_PKG_VERSION")
     )
 }

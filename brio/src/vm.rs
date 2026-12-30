@@ -48,14 +48,14 @@ pub enum Signal {
 
 /// What the program around the engine takes care of.
 pub trait Host {
-    /// The source of a module: its full name and text.
-    fn load(&mut self, name: &str, from: &str) -> Result<(String, Vec<u16>), String> {
-        let _ = from;
+    /// The full name of the module that code at the address `from`, in the given world, calls `name`.
+    fn resolve(&mut self, name: &str, from: &str, realm: Gc<Realm>) -> Result<String, String> {
+        let _ = (from, realm);
         Err(format!("Cannot find module '{name}'"))
     }
-    /// A promise was rejected with nobody listening, or somebody listens after all.
-    fn rejected(&mut self, promise: Value, reason: Value, handled: bool) {
-        let _ = (promise, reason, handled);
+    /// The source of a module of which the full name is known: where it was found, and its text.
+    fn load(&mut self, full: &str) -> Result<(String, Vec<u16>), String> {
+        Err(format!("Cannot find module '{full}'"))
     }
 }
 
@@ -89,6 +89,11 @@ pub struct Vm {
     low: usize,
     high: usize,
     pub host: Box<dyn Host>,
+    /// Whatever the program around the engine wants to find again in its functions.
+    pub own: Option<Box<dyn std::any::Any>>,
+    /// What was thrown with nobody to catch it: the promise that was rejected, or undefined, and
+    /// the reason. The program around the engine takes these when the jobs are done.
+    pub uncaught: Vec<(Value, Value)>,
     /// Counts down in loops; at zero `interrupt` is asked whether to go on.
     pub fuel: u32,
     pub interrupt: Option<Box<dyn FnMut() -> bool>>,
@@ -219,6 +224,8 @@ impl Vm {
             low: low + (high - low) / 8 + (96 << 10),
             high,
             host: Box::new(NoHost),
+            own: None,
+            uncaught: Vec::new(),
             fuel: 1 << 14,
             interrupt: None,
             stopping: false,
@@ -271,6 +278,10 @@ impl Vm {
         let h = &mut self.core.heap;
         self.core.atoms.list.iter().for_each(|&v| h.mark(v));
         self.kept.iter().for_each(|&v| h.mark(v));
+        self.uncaught.iter().for_each(|&(p, v)| {
+            h.mark(p);
+            h.mark(v);
+        });
         self.chars.iter().for_each(|&s| h.mark(Value::str(s)));
         self.symbols.values().for_each(|&v| h.mark(v));
         self.realms.iter().for_each(|&r| h.mark_realm(r));
@@ -759,7 +770,7 @@ impl Vm {
     pub fn run_jobs(&mut self) {
         while let Some(j) = self.jobs.pop_front() {
             if let Err(e) = self.run_job(j) {
-                let _ = e;
+                self.uncaught.push((UNDEFINED, e));
             }
             if self.stopping {
                 self.jobs.clear();

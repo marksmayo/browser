@@ -13,12 +13,14 @@ static POOL: brio::pool::Pool = brio::pool::Pool;
 struct Shell;
 
 impl Host for Shell {
-    fn load(&mut self, name: &str, from: &str) -> Result<(String, Vec<u16>), String> {
+    fn resolve(&mut self, name: &str, from: &str, _: Gc<brio::realm::Realm>) -> Result<String, String> {
         let base = std::path::Path::new(from).parent().map(|p| p.to_path_buf()).unwrap_or_default();
-        let path = base.join(name);
-        let text = std::fs::read(&path).map_err(|e| format!("Cannot find module '{name}': {e}"))?;
-        let full = std::fs::canonicalize(&path).unwrap_or(path).to_string_lossy().into_owned();
-        Ok((full, String::from_utf8_lossy(&text).encode_utf16().collect()))
+        let path = std::fs::canonicalize(base.join(name)).map_err(|e| format!("Cannot find module '{name}': {e}"))?;
+        Ok(path.to_string_lossy().into_owned())
+    }
+    fn load(&mut self, full: &str) -> Result<(String, Vec<u16>), String> {
+        let text = std::fs::read(full).map_err(|e| format!("Cannot read module '{full}': {e}"))?;
+        Ok((full.to_string(), String::from_utf8_lossy(&text).encode_utf16().collect()))
     }
 }
 
@@ -179,6 +181,10 @@ fn run() -> i32 {
         }
         loop {
             vm.run_jobs();
+            for (_, e) in std::mem::take(&mut vm.uncaught) {
+                eprintln!("Uncaught {}", vm.describe(e));
+                code = 1;
+            }
             // The earliest timer, and the first of those.
             let mut r = vm.realm;
             let due = (0..r.host.len() / 2).filter(|&i| !r.host[i * 2].is_undef()).min_by(|&a, &b| r.host[a * 2 + 1].as_num().total_cmp(&r.host[b * 2 + 1].as_num()));

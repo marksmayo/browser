@@ -373,6 +373,7 @@ impl Vm {
         match self.proto_of_prim(v) {
             Some(p) => self.get_from(p, k, v),
             None => {
+                debug_assert!(!v.is_empty(), "a value that is missing");
                 let (n, w) = (self.core.text_of(k), self.describe(v));
                 self.type_err(&format!("Cannot read properties of {w} (reading '{n}')"))
             }

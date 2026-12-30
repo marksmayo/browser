@@ -10,7 +10,7 @@ edition = "2024"
 [dependencies]
 ab_glyph = "0.2.33"
 arboard = { version = "3", default-features = false }
-boa_engine = { version = "0.22", features = ["annex-b"] }
+brio = { path = "brio" }
 fontdb = "0.24.0"
 gif = "0.14.2"
 image-webp = "0.2.5"
@@ -44,10 +44,3 @@ lto = "fat"
 codegen-units = 1
 panic = "abort"
 strip = true
-
-# boa_ast 0.22.0 with one fix (search for PATCHED): `this` got lost in arrow functions inside arrow
-# functions. To be dropped once Boa has a fix of its own.
-[patch.crates-io]
-boa_ast = { path = "vendor/boa_ast" }
-boa_parser = { path = "vendor/boa_parser" }
-boa_engine = { path = "vendor/boa_engine" }

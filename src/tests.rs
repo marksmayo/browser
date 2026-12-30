@@ -1070,7 +1070,6 @@ fn drawings_that_refer_to_themselves_end() {
     p.page.layout(&mut p.net, &mut p.fonts, 800.0, 600.0);
 }
 
-/// Fixed in our copy of boa_ast: see `[patch.crates-io]` in Cargo.toml.
 #[test]
 fn nested_arrow_functions_keep_this() {
     let mut p = Hands::on("<title>-</title><script></script>");

@@ -704,6 +704,7 @@ impl Vm {
         let f = self.pop_frame();
         let old = f.coro.unwrap().gener().unwrap();
         s.promise = old.promise;
+        s.forced = old.forced;
         s.queue = std::mem::take(&mut old.queue);
         *old = s;
     }

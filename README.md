@@ -5,7 +5,7 @@
 [![license: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 [![platforms: Windows | macOS | Linux](https://img.shields.io/badge/platforms-Windows%20%7C%20macOS%20%7C%20Linux-555)](https://github.com/marksmayo/browser/actions/workflows/ci.yml)
 [![engine: Gliss, from scratch](https://img.shields.io/badge/engine-Gliss%2C%20from%20scratch-6a4be0)](ROADMAP.md)
-[![JavaScript: Brio, in the making](https://img.shields.io/badge/JavaScript-Brio%2C%20in%20the%20making-f2664f)](ROADMAP.md)
+[![JavaScript: Brio, from scratch](https://img.shields.io/badge/JavaScript-Brio%2C%20from%20scratch-f2664f)](#brio-among-the-javascript-engines)
 [![Last commit](https://img.shields.io/github/last-commit/marksmayo/browser)](https://github.com/marksmayo/browser/commits/main)
 
 [![Acid1: pass](https://img.shields.io/badge/Acid1-pass-brightgreen)](#podium)
@@ -25,19 +25,23 @@
 [![Octane 2.0: does not finish yet](https://img.shields.io/badge/Octane%202.0-does%20not%20finish%20yet-lightgrey)](#podium)
 [![Kraken 1.1: does not finish yet](https://img.shields.io/badge/Kraken%201.1-does%20not%20finish%20yet-lightgrey)](#podium)
 [![ARES-6: does not finish yet](https://img.shields.io/badge/ARES--6-does%20not%20finish%20yet-lightgrey)](#podium)
+[![JS engines zoo: #9, 3,168 (best: 47,285)](https://img.shields.io/badge/JS%20engines%20zoo-%239%2C%203%2C168%20%28best%3A%2047%2C285%29-orange)](#brio-among-the-javascript-engines)
+[![ES1 to ES5: 100%](https://img.shields.io/badge/ES1%20to%20ES5-100%25-brightgreen)](#brio-among-the-javascript-engines)
+[![ES6: 98.1%](https://img.shields.io/badge/ES6-98.1%25-yellowgreen)](#brio-among-the-javascript-engines)
+[![ES2016+: 100%](https://img.shields.io/badge/ES2016%2B-100%25-brightgreen)](#brio-among-the-javascript-engines)
 [![coverage: 56%](https://img.shields.io/badge/coverage-56%25-yellow)](#results)
 [![install size: 13.5 MB](https://img.shields.io/badge/install%20size-13.5%20MB-informational)](#podium)
 
-[![lines of code: 44,578](https://img.shields.io/badge/lines%20of%20code-44%2C578-informational)](https://github.com/marksmayo/browser)
-[![Rust: 37,791](https://img.shields.io/badge/Rust-37%2C791-dea584?logo=rust&logoColor=white)](https://github.com/marksmayo/browser/search?l=Rust)
-[![JavaScript: 4,892](https://img.shields.io/badge/JavaScript-4%2C892-f1e05a?logo=javascript&logoColor=white)](https://github.com/marksmayo/browser/search?l=JavaScript)
-[![Python: 1,605](https://img.shields.io/badge/Python-1%2C605-3572a5?logo=python&logoColor=white)](https://github.com/marksmayo/browser/search?l=Python)
-[![YAML: 287](https://img.shields.io/badge/YAML-287-cb171e?logo=yaml&logoColor=white)](https://github.com/marksmayo/browser/search?l=YAML)
+[![lines of code: 59,787](https://img.shields.io/badge/lines%20of%20code-59%2C787-informational)](https://github.com/marksmayo/browser)
+[![Rust: 52,684](https://img.shields.io/badge/Rust-52%2C684-dea584?logo=rust&logoColor=white)](https://github.com/marksmayo/browser/search?l=Rust)
+[![JavaScript: 4,901](https://img.shields.io/badge/JavaScript-4%2C901-f1e05a?logo=javascript&logoColor=white)](https://github.com/marksmayo/browser/search?l=JavaScript)
+[![Python: 1,891](https://img.shields.io/badge/Python-1%2C891-3572a5?logo=python&logoColor=white)](https://github.com/marksmayo/browser/search?l=Python)
+[![YAML: 308](https://img.shields.io/badge/YAML-308-cb171e?logo=yaml&logoColor=white)](https://github.com/marksmayo/browser/search?l=YAML)
 [![CSS: 3](https://img.shields.io/badge/CSS-3-663399?logo=css&logoColor=white)](https://github.com/marksmayo/browser/search?l=CSS)
 <!-- badges:end -->
 
 Swish is a cross-platform web browser on **Gliss**, its own engine, written from scratch in Rust and built to be fast.
-Its JavaScript engine, **Brio**, is being written; until it is ready, scripts run in Boa.
+Its JavaScript engine, **Brio**, is written from scratch in Rust as well: see [how it does among the others](#brio-among-the-javascript-engines).
 
 Nothing is borrowed from an existing engine: the HTML parser, CSS parser, selector matching, cascade,
 layout (blocks, floats, inline text, tables, positioning) and the software rasteriser all live in this
@@ -49,16 +53,16 @@ repository. It runs on Windows, macOS and Linux as a single small executable.
 
 ## Podium
 
-<p align="center"><img alt="1. Chrome, 60 gold; 2. Firefox, 51 gold; 3. Edge, 51 gold; 4. Safari, 50 gold; 5. Opera, 49 gold; 6. Swish, 39 gold" src="docs/podium.svg" width="860"></p>
+<p align="center"><img alt="1. Chrome, 59 gold; 2. Firefox, 50 gold; 3. Edge, 50 gold; 4. Safari, 49 gold; 5. Opera, 48 gold; 6. Swish, 39 gold" src="docs/podium.svg" width="860"></p>
 
 | Place | Browser | 🥇 Gold | 🥈 Silver | 🥉 Bronze | Total |
 |---:|---|---:|---:|---:|---:|
-| 1 | <img src="docs/logos/chrome.png" width="20" alt=""> Chrome | 60 | 35 | 4 | 99 |
-| 2 | <img src="docs/logos/firefox.png" width="20" alt=""> Firefox | 51 | 12 | 34 | 97 |
-| 3 | <img src="docs/logos/edge.png" width="20" alt=""> Edge | 51 | 12 | 5 | 68 |
-| 4 | <img src="docs/logos/safari.png" width="20" alt=""> Safari | 50 | 2 | 0 | 52 |
-| 5 | <img src="docs/logos/opera.png" width="20" alt=""> Opera | 49 | 5 | 1 | 55 |
-| 6 | <img src="docs/logos/ours.png" width="20" alt=""> Swish | 39 | 27 | 2 | 68 |
+| 1 | <img src="docs/logos/chrome.png" width="20" alt=""> Chrome | 59 | 35 | 4 | 98 |
+| 2 | <img src="docs/logos/firefox.png" width="20" alt=""> Firefox | 50 | 12 | 34 | 96 |
+| 3 | <img src="docs/logos/edge.png" width="20" alt=""> Edge | 50 | 12 | 5 | 67 |
+| 4 | <img src="docs/logos/safari.png" width="20" alt=""> Safari | 49 | 2 | 0 | 51 |
+| 5 | <img src="docs/logos/opera.png" width="20" alt=""> Opera | 48 | 5 | 1 | 54 |
+| 6 | <img src="docs/logos/ours.png" width="20" alt=""> Swish | 39 | 26 | 2 | 67 |
 
 Placings count the medals of every event on this page, ordered by golds, then silvers, then bronzes. Where they come from (🥇 / 🥈 / 🥉):
 
@@ -69,8 +73,8 @@ Placings count the medals of every event on this page, ordered by golds, then si
 | Footprint | 0 / 2 / 1 | 0 / 2 / 1 | 0 / 0 / 1 | 0 / 0 / 0 | 0 / 0 / 1 | 4 / 0 / 0 |
 | Popular sites | 1 / 0 / 2 | 2 / 1 / 0 | 0 / 0 / 3 | 0 / 0 / 0 | 0 / 0 / 0 | 0 / 2 / 0 |
 | Conformance | 11 / 4 / 0 | 3 / 3 / 7 | 2 / 10 / 0 | 2 / 1 / 0 | 3 / 2 / 0 | 1 / 0 / 2 |
-| Features | 48 / 2 / 0 | 46 / 5 / 0 | 49 / 2 / 0 | 48 / 1 / 0 | 46 / 3 / 0 | 6 / 25 / 0 |
-| **All events** | **60 / 35 / 4** | **51 / 12 / 34** | **51 / 12 / 5** | **50 / 2 / 0** | **49 / 5 / 1** | **39 / 27 / 2** |
+| Features | 47 / 2 / 0 | 45 / 5 / 0 | 48 / 2 / 0 | 47 / 1 / 0 | 45 / 3 / 0 | 6 / 24 / 0 |
+| **All events** | **59 / 35 / 4** | **50 / 12 / 34** | **50 / 12 / 5** | **49 / 2 / 0** | **48 / 5 / 1** | **39 / 26 / 2** |
 
 ### Measured events
 
@@ -180,7 +184,7 @@ adobe.com (HTTP 403), epicgames.com (HTTP 403), chatgpt.com (crashed), reddit.co
 
 🥇 has the feature, 🥈 has it partly, blank means not at all. There is no bronze in a feature event.
 
-✅ marks a feature that Swish and at least one other browser have in full. Those 23 are not events and earn no medals: the tick only shows who has them in full.
+✅ marks a feature that Swish and at least one other browser have in full. Those 24 are not events and earn no medals: the tick only shows who has them in full.
 
 | Event | <img src="docs/logos/ours.png" width="20" alt=""> Swish | <img src="docs/logos/chrome.png" width="20" alt=""> Chrome | <img src="docs/logos/firefox.png" width="20" alt=""> Firefox | <img src="docs/logos/edge.png" width="20" alt=""> Edge | <img src="docs/logos/safari.png" width="20" alt=""> Safari | <img src="docs/logos/opera.png" width="20" alt=""> Opera | Notes |
 |---|:---:|:---:|:---:|:---:|:---:|:---:|---|
@@ -214,11 +218,11 @@ adobe.com (HTTP 403), epicgames.com (HTTP 403), chatgpt.com (crashed), reddit.co
 | Latin text layout with system fonts | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |  |
 | Complex shaping, bidirectional text, font fallback |  | 🥇 | 🥇 | 🥇 | 🥇 | 🥇 |  |
 | **Scripting** | | | | | | | |
-| JavaScript JIT compiler |  | 🥇 | 🥇 | 🥇 | 🥇 | 🥇 | Swish runs JavaScript in the Boa interpreter |
+| JavaScript JIT compiler |  | 🥇 | 🥇 | 🥇 | 🥇 | 🥇 | Swish runs JavaScript in an interpreter, Brio |
 | JavaScript | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |  |
 | DOM and Web APIs | 🥈 | 🥇 | 🥇 | 🥇 | 🥇 | 🥇 | Swish: core DOM, events, ranges, timers, fetch, storage, History, observers (mutation, resize, intersection, performance), custom elements; no canvas, workers, IndexedDB or media APIs |
 | WebAssembly |  | 🥇 | 🥇 | 🥇 | 🥇 | 🥇 |  |
-| Modern ECMAScript (ES2015 and later) | 🥈 | 🥇 | 🥇 | 🥇 | 🥇 | 🥇 | Swish: the Boa interpreter passes most, not all, of the test262 suite |
+| Modern ECMAScript (ES2015 and later) | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | By the compat-table tests of ES2015 to ES2025, where Brio, like V8, lacks only proper tail calls |
 | Scripts keep running after load (timers, input events) | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |  |
 | ES modules and dynamic import | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |  |
 | Web Workers and Service Workers |  | 🥇 | 🥇 | 🥇 | 🥇 | 🥇 |  |
@@ -278,6 +282,68 @@ The Swish column is kept in step with the code by hand; the other feature column
 <!-- podium:end -->
 
 <!-- engines:start -->
+
+## Brio among the JavaScript engines
+
+**Brio is at place 9 with a score of 3,168**, among the engines of the [JavaScript engines zoo](https://zoo.js.org/), by the zoo's [own tests](https://github.com/ivankra/javascript-zoo).
+
+| Place | Engine | Written in | JIT | Score | ES1–ES5 | ES6 | ES2016+ |
+|---:|---|---|:---:|---:|---:|---:|---:|
+| 1 | [V8](https://v8.dev/) | C++ | ✓ | 47,285 | 100% | 98% | 100% |
+| 2 | [JavaScriptCore](https://trac.webkit.org/wiki/JavaScriptCore) | C++ | ✓ | 45,366 | 100% | 100% | 100% |
+| 3 | [ChakraCore / Chakra Edge](https://github.com/chakra-core/ChakraCore.git) ¹ | C++ | ✓ | 30,263 | 100% | 96% | 50% |
+| 4 | [SpiderMonkey](https://spidermonkey.dev/) | C++ | ✓ | 19,782 | 100% | 98% | 100% |
+| 5 | [GraalJS](https://www.graalvm.org/javascript/) | Java | ✓ | 11,531 | 100% | 98% | 100% |
+| 6 | JScript9 / Chakra | C++ | ✓ | 4,324 | 99% | 11% | 2% |
+| 7 | [Nashorn](https://openjdk.org/projects/nashorn/) | Java | ✓ | 3,761 | 99% | 30% | 3% |
+| 8 | [iv / lv5](https://github.com/Constellation/iv.git) | C++ | ✓ | 3,251 | 98% | 16% | 1% |
+| **9** | <img src="docs/logos/brio.png" width="18" alt=""> **Brio** | **Rust** |  | **3,168** | **100%** | **98%** | **100%** |
+| 10 | [Hermes V1](https://hermesengine.dev/) | C++ |  | 2,432 | 98% | 90% | 81% |
+| 11 | [QV4 / QJSEngine](https://wiki.qt.io/V4) ¹ | C++ | ✓ | 1,856 | 98% | 87% | 21% |
+| 12 | [Hermes](https://hermesengine.dev/) | C++ |  | 1,495 | 99% | 78% | 57% |
+| 13 | [Escargot](https://github.com/Samsung/escargot.git) | C++ |  | 1,315 | 100% | 98% | 100% |
+| 14 | [QuickJS](https://bellard.org/quickjs/) | C |  | 1,047 | 100% | 97% | 100% |
+| 15 | [QuickJS-NG](https://quickjs-ng.github.io/quickjs/) | C |  | 939 | 100% | 97% | 95% |
+| 16 | [njs](https://nginx.org/en/docs/njs/index.html) ¹ | C |  | 910 | 88% | 39% | 29% |
+| 17 | [LibJS](https://ladybirdbrowser.github.io/libjs-website/) | C++ |  | 731 | 100% | 97% | 100% |
+| 18 | [PrimJS](https://github.com/lynx-family/primjs.git) | C++ |  | 711 | 100% | 98% | 68% |
+| 19 | [Hako](https://github.com/6over3/hako.git) | C#, Go |  | 676 | 100% | 97% | 95% |
+| 20 | [KJS](https://invent.kde.org/frameworks/kjs) ¹ | C++ |  | 653 | 86% | 6% | 4% |
+| 21 | [Duktape](https://duktape.org/) | C |  | 637 | 100% | 29% | 8% |
+| 22 | [Yantra](https://github.com/yantrajs/yantra.git) ¹ | C# | ✓ | 554 | 78% | 51% | 28% |
+| 23 | [castl](https://github.com/PaulBernier/castl.git) ¹ | Lua, JavaScript | ✓ | 511 | 78% | 9% | 5% |
+| 24 | [MuJS](https://mujs.com/) ¹ | C |  | 421 | 92% | 1% | 2% |
+| 25 | [XS](https://www.moddable.com/faq#what-is-xs) | C |  | 375 | 100% | 98% | 98% |
+| 26 | [NiL.JS](https://github.com/nilproject/NiL.JS.git) ¹ | C# |  | 349 | 96% | 44% | 19% |
+| 27 | [StarlingMonkey](https://github.com/bytecodealliance/StarlingMonkey.git) ¹ | C++ |  | 321 | 100% | 98% | 94% |
+| 28 | [Jurassic](https://github.com/paulbartrum/jurassic.git) ¹ | C# | ✓ | 312 | 98% | 65% | 15% |
+| 29 | [SophonJS](https://github.com/gkmail/SophonJS.git) ¹ | C |  | 309 | 84% | 3% | 3% |
+| 30 | [fastschema/qjs](https://github.com/fastschema/qjs.git) | Go |  | 292 | 100% | 97% | 93% |
+| 31 | [Brimstone](https://github.com/Hans-Halverson/brimstone.git) | Rust |  | 275 | 100% | 97% | 97% |
+| 32 | [Sobek](https://github.com/grafana/sobek.git) | Go |  | 275 | 99% | 96% | 66% |
+| 33 | [goja](https://github.com/dop251/goja.git) | Go |  | 267 | 99% | 96% | 66% |
+| 34 | [JerryScript](https://jerryscript.net/) ¹ | C |  | 242 | 99% | 96% | 70% |
+| 35 | [sablejs](https://github.com/sablejs/sablejs.git) | JavaScript |  | 238 | 90% | 3% | 3% |
+| 36 | [ModerncQuickJS](https://modernc.org/quickjs) | Go |  | 231 | 100% | 94% | 78% |
+| 37 | [Boa](https://boajs.dev/) | Rust |  | 217 | 99% | 98% | 89% |
+| 38 | [Kiesel](https://kiesel.dev/) | Zig |  | 214 | 99% | 92% | 94% |
+| 39 | [Jint](https://github.com/sebastienros/jint.git) | C# |  | 178 | 99% | 97% | 92% |
+| 40 | [eval5](https://github.com/bplok20010/eval5.git) ¹ | TypeScript |  | 118 | 94% | 41% | 31% |
+| 41 | [Nova](https://trynova.dev/) ¹ | Rust |  | 100 | 92% | 88% | 84% |
+| 42 | [BESEN](https://github.com/BeRo1985/besen.git) ¹ | Pascal | ✓ | 78 | 91% | – | – |
+| 43 | [sval](https://github.com/Siubaak/sval.git) | TypeScript |  | 66 | 93% | 86% | 93% |
+| 44 | [DMDScript](https://www.digitalmars.com/dscript/) ¹ | D |  | 60 | 74% | 1% | 2% |
+| 45 | [otto](https://github.com/robertkrimen/otto.git) ¹ | Go |  | 47 | 91% | 5% | 6% |
+| 46 | [rust-js](https://github.com/rust-js/rjs.git) ¹ | Rust |  | 40 | 93% | 2% | 1% |
+| 47 | [Yavashark](https://github.com/Sharktheone/yavashark.git) ¹ | Rust |  | 33 | 88% | 64% | 72% |
+| 48 | [JS-Interpreter](https://neil.fraser.name/software/JS-Interpreter/docs.html) ¹ | JavaScript |  | 21 | 92% | 3% | 4% |
+| 49 | [Js2Py](https://github.com/PiotrDabkowski/Js2Py.git) ¹ | Python |  | 8 | 88% | 7% | 6% |
+| 50 | [kodjodevf/js_interpreter](https://github.com/kodjodevf/js_interpreter.git) ¹ | Dart |  | 3 | 80% | 57% | 59% |
+
+The score is that of the V8 benchmark suite, version 7; higher is better, and the fastest engine has 47,285. Those of the others are the zoo's, from its own machine. Brio's is measured by CI and put on the same scale with QuickJS-NG, which runs next to it: Brio got 3,883 there and QuickJS-NG 1,151, which has 939 in the zoo. Engines with a tick under JIT compile scripts to machine code; the others interpret them. The last columns are the shares of the zoo's conformance tests passed.
+
+¹ Does not get through all eight benchmarks; the score is the mean of those it can do.
+
 <!-- engines:end -->
 
 ## Where it stands
@@ -378,14 +444,14 @@ python scripts/badges.py         # rebuild the badges, lines of code included
 | `src/font.rs` | Font discovery, metrics and glyph cache |
 | `src/net.rs` | `http(s):`, `file:`, `data:` loading |
 | `src/xml.rs` | Strict, namespace-aware XML parser (XHTML and SVG documents) |
-| `src/js.rs` | JavaScript: the [Boa](https://boajs.dev) engine and the native DOM primitives it calls |
+| `src/js.rs` | The bridge between scripts and pages: the native DOM primitives that `dom.js` calls |
+| `brio/` | Brio, the JavaScript engine: parser, bytecode compiler, interpreter with inline caches, garbage collector, regular expressions, built-in objects; usable on its own (`cargo run -p brio -- file.js`) |
 | `src/dom.js` | The DOM API itself (nodes, events, traversal, ranges, timers, style sheets, SVG interfaces), written in JavaScript on those primitives |
 | `src/ext.rs` | Extensions: `.crx` / `.xpi` unpacking, manifests, match patterns, the installed set |
 | `src/shell.rs` | Window: tabs, toolbar, address bar, scrolling and navigation |
 
-Layout, style and painting are written from scratch. JavaScript is the one borrowed part: it runs in Boa,
-an engine written in Rust, and starts only when a page actually has a script, so script-free pages pay
-nothing for it.
+Layout, style, painting and JavaScript are all written from scratch. The JavaScript engine starts only
+when a page actually has a script, so script-free pages pay nothing for it.
 
 Why it is fast: one process, no intermediate display list, layout in a single top-down pass, fonts
 loaded lazily from known paths instead of scanning the system, a glyph cache, and rule matching indexed

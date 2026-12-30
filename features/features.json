@@ -285,7 +285,7 @@
       "edge": "gold",
       "safari": "gold",
       "opera": "gold",
-      "note": "Swish runs JavaScript in the Boa interpreter"
+      "note": "Swish runs JavaScript in an interpreter, Brio"
     },
     {
       "category": "Scripting",
@@ -321,13 +321,13 @@
     {
       "category": "Scripting",
       "event": "Modern ECMAScript (ES2015 and later)",
-      "ours": "silver",
+      "ours": "gold",
       "chrome": "gold",
       "firefox": "gold",
       "edge": "gold",
       "safari": "gold",
       "opera": "gold",
-      "note": "Swish: the Boa interpreter passes most, not all, of the test262 suite"
+      "note": "By the compat-table tests of ES2015 to ES2025, where Brio, like V8, lacks only proper tail calls"
     },
     {
       "category": "Scripting",

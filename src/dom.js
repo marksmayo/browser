@@ -2678,6 +2678,16 @@
     vnow = now; real = true;
   };
   // Run due timers for a few milliseconds; answer the wait until the next one, or -1 if none is queued.
+  // Something was thrown, or a promise rejected, with nobody to see to it.
+  g.__uncaught = function (promise, reason) {
+    if (!promise) return report(reason);
+    const ev = new g.PromiseRejectionEvent('unhandledrejection', { promise, reason, cancelable: true });
+    ev.isTrusted = true;
+    if (dispatch(g, ev) === false || ev.defaultPrevented) return;
+    const text = reason && reason.message !== undefined ? (reason.name || 'Error') + ': ' + reason.message : String(reason);
+    const stack = reason && typeof reason.stack === 'string' ? reason.stack : '';
+    console.error('Uncaught (in promise) ' + (stack.includes(text) ? stack : text + (stack && '\n' + stack)));
+  };
   g.__pump = function () {
     const began = N.now();
     for (;;) {

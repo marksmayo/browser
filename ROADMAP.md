@@ -62,12 +62,11 @@ password-manager content script) plus per-API unit tests.
   module's imports are fetched one after another, on the page's thread; streaming response bodies.
 - Wrapper objects and removed nodes are never freed: add collection for both.
 - Live collections recompute on any tree change: cache per collection and invalidate narrowly.
-- **Brio, an engine of our own instead of Boa**, written from scratch in Rust, as the rest of Gliss is.
-  In steps: values, objects and a garbage collector; parser and bytecode compiler; interpreter;
-  built-ins; regular expressions; the binding layer in `src/js.rs`; then Boa goes. It is measured with
-  the tests of [javascript-zoo](https://github.com/ivankra/javascript-zoo) (V8's benchmark suite, ES1
-  to ES5 and compat-table conformance), and the README shows where it stands among the top 50 of
-  [zoo.js.org](https://zoo.js.org/). Scores will drop at first.
+- **Brio, our own JavaScript engine** (`brio/`), runs all scripts. The README shows where it stands among
+  the top 50 of [zoo.js.org](https://zoo.js.org/), by the tests of
+  [javascript-zoo](https://github.com/ivankra/javascript-zoo), measured by CI. Left: cheaper calls and
+  property access; `Intl` in the engine; proper tail calls; the proposals next in line (decorators,
+  `using`, async iterator helpers); a run of test262.
 - Done: ES modules, dynamic `import()`, import maps, `defer` and ordered added scripts. Left:
   `async` scripts in markup run after the page is read, CSS modules, top-level `await` across a
   timer in a module graph audit.
@@ -76,9 +75,7 @@ password-manager content script) plus per-API unit tests.
   `BroadcastChannel`, cookies, WebSocket. shadow DOM with slots, parts and
   constructed style sheets. Missing: IndexedDB, Web Workers, Service Workers, `ElementInternals`,
   `Intl` for other locales, dialogs for `alert` / `confirm` / `prompt`.
-- WebAssembly (Boa has none: needs an interpreter such as `wasmi` behind a `WebAssembly` object).
-- `vendor/boa_ast` is Boa's syntax tree with one fix (`this` in nested arrow functions): send it
-  upstream and drop the copy.
+- WebAssembly: an interpreter of our own in Brio, behind a `WebAssembly` object.
 - A JIT compiler is a medal-table event we do not plan to win soon; see Speed above.
 - Frames: done are a world of its own for each frame of the page's origin (globals, modules, timers,
   location, history, messages), drawn and clickable, with links that go where their target says.

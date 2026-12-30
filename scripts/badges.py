@@ -77,7 +77,7 @@ def main():
         badge("license", "MIT", "blue", "LICENSE"),
         badge("platforms", "Windows | macOS | Linux", "555", f"{REPO}/actions/workflows/ci.yml"),
         badge("engine", "Gliss, from scratch", "6a4be0", "ROADMAP.md"),
-        badge("JavaScript", "Brio, in the making", "f2664f", "ROADMAP.md"),
+        badge("JavaScript", "Brio, from scratch", "f2664f", "#brio-among-the-javascript-engines"),
         f"[![Last commit](https://img.shields.io/github/last-commit/marksmayo/browser)]({REPO}/commits/main)",
     ]
     tests = []
@@ -104,6 +104,14 @@ def main():
         share = (best / score if score else 0) if key in LOWER else score / best
         unit = "%" if key == "css3test" else " ms" if key in LOWER else ""
         tests.append(badge(name, f"{score:,}{unit} (best: {best:,}{unit})", grade(share), "#podium"))
+    zoo = load("zoo.json")
+    if zoo:
+        brio, best = zoo["brio"], max(e["score"] for e in zoo["engines"])
+        place = 1 + sum(e["score"] > brio["score"] for e in zoo["engines"])
+        here = "#brio-among-the-javascript-engines"
+        tests.append(badge("JS engines zoo", f"#{place}, {brio['score']:,} (best: {best:,})", grade(brio["score"] / best), here))
+        for key, name in (("es5", "ES1 to ES5"), ("es6", "ES6"), ("later", "ES2016+")):
+            tests.append(badge(name, f"{int(brio[key] * 1000) / 10:g}%", grade(brio[key]), here))
     covered = load("coverage.json")
     if covered:
         share = covered["lines"]

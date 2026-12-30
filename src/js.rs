@@ -1,4 +1,4 @@
-//! JavaScript: the Boa engine plus DOM bindings.
+//! JavaScript: Brio, our engine, plus DOM bindings.
 //!
 //! The Rust side exposes a small set of primitives that work on node ids. The DOM
 //! API itself (Node, Element, Document, events, timers, traversal) is written in
@@ -11,9 +11,10 @@ use crate::css::Stylesheet;
 use crate::style::{self, LineH, Size, Style, StyleTree, VAlignC};
 use std::collections::HashMap;
 use std::rc::Rc;
-use boa_engine::object::builtins::JsArray;
-use boa_engine::{Context, JsResult, JsString, JsValue, NativeFunction, Source};
-use std::cell::RefCell;
+use brio::value::*;
+use brio::realm::Realm;
+use brio::Vm;
+use std::cell::{Cell, RefCell};
 use std::time::Instant;
 use url::Url;
 
@@ -572,14 +573,14 @@ pub fn base() -> Url {
 }
 
 /// What a request brought, as scripts get it: [status, type, body, address, headers as JSON].
-fn response(r: Option<crate::net::Resource>, binary: bool, ctx: &mut Context) -> JsValue {
+fn response(r: Option<crate::net::Resource>, binary: bool, ctx: &mut Vm) -> Value {
     match r {
         Some(r) => {
-            let body = if binary { byte_string(&r.bytes) } else { s(&decode_text(&r.bytes, &r.content_type)) };
+            let body = if binary { byte_string(&r.bytes, ctx) } else { s(&decode_text(&r.bytes, &r.content_type), ctx) };
             let headers = serde_json::to_string(&r.headers).unwrap_or_else(|_| "[]".into());
-            JsArray::from_iter([JsValue::from(r.status as i32), s(&r.content_type), body, s(r.url.as_str()), s(&headers)], ctx).into()
+            array([Value::from(r.status as i32), s(&r.content_type, ctx), body, s(r.url.as_str(), ctx), s(&headers, ctx)], ctx)
         }
-        None => JsValue::null(),
+        None => NULL,
     }
 }
 
@@ -593,8 +594,13 @@ struct Kept {
     sizes: HashMap<NodeId, (f32, f32)>,
 }
 
+/// How many seconds a script may run without a pause.
+const PATIENCE: u64 = 60;
+
 pub struct Js {
-    ctx: Context,
+    ctx: Vm,
+    /// When the script that is running was started.
+    begun: Rc<Cell<Instant>>,
     loader: Rc<crate::modules::Loader>,
     console: bool,
     start: Instant,
@@ -617,8 +623,8 @@ fn list<T>(items: &[T], f: impl Fn(&T) -> String) -> String {
     items.iter().map(f).collect::<Vec<_>>().join(", ")
 }
 
-fn id_arg(args: &[JsValue], i: usize) -> Option<NodeId> {
-    let n = args.get(i)?.as_number()?;
+fn id_arg(a: Args, i: usize) -> Option<NodeId> {
+    let n = Some(a.get(i)).filter(|v| v.is_num())?.as_num();
     host(|h| if n >= 0.0 && (n as usize) < h.dom.nodes.len() { Some(n as usize) } else { None })
 }
 
@@ -639,22 +645,41 @@ fn credentials_of(s: &str) -> crate::net::Credentials {
     }
 }
 
-fn number(args: &[JsValue], i: usize, ctx: &mut Context) -> JsResult<f64> {
-    args.get(i).map_or(Ok(f64::NAN), |v| v.to_number(ctx))
+fn number(a: Args, i: usize, ctx: &mut Vm) -> Res<f64> {
+    ctx.to_num(a.get(i))
+}
+
+/// A number argument that counts as zero when it is left out.
+fn or_zero(a: Args, i: usize, ctx: &mut Vm) -> Res<f64> {
+    if i < a.n { ctx.to_num(a.get(i)) } else { Ok(0.0) }
+}
+
+/// The arguments from `from` on, as numbers.
+fn numbers(a: Args, from: usize, ctx: &mut Vm) -> Res<Vec<f64>> {
+    (from..a.n).map(|i| ctx.to_num(a.get(i))).collect()
+}
+
+fn array(items: impl IntoIterator<Item = Value>, ctx: &mut Vm) -> Value {
+    Value::obj(ctx.array(items.into_iter().collect()))
+}
+
+/// Texts as an array.
+fn texts<T: AsRef<str>>(items: &[T], ctx: &mut Vm) -> Value {
+    let v: Vec<Value> = items.iter().map(|t| ctx.str(t.as_ref())).collect();
+    array(v, ctx)
 }
 
 /// Bytes as an ArrayBuffer.
-fn buffer(bytes: &[u8], ctx: &mut Context) -> JsResult<JsValue> {
-    let block = boa_engine::object::builtins::AlignedVec::from_iter(0, bytes.iter().copied());
-    Ok(boa_engine::object::builtins::JsArrayBuffer::from_byte_block(block, ctx)?.into())
+fn buffer(bytes: Vec<u8>, ctx: &mut Vm) -> Value {
+    Value::obj(ctx.new_buffer(bytes))
 }
 
 /// The picture two arguments speak of: whether it is on a canvas, and which canvas or element.
-fn picture(args: &[JsValue], i: usize, ctx: &mut Context) -> JsResult<Option<Rc<crate::layout::Image>>> {
-    if args[i].to_boolean() {
-        return Ok(crate::canvas::image(number(args, i + 1, ctx)? as u64));
+fn picture(a: Args, i: usize, ctx: &mut Vm) -> Res<Option<Rc<crate::layout::Image>>> {
+    if ctx.truthy(a.get(i)) {
+        return Ok(crate::canvas::image(number(a, i + 1, ctx)? as u64));
     }
-    let Some(n) = id_arg(args, i + 1) else { return Ok(None) };
+    let Some(n) = id_arg(a, i + 1) else { return Ok(None) };
     Ok(host(|h| {
         let (src, density) = crate::loads::image_source(&h.dom, n)?;
         let u = h.base_of(n).join(&src).ok()?;
@@ -663,46 +688,38 @@ fn picture(args: &[JsValue], i: usize, ctx: &mut Context) -> JsResult<Option<Rc<
     }))
 }
 
-/// The global objects of frames, and the worlds they belong to.
-#[derive(Default)]
-struct Worlds(RefCell<Vec<(boa_engine::JsObject, boa_engine::realm::Realm)>>);
-
 /// The world a global object belongs to; the running one if there is no such argument.
-fn realm_arg(args: &[JsValue], i: usize, ctx: &Context) -> boa_engine::realm::Realm {
-    let global = args.get(i).and_then(|v| v.as_object());
-    let known = global.and_then(|g| ctx.get_data::<Worlds>()?.0.borrow().iter().find(|(o, _)| boa_engine::JsObject::equals(o, &g)).map(|(_, r)| r.clone()));
-    known.unwrap_or_else(|| ctx.realm().clone())
+fn realm_arg(a: Args, i: usize, ctx: &Vm) -> Gc<Realm> {
+    let global = a.get(i).to_obj();
+    ctx.realms.iter().copied().find(|r| Some(r.global) == global).unwrap_or(ctx.realm)
 }
 
-/// A script's text without the HTML comment markers that hid it from old browsers: at the start
-/// of a line they are single-line comments.
-fn without_markers(src: &str) -> std::borrow::Cow<'_, str> {
-    if !(src.contains("<!--") || src.contains("-->")) {
-        return src.into();
-    }
-    let hide = |l| if str::trim_start(l).starts_with("<!--") || str::trim_start(l).starts_with("-->") { "//" } else { l };
-    src.lines().map(hide).collect::<Vec<_>>().join("\n").into()
+/// Do something with scripts running in another world than the current one.
+fn within<R>(realm: Gc<Realm>, ctx: &mut Vm, f: impl FnOnce(&mut Vm) -> R) -> R {
+    let was = std::mem::replace(&mut ctx.realm, realm);
+    let out = f(ctx);
+    ctx.realm = was;
+    out
 }
 
-fn str_arg(args: &[JsValue], i: usize, ctx: &mut Context) -> JsResult<String> {
-    match args.get(i) {
-        Some(v) => Ok(v.to_string(ctx)?.to_std_string_lossy()),
-        None => Ok(String::new()),
-    }
+fn str_arg(a: Args, i: usize, ctx: &mut Vm) -> Res<String> {
+    if i < a.n { ctx.to_text(a.get(i)) } else { Ok(String::new()) }
 }
 
 /// A byte string argument: each character's code is one byte.
-fn bytes_arg(args: &[JsValue], i: usize, ctx: &mut Context) -> JsResult<Vec<u8>> {
-    match args.get(i) {
-        Some(v) => Ok(v.to_string(ctx)?.iter().map(|c| c as u8).collect()),
-        None => Ok(Vec::new()),
+fn bytes_arg(a: Args, i: usize, ctx: &mut Vm) -> Res<Vec<u8>> {
+    if i >= a.n {
+        return Ok(Vec::new());
     }
+    Ok(match ctx.to_str(a.get(i))?.chars() {
+        Chars::One(b) => b.to_vec(),
+        Chars::Two(u) => u.iter().map(|&c| c as u8).collect(),
+    })
 }
 
 /// Bytes as a string with one character per byte.
-fn byte_string(bytes: &[u8]) -> JsValue {
-    let units: Vec<u16> = bytes.iter().map(|&b| b as u16).collect();
-    JsValue::from(JsString::from(&units[..]))
+fn byte_string(bytes: &[u8], ctx: &mut Vm) -> Value {
+    Value::str(ctx.core.heap.str(Text::One(bytes.into()), bytes.len()))
 }
 
 /// Where an origin's localStorage is kept, or None for origins that keep nothing (data:, about:).
@@ -715,19 +732,19 @@ fn storage_file(url: &Url) -> Option<std::path::PathBuf> {
     Some(crate::ext::profile_dir()?.join("storage").join(format!("{}.json", crate::ext::derive_id(&origin))))
 }
 
-fn s(v: &str) -> JsValue {
-    JsValue::from(JsString::from(v))
+fn s(v: &str, ctx: &mut Vm) -> Value {
+    ctx.str(v)
 }
 
-fn opt_id(v: Option<NodeId>) -> JsValue {
+fn opt_id(v: Option<NodeId>) -> Value {
     match v {
-        Some(n) => JsValue::from(n as f64),
-        None => JsValue::null(),
+        Some(n) => Value::from(n as f64),
+        None => NULL,
     }
 }
 
-fn ids(v: Vec<NodeId>, ctx: &mut Context) -> JsValue {
-    JsArray::from_iter(v.into_iter().map(|n| JsValue::from(n as f64)), ctx).into()
+fn ids(v: Vec<NodeId>, ctx: &mut Vm) -> Value {
+    array(v.into_iter().map(|n| Value::from(n as f64)), ctx)
 }
 
 fn detach(dom: &mut Dom, child: NodeId) {
@@ -873,13 +890,11 @@ fn matches_any(dom: &Dom, n: NodeId, sels: &[css::Selector]) -> bool {
     sels.iter().filter(|sel| sel.pseudo_el == css::PseudoEl::None).any(|sel| style::matches(dom, n, sel, sel.compounds.len() - 1))
 }
 
-type Native = fn(&JsValue, &[JsValue], &mut Context) -> JsResult<JsValue>;
-
-fn natives() -> Vec<(&'static str, Native)> {
-    let mut v: Vec<(&'static str, Native)> = Vec::new();
-    v.push(("__type", |_, a, _| {
-        let Some(n) = id_arg(a, 0) else { return Ok(JsValue::from(0)) };
-        Ok(JsValue::from(host(|h| match &h.dom.nodes[n].data {
+fn natives() -> Vec<(&'static str, NativeFn)> {
+    let mut v: Vec<(&'static str, NativeFn)> = Vec::new();
+    v.push(("__type", |_, _, a| {
+        let Some(n) = id_arg(a, 0) else { return Ok(Value::from(0)) };
+        Ok(Value::from(host(|h| match &h.dom.nodes[n].data {
             NodeData::Document if h.dom.host_of(n).is_some() => 11,
             NodeData::Document => 9,
             NodeData::Doctype(_) => 10,
@@ -889,30 +904,30 @@ fn natives() -> Vec<(&'static str, Native)> {
             NodeData::Comment(_) => 8,
         })))
     }));
-    v.push(("__name", |_, a, _| {
-        let Some(n) = id_arg(a, 0) else { return Ok(JsValue::null()) };
+    v.push(("__name", |ctx, _, a| {
+        let Some(n) = id_arg(a, 0) else { return Ok(NULL) };
         Ok(host(|h| match &h.dom.nodes[n].data {
-            NodeData::Element(e) => s(&e.tag),
-            NodeData::Doctype(d) => s(d.split_whitespace().next().unwrap_or("")),
-            _ => JsValue::null(),
+            NodeData::Element(e) => s(&e.tag, ctx),
+            NodeData::Doctype(d) => s(d.split_whitespace().next().unwrap_or(""), ctx),
+            _ => NULL,
         }))
     }));
-    v.push(("__doctype", |_, a, _| {
-        let Some(n) = id_arg(a, 0) else { return Ok(JsValue::null()) };
+    v.push(("__doctype", |ctx, _, a| {
+        let Some(n) = id_arg(a, 0) else { return Ok(NULL) };
         Ok(host(|h| match &h.dom.nodes[n].data {
-            NodeData::Doctype(d) => s(d),
-            _ => JsValue::null(),
+            NodeData::Doctype(d) => s(d, ctx),
+            _ => NULL,
         }))
     }));
     // __ns(id) -> null for an HTML element, "" for no namespace, otherwise the namespace URI
-    v.push(("__ns", |_, a, _| {
-        let Some(n) = id_arg(a, 0) else { return Ok(JsValue::null()) };
-        Ok(host(|h| h.dom.element(n).and_then(|e| e.ns.as_deref()).map(s).unwrap_or(JsValue::null())))
+    v.push(("__ns", |ctx, _, a| {
+        let Some(n) = id_arg(a, 0) else { return Ok(NULL) };
+        Ok(host(|h| h.dom.element(n).and_then(|e| e.ns.as_deref()).map(|v| s(v, ctx)).unwrap_or(NULL)))
     }));
     // __parseDoc(doc, html): replace the document's content with the parsed markup
-    v.push(("__parseDoc", |_, a, ctx| {
+    v.push(("__parseDoc", |ctx, _, a| {
         let html = str_arg(a, 1, ctx)?;
-        let Some(doc) = id_arg(a, 0) else { return Ok(JsValue::undefined()) };
+        let Some(doc) = id_arg(a, 0) else { return Ok(UNDEFINED) };
         let parsed = crate::html::parse(&html);
         host(|h| {
             for c in h.dom.nodes[doc].children.clone() {
@@ -924,10 +939,10 @@ fn natives() -> Vec<(&'static str, Native)> {
             }
             h.touch_in(doc);
         });
-        Ok(JsValue::undefined())
+        Ok(UNDEFINED)
     }));
     // __setSheet(owner, css): the CSSOM changed the rules of the sheet owned by this <style> or <link>
-    v.push(("__setSheet", |_, a, ctx| {
+    v.push(("__setSheet", |ctx, _, a| {
         let css = str_arg(a, 1, ctx)?;
         if let Some(n) = id_arg(a, 0) {
             host(|h| {
@@ -936,13 +951,13 @@ fn natives() -> Vec<(&'static str, Native)> {
                 h.touch_in(n);
             });
         }
-        Ok(JsValue::undefined())
+        Ok(UNDEFINED)
     }));
     // Shadow trees: __attachShadow(host, open) -> root; __shadow(host) -> [root, open]; __host(root).
-    v.push(("__attachShadow", |_, a, _| {
-        let Some(n) = id_arg(a, 0) else { return Ok(JsValue::null()) };
-        let open = a.get(1).is_some_and(|v| v.to_boolean());
-        Ok(JsValue::from(host(|h| {
+    v.push(("__attachShadow", |ctx, _, a| {
+        let Some(n) = id_arg(a, 0) else { return Ok(NULL) };
+        let open = ctx.truthy(a.get(1));
+        Ok(Value::from(host(|h| {
             let root = h.dom.attach_shadow(n, open);
             if h.connected(n) {
                 h.scoped.clear();
@@ -951,32 +966,32 @@ fn natives() -> Vec<(&'static str, Native)> {
             root
         }) as f64))
     }));
-    v.push(("__shadow", |_, a, ctx| {
+    v.push(("__shadow", |ctx, _, a| {
         let found = id_arg(a, 0).and_then(|n| host(|h| h.dom.shadow_of(n)));
         Ok(match found {
-            Some((root, open)) => JsArray::from_iter([JsValue::from(root as f64), JsValue::from(open)], ctx).into(),
-            None => JsValue::null(),
+            Some((root, open)) => array([Value::from(root as f64), Value::from(open)], ctx),
+            None => NULL,
         })
     }));
-    v.push(("__shadowed", |_, _, _| Ok(JsValue::from(host(|h| h.dom.has_shadows())))));
-    v.push(("__host", |_, a, _| Ok(opt_id(id_arg(a, 0).and_then(|n| host(|h| h.dom.host_of(n)))))));
-    v.push(("__up", |_, a, _| Ok(opt_id(id_arg(a, 0).and_then(|n| host(|h| h.dom.up(n)))))));
-    v.push(("__top", |_, a, _| Ok(opt_id(id_arg(a, 0).map(|n| host(|h| h.dom.top(n)))))));
-    v.push(("__tpl", |_, a, _| Ok(opt_id(id_arg(a, 0).map(|n| host(|h| h.dom.content_of(n)))))));
-    v.push(("__assigned", |_, a, ctx| {
+    v.push(("__shadowed", |_, _, _| Ok(Value::from(host(|h| h.dom.has_shadows())))));
+    v.push(("__host", |_, _, a| Ok(opt_id(id_arg(a, 0).and_then(|n| host(|h| h.dom.host_of(n)))))));
+    v.push(("__up", |_, _, a| Ok(opt_id(id_arg(a, 0).and_then(|n| host(|h| h.dom.up(n)))))));
+    v.push(("__top", |_, _, a| Ok(opt_id(id_arg(a, 0).map(|n| host(|h| h.dom.top(n)))))));
+    v.push(("__tpl", |_, _, a| Ok(opt_id(id_arg(a, 0).map(|n| host(|h| h.dom.content_of(n)))))));
+    v.push(("__assigned", |ctx, _, a| {
         let v = id_arg(a, 0).map(|n| host(|h| h.dom.assigned(n))).unwrap_or_default();
         Ok(ids(v, ctx))
     }));
-    v.push(("__slotOf", |_, a, _| Ok(opt_id(id_arg(a, 0).and_then(|n| host(|h| h.dom.slot_of(n)))))));
+    v.push(("__slotOf", |_, _, a| Ok(opt_id(id_arg(a, 0).and_then(|n| host(|h| h.dom.slot_of(n)))))));
     // __allUnder(node): the elements under a node, those in shadow trees too
-    v.push(("__allUnder", |_, a, ctx| {
+    v.push(("__allUnder", |ctx, _, a| {
         let v = id_arg(a, 0).map(|n| host(|h| h.dom.all_under(n).into_iter().filter(|&k| h.dom.element(k).is_some()).collect())).unwrap_or_default();
         Ok(ids(v, ctx))
     }));
     // __adopt(root, ...texts): the sheets a document or shadow root has adopted
-    v.push(("__adopt", |_, a, ctx| {
+    v.push(("__adopt", |ctx, _, a| {
         let mut texts: Vec<Rc<str>> = Vec::new();
-        for i in 1..a.len() {
+        for i in 1..a.n {
             texts.push(str_arg(a, i, ctx)?.as_str().into());
         }
         if let Some(n) = id_arg(a, 0) {
@@ -995,12 +1010,12 @@ fn natives() -> Vec<(&'static str, Native)> {
                 }
             });
         }
-        Ok(JsValue::undefined())
+        Ok(UNDEFINED)
     }));
-    v.push(("__parent", |_, a, _| Ok(opt_id(id_arg(a, 0).and_then(|n| host(|h| h.dom.nodes[n].parent))))));
-    v.push(("__children", |_, a, ctx| {
+    v.push(("__parent", |_, _, a| Ok(opt_id(id_arg(a, 0).and_then(|n| host(|h| h.dom.nodes[n].parent))))));
+    v.push(("__children", |ctx, _, a| {
         // A true second argument keeps only the element children.
-        let only_elements = a.get(1).is_some_and(|v| v.to_boolean());
+        let only_elements = ctx.truthy(a.get(1));
         let kids = id_arg(a, 0)
             .map(|n| {
                 host(|h| {
@@ -1014,14 +1029,14 @@ fn natives() -> Vec<(&'static str, Native)> {
             .unwrap_or_default();
         Ok(ids(kids, ctx))
     }));
-    v.push(("__data", |_, a, _| {
-        let Some(n) = id_arg(a, 0) else { return Ok(JsValue::null()) };
+    v.push(("__data", |ctx, _, a| {
+        let Some(n) = id_arg(a, 0) else { return Ok(NULL) };
         Ok(host(|h| match &h.dom.nodes[n].data {
-            NodeData::Text(t) | NodeData::Comment(t) => s(t),
-            _ => JsValue::null(),
+            NodeData::Text(t) | NodeData::Comment(t) => s(t, ctx),
+            _ => NULL,
         }))
     }));
-    v.push(("__setData", |_, a, ctx| {
+    v.push(("__setData", |ctx, _, a| {
         let text = str_arg(a, 1, ctx)?;
         if let Some(n) = id_arg(a, 0) {
             host(|h| {
@@ -1032,15 +1047,15 @@ fn natives() -> Vec<(&'static str, Native)> {
                 }
             });
         }
-        Ok(JsValue::undefined())
+        Ok(UNDEFINED)
     }));
-    v.push(("__text", |_, a, _| Ok(id_arg(a, 0).map(|n| host(|h| s(&h.dom.text_content(n)))).unwrap_or(JsValue::null()))));
-    v.push(("__getAttr", |_, a, ctx| {
+    v.push(("__text", |ctx, _, a| Ok(id_arg(a, 0).map(|n| host(|h| s(&h.dom.text_content(n), ctx))).unwrap_or(NULL))));
+    v.push(("__getAttr", |ctx, _, a| {
         let name = str_arg(a, 1, ctx)?;
-        let Some(n) = id_arg(a, 0) else { return Ok(JsValue::null()) };
-        Ok(host(|h| h.dom.element(n).and_then(|e| e.attr(&name)).map(s).unwrap_or(JsValue::null())))
+        let Some(n) = id_arg(a, 0) else { return Ok(NULL) };
+        Ok(host(|h| h.dom.element(n).and_then(|e| e.attr(&name)).map(|v| s(v, ctx)).unwrap_or(NULL)))
     }));
-    v.push(("__setAttr", |_, a, ctx| {
+    v.push(("__setAttr", |ctx, _, a| {
         let (name, value) = (str_arg(a, 1, ctx)?, str_arg(a, 2, ctx)?);
         if let Some(n) = id_arg(a, 0) {
             host(|h| {
@@ -1060,9 +1075,9 @@ fn natives() -> Vec<(&'static str, Native)> {
                 }
             });
         }
-        Ok(JsValue::undefined())
+        Ok(UNDEFINED)
     }));
-    v.push(("__removeAttr", |_, a, ctx| {
+    v.push(("__removeAttr", |ctx, _, a| {
         let name = str_arg(a, 1, ctx)?;
         if let Some(n) = id_arg(a, 0) {
             host(|h| {
@@ -1075,15 +1090,15 @@ fn natives() -> Vec<(&'static str, Native)> {
                 }
             });
         }
-        Ok(JsValue::undefined())
+        Ok(UNDEFINED)
     }));
-    v.push(("__attrNames", |_, a, ctx| {
+    v.push(("__attrNames", |ctx, _, a| {
         let names: Vec<String> = id_arg(a, 0).map(|n| host(|h| h.dom.element(n).map(|e| e.attrs.iter().map(|(k, _)| k.clone()).collect()).unwrap_or_default())).unwrap_or_default();
-        Ok(JsArray::from_iter(names.iter().map(|n| s(n)), ctx).into())
+        Ok(texts(&names, ctx))
     }));
     // __create(nodeType, nameOrData)
-    v.push(("__create", |_, a, ctx| {
-        let kind = a.first().and_then(|v| v.as_number()).unwrap_or(1.0) as i32;
+    v.push(("__create", |ctx, _, a| {
+        let kind = number(a, 0, ctx)? as i32;
         let text = str_arg(a, 1, ctx)?;
         let data = match kind {
             3 => NodeData::Text(text),
@@ -1094,17 +1109,17 @@ fn natives() -> Vec<(&'static str, Native)> {
             _ => {
                 // A third argument gives the namespace: null for HTML, "" for none.
                 let ns = match a.get(2) {
-                    Some(v) if !v.is_null_or_undefined() => Some(v.to_string(ctx)?.to_std_string_lossy().as_str().into()),
+                    v if !v.is_nullish() => Some(ctx.to_text(v)?.as_str().into()),
                     _ => None,
                 };
                 NodeData::Element(Element { ns, ..Element::new(&text, Vec::new()) })
             }
         };
-        Ok(JsValue::from(host(|h| h.dom.create(data)) as f64))
+        Ok(Value::from(host(|h| h.dom.create(data)) as f64))
     }));
     // __insert(parent, child, before|null)
-    v.push(("__insert", |_, a, _| {
-        let (Some(p), Some(c)) = (id_arg(a, 0), id_arg(a, 1)) else { return Ok(JsValue::undefined()) };
+    v.push(("__insert", |_, _, a| {
+        let (Some(p), Some(c)) = (id_arg(a, 0), id_arg(a, 1)) else { return Ok(UNDEFINED) };
         let before = id_arg(a, 2);
         host(|h| {
             // A move also changes the place it leaves.
@@ -1117,9 +1132,9 @@ fn natives() -> Vec<(&'static str, Native)> {
             h.note("insert", c, "");
             h.tree_changed(c);
         });
-        Ok(JsValue::undefined())
+        Ok(UNDEFINED)
     }));
-    v.push(("__remove", |_, a, _| {
+    v.push(("__remove", |_, _, a| {
         if let Some(c) = id_arg(a, 0) {
             host(|h| {
                 h.note("remove", c, "");
@@ -1127,23 +1142,23 @@ fn natives() -> Vec<(&'static str, Native)> {
                 detach(&mut h.dom, c);
             });
         }
-        Ok(JsValue::undefined())
+        Ok(UNDEFINED)
     }));
-    v.push(("__clone", |_, a, _| {
-        let Some(n) = id_arg(a, 0) else { return Ok(JsValue::null()) };
-        let deep = a.get(1).is_some_and(|v| v.to_boolean());
-        Ok(JsValue::from(host(|h| clone_node(&mut h.dom, n, deep)) as f64))
+    v.push(("__clone", |ctx, _, a| {
+        let Some(n) = id_arg(a, 0) else { return Ok(NULL) };
+        let deep = ctx.truthy(a.get(1));
+        Ok(Value::from(host(|h| clone_node(&mut h.dom, n, deep)) as f64))
     }));
     // __parse(html) -> id of a detached fragment holding the parsed nodes
-    v.push(("__parse", |_, a, ctx| {
+    v.push(("__parse", |ctx, _, a| {
         let html = str_arg(a, 0, ctx)?;
         // The element the markup will go into decides how it is parsed (table parts, SVG, raw text...).
         let context = match a.get(1) {
-            Some(v) if !v.is_null_or_undefined() => v.to_string(ctx)?.to_std_string_lossy(),
+            v if !v.is_nullish() => ctx.to_text(v)?,
             _ => "body".to_string(),
         };
         let ns = match a.get(2) {
-            Some(v) if !v.is_null_or_undefined() => Some(v.to_string(ctx)?.to_std_string_lossy()),
+            v if !v.is_nullish() => Some(ctx.to_text(v)?),
             _ => None,
         };
         let (parsed, root) = crate::html::parse_fragment(&html, &context, ns.as_deref());
@@ -1156,23 +1171,23 @@ fn natives() -> Vec<(&'static str, Native)> {
             }
             frag
         });
-        Ok(JsValue::from(id as f64))
+        Ok(Value::from(id as f64))
     }));
-    v.push(("__serialize", |_, a, _| {
-        let Some(n) = id_arg(a, 0) else { return Ok(s("")) };
-        let outer = a.get(1).is_some_and(|v| v.to_boolean());
+    v.push(("__serialize", |ctx, _, a| {
+        let Some(n) = id_arg(a, 0) else { return Ok(s("", ctx)) };
+        let outer = ctx.truthy(a.get(1));
         Ok(host(|h| {
             let mut out = String::new();
             serialize(&h.dom, n, outer, &mut out);
-            s(&out)
+            s(&out, ctx)
         }))
     }));
     // __query(root, selector, firstOnly) -> ids, or null for an invalid selector
-    v.push(("__query", |_, a, ctx| {
+    v.push(("__query", |ctx, _, a| {
         let sel = str_arg(a, 1, ctx)?;
-        let first = a.get(2).is_some_and(|v| v.to_boolean());
-        let Some(root) = id_arg(a, 0) else { return Ok(JsValue::null()) };
-        let Some(sels) = selectors(&sel) else { return Ok(JsValue::null()) };
+        let first = ctx.truthy(a.get(2));
+        let Some(root) = id_arg(a, 0) else { return Ok(NULL) };
+        let Some(sels) = selectors(&sel) else { return Ok(NULL) };
         let found = host(|h| {
             let mut out = Vec::new();
             for n in h.dom.descendants(root) {
@@ -1187,49 +1202,49 @@ fn natives() -> Vec<(&'static str, Native)> {
         });
         Ok(ids(found, ctx))
     }));
-    v.push(("__matches", |_, a, ctx| {
+    v.push(("__matches", |ctx, _, a| {
         let sel = str_arg(a, 1, ctx)?;
-        let Some(n) = id_arg(a, 0) else { return Ok(JsValue::from(false)) };
-        let Some(sels) = selectors(&sel) else { return Ok(JsValue::null()) };
-        Ok(JsValue::from(host(|h| matches_any(&h.dom, n, &sels))))
+        let Some(n) = id_arg(a, 0) else { return Ok(Value::from(false)) };
+        let Some(sels) = selectors(&sel) else { return Ok(NULL) };
+        Ok(Value::from(host(|h| matches_any(&h.dom, n, &sels))))
     }));
-    v.push(("__log", |_, a, ctx| {
+    v.push(("__log", |ctx, _, a| {
         let text = str_arg(a, 0, ctx)?;
         if host(|h| h.console) {
             eprintln!("{text}");
         }
-        Ok(JsValue::undefined())
+        Ok(UNDEFINED)
     }));
-    v.push(("__now", |_, _, _| Ok(JsValue::from(host(|h| h.start.elapsed().as_secs_f64() * 1000.0)))));
-    v.push(("__env", |_, a, ctx| {
+    v.push(("__now", |_, _, _| Ok(Value::from(host(|h| h.start.elapsed().as_secs_f64() * 1000.0)))));
+    v.push(("__env", |ctx, _, a| {
         let key = str_arg(a, 0, ctx)?;
         Ok(host(|h| match key.as_str() {
-            "url" => s(h.base.as_str()),
-            "scale" => JsValue::from(css::device_scale() as f64),
-            "width" => JsValue::from(h.viewport.0 as f64),
-            "height" => JsValue::from(h.viewport.1 as f64),
-            "agent" => s(crate::net::USER_AGENT),
-            "quirks" => JsValue::from(h.dom.quirks),
-            _ => JsValue::undefined(),
+            "url" => s(h.base.as_str(), ctx),
+            "scale" => Value::from(css::device_scale() as f64),
+            "width" => Value::from(h.viewport.0 as f64),
+            "height" => Value::from(h.viewport.1 as f64),
+            "agent" => s(crate::net::USER_AGENT, ctx),
+            "quirks" => Value::from(h.dom.quirks),
+            _ => UNDEFINED,
         }))
     }));
     // __extGet(id) -> JSON text saved by an extension, __extSet(id, text)
-    v.push(("__extGet", |_, a, ctx| Ok(s(&crate::ext::stored(&str_arg(a, 0, ctx)?)))));
-    v.push(("__extSet", |_, a, ctx| {
+    v.push(("__extGet", |ctx, _, a| Ok(s(&crate::ext::stored(&str_arg(a, 0, ctx)?), ctx))));
+    v.push(("__extSet", |ctx, _, a| {
         crate::ext::store(&str_arg(a, 0, ctx)?, &str_arg(a, 1, ctx)?);
-        Ok(JsValue::undefined())
+        Ok(UNDEFINED)
     }));
-    v.push(("__navigate", |_, a, ctx| {
+    v.push(("__navigate", |ctx, _, a| {
         let to = str_arg(a, 0, ctx)?;
         host(|h| h.nav = h.base.join(to.trim()).ok().map(|u| (u, None)));
-        Ok(JsValue::undefined())
+        Ok(UNDEFINED)
     }));
-    v.push(("__scrollTo", |_, a, ctx| {
-        let y = a.first().map(|v| v.to_number(ctx)).transpose()?.unwrap_or(0.0);
+    v.push(("__scrollTo", |ctx, _, a| {
+        let y = or_zero(a, 0, ctx)?;
         host(|h| h.scroll_to = Some(if y.is_finite() { y.max(0.0) as f32 } else { 0.0 }));
-        Ok(JsValue::undefined())
+        Ok(UNDEFINED)
     }));
-    v.push(("__resolve", |_, a, ctx| {
+    v.push(("__resolve", |ctx, _, a| {
         let rel = str_arg(a, 0, ctx)?;
         let node = id_arg(a, 1);
         Ok(host(|h| match node {
@@ -1237,16 +1252,16 @@ fn natives() -> Vec<(&'static str, Native)> {
             None => h.base.clone(),
         }
         .join(rel.trim())
-        .map(|u| s(u.as_str()))
-        .unwrap_or(s(&rel))))
+        .map(|u| s(u.as_str(), ctx))
+        .unwrap_or(s(&rel, ctx))))
     }));
     // __checked(id) -> bool|null, __setChecked(id, bool)
-    v.push(("__checked", |_, a, _| {
-        let Some(n) = id_arg(a, 0) else { return Ok(JsValue::null()) };
-        Ok(host(|h| h.dom.element(n).and_then(|e| e.checked).map(JsValue::from).unwrap_or(JsValue::null())))
+    v.push(("__checked", |_, _, a| {
+        let Some(n) = id_arg(a, 0) else { return Ok(NULL) };
+        Ok(host(|h| h.dom.element(n).and_then(|e| e.checked).map(Value::from).unwrap_or(NULL)))
     }));
-    v.push(("__setChecked", |_, a, _| {
-        let on = a.get(1).is_some_and(|v| v.to_boolean());
+    v.push(("__setChecked", |ctx, _, a| {
+        let on = ctx.truthy(a.get(1));
         if let Some(n) = id_arg(a, 0) {
             host(|h| {
                 if let NodeData::Element(e) = &mut h.dom.nodes[n].data {
@@ -1255,32 +1270,32 @@ fn natives() -> Vec<(&'static str, Native)> {
                 }
             });
         }
-        Ok(JsValue::undefined())
+        Ok(UNDEFINED)
     }));
     // __activation(id) -> [kind, node, extra] or null: what a click on an element does.
-    v.push(("__activation", |_, a, ctx| {
+    v.push(("__activation", |ctx, _, a| {
         use crate::interact::Action;
-        let Some(n) = id_arg(a, 0) else { return Ok(JsValue::null()) };
+        let Some(n) = id_arg(a, 0) else { return Ok(NULL) };
         let (kind, node, extra) = match host(|h| crate::interact::activation(&h.dom, n)) {
-            Action::None => return Ok(JsValue::null()),
+            Action::None => return Ok(NULL),
             Action::Link(a) => ("link", a, None),
             Action::Submit(f, b) => ("submit", f, Some(b)),
             Action::Reset(f) => ("reset", f, None),
             Action::Toggle(d) => ("toggle", d, None),
             Action::Control(c) => ("control", c, None),
         };
-        Ok(JsArray::from_iter([s(kind), JsValue::from(node as f64), opt_id(extra)], ctx).into())
+        Ok(array([s(kind, ctx), Value::from(node as f64), opt_id(extra)], ctx))
     }));
     // __submit(form, submitter): go where the form sends its data.
-    v.push(("__submit", |_, a, _| {
+    v.push(("__submit", |_, _, a| {
         if let Some(f) = id_arg(a, 0) {
             let by = id_arg(a, 1);
             host(|h| h.nav = crate::forms::submission(&h.dom, f, by, &h.base).or(h.nav.take()));
         }
-        Ok(JsValue::undefined())
+        Ok(UNDEFINED)
     }));
     // __focus(id|null, fromScript)
-    v.push(("__focus", |_, a, _| {
+    v.push(("__focus", |_, _, a| {
         let n = id_arg(a, 0);
         host(|h| {
             if h.dom.ui.focus != n {
@@ -1293,20 +1308,21 @@ fn natives() -> Vec<(&'static str, Native)> {
                 h.layouts.clear();
             }
         });
-        Ok(JsValue::undefined())
+        Ok(UNDEFINED)
     }));
     // __animate(id, animation, keyframes css|null, easing, [duration, delay, iterations, direction, fill, current time, paused])
-    v.push(("__animate", |_, a, ctx| {
-        let Some(n) = id_arg(a, 0) else { return Ok(JsValue::undefined()) };
-        let which = a.get(1).map(|v| v.to_number(ctx)).transpose()?.unwrap_or(0.0) as u32;
+    v.push(("__animate", |ctx, _, a| {
+        let Some(n) = id_arg(a, 0) else { return Ok(UNDEFINED) };
+        let which = or_zero(a, 1, ctx)? as u32;
         let mut t = [0.0f64; 7];
-        if let Some(o) = a.get(4).and_then(|v| v.as_object()) {
+        if let Some(o) = a.get(4).to_obj() {
             for (i, x) in t.iter_mut().enumerate() {
-                *x = o.get(i as u32, ctx)?.to_number(ctx)?;
+                let v = ctx.get(o, Key::index(i as u32))?;
+                *x = ctx.to_num(v)?;
             }
         }
-        let text = |i: usize, ctx: &mut Context| match a.get(i) {
-            Some(v) if !v.is_null_or_undefined() => v.to_string(ctx).map(|s| Some(s.to_std_string_lossy())),
+        let text = |i: usize, ctx: &mut Vm| match a.get(i) {
+            v if !v.is_nullish() => ctx.to_text(v).map(Some),
             _ => Ok(None),
         };
         let (css, ease) = (text(2, ctx)?, text(3, ctx)?.unwrap_or_default());
@@ -1341,11 +1357,11 @@ fn natives() -> Vec<(&'static str, Native)> {
             }
             h.touch();
         });
-        Ok(JsValue::undefined())
+        Ok(UNDEFINED)
     }));
     // __selection(id) -> [start, end] in UTF-16 units if the element is being typed into, else null
-    v.push(("__selection", |_, a, ctx| {
-        let Some(n) = id_arg(a, 0) else { return Ok(JsValue::null()) };
+    v.push(("__selection", |ctx, _, a| {
+        let Some(n) = id_arg(a, 0) else { return Ok(NULL) };
         let found = host(|h| {
             if h.dom.ui.focus != Some(n) {
                 return None;
@@ -1356,12 +1372,12 @@ fn natives() -> Vec<(&'static str, Native)> {
             Some((units(c.min(k)), units(c.max(k))))
         });
         Ok(match found {
-            Some((x, y)) => JsArray::from_iter([JsValue::from(x), JsValue::from(y)], ctx).into(),
-            None => JsValue::null(),
+            Some((x, y)) => array([Value::from(x), Value::from(y)], ctx),
+            None => NULL,
         })
     }));
-    v.push(("__setSelection", |_, a, ctx| {
-        let at = |i: usize, ctx: &mut Context| a.get(i).map(|v| v.to_number(ctx)).transpose().map(|v| v.unwrap_or(0.0).max(0.0) as usize);
+    v.push(("__setSelection", |ctx, _, a| {
+        let at = |i: usize, ctx: &mut Vm| or_zero(a, i, ctx).map(|v| v.max(0.0) as usize);
         let (from, to) = (at(1, ctx)?, at(2, ctx)?);
         if let Some(n) = id_arg(a, 0) {
             host(|h| {
@@ -1375,24 +1391,24 @@ fn natives() -> Vec<(&'static str, Native)> {
                 }
             });
         }
-        Ok(JsValue::undefined())
+        Ok(UNDEFINED)
     }));
     // __selected(option) -> bool, __select(option, on)
-    v.push(("__selected", |_, a, _| Ok(JsValue::from(id_arg(a, 0).is_some_and(|n| host(|h| crate::forms::selected(&h.dom, n)))))));
-    v.push(("__select", |_, a, _| {
-        let on = a.get(1).is_some_and(|v| v.to_boolean());
+    v.push(("__selected", |_, _, a| Ok(Value::from(id_arg(a, 0).is_some_and(|n| host(|h| crate::forms::selected(&h.dom, n)))))));
+    v.push(("__select", |ctx, _, a| {
+        let on = ctx.truthy(a.get(1));
         if let Some(n) = id_arg(a, 0) {
             host(|h| {
                 crate::forms::select(&mut h.dom, n, on);
                 h.touch();
             });
         }
-        Ok(JsValue::undefined())
+        Ok(UNDEFINED)
     }));
     // Form control state: __value(id), __setValue(id, text), __validity(id) -> flags or -1,
     // __custom(id) -> message, __setCustom(id, message)
-    v.push(("__value", |_, a, _| Ok(id_arg(a, 0).map(|n| s(&host(|h| crate::forms::value(&h.dom, n)))).unwrap_or(s("")))));
-    v.push(("__setValue", |_, a, ctx| {
+    v.push(("__value", |ctx, _, a| Ok(id_arg(a, 0).map(|n| s(&host(|h| crate::forms::value(&h.dom, n)), ctx)).unwrap_or(s("", ctx)))));
+    v.push(("__setValue", |ctx, _, a| {
         let text = str_arg(a, 1, ctx)?;
         if let Some(n) = id_arg(a, 0) {
             host(|h| {
@@ -1404,9 +1420,9 @@ fn natives() -> Vec<(&'static str, Native)> {
                 h.touch();
             });
         }
-        Ok(JsValue::undefined())
+        Ok(UNDEFINED)
     }));
-    v.push(("__resetValue", |_, a, _| {
+    v.push(("__resetValue", |_, _, a| {
         if let Some(n) = id_arg(a, 0) {
             host(|h| {
                 h.dom.values.remove(&n);
@@ -1417,13 +1433,13 @@ fn natives() -> Vec<(&'static str, Native)> {
                 h.touch();
             });
         }
-        Ok(JsValue::undefined())
+        Ok(UNDEFINED)
     }));
-    v.push(("__validity", |_, a, _| {
-        Ok(JsValue::from(id_arg(a, 0).and_then(|n| host(|h| crate::forms::validity(&h.dom, n))).map(|f| f as i32).unwrap_or(-1)))
+    v.push(("__validity", |_, _, a| {
+        Ok(Value::from(id_arg(a, 0).and_then(|n| host(|h| crate::forms::validity(&h.dom, n))).map(|f| f as i32).unwrap_or(-1)))
     }));
-    v.push(("__custom", |_, a, _| Ok(id_arg(a, 0).map(|n| s(host(|h| h.dom.custom_errors.get(&n).cloned().unwrap_or_default()).as_str())).unwrap_or(s("")))));
-    v.push(("__setCustom", |_, a, ctx| {
+    v.push(("__custom", |ctx, _, a| Ok(id_arg(a, 0).map(|n| s(host(|h| h.dom.custom_errors.get(&n).cloned().unwrap_or_default()).as_str(), ctx)).unwrap_or(s("", ctx)))));
+    v.push(("__setCustom", |ctx, _, a| {
         let text = str_arg(a, 1, ctx)?;
         if let Some(n) = id_arg(a, 0) {
             host(|h| {
@@ -1431,21 +1447,21 @@ fn natives() -> Vec<(&'static str, Native)> {
                 h.touch();
             });
         }
-        Ok(JsValue::undefined())
+        Ok(UNDEFINED)
     }));
     // __rect(id) -> [left, top, right, bottom] of the border box then of the padding box, or null if the node has no box
-    v.push(("__rect", |_, a, ctx| {
-        let Some(n) = id_arg(a, 0) else { return Ok(JsValue::null()) };
+    v.push(("__rect", |ctx, _, a| {
+        let Some(n) = id_arg(a, 0) else { return Ok(NULL) };
         Ok(match host(|h| h.rect_of(n)) {
-            Some([b, p]) => JsArray::from_iter([b.0, b.1, b.2, b.3, p.0, p.1, p.2, p.3].map(|v| JsValue::from(v as f64)), ctx).into(),
-            None => JsValue::null(),
+            Some([b, p]) => array([b.0, b.1, b.2, b.3, p.0, p.1, p.2, p.3].map(|v| Value::from(v as f64)), ctx),
+            None => NULL,
         })
     }));
-    v.push(("__computed", |_, a, ctx| {
+    v.push(("__computed", |ctx, _, a| {
         let prop = str_arg(a, 1, ctx)?;
-        let Some(n) = id_arg(a, 0) else { return Ok(JsValue::undefined()) };
+        let Some(n) = id_arg(a, 0) else { return Ok(UNDEFINED) };
         Ok(host(|h| {
-            let Some(st) = h.style_of(n) else { return JsValue::undefined() };
+            let Some(st) = h.style_of(n) else { return UNDEFINED };
             // Of a box that is shown, the size it came out at.
             if matches!(prop.as_str(), "width" | "height") && !matches!(st.display, css::Display::None | css::Display::Contents) && h.rect_of(n).is_some() {
                 let mut root = n;
@@ -1454,16 +1470,16 @@ fn natives() -> Vec<(&'static str, Native)> {
                 }
                 let used = h.layouts.get(&root).and_then(|l| l.as_deref()).and_then(|l| crate::layout::used_size(l, n));
                 if let Some((w, tall)) = used {
-                    return s(&px(if prop == "width" { w } else { tall }));
+                    return s(&px(if prop == "width" { w } else { tall }), ctx);
                 }
             }
-            computed(&st, &prop).map(|v| s(&v)).unwrap_or(JsValue::undefined())
+            computed(&st, &prop).map(|v| s(&v, ctx)).unwrap_or(UNDEFINED)
         }))
     }));
     // __textRects(text node, from, to) -> [left, top, right, bottom, ...]; offsets count UTF-16 units
-    v.push(("__textRects", |_, a, ctx| {
-        let Some(n) = id_arg(a, 0) else { return Ok(JsValue::null()) };
-        let at = |i: usize| a.get(i).and_then(|v| v.as_number()).unwrap_or(0.0) as usize;
+    v.push(("__textRects", |ctx, _, a| {
+        let Some(n) = id_arg(a, 0) else { return Ok(NULL) };
+        let at = |i: usize| if a.get(i).is_num() { a.get(i).as_num() as usize } else { 0 };
         let (from, to) = (at(1), at(2));
         let rects = host(|h| {
             h.rect_of(n);
@@ -1480,11 +1496,11 @@ fn natives() -> Vec<(&'static str, Native)> {
             // SAFETY: the pointer is set by `Js::enter`, which holds the unique borrow for the whole call.
             crate::layout::text_rects(l, n, text, chars(from), chars(to), unsafe { &mut *h.fonts })
         });
-        Ok(JsArray::from_iter(rects.into_iter().flat_map(|r| [r.0, r.1, r.2, r.3]).map(|v| JsValue::from(v as f64)), ctx).into())
+        Ok(array(rects.into_iter().flat_map(|r| [r.0, r.1, r.2, r.3]).map(|v| Value::from(v as f64)), ctx))
     }));
     // __loadDoc(url, frame|null) -> [id, kind]: a new document node holding the parsed resource.
     // kind is "html" or "xml", or "" when nothing could be shown (the document is then empty HTML).
-    v.push(("__loadDoc", |_, a, ctx| {
+    v.push(("__loadDoc", |ctx, _, a| {
         let rel = str_arg(a, 0, ctx)?;
         let frame = id_arg(a, 1);
         let (id, kind) = host(|h| {
@@ -1536,26 +1552,26 @@ fn natives() -> Vec<(&'static str, Native)> {
             }
             (doc, kind)
         });
-        Ok(JsArray::from_iter([JsValue::from(id as f64), s(kind)], ctx).into())
+        Ok(array([Value::from(id as f64), s(kind, ctx)], ctx))
     }));
     // __fetch(url, method, body, headersJson, binary) -> [status, contentType, body, finalUrl, headersJson] or null.
     // Bodies cross as byte strings (one character per byte) when binary is set, else as text.
-    v.push(("__fetch", |_, a, ctx| {
+    v.push(("__fetch", |ctx, _, a| {
         let rel = str_arg(a, 0, ctx)?;
         let method = match a.get(1) {
-            Some(v) if !v.is_null_or_undefined() => v.to_string(ctx)?.to_std_string_lossy().to_ascii_uppercase(),
+            v if !v.is_nullish() => ctx.to_text(v)?.to_ascii_uppercase(),
             _ => "GET".to_string(),
         };
         let body = match a.get(2) {
-            Some(v) if !v.is_null_or_undefined() => Some(bytes_arg(a, 2, ctx)?),
+            v if !v.is_nullish() => Some(bytes_arg(a, 2, ctx)?),
             _ => None,
         };
         let headers: Vec<(String, String)> = match a.get(3) {
-            Some(v) if !v.is_null_or_undefined() => serde_json::from_str::<Vec<(String, String)>>(&v.to_string(ctx)?.to_std_string_lossy()).unwrap_or_default(),
+            v if !v.is_nullish() => serde_json::from_str::<Vec<(String, String)>>(&ctx.to_text(v)?).unwrap_or_default(),
             _ => Vec::new(),
         };
-        let binary = a.get(4).is_some_and(|v| v.to_boolean());
-        let (mode, credentials) = (a.get(5).map(|v| v.to_string(ctx)).transpose()?.map(|m| mode_of(&m.to_std_string_lossy())), a.get(6).map(|v| v.to_string(ctx)).transpose()?.map(|m| credentials_of(&m.to_std_string_lossy())));
+        let binary = ctx.truthy(a.get(4));
+        let (mode, credentials) = if a.n > 6 { (Some(mode_of(&str_arg(a, 5, ctx)?)), Some(credentials_of(&str_arg(a, 6, ctx)?))) } else { (None, None) };
         let t = Instant::now();
         let res = host(|h| {
             let url = h.base.join(rel.trim()).ok()?;
@@ -1571,72 +1587,72 @@ fn natives() -> Vec<(&'static str, Native)> {
         Ok(response(res, binary, ctx))
     }));
     // __send(url, method, body, headers) -> a number under which `__arrived` gives the answer, or 0
-    v.push(("__send", |_, a, ctx| {
+    v.push(("__send", |ctx, _, a| {
         let (rel, method) = (str_arg(a, 0, ctx)?, str_arg(a, 1, ctx)?.to_ascii_uppercase());
         let body = match a.get(2) {
-            Some(v) if !v.is_null_or_undefined() => Some(bytes_arg(a, 2, ctx)?),
+            v if !v.is_nullish() => Some(bytes_arg(a, 2, ctx)?),
             _ => None,
         };
         let headers = serde_json::from_str::<Vec<(String, String)>>(&str_arg(a, 3, ctx)?).unwrap_or_default();
         let (mode, credentials) = (mode_of(&str_arg(a, 4, ctx)?), credentials_of(&str_arg(a, 5, ctx)?));
         let id = host(|h| h.base.join(rel.trim()).ok().map(|url| crate::loads::send(h.net(), url, &method, headers, body, mode, credentials)));
-        Ok(JsValue::from(id.unwrap_or(0)))
+        Ok(Value::from(id.unwrap_or(0)))
     }));
     // __arrived(wait) -> [number, answer, its text] for a request, true for an image, or null if nothing came within `wait` ms
-    v.push(("__arrived", |_, a, ctx| {
-        let wait = a.first().map(|v| v.to_number(ctx)).transpose()?.unwrap_or(0.0).max(0.0);
+    v.push(("__arrived", |ctx, _, a| {
+        let wait = or_zero(a, 0, ctx)?.max(0.0);
         Ok(match crate::loads::arrived(std::time::Duration::from_secs_f64(wait / 1000.0)) {
-            None => JsValue::null(),
+            None => NULL,
             Some(crate::loads::Arrival::Image) => {
                 host(|h| h.touch());
-                JsValue::from(true)
+                Value::from(true)
             }
             Some(crate::loads::Arrival::Socket(id, what)) => {
                 use crate::socket::Said;
                 let (kind, data, more, clean) = match what {
-                    Said::Open(p) => ("open", s(&p), JsValue::null(), true),
-                    Said::Text(t) => ("text", s(&t), JsValue::null(), true),
-                    Said::Bytes(b) => ("bytes", byte_string(&b), JsValue::null(), true),
-                    Said::Closed(code, why, clean) => ("close", JsValue::from(code as i32), s(&why), clean),
+                    Said::Open(p) => ("open", s(&p, ctx), NULL, true),
+                    Said::Text(t) => ("text", s(&t, ctx), NULL, true),
+                    Said::Bytes(b) => ("bytes", byte_string(&b, ctx), NULL, true),
+                    Said::Closed(code, why, clean) => ("close", Value::from(code as i32), s(&why, ctx), clean),
                 };
-                JsArray::from_iter([JsValue::from(id), s(kind), data, more, JsValue::from(clean)], ctx).into()
+                array([Value::from(id), s(kind, ctx), data, more, Value::from(clean)], ctx)
             }
             Some(crate::loads::Arrival::Data(id, r)) => {
                 let answer = response(r, true, ctx);
-                JsArray::from_iter([JsValue::from(id), answer], ctx).into()
+                array([Value::from(id), answer], ctx)
             }
         })
     }));
     // __socket(url, protocols) -> a number under which `__arrived` tells what comes of it
-    v.push(("__socket", |_, a, ctx| {
+    v.push(("__socket", |ctx, _, a| {
         let (at, protocols) = (str_arg(a, 0, ctx)?, str_arg(a, 1, ctx)?);
         Ok(match Url::parse(&at) {
-            Ok(u) => JsValue::from(host(|h| crate::loads::connect(h.net(), u, protocols))),
-            Err(_) => JsValue::from(0),
+            Ok(u) => Value::from(host(|h| crate::loads::connect(h.net(), u, protocols))),
+            Err(_) => Value::from(0),
         })
     }));
     // __say(number, kind, data, reason): send text or bytes on a socket, or close it
-    v.push(("__say", |_, a, ctx| {
+    v.push(("__say", |ctx, _, a| {
         use crate::socket::Say;
-        let id = a.first().map(|v| v.to_number(ctx)).transpose()?.unwrap_or(0.0) as u32;
+        let id = or_zero(a, 0, ctx)? as u32;
         let what = match str_arg(a, 1, ctx)?.as_str() {
             "text" => Say::Text(str_arg(a, 2, ctx)?),
             "bytes" => Say::Bytes(bytes_arg(a, 2, ctx)?),
             _ => Say::Close(str_arg(a, 2, ctx)?.parse().unwrap_or(1005), str_arg(a, 3, ctx)?),
         };
         crate::loads::say(id, what);
-        Ok(JsValue::undefined())
+        Ok(UNDEFINED)
     }));
-    v.push(("__cookies", |_, _, _| Ok(s(&host(|h| crate::cookies::for_script(&h.base))))));
-    v.push(("__setCookie", |_, a, ctx| {
+    v.push(("__cookies", |ctx, _, _| Ok(s(&host(|h| crate::cookies::for_script(&h.base)), ctx))));
+    v.push(("__setCookie", |ctx, _, a| {
         let text = str_arg(a, 0, ctx)?;
         host(|h| crate::cookies::set_by_script(&h.base, &text));
-        Ok(JsValue::undefined())
+        Ok(UNDEFINED)
     }));
-    v.push(("__busy", |_, _, _| Ok(JsValue::from(crate::loads::busy()))));
+    v.push(("__busy", |_, _, _| Ok(Value::int(crate::loads::busy() as i32))));
     // __image(id) -> [state, width, height, address]: 0 no image, 1 on its way, 2 here, 3 broken
-    v.push(("__image", |_, a, ctx| {
-        let Some(n) = id_arg(a, 0) else { return Ok(JsValue::null()) };
+    v.push(("__image", |ctx, _, a| {
+        let Some(n) = id_arg(a, 0) else { return Ok(NULL) };
         let (state, size, url) = host(|h| {
             css::set_media_viewport(h.viewport.0, h.viewport.1);
             let Some((src, density)) = crate::loads::image_source(&h.dom, n) else { return (0, (0.0, 0.0), String::new()) };
@@ -1648,137 +1664,128 @@ fn natives() -> Vec<(&'static str, Native)> {
                 Some(None) => (3, (0.0, 0.0), u.into()),
             }
         });
-        Ok(JsArray::from_iter([JsValue::from(state), JsValue::from(size.0.round()), JsValue::from(size.1.round()), s(&url)], ctx).into())
+        Ok(array([Value::int(state), Value::from(size.0.round() as f64), Value::from(size.1.round() as f64), s(&url, ctx)], ctx))
     }));
     // __cv(canvas, what, numbers...): the 2D drawing calls; see canvas.rs
-    v.push(("__cv", |_, a, ctx| {
+    v.push(("__cv", |ctx, _, a| {
         let mut n = [0.0f64; 16];
-        let count = a.len().saturating_sub(2).min(16);
+        let count = a.n.saturating_sub(2).min(16);
         for (i, x) in n[..count].iter_mut().enumerate() {
-            *x = a[i + 2].to_number(ctx)?;
+            *x = ctx.to_num(a.get(i + 2))?;
         }
-        Ok(crate::canvas::op(number(a, 0, ctx)? as u64, number(a, 1, ctx)? as u32, &n[..count]).map_or(JsValue::undefined(), JsValue::from))
+        Ok(crate::canvas::op(number(a, 0, ctx)? as u64, number(a, 1, ctx)? as u32, &n[..count]).map_or(UNDEFINED, Value::from))
     }));
     // __cvs(canvas, what, text, numbers...) -> what scripts read back, or null
-    v.push(("__cvs", |_, a, ctx| {
+    v.push(("__cvs", |ctx, _, a| {
         let text = str_arg(a, 2, ctx)?;
-        let n: Vec<f64> = a.iter().skip(3).map(|v| v.to_number(ctx)).collect::<JsResult<_>>()?;
+        let n: Vec<f64> = numbers(a, 3, ctx)?;
         let (key, code) = (number(a, 0, ctx)? as u64, number(a, 1, ctx)? as u32);
         let got = host(|h| crate::canvas::say(key, code, &text, &n, h.fonts()));
-        Ok(got.map_or(JsValue::null(), |t| s(&t)))
+        Ok(got.map_or(NULL, |t| s(&t, ctx)))
     }));
     // __cvDraw(canvas, from a canvas?, source, numbers...): draw a picture; false if there is none
-    v.push(("__cvDraw", |_, a, ctx| {
-        let n: Vec<f64> = a.iter().skip(3).map(|v| v.to_number(ctx)).collect::<JsResult<_>>()?;
+    v.push(("__cvDraw", |ctx, _, a| {
+        let n: Vec<f64> = numbers(a, 3, ctx)?;
         let Some(img) = picture(a, 1, ctx)? else { return Ok(false.into()) };
         crate::canvas::draw(number(a, 0, ctx)? as u64, img, &n);
         Ok(true.into())
     }));
     // __cvPattern(canvas, stroke?, from a canvas?, source, repeat x, repeat y, matrix...)
-    v.push(("__cvPattern", |_, a, ctx| {
-        let n: Vec<f64> = a.iter().skip(6).map(|v| v.to_number(ctx)).collect::<JsResult<_>>()?;
+    v.push(("__cvPattern", |ctx, _, a| {
+        let n: Vec<f64> = numbers(a, 6, ctx)?;
         let Some(img) = picture(a, 2, ctx)? else { return Ok(false.into()) };
-        crate::canvas::pattern(number(a, 0, ctx)? as u64, number(a, 1, ctx)? as usize, img, (a[4].to_boolean(), a[5].to_boolean()), &n);
+        crate::canvas::pattern(number(a, 0, ctx)? as u64, number(a, 1, ctx)? as usize, img, (ctx.truthy(a.get(4)), ctx.truthy(a.get(5))), &n);
         Ok(true.into())
     }));
     // __cvRead(canvas, x, y, w, h) -> ArrayBuffer, or null when the page may not look
-    v.push(("__cvRead", |_, a, ctx| {
+    v.push(("__cvRead", |ctx, _, a| {
         let key = number(a, 0, ctx)? as u64;
         if !crate::canvas::readable(key) {
-            return Ok(JsValue::null());
+            return Ok(NULL);
         }
         let n = [number(a, 1, ctx)?, number(a, 2, ctx)?, number(a, 3, ctx)?, number(a, 4, ctx)?];
-        buffer(&crate::canvas::read(key, n[0] as i64, n[1] as i64, n[2] as usize, n[3] as usize), ctx)
+        Ok(buffer(crate::canvas::read(key, n[0] as i64, n[1] as i64, n[2] as usize, n[3] as usize), ctx))
     }));
     // __cvWrite(canvas, ArrayBuffer, w, x, y, left, top, right, bottom)
-    v.push(("__cvWrite", |_, a, ctx| {
-        let Some(data) = a.get(1).and_then(|v| v.as_object()) else { return Ok(JsValue::undefined()) };
-        let n: Vec<i64> = a.iter().skip(2).map(|v| v.to_number(ctx).map(|n| n as i64)).collect::<JsResult<_>>()?;
-        let data = boa_engine::object::builtins::JsArrayBuffer::from_object(data.clone())?;
-        if let Some(d) = data.data() {
-            crate::canvas::write(number(a, 0, ctx)? as u64, &d, n[0] as usize, n[1], n[2], (n[3], n[4], n[5], n[6]));
+    v.push(("__cvWrite", |ctx, _, a| {
+        let Some(data) = a.get(1).to_obj().and_then(|o| o.buffer()) else { return Ok(UNDEFINED) };
+        let key = number(a, 0, ctx)? as u64;
+        let n: Vec<i64> = numbers(a, 2, ctx)?.into_iter().map(|n| n as i64).collect();
+        if let [w, x, y, left, top, right, bottom] = n[..] {
+            crate::canvas::write(key, &data.bytes, w as usize, x, y, (left, top, right, bottom));
         }
-        Ok(JsValue::undefined())
+        Ok(UNDEFINED)
     }));
     // __cvEncode(canvas, type, quality) -> [type, ArrayBuffer], null when there is nothing to
     // encode, false when the page may not look
-    v.push(("__cvEncode", |_, a, ctx| {
+    v.push(("__cvEncode", |ctx, _, a| {
         let key = number(a, 0, ctx)? as u64;
         if !crate::canvas::readable(key) {
             return Ok(false.into());
         }
         let (kind, quality) = (str_arg(a, 1, ctx)?, number(a, 2, ctx)?);
         match crate::canvas::encode(key, &kind, quality) {
-            Some((kind, bytes)) if a.get(3).is_some_and(|v| v.to_boolean()) => Ok(s(&format!("data:{kind};base64,{}", crate::socket::base64(&bytes)))),
+            Some((kind, bytes)) if ctx.truthy(a.get(3)) => Ok(s(&format!("data:{kind};base64,{}", crate::socket::base64(&bytes)), ctx)),
             Some((kind, bytes)) => {
-                let b = buffer(&bytes, ctx)?;
-                Ok(JsArray::from_iter([s(kind), b], ctx).into())
+                let b = buffer(bytes, ctx);
+                Ok(array([s(kind, ctx), b], ctx))
             }
-            None => Ok(JsValue::null()),
+            None => Ok(NULL),
         }
     }));
     // __cvDecode(canvas, bytes) -> [w, h]: put a picture file on a new surface
-    v.push(("__cvDecode", |_, a, ctx| {
+    v.push(("__cvDecode", |ctx, _, a| {
         let key = number(a, 0, ctx)?;
         let bytes = bytes_arg(a, 1, ctx)?;
-        let Some(img) = std::panic::catch_unwind(|| crate::page::decode_image(&bytes)).ok().flatten() else { return Ok(JsValue::null()) };
+        let Some(img) = std::panic::catch_unwind(|| crate::page::decode_image(&bytes)).ok().flatten() else { return Ok(NULL) };
         let (w, h) = img.natural();
         let (w, h) = (w.round(), h.round());
         crate::canvas::op(key as u64, 0, &[w as f64, h as f64]);
         crate::canvas::draw(key as u64, Rc::new(img), &[0.0, 0.0]);
-        Ok(JsArray::from_iter([JsValue::from(w), JsValue::from(h)], ctx).into())
+        Ok(array([Value::from(w as f64), Value::from(h as f64)], ctx))
     }));
     // __settleImages(): wait for every image asked for
     v.push(("__settleImages", |_, _, _| {
         crate::loads::settle_images();
-        Ok(JsValue::undefined())
+        Ok(UNDEFINED)
     }));
     // __module(code, address) -> a promise for the module having run
-    v.push(("__module", |_, a, ctx| {
+    v.push(("__module", |ctx, _, a| {
         let (code, at) = (str_arg(a, 0, ctx)?, str_arg(a, 1, ctx)?);
         let url = Url::parse(&at).unwrap_or_else(|_| base());
-        let Some(loader) = ctx.downcast_module_loader::<crate::modules::Loader>() else { return Ok(JsValue::undefined()) };
         let realm = realm_arg(a, 2, ctx);
-        let m = loader.parse(&realm, &code, &url, ctx)?;
-        Ok(m.load_link_evaluate(ctx).into())
+        within(realm, ctx, |vm| {
+            let run = vm.load_module(url.as_str(), url.as_str(), code.encode_utf16().collect()).and_then(|m| vm.evaluate(&m));
+            run.or_else(|e| {
+                let p = vm.new_promise();
+                vm.reject_promise(p, e);
+                Ok(Value::obj(p))
+            })
+        })
     }));
     // __importMap(json, address, global): the import map of a frame
-    v.push(("__importMap", |_, a, ctx| {
+    v.push(("__importMap", |ctx, _, a| {
         let (json, at) = (str_arg(a, 0, ctx)?, str_arg(a, 1, ctx)?);
         let url = Url::parse(&at).unwrap_or_else(|_| base());
         let realm = realm_arg(a, 2, ctx);
-        if let Some(loader) = ctx.downcast_module_loader::<crate::modules::Loader>() {
-            loader.import_map(&realm, &json, &url).map_err(|e| boa_engine::JsNativeError::syntax().with_message(e))?;
+        let loader = ctx.own.as_ref().and_then(|o| o.downcast_ref::<Rc<crate::modules::Loader>>()).cloned();
+        if let Some(Err(e)) = loader.map(|l| l.import_map(realm, &json, &url)) {
+            return ctx.syntax_err(&e);
         }
-        Ok(JsValue::undefined())
+        Ok(UNDEFINED)
     }));
     // __world() -> the global object of a new world, with language built-ins of its own
-    v.push(("__world", |_, _, ctx| {
-        let realm = ctx.create_realm()?;
-        let was = ctx.enter_realm(realm.clone());
-        let global = ctx.global_object();
-        ctx.enter_realm(was);
-        if !ctx.has_data::<Worlds>() {
-            ctx.insert_data(Worlds::default());
-        }
-        if let Some(w) = ctx.get_data::<Worlds>() {
-            w.0.borrow_mut().push((global.clone(), realm));
-        }
-        Ok(global.into())
+    v.push(("__world", |ctx, _, _| {
+        Ok(Value::obj(ctx.new_realm().global))
     }));
     // __runIn(global, code, address): run a script in a frame's world
-    v.push(("__runIn", |_, a, ctx| {
+    v.push(("__runIn", |ctx, _, a| {
         let (code, at) = (str_arg(a, 1, ctx)?, str_arg(a, 2, ctx)?);
         let realm = realm_arg(a, 0, ctx);
-        let code = without_markers(&code);
-        // Entered for parsing too: the parser notes the script's names in the scope of the current realm.
-        let was = ctx.enter_realm(realm.clone());
-        let out = boa_engine::Script::parse(Source::from_bytes(code.as_bytes()).with_path(std::path::Path::new(&at)), Some(realm), ctx).and_then(|s| s.evaluate(ctx));
-        ctx.enter_realm(was);
-        out
+        within(realm, ctx, |vm| vm.eval(&code, &at))
     }));
     // __dropDoc(id): a frame has gone, or shows something else
-    v.push(("__dropDoc", |_, a, _| {
+    v.push(("__dropDoc", |_, _, a| {
         if let Some(n) = id_arg(a, 0) {
             host(|h| {
                 h.changed_in(n);
@@ -1788,15 +1795,15 @@ fn natives() -> Vec<(&'static str, Native)> {
                 h.dom.frames.remove(&n);
             });
         }
-        Ok(JsValue::undefined())
+        Ok(UNDEFINED)
     }));
     // __urlParse(href, base) -> [href, protocol, username, password, hostname, port, pathname, search, hash, origin] or null
-    v.push(("__urlParse", |_, a, ctx| {
+    v.push(("__urlParse", |ctx, _, a| {
         let href = str_arg(a, 0, ctx)?;
         let base = match a.get(1) {
-            Some(v) if !v.is_null_or_undefined() => match Url::parse(v.to_string(ctx)?.to_std_string_lossy().trim()) {
+            v if !v.is_nullish() => match Url::parse(ctx.to_text(v)?.trim()) {
                 Ok(b) => Some(b),
-                Err(_) => return Ok(JsValue::null()),
+                Err(_) => return Ok(NULL),
             },
             _ => None,
         };
@@ -1804,7 +1811,7 @@ fn natives() -> Vec<(&'static str, Native)> {
             Some(b) => b.join(href.trim()),
             None => Url::parse(href.trim()),
         };
-        let Ok(u) = parsed else { return Ok(JsValue::null()) };
+        let Ok(u) = parsed else { return Ok(NULL) };
         let origin = u.origin().ascii_serialization();
         let parts = [
             u.as_str().to_string(),
@@ -1818,21 +1825,23 @@ fn natives() -> Vec<(&'static str, Native)> {
             u.fragment().filter(|f| !f.is_empty()).map(|f| format!("#{f}")).unwrap_or_default(),
             origin,
         ];
-        Ok(JsArray::from_iter(parts.iter().map(|p| s(p)), ctx).into())
+        Ok(texts(&parts, ctx))
     }));
     // __media(query) -> whether a media query list matches the window
-    v.push(("__media", |_, a, ctx| Ok(JsValue::from(css::media_attr_matches(&str_arg(a, 0, ctx)?)))));
+    v.push(("__media", |ctx, _, a| Ok(Value::from(css::media_attr_matches(&str_arg(a, 0, ctx)?)))));
     // __cssSupports(condition) -> whether an @supports condition holds
-    v.push(("__cssSupports", |_, a, ctx| Ok(JsValue::from(crate::cssx::supports(&css::tokenize(&str_arg(a, 0, ctx)?))))));
+    v.push(("__cssSupports", |ctx, _, a| Ok(Value::from(crate::cssx::supports(&css::tokenize(&str_arg(a, 0, ctx)?))))));
     // __random(n) -> n random bytes as a byte string
-    v.push(("__random", |_, a, ctx| {
-        let n = a.first().map(|v| v.to_number(ctx)).transpose()?.unwrap_or(0.0).clamp(0.0, 65536.0) as usize;
+    v.push(("__random", |ctx, _, a| {
+        let n = or_zero(a, 0, ctx)?.clamp(0.0, 65536.0) as usize;
         let mut buf = vec![0u8; n];
-        ring::rand::SecureRandom::fill(&ring::rand::SystemRandom::new(), &mut buf).map_err(|_| boa_engine::JsNativeError::error().with_message("no source of randomness"))?;
-        Ok(byte_string(&buf))
+        if ring::rand::SecureRandom::fill(&ring::rand::SystemRandom::new(), &mut buf).is_err() {
+            return ctx.type_err("no source of randomness");
+        }
+        Ok(byte_string(&buf, ctx))
     }));
     // __digest(algorithm, bytes) -> the hash as a byte string, or null for an unknown algorithm
-    v.push(("__digest", |_, a, ctx| {
+    v.push(("__digest", |ctx, _, a| {
         let name = str_arg(a, 0, ctx)?.to_ascii_uppercase();
         let data = bytes_arg(a, 1, ctx)?;
         let alg = match name.as_str() {
@@ -1840,13 +1849,13 @@ fn natives() -> Vec<(&'static str, Native)> {
             "SHA-256" => &ring::digest::SHA256,
             "SHA-384" => &ring::digest::SHA384,
             "SHA-512" => &ring::digest::SHA512,
-            _ => return Ok(JsValue::null()),
+            _ => return Ok(NULL),
         };
-        Ok(byte_string(ring::digest::digest(alg, &data).as_ref()))
+        Ok(byte_string(ring::digest::digest(alg, &data).as_ref(), ctx))
     }));
     // __storeGet() -> the JSON text this origin saved with localStorage; __storeSet(json)
-    v.push(("__storeGet", |_, _, _| Ok(s(&host(|h| storage_file(&h.base)).and_then(|f| std::fs::read_to_string(f).ok()).unwrap_or_else(|| "{}".into())))));
-    v.push(("__storeSet", |_, a, ctx| {
+    v.push(("__storeGet", |ctx, _, _| Ok(s(&host(|h| storage_file(&h.base)).and_then(|f| std::fs::read_to_string(f).ok()).unwrap_or_else(|| "{}".into()), ctx))));
+    v.push(("__storeSet", |ctx, _, a| {
         let json = str_arg(a, 0, ctx)?;
         if let Some(f) = host(|h| storage_file(&h.base)) {
             if let Some(dir) = f.parent() {
@@ -1854,12 +1863,12 @@ fn natives() -> Vec<(&'static str, Native)> {
             }
             let _ = std::fs::write(f, json);
         }
-        Ok(JsValue::undefined())
+        Ok(UNDEFINED)
     }));
     // __setUrl(url): the document's address changed without a load (history.pushState, a fragment change)
-    v.push(("__setUrl", |_, a, ctx| {
+    v.push(("__setUrl", |ctx, _, a| {
         let to = str_arg(a, 0, ctx)?;
-        Ok(JsValue::from(host(|h| match h.base.join(to.trim()) {
+        Ok(Value::from(host(|h| match h.base.join(to.trim()) {
             Ok(u) => {
                 h.base = u.clone();
                 h.url_change = Some(u);
@@ -1869,10 +1878,10 @@ fn natives() -> Vec<(&'static str, Native)> {
         })))
     }));
     // __historyGo(delta): ask the window to move through its own history
-    v.push(("__historyGo", |_, a, ctx| {
-        let d = a.first().map(|v| v.to_number(ctx)).transpose()?.unwrap_or(0.0) as i32;
+    v.push(("__historyGo", |ctx, _, a| {
+        let d = or_zero(a, 0, ctx)? as i32;
         host(|h| h.history_go = Some(d));
-        Ok(JsValue::undefined())
+        Ok(UNDEFINED)
     }));
     v
 }
@@ -1881,33 +1890,36 @@ impl Js {
     pub fn new() -> Js {
         let console = CONSOLE.load(std::sync::atomic::Ordering::Relaxed);
         let loader = Rc::new(crate::modules::Loader::default());
-        let mut ctx = Context::builder().module_loader(loader.clone()).build().unwrap_or_default();
+        let mut ctx = Vm::new();
+        ctx.host = Box::new(crate::modules::Names(loader.clone()));
+        ctx.own = Some(Box::new(loader.clone()));
         // A page that never stops looping must not hang the browser.
-        ctx.runtime_limits_mut().set_loop_iteration_limit(200_000_000);
-        ctx.runtime_limits_mut().set_recursion_limit(6000);
-        ctx.runtime_limits_mut().set_stack_size_limit(1 << 20);
+        let begun = Rc::new(Cell::new(Instant::now()));
+        let since = begun.clone();
+        ctx.interrupt = Some(Box::new(move || since.get().elapsed().as_secs() < PATIENCE));
+        let global = ctx.realm.global;
         let profile = std::env::var_os("BROWSER_TRACE").is_some();
         for (name, f) in natives() {
-            let native = if profile {
-                // Time what the page's scripts spend inside the browser, by entry point.
-                NativeFunction::from_copy_closure(move |this, args, ctx| {
-                    let t = Instant::now();
-                    let r = f(this, args, ctx);
-                    let spent = t.elapsed().as_secs_f64();
-                    PROFILE.with(|p| {
-                        let mut p = p.borrow_mut();
-                        let slot = p.entry(name).or_insert((0, 0.0));
-                        slot.0 += 1;
-                        slot.1 += spent;
-                    });
-                    r
-                })
-            } else {
-                NativeFunction::from_fn_ptr(f)
-            };
-            let _ = ctx.register_global_callable(JsString::from(name), 0, native);
+            if !profile {
+                ctx.method_on(global, name, 0, f);
+                continue;
+            }
+            // Time what the page's scripts spend inside the browser, by entry point.
+            let timed = ctx.host_function(name, 0, Rc::new(move |vm, this, args| {
+                let t = Instant::now();
+                let r = f(vm, this, args);
+                let spent = t.elapsed().as_secs_f64();
+                PROFILE.with(|p| {
+                    let mut p = p.borrow_mut();
+                    let slot = p.entry(name).or_insert((0, 0.0));
+                    slot.0 += 1;
+                    slot.1 += spent;
+                });
+                r
+            }));
+            ctx.put_name(global, name, Value::obj(timed), HIDDEN);
         }
-        Js { ctx, loader, console, start: Instant::now(), kept: Default::default(), images: Default::default(), outer: false, linked: HashMap::new(), engines: HashMap::new(), nav: None, scroll_to: None, url_change: None, history_go: None }
+        Js { ctx, begun, loader, console, start: Instant::now(), kept: Default::default(), images: Default::default(), outer: false, linked: HashMap::new(), engines: HashMap::new(), nav: None, scroll_to: None, url_change: None, history_go: None }
     }
 
     /// Run `f` with the DOM made available to scripts. Returns `f`'s result and whether the DOM changed.
@@ -2005,16 +2017,40 @@ impl Js {
     }
 
     pub fn exec(&mut self, src: &str, name: &str) {
-        let src = without_markers(src);
-        if let Err(e) = self.ctx.eval(Source::from_bytes(src.as_bytes())) {
-            self.report(name, &e.to_string());
+        self.begun.set(Instant::now());
+        if let Err(e) = self.ctx.eval(src, name) {
+            self.uncaught(name, e);
         }
         self.jobs();
     }
 
+    /// Do what promises have left to do, and tell of what went wrong unseen.
     fn jobs(&mut self) {
-        if let Err(e) = self.ctx.run_jobs() {
-            self.report("job", &e.to_string());
+        loop {
+            self.ctx.run_jobs();
+            self.ctx.stopping = false;
+            let lost = std::mem::take(&mut self.ctx.uncaught);
+            if lost.is_empty() {
+                break;
+            }
+            for (promise, e) in lost {
+                let handles = [self.ctx.keep(promise), self.ctx.keep(e)];
+                let told = self.function("__uncaught").and_then(|f| self.ctx.call(f, UNDEFINED, &[promise, e]).ok());
+                if told.is_none() {
+                    self.uncaught("job", e);
+                }
+                for h in handles {
+                    self.ctx.release(h);
+                }
+            }
+        }
+    }
+
+    fn uncaught(&mut self, origin: &str, e: Value) {
+        self.ctx.stopping = false;
+        if self.console {
+            let text = self.ctx.describe(e);
+            self.report(origin, &text);
         }
     }
 
@@ -2024,49 +2060,57 @@ impl Js {
         }
     }
 
+    /// Text as a value to call a function with.
+    fn s(&mut self, text: &str) -> Value {
+        self.ctx.str(text)
+    }
+
+    fn function(&mut self, name: &str) -> Option<Value> {
+        let global = self.ctx.realm.global;
+        self.ctx.get_name(global, name).ok().filter(|f| f.is_callable())
+    }
+
     /// Call a function on the global object by name.
-    pub fn call(&mut self, name: &str, args: &[JsValue]) -> JsValue {
-        let global = self.ctx.global_object();
-        let out = match global.get(JsString::from(name), &mut self.ctx) {
-            Ok(f) => match f.as_callable() {
-                Some(f) => f.call(&JsValue::undefined(), args, &mut self.ctx),
-                None => Ok(JsValue::undefined()),
-            },
-            Err(e) => Err(e),
-        };
-        let out = out.unwrap_or_else(|e| {
-            self.report(name, &e.to_string());
-            JsValue::undefined()
+    pub fn call(&mut self, name: &str, args: &[Value]) -> Value {
+        self.begun.set(Instant::now());
+        let Some(f) = self.function(name) else { return UNDEFINED };
+        let out = self.ctx.call(f, UNDEFINED, args).unwrap_or_else(|e| {
+            self.uncaught(name, e);
+            UNDEFINED
         });
+        // The jobs may well collect garbage, of which this is no part.
+        let handle = self.ctx.keep(out);
         self.jobs();
+        self.ctx.release(handle);
         out
     }
 
     /// Run a script from the page's markup, and tell its element how that went.
     pub fn run_page_script(&mut self, script: &crate::page::PageScript) {
         use crate::page::ScriptKind;
-        let node = JsValue::from(script.node as f64);
+        let node = Value::from(script.node as f64);
         let Some(code) = &script.code else {
             self.report(script.url.as_str(), "could not be fetched");
-            self.call("__scriptDone", &[node, JsValue::from(false)]);
+            self.call("__scriptDone", &[node, Value::from(false)]);
             return;
         };
         match script.kind {
             ScriptKind::ImportMap => {
                 let base = base();
-                if let Err(e) = self.loader.import_map(self.ctx.realm(), code, &base) {
+                if let Err(e) = self.loader.import_map(self.ctx.realm, code, &base) {
                     self.report("import map", &e);
                 }
             }
             ScriptKind::Module => {
-                self.call("__runModule", &[node, s(code), s(script.url.as_str())]);
+                let (code, at) = (self.s(code), self.s(script.url.as_str()));
+                self.call("__runModule", &[node, code, at]);
             }
             ScriptKind::Classic => {
-                self.call("__setCurrentScript", &[node.clone()]);
+                self.call("__setCurrentScript", &[node]);
                 self.exec(code, if script.external { script.url.as_str() } else { "inline script" });
-                self.call("__setCurrentScript", &[JsValue::null()]);
+                self.call("__setCurrentScript", &[NULL]);
                 if script.external {
-                    self.call("__scriptDone", &[node, JsValue::from(true)]);
+                    self.call("__scriptDone", &[node, Value::from(true)]);
                 }
             }
         }
@@ -2083,7 +2127,8 @@ impl Js {
     pub fn content_script(&mut self, inj: &crate::ext::Injection) {
         if !(inj.js_start.is_empty() && inj.js_end.is_empty()) {
             let e = &inj.ext;
-            self.call("__content", &[s(&e.id), s(&e.manifest), s(&e.messages), s(&inj.js_start), s(&inj.js_end), s(&e.name)]);
+            let args = [&e.id, &e.manifest, &e.messages, &inj.js_start, &inj.js_end, &e.name].map(|t| self.s(t));
+            self.call("__content", &args);
         }
     }
 
@@ -2101,12 +2146,14 @@ impl Js {
     /// Run the timers that are due, for at most a few milliseconds. Returns how long until the
     /// next one, in ms, or None when no timer is waiting.
     pub fn pump(&mut self) -> Option<f64> {
-        self.call("__pump", &[]).as_number().filter(|d| *d >= 0.0)
+        Some(self.call("__pump", &[])).filter(|v| v.is_num()).map(|v| v.as_num()).filter(|d| *d >= 0.0)
     }
 
     /// Deliver an input event to a node. Returns false when the page cancelled the default action.
     pub fn input(&mut self, kind: &str, node: Option<NodeId>, x: f32, y: f32, detail: &str, mods: u32) -> bool {
-        self.call("__input", &[s(kind), opt_id(node), JsValue::from(x as f64), JsValue::from(y as f64), s(detail), JsValue::from(mods)]).to_boolean()
+        let (kind, detail) = (self.s(kind), self.s(detail));
+        let go = self.call("__input", &[kind, opt_id(node), Value::from(x as f64), Value::from(y as f64), detail, Value::from(mods)]);
+        self.ctx.truthy(go)
     }
 
     /// Fire DOMContentLoaded and load, then run timers in virtual time until
@@ -2122,9 +2169,15 @@ impl Js {
         let mut last = 0.0;
         while t.elapsed().as_secs_f64() * 1000.0 < wall_ms {
             let step = Instant::now();
-            let Some(now) = self.call("__tick", &[]).as_number() else { break };
+            let now = self.call("__tick", &[]);
+            if !now.is_num() {
+                break;
+            }
+            let now = now.as_num();
             if step.elapsed().as_millis() > 200 && std::env::var_os("BROWSER_TRACE").is_some() {
-                eprintln!("[trace] a step of {} ms at {now:.0}, {:.0} ms after load: {}", step.elapsed().as_millis(), t.elapsed().as_secs_f64() * 1000.0, self.call("__lastStep", &[]).to_string(&mut self.ctx).map(|s| s.to_std_string_lossy()).unwrap_or_default());
+                let last_step = self.call("__lastStep", &[]);
+                let last_step = self.ctx.describe(last_step);
+                eprintln!("[trace] a step of {} ms at {now:.0}, {:.0} ms after load: {}", step.elapsed().as_millis(), t.elapsed().as_secs_f64() * 1000.0, last_step);
             }
             if host(|h| std::mem::take(&mut h.dirty)) {
                 changed = true;
@@ -2141,9 +2194,10 @@ impl Js {
 
     /// The value of an expression, as text.
     pub fn ask(&mut self, code: &str) -> String {
-        match self.ctx.eval(Source::from_bytes(code.as_bytes())) {
-            Ok(v) => v.to_string(&mut self.ctx).map(|s| s.to_std_string_lossy()).unwrap_or_default(),
-            Err(e) => format!("eval error: {e}"),
+        self.begun.set(Instant::now());
+        match self.ctx.eval(code, "eval") {
+            Ok(v) => self.ctx.to_text(v).unwrap_or_default(),
+            Err(e) => format!("eval error: {}", self.ctx.describe(e)),
         }
     }
 }
