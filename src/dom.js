@@ -2,7 +2,7 @@
 (function (g) {
   const N = {};
   for (const k of ['type', 'name', 'parent', 'children', 'data', 'setData', 'text', 'getAttr', 'setAttr', 'removeAttr', 'attrNames',
-    'create', 'insert', 'remove', 'clone', 'parse', 'serialize', 'query', 'matches', 'log', 'now', 'env', 'resolve', 'fetch', 'computed', 'loadDoc', 'checked', 'setChecked', 'doctype', 'ns', 'parseDoc', 'setSheet', 'navigate', 'scrollTo']) {
+    'create', 'insert', 'remove', 'clone', 'parse', 'serialize', 'query', 'matches', 'log', 'now', 'env', 'resolve', 'fetch', 'computed', 'loadDoc', 'checked', 'setChecked', 'doctype', 'ns', 'parseDoc', 'setSheet', 'navigate', 'scrollTo', 'extGet', 'extSet']) {
     N[k] = g['__' + k];
     try { delete g['__' + k]; } catch (e) { /* stays as a harmless global */ }
   }
@@ -1878,6 +1878,97 @@
     if (!go && was !== null) el.checked = was;
     return go;
   };
+  // ---------------------------------------------------------------- extensions
+  // The `chrome` / `browser` object a content script sees, one per extension.
+  const extApis = new Map();
+  function extensionApi(id, manifestText, messagesText) {
+    if (extApis.has(id)) return extApis.get(id);
+    let manifest = {}, messages = {};
+    try { manifest = JSON.parse(manifestText); messages = JSON.parse(messagesText); } catch (e) { report(e); }
+    const lastError = { value: undefined };
+    // Chrome's API takes a callback; Firefox's (and Chrome's from Manifest V3) returns a promise. Both work here.
+    const answer = (cb, value) => { if (typeof cb === 'function') { addTimer(() => cb(value), 0, [], false); return undefined; } return Promise.resolve(value); };
+    const event = () => { const fns = []; return { addListener(f) { if (!fns.includes(f)) fns.push(f); }, removeListener(f) { const i = fns.indexOf(f); if (i >= 0) fns.splice(i, 1); }, hasListener(f) { return fns.includes(f); }, _fns: fns }; };
+    const changed = event();
+    const area = (name) => {
+      const read = () => { try { return JSON.parse(N.extGet(id))[name] || {}; } catch (e) { return {}; } };
+      const write = (data, changes) => {
+        let all = {};
+        try { all = JSON.parse(N.extGet(id)); } catch (e) { /* start afresh */ }
+        all[name] = data;
+        N.extSet(id, JSON.stringify(all));
+        if (Object.keys(changes).length) for (const f of changed._fns.slice()) { try { f(changes, name); } catch (e) { report(e); } }
+      };
+      return {
+        get(keys, cb) {
+          if (typeof keys === 'function') { cb = keys; keys = null; }
+          const data = read(), out = {};
+          if (keys === null || keys === undefined) Object.assign(out, data);
+          else if (typeof keys === 'string') { if (keys in data) out[keys] = data[keys]; }
+          else if (Array.isArray(keys)) { for (const k of keys) if (k in data) out[k] = data[k]; }
+          else for (const k in keys) out[k] = k in data ? data[k] : keys[k];
+          return answer(cb, out);
+        },
+        set(items, cb) {
+          const data = read(), changes = {};
+          for (const k in items) { changes[k] = { oldValue: data[k], newValue: items[k] }; data[k] = items[k]; }
+          write(data, changes);
+          return answer(cb);
+        },
+        remove(keys, cb) {
+          const data = read(), changes = {};
+          for (const k of [].concat(keys)) if (k in data) { changes[k] = { oldValue: data[k] }; delete data[k]; }
+          write(data, changes);
+          return answer(cb);
+        },
+        clear(cb) { const data = read(), changes = {}; for (const k in data) changes[k] = { oldValue: data[k] }; write({}, changes); return answer(cb); },
+        getBytesInUse(keys, cb) { return answer(typeof keys === 'function' ? keys : cb, JSON.stringify(read()).length); },
+        onChanged: event(),
+      };
+    };
+    const scheme = manifest.browser_specific_settings || manifest.applications ? 'moz-extension' : 'chrome-extension';
+    const api = {
+      runtime: {
+        id,
+        get lastError() { return lastError.value; },
+        getURL(path) { return scheme + '://' + id + '/' + String(path).replace(/^\//, ''); },
+        getManifest() { return JSON.parse(manifestText); },
+        // There is no background context yet: messages have no receiver.
+        sendMessage(...a) { const cb = typeof a[a.length - 1] === 'function' ? a[a.length - 1] : null; return answer(cb, undefined); },
+        connect() { return { name: '', postMessage() {}, disconnect() {}, onMessage: event(), onDisconnect: event() }; },
+        onMessage: event(), onConnect: event(), onInstalled: event(), onStartup: event(),
+      },
+      storage: { local: area('local'), sync: area('sync'), session: area('session'), managed: area('managed'), onChanged: changed },
+      i18n: {
+        getMessage(name, subs) {
+          const key = Object.keys(messages).find((k) => lower(k) === lower(String(name)));
+          if (!key) return '';
+          subs = subs === undefined ? [] : [].concat(subs);
+          return String(messages[key].message || '').replace(/\$(\d)/g, (m, n) => (subs[n - 1] === undefined ? '' : subs[n - 1])).replace(/\$\$/g, '$');
+        },
+        getUILanguage() { return 'en-US'; },
+        getAcceptLanguages(cb) { return answer(cb, ['en-US', 'en']); },
+      },
+      extension: { getURL(path) { return api.runtime.getURL(path); }, inIncognitoContext: false },
+    };
+    extApis.set(id, api);
+    return api;
+  }
+  // Run an extension's content scripts: the document_start part now, the rest when __contentEnd is
+  // called. Both parts are one function body, so they share top-level declarations with each other
+  // and keep them out of the page's globals.
+  const waiting = [];
+  const Generator = Object.getPrototypeOf(function* () {}).constructor;
+  g.__content = function (id, manifestText, messagesText, start, end, name) {
+    const api = extensionApi(id, manifestText, messagesText);
+    const step = (run) => { try { run.next(); } catch (e) { console.error('[extension ' + name + ']'); report(e); } };
+    try {
+      const run = new Generator('chrome', 'browser', start + '\n;yield;\n' + end).call(g, api, api);
+      step(run);
+      waiting.push(() => step(run));
+    } catch (e) { console.error('[extension ' + name + ']'); report(e); }
+  };
+  g.__contentEnd = function () { for (const f of waiting.splice(0)) f(); };
   g.__setCurrentScript = function (id) { currentScript = id === null ? null : wrap(id); };
   g.__fireLoad = function () {
     booted = true;

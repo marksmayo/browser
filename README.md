@@ -11,16 +11,16 @@ repository. It runs on Windows, macOS and Linux as a single small executable.
 ## Podium
 
 <table>
-<tr><td align="center" valign="bottom"><br><br>🥈<br><b>Edge</b><br>61 gold, 6 silver, 1 bronze</td><td align="center" valign="bottom">🥇<br><b>Chrome</b><br>62 gold, 27 silver, 9 bronze<br><br></td><td align="center" valign="bottom"><br><br><br>🥉<br><b>Firefox</b><br>58 gold, 14 silver, 26 bronze</td></tr>
+<tr><td align="center" valign="bottom"><br><br>🥈<br><b>Edge</b><br>62 gold, 7 silver, 1 bronze</td><td align="center" valign="bottom">🥇<br><b>Chrome</b><br>63 gold, 28 silver, 9 bronze<br><br></td><td align="center" valign="bottom"><br><br><br>🥉<br><b>Firefox</b><br>59 gold, 15 silver, 26 bronze</td></tr>
 <tr><td align="center">2nd</td><td align="center">1st</td><td align="center">3rd</td></tr>
 </table>
 
 | Place | Browser | 🥇 Gold | 🥈 Silver | 🥉 Bronze | Total |
 |---:|---|---:|---:|---:|---:|
-| 1 | Chrome | 62 | 27 | 9 | 98 |
-| 2 | Edge | 61 | 6 | 1 | 68 |
-| 3 | Firefox | 58 | 14 | 26 | 98 |
-| 4 | browser (ours) | 40 | 15 | 0 | 55 |
+| 1 | Chrome | 63 | 28 | 9 | 100 |
+| 2 | Edge | 62 | 7 | 1 | 70 |
+| 3 | Firefox | 59 | 15 | 26 | 100 |
+| 4 | browser (ours) | 40 | 17 | 0 | 57 |
 
 Standings are ordered by golds, then silvers, then bronzes.
 
@@ -111,6 +111,10 @@ Ranked on results from the CI run (Linux, Windows, macOS; averaged where an even
 | WebAssembly |  | 🥇 | 🥇 | 🥇 |  |
 | Modern ECMAScript (ES2015 and later) | 🥈 | 🥇 | 🥇 | 🥇 | Ours: the Boa interpreter passes most, not all, of the test262 suite |
 | Scripts keep running after load (timers, input events) | 🥈 | 🥇 | 🥇 | 🥇 | Ours: timers, clicks, keys, scroll and resize reach the page in the window; no hover, focus or typing into fields yet |
+| **Browser** | | | | | |
+| Extensions (WebExtensions) | 🥈 | 🥇 | 🥇 | 🥇 | Ours: content scripts, injected styles, storage and i18n; no background scripts, toolbar buttons or request blocking yet |
+| Installs both Chrome (.crx) and Firefox (.xpi) extension packages | 🥈 | 🥈 | 🥈 | 🥈 | Chrome and Edge take Chrome packages, Firefox takes its own; ours unpacks both but runs only the parts listed above |
+| **Scripting** | | | | | |
 | ES modules and dynamic import |  | 🥇 | 🥇 | 🥇 |  |
 | Web Workers and Service Workers |  | 🥇 | 🥇 | 🥇 |  |
 | Fetch, XMLHttpRequest and WebSockets | 🥈 | 🥇 | 🥇 | 🥇 | Ours: XMLHttpRequest only |
@@ -210,6 +214,21 @@ cargo build --release
 
 ![The browser window](docs/window.png)
 
+### Extensions
+
+Chrome packages (`.crx`, `.zip` or an unpacked folder) and Firefox packages (`.xpi`) both load:
+
+```sh
+./target/release/browser --install-extension=examples/extensions/reading-mode   # keep it in the profile
+./target/release/browser --load-extension=some-addon.xpi https://example.com    # this run only
+./target/release/browser --list-extensions
+./target/release/browser --remove-extension=ID
+```
+
+`about:extensions` lists what is loaded. So far an extension's content scripts and styles run on the
+pages its match patterns cover, with `chrome.*` / `browser.*` `storage`, `i18n` and `runtime.getURL`;
+background scripts, toolbar buttons and request blocking are still to come (see [ROADMAP.md](ROADMAP.md)).
+
 In the window: `Ctrl+L` focuses the address bar, `Ctrl+T` / `Ctrl+W` open and close tabs, `Ctrl+Tab`
 switches between them, `Alt+Left` / `Alt+Right` go back and forward, `F5`
 reloads, and the mouse wheel, arrow keys, `PageUp` / `PageDown`, `Home` and `End` scroll.
@@ -239,6 +258,7 @@ python scripts/podium.py         # rebuild the podium from results/*.json
 | `src/xml.rs` | Strict, namespace-aware XML parser (XHTML and SVG documents) |
 | `src/js.rs` | JavaScript: the [Boa](https://boajs.dev) engine and the native DOM primitives it calls |
 | `src/dom.js` | The DOM API itself (nodes, events, traversal, ranges, timers, style sheets, SVG interfaces), written in JavaScript on those primitives |
+| `src/ext.rs` | Extensions: `.crx` / `.xpi` unpacking, manifests, match patterns, the installed set |
 | `src/shell.rs` | Window: tabs, toolbar, address bar, scrolling and navigation |
 
 Layout, style and painting are written from scratch. JavaScript is the one borrowed part: it runs in Boa,

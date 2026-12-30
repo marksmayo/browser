@@ -33,6 +33,8 @@
     {"category": "Scripting", "event": "WebAssembly", "ours": "none", "chrome": "gold", "firefox": "gold", "edge": "gold"},
     {"category": "Scripting", "event": "Modern ECMAScript (ES2015 and later)", "ours": "silver", "chrome": "gold", "firefox": "gold", "edge": "gold", "note": "Ours: the Boa interpreter passes most, not all, of the test262 suite"},
     {"category": "Scripting", "event": "Scripts keep running after load (timers, input events)", "ours": "silver", "chrome": "gold", "firefox": "gold", "edge": "gold", "note": "Ours: timers, clicks, keys, scroll and resize reach the page in the window; no hover, focus or typing into fields yet"},
+    {"category": "Browser", "event": "Extensions (WebExtensions)", "ours": "silver", "chrome": "gold", "firefox": "gold", "edge": "gold", "note": "Ours: content scripts, injected styles, storage and i18n; no background scripts, toolbar buttons or request blocking yet"},
+    {"category": "Browser", "event": "Installs both Chrome (.crx) and Firefox (.xpi) extension packages", "ours": "silver", "chrome": "silver", "firefox": "silver", "edge": "silver", "note": "Chrome and Edge take Chrome packages, Firefox takes its own; ours unpacks both but runs only the parts listed above"},
     {"category": "Scripting", "event": "ES modules and dynamic import", "ours": "none", "chrome": "gold", "firefox": "gold", "edge": "gold"},
     {"category": "Scripting", "event": "Web Workers and Service Workers", "ours": "none", "chrome": "gold", "firefox": "gold", "edge": "gold"},
     {"category": "Scripting", "event": "Fetch, XMLHttpRequest and WebSockets", "ours": "silver", "chrome": "gold", "firefox": "gold", "edge": "gold", "note": "Ours: XMLHttpRequest only"},

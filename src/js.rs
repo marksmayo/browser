@@ -643,6 +643,12 @@ fn natives() -> Vec<(&'static str, Native)> {
             _ => JsValue::undefined(),
         }))
     }));
+    // __extGet(id) -> JSON text saved by an extension, __extSet(id, text)
+    v.push(("__extGet", |_, a, ctx| Ok(s(&crate::ext::stored(&str_arg(a, 0, ctx)?)))));
+    v.push(("__extSet", |_, a, ctx| {
+        crate::ext::store(&str_arg(a, 0, ctx)?, &str_arg(a, 1, ctx)?);
+        Ok(JsValue::undefined())
+    }));
     v.push(("__navigate", |_, a, ctx| {
         let to = str_arg(a, 0, ctx)?;
         host(|h| h.nav = h.base.join(to.trim()).ok());
@@ -839,6 +845,20 @@ impl Js {
         self.call("__setCurrentScript", &[JsValue::from(node as f64)]);
         self.exec(src, name);
         self.call("__setCurrentScript", &[JsValue::null()]);
+    }
+
+    /// Run an extension's content script for this page.
+    /// Start an extension's content scripts for this page: the `document_start` part runs now, the
+    /// rest when `content_scripts_end` is called.
+    pub fn content_script(&mut self, inj: &crate::ext::Injection) {
+        if !(inj.js_start.is_empty() && inj.js_end.is_empty()) {
+            let e = &inj.ext;
+            self.call("__content", &[s(&e.id), s(&e.manifest), s(&e.messages), s(&inj.js_start), s(&inj.js_end), s(&e.name)]);
+        }
+    }
+
+    pub fn content_scripts_end(&mut self) {
+        self.call("__contentEnd", &[]);
     }
 
     /// Fire DOMContentLoaded and load, then switch timers to the real clock: the page stays alive

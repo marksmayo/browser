@@ -42,6 +42,8 @@ pub struct Page {
     image_cache: HashMap<String, Option<Rc<Image>>>,
     /// Linked stylesheets by URL, for the same reason.
     sheet_cache: HashMap<String, Vec<Rc<Stylesheet>>>,
+    /// Styles added by extensions.
+    ext_sheets: Vec<Rc<Stylesheet>>,
     /// Scroll position and viewport last reported to scripts.
     told: (f32, f32, f32),
     /// Where a script asked the window to go.
@@ -100,6 +102,7 @@ impl Page {
     fn fetch(url: &Url, net: &mut Net, fonts: &mut Fonts, vw: f32, vh: f32, live: bool) -> Page {
         let t = Instant::now();
         let (html, final_url) = match net.fetch(url) {
+            Ok(_) if url.as_str() == "about:extensions" => (crate::ext::about_page(), url.clone()),
             Ok(r) => {
                 let text = decode_text(&r.bytes, &r.content_type);
                 if r.content_type.starts_with("text/plain") {
@@ -132,7 +135,14 @@ impl Page {
         let t = Instant::now();
         let mut dom = crate::html::parse(html);
         timing.parse_ms = ms(t);
-        let (script_ms, js) = run_scripts(&mut dom, url, net, vw, vh, live);
+        let injections = crate::ext::for_url(url);
+        let mut ext_sheets = Vec::new();
+        for inj in &injections {
+            for css in &inj.css {
+                load_sheet(css, url, net, &mut ext_sheets, 0);
+            }
+        }
+        let (script_ms, js) = run_scripts(&mut dom, url, net, vw, vh, live, &injections);
         timing.script_ms = script_ms;
         let mut page = Page {
             url: url.clone(),
@@ -151,6 +161,7 @@ impl Page {
             js,
             image_cache: HashMap::new(),
             sheet_cache: HashMap::new(),
+            ext_sheets,
             told: (0.0, vw, vh),
             pending_nav: None,
             pending_scroll: None,
@@ -288,6 +299,7 @@ impl Page {
         self.timing.parse_ms += ms(t) - sub_ms;
         self.base = base;
         self.title = title;
+        sheets.extend(self.ext_sheets.iter().cloned());
         self.sheets = sheets;
         self.images = images;
         self.root = None;
@@ -385,7 +397,7 @@ impl Page {
 
 /// Run the document's scripts, then its load handlers and timers. Returns the time spent, in ms.
 /// Pages without scripts never start the JavaScript engine.
-fn run_scripts(dom: &mut Dom, url: &Url, net: &mut Net, vw: f32, vh: f32, live: bool) -> (f64, Option<crate::js::Js>) {
+fn run_scripts(dom: &mut Dom, url: &Url, net: &mut Net, vw: f32, vh: f32, live: bool, injections: &[crate::ext::Injection]) -> (f64, Option<crate::js::Js>) {
     let mut scripts = Vec::new();
     let mut handlers = false;
     for n in dom.descendants(Dom::ROOT) {
@@ -409,16 +421,21 @@ fn run_scripts(dom: &mut Dom, url: &Url, net: &mut Net, vw: f32, vh: f32, live: 
             None => scripts.push((n, dom.text_content(n), "inline script".to_string())),
         }
     }
-    if scripts.is_empty() && !handlers && crate::js::EVAL.lock().map(|e| e.is_none()).unwrap_or(true) {
+    let injected = injections.iter().any(|i| !(i.js_start.is_empty() && i.js_end.is_empty()));
+    if scripts.is_empty() && !handlers && !injected && crate::js::EVAL.lock().map(|e| e.is_none()).unwrap_or(true) {
         return (0.0, None);
     }
     let t = Instant::now();
     let mut js = crate::js::Js::new();
     js.enter(dom, net, url, (vw, vh), |js| {
         js.boot();
+        for inj in injections {
+            js.content_script(inj);
+        }
         for (node, src, name) in &scripts {
             js.run_script(*node, src, name);
         }
+        js.content_scripts_end();
         if live {
             js.go_live();
             js.pump();

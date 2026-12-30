@@ -19,16 +19,20 @@ Status words: **done** (shipped and tested), **partial** (works for common cases
 ## 2. Extensions (Chrome and Firefox)
 
 Goal: install and run both Chrome extensions (`.crx`, Manifest V3) and Firefox add-ons (`.xpi`),
-which share the WebExtensions model. Not started. It depends on several items in section 3
-(scripts running after load, storage, fetch, messaging), so those come first.
+which share the WebExtensions model. Steps 1 to 3 are in (see `src/ext.rs` and
+`examples/extensions/reading-mode`); the rest is not started.
 
-1. **Package loading.** Unpack `.crx` (v3 header, then zip) and `.xpi` (zip); read `manifest.json`;
-   accept both Manifest V2 and V3 keys and Firefox's `browser_specific_settings`. Also load an
-   unpacked folder for development.
-2. **Extension store on disk.** Per-profile folder, enabled/disabled state, an `about:extensions`
-   page to add, remove and toggle.
-3. **Content scripts.** Match patterns, `run_at` (document_start, document_end, document_idle),
-   injected CSS, and an isolated JavaScript world per extension that shares the page's DOM.
+1. **Package loading: done.** Unpacks `.crx` (version 2 and 3 headers), `.xpi`, `.zip` and
+   unpacked folders; reads `manifest.json` (Manifest V2 and V3, comments, `__MSG_` names,
+   Firefox's `browser_specific_settings`). Left: checking package signatures.
+2. **Extension store on disk: partial.** Profile folder with `--install-extension`,
+   `--remove-extension`, `--list-extensions`, `--load-extension`, and a read-only
+   `about:extensions`. Left: enable/disable, and adding or removing from that page.
+3. **Content scripts: partial.** Match patterns, `exclude_matches`, injected CSS, `document_start`
+   versus later, and `chrome.*` / `browser.*` with `storage` (kept on disk), `i18n`, `runtime.getURL`
+   and `getManifest`. Left: a truly isolated world (declarations are private, but the global
+   object is shared with the page), `document_start` before the document is parsed, `all_frames`,
+   `include_globs`, and `runtime.sendMessage` reaching a background context.
 4. **Background context.** Service worker (Chrome MV3) and event page or background scripts
    (Firefox, MV2), each in its own JavaScript context with its own lifetime.
 5. **API surface, both namespaces.** `chrome.*` with callbacks and promises, and `browser.*` with

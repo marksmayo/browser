@@ -118,6 +118,10 @@ impl Net {
                 }
                 Ok(Resource { bytes, content_type, url: final_url })
             }
+            "chrome-extension" | "moz-extension" => match crate::ext::resource(url) {
+                Some(bytes) => Ok(Resource { bytes, content_type: guess_type(url.path()).into(), url: url.clone() }),
+                None => Err(format!("no such extension file: {url}")),
+            },
             other => Err(format!("unsupported URL scheme: {other}")),
         }
     }

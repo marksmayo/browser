@@ -1,0 +1,11 @@
+{
+  "manifest_version": 3,
+  "name": "Reading Mode",
+  "version": "1.0",
+  "description": "Example extension: narrows the text column, marks external links and counts page visits.",
+  "browser_specific_settings": { "gecko": { "id": "reading-mode@browser.example" } },
+  "permissions": ["storage"],
+  "content_scripts": [
+    { "matches": ["<all_urls>"], "css": ["reading.css"], "js": ["reading.js"] }
+  ]
+}

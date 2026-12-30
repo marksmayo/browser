@@ -323,3 +323,98 @@ fn live_page_runs_timers_and_input() {
     page.input(&mut net, "keydown", None, "x", 800.0, 600.0);
     assert_eq!(page.pending_nav.as_ref().map(|u| u.as_str()), Some("https://example.com/next"));
 }
+
+/// A zip archive with stored (uncompressed) entries.
+fn zip_of(files: &[(&str, &str)]) -> Vec<u8> {
+    let (mut out, mut dir) = (Vec::new(), Vec::new());
+    for (name, body) in files {
+        let at = out.len() as u32;
+        let size = (body.len() as u32).to_le_bytes();
+        let nlen = (name.len() as u16).to_le_bytes();
+        out.extend_from_slice(b"PK\x03\x04\x14\0\0\0\0\0\0\0\0\0\0\0\0\0");
+        out.extend_from_slice(&[size, size].concat());
+        out.extend_from_slice(&nlen);
+        out.extend_from_slice(&[0, 0]);
+        out.extend_from_slice(name.as_bytes());
+        out.extend_from_slice(body.as_bytes());
+        dir.extend_from_slice(b"PK\x01\x02\x14\0\x14\0\0\0\0\0\0\0\0\0\0\0\0\0");
+        dir.extend_from_slice(&[size, size].concat());
+        dir.extend_from_slice(&nlen);
+        dir.extend_from_slice(&[0; 12]);
+        dir.extend_from_slice(&at.to_le_bytes());
+        dir.extend_from_slice(name.as_bytes());
+    }
+    let start = out.len() as u32;
+    let n = (files.len() as u16).to_le_bytes();
+    out.extend_from_slice(&dir);
+    out.extend_from_slice(b"PK\x05\x06\0\0\0\0");
+    out.extend_from_slice(&[n, n].concat());
+    out.extend_from_slice(&(dir.len() as u32).to_le_bytes());
+    out.extend_from_slice(&start.to_le_bytes());
+    out.extend_from_slice(&[0, 0]);
+    out
+}
+
+#[test]
+fn extension_packages_and_content_scripts() {
+    use crate::ext::{pattern_matches, Extension};
+    let u = |s: &str| url::Url::parse(s).unwrap();
+    assert!(pattern_matches("<all_urls>", &u("https://a.example/x")));
+    assert!(!pattern_matches("<all_urls>", &u("about:blank")));
+    assert!(pattern_matches("*://*.example.com/*", &u("http://www.example.com/a/b?q=1")));
+    assert!(pattern_matches("*://*.example.com/*", &u("https://example.com/")));
+    assert!(!pattern_matches("*://*.example.com/*", &u("https://badexample.com/")));
+    assert!(!pattern_matches("https://example.com/docs/*", &u("https://example.com/blog/1")));
+    assert!(!pattern_matches("https://*/*", &u("http://example.com/")));
+
+    // A Chrome package: Manifest V3 inside a crx (version 3 header in front of the zip).
+    let manifest = r#"{ // comments are allowed
+        "manifest_version": 3, "name": "__MSG_title__", "version": "1.2", "default_locale": "en",
+        "content_scripts": [
+          {"matches": ["https://ext-test.example/*"], "js": ["lib.js", "main.js"], "css": ["page.css"]},
+          {"matches": ["https://ext-test.example/*"], "js": ["early.js"], "run_at": "document_start"},
+          {"matches": ["https://elsewhere.example/*"], "js": ["never.js"]}
+        ] }"#;
+    let zip = zip_of(&[
+        ("manifest.json", manifest),
+        ("_locales/en/messages.json", r#"{"title": {"message": "Test Helper"}, "hello": {"message": "Hello $1"}}"#),
+        ("lib.js", "var helper = function (s) { return '[' + s + ']'; };"),
+        ("main.js", "document.body.setAttribute('data-ext', helper(chrome.i18n.getMessage('hello', 'page')) + typeof early + browser.runtime.getURL('a.png').split('/').pop());"),
+        ("early.js", "var early = 1; document.documentElement.setAttribute('data-early', typeof pageVar);"),
+        ("never.js", "document.title = 'wrong';"),
+        ("page.css", "p { width: 123px }"),
+    ]);
+    let mut crx = b"Cr24\x03\0\0\0\x04\0\0\0abcd".to_vec();
+    crx.extend_from_slice(&zip);
+    let dir = std::env::temp_dir().join(format!("browser-ext-test-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("helper.crx");
+    std::fs::write(&file, &crx).unwrap();
+    let ext = Extension::load(&file).unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+    assert_eq!((ext.name.as_str(), ext.version.as_str(), ext.manifest_version, ext.scripts.len()), ("Test Helper", "1.2", 3, 3));
+    assert_eq!(ext.id.len(), 32);
+    crate::ext::add(ext);
+
+    // A Firefox package: Manifest V2 with a gecko id.
+    let xpi = zip_of(&[("manifest.json", r#"{"manifest_version": 2, "name": "Fox", "version": "1", "browser_specific_settings": {"gecko": {"id": "fox@example.org"}}}"#)]);
+    let fox = Extension::from_files(crate::ext::unzip(&xpi).unwrap(), std::path::Path::new("fox.xpi")).unwrap();
+    assert_eq!(fox.id, "fox@example.org");
+    assert!(Extension::from_files(crate::ext::unzip(&zip_of(&[("readme.txt", "x")])).unwrap(), std::path::Path::new("x")).is_err());
+    assert!(crate::ext::unzip(b"not a zip").is_err());
+
+    let mut fonts = crate::font::Fonts::new();
+    let mut net = crate::net::Net::default();
+    let html = "<!DOCTYPE html><body><p id=p>text</p><script>var pageVar = 1;</script>";
+    let page = crate::page::Page::from_html(&u("https://ext-test.example/a"), html, &mut net, &mut fonts, 800.0, 600.0);
+    let attr = |tag: &str, name: &str| page.dom.element(page.dom.find_tag(tag).unwrap()).unwrap().attr(name).map(|s| s.to_string());
+    // document_start runs before page scripts; the others after, sharing its declarations.
+    assert_eq!(attr("html", "data-early").as_deref(), Some("undefined"));
+    assert_eq!(attr("body", "data-ext").as_deref(), Some("[Hello page]numbera.png"));
+    assert_eq!(page.title, "");
+    // The extension's stylesheet applies.
+    assert_eq!(find(page.root.as_ref().unwrap(), &page.dom, "p").unwrap().w, 123.0);
+    // A page the patterns do not cover is left alone.
+    let other = crate::page::Page::from_html(&u("https://other.example/"), html, &mut net, &mut fonts, 800.0, 600.0);
+    assert_eq!(other.dom.element(other.dom.find_tag("body").unwrap()).unwrap().attr("data-ext"), None);
+}

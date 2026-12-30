@@ -2,6 +2,7 @@
 
 mod css;
 mod dom;
+mod ext;
 mod font;
 mod html;
 mod js;
@@ -33,6 +34,10 @@ Options:
   --query=SELECTOR      Print the text of the first element matching a CSS selector and exit
   --timing              Print per-phase timings as JSON on stderr
   --hold-ms=N           Stay alive N ms after rendering (for memory measurement)
+  --load-extension=PATH[,PATH]  Use a Chrome or Firefox extension for this run (.crx, .xpi, .zip or folder)
+  --install-extension=PATH  Install an extension into the profile, then exit
+  --remove-extension=ID     Remove an installed extension, then exit
+  --list-extensions     Print the installed extensions and exit
   --version             Print version and exit
 ";
 
@@ -79,6 +84,8 @@ fn main() {
     let mut query: Option<String> = None;
     let mut window_shot: Option<String> = None;
     let mut targets: Vec<String> = Vec::new();
+    let mut session_exts: Vec<String> = Vec::new();
+    let mut list_exts = false;
 
     let args: Vec<String> = std::env::args().skip(1).collect();
     let mut i = 0;
@@ -103,6 +110,32 @@ fn main() {
             if let (Some(w), Some(h)) = (it.next(), it.next()) {
                 size = (w.clamp(1, 16384), h.clamp(1, 16384));
             }
+        } else if let Some(v) = value("--load-extension") {
+            session_exts.extend(v.split(',').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()));
+        } else if let Some(v) = value("--install-extension") {
+            match ext::install(std::path::Path::new(&v)) {
+                Ok(e) => println!("installed {} {} ({})", e.name, e.version, e.id),
+                Err(e) => {
+                    eprintln!("error: {e}");
+                    std::process::exit(1);
+                }
+            }
+            return;
+        } else if let Some(v) = value("--remove-extension") {
+            match ext::remove(&v) {
+                Ok(true) => println!("removed {v}"),
+                Ok(false) => {
+                    eprintln!("error: {v} is not installed");
+                    std::process::exit(1);
+                }
+                Err(e) => {
+                    eprintln!("error: {e}");
+                    std::process::exit(1);
+                }
+            }
+            return;
+        } else if a == "--list-extensions" {
+            list_exts = true;
         } else if let Some(v) = value("--hold-ms") {
             hold_ms = v.parse().unwrap_or(0);
         } else if a == "--dump-text" {
@@ -132,6 +165,22 @@ fn main() {
             targets.push(a.clone());
         }
         i += 1;
+    }
+
+    ext::load_installed();
+    for p in &session_exts {
+        match ext::Extension::load(std::path::Path::new(p)) {
+            Ok(e) => {
+                ext::add(e);
+            }
+            Err(e) => eprintln!("extension {p}: {e}"),
+        }
+    }
+    if list_exts {
+        for e in ext::all() {
+            println!("{}\t{}\t{}\tManifest V{}", e.id, e.name, e.version, e.manifest_version);
+        }
+        return;
     }
 
     let url = target.as_deref().map(to_url).unwrap_or_else(|| Url::parse("about:blank").unwrap());
