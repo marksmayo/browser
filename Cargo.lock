@@ -313,6 +313,7 @@ dependencies = [
  "miniz_oxide 0.8.9",
  "png",
  "regress",
+ "ring",
  "serde_json",
  "softbuffer",
  "ureq",

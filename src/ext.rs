@@ -168,7 +168,7 @@ fn strings(v: Option<&Value>) -> Vec<String> {
 }
 
 /// A stable id for an extension that does not carry one: 32 letters a to p, as Chrome's ids are.
-fn derive_id(seed: &str) -> String {
+pub fn derive_id(seed: &str) -> String {
     let mut h: [u64; 2] = [0xcbf29ce484222325, 0x84222325cbf29ce4];
     for (i, b) in seed.bytes().enumerate() {
         let k = i & 1;

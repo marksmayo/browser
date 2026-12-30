@@ -8,6 +8,16 @@ pub struct Resource {
     pub bytes: Vec<u8>,
     pub content_type: String,
     pub url: Url,
+    /// HTTP status; 200 for local resources.
+    pub status: u16,
+    /// Response headers, names in lower case; empty for local resources.
+    pub headers: Vec<(String, String)>,
+}
+
+impl Resource {
+    fn local(bytes: Vec<u8>, content_type: String, url: &Url) -> Resource {
+        Resource { bytes, content_type, url: url.clone(), status: 200, headers: Vec::new() }
+    }
 }
 
 #[derive(Default)]
@@ -75,12 +85,17 @@ fn percent_decode(s: &str) -> Vec<u8> {
 
 impl Net {
     pub fn fetch(&mut self, url: &Url) -> Result<Resource, String> {
+        self.request(url, "GET", &[], None)
+    }
+
+    /// Load a URL with the given HTTP method, request headers and body (which only http(s) uses).
+    pub fn request(&mut self, url: &Url, method: &str, headers: &[(String, String)], body: Option<&[u8]>) -> Result<Resource, String> {
         match url.scheme() {
-            "about" => Ok(Resource { bytes: Vec::new(), content_type: "text/html".into(), url: url.clone() }),
+            "about" => Ok(Resource::local(Vec::new(), "text/html".into(), url)),
             "file" => {
                 let path = url.to_file_path().map_err(|_| format!("bad file URL {url}"))?;
                 let bytes = std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
-                Ok(Resource { bytes, content_type: guess_type(url.path()).into(), url: url.clone() })
+                Ok(Resource::local(bytes, guess_type(url.path()).into(), url))
             }
             "data" => {
                 let s = url.as_str();
@@ -90,7 +105,7 @@ impl Net {
                 let is_b64 = meta.to_ascii_lowercase().ends_with(";base64");
                 let mime = meta.split(';').next().unwrap_or("");
                 let bytes = if is_b64 { base64_decode(&String::from_utf8_lossy(&percent_decode(payload))) } else { percent_decode(payload) };
-                Ok(Resource { bytes, content_type: if mime.is_empty() { "text/plain".into() } else { mime.to_ascii_lowercase() }, url: url.clone() })
+                Ok(Resource::local(bytes, if mime.is_empty() { "text/plain".into() } else { mime.to_ascii_lowercase() }, url))
             }
             "http" | "https" => {
                 let agent = self.agent.get_or_insert_with(|| {
@@ -100,7 +115,15 @@ impl Net {
                         .user_agent("Mozilla/5.0 (compatible; browser/0.1)")
                         .build()
                 });
-                let resp = match agent.get(url.as_str()).call() {
+                let mut req = agent.request(method, url.as_str());
+                for (k, v) in headers {
+                    req = req.set(k, v);
+                }
+                let sent = match body {
+                    Some(b) => req.send_bytes(b),
+                    None => req.call(),
+                };
+                let resp = match sent {
                     Ok(r) => r,
                     Err(ureq::Error::Status(_, r)) => r,
                     Err(e) => return Err(e.to_string()),
@@ -108,6 +131,8 @@ impl Net {
                 let final_url = Url::parse(resp.get_url()).unwrap_or_else(|_| url.clone());
                 let content_type = resp.header("content-type").unwrap_or("").to_ascii_lowercase();
                 let length_known = resp.header("content-length").is_some();
+                let status = resp.status();
+                let headers: Vec<(String, String)> = resp.headers_names().into_iter().filter_map(|n| resp.header(&n).map(|v| (n.to_ascii_lowercase(), v.to_string()))).collect();
                 let mut bytes = Vec::new();
                 if let Err(e) = resp.into_reader().take(MAX_BODY).read_to_end(&mut bytes) {
                     // A body with no declared length ends when the server closes the connection, and
@@ -116,10 +141,10 @@ impl Net {
                         return Err(e.to_string());
                     }
                 }
-                Ok(Resource { bytes, content_type, url: final_url })
+                Ok(Resource { bytes, content_type, url: final_url, status, headers })
             }
             "chrome-extension" | "moz-extension" => match crate::ext::resource(url) {
-                Some(bytes) => Ok(Resource { bytes, content_type: guess_type(url.path()).into(), url: url.clone() }),
+                Some(bytes) => Ok(Resource::local(bytes, guess_type(url.path()).into(), url)),
                 None => Err(format!("no such extension file: {url}")),
             },
             other => Err(format!("unsupported URL scheme: {other}")),

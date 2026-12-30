@@ -50,6 +50,10 @@ pub struct Page {
     pub pending_nav: Option<Url>,
     /// Where a script asked the window to scroll.
     pub pending_scroll: Option<f32>,
+    /// A move through the window's history that a script asked for.
+    pub pending_history: Option<i32>,
+    /// The address changed without a load (pushState): the window should show the new one.
+    pub url_changed: bool,
 }
 
 fn ms(t: Instant) -> f64 {
@@ -165,6 +169,8 @@ impl Page {
             told: (0.0, vw, vh),
             pending_nav: None,
             pending_scroll: None,
+            pending_history: None,
+            url_changed: false,
         };
         page.take_requests();
         page.collect(net, vw, vh);
@@ -179,6 +185,13 @@ impl Page {
             }
             if let Some(y) = js.scroll_to.take() {
                 self.pending_scroll = Some(y);
+            }
+            if let Some(d) = js.history_go.take() {
+                self.pending_history = Some(d);
+            }
+            if let Some(u) = js.url_change.take() {
+                self.url = u;
+                self.url_changed = true;
             }
         }
     }

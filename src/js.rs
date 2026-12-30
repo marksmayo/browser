@@ -42,6 +42,10 @@ struct Host {
     nav: Option<Url>,
     /// Where a script asked the window to scroll.
     scroll_to: Option<f32>,
+    /// The document's new address after history.pushState or a fragment change.
+    url_change: Option<Url>,
+    /// A move through the window's history that a script asked for.
+    history_go: Option<i32>,
 }
 
 impl Host {
@@ -259,6 +263,9 @@ pub struct Js {
     pub nav: Option<Url>,
     /// A scroll position a script asked for, until the window takes it.
     pub scroll_to: Option<f32>,
+    /// The document's address, when a script changed it without loading (pushState).
+    pub url_change: Option<Url>,
+    pub history_go: Option<i32>,
 }
 
 fn id_arg(args: &[JsValue], i: usize) -> Option<NodeId> {
@@ -268,9 +275,33 @@ fn id_arg(args: &[JsValue], i: usize) -> Option<NodeId> {
 
 fn str_arg(args: &[JsValue], i: usize, ctx: &mut Context) -> JsResult<String> {
     match args.get(i) {
-        Some(v) => Ok(v.to_string(ctx)?.to_std_string_escaped()),
+        Some(v) => Ok(v.to_string(ctx)?.to_std_string_lossy()),
         None => Ok(String::new()),
     }
+}
+
+/// A byte string argument: each character's code is one byte.
+fn bytes_arg(args: &[JsValue], i: usize, ctx: &mut Context) -> JsResult<Vec<u8>> {
+    match args.get(i) {
+        Some(v) => Ok(v.to_string(ctx)?.iter().map(|c| c as u8).collect()),
+        None => Ok(Vec::new()),
+    }
+}
+
+/// Bytes as a string with one character per byte.
+fn byte_string(bytes: &[u8]) -> JsValue {
+    let units: Vec<u16> = bytes.iter().map(|&b| b as u16).collect();
+    JsValue::from(JsString::from(&units[..]))
+}
+
+/// Where an origin's localStorage is kept, or None for origins that keep nothing (data:, about:).
+fn storage_file(url: &Url) -> Option<std::path::PathBuf> {
+    let origin = match url.scheme() {
+        "http" | "https" => url.origin().ascii_serialization(),
+        "file" => "file://".to_string(),
+        _ => return None,
+    };
+    Some(crate::ext::profile_dir()?.join("storage").join(format!("{}.json", crate::ext::derive_id(&origin))))
 }
 
 fn s(v: &str) -> JsValue {
@@ -562,7 +593,7 @@ fn natives() -> Vec<(&'static str, Native)> {
             _ => {
                 // A third argument gives the namespace: null for HTML, "" for none.
                 let ns = match a.get(2) {
-                    Some(v) if !v.is_null_or_undefined() => Some(v.to_string(ctx)?.to_std_string_escaped().as_str().into()),
+                    Some(v) if !v.is_null_or_undefined() => Some(v.to_string(ctx)?.to_std_string_lossy().as_str().into()),
                     _ => None,
                 };
                 NodeData::Element(Element { ns, ..Element::new(&text, Vec::new()) })
@@ -603,11 +634,11 @@ fn natives() -> Vec<(&'static str, Native)> {
         let html = str_arg(a, 0, ctx)?;
         // The element the markup will go into decides how it is parsed (table parts, SVG, raw text...).
         let context = match a.get(1) {
-            Some(v) if !v.is_null_or_undefined() => v.to_string(ctx)?.to_std_string_escaped(),
+            Some(v) if !v.is_null_or_undefined() => v.to_string(ctx)?.to_std_string_lossy(),
             _ => "body".to_string(),
         };
         let ns = match a.get(2) {
-            Some(v) if !v.is_null_or_undefined() => Some(v.to_string(ctx)?.to_std_string_escaped()),
+            Some(v) if !v.is_null_or_undefined() => Some(v.to_string(ctx)?.to_std_string_lossy()),
             _ => None,
         };
         let (parsed, root) = crate::html::parse_fragment(&html, &context, ns.as_deref());
@@ -815,20 +846,117 @@ fn natives() -> Vec<(&'static str, Native)> {
         });
         Ok(JsArray::from_iter([JsValue::from(id as f64), s(kind)], ctx).into())
     }));
-    // __fetch(url) -> [status, contentType, body] or null
+    // __fetch(url, method, body, headersJson, binary) -> [status, contentType, body, finalUrl, headersJson] or null.
+    // Bodies cross as byte strings (one character per byte) when binary is set, else as text.
     v.push(("__fetch", |_, a, ctx| {
         let rel = str_arg(a, 0, ctx)?;
+        let method = match a.get(1) {
+            Some(v) if !v.is_null_or_undefined() => v.to_string(ctx)?.to_std_string_lossy().to_ascii_uppercase(),
+            _ => "GET".to_string(),
+        };
+        let body = match a.get(2) {
+            Some(v) if !v.is_null_or_undefined() => Some(bytes_arg(a, 2, ctx)?),
+            _ => None,
+        };
+        let headers: Vec<(String, String)> = match a.get(3) {
+            Some(v) if !v.is_null_or_undefined() => serde_json::from_str::<Vec<(String, String)>>(&v.to_string(ctx)?.to_std_string_lossy()).unwrap_or_default(),
+            _ => Vec::new(),
+        };
+        let binary = a.get(4).is_some_and(|v| v.to_boolean());
         let res = host(|h| {
             let url = h.base.join(rel.trim()).ok()?;
-            h.net().fetch(&url).ok()
+            h.net().request(&url, &method, &headers, body.as_deref()).ok()
         });
         Ok(match res {
             Some(r) => {
-                let body = decode_text(&r.bytes, &r.content_type);
-                JsArray::from_iter([JsValue::from(200), s(&r.content_type), s(&body)], ctx).into()
+                let body = if binary { byte_string(&r.bytes) } else { s(&decode_text(&r.bytes, &r.content_type)) };
+                let headers = serde_json::to_string(&r.headers).unwrap_or_else(|_| "[]".into());
+                JsArray::from_iter([JsValue::from(r.status as i32), s(&r.content_type), body, s(r.url.as_str()), s(&headers)], ctx).into()
             }
             None => JsValue::null(),
         })
+    }));
+    // __urlParse(href, base) -> [href, protocol, username, password, hostname, port, pathname, search, hash, origin] or null
+    v.push(("__urlParse", |_, a, ctx| {
+        let href = str_arg(a, 0, ctx)?;
+        let base = match a.get(1) {
+            Some(v) if !v.is_null_or_undefined() => match Url::parse(v.to_string(ctx)?.to_std_string_lossy().trim()) {
+                Ok(b) => Some(b),
+                Err(_) => return Ok(JsValue::null()),
+            },
+            _ => None,
+        };
+        let parsed = match &base {
+            Some(b) => b.join(href.trim()),
+            None => Url::parse(href.trim()),
+        };
+        let Ok(u) = parsed else { return Ok(JsValue::null()) };
+        let origin = u.origin().ascii_serialization();
+        let parts = [
+            u.as_str().to_string(),
+            format!("{}:", u.scheme()),
+            u.username().to_string(),
+            u.password().unwrap_or("").to_string(),
+            u.host_str().unwrap_or("").to_string(),
+            u.port().map(|p| p.to_string()).unwrap_or_default(),
+            u.path().to_string(),
+            u.query().filter(|q| !q.is_empty()).map(|q| format!("?{q}")).unwrap_or_default(),
+            u.fragment().filter(|f| !f.is_empty()).map(|f| format!("#{f}")).unwrap_or_default(),
+            origin,
+        ];
+        Ok(JsArray::from_iter(parts.iter().map(|p| s(p)), ctx).into())
+    }));
+    // __media(query) -> whether a media query list matches the window
+    v.push(("__media", |_, a, ctx| Ok(JsValue::from(css::media_attr_matches(&str_arg(a, 0, ctx)?)))));
+    // __random(n) -> n random bytes as a byte string
+    v.push(("__random", |_, a, ctx| {
+        let n = a.first().map(|v| v.to_number(ctx)).transpose()?.unwrap_or(0.0).clamp(0.0, 65536.0) as usize;
+        let mut buf = vec![0u8; n];
+        ring::rand::SecureRandom::fill(&ring::rand::SystemRandom::new(), &mut buf).map_err(|_| boa_engine::JsNativeError::error().with_message("no source of randomness"))?;
+        Ok(byte_string(&buf))
+    }));
+    // __digest(algorithm, bytes) -> the hash as a byte string, or null for an unknown algorithm
+    v.push(("__digest", |_, a, ctx| {
+        let name = str_arg(a, 0, ctx)?.to_ascii_uppercase();
+        let data = bytes_arg(a, 1, ctx)?;
+        let alg = match name.as_str() {
+            "SHA-1" => &ring::digest::SHA1_FOR_LEGACY_USE_ONLY,
+            "SHA-256" => &ring::digest::SHA256,
+            "SHA-384" => &ring::digest::SHA384,
+            "SHA-512" => &ring::digest::SHA512,
+            _ => return Ok(JsValue::null()),
+        };
+        Ok(byte_string(ring::digest::digest(alg, &data).as_ref()))
+    }));
+    // __storeGet() -> the JSON text this origin saved with localStorage; __storeSet(json)
+    v.push(("__storeGet", |_, _, _| Ok(s(&host(|h| storage_file(&h.base)).and_then(|f| std::fs::read_to_string(f).ok()).unwrap_or_else(|| "{}".into())))));
+    v.push(("__storeSet", |_, a, ctx| {
+        let json = str_arg(a, 0, ctx)?;
+        if let Some(f) = host(|h| storage_file(&h.base)) {
+            if let Some(dir) = f.parent() {
+                let _ = std::fs::create_dir_all(dir);
+            }
+            let _ = std::fs::write(f, json);
+        }
+        Ok(JsValue::undefined())
+    }));
+    // __setUrl(url): the document's address changed without a load (history.pushState, a fragment change)
+    v.push(("__setUrl", |_, a, ctx| {
+        let to = str_arg(a, 0, ctx)?;
+        Ok(JsValue::from(host(|h| match h.base.join(to.trim()) {
+            Ok(u) => {
+                h.base = u.clone();
+                h.url_change = Some(u);
+                true
+            }
+            Err(_) => false,
+        })))
+    }));
+    // __historyGo(delta): ask the window to move through its own history
+    v.push(("__historyGo", |_, a, ctx| {
+        let d = a.first().map(|v| v.to_number(ctx)).transpose()?.unwrap_or(0.0) as i32;
+        host(|h| h.history_go = Some(d));
+        Ok(JsValue::undefined())
     }));
     v
 }
@@ -842,12 +970,12 @@ impl Js {
         for (name, f) in natives() {
             let _ = ctx.register_global_callable(JsString::from(name), 0, NativeFunction::from_fn_ptr(f));
         }
-        Js { ctx, console, start: Instant::now(), frames: HashMap::new(), linked: HashMap::new(), nav: None, scroll_to: None }
+        Js { ctx, console, start: Instant::now(), frames: HashMap::new(), linked: HashMap::new(), nav: None, scroll_to: None, url_change: None, history_go: None }
     }
 
     /// Run `f` with the DOM made available to scripts. Returns `f`'s result and whether the DOM changed.
     pub fn enter<R>(&mut self, dom: &mut Dom, net: &mut Net, fonts: &mut crate::font::Fonts, base: &Url, viewport: (f32, f32), f: impl FnOnce(&mut Js) -> R) -> (R, bool) {
-        let state = Host { dom: std::mem::replace(dom, Dom::new()), net, fonts, layouts: HashMap::new(), base: base.clone(), viewport, console: self.console, dirty: false, start: self.start, styles: HashMap::new(), frames: std::mem::take(&mut self.frames), linked: std::mem::take(&mut self.linked), nav: None, scroll_to: None };
+        let state = Host { dom: std::mem::replace(dom, Dom::new()), net, fonts, layouts: HashMap::new(), base: base.clone(), viewport, console: self.console, dirty: false, start: self.start, styles: HashMap::new(), frames: std::mem::take(&mut self.frames), linked: std::mem::take(&mut self.linked), nav: None, scroll_to: None, url_change: None, history_go: None };
         HOST.with(|h| *h.borrow_mut() = Some(state));
         let out = f(self);
         let state = HOST.with(|h| h.borrow_mut().take()).expect("script host vanished");
@@ -859,6 +987,12 @@ impl Js {
         }
         if state.scroll_to.is_some() {
             self.scroll_to = state.scroll_to;
+        }
+        if state.url_change.is_some() {
+            self.url_change = state.url_change;
+        }
+        if state.history_go.is_some() {
+            self.history_go = state.history_go;
         }
         (out, state.dirty)
     }
@@ -968,7 +1102,7 @@ impl Js {
         }
         if let Some(code) = EVAL.lock().ok().and_then(|mut e| e.take()) {
             match self.ctx.eval(Source::from_bytes(code.as_bytes())) {
-                Ok(v) => println!("{}", v.to_string(&mut self.ctx).map(|s| s.to_std_string_escaped()).unwrap_or_default()),
+                Ok(v) => println!("{}", v.to_string(&mut self.ctx).map(|s| s.to_std_string_lossy()).unwrap_or_default()),
                 Err(e) => println!("eval error: {e}"),
             }
         }
