@@ -2,7 +2,7 @@
   "acid1": {
     "ours": 0.0,
     "chrome": 100.0,
-    "safari": 17.32,
+    "safari": 99.58,
     "opera": 100.0,
     "versions": {
       "ours": null,
@@ -15,7 +15,7 @@
   "acid2": {
     "ours": 0.0,
     "chrome": 100.0,
-    "safari": 98.28,
+    "safari": 99.98,
     "opera": 100.0,
     "versions": {
       "ours": null,
@@ -41,8 +41,8 @@
   "html5test": {
     "ours": null,
     "chrome": 521,
-    "safari": 515,
-    "opera": 521,
+    "safari": 520,
+    "opera": 523,
     "versions": {
       "ours": null,
       "chrome": "Chrome 159.0.8154.59",
@@ -66,9 +66,9 @@
   },
   "octane": {
     "ours": null,
-    "chrome": 51799,
-    "safari": 49673,
-    "opera": 56840,
+    "chrome": 71675,
+    "safari": 86246,
+    "opera": 74748,
     "versions": {
       "ours": null,
       "chrome": "Chrome 159.0.8154.59",
@@ -79,9 +79,9 @@
   },
   "speedometer": {
     "ours": null,
-    "chrome": 21.5,
-    "safari": 13.4,
-    "opera": 18.7,
+    "chrome": 23,
+    "safari": 32.8,
+    "opera": 24.7,
     "versions": {
       "ours": null,
       "chrome": "Chrome 159.0.8154.59",
@@ -92,9 +92,9 @@
   },
   "jetstream": {
     "ours": null,
-    "chrome": 188.97,
-    "safari": 164.46,
-    "opera": 156.55,
+    "chrome": 260.88,
+    "safari": 296.06,
+    "opera": 272.46,
     "versions": {
       "ours": null,
       "chrome": "Chrome 159.0.8154.59",
@@ -105,9 +105,9 @@
   },
   "motionmark": {
     "ours": null,
-    "chrome": 374.71,
-    "safari": null,
-    "opera": 928.85,
+    "chrome": 103.83,
+    "safari": 6285.89,
+    "opera": 409.61,
     "versions": {
       "ours": null,
       "chrome": "Chrome 159.0.8154.59",
@@ -118,7 +118,7 @@
   },
   "browseraudit": {
     "ours": null,
-    "chrome": 398,
+    "chrome": 397,
     "safari": 402,
     "opera": 398,
     "versions": {
@@ -131,9 +131,9 @@
   },
   "kraken": {
     "ours": null,
-    "chrome": 656.2,
-    "safari": 534.3,
-    "opera": 529.5,
+    "chrome": 418,
+    "safari": 419.6,
+    "opera": 423.8,
     "versions": {
       "ours": null,
       "chrome": "Chrome 159.0.8154.59",
@@ -144,9 +144,9 @@
   },
   "ares6": {
     "ours": null,
-    "chrome": 11.29,
-    "safari": 11.35,
-    "opera": 11.52,
+    "chrome": 7.11,
+    "safari": 8.1,
+    "opera": 6.96,
     "versions": {
       "ours": null,
       "chrome": "Chrome 159.0.8154.59",
@@ -212,6 +212,19 @@
     "chrome": 15,
     "safari": 15,
     "opera": 15,
+    "versions": {
+      "ours": null,
+      "chrome": "Chrome 159.0.8154.59",
+      "safari": "Safari 27.2",
+      "opera": "Opera 142.0.0.0"
+    },
+    "date": "2026-12-30"
+  },
+  "wpt-idb": {
+    "ours": null,
+    "chrome": 173,
+    "safari": 173,
+    "opera": 173,
     "versions": {
       "ours": null,
       "chrome": "Chrome 159.0.8154.59",
