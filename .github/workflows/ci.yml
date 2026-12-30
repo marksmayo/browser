@@ -75,8 +75,8 @@ jobs:
           name: bench-${{ matrix.os }}
           path: bench/results/
 
-  conformance:
-    name: Conformance and public test suites
+  linux:
+    name: Build for the test suites
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -84,17 +84,52 @@ jobs:
         run: rustup update stable && rustup default stable
       - name: Build
         run: cargo build --release
+      - uses: actions/upload-artifact@v4
+        with:
+          name: for-suites
+          path: target/release/browser
+          if-no-files-found: error
+
+  # The long suites run on a machine each, so that none of them holds up or takes down the others.
+  conformance:
+    name: Conformance (${{ matrix.name }})
+    needs: linux
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: pages
+            tests: acid1,acid2,acid3,html5test,css3test,wpt-webrtc,wpt-dom
+          - name: octane
+            tests: octane
+          - name: speedometer
+            tests: speedometer
+          - name: jetstream
+            tests: jetstream
+          - name: motionmark
+            tests: motionmark
+          - name: browseraudit
+            tests: browseraudit
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: for-suites
+          path: target/release
+      - run: chmod +x target/release/browser
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
       - name: Python dependencies
         run: python -m pip install --quiet pillow selenium
-      - name: Run conformance tests
-        run: python conformance/run.py
+      - name: Run
+        run: python conformance/run.py --only ${{ matrix.tests }}
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: conformance
+          name: conformance-${{ matrix.name }}
           path: conformance/results/
 
   podium:
@@ -113,7 +148,11 @@ jobs:
         run: |
           mkdir -p results
           cp artifacts/bench-*/bench-*.json results/ 2>/dev/null || true
-          cp artifacts/conformance/conformance.json results/ 2>/dev/null || true
+          # Suites that did not get to report keep their last results.
+          if ls artifacts/conformance-*/conformance.json; then
+            jq -s add results/conformance.json artifacts/conformance-*/conformance.json > merged.json
+            mv merged.json results/conformance.json
+          fi
           ls -l results
       - name: Publish
         run: bash scripts/publish.sh "Update podium from CI results [skip ci]"

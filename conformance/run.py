@@ -232,6 +232,12 @@ def reference(name, out):
             except Exception as e:
                 print(f"{name}/{test}: {str(e).splitlines()[0]}", file=sys.stderr)
                 res[test] = {"error": True}
+                # A crashed tab takes its session with it: go on with a new one.
+                try:
+                    d.quit()
+                except Exception:
+                    pass
+                d = make_driver(name)
     finally:
         try:
             d.quit()
