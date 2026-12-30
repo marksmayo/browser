@@ -654,6 +654,46 @@ impl Fonts {
         w * px
     }
 
+    /// The outlines of a line of text whose baseline starts at (x, y), added to `out`; answers how
+    /// wide it is. `scale` is how many pixels a unit is drawn at.
+    #[allow(clippy::too_many_arguments)]
+    pub fn shape(&mut self, stack: usize, px: f32, text: &str, at: (f32, f32), spacing: f32, scale: f32, out: &mut Vec<(Vec<(f32, f32)>, bool)>) -> f32 {
+        use ab_glyph::OutlineCurve::*;
+        let mut pen = at.0;
+        for ch in text.chars() {
+            let (face, gid, adv) = self.find(stack, ch);
+            let outline = self.faces[face as usize].as_ref().filter(|_| adv != 0.0 || gid != 0).and_then(|f| Some((f, f.font.outline(GlyphId(gid))?)));
+            if let Some((f, o)) = outline {
+                let k = px / f.upm;
+                let lean = if f.slant { 0.25 } else { 0.0 };
+                let to = |p: ab_glyph::Point| (pen + (p.x + p.y * lean) * k, at.1 - p.y * k);
+                let mut pb = crate::vector::PathBuilder::new(scale);
+                for c in o.curves {
+                    let (a, b) = match c {
+                        Line(a, b) | Quad(a, _, b) | Cubic(a, _, _, b) => (to(a), to(b)),
+                    };
+                    if pb.cur.is_empty() || crate::vector::dist(pb.last(), a) > k {
+                        pb.finish(true);
+                        pb.cur.push(a);
+                    }
+                    match c {
+                        Line(..) => pb.line_to(b),
+                        Quad(_, c, _) => pb.quad(to(c), b),
+                        Cubic(_, c, d, _) => pb.cubic(to(c), to(d), b),
+                    }
+                }
+                pb.finish(true);
+                if f.bold {
+                    let more: Vec<_> = pb.contours.iter().map(|(c, z)| (c.iter().map(|p| (p.0 + px / 24.0, p.1)).collect(), *z)).collect();
+                    out.extend(more);
+                }
+                out.extend(pb.contours);
+            }
+            pen += adv * px + spacing;
+        }
+        pen - at.0
+    }
+
     /// Rasterise (or fetch from cache) the glyph for `ch` at `px` em size.
     pub fn glyph(&mut self, stack: usize, px: f32, ch: char) -> &Glyph {
         let (face, gid, adv) = self.find(stack, ch);

@@ -73,6 +73,8 @@ password-manager content script) plus per-API unit tests.
   `BroadcastChannel`, cookies, WebSocket. Missing: IndexedDB, Web Workers, Service Workers, shadow DOM,
   `Intl` for other locales, dialogs for `alert` / `confirm` / `prompt`.
 - WebAssembly (Boa has none: needs an interpreter such as `wasmi` behind a `WebAssembly` object).
+- `vendor/boa_ast` is Boa's syntax tree with one fix (`this` in nested arrow functions): send it
+  upstream and drop the copy.
 - A JIT compiler is a medal-table event we do not plan to win soon; see Speed above.
 - Frames: each frame should get its own global object; frames should be drawn. Until then frames
   of other origins neither run nor can be read.
@@ -115,12 +117,15 @@ password-manager content script) plus per-API unit tests.
 - Selecting and copying page text, find in page (text fields have both already).
 
 ### Graphics and media
-- Done: PNG, JPEG, WebP, GIF (first frame), SVG (inline and as images; paths, basic shapes,
-  `<use>`, fills and strokes). Left: animated GIF, AVIF, ICO; favicons in tabs; SVG gradients,
-  text, clipping and filters.
+- Done: PNG, JPEG, WebP, GIF (first frame), SVG (inline and as images; shapes, dashes, joins,
+  gradients, patterns, clipping, masks, text, `<use>`, `<style>`). Left: animated GIF, AVIF, ICO;
+  favicons in tabs; SVG filters, markers and text on a path, its stroke, clip and text properties
+  from style sheets, and SVG elements in the script API.
 - Done: `<picture>`, `srcset` and `sizes`. Left: video posters drawn, choosing again on resize,
   `loading=lazy`.
-- Canvas 2D, then WebGL (through `wgpu`), then WebGPU.
+- Done: canvas 2D (`src/canvas.rs` over `src/vector.rs`), `Path2D`, `OffscreenCanvas`,
+  `createImageBitmap`, export as PNG, JPEG and WebP. Left: `filter`, right-to-left text, web
+  fonts only a canvas uses, drawing off the page's thread, then WebGL (through `wgpu`) and WebGPU.
 - `<audio>` and `<video>` playback, Web Audio, WebRTC.
 - Built-in PDF viewer.
 - GPU compositing and smooth scrolling; damage tracking so only changed areas repaint.

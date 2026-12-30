@@ -195,6 +195,7 @@ impl Page {
         let mut timing = Timing::default();
         fonts.new_page();
         crate::loads::new_page();
+        crate::canvas::new_page();
         net.page = Some(url.clone());
         crate::css::set_media_viewport(vw, vh);
         let t = Instant::now();
@@ -289,6 +290,7 @@ impl Page {
             }
             js.pump()
         });
+        self.repaint |= crate::canvas::take_changed();
         self.take_requests();
         if dirty {
             self.collect(net, vw, vh);
@@ -311,6 +313,7 @@ impl Page {
         let mods = self.input.mods;
         let Some(js) = &mut self.js else { return (true, false) };
         let (go, dirty) = js.enter(&mut self.dom, net, fonts, &self.url, (vw, vh), |js| js.input(kind, node, at.0, at.1, detail, mods));
+        self.repaint |= crate::canvas::take_changed();
         self.take_requests();
         if dirty {
             self.collect(net, vw, vh);
@@ -491,8 +494,9 @@ impl Page {
                 "img" | "input" | "object" | "video" => {
                     let Some((src, density)) = crate::loads::image_source(dom, n) else { continue };
                     if let Ok(u) = base.join(&src) {
-                        crate::loads::image(net, &u, density);
-                        pictures.push((n, u, density));
+                        let cors = crate::loads::image_cors(dom, n);
+                        crate::loads::image(net, &u, density, cors);
+                        pictures.push((n, u, density, cors));
                     }
                 }
                 _ => {}
@@ -504,8 +508,8 @@ impl Page {
             crate::loads::settle_images();
             sub_ms += ms(ft);
         }
-        for (n, u, density) in pictures {
-            if let Some(Some(img)) = crate::loads::image(net, &u, density) {
+        for (n, u, density, cors) in pictures {
+            if let Some(Some(img)) = crate::loads::image(net, &u, density, cors) {
                 images.insert(n, img);
             }
         }
@@ -544,7 +548,7 @@ impl Page {
         if !reused && self.sheets.iter().any(|s| s.rules.iter().any(|r| r.container.is_some())) {
             let mut known: std::collections::HashMap<crate::dom::NodeId, (f32, f32)> = Default::default();
             for _ in 0..3 {
-                let builder = Builder { dom: &self.dom, styles: &styles, images: &self.images };
+                let builder = Builder { dom: &self.dom, styles: &styles, images: &self.images, fonts: std::cell::RefCell::new(&mut *fonts) };
                 let Some(mut r) = builder.build_root() else { break };
                 Lay::new(fonts, vw, vh).layout_root(&mut r);
                 let mut sizes = Default::default();
@@ -573,7 +577,7 @@ impl Page {
         }
 
         let t = Instant::now();
-        let builder = Builder { dom: &self.dom, styles: &styles, images: &self.images };
+        let builder = Builder { dom: &self.dom, styles: &styles, images: &self.images, fonts: std::cell::RefCell::new(&mut *fonts) };
         let mut root = builder.build_root();
         if let Some(r) = &mut root {
             let mut lay = Lay::new(fonts, vw, vh);

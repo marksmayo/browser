@@ -1,93 +1,17 @@
 //! SVG: turns an `<svg>` element (in a page, or a file used as an image) into pixels.
-//! Covers what icons, logos and simple illustrations use: paths, basic shapes, fills, strokes,
-//! transforms, groups, `<use>` and a view box. Gradients paint as their first stop.
+//! Covers what icons, logos and illustrations use: paths, basic shapes, fills, strokes and dashes,
+//! gradients, patterns, clipping, masks, text, pictures, transforms, groups, `<use>` and a view box.
+//! Not covered: filters, markers, text along a path.
 
 use crate::css::{parse_color, tokenize, Color, Display};
-use crate::dom::{Dom, NodeId};
+use crate::dom::{Dom, NodeData, NodeId};
+use crate::font::Fonts;
 use crate::layout::Image;
 use crate::style::StyleTree;
+use crate::vector::{ellipse, numbers, path, stroke, Along, Cap, Join, Mat, Op, Pen, Pt, Ramp, Raster, Source, Spread, Tile};
 use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
 use std::rc::Rc;
-
-type Pt = (f32, f32);
-
-/// A 2×3 affine transform: x' = a·x + c·y + e, y' = b·x + d·y + f.
-#[derive(Clone, Copy)]
-struct Mat {
-    a: f32,
-    b: f32,
-    c: f32,
-    d: f32,
-    e: f32,
-    f: f32,
-}
-
-impl Mat {
-    const ID: Mat = Mat { a: 1.0, b: 0.0, c: 0.0, d: 1.0, e: 0.0, f: 0.0 };
-    fn apply(&self, p: Pt) -> Pt {
-        (self.a * p.0 + self.c * p.1 + self.e, self.b * p.0 + self.d * p.1 + self.f)
-    }
-    /// The transform that applies `inner` first, then `self`.
-    fn then(&self, inner: &Mat) -> Mat {
-        Mat {
-            a: self.a * inner.a + self.c * inner.b,
-            b: self.b * inner.a + self.d * inner.b,
-            c: self.a * inner.c + self.c * inner.d,
-            d: self.b * inner.c + self.d * inner.d,
-            e: self.a * inner.e + self.c * inner.f + self.e,
-            f: self.b * inner.e + self.d * inner.f + self.f,
-        }
-    }
-    fn scale(&self) -> f32 {
-        (self.a * self.d - self.b * self.c).abs().sqrt()
-    }
-}
-
-/// The numbers in an attribute value: "1,2 3-4" is [1, 2, 3, -4].
-fn numbers(s: &str) -> Vec<f32> {
-    let b = s.as_bytes();
-    let mut out = Vec::new();
-    let mut i = 0;
-    while i < b.len() {
-        let start = i;
-        if b[i] == b'-' || b[i] == b'+' {
-            i += 1;
-        }
-        let mut digits = false;
-        while i < b.len() && b[i].is_ascii_digit() {
-            i += 1;
-            digits = true;
-        }
-        if i < b.len() && b[i] == b'.' {
-            i += 1;
-            while i < b.len() && b[i].is_ascii_digit() {
-                i += 1;
-                digits = true;
-            }
-        }
-        if !digits {
-            i = start + 1;
-            continue;
-        }
-        if i < b.len() && (b[i] == b'e' || b[i] == b'E') {
-            let mut j = i + 1;
-            if j < b.len() && (b[j] == b'-' || b[j] == b'+') {
-                j += 1;
-            }
-            if j < b.len() && b[j].is_ascii_digit() {
-                while j < b.len() && b[j].is_ascii_digit() {
-                    j += 1;
-                }
-                i = j;
-            }
-        }
-        if let Ok(v) = s[start..i].parse::<f32>() {
-            out.push(v);
-        }
-    }
-    out
-}
 
 /// A length attribute: a number, with an optional unit; percentages are of `whole`.
 fn length(s: Option<&str>, whole: f32) -> Option<f32> {
@@ -132,475 +56,51 @@ fn transform(s: &str) -> Mat {
     m
 }
 
-// ───────────────────────────── paths ─────────────────────────────
-
-struct PathBuilder {
-    contours: Vec<(Vec<Pt>, bool)>,
-    cur: Vec<Pt>,
-}
-
-impl PathBuilder {
-    fn new() -> PathBuilder {
-        PathBuilder { contours: Vec::new(), cur: Vec::new() }
-    }
-    fn finish(&mut self, closed: bool) {
-        if self.cur.len() > 1 {
-            self.contours.push((std::mem::take(&mut self.cur), closed));
-        } else {
-            self.cur.clear();
-        }
-    }
-    fn move_to(&mut self, p: Pt) {
-        self.finish(false);
-        self.cur.push(p);
-    }
-    fn line_to(&mut self, p: Pt) {
-        self.cur.push(p);
-    }
-    fn last(&self) -> Pt {
-        self.cur.last().copied().unwrap_or((0.0, 0.0))
-    }
-    fn cubic(&mut self, c1: Pt, c2: Pt, p: Pt) {
-        let p0 = self.last();
-        let rough = dist(p0, c1) + dist(c1, c2) + dist(c2, p);
-        let n = ((rough * 0.4).sqrt().ceil() as usize * 2).clamp(4, 48);
-        for i in 1..=n {
-            let t = i as f32 / n as f32;
-            let u = 1.0 - t;
-            let (a, b, c, d) = (u * u * u, 3.0 * u * u * t, 3.0 * u * t * t, t * t * t);
-            self.cur.push((a * p0.0 + b * c1.0 + c * c2.0 + d * p.0, a * p0.1 + b * c1.1 + c * c2.1 + d * p.1));
-        }
-    }
-    fn quad(&mut self, c: Pt, p: Pt) {
-        let p0 = self.last();
-        let c1 = (p0.0 + (c.0 - p0.0) * 2.0 / 3.0, p0.1 + (c.1 - p0.1) * 2.0 / 3.0);
-        let c2 = (p.0 + (c.0 - p.0) * 2.0 / 3.0, p.1 + (c.1 - p.1) * 2.0 / 3.0);
-        self.cubic(c1, c2, p);
-    }
-    /// An elliptical arc from the current point, in the endpoint form paths use.
-    fn arc(&mut self, rx: f32, ry: f32, rot: f32, large: bool, sweep: bool, p: Pt) {
-        let p0 = self.last();
-        let (mut rx, mut ry) = (rx.abs(), ry.abs());
-        if rx < 1e-6 || ry < 1e-6 || dist(p0, p) < 1e-6 {
-            self.cur.push(p);
-            return;
-        }
-        let (sin, cos) = rot.to_radians().sin_cos();
-        let (dx, dy) = ((p0.0 - p.0) / 2.0, (p0.1 - p.1) / 2.0);
-        let (x1, y1) = (cos * dx + sin * dy, -sin * dx + cos * dy);
-        let lambda = (x1 * x1) / (rx * rx) + (y1 * y1) / (ry * ry);
-        if lambda > 1.0 {
-            rx *= lambda.sqrt();
-            ry *= lambda.sqrt();
-        }
-        let num = rx * rx * ry * ry - rx * rx * y1 * y1 - ry * ry * x1 * x1;
-        let den = rx * rx * y1 * y1 + ry * ry * x1 * x1;
-        let mut k = if den.abs() < 1e-12 { 0.0 } else { (num / den).max(0.0).sqrt() };
-        if large == sweep {
-            k = -k;
-        }
-        let (cxp, cyp) = (k * rx * y1 / ry, -k * ry * x1 / rx);
-        let (cx, cy) = (cos * cxp - sin * cyp + (p0.0 + p.0) / 2.0, sin * cxp + cos * cyp + (p0.1 + p.1) / 2.0);
-        let angle = |ux: f32, uy: f32| uy.atan2(ux);
-        let a0 = angle((x1 - cxp) / rx, (y1 - cyp) / ry);
-        let mut da = angle((-x1 - cxp) / rx, (-y1 - cyp) / ry) - a0;
-        if sweep && da < 0.0 {
-            da += std::f32::consts::TAU;
-        } else if !sweep && da > 0.0 {
-            da -= std::f32::consts::TAU;
-        }
-        let n = ((da.abs() / 0.2).ceil() as usize).clamp(2, 64);
-        for i in 1..=n {
-            let a = a0 + da * i as f32 / n as f32;
-            let (s, c) = a.sin_cos();
-            self.cur.push((cx + cos * rx * c - sin * ry * s, cy + sin * rx * c + cos * ry * s));
-        }
-    }
-}
-
-fn dist(a: Pt, b: Pt) -> f32 {
-    (a.0 - b.0).hypot(a.1 - b.1)
-}
-
-/// The contours of a path's `d` attribute, each with whether it is closed.
-fn path(d: &str) -> Vec<(Vec<Pt>, bool)> {
-    let b = d.as_bytes();
-    let mut pb = PathBuilder::new();
-    let mut i = 0;
-    let mut cmd = b' ';
-    let mut start = (0.0f32, 0.0f32);
-    // The last control point, for the smooth curve commands.
-    let mut ctrl: Option<(Pt, bool)> = None;
-    let mut guard = 0usize;
-    // Read one number; arc flags are single digits that may run together.
-    fn num(b: &[u8], i: &mut usize, flag: bool) -> Option<f32> {
-        while *i < b.len() && (b[*i].is_ascii_whitespace() || b[*i] == b',') {
-            *i += 1;
-        }
-        if flag {
-            let c = *b.get(*i)?;
-            if c == b'0' || c == b'1' {
-                *i += 1;
-                return Some((c - b'0') as f32);
-            }
-            return None;
-        }
-        let s = *i;
-        if *i < b.len() && (b[*i] == b'-' || b[*i] == b'+') {
-            *i += 1;
-        }
-        let mut digits = false;
-        while *i < b.len() && b[*i].is_ascii_digit() {
-            *i += 1;
-            digits = true;
-        }
-        if *i < b.len() && b[*i] == b'.' {
-            *i += 1;
-            while *i < b.len() && b[*i].is_ascii_digit() {
-                *i += 1;
-                digits = true;
-            }
-        }
-        if !digits {
-            *i = s;
-            return None;
-        }
-        if *i < b.len() && (b[*i] == b'e' || b[*i] == b'E') {
-            let mut j = *i + 1;
-            if j < b.len() && (b[j] == b'-' || b[j] == b'+') {
-                j += 1;
-            }
-            if j < b.len() && b[j].is_ascii_digit() {
-                while j < b.len() && b[j].is_ascii_digit() {
-                    j += 1;
-                }
-                *i = j;
-            }
-        }
-        std::str::from_utf8(&b[s..*i]).ok()?.parse().ok()
-    }
-    loop {
-        while i < b.len() && (b[i].is_ascii_whitespace() || b[i] == b',') {
-            i += 1;
-        }
-        if i >= b.len() {
-            break;
-        }
-        guard += 1;
-        if guard > 200_000 {
-            break;
-        }
-        if b[i].is_ascii_alphabetic() {
-            cmd = b[i];
-            i += 1;
-            if cmd == b'Z' || cmd == b'z' {
-                if !pb.cur.is_empty() {
-                    pb.cur.push(start);
-                    pb.finish(true);
-                    pb.cur.push(start);
-                }
-                ctrl = None;
-                continue;
-            }
-        } else if cmd == b' ' || cmd == b'Z' || cmd == b'z' {
-            break;
-        }
-        let rel = cmd.is_ascii_lowercase();
-        let cur = pb.last();
-        let base = if rel { cur } else { (0.0, 0.0) };
-        macro_rules! n {
-            () => {
-                match num(b, &mut i, false) {
-                    Some(v) => v,
-                    None => break,
-                }
-            };
-        }
-        match cmd.to_ascii_uppercase() {
-            b'M' => {
-                let p = (base.0 + n!(), base.1 + n!());
-                pb.move_to(p);
-                start = p;
-                // Further pairs are implicit line-tos.
-                cmd = if rel { b'l' } else { b'L' };
-                ctrl = None;
-            }
-            b'L' => {
-                let p = (base.0 + n!(), base.1 + n!());
-                pb.line_to(p);
-                ctrl = None;
-            }
-            b'H' => {
-                let x = n!();
-                pb.line_to((if rel { cur.0 + x } else { x }, cur.1));
-                ctrl = None;
-            }
-            b'V' => {
-                let y = n!();
-                pb.line_to((cur.0, if rel { cur.1 + y } else { y }));
-                ctrl = None;
-            }
-            b'C' => {
-                let c1 = (base.0 + n!(), base.1 + n!());
-                let c2 = (base.0 + n!(), base.1 + n!());
-                let p = (base.0 + n!(), base.1 + n!());
-                pb.cubic(c1, c2, p);
-                ctrl = Some((c2, true));
-            }
-            b'S' => {
-                let c1 = match ctrl {
-                    Some((c, true)) => (2.0 * cur.0 - c.0, 2.0 * cur.1 - c.1),
-                    _ => cur,
-                };
-                let c2 = (base.0 + n!(), base.1 + n!());
-                let p = (base.0 + n!(), base.1 + n!());
-                pb.cubic(c1, c2, p);
-                ctrl = Some((c2, true));
-            }
-            b'Q' => {
-                let c = (base.0 + n!(), base.1 + n!());
-                let p = (base.0 + n!(), base.1 + n!());
-                pb.quad(c, p);
-                ctrl = Some((c, false));
-            }
-            b'T' => {
-                let c = match ctrl {
-                    Some((c, false)) => (2.0 * cur.0 - c.0, 2.0 * cur.1 - c.1),
-                    _ => cur,
-                };
-                let p = (base.0 + n!(), base.1 + n!());
-                pb.quad(c, p);
-                ctrl = Some((c, false));
-            }
-            b'A' => {
-                let (rx, ry, rot) = (n!(), n!(), n!());
-                let (Some(large), Some(sweep)) = (num(b, &mut i, true), num(b, &mut i, true)) else { break };
-                let p = (base.0 + n!(), base.1 + n!());
-                pb.arc(rx, ry, rot, large != 0.0, sweep != 0.0, p);
-                ctrl = None;
-            }
-            _ => break,
-        }
-    }
-    pb.finish(false);
-    pb.contours
-}
-
-fn ellipse(cx: f32, cy: f32, rx: f32, ry: f32) -> Vec<Pt> {
-    let n = 48;
-    (0..=n)
-        .map(|i| {
-            let a = i as f32 / n as f32 * std::f32::consts::TAU;
-            (cx + rx * a.cos(), cy + ry * a.sin())
-        })
-        .collect()
-}
-
-// ───────────────────────────── rasteriser ─────────────────────────────
-
-struct Raster {
-    w: usize,
-    h: usize,
-    /// Straight (not premultiplied) RGBA.
-    px: Vec<u8>,
-}
-
-fn signed_area(c: &[Pt]) -> f32 {
-    let mut a = 0.0;
-    for i in 0..c.len() {
-        let (p, q) = (c[i], c[(i + 1) % c.len()]);
-        a += p.0 * q.1 - q.0 * p.1;
-    }
-    a / 2.0
-}
-
-impl Raster {
-    /// Fill closed contours (in pixels). Each edge adds its signed coverage to an accumulation
-    /// buffer; a running sum along each row then gives the winding at every pixel.
-    fn fill(&mut self, contours: &[Vec<Pt>], color: Color, evenodd: bool) {
-        if color.a == 0 {
-            return;
-        }
-        let (mut x0, mut y0, mut x1, mut y1) = (f32::MAX, f32::MAX, f32::MIN, f32::MIN);
-        for p in contours.iter().flatten() {
-            if !p.0.is_finite() || !p.1.is_finite() {
-                return;
-            }
-            x0 = x0.min(p.0);
-            y0 = y0.min(p.1);
-            x1 = x1.max(p.0);
-            y1 = y1.max(p.1);
-        }
-        let bx0 = (x0.floor().max(0.0)) as usize;
-        let by0 = (y0.floor().max(0.0)) as usize;
-        let bx1 = (x1.ceil().min(self.w as f32).max(0.0)) as usize;
-        let by1 = (y1.ceil().min(self.h as f32).max(0.0)) as usize;
-        if bx1 <= bx0 || by1 <= by0 {
-            return;
-        }
-        let (bw, bh) = (bx1 - bx0, by1 - by0);
-        let stride = bw + 2;
-        let mut acc = vec![0.0f32; stride * bh + 2];
-        let (ox, oy) = (bx0 as f32, by0 as f32);
-        for c in contours {
-            for i in 0..c.len() {
-                let (p, q) = (c[i], c[(i + 1) % c.len()]);
-                // Columns outside the box are folded onto its edge: the winding inside stays right.
-                let p = ((p.0 - ox).clamp(0.0, bw as f32), p.1 - oy);
-                let q = ((q.0 - ox).clamp(0.0, bw as f32), q.1 - oy);
-                edge(&mut acc, stride, bh, p, q);
-            }
-        }
-        for y in 0..bh {
-            let mut sum = 0.0f32;
-            let row = (by0 + y) * self.w;
-            for x in 0..bw {
-                sum += acc[y * stride + x];
-                let cov = if evenodd {
-                    let m = sum.abs() % 2.0;
-                    if m > 1.0 { 2.0 - m } else { m }
-                } else {
-                    sum.abs().min(1.0)
-                };
-                if cov > 0.004 {
-                    let i = (row + bx0 + x) * 4;
-                    let sa = cov * color.a as f32 / 255.0;
-                    let da = self.px[i + 3] as f32 / 255.0;
-                    let oa = sa + da * (1.0 - sa);
-                    if oa > 0.0 {
-                        for (k, s) in [color.r, color.g, color.b].into_iter().enumerate() {
-                            let d = self.px[i + k] as f32;
-                            self.px[i + k] = ((s as f32 * sa + d * da * (1.0 - sa)) / oa).round().clamp(0.0, 255.0) as u8;
-                        }
-                        self.px[i + 3] = (oa * 255.0).round().clamp(0.0, 255.0) as u8;
-                    }
-                }
-            }
-        }
-    }
-}
-
-fn edge(acc: &mut [f32], stride: usize, h: usize, p0: Pt, p1: Pt) {
-    if (p0.1 - p1.1).abs() < 1e-9 {
-        return;
-    }
-    let (dir, p0, p1) = if p0.1 < p1.1 { (1.0f32, p0, p1) } else { (-1.0f32, p1, p0) };
-    let dxdy = (p1.0 - p0.0) / (p1.1 - p0.1);
-    let mut x = p0.0;
-    if p0.1 < 0.0 {
-        x -= p0.1 * dxdy;
-    }
-    let y_start = p0.1.max(0.0) as usize;
-    let y_end = (p1.1.ceil().max(0.0) as usize).min(h);
-    for y in y_start..y_end {
-        let line = y * stride;
-        let dy = ((y + 1) as f32).min(p1.1) - (y as f32).max(p0.1);
-        if dy <= 0.0 {
-            continue;
-        }
-        let xnext = x + dxdy * dy;
-        let d = dy * dir;
-        let (xa, xb) = if x < xnext { (x, xnext) } else { (xnext, x) };
-        let xa_floor = xa.floor();
-        let xai = xa_floor as usize;
-        let xb_ceil = xb.ceil();
-        let xbi = xb_ceil as usize;
-        if xbi <= xai + 1 {
-            let xmf = 0.5 * (x + xnext) - xa_floor;
-            acc[line + xai] += d - d * xmf;
-            acc[line + xai + 1] += d * xmf;
-        } else {
-            let s = 1.0 / (xb - xa);
-            let xaf = xa - xa_floor;
-            let a0 = 0.5 * s * (1.0 - xaf) * (1.0 - xaf);
-            let xbf = xb - xb_ceil + 1.0;
-            let am = 0.5 * s * xbf * xbf;
-            acc[line + xai] += d * a0;
-            if xbi == xai + 2 {
-                acc[line + xai + 1] += d * (1.0 - a0 - am);
-            } else {
-                let a1 = s * (1.5 - xaf);
-                acc[line + xai + 1] += d * (a1 - a0);
-                for xi in xai + 2..xbi - 1 {
-                    acc[line + xi] += d * s;
-                }
-                let a2 = a1 + (xbi - xai - 3) as f32 * s;
-                acc[line + xbi - 1] += d * (1.0 - a2 - am);
-            }
-            acc[line + xbi] += d * am;
-        }
-        x = xnext;
-    }
-}
-
-/// The outline of a stroked polyline, as polygons that all wind the same way.
-fn stroke(points: &[Pt], closed: bool, width: f32, round_caps: bool, out: &mut Vec<Vec<Pt>>) {
-    let hw = width / 2.0;
-    if points.len() < 2 || hw <= 0.0 {
-        return;
-    }
-    let mut push = |mut poly: Vec<Pt>| {
-        if signed_area(&poly) < 0.0 {
-            poly.reverse();
-        }
-        out.push(poly);
-    };
-    let dot = |c: Pt| -> Vec<Pt> {
-        let n = ((hw * 2.5).ceil() as usize).clamp(6, 24);
-        (0..n)
-            .map(|i| {
-                let a = i as f32 / n as f32 * std::f32::consts::TAU;
-                (c.0 + hw * a.cos(), c.1 + hw * a.sin())
-            })
-            .collect()
-    };
-    let n = points.len();
-    for i in 0..n - 1 {
-        let (p, q) = (points[i], points[i + 1]);
-        let len = dist(p, q);
-        if len < 1e-6 {
-            continue;
-        }
-        let (nx, ny) = (-(q.1 - p.1) / len * hw, (q.0 - p.0) / len * hw);
-        push(vec![(p.0 + nx, p.1 + ny), (q.0 + nx, q.1 + ny), (q.0 - nx, q.1 - ny), (p.0 - nx, p.1 - ny)]);
-    }
-    // Joins are rounded; thin lines do not need them.
-    if hw > 0.6 {
-        let range = if closed { 0..n } else { 1..n - 1 };
-        for i in range {
-            push(dot(points[i]));
-        }
-        if round_caps && !closed {
-            push(dot(points[0]));
-            push(dot(points[n - 1]));
-        }
-    }
-}
-
 // ───────────────────────────── the tree ─────────────────────────────
 
-/// What a shape inherits when no computed style is at hand (content inside a hidden sprite sheet).
-#[derive(Clone, Copy)]
+#[derive(Clone, PartialEq)]
+enum Fill {
+    Color(Color),
+    /// A gradient or pattern, by id.
+    Server(Rc<str>),
+}
+
+/// What an element hands down to those in it.
+#[derive(Clone)]
 struct Paint {
-    fill: Color,
-    stroke: Color,
-    stroke_width: f32,
+    fill: Fill,
+    stroke: Fill,
     evenodd: bool,
     fill_opacity: f32,
     stroke_opacity: f32,
-    round_caps: bool,
+    pen: Pen,
+    families: Rc<[String]>,
+    size: f32,
+    weight: u16,
+    italic: bool,
+    /// Where text sits on its point: 0 starts there, 1 ends there.
+    anchor: f32,
 }
 
 struct Cx<'a> {
     dom: &'a Dom,
     styles: Option<&'a StyleTree>,
+    fonts: &'a mut Fonts,
     /// What `currentColor` means.
     color: Color,
     view: (f32, f32),
     out: Raster,
+    clip: Option<Rc<Vec<u8>>>,
 }
 
-fn color_attr(v: &str, current: Color, dom: &Dom) -> Option<Color> {
+/// The id in `url(#id)`.
+fn reference(v: &str) -> Option<&str> {
+    let rest = v.trim().strip_prefix("url(")?;
+    let inner = rest[..rest.find(')')?].trim().trim_matches(['"', '\'']);
+    inner.split_once('#').map(|(_, id)| id)
+}
+
+fn color_attr(v: &str, current: Color) -> Option<Color> {
     let v = v.trim();
     if v.eq_ignore_ascii_case("none") {
         return Some(Color::TRANSPARENT);
@@ -608,19 +108,16 @@ fn color_attr(v: &str, current: Color, dom: &Dom) -> Option<Color> {
     if v.eq_ignore_ascii_case("currentcolor") {
         return Some(current);
     }
-    if let Some(rest) = v.strip_prefix("url(") {
-        // A gradient or pattern: paint with the colour of its first stop.
-        let id = rest.trim_end_matches(')').trim().trim_matches(|c| c == '"' || c == '\'').trim_start_matches('#');
-        let target = by_id(dom, id)?;
-        let stop = dom.descendants(target).into_iter().find(|&n| dom.tag(n) == "stop")?;
-        let e = dom.element(stop)?;
-        let from_style = e.attr("style").and_then(|s| s.split(';').find_map(|d| d.trim().strip_prefix("stop-color:").map(|c| c.trim().to_string())));
-        let c = from_style.or(e.attr("stop-color").map(|s| s.to_string()))?;
-        return color_attr(&c, current, dom);
-    }
     let toks = tokenize(v);
     let t = toks.iter().find(|t| !matches!(t, crate::css::Tok::Ws))?;
     parse_color(t).map(|c| c.unwrap_or(current))
+}
+
+fn fill_attr(v: &str, current: Color) -> Option<Fill> {
+    match reference(v) {
+        Some(id) => Some(Fill::Server(id.into())),
+        None => color_attr(v, current).map(Fill::Color),
+    }
 }
 
 fn by_id(dom: &Dom, id: &str) -> Option<NodeId> {
@@ -644,16 +141,345 @@ fn own<'a>(e: &'a crate::dom::Element, name: &str) -> Option<&'a str> {
     e.attr(name)
 }
 
-fn walk(cx: &mut Cx, node: NodeId, m: Mat, opacity: f32, inherited: Paint, via_use: bool, depth: usize) {
+fn href(e: &crate::dom::Element) -> &str {
+    e.attr("href").or(e.attr("xlink:href")).unwrap_or("")
+}
+
+fn faded(c: Color, by: f32) -> Color {
+    Color { a: (c.a as f32 * by).round().clamp(0.0, 255.0) as u8, ..c }
+}
+
+impl Paint {
+    /// Take what the element says for itself.
+    fn read(&mut self, e: &crate::dom::Element, st: Option<&crate::style::Style>, current: Color, view: (f32, f32)) {
+        match st {
+            Some(s) => {
+                let of = |i: usize, c: Color| s.servers[i].clone().map_or(Fill::Color(c), Fill::Server);
+                self.fill = of(0, s.fill);
+                self.stroke = of(1, s.stroke);
+                self.pen.width = s.stroke_width;
+                self.evenodd = s.fill_evenodd;
+                (self.families, self.size, self.weight, self.italic) = (s.font_family.clone(), s.font_size, s.font_weight, s.italic);
+            }
+            None => {
+                if let Some(c) = own(e, "fill").and_then(|v| fill_attr(v, current)) {
+                    self.fill = c;
+                }
+                if let Some(c) = own(e, "stroke").and_then(|v| fill_attr(v, current)) {
+                    self.stroke = c;
+                }
+                if let Some(w) = length(own(e, "stroke-width"), view.0) {
+                    self.pen.width = w;
+                }
+                if let Some(r) = own(e, "fill-rule") {
+                    self.evenodd = r == "evenodd";
+                }
+                if let Some(f) = own(e, "font-family") {
+                    self.families = f.split(',').map(|f| f.trim().trim_matches(['"', '\'']).to_lowercase()).collect();
+                }
+                if let Some(s) = length(own(e, "font-size"), self.size) {
+                    self.size = s;
+                }
+                match own(e, "font-weight") {
+                    Some("bold") => self.weight = 700,
+                    Some("normal") => self.weight = 400,
+                    Some(w) => self.weight = w.parse().unwrap_or(self.weight),
+                    None => {}
+                }
+                if let Some(s) = own(e, "font-style") {
+                    self.italic = s != "normal";
+                }
+            }
+        }
+        if let Some(o) = own(e, "fill-opacity").and_then(|v| length(Some(v), 1.0)) {
+            self.fill_opacity = o.clamp(0.0, 1.0);
+        }
+        if let Some(o) = own(e, "stroke-opacity").and_then(|v| length(Some(v), 1.0)) {
+            self.stroke_opacity = o.clamp(0.0, 1.0);
+        }
+        match own(e, "stroke-linecap") {
+            Some("butt") => self.pen.cap = Cap::Butt,
+            Some("round") => self.pen.cap = Cap::Round,
+            Some("square") => self.pen.cap = Cap::Square,
+            _ => {}
+        }
+        match own(e, "stroke-linejoin") {
+            Some("miter") => self.pen.join = Join::Miter,
+            Some("round") => self.pen.join = Join::Round,
+            Some("bevel") => self.pen.join = Join::Bevel,
+            _ => {}
+        }
+        if let Some(l) = length(own(e, "stroke-miterlimit"), 1.0) {
+            self.pen.miter = l;
+        }
+        if let Some(d) = own(e, "stroke-dasharray") {
+            let d = numbers(d);
+            self.pen.dash = if d.iter().all(|&v| v >= 0.0) && d.iter().sum::<f32>() > 0.0 { d } else { Vec::new() };
+        }
+        if let Some(o) = length(own(e, "stroke-dashoffset"), view.0) {
+            self.pen.dash_offset = o;
+        }
+        match own(e, "text-anchor") {
+            Some("start") => self.anchor = 0.0,
+            Some("middle") => self.anchor = 0.5,
+            Some("end") => self.anchor = 1.0,
+            _ => {}
+        }
+    }
+}
+
+/// The smallest rectangle around some lines: left, top, width, height.
+fn bounds(contours: &[(Vec<Pt>, bool)]) -> (f32, f32, f32, f32) {
+    let (mut x0, mut y0, mut x1, mut y1) = (f32::MAX, f32::MAX, f32::MIN, f32::MIN);
+    for p in contours.iter().flat_map(|c| &c.0) {
+        (x0, y0, x1, y1) = (x0.min(p.0), y0.min(p.1), x1.max(p.0), y1.max(p.1));
+    }
+    if x1 < x0 { (0.0, 0.0, 0.0, 0.0) } else { (x0, y0, x1 - x0, y1 - y0) }
+}
+
+/// The gradient or pattern with this id, for a shape with these bounds drawn by `m`.
+fn server(cx: &mut Cx, id: &str, area: (f32, f32, f32, f32), m: Mat, depth: usize) -> Option<Source> {
+    let dom = cx.dom;
+    // It may leave some of itself to another it refers to.
+    let mut chain = Vec::new();
+    let mut at = by_id(dom, id);
+    while let Some(n) = at.filter(|n| !chain.contains(n) && chain.len() < 8) {
+        chain.push(n);
+        at = href(dom.element(n)?).strip_prefix('#').and_then(|id| by_id(dom, id));
+    }
+    let of = |name: &str| chain.iter().find_map(|&n| dom.element(n)?.attr(name));
+    let own_box = Mat::shift(area.0, area.1).then(&Mat::stretch(area.2, area.3));
+    let tag = dom.tag(*chain.first()?).to_ascii_lowercase();
+    if tag == "pattern" {
+        let boxed = of("patternUnits") != Some("userSpaceOnUse");
+        let (whole, unit) = if boxed { ((1.0, 1.0), own_box) } else { (cx.view, Mat::ID) };
+        let len = |name: &str, whole: f32| length(of(name), whole).unwrap_or(0.0);
+        let (x, y, w, h) = (len("x", whole.0), len("y", whole.1), len("width", whole.0), len("height", whole.1));
+        // The tile in the shape's own units.
+        let ((x, y), (w, h)) = (unit.apply((x, y)), if boxed { (w * area.2, h * area.3) } else { (w, h) });
+        if !(w > 0.0 && h > 0.0) || depth > 8 {
+            return None;
+        }
+        let place = m.then(&of("patternTransform").map_or(Mat::ID, transform));
+        let k = place.scale();
+        let (pw, ph) = ((w * k).ceil().clamp(1.0, 2048.0), (h * k).ceil().clamp(1.0, 2048.0));
+        let holder = *chain.iter().find(|&&n| dom.nodes[n].children.iter().any(|&c| dom.element(c).is_some()))?;
+        let mut inner = Mat::stretch(pw / w, ph / h);
+        let e = chain.iter().filter_map(|&n| dom.element(n)).find(|e| view_box(e).is_some());
+        if let Some(e) = e {
+            inner = inner.then(&view_matrix(e, w, h));
+        } else if of("patternContentUnits") == Some("objectBoundingBox") {
+            inner = inner.then(&Mat::stretch(area.2, area.3));
+        } else {
+            inner = inner.then(&Mat::shift(-x, -y));
+        }
+        let tile = apart(cx, holder, inner, (pw as usize, ph as usize), depth + 1);
+        let img = Rc::new(Image::new(pw as u32, ph as u32, tile.px));
+        let m = place.then(&Mat::shift(x, y)).then(&Mat::stretch(w / pw, h / ph));
+        return Tile::new(img, m, (true, true), true).map(Source::Tile);
+    }
+    if !tag.ends_with("gradient") {
+        return None;
+    }
+    let mut stops: Vec<(f32, Color)> = Vec::new();
+    let holder = chain.iter().find(|&&n| dom.nodes[n].children.iter().any(|&c| dom.tag(c) == "stop"))?;
+    for &c in &dom.nodes[*holder].children {
+        let Some(e) = dom.element(c).filter(|e| e.tag == "stop") else { continue };
+        let color = own(e, "stop-color").and_then(|v| color_attr(v, cx.color)).unwrap_or(Color::BLACK);
+        let o = length(own(e, "stop-opacity"), 1.0).unwrap_or(1.0).clamp(0.0, 1.0);
+        let at = length(own(e, "offset"), 1.0).unwrap_or(0.0).clamp(0.0, 1.0);
+        stops.push((at.max(stops.last().map_or(0.0, |s| s.0)), faded(color, o)));
+    }
+    let boxed = of("gradientUnits") != Some("userSpaceOnUse");
+    let (whole, unit) = if boxed { ((1.0, 1.0), own_box) } else { (cx.view, Mat::ID) };
+    if boxed && (area.2 == 0.0 || area.3 == 0.0) {
+        return None;
+    }
+    let len = |name: &str, whole: f32, or: f32| length(of(name), whole).unwrap_or(or * whole);
+    let along = if tag.starts_with("linear") {
+        Along::Line((len("x1", whole.0, 0.0), len("y1", whole.1, 0.0)), (len("x2", whole.0, 1.0), len("y2", whole.1, 0.0)))
+    } else {
+        let mean = ((whole.0 * whole.0 + whole.1 * whole.1) / 2.0).sqrt();
+        let (c, r) = ((len("cx", whole.0, 0.5), len("cy", whole.1, 0.5)), len("r", mean, 0.5));
+        let mut f = (length(of("fx"), whole.0).unwrap_or(c.0), length(of("fy"), whole.1).unwrap_or(c.1));
+        // The focus stays inside the circle.
+        let d = crate::vector::dist(f, c);
+        if d > r * 0.999 {
+            f = (c.0 + (f.0 - c.0) * r * 0.999 / d, c.1 + (f.1 - c.1) * r * 0.999 / d);
+        }
+        Along::Circles(f, length(of("fr"), mean).unwrap_or(0.0), c, r)
+    };
+    let last = stops.last()?.1;
+    let nothing = match along {
+        Along::Line(a, b) => a == b,
+        Along::Circles(.., r) => r <= 0.0,
+        Along::Turn(..) => false,
+    };
+    if nothing || stops.len() == 1 {
+        return Some(Source::Color(last));
+    }
+    let spread = match of("spreadMethod") {
+        Some("repeat") => Spread::Repeat,
+        Some("reflect") => Spread::Reflect,
+        _ => Spread::Pad,
+    };
+    let back = m.then(&unit).then(&of("gradientTransform").map_or(Mat::ID, transform)).inverse()?;
+    Some(Source::Ramp(Ramp { along, stops, spread, back }))
+}
+
+/// Draw what is in an element on a surface of its own.
+fn apart(cx: &mut Cx, node: NodeId, m: Mat, size: (usize, usize), depth: usize) -> Raster {
+    let old = (std::mem::replace(&mut cx.out, Raster::new(size.0, size.1)), cx.clip.take(), cx.styles.take());
+    let mut paint = plain();
+    if let Some(e) = cx.dom.element(node) {
+        paint.read(e, None, cx.color, cx.view);
+    }
+    for &c in &cx.dom.nodes[node].children {
+        walk(cx, c, m, 1.0, &paint, true, depth + 1);
+    }
+    (cx.clip, cx.styles) = (old.1, old.2);
+    std::mem::replace(&mut cx.out, old.0)
+}
+
+fn plain() -> Paint {
+    Paint {
+        fill: Fill::Color(Color::BLACK),
+        stroke: Fill::Color(Color::TRANSPARENT),
+        evenodd: false,
+        fill_opacity: 1.0,
+        stroke_opacity: 1.0,
+        pen: Pen { miter: 4.0, ..Pen::default() },
+        families: Rc::from(vec!["serif".to_string()]),
+        size: 16.0,
+        weight: 400,
+        italic: false,
+        anchor: 0.0,
+    }
+}
+
+/// Fill and stroke lines given in the shape's own units.
+fn draw_shape(cx: &mut Cx, contours: &[(Vec<Pt>, bool)], m: Mat, opacity: f32, paint: &Paint, line: bool, depth: usize) {
+    let area = bounds(contours);
+    let map = |polys: Vec<Vec<Pt>>| -> Vec<Vec<Pt>> { polys.into_iter().map(|c| c.into_iter().map(|p| m.apply(p)).collect()).collect() };
+    let source = |cx: &mut Cx, f: &Fill| match f {
+        Fill::Color(c) if c.a == 0 => None,
+        Fill::Color(c) => Some(Source::Color(*c)),
+        Fill::Server(id) => server(cx, id, area, m, depth),
+    };
+    if !line {
+        if let Some(src) = source(cx, &paint.fill) {
+            let polys = map(contours.iter().map(|c| c.0.clone()).collect());
+            cx.out.fill(&polys, paint.evenodd, &src, opacity * paint.fill_opacity, cx.clip.as_ref().map(|c| &c[..]), Op::SourceOver);
+        }
+    }
+    if paint.pen.width > 0.0 {
+        if let Some(src) = source(cx, &paint.stroke) {
+            // Hairlines are drawn a little wider and fainter instead of vanishing.
+            let k = m.scale();
+            let thin = (paint.pen.width * k / 0.35).min(1.0);
+            let pen = Pen { width: paint.pen.width / thin.max(1e-3), ..paint.pen.clone() };
+            let polys = map(stroke(contours, &pen, k));
+            cx.out.fill(&polys, false, &src, opacity * paint.stroke_opacity * thin, cx.clip.as_ref().map(|c| &c[..]), Op::SourceOver);
+        }
+    }
+}
+
+/// A stretch of text in one style.
+struct Run {
+    contours: Vec<(Vec<Pt>, bool)>,
+    paint: Paint,
+    opacity: f32,
+}
+
+/// Where the next letter goes, while text is laid out.
+struct Line {
+    at: Pt,
+    /// Where the text that is anchored together starts, and its first run.
+    start: (f32, usize),
+    anchor: f32,
+    /// Whether a space now would be one too many.
+    spaced: bool,
+    runs: Vec<Run>,
+}
+
+impl Line {
+    /// Move the text since the last fixed point to where its anchor wants it.
+    fn settle(&mut self) {
+        let by = (self.at.0 - self.start.0) * self.anchor;
+        for r in &mut self.runs[self.start.1..] {
+            r.contours.iter_mut().flat_map(|c| &mut c.0).for_each(|p| p.0 -= by);
+        }
+        self.start = (self.at.0, self.runs.len());
+    }
+}
+
+fn text(cx: &mut Cx, node: NodeId, scale: f32, paint: &Paint, opacity: f32, line: &mut Line, depth: usize) {
+    let dom = cx.dom;
+    let Some(e) = dom.element(node) else { return };
+    if depth > 24 {
+        return;
+    }
+    let (vw, vh) = cx.view;
+    let first = |name: &str, whole: f32| length(e.attr(name), whole);
+    if e.attr("x").is_some() || e.attr("y").is_some() {
+        line.settle();
+        line.at = (first("x", vw).unwrap_or(line.at.0), first("y", vh).unwrap_or(line.at.1));
+        line.start.0 = line.at.0;
+        line.anchor = paint.anchor;
+    }
+    line.at.0 += first("dx", vw).unwrap_or(0.0);
+    line.at.1 += first("dy", vh).unwrap_or(0.0);
+    let stack = cx.fonts.resolve(&paint.families, paint.weight, paint.italic);
+    let face = cx.fonts.face(stack);
+    let drop = match own(e, "dominant-baseline").or(own(e, "alignment-baseline")) {
+        Some("middle") => 0.25,
+        Some("central") => (face.ascent - face.descent) / 2.0,
+        Some("hanging" | "text-before-edge" | "text-top") => face.ascent * 0.8,
+        _ => 0.0,
+    } * paint.size;
+    let spacing = length(own(e, "letter-spacing"), 0.0).unwrap_or(0.0);
+    for &c in &dom.nodes[node].children {
+        match &dom.nodes[c].data {
+            NodeData::Text(t) => {
+                let mut words = String::new();
+                for ch in t.chars() {
+                    if ch.is_ascii_whitespace() {
+                        if !line.spaced {
+                            words.push(' ');
+                        }
+                        line.spaced = true;
+                    } else {
+                        words.push(ch);
+                        line.spaced = false;
+                    }
+                }
+                let mut contours = Vec::new();
+                line.at.0 += cx.fonts.shape(stack, paint.size, &words, (line.at.0, line.at.1 + drop), spacing, scale, &mut contours);
+                line.runs.push(Run { contours, paint: paint.clone(), opacity });
+            }
+            NodeData::Element(ce) if matches!(ce.tag.as_str(), "tspan" | "a" | "textPath" | "textpath") => {
+                let st = cx.styles.and_then(|s| s.styles.get(c).cloned().flatten());
+                if st.as_ref().is_some_and(|s| s.display == Display::None) {
+                    continue;
+                }
+                let mut inner = paint.clone();
+                inner.read(ce, st.as_deref(), st.as_ref().map_or(cx.color, |s| s.color), cx.view);
+                let o = length(own(ce, "opacity"), 1.0).unwrap_or(1.0).clamp(0.0, 1.0);
+                text(cx, c, scale, &inner, opacity * o, line, depth + 1);
+            }
+            _ => {}
+        }
+    }
+}
+
+fn walk(cx: &mut Cx, node: NodeId, m: Mat, opacity: f32, inherited: &Paint, via_use: bool, depth: usize) {
     if depth > 24 {
         return;
     }
     let dom = cx.dom;
     let Some(e) = dom.element(node) else { return };
     let tag = e.tag.as_str();
-    if matches!(tag, "defs" | "symbol" | "clipPath" | "clippath" | "mask" | "lineargradient" | "linearGradient" | "radialGradient" | "radialgradient" | "pattern" | "title" | "desc" | "style" | "metadata" | "script" | "filter" | "marker" | "text" | "foreignObject" | "foreignobject")
-        && !(via_use && tag == "symbol")
-    {
+    if !matches!(tag, "g" | "a" | "switch" | "svg" | "use" | "path" | "rect" | "circle" | "ellipse" | "line" | "polyline" | "polygon" | "text" | "image") && !(via_use && tag == "symbol") {
         return;
     }
     // The computed style, unless the element sits in a part of the page that is not displayed.
@@ -664,51 +490,9 @@ fn walk(cx: &mut Cx, node: NodeId, m: Mat, opacity: f32, inherited: Paint, via_u
     if own(e, "display").is_some_and(|d| d == "none") || own(e, "visibility").is_some_and(|d| d == "hidden") {
         return;
     }
-    let mut paint = inherited;
+    let mut paint = inherited.clone();
     let current = st.as_ref().map(|s| s.color).unwrap_or(cx.color);
-    match &st {
-        Some(s) => {
-            paint.fill = s.fill;
-            paint.stroke = s.stroke;
-            paint.stroke_width = s.stroke_width;
-            paint.evenodd = s.fill_evenodd;
-        }
-        None => {
-            if let Some(c) = own(e, "fill").and_then(|v| color_attr(v, current, dom)) {
-                paint.fill = c;
-            }
-            if let Some(c) = own(e, "stroke").and_then(|v| color_attr(v, current, dom)) {
-                paint.stroke = c;
-            }
-            if let Some(w) = length(own(e, "stroke-width"), cx.view.0) {
-                paint.stroke_width = w;
-            }
-            if let Some(r) = own(e, "fill-rule") {
-                paint.evenodd = r == "evenodd";
-            }
-        }
-    }
-    // Paint servers are not part of the computed style.
-    for (name, slot) in [("fill", 0), ("stroke", 1)] {
-        if let Some(v) = own(e, name).filter(|v| v.trim_start().starts_with("url(")) {
-            if let Some(c) = color_attr(v, current, dom) {
-                if slot == 0 {
-                    paint.fill = c;
-                } else {
-                    paint.stroke = c;
-                }
-            }
-        }
-    }
-    if let Some(o) = own(e, "fill-opacity").and_then(|v| length(Some(v), 1.0)) {
-        paint.fill_opacity = o.clamp(0.0, 1.0);
-    }
-    if let Some(o) = own(e, "stroke-opacity").and_then(|v| length(Some(v), 1.0)) {
-        paint.stroke_opacity = o.clamp(0.0, 1.0);
-    }
-    if let Some(c) = own(e, "stroke-linecap") {
-        paint.round_caps = c != "butt";
-    }
+    paint.read(e, st.as_deref(), current, cx.view);
     let own_opacity = match &st {
         Some(s) => s.opacity,
         None => own(e, "opacity").and_then(|v| length(Some(v), 1.0)).unwrap_or(1.0),
@@ -721,8 +505,37 @@ fn walk(cx: &mut Cx, node: NodeId, m: Mat, opacity: f32, inherited: Paint, via_u
         Some(t) => m.then(&transform(t)),
         None => m,
     };
+    // Clips and masks: what they let through is worked out on a surface of its own.
+    let outer = cx.clip.clone();
+    for name in ["clip-path", "mask"] {
+        let Some(t) = own(e, name).and_then(reference).and_then(|id| by_id(dom, id)) else { continue };
+        let Some(te) = dom.element(t) else { continue };
+        let within = te.attr("transform").map_or(m, |t| m.then(&transform(t)));
+        let got = apart(cx, t, within, (cx.out.w, cx.out.h), depth + 1);
+        let through = got.px.chunks_exact(4).map(|p| {
+            if name == "mask" && own(te, "mask-type") != Some("alpha") {
+                ((p[0] as u32 * 54 + p[1] as u32 * 183 + p[2] as u32 * 19) / 256 * p[3] as u32 / 255) as u8
+            } else {
+                p[3]
+            }
+        });
+        cx.clip = Some(Rc::new(match &cx.clip {
+            Some(c) => through.zip(c.iter()).map(|(a, &b)| (a as u32 * b as u32 / 255) as u8).collect(),
+            None => through.collect(),
+        }));
+    }
+    draw_element(cx, node, m, opacity, &paint, current, via_use, depth);
+    cx.clip = outer;
+}
+
+#[allow(clippy::too_many_arguments)]
+fn draw_element(cx: &mut Cx, node: NodeId, m: Mat, opacity: f32, paint: &Paint, current: Color, via_use: bool, depth: usize) {
+    let dom = cx.dom;
+    let Some(e) = dom.element(node) else { return };
+    let tag = e.tag.as_str();
     let (vw, vh) = cx.view;
     let len = |name: &str, whole: f32| length(e.attr(name), whole).unwrap_or(0.0);
+    let scale = m.scale();
     let mut contours: Vec<(Vec<Pt>, bool)> = Vec::new();
     match tag {
         "g" | "a" | "switch" | "symbol" => {
@@ -733,17 +546,16 @@ fn walk(cx: &mut Cx, node: NodeId, m: Mat, opacity: f32, inherited: Paint, via_u
         }
         "svg" => {
             // A nested drawing: placed at (x, y), with its own view box.
-            let inner = view_matrix(e, len("width", vw), len("height", vh));
-            let m = m.then(&Mat { e: len("x", vw), f: len("y", vh), ..Mat::ID }).then(&inner);
+            let inner = view_matrix(e, length(e.attr("width"), vw).unwrap_or(vw), length(e.attr("height"), vh).unwrap_or(vh));
+            let m = m.then(&Mat::shift(len("x", vw), len("y", vh))).then(&inner);
             for &c in &dom.nodes[node].children {
                 walk(cx, c, m, opacity, paint, via_use, depth + 1);
             }
             return;
         }
         "use" => {
-            let href = e.attr("href").or(e.attr("xlink:href")).unwrap_or("");
-            let Some(target) = by_id(dom, href.trim_start_matches('#')) else { return };
-            let mut m = m.then(&Mat { e: len("x", vw), f: len("y", vh), ..Mat::ID });
+            let Some(target) = by_id(dom, href(e).trim_start_matches('#')) else { return };
+            let mut m = m.then(&Mat::shift(len("x", vw), len("y", vh)));
             if let Some(te) = dom.element(target) {
                 if te.tag == "symbol" || te.tag == "svg" {
                     // Without a size of its own, the symbol fills the drawing.
@@ -766,7 +578,36 @@ fn walk(cx: &mut Cx, node: NodeId, m: Mat, opacity: f32, inherited: Paint, via_u
             cx.color = saved;
             return;
         }
-        "path" => contours = path(e.attr("d").unwrap_or("")),
+        "text" => {
+            let mut line = Line { at: (0.0, 0.0), start: (0.0, 0), anchor: paint.anchor, spaced: true, runs: Vec::new() };
+            text(cx, node, scale, paint, opacity, &mut line, 0);
+            line.settle();
+            for r in &line.runs {
+                draw_shape(cx, &r.contours, m, r.opacity, &Paint { evenodd: false, ..r.paint.clone() }, false, depth);
+            }
+            return;
+        }
+        "image" => {
+            // Pictures inside the drawing itself; ones elsewhere are not fetched.
+            let src = href(e).trim();
+            let Some(img) = src.starts_with("data:").then(|| url::Url::parse(src).ok()).flatten().and_then(|u| crate::net::Net::default().fetch(&u).ok()).and_then(|r| crate::page::decode_image(&r.bytes)) else { return };
+            let (iw, ih) = (img.w as f32, img.h as f32);
+            let w = length(e.attr("width"), vw).unwrap_or(iw);
+            let h = length(e.attr("height"), vh).unwrap_or(ih);
+            let (mut sx, mut sy) = (w / iw, h / ih);
+            let par = e.attr("preserveAspectRatio").or(e.attr("preserveaspectratio")).unwrap_or("");
+            if !par.trim().starts_with("none") {
+                sx = if par.contains("slice") { sx.max(sy) } else { sx.min(sy) };
+                sy = sx;
+            }
+            let at = m.then(&Mat::shift(len("x", vw) + (w - iw * sx) / 2.0, len("y", vh) + (h - ih * sy) / 2.0)).then(&Mat::stretch(sx, sy));
+            if let Some(t) = Tile::new(Rc::new(img), at, (false, false), true) {
+                let corners = [(0.0, 0.0), (iw, 0.0), (iw, ih), (0.0, ih)].map(|p| at.apply(p)).to_vec();
+                cx.out.fill(&[corners], false, &Source::Tile(t), opacity, cx.clip.as_ref().map(|c| &c[..]), Op::SourceOver);
+            }
+            return;
+        }
+        "path" => contours = path(e.attr("d").unwrap_or(""), scale),
         "rect" => {
             let (x, y, w, h) = (len("x", vw), len("y", vh), len("width", vw), len("height", vh));
             if w > 0.0 && h > 0.0 {
@@ -777,7 +618,7 @@ fn walk(cx: &mut Cx, node: NodeId, m: Mat, opacity: f32, inherited: Paint, via_u
                         "M{} {}H{}A{rx} {ry} 0 0 1 {} {}V{}A{rx} {ry} 0 0 1 {} {}H{}A{rx} {ry} 0 0 1 {} {}V{}A{rx} {ry} 0 0 1 {} {}Z",
                         x + rx, y, x + w - rx, x + w, y + ry, y + h - ry, x + w - rx, y + h, x + rx, x, y + h - ry, y + ry, x + rx, y
                     );
-                    contours = path(&d);
+                    contours = path(&d, scale);
                 } else {
                     contours.push((vec![(x, y), (x + w, y), (x + w, y + h), (x, y + h), (x, y)], true));
                 }
@@ -786,13 +627,13 @@ fn walk(cx: &mut Cx, node: NodeId, m: Mat, opacity: f32, inherited: Paint, via_u
         "circle" => {
             let r = len("r", vw);
             if r > 0.0 {
-                contours.push((ellipse(len("cx", vw), len("cy", vh), r, r), true));
+                contours.push((ellipse(len("cx", vw), len("cy", vh), r, r, scale), true));
             }
         }
         "ellipse" => {
             let (rx, ry) = (len("rx", vw), len("ry", vh));
             if rx > 0.0 && ry > 0.0 {
-                contours.push((ellipse(len("cx", vw), len("cy", vh), rx, ry), true));
+                contours.push((ellipse(len("cx", vw), len("cy", vh), rx, ry, scale), true));
             }
         }
         "line" => contours.push((vec![(len("x1", vw), len("y1", vh)), (len("x2", vw), len("y2", vh))], false)),
@@ -809,30 +650,8 @@ fn walk(cx: &mut Cx, node: NodeId, m: Mat, opacity: f32, inherited: Paint, via_u
         }
         _ => return,
     }
-    if contours.is_empty() {
-        return;
-    }
-    for (c, _) in &mut contours {
-        for p in c.iter_mut() {
-            *p = m.apply(*p);
-        }
-    }
-    let with_alpha = |c: Color, extra: f32| Color { a: (c.a as f32 * opacity * extra).round().clamp(0.0, 255.0) as u8, ..c };
-    let fill = with_alpha(paint.fill, paint.fill_opacity);
-    if fill.a > 0 && tag != "line" {
-        let polys: Vec<Vec<Pt>> = contours.iter().map(|(c, _)| c.clone()).collect();
-        cx.out.fill(&polys, fill, paint.evenodd);
-    }
-    let line = with_alpha(paint.stroke, paint.stroke_opacity);
-    let width = paint.stroke_width * m.scale();
-    if line.a > 0 && width > 0.0 {
-        let mut polys = Vec::new();
-        for (c, closed) in &contours {
-            stroke(c, *closed, width.max(0.35), paint.round_caps, &mut polys);
-        }
-        // Hairlines are drawn a little wider and fainter instead of vanishing.
-        let line = if width < 0.35 { Color { a: (line.a as f32 * width / 0.35) as u8, ..line } } else { line };
-        cx.out.fill(&polys, line, false);
+    if !contours.is_empty() {
+        draw_shape(cx, &contours, m, opacity, paint, tag == "line", depth);
     }
 }
 
@@ -875,40 +694,18 @@ pub fn natural_size(e: &crate::dom::Element) -> (f32, f32) {
     }
 }
 
-fn draw(dom: &Dom, styles: Option<&StyleTree>, node: NodeId, w: f32, h: f32, density: f32, color: Color) -> Option<Image> {
+#[allow(clippy::too_many_arguments)]
+fn draw(dom: &Dom, styles: Option<&StyleTree>, fonts: &mut Fonts, node: NodeId, w: f32, h: f32, density: f32, color: Color) -> Option<Image> {
     let e = dom.element(node)?;
     let (pw, ph) = ((w * density).ceil().clamp(1.0, 4096.0) as usize, (h * density).ceil().clamp(1.0, 4096.0) as usize);
     let view = view_box(e).map(|v| (v[2], v[3])).unwrap_or((w, h));
-    let mut cx = Cx { dom, styles, color, view, out: Raster { w: pw, h: ph, px: vec![0; pw * ph * 4] } };
-    let m = Mat { a: density, d: density, ..Mat::ID }.then(&view_matrix(e, w, h));
+    let mut cx = Cx { dom, styles, fonts, color, view, out: Raster::new(pw, ph), clip: None };
+    let m = Mat::stretch(density, density).then(&view_matrix(e, w, h));
     let st = styles.and_then(|s| s.styles.get(node).cloned().flatten());
-    let paint = Paint {
-        fill: st.as_ref().map(|s| s.fill).unwrap_or(Color::BLACK),
-        stroke: st.as_ref().map(|s| s.stroke).unwrap_or(Color::TRANSPARENT),
-        stroke_width: st.as_ref().map(|s| s.stroke_width).unwrap_or(1.0),
-        evenodd: st.as_ref().is_some_and(|s| s.fill_evenodd),
-        fill_opacity: 1.0,
-        stroke_opacity: 1.0,
-        round_caps: false,
-    };
-    // The root's own presentation attributes apply when there is no computed style.
-    let mut paint = paint;
-    if st.is_none() {
-        if let Some(c) = own(e, "fill").and_then(|v| color_attr(v, color, dom)) {
-            paint.fill = c;
-        }
-        if let Some(c) = own(e, "stroke").and_then(|v| color_attr(v, color, dom)) {
-            paint.stroke = c;
-        }
-        if let Some(sw) = length(own(e, "stroke-width"), view.0) {
-            paint.stroke_width = sw;
-        }
-    }
-    if let Some(c) = own(e, "stroke-linecap") {
-        paint.round_caps = c != "butt";
-    }
+    let mut paint = plain();
+    paint.read(e, st.as_deref(), color, view);
     for &c in &dom.nodes[node].children {
-        walk(&mut cx, c, m, 1.0, paint, false, 0);
+        walk(&mut cx, c, m, 1.0, &paint, false, 0);
     }
     let mut img = Image::new(pw as u32, ph as u32, cx.out.px);
     img.density = density;
@@ -920,46 +717,66 @@ thread_local! {
     static CACHE: std::cell::RefCell<HashMap<u64, Rc<Image>>> = std::cell::RefCell::new(HashMap::new());
 }
 
-fn signature(dom: &Dom, styles: &StyleTree, node: NodeId, h: &mut std::collections::hash_map::DefaultHasher, budget: &mut usize) {
+fn signature(dom: &Dom, styles: &StyleTree, node: NodeId, h: &mut std::collections::hash_map::DefaultHasher, budget: &mut usize, seen: &mut Vec<NodeId>) {
     if *budget == 0 {
         return;
     }
     *budget -= 1;
-    let Some(e) = dom.element(node) else { return };
+    let Some(e) = dom.element(node) else {
+        if let NodeData::Text(t) = &dom.nodes[node].data {
+            t.hash(h);
+        }
+        return;
+    };
     e.tag.hash(h);
     e.attrs.hash(h);
     if let Some(Some(st)) = styles.styles.get(node) {
         (st.fill.r, st.fill.g, st.fill.b, st.fill.a, st.stroke.r, st.stroke.g, st.stroke.b, st.stroke.a, st.color.r, st.color.g, st.color.b).hash(h);
-        (st.stroke_width.to_bits(), st.opacity.to_bits(), st.display == Display::None).hash(h);
+        (st.stroke_width.to_bits(), st.opacity.to_bits(), st.display == Display::None, &st.servers).hash(h);
+        if matches!(e.tag.as_str(), "text" | "tspan") {
+            (&st.font_family, st.font_size.to_bits(), st.font_weight, st.italic).hash(h);
+        }
+        for id in st.servers.iter().flatten() {
+            if let Some(t) = by_id(dom, id) {
+                if !seen.contains(&t) {
+                    seen.push(t);
+                    signature(dom, styles, t, h, budget, seen);
+                }
+            }
+        }
     }
-    if e.tag == "use" {
-        // What it draws lives elsewhere in the document.
-        if let Some(t) = by_id(dom, e.attr("href").or(e.attr("xlink:href")).unwrap_or("").trim_start_matches('#')) {
-            signature(dom, styles, t, h, budget);
+    // What else it draws with may live elsewhere in the document.
+    let link = Some(href(e)).filter(|l| l.starts_with('#')).map(|l| &l[1..]);
+    for id in ["clip-path", "mask"].into_iter().filter_map(|n| own(e, n).and_then(reference)).chain(link) {
+        if let Some(t) = by_id(dom, id) {
+            if !seen.contains(&t) {
+                    seen.push(t);
+                    signature(dom, styles, t, h, budget, seen);
+                }
         }
     }
     for &c in &dom.nodes[node].children {
-        signature(dom, styles, c, h, budget);
+        signature(dom, styles, c, h, budget, seen);
     }
 }
 
 /// Draw an `<svg>` element of a page at `w` by `h` CSS pixels. The picture is kept, and reused
 /// for as long as the element and the styles of its shapes stay the same.
-pub fn render_node(dom: &Dom, styles: &StyleTree, node: NodeId, w: f32, h: f32) -> Option<Rc<Image>> {
+pub fn render_node(dom: &Dom, styles: &StyleTree, fonts: &mut Fonts, node: NodeId, w: f32, h: f32) -> Option<Rc<Image>> {
     if !(w > 0.0 && h > 0.0) {
         return None;
     }
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
     (w.to_bits(), h.to_bits()).hash(&mut hasher);
     let mut budget = 20_000;
-    signature(dom, styles, node, &mut hasher, &mut budget);
+    signature(dom, styles, node, &mut hasher, &mut budget, &mut vec![node]);
     let key = hasher.finish();
     if let Some(img) = CACHE.with(|c| c.borrow().get(&key).cloned()) {
         return Some(img);
     }
     let color = styles.styles.get(node).cloned().flatten().map(|s| s.color).unwrap_or(Color::BLACK);
     let density = if w.max(h) <= 1024.0 { 2.0 } else { 1.0 };
-    let img = Rc::new(draw(dom, Some(styles), node, w, h, density, color)?);
+    let img = Rc::new(draw(dom, Some(styles), fonts, node, w, h, density, color)?);
     CACHE.with(|c| {
         let mut c = c.borrow_mut();
         if c.len() > 4000 {
@@ -986,5 +803,11 @@ pub fn render_file(bytes: &[u8]) -> Option<Image> {
     let node = dom.find_tag("svg")?;
     let (w, h) = natural_size(dom.element(node)?);
     let density = if w.max(h) <= 256.0 { 4.0 } else if w.max(h) <= 1024.0 { 2.0 } else { 1.0 };
-    draw(&dom, None, node, w, h, density, Color::BLACK)
+    // Its own style sheets count; without any, attributes say it all.
+    let sheets: Vec<_> = dom.descendants(Dom::ROOT).into_iter().filter(|&n| dom.tag(n) == "style").map(|n| Rc::new(crate::css::parse_stylesheet(&dom.text_content(n)))).collect();
+    let styles = (!sheets.is_empty()).then(|| crate::style::Engine::new(&sheets, w, h).compute_all(&dom, Dom::ROOT));
+    thread_local!(static FONTS: std::cell::RefCell<Fonts> = std::cell::RefCell::new(Fonts::new()));
+    let mut img = FONTS.with(|f| draw(&dom, styles.as_ref(), &mut f.borrow_mut(), node, w, h, density, Color::BLACK))?;
+    img.inline_svg = false;
+    Some(img)
 }

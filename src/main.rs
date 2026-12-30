@@ -2,6 +2,7 @@
 
 mod anim;
 mod cache;
+mod canvas;
 mod cookies;
 mod css;
 mod cssx;
@@ -15,6 +16,7 @@ mod forms;
 mod html;
 mod interact;
 mod js;
+mod jpeg;
 mod layout;
 mod loads;
 mod modules;
@@ -25,6 +27,7 @@ mod shell;
 mod socket;
 mod style;
 mod tabhost;
+mod vector;
 mod webfont;
 #[cfg(test)]
 mod tests;
@@ -91,6 +94,22 @@ fn write_png(path: &str, canvas: &paint::Canvas) -> Result<(), String> {
 }
 
 fn main() {
+    // Pages nest deeply: without a window they need the room the window's page threads have.
+    let headless = std::env::args().any(|a| ["--screenshot", "--dump-text", "--dump-layout", "--query", "--eval"].iter().any(|h| a.starts_with(h)));
+    if !headless {
+        return run();
+    }
+    match std::thread::Builder::new().stack_size(64 << 20).spawn(run) {
+        Ok(t) => {
+            if t.join().is_err() {
+                std::process::exit(101);
+            }
+        }
+        Err(_) => run(),
+    }
+}
+
+fn run() {
     let start = Instant::now();
     let mut screenshot: Option<String> = None;
     let mut size = (1024u32, 768u32);

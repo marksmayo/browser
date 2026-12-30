@@ -1000,3 +1000,85 @@ fn requests_keep_to_the_rules_of_origins() {
         "t=1; s=4|t=1; h=2; s=4; r=3 - http://...:/ b|- - http://...:/ -|TypeError|corsnullopen -|TypeError|opaque0|PUT 1|TypeError|TypeError|null|open b|hello|300|1,2,250|closed,3001,true"
     );
 }
+
+#[test]
+fn canvases_draw_and_can_be_read() {
+    fn answer(_: &str, path: &str) -> String {
+        match path {
+            "/" => reply("200 OK", "Content-Type: text/html\r\n", "<!DOCTYPE html><title>-</title><canvas id=c width=40 height=20></canvas><img id=own src='/i.svg'><img id=far><img id=shared crossorigin><script></script>"),
+            _ => reply("200 OK", "Content-Type: image/svg+xml\r\nAccess-Control-Allow-Origin: *\r\n", "<svg xmlns='http://www.w3.org/2000/svg' width='4' height='4'><rect width='4' height='4' fill='#00f'/></svg>"),
+        }
+    }
+    let url = talk(answer);
+    let other = talk(answer);
+    let mut p = Hands::at(url);
+    p.page.js_eval(
+        &format!(
+            "const log=[],say=x=>{{log.push(x);document.title=log.join('|')}},c=document.getElementById('c'),x=c.getContext('2d');\
+            const at=(a,b)=>Array.from(x.getImageData(a,b,1,1).data).join();const far=document.getElementById('far'),shared=document.getElementById('shared');\
+            far.src='{other}i.svg';shared.src='{other}i.svg';\
+            x.fillStyle='rgb(255 0 0 / 50%)';say(x.fillStyle);x.fillStyle='nonsense';x.fillRect(0,0,10,10);say(at(5,5));say(at(15,5));\
+            x.save();x.fillStyle='lime';x.translate(20,0);x.scale(2,2);x.fillRect(0,0,5,5);say(at(29,9)+' '+at(30,9));x.restore();say(x.fillStyle);\
+            x.beginPath();x.rect(0,10,10,10);say(x.isPointInPath(5,15)+' '+x.isPointInPath(15,15));say(x.measureText('mm').width>x.measureText('ii').width);\
+            const d=x.createImageData(2,1);d.data.set([1,2,3,255,4,5,6,255]);x.putImageData(d,38,19);say(at(38,19)+' '+at(39,19));\
+            say(['png','jpeg','webp'].map(t=>c.toDataURL('image/'+t).slice(0,22)).join(' '));\
+            x.strokeStyle='#123';x.lineWidth=2;x.setLineDash([1,2,3]);say(x.getLineDash().join());c.width=40;say(at(5,5)+' '+x.lineWidth+x.getLineDash().length);\
+            const m=new DOMMatrix().translate(5,6).rotate(90);const q=m.transformPoint({{x:1,y:0}});say(Math.round(q.x)+','+Math.round(q.y)+' '+m.inverse().multiply(m).toFloat64Array().every((v,i)=>Math.abs(v-(i%5?0:1))<1e-9));\
+            (async()=>{{await Promise.all([far.decode(),shared.decode(),document.getElementById('own').decode()]);\
+            x.drawImage(document.getElementById('own'),0,0);say(at(1,1));x.drawImage(shared,10,0);say(at(11,1));\
+            const o=new OffscreenCanvas(8,8);const y=o.getContext('2d');y.fillStyle='#0f0';y.fillRect(0,0,4,8);const b=await createImageBitmap(await o.convertToBlob({{type:'image/jpeg',quality:1}}));x.drawImage(b,20,0);\
+            const v=x.getImageData(21,1,1,1).data;say(b.width+' '+(v[0]<12&&v[1]>243&&v[2]<12));\
+            x.drawImage(far,0,0);try{{at(1,1)}}catch(e){{say(e.name)}}try{{c.toDataURL()}}catch(e){{say('end '+e.name)}}}})()"
+        ),
+        &mut p.net,
+        &mut p.fonts,
+    );
+    let title = |p: &Hands| p.page.dom.text_content(p.page.dom.find_tag("title").unwrap());
+    for _ in 0..600 {
+        p.page.pump(&mut p.net, &mut p.fonts, 0.0, 800.0, 600.0);
+        if title(&p).contains("end") {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    assert_eq!(
+        title(&p),
+        "rgba(255, 0, 0, 0.5)|255,0,0,128|0,0,0,0|0,255,0,255 0,0,0,0|rgba(255, 0, 0, 0.5)|true false|true|1,2,3,255 4,5,6,255\
+        |data:image/png;base64, data:image/jpeg;base64 data:image/webp;base64|1,2,3,1,2,3|0,0,0,0 10|5,7 true\
+        |0,0,255,255|0,0,255,255|8 true|SecurityError|end SecurityError"
+    );
+}
+
+#[test]
+fn jpegs_come_back_as_they_went() {
+    let (w, h) = (37usize, 21usize);
+    let px: Vec<u8> = (0..w * h).flat_map(|i| [(i % w * 6) as u8, (i / w * 12) as u8, 128, 255]).collect();
+    for (quality, most) in [(0.95, 8), (0.3, 40)] {
+        let img = crate::page::decode_image(&crate::jpeg::encode(&px, w, h, quality)).unwrap();
+        assert_eq!((img.w as usize, img.h as usize), (w, h));
+        let worst = img.rgba.iter().zip(&px).map(|(a, b)| a.abs_diff(*b)).max().unwrap();
+        assert!(worst <= most, "{quality}: {worst}");
+    }
+}
+
+#[test]
+fn drawings_that_refer_to_themselves_end() {
+    let html = "<svg width='20' height='20'><g fill='url(#g)' clip-path='url(#c)'><defs><pattern id='g' width='4' height='4'><rect width='9' height='9' fill='url(#g)'/></pattern>\
+        <clipPath id='c'><rect width='20' height='20' clip-path='url(#c)'/></clipPath><mask id='m' mask='url(#m)'><rect width='9' height='9' mask='url(#m)'/></mask>\
+        <linearGradient id='l' href='#l'/></defs><rect width='9' height='9'/><rect width='9' height='9' fill='url(#l)' mask='url(#m)'/><use id='u' href='#u'/></g></svg>";
+    let mut p = Hands::on(html);
+    p.page.layout(&mut p.net, &mut p.fonts, 800.0, 600.0);
+}
+
+/// Fixed in our copy of boa_ast: see `[patch.crates-io]` in Cargo.toml.
+#[test]
+fn nested_arrow_functions_keep_this() {
+    let mut p = Hands::on("<title>-</title><script></script>");
+    p.page.js_eval(
+        "document.title=function(){return [(()=>()=>this.v)()(),[1].map(k=>[2].map(j=>this.v+k-j)[0])[0],(k=>{const l=()=>k(this.v);return l()})(x=>x+1),\
+         function(){return (()=>()=>this.w)()()}.call({w:3})].join()}.call({v:7})",
+        &mut p.net,
+        &mut p.fonts,
+    );
+    assert_eq!(p.page.dom.text_content(p.page.dom.find_tag("title").unwrap()), "7,6,8,3");
+}

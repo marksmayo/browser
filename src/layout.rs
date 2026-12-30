@@ -19,11 +19,13 @@ pub struct Image {
     pub density: f32,
     /// Drawn from an <svg> element in the page, which has no size of its own to insist on.
     pub inline_svg: bool,
+    /// May scripts see its pixels? Not those of pictures from elsewhere.
+    pub open: bool,
 }
 
 impl Image {
     pub fn new(w: u32, h: u32, rgba: Vec<u8>) -> Image {
-        Image { w, h, rgba, mips: std::cell::OnceCell::new(), density: 1.0, inline_svg: false }
+        Image { w, h, rgba, mips: std::cell::OnceCell::new(), density: 1.0, inline_svg: false, open: true }
     }
 
     /// The image's own size in CSS pixels.
@@ -82,6 +84,8 @@ impl Image {
 #[derive(Clone)]
 pub enum Replaced {
     Image(Option<Rc<Image>>),
+    /// A canvas and its size; what is on it is looked up when it is painted.
+    Canvas(NodeId, f32, f32),
     Checkbox(bool),
     Radio(bool),
     Empty,
@@ -442,6 +446,8 @@ pub struct Builder<'a> {
     pub dom: &'a Dom,
     pub styles: &'a StyleTree,
     pub images: &'a HashMap<NodeId, Rc<Image>>,
+    /// For text in drawings.
+    pub fonts: std::cell::RefCell<&'a mut Fonts>,
 }
 
 fn table_part(d: Display) -> bool {
@@ -567,7 +573,7 @@ impl<'a> Builder<'a> {
                             (_, Size::Px(h)) => (h * nw / nh, h),
                             _ => (nw, nh),
                         };
-                        match crate::svg::render_node(dom, self.styles, node, w, h) {
+                        match crate::svg::render_node(dom, self.styles, &mut self.fonts.borrow_mut(), node, w, h) {
                             Some(mut img) => {
                                 if (w, h) != (nw, nh) && !(matches!(st.width, Size::Px(_)) && matches!(st.height, Size::Px(_))) {
                                     // Its own size still decides the layout when the style leaves it open.
@@ -581,7 +587,11 @@ impl<'a> Builder<'a> {
                             None => LBox::new(st, Some(node), Kind::Replaced(Replaced::Image(None))),
                         }
                     }
-                    "canvas" | "iframe" | "video" | "embed" | "audio" => LBox::new(st, Some(node), Kind::Replaced(Replaced::Empty)),
+                    "canvas" => {
+                        let size = |name: &str, or: f32| e.attr(name).and_then(|v| v.trim().parse::<u32>().ok()).map_or(or, |v| v as f32);
+                        LBox::new(st, Some(node), Kind::Replaced(Replaced::Canvas(node, size("width", 300.0), size("height", 150.0))))
+                    }
+                    "iframe" | "video" | "embed" | "audio" => LBox::new(st, Some(node), Kind::Replaced(Replaced::Empty)),
                     "input" => {
                         let ty = e.attr("type").unwrap_or("text").to_ascii_lowercase();
                         match ty.as_str() {
@@ -1245,6 +1255,7 @@ impl<'a> Lay<'a> {
     fn replaced_size(&self, b: &LBox) -> (f32, f32) {
         match &b.kind {
             Kind::Replaced(Replaced::Image(Some(i))) => i.natural(),
+            Kind::Replaced(Replaced::Canvas(_, w, h)) => (*w, *h),
             Kind::Replaced(Replaced::Image(None)) => (0.0, 0.0),
             Kind::Replaced(Replaced::Checkbox(_)) | Kind::Replaced(Replaced::Radio(_)) => (13.0, 13.0),
             Kind::Replaced(Replaced::Empty) => (300.0, 150.0),

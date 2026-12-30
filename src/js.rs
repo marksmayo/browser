@@ -53,6 +53,10 @@ struct Host {
 }
 
 impl Host {
+    fn fonts(&mut self) -> &mut crate::font::Fonts {
+        // SAFETY: set by `Js::enter`, which holds the unique borrow for the whole call.
+        unsafe { &mut *self.fonts }
+    }
     /// Is the node in a document (and not in a tree a script is still putting together)?
     fn connected(&self, n: NodeId) -> bool {
         let mut root = n;
@@ -224,7 +228,9 @@ impl Host {
             let t = Instant::now();
             let images = HashMap::new();
             let tree = self.styles.get(&root)?;
-            let builder = crate::layout::Builder { dom: &self.dom, styles: tree, images: &images };
+            // SAFETY: the pointer is set by `Js::enter`, which holds the unique borrow for the whole call.
+            let fonts = std::cell::RefCell::new(unsafe { &mut *self.fonts });
+            let builder = crate::layout::Builder { dom: &self.dom, styles: tree, images: &images, fonts };
             let mut lbox = builder.build_root_of(root);
             if let Some(r) = &mut lbox {
                 // SAFETY: the pointer is set by `Js::enter`, which holds the unique borrow for the whole call.
@@ -530,6 +536,30 @@ fn credentials_of(s: &str) -> crate::net::Credentials {
         "omit" => crate::net::Credentials::Omit,
         _ => crate::net::Credentials::SameOrigin,
     }
+}
+
+fn number(args: &[JsValue], i: usize, ctx: &mut Context) -> JsResult<f64> {
+    args.get(i).map_or(Ok(f64::NAN), |v| v.to_number(ctx))
+}
+
+/// Bytes as an ArrayBuffer.
+fn buffer(bytes: &[u8], ctx: &mut Context) -> JsResult<JsValue> {
+    let block = boa_engine::object::builtins::AlignedVec::from_iter(0, bytes.iter().copied());
+    Ok(boa_engine::object::builtins::JsArrayBuffer::from_byte_block(block, ctx)?.into())
+}
+
+/// The picture two arguments speak of: whether it is on a canvas, and which canvas or element.
+fn picture(args: &[JsValue], i: usize, ctx: &mut Context) -> JsResult<Option<Rc<crate::layout::Image>>> {
+    if args[i].to_boolean() {
+        return Ok(crate::canvas::image(number(args, i + 1, ctx)? as u64));
+    }
+    let Some(n) = id_arg(args, i + 1) else { return Ok(None) };
+    Ok(host(|h| {
+        let (src, density) = crate::loads::image_source(&h.dom, n)?;
+        let u = crate::loads::base(&h.dom, &h.base).join(&src).ok()?;
+        let cors = crate::loads::image_cors(&h.dom, n);
+        crate::loads::image(h.net(), &u, density, cors).flatten()
+    }))
 }
 
 fn str_arg(args: &[JsValue], i: usize, ctx: &mut Context) -> JsResult<String> {
@@ -1363,13 +1393,92 @@ fn natives() -> Vec<(&'static str, Native)> {
             css::set_media_viewport(h.viewport.0, h.viewport.1);
             let Some((src, density)) = crate::loads::image_source(&h.dom, n) else { return (0, (0.0, 0.0), String::new()) };
             let Ok(u) = crate::loads::base(&h.dom, &h.base).join(&src) else { return (3, (0.0, 0.0), src) };
-            match crate::loads::image(h.net(), &u, density) {
+            let cors = crate::loads::image_cors(&h.dom, n);
+            match crate::loads::image(h.net(), &u, density, cors) {
                 None => (1, (0.0, 0.0), u.into()),
                 Some(Some(i)) => (2, i.natural(), u.into()),
                 Some(None) => (3, (0.0, 0.0), u.into()),
             }
         });
         Ok(JsArray::from_iter([JsValue::from(state), JsValue::from(size.0.round()), JsValue::from(size.1.round()), s(&url)], ctx).into())
+    }));
+    // __cv(canvas, what, numbers...): the 2D drawing calls; see canvas.rs
+    v.push(("__cv", |_, a, ctx| {
+        let mut n = [0.0f64; 16];
+        let count = a.len().saturating_sub(2).min(16);
+        for (i, x) in n[..count].iter_mut().enumerate() {
+            *x = a[i + 2].to_number(ctx)?;
+        }
+        Ok(crate::canvas::op(number(a, 0, ctx)? as u64, number(a, 1, ctx)? as u32, &n[..count]).map_or(JsValue::undefined(), JsValue::from))
+    }));
+    // __cvs(canvas, what, text, numbers...) -> what scripts read back, or null
+    v.push(("__cvs", |_, a, ctx| {
+        let text = str_arg(a, 2, ctx)?;
+        let n: Vec<f64> = a.iter().skip(3).map(|v| v.to_number(ctx)).collect::<JsResult<_>>()?;
+        let (key, code) = (number(a, 0, ctx)? as u64, number(a, 1, ctx)? as u32);
+        let got = host(|h| crate::canvas::say(key, code, &text, &n, h.fonts()));
+        Ok(got.map_or(JsValue::null(), |t| s(&t)))
+    }));
+    // __cvDraw(canvas, from a canvas?, source, numbers...): draw a picture; false if there is none
+    v.push(("__cvDraw", |_, a, ctx| {
+        let n: Vec<f64> = a.iter().skip(3).map(|v| v.to_number(ctx)).collect::<JsResult<_>>()?;
+        let Some(img) = picture(a, 1, ctx)? else { return Ok(false.into()) };
+        crate::canvas::draw(number(a, 0, ctx)? as u64, img, &n);
+        Ok(true.into())
+    }));
+    // __cvPattern(canvas, stroke?, from a canvas?, source, repeat x, repeat y, matrix...)
+    v.push(("__cvPattern", |_, a, ctx| {
+        let n: Vec<f64> = a.iter().skip(6).map(|v| v.to_number(ctx)).collect::<JsResult<_>>()?;
+        let Some(img) = picture(a, 2, ctx)? else { return Ok(false.into()) };
+        crate::canvas::pattern(number(a, 0, ctx)? as u64, number(a, 1, ctx)? as usize, img, (a[4].to_boolean(), a[5].to_boolean()), &n);
+        Ok(true.into())
+    }));
+    // __cvRead(canvas, x, y, w, h) -> ArrayBuffer, or null when the page may not look
+    v.push(("__cvRead", |_, a, ctx| {
+        let key = number(a, 0, ctx)? as u64;
+        if !crate::canvas::readable(key) {
+            return Ok(JsValue::null());
+        }
+        let n = [number(a, 1, ctx)?, number(a, 2, ctx)?, number(a, 3, ctx)?, number(a, 4, ctx)?];
+        buffer(&crate::canvas::read(key, n[0] as i64, n[1] as i64, n[2] as usize, n[3] as usize), ctx)
+    }));
+    // __cvWrite(canvas, ArrayBuffer, w, x, y, left, top, right, bottom)
+    v.push(("__cvWrite", |_, a, ctx| {
+        let Some(data) = a.get(1).and_then(|v| v.as_object()) else { return Ok(JsValue::undefined()) };
+        let n: Vec<i64> = a.iter().skip(2).map(|v| v.to_number(ctx).map(|n| n as i64)).collect::<JsResult<_>>()?;
+        let data = boa_engine::object::builtins::JsArrayBuffer::from_object(data.clone())?;
+        if let Some(d) = data.data() {
+            crate::canvas::write(number(a, 0, ctx)? as u64, &d, n[0] as usize, n[1], n[2], (n[3], n[4], n[5], n[6]));
+        }
+        Ok(JsValue::undefined())
+    }));
+    // __cvEncode(canvas, type, quality) -> [type, ArrayBuffer], null when there is nothing to
+    // encode, false when the page may not look
+    v.push(("__cvEncode", |_, a, ctx| {
+        let key = number(a, 0, ctx)? as u64;
+        if !crate::canvas::readable(key) {
+            return Ok(false.into());
+        }
+        let (kind, quality) = (str_arg(a, 1, ctx)?, number(a, 2, ctx)?);
+        match crate::canvas::encode(key, &kind, quality) {
+            Some((kind, bytes)) if a.get(3).is_some_and(|v| v.to_boolean()) => Ok(s(&format!("data:{kind};base64,{}", crate::socket::base64(&bytes)))),
+            Some((kind, bytes)) => {
+                let b = buffer(&bytes, ctx)?;
+                Ok(JsArray::from_iter([s(kind), b], ctx).into())
+            }
+            None => Ok(JsValue::null()),
+        }
+    }));
+    // __cvDecode(canvas, bytes) -> [w, h]: put a picture file on a new surface
+    v.push(("__cvDecode", |_, a, ctx| {
+        let key = number(a, 0, ctx)?;
+        let bytes = bytes_arg(a, 1, ctx)?;
+        let Some(img) = std::panic::catch_unwind(|| crate::page::decode_image(&bytes)).ok().flatten() else { return Ok(JsValue::null()) };
+        let (w, h) = img.natural();
+        let (w, h) = (w.round(), h.round());
+        crate::canvas::op(key as u64, 0, &[w as f64, h as f64]);
+        crate::canvas::draw(key as u64, Rc::new(img), &[0.0, 0.0]);
+        Ok(JsArray::from_iter([JsValue::from(w), JsValue::from(h)], ctx).into())
     }));
     // __settleImages(): wait for every image asked for
     v.push(("__settleImages", |_, _, _| {

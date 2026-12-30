@@ -37,3 +37,8 @@ lto = "fat"
 codegen-units = 1
 panic = "abort"
 strip = true
+
+# boa_ast 0.22.0 with one fix (search for PATCHED): `this` got lost in arrow functions inside arrow
+# functions. To be dropped once Boa has a fix of its own.
+[patch.crates-io]
+boa_ast = { path = "vendor/boa_ast" }

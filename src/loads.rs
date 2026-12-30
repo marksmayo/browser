@@ -30,7 +30,7 @@ enum What {
     /// A script's request, by number.
     Data(u32, Mode, Credentials),
     /// An image, by its key in the cache, with its density.
-    Image(String, f32),
+    Image(String, f32, Option<Credentials>),
 }
 
 pub enum Arrival {
@@ -78,20 +78,24 @@ fn carry_out(job: Job) -> Sent {
     let got = match warm {
         Some(r) => Some(r),
         None => {
-            let mut net = Net { page, ..Net::default() };
+            let mut net = Net { page: page.clone(), ..Net::default() };
             match what {
                 What::Data(_, mode, credentials) => net.for_script(&url, &method, &headers, body.as_deref(), mode, credentials).ok(),
+                // Asked for so that scripts may look at it.
+                What::Image(_, _, Some(credentials)) => net.for_script(&url, &method, &headers, None, Mode::Cors, credentials).ok(),
                 What::Image(..) => net.request(&url, &method, &headers, None).ok(),
             }
         }
     };
     match what {
         What::Data(id, ..) => Sent::Data(id, got),
-        What::Image(key, density) => {
+        What::Image(key, density, cors) => {
+            let open = cors.is_some() || url.scheme() == "data" || got.as_ref().is_some_and(|r| page.is_some_and(|p| p.origin() == r.url.origin() && p.origin() == url.origin()));
             // Bytes that upset a decoder must cost the picture, not the worker.
             let img = got.and_then(|r| std::panic::catch_unwind(|| crate::page::decode_image(&r.bytes)).ok().flatten());
             Sent::Image(key, img.map(|mut i| {
                 i.density *= density;
+                i.open = open;
                 i
             }))
         }
@@ -238,16 +242,19 @@ pub fn new_page() {
 
 /// The image at this address, asking for it if nobody has yet: `None` while it is on its way,
 /// `Some(None)` if there is no such image.
-pub fn image(net: &mut Net, url: &Url, density: f32) -> Option<Option<Rc<Image>>> {
-    let key = if density == 1.0 { url.to_string() } else { format!("{url} {density}") };
+pub fn image(net: &mut Net, url: &Url, density: f32, cors: Option<Credentials>) -> Option<Option<Rc<Image>>> {
+    let mut key = if density == 1.0 { url.to_string() } else { format!("{url} {density}") };
+    if let Some(c) = cors {
+        key += if c == Credentials::Include { " with" } else { " cors" };
+    }
     LOADS.with(|l| {
         let mut l = l.borrow_mut();
         if let Some(known) = l.images.get(&key) {
             return known.clone();
         }
         l.images.insert(key.clone(), None);
-        let warm = net.warm.remove(url.as_str());
-        l.give(Job { url: url.clone(), method: "GET".into(), headers: Vec::new(), body: None, warm, page: net.page.clone(), what: What::Image(key.clone(), density) });
+        let warm = if cors.is_none() { net.warm.remove(url.as_str()) } else { None };
+        l.give(Job { url: url.clone(), method: "GET".into(), headers: Vec::new(), body: None, warm, page: net.page.clone(), what: What::Image(key.clone(), density, cors) });
         if !matches!(url.scheme(), "http" | "https") {
             // It is there already.
             drop(l);
@@ -362,6 +369,12 @@ fn choose(srcset: &str, sizes_attr: Option<&str>, src: Option<&str>, vw: f32, vh
 fn readable(kind: &str) -> bool {
     let kind = kind.trim().to_ascii_lowercase();
     kind.is_empty() || matches!(kind.split(';').next().unwrap_or("").trim(), "image/png" | "image/jpeg" | "image/jpg" | "image/gif" | "image/webp" | "image/svg+xml" | "image/apng")
+}
+
+/// How a picture is asked for if scripts are to see its pixels, as its `crossorigin` attribute says.
+pub fn image_cors(dom: &Dom, node: NodeId) -> Option<Credentials> {
+    let v = dom.element(node)?.attr("crossorigin")?;
+    Some(if v.eq_ignore_ascii_case("use-credentials") { Credentials::Include } else { Credentials::SameOrigin })
 }
 
 /// The address an element's image comes from, and its density: `<picture>` sources that apply come

@@ -956,7 +956,19 @@ impl<'a> Painter<'a> {
             self.canvas.restore_clip(old);
         }
         match &b.kind {
-            Kind::Replaced(Replaced::Image(Some(img))) => {
+            Kind::Replaced(Replaced::Image(Some(_)) | Replaced::Canvas(..)) => {
+                let drawn;
+                let img = match &b.kind {
+                    Kind::Replaced(Replaced::Image(Some(i))) => i,
+                    Kind::Replaced(Replaced::Canvas(n, ..)) => match crate::canvas::image(*n as u64) {
+                        Some(i) => {
+                            drawn = i;
+                            &drawn
+                        }
+                        None => return,
+                    },
+                    _ => return,
+                };
                 // object-fit: where the image goes inside the content box; what falls outside is clipped.
                 let (bw, bh, (iw, ih)) = (b.w, b.h, img.natural());
                 let scale = match st.object_fit {

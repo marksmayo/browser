@@ -11,16 +11,16 @@ repository. It runs on Windows, macOS and Linux as a single small executable.
 ## Podium
 
 <table>
-<tr><td align="center" valign="bottom"><br><br>🥈<br><b>Edge</b><br>55 gold, 7 silver, 3 bronze</td><td align="center" valign="bottom">🥇<br><b>Chrome</b><br>56 gold, 33 silver, 4 bronze<br><br></td><td align="center" valign="bottom"><br><br><br>🥉<br><b>Firefox</b><br>52 gold, 10 silver, 29 bronze</td></tr>
+<tr><td align="center" valign="bottom"><br><br>🥈<br><b>Edge</b><br>53 gold, 7 silver, 3 bronze</td><td align="center" valign="bottom">🥇<br><b>Chrome</b><br>54 gold, 33 silver, 4 bronze<br><br></td><td align="center" valign="bottom"><br><br><br>🥉<br><b>Firefox</b><br>50 gold, 10 silver, 29 bronze</td></tr>
 <tr><td align="center">2nd</td><td align="center">1st</td><td align="center">3rd</td></tr>
 </table>
 
 | Place | Browser | 🥇 Gold | 🥈 Silver | 🥉 Bronze | Total |
 |---:|---|---:|---:|---:|---:|
-| 1 | Chrome | 56 | 33 | 4 | 93 |
-| 2 | Edge | 55 | 7 | 3 | 65 |
-| 3 | Firefox | 52 | 10 | 29 | 91 |
-| 4 | browser (ours) | 40 | 27 | 0 | 67 |
+| 1 | Chrome | 54 | 33 | 4 | 91 |
+| 2 | Edge | 53 | 7 | 3 | 63 |
+| 3 | Firefox | 50 | 10 | 29 | 89 |
+| 4 | browser (ours) | 40 | 26 | 0 | 66 |
 
 Standings are ordered by golds, then silvers, then bronzes.
 
@@ -95,7 +95,6 @@ Ranked on results from the CI run (Linux, Windows, macOS; averaged where an even
 | Grid | 🥈 | 🥇 | 🥇 | 🥇 | Ours: explicit tracks, placement by line and automatic placement; no named areas or subgrid |
 | Web fonts (@font-face) | 🥈 | 🥇 | 🥇 | 🥇 | Ours: TrueType, OpenType, WOFF and WOFF2, variable weights, unicode-range; no font-feature-settings |
 | Transforms, transitions, animations | 🥈 | 🥇 | 🥇 | 🥇 | Ours: transitions, @keyframes, element.animate() and 2D transforms; 3D ones are flattened |
-| Custom properties and calc() | 🥈 | 🥇 | 🥇 | 🥇 | Ours: var(), fallbacks, calc(), min(), max() and clamp(); no registered properties (@property) |
 | CSS Object Model (styleSheets, insertRule, getComputedStyle) | 🥈 | 🥇 | 🥇 | 🥇 | Ours: rules can be read, inserted and deleted; computed values for the properties the engine supports |
 | Multi-column layout |  | 🥇 | 🥇 | 🥇 |  |
 | Sticky positioning | 🥈 | 🥇 | 🥇 | 🥇 | Ours: boxes stick to the top of the window; not to other edges or inside scrolling boxes |
@@ -108,7 +107,6 @@ Ranked on results from the CI run (Linux, Windows, macOS; averaged where an even
 | DOM and Web APIs | 🥈 | 🥇 | 🥇 | 🥇 | Ours: core DOM, events, ranges, timers, fetch, storage, History, observers (mutation, resize, intersection, performance), custom elements; no canvas, workers, IndexedDB or media APIs |
 | WebAssembly |  | 🥇 | 🥇 | 🥇 |  |
 | Modern ECMAScript (ES2015 and later) | 🥈 | 🥇 | 🥇 | 🥇 | Ours: the Boa interpreter passes most, not all, of the test262 suite |
-| Scripts keep running after load (timers, input events) | 🥈 | 🥇 | 🥇 | 🥇 | Ours: timers, clicks, keys, scroll and resize reach the page in the window; no hover, focus or typing into fields yet |
 | **Browser** | | | | | |
 | Extensions (WebExtensions) | 🥈 | 🥇 | 🥇 | 🥇 | Ours: content scripts, injected styles, storage and i18n; no background scripts, toolbar buttons or request blocking yet |
 | Installs both Chrome (.crx) and Firefox (.xpi) extension packages | 🥈 | 🥈 | 🥈 | 🥈 | Chrome and Edge take Chrome packages, Firefox takes its own; ours unpacks both but runs only the parts listed above |
@@ -118,8 +116,8 @@ Ranked on results from the CI run (Linux, Windows, macOS; averaged where an even
 | IndexedDB and Web Storage | 🥈 | 🥇 | 🥇 | 🥇 | Ours: localStorage and sessionStorage; no IndexedDB |
 | **Graphics and media** | | | | | |
 | JPEG, GIF, WebP, AVIF images | 🥈 | 🥇 | 🥇 | 🥇 | Ours: JPEG, WebP and the first frame of a GIF; no AVIF or animation |
-| SVG | 🥈 | 🥇 | 🥇 | 🥇 | Ours: inline and as images, with paths, basic shapes, <use>, fills and strokes; no gradients, text, clipping or filters |
-| Canvas 2D and WebGL |  | 🥇 | 🥇 | 🥇 |  |
+| SVG | 🥈 | 🥇 | 🥇 | 🥇 | Ours: inline and as images, with shapes, gradients, patterns, clipping, masks and text; no filters, markers or text on a path |
+| Canvas 2D and WebGL | 🥈 | 🥇 | 🥇 | 🥇 | Ours: canvas 2D; no WebGL |
 | Audio and video playback |  | 🥇 | 🥇 | 🥇 |  |
 | GPU-accelerated compositing |  | 🥇 | 🥇 | 🥇 | We rasterise on the CPU |
 | WebRTC |  | 🥇 | 🥇 | 🥇 |  |
@@ -151,7 +149,7 @@ Ranked on results from the CI run (Linux, Windows, macOS; averaged where an even
 | Runs as a single process | 🥇 |  |  |  | The others start several helper processes |
 | Builds from source in minutes with one command | 🥇 |  | 🥈 |  | cargo build; the others need hours and a large toolchain |
 
-Left out because all four browsers take gold: Forms: rendering; Cascade, specificity, inheritance, !important; Block layout, margin collapsing, floats (Acid1); Relative, absolute and fixed positioning; Rounded corners, shadows, gradients; Latin text layout with system fonts; JavaScript; ES modules and dynamic import; Fetch, XMLHttpRequest and WebSockets; PNG images; HTTPS with TLS 1.3; Cookies and persistent storage; HTTP cache; Address bar, back/forward, reload, link navigation; Tabs; Headless screenshots from the command line; Keyboard shortcuts for tabs and navigation; Acid1 (all four render it correctly); Acid2 (all four render it correctly).
+Left out because all four browsers take gold: Forms: rendering; Cascade, specificity, inheritance, !important; Block layout, margin collapsing, floats (Acid1); Relative, absolute and fixed positioning; Rounded corners, shadows, gradients; Custom properties and calc(); Latin text layout with system fonts; JavaScript; Scripts keep running after load (timers, input events); ES modules and dynamic import; Fetch, XMLHttpRequest and WebSockets; PNG images; HTTPS with TLS 1.3; Cookies and persistent storage; HTTP cache; Address bar, back/forward, reload, link navigation; Tabs; Headless screenshots from the command line; Keyboard shortcuts for tabs and navigation; Acid1 (all four render it correctly); Acid2 (all four render it correctly).
 
 Our column is kept in step with the code by hand; the Chrome, Firefox and Edge feature columns are curated and may lag their latest releases. Chrome, Firefox and Edge are complete browsers with JIT-compiling JavaScript engines, GPU compositors and sandboxes, so they do far more work at start-up than this engine does yet: the speed and memory medals will get harder to keep as features land. Generated by `scripts/podium.py`.
 

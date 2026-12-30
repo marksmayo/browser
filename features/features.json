@@ -161,11 +161,10 @@
     {
       "category": "CSS",
       "event": "Custom properties and calc()",
-      "ours": "silver",
+      "ours": "gold",
       "chrome": "gold",
       "firefox": "gold",
-      "edge": "gold",
-      "note": "Ours: var(), fallbacks, calc(), min(), max() and clamp(); no registered properties (@property)"
+      "edge": "gold"
     },
     {
       "category": "CSS",
@@ -272,11 +271,10 @@
     {
       "category": "Scripting",
       "event": "Scripts keep running after load (timers, input events)",
-      "ours": "silver",
+      "ours": "gold",
       "chrome": "gold",
       "firefox": "gold",
-      "edge": "gold",
-      "note": "Ours: timers, clicks, keys, scroll and resize reach the page in the window; no hover, focus or typing into fields yet"
+      "edge": "gold"
     },
     {
       "category": "Browser",
@@ -362,15 +360,16 @@
       "chrome": "gold",
       "firefox": "gold",
       "edge": "gold",
-      "note": "Ours: inline and as images, with paths, basic shapes, <use>, fills and strokes; no gradients, text, clipping or filters"
+      "note": "Ours: inline and as images, with shapes, gradients, patterns, clipping, masks and text; no filters, markers or text on a path"
     },
     {
       "category": "Graphics and media",
       "event": "Canvas 2D and WebGL",
-      "ours": "none",
+      "ours": "silver",
       "chrome": "gold",
       "firefox": "gold",
-      "edge": "gold"
+      "edge": "gold",
+      "note": "Ours: canvas 2D; no WebGL"
     },
     {
       "category": "Graphics and media",

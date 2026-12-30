@@ -1842,8 +1842,8 @@ fn parse_value(name: &str, v: &[&Tok], raw: &[Tok], out: &mut Vec<(Prop, Val)>) 
             let p = if name == "fill" { P::Fill } else { P::Stroke };
             one!(p, match v[0] {
                 _ if kws == "none" => Some(Val::Color(Some(Color::TRANSPARENT))),
-                // context-fill and friends, and paint servers (handled where the shape is drawn).
-                Tok::Url(_) => None,
+                // A gradient or pattern, by the element's id.
+                Tok::Url(u) => u.split_once('#').map(|(_, id)| Val::Url(Some(id.into()))),
                 t => parse_color(t).map(Val::Color),
             })
         }

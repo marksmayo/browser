@@ -157,6 +157,8 @@ pub struct Style {
     /// SVG painting: inherited.
     pub fill: Color,
     pub stroke: Color,
+    /// The gradients or patterns that fill and stroke shapes instead, by id.
+    pub servers: [Option<Rc<str>>; 2],
     pub stroke_width: f32,
     pub fill_evenodd: bool,
     /// The box's background is painted only where this image is opaque.
@@ -259,6 +261,7 @@ impl Style {
             container_name: None,
             fill: Color::BLACK,
             stroke: Color::TRANSPARENT,
+            servers: [None, None],
             stroke_width: 1.0,
             fill_evenodd: false,
             mask_image: None,
@@ -294,6 +297,7 @@ impl Style {
             vars: parent.vars.clone(),
             fill: parent.fill,
             stroke: parent.stroke,
+            servers: parent.servers.clone(),
             stroke_width: parent.stroke_width,
             fill_evenodd: parent.fill_evenodd,
             ..Style::initial()
@@ -419,8 +423,14 @@ pub fn copy_prop(st: &mut Style, from: &Style, prop: Prop) {
         LineClamp => st.line_clamp = from.line_clamp,
         HeightFit => st.height_fit = from.height_fit,
         ContainerType => st.container_type = from.container_type,
-        Fill => st.fill = from.fill,
-        Stroke => st.stroke = from.stroke,
+        Fill => {
+            st.fill = from.fill;
+            st.servers[0] = from.servers[0].clone();
+        }
+        Stroke => {
+            st.stroke = from.stroke;
+            st.servers[1] = from.servers[1].clone();
+        }
         StrokeWidth => st.stroke_width = from.stroke_width,
         FillRule => st.fill_evenodd = from.fill_evenodd,
         MaskImage => {
@@ -631,8 +641,16 @@ fn apply(st: &mut Style, parent: &Style, prop: Prop, val: &Val, cx: &Ctx) {
             st.mask_image = None;
             Rc::make_mut(&mut st.fx).mask = Some(g.clone());
         }
-        (P::Fill, Val::Color(c)) => st.fill = c.unwrap_or(st.color),
-        (P::Stroke, Val::Color(c)) => st.stroke = c.unwrap_or(st.color),
+        (P::Fill, Val::Color(c)) => {
+            st.fill = c.unwrap_or(st.color);
+            st.servers[0] = None;
+        }
+        (P::Stroke, Val::Color(c)) => {
+            st.stroke = c.unwrap_or(st.color);
+            st.servers[1] = None;
+        }
+        (P::Fill, Val::Url(u)) => st.servers[0] = u.clone(),
+        (P::Stroke, Val::Url(u)) => st.servers[1] = u.clone(),
         (P::StrokeWidth, Val::Num(n)) => st.stroke_width = *n,
         (P::StrokeWidth, Val::Len(l)) => st.stroke_width = to_px(*l, em, cx),
         (P::FillRule, Val::Bool(b)) => st.fill_evenodd = *b,
@@ -1240,10 +1258,15 @@ fn hints(dom: &Dom, node: NodeId, e: &Element, out: &mut Vec<Decl>) {
     // SVG presentation attributes.
     if e.ns.as_deref() == Some(crate::html::SVG_NS) {
         let mut found = Vec::new();
-        for name in ["fill", "stroke", "stroke-width", "fill-rule", "opacity", "color", "display", "visibility"] {
+        for name in ["fill", "stroke", "stroke-width", "fill-rule", "opacity", "color", "display", "visibility", "font-family", "font-weight", "font-style"] {
             if let Some(v) = e.attr(name) {
                 parse_declaration(name, &tokenize(v), &mut found);
             }
+        }
+        if let Some(v) = e.attr("font-size") {
+            // Sizes need no unit here.
+            let v = if v.trim().parse::<f32>().is_ok() { format!("{}px", v.trim()) } else { v.to_string() };
+            parse_declaration("font-size", &tokenize(&v), &mut found);
         }
         out.extend(found.into_iter().map(|(p, v)| (p, v, false)));
         return;
@@ -1276,7 +1299,7 @@ fn hints(dom: &Dom, node: NodeId, e: &Element, out: &mut Vec<Decl>) {
             push(P::FontSize, Val::FontSize(FontSize::Len(Len::Px(px))));
         }
     }
-    if matches!(tag, "img" | "table" | "td" | "th" | "col" | "object" | "embed" | "iframe" | "canvas" | "video" | "hr" | "input") {
+    if matches!(tag, "img" | "table" | "td" | "th" | "col" | "object" | "embed" | "iframe" | "video" | "hr" | "input") {
         if let Some(l) = e.attr("width").and_then(px_or_pct) {
             if tag != "input" || e.attr("type") == Some("image") {
                 push(P::Width, Val::Len(l));
