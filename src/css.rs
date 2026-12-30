@@ -646,7 +646,7 @@ pub enum Prop {
     FlexGrow, FlexShrink, FlexBasis, Order, RowGap, ColumnGap,
     GridTemplateColumns, GridTemplateRows, GridColumnStart, GridColumnEnd, GridRowStart, GridRowEnd, GridAutoFlow,
     BorderTopLeftRadius, BorderTopRightRadius, BorderBottomRightRadius, BorderBottomLeftRadius,
-    AspectRatio, ObjectFit, Translate, TextOverflow, BackgroundSize, BoxShadow, ContainerType, ContainerName, Fill, Stroke, StrokeWidth, FillRule, MaskImage, Clip, LineClamp,
+    AspectRatio, ObjectFit, Translate, TextOverflow, BackgroundSize, BoxShadow, ContainerType, ContainerName, Fill, Stroke, StrokeWidth, FillRule, MaskImage, Clip, LineClamp, HeightFit,
     /// A custom property (`--name`): its value is `Val::Tokens`.
     Custom,
     /// A declaration that uses `var()`: parsed once the variables are known, at cascade time.
@@ -1571,6 +1571,14 @@ fn parse_value(name: &str, v: &[&Tok], raw: &[Tok], out: &mut Vec<(Prop, Val)>) 
         }),
         "float" => one!(P::Float, Float::parse(kws).map(Val::Float)),
         "clear" => one!(P::Clear, Clear::parse(kws).map(Val::Clear)),
+        "height" if v.len() == 1 => {
+            // A height that fits the content is an automatic one that is not stretched.
+            let fit = matches!(kws, "fit-content" | "max-content" | "min-content");
+            let Some(len) = (if fit { Some(Len::Auto) } else { size(v[0]) }) else { return false };
+            out.push((P::Height, Val::Len(len)));
+            out.push((P::HeightFit, Val::Bool(fit)));
+            true
+        }
         "width" | "height" | "min-width" | "min-height" => one!(longhand(name).unwrap(), size(v[0]).map(Val::Len)),
         "max-width" | "max-height" => one!(longhand(name).unwrap(), if kws == "none" { Some(Val::Len(Len::Auto)) } else { len_pct(v[0]).filter(|l| !is_neg(l)).map(Val::Len) }),
         "margin-top" | "margin-right" | "margin-bottom" | "margin-left" | "top" | "right" | "bottom" | "left" => {

@@ -141,6 +141,8 @@ pub struct Style {
     pub grid_flow_column: bool,
     /// Corner radii: top-left, top-right, bottom-right, bottom-left.
     pub radius: [Size; 4],
+    /// The height is `fit-content` (or the like): automatic, and not stretched by a flex or grid container.
+    pub height_fit: bool,
     /// The most lines of text the box shows; the last one then ends in an ellipsis.
     pub line_clamp: Option<u32>,
     /// What of the box shows (see `Val::Clip`).
@@ -244,6 +246,7 @@ impl Style {
             radius: [Size::Px(0.0); 4],
             clip: None,
             line_clamp: None,
+            height_fit: false,
             aspect_ratio: 0.0,
             object_fit: ObjectFit::Fill,
             translate: (Size::Px(0.0), Size::Px(0.0)),
@@ -395,6 +398,7 @@ fn copy_prop(st: &mut Style, from: &Style, prop: Prop) {
         BoxShadow => st.box_shadow = from.box_shadow.clone(),
         Clip => st.clip = from.clip,
         LineClamp => st.line_clamp = from.line_clamp,
+        HeightFit => st.height_fit = from.height_fit,
         ContainerType => st.container_type = from.container_type,
         Fill => st.fill = from.fill,
         Stroke => st.stroke = from.stroke,
@@ -588,6 +592,7 @@ fn apply(st: &mut Style, parent: &Style, prop: Prop, val: &Val, cx: &Ctx) {
             }
         }
         (P::ZIndex, Val::Int(i)) => st.z_index = *i,
+        (P::HeightFit, Val::Bool(b)) => st.height_fit = *b,
         (P::LineClamp, Val::Int(i)) => st.line_clamp = i.map(|n| n.max(0) as u32),
         (P::Overflow, Val::Overflow(o)) => st.overflow = *o,
         (P::Visibility, Val::Visibility(v)) => st.visibility = *v,

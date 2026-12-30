@@ -1609,7 +1609,7 @@ impl<'a> Lay<'a> {
                 for it in &items[line.clone()] {
                     let c = &mut children[it.i];
                     c.forced_h = None;
-                    let may_stretch = align_of(c) == Align::Stretch && c.style.height.is_auto() && !c.is_replaced();
+                    let may_stretch = align_of(c) == Align::Stretch && c.style.height.is_auto() && !c.style.height_fit && !c.is_replaced();
                     copies.push(if may_stretch && height_sensitive(c) { Some(c.clone()) } else { None });
                     self.layout_block(c, 0.0, cw, spec_h, 0.0, &mut Floats::new(), Some(it.main));
                     cross = cross.max(c.outer_h());
@@ -1656,7 +1656,7 @@ impl<'a> Lay<'a> {
                     // Cross axis.
                     let align = align_of(c);
                     let (top_auto, bottom_auto) = (s.margin[0].is_auto(), s.margin[2].is_auto());
-                    if align == Align::Stretch && s.height.is_auto() && !top_auto && !bottom_auto && !c.is_replaced() && s.aspect_ratio == 0.0 {
+                    if align == Align::Stretch && s.height.is_auto() && !s.height_fit && !top_auto && !bottom_auto && !c.is_replaced() && s.aspect_ratio == 0.0 {
                         let target = (cross - (c.outer_h() - c.h)).max(0.0);
                         if (target - c.h).abs() > 0.5 {
                             let adj = if s.border_box { c.p[0] + c.p[2] + c.b[0] + c.b[2] } else { 0.0 };
@@ -2070,7 +2070,7 @@ impl<'a> Lay<'a> {
                 Align::Normal => st.align_items,
                 a => a,
             };
-            if matches!(align, Align::Normal | Align::Stretch) && s.height.is_auto() && !c.is_replaced() && s.aspect_ratio == 0.0 && !s.margin[0].is_auto() && !s.margin[2].is_auto() {
+            if matches!(align, Align::Normal | Align::Stretch) && s.height.is_auto() && !s.height_fit && !c.is_replaced() && s.aspect_ratio == 0.0 && !s.margin[0].is_auto() && !s.margin[2].is_auto() {
                 let target = (area_h - (c.outer_h() - c.h)).max(0.0);
                 if (target - c.h).abs() > 0.5 {
                     self.set_height(c, copies[k].take(), target, area_w, None, forced[k]);
