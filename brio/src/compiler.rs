@@ -5,7 +5,7 @@ use crate::atoms::*;
 use crate::code::*;
 use crate::value::*;
 use std::cell::{Cell, OnceCell};
-use std::collections::HashMap;
+use crate::atoms::QuickMap;
 use std::rc::Rc;
 
 const NO_REG: R = u16::MAX;
@@ -51,7 +51,7 @@ pub struct Compiler<'a> {
     scope: ScopeId,
     ops: Vec<Op>,
     consts: Vec<Value>,
-    const_map: HashMap<u64, u32>,
+    const_map: QuickMap<u64, u32>,
     sites: Vec<Site>,
     funcs: Vec<Rc<Code>>,
     handlers: Vec<Handler>,
@@ -59,9 +59,9 @@ pub struct Compiler<'a> {
     templates: Vec<(Rc<Vec<Quasi>>, Cell<Value>)>,
     next: R,
     max: R,
-    regs: HashMap<(ScopeId, u32), R>,
+    regs: QuickMap<(ScopeId, u32), R>,
     /// The registers that hold the cells of the scopes that have one.
-    envs: HashMap<ScopeId, R>,
+    envs: QuickMap<ScopeId, R>,
     /// The innermost of them.
     env: R,
     ctl: Vec<Ctl>,
@@ -95,7 +95,7 @@ fn run(core: &mut Core, code: &Code, plain: bool) -> Option<Body> {
         scope: func.scope,
         ops: Vec::new(),
         consts: Vec::new(),
-        const_map: HashMap::new(),
+        const_map: QuickMap::default(),
         sites: Vec::new(),
         funcs: Vec::new(),
         handlers: Vec::new(),
@@ -103,8 +103,8 @@ fn run(core: &mut Core, code: &Code, plain: bool) -> Option<Body> {
         templates: Vec::new(),
         next: 1 + func.params.len() as R,
         max: 1 + func.params.len() as R,
-        regs: HashMap::new(),
-        envs: HashMap::new(),
+        regs: QuickMap::default(),
+        envs: QuickMap::default(),
         env: NO_REG,
         ctl: Vec::new(),
         chains: Vec::new(),

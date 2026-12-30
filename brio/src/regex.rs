@@ -792,14 +792,14 @@ fn folded(s: &Set, unicode: bool) -> Vec<(u32, u32)> {
         return out;
     }
     let ascii_only = s.ranges.iter().all(|r| r.1 < 128);
-    let mut try_ = |from: u32, to: u32, want: &std::collections::HashSet<u32>| {
+    let mut try_ = |from: u32, to: u32, want: &crate::atoms::QuickSet<u32>| {
         for c in from..=to {
             if want.contains(&fold(c, unicode)) {
                 out.push((c, c));
             }
         }
     };
-    let mut want = std::collections::HashSet::new();
+    let mut want = crate::atoms::QuickSet::default();
     for &(a, b) in &s.ranges {
         for (x, y) in [(0, 0x588), (0x10a0, 0x1fff), (0x2100, 0x218f), (0x24b0, 0x24ef), (0x2c00, 0x2dff), (0xa640, 0xabff), (0xfb00, 0xfb06), (0xff21, 0xff5a), (0x10400, 0x105ff), (0x10c80, 0x10cff), (0x118a0, 0x118df), (0x16e40, 0x16e7f), (0x1e900, 0x1e943)] {
             for c in a.max(x)..=b.min(y) {
@@ -1166,8 +1166,17 @@ impl Compiler {
     }
 }
 
-/// Check and compile a pattern.
+/// Is the pattern well formed?
+pub fn check(pattern: &[u16], flags: &str) -> Result<(), String> {
+    read(pattern, flags, true).map(drop)
+}
 pub fn compile(pattern: &[u16], flags: &str) -> Result<Program, String> {
+    read(pattern, flags, false)
+}
+
+/// Check a pattern and compile it. `only`: it is just to be checked, for which the other cases of
+/// its letters do not matter.
+fn read(pattern: &[u16], flags: &str, only: bool) -> Result<Program, String> {
     let mut seen = 0u32;
     for c in flags.chars() {
         let bit = "dgimsuvy".find(c).ok_or("Invalid regular expression flags")?;
@@ -1181,7 +1190,7 @@ pub fn compile(pattern: &[u16], flags: &str) -> Result<Program, String> {
         return Err("Invalid regular expression flags".into());
     }
     let unicode = f('u') || f('v');
-    let flags = Flags { i: f('i'), m: f('m'), s: f('s') };
+    let flags = Flags { i: f('i') && !only, m: f('m'), s: f('s') };
     let mut p = Parser { s: pattern, at: 0, unicode, sets: f('v'), flags, groups: 0, names: Vec::new(), has_names: false, path: Vec::new(), alts: 0, total: 0, depth: 0 };
     p.scan();
     let n = p.alternatives()?;

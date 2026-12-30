@@ -374,12 +374,12 @@
     {
       "category": "Scripting",
       "event": "Web Workers and Service Workers",
-      "ours": "none",
+      "ours": "silver",
       "chrome": "gold",
       "firefox": "gold",
       "edge": "gold",
       "safari": "gold",
-      "opera": "gold"
+      "opera": "gold", "note": "Swish: dedicated workers with ports, nested workers and modules; no shared or service workers"
     },
     {
       "category": "Scripting",

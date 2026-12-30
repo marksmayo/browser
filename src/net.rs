@@ -40,7 +40,7 @@ pub struct Net {
 /// Runs on a worker thread so a window stays responsive; the result goes into `Net::warm`.
 pub fn prefetch(url: &Url, again: bool) -> crate::map::HashMap<String, Resource> {
     let mut out = crate::map::HashMap::default();
-    let Ok(main) = (Net { again, ..Net::default() }).fetch(url) else { return out };
+    let Ok(main) = crate::js::meanwhile(|| Net { again, ..Net::default() }.fetch(url)) else { return out };
     let mut wanted: Vec<Url> = Vec::new();
     if main.content_type.is_empty() || main.content_type.contains("html") {
         let dom = crate::html::parse(&decode_text(&main.bytes, &main.content_type));

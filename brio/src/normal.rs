@@ -1,19 +1,19 @@
 //! The normal forms of Unicode: letters with accents as one character or as several.
 
-use std::collections::HashMap;
+use crate::atoms::QuickMap;
 use std::sync::OnceLock;
 
 struct Tables {
     /// What a character comes apart into, and whether only for the forms with a K.
-    parts: HashMap<u32, (Vec<u32>, bool)>,
-    pairs: HashMap<(u32, u32), u32>,
+    parts: QuickMap<u32, (Vec<u32>, bool)>,
+    pairs: QuickMap<(u32, u32), u32>,
     classes: Vec<(u32, u32, u8)>,
 }
 
 fn tables() -> &'static Tables {
     static T: OnceLock<Tables> = OnceLock::new();
     T.get_or_init(|| {
-        let mut t = Tables { parts: HashMap::new(), pairs: HashMap::new(), classes: Vec::new() };
+        let mut t = Tables { parts: QuickMap::default(), pairs: QuickMap::default(), classes: Vec::new() };
         let hex = |s: &str| u32::from_str_radix(s, 16).unwrap_or(0);
         let mut section = 0;
         for l in include_str!("normal.txt").lines() {

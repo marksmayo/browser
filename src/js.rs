@@ -18,7 +18,32 @@ use std::cell::{Cell, RefCell};
 use std::time::Instant;
 use url::Url;
 
-const PRELUDE: &str = include_str!("dom.js");
+/// What makes up the platform, in order.
+const PRELUDE: [(&str, &str); 3] = [("dom.js", include_str!("dom.js")), ("streams.js", include_str!("streams.js")), ("workers.js", include_str!("workers.js"))];
+
+thread_local! {
+    /// An engine that is ready for the next page.
+    static READY: RefCell<Option<Js>> = const { RefCell::new(None) };
+}
+
+/// Do `f`, which waits for something, on another thread, and meanwhile get ready to run scripts here.
+pub fn meanwhile<R: Send>(f: impl FnOnce() -> R + Send) -> R {
+    if NO_SCRIPT.load(std::sync::atomic::Ordering::Relaxed) || READY.with(|r| r.borrow().is_some()) {
+        return f();
+    }
+    std::thread::scope(|s| {
+        let work = s.spawn(f);
+        let mut js = Js::new();
+        js.read_prelude();
+        READY.with(|r| *r.borrow_mut() = Some(js));
+        work.join().unwrap_or_else(|e| std::panic::resume_unwind(e))
+    })
+}
+
+/// The next page needs no scripts after all.
+pub fn not_needed() {
+    READY.with(|r| *r.borrow_mut() = None);
+}
 const VOID: &[&str] = &["area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "param", "source", "track", "wbr"];
 
 /// State the native functions work on while a script runs.
@@ -599,6 +624,8 @@ const PATIENCE: u64 = 60;
 
 pub struct Js {
     ctx: Vm,
+    /// The scripts of the platform, once they are read.
+    prelude: Vec<Rc<brio::ast::Program>>,
     /// Set when a worker is to end.
     stop: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
     /// When the script that is running was started.
@@ -2072,7 +2099,7 @@ impl Js {
             }));
             ctx.put_name(global, name, Value::obj(timed), HIDDEN);
         }
-        Js { ctx, stop: None, begun, loader, console, start: Instant::now(), kept: Default::default(), images: Default::default(), outer: false, linked: HashMap::default(), engines: HashMap::default(), nav: None, scroll_to: None, url_change: None, history_go: None }
+        Js { ctx, prelude: Vec::new(), stop: None, begun, loader, console, start: Instant::now(), kept: Default::default(), images: Default::default(), outer: false, linked: HashMap::default(), engines: HashMap::default(), nav: None, scroll_to: None, url_change: None, history_go: None }
     }
 
     /// Run `f` with the DOM made available to scripts. Returns `f`'s result and whether the DOM changed.
@@ -2166,9 +2193,34 @@ impl Js {
 
     /// Install the DOM API. Must be called inside `enter`, once.
     pub fn boot(&mut self) {
-        self.exec(PRELUDE, "dom.js");
-        self.exec(include_str!("streams.js"), "streams.js");
-        self.exec(include_str!("workers.js"), "workers.js");
+        self.read_prelude();
+        for p in std::mem::take(&mut self.prelude) {
+            self.begun.set(Instant::now());
+            if let Err(e) = self.ctx.run_script(p) {
+                self.uncaught("the platform", e);
+            }
+            self.jobs();
+        }
+    }
+
+    fn read_prelude(&mut self) {
+        if !self.prelude.is_empty() {
+            return;
+        }
+        for (name, text) in PRELUDE {
+            let how = brio::parser::Options { module: false, strict: false, outer: None, eval: false };
+            match self.ctx.parse(text.encode_utf16().collect(), name, how) {
+                Ok(p) => self.prelude.push(p),
+                Err(e) => self.uncaught(name, e),
+            }
+        }
+    }
+
+    /// One that was made ready, or a new one.
+    pub fn next() -> Js {
+        let mut js = READY.with(|r| r.borrow_mut().take()).unwrap_or_else(Js::new);
+        js.start = Instant::now();
+        js
     }
 
     /// Scripts here run for as long as they like, until this is set.

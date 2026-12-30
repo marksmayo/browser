@@ -493,10 +493,10 @@ pub fn validity(dom: &Dom, n: NodeId) -> Option<u32> {
     if matches!(kind.as_str(), "text" | "search" | "url" | "tel" | "email" | "password") {
         if let Some(p) = e.attr("pattern") {
             // The pattern must match the whole value; a pattern that does not compile is ignored.
-            if let Ok(re) = regress::Regex::with_flags(&format!("^(?:{p})$"), "u") {
-                if re.find(&v).is_none() {
-                    flags |= PATTERN_MISMATCH;
-                }
+            let units = |s: &str| s.encode_utf16().collect::<Vec<u16>>();
+            let known = brio::regex::check(&units(p), "v").and_then(|_| brio::regex::compile(&units(&format!("^(?:{p})$")), "v"));
+            if known.is_ok_and(|re| matches!(re.exec(brio::value::Chars::Two(&units(&v)), 0, false), Ok(None))) {
+                flags |= PATTERN_MISMATCH;
             }
         }
     }

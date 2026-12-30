@@ -101,7 +101,7 @@ pub struct Vm {
     pub stopping: bool,
     pub symbols: QuickMap<Key, Value>,
     pub rng: u64,
-    pub regexes: std::collections::HashMap<(Vec<u16>, String), Rc<crate::regex::Program>>,
+    pub regexes: crate::atoms::QuickMap<(Vec<u16>, String), Rc<crate::regex::Program>>,
     pub joining: Vec<Gc<Obj>>,
     /// The last match of a regular expression: `RegExp.$1` and the like.
     pub last_match: (Value, Vec<u32>),
@@ -712,6 +712,10 @@ impl Vm {
     }
     pub fn eval_units(&mut self, text: Vec<u16>, name: &str) -> Res {
         let p = self.parse(text, name, Options { module: false, strict: false, outer: None, eval: false })?;
+        self.run_script(p)
+    }
+    /// Run a script that has been read before.
+    pub fn run_script(&mut self, p: Rc<Program>) -> Res {
         self.declare_globals(&p)?;
         self.run_program(p, UNDEFINED, UNDEFINED)
     }

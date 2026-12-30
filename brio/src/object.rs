@@ -1080,7 +1080,7 @@ impl Vm {
     /// The keys that `for (k in o)` goes over.
     pub fn for_in_keys(&mut self, o: Gc<Obj>) -> Res<Vec<Key>> {
         let mut out = Vec::new();
-        let mut seen: std::collections::HashSet<Key> = std::collections::HashSet::new();
+        let mut seen: crate::atoms::QuickSet<Key> = Default::default();
         let mut at = Some(o);
         let mut first = true;
         while let Some(p) = at {

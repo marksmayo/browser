@@ -6,7 +6,7 @@ use crate::atoms::*;
 use crate::lexer::*;
 use crate::value::Key;
 use std::cell::OnceCell;
-use std::collections::HashSet;
+use crate::atoms::QuickSet;
 use std::rc::Rc;
 
 pub struct Options {
@@ -48,7 +48,7 @@ pub struct Parser<'a> {
     /// Names that are assigned to.
     writes: Vec<(ScopeId, Key)>,
     /// Where parentheses open that are not the parameters of an arrow function.
-    not_arrows: HashSet<Pos>,
+    not_arrows: QuickSet<Pos>,
     ctx: Ctx,
     /// Where `{a = 1}` stands that is not yet known to be a pattern.
     cover: Option<Pos>,
@@ -56,7 +56,7 @@ pub struct Parser<'a> {
     paren_end: Pos,
     module: ModuleInfo,
     is_module: bool,
-    exported: HashSet<Key>,
+    exported: QuickSet<Key>,
     local_exports: Vec<(Key, Pos)>,
     outer: Option<(Rc<Program>, ScopeId)>,
     depth: u32,
@@ -83,13 +83,13 @@ pub fn parse(core: &mut Core, source: Rc<Source>, opts: Options) -> P<Program> {
         scope: 0,
         refs: Vec::new(),
         writes: Vec::new(),
-        not_arrows: HashSet::new(),
+        not_arrows: QuickSet::default(),
         ctx: Ctx::default(),
         cover: None,
         paren_end: u32::MAX,
         module: ModuleInfo::default(),
         is_module: opts.module,
-        exported: HashSet::new(),
+        exported: QuickSet::default(),
         local_exports: Vec::new(),
         outer: opts.outer.clone(),
         depth: 0,
@@ -1386,7 +1386,7 @@ impl<'a> Parser<'a> {
         if let Some(r) = &rest {
             names_of(r, &mut names);
         }
-        let mut seen = HashSet::new();
+        let mut seen = QuickSet::default();
         let twice = names.iter().find(|n| !seen.insert(n.0)).copied();
         let refs = self.refs.len();
         for &(n, p) in &names {
@@ -2350,7 +2350,7 @@ impl<'a> Parser<'a> {
             T::Slash | T::SlashEq => {
                 let (p, f) = self.lex.regex(t.start, self.core)?;
                 let (ps, fs) = (self.core.atoms.list[p.0 as usize].as_str().chars().units(), self.core.text_of(f));
-                if let Err(m) = crate::regex::compile(&ps, &fs) {
+                if let Err(m) = crate::regex::check(&ps, &fs) {
                     return fail(format!("Invalid regular expression: /{}/{}: {m}", self.core.text_of(p), fs), t.start);
                 }
                 self.tok.end = self.lex.at as Pos;

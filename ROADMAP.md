@@ -13,7 +13,7 @@ Status words: **done** (shipped and tested), **partial** (works for common cases
 | Acid1 | partial: about 99% pixel match with Chrome | Remaining difference is text anti-aliasing; check sub-pixel glyph positioning |
 | Acid2 | partial: about 99.9% pixel match | Same as Acid1 |
 | Acid3 | 100/100 on the score | The test also asks for a pixel-perfect final render and smooth animation; neither is checked yet |
-| HTML5test | 207 of 555 | Almost everything below feeds this: canvas, media, storage, input types, workers, WebSockets, WebRTC, WebGL |
+| HTML5test | 296 of 555 | Almost everything below feeds this: media, IndexedDB, input types, service workers, WebRTC, WebGL |
 | Medal table | Fourth of four | Every feature event where we hold silver or nothing is listed in section 3 or 4; the measured events with no result (CSS3 Test, Octane, Speedometer, the WebRTC subset) need the pages to run to completion in our engine first |
 | Fastest of the four | Ahead on launch, memory and install size | Keep it true as features land; JavaScript computation is behind (no JIT) |
 
@@ -74,7 +74,9 @@ password-manager content script) plus per-API unit tests.
 - Done: `fetch`, `URL`, `FormData`, `MutationObserver`, `ResizeObserver`, `IntersectionObserver`,
   `PerformanceObserver`, storage, History API, custom elements, `Intl` (English only),
   `BroadcastChannel`, cookies, WebSocket. shadow DOM with slots, parts and
-  constructed style sheets. Missing: IndexedDB, Web Workers, Service Workers, `ElementInternals`,
+  constructed style sheets. Web Workers on threads of their own
+  (ports, nested workers, modules, `importScripts`), `blob:` addresses, streams and compression.
+  Missing: IndexedDB, shared and service workers, `ElementInternals`,
   `Intl` for other locales, dialogs for `alert` / `confirm` / `prompt`.
 - WebAssembly: an interpreter of our own in Brio, behind a `WebAssembly` object.
 - A JIT compiler is a medal-table event we do not plan to win soon; see Speed above.

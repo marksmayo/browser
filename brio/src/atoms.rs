@@ -33,6 +33,7 @@ impl Hasher for Quick {
 }
 
 pub type QuickMap<K, V> = HashMap<K, V, BuildHasherDefault<Quick>>;
+pub type QuickSet<K> = std::collections::HashSet<K, BuildHasherDefault<Quick>>;
 
 pub struct Atoms {
     map: QuickMap<Box<[u16]>, u32>,

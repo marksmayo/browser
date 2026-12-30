@@ -4,7 +4,7 @@
 
 use crate::value::*;
 use std::cell::RefCell;
-use std::collections::HashSet;
+use crate::atoms::QuickSet;
 
 const BLOCK: usize = 1 << 16;
 
@@ -15,7 +15,7 @@ const BLACK: u8 = 2;
 pub struct Arena<T> {
     blocks: Vec<*mut u8>,
     free: Vec<*mut T>,
-    known: HashSet<usize>,
+    known: QuickSet<usize>,
     pub live: usize,
 }
 
@@ -27,7 +27,7 @@ impl<T> Arena<T> {
     const FIT: usize = (BLOCK - START) / Self::SIZE;
 
     fn new() -> Self {
-        Arena { blocks: Vec::new(), free: Vec::new(), known: HashSet::new(), live: 0 }
+        Arena { blocks: Vec::new(), free: Vec::new(), known: QuickSet::default(), live: 0 }
     }
     fn layout() -> std::alloc::Layout {
         std::alloc::Layout::from_size_align(BLOCK, BLOCK).unwrap()

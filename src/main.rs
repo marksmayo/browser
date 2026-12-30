@@ -260,7 +260,8 @@ fn run() {
     }
 
     // Without a window there is always something to work out, if only so that the page runs.
-    if std::env::args().any(|a| a.starts_with("--headless")) {
+    let asked = screenshot.is_some() || dump_text || dump_layout || query.is_some() || visit.is_some();
+    if !asked && std::env::args().any(|a| a.starts_with("--headless")) {
         if let Ok(mut e) = js::EVAL.lock() {
             e.get_or_insert_with(|| "''".to_string());
         }

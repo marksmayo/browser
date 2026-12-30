@@ -171,7 +171,9 @@ impl Page {
     fn fetch(url: &Url, net: &mut Net, fonts: &mut Fonts, vw: f32, vh: f32, live: bool) -> Page {
         let t = Instant::now();
         net.page = None;
-        let got = net.fetch(url);
+        // What is fetched already, or lies on the disk, is not worth another thread.
+        let far = matches!(url.scheme(), "http" | "https") && !net.warm.contains_key(url.as_str());
+        let got = if far { crate::js::meanwhile(|| net.fetch(url)) } else { net.fetch(url) };
         let (status, failed) = match &got {
             Ok(r) => (r.status, None),
             Err(e) => (0, Some(e.clone())),
@@ -823,10 +825,11 @@ fn run_scripts(dom: &mut Dom, url: &Url, net: &mut Net, fonts: &mut Fonts, vw: f
     }
     let injected = injections.iter().any(|i| !(i.js_start.is_empty() && i.js_end.is_empty()));
     if scripts.is_empty() && later.is_empty() && !handlers && !injected && crate::js::EVAL.lock().map(|e| e.is_none()).unwrap_or(true) {
+        crate::js::not_needed();
         return (0.0, None);
     }
     let t = Instant::now();
-    let mut js = crate::js::Js::new();
+    let mut js = crate::js::Js::next();
     js.enter(dom, net, fonts, url, (vw, vh), |js| {
         js.boot();
         for inj in injections {

@@ -78,7 +78,9 @@ pub fn start(order: Order, up: Up, tx: Sender<Sent>, rx: Receiver<Sent>) -> Hand
 fn run(order: Order, stop: Arc<AtomicBool>) {
     let Order { url, module, name, page } = order;
     let mut net = Net { page, ..Net::default() };
-    let got = net.for_script(&url, "GET", &[], None, Mode::SameOrigin, Credentials::SameOrigin).ok().filter(|r| r.status < 400);
+    let far = matches!(url.scheme(), "http" | "https");
+    let mut ask = || net.for_script(&url, "GET", &[], None, Mode::SameOrigin, Credentials::SameOrigin);
+    let got = if far { crate::js::meanwhile(ask) } else { ask() }.ok().filter(|r| r.status < 400);
     let Some(got) = got else {
         loads::up(|u| Note::Error(serde_json::json!({ "message": format!("The script of the worker could not be loaded: {url}") }).to_string()).to(u));
         return;
@@ -90,7 +92,7 @@ fn run(order: Order, stop: Arc<AtomicBool>) {
     }
     let base = got.url;
     let (mut dom, mut fonts) = (crate::dom::Dom::new(), crate::font::Fonts::new());
-    let mut js = Js::new();
+    let mut js = Js::next();
     js.stop_when(stop.clone());
     js.enter(&mut dom, &mut net, &mut fonts, &base, (0.0, 0.0), |js| js.be_worker(&name, base.as_str(), &code, module));
     while !stop.load(Ordering::Relaxed) && !loads::up(|u| u.closing).unwrap_or(true) {

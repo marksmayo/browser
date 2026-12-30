@@ -1261,3 +1261,16 @@ fn streams_and_text_and_media_do_as_the_page_says() {
 fn workers_do_as_the_page_says() {
     page_says(include_str!("testpages/workers.html"), include_str!("testpages/workers.txt"));
 }
+
+/// For a profiler: `cargo test boots -- --ignored`.
+#[test]
+#[ignore]
+fn boots() {
+    let t = std::time::Instant::now();
+    for _ in 0..100 {
+        let (mut net, mut fonts, mut dom) = (crate::net::Net::default(), crate::font::Fonts::new(), Dom::new());
+        let mut js = crate::js::Js::new();
+        js.enter(&mut dom, &mut net, &mut fonts, &url::Url::parse("http://site.example/").unwrap(), (800.0, 600.0), |js| js.boot());
+    }
+    println!("{:.1} ms each", t.elapsed().as_secs_f64() * 10.0);
+}

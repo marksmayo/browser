@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1160 520" width="1160" height="520" role="img">
-<title>Podium: 1. Chrome (59 gold, 33 silver, 6 bronze), 2. Edge (53 gold, 11 silver, 6 bronze), 3. Firefox (50 gold, 12 silver, 33 bronze), 4. Safari (49 gold, 2 silver, 0 bronze), 5. Opera (48 gold, 4 silver, 2 bronze), 6. Swish (39 gold, 26 silver, 0 bronze)</title>
+<title>Podium: 1. Chrome (59 gold, 33 silver, 6 bronze), 2. Edge (53 gold, 11 silver, 6 bronze), 3. Firefox (50 gold, 12 silver, 33 bronze), 4. Safari (49 gold, 2 silver, 0 bronze), 5. Opera (48 gold, 4 silver, 2 bronze), 6. Swish (39 gold, 27 silver, 0 bronze)</title>
 <style>
 text{font-family:'Segoe UI',system-ui,-apple-system,'Helvetica Neue',Arial,sans-serif;fill:#fff;text-anchor:middle}
 .rise{animation:rise .8s cubic-bezier(.2,.9,.3,1.15) backwards}
@@ -85,7 +85,7 @@ text{font-family:'Segoe UI',system-ui,-apple-system,'Helvetica Neue',Arial,sans-
 <path d="M1018 428l16 -14h88l16 14z" fill="#56618a"/><rect x="1018" y="428" width="120" height="24" fill="url(#f3)"/><path d="M1018 428.75h120" stroke="#fff" stroke-opacity=".7" stroke-width="1.5"/>
 <text x="1078.0" y="450" font-size="19" font-weight="900">6</text>
 <path d="M1032.2 465.3h9.1L1045.9 480.9h-9.8z" fill="#d6365a"/><path d="M1051.8 465.3h-9.1L1038.1 480.9h9.8z" fill="#3b7be0"/><circle cx="1042.0" cy="490" r="13" fill="url(#m0)" stroke="#a86a05" stroke-width="1.5"/><circle cx="1042.0" cy="490" r="10.1" fill="none" stroke="#ffe9a3" stroke-opacity=".8" stroke-width="1.2"/><text x="1042.0" y="494.7" font-size="13.7" font-weight="800" style="fill:#a86a05">39</text>
-<path d="M1068.2 465.3h9.1L1081.9 480.9h-9.8z" fill="#d6365a"/><path d="M1087.8 465.3h-9.1L1074.1 480.9h9.8z" fill="#3b7be0"/><circle cx="1078.0" cy="490" r="13" fill="url(#m1)" stroke="#64718a" stroke-width="1.5"/><circle cx="1078.0" cy="490" r="10.1" fill="none" stroke="#ffffff" stroke-opacity=".8" stroke-width="1.2"/><text x="1078.0" y="494.7" font-size="13.7" font-weight="800" style="fill:#64718a">26</text>
+<path d="M1068.2 465.3h9.1L1081.9 480.9h-9.8z" fill="#d6365a"/><path d="M1087.8 465.3h-9.1L1074.1 480.9h9.8z" fill="#3b7be0"/><circle cx="1078.0" cy="490" r="13" fill="url(#m1)" stroke="#64718a" stroke-width="1.5"/><circle cx="1078.0" cy="490" r="10.1" fill="none" stroke="#ffffff" stroke-opacity=".8" stroke-width="1.2"/><text x="1078.0" y="494.7" font-size="13.7" font-weight="800" style="fill:#64718a">27</text>
 <path d="M1104.2 465.3h9.1L1117.9 480.9h-9.8z" fill="#d6365a"/><path d="M1123.8 465.3h-9.1L1110.1 480.9h9.8z" fill="#3b7be0"/><circle cx="1114.0" cy="490" r="13" fill="url(#m2)" stroke="#7f431a" stroke-width="1.5"/><circle cx="1114.0" cy="490" r="10.1" fill="none" stroke="#ffd3ae" stroke-opacity=".8" stroke-width="1.2"/><text x="1114.0" y="494.7" font-size="13.7" font-weight="800" style="fill:#7f431a">0</text>
 </g>
 <g class="show" style="animation-delay:1.9s"><ellipse cx="1078.0" cy="421" rx="21" ry="5" fill="#000" opacity=".3"/>

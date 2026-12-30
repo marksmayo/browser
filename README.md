@@ -32,9 +32,9 @@
 [![coverage: 71%](https://img.shields.io/badge/coverage-71%25-yellowgreen)](#results)
 [![install size: 9.9 MB](https://img.shields.io/badge/install%20size-9.9%20MB-informational)](#podium)
 
-[![lines of code: 60,919](https://img.shields.io/badge/lines%20of%20code-60%2C919-informational)](https://github.com/marksmayo/browser)
-[![Rust: 52,941](https://img.shields.io/badge/Rust-52%2C941-dea584?logo=rust&logoColor=white)](https://github.com/marksmayo/browser/search?l=Rust)
-[![JavaScript: 5,776](https://img.shields.io/badge/JavaScript-5%2C776-f1e05a?logo=javascript&logoColor=white)](https://github.com/marksmayo/browser/search?l=JavaScript)
+[![lines of code: 61,690](https://img.shields.io/badge/lines%20of%20code-61%2C690-informational)](https://github.com/marksmayo/browser)
+[![Rust: 53,472](https://img.shields.io/badge/Rust-53%2C472-dea584?logo=rust&logoColor=white)](https://github.com/marksmayo/browser/search?l=Rust)
+[![JavaScript: 6,016](https://img.shields.io/badge/JavaScript-6%2C016-f1e05a?logo=javascript&logoColor=white)](https://github.com/marksmayo/browser/search?l=JavaScript)
 [![Python: 1,891](https://img.shields.io/badge/Python-1%2C891-3572a5?logo=python&logoColor=white)](https://github.com/marksmayo/browser/search?l=Python)
 [![YAML: 308](https://img.shields.io/badge/YAML-308-cb171e?logo=yaml&logoColor=white)](https://github.com/marksmayo/browser/search?l=YAML)
 [![CSS: 3](https://img.shields.io/badge/CSS-3-663399?logo=css&logoColor=white)](https://github.com/marksmayo/browser/search?l=CSS)
@@ -62,7 +62,7 @@ repository. It runs on Windows, macOS and Linux as a single small executable.
 | 3 | <img src="docs/logos/firefox.png" width="20" alt=""> Firefox | 50 | 12 | 33 | 95 |
 | 4 | <img src="docs/logos/safari.png" width="20" alt=""> Safari | 49 | 2 | 0 | 51 |
 | 5 | <img src="docs/logos/opera.png" width="20" alt=""> Opera | 48 | 4 | 2 | 54 |
-| 6 | <img src="docs/logos/ours.png" width="20" alt=""> Swish | 39 | 26 | 0 | 65 |
+| 6 | <img src="docs/logos/ours.png" width="20" alt=""> Swish | 39 | 27 | 0 | 66 |
 
 Placings count the medals of every event on this page, ordered by golds, then silvers, then bronzes. Where they come from (🥇 / 🥈 / 🥉):
 
@@ -73,8 +73,8 @@ Placings count the medals of every event on this page, ordered by golds, then si
 | Footprint | 0 / 2 / 1 | 0 / 0 / 1 | 0 / 2 / 1 | 0 / 0 / 0 | 0 / 0 / 1 | 4 / 0 / 0 |
 | Popular sites | 1 / 0 / 2 | 0 / 0 / 3 | 2 / 1 / 0 | 0 / 0 / 0 | 0 / 0 / 0 | 0 / 2 / 0 |
 | Conformance | 11 / 4 / 0 | 5 / 9 / 1 | 3 / 1 / 8 | 2 / 1 / 0 | 3 / 1 / 1 | 1 / 0 / 0 |
-| Features | 47 / 2 / 0 | 48 / 2 / 0 | 45 / 5 / 0 | 47 / 1 / 0 | 45 / 3 / 0 | 6 / 24 / 0 |
-| **All events** | **59 / 33 / 6** | **53 / 11 / 6** | **50 / 12 / 33** | **49 / 2 / 0** | **48 / 4 / 2** | **39 / 26 / 0** |
+| Features | 47 / 2 / 0 | 48 / 2 / 0 | 45 / 5 / 0 | 47 / 1 / 0 | 45 / 3 / 0 | 6 / 25 / 0 |
+| **All events** | **59 / 33 / 6** | **53 / 11 / 6** | **50 / 12 / 33** | **49 / 2 / 0** | **48 / 4 / 2** | **39 / 27 / 0** |
 
 ### Measured events
 
@@ -225,7 +225,7 @@ adobe.com (HTTP 403), epicgames.com (HTTP 403), chatgpt.com (crashed), reddit.co
 | Modern ECMAScript (ES2015 and later) | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | By the compat-table tests of ES2015 to ES2025, where Brio, like V8, lacks only proper tail calls |
 | Scripts keep running after load (timers, input events) | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |  |
 | ES modules and dynamic import | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |  |
-| Web Workers and Service Workers |  | 🥇 | 🥇 | 🥇 | 🥇 | 🥇 |  |
+| Web Workers and Service Workers | 🥈 | 🥇 | 🥇 | 🥇 | 🥇 | 🥇 | Swish: dedicated workers with ports, nested workers and modules; no shared or service workers |
 | Fetch, XMLHttpRequest and WebSockets | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |  |
 | Web Components (custom elements, shadow DOM) | 🥈 | 🥇 | 🥇 | 🥇 | 🥇 | 🥇 | Swish: custom elements, templates and shadow DOM; no ElementInternals |
 | IndexedDB and Web Storage | 🥈 | 🥇 | 🥇 | 🥇 | 🥇 | 🥇 | Swish: localStorage and sessionStorage; no IndexedDB |
@@ -285,62 +285,40 @@ The Swish column is kept in step with the code by hand; the other feature column
 
 ## Brio among the JavaScript engines
 
-**Brio is at place 9 with a score of 2,902**, among the engines of the [JavaScript engines zoo](https://zoo.js.org/), by the zoo's [own tests](https://github.com/ivankra/javascript-zoo).
+**Brio is at place 8 with a score of 3,168**, among the engines of the [JavaScript engines zoo](https://zoo.js.org/), by the zoo's [own tests](https://github.com/ivankra/javascript-zoo).
 
 | Place | Engine | Written in | JIT | Score | ES1–ES5 | ES6 | ES2016+ |
 |---:|---|---|:---:|---:|---:|---:|---:|
 | 1 | [V8](https://v8.dev/) | C++ | ✓ | 47,285 | 100% | 98% | 100% |
 | 2 | [JavaScriptCore](https://trac.webkit.org/wiki/JavaScriptCore) | C++ | ✓ | 45,366 | 100% | 100% | 100% |
-| 3 | [ChakraCore / Chakra Edge](https://github.com/chakra-core/ChakraCore.git) ¹ | C++ | ✓ | 30,263 | 100% | 96% | 50% |
-| 4 | [SpiderMonkey](https://spidermonkey.dev/) | C++ | ✓ | 19,782 | 100% | 98% | 100% |
-| 5 | [GraalJS](https://www.graalvm.org/javascript/) | Java | ✓ | 11,531 | 100% | 98% | 100% |
-| 6 | JScript9 / Chakra | C++ | ✓ | 4,324 | 99% | 11% | 2% |
-| 7 | [Nashorn](https://openjdk.org/projects/nashorn/) | Java | ✓ | 3,761 | 99% | 30% | 3% |
-| 8 | [iv / lv5](https://github.com/Constellation/iv.git) | C++ | ✓ | 3,251 | 98% | 16% | 1% |
-| **9** | <img src="docs/logos/brio.png" width="18" alt=""> **Brio** | **Rust** |  | **2,902** | **100%** | **98%** | **100%** |
-| 10 | [Hermes V1](https://hermesengine.dev/) | C++ |  | 2,432 | 98% | 90% | 81% |
-| 11 | [QV4 / QJSEngine](https://wiki.qt.io/V4) ¹ | C++ | ✓ | 1,856 | 98% | 87% | 21% |
-| 12 | [Hermes](https://hermesengine.dev/) | C++ |  | 1,495 | 99% | 78% | 57% |
-| 13 | [Escargot](https://github.com/Samsung/escargot.git) | C++ |  | 1,315 | 100% | 98% | 100% |
-| 14 | [QuickJS](https://bellard.org/quickjs/) | C |  | 1,047 | 100% | 97% | 100% |
-| 15 | [QuickJS-NG](https://quickjs-ng.github.io/quickjs/) | C |  | 939 | 100% | 97% | 95% |
-| 16 | [njs](https://nginx.org/en/docs/njs/index.html) ¹ | C |  | 910 | 88% | 39% | 29% |
-| 17 | [LibJS](https://ladybirdbrowser.github.io/libjs-website/) | C++ |  | 731 | 100% | 97% | 100% |
-| 18 | [PrimJS](https://github.com/lynx-family/primjs.git) | C++ |  | 711 | 100% | 98% | 68% |
-| 19 | [Hako](https://github.com/6over3/hako.git) | C#, Go |  | 676 | 100% | 97% | 95% |
-| 20 | [KJS](https://invent.kde.org/frameworks/kjs) ¹ | C++ |  | 653 | 86% | 6% | 4% |
-| 21 | [Duktape](https://duktape.org/) | C |  | 637 | 100% | 29% | 8% |
-| 22 | [Yantra](https://github.com/yantrajs/yantra.git) ¹ | C# | ✓ | 554 | 78% | 51% | 28% |
-| 23 | [castl](https://github.com/PaulBernier/castl.git) ¹ | Lua, JavaScript | ✓ | 511 | 78% | 9% | 5% |
-| 24 | [MuJS](https://mujs.com/) ¹ | C |  | 421 | 92% | 1% | 2% |
-| 25 | [XS](https://www.moddable.com/faq#what-is-xs) | C |  | 375 | 100% | 98% | 98% |
-| 26 | [NiL.JS](https://github.com/nilproject/NiL.JS.git) ¹ | C# |  | 349 | 96% | 44% | 19% |
-| 27 | [StarlingMonkey](https://github.com/bytecodealliance/StarlingMonkey.git) ¹ | C++ |  | 321 | 100% | 98% | 94% |
-| 28 | [Jurassic](https://github.com/paulbartrum/jurassic.git) ¹ | C# | ✓ | 312 | 98% | 65% | 15% |
-| 29 | [SophonJS](https://github.com/gkmail/SophonJS.git) ¹ | C |  | 309 | 84% | 3% | 3% |
-| 30 | [fastschema/qjs](https://github.com/fastschema/qjs.git) | Go |  | 292 | 100% | 97% | 93% |
-| 31 | [Brimstone](https://github.com/Hans-Halverson/brimstone.git) | Rust |  | 275 | 100% | 97% | 97% |
-| 32 | [Sobek](https://github.com/grafana/sobek.git) | Go |  | 275 | 99% | 96% | 66% |
-| 33 | [goja](https://github.com/dop251/goja.git) | Go |  | 267 | 99% | 96% | 66% |
-| 34 | [JerryScript](https://jerryscript.net/) ¹ | C |  | 242 | 99% | 96% | 70% |
-| 35 | [sablejs](https://github.com/sablejs/sablejs.git) | JavaScript |  | 238 | 90% | 3% | 3% |
-| 36 | [ModerncQuickJS](https://modernc.org/quickjs) | Go |  | 231 | 100% | 94% | 78% |
-| 37 | [Boa](https://boajs.dev/) | Rust |  | 217 | 99% | 98% | 89% |
-| 38 | [Kiesel](https://kiesel.dev/) | Zig |  | 214 | 99% | 92% | 94% |
-| 39 | [Jint](https://github.com/sebastienros/jint.git) | C# |  | 178 | 99% | 97% | 92% |
-| 40 | [eval5](https://github.com/bplok20010/eval5.git) ¹ | TypeScript |  | 118 | 94% | 41% | 31% |
-| 41 | [Nova](https://trynova.dev/) ¹ | Rust |  | 100 | 92% | 88% | 84% |
-| 42 | [BESEN](https://github.com/BeRo1985/besen.git) ¹ | Pascal | ✓ | 78 | 91% | – | – |
-| 43 | [sval](https://github.com/Siubaak/sval.git) | TypeScript |  | 66 | 93% | 86% | 93% |
-| 44 | [DMDScript](https://www.digitalmars.com/dscript/) ¹ | D |  | 60 | 74% | 1% | 2% |
-| 45 | [otto](https://github.com/robertkrimen/otto.git) ¹ | Go |  | 47 | 91% | 5% | 6% |
-| 46 | [rust-js](https://github.com/rust-js/rjs.git) ¹ | Rust |  | 40 | 93% | 2% | 1% |
-| 47 | [Yavashark](https://github.com/Sharktheone/yavashark.git) ¹ | Rust |  | 33 | 88% | 64% | 72% |
-| 48 | [JS-Interpreter](https://neil.fraser.name/software/JS-Interpreter/docs.html) ¹ | JavaScript |  | 21 | 92% | 3% | 4% |
-| 49 | [Js2Py](https://github.com/PiotrDabkowski/Js2Py.git) ¹ | Python |  | 8 | 88% | 7% | 6% |
-| 50 | [kodjodevf/js_interpreter](https://github.com/kodjodevf/js_interpreter.git) ¹ | Dart |  | 3 | 80% | 57% | 59% |
+| 3 | [SpiderMonkey](https://spidermonkey.dev/) | C++ | ✓ | 19,782 | 100% | 98% | 100% |
+| 4 | [GraalJS](https://www.graalvm.org/javascript/) | Java | ✓ | 11,531 | 100% | 98% | 100% |
+| 5 | JScript9 / Chakra | C++ | ✓ | 4,324 | 99% | 11% | 2% |
+| 6 | [Nashorn](https://openjdk.org/projects/nashorn/) | Java | ✓ | 3,761 | 99% | 30% | 3% |
+| 7 | [iv / lv5](https://github.com/Constellation/iv.git) | C++ | ✓ | 3,251 | 98% | 16% | 1% |
+| **8** | <img src="docs/logos/brio.png" width="18" alt=""> **Brio** | **Rust** |  | **3,168** | **100%** | **98%** | **100%** |
+| 9 | [Hermes V1](https://hermesengine.dev/) | C++ |  | 2,432 | 98% | 90% | 81% |
+| 10 | [Hermes](https://hermesengine.dev/) | C++ |  | 1,495 | 99% | 78% | 57% |
+| 11 | [Escargot](https://github.com/Samsung/escargot.git) | C++ |  | 1,315 | 100% | 98% | 100% |
+| 12 | [QuickJS](https://bellard.org/quickjs/) | C |  | 1,047 | 100% | 97% | 100% |
+| 13 | [QuickJS-NG](https://quickjs-ng.github.io/quickjs/) | C |  | 939 | 100% | 97% | 95% |
+| 14 | [LibJS](https://ladybirdbrowser.github.io/libjs-website/) | C++ |  | 731 | 100% | 97% | 100% |
+| 15 | [PrimJS](https://github.com/lynx-family/primjs.git) | C++ |  | 711 | 100% | 98% | 68% |
+| 16 | [Hako](https://github.com/6over3/hako.git) | C#, Go |  | 676 | 100% | 97% | 95% |
+| 17 | [Duktape](https://duktape.org/) | C |  | 637 | 100% | 29% | 8% |
+| 18 | [XS](https://www.moddable.com/faq#what-is-xs) | C |  | 375 | 100% | 98% | 98% |
+| 19 | [fastschema/qjs](https://github.com/fastschema/qjs.git) | Go |  | 292 | 100% | 97% | 93% |
+| 20 | [Brimstone](https://github.com/Hans-Halverson/brimstone.git) | Rust |  | 275 | 100% | 97% | 97% |
+| 21 | [Sobek](https://github.com/grafana/sobek.git) | Go |  | 275 | 99% | 96% | 66% |
+| 22 | [goja](https://github.com/dop251/goja.git) | Go |  | 267 | 99% | 96% | 66% |
+| 23 | [sablejs](https://github.com/sablejs/sablejs.git) | JavaScript |  | 238 | 90% | 3% | 3% |
+| 24 | [ModerncQuickJS](https://modernc.org/quickjs) | Go |  | 231 | 100% | 94% | 78% |
+| 25 | [Boa](https://boajs.dev/) | Rust |  | 217 | 99% | 98% | 89% |
+| 26 | [Kiesel](https://kiesel.dev/) | Zig |  | 214 | 99% | 92% | 94% |
+| 27 | [Jint](https://github.com/sebastienros/jint.git) | C# |  | 178 | 99% | 97% | 92% |
+| 28 | [sval](https://github.com/Siubaak/sval.git) | TypeScript |  | 66 | 93% | 86% | 93% |
 
-The score is that of the V8 benchmark suite, version 7; higher is better, and the fastest engine has 47,285. Those of the others are the zoo's, from its own machine. Brio's is measured by CI and put on the same scale with QuickJS-NG, which runs next to it: Brio got 2,433 there and QuickJS-NG 787, which has 939 in the zoo. Engines with a tick under JIT compile scripts to machine code; the others interpret them. The last columns are the shares of the zoo's conformance tests passed.
+The score is that of the V8 benchmark suite, version 7; higher is better, and the fastest engine has 47,285. Those of the others are the zoo's, from its own machine. Brio's is measured by CI and put on the same scale with QuickJS-NG, which runs next to it: Brio got 3,883 there and QuickJS-NG 1,151, which has 939 in the zoo. Engines with a tick under JIT compile scripts to machine code; the others interpret them. The last columns are the shares of the zoo's conformance tests passed.
 
 ¹ Does not get through all eight benchmarks; the score is the mean of those it can do.
 
