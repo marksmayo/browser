@@ -34,6 +34,7 @@ Options:
   --screenshot=FILE     Render URL to a PNG and exit (no window)
   --window-size=W,H     Viewport size in CSS pixels (default 1024,768)
   --window-screenshot=FILE  Render the whole window, tabs and toolbar included, to a PNG (one tab per URL)
+  --device-scale-factor=N  Pixels per CSS pixel in screenshots (default 1)
   --full-page           With --screenshot: capture the whole document height
   --dump-text           Print the document's text content and exit
   --dump-layout         Print the laid-out box tree and exit
@@ -87,6 +88,7 @@ fn main() {
     let start = Instant::now();
     let mut screenshot: Option<String> = None;
     let mut size = (1024u32, 768u32);
+    let mut scale = 1.0f32;
     let (mut dump_text, mut timing, mut full_page, mut dump_layout) = (false, false, false, false);
     let mut target: Option<String> = None;
     let mut hold_ms = 0u64;
@@ -114,6 +116,8 @@ fn main() {
             window_shot = Some(v);
         } else if let Some(v) = value("--screenshot") {
             screenshot = Some(v);
+        } else if let Some(v) = value("--device-scale-factor") {
+            scale = v.parse::<f32>().ok().filter(|s| *s > 0.0 && *s <= 8.0).unwrap_or(1.0);
         } else if let Some(v) = value("--window-size") {
             let mut it = v.split([',', 'x']).filter_map(|s| s.trim().parse::<u32>().ok());
             if let (Some(w), Some(h)) = (it.next(), it.next()) {
@@ -198,7 +202,7 @@ fn main() {
 
     if let Some(path) = &window_shot {
         let urls: Vec<Url> = if targets.is_empty() { vec![url.clone()] } else { targets.iter().map(|t| to_url(t)).collect() };
-        let canvas = shell::snapshot(&urls, size, 1.0);
+        let canvas = shell::snapshot(&urls, size, scale);
         if let Err(e) = write_png(path, &canvas) {
             eprintln!("error: {e}");
             std::process::exit(1);
@@ -212,6 +216,7 @@ fn main() {
         return;
     }
 
+    css::set_device_scale(scale);
     let mut fonts = font::Fonts::new();
     let mut net = net::Net::default();
     let (vw, vh) = (size.0 as f32, size.1 as f32);
@@ -242,7 +247,8 @@ fn main() {
     let mut encode_ms = 0.0;
     if let Some(path) = &screenshot {
         let h = if full_page { (page.height.ceil() as usize).clamp(1, 32768) } else { size.1 as usize };
-        let mut canvas = paint::Canvas::new(size.0 as usize, h);
+        let mut canvas = paint::Canvas::new((size.0 as f32 * scale).round() as usize, (h as f32 * scale).round() as usize);
+        canvas.scale = scale;
         let scroll = if full_page { 0.0 } else { page.fragment_scroll(vh) };
         page.paint(&mut canvas, &mut fonts, 0.0, scroll);
         let t = Instant::now();

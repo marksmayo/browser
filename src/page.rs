@@ -505,9 +505,10 @@ impl Page {
     /// Paint the page into `canvas`, offset `top` pixels down, scrolled by `scroll_y`.
     pub fn paint(&mut self, canvas: &mut Canvas, fonts: &mut Fonts, top: f32, scroll_y: f32) {
         let t = Instant::now();
-        let old = canvas.set_clip(0.0, top, canvas.w as f32, canvas.h as f32);
-        canvas.fill_rect(0.0, top, canvas.w as f32, canvas.h as f32, Color::WHITE);
-        canvas.fill_rect(0.0, top, canvas.w as f32, canvas.h as f32, self.canvas_bg);
+        let (w, h) = canvas.size();
+        let old = canvas.set_clip(0.0, top, w, h);
+        canvas.fill_rect(0.0, top, w, h, Color::WHITE);
+        canvas.fill_rect(0.0, top, w, h, self.canvas_bg);
         if let Some(root) = &self.root {
             let bg = &self.bg_images;
             let lookup = |u: &str| bg.get(u).cloned().flatten();

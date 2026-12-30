@@ -916,6 +916,7 @@ fn natives() -> Vec<(&'static str, Native)> {
         let key = str_arg(a, 0, ctx)?;
         Ok(host(|h| match key.as_str() {
             "url" => s(h.base.as_str()),
+            "scale" => JsValue::from(css::device_scale() as f64),
             "width" => JsValue::from(h.viewport.0 as f64),
             "height" => JsValue::from(h.viewport.1 as f64),
             "quirks" => JsValue::from(h.dom.quirks),

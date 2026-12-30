@@ -89,7 +89,9 @@ struct Tab {
     link: Option<Url>,
     scroll: f32,
     /// The view the page thread was last told of: scroll offset and viewport size.
-    sent: (f32, f32, f32),
+    sent: (f32, f32, f32, f32),
+    /// How much the user has enlarged the page.
+    zoom: f32,
     history: Vec<Url>,
     hist_pos: usize,
 }
@@ -97,7 +99,8 @@ struct Tab {
 impl Tab {
     fn new(wake: &Wake) -> Tab {
         let wake = wake.clone();
-        Tab { remote: crate::tabhost::spawn(move || wake()), loading: None, load_id: 0, frame: None, title: String::new(), url: None, height: 0.0, link: None, scroll: 0.0, sent: (0.0, 0.0, 0.0), history: Vec::new(), hist_pos: 0 }
+        Tab { remote: crate::tabhost::spawn(move || wake()), loading: None, load_id: 0, frame: None, title: String::new(), url: None, height: 0.0, link: None, scroll: 0.0, sent: (0.0, 0.0, 0.0, 0.0),
+            zoom: 1.0, history: Vec::new(), hist_pos: 0 }
     }
 }
 
@@ -210,7 +213,29 @@ impl App {
     }
 
     fn viewport(&self) -> (f32, f32) {
-        (self.canvas.w as f32, (self.canvas.h as f32 - self.chrome()).max(1.0))
+        let s = self.page_scale(self.active);
+        (self.canvas.w as f32 / s, (self.canvas.h as f32 - self.chrome()).max(1.0) / s)
+    }
+
+    /// Window pixels per CSS pixel in a tab: the display's scale times the tab's zoom.
+    fn page_scale(&self, i: usize) -> f32 {
+        self.scale * self.tabs[i].zoom
+    }
+
+    /// The point of the document under the pointer.
+    fn on_page(&self) -> (f32, f32) {
+        let s = self.page_scale(self.active);
+        (self.cursor.0 / s, (self.cursor.1 - self.chrome()) / s + self.tabs[self.active].scroll)
+    }
+
+    /// Zoom the page in (`by` > 0), out, or back to its own size (0).
+    fn zoom(&mut self, by: i32) {
+        const STEPS: [f32; 15] = [0.3, 0.5, 0.67, 0.8, 0.9, 1.0, 1.1, 1.25, 1.5, 1.75, 2.0, 2.5, 3.0, 4.0, 5.0];
+        let tab = self.tab();
+        let at = STEPS.iter().position(|z| *z >= tab.zoom - 0.01).unwrap_or(5) as i32;
+        tab.zoom = if by == 0 { 1.0 } else { STEPS[(at + by).clamp(0, STEPS.len() as i32 - 1) as usize] };
+        self.send_view(self.active);
+        self.redraw();
     }
 
     fn tab(&mut self) -> &mut Tab {
@@ -289,12 +314,13 @@ impl App {
 
     /// Tell a tab's page thread where the window is looking, if that changed.
     fn send_view(&mut self, i: usize) {
-        let (vw, vh) = self.viewport();
+        let scale = self.page_scale(i);
+        let (w, h) = (self.canvas.w as f32, (self.canvas.h as f32 - self.chrome()).max(1.0));
         let tab = &mut self.tabs[i];
-        let view = (tab.scroll, vw, vh);
+        let view = (tab.scroll, w / scale, h / scale, scale);
         if tab.sent != view {
             tab.sent = view;
-            tab.remote.send(Cmd::View { scroll: view.0, vw, vh });
+            tab.remote.send(Cmd::View { scroll: view.0, vw: view.1, vh: view.2, scale });
         }
     }
 
@@ -585,10 +611,11 @@ impl App {
         // Page: the frame its thread last painted. It may be for another scroll offset or size
         // (the thread is catching up, or busy): what overlaps is shown where it now belongs.
         self.send_view(self.active);
+        let ps = self.page_scale(self.active);
         let tab = &self.tabs[self.active];
         self.canvas.fill_rect(0.0, top, vw, h as f32, if tab.frame.is_some() { Color::WHITE } else { PAPER });
         if let Some(f) = &tab.frame {
-            let dy = (f.scroll - tab.scroll).round() as i64;
+            let dy = ((f.scroll - tab.scroll) * f.scale).round() as i64;
             let (cw, ch, first) = (self.canvas.w, self.canvas.h as i64, top as i64);
             let n = f.w.min(cw);
             for row in 0..f.h as i64 {
@@ -599,9 +626,10 @@ impl App {
                 let (dst, src) = (y as usize * cw, row as usize * f.w);
                 self.canvas.px[dst..dst + n].copy_from_slice(&f.px[src..src + n]);
             }
-            if tab.height > vh + 1.0 {
-                let th = (vh * vh / tab.height).max(28.0 * s);
-                let ty = top + (vh - th) * tab.scroll / (tab.height - vh);
+            let height = tab.height * ps;
+            if height > vh + 1.0 {
+                let th = (vh * vh / height).max(28.0 * s);
+                let ty = top + (vh - th) * tab.scroll * ps / (height - vh);
                 rrect(&mut self.canvas, vw - 10.0 * s, ty + 3.0 * s, vw - 4.0 * s, ty + th - 3.0 * s, 3.0 * s, Color { r: 60, g: 62, b: 72, a: 255 });
             }
         }
@@ -818,7 +846,9 @@ impl ApplicationHandler for App {
                     MouseScrollDelta::LineDelta(_, y) => -y * 100.0,
                     MouseScrollDelta::PixelDelta(p) => -p.y as f32,
                 };
-                if self.hover == Hit::Page {
+                if self.mods.control_key() {
+                    self.zoom(if dy < 0.0 { 1 } else { -1 });
+                } else if self.hover == Hit::Page {
                     self.tabs[self.active].remote.send(Cmd::Wheel(dy));
                 } else {
                     self.scroll_by(dy);
@@ -835,11 +865,11 @@ impl ApplicationHandler for App {
             WindowEvent::CursorMoved { position, .. } => {
                 self.cursor = (position.x as f32, position.y as f32);
                 let hit = self.hit(self.cursor.0, self.cursor.1);
-                let top = self.chrome();
+                let at = self.on_page();
                 let tab = &mut self.tabs[self.active];
                 if hit == Hit::Page || self.pressing {
                     // The page thread answers with the link there, if any.
-                    tab.remote.send(Cmd::Hover(self.cursor.0, self.cursor.1 - top + tab.scroll));
+                    tab.remote.send(Cmd::Hover(at.0, at.1));
                 } else {
                     if self.hover == Hit::Page {
                         tab.remote.send(Cmd::Leave);
@@ -881,8 +911,7 @@ impl ApplicationHandler for App {
                         if self.editing {
                             self.sync_address();
                         }
-                        let top = self.chrome();
-                        let at = (self.cursor.0, self.cursor.1 - top + self.tabs[self.active].scroll);
+                        let at = self.on_page();
                         // The page's scripts see the click first; a link is followed if they let it be.
                         let now = std::time::Instant::now();
                         let again = self.last_press.is_some_and(|(t, p, _)| now - t < std::time::Duration::from_millis(500) && (p.0 - at.0).abs() < 4.0 && (p.1 - at.1).abs() < 4.0);
@@ -894,17 +923,17 @@ impl ApplicationHandler for App {
                         self.redraw();
                     }
                     (MouseButton::Middle, Hit::Page) => {
-                        let y = self.cursor.1 - self.chrome() + self.tabs[self.active].scroll;
-                        self.tabs[self.active].remote.send(Cmd::OpenAside(self.cursor.0, y));
+                        let at = self.on_page();
+                        self.tabs[self.active].remote.send(Cmd::OpenAside(at.0, at.1));
                     }
                     _ => {}
                 }
             }
             WindowEvent::MouseInput { state: ElementState::Released, button: MouseButton::Left, .. } if self.pressing => {
                 self.pressing = false;
-                let y = self.cursor.1 - self.chrome() + self.tabs[self.active].scroll;
+                let (x, y) = self.on_page();
                 let clicks = self.last_press.map_or(1, |p| p.2);
-                self.tabs[self.active].remote.send(Cmd::Release { x: self.cursor.0, y, clicks });
+                self.tabs[self.active].remote.send(Cmd::Release { x, y, clicks });
             }
             WindowEvent::KeyboardInput { event, .. } if event.state == ElementState::Pressed => {
                 let ctrl = self.mods.control_key() || self.mods.super_key();
@@ -927,6 +956,9 @@ impl ApplicationHandler for App {
                     Key::Character(c) if ctrl && c.eq_ignore_ascii_case("w") => self.close_tab(self.active, el),
                     Key::Character(c) if ctrl && c.eq_ignore_ascii_case("r") => self.reload(),
                     Key::Character(c) if ctrl && c.eq_ignore_ascii_case("q") => el.exit(),
+                    Key::Character(c) if ctrl && matches!(c.as_str(), "+" | "=") => self.zoom(1),
+                    Key::Character(c) if ctrl && c == "-" => self.zoom(-1),
+                    Key::Character(c) if ctrl && c == "0" => self.zoom(0),
                     Key::Named(NamedKey::Tab) if ctrl => {
                         let n = self.tabs.len();
                         self.switch_tab(if self.mods.shift_key() { (self.active + n - 1) % n } else { (self.active + 1) % n });

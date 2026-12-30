@@ -2753,6 +2753,19 @@ thread_local! {
     static MEDIA_VIEWPORT: std::cell::Cell<(f32, f32)> = const { std::cell::Cell::new((1024.0, 768.0)) };
 }
 
+thread_local! {
+    static DEVICE_SCALE: std::cell::Cell<f32> = const { std::cell::Cell::new(1.0) };
+}
+
+/// Set how many of the display's pixels a CSS pixel covers, for the pages of this thread.
+pub fn set_device_scale(s: f32) {
+    DEVICE_SCALE.with(|v| v.set(s));
+}
+
+pub fn device_scale() -> f32 {
+    DEVICE_SCALE.with(|v| v.get())
+}
+
 /// Set the viewport that `@media` rules in stylesheets parsed from now on are tested against.
 pub fn set_media_viewport(w: f32, h: f32) {
     MEDIA_VIEWPORT.with(|v| v.set((w, h)));
@@ -2865,6 +2878,16 @@ fn media_feature(body: &[Tok]) -> Option<bool> {
     let (have, want): (f32, Option<f32>) = match base {
         "width" | "device-width" => (vw, value.map(length).map(|v| v.ok_or(())).transpose().ok()?),
         "height" | "device-height" => (vh, value.map(length).map(|v| v.ok_or(())).transpose().ok()?),
+        "resolution" => (device_scale(), value.map(|t| match t {
+            Tok::Dim(n, u) => match u.to_ascii_lowercase().as_str() {
+                "dppx" | "x" => Ok(*n),
+                "dpi" => Ok(n / 96.0),
+                "dpcm" => Ok(n / 96.0 * 2.54),
+                _ => Err(()),
+            },
+            _ => Err(()),
+        }).transpose().ok()?),
+        "-webkit-device-pixel-ratio" => (device_scale(), value.map(number).map(|v| v.ok_or(())).transpose().ok()?),
         "color" => (8.0, value.map(number).map(|v| v.ok_or(())).transpose().ok()?),
         "monochrome" | "color-index" => (0.0, value.map(number).map(|v| v.ok_or(())).transpose().ok()?),
         "aspect-ratio" | "device-aspect-ratio" => {

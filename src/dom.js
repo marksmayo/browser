@@ -2227,7 +2227,7 @@
       return true;
     }
     if (kind === 'resize') {
-      g.innerWidth = g.outerWidth = x; g.innerHeight = g.outerHeight = y;
+      g.innerWidth = g.outerWidth = x; g.innerHeight = g.outerHeight = y; g.devicePixelRatio = N.env('scale');
       dispatch(g, trusted(new Event('resize')));
       return true;
     }
@@ -3184,7 +3184,7 @@
       platform: '', vendor: '', language: 'en-US', languages: ['en-US', 'en'], onLine: true, cookieEnabled: false, javaEnabled() { return false; } },
     screen: { width: N.env('width'), height: N.env('height'), availWidth: N.env('width'), availHeight: N.env('height'), colorDepth: 24, pixelDepth: 24 },
     innerWidth: N.env('width'), innerHeight: N.env('height'), outerWidth: N.env('width'), outerHeight: N.env('height'),
-    devicePixelRatio: 1, scrollX: 0, scrollY: 0, pageXOffset: 0, pageYOffset: 0, name: '', closed: false, length: 0, frameElement: null, opener: null,
+    devicePixelRatio: N.env('scale'), scrollX: 0, scrollY: 0, pageXOffset: 0, pageYOffset: 0, name: '', closed: false, length: 0, frameElement: null, opener: null,
     performance: { now() { return N.now(); }, timeOrigin: Date.now() },
     setTimeout(fn, ms, ...args) { return addTimer(fn, ms, args, false); },
     setInterval(fn, ms, ...args) { return addTimer(fn, ms, args, true); },

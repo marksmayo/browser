@@ -18,7 +18,8 @@ pub enum Cmd {
     /// keeps its scripts running; otherwise they run until they have nothing more to do.
     Load { id: u64, url: Url, push: bool, start_page: Option<&'static str>, live: bool },
     /// Where the window is looking: scroll offset and viewport size.
-    View { scroll: f32, vw: f32, vh: f32 },
+    /// All in CSS pixels, of which `scale` says how many of the window's one covers.
+    View { scroll: f32, vw: f32, vh: f32, scale: f32 },
     /// Whether the tab is the one on show. A hidden tab paints nothing and checks its timers rarely.
     Visible(bool),
     /// The main button went down or up at a point of the document.
@@ -61,7 +62,8 @@ pub struct Frame {
     pub px: Vec<u32>,
     pub w: usize,
     pub h: usize,
-    /// The scroll offset the frame was painted at.
+    /// The scale and the scroll offset (in CSS pixels) the frame was painted at.
+    pub scale: f32,
     pub scroll: f32,
     /// The height of the whole document.
     pub height: f32,
@@ -174,10 +176,15 @@ impl<W: Fn()> Host<W> {
         let Some(page) = &mut self.page else { return };
         page.layout(&mut self.net, &mut self.fonts, vw, vh);
         let scroll = scroll.clamp(0.0, (page.height - vh).max(0.0));
-        let mut canvas = Canvas::new(vw.max(1.0) as usize, vh.max(1.0) as usize);
+        let mut canvas = {
+            let s = crate::css::device_scale();
+            let mut c = Canvas::new((vw * s).round().max(1.0) as usize, (vh * s).round().max(1.0) as usize);
+            c.scale = s;
+            c
+        };
         page.paint(&mut canvas, &mut self.fonts, 0.0, scroll);
         self.stale = false;
-        let frame = Frame { w: canvas.w, h: canvas.h, px: canvas.px, scroll, height: page.height, title: page.title.clone(), url: page.url.clone() };
+        let frame = Frame { w: canvas.w, h: canvas.h, px: canvas.px, scale: canvas.scale, scroll, height: page.height, title: page.title.clone(), url: page.url.clone() };
         self.tell(Note::Frame(frame));
     }
 }
@@ -209,7 +216,11 @@ fn run(cmds: Receiver<Cmd>, notes: Sender<Note>, wake: impl Fn()) {
         for cmd in batch {
             match cmd {
                 Cmd::Load { id, url, push, start_page, live } => host.load(id, url, push, start_page, live),
-                Cmd::View { scroll, vw, vh } => {
+                Cmd::View { scroll, vw, vh, scale } => {
+                    if crate::css::device_scale() != scale {
+                        crate::css::set_device_scale(scale);
+                        host.stale = true;
+                    }
                     if host.view != (scroll, vw, vh) {
                         host.view = (scroll, vw, vh);
                         host.stale = true;

@@ -126,8 +126,7 @@ password-manager content script) plus per-API unit tests.
 - Device APIs (WebUSB, Web Serial, Web Bluetooth): last, and only behind a permission prompt.
 
 ## 4. Browser features
-- Pages are drawn at one pixel per CSS pixel: draw them at the display's scale, and add page zoom
-  (the same mechanism).
+- Done: pages drawn at the display's scale, page zoom (Ctrl and +, -, 0 or the wheel).
 - Session restore, persistent history, bookmarks bar, downloads list, settings page.
 - Context menus, drag and drop of tabs, pinned tabs, tab search, full screen, print to PDF.
 - Private windows; profiles; password store; sync across devices.

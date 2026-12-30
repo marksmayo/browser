@@ -13,6 +13,8 @@ pub struct Canvas {
     /// 0xAARRGGBB per pixel, colours multiplied by the alpha. A page's own canvas is opaque throughout.
     pub px: Vec<u32>,
     clip: (i32, i32, i32, i32),
+    /// Pixels per unit of the coordinates the drawing functions take.
+    pub scale: f32,
 }
 
 /// Paint a colour over a pixel; `a` is its alpha.
@@ -41,17 +43,30 @@ fn mix(old: u32, new: u32, a: u32) -> u32 {
 
 impl Canvas {
     pub fn new(w: usize, h: usize) -> Canvas {
-        Canvas { w, h, px: vec![0xFFFF_FFFF; w * h], clip: (0, 0, w as i32, h as i32) }
+        Canvas { w, h, px: vec![0xFFFF_FFFF; w * h], clip: (0, 0, w as i32, h as i32), scale: 1.0 }
     }
     /// A canvas with nothing on it.
     pub fn transparent(w: usize, h: usize) -> Canvas {
-        Canvas { w, h, px: vec![0; w * h], clip: (0, 0, w as i32, h as i32) }
+        Canvas { w, h, px: vec![0; w * h], clip: (0, 0, w as i32, h as i32), scale: 1.0 }
+    }
+    /// Its size in the units the drawing functions take.
+    pub fn size(&self) -> (f32, f32) {
+        (self.w as f32 / self.scale, self.h as f32 / self.scale)
+    }
+    /// A length snapped to whole pixels.
+    pub fn snap(&self, v: f32) -> f32 {
+        (v * self.scale).round() / self.scale
+    }
+    fn rect(&self, r: (f32, f32, f32, f32)) -> (f32, f32, f32, f32) {
+        let s = self.scale;
+        (r.0 * s, r.1 * s, r.2 * s, r.3 * s)
     }
     pub fn clip(&self) -> (i32, i32, i32, i32) {
         self.clip
     }
     pub fn set_clip(&mut self, x0: f32, y0: f32, x1: f32, y1: f32) -> (i32, i32, i32, i32) {
         let old = self.clip;
+        let (x0, y0, x1, y1) = self.rect((x0, y0, x1, y1));
         self.clip = (
             (x0.round() as i32).max(old.0),
             (y0.round() as i32).max(old.1),
@@ -68,6 +83,7 @@ impl Canvas {
         if c.a == 0 {
             return;
         }
+        let (x0, y0, x1, y1) = self.rect((x0, y0, x1, y1));
         let xa = (x0.round() as i32).max(self.clip.0);
         let ya = (y0.round() as i32).max(self.clip.1);
         let xb = (x1.round() as i32).min(self.clip.2);
@@ -94,6 +110,8 @@ impl Canvas {
         if c.a == 0 || pts.len() < 3 {
             return;
         }
+        let scaled: Vec<(f32, f32)> = pts.iter().map(|p| (p.0 * self.scale, p.1 * self.scale)).collect();
+        let pts = &scaled[..];
         let ymin = pts.iter().map(|p| p.1).fold(f32::MAX, f32::min);
         let ymax = pts.iter().map(|p| p.1).fold(f32::MIN, f32::max);
         let xmin = pts.iter().map(|p| p.0).fold(f32::MAX, f32::min);
@@ -148,6 +166,7 @@ impl Canvas {
         }
     }
     pub fn fill_circle(&mut self, cx: f32, cy: f32, r: f32, c: Color) {
+        let (cx, cy, r) = (cx * self.scale, cy * self.scale, r * self.scale);
         let ya = ((cy - r).floor() as i32).max(self.clip.1);
         let yb = ((cy + r).ceil() as i32).min(self.clip.3);
         let xa = ((cx - r).floor() as i32).max(self.clip.0);
@@ -165,6 +184,7 @@ impl Canvas {
     }
 
     pub fn text(&mut self, fonts: &mut Fonts, font: usize, size: f32, x: f32, baseline: f32, text: &str, c: Color, letter_spacing: f32) {
+        let (size, x, baseline, letter_spacing) = (size * self.scale, x * self.scale, baseline * self.scale, letter_spacing * self.scale);
         let mut pen = x;
         let by = baseline.round() as i32;
         if by < self.clip.1 - size as i32 * 2 || by > self.clip.3 + size as i32 * 2 {
@@ -208,9 +228,12 @@ impl Canvas {
         if radii.iter().all(|v| *v <= 0.25) {
             return self.fill_rect(r.0, r.1, r.2, r.3, c);
         }
+        let (r, radii, scale) = (self.rect(r), radii.map(|v| v * self.scale), self.scale);
         let (top, bottom) = (radii[0].max(radii[1]), radii[2].max(radii[3]));
         // The band between the corners is a plain rectangle.
+        self.scale = 1.0;
         self.fill_rect(r.0, (r.1 + top).ceil(), r.2, (r.3 - bottom).floor().max((r.1 + top).ceil()), c);
+        self.scale = scale;
         for (y0, y1, left, right) in [(r.1, (r.1 + top).ceil(), radii[0], radii[1]), ((r.3 - bottom).floor().max((r.1 + top).ceil()), r.3, radii[3], radii[2])] {
             let ya = (y0.floor() as i32).max(self.clip.1);
             let yb = (y1.ceil() as i32).min(self.clip.3);
@@ -237,6 +260,7 @@ impl Canvas {
         if colors.iter().all(|c| c.a == 0) {
             return;
         }
+        let (r, radii, widths) = (self.rect(r), radii.map(|v| v * self.scale), widths.map(|v| v * self.scale));
         let same = colors.iter().all(|c| *c == colors[0]);
         let inner = (r.0 + widths[3], r.1 + widths[0], r.2 - widths[1], r.3 - widths[2]);
         let inner_radii = [
@@ -289,6 +313,7 @@ impl Canvas {
 
     /// Remember the pixels in the corners of a rounded rectangle, to cut the corners off what is drawn next.
     pub fn save_corners(&self, r: (f32, f32, f32, f32), radii: [f32; 4]) -> Vec<(u32, u32)> {
+        let (r, radii) = (self.rect(r), radii.map(|v| v * self.scale));
         let mut saved = Vec::new();
         let corners = [(r.0, r.1, radii[0]), (r.2 - radii[1], r.1, radii[1]), (r.2 - radii[2], r.3 - radii[2], radii[2]), (r.0, r.3 - radii[3], radii[3])];
         for (x0, y0, rad) in corners {
@@ -311,6 +336,7 @@ impl Canvas {
 
     /// Put back what was outside the rounded rectangle when `save_corners` ran.
     pub fn round_corners(&mut self, saved: &[(u32, u32)], r: (f32, f32, f32, f32), radii: [f32; 4]) {
+        let (r, radii) = (self.rect(r), radii.map(|v| v * self.scale));
         for &(i, old) in saved {
             let (x, y) = (i as usize % self.w, i as usize / self.w);
             let cov = rr_cov(x as f32 + 0.5, y as f32 + 0.5, r, radii);
@@ -322,6 +348,7 @@ impl Canvas {
 
     /// A copy of the pixels of a rectangle, for fading what is drawn over it.
     pub fn snapshot(&self, r: (f32, f32, f32, f32)) -> ((i32, i32, i32, i32), Vec<u32>) {
+        let r = self.rect(r);
         let xa = (r.0.floor() as i32).max(self.clip.0);
         let ya = (r.1.floor() as i32).max(self.clip.1);
         let xb = (r.2.ceil() as i32).min(self.clip.2);
@@ -357,20 +384,21 @@ impl Canvas {
 
     /// Fill a rectangle with a gradient.
     pub fn fill_gradient(&mut self, r: (f32, f32, f32, f32), g: &Gradient) {
+        let (r, s) = (self.rect(r), self.scale);
         let (w, h) = (r.2 - r.0, r.3 - r.1);
         if w <= 0.0 || h <= 0.0 {
             return;
         }
         // Lengths in units that need a font are taken at the usual 16 pixels.
         let length_of = |l: Len, of: f32| match l {
-            Len::Px(v) => v,
+            Len::Px(v) => v * s,
             Len::Pct(p) => p / 100.0 * of,
-            Len::Em(v) | Len::Rem(v) => v * 16.0,
-            Len::Vw(v) => v / 100.0 * media_viewport().0,
-            Len::Vh(v) => v / 100.0 * media_viewport().1,
+            Len::Em(v) | Len::Rem(v) => v * 16.0 * s,
+            Len::Vw(v) => v / 100.0 * media_viewport().0 * s,
+            Len::Vh(v) => v / 100.0 * media_viewport().1 * s,
             Len::Calc(i) => {
                 let c = crate::cssx::calc_get(i);
-                c.px + (c.em + c.rem) * 16.0 + c.pct / 100.0 * of
+                (c.px + (c.em + c.rem) * 16.0) * s + c.pct / 100.0 * of
             }
             Len::Auto => 0.0,
         };
@@ -410,7 +438,7 @@ impl Canvas {
         .max(0.001);
         // Stop positions as fractions; the ones left out are spread evenly between their neighbours.
         let n = g.stops.len();
-        let mut at: Vec<Option<f32>> = g.stops.iter().map(|s| s.1.map(|l| length_of(l, length) / length)).collect();
+        let mut at: Vec<Option<f32>> = g.stops.iter().map(|stop| stop.1.map(|l| length_of(l, length) / length)).collect();
         if at[0].is_none() {
             at[0] = Some(0.0);
         }
@@ -480,6 +508,7 @@ impl Canvas {
         if img.w == 0 || img.h == 0 || dw <= 0.0 || dh <= 0.0 || c.a == 0 {
             return;
         }
+        let (dx, dy, dw, dh) = self.rect((dx, dy, dw, dh));
         let img = img.for_size(dw, dh);
         let xa = (dx.floor() as i32).max(self.clip.0);
         let ya = (dy.floor() as i32).max(self.clip.1);
@@ -519,6 +548,7 @@ impl Canvas {
         if img.w == 0 || img.h == 0 || dw <= 0.0 || dh <= 0.0 {
             return;
         }
+        let (dx, dy, dw, dh) = self.rect((dx, dy, dw, dh));
         let img = img.for_size(dw, dh);
         if (img.w as f32 - dw).abs() > 0.5 || (img.h as f32 - dh).abs() > 0.5 {
             let xa = (dx.round() as i32).max(self.clip.0);
@@ -620,6 +650,17 @@ fn rr_cov(x: f32, y: f32, r: (f32, f32, f32, f32), radii: [f32; 4]) -> f32 {
 }
 
 /// The corner radii of a box in pixels, cut down so that neighbouring corners do not overlap.
+/// Filters with their lengths in pixels.
+fn scaled(list: &[Filter<f32>], s: f32) -> Vec<Filter<f32>> {
+    list.iter()
+        .map(|f| match f {
+            Filter::Blur(v) => Filter::Blur(v * s),
+            Filter::Shadow(x, y, v, c) => Filter::Shadow(x * s, y * s, v * s, *c),
+            f => f.clone(),
+        })
+        .collect()
+}
+
 /// The area a box and what is inside it may paint on.
 fn ink(b: &LBox) -> (f32, f32, f32, f32) {
     let mut r = b.border_box();
@@ -676,13 +717,14 @@ impl<'a> Painter<'a> {
     }
 
     fn visible(&self, y0: f32, y1: f32) -> bool {
-        y1 + self.oy >= -64.0 && y0 + self.oy <= self.canvas.h as f32 + 64.0
+        y1 + self.oy >= -64.0 && y0 + self.oy <= self.canvas.size().1 + 64.0
     }
 
     fn borders(&mut self, st: &Style, r: (f32, f32, f32, f32), widths: [f32; 4], edges: (bool, bool)) {
         // Snap the border box to whole pixels so straight edges stay crisp.
-        let (x0, y0, x1, y1) = ((r.0 + self.ox).round(), (r.1 + self.oy).round(), (r.2 + self.ox).round(), (r.3 + self.oy).round());
-        let mut w = widths.map(|v| if v > 0.0 { v.round().max(1.0) } else { 0.0 });
+        let snap = |v: f32| self.canvas.snap(v);
+        let (x0, y0, x1, y1) = (snap(r.0 + self.ox), snap(r.1 + self.oy), snap(r.2 + self.ox), snap(r.3 + self.oy));
+        let mut w = widths.map(|v| if v > 0.0 { snap(v).max(1.0 / self.canvas.scale) } else { 0.0 });
         if !edges.0 {
             w[3] = 0.0;
         }
@@ -791,10 +833,10 @@ impl<'a> Painter<'a> {
         for (k, image) in st.bg.images.iter().enumerate().rev() {
             // Where the layer shows, and the area its image is sized and placed against.
             let mut area = boxes[(st.bg.clips[k % st.bg.clips.len()] as usize).min(2)];
-            let place = if st.bg.fixed { (-self.ox, -self.oy, self.canvas.w as f32 - self.ox, self.canvas.h as f32 - self.oy) } else { boxes[(st.bg.origins[k % st.bg.origins.len()] as usize).min(2)] };
+            let place = if st.bg.fixed { (-self.ox, -self.oy, self.canvas.size().0 - self.ox, self.canvas.size().1 - self.oy) } else { boxes[(st.bg.origins[k % st.bg.origins.len()] as usize).min(2)] };
             let (pw, ph) = (place.2 - place.0, place.3 - place.1);
             // Never paint outside the visible canvas.
-            area = (area.0.max(-self.ox), area.1.max(-self.oy), area.2.min(self.canvas.w as f32 - self.ox), area.3.min(self.canvas.h as f32 - self.oy));
+            area = (area.0.max(-self.ox), area.1.max(-self.oy), area.2.min(self.canvas.size().0 - self.ox), area.3.min(self.canvas.size().1 - self.oy));
             if area.2 <= area.0 || area.3 <= area.1 || pw <= 0.0 || ph <= 0.0 {
                 continue;
             }
@@ -908,7 +950,7 @@ impl<'a> Painter<'a> {
                 self.canvas.fill_rect(r.0 + self.ox, r.1 + self.oy, r.2 + self.ox, r.3 + self.oy, Color::rgb(173, 206, 250));
             }
             if f.selected.is_empty() {
-                let x = (f.caret.0 + self.ox).round();
+                let x = self.canvas.snap(f.caret.0 + self.ox);
                 self.canvas.fill_rect(x, f.caret.1 + self.oy, x + 1.0, f.caret.1 + f.caret.2 + self.oy, st.color);
             }
             self.canvas.restore_clip(old);
@@ -967,15 +1009,19 @@ impl<'a> Painter<'a> {
     /// Paint a box and everything in it on a canvas of its own, then transform, filter and blend the result.
     fn group(&mut self, b: &LBox, real: bool) {
         let fx = b.style.fx.clone();
-        let m = b.matrix.as_ref().map_or(IDENTITY, |m| around(m, self.ox, self.oy));
+        // From here on in pixels: the matrix moves by pixels, and so do filters.
+        let s = self.canvas.scale;
+        let mut m = b.matrix.as_ref().map_or(IDENTITY, |m| around(m, self.ox, self.oy));
+        (m[4], m[5]) = (m[4] * s, m[5] * s);
+        let filters = scaled(&fx.filter, s);
         // How far a filter spreads what is painted.
-        let spread = fx.filter.iter().fold(0.0f32, |s, f| match f {
+        let spread = filters.iter().fold(0.0f32, |s, f| match f {
             Filter::Blur(v) => s + v * 3.0,
             Filter::Shadow(x, y, v, _) => s + x.abs().max(y.abs()) + v * 3.0,
             _ => s,
         });
         let r = ink(b);
-        let r = (r.0 + self.ox - spread, r.1 + self.oy - spread, r.2 + self.ox + spread, r.3 + self.oy + spread);
+        let r = ((r.0 + self.ox) * s - spread, (r.1 + self.oy) * s - spread, (r.2 + self.ox) * s + spread, (r.3 + self.oy) * s + spread);
         // Only the part that ends up on the canvas is needed.
         let clip = self.canvas.clip();
         let Some(inv) = invert(&m) else { return };
@@ -986,10 +1032,11 @@ impl<'a> Painter<'a> {
             return;
         }
         let mut pic = Canvas::transparent((x1 - x0) as usize, (y1 - y0) as usize);
+        pic.scale = s;
         std::mem::swap(self.canvas, &mut pic);
         let (ox, oy) = (self.ox, self.oy);
-        self.ox -= x0;
-        self.oy -= y0;
+        self.ox -= x0 / s;
+        self.oy -= y0 / s;
         // The opacity goes on at the end.
         let (fading, clipping) = (std::mem::replace(&mut self.fading, true), std::mem::replace(&mut self.clipping, false));
         self.grouping = true;
@@ -999,6 +1046,7 @@ impl<'a> Painter<'a> {
         if let Some(g) = &fx.mask {
             let bb = b.border_box();
             let mut mask = Canvas::transparent(self.canvas.w, self.canvas.h);
+            mask.scale = s;
             mask.fill_gradient((bb.0 + self.ox, bb.1 + self.oy, bb.2 + self.ox, bb.3 + self.oy), g);
             for (p, k) in self.canvas.px.iter_mut().zip(&mask.px) {
                 *p = mix(0, *p, k >> 24);
@@ -1007,7 +1055,7 @@ impl<'a> Painter<'a> {
         (self.ox, self.oy) = (ox, oy);
         std::mem::swap(self.canvas, &mut pic);
         let (w, h) = (pic.w, pic.h);
-        crate::effects::filter(&mut pic.px, w, h, &fx.filter);
+        crate::effects::filter(&mut pic.px, w, h, &filters);
         crate::effects::composite(self.canvas, &pic, (x0, y0), &m, b.style.opacity, fx.blend);
     }
 
@@ -1018,7 +1066,8 @@ impl<'a> Painter<'a> {
             return;
         }
         let w = (xb - xa) as usize;
-        crate::effects::filter(&mut px, w, (yb - ya) as usize, list);
+        crate::effects::filter(&mut px, w, (yb - ya) as usize, &scaled(list, self.canvas.scale));
+        let (r, radii) = (self.canvas.rect(r), radii.map(|v| v * self.canvas.scale));
         for y in ya..yb {
             for x in xa..xb {
                 let cov = rr_cov(x as f32 + 0.5, y as f32 + 0.5, r, radii);
@@ -1032,16 +1081,18 @@ impl<'a> Painter<'a> {
     fn text_background(&mut self, b: &LBox, content: (f32, f32, f32, f32)) {
         let bb = b.border_box();
         let clip = self.canvas.clip();
-        let (x0, y0) = ((bb.0 + self.ox).floor().max(clip.0 as f32), (bb.1 + self.oy).floor().max(clip.1 as f32));
-        let (x1, y1) = ((bb.2 + self.ox).ceil().min(clip.2 as f32), (bb.3 + self.oy).ceil().min(clip.3 as f32));
+        let s = self.canvas.scale;
+        let (x0, y0) = (((bb.0 + self.ox) * s).floor().max(clip.0 as f32), ((bb.1 + self.oy) * s).floor().max(clip.1 as f32));
+        let (x1, y1) = (((bb.2 + self.ox) * s).ceil().min(clip.2 as f32), ((bb.3 + self.oy) * s).ceil().min(clip.3 as f32));
         if x1 <= x0 || y1 <= y0 {
             return;
         }
         let (ox, oy) = (self.ox, self.oy);
         let mut pic = Canvas::transparent((x1 - x0) as usize, (y1 - y0) as usize);
         let mut mask = Canvas::transparent(pic.w, pic.h);
-        self.ox -= x0;
-        self.oy -= y0;
+        (pic.scale, mask.scale) = (s, s);
+        self.ox -= x0 / s;
+        self.oy -= y0 / s;
         std::mem::swap(self.canvas, &mut pic);
         self.background(&b.style, bb, b.padding_box(), content);
         std::mem::swap(self.canvas, &mut pic);
@@ -1287,18 +1338,18 @@ impl<'a> Painter<'a> {
                         let color = if self.stencil { Color::BLACK } else { st.color };
                         self.canvas.text(self.fonts, *font, st.font_size, f.x + self.ox, baseline + self.oy, text, color, st.letter_spacing);
                         if st.text_decoration != 0 {
-                            let t = (st.font_size / 16.0).round().max(1.0);
+                            let t = self.canvas.snap(st.font_size / 16.0).max(1.0);
                             let (x0, x1) = (f.x + self.ox, f.x + f.w + self.ox);
                             if st.text_decoration & 1 != 0 {
-                                let y = (baseline + self.oy + t.max(st.font_size * 0.1)).round();
+                                let y = self.canvas.snap(baseline + self.oy + t.max(st.font_size * 0.1));
                                 self.canvas.fill_rect(x0, y, x1, y + t, st.color);
                             }
                             if st.text_decoration & 2 != 0 {
-                                let y = (f.y + self.oy).round();
+                                let y = self.canvas.snap(f.y + self.oy);
                                 self.canvas.fill_rect(x0, y, x1, y + t, st.color);
                             }
                             if st.text_decoration & 4 != 0 {
-                                let y = (baseline + self.oy - st.font_size * 0.28).round();
+                                let y = self.canvas.snap(baseline + self.oy - st.font_size * 0.28);
                                 self.canvas.fill_rect(x0, y, x1, y + t, st.color);
                             }
                         }
