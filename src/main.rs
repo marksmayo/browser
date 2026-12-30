@@ -1,6 +1,7 @@
 //! A web browser written from scratch in Rust.
 
 mod anim;
+mod brand;
 mod cache;
 mod canvas;
 mod cookies;

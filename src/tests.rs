@@ -1215,3 +1215,24 @@ fn frames_show_their_documents() {
     wait(&mut p, "next");
     assert_eq!(pixel(&mut p), (0x00FF00, 0xFFFFFF));
 }
+
+#[test]
+fn windows_take_handlers_and_xml_takes_cdata() {
+    let p = Hands::on(
+        "<title>-</title><script>'use strict';var log=[];onresize=null;log.push(onload===null,'onmessage' in window);\
+         const x=new Document(),c=x.createCDATASection('a<b');log.push(c.nodeType,c.nodeName,c instanceof Text,c.data);\
+         try{document.createCDATASection('a')}catch(e){log.push(e.name)}onload=()=>document.title=log.join('|')</script>",
+    );
+    assert_eq!(p.page.dom.text_content(p.page.dom.find_tag("title").unwrap()), "true|true|4|#cdata-section|true|a<b|NotSupportedError");
+}
+
+#[test]
+fn inline_styles_keep_only_what_is_understood() {
+    let p = Hands::on(
+        "<title>-</title><p id=p style='color:red;nonsense:1'></p><script>const s=p.style,log=[];s.color='notacolor';log.push(s.color);\
+         s.width='10px';s.width='banana';log.push(s.width,'fooBar' in s,'backgroundColor' in s,s.length);s.setProperty('--x','any thing');log.push(s.getPropertyValue('--x'));\
+         s.height='var(--h)';log.push(s.height);s.cssText='margin:1px;bogus:2;top:sideways';log.push(s.cssText);s.margin='';log.push(p.getAttribute('style'),s.fooBar);\
+         document.title=log.join('|')</script>",
+    );
+    assert_eq!(p.page.dom.text_content(p.page.dom.find_tag("title").unwrap()), "red|10px|false|true|2|any thing|var(--h)|margin: 1px;||");
+}

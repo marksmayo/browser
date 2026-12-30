@@ -62,7 +62,8 @@ def main():
         f"[![CI]({REPO}/actions/workflows/ci.yml/badge.svg)]({REPO}/actions/workflows/ci.yml)",
         badge("license", "MIT", "blue", "LICENSE"),
         badge("platforms", "Windows | macOS | Linux", "555", f"{REPO}/actions/workflows/ci.yml"),
-        badge("engine", "from scratch", "8a2be2", "ROADMAP.md"),
+        badge("engine", "Gliss, from scratch", "6a4be0", "ROADMAP.md"),
+        badge("JavaScript", "Brio, in the making", "f2664f", "ROADMAP.md"),
         f"[![Last commit](https://img.shields.io/github/last-commit/marksmayo/browser)]({REPO}/commits/main)",
     ]
     tests = []
@@ -77,6 +78,14 @@ def main():
         if score is not None:
             share = score / most
             tests.append(badge(name, f"{score}/{most}", "brightgreen" if share >= 1 else "yellowgreen" if share > 0.7 else "yellow" if share > 0.4 else "orange", "#podium"))
+    for key, name, unit in (("css3test", "CSS3 Test", "%"), ("speedometer", "Speedometer 3.1", ""), ("octane", "Octane 2.0", "")):
+        score = conf.get(key, {}).get("ours")
+        if score:
+            tests.append(badge(name, f"{score}{unit}", "informational", "#podium"))
+    covered = load("coverage.json")
+    if covered:
+        share = covered["lines"]
+        tests.append(badge("coverage", f"{share:.0f}%", "brightgreen" if share >= 90 else "yellowgreen" if share >= 70 else "yellow" if share >= 40 else "orange", "#results"))
     sizes = [r["browsers"]["ours"]["install_bytes"] for r in map(load, ("bench-windows.json", "bench-linux.json", "bench-darwin.json")) if r.get("browsers", {}).get("ours")]
     if sizes:
         tests.append(badge("install size", f"{sum(sizes) / len(sizes) / 1048576:.1f} MB", "informational", "#podium"))

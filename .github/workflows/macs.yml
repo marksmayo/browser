@@ -1,0 +1,66 @@
+name: On a Mac
+
+# GitHub does not always have a Mac to give, and cancels what has waited too long for one. So
+# everything that needs one is here, where it cannot hold up or fail the rest; until it has run,
+# the last results stay.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: macs
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  mac:
+    name: Build, test and compare with Safari
+    runs-on: macos-latest
+    timeout-minutes: 300
+    steps:
+      - uses: actions/checkout@v4
+      - name: Rust toolchain
+        run: rustup update stable && rustup default stable
+      - name: Test
+        run: cargo test --release
+      - name: Build
+        run: cargo build --release
+      - uses: actions/upload-artifact@v4
+        with:
+          name: swish-macos-latest
+          path: target/release/swish
+          if-no-files-found: error
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Python dependencies
+        run: python -m pip install --quiet pillow selenium psutil
+      - name: Safari and Opera
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          sudo safaridriver --enable
+          bash scripts/get_opera.sh
+      - name: Benchmarks
+        continue-on-error: true
+        run: |
+          python bench/gen_pages.py
+          python bench/run.py --runs 5 --mem-runs 3
+          cp bench/results/bench-*.json results/
+      # Chrome is there for the picture that the Acid tests are compared with.
+      - name: Conformance
+        continue-on-error: true
+        run: |
+          python conformance/run.py --without-ours --refs chrome,safari,opera
+          cp conformance/results/conformance.json results/conformance-mac.json
+      - name: Popular sites
+        continue-on-error: true
+        run: python bench/sites.py --without-ours --refs safari,opera --out results/sites-mac.json
+      - name: Publish
+        run: bash scripts/publish.sh "Update results from a Mac [skip ci]"

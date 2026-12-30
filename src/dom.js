@@ -737,6 +737,8 @@
     replaceData(o, c, s) { replaceData(this, o >>> 0, c >>> 0, String(s)); }
   }
   mixin(CharacterData, SiblingGetters, ChildMethods);
+  // To the tree it is text; only its type and name differ.
+  const asCData = () => { class CDATASection extends Text { get nodeType() { return 4; } get nodeName() { return '#cdata-section'; } } return CDATASection; };
   class Text extends CharacterData {
     splitText(o) {
       const d = this.data; o >>>= 0;
@@ -763,6 +765,7 @@
       return s.slice(i, j + 1).map((c) => N.data(c)).join('');
     }
   }
+  const CDATASection = asCData();
   class Comment extends CharacterData {}
   class DocumentType extends Node {
     get name() { return N.name(this[ID]); }
@@ -890,18 +893,41 @@
     }
     return out;
   }
+  // Only what the engine understands counts: other properties are not there, and other values are ignored.
+  const knownProps = new Map();
+  let goodValues = new Map();
+  function known(k) {
+    if (k.startsWith('--')) return true;
+    let r = knownProps.get(k);
+    if (r === undefined) { r = /^-?[a-z][a-z0-9-]*$/.test(k) && N.cssSupports('(' + k + ':inherit)'); knownProps.set(k, r); }
+    return r;
+  }
+  function good(k, v) {
+    if (k.startsWith('--')) return true;
+    if (!known(k) || /[;{}]/.test(v.replace(/"[^"]*"|'[^']*'|url\([^)]*\)/g, ''))) return false;
+    if (/\b(var|env)\(/i.test(v)) return true;
+    const key = k + ':' + v;
+    let r = goodValues.get(key);
+    if (r === undefined) {
+      if (goodValues.size > 5000) goodValues = new Map();
+      r = N.cssSupports('(' + key + ')'); goodValues.set(key, r);
+    }
+    return r;
+  }
   const styleOf = (el) => declarations(() => N.getAttr(el[ID], 'style') || '', (text) => { N.setAttr(el[ID], 'style', text); ver++; });
   // A CSSStyleDeclaration over a block of declarations kept as text.
   function declarations(getText, setText) {
-    const read = () => parseStyle(getText());
+    const read = () => parseStyle(getText()).filter((d) => good(d[0], d[1]));
     const write = (d) => setText(d.map((p) => p[0] + ': ' + p[1] + (p[2] ? ' !important' : '')).join('; ') + (d.length ? ';' : ''));
     const api = {
       getPropertyValue(k) { const p = read().find((d) => d[0] === lower(k)); return p ? p[1] : ''; },
       getPropertyPriority(k) { const p = read().find((d) => d[0] === lower(k)); return p ? p[2] : ''; },
       setProperty(k, v, pri) {
         k = lower(k);
+        v = v === null || v === undefined ? '' : String(v).trim();
+        if (v !== '' && !good(k, v)) return;
         const d = read().filter((p) => p[0] !== k);
-        if (v !== null && v !== undefined && String(v) !== '') d.push([k, String(v), pri ? 'important' : '']);
+        if (v !== '') d.push([k, v, pri ? 'important' : '']);
         write(d);
       },
       removeProperty(k) { k = lower(k); const d = read(); const p = d.find((x) => x[0] === k); write(d.filter((x) => x[0] !== k)); return p ? p[1] : ''; },
@@ -915,13 +941,16 @@
         if (k === 'length') return read().length;
         const i = index(k);
         if (i >= 0) return t.item(i);
-        return t.getPropertyValue(kebab(k));
+        const name = kebab(k);
+        return known(name) ? t.getPropertyValue(name) : undefined;
       },
       set(t, k, v) {
-        if (k === 'cssText') setText(String(v)); else t.setProperty(kebab(k), v);
+        if (k === 'cssText') write(parseStyle(v).filter((d) => good(d[0], d[1])));
+        else if (typeof k === 'string' && known(kebab(k))) t.setProperty(kebab(k), v);
+        else t[k] = v;
         return true;
       },
-      has(t, k) { return typeof k === 'string'; },
+      has(t, k) { return k in t || (typeof k === 'string' && (k === 'cssText' || k === 'length' || known(kebab(k)))); },
     });
   }
   class DOMTokenList {
@@ -2414,6 +2443,7 @@
   }
   let currentScript = null, writeFor = null, writeRef = null;
   class Document extends Node {
+    constructor() { super(); return document.implementation.createDocument(null, ''); }
     get documentElement() { const c = N.children(this[ID]).find((c) => N.type(c) === 1); return c === undefined ? null : wrap(c); }
     get doctype() { const c = N.children(this[ID]).find((c) => N.type(c) === 10); return c === undefined ? null : wrap(c); }
     get head() { const r = N.query(this[ID], 'html > head', true); return r && r.length ? wrap(r[0]) : null; }
@@ -2495,6 +2525,11 @@
       return this._own(wrap(N.create(1, qname, ns === null || ns === undefined ? '' : String(ns))));
     }
     createTextNode(data) { return this._own(wrap(N.create(3, String(data)))); }
+    createCDATASection(data) {
+      if (!this._xml) fail('NotSupportedError');
+      if (String(data).includes(']]>')) fail('InvalidCharacterError');
+      return Object.setPrototypeOf(this.createTextNode(data), CDATASection.prototype);
+    }
     createComment(data) { return this._own(wrap(N.create(8, String(data)))); }
     createDocumentFragment() { return this._own(wrap(N.create(11, ''))); }
     createAttribute(name) { name = String(name); if (!NAME_RE.test(name)) fail('InvalidCharacterError'); return new Attr(null, lower(name)); }
@@ -4261,7 +4296,7 @@
     scroll(x, y) { N.scrollTo(typeof x === 'object' && x !== null ? x.top : y); }, focus() {}, blur() {}, close() {}, stop() {},
     addEventListener: EventTarget.prototype.addEventListener, removeEventListener: EventTarget.prototype.removeEventListener,
     dispatchEvent: EventTarget.prototype.dispatchEvent,
-    Node, Element, HTMLElement, HTMLUnknownElement, Document, HTMLDocument, DocumentFragment, ShadowRoot, DocumentType, CharacterData, Text, Comment, Attr,
+    Node, Element, HTMLElement, HTMLUnknownElement, Document, HTMLDocument, DocumentFragment, ShadowRoot, DocumentType, CharacterData, Text, CDATASection, Comment, Attr,
     NodeList, HTMLCollection, NamedNodeMap, DOMTokenList, DOMException, DOMImplementation, NodeFilter, NodeIterator, TreeWalker,
     Event, CustomEvent, UIEvent, MouseEvent, KeyboardEvent, EventTarget, XMLHttpRequest, Range, DOMRect, DOMRectReadOnly, ValidityState, FileList,
     StyleSheet, CSSStyleSheet, CSSRule, CSSRuleList, StyleSheetList,
@@ -4986,6 +5021,12 @@
       g.Intl[name] = f;
     }
   }
+  // The window has a place for the handler of every event that reaches it, so strict code can fill it.
+  for (const k of ('abort animationcancel animationend animationiteration animationstart auxclick beforeinput beforematch beforetoggle blur cancel canplay canplaythrough change click close contextmenu copy cuechange cut dblclick drag dragend dragenter ' +
+    'dragleave dragover dragstart drop durationchange emptied ended error focus formdata gotpointercapture input invalid keydown keypress keyup load loadeddata loadedmetadata loadstart lostpointercapture mousedown mouseenter mouseleave mousemove ' +
+    'mouseout mouseover mouseup paste pause play playing pointercancel pointerdown pointerenter pointerleave pointermove pointerout pointerover pointerup progress ratechange reset resize scroll scrollend securitypolicyviolation seeked seeking ' +
+    'select selectionchange selectstart slotchange stalled submit suspend timeupdate toggle transitioncancel transitionend transitionrun transitionstart volumechange waiting wheel ' +
+    'afterprint beforeprint beforeunload hashchange languagechange message messageerror offline online pagehide pageshow popstate rejectionhandled storage unhandledrejection unload').split(' ')) if (!('on' + k in g)) g['on' + k] = null;
   // What the window of a frame starts with: everything here that the language does not bring itself.
   for (const k of Object.getOwnPropertyNames(g)) if (!k.startsWith('__')) platform.push([k, Object.getOwnPropertyDescriptor(g, k)]);
   // Elements can be named as if they were variables: by id, or some by name. That is looked at last.

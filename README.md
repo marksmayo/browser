@@ -1,10 +1,11 @@
-# browser
+# <img src="docs/logos/ours.png" width="40" alt=""> Swish
 
 <!-- badges:start -->
 [![CI](https://github.com/marksmayo/browser/actions/workflows/ci.yml/badge.svg)](https://github.com/marksmayo/browser/actions/workflows/ci.yml)
 [![license: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 [![platforms: Windows | macOS | Linux](https://img.shields.io/badge/platforms-Windows%20%7C%20macOS%20%7C%20Linux-555)](https://github.com/marksmayo/browser/actions/workflows/ci.yml)
-[![engine: from scratch](https://img.shields.io/badge/engine-from%20scratch-8a2be2)](ROADMAP.md)
+[![engine: Gliss, from scratch](https://img.shields.io/badge/engine-Gliss%2C%20from%20scratch-6a4be0)](ROADMAP.md)
+[![JavaScript: Brio, in the making](https://img.shields.io/badge/JavaScript-Brio%2C%20in%20the%20making-f2664f)](ROADMAP.md)
 [![Last commit](https://img.shields.io/github/last-commit/marksmayo/browser)](https://github.com/marksmayo/browser/commits/main)
 
 [![Acid1: pass](https://img.shields.io/badge/Acid1-pass-brightgreen)](#podium)
@@ -13,19 +14,22 @@
 [![HTML5test: 268/555](https://img.shields.io/badge/HTML5test-268%2F555-yellow)](#podium)
 [![install size: 13.3 MB](https://img.shields.io/badge/install%20size-13.3%20MB-informational)](#podium)
 
-[![lines of code: 36,079](https://img.shields.io/badge/lines%20of%20code-36%2C079-informational)](https://github.com/marksmayo/browser)
-[![Rust: 29,495](https://img.shields.io/badge/Rust-29%2C495-dea584?logo=rust&logoColor=white)](https://github.com/marksmayo/browser/search?l=Rust)
-[![JavaScript: 4,854](https://img.shields.io/badge/JavaScript-4%2C854-f1e05a?logo=javascript&logoColor=white)](https://github.com/marksmayo/browser/search?l=JavaScript)
-[![Python: 1,491](https://img.shields.io/badge/Python-1%2C491-3572a5?logo=python&logoColor=white)](https://github.com/marksmayo/browser/search?l=Python)
-[![YAML: 236](https://img.shields.io/badge/YAML-236-cb171e?logo=yaml&logoColor=white)](https://github.com/marksmayo/browser/search?l=YAML)
+[![lines of code: 36,125](https://img.shields.io/badge/lines%20of%20code-36%2C125-informational)](https://github.com/marksmayo/browser)
+[![Rust: 29,516](https://img.shields.io/badge/Rust-29%2C516-dea584?logo=rust&logoColor=white)](https://github.com/marksmayo/browser/search?l=Rust)
+[![JavaScript: 4,892](https://img.shields.io/badge/JavaScript-4%2C892-f1e05a?logo=javascript&logoColor=white)](https://github.com/marksmayo/browser/search?l=JavaScript)
+[![Python: 1,502](https://img.shields.io/badge/Python-1%2C502-3572a5?logo=python&logoColor=white)](https://github.com/marksmayo/browser/search?l=Python)
+[![YAML: 212](https://img.shields.io/badge/YAML-212-cb171e?logo=yaml&logoColor=white)](https://github.com/marksmayo/browser/search?l=YAML)
 [![CSS: 3](https://img.shields.io/badge/CSS-3-663399?logo=css&logoColor=white)](https://github.com/marksmayo/browser/search?l=CSS)
 <!-- badges:end -->
 
-A cross-platform web browser with its own engine, written from scratch in Rust and built to be fast.
+Swish is a cross-platform web browser on **Gliss**, its own engine, written from scratch in Rust and built to be fast.
+Its JavaScript engine, **Brio**, is being written; until it is ready, scripts run in Boa.
 
 Nothing is borrowed from an existing engine: the HTML parser, CSS parser, selector matching, cascade,
 layout (blocks, floats, inline text, tables, positioning) and the software rasteriser all live in this
 repository. It runs on Windows, macOS and Linux as a single small executable.
+
+<p align="center"><img src="docs/brand.jpg" width="760" alt="Swish, the browser; Gliss, the rendering and layout engine; Brio, the JavaScript engine"></p>
 
 <!-- podium:start -->
 
@@ -35,16 +39,16 @@ repository. It runs on Windows, macOS and Linux as a single small executable.
 
 | Place | Browser | 🥇 Gold | 🥈 Silver | 🥉 Bronze | Total |
 |---:|---|---:|---:|---:|---:|
-| 1 | Chrome | 57 | 29 | 9 | 95 |
-| 2 | Edge | 52 | 8 | 5 | 65 |
-| 3 | Firefox | 51 | 14 | 30 | 95 |
-| 4 | Safari | 48 | 1 | 0 | 49 |
-| 5 | Opera | 46 | 3 | 0 | 49 |
-| 6 | Swish (ours) | 39 | 27 | 0 | 66 |
+| 1 | <img src="docs/logos/chrome.png" width="20" alt=""> Chrome | 57 | 29 | 9 | 95 |
+| 2 | <img src="docs/logos/edge.png" width="20" alt=""> Edge | 52 | 8 | 5 | 65 |
+| 3 | <img src="docs/logos/firefox.png" width="20" alt=""> Firefox | 51 | 14 | 30 | 95 |
+| 4 | <img src="docs/logos/safari.png" width="20" alt=""> Safari | 48 | 1 | 0 | 49 |
+| 5 | <img src="docs/logos/opera.png" width="20" alt=""> Opera | 46 | 3 | 0 | 49 |
+| 6 | <img src="docs/logos/ours.png" width="20" alt=""> Swish (ours) | 39 | 27 | 0 | 66 |
 
 Placings count the medals of every event on this page, ordered by golds, then silvers, then bronzes. Where they come from (🥇 / 🥈 / 🥉):
 
-| Events | Chrome | Edge | Firefox | Safari | Opera | Swish (ours) |
+| Events | <img src="docs/logos/chrome.png" width="20" alt=""> Chrome | <img src="docs/logos/edge.png" width="20" alt=""> Edge | <img src="docs/logos/firefox.png" width="20" alt=""> Firefox | <img src="docs/logos/safari.png" width="20" alt=""> Safari | <img src="docs/logos/opera.png" width="20" alt=""> Opera | <img src="docs/logos/ours.png" width="20" alt=""> Swish (ours) |
 |---|:---:|:---:|:---:|:---:|:---:|:---:|
 | Speed | 0 / 10 / 4 | 0 / 0 / 0 | 0 / 4 / 10 | 0 / 0 / 0 | 0 / 0 / 0 | 14 / 0 / 0 |
 | Memory | 0 / 13 / 1 | 0 / 0 / 0 | 0 / 1 / 13 | 0 / 0 / 0 | 0 / 0 / 0 | 14 / 0 / 0 |
@@ -58,7 +62,7 @@ Placings count the medals of every event on this page, ordered by golds, then si
 
 Ranked on results from the CI run (Linux, Windows, macOS; averaged where an event ran on more than one system). Lower is better for time, memory and size; higher is better for scores. Popular sites and conformance run on Linux, but Safari only exists on a Mac, and it and Opera are run there: † marks a result that depends on the speed of that other machine, which is shown but earns no medal. Safari and Opera cannot be told to load a page and write a picture of it from the command line, which is how speed and memory are measured; Safari's engine is part of macOS, so its size cannot be told apart.
 
-| Event | Swish (ours) | Chrome | Firefox | Edge | Safari | Opera |
+| Event | <img src="docs/logos/ours.png" width="20" alt=""> Swish (ours) | <img src="docs/logos/chrome.png" width="20" alt=""> Chrome | <img src="docs/logos/firefox.png" width="20" alt=""> Firefox | <img src="docs/logos/edge.png" width="20" alt=""> Edge | <img src="docs/logos/safari.png" width="20" alt=""> Safari | <img src="docs/logos/opera.png" width="20" alt=""> Opera |
 |---|---:|---:|---:|---:|---:|---:|
 | **Speed** | | | | | | |
 | Launch to pixels: blank page | 🥇 19 ms | 🥉 1610 ms | 🥈 1221 ms | 1988 ms | not measured | not measured |
@@ -127,7 +131,7 @@ adobe.com (HTTP 403), epicgames.com (HTTP 403), chatgpt.com (crashed), reddit.co
 
 <details><summary>Browser versions tested, for each test</summary>
 
-| Test | Swish (ours) | Chrome | Firefox | Edge | Safari | Opera | Date |
+| Test | <img src="docs/logos/ours.png" width="20" alt=""> Swish (ours) | <img src="docs/logos/chrome.png" width="20" alt=""> Chrome | <img src="docs/logos/firefox.png" width="20" alt=""> Firefox | <img src="docs/logos/edge.png" width="20" alt=""> Edge | <img src="docs/logos/safari.png" width="20" alt=""> Safari | <img src="docs/logos/opera.png" width="20" alt=""> Opera | Date |
 |---|---|---|---|---|---|---|---|
 | Speed, memory and footprint (macOS) | 0.1.0 (2aea938) | 159.0.8154.59 | 162.0 | 159.0.4402.55 | not recorded | not recorded | 2026-12-30 |
 | Speed, memory and footprint (Linux) | 0.1.0 (2aea938) | 159.0.8154.58 | 162.0 | 159.0.4402.55 | not recorded | not recorded | 2026-12-30 |
@@ -154,7 +158,7 @@ adobe.com (HTTP 403), epicgames.com (HTTP 403), chatgpt.com (crashed), reddit.co
 
 ✅ marks a feature that we and at least one other browser have in full. Those 23 are not events and earn no medals: the tick only shows who has them in full.
 
-| Event | Swish (ours) | Chrome | Firefox | Edge | Safari | Opera | Notes |
+| Event | <img src="docs/logos/ours.png" width="20" alt=""> Swish (ours) | <img src="docs/logos/chrome.png" width="20" alt=""> Chrome | <img src="docs/logos/firefox.png" width="20" alt=""> Firefox | <img src="docs/logos/edge.png" width="20" alt=""> Edge | <img src="docs/logos/safari.png" width="20" alt=""> Safari | <img src="docs/logos/opera.png" width="20" alt=""> Opera | Notes |
 |---|:---:|:---:|:---:|:---:|:---:|:---:|---|
 | **HTML** | | | | | | | |
 | HTML parsing with implied tags and error recovery | 🥈 | 🥇 | 🥇 | 🥇 | 🥇 | 🥇 | No adoption-agency or foster-parenting yet |
@@ -273,12 +277,14 @@ but the gap will narrow as features land. The CI run on every push keeps the com
 
 Every push runs three jobs in GitHub Actions (see the run summary for the tables):
 
-* **Benchmark** on Linux, Windows and macOS: launch-to-pixels time and peak memory for this browser,
+* **Benchmark** on Linux, Windows and macOS: launch-to-pixels time and peak memory for Swish,
   Chrome, Firefox and Edge across fourteen generated pages (layout, style matching, painting, images,
   forms and three JavaScript workloads), plus install size, process count, CPU time and first-run disk use.
 * **Conformance**: Acid1, Acid2, Acid3, HTML5test, CSS3 Test, Octane 2.0, Speedometer 3.1 and fixed
   subsets of the Web Platform Tests (DOM, WebRTC), with scores read back from each browser.
-* **Build and test** on all three platforms.
+* **Build and test** on all three platforms. What needs a Mac (Safari, too) is a workflow of its own, as GitHub often has none to give.
+* **Test coverage**: the unit tests must cover at least the share of the code in `results/coverage.json`. When they cover
+  more, that becomes the new floor, so it only goes up.
 
 A final job regenerates the podium above from those results and commits it.
 
@@ -288,13 +294,13 @@ A final job regenerates the podium above from those results and commits it.
 cargo build --release
 
 # Open a window
-./target/release/browser https://example.com
+./target/release/swish https://example.com
 
 # Render to a PNG without a window
-./target/release/browser --screenshot=out.png --window-size=1024,768 https://example.com
+./target/release/swish --screenshot=out.png --window-size=1024,768 https://example.com
 
 # Per-phase timings (parse, style, layout, paint) as JSON on stderr
-./target/release/browser --screenshot=out.png --timing page.html
+./target/release/swish --screenshot=out.png --timing page.html
 ```
 
 ![The browser window](docs/window.png)
@@ -304,10 +310,10 @@ cargo build --release
 Chrome packages (`.crx`, `.zip` or an unpacked folder) and Firefox packages (`.xpi`) both load:
 
 ```sh
-./target/release/browser --install-extension=examples/extensions/reading-mode   # keep it in the profile
-./target/release/browser --load-extension=some-addon.xpi https://example.com    # this run only
-./target/release/browser --list-extensions
-./target/release/browser --remove-extension=ID
+./target/release/swish --install-extension=examples/extensions/reading-mode   # keep it in the profile
+./target/release/swish --load-extension=some-addon.xpi https://example.com    # this run only
+./target/release/swish --list-extensions
+./target/release/swish --remove-extension=ID
 ```
 
 `about:extensions` lists what is loaded. So far an extension's content scripts and styles run on the

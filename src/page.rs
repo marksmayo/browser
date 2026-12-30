@@ -178,6 +178,7 @@ impl Page {
         };
         net.sender = None;
         let (html, final_url) = match got {
+            Ok(_) if url.as_str() == "about:help" => (crate::brand::help_page(), url.clone()),
             Ok(_) if url.as_str() == "about:extensions" => (crate::ext::about_page(), url.clone()),
             Ok(r) => {
                 let text = decode_text(&r.bytes, &r.content_type);

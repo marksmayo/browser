@@ -36,19 +36,6 @@ const TEXT: Color = Color { r: 27, g: 29, b: 38, a: 255 };
 const MUTED: Color = Color { r: 124, g: 125, b: 132, a: 255 };
 const FAINT: Color = Color { r: 186, g: 185, b: 180, a: 255 };
 
-const START_PAGE: &str = "<!DOCTYPE html><title>New Tab</title>\
-<body style='font-family:sans-serif;margin:0;background:#f8f7f3;color:#1b1d26'>\
-<div style='margin:14% auto 0;width:560px;text-align:center'>\
-<div style='width:44px;height:6px;background:#ff6b35;margin:0 auto 22px'></div>\
-<h1 style='font-size:46px;margin:0;font-weight:bold;letter-spacing:-1px'>browser</h1>\
-<p style='color:#7c7d84;margin:10px 0 34px'>A web browser engine written from scratch in Rust.</p>\
-<table style='margin:0 auto;border-spacing:0;font-size:14px;color:#55565e;text-align:left'>\
-<tr><td style='padding:5px 18px 5px 0'><b>Ctrl+L</b></td><td>Type an address or a search</td></tr>\
-<tr><td style='padding:5px 18px 5px 0'><b>Ctrl+T</b> / <b>Ctrl+W</b></td><td>Open or close a tab</td></tr>\
-<tr><td style='padding:5px 18px 5px 0'><b>Alt+Left</b> / <b>Alt+Right</b></td><td>Back and forward</td></tr>\
-<tr><td style='padding:5px 18px 5px 0'><b>F5</b></td><td>Reload</td></tr>\
-</table></div>";
-
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Hit {
     None,
@@ -333,7 +320,7 @@ impl App {
     /// goes on answering until the thread says the page is built.
     fn load_tab(&mut self, i: usize, url: Url, push: bool) {
         self.send_view(i);
-        let start_page = (url.as_str() == "about:blank").then_some(START_PAGE);
+        let start_page = (url.as_str() == "about:blank").then(|| crate::brand::START_PAGE.as_str());
         let live = self.live;
         let tab = &mut self.tabs[i];
         tab.load_id += 1;
@@ -615,6 +602,14 @@ impl App {
         let ps = self.page_scale(self.active);
         let tab = &self.tabs[self.active];
         self.canvas.fill_rect(0.0, top, vw, h as f32, if tab.frame.is_some() { Color::WHITE } else { PAPER });
+        if tab.frame.is_none() {
+            // Nothing to show yet: the mark, where the page will be.
+            static MARK: std::sync::OnceLock<Option<(u32, u32, Vec<u8>)>> = std::sync::OnceLock::new();
+            if let Some((iw, ih, rgba)) = MARK.get_or_init(|| crate::brand::swish().map(|i| (i.w, i.h, i.rgba))) {
+                let side = (132.0 * s).min(vw * 0.5).min(vh * 0.5);
+                self.canvas.image(&crate::layout::Image::new(*iw, *ih, rgba.clone()), (vw - side) / 2.0, top + (vh - side) * 0.4, side, side);
+            }
+        }
         if let Some(f) = &tab.frame {
             let dy = ((f.scroll - tab.scroll) * f.scale).round() as i64;
             let (cw, ch, first) = (self.canvas.w, self.canvas.h as i64, top as i64);
@@ -819,6 +814,7 @@ impl ApplicationHandler for App {
         }
         let attrs = Window::default_attributes()
             .with_title("Swish")
+            .with_window_icon(crate::brand::icon().and_then(|(w, h, rgba)| winit::window::Icon::from_rgba(rgba, w, h).ok()))
             .with_inner_size(LogicalSize::new(self.size.0, self.size.1 + (TABS_H + TOOL_H) as u32))
             .with_min_inner_size(LogicalSize::new(420, 260));
         let window = Rc::new(el.create_window(attrs).expect("failed to create window"));
@@ -965,6 +961,10 @@ impl ApplicationHandler for App {
                         self.switch_tab(if self.mods.shift_key() { (self.active + n - 1) % n } else { (self.active + 1) % n });
                     }
                     Key::Named(NamedKey::F5) => self.reload(),
+                    Key::Named(NamedKey::F1) => {
+                        self.new_tab();
+                        self.load(Url::parse("about:help").unwrap(), true);
+                    }
                     Key::Named(NamedKey::ArrowLeft) if alt => self.go(-1),
                     Key::Named(NamedKey::ArrowRight) if alt => self.go(1),
                     _ if self.editing => {

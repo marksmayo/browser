@@ -62,7 +62,7 @@ password-manager content script) plus per-API unit tests.
   module's imports are fetched one after another, on the page's thread; streaming response bodies.
 - Wrapper objects and removed nodes are never freed: add collection for both.
 - Live collections recompute on any tree change: cache per collection and invalidate narrowly.
-- **An engine of our own instead of Boa**, written from scratch in Rust, as the rest of Gliss is.
+- **Brio, an engine of our own instead of Boa**, written from scratch in Rust, as the rest of Gliss is.
   In steps: values, objects and a garbage collector; parser and bytecode compiler; interpreter;
   built-ins; regular expressions; the binding layer in `src/js.rs`; then Boa goes. It is measured with
   the tests of [javascript-zoo](https://github.com/ivankra/javascript-zoo) (V8's benchmark suite, ES1

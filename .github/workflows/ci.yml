@@ -17,6 +17,7 @@ concurrency:
 env:
   CARGO_TERM_COLOR: always
 
+# What needs a Mac is in macs.yml.
 jobs:
   test:
     name: Build and test (${{ matrix.os }})
@@ -24,7 +25,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
+        os: [ubuntu-latest, windows-latest]
     steps:
       - uses: actions/checkout@v4
       - name: Rust toolchain
@@ -47,13 +48,39 @@ jobs:
             target/release/swish.exe
           if-no-files-found: error
 
+  # Tests must cover at least the share of the code kept in results/coverage.json. When they cover
+  # more, that becomes the new floor.
+  coverage:
+    name: Test coverage
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Rust toolchain
+        run: rustup update stable && rustup default stable && rustup component add llvm-tools-preview
+      - name: cargo-llvm-cov
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download -R taiki-e/cargo-llvm-cov -p 'cargo-llvm-cov-x86_64-unknown-linux-gnu.tar.gz' -D "$RUNNER_TEMP"
+          tar -xzf "$RUNNER_TEMP/cargo-llvm-cov-x86_64-unknown-linux-gnu.tar.gz" -C ~/.cargo/bin cargo-llvm-cov
+      - name: Measure
+        run: cargo llvm-cov --json --summary-only --ignore-filename-regex 'vendor|/\.cargo/|src/tests' --output-path coverage-report.json
+      - name: Compare with the floor
+        run: |
+          set -o pipefail
+          python3 scripts/coverage.py coverage-report.json | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: coverage
+          path: results/coverage.json
+
   bench:
     name: Benchmark vs other browsers (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
+        os: [ubuntu-latest, windows-latest]
     steps:
       - uses: actions/checkout@v4
       - name: Rust toolchain
@@ -137,37 +164,9 @@ jobs:
           name: conformance-${{ matrix.name }}
           path: conformance/results/
 
-  # Safari needs a Mac, and those are often in short supply: when none turns up, the last results stay.
-  mac:
-    name: Conformance (Safari and Opera)
-    runs-on: macos-latest
-    timeout-minutes: 120
-    continue-on-error: true
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-      - name: Python dependencies
-        run: python -m pip install --quiet pillow selenium
-      - name: Safari and Opera
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          sudo safaridriver --enable
-          bash scripts/get_opera.sh
-      # Chrome is there for the picture that the Acid tests are compared with.
-      - name: Run
-        run: python conformance/run.py --without-ours --refs chrome,safari,opera
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: mac-conformance
-          path: conformance/results/
-
   podium:
     name: Update README podium
-    needs: [bench, conformance, mac]
+    needs: [bench, conformance, coverage]
     if: ${{ !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-latest
     permissions:
@@ -186,7 +185,7 @@ jobs:
             jq -s add results/conformance.json artifacts/conformance-*/conformance.json > merged.json
             mv merged.json results/conformance.json
           fi
-          cp artifacts/mac-conformance/conformance.json results/conformance-mac.json 2>/dev/null || true
+          cp artifacts/coverage/coverage.json results/ 2>/dev/null || true
           ls -l results
       - name: Publish
         run: bash scripts/publish.sh "Update podium from CI results [skip ci]"

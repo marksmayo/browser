@@ -1,6 +1,10 @@
 """The podium as a picture: docs/podium.svg, drawn by podium.py from the medal tally."""
+import base64
 import random
 from html import escape
+from pathlib import Path
+
+LOGOS = Path(__file__).resolve().parent.parent / "docs" / "logos"
 
 W, H, FLOOR = 1160, 520, 452
 BLOCK = 196
@@ -9,7 +13,6 @@ STEPS = [(482, 206), (278, 150), (686, 126), (890, 40), (150, 32), (1018, 24)]
 # How wide the steps from the fourth place on are.
 SMALL = 120
 METAL = [("#ffe9a3", "#f5b921", "#a86a05"), ("#ffffff", "#b9c4d3", "#64718a"), ("#ffd3ae", "#d5854a", "#7f431a"), ("#56618a", "#39426a", "#232a4a")]
-COLOUR = {"ours": "#338ced", "chrome": "#f47230", "firefox": "#00b894", "edge": "#f2a600", "safari": "#7d5bd0", "opera": "#e0457b"}
 STYLE = """
 text{font-family:'Segoe UI',system-ui,-apple-system,'Helvetica Neue',Arial,sans-serif;fill:#fff;text-anchor:middle}
 .rise{animation:rise .8s cubic-bezier(.2,.9,.3,1.15) backwards}
@@ -55,8 +58,6 @@ def draw(standing, names, tally, kinds):
     for i, (light, mid, dark) in enumerate(METAL):
         out.append(f'<linearGradient id="f{i}" x2="0" y2="1"><stop stop-color="{mid}"/><stop offset="1" stop-color="{dark}"/></linearGradient>')
         out.append(f'<radialGradient id="m{i}" cx=".35" cy=".3" r=".8"><stop stop-color="{light}"/><stop offset="1" stop-color="{mid}"/></radialGradient>')
-    for b in standing:
-        out.append(f'<radialGradient id="c-{b}" cx=".35" cy=".28" r=".85"><stop stop-color="#fff" stop-opacity=".55"/><stop offset=".45" stop-color="{COLOUR[b]}" stop-opacity="0"/></radialGradient>')
     out.append(f'</defs><g clip-path="url(#card)"><rect width="{W}" height="{H}" fill="url(#sky)"/>')
     for _ in range(46):
         out.append(f'<circle cx="{rnd.randrange(W)}" cy="{rnd.randrange(250)}" r="{rnd.choice((.7, 1, 1.5))}" fill="#fff" opacity="{rnd.uniform(.25, .8):.2f}"/>')
@@ -92,10 +93,11 @@ def draw(standing, names, tally, kinds):
         # Whoever stands on it.
         r = (46, 39, 36, 31, 28, 26)[i]
         y = top - r - 18
-        mark = "b" if b == "ours" else names[b][0]
+        logo = base64.b64encode((LOGOS / f"{b}.png").read_bytes()).decode()
+        side = r * 1.36
         out.append(f'<g class="show" style="animation-delay:{wait + .6:.1f}s"><ellipse cx="{mid}" cy="{top - 7}" rx="{r * .8:.0f}" ry="5" fill="#000" opacity=".3"/>')
-        out.append(f'<circle cx="{mid}" cy="{y}" r="{r}" fill="{COLOUR[b]}" stroke="{light}" stroke-width="4"/><circle cx="{mid}" cy="{y}" r="{r - 2}" fill="url(#c-{b})"/>')
-        out.append(f'<text x="{mid}" y="{y + r * .36:.1f}" font-size="{r * 1.05:.0f}" font-weight="800">{mark}</text>')
+        out.append(f'<circle cx="{mid}" cy="{y}" r="{r}" fill="#f7f8fc" stroke="{light}" stroke-width="4"/>')
+        out.append(f'<image x="{mid - side / 2:.1f}" y="{y - side / 2:.1f}" width="{side:.1f}" height="{side:.1f}" href="data:image/png;base64,{logo}"/>')
         if i == 0:
             c = y - r - 4
             out.append(f'<path d="M{mid - 30} {c}l-6 -30 18 13 18 -23 18 23 18 -13 -6 30z" fill="url(#m0)" stroke="{METAL[0][2]}" stroke-width="1.5" stroke-linejoin="round"/>')

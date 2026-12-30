@@ -26,6 +26,8 @@ import stage
 ROOT = Path(__file__).resolve().parent.parent
 BROWSERS = ["ours", "chrome", "firefox", "edge", "safari", "opera"]
 NAME = {"ours": "Swish (ours)", "chrome": "Chrome", "firefox": "Firefox", "edge": "Edge", "safari": "Safari", "opera": "Opera"}
+# With its logo, for the tables.
+LOGO = {b: f'<img src="docs/logos/{b}.png" width="20" alt=""> {n}' for b, n in NAME.items()}
 GOLD, SILVER, BRONZE = "\U0001F947", "\U0001F948", "\U0001F949"
 TICK = "\u2705"
 MEDALS = [GOLD, SILVER, BRONZE]
@@ -230,7 +232,7 @@ def versions_tested():
         add(TESTS.get(test, test), row.get("versions"), row.get("date"))
     if not rows:
         return []
-    return ["<details><summary>Browser versions tested, for each test</summary>", "", "| Test | " + " | ".join(NAME[b] for b in BROWSERS) + " | Date |",
+    return ["<details><summary>Browser versions tested, for each test</summary>", "", "| Test | " + " | ".join(LOGO[b] for b in BROWSERS) + " | Date |",
             "|---|" + "---|" * (len(BROWSERS) + 1), *rows, "", "</details>", ""]
 
 
@@ -316,13 +318,13 @@ def main():
     ]
     for i, b in enumerate(standing):
         g, s, z = tally[b]
-        out.append(f"| {i + 1} | {NAME[b]} | {g} | {s} | {z} | {g + s + z} |")
+        out.append(f"| {i + 1} | {LOGO[b]} | {g} | {s} | {z} | {g + s + z} |")
     out += [
         "",
         "Placings count the medals of every event on this page, ordered by golds, then silvers, then bronzes. Where they come from "
         f"({GOLD} / {SILVER} / {BRONZE}):",
         "",
-        "| Events | " + " | ".join(NAME[b] for b in standing) + " |",
+        "| Events | " + " | ".join(LOGO[b] for b in standing) + " |",
         "|---|" + ":---:|" * len(standing),
     ]
     out += [f"| {kind} | " + " | ".join(" / ".join(map(str, won[b])) for b in standing) + " |" for kind, won in kinds.items()]
@@ -338,7 +340,7 @@ def main():
             "which is shown but earns no medal. Safari and Opera cannot be told to load a page and write a picture of it from the command line, "
             "which is how speed and memory are measured; Safari's engine is part of macOS, so its size cannot be told apart.",
             "",
-            "| Event | " + " | ".join(NAME[b] for b in BROWSERS) + " |",
+            "| Event | " + " | ".join(LOGO[b] for b in BROWSERS) + " |",
             "|---|" + "---:|" * len(BROWSERS),
         ]
         out += rows
@@ -368,7 +370,7 @@ def main():
         f"{TICK} marks a feature that we and at least one other browser have in full. Those {ticked} are not events and earn no medals: "
         "the tick only shows who has them in full.",
         "",
-        "| Event | " + " | ".join(NAME[b] for b in BROWSERS) + " | Notes |",
+        "| Event | " + " | ".join(LOGO[b] for b in BROWSERS) + " | Notes |",
         "|---|" + ":---:|" * len(BROWSERS) + "---|",
     ]
     out += feature_rows

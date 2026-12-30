@@ -1,0 +1,63 @@
+//! The marks of Swish, Gliss and Brio, and the pages that carry them.
+
+use crate::layout::Image;
+use std::sync::LazyLock;
+
+const SWISH: &[u8] = include_bytes!("../assets/swish.png");
+const GLISS: &[u8] = include_bytes!("../assets/gliss.png");
+const BRIO: &[u8] = include_bytes!("../assets/brio.png");
+
+/// The Swish mark, for the window to draw.
+pub fn swish() -> Option<Image> {
+    crate::page::decode_image(SWISH)
+}
+
+/// The icon of the window: width, height and RGBA.
+pub fn icon() -> Option<(u32, u32, Vec<u8>)> {
+    crate::page::decode_image(include_bytes!("../assets/icon.png")).map(|i| (i.w, i.h, i.rgba))
+}
+
+fn src(png: &[u8]) -> String {
+    format!("data:image/png;base64,{}", crate::socket::base64(png))
+}
+
+const LOOK: &str = "<style>body{font-family:sans-serif;margin:0;background:#f8f7f3;color:#1b1d26;text-align:center}\
+h1{font-size:44px;margin:14px 0 0;letter-spacing:-1px}.by{color:#7c7d84;margin:8px 0 34px}\
+table{margin:0 auto;border-spacing:0;font-size:14px;color:#55565e;text-align:left}td{padding:5px 22px 5px 0}\
+.with{margin:44px auto 0;font-size:13px;color:#7c7d84}.with img{vertical-align:middle;margin:0 8px 0 26px}\
+.cards{display:flex;justify-content:center;gap:22px;margin:0 20px 36px}.card{width:220px;background:#1e2836;border-radius:14px;padding:26px 14px 20px;color:#fff}\
+.card h2{margin:14px 0 6px;font-size:24px;letter-spacing:1px}.card p{margin:0;font-size:13px;color:#aab4c3;line-height:1.45}</style>";
+
+const KEYS: &str = "<table>\
+<tr><td><b>Ctrl+L</b><td>Type an address or a search\
+<tr><td><b>Ctrl+T</b> / <b>Ctrl+W</b><td>Open or close a tab\
+<tr><td><b>Ctrl+Tab</b> / <b>Ctrl+Shift+Tab</b><td>Next or previous tab\
+<tr><td><b>Alt+Left</b> / <b>Alt+Right</b><td>Back and forward\
+<tr><td><b>F5</b><td>Reload\
+<tr><td><b>F1</b><td>Help\
+</table>";
+
+/// What a new tab shows.
+pub static START_PAGE: LazyLock<String> = LazyLock::new(|| {
+    format!(
+        "<!DOCTYPE html><title>New Tab</title>{LOOK}<div style='padding-top:9vh'><img src='{}' width=132 height=132 alt=''><h1>Swish</h1>\
+         <p class=by>A small, fast web browser, written from scratch in Rust.</p>{KEYS}\
+         <p class=with><img src='{}' width=30 height=30 alt=''>Gliss, the engine<img src='{}' width=30 height=30 alt=''>Brio, the JavaScript engine to come</p></div>",
+        src(SWISH),
+        src(GLISS),
+        src(BRIO)
+    )
+});
+
+/// The `about:help` page.
+pub fn help_page() -> String {
+    let card = |png, name, what| format!("<div class=card><img src='{}' width=110 height=110 alt=''><h2>{name}</h2><p>{what}</p></div>", src(png));
+    format!(
+        "<!DOCTYPE html><title>Help</title>{LOOK}<h1 style='padding:34px 0 26px'>Help</h1><div class=cards>{}{}{}</div>{KEYS}\
+         <p class=with>Version {} &middot; <a href='about:extensions'>Extensions</a> &middot; <a href='https://github.com/marksmayo/browser'>Source and roadmap</a></p>",
+        card(SWISH, "Swish", "The browser: windows, tabs and everything around the page"),
+        card(GLISS, "Gliss", "The engine: parses, styles, lays out and paints pages"),
+        card(BRIO, "Brio", "The JavaScript engine, in the making; until then Boa runs the scripts"),
+        env!("CARGO_PKG_VERSION")
+    )
+}
