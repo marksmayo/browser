@@ -243,6 +243,8 @@ fn computed(st: &Style, prop: &str) -> Option<String> {
 
 /// Print console output and uncaught script errors to stderr.
 pub static CONSOLE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// Set by `--no-script`: pages are rendered without running their scripts.
+pub static NO_SCRIPT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// Script to evaluate once the page has settled; its result is printed (the --eval flag).
 pub static EVAL: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);

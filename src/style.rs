@@ -147,6 +147,9 @@ pub struct Style {
     pub translate: (Size, Size),
     pub text_ellipsis: bool,
     pub background_gradient: Option<Rc<Gradient>>,
+    /// 0: not a query container; 1: for its inline size; 2: for both sizes.
+    pub container_type: u8,
+    pub container_name: Option<Rc<str>>,
     pub box_shadow: Rc<[ShadowC]>,
     /// Custom properties that inherit.
     pub vars: Rc<crate::cssx::Vars>,
@@ -233,6 +236,8 @@ impl Style {
             translate: (Size::Px(0.0), Size::Px(0.0)),
             text_ellipsis: false,
             background_gradient: None,
+            container_type: 0,
+            container_name: None,
             box_shadow: NO_SHADOWS.with(|t| t.clone()),
             vars: EMPTY_VARS.with(|v| v.clone()),
             local_vars: EMPTY_VARS.with(|v| v.clone()),
@@ -366,6 +371,8 @@ fn copy_prop(st: &mut Style, from: &Style, prop: Prop) {
             st.background_gradient = from.background_gradient.clone();
         }
         BoxShadow => st.box_shadow = from.box_shadow.clone(),
+        ContainerType => st.container_type = from.container_type,
+        ContainerName => st.container_name = from.container_name.clone(),
         BackgroundRepeat => st.background_repeat = from.background_repeat,
         BackgroundPosition => st.background_position = from.background_position,
         BackgroundAttachment => st.background_fixed = from.background_fixed,
@@ -487,6 +494,8 @@ fn apply(st: &mut Style, parent: &Style, prop: Prop, val: &Val, cx: &Ctx) {
             st.background_image = None;
             st.background_gradient = Some(g.clone());
         }
+        (P::ContainerType, Val::Num(n)) => st.container_type = *n as u8,
+        (P::ContainerName, Val::Families(n)) => st.container_name = if n.is_empty() { None } else { Some(n.join(" ").as_str().into()) },
         (P::BoxShadow, Val::Shadows(list)) => {
             let color = st.color;
             st.box_shadow = list
@@ -864,9 +873,41 @@ thread_local! {
     static UA_SHEET: Rc<Stylesheet> = Rc::new(parse_stylesheet(UA_CSS));
 }
 
+thread_local! {
+    /// The content-box sizes of the query containers, as the last layout left them.
+    static CONTAINER_SIZES: std::cell::RefCell<HashMap<NodeId, (f32, f32)>> = std::cell::RefCell::new(HashMap::new());
+}
+
+/// Tell the next style computation how large each query container came out.
+pub fn set_container_sizes(sizes: HashMap<NodeId, (f32, f32)>) {
+    CONTAINER_SIZES.with(|c| *c.borrow_mut() = sizes);
+}
+
+/// Do all of a rule's container queries hold for `node`? Each is asked of the nearest ancestor
+/// that is a container (of the right name); with no such ancestor, or before its size is known, it fails.
+fn containers_match(dom: &Dom, tree: &StyleTree, node: NodeId, queries: &[Rc<ContainerQuery>], sizes: &HashMap<NodeId, (f32, f32)>) -> bool {
+    queries.iter().all(|q| {
+        let mut p = parent_element(dom, node);
+        while let Some(n) = p {
+            if let Some(st) = &tree.styles[n] {
+                let named = match &q.name {
+                    Some(name) => st.container_name.as_deref().is_some_and(|names| names.split(' ').any(|x| x == name)),
+                    None => true,
+                };
+                if st.container_type != 0 && named {
+                    return sizes.get(&n).is_some_and(|&(w, h)| q.matches(w, h));
+                }
+            }
+            p = parent_element(dom, n);
+        }
+        false
+    })
+}
+
 struct Entry<'a> {
     sel: &'a Selector,
     decls: &'a Rc<Vec<Decl>>,
+    container: Option<&'a [Rc<ContainerQuery>]>,
     /// (origin << 56) | (specificity << 24) | order
     key: u64,
 }
@@ -902,7 +943,7 @@ impl<'a> Index<'a> {
                 }
                 *order += 1;
                 let key = (origin << 56) | (layer << 48) | ((sel.specificity.min(0xFF_FFFF) as u64) << 24) | (*order & 0xFF_FFFF);
-                let e = Entry { sel, decls: &rule.decls, key };
+                let e = Entry { sel, decls: &rule.decls, key, container: rule.container.as_ref().map(|c| c.as_slice()) };
                 let last = sel.compounds.last().unwrap();
                 if let Some(id) = &last.id {
                     self.by_id.entry(id).or_default().push(e);
@@ -1232,6 +1273,7 @@ pub fn compute_from(dom: &Dom, doc_root: NodeId, author: &[Rc<Stylesheet>], vw: 
         }
     }
 
+    let sizes = CONTAINER_SIZES.with(|c| c.borrow().clone());
     let mut tree = StyleTree { styles: (0..dom.nodes.len()).map(|_| None).collect(), before: HashMap::new(), after: HashMap::new() };
     let mut root = Style::initial();
     root.vars = Rc::new(inherited_init.clone());
@@ -1267,7 +1309,11 @@ pub fn compute_from(dom: &Dom, doc_root: NodeId, author: &[Rc<Stylesheet>], vw: 
             cands.extend(v);
         }
         cands.extend(&index.universal);
-        let mut hit: Vec<&Entry> = cands.into_iter().filter(|en| matches(dom, node, en.sel, en.sel.compounds.len() - 1)).collect();
+        let mut hit: Vec<&Entry> = cands
+            .into_iter()
+            .filter(|en| matches(dom, node, en.sel, en.sel.compounds.len() - 1))
+            .filter(|en| en.container.is_none_or(|qs| containers_match(dom, &tree, node, qs, &sizes)))
+            .collect();
         hit.sort_by_key(|en| en.key);
         hit.dedup_by_key(|en| en.key);
 

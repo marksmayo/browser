@@ -33,6 +33,7 @@ Options:
   --dump-text           Print the document's text content and exit
   --dump-layout         Print the laid-out box tree and exit
   --eval=CODE           Evaluate JavaScript once the page has loaded and print the result
+  --no-script           Do not run the page's scripts
   --console             Print console output and script errors to stderr
   --query=SELECTOR      Print the text of the first element matching a CSS selector and exit
   --timing              Print per-phase timings as JSON on stderr
@@ -147,6 +148,8 @@ fn main() {
             query = Some(v);
         } else if let Some(v) = value("--eval") {
             *js::EVAL.lock().unwrap() = Some(v);
+        } else if a == "--no-script" {
+            js::NO_SCRIPT.store(true, std::sync::atomic::Ordering::Relaxed);
         } else if a == "--console" {
             js::CONSOLE.store(true, std::sync::atomic::Ordering::Relaxed);
         } else if a == "--dump-layout" {

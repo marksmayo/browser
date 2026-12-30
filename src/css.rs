@@ -412,6 +412,7 @@ kw_enum!(Display {
     TableHeaderGroup = "table-header-group", TableFooterGroup = "table-footer-group", TableRow = "table-row",
     TableCell = "table-cell", TableColumn = "table-column", TableColumnGroup = "table-column-group",
     TableCaption = "table-caption", Flex = "flex", InlineFlex = "inline-flex", Grid = "grid", InlineGrid = "inline-grid",
+    Contents = "contents",
 });
 kw_enum!(Position { Static = "static", Relative = "relative", Absolute = "absolute", Fixed = "fixed" });
 kw_enum!(Float { None = "none", Left = "left", Right = "right" });
@@ -645,7 +646,7 @@ pub enum Prop {
     FlexGrow, FlexShrink, FlexBasis, Order, RowGap, ColumnGap,
     GridTemplateColumns, GridTemplateRows, GridColumnStart, GridColumnEnd, GridRowStart, GridRowEnd, GridAutoFlow,
     BorderTopLeftRadius, BorderTopRightRadius, BorderBottomRightRadius, BorderBottomLeftRadius,
-    AspectRatio, ObjectFit, Translate, TextOverflow, BackgroundSize, BoxShadow,
+    AspectRatio, ObjectFit, Translate, TextOverflow, BackgroundSize, BoxShadow, ContainerType, ContainerName,
     /// A custom property (`--name`): its value is `Val::Tokens`.
     Custom,
     /// A declaration that uses `var()`: parsed once the variables are known, at cascade time.
@@ -1064,6 +1065,8 @@ fn longhands(name: &str) -> Option<Vec<Prop>> {
         "flex-flow" => vec![FlexDirection, FlexWrap],
         "gap" | "grid-gap" => vec![RowGap, ColumnGap],
         "grid-column" => vec![GridColumnStart, GridColumnEnd],
+        "grid-area" => vec![GridRowStart, GridColumnStart, GridRowEnd, GridColumnEnd],
+        "container" => vec![ContainerName, ContainerType],
         "grid-row" => vec![GridRowStart, GridRowEnd],
         "border-radius" => vec![BorderTopLeftRadius, BorderTopRightRadius, BorderBottomRightRadius, BorderBottomLeftRadius],
         "place-items" => vec![AlignItems, JustifyItems],
@@ -1160,6 +1163,8 @@ fn longhand(name: &str) -> Option<Prop> {
         "text-overflow" => TextOverflow,
         "background-size" => BackgroundSize,
         "box-shadow" => BoxShadow,
+        "container-type" => ContainerType,
+        "container-name" => ContainerName,
         "visibility" => Visibility,
         "cursor" => Cursor,
         "list-style-type" => ListStyleType,
@@ -1283,7 +1288,6 @@ fn parse_value(name: &str, v: &[&Tok], raw: &[Tok], out: &mut Vec<(Prop, Val)>) 
     match name {
         "display" => one!(P::Display, match kws {
             "flow-root" | "run-in" | "-webkit-box" => Some(Val::Display(Display::Block)),
-            "contents" => Some(Val::Display(Display::Inline)),
             "-webkit-flex" => Some(Val::Display(Display::Flex)),
             _ => Display::parse(kws).map(Val::Display),
         }),
@@ -1415,6 +1419,25 @@ fn parse_value(name: &str, v: &[&Tok], raw: &[Tok], out: &mut Vec<(Prop, Val)>) 
             }
             None => false,
         },
+        "grid-area" => {
+            // row-start / column-start / row-end / column-end; a missing end is auto.
+            let parts: Vec<&[&Tok]> = v.split(|t| matches!(t, Tok::Delim('/'))).collect();
+            if parts.is_empty() || parts.len() > 4 {
+                return false;
+            }
+            let mut lines = [GridLine::Auto; 4];
+            for (k, part) in parts.iter().enumerate() {
+                match grid_line(part) {
+                    Some(l) => lines[k] = l,
+                    None => return false,
+                }
+            }
+            out.push((P::GridRowStart, Val::GridLine(lines[0])));
+            out.push((P::GridColumnStart, Val::GridLine(lines[1])));
+            out.push((P::GridRowEnd, Val::GridLine(lines[2])));
+            out.push((P::GridColumnEnd, Val::GridLine(lines[3])));
+            true
+        }
         "grid-column" | "grid-row" => {
             let mut sides = v.split(|t| matches!(t, Tok::Delim('/')));
             let Some(start) = sides.next().and_then(grid_line) else { return false };
@@ -1587,6 +1610,28 @@ fn parse_value(name: &str, v: &[&Tok], raw: &[Tok], out: &mut Vec<(Prop, Val)>) 
         }
         "color" => one!(P::Color, color_val(v[0])),
         "background-color" => one!(P::BackgroundColor, color_val(v[0])),
+        "container-type" => one!(P::ContainerType, match kws {
+            "normal" => Some(Val::Num(0.0)),
+            "inline-size" => Some(Val::Num(1.0)),
+            "size" => Some(Val::Num(2.0)),
+            _ => None,
+        }),
+        "container-name" | "container" => {
+            // container: <names> [ / <type> ]
+            let mut parts = v.split(|t| matches!(t, Tok::Delim('/')));
+            let names: Vec<String> = parts.next().unwrap_or(&[]).iter().filter_map(|t| ident(t)).filter(|n| n != "none").collect();
+            let ty = match parts.next().and_then(|p| p.first()).and_then(|t| ident(t)).as_deref() {
+                Some("inline-size") => 1.0,
+                Some("size") => 2.0,
+                Some("normal") | None => 0.0,
+                Some(_) => return false,
+            };
+            out.push((P::ContainerName, Val::Families(Rc::from(names))));
+            if name == "container" {
+                out.push((P::ContainerType, Val::Num(ty)));
+            }
+            true
+        }
         "box-shadow" => {
             if kws == "none" && v.len() == 1 {
                 out.push((P::BoxShadow, Val::Shadows(Rc::from(Vec::new()))));
@@ -2362,9 +2407,33 @@ pub fn parse_selector(toks: &[Tok]) -> Option<Selector> {
 
 // ───────────────────────────── stylesheets ─────────────────────────────
 
+/// The condition of an `@container` rule.
+pub struct ContainerQuery {
+    /// The container it asks about; `None` is the nearest container of any name.
+    pub name: Option<String>,
+    cond: Vec<Tok>,
+}
+
+impl ContainerQuery {
+    /// Does the condition hold for a container whose content box is `w` by `h`?
+    pub fn matches(&self, w: f32, h: f32) -> bool {
+        let old = MEDIA_VIEWPORT.with(|v| v.replace((w, h)));
+        let ok = media_matches(&self.cond);
+        MEDIA_VIEWPORT.with(|v| v.set(old));
+        ok
+    }
+}
+
+thread_local! {
+    /// The `@container` rules around the rule being parsed, outermost first.
+    static CONTAINERS: std::cell::RefCell<Option<Rc<Vec<Rc<ContainerQuery>>>>> = const { std::cell::RefCell::new(None) };
+}
+
 pub struct Rule {
     pub selectors: Vec<Selector>,
     pub decls: Rc<Vec<Decl>>,
+    /// The container queries that must all hold for the rule to apply.
+    pub container: Option<Rc<Vec<Rc<ContainerQuery>>>>,
     /// 0 for a rule outside every `@layer`, else one more than the index of its layer in `Stylesheet::layers`.
     pub layer: u32,
 }
@@ -2633,10 +2702,12 @@ pub fn media_matches(prelude: &[Tok]) -> bool {
                     i += 1;
                     need_and = true;
                 }
-                _ if i == 1 => return false,
+                // "not (condition)" negates a query that names no media type.
+                _ if i == 1 && !negate => return false,
                 _ => {}
             }
         }
+        let mut either = false;
         if toks.is_empty() {
             return false;
         }
@@ -2644,12 +2715,17 @@ pub fn media_matches(prelude: &[Tok]) -> bool {
         while i < toks.len() {
             if need_and {
                 match toks[i] {
-                    Tok::Ident(a) if a.eq_ignore_ascii_case("and") => i += 1,
+                    Tok::Ident(a) if a.eq_ignore_ascii_case("and") => either = false,
+                    Tok::Ident(a) if a.eq_ignore_ascii_case("or") => either = true,
                     _ => return false,
                 }
+                i += 1;
             }
             let Some(Tok::Paren(body)) = toks.get(i) else { return false };
-            match media_feature(body) {
+            // A parenthesised condition may itself hold a whole condition.
+            let inner = if body.iter().any(|t| matches!(t, Tok::Paren(_))) && !body.iter().any(|t| matches!(t, Tok::Colon)) { Some(media_matches(body)) } else { media_feature(body) };
+            match inner {
+                Some(ok) if either => result |= ok,
                 Some(ok) => result &= ok,
                 None => return false,
             }
@@ -2747,7 +2823,27 @@ fn group_rule(name: &str, prelude: &[Tok], body: Option<&Vec<Tok>>, sheet: &mut 
             sheet.properties.push(prop);
             return;
         }
-        // @container, @scope, @starting-style, @keyframes, @font-face, @page and the rest: not applied.
+        "container" => {
+            // "@container name? condition": the rules inside apply where the condition holds for the
+            // element's container, which is only known once the page has been laid out.
+            let p = trim_ws(prelude);
+            let (name, cond) = match p.first() {
+                Some(Tok::Ident(n)) if !n.eq_ignore_ascii_case("not") => (Some(n.clone()), trim_ws(&p[1..])),
+                _ => (None, p),
+            };
+            let Some(body) = body else { return };
+            let outer = CONTAINERS.with(|c| c.borrow().clone());
+            let mut list: Vec<Rc<ContainerQuery>> = outer.as_ref().map(|o| o.to_vec()).unwrap_or_default();
+            list.push(Rc::new(ContainerQuery { name, cond: cond.to_vec() }));
+            CONTAINERS.with(|c| *c.borrow_mut() = Some(Rc::new(list)));
+            match parent {
+                Some(selectors) => parse_block(body, selectors, sheet, inner_layer),
+                None => parse_rules(body, sheet, false, inner_layer),
+            }
+            CONTAINERS.with(|c| *c.borrow_mut() = outer);
+            return;
+        }
+        // @scope, @starting-style, @keyframes, @font-face, @page and the rest: not applied.
         _ => false,
     };
     let Some(body) = body else { return };
@@ -2764,7 +2860,7 @@ fn parse_block(body: &[Tok], selectors: &[Selector], sheet: &mut Stylesheet, lay
     if !body.iter().any(|t| matches!(t, Tok::Curly(_) | Tok::At(_))) {
         let decls = parse_declarations(body);
         if !decls.is_empty() {
-            sheet.rules.push(Rule { selectors: selectors.to_vec(), decls: Rc::new(decls), layer });
+            sheet.rules.push(Rule { selectors: selectors.to_vec(), decls: Rc::new(decls), layer, container: CONTAINERS.with(|c| c.borrow().clone()) });
         }
         return;
     }
@@ -2811,7 +2907,7 @@ fn parse_block(body: &[Tok], selectors: &[Selector], sheet: &mut Stylesheet, lay
     }
     let decls = parse_declarations(&decl_toks);
     if !decls.is_empty() {
-        sheet.rules.push(Rule { selectors: selectors.to_vec(), decls: Rc::new(decls), layer });
+        sheet.rules.push(Rule { selectors: selectors.to_vec(), decls: Rc::new(decls), layer, container: CONTAINERS.with(|c| c.borrow().clone()) });
     }
     for item in items {
         match item {

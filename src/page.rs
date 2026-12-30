@@ -359,7 +359,26 @@ impl Page {
             return;
         }
         let t = Instant::now();
-        let styles = style::compute(&self.dom, &self.sheets, vw, vh);
+        style::set_container_sizes(Default::default());
+        let mut styles = style::compute(&self.dom, &self.sheets, vw, vh);
+        // Container queries ask about sizes that only layout knows: lay the page out, then style it
+        // again with the sizes found, until they stop changing (containers may nest).
+        if self.sheets.iter().any(|s| s.rules.iter().any(|r| r.container.is_some())) {
+            let mut known: std::collections::HashMap<crate::dom::NodeId, (f32, f32)> = Default::default();
+            for _ in 0..3 {
+                let builder = Builder { dom: &self.dom, styles: &styles, images: &self.images };
+                let Some(mut r) = builder.build_root() else { break };
+                Lay::new(fonts, vw, vh).layout_root(&mut r);
+                let mut sizes = Default::default();
+                layout::container_sizes(&r, &mut sizes);
+                if sizes == known {
+                    break;
+                }
+                known = sizes;
+                style::set_container_sizes(known.clone());
+                styles = style::compute(&self.dom, &self.sheets, vw, vh);
+            }
+        }
         self.timing.style_ms = ms(t);
 
         // Background images referenced by computed styles.
@@ -449,7 +468,8 @@ impl Page {
 fn run_scripts(dom: &mut Dom, url: &Url, net: &mut Net, fonts: &mut Fonts, vw: f32, vh: f32, live: bool, injections: &[crate::ext::Injection]) -> (f64, Option<crate::js::Js>) {
     let mut scripts = Vec::new();
     let mut handlers = false;
-    for n in dom.descendants(Dom::ROOT) {
+    let off = crate::js::NO_SCRIPT.load(std::sync::atomic::Ordering::Relaxed);
+    for n in dom.descendants(Dom::ROOT).into_iter().filter(|_| !off) {
         let Some(e) = dom.element(n) else { continue };
         if e.tag == "body" && e.attr("onload").is_some() {
             handlers = true;
@@ -481,15 +501,24 @@ fn run_scripts(dom: &mut Dom, url: &Url, net: &mut Net, fonts: &mut Fonts, vw: f
         for inj in injections {
             js.content_script(inj);
         }
+        let trace = std::env::var_os("BROWSER_TRACE").is_some();
         for (node, src, name) in &scripts {
+            let t = Instant::now();
             js.run_script(*node, src, name);
+            if trace && ms(t) > 50.0 {
+                eprintln!("[trace] {:.0} ms, {} bytes: {}", ms(t), src.len(), name.chars().take(120).collect::<String>());
+            }
         }
         js.content_scripts_end();
+        let t = Instant::now();
         if live {
             js.go_live();
             js.pump();
         } else {
             js.settle(30000.0);
+        }
+        if trace {
+            eprintln!("[trace] {:.0} ms settling", ms(t));
         }
     });
     (ms(t), live.then_some(js))

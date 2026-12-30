@@ -426,6 +426,20 @@ impl<'a> Builder<'a> {
                         b.children.push(self.text_box(&inner, Some(node), &crate::forms::value(dom, node)));
                         b
                     }
+                    // display: contents — the element has no box; its children stand in its place.
+                    _ if st.display == Display::Contents => {
+                        let mut out = Vec::new();
+                        if let Some(ps) = self.styles.before.get(&node) {
+                            out.extend(self.pseudo(node, ps));
+                        }
+                        for &c in &dom.nodes[node].children {
+                            out.extend(self.build(c));
+                        }
+                        if let Some(ps) = self.styles.after.get(&node) {
+                            out.extend(self.pseudo(node, ps));
+                        }
+                        return out;
+                    }
                     _ => {
                         let kind = if st.display == Display::Inline { Kind::Inline } else { Kind::Block };
                         let mut b = LBox::new(st.clone(), Some(node), kind);
@@ -699,6 +713,25 @@ impl<'a> Builder<'a> {
         }
         close(&mut run, &mut out, self, &b.style);
         b.children = out;
+    }
+}
+
+/// The content-box size of every box that is a query container.
+pub fn container_sizes(b: &LBox, out: &mut std::collections::HashMap<NodeId, (f32, f32)>) {
+    if let Some(n) = b.node {
+        if b.style.container_type != 0 && n != usize::MAX {
+            out.entry(n).or_insert((b.w, b.h));
+        }
+    }
+    for c in &b.children {
+        container_sizes(c, out);
+    }
+    for l in &b.lines {
+        for f in &l.frags {
+            if let FragKind::Atomic(c) = &f.kind {
+                container_sizes(c, out);
+            }
+        }
     }
 }
 
@@ -1780,8 +1813,26 @@ impl<'a> Lay<'a> {
         if tracks.is_empty() {
             tracks.push(TrackC::Fr(1.0));
         }
-        let ncols = tracks.len();
-        // Place the items: explicit columns where given, else the next free cells in row order.
+        // Where each item asks to go on one axis: its first track, if fixed, and how many it covers.
+        // Negative lines count back from the end of the tracks the template names.
+        fn wanted(start: GridLine, end: GridLine, explicit: usize) -> (Option<usize>, usize) {
+            let line = |l: i32| -> usize {
+                let n = explicit as i32;
+                (if l > 0 { l - 1 } else { n + 1 + l }).clamp(0, 1000) as usize
+            };
+            match (start, end) {
+                (GridLine::Line(a), GridLine::Line(z)) => {
+                    let (a, z) = (line(a), line(z));
+                    (Some(a.min(z)), a.abs_diff(z).max(1))
+                }
+                (GridLine::Line(a), GridLine::Span(n)) => (Some(line(a)), n.max(1) as usize),
+                (GridLine::Line(a), GridLine::Auto) => (Some(line(a)), 1),
+                (GridLine::Span(n), GridLine::Line(z)) => (Some(line(z).saturating_sub(n as usize)), n.max(1) as usize),
+                (GridLine::Auto, GridLine::Line(z)) => (Some(line(z).saturating_sub(1)), 1),
+                (GridLine::Span(n), _) | (GridLine::Auto, GridLine::Span(n)) => (None, n.max(1) as usize),
+                _ => (None, 1),
+            }
+        }
         struct Cell {
             i: usize,
             row: usize,
@@ -1789,36 +1840,53 @@ impl<'a> Lay<'a> {
             span: usize,
             rows: usize,
         }
-        let line = |l: i32| -> usize {
-            let n = ncols as i32;
-            (if l > 0 { l - 1 } else { n + 1 + l }).clamp(0, n) as usize
-        };
+        let explicit_rows = st.grid_rows.len();
+        let wants: Vec<((Option<usize>, usize), (Option<usize>, usize))> = order
+            .iter()
+            .map(|&i| {
+                let g = children[i].style.grid_place;
+                let (c, cs) = wanted(g[0], g[1], tracks.len());
+                let (r, rs) = wanted(g[2], g[3], explicit_rows);
+                ((c.map(|c| c.min(199)), cs.min(200)), (r.map(|r| r.min(999)), rs.min(1000)))
+            })
+            .collect();
+        // Items placed past the template make more columns, sized by their content.
+        let need = wants.iter().map(|((c, cs), _)| c.unwrap_or(0) + cs).max().unwrap_or(1);
+        while tracks.len() < need.min(200) {
+            tracks.push(TrackC::Auto);
+        }
+        let ncols = tracks.len();
         let mut taken: Vec<Vec<bool>> = Vec::new();
-        let mut cells: Vec<Cell> = Vec::with_capacity(order.len());
-        let (mut cur_row, mut cur_col) = (0usize, 0usize);
-        for &i in &order {
-            let g = children[i].style.grid_place;
-            let (fixed, span) = match (g[0], g[1]) {
-                (GridLine::Line(a), GridLine::Line(z)) => {
-                    let (a, z) = (line(a), line(z));
-                    (Some(a.min(z)), a.abs_diff(z).max(1))
-                }
-                (GridLine::Line(a), GridLine::Span(n)) => (Some(line(a)), n as usize),
-                (GridLine::Line(a), GridLine::Auto) => (Some(line(a)), 1),
-                (GridLine::Span(n), GridLine::Line(z)) => (Some(line(z).saturating_sub(n as usize)), n as usize),
-                (GridLine::Auto, GridLine::Line(z)) => (Some(line(z).saturating_sub(1)), 1),
-                (GridLine::Span(n), _) | (GridLine::Auto, GridLine::Span(n)) => (None, n as usize),
-                _ => (None, 1),
-            };
-            let span = span.clamp(1, ncols);
-            let rows = match (g[2], g[3]) {
-                (GridLine::Span(n), _) | (_, GridLine::Span(n)) => n.max(1) as usize,
-                (GridLine::Line(a), GridLine::Line(z)) if z > a => (z - a) as usize,
-                _ => 1,
+        let mut placed: Vec<Option<(usize, usize)>> = vec![None; order.len()];
+        let free = |taken: &Vec<Vec<bool>>, r: usize, c: usize, rows: usize, span: usize| (r..r + rows).all(|rr| (c..c + span).all(|cc| !taken.get(rr).is_some_and(|row| row[cc])));
+        let mut take = |taken: &mut Vec<Vec<bool>>, r: usize, c: usize, rows: usize, span: usize| {
+            while taken.len() < r + rows {
+                taken.push(vec![false; ncols]);
             }
-            .min(50);
-            let fixed = fixed.map(|c| c.min(ncols - span));
-            let free = |taken: &Vec<Vec<bool>>, r: usize, c: usize| (r..r + rows).all(|rr| (c..c + span).all(|cc| !taken.get(rr).is_some_and(|row| row[cc])));
+            for row in taken.iter_mut().skip(r).take(rows) {
+                for cell in row.iter_mut().skip(c).take(span) {
+                    *cell = true;
+                }
+            }
+        };
+        // First the items with a fixed row, then the rest in order from a moving cursor.
+        for (k, &((col, span), (row, rows))) in wants.iter().enumerate() {
+            let Some(r) = row else { continue };
+            let span = span.min(ncols);
+            let c = match col {
+                Some(c) => c.min(ncols - span),
+                None => (0..=ncols - span).find(|&c| free(&taken, r, c, rows, span)).unwrap_or(0),
+            };
+            take(&mut taken, r, c, rows, span);
+            placed[k] = Some((r, c));
+        }
+        let (mut cur_row, mut cur_col) = (0usize, 0usize);
+        for (k, &((col, span), (row, rows))) in wants.iter().enumerate() {
+            if row.is_some() {
+                continue;
+            }
+            let span = span.min(ncols);
+            let fixed = col.map(|c| c.min(ncols - span));
             let (mut r, mut c) = (cur_row, fixed.unwrap_or(cur_col));
             if fixed.is_some_and(|f| f < cur_col) {
                 r += 1;
@@ -1829,7 +1897,7 @@ impl<'a> Lay<'a> {
                     c = fixed.unwrap_or(0);
                     continue;
                 }
-                if free(&taken, r, c) {
+                if free(&taken, r, c, rows, span) {
                     break;
                 }
                 if fixed.is_some() {
@@ -1838,18 +1906,19 @@ impl<'a> Lay<'a> {
                     c += 1;
                 }
             }
-            while taken.len() < r + rows {
-                taken.push(vec![false; ncols]);
-            }
-            for row in taken.iter_mut().skip(r).take(rows) {
-                for cell in row.iter_mut().skip(c).take(span) {
-                    *cell = true;
-                }
-            }
-            cells.push(Cell { i, row: r, col: c, span, rows });
+            take(&mut taken, r, c, rows, span);
+            placed[k] = Some((r, c));
             cur_row = r;
             cur_col = c + span;
         }
+        let cells: Vec<Cell> = order
+            .iter()
+            .enumerate()
+            .map(|(k, &i)| {
+                let (row, col) = placed[k].unwrap_or((0, 0));
+                Cell { i, row, col, span: wants[k].0 .1.min(ncols), rows: wants[k].1 .1 }
+            })
+            .collect();
         // Column widths: lengths first, then content-sized columns, and fractions share what is left.
         let gaps = col_gap * (ncols as f32 - 1.0);
         let mut widths = vec![0.0f32; ncols];
