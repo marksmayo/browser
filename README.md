@@ -13,11 +13,11 @@
 [![HTML5test: 262/555](https://img.shields.io/badge/HTML5test-262%2F555-yellow)](#podium)
 [![install size: 13.1 MB](https://img.shields.io/badge/install%20size-13.1%20MB-informational)](#podium)
 
-[![lines of code: 34,395](https://img.shields.io/badge/lines%20of%20code-34%2C395-informational)](https://github.com/marksmayo/browser)
-[![Rust: 28,369](https://img.shields.io/badge/Rust-28%2C369-dea584?logo=rust&logoColor=white)](https://github.com/marksmayo/browser/search?l=Rust)
+[![lines of code: 34,542](https://img.shields.io/badge/lines%20of%20code-34%2C542-informational)](https://github.com/marksmayo/browser)
+[![Rust: 28,374](https://img.shields.io/badge/Rust-28%2C374-dea584?logo=rust&logoColor=white)](https://github.com/marksmayo/browser/search?l=Rust)
 [![JavaScript: 4,624](https://img.shields.io/badge/JavaScript-4%2C624-f1e05a?logo=javascript&logoColor=white)](https://github.com/marksmayo/browser/search?l=JavaScript)
-[![Python: 1,252](https://img.shields.io/badge/Python-1%2C252-3572a5?logo=python&logoColor=white)](https://github.com/marksmayo/browser/search?l=Python)
-[![YAML: 147](https://img.shields.io/badge/YAML-147-cb171e?logo=yaml&logoColor=white)](https://github.com/marksmayo/browser/search?l=YAML)
+[![Python: 1,358](https://img.shields.io/badge/Python-1%2C358-3572a5?logo=python&logoColor=white)](https://github.com/marksmayo/browser/search?l=Python)
+[![YAML: 183](https://img.shields.io/badge/YAML-183-cb171e?logo=yaml&logoColor=white)](https://github.com/marksmayo/browser/search?l=YAML)
 [![CSS: 3](https://img.shields.io/badge/CSS-3-663399?logo=css&logoColor=white)](https://github.com/marksmayo/browser/search?l=CSS)
 <!-- badges:end -->
 
@@ -31,14 +31,14 @@ repository. It runs on Windows, macOS and Linux as a single small executable.
 
 ## Podium
 
-<p align="center"><img alt="1. Chrome, 53 gold; 2. Edge, 52 gold; 3. Firefox, 48 gold; 4. browser (ours), 39 gold" src="docs/podium.svg" width="860"></p>
+<p align="center"><img alt="1. Chrome, 53 gold; 2. Edge, 52 gold; 3. Firefox, 51 gold; 4. browser (ours), 39 gold" src="docs/podium.svg" width="860"></p>
 
 | Place | Browser | 🥇 Gold | 🥈 Silver | 🥉 Bronze | Total |
 |---:|---|---:|---:|---:|---:|
-| 1 | Chrome | 53 | 31 | 5 | 89 |
-| 2 | Edge | 52 | 6 | 1 | 59 |
-| 3 | Firefox | 48 | 11 | 30 | 89 |
-| 4 | browser (ours) | 39 | 25 | 0 | 64 |
+| 1 | Chrome | 53 | 32 | 7 | 92 |
+| 2 | Edge | 52 | 6 | 4 | 62 |
+| 3 | Firefox | 51 | 11 | 30 | 92 |
+| 4 | browser (ours) | 39 | 27 | 0 | 66 |
 
 Placings count the medals of every event on this page, ordered by golds, then silvers, then bronzes. Where they come from (🥇 / 🥈 / 🥉):
 
@@ -47,9 +47,10 @@ Placings count the medals of every event on this page, ordered by golds, then si
 | Speed | 0 / 13 / 1 | 0 / 0 / 0 | 0 / 1 / 13 | 14 / 0 / 0 |
 | Memory | 0 / 12 / 2 | 0 / 0 / 0 | 0 / 2 / 12 | 14 / 0 / 0 |
 | Footprint | 0 / 2 / 2 | 0 / 0 / 1 | 0 / 2 / 1 | 4 / 0 / 0 |
+| Popular sites | 0 / 1 / 2 | 0 / 0 / 3 | 3 / 0 / 0 | 0 / 2 / 0 |
 | Conformance | 5 / 2 / 0 | 3 / 4 / 0 | 2 / 1 / 4 | 1 / 0 / 0 |
 | Features | 48 / 2 / 0 | 49 / 2 / 0 | 46 / 5 / 0 | 6 / 25 / 0 |
-| **All events** | **53 / 31 / 5** | **52 / 6 / 1** | **48 / 11 / 30** | **39 / 25 / 0** |
+| **All events** | **53 / 32 / 7** | **52 / 6 / 4** | **51 / 11 / 30** | **39 / 27 / 0** |
 
 ### Measured events
 
@@ -92,6 +93,10 @@ Ranked on results from the CI run (Linux, Windows, macOS; averaged where an even
 | Processes started to show one page | 🥇 1 | 🥉 12 | 🥈 6 | 15 |
 | CPU time to show the 55,000-node document | 🥇 126 ms | 🥈 1845 ms | 🥉 2108 ms | 2780 ms |
 | Disk written by a first run (new profile) | 🥇 0.0 MB | 🥈 2.9 MB | 14.1 MB | 🥉 5.5 MB |
+| **Popular sites** | | | | |
+| Sites loaded without an error (of the 100 most popular) | 🥈 77 | 🥉 70 | 🥇 84 | 🥉 70 |
+| Most sites in a row without an error | 🥈 16 | 🥉 13 | 🥇 30 | 🥉 13 |
+| Median time to load a site (68 that all of them loaded) | 3.0 s | 🥈 1.2 s | 🥇 1.1 s | 🥉 1.3 s |
 | **Conformance** | | | | |
 | Acid3 score (out of 100) | 🥇 100 | 🥈 96 | 🥈 96 | 🥈 96 |
 | HTML5test score (out of 555) | 262 | 🥇 521 | 🥉 513 | 🥇 521 |
@@ -100,6 +105,20 @@ Ranked on results from the CI run (Linux, Windows, macOS; averaged where an even
 | Web Platform Tests: WebRTC subset (subtests passed) | no result | 🥈 220 | 🥇 265 | 🥈 220 |
 | Octane 2.0 JavaScript score | no result | 🥇 51188 | 🥉 38129 | 🥈 49937 |
 | Speedometer 3.1 (runs per minute) | no result | 🥇 18.6 | 🥉 12.3 | 🥈 15.0 |
+
+### Popular sites
+
+<picture><source media="(prefers-color-scheme: dark)" srcset="docs/sites-row-dark.svg"><img alt="Time gone by after each of the most popular sites, visited in a row, for each browser" src="docs/sites-row-light.svg"></picture>
+
+<picture><source media="(prefers-color-scheme: dark)" srcset="docs/sites-within-dark.svg"><img alt="How many of the most popular sites each browser has loaded within a number of seconds" src="docs/sites-within-light.svg"></picture>
+
+Each browser visits the sites of `bench/sites.txt` one after another in one session. A site has loaded without error if its server answered with a page rather than an error and something shows on it. These are live sites reached from a data centre, some of which turn robots away, so results move a little from run to run.
+
+<details><summary>Sites that failed in ours (23)</summary>
+
+microsoft.com (turned away), adobe.com (HTTP 403), epicgames.com (HTTP 403), reddit.com (HTTP 403), msn.com (blank page), webex.com (HTTP 403), nih.gov (HTTP 403), nytimes.com (HTTP 403), paypal.com (HTTP 403), ebay.com (HTTP 403), medium.com (HTTP 403), sciencedirect.com (HTTP 403), oracle.com (HTTP 403), godaddy.com (HTTP 403), forbes.com (HTTP 403), cisco.com (HTTP 403), sourceforge.net (HTTP 403), researchgate.net (HTTP 403), namecheap.com (HTTP 403), ozon.ru (HTTP 403), reuters.com (HTTP 401), springer.com (HTTP 503), wsj.com (HTTP 401)
+
+</details>
 
 ### Feature events
 
