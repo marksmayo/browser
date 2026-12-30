@@ -25,6 +25,20 @@ LANGUAGES = {
 }
 
 
+OTHERS = ("chrome", "firefox", "edge", "safari", "opera")
+# Tests that count the milliseconds.
+LOWER = ("kraken", "ares6")
+SUITES = {
+    "css3test": "CSS3 Test", "wpt-dom": "WPT DOM", "wpt-css": "WPT CSS", "wpt-webrtc": "WPT WebRTC", "wpt-csp": "WPT CSP",
+    "browseraudit": "BrowserAudit", "badssl": "badssl.com", "speedometer": "Speedometer 3.1", "jetstream": "JetStream 3",
+    "motionmark": "MotionMark 1.3.2", "octane": "Octane 2.0", "kraken": "Kraken 1.1", "ares6": "ARES-6",
+}
+
+
+def grade(share):
+    return "brightgreen" if share >= 1 else "yellowgreen" if share > 0.7 else "yellow" if share > 0.4 else "orange"
+
+
 def badge(label, value, colour, link, logo=None):
     part = lambda s: quote(s.replace("-", "--").replace("_", "__"), safe="")
     url = f"https://img.shields.io/badge/{part(label)}-{part(value)}-{colour}" + (f"?logo={logo}&logoColor=white" if logo else "")
@@ -77,11 +91,19 @@ def main():
         score = conf.get(key, {}).get("ours")
         if score is not None:
             share = score / most
-            tests.append(badge(name, f"{score}/{most}", "brightgreen" if share >= 1 else "yellowgreen" if share > 0.7 else "yellow" if share > 0.4 else "orange", "#podium"))
-    for key, name, unit in (("css3test", "CSS3 Test", "%"), ("speedometer", "Speedometer 3.1", ""), ("octane", "Octane 2.0", "")):
-        score = conf.get(key, {}).get("ours")
-        if score:
-            tests.append(badge(name, f"{score}{unit}", "informational", "#podium"))
+            tests.append(badge(name, f"{score}/{most}", grade(share), "#podium"))
+    # The rest have no full mark, so the colour says how close it is to the best of the other browsers.
+    for key, name in SUITES.items():
+        row = conf.get(key, {})
+        score = row.get("ours")
+        others = [row[b] for b in OTHERS if row.get(b)]
+        if score is None or not others:
+            tests.append(badge(name, "no result yet" if not row else "does not finish yet", "lightgrey", "#podium"))
+            continue
+        best = min(others) if key in LOWER else max(others)
+        share = (best / score if score else 0) if key in LOWER else score / best
+        unit = "%" if key == "css3test" else " ms" if key in LOWER else ""
+        tests.append(badge(name, f"{score:,}{unit} (best: {best:,}{unit})", grade(share), "#podium"))
     covered = load("coverage.json")
     if covered:
         share = covered["lines"]
