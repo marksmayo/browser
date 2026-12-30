@@ -31,15 +31,27 @@
   },
   "octane": {
     "ours": null,
-    "chrome": 51188,
-    "firefox": 38129,
-    "edge": 49937
+    "chrome": 50449,
+    "firefox": 36290,
+    "edge": 47653
   },
   "speedometer": {
     "ours": null,
-    "chrome": 18.6,
-    "firefox": 12.3,
-    "edge": 15
+    "chrome": 17.6,
+    "firefox": 11.9,
+    "edge": 14.3
+  },
+  "jetstream": {
+    "ours": null,
+    "chrome": 155.11,
+    "firefox": 97.01,
+    "edge": 143.79
+  },
+  "motionmark": {
+    "ours": null,
+    "chrome": 1064,
+    "firefox": null,
+    "edge": 998.86
   },
   "wpt-webrtc": {
     "ours": null,
@@ -48,7 +60,7 @@
     "edge": 220
   },
   "wpt-dom": {
-    "ours": 2658,
+    "ours": 2876,
     "chrome": 13763,
     "firefox": 13763,
     "edge": 13763
