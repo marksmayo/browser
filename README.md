@@ -14,8 +14,8 @@
 [![HTML5test: 268/555](https://img.shields.io/badge/HTML5test-268%2F555-yellow)](#podium)
 [![install size: 13.3 MB](https://img.shields.io/badge/install%20size-13.3%20MB-informational)](#podium)
 
-[![lines of code: 38,592](https://img.shields.io/badge/lines%20of%20code-38%2C592-informational)](https://github.com/marksmayo/browser)
-[![Rust: 31,821](https://img.shields.io/badge/Rust-31%2C821-dea584?logo=rust&logoColor=white)](https://github.com/marksmayo/browser/search?l=Rust)
+[![lines of code: 41,021](https://img.shields.io/badge/lines%20of%20code-41%2C021-informational)](https://github.com/marksmayo/browser)
+[![Rust: 34,250](https://img.shields.io/badge/Rust-34%2C250-dea584?logo=rust&logoColor=white)](https://github.com/marksmayo/browser/search?l=Rust)
 [![JavaScript: 4,892](https://img.shields.io/badge/JavaScript-4%2C892-f1e05a?logo=javascript&logoColor=white)](https://github.com/marksmayo/browser/search?l=JavaScript)
 [![Python: 1,589](https://img.shields.io/badge/Python-1%2C589-3572a5?logo=python&logoColor=white)](https://github.com/marksmayo/browser/search?l=Python)
 [![YAML: 287](https://img.shields.io/badge/YAML-287-cb171e?logo=yaml&logoColor=white)](https://github.com/marksmayo/browser/search?l=YAML)
@@ -156,7 +156,7 @@ adobe.com (HTTP 403), epicgames.com (HTTP 403), chatgpt.com (crashed), wordpress
 
 🥇 has the feature, 🥈 has it partly, blank means not at all. There is no bronze in a feature event.
 
-✅ marks a feature that we and at least one other browser have in full. Those 23 are not events and earn no medals: the tick only shows who has them in full.
+✅ marks a feature that Swish and at least one other browser have in full. Those 23 are not events and earn no medals: the tick only shows who has them in full.
 
 | Event | <img src="docs/logos/ours.png" width="20" alt=""> Swish | <img src="docs/logos/chrome.png" width="20" alt=""> Chrome | <img src="docs/logos/firefox.png" width="20" alt=""> Firefox | <img src="docs/logos/edge.png" width="20" alt=""> Edge | <img src="docs/logos/safari.png" width="20" alt=""> Safari | <img src="docs/logos/opera.png" width="20" alt=""> Opera | Notes |
 |---|:---:|:---:|:---:|:---:|:---:|:---:|---|
@@ -164,46 +164,46 @@ adobe.com (HTTP 403), epicgames.com (HTTP 403), chatgpt.com (crashed), wordpress
 | HTML parsing with implied tags and error recovery | 🥈 | 🥇 | 🥇 | 🥇 | 🥇 | 🥇 | No adoption-agency or foster-parenting yet |
 | Character references | 🥈 | 🥇 | 🥇 | 🥇 | 🥇 | 🥇 | Common named entities only |
 | Forms: rendering | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |  |
-| Forms: typing and submission | 🥈 | 🥇 | 🥇 | 🥇 | 🥇 | 🥇 | Ours: text editing with selection, clipboard and undo, lists, checkboxes, validation, keyboard focus, GET and POST; no date, colour or file pickers, no contenteditable |
-| XML and XHTML documents | 🥈 | 🥇 | 🥇 | 🥇 | 🥇 | 🥇 | Ours: strict namespace-aware parser, used for documents in frames; no XSLT or DTD entities |
-| Frames (iframe, object) | 🥈 | 🥇 | 🥇 | 🥇 | 🥇 | 🥇 | Ours: frame documents load, run scripts and can be scripted, but are not drawn |
+| Forms: typing and submission | 🥈 | 🥇 | 🥇 | 🥇 | 🥇 | 🥇 | Swish: text editing with selection, clipboard and undo, lists, checkboxes, validation, keyboard focus, GET and POST; no date, colour or file pickers, no contenteditable |
+| XML and XHTML documents | 🥈 | 🥇 | 🥇 | 🥇 | 🥇 | 🥇 | Swish: strict namespace-aware parser, used for documents in frames; no XSLT or DTD entities |
+| Frames (iframe, object) | 🥈 | 🥇 | 🥇 | 🥇 | 🥇 | 🥇 | Swish: frames of the same origin load, run scripts, are drawn and take clicks; those of other origins are not isolated yet |
 | **CSS** | | | | | | | |
 | Cascade, specificity, inheritance, !important | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |  |
 | Block layout, margin collapsing, floats (Acid1) | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |  |
 | Relative, absolute and fixed positioning | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |  |
-| Selectors Level 3 | 🥈 | 🥇 | 🥇 | 🥇 | 🥇 | 🥇 | Ours: all of it but :visited, ::first-line and ::first-letter |
+| Selectors Level 3 | 🥈 | 🥇 | 🥇 | 🥇 | 🥇 | 🥇 | Swish: all of it but :visited, ::first-line and ::first-letter |
 | Tables | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |  |
 | Generated content (::before, ::after) | 🥈 | 🥇 | 🥇 | 🥇 | 🥇 | 🥇 | No counters |
 | Media queries | 🥈 | 🥇 | 🥇 | 🥇 | 🥇 | 🥇 | Width, height, orientation and colour features, tested when the page loads; not re-tested on resize |
-| Flexbox | 🥈 | 🥇 | 🥇 | 🥇 | 🥇 | 🥇 | Ours: rows, columns, wrapping, alignment, gaps and flexible sizes; not yet checked against the flexbox test suite |
-| Grid | 🥈 | 🥇 | 🥇 | 🥇 | 🥇 | 🥇 | Ours: named lines and areas, flexible and repeated tracks, dense packing; subgrid for columns only |
-| Web fonts (@font-face) | 🥈 | 🥇 | 🥇 | 🥇 | 🥇 | 🥇 | Ours: TrueType, OpenType, WOFF and WOFF2, variable weights, unicode-range; no font-feature-settings |
+| Flexbox | 🥈 | 🥇 | 🥇 | 🥇 | 🥇 | 🥇 | Swish: rows, columns, wrapping, alignment, gaps and flexible sizes; not yet checked against the flexbox test suite |
+| Grid | 🥈 | 🥇 | 🥇 | 🥇 | 🥇 | 🥇 | Swish: named lines and areas, flexible and repeated tracks, dense packing; subgrid for columns only |
+| Web fonts (@font-face) | 🥈 | 🥇 | 🥇 | 🥇 | 🥇 | 🥇 | Swish: TrueType, OpenType, WOFF and WOFF2, variable weights, unicode-range; no font-feature-settings |
 | Rounded corners, shadows, gradients | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |  |
-| Transforms, transitions, animations | 🥈 | 🥇 | 🥇 | 🥇 | 🥇 | 🥇 | Ours: transitions, @keyframes, element.animate() and 2D transforms; 3D ones are flattened |
+| Transforms, transitions, animations | 🥈 | 🥇 | 🥇 | 🥇 | 🥇 | 🥇 | Swish: transitions, @keyframes, element.animate() and 2D transforms; 3D ones are flattened |
 | Custom properties and calc() | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |  |
-| CSS Object Model (styleSheets, insertRule, getComputedStyle) | 🥈 | 🥇 | 🥇 | 🥇 | 🥇 | 🥇 | Ours: rules can be read, inserted and deleted; computed values for the properties the engine supports |
+| CSS Object Model (styleSheets, insertRule, getComputedStyle) | 🥈 | 🥇 | 🥇 | 🥇 | 🥇 | 🥇 | Swish: rules can be read, inserted and deleted; computed values for the properties the engine supports |
 | Multi-column layout |  | 🥇 | 🥇 | 🥇 | 🥇 | 🥇 |  |
-| Sticky positioning | 🥈 | 🥇 | 🥇 | 🥇 | 🥇 | 🥇 | Ours: boxes stick to the top of the window; not to other edges or inside scrolling boxes |
-| Filters, blend modes and masks | 🥈 | 🥇 | 🥇 | 🥇 | 🥇 | 🥇 | Ours: every filter function, backdrop-filter, mix-blend-mode, one mask image or gradient; no SVG filters |
+| Sticky positioning | 🥈 | 🥇 | 🥇 | 🥇 | 🥇 | 🥇 | Swish: boxes stick to the top of the window; not to other edges or inside scrolling boxes |
+| Filters, blend modes and masks | 🥈 | 🥇 | 🥇 | 🥇 | 🥇 | 🥇 | Swish: every filter function, backdrop-filter, mix-blend-mode, one mask image or gradient; no SVG filters |
 | Print and paged media |  | 🥇 | 🥇 | 🥇 | 🥇 | 🥇 |  |
 | **Text** | | | | | | | |
 | Latin text layout with system fonts | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |  |
 | Complex shaping, bidirectional text, font fallback |  | 🥇 | 🥇 | 🥇 | 🥇 | 🥇 |  |
 | **Scripting** | | | | | | | |
-| JavaScript JIT compiler |  | 🥇 | 🥇 | 🥇 | 🥇 | 🥇 | Ours runs JavaScript in the Boa interpreter |
+| JavaScript JIT compiler |  | 🥇 | 🥇 | 🥇 | 🥇 | 🥇 | Swish runs JavaScript in the Boa interpreter |
 | JavaScript | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |  |
-| DOM and Web APIs | 🥈 | 🥇 | 🥇 | 🥇 | 🥇 | 🥇 | Ours: core DOM, events, ranges, timers, fetch, storage, History, observers (mutation, resize, intersection, performance), custom elements; no canvas, workers, IndexedDB or media APIs |
+| DOM and Web APIs | 🥈 | 🥇 | 🥇 | 🥇 | 🥇 | 🥇 | Swish: core DOM, events, ranges, timers, fetch, storage, History, observers (mutation, resize, intersection, performance), custom elements; no canvas, workers, IndexedDB or media APIs |
 | WebAssembly |  | 🥇 | 🥇 | 🥇 | 🥇 | 🥇 |  |
-| Modern ECMAScript (ES2015 and later) | 🥈 | 🥇 | 🥇 | 🥇 | 🥇 | 🥇 | Ours: the Boa interpreter passes most, not all, of the test262 suite |
+| Modern ECMAScript (ES2015 and later) | 🥈 | 🥇 | 🥇 | 🥇 | 🥇 | 🥇 | Swish: the Boa interpreter passes most, not all, of the test262 suite |
 | Scripts keep running after load (timers, input events) | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |  |
 | ES modules and dynamic import | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |  |
 | Web Workers and Service Workers |  | 🥇 | 🥇 | 🥇 | 🥇 | 🥇 |  |
 | Fetch, XMLHttpRequest and WebSockets | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |  |
-| Web Components (custom elements, shadow DOM) | 🥈 | 🥇 | 🥇 | 🥇 | 🥇 | 🥇 | Ours: custom elements, templates and shadow DOM; no ElementInternals |
-| IndexedDB and Web Storage | 🥈 | 🥇 | 🥇 | 🥇 | 🥇 | 🥇 | Ours: localStorage and sessionStorage; no IndexedDB |
+| Web Components (custom elements, shadow DOM) | 🥈 | 🥇 | 🥇 | 🥇 | 🥇 | 🥇 | Swish: custom elements, templates and shadow DOM; no ElementInternals |
+| IndexedDB and Web Storage | 🥈 | 🥇 | 🥇 | 🥇 | 🥇 | 🥇 | Swish: localStorage and sessionStorage; no IndexedDB |
 | **Browser** | | | | | | | |
-| Extensions (WebExtensions) | 🥈 | 🥇 | 🥇 | 🥇 | 🥇 | 🥇 | Ours: content scripts, injected styles, storage and i18n; no background scripts, toolbar buttons or request blocking yet |
-| Installs both Chrome (.crx) and Firefox (.xpi) extension packages | 🥈 | 🥈 | 🥈 | 🥈 | 🥈 | 🥈 | Chrome, Edge and Opera take Chrome packages, Firefox takes its own and Safari its own converted form; ours unpacks both but runs only the parts listed above |
+| Extensions (WebExtensions) | 🥈 | 🥇 | 🥇 | 🥇 | 🥇 | 🥇 | Swish: content scripts, injected styles, storage and i18n; no background scripts, toolbar buttons or request blocking yet |
+| Installs both Chrome (.crx) and Firefox (.xpi) extension packages | 🥈 | 🥈 | 🥈 | 🥈 | 🥈 | 🥈 | Chrome, Edge and Opera take Chrome packages, Firefox takes its own and Safari its own converted form; Swish unpacks both but runs only the parts listed above |
 | Address bar, back/forward, reload, link navigation | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |  |
 | Tabs | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |  |
 | Bookmarks and history | 🥈 | 🥇 | 🥇 | 🥇 | 🥇 | 🥇 | Session history only |
@@ -221,9 +221,9 @@ adobe.com (HTTP 403), epicgames.com (HTTP 403), chatgpt.com (crashed), wordpress
 | Keyboard shortcuts for tabs and navigation | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |  |
 | **Graphics and media** | | | | | | | |
 | PNG images | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |  |
-| JPEG, GIF, WebP, AVIF images | 🥈 | 🥇 | 🥇 | 🥇 | 🥇 | 🥇 | Ours: JPEG, WebP and the first frame of a GIF; no AVIF or animation |
-| SVG | 🥈 | 🥇 | 🥇 | 🥇 | 🥇 | 🥇 | Ours: inline and as images, with shapes, gradients, patterns, clipping, masks and text; no filters, markers or text on a path |
-| Canvas 2D and WebGL | 🥈 | 🥇 | 🥇 | 🥇 | 🥇 | 🥇 | Ours: canvas 2D; no WebGL |
+| JPEG, GIF, WebP, AVIF images | 🥈 | 🥇 | 🥇 | 🥇 | 🥇 | 🥇 | Swish: JPEG, WebP and the first frame of a GIF; no AVIF or animation |
+| SVG | 🥈 | 🥇 | 🥇 | 🥇 | 🥇 | 🥇 | Swish: inline and as images, with shapes, gradients, patterns, clipping, masks and text; no filters, markers or text on a path |
+| Canvas 2D and WebGL | 🥈 | 🥇 | 🥇 | 🥇 | 🥇 | 🥇 | Swish: canvas 2D; no WebGL |
 | Audio and video playback |  | 🥇 | 🥇 | 🥇 | 🥇 | 🥇 |  |
 | GPU-accelerated compositing |  | 🥇 | 🥇 | 🥇 | 🥇 | 🥇 | We rasterise on the CPU |
 | WebRTC |  | 🥇 | 🥇 | 🥇 | 🥇 | 🥇 |  |
@@ -249,7 +249,7 @@ adobe.com (HTTP 403), epicgames.com (HTTP 403), chatgpt.com (crashed), wordpress
 | Acid1 renders correctly | ✅ | ✅ | ✅ | ✅ |  |  | |
 | Acid2 renders correctly | ✅ | ✅ | ✅ | ✅ |  |  | |
 
-Our column is kept in step with the code by hand; the other feature columns are curated and may lag their latest releases. The others are complete browsers with JIT-compiling JavaScript engines, GPU compositors and sandboxes, so they do far more work at start-up than this engine does yet: the speed and memory medals will get harder to keep as features land. Generated by `scripts/podium.py`.
+The Swish column is kept in step with the code by hand; the other feature columns are curated and may lag their latest releases. The others are complete browsers with JIT-compiling JavaScript engines, GPU compositors and sandboxes, so they do far more work at start-up than this engine does yet: the speed and memory medals will get harder to keep as features land. Generated by `scripts/podium.py`.
 
 <!-- podium:end -->
 

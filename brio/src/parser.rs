@@ -43,6 +43,8 @@ pub struct Parser<'a> {
     scopes: Vec<Scope>,
     scope: ScopeId,
     refs: Vec<(ScopeId, Key, Pos)>,
+    /// Names that are assigned to.
+    writes: Vec<(ScopeId, Key)>,
     /// Blocks that a `var` was lifted out of.
     lifted: HashSet<(ScopeId, Key)>,
     ctx: Ctx,
@@ -78,6 +80,7 @@ pub fn parse(core: &mut Core, source: Rc<Source>, opts: Options) -> P<Program> {
         scopes: Vec::new(),
         scope: 0,
         refs: Vec::new(),
+        writes: Vec::new(),
         lifted: HashSet::new(),
         ctx: Ctx::default(),
         cover: None,
@@ -91,7 +94,7 @@ pub fn parse(core: &mut Core, source: Rc<Source>, opts: Options) -> P<Program> {
         temps: 0,
     };
     let kind = if opts.module { ScopeKind::Module } else if opts.eval { ScopeKind::Eval } else { ScopeKind::Script };
-    p.scopes.push(Scope { parent: None, kind, vars: Vec::new(), map: QuickMap::default(), cells: 0, eval: false, strict, funcs: Vec::new() });
+    p.scopes.push(Scope { parent: None, kind, vars: Vec::new(), map: QuickMap::default(), cells: 0, eval: false, strict, writes: false, funcs: Vec::new() });
     p.ctx.is_async = opts.module;
     if let Some((prog, scope)) = &opts.outer {
         // What the function around the eval allows, it allows too.
@@ -260,7 +263,7 @@ impl<'a> Parser<'a> {
     fn enter(&mut self, kind: ScopeKind) -> ScopeId {
         let id = self.scopes.len() as ScopeId;
         let strict = self.lex.strict;
-        self.scopes.push(Scope { parent: Some(self.scope), kind, vars: Vec::new(), map: QuickMap::default(), cells: 0, eval: false, strict, funcs: Vec::new() });
+        self.scopes.push(Scope { parent: Some(self.scope), kind, vars: Vec::new(), map: QuickMap::default(), cells: 0, eval: false, strict, writes: false, funcs: Vec::new() });
         self.scope = id;
         id
     }
@@ -435,6 +438,30 @@ impl<'a> Parser<'a> {
                 }
             }
         }
+        for (from, name) in std::mem::take(&mut self.writes) {
+            let mut s = Some(from);
+            while let Some(i) = s.filter(|&i| (i as usize) < self.scopes.len()) {
+                let sc = &mut self.scopes[i as usize];
+                if let Some(&d) = sc.map.get(&name) {
+                    sc.writes |= sc.vars[d as usize].kind == Kind::Param || name == a::ARGUMENTS;
+                    break;
+                }
+                s = sc.parent;
+            }
+        }
+        for i in 0..self.scopes.len() {
+            let sc = &self.scopes[i];
+            if sc.writes && !sc.strict && sc.map.contains_key(&a::ARGUMENTS) {
+                // `arguments` and the parameters are the same variables: both look in the cell.
+                for v in 0..sc.vars.len() {
+                    let d = &self.scopes[i].vars[v];
+                    if d.kind == Kind::Param {
+                        let name = d.name;
+                        self.cell(i as ScopeId, name);
+                    }
+                }
+            }
+        }
         for e in evals {
             let mut s = Some(e);
             while let Some(i) = s {
@@ -467,6 +494,7 @@ impl<'a> Parser<'a> {
     /// Try something that may turn out not to be there, and go back if it is not.
     fn attempt<X>(&mut self, f: impl FnOnce(&mut Self) -> P<X>) -> Option<X> {
         let (at, tok, prev, scopes, refs, scope) = (self.lex.at, self.tok, self.prev_end, self.scopes.len(), self.refs.len(), self.scope);
+        let writes = self.writes.len();
         let (strict, octal, ctx, cover, paren, evald) = (self.lex.strict, self.lex.octal, self.ctx.clone(), self.cover, self.paren_end, self.scopes[self.scope as usize].eval);
         match f(self) {
             Ok(x) => Some(x),
@@ -476,6 +504,7 @@ impl<'a> Parser<'a> {
                 self.prev_end = prev;
                 self.scopes.truncate(scopes);
                 self.refs.truncate(refs);
+                self.writes.truncate(writes);
                 self.scope = scope;
                 self.lex.strict = strict;
                 self.lex.octal = octal;
@@ -1844,7 +1873,12 @@ impl<'a> Parser<'a> {
         match e {
             Expr::Var(n, p) if n != a::THIS && n != a::NEW_TARGET => {
                 self.check_target(n, p)?;
+                self.writes.push((self.scope, n));
                 Ok(Pat::Name(n, p))
+            }
+            Expr::Index(o, i, false, p) if matches!(*o, Expr::Var(a::ARGUMENTS, _)) => {
+                self.writes.push((self.scope, a::ARGUMENTS));
+                Ok(Pat::Expr(Expr::Index(o, i, false, p)))
             }
             Expr::Member(_, _, false, _) | Expr::Index(_, _, false, _) | Expr::Private(_, _, false, _) | Expr::SuperMember(..) | Expr::SuperIndex(..) => Ok(Pat::Expr(e)),
             // Assigning to a call only fails when it is run, for the sake of old pages.
@@ -2163,7 +2197,7 @@ impl<'a> Parser<'a> {
                 }
                 T::LParen if calls => {
                     if matches!(e, Expr::Var(a::EVAL, _)) {
-                        let mut s = self.scope as usize;
+                        let s = self.scope as usize;
                         self.scopes[s].eval = true;
                         // `super` may be used in it, where a method is around it.
                         if self.ctx.super_prop {
@@ -2171,9 +2205,6 @@ impl<'a> Parser<'a> {
                         }
                         if self.ctx.super_call {
                             self.use_name(a::CALLEE, pos);
-                        }
-                        while let Some(p) = self.scopes[s].parent {
-                            s = p as usize;
                         }
                     }
                     e = Expr::Call(Box::new(e), self.arguments()?, false, pos);

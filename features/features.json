@@ -42,7 +42,7 @@
       "edge": "gold",
       "safari": "gold",
       "opera": "gold",
-      "note": "Ours: text editing with selection, clipboard and undo, lists, checkboxes, validation, keyboard focus, GET and POST; no date, colour or file pickers, no contenteditable"
+      "note": "Swish: text editing with selection, clipboard and undo, lists, checkboxes, validation, keyboard focus, GET and POST; no date, colour or file pickers, no contenteditable"
     },
     {
       "category": "HTML",
@@ -53,7 +53,7 @@
       "edge": "gold",
       "safari": "gold",
       "opera": "gold",
-      "note": "Ours: strict namespace-aware parser, used for documents in frames; no XSLT or DTD entities"
+      "note": "Swish: strict namespace-aware parser, used for documents in frames; no XSLT or DTD entities"
     },
     {
       "category": "HTML",
@@ -64,7 +64,7 @@
       "edge": "gold",
       "safari": "gold",
       "opera": "gold",
-      "note": "Ours: frame documents load, run scripts and can be scripted, but are not drawn"
+      "note": "Swish: frames of the same origin load, run scripts, are drawn and take clicks; those of other origins are not isolated yet"
     },
     {
       "category": "CSS",
@@ -105,7 +105,7 @@
       "edge": "gold",
       "safari": "gold",
       "opera": "gold",
-      "note": "Ours: all of it but :visited, ::first-line and ::first-letter"
+      "note": "Swish: all of it but :visited, ::first-line and ::first-letter"
     },
     {
       "category": "CSS",
@@ -148,7 +148,7 @@
       "edge": "gold",
       "safari": "gold",
       "opera": "gold",
-      "note": "Ours: rows, columns, wrapping, alignment, gaps and flexible sizes; not yet checked against the flexbox test suite"
+      "note": "Swish: rows, columns, wrapping, alignment, gaps and flexible sizes; not yet checked against the flexbox test suite"
     },
     {
       "category": "CSS",
@@ -159,7 +159,7 @@
       "edge": "gold",
       "safari": "gold",
       "opera": "gold",
-      "note": "Ours: named lines and areas, flexible and repeated tracks, dense packing; subgrid for columns only"
+      "note": "Swish: named lines and areas, flexible and repeated tracks, dense packing; subgrid for columns only"
     },
     {
       "category": "CSS",
@@ -170,7 +170,7 @@
       "edge": "gold",
       "safari": "gold",
       "opera": "gold",
-      "note": "Ours: TrueType, OpenType, WOFF and WOFF2, variable weights, unicode-range; no font-feature-settings"
+      "note": "Swish: TrueType, OpenType, WOFF and WOFF2, variable weights, unicode-range; no font-feature-settings"
     },
     {
       "category": "CSS",
@@ -191,7 +191,7 @@
       "edge": "gold",
       "safari": "gold",
       "opera": "gold",
-      "note": "Ours: transitions, @keyframes, element.animate() and 2D transforms; 3D ones are flattened"
+      "note": "Swish: transitions, @keyframes, element.animate() and 2D transforms; 3D ones are flattened"
     },
     {
       "category": "CSS",
@@ -212,7 +212,7 @@
       "edge": "gold",
       "safari": "gold",
       "opera": "gold",
-      "note": "Ours: rules can be read, inserted and deleted; computed values for the properties the engine supports"
+      "note": "Swish: rules can be read, inserted and deleted; computed values for the properties the engine supports"
     },
     {
       "category": "CSS",
@@ -233,7 +233,7 @@
       "edge": "gold",
       "safari": "gold",
       "opera": "gold",
-      "note": "Ours: boxes stick to the top of the window; not to other edges or inside scrolling boxes"
+      "note": "Swish: boxes stick to the top of the window; not to other edges or inside scrolling boxes"
     },
     {
       "category": "CSS",
@@ -244,7 +244,7 @@
       "edge": "gold",
       "safari": "gold",
       "opera": "gold",
-      "note": "Ours: every filter function, backdrop-filter, mix-blend-mode, one mask image or gradient; no SVG filters"
+      "note": "Swish: every filter function, backdrop-filter, mix-blend-mode, one mask image or gradient; no SVG filters"
     },
     {
       "category": "CSS",
@@ -285,7 +285,7 @@
       "edge": "gold",
       "safari": "gold",
       "opera": "gold",
-      "note": "Ours runs JavaScript in the Boa interpreter"
+      "note": "Swish runs JavaScript in the Boa interpreter"
     },
     {
       "category": "Scripting",
@@ -306,7 +306,7 @@
       "edge": "gold",
       "safari": "gold",
       "opera": "gold",
-      "note": "Ours: core DOM, events, ranges, timers, fetch, storage, History, observers (mutation, resize, intersection, performance), custom elements; no canvas, workers, IndexedDB or media APIs"
+      "note": "Swish: core DOM, events, ranges, timers, fetch, storage, History, observers (mutation, resize, intersection, performance), custom elements; no canvas, workers, IndexedDB or media APIs"
     },
     {
       "category": "Scripting",
@@ -327,7 +327,7 @@
       "edge": "gold",
       "safari": "gold",
       "opera": "gold",
-      "note": "Ours: the Boa interpreter passes most, not all, of the test262 suite"
+      "note": "Swish: the Boa interpreter passes most, not all, of the test262 suite"
     },
     {
       "category": "Scripting",
@@ -348,7 +348,7 @@
       "edge": "gold",
       "safari": "gold",
       "opera": "gold",
-      "note": "Ours: content scripts, injected styles, storage and i18n; no background scripts, toolbar buttons or request blocking yet"
+      "note": "Swish: content scripts, injected styles, storage and i18n; no background scripts, toolbar buttons or request blocking yet"
     },
     {
       "category": "Browser",
@@ -359,7 +359,7 @@
       "edge": "silver",
       "safari": "silver",
       "opera": "silver",
-      "note": "Chrome, Edge and Opera take Chrome packages, Firefox takes its own and Safari its own converted form; ours unpacks both but runs only the parts listed above"
+      "note": "Chrome, Edge and Opera take Chrome packages, Firefox takes its own and Safari its own converted form; Swish unpacks both but runs only the parts listed above"
     },
     {
       "category": "Scripting",
@@ -400,7 +400,7 @@
       "edge": "gold",
       "safari": "gold",
       "opera": "gold",
-      "note": "Ours: custom elements, templates and shadow DOM; no ElementInternals"
+      "note": "Swish: custom elements, templates and shadow DOM; no ElementInternals"
     },
     {
       "category": "Scripting",
@@ -411,7 +411,7 @@
       "edge": "gold",
       "safari": "gold",
       "opera": "gold",
-      "note": "Ours: localStorage and sessionStorage; no IndexedDB"
+      "note": "Swish: localStorage and sessionStorage; no IndexedDB"
     },
     {
       "category": "Graphics and media",
@@ -432,7 +432,7 @@
       "edge": "gold",
       "safari": "gold",
       "opera": "gold",
-      "note": "Ours: JPEG, WebP and the first frame of a GIF; no AVIF or animation"
+      "note": "Swish: JPEG, WebP and the first frame of a GIF; no AVIF or animation"
     },
     {
       "category": "Graphics and media",
@@ -443,7 +443,7 @@
       "edge": "gold",
       "safari": "gold",
       "opera": "gold",
-      "note": "Ours: inline and as images, with shapes, gradients, patterns, clipping, masks and text; no filters, markers or text on a path"
+      "note": "Swish: inline and as images, with shapes, gradients, patterns, clipping, masks and text; no filters, markers or text on a path"
     },
     {
       "category": "Graphics and media",
@@ -454,7 +454,7 @@
       "edge": "gold",
       "safari": "gold",
       "opera": "gold",
-      "note": "Ours: canvas 2D; no WebGL"
+      "note": "Swish: canvas 2D; no WebGL"
     },
     {
       "category": "Graphics and media",

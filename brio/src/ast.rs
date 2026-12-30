@@ -238,6 +238,8 @@ pub struct Scope {
     /// There is a direct `eval` in here, so any name may be used.
     pub eval: bool,
     pub strict: bool,
+    /// Its parameters or `arguments` are written to, which each shows in the other.
+    pub writes: bool,
     /// Function declarations of the scope, to be made when it is entered.
     pub funcs: Vec<Rc<Func>>,
 }
