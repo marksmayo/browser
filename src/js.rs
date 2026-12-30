@@ -43,7 +43,7 @@ struct Host {
     /// The laid-out boxes of the document rooted at the given node, valid until the next mutation.
     layouts: HashMap<NodeId, Option<crate::layout::LBox>>,
     /// Where a script asked the window to go (`location.href = ...`).
-    nav: Option<Url>,
+    nav: Option<crate::forms::Request>,
     /// Where a script asked the window to scroll.
     scroll_to: Option<f32>,
     /// The document's new address after history.pushState or a fragment change.
@@ -463,7 +463,7 @@ pub struct Js {
     engines: HashMap<NodeId, style::Engine>,
     linked: HashMap<String, Vec<Rc<Stylesheet>>>,
     /// A navigation a script asked for, until the window takes it.
-    pub nav: Option<Url>,
+    pub nav: Option<crate::forms::Request>,
     /// A scroll position a script asked for, until the window takes it.
     pub scroll_to: Option<f32>,
     /// The document's address, when a script changed it without loading (pushState).
@@ -930,7 +930,7 @@ fn natives() -> Vec<(&'static str, Native)> {
     }));
     v.push(("__navigate", |_, a, ctx| {
         let to = str_arg(a, 0, ctx)?;
-        host(|h| h.nav = h.base.join(to.trim()).ok());
+        host(|h| h.nav = h.base.join(to.trim()).ok().map(|u| (u, None)));
         Ok(JsValue::undefined())
     }));
     v.push(("__scrollTo", |_, a, ctx| {
@@ -959,6 +959,90 @@ fn natives() -> Vec<(&'static str, Native)> {
         }
         Ok(JsValue::undefined())
     }));
+    // __activation(id) -> [kind, node, extra] or null: what a click on an element does.
+    v.push(("__activation", |_, a, ctx| {
+        use crate::interact::Action;
+        let Some(n) = id_arg(a, 0) else { return Ok(JsValue::null()) };
+        let (kind, node, extra) = match host(|h| crate::interact::activation(&h.dom, n)) {
+            Action::None => return Ok(JsValue::null()),
+            Action::Link(a) => ("link", a, None),
+            Action::Submit(f, b) => ("submit", f, Some(b)),
+            Action::Reset(f) => ("reset", f, None),
+            Action::Toggle(d) => ("toggle", d, None),
+            Action::Control(c) => ("control", c, None),
+        };
+        Ok(JsArray::from_iter([s(kind), JsValue::from(node as f64), opt_id(extra)], ctx).into())
+    }));
+    // __submit(form, submitter): go where the form sends its data.
+    v.push(("__submit", |_, a, _| {
+        if let Some(f) = id_arg(a, 0) {
+            let by = id_arg(a, 1);
+            host(|h| h.nav = crate::forms::submission(&h.dom, f, by, &h.base).or(h.nav.take()));
+        }
+        Ok(JsValue::undefined())
+    }));
+    // __focus(id|null, fromScript)
+    v.push(("__focus", |_, a, _| {
+        let n = id_arg(a, 0);
+        host(|h| {
+            if h.dom.ui.focus != n {
+                h.dom.ui.focus = n;
+                h.dom.ui.scroll = (0.0, 0.0);
+                let len = n.map_or(0, |n| crate::forms::raw(&h.dom, n).chars().count());
+                (h.dom.ui.caret, h.dom.ui.anchor) = (len, len);
+                h.styles.clear();
+                h.complete.clear();
+                h.layouts.clear();
+            }
+        });
+        Ok(JsValue::undefined())
+    }));
+    // __selection(id) -> [start, end] in UTF-16 units if the element is being typed into, else null
+    v.push(("__selection", |_, a, ctx| {
+        let Some(n) = id_arg(a, 0) else { return Ok(JsValue::null()) };
+        let found = host(|h| {
+            if h.dom.ui.focus != Some(n) {
+                return None;
+            }
+            let text = crate::forms::raw(&h.dom, n);
+            let units = |k: usize| text.chars().take(k).map(|c| c.len_utf16()).sum::<usize>() as f64;
+            let (c, k) = (h.dom.ui.caret, h.dom.ui.anchor);
+            Some((units(c.min(k)), units(c.max(k))))
+        });
+        Ok(match found {
+            Some((x, y)) => JsArray::from_iter([JsValue::from(x), JsValue::from(y)], ctx).into(),
+            None => JsValue::null(),
+        })
+    }));
+    v.push(("__setSelection", |_, a, ctx| {
+        let at = |i: usize, ctx: &mut Context| a.get(i).map(|v| v.to_number(ctx)).transpose().map(|v| v.unwrap_or(0.0).max(0.0) as usize);
+        let (from, to) = (at(1, ctx)?, at(2, ctx)?);
+        if let Some(n) = id_arg(a, 0) {
+            host(|h| {
+                if h.dom.ui.focus == Some(n) {
+                    let text = crate::forms::raw(&h.dom, n);
+                    let chars = |units: usize| {
+                        let mut left = units;
+                        text.chars().take_while(|c| { let go = left > 0; left = left.saturating_sub(c.len_utf16()); go }).count()
+                    };
+                    (h.dom.ui.anchor, h.dom.ui.caret) = (chars(from), chars(to));
+                }
+            });
+        }
+        Ok(JsValue::undefined())
+    }));
+    // __selected(option) -> bool, __select(option, on)
+    v.push(("__selected", |_, a, _| Ok(JsValue::from(id_arg(a, 0).is_some_and(|n| host(|h| crate::forms::selected(&h.dom, n)))))));
+    v.push(("__select", |_, a, _| {
+        let on = a.get(1).is_some_and(|v| v.to_boolean());
+        if let Some(n) = id_arg(a, 0) {
+            host(|h| {
+                crate::forms::select(&mut h.dom, n, on);
+                h.touch();
+            });
+        }
+        Ok(JsValue::undefined())
+    }));
     // Form control state: __value(id), __setValue(id, text), __validity(id) -> flags or -1,
     // __custom(id) -> message, __setCustom(id, message)
     v.push(("__value", |_, a, _| Ok(id_arg(a, 0).map(|n| s(&host(|h| crate::forms::value(&h.dom, n)))).unwrap_or(s("")))));
@@ -966,6 +1050,10 @@ fn natives() -> Vec<(&'static str, Native)> {
         let text = str_arg(a, 1, ctx)?;
         if let Some(n) = id_arg(a, 0) {
             host(|h| {
+                let len = text.chars().count();
+                if h.dom.ui.focus == Some(n) && crate::forms::raw(&h.dom, n) != text {
+                    (h.dom.ui.caret, h.dom.ui.anchor) = (len, len);
+                }
                 h.dom.values.insert(n, text);
                 h.touch();
             });
@@ -977,6 +1065,9 @@ fn natives() -> Vec<(&'static str, Native)> {
             host(|h| {
                 h.dom.values.remove(&n);
                 h.dom.custom_errors.remove(&n);
+                if let NodeData::Element(e) = &mut h.dom.nodes[n].data {
+                    e.checked = None;
+                }
                 h.touch();
             });
         }
@@ -1327,8 +1418,8 @@ impl Js {
     }
 
     /// Deliver an input event to a node. Returns false when the page cancelled the default action.
-    pub fn input(&mut self, kind: &str, node: Option<NodeId>, x: f32, y: f32, detail: &str) -> bool {
-        self.call("__input", &[s(kind), opt_id(node), JsValue::from(x as f64), JsValue::from(y as f64), s(detail)]).to_boolean()
+    pub fn input(&mut self, kind: &str, node: Option<NodeId>, x: f32, y: f32, detail: &str, mods: u32) -> bool {
+        self.call("__input", &[s(kind), opt_id(node), JsValue::from(x as f64), JsValue::from(y as f64), s(detail), JsValue::from(mods)]).to_boolean()
     }
 
     /// Fire DOMContentLoaded and load, then run timers in virtual time until

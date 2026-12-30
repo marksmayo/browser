@@ -21,11 +21,18 @@ pub enum Cmd {
     View { scroll: f32, vw: f32, vh: f32 },
     /// Whether the tab is the one on show. A hidden tab paints nothing and checks its timers rarely.
     Visible(bool),
-    /// A click at a point of the document.
-    Click(f32, f32),
-    Key { name: String, down: bool },
-    /// The pointer rests at a point of the document: which link is there?
+    /// The main button went down or up at a point of the document.
+    Press { x: f32, y: f32, clicks: u32 },
+    Release { x: f32, y: f32, clicks: u32 },
+    /// `text` is what the key types; `mods` says which of Shift, Ctrl and Alt are held (see `interact`).
+    Key { name: String, text: String, mods: u32, down: bool },
+    /// The pointer is at a point of the document: what is there?
     Hover(f32, f32),
+    /// The pointer left the page.
+    Leave,
+    Wheel(f32),
+    /// Open the link at a point of the document in a new tab.
+    OpenAside(f32, f32),
 }
 
 pub enum Note {
@@ -34,7 +41,11 @@ pub enum Note {
     /// The page is built. Its first frame follows.
     Loaded { id: u64, url: Url, push: bool },
     Frame(Frame),
-    Link(Option<Url>),
+    Link(Option<Url>, crate::css::Cursor),
+    /// Open this in a new tab.
+    OpenTab(Url),
+    /// The wheel turned and the page had no use for it.
+    WheelUnhandled(f32),
     /// The page wants to go somewhere: a link was followed, or a script said so.
     Navigate(Url),
     History(i32),
@@ -91,6 +102,8 @@ struct Host<W: Fn()> {
     visible: bool,
     /// The page changed since it was last painted.
     stale: bool,
+    /// What to send with the next request for this address.
+    post: Option<(Url, (String, Vec<u8>))>,
 }
 
 impl<W: Fn()> Host<W> {
@@ -112,7 +125,9 @@ impl<W: Fn()> Host<W> {
         }
         if let Some(d) = page.pending_history.take() {
             out.push(Note::History(d));
-        } else if let Some(u) = page.pending_nav.take() {
+        } else if let Some((u, body)) = page.pending_nav.take() {
+            // The window will ask for this address in a moment: keep what a form sends with it.
+            self.post = body.map(|b| (u.clone(), b));
             out.push(Note::Navigate(u));
         }
         for n in out {
@@ -120,16 +135,14 @@ impl<W: Fn()> Host<W> {
         }
     }
 
-    fn input(&mut self, kind: &str, at: Option<(f32, f32)>, detail: &str) -> bool {
-        let (_, vw, vh) = self.view;
-        let Some(page) = self.page.as_mut().filter(|p| p.is_live()) else { return true };
-        let (go, dirty) = page.input(&mut self.net, &mut self.fonts, kind, at, detail, vw, vh);
-        if dirty {
-            // The next event must find boxes where they now are.
-            page.layout(&mut self.net, &mut self.fonts, vw, vh);
-            self.stale = true;
-        }
-        go
+    /// Let the page act on something the user did, then see to what came of it.
+    fn act<R>(&mut self, f: impl FnOnce(&mut Page, &mut Net, &mut Fonts) -> R) -> Option<R> {
+        let page = self.page.as_mut()?;
+        page.view = self.view;
+        let out = f(page, &mut self.net, &mut self.fonts);
+        self.stale |= std::mem::take(&mut page.repaint);
+        self.requests();
+        Some(out)
     }
 
     fn load(&mut self, id: u64, url: Url, push: bool, start_page: Option<&'static str>, live: bool) {
@@ -137,9 +150,12 @@ impl<W: Fn()> Host<W> {
         let page = match start_page {
             Some(html) => Page::from_html(&url, html, &mut self.net, &mut self.fonts, vw, vh),
             None => {
+                self.net.post = self.post.take().filter(|(u, _)| *u == url).map(|p| p.1);
                 if matches!(url.scheme(), "http" | "https") {
                     self.tell(Note::Stage("Fetching"));
-                    self.net.warm = crate::net::prefetch(&url);
+                    if self.net.post.is_none() {
+                        self.net.warm = crate::net::prefetch(&url);
+                    }
                 }
                 self.tell(Note::Stage("Building"));
                 let page = if live { Page::load_live(&url, &mut self.net, &mut self.fonts, vw, vh) } else { Page::load(&url, &mut self.net, &mut self.fonts, vw, vh) };
@@ -167,7 +183,7 @@ impl<W: Fn()> Host<W> {
 }
 
 fn run(cmds: Receiver<Cmd>, notes: Sender<Note>, wake: impl Fn()) {
-    let mut host = Host { notes, wake, net: Net::default(), fonts: Fonts::new(), page: None, view: (0.0, 1024.0, 768.0), visible: true, stale: false };
+    let mut host = Host { notes, wake, net: Net::default(), fonts: Fonts::new(), page: None, view: (0.0, 1024.0, 768.0), visible: true, stale: false, post: None };
     // How long until the page's next timer is due.
     let mut wait: Option<Duration> = None;
     loop {
@@ -200,20 +216,30 @@ fn run(cmds: Receiver<Cmd>, notes: Sender<Note>, wake: impl Fn()) {
                     }
                 }
                 Cmd::Visible(v) => host.visible = v,
-                Cmd::Click(x, y) => {
-                    host.input("mousedown", Some((x, y)), "");
-                    host.input("mouseup", Some((x, y)), "");
-                    let go = host.input("click", Some((x, y)), "");
-                    match host.page.as_ref().and_then(|p| p.link_at(x, y)) {
-                        Some(u) if go => host.tell(Note::Navigate(u)),
-                        _ => host.requests(),
+                Cmd::Press { x, y, clicks } => {
+                    host.act(|p, net, fonts| p.pointer_down(net, fonts, x, y, clicks));
+                }
+                Cmd::Release { x, y, clicks } => {
+                    host.act(|p, net, fonts| p.pointer_up(net, fonts, x, y, clicks));
+                }
+                Cmd::Key { name, text, mods, down } => {
+                    let used = host.act(|p, net, fonts| p.key(net, fonts, &name, &text, mods, down));
+                    if down && used == Some(false) {
+                        host.tell(Note::KeyUnhandled(name));
                     }
                 }
-                Cmd::Key { name, down } => {
-                    let go = host.input(if down { "keydown" } else { "keyup" }, None, &name);
-                    host.requests();
-                    if down && go {
-                        host.tell(Note::KeyUnhandled(name));
+                Cmd::Leave => {
+                    hover = None;
+                    host.act(|p, _, _| p.pointer_left());
+                }
+                Cmd::Wheel(dy) => {
+                    if host.act(|p, _, _| p.wheel(dy)) != Some(true) {
+                        host.tell(Note::WheelUnhandled(dy));
+                    }
+                }
+                Cmd::OpenAside(x, y) => {
+                    if let Some(u) = host.page.as_ref().and_then(|p| p.link_at(x, y)) {
+                        host.tell(Note::OpenTab(u));
                     }
                 }
                 Cmd::Hover(x, y) => hover = Some((x, y)),
@@ -224,17 +250,18 @@ fn run(cmds: Receiver<Cmd>, notes: Sender<Note>, wake: impl Fn()) {
         let (scroll, vw, vh) = host.view;
         if let Some(page) = host.page.as_mut().filter(|p| p.is_live()) {
             let (dirty, next) = page.pump(&mut host.net, &mut host.fonts, scroll, vw, vh);
-            host.stale |= dirty;
+            host.stale |= dirty | std::mem::take(&mut page.repaint);
             let floor = Duration::from_millis(if host.visible { 1 } else { 1000 });
             wait = next.map(|d| d.max(floor));
             host.requests();
         }
+        if let Some((x, y)) = hover {
+            if let Some((link, cursor)) = host.act(|p, net, fonts| p.pointer_move(net, fonts, x, y)) {
+                host.tell(Note::Link(link, cursor));
+            }
+        }
         if host.stale && host.visible {
             host.paint();
-        }
-        if let Some((x, y)) = hover {
-            let link = host.page.as_ref().and_then(|p| p.link_at(x, y));
-            host.tell(Note::Link(link));
         }
     }
 }

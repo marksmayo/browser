@@ -183,9 +183,7 @@ pub fn value(dom: &Dom, n: NodeId) -> String {
     match e.tag.as_str() {
         "textarea" => dom.values.get(&n).cloned().unwrap_or_else(|| dom.text_content(n)),
         "select" => {
-            let options: Vec<NodeId> = dom.descendants(n).into_iter().filter(|&o| dom.tag(o) == "option").collect();
-            let chosen = options.iter().copied().find(|&o| dom.element(o).is_some_and(|e| e.checked.unwrap_or(e.attr("selected").is_some())));
-            let chosen = chosen.or_else(|| options.first().copied().filter(|_| e.attr("multiple").is_none()));
+            let chosen = chosen(dom, n);
             chosen.map(|o| option_value(dom, o)).unwrap_or_default()
         }
         _ => {
@@ -194,6 +192,178 @@ pub fn value(dom: &Dom, n: NodeId) -> String {
                 Some(v) => sanitize(e, v),
                 None if matches!(kind.as_str(), "checkbox" | "radio") => e.attr("value").unwrap_or("on").to_string(),
                 None => sanitize(e, e.attr("value").unwrap_or("")),
+            }
+        }
+    }
+}
+
+/// The options of a `<select>`.
+pub fn options(dom: &Dom, select: NodeId) -> Vec<NodeId> {
+    dom.descendants(select).into_iter().filter(|&o| dom.tag(o) == "option").collect()
+}
+
+/// The first selected option of a `<select>`.
+pub fn chosen(dom: &Dom, select: NodeId) -> Option<NodeId> {
+    let options = options(dom, select);
+    let on = |&o: &NodeId| dom.element(o).is_some_and(|e| e.checked.unwrap_or(e.attr("selected").is_some()));
+    if dom.element(select)?.attr("multiple").is_some() {
+        return options.iter().copied().find(on);
+    }
+    // Of several marked options in a list that takes one, the last counts.
+    options.iter().copied().rev().find(on).or_else(|| options.iter().copied().find(|&o| dom.element(o).is_some_and(|e| e.attr("disabled").is_none()))).or(options.first().copied())
+}
+
+/// Is this option selected?
+pub fn selected(dom: &Dom, option: NodeId) -> bool {
+    let Some(e) = dom.element(option) else { return false };
+    match dom.closest(option, "select") {
+        Some(s) if dom.element(s).is_some_and(|s| s.attr("multiple").is_none()) => chosen(dom, s) == Some(option),
+        _ => e.checked.unwrap_or(e.attr("selected").is_some()),
+    }
+}
+
+/// Select or deselect an option; a list that takes one drops the others.
+pub fn select(dom: &mut Dom, option: NodeId, on: bool) {
+    if let Some(s) = dom.closest(option, "select").filter(|&s| on && dom.element(s).is_some_and(|s| s.attr("multiple").is_none())) {
+        for o in options(dom, s) {
+            if let NodeData::Element(e) = &mut dom.nodes[o].data {
+                e.checked = Some(false);
+            }
+        }
+    }
+    if let NodeData::Element(e) = &mut dom.nodes[option].data {
+        e.checked = Some(on);
+    }
+}
+
+/// Is this a control the user types text into?
+pub fn is_text_field(e: &Element) -> bool {
+    match e.tag.as_str() {
+        "textarea" => true,
+        "input" => !matches!(input_type(e).as_str(), "hidden" | "checkbox" | "radio" | "file" | "submit" | "image" | "reset" | "button" | "range" | "color"),
+        _ => false,
+    }
+}
+
+/// What is in a text field as typed, before it is held to what its type allows.
+pub fn raw(dom: &Dom, n: NodeId) -> String {
+    match (dom.values.get(&n), dom.element(n)) {
+        (Some(v), _) => v.clone(),
+        (None, Some(e)) if e.tag == "input" => e.attr("value").unwrap_or("").to_string(),
+        _ => value(dom, n),
+    }
+}
+
+/// The form a control belongs to: the one its `form` attribute names, else the one it is inside.
+pub fn owner(dom: &Dom, n: NodeId) -> Option<NodeId> {
+    if let Some(id) = dom.element(n).and_then(|e| e.attr("form")) {
+        return dom.descendants(Dom::ROOT).into_iter().find(|&f| dom.element(f).is_some_and(|e| e.tag == "form" && e.id.as_deref() == Some(id)));
+    }
+    dom.nodes[n].parent.and_then(|p| dom.closest(p, "form"))
+}
+
+/// The controls that belong to a form.
+pub fn controls(dom: &Dom, form: NodeId) -> Vec<NodeId> {
+    let control = |&n: &NodeId| matches!(dom.tag(n), "input" | "button" | "select" | "textarea");
+    dom.descendants(Dom::ROOT).into_iter().filter(control).filter(|&n| owner(dom, n) == Some(form)).collect()
+}
+
+/// Is a control switched off, by itself or by a fieldset around it?
+pub fn disabled(dom: &Dom, n: NodeId) -> bool {
+    let Some(e) = dom.element(n) else { return false };
+    if !matches!(e.tag.as_str(), "input" | "button" | "select" | "textarea") {
+        return false;
+    }
+    let mut p = Some(n);
+    while let Some(a) = p {
+        if dom.element(a).is_some_and(|e| (a == n || e.tag == "fieldset") && e.attr("disabled").is_some()) {
+            return true;
+        }
+        p = dom.nodes[a].parent;
+    }
+    false
+}
+
+/// The names and values a form sends.
+pub fn entries(dom: &Dom, form: NodeId, submitter: Option<NodeId>) -> Vec<(String, String)> {
+    let mut out = Vec::new();
+    for n in controls(dom, form) {
+        let Some(e) = dom.element(n) else { continue };
+        let kind = if e.tag == "input" { input_type(e) } else { e.tag.clone() };
+        let name = e.attr("name").unwrap_or("").to_string();
+        if disabled(dom, n) || dom.nodes[n].parent.is_some_and(|p| dom.closest(p, "datalist").is_some()) {
+            continue;
+        }
+        match kind.as_str() {
+            "image" if submitter == Some(n) => {
+                let dot = if name.is_empty() { String::new() } else { format!("{name}.") };
+                out.push((format!("{dot}x"), "0".into()));
+                out.push((format!("{dot}y"), "0".into()));
+            }
+            "submit" | "button" | "reset" | "image" if submitter != Some(n) => {}
+            _ if name.is_empty() => {}
+            "submit" | "button" => out.push((name, e.attr("value").unwrap_or("").to_string())),
+            "checkbox" | "radio" if !e.checked.unwrap_or(e.attr("checked").is_some()) => {}
+            "file" => out.push((name, String::new())),
+            "select" => {
+                for o in options(dom, n) {
+                    if selected(dom, o) && dom.element(o).is_some_and(|e| e.attr("disabled").is_none()) {
+                        out.push((name.clone(), option_value(dom, o)));
+                    }
+                }
+            }
+            _ => out.push((name, value(dom, n).replace("\r\n", "\n").replace('\n', "\r\n"))),
+        }
+    }
+    out
+}
+
+/// What following a link or sending a form asks for: an address and, for POST, a content type and body.
+pub type Request = (url::Url, Option<(String, Vec<u8>)>);
+
+/// The request that submitting a form makes. `None` if the form does not go anywhere.
+pub fn submission(dom: &Dom, form: NodeId, submitter: Option<NodeId>, base: &url::Url) -> Option<Request> {
+    let own = |over: &str, name: &str| {
+        submitter.and_then(|s| dom.element(s)).and_then(|e| e.attr(over)).or_else(|| dom.element(form)?.attr(name)).unwrap_or("").trim().to_string()
+    };
+    let method = own("formmethod", "method").to_ascii_lowercase();
+    if method == "dialog" {
+        return None;
+    }
+    let mut url = base.join(&own("formaction", "action")).ok()?;
+    let list = entries(dom, form, submitter);
+    if !matches!(url.scheme(), "http" | "https" | "file" | "data") {
+        return None;
+    }
+    if method != "post" {
+        url.set_query(None);
+        url.query_pairs_mut().extend_pairs(&list);
+        return Some((url, None));
+    }
+    Some((url, Some(match own("formenctype", "enctype").to_ascii_lowercase().as_str() {
+        "multipart/form-data" => {
+            let mark = "----browserformboundary7MA4YWxkTrZu0gW";
+            let safe = |s: &str| s.replace('"', "%22").replace('\r', "%0D").replace('\n', "%0A");
+            let mut body = String::new();
+            for (k, v) in &list {
+                body += &format!("--{mark}\r\nContent-Disposition: form-data; name=\"{}\"\r\n\r\n{v}\r\n", safe(k));
+            }
+            body += &format!("--{mark}--\r\n");
+            (format!("multipart/form-data; boundary={mark}"), body.into_bytes())
+        }
+        "text/plain" => ("text/plain".into(), list.iter().map(|(k, v)| format!("{k}={v}\r\n")).collect::<String>().into_bytes()),
+        _ => ("application/x-www-form-urlencoded".into(), url::form_urlencoded::Serializer::new(String::new()).extend_pairs(&list).finish().into_bytes()),
+    })))
+}
+
+/// Put a form's controls back as the document has them.
+pub fn reset(dom: &mut Dom, form: NodeId) {
+    for n in controls(dom, form) {
+        dom.values.remove(&n);
+        let options = if dom.tag(n) == "select" { options(dom, n) } else { Vec::new() };
+        for k in options.into_iter().chain([n]) {
+            if let NodeData::Element(e) = &mut dom.nodes[k].data {
+                e.checked = None;
             }
         }
     }

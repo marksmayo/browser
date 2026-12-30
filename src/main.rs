@@ -10,6 +10,7 @@ mod ext;
 mod font;
 mod forms;
 mod html;
+mod interact;
 mod js;
 mod layout;
 mod net;

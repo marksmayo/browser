@@ -52,6 +52,23 @@ pub struct Node {
     pub data: NodeData,
 }
 
+/// What the user is pointing at, pressing and typing into.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Ui {
+    pub hover: Option<NodeId>,
+    pub active: Option<NodeId>,
+    pub focus: Option<NodeId>,
+    /// The focus came from the keyboard, so it is shown.
+    pub ring: bool,
+    /// The caret in the focused text field and the other end of the selection, in characters.
+    pub caret: usize,
+    pub anchor: usize,
+    /// How far the focused field's text is scrolled.
+    pub scroll: (f32, f32),
+    /// The element the address's fragment names.
+    pub target: Option<NodeId>,
+}
+
 pub struct Dom {
     pub nodes: Vec<Node>,
     pub quirks: bool,
@@ -62,13 +79,14 @@ pub struct Dom {
     pub values: HashMap<NodeId, String>,
     /// Messages set with `setCustomValidity`.
     pub custom_errors: HashMap<NodeId, String>,
+    pub ui: Ui,
 }
 
 impl Dom {
     pub const ROOT: NodeId = 0;
 
     pub fn new() -> Dom {
-        Dom { nodes: vec![Node { parent: None, children: Vec::new(), data: NodeData::Document }], quirks: false, sheets: HashMap::new(), values: HashMap::new(), custom_errors: HashMap::new() }
+        Dom { nodes: vec![Node { parent: None, children: Vec::new(), data: NodeData::Document }], quirks: false, sheets: HashMap::new(), values: HashMap::new(), custom_errors: HashMap::new(), ui: Ui::default() }
     }
     pub fn create(&mut self, data: NodeData) -> NodeId {
         self.nodes.push(Node { parent: None, children: Vec::new(), data });
@@ -90,6 +108,17 @@ impl Dom {
         if let Some(p) = self.nodes[child].parent.take() {
             self.nodes[p].children.retain(|&c| c != child);
         }
+    }
+    /// Is `node` an ancestor of `inner`, or `inner` itself?
+    pub fn holds(&self, node: NodeId, inner: Option<NodeId>) -> bool {
+        let mut cur = inner;
+        while let Some(n) = cur {
+            if n == node {
+                return true;
+            }
+            cur = self.nodes[n].parent;
+        }
+        false
     }
     pub fn element(&self, id: NodeId) -> Option<&Element> {
         match &self.nodes[id].data {

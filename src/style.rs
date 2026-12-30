@@ -109,6 +109,8 @@ pub struct Style {
     pub overflow: Overflow,
     pub visibility: Visibility,
     pub pointer_events: bool,
+    /// Width, style, colour (`None` is the text's) and distance from the border box.
+    pub outline: (f32, BorderStyle, Option<Color>, f32),
     pub cursor: Cursor,
     pub list_style_type: ListType,
     pub list_style_inside: bool,
@@ -214,6 +216,7 @@ impl Style {
             overflow: Overflow::Visible,
             visibility: Visibility::Visible,
             pointer_events: true,
+            outline: (3.0, BorderStyle::None, None, 0.0),
             cursor: Cursor::Auto,
             list_style_type: ListType::Disc,
             list_style_inside: false,
@@ -442,6 +445,10 @@ fn copy_prop(st: &mut Style, from: &Style, prop: Prop) {
         Overflow => st.overflow = from.overflow,
         Visibility => st.visibility = from.visibility,
         PointerEvents => st.pointer_events = from.pointer_events,
+        OutlineWidth => st.outline.0 = from.outline.0,
+        OutlineStyle => st.outline.1 = from.outline.1,
+        OutlineColor => st.outline.2 = from.outline.2,
+        OutlineOffset => st.outline.3 = from.outline.3,
         Cursor => st.cursor = from.cursor,
         ListStyleType => st.list_style_type = from.list_style_type,
         ListStyleInside => st.list_style_inside = from.list_style_inside,
@@ -686,6 +693,10 @@ fn apply(st: &mut Style, parent: &Style, prop: Prop, val: &Val, cx: &Ctx) {
         (P::HeightFit, Val::Bool(b)) => st.height_fit = *b,
         (P::LineClamp, Val::Int(i)) => st.line_clamp = i.map(|n| n.max(0) as u32),
         (P::Overflow, Val::Overflow(o)) => st.overflow = *o,
+        (P::OutlineWidth, Val::Len(l)) => st.outline.0 = to_px(*l, em, cx),
+        (P::OutlineStyle, Val::BorderStyle(b)) => st.outline.1 = *b,
+        (P::OutlineColor, Val::Color(c)) => st.outline.2 = *c,
+        (P::OutlineOffset, Val::Len(l)) => st.outline.3 = to_px(*l, em, cx),
         (P::PointerEvents, Val::Bool(b)) => st.pointer_events = *b,
         (P::Visibility, Val::Visibility(v)) => st.visibility = *v,
         (P::Cursor, Val::Cursor(v)) => st.cursor = *v,
@@ -807,7 +818,7 @@ fn matches_compound(dom: &Dom, node: NodeId, e: &Element, c: &Compound) -> bool 
                     e.attr("type").is_some_and(|t| t.eq_ignore_ascii_case("checkbox") || t.eq_ignore_ascii_case("radio"))
                         && e.checked.unwrap_or(e.attr("checked").is_some())
                 }
-                "option" => e.checked.unwrap_or(e.attr("selected").is_some()),
+                "option" => crate::forms::selected(dom, node),
                 _ => false,
             },
             Pseudo::Valid | Pseudo::Invalid => match e.tag.as_str() {
@@ -834,6 +845,15 @@ fn matches_compound(dom: &Dom, node: NodeId, e: &Element, c: &Compound) -> bool 
             Pseudo::Enabled => {
                 matches!(e.tag.as_str(), "input" | "button" | "select" | "textarea" | "option") && e.attr("disabled").is_none()
             }
+            Pseudo::Always => true,
+            Pseudo::Hover => dom.ui.hover.is_some() && dom.holds(node, dom.ui.hover),
+            Pseudo::Active => dom.ui.active.is_some() && dom.holds(node, dom.ui.active),
+            Pseudo::Focus => dom.ui.focus == Some(node),
+            Pseudo::FocusVisible => dom.ui.focus == Some(node) && (dom.ui.ring || crate::forms::is_text_field(e)),
+            Pseudo::FocusWithin => dom.ui.focus.is_some() && dom.holds(node, dom.ui.focus),
+            Pseudo::Target => dom.ui.target == Some(node),
+            Pseudo::PlaceholderShown => e.attr("placeholder").is_some() && crate::forms::value(dom, node).is_empty(),
+            Pseudo::Open => e.attr("open").is_some() && matches!(e.tag.as_str(), "details" | "dialog"),
             Pseudo::Not(inner) => !matches_compound(dom, node, e, inner),
             Pseudo::Is(list, _) => list.iter().any(|s| s.pseudo_el == PseudoEl::None && matches(dom, node, s, s.compounds.len() - 1)),
             Pseudo::NotAny(list, _) => !list.iter().any(|s| matches(dom, node, s, s.compounds.len() - 1)),
@@ -999,7 +1019,11 @@ input[type=checkbox], input[type=radio] { border: 0; padding: 0; margin: 3px 3px
 input[type=submit], input[type=button], input[type=reset], button { border: 2px outset #767676;
         background-color: #efefef; padding: 1px 6px; text-align: center }
 input[type=image], input[type=file], input[type=range], input[type=color] { border: 0; padding: 0; background-color: transparent }
-textarea { white-space: pre-wrap; font-family: monospace; vertical-align: text-bottom }
+:focus-visible { outline: 2px solid #1a73e8 }
+input[type=search], input[type=text], input:not([type]) { cursor: text }
+summary, label { cursor: default }
+a:link { cursor: pointer }
+textarea { white-space: pre-wrap; cursor: text; font-family: monospace; vertical-align: text-bottom }
 fieldset { border: 2px groove #c0c0c0; padding: .35em .75em .625em; margin: 0 2px }
 iframe { border: 2px inset }
 "#;
@@ -1572,6 +1596,66 @@ pub struct Engine {
     pub has: HasDeps,
     /// How far a change to each name a selector mentions can reach (see `reach`).
     names: HashMap<String, u8>,
+    /// The parts of selectors that depend on what the user is doing (`:hover`, `:focus`) or on what
+    /// is in a form control, less those conditions, with how far a change reaches.
+    states: Vec<(Compound, u8)>,
+    /// Such a condition stands inside a `:has()`.
+    state_in_has: bool,
+}
+
+/// Does this depend on the state of the page rather than on the document?
+fn has_state(p: &Pseudo) -> bool {
+    match p {
+        Pseudo::Hover | Pseudo::Active | Pseudo::Focus | Pseudo::FocusVisible | Pseudo::FocusWithin | Pseudo::PlaceholderShown
+        | Pseudo::Valid | Pseudo::Invalid | Pseudo::InRange | Pseudo::OutOfRange | Pseudo::Checked => true,
+        Pseudo::Not(c) => c.pseudos.iter().any(has_state),
+        Pseudo::Is(l, _) | Pseudo::NotAny(l, _) => l.iter().any(|s| s.compounds.iter().any(|c| c.pseudos.iter().any(has_state))),
+        Pseudo::Has(l) => l.iter().any(|(_, s)| s.compounds.iter().any(|c| c.pseudos.iter().any(has_state))),
+        _ => false,
+    }
+}
+
+/// A compound without its state conditions: whatever matches the compound matches this.
+fn stateless(c: &Compound) -> Compound {
+    let mut out = c.clone();
+    out.pseudos = c
+        .pseudos
+        .iter()
+        .filter_map(|p| match p {
+            Pseudo::Is(l, n) if has_state(p) => Some(Pseudo::Is(
+                Rc::new(l.iter().map(|s| Selector { compounds: s.compounds.iter().map(stateless).collect(), ..s.clone() }).collect()),
+                *n,
+            )),
+            _ if has_state(p) => None,
+            _ => Some(p.clone()),
+        })
+        .collect();
+    out
+}
+
+fn note_states(states: &mut Vec<(Compound, u8)>, in_has: &mut bool, sel: &Selector, outer: u8) {
+    let last = sel.compounds.len() - 1;
+    for (i, c) in sel.compounds.iter().enumerate() {
+        if !c.pseudos.iter().any(has_state) {
+            continue;
+        }
+        let reach = if i == last {
+            REACH_SELF
+        } else if matches!(sel.combs[i], Comb::Next | Comb::Later) {
+            REACH_SIBLINGS
+        } else {
+            REACH_UNDER
+        }
+        .max(outer);
+        states.push((stateless(c), reach));
+        for p in &c.pseudos {
+            match p {
+                Pseudo::Is(l, _) | Pseudo::NotAny(l, _) => l.iter().filter(|s| s.compounds.len() > 1).for_each(|s| note_states(states, in_has, s, reach)),
+                Pseudo::Has(_) if has_state(p) => *in_has = true,
+                _ => {}
+            }
+        }
+    }
 }
 
 /// A change to a name restyles: only the element that carries it,
@@ -1617,6 +1701,7 @@ impl Engine {
         let mut index = Index::default();
         let mut has = HasDeps::default();
         let mut names = HashMap::new();
+        let (mut states, mut state_in_has) = (Vec::new(), false);
         let mut order = 0u64;
         let mut layers = Vec::new();
         let mut local_init = crate::cssx::Vars::new();
@@ -1630,6 +1715,7 @@ impl Engine {
             for sel in s.rules.iter().flat_map(|r| &r.selectors) {
                 has.selector(sel, false);
                 note_selector(&mut names, sel, 0);
+                note_states(&mut states, &mut state_in_has, sel, 0);
             }
             if i == 0 {
                 continue;
@@ -1650,7 +1736,7 @@ impl Engine {
         let mut root = Style::initial();
         root.vars = Rc::new(inherited_init.clone());
         let cx = Ctx { root_font: 16.0, vw, vh, local_init: Rc::new(local_init), inherited_init, local_names };
-        Engine { index, sheets, cx, root_style: Rc::new(root), sizes: CONTAINER_SIZES.with(|c| c.borrow().clone()), viewport: (vw, vh), has, names }
+        Engine { index, sheets, cx, root_style: Rc::new(root), sizes: CONTAINER_SIZES.with(|c| c.borrow().clone()), viewport: (vw, vh), has, names, states, state_in_has }
     }
 
     /// Was the engine built from exactly these sheets?
@@ -1699,6 +1785,38 @@ impl Engine {
                 self.restyle(dom, tree, c);
             }
         }
+    }
+
+    /// The user pointed at, pressed, focused or filled in these elements (or stopped). Style again
+    /// what that can change, and say whether anything was.
+    pub fn state_changed(&mut self, dom: &Dom, tree: &mut StyleTree, nodes: &[NodeId]) -> bool {
+        if self.state_in_has && !nodes.is_empty() {
+            *tree = self.compute_all(dom, Dom::ROOT);
+            return true;
+        }
+        let mut any = false;
+        for &n in nodes {
+            let Some(e) = dom.element(n) else { continue };
+            let reach = self.states.iter().filter(|(c, _)| matches_compound(dom, n, e, c)).map(|(_, r)| *r).max();
+            match reach {
+                None => continue,
+                Some(REACH_SELF) => {
+                    let old = tree.styles.get(n).cloned().flatten();
+                    let pseudos = (tree.before.get(&n).cloned(), tree.after.get(&n).cloned());
+                    self.restyle(dom, tree, n);
+                    any |= old != tree.styles.get(n).cloned().flatten() || pseudos != (tree.before.get(&n).cloned(), tree.after.get(&n).cloned());
+                }
+                Some(r) => {
+                    let top = if r == REACH_UNDER { n } else { parent_element(dom, n).unwrap_or(n) };
+                    tree.forget(dom, top, true);
+                    any = true;
+                }
+            }
+        }
+        if any {
+            self.fill(dom, tree, Dom::ROOT);
+        }
+        any
     }
 
     pub fn empty_tree(dom: &Dom) -> StyleTree {

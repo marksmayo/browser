@@ -56,9 +56,8 @@ password-manager content script) plus per-API unit tests.
 
 ### JavaScript and DOM
 - Each tab's page runs on its own thread, so the window never waits for a page. Left: stopping a
-  load that is under way (a new address waits for the running script to finish), hit testing that
-  knows about sticky and fixed boxes, hover and focus events, typing into form fields, `mousemove`,
-  frames having their own timers.
+  load that is under way (a new address waits for the running script to finish), `wheel`, touch and
+  drag events, frames having their own timers.
 - Scripts that add scripts or fetch still block that page's thread: make both asynchronous.
 - Wrapper objects and removed nodes are never freed: add collection for both.
 - Live collections recompute on any tree change: cache per collection and invalidate narrowly.
@@ -73,7 +72,9 @@ password-manager content script) plus per-API unit tests.
 - WebAssembly (Boa has none: needs an interpreter such as `wasmi` behind a `WebAssembly` object).
 - A JIT compiler is a medal-table event we do not plan to win soon; see Speed above.
 - Frames: each frame should get its own global object; frames should be drawn.
-- Forms: typing, focus, selection, validation, submission (GET and POST).
+- Forms (`src/interact.rs`): done are typing, selection, clipboard, undo, lists, focus by mouse and
+  Tab, validation, and sending by GET and POST. Left: `contenteditable`, date, colour and file
+  pickers, sliders, input methods for composed text, messages for invalid fields, a blinking caret.
 
 ### HTML
 - Finish the HTML5 tree builder: adoption agency algorithm, foster parenting, `<template>`,
@@ -85,28 +86,27 @@ password-manager content script) plus per-API unit tests.
 ### CSS and layout
 - Done: flexbox, grid (explicit placement, areas by line, auto placement), custom properties,
   `calc()`, `@layer`, `@supports`, nesting, container queries, `:is()` / `:where()` / `:has()`,
-  rounded corners, box shadows, gradients, opacity, masks, `clip` and `clip-path: inset()`,
+  `@property`, rounded corners, outlines, box shadows, all gradient kinds, layered backgrounds,
+  opacity, masks, 2D transforms, filters, `backdrop-filter`, blend modes, web fonts,
+  `:hover` / `:focus` / `:active`, `clip` and `clip-path: inset()`,
   sticky positioning, `line-clamp`, `text-overflow`, `display: contents`, logical properties.
 - Styles for scripts are computed on demand and redone only where a change can reach. Left: the
   same for layout (a script that asks for a rectangle still lays the whole page out), and for
   insertions and removals when a sheet uses `:has()` with structural pseudo-classes.
-- `:hover`, `:focus`, `:active`, `:visited`.
+- `:visited`, `::first-line`, `::first-letter`, `::placeholder`, `::selection`, `::marker`.
 - Counters (`counter-reset`, `counter-increment`, `counter()` in generated content).
-- Fixed boxes that stay put while the window scrolls; conic gradients; registered custom
-  properties (`@property`).
-- Transforms other than translation (rotate, scale, skew, matrix, 3D).
+- Transforms with real depth: 3D ones are flattened, with no `perspective`.
 - Grid: named areas, `minmax()` and `auto-fit` audit, subgrid.
 - Collapsed table borders, fixed table layout, `caption-side`.
-- `background-size` audit, multiple backgrounds, `outline`, `clip-path` shapes other than `inset()`.
-- Transitions, animations (`@keyframes`), filters, `backdrop-filter`, blend modes.
+- `clip-path` shapes other than `inset()`; `border-image`; several mask layers.
+- Transitions and animations (`@keyframes`).
 - Multi-column layout, `overflow: scroll` with real scrolling boxes.
 - Media queries re-evaluated on resize; print styles.
 
 ### Text
-- Web fonts (`@font-face`, WOFF and WOFF2): the largest remaining difference on most sites, since
-  text set in a system font wraps differently. Font fallback across scripts.
+- Colour fonts (emoji are drawn in one colour), `font-feature-settings`, `font-display`.
 - Shaping for complex scripts, bidirectional text, hyphenation, justification quality.
-- Text selection, copy, find in page.
+- Selecting and copying page text, find in page (text fields have both already).
 
 ### Graphics and media
 - Done: PNG, JPEG, WebP, GIF (first frame), SVG (inline and as images; paths, basic shapes,
@@ -126,8 +126,10 @@ password-manager content script) plus per-API unit tests.
 - Device APIs (WebUSB, Web Serial, Web Bluetooth): last, and only behind a permission prompt.
 
 ## 4. Browser features
+- Pages are drawn at one pixel per CSS pixel: draw them at the display's scale, and add page zoom
+  (the same mechanism).
 - Session restore, persistent history, bookmarks bar, downloads list, settings page.
-- Context menus, drag and drop of tabs, pinned tabs, tab search, zoom, full screen, print to PDF.
+- Context menus, drag and drop of tabs, pinned tabs, tab search, full screen, print to PDF.
 - Private windows; profiles; password store; sync across devices.
 - Reader mode; tracker blocking on by default (shares the request hook extensions need);
   installable web apps (needs service workers and a manifest reader).

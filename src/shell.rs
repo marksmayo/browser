@@ -119,6 +119,10 @@ struct App {
     selected: bool,
     mods: ModifiersState,
     cursor: (f32, f32),
+    /// When and where on the page the button last went down, and how many times in a row.
+    last_press: Option<(std::time::Instant, (f32, f32), u32)>,
+    /// The button went down on the page and is still down.
+    pressing: bool,
     hover: Hit,
     status: Option<String>,
     scale: f32,
@@ -375,12 +379,22 @@ impl App {
                     }
                 }
             }
-            Note::Link(link) => {
+            Note::OpenTab(url) => {
+                self.tabs.push(Tab::new(&self.wake));
+                let k = self.tabs.len() - 1;
+                self.load_tab(k, url, true);
+            }
+            Note::WheelUnhandled(dy) => {
+                if active {
+                    self.scroll_by(dy);
+                }
+            }
+            Note::Link(link, cursor) => {
                 self.tabs[i].link = link;
                 if active && self.hover == Hit::Page {
                     let link = self.tabs[i].link.as_ref().map(|u| u.to_string());
                     if let Some(w) = &self.window {
-                        w.set_cursor(if link.is_some() { CursorIcon::Pointer } else { CursorIcon::Default });
+                        w.set_cursor(cursor_icon(cursor));
                     }
                     self.status = link;
                 }
@@ -466,6 +480,13 @@ impl App {
         }
         self.active = i;
         self.send_view(i);
+    }
+
+    /// The modifier keys held, as page threads take them.
+    fn held(&self) -> u32 {
+        use crate::interact::{ALT, CTRL, SHIFT};
+        let on = |b: bool, v: u32| if b { v } else { 0 };
+        on(self.mods.shift_key(), SHIFT) | on(self.mods.control_key() || self.mods.super_key(), CTRL) | on(self.mods.alt_key(), ALT)
     }
 
     fn new_tab(&mut self) {
@@ -797,9 +818,14 @@ impl ApplicationHandler for App {
                     MouseScrollDelta::LineDelta(_, y) => -y * 100.0,
                     MouseScrollDelta::PixelDelta(p) => -p.y as f32,
                 };
-                self.scroll_by(dy);
+                if self.hover == Hit::Page {
+                    self.tabs[self.active].remote.send(Cmd::Wheel(dy));
+                } else {
+                    self.scroll_by(dy);
+                }
             }
             WindowEvent::CursorLeft { .. } => {
+                self.tabs[self.active].remote.send(Cmd::Leave);
                 if self.hover != Hit::None || self.status.is_some() {
                     self.hover = Hit::None;
                     self.status = None;
@@ -811,20 +837,22 @@ impl ApplicationHandler for App {
                 let hit = self.hit(self.cursor.0, self.cursor.1);
                 let top = self.chrome();
                 let tab = &mut self.tabs[self.active];
-                if hit == Hit::Page {
+                if hit == Hit::Page || self.pressing {
                     // The page thread answers with the link there, if any.
                     tab.remote.send(Cmd::Hover(self.cursor.0, self.cursor.1 - top + tab.scroll));
                 } else {
+                    if self.hover == Hit::Page {
+                        tab.remote.send(Cmd::Leave);
+                    }
                     tab.link = None;
                 }
                 let link = tab.link.clone();
                 let status = link.as_ref().map(|u| u.to_string());
                 if let Some(w) = &self.window {
-                    w.set_cursor(match hit {
-                        Hit::Address => CursorIcon::Text,
-                        Hit::Page if link.is_some() => CursorIcon::Pointer,
-                        _ => CursorIcon::Default,
-                    });
+                    // Over the page, the page thread says what the pointer looks like.
+                    if hit != Hit::Page {
+                        w.set_cursor(if hit == Hit::Address { CursorIcon::Text } else { CursorIcon::Default });
+                    }
                 }
                 if hit != self.hover || status != self.status {
                     self.hover = hit;
@@ -856,11 +884,27 @@ impl ApplicationHandler for App {
                         let top = self.chrome();
                         let at = (self.cursor.0, self.cursor.1 - top + self.tabs[self.active].scroll);
                         // The page's scripts see the click first; a link is followed if they let it be.
-                        self.tabs[self.active].remote.send(Cmd::Click(at.0, at.1));
+                        let now = std::time::Instant::now();
+                        let again = self.last_press.is_some_and(|(t, p, _)| now - t < std::time::Duration::from_millis(500) && (p.0 - at.0).abs() < 4.0 && (p.1 - at.1).abs() < 4.0);
+                        let clicks = if again { self.last_press.map_or(1, |p| p.2 + 1) } else { 1 };
+                        self.last_press = Some((now, at, clicks));
+                        self.pressing = true;
+                        let cmd = if self.mods.control_key() { Cmd::OpenAside(at.0, at.1) } else { Cmd::Press { x: at.0, y: at.1, clicks } };
+                        self.tabs[self.active].remote.send(cmd);
                         self.redraw();
+                    }
+                    (MouseButton::Middle, Hit::Page) => {
+                        let y = self.cursor.1 - self.chrome() + self.tabs[self.active].scroll;
+                        self.tabs[self.active].remote.send(Cmd::OpenAside(self.cursor.0, y));
                     }
                     _ => {}
                 }
+            }
+            WindowEvent::MouseInput { state: ElementState::Released, button: MouseButton::Left, .. } if self.pressing => {
+                self.pressing = false;
+                let y = self.cursor.1 - self.chrome() + self.tabs[self.active].scroll;
+                let clicks = self.last_press.map_or(1, |p| p.2);
+                self.tabs[self.active].remote.send(Cmd::Release { x: self.cursor.0, y, clicks });
             }
             WindowEvent::KeyboardInput { event, .. } if event.state == ElementState::Pressed => {
                 let ctrl = self.mods.control_key() || self.mods.super_key();
@@ -903,13 +947,16 @@ impl ApplicationHandler for App {
                         }
                     }
                     // Keys go to the page first; what it leaves alone comes back for the window to act on.
-                    k if !ctrl && !alt => self.tabs[self.active].remote.send(Cmd::Key { name: key_name(k), down: true }),
-                    _ => {}
+                    k => {
+                        let text = event.text.as_ref().map(|t| t.to_string()).unwrap_or_default();
+                        let mods = self.held();
+                        self.tabs[self.active].remote.send(Cmd::Key { name: key_name(k), text, mods, down: true });
+                    }
                 }
                 self.redraw();
             }
             WindowEvent::KeyboardInput { event, .. } if !self.editing => {
-                self.tabs[self.active].remote.send(Cmd::Key { name: key_name(&event.logical_key), down: false });
+                self.tabs[self.active].remote.send(Cmd::Key { name: key_name(&event.logical_key), text: String::new(), mods: self.held(), down: false });
             }
             _ => {}
         }
@@ -927,6 +974,35 @@ impl ApplicationHandler for App {
         } else {
             el.set_control_flow(ControlFlow::Wait);
         }
+    }
+}
+
+fn cursor_icon(c: crate::css::Cursor) -> CursorIcon {
+    use crate::css::Cursor as C;
+    match c {
+        C::Pointer => CursorIcon::Pointer,
+        C::Text => CursorIcon::Text,
+        C::VerticalText => CursorIcon::VerticalText,
+        C::Help => CursorIcon::Help,
+        C::Progress => CursorIcon::Progress,
+        C::Wait => CursorIcon::Wait,
+        C::Cell => CursorIcon::Cell,
+        C::Crosshair => CursorIcon::Crosshair,
+        C::Move => CursorIcon::Move,
+        C::NoDrop => CursorIcon::NoDrop,
+        C::NotAllowed => CursorIcon::NotAllowed,
+        C::Grab => CursorIcon::Grab,
+        C::Grabbing => CursorIcon::Grabbing,
+        C::EwResize | C::EResize | C::WResize => CursorIcon::EwResize,
+        C::NsResize | C::NResize | C::SResize => CursorIcon::NsResize,
+        C::NeswResize | C::NeResize | C::SwResize => CursorIcon::NeswResize,
+        C::NwseResize | C::NwResize | C::SeResize => CursorIcon::NwseResize,
+        C::ColResize => CursorIcon::ColResize,
+        C::RowResize => CursorIcon::RowResize,
+        C::AllScroll => CursorIcon::AllScroll,
+        C::ZoomIn => CursorIcon::ZoomIn,
+        C::ZoomOut => CursorIcon::ZoomOut,
+        _ => CursorIcon::Default,
     }
 }
 
@@ -959,6 +1035,8 @@ fn new_app(url: Url, size: (u32, u32), wake: Wake, live: bool) -> App {
         selected: false,
         mods: ModifiersState::empty(),
         cursor: (0.0, 0.0),
+        last_press: None,
+        pressing: false,
         hover: Hit::None,
         status: None,
         scale: 1.0,

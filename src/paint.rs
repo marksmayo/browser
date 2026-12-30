@@ -896,6 +896,23 @@ impl<'a> Painter<'a> {
                 self.borders(st, bb, b.b, (true, true));
             }
         }
+        let (ow, os, oc, off) = st.outline;
+        if ow > 0.0 && !matches!(os, BorderStyle::None | BorderStyle::Hidden) {
+            let by = off + ow;
+            let r = (on_canvas.0 - by, on_canvas.1 - by, on_canvas.2 + by, on_canvas.3 + by);
+            self.canvas.stroke_rrect(r, radii.map(|v| if v > 0.0 { (v + by).max(0.0) } else { 0.0 }), [ow; 4], [oc.unwrap_or(st.color); 4]);
+        }
+        if let Some(f) = &b.field {
+            let old = self.canvas.set_clip(on_canvas.0 + b.b[3], on_canvas.1 + b.b[0], on_canvas.2 - b.b[1], on_canvas.3 - b.b[2]);
+            for r in &f.selected {
+                self.canvas.fill_rect(r.0 + self.ox, r.1 + self.oy, r.2 + self.ox, r.3 + self.oy, Color::rgb(173, 206, 250));
+            }
+            if f.selected.is_empty() {
+                let x = (f.caret.0 + self.ox).round();
+                self.canvas.fill_rect(x, f.caret.1 + self.oy, x + 1.0, f.caret.1 + f.caret.2 + self.oy, st.color);
+            }
+            self.canvas.restore_clip(old);
+        }
         match &b.kind {
             Kind::Replaced(Replaced::Image(Some(img))) => {
                 // object-fit: where the image goes inside the content box; what falls outside is clipped.

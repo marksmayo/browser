@@ -23,6 +23,8 @@ impl Resource {
 #[derive(Default)]
 pub struct Net {
     /// How long a request may take, when shorter than usual.
+    /// The next fetch is a page asked for by sending a form: its content type and body.
+    pub post: Option<(String, Vec<u8>)>,
     pub patience: Option<Duration>,
     /// Responses fetched ahead of time (see `prefetch`), each handed out once.
     pub warm: std::collections::HashMap<String, Resource>,
@@ -143,6 +145,9 @@ fn percent_decode(s: &str) -> Vec<u8> {
 
 impl Net {
     pub fn fetch(&mut self, url: &Url) -> Result<Resource, String> {
+        if let Some((kind, body)) = self.post.take() {
+            return self.request(url, "POST", &[("Content-Type".into(), kind)], Some(&body));
+        }
         self.request(url, "GET", &[], None)
     }
 

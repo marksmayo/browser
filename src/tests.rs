@@ -394,7 +394,7 @@ fn live_page_runs_timers_and_input() {
     assert_eq!(page.dom.element(body).unwrap().attr("data-y"), Some("120"));
     assert_eq!(page.pending_scroll, Some(7.0));
     page.input(&mut net, &mut fonts, "keydown", None, "x", 800.0, 600.0);
-    assert_eq!(page.pending_nav.as_ref().map(|u| u.as_str()), Some("https://example.com/next"));
+    assert_eq!(page.pending_nav.as_ref().map(|u| u.0.as_str()), Some("https://example.com/next"));
 }
 
 /// A zip archive with stored (uncompressed) entries.
@@ -581,4 +581,141 @@ fn transforms_move_where_a_box_shows() {
     let id = |n: Option<usize>| n.and_then(|n| page.dom.element(n)).and_then(|e| e.id.clone());
     assert_eq!(id(crate::layout::hit(root, 45.0, 15.0, 0.0)).as_deref(), Some("b"));
     assert_eq!(id(crate::layout::hit(root, 190.0, 90.0, 0.0)).as_deref(), Some("a"));
+}
+
+/// A page with a pointer and a keyboard.
+struct Hands {
+    net: crate::net::Net,
+    fonts: crate::font::Fonts,
+    page: Page,
+}
+
+impl Hands {
+    fn on(html: &str) -> Hands {
+        let (mut net, mut fonts) = (crate::net::Net::default(), crate::font::Fonts::new());
+        let url = url::Url::parse("http://site.example/dir/page").unwrap();
+        let page = Page::build(&url, html, &mut net, &mut fonts, 800.0, 600.0, true);
+        Hands { net, fonts, page }
+    }
+    fn id(&self, id: &str) -> usize {
+        self.page.dom.descendants(crate::dom::Dom::ROOT).into_iter().find(|&n| self.page.dom.element(n).is_some_and(|e| e.id.as_deref() == Some(id))).unwrap()
+    }
+    fn middle(&mut self, id: &str) -> (f32, f32) {
+        self.page.layout(&mut self.net, &mut self.fonts, 800.0, 600.0);
+        let [r, _] = crate::layout::rect_of(self.page.root.as_ref().unwrap(), &self.page.dom, self.id(id)).unwrap();
+        ((r.0 + r.2) / 2.0, (r.1 + r.3) / 2.0)
+    }
+    fn click(&mut self, id: &str) {
+        let (x, y) = self.middle(id);
+        self.page.pointer_down(&mut self.net, &mut self.fonts, x, y, 1);
+        self.page.pointer_up(&mut self.net, &mut self.fonts, x, y, 1);
+    }
+    fn over(&mut self, id: &str) {
+        let (x, y) = self.middle(id);
+        self.page.pointer_move(&mut self.net, &mut self.fonts, x, y);
+    }
+    fn key(&mut self, name: &str, mods: u32) -> bool {
+        let text = if name.chars().count() == 1 { name } else { "" };
+        let used = self.page.key(&mut self.net, &mut self.fonts, name, text, mods, true);
+        self.page.key(&mut self.net, &mut self.fonts, name, "", mods, false);
+        used
+    }
+    fn type_in(&mut self, text: &str) {
+        for c in text.chars() {
+            self.key(&c.to_string(), 0);
+        }
+    }
+    fn color(&mut self, id: &str) -> (u8, u8, u8) {
+        self.page.layout(&mut self.net, &mut self.fonts, 800.0, 600.0);
+        let n = self.id(id);
+        let c = self.page.styles.as_ref().unwrap().styles[n].as_ref().unwrap().color;
+        (c.r, c.g, c.b)
+    }
+    fn text(&self, id: &str) -> String {
+        self.page.dom.text_content(self.id(id))
+    }
+}
+
+const FORM: &str = "<!DOCTYPE html><style>#h{color:rgb(1,1,1)} #w:hover #h{color:rgb(2,2,2)} input:focus + #n{color:rgb(3,3,3)} label:hover{color:rgb(4,4,4)}</style>\
+    <div id=w style='width:200px'><p id=h>hover</p></div>\
+    <form action='/search?old=1' id=f><input name=q id=q value=ab><i id=n>next</i><textarea name=t id=t></textarea><input type=checkbox name=c id=c><label id=l for=c>label</label>\
+    <input type=radio name=r value=1 id=r1 checked><input type=radio name=r value=2 id=r2><select name=s id=s><option>one<option value=2>two<option>three</select><input type=hidden name=k value='x y'>\
+    <button name=go value=1 id=b>Go</button></form><details id=d><summary id=su>more</summary><p id=in>inside</p></details><a href='#h' id=a>up</a>";
+
+#[test]
+fn a_page_without_scripts_takes_input() {
+    let mut p = Hands::on(FORM);
+    assert!(!p.page.is_live());
+    // Hovering restyles what a rule reaches from the hovered element, and leaving undoes it.
+    assert_eq!(p.color("h"), (1, 1, 1));
+    p.over("h");
+    assert_eq!(p.color("h"), (2, 2, 2));
+    p.over("l");
+    assert_eq!((p.color("h"), p.color("l")), ((1, 1, 1), (4, 4, 4)));
+    // Typing: the caret goes where the click was, then the keyboard moves it.
+    p.click("q");
+    assert_eq!(p.color("n"), (3, 3, 3));
+    p.key("End", 0);
+    p.type_in("cd");
+    p.key("ArrowLeft", 0);
+    p.key("ArrowLeft", crate::interact::SHIFT);
+    p.type_in("X");
+    let value = |p: &Hands, id: &str| crate::forms::value(&p.page.dom, p.id(id));
+    assert_eq!(value(&p, "q"), "abXd");
+    p.key("z", crate::interact::CTRL);
+    p.key("z", crate::interact::CTRL);
+    assert_eq!(value(&p, "q"), "ab");
+    p.key("a", crate::interact::CTRL);
+    p.key("c", crate::interact::CTRL);
+    p.key("Tab", 0);
+    assert_eq!(p.page.dom.ui.focus, Some(p.id("t")));
+    p.key("v", crate::interact::CTRL);
+    p.key("Enter", 0);
+    p.type_in("z&");
+    p.key("ArrowUp", 0);
+    p.key("Delete", 0);
+    assert_eq!(value(&p, "t"), "abz&");
+    // A label works its checkbox; radio buttons go one at a time; a list opens and is chosen from.
+    p.click("l");
+    p.click("r2");
+    p.click("s");
+    p.key("ArrowDown", 0);
+    p.key("Enter", 0);
+    assert_eq!(value(&p, "s"), "2");
+    p.click("b");
+    let (url, body) = p.page.pending_nav.take().unwrap();
+    assert_eq!((url.as_str(), body), ("http://site.example/search?q=ab&t=abz%26&c=on&r=2&s=2&k=x+y&go=1", None));
+    p.click("su");
+    assert!(p.middle("in").1 > 0.0);
+    p.click("a");
+    assert_eq!(p.page.url.fragment(), Some("h"));
+    assert!(p.page.pending_nav.is_none());
+    assert!(!p.key("PageDown", 0));
+}
+
+#[test]
+fn scripts_hear_about_input() {
+    let mut p = Hands::on(&format!("{FORM}<pre id=log></pre><script>
+        var log = document.getElementById('log'), $ = function (i) {{ return document.getElementById(i); }};
+        function note(e) {{ log.textContent += e.type + (e.data ? '=' + e.data : '') + '@' + (e.target.id || e.target.nodeName) + ' '; }}
+        ['focus', 'blur', 'beforeinput', 'input', 'change', 'submit'].forEach(function (t) {{ $('f').addEventListener(t, note, true); }});
+        $('q').addEventListener('keydown', function (e) {{ if (e.key === 'x') e.preventDefault(); }});
+        $('w').addEventListener('mouseenter', note); $('w').addEventListener('mouseleave', note);
+        </script>"));
+    assert!(p.page.is_live());
+    p.over("h");
+    p.over("l");
+    p.click("q");
+    p.key("End", 0);
+    p.type_in("xy");
+    p.click("c");
+    assert_eq!(p.text("log"), "mouseenter@w mouseleave@w focus@q beforeinput=y@q input=y@q change@q blur@q focus@c input@c change@c ");
+    p.click("b");
+    assert!(p.text("log").ends_with("blur@c focus@b submit@f "));
+    assert_eq!(p.page.pending_nav.take().unwrap().0.as_str(), "http://site.example/search?q=aby&t=&c=on&r=1&s=one&k=x+y&go=1");
+    // POST carries a body.
+    p.page.js_eval("document.getElementById('f').method = 'post'; document.getElementById('f').submit()", &mut p.net, &mut p.fonts);
+    let (url, body) = p.page.pending_nav.take().unwrap();
+    assert_eq!(url.as_str(), "http://site.example/search?old=1");
+    assert_eq!(String::from_utf8(body.unwrap().1).unwrap(), "q=aby&t=&c=on&r=1&s=one&k=x+y");
 }

@@ -2,7 +2,7 @@
 (function (g) {
   const N = {};
   for (const k of ['type', 'name', 'parent', 'children', 'data', 'setData', 'text', 'getAttr', 'setAttr', 'removeAttr', 'attrNames',
-    'create', 'insert', 'remove', 'clone', 'parse', 'serialize', 'query', 'matches', 'log', 'now', 'env', 'resolve', 'fetch', 'computed', 'loadDoc', 'checked', 'setChecked', 'doctype', 'ns', 'parseDoc', 'setSheet', 'navigate', 'scrollTo', 'extGet', 'extSet', 'value', 'setValue', 'resetValue', 'validity', 'custom', 'setCustom', 'rect', 'urlParse', 'random', 'digest', 'storeGet', 'storeSet', 'setUrl', 'historyGo', 'media', 'cssSupports']) {
+    'create', 'insert', 'remove', 'clone', 'parse', 'serialize', 'query', 'matches', 'log', 'now', 'env', 'resolve', 'fetch', 'computed', 'loadDoc', 'checked', 'setChecked', 'doctype', 'ns', 'parseDoc', 'setSheet', 'navigate', 'scrollTo', 'extGet', 'extSet', 'value', 'setValue', 'resetValue', 'validity', 'custom', 'setCustom', 'rect', 'urlParse', 'random', 'digest', 'storeGet', 'storeSet', 'setUrl', 'historyGo', 'media', 'cssSupports', 'activation', 'submit', 'focus', 'selection', 'setSelection', 'selected', 'select']) {
     N[k] = g['__' + k];
     try { delete g['__' + k]; } catch (e) { /* stays as a harmless global */ }
   }
@@ -846,14 +846,16 @@
       if (input === 'checkbox') this.checked = !was; else if (input === 'radio') this.checked = true;
       const go = dispatch(this, new MouseEvent('click', { bubbles: true, cancelable: true, view: g }));
       if (!go) { if (was !== null) this.checked = was; return; }
-      const submits = (input === 'submit' || input === 'image') || (this.localName === 'button' && this.type === 'submit');
-      const form = submits ? up(this, 'form') : null;
-      if (form) dispatch(form, new Event('submit', { bubbles: true, cancelable: true }));
-      else if (input === 'reset' && up(this, 'form')) up(this, 'form').reset();
+      if (was !== null && was !== this.checked) changed(this);
+      activate(this);
     }
-    focus() { document._active = this; }
-    blur() { if (document._active === this) document._active = null; }
-    scrollIntoView() {}
+    focus(o) { if (focusable(this)) moveFocus(this); }
+    blur() { if (document._active === this) moveFocus(null); }
+    scrollIntoView(o) {
+      const r = this.getBoundingClientRect(), h = g.innerHeight, block = (o && o.block) || (o === false ? 'end' : 'start');
+      if (block === 'nearest' && r.top >= 0 && r.bottom <= h) return;
+      N.scrollTo(g.scrollY + (block === 'center' ? r.top - (h - r.height) / 2 : block === 'end' || (block === 'nearest' && r.bottom > h) ? r.bottom - h : r.top));
+    }
   }
   mixin(Element, Object.assign({}, ParentNode, SiblingGetters), Object.assign({}, ParentMethods, ChildMethods));
   Element.prototype.webkitMatchesSelector = Element.prototype.matches;
@@ -985,17 +987,10 @@
   });
   Object.defineProperty(ifaces.HTMLOptionElement.prototype, 'selected', {
     get() {
-      if (this._selected !== undefined) return this._selected;
-      if (this.hasAttribute('selected')) return true;
-      const s = up(this, 'select');
-      if (!s || s.multiple) return false;
-      const opts = within(s, 'option');
-      return !opts.some((o) => o._selected || o.hasAttribute('selected')) && opts[0] === this;
+      return N.selected(this[ID]);
     },
     set(v) {
-      const s = up(this, 'select');
-      if (v && s && !s.multiple) for (const o of within(s, 'option')) def(o, '_selected', false);
-      def(this, '_selected', !!v);
+      N.select(this[ID], !!v); ver++;
     }, configurable: true, enumerable: true,
   });
   own('HTMLSelectElement', {
@@ -1008,17 +1003,24 @@
   });
   Object.defineProperty(ifaces.HTMLSelectElement.prototype, 'selectedIndex', {
     get() { return within(this, 'option').findIndex((o) => o.selected); },
-    set(i) { within(this, 'option').forEach((o, at) => { def(o, '_selected', at === i); }); }, configurable: true, enumerable: true,
+    set(i) { within(this, 'option').forEach((o, at) => { N.select(o[ID], at === i); }); }, configurable: true, enumerable: true,
   });
   Object.defineProperty(ifaces.HTMLSelectElement.prototype, 'value', {
     get() { const o = within(this, 'option').find((o) => o.selected); return o ? o.value : ''; },
-    set(v) { within(this, 'option').forEach((o) => { def(o, '_selected', o.value === String(v)); }); }, configurable: true, enumerable: true,
+    set(v) { within(this, 'option').forEach((o) => { N.select(o[ID], o.value === String(v)); }); }, configurable: true, enumerable: true,
   });
   own('HTMLFormElement', {
     elements() { if (!this._elements) def(this, '_elements', live(() => within(this, 'input,button,select,textarea,fieldset,object'), HTMLCollection.prototype, byName)); return this._elements; },
     length() { return this.elements.length; },
   }, {
-    submit() {}, reset() { for (const e of this.elements) N.resetValue(e[ID]); for (const o of within(this, 'option')) delete o._selected; ver++; },
+    submit() { N.submit(this[ID], null); },
+    requestSubmit(by) { submitForm(this, by || null); },
+    reset() {
+      if (!dispatch(this, new Event('reset', { bubbles: true, cancelable: true }))) return;
+      for (const e of this.elements) N.resetValue(e[ID]);
+      for (const o of within(this, 'option')) N.resetValue(o[ID]);
+      ver++;
+    },
   });
   own('HTMLLabelElement', { control() { const f = this.htmlFor; return f ? document.getElementById(f) : this.querySelector('input,button,select,textarea'); } });
   own('HTMLAnchorElement', {
@@ -1225,6 +1227,7 @@
     if (!isNaN(max) && v > max) v = base + Math.floor((max - base) / size) * size;
     el.value = fromNumber(type, +v.toPrecision(15));
   }
+  const setSel = (el, s) => { def(el, '_sel', s); N.setSelection(el[ID], s[0], s[1]); };
   class FileList { constructor() { this.length = 0; } item() { return null; } *[Symbol.iterator]() {} }
   own('HTMLInputElement', {
     list() { const id = N.getAttr(this[ID], 'list'); const el = id === null ? null : document.getElementById(id); return el && el.localName === 'datalist' ? el : null; },
@@ -1232,22 +1235,22 @@
   }, {
     stepUp(n) { step(this, n, 1); },
     stepDown(n) { step(this, n, -1); },
-    select() { if (TEXT_TYPES.test(this.type)) def(this, '_sel', [0, this.value.length, 'none']); },
+    select() { if (this.localName === 'textarea' || TEXT_TYPES.test(this.type)) { this.focus(); setSel(this, [0, this.value.length, 'none']); } },
     setSelectionRange(start, end, dir) {
       if (!TEXT_TYPES.test(this.type)) fail('InvalidStateError');
       const len = this.value.length;
       end = Math.min(end >>> 0, len); start = Math.min(start >>> 0, end);
-      def(this, '_sel', [start, end, dir === 'forward' || dir === 'backward' ? dir : 'none']);
+      setSel(this, [start, end, dir === 'forward' || dir === 'backward' ? dir : 'none']);
     },
   });
   const selection = (i) => ({
-    get() { if (this.localName === 'input' && !TEXT_TYPES.test(this.type)) return null; const len = this.value.length; return this._sel ? (i === 2 ? this._sel[2] : Math.min(this._sel[i], len)) : (i === 2 ? 'none' : len); },
+    get() { if (this.localName === 'input' && !TEXT_TYPES.test(this.type)) return null; const now = i < 2 ? N.selection(this[ID]) : null; if (now) return now[i]; const len = this.value.length; return this._sel ? (i === 2 ? this._sel[2] : Math.min(this._sel[i], len)) : (i === 2 ? 'none' : len); },
     set(v) {
       if (this.localName === 'input' && !TEXT_TYPES.test(this.type)) fail('InvalidStateError');
-      const len = this.value.length, s = this._sel ? this._sel.slice() : [len, len, 'none'];
+      const now = N.selection(this[ID]), len = this.value.length, s = now ? [now[0], now[1], 'none'] : this._sel ? this._sel.slice() : [len, len, 'none'];
       s[i] = i === 2 ? (v === 'forward' || v === 'backward' ? v : 'none') : Math.min(v >>> 0, len);
       if (s[0] > s[1]) s[i === 0 ? 1 : 0] = s[i];
-      def(this, '_sel', s);
+      setSel(this, s);
     }, configurable: true, enumerable: true,
   });
   for (const c of ['HTMLInputElement', 'HTMLTextAreaElement']) {
@@ -1256,7 +1259,7 @@
   def(ifaces.HTMLTextAreaElement.prototype, 'select', ifaces.HTMLInputElement.prototype.select);
   def(ifaces.HTMLTextAreaElement.prototype, 'setSelectionRange', function (start, end, dir) {
     const len = this.value.length; end = Math.min(end >>> 0, len); start = Math.min(start >>> 0, end);
-    def(this, '_sel', [start, end, dir === 'forward' || dir === 'backward' ? dir : 'none']);
+    setSel(this, [start, end, dir === 'forward' || dir === 'backward' ? dir : 'none']);
   });
   Object.defineProperty(ifaces.HTMLInputElement.prototype, 'valueAsNumber', {
     get() { return toNumber(this.type, this.value); },
@@ -2177,7 +2180,46 @@
   };
   const KEY_CODES = { Enter: 13, Escape: 27, ' ': 32, ArrowLeft: 37, ArrowUp: 38, ArrowRight: 39, ArrowDown: 40, Backspace: 8, Tab: 9, Delete: 46, PageUp: 33, PageDown: 34, End: 35, Home: 36 };
   // Input from the window. Answers false when the page cancelled the default action.
-  g.__input = function (kind, id, x, y, detail) {
+  let overEl = null;
+  const switchedOff = (el) => { for (let n = el; n && n.nodeType === 1; n = n.parentNode) if (/^(button|input|select|textarea)$/.test(n.localName) && n.disabled) return true; return false; };
+  const focusable = (el) => el.isConnected && !el.disabled && (el.tabIndex >= 0 || el.hasAttribute('tabindex') || el.isContentEditable || el.localName === 'iframe') && !(el.localName === 'a' && !el.hasAttribute('href') && !el.hasAttribute('tabindex'));
+  // Move the focus, telling the element that loses it and the one that gets it.
+  function moveFocus(el) {
+    const old = document._active || null;
+    if (old === el) return;
+    document._active = el;
+    N.focus(el ? el[ID] : null);
+    const tell = (at, type, other, bubbles) => dispatch(at, new FocusEvent(type, { bubbles, composed: true, view: g, relatedTarget: other }));
+    if (old && old.isConnected) { tell(old, 'blur', el, false); tell(old, 'focusout', el, true); }
+    if (el && document._active === el) { tell(el, 'focus', old, false); tell(el, 'focusin', old, true); }
+  }
+  // The user, or a click, changed a control.
+  function changed(el) { dispatch(el, new Event('input', { bubbles: true, composed: true })); dispatch(el, new Event('change', { bubbles: true })); }
+  function submitForm(form, by) {
+    if (!form.isConnected) return;
+    if (!form.hasAttribute('novalidate') && !(by && by.hasAttribute('formnovalidate'))) {
+      let first = null;
+      for (const c of form.elements) if (c.willValidate && !c.validity.valid) { if (dispatch(c, new Event('invalid', { cancelable: true })) && !first) first = c; }
+      if (first) { first.focus(); first.scrollIntoView({ block: 'nearest' }); return; }
+      if (Array.prototype.some.call(form.elements, (c) => c.willValidate && !c.validity.valid)) return;
+    }
+    if (!dispatch(form, new SubmitEvent('submit', { bubbles: true, cancelable: true, submitter: by }))) return;
+    const how = lower((by && by.getAttribute('formmethod')) || form.getAttribute('method') || '');
+    const box = how === 'dialog' ? up(form, 'dialog') : null;
+    if (box) box.close(by ? by.value : undefined); else N.submit(form[ID], by ? by[ID] : null);
+  }
+  // What a click on an element does once its events have had their say.
+  function activate(el) {
+    const act = N.activation(el[ID]);
+    if (!act) return;
+    const on = wrap(act[1]);
+    if (act[0] === 'link') goTo(on.href);
+    else if (act[0] === 'submit') submitForm(on, act[2] === null ? null : wrap(act[2]));
+    else if (act[0] === 'reset') on.reset();
+    else if (act[0] === 'control') on.click();
+    else if (act[0] === 'toggle') { const was = on.hasAttribute('open'); on.toggleAttribute('open'); const ev = new Event('toggle'); ev.oldState = was ? 'open' : 'closed'; ev.newState = was ? 'closed' : 'open'; addTimer(() => dispatch(on, ev), 0, [], false); }
+  }
+  g.__input = function (kind, id, x, y, detail, mods) {
     const trusted = (ev) => { ev.isTrusted = true; return ev; };
     if (kind === 'scroll') {
       g.scrollY = g.pageYOffset = y; g.scrollX = g.pageXOffset = x;
@@ -2189,32 +2231,60 @@
       dispatch(g, trusted(new Event('resize')));
       return true;
     }
-    if (kind === 'keydown' || kind === 'keyup') {
+    const held = { shiftKey: !!(mods & 1), ctrlKey: !!(mods & 2), altKey: !!(mods & 4), metaKey: false };
+    if (kind === 'keydown' || kind === 'keyup' || kind === 'keypress') {
       const key = String(detail);
       const code = key.length === 1 ? (/[a-z]/i.test(key) ? 'Key' + key.toUpperCase() : /\d/.test(key) ? 'Digit' + key : key === ' ' ? 'Space' : '') : key;
-      const keyCode = KEY_CODES[key] || (key.length === 1 ? key.toUpperCase().charCodeAt(0) : 0);
-      const ev = trusted(new KeyboardEvent(kind, { bubbles: true, cancelable: true, view: g, key, code, keyCode }));
-      ev.which = keyCode;
+      const keyCode = KEY_CODES[key] || (key.length === 1 ? (kind === 'keypress' ? key : key.toUpperCase()).charCodeAt(0) : 0);
+      const ev = trusted(new KeyboardEvent(kind, Object.assign({ bubbles: true, cancelable: true, view: g, key, code, keyCode }, held)));
+      ev.which = ev.charCode = keyCode;
+      if (kind !== 'keypress') ev.charCode = 0;
       return dispatch(document.activeElement || document, ev);
     }
+    if (kind === 'focus') { moveFocus(id === null ? null : wrap(id)); return true; }
+    if (kind === 'beforeinput' || kind === 'input' || kind === 'change') {
+      const at = detail.indexOf(':');
+      ver++;
+      return dispatch(wrap(id), trusted(kind === 'change' ? new Event('change', { bubbles: true }) : new InputEvent(kind, { bubbles: true, cancelable: kind === 'beforeinput', view: g, inputType: at < 0 ? '' : detail.slice(0, at), data: at < 0 || at === detail.length - 1 ? null : detail.slice(at + 1) })));
+    }
+    if (kind === 'submit') { submitForm(wrap(id), null); return true; }
     const target = id === null ? document.documentElement : wrap(id);
     if (!target) return true;
     // Text nodes are not event targets: the event goes to the element that holds them.
     const el = target.nodeType === 1 ? target : target.parentNode || document.documentElement;
-    const init = { bubbles: true, cancelable: true, view: g, clientX: x, clientY: y - g.scrollY, screenX: x, screenY: y - g.scrollY, detail: 1 };
-    if (kind !== 'click') {
-      const ev = trusted(new MouseEvent(kind, init));
-      ev.pageX = x; ev.pageY = y;
-      return dispatch(el, ev);
+    const down = kind === 'mousedown' || (kind === 'mousemove' && detail === 'down');
+    const init = Object.assign({ bubbles: true, cancelable: true, composed: true, view: g, clientX: x, clientY: y - g.scrollY, screenX: x, screenY: y - g.scrollY, detail: kind === 'mousemove' ? 0 : +detail || 1, buttons: down ? 1 : 0 }, held);
+    const make = (C, type, more) => { const ev = trusted(new C(type, Object.assign({}, init, C === PointerEvent ? { pointerId: 1, pointerType: 'mouse', isPrimary: true, pressure: down ? 0.5 : 0 } : null, more))); ev.pageX = x; ev.pageY = y; ev.x = init.clientX; ev.y = init.clientY; return ev; };
+    if (kind === 'mousemove') {
+      const old = overEl && overEl.isConnected ? overEl : null;
+      if (old !== el) {
+        overEl = el;
+        const chain = (n) => { const out = []; for (; n && n.nodeType === 1; n = n.parentNode) out.push(n); return out; };
+        const from = chain(old), to = chain(el);
+        for (const [C, p] of [[PointerEvent, 'pointer'], [MouseEvent, 'mouse']]) {
+          if (old) dispatch(old, make(C, p + 'out', { relatedTarget: el }));
+          for (const n of from) if (!to.includes(n)) dispatch(n, make(C, p + 'leave', { bubbles: false, cancelable: false, relatedTarget: el }));
+          dispatch(el, make(C, p + 'over', { relatedTarget: old }));
+          for (const n of to.reverse()) if (!from.includes(n)) dispatch(n, make(C, p + 'enter', { bubbles: false, cancelable: false, relatedTarget: old }));
+        }
+      }
+      dispatch(el, make(PointerEvent, 'pointermove'));
+      return dispatch(el, make(MouseEvent, 'mousemove'));
     }
+    if (kind !== 'click') {
+      if (kind === 'mousedown') dispatch(el, make(PointerEvent, 'pointerdown'));
+      if (kind === 'mouseup') dispatch(el, make(PointerEvent, 'pointerup'));
+      return dispatch(el, make(MouseEvent, kind));
+    }
+    if (switchedOff(el)) return false;
     const input = el.localName === 'input' ? el.type : '';
     const was = input === 'checkbox' || input === 'radio' ? el.checked : null;
     if (input === 'checkbox') el.checked = !was; else if (input === 'radio') el.checked = true;
-    const ev = trusted(new MouseEvent('click', init));
-    ev.pageX = x; ev.pageY = y;
-    const go = dispatch(el, ev);
-    if (!go && was !== null) el.checked = was;
-    return go;
+    const go = dispatch(el, make(PointerEvent, 'click'));
+    if (!go) { if (was !== null) el.checked = was; return false; }
+    if (was !== null && was !== el.checked) changed(el);
+    activate(el);
+    return true;
   };
   // ---------------------------------------------------------------- extensions
   // The `chrome` / `browser` object a content script sees, one per extension.
@@ -2326,8 +2396,8 @@
   };
   let href = N.env('url');
   const loc = urlParts(href);
-  const location = Object.assign({}, loc, { assign(u) { N.navigate(String(u)); }, replace(u) { N.navigate(String(u)); }, reload() { N.navigate(href); }, toString() { return href; } });
-  Object.defineProperty(location, 'href', { get() { return href; }, set(u) { N.navigate(String(u)); }, enumerable: true, configurable: true });
+  const location = Object.assign({}, loc, { assign(u) { goTo(String(u)); }, replace(u) { goTo(String(u), true); }, reload() { N.navigate(href); }, toString() { return href; } });
+  Object.defineProperty(location, 'href', { get() { return href; }, set(u) { goTo(String(u)); }, enumerable: true, configurable: true });
   // ---------------------------------------------------------------- MutationObserver
   const observers = new Set();
   let delivering = false;
@@ -3048,7 +3118,31 @@
   // ---------------------------------------------------------------- history
   const entries = [{ state: null, url: href }];
   let entryAt = 0;
-  function setLocation(u) { href = u; Object.assign(location, urlParts(u)); }
+  let settling = false;
+  function setLocation(u) { href = u; settling = true; try { Object.assign(location, urlParts(u)); } finally { settling = false; } }
+  // Assigning to a part of the address goes to the changed address.
+  for (const k of ['protocol', 'host', 'hostname', 'port', 'pathname', 'search', 'hash']) {
+    let v = location[k];
+    Object.defineProperty(location, k, { get() { return v; }, set(x) {
+      if (settling) { v = x; return; }
+      const u = new URL(href); u[k] = String(x);
+      if (u.href !== href) goTo(u.href);
+    }, enumerable: true, configurable: true });
+  }
+  // Go somewhere: to another part of this document if only the fragment differs, else away.
+  function goTo(to, replace) {
+    const parts = N.urlParse(String(to), document.baseURI || href);
+    if (parts === null) { N.navigate(String(to)); return; }
+    const u = parts[0], bare = (s) => s.replace(/#.*$/, '');
+    if (/^javascript:/i.test(u)) { try { (0, eval)(decodeURIComponent(u.slice(11))); } catch (e) { report(e); } return; }
+    if (u.indexOf('#') < 0 || bare(u) !== bare(href)) { N.navigate(u); return; }
+    const old = href;
+    pushEntry(null, u, replace || u === href);
+    const id = decodeURIComponent(u.slice(u.indexOf('#') + 1));
+    const at = id && (document.getElementById(id) || document.querySelector('a[name="' + CSS.escape(id) + '"]'));
+    if (at) at.scrollIntoView(); else if (!id || id === 'top') N.scrollTo(0);
+    if (old !== u) addTimer(() => { dispatch(g, new PopStateEvent('popstate', { state: null })); dispatch(g, new HashChangeEvent('hashchange', { oldURL: old, newURL: u })); }, 0, [], false);
+  }
   function pushEntry(state, url, replace) {
     let to = href;
     if (url !== undefined && url !== null) {
@@ -3129,7 +3223,7 @@
   win.Image.prototype = ifaces.HTMLImageElement.prototype;
   win.Option.prototype = ifaces.HTMLOptionElement.prototype;
   for (const k in win) def(g, k, win[k]);
-  Object.defineProperty(g, 'location', { get() { return location; }, set(u) { N.navigate(String(u)); }, configurable: true });
+  Object.defineProperty(g, 'location', { get() { return location; }, set(u) { goTo(String(u)); }, configurable: true });
   for (const k in svgClasses) def(g, k, svgClasses[k]);
   g.Window = function Window() { throw new TypeError('Illegal constructor'); };
   // ---------------------------------------------------------------- more of the platform

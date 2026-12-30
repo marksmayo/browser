@@ -121,6 +121,134 @@ pub struct Frag {
     valign: VAlignC,
 }
 
+/// The caret and the selected stretches of a text field.
+#[derive(Clone, Default)]
+pub struct Field {
+    /// Left, top and height.
+    pub caret: (f32, f32, f32),
+    pub selected: Vec<(f32, f32, f32, f32)>,
+}
+
+/// A place in a text field where the caret can stand: before character `at`.
+#[derive(Clone, Copy, Debug)]
+pub struct Spot {
+    pub at: usize,
+    pub x: f32,
+    pub y: f32,
+    pub h: f32,
+}
+
+/// Where the caret can stand in a text field that shows `text`.
+fn spots(b: &LBox, text: &str, fonts: &mut Fonts) -> Vec<Spot> {
+    let text: Vec<char> = text.chars().collect();
+    let mut out = Vec::new();
+    let mut at = 0;
+    for (i, l) in b.lines.iter().enumerate() {
+        if i > 0 && text.get(at) == Some(&'\n') {
+            at += 1;
+        }
+        let mut any = false;
+        for f in &l.frags {
+            let FragKind::Text { text: shown, font } = &f.kind else { continue };
+            any = true;
+            let mut x = f.x;
+            for c in shown.chars() {
+                // Characters the layout left out (a space at the end of a line) take no room.
+                let mut skip = at;
+                while skip < text.len() && text[skip] != c && text[skip] != '\n' {
+                    skip += 1;
+                }
+                if text.get(skip) == Some(&c) {
+                    at = skip;
+                }
+                out.push(Spot { at: at.min(text.len()), x, y: f.y, h: f.h });
+                x += fonts.advance(*font, f.style.font_size, c) + f.style.letter_spacing;
+                at = (at + 1).min(text.len());
+            }
+            out.push(Spot { at, x, y: f.y, h: f.h });
+        }
+        if !any {
+            out.push(Spot { at, x: b.x, y: l.y, h: l.h });
+        }
+    }
+    let h = b.style.font_size * 1.2;
+    let last = out.last().copied().unwrap_or(Spot { at: 0, x: b.x, y: b.y, h });
+    if text.last() == Some(&'\n') && last.at < text.len() {
+        out.push(Spot { at: text.len(), x: b.x, y: last.y + last.h, h: last.h });
+    }
+    if text.is_empty() {
+        // The placeholder is not text one can stand in.
+        out = vec![Spot { at: 0, x: b.x, ..last }];
+        if let Some(l) = b.lines.first() {
+            if let Some(f) = l.frags.first() {
+                (out[0].y, out[0].h) = (f.y, f.h);
+            }
+        }
+    }
+    out
+}
+
+/// The laid-out box of an element.
+fn box_mut(b: &mut LBox, node: NodeId) -> Option<&mut LBox> {
+    if b.node == Some(node) && !matches!(b.kind, Kind::Text(_)) {
+        return Some(b);
+    }
+    let atoms = b.lines.iter_mut().flat_map(|l| &mut l.frags).filter_map(|f| if let FragKind::Atomic(a) = &mut f.kind { Some(&mut **a) } else { None });
+    b.children.iter_mut().chain(atoms).find_map(|c| box_mut(c, node))
+}
+
+/// Put the caret and selection into a text field, scrolling its text so that the caret shows.
+pub fn place_caret(root: &mut LBox, node: NodeId, text: &str, caret: usize, anchor: usize, scroll: &mut (f32, f32), fonts: &mut Fonts) {
+    let Some(b) = box_mut(root, node) else { return };
+    let all = spots(b, text, fonts);
+    let find = |at: usize| all.iter().rev().find(|s| s.at <= at).or(all.first()).copied();
+    let Some(c) = find(caret) else { return };
+    let end = all.iter().map(|s| s.x).fold(b.x, f32::max);
+    let bottom = all.iter().map(|s| s.y + s.h).fold(b.y, f32::max);
+    // Keep the caret in view, and no empty space after the text.
+    scroll.0 = scroll.0.min((end + 1.0 - b.x - b.w).max(0.0)).min(c.x - b.x).max(c.x + 1.0 - b.x - b.w).max(0.0);
+    scroll.1 = scroll.1.min((bottom - b.y - b.h).max(0.0)).min(c.y - b.y).max(c.y + c.h - b.y - b.h).max(0.0);
+    if c.h > b.h {
+        scroll.1 = 0.0;
+    }
+    let (dx, dy) = *scroll;
+    let mut field = Field { caret: (c.x - dx, c.y - dy, c.h), selected: Vec::new() };
+    let (from, to) = (caret.min(anchor), caret.max(anchor));
+    if from != to {
+        for w in all.windows(2) {
+            if w[0].at >= from && w[1].at <= to && w[0].y == w[1].y && w[1].x > w[0].x {
+                field.selected.push((w[0].x - dx, w[0].y - dy, w[1].x - dx, w[0].y + w[0].h - dy));
+            }
+        }
+    }
+    for l in &mut b.lines {
+        l.y -= dy;
+        for f in &mut l.frags {
+            f.x -= dx;
+            f.y -= dy;
+        }
+        l.baseline -= dy;
+    }
+    b.field = Some(Box::new(field));
+}
+
+/// The place in a text field nearest to a point of the document.
+pub fn caret_at(root: &mut LBox, node: NodeId, text: &str, x: f32, y: f32, fonts: &mut Fonts) -> Option<usize> {
+    let b = box_mut(root, node)?;
+    let all = spots(b, text, fonts);
+    let row = |s: &Spot| if y < s.y { s.y - y } else { (y - s.y - s.h).max(0.0) };
+    all.iter().min_by(|a, b| (row(a), (a.x - x).abs()).partial_cmp(&(row(b), (b.x - x).abs())).unwrap_or(std::cmp::Ordering::Equal)).map(|s| s.at)
+}
+
+/// The place one line above or below another.
+pub fn caret_line(root: &mut LBox, node: NodeId, text: &str, at: usize, down: bool, fonts: &mut Fonts) -> Option<usize> {
+    let b = box_mut(root, node)?;
+    let all = spots(b, text, fonts);
+    let now = *all.iter().rev().find(|s| s.at <= at)?;
+    let other = all.iter().filter(|s| if down { s.y > now.y + 1.0 } else { s.y < now.y - 1.0 });
+    other.min_by(|a, b| ((a.y - now.y).abs(), (a.x - now.x).abs()).partial_cmp(&((b.y - now.y).abs(), (b.x - now.x).abs())).unwrap_or(std::cmp::Ordering::Equal)).map(|s| s.at)
+}
+
 #[derive(Clone)]
 pub struct Line {
     pub frags: Vec<Frag>,
@@ -155,6 +283,8 @@ pub struct LBox {
     pub stick: Option<(f32, f32)>,
     /// A transform other than a plain move: maps where the box was laid out to where it shows.
     pub matrix: Option<Box<crate::effects::Matrix>>,
+    /// The caret and selection, if this is the text field being typed into.
+    pub field: Option<Box<Field>>,
     /// Set on the root box when any box has a `matrix`.
     warped: bool,
     /// True when the used height comes from the content (auto, or a percentage of an auto height).
@@ -181,6 +311,7 @@ impl LBox {
             b: [0.0; 4],
             lines: Vec::new(),
             marker: None,
+            field: None,
             baseline: None,
             mb: (0.0, 0.0),
             static_pos: (0.0, 0.0),
@@ -426,7 +557,7 @@ impl<'a> Builder<'a> {
                                 let sized = if st.width.is_auto() { self.with_style(&st, |s| s.width = Size::Px((size * s.font_size * 0.55).round())) } else { st.clone() };
                                 let sized = self.with_style(&sized, |s| s.overflow = Overflow::Hidden);
                                 let mut b = LBox::new(sized, Some(node), Kind::Block);
-                                let value = crate::forms::value(dom, node);
+                                let value = if dom.ui.focus == Some(node) { crate::forms::raw(dom, node) } else { crate::forms::value(dom, node) };
                                 let value = Some(value.as_str()).filter(|v| !v.is_empty() && !matches!(ty.as_str(), "range" | "color" | "file"));
                                 let mut inner = Style::inherit(&st);
                                 let shown = match value {
@@ -443,8 +574,7 @@ impl<'a> Builder<'a> {
                         }
                     }
                     "select" => {
-                        let opts: Vec<NodeId> = dom.descendants(node).into_iter().filter(|&n| dom.tag(n) == "option").collect();
-                        let chosen = opts.iter().copied().find(|&o| dom.element(o).unwrap().attr("selected").is_some()).or(opts.first().copied());
+                        let chosen = crate::forms::chosen(dom, node);
                         let label = chosen.map(|o| dom.text_content(o)).unwrap_or_default();
                         let mut b = LBox::new(st.clone(), Some(node), Kind::Block);
                         let inner = Rc::new(Style::inherit(&st));

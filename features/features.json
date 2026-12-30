@@ -30,10 +30,11 @@
     {
       "category": "HTML",
       "event": "Forms: typing and submission",
-      "ours": "none",
+      "ours": "silver",
       "chrome": "gold",
       "firefox": "gold",
-      "edge": "gold"
+      "edge": "gold",
+      "note": "Ours: text editing with selection, clipboard and undo, lists, checkboxes, validation, keyboard focus, GET and POST; no date, colour or file pickers, no contenteditable"
     },
     {
       "category": "HTML",
@@ -72,11 +73,10 @@
     {
       "category": "CSS",
       "event": "Relative, absolute and fixed positioning",
-      "ours": "silver",
+      "ours": "gold",
       "chrome": "gold",
       "firefox": "gold",
-      "edge": "gold",
-      "note": "Fixed boxes do not stay put while scrolling"
+      "edge": "gold"
     },
     {
       "category": "CSS",
@@ -85,7 +85,7 @@
       "chrome": "gold",
       "firefox": "gold",
       "edge": "gold",
-      "note": "No :hover/:focus/:visited state"
+      "note": "Ours: all of it but :visited, ::first-line and ::first-letter"
     },
     {
       "category": "CSS",
@@ -135,19 +135,19 @@
     {
       "category": "CSS",
       "event": "Web fonts (@font-face)",
-      "ours": "none",
-      "chrome": "gold",
-      "firefox": "gold",
-      "edge": "gold"
-    },
-    {
-      "category": "CSS",
-      "event": "Rounded corners, shadows, gradients",
       "ours": "silver",
       "chrome": "gold",
       "firefox": "gold",
       "edge": "gold",
-      "note": "Ours: all three are drawn; conic gradients are drawn as radial ones"
+      "note": "Ours: TrueType, OpenType, WOFF and WOFF2, variable weights, unicode-range; no font-feature-settings"
+    },
+    {
+      "category": "CSS",
+      "event": "Rounded corners, shadows, gradients",
+      "ours": "gold",
+      "chrome": "gold",
+      "firefox": "gold",
+      "edge": "gold"
     },
     {
       "category": "CSS",
@@ -156,7 +156,7 @@
       "chrome": "gold",
       "firefox": "gold",
       "edge": "gold",
-      "note": "Ours: translations only; other transforms, transitions and animations are accepted and not applied"
+      "note": "Ours: 2D transforms, 3D ones flattened; no transitions or animations yet"
     },
     {
       "category": "CSS",
@@ -191,7 +191,7 @@
       "chrome": "gold",
       "firefox": "gold",
       "edge": "gold",
-      "note": "Ours: boxes stick while scrolling; clicks do not yet follow a stuck box"
+      "note": "Ours: boxes stick to the top of the window; not to other edges or inside scrolling boxes"
     },
     {
       "category": "CSS",
@@ -200,7 +200,7 @@
       "chrome": "gold",
       "firefox": "gold",
       "edge": "gold",
-      "note": "Ours: image masks, clip and clip-path: inset(); no filters, backdrop filters or blend modes"
+      "note": "Ours: every filter function, backdrop-filter, mix-blend-mode, one mask image or gradient; no SVG filters"
     },
     {
       "category": "CSS",

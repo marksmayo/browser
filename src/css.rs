@@ -734,7 +734,7 @@ pub enum Prop {
     GridTemplateColumns, GridTemplateRows, GridColumnStart, GridColumnEnd, GridRowStart, GridRowEnd, GridAutoFlow,
     BorderTopLeftRadius, BorderTopRightRadius, BorderBottomRightRadius, BorderBottomLeftRadius,
     AspectRatio, ObjectFit, Translate, TextOverflow, BackgroundSize, BoxShadow, ContainerType, ContainerName, Fill, Stroke, StrokeWidth, FillRule, MaskImage, Clip, LineClamp, HeightFit,
-    BackgroundClip, BackgroundOrigin, Transform, TransformOrigin, Rotate, Scale, Filter, BackdropFilter, MixBlendMode, PointerEvents,
+    BackgroundClip, BackgroundOrigin, Transform, TransformOrigin, Rotate, Scale, Filter, BackdropFilter, MixBlendMode, PointerEvents, OutlineWidth, OutlineStyle, OutlineColor, OutlineOffset,
     /// A custom property (`--name`): its value is `Val::Tokens`.
     Custom,
     /// A declaration that uses `var()`: parsed once the variables are known, at cascade time.
@@ -1308,6 +1308,10 @@ fn longhand(name: &str) -> Option<Prop> {
         "container-name" => ContainerName,
         "visibility" => Visibility,
         "pointer-events" => PointerEvents,
+        "outline-width" => OutlineWidth,
+        "outline-style" => OutlineStyle,
+        "outline-color" => OutlineColor,
+        "outline-offset" => OutlineOffset,
         "cursor" => Cursor,
         "list-style-type" => ListStyleType,
         "list-style-position" => ListStyleInside,
@@ -1781,6 +1785,9 @@ fn parse_value(name: &str, v: &[&Tok], raw: &[Tok], out: &mut Vec<(Prop, Val)>) 
                 }
             }
             if name == "outline" {
+                out.push((P::OutlineWidth, w.unwrap_or(Val::Len(Len::Px(3.0)))));
+                out.push((P::OutlineStyle, s.unwrap_or(Val::BorderStyle(BorderStyle::None))));
+                out.push((P::OutlineColor, c.unwrap_or(Val::Color(None))));
                 return true;
             }
             let sides: &[usize] = match name {
@@ -1797,6 +1804,10 @@ fn parse_value(name: &str, v: &[&Tok], raw: &[Tok], out: &mut Vec<(Prop, Val)>) 
             }
             true
         }
+        "outline-width" => one!(P::OutlineWidth, border_width(v[0])),
+        "outline-style" => one!(P::OutlineStyle, border_style(v[0])),
+        "outline-color" => one!(P::OutlineColor, color_val(v[0])),
+        "outline-offset" => one!(P::OutlineOffset, match v[0] { Tok::Num(n, _) if *n != 0.0 => None, t => len_pct(t).filter(|l| !matches!(l, Len::Pct(_))).map(Val::Len) }),
         "color" => one!(P::Color, color_val(v[0])),
         "background-color" => one!(P::BackgroundColor, color_val(v[0])),
         "fill" | "stroke" => {
@@ -2258,6 +2269,16 @@ pub enum Pseudo {
     ReadWrite,
     Enabled,
     Disabled,
+    Hover,
+    Active,
+    Focus,
+    FocusVisible,
+    FocusWithin,
+    Target,
+    PlaceholderShown,
+    Open,
+    /// Holds for every element.
+    Always,
     Not(Box<Compound>),
     /// :is(), :where() and the nesting selector: any of the selectors, and the specificity it adds.
     Is(Rc<Vec<Selector>>, u32),
@@ -2461,10 +2482,18 @@ fn parse_compound(toks: &[Tok], i: &mut usize, pseudo_el: &mut PseudoEl) -> Opti
                                 "enabled" => Pseudo::Enabled,
                                 "disabled" => Pseudo::Disabled,
                                 "scope" => Pseudo::Root,
-                                "visited" | "hover" | "active" | "focus" | "target" | "focus-visible" | "focus-within"
-                                | "indeterminate" | "default" | "placeholder-shown" | "autofill" | "user-invalid" | "user-valid"
-                                | "open" | "popover-open" | "modal" | "fullscreen" | "picture-in-picture" | "playing" | "paused"
-                                | "host" | "defined" | "target-within" | "local-link" | "current" | "past" | "future" => Pseudo::Never,
+                                "hover" => Pseudo::Hover,
+                                "active" => Pseudo::Active,
+                                "focus" => Pseudo::Focus,
+                                "focus-visible" => Pseudo::FocusVisible,
+                                "focus-within" => Pseudo::FocusWithin,
+                                "target" => Pseudo::Target,
+                                "placeholder-shown" => Pseudo::PlaceholderShown,
+                                "open" => Pseudo::Open,
+                                "defined" => Pseudo::Always,
+                                "visited" | "indeterminate" | "default" | "autofill" | "user-invalid" | "user-valid"
+                                | "popover-open" | "modal" | "fullscreen" | "picture-in-picture" | "playing" | "paused"
+                                | "host" | "target-within" | "local-link" | "current" | "past" | "future" => Pseudo::Never,
                                 // Vendor states never hold here.
                                 _ if s.starts_with('-') => Pseudo::Never,
                                 _ => return None,

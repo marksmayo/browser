@@ -46,14 +46,22 @@ pub struct Page {
     ext_sheets: Vec<Rc<Stylesheet>>,
     /// Scroll position and viewport last reported to scripts.
     told: (f32, f32, f32),
+    /// Scroll position and viewport as the window has them.
+    pub view: (f32, f32, f32),
     /// Where a script asked the window to go.
-    pub pending_nav: Option<Url>,
+    pub pending_nav: Option<crate::forms::Request>,
     /// Where a script asked the window to scroll.
     pub pending_scroll: Option<f32>,
     /// A move through the window's history that a script asked for.
     pub pending_history: Option<i32>,
     /// The address changed without a load (pushState): the window should show the new one.
     pub url_changed: bool,
+    /// The page looks different from when it was last painted.
+    pub repaint: bool,
+    /// `styles` is up to date with the document; only the layout has to be redone.
+    pub(crate) styled: bool,
+    engine: Option<style::Engine>,
+    pub input: crate::interact::Input,
 }
 
 fn ms(t: Instant) -> f64 {
@@ -207,11 +215,17 @@ impl Page {
             sheet_cache: HashMap::new(),
             ext_sheets,
             told: (0.0, vw, vh),
+            view: (0.0, vw, vh),
             pending_nav: None,
             pending_scroll: None,
             pending_history: None,
             url_changed: false,
+            repaint: true,
+            styled: false,
+            engine: None,
+            input: Default::default(),
         };
+        page.dom.ui.target = page.target();
         page.take_requests();
         page.collect(net, vw, vh);
         page.layout(net, fonts, vw, vh);
@@ -222,6 +236,7 @@ impl Page {
         if let Some(js) = &mut self.js {
             if let Some(u) = js.nav.take() {
                 self.pending_nav = Some(u);
+                
             }
             if let Some(y) = js.scroll_to.take() {
                 self.pending_scroll = Some(y);
@@ -232,6 +247,9 @@ impl Page {
             if let Some(u) = js.url_change.take() {
                 self.url = u;
                 self.url_changed = true;
+                self.dom.ui.target = self.target();
+                self.styled = false;
+                self.root = None;
             }
         }
     }
@@ -243,18 +261,22 @@ impl Page {
         let Some(js) = &mut self.js else { return (false, None) };
         let told = self.told;
         self.told = (scroll, vw, vh);
+        self.view = self.told;
+        let ui = self.dom.ui.clone();
         let (next, dirty) = js.enter(&mut self.dom, net, fonts, &self.url, (vw, vh), |js| {
             if (told.1, told.2) != (vw, vh) {
-                js.input("resize", None, vw, vh, "");
+                js.input("resize", None, vw, vh, "", 0);
             }
             if told.0 != scroll {
-                js.input("scroll", None, 0.0, scroll, "");
+                js.input("scroll", None, 0.0, scroll, "", 0);
             }
             js.pump()
         });
         self.take_requests();
         if dirty {
             self.collect(net, vw, vh);
+        } else {
+            self.ui_changed(&ui);
         }
         (dirty, next.map(|d| std::time::Duration::from_secs_f64(d / 1000.0)))
     }
@@ -262,15 +284,51 @@ impl Page {
     /// Deliver an input event ("click", "mousedown", "keydown", ...) to scripts. `at` is a point in
     /// document space. Returns whether the default action should go ahead, and whether the document changed.
     pub fn input(&mut self, net: &mut Net, fonts: &mut Fonts, kind: &str, at: Option<(f32, f32)>, detail: &str, vw: f32, vh: f32) -> (bool, bool) {
-        let node = at.and_then(|(x, y)| layout::hit(self.root.as_ref()?, x, y, self.told.0));
+        let node = at.and_then(|(x, y)| layout::hit(self.root.as_ref()?, x, y, self.view.0));
+        self.deliver(net, fonts, kind, node, at.unwrap_or((0.0, 0.0)), detail, vw, vh)
+    }
+
+    /// The same, for an event whose target is known.
+    pub(crate) fn deliver(&mut self, net: &mut Net, fonts: &mut Fonts, kind: &str, node: Option<NodeId>, at: (f32, f32), detail: &str, vw: f32, vh: f32) -> (bool, bool) {
+        let ui = self.dom.ui.clone();
+        let mods = self.input.mods;
         let Some(js) = &mut self.js else { return (true, false) };
-        let (x, y) = at.unwrap_or((0.0, 0.0));
-        let (go, dirty) = js.enter(&mut self.dom, net, fonts, &self.url, (vw, vh), |js| js.input(kind, node, x, y, detail));
+        let (go, dirty) = js.enter(&mut self.dom, net, fonts, &self.url, (vw, vh), |js| js.input(kind, node, at.0, at.1, detail, mods));
         self.take_requests();
         if dirty {
             self.collect(net, vw, vh);
+        } else {
+            self.ui_changed(&ui);
         }
         (go, dirty)
+    }
+
+    /// Style again what a change in the state of these elements affects.
+    pub(crate) fn restyle_states(&mut self, nodes: &[NodeId]) {
+        if !self.styled {
+            return;
+        }
+        if let (Some(engine), Some(tree)) = (&mut self.engine, &mut self.styles) {
+            crate::css::set_media_viewport(self.view.1, self.view.2);
+            if engine.state_changed(&self.dom, tree, nodes) {
+                self.root = None;
+                self.repaint = true;
+            }
+        }
+    }
+
+    /// The element the address's fragment names.
+    pub(crate) fn target(&self) -> Option<NodeId> {
+        let frag = self.url.fragment().filter(|f| !f.is_empty())?;
+        self.dom.descendants(Dom::ROOT).into_iter().find(|&n| self.dom.element(n).is_some_and(|e| e.id.as_deref() == Some(frag)))
+    }
+
+    #[cfg(test)]
+    pub fn js_eval(&mut self, code: &str, net: &mut Net, fonts: &mut Fonts) {
+        if let Some(js) = &mut self.js {
+            js.enter(&mut self.dom, net, fonts, &self.url, (800.0, 600.0), |js| js.exec(code, "test"));
+        }
+        self.take_requests();
     }
 
     /// Whether scripts are alive on this page.
@@ -356,6 +414,8 @@ impl Page {
         self.sheets = sheets;
         self.images = images;
         self.root = None;
+        self.styled = false;
+        self.repaint = true;
     }
 
     pub fn layout(&mut self, net: &mut Net, fonts: &mut Fonts, vw: f32, vh: f32) {
@@ -363,12 +423,18 @@ impl Page {
             return;
         }
         let t = Instant::now();
-        style::set_container_sizes(Default::default());
-        let mut styles = style::compute(&self.dom, &self.sheets, vw, vh);
+        let kept = if self.styled && self.laid_out_for == (vw, vh) { self.engine.take().zip(self.styles.take()) } else { None };
+        let reused = kept.is_some();
+        let (mut engine, mut styles) = kept.unwrap_or_else(|| {
+            style::set_container_sizes(Default::default());
+            let mut engine = style::Engine::new(&self.sheets, vw, vh);
+            let styles = engine.compute_all(&self.dom, Dom::ROOT);
+            (engine, styles)
+        });
         crate::webfont::ensure(fonts, net, &self.sheets, &styles, &self.dom);
         // Container queries ask about sizes that only layout knows: lay the page out, then style it
         // again with the sizes found, until they stop changing (containers may nest).
-        if self.sheets.iter().any(|s| s.rules.iter().any(|r| r.container.is_some())) {
+        if !reused && self.sheets.iter().any(|s| s.rules.iter().any(|r| r.container.is_some())) {
             let mut known: std::collections::HashMap<crate::dom::NodeId, (f32, f32)> = Default::default();
             for _ in 0..3 {
                 let builder = Builder { dom: &self.dom, styles: &styles, images: &self.images };
@@ -381,7 +447,8 @@ impl Page {
                 }
                 known = sizes;
                 style::set_container_sizes(known.clone());
-                styles = style::compute(&self.dom, &self.sheets, vw, vh);
+                engine = style::Engine::new(&self.sheets, vw, vh);
+                styles = engine.compute_all(&self.dom, Dom::ROOT);
             }
         }
         self.timing.style_ms = ms(t);
@@ -403,6 +470,16 @@ impl Page {
             let mut lay = Lay::new(fonts, vw, vh);
             lay.layout_root(r);
             self.height = layout::extent(r).max(vh);
+            let ui = &mut self.dom.ui;
+            if let Some(f) = ui.focus.filter(|&f| self.dom.nodes.get(f).is_some_and(|n| matches!(&n.data, crate::dom::NodeData::Element(e) if crate::forms::is_text_field(e)))) {
+                let ui = ui.clone();
+                let mut scroll = ui.scroll;
+                let raw = crate::forms::raw(&self.dom, f);
+                let secret = self.dom.element(f).is_some_and(|e| e.tag == "input" && crate::forms::input_type(e) == "password");
+                let text = if secret { "\u{2022}".repeat(raw.chars().count()) } else { raw };
+                layout::place_caret(r, f, &text, ui.caret, ui.anchor, &mut scroll, fonts);
+                self.dom.ui.scroll = scroll;
+            }
         }
         self.timing.layout_ms = ms(t);
 
@@ -419,6 +496,8 @@ impl Page {
             }
         }
         self.styles = Some(styles);
+        self.engine = Some(engine);
+        self.styled = true;
         self.root = root;
         self.laid_out_for = (vw, vh);
     }
@@ -435,6 +514,7 @@ impl Page {
             let mut p = Painter { canvas, fonts, images: &lookup, ox: 0.0, oy: top - scroll_y, scroll: scroll_y, in_fixed: false, clipping: false, shadowed: None, in_sticky: false, fading: false, grouping: false, stencil: false };
             p.paint(root);
         }
+        self.paint_popup(canvas, fonts, top - scroll_y);
         canvas.restore_clip(old);
         self.timing.paint_ms = ms(t);
     }
@@ -461,7 +541,11 @@ impl Page {
 
     /// The link target under a document-space point, if any.
     pub fn link_at(&self, x: f32, y: f32) -> Option<Url> {
-        let node = layout::hit(self.root.as_ref()?, x, y, self.told.0)?;
+        self.link_of(layout::hit(self.root.as_ref()?, x, y, self.view.0)?)
+    }
+
+    /// The address of the link a node is in.
+    pub(crate) fn link_of(&self, node: NodeId) -> Option<Url> {
         let a = self.dom.closest(node, "a")?;
         let href = self.dom.element(a)?.attr("href")?;
         self.base.join(href.trim()).ok()
