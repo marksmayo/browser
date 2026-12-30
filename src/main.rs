@@ -39,6 +39,7 @@ mod tabhost;
 mod vector;
 mod visit;
 mod webfont;
+mod workers;
 #[cfg(test)]
 mod tests;
 mod xml;
@@ -65,6 +66,7 @@ Options:
   --visit=FILE          Load every address in a file, one after another, and print a line of JSON for each
                         (with --screenshot=DIR, also a picture of each in that directory)
   --query=SELECTOR      Print the text of the first element matching a CSS selector and exit
+  --headless            Never open a window
   --timing              Print per-phase timings as JSON on stderr
   --hold-ms=N           Stay alive N ms after rendering (for memory measurement)
   --load-extension=PATH[,PATH]  Use a Chrome or Firefox extension for this run (.crx, .xpi, .zip or folder)
@@ -109,7 +111,7 @@ fn write_png(path: &str, canvas: &paint::Canvas) -> Result<(), String> {
 
 fn main() {
     // Pages nest deeply: without a window they need the room the window's page threads have.
-    let headless = std::env::args().any(|a| ["--screenshot", "--dump-text", "--dump-layout", "--query", "--eval", "--visit"].iter().any(|h| a.starts_with(h)));
+    let headless = std::env::args().any(|a| ["--headless", "--screenshot", "--dump-text", "--dump-layout", "--query", "--eval", "--visit"].iter().any(|h| a.starts_with(h)));
     if !headless {
         return run();
     }
@@ -221,7 +223,7 @@ fn run() {
             print!("{USAGE}");
             return;
         } else if a.starts_with("--") {
-            // Unknown flags (e.g. --headless) are accepted for command-line compatibility.
+            // Unknown flags are accepted for command-line compatibility.
         } else {
             target = Some(a.clone());
             targets.push(a.clone());
@@ -257,6 +259,12 @@ fn run() {
         return;
     }
 
+    // Without a window there is always something to work out, if only so that the page runs.
+    if std::env::args().any(|a| a.starts_with("--headless")) {
+        if let Ok(mut e) = js::EVAL.lock() {
+            e.get_or_insert_with(|| "''".to_string());
+        }
+    }
     let has_eval = js::EVAL.lock().map(|e| e.is_some()).unwrap_or(false);
     if screenshot.is_none() && !dump_text && !dump_layout && query.is_none() && visit.is_none() && !has_eval {
         cookies::PERSIST.store(true, std::sync::atomic::Ordering::Relaxed);

@@ -1,7 +1,7 @@
 // Streams (https://streams.spec.whatwg.org/), on top of what dom.js sets up.
 (function (g) {
   'use strict';
-  const put = (k, v) => Object.defineProperty(g, k, { value: v, writable: true, configurable: true, enumerable: false });
+  const put = g.__inner.expose;
   const later = () => { const d = {}; d.promise = new Promise((yes, no) => { d.resolve = yes; d.reject = no; }); d.promise.catch(() => {}); return d; };
   const call = (o, k, ...args) => { try { const f = o[k]; return Promise.resolve(f === undefined ? undefined : f.apply(o, args)); } catch (e) { return Promise.reject(e); } };
   const check = (o) => { for (const k of ['start', 'pull', 'cancel', 'write', 'close', 'abort', 'transform', 'flush']) if (o[k] !== undefined && typeof o[k] !== 'function') throw new TypeError(k + ' is not a function'); return o; };

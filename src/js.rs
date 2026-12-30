@@ -599,6 +599,8 @@ const PATIENCE: u64 = 60;
 
 pub struct Js {
     ctx: Vm,
+    /// Set when a worker is to end.
+    stop: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
     /// When the script that is running was started.
     begun: Rc<Cell<Instant>>,
     loader: Rc<crate::modules::Loader>,
@@ -721,6 +723,17 @@ fn bytes_arg(a: Args, i: usize, ctx: &mut Vm) -> Res<Vec<u8>> {
 fn part(a: Args, ctx: &mut Vm) -> Res<Option<Vec<u8>>> {
     let (from, n) = (or_zero(a, 1, ctx)? as usize, or_zero(a, 2, ctx)? as usize);
     Ok(a.get(0).to_obj().and_then(|o| o.buffer()).and_then(|d| d.bytes.get(from..from.checked_add(n)?).map(<[u8]>::to_vec)))
+}
+
+/// A message for another thread: its text and the buffers that follow.
+fn message(a: Args, from: usize, ctx: &mut Vm) -> Res<crate::workers::Message> {
+    let text = str_arg(a, from, ctx)?;
+    Ok((text, (from + 1..a.n).map(|i| a.get(i).to_obj().and_then(|o| o.buffer()).map(|b| b.bytes.to_vec()).unwrap_or_default()).collect()))
+}
+
+/// An origin the way `location.origin` gives it.
+pub fn origin_text(url: &Url) -> String {
+    url.origin().ascii_serialization()
 }
 
 /// Compress, or undo it; `None` if the bytes are not of the format or go on after its end.
@@ -1289,13 +1302,11 @@ fn natives() -> Vec<(&'static str, NativeFn)> {
     v.push(("__resolve", |ctx, _, a| {
         let rel = str_arg(a, 0, ctx)?;
         let node = id_arg(a, 1);
-        Ok(host(|h| match node {
-            Some(n) => h.base_of(n),
-            None => h.base.clone(),
-        }
-        .join(rel.trim())
-        .map(|u| s(u.as_str(), ctx))
-        .unwrap_or(s(&rel, ctx))))
+        let base = host(|h| node.map_or_else(|| h.base.clone(), |n| h.base_of(n)));
+        // Nothing is relative to an address such as a blob:, but it is what it is.
+        let to = if rel.trim().is_empty() && base.cannot_be_a_base() { Ok(base) } else { base.join(rel.trim()) };
+        let to = to.map_or(rel, String::from);
+        Ok(s(&to, ctx))
     }));
     // __checked(id) -> bool|null, __setChecked(id, bool)
     v.push(("__checked", |_, _, a| {
@@ -1659,11 +1670,90 @@ fn natives() -> Vec<(&'static str, NativeFn)> {
                 };
                 array([Value::from(id), s(kind, ctx), data, more, Value::from(clean)], ctx)
             }
+            Some(crate::loads::Arrival::Message(id, kind, (text, buffers))) => {
+                let items: Vec<Value> = buffers.into_iter().map(|b| buffer(b, ctx)).collect();
+                let buffers = array(items, ctx);
+                array([Value::from(id), s(kind, ctx), s(&text, ctx), buffers], ctx)
+            }
             Some(crate::loads::Arrival::Data(id, r)) => {
                 let answer = response(r, true, ctx);
                 array([Value::from(id), answer], ctx)
             }
         })
+    }));
+    // __worker(url, module, name) -> its number, or 0 if the page may not
+    v.push(("__worker", |ctx, _, a| {
+        let (at, module, name) = (str_arg(a, 0, ctx)?, ctx.truthy(a.get(1)), str_arg(a, 2, ctx)?);
+        let page = host(|h| h.net().page.clone().or_else(|| Some(h.base.clone())));
+        Ok(match Url::parse(&at) {
+            Ok(url) if crate::workers::allowed(&url, page.as_ref()) => Value::from(crate::loads::worker(crate::workers::Order { url, module, name, page })),
+            _ => Value::from(0),
+        })
+    }));
+    // __tellWorker(number, text, ...buffers), __endWorker(number)
+    v.push(("__tellWorker", |ctx, _, a| {
+        crate::loads::tell_worker(or_zero(a, 0, ctx)? as u32, message(a, 1, ctx)?);
+        Ok(UNDEFINED)
+    }));
+    v.push(("__endWorker", |ctx, _, a| {
+        crate::loads::end_worker(or_zero(a, 0, ctx)? as u32);
+        Ok(UNDEFINED)
+    }));
+    // From a worker to its page: __workerPost(text, ...buffers), __workerError(json), __workerClose()
+    v.push(("__workerPost", |ctx, _, a| {
+        let m = message(a, 0, ctx)?;
+        crate::loads::up(|u| crate::loads::Note::Post(m).to(u));
+        Ok(UNDEFINED)
+    }));
+    v.push(("__workerError", |ctx, _, a| {
+        let text = str_arg(a, 0, ctx)?;
+        crate::loads::up(|u| crate::loads::Note::Error(text).to(u));
+        Ok(UNDEFINED)
+    }));
+    v.push(("__workerClose", |_, _, _| {
+        crate::loads::up(|u| u.closing = true);
+        Ok(UNDEFINED)
+    }));
+    // __portPair() -> two numbers; __portHere(n); __portLeaves(n, closed); __portSay(n, text, ...buffers)
+    v.push(("__portPair", |ctx, _, _| {
+        let (x, y) = crate::workers::port_pair();
+        Ok(array([Value::from(x as f64), Value::from(y as f64)], ctx))
+    }));
+    v.push(("__portHere", |ctx, _, a| {
+        crate::loads::port_here(or_zero(a, 0, ctx)? as u64);
+        Ok(UNDEFINED)
+    }));
+    v.push(("__portLeaves", |ctx, _, a| {
+        crate::workers::port_leaves(or_zero(a, 0, ctx)? as u64, ctx.truthy(a.get(1)));
+        Ok(UNDEFINED)
+    }));
+    v.push(("__portSay", |ctx, _, a| {
+        crate::loads::port_say(or_zero(a, 0, ctx)? as u64, message(a, 1, ctx)?);
+        Ok(UNDEFINED)
+    }));
+    // __jobs(): do what promises have to do now
+    v.push(("__jobs", |ctx, _, _| {
+        ctx.run_jobs();
+        Ok(UNDEFINED)
+    }));
+    // __blobPut(url, type, ArrayBuffer, from, length), __blobGet(url) -> [type, ArrayBuffer] or null, __blobDrop(url)
+    v.push(("__blobPut", |ctx, _, a| {
+        let (url, kind) = (str_arg(a, 0, ctx)?, str_arg(a, 1, ctx)?);
+        let (from, n) = (or_zero(a, 3, ctx)? as usize, or_zero(a, 4, ctx)? as usize);
+        let bytes = a.get(2).to_obj().and_then(|o| o.buffer()).and_then(|d| d.bytes.get(from..from + n).map(<[u8]>::to_vec)).unwrap_or_default();
+        crate::loads::blob_put(&url, kind, bytes);
+        Ok(UNDEFINED)
+    }));
+    v.push(("__blobGet", |ctx, _, a| {
+        let url = str_arg(a, 0, ctx)?;
+        let own = |u: &Url| host(|h| crate::workers::own_blob(u, &h.net().page.clone().unwrap_or_else(|| h.base.clone())));
+        let Some((kind, bytes)) = Url::parse(&url).ok().filter(own).and_then(|_| crate::workers::blob(&url)) else { return Ok(NULL) };
+        let b = buffer(bytes.to_vec(), ctx);
+        Ok(array([s(&kind, ctx), b], ctx))
+    }));
+    v.push(("__blobDrop", |ctx, _, a| {
+        crate::workers::blob_drop(&str_arg(a, 0, ctx)?);
+        Ok(UNDEFINED)
     }));
     // __socket(url, protocols) -> a number under which `__arrived` tells what comes of it
     v.push(("__socket", |ctx, _, a| {
@@ -1982,7 +2072,7 @@ impl Js {
             }));
             ctx.put_name(global, name, Value::obj(timed), HIDDEN);
         }
-        Js { ctx, begun, loader, console, start: Instant::now(), kept: Default::default(), images: Default::default(), outer: false, linked: HashMap::default(), engines: HashMap::default(), nav: None, scroll_to: None, url_change: None, history_go: None }
+        Js { ctx, stop: None, begun, loader, console, start: Instant::now(), kept: Default::default(), images: Default::default(), outer: false, linked: HashMap::default(), engines: HashMap::default(), nav: None, scroll_to: None, url_change: None, history_go: None }
     }
 
     /// Run `f` with the DOM made available to scripts. Returns `f`'s result and whether the DOM changed.
@@ -2078,12 +2168,47 @@ impl Js {
     pub fn boot(&mut self) {
         self.exec(PRELUDE, "dom.js");
         self.exec(include_str!("streams.js"), "streams.js");
+        self.exec(include_str!("workers.js"), "workers.js");
+    }
+
+    /// Scripts here run for as long as they like, until this is set.
+    pub fn stop_when(&mut self, stop: std::sync::Arc<std::sync::atomic::AtomicBool>) {
+        self.stop = Some(stop.clone());
+        self.ctx.interrupt = Some(Box::new(move || !stop.load(std::sync::atomic::Ordering::Relaxed)));
+    }
+
+    /// Set up as a worker instead of a page, and run its script. Must be called inside `enter`.
+    pub fn be_worker(&mut self, name: &str, url: &str, code: &str, module: bool) {
+        self.boot();
+        let (name, at) = (self.s(name), self.s(url));
+        self.call("__beWorker", &[name, at]);
+        self.call("__goLive", &[]);
+        if module {
+            let (code, at) = (self.s(code), self.s(url));
+            self.call("__runModule", &[NULL, code, at]);
+        } else {
+            self.exec(code, url);
+        }
     }
 
     pub fn exec(&mut self, src: &str, name: &str) {
         self.begun.set(Instant::now());
         if let Err(e) = self.ctx.eval(src, name) {
-            self.uncaught(name, e);
+            self.ctx.stopping = false;
+            if self.stopped() {
+                return;
+            }
+            // The page hears of it first, and has it shown if it does nothing about it.
+            let e = self.ctx.keep(e);
+            let told = self.function("__uncaught").map(|f| {
+                let e = self.ctx.kept(e);
+                self.ctx.call(f, UNDEFINED, &[UNDEFINED, e]).is_ok()
+            });
+            if told != Some(true) {
+                let e = self.ctx.kept(e);
+                self.uncaught(name, e);
+            }
+            self.ctx.release(e);
         }
         self.jobs();
     }
@@ -2094,7 +2219,7 @@ impl Js {
             self.ctx.run_jobs();
             self.ctx.stopping = false;
             let lost = std::mem::take(&mut self.ctx.uncaught);
-            if lost.is_empty() {
+            if lost.is_empty() || self.stopped() {
                 break;
             }
             for (promise, e) in lost {
@@ -2110,9 +2235,13 @@ impl Js {
         }
     }
 
+    fn stopped(&self) -> bool {
+        self.stop.as_ref().is_some_and(|s| s.load(std::sync::atomic::Ordering::Relaxed))
+    }
+
     fn uncaught(&mut self, origin: &str, e: Value) {
         self.ctx.stopping = false;
-        if self.console {
+        if self.console && !self.stopped() {
             let text = self.ctx.describe(e);
             self.report(origin, &text);
         }

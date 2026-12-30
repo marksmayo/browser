@@ -2,7 +2,7 @@
 (function (g) {
   const N = {};
   for (const k of ['type', 'name', 'parent', 'children', 'data', 'setData', 'text', 'getAttr', 'setAttr', 'removeAttr', 'attrNames',
-    'create', 'insert', 'remove', 'clone', 'parse', 'serialize', 'query', 'matches', 'log', 'now', 'env', 'resolve', 'fetch', 'computed', 'loadDoc', 'checked', 'setChecked', 'doctype', 'ns', 'parseDoc', 'setSheet', 'navigate', 'scrollTo', 'extGet', 'extSet', 'value', 'setValue', 'resetValue', 'validity', 'custom', 'setCustom', 'rect', 'urlParse', 'random', 'digest', 'storeGet', 'storeSet', 'setUrl', 'historyGo', 'media', 'cssSupports', 'activation', 'submit', 'focus', 'selection', 'setSelection', 'selected', 'select', 'animate', 'send', 'arrived', 'busy', 'image', 'settleImages', 'module', 'socket', 'say', 'cookies', 'setCookie', 'cv', 'cvs', 'cvDraw', 'cvPattern', 'cvRead', 'cvWrite', 'cvEncode', 'cvDecode', 'world', 'runIn', 'dropDoc', 'importMap', 'attachShadow', 'shadow', 'host', 'up', 'top', 'tpl', 'assigned', 'slotOf', 'allUnder', 'adopt', 'shadowed', 'textRects', 'utf8', 'fromUtf8', 'pack']) {
+    'create', 'insert', 'remove', 'clone', 'parse', 'serialize', 'query', 'matches', 'log', 'now', 'env', 'resolve', 'fetch', 'computed', 'loadDoc', 'checked', 'setChecked', 'doctype', 'ns', 'parseDoc', 'setSheet', 'navigate', 'scrollTo', 'extGet', 'extSet', 'value', 'setValue', 'resetValue', 'validity', 'custom', 'setCustom', 'rect', 'urlParse', 'random', 'digest', 'storeGet', 'storeSet', 'setUrl', 'historyGo', 'media', 'cssSupports', 'activation', 'submit', 'focus', 'selection', 'setSelection', 'selected', 'select', 'animate', 'send', 'arrived', 'busy', 'image', 'settleImages', 'module', 'socket', 'say', 'cookies', 'setCookie', 'cv', 'cvs', 'cvDraw', 'cvPattern', 'cvRead', 'cvWrite', 'cvEncode', 'cvDecode', 'world', 'runIn', 'dropDoc', 'importMap', 'attachShadow', 'shadow', 'host', 'up', 'top', 'tpl', 'assigned', 'slotOf', 'allUnder', 'adopt', 'shadowed', 'textRects', 'utf8', 'fromUtf8', 'pack', 'worker', 'tellWorker', 'endWorker', 'workerPost', 'workerError', 'workerClose', 'portPair', 'portHere', 'portLeaves', 'portSay', 'blobPut', 'blobGet', 'blobDrop', 'jobs']) {
     N[k] = g['__' + k];
     try { delete g['__' + k]; } catch (e) { /* stays as a harmless global */ }
   }
@@ -128,12 +128,16 @@
       for (const k of ['ctrlKey', 'shiftKey', 'altKey', 'metaKey', 'repeat']) this[k] = !!init[k];
     }
   }
+  // A worker's errors go on to the page.
+  let passOn = null;
   function report(e) {
     try {
-      const ev = new ErrorEvent('error', { message: 'Uncaught ' + (e && e.message !== undefined ? (e.name || 'Error') + ': ' + e.message : String(e)), error: e, cancelable: true });
+      const at = /([^\s()]+):(\d+):(\d+)\)?\s*$/m.exec(e && typeof e.stack === 'string' ? e.stack : '') || [];
+      const ev = new ErrorEvent('error', { filename: at[1], lineno: +at[2] || 0, colno: +at[3] || 0, message: 'Uncaught ' + (e && e.message !== undefined ? (e.name || 'Error') + ': ' + e.message : String(e)), error: e, cancelable: true });
       if (typeof g.onerror === 'function' && g.onerror(ev.message, ev.filename, ev.lineno, ev.colno, e) === true) return;
       const map = listeners.get(g), list = map && map.get('error');
       if (list && list.length) { dispatch(g, ev); if (ev.defaultPrevented) return; }
+      if (passOn) passOn(ev);
     } catch (x) { /* fall through to the console */ }
     try { const stack = e && e.stack ? String(e.stack) : ''; console.error('Uncaught ' + (stack && stack.includes(e.message) ? '' : e && e.message !== undefined ? (e.name || 'Error') + ': ' + e.message + '\n' : stack ? '' : e) + stack); } catch (x) { /* nothing more to do */ }
   }
@@ -341,7 +345,7 @@
     const doc = frameDocs.size ? el.ownerDocument : document;
     let done;
     try { done = N.module(code, url, frameDocs.has(doc[ID]) ? viewOf(doc) : null); } catch (e) { report(e); return; }
-    if (done && done.then) return done.then(() => { if (el.hasAttribute('src')) dispatch(el, new Event('load')); }, (e) => { report(e); if (el.hasAttribute('src')) dispatch(el, new Event('error')); });
+    if (done && done.then) return done.then(() => { if (el && el.hasAttribute('src')) dispatch(el, new Event('load')); }, (e) => { report(e); if (el && el.hasAttribute('src')) dispatch(el, new Event('error')); });
   }
   // ---------------------------------------------------------------- images
   // Elements to be told when their image is here.
@@ -2736,6 +2740,7 @@
     const got = N.arrived(wait);
     if (got === null) return false;
     if (got === true) { checkImages(); return true; }
+    if (got.length === 4) { if (hear) try { hear(...got); } catch (e) { report(e); } return true; }
     if (got.length === 5) { const s = sockets.get(got[0]); if (s) try { s._heard(got); } catch (e) { report(e); } return true; }
     const then = requests.get(got[0]);
     requests.delete(got[0]);
@@ -2744,6 +2749,7 @@
     return true;
   }
   const requests = new Map(), sockets = new Map();
+  let hear = null;
   // What the last step was, for the trace.
   let lastStep = '';
   g.__lastStep = () => String(lastStep).slice(0, 200);
@@ -2784,7 +2790,8 @@
   g.__pump = function () {
     const began = N.now();
     for (;;) {
-      while (N.now() - began <= 8 && arrive(0)) { /* the next */ }
+      // What promises have to do comes before the next thing to happen.
+      while (N.now() - began <= 8 && arrive(0)) N.jobs();
       const most = [-1, 25, 8][N.busy()];
       if (!timers.length) return most;
       let best = 0;
@@ -2797,6 +2804,7 @@
       try {
         if (typeof t.fn === 'function') t.fn.apply(g, t.args); else (0, eval)(String(t.fn));
       } catch (e) { report(e); }
+      N.jobs();
     }
   };
   Object.defineProperty(Document.prototype, 'adoptedStyleSheets', adopting);
@@ -3336,7 +3344,8 @@
     [Symbol.iterator]() { return this.entries(); }
     toString() { return this._list.map((p) => formEncode(p[0]) + '=' + formEncode(p[1])).join('&'); }
   }
-  const blobUrls = new Map();
+  // The bytes behind a blob: address are known to all threads.
+  const blobAt = (u) => { if (!/^blob:/i.test(u)) return null; const f = N.blobGet(u); return f && new Blob([f[1]], { type: f[0] }); };
   class URL {
     constructor(url, base) {
       const parts = N.urlParse(String(url), base === undefined ? null : String(base));
@@ -3345,8 +3354,8 @@
     }
     static canParse(url, base) { return N.urlParse(String(url), base === undefined ? null : String(base)) !== null; }
     static parse(url, base) { try { return new URL(url, base); } catch (e) { return null; } }
-    static createObjectURL(blob) { if (!(blob instanceof Blob)) throw new TypeError('not a Blob'); const u = 'blob:' + location.origin + '/' + crypto.randomUUID(); blobUrls.set(u, blob); return u; }
-    static revokeObjectURL(u) { blobUrls.delete(String(u)); }
+    static createObjectURL(blob) { if (!(blob instanceof Blob)) throw new TypeError('not a Blob'); const u = 'blob:' + N.urlParse(N.env('url'))[9] + '/' + crypto.randomUUID(); N.blobPut(u, blob.type, blob._bytes.buffer, blob._bytes.byteOffset, blob._bytes.length); return u; }
+    static revokeObjectURL(u) { N.blobDrop(String(u)); }
     // Rebuild the address with one part replaced and parse it again, so every part stays consistent.
     _apply(field, value, fromParams) {
       const p = this._p.slice(); p[URL_FIELDS.indexOf(field)] = value;
@@ -3597,7 +3606,7 @@
   const STATUS_TEXT = { 200: 'OK', 201: 'Created', 202: 'Accepted', 204: 'No Content', 206: 'Partial Content', 301: 'Moved Permanently', 302: 'Found', 304: 'Not Modified', 400: 'Bad Request', 401: 'Unauthorized', 403: 'Forbidden', 404: 'Not Found', 405: 'Method Not Allowed', 410: 'Gone', 429: 'Too Many Requests', 500: 'Internal Server Error', 502: 'Bad Gateway', 503: 'Service Unavailable' };
   // Carry out a request. Answers null on a network error, else { status, type, bytes, url, headers }.
   function transfer(url, method, headers, body, mode, credentials) {
-    const blob = blobUrls.get(url);
+    const blob = blobAt(url);
     if (blob) return method === 'GET' ? { status: 200, type: blob.type, bytes: blob._bytes, url, headers: [['content-type', blob.type], ['content-length', String(blob.size)]] } : null;
     return answer(N.fetch(url, method, body ? toByteString(body) : null, JSON.stringify(headers), true, mode, credentials));
   }
@@ -3610,7 +3619,7 @@
   }
   // The same without waiting for it: `then` gets the answer. Answers a function that calls it off.
   function transferLater(url, method, headers, body, mode, credentials, then) {
-    if (blobUrls.has(url)) { const t = addTimer(() => then(transfer(url, method, headers, body, mode, credentials)), 0, [], false); return () => clearTimer(t); }
+    if (/^blob:/i.test(url)) { const t = addTimer(() => then(transfer(url, method, headers, body, mode, credentials)), 0, [], false); return () => clearTimer(t); }
     const id = N.send(url, method, body ? toByteString(body) : null, JSON.stringify(headers), mode, credentials);
     if (!id) { addTimer(() => then(null), 0, [], false); return () => {}; }
     requests.set(id, (r) => then(answer(r)));
@@ -4410,7 +4419,7 @@
     NodeList, HTMLCollection, NamedNodeMap, DOMTokenList, DOMException, DOMImplementation, NodeFilter, NodeIterator, TreeWalker,
     Event, CustomEvent, UIEvent, MouseEvent, KeyboardEvent, EventTarget, XMLHttpRequest, Range, DOMRect, DOMRectReadOnly, ValidityState, FileList,
     StyleSheet, CSSStyleSheet, CSSRule, CSSRuleList, StyleSheetList,
-    history, localStorage, sessionStorage, crypto, customElements, fetch, atob, btoa, structuredClone: (v) => structuredClone(v), matchMedia,
+    history, localStorage, sessionStorage, crypto, customElements, fetch, atob, btoa, matchMedia,
     getSelection() { return theSelection; },
     postMessage(data, origin) {
       const copy = structuredClone(data);
@@ -5156,4 +5165,9 @@
     }));
   }
   nameWindow(g, document);
+  // For the parts of the platform that have files of their own.
+  g.__inner = { N, def, addTimer, dispatch, handlerProp, EventTarget, Event, MessageEvent, ErrorEvent, MessagePort, Blob, File, fail, transfer, decodeText,
+    expose(k, v) { def(g, k, v); platform.push([k, Object.getOwnPropertyDescriptor(g, k)]); },
+    heard(f) { hear = f; }, reported(f) { passOn = f; },
+    resolve(u) { const p = N.urlParse(u, document.baseURI); return p === null ? null : p[0]; } };
 })(globalThis);

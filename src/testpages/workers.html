@@ -1,0 +1,27 @@
+<!doctype html><title>-</title><body><script>
+const out=[];const T=async(n,f)=>{try{out.push(n+': '+JSON.stringify(await f()))}catch(e){out.push(n+' FAIL '+e+(e&&e.stack||''))}};
+const make=(f,o)=>new Worker(URL.createObjectURL(new Blob([typeof f==='string'?f:'('+f+')()'],{type:'text/javascript'})),o);
+const next=(w,k='message')=>new Promise((yes,no)=>{w.addEventListener(k,e=>yes(k==='message'?e.data:e),{once:true});if(k!=='error')w.addEventListener('error',e=>no(new Error(e.message)),{once:true})});
+(async()=>{
+const echo=()=>make(()=>{onmessage=e=>postMessage(e.data)});
+await T('echo',async()=>{const w=echo();w.postMessage({a:[1,'x',null,true],b:{c:-0}});const r=await next(w);w.terminate();return [r,Object.is(r.b.c,-0)]});
+await T('kinds',async()=>{const w=echo();const o={d:new Date(5),r:/a+/gi,m:new Map([[1,{q:2}]]),s:new Set(['z']),u:undefined,n:NaN,i:12n,e:new RangeError('bad'),t:new Uint16Array([1,2,3]).subarray(1),b:new Boolean(false),h:[1,,3]};o.self=o;w.postMessage(o);const r=await next(w);w.terminate();
+  return [+r.d,String(r.r),r.m.get(1).q,[...r.s],'u' in r,r.n!==r.n,String(r.i),r.e instanceof RangeError,r.e.message,[...r.t],r.t.constructor.name,typeof r.b,1 in r.h,r.self===r]});
+await T('scope',async()=>{const w=make(()=>{postMessage([typeof window,typeof document,typeof HTMLElement,self===globalThis,self instanceof DedicatedWorkerGlobalScope,name,typeof importScripts,typeof fetch,location.protocol,navigator.userAgent.length>0,typeof Array,typeof setTimeout])},{name:'nn'});const r=await next(w);w.terminate();return r});
+await T('move',async()=>{const w=echo();const b=new Uint8Array([7,8,9]).buffer;w.postMessage(b,[b]);const r=await next(w);w.terminate();return [b.byteLength,[...new Uint8Array(r)]]});
+await T('error',async()=>{const w=make('\n\nthrow new TypeError("oh")');const e=await next(w,'error');return [e.message,e.lineno]});
+await T('timer',async()=>{const w=make(()=>{setTimeout(()=>postMessage('late'),60)});return next(w)});
+await T('import',async()=>{const u=URL.createObjectURL(new Blob(['var lib=41;']));const w=make(`importScripts('${u}');postMessage(lib+1)`);return next(w)});
+await T('module',async()=>{const u=URL.createObjectURL(new Blob(['export default 5']));const w=make(`import v from '${u}';postMessage(v)`,{type:'module'});return next(w)});
+await T('port',async()=>{const c=new MessageChannel();const w=make(()=>{onmessage=e=>{const p=e.ports[0];p.onmessage=m=>p.postMessage(m.data*2)}});w.postMessage('go',[c.port2]);c.port1.postMessage(21);const r=await new Promise(y=>c.port1.onmessage=e=>y(e.data));w.terminate();return r});
+await T('near',async()=>{const c=new MessageChannel();const b=new ArrayBuffer(3);c.port1.postMessage({b},[b]);const r=await new Promise(y=>c.port2.onmessage=e=>y(e.data));return [r.b.byteLength,b.byteLength]});
+await T('nested',async()=>{const w=make(()=>{const u=URL.createObjectURL(new Blob(['onmessage=e=>postMessage(e.data+1)']));const k=new Worker(u);k.onmessage=e=>postMessage(e.data+1);k.postMessage(1)});return next(w)});
+await T('busy',async()=>{const t=Date.now();const l=[0,1,2].map(i=>make(()=>{onmessage=e=>{let n=0;for(let i=0;i<3e5;i++)n+=i%7;postMessage([e.data,n])}}));l.forEach((w,i)=>w.postMessage(i));const r=await Promise.all(l.map(w=>next(w)));l.forEach(w=>w.terminate());return r});
+await T('stop',async()=>{const w=make(()=>{postMessage(1);for(;;);});const r=await next(w);w.terminate();return r});
+await T('close',async()=>{const w=make(()=>{postMessage(1);close();setTimeout(()=>postMessage(2),0)});const l=[];w.onmessage=e=>l.push(e.data);await new Promise(r=>setTimeout(r,1000));return l});
+await T('no',async()=>{const l=[];for(const f of [()=>new Worker('https://other.example/x.js'),()=>structuredClone(()=>1),()=>structuredClone(document.body),()=>{const c=new MessageChannel();structuredClone(c.port1)}])try{f();l.push('?')}catch(e){l.push(e.name)}return l});
+await T('image',async()=>{const c=document.createElement('canvas');c.width=c.height=2;const x=c.getContext('2d');x.fillStyle='#f00';x.fillRect(0,0,2,2);const i=new Image;const got=new Promise(r=>{i.onload=()=>r(i.naturalWidth);i.onerror=()=>r('err')});c.toBlob(b=>{i.src=URL.createObjectURL(b);document.body.append(i)});return got});
+await T('canvas',async()=>{const w=make(()=>{const c=new OffscreenCanvas(4,4),x=c.getContext('2d');x.fillStyle='rgb(1,2,3)';x.fillRect(0,0,4,4);postMessage(x.getImageData(0,0,1,1));postMessage(c.transferToImageBitmap())});const a=await next(w),b=await next(w);return [[...a.data],b.width,b instanceof ImageBitmap]});
+await T('fetch',async()=>{const w=make(()=>{fetch('data:text/plain,hey').then(r=>r.text()).then(postMessage)});return next(w)});
+document.title=out.join('\n')})();
+</script>

@@ -1,0 +1,18 @@
+echo: [{"a":[1,"x",null,true],"b":{"c":0}},true]
+kinds: [5,"/a+/gi",2,["z"],true,true,"12",true,"bad",[2,3],"Uint16Array","object",false,true]
+scope: ["undefined","undefined","undefined",true,true,"nn","function","function","blob:",true,"function","function"]
+move: [0,[7,8,9]]
+error: ["Uncaught TypeError: oh",3]
+timer: "late"
+import: 42
+module: 5
+port: 42
+near: [3,0]
+nested: 3
+busy: [[0,899997],[1,899997],[2,899997]]
+stop: 1
+close: [1]
+no: ["SecurityError","DataCloneError","DataCloneError","DataCloneError"]
+image: 2
+canvas: [[1,2,3,255],4,true]
+fetch: "hey"

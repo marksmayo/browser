@@ -455,6 +455,11 @@ impl Net {
                 let bytes = if is_b64 { base64_decode(&String::from_utf8_lossy(&percent_decode(payload))) } else { percent_decode(payload) };
                 Ok(Resource::local(bytes, if mime.is_empty() { "text/plain".into() } else { mime.to_ascii_lowercase() }, url))
             }
+            "blob" => {
+                let known = crate::workers::blob(url.as_str()).filter(|_| method == "GET" && self.page.as_ref().is_none_or(|p| crate::workers::own_blob(url, p)));
+                let (kind, bytes) = known.ok_or("no such blob")?;
+                Ok(Resource::local(bytes.to_vec(), kind, url))
+            }
             "http" | "https" => self.exchange(url, method, &Ask { headers, body, document: self.page.is_none(), ..Ask::get() }),
             "chrome-extension" | "moz-extension" => match crate::ext::resource(url) {
                 Some(bytes) => Ok(Resource::local(bytes, guess_type(url.path()).into(), url)),

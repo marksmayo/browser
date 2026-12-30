@@ -6,6 +6,7 @@ use crate::dom::{Dom, NodeId};
 use crate::layout::Image;
 use crate::net::{Credentials, Mode, Net, Resource};
 use crate::socket::{Said, Say};
+use crate::workers::{Handle, Message, Order, Up};
 use std::cell::RefCell;
 use crate::map::HashMap;
 use std::collections::VecDeque;
@@ -38,12 +39,29 @@ pub enum Arrival {
     Socket(u32, Said),
     Data(u32, Option<Resource>),
     Image,
+    /// From a worker, or to this one, or to a port: the number, what it is, and what it says.
+    Message(f64, &'static str, Message),
 }
 
-enum Sent {
+pub enum Sent {
     Socket(u32, Said),
     Data(u32, Option<Resource>),
     Image(String, Option<Image>),
+    /// Of a worker this thread made.
+    Worker(u32, Note),
+    /// To the worker that this thread is.
+    Told(Message),
+    Port(u64, Message),
+    Stop,
+}
+
+/// What a worker says to the thread that made it.
+pub enum Note {
+    Post(Message),
+    Error(String),
+    /// It is done with this many messages.
+    Idle(usize),
+    Closed,
 }
 
 /// Jobs waiting, and how many workers there are.
@@ -65,12 +83,26 @@ struct Loads {
     opening: usize,
     /// Images by address and density; `None` while they are on their way.
     images: HashMap<String, Option<Option<Rc<Image>>>>,
+    /// What arrived while waiting for just anything.
+    stash: VecDeque<Sent>,
+    /// The workers made here, with how many messages each has not seen to yet.
+    workers: HashMap<u32, (Handle, usize)>,
+    /// Set if this thread is a worker itself.
+    up: Option<Up>,
+    /// The blob: addresses made here, which end with the page.
+    blobs: Vec<String>,
+}
+
+impl Drop for Loads {
+    fn drop(&mut self) {
+        self.blobs.iter().for_each(|b| crate::workers::blob_drop(b));
+    }
 }
 
 thread_local! {
     static LOADS: RefCell<Loads> = RefCell::new({
         let (tx, rx) = channel();
-        Loads { queue: Queue::default(), tx, rx, out: 0, next: 0, early: VecDeque::new(), sockets: HashMap::default(), opening: 0, images: HashMap::default() }
+        Loads::new(tx, rx, 0)
     });
 }
 
@@ -104,6 +136,29 @@ fn carry_out(job: Job) -> Sent {
 }
 
 impl Loads {
+    fn new(tx: Sender<Sent>, rx: Receiver<Sent>, next: u32) -> Loads {
+        Loads {
+            queue: Queue::default(),
+            tx,
+            rx,
+            out: 0,
+            next,
+            early: VecDeque::new(),
+            sockets: HashMap::default(),
+            opening: 0,
+            images: HashMap::default(),
+            stash: VecDeque::new(),
+            workers: HashMap::default(),
+            up: None,
+            blobs: Vec::new(),
+        }
+    }
+
+    /// Do workers have something to do still?
+    fn owed(&self) -> bool {
+        self.workers.values().any(|w| w.1 > 0)
+    }
+
     fn give(&mut self, job: Job) {
         self.out += 1;
         // Only the network, and big pictures, are worth a trip to another thread. (Files of an
@@ -136,10 +191,18 @@ impl Loads {
     }
 
     fn receive(&mut self, wait: Duration) -> Option<Sent> {
-        if self.out == 0 && self.sockets.is_empty() {
-            return None;
-        }
-        let got = if wait.is_zero() { self.rx.try_recv().ok() } else { self.rx.recv_timeout(wait).ok() }?;
+        let got = match self.stash.pop_front() {
+            Some(s) => s,
+            None if wait.is_zero() || (self.out == 0 && self.sockets.is_empty() && !self.owed()) => self.rx.try_recv().ok()?,
+            None => match self.rx.recv_timeout(wait) {
+                Ok(s) => s,
+                Err(_) => {
+                    // Whoever has not answered by now is not going to.
+                    self.workers.values_mut().for_each(|w| w.1 = 0);
+                    return None;
+                }
+            },
+        };
         match &got {
             Sent::Socket(id, said) => {
                 if matches!(said, Said::Open(_) | Said::Closed(1006, ..)) {
@@ -149,7 +212,19 @@ impl Loads {
                     self.sockets.remove(id);
                 }
             }
-            _ => self.out -= 1,
+            Sent::Data(..) | Sent::Image(..) => self.out -= 1,
+            Sent::Worker(id, Note::Idle(n)) => {
+                if let Some(w) = self.workers.get_mut(id) {
+                    w.1 = w.1.saturating_sub(*n);
+                }
+            }
+            Sent::Worker(id, Note::Closed) => drop(self.workers.remove(id)),
+            Sent::Told(_) | Sent::Port(..) => {
+                if let Some(u) = &mut self.up {
+                    u.taken += 1;
+                }
+            }
+            Sent::Worker(..) | Sent::Stop => {}
         }
         Some(got)
     }
@@ -188,6 +263,82 @@ pub fn say(id: u32, what: Say) {
     });
 }
 
+/// This thread is to be a worker, which hears on `rx`.
+pub fn become_worker(up: Up, tx: Sender<Sent>, rx: Receiver<Sent>) {
+    LOADS.with(|l| {
+        let mut new = Loads::new(tx, rx, 0);
+        new.up = Some(up);
+        *l.borrow_mut() = new;
+    });
+}
+
+/// The way to the thread that made this worker, if this is one.
+pub fn up<R>(f: impl FnOnce(&mut Up) -> R) -> Option<R> {
+    LOADS.with(|l| l.borrow_mut().up.as_mut().map(f))
+}
+
+/// Start a worker; what it says arrives under the number returned.
+pub fn worker(order: Order) -> u32 {
+    LOADS.with(|l| {
+        let mut l = l.borrow_mut();
+        l.next += 1;
+        let id = l.next;
+        let (tx, rx) = channel();
+        // Its script counts as the first thing it is asked to do.
+        let up = Up { id, key: crate::workers::number(), tx: l.tx.clone(), taken: 1, closing: false };
+        l.workers.insert(id, (crate::workers::start(order, up, tx, rx), 1));
+        id
+    })
+}
+
+pub fn tell_worker(id: u32, m: Message) {
+    LOADS.with(|l| {
+        let mut l = l.borrow_mut();
+        if let Some(w) = l.workers.get_mut(&id).filter(|w| w.0.tx.send(Sent::Told(m)).is_ok()) {
+            w.1 += 1;
+        }
+    });
+}
+
+pub fn end_worker(id: u32) {
+    LOADS.with(|l| l.borrow_mut().workers.remove(&id));
+}
+
+/// Say something to a port, wherever it is.
+pub fn port_say(id: u64, m: Message) {
+    let to = crate::workers::port_say(id, m);
+    LOADS.with(|l| {
+        let mut l = l.borrow_mut();
+        if let Some(w) = to.and_then(|(key, id)| l.workers.get_mut(&id).filter(|w| w.0.key == key)) {
+            w.1 += 1;
+        }
+    });
+}
+
+pub fn port_here(id: u64) {
+    LOADS.with(|l| {
+        let l = l.borrow();
+        crate::workers::port_here(id, l.tx.clone(), l.up.as_ref().map(|u| (u.key, u.id)));
+    });
+}
+
+pub fn blob_put(url: &str, kind: String, bytes: Vec<u8>) {
+    crate::workers::blob_put(url, kind, bytes);
+    LOADS.with(|l| l.borrow_mut().blobs.push(url.to_string()));
+}
+
+/// Wait for something to arrive, and leave it for `arrived`.
+pub fn wait(most: Duration) {
+    LOADS.with(|l| {
+        let mut l = l.borrow_mut();
+        if l.stash.is_empty() && l.early.is_empty() {
+            if let Ok(s) = l.rx.recv_timeout(most) {
+                l.stash.push_back(s);
+            }
+        }
+    });
+}
+
 /// Start a request for a script; the answer comes from `arrived` under the number returned.
 #[allow(clippy::too_many_arguments)]
 pub fn send(net: &mut Net, url: Url, method: &str, headers: Vec<(String, String)>, body: Option<Vec<u8>>, mode: Mode, credentials: Credentials) -> u32 {
@@ -210,7 +361,7 @@ pub fn send(net: &mut Net, url: Url, method: &str, headers: Vec<(String, String)
 pub fn busy() -> u8 {
     LOADS.with(|l| {
         let l = l.borrow();
-        if l.out > 0 || l.opening > 0 || !l.early.is_empty() { 2 } else { !l.sockets.is_empty() as u8 }
+        if l.out > 0 || l.opening > 0 || !l.early.is_empty() || !l.stash.is_empty() || l.owed() { 2 } else { !(l.sockets.is_empty() && l.workers.is_empty()) as u8 }
     })
 }
 
@@ -228,6 +379,18 @@ pub fn arrived(wait: Duration) -> Option<Arrival> {
                 l.keep(key, img);
                 Some(Arrival::Image)
             }
+            Sent::Told(m) => Some(Arrival::Message(0.0, "told", m)),
+            Sent::Port(id, m) => Some(Arrival::Message(id as f64, "port", m)),
+            Sent::Worker(id, note) => {
+                let (kind, m) = match note {
+                    Note::Post(m) => ("post", m),
+                    Note::Error(text) => ("error", (text, Vec::new())),
+                    Note::Idle(_) => ("idle", Message::default()),
+                    Note::Closed => ("closed", Message::default()),
+                };
+                Some(Arrival::Message(id as f64, kind, m))
+            }
+            Sent::Stop => Some(Arrival::Message(0.0, "stop", Message::default())),
         }
     })
 }
@@ -236,8 +399,7 @@ pub fn arrived(wait: Duration) -> Option<Arrival> {
 pub fn new_page() {
     LOADS.with(|l| *l.borrow_mut() = {
         let (tx, rx) = channel();
-        let next = l.borrow().next;
-        Loads { queue: Queue::default(), tx, rx, out: 0, next, early: VecDeque::new(), sockets: HashMap::default(), opening: 0, images: HashMap::default() }
+        Loads::new(tx, rx, l.borrow().next)
     });
 }
 
@@ -276,7 +438,7 @@ pub fn settle_images() {
                 Some(Sent::Image(key, img)) => l.keep(key, img),
                 Some(Sent::Data(id, r)) => l.early.push_back((id, r)),
                 // Said again when its turn comes.
-                Some(s @ Sent::Socket(..)) => {
+                Some(s) => {
                     later.push(s);
                 }
                 None => {
@@ -287,7 +449,13 @@ pub fn settle_images() {
             }
         }
         for s in later {
-            let _ = l.tx.send(s);
+            // It counts again when it is taken again.
+            match &s {
+                Sent::Told(_) | Sent::Port(..) => l.up.iter_mut().for_each(|u| u.taken -= 1),
+                Sent::Worker(id, Note::Idle(n)) => l.workers.get_mut(id).into_iter().for_each(|w| w.1 += n),
+                _ => {}
+            }
+            l.stash.push_back(s);
         }
     });
 }
