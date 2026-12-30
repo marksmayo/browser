@@ -2,7 +2,7 @@
 (function (g) {
   const N = {};
   for (const k of ['type', 'name', 'parent', 'children', 'data', 'setData', 'text', 'getAttr', 'setAttr', 'removeAttr', 'attrNames',
-    'create', 'insert', 'remove', 'clone', 'parse', 'serialize', 'query', 'matches', 'log', 'now', 'env', 'resolve', 'fetch', 'computed', 'loadDoc', 'checked', 'setChecked', 'doctype', 'ns', 'parseDoc', 'setSheet', 'navigate', 'scrollTo', 'extGet', 'extSet', 'value', 'setValue', 'resetValue', 'validity', 'custom', 'setCustom', 'rect', 'urlParse', 'random', 'digest', 'storeGet', 'storeSet', 'setUrl', 'historyGo', 'media', 'cssSupports', 'activation', 'submit', 'focus', 'selection', 'setSelection', 'selected', 'select', 'animate', 'send', 'arrived', 'busy', 'image', 'settleImages', 'module', 'socket', 'say', 'cookies', 'setCookie', 'cv', 'cvs', 'cvDraw', 'cvPattern', 'cvRead', 'cvWrite', 'cvEncode', 'cvDecode', 'world', 'runIn', 'dropDoc', 'importMap', 'attachShadow', 'shadow', 'host', 'up', 'top', 'tpl', 'assigned', 'slotOf', 'allUnder', 'adopt', 'shadowed', 'textRects']) {
+    'create', 'insert', 'remove', 'clone', 'parse', 'serialize', 'query', 'matches', 'log', 'now', 'env', 'resolve', 'fetch', 'computed', 'loadDoc', 'checked', 'setChecked', 'doctype', 'ns', 'parseDoc', 'setSheet', 'navigate', 'scrollTo', 'extGet', 'extSet', 'value', 'setValue', 'resetValue', 'validity', 'custom', 'setCustom', 'rect', 'urlParse', 'random', 'digest', 'storeGet', 'storeSet', 'setUrl', 'historyGo', 'media', 'cssSupports', 'activation', 'submit', 'focus', 'selection', 'setSelection', 'selected', 'select', 'animate', 'send', 'arrived', 'busy', 'image', 'settleImages', 'module', 'socket', 'say', 'cookies', 'setCookie', 'cv', 'cvs', 'cvDraw', 'cvPattern', 'cvRead', 'cvWrite', 'cvEncode', 'cvDecode', 'world', 'runIn', 'dropDoc', 'importMap', 'attachShadow', 'shadow', 'host', 'up', 'top', 'tpl', 'assigned', 'slotOf', 'allUnder', 'adopt', 'shadowed', 'textRects', 'utf8', 'fromUtf8', 'pack']) {
     N[k] = g['__' + k];
     try { delete g['__' + k]; } catch (e) { /* stays as a harmless global */ }
   }
@@ -708,7 +708,7 @@
       // Plain class names go to the native selector matcher; unusual ones are compared here.
       const sel = list.every((n) => /^[A-Za-z_][\w-]*$/.test(n)) ? list.map((n) => '.' + n).join('') : null;
       return live(() => (!list.length ? [] : sel ? nodes(N.query(this[ID], sel, false) || [])
-        : nodes(N.query(this[ID], '*', false)).filter((e) => { const c = e.className.split(/\s+/); return list.every((n) => c.includes(n)); })), HTMLCollection.prototype, byName);
+        : nodes(N.query(this[ID], '*', false)).filter((e) => { const c = (e.getAttribute('class') || '').split(/\s+/); return list.every((n) => c.includes(n)); })), HTMLCollection.prototype, byName);
     },
   };
   const ChildMethods = {
@@ -1138,8 +1138,12 @@
     constructor() { super(); return constructElement(new.target); }
     get hidden() { return this.hasAttribute('hidden'); }
     set hidden(v) { this.toggleAttribute('hidden', !!v); }
-    get innerText() { return this.textContent; }
-    set innerText(v) { this.textContent = v; }
+    get innerText() { return seenText(this); }
+    set innerText(v) {
+      const lines = String(v === null ? '' : v).split(/\r\n|\r|\n/);
+      this.textContent = lines[0];
+      for (const l of lines.slice(1)) { this.appendChild(this.ownerDocument.createElement('br')); if (l) this.appendChild(this.ownerDocument.createTextNode(l)); }
+    }
     get tabIndex() { const v = parseInt(this.getAttribute('tabindex'), 10); return isNaN(v) ? (/^(a|button|input|select|textarea)$/.test(this.localName) ? 0 : -1) : v; }
     set tabIndex(v) { this.setAttribute('tabindex', v | 0); }
   }
@@ -1148,7 +1152,7 @@
     slot: ['Slot', { name: 's' }], template: ['Template', { shadowRootMode: 's' }],
     a: ['Anchor', { href: 'u', target: 's', rel: 's', name: 's', type: 's', hreflang: 's', download: 's', ping: 's', referrerPolicy: 's' }],
     area: ['Area', { href: 'u', alt: 's', coords: 's', shape: 's', target: 's' }],
-    audio: ['Audio', { src: 'u' }], base: ['Base', { href: 'u', target: 's' }],
+    audio: ['Audio', { src: 'u', autoplay: 'b', loop: 'b', controls: 'b', preload: 's', crossOrigin: 's' }], base: ['Base', { href: 'u', target: 's' }],
     body: ['Body', { text: 's', link: 's', vLink: 's', aLink: 's', bgColor: 's', background: 's' }],
     br: ['BR', { clear: 's' }],
     button: ['Button', { name: 's', value: 's', disabled: 'b', autofocus: 'b', formAction: 'u', formEnctype: 's', formMethod: 's', formNoValidate: 'b', formTarget: 's' }],
@@ -1182,18 +1186,58 @@
     td: ['TableCell', { colSpan: 'i', rowSpan: 'i', headers: 's', abbr: 's', align: 's', vAlign: 's', width: 's', height: 's', noWrap: 'b', bgColor: 's', scope: 's', axis: 's' }],
     th: ['TableCell', {}], textarea: ['TextArea', { name: 's', disabled: 'b', readOnly: 'b', required: 'b', placeholder: 's', rows: 'i', cols: 'i', maxLength: 'i', minLength: 'i', wrap: 's', autocomplete: 's', dirName: 's', autofocus: 'b' }],
     title: ['Title', {}], tr: ['TableRow', { align: 's', vAlign: 's', bgColor: 's' }], ul: ['UList', { type: 's', compact: 'b' }],
-    video: ['Video', { src: 'u', poster: 'u', width: 'i', height: 'i' }],
+    video: ['Video', { src: 'u', poster: 'u', width: 'i', height: 'i', autoplay: 'b', loop: 'b', controls: 'b', playsInline: 'b', preload: 's', crossOrigin: 's' }],
   };
   const PLAIN = 'abbr address article aside b bdi bdo cite code dfn em figcaption figure footer header hgroup i kbd main mark nav noscript rp rt ruby s samp section small strong sub summary sup u var wbr acronym big center tt strike nobr';
   const ifaces = {};
   const protoFor = {};
   class HTMLUnknownElement extends HTMLElement {}
+  // Nothing can be played yet, and these say so the way they do for a format that is not known.
+  // `canPlayType` is left out until there is a type that can.
+  class HTMLMediaElement extends HTMLElement {
+    get error() { return this._error || null; }
+    get networkState() { return this._net || 0; } get readyState() { return 0; }
+    get currentSrc() { return this._current || ''; }
+    get paused() { return !this._wants; } get ended() { return false; } get seeking() { return false; }
+    get duration() { return NaN; } get currentTime() { return 0; } set currentTime(v) { /* nowhere to go */ }
+    get volume() { return this._volume === undefined ? 1 : this._volume; }
+    set volume(v) { v = +v; if (!(v >= 0 && v <= 1)) fail('IndexSizeError'); if (v !== this.volume) { def(this, '_volume', v); addTimer(() => dispatch(this, new Event('volumechange')), 0, [], false); } }
+    get muted() { return this._muted === undefined ? this.hasAttribute('muted') : this._muted; }
+    set muted(v) { if (!!v !== this.muted) { def(this, '_muted', !!v); addTimer(() => dispatch(this, new Event('volumechange')), 0, [], false); } }
+    get playbackRate() { return this._rate === undefined ? 1 : this._rate; } set playbackRate(v) { def(this, '_rate', +v); }
+    get defaultPlaybackRate() { return this._rate0 === undefined ? 1 : this._rate0; } set defaultPlaybackRate(v) { def(this, '_rate0', +v); }
+    load() {
+      const sources = this.hasAttribute('src') ? [this] : Array.from(this.querySelectorAll(':scope > source'));
+      def(this, '_error', null); def(this, '_wants', false); def(this, '_net', 0);
+      if (!sources.length) return;
+      def(this, '_net', 3); def(this, '_current', sources[sources.length - 1].src);
+      const no = () => new DOMException('no supported source was found', 'NotSupportedError');
+      addTimer(() => {
+        if (sources[0] === this) def(this, '_error', Object.assign(Object.create((g.MediaError || Object).prototype), { code: 4, message: 'the format is not supported' }));
+        for (const p of (this._plays || []).splice(0)) p(no());
+        def(this, '_wants', false);
+        for (const s of sources) dispatch(s, new Event('error'));
+      }, 0, [], false);
+    }
+    play() {
+      return new Promise((yes, no) => {
+        if (this._error) { no(new DOMException('no supported source was found', 'NotSupportedError')); return; }
+        if (!this._plays) def(this, '_plays', []);
+        this._plays.push(no);
+        if (this.networkState === 0) this.load();
+        def(this, '_wants', true);
+      });
+    }
+    pause() { if (!this._wants) return; def(this, '_wants', false); for (const p of (this._plays || []).splice(0)) p(new DOMException('interrupted by pause()', 'AbortError')); }
+  }
+  Object.defineProperties(HTMLMediaElement, { HAVE_NOTHING: { value: 0 }, HAVE_METADATA: { value: 1 }, HAVE_CURRENT_DATA: { value: 2 }, HAVE_FUTURE_DATA: { value: 3 }, HAVE_ENOUGH_DATA: { value: 4 }, NETWORK_EMPTY: { value: 0 }, NETWORK_IDLE: { value: 1 }, NETWORK_LOADING: { value: 2 }, NETWORK_NO_SOURCE: { value: 3 } });
+  g.HTMLMediaElement = HTMLMediaElement;
   for (const tag in TAGS) {
     const name = TAGS[tag][0];
     if (name === '') { protoFor[tag] = HTMLElement.prototype; continue; }
     const full = 'HTML' + name + 'Element';
     if (!ifaces[full]) {
-      ifaces[full] = class extends HTMLElement {};
+      ifaces[full] = tag === 'audio' || tag === 'video' ? class extends HTMLMediaElement {} : class extends HTMLElement {};
       Object.defineProperty(ifaces[full], 'name', { value: full });
       g[full] = ifaces[full];
     }
@@ -1872,7 +1916,15 @@
   Object.assign(SVGLength.prototype, SVG_LENGTH_TYPES);
   // No animation runs, so the animated value is always the base value.
   class SVGAnimatedLength { constructor(el, attr) { const v = new SVGLength(el, attr); def(this, 'baseVal', v); def(this, 'animVal', v); } }
+  class SVGAnimatedString {
+    constructor(el, attr) { def(this, '_el', el); def(this, '_attr', attr); }
+    get baseVal() { return this._el.getAttribute(this._attr) || ''; }
+    set baseVal(v) { this._el.setAttribute(this._attr, v); }
+    get animVal() { return this.baseVal; }
+  }
   class SVGElement extends Element {
+    get className() { if (!this._cls) def(this, '_cls', new SVGAnimatedString(this, 'class')); return this._cls; }
+    set className(v) { /* read only */ }
     get style() { if (!this._style) def(this, '_style', styleOf(this)); return this._style; }
     get ownerSVGElement() { for (let p = this.parentNode; p; p = p.parentNode) if (p instanceof SVGSVGElement) return p; return null; }
     get viewportElement() { return this.ownerSVGElement; }
@@ -1886,7 +1938,7 @@
     getNumberOfChars() { return this.textContent.length; }
   }
   class SVGTextPositioningElement extends SVGTextContentElement {}
-  const svgProto = {}, svgClasses = { SVGElement, SVGGraphicsElement, SVGSVGElement, SVGGeometryElement, SVGTextContentElement, SVGTextPositioningElement, SVGLength, SVGAnimatedLength };
+  const svgProto = {}, svgClasses = { SVGElement, SVGGraphicsElement, SVGSVGElement, SVGGeometryElement, SVGTextContentElement, SVGTextPositioningElement, SVGLength, SVGAnimatedLength, SVGAnimatedString };
   const SVG_TAGS = {
     svg: ['SVG', SVGSVGElement, 'x y width height'], g: ['G', SVGGraphicsElement, ''], defs: ['Defs', SVGGraphicsElement, ''],
     rect: ['Rect', SVGGeometryElement, 'x y width height rx ry'], circle: ['Circle', SVGGeometryElement, 'cx cy r'],
@@ -1904,6 +1956,7 @@
     for (const attr of lengths.split(' ').filter(Boolean)) {
       Object.defineProperty(cls.prototype, attr, { get() { const k = '_len_' + attr; if (!this[k]) def(this, k, new SVGAnimatedLength(this, attr)); return this[k]; }, configurable: true, enumerable: true });
     }
+    if (tag === 'a' || tag === 'use' || tag === 'image' || tag === 'textPath') Object.defineProperty(cls.prototype, 'href', { get() { if (!this._href) def(this, '_href', new SVGAnimatedString(this, this.hasAttribute('href') || !this.hasAttribute('xlink:href') ? 'href' : 'xlink:href')); return this._href; }, configurable: true, enumerable: true });
     svgProto[tag] = cls.prototype;
     svgClasses[full] = cls;
   }
@@ -2273,6 +2326,46 @@
   Object.assign(Range.prototype, { START_TO_START: 0, START_TO_END: 1, END_TO_END: 2, END_TO_START: 3 });
   // ---------------------------------------------------------------- Document
   // getComputedStyle: values come from the style engine and are always current.
+  // The text of an element as it is shown: without what is hidden, with lines where blocks start.
+  function seenText(root) {
+    const css = (n, k) => N.computed(n[ID], k);
+    const shown = css(root, 'display');
+    if (shown === 'none' || shown === undefined || shown === '') return root.textContent;
+    let out = '', lines = 0, space = false;
+    const line = (n) => { lines = Math.max(lines, n); };
+    const flush = () => { if (lines && out) out = out.replace(/ +$/, '') + '\n'.repeat(lines); lines = 0; };
+    const walk = (n, pre, visible, upper) => {
+      for (let c = n.firstChild; c; c = c.nextSibling) {
+        const t = typeOf(c);
+        if (t === 3) {
+          if (!visible) continue;
+          let s = c.data;
+          if (!pre) {
+            s = s.replace(/[ \t\n\r\f]+/g, ' ');
+            if (s[0] === ' ' && (lines || !out || space)) s = s.slice(1);
+          }
+          if (!s) continue;
+          flush();
+          out += upper === 'uppercase' ? s.toUpperCase() : upper === 'lowercase' ? s.toLowerCase() : s;
+          space = !pre && s[s.length - 1] === ' ';
+        } else if (t === 1) {
+          const tag = c.localName;
+          if (tag === 'br') { if (visible) { flush(); out += '\n'; space = true; } continue; }
+          if (/^(script|style|noscript|template|head|title|textarea|select|iframe|canvas|video|audio|object|img|input)$/.test(tag)) continue;
+          const d = css(c, 'display');
+          if (d === 'none') continue;
+          const block = !/^(inline|contents|ruby|table-cell|table-row|table-row-group)/.test(d), gap = tag === 'p' ? 2 : 1;
+          const ws = css(c, 'white-space') || '';
+          if (d === 'table-cell' && c.previousElementSibling) { flush(); out += '\t'; space = true; }
+          if (block || d === 'table-row') line(gap);
+          walk(c, /^(pre|pre-wrap|break-spaces)$/.test(ws), css(c, 'visibility') !== 'hidden' && css(c, 'visibility') !== 'collapse', css(c, 'text-transform'));
+          if (block || d === 'table-row') line(gap);
+        }
+      }
+    };
+    walk(root, /^(pre|pre-wrap|break-spaces)$/.test(css(root, 'white-space') || ''), css(root, 'visibility') !== 'hidden', css(root, 'text-transform'));
+    return out.replace(/ +$/, '');
+  }
   function computedStyle(el) {
     const value = (k) => { if (!isNode(el) || typeOf(el) !== 1) return ''; const v = N.computed(el[ID], lower(k)); return v === undefined ? '' : v; };
     return new Proxy({ getPropertyValue: value, getPropertyPriority() { return ''; }, item() { return ''; }, length: 0, cssText: '' }, {
@@ -3128,39 +3221,11 @@
   // Byte strings (one character per byte) are how bytes cross to and from the native side.
   function toByteString(u8) { let out = ''; for (let i = 0; i < u8.length; i += 8192) out += String.fromCharCode.apply(null, u8.subarray(i, i + 8192)); return out; }
   function fromByteString(s) { const u8 = new Uint8Array(s.length); for (let i = 0; i < s.length; i++) u8[i] = s.charCodeAt(i); return u8; }
-  function utf8Encode(str) {
-    str = String(str);
-    const out = [];
-    for (let i = 0; i < str.length; i++) {
-      let c = str.charCodeAt(i);
-      if (c >= 0xD800 && c < 0xDC00 && i + 1 < str.length && (str.charCodeAt(i + 1) & 0xFC00) === 0xDC00) c = 0x10000 + ((c - 0xD800) << 10) + (str.charCodeAt(++i) - 0xDC00);
-      else if (c >= 0xD800 && c < 0xE000) c = 0xFFFD;
-      if (c < 0x80) out.push(c);
-      else if (c < 0x800) out.push(0xC0 | (c >> 6), 0x80 | (c & 63));
-      else if (c < 0x10000) out.push(0xE0 | (c >> 12), 0x80 | ((c >> 6) & 63), 0x80 | (c & 63));
-      else out.push(0xF0 | (c >> 18), 0x80 | ((c >> 12) & 63), 0x80 | ((c >> 6) & 63), 0x80 | (c & 63));
-    }
-    return new Uint8Array(out);
-  }
+  const utf8Encode = (str) => new Uint8Array(N.utf8(String(str)));
   function utf8Decode(u8, fatal) {
-    let out = '', chunk = [];
-    const push = (c) => { if (c >= 0x10000) { c -= 0x10000; chunk.push(0xD800 + (c >> 10), 0xDC00 + (c & 1023)); } else chunk.push(c); if (chunk.length > 4096) { out += String.fromCharCode.apply(null, chunk); chunk = []; } };
-    const bad = () => { if (fatal) throw new TypeError('The encoded data was not valid'); push(0xFFFD); };
-    for (let i = 0; i < u8.length;) {
-      const b = u8[i++];
-      if (b < 0x80) { push(b); continue; }
-      let need = b >= 0xF0 && b < 0xF5 ? 3 : b >= 0xE0 ? 2 : b >= 0xC2 && b < 0xE0 ? 1 : -1;
-      if (need < 0 || b >= 0xF5) { bad(); continue; }
-      let c = b & (need === 1 ? 0x1F : need === 2 ? 0x0F : 0x07), ok = true;
-      for (let k = 0; k < need; k++) {
-        const n = u8[i];
-        const lo = k === 0 && b === 0xE0 ? 0xA0 : k === 0 && b === 0xF0 ? 0x90 : 0x80, hi = k === 0 && b === 0xED ? 0x9F : k === 0 && b === 0xF4 ? 0x8F : 0xBF;
-        if (n === undefined || n < lo || n > hi) { ok = false; break; }
-        c = (c << 6) | (n & 63); i++;
-      }
-      if (ok) push(c); else bad();
-    }
-    return out + String.fromCharCode.apply(null, chunk);
+    const out = N.fromUtf8(u8.buffer, u8.byteOffset, u8.length, fatal);
+    if (out === null) throw new TypeError('The encoded data was not valid');
+    return out;
   }
   const bytesOf = (v) => {
     if (v instanceof ArrayBuffer) return new Uint8Array(v);
@@ -3181,13 +3246,27 @@
       def(this, '_enc', enc); def(this, '_fatal', !!(opts && opts.fatal)); def(this, '_bom', !!(opts && opts.ignoreBOM));
     }
     get encoding() { return this._enc; } get fatal() { return this._fatal; } get ignoreBOM() { return this._bom; }
-    decode(input) {
-      const u8 = input === undefined ? new Uint8Array(0) : bytesOf(input);
+    decode(input, opts) {
+      let u8 = input === undefined ? new Uint8Array(0) : bytesOf(input);
+      const more = !!(opts && opts.stream), begun = !!this._begun;
+      if (this._rest) { const all = new Uint8Array(this._rest.length + u8.length); all.set(this._rest); all.set(u8, this._rest.length); u8 = all; }
+      let keep = 0;
+      if (more && this._enc === 'utf-8') {
+        // A character that is not all there yet waits for the next piece.
+        for (let back = 1; back <= 3 && back <= u8.length; back++) {
+          const b = u8[u8.length - back];
+          if (b >= 0xC0) { if ((b >= 0xF0 ? 4 : b >= 0xE0 ? 3 : 2) > back && b < 0xF5) keep = back; break; }
+          if (b < 0x80) break;
+        }
+      } else if (more && this._enc !== 'windows-1252') keep = u8.length % 2;
+      def(this, '_rest', keep ? u8.slice(u8.length - keep) : null);
+      if (keep) u8 = u8.subarray(0, u8.length - keep);
+      def(this, '_begun', more && (begun || u8.length > 0));
       let out;
       if (this._enc === 'utf-8') out = utf8Decode(u8, this._fatal);
       else if (this._enc === 'windows-1252') { out = ''; for (let i = 0; i < u8.length; i++) out += u8[i] >= 0x80 && u8[i] < 0xA0 ? CP1252[u8[i] - 0x80] : String.fromCharCode(u8[i]); }
       else { out = ''; const le = this._enc === 'utf-16le'; for (let i = 0; i + 1 < u8.length; i += 2) out += String.fromCharCode(le ? u8[i] | (u8[i + 1] << 8) : (u8[i] << 8) | u8[i + 1]); if (u8.length % 2) { if (this._fatal) throw new TypeError('The encoded data was not valid'); out += '\uFFFD'; } }
-      return !this._bom && out.charCodeAt(0) === 0xFEFF ? out.slice(1) : out;
+      return !this._bom && !begun && out.charCodeAt(0) === 0xFEFF ? out.slice(1) : out;
     }
   }
   // ---------------------------------------------------------------- structured clone and messaging
@@ -3321,7 +3400,7 @@
       def(b, '_bytes', this._bytes.slice(s, e));
       return b;
     }
-    text() { return Promise.resolve(utf8Decode(this._bytes)); }
+    text() { return Promise.resolve(new TextDecoder().decode(this._bytes)); }
     arrayBuffer() { return Promise.resolve(this._bytes.slice().buffer); }
     bytes() { return Promise.resolve(this._bytes.slice()); }
   }
@@ -3428,12 +3507,20 @@
     }
     return [utf8Encode(String(body)), 'text/plain;charset=UTF-8'];
   }
+  // Filled in by streams.js.
+  const streams = g.__streams = { pack: N.pack };
+  const used = (r) => !!r._used || !!(r._stream && streams.touched(r._stream));
   const Body = {
-    _take() { if (this._used) return Promise.reject(new TypeError('the body has already been read')); def(this, '_used', true); return Promise.resolve(this._body || new Uint8Array(0)); },
+    _take() {
+      if (used(this) || (this._stream && this._stream.locked)) return Promise.reject(new TypeError('the body has already been read'));
+      if (this._from) return streams.collect(this._stream);
+      if (this._body) { def(this, '_used', true); if (this._stream) this._stream.cancel(); }
+      return Promise.resolve(this._body || new Uint8Array(0));
+    },
     arrayBuffer() { return this._take().then((b) => b.slice().buffer); },
     bytes() { return this._take().then((b) => b.slice()); },
     blob() { return this._take().then((b) => new Blob([b], { type: this.headers.get('content-type') || '' })); },
-    text() { return this._take().then((b) => utf8Decode(b)); },
+    text() { return this._take().then((b) => new TextDecoder().decode(b)); },
     json() { return this.text().then(JSON.parse); },
     formData() { return this.text().then((t) => { const f = new FormData(); for (const [k, v] of new URLSearchParams(t)) f.append(k, v); return f; }); },
   };
@@ -3460,15 +3547,19 @@
     }
     get url() { return this._url; } get method() { return this._method; } get headers() { return this._headers; } get signal() { return this._signal; }
     get mode() { return this._mode; } get credentials() { return this._credentials; } get cache() { return this._cache; } get redirect() { return this._redirect; }
-    get referrer() { return this._referrer; } get integrity() { return this._integrity; } get bodyUsed() { return !!this._used; }
-    clone() { if (this._used) throw new TypeError('the body has already been read'); return new Request(this); }
+    get referrer() { return this._referrer; } get integrity() { return this._integrity; } get bodyUsed() { return used(this); }
+    clone() { if (used(this)) throw new TypeError('the body has already been read'); return new Request(this); }
   }
   class Response {
     constructor(body, init) {
       init = init || {};
       const status = init.status === undefined ? 200 : init.status | 0;
       if (status < 200 || status > 599) throw new RangeError('status must be from 200 to 599');
-      const enc = encodeBody(body);
+      if (body && [101, 204, 205, 304].includes(status)) throw new TypeError('a response of status ' + status + ' has no body');
+      const flows = g.ReadableStream !== undefined && body instanceof g.ReadableStream;
+      if (flows && (body.locked || streams.touched(body))) throw new TypeError('the stream is in use');
+      const enc = flows ? [null, null] : encodeBody(body);
+      if (flows) { def(this, '_stream', body); def(this, '_from', true); }
       def(this, '_body', enc[0]); def(this, '_status', status); def(this, '_statusText', init.statusText === undefined ? '' : String(init.statusText));
       def(this, '_headers', new Headers(init.headers)); def(this, '_url', ''); def(this, '_type', 'default'); def(this, '_redirected', false);
       if (enc[1] && !this._headers.has('content-type')) this._headers.set('content-type', enc[1]);
@@ -3478,8 +3569,17 @@
     static json(data, init) { const r = new Response(JSON.stringify(data), init); if (!(init && init.headers && new Headers(init.headers).has('content-type'))) r.headers.set('content-type', 'application/json'); return r; }
     get status() { return this._status; } get ok() { return this._status >= 200 && this._status < 300; } get statusText() { return this._statusText; }
     get headers() { return this._headers; } get url() { return this._url; } get type() { return this._type; } get redirected() { return this._redirected; }
-    get bodyUsed() { return !!this._used; } get body() { return null; }
-    clone() { if (this._used) throw new TypeError('the body has already been read'); const r = new Response(this._body, { status: 200, headers: this._headers }); for (const k of ['_status', '_statusText', '_url', '_type', '_redirected']) def(r, k, this[k]); return r; }
+    get bodyUsed() { return used(this); }
+    get body() {
+      if (this._stream === undefined) {
+        const b = this._body;
+        def(this, '_stream', b === null || b === undefined ? null : streams.ofBytes(b));
+        // Its bytes can be read only once, either way.
+        if (this._used && this._stream) this._stream.cancel();
+      }
+      return this._stream;
+    }
+    clone() { if (used(this) || (this._stream && this._stream.locked)) throw new TypeError('the body has already been read'); let mine = this._body; if (this._from) { const [a, b] = this._stream.tee(); def(this, '_stream', a); mine = b; } const r = new Response(mine, { status: 200, headers: this._headers }); for (const k of ['_status', '_statusText', '_url', '_type', '_redirected']) def(r, k, this[k]); return r; }
   }
   for (const cls of [Request, Response]) for (const k in Body) def(cls.prototype, k, Body[k]);
   class AbortSignal extends EventTarget {

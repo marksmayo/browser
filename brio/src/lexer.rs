@@ -52,26 +52,16 @@ fn id_start(c: u32) -> bool {
     match c {
         36 | 95 | 65..=90 | 97..=122 => true,
         0..=127 => false,
-        0x2118 | 0x212e | 0x309b | 0x309c | 0x1885 | 0x1886 => true,
-        0x2e2f => false,
-        _ => char::from_u32(c).is_some_and(|c| c.is_alphabetic() && !is_mark(c as u32) || c.is_numeric() && matches!(c as u32, 0x16ee..=0x16f0 | 0x2160..=0x2188 | 0x3007 | 0x3021..=0x3029 | 0x3038..=0x303a | 0xa6e6..=0xa6ef | 0x10140..=0x10174 | 0x10341 | 0x1034a | 0x103d1..=0x103d5 | 0x12400..=0x1246e)),
+        _ => crate::regex::in_name(c, true),
     }
-}
-/// Vowel signs and the like, which count as alphabetic but start no name.
-fn is_mark(c: u32) -> bool {
-    matches!(c, 0x300..=0x36f | 0x483..=0x487 | 0x5b0..=0x5c7 | 0x610..=0x61a | 0x64b..=0x65f | 0x670 | 0x6d6..=0x6dc | 0x900..=0x903 | 0x93a..=0x93c | 0x93e..=0x94f | 0x203f | 0x20d0..=0x20f0 | 0xfe00..=0xfe0f | 0xfe20..=0xfe2f)
 }
 fn id_part(c: u32) -> bool {
     match c {
-        48..=57 => true,
-        0..=127 => id_start(c),
-        0x200c | 0x200d | 0xb7 | 0x387 | 0x203f | 0x2040 | 0x2054 | 0xe0100..=0xe01ef => true,
-        _ => id_start(c) || is_mark(c) || char::from_u32(c).is_some_and(|c| c.is_alphabetic() || (c.is_numeric() && c.to_digit(36).is_none() && is_digit_letter(c as u32))),
+        36 | 95 | 48..=57 | 65..=90 | 97..=122 => true,
+        0..=127 => false,
+        0x200c | 0x200d => true,
+        _ => crate::regex::in_name(c, false),
     }
-}
-/// Decimal digits of other scripts.
-fn is_digit_letter(c: u32) -> bool {
-    matches!(c, 0x660..=0x669 | 0x6f0..=0x6f9 | 0x7c0..=0x7c9 | 0x966..=0x96f | 0x9e6..=0x9ef | 0xa66..=0xa6f | 0xe50..=0xe59 | 0xff10..=0xff19 | 0x1d7ce..=0x1d7ff)
 }
 
 fn hex(c: u16) -> Option<u32> {

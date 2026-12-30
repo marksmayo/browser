@@ -244,6 +244,8 @@ pub struct Scope {
     pub writes: bool,
     /// Function declarations of the scope, to be made when it is entered.
     pub funcs: Vec<Rc<Func>>,
+    /// Names that a `var` in here declares further out.
+    pub lifted: Vec<Key>,
 }
 
 impl Scope {

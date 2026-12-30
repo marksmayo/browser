@@ -59,7 +59,8 @@ password-manager content script) plus per-API unit tests.
   load that is under way (a new address waits for the running script to finish), `wheel`, touch and
   drag events.
 - Done: requests by scripts, added scripts and added images load while the page goes on. Left: a
-  module's imports are fetched one after another, on the page's thread; streaming response bodies.
+  module's imports are fetched one after another, on the page's thread; response bodies that arrive in
+  pieces (`Response.body` is a stream, but only starts when all is there).
 - Wrapper objects and removed nodes are never freed: add collection for both.
 - Live collections recompute on any tree change: cache per collection and invalidate narrowly.
 - **Brio, our own JavaScript engine** (`brio/`), runs all scripts. The README shows where it stands among

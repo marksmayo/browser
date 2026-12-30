@@ -47,8 +47,8 @@ pub struct Parser<'a> {
     refs: Vec<(ScopeId, Key, Pos)>,
     /// Names that are assigned to.
     writes: Vec<(ScopeId, Key)>,
-    /// Blocks that a `var` was lifted out of.
-    lifted: HashSet<(ScopeId, Key)>,
+    /// Where parentheses open that are not the parameters of an arrow function.
+    not_arrows: HashSet<Pos>,
     ctx: Ctx,
     /// Where `{a = 1}` stands that is not yet known to be a pattern.
     cover: Option<Pos>,
@@ -83,7 +83,7 @@ pub fn parse(core: &mut Core, source: Rc<Source>, opts: Options) -> P<Program> {
         scope: 0,
         refs: Vec::new(),
         writes: Vec::new(),
-        lifted: HashSet::new(),
+        not_arrows: HashSet::new(),
         ctx: Ctx::default(),
         cover: None,
         paren_end: u32::MAX,
@@ -96,7 +96,7 @@ pub fn parse(core: &mut Core, source: Rc<Source>, opts: Options) -> P<Program> {
         temps: 0,
     };
     let kind = if opts.module { ScopeKind::Module } else if opts.eval { ScopeKind::Eval } else { ScopeKind::Script };
-    p.scopes.push(Scope { parent: None, kind, vars: Vec::new(), map: QuickMap::default(), cells: 0, eval: false, strict, writes: false, funcs: Vec::new() });
+    p.scopes.push(Scope { parent: None, kind, vars: Vec::new(), map: QuickMap::default(), cells: 0, eval: false, strict, writes: false, funcs: Vec::new(), lifted: Vec::new() });
     p.ctx.is_async = opts.module;
     if let Some((prog, scope)) = &opts.outer {
         // What the function around the eval allows, it allows too.
@@ -265,7 +265,7 @@ impl<'a> Parser<'a> {
     fn enter(&mut self, kind: ScopeKind) -> ScopeId {
         let id = self.scopes.len() as ScopeId;
         let strict = self.lex.strict;
-        self.scopes.push(Scope { parent: Some(self.scope), kind, vars: Vec::new(), map: QuickMap::default(), cells: 0, eval: false, strict, writes: false, funcs: Vec::new() });
+        self.scopes.push(Scope { parent: Some(self.scope), kind, vars: Vec::new(), map: QuickMap::default(), cells: 0, eval: false, strict, writes: false, funcs: Vec::new(), lifted: Vec::new() });
         self.scope = id;
         id
     }
@@ -308,8 +308,12 @@ impl<'a> Parser<'a> {
                     if s == to {
                         break;
                     }
-                    self.lifted.insert((s, name));
-                    s = sc.parent.unwrap_or(0);
+                    let up = sc.parent.unwrap_or(0);
+                    let lifted = &mut self.scopes[s as usize].lifted;
+                    if !lifted.contains(&name) {
+                        lifted.push(name);
+                    }
+                    s = up;
                 }
                 if !self.scopes[to as usize].map.contains_key(&name) {
                     self.add_var(to, name, Kind::Var, pos);
@@ -337,14 +341,14 @@ impl<'a> Parser<'a> {
                     }
                     return Ok(());
                 }
-                if !top && self.lifted.contains(&(s, name)) {
+                if !top && self.scopes[s as usize].lifted.contains(&name) {
                     return self.taken(name, pos);
                 }
                 self.add_var(s, name, kind, pos);
             }
             _ => {
                 let s = self.scope;
-                if self.scopes[s as usize].map.contains_key(&name) || self.lifted.contains(&(s, name)) {
+                if self.scopes[s as usize].map.contains_key(&name) || self.scopes[s as usize].lifted.contains(&name) {
                     return self.taken(name, pos);
                 }
                 // A body in a scope of its own must not hide its parameters with `let`.
@@ -499,7 +503,7 @@ impl<'a> Parser<'a> {
     /// Try something that may turn out not to be there, and go back if it is not.
     fn attempt<X>(&mut self, f: impl FnOnce(&mut Self) -> P<X>) -> Option<X> {
         let (at, tok, prev, scopes, refs, scope) = (self.lex.at, self.tok, self.prev_end, self.scopes.len(), self.refs.len(), self.scope);
-        let writes = self.writes.len();
+        let (writes, depth) = (self.writes.len(), self.depth);
         let (strict, octal, ctx, cover, paren, evald) = (self.lex.strict, self.lex.octal, self.ctx.clone(), self.cover, self.paren_end, self.scopes[self.scope as usize].eval);
         match f(self) {
             Ok(x) => Some(x),
@@ -510,6 +514,7 @@ impl<'a> Parser<'a> {
                 self.scopes.truncate(scopes);
                 self.refs.truncate(refs);
                 self.writes.truncate(writes);
+                self.depth = depth;
                 self.scope = scope;
                 self.lex.strict = strict;
                 self.lex.octal = octal;
@@ -1463,6 +1468,11 @@ impl<'a> Parser<'a> {
             if !matches!(n.t, T::Name | T::LBrace | T::LBrack | T::RParen | T::Dots) {
                 return Ok(None);
             }
+            // What is in parentheses may hold more of them: each is tried only once.
+            let at = self.tok.start;
+            if self.not_arrows.contains(&at) {
+                return Ok(None);
+            }
             let found = self.attempt(|p| {
                 let scope = p.enter(ScopeKind::Arrow);
                 p.ctx.is_async = is_async;
@@ -1478,7 +1488,10 @@ impl<'a> Parser<'a> {
             });
             match found {
                 Some(f) => (scope, params, rest) = f,
-                None => return Ok(None),
+                None => {
+                    self.not_arrows.insert(at);
+                    return Ok(None);
+                }
             }
         }
         self.deeper()?;
@@ -1829,16 +1842,12 @@ impl<'a> Parser<'a> {
             if self.kw(a::ASYNC) {
                 let n = self.peek()?;
                 if !n.nl && (n.t == T::Name && n.name != a::FUNCTION && !matches!(n.name, a::IN | a::INSTANCEOF | a::OF) || n.t == T::LParen) {
-                    let found = self.attempt(|p| {
-                        p.advance()?;
-                        match p.arrow(true, !with_in, start)? {
-                            Some(e) => Ok(e),
-                            None => p.unexpected(),
-                        }
-                    });
-                    if let Some(e) = found {
+                    let (at, tok, prev) = (self.lex.at, self.tok, self.prev_end);
+                    self.advance()?;
+                    if let Some(e) = self.arrow(true, !with_in, start)? {
                         return Ok(e);
                     }
+                    (self.lex.at, self.tok, self.prev_end) = (at, tok, prev);
                 }
             }
             if self.tok.name.0 >= STRICT_WORDS.0 {
@@ -2099,7 +2108,7 @@ impl<'a> Parser<'a> {
             T::Name if self.kw(a::VOID) => UnOp::Void,
             T::Name if self.kw(a::DELETE) => UnOp::Delete,
             T::Name if self.kw(a::AWAIT) && (self.ctx.is_async || (self.is_module && self.scope_is_top())) => {
-                if self.ctx.field || self.ctx.params {
+                if self.ctx.params {
                     return self.unexpected();
                 }
                 if self.is_module && self.scope_is_top() {

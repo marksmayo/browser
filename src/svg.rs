@@ -807,7 +807,11 @@ pub fn render_file(bytes: &[u8]) -> Option<Image> {
     let sheets: Vec<_> = dom.descendants(Dom::ROOT).into_iter().filter(|&n| dom.tag(n) == "style").map(|n| Rc::new(crate::css::parse_stylesheet(&dom.text_content(n)))).collect();
     let styles = (!sheets.is_empty()).then(|| crate::style::Engine::new(&sheets, w, h).compute_all(&dom, Dom::ROOT));
     thread_local!(static FONTS: std::cell::RefCell<Fonts> = std::cell::RefCell::new(Fonts::new()));
-    let mut img = FONTS.with(|f| draw(&dom, styles.as_ref(), &mut f.borrow_mut(), node, w, h, density, Color::BLACK))?;
+    // A picture may hold another one, which then draws with fonts of its own.
+    let mut img = FONTS.with(|f| match f.try_borrow_mut() {
+        Ok(mut fonts) => draw(&dom, styles.as_ref(), &mut fonts, node, w, h, density, Color::BLACK),
+        Err(_) => draw(&dom, styles.as_ref(), &mut Fonts::new(), node, w, h, density, Color::BLACK),
+    })?;
     img.inline_svg = false;
     Some(img)
 }

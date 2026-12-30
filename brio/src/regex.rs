@@ -849,6 +849,14 @@ fn lines(kind: &str, name: &str) -> Option<&'static str> {
     })
 }
 
+/// May the character start a name, or go on with one? For those beyond ASCII.
+pub fn in_name(c: u32, start: bool) -> bool {
+    static SETS: std::sync::OnceLock<[Vec<(u32, u32)>; 2]> = std::sync::OnceLock::new();
+    let sets = SETS.get_or_init(|| ["ID_Continue", "ID_Start"].map(|n| lines("b", n).map(set_of).unwrap_or_default()));
+    let set = &sets[start as usize];
+    set.partition_point(|r| r.0 <= c).checked_sub(1).is_some_and(|i| c <= set[i].1)
+}
+
 /// A Unicode property as a set. `strings`: those of strings are allowed.
 fn property(name: &str, strings: bool) -> Option<Set> {
     if name.contains(' ') {

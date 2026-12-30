@@ -141,3 +141,12 @@ c\0'.length, 6); same([0x1F, 0b101, 0o17, 1_000, .5, 1e3, 017], [31, 5, 15, 1000
 if (true) { function block() { return 'b'; } } same(block(), 'b');
 <!-- old comment
 same(/[/]\/(?<n>a)/.exec('//a').groups.n, 'a');
+// What the parser tries and takes back leaves no trace.
+{
+  let y, z; 1 ? (y = function () { if (1) { var t = 5, n; } return t; }, z = 2) : 0; same([y(), z, (function () { let t = 1; return t; })()], [5, 2, 1]);
+  1 ? (z = function () { let t = 6; { let n = t; return n; } }) : 0; same(z(), 6);
+  let deep = '1'; for (let i = 0; i < 40; i++) deep = '(y = function () { return ' + deep + '; })()'; same(eval(deep), 1);
+  let args = '2'; for (let i = 0; i < 40; i++) args = '(async (a = 1) => a, ' + args + ')'; same(eval(args), 2);
+  same(typeof async, 'undefined'); var async = (...a) => a.length; same([async (1, 2), async
+  (3)], [2, 1]);
+}

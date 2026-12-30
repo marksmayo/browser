@@ -717,6 +717,48 @@ fn bytes_arg(a: Args, i: usize, ctx: &mut Vm) -> Res<Vec<u8>> {
     })
 }
 
+/// The bytes of an ArrayBuffer from the second argument on, as many as the third says.
+fn part(a: Args, ctx: &mut Vm) -> Res<Option<Vec<u8>>> {
+    let (from, n) = (or_zero(a, 1, ctx)? as usize, or_zero(a, 2, ctx)? as usize);
+    Ok(a.get(0).to_obj().and_then(|o| o.buffer()).and_then(|d| d.bytes.get(from..from.checked_add(n)?).map(<[u8]>::to_vec)))
+}
+
+/// Compress, or undo it; `None` if the bytes are not of the format or go on after its end.
+fn pack(data: &[u8], format: &str, back: bool) -> Option<Vec<u8>> {
+    use flate2::{Compression, bufread, write};
+    use std::io::{Read, Write};
+    let mut out = Vec::new();
+    if back {
+        // A small file can hold a great deal: no more than this.
+        const MOST: u64 = 1 << 30;
+        let mut rest = data;
+        let n = match format {
+            "gzip" => bufread::GzDecoder::new(&mut rest).take(MOST).read_to_end(&mut out),
+            "deflate" => bufread::ZlibDecoder::new(&mut rest).take(MOST).read_to_end(&mut out),
+            _ => bufread::DeflateDecoder::new(&mut rest).take(MOST).read_to_end(&mut out),
+        };
+        return (n.is_ok() && rest.is_empty()).then_some(out);
+    }
+    let level = Compression::default();
+    match format {
+        "gzip" => {
+            let mut w = write::GzEncoder::new(out, level);
+            w.write_all(data).ok()?;
+            w.finish().ok()
+        }
+        "deflate" => {
+            let mut w = write::ZlibEncoder::new(out, level);
+            w.write_all(data).ok()?;
+            w.finish().ok()
+        }
+        _ => {
+            let mut w = write::DeflateEncoder::new(out, level);
+            w.write_all(data).ok()?;
+            w.finish().ok()
+        }
+    }
+}
+
 /// Bytes as a string with one character per byte.
 fn byte_string(bytes: &[u8], ctx: &mut Vm) -> Value {
     Value::str(ctx.core.heap.str(Text::One(bytes.into()), bytes.len()))
@@ -1853,6 +1895,27 @@ fn natives() -> Vec<(&'static str, NativeFn)> {
         };
         Ok(byte_string(ring::digest::digest(alg, &data).as_ref(), ctx))
     }));
+    // __utf8(text) -> its bytes in UTF-8 as an ArrayBuffer
+    v.push(("__utf8", |ctx, _, a| {
+        let text = str_arg(a, 0, ctx)?;
+        Ok(buffer(text.into_bytes(), ctx))
+    }));
+    // __fromUtf8(ArrayBuffer, from, length, fatal) -> the text of UTF-8 bytes, or null if they are none
+    v.push(("__fromUtf8", |ctx, _, a| {
+        let Some(data) = part(a, ctx)? else { return Ok(NULL) };
+        Ok(match std::str::from_utf8(&data) {
+            Ok(t) => s(t, ctx),
+            Err(_) if ctx.truthy(a.get(3)) => NULL,
+            Err(_) => s(&String::from_utf8_lossy(&data), ctx),
+        })
+    }));
+    // __pack(ArrayBuffer, from, length, format, back) -> bytes made smaller or, with `back`, larger
+    // again, as an ArrayBuffer; null for those that are not of the format
+    v.push(("__pack", |ctx, _, a| {
+        let Some(data) = part(a, ctx)? else { return Ok(NULL) };
+        let (format, back) = (str_arg(a, 3, ctx)?, ctx.truthy(a.get(4)));
+        Ok(pack(&data, &format, back).map_or(NULL, |b| buffer(b, ctx)))
+    }));
     // __storeGet() -> the JSON text this origin saved with localStorage; __storeSet(json)
     v.push(("__storeGet", |ctx, _, _| Ok(s(&host(|h| storage_file(&h.base)).and_then(|f| std::fs::read_to_string(f).ok()).unwrap_or_else(|| "{}".into()), ctx))));
     v.push(("__storeSet", |ctx, _, a| {
@@ -2014,6 +2077,7 @@ impl Js {
     /// Install the DOM API. Must be called inside `enter`, once.
     pub fn boot(&mut self) {
         self.exec(PRELUDE, "dom.js");
+        self.exec(include_str!("streams.js"), "streams.js");
     }
 
     pub fn exec(&mut self, src: &str, name: &str) {

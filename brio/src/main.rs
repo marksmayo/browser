@@ -148,6 +148,28 @@ fn setup(vm: &mut Vm, args: &[String]) {
     );
 }
 
+/// Read files without running them: as a script or else as a module.
+fn check(vm: &mut Vm, files: &[String]) -> i32 {
+    let mut code = 0;
+    for f in files {
+        let text: Vec<u16> = match std::fs::read(f) {
+            Ok(t) => String::from_utf8_lossy(&t).encode_utf16().collect(),
+            Err(e) => {
+                eprintln!("Cannot read {f}: {e}");
+                return 2;
+            }
+        };
+        let options = |module| brio::parser::Options { module, strict: module, outer: None, eval: false };
+        if let Err(e) = vm.parse(text.clone(), f, options(false)) {
+            if vm.parse(text, f, options(true)).is_err() {
+                println!("{}", vm.describe(e));
+                code = 1;
+            }
+        }
+    }
+    code
+}
+
 fn main() {
     // Deep recursion in scripts needs more than what the system gives.
     let t = std::thread::Builder::new().stack_size(64 << 20).spawn(run).expect("a thread");
@@ -166,6 +188,9 @@ fn run() -> i32 {
     }
     let mut vm = Vm::new();
     vm.host = Box::new(Shell);
+    if args.first().is_some_and(|a| a == "--check") {
+        return check(&mut vm, &args[1..]);
+    }
     let expr = args.iter().position(|a| a == "-e");
     setup(&mut vm, &args);
     let mut code = 0;

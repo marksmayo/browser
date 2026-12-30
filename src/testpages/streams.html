@@ -1,0 +1,36 @@
+<!doctype html><title>-</title><style>.h{display:none}</style>
+<body><div id=t>a  <b>b</b><p>one
+two</p><script>var zz=1</script><span class=h>no</span><pre>x
+ y</pre><i style="text-transform:uppercase">up</i><br>z</div><svg><g id=g class="p q"></g></svg><video id=v src=a.mp4></video>
+<script>
+const out=[];const T=async(n,f)=>{try{out.push(n+': '+JSON.stringify(await f()))}catch(e){out.push(n+' FAIL '+e+(e&&e.stack||''))}};
+const read=async s=>{const r=[];for await(const x of s)r.push(typeof x==='string'?x:x instanceof Uint8Array?x.length:x);return r};
+(async()=>{
+await T('inner',()=>t.innerText);
+await T('svg',()=>[g.className.baseVal,document.getElementsByClassName('q').length]);
+await T('blob',()=>read(new Blob(['x'.repeat(70000)]).stream()));
+await T('from',()=>read(ReadableStream.from([1,2,3])));
+await T('pump',()=>{let i=0;return read(new ReadableStream({pull(c){c.enqueue(i++);if(i===4)c.close()}}))});
+await T('through',()=>read(ReadableStream.from([1,2,3]).pipeThrough(new TransformStream({transform(x,c){c.enqueue(x*2);c.enqueue(x)},flush(c){c.enqueue('end')}}))));
+await T('text',()=>read(new Blob(['h\u00e9llo \u{1F600}!']).stream().pipeThrough(new TransformStream({transform(x,c){for(const b of x)c.enqueue(new Uint8Array([b]))}})).pipeThrough(new TextDecoderStream())));
+await T('enc',()=>read(ReadableStream.from(['a\ud83d','\ude00b']).pipeThrough(new TextEncoderStream())));
+await T('resp',async()=>{const r=new Response('hello');const b=r.body;const x=await read(b);return [x,r.bodyUsed]});
+await T('resp2',async()=>{const r=new Response(new Blob(['abc']).stream());const c=r.clone();return [await r.text(),await c.text(),r.bodyUsed]});
+await T('used',async()=>{const r=new Response('q');const was=r.body.locked;await r.text();try{await r.text()}catch(e){return [was,e.name,r.bodyUsed]}});
+await T('tee',async()=>{const [a,b]=ReadableStream.from([1,2]).tee();return Promise.all([read(a),read(b)])});
+await T('writer',async()=>{const l=[];const w=new WritableStream({write(c){l.push(c)},close(){l.push('c')}}).getWriter();w.write(1);await w.ready;w.write(2);await w.close();await w.closed;return l});
+await T('err',async()=>{const s=new ReadableStream({start(c){c.error(new RangeError('q'))}});try{await s.getReader().read()}catch(e){return e.name}});
+await T('pipeerr',async()=>{let ab;const w=new WritableStream({abort(r){ab=r}});try{await new ReadableStream({pull(c){c.error('bad')}}).pipeTo(w)}catch(e){return [e,ab]}});
+await T('wfail',async()=>{let ca;try{await new ReadableStream({pull(c){c.enqueue(1)},cancel(r){ca=r}}).pipeTo(new WritableStream({write(){throw 'w'}}))}catch(e){return [e,ca]}});
+await T('byob',async()=>{const r=new Blob(['abcdef']).stream().getReader({mode:'byob'});const a=await r.read(new Uint8Array(4)),b=await r.read(new Uint8Array(4)),c=await r.read(new Uint8Array(4));return [[...a.value],[...b.value],b.done,c.done]});
+await T('cancel',async()=>{let why;const s=new ReadableStream({cancel(r){why=r}});const r=s.getReader();const p=r.read();await r.cancel('x');return [why,await p,s.locked]});
+await T('release',async()=>{const s=new ReadableStream({});const r=s.getReader();const p=r.read();r.releaseLock();try{await p}catch(e){return [e.name,s.locked]}});
+await T('abort',async()=>{const c=new AbortController;const p=new ReadableStream({}).pipeTo(new WritableStream,{signal:c.signal});c.abort('stop');try{await p}catch(e){return e}});
+await T('backp',async()=>{const l=[];const t=new TransformStream();const w=t.writable.getWriter();w.write(1).then(()=>l.push('w'));await 0;const was=w.desiredSize;const r=await t.readable.getReader().read();await 0;return [was,r]});
+await T('media',async()=>{const l=[];v.onerror=()=>l.push('error');try{await v.play()}catch(e){l.push(e.name)}await new Promise(r=>setTimeout(r,5));return [l,v.error&&v.error.code,v.networkState,v.paused,v instanceof HTMLMediaElement]});
+const pipe=async(x,how)=>new Uint8Array(await new Response(new Blob([x]).stream().pipeThrough(how)).arrayBuffer());
+await T('pack',async()=>{const l=[];for(const f of ['gzip','deflate','deflate-raw']){const small=await pipe('ab'.repeat(50000),new CompressionStream(f));l.push(small.length<1000,(await pipe(small,new DecompressionStream(f))).length)}try{await pipe('nonsense',new DecompressionStream('gzip'))}catch(e){l.push(e.name)}return l});
+await T('bad',()=>{const d=new TextDecoder();try{new TextDecoder('utf-8',{fatal:true}).decode(new Uint8Array([97,255]))}catch(e){return [e.name,d.decode(new Uint8Array([97,255,0xe2,0x82,98])),d.decode(new TextEncoder().encode('\ud800x\u00e9'))]}});
+await T('dec',()=>{const d=new TextDecoder();return [d.decode(new Uint8Array([0xe2,0x82]),{stream:true}),d.decode(new Uint8Array([0xac]),{stream:true}),d.decode()]});
+document.title=out.join('\n')})();
+</script>

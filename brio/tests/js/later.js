@@ -16,6 +16,7 @@ say('start');
   same(await Promise.try(() => say('try')), 'try'); const f = async (a, b = await0()) => a + b; function await0() { return 1; } same(await f(1), 2);
   const q = g(); same([await q.next(), await q.return(5), await q.next()], [{ value: 1, done: false }, { value: 5, done: true }, { value: undefined, done: true }].map(x => x)); log.splice(log.lastIndexOf('returned'), 1);
   await (async () => { throw 1; })().then(() => say('never'), () => {}); const m = await import('./module.mjs'); same([m.default, m.live, Object.keys(m)], ['the default', 2, ['again', 'data', 'default', 'live', 'ns']]); same([m.data.k, m.ns.live, typeof m.again], [[1, 2], 2, 'function']);
+  class F { go = async x => { const y = await x; return y + 1; }; #q = async (x) => await x; ask() { return this.#q(4); } } same([await new F().go(1), await new F().ask()], [2, 4]);
   let bad; try { await import('./missing.mjs'); } catch (e) { bad = e; } same(bad instanceof TypeError, true); say('reached');
 })();
 Promise.resolve().then(() => say('then')); say('end');

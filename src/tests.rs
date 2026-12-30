@@ -1235,3 +1235,19 @@ fn inline_styles_keep_only_what_is_understood() {
     );
     assert_eq!(p.page.dom.text_content(p.page.dom.find_tag("title").unwrap()), "red|10px|false|true|2|any thing|var(--h)|margin: 1px;||");
 }
+
+#[test]
+fn streams_and_text_and_media_do_as_the_page_says() {
+    let mut p = Hands::on(include_str!("testpages/streams.html"));
+    let title = |p: &Hands| p.page.dom.text_content(p.page.dom.find_tag("title").unwrap());
+    let start = std::time::Instant::now();
+    while title(&p) == "-" && start.elapsed().as_secs() < 20 {
+        p.page.pump(&mut p.net, &mut p.fonts, 0.0, 800.0, 600.0);
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    let got = title(&p);
+    for (got, want) in got.lines().zip(include_str!("testpages/streams.txt").lines()) {
+        assert_eq!(got, want);
+    }
+    assert_eq!(got.lines().count(), include_str!("testpages/streams.txt").lines().count());
+}
