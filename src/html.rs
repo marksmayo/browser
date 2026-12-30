@@ -32,12 +32,52 @@ const SPECIAL: &[&str] = &[
     "th", "thead", "title", "tr", "track", "ul", "wbr", "xmp",
 ];
 
+/// Formatting elements: these are reopened when a block interrupts them.
+const FORMATTING: &[&str] = &["a", "b", "big", "code", "em", "font", "i", "nobr", "s", "small", "strike", "strong", "tt", "u"];
+const TABLE_PARTS: &[&str] = &["caption", "colgroup", "col", "tbody", "tfoot", "thead", "tr", "td", "th"];
+pub const SVG_NS: &str = "http://www.w3.org/2000/svg";
+pub const MATHML_NS: &str = "http://www.w3.org/1998/Math/MathML";
+/// HTML start tags that end SVG or MathML content.
+const BREAKOUT: &[&str] = &[
+    "b", "big", "blockquote", "body", "br", "center", "code", "dd", "div", "dl", "dt", "em", "embed", "h1", "h2", "h3", "h4",
+    "h5", "h6", "head", "hr", "i", "img", "li", "listing", "menu", "meta", "nobr", "ol", "p", "pre", "ruby", "s", "small",
+    "span", "strong", "strike", "sub", "sup", "table", "tt", "u", "ul", "var",
+];
+/// SVG names that are not all lower case; the tokenizer lower-cases names, so they are put back.
+const SVG_TAGS: &[&str] = &[
+    "altGlyph", "altGlyphDef", "altGlyphItem", "animateColor", "animateMotion", "animateTransform", "clipPath", "feBlend",
+    "feColorMatrix", "feComponentTransfer", "feComposite", "feConvolveMatrix", "feDiffuseLighting", "feDisplacementMap",
+    "feDistantLight", "feDropShadow", "feFlood", "feFuncA", "feFuncB", "feFuncG", "feFuncR", "feGaussianBlur", "feImage",
+    "feMerge", "feMergeNode", "feMorphology", "feOffset", "fePointLight", "feSpecularLighting", "feSpotLight", "feTile",
+    "feTurbulence", "foreignObject", "glyphRef", "linearGradient", "radialGradient", "textPath",
+];
+const SVG_ATTRS: &[&str] = &[
+    "attributeName", "attributeType", "baseFrequency", "baseProfile", "calcMode", "clipPathUnits", "diffuseConstant",
+    "edgeMode", "filterUnits", "glyphRef", "gradientTransform", "gradientUnits", "kernelMatrix", "kernelUnitLength",
+    "keyPoints", "keySplines", "keyTimes", "lengthAdjust", "limitingConeAngle", "markerHeight", "markerUnits", "markerWidth",
+    "maskContentUnits", "maskUnits", "numOctaves", "pathLength", "patternContentUnits", "patternTransform", "patternUnits",
+    "pointsAtX", "pointsAtY", "pointsAtZ", "preserveAlpha", "preserveAspectRatio", "primitiveUnits", "refX", "refY",
+    "repeatCount", "repeatDur", "requiredExtensions", "requiredFeatures", "specularConstant", "specularExponent",
+    "spreadMethod", "startOffset", "stdDeviation", "stitchTiles", "surfaceScale", "systemLanguage", "tableValues", "targetX",
+    "targetY", "textLength", "viewBox", "viewTarget", "xChannelSelector", "yChannelSelector", "zoomAndPan",
+];
+
 fn is_heading(t: &str) -> bool {
     matches!(t, "h1" | "h2" | "h3" | "h4" | "h5" | "h6")
 }
 
+fn new_parser(src: &str) -> Parser<'_> {
+    Parser { s: src.as_bytes(), src, pos: 0, dom: Dom::new(), stack: Vec::new(), html: None, head: None, body: None, text: String::new(), saw_doctype: false, base: 2, afe: Vec::new() }
+}
+
+/// Newlines are normalised before parsing: CR and CRLF become LF.
+fn normalise(src: &str) -> std::borrow::Cow<'_, str> {
+    if src.contains('\r') { src.replace("\r\n", "\n").replace('\r', "\n").into() } else { src.into() }
+}
+
 pub fn parse(src: &str) -> Dom {
-    let mut p = Parser { s: src.as_bytes(), src, pos: 0, dom: Dom::new(), stack: Vec::new(), html: None, head: None, body: None, text: String::new(), saw_doctype: false };
+    let src = normalise(src);
+    let mut p = new_parser(&src);
     p.run();
     p.flush_text();
     p.ensure_body();
@@ -45,6 +85,43 @@ pub fn parse(src: &str) -> Dom {
         p.dom.quirks = true;
     }
     p.dom
+}
+
+/// Parse markup as the children of an element with the given tag and namespace (what `innerHTML`
+/// does). Returns the document and the node whose children are the result.
+pub fn parse_fragment(src: &str, context: &str, ns: Option<&str>) -> (Dom, NodeId) {
+    let src = normalise(src);
+    if ns.is_none() && context == "html" {
+        let mut p = new_parser(&src);
+        p.run();
+        p.flush_text();
+        p.ensure_body();
+        let html = p.html.unwrap_or(Dom::ROOT);
+        return (p.dom, html);
+    }
+    let mut p = new_parser("");
+    let body = p.ensure_body();
+    if ns.is_none() && (RAW_TEXT.contains(&context) || RCDATA.contains(&context) || context == "plaintext") {
+        if !src.is_empty() {
+            let text = if RCDATA.contains(&context) { decode_text(&src, false) } else { src.to_string() };
+            let t = p.dom.create(NodeData::Text(text));
+            p.dom.append(body, t);
+        }
+        return (p.dom, body);
+    }
+    let mut p = Parser { s: src.as_bytes(), src: &src, pos: 0, ..p };
+    let mut root = body;
+    if ns.is_some() || !matches!(context, "body" | "div" | "span") {
+        let mut e = Element::new(context, Vec::new());
+        e.ns = ns.map(|n| n.into());
+        root = p.dom.create(NodeData::Element(e));
+        p.dom.append(body, root);
+        p.stack.push(root);
+        p.base = 3;
+    }
+    p.run();
+    p.flush_text();
+    (p.dom, root)
 }
 
 struct Parser<'a> {
@@ -58,6 +135,10 @@ struct Parser<'a> {
     body: Option<NodeId>,
     text: String,
     saw_doctype: bool,
+    /// Stack entries below this index are never popped: html and body, plus a fragment's context element.
+    base: usize,
+    /// The list of active formatting elements; `None` is a marker (a table cell, caption or object boundary).
+    afe: Vec<Option<NodeId>>,
 }
 
 impl<'a> Parser<'a> {
@@ -98,21 +179,33 @@ impl<'a> Parser<'a> {
                         None => (&self.src[body_start..], n),
                     }
                 };
-                let c = self.dom.create(NodeData::Comment(text.to_string()));
-                let parent = self.stack.last().copied().unwrap_or(Dom::ROOT);
-                self.dom.append(parent, c);
+                self.comment(text);
                 self.pos = end;
             } else if rest.len() > 2 && rest[1] == b'!' {
                 self.flush_text();
                 let end = find(self.s, self.pos, b">").unwrap_or(n - 1);
                 let decl = &self.src[self.pos + 2..end];
-                if decl.len() >= 7 && decl[..7].eq_ignore_ascii_case("doctype") {
-                    self.doctype(decl[7..].trim());
+                if decl.len() >= 7 && decl.is_char_boundary(7) && decl[..7].eq_ignore_ascii_case("doctype") {
+                    if self.html.is_none() {
+                        self.doctype(decl[7..].trim());
+                    }
+                } else if rest.starts_with(b"<![CDATA[") && self.is_foreign(self.cur()) {
+                    // A CDATA section is text, but only inside SVG and MathML.
+                    let from = self.pos + 9;
+                    let to = find(self.s, from, b"]]>").unwrap_or(n);
+                    self.text.push_str(&self.src[from..to]);
+                    self.pos = (to + 3).min(n);
+                    continue;
+                } else {
+                    // Any other "<!...>" is a comment.
+                    self.comment(decl);
                 }
                 self.pos = end + 1;
             } else if rest.len() > 1 && rest[1] == b'?' {
                 self.flush_text();
-                self.pos = find(self.s, self.pos, b">").map(|e| e + 1).unwrap_or(n);
+                let end = find(self.s, self.pos, b">").unwrap_or(n);
+                self.comment(&self.src[self.pos + 1..end]);
+                self.pos = (end + 1).min(n);
             } else if rest.len() > 2 && rest[1] == b'/' && rest[2].is_ascii_alphabetic() {
                 self.flush_text();
                 self.pos += 2;
@@ -121,8 +214,13 @@ impl<'a> Parser<'a> {
                 self.pos = find(self.s, self.pos, b">").map(|e| e + 1).unwrap_or(n);
                 self.end_tag(&name);
             } else if rest.len() > 1 && rest[1] == b'/' {
-                // Bogus end tag such as "</>" or "</ x>": drop it.
-                self.pos = find(self.s, self.pos, b">").map(|e| e + 1).unwrap_or(n);
+                // "</>" is dropped; any other malformed end tag such as "</ x>" is a comment.
+                self.flush_text();
+                let end = find(self.s, self.pos, b">").unwrap_or(n);
+                if end > self.pos + 2 {
+                    self.comment(&self.src[self.pos + 2..end]);
+                }
+                self.pos = (end + 1).min(n);
             } else if rest.len() > 1 && rest[1].is_ascii_alphabetic() {
                 self.flush_text();
                 self.pos += 1;
@@ -134,6 +232,198 @@ impl<'a> Parser<'a> {
                 self.pos += 1;
             }
         }
+    }
+
+    fn comment(&mut self, text: &str) {
+        let c = self.dom.create(NodeData::Comment(text.to_string()));
+        let parent = self.stack.last().copied().unwrap_or(Dom::ROOT);
+        self.dom.append(parent, c);
+    }
+
+    /// Whether a node is an SVG or MathML element.
+    fn is_foreign(&self, n: NodeId) -> bool {
+        self.dom.element(n).is_some_and(|e| e.ns.is_some())
+    }
+
+    /// The namespace new elements take from the current node, if it is SVG or MathML content
+    /// (and not a point where HTML resumes, such as `foreignObject`).
+    fn foreign_ns(&self) -> Option<std::rc::Rc<str>> {
+        let e = self.dom.element(self.cur())?;
+        let ns = e.ns.clone()?;
+        let html_inside = match &*ns {
+            SVG_NS => matches!(e.tag.as_str(), "foreignObject" | "desc" | "title"),
+            MATHML_NS => {
+                matches!(e.tag.as_str(), "mi" | "mo" | "mn" | "ms" | "mtext")
+                    || (e.tag == "annotation-xml" && e.attr("encoding").is_some_and(|v| v.eq_ignore_ascii_case("text/html") || v.eq_ignore_ascii_case("application/xhtml+xml")))
+            }
+            _ => false,
+        };
+        (!html_inside).then_some(ns)
+    }
+
+    fn insert_foreign(&mut self, name: &str, mut attrs: Vec<(String, String)>, ns: std::rc::Rc<str>) -> NodeId {
+        let mut tag = name.to_string();
+        if &*ns == SVG_NS {
+            if let Some(t) = SVG_TAGS.iter().find(|t| t.eq_ignore_ascii_case(name)) {
+                tag = t.to_string();
+            }
+            for (k, _) in attrs.iter_mut() {
+                if let Some(a) = SVG_ATTRS.iter().find(|a| a.eq_ignore_ascii_case(k)) {
+                    *k = a.to_string();
+                }
+            }
+        } else if let Some((k, _)) = attrs.iter_mut().find(|(k, _)| k == "definitionurl") {
+            *k = "definitionURL".to_string();
+        }
+        let mut e = Element::new(&tag, attrs);
+        e.ns = Some(ns);
+        let n = self.dom.create(NodeData::Element(e));
+        let parent = self.cur();
+        self.dom.append(parent, n);
+        n
+    }
+
+    /// Whether the current node is a table context, where stray content is moved in front of the table.
+    fn in_table_context(&self) -> bool {
+        matches!(self.cur_tag(), "table" | "tbody" | "thead" | "tfoot" | "tr") && !self.is_foreign(self.cur())
+    }
+
+    /// Put a node where stray table content goes: just before the innermost open table.
+    fn foster(&mut self, node: NodeId) {
+        let table = self.stack.iter().rev().copied().find(|&n| self.dom.tag(n) == "table");
+        match table.and_then(|t| self.dom.nodes[t].parent.map(|p| (p, t))) {
+            Some((parent, t)) => self.dom.insert_before(parent, node, t),
+            None => {
+                let parent = self.cur();
+                self.dom.append(parent, node);
+            }
+        }
+    }
+
+    fn clone_element(&mut self, n: NodeId) -> NodeId {
+        let src = self.dom.element(n).expect("formatting entries are elements");
+        let mut e = Element::new(&src.tag, src.attrs.clone());
+        e.ns = src.ns.clone();
+        self.dom.create(NodeData::Element(e))
+    }
+
+    /// Reopen formatting elements that an earlier end tag or block closed while they were still in effect.
+    fn reconstruct(&mut self) {
+        let Some(&Some(last)) = self.afe.last() else { return };
+        if self.stack.contains(&last) {
+            return;
+        }
+        let mut i = self.afe.len() - 1;
+        while i > 0 {
+            match self.afe[i - 1] {
+                Some(n) if !self.stack.contains(&n) => i -= 1,
+                _ => break,
+            }
+        }
+        for k in i..self.afe.len() {
+            let Some(old) = self.afe[k] else { continue };
+            let n = self.clone_element(old);
+            let parent = self.cur();
+            self.dom.append(parent, n);
+            self.stack.push(n);
+            self.afe[k] = Some(n);
+        }
+    }
+
+    fn clear_afe_to_marker(&mut self) {
+        while let Some(e) = self.afe.pop() {
+            if e.is_none() {
+                break;
+            }
+        }
+    }
+
+    /// The adoption agency algorithm: close a formatting element whose end tag is mis-nested with
+    /// blocks, splitting it so each block keeps the formatting. Returns false when the end tag
+    /// should be handled like any other.
+    fn adoption_agency(&mut self, subject: &str) -> bool {
+        let cur = self.cur();
+        if self.cur_tag() == subject && !self.afe.contains(&Some(cur)) {
+            if self.stack.len() > self.base {
+                self.stack.pop();
+            }
+            return true;
+        }
+        for _ in 0..8 {
+            let found = self.afe.iter().rposition(|e| e.is_none_or(|n| self.dom.tag(n) == subject));
+            let Some(fi) = found.filter(|&i| self.afe[i].is_some()) else { return false };
+            let fe = self.afe[fi].unwrap();
+            let Some(si) = self.stack.iter().position(|&n| n == fe) else {
+                self.afe.remove(fi);
+                return true;
+            };
+            if si < self.base || self.stack[si + 1..].iter().any(|&n| SCOPE.contains(&self.dom.tag(n)) && !self.is_foreign(n)) {
+                return true;
+            }
+            let furthest_at = (si + 1..self.stack.len()).find(|&i| SPECIAL.contains(&self.dom.tag(self.stack[i])) && !self.is_foreign(self.stack[i]));
+            let Some(mut node_i) = furthest_at else {
+                self.stack.truncate(si);
+                self.afe.remove(fi);
+                return true;
+            };
+            let common = self.stack[si - 1];
+            let furthest = self.stack[node_i];
+            let mut bookmark = fi;
+            let mut last = furthest;
+            let mut inner = 0;
+            loop {
+                inner += 1;
+                node_i -= 1;
+                let node = self.stack[node_i];
+                if node == fe {
+                    break;
+                }
+                let mut at = self.afe.iter().position(|&e| e == Some(node));
+                if let Some(a) = at.filter(|_| inner > 3) {
+                    self.afe.remove(a);
+                    if a < bookmark {
+                        bookmark -= 1;
+                    }
+                    at = None;
+                }
+                let Some(a) = at else {
+                    self.stack.remove(node_i);
+                    continue;
+                };
+                let clone = self.clone_element(node);
+                self.afe[a] = Some(clone);
+                self.stack[node_i] = clone;
+                if last == furthest {
+                    bookmark = a + 1;
+                }
+                self.dom.detach(last);
+                self.dom.append(clone, last);
+                last = clone;
+            }
+            self.dom.detach(last);
+            if matches!(self.dom.tag(common), "table" | "tbody" | "tfoot" | "thead" | "tr") {
+                self.foster(last);
+            } else {
+                self.dom.append(common, last);
+            }
+            let clone = self.clone_element(fe);
+            for c in std::mem::take(&mut self.dom.nodes[furthest].children) {
+                self.dom.nodes[c].parent = Some(clone);
+                self.dom.nodes[clone].children.push(c);
+            }
+            self.dom.append(furthest, clone);
+            if let Some(a) = self.afe.iter().position(|&e| e == Some(fe)) {
+                self.afe.remove(a);
+                if a < bookmark {
+                    bookmark -= 1;
+                }
+            }
+            self.afe.insert(bookmark.min(self.afe.len()), Some(clone));
+            self.stack.retain(|&n| n != fe);
+            let at = self.stack.iter().position(|&n| n == furthest).map_or(self.stack.len(), |i| i + 1);
+            self.stack.insert(at, clone);
+        }
+        true
     }
 
     fn doctype(&mut self, d: &str) {
@@ -247,6 +537,26 @@ impl<'a> Parser<'a> {
         } else if ws_only && self.cur_tag() == "html" {
             return;
         }
+        if !ws_only && self.in_table_context() {
+            // Text directly inside a table is moved in front of it.
+            let table = self.stack.iter().rev().copied().find(|&n| self.dom.tag(n) == "table");
+            if let Some((parent, t)) = table.and_then(|t| self.dom.nodes[t].parent.map(|p| (p, t))) {
+                let at = self.dom.nodes[parent].children.iter().position(|&c| c == t).unwrap_or(0);
+                if at > 0 {
+                    let prev = self.dom.nodes[parent].children[at - 1];
+                    if let NodeData::Text(existing) = &mut self.dom.nodes[prev].data {
+                        existing.push_str(&text);
+                        return;
+                    }
+                }
+                let n = self.dom.create(NodeData::Text(text));
+                self.dom.insert_before(parent, n, t);
+                return;
+            }
+        }
+        if self.body.is_some() && !self.in_table_context() {
+            self.reconstruct();
+        }
         let parent = self.cur();
         if let Some(&last) = self.dom.nodes[parent].children.last() {
             if let NodeData::Text(t) = &mut self.dom.nodes[last].data {
@@ -323,19 +633,13 @@ impl<'a> Parser<'a> {
         false
     }
 
+    /// Pop up to and including the nearest open `tag`. The html and body elements (and a fragment's
+    /// context element) stay open for the whole parse.
     fn pop_to(&mut self, tag: &str) {
-        while let Some(n) = self.stack.pop() {
+        while self.stack.len() > self.base {
+            let n = self.stack.pop().unwrap();
             if self.dom.tag(n) == tag {
                 break;
-            }
-        }
-        if self.stack.is_empty() {
-            // Never lose the root; html/body stay open for the whole parse.
-            if let Some(h) = self.html {
-                self.stack.push(h);
-            }
-            if let Some(b) = self.body {
-                self.stack.push(b);
             }
         }
     }
@@ -348,16 +652,33 @@ impl<'a> Parser<'a> {
 
     /// Pop until the current node is one of `tags` (used for table contexts).
     fn pop_until_cur_is(&mut self, tags: &[&str]) {
-        while self.stack.len() > 2 && !tags.contains(&self.cur_tag()) {
+        while self.stack.len() > self.base && !tags.contains(&self.cur_tag()) {
+            if matches!(self.cur_tag(), "td" | "th" | "caption") {
+                self.clear_afe_to_marker();
+            }
             self.stack.pop();
         }
     }
 
     fn in_table_part(&self) -> bool {
-        self.stack.iter().rev().any(|&n| matches!(self.dom.tag(n), "table"))
+        self.stack.iter().rev().any(|&n| matches!(self.dom.tag(n), "table" | "tbody" | "thead" | "tfoot" | "tr"))
     }
 
     fn start_tag(&mut self, name: &str, attrs: Vec<(String, String)>, self_closing: bool) {
+        // Inside SVG or MathML, tags make elements of that namespace, until an HTML-only tag breaks out.
+        if let Some(ns) = self.foreign_ns() {
+            let breaks = BREAKOUT.contains(&name) || (name == "font" && attrs.iter().any(|(k, _)| matches!(k.as_str(), "color" | "face" | "size")));
+            if !breaks {
+                let n = self.insert_foreign(name, attrs, ns);
+                if !self_closing {
+                    self.stack.push(n);
+                }
+                return;
+            }
+            while self.stack.len() > self.base && self.foreign_ns().is_some() {
+                self.stack.pop();
+            }
+        }
         match name {
             "html" => {
                 if let Some(h) = self.html {
@@ -429,15 +750,13 @@ impl<'a> Parser<'a> {
                 }
             }
             "a" => {
-                // An open <a> is implicitly closed by a new one.
-                for &n in self.stack.iter().rev() {
-                    let t = self.dom.tag(n);
-                    if t == "a" {
-                        self.pop_to("a");
-                        break;
-                    }
-                    if SCOPE.contains(&t) || t == "div" || t == "p" {
-                        break;
+                // An <a> that is still in effect is closed by a new one.
+                let open = self.afe.iter().rev().take_while(|e| e.is_some()).flatten().copied().find(|&n| self.dom.tag(n) == "a");
+                if let Some(old) = open {
+                    self.adoption_agency("a");
+                    self.afe.retain(|&e| e != Some(old));
+                    if let Some(i) = self.stack.iter().position(|&n| n == old).filter(|&i| i >= self.base) {
+                        self.stack.remove(i);
                     }
                 }
             }
@@ -472,9 +791,40 @@ impl<'a> Parser<'a> {
             _ => {}
         }
 
-        let n = self.insert(name, attrs);
+        if matches!(name, "svg" | "math") {
+            self.reconstruct();
+            let n = self.insert_foreign(name, attrs, if name == "svg" { SVG_NS.into() } else { MATHML_NS.into() });
+            if !self_closing {
+                self.stack.push(n);
+            }
+            return;
+        }
+        // Stray content directly inside a table goes in front of the table.
+        let mut fostered = false;
+        if self.in_table_context() && !TABLE_PARTS.contains(&name) && !matches!(name, "style" | "script" | "template") {
+            let hidden = name == "input" && attrs.iter().any(|(k, v)| k == "type" && v.eq_ignore_ascii_case("hidden"));
+            if name == "form" || hidden {
+                self.insert(name, attrs);
+                return;
+            }
+            fostered = true;
+        } else if !CLOSES_P.contains(&name) && !TABLE_PARTS.contains(&name) && !HEAD_ONLY.contains(&name) && !matches!(name, "param" | "source" | "track") {
+            self.reconstruct();
+        }
+        let n = if fostered {
+            let n = self.dom.create(NodeData::Element(Element::new(name, attrs)));
+            self.foster(n);
+            n
+        } else {
+            self.insert(name, attrs)
+        };
         if VOID.contains(&name) {
             return;
+        }
+        if FORMATTING.contains(&name) {
+            self.afe.push(Some(n));
+        } else if matches!(name, "td" | "th" | "caption" | "applet" | "object" | "marquee") {
+            self.afe.push(None);
         }
         if RAW_TEXT.contains(&name) || RCDATA.contains(&name) {
             self.raw_text(n, name);
@@ -487,10 +837,8 @@ impl<'a> Parser<'a> {
             self.dom.append(n, t);
             return;
         }
-        // "/>" only self-closes foreign (SVG/MathML) elements.
-        if self_closing && self.stack.iter().any(|&a| matches!(self.dom.tag(a), "svg" | "math")) {
-            return;
-        }
+        // "/>" only self-closes foreign (SVG/MathML) elements, which are handled above.
+        let _ = self_closing;
         self.stack.push(n);
         if matches!(name, "pre" | "listing" | "textarea") && self.s.get(self.pos) == Some(&b'\n') {
             self.pos += 1;
@@ -501,7 +849,7 @@ impl<'a> Parser<'a> {
         for i in (0..self.stack.len()).rev() {
             let t = self.dom.tag(self.stack[i]);
             if tags.contains(&t) {
-                self.stack.truncate(i);
+                self.stack.truncate(i.max(self.base));
                 return;
             }
             if SPECIAL.contains(&t) && !matches!(t, "address" | "div" | "p") {
@@ -547,6 +895,22 @@ impl<'a> Parser<'a> {
     }
 
     fn end_tag(&mut self, name: &str) {
+        // An end tag inside SVG or MathML closes the nearest matching element of that content.
+        if self.is_foreign(self.cur()) {
+            for i in (self.base..self.stack.len()).rev() {
+                let n = self.stack[i];
+                if !self.is_foreign(n) {
+                    break;
+                }
+                if self.dom.tag(n).eq_ignore_ascii_case(name) {
+                    self.stack.truncate(i);
+                    return;
+                }
+            }
+        }
+        if FORMATTING.contains(&name) && self.body.is_some() && self.adoption_agency(name) {
+            return;
+        }
         match name {
             "html" | "body" => return,
             "head" => {
@@ -580,7 +944,7 @@ impl<'a> Parser<'a> {
             return;
         }
         if is_heading(name) {
-            for i in (2..self.stack.len()).rev() {
+            for i in (self.base..self.stack.len()).rev() {
                 let t = self.dom.tag(self.stack[i]);
                 if is_heading(t) {
                     self.stack.truncate(i);
@@ -593,10 +957,13 @@ impl<'a> Parser<'a> {
             return;
         }
         let table_part = matches!(name, "table" | "tbody" | "thead" | "tfoot" | "tr" | "td" | "th" | "caption");
-        for i in (2..self.stack.len()).rev() {
+        for i in (self.base..self.stack.len()).rev() {
             let t = self.dom.tag(self.stack[i]);
             if t == name {
                 self.stack.truncate(i);
+                if matches!(name, "td" | "th" | "caption" | "applet" | "object" | "marquee") {
+                    self.clear_afe_to_marker();
+                }
                 return;
             }
             if table_part {
@@ -668,23 +1035,19 @@ fn decode_entity(s: &str, in_attr: bool) -> (String, usize) {
     if i == 0 {
         return ("&".to_string(), 0);
     }
-    let name = &s[..i];
-    let has_semi = b.get(i) == Some(&b';');
-    if has_semi {
-        if let Some(v) = named_entity(name) {
+    if b.get(i) == Some(&b';') {
+        if let Some(v) = crate::entities::lookup(&s[..=i]) {
             return (v.to_string(), i + 1);
         }
     }
-    // Legacy entities that work without a trailing semicolon; match the longest prefix.
-    for len in (2..=name.len().min(6)).rev() {
-        let cand = &name[..len];
-        if LEGACY.contains(&cand) {
-            if let Some(v) = named_entity(cand) {
-                if in_attr && (len < name.len() || b.get(len) == Some(&b'=')) {
-                    break;
-                }
-                return (v.to_string(), len);
+    // Legacy names work without a trailing semicolon; match the longest prefix.
+    for len in (2..=i).rev() {
+        if let Some(v) = crate::entities::lookup(&s[..len]) {
+            // In an attribute value, "&copy=1" and "&copyright" are left as written.
+            if in_attr && b.get(len).is_some_and(|c| *c == b'=' || c.is_ascii_alphanumeric()) {
+                break;
             }
+            return (v.to_string(), len);
         }
     }
     ("&".to_string(), 0)
@@ -696,148 +1059,3 @@ const WIN1252: [char; 32] = [
     '\u{201D}', '\u{2022}', '\u{2013}', '\u{2014}', '\u{2DC}', '\u{2122}', '\u{161}', '\u{203A}', '\u{153}', '\u{9D}',
     '\u{17E}', '\u{178}',
 ];
-
-const LEGACY: &[&str] = &[
-    "amp", "lt", "gt", "quot", "nbsp", "copy", "reg", "AMP", "LT", "GT", "QUOT", "COPY", "REG", "deg", "middot",
-    "laquo", "raquo", "para", "sect", "times", "pound", "yen", "cent", "eacute", "egrave", "agrave", "aacute",
-    "uuml", "ouml", "auml", "szlig", "ccedil", "ntilde",
-];
-
-fn named_entity(name: &str) -> Option<&'static str> {
-    Some(match name {
-        "amp" | "AMP" => "&",
-        "lt" | "LT" => "<",
-        "gt" | "GT" => ">",
-        "quot" | "QUOT" => "\"",
-        "apos" => "'",
-        "nbsp" => "\u{A0}",
-        "copy" | "COPY" => "\u{A9}",
-        "reg" | "REG" => "\u{AE}",
-        "trade" => "\u{2122}",
-        "hellip" => "\u{2026}",
-        "mdash" => "\u{2014}",
-        "ndash" => "\u{2013}",
-        "lsquo" => "\u{2018}",
-        "rsquo" => "\u{2019}",
-        "ldquo" => "\u{201C}",
-        "rdquo" => "\u{201D}",
-        "sbquo" => "\u{201A}",
-        "bdquo" => "\u{201E}",
-        "laquo" => "\u{AB}",
-        "raquo" => "\u{BB}",
-        "lsaquo" => "\u{2039}",
-        "rsaquo" => "\u{203A}",
-        "bull" => "\u{2022}",
-        "middot" => "\u{B7}",
-        "deg" => "\u{B0}",
-        "plusmn" => "\u{B1}",
-        "times" => "\u{D7}",
-        "divide" => "\u{F7}",
-        "minus" => "\u{2212}",
-        "le" => "\u{2264}",
-        "ge" => "\u{2265}",
-        "ne" => "\u{2260}",
-        "asymp" => "\u{2248}",
-        "infin" => "\u{221E}",
-        "micro" => "\u{B5}",
-        "para" => "\u{B6}",
-        "sect" => "\u{A7}",
-        "cent" => "\u{A2}",
-        "pound" => "\u{A3}",
-        "yen" => "\u{A5}",
-        "euro" => "\u{20AC}",
-        "curren" => "\u{A4}",
-        "iexcl" => "\u{A1}",
-        "iquest" => "\u{BF}",
-        "frac12" => "\u{BD}",
-        "frac14" => "\u{BC}",
-        "frac34" => "\u{BE}",
-        "sup1" => "\u{B9}",
-        "sup2" => "\u{B2}",
-        "sup3" => "\u{B3}",
-        "larr" => "\u{2190}",
-        "uarr" => "\u{2191}",
-        "rarr" => "\u{2192}",
-        "darr" => "\u{2193}",
-        "harr" => "\u{2194}",
-        "lArr" => "\u{21D0}",
-        "rArr" => "\u{21D2}",
-        "check" => "\u{2713}",
-        "cross" => "\u{2717}",
-        "star" => "\u{2606}",
-        "hearts" => "\u{2665}",
-        "spades" => "\u{2660}",
-        "clubs" => "\u{2663}",
-        "diams" => "\u{2666}",
-        "ensp" => "\u{2002}",
-        "emsp" => "\u{2003}",
-        "thinsp" => "\u{2009}",
-        "zwnj" => "\u{200C}",
-        "zwj" => "\u{200D}",
-        "shy" => "\u{AD}",
-        "dagger" => "\u{2020}",
-        "Dagger" => "\u{2021}",
-        "permil" => "\u{2030}",
-        "prime" => "\u{2032}",
-        "Prime" => "\u{2033}",
-        "alpha" => "\u{3B1}",
-        "beta" => "\u{3B2}",
-        "gamma" => "\u{3B3}",
-        "delta" => "\u{3B4}",
-        "epsilon" => "\u{3B5}",
-        "lambda" => "\u{3BB}",
-        "mu" => "\u{3BC}",
-        "pi" => "\u{3C0}",
-        "sigma" => "\u{3C3}",
-        "tau" => "\u{3C4}",
-        "phi" => "\u{3C6}",
-        "omega" => "\u{3C9}",
-        "Delta" => "\u{394}",
-        "Omega" => "\u{3A9}",
-        "Sigma" => "\u{3A3}",
-        "Pi" => "\u{3A0}",
-        "agrave" => "\u{E0}",
-        "aacute" => "\u{E1}",
-        "acirc" => "\u{E2}",
-        "atilde" => "\u{E3}",
-        "auml" => "\u{E4}",
-        "aring" => "\u{E5}",
-        "aelig" => "\u{E6}",
-        "ccedil" => "\u{E7}",
-        "egrave" => "\u{E8}",
-        "eacute" => "\u{E9}",
-        "ecirc" => "\u{EA}",
-        "euml" => "\u{EB}",
-        "igrave" => "\u{EC}",
-        "iacute" => "\u{ED}",
-        "icirc" => "\u{EE}",
-        "iuml" => "\u{EF}",
-        "ntilde" => "\u{F1}",
-        "ograve" => "\u{F2}",
-        "oacute" => "\u{F3}",
-        "ocirc" => "\u{F4}",
-        "otilde" => "\u{F5}",
-        "ouml" => "\u{F6}",
-        "oslash" => "\u{F8}",
-        "ugrave" => "\u{F9}",
-        "uacute" => "\u{FA}",
-        "ucirc" => "\u{FB}",
-        "uuml" => "\u{FC}",
-        "yacute" => "\u{FD}",
-        "yuml" => "\u{FF}",
-        "szlig" => "\u{DF}",
-        "Agrave" => "\u{C0}",
-        "Aacute" => "\u{C1}",
-        "Auml" => "\u{C4}",
-        "Aring" => "\u{C5}",
-        "AElig" => "\u{C6}",
-        "Ccedil" => "\u{C7}",
-        "Egrave" => "\u{C8}",
-        "Eacute" => "\u{C9}",
-        "Ntilde" => "\u{D1}",
-        "Ouml" => "\u{D6}",
-        "Oslash" => "\u{D8}",
-        "Uuml" => "\u{DC}",
-        _ => return None,
-    })
-}

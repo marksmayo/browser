@@ -2,6 +2,7 @@
 
 mod css;
 mod dom;
+mod entities;
 mod ext;
 mod font;
 mod html;

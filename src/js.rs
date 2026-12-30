@@ -572,16 +572,19 @@ fn natives() -> Vec<(&'static str, Native)> {
     // __parse(html) -> id of a detached fragment holding the parsed nodes
     v.push(("__parse", |_, a, ctx| {
         let html = str_arg(a, 0, ctx)?;
-        let parsed = crate::html::parse(&format!("<!DOCTYPE html><body>{html}"));
+        // The element the markup will go into decides how it is parsed (table parts, SVG, raw text...).
+        let context = match a.get(1) {
+            Some(v) if !v.is_null_or_undefined() => v.to_string(ctx)?.to_std_string_escaped(),
+            _ => "body".to_string(),
+        };
+        let ns = match a.get(2) {
+            Some(v) if !v.is_null_or_undefined() => Some(v.to_string(ctx)?.to_std_string_escaped()),
+            _ => None,
+        };
+        let (parsed, root) = crate::html::parse_fragment(&html, &context, ns.as_deref());
         let id = host(|h| {
             let frag = h.dom.create(NodeData::Element(Element::new("#document-fragment", Vec::new())));
-            // Content the parser moved to the head (style, script, ...) is kept ahead of the body's.
-            let mut roots = Vec::new();
-            for tag in ["head", "body"] {
-                if let Some(b) = parsed.find_tag(tag) {
-                    roots.extend(parsed.nodes[b].children.iter().copied());
-                }
-            }
+            let roots = parsed.nodes[root].children.clone();
             for c in roots {
                 let k = import(&parsed, c, &mut h.dom);
                 h.dom.append(frag, k);

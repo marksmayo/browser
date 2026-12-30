@@ -757,12 +757,12 @@
     }
     get innerHTML() { return N.serialize(this[ID], false); }
     set innerHTML(html) {
-      const frag = wrap(N.parse(html === null ? '' : String(html)));
+      const frag = wrap(N.parse(html === null ? '' : String(html), this.localName, N.ns(this[ID])));
       for (const c of N.children(this[ID])) remove(wrap(c));
       insert(this, frag, null);
     }
     get outerHTML() { return N.serialize(this[ID], true); }
-    set outerHTML(html) { const p = this.parentNode; if (p) { const frag = wrap(N.parse(String(html))); const next = this.nextSibling; remove(this); insert(p, frag, next); } }
+    set outerHTML(html) { const p = this.parentNode; if (p) { const frag = wrap(N.parse(String(html), p.nodeType === 1 ? p.localName : 'body', p.nodeType === 1 ? N.ns(p[ID]) : null)); const next = this.nextSibling; remove(this); insert(p, frag, next); } }
     insertAdjacentElement(where, el) {
       switch (lower(where)) {
         case 'beforebegin': if (this.parentNode) insert(this.parentNode, el, this); break;
@@ -773,7 +773,12 @@
       }
       return el;
     }
-    insertAdjacentHTML(where, html) { this.insertAdjacentElement(where, wrap(N.parse(String(html)))); }
+    insertAdjacentHTML(where, html) {
+      const outside = /^(beforebegin|afterend)$/i.test(where);
+      const ctx = outside ? this.parentNode : this;
+      const el = ctx && ctx.nodeType === 1 ? ctx : null;
+      this.insertAdjacentElement(where, wrap(N.parse(String(html), el ? el.localName : 'body', el ? N.ns(el[ID]) : null)));
+    }
     insertAdjacentText(where, text) { this.insertAdjacentElement(where, document.createTextNode(String(text))); }
     matches(sel) { const r = N.matches(this[ID], String(sel)); if (r === null) fail('SyntaxError', 'invalid selector: ' + sel); return r; }
     closest(sel) { for (let e = this; e; e = e.parentElement) if (e.matches(sel)) return e; return null; }

@@ -418,3 +418,37 @@ fn extension_packages_and_content_scripts() {
     let other = crate::page::Page::from_html(&u("https://other.example/"), html, &mut net, &mut fonts, 800.0, 600.0);
     assert_eq!(other.dom.element(other.dom.find_tag("body").unwrap()).unwrap().attr("data-ext"), None);
 }
+
+#[test]
+fn html5_tree_building() {
+    let inner = |src: &str, ctx: &str| {
+        let (dom, root) = html::parse_fragment(src, ctx, None);
+        let mut out = String::new();
+        crate::js::serialize(&dom, root, false, &mut out);
+        out
+    };
+    // Mis-nested formatting is split around the block (the adoption agency algorithm).
+    assert_eq!(inner("<i>A<b>B<p></i>C</b>D", "div"), "<i>A<b>B</b></i><b></b><p><b><i></i>C</b>D</p>");
+    // Formatting still in effect is reopened in the next block.
+    assert_eq!(inner("<p><b>x<p>y", "div"), "<p><b>x</b></p><p><b>y</b></p>");
+    // Stray content in a table moves in front of it; a form and hidden inputs stay.
+    assert_eq!(inner("<table><form><input type=hidden><input></form><div></div>x</table>", "div"), "<input><div></div>x<table><form></form><input type=\"hidden\"></table>");
+    // The context element decides how markup is read.
+    assert_eq!(inner("<col>", "table"), "<colgroup><col></colgroup>");
+    assert_eq!(inner("<td>a<td>b", "tr"), "<td>a</td><td>b</td>");
+    assert_eq!(inner("", "html"), "<head></head><body></body>");
+    assert_eq!(inner("<b>&amp;</b>", "textarea"), "&lt;b&gt;&amp;&lt;/b&gt;");
+    // Character references, newlines and malformed markup.
+    assert_eq!(inner("&lang;&notinva;&Kopf;&copy", "div"), "\u{27E8}\u{2209}\u{1D542}\u{A9}");
+    assert_eq!(inner("a\r\nb\rc", "div"), "a\nb\nc");
+    assert_eq!(inner("<?x y><![CDATA[z]]><!--c-->", "div"), "<!--?x y--><!--[CDATA[z]]--><!--c-->");
+    // SVG and MathML get their namespaces and their mixed-case names; HTML resumes where it should.
+    let (dom, root) = html::parse_fragment("<svg viewbox='0 0 1 1'><foreignobject><p>x</p></foreignobject><circle/><![CDATA[<t>]]></svg><math><mi>y</mi></math><p>z", "div", None);
+    let kids = &dom.nodes[root].children;
+    let el = |n: NodeId| dom.element(n).unwrap();
+    assert_eq!((el(kids[0]).ns.as_deref(), el(kids[0]).attrs[0].0.as_str()), (Some(html::SVG_NS), "viewBox"));
+    let fo = dom.nodes[kids[0]].children[0];
+    assert_eq!((el(fo).tag.as_str(), el(dom.nodes[fo].children[0]).ns.as_deref()), ("foreignObject", None));
+    assert_eq!(dom.text_content(kids[0]), "x<t>");
+    assert_eq!((el(kids[1]).ns.as_deref(), el(kids[2]).ns.as_deref()), (Some(html::MATHML_NS), None));
+}

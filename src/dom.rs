@@ -74,6 +74,19 @@ impl Dom {
         self.nodes[child].parent = Some(parent);
         self.nodes[parent].children.push(child);
     }
+    /// Insert `child` into `parent` just before `before` (or at the end if `before` is not a child).
+    pub fn insert_before(&mut self, parent: NodeId, child: NodeId, before: NodeId) {
+        self.nodes[child].parent = Some(parent);
+        let kids = &mut self.nodes[parent].children;
+        let at = kids.iter().position(|&c| c == before).unwrap_or(kids.len());
+        kids.insert(at, child);
+    }
+    /// Take a node out of its parent.
+    pub fn detach(&mut self, child: NodeId) {
+        if let Some(p) = self.nodes[child].parent.take() {
+            self.nodes[p].children.retain(|&c| c != child);
+        }
+    }
     pub fn element(&self, id: NodeId) -> Option<&Element> {
         match &self.nodes[id].data {
             NodeData::Element(e) => Some(e),
