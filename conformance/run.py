@@ -77,6 +77,10 @@ TESTS = {
                     "script-src/script-src-strict_dynamic_eval", "script-src/script-src-overrides-default-src.sub", "img-src/img-src-none-blocks",
                     "img-src/img-src-4_1.sub", "generic/generic-0_2", "generic/generic-0_10.sub")],
                 "kind": "suite", "selector": "#summary", "regex": r"(\d+)\s*Pass", "timeout": 60, "target": "subtests passed, higher is better"},
+    "wpt-idb": {"urls": [f"https://wpt.live/IndexedDB/{t}.any.html" for t in (
+                    "key_valid", "key_invalid", "keypath", "keygenerator", "idbobjectstore_createIndex", "idbobjectstore_getAll",
+                    "idbindex_openCursor", "idbcursor-continuePrimaryKey-exceptions", "transaction-abort-multiple-metadata-revert", "idbfactory_open")],
+                "kind": "suite", "selector": "#summary", "regex": r"(\d+)\s*Pass", "timeout": 60, "target": "subtests passed, higher is better"},
 }
 
 

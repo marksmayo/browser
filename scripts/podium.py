@@ -191,6 +191,7 @@ def measured_events():
             ("badssl", "badssl.com (servers with good and bad security, treated as they should be)", "{:.0f}"),
             ("wpt-css", "Web Platform Tests: CSS subset (subtests passed)", "{:.0f}"),
             ("wpt-csp", "Web Platform Tests: Content Security Policy subset (subtests passed)", "{:.0f}"),
+            ("wpt-idb", "Web Platform Tests: IndexedDB subset (subtests passed)", "{:.0f}"),
         ):
             row = conf.get(test)
             if row and any(row.get(b) for b in BROWSERS):
@@ -209,7 +210,7 @@ def measured_events():
 TESTS = {"acid1": "Acid1", "acid2": "Acid2", "acid3": "Acid3", "html5test": "HTML5test", "css3test": "CSS3 Test", "wpt-dom": "Web Platform Tests: DOM",
          "wpt-webrtc": "Web Platform Tests: WebRTC", "octane": "Octane 2.0", "speedometer": "Speedometer 3.1", "jetstream": "JetStream 3",
          "motionmark": "MotionMark 1.3.2", "browseraudit": "BrowserAudit", "kraken": "Kraken 1.1", "ares6": "ARES-6", "badssl": "badssl.com",
-         "wpt-css": "Web Platform Tests: CSS", "wpt-csp": "Web Platform Tests: CSP"}
+         "wpt-css": "Web Platform Tests: CSS", "wpt-csp": "Web Platform Tests: CSP", "wpt-idb": "Web Platform Tests: IndexedDB"}
 
 
 def where_it_stands():

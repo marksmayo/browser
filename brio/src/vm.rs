@@ -94,6 +94,8 @@ pub struct Vm {
     /// What was thrown with nobody to catch it: the promise that was rejected, or undefined, and
     /// the reason. The program around the engine takes these when the jobs are done.
     pub uncaught: Vec<(Value, Value)>,
+    /// Jobs are being done.
+    at_jobs: bool,
     /// Counts down in loops; at zero `interrupt` is asked whether to go on.
     pub fuel: u32,
     pub interrupt: Option<Box<dyn FnMut() -> bool>>,
@@ -226,6 +228,7 @@ impl Vm {
             host: Box::new(NoHost),
             own: None,
             uncaught: Vec::new(),
+            at_jobs: false,
             fuel: 1 << 14,
             interrupt: None,
             stopping: false,
@@ -772,6 +775,7 @@ impl Vm {
 
     /// Do what promises and the like have left to do.
     pub fn run_jobs(&mut self) {
+        let was = std::mem::replace(&mut self.at_jobs, true);
         while let Some(j) = self.jobs.pop_front() {
             if let Err(e) = self.run_job(j) {
                 self.uncaught.push((UNDEFINED, e));
@@ -779,6 +783,15 @@ impl Vm {
             if self.stopping {
                 self.jobs.clear();
             }
+        }
+        self.at_jobs = was;
+    }
+
+    /// The same, after a function of a script was called from outside: only if no script is still
+    /// running, and none of the jobs. `platform`: is this the source of code that does not count?
+    pub fn rest(&mut self, platform: impl Fn(&str) -> bool) {
+        if !self.jobs.is_empty() && !self.at_jobs && self.frames.iter().all(|f| platform(&unsafe { &*f.code }.program.source.name)) {
+            self.run_jobs();
         }
     }
 

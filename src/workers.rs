@@ -98,7 +98,7 @@ fn run(order: Order, stop: Arc<AtomicBool>) {
     while !stop.load(Ordering::Relaxed) && !loads::up(|u| u.closing).unwrap_or(true) {
         let (next, _) = js.enter(&mut dom, &mut net, &mut fonts, &base, (0.0, 0.0), |js| js.pump());
         // Everything asked of it is done, or as good as.
-        if loads::busy() < 2 && next.is_none_or(|ms| ms > 250.0) {
+        if loads::busy() != 2 && next.is_none_or(|ms| ms > 250.0) {
             loads::up(|u| Note::Idle(std::mem::take(&mut u.taken)).to(u));
         }
         loads::wait(next.map_or(Duration::from_secs(3600), |ms| Duration::from_secs_f64(ms / 1000.0)));

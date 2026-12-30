@@ -39,6 +39,7 @@ mod tabhost;
 mod vector;
 mod visit;
 mod webfont;
+mod idb;
 mod workers;
 #[cfg(test)]
 mod tests;

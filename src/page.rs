@@ -215,6 +215,7 @@ impl Page {
         fonts.new_page();
         crate::loads::new_page();
         crate::canvas::new_page();
+        crate::idb::new_page();
         net.page = Some(url.clone());
         crate::css::set_media_viewport(vw, vh);
         let t = Instant::now();

@@ -4,13 +4,17 @@
   'use strict';
   const { N, def, addTimer, dispatch, handlerProp, EventTarget, Event, MessageEvent, ErrorEvent, MessagePort, Blob, File, fail, expose, transfer, decodeText, heard, resolve } = g.__inner;
   const reported = g.__inner.reported;
-  delete g.__inner;
+  Object.assign(g.__inner, { pack, unpack });
   const VIEWS = ['Int8Array', 'Uint8Array', 'Uint8ClampedArray', 'Int16Array', 'Uint16Array', 'Int32Array', 'Uint32Array', 'Float16Array', 'Float32Array', 'Float64Array', 'BigInt64Array', 'BigUint64Array', 'DataView'];
+  const known = new Set(Object.getOwnPropertyNames(g));
+  // Shapes: what they are made of, and how they are made of it again.
+  const SHAPES = { DOMRect: (v) => v._r, DOMRectReadOnly: (v) => v._r, DOMPoint: (v) => v._p, DOMPointReadOnly: (v) => v._p, DOMMatrix: (v) => [[...(v.is2D ? [v.a, v.b, v.c, v.d, v.e, v.f] : v._m)]], DOMMatrixReadOnly: (v) => [[...(v.is2D ? [v.a, v.b, v.c, v.d, v.e, v.f] : v._m)]] };
   const ERRORS = ['EvalError', 'RangeError', 'ReferenceError', 'SyntaxError', 'TypeError', 'URIError'];
   const no = (what) => fail('DataCloneError', what + ' cannot be cloned');
 
   // ---------------------------------------------------------------- ports that lead to another thread
   const ports = new Map();
+  g.__inner.ports = ports;
   // What the port says goes out by number, to whichever thread holds the other end.
   function faraway(port, id, other) {
     def(port, '_id', id); def(port, '_far', other); def(port, '_other', null);
@@ -34,6 +38,7 @@
   }
 
   // ---------------------------------------------------------------- packing
+  const num = (v) => (Number.isFinite(v) && !Object.is(v, -0) ? v : ['n', Object.is(v, -0) ? '-0' : String(v)]);
   // Answers [text, buffer, buffer, ...].
   function pack(value, moved) {
     const seen = new Map(), buffers = [];
@@ -44,7 +49,7 @@
     const walk = (v) => {
       switch (typeof v) {
         case 'string': case 'boolean': return v;
-        case 'number': return Number.isFinite(v) && !Object.is(v, -0) ? v : ['n', Object.is(v, -0) ? '-0' : String(v)];
+        case 'number': return num(v);
         case 'undefined': return ['u'];
         case 'bigint': return ['i', String(v)];
         case 'function': return no('a function');
@@ -71,7 +76,7 @@
       if (v instanceof Blob) return ['l', v._type, buffer(v._bytes.buffer), v instanceof File ? v.name : null, v instanceof File ? v.lastModified : 0];
       if (v instanceof g.DOMException) return ['q', v.name, v.message];
       if (v instanceof Error) return ['e', ERRORS.includes(v.name) ? v.name : 'Error', String(v.message), typeof v.stack === 'string' ? v.stack : ''];
-      if (v instanceof Boolean || v instanceof Number || v instanceof String) return ['w', walk(v.valueOf())];
+      if (v instanceof Boolean || v instanceof BigInt || v instanceof Number || v instanceof String) return ['w', walk(v.valueOf())];
       if (g.ImageData && v instanceof g.ImageData) return ['g', walk(v.data), v.width, v.height];
       if (v instanceof MessagePort) { if (!gone.has(v)) no('a port that is not in the list of what to transfer'); return ['p', ...sendAway(v)]; }
       if (g.ImageBitmap && v instanceof g.ImageBitmap) {
@@ -80,8 +85,12 @@
         return ['k', walk(x.getImageData(0, 0, v.width, v.height).data), v.width, v.height];
       }
       if (g.Node && v instanceof g.Node) no('a node');
+      const shape = v.constructor && Object.hasOwn(SHAPES, v.constructor.name) && v.constructor === g[v.constructor.name] ? v.constructor.name : null;
+      if (shape) return ['y', shape, SHAPES[shape](v).map((x) => (Array.isArray(x) ? x.map(num) : num(x)))];
       const tag = Object.prototype.toString.call(v);
-      if (tag !== '[object Object]' && Object.getPrototypeOf(v) !== Object.prototype && /^\[object (Promise|WeakMap|WeakSet|WeakRef|Generator|ReadableStream|WritableStream|TransformStream|Worker|Window)\]$/.test(tag)) no(tag.slice(8, -1));
+const kind = tag.slice(8, -1);
+      // What the platform has and does not say how to copy.
+      if (kind !== 'Object' && known.has(kind) && typeof g[kind] === 'function' && v instanceof g[kind]) no('a ' + kind);
       return ['o', Object.keys(v).map((k) => [k, walk(v[k])])];
     };
     const text = JSON.stringify(walk(value));
@@ -113,6 +122,7 @@
         case 'l': { const o = { type: t[1] }; return keep(t[3] === null ? new Blob([buffers[t[2]]], o) : new File([buffers[t[2]]], t[3], { type: t[1], lastModified: t[4] })); }
         case 'q': return keep(new g.DOMException(t[2], t[1]));
         case 'e': { const e = keep(new g[t[1]](t[2])); if (t[3]) def(e, 'stack', t[3]); return e; }
+        case 'y': return keep(new g[t[1]](...t[2].map((x) => (Array.isArray(x) && x[0] !== 'n' ? x.map(walk) : walk(x)))));
         case 'w': return keep(Object(walk(t[1])));
         case 'g': { const at = seen.length; keep(null); return seen[at] = new g.ImageData(walk(t[1]), t[2], t[3]); }
         case 'k': {
@@ -122,7 +132,7 @@
           return seen[at] = c.transferToImageBitmap();
         }
         case 'p': { const p = keep(new MessagePort()); def(p, '_waits', true); faraway(p, t[1], t[2]); return p; }
-        case 'o': { const o = keep({}); for (const [k, x] of t[1]) { const v = walk(x); if (k === '__proto__') Object.defineProperty(o, k, { value: v, writable: true, enumerable: true, configurable: true }); else o[k] = v; } return o; }
+        case 'o': { const o = keep({}); for (const [k, x] of t[1]) { const v = walk(x); if (k in o) Object.defineProperty(o, k, { value: v, writable: true, enumerable: true, configurable: true }); else o[k] = v; } return o; }
       }
       return undefined;
     };
@@ -140,6 +150,7 @@
   // ---------------------------------------------------------------- ports in general
   // Messages wait until the port is started, which giving it a handler does.
   const deliver = (port, text, buffers) => {
+    if (port._take) { port._take(text); return; }
     if (port._closed) return;
     if (port._waits) { if (!port._mail) def(port, '_mail', []); port._mail.push([text, buffers]); return; }
     arrived(port, text, buffers);
@@ -216,7 +227,8 @@
     'URL URLSearchParams Blob File FileReader FormData Headers Request Response AbortController AbortSignal TextEncoder TextDecoder MessageEvent MessageChannel MessagePort ErrorEvent ProgressEvent PromiseRejectionEvent CloseEvent ' +
     'WebSocket BroadcastChannel ImageData OffscreenCanvas OffscreenCanvasRenderingContext2D ImageBitmap createImageBitmap Path2D CanvasGradient CanvasPattern TextMetrics FontFace FontFaceSet PerformanceObserver PerformanceEntry PerformanceMark PerformanceMeasure isSecureContext Intl reportError scheduler location origin ' +
     'CountQueuingStrategy ByteLengthQueuingStrategy ReadableStream ReadableStreamDefaultReader ReadableStreamBYOBReader ReadableStreamDefaultController ReadableByteStreamController WritableStream WritableStreamDefaultWriter ' +
-    'WritableStreamDefaultController TransformStream TransformStreamDefaultController TextDecoderStream TextEncoderStream CompressionStream DecompressionStream Worker').split(' '));
+    'WritableStreamDefaultController TransformStream TransformStreamDefaultController TextDecoderStream TextEncoderStream CompressionStream DecompressionStream Worker ' +
+    'indexedDB IDBFactory IDBRequest IDBOpenDBRequest IDBDatabase IDBTransaction IDBObjectStore IDBIndex IDBCursor IDBCursorWithValue IDBKeyRange IDBRecord IDBVersionChangeEvent DOMStringList').split(' '));
   g.__beWorker = function (name, url) {
     inWorker = true;
     for (const k of Object.getOwnPropertyNames(g)) if (!k.startsWith('__') && !own.has(k) && !EXPOSED.has(k)) delete g[k];

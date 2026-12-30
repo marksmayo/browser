@@ -1,0 +1,54 @@
+order: []
+no keys: DataError DataError DataError DataError DataError DataError DataError DataError DataError DataError
+back: [true,1.5,"a\u0000\u0001b",5,["x",2]]
+range: ["b","d",true,false,false,false,true,true,false]
+bad ranges: ["DataError","DataError","TypeError"]
+upgrade: [0,2,"versionchange","IDBVersionChangeEvent"]
+schema errors: ["ConstraintError","SyntaxError","InvalidAccessError","ConstraintError","InvalidAccessError","NotFoundError"]
+db: ["basic",2,["auto","people","plain"],true]
+ids: [1,2,3,10,11]
+add twice: ConstraintError
+unique: ConstraintError
+replace: 2
+generator: [1,5.5,6,-3,7]
+errors: ["DataError","DataError","DataError","DataError","DataCloneError","NotFoundError","TypeError","DataError","NotFoundError"]
+tx: complete
+late: ["TransactionInactiveError","InvalidStateError","InvalidStateError"]
+readonly: ["ReadOnlyError","ReadOnlyError","ReadOnlyError"]
+get: [{"id":2,"name":"Rob","mail":"b","age":21,"tags":["q"]},true,10]
+index get: [1,3,3]
+counts: [5,2,4,1,3,3]
+all: [[1,3,10,11,2],[1,3],[1,2],1]
+next: 1/1=Ann 2/2=Rob 3/3=Ann 10/10=Cy 11/11=Di
+prev: 3/3=Ann 2/2=Rob
+names next: "Ann"/1 "Ann"/3 "Cy"/10 "Di"/11 "Rob"/2
+names nextunique: "Ann"/1 "Cy"/10 "Di"/11 "Rob"/2
+names prev: "Rob"/2 "Di"/11 "Cy"/10 "Ann"/3 "Ann"/1
+names prevunique: "Rob"/2 "Di"/11 "Cy"/10 "Ann"/1
+tags: "q"/2 "x"/1 "y"/1 "z"/11
+advance: 1/1=Ann 3/3=Ann 11/11=Di
+continue to: "Ann"/1 "Cy"/10 "Di"/11 "Rob"/2
+continue to both: "Ann"/1 "Ann"/3 "Cy"/10 "Di"/11 "Rob"/2
+cursor errors: ["DataError","DataError","TypeError","InvalidAccessError","ReadOnlyError","InvalidStateError"]
+value: [9,["s"],true,[1,2,65535],true,"text/x","blob!","/a/gi","12",true]
+shapes: [true,3,true,6,true,"bigint"]
+not copied: ["DataCloneError","DataCloneError","DataCloneError","DataCloneError","DataCloneError","DataCloneError"]
+update elsewhere: DataError
+after: ["complete",["10Cy","2Rob","1Zoe"]]
+closed: InvalidStateError
+promises: one promise two a b c later
+one after the other: ["first","first again","second sees w"]
+undone: ["db error ConstraintError 3","last AbortError","db error AbortError 3","abort ConstraintError","db abort true","clear","abort null","db abort true","abort AbortError"]
+still: ["w"]
+commit: ["complete",2]
+inactive: InvalidStateError
+version: ["versionchange 1 2","blocked","close","upgrade","c","a,b a 0 1","AbortError"]
+lower: ["TypeError","TypeError","TypeError","TypeError","TypeError"]
+indexed: 2
+now: [3,[1,3]]
+too low: VersionError
+two alike: AbortError
+names: ["basic2","tx3"]
+deleted: [3,null,true]
+worker: ["from the worker",20]
+asked: ["open","asked"]

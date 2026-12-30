@@ -1262,6 +1262,11 @@ fn workers_do_as_the_page_says() {
     page_says(include_str!("testpages/workers.html"), include_str!("testpages/workers.txt"));
 }
 
+#[test]
+fn databases_do_as_the_page_says() {
+    page_says(include_str!("testpages/idb.html"), include_str!("testpages/idb.txt"));
+}
+
 /// For a profiler: `cargo test boots -- --ignored`.
 #[test]
 #[ignore]

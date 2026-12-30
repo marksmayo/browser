@@ -357,11 +357,12 @@ pub fn send(net: &mut Net, url: Url, method: &str, headers: Vec<(String, String)
     })
 }
 
-/// Is anything on its way? 2 if so, 1 if there are only open connections, 0 if there is nothing.
+/// Is anything on its way? 2 if so, 1 if there are only open connections, 3 if there are only open
+/// databases, of which others may want something now and then, 0 if there is nothing.
 pub fn busy() -> u8 {
     LOADS.with(|l| {
         let l = l.borrow();
-        if l.out > 0 || l.opening > 0 || !l.early.is_empty() || !l.stash.is_empty() || l.owed() { 2 } else { !(l.sockets.is_empty() && l.workers.is_empty()) as u8 }
+        if l.out > 0 || l.opening > 0 || !l.early.is_empty() || !l.stash.is_empty() || l.owed() { 2 } else { if !(l.sockets.is_empty() && l.workers.is_empty()) { 1 } else { crate::idb::in_use() as u8 * 3 } }
     })
 }
 

@@ -19,7 +19,7 @@ use std::time::Instant;
 use url::Url;
 
 /// What makes up the platform, in order.
-const PRELUDE: [(&str, &str); 3] = [("dom.js", include_str!("dom.js")), ("streams.js", include_str!("streams.js")), ("workers.js", include_str!("workers.js"))];
+const PRELUDE: [(&str, &str); 4] = [("dom.js", include_str!("dom.js")), ("streams.js", include_str!("streams.js")), ("workers.js", include_str!("workers.js")), ("idb.js", include_str!("idb.js"))];
 
 thread_local! {
     /// An engine that is ready for the next page.
@@ -972,6 +972,149 @@ fn matches_any(dom: &Dom, n: NodeId, sels: &[css::Selector]) -> bool {
     sels.iter().filter(|sel| sel.pseudo_el == css::PseudoEl::None).any(|sel| style::matches(dom, n, sel, sel.compounds.len() - 1))
 }
 
+/// A key of a database: a text, of which every unit counts.
+fn key_arg(a: Args, i: usize, ctx: &mut Vm) -> Res<crate::idb::Key> {
+    Ok(ctx.to_str(a.get(i))?.chars().units())
+}
+
+/// Four arguments that say from which place in a store or index up to which. No end: null.
+fn span_arg(a: Args, i: usize, ctx: &mut Vm) -> Res<crate::idb::Span> {
+    let from = (key_arg(a, i, ctx)?, key_arg(a, i + 1, ctx)?);
+    let to = if a.get(i + 2) == NULL { None } else { Some((key_arg(a, i + 2, ctx)?, key_arg(a, i + 3, ctx)?)) };
+    Ok(crate::idb::Span { from, to })
+}
+
+/// What `idb.js` needs: see `idb.rs`.
+fn databases(v: &mut Vec<(&'static str, NativeFn)>) {
+    use crate::idb::{self, Op};
+    fn origin() -> Option<String> {
+        let of = |u: &Url| match u.scheme() {
+            "http" | "https" => Some(origin_text(u)),
+            "file" => Some("file://".to_string()),
+            _ => None,
+        };
+        // A worker's script may have come from a blob, of the page that made the worker.
+        host(|h| if h.base.scheme() == "blob" { h.net().page.as_ref().and_then(of) } else { of(&h.base) })
+    }
+    fn id(a: Args, i: usize, ctx: &mut Vm) -> Res<u64> {
+        Ok(or_zero(a, i, ctx)? as u64)
+    }
+    // __dbOrigin() -> may this page have databases?
+    v.push(("__dbOrigin", |_, _, _| Ok(Value::bool(origin().is_some()))));
+    // __dbLock(name) -> a lock, or 0; __dbClose(lock or connection); __dbVersion(lock); __dbOthers(lock) -> [connection, port, ...]
+    v.push(("__dbLock", |ctx, _, a| {
+        let name = str_arg(a, 0, ctx)?;
+        Ok(Value::from(origin().map_or(0, |o| idb::lock(&o, &name)) as f64))
+    }));
+    v.push(("__dbClose", |ctx, _, a| {
+        idb::close(id(a, 0, ctx)?);
+        Ok(UNDEFINED)
+    }));
+    v.push(("__dbVersion", |ctx, _, a| Ok(Value::from(idb::version(id(a, 0, ctx)?)))));
+    v.push(("__dbOthers", |ctx, _, a| {
+        let l: Vec<Value> = idb::others(id(a, 0, ctx)?).into_iter().flat_map(|(c, p)| [Value::from(c as f64), Value::from(p as f64)]).collect();
+        Ok(array(l, ctx))
+    }));
+    // __dbConnect(lock, port) -> a connection; __dbDestroy(lock); __dbList() -> [name, version, ...]; __dbSchema(connection) -> JSON
+    v.push(("__dbConnect", |ctx, _, a| Ok(Value::from(idb::connect(id(a, 0, ctx)?, id(a, 1, ctx)?) as f64))));
+    v.push(("__dbDestroy", |ctx, _, a| {
+        idb::destroy(id(a, 0, ctx)?);
+        Ok(UNDEFINED)
+    }));
+    v.push(("__dbList", |ctx, _, _| {
+        let l: Vec<Value> = origin().map_or(Vec::new(), |o| idb::list(&o)).into_iter().flat_map(|(n, v)| [ctx.str(&n), Value::from(v)]).collect();
+        Ok(array(l, ctx))
+    }));
+    v.push(("__dbSchema", |ctx, _, a| {
+        let t = idb::schema(id(a, 0, ctx)?);
+        Ok(s(&t, ctx))
+    }));
+    // __dbBegin(connection, writes, ...stores) -> a transaction; __dbReady(tx); __dbEnd(tx, keep, surely) -> null or what went wrong
+    v.push(("__dbBegin", |ctx, _, a| {
+        let stores = numbers(a, 2, ctx)?.into_iter().map(|n| n as u32).collect();
+        Ok(Value::from(idb::begin(id(a, 0, ctx)?, stores, ctx.truthy(a.get(1))) as f64))
+    }));
+    v.push(("__dbReady", |ctx, _, a| Ok(Value::bool(idb::ready(id(a, 0, ctx)?)))));
+    v.push(("__dbEnd", |ctx, _, a| {
+        let wrong = idb::end(id(a, 0, ctx)?, ctx.truthy(a.get(1)), ctx.truthy(a.get(2)));
+        Ok(wrong.map_or(NULL, |w| s(&w, ctx)))
+    }));
+    // __dbChange(tx, what, store, index, name, path, flag, flag)
+    v.push(("__dbChange", |ctx, _, a| {
+        let (tx, what, n, index) = (id(a, 0, ctx)?, str_arg(a, 1, ctx)?, or_zero(a, 2, ctx)?, or_zero(a, 3, ctx)? as u32);
+        let (name, path, one, two) = (str_arg(a, 4, ctx)?, str_arg(a, 5, ctx)?, ctx.truthy(a.get(6)), ctx.truthy(a.get(7)));
+        let store = n as u32;
+        let op = match what.as_str() {
+            "version" => Op::Version(n),
+            "make" => Op::Make { store, name, path, auto: one },
+            "drop" => Op::Drop(store),
+            "rename" => Op::Rename { store, index, name },
+            "index" => Op::Index { store, index, name, path, unique: one, multi: two },
+            "unindex" => Op::Unindex { store, index },
+            "clear" => Op::Clear(store),
+            _ => return Ok(UNDEFINED),
+        };
+        idb::change(tx, op);
+        Ok(UNDEFINED)
+    }));
+    // __dbNext(tx, store) -> the generator's number, or 0; __dbBump(tx, store, n)
+    v.push(("__dbNext", |ctx, _, a| Ok(Value::from(idb::next(id(a, 0, ctx)?, id(a, 1, ctx)? as u32)))));
+    v.push(("__dbBump", |ctx, _, a| {
+        idb::bump(id(a, 0, ctx)?, id(a, 1, ctx)? as u32, or_zero(a, 2, ctx)?);
+        Ok(UNDEFINED)
+    }));
+    // __dbPut(tx, store, key, new, [index, key, ...], text, ...buffers) -> could it be?
+    v.push(("__dbPut", |ctx, _, a| {
+        let (tx, store, key, new) = (id(a, 0, ctx)?, id(a, 1, ctx)? as u32, key_arg(a, 2, ctx)?, ctx.truthy(a.get(3)));
+        let mut entries = Vec::new();
+        let mut index = None;
+        ctx.iterate(a.get(4), |ctx, v| {
+            match index.take() {
+                None => index = Some(ctx.to_num(v)? as u32),
+                Some(i) => entries.push((i, ctx.to_str(v)?.chars().units())),
+            }
+            Ok(())
+        })?;
+        let value = message(a, 5, ctx)?;
+        Ok(Value::bool(idb::put(tx, store, key, new, value, entries)))
+    }));
+    // __dbEntry(tx, store, index, key, the record's key) -> could it be?
+    v.push(("__dbEntry", |ctx, _, a| {
+        let (tx, store, index) = (id(a, 0, ctx)?, id(a, 1, ctx)? as u32, id(a, 2, ctx)? as u32);
+        Ok(Value::bool(idb::entry(tx, store, index, key_arg(a, 3, ctx)?, key_arg(a, 4, ctx)?)))
+    }));
+    // __dbDelete(tx, store, ...span); __dbCount(tx, store, index, ...span)
+    v.push(("__dbDelete", |ctx, _, a| {
+        idb::delete(id(a, 0, ctx)?, id(a, 1, ctx)? as u32, &span_arg(a, 2, ctx)?);
+        Ok(UNDEFINED)
+    }));
+    v.push(("__dbCount", |ctx, _, a| {
+        let span = span_arg(a, 3, ctx)?;
+        Ok(Value::from(idb::count(id(a, 0, ctx)?, id(a, 1, ctx)? as u32, id(a, 2, ctx)? as u32, &span) as f64))
+    }));
+    // __dbWalk(tx, store, index, ...span, backwards, once, values, most) -> [key, the record's key, [text, buffers] or null, ...]
+    v.push(("__dbWalk", |ctx, _, a| {
+        let span = span_arg(a, 3, ctx)?;
+        let (back, once, values, most) = (ctx.truthy(a.get(7)), ctx.truthy(a.get(8)), ctx.truthy(a.get(9)), or_zero(a, 10, ctx)? as usize);
+        let found = idb::walk(id(a, 0, ctx)?, id(a, 1, ctx)? as u32, id(a, 2, ctx)? as u32, &span, back, once, values, most);
+        let mut out = Vec::with_capacity(found.len() * 3);
+        for (key, own, value) in found {
+            out.push(ctx.ustr(&key));
+            out.push(ctx.ustr(&own));
+            out.push(match value {
+                Some(m) => {
+                    let text = s(&m.0, ctx);
+                    let buffers: Vec<Value> = m.1.iter().map(|b| buffer(b.clone(), ctx)).collect();
+                    let buffers = array(buffers, ctx);
+                    array([text, buffers], ctx)
+                }
+                None => NULL,
+            });
+        }
+        Ok(array(out, ctx))
+    }));
+}
+
 fn natives() -> Vec<(&'static str, NativeFn)> {
     let mut v: Vec<(&'static str, NativeFn)> = Vec::new();
     v.push(("__type", |_, _, a| {
@@ -1758,9 +1901,15 @@ fn natives() -> Vec<(&'static str, NativeFn)> {
         crate::loads::port_say(or_zero(a, 0, ctx)? as u64, message(a, 1, ctx)?);
         Ok(UNDEFINED)
     }));
+    databases(&mut v);
     // __jobs(): do what promises have to do now
     v.push(("__jobs", |ctx, _, _| {
         ctx.run_jobs();
+        Ok(UNDEFINED)
+    }));
+    // __rest(): the same after a listener was called, unless a script goes on when it returns
+    v.push(("__rest", |ctx, _, _| {
+        ctx.rest(|name| PRELUDE.iter().any(|p| p.0 == name));
         Ok(UNDEFINED)
     }));
     // __blobPut(url, type, ArrayBuffer, from, length), __blobGet(url) -> [type, ArrayBuffer] or null, __blobDrop(url)

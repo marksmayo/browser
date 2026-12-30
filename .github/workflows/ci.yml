@@ -171,7 +171,7 @@ jobs:
           - name: pages
             tests: acid1,acid2,acid3,html5test,css3test,badssl
           - name: wpt
-            tests: wpt-webrtc,wpt-dom,wpt-css,wpt-csp
+            tests: wpt-webrtc,wpt-dom,wpt-css,wpt-csp,wpt-idb
           - name: kraken
             tests: kraken,ares6
           - name: octane

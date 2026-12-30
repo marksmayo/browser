@@ -29,7 +29,7 @@ OTHERS = ("chrome", "firefox", "edge", "safari", "opera")
 # Tests that count the milliseconds.
 LOWER = ("kraken", "ares6")
 SUITES = {
-    "css3test": "CSS3 Test", "wpt-dom": "WPT DOM", "wpt-css": "WPT CSS", "wpt-webrtc": "WPT WebRTC", "wpt-csp": "WPT CSP",
+    "css3test": "CSS3 Test", "wpt-dom": "WPT DOM", "wpt-css": "WPT CSS", "wpt-webrtc": "WPT WebRTC", "wpt-csp": "WPT CSP", "wpt-idb": "WPT IndexedDB",
     "browseraudit": "BrowserAudit", "badssl": "badssl.com", "speedometer": "Speedometer 3.1", "jetstream": "JetStream 3",
     "motionmark": "MotionMark 1.3.2", "octane": "Octane 2.0", "kraken": "Kraken 1.1", "ares6": "ARES-6",
 }

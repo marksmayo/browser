@@ -1,8 +1,10 @@
 // The DOM API, written on top of the native node primitives (see js.rs).
 (function (g) {
+  // What the language brings.
+  const native = new Set(Object.getOwnPropertyNames(g));
   const N = {};
   for (const k of ['type', 'name', 'parent', 'children', 'data', 'setData', 'text', 'getAttr', 'setAttr', 'removeAttr', 'attrNames',
-    'create', 'insert', 'remove', 'clone', 'parse', 'serialize', 'query', 'matches', 'log', 'now', 'env', 'resolve', 'fetch', 'computed', 'loadDoc', 'checked', 'setChecked', 'doctype', 'ns', 'parseDoc', 'setSheet', 'navigate', 'scrollTo', 'extGet', 'extSet', 'value', 'setValue', 'resetValue', 'validity', 'custom', 'setCustom', 'rect', 'urlParse', 'random', 'digest', 'storeGet', 'storeSet', 'setUrl', 'historyGo', 'media', 'cssSupports', 'activation', 'submit', 'focus', 'selection', 'setSelection', 'selected', 'select', 'animate', 'send', 'arrived', 'busy', 'image', 'settleImages', 'module', 'socket', 'say', 'cookies', 'setCookie', 'cv', 'cvs', 'cvDraw', 'cvPattern', 'cvRead', 'cvWrite', 'cvEncode', 'cvDecode', 'world', 'runIn', 'dropDoc', 'importMap', 'attachShadow', 'shadow', 'host', 'up', 'top', 'tpl', 'assigned', 'slotOf', 'allUnder', 'adopt', 'shadowed', 'textRects', 'utf8', 'fromUtf8', 'pack', 'worker', 'tellWorker', 'endWorker', 'workerPost', 'workerError', 'workerClose', 'portPair', 'portHere', 'portLeaves', 'portSay', 'blobPut', 'blobGet', 'blobDrop', 'jobs']) {
+    'create', 'insert', 'remove', 'clone', 'parse', 'serialize', 'query', 'matches', 'log', 'now', 'env', 'resolve', 'fetch', 'computed', 'loadDoc', 'checked', 'setChecked', 'doctype', 'ns', 'parseDoc', 'setSheet', 'navigate', 'scrollTo', 'extGet', 'extSet', 'value', 'setValue', 'resetValue', 'validity', 'custom', 'setCustom', 'rect', 'urlParse', 'random', 'digest', 'storeGet', 'storeSet', 'setUrl', 'historyGo', 'media', 'cssSupports', 'activation', 'submit', 'focus', 'selection', 'setSelection', 'selected', 'select', 'animate', 'send', 'arrived', 'busy', 'image', 'settleImages', 'module', 'socket', 'say', 'cookies', 'setCookie', 'cv', 'cvs', 'cvDraw', 'cvPattern', 'cvRead', 'cvWrite', 'cvEncode', 'cvDecode', 'world', 'runIn', 'dropDoc', 'importMap', 'attachShadow', 'shadow', 'host', 'up', 'top', 'tpl', 'assigned', 'slotOf', 'allUnder', 'adopt', 'shadowed', 'textRects', 'utf8', 'fromUtf8', 'pack', 'worker', 'tellWorker', 'endWorker', 'workerPost', 'workerError', 'workerClose', 'portPair', 'portHere', 'portLeaves', 'portSay', 'blobPut', 'blobGet', 'blobDrop', 'jobs', 'rest', 'dbOrigin', 'dbLock', 'dbClose', 'dbVersion', 'dbOthers', 'dbConnect', 'dbDestroy', 'dbList', 'dbSchema', 'dbBegin', 'dbReady', 'dbEnd', 'dbChange', 'dbNext', 'dbBump', 'dbPut', 'dbEntry', 'dbDelete', 'dbCount', 'dbWalk']) {
     N[k] = g['__' + k];
     try { delete g['__' + k]; } catch (e) { /* stays as a harmless global */ }
   }
@@ -158,7 +160,8 @@
         if (src !== null) { try { h = compile(cur, src); } catch (e) { report(e); } }
       }
       if (typeof h === 'function') {
-        try { if (h.call(cur, ev) === false) ev.preventDefault(); } catch (e) { report(e); }
+        try { if (h.call(cur, ev) === false) ev.preventDefault(); } catch (e) { def(ev, '_threw', true); report(e); }
+        N.rest();
       }
     }
     if (!list) return;
@@ -168,8 +171,9 @@
       if (l.once) removeListener(cur, ev.type, l.fn, l.capture);
       try {
         if (typeof l.fn === 'function') l.fn.call(cur, ev);
-        else if (l.fn && typeof l.fn.handleEvent === 'function') l.fn.handleEvent(ev);
-      } catch (e) { report(e); }
+        else l.fn.handleEvent(ev);
+      } catch (e) { def(ev, '_threw', true); report(e); }
+      N.rest();
     }
   }
   function removeListener(t, type, fn, capture) {
@@ -231,7 +235,7 @@
       }
       const view = ev.type === 'load' ? null : end === document ? g : end._view;
       if (view) { path.push(view); seen.push(seen[seen.length - 1]); if (others) others.push(others[others.length - 1]); }
-    }
+    } else for (let up = target._up; up; up = up._up) { path.push(up); seen.push(target); }
     def(ev, '_path', path);
     const at = (i, capture) => {
       ev.target = seen[i];
@@ -2750,6 +2754,8 @@
   }
   const requests = new Map(), sockets = new Map();
   let hear = null;
+  // Called when a task is over.
+  let ended = () => {};
   // What the last step was, for the trace.
   let lastStep = '';
   g.__lastStep = () => String(lastStep).slice(0, 200);
@@ -2769,6 +2775,8 @@
     try {
       if (typeof t.fn === 'function') t.fn.apply(g, t.args); else (0, eval)(String(t.fn));
     } catch (e) { report(e); }
+    N.jobs();
+    ended();
     return vnow;
   };
   g.__goLive = function () {
@@ -2792,7 +2800,7 @@
     for (;;) {
       // What promises have to do comes before the next thing to happen.
       while (N.now() - began <= 8 && arrive(0)) N.jobs();
-      const most = [-1, 25, 8][N.busy()];
+      const most = [-1, 25, 8, 200][N.busy()];
       if (!timers.length) return most;
       let best = 0;
       for (let i = 1; i < timers.length; i++) if (timers[i].at < timers[best].at || (timers[i].at === timers[best].at && timers[i].seq < timers[best].seq)) best = i;
@@ -2805,6 +2813,7 @@
         if (typeof t.fn === 'function') t.fn.apply(g, t.args); else (0, eval)(String(t.fn));
       } catch (e) { report(e); }
       N.jobs();
+      ended();
     }
   };
   Object.defineProperty(Document.prototype, 'adoptedStyleSheets', adopting);
@@ -5146,6 +5155,12 @@
     'mouseout mouseover mouseup paste pause play playing pointercancel pointerdown pointerenter pointerleave pointermove pointerout pointerover pointerup progress ratechange reset resize scroll scrollend securitypolicyviolation seeked seeking ' +
     'select selectionchange selectstart slotchange stalled submit suspend timeupdate toggle transitioncancel transitionend transitionrun transitionstart volumechange waiting wheel ' +
     'afterprint beforeprint beforeunload hashchange languagechange message messageerror offline online pagehide pageshow popstate rejectionhandled storage unhandledrejection unload').split(' ')) if (!('on' + k in g)) g['on' + k] = null;
+  // What `Object.prototype.toString` calls them.
+  for (const k of Object.getOwnPropertyNames(g)) {
+    if (!/^[A-Z]/.test(k)) continue;
+    const c = g[k], p = typeof c === 'function' && c.prototype;
+    if (p && !native.has(k) && !Object.hasOwn(p, Symbol.toStringTag)) Object.defineProperty(p, Symbol.toStringTag, { value: k, configurable: true });
+  }
   // What the window of a frame starts with: everything here that the language does not bring itself.
   for (const k of Object.getOwnPropertyNames(g)) if (!k.startsWith('__')) platform.push([k, Object.getOwnPropertyDescriptor(g, k)]);
   // Elements can be named as if they were variables: by id, or some by name. That is looked at last.
@@ -5168,6 +5183,6 @@
   // For the parts of the platform that have files of their own.
   g.__inner = { N, def, addTimer, dispatch, handlerProp, EventTarget, Event, MessageEvent, ErrorEvent, MessagePort, Blob, File, fail, transfer, decodeText,
     expose(k, v) { def(g, k, v); platform.push([k, Object.getOwnPropertyDescriptor(g, k)]); },
-    heard(f) { hear = f; }, reported(f) { passOn = f; },
+    heard(f) { hear = f; }, after(f) { ended = f; }, reported(f) { passOn = f; },
     resolve(u) { const p = N.urlParse(u, document.baseURI); return p === null ? null : p[0]; } };
 })(globalThis);
