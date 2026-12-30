@@ -371,7 +371,7 @@ impl Builder<'_> {
         let up = |rows: std::ops::Range<usize>, c: usize| rows.map(|r| edges.upright[r * (nc + 1) + c].w).fold(0.0, f32::max) / 2.0;
         let flat = |cols: std::ops::Range<usize>, r: usize| cols.map(|c| edges.level[r * nc + c].w).fold(0.0, f32::max) / 2.0;
         // Most cells have one of a few styles with one of a few borders.
-        let mut made: HashMap<(*const Style, [u32; 4]), Rc<Style>> = HashMap::new();
+        let mut made: HashMap<(*const Style, [u32; 4]), Rc<Style>> = HashMap::default();
         let mut old = Vec::new();
         for c in &s.cells {
             let (cols, rows) = (c.at[0]..c.at[0] + c.span[0], c.at[1]..c.at[1] + c.span[1]);

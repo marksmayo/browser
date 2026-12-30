@@ -5,7 +5,7 @@ use crate::dom::{Dom, NodeData};
 use crate::font::Fonts;
 use crate::net::Net;
 use crate::style::StyleTree;
-use std::collections::{HashMap, HashSet};
+use crate::map::{HashMap, HashSet};
 use std::rc::Rc;
 use url::Url;
 
@@ -121,10 +121,10 @@ pub fn ensure(fonts: &mut Fonts, net: &mut Net, sheets: &[Rc<Stylesheet>], style
     fonts.set_web(sheets.iter().flat_map(|s| s.fonts.iter().cloned()).collect());
 
     // The characters set in each combination of family list, weight and slant.
-    let mut used: HashMap<(usize, u16, bool), (Rc<[String]>, HashSet<char>)> = HashMap::new();
+    let mut used: HashMap<(usize, u16, bool), (Rc<[String]>, HashSet<char>)> = HashMap::default();
     let mut add = |st: &crate::style::Style, texts: &mut dyn Iterator<Item = &str>| {
         let key = (Rc::as_ptr(&st.font_family) as *const u8 as usize, st.font_weight, st.italic);
-        let (_, set) = used.entry(key).or_insert_with(|| (st.font_family.clone(), HashSet::new()));
+        let (_, set) = used.entry(key).or_insert_with(|| (st.font_family.clone(), HashSet::default()));
         for text in texts {
             for c in text.chars().filter(|c| !c.is_ascii()) {
                 if set.insert(c) {

@@ -9,7 +9,7 @@ use crate::dom::{Dom, Element, NodeData, NodeId};
 use crate::net::{decode_text, Net};
 use crate::css::Stylesheet;
 use crate::style::{self, LineH, Size, Style, StyleTree, VAlignC};
-use std::collections::HashMap;
+use crate::map::HashMap;
 use std::rc::Rc;
 use brio::value::*;
 use brio::realm::Realm;
@@ -36,9 +36,9 @@ struct Host {
     /// The indexed rules behind each document's styles, kept while its sheets stay the same.
     engines: HashMap<NodeId, style::Engine>,
     /// The documents whose every element is styled, not only the ones a script asked about.
-    complete: std::collections::HashSet<NodeId>,
+    complete: crate::map::HashSet<NodeId>,
     /// The documents whose engines know the shadow trees as they are now.
-    scoped: std::collections::HashSet<NodeId>,
+    scoped: crate::map::HashSet<NodeId>,
     /// The pictures of the page, for the sizes they give their boxes.
     images: Rc<HashMap<NodeId, Rc<crate::layout::Image>>>,
     /// The room that frames have for their documents, as last laid out.
@@ -526,7 +526,7 @@ fn computed(st: &Style, prop: &str) -> Option<String> {
 
 thread_local! {
     /// Calls and seconds spent in each native function, when tracing.
-    static PROFILE: std::cell::RefCell<HashMap<&'static str, (u64, f64)>> = std::cell::RefCell::new(HashMap::new());
+    static PROFILE: std::cell::RefCell<HashMap<&'static str, (u64, f64)>> = std::cell::RefCell::new(HashMap::default());
 }
 
 /// Print where scripts spent their time inside the browser, slowest first.
@@ -589,8 +589,8 @@ fn response(r: Option<crate::net::Resource>, binary: bool, ctx: &mut Vm) -> Valu
 struct Kept {
     styles: HashMap<NodeId, StyleTree>,
     layouts: HashMap<NodeId, Option<Rc<crate::layout::LBox>>>,
-    complete: std::collections::HashSet<NodeId>,
-    scoped: std::collections::HashSet<NodeId>,
+    complete: crate::map::HashSet<NodeId>,
+    scoped: crate::map::HashSet<NodeId>,
     sizes: HashMap<NodeId, (f32, f32)>,
 }
 
@@ -1982,7 +1982,7 @@ impl Js {
             }));
             ctx.put_name(global, name, Value::obj(timed), HIDDEN);
         }
-        Js { ctx, begun, loader, console, start: Instant::now(), kept: Default::default(), images: Default::default(), outer: false, linked: HashMap::new(), engines: HashMap::new(), nav: None, scroll_to: None, url_change: None, history_go: None }
+        Js { ctx, begun, loader, console, start: Instant::now(), kept: Default::default(), images: Default::default(), outer: false, linked: HashMap::default(), engines: HashMap::default(), nav: None, scroll_to: None, url_change: None, history_go: None }
     }
 
     /// Run `f` with the DOM made available to scripts. Returns `f`'s result and whether the DOM changed.
@@ -2052,7 +2052,7 @@ impl Js {
     /// The documents in the frames of a page laid out as `top`, as they are to be shown, by frame
     /// element. Must be called inside `enter`.
     pub fn frames(&mut self, top: &crate::layout::LBox) -> HashMap<NodeId, crate::frames::Shown> {
-        let mut out = HashMap::new();
+        let mut out = HashMap::default();
         host(|h| {
             let docs: HashMap<NodeId, NodeId> = h.dom.frames.iter().map(|(d, f)| (*f, *d)).collect();
             let mut todo = Vec::new();

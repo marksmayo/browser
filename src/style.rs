@@ -4,7 +4,7 @@ use crate::gridcss::{Bound, GridLine, Template, Track};
 use crate::css::*;
 use crate::dom::{Dom, Element, NodeData, NodeId};
 use crate::effects::{Backgrounds, BgSize, Effects, Filter, Step};
-use std::collections::HashMap;
+use crate::map::HashMap;
 use std::rc::Rc;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -180,7 +180,7 @@ thread_local! {
     static NO_TRACKS: Rc<Template<Size>> = Rc::new(Template::none());
     static AUTO_TRACKS: Rc<[Track<Size>]> = Rc::from(vec![Track { min: Bound::Auto, max: Bound::Auto }]);
     static NO_SHADOWS: Rc<[ShadowC]> = Rc::from(Vec::new());
-    static EMPTY_VARS: Rc<crate::cssx::Vars> = Rc::new(crate::cssx::Vars::new());
+    static EMPTY_VARS: Rc<crate::cssx::Vars> = Rc::new(crate::cssx::Vars::default());
     static DEFAULT_FAMILY: Rc<[String]> = Rc::from(vec!["serif".to_string()]);
 }
 
@@ -350,7 +350,7 @@ pub struct Ctx {
     pub local_init: Rc<crate::cssx::Vars>,
     /// Initial values of registered properties that do inherit.
     pub inherited_init: crate::cssx::Vars,
-    pub local_names: std::collections::HashSet<Rc<str>>,
+    pub local_names: crate::map::HashSet<Rc<str>>,
 }
 
 fn to_size(l: Len, em: f32, cx: &Ctx) -> Size {
@@ -1120,7 +1120,7 @@ thread_local! {
 
 thread_local! {
     /// The content-box sizes of the query containers, as the last layout left them.
-    static CONTAINER_SIZES: std::cell::RefCell<HashMap<NodeId, (f32, f32)>> = std::cell::RefCell::new(HashMap::new());
+    static CONTAINER_SIZES: std::cell::RefCell<HashMap<NodeId, (f32, f32)>> = std::cell::RefCell::new(HashMap::default());
 }
 
 /// Tell the next style computation how large each query container came out.
@@ -1237,7 +1237,7 @@ pub struct Scope {
 }
 
 thread_local! {
-    static SCOPES: std::cell::RefCell<HashMap<Vec<usize>, Rc<Scope>>> = std::cell::RefCell::new(HashMap::new());
+    static SCOPES: std::cell::RefCell<HashMap<Vec<usize>, Rc<Scope>>> = std::cell::RefCell::new(HashMap::default());
 }
 
 impl Scope {
@@ -1330,7 +1330,7 @@ pub struct StyleTree {
     pub before: HashMap<NodeId, Rc<Style>>,
     pub after: HashMap<NodeId, Rc<Style>>,
     /// The elements with a declaration that says `inherit`: they follow any change to their parent.
-    pub explicit: std::collections::HashSet<NodeId>,
+    pub explicit: crate::map::HashSet<NodeId>,
 }
 
 impl StyleTree {
@@ -1351,12 +1351,12 @@ impl StyleTree {
         let mut count = 0;
         while let Some(n) = stack.pop() {
             count += 1;
-            if let Some(slot) = self.styles.get_mut(n) {
-                *slot = None;
+            // What else is known of an element came with its style.
+            if self.styles.get_mut(n).is_some_and(|slot| slot.take().is_some()) {
+                self.before.remove(&n);
+                self.after.remove(&n);
+                self.explicit.remove(&n);
             }
-            self.before.remove(&n);
-            self.after.remove(&n);
-            self.explicit.remove(&n);
             below(n, &mut stack);
         }
         count
@@ -1687,13 +1687,9 @@ fn build<'a>(hit: &[&'a Entry<'a>], which: PseudoEl, hints: &'a [Decl], inline: 
     m
 }
 
+#[cfg(test)]
 pub fn compute(dom: &Dom, author: &[Rc<Stylesheet>], vw: f32, vh: f32) -> StyleTree {
-    compute_from(dom, Dom::ROOT, author, vw, vh)
-}
-
-/// Compute styles for the document rooted at `root` (the main document, or one held by a frame).
-pub fn compute_from(dom: &Dom, doc_root: NodeId, author: &[Rc<Stylesheet>], vw: f32, vh: f32) -> StyleTree {
-    Engine::new(author, vw, vh).compute_all(dom, doc_root)
+    Engine::new(author, vw, vh).compute_all(dom, Dom::ROOT)
 }
 
 /// What the arguments of the :has() selectors in a set of sheets mention. A change elsewhere in
@@ -1706,7 +1702,7 @@ pub struct HasDeps {
     pub wild: bool,
     /// Some argument asks whether an element is :empty, which text decides too.
     pub text: bool,
-    names: std::collections::HashSet<String>,
+    names: crate::map::HashSet<String>,
 }
 
 impl HasDeps {
@@ -1976,14 +1972,14 @@ impl Engine {
         sheets.extend(author.iter().cloned());
         let mut index = Index::default();
         let mut has = HasDeps::default();
-        let mut names = HashMap::new();
-        let mut keyframes = HashMap::new();
+        let mut names = HashMap::default();
+        let mut keyframes = HashMap::default();
         let (mut states, mut state_in_has) = (Vec::new(), false);
         let mut order = 0u64;
         let mut layers = Vec::new();
-        let mut local_init = crate::cssx::Vars::new();
-        let mut inherited_init = crate::cssx::Vars::new();
-        let mut local_names = std::collections::HashSet::new();
+        let mut local_init = crate::cssx::Vars::default();
+        let mut inherited_init = crate::cssx::Vars::default();
+        let mut local_names = crate::map::HashSet::default();
         for (i, s) in sheets.iter().enumerate() {
             // SAFETY: a sheet is never changed once parsed, it lives on the heap behind its Rc, and
             // the engine holds that Rc for as long as it holds the index.
@@ -2014,7 +2010,7 @@ impl Engine {
         let mut root = Style::initial();
         root.vars = Rc::new(inherited_init.clone());
         let cx = Ctx { root_font: 16.0, vw, vh, local_init: Rc::new(local_init), inherited_init, local_names };
-        Engine { rules: Rules { index, scopes: HashMap::new() }, sheets, cx, root_style: Rc::new(root), sizes: CONTAINER_SIZES.with(|c| c.borrow().clone()), viewport: (vw, vh), has, names, states, state_in_has, keyframes, clock: Default::default(), noted: Vec::new() }
+        Engine { rules: Rules { index, scopes: HashMap::default() }, sheets, cx, root_style: Rc::new(root), sizes: CONTAINER_SIZES.with(|c| c.borrow().clone()), viewport: (vw, vh), has, names, states, state_in_has, keyframes, clock: Default::default(), noted: Vec::new() }
     }
 
     /// Give each shadow tree the sheets it brings.
@@ -2068,6 +2064,8 @@ impl Engine {
             return;
         };
         tree.explicit.remove(&node);
+        tree.before.remove(&node);
+        tree.after.remove(&node);
         self.style_node(dom, tree, node, None);
         let Some(new) = tree.styles[node].clone() else { return };
         if *old == *new {
@@ -2123,7 +2121,7 @@ impl Engine {
     }
 
     pub fn empty_tree(dom: &Dom) -> StyleTree {
-        StyleTree { styles: (0..dom.nodes.len()).map(|_| None).collect(), before: HashMap::new(), after: HashMap::new(), explicit: Default::default() }
+        StyleTree { styles: (0..dom.nodes.len()).map(|_| None).collect(), before: HashMap::default(), after: HashMap::default(), explicit: Default::default() }
     }
 
     /// Style one element, whose parent is already styled. `ancestors`, when given, is the set of
@@ -2169,7 +2167,11 @@ impl Engine {
             self.rules.from_other_trees(dom, node, e, &mut hit);
             let mut i = own;
             while i < hit.len() {
-                if hit[i].container.is_none_or(|qs| containers_match(dom, tree, node, qs, &self.sizes)) { i += 1 } else { drop(hit.remove(i)) }
+                if hit[i].container.is_none_or(|qs| containers_match(dom, tree, node, qs, &self.sizes)) {
+                    i += 1;
+                } else {
+                    hit.remove(i);
+                }
             }
         }
         hit.sort_by_key(|en| en.key);

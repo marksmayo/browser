@@ -42,7 +42,7 @@ impl Lists {
     unsafe fn more(&mut self, i: usize) -> *mut u8 {
         // Something from a thread that is no more?
         if LEFT.any.load(Ordering::Relaxed) {
-            let p = LEFT.with(|l| std::mem::replace(&mut l.free[i], null_mut()));
+            let p = LEFT.with(|l| l.whole(i));
             if !p.is_null() {
                 self.free[i] = unsafe { *(p as *mut *mut u8) };
                 return p;
@@ -65,6 +65,40 @@ impl Lists {
         self.at = unsafe { p.add(n) };
         self.left -= n;
         p
+    }
+}
+
+/// Lists of lists: the first piece of each says in its second word where the next list starts.
+impl Lists {
+    unsafe fn next_list(p: *mut u8) -> *mut *mut u8 {
+        unsafe { (p as *mut *mut u8).add(1) }
+    }
+    /// Take a whole list.
+    fn whole(&mut self, i: usize) -> *mut u8 {
+        let p = self.free[i];
+        if !p.is_null() {
+            self.free[i] = unsafe { *Self::next_list(p) };
+        }
+        p
+    }
+    fn add_whole(&mut self, i: usize, p: *mut u8) {
+        if !p.is_null() {
+            unsafe { *Self::next_list(p) = self.free[i] };
+            self.free[i] = p;
+        }
+    }
+    /// Take one piece.
+    fn one(&mut self, i: usize) -> *mut u8 {
+        let p = self.whole(i);
+        if !p.is_null() {
+            self.add_whole(i, unsafe { *(p as *mut *mut u8) });
+        }
+        p
+    }
+    fn add_one(&mut self, i: usize, p: *mut u8) {
+        let list = self.whole(i);
+        unsafe { *(p as *mut *mut u8) = list };
+        self.add_whole(i, p);
     }
 }
 
@@ -95,13 +129,7 @@ impl Drop for Mine {
         let mine = self.0.get_mut();
         LEFT.with(|l| {
             for i in 0..SIZES {
-                while !mine.free[i].is_null() {
-                    let p = mine.free[i];
-                    unsafe {
-                        mine.free[i] = *(p as *mut *mut u8);
-                        l.give(i, p);
-                    }
-                }
+                l.add_whole(i, std::mem::replace(&mut mine.free[i], null_mut()));
             }
         });
         LEFT.any.store(true, Ordering::Relaxed);
@@ -128,10 +156,10 @@ unsafe impl GlobalAlloc for Pool {
         let i = (l.size() - 1) / 16;
         match MINE.try_with(|m| unsafe { (*m.0.get()).take(i) }) {
             Ok(p) => p,
-            Err(_) => LEFT.with(|s| unsafe {
-                // `more` would wait for the lists that are held here.
-                if s.free[i].is_null() { System.alloc(Layout::from_size_align_unchecked((i + 1) * 16, 16)) } else { s.take(i) }
-            }),
+            Err(_) => match LEFT.with(|s| s.one(i)) {
+                p if p.is_null() => unsafe { System.alloc(Layout::from_size_align_unchecked((i + 1) * 16, 16)) },
+                p => p,
+            },
         }
     }
     unsafe fn alloc_zeroed(&self, l: Layout) -> *mut u8 {
@@ -151,7 +179,7 @@ unsafe impl GlobalAlloc for Pool {
         }
         let i = (l.size() - 1) / 16;
         if MINE.try_with(|m| unsafe { (*m.0.get()).give(i, p) }).is_err() {
-            LEFT.with(|s| unsafe { s.give(i, p) });
+            LEFT.with(|s| s.add_one(i, p));
         }
     }
     #[inline]
@@ -195,6 +223,21 @@ mod tests {
             // Freed by another thread, which leaves them behind when it ends.
             let sent: Vec<(usize, usize)> = all.iter().map(|x| (x.0 as usize, x.1)).collect();
             std::thread::spawn(move || sent.iter().for_each(|&(p, n)| Pool.dealloc(p as *mut u8, at(n)))).join().unwrap();
+            // Three lists of the same size, each found again once.
+            let many = move |n: usize| (0..n).map(|_| Pool.alloc(at(40)) as usize).collect::<Vec<_>>();
+            for _ in 0..3 {
+                std::thread::spawn(move || many(5000).iter().for_each(|&p| Pool.dealloc(p as *mut u8, at(40)))).join().unwrap();
+            }
+            let mut got = many(20000);
+            let n = got.len();
+            got.sort();
+            got.dedup();
+            assert_eq!(got.len(), n);
+            let mut l = Lists::new();
+            got.iter().take(3).for_each(|&p| l.add_one(2, p as *mut u8));
+            l.add_whole(2, got[4] as *mut u8);
+            *(got[4] as *mut *mut u8) = null_mut();
+            assert_eq!([l.one(2), l.one(2), l.one(2), l.one(2), l.one(2)].map(|p| p as usize), [got[4], got[2], got[1], got[0], 0]);
             let p = Pool.alloc(at(16));
             assert!(!p.is_null() && p as usize % 16 == 0);
             Pool.dealloc(p, at(16));

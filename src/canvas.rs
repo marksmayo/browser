@@ -7,7 +7,7 @@ use crate::font::Fonts;
 use crate::layout::Image;
 use crate::vector::{cover, dist, stroke, Along, Cap, Join, Mask, Mat, Op, PathBuilder, Pen, Pt, Ramp, Raster, Source, Spread, Tile};
 use std::cell::{Cell, RefCell};
-use std::collections::HashMap;
+use crate::map::HashMap;
 use std::rc::Rc;
 
 /// The first key that is not an element's.
@@ -86,7 +86,7 @@ struct Surface {
 }
 
 thread_local! {
-    static SURFACES: RefCell<HashMap<u64, Surface>> = RefCell::new(HashMap::new());
+    static SURFACES: RefCell<HashMap<u64, Surface>> = RefCell::new(HashMap::default());
     static CHANGED: Cell<bool> = const { Cell::new(false) };
 }
 

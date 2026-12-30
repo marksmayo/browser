@@ -615,7 +615,7 @@ pub struct Painter<'a> {
     pub fonts: &'a mut Fonts,
     pub images: &'a dyn Fn(&str) -> Option<std::rc::Rc<Image>>,
     /// What the frames show, by element.
-    pub frames: &'a std::collections::HashMap<crate::dom::NodeId, crate::frames::Shown>,
+    pub frames: &'a crate::map::HashMap<crate::dom::NodeId, crate::frames::Shown>,
     /// Translation from document to canvas coordinates.
     pub ox: f32,
     pub oy: f32,

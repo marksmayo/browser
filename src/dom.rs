@@ -1,6 +1,6 @@
 //! Arena-backed DOM tree.
 
-use std::collections::HashMap;
+use crate::map::HashMap;
 use std::rc::Rc;
 
 pub type NodeId = usize;
@@ -94,7 +94,7 @@ impl Dom {
     pub const ROOT: NodeId = 0;
 
     pub fn new() -> Dom {
-        Dom { nodes: vec![Node { parent: None, children: Vec::new(), data: NodeData::Document }], quirks: false, sheets: HashMap::new(), values: HashMap::new(), custom_errors: HashMap::new(), ui: Ui::default(), animations: HashMap::new(), shadows: Default::default(), frames: HashMap::new(), addresses: HashMap::new() }
+        Dom { nodes: vec![Node { parent: None, children: Vec::new(), data: NodeData::Document }], quirks: false, sheets: HashMap::default(), values: HashMap::default(), custom_errors: HashMap::default(), ui: Ui::default(), animations: HashMap::default(), shadows: Default::default(), frames: HashMap::default(), addresses: HashMap::default() }
     }
     pub fn create(&mut self, data: NodeData) -> NodeId {
         self.nodes.push(Node { parent: None, children: Vec::new(), data });

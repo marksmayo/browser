@@ -7,7 +7,7 @@ use crate::layout::{self, Builder, Image, LBox, Lay};
 use crate::net::{decode_text, Net};
 use crate::paint::{Canvas, Painter};
 use crate::style::{self, StyleTree};
-use std::collections::HashMap;
+use crate::map::HashMap;
 use std::rc::Rc;
 use std::time::Instant;
 use url::Url;
@@ -236,9 +236,9 @@ impl Page {
             failed: None,
             sheets: Vec::new(),
             images: Default::default(),
-            frames: HashMap::new(),
+            frames: HashMap::default(),
             frames_stale: true,
-            bg_images: HashMap::new(),
+            bg_images: HashMap::default(),
             styles: None,
             root: None,
             height: 0.0,
@@ -247,7 +247,7 @@ impl Page {
             laid_out_for: (0.0, 0.0),
             js,
             built: false,
-            sheet_cache: HashMap::new(),
+            sheet_cache: HashMap::default(),
             ext_sheets,
             scopes: Vec::new(),
             told: (0.0, vw, vh),
@@ -328,6 +328,7 @@ impl Page {
 
     /// Deliver an input event ("click", "mousedown", "keydown", ...) to scripts. `at` is a point in
     /// document space. Returns whether the default action should go ahead, and whether the document changed.
+    #[cfg(test)]
     pub fn input(&mut self, net: &mut Net, fonts: &mut Fonts, kind: &str, at: Option<(f32, f32)>, detail: &str, vw: f32, vh: f32) -> (bool, bool) {
         let (node, at) = at.and_then(|(x, y)| self.find(x, y)).map_or((None, at), |(n, p)| (Some(n), Some(p)));
         self.deliver(net, fonts, kind, node, at.unwrap_or((0.0, 0.0)), detail, vw, vh)
@@ -389,8 +390,8 @@ impl Page {
     /// it to them; otherwise the page has to be laid out again. Answers whether anything did.
     fn adopt(&mut self, old: OldStyles) -> bool {
         let Some(tree) = &self.styles else { return false };
-        let mut swap = HashMap::new();
-        let mut nodes = HashMap::new();
+        let mut swap = HashMap::default();
+        let mut nodes = HashMap::default();
         let mut layout = tree.styles.len() != old.0.len();
         for (n, (a, b)) in old.0.iter().zip(&tree.styles).enumerate() {
             match (a, b) {
@@ -498,7 +499,7 @@ impl Page {
         crate::css::set_media_viewport(vw, vh);
         let t = Instant::now();
         let mut sheets = Vec::new();
-        let mut images = HashMap::new();
+        let mut images = HashMap::default();
         let mut pictures = Vec::new();
         let mut sub_ms = 0.0;
         for n in dom.all_under(Dom::ROOT) {
@@ -639,7 +640,7 @@ impl Page {
         // Container queries ask about sizes that only layout knows: lay the page out, then style it
         // again with the sizes found, until they stop changing (containers may nest).
         if !reused && self.sheets.iter().any(|s| s.rules.iter().any(|r| r.container.is_some())) {
-            let mut known: std::collections::HashMap<crate::dom::NodeId, (f32, f32)> = Default::default();
+            let mut known: crate::map::HashMap<crate::dom::NodeId, (f32, f32)> = Default::default();
             for _ in 0..3 {
                 let builder = Builder { dom: &self.dom, styles: &styles, images: &self.images, fonts: std::cell::RefCell::new(&mut *fonts) };
                 let Some(mut r) = builder.build_root() else { break };

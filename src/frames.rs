@@ -6,7 +6,7 @@ use crate::dom::{Dom, NodeId};
 use crate::layout::{self, FragKind, Kind, LBox, Replaced};
 use crate::page::Page;
 use crate::style::StyleTree;
-use std::collections::HashMap;
+use crate::map::HashMap;
 use std::rc::Rc;
 use url::Url;
 

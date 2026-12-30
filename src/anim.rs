@@ -5,7 +5,7 @@ use crate::css::{ident, longhands, parse_declarations, BorderStyle, Color, Decl,
 use crate::dom::NodeId;
 use crate::effects::{mul, Backgrounds, BgSize, Effects, Filter, Matrix, Step, IDENTITY};
 use crate::style::{copy_prop, LineH, ShadowC, Size, Style};
-use std::collections::HashMap;
+use crate::map::HashMap;
 use std::rc::Rc;
 
 /// How progress runs between two values.
@@ -822,7 +822,7 @@ pub struct Clock {
     pub live: bool,
     states: HashMap<(NodeId, u8), State>,
     /// Elements that will look different a moment from now.
-    pub moving: std::collections::HashSet<NodeId>,
+    pub moving: crate::map::HashSet<NodeId>,
     pub events: Vec<Event>,
 }
 

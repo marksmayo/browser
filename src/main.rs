@@ -1,5 +1,9 @@
 //! A web browser written from scratch in Rust.
 
+/// Pages are made of a great many small things.
+#[global_allocator]
+static POOL: brio::pool::Pool = brio::pool::Pool;
+
 mod anim;
 mod brand;
 mod cache;
@@ -22,6 +26,7 @@ mod js;
 mod jpeg;
 mod layout;
 mod loads;
+mod map;
 mod modules;
 mod net;
 mod page;
@@ -341,4 +346,7 @@ fn run() {
             page.height
         );
     }
+    // The system takes all memory back at once, quicker than taking the page apart would.
+    let _ = std::io::Write::flush(&mut std::io::stdout());
+    std::process::exit(0);
 }

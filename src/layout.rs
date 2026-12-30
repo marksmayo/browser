@@ -11,7 +11,7 @@ use crate::css::*;
 use crate::dom::{Dom, NodeData, NodeId};
 use crate::font::Fonts;
 use crate::style::*;
-use std::collections::HashMap;
+use crate::map::HashMap;
 use std::rc::Rc;
 
 pub struct Image {
@@ -958,7 +958,7 @@ impl<'a> Builder<'a> {
 }
 
 /// The content-box size of every box that is a query container.
-pub fn container_sizes(b: &LBox, out: &mut std::collections::HashMap<NodeId, (f32, f32)>) {
+pub fn container_sizes(b: &LBox, out: &mut crate::map::HashMap<NodeId, (f32, f32)>) {
     if let Some(n) = b.node {
         if b.style.container_type != 0 && n != usize::MAX {
             out.entry(n).or_insert((b.w, b.h));
@@ -1223,7 +1223,7 @@ pub struct Lay<'a> {
 
 impl<'a> Lay<'a> {
     pub fn new(fonts: &'a mut Fonts, vw: f32, vh: f32) -> Lay<'a> {
-        Lay { fonts, vw, vh, font_cache: HashMap::new(), warped: false, subgrid: None, table_end: 0.0 }
+        Lay { fonts, vw, vh, font_cache: HashMap::default(), warped: false, subgrid: None, table_end: 0.0 }
     }
 
     pub fn font_for(&mut self, st: &Style) -> usize {
@@ -2125,13 +2125,12 @@ impl<'a> Lay<'a> {
             desc = desc.max(f.desc + f.shift);
         }
         let mut h = asc + desc;
+        // What stands at the top makes room below the baseline, and the other way about.
         for f in &frags {
             if matches!(f.valign, VAlignC::Top | VAlignC::Bottom) {
                 let fh = f.asc + f.desc;
                 if fh > h {
-                    if f.valign == VAlignC::Top {
-                        desc += fh - h;
-                    } else {
+                    if f.valign == VAlignC::Bottom {
                         asc += fh - h;
                     }
                     h = fh;
@@ -2697,7 +2696,7 @@ pub fn rect_of(root: &LBox, dom: &Dom, node: NodeId) -> Option<[(f32, f32, f32, 
         return Some(rects);
     }
     // Transforms on the box and on those around it move where it shows.
-    fn matrices(b: &LBox, wanted: &std::collections::HashSet<NodeId>, node: NodeId, m: crate::effects::Matrix) -> Option<crate::effects::Matrix> {
+    fn matrices(b: &LBox, wanted: &crate::map::HashSet<NodeId>, node: NodeId, m: crate::effects::Matrix) -> Option<crate::effects::Matrix> {
         let m = b.matrix.as_ref().map_or(m, |own| crate::effects::mul(&m, own));
         if b.node == Some(node) || b.lines.iter().any(|l| l.frags.iter().any(|f| f.node == Some(node))) {
             return Some(m);
@@ -2708,7 +2707,7 @@ pub fn rect_of(root: &LBox, dom: &Dom, node: NodeId) -> Option<[(f32, f32, f32, 
         let atoms = b.lines.iter().flat_map(|l| &l.frags).filter_map(|f| if let FragKind::Atomic(a) = &f.kind { Some(&**a) } else { None });
         b.children.iter().chain(atoms).find_map(|c| matrices(c, wanted, node, m))
     }
-    let mut wanted = std::collections::HashSet::new();
+    let mut wanted = crate::map::HashSet::default();
     let mut cur = Some(node);
     while let Some(n) = cur {
         wanted.insert(n);

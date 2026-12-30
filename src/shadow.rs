@@ -9,7 +9,7 @@ use crate::dom::{Dom, Element, NodeData, NodeId};
 use crate::net::{decode_text, Net};
 use std::borrow::Cow;
 use std::cell::RefCell;
-use std::collections::HashMap;
+use crate::map::HashMap;
 use std::rc::Rc;
 use url::Url;
 
@@ -209,7 +209,7 @@ type Sheets = Vec<Rc<Stylesheet>>;
 thread_local! {
     /// Sheets already parsed, by text and address. The same text gives the same sheets, by which
     /// shadow trees that share their style are known to.
-    static PARSED: RefCell<HashMap<(Rc<str>, String), Sheets>> = RefCell::new(HashMap::new());
+    static PARSED: RefCell<HashMap<(Rc<str>, String), Sheets>> = RefCell::new(HashMap::default());
 }
 
 fn parsed(text: Rc<str>, base: &Url, size: (f32, f32), net: &mut Net) -> Sheets {

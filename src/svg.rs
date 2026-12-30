@@ -9,7 +9,7 @@ use crate::font::Fonts;
 use crate::layout::Image;
 use crate::style::StyleTree;
 use crate::vector::{ellipse, numbers, path, stroke, Along, Cap, Join, Mat, Op, Pen, Pt, Ramp, Raster, Source, Spread, Tile};
-use std::collections::HashMap;
+use crate::map::HashMap;
 use std::hash::{Hash, Hasher};
 use std::rc::Rc;
 
@@ -714,7 +714,7 @@ fn draw(dom: &Dom, styles: Option<&StyleTree>, fonts: &mut Fonts, node: NodeId, 
 }
 
 thread_local! {
-    static CACHE: std::cell::RefCell<HashMap<u64, Rc<Image>>> = std::cell::RefCell::new(HashMap::new());
+    static CACHE: std::cell::RefCell<HashMap<u64, Rc<Image>>> = std::cell::RefCell::new(HashMap::default());
 }
 
 fn signature(dom: &Dom, styles: &StyleTree, node: NodeId, h: &mut std::collections::hash_map::DefaultHasher, budget: &mut usize, seen: &mut Vec<NodeId>) {

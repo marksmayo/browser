@@ -5,7 +5,7 @@
 //! folder, and answers which content scripts and styles apply to a page.
 
 use serde_json::Value;
-use std::collections::HashMap;
+use crate::map::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, RwLock};
 use url::Url;
@@ -77,7 +77,7 @@ pub fn unzip(bytes: &[u8]) -> Result<HashMap<String, Vec<u8>>, String> {
     let eocd = (from..bytes.len().saturating_sub(21)).rev().find(|&i| bytes[i..].starts_with(b"PK\x05\x06")).ok_or_else(bad)?;
     let count = le(bytes, eocd + 10, 2).ok_or_else(bad)?;
     let mut at = le(bytes, eocd + 16, 4).ok_or_else(bad)?;
-    let mut files = HashMap::new();
+    let mut files = HashMap::default();
     let mut total = 0usize;
     for _ in 0..count {
         if !bytes.get(at..).is_some_and(|b| b.starts_with(b"PK\x01\x02")) {
@@ -246,7 +246,7 @@ impl Extension {
     /// Load a package: a folder, or a `.crx`, `.xpi` or `.zip` file.
     pub fn load(path: &Path) -> Result<Extension, String> {
         let files = if path.is_dir() {
-            let mut files = HashMap::new();
+            let mut files = HashMap::default();
             read_dir(path, path, &mut files)?;
             files
         } else {

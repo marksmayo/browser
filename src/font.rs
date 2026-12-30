@@ -6,7 +6,7 @@
 
 use crate::webfont::{FontRule, Source};
 use ab_glyph::{Font, FontVec, GlyphId, PxScale, VariableFont};
-use std::collections::HashMap;
+use crate::map::HashMap;
 use std::path::PathBuf;
 use std::rc::Rc;
 
@@ -76,7 +76,7 @@ pub struct Fonts {
     /// Faces made from them, by URL, weight (of a variable font) and synthetic bold and slant.
     web_faces: HashMap<(String, u16, bool, bool), usize>,
     /// Blocks of 128 characters that no system font covers.
-    barren: std::collections::HashSet<u32>,
+    barren: crate::map::HashSet<u32>,
 }
 
 /// Fonts to look in for characters the page's own fonts lack.
@@ -157,15 +157,15 @@ impl Fonts {
         Fonts {
             faces: Vec::new(),
             stacks: Vec::new(),
-            by_stack: HashMap::new(),
-            by_key: HashMap::new(),
-            by_path: HashMap::new(),
+            by_stack: HashMap::default(),
+            by_key: HashMap::default(),
+            by_path: HashMap::default(),
             db: None,
-            glyphs: HashMap::new(),
+            glyphs: HashMap::default(),
             fallback: None,
             web: Vec::new(),
-            web_data: HashMap::new(),
-            web_faces: HashMap::new(),
+            web_data: HashMap::default(),
+            web_faces: HashMap::default(),
             barren: Default::default(),
         }
     }
@@ -406,7 +406,7 @@ impl Fonts {
     }
 
     /// The faces still to be loaded for text in these families: ASCII, and the characters given.
-    pub fn web_needed(&self, families: &[String], weight: u16, italic: bool, chars: &std::collections::HashSet<char>, out: &mut Vec<usize>) {
+    pub fn web_needed(&self, families: &[String], weight: u16, italic: bool, chars: &crate::map::HashSet<char>, out: &mut Vec<usize>) {
         for fam in families {
             for i in self.web_matches(fam, weight, italic) {
                 let w = &self.web[i];
@@ -493,7 +493,7 @@ impl Fonts {
         if let Some(&i) = self.by_stack.get(&key) {
             return i;
         }
-        let mut stack = Stack { families: families.to_vec(), weight, italic, faces: Vec::new(), looked: 0, primary: usize::MAX, ascii: [(u32::MAX, 0, 0.0); 128], other: HashMap::new() };
+        let mut stack = Stack { families: families.to_vec(), weight, italic, faces: Vec::new(), looked: 0, primary: usize::MAX, ascii: [(u32::MAX, 0, 0.0); 128], other: HashMap::default() };
         // Look through the families until every ASCII character has a glyph.
         let mut missing = 95;
         while missing > 0 && self.look_further(&mut stack) {
@@ -600,7 +600,7 @@ impl Fonts {
                 }
             }
             // The rest of the page's own list, then fonts the system has for other scripts.
-            let mut s = std::mem::replace(&mut self.stacks[stack], Stack { families: Vec::new(), weight: 400, italic: false, faces: Vec::new(), looked: 0, primary, ascii: [(0, 0, 0.0); 128], other: HashMap::new() });
+            let mut s = std::mem::replace(&mut self.stacks[stack], Stack { families: Vec::new(), weight: 400, italic: false, faces: Vec::new(), looked: 0, primary, ascii: [(0, 0, 0.0); 128], other: HashMap::default() });
             let more = self.look_further(&mut s);
             self.stacks[stack] = s;
             if !more {

@@ -449,7 +449,7 @@ impl Lay<'_> {
             }
         }
         let dense = st.grid_flow.1;
-        let mut from: HashMap<usize, usize> = HashMap::new();
+        let mut from: HashMap<usize, usize> = HashMap::default();
         for (w, spot) in wants.iter().zip(&mut spots) {
             let (Some(r), None) = (w[along].0, w[across].0) else { continue };
             let (rows, cols) = size(w);

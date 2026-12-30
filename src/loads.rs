@@ -7,7 +7,8 @@ use crate::layout::Image;
 use crate::net::{Credentials, Mode, Net, Resource};
 use crate::socket::{Said, Say};
 use std::cell::RefCell;
-use std::collections::{HashMap, VecDeque};
+use crate::map::HashMap;
+use std::collections::VecDeque;
 use std::rc::Rc;
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::{Arc, Mutex};
@@ -69,7 +70,7 @@ struct Loads {
 thread_local! {
     static LOADS: RefCell<Loads> = RefCell::new({
         let (tx, rx) = channel();
-        Loads { queue: Queue::default(), tx, rx, out: 0, next: 0, early: VecDeque::new(), sockets: HashMap::new(), opening: 0, images: HashMap::new() }
+        Loads { queue: Queue::default(), tx, rx, out: 0, next: 0, early: VecDeque::new(), sockets: HashMap::default(), opening: 0, images: HashMap::default() }
     });
 }
 
@@ -236,7 +237,7 @@ pub fn new_page() {
     LOADS.with(|l| *l.borrow_mut() = {
         let (tx, rx) = channel();
         let next = l.borrow().next;
-        Loads { queue: Queue::default(), tx, rx, out: 0, next, early: VecDeque::new(), sockets: HashMap::new(), opening: 0, images: HashMap::new() }
+        Loads { queue: Queue::default(), tx, rx, out: 0, next, early: VecDeque::new(), sockets: HashMap::default(), opening: 0, images: HashMap::default() }
     });
 }
 

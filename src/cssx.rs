@@ -3,7 +3,7 @@
 
 use crate::css::{parse_color, parse_declaration, Color, Len, Tok};
 use std::cell::RefCell;
-use std::collections::HashMap;
+use crate::map::HashMap;
 use std::rc::Rc;
 
 // ───────────────────────────── calc ─────────────────────────────
@@ -46,7 +46,7 @@ impl Calc {
 }
 
 thread_local! {
-    static CALCS: RefCell<(Vec<Calc>, HashMap<[u32; 7], u32>)> = RefCell::new((Vec::new(), HashMap::new()));
+    static CALCS: RefCell<(Vec<Calc>, HashMap<[u32; 7], u32>)> = RefCell::new((Vec::new(), HashMap::default()));
 }
 
 fn intern(c: Calc) -> u32 {

@@ -33,13 +33,13 @@ pub struct Net {
     /// How long a request may take, when shorter than usual.
     pub patience: Option<Duration>,
     /// Responses fetched ahead of time (see `prefetch`), each handed out once.
-    pub warm: std::collections::HashMap<String, Resource>,
+    pub warm: crate::map::HashMap<String, Resource>,
 }
 
 /// Fetch a page and the stylesheets, scripts and images its markup names, several at a time.
 /// Runs on a worker thread so a window stays responsive; the result goes into `Net::warm`.
-pub fn prefetch(url: &Url, again: bool) -> std::collections::HashMap<String, Resource> {
-    let mut out = std::collections::HashMap::new();
+pub fn prefetch(url: &Url, again: bool) -> crate::map::HashMap<String, Resource> {
+    let mut out = crate::map::HashMap::default();
     let Ok(main) = (Net { again, ..Net::default() }).fetch(url) else { return out };
     let mut wanted: Vec<Url> = Vec::new();
     if main.content_type.is_empty() || main.content_type.contains("html") {
