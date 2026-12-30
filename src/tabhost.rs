@@ -33,7 +33,8 @@ pub enum Cmd {
     Hover(f32, f32),
     /// The pointer left the page.
     Leave,
-    Wheel(f32),
+    /// The wheel turned over this place, by so much.
+    Wheel(f32, f32, f32),
     /// Open the link at a point of the document in a new tab.
     OpenAside(f32, f32),
 }
@@ -248,8 +249,8 @@ fn run(cmds: Receiver<Cmd>, notes: Sender<Note>, wake: impl Fn()) {
                     hover = None;
                     host.act(|p, _, _| p.pointer_left());
                 }
-                Cmd::Wheel(dy) => {
-                    if host.act(|p, _, _| p.wheel(dy)) != Some(true) {
+                Cmd::Wheel(x, y, dy) => {
+                    if host.act(|p, net, fonts| p.wheel(net, fonts, x, y, dy)) != Some(true) {
                         host.tell(Note::WheelUnhandled(dy));
                     }
                 }

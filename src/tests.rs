@@ -1707,3 +1707,17 @@ fn links_gone_to_are_visited() {
     let page = Page::load(&two, &mut net, &mut fonts, 800.0, 600.0);
     assert_eq!(colours(&page).map(|c| c.0), [blue, purple, black]);
 }
+
+#[test]
+fn the_wheel_is_told_to_scripts() {
+    let mut p = Hands::on("<!DOCTYPE html><title>-</title><div id=a style='height:100px'>a</div><div id=b style='height:100px'>b</div>\
+        <script>addEventListener('wheel', (e) => { document.title = [e.target.id, e.deltaY, e.clientX, e.isTrusted, e instanceof WheelEvent].join(' '); });\
+        b.onwheel = (e) => e.preventDefault();</script>");
+    let (x, y) = p.middle("a");
+    // Nobody stopped it: the window may scroll.
+    assert!(!p.page.wheel(&mut p.net, &mut p.fonts, x, y, 100.0));
+    assert_eq!(p.page.dom.text_content(p.page.dom.find_tag("title").unwrap()), format!("a 100 {x} true true"));
+    let (x, y) = p.middle("b");
+    assert!(p.page.wheel(&mut p.net, &mut p.fonts, x, y, -50.0));
+    assert_eq!(p.page.dom.text_content(p.page.dom.find_tag("title").unwrap()), format!("b -50 {x} true true"));
+}

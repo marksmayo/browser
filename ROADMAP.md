@@ -56,8 +56,8 @@ password-manager content script) plus per-API unit tests.
 
 ### JavaScript and DOM
 - Each tab's page runs on its own thread, so the window never waits for a page. Left: stopping a
-  load that is under way (a new address waits for the running script to finish), `wheel`, touch and
-  drag events.
+  load that is under way (a new address waits for the running script to finish), touch and
+  drag events. Done: `wheel` events, which a page can cancel to keep the window from scrolling.
 - Done: requests by scripts, added scripts and added images load while the page goes on. Left: a
   module's imports are fetched one after another, on the page's thread; response bodies that arrive in
   pieces (`Response.body` is a stream, but only starts when all is there).

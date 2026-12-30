@@ -919,13 +919,18 @@ impl Page {
         self.send(net, fonts, "change", Some(select), (0.0, 0.0), "");
     }
 
-    /// Scroll the open list. Answers whether there was one.
-    pub fn wheel(&mut self, dy: f32) -> bool {
-        let Some(p) = &mut self.input.popup else { return false };
-        let most = p.items.len() - p.rows;
-        p.first = if dy > 0.0 { (p.first + 3).min(most) } else { p.first.saturating_sub(3) };
-        self.repaint = true;
-        true
+    /// The wheel turned over a place: scroll the open list, or tell the page's scripts.
+    /// Answers whether that used it up, so that the window must not scroll.
+    pub fn wheel(&mut self, net: &mut Net, fonts: &mut Fonts, x: f32, y: f32, dy: f32) -> bool {
+        if let Some(p) = &mut self.input.popup {
+            let most = p.items.len() - p.rows;
+            p.first = if dy > 0.0 { (p.first + 3).min(most) } else { p.first.saturating_sub(3) };
+            self.repaint = true;
+            return true;
+        }
+        self.sync(net, fonts);
+        let node = self.at(x, y);
+        !self.send(net, fonts, "wheel", node, (x, y), &dy.to_string())
     }
 
     /// Draw the open list over the page.

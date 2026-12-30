@@ -846,7 +846,8 @@ impl ApplicationHandler for App {
                 if self.mods.control_key() {
                     self.zoom(if dy < 0.0 { 1 } else { -1 });
                 } else if self.hover == Hit::Page {
-                    self.tabs[self.active].remote.send(Cmd::Wheel(dy));
+                    let at = self.on_page();
+                    self.tabs[self.active].remote.send(Cmd::Wheel(at.0, at.1, dy));
                 } else {
                     self.scroll_by(dy);
                 }

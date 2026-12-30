@@ -2961,6 +2961,7 @@
       dispatch(el, make(PointerEvent, 'pointermove'));
       return dispatch(el, make(MouseEvent, 'mousemove'));
     }
+    if (kind === 'wheel') return dispatch(el, make(WheelEvent, 'wheel', { deltaY: +detail, detail: 0 }));
     if (kind !== 'click') {
       if (kind === 'mousedown') dispatch(el, make(PointerEvent, 'pointerdown'));
       if (kind === 'mouseup') dispatch(el, make(PointerEvent, 'pointerup'));
