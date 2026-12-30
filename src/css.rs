@@ -445,6 +445,7 @@ kw_enum!(Visibility { Visible = "visible", Hidden = "hidden", Collapse = "collap
 kw_enum!(ListType {
     Disc = "disc", Circle = "circle", Square = "square", Decimal = "decimal", LowerAlpha = "lower-alpha",
     UpperAlpha = "upper-alpha", LowerRoman = "lower-roman", UpperRoman = "upper-roman", None = "none",
+    DecimalLeadingZero = "decimal-leading-zero", LowerGreek = "lower-greek",
 });
 kw_enum!(Cursor {
     Auto = "auto", Default = "default", None = "none", ContextMenu = "context-menu", Help = "help", Pointer = "pointer",
@@ -697,6 +698,14 @@ pub enum FontWeight {
 pub enum ContentItem {
     Str(String),
     Attr(String),
+    /// `counter(name, style)`: the innermost counter of that name.
+    Counter(String, ListType),
+    /// `counters(name, between, style)`: all the counters of that name, outermost first.
+    Counters(String, String, ListType),
+    /// `open-quote` and `close-quote` (opening? shown?): `no-open-quote` only goes a level deeper.
+    Quote(bool, bool),
+    /// A picture, by its address.
+    Image(String),
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -712,7 +721,7 @@ pub enum Prop {
     Color, BackgroundColor, BackgroundImage, BackgroundRepeat, BackgroundPosition, BackgroundAttachment,
     FontFamily, FontSize, FontWeight, FontStyle, LineHeight,
     TextAlign, TextDecoration, TextIndent, TextTransform, WhiteSpace, VerticalAlign,
-    ZIndex, Overflow, Visibility, ListStyleType, ListStyleInside, Content,
+    ZIndex, Overflow, Visibility, ListStyleType, ListStyleInside, Content, CounterReset, CounterIncrement, CounterSet, Quotes,
     BorderCollapse, BorderSpacing, BorderSpacingDown, CaptionSide, TableLayout, EmptyCells, LetterSpacing, WordSpacing, BoxSizing, Opacity, Cursor,
     FlexDirection, FlexWrap, JustifyContent, AlignItems, AlignSelf, JustifyItems, JustifySelf, AlignContent,
     FlexGrow, FlexShrink, FlexBasis, Order, RowGap, ColumnGap,
@@ -755,6 +764,10 @@ pub enum Val {
     FontWeight(FontWeight),
     Families(Rc<[String]>),
     Content(Option<Rc<[ContentItem]>>),
+    /// Counters by name, each with the number its property gives it.
+    Counters(Option<Rc<[(String, i32)]>>),
+    /// The marks for each depth of quotation; `None` leaves the choice to the browser.
+    Quotes(Option<Rc<[(String, String)]>>),
     Url(Option<Rc<str>>),
     Pos(Len, Len),
     Bool(bool),
@@ -1332,6 +1345,10 @@ fn longhand(name: &str) -> Option<Prop> {
         "list-style-type" => ListStyleType,
         "list-style-position" => ListStyleInside,
         "content" => Content,
+        "counter-reset" => CounterReset,
+        "counter-increment" => CounterIncrement,
+        "counter-set" => CounterSet,
+        "quotes" => Quotes,
         "border-collapse" => BorderCollapse,
         "border-spacing" => BorderSpacing,
         "caption-side" => CaptionSide,
@@ -2102,14 +2119,91 @@ fn parse_value(name: &str, v: &[&Tok], raw: &[Tok], out: &mut Vec<(Prop, Val)>) 
                             _ => return false,
                         }
                     }
-                    Tok::Ident(k) if matches!(k.to_ascii_lowercase().as_str(), "open-quote" | "close-quote") => {
-                        items.push(ContentItem::Str("\"".into()))
+                    Tok::Function(f, args) if f == "counter" || f == "counters" => {
+                        let many = f == "counters";
+                        let mut parts = args.split(|t| matches!(t, Tok::Comma)).map(|p| p.iter().filter(|t| !matches!(t, Tok::Ws)).collect::<Vec<_>>());
+                        let Some([Tok::Ident(name)]) = parts.next().as_deref() else { return false };
+                        let between = match many.then(|| parts.next()).flatten().as_deref() {
+                            None if !many => String::new(),
+                            Some([Tok::Str(s)]) => s.clone(),
+                            _ => return false,
+                        };
+                        let ty = match parts.next().as_deref() {
+                            None => ListType::Decimal,
+                            Some([Tok::Ident(k)]) => match list_type(&k.to_ascii_lowercase()) {
+                                Some(Val::ListType(l)) => l,
+                                _ => return false,
+                            },
+                            _ => return false,
+                        };
+                        if parts.next().is_some() {
+                            return false;
+                        }
+                        items.push(if many { ContentItem::Counters(name.clone(), between, ty) } else { ContentItem::Counter(name.clone(), ty) })
                     }
-                    Tok::Ident(k) if matches!(k.to_ascii_lowercase().as_str(), "no-open-quote" | "no-close-quote") => {}
+                    Tok::Ident(k) if matches!(k.to_ascii_lowercase().as_str(), "open-quote" | "close-quote" | "no-open-quote" | "no-close-quote") => {
+                        let k = k.to_ascii_lowercase();
+                        items.push(ContentItem::Quote(k.ends_with("open-quote"), !k.starts_with("no-")))
+                    }
+                    Tok::Url(u) => items.push(ContentItem::Image(u.clone())),
+                    Tok::Ws => {}
                     _ => return false,
                 }
             }
             out.push((P::Content, Val::Content(Some(items.into()))));
+            true
+        }
+        "quotes" => {
+            if kws == "auto" {
+                out.push((P::Quotes, Val::Quotes(None)));
+                return true;
+            }
+            if kws == "none" {
+                out.push((P::Quotes, Val::Quotes(Some(Rc::new([])))));
+                return true;
+            }
+            let mut marks = Vec::new();
+            for t in v {
+                match t {
+                    Tok::Str(s) => marks.push(s.clone()),
+                    Tok::Ws => {}
+                    _ => return false,
+                }
+            }
+            if marks.is_empty() || marks.len() % 2 == 1 {
+                return false;
+            }
+            let pairs: Vec<(String, String)> = marks.chunks(2).map(|p| (p[0].clone(), p[1].clone())).collect();
+            out.push((P::Quotes, Val::Quotes(Some(pairs.into()))));
+            true
+        }
+        "counter-reset" | "counter-increment" | "counter-set" => {
+            let prop = match name {
+                "counter-reset" => P::CounterReset,
+                "counter-increment" => P::CounterIncrement,
+                _ => P::CounterSet,
+            };
+            if v.len() == 1 && kws == "none" {
+                out.push((prop, Val::Counters(None)));
+                return true;
+            }
+            let mut list: Vec<(String, i32)> = Vec::new();
+            for t in v {
+                match t {
+                    Tok::Ident(n) if !matches!(n.to_ascii_lowercase().as_str(), "none" | "initial" | "inherit" | "unset") => {
+                        list.push((n.clone(), if prop == P::CounterIncrement { 1 } else { 0 }))
+                    }
+                    Tok::Num(n, true) => match list.last_mut() {
+                        Some(last) => last.1 = *n as i32,
+                        None => return false,
+                    },
+                    _ => return false,
+                }
+            }
+            if list.is_empty() {
+                return false;
+            }
+            out.push((prop, Val::Counters(Some(list.into()))));
             true
         }
         "border-collapse" => one!(P::BorderCollapse, match kws {
@@ -2163,7 +2257,6 @@ fn list_type(k: &str) -> Option<Val> {
     match k {
         "lower-latin" => Some(Val::ListType(ListType::LowerAlpha)),
         "upper-latin" => Some(Val::ListType(ListType::UpperAlpha)),
-        "decimal-leading-zero" => Some(Val::ListType(ListType::Decimal)),
         _ => ListType::parse(k).map(Val::ListType),
     }
 }
@@ -2191,6 +2284,8 @@ pub struct AttrSel {
 #[derive(Clone, Debug)]
 pub enum Pseudo {
     Link,
+    /// A link that has been followed (true: `:visited`) or has not (`:link`).
+    Visited(bool),
     FirstChild,
     LastChild,
     OnlyChild,
@@ -2268,7 +2363,15 @@ pub enum PseudoEl {
     Slotted,
     /// A named part of the shadow tree of what the rest of the selector is about.
     Part,
-    /// Parsed but not rendered (first-line, first-letter, selection, ...).
+    /// The bullet or number of a list item.
+    Marker,
+    /// The hint shown in an empty field.
+    Placeholder,
+    /// The first letter of a block, with the punctuation around it.
+    FirstLetter,
+    /// The first line of a block, however long it comes out.
+    FirstLine,
+    /// Parsed but not rendered (selection, ...).
     Other,
 }
 
@@ -2406,7 +2509,10 @@ fn parse_compound(toks: &[Tok], i: &mut usize, pseudo_el: &mut PseudoEl) -> Opti
                         let el = match s.as_str() {
                             "before" => Some(PseudoEl::Before),
                             "after" => Some(PseudoEl::After),
-                            "first-line" | "first-letter" => Some(PseudoEl::Other),
+                            "first-line" => Some(PseudoEl::FirstLine),
+                            "first-letter" => Some(PseudoEl::FirstLetter),
+                            "marker" if double => Some(PseudoEl::Marker),
+                            "placeholder" | "-webkit-input-placeholder" | "-moz-placeholder" if double => Some(PseudoEl::Placeholder),
                             _ if double => Some(PseudoEl::Other),
                             _ => None,
                         };
@@ -2414,7 +2520,9 @@ fn parse_compound(toks: &[Tok], i: &mut usize, pseudo_el: &mut PseudoEl) -> Opti
                             *pseudo_el = el;
                         } else {
                             c.pseudos.push(match s.as_str() {
-                                "link" | "any-link" => Pseudo::Link,
+                                "any-link" => Pseudo::Link,
+                                "link" => Pseudo::Visited(false),
+                                "visited" => Pseudo::Visited(true),
                                 "first-child" => Pseudo::FirstChild,
                                 "last-child" => Pseudo::LastChild,
                                 "only-child" => Pseudo::OnlyChild,
@@ -2445,7 +2553,7 @@ fn parse_compound(toks: &[Tok], i: &mut usize, pseudo_el: &mut PseudoEl) -> Opti
                                 "open" => Pseudo::Open,
                                 "defined" => Pseudo::Always,
                                 "host" => Pseudo::Host(None),
-                                "visited" | "indeterminate" | "default" | "autofill" | "user-invalid" | "user-valid"
+                                "indeterminate" | "default" | "autofill" | "user-invalid" | "user-valid"
                                 | "popover-open" | "modal" | "fullscreen" | "picture-in-picture" | "playing" | "paused"
                                 | "target-within" | "local-link" | "current" | "past" | "future" => Pseudo::Never,
                                 // Vendor states never hold here.
@@ -2616,6 +2724,13 @@ pub struct ContainerQuery {
     cond: Vec<Tok>,
 }
 
+impl Rule {
+    /// Do the `@media` rules around this one hold for the window as it is now?
+    pub fn media_holds(&self) -> bool {
+        self.media.as_ref().is_none_or(|all| all.iter().all(|q| media_matches(q)))
+    }
+}
+
 impl ContainerQuery {
     /// Does the condition hold for a container whose content box is `w` by `h`?
     pub fn matches(&self, w: f32, h: f32) -> bool {
@@ -2629,6 +2744,14 @@ impl ContainerQuery {
 thread_local! {
     /// The `@container` rules around the rule being parsed, outermost first.
     static CONTAINERS: std::cell::RefCell<Option<Rc<Vec<Rc<ContainerQuery>>>>> = const { std::cell::RefCell::new(None) };
+    /// The conditions of the `@media` rules around the rule being parsed, outermost first.
+    static MEDIAS: std::cell::RefCell<Option<Rc<Vec<Vec<Tok>>>>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Do the `@media` rules around what is being parsed hold for the window as it is now? Asked for
+/// what is not a style rule (fonts, keyframes, registered properties), which is settled when read.
+fn medias_hold() -> bool {
+    MEDIAS.with(|m| m.borrow().as_ref().is_none_or(|all| all.iter().all(|q| media_matches(q))))
 }
 
 pub struct Rule {
@@ -2636,6 +2759,8 @@ pub struct Rule {
     pub decls: Rc<Vec<Decl>>,
     /// The container queries that must all hold for the rule to apply.
     pub container: Option<Rc<Vec<Rc<ContainerQuery>>>>,
+    /// The conditions of the `@media` rules around it: asked again whenever the window changes.
+    pub media: Option<Rc<Vec<Vec<Tok>>>>,
     /// 0 for a rule outside every `@layer`, else one more than the index of its layer in `Stylesheet::layers`.
     pub layer: u32,
 }
@@ -3004,7 +3129,20 @@ fn trim_ws(toks: &[Tok]) -> &[Tok] {
 fn group_rule(name: &str, prelude: &[Tok], body: Option<&Vec<Tok>>, sheet: &mut Stylesheet, layer: u32, parent: Option<&[Selector]>) {
     let mut inner_layer = layer;
     let enter = match name {
-        "media" => media_matches(prelude),
+        "media" => {
+            // The rules inside are kept either way, each with the condition: windows change size.
+            let Some(body) = body else { return };
+            let outer = MEDIAS.with(|m| m.borrow().clone());
+            let mut list: Vec<Vec<Tok>> = outer.as_ref().map(|o| o.to_vec()).unwrap_or_default();
+            list.push(prelude.to_vec());
+            MEDIAS.with(|m| *m.borrow_mut() = Some(Rc::new(list)));
+            match parent {
+                Some(selectors) => parse_block(body, selectors, sheet, inner_layer),
+                None => parse_rules(body, sheet, false, inner_layer),
+            }
+            MEDIAS.with(|m| *m.borrow_mut() = outer);
+            return;
+        }
         "supports" => crate::cssx::supports(prelude),
         "layer" => {
             let names: Vec<String> = prelude
@@ -3038,6 +3176,9 @@ fn group_rule(name: &str, prelude: &[Tok], body: Option<&Vec<Tok>>, sheet: &mut 
         }
         "property" => {
             let (Some(Tok::Ident(var)), Some(body)) = (trim_ws(prelude).first(), body) else { return };
+            if !medias_hold() {
+                return;
+            }
             let mut prop = Property { name: Rc::from(var.as_str()), inherits: true, initial: None };
             for d in body.split(|t| matches!(t, Tok::Semi)) {
                 let d = trim_ws(d);
@@ -3072,6 +3213,7 @@ fn group_rule(name: &str, prelude: &[Tok], body: Option<&Vec<Tok>>, sheet: &mut 
             CONTAINERS.with(|c| *c.borrow_mut() = outer);
             return;
         }
+        "font-face" | "keyframes" | "-webkit-keyframes" if !medias_hold() => return,
         "font-face" => {
             sheet.fonts.extend(body.and_then(|b| crate::webfont::parse_rule(b)));
             return;
@@ -3100,7 +3242,7 @@ fn parse_block(body: &[Tok], selectors: &[Selector], sheet: &mut Stylesheet, lay
     if !body.iter().any(|t| matches!(t, Tok::Curly(_) | Tok::At(_))) {
         let decls = parse_declarations(body);
         if !decls.is_empty() {
-            sheet.rules.push(Rule { selectors: selectors.to_vec(), decls: Rc::new(decls), layer, container: CONTAINERS.with(|c| c.borrow().clone()) });
+            sheet.rules.push(Rule { selectors: selectors.to_vec(), decls: Rc::new(decls), layer, container: CONTAINERS.with(|c| c.borrow().clone()), media: MEDIAS.with(|m| m.borrow().clone()) });
         }
         return;
     }
@@ -3147,7 +3289,7 @@ fn parse_block(body: &[Tok], selectors: &[Selector], sheet: &mut Stylesheet, lay
     }
     let decls = parse_declarations(&decl_toks);
     if !decls.is_empty() {
-        sheet.rules.push(Rule { selectors: selectors.to_vec(), decls: Rc::new(decls), layer, container: CONTAINERS.with(|c| c.borrow().clone()) });
+        sheet.rules.push(Rule { selectors: selectors.to_vec(), decls: Rc::new(decls), layer, container: CONTAINERS.with(|c| c.borrow().clone()), media: MEDIAS.with(|m| m.borrow().clone()) });
     }
     for item in items {
         match item {

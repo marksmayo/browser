@@ -423,6 +423,10 @@ pub struct LBox {
     pub b: [f32; 4],
     pub lines: Vec<Line>,
     pub marker: Option<String>,
+    /// What `::marker` says of the marker, if anything.
+    pub marker_style: Option<Rc<Style>>,
+    /// What `::first-line` says of the first line of the text in here, if anything.
+    pub first_line: Option<Rc<Style>>,
     pub baseline: Option<f32>,
     mb: (f32, f32),
     static_pos: (f32, f32),
@@ -468,6 +472,8 @@ impl LBox {
             b: [0.0; 4],
             lines: Vec::new(),
             marker: None,
+            marker_style: None,
+            first_line: None,
             field: None,
             baseline: None,
             mb: (0.0, 0.0),
@@ -560,8 +566,100 @@ pub struct Builder<'a> {
     pub dom: &'a Dom,
     pub styles: &'a StyleTree,
     pub images: &'a HashMap<NodeId, Rc<Image>>,
+    /// The pictures that styles ask for, by address as written.
+    pub pictures: &'a HashMap<String, Option<Rc<Image>>>,
     /// For text in drawings.
     pub fonts: std::cell::RefCell<&'a mut Fonts>,
+    /// The counters of the elements built so far.
+    pub counters: std::cell::RefCell<Counters>,
+}
+
+/// The CSS counters in scope where the builder stands, and how deep it is in quotations.
+#[derive(Default)]
+pub struct Counters {
+    /// By name, innermost last: the element whose children the counter belongs to, and its number.
+    live: HashMap<String, Vec<(NodeId, i32)>>,
+    /// The counters made so far, to be forgotten when the element they belong to is left.
+    made: Vec<(NodeId, String)>,
+    /// The elements being built, outermost first.
+    path: Vec<NodeId>,
+    quotes: usize,
+}
+
+impl Counters {
+    /// A counter that starts at `v`. One made by an earlier sibling starts again; otherwise this is a new, inner one.
+    fn reset(&mut self, scope: NodeId, name: &str, v: i32) {
+        let stack = self.live.entry(name.to_string()).or_default();
+        match stack.last_mut() {
+            Some(top) if top.0 == scope => top.1 = v,
+            _ => {
+                stack.push((scope, v));
+                self.made.push((scope, name.to_string()));
+            }
+        }
+    }
+
+    /// Add to the innermost counter of the name, or set it. With none in scope, one is made here.
+    fn change(&mut self, scope: NodeId, name: &str, v: i32, add: bool) {
+        if self.live.get(name).is_none_or(|s| s.is_empty()) {
+            self.reset(scope, name, 0);
+        }
+        if let Some(top) = self.live.get_mut(name).and_then(|s| s.last_mut()) {
+            top.1 = if add { top.1.saturating_add(v) } else { v };
+        }
+    }
+
+    /// One of `counter-reset`, `counter-increment` and `counter-set` of a style, in that order.
+    fn apply(&mut self, scope: NodeId, st: &Style, which: usize) {
+        for (name, v) in st.counters[which].as_deref().unwrap_or(&[]) {
+            match which {
+                0 => self.reset(scope, name, *v),
+                _ => self.change(scope, name, *v, which == 1),
+            }
+        }
+    }
+
+    fn leave(&mut self, node: NodeId) {
+        self.path.pop();
+        while self.made.last().is_some_and(|m| m.0 == node) {
+            let (_, name) = self.made.pop().unwrap();
+            if let Some(s) = self.live.get_mut(&name) {
+                s.pop();
+            }
+        }
+    }
+
+    fn top(&self, name: &str) -> i32 {
+        self.live.get(name).and_then(|s| s.last()).map_or(0, |c| c.1)
+    }
+}
+
+/// A counter's number the way a list style writes it.
+pub fn numeral(n: i32, t: ListType) -> String {
+    let u = n.max(0) as usize;
+    match t {
+        ListType::None => String::new(),
+        ListType::Disc => "\u{2022}".into(),
+        ListType::Circle => "\u{25E6}".into(),
+        ListType::Square => "\u{25AA}".into(),
+        ListType::LowerAlpha if n > 0 => alpha(u, false),
+        ListType::UpperAlpha if n > 0 => alpha(u, true),
+        ListType::LowerRoman if (1..4000).contains(&n) => roman(u, false),
+        ListType::UpperRoman if (1..4000).contains(&n) => roman(u, true),
+        ListType::LowerGreek if n > 0 => {
+            const LETTERS: [char; 24] =
+                ['α', 'β', 'γ', 'δ', 'ε', 'ζ', 'η', 'θ', 'ι', 'κ', 'λ', 'μ', 'ν', 'ξ', 'ο', 'π', 'ρ', 'σ', 'τ', 'υ', 'φ', 'χ', 'ψ', 'ω'];
+            let (mut u, mut s) = (u, Vec::new());
+            while u > 0 {
+                u -= 1;
+                s.push(LETTERS[u % 24]);
+                u /= 24;
+            }
+            s.iter().rev().collect()
+        }
+        ListType::DecimalLeadingZero if (-9..10).contains(&n) => format!("{}{:02}", if n < 0 { "-" } else { "" }, n.abs()),
+        _ => n.to_string(),
+    }
 }
 
 fn table_part(d: Display) -> bool {
@@ -643,45 +741,126 @@ impl<'a> Builder<'a> {
         s
     }
 
+    /// The style of the hint in an empty field: grey, unless `::placeholder` says otherwise.
+    fn placeholder(&self, node: NodeId, st: &Style) -> Style {
+        match self.styles.more.get(&(node, PseudoEl::Placeholder)) {
+            Some(own) => Style::inherit(own),
+            None => {
+                let mut s = Style::inherit(st);
+                s.color = Color::rgb(117, 117, 117);
+                s
+            }
+        }
+    }
+
     fn text_box(&self, style: &Rc<Style>, node: Option<NodeId>, text: &str) -> LBox {
         // Text inherits; it must not carry its parent's box properties.
         LBox::new(style.clone(), node, Kind::Text(text.to_string()))
     }
 
-    fn marker_text(&self, node: NodeId, st: &Style) -> Option<String> {
-        Some(match st.list_style_type {
-            ListType::None => return None,
-            ListType::Disc => "\u{2022}".into(),
-            ListType::Circle => "\u{25E6}".into(),
-            ListType::Square => "\u{25AA}".into(),
-            t => {
-                let parent = self.dom.nodes[node].parent?;
-                let mut n = self.dom.element(parent).and_then(|p| p.attr("start")).and_then(|s| s.trim().parse::<i64>().ok()).unwrap_or(1);
-                for &c in &self.dom.nodes[parent].children {
-                    if self.dom.tag(c) == "li" {
-                        if let Some(v) = self.dom.element(c).and_then(|e| e.attr("value")).and_then(|s| s.trim().parse::<i64>().ok()) {
-                            n = v;
+    /// Count what an element counts, on the way in. True if it must be left again.
+    fn enter(&self, node: NodeId) -> bool {
+        let Some(e) = self.dom.element(node) else { return false };
+        let Some(st) = self.styles.styles[node].as_ref().filter(|st| st.display != Display::None) else { return false };
+        let mut c = self.counters.borrow_mut();
+        let scope = c.path.last().copied().unwrap_or(usize::MAX);
+        let named = |which: usize| st.counters[which].as_deref().is_some_and(|l| l.iter().any(|(n, _)| n == "list-item"));
+        let number = |name: &str| e.attr(name).and_then(|s| s.trim().parse::<i32>().ok());
+        let reversed = |n: NodeId| self.dom.element(n).is_some_and(|p| p.tag == "ol" && p.attr("reversed").is_some());
+        // Lists count their items without being asked to.
+        if e.ns.is_none() && matches!(e.tag.as_str(), "ol" | "ul" | "menu" | "dir") && !named(0) {
+            let first = if reversed(node) {
+                let items = self.dom.nodes[node].children.iter().filter(|&&k| self.dom.tag(k) == "li").count() as i32;
+                number("start").unwrap_or(items).saturating_add(1)
+            } else {
+                number("start").unwrap_or(1).saturating_sub(1)
+            };
+            c.reset(scope, "list-item", first);
+        }
+        c.apply(scope, st, 0);
+        if st.display == Display::ListItem && !named(1) {
+            match number("value").filter(|_| e.tag == "li") {
+                Some(v) => c.change(scope, "list-item", v, false),
+                None => c.change(scope, "list-item", if scope != usize::MAX && reversed(scope) { -1 } else { 1 }, true),
+            }
+        }
+        c.apply(scope, st, 1);
+        c.apply(scope, st, 2);
+        c.path.push(node);
+        true
+    }
+
+    /// The text that generated content stands for, where the builder is now.
+    fn content_text(&self, node: NodeId, st: &Style, items: &[ContentItem]) -> String {
+        let mut text = String::new();
+        let mut c = self.counters.borrow_mut();
+        for item in items {
+            match item {
+                ContentItem::Str(s) => text.push_str(s),
+                ContentItem::Attr(a) => text.push_str(self.dom.element(node).and_then(|e| e.attr(a)).unwrap_or("")),
+                ContentItem::Counter(name, ty) => text.push_str(&numeral(c.top(name), *ty)),
+                ContentItem::Counters(name, between, ty) => match c.live.get(name).filter(|s| !s.is_empty()) {
+                    Some(all) => text.push_str(&all.iter().map(|k| numeral(k.1, *ty)).collect::<Vec<_>>().join(between)),
+                    None => text.push_str(&numeral(0, *ty)),
+                },
+                // Quotations inside quotations get the next marks; past the last pair, the last one goes on.
+                ContentItem::Quote(open, shown) => {
+                    if !*open {
+                        // A closing mark with no quotation open shows nothing.
+                        if c.quotes == 0 {
+                            continue;
                         }
-                        if c == node {
-                            break;
+                        c.quotes -= 1;
+                    }
+                    if *shown {
+                        match st.quotes.as_deref() {
+                            None => text.push(match (c.quotes == 0, *open) {
+                                (true, true) => '\u{201C}',
+                                (true, false) => '\u{201D}',
+                                (false, true) => '\u{2018}',
+                                (false, false) => '\u{2019}',
+                            }),
+                            Some(pairs) => {
+                                if let Some((a, b)) = pairs.get(c.quotes).or(pairs.last()) {
+                                    text.push_str(if *open { a } else { b });
+                                }
+                            }
                         }
-                        n += 1;
+                    }
+                    if *open {
+                        c.quotes += 1;
                     }
                 }
-                let u = n.max(0) as usize;
-                let s = match t {
-                    ListType::LowerAlpha if u > 0 => alpha(u, false),
-                    ListType::UpperAlpha if u > 0 => alpha(u, true),
-                    ListType::LowerRoman if u > 0 => roman(u, false),
-                    ListType::UpperRoman if u > 0 => roman(u, true),
-                    _ => n.to_string(),
-                };
-                format!("{s}.")
+                ContentItem::Image(_) => {}
             }
-        })
+        }
+        text
+    }
+
+    /// The marker of a list item, the builder having just entered it, and the style `::marker` gives it.
+    fn marker_text(&self, node: NodeId, st: &Style) -> Option<(String, Option<Rc<Style>>)> {
+        let own = self.styles.more.get(&(node, PseudoEl::Marker)).cloned();
+        if let Some(items) = own.as_ref().and_then(|m| m.content.clone()) {
+            return Some((self.content_text(node, own.as_deref().unwrap_or(st), &items), own));
+        }
+        let n = self.counters.borrow().top("list-item");
+        Some((match st.list_style_type {
+            ListType::None => return None,
+            t @ (ListType::Disc | ListType::Circle | ListType::Square) => numeral(n, t),
+            t => format!("{}.", numeral(n, t)),
+        }, own))
     }
 
     fn build(&self, node: NodeId) -> Vec<LBox> {
+        let entered = self.enter(node);
+        let out = self.build_in(node);
+        if entered {
+            self.counters.borrow_mut().leave(node);
+        }
+        out
+    }
+
+    fn build_in(&self, node: NodeId) -> Vec<LBox> {
         let dom = self.dom;
         match &dom.nodes[node].data {
             NodeData::Text(t) => {
@@ -798,7 +977,7 @@ impl<'a> Builder<'a> {
                                     Some(v) if ty == "password" => "\u{2022}".repeat(v.chars().count()),
                                     Some(v) => v.to_string(),
                                     None => {
-                                        inner.color = Color::rgb(117, 117, 117);
+                                        inner = self.placeholder(node, &st);
                                         e.attr("placeholder").unwrap_or("").to_string()
                                     }
                                 };
@@ -833,8 +1012,12 @@ impl<'a> Builder<'a> {
                             s.overflow = Overflow::Hidden;
                         });
                         let mut b = LBox::new(sized, Some(node), Kind::Block);
-                        let inner = Rc::new(Style::inherit(&st));
-                        b.children.push(self.text_box(&inner, Some(node), &crate::forms::value(dom, node)));
+                        let value = if dom.ui.focus == Some(node) { crate::forms::raw(dom, node) } else { crate::forms::value(dom, node) };
+                        let (inner, shown) = match e.attr("placeholder") {
+                            Some(p) if value.is_empty() => (self.placeholder(node, &st), p.to_string()),
+                            _ => (Style::inherit(&st), value),
+                        };
+                        b.children.push(self.text_box(&Rc::new(inner), Some(node), &shown));
                         b
                     }
                     // display: contents — the element has no box; its children stand in its place.
@@ -855,6 +1038,8 @@ impl<'a> Builder<'a> {
                         let kind = if st.display == Display::Inline { Kind::Inline } else { Kind::Block };
                         let mut b = LBox::new(st.clone(), Some(node), kind);
                         b.middle = tag == "button" && e.ns.is_none();
+                        // Its number is the one it has now, before the lists inside it count.
+                        let marker = if st.display == Display::ListItem { self.marker_text(node, &st) } else { None };
                         if let Some(ps) = self.styles.before.get(&node) {
                             b.children.extend(self.pseudo(node, ps));
                         }
@@ -870,14 +1055,13 @@ impl<'a> Builder<'a> {
                         if let Some(ps) = self.styles.after.get(&node) {
                             b.children.extend(self.pseudo(node, ps));
                         }
-                        if st.display == Display::ListItem {
-                            if let Some(m) = self.marker_text(node, &st) {
-                                if st.list_style_inside {
-                                    let inner = Rc::new(Style::inherit(&st));
-                                    b.children.insert(0, self.text_box(&inner, Some(node), &format!("{m} ")));
-                                } else {
-                                    b.marker = Some(m);
-                                }
+                        if let Some((m, own)) = marker {
+                            if st.list_style_inside {
+                                let inner = Rc::new(Style::inherit(own.as_deref().unwrap_or(&st)));
+                                b.children.insert(0, self.text_box(&inner, Some(node), &format!("{m} ")));
+                            } else {
+                                b.marker = Some(m);
+                                b.marker_style = own;
                             }
                         }
                         if matches!(tag, "col" | "colgroup") {
@@ -891,25 +1075,111 @@ impl<'a> Builder<'a> {
                     }
                 };
                 self.fixup(&mut b);
+                if !self.styles.more.is_empty() {
+                    if let Some(fl) = self.styles.more.get(&(node, PseudoEl::FirstLetter)) {
+                        self.first_letter(&mut b, node, fl);
+                    }
+                    if let Some(fl) = self.styles.more.get(&(node, PseudoEl::FirstLine)) {
+                        Self::first_line(&mut b, fl);
+                    }
+                }
                 vec![b]
             }
             _ => Vec::new(),
         }
     }
 
-    fn pseudo(&self, node: NodeId, ps: &Rc<Style>) -> Vec<LBox> {
-        let mut text = String::new();
-        for item in ps.content.as_deref().unwrap_or(&[]) {
-            match item {
-                ContentItem::Str(s) => text.push_str(s),
-                ContentItem::Attr(a) => text.push_str(self.dom.element(node).and_then(|e| e.attr(a)).unwrap_or("")),
+    /// Put the first letter of the text in `b` in a box of its own, styled by `::first-letter`.
+    /// True once the search is over: the letter is found, or something else comes first.
+    fn first_letter(&self, b: &mut LBox, node: NodeId, fl: &Rc<Style>) -> bool {
+        for i in 0..b.children.len() {
+            let c = &mut b.children[i];
+            if c.out_of_flow() {
+                continue;
             }
+            match &c.kind {
+                Kind::Text(t) if t.trim().is_empty() => continue,
+                Kind::Text(t) => {
+                    let mark = |ch: char| ch.is_ascii_punctuation() || "\u{201C}\u{201D}\u{2018}\u{2019}\u{AB}\u{BB}\u{2026}\u{2014}\u{2013}\u{BF}\u{A1}".contains(ch);
+                    let lead = t.len() - t.trim_start().len();
+                    let mut chars = t[lead..].char_indices().peekable();
+                    let mut end = lead;
+                    while let Some(&(at, ch)) = chars.peek().filter(|p| mark(p.1)) {
+                        end = lead + at + ch.len_utf8();
+                        chars.next();
+                    }
+                    if let Some((at, ch)) = chars.next().filter(|p| !p.1.is_whitespace()) {
+                        end = lead + at + ch.len_utf8();
+                        while let Some(&(at, ch)) = chars.peek().filter(|p| mark(p.1)) {
+                            end = lead + at + ch.len_utf8();
+                            chars.next();
+                        }
+                    }
+                    if end == lead {
+                        return true;
+                    }
+                    let (before, letter, after) = (t[..lead].to_string(), t[lead..end].to_string(), t[end..].to_string());
+                    let (st, text_node) = (c.style.clone(), c.node);
+                    let kind = if fl.display == Display::Inline { Kind::Inline } else { Kind::Block };
+                    let mut own = LBox::new(fl.clone(), Some(node), kind);
+                    own.children.push(self.text_box(&Rc::new(Style::inherit(fl)), text_node, &letter));
+                    self.fixup(&mut own);
+                    let mut put = Vec::new();
+                    if !before.is_empty() {
+                        put.push(self.text_box(&st, text_node, &before));
+                    }
+                    put.push(own);
+                    if !after.is_empty() {
+                        put.push(self.text_box(&st, text_node, &after));
+                    }
+                    b.children.splice(i..=i, put);
+                    return true;
+                }
+                Kind::Inline => {
+                    if self.first_letter(c, node, fl) {
+                        return true;
+                    }
+                }
+                Kind::Block if matches!(c.style.display, Display::Block | Display::ListItem) && c.marker.is_none() => {
+                    if self.first_letter(c, node, fl) {
+                        return true;
+                    }
+                }
+                _ => return true,
+            }
+        }
+        false
+    }
+
+    /// Tell the box whose lines come first in `b` what `::first-line` says.
+    fn first_line(b: &mut LBox, fl: &Rc<Style>) {
+        if b.inline_content() {
+            b.first_line.get_or_insert_with(|| fl.clone());
+        } else if let Some(c) = b.children.iter_mut().find(|c| !c.out_of_flow()) {
+            if matches!(c.kind, Kind::Block) && matches!(c.style.display, Display::Block | Display::ListItem) {
+                Self::first_line(c, fl);
+            }
+        }
+    }
+
+    fn pseudo(&self, node: NodeId, ps: &Rc<Style>) -> Vec<LBox> {
+        for which in 0..3 {
+            self.counters.borrow_mut().apply(node, ps, which);
         }
         let kind = if ps.display == Display::Inline { Kind::Inline } else { Kind::Block };
         let mut b = LBox::new(ps.clone(), Some(node), kind);
-        if !text.is_empty() {
-            let inner = Rc::new(Style::inherit(ps));
-            b.children.push(self.text_box(&inner, Some(node), &text));
+        let inner = Rc::new(Style::inherit(ps));
+        // Text between pictures goes in boxes of its own.
+        for run in ps.content.as_deref().unwrap_or(&[]).chunk_by(|a, b| !matches!(a, ContentItem::Image(_)) && !matches!(b, ContentItem::Image(_))) {
+            if let [ContentItem::Image(u)] = run {
+                let img = self.pictures.get(u).cloned().flatten();
+                b.children.push(LBox::new(inner.clone(), Some(node), Kind::Replaced(Replaced::Image(img))));
+                continue;
+            }
+            let text = self.content_text(node, ps, run);
+            if !text.is_empty() {
+                b.children.push(self.text_box(&inner, Some(node), &text));
+            }
         }
         self.fixup(&mut b);
         vec![b]
@@ -2380,21 +2650,50 @@ impl<'a> Lay<'a> {
             shift: 0.0,
         };
         self.new_band(&mut ifc, fl);
+        // The styles of text on the first line, by the style it has on the others.
+        let first_line = b.first_line.clone();
+        let mut firsts: Vec<(Rc<Style>, Rc<Style>)> = Vec::new();
 
         for item in items {
             match item {
-                Item::Text(t, ts, node) => {
-                    let font = self.font_for(&ts);
-                    let m = self.metrics(&ts);
-                    let ws = ts.white_space;
+                Item::Text(t, plain, node) => {
+                    let ws = plain.white_space;
                     let wrap = !matches!(ws, WhiteSpace::Nowrap | WhiteSpace::Pre);
-                    let text = transform(&t, ts.text_transform);
-                    let sw = self.fonts.advance(font, ts.font_size, ' ') + ts.word_spacing + ts.letter_spacing;
+                    let text = transform(&t, plain.text_transform);
+                    let dress = |me: &mut Self, ts: &Rc<Style>| {
+                        let font = me.font_for(ts);
+                        (ts.clone(), font, me.metrics(ts), me.fonts.advance(font, ts.font_size, ' ') + ts.word_spacing + ts.letter_spacing)
+                    };
+                    let usual = dress(self, &plain);
+                    // What the first line changes, where the text has it from the block and not from an element of its own.
+                    let special = first_line.as_ref().filter(|_| ifc.lines.is_empty()).map(|fls| {
+                        let found = firsts.iter().find(|f| Rc::ptr_eq(&f.0, &plain)).map(|f| f.1.clone());
+                        let ts = found.unwrap_or_else(|| {
+                            let mut s = (*plain).clone();
+                            macro_rules! take {
+                                ($($f:ident),*) => { $(if s.$f == st.$f { s.$f = fls.$f.clone(); })* };
+                            }
+                            take!(color, font_family, font_size, font_weight, italic, line_height, letter_spacing, word_spacing, text_decoration);
+                            let s = Rc::new(s);
+                            firsts.push((plain.clone(), s.clone()));
+                            s
+                        });
+                        dress(self, &ts)
+                    });
                     for seg in segments(&text, ws) {
+                        let (mut ts, mut font, mut m, sw) = match &special {
+                            Some(s) if ifc.lines.is_empty() => s.clone(),
+                            _ => usual.clone(),
+                        };
                         match seg {
                             Seg::Word(w) => {
-                                let ww = self.text_width(&ts, font, w);
+                                let mut ww = self.text_width(&ts, font, w);
                                 self.make_room(&mut ifc, fl, ww, wrap);
+                                // A word that did not fit the first line is not part of it.
+                                if special.is_some() && !ifc.lines.is_empty() && !Rc::ptr_eq(&ts, &usual.0) {
+                                    (ts, font, m, _) = usual.clone();
+                                    ww = self.text_width(&ts, font, w);
+                                }
                                 self.push_text(&mut ifc, w, ww, &ts, node, font, m);
                                 ifc.last_space = false;
                                 ifc.trail_w = 0.0;

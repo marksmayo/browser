@@ -739,7 +739,7 @@ fn transitions_and_animations_take_their_time() {
         document.addEventListener(t,e=>{log.push(t+':'+e.target.id+':'+(e.propertyName||e.animationName)+':'+e.elapsedTime);document.title=log.join(' ')})</script>");
     let near = |a: f32, b: f32| assert!((a - b).abs() < 1.0, "{a} is not near {b}");
     let look = |p: &mut Hands, secs: u64| {
-        p.page.born -= std::time::Duration::from_secs(secs);
+        p.page.ahead += std::time::Duration::from_secs(secs);
         p.page.animate(&mut p.net, &mut p.fonts);
         p.page.layout(&mut p.net, &mut p.fonts, 800.0, 600.0);
         let st = |id: &str| p.page.styles.as_ref().unwrap().styles[p.id(id)].clone().unwrap();
@@ -774,7 +774,7 @@ fn scripts_animate_elements() {
         var a=document.getElementById('a').animate({marginLeft:['0px','100px'],opacity:[0,1]},{duration:1000000,fill:'forwards',iterations:2,direction:'alternate'});\
         var b=document.getElementById('b').animate([{width:'100px'},{width:'200px',offset:0.25},{width:'0px'}],1000000);b.pause();b.currentTime=125000;</script>");
     let look = |p: &mut Hands, secs: u64| {
-        p.page.born -= std::time::Duration::from_secs(secs);
+        p.page.ahead += std::time::Duration::from_secs(secs);
         p.page.layout(&mut p.net, &mut p.fonts, 800.0, 600.0);
         p.page.animate(&mut p.net, &mut p.fonts);
         p.page.layout(&mut p.net, &mut p.fonts, 800.0, 600.0);
@@ -1388,4 +1388,322 @@ fn has_keeps_up_with_changes() {
     assert_eq!(look("$('l').dataset.other = 'long text'").rsplit_once(' ').unwrap().1.parse::<f32>().unwrap(), width);
     assert!(look("$('l').dataset.l = 'abababababab'").rsplit_once(' ').unwrap().1.parse::<f32>().unwrap() > width * 3.0);
     assert_eq!(p.eval("[btoa('hi\\xff'), atob(' aGn/ '), (() => { try { atob('a'); } catch (e) { return e.name; } })(), (() => { try { btoa('\\u0100'); } catch (e) { return e.name; } })()].join()"), "aGn/,hi\u{ff},InvalidCharacterError,InvalidCharacterError");
+}
+
+/// All the text of a box in the order it is read, each marker in brackets before its item's.
+fn told(b: &LBox, out: &mut String) {
+    if let Some(m) = &b.marker {
+        out.push_str(&format!("[{m}]"));
+    }
+    for l in &b.lines {
+        for f in &l.frags {
+            match &f.kind {
+                FragKind::Text { text, .. } => out.push_str(text),
+                FragKind::Atomic(a) => told(a, out),
+                _ => {}
+            }
+        }
+    }
+    for c in &b.children {
+        out.push(' ');
+        told(c, out);
+    }
+}
+
+fn tell(html: &str) -> String {
+    let page = load(html);
+    let mut s = String::new();
+    told(page.root.as_ref().unwrap(), &mut s);
+    s.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+#[test]
+fn counters_count() {
+    // A counter starts again at each reset, and one inside another is a counter of its own.
+    assert_eq!(
+        tell("<style>body { counter-reset: h } h2 { counter-reset: s; counter-increment: h } h2::before { content: counter(h) '. ' } \
+              p::before { counter-increment: s; content: counter(h) '.' counter(s, lower-alpha) ' ' }</style>\
+              <h2>A</h2><p>x</p><p>y</p><h2>B</h2><p>z</p>"),
+        "1. A 1.a x 1.b y 2. B 2.a z"
+    );
+    assert_eq!(
+        tell("<style>div { counter-reset: n } b { display: block } b::before { counter-increment: n; content: counters(n, '.') ' ' }</style>\
+              <div><b>a</b><b>b<div><b>c</b><b>d</b></div></b><b>e</b></div>"),
+        "1 a 2 b 2.1 c 2.2 d 3 e"
+    );
+    // What is not shown does not count; a counter never reset starts where it is first used.
+    assert_eq!(
+        tell("<style>i { counter-increment: k 2 } i::after { content: counter(k, upper-roman) } .off { display: none } u { counter-set: k 10 }</style>\
+              <p><i>a</i><i class=off>b</i><i>c</i><u></u><i>d</i></p>"),
+        "aIIcIVdXII"
+    );
+    assert_eq!(tell("<p><q>one <q>two</q></q></p>"), "\u{201C}one \u{2018}two\u{2019}\u{201D}");
+    assert_eq!(tell("<style>s::before { content: open-quote } s::after { content: close-quote }</style><s>one <s>two</s></s>"), "\u{201C}one \u{2018}two\u{2019}\u{201D}");
+    // The page's own marks, by depth; the last pair goes on for deeper ones, and a mark may be left out.
+    assert_eq!(tell("<style>p { quotes: '<' '>' '(' ')' }</style><p><q>a <q>b <q>c</q></q></q></p>"), "<a (b (c))>");
+    assert_eq!(tell("<style>q { quotes: none }</style><p><q>a</q></p>"), "a");
+    assert_eq!(tell("<style>i::before { content: no-open-quote } i::after { content: no-close-quote }</style><p><i>a <q>b</q></i> <q>c</q></p>"), "a \u{2018}b\u{2019} \u{201C}c\u{201D}");
+    let page = load("<style>p { quotes: '<<' '>>' }</style><p>");
+    let st = page.styles.as_ref().unwrap().styles[page.dom.find_tag("p").unwrap()].clone().unwrap();
+    assert_eq!(crate::computed::value(&st, "quotes", &mut || None).as_deref(), Some("\"<<\" \">>\""));
+    let page = load("<p id=p style='counter-reset: a b 3; counter-increment: a'>");
+    let p = page.dom.find_tag("p").unwrap();
+    let st = page.styles.as_ref().unwrap().styles[p].clone().unwrap();
+    let value = |prop: &str| crate::computed::value(&st, prop, &mut || None);
+    assert_eq!(value("counter-reset").as_deref(), Some("a 0 b 3"));
+    assert_eq!(value("counter-increment").as_deref(), Some("a 1"));
+    assert_eq!(value("counter-set").as_deref(), Some("none"));
+}
+
+#[test]
+fn lists_number_their_items() {
+    assert_eq!(tell("<ol><li>a<li>b<ol type=a><li>c</ol><li>d</ol>"), "[1.]a [2.] b [a.]c [3.]d");
+    assert_eq!(tell("<ol start=5><li>a<li value=9>b<li>c</ol>"), "[5.]a [9.]b [10.]c");
+    assert_eq!(tell("<ol reversed><li>a<li>b<li>c</ol>"), "[3.]a [2.]b [1.]c");
+    assert_eq!(tell("<ol style='list-style-type: lower-greek'><li>a<li>b</ol>"), "[α.]a [β.]b");
+    assert_eq!(tell("<ol style='list-style-type: decimal-leading-zero'><li>a</ol>"), "[01.]a");
+    // The list's counter has a name, and other elements may be items.
+    assert_eq!(
+        tell("<style>div { display: list-item; list-style-type: decimal } li::after { content: ' is ' counter(list-item) }</style>\
+              <ol style='counter-reset: list-item 6'><li>a</li><div>b</div><li style='counter-increment: list-item 10'>c</ol>"),
+        "[7.]a is 7 [8.]b [18.]c is 18"
+    );
+}
+
+#[test]
+fn markers_and_placeholders_have_styles() {
+    let page = load(
+        "<style>li::marker { color: #f00; font-size: 40px } #b::marker { content: '>' } input::placeholder { color: #00f } </style>\
+         <ul><li id=a>a<li id=b>b</ul><input id=i placeholder=hint><input id=j placeholder=hint class=plain><textarea id=t placeholder=more></textarea>",
+    );
+    let root = page.root.as_ref().unwrap();
+    let a = find(root, &page.dom, "a").unwrap();
+    let ms = a.marker_style.as_ref().unwrap();
+    assert_eq!((ms.color, ms.font_size), (Color::rgb(255, 0, 0), 40.0));
+    assert_eq!(a.style.color, Color::rgb(0, 0, 0));
+    assert_eq!(find(root, &page.dom, "b").unwrap().marker.as_deref(), Some(">"));
+    let hint = |id: &str| {
+        let b = find(root, &page.dom, id).unwrap();
+        let mut s = String::new();
+        told(b, &mut s);
+        let mut color = None;
+        fn first(b: &LBox, color: &mut Option<Color>) {
+            for l in &b.lines {
+                for f in &l.frags {
+                    if matches!(f.kind, FragKind::Text { .. }) {
+                        color.get_or_insert(f.style.color);
+                    }
+                }
+            }
+            b.children.iter().for_each(|c| first(c, color));
+        }
+        first(b, &mut color);
+        (s, color.unwrap())
+    };
+    assert_eq!(hint("i"), ("hint".to_string(), Color::rgb(0, 0, 255)));
+    assert_eq!(hint("t"), ("more".to_string(), Color::rgb(117, 117, 117)));
+}
+
+#[test]
+fn event_streams_are_heard_as_they_come() {
+    use std::io::{Read, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let streams = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let Ok(mut stream) = stream else { return };
+            let streams = streams.clone();
+            std::thread::spawn(move || {
+                let mut buf = [0u8; 8192];
+                let n = stream.read(&mut buf).unwrap_or(0);
+                let head = String::from_utf8_lossy(&buf[..n]).to_string();
+                let pause = || std::thread::sleep(std::time::Duration::from_millis(30));
+                match head.split(' ').nth(1).unwrap_or("/") {
+                    "/" => drop(stream.write_all(reply("200 OK", "Content-Type: text/html\r\n", "<!DOCTYPE html><title>-</title><script>var log=[];const say=x=>{log.push(x);document.title=log.join('|')}</script>").as_bytes())),
+                    "/plain" => drop(stream.write_all(reply("200 OK", "Content-Type: text/plain\r\n", "data: x\n\n").as_bytes())),
+                    // The first time in chunks, with a name, an identity and a line that ends in two ways, cut off in the middle of an event.
+                    _ if streams.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 0 => {
+                        let _ = stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nTransfer-Encoding: chunked\r\n\r\n");
+                        for part in ["retry: 20\n\n: a comment\nid: 7\nevent: ti", "ck\ndata: one\r", "\ndata:two\n\ndata: lost", ""] {
+                            let _ = write!(stream, "{:x}\r\n{part}\r\n", part.len());
+                            let _ = stream.flush();
+                            pause();
+                        }
+                    }
+                    // Then plainly, with a letter that arrives in two pieces, and the stream left open.
+                    _ => {
+                        let last = head.lines().find_map(|l| l.strip_prefix("Last-Event-ID: ")).unwrap_or("-").to_string();
+                        let _ = stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream; charset=utf-8\r\n\r\n");
+                        let text = format!("data: again \u{e9} {last}\r\n\r\n").into_bytes();
+                        let cut = text.iter().position(|&b| b == 0xC3).unwrap() + 1;
+                        let _ = stream.write_all(&text[..cut]);
+                        let _ = stream.flush();
+                        pause();
+                        let _ = stream.write_all(&text[cut..]);
+                        std::thread::sleep(std::time::Duration::from_secs(3));
+                    }
+                }
+            });
+        }
+    });
+    let mut p = Hands::at(Url::parse(&format!("http://127.0.0.1:{port}/")).unwrap());
+    p.page.js_eval(
+        "const es=new EventSource('/stream');say([es.readyState,es.withCredentials,EventSource.OPEN,new URL(es.url).pathname].join());es.onopen=()=>say('open'+es.readyState);\
+         es.addEventListener('tick',e=>say('tick:'+e.data.replace('\\n','+')+':'+e.lastEventId));es.onerror=()=>say('error'+es.readyState);\
+         es.onmessage=e=>{say(e.data+':'+e.lastEventId+':'+(e.origin===location.origin));es.close();say('state'+es.readyState);const no=new EventSource('/plain');no.onerror=()=>say('refused'+no.readyState)}",
+        &mut p.net,
+        &mut p.fonts,
+    );
+    let title = |p: &Hands| p.page.dom.text_content(p.page.dom.find_tag("title").unwrap());
+    for _ in 0..600 {
+        p.page.pump(&mut p.net, &mut p.fonts, 0.0, 800.0, 600.0);
+        if title(&p).contains("refused") {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    assert_eq!(title(&p), "0,false,1,/stream|open1|tick:one+two:7|error0|open1|again \u{e9} 7:7:true|state2|refused2");
+}
+
+#[test]
+fn media_rules_follow_the_window() {
+    let mut p = Hands::on(
+        "<!DOCTYPE html><title>-</title><style>#p { color: #00f } @media (max-width: 500px) { #p { color: #f00 } @media (min-height: 700px) { #p { width: 50px } } }\
+         @media (min-width: 501px) { #p { width: 123px } @keyframes k { to { top: 0 } } } @media print { @keyframes never { to { top: 0 } } }</style>\
+         <style media='(max-width: 450px)'>#q { color: #0f0 }</style><p id=p>x</p><p id=q>y</p>\
+         <script>const m = matchMedia('(max-width: 500px)'), log = [m.matches]; m.addEventListener('change', (e) => { log.push(e.matches + '/' + m.matches + '/' + innerWidth); document.title = log.join(' '); });</script>",
+    );
+    let look = |p: &mut Hands, vw: f32, vh: f32| {
+        p.page.pump(&mut p.net, &mut p.fonts, 0.0, vw, vh);
+        p.page.layout(&mut p.net, &mut p.fonts, vw, vh);
+        let b = find(p.page.root.as_ref().unwrap(), &p.page.dom, "p").unwrap();
+        (b.style.color, b.w)
+    };
+    let q = |p: &Hands| find(p.page.root.as_ref().unwrap(), &p.page.dom, "q").unwrap().style.color;
+    assert_eq!(look(&mut p, 800.0, 600.0), (Color::rgb(0, 0, 255), 123.0));
+    assert_eq!(q(&p), Color::rgb(0, 0, 0));
+    assert_eq!(look(&mut p, 400.0, 600.0), (Color::rgb(255, 0, 0), 384.0));
+    assert_eq!(q(&p), Color::rgb(0, 255, 0));
+    assert_eq!(look(&mut p, 400.0, 700.0), (Color::rgb(255, 0, 0), 50.0));
+    assert_eq!(look(&mut p, 900.0, 700.0), (Color::rgb(0, 0, 255), 123.0));
+    assert_eq!(p.page.dom.text_content(p.page.dom.find_tag("title").unwrap()), "false true/true/400 false/false/900");
+    // What is not a style rule is settled when the sheet is read.
+    let sheet = css::parse_stylesheet("@media print { @keyframes a { to { top: 0 } } p { top: 0 } } @media screen { @keyframes b { to { top: 0 } } }");
+    assert_eq!(sheet.keyframes.iter().map(|k| k.0.as_str()).collect::<Vec<_>>(), ["b"]);
+    assert_eq!((sheet.rules.len(), sheet.rules[0].media_holds()), (1, false));
+}
+
+#[test]
+fn pictures_are_generated_content() {
+    let page = load("<style>p::before { content: url(\"data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' width='40' height='30'></svg>\") 'x' }</style><p id=p>y</p>");
+    fn pictures(b: &LBox, out: &mut Vec<(f32, f32)>) {
+        if matches!(b.kind, crate::layout::Kind::Replaced(crate::layout::Replaced::Image(Some(_)))) {
+            out.push((b.w, b.h));
+        }
+        for l in &b.lines {
+            for f in &l.frags {
+                if let FragKind::Atomic(a) = &f.kind {
+                    pictures(a, out);
+                }
+            }
+        }
+        b.children.iter().for_each(|c| pictures(c, out));
+    }
+    let mut found = Vec::new();
+    pictures(page.root.as_ref().unwrap(), &mut found);
+    assert_eq!(found, [(40.0, 30.0)]);
+    let mut s = String::new();
+    told(page.root.as_ref().unwrap(), &mut s);
+    assert_eq!(s.trim(), "xy");
+    let st = page.styles.as_ref().unwrap().before.values().next().unwrap().clone();
+    assert!(crate::computed::value(&st, "content", &mut || None).unwrap().starts_with("url(\"data:image/svg+xml,"));
+}
+
+#[test]
+fn first_letters_and_first_lines_have_styles() {
+    // Every piece of text with the size it is drawn at and its line, in order.
+    fn pieces(b: &LBox, out: &mut Vec<(String, f32, i32)>) {
+        for l in &b.lines {
+            for f in &l.frags {
+                match &f.kind {
+                    FragKind::Text { text, .. } => out.push((text.trim().to_string(), f.style.font_size, f.y as i32)),
+                    FragKind::Atomic(a) => pieces(a, out),
+                    _ => {}
+                }
+            }
+        }
+        b.children.iter().for_each(|c| pieces(c, out));
+    }
+    let said = |html: &str| {
+        let page = load(html);
+        let mut out = Vec::new();
+        pieces(page.root.as_ref().unwrap(), &mut out);
+        out
+    };
+    // The letter takes the punctuation around it, and may be inside an element.
+    let got = said("<style>body { margin: 0; font-size: 10px } p::first-letter { font-size: 30px; color: red }</style><p> <b>\u{201C}Once</b> upon</p>");
+    assert_eq!(got.iter().map(|g| (g.0.as_str(), g.1)).collect::<Vec<_>>(), [("\u{201C}O", 30.0), ("nce", 10.0), ("upon", 10.0)]);
+    // A letter that floats is a box of its own, with the lines beside it.
+    let got = said("<style>body { margin: 0; font-size: 10px } p { margin: 0 } p::first-letter { float: left; font-size: 30px }</style><p>Drop</p>");
+    assert!(got.contains(&("D".to_string(), 30.0, 0)) && got.iter().any(|g| g.0 == "rop" && g.1 == 10.0), "{got:?}");
+    // Nothing but the first line is changed, and a word that does not fit it keeps its own size.
+    let got = said("<style>body { margin: 0; font: 10px/20px monospace } div { width: 100px } div::first-line { font-size: 20px; color: red } i { font-size: 5px }</style>\
+                    <div>aaaa <i>b</i> cccccc dd</div>");
+    let lines: Vec<i32> = got.iter().map(|g| g.2).collect();
+    assert!(lines.first() < lines.last(), "{got:?}");
+    for g in &got {
+        let want = match (g.0.as_str(), g.2 == lines[0]) {
+            ("b", _) => 5.0,
+            (_, true) => 20.0,
+            (_, false) => 10.0,
+        };
+        assert_eq!(g.1, want, "{got:?}");
+    }
+    assert!(got.iter().any(|g| g.0.contains("cccccc") && g.2 > lines[0]), "{got:?}");
+    // The first line of a block is the first line of the first block inside it.
+    let got = said("<style>body { font-size: 10px } section::first-line { font-size: 20px }</style><section><p>one<br>two</p><p>three</p></section>");
+    assert_eq!(got.iter().map(|g| (g.0.as_str(), g.1)).collect::<Vec<_>>(), [("one", 20.0), ("two", 10.0), ("three", 10.0)]);
+}
+
+#[test]
+fn links_gone_to_are_visited() {
+    fn answer(_: &str, path: &str) -> String {
+        match path {
+            "/" => reply("200 OK", "Content-Type: text/html\r\n", "<!DOCTYPE html><style>a:visited { background: #010203 } :link { background: #040506 }</style>\
+                          <a id=b href=/b>b</a> <a id=c href='/c'>c</a> <a id=n>n</a><script>document.title = getComputedStyle(b).color + getComputedStyle(c).color + document.querySelectorAll(':visited').length + document.querySelectorAll(':any-link').length</script>"),
+            _ => reply("200 OK", "Content-Type: text/html\r\n", "<!DOCTYPE html><p>here</p>"),
+        }
+    }
+    let colours = |page: &Page| {
+        ["b", "c", "n"].map(|id| {
+            let n = page.dom.descendants(Dom::ROOT).into_iter().find(|&n| page.dom.element(n).is_some_and(|e| e.id.as_deref() == Some(id))).unwrap();
+            let st = page.styles.as_ref().unwrap().styles[n].clone().unwrap();
+            (st.color, st.background_color)
+        })
+    };
+    let (blue, purple, black) = (Color::rgb(0, 0, 0xEE), Color::rgb(0x55, 0x1A, 0x8B), Color::rgb(0, 0, 0));
+    let (seen, fresh) = (Color::rgb(1, 2, 3), Color::rgb(4, 5, 6));
+    let one = talk(answer);
+    let (mut net, mut fonts) = (Net::default(), Fonts::new());
+    let page = Page::load(&one, &mut net, &mut fonts, 800.0, 600.0);
+    assert_eq!(colours(&page).map(|c| c.0), [blue, blue, black]);
+    assert_eq!(colours(&page).map(|c| c.1.a > 0), [true, true, false]);
+    // A page of the site that has been shown is visited; scripts are told the same as the eye.
+    Page::load(&one.join("/b").unwrap(), &mut net, &mut fonts, 800.0, 600.0);
+    let page = Page::load(&one, &mut net, &mut fonts, 800.0, 600.0);
+    assert_eq!(colours(&page), [(purple, seen), (blue, fresh), (black, Color::TRANSPARENT)]);
+    assert_eq!(page.dom.text_content(page.dom.find_tag("title").unwrap()), "rgb(85, 26, 139)rgb(0, 0, 238)12");
+    // Another site is not told what was seen elsewhere, only what was gone to from its own pages.
+    fn other(_: &str, path: &str) -> String {
+        let to = path.trim_start_matches('/');
+        reply("200 OK", "Content-Type: text/html\r\n", &format!("<!DOCTYPE html><a id=b href='http://127.0.0.1:{to}/b'>b</a> <a id=c href='http://127.0.0.1:{to}/c'>c</a> <a id=n>n</a>"))
+    }
+    let two = talk(other).join(&one.port().unwrap().to_string()).unwrap();
+    let mut net = Net::default();
+    let page = Page::load(&two, &mut net, &mut fonts, 800.0, 600.0);
+    assert_eq!(colours(&page).map(|c| c.0), [blue, blue, black]);
+    Page::load(&one.join("/c").unwrap(), &mut net, &mut fonts, 800.0, 600.0);
+    let page = Page::load(&two, &mut net, &mut fonts, 800.0, 600.0);
+    assert_eq!(colours(&page).map(|c| c.0), [blue, purple, black]);
 }

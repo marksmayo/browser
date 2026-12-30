@@ -108,6 +108,10 @@ pub struct Style {
     pub list_style_type: ListType,
     pub list_style_inside: bool,
     pub content: Option<Rc<[ContentItem]>>,
+    /// `counter-reset`, `counter-increment` and `counter-set`.
+    pub counters: [Option<Rc<[(String, i32)]>>; 3],
+    /// The marks of quotations, outermost first; `None` is the browser's own choice.
+    pub quotes: Option<Rc<[(String, String)]>>,
     pub border_collapse: bool,
     /// Across and down.
     pub border_spacing: (f32, f32),
@@ -229,6 +233,8 @@ impl Style {
             list_style_type: ListType::Disc,
             list_style_inside: false,
             content: None,
+            counters: [None, None, None],
+            quotes: None,
             border_collapse: false,
             border_spacing: (0.0, 0.0),
             caption_below: false,
@@ -299,6 +305,7 @@ impl Style {
             cursor: parent.cursor,
             list_style_type: parent.list_style_type,
             list_style_inside: parent.list_style_inside,
+            quotes: parent.quotes.clone(),
             border_collapse: parent.border_collapse,
             border_spacing: parent.border_spacing,
             caption_below: parent.caption_below,
@@ -478,6 +485,10 @@ pub fn copy_prop(st: &mut Style, from: &Style, prop: Prop) {
         ListStyleType => st.list_style_type = from.list_style_type,
         ListStyleInside => st.list_style_inside = from.list_style_inside,
         Content => st.content = from.content.clone(),
+        CounterReset => st.counters[0] = from.counters[0].clone(),
+        CounterIncrement => st.counters[1] = from.counters[1].clone(),
+        CounterSet => st.counters[2] = from.counters[2].clone(),
+        Quotes => st.quotes = from.quotes.clone(),
         BorderCollapse => st.border_collapse = from.border_collapse,
         BorderSpacing => st.border_spacing.0 = from.border_spacing.0,
         BorderSpacingDown => st.border_spacing.1 = from.border_spacing.1,
@@ -750,6 +761,10 @@ fn apply(st: &mut Style, parent: &Style, prop: Prop, val: &Val, cx: &Ctx) {
         (P::ListStyleType, Val::ListType(l)) => st.list_style_type = *l,
         (P::ListStyleInside, Val::Bool(b)) => st.list_style_inside = *b,
         (P::Content, Val::Content(c)) => st.content = c.clone(),
+        (P::CounterReset, Val::Counters(c)) => st.counters[0] = c.clone(),
+        (P::CounterIncrement, Val::Counters(c)) => st.counters[1] = c.clone(),
+        (P::CounterSet, Val::Counters(c)) => st.counters[2] = c.clone(),
+        (P::Quotes, Val::Quotes(q)) => st.quotes = q.clone(),
         (P::BorderCollapse, Val::Bool(b)) => st.border_collapse = *b,
         (P::BorderSpacing, Val::Len(l)) => st.border_spacing.0 = to_px(*l, em, cx),
         (P::BorderSpacingDown, Val::Len(l)) => st.border_spacing.1 = to_px(*l, em, cx),
@@ -910,6 +925,7 @@ fn matches_compound(dom: &Dom, node: NodeId, e: &Element, c: &Compound) -> bool 
         let ok = match p {
             Pseudo::Never => false,
             Pseudo::Link => matches!(e.tag.as_str(), "a" | "area") && e.attr("href").is_some(),
+            Pseudo::Visited(want) => matches!(e.tag.as_str(), "a" | "area") && e.attr("href").is_some_and(|h| was_visited(h) == *want),
             Pseudo::Root => outer_element(dom, node).is_none(),
             Pseudo::Host(list) => dom.shadow_of(node).is_some() && list.as_ref().is_none_or(|l| any_matches(dom, node, l)),
             Pseudo::HostContext(list) => {
@@ -1109,7 +1125,8 @@ ul ul ul, ol ul ul, ul ol ul, ol ol ul { list-style-type: square }
 ol ul, ul ol, ul ul, ol ol { margin-top: 0; margin-bottom: 0 }
 center { text-align: center }
 nobr { white-space: nowrap }
-a:link { color: #0000EE; text-decoration: underline }
+a:any-link { color: #0000EE; text-decoration: underline }
+a:visited { color: #551A8B }
 table { display: table; box-sizing: border-box; border-spacing: 2px; border-color: gray; text-indent: 0; text-align: left;
         font-size: inherit; line-height: normal; white-space: normal }
 caption { display: table-caption; text-align: center }
@@ -1125,7 +1142,11 @@ th { text-align: center }
 img, object, embed, video, canvas, svg, iframe { display: inline-block }
 input, button, select, textarea { display: inline-block; font-family: sans-serif; font-size: 13.3333px;
         color: black; line-height: normal; text-align: left; text-indent: 0; text-transform: none;
+        letter-spacing: normal; word-spacing: normal; text-shadow: none;
         white-space: pre; font-weight: normal; font-style: normal }
+input::placeholder, textarea::placeholder { color: #757575 }
+q::before { content: open-quote }
+q::after { content: close-quote }
 input, textarea, select { border: 2px inset #767676; background-color: white; padding: 1px 2px }
 button, select { white-space: normal }
 button, select, input[type=submit], input[type=button], input[type=reset], input[type=checkbox], input[type=radio], input[type=color] { box-sizing: border-box }
@@ -1140,7 +1161,7 @@ input[type=color] { border: 1px solid #767676; padding: 1px 2px; background-colo
 :focus-visible { outline: 2px solid #1a73e8 }
 input[type=search], input[type=text], input:not([type]) { cursor: text }
 summary, label { cursor: default }
-a:link { cursor: pointer }
+a:any-link { cursor: pointer }
 textarea { white-space: pre-wrap; cursor: text; font-family: monospace; vertical-align: text-bottom; padding: 2px;
         border: 1px solid #767676; border-radius: 3px }
 fieldset { border: 2px groove #c0c0c0; padding: .35em .75em .625em; margin: 0 2px }
@@ -1276,7 +1297,12 @@ thread_local! {
 
 impl Scope {
     fn of(author: Vec<Rc<Stylesheet>>) -> Rc<Scope> {
-        let key: Vec<usize> = author.iter().map(|s| Rc::as_ptr(s) as usize).collect();
+        let mut key: Vec<usize> = author.iter().map(|s| Rc::as_ptr(s) as usize).collect();
+        // Rules that ask about the window are sorted out anew for each size of it.
+        if author.iter().any(|s| s.rules.iter().any(|r| r.media.is_some())) {
+            let (vw, vh) = crate::css::media_viewport();
+            key.extend([usize::MAX, vw.to_bits() as usize, vh.to_bits() as usize]);
+        }
         if let Some(s) = SCOPES.with(|c| c.borrow().get(&key).cloned()) {
             return s;
         }
@@ -1316,6 +1342,9 @@ impl<'a> Index<'a> {
             })
             .collect();
         for rule in &sheet.rules {
+            if !rule.media_holds() {
+                continue;
+            }
             let layer = if rule.layer == 0 { 0xFF } else { ranks[rule.layer as usize - 1].min(0xFE) };
             for sel in &rule.selectors {
                 // A selector that can never match is not worth testing against every element.
@@ -1359,10 +1388,59 @@ impl<'a> Index<'a> {
     }
 }
 
+/// The addresses gone to, by the site that was showing when each was: a site sees as visited only
+/// what was reached from its own pages and its own pages, so it learns nothing of the rest of the history.
+static VISITED: std::sync::Mutex<Option<HashMap<String, crate::map::HashSet<String>>>> = std::sync::Mutex::new(None);
+
+thread_local! {
+    /// The address that the links of the page being styled are read against.
+    static LINK_BASE: std::cell::RefCell<Option<url::Url>> = const { std::cell::RefCell::new(None) };
+}
+
+fn site_of(u: &url::Url) -> String {
+    format!("{}://{}:{}", u.scheme(), u.host_str().unwrap_or(""), u.port_or_known_default().unwrap_or(0))
+}
+
+/// Note that `to` was gone to, from a page of `from` if any.
+pub fn visit(from: Option<&url::Url>, to: &url::Url) {
+    if !matches!(to.scheme(), "http" | "https" | "file") {
+        return;
+    }
+    let mut all = VISITED.lock().unwrap_or_else(|e| e.into_inner());
+    let all = all.get_or_insert_with(Default::default);
+    for site in from.into_iter().chain([to]).map(site_of) {
+        all.entry(site).or_default().insert(to.as_str().to_string());
+    }
+}
+
+/// Say where the links of the page about to be styled start from.
+pub fn set_link_base(base: &url::Url) {
+    LINK_BASE.with(|b| {
+        if b.borrow().as_ref() != Some(base) {
+            *b.borrow_mut() = Some(base.clone());
+        }
+    });
+}
+
+fn was_visited(href: &str) -> bool {
+    LINK_BASE.with(|b| {
+        let b = b.borrow();
+        let Some(base) = b.as_ref() else { return false };
+        let all = VISITED.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(seen) = all.as_ref().and_then(|a| a.get(&site_of(base))) else { return false };
+        base.join(href).is_ok_and(|u| seen.contains(u.as_str()))
+    })
+}
+
+/// The pseudo-elements that `StyleTree::more` keeps.
+const MORE: [PseudoEl; 4] = [PseudoEl::Marker, PseudoEl::Placeholder, PseudoEl::FirstLetter, PseudoEl::FirstLine];
+
 pub struct StyleTree {
     pub styles: Vec<Option<Rc<Style>>>,
     pub before: HashMap<NodeId, Rc<Style>>,
     pub after: HashMap<NodeId, Rc<Style>>,
+    /// The styles of `::marker` and `::placeholder`, where a rule speaks of them.
+    pub more: HashMap<(NodeId, PseudoEl), Rc<Style>>,
     /// The elements with a declaration that says `inherit`: they follow any change to their parent.
     pub explicit: crate::map::HashSet<NodeId>,
 }
@@ -1389,6 +1467,7 @@ impl StyleTree {
             if self.styles.get_mut(n).is_some_and(|slot| slot.take().is_some()) {
                 self.before.remove(&n);
                 self.after.remove(&n);
+                MORE.iter().for_each(|&which| drop(self.more.remove(&(n, which))));
                 self.explicit.remove(&n);
             }
             below(n, &mut stack);
@@ -1474,6 +1553,20 @@ fn hints(dom: &Dom, node: NodeId, e: &Element, out: &mut Vec<Decl>) {
             if tag != "input" || e.attr("type") == Some("image") {
                 push(P::Height, Val::Len(l));
             }
+        }
+    }
+    if matches!(tag, "ol" | "ul" | "li") {
+        // The letters tell capitals from small ones; the words do not.
+        let ty = e.attr("type").and_then(|t| match t.trim() {
+            "1" => Some(ListType::Decimal),
+            "a" => Some(ListType::LowerAlpha),
+            "A" => Some(ListType::UpperAlpha),
+            "i" => Some(ListType::LowerRoman),
+            "I" => Some(ListType::UpperRoman),
+            t => Some(t.to_ascii_lowercase()).filter(|t| matches!(t.as_str(), "disc" | "circle" | "square" | "none")).and_then(|t| ListType::parse(&t)),
+        });
+        if let Some(ty) = ty {
+            push(P::ListStyleType, Val::ListType(ty));
         }
     }
     if tag == "br" {
@@ -2061,6 +2154,8 @@ impl Engine {
     }
 
     pub fn new(author: &[Rc<Stylesheet>], vw: f32, vh: f32) -> Engine {
+        // The `@media` rules are sorted out here, for this window.
+        crate::css::set_media_viewport(vw, vh);
         let mut sheets = vec![UA_SHEET.with(|s| s.clone())];
         sheets.extend(author.iter().cloned());
         let mut index = Index::default();
@@ -2201,9 +2296,10 @@ impl Engine {
                 None => continue,
                 Some(REACH_SELF) => {
                     let old = tree.styles.get(n).cloned().flatten();
-                    let pseudos = (tree.before.get(&n).cloned(), tree.after.get(&n).cloned());
+                    let pseudos = |tree: &StyleTree| (tree.before.get(&n).cloned(), tree.after.get(&n).cloned(), MORE.map(|which| tree.more.get(&(n, which)).cloned()));
+                    let were = pseudos(tree);
                     self.restyle(dom, tree, n);
-                    any |= old != tree.styles.get(n).cloned().flatten() || pseudos != (tree.before.get(&n).cloned(), tree.after.get(&n).cloned());
+                    any |= old != tree.styles.get(n).cloned().flatten() || were != pseudos(tree);
                 }
                 Some(r) => {
                     let top = if r == REACH_UNDER { n } else { outer_element(dom, n).unwrap_or(n) };
@@ -2219,7 +2315,7 @@ impl Engine {
     }
 
     pub fn empty_tree(dom: &Dom) -> StyleTree {
-        StyleTree { styles: (0..dom.nodes.len()).map(|_| None).collect(), before: HashMap::default(), after: HashMap::default(), explicit: Default::default() }
+        StyleTree { styles: (0..dom.nodes.len()).map(|_| None).collect(), before: HashMap::default(), after: HashMap::default(), more: HashMap::default(), explicit: Default::default() }
     }
 
     /// Style one element, whose parent is already styled. `ancestors`, when given, is the set of
@@ -2329,6 +2425,23 @@ impl Engine {
                         map.insert(node, ps);
                     }
                 }
+            }
+        }
+        for which in MORE {
+            tree.more.remove(&(node, which));
+            let wanted = match which {
+                PseudoEl::Marker => st.display == Display::ListItem,
+                // Only containers of blocks and lines have a first line.
+                PseudoEl::FirstLetter | PseudoEl::FirstLine => matches!(st.display, Display::Block | Display::ListItem | Display::InlineBlock | Display::TableCell),
+                _ => st.display != Display::None,
+            };
+            if wanted && hit.iter().any(|en| en.sel.pseudo_el == which) {
+                let m = build(&hit, which, &[], &[]);
+                let mut ps = Style::inherit(&st);
+                ps.local_vars = self.cx.local_init.clone();
+                cascade(&mut ps, &st, &m, &self.cx);
+                finish(&mut ps, false);
+                tree.more.insert((node, which), Rc::new(ps));
             }
         }
         tree.styles[node] = Some(st);

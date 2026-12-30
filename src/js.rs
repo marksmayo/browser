@@ -345,7 +345,7 @@ impl Host {
             let tree = self.styles.get(&root)?;
             // SAFETY: the pointer is set by `Js::enter`, which holds the unique borrow for the whole call.
             let fonts = std::cell::RefCell::new(unsafe { &mut *self.fonts });
-            let builder = crate::layout::Builder { dom: &self.dom, styles: tree, images: &images, fonts };
+            let builder = crate::layout::Builder { dom: &self.dom, styles: tree, images: &images, pictures: &Default::default(), fonts, counters: Default::default() };
             let mut lbox = builder.build_root_of(root);
             if let Some(r) = &mut lbox {
                 // SAFETY: the pointer is set by `Js::enter`, which holds the unique borrow for the whole call.
@@ -1890,6 +1890,14 @@ fn natives() -> Vec<(&'static str, NativeFn)> {
             Err(_) => Value::from(0),
         })
     }));
+    // __listen(url, last id, with credentials) -> a number under which `__arrived` tells what a stream of events says
+    v.push(("__listen", |ctx, _, a| {
+        let (at, last, credentials) = (str_arg(a, 0, ctx)?, str_arg(a, 1, ctx)?, ctx.truthy(a.get(2)));
+        Ok(match Url::parse(&at) {
+            Ok(u) => Value::from(host(|h| crate::loads::listen(h.net(), u, last, credentials))),
+            Err(_) => Value::from(0),
+        })
+    }));
     // __say(number, kind, data, reason): send text or bytes on a socket, or close it
     v.push(("__say", |ctx, _, a| {
         use crate::socket::Say;
@@ -2087,7 +2095,12 @@ fn natives() -> Vec<(&'static str, NativeFn)> {
         Ok(texts(&parts, ctx))
     }));
     // __media(query) -> whether a media query list matches the window
-    v.push(("__media", |ctx, _, a| Ok(Value::from(css::media_attr_matches(&str_arg(a, 0, ctx)?)))));
+    v.push(("__media", |ctx, _, a| {
+        let query = str_arg(a, 0, ctx)?;
+        // The window as it is now, not as it was when the page was last laid out.
+        host(|h| css::set_media_viewport(h.viewport.0, h.viewport.1));
+        Ok(Value::from(css::media_attr_matches(&query)))
+    }));
     // __cssSupports(condition) -> whether an @supports condition holds
     v.push(("__cssSupports", |ctx, _, a| Ok(Value::from(crate::cssx::supports(&css::tokenize(&str_arg(a, 0, ctx)?))))));
     // __random(n) -> n random bytes as a byte string

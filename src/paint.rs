@@ -676,7 +676,7 @@ fn ink(b: &LBox) -> (f32, f32, f32, f32) {
     let mut add = |o: (f32, f32, f32, f32)| r = (r.0.min(o.0), r.1.min(o.1), r.2.max(o.2), r.3.max(o.3));
     if let Some(m) = &b.marker {
         let bb = b.border_box();
-        add((bb.0 - (m.chars().count() as f32 + 2.0) * b.style.font_size, bb.1, bb.2, bb.3));
+        add((bb.0 - (m.chars().count() as f32 + 2.0) * b.marker_style.as_ref().map_or(b.style.font_size, |s| s.font_size.max(b.style.font_size)), bb.1, bb.2, bb.3));
     }
     if b.style.overflow != Overflow::Visible {
         return r;
@@ -1079,10 +1079,11 @@ impl<'a> Painter<'a> {
         }
         if let Some(m) = &b.marker {
             if let Some(baseline) = first_baseline(b) {
-                let font = self.fonts.resolve(&st.font_family, st.font_weight, st.italic);
-                let w = self.fonts.measure(font, st.font_size, m);
+                let ms = b.marker_style.as_deref().unwrap_or(st);
+                let font = self.fonts.resolve(&ms.font_family, ms.font_weight, ms.italic);
+                let w = self.fonts.measure(font, ms.font_size, m);
                 let gap = st.font_size * 0.4;
-                self.canvas.text(self.fonts, font, st.font_size, b.x - b.p[3] - b.b[3] + self.ox - w - gap + b.p[3] + b.b[3], baseline + self.oy, m, st.color, 0.0);
+                self.canvas.text(self.fonts, font, ms.font_size, b.x + self.ox - w - gap, baseline + self.oy, m, ms.color, 0.0);
             }
         }
     }

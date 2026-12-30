@@ -54,16 +54,16 @@ repository. It runs on Windows, macOS and Linux as a single small executable.
 
 ## Podium
 
-<p align="center"><img alt="1. Chrome, 59 gold; 2. Edge, 55 gold; 3. Safari, 52 gold; 4. Opera, 51 gold; 5. Firefox, 48 gold; 6. Swish, 39 gold" src="docs/podium.svg" width="860"></p>
+<p align="center"><img alt="1. Chrome, 55 gold; 2. Edge, 51 gold; 3. Safari, 48 gold; 4. Opera, 47 gold; 5. Firefox, 44 gold; 6. Swish, 39 gold" src="docs/podium.svg" width="860"></p>
 
 | Place | Browser | 🥇 Gold | 🥈 Silver | 🥉 Bronze | Total |
 |---:|---|---:|---:|---:|---:|
-| 1 | <img src="docs/logos/chrome.png" width="20" alt=""> Chrome | 59 | 33 | 4 | 96 |
-| 2 | <img src="docs/logos/edge.png" width="20" alt=""> Edge | 55 | 11 | 1 | 67 |
-| 3 | <img src="docs/logos/safari.png" width="20" alt=""> Safari | 52 | 2 | 0 | 54 |
-| 4 | <img src="docs/logos/opera.png" width="20" alt=""> Opera | 51 | 4 | 2 | 57 |
-| 5 | <img src="docs/logos/firefox.png" width="20" alt=""> Firefox | 48 | 12 | 34 | 94 |
-| 6 | <img src="docs/logos/ours.png" width="20" alt=""> Swish | 39 | 24 | 2 | 65 |
+| 1 | <img src="docs/logos/chrome.png" width="20" alt=""> Chrome | 55 | 33 | 4 | 92 |
+| 2 | <img src="docs/logos/edge.png" width="20" alt=""> Edge | 51 | 11 | 1 | 63 |
+| 3 | <img src="docs/logos/safari.png" width="20" alt=""> Safari | 48 | 2 | 0 | 50 |
+| 4 | <img src="docs/logos/opera.png" width="20" alt=""> Opera | 47 | 4 | 2 | 53 |
+| 5 | <img src="docs/logos/firefox.png" width="20" alt=""> Firefox | 44 | 12 | 34 | 90 |
+| 6 | <img src="docs/logos/ours.png" width="20" alt=""> Swish | 39 | 20 | 2 | 61 |
 
 Placings count the medals of every event on this page, ordered by golds, then silvers, then bronzes. Where they come from (🥇 / 🥈 / 🥉):
 
@@ -74,8 +74,8 @@ Placings count the medals of every event on this page, ordered by golds, then si
 | Footprint | 0 / 2 / 1 | 0 / 0 / 1 | 0 / 0 / 0 | 0 / 0 / 1 | 0 / 2 / 1 | 4 / 0 / 0 |
 | Popular sites | 1 / 0 / 0 | 0 / 1 / 0 | 2 / 0 / 0 | 0 / 0 / 0 | 0 / 2 / 1 | 0 / 0 / 2 |
 | Conformance | 12 / 3 / 1 | 8 / 8 / 0 | 4 / 1 / 0 | 7 / 1 / 1 | 4 / 1 / 6 | 1 / 0 / 0 |
-| Features | 46 / 2 / 0 | 47 / 2 / 0 | 46 / 1 / 0 | 44 / 3 / 0 | 44 / 5 / 0 | 6 / 24 / 0 |
-| **All events** | **59 / 33 / 4** | **55 / 11 / 1** | **52 / 2 / 0** | **51 / 4 / 2** | **48 / 12 / 34** | **39 / 24 / 2** |
+| Features | 42 / 2 / 0 | 43 / 2 / 0 | 42 / 1 / 0 | 40 / 3 / 0 | 40 / 5 / 0 | 6 / 20 / 0 |
+| **All events** | **55 / 33 / 4** | **51 / 11 / 1** | **48 / 2 / 0** | **47 / 4 / 2** | **44 / 12 / 34** | **39 / 20 / 2** |
 
 ### Measured events
 
@@ -187,13 +187,13 @@ adobe.com (HTTP 403), epicgames.com (HTTP 403), chatgpt.com (crashed), reddit.co
 
 🥇 has the feature, 🥈 has it partly, blank means not at all. There is no bronze in a feature event.
 
-✅ marks a feature that Swish and at least one other browser have in full. Those 25 are not events and earn no medals: the tick only shows who has them in full.
+✅ marks a feature that Swish and at least one other browser have in full. Those 29 are not events and earn no medals: the tick only shows who has them in full.
 
 | Event | <img src="docs/logos/ours.png" width="20" alt=""> Swish | <img src="docs/logos/chrome.png" width="20" alt=""> Chrome | <img src="docs/logos/firefox.png" width="20" alt=""> Firefox | <img src="docs/logos/edge.png" width="20" alt=""> Edge | <img src="docs/logos/safari.png" width="20" alt=""> Safari | <img src="docs/logos/opera.png" width="20" alt=""> Opera | Notes |
 |---|:---:|:---:|:---:|:---:|:---:|:---:|---|
 | **HTML** | | | | | | | |
 | HTML parsing with implied tags and error recovery | 🥈 | 🥇 | 🥇 | 🥇 | 🥇 | 🥇 | No adoption-agency or foster-parenting yet |
-| Character references | 🥈 | 🥇 | 🥇 | 🥇 | 🥇 | 🥇 | Common named entities only |
+| Character references | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | Swish: every named reference of the HTML standard, and the legacy ones without a semicolon |
 | Forms: rendering | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |  |
 | Forms: typing and submission | 🥈 | 🥇 | 🥇 | 🥇 | 🥇 | 🥇 | Swish: text editing with selection, clipboard and undo, lists, checkboxes, validation, keyboard focus, GET and POST; no date, colour or file pickers, no contenteditable |
 | XML and XHTML documents | 🥈 | 🥇 | 🥇 | 🥇 | 🥇 | 🥇 | Swish: strict namespace-aware parser, used for documents in frames; no XSLT or DTD entities |
@@ -202,10 +202,10 @@ adobe.com (HTTP 403), epicgames.com (HTTP 403), chatgpt.com (crashed), reddit.co
 | Cascade, specificity, inheritance, !important | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |  |
 | Block layout, margin collapsing, floats (Acid1) | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |  |
 | Relative, absolute and fixed positioning | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |  |
-| Selectors Level 3 | 🥈 | 🥇 | 🥇 | 🥇 | 🥇 | 🥇 | Swish: all of it but :visited, ::first-line and ::first-letter |
+| Selectors Level 3 | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | Swish: all of it; a site sees as visited only its own pages and what was gone to from them |
 | Tables | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |  |
-| Generated content (::before, ::after) | 🥈 | 🥇 | 🥇 | 🥇 | 🥇 | 🥇 | No counters |
-| Media queries | 🥈 | 🥇 | 🥇 | 🥇 | 🥇 | 🥇 | Width, height, orientation and colour features, tested when the page loads; not re-tested on resize |
+| Generated content (::before, ::after) | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | Swish: text, attributes, counters, quotation marks with the quotes property, pictures, ::marker; no @counter-style |
+| Media queries | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | Swish: size, orientation, resolution, pointer and preference features, tested again as the window changes; no print styles |
 | Flexbox | 🥈 | 🥇 | 🥇 | 🥇 | 🥇 | 🥇 | Swish: rows, columns, wrapping, alignment, gaps and flexible sizes; not yet checked against the flexbox test suite |
 | Grid | 🥈 | 🥇 | 🥇 | 🥇 | 🥇 | 🥇 | Swish: named lines and areas, flexible and repeated tracks, dense packing; subgrid for columns only |
 | Web fonts (@font-face) | 🥈 | 🥇 | 🥇 | 🥇 | 🥇 | 🥇 | Swish: TrueType, OpenType, WOFF and WOFF2, variable weights, unicode-range; no font-feature-settings |

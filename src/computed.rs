@@ -414,6 +414,18 @@ fn plain(st: &Style, prop: &str) -> Option<String> {
         "outline-color" => color(st.outline.2.unwrap_or(st.color)),
         "outline-offset" => px(st.outline.3),
         "list-style-type" => st.list_style_type.name().to_string(),
+        "counter-reset" | "counter-increment" | "counter-set" => {
+            let which = ["counter-reset", "counter-increment", "counter-set"].iter().position(|n| *n == prop).unwrap_or(0);
+            match &st.counters[which] {
+                None => "none".to_string(),
+                Some(l) => l.iter().map(|(n, v)| format!("{n} {v}")).collect::<Vec<_>>().join(" "),
+            }
+        }
+        "quotes" => match &st.quotes {
+            None => "auto".to_string(),
+            Some(q) if q.is_empty() => "none".to_string(),
+            Some(q) => q.iter().map(|(a, b)| format!("{} {}", quoted(a), quoted(b))).collect::<Vec<_>>().join(" "),
+        },
         "list-style-position" => if st.list_style_inside { "inside" } else { "outside" }.to_string(),
         "content" => match &st.content {
             None => "normal".to_string(),
@@ -421,6 +433,12 @@ fn plain(st: &Style, prop: &str) -> Option<String> {
             Some(items) => items.iter().map(|i| match i {
                 css::ContentItem::Str(s) => quoted(s),
                 css::ContentItem::Attr(a) => format!("attr({a})"),
+                css::ContentItem::Counter(n, t) if *t == css::ListType::Decimal => format!("counter({n})"),
+                css::ContentItem::Counter(n, t) => format!("counter({n}, {})", t.name()),
+                css::ContentItem::Counters(n, s, t) if *t == css::ListType::Decimal => format!("counters({n}, {})", quoted(s)),
+                css::ContentItem::Counters(n, s, t) => format!("counters({n}, {}, {})", quoted(s), t.name()),
+                css::ContentItem::Quote(open, shown) => format!("{}{}-quote", if *shown { "" } else { "no-" }, if *open { "open" } else { "close" }),
+                css::ContentItem::Image(u) => format!("url({})", quoted(u)),
             }).collect::<Vec<_>>().join(" "),
         },
         "-webkit-line-clamp" | "line-clamp" => st.line_clamp.map_or("none".to_string(), |n| n.to_string()),

@@ -254,6 +254,24 @@ pub fn connect(net: &Net, url: Url, protocols: String) -> u32 {
     })
 }
 
+/// Ask for a stream of events; what comes of it arrives under the number returned, as from a WebSocket.
+pub fn listen(net: &Net, url: Url, last: String, credentials: bool) -> u32 {
+    let origin = net.page.as_ref().map_or("null".to_string(), |p| p.origin().ascii_serialization());
+    let page = net.page.clone();
+    LOADS.with(|l| {
+        let mut l = l.borrow_mut();
+        l.next += 1;
+        let (id, tx) = (l.next, l.tx.clone());
+        let (say, orders) = channel();
+        l.sockets.insert(id, say);
+        l.opening += 1;
+        std::thread::spawn(move || {
+            crate::events::run(url, origin, page, last, credentials, orders, |s| drop(tx.send(Sent::Socket(id, s))));
+        });
+        id
+    })
+}
+
 /// Send on a WebSocket, or close it.
 pub fn say(id: u32, what: Say) {
     LOADS.with(|l| {

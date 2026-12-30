@@ -16,6 +16,7 @@ mod svg;
 mod dom;
 mod effects;
 mod entities;
+mod events;
 mod ext;
 mod font;
 mod frames;

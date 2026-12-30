@@ -151,6 +151,9 @@ pub fn ensure(fonts: &mut Fonts, net: &mut Net, sheets: &[Rc<Stylesheet>], style
         let mut texts = items.iter().filter_map(|i| match i {
             ContentItem::Str(s) => Some(s.as_str()),
             ContentItem::Attr(a) => dom.element(*n).and_then(|e| e.attr(a)),
+            ContentItem::Counter(..) | ContentItem::Counters(..) => Some("0123456789"),
+            ContentItem::Quote(..) => Some("\u{201C}\u{201D}\u{2018}\u{2019}"),
+            ContentItem::Image(_) => None,
         });
         add(st, &mut texts);
     }

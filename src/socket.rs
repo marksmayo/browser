@@ -24,7 +24,7 @@ pub enum Say {
     Close(u16, String),
 }
 
-trait Wire: Read + Write + Send {
+pub(crate) trait Wire: Read + Write + Send {
     fn tcp(&self) -> &TcpStream;
 }
 impl Wire for TcpStream {
@@ -58,9 +58,9 @@ pub fn base64(bytes: &[u8]) -> String {
     out
 }
 
-fn connect(url: &Url, origin: &str, protocols: &str, cross: bool) -> Result<(Box<dyn Wire>, String, Vec<u8>), String> {
+/// Reach the server of an address, over TLS if `secure`.
+pub(crate) fn dial(url: &Url, secure: bool) -> Result<Box<dyn Wire>, String> {
     let host = url.host_str().ok_or("no host")?;
-    let secure = url.scheme() == "wss";
     let port = url.port().unwrap_or(if secure { 443 } else { 80 });
     let bare = host.trim_start_matches('[').trim_end_matches(']');
     let mut tcp = Err("no address".to_string());
@@ -74,7 +74,7 @@ fn connect(url: &Url, origin: &str, protocols: &str, cross: bool) -> Result<(Box
     let _ = tcp.set_nodelay(true);
     let _ = tcp.set_read_timeout(Some(Duration::from_secs(15)));
     let _ = tcp.set_write_timeout(Some(Duration::from_secs(15)));
-    let mut wire: Box<dyn Wire> = if secure {
+    Ok(if secure {
         let roots = rustls::RootCertStore { roots: webpki_roots::TLS_SERVER_ROOTS.to_vec() };
         // Marked as old for its lack of post-quantum key exchange; the other provider needs a C compiler and NASM.
         #[allow(deprecated)]
@@ -87,7 +87,13 @@ fn connect(url: &Url, origin: &str, protocols: &str, cross: bool) -> Result<(Box
         Box::new(rustls::StreamOwned::new(rustls::ClientConnection::new(Arc::new(config), name).map_err(|e| e.to_string())?, tcp))
     } else {
         Box::new(tcp)
-    };
+    })
+}
+
+fn connect(url: &Url, origin: &str, protocols: &str, cross: bool) -> Result<(Box<dyn Wire>, String, Vec<u8>), String> {
+    let host = url.host_str().ok_or("no host")?;
+    let secure = url.scheme() == "wss";
+    let mut wire = dial(url, secure)?;
     // Cookies are kept by the addresses of pages.
     let mut page = url.clone();
     let _ = page.set_scheme(if secure { "https" } else { "http" });

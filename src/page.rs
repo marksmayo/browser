@@ -50,6 +50,8 @@ pub struct Page {
     built: bool,
     /// Linked stylesheets by URL, for the same reason.
     sheet_cache: HashMap<String, Vec<Rc<Stylesheet>>>,
+    /// The window the sheets were gathered for, if a `media` attribute had a say in which.
+    media_attrs: Option<(f32, f32)>,
     /// Styles added by extensions.
     ext_sheets: Vec<Rc<Stylesheet>>,
     /// The shadow trees, each with the sheets it brings.
@@ -76,6 +78,8 @@ pub struct Page {
     /// The page is shown in a window: time passes in it.
     pub lives: bool,
     pub(crate) born: Instant,
+    /// How far the page's clock runs ahead of the time since then: tests move it on.
+    pub(crate) ahead: std::time::Duration,
     pub input: crate::interact::Input,
 }
 
@@ -170,7 +174,7 @@ impl Page {
 
     fn fetch(url: &Url, net: &mut Net, fonts: &mut Fonts, vw: f32, vh: f32, live: bool) -> Page {
         let t = Instant::now();
-        net.page = None;
+        let from = net.page.take();
         // What is fetched already, or lies on the disk, is not worth another thread.
         let far = matches!(url.scheme(), "http" | "https") && !net.warm.contains_key(url.as_str());
         let got = if far { crate::js::meanwhile(|| net.fetch(url)) } else { net.fetch(url) };
@@ -200,6 +204,9 @@ impl Page {
             ),
         };
         let fetch_ms = ms(t);
+        if status != 0 {
+            style::visit(from.as_ref(), &final_url);
+        }
         let mut page = Page::build(&final_url, &html, net, fonts, vw, vh, live);
         page.timing.fetch_ms += fetch_ms;
         (page.status, page.failed) = (status, failed);
@@ -217,6 +224,7 @@ impl Page {
         crate::canvas::new_page();
         crate::idb::new_page();
         net.page = Some(url.clone());
+        style::set_link_base(url);
         crate::css::set_media_viewport(vw, vh);
         let t = Instant::now();
         let mut dom = crate::html::parse(html);
@@ -251,6 +259,7 @@ impl Page {
             js,
             built: false,
             sheet_cache: HashMap::default(),
+            media_attrs: None,
             ext_sheets,
             scopes: Vec::new(),
             told: (0.0, vw, vh),
@@ -265,6 +274,7 @@ impl Page {
             clock: Default::default(),
             lives: live,
             born: Instant::now(),
+            ahead: std::time::Duration::ZERO,
             input: Default::default(),
         };
         page.dom.ui.target = page.target();
@@ -369,7 +379,7 @@ impl Page {
         }
         if let (Some(engine), Some(tree)) = (&mut self.engine, &mut self.styles) {
             crate::css::set_media_viewport(self.view.1, self.view.2);
-            engine.clock.now = self.born.elapsed().as_secs_f64() * 1000.0;
+            engine.clock.now = (self.born.elapsed() + self.ahead).as_secs_f64() * 1000.0;
             let old = (tree.styles.clone(), tree.before.clone(), tree.after.clone());
             if engine.state_changed(&self.dom, tree, nodes) {
                 self.adopt(old);
@@ -378,7 +388,7 @@ impl Page {
     }
 
     fn now(&self) -> f64 {
-        self.born.elapsed().as_secs_f64() * 1000.0
+        (self.born.elapsed() + self.ahead).as_secs_f64() * 1000.0
     }
 
     /// The document or its sheets changed: every style is to be worked out afresh.
@@ -502,6 +512,7 @@ impl Page {
         crate::css::set_media_viewport(vw, vh);
         let t = Instant::now();
         let mut sheets = Vec::new();
+        let mut media_attrs = false;
         let mut images = HashMap::default();
         let mut pictures = Vec::new();
         let mut sub_ms = 0.0;
@@ -513,12 +524,14 @@ impl Page {
             }
             match e.tag.as_str() {
                 "style" => {
+                    media_attrs |= e.attr("media").is_some();
                     if crate::css::media_attr_matches(e.attr("media").unwrap_or("")) {
                         load_sheet(&dom.sheet_text(n), &base, net, &mut sheets, 0);
                     }
                 }
                 "link" => {
                     let rel = e.attr("rel").unwrap_or("").to_ascii_lowercase();
+                    media_attrs |= e.attr("media").is_some();
                     let media_ok = crate::css::media_attr_matches(e.attr("media").unwrap_or(""));
                     if let Some(css) = dom.sheet_override(n).filter(|_| media_ok) {
                         load_sheet(css, &base, net, &mut sheets, 0);
@@ -572,6 +585,7 @@ impl Page {
         self.scopes = crate::shadow::scopes(dom, Dom::ROOT, &self.base, (vw, vh), net);
         self.sheets = sheets;
         self.set_images(images);
+        self.media_attrs = media_attrs.then_some((vw, vh));
         self.root = None;
         self.unstyle();
         self.repaint = true;
@@ -619,6 +633,10 @@ impl Page {
     }
 
     pub fn layout(&mut self, net: &mut Net, fonts: &mut Fonts, vw: f32, vh: f32) {
+        // Sheets chosen by their `media` attributes are chosen again for a window of another size.
+        if self.media_attrs.is_some_and(|size| size != (vw, vh)) {
+            self.collect(net, vw, vh);
+        }
         if self.root.is_some() && self.laid_out_for == (vw, vh) {
             if self.frames_stale {
                 self.show_frames(net, fonts);
@@ -628,6 +646,7 @@ impl Page {
         let t = Instant::now();
         let kept = if self.styled && self.laid_out_for == (vw, vh) { self.engine.take().zip(self.styles.take()) } else { None };
         let reused = kept.is_some();
+        style::set_link_base(&self.base);
         let (mut engine, mut styles) = kept.unwrap_or_else(|| {
             style::set_container_sizes(Default::default());
             let mut engine = style::Engine::new(&self.sheets, vw, vh);
@@ -645,7 +664,7 @@ impl Page {
         if !reused && self.sheets.iter().any(|s| s.rules.iter().any(|r| r.container.is_some())) {
             let mut known: crate::map::HashMap<crate::dom::NodeId, (f32, f32)> = Default::default();
             for _ in 0..3 {
-                let builder = Builder { dom: &self.dom, styles: &styles, images: &self.images, fonts: std::cell::RefCell::new(&mut *fonts) };
+                let builder = Builder { dom: &self.dom, styles: &styles, images: &self.images, pictures: &self.bg_images, fonts: std::cell::RefCell::new(&mut *fonts), counters: Default::default() };
                 let Some(mut r) = builder.build_root() else { break };
                 Lay::new(fonts, vw, vh).layout_root(&mut r);
                 let mut sizes = Default::default();
@@ -666,7 +685,11 @@ impl Page {
 
         // Background images referenced by computed styles.
         for st in styles.styles.iter().flatten().chain(styles.before.values()).chain(styles.after.values()) {
-            for u in st.bg.urls().chain(&st.mask_image) {
+            let shown = st.content.iter().flat_map(|c| c.iter()).filter_map(|i| match i {
+                crate::css::ContentItem::Image(u) => Some(Rc::<str>::from(u.as_str())),
+                _ => None,
+            }).collect::<Vec<_>>();
+            for u in st.bg.urls().chain(&st.mask_image).chain(&shown) {
                 if !self.bg_images.contains_key(&**u) {
                     let img = self.base.join(u).ok().and_then(|abs| net.fetch(&abs).ok()).and_then(|r| decode_image(&r.bytes)).map(Rc::new);
                     self.bg_images.insert(u.to_string(), img);
@@ -675,7 +698,7 @@ impl Page {
         }
 
         let t = Instant::now();
-        let builder = Builder { dom: &self.dom, styles: &styles, images: &self.images, fonts: std::cell::RefCell::new(&mut *fonts) };
+        let builder = Builder { dom: &self.dom, styles: &styles, images: &self.images, pictures: &self.bg_images, fonts: std::cell::RefCell::new(&mut *fonts), counters: Default::default() };
         let mut root = builder.build_root();
         if let Some(r) = &mut root {
             let mut lay = Lay::new(fonts, vw, vh);

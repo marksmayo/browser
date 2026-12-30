@@ -73,7 +73,7 @@ password-manager content script) plus per-API unit tests.
   timer in a module graph audit.
 - Done: `fetch`, `URL`, `FormData`, `MutationObserver`, `ResizeObserver`, `IntersectionObserver`,
   `PerformanceObserver`, storage, History API, custom elements, `Intl` (English only),
-  `BroadcastChannel`, cookies, WebSocket. shadow DOM with slots, parts and
+  `BroadcastChannel`, cookies, WebSocket, `EventSource`. shadow DOM with slots, parts and
   constructed style sheets. Web Workers on threads of their own
   (ports, nested workers, modules, `importScripts`), `blob:` addresses, streams and compression.
   IndexedDB (`src/idb.rs`, `src/idb.js`), kept in a log file per database and shared by tabs and workers.
@@ -90,7 +90,7 @@ password-manager content script) plus per-API unit tests.
 
 ### HTML
 - Finish the HTML5 tree builder: adoption agency algorithm, foster parenting,
-  full named character reference table, `<script>` that blocks the parser mid-document.
+  `<script>` that blocks the parser mid-document. Done: the full table of named character references.
 - Incremental parsing and rendering while the page downloads.
 - Encodings beyond UTF-8 and Latin-1.
 - XML: entities declared in a DTD, XSLT.
@@ -102,11 +102,16 @@ password-manager content script) plus per-API unit tests.
   `@property`, rounded corners, outlines, box shadows, all gradient kinds, layered backgrounds,
   opacity, masks, 2D transforms, filters, `backdrop-filter`, blend modes, web fonts,
   `:hover` / `:focus` / `:active`, `clip` and `clip-path: inset()`,
-  sticky positioning, `line-clamp`, `text-overflow`, `display: contents`, logical properties.
+  sticky positioning, `line-clamp`, `text-overflow`, `display: contents`, logical properties,
+  counters (`counter-reset`, `counter-increment`, `counter-set`, `counter()` and `counters()` in
+  generated content, the `list-item` counter of lists), quotation marks and the `quotes` property,
+  pictures as generated content (`content: url()`), `::marker`, `::placeholder`, `::first-letter`,
+  `::first-line`, `:visited` (a site sees as visited only its own pages and what was gone to from them).
 - Styles for scripts are computed on demand and redone only where a change can reach. Left: the
   same for layout (a script that asks for a rectangle still lays the whole page out).
-- `:visited`, `::first-line`, `::first-letter`, `::placeholder`, `::selection`, `::marker`.
-- Counters (`counter-reset`, `counter-increment`, `counter()` in generated content).
+- `::selection`; backgrounds and `text-transform` of `::first-line`; visits kept from one run to the next.
+- Generated content: `@counter-style`, pictures as markers (`list-style-image`), pictures in content
+  when a script asks for a size before the page is first drawn.
 - Transforms with real depth: 3D ones are flattened, with no `perspective`.
 - Grid: rows of a subgrid (its columns work), items aligned to the last baseline.
 - `clip-path` shapes other than `inset()`; `border-image`; several mask layers.
@@ -114,7 +119,9 @@ password-manager content script) plus per-API unit tests.
   `@starting-style`, `animation-composition`, scroll-driven animations, `getAnimations()` for CSS
   animations, and `getComputedStyle` part way through one (it gives the end state).
 - Multi-column layout, `overflow: scroll` with real scrolling boxes.
-- Media queries re-evaluated on resize; print styles.
+- Done: `@media` rules, `media` attributes and `matchMedia` follow the window as its size changes.
+  Left: conditions on `@import`, and fonts and keyframes inside `@media`, are settled when the sheet is
+  read; print styles.
 
 ### Text
 - Colour fonts (emoji are drawn in one colour), `font-feature-settings`, `font-display`.
@@ -138,8 +145,9 @@ password-manager content script) plus per-API unit tests.
 ### Networking
 - Done: cookies (`src/cookies.rs`), a disk cache kept apart per site (`src/cache.rs`), gzip, brotli
   and deflate, CORS with preflights, HTTPS upgrades on secure pages, HSTS, WebSocket
-  (`src/socket.rs`). Left: HTTP/2, then HTTP/3; zstd; the full public suffix list; `SameSite=Strict`
-  on links followed from another site; compressed WebSocket messages; server-sent events.
+  (`src/socket.rs`), server-sent events (`src/events.rs`: read as they come, asked for again when the
+  stream breaks off). Left: HTTP/2, then HTTP/3; zstd; the full public suffix list; `SameSite=Strict`
+  on links followed from another site; compressed WebSocket messages.
 - Content Security Policy, subresource integrity, the HSTS preload list, certificate error pages.
 - Proxy settings, custom certificates, downloads.
 - Device APIs (WebUSB, Web Serial, Web Bluetooth): last, and only behind a permission prompt.

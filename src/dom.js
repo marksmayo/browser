@@ -4,7 +4,7 @@
   const native = new Set(Object.getOwnPropertyNames(g));
   const N = {};
   for (const k of ['type', 'name', 'parent', 'children', 'data', 'setData', 'text', 'getAttr', 'setAttr', 'removeAttr', 'attrNames',
-    'create', 'insert', 'remove', 'clone', 'parse', 'serialize', 'query', 'matches', 'log', 'now', 'env', 'resolve', 'fetch', 'computed', 'loadDoc', 'checked', 'setChecked', 'doctype', 'ns', 'parseDoc', 'setSheet', 'navigate', 'scrollTo', 'extGet', 'extSet', 'value', 'setValue', 'resetValue', 'validity', 'custom', 'setCustom', 'rect', 'urlParse', 'random', 'digest', 'storeGet', 'storeSet', 'setUrl', 'historyGo', 'media', 'cssSupports', 'activation', 'submit', 'focus', 'selection', 'setSelection', 'selected', 'select', 'animate', 'send', 'arrived', 'busy', 'image', 'settleImages', 'module', 'socket', 'say', 'cookies', 'setCookie', 'cv', 'cvs', 'cvDraw', 'cvPattern', 'cvRead', 'cvWrite', 'cvEncode', 'cvDecode', 'world', 'runIn', 'dropDoc', 'importMap', 'attachShadow', 'shadow', 'host', 'up', 'top', 'tpl', 'assigned', 'slotOf', 'allUnder', 'adopt', 'shadowed', 'textRects', 'utf8', 'fromUtf8', 'bytes', 'byteString', 'base64', 'unbase64', 'holds', 'pack', 'worker', 'tellWorker', 'endWorker', 'workerPost', 'workerError', 'workerClose', 'portPair', 'portHere', 'portLeaves', 'portSay', 'blobPut', 'blobGet', 'blobDrop', 'jobs', 'rest', 'dbOrigin', 'dbLock', 'dbClose', 'dbVersion', 'dbOthers', 'dbConnect', 'dbDestroy', 'dbList', 'dbSchema', 'dbBegin', 'dbReady', 'dbEnd', 'dbChange', 'dbNext', 'dbBump', 'dbPut', 'dbEntry', 'dbDelete', 'dbCount', 'dbWalk']) {
+    'create', 'insert', 'remove', 'clone', 'parse', 'serialize', 'query', 'matches', 'log', 'now', 'env', 'resolve', 'fetch', 'computed', 'loadDoc', 'checked', 'setChecked', 'doctype', 'ns', 'parseDoc', 'setSheet', 'navigate', 'scrollTo', 'extGet', 'extSet', 'value', 'setValue', 'resetValue', 'validity', 'custom', 'setCustom', 'rect', 'urlParse', 'random', 'digest', 'storeGet', 'storeSet', 'setUrl', 'historyGo', 'media', 'cssSupports', 'activation', 'submit', 'focus', 'selection', 'setSelection', 'selected', 'select', 'animate', 'send', 'arrived', 'busy', 'image', 'settleImages', 'module', 'socket', 'listen', 'say', 'cookies', 'setCookie', 'cv', 'cvs', 'cvDraw', 'cvPattern', 'cvRead', 'cvWrite', 'cvEncode', 'cvDecode', 'world', 'runIn', 'dropDoc', 'importMap', 'attachShadow', 'shadow', 'host', 'up', 'top', 'tpl', 'assigned', 'slotOf', 'allUnder', 'adopt', 'shadowed', 'textRects', 'utf8', 'fromUtf8', 'bytes', 'byteString', 'base64', 'unbase64', 'holds', 'pack', 'worker', 'tellWorker', 'endWorker', 'workerPost', 'workerError', 'workerClose', 'portPair', 'portHere', 'portLeaves', 'portSay', 'blobPut', 'blobGet', 'blobDrop', 'jobs', 'rest', 'dbOrigin', 'dbLock', 'dbClose', 'dbVersion', 'dbOthers', 'dbConnect', 'dbDestroy', 'dbList', 'dbSchema', 'dbBegin', 'dbReady', 'dbEnd', 'dbChange', 'dbNext', 'dbBump', 'dbPut', 'dbEntry', 'dbDelete', 'dbCount', 'dbWalk']) {
     N[k] = g['__' + k];
     try { delete g['__' + k]; } catch (e) { /* stays as a harmless global */ }
   }
@@ -2383,11 +2383,11 @@
     'background-attachment background-clip background-color background-image background-origin background-position background-repeat background-size ' +
     'border-bottom-color border-bottom-left-radius border-bottom-right-radius border-bottom-style border-bottom-width border-collapse border-left-color border-left-style border-left-width ' +
     'border-right-color border-right-style border-right-width border-spacing border-top-color border-top-left-radius border-top-right-radius border-top-style border-top-width bottom box-shadow box-sizing ' +
-    'caption-side clear color column-gap content cursor direction display empty-cells fill filter flex-basis flex-direction flex-grow flex-shrink flex-wrap float font-family font-size font-style font-weight ' +
+    'caption-side clear color column-gap content counter-increment counter-reset counter-set cursor direction display empty-cells fill filter flex-basis flex-direction flex-grow flex-shrink flex-wrap float font-family font-size font-style font-weight ' +
     'grid-auto-columns grid-auto-flow grid-auto-rows grid-column-end grid-column-start grid-row-end grid-row-start grid-template-areas grid-template-columns grid-template-rows height ' +
     'justify-content justify-items justify-self left letter-spacing line-height list-style-image list-style-position list-style-type margin-bottom margin-left margin-right margin-top ' +
     'max-height max-width min-height min-width mix-blend-mode object-fit opacity order outline-color outline-offset outline-style outline-width overflow-x overflow-y ' +
-    'padding-bottom padding-left padding-right padding-top pointer-events position right rotate row-gap scale stroke stroke-width table-layout text-align text-decoration-line text-indent text-overflow text-transform top ' +
+    'padding-bottom padding-left padding-right padding-top pointer-events position quotes right rotate row-gap scale stroke stroke-width table-layout text-align text-decoration-line text-indent text-overflow text-transform top ' +
     'transform transform-origin transition-delay transition-duration transition-property translate vertical-align visibility white-space width word-spacing writing-mode z-index').split(' ');
   function computedStyle(el, pseudo) {
     if (!isNode(el) || typeOf(el) !== 1) throw new TypeError('getComputedStyle needs an element');
@@ -2908,6 +2908,10 @@
     if (kind === 'resize') {
       g.innerWidth = g.outerWidth = x; g.innerHeight = g.outerHeight = y; g.devicePixelRatio = N.env('scale');
       dispatch(g, trusted(new Event('resize')));
+      for (const l of mediaLists.slice()) {
+        const now = l.matches;
+        if (now !== l._was) { l._was = now; const ev = new Event('change'); ev.matches = now; ev.media = l.media; dispatch(l, trusted(ev)); }
+      }
       return true;
     }
     const held = { shiftKey: !!(mods & 1), ctrlKey: !!(mods & 2), altKey: !!(mods & 4), metaKey: false };
@@ -3915,6 +3919,84 @@
   handlerProp(WebSocket, ['open', 'message', 'error', 'close']);
   for (const [k, v] of [['CONNECTING', 0], ['OPEN', 1], ['CLOSING', 2], ['CLOSED', 3]]) { WebSocket[k] = v; WebSocket.prototype[k] = v; }
   def(g, 'WebSocket', WebSocket); def(g, 'CloseEvent', CloseEvent);
+  // ---------------------------------------------------------------- EventSource
+  class EventSource extends EventTarget {
+    constructor(url, init) {
+      super();
+      const u = N.urlParse(String(url), N.env('url'));
+      if (u === null) fail('SyntaxError', 'Invalid URL');
+      def(this, '_url', u[0]); def(this, '_cred', !!(init && init.withCredentials)); def(this, '_state', 0);
+      def(this, '_last', ''); def(this, '_retry', 3000); def(this, '_n', 0); def(this, '_timer', 0); def(this, '_origin', u[9]);
+      for (const k of ['_buf', '_data', '_type', '_id']) def(this, k, '');
+      def(this, '_cr', false); def(this, '_bom', true);
+      const mixed = location.protocol === 'https:' && u[0].startsWith('http:') && !/^(localhost|127\.0\.0\.1)$/.test(u[4]);
+      if (mixed || !/^https?:/.test(u[0])) this._timer = addTimer(() => this._heard([0, 'close', 1006, '', false]), 0, [], false);
+      else this._connect();
+    }
+    get url() { return this._url; } get readyState() { return this._state; } get withCredentials() { return this._cred; }
+    _connect() {
+      this._buf = this._data = this._type = ''; this._id = this._last; this._cr = false; this._bom = true;
+      this._n = N.listen(this._url, this._last, this._cred);
+      sockets.set(this._n, this);
+    }
+    close() {
+      if (this._state === 2) return;
+      this._state = 2;
+      clearTimer(this._timer);
+      if (this._n) { sockets.delete(this._n); N.say(this._n, 'close', '1000', ''); this._n = 0; }
+    }
+    _heard(m) {
+      if (m[1] === 'open') { this._state = 1; this._origin = N.urlParse(m[2])[9]; dispatch(this, new Event('open')); return; }
+      if (m[1] === 'close') {
+        sockets.delete(this._n); this._n = 0;
+        if (this._state === 2) return;
+        // What the server refused stays refused; a stream that only broke off is asked for again.
+        this._state = m[4] ? 0 : 2;
+        dispatch(this, new Event('error'));
+        if (this._state === 0) this._timer = addTimer(() => { if (this._state === 0) this._connect(); }, this._retry, [], false);
+        return;
+      }
+      if (this._state !== 1) return;
+      let text = m[2];
+      if (this._cr && text[0] === '\n') text = text.slice(1);
+      if (text === '') return;
+      this._cr = false;
+      if (this._bom) { this._bom = false; if (text[0] === '\uFEFF') text = text.slice(1); }
+      this._buf += text;
+      const ends = /\r\n|\n|\r/g;
+      let from = 0, hit;
+      while ((hit = ends.exec(this._buf)) !== null) {
+        const line = this._buf.slice(from, hit.index);
+        from = ends.lastIndex;
+        // The other half of this line's end may be still to come.
+        if (hit[0] === '\r' && from === this._buf.length) this._cr = true;
+        this._line(line);
+        if (this._state !== 1) return;
+      }
+      this._buf = this._buf.slice(from);
+    }
+    _line(line) {
+      if (line === '') {
+        this._last = this._id;
+        const data = this._data, type = this._type || 'message';
+        this._data = this._type = '';
+        if (data !== '') dispatch(this, new MessageEvent(type, { data: data.slice(0, -1), origin: this._origin, lastEventId: this._last }));
+        return;
+      }
+      const colon = line.indexOf(':');
+      if (colon === 0) return;
+      const field = colon < 0 ? line : line.slice(0, colon);
+      let value = colon < 0 ? '' : line.slice(colon + 1);
+      if (value[0] === ' ') value = value.slice(1);
+      if (field === 'event') this._type = value;
+      else if (field === 'data') this._data += value + '\n';
+      else if (field === 'id') { if (!value.includes('\0')) this._id = value; }
+      else if (field === 'retry') { if (/^\d+$/.test(value)) this._retry = +value; }
+    }
+  }
+  handlerProp(EventSource, ['open', 'message', 'error']);
+  for (const [k, v] of [['CONNECTING', 0], ['OPEN', 1], ['CLOSED', 2]]) { EventSource[k] = v; EventSource.prototype[k] = v; }
+  def(g, 'EventSource', EventSource);
   // ---------------------------------------------------------------- geometry
   class DOMPointReadOnly {
     constructor(x, y, z, w) { this._p = [x === undefined ? 0 : +x, y === undefined ? 0 : +y, z === undefined ? 0 : +z, w === undefined ? 1 : +w]; }

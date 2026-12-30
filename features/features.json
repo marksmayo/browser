@@ -15,13 +15,13 @@
     {
       "category": "HTML",
       "event": "Character references",
-      "ours": "silver",
+      "ours": "gold",
       "chrome": "gold",
       "firefox": "gold",
       "edge": "gold",
       "safari": "gold",
       "opera": "gold",
-      "note": "Common named entities only"
+      "note": "Swish: every named reference of the HTML standard, and the legacy ones without a semicolon"
     },
     {
       "category": "HTML",
@@ -99,13 +99,13 @@
     {
       "category": "CSS",
       "event": "Selectors Level 3",
-      "ours": "silver",
+      "ours": "gold",
       "chrome": "gold",
       "firefox": "gold",
       "edge": "gold",
       "safari": "gold",
       "opera": "gold",
-      "note": "Swish: all of it but :visited, ::first-line and ::first-letter"
+      "note": "Swish: all of it; a site sees as visited only its own pages and what was gone to from them"
     },
     {
       "category": "CSS",
@@ -120,24 +120,24 @@
     {
       "category": "CSS",
       "event": "Generated content (::before, ::after)",
-      "ours": "silver",
+      "ours": "gold",
       "chrome": "gold",
       "firefox": "gold",
       "edge": "gold",
       "safari": "gold",
       "opera": "gold",
-      "note": "No counters"
+      "note": "Swish: text, attributes, counters, quotation marks with the quotes property, pictures, ::marker; no @counter-style"
     },
     {
       "category": "CSS",
       "event": "Media queries",
-      "ours": "silver",
+      "ours": "gold",
       "chrome": "gold",
       "firefox": "gold",
       "edge": "gold",
       "safari": "gold",
       "opera": "gold",
-      "note": "Width, height, orientation and colour features, tested when the page loads; not re-tested on resize"
+      "note": "Swish: size, orientation, resolution, pointer and preference features, tested again as the window changes; no print styles"
     },
     {
       "category": "CSS",
