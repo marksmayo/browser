@@ -22,9 +22,15 @@ impl Resource {
 
 #[derive(Default)]
 pub struct Net {
-    /// How long a request may take, when shorter than usual.
+    /// The page the requests are made for. `None` while fetching a page itself.
+    pub page: Option<Url>,
+    /// Ask servers again even for what the cache holds: the user reloaded.
+    pub again: bool,
+    /// The page that sent a form, while going to where it leads.
+    pub sender: Option<Url>,
     /// The next fetch is a page asked for by sending a form: its content type and body.
     pub post: Option<(String, Vec<u8>)>,
+    /// How long a request may take, when shorter than usual.
     pub patience: Option<Duration>,
     /// Responses fetched ahead of time (see `prefetch`), each handed out once.
     pub warm: std::collections::HashMap<String, Resource>,
@@ -32,9 +38,9 @@ pub struct Net {
 
 /// Fetch a page and the stylesheets, scripts and images its markup names, several at a time.
 /// Runs on a worker thread so a window stays responsive; the result goes into `Net::warm`.
-pub fn prefetch(url: &Url) -> std::collections::HashMap<String, Resource> {
+pub fn prefetch(url: &Url, again: bool) -> std::collections::HashMap<String, Resource> {
     let mut out = std::collections::HashMap::new();
-    let Ok(main) = Net::default().fetch(url) else { return out };
+    let Ok(main) = (Net { again, ..Net::default() }).fetch(url) else { return out };
     let mut wanted: Vec<Url> = Vec::new();
     if main.content_type.is_empty() || main.content_type.contains("html") {
         let dom = crate::html::parse(&decode_text(&main.bytes, &main.content_type));
@@ -54,13 +60,14 @@ pub fn prefetch(url: &Url) -> std::collections::HashMap<String, Resource> {
             }
         }
     }
+    let page = main.url.clone();
     out.insert(url.to_string(), main);
     let queue = std::sync::Mutex::new(wanted.into_iter());
     let done = std::sync::Mutex::new(Vec::new());
     std::thread::scope(|scope| {
         for _ in 0..12 {
             scope.spawn(|| {
-                let mut net = Net::default();
+                let mut net = Net { page: Some(page.clone()), again, ..Net::default() };
                 loop {
                     let Some(u) = queue.lock().unwrap().next() else { break };
                     if let Ok(r) = net.fetch(&u) {
@@ -85,6 +92,7 @@ fn agent() -> &'static ureq::Agent {
             .max_idle_connections(64)
             .max_idle_connections_per_host(12)
             .user_agent("Mozilla/5.0 (compatible; browser/0.1)")
+            .redirects(0)
             .build()
     })
 }
@@ -146,10 +154,277 @@ fn percent_decode(s: &str) -> Vec<u8> {
     out
 }
 
+/// The particulars of an HTTP request.
+struct Ask<'a> {
+    headers: &'a [(String, String)],
+    body: Option<&'a [u8]>,
+    /// It is for a page to go to, rather than for something in one.
+    document: bool,
+    /// Neither send cookies nor take any.
+    bare: bool,
+    /// Do so once sent on to another origin than this address has.
+    home: Option<&'a Url>,
+    /// The origin to name as the one asking.
+    origin: Option<&'a str>,
+}
+
+impl Ask<'_> {
+    fn get() -> Ask<'static> {
+        Ask { headers: &[], body: None, document: false, bare: false, home: None, origin: None }
+    }
+}
+
+/// How a script's request treats other origins (`mode` and `credentials` of `fetch`).
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Mode {
+    /// For a script to run, which it may be from anywhere: not one of `fetch`'s.
+    Script,
+    Cors,
+    NoCors,
+    SameOrigin,
+}
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Credentials {
+    Omit,
+    SameOrigin,
+    Include,
+}
+
+fn get_header<'a>(r: &'a Resource, name: &str) -> Option<&'a str> {
+    r.headers.iter().find(|h| h.0 == name).map(|h| h.1.trim())
+}
+
+/// Headers that scripts may not set.
+fn forbidden(name: &str) -> bool {
+    let n = name.to_ascii_lowercase();
+    n.starts_with("sec-")
+        || n.starts_with("proxy-")
+        || matches!(
+            n.as_str(),
+            "accept-charset" | "accept-encoding" | "access-control-request-headers" | "access-control-request-method" | "connection" | "content-length" | "cookie" | "cookie2" | "date" | "dnt" | "expect" | "host" | "keep-alive" | "origin" | "referer" | "set-cookie" | "te" | "trailer" | "transfer-encoding" | "upgrade" | "via"
+        )
+}
+
+/// Headers that scripts may send anywhere without asking first.
+fn harmless((name, value): &(String, String)) -> bool {
+    match name.to_ascii_lowercase().as_str() {
+        "accept" | "accept-language" | "content-language" => value.len() <= 128,
+        "content-type" => matches!(value.split(';').next().unwrap_or("").trim().to_ascii_lowercase().as_str(), "application/x-www-form-urlencoded" | "multipart/form-data" | "text/plain"),
+        "range" => value.starts_with("bytes="),
+        _ => false,
+    }
+}
+
+fn decompress(bytes: Vec<u8>, encoding: &str) -> Result<Vec<u8>, String> {
+    let mut out = Vec::new();
+    match encoding.trim().to_ascii_lowercase().as_str() {
+        "br" => drop(brotli_decompressor::Decompressor::new(&bytes[..], 16384).take(MAX_BODY).read_to_end(&mut out).map_err(|e| e.to_string())?),
+        "gzip" | "x-gzip" => drop(flate2::read::MultiGzDecoder::new(&bytes[..]).take(MAX_BODY).read_to_end(&mut out).map_err(|e| e.to_string())?),
+        "deflate" => {
+            // With a zlib wrapper, or, from some servers, without.
+            let limit = MAX_BODY as usize;
+            out = miniz_oxide::inflate::decompress_to_vec_zlib_with_limit(&bytes, limit).or_else(|_| miniz_oxide::inflate::decompress_to_vec_with_limit(&bytes, limit)).map_err(|e| e.to_string())?;
+        }
+        _ => return Ok(bytes),
+    }
+    Ok(out)
+}
+
+/// What other origins have allowed when asked, until when.
+static ALLOWED: std::sync::Mutex<Vec<(String, i64)>> = std::sync::Mutex::new(Vec::new());
+
 impl Net {
+    /// Carry out an HTTP request, following redirects.
+    fn exchange(&mut self, url: &Url, method: &str, ask: &Ask) -> Result<Resource, String> {
+        let (mut url, mut method, mut body) = (url.clone(), method.to_string(), ask.body);
+        for _ in 0..20 {
+            // What a secure page brings in comes securely too, and some sites insist on it.
+            if url.scheme() == "http" && !matches!(url.host_str(), Some("localhost" | "127.0.0.1" | "[::1]")) && (self.page.as_ref().is_some_and(|p| p.scheme() == "https") || crate::cookies::https_only(&url)) {
+                let _ = url.set_scheme("https");
+            }
+            let r = self.once(&url, &method, body, ask)?;
+            let next = match r.status {
+                301 | 302 | 303 | 307 | 308 => get_header(&r, "location").and_then(|l| url.join(l).ok()),
+                _ => None,
+            };
+            let Some(mut next) = next else { return Ok(r) };
+            if !matches!(next.scheme(), "http" | "https") {
+                return Err(format!("redirected to {next}"));
+            }
+            if next.fragment().is_none() {
+                next.set_fragment(url.fragment());
+            }
+            if (r.status == 303 && method != "HEAD") || (matches!(r.status, 301 | 302) && method == "POST") {
+                method = "GET".into();
+                body = None;
+            }
+            url = next;
+        }
+        Err("too many redirects".into())
+    }
+
+    /// One request and its response, from the cache if that will do.
+    fn once(&mut self, url: &Url, method: &str, body: Option<&[u8]>, ask: &Ask) -> Result<Resource, String> {
+        let bare = ask.bare || ask.home.is_some_and(|h| h.origin() != url.origin());
+        let cross = self.page.as_ref().or(self.sender.as_ref()).is_some_and(|p| matches!(p.scheme(), "http" | "https") && !crate::cookies::same_site(p, url));
+        let cacheable = method == "GET" && body.is_none() && !ask.headers.iter().any(|h| !harmless(h) || h.0.eq_ignore_ascii_case("range"));
+        let key = format!("{} {} {}", self.page.as_ref().map(crate::cookies::site).unwrap_or_default(), if bare { "-" } else { "" }.to_string() + ask.origin.unwrap_or(""), url);
+        let mut known = if cacheable { crate::cache::get(&key) } else { None };
+        if let Some(e) = known.take_if(|e| !self.again && e.fresh()) {
+            return Ok(Resource { bytes: e.bytes, content_type: e.content_type, url: e.url, status: 200, headers: e.headers });
+        }
+        let mut req = agent().request(method, url.as_str());
+        if let Some(t) = self.patience {
+            req = req.timeout(t);
+        }
+        let given = |n: &str| ask.headers.iter().any(|h| h.0.eq_ignore_ascii_case(n));
+        for (k, v) in ask.headers {
+            if k.eq_ignore_ascii_case("authorization") && ask.home.is_some_and(|h| h.origin() != url.origin()) {
+                continue;
+            }
+            req = if body.is_none() && k.eq_ignore_ascii_case("content-type") { req } else { req.set(k, v) };
+        }
+        if !given("accept") {
+            req = req.set("Accept", if ask.document { "text/html,application/xhtml+xml,application/xml;q=0.9,image/webp,*/*;q=0.8" } else { "*/*" });
+        }
+        if !given("accept-language") {
+            req = req.set("Accept-Language", "en-US,en;q=0.9");
+        }
+        req = req.set("Accept-Encoding", "gzip, deflate, br");
+        if let Some(o) = ask.origin {
+            req = req.set("Origin", o);
+        }
+        if let Some(p) = self.page.as_ref().filter(|p| matches!(p.scheme(), "http" | "https") && (p.scheme() == "http" || url.scheme() == "https")) {
+            // The whole address to its own origin, and to others only where it is from.
+            let mut from = p.clone();
+            from.set_fragment(None);
+            let _ = from.set_username("");
+            let _ = from.set_password(None);
+            req = req.set("Referer", &if p.origin() == url.origin() { from.to_string() } else { format!("{}/", p.origin().ascii_serialization()) });
+        }
+        if !bare {
+            let cookies = crate::cookies::header(url, cross, ask.document && method == "GET");
+            if !cookies.is_empty() {
+                req = req.set("Cookie", &cookies);
+            }
+        }
+        for (k, v) in known.iter().flat_map(|e| e.questions()) {
+            req = req.set(k, v);
+        }
+        let sent = match body {
+            Some(b) => req.send_bytes(b),
+            None => req.call(),
+        };
+        let resp = match sent {
+            Ok(r) => r,
+            Err(ureq::Error::Status(_, r)) => r,
+            Err(e) => return Err(e.to_string()),
+        };
+        let content_type = resp.header("content-type").unwrap_or("").to_ascii_lowercase();
+        let length_known = resp.header("content-length").is_some();
+        let encoding = resp.header("content-encoding").unwrap_or("").to_string();
+        let status = resp.status();
+        let mut headers: Vec<(String, String)> = Vec::new();
+        for n in resp.headers_names() {
+            let n = n.to_ascii_lowercase();
+            if n == "set-cookie" {
+                if !bare {
+                    resp.all(&n).iter().for_each(|v| crate::cookies::set(url, v, cross));
+                }
+            } else if !headers.iter().any(|h| h.0 == n) {
+                headers.push((n.clone(), resp.all(&n).join(", ")));
+            }
+        }
+        if let Some(h) = headers.iter().find(|h| h.0 == "strict-transport-security") {
+            crate::cookies::insist_on_https(url, &h.1);
+        }
+        if let (304, Some(mut e)) = (status, known) {
+            e.renew(&key, &headers);
+            return Ok(Resource { bytes: e.bytes, content_type: e.content_type, url: e.url, status: 200, headers: e.headers });
+        }
+        let mut bytes = Vec::new();
+        if let Err(e) = resp.into_reader().take(MAX_BODY).read_to_end(&mut bytes) {
+            // A body with no declared length ends when the server closes the connection, and
+            // many servers do that without a TLS close_notify: keep what arrived.
+            if length_known || e.kind() != std::io::ErrorKind::UnexpectedEof {
+                return Err(e.to_string());
+            }
+        }
+        if !bytes.is_empty() {
+            for e in encoding.rsplit(',') {
+                bytes = decompress(bytes, e)?;
+            }
+        }
+        let r = Resource { bytes, content_type, url: url.clone(), status, headers };
+        if cacheable {
+            crate::cache::put(&key, &r);
+        }
+        Ok(r)
+    }
+
+    /// A request made by a script, within what other origins allow it.
+    pub fn for_script(&mut self, url: &Url, method: &str, headers: &[(String, String)], body: Option<&[u8]>, mode: Mode, credentials: Credentials) -> Result<Resource, String> {
+        let Some(page) = self.page.clone().filter(|_| matches!(url.scheme(), "http" | "https") && mode != Mode::Script) else { return self.request(url, method, headers, body) };
+        let headers: Vec<(String, String)> = headers.iter().filter(|h| !forbidden(&h.0)).cloned().collect();
+        let origin = page.origin().ascii_serialization();
+        let own = page.origin() == url.origin();
+        let bare = credentials == Credentials::Omit || (credentials == Credentials::SameOrigin && !own);
+        let mut ask = Ask { headers: &headers, body, bare, home: (credentials == Credentials::SameOrigin).then_some(&page), origin: (!own || !matches!(method, "GET" | "HEAD")).then_some(&origin), ..Ask::get() };
+        if own {
+            let r = self.exchange(url, method, &ask)?;
+            // Sent on to another origin, it is that one's to say whether it may be read.
+            return if r.url.origin() == page.origin() || mode == Mode::NoCors { Ok(r) } else { allow(r, &origin, credentials == Credentials::Include) };
+        }
+        match mode {
+            Mode::SameOrigin => return Err("not the same origin".into()),
+            Mode::NoCors => {
+                let plain: Vec<(String, String)> = headers.iter().filter(|h| harmless(h)).cloned().collect();
+                ask.headers = &plain;
+                let r = self.exchange(url, method, &ask)?;
+                // It was made, and that is all the script gets to know.
+                return Ok(Resource { bytes: Vec::new(), content_type: String::new(), url: r.url, status: 0, headers: Vec::new() });
+            }
+            Mode::Cors | Mode::Script => {}
+        }
+        let mut odd: Vec<String> = headers.iter().filter(|h| !harmless(h)).map(|h| h.0.to_ascii_lowercase()).collect();
+        odd.sort();
+        odd.dedup();
+        if !odd.is_empty() || !matches!(method, "GET" | "HEAD" | "POST") {
+            let key = format!("{origin} {url} {method} {odd:?} {bare}");
+            let now = crate::cookies::now();
+            let known = {
+                let mut a = ALLOWED.lock().unwrap();
+                a.retain(|a| a.1 > now);
+                a.iter().any(|a| a.0 == key)
+            };
+            if !known {
+                let mut q = vec![("Access-Control-Request-Method".to_string(), method.to_string())];
+                if !odd.is_empty() {
+                    q.push(("Access-Control-Request-Headers".to_string(), odd.join(",")));
+                }
+                let r = self.once(url, "OPTIONS", None, &Ask { headers: &q, bare: true, origin: Some(&origin), ..Ask::get() })?;
+                let list = |n: &str| get_header(&r, n).unwrap_or("").split(',').map(|s| s.trim().to_ascii_lowercase()).collect::<Vec<_>>();
+                let (methods, names) = (list("access-control-allow-methods"), list("access-control-allow-headers"));
+                let any = |l: &[String]| bare && l.iter().any(|m| m == "*");
+                let fine = (200..300).contains(&r.status)
+                    && (matches!(method, "GET" | "HEAD" | "POST") || any(&methods) || methods.contains(&method.to_ascii_lowercase()))
+                    && odd.iter().all(|h| names.contains(h) || (any(&names) && h != "authorization"));
+                let age = get_header(&r, "access-control-max-age").and_then(|a| a.parse::<i64>().ok()).unwrap_or(5).min(7200);
+                allow(r, &origin, !bare)?;
+                if !fine {
+                    return Err("the other origin does not allow this request".into());
+                }
+                ALLOWED.lock().unwrap().push((key, now + age));
+            }
+        }
+        let r = self.exchange(url, method, &ask)?;
+        allow(r, &origin, !bare)
+    }
     pub fn fetch(&mut self, url: &Url) -> Result<Resource, String> {
         if let Some((kind, body)) = self.post.take() {
-            return self.request(url, "POST", &[("Content-Type".into(), kind)], Some(&body));
+            let headers = [("Content-Type".into(), kind)];
+            let ask = Ask { headers: &headers, body: Some(&body), document: true, ..Ask::get() };
+            return self.exchange(url, "POST", &ask);
         }
         self.request(url, "GET", &[], None)
     }
@@ -163,6 +438,8 @@ impl Net {
         }
         match url.scheme() {
             "about" => Ok(Resource::local(Vec::new(), "text/html".into(), url)),
+            // Only a page from the disk may look at the disk.
+            "file" if self.page.as_ref().is_some_and(|p| p.scheme() != "file") => Err("a web page may not read local files".into()),
             "file" => {
                 let path = url.to_file_path().map_err(|_| format!("bad file URL {url}"))?;
                 let bytes = std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
@@ -178,38 +455,7 @@ impl Net {
                 let bytes = if is_b64 { base64_decode(&String::from_utf8_lossy(&percent_decode(payload))) } else { percent_decode(payload) };
                 Ok(Resource::local(bytes, if mime.is_empty() { "text/plain".into() } else { mime.to_ascii_lowercase() }, url))
             }
-            "http" | "https" => {
-                let mut req = agent().request(method, url.as_str());
-                if let Some(t) = self.patience {
-                    req = req.timeout(t);
-                }
-                for (k, v) in headers {
-                    req = req.set(k, v);
-                }
-                let sent = match body {
-                    Some(b) => req.send_bytes(b),
-                    None => req.call(),
-                };
-                let resp = match sent {
-                    Ok(r) => r,
-                    Err(ureq::Error::Status(_, r)) => r,
-                    Err(e) => return Err(e.to_string()),
-                };
-                let final_url = Url::parse(resp.get_url()).unwrap_or_else(|_| url.clone());
-                let content_type = resp.header("content-type").unwrap_or("").to_ascii_lowercase();
-                let length_known = resp.header("content-length").is_some();
-                let status = resp.status();
-                let headers: Vec<(String, String)> = resp.headers_names().into_iter().filter_map(|n| resp.header(&n).map(|v| (n.to_ascii_lowercase(), v.to_string()))).collect();
-                let mut bytes = Vec::new();
-                if let Err(e) = resp.into_reader().take(MAX_BODY).read_to_end(&mut bytes) {
-                    // A body with no declared length ends when the server closes the connection, and
-                    // many servers do that without a TLS close_notify: keep what arrived.
-                    if length_known || e.kind() != std::io::ErrorKind::UnexpectedEof {
-                        return Err(e.to_string());
-                    }
-                }
-                Ok(Resource { bytes, content_type, url: final_url, status, headers })
-            }
+            "http" | "https" => self.exchange(url, method, &Ask { headers, body, document: self.page.is_none(), ..Ask::get() }),
             "chrome-extension" | "moz-extension" => match crate::ext::resource(url) {
                 Some(bytes) => Ok(Resource::local(bytes, guess_type(url.path()).into(), url)),
                 None => Err(format!("no such extension file: {url}")),
@@ -217,6 +463,18 @@ impl Net {
             other => Err(format!("unsupported URL scheme: {other}")),
         }
     }
+}
+
+/// Let a script of `origin` have a response from elsewhere, if that says it may.
+fn allow(mut r: Resource, origin: &str, credentials: bool) -> Result<Resource, String> {
+    let who = get_header(&r, "access-control-allow-origin").unwrap_or("");
+    if !(who == origin || (who == "*" && !credentials)) || (credentials && get_header(&r, "access-control-allow-credentials") != Some("true")) {
+        return Err("the other origin does not allow this page to read it".into());
+    }
+    let shown: Vec<String> = get_header(&r, "access-control-expose-headers").unwrap_or("").split(',').map(|s| s.trim().to_ascii_lowercase()).collect();
+    let all = !credentials && shown.iter().any(|s| s == "*");
+    r.headers.retain(|h| all || shown.contains(&h.0) || matches!(h.0.as_str(), "cache-control" | "content-language" | "content-length" | "content-type" | "expires" | "last-modified" | "pragma"));
+    Ok(r)
 }
 
 /// Decode bytes to text, honouring a BOM or declared legacy single-byte charset.

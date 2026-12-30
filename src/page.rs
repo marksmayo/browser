@@ -159,7 +159,10 @@ impl Page {
 
     fn fetch(url: &Url, net: &mut Net, fonts: &mut Fonts, vw: f32, vh: f32, live: bool) -> Page {
         let t = Instant::now();
-        let (html, final_url) = match net.fetch(url) {
+        net.page = None;
+        let got = net.fetch(url);
+        net.sender = None;
+        let (html, final_url) = match got {
             Ok(_) if url.as_str() == "about:extensions" => (crate::ext::about_page(), url.clone()),
             Ok(r) => {
                 let text = decode_text(&r.bytes, &r.content_type);
@@ -192,6 +195,7 @@ impl Page {
         let mut timing = Timing::default();
         fonts.new_page();
         crate::loads::new_page();
+        net.page = Some(url.clone());
         crate::css::set_media_viewport(vw, vh);
         let t = Instant::now();
         let mut dom = crate::html::parse(html);

@@ -515,6 +515,23 @@ fn id_arg(args: &[JsValue], i: usize) -> Option<NodeId> {
     host(|h| if n >= 0.0 && (n as usize) < h.dom.nodes.len() { Some(n as usize) } else { None })
 }
 
+fn mode_of(s: &str) -> crate::net::Mode {
+    match s {
+        "no-cors" => crate::net::Mode::NoCors,
+        "same-origin" => crate::net::Mode::SameOrigin,
+        "script" => crate::net::Mode::Script,
+        _ => crate::net::Mode::Cors,
+    }
+}
+
+fn credentials_of(s: &str) -> crate::net::Credentials {
+    match s {
+        "include" => crate::net::Credentials::Include,
+        "omit" => crate::net::Credentials::Omit,
+        _ => crate::net::Credentials::SameOrigin,
+    }
+}
+
 fn str_arg(args: &[JsValue], i: usize, ctx: &mut Context) -> JsResult<String> {
     match args.get(i) {
         Some(v) => Ok(v.to_string(ctx)?.to_std_string_lossy()),
@@ -1200,6 +1217,8 @@ fn natives() -> Vec<(&'static str, Native)> {
             }
             let mut kind = "";
             let url = if rel.trim().is_empty() { None } else { h.base.join(rel.trim()).ok().filter(|u| u.scheme() != "about") };
+            // The documents of other origins are not for this page to see.
+            let url = url.filter(|u| !matches!(u.scheme(), "http" | "https") || u.origin() == h.base.origin());
             if let Some(r) = url.and_then(|u| h.net().fetch(&u).ok()) {
                 let ty = r.content_type.to_ascii_lowercase();
                 if ty.contains("xml") && !ty.starts_with("text/html") {
@@ -1258,10 +1277,15 @@ fn natives() -> Vec<(&'static str, Native)> {
             _ => Vec::new(),
         };
         let binary = a.get(4).is_some_and(|v| v.to_boolean());
+        let (mode, credentials) = (a.get(5).map(|v| v.to_string(ctx)).transpose()?.map(|m| mode_of(&m.to_std_string_lossy())), a.get(6).map(|v| v.to_string(ctx)).transpose()?.map(|m| credentials_of(&m.to_std_string_lossy())));
         let t = Instant::now();
         let res = host(|h| {
             let url = h.base.join(rel.trim()).ok()?;
-            h.net().request(&url, &method, &headers, body.as_deref()).ok()
+            // Only a page's own requests come with a mode; the rest are for scripts and styles.
+            match (mode, credentials) {
+                (Some(m), Some(c)) => h.net().for_script(&url, &method, &headers, body.as_deref(), m, c).ok(),
+                _ => h.net().request(&url, &method, &headers, body.as_deref()).ok(),
+            }
         });
         if std::env::var_os("BROWSER_TRACE").is_some() {
             eprintln!("[trace] script fetch: {:.0} ms {method} {}", t.elapsed().as_secs_f64() * 1000.0, rel.chars().take(100).collect::<String>());
@@ -1276,7 +1300,8 @@ fn natives() -> Vec<(&'static str, Native)> {
             _ => None,
         };
         let headers = serde_json::from_str::<Vec<(String, String)>>(&str_arg(a, 3, ctx)?).unwrap_or_default();
-        let id = host(|h| h.base.join(rel.trim()).ok().map(|url| crate::loads::send(h.net(), url, &method, headers, body)));
+        let (mode, credentials) = (mode_of(&str_arg(a, 4, ctx)?), credentials_of(&str_arg(a, 5, ctx)?));
+        let id = host(|h| h.base.join(rel.trim()).ok().map(|url| crate::loads::send(h.net(), url, &method, headers, body, mode, credentials)));
         Ok(JsValue::from(id.unwrap_or(0)))
     }));
     // __arrived(wait) -> [number, answer, its text] for a request, true for an image, or null if nothing came within `wait` ms
@@ -1288,11 +1313,47 @@ fn natives() -> Vec<(&'static str, Native)> {
                 host(|h| h.touch());
                 JsValue::from(true)
             }
+            Some(crate::loads::Arrival::Socket(id, what)) => {
+                use crate::socket::Said;
+                let (kind, data, more, clean) = match what {
+                    Said::Open(p) => ("open", s(&p), JsValue::null(), true),
+                    Said::Text(t) => ("text", s(&t), JsValue::null(), true),
+                    Said::Bytes(b) => ("bytes", byte_string(&b), JsValue::null(), true),
+                    Said::Closed(code, why, clean) => ("close", JsValue::from(code as i32), s(&why), clean),
+                };
+                JsArray::from_iter([JsValue::from(id), s(kind), data, more, JsValue::from(clean)], ctx).into()
+            }
             Some(crate::loads::Arrival::Data(id, r)) => {
                 let answer = response(r, true, ctx);
                 JsArray::from_iter([JsValue::from(id), answer], ctx).into()
             }
         })
+    }));
+    // __socket(url, protocols) -> a number under which `__arrived` tells what comes of it
+    v.push(("__socket", |_, a, ctx| {
+        let (at, protocols) = (str_arg(a, 0, ctx)?, str_arg(a, 1, ctx)?);
+        Ok(match Url::parse(&at) {
+            Ok(u) => JsValue::from(host(|h| crate::loads::connect(h.net(), u, protocols))),
+            Err(_) => JsValue::from(0),
+        })
+    }));
+    // __say(number, kind, data, reason): send text or bytes on a socket, or close it
+    v.push(("__say", |_, a, ctx| {
+        use crate::socket::Say;
+        let id = a.first().map(|v| v.to_number(ctx)).transpose()?.unwrap_or(0.0) as u32;
+        let what = match str_arg(a, 1, ctx)?.as_str() {
+            "text" => Say::Text(str_arg(a, 2, ctx)?),
+            "bytes" => Say::Bytes(bytes_arg(a, 2, ctx)?),
+            _ => Say::Close(str_arg(a, 2, ctx)?.parse().unwrap_or(1005), str_arg(a, 3, ctx)?),
+        };
+        crate::loads::say(id, what);
+        Ok(JsValue::undefined())
+    }));
+    v.push(("__cookies", |_, _, _| Ok(s(&host(|h| crate::cookies::for_script(&h.base))))));
+    v.push(("__setCookie", |_, a, ctx| {
+        let text = str_arg(a, 0, ctx)?;
+        host(|h| crate::cookies::set_by_script(&h.base, &text));
+        Ok(JsValue::undefined())
     }));
     v.push(("__busy", |_, _, _| Ok(JsValue::from(crate::loads::busy()))));
     // __image(id) -> [state, width, height, address]: 0 no image, 1 on its way, 2 here, 3 broken

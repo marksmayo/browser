@@ -70,11 +70,12 @@ password-manager content script) plus per-API unit tests.
   timer in a module graph audit.
 - Done: `fetch`, `URL`, `FormData`, `MutationObserver`, `ResizeObserver`, `IntersectionObserver`,
   `PerformanceObserver`, storage, History API, custom elements, `Intl` (English only),
-  `BroadcastChannel`. Missing: IndexedDB, cookies, Web Workers, Service Workers, WebSockets,
-  shadow DOM, `Intl` for other locales, dialogs for `alert` / `confirm` / `prompt`.
+  `BroadcastChannel`, cookies, WebSocket. Missing: IndexedDB, Web Workers, Service Workers, shadow DOM,
+  `Intl` for other locales, dialogs for `alert` / `confirm` / `prompt`.
 - WebAssembly (Boa has none: needs an interpreter such as `wasmi` behind a `WebAssembly` object).
 - A JIT compiler is a medal-table event we do not plan to win soon; see Speed above.
-- Frames: each frame should get its own global object; frames should be drawn.
+- Frames: each frame should get its own global object; frames should be drawn. Until then frames
+  of other origins neither run nor can be read.
 - Forms (`src/interact.rs`): done are typing, selection, clipboard, undo, lists, focus by mouse and
   Tab, validation, and sending by GET and POST. Left: `contenteditable`, date, colour and file
   pickers, sliders, input methods for composed text, messages for invalid fields, a blinking caret.
@@ -125,9 +126,11 @@ password-manager content script) plus per-API unit tests.
 - GPU compositing and smooth scrolling; damage tracking so only changed areas repaint.
 
 ### Networking
-- HTTP cache, cookies, redirects audit, compression (gzip, brotli, zstd), HTTP/2, then HTTP/3.
-- Parallel fetches with connection reuse; preload scanner.
-- Content Security Policy, CORS, mixed-content blocking, HSTS, certificate error pages.
+- Done: cookies (`src/cookies.rs`), a disk cache kept apart per site (`src/cache.rs`), gzip, brotli
+  and deflate, CORS with preflights, HTTPS upgrades on secure pages, HSTS, WebSocket
+  (`src/socket.rs`). Left: HTTP/2, then HTTP/3; zstd; the full public suffix list; `SameSite=Strict`
+  on links followed from another site; compressed WebSocket messages; server-sent events.
+- Content Security Policy, subresource integrity, the HSTS preload list, certificate error pages.
 - Proxy settings, custom certificates, downloads.
 - Device APIs (WebUSB, Web Serial, Web Bluetooth): last, and only behind a permission prompt.
 

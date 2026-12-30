@@ -315,11 +315,10 @@
     {
       "category": "Scripting",
       "event": "Fetch, XMLHttpRequest and WebSockets",
-      "ours": "silver",
+      "ours": "gold",
       "chrome": "gold",
       "firefox": "gold",
-      "edge": "gold",
-      "note": "Ours: fetch and XMLHttpRequest; no WebSockets"
+      "edge": "gold"
     },
     {
       "category": "Scripting",
@@ -442,7 +441,7 @@
     {
       "category": "Networking",
       "event": "Cookies and persistent storage",
-      "ours": "none",
+      "ours": "gold",
       "chrome": "gold",
       "firefox": "gold",
       "edge": "gold"
@@ -450,7 +449,7 @@
     {
       "category": "Networking",
       "event": "HTTP cache",
-      "ours": "none",
+      "ours": "gold",
       "chrome": "gold",
       "firefox": "gold",
       "edge": "gold"

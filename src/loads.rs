@@ -4,7 +4,8 @@
 use crate::css::Len;
 use crate::dom::{Dom, NodeId};
 use crate::layout::Image;
-use crate::net::{Net, Resource};
+use crate::net::{Credentials, Mode, Net, Resource};
+use crate::socket::{Said, Say};
 use std::cell::RefCell;
 use std::collections::{HashMap, VecDeque};
 use std::rc::Rc;
@@ -20,22 +21,26 @@ struct Job {
     body: Option<Vec<u8>>,
     /// Already fetched, for an image that only has to be decoded.
     warm: Option<Resource>,
+    /// The page it is for.
+    page: Option<Url>,
     what: What,
 }
 
 enum What {
     /// A script's request, by number.
-    Data(u32),
+    Data(u32, Mode, Credentials),
     /// An image, by its key in the cache, with its density.
     Image(String, f32),
 }
 
 pub enum Arrival {
+    Socket(u32, Said),
     Data(u32, Option<Resource>),
     Image,
 }
 
 enum Sent {
+    Socket(u32, Said),
     Data(u32, Option<Resource>),
     Image(String, Option<Image>),
 }
@@ -53,6 +58,10 @@ struct Loads {
     next: u32,
     /// Answers that came while waiting for something else.
     early: VecDeque<(u32, Option<Resource>)>,
+    /// Open connections, by number.
+    sockets: HashMap<u32, Sender<Say>>,
+    /// How many of those have not been answered yet.
+    opening: usize,
     /// Images by address and density; `None` while they are on their way.
     images: HashMap<String, Option<Option<Rc<Image>>>>,
 }
@@ -60,18 +69,24 @@ struct Loads {
 thread_local! {
     static LOADS: RefCell<Loads> = RefCell::new({
         let (tx, rx) = channel();
-        Loads { queue: Queue::default(), tx, rx, out: 0, next: 0, early: VecDeque::new(), images: HashMap::new() }
+        Loads { queue: Queue::default(), tx, rx, out: 0, next: 0, early: VecDeque::new(), sockets: HashMap::new(), opening: 0, images: HashMap::new() }
     });
 }
 
 fn carry_out(job: Job) -> Sent {
-    let Job { url, method, headers, body, warm, what } = job;
+    let Job { url, method, headers, body, warm, page, what } = job;
     let got = match warm {
         Some(r) => Some(r),
-        None => Net::default().request(&url, &method, &headers, body.as_deref()).ok(),
+        None => {
+            let mut net = Net { page, ..Net::default() };
+            match what {
+                What::Data(_, mode, credentials) => net.for_script(&url, &method, &headers, body.as_deref(), mode, credentials).ok(),
+                What::Image(..) => net.request(&url, &method, &headers, None).ok(),
+            }
+        }
     };
     match what {
-        What::Data(id) => Sent::Data(id, got),
+        What::Data(id, ..) => Sent::Data(id, got),
         What::Image(key, density) => {
             // Bytes that upset a decoder must cost the picture, not the worker.
             let img = got.and_then(|r| std::panic::catch_unwind(|| crate::page::decode_image(&r.bytes)).ok().flatten());
@@ -116,11 +131,21 @@ impl Loads {
     }
 
     fn receive(&mut self, wait: Duration) -> Option<Sent> {
-        if self.out == 0 {
+        if self.out == 0 && self.sockets.is_empty() {
             return None;
         }
         let got = if wait.is_zero() { self.rx.try_recv().ok() } else { self.rx.recv_timeout(wait).ok() }?;
-        self.out -= 1;
+        match &got {
+            Sent::Socket(id, said) => {
+                if matches!(said, Said::Open(_) | Said::Closed(1006, ..)) {
+                    self.opening = self.opening.saturating_sub(1);
+                }
+                if matches!(said, Said::Closed(..)) {
+                    self.sockets.remove(id);
+                }
+            }
+            _ => self.out -= 1,
+        }
         Some(got)
     }
 
@@ -129,26 +154,58 @@ impl Loads {
     }
 }
 
+/// Open a WebSocket; what comes of it arrives under the number returned.
+pub fn connect(net: &Net, url: Url, protocols: String) -> u32 {
+    let origin = net.page.as_ref().map_or("null".to_string(), |p| p.origin().ascii_serialization());
+    let mut like = url.clone();
+    let _ = like.set_scheme(if url.scheme() == "wss" { "https" } else { "http" });
+    let cross = net.page.as_ref().is_some_and(|p| !crate::cookies::same_site(p, &like));
+    LOADS.with(|l| {
+        let mut l = l.borrow_mut();
+        l.next += 1;
+        let (id, tx) = (l.next, l.tx.clone());
+        let (say, orders) = channel();
+        l.sockets.insert(id, say);
+        l.opening += 1;
+        std::thread::spawn(move || {
+            crate::socket::run(url, origin, protocols, cross, orders, |s| drop(tx.send(Sent::Socket(id, s))));
+        });
+        id
+    })
+}
+
+/// Send on a WebSocket, or close it.
+pub fn say(id: u32, what: Say) {
+    LOADS.with(|l| {
+        if let Some(s) = l.borrow().sockets.get(&id) {
+            let _ = s.send(what);
+        }
+    });
+}
+
 /// Start a request for a script; the answer comes from `arrived` under the number returned.
-pub fn send(net: &mut Net, url: Url, method: &str, headers: Vec<(String, String)>, body: Option<Vec<u8>>) -> u32 {
-    let warm = if method == "GET" { net.warm.remove(url.as_str()) } else { None };
+#[allow(clippy::too_many_arguments)]
+pub fn send(net: &mut Net, url: Url, method: &str, headers: Vec<(String, String)>, body: Option<Vec<u8>>, mode: Mode, credentials: Credentials) -> u32 {
+    // What was fetched ahead was fetched for the page's markup, so it is only good for its own origin.
+    let own = net.page.as_ref().is_some_and(|p| p.origin() == url.origin());
+    let warm = if method == "GET" && (own || mode == Mode::NoCors) && headers.is_empty() { net.warm.remove(url.as_str()) } else { None };
     LOADS.with(|l| {
         let mut l = l.borrow_mut();
         l.next += 1;
         let id = l.next;
         match warm {
             Some(r) => l.early.push_back((id, Some(r))),
-            None => l.give(Job { url, method: method.to_string(), headers, body, warm: None, what: What::Data(id) }),
+            None => l.give(Job { url, method: method.to_string(), headers, body, warm: None, page: net.page.clone(), what: What::Data(id, mode, credentials) }),
         }
         id
     })
 }
 
-/// Is anything on its way?
-pub fn busy() -> bool {
+/// Is anything on its way? 2 if so, 1 if there are only open connections, 0 if there is nothing.
+pub fn busy() -> u8 {
     LOADS.with(|l| {
         let l = l.borrow();
-        l.out > 0 || !l.early.is_empty()
+        if l.out > 0 || l.opening > 0 || !l.early.is_empty() { 2 } else { !l.sockets.is_empty() as u8 }
     })
 }
 
@@ -161,6 +218,7 @@ pub fn arrived(wait: Duration) -> Option<Arrival> {
         }
         match l.receive(wait)? {
             Sent::Data(id, r) => Some(Arrival::Data(id, r)),
+            Sent::Socket(id, s) => Some(Arrival::Socket(id, s)),
             Sent::Image(key, img) => {
                 l.keep(key, img);
                 Some(Arrival::Image)
@@ -174,7 +232,7 @@ pub fn new_page() {
     LOADS.with(|l| *l.borrow_mut() = {
         let (tx, rx) = channel();
         let next = l.borrow().next;
-        Loads { queue: Queue::default(), tx, rx, out: 0, next, early: VecDeque::new(), images: HashMap::new() }
+        Loads { queue: Queue::default(), tx, rx, out: 0, next, early: VecDeque::new(), sockets: HashMap::new(), opening: 0, images: HashMap::new() }
     });
 }
 
@@ -189,7 +247,7 @@ pub fn image(net: &mut Net, url: &Url, density: f32) -> Option<Option<Rc<Image>>
         }
         l.images.insert(key.clone(), None);
         let warm = net.warm.remove(url.as_str());
-        l.give(Job { url: url.clone(), method: "GET".into(), headers: Vec::new(), body: None, warm, what: What::Image(key.clone(), density) });
+        l.give(Job { url: url.clone(), method: "GET".into(), headers: Vec::new(), body: None, warm, page: net.page.clone(), what: What::Image(key.clone(), density) });
         if !matches!(url.scheme(), "http" | "https") {
             // It is there already.
             drop(l);
@@ -204,16 +262,24 @@ pub fn image(net: &mut Net, url: &Url, density: f32) -> Option<Option<Rc<Image>>
 pub fn settle_images() {
     LOADS.with(|l| {
         let mut l = l.borrow_mut();
+        let mut later = Vec::new();
         while l.images.values().any(|i| i.is_none()) {
             match l.receive(Duration::from_secs(40)) {
                 Some(Sent::Image(key, img)) => l.keep(key, img),
                 Some(Sent::Data(id, r)) => l.early.push_back((id, r)),
+                // Said again when its turn comes.
+                Some(s @ Sent::Socket(..)) => {
+                    later.push(s);
+                }
                 None => {
                     for i in l.images.values_mut().filter(|i| i.is_none()) {
                         *i = Some(None);
                     }
                 }
             }
+        }
+        for s in later {
+            let _ = l.tx.send(s);
         }
     });
 }

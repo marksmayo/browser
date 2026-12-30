@@ -196,11 +196,12 @@ pub fn ensure(fonts: &mut Fonts, net: &mut Net, sheets: &[Rc<Stylesheet>], style
         if !web.is_empty() {
             let queue = std::sync::Mutex::new(web.into_iter());
             let done = std::sync::Mutex::new(Vec::new());
+            let (page, again) = (net.page.clone(), net.again);
             std::thread::scope(|scope| {
                 for _ in 0..6 {
                     scope.spawn(|| {
                         // Text should not wait long for a font: after this the next family is used.
-                        let mut net = Net { patience: Some(std::time::Duration::from_secs(4)), ..Net::default() };
+                        let mut net = Net { page: page.clone(), again, patience: Some(std::time::Duration::from_secs(4)), ..Net::default() };
                         loop {
                             let Some(u) = queue.lock().unwrap().next() else { break };
                             let t = std::time::Instant::now();

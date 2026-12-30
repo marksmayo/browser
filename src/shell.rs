@@ -495,6 +495,7 @@ impl App {
     fn reload(&mut self) {
         let tab = &self.tabs[self.active];
         if let Some(u) = tab.loading.as_ref().map(|l| l.url.clone()).or_else(|| tab.url.clone()) {
+            tab.remote.send(Cmd::Again);
             self.load(u, false);
         }
     }

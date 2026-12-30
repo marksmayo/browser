@@ -863,3 +863,140 @@ fn scripts_modules_and_images_load_in_order() {
     }
     assert_eq!(title(&p), "A B");
 }
+
+#[test]
+fn cookies_go_where_they_belong() {
+    use crate::cookies::{for_script, header, parse_date, set, set_by_script};
+    let u = |s: &str| Url::parse(s).unwrap();
+    assert_eq!(parse_date("Wed, 21 Oct 2015 07:28:00 GMT"), Some(1445412480));
+    assert_eq!(parse_date("Thursday, 01-Jan-70 00:00:10 GMT"), Some(10));
+    assert_eq!(parse_date("Sat Feb 29 2020 23:59:59"), Some(1583020799));
+    let shop = u("https://www.shop.co.uk/a/b");
+    set(&shop, "all=1; Domain=shop.co.uk; Path=/; Secure; SameSite=None", false);
+    set(&shop, "here=2", false);
+    set(&shop, "hidden=3; HttpOnly; Path=/", false);
+    set(&shop, "strict=4; SameSite=Strict; Path=/", false);
+    set(&shop, "evil=5; Domain=co.uk", false);
+    set(&shop, "other=6; Domain=bank.co.uk", false);
+    set(&shop, "gone=7; Max-Age=0", false);
+    set(&shop, "__Host-x=8; Path=/a; Secure", false);
+    set_by_script(&shop, "hidden=9; Path=/");
+    assert_eq!(header(&shop, false, false), "here=2; all=1; hidden=3; strict=4");
+    assert_eq!(for_script(&shop), "here=2; all=1; strict=4");
+    // Other pages: only what says it may, and on the way to a page also what is lax.
+    assert_eq!(header(&shop, true, false), "all=1");
+    assert_eq!(header(&shop, true, true), "here=2; all=1; hidden=3");
+    assert_eq!(header(&u("https://pay.shop.co.uk/a/"), false, false), "all=1");
+    assert_eq!(header(&u("http://www.shop.co.uk/ab"), false, false), "hidden=3; strict=4");
+    assert_eq!(header(&u("https://notshop.co.uk/"), false, false), "");
+    set(&shop, "here=; Expires=Thu, 01 Jan 1970 00:00:00 GMT", false);
+    set(&shop, "third=1; Path=/", true);
+    assert_eq!(for_script(&shop), "all=1; strict=4");
+}
+
+/// A server that answers by looking at the whole request, and speaks WebSocket at `/ws`.
+fn talk(answer: fn(&str, &str) -> String) -> Url {
+    use std::io::{Read, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let Ok(mut stream) = stream else { return };
+            std::thread::spawn(move || {
+                let mut buf = [0u8; 8192];
+                let n = stream.read(&mut buf).unwrap_or(0);
+                let head = String::from_utf8_lossy(&buf[..n]).to_string();
+                let path = head.split(' ').nth(1).unwrap_or("/").to_string();
+                if let Some(key) = head.lines().find_map(|l| l.strip_prefix("Sec-WebSocket-Key: ")).filter(|_| path == "/ws") {
+                    let accept = crate::socket::base64(ring::digest::digest(&ring::digest::SHA1_FOR_LEGACY_USE_ONLY, format!("{key}258EAFA5-E914-47DA-95CA-C5AB0DC85B11").as_bytes()).as_ref());
+                    // A greeting in two parts with a ping between them, together with the handshake.
+                    let _ = stream.write_all(format!("HTTP/1.1 101 Switching\r\nUpgrade: websocket\r\nSec-WebSocket-Accept: {accept}\r\nSec-WebSocket-Protocol: b\r\n\r\n\x01\x02he").as_bytes());
+                    let _ = stream.write_all(&[0x89, 0]);
+                    let _ = stream.write_all(b"\x80\x03llo");
+                    // Then everything comes back as it was sent.
+                    loop {
+                        let mut h = [0u8; 2];
+                        if stream.read_exact(&mut h).is_err() {
+                            return;
+                        }
+                        let mut len = (h[1] & 0x7f) as usize;
+                        if len == 126 {
+                            let mut l = [0u8; 2];
+                            stream.read_exact(&mut l).unwrap();
+                            len = u16::from_be_bytes(l) as usize;
+                        }
+                        let mut mask = [0u8; 4];
+                        stream.read_exact(&mut mask).unwrap();
+                        let mut data = vec![0u8; len];
+                        stream.read_exact(&mut data).unwrap();
+                        data.iter_mut().enumerate().for_each(|(i, b)| *b ^= mask[i % 4]);
+                        if h[0] & 15 == 10 {
+                            continue;
+                        }
+                        let mut out = vec![h[0]];
+                        if len > 125 {
+                            out.push(126);
+                            out.extend((len as u16).to_be_bytes());
+                        } else {
+                            out.push(len as u8);
+                        }
+                        out.extend(data);
+                        stream.write_all(&out).unwrap();
+                    }
+                }
+                let _ = stream.write_all(answer(&head, &path).as_bytes());
+            });
+        }
+    });
+    Url::parse(&format!("http://127.0.0.1:{port}/")).unwrap()
+}
+
+fn reply(status: &str, headers: &str, body: &str) -> String {
+    format!("HTTP/1.1 {status}\r\n{headers}Content-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len())
+}
+
+#[test]
+fn requests_keep_to_the_rules_of_origins() {
+    fn answer(head: &str, path: &str) -> String {
+        let line = |n: &str| head.lines().find_map(|l| l.split_once(": ").filter(|h| h.0.eq_ignore_ascii_case(n))).map_or("-", |h| h.1).to_string();
+        match path {
+            "/" => reply("200 OK", "Content-Type: text/html\r\nSet-Cookie: t=1\r\nSet-Cookie: h=2; HttpOnly\r\n", "<!DOCTYPE html><title>-</title><script>var log=[];const say=x=>{log.push(x);document.title=log.join('|')}</script><iframe id=f></iframe>"),
+            "/go" => reply("302 Found", "Location: /echo\r\nSet-Cookie: r=3\r\n", ""),
+            "/open" => reply("200 OK", "Access-Control-Allow-Origin: *\r\nX-Secret: s\r\nContent-Type: text/plain\r\n", &format!("open {}", line("cookie"))),
+            "/asked" if head.starts_with("OPTIONS") => reply("204 No Content", &format!("Access-Control-Allow-Origin: {}\r\nAccess-Control-Allow-Methods: PUT\r\nAccess-Control-Allow-Headers: x-a\r\n", line("origin")), ""),
+            "/asked" => reply("200 OK", &format!("Access-Control-Allow-Origin: {}\r\n", line("origin")), &format!("{} {}", head.split(' ').next().unwrap(), line("x-a"))),
+            _ => reply("200 OK", "Content-Type: text/plain\r\n", &format!("{} {} {} {}", line("cookie"), line("origin"), line("referer").replace(|c: char| c.is_ascii_digit(), ""), line("x-b"))),
+        }
+    }
+    let url = talk(answer);
+    // Another port is another origin.
+    let other = talk(answer);
+    let mut p = Hands::at(url.clone());
+    p.page.js_eval(
+        &format!(
+            "const o='{other}';const t=r=>r.text();const no=e=>e.name;document.cookie='s=4';say(document.cookie);(async()=>{{\
+            say(await fetch('/go',{{headers:{{'x-b':'b',cookie:'bad'}}}}).then(t));say(await fetch('/echo',{{credentials:'omit'}}).then(t));\
+            say(await fetch(o+'echo').then(t,no));const r=await fetch(o+'open');say(r.type+r.headers.get('x-secret')+await r.text());\
+            say(await fetch(o+'open',{{credentials:'include'}}).then(t,no));const n=await fetch(o+'echo',{{mode:'no-cors'}});say(n.type+n.status+await n.text());\
+            say(await fetch(o+'asked',{{method:'PUT',headers:{{'X-A':'1'}}}}).then(t,no));say(await fetch(o+'asked',{{method:'DELETE'}}).then(t,no));\
+            say(await fetch('file:///C:/Windows/win.ini').then(t,no));document.getElementById('f').src=o;say(String(document.getElementById('f').contentDocument));\
+            const w=new WebSocket(o.replace('http','ws')+'ws',['a','b']);w.binaryType='arraybuffer';w.onopen=()=>{{say('open '+w.protocol);w.send('x'.repeat(300));w.send(new Uint8Array([1,2,250]))}};\
+            w.onmessage=e=>{{say(typeof e.data==='string'?e.data.length>9?e.data.length:e.data:new Uint8Array(e.data).join());if(typeof e.data!=='string')w.close(3001,'bye')}};\
+            w.onclose=e=>say(['closed',e.code,e.wasClean].join())}})()"
+        ),
+        &mut p.net,
+        &mut p.fonts,
+    );
+    let title = |p: &Hands| p.page.dom.text_content(p.page.dom.find_tag("title").unwrap());
+    for _ in 0..600 {
+        p.page.pump(&mut p.net, &mut p.fonts, 0.0, 800.0, 600.0);
+        if title(&p).contains("closed") {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    assert_eq!(
+        title(&p),
+        "t=1; s=4|t=1; h=2; s=4; r=3 - http://...:/ b|- - http://...:/ -|TypeError|corsnullopen -|TypeError|opaque0|PUT 1|TypeError|TypeError|null|open b|hello|300|1,2,250|closed,3001,true"
+    );
+}

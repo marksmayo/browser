@@ -2,7 +2,7 @@
 (function (g) {
   const N = {};
   for (const k of ['type', 'name', 'parent', 'children', 'data', 'setData', 'text', 'getAttr', 'setAttr', 'removeAttr', 'attrNames',
-    'create', 'insert', 'remove', 'clone', 'parse', 'serialize', 'query', 'matches', 'log', 'now', 'env', 'resolve', 'fetch', 'computed', 'loadDoc', 'checked', 'setChecked', 'doctype', 'ns', 'parseDoc', 'setSheet', 'navigate', 'scrollTo', 'extGet', 'extSet', 'value', 'setValue', 'resetValue', 'validity', 'custom', 'setCustom', 'rect', 'urlParse', 'random', 'digest', 'storeGet', 'storeSet', 'setUrl', 'historyGo', 'media', 'cssSupports', 'activation', 'submit', 'focus', 'selection', 'setSelection', 'selected', 'select', 'animate', 'send', 'arrived', 'busy', 'image', 'settleImages', 'module']) {
+    'create', 'insert', 'remove', 'clone', 'parse', 'serialize', 'query', 'matches', 'log', 'now', 'env', 'resolve', 'fetch', 'computed', 'loadDoc', 'checked', 'setChecked', 'doctype', 'ns', 'parseDoc', 'setSheet', 'navigate', 'scrollTo', 'extGet', 'extSet', 'value', 'setValue', 'resetValue', 'validity', 'custom', 'setCustom', 'rect', 'urlParse', 'random', 'digest', 'storeGet', 'storeSet', 'setUrl', 'historyGo', 'media', 'cssSupports', 'activation', 'submit', 'focus', 'selection', 'setSelection', 'selected', 'select', 'animate', 'send', 'arrived', 'busy', 'image', 'settleImages', 'module', 'socket', 'say', 'cookies', 'setCookie']) {
     N[k] = g['__' + k];
     try { delete g['__' + k]; } catch (e) { /* stays as a harmless global */ }
   }
@@ -276,7 +276,7 @@
     const url = N.resolve(src);
     const slot = el._inOrder ? { done: false, go: null } : null;
     if (slot) inOrder.push(slot);
-    transferLater(url, 'GET', [], null, (r) => {
+    transferLater(url, 'GET', [], null, mod ? 'cors' : 'script', 'same-origin', (r) => {
       const go = () => run(r === null || r.status >= 400 ? null : decodeText(r), r === null ? url : r.url);
       if (!slot) { go(); return; }
       slot.go = go;
@@ -369,7 +369,7 @@
   function loadFrame(el) {
     if (el._ran) return;
     def(el, '_ran', true);
-    addTimer(() => { if (el.contentDocument) dispatch(el, new Event('load')); }, 0, [], false);
+    addTimer(() => { if (el.contentDocument || el.localName === 'iframe') dispatch(el, new Event('load')); }, 0, [], false);
   }
   // An attribute changed: a frame whose address changes after it has loaded loads again.
   function attrChanged(el, attr) {
@@ -1071,7 +1071,7 @@
   Object.defineProperty(ifaces.HTMLScriptElement.prototype, 'text', { get() { return this.textContent; }, set(v) { this.textContent = v; }, configurable: true });
   Object.defineProperty(ifaces.HTMLTitleElement.prototype, 'text', { get() { return this.textContent; }, set(v) { this.textContent = v; }, configurable: true });
   for (const c of ['HTMLIFrameElement', 'HTMLObjectElement']) {
-    own(c, { contentDocument() { return frameDocument(this); }, contentWindow() { const d = frameDocument(this); return d ? d._view : null; } },
+    own(c, { contentDocument() { return frameDocument(this); }, contentWindow() { const d = frameDocument(this); if (d) return d._view; if (!this._far) { const w = { parent: g, top: g, closed: false, length: 0, postMessage() {}, focus() {}, blur() {}, close() {} }; w.self = w.window = w.frames = w; def(this, '_far', w); } return this._far; } },
       { getSVGDocument() { return frameDocument(this); } });
   }
   const INPUT_TYPES = 'hidden text search tel url email password date month week time datetime-local number range color checkbox radio file submit image reset button'.split(' ');
@@ -1977,6 +1977,9 @@
       const attr = el.localName === 'object' ? 'data' : 'src';
       const src = el.getAttribute(attr);
       if (el.localName === 'object' && src === null) { def(el, '_cdoc', null); return null; }
+      // What is of another origin stays out of reach, and does not run until frames have a world of their own.
+      const at = src ? N.urlParse(src, N.env('url')) : null;
+      if (at !== null && /^https?:$/.test(at[1]) && at[9] !== N.urlParse(N.env('url'))[9]) { def(el, '_cdoc', null); return null; }
       const loaded = N.loadDoc(src || '', el[ID]);
       const doc = wrap(loaded[0]);
       if (loaded[1] === 'xml') def(doc, '_xml', true);
@@ -2045,8 +2048,8 @@
     get contentType() { return 'text/html'; }
     get referrer() { return ''; }
     get domain() { return urlParts(N.env('url')).hostname; }
-    get cookie() { return ''; }
-    set cookie(v) {}
+    get cookie() { return this === document ? N.cookies() : ''; }
+    set cookie(v) { if (this === document) N.setCookie(String(v)); }
     get currentScript() { return currentScript; }
     get activeElement() { return this._active || this.body; }
     get hidden() { return false; }
@@ -2194,20 +2197,22 @@
     const got = N.arrived(wait);
     if (got === null) return false;
     if (got === true) { checkImages(); return true; }
+    if (got.length === 5) { const s = sockets.get(got[0]); if (s) try { s._heard(got); } catch (e) { report(e); } return true; }
     const then = requests.get(got[0]);
     requests.delete(got[0]);
     lastStep = got[1] ? got[1][3] : 'a failed request';
     if (then) try { then(got[1]); } catch (e) { report(e); }
     return true;
   }
-  const requests = new Map();
+  const requests = new Map(), sockets = new Map();
   // What the last step was, for the trace.
   let lastStep = '';
   g.__lastStep = () => String(lastStep).slice(0, 200);
   // Do the next thing there is to do; answers the time by the virtual clock, or false if there is nothing.
   g.__tick = function () {
     // The network takes no time at all by the virtual clock.
-    if (N.busy() && (arrive(0) || (!timers.some((t) => t.at <= vnow) && arrive(35000)))) return vnow;
+    const busy = N.busy();
+    if (busy && (arrive(0) || (busy === 2 && !timers.some((t) => t.at <= vnow) && arrive(35000)))) return vnow;
     if (!timers.length) return false;
     let best = 0;
     for (let i = 1; i < timers.length; i++) if (timers[i].at < timers[best].at || (timers[i].at === timers[best].at && timers[i].seq < timers[best].seq)) best = i;
@@ -2231,7 +2236,7 @@
     const began = N.now();
     for (;;) {
       while (N.now() - began <= 8 && arrive(0)) { /* the next */ }
-      const most = N.busy() ? 8 : -1;
+      const most = [-1, 25, 8][N.busy()];
       if (!timers.length) return most;
       let best = 0;
       for (let i = 1; i < timers.length; i++) if (timers[i].at < timers[best].at || (timers[i].at === timers[best].at && timers[i].seq < timers[best].seq)) best = i;
@@ -2472,7 +2477,7 @@
       const src = N.getAttr(body[ID], 'onload');
       if (src !== null) { try { g.onload = new Function('event', src); } catch (e) { report(e); } }
     }
-    for (const f of N.query(0, 'iframe, object', false) || []) { const el = wrap(f); if (!el._ran) { def(el, '_ran', true); try { if (el.contentDocument) dispatch(el, new Event('load')); } catch (e) { report(e); } } }
+    for (const f of N.query(0, 'iframe, object', false) || []) { const el = wrap(f); if (!el._ran) { def(el, '_ran', true); try { if (el.contentDocument || el.localName === 'iframe') dispatch(el, new Event('load')); } catch (e) { report(e); } } }
     dispatch(g, new Event('load'));
     dispatch(g, new Event('pageshow'));
   };
@@ -2945,6 +2950,8 @@
       def(this, '_body', enc[0]);
       if (enc[1] && !this._headers.has('content-type')) this._headers.set('content-type', enc[1]);
       for (const k of ['mode', 'credentials', 'cache', 'redirect', 'referrer', 'integrity']) def(this, '_' + k, init[k] !== undefined ? String(init[k]) : from ? from[k] : { mode: 'cors', credentials: 'same-origin', cache: 'default', redirect: 'follow', referrer: 'about:client', integrity: '' }[k]);
+      if (!/^(cors|no-cors|same-origin|navigate)$/.test(this._mode)) throw new TypeError('Invalid mode');
+      if (!/^(omit|same-origin|include)$/.test(this._credentials)) throw new TypeError('Invalid credentials');
       def(this, '_signal', init.signal || (from ? from.signal : null) || new AbortController().signal);
     }
     get url() { return this._url; } get method() { return this._method; } get headers() { return this._headers; } get signal() { return this._signal; }
@@ -2985,10 +2992,10 @@
   }
   const STATUS_TEXT = { 200: 'OK', 201: 'Created', 202: 'Accepted', 204: 'No Content', 206: 'Partial Content', 301: 'Moved Permanently', 302: 'Found', 304: 'Not Modified', 400: 'Bad Request', 401: 'Unauthorized', 403: 'Forbidden', 404: 'Not Found', 405: 'Method Not Allowed', 410: 'Gone', 429: 'Too Many Requests', 500: 'Internal Server Error', 502: 'Bad Gateway', 503: 'Service Unavailable' };
   // Carry out a request. Answers null on a network error, else { status, type, bytes, url, headers }.
-  function transfer(url, method, headers, body) {
+  function transfer(url, method, headers, body, mode, credentials) {
     const blob = blobUrls.get(url);
     if (blob) return method === 'GET' ? { status: 200, type: blob.type, bytes: blob._bytes, url, headers: [['content-type', blob.type], ['content-length', String(blob.size)]] } : null;
-    return answer(N.fetch(url, method, body ? toByteString(body) : null, JSON.stringify(headers), true));
+    return answer(N.fetch(url, method, body ? toByteString(body) : null, JSON.stringify(headers), true, mode, credentials));
   }
   function answer(r) {
     if (r === null) return null;
@@ -2998,9 +3005,9 @@
     return { status: r[0], type: r[1], bytes: fromByteString(r[2]), url: r[3], headers: list };
   }
   // The same without waiting for it: `then` gets the answer. Answers a function that calls it off.
-  function transferLater(url, method, headers, body, then) {
-    if (blobUrls.has(url)) { const t = addTimer(() => then(transfer(url, method, headers, body)), 0, [], false); return () => clearTimer(t); }
-    const id = N.send(url, method, body ? toByteString(body) : null, JSON.stringify(headers));
+  function transferLater(url, method, headers, body, mode, credentials, then) {
+    if (blobUrls.has(url)) { const t = addTimer(() => then(transfer(url, method, headers, body, mode, credentials)), 0, [], false); return () => clearTimer(t); }
+    const id = N.send(url, method, body ? toByteString(body) : null, JSON.stringify(headers), mode, credentials);
     if (!id) { addTimer(() => then(null), 0, [], false); return () => {}; }
     requests.set(id, (r) => then(answer(r)));
     return () => requests.delete(id);
@@ -3015,11 +3022,11 @@
       if (signal.aborted) { reject(signal.reason); return; }
       let stop = null;
       signal.addEventListener('abort', () => { if (stop) stop(); reject(signal.reason); });
-      stop = transferLater(req.url, req.method, Array.from(req.headers), req._body, (r) => {
+      stop = transferLater(req.url, req.method, Array.from(req.headers), req._body, req.mode, req.credentials, (r) => {
         if (r === null) { reject(new TypeError('Failed to fetch')); return; }
         const res = new Response(null);
         def(res, '_body', r.bytes); def(res, '_status', r.status); def(res, '_statusText', STATUS_TEXT[r.status] || ''); def(res, '_headers', new Headers(r.headers));
-        def(res, '_url', r.url); def(res, '_type', 'basic'); def(res, '_redirected', r.url !== req.url);
+        def(res, '_url', r.url); def(res, '_type', r.status === 0 ? 'opaque' : N.urlParse(r.url)[9] === N.urlParse(N.env('url'))[9] ? 'basic' : 'cors'); def(res, '_redirected', r.url !== req.url);
         resolve(res);
       });
     });
@@ -3193,7 +3200,7 @@
       const run = () => {
         this._fire('loadstart');
         if (enc[0]) { for (const t of ['loadstart', 'progress', 'load', 'loadend']) dispatch(this._upload, new ProgressEvent(t, { lengthComputable: true, loaded: enc[0].length, total: enc[0].length })); }
-        if (this._async) this._stop = transferLater(this._url, this._method, headers, enc[0], done); else done(transfer(this._url, this._method, headers, enc[0]));
+        if (this._async) this._stop = transferLater(this._url, this._method, headers, enc[0], 'cors', this.withCredentials ? 'include' : 'same-origin', done); else done(transfer(this._url, this._method, headers, enc[0], 'cors', this.withCredentials ? 'include' : 'same-origin'));
       };
       const done = (r) => {
         if (this._timer) { clearTimer(this._timer); this._timer = 0; }
@@ -3219,6 +3226,57 @@
   handlerProp(XMLHttpRequest, ['readystatechange']);
   Object.assign(XMLHttpRequest, { UNSENT: 0, OPENED: 1, HEADERS_RECEIVED: 2, LOADING: 3, DONE: 4 });
   Object.assign(XMLHttpRequest.prototype, { UNSENT: 0, OPENED: 1, HEADERS_RECEIVED: 2, LOADING: 3, DONE: 4 });
+  // ---------------------------------------------------------------- WebSocket
+  class CloseEvent extends Event { constructor(t, i) { super(t, i); i = i || {}; this.wasClean = !!i.wasClean; this.code = i.code | 0; this.reason = i.reason === undefined ? '' : String(i.reason); } }
+  class WebSocket extends EventTarget {
+    constructor(url, protocols) {
+      super();
+      const u = N.urlParse(String(url), N.env('url'));
+      if (u === null) fail('SyntaxError', 'Invalid URL');
+      const at = u[0].replace(/^http/, 'ws');
+      if (!/^wss?:/.test(at) || at.includes('#')) fail('SyntaxError', 'Not the address of a WebSocket: ' + url);
+      const list = protocols === undefined ? [] : typeof protocols === 'string' ? [protocols] : Array.from(protocols, String);
+      if (new Set(list).size !== list.length || list.some((p) => !/^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/.test(p))) fail('SyntaxError', 'Invalid protocol');
+      if (location.protocol === 'https:' && at.startsWith('ws:') && !/^(localhost|127\.0\.0\.1)$/.test(u[4])) fail('SecurityError', 'A secure page needs a secure WebSocket');
+      this.binaryType = 'blob';
+      def(this, '_url', at); def(this, '_state', 0); def(this, '_protocol', '');
+      def(this, '_n', N.socket(at, list.join(', ')));
+      sockets.set(this._n, this);
+    }
+    get url() { return this._url; } get readyState() { return this._state; } get protocol() { return this._protocol; } get extensions() { return ''; } get bufferedAmount() { return 0; }
+    send(data) {
+      if (this._state === 0) fail('InvalidStateError');
+      if (this._state !== 1) return;
+      if (data instanceof Blob) N.say(this._n, 'bytes', toByteString(data._bytes));
+      else if (data instanceof ArrayBuffer || ArrayBuffer.isView(data)) N.say(this._n, 'bytes', toByteString(bytesOf(data)));
+      else N.say(this._n, 'text', String(data));
+    }
+    close(code, reason) {
+      if (code !== undefined && code !== 1000 && !(code >= 3000 && code <= 4999)) fail('InvalidAccessError');
+      reason = reason === undefined ? '' : String(reason);
+      if (utf8Encode(reason).length > 123) fail('SyntaxError', 'The reason is too long');
+      if (this._state >= 2) return;
+      this._state = 2;
+      N.say(this._n, 'close', code === undefined ? (reason ? '1000' : '1005') : String(code), reason);
+    }
+    _heard(m) {
+      if (m[1] === 'open') { if (this._state === 0) { this._state = 1; this._protocol = m[2]; dispatch(this, new Event('open')); } return; }
+      if (m[1] === 'close') {
+        sockets.delete(this._n);
+        this._state = 3;
+        if (!m[4]) dispatch(this, new Event('error'));
+        dispatch(this, new CloseEvent('close', { code: m[2], reason: m[4] ? m[3] : '', wasClean: m[4] }));
+        return;
+      }
+      if (this._state !== 1) return;
+      let data = m[2];
+      if (m[1] === 'bytes') { const b = fromByteString(data); data = this.binaryType === 'arraybuffer' ? b.slice().buffer : new Blob([b]); }
+      dispatch(this, new MessageEvent('message', { data, origin: N.urlParse(this._url)[9] }));
+    }
+  }
+  handlerProp(WebSocket, ['open', 'message', 'error', 'close']);
+  for (const [k, v] of [['CONNECTING', 0], ['OPEN', 1], ['CLOSING', 2], ['CLOSED', 3]]) { WebSocket[k] = v; WebSocket.prototype[k] = v; }
+  def(g, 'WebSocket', WebSocket); def(g, 'CloseEvent', CloseEvent);
   // ---------------------------------------------------------------- history
   const entries = [{ state: null, url: href }];
   let entryAt = 0;
@@ -3285,7 +3343,7 @@
   const win = {
     window: g, self: g, top: g, parent: g, frames: g, document, location, console,
     navigator: { userAgent: 'Mozilla/5.0 (compatible; browser/0.1)', appName: 'Netscape', appCodeName: 'Mozilla', appVersion: '5.0', product: 'Gecko',
-      platform: '', vendor: '', language: 'en-US', languages: ['en-US', 'en'], onLine: true, cookieEnabled: false, javaEnabled() { return false; } },
+      platform: '', vendor: '', language: 'en-US', languages: ['en-US', 'en'], onLine: true, cookieEnabled: true, javaEnabled() { return false; } },
     screen: { width: N.env('width'), height: N.env('height'), availWidth: N.env('width'), availHeight: N.env('height'), colorDepth: 24, pixelDepth: 24 },
     innerWidth: N.env('width'), innerHeight: N.env('height'), outerWidth: N.env('width'), outerHeight: N.env('height'),
     devicePixelRatio: N.env('scale'), scrollX: 0, scrollY: 0, pageXOffset: 0, pageYOffset: 0, name: '', closed: false, length: 0, frameElement: null, opener: null,

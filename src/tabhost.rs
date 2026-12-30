@@ -20,6 +20,8 @@ pub enum Cmd {
     /// Where the window is looking: scroll offset and viewport size.
     /// All in CSS pixels, of which `scale` says how many of the window's one covers.
     View { scroll: f32, vw: f32, vh: f32, scale: f32 },
+    /// The load that follows is to ask servers afresh.
+    Again,
     /// Whether the tab is the one on show. A hidden tab paints nothing and checks its timers rarely.
     Visible(bool),
     /// The main button went down or up at a point of the document.
@@ -152,16 +154,18 @@ impl<W: Fn()> Host<W> {
         let page = match start_page {
             Some(html) => Page::from_html(&url, html, &mut self.net, &mut self.fonts, vw, vh),
             None => {
+                self.net.sender = self.page.as_ref().filter(|_| self.post.is_some()).map(|p| p.url.clone());
                 self.net.post = self.post.take().filter(|(u, _)| *u == url).map(|p| p.1);
                 if matches!(url.scheme(), "http" | "https") {
                     self.tell(Note::Stage("Fetching"));
                     if self.net.post.is_none() {
-                        self.net.warm = crate::net::prefetch(&url);
+                        self.net.warm = crate::net::prefetch(&url, self.net.again);
                     }
                 }
                 self.tell(Note::Stage("Building"));
                 let page = if live { Page::load_live(&url, &mut self.net, &mut self.fonts, vw, vh) } else { Page::load(&url, &mut self.net, &mut self.fonts, vw, vh) };
                 self.net.warm.clear();
+                self.net.again = false;
                 page
             }
         };
@@ -209,12 +213,13 @@ fn run(cmds: Receiver<Cmd>, notes: Sender<Note>, wake: impl Fn()) {
         // Of several addresses asked for while the thread was busy, only the last matters, and
         // what came before it was meant for a page that is going away.
         if let Some(i) = batch.iter().rposition(|c| matches!(c, Cmd::Load { .. })) {
-            let keep: Vec<Cmd> = batch.drain(..i).filter(|c| matches!(c, Cmd::View { .. } | Cmd::Visible(_))).collect();
+            let keep: Vec<Cmd> = batch.drain(..i).filter(|c| matches!(c, Cmd::View { .. } | Cmd::Visible(_) | Cmd::Again)).collect();
             batch.splice(0..0, keep);
         }
         let mut hover = None;
         for cmd in batch {
             match cmd {
+                Cmd::Again => host.net.again = true,
                 Cmd::Load { id, url, push, start_page, live } => host.load(id, url, push, start_page, live),
                 Cmd::View { scroll, vw, vh, scale } => {
                     if crate::css::device_scale() != scale {

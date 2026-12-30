@@ -1,6 +1,8 @@
 //! A web browser written from scratch in Rust.
 
 mod anim;
+mod cache;
+mod cookies;
 mod css;
 mod cssx;
 mod svg;
@@ -20,6 +22,7 @@ mod net;
 mod page;
 mod paint;
 mod shell;
+mod socket;
 mod style;
 mod tabhost;
 mod webfont;
@@ -215,7 +218,9 @@ fn main() {
 
     let has_eval = js::EVAL.lock().map(|e| e.is_some()).unwrap_or(false);
     if screenshot.is_none() && !dump_text && !dump_layout && query.is_none() && !has_eval {
+        cookies::PERSIST.store(true, std::sync::atomic::Ordering::Relaxed);
         shell::run(url, size);
+        cookies::flush();
         return;
     }
 
