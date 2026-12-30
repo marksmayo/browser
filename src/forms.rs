@@ -197,6 +197,19 @@ pub fn value(dom: &Dom, n: NodeId) -> String {
     }
 }
 
+/// How far along a slider stands, from 0 to 1.
+pub fn along(dom: &Dom, n: NodeId) -> f32 {
+    let (min, max) = ends(dom, n);
+    let now = parse_number(&value(dom, n)).unwrap_or(min);
+    if max > min { ((now - min) / (max - min)) as f32 } else { 0.0 }
+}
+
+/// The least and the greatest value of a slider.
+pub fn ends(dom: &Dom, n: NodeId) -> (f64, f64) {
+    let attr = |a: &str, d: f64| dom.element(n).and_then(|e| e.attr(a)).and_then(parse_number).unwrap_or(d);
+    (attr("min", 0.0), attr("max", 100.0))
+}
+
 /// The options of a `<select>`.
 pub fn options(dom: &Dom, select: NodeId) -> Vec<NodeId> {
     dom.descendants(select).into_iter().filter(|&o| dom.tag(o) == "option").collect()

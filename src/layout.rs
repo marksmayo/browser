@@ -93,8 +93,15 @@ pub enum Replaced {
     Canvas(NodeId, f32, f32),
     Checkbox(bool),
     Radio(bool),
+    /// A slider, and how far along it stands (0 to 1).
+    Range(f32),
+    /// A colour well.
+    Color(Color),
     Empty,
 }
+
+/// How much of a closed list its arrow takes up.
+pub const ARROW: f32 = 18.0;
 
 #[derive(Clone)]
 pub enum Kind {
@@ -249,14 +256,7 @@ pub fn text_rects(root: &LBox, node: NodeId, text: &str, from: usize, to: usize,
 
 /// The used width and height of an element's box, as its `box-sizing` counts them.
 pub fn used_size(root: &LBox, node: NodeId) -> Option<(f32, f32)> {
-    fn find(b: &LBox, node: NodeId) -> Option<&LBox> {
-        if b.node == Some(node) && !matches!(b.kind, Kind::Text(_)) {
-            return Some(b);
-        }
-        let atoms = b.lines.iter().flat_map(|l| &l.frags).filter_map(|f| if let FragKind::Atomic(a) = &f.kind { Some(&**a) } else { None });
-        b.children.iter().chain(atoms).find_map(|c| find(c, node))
-    }
-    let b = find(root, node)?;
+    let b = box_of(root, node)?;
     if matches!(b.kind, Kind::Inline) {
         return None;
     }
@@ -265,6 +265,25 @@ pub fn used_size(root: &LBox, node: NodeId) -> Option<(f32, f32)> {
         return Some((r.2 - r.0, r.3 - r.1));
     }
     Some((b.w, b.h))
+}
+
+/// The box of an element.
+pub fn box_of(root: &LBox, node: NodeId) -> Option<&LBox> {
+    fn find(b: &LBox, node: NodeId) -> Option<&LBox> {
+        if b.node == Some(node) && !matches!(b.kind, Kind::Text(_)) {
+            return Some(b);
+        }
+        let atoms = b.lines.iter().flat_map(|l| &l.frags).filter_map(|f| if let FragKind::Atomic(a) = &f.kind { Some(&**a) } else { None });
+        b.children.iter().chain(atoms).find_map(|c| find(c, node))
+    }
+    find(root, node)
+}
+
+/// Does a form control have the border it gets when a page says nothing about it?
+fn left_alone(st: &Style) -> bool {
+    use crate::css::BorderStyle::{Inset, Outset};
+    let grey = Some(Color::rgb(118, 118, 118));
+    !st.bare && st.border_width == [2.0; 4] && (st.border_style == [Inset; 4] || st.border_style == [Outset; 4]) && st.border_color == [grey; 4] && st.radius == [Size::Px(0.0); 4]
 }
 
 /// Give boxes new styles that do not change the layout. `swap` maps old styles, by address, to new
@@ -280,8 +299,11 @@ pub fn restyle(root: &mut LBox, swap: &HashMap<*const Style, Rc<Style>>, nodes: 
             let mut c = (**st).clone();
             (c.color, c.visibility, c.pointer_events, c.cursor) = (new.color, new.visibility, new.pointer_events, new.cursor);
             if !text {
-                (c.fx, c.bg, c.box_shadow, c.outline, c.radius) = (new.fx.clone(), new.bg.clone(), new.box_shadow.clone(), new.outline, new.radius);
-                (c.background_color, c.border_color, c.border_style, c.opacity, c.z_index) = (new.background_color, new.border_color, new.border_style, new.opacity, new.z_index);
+                (c.fx, c.bg, c.box_shadow, c.outline) = (new.fx.clone(), new.bg.clone(), new.box_shadow.clone(), new.outline);
+                (c.background_color, c.opacity, c.z_index) = (new.background_color, new.opacity, new.z_index);
+                if !left_alone(new) {
+                    (c.border_color, c.border_style, c.radius) = (new.border_color, new.border_style, new.radius);
+                }
             }
             *st = Rc::new(c);
             true
@@ -422,6 +444,12 @@ pub struct LBox {
     pub table: Option<Box<table::Table>>,
     /// A flex or grid item: it is sized and placed by its container.
     item: bool,
+    /// A form control whose line stands in the middle of its height.
+    middle: bool,
+    /// A closed list: an arrow shows at its end.
+    pub arrow: bool,
+    /// Of a grid container: how wide its columns and how tall its rows came out.
+    pub tracks: Option<Box<[Vec<f32>; 2]>>,
 }
 
 impl LBox {
@@ -453,6 +481,9 @@ impl LBox {
             table: None,
             rowspan: 1,
             item: false,
+            middle: false,
+            arrow: false,
+            tracks: None,
         }
     }
     fn is_flex(&self) -> bool {
@@ -587,6 +618,31 @@ impl<'a> Builder<'a> {
         Rc::new(s)
     }
 
+    /// The style a form control is drawn with. One whose border the page left alone gets a thin,
+    /// rounded one in the room of the inset border it is said to have.
+    fn dressed(&self, st: &Rc<Style>) -> Rc<Style> {
+        if !left_alone(st) {
+            return st.clone();
+        }
+        self.with_style(st, |s| {
+            s.border_width = [1.0; 4];
+            s.border_style = [crate::css::BorderStyle::Solid; 4];
+            s.radius = [Size::Px(3.0); 4];
+            for p in &mut s.padding {
+                if let Size::Px(v) = p {
+                    *v += 1.0;
+                }
+            }
+        })
+    }
+
+    /// What a control's own line of text inherits: it stays one line.
+    fn with_white(&self, st: &Style) -> Style {
+        let mut s = Style::inherit(st);
+        s.white_space = crate::css::WhiteSpace::Nowrap;
+        s
+    }
+
     fn text_box(&self, style: &Rc<Style>, node: Option<NodeId>, text: &str) -> LBox {
         // Text inherits; it must not carry its parent's box properties.
         LBox::new(style.clone(), node, Kind::Text(text.to_string()))
@@ -641,6 +697,7 @@ impl<'a> Builder<'a> {
                     return Vec::new();
                 }
                 let tag = e.tag.as_str();
+                let st = if matches!(tag, "input" | "button" | "select" | "textarea") && e.ns.is_none() { self.dressed(&st) } else { st };
                 let mut b = match tag {
                     "br" => return vec![LBox::new(st, Some(node), Kind::Br)],
                     "img" => LBox::new(st, Some(node), Kind::Replaced(Replaced::Image(self.images.get(&node).cloned()))),
@@ -675,13 +732,38 @@ impl<'a> Builder<'a> {
                         LBox::new(st, Some(node), Kind::Replaced(Replaced::Canvas(node, size("width", 300.0), size("height", 150.0))))
                     }
                     "iframe" | "video" | "embed" | "audio" => LBox::new(st, Some(node), Kind::Replaced(Replaced::Empty)),
-                    "input" => {
+                    "input" if !(st.bare && matches!(crate::forms::input_type(e).as_str(), "checkbox" | "radio")) => {
                         let ty = e.attr("type").unwrap_or("text").to_ascii_lowercase();
                         match ty.as_str() {
                             "hidden" => return Vec::new(),
                             "checkbox" => LBox::new(st, Some(node), Kind::Replaced(Replaced::Checkbox(e.checked.unwrap_or(e.attr("checked").is_some())))),
                             "radio" => LBox::new(st, Some(node), Kind::Replaced(Replaced::Radio(e.checked.unwrap_or(e.attr("checked").is_some())))),
                             "image" => LBox::new(st, Some(node), Kind::Replaced(Replaced::Image(self.images.get(&node).cloned()))),
+                            "range" => LBox::new(st, Some(node), Kind::Replaced(Replaced::Range(crate::forms::along(dom, node)))),
+                            "color" => {
+                                let c = u32::from_str_radix(crate::forms::value(dom, node).trim_start_matches('#'), 16).unwrap_or(0);
+                                LBox::new(st, Some(node), Kind::Replaced(Replaced::Color(Color::rgb((c >> 16) as u8, (c >> 8) as u8, c as u8))))
+                            }
+                            "file" => {
+                                let sized = if st.width.is_auto() { self.with_style(&st, |s| s.width = Size::Px((s.font_size * 19.0).round())) } else { st.clone() };
+                                let mut b = LBox::new(self.with_style(&sized, |s| s.overflow = Overflow::Hidden), Some(node), Kind::Block);
+                                let plain = Rc::new(Style::inherit(&st));
+                                let many = e.attr("multiple").is_some();
+                                let mut button = LBox::new(self.with_style(&plain, |s| {
+                                    s.display = Display::InlineBlock;
+                                    s.background_color = Color::rgb(239, 239, 239);
+                                    s.border_width = [1.0; 4];
+                                    s.border_style = [crate::css::BorderStyle::Solid; 4];
+                                    s.border_color = [Some(Color::rgb(118, 118, 118)); 4];
+                                    s.radius = [Size::Px(3.0); 4];
+                                    s.padding = [Size::Px(1.0), Size::Px(6.0), Size::Px(1.0), Size::Px(6.0)];
+                                    s.margin[1] = Size::Px(4.0);
+                                }), None, Kind::Block);
+                                button.children.push(self.text_box(&plain, Some(node), if many { "Choose Files" } else { "Choose File" }));
+                                b.children.push(button);
+                                b.children.push(self.text_box(&plain, Some(node), "No file chosen"));
+                                b
+                            }
                             "submit" | "button" | "reset" => {
                                 let label = e.attr("value").map(|s| s.to_string()).unwrap_or_else(|| match ty.as_str() {
                                     "submit" => "Submit".into(),
@@ -691,11 +773,22 @@ impl<'a> Builder<'a> {
                                 let mut b = LBox::new(st.clone(), Some(node), Kind::Block);
                                 let inner = Rc::new(Style::inherit(&st));
                                 b.children.push(self.text_box(&inner, Some(node), if label.is_empty() { "\u{A0}" } else { &label }));
+                                b.middle = true;
                                 b
                             }
                             _ => {
                                 let size: f32 = e.attr("size").and_then(|s| s.parse().ok()).unwrap_or(20.0);
-                                let sized = if st.width.is_auto() { self.with_style(&st, |s| s.width = Size::Px((size * s.font_size * 0.55).round())) } else { st.clone() };
+                                let sized = if st.width.is_auto() {
+                                    // So many letters of common width, and room for one wide one unless all are alike.
+                                    let mut fonts = self.fonts.borrow_mut();
+                                    let font = fonts.resolve(&st.font_family, st.font_weight, st.italic);
+                                    let (x, wide) = (fonts.advance(font, st.font_size, 'x').round(), fonts.advance(font, st.font_size, 'W'));
+                                    let spare = if (wide - x).abs() < 1.0 { x } else { (st.font_size * 2.15).round() };
+                                    drop(fonts);
+                                    self.with_style(&st, |s| (s.width, s.border_box) = (Size::Px((size * x + spare).round()), false))
+                                } else {
+                                    st.clone()
+                                };
                                 let sized = self.with_style(&sized, |s| s.overflow = Overflow::Hidden);
                                 let mut b = LBox::new(sized, Some(node), Kind::Block);
                                 let value = if dom.ui.focus == Some(node) { crate::forms::raw(dom, node) } else { crate::forms::value(dom, node) };
@@ -710,6 +803,7 @@ impl<'a> Builder<'a> {
                                     }
                                 };
                                 b.children.push(self.text_box(&Rc::new(inner), Some(node), if shown.is_empty() { "\u{A0}" } else { &shown }));
+                                b.middle = true;
                                 b
                             }
                         }
@@ -717,9 +811,13 @@ impl<'a> Builder<'a> {
                     "select" => {
                         let chosen = crate::forms::chosen(dom, node);
                         let label = chosen.map(|o| dom.text_content(o)).unwrap_or_default();
-                        let mut b = LBox::new(st.clone(), Some(node), Kind::Block);
-                        let inner = Rc::new(Style::inherit(&st));
-                        b.children.push(self.text_box(&inner, Some(node), &format!("{} \u{25BE}", label.trim())));
+                        // Room at the end for the arrow.
+                        let roomy = if st.bare { st.clone() } else { self.with_style(&st, |s| if let Size::Px(p) = s.padding[1] { s.padding[1] = Size::Px(p + ARROW) }) };
+                        let mut b = LBox::new(roomy, Some(node), Kind::Block);
+                        let inner = Rc::new(self.with_white(&st));
+                        b.children.push(self.text_box(&inner, Some(node), if label.trim().is_empty() { "\u{A0}" } else { label.trim() }));
+                        b.middle = true;
+                        b.arrow = !st.bare;
                         b
                     }
                     "textarea" => {
@@ -756,6 +854,7 @@ impl<'a> Builder<'a> {
                     _ => {
                         let kind = if st.display == Display::Inline { Kind::Inline } else { Kind::Block };
                         let mut b = LBox::new(st.clone(), Some(node), kind);
+                        b.middle = tag == "button" && e.ns.is_none();
                         if let Some(ps) = self.styles.before.get(&node) {
                             b.children.extend(self.pseudo(node, ps));
                         }
@@ -1080,6 +1179,17 @@ pub fn shift(b: &mut LBox, dx: f32, dy: f32) {
     }
 }
 
+/// Move what is in a form control down by half the room that its line leaves.
+fn centre(b: &mut LBox, spare: f32) {
+    // What does not fit into a button stays at its top.
+    if spare == 0.0 || (spare < 0.0 && b.style.overflow != Overflow::Hidden) {
+        return;
+    }
+    let (x, y, at) = (b.x, b.y, b.static_pos);
+    shift(b, 0.0, (spare / 2.0).floor());
+    (b.x, b.y, b.static_pos) = (x, y, at);
+}
+
 enum Item {
     Text(String, Rc<Style>, Option<NodeId>),
     Start(Rc<Style>, Option<NodeId>),
@@ -1273,6 +1383,8 @@ impl<'a> Lay<'a> {
             Kind::Replaced(Replaced::Canvas(_, w, h)) => (*w, *h),
             Kind::Replaced(Replaced::Image(None)) => (0.0, 0.0),
             Kind::Replaced(Replaced::Checkbox(_)) | Kind::Replaced(Replaced::Radio(_)) => (13.0, 13.0),
+            Kind::Replaced(Replaced::Range(_)) => (129.0, 16.0),
+            Kind::Replaced(Replaced::Color(_)) => (44.0, 23.0),
             Kind::Replaced(Replaced::Empty) => (300.0, 150.0),
             _ => (0.0, 0.0),
         }
@@ -1469,6 +1581,7 @@ impl<'a> Lay<'a> {
         .map(|h| if st.border_box { (h - self.px_vextra(&st, cb_w)).max(0.0) } else { h }));
 
         b.auto_h = spec_h.is_none();
+        let mut tall = 0.0;
         let mut definite = true;
         let mut w = if replaced && forced_w.is_none() {
             let (iw, ih) = self.replaced_size(b);
@@ -1552,8 +1665,10 @@ impl<'a> Lay<'a> {
                 h = h.max(own.bottom() - b.y);
             }
             b.h = spec_h.unwrap_or(h.max(0.0));
+            tall = h;
         }
         // min/max height
+        let natural = if b.middle && !b.is_flex() && !b.is_grid() { Some(tall) } else { None };
         let adj = if st.border_box { self.px_vextra(&st, cb_w) } else { 0.0 };
         let res = |s: Size| match s {
             Size::Px(v) => Some(v - adj),
@@ -1571,6 +1686,9 @@ impl<'a> Lay<'a> {
         }
         if replaced {
             b.baseline = None;
+        }
+        if let Some(tall) = natural {
+            centre(b, b.h - tall);
         }
     }
 
@@ -1666,6 +1784,9 @@ impl<'a> Lay<'a> {
                 *c = fresh;
             }
             None => {
+                if c.middle && !c.is_flex() && !c.is_grid() {
+                    centre(c, h - c.h);
+                }
                 c.h = h;
                 c.auto_h = false;
             }

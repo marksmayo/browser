@@ -639,6 +639,12 @@ impl Hands {
     fn text(&self, id: &str) -> String {
         self.page.dom.text_content(self.id(id))
     }
+    /// What an expression comes to, as text.
+    fn eval(&mut self, js: &str) -> String {
+        self.page.js_eval(&format!("document.documentElement.setAttribute('data-out', String({js}))"), &mut self.net, &mut self.fonts);
+        let html = self.page.dom.find_tag("html").unwrap();
+        self.page.dom.element(html).unwrap().attr("data-out").unwrap_or("(nothing)").to_string()
+    }
 }
 
 const FORM: &str = "<!DOCTYPE html><style>#h{color:rgb(1,1,1)} #w:hover #h{color:rgb(2,2,2)} input:focus + #n{color:rgb(3,3,3)} label:hover{color:rgb(4,4,4)}</style>\
@@ -1278,4 +1284,73 @@ fn boots() {
         js.enter(&mut dom, &mut net, &mut fonts, &url::Url::parse("http://site.example/").unwrap(), (800.0, 600.0), |js| js.boot());
     }
     println!("{:.1} ms each", t.elapsed().as_secs_f64() * 10.0);
+}
+
+#[test]
+fn computed_styles_tell_all() {
+    let mut p = Hands::on("<!DOCTYPE html><style>:root{--Gap: 12px ;--c:#fff}\
+        #a{padding:1px 2px 3px 4px;margin:10px auto;width:200px;height:20px;box-sizing:border-box;border:2px solid red;border-radius:4px 8px;box-shadow:1px 2px 3px rgba(0,0,0,.5);transform:translateX(50%)}\
+        #b{display:grid;width:420px;grid-template-columns:1fr 2fr 100px;gap:10px;grid-template-areas:\"h h h\" \"a b c\"}\
+        #c{grid-column:1 / span 2;flex:1 0 auto;font:italic 700 16px/2 Arial,\"Segoe UI\"}\
+        #a::before{content:\"hi\";color:lime}\
+        #d{background:linear-gradient(to right,red 10%,blue),url(x.png) no-repeat 10px 50%/cover;filter:blur(2px) opacity(.5);mix-blend-mode:color-dodge;translate:10px;list-style:square inside}</style>\
+        <div id=a></div><div id=b><i id=c>c</i></div><div id=d>d</div><script>1</script>");
+    let mut of = |id: &str, prop: &str| p.eval(&format!("getComputedStyle(document.getElementById('{id}')).getPropertyValue('{prop}')"));
+    for (id, prop, want) in [
+        ("a", "padding", "1px 2px 3px 4px"),
+        ("a", "margin", "10px 292px"),
+        ("a", "border", "2px solid rgb(255, 0, 0)"),
+        ("a", "border-radius", "4px 8px"),
+        ("a", "box-shadow", "rgba(0, 0, 0, 0.5) 1px 2px 3px 0px"),
+        ("a", "transform", "matrix(1, 0, 0, 1, 100, 0)"),
+        ("a", "transform-origin", "100px 10px"),
+        ("a", "--Gap", "12px"),
+        ("a", "--gap", ""),
+        ("a", "outline-style", "none"),
+        ("b", "grid-template-columns", "100px 200px 100px"),
+        ("b", "grid-template-areas", "\"h h h\" \"a b c\""),
+        ("b", "gap", "10px"),
+        ("c", "display", "block"),
+        ("c", "grid-column", "1 / span 2"),
+        ("c", "grid-area", "auto / 1 / auto / span 2"),
+        ("c", "flex", "1 0 auto"),
+        ("c", "font", "italic 700 16px / 32px arial, \"segoe ui\""),
+        ("d", "background-image", "linear-gradient(to right, rgb(255, 0, 0) 10%, rgb(0, 0, 255)), url(\"http://site.example/dir/x.png\")"),
+        ("d", "background-size", "auto, cover"),
+        ("d", "filter", "blur(2px) opacity(0.5)"),
+        ("d", "mix-blend-mode", "color-dodge"),
+        ("d", "translate", "10px"),
+        ("d", "list-style", "inside none square"),
+    ] {
+        assert_eq!(of(id, prop), want, "{prop} of {id}");
+    }
+    let more = p.eval("(() => { const b = getComputedStyle(document.getElementById('a'), '::before'), n = getComputedStyle(document.getElementById('a'), '::after'), c = getComputedStyle(document.body);\
+        return [b.content, b.color, n.content, c.length > 100, [...c].includes('display'), 'gridGap' in c, c.nonsense, [...document.styleSheets].map((s) => [...s.cssRules].length)].join('|'); })()");
+    assert_eq!(more, "\"hi\"|rgb(0, 255, 0)|none|true|true|true||6");
+}
+
+#[test]
+fn form_controls_look_and_work_as_expected() {
+    let mut p = Hands::on("<!DOCTYPE html><style>body{margin:0}*{vertical-align:top}#i{display:block;height:60px;border:0;padding:0}.c{appearance:none;width:20px;height:20px;margin:0}.c::before{content:'';display:block;width:7px;height:7px}</style>\
+        <input id=i value=abc><input type=range id=r><input type=color id=c value='#ff8800'><input type=checkbox class=c id=k><select id=s><option>One</select><input type=button id=b><pre id=log></pre>\
+        <script>for (const t of ['input', 'change']) document.getElementById('r').addEventListener(t, (e) => { document.getElementById('log').textContent += t + e.target.value + ' '; });\
+        document.getElementById('b').value = 'Press';</script>");
+    let boxed = |p: &mut Hands, id: &str| {
+        p.middle(id);
+        crate::layout::box_of(p.page.root.as_ref().unwrap(), p.id(id)).unwrap().clone()
+    };
+    // The line of a tall field stands in its middle.
+    let line = &boxed(&mut p, "i").lines[0];
+    assert!((line.y + line.h / 2.0 - 30.0).abs() < 1.5, "{} {}", line.y, line.h);
+    // A bare checkbox is a box like any other; a list has an arrow.
+    assert!(!boxed(&mut p, "k").children.is_empty());
+    assert!(boxed(&mut p, "s").arrow);
+    assert_eq!(p.eval("document.getElementById('b').getAttribute('value') + (document.getElementById('b').offsetWidth > 30)"), "Presstrue");
+    // A slider follows the pointer and says so.
+    let r = boxed(&mut p, "r");
+    let y = r.y + r.h / 2.0;
+    p.page.pointer_down(&mut p.net, &mut p.fonts, r.x + 1.0, y, 1);
+    p.page.pointer_move(&mut p.net, &mut p.fonts, r.x + r.w - 1.0, y);
+    p.page.pointer_up(&mut p.net, &mut p.fonts, r.x + r.w - 1.0, y, 1);
+    assert_eq!(p.text("log"), "input0 input100 change100 ");
 }

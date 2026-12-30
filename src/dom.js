@@ -1271,7 +1271,12 @@
   // Forms.
   const valueProp = {
     get() { return N.value(this[ID]); },
-    set(v) { N.setValue(this[ID], v === null ? '' : String(v)); ver++; }, configurable: true, enumerable: true,
+    set(v) {
+      v = v === null ? '' : String(v);
+      // The value of a control nobody types into is its attribute.
+      if (/^(hidden|submit|image|reset|button|checkbox|radio)$/.test(this.type)) { this.setAttribute('value', v); return; }
+      N.setValue(this[ID], v); ver++;
+    }, configurable: true, enumerable: true,
   };
   Object.defineProperty(ifaces.HTMLInputElement.prototype, 'value', valueProp);
   Object.defineProperty(ifaces.HTMLInputElement.prototype, 'checked', {
@@ -1790,8 +1795,8 @@
   }
   Object.assign(CSSRule, { STYLE_RULE: 1, CHARSET_RULE: 2, IMPORT_RULE: 3, MEDIA_RULE: 4, FONT_FACE_RULE: 5, PAGE_RULE: 6 });
   Object.assign(CSSRule.prototype, { STYLE_RULE: 1, CHARSET_RULE: 2, IMPORT_RULE: 3, MEDIA_RULE: 4, FONT_FACE_RULE: 5, PAGE_RULE: 6 });
-  class CSSRuleList { item(i) { const v = this[i >>> 0]; return v === undefined ? null : v; } }
-  class StyleSheetList { item(i) { const v = this[i >>> 0]; return v === undefined ? null : v; } }
+  class CSSRuleList { item(i) { const v = this[i >>> 0]; return v === undefined ? null : v; } *[Symbol.iterator]() { for (let i = 0; i < this.length; i++) yield this[i]; } }
+  class StyleSheetList { item(i) { const v = this[i >>> 0]; return v === undefined ? null : v; } *[Symbol.iterator]() { for (let i = 0; i < this.length; i++) yield this[i]; } }
   class StyleSheet {}
   // The sheet of a <style> or <link rel=stylesheet> element. Its rules follow the element's text
   // until insertRule or deleteRule changes them; the style engine then uses the changed rules.
@@ -2374,12 +2379,36 @@
     walk(root, /^(pre|pre-wrap|break-spaces)$/.test(css(root, 'white-space') || ''), css(root, 'visibility') !== 'hidden', css(root, 'text-transform'));
     return out.replace(/ +$/, '');
   }
-  function computedStyle(el) {
-    const value = (k) => { if (!isNode(el) || typeOf(el) !== 1) return ''; const v = N.computed(el[ID], lower(k)); return v === undefined ? '' : v; };
-    return new Proxy({ getPropertyValue: value, getPropertyPriority() { return ''; }, item() { return ''; }, length: 0, cssText: '' }, {
-      get(t, k) { return typeof k !== 'string' ? undefined : k in t ? t[k] : value(kebab(k)); },
+  const COMPUTED = ('align-content align-items align-self animation-delay animation-duration animation-iteration-count animation-name animation-play-state aspect-ratio backdrop-filter ' +
+    'background-attachment background-clip background-color background-image background-origin background-position background-repeat background-size ' +
+    'border-bottom-color border-bottom-left-radius border-bottom-right-radius border-bottom-style border-bottom-width border-collapse border-left-color border-left-style border-left-width ' +
+    'border-right-color border-right-style border-right-width border-spacing border-top-color border-top-left-radius border-top-right-radius border-top-style border-top-width bottom box-shadow box-sizing ' +
+    'caption-side clear color column-gap content cursor direction display empty-cells fill filter flex-basis flex-direction flex-grow flex-shrink flex-wrap float font-family font-size font-style font-weight ' +
+    'grid-auto-columns grid-auto-flow grid-auto-rows grid-column-end grid-column-start grid-row-end grid-row-start grid-template-areas grid-template-columns grid-template-rows height ' +
+    'justify-content justify-items justify-self left letter-spacing line-height list-style-image list-style-position list-style-type margin-bottom margin-left margin-right margin-top ' +
+    'max-height max-width min-height min-width mix-blend-mode object-fit opacity order outline-color outline-offset outline-style outline-width overflow-x overflow-y ' +
+    'padding-bottom padding-left padding-right padding-top pointer-events position right rotate row-gap scale stroke stroke-width table-layout text-align text-decoration-line text-indent text-overflow text-transform top ' +
+    'transform transform-origin transition-delay transition-duration transition-property translate vertical-align visibility white-space width word-spacing writing-mode z-index').split(' ');
+  function computedStyle(el, pseudo) {
+    if (!isNode(el) || typeOf(el) !== 1) throw new TypeError('getComputedStyle needs an element');
+    const m = pseudo ? /^::?(before|after)$/i.exec(String(pseudo)) : null;
+    const which = m ? (lower(m[1]) === 'before' ? 1 : 2) : 0;
+    // Any other pseudo-element is one that has no style here.
+    const none = !!pseudo && !m && String(pseudo)[0] === ':';
+    const value = (k) => { k = String(k); const v = none ? undefined : N.computed(el[ID], k.startsWith('--') ? k : lower(k), which); return v === undefined ? '' : v; };
+    const item = (i) => COMPUTED[i] || '';
+    return new Proxy({ getPropertyValue: value, getPropertyPriority() { return ''; }, item, length: COMPUTED.length, cssText: '', parentRule: null, setProperty() { fail('NoModificationAllowedError'); }, removeProperty() { fail('NoModificationAllowedError'); } }, {
+      get(t, k) {
+        if (k === Symbol.iterator) return () => COMPUTED[Symbol.iterator]();
+        if (typeof k !== 'string') return undefined;
+        if (k in t) return t[k];
+        const i = index(k);
+        if (i >= 0) return COMPUTED[i];
+        const name = kebab(k), v = value(name);
+        return v === '' && !COMPUTED.includes(name) && !known(name) ? undefined : v;
+      },
       set() { fail('NoModificationAllowedError'); },
-      has(t, k) { return typeof k === 'string'; },
+      has(t, k) { return typeof k === 'string' && (k in t || (index(k) >= 0 ? index(k) < COMPUTED.length : COMPUTED.includes(kebab(k)) || known(kebab(k)))); },
     });
   }
   // The document held by an <iframe> or <object>, loaded on first use.

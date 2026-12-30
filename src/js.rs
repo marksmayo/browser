@@ -8,7 +8,7 @@ use crate::css;
 use crate::dom::{Dom, Element, NodeData, NodeId};
 use crate::net::{decode_text, Net};
 use crate::css::Stylesheet;
-use crate::style::{self, LineH, Size, Style, StyleTree, VAlignC};
+use crate::style::{self, Size, Style, StyleTree};
 use crate::map::HashMap;
 use std::rc::Rc;
 use brio::value::*;
@@ -439,116 +439,6 @@ impl Host {
     }
 }
 
-fn kebab(debug: String) -> String {
-    let mut out = String::new();
-    for (i, c) in debug.chars().enumerate() {
-        if c.is_ascii_uppercase() && i > 0 {
-            out.push('-');
-        }
-        out.push(c.to_ascii_lowercase());
-    }
-    out
-}
-
-fn px(v: f32) -> String {
-    if v == v.round() { format!("{}px", v as i64) } else { format!("{}px", (v * 1000.0).round() / 1000.0) }
-}
-
-fn size(s: Size, auto: &str) -> String {
-    match s {
-        Size::Auto => auto.to_string(),
-        Size::Px(v) => px(v),
-        Size::Pct(p) => format!("{p}%"),
-        Size::Calc(v, p) => format!("calc({p}% + {})", px(v)),
-    }
-}
-
-fn color(c: css::Color) -> String {
-    if c.a == 255 {
-        format!("rgb({}, {}, {})", c.r, c.g, c.b)
-    } else {
-        format!("rgba({}, {}, {}, {})", c.r, c.g, c.b, (c.a as f32 / 255.0 * 1000.0).round() / 1000.0)
-    }
-}
-
-/// Serialise one property of a computed style, as getComputedStyle reports it.
-fn computed(st: &Style, prop: &str) -> Option<String> {
-    let side = |p: &str| ["top", "right", "bottom", "left"].iter().position(|s| p.contains(s));
-    Some(match prop {
-        "display" => kebab(format!("{:?}", st.display)),
-        "position" => kebab(format!("{:?}", st.position)),
-        "float" | "css-float" => kebab(format!("{:?}", st.float)),
-        "clear" => kebab(format!("{:?}", st.clear)),
-        "transition-duration" => list(&st.anim.t_time, |t| format!("{}s", t / 1000.0)),
-        "transition-delay" => list(&st.anim.t_delay, |t| format!("{}s", t / 1000.0)),
-        "transition-property" => list(&st.anim.which, |w| match w {
-            crate::anim::Which::All => "all".to_string(),
-            crate::anim::Which::None => "none".to_string(),
-            crate::anim::Which::Props(n, _) => n.to_string(),
-        }),
-        "animation-name" => list(&st.anim.names, |n| n.as_deref().unwrap_or("none").to_string()),
-        "animation-duration" => list(&st.anim.time, |t| format!("{}s", t / 1000.0)),
-        "animation-delay" => list(&st.anim.delay, |t| format!("{}s", t / 1000.0)),
-        "animation-iteration-count" => list(&st.anim.count, |c| if c.is_finite() { c.to_string() } else { "infinite".to_string() }),
-        "animation-play-state" => list(&st.anim.paused, |p| if *p { "paused" } else { "running" }.to_string()),
-        "pointer-events" => if st.pointer_events { "auto" } else { "none" }.to_string(),
-        "visibility" => kebab(format!("{:?}", st.visibility)),
-        "cursor" => kebab(format!("{:?}", st.cursor)),
-        "overflow" | "overflow-x" | "overflow-y" => kebab(format!("{:?}", st.overflow)),
-        "white-space" => kebab(format!("{:?}", st.white_space)),
-        "text-align" => kebab(format!("{:?}", st.text_align)),
-        "text-transform" => kebab(format!("{:?}", st.text_transform)),
-        "z-index" => st.z_index.map(|z| z.to_string()).unwrap_or("auto".into()),
-        "color" => color(st.color),
-        "background-color" => color(st.background_color),
-        "background-image" => st.bg.urls().next().map(|u| format!("url(\"{u}\")")).unwrap_or(if st.bg.has_gradient() { "linear-gradient()" } else { "none" }.into()),
-        "transform" => {
-            // Percentages would need the box: they count for nothing here, as in a box without a size.
-            let m = crate::effects::Effects { translate: (Size::Px(0.0), Size::Px(0.0)), rotate: 0.0, scale: (1.0, 1.0), origin: (Size::Px(0.0), Size::Px(0.0)), ..(*st.fx).clone() }.matrix(0.0, 0.0);
-            if st.fx.transform.is_empty() { "none".to_string() } else { format!("matrix({}, {}, {}, {}, {}, {})", m[0], m[1], m[2], m[3], m[4], m[5]) }
-        }
-        "filter" => if st.fx.filter.is_empty() { "none" } else { "blur(0px)" }.to_string(),
-        "backdrop-filter" => if st.fx.backdrop.is_empty() { "none" } else { "blur(0px)" }.to_string(),
-        "font-size" => px(st.font_size),
-        "font-weight" => st.font_weight.to_string(),
-        "font-style" => if st.italic { "italic" } else { "normal" }.to_string(),
-        "font-family" => st.font_family.join(", "),
-        "line-height" => match st.line_height {
-            LineH::Normal => "normal".to_string(),
-            LineH::Number(n) => px(n * st.font_size),
-            LineH::Px(v) => px(v),
-        },
-        "width" => size(st.width, "auto"),
-        "height" => size(st.height, "auto"),
-        "min-width" => size(st.min_width, "0px"),
-        "min-height" => size(st.min_height, "0px"),
-        "max-width" => size(st.max_width, "none"),
-        "max-height" => size(st.max_height, "none"),
-        "top" | "right" | "bottom" | "left" => size(st.offset[side(prop)?], "auto"),
-        "opacity" => st.opacity.to_string(),
-        "text-indent" => size(st.text_indent, "0px"),
-        "letter-spacing" => if st.letter_spacing == 0.0 { "normal".to_string() } else { px(st.letter_spacing) },
-        "word-spacing" => px(st.word_spacing),
-        "border-collapse" => if st.border_collapse { "collapse" } else { "separate" }.to_string(),
-        "border-spacing" => format!("{} {}", px(st.border_spacing.0), px(st.border_spacing.1)),
-        "caption-side" => if st.caption_below { "bottom" } else { "top" }.to_string(),
-        "table-layout" => if st.table_fixed { "fixed" } else { "auto" }.to_string(),
-        "empty-cells" => if st.empty_hide { "hide" } else { "show" }.to_string(),
-        "box-sizing" => if st.border_box { "border-box" } else { "content-box" }.to_string(),
-        "vertical-align" => match st.vertical_align {
-            VAlignC::Px(v) => px(v),
-            VAlignC::Pct(p) => format!("{p}%"),
-            other => kebab(format!("{other:?}")),
-        },
-        p if p.starts_with("margin-") => size(st.margin[side(p)?], "auto"),
-        p if p.starts_with("padding-") => size(st.padding[side(p)?], "0px"),
-        p if p.starts_with("border-") && p.ends_with("-width") => px(st.bw(side(p)?)),
-        p if p.starts_with("border-") && p.ends_with("-style") => kebab(format!("{:?}", st.border_style[side(p)?])),
-        p if p.starts_with("border-") && p.ends_with("-color") => color(st.bc(side(p)?)),
-        _ => return None,
-    })
-}
-
 thread_local! {
     /// Calls and seconds spent in each native function, when tracing.
     static PROFILE: std::cell::RefCell<HashMap<&'static str, (u64, f64)>> = std::cell::RefCell::new(HashMap::default());
@@ -646,10 +536,6 @@ pub struct Js {
     /// The document's address, when a script changed it without loading (pushState).
     pub url_change: Option<Url>,
     pub history_go: Option<i32>,
-}
-
-fn list<T>(items: &[T], f: impl Fn(&T) -> String) -> String {
-    items.iter().map(f).collect::<Vec<_>>().join(", ")
 }
 
 fn id_arg(a: Args, i: usize) -> Option<NodeId> {
@@ -1682,21 +1568,54 @@ fn natives() -> Vec<(&'static str, NativeFn)> {
     }));
     v.push(("__computed", |ctx, _, a| {
         let prop = str_arg(a, 1, ctx)?;
+        let pseudo = if a.get(2).is_num() { a.get(2).as_num() as u8 } else { 0 };
         let Some(n) = id_arg(a, 0) else { return Ok(UNDEFINED) };
         Ok(host(|h| {
-            let Some(st) = h.style_of(n) else { return UNDEFINED };
-            // Of a box that is shown, the size it came out at.
-            if matches!(prop.as_str(), "width" | "height") && !matches!(st.display, css::Display::None | css::Display::Contents) && h.rect_of(n).is_some() {
-                let mut root = n;
-                while let Some(p) = h.dom.up(root) {
-                    root = p;
-                }
-                let used = h.layouts.get(&root).and_then(|l| l.as_deref()).and_then(|l| crate::layout::used_size(l, n));
-                if let Some((w, tall)) = used {
-                    return s(&px(if prop == "width" { w } else { tall }), ctx);
+            let Some(own) = h.style_of(n) else { return UNDEFINED };
+            let mut root = n;
+            while let Some(p) = h.dom.up(root) {
+                root = p;
+            }
+            // `::before` or `::after`; one that makes no box says so.
+            let st = match pseudo {
+                0 => own,
+                _ => match h.styles.get(&root).and_then(|t| if pseudo == 1 { &t.before } else { &t.after }.get(&n)) {
+                    Some(st) => st.clone(),
+                    None if prop == "content" => return s("none", ctx),
+                    None => Rc::new(Style::inherit(&own)),
+                },
+            };
+            // The items of a flex or grid container are blocks.
+            if prop == "display" && pseudo == 0 && matches!(st.display, css::Display::Inline | css::Display::InlineBlock | css::Display::InlineFlex | css::Display::InlineGrid | css::Display::InlineTable) {
+                use css::Display::*;
+                let above = h.dom.up(n).filter(|&p| h.dom.element(p).is_some()).and_then(|p| h.style_of(p)).map(|p| p.display);
+                if matches!(above, Some(Flex | InlineFlex | Grid | InlineGrid)) {
+                    let d = match st.display {
+                        InlineFlex => Flex,
+                        InlineGrid => Grid,
+                        InlineTable => Table,
+                        _ => Block,
+                    };
+                    return s(d.name(), ctx);
                 }
             }
-            computed(&st, &prop).map(|v| s(&v, ctx)).unwrap_or(UNDEFINED)
+            let mut used = || {
+                if pseudo != 0 {
+                    return None;
+                }
+                h.rect_of(n)?;
+                let l = h.layouts.get(&root)?.as_deref()?;
+                let b = crate::layout::box_of(l, n)?;
+                let r = b.border_box();
+                Some(crate::computed::Used {
+                    size: crate::layout::used_size(l, n),
+                    outer: (r.2 - r.0, r.3 - r.1),
+                    margin: b.m,
+                    padding: b.p,
+                    tracks: b.tracks.as_deref().cloned(),
+                })
+            };
+            crate::computed::value(&st, &prop, &mut used).map(|v| s(&v, ctx)).unwrap_or(UNDEFINED)
         }))
     }));
     // __textRects(text node, from, to) -> [left, top, right, bottom, ...]; offsets count UTF-16 units

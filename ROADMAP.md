@@ -86,7 +86,7 @@ password-manager content script) plus per-API unit tests.
   Left: frames of other origins (they stay blank), scrolling inside a frame, typing in one.
 - Forms (`src/interact.rs`): done are typing, selection, clipboard, undo, lists, focus by mouse and
   Tab, validation, and sending by GET and POST. Left: `contenteditable`, date, colour and file
-  pickers, sliders, input methods for composed text, messages for invalid fields, a blinking caret.
+  pickers, input methods for composed text, messages for invalid fields, a blinking caret.
 
 ### HTML
 - Finish the HTML5 tree builder: adoption agency algorithm, foster parenting,

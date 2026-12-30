@@ -415,6 +415,9 @@ macro_rules! kw_enum {
             pub fn parse(s: &str) -> Option<Self> {
                 match s { $($s => Some($name::$var),)* _ => None }
             }
+            pub fn name(self) -> &'static str {
+                match self { $($name::$var => $s),* }
+            }
         }
     };
 }
@@ -715,7 +718,7 @@ pub enum Prop {
     FlexGrow, FlexShrink, FlexBasis, Order, RowGap, ColumnGap,
     GridTemplateColumns, GridTemplateRows, GridColumnStart, GridColumnEnd, GridRowStart, GridRowEnd, GridAutoFlow, GridTemplateAreas, GridAutoColumns, GridAutoRows,
     BorderTopLeftRadius, BorderTopRightRadius, BorderBottomRightRadius, BorderBottomLeftRadius,
-    AspectRatio, ObjectFit, Translate, TextOverflow, BackgroundSize, BoxShadow, ContainerType, ContainerName, Fill, Stroke, StrokeWidth, FillRule, MaskImage, Clip, LineClamp, HeightFit,
+    AspectRatio, ObjectFit, Translate, TextOverflow, BackgroundSize, BoxShadow, ContainerType, ContainerName, Fill, Stroke, StrokeWidth, FillRule, MaskImage, Clip, LineClamp, HeightFit, Appearance,
     BackgroundClip, BackgroundOrigin, Transform, TransformOrigin, Rotate, Scale, Filter, BackdropFilter, MixBlendMode, PointerEvents, OutlineWidth, OutlineStyle, OutlineColor, OutlineOffset,
     TransitionProperty, TransitionDuration, TransitionTiming, TransitionDelay, AnimationName, AnimationDuration, AnimationTiming, AnimationDelay,
     AnimationCount, AnimationDirection, AnimationFill, AnimationPlay,
@@ -1293,6 +1296,7 @@ fn longhand(name: &str) -> Option<Prop> {
         "backdrop-filter" | "-webkit-backdrop-filter" => BackdropFilter,
         "mix-blend-mode" => MixBlendMode,
         "text-overflow" => TextOverflow,
+        "appearance" | "-webkit-appearance" | "-moz-appearance" => Appearance,
         "background-size" | "-webkit-background-size" => BackgroundSize,
         "background-clip" | "-webkit-background-clip" => BackgroundClip,
         "background-origin" => BackgroundOrigin,
@@ -2030,6 +2034,11 @@ fn parse_value(name: &str, v: &[&Tok], raw: &[Tok], out: &mut Vec<(Prop, Val)>) 
         "line-clamp" | "-webkit-line-clamp" => one!(P::LineClamp, match v[0] {
             Tok::Num(n, true) if *n >= 1.0 => Some(Val::Int(Some(*n as i32))),
             _ if kws == "none" => Some(Val::Int(None)),
+            _ => None,
+        }),
+        "appearance" | "-webkit-appearance" | "-moz-appearance" => one!(P::Appearance, match kws {
+            "none" => Some(Val::Bool(true)),
+            "auto" | "button" | "textfield" | "searchfield" | "checkbox" | "radio" | "menulist" | "menulist-button" | "listbox" | "textarea" | "meter" | "progress-bar" => Some(Val::Bool(false)),
             _ => None,
         }),
         "z-index" => one!(P::ZIndex, match v[0] {

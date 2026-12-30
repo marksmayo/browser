@@ -145,6 +145,8 @@ pub struct Style {
     pub radius: [Size; 4],
     /// The height is `fit-content` (or the like): automatic, and not stretched by a flex or grid container.
     pub height_fit: bool,
+    /// `appearance: none`: a form control is a plain box.
+    pub bare: bool,
     /// The most lines of text the box shows; the last one then ends in an ellipsis.
     pub line_clamp: Option<u32>,
     /// What of the box shows (see `Val::Clip`).
@@ -259,6 +261,7 @@ impl Style {
             clip: None,
             line_clamp: None,
             height_fit: false,
+            bare: false,
             aspect_ratio: 0.0,
             object_fit: ObjectFit::Fill,
             fx: NO_EFFECTS.with(|e| e.clone()),
@@ -430,6 +433,7 @@ pub fn copy_prop(st: &mut Style, from: &Style, prop: Prop) {
         Clip => st.clip = from.clip,
         LineClamp => st.line_clamp = from.line_clamp,
         HeightFit => st.height_fit = from.height_fit,
+        Appearance => st.bare = from.bare,
         ContainerType => st.container_type = from.container_type,
         Fill => {
             st.fill = from.fill;
@@ -732,6 +736,7 @@ fn apply(st: &mut Style, parent: &Style, prop: Prop, val: &Val, cx: &Ctx) {
         }
         (P::ZIndex, Val::Int(i)) => st.z_index = *i,
         (P::HeightFit, Val::Bool(b)) => st.height_fit = *b,
+        (P::Appearance, Val::Bool(b)) => st.bare = *b,
         (P::LineClamp, Val::Int(i)) => st.line_clamp = i.map(|n| n.max(0) as u32),
         (P::Overflow, Val::Overflow(o)) => st.overflow = *o,
         (P::OutlineWidth, Val::Len(l)) => st.outline.0 = to_px(*l, em, cx),
@@ -1094,21 +1099,26 @@ colgroup { display: table-column-group }
 td, th { display: table-cell; padding: 1px; vertical-align: inherit }
 th { text-align: center }
 img, object, embed, video, canvas, svg, iframe { display: inline-block }
-input, button, select, textarea { display: inline-block; font-family: sans-serif; font-size: 13.33px;
+input, button, select, textarea { display: inline-block; font-family: sans-serif; font-size: 13.3333px;
         color: black; line-height: normal; text-align: left; text-indent: 0; text-transform: none;
         white-space: pre; font-weight: normal; font-style: normal }
 input, textarea, select { border: 2px inset #767676; background-color: white; padding: 1px 2px }
 button, select { white-space: normal }
+button, select, input[type=submit], input[type=button], input[type=reset], input[type=checkbox], input[type=radio], input[type=color] { box-sizing: border-box }
 input[type=hidden] { display: none }
 input[type=checkbox], input[type=radio] { border: 0; padding: 0; margin: 3px 3px 0 5px; background-color: transparent }
 input[type=submit], input[type=button], input[type=reset], button { border: 2px outset #767676;
         background-color: #efefef; padding: 1px 6px; text-align: center }
-input[type=image], input[type=file], input[type=range], input[type=color] { border: 0; padding: 0; background-color: transparent }
+input[type=image], input[type=file], input[type=range] { border: 0; padding: 0; background-color: transparent }
+input[type=range] { margin: 2px; cursor: default }
+input[type=search] { box-sizing: border-box }
+input[type=color] { border: 1px solid #767676; padding: 1px 2px; background-color: #efefef; cursor: default }
 :focus-visible { outline: 2px solid #1a73e8 }
 input[type=search], input[type=text], input:not([type]) { cursor: text }
 summary, label { cursor: default }
 a:link { cursor: pointer }
-textarea { white-space: pre-wrap; cursor: text; font-family: monospace; vertical-align: text-bottom }
+textarea { white-space: pre-wrap; cursor: text; font-family: monospace; vertical-align: text-bottom; padding: 2px;
+        border: 1px solid #767676; border-radius: 3px }
 fieldset { border: 2px groove #c0c0c0; padding: .35em .75em .625em; margin: 0 2px }
 iframe { border: 2px inset #eee }
 slot { display: contents }

@@ -123,6 +123,8 @@ pub struct Input {
     pressed: Option<NodeId>,
     /// Dragging selects text in the focused field.
     dragging: bool,
+    /// The slider being moved, and its value before.
+    sliding: Option<(NodeId, String)>,
     /// What was in the field when it got the focus.
     before: String,
     /// Earlier contents of the field, with the caret.
@@ -264,6 +266,9 @@ impl Page {
                 self.set_ui(|ui| ui.caret = at);
             }
         }
+        if let Some((n, _)) = self.input.sliding {
+            self.slide(net, fonts, n, x);
+        }
         if self.is_live() {
             self.send(net, fonts, "mousemove", node, (x, y), if down { "down" } else { "" });
         }
@@ -349,12 +354,36 @@ impl Page {
             }
         } else if self.dom.tag(n) == "select" && self.dom.holds(n, node) {
             self.open_list(net, fonts, n);
+        } else if node == Some(n) && self.dom.element(n).is_some_and(|e| e.tag == "input" && forms::input_type(e) == "range") {
+            self.input.sliding = Some((n, forms::value(&self.dom, n)));
+            self.slide(net, fonts, n, x);
+        }
+    }
+
+    /// Bring the thumb of a slider under the pointer.
+    fn slide(&mut self, net: &mut Net, fonts: &mut Fonts, n: NodeId, x: f32) {
+        self.sync(net, fonts);
+        let Some(b) = self.root.as_ref().and_then(|r| layout::box_of(r, n)) else { return };
+        let r = (b.h / 2.0).min(8.0);
+        let part = ((x - b.x - r) / (b.w - 2.0 * r).max(1.0)).clamp(0.0, 1.0) as f64;
+        let (min, max) = forms::ends(&self.dom, n);
+        let Some(e) = self.dom.element(n) else { return };
+        let to = forms::sanitize(e, &format!("{}", min + (max - min).max(0.0) * part));
+        if to != forms::value(&self.dom, n) {
+            self.dom.values.insert(n, to);
+            self.value_changed(&[n]);
+            self.send(net, fonts, "input", Some(n), (0.0, 0.0), "");
         }
     }
 
     pub fn pointer_up(&mut self, net: &mut Net, fonts: &mut Fonts, x: f32, y: f32, clicks: u32) {
         self.sync(net, fonts);
         self.input.dragging = false;
+        if let Some((n, before)) = self.input.sliding.take() {
+            if n < self.dom.nodes.len() && forms::value(&self.dom, n) != before {
+                self.send(net, fonts, "change", Some(n), (0.0, 0.0), "");
+            }
+        }
         let node = self.at(x, y);
         let pressed = self.input.pressed.take();
         self.send(net, fonts, "mouseup", node, (x, y), &clicks.to_string());

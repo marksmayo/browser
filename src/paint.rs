@@ -1049,7 +1049,33 @@ impl<'a> Painter<'a> {
                     self.canvas.fill_circle(cx, cy, r - 3.0, Color::rgb(0, 117, 255));
                 }
             }
+            Kind::Replaced(Replaced::Range(at)) => {
+                let (x, y) = (b.x + self.ox, b.y + self.oy + b.h / 2.0);
+                let r = (b.h / 2.0).min(8.0);
+                let thumb = x + r + (b.w - 2.0 * r).max(0.0) * at;
+                let blue = Color::rgb(0, 117, 255);
+                for (from, to, c) in [(x, x + b.w, Color::rgb(178, 178, 178)), (x + 0.5, x + b.w - 0.5, Color::rgb(239, 239, 239)), (x, thumb, blue)] {
+                    let half = if c == Color::rgb(239, 239, 239) { 2.5 } else { 3.0 };
+                    self.canvas.fill_circle(from + half, y, half, c);
+                    self.canvas.fill_circle((to - half).max(from + half), y, half, c);
+                    self.canvas.fill_rect(from + half, y - half, (to - half).max(from + half), y + half, c);
+                }
+                self.canvas.fill_circle(thumb, y, r, blue);
+            }
+            Kind::Replaced(Replaced::Color(c)) => {
+                let (x, y) = (b.x + self.ox, b.y + self.oy);
+                self.canvas.fill_rect(x, y, x + b.w, y + b.h, Color::rgb(118, 118, 118));
+                self.canvas.fill_rect(x + 1.0, y + 1.0, x + b.w - 1.0, y + b.h - 1.0, *c);
+            }
             _ => {}
+        }
+        if b.arrow {
+            let (x, y) = (b.x + b.w + self.ox + b.p[1] - crate::layout::ARROW / 2.0, b.y + self.oy + b.h / 2.0);
+            let c = st.color;
+            // Two strokes that meet below.
+            for d in [-1.0, 1.0] {
+                self.canvas.fill_poly(&[(x + 4.0 * d, y - 2.5), (x + 5.0 * d, y - 1.5), (x, y + 3.5), (x, y + 1.5)], c);
+            }
         }
         if let Some(m) = &b.marker {
             if let Some(baseline) = first_baseline(b) {

@@ -684,6 +684,8 @@ impl Lay<'_> {
         }
         b.baseline = first_baseline;
         b.children = children;
+        let shown = |a: &Axis| a.sizes.iter().zip(&a.gone).filter(|(_, gone)| !**gone).map(|(s, _)| *s).collect();
+        b.tracks = Some(Box::new([shown(&cols), shown(&rows)]));
         rows.total()
     }
 }

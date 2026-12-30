@@ -7,6 +7,7 @@ static POOL: brio::pool::Pool = brio::pool::Pool;
 mod anim;
 mod brand;
 mod cache;
+mod computed;
 mod canvas;
 mod cookies;
 mod css;
