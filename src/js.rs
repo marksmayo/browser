@@ -67,6 +67,7 @@ impl Host {
                     Size::Auto => auto,
                     Size::Px(v) => v,
                     Size::Pct(p) => of * p / 100.0,
+                    Size::Calc(v, p) => v + of * p / 100.0,
                 };
                 (dim(st.width, aw, pw), dim(st.height, ah, ph))
             }
@@ -173,6 +174,7 @@ fn size(s: Size, auto: &str) -> String {
         Size::Auto => auto.to_string(),
         Size::Px(v) => px(v),
         Size::Pct(p) => format!("{p}%"),
+        Size::Calc(v, p) => format!("calc({p}% + {})", px(v)),
     }
 }
 

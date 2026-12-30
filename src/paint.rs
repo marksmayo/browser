@@ -345,6 +345,7 @@ impl<'a> Painter<'a> {
         let pos = |s: crate::style::Size, room: f32| match s {
             crate::style::Size::Pct(p) => room * p / 100.0,
             crate::style::Size::Px(v) => v,
+            crate::style::Size::Calc(v, p) => v + room * p / 100.0,
             _ => 0.0,
         };
         let bx = origin.0 + pos(st.background_position.0, extent.0 - iw);

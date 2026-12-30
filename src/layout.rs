@@ -1034,6 +1034,7 @@ impl<'a> Lay<'a> {
             Size::Auto => None,
             Size::Px(h) => Some(h),
             Size::Pct(p) => cb_h.map(|c| c * p / 100.0),
+            Size::Calc(v, p) => cb_h.map(|c| v + c * p / 100.0),
         }
         .map(|h| if st.border_box { (h - self.px_vextra(&st, cb_w)).max(0.0) } else { h }));
 
@@ -1107,6 +1108,7 @@ impl<'a> Lay<'a> {
         let res = |s: Size| match s {
             Size::Px(v) => Some(v - adj),
             Size::Pct(p) => cb_h.map(|c| c * p / 100.0 - adj),
+            Size::Calc(v, p) => cb_h.map(|c| v + c * p / 100.0 - adj),
             Size::Auto => None,
         };
         if b.forced_h.is_none() {

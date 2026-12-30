@@ -1,6 +1,7 @@
 //! A web browser written from scratch in Rust.
 
 mod css;
+mod cssx;
 mod dom;
 mod entities;
 mod ext;

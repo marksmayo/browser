@@ -10,6 +10,8 @@ pub enum Size {
     Auto,
     Px(f32),
     Pct(f32),
+    /// calc(): pixels plus a percentage.
+    Calc(f32, f32),
 }
 impl Size {
     pub fn resolve(self, base: f32) -> Option<f32> {
@@ -17,6 +19,7 @@ impl Size {
             Size::Auto => None,
             Size::Px(v) => Some(v),
             Size::Pct(p) => Some(base * p / 100.0),
+            Size::Calc(px, p) => Some(px + base * p / 100.0),
         }
     }
     pub fn or0(self, base: f32) -> f32 {
@@ -97,9 +100,14 @@ pub struct Style {
     pub word_spacing: f32,
     pub border_box: bool,
     pub opacity: f32,
+    /// Custom properties that inherit.
+    pub vars: Rc<crate::cssx::Vars>,
+    /// Registered custom properties that do not inherit (`@property ... inherits: false`).
+    pub local_vars: Rc<crate::cssx::Vars>,
 }
 
 thread_local! {
+    static EMPTY_VARS: Rc<crate::cssx::Vars> = Rc::new(crate::cssx::Vars::new());
     static DEFAULT_FAMILY: Rc<[String]> = Rc::from(vec!["serif".to_string()]);
 }
 
@@ -152,6 +160,8 @@ impl Style {
             word_spacing: 0.0,
             border_box: false,
             opacity: 1.0,
+            vars: EMPTY_VARS.with(|v| v.clone()),
+            local_vars: EMPTY_VARS.with(|v| v.clone()),
         }
     }
 
@@ -177,6 +187,7 @@ impl Style {
             border_spacing: parent.border_spacing,
             letter_spacing: parent.letter_spacing,
             word_spacing: parent.word_spacing,
+            vars: parent.vars.clone(),
             ..Style::initial()
         }
     }
@@ -207,6 +218,11 @@ pub struct Ctx {
     pub root_font: f32,
     pub vw: f32,
     pub vh: f32,
+    /// The initial values of the registered custom properties that do not inherit.
+    pub local_init: Rc<crate::cssx::Vars>,
+    /// Initial values of registered properties that do inherit.
+    pub inherited_init: crate::cssx::Vars,
+    pub local_names: std::collections::HashSet<Rc<str>>,
 }
 
 fn to_size(l: Len, em: f32, cx: &Ctx) -> Size {
@@ -217,6 +233,11 @@ fn to_size(l: Len, em: f32, cx: &Ctx) -> Size {
         Len::Pct(v) => Size::Pct(v),
         Len::Vw(v) => Size::Px(v * cx.vw / 100.0),
         Len::Vh(v) => Size::Px(v * cx.vh / 100.0),
+        Len::Calc(i) => {
+            let c = crate::cssx::calc_get(i);
+            let px = c.px + c.em * em + c.rem * cx.root_font + c.vw * cx.vw / 100.0 + c.vh * cx.vh / 100.0;
+            if c.pct == 0.0 { Size::Px(px) } else { Size::Calc(px, c.pct) }
+        }
         Len::Auto => Size::Auto,
     }
 }
@@ -294,6 +315,7 @@ fn copy_prop(st: &mut Style, from: &Style, prop: Prop) {
         WordSpacing => st.word_spacing = from.word_spacing,
         BoxSizing => st.border_box = from.border_box,
         Opacity => st.opacity = from.opacity,
+        Custom | Deferred => {}
     }
 }
 
@@ -509,6 +531,31 @@ fn matches_compound(dom: &Dom, node: NodeId, e: &Element, c: &Compound) -> bool 
                 matches!(e.tag.as_str(), "input" | "button" | "select" | "textarea" | "option") && e.attr("disabled").is_none()
             }
             Pseudo::Not(inner) => !matches_compound(dom, node, e, inner),
+            Pseudo::Is(list, _) => list.iter().any(|s| s.pseudo_el == PseudoEl::None && matches(dom, node, s, s.compounds.len() - 1)),
+            Pseudo::NotAny(list, _) => !list.iter().any(|s| matches(dom, node, s, s.compounds.len() - 1)),
+            Pseudo::Has(list) => list.iter().any(|(comb, s)| {
+                let hit = |n: NodeId| matches(dom, n, s, s.compounds.len() - 1);
+                match comb {
+                    Comb::Child => dom.nodes[node].children.iter().any(|&c| hit(c)),
+                    Comb::Descendant => {
+                        let mut stack: Vec<NodeId> = dom.nodes[node].children.clone();
+                        let mut found = false;
+                        while let Some(n) = stack.pop() {
+                            if hit(n) {
+                                found = true;
+                                break;
+                            }
+                            stack.extend(dom.nodes[n].children.iter().copied());
+                        }
+                        found
+                    }
+                    Comb::Next | Comb::Later => {
+                        let (sibs, idx) = element_siblings(dom, node);
+                        let after = &sibs[(idx + 1).min(sibs.len())..];
+                        if *comb == Comb::Next { after.first().is_some_and(|&n| hit(n)) } else { after.iter().any(|&n| hit(n)) }
+                    }
+                }
+            }),
             Pseudo::Lang(l) => {
                 let mut cur = Some(node);
                 let mut found = false;
@@ -672,11 +719,28 @@ struct Index<'a> {
 }
 
 impl<'a> Index<'a> {
-    fn add(&mut self, sheet: &'a Stylesheet, origin: u64, order: &mut u64) {
+    fn add(&mut self, sheet: &'a Stylesheet, origin: u64, order: &mut u64, layers: &mut Vec<String>) {
+        // Layers rank in the order they were first named, across sheets; rules outside any layer outrank them all.
+        let ranks: Vec<u64> = sheet
+            .layers
+            .iter()
+            .map(|name| match layers.iter().position(|l| l == name) {
+                Some(i) => i as u64,
+                None => {
+                    layers.push(name.clone());
+                    layers.len() as u64 - 1
+                }
+            })
+            .collect();
         for rule in &sheet.rules {
+            let layer = if rule.layer == 0 { 0xFF } else { ranks[rule.layer as usize - 1].min(0xFE) };
             for sel in &rule.selectors {
+                // A selector that can never match is not worth testing against every element.
+                if sel.compounds.last().is_some_and(|c| c.pseudos.iter().any(|p| matches!(p, Pseudo::Never))) {
+                    continue;
+                }
                 *order += 1;
-                let key = (origin << 56) | ((sel.specificity as u64) << 24) | (*order & 0xFF_FFFF);
+                let key = (origin << 56) | (layer << 48) | ((sel.specificity.min(0xFF_FFFF) as u64) << 24) | (*order & 0xFF_FFFF);
                 let e = Entry { sel, decls: &rule.decls, key };
                 let last = sel.compounds.last().unwrap();
                 if let Some(id) = &last.id {
@@ -841,21 +905,117 @@ fn finish(st: &mut Style, is_root: bool) {
     }
 }
 
-/// Apply an ordered declaration list (normal, then important) to a style.
-fn cascade(st: &mut Style, parent: &Style, matched: &[(&Decl, bool)], cx: &Ctx) {
-    // Font size first: other lengths may be relative to it.
-    for pass in 0..2 {
-        // matched is in ascending priority; important author < important UA.
-        for &(d, _) in matched.iter().filter(|(d, _)| !d.2) {
-            if (d.0 == Prop::FontSize) == (pass == 0) {
-                apply(st, parent, d.0, &d.1, cx);
+/// The declarations in the order they apply: normal ones, then important author ones, then important UA ones.
+fn in_order<'a>(matched: &'a [(&'a Decl, bool)]) -> impl Iterator<Item = &'a Decl> {
+    let normal = matched.iter().filter(|(d, _)| !d.2).map(|(d, _)| *d);
+    let author = matched.iter().filter(|(d, ua)| d.2 && !*ua).map(|(d, _)| *d);
+    let ua = matched.iter().filter(|(d, ua)| d.2 && *ua).map(|(d, _)| *d);
+    normal.chain(author).chain(ua)
+}
+
+/// Set the element's custom properties, then turn each declaration that uses `var()` into
+/// ordinary declarations. Returns the list to apply in place of `matched`.
+fn expand(st: &mut Style, parent: &Style, matched: &[(&Decl, bool)], cx: &Ctx) -> Vec<(Decl, bool)> {
+    use crate::cssx::{has_var, substitute, Vars};
+    let mut vars: Option<Vars> = None;
+    let mut local: Option<Vars> = None;
+    let mut declared: Vec<Rc<str>> = Vec::new();
+    for d in in_order(matched).filter(|d| d.0 == Prop::Custom) {
+        let Val::Tokens(t) = &d.1 else { continue };
+        let name: Rc<str> = Rc::from(t.0.as_str());
+        let is_local = cx.local_names.contains(&name);
+        let map = if is_local { local.get_or_insert_with(|| (*st.local_vars).clone()) } else { vars.get_or_insert_with(|| (*st.vars).clone()) };
+        let keyword = match t.1.iter().filter(|t| !matches!(t, Tok::Ws)).collect::<Vec<_>>().as_slice() {
+            [Tok::Ident(k)] => k.to_ascii_lowercase(),
+            _ => String::new(),
+        };
+        let value: Option<Rc<[Tok]>> = match keyword.as_str() {
+            "initial" => if is_local { cx.local_init.get(&name).cloned() } else { cx.inherited_init.get(&name).cloned() },
+            "inherit" => parent.vars.get(&name).or_else(|| parent.local_vars.get(&name)).cloned(),
+            "unset" | "revert" | "revert-layer" => if is_local { cx.local_init.get(&name).cloned() } else { parent.vars.get(&name).cloned() },
+            _ => Some(Rc::from(t.1.clone())),
+        };
+        match value {
+            Some(v) => {
+                map.insert(name.clone(), v);
+            }
+            None => {
+                map.remove(&name);
             }
         }
-        for ua in [false, true] {
-            for &(d, is_ua) in matched.iter().filter(|(d, _)| d.2) {
-                if is_ua == ua && (d.0 == Prop::FontSize) == (pass == 0) {
-                    apply(st, parent, d.0, &d.1, cx);
+        declared.push(name);
+    }
+    if let Some(v) = vars {
+        st.vars = Rc::new(v);
+    }
+    if let Some(v) = local {
+        st.local_vars = Rc::new(v);
+    }
+    // A custom property's own var() references are settled here, on the element that declares it.
+    for name in declared {
+        let Some(value) = st.vars.get(&name).or_else(|| st.local_vars.get(&name)).cloned() else { continue };
+        if !has_var(&value) {
+            continue;
+        }
+        let mut out = Vec::new();
+        let scope = scope_of(st);
+        let resolved = substitute(&value, &scope, 0, &mut out).map(|_| Rc::<[Tok]>::from(out));
+        let map = if cx.local_names.contains(&name) { Rc::make_mut(&mut st.local_vars) } else { Rc::make_mut(&mut st.vars) };
+        match resolved {
+            Some(v) => {
+                map.insert(name, v);
+            }
+            None => {
+                map.remove(&name);
+            }
+        }
+    }
+    let scope = scope_of(st);
+    let mut out: Vec<(Decl, bool)> = Vec::with_capacity(matched.len());
+    let mut toks = Vec::new();
+    let mut parsed = Vec::new();
+    for &(d, is_ua) in matched {
+        match (d.0, &d.1) {
+            (Prop::Custom, _) => {}
+            (Prop::Deferred, Val::Tokens(t)) => {
+                toks.clear();
+                parsed.clear();
+                if substitute(&t.1, &scope, 0, &mut toks).is_some() && parse_declaration(&t.0, &toks, &mut parsed) {
+                    out.extend(parsed.drain(..).map(|(p, v)| ((p, v, d.2), is_ua)));
                 }
+            }
+            _ => out.push((d.clone(), is_ua)),
+        }
+    }
+    out
+}
+
+/// Every custom property an element sees: the inherited ones and its own non-inherited ones.
+fn scope_of(st: &Style) -> crate::cssx::Vars {
+    if st.local_vars.is_empty() {
+        return (*st.vars).clone();
+    }
+    let mut all = (*st.vars).clone();
+    all.extend(st.local_vars.iter().map(|(k, v)| (k.clone(), v.clone())));
+    all
+}
+
+/// Apply an ordered declaration list (normal, then important) to a style.
+fn cascade(st: &mut Style, parent: &Style, matched: &[(&Decl, bool)], cx: &Ctx) {
+    if matched.iter().any(|(d, _)| matches!(d.0, Prop::Custom | Prop::Deferred)) {
+        let owned = expand(st, parent, matched, cx);
+        let refs: Vec<(&Decl, bool)> = owned.iter().map(|(d, ua)| (d, *ua)).collect();
+        return cascade_plain(st, parent, &refs, cx);
+    }
+    cascade_plain(st, parent, matched, cx)
+}
+
+fn cascade_plain(st: &mut Style, parent: &Style, matched: &[(&Decl, bool)], cx: &Ctx) {
+    // Font size first: other lengths may be relative to it.
+    for pass in 0..2 {
+        for d in in_order(matched) {
+            if (d.0 == Prop::FontSize) == (pass == 0) {
+                apply(st, parent, d.0, &d.1, cx);
             }
         }
     }
@@ -884,23 +1044,41 @@ pub fn compute(dom: &Dom, author: &[Rc<Stylesheet>], vw: f32, vh: f32) -> StyleT
 }
 
 /// Compute styles for the document rooted at `root` (the main document, or one held by a frame).
-pub fn compute_from(dom: &Dom, root: NodeId, author: &[Rc<Stylesheet>], vw: f32, vh: f32) -> StyleTree {
+pub fn compute_from(dom: &Dom, doc_root: NodeId, author: &[Rc<Stylesheet>], vw: f32, vh: f32) -> StyleTree {
     let ua = UA_SHEET.with(|s| s.clone());
     let mut index = Index::default();
     let mut order = 0u64;
-    index.add(&ua, 0, &mut order);
+    let mut layers = Vec::new();
+    index.add(&ua, 0, &mut order, &mut layers);
+    let mut local_init = crate::cssx::Vars::new();
+    let mut inherited_init = crate::cssx::Vars::new();
+    let mut local_names = std::collections::HashSet::new();
     for s in author {
-        index.add(s, 2, &mut order);
+        index.add(s, 2, &mut order, &mut layers);
+        for p in &s.properties {
+            if p.inherits {
+                if let Some(v) = &p.initial {
+                    inherited_init.insert(p.name.clone(), v.clone());
+                }
+            } else {
+                local_names.insert(p.name.clone());
+                if let Some(v) = &p.initial {
+                    local_init.insert(p.name.clone(), v.clone());
+                }
+            }
+        }
     }
 
     let mut tree = StyleTree { styles: (0..dom.nodes.len()).map(|_| None).collect(), before: HashMap::new(), after: HashMap::new() };
-    let mut cx = Ctx { root_font: 16.0, vw, vh };
-    let root_style = Rc::new(Style::initial());
+    let mut root = Style::initial();
+    root.vars = Rc::new(inherited_init.clone());
+    let mut cx = Ctx { root_font: 16.0, vw, vh, local_init: Rc::new(local_init), inherited_init, local_names };
+    let root_style = Rc::new(root);
     let mut inline_decls: Vec<Decl>;
     let mut hint_decls: Vec<Decl> = Vec::new();
 
     // Document order guarantees parents are styled before children.
-    let mut stack: Vec<NodeId> = dom.nodes[root].children.iter().rev().copied().collect();
+    let mut stack: Vec<NodeId> = dom.nodes[doc_root].children.iter().rev().copied().collect();
     while let Some(node) = stack.pop() {
         let Some(e) = dom.element(node) else { continue };
         let parent_el = parent_element(dom, node);
@@ -936,6 +1114,7 @@ pub fn compute_from(dom: &Dom, root: NodeId, author: &[Rc<Stylesheet>], vw: f32,
 
         let matched = build(&hit, PseudoEl::None, &hint_decls, &inline_decls);
         let mut st = Style::inherit(&parent);
+        st.local_vars = cx.local_init.clone();
         cascade(&mut st, &parent, &matched, &cx);
         let is_root = parent_el.is_none();
         finish(&mut st, is_root);
@@ -949,6 +1128,7 @@ pub fn compute_from(dom: &Dom, root: NodeId, author: &[Rc<Stylesheet>], vw: f32,
                 if hit.iter().any(|en| en.sel.pseudo_el == which) {
                     let m = build(&hit, which, &[], &[]);
                     let mut ps = Style::inherit(&st);
+                    ps.local_vars = cx.local_init.clone();
                     cascade(&mut ps, &st, &m, &cx);
                     finish(&mut ps, false);
                     if ps.content.is_some() && ps.display != Display::None {

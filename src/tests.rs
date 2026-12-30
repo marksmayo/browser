@@ -58,7 +58,7 @@ fn css_error_recovery() {
     let sheet = css::parse_stylesheet(
         "p { color: red; color: ; bogus: 1; width: 10 } \
          @unknown { x } \
-         div & span { color: blue } \
+         div % span { color: blue } \
          .ok { margin: 1px 2px; color: #0f0 !important } \
          a { color: 'unterminated\n; } b { color: blue }",
     );
