@@ -1082,3 +1082,21 @@ fn nested_arrow_functions_keep_this() {
     );
     assert_eq!(p.page.dom.text_content(p.page.dom.find_tag("title").unwrap()), "7,6,8,3");
 }
+
+#[test]
+fn grids_have_named_areas_and_flexible_tracks() {
+    let html = "<style>body{margin:0}.g{display:grid;width:400px;gap:10px}</style>\
+        <div class=g style='grid-template:\"head head\" 20px \"nav main\" 1fr / 100px 1fr;height:100px'><p id=a style='grid-area:main;margin:0'></p><p id=b style='grid-area:head;margin:0'></p></div>\
+        <div class=g style='grid-template-columns:repeat(auto-fit,minmax(90px,1fr))'><i id=c></i><i id=d></i></div>\
+        <div class=g style='grid-template-columns:repeat(auto-fill,minmax(90px,1fr))'><i id=e>.</i></div>\
+        <div class=g style='grid-template-columns:[full] 20px [text] 1fr [end] 20px'><i id=f style='grid-column:text/end'></i><i id=h style='grid-column:full/-1'></i></div>\
+        <div class=g style='grid-template-columns:repeat(3,1fr);grid-auto-flow:dense'><i style='grid-column:span 2'>.</i><i style='grid-column:span 2'>.</i><i id=k>.</i></div><title>-</title><script></script>";
+    let mut p = Hands::on(html);
+    p.page.layout(&mut p.net, &mut p.fonts, 800.0, 600.0);
+    p.page.js_eval(
+        "document.title=[...'abcdefhk'].map(i=>{const r=document.getElementById(i).getBoundingClientRect();return [r.x,r.width].map(Math.round)}).join(' ')+' '+document.getElementById('a').offsetHeight",
+        &mut p.net,
+        &mut p.fonts,
+    );
+    assert_eq!(p.page.dom.text_content(p.page.dom.find_tag("title").unwrap()), "110,290 0,400 0,195 205,195 0,93 30,340 0,400 273,127 70");
+}

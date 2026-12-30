@@ -2,6 +2,9 @@
 //! collapsing, floats, inline formatting (line boxes), tables, and
 //! relative / absolute / fixed positioning.
 
+#[path = "grid.rs"]
+mod grid;
+
 use crate::css::*;
 use crate::dom::{Dom, NodeData, NodeId};
 use crate::font::Fonts;
@@ -1204,11 +1207,13 @@ pub struct Lay<'a> {
     pub vh: f32,
     font_cache: HashMap<(usize, u16, bool), usize>,
     warped: bool,
+    /// The column widths and gap a subgrid that is about to be laid out takes over.
+    subgrid: Option<(Vec<f32>, f32)>,
 }
 
 impl<'a> Lay<'a> {
     pub fn new(fonts: &'a mut Fonts, vw: f32, vh: f32) -> Lay<'a> {
-        Lay { fonts, vw, vh, font_cache: HashMap::new(), warped: false }
+        Lay { fonts, vw, vh, font_cache: HashMap::new(), warped: false, subgrid: None }
     }
 
     pub fn font_for(&mut self, st: &Style) -> usize {
@@ -1344,21 +1349,7 @@ impl<'a> Lay<'a> {
             return (if b.style.flex_wrap { mn } else { mn + gaps }, mx + gaps);
         }
         if b.is_grid() {
-            let gap = b.style.gap.1.or0(0.0);
-            let n = b.style.grid_columns.iter().filter(|t| !matches!(t, TrackC::AutoRepeat(_))).count().max(1) as f32;
-            let (mut mn, mut mx) = (0.0f32, 0.0f32);
-            for c in b.children.iter().filter(|c| !c.style.is_abs()) {
-                let (a, z) = self.intrinsic_outer(c);
-                mn = mn.max(a);
-                mx = mx.max(z);
-            }
-            let fixed: f32 = b.style.grid_columns.iter().map(|t| match t {
-                TrackC::Size(Size::Px(v)) => *v,
-                _ => 0.0,
-            }).sum();
-            let flexible = b.style.grid_columns.iter().filter(|t| !matches!(t, TrackC::Size(Size::Px(_)) | TrackC::AutoRepeat(_))).count().max(if fixed > 0.0 { 0 } else { 1 }) as f32;
-            let gaps = gap * (n - 1.0);
-            return (fixed + mn * flexible + gaps, fixed + mx * flexible + gaps);
+            return self.grid_intrinsic(b);
         }
         if b.inline_content() {
             let mut s = Intr::default();
@@ -1546,7 +1537,7 @@ impl<'a> Lay<'a> {
             let content_h = if b.is_flex() {
                 self.layout_flex(b, spec_h, cb_h)
             } else if b.is_grid() {
-                self.layout_grid(b, spec_h)
+                self.layout_grid(b, spec_h, cb_h)
             } else if b.inline_content() {
                 self.layout_inline(b, spec_h, flr)
             } else {
@@ -2022,295 +2013,6 @@ impl<'a> Lay<'a> {
         };
         b.children = children;
         content_h
-    }
-
-    // ── grid ──
-
-    /// Lay out the items of a grid container on its columns, row by row. Returns the content height.
-    fn layout_grid(&mut self, b: &mut LBox, spec_h: Option<f32>) -> f32 {
-        let st = b.style.clone();
-        let (cx, cy, cw) = (b.x, b.y, b.w);
-        let (row_gap, col_gap) = (st.gap.0.or0(spec_h.unwrap_or(0.0)), st.gap.1.or0(cw));
-        let mut children = std::mem::take(&mut b.children);
-        let mut order: Vec<usize> = (0..children.len()).filter(|&i| !children[i].style.is_abs()).collect();
-        order.sort_by_key(|&i| children[i].style.order);
-        for c in children.iter_mut().filter(|c| c.style.is_abs()) {
-            c.static_pos = (cx, cy);
-        }
-        // The column tracks, with repeat(auto-fill) expanded to as many as fit.
-        let mut tracks: Vec<TrackC> = Vec::new();
-        for t in st.grid_columns.iter() {
-            match t {
-                TrackC::AutoRepeat(min) => {
-                    let min = min.or0(cw).max(1.0);
-                    let count = (((cw + col_gap) / (min + col_gap)).floor() as usize).clamp(1, 200);
-                    tracks.extend(std::iter::repeat_n(TrackC::Fr(1.0), count));
-                }
-                other => tracks.push(*other),
-            }
-        }
-        if tracks.is_empty() {
-            tracks.push(TrackC::Fr(1.0));
-        }
-        // Where each item asks to go on one axis: its first track, if fixed, and how many it covers.
-        // Negative lines count back from the end of the tracks the template names.
-        fn wanted(start: GridLine, end: GridLine, explicit: usize) -> (Option<usize>, usize) {
-            let line = |l: i32| -> usize {
-                let n = explicit as i32;
-                (if l > 0 { l - 1 } else { n + 1 + l }).clamp(0, 1000) as usize
-            };
-            match (start, end) {
-                (GridLine::Line(a), GridLine::Line(z)) => {
-                    let (a, z) = (line(a), line(z));
-                    (Some(a.min(z)), a.abs_diff(z).max(1))
-                }
-                (GridLine::Line(a), GridLine::Span(n)) => (Some(line(a)), n.max(1) as usize),
-                (GridLine::Line(a), GridLine::Auto) => (Some(line(a)), 1),
-                (GridLine::Span(n), GridLine::Line(z)) => (Some(line(z).saturating_sub(n as usize)), n.max(1) as usize),
-                (GridLine::Auto, GridLine::Line(z)) => (Some(line(z).saturating_sub(1)), 1),
-                (GridLine::Span(n), _) | (GridLine::Auto, GridLine::Span(n)) => (None, n.max(1) as usize),
-                _ => (None, 1),
-            }
-        }
-        struct Cell {
-            i: usize,
-            row: usize,
-            col: usize,
-            span: usize,
-            rows: usize,
-        }
-        let explicit_rows = st.grid_rows.len();
-        let wants: Vec<((Option<usize>, usize), (Option<usize>, usize))> = order
-            .iter()
-            .map(|&i| {
-                let g = children[i].style.grid_place;
-                let (c, cs) = wanted(g[0], g[1], tracks.len());
-                let (r, rs) = wanted(g[2], g[3], explicit_rows);
-                ((c.map(|c| c.min(199)), cs.min(200)), (r.map(|r| r.min(999)), rs.min(1000)))
-            })
-            .collect();
-        // Items placed past the template make more columns, sized by their content.
-        let need = wants.iter().map(|((c, cs), _)| c.unwrap_or(0) + cs).max().unwrap_or(1);
-        while tracks.len() < need.min(200) {
-            tracks.push(TrackC::Auto);
-        }
-        let ncols = tracks.len();
-        let mut taken: Vec<Vec<bool>> = Vec::new();
-        let mut placed: Vec<Option<(usize, usize)>> = vec![None; order.len()];
-        let free = |taken: &Vec<Vec<bool>>, r: usize, c: usize, rows: usize, span: usize| (r..r + rows).all(|rr| (c..c + span).all(|cc| !taken.get(rr).is_some_and(|row| row[cc])));
-        let mut take = |taken: &mut Vec<Vec<bool>>, r: usize, c: usize, rows: usize, span: usize| {
-            while taken.len() < r + rows {
-                taken.push(vec![false; ncols]);
-            }
-            for row in taken.iter_mut().skip(r).take(rows) {
-                for cell in row.iter_mut().skip(c).take(span) {
-                    *cell = true;
-                }
-            }
-        };
-        // First the items with a fixed row, then the rest in order from a moving cursor.
-        for (k, &((col, span), (row, rows))) in wants.iter().enumerate() {
-            let Some(r) = row else { continue };
-            let span = span.min(ncols);
-            let c = match col {
-                Some(c) => c.min(ncols - span),
-                None => (0..=ncols - span).find(|&c| free(&taken, r, c, rows, span)).unwrap_or(0),
-            };
-            take(&mut taken, r, c, rows, span);
-            placed[k] = Some((r, c));
-        }
-        let (mut cur_row, mut cur_col) = (0usize, 0usize);
-        for (k, &((col, span), (row, rows))) in wants.iter().enumerate() {
-            if row.is_some() {
-                continue;
-            }
-            let span = span.min(ncols);
-            let fixed = col.map(|c| c.min(ncols - span));
-            let (mut r, mut c) = (cur_row, fixed.unwrap_or(cur_col));
-            if fixed.is_some_and(|f| f < cur_col) {
-                r += 1;
-            }
-            loop {
-                if c + span > ncols {
-                    r += 1;
-                    c = fixed.unwrap_or(0);
-                    continue;
-                }
-                if free(&taken, r, c, rows, span) {
-                    break;
-                }
-                if fixed.is_some() {
-                    r += 1;
-                } else {
-                    c += 1;
-                }
-            }
-            take(&mut taken, r, c, rows, span);
-            placed[k] = Some((r, c));
-            cur_row = r;
-            cur_col = c + span;
-        }
-        let cells: Vec<Cell> = order
-            .iter()
-            .enumerate()
-            .map(|(k, &i)| {
-                let (row, col) = placed[k].unwrap_or((0, 0));
-                Cell { i, row, col, span: wants[k].0 .1.min(ncols), rows: wants[k].1 .1 }
-            })
-            .collect();
-        // Column widths: lengths first, then content-sized columns, and fractions share what is left.
-        let gaps = col_gap * (ncols as f32 - 1.0);
-        let mut widths = vec![0.0f32; ncols];
-        for cell in &cells {
-            if cell.span == 1 && matches!(tracks[cell.col], TrackC::Auto) {
-                let w = self.intrinsic_outer(&children[cell.i]).1;
-                widths[cell.col] = widths[cell.col].max(w);
-            }
-        }
-        let mut fr_total = 0.0;
-        let mut fixed = 0.0;
-        for (k, t) in tracks.iter().enumerate() {
-            match t {
-                TrackC::Size(s) => {
-                    widths[k] = s.or0(cw).max(0.0);
-                    fixed += widths[k];
-                }
-                TrackC::Fr(f) => fr_total += f,
-                _ => fixed += widths[k],
-            }
-        }
-        let room = cw - gaps - fixed;
-        if fr_total > 0.0 {
-            for (k, t) in tracks.iter().enumerate() {
-                if let TrackC::Fr(f) = t {
-                    widths[k] = (room * f / fr_total.max(1.0)).max(0.0);
-                }
-            }
-        } else {
-            let autos = tracks.iter().filter(|t| matches!(t, TrackC::Auto)).count() as f32;
-            if autos > 0.0 {
-                // Content-sized columns shrink to fit, and by default stretch over spare room.
-                let auto_sum: f32 = tracks.iter().zip(&widths).filter(|(t, _)| matches!(t, TrackC::Auto)).map(|(_, w)| *w).sum();
-                let stretch = matches!(st.justify_content, Justify::Normal | Justify::Stretch);
-                for (k, t) in tracks.iter().enumerate() {
-                    if matches!(t, TrackC::Auto) {
-                        if room < 0.0 && auto_sum > 0.0 {
-                            widths[k] = (widths[k] * (auto_sum + room).max(0.0) / auto_sum).max(0.0);
-                        } else if room > 0.0 && stretch {
-                            widths[k] += room / autos;
-                        }
-                    }
-                }
-            }
-        }
-        let used: f32 = widths.iter().sum::<f32>() + gaps;
-        let x0 = match st.justify_content {
-            Justify::Center => ((cw - used) / 2.0).max(0.0),
-            Justify::End => (cw - used).max(0.0),
-            _ => 0.0,
-        };
-        let mut xs = vec![x0; ncols];
-        for k in 1..ncols {
-            xs[k] = xs[k - 1] + widths[k - 1] + col_gap;
-        }
-        // Lay the items out in their columns; each row is as tall as its tallest item.
-        let nrows = taken.len();
-        let mut heights = vec![0.0f32; nrows];
-        for (k, t) in st.grid_rows.iter().enumerate().take(nrows) {
-            if let TrackC::Size(Size::Px(h)) = t {
-                heights[k] = *h;
-            }
-        }
-        let mut forced: Vec<Option<f32>> = Vec::with_capacity(cells.len());
-        let mut copies: Vec<Option<LBox>> = Vec::with_capacity(cells.len());
-        for cell in &cells {
-            let c = &mut children[cell.i];
-            let s = c.style.clone();
-            let area = widths[cell.col..cell.col + cell.span].iter().sum::<f32>() + col_gap * (cell.span as f32 - 1.0);
-            let justify = match s.justify_self {
-                Align::Normal => st.justify_items,
-                a => a,
-            };
-            let fw = if c.is_replaced() {
-                None
-            } else if s.width.is_auto() && matches!(justify, Align::Normal | Align::Stretch) && !s.margin[1].is_auto() && !s.margin[3].is_auto() {
-                let w = area - self.px_hextra(&s, area) - s.margin[1].or0(area) - s.margin[3].or0(area);
-                Some(self.clamp_w(&s, w.max(0.0), area))
-            } else {
-                self.shrink_width(c, area)
-            };
-            c.forced_h = None;
-            copies.push(if s.height.is_auto() && !c.is_replaced() && height_sensitive(c) { Some(c.clone()) } else { None });
-            self.layout_block(c, 0.0, area, None, 0.0, &mut Floats::new(), fw);
-            forced.push(fw);
-            let last = cell.row + cell.rows - 1;
-            let above: f32 = heights[cell.row..last].iter().sum::<f32>() + row_gap * (cell.rows as f32 - 1.0);
-            heights[last] = heights[last].max(c.outer_h() - above);
-        }
-        // A definite height is shared out among the rows.
-        let total: f32 = heights.iter().sum::<f32>() + row_gap * (nrows as f32 - 1.0).max(0.0);
-        if let Some(h) = spec_h {
-            if h > total && nrows > 0 && matches!(st.align_content, Justify::Normal | Justify::Stretch) {
-                let add = (h - total) / nrows as f32;
-                for row in &mut heights {
-                    *row += add;
-                }
-            }
-        }
-        let mut ys = vec![0.0f32; nrows];
-        for k in 1..nrows {
-            ys[k] = ys[k - 1] + heights[k - 1] + row_gap;
-        }
-        let mut first_baseline = None;
-        for (k, cell) in cells.iter().enumerate() {
-            let c = &mut children[cell.i];
-            let s = c.style.clone();
-            let area_w = widths[cell.col..cell.col + cell.span].iter().sum::<f32>() + col_gap * (cell.span as f32 - 1.0);
-            let area_h = heights[cell.row..cell.row + cell.rows].iter().sum::<f32>() + row_gap * (cell.rows as f32 - 1.0);
-            let align = match s.align_self {
-                Align::Normal => st.align_items,
-                a => a,
-            };
-            if matches!(align, Align::Normal | Align::Stretch) && s.height.is_auto() && !s.height_fit && !c.is_replaced() && s.aspect_ratio == 0.0 && !s.margin[0].is_auto() && !s.margin[2].is_auto() {
-                let target = (area_h - (c.outer_h() - c.h)).max(0.0);
-                if (target - c.h).abs() > 0.5 {
-                    self.set_height(c, copies[k].take(), target, area_w, None, forced[k]);
-                }
-            }
-            let justify = match s.justify_self {
-                Align::Normal => st.justify_items,
-                a => a,
-            };
-            let spare_w = area_w - c.outer_w();
-            let dx = match (s.margin[3].is_auto(), s.margin[1].is_auto()) {
-                (true, true) => spare_w / 2.0,
-                (true, false) => spare_w,
-                (false, true) => 0.0,
-                _ => match justify {
-                    Align::Center => spare_w / 2.0,
-                    Align::End => spare_w,
-                    _ => 0.0,
-                },
-            };
-            let spare_h = area_h - c.outer_h();
-            let dy = match (s.margin[0].is_auto(), s.margin[2].is_auto()) {
-                (true, true) => spare_h / 2.0,
-                (true, false) => spare_h,
-                (false, true) => 0.0,
-                _ => match align {
-                    Align::Center => spare_h / 2.0,
-                    Align::End => spare_h,
-                    _ => 0.0,
-                },
-            };
-            shift(c, cx + xs[cell.col] + dx, cy + ys[cell.row] + dy + c.m[0]);
-            if first_baseline.is_none() {
-                first_baseline = c.baseline;
-            }
-        }
-        b.baseline = first_baseline;
-        b.children = children;
-        if nrows == 0 { 0.0 } else { ys[nrows - 1] + heights[nrows - 1] }
     }
 
     fn shrink_width(&mut self, c: &LBox, cw: f32) -> Option<f32> {

@@ -656,24 +656,6 @@ fn parse_shadows(raw: &[Tok]) -> Option<Vec<Shadow>> {
     Some(out)
 }
 
-/// One column or row of a grid.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum Track {
-    Len(Len),
-    Fr(f32),
-    Auto,
-    /// repeat(auto-fill / auto-fit, ...): as many tracks of at least this width as fit.
-    AutoRepeat(Len),
-}
-
-/// Where a grid item starts or ends.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum GridLine {
-    Auto,
-    Line(i32),
-    Span(i32),
-}
-
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum VAlign {
     Baseline,
@@ -731,7 +713,7 @@ pub enum Prop {
     BorderCollapse, BorderSpacing, LetterSpacing, WordSpacing, BoxSizing, Opacity, Cursor,
     FlexDirection, FlexWrap, JustifyContent, AlignItems, AlignSelf, JustifyItems, JustifySelf, AlignContent,
     FlexGrow, FlexShrink, FlexBasis, Order, RowGap, ColumnGap,
-    GridTemplateColumns, GridTemplateRows, GridColumnStart, GridColumnEnd, GridRowStart, GridRowEnd, GridAutoFlow,
+    GridTemplateColumns, GridTemplateRows, GridColumnStart, GridColumnEnd, GridRowStart, GridRowEnd, GridAutoFlow, GridTemplateAreas, GridAutoColumns, GridAutoRows,
     BorderTopLeftRadius, BorderTopRightRadius, BorderBottomRightRadius, BorderBottomLeftRadius,
     AspectRatio, ObjectFit, Translate, TextOverflow, BackgroundSize, BoxShadow, ContainerType, ContainerName, Fill, Stroke, StrokeWidth, FillRule, MaskImage, Clip, LineClamp, HeightFit,
     BackgroundClip, BackgroundOrigin, Transform, TransformOrigin, Rotate, Scale, Filter, BackdropFilter, MixBlendMode, PointerEvents, OutlineWidth, OutlineStyle, OutlineColor, OutlineOffset,
@@ -780,8 +762,12 @@ pub enum Val {
     Justify(Justify),
     Align(Align),
     ObjectFit(ObjectFit),
-    Tracks(Rc<[Track]>),
-    GridLine(GridLine),
+    GridTemplate(Rc<crate::gridcss::Template<Len>>),
+    GridTracks(Rc<[crate::gridcss::Track<Len>]>),
+    GridAreas(Option<Rc<crate::gridcss::Areas>>),
+    /// By column? Densely?
+    GridFlow(bool, bool),
+    GridLine(crate::gridcss::GridLine),
     Images(Rc<[crate::effects::BgImage]>),
     BgSizes(Rc<[crate::effects::BgSize<Len>]>),
     Positions(Rc<[(Len, Len)]>),
@@ -1193,6 +1179,8 @@ pub fn longhands(name: &str) -> Option<Vec<Prop>> {
         "flex-flow" => vec![FlexDirection, FlexWrap],
         "gap" | "grid-gap" => vec![RowGap, ColumnGap],
         "grid-column" => vec![GridColumnStart, GridColumnEnd],
+        "grid-template" => vec![GridTemplateRows, GridTemplateColumns, GridTemplateAreas],
+        "grid" => vec![GridTemplateRows, GridTemplateColumns, GridTemplateAreas, GridAutoRows, GridAutoColumns, GridAutoFlow],
         "grid-area" => vec![GridRowStart, GridColumnStart, GridRowEnd, GridColumnEnd],
         "container" => vec![ContainerName, ContainerType],
         "mask" | "-webkit-mask" => vec![MaskImage],
@@ -1286,6 +1274,9 @@ fn longhand(name: &str) -> Option<Prop> {
         "grid-row-start" => GridRowStart,
         "grid-row-end" => GridRowEnd,
         "grid-auto-flow" => GridAutoFlow,
+        "grid-template-areas" => GridTemplateAreas,
+        "grid-auto-columns" => GridAutoColumns,
+        "grid-auto-rows" => GridAutoRows,
         "border-top-left-radius" => BorderTopLeftRadius,
         "border-top-right-radius" => BorderTopRightRadius,
         "border-bottom-right-radius" => BorderBottomRightRadius,
@@ -1601,59 +1592,15 @@ fn parse_value(name: &str, v: &[&Tok], raw: &[Tok], out: &mut Vec<(Prop, Val)>) 
                 _ => false,
             }
         }
-        "grid-template-columns" | "grid-template-rows" => match tracks(v) {
-            Some(t) => {
-                out.push((longhand(name).unwrap(), Val::Tracks(Rc::from(t))));
-                true
+        "grid" | "grid-template" | "grid-template-columns" | "grid-template-rows" | "grid-template-areas" | "grid-auto-columns" | "grid-auto-rows" | "grid-auto-flow" | "grid-area" | "grid-column" | "grid-row"
+        | "grid-column-start" | "grid-column-end" | "grid-row-start" | "grid-row-end" => {
+            let had = out.len();
+            let read = crate::gridcss::declaration(name, &v, out).is_some();
+            if !read {
+                out.truncate(had);
             }
-            None => false,
-        },
-        "grid-column-start" | "grid-column-end" | "grid-row-start" | "grid-row-end" => match grid_line(v) {
-            Some(l) => {
-                out.push((longhand(name).unwrap(), Val::GridLine(l)));
-                true
-            }
-            None => false,
-        },
-        "grid-area" => {
-            // row-start / column-start / row-end / column-end; a missing end is auto.
-            let parts: Vec<&[&Tok]> = v.split(|t| matches!(t, Tok::Delim('/'))).collect();
-            if parts.is_empty() || parts.len() > 4 {
-                return false;
-            }
-            let mut lines = [GridLine::Auto; 4];
-            for (k, part) in parts.iter().enumerate() {
-                match grid_line(part) {
-                    Some(l) => lines[k] = l,
-                    None => return false,
-                }
-            }
-            out.push((P::GridRowStart, Val::GridLine(lines[0])));
-            out.push((P::GridColumnStart, Val::GridLine(lines[1])));
-            out.push((P::GridRowEnd, Val::GridLine(lines[2])));
-            out.push((P::GridColumnEnd, Val::GridLine(lines[3])));
-            true
+            read
         }
-        "grid-column" | "grid-row" => {
-            let mut sides = v.split(|t| matches!(t, Tok::Delim('/')));
-            let Some(start) = sides.next().and_then(grid_line) else { return false };
-            let end = match sides.next() {
-                Some(e) => match grid_line(e) {
-                    Some(l) => l,
-                    None => return false,
-                },
-                None => GridLine::Auto,
-            };
-            let (a, b) = if name == "grid-column" { (P::GridColumnStart, P::GridColumnEnd) } else { (P::GridRowStart, P::GridRowEnd) };
-            out.push((a, Val::GridLine(start)));
-            out.push((b, Val::GridLine(end)));
-            true
-        }
-        "grid-auto-flow" => one!(P::GridAutoFlow, match kws {
-            "row" | "dense" => Some(Val::Bool(false)),
-            "column" => Some(Val::Bool(true)),
-            _ => None,
-        }),
         "border-top-left-radius" | "border-top-right-radius" | "border-bottom-right-radius" | "border-bottom-left-radius"
         | "border-start-start-radius" | "border-start-end-radius" | "border-end-end-radius" | "border-end-start-radius" => {
             let prop = match name {
@@ -2185,67 +2132,6 @@ fn parse_value(name: &str, v: &[&Tok], raw: &[Tok], out: &mut Vec<(Prop, Val)>) 
 }
 
 /// A grid track list: lengths, fractions, `auto`, `minmax()` and `repeat()`.
-fn tracks(v: &[&Tok]) -> Option<Vec<Track>> {
-    fn one(t: &Tok) -> Option<Track> {
-        match t {
-            Tok::Dim(n, u) if u.eq_ignore_ascii_case("fr") => Some(Track::Fr(*n)),
-            Tok::Ident(k) if matches!(k.to_ascii_lowercase().as_str(), "auto" | "min-content" | "max-content") => Some(Track::Auto),
-            Tok::Function(f, args) if f.eq_ignore_ascii_case("minmax") => {
-                // The larger bound decides how the track shares space.
-                let parts: Vec<&[Tok]> = args.split(|t| matches!(t, Tok::Comma)).collect();
-                let last = parts.last()?.iter().find(|t| !matches!(t, Tok::Ws))?;
-                one(last)
-            }
-            Tok::Function(f, _) if f.eq_ignore_ascii_case("fit-content") => Some(Track::Auto),
-            other => len_pct(other).filter(|l| !is_neg(l)).map(Track::Len),
-        }
-    }
-    let mut out = Vec::new();
-    if v.len() == 1 && matches!(ident(v[0]).as_deref(), Some("none" | "subgrid" | "masonry")) {
-        return Some(out);
-    }
-    for t in v {
-        match t {
-            Tok::Square(_) => {}
-            Tok::Function(f, args) if f.eq_ignore_ascii_case("repeat") => {
-                let comma = args.iter().position(|t| matches!(t, Tok::Comma))?;
-                let count = args[..comma].iter().find(|t| !matches!(t, Tok::Ws))?;
-                let inner: Vec<&Tok> = args[comma + 1..].iter().filter(|t| !matches!(t, Tok::Ws | Tok::Square(_))).collect();
-                match count {
-                    Tok::Num(n, true) if *n >= 1.0 => {
-                        let list: Vec<Track> = inner.iter().map(|t| one(t)).collect::<Option<_>>()?;
-                        for _ in 0..(*n as usize).min(1000) {
-                            out.extend(list.iter().copied());
-                        }
-                    }
-                    Tok::Ident(k) if k.eq_ignore_ascii_case("auto-fill") || k.eq_ignore_ascii_case("auto-fit") => {
-                        // The smallest size of the repeated track: the first argument of its minmax(), or its length.
-                        let min = match inner.first()? {
-                            Tok::Function(f, a) if f.eq_ignore_ascii_case("minmax") => len_pct(a.iter().find(|t| !matches!(t, Tok::Ws))?).unwrap_or(Len::Px(0.0)),
-                            other => len_pct(other)?,
-                        };
-                        out.push(Track::AutoRepeat(min));
-                    }
-                    _ => return None,
-                }
-            }
-            other => out.push(one(other)?),
-        }
-    }
-    Some(out)
-}
-
-fn grid_line(v: &[&Tok]) -> Option<GridLine> {
-    match v {
-        [Tok::Ident(k)] if k.eq_ignore_ascii_case("auto") => Some(GridLine::Auto),
-        [Tok::Num(n, true)] if *n != 0.0 => Some(GridLine::Line(*n as i32)),
-        [Tok::Ident(k), Tok::Num(n, true)] | [Tok::Num(n, true), Tok::Ident(k)] if k.eq_ignore_ascii_case("span") && *n >= 1.0 => Some(GridLine::Span(*n as i32)),
-        // Named lines are not tracked: the item is placed automatically.
-        [Tok::Ident(_)] => Some(GridLine::Auto),
-        _ => None,
-    }
-}
-
 fn list_type(k: &str) -> Option<Val> {
     match k {
         "lower-latin" => Some(Val::ListType(ListType::LowerAlpha)),

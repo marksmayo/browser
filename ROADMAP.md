@@ -90,7 +90,7 @@ password-manager content script) plus per-API unit tests.
 - XML: entities declared in a DTD, XSLT.
 
 ### CSS and layout
-- Done: flexbox, grid (explicit placement, areas by line, auto placement), custom properties,
+- Done: flexbox, grid (`src/grid.rs`: named lines and areas, `minmax()`, `auto-fit`, dense packing), custom properties,
   `calc()`, `@layer`, `@supports`, nesting, container queries, `:is()` / `:where()` / `:has()`,
   `@property`, rounded corners, outlines, box shadows, all gradient kinds, layered backgrounds,
   opacity, masks, 2D transforms, filters, `backdrop-filter`, blend modes, web fonts,
@@ -102,7 +102,7 @@ password-manager content script) plus per-API unit tests.
 - `:visited`, `::first-line`, `::first-letter`, `::placeholder`, `::selection`, `::marker`.
 - Counters (`counter-reset`, `counter-increment`, `counter()` in generated content).
 - Transforms with real depth: 3D ones are flattened, with no `perspective`.
-- Grid: named areas, `minmax()` and `auto-fit` audit, subgrid.
+- Grid: rows of a subgrid (its columns work), items aligned to the last baseline.
 - Collapsed table borders, fixed table layout, `caption-side`.
 - `clip-path` shapes other than `inset()`; `border-image`; several mask layers.
 - Done: transitions, `@keyframes` and `element.animate()`. Left: transitions of custom properties,

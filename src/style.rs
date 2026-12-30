@@ -1,5 +1,6 @@
 //! Computed styles: selector matching, the cascade and inheritance.
 
+use crate::gridcss::{Bound, GridLine, Template, Track};
 use crate::css::*;
 use crate::dom::{Dom, Element, NodeData, NodeId};
 use crate::effects::{Backgrounds, BgSize, Effects, Filter, Step};
@@ -40,15 +41,6 @@ pub struct ShadowC {
     pub spread: f32,
     pub color: Color,
     pub inset: bool,
-}
-
-/// A grid track with its lengths computed.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum TrackC {
-    Size(Size),
-    Fr(f32),
-    Auto,
-    AutoRepeat(Size),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -136,11 +128,15 @@ pub struct Style {
     pub order: i32,
     /// Row gap, column gap.
     pub gap: (Size, Size),
-    pub grid_columns: Rc<[TrackC]>,
-    pub grid_rows: Rc<[TrackC]>,
+    pub grid_columns: Rc<Template<Size>>,
+    pub grid_rows: Rc<Template<Size>>,
+    pub grid_areas: Option<Rc<crate::gridcss::Areas>>,
+    /// The columns and rows made for items beyond the template.
+    pub grid_auto: [Rc<[Track<Size>]>; 2],
     /// Column start and end, row start and end.
     pub grid_place: [GridLine; 4],
-    pub grid_flow_column: bool,
+    /// Do items flow down columns? Do later ones fill holes?
+    pub grid_flow: (bool, bool),
     /// Corner radii: top-left, top-right, bottom-right, bottom-left.
     pub radius: [Size; 4],
     /// The height is `fit-content` (or the like): automatic, and not stretched by a flex or grid container.
@@ -177,7 +173,8 @@ thread_local! {
     static NO_BACKGROUNDS: Rc<Backgrounds> = Rc::new(Backgrounds::none());
     static STILL: Rc<crate::anim::Spec> = Rc::new(crate::anim::Spec::none());
     static NO_EFFECTS: Rc<Effects> = Rc::new(Effects::none());
-    static NO_TRACKS: Rc<[TrackC]> = Rc::from(Vec::new());
+    static NO_TRACKS: Rc<Template<Size>> = Rc::new(Template::none());
+    static AUTO_TRACKS: Rc<[Track<Size>]> = Rc::from(vec![Track { min: Bound::Auto, max: Bound::Auto }]);
     static NO_SHADOWS: Rc<[ShadowC]> = Rc::from(Vec::new());
     static EMPTY_VARS: Rc<crate::cssx::Vars> = Rc::new(crate::cssx::Vars::new());
     static DEFAULT_FAMILY: Rc<[String]> = Rc::from(vec!["serif".to_string()]);
@@ -247,8 +244,10 @@ impl Style {
             gap: (Size::Px(0.0), Size::Px(0.0)),
             grid_columns: NO_TRACKS.with(|t| t.clone()),
             grid_rows: NO_TRACKS.with(|t| t.clone()),
-            grid_place: [GridLine::Auto; 4],
-            grid_flow_column: false,
+            grid_areas: None,
+            grid_auto: AUTO_TRACKS.with(|t| [t.clone(), t.clone()]),
+            grid_place: [const { GridLine::Auto }; 4],
+            grid_flow: (false, false),
             radius: [Size::Px(0.0); 4],
             clip: None,
             line_clamp: None,
@@ -488,11 +487,14 @@ pub fn copy_prop(st: &mut Style, from: &Style, prop: Prop) {
         ColumnGap => st.gap.1 = from.gap.1,
         GridTemplateColumns => st.grid_columns = from.grid_columns.clone(),
         GridTemplateRows => st.grid_rows = from.grid_rows.clone(),
-        GridColumnStart => st.grid_place[0] = from.grid_place[0],
-        GridColumnEnd => st.grid_place[1] = from.grid_place[1],
-        GridRowStart => st.grid_place[2] = from.grid_place[2],
-        GridRowEnd => st.grid_place[3] = from.grid_place[3],
-        GridAutoFlow => st.grid_flow_column = from.grid_flow_column,
+        GridColumnStart => st.grid_place[0] = from.grid_place[0].clone(),
+        GridColumnEnd => st.grid_place[1] = from.grid_place[1].clone(),
+        GridRowStart => st.grid_place[2] = from.grid_place[2].clone(),
+        GridRowEnd => st.grid_place[3] = from.grid_place[3].clone(),
+        GridAutoFlow => st.grid_flow = from.grid_flow,
+        GridTemplateAreas => st.grid_areas = from.grid_areas.clone(),
+        GridAutoColumns => st.grid_auto[0] = from.grid_auto[0].clone(),
+        GridAutoRows => st.grid_auto[1] = from.grid_auto[1].clone(),
         BorderTopLeftRadius => st.radius[0] = from.radius[0],
         BorderTopRightRadius => st.radius[1] = from.radius[1],
         BorderBottomRightRadius => st.radius[2] = from.radius[2],
@@ -750,23 +752,16 @@ fn apply(st: &mut Style, parent: &Style, prop: Prop, val: &Val, cx: &Ctx) {
         (P::Order, Val::Int(i)) => st.order = i.unwrap_or(0),
         (P::RowGap, Val::Len(l)) => st.gap.0 = size(l),
         (P::ColumnGap, Val::Len(l)) => st.gap.1 = size(l),
-        (P::GridTemplateColumns | P::GridTemplateRows, Val::Tracks(t)) => {
-            let list: Vec<TrackC> = t
-                .iter()
-                .map(|t| match t {
-                    Track::Len(l) => TrackC::Size(size(l)),
-                    Track::Fr(f) => TrackC::Fr(*f),
-                    Track::Auto => TrackC::Auto,
-                    Track::AutoRepeat(l) => TrackC::AutoRepeat(size(l)),
-                })
-                .collect();
-            if prop == P::GridTemplateColumns { st.grid_columns = Rc::from(list) } else { st.grid_rows = Rc::from(list) }
-        }
-        (P::GridColumnStart, Val::GridLine(l)) => st.grid_place[0] = *l,
-        (P::GridColumnEnd, Val::GridLine(l)) => st.grid_place[1] = *l,
-        (P::GridRowStart, Val::GridLine(l)) => st.grid_place[2] = *l,
-        (P::GridRowEnd, Val::GridLine(l)) => st.grid_place[3] = *l,
-        (P::GridAutoFlow, Val::Bool(b)) => st.grid_flow_column = *b,
+        (P::GridTemplateColumns, Val::GridTemplate(t)) => st.grid_columns = Rc::new(t.map(&size)),
+        (P::GridTemplateRows, Val::GridTemplate(t)) => st.grid_rows = Rc::new(t.map(&size)),
+        (P::GridColumnStart, Val::GridLine(l)) => st.grid_place[0] = l.clone(),
+        (P::GridColumnEnd, Val::GridLine(l)) => st.grid_place[1] = l.clone(),
+        (P::GridRowStart, Val::GridLine(l)) => st.grid_place[2] = l.clone(),
+        (P::GridRowEnd, Val::GridLine(l)) => st.grid_place[3] = l.clone(),
+        (P::GridAutoFlow, Val::GridFlow(column, dense)) => st.grid_flow = (*column, *dense),
+        (P::GridTemplateAreas, Val::GridAreas(a)) => st.grid_areas = a.clone(),
+        (P::GridAutoColumns, Val::GridTracks(t)) => st.grid_auto[0] = t.iter().map(|t| t.map(&size)).collect(),
+        (P::GridAutoRows, Val::GridTracks(t)) => st.grid_auto[1] = t.iter().map(|t| t.map(&size)).collect(),
         (P::BorderTopLeftRadius, Val::Len(l)) => st.radius[0] = size(l),
         (P::BorderTopRightRadius, Val::Len(l)) => st.radius[1] = size(l),
         (P::BorderBottomRightRadius, Val::Len(l)) => st.radius[2] = size(l),

@@ -92,7 +92,7 @@ Ranked on results from the CI run (Linux, Windows, macOS; averaged where an even
 | Generated content (::before, ::after) | 🥈 | 🥇 | 🥇 | 🥇 | No counters |
 | Media queries | 🥈 | 🥇 | 🥇 | 🥇 | Width, height, orientation and colour features, tested when the page loads; not re-tested on resize |
 | Flexbox | 🥈 | 🥇 | 🥇 | 🥇 | Ours: rows, columns, wrapping, alignment, gaps and flexible sizes; not yet checked against the flexbox test suite |
-| Grid | 🥈 | 🥇 | 🥇 | 🥇 | Ours: explicit tracks, placement by line and automatic placement; no named areas or subgrid |
+| Grid | 🥈 | 🥇 | 🥇 | 🥇 | Ours: named lines and areas, flexible and repeated tracks, dense packing; subgrid for columns only |
 | Web fonts (@font-face) | 🥈 | 🥇 | 🥇 | 🥇 | Ours: TrueType, OpenType, WOFF and WOFF2, variable weights, unicode-range; no font-feature-settings |
 | Transforms, transitions, animations | 🥈 | 🥇 | 🥇 | 🥇 | Ours: transitions, @keyframes, element.animate() and 2D transforms; 3D ones are flattened |
 | CSS Object Model (styleSheets, insertRule, getComputedStyle) | 🥈 | 🥇 | 🥇 | 🥇 | Ours: rules can be read, inserted and deleted; computed values for the properties the engine supports |
