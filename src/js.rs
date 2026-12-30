@@ -38,6 +38,8 @@ struct Host {
     complete: std::collections::HashSet<NodeId>,
     /// The frame element each loaded frame document belongs to.
     frames: HashMap<NodeId, NodeId>,
+    /// The addresses of the documents in frames, where they have one of their own.
+    addresses: HashMap<NodeId, Url>,
     /// Linked stylesheets already fetched, by URL.
     linked: HashMap<String, Vec<Rc<Stylesheet>>>,
     /// The laid-out boxes of the document rooted at the given node, valid until the next mutation.
@@ -71,6 +73,24 @@ impl Host {
             let parent = self.dom.nodes[n].parent.map(|p| self.dom.tag(p).to_string()).unwrap_or_default();
             WHY.with(|w| *w.borrow_mut() = format!("{what} {detail} on <{}> in <{parent}>{}", self.dom.tag(n), if self.connected(n) { "" } else { " (detached)" }));
         }
+    }
+
+    /// The address that relative ones in the document of `n` are taken against.
+    fn base_of(&self, n: NodeId) -> Url {
+        let mut root = n;
+        while let Some(p) = self.dom.nodes[root].parent {
+            root = p;
+        }
+        if root == Dom::ROOT || !self.frames.contains_key(&root) {
+            return crate::loads::base(&self.dom, &self.base);
+        }
+        let own = match self.addresses.get(&root) {
+            Some(u) => u.clone(),
+            // A document written by a script is where the page holding the frame is.
+            None => self.base_of(self.frames[&root]),
+        };
+        let base = self.dom.descendants(root).into_iter().find(|&k| self.dom.tag(k) == "base");
+        base.and_then(|k| self.dom.element(k)?.attr("href").and_then(|h| own.join(h).ok())).unwrap_or(own)
     }
 
     /// A script changed part of a document. Forget the styles that could now be different:
@@ -263,6 +283,7 @@ impl Host {
             let (vw, vh) = self.viewport_of(root);
             css::set_media_viewport(vw, vh);
             let mut sheets = Vec::new();
+            let home = self.base_of(root);
             for e in self.dom.descendants(root) {
                 let Some(el) = self.dom.element(e) else { continue };
                 if el.ns.is_some() || !css::media_attr_matches(el.attr("media").unwrap_or("")) {
@@ -273,21 +294,21 @@ impl Host {
                     let text = self.dom.sheet_text(e);
                     let mut h = std::collections::hash_map::DefaultHasher::new();
                     std::hash::Hash::hash(&(text.as_str(), vw.to_bits(), vh.to_bits()), &mut h);
-                    let key = format!("inline:{:x}", std::hash::Hasher::finish(&h));
+                    let key = format!("inline:{home}:{:x}", std::hash::Hasher::finish(&h));
                     if !self.linked.contains_key(&key) {
                         let mut out = Vec::new();
-                        let base = self.base.clone();
+                        let base = home.clone();
                         crate::page::load_sheet(&text, &base, self.net(), &mut out, 0);
                         self.linked.insert(key.clone(), out);
                     }
                     sheets.extend(self.linked[&key].iter().cloned());
                 } else if el.tag == "link" && el.attr("rel").is_some_and(|r| r.to_ascii_lowercase().split_ascii_whitespace().any(|r| r == "stylesheet")) {
                     if let Some(css) = self.dom.sheet_override(e).map(|c| c.to_string()) {
-                        let base = self.base.clone();
+                        let base = home.clone();
                         crate::page::load_sheet(&css, &base, self.net(), &mut sheets, 0);
                         continue;
                     }
-                    let Some(u) = el.attr("href").and_then(|h| self.base.join(h.trim()).ok()) else { continue };
+                    let Some(u) = el.attr("href").and_then(|h| home.join(h.trim()).ok()) else { continue };
                     if !self.linked.contains_key(u.as_str()) {
                         let mut out = Vec::new();
                         if let Ok(r) = self.net().fetch(&u) {
@@ -500,6 +521,7 @@ fn response(r: Option<crate::net::Resource>, binary: bool, ctx: &mut Context) ->
 
 pub struct Js {
     ctx: Context,
+    addresses: HashMap<NodeId, Url>,
     loader: Rc<crate::modules::Loader>,
     console: bool,
     start: Instant,
@@ -559,10 +581,31 @@ fn picture(args: &[JsValue], i: usize, ctx: &mut Context) -> JsResult<Option<Rc<
     let Some(n) = id_arg(args, i + 1) else { return Ok(None) };
     Ok(host(|h| {
         let (src, density) = crate::loads::image_source(&h.dom, n)?;
-        let u = crate::loads::base(&h.dom, &h.base).join(&src).ok()?;
+        let u = h.base_of(n).join(&src).ok()?;
         let cors = crate::loads::image_cors(&h.dom, n);
         crate::loads::image(h.net(), &u, density, cors).flatten()
     }))
+}
+
+/// The global objects of frames, and the worlds they belong to.
+#[derive(Default)]
+struct Worlds(RefCell<Vec<(boa_engine::JsObject, boa_engine::realm::Realm)>>);
+
+/// The world a global object belongs to; the running one if there is no such argument.
+fn realm_arg(args: &[JsValue], i: usize, ctx: &Context) -> boa_engine::realm::Realm {
+    let global = args.get(i).and_then(|v| v.as_object());
+    let known = global.and_then(|g| ctx.get_data::<Worlds>()?.0.borrow().iter().find(|(o, _)| boa_engine::JsObject::equals(o, &g)).map(|(_, r)| r.clone()));
+    known.unwrap_or_else(|| ctx.realm().clone())
+}
+
+/// A script's text without the HTML comment markers that hid it from old browsers: at the start
+/// of a line they are single-line comments.
+fn without_markers(src: &str) -> std::borrow::Cow<'_, str> {
+    if !(src.contains("<!--") || src.contains("-->")) {
+        return src.into();
+    }
+    let hide = |l| if str::trim_start(l).starts_with("<!--") || str::trim_start(l).starts_with("-->") { "//" } else { l };
+    src.lines().map(hide).collect::<Vec<_>>().join("\n").into()
 }
 
 fn str_arg(args: &[JsValue], i: usize, ctx: &mut Context) -> JsResult<String> {
@@ -1030,7 +1073,14 @@ fn natives() -> Vec<(&'static str, Native)> {
     }));
     v.push(("__resolve", |_, a, ctx| {
         let rel = str_arg(a, 0, ctx)?;
-        Ok(host(|h| h.base.join(rel.trim()).map(|u| s(u.as_str())).unwrap_or(s(&rel))))
+        let node = id_arg(a, 1);
+        Ok(host(|h| match node {
+            Some(n) => h.base_of(n),
+            None => h.base.clone(),
+        }
+        .join(rel.trim())
+        .map(|u| s(u.as_str()))
+        .unwrap_or(s(&rel))))
     }));
     // __checked(id) -> bool|null, __setChecked(id, bool)
     v.push(("__checked", |_, a, _| {
@@ -1249,10 +1299,11 @@ fn natives() -> Vec<(&'static str, Native)> {
                 h.frames.insert(doc, f);
             }
             let mut kind = "";
-            let url = if rel.trim().is_empty() { None } else { h.base.join(rel.trim()).ok().filter(|u| u.scheme() != "about") };
+            let url = if rel.trim().is_empty() { None } else { frame.map_or_else(|| h.base.clone(), |f| h.base_of(f)).join(rel.trim()).ok().filter(|u| u.scheme() != "about") };
             // The documents of other origins are not for this page to see.
             let url = url.filter(|u| !matches!(u.scheme(), "http" | "https") || u.origin() == h.base.origin());
             if let Some(r) = url.and_then(|u| h.net().fetch(&u).ok()) {
+                h.addresses.insert(doc, r.url.clone());
                 let ty = r.content_type.to_ascii_lowercase();
                 if ty.contains("xml") && !ty.starts_with("text/html") {
                     kind = "xml";
@@ -1395,7 +1446,7 @@ fn natives() -> Vec<(&'static str, Native)> {
         let (state, size, url) = host(|h| {
             css::set_media_viewport(h.viewport.0, h.viewport.1);
             let Some((src, density)) = crate::loads::image_source(&h.dom, n) else { return (0, (0.0, 0.0), String::new()) };
-            let Ok(u) = crate::loads::base(&h.dom, &h.base).join(&src) else { return (3, (0.0, 0.0), src) };
+            let Ok(u) = h.base_of(n).join(&src) else { return (3, (0.0, 0.0), src) };
             let cors = crate::loads::image_cors(&h.dom, n);
             match crate::loads::image(h.net(), &u, density, cors) {
                 None => (1, (0.0, 0.0), u.into()),
@@ -1493,8 +1544,54 @@ fn natives() -> Vec<(&'static str, Native)> {
         let (code, at) = (str_arg(a, 0, ctx)?, str_arg(a, 1, ctx)?);
         let url = Url::parse(&at).unwrap_or_else(|_| base());
         let Some(loader) = ctx.downcast_module_loader::<crate::modules::Loader>() else { return Ok(JsValue::undefined()) };
-        let m = loader.parse(&code, &url, ctx)?;
+        let realm = realm_arg(a, 2, ctx);
+        let m = loader.parse(&realm, &code, &url, ctx)?;
         Ok(m.load_link_evaluate(ctx).into())
+    }));
+    // __importMap(json, address, global): the import map of a frame
+    v.push(("__importMap", |_, a, ctx| {
+        let (json, at) = (str_arg(a, 0, ctx)?, str_arg(a, 1, ctx)?);
+        let url = Url::parse(&at).unwrap_or_else(|_| base());
+        let realm = realm_arg(a, 2, ctx);
+        if let Some(loader) = ctx.downcast_module_loader::<crate::modules::Loader>() {
+            loader.import_map(&realm, &json, &url).map_err(|e| boa_engine::JsNativeError::syntax().with_message(e))?;
+        }
+        Ok(JsValue::undefined())
+    }));
+    // __world() -> the global object of a new world, with language built-ins of its own
+    v.push(("__world", |_, _, ctx| {
+        let realm = ctx.create_realm()?;
+        let was = ctx.enter_realm(realm.clone());
+        let global = ctx.global_object();
+        ctx.enter_realm(was);
+        if !ctx.has_data::<Worlds>() {
+            ctx.insert_data(Worlds::default());
+        }
+        if let Some(w) = ctx.get_data::<Worlds>() {
+            w.0.borrow_mut().push((global.clone(), realm));
+        }
+        Ok(global.into())
+    }));
+    // __runIn(global, code, address): run a script in a frame's world
+    v.push(("__runIn", |_, a, ctx| {
+        let (code, at) = (str_arg(a, 1, ctx)?, str_arg(a, 2, ctx)?);
+        let realm = realm_arg(a, 0, ctx);
+        let code = without_markers(&code);
+        let script = boa_engine::Script::parse(Source::from_bytes(code.as_bytes()).with_path(std::path::Path::new(&at)), Some(realm), ctx)?;
+        script.evaluate(ctx)
+    }));
+    // __dropDoc(id): a frame has gone, or shows something else
+    v.push(("__dropDoc", |_, a, _| {
+        if let Some(n) = id_arg(a, 0) {
+            host(|h| {
+                h.frames.remove(&n);
+                h.addresses.remove(&n);
+                h.engines.remove(&n);
+                h.styles.remove(&n);
+                h.layouts.remove(&n);
+            });
+        }
+        Ok(JsValue::undefined())
     }));
     // __urlParse(href, base) -> [href, protocol, username, password, hostname, port, pathname, search, hash, origin] or null
     v.push(("__urlParse", |_, a, ctx| {
@@ -1611,17 +1708,18 @@ impl Js {
             };
             let _ = ctx.register_global_callable(JsString::from(name), 0, native);
         }
-        Js { ctx, loader, console, start: Instant::now(), frames: HashMap::new(), linked: HashMap::new(), engines: HashMap::new(), nav: None, scroll_to: None, url_change: None, history_go: None }
+        Js { ctx, loader, console, start: Instant::now(), frames: HashMap::new(), addresses: HashMap::new(), linked: HashMap::new(), engines: HashMap::new(), nav: None, scroll_to: None, url_change: None, history_go: None }
     }
 
     /// Run `f` with the DOM made available to scripts. Returns `f`'s result and whether the DOM changed.
     pub fn enter<R>(&mut self, dom: &mut Dom, net: &mut Net, fonts: &mut crate::font::Fonts, base: &Url, viewport: (f32, f32), f: impl FnOnce(&mut Js) -> R) -> (R, bool) {
-        let state = Host { dom: std::mem::replace(dom, Dom::new()), net, fonts, layouts: HashMap::new(), base: base.clone(), viewport, console: self.console, dirty: false, start: self.start, styles: HashMap::new(), engines: std::mem::take(&mut self.engines), complete: Default::default(), frames: std::mem::take(&mut self.frames), linked: std::mem::take(&mut self.linked), nav: None, scroll_to: None, url_change: None, history_go: None };
+        let state = Host { dom: std::mem::replace(dom, Dom::new()), net, fonts, layouts: HashMap::new(), base: base.clone(), viewport, console: self.console, dirty: false, start: self.start, styles: HashMap::new(), engines: std::mem::take(&mut self.engines), complete: Default::default(), frames: std::mem::take(&mut self.frames), addresses: std::mem::take(&mut self.addresses), linked: std::mem::take(&mut self.linked), nav: None, scroll_to: None, url_change: None, history_go: None };
         HOST.with(|h| *h.borrow_mut() = Some(state));
         let out = f(self);
         let state = HOST.with(|h| h.borrow_mut().take()).expect("script host vanished");
         *dom = state.dom;
         self.frames = state.frames;
+        self.addresses = state.addresses;
         self.linked = state.linked;
         self.engines = state.engines;
         if state.nav.is_some() {
@@ -1645,18 +1743,7 @@ impl Js {
     }
 
     pub fn exec(&mut self, src: &str, name: &str) {
-        // HTML comment markers at the start of a line are single-line comments in scripts.
-        let src = if src.contains("<!--") || src.contains("-->") {
-            src.lines()
-                .map(|l| {
-                    let t = l.trim_start();
-                    if t.starts_with("<!--") || t.starts_with("-->") { "//" } else { l }
-                })
-                .collect::<Vec<_>>()
-                .join("\n")
-        } else {
-            src.to_string()
-        };
+        let src = without_markers(src);
         if let Err(e) = self.ctx.eval(Source::from_bytes(src.as_bytes())) {
             self.report(name, &e.to_string());
         }
@@ -1705,7 +1792,7 @@ impl Js {
         match script.kind {
             ScriptKind::ImportMap => {
                 let base = base();
-                if let Err(e) = self.loader.import_map(code, &base) {
+                if let Err(e) = self.loader.import_map(self.ctx.realm(), code, &base) {
                     self.report("import map", &e);
                 }
             }

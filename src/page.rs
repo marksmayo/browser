@@ -29,6 +29,9 @@ pub struct Page {
     pub base: Url,
     pub dom: Dom,
     pub title: String,
+    /// What the server answered with, and why there was no answer.
+    pub status: u16,
+    pub failed: Option<String>,
     pub sheets: Vec<Rc<Stylesheet>>,
     pub images: HashMap<NodeId, Rc<Image>>,
     pub bg_images: HashMap<String, Option<Rc<Image>>>,
@@ -161,6 +164,10 @@ impl Page {
         let t = Instant::now();
         net.page = None;
         let got = net.fetch(url);
+        let (status, failed) = match &got {
+            Ok(r) => (r.status, None),
+            Err(e) => (0, Some(e.clone())),
+        };
         net.sender = None;
         let (html, final_url) = match got {
             Ok(_) if url.as_str() == "about:extensions" => (crate::ext::about_page(), url.clone()),
@@ -184,6 +191,7 @@ impl Page {
         let fetch_ms = ms(t);
         let mut page = Page::build(&final_url, &html, net, fonts, vw, vh, live);
         page.timing.fetch_ms += fetch_ms;
+        (page.status, page.failed) = (status, failed);
         page
     }
 
@@ -215,6 +223,8 @@ impl Page {
             base: url.clone(),
             dom,
             title: String::new(),
+            status: 200,
+            failed: None,
             sheets: Vec::new(),
             images: HashMap::new(),
             bg_images: HashMap::new(),

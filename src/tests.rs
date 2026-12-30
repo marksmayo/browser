@@ -1119,3 +1119,25 @@ fn tables_share_borders_and_room() {
     // As Edge has it.
     assert_eq!(p.page.dom.text_content(p.page.dom.find_tag("title").unwrap()), "0,76,40 2,35,24 37,36 0,300 0,150 225,75 60,120 0,4 0,4,82 0,4 true");
 }
+
+#[test]
+fn frames_have_worlds_of_their_own() {
+    fn answer(_: &str, path: &str) -> String {
+        match path {
+            "/" => reply("200 OK", "Content-Type: text/html\r\n", "<!DOCTYPE html><title>-</title><script>var log=[],shared='page',say=x=>{log.push(x);document.title=log.join('|')};onmessage=e=>say(e.data)</script><iframe id=f src='/in/a.html' onload=\"say('there')\"></iframe><script>onload=()=>{const w=f.contentWindow;say([shared,w.shared,w.Array===Array,w.document===f.contentDocument,w.parent===window,w.n].join());w.location.hash='#x'}</script>"),
+            "/in/a.html" => reply("200 OK", "Content-Type: text/html\r\n", "<!DOCTYPE html><script src='b.js' defer></script><script type=module>import {n} from './m.js';window.n=n;order.push('module')</script><script>var shared='frame',order=[document.readyState];document.addEventListener('DOMContentLoaded',()=>order.push('read'));onload=()=>order.push('load');addEventListener('hashchange',()=>parent.postMessage(order+location.hash,'*'));document.write('<p>w')</script>"),
+            "/in/b.js" => reply("200 OK", "Content-Type: text/javascript\r\n", "order.push('deferred '+document.querySelector('p').textContent)"),
+            _ => reply("200 OK", "Content-Type: text/javascript\r\n", "export const n=7;"),
+        }
+    }
+    let mut p = Hands::at(talk(answer));
+    let title = |p: &Hands| p.page.dom.text_content(p.page.dom.find_tag("title").unwrap());
+    for _ in 0..600 {
+        p.page.pump(&mut p.net, &mut p.fonts, 0.0, 800.0, 600.0);
+        if title(&p).contains("#x") {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    assert_eq!(title(&p), "there|page,frame,false,true,true,7|loading,deferred w,module,read,load#x");
+}

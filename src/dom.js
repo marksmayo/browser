@@ -2,7 +2,7 @@
 (function (g) {
   const N = {};
   for (const k of ['type', 'name', 'parent', 'children', 'data', 'setData', 'text', 'getAttr', 'setAttr', 'removeAttr', 'attrNames',
-    'create', 'insert', 'remove', 'clone', 'parse', 'serialize', 'query', 'matches', 'log', 'now', 'env', 'resolve', 'fetch', 'computed', 'loadDoc', 'checked', 'setChecked', 'doctype', 'ns', 'parseDoc', 'setSheet', 'navigate', 'scrollTo', 'extGet', 'extSet', 'value', 'setValue', 'resetValue', 'validity', 'custom', 'setCustom', 'rect', 'urlParse', 'random', 'digest', 'storeGet', 'storeSet', 'setUrl', 'historyGo', 'media', 'cssSupports', 'activation', 'submit', 'focus', 'selection', 'setSelection', 'selected', 'select', 'animate', 'send', 'arrived', 'busy', 'image', 'settleImages', 'module', 'socket', 'say', 'cookies', 'setCookie', 'cv', 'cvs', 'cvDraw', 'cvPattern', 'cvRead', 'cvWrite', 'cvEncode', 'cvDecode']) {
+    'create', 'insert', 'remove', 'clone', 'parse', 'serialize', 'query', 'matches', 'log', 'now', 'env', 'resolve', 'fetch', 'computed', 'loadDoc', 'checked', 'setChecked', 'doctype', 'ns', 'parseDoc', 'setSheet', 'navigate', 'scrollTo', 'extGet', 'extSet', 'value', 'setValue', 'resetValue', 'validity', 'custom', 'setCustom', 'rect', 'urlParse', 'random', 'digest', 'storeGet', 'storeSet', 'setUrl', 'historyGo', 'media', 'cssSupports', 'activation', 'submit', 'focus', 'selection', 'setSelection', 'selected', 'select', 'animate', 'send', 'arrived', 'busy', 'image', 'settleImages', 'module', 'socket', 'say', 'cookies', 'setCookie', 'cv', 'cvs', 'cvDraw', 'cvPattern', 'cvRead', 'cvWrite', 'cvEncode', 'cvDecode', 'world', 'runIn', 'dropDoc', 'importMap']) {
     N[k] = g['__' + k];
     try { delete g['__' + k]; } catch (e) { /* stays as a harmless global */ }
   }
@@ -135,7 +135,12 @@
       const map = listeners.get(g), list = map && map.get('error');
       if (list && list.length) { dispatch(g, ev); if (ev.defaultPrevented) return; }
     } catch (x) { /* fall through to the console */ }
-    try { console.error('Uncaught ' + (e && e.stack ? e.stack : e) + (e && e.message && !(e instanceof Error) ? ' ' + e.message : '')); } catch (x) { /* nothing more to do */ }
+    try { const stack = e && e.stack ? String(e.stack) : ''; console.error('Uncaught ' + (stack && stack.includes(e.message) ? '' : e && e.message !== undefined ? (e.name || 'Error') + ': ' + e.message + '\n' : stack ? '' : e) + stack); } catch (x) { /* nothing more to do */ }
+  }
+  // The function an on<event> attribute stands for, in the world of the document it is in.
+  function compile(el, src) {
+    const doc = frameDocs.size ? el.ownerDocument : document;
+    return doc === document || !frameDocs.has(doc[ID]) ? new Function('event', src) : new (viewOf(doc).Function)('event', src);
   }
   function invoke(cur, ev, capturePhase) {
     const map = listeners.get(cur);
@@ -146,7 +151,7 @@
       let h = cur['on' + ev.type];
       if (h === undefined && cur[ID] !== undefined && N.type(cur[ID]) === 1 && !HANDLERS.includes(ev.type)) {
         const src = N.getAttr(cur[ID], 'on' + ev.type);
-        if (src !== null) { try { h = new Function('event', src); } catch (e) { report(e); } }
+        if (src !== null) { try { h = compile(cur, src); } catch (e) { report(e); } }
       }
       if (typeof h === 'function') {
         try { if (h.call(cur, ev) === false) ev.preventDefault(); } catch (e) { report(e); }
@@ -179,8 +184,8 @@
     if (target[ID] !== undefined) {
       let p = N.parent(target[ID]);
       while (p !== null) { path.push(wrap(p)); p = N.parent(p); }
-      if (path.length && path[path.length - 1] === document && ev.type !== 'load') path.push(g);
-      else if (target === document && ev.type !== 'load') path.push(g);
+      const end = path.length ? path[path.length - 1] : target;
+      if (ev.type !== 'load') { if (end === document) path.push(g); else if (end._view) path.push(end._view); }
     }
     def(ev, '_path', [target].concat(path));
     ev.eventPhase = 1;
@@ -266,14 +271,11 @@
     const run = (code, url) => {
       if (code === null) { dispatch(el, new Event('error')); return; }
       if (mod) { runModule(el, code, url); return; }
-      const prev = currentScript;
-      currentScript = el;
-      try { (0, eval)(code); } catch (e) { report(e); }
-      currentScript = prev;
+      runCode(el, code, url);
       if (src !== null) dispatch(el, new Event('load'));
     };
-    if (src === null) { run(el.textContent, N.env('url')); return; }
-    const url = N.resolve(src);
+    if (src === null) { run(el.textContent, el.baseURI); return; }
+    const url = N.resolve(src, el[ID]);
     const slot = el._inOrder ? { done: false, go: null } : null;
     if (slot) inOrder.push(slot);
     transferLater(url, 'GET', [], null, mod ? 'cors' : 'script', 'same-origin', (r) => {
@@ -283,10 +285,17 @@
       while (inOrder.length && inOrder[0].go) inOrder.shift().go();
     });
   }
+  function runCode(el, code, url) {
+    const doc = frameDocs.size ? el.ownerDocument : document, prev = currentScript;
+    currentScript = el;
+    try { if (doc === document || !frameDocs.has(doc[ID])) (0, eval)(code); else N.runIn(viewOf(doc), code, url); } catch (e) { report(e); }
+    currentScript = prev;
+  }
   function runModule(el, code, url) {
+    const doc = frameDocs.size ? el.ownerDocument : document;
     let done;
-    try { done = N.module(code, url); } catch (e) { report(e); return; }
-    if (done && done.then) done.then(() => { if (el.hasAttribute('src')) dispatch(el, new Event('load')); }, (e) => { report(e); if (el.hasAttribute('src')) dispatch(el, new Event('error')); });
+    try { done = N.module(code, url, frameDocs.has(doc[ID]) ? viewOf(doc) : null); } catch (e) { report(e); return; }
+    if (done && done.then) return done.then(() => { if (el.hasAttribute('src')) dispatch(el, new Event('load')); }, (e) => { report(e); if (el.hasAttribute('src')) dispatch(el, new Event('error')); });
   }
   // ---------------------------------------------------------------- images
   // Elements to be told when their image is here.
@@ -338,6 +347,7 @@
   // Keep iterators and live ranges valid when a node is about to leave its parent.
   function removing(id) {
     for (const it of iterators) it._removing(id);
+    if (frameDocs.size) for (const doc of [...frameDocs.values()]) { const el = doc._frame; if (el[ID] === id || inside(id, el[ID])) unloadFrame(el); }
     if (!ranges.length) return;
     const node = wrap(id), parent = wrap(N.parent(id)), i = N.children(parent[ID]).indexOf(id);
     for (const r of ranges) {
@@ -366,36 +376,95 @@
       }
     }
   }
+  // ---------------------------------------------------------------- frames
+  // The documents in frames, by node id. Each has a window that is the global object of a world of
+  // its own, made when something first asks for it.
+  const frameDocs = new Map(), platform = [];
   function loadFrame(el) {
     if (el._ran) return;
     def(el, '_ran', true);
-    addTimer(() => { if (el.contentDocument || el.localName === 'iframe') dispatch(el, new Event('load')); }, 0, [], false);
+    addTimer(() => {
+      if (!el.isConnected) return;
+      const doc = frameDocument(el);
+      if (doc) whenRead(doc, () => { if (el._cdoc === doc) dispatch(el, new Event('load')); });
+      else if (el.localName === 'iframe') dispatch(el, new Event('load'));
+    }, 0, [], false);
   }
+  function unloadFrame(el) {
+    const doc = el._cdoc;
+    delete el._cdoc; delete el._ran;
+    if (!doc) return;
+    const view = doc._view;
+    if (view) for (let i = timers.length - 1; i >= 0; i--) if (timers[i].view === view) timers.splice(i, 1);
+    frameDocs.delete(doc[ID]);
+    N.dropDoc(doc[ID]);
+    for (const inner of [...frameDocs.values()]) if (inside(doc[ID], inner._frame[ID])) unloadFrame(inner._frame);
+  }
+  function whenRead(doc, then) { if (doc._waiting) doc._waiting.push(then); else then(); }
   // An attribute changed: a frame whose address changes after it has loaded loads again.
   function attrChanged(el, attr) {
     const tag = N.name(el[ID]);
     if (tag === 'img' && (attr === 'src' || attr === 'srcset')) { if (attr === 'src') def(el, '_img', undefined); imageChanged(el); return; }
     if (tag === 'canvas' && (attr === 'width' || attr === 'height')) { canvasResized(el); return; }
-    if (!((attr === 'src' && tag === 'iframe') || (attr === 'data' && tag === 'object'))) return;
+    if (!(((attr === 'src' || attr === 'srcdoc') && tag === 'iframe') || (attr === 'data' && tag === 'object'))) return;
     if (el._cdoc === undefined && !el._ran) return;
-    delete el._cdoc; delete el._ran;
-    if (ancestorOrSelf(document, el)) loadFrame(el);
+    unloadFrame(el);
+    if (shown(el)) loadFrame(el);
   }
-  // Scripts in a frame's document run with that frame's window and document in scope.
+  // Is a node in the page, or in the page of a frame?
+  function shown(node) {
+    let r = node[ID];
+    for (let p = N.parent(r); p !== null; p = N.parent(r)) r = p;
+    return r === document[ID] || frameDocs.has(r);
+  }
+  // Read a frame's document to its end: its scripts run in its own world, in the order of the
+  // markup, then those that wait for the end; then it is told that it is there.
   function runFrameScripts(doc) {
-    const view = doc._view;
-    if (!view) return;
-    for (const id of N.query(doc[ID], 'script', false) || []) {
-      const el = wrap(id);
-      if (el._ran || N.ns(id) !== null) continue;
+    if (!frameDocs.has(doc[ID])) return;
+    const later = [], going = [];
+    const start = doc._waiting || [];
+    def(doc, '_waiting', start);
+    def(doc, 'readyState', 'loading');
+    // A script may write more markup, or take some away.
+    for (;;) {
+      const id = (N.query(doc[ID], 'script', false) || []).find((id) => N.ns(id) === null && !wrap(id)._ran);
+      if (id === undefined) break;
+      const el = wrap(id), src = el.getAttribute('src'), kind = lower(el.getAttribute('type') || '').trim();
       def(el, '_ran', true);
-      const kind = lower(el.getAttribute('type') || '');
-      if (kind && !/javascript|ecmascript/.test(kind)) continue;
-      const src = el.getAttribute('src');
-      let code = el.textContent;
-      if (src !== null) { const r = N.fetch(src); if (r === null) continue; code = r[2]; }
-      try { new Function('window', 'self', 'document', 'parent', 'top', 'frames', 'frameElement', code).call(view, view, view, doc, view.parent, view.top, view, view.frameElement); } catch (e) { report(e); }
+      if (kind === 'importmap') { try { N.importMap(el.textContent, el.baseURI, viewOf(doc)); } catch (e) { report(e); } continue; }
+      const mod = kind === 'module';
+      if (kind && !mod && !/javascript|ecmascript/.test(kind)) continue;
+      if (!mod && el.hasAttribute('nomodule')) continue;
+      let code = el.textContent, url = el.baseURI;
+      if (src !== null) {
+        const r = N.fetch(N.resolve(src, id));
+        if (r === null || r[0] >= 400) { dispatch(el, new Event('error')); continue; }
+        code = r[2]; url = r[3];
+      }
+      const run = () => {
+        if (mod) { const done = runModule(el, code, url); if (done) going.push(done); return; }
+        runCode(el, code, url);
+        if (src !== null) dispatch(el, new Event('load'));
+      };
+      if (mod || (src !== null && el.hasAttribute('defer') && !el.hasAttribute('async'))) later.push(run); else run();
     }
+    def(doc, 'readyState', 'interactive');
+    dispatch(doc, new Event('readystatechange'));
+    for (const run of later) run();
+    const finish = () => {
+      dispatch(doc, new Event('DOMContentLoaded', { bubbles: true }));
+      def(doc, 'readyState', 'complete');
+      dispatch(doc, new Event('readystatechange'));
+      for (const id of N.query(doc[ID], 'iframe, object', false) || []) loadFrame(wrap(id));
+      for (const id of N.query(doc[ID], 'img', false) || []) imageChanged(wrap(id));
+      const body = doc.body, src = body && body.getAttribute('onload');
+      if (src) { const view = viewOf(doc); if (typeof view.onload !== 'function') try { view.onload = compile(body, src); } catch (e) { report(e); } }
+      if (doc._view) { dispatch(doc._view, new Event('load')); dispatch(doc._view, new Event('pageshow')); }
+      const waiting = doc._waiting;
+      def(doc, '_waiting', null);
+      for (const f of waiting) f();
+    };
+    if (going.length) Promise.all(going).then(finish, finish); else finish();
   }
   function insert(parent, node, before) {
     checkInsert(parent, node, before || null);
@@ -411,7 +480,7 @@
       N.insert(parent[ID], node[ID], ref);
     }
     ver++;
-    if (ancestorOrSelf(document, parent)) {
+    if (shown(parent)) {
       for (const m of moved) {
         if (N.type(m) !== 1) continue;
         const inner = N.children(m).length ? N.query(m, 'script, iframe, object, img', false) || [] : [];
@@ -478,8 +547,8 @@
       for (let p = N.parent(r); p !== null; p = N.parent(r)) r = p;
       return N.type(r) === 9 ? wrap(r) : wrap(r)._doc || document;
     }
-    get isConnected() { return ancestorOrSelf(document, this); }
-    get baseURI() { return N.env('url'); }
+    get isConnected() { return shown(this); }
+    get baseURI() { return N.resolve('', this[ID]); }
     getRootNode() { let n = this[ID]; for (let p = N.parent(n); p !== null; p = N.parent(n)) n = p; return wrap(n); }
     hasChildNodes() { return N.children(this[ID]).length > 0; }
     appendChild(n) { return insert(this, n, null); }
@@ -911,7 +980,7 @@
         d.get = function () { const v = parseInt(N.getAttr(this[ID], attr), 10); return isNaN(v) ? 0 : v; };
         d.set = function (v) { N.setAttr(this[ID], attr, String(v | 0)); ver++; };
       } else if (kind === 'u') {
-        d.get = function () { const v = N.getAttr(this[ID], attr); return v === null ? '' : N.resolve(v); };
+        d.get = function () { const v = N.getAttr(this[ID], attr); return v === null ? '' : N.resolve(v, this[ID]); };
         d.set = function (v) { N.setAttr(this[ID], attr, String(v)); ver++; attrChanged(this, attr); };
       } else {
         d.get = function () { return N.getAttr(this[ID], attr) || ''; };
@@ -1072,7 +1141,7 @@
   Object.defineProperty(ifaces.HTMLScriptElement.prototype, 'text', { get() { return this.textContent; }, set(v) { this.textContent = v; }, configurable: true });
   Object.defineProperty(ifaces.HTMLTitleElement.prototype, 'text', { get() { return this.textContent; }, set(v) { this.textContent = v; }, configurable: true });
   for (const c of ['HTMLIFrameElement', 'HTMLObjectElement']) {
-    own(c, { contentDocument() { return frameDocument(this); }, contentWindow() { const d = frameDocument(this); if (d) return d._view; if (!this._far) { const w = { parent: g, top: g, closed: false, length: 0, postMessage() {}, focus() {}, blur() {}, close() {} }; w.self = w.window = w.frames = w; def(this, '_far', w); } return this._far; } },
+    own(c, { contentDocument() { return this.localName === 'iframe' && !this.isConnected ? null : frameDocument(this); }, contentWindow() { if (!this.isConnected && this.localName === 'iframe') return null; const d = frameDocument(this); if (d) return viewOf(d); if (!this._far) { const w = { parent: g, top: g, closed: false, length: 0, postMessage() {}, focus() {}, blur() {}, close() {} }; w.self = w.window = w.frames = w; def(this, '_far', w); } return this._far; } },
       { getSVGDocument() { return frameDocument(this); } });
   }
   const INPUT_TYPES = 'hidden text search tel url email password date month week time datetime-local number range color checkbox radio file submit image reset button'.split(' ');
@@ -1154,7 +1223,7 @@
         if (!this._onSrc || this._onSrc[type] !== src) {
           if (!this._onSrc) { def(this, '_onSrc', {}); def(this, '_onFn', {}); }
           this._onSrc[type] = src;
-          try { this._onFn[type] = new Function('event', src); } catch (e) { report(e); this._onFn[type] = null; }
+          try { this._onFn[type] = compile(this, src); } catch (e) { report(e); this._onFn[type] = null; }
         }
         return this._onFn[type];
       },
@@ -1977,22 +2046,129 @@
   function frameDocument(el) {
     if (el._cdoc === undefined) {
       const attr = el.localName === 'object' ? 'data' : 'src';
-      const src = el.getAttribute(attr);
+      const inline = el.localName === 'iframe' ? el.getAttribute('srcdoc') : null;
+      const src = el._goto !== undefined ? el._goto : inline !== null ? '' : el.getAttribute(attr);
       if (el.localName === 'object' && src === null) { def(el, '_cdoc', null); return null; }
-      // What is of another origin stays out of reach, and does not run until frames have a world of their own.
-      const at = src ? N.urlParse(src, N.env('url')) : null;
+      // What is of another origin stays out of reach.
+      const at = src ? N.urlParse(src, el.baseURI) : null;
       if (at !== null && /^https?:$/.test(at[1]) && at[9] !== N.urlParse(N.env('url'))[9]) { def(el, '_cdoc', null); return null; }
       const loaded = N.loadDoc(src || '', el[ID]);
       const doc = wrap(loaded[0]);
       if (loaded[1] === 'xml') def(doc, '_xml', true);
-      const view = { document: doc, parent: g, top: g, frameElement: el, getComputedStyle: computedStyle, location: urlParts(src ? N.resolve(src) : 'about:blank'), name: el.getAttribute('name') || '' };
-      view.window = view.self = view;
-      def(doc, '_view', view);
+      if (inline !== null && el._goto === undefined) N.parseDoc(doc[ID], inline);
+      def(doc, '_frame', el);
+      def(doc, '_url', at !== null ? at[0] : inline !== null ? 'about:srcdoc' : 'about:blank');
       def(el, '_cdoc', doc);
+      frameDocs.set(doc[ID], doc);
       runFrameScripts(doc);
     }
-    return el._cdoc;
+    return el._cdoc || null;
   }
+  // The window of a document in a frame.
+  function viewOf(doc) {
+    if (doc === document) return g;
+    if (doc._view || !frameDocs.has(doc[ID])) return doc._view || null;
+    const view = N.world(), el = doc._frame;
+    def(doc, '_view', view);
+    for (const [k, d] of platform) if (!Object.prototype.hasOwnProperty.call(view, k)) Object.defineProperty(view, k, d);
+    const at = (u) => N.resolve(String(u), doc[ID]);
+    const timer = (fn, ms, args, every) => {
+      const id = addTimer(typeof fn === 'function' ? () => fn.apply(view, args) : () => N.runIn(view, String(fn), doc._url), ms, [], every);
+      timers[timers.length - 1].view = view;
+      return id;
+    };
+    const parent = viewOf(el.ownerDocument) || g;
+    const own = {
+      window: view, self: view, frames: view, document: doc, parent, top: g, frameElement: el, name: el.getAttribute('name') || '', length: 0, closed: false,
+      history: frameHistory(doc, view),
+      setTimeout(fn, ms, ...args) { return timer(fn, ms, args, false); },
+      setInterval(fn, ms, ...args) { return timer(fn, ms, args, true); },
+      requestAnimationFrame(fn) { return timer(() => fn(N.now()), 16, [], false); },
+      requestIdleCallback(fn) { const start = N.now(); return timer(() => fn({ didTimeout: false, timeRemaining() { return Math.max(0, 50 - (N.now() - start)); } }), 1, [], false); },
+      addEventListener(...a) { return EventTarget.prototype.addEventListener.apply(view, a); },
+      removeEventListener(...a) { return EventTarget.prototype.removeEventListener.apply(view, a); },
+      dispatchEvent(ev) { return dispatch(view, ev); },
+      postMessage(data, origin) {
+        const copy = structuredClone(data);
+        if (typeof origin === 'object' && origin !== null) origin = origin.targetOrigin;
+        if (origin !== undefined && origin !== '*' && origin !== '/' && N.urlParse(String(origin), null) === null) fail('SyntaxError', 'Invalid target origin');
+        timer(() => dispatch(view, new MessageEvent('message', { data: copy, origin: g.location.origin, source: parent })), 0, [], false);
+      },
+      scrollTo() {}, scrollBy() {}, scroll() {},
+      fetch: (input, init) => g.fetch(typeof input === 'string' || input instanceof URL ? at(input) : input, init),
+      XMLHttpRequest: class XMLHttpRequest extends g.XMLHttpRequest { open(method, url, ...rest) { super.open(method, at(url), ...rest); } },
+      Request: class Request extends g.Request { constructor(input, init) { super(typeof input === 'string' || input instanceof URL ? at(input) : input, init); } },
+      Image: function Image(w, h) { const i = doc.createElement('img'); if (w !== undefined) i.width = w; if (h !== undefined) i.height = h; return i; },
+      onload: null, onmessage: null, onhashchange: null, onpopstate: null, onerror: null, onresize: null,
+    };
+    own.Image.prototype = g.Image.prototype;
+    for (const k in own) def(view, k, own[k]);
+    for (const [k, side] of [['innerWidth', 'clientWidth'], ['innerHeight', 'clientHeight'], ['outerWidth', 'clientWidth'], ['outerHeight', 'clientHeight']]) Object.defineProperty(view, k, { get() { return el[side]; }, configurable: true });
+    nameWindow(view, doc);
+    const place = frameLocation(doc, view);
+    Object.defineProperty(view, 'location', { get() { return place; }, set(u) { place.href = u; }, configurable: true });
+    return view;
+  }
+  // Take a frame somewhere: within its page if only the fragment differs, or to another.
+  function frameGo(doc, view, to) {
+    const parts = N.urlParse(String(to), doc.baseURI);
+    if (parts === null) fail('SyntaxError', 'Invalid URL');
+    if (parts[1] === 'javascript:') { try { N.runIn(view, decodeURIComponent(parts[0].slice(11)), doc._url); } catch (e) { report(e); } return; }
+    const old = doc._url, bare = (u) => u.replace(/#.*$/, '');
+    if (parts[0].indexOf('#') < 0 || bare(parts[0]) !== bare(old)) {
+      const el = doc._frame;
+      addTimer(() => { if (el._cdoc !== doc) return; unloadFrame(el); def(el, '_goto', parts[0]); loadFrame(el); }, 0, [], false);
+      return;
+    }
+    if (old === parts[0]) return;
+    def(doc, '_url', parts[0]);
+    addTimer(() => { dispatch(view, new PopStateEvent('popstate', { state: null })); dispatch(view, new HashChangeEvent('hashchange', { oldURL: old, newURL: parts[0] })); }, 0, [], false);
+  }
+  function frameLocation(doc, view) {
+    const place = { assign(u) { frameGo(doc, view, u); }, replace(u) { frameGo(doc, view, u); }, reload() { const el = doc._frame; addTimer(() => { if (el._cdoc === doc) { unloadFrame(el); loadFrame(el); } }, 0, [], false); }, toString() { return doc._url; } };
+    Object.defineProperty(place, 'href', { get() { return doc._url; }, set(u) { frameGo(doc, view, u); }, enumerable: true });
+    Object.defineProperty(place, 'origin', { get() { return /^about:/.test(doc._url) ? g.location.origin : urlParts(doc._url).origin; }, enumerable: true });
+    for (const k of ['protocol', 'host', 'hostname', 'port', 'pathname', 'search', 'hash']) {
+      Object.defineProperty(place, k, {
+        get() { const v = urlParts(doc._url)[k]; return v === '#' || v === '?' ? '' : v; },
+        set(v) { const u = new URL(doc._url); u[k] = v; frameGo(doc, view, k === 'hash' && !u.hash ? doc._url.replace(/#.*$/, '') + '#' : u.href); },
+        enumerable: true,
+      });
+    }
+    return place;
+  }
+  function frameHistory(doc, view) {
+    const entries = [[null, doc._url]];
+    let i = 0;
+    const put = (state, url, replace) => {
+      let to = doc._url;
+      if (url !== undefined && url !== null) {
+        const parts = N.urlParse(String(url), doc.baseURI);
+        if (parts === null || (!/^about:/.test(doc._url) && parts[9] !== urlParts(doc._url).origin)) fail('SecurityError');
+        to = parts[0];
+      }
+      if (!replace) entries.length = ++i;
+      entries[i] = [structuredClone(state), to];
+      def(doc, '_url', to);
+    };
+    return {
+      get length() { return entries.length; }, get state() { return entries[i][0]; }, scrollRestoration: 'auto',
+      pushState(state, title, url) { put(state, url, false); },
+      replaceState(state, title, url) { put(state, url, true); },
+      go(n) {
+        timerOf(view, () => {
+          const e = entries[i + (n | 0)];
+          if (!n || !e) return;
+          const old = doc._url;
+          i += n | 0; def(doc, '_url', e[1]);
+          dispatch(view, new PopStateEvent('popstate', { state: e[0] }));
+          if (old !== e[1] && old.replace(/#.*$/, '') === e[1].replace(/#.*$/, '')) dispatch(view, new HashChangeEvent('hashchange', { oldURL: old, newURL: e[1] }));
+        });
+      },
+      back() { this.go(-1); }, forward() { this.go(1); },
+    };
+  }
+  function timerOf(view, fn) { addTimer(fn, 0, [], false); timers[timers.length - 1].view = view; }
   function urlParts(href) {
     const m = /^([a-z][a-z0-9+.-]*:)(?:\/\/([^\/?#:]*)(?::(\d+))?)?([^?#]*)(\?[^#]*)?(#.*)?$/i.exec(href) || [];
     const hostname = m[2] || '', port = m[3] || '';
@@ -2038,11 +2214,11 @@
       t.textContent = v;
     }
     get implementation() { if (!this._impl) def(this, '_impl', new DOMImplementation()); return this._impl; }
-    get defaultView() { return this === document ? g : this._view || null; }
-    get location() { return g.location; }
-    set location(v) { g.location.href = v; }
-    get URL() { return N.env('url'); }
-    get documentURI() { return N.env('url'); }
+    get defaultView() { return viewOf(this); }
+    get location() { const v = viewOf(this); return v ? v.location : null; }
+    set location(v) { const w = viewOf(this); if (w) w.location.href = v; }
+    get URL() { return this === document ? N.env('url') : this._url || 'about:blank'; }
+    get documentURI() { return this.URL; }
     get compatMode() { return N.env('quirks') ? 'BackCompat' : 'CSS1Compat'; }
     get characterSet() { return 'UTF-8'; }
     get charset() { return 'UTF-8'; }
@@ -2050,8 +2226,8 @@
     get contentType() { return 'text/html'; }
     get referrer() { return ''; }
     get domain() { return urlParts(N.env('url')).hostname; }
-    get cookie() { return this === document ? N.cookies() : ''; }
-    set cookie(v) { if (this === document) N.setCookie(String(v)); }
+    get cookie() { return this === document || frameDocs.has(this[ID]) ? N.cookies() : ''; }
+    set cookie(v) { if (this === document || frameDocs.has(this[ID])) N.setCookie(String(v)); }
     get currentScript() { return currentScript; }
     get activeElement() { return this._active || this.body; }
     get hidden() { return false; }
@@ -2127,6 +2303,15 @@
     adoptNode(n) { if (typeOf(n) === 9) fail('NotSupportedError'); remove(n); return n; }
     hasFocus() { return true; }
     write(...parts) {
+      // What a script in a frame writes while the frame is being read lands after the script.
+      const by = currentScript;
+      if (this._buf === undefined && this._waiting && by && by.parentNode && by.ownerDocument === this) {
+        if (writeFor !== by) { writeFor = by; writeRef = by.nextSibling; }
+        const ref = writeRef && writeRef.parentNode === by.parentNode ? writeRef[ID] : null;
+        for (const c of N.children(N.parse(parts.join('')))) N.insert(by.parentNode[ID], c, ref);
+        ver++;
+        return;
+      }
       // A document that is open, or one in a frame that has finished loading, is replaced by what is written.
       if (this._buf !== undefined || this !== document) {
         if (this._buf === undefined) this.open();
@@ -2472,16 +2657,34 @@
     for (const el of pictures) if (N.image(el[ID])[0]) awaited.add(el);
     N.settleImages();
     checkImages();
-    document.readyState = 'complete';
-    dispatch(document, new Event('readystatechange'));
-    const body = document.body;
-    if (typeof g.onload !== 'function' && body) {
-      const src = N.getAttr(body[ID], 'onload');
-      if (src !== null) { try { g.onload = new Function('event', src); } catch (e) { report(e); } }
+    // The page is there when its frames are; one that never ends does not hold it up for ever.
+    let left = 1, done = false;
+    const complete = () => {
+      if (done) return;
+      done = true;
+      document.readyState = 'complete';
+      dispatch(document, new Event('readystatechange'));
+      const body = document.body;
+      if (typeof g.onload !== 'function' && body) {
+        const src = N.getAttr(body[ID], 'onload');
+        if (src !== null) { try { g.onload = new Function('event', src); } catch (e) { report(e); } }
+      }
+      dispatch(g, new Event('load'));
+      dispatch(g, new Event('pageshow'));
+    };
+    const one = () => { if (--left === 0) complete(); };
+    for (const f of N.query(0, 'iframe, object', false) || []) {
+      const el = wrap(f);
+      if (el._ran) continue;
+      def(el, '_ran', true);
+      left++;
+      try {
+        const d = frameDocument(el), told = () => { if (d || el.localName === 'iframe') dispatch(el, new Event('load')); one(); };
+        if (d) whenRead(d, told); else told();
+      } catch (e) { report(e); one(); }
     }
-    for (const f of N.query(0, 'iframe, object', false) || []) { const el = wrap(f); if (!el._ran) { def(el, '_ran', true); try { if (el.contentDocument || el.localName === 'iframe') dispatch(el, new Event('load')); } catch (e) { report(e); } } }
-    dispatch(g, new Event('load'));
-    dispatch(g, new Event('pageshow'));
+    one();
+    if (!done) addTimer(complete, 10000, [], false);
   };
   let href = N.env('url');
   const loc = urlParts(href);
@@ -4541,4 +4744,23 @@
       g.Intl[name] = f;
     }
   }
+  // What the window of a frame starts with: everything here that the language does not bring itself.
+  for (const k of Object.getOwnPropertyNames(g)) if (!k.startsWith('__')) platform.push([k, Object.getOwnPropertyDescriptor(g, k)]);
+  // Elements can be named as if they were variables: by id, or some by name. That is looked at last.
+  function nameWindow(view, doc) {
+    const find = (k) => {
+      if (typeof k !== 'string' || k === '' || k.startsWith('__')) return undefined;
+      const q = k.replace(/["\\\n]/g, '\\$&');
+      const r = N.query(doc[ID], '[id="' + q + '"], iframe[name="' + q + '"], form[name="' + q + '"], img[name="' + q + '"], embed[name="' + q + '"], object[name="' + q + '"]', true);
+      if (!r || !r.length) return undefined;
+      const el = wrap(r[0]);
+      return el.localName === 'iframe' && el.getAttribute('name') === k ? el.contentWindow : el;
+    };
+    const base = Object.getPrototypeOf(view);
+    Object.setPrototypeOf(view, new Proxy(Object.create(base), {
+      has(t, k) { return k in t || find(k) !== undefined; },
+      get(t, k, r) { return k in t ? Reflect.get(t, k, r) : find(k); },
+    }));
+  }
+  nameWindow(g, document);
 })(globalThis);

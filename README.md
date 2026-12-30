@@ -13,11 +13,11 @@
 [![HTML5test: 262/555](https://img.shields.io/badge/HTML5test-262%2F555-yellow)](#podium)
 [![install size: 13.1 MB](https://img.shields.io/badge/install%20size-13.1%20MB-informational)](#podium)
 
-[![lines of code: 33,746](https://img.shields.io/badge/lines%20of%20code-33%2C746-informational)](https://github.com/marksmayo/browser)
-[![Rust: 28,163](https://img.shields.io/badge/Rust-28%2C163-dea584?logo=rust&logoColor=white)](https://github.com/marksmayo/browser/search?l=Rust)
-[![JavaScript: 4,415](https://img.shields.io/badge/JavaScript-4%2C415-f1e05a?logo=javascript&logoColor=white)](https://github.com/marksmayo/browser/search?l=JavaScript)
-[![Python: 1,043](https://img.shields.io/badge/Python-1%2C043-3572a5?logo=python&logoColor=white)](https://github.com/marksmayo/browser/search?l=Python)
-[![YAML: 122](https://img.shields.io/badge/YAML-122-cb171e?logo=yaml&logoColor=white)](https://github.com/marksmayo/browser/search?l=YAML)
+[![lines of code: 34,395](https://img.shields.io/badge/lines%20of%20code-34%2C395-informational)](https://github.com/marksmayo/browser)
+[![Rust: 28,369](https://img.shields.io/badge/Rust-28%2C369-dea584?logo=rust&logoColor=white)](https://github.com/marksmayo/browser/search?l=Rust)
+[![JavaScript: 4,624](https://img.shields.io/badge/JavaScript-4%2C624-f1e05a?logo=javascript&logoColor=white)](https://github.com/marksmayo/browser/search?l=JavaScript)
+[![Python: 1,252](https://img.shields.io/badge/Python-1%2C252-3572a5?logo=python&logoColor=white)](https://github.com/marksmayo/browser/search?l=Python)
+[![YAML: 147](https://img.shields.io/badge/YAML-147-cb171e?logo=yaml&logoColor=white)](https://github.com/marksmayo/browser/search?l=YAML)
 [![CSS: 3](https://img.shields.io/badge/CSS-3-663399?logo=css&logoColor=white)](https://github.com/marksmayo/browser/search?l=CSS)
 <!-- badges:end -->
 
@@ -49,51 +49,51 @@ Standings are ordered by golds, then silvers, then bronzes.
 
 Ranked on results from the CI run (Linux, Windows, macOS; averaged where an event ran on more than one system). Lower is better for time, memory and size; higher is better for scores.
 
-| Event | 🥇 Gold | 🥈 Silver | 🥉 Bronze | 4th |
-|---|---|---|---|---|
+| Event | browser (ours) | Chrome | Firefox | Edge |
+|---|---:|---:|---:|---:|
 | **Speed** | | | | |
-| Launch to pixels: blank page | browser (ours) (19 ms) | Chrome (1147 ms) | Firefox (1549 ms) | Edge (1716 ms) |
-| Launch to pixels: long article | browser (ours) (33 ms) | Chrome (1287 ms) | Firefox (1759 ms) | Edge (1879 ms) |
-| Launch to pixels: 1,500-row table | browser (ours) (72 ms) | Chrome (1319 ms) | Firefox (1616 ms) | Edge (2050 ms) |
-| Launch to pixels: 600 floats | browser (ours) (25 ms) | Chrome (1154 ms) | Firefox (1297 ms) | Edge (1737 ms) |
-| Launch to pixels: deeply nested boxes | browser (ours) (23 ms) | Chrome (1117 ms) | Firefox (1207 ms) | Edge (1929 ms) |
-| Launch to pixels: 55,000-node document | browser (ours) (130 ms) | Chrome (1454 ms) | Firefox (1475 ms) | Edge (2142 ms) |
-| Launch to pixels: 3,000 rows built by JavaScript | browser (ours) (513 ms) | Chrome (1170 ms) | Firefox (1516 ms) | Edge (1798 ms) |
-| Launch to pixels: 1,500 style rules on 4,000 elements | browser (ours) (113 ms) | Chrome (1209 ms) | Firefox (1600 ms) | Edge (2001 ms) |
-| Launch to pixels: 1,500 overlapping positioned boxes | browser (ours) (30 ms) | Chrome (1245 ms) | Firefox (1365 ms) | Edge (1911 ms) |
-| Launch to pixels: 18,000 inline spans and links | browser (ours) (99 ms) | Chrome (1320 ms) | Firefox (1419 ms) | Edge (2239 ms) |
-| Launch to pixels: 200 PNG images | browser (ours) (36 ms) | Firefox (1123 ms) | Chrome (1150 ms) | Edge (1778 ms) |
-| Launch to pixels: 1,200 form controls | browser (ours) (28 ms) | Chrome (1171 ms) | Firefox (1638 ms) | Edge (1944 ms) |
-| Launch to pixels: JavaScript computation (sieve, sort, strings, JSON) | browser (ours) (761 ms) | Chrome (1368 ms) | Firefox (1526 ms) | Edge (1770 ms) |
-| Launch to pixels: DOM queries and updates from JavaScript | browser (ours) (388 ms) | Chrome (1209 ms) | Firefox (1274 ms) | Edge (1846 ms) |
+| Launch to pixels: blank page | 🥇 19 ms | 🥈 1147 ms | 🥉 1549 ms | 1716 ms |
+| Launch to pixels: long article | 🥇 33 ms | 🥈 1287 ms | 🥉 1759 ms | 1879 ms |
+| Launch to pixels: 1,500-row table | 🥇 72 ms | 🥈 1319 ms | 🥉 1616 ms | 2050 ms |
+| Launch to pixels: 600 floats | 🥇 25 ms | 🥈 1154 ms | 🥉 1297 ms | 1737 ms |
+| Launch to pixels: deeply nested boxes | 🥇 23 ms | 🥈 1117 ms | 🥉 1207 ms | 1929 ms |
+| Launch to pixels: 55,000-node document | 🥇 130 ms | 🥈 1454 ms | 🥉 1475 ms | 2142 ms |
+| Launch to pixels: 3,000 rows built by JavaScript | 🥇 513 ms | 🥈 1170 ms | 🥉 1516 ms | 1798 ms |
+| Launch to pixels: 1,500 style rules on 4,000 elements | 🥇 113 ms | 🥈 1209 ms | 🥉 1600 ms | 2001 ms |
+| Launch to pixels: 1,500 overlapping positioned boxes | 🥇 30 ms | 🥈 1245 ms | 🥉 1365 ms | 1911 ms |
+| Launch to pixels: 18,000 inline spans and links | 🥇 99 ms | 🥈 1320 ms | 🥉 1419 ms | 2239 ms |
+| Launch to pixels: 200 PNG images | 🥇 36 ms | 🥉 1150 ms | 🥈 1123 ms | 1778 ms |
+| Launch to pixels: 1,200 form controls | 🥇 28 ms | 🥈 1171 ms | 🥉 1638 ms | 1944 ms |
+| Launch to pixels: JavaScript computation (sieve, sort, strings, JSON) | 🥇 761 ms | 🥈 1368 ms | 🥉 1526 ms | 1770 ms |
+| Launch to pixels: DOM queries and updates from JavaScript | 🥇 388 ms | 🥈 1209 ms | 🥉 1274 ms | 1846 ms |
 | **Memory** | | | | |
-| Peak memory: blank page | browser (ours) (8 MB) | Chrome (168 MB) | Firefox (193 MB) | Edge (235 MB) |
-| Peak memory: long article | browser (ours) (19 MB) | Chrome (189 MB) | Firefox (206 MB) | Edge (262 MB) |
-| Peak memory: 1,500-row table | browser (ours) (37 MB) | Firefox (207 MB) | Chrome (287 MB) | Edge (374 MB) |
-| Peak memory: 600 floats | browser (ours) (18 MB) | Chrome (179 MB) | Firefox (228 MB) | Edge (256 MB) |
-| Peak memory: deeply nested boxes | browser (ours) (15 MB) | Chrome (179 MB) | Firefox (218 MB) | Edge (255 MB) |
-| Peak memory: 55,000-node document | browser (ours) (82 MB) | Chrome (247 MB) | Firefox (263 MB) | Edge (319 MB) |
-| Peak memory: 3,000 rows built by JavaScript | browser (ours) (61 MB) | Firefox (203 MB) | Chrome (215 MB) | Edge (291 MB) |
-| Peak memory: 1,500 style rules on 4,000 elements | browser (ours) (47 MB) | Chrome (221 MB) | Firefox (230 MB) | Edge (297 MB) |
-| Peak memory: 1,500 overlapping positioned boxes | browser (ours) (16 MB) | Chrome (186 MB) | Firefox (224 MB) | Edge (261 MB) |
-| Peak memory: 18,000 inline spans and links | browser (ours) (69 MB) | Chrome (231 MB) | Firefox (235 MB) | Edge (304 MB) |
-| Peak memory: 200 PNG images | browser (ours) (15 MB) | Chrome (177 MB) | Firefox (224 MB) | Edge (258 MB) |
-| Peak memory: 1,200 form controls | browser (ours) (20 MB) | Chrome (190 MB) | Firefox (204 MB) | Edge (269 MB) |
-| Peak memory: JavaScript computation (sieve, sort, strings, JSON) | browser (ours) (40 MB) | Chrome (172 MB) | Firefox (209 MB) | Edge (249 MB) |
-| Peak memory: DOM queries and updates from JavaScript | browser (ours) (43 MB) | Chrome (192 MB) | Firefox (227 MB) | Edge (267 MB) |
+| Peak memory: blank page | 🥇 8 MB | 🥈 168 MB | 🥉 193 MB | 235 MB |
+| Peak memory: long article | 🥇 19 MB | 🥈 189 MB | 🥉 206 MB | 262 MB |
+| Peak memory: 1,500-row table | 🥇 37 MB | 🥉 287 MB | 🥈 207 MB | 374 MB |
+| Peak memory: 600 floats | 🥇 18 MB | 🥈 179 MB | 🥉 228 MB | 256 MB |
+| Peak memory: deeply nested boxes | 🥇 15 MB | 🥈 179 MB | 🥉 218 MB | 255 MB |
+| Peak memory: 55,000-node document | 🥇 82 MB | 🥈 247 MB | 🥉 263 MB | 319 MB |
+| Peak memory: 3,000 rows built by JavaScript | 🥇 61 MB | 🥉 215 MB | 🥈 203 MB | 291 MB |
+| Peak memory: 1,500 style rules on 4,000 elements | 🥇 47 MB | 🥈 221 MB | 🥉 230 MB | 297 MB |
+| Peak memory: 1,500 overlapping positioned boxes | 🥇 16 MB | 🥈 186 MB | 🥉 224 MB | 261 MB |
+| Peak memory: 18,000 inline spans and links | 🥇 69 MB | 🥈 231 MB | 🥉 235 MB | 304 MB |
+| Peak memory: 200 PNG images | 🥇 15 MB | 🥈 177 MB | 🥉 224 MB | 258 MB |
+| Peak memory: 1,200 form controls | 🥇 20 MB | 🥈 190 MB | 🥉 204 MB | 269 MB |
+| Peak memory: JavaScript computation (sieve, sort, strings, JSON) | 🥇 40 MB | 🥈 172 MB | 🥉 209 MB | 249 MB |
+| Peak memory: DOM queries and updates from JavaScript | 🥇 43 MB | 🥈 192 MB | 🥉 227 MB | 267 MB |
 | **Footprint** | | | | |
-| Install size | browser (ours) (13.1 MB) | Firefox (401.7 MB) | Chrome (578.8 MB) | Edge (938.0 MB) |
-| Processes started to show one page | browser (ours) (1) | Firefox (6) | Chrome (12) | Edge (15) |
-| CPU time to show the 55,000-node document | browser (ours) (126 ms) | Chrome (1845 ms) | Firefox (2108 ms) | Edge (2780 ms) |
-| Disk written by a first run (new profile) | browser (ours) (0.0 MB) | Chrome (2.9 MB) | Edge (5.5 MB) | Firefox (14.1 MB) |
+| Install size | 🥇 13.1 MB | 🥉 578.8 MB | 🥈 401.7 MB | 938.0 MB |
+| Processes started to show one page | 🥇 1 | 🥉 12 | 🥈 6 | 15 |
+| CPU time to show the 55,000-node document | 🥇 126 ms | 🥈 1845 ms | 🥉 2108 ms | 2780 ms |
+| Disk written by a first run (new profile) | 🥇 0.0 MB | 🥈 2.9 MB | 14.1 MB | 🥉 5.5 MB |
 | **Conformance** | | | | |
-| Acid3 score (out of 100) | browser (ours) (100) | Chrome (96), Firefox (96), Edge (96) |  |  |
-| HTML5test score (out of 555) | Chrome (521), Edge (521) |  | Firefox (513) | browser (ours) (262) |
-| CSS3 Test (percent of CSS features recognised) | Chrome (73%), Edge (73%) |  | Firefox (68%) | browser (ours) (no result) |
-| Web Platform Tests: DOM subset (subtests passed) | Chrome (13763), Firefox (13763), Edge (13763) |  |  | browser (ours) (2658) |
-| Web Platform Tests: WebRTC subset (subtests passed) | Firefox (265) | Chrome (220), Edge (220) |  | browser (ours) (no result) |
-| Octane 2.0 JavaScript score | Chrome (51188) | Edge (49937) | Firefox (38129) | browser (ours) (no result) |
-| Speedometer 3.1 (runs per minute) | Chrome (18.6) | Edge (15.0) | Firefox (12.3) | browser (ours) (no result) |
+| Acid3 score (out of 100) | 🥇 100 | 🥈 96 | 🥈 96 | 🥈 96 |
+| HTML5test score (out of 555) | 262 | 🥇 521 | 🥉 513 | 🥇 521 |
+| CSS3 Test (percent of CSS features recognised) | no result | 🥇 73% | 🥉 68% | 🥇 73% |
+| Web Platform Tests: DOM subset (subtests passed) | 2658 | 🥇 13763 | 🥇 13763 | 🥇 13763 |
+| Web Platform Tests: WebRTC subset (subtests passed) | no result | 🥈 220 | 🥇 265 | 🥈 220 |
+| Octane 2.0 JavaScript score | no result | 🥇 51188 | 🥉 38129 | 🥈 49937 |
+| Speedometer 3.1 (runs per minute) | no result | 🥇 18.6 | 🥉 12.3 | 🥈 15.0 |
 
 ### Feature events
 

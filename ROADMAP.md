@@ -57,7 +57,7 @@ password-manager content script) plus per-API unit tests.
 ### JavaScript and DOM
 - Each tab's page runs on its own thread, so the window never waits for a page. Left: stopping a
   load that is under way (a new address waits for the running script to finish), `wheel`, touch and
-  drag events, frames having their own timers.
+  drag events.
 - Done: requests by scripts, added scripts and added images load while the page goes on. Left: a
   module's imports are fetched one after another, on the page's thread; streaming response bodies.
 - Wrapper objects and removed nodes are never freed: add collection for both.
@@ -76,8 +76,8 @@ password-manager content script) plus per-API unit tests.
 - `vendor/boa_ast` is Boa's syntax tree with one fix (`this` in nested arrow functions): send it
   upstream and drop the copy.
 - A JIT compiler is a medal-table event we do not plan to win soon; see Speed above.
-- Frames: each frame should get its own global object; frames should be drawn. Until then frames
-  of other origins neither run nor can be read.
+- Frames: done are a world of its own for each frame of the page's origin (globals, modules, timers,
+  location, history, messages). Left: drawing them, and running frames of other origins.
 - Forms (`src/interact.rs`): done are typing, selection, clipboard, undo, lists, focus by mouse and
   Tab, validation, and sending by GET and POST. Left: `contenteditable`, date, colour and file
   pickers, sliders, input methods for composed text, messages for invalid fields, a blinking caret.
@@ -154,8 +154,10 @@ password-manager content script) plus per-API unit tests.
 ## 5. Benchmarks and conformance tracking
 - Running in CI now: launch-to-pixels on 14 pages, peak memory, install size, process count, CPU
   time, first-run disk use; Acid1 to Acid3; HTML5test; CSS3 Test; Octane 2.0; Speedometer 3.1;
+  JetStream 3; MotionMark 1.3.2; the hundred most popular sites visited in a row (weekly);
   fixed subsets of Web Platform Tests for DOM and WebRTC.
-- To add: JetStream 3, MotionMark 1.3 (needs stable frame pacing on the runner), a WebGL
+- A score of our own needs, for MotionMark, frames that are drawn; for JetStream 3, WebAssembly.
+- To add: a WebGL
   conformance subset (Khronos suite with `include=`), the ECMAScript compatibility tables,
   test262 run against the engine directly, larger Web Platform Test subsets per area (CSS,
   HTML, fetch), scrolling and interaction latency once the window runs scripts, energy use.

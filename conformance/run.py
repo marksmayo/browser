@@ -37,6 +37,11 @@ TESTS = {
                "target": "higher is better"},
     "speedometer": {"url": "https://browserbench.org/Speedometer3.1/?startAutomatically&iterationCount=3", "kind": "suite", "selector": "#result-number",
                     "regex": r"^\s*(\d+(?:\.\d+)?)\s*$", "timeout": 600, "target": "runs per minute, higher is better"},
+    "jetstream": {"url": "https://browserbench.org/JetStream3.0/?startAutomatically=true", "kind": "suite", "selector": "#result-summary .score",
+                  "regex": r"^\s*(\d+(?:\.\d+)?)", "timeout": 1500, "target": "higher is better"},
+    # "start" is run once the page has loaded, for suites that wait for a click.
+    "motionmark": {"url": "https://browserbench.org/MotionMark1.3.2/", "kind": "suite", "selector": "#results .score", "start": "benchmarkController.startBenchmark()",
+                   "regex": r"^\s*(\d+(?:\.\d+)?)\s*@", "timeout": 900, "target": "higher is better"},
     # Web Platform Tests: the number of subtests passed across a fixed set of test files.
     "wpt-webrtc": {"urls": [f"https://wpt.live/webrtc/{t}.html" for t in (
                        "RTCPeerConnection-constructor", "RTCPeerConnection-createDataChannel", "RTCPeerConnection-createOffer",
@@ -78,6 +83,9 @@ def reference_suite(d, spec):
     for url in suite_urls(spec):
         d.get("about:blank")
         d.get(url)
+        if "start" in spec:
+            time.sleep(3)  # it measures the frame rate first
+            d.execute_script(spec["start"])
         last, stable, value = None, 0, None
         end = time.time() + spec["timeout"]
         while time.time() < end:
@@ -296,7 +304,7 @@ def main():
         "Acid1 and Acid2 are scored as the share of pixels matching Chrome's rendering of the same page "
         "(so Chrome is 100% by definition; text anti-aliasing accounts for the last fraction of a percent). "
         "Acid3 and HTML5test report their own scores and need JavaScript. The other rows are public suites "
-        "(CSS3 Test, Octane 2.0, Speedometer 3.1) and fixed sets of Web Platform Tests, read from the page; "
+        "(CSS3 Test, Octane 2.0, Speedometer 3.1, JetStream 3, MotionMark 1.3.2) and fixed sets of Web Platform Tests, read from the page; "
         "n/a means the browser produced no result.",
         "",
     ]

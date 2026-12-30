@@ -29,6 +29,7 @@ mod socket;
 mod style;
 mod tabhost;
 mod vector;
+mod visit;
 mod webfont;
 #[cfg(test)]
 mod tests;
@@ -51,6 +52,8 @@ Options:
   --eval=CODE           Evaluate JavaScript once the page has loaded and print the result
   --no-script           Do not run the page's scripts
   --console             Print console output and script errors to stderr
+  --visit=FILE          Load every address in a file, one after another, and print a line of JSON for each
+                        (with --screenshot=DIR, also a picture of each in that directory)
   --query=SELECTOR      Print the text of the first element matching a CSS selector and exit
   --timing              Print per-phase timings as JSON on stderr
   --hold-ms=N           Stay alive N ms after rendering (for memory measurement)
@@ -96,7 +99,7 @@ fn write_png(path: &str, canvas: &paint::Canvas) -> Result<(), String> {
 
 fn main() {
     // Pages nest deeply: without a window they need the room the window's page threads have.
-    let headless = std::env::args().any(|a| ["--screenshot", "--dump-text", "--dump-layout", "--query", "--eval"].iter().any(|h| a.starts_with(h)));
+    let headless = std::env::args().any(|a| ["--screenshot", "--dump-text", "--dump-layout", "--query", "--eval", "--visit"].iter().any(|h| a.starts_with(h)));
     if !headless {
         return run();
     }
@@ -119,6 +122,7 @@ fn run() {
     let mut target: Option<String> = None;
     let mut hold_ms = 0u64;
     let mut query: Option<String> = None;
+    let mut visit: Option<String> = None;
     let mut window_shot: Option<String> = None;
     let mut targets: Vec<String> = Vec::new();
     let mut session_exts: Vec<String> = Vec::new();
@@ -181,6 +185,8 @@ fn run() {
             dump_text = true;
         } else if let Some(v) = value("--query") {
             query = Some(v);
+        } else if let Some(v) = value("--visit") {
+            visit = Some(v);
         } else if let Some(v) = value("--eval") {
             *js::EVAL.lock().unwrap() = Some(v);
         } else if a == "--no-script" {
@@ -237,13 +243,23 @@ fn run() {
     }
 
     let has_eval = js::EVAL.lock().map(|e| e.is_some()).unwrap_or(false);
-    if screenshot.is_none() && !dump_text && !dump_layout && query.is_none() && !has_eval {
+    if screenshot.is_none() && !dump_text && !dump_layout && query.is_none() && visit.is_none() && !has_eval {
         cookies::PERSIST.store(true, std::sync::atomic::Ordering::Relaxed);
         shell::run(url, size);
         cookies::flush();
         return;
     }
 
+    if let Some(path) = &visit {
+        match std::fs::read_to_string(path) {
+            Ok(list) => visit::run(&list, screenshot.as_deref(), size),
+            Err(e) => {
+                eprintln!("error: {path}: {e}");
+                std::process::exit(1);
+            }
+        }
+        return;
+    }
     css::set_device_scale(scale);
     let mut fonts = font::Fonts::new();
     let mut net = net::Net::default();

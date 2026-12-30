@@ -1,0 +1,72 @@
+//! `--visit=FILE`: load a list of addresses one after another in one process, the way somebody
+//! browsing would, and report on each as a line of JSON. `bench/sites.py` reads it.
+
+use crate::font::Fonts;
+use crate::layout::{FragKind, Kind, LBox};
+use crate::net::Net;
+use crate::page::Page;
+use crate::paint::Canvas;
+use std::io::Write;
+use std::time::{Duration, Instant};
+use url::Url;
+
+/// Does anything show: a word, a picture, a control?
+fn shows(b: &LBox) -> bool {
+    matches!(b.kind, Kind::Replaced(_)) && b.w * b.h > 0.0
+        || b.lines.iter().flat_map(|l| &l.frags).any(|f| match &f.kind {
+            FragKind::Text { text, .. } => !text.trim().is_empty(),
+            FragKind::Atomic(a) => shows(a),
+            _ => false,
+        })
+        || b.children.iter().any(shows)
+}
+
+pub fn run(list: &str, shots: Option<&str>, size: (u32, u32)) {
+    let (vw, vh) = (size.0 as f32, size.1 as f32);
+    let mut net = Net::default();
+    let mut fonts = Fonts::new();
+    for (i, line) in list.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')).enumerate() {
+        let start = Instant::now();
+        let asked = crate::to_url(line);
+        let mut url: Url = asked.clone();
+        let (mut hops, mut page);
+        hops = 0;
+        loop {
+            if matches!(url.scheme(), "http" | "https") {
+                net.warm = crate::net::prefetch(&url, false);
+            }
+            page = Page::load_live(&url, &mut net, &mut fonts, vw, vh);
+            net.warm.clear();
+            page.layout(&mut net, &mut fonts, vw, vh);
+            // Some sites answer with a page that sends the visitor on by script; until then it is not there.
+            while page.pending_nav.is_none() && !page.root.as_ref().is_some_and(shows) && start.elapsed() < Duration::from_secs(20) {
+                match page.pump(&mut net, &mut fonts, 0.0, vw, vh) {
+                    (_, Some(next)) => std::thread::sleep(next.clamp(Duration::from_millis(1), Duration::from_millis(50))),
+                    (_, None) => break,
+                }
+                page.layout(&mut net, &mut fonts, vw, vh);
+            }
+            match page.pending_nav.take() {
+                Some((next, _)) if hops < 5 && next != url => {
+                    hops += 1;
+                    url = next;
+                }
+                _ => break,
+            }
+        }
+        let mut canvas = Canvas::new(size.0 as usize, size.1 as usize);
+        page.paint(&mut canvas, &mut fonts, 0.0, 0.0);
+        let ms = start.elapsed().as_secs_f64() * 1000.0;
+        let error = match (&page.failed, page.status) {
+            (Some(e), _) => Some(e.clone()),
+            (None, s) if s >= 400 => Some(format!("HTTP {s}")),
+            _ if !page.root.as_ref().is_some_and(shows) => Some("blank page".to_string()),
+            _ => None,
+        };
+        if let Some(dir) = shots {
+            let _ = crate::write_png(&format!("{dir}/{i:03}.png"), &canvas);
+        }
+        println!("{}", serde_json::json!({ "site": line, "ms": ms.round(), "error": error, "title": page.title, "url": page.url.as_str() }));
+        let _ = std::io::stdout().flush();
+    }
+}

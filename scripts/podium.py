@@ -4,6 +4,7 @@
 Inputs
   results/bench-<os>.json    written by bench/run.py (one per operating system)
   results/conformance.json   written by conformance/run.py
+  results/sites.json         written by bench/sites.py
   features/features.json     hand-curated feature events
 
 Measured events are ranked: gold, silver and bronze go to the best three
@@ -102,6 +103,26 @@ def measured_events():
             events.append({"group": "Footprint", "event": "CPU time to show the 55,000-node document", "values": mean_over_os(big("cpu_ms", 1)), "fmt": "{:.0f} ms", "higher": False})
             events.append({"group": "Footprint", "event": "Disk written by a first run (new profile)", "values": mean_over_os(big("disk", 1048576), zero_ok=True), "fmt": "{:.1f} MB", "higher": False})
 
+    sites = load(ROOT / "results" / "sites.json")
+    if sites:
+        n = len(sites["sites"])
+        tours = {b: sites["browsers"].get(b) for b in BROWSERS}
+        good = {b: [not r["error"] for r in t] if t else None for b, t in tours.items()}
+
+        def longest(flags):
+            best = run = 0
+            for ok in flags:
+                run = run + 1 if ok else 0
+                best = max(best, run)
+            return best
+        events.append({"group": "Popular sites", "event": f"Sites loaded without an error (of the {n} most popular)", "values": {b: sum(g) if g else None for b, g in good.items()}, "fmt": "{:.0f}", "higher": True})
+        events.append({"group": "Popular sites", "event": "Most sites in a row without an error", "values": {b: longest(g) if g else None for b, g in good.items()}, "fmt": "{:.0f}", "higher": True})
+        # Compared over the sites that every browser loaded, so that failing fast gains nothing.
+        both = [i for i in range(n) if all(g[i] for g in good.values() if g)]
+        if both:
+            middle = {b: statistics.median(t[i]["ms"] for i in both) / 1000 if t else None for b, t in tours.items()}
+            events.append({"group": "Popular sites", "event": f"Median time to load a site ({len(both)} that all of them loaded)", "values": middle, "fmt": "{:.1f} s", "higher": False})
+
     conf = load(ROOT / "results" / "conformance.json")
     passed = []
     if conf:
@@ -118,6 +139,8 @@ def measured_events():
             ("wpt-webrtc", "Web Platform Tests: WebRTC subset (subtests passed)", "{:.0f}"),
             ("octane", "Octane 2.0 JavaScript score", "{:.0f}"),
             ("speedometer", "Speedometer 3.1 (runs per minute)", "{:.1f}"),
+            ("jetstream", "JetStream 3 (JavaScript and WebAssembly)", "{:.1f}"),
+            ("motionmark", "MotionMark 1.3.2 (animation)", "{:.1f}"),
         ):
             row = conf.get(test)
             if row and any(row.get(b) for b in BROWSERS):
@@ -147,17 +170,21 @@ def main():
     group = None
     for e in events:
         places = rank(e["values"], e["higher"])
-        cells = {1: [], 2: [], 3: [], 4: []}
-        for b, p in places.items():
-            cells[min(p, 4)].append(f"{NAME[b]} ({e['fmt'].format(e['values'][b])})")
+        cells = []
+        for b in BROWSERS:
+            p = places.get(b)
+            if p is None:
+                cells.append(e.get("unplaced", "no result"))
+                continue
+            value = e["fmt"].format(e["values"][b])
             if p <= 3:
                 tally[b][p - 1] += 1
-        unplaced = [NAME[b] for b in BROWSERS if b not in places]
-        fourth = ", ".join(cells[4] + [f"{n} ({e.get('unplaced', 'no result')})" for n in unplaced])
+                value = f"{MEDALS[p - 1]} {value}"
+            cells.append(value)
         if e["group"] != group:
             group = e["group"]
             rows.append(f"| **{group}** | | | | |")
-        rows.append(f"| {e['event']} | " + " | ".join(", ".join(cells[p]) for p in (1, 2, 3)) + f" | {fourth} |")
+        rows.append(f"| {e['event']} | " + " | ".join(cells) + " |")
 
     feature_rows = []
     ticked = 0
@@ -218,11 +245,27 @@ def main():
             f"Ranked on results from the CI run ({systems}; averaged where an event ran on more than one system). "
             "Lower is better for time, memory and size; higher is better for scores.",
             "",
-            f"| Event | {GOLD} Gold | {SILVER} Silver | {BRONZE} Bronze | 4th |",
-            "|---|---|---|---|---|",
+            "| Event | " + " | ".join(NAME[b] for b in BROWSERS) + " |",
+            "|---|" + "---:|" * len(BROWSERS),
         ]
         out += rows
         out.append("")
+    sites = load(ROOT / "results" / "sites.json")
+    if sites:
+        def picture(name, alt):
+            return [f'<picture><source media="(prefers-color-scheme: dark)" srcset="docs/{name}-dark.svg"><img alt="{alt}" src="docs/{name}-light.svg"></picture>', ""]
+        out += ["### Popular sites", ""]
+        out += picture("sites-row", "Time gone by after each of the most popular sites, visited in a row, for each browser")
+        out += picture("sites-within", "How many of the most popular sites each browser has loaded within a number of seconds")
+        failed = [f"{s} ({r['error']})" for s, r in zip(sites["sites"], sites["browsers"]["ours"]) if r["error"]]
+        out += [
+            "Each browser visits the sites of `bench/sites.txt` one after another in one session. A site has loaded without error if its server "
+            "answered with a page rather than an error and something shows on it. These are live sites reached from a data centre, some of which "
+            "turn robots away, so results move a little from run to run.",
+            "",
+        ]
+        if failed:
+            out += [f"<details><summary>Sites that failed in ours ({len(failed)})</summary>", "", ", ".join(failed), "", "</details>", ""]
     out += [
         "### Feature events",
         "",
