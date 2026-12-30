@@ -7,3 +7,5 @@ __pycache__/
 /bench/pages/
 /conformance/results/
 
+!assets/*.png
+!docs/logos/*.png
