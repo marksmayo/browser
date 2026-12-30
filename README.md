@@ -11,16 +11,16 @@ repository. It runs on Windows, macOS and Linux as a single small executable.
 ## Podium
 
 <table>
-<tr><td align="center" valign="bottom"><br><br>🥈<br><b>Edge</b><br>62 gold, 7 silver, 1 bronze</td><td align="center" valign="bottom">🥇<br><b>Chrome</b><br>63 gold, 32 silver, 5 bronze<br><br></td><td align="center" valign="bottom"><br><br><br>🥉<br><b>Firefox</b><br>59 gold, 11 silver, 30 bronze</td></tr>
+<tr><td align="center" valign="bottom"><br><br>🥈<br><b>Edge</b><br>61 gold, 7 silver, 1 bronze</td><td align="center" valign="bottom">🥇<br><b>Chrome</b><br>62 gold, 32 silver, 5 bronze<br><br></td><td align="center" valign="bottom"><br><br><br>🥉<br><b>Firefox</b><br>58 gold, 11 silver, 30 bronze</td></tr>
 <tr><td align="center">2nd</td><td align="center">1st</td><td align="center">3rd</td></tr>
 </table>
 
 | Place | Browser | 🥇 Gold | 🥈 Silver | 🥉 Bronze | Total |
 |---:|---|---:|---:|---:|---:|
-| 1 | Chrome | 63 | 32 | 5 | 100 |
-| 2 | Edge | 62 | 7 | 1 | 70 |
-| 3 | Firefox | 59 | 11 | 30 | 100 |
-| 4 | browser (ours) | 40 | 17 | 0 | 57 |
+| 1 | Chrome | 62 | 32 | 5 | 99 |
+| 2 | Edge | 61 | 7 | 1 | 69 |
+| 3 | Firefox | 58 | 11 | 30 | 99 |
+| 4 | browser (ours) | 40 | 28 | 0 | 68 |
 
 Standings are ordered by golds, then silvers, then bronzes.
 
@@ -92,22 +92,22 @@ Ranked on results from the CI run (Linux, Windows, macOS; averaged where an even
 | Tables | 🥈 | 🥇 | 🥇 | 🥇 | Auto layout with col/rowspan; no collapsed borders |
 | Generated content (::before, ::after) | 🥈 | 🥇 | 🥇 | 🥇 | No counters |
 | Media queries | 🥈 | 🥇 | 🥇 | 🥇 | Width, height, orientation and colour features, tested when the page loads; not re-tested on resize |
-| Flexbox |  | 🥇 | 🥇 | 🥇 |  |
-| Grid |  | 🥇 | 🥇 | 🥇 |  |
+| Flexbox | 🥈 | 🥇 | 🥇 | 🥇 | Ours: rows, columns, wrapping, alignment, gaps and flexible sizes; not yet checked against the flexbox test suite |
+| Grid | 🥈 | 🥇 | 🥇 | 🥇 | Ours: explicit tracks, placement by line and automatic placement; no named areas or subgrid |
 | Web fonts (@font-face) |  | 🥇 | 🥇 | 🥇 |  |
-| Rounded corners, shadows, gradients |  | 🥇 | 🥇 | 🥇 |  |
-| Transforms, transitions, animations |  | 🥇 | 🥇 | 🥇 |  |
-| Custom properties and calc() |  | 🥇 | 🥇 | 🥇 |  |
+| Rounded corners, shadows, gradients | 🥈 | 🥇 | 🥇 | 🥇 | Ours: all three are drawn; conic gradients are drawn as radial ones |
+| Transforms, transitions, animations | 🥈 | 🥇 | 🥇 | 🥇 | Ours: translations only; other transforms, transitions and animations are accepted and not applied |
+| Custom properties and calc() | 🥈 | 🥇 | 🥇 | 🥇 | Ours: var(), fallbacks, calc(), min(), max() and clamp(); no registered properties (@property) |
 | CSS Object Model (styleSheets, insertRule, getComputedStyle) | 🥈 | 🥇 | 🥇 | 🥇 | Ours: rules can be read, inserted and deleted; computed values for the properties the engine supports |
 | Multi-column layout |  | 🥇 | 🥇 | 🥇 |  |
-| Sticky positioning |  | 🥇 | 🥇 | 🥇 |  |
-| Filters, blend modes and masks |  | 🥇 | 🥇 | 🥇 |  |
+| Sticky positioning | 🥈 | 🥇 | 🥇 | 🥇 | Ours: boxes stick while scrolling; clicks do not yet follow a stuck box |
+| Filters, blend modes and masks | 🥈 | 🥇 | 🥇 | 🥇 | Ours: image masks, clip and clip-path: inset(); no filters, backdrop filters or blend modes |
 | Print and paged media |  | 🥇 | 🥇 | 🥇 |  |
 | **Text** | | | | | |
 | Complex shaping, bidirectional text, font fallback |  | 🥇 | 🥇 | 🥇 |  |
 | **Scripting** | | | | | |
 | JavaScript JIT compiler |  | 🥇 | 🥇 | 🥇 | Ours runs JavaScript in the Boa interpreter |
-| DOM and Web APIs | 🥈 | 🥇 | 🥇 | 🥇 | Ours: core DOM, events, traversal, ranges, timers, XMLHttpRequest, style sheets; no canvas, storage, workers or media APIs |
+| DOM and Web APIs | 🥈 | 🥇 | 🥇 | 🥇 | Ours: core DOM, events, ranges, timers, fetch, storage, History, observers (mutation, resize, intersection, performance), custom elements; no canvas, workers, IndexedDB or media APIs |
 | WebAssembly |  | 🥇 | 🥇 | 🥇 |  |
 | Modern ECMAScript (ES2015 and later) | 🥈 | 🥇 | 🥇 | 🥇 | Ours: the Boa interpreter passes most, not all, of the test262 suite |
 | Scripts keep running after load (timers, input events) | 🥈 | 🥇 | 🥇 | 🥇 | Ours: timers, clicks, keys, scroll and resize reach the page in the window; no hover, focus or typing into fields yet |
@@ -117,12 +117,12 @@ Ranked on results from the CI run (Linux, Windows, macOS; averaged where an even
 | **Scripting** | | | | | |
 | ES modules and dynamic import |  | 🥇 | 🥇 | 🥇 |  |
 | Web Workers and Service Workers |  | 🥇 | 🥇 | 🥇 |  |
-| Fetch, XMLHttpRequest and WebSockets | 🥈 | 🥇 | 🥇 | 🥇 | Ours: XMLHttpRequest only |
-| Web Components (custom elements, shadow DOM) |  | 🥇 | 🥇 | 🥇 |  |
-| IndexedDB and Web Storage |  | 🥇 | 🥇 | 🥇 |  |
+| Fetch, XMLHttpRequest and WebSockets | 🥈 | 🥇 | 🥇 | 🥇 | Ours: fetch and XMLHttpRequest; no WebSockets |
+| Web Components (custom elements, shadow DOM) | 🥈 | 🥇 | 🥇 | 🥇 | Ours: custom elements; no shadow DOM |
+| IndexedDB and Web Storage | 🥈 | 🥇 | 🥇 | 🥇 | Ours: localStorage and sessionStorage; no IndexedDB |
 | **Graphics and media** | | | | | |
-| JPEG, GIF, WebP, AVIF images |  | 🥇 | 🥇 | 🥇 |  |
-| SVG |  | 🥇 | 🥇 | 🥇 | Ours: SVG documents parse and a few DOM interfaces exist; nothing is drawn |
+| JPEG, GIF, WebP, AVIF images | 🥈 | 🥇 | 🥇 | 🥇 | Ours: JPEG, WebP and the first frame of a GIF; no AVIF or animation |
+| SVG | 🥈 | 🥇 | 🥇 | 🥇 | Ours: inline and as images, with paths, basic shapes, <use>, fills and strokes; no gradients, text, clipping or filters |
 | Canvas 2D and WebGL |  | 🥇 | 🥇 | 🥇 |  |
 | Audio and video playback |  | 🥇 | 🥇 | 🥇 |  |
 | GPU-accelerated compositing |  | 🥇 | 🥇 | 🥇 | We rasterise on the CPU |
@@ -141,7 +141,6 @@ Ranked on results from the CI run (Linux, Windows, macOS; averaged where an even
 | Find in page, text selection, copy |  | 🥇 | 🥇 | 🥇 |  |
 | Downloads and printing |  | 🥇 | 🥇 | 🥇 |  |
 | Developer tools |  | 🥇 | 🥇 | 🥇 |  |
-| Extensions |  | 🥇 | 🥇 | 🥇 |  |
 | Accessibility tree and screen-reader support |  | 🥇 | 🥇 | 🥇 |  |
 | Process sandboxing and site isolation |  | 🥇 | 🥇 | 🥇 |  |
 | Private browsing mode |  | 🥇 | 🥇 | 🥇 |  |

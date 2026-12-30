@@ -13,7 +13,8 @@ Status words: **done** (shipped and tested), **partial** (works for common cases
 | Acid1 | partial: about 99% pixel match with Chrome | Remaining difference is text anti-aliasing; check sub-pixel glyph positioning |
 | Acid2 | partial: about 99.9% pixel match | Same as Acid1 |
 | Acid3 | 100/100 on the score | The test also asks for a pixel-perfect final render and smooth animation; neither is checked yet |
-| HTML5test | 80 of 555 | Almost everything below feeds this: canvas, media, storage, input types, workers, WebSockets, WebRTC, WebGL |
+| HTML5test | 207 of 555 | Almost everything below feeds this: canvas, media, storage, input types, workers, WebSockets, WebRTC, WebGL |
+| Medal table | Fourth of four | Every feature event where we hold silver or nothing is listed in section 3 or 4; the measured events with no result (CSS3 Test, Octane, Speedometer, the WebRTC subset) need the pages to run to completion in our engine first |
 | Fastest of the four | Ahead on launch, memory and install size | Keep it true as features land; JavaScript computation is behind (no JIT) |
 
 ## 2. Extensions (Chrome and Firefox)
@@ -69,6 +70,8 @@ password-manager content script) plus per-API unit tests.
   `PerformanceObserver`, storage, History API, custom elements, `Intl` (English only),
   `BroadcastChannel`. Missing: IndexedDB, cookies, Web Workers, Service Workers, WebSockets,
   shadow DOM, `Intl` for other locales, dialogs for `alert` / `confirm` / `prompt`.
+- WebAssembly (Boa has none: needs an interpreter such as `wasmi` behind a `WebAssembly` object).
+- A JIT compiler is a medal-table event we do not plan to win soon; see Speed above.
 - Frames: each frame should get its own global object; frames should be drawn.
 - Forms: typing, focus, selection, validation, submission (GET and POST).
 
@@ -77,6 +80,7 @@ password-manager content script) plus per-API unit tests.
   full named character reference table, `<script>` that blocks the parser mid-document.
 - Incremental parsing and rendering while the page downloads.
 - Encodings beyond UTF-8 and Latin-1.
+- XML: entities declared in a DTD, XSLT.
 
 ### CSS and layout
 - Done: flexbox, grid (explicit placement, areas by line, auto placement), custom properties,
@@ -87,10 +91,14 @@ password-manager content script) plus per-API unit tests.
   same for layout (a script that asks for a rectangle still lays the whole page out), and for
   insertions and removals when a sheet uses `:has()` with structural pseudo-classes.
 - `:hover`, `:focus`, `:active`, `:visited`.
+- Counters (`counter-reset`, `counter-increment`, `counter()` in generated content).
+- Fixed boxes that stay put while the window scrolls; conic gradients; registered custom
+  properties (`@property`).
+- Transforms other than translation (rotate, scale, skew, matrix, 3D).
 - Grid: named areas, `minmax()` and `auto-fit` audit, subgrid.
 - Collapsed table borders, fixed table layout, `caption-side`.
 - `background-size` audit, multiple backgrounds, `outline`, `clip-path` shapes other than `inset()`.
-- Transforms, transitions, animations, filters, `backdrop-filter`, blend modes.
+- Transitions, animations (`@keyframes`), filters, `backdrop-filter`, blend modes.
 - Multi-column layout, `overflow: scroll` with real scrolling boxes.
 - Media queries re-evaluated on resize; print styles.
 
@@ -107,18 +115,22 @@ password-manager content script) plus per-API unit tests.
 - Video posters and `<picture>` / `srcset` selection.
 - Canvas 2D, then WebGL (through `wgpu`), then WebGPU.
 - `<audio>` and `<video>` playback, Web Audio, WebRTC.
+- Built-in PDF viewer.
 - GPU compositing and smooth scrolling; damage tracking so only changed areas repaint.
 
 ### Networking
 - HTTP cache, cookies, redirects audit, compression (gzip, brotli, zstd), HTTP/2, then HTTP/3.
 - Parallel fetches with connection reuse; preload scanner.
 - Content Security Policy, CORS, mixed-content blocking, HSTS, certificate error pages.
-- Proxy settings, downloads.
+- Proxy settings, custom certificates, downloads.
+- Device APIs (WebUSB, Web Serial, Web Bluetooth): last, and only behind a permission prompt.
 
 ## 4. Browser features
 - Session restore, persistent history, bookmarks bar, downloads list, settings page.
 - Context menus, drag and drop of tabs, pinned tabs, tab search, zoom, full screen, print to PDF.
-- Private windows; profiles; password store.
+- Private windows; profiles; password store; sync across devices.
+- Reader mode; tracker blocking on by default (shares the request hook extensions need);
+  installable web apps (needs service workers and a manifest reader).
 - Developer tools: console first, then DOM inspector and network log.
 - Accessibility tree with platform screen-reader support; keyboard navigation of pages.
 - Process isolation and sandboxing per site.
