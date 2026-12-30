@@ -29,6 +29,8 @@ struct Ctx {
     new_target: bool,
     /// In a field or static block, where `arguments` is not allowed.
     field: bool,
+    /// Among parameters, where nothing can be waited for.
+    params: bool,
     static_block: bool,
     labels: Vec<(Key, bool)>,
     loops: u32,
@@ -408,6 +410,9 @@ impl<'a> Parser<'a> {
                     if (d.kind.lexical()) && (crossed || switch || pos < d.pos) {
                         d.early = true;
                     }
+                    if d.kind == Kind::Param && pos < d.pos {
+                        d.early = true;
+                    }
                     if crossed {
                         self.cell(s, name);
                     }
@@ -563,7 +568,8 @@ impl<'a> Parser<'a> {
     /// A statement or a declaration.
     fn statement_item(&mut self) -> P<Stmt> {
         if self.is(T::Name) && !self.tok.escaped {
-            match self.tok.name {
+            let word = self.tok.name;
+            match word {
                 a::FUNCTION => return self.function_declaration(false),
                 a::CLASS => {
                     let start = self.tok.start;
@@ -943,7 +949,7 @@ impl<'a> Parser<'a> {
                         self.check_name(n, t.start)?;
                         self.check_target(n, t.start)?;
                         let default = if self.eat(T::Assign)? { Some(self.assign(true)?) } else { None };
-                        props.push((key, Elem { pat: Pat::Name(n, t.start), default }));
+                        props.push((key, Elem { pat: Pat::Name(n, t.start), default, end: 0 }));
                     }
                     if !self.is(T::RBrace) {
                         self.expect(T::Comma)?;
@@ -959,7 +965,7 @@ impl<'a> Parser<'a> {
     fn binding_elem(&mut self) -> P<Elem> {
         let pat = self.binding_pattern()?;
         let default = if self.eat(T::Assign)? { Some(self.assign(true)?) } else { None };
-        Ok(Elem { pat, default })
+        Ok(Elem { pat, default, end: self.tok.start })
     }
 
     fn for_statement(&mut self) -> P<Stmt> {
@@ -1324,7 +1330,9 @@ impl<'a> Parser<'a> {
         let method = matches!(kind, FuncKind::Method | FuncKind::Accessor | FuncKind::Ctor | FuncKind::DerivedCtor);
         self.ctx = Ctx { is_async, is_gen, returns: true, super_prop: method, super_call: kind == FuncKind::DerivedCtor, new_target: true, ..Ctx::default() };
         self.expect(T::LParen)?;
+        self.ctx.params = true;
         let (params, rest) = self.params(T::RParen)?;
+        self.ctx.params = false;
         self.expect(T::RParen)?;
         let f = self.function_rest(kind, is_async, is_gen, start, scope, params, rest, false)?;
         if let Some(n) = name {
@@ -1369,6 +1377,17 @@ impl<'a> Parser<'a> {
             self.declare(n, Kind::Param, p)?;
         }
         debug_assert_eq!(refs, self.refs.len());
+        // A parameter is not usable before its own default is known.
+        let mut mine = Vec::new();
+        for e in &params {
+            mine.clear();
+            names_of(&e.pat, &mut mine);
+            let s = &mut self.scopes[scope as usize];
+            for (n, _) in &mine {
+                let i = s.map[n] as usize;
+                s.vars[i].pos = e.end;
+            }
+        }
         let has_expr = params.iter().any(|p| p.default.is_some() || !matches!(p.pat, Pat::Name(..))) || matches!(rest, Some(Pat::Array(..) | Pat::Object(..)));
         let body_scope = if has_expr { self.enter(ScopeKind::Body) } else { scope };
         let was_strict = self.lex.strict;
@@ -1426,7 +1445,7 @@ impl<'a> Parser<'a> {
             scope = self.enter(ScopeKind::Arrow);
             self.ctx.is_async |= is_async;
             let (name, pos) = self.binding_name()?;
-            params = vec![Elem { pat: Pat::Name(name, pos), default: None }];
+            params = vec![Elem { pat: Pat::Name(name, pos), default: None, end: 0 }];
             rest = None;
         } else {
             let n = self.peek()?;
@@ -1437,6 +1456,7 @@ impl<'a> Parser<'a> {
                 let scope = p.enter(ScopeKind::Arrow);
                 p.ctx.is_async = is_async;
                 p.ctx.is_gen = false;
+                p.ctx.params = true;
                 p.advance()?;
                 let (params, rest) = p.params(T::RParen)?;
                 p.expect(T::RParen)?;
@@ -1452,14 +1472,14 @@ impl<'a> Parser<'a> {
         }
         self.deeper()?;
         self.expect(T::Arrow)?;
-        self.ctx = Ctx { is_async, is_gen: false, returns: true, labels: Vec::new(), loops: 0, breaks: 0, static_block: false, ..old.clone() };
+        self.ctx = Ctx { is_async, is_gen: false, returns: true, labels: Vec::new(), loops: 0, breaks: 0, static_block: false, params: false, ..old.clone() };
         let f = self.function_rest(FuncKind::Arrow, is_async, false, start, scope, params, rest, no_in)?;
         self.ctx = old;
         self.depth -= 1;
         Ok(Some(Expr::Func(Rc::new(f))))
     }
 
-    fn class(&mut self, name: Option<Key>, start: Pos) -> P<Class> {
+    fn class(&mut self, name: Option<Key>, start: Pos) -> P<ClassDef> {
         self.deeper()?;
         // All of a class is strict.
         let was = std::mem::replace(&mut self.lex.strict, true);
@@ -1472,7 +1492,7 @@ impl<'a> Parser<'a> {
             return self.unexpected();
         }
         self.advance()?;
-        let mut class = Class { name, scope, parent, ctor: None, members: Vec::new(), init: None, fixed_init: None, start, end: 0 };
+        let mut class = ClassDef { name, scope, parent, ctor: None, members: Vec::new(), init: None, fixed_init: None, start, end: 0 };
         // The functions that set up fields: of objects, and of the class itself.
         let mut inits: [Option<(ScopeId, Vec<Stmt>)>; 2] = [None, None];
         let mut private_methods = Vec::new();
@@ -1484,6 +1504,10 @@ impl<'a> Parser<'a> {
             self.member(&mut class, &mut inits, &mut private_methods, &mut private)?;
         }
         class.end = self.tok.end;
+        // As text, the constructor is the class.
+        if let Some(f) = class.ctor.as_mut().and_then(Rc::get_mut) {
+            (f.start, f.end) = (class.start, class.end);
+        }
         for (i, slot) in inits.into_iter().enumerate() {
             let mine: Vec<Stmt> = private_methods.extract_if(.., |m: &mut (bool, Stmt)| m.0 == (i == 1)).map(|m| m.1).collect();
             let (s, stmts) = match slot {
@@ -1532,7 +1556,7 @@ impl<'a> Parser<'a> {
         s
     }
 
-    fn member(&mut self, class: &mut Class, inits: &mut [Option<(ScopeId, Vec<Stmt>)>; 2], private_methods: &mut Vec<(bool, Stmt)>, private: &mut QuickMap<Key, (MemberKind, bool, bool)>) -> P<()> {
+    fn member(&mut self, class: &mut ClassDef, inits: &mut [Option<(ScopeId, Vec<Stmt>)>; 2], private_methods: &mut Vec<(bool, Stmt)>, private: &mut QuickMap<Key, (MemberKind, bool, bool)>) -> P<()> {
         let start = self.tok.start;
         let mut fixed = false;
         // `static`, `async`, `get` and `set` may be names, too.
@@ -1786,6 +1810,9 @@ impl<'a> Parser<'a> {
         let start = self.tok.start;
         if self.is(T::Name) {
             if self.kw(a::YIELD) && self.ctx.is_gen {
+                if self.ctx.params {
+                    return self.unexpected();
+                }
                 return self.yields(with_in);
             }
             if self.kw(a::ASYNC) {
@@ -1933,12 +1960,12 @@ impl<'a> Parser<'a> {
     }
     fn to_elem(&mut self, e: Expr, pos: Pos) -> P<Elem> {
         match e {
-            Expr::Assign(p, d, _) => Ok(Elem { pat: *p, default: Some(*d) }),
+            Expr::Assign(p, d, _) => Ok(Elem { pat: *p, default: Some(*d), end: 0 }),
             Expr::Cover(p, _) => match *p {
                 Pat::Object(mut l, _, _) => Ok(l.pop().unwrap().1),
                 _ => self.unexpected(),
             },
-            e => Ok(Elem { pat: self.to_pattern(e, pos)?, default: None }),
+            e => Ok(Elem { pat: self.to_pattern(e, pos)?, default: None, end: 0 }),
         }
     }
 
@@ -2061,7 +2088,7 @@ impl<'a> Parser<'a> {
             T::Name if self.kw(a::VOID) => UnOp::Void,
             T::Name if self.kw(a::DELETE) => UnOp::Delete,
             T::Name if self.kw(a::AWAIT) && (self.ctx.is_async || (self.is_module && self.scope_is_top())) => {
-                if self.ctx.field {
+                if self.ctx.field || self.ctx.params {
                     return self.unexpected();
                 }
                 if self.is_module && self.scope_is_top() {
@@ -2525,7 +2552,7 @@ impl<'a> Parser<'a> {
                         let d = self.assign(true)?;
                         self.check_target(n, t.start)?;
                         self.cover = self.cover.or(Some(at));
-                        value = Expr::Cover(Box::new(Pat::Object(vec![(PropKey::Name(n), Elem { pat: Pat::Name(n, t.start), default: Some(d) })], None, at)), at);
+                        value = Expr::Cover(Box::new(Pat::Object(vec![(PropKey::Name(n), Elem { pat: Pat::Name(n, t.start), default: Some(d), end: 0 })], None, at)), at);
                     }
                     props.push(Prop { key, value, kind: PropKind::Shorthand });
                 }

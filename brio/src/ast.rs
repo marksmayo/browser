@@ -43,7 +43,7 @@ pub enum Expr {
     Array(Vec<Expr>),
     Object(Vec<Prop>),
     Func(Rc<Func>),
-    Class(Box<Class>),
+    Class(Box<ClassDef>),
     Unary(UnOp, Box<Expr>, Pos),
     /// Prefix, by how much, of what.
     Update(bool, i32, Box<Expr>, Pos),
@@ -94,6 +94,8 @@ pub struct Prop {
 pub struct Elem {
     pub pat: Pat,
     pub default: Option<Expr>,
+    /// Where it ends; of parameters only.
+    pub end: Pos,
 }
 
 pub enum Pat {
@@ -118,7 +120,7 @@ pub enum Stmt {
     Var(VarKind, Vec<(Pat, Option<Expr>)>),
     /// Made at the top of its scope. The flag: where it stands, copy it to the variable of the function too.
     Func(Rc<Func>, bool),
-    Class(Box<Class>),
+    Class(Box<ClassDef>),
     Return(Option<Expr>, Pos),
     If(Expr, Box<Stmt>, Option<Box<Stmt>>),
     For { scope: ScopeId, init: Option<Box<Stmt>>, test: Option<Expr>, step: Option<Expr>, body: Box<Stmt> },
@@ -158,7 +160,7 @@ pub struct Member {
     pub var: Key,
 }
 
-pub struct Class {
+pub struct ClassDef {
     pub name: Option<Key>,
     /// Where the name and the private names live.
     pub scope: ScopeId,
@@ -269,6 +271,8 @@ pub struct ModuleInfo {
     pub imports: Vec<ImportEntry>,
     pub exports: Vec<ExportEntry>,
     pub has_await: bool,
+    /// Where the imports lead: a scope and a slot in it, or a value.
+    pub links: std::cell::RefCell<Vec<(crate::value::Value, u32)>>,
 }
 
 /// A piece of source, parsed.

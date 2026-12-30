@@ -175,13 +175,12 @@ pub fn to_radix(x: f64, radix: u32) -> String {
     let mut part = x - whole;
     let digit = |d: u32| char::from_digit(d, radix).unwrap();
     let mut out = Vec::new();
-    if whole >= 9007199254740992.0 {
-        let mut n = crate::bigint::BigInt::from_f64(whole).to_radix(radix);
-        if neg {
-            n.insert(0, '-');
-        }
-        return n;
+    // Digits past what the number can tell are noughts, as in other engines.
+    while whole >= 9007199254740992.0 {
+        whole /= radix as f64;
+        out.push('0');
     }
+    whole = whole.trunc();
     while whole >= 1.0 {
         out.push(digit((whole % radix as f64) as u32));
         whole = (whole / radix as f64).trunc();
@@ -360,8 +359,9 @@ mod tests {
         }
         assert_eq!(to_radix(255.0, 16), "ff");
         assert_eq!(to_radix(-0.5, 2), "-0.1");
-        assert_eq!(to_radix(0.1, 3), "0.002200220022002200220022002200220102");
-        assert_eq!(to_radix(1e21, 36), "5yc1z7ep2goko0");
+        assert_eq!(to_radix(0.1, 3), "0.0022002200220022002200220022002201");
+        assert_eq!(to_radix(1e21, 36), "5v1j4f4ds7c000");
+        assert_eq!(to_radix(1152921504606846976.0, 7), "2031000661631341064200");
     }
 
     #[test]

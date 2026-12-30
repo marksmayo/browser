@@ -25,7 +25,6 @@ struct Var {
     loc: Loc,
     kind: Kind,
     early: bool,
-    strict: bool,
 }
 
 /// What stands between a jump out of a statement and its target.
@@ -75,6 +74,8 @@ pub struct Compiler<'a> {
     long: bool,
     plain: bool,
     labels: Vec<Key>,
+    /// Code that closes iterators on the way out, which their handlers leave out.
+    gaps: Vec<(usize, usize)>,
 }
 
 /// Compile the body of a function.
@@ -113,6 +114,7 @@ fn run(core: &mut Core, code: &Code, plain: bool) -> Option<Body> {
         long: false,
         plain,
         labels: Vec::new(),
+        gaps: Vec::new(),
         func: func.clone(),
     };
     c.function(&func);
@@ -122,7 +124,7 @@ fn run(core: &mut Core, code: &Code, plain: bool) -> Option<Body> {
     Some(Body {
         ops: c.ops,
         consts: c.consts,
-        sites: c.sites,
+        sites: c.sites.into(),
         funcs: c.funcs,
         handlers: c.handlers,
         places: c.places,
@@ -309,7 +311,7 @@ impl<'a> Compiler<'a> {
                 if let Some(&v) = s.map.get(&name) {
                     let d = &s.vars[v as usize];
                     if !hidden(d.kind) {
-                        return (Var { loc: loc(v, d.slot), kind: d.kind, early: d.early, strict: s.strict }, asks);
+                        return (Var { loc: loc(v, d.slot), kind: d.kind, early: d.early }, asks);
                     }
                 }
                 if name.0 > a::STAR_DEFAULT.0 || name.0 < a::NEW_TARGET.0 {
@@ -330,7 +332,7 @@ impl<'a> Compiler<'a> {
             at = Some(s);
             inside = false;
         }
-        (Var { loc: Loc::Global, kind: Kind::Var, early: false, strict: false }, asks)
+        (Var { loc: Loc::Global, kind: Kind::Var, early: false }, asks)
     }
 
     fn load(&mut self, loc: Loc, name: Key, check: bool, d: Option<R>) -> R {
@@ -410,7 +412,8 @@ impl<'a> Compiler<'a> {
         }
         if matches!(v.loc, Loc::Global) && (name == a::THIS) {
             let d = self.to(d);
-            self.emit(Op::GlobalThis(d));
+            let module = self.program.scopes[0].kind == ScopeKind::Module;
+            self.emit(if module { Op::Undef(d) } else { Op::GlobalThis(d) });
             return d;
         }
         if matches!(v.loc, Loc::Global) && (name == a::NEW_TARGET) {
@@ -449,7 +452,7 @@ impl<'a> Compiler<'a> {
             let keep = self.next;
             let o = self.load(loc, a::WITH_OBJ, false, None);
             let t = self.reg();
-            let k = self.key_const(name);
+            let k = self.site(name);
             self.emit(Op::HasName(t, o, k));
             let no = self.emit(Op::JF(t, 0));
             then(self, o, with);
@@ -656,11 +659,6 @@ impl<'a> Compiler<'a> {
     /// Set up the variables of a function: parameters, `this` and its like, and the rest.
     fn function_vars(&mut self, f: &Rc<Func>, scope: &Scope) {
         let main = matches!(f.kind, FuncKind::Script | FuncKind::Eval | FuncKind::Module);
-        if f.kind == FuncKind::Module {
-            for g in &scope.funcs {
-                let _ = g;
-            }
-        }
         if f.kind == FuncKind::Script {
             return;
         }
@@ -672,10 +670,13 @@ impl<'a> Compiler<'a> {
                     let at = f.params.iter().rposition(|e| matches!(e.pat, Pat::Name(n, _) if n == d.name));
                     if d.slot.is_none() {
                         let r = match at {
-                            Some(p) => 1 + p as R,
-                            None => self.reg(),
+                            Some(p) if !d.early => 1 + p as R,
+                            _ => self.reg(),
                         };
                         self.regs.insert((f.scope, i), r);
+                        if d.early {
+                            self.emit(Op::Empty(r));
+                        }
                     }
                 }
                 Kind::Pseudo | Kind::FuncName => {
@@ -691,7 +692,7 @@ impl<'a> Compiler<'a> {
                         }
                         a::ARGUMENTS => {
                             self.keeps_args = true;
-                            self.emit(Op::MakeArgs(r));
+                            self.emit(Op::MakeArgs(r, self.env));
                         }
                         a::NEW_TARGET => {
                             self.emit(Op::NewTarget(r));
@@ -731,7 +732,7 @@ impl<'a> Compiler<'a> {
                     let r = self.reg();
                     if is_args {
                         self.keeps_args = true;
-                        self.emit(Op::MakeArgs(r));
+                        self.emit(Op::MakeArgs(r, self.env));
                     } else if k.lexical() {
                         if d.early && d.slot.is_none() {
                             self.emit(Op::Empty(r));
@@ -1105,7 +1106,7 @@ impl<'a> Compiler<'a> {
                     self.write(*n, *p, r);
                 }
                 let r = self.head(*scope, of);
-                let it = self.reg();
+                let it = self.regs_n(2);
                 self.place(*pos);
                 self.emit(Op::ForIn(it, r));
                 self.push_loop(labels);
@@ -2557,7 +2558,7 @@ impl<'a> Compiler<'a> {
         }
     }
 
-    fn class(&mut self, c: &Class, name: Option<Key>, d: Option<R>) -> R {
+    fn class(&mut self, c: &ClassDef, name: Option<Key>, d: Option<R>) -> R {
         let d = self.to(d);
         let keep = self.next;
         let own_name = c.name.filter(|&n| n != a::STAR_DEFAULT);
@@ -2692,7 +2693,7 @@ enum Target {
 }
 
 /// The constructor of a class that does not write one.
-fn default_ctor(c: &Class) -> Func {
+fn default_ctor(c: &ClassDef) -> Func {
     Func {
         name: OnceCell::new(),
         kind: if c.parent.is_some() { FuncKind::DerivedCtor } else { FuncKind::Ctor },

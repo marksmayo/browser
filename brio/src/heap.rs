@@ -349,6 +349,9 @@ impl Heap {
                 self.mark(f.home);
                 self.mark(f.fields);
                 self.mark_realm(f.realm);
+                if let Some(s) = f.made {
+                    self.mark_shape(s);
+                }
                 f.code.trace(self);
             }
             Data::Native(n) => {
@@ -386,7 +389,7 @@ impl Heap {
     }
 
     /// Mark whatever cell a word may point to.
-    fn mark_word(&mut self, w: u64) {
+    pub fn mark_word(&mut self, w: u64) {
         let v = Value(w);
         let addr = (w & 0x0000_ffff_ffff_ffff) as usize;
         if addr < BLOCK || (w >> 48 != 0 && !v.is_obj() && !v.is_str() && !v.is_env() && !v.is_sym() && !v.is_big()) {
@@ -452,13 +455,14 @@ impl Heap {
     fn weaken(&mut self) -> Vec<(Value, Value)> {
         loop {
             let mut more = false;
-            for i in 0..self.weak.len() {
+            let seen = self.weak.len();
+            for i in 0..seen {
                 if let Some(w) = self.weak[i].weak() {
                     more |= w.trace(self);
                 }
             }
             self.drain();
-            if !more {
+            if !more && self.weak.len() == seen {
                 break;
             }
         }
@@ -476,7 +480,7 @@ impl Heap {
         due
     }
 
-    /// Everything that can be reached is marked: free the rest.
+    /// Everything that can be reached is marked: see to what is weak.
     pub fn finish(&mut self) -> Vec<(Value, Value)> {
         let due = self.weaken();
         for &b in &self.shapes.blocks {
@@ -488,6 +492,11 @@ impl Heap {
                 }
             }
         }
+        due
+    }
+
+    /// Free what is not marked. Tables with weak entries have been cleaned.
+    pub fn sweep(&mut self) {
         self.realms.sweep();
         self.objs.sweep();
         self.strs.sweep();
@@ -498,7 +507,6 @@ impl Heap {
         let kept = self.objs.live * 128 + self.strs.live * 64 + self.envs.live * 64;
         self.since = 0;
         self.limit = kept.max(24 << 20);
-        due
     }
 }
 

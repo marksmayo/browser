@@ -42,7 +42,7 @@ pub enum Op {
     GetProp(R, R, u16), SetProp(R, R, u16), GetElem(R, R, R), SetElem(R, R, R), GetLen(R, R, u16),
     /// For a call of a method: also puts the object in the register after the result.
     GetMethod(R, R, u16), GetElemMethod(R, R, R),
-    DelElem(R, R, R), HasName(R, R, u32), DelName(R, u32),
+    DelElem(R, R, R), HasName(R, R, u16), DelName(R, u32),
     GetPrivate(R, R, R), SetPrivate(R, R, R), HasPrivate(R, R, R), DefPrivate(R, R, R),
     /// A private method: object, name, function.
     DefPrivateMethod(R, R, R), DefPrivateGet(R, R, R), DefPrivateSet(R, R, R),
@@ -58,8 +58,8 @@ pub enum Op {
     DefProp(R, R, u16), DefElem(R, R, R), DefMethod(R, R, R), DefGet(R, R, R), DefSet(R, R, R), DefGetH(R, R, R), DefSetH(R, R, R),
     SetProto(R, R), CopyProps(R, R), CopyRest(R, R, R), SetHome(R, R), SetName(R, R, u16), Regex(R, u32), Template(R, u32),
     /// Result (and the prototype after it), parent or empty, constructor.
-    Class(R, R, R), SetFields(R, R),
-    MakeArgs(R), MakeRest(R, u16), Callee(R), NewTarget(R), CoerceThis(R), ToObj(R, R), NullProto(R),
+    Class(R, R, R), SetFields(R, R), PrivateName(R, R),
+    MakeArgs(R, R), MakeRest(R, u16), Callee(R), NewTarget(R), CoerceThis(R), ToObj(R, R), NullProto(R),
     // Iteration: three registers hold the iterator, its `next` and whether it is done.
     Iter(R, R), AsyncIter(R, R), IterNext(R, R), IterStep(R, R, i16), IterClose(R), IterCloseQuiet(R, R), IterRest(R, R),
     /// Call `next` and keep the raw result, for loops that await it.
@@ -77,8 +77,10 @@ pub enum Op {
 pub struct Site {
     pub key: Key,
     /// 0: nothing yet. 1: in the object. 2: in `holder`. 3: a new property, which leads to `next`.
-    /// 4: a variable declared by a script. 5: not there at all. 6: a getter in the holder.
+    /// 4: a variable declared by a script. 5: not there at all. 6: a getter in the holder. 7: in the prototype of a primitive value.
     pub kind: u8,
+    /// For 7, the tag of the primitive values it is about.
+    pub prim: u16,
     pub slot: u32,
     pub epoch: u32,
     pub shape: *mut Shape,
@@ -88,7 +90,7 @@ pub struct Site {
 
 impl Site {
     pub fn new(key: Key) -> Site {
-        Site { key, kind: 0, slot: 0, epoch: 0, shape: std::ptr::null_mut(), holder: std::ptr::null_mut(), next: std::ptr::null_mut() }
+        Site { key, kind: 0, prim: 0, slot: 0, epoch: 0, shape: std::ptr::null_mut(), holder: std::ptr::null_mut(), next: std::ptr::null_mut() }
     }
 }
 
@@ -121,7 +123,7 @@ pub struct Code {
 pub struct Body {
     pub ops: Vec<Op>,
     pub consts: Vec<Value>,
-    pub sites: Vec<Site>,
+    pub sites: std::cell::UnsafeCell<Vec<Site>>,
     pub funcs: Vec<Rc<Code>>,
     pub handlers: Vec<Handler>,
     /// Where instructions come from: number and offset in the source.
@@ -149,6 +151,10 @@ impl Code {
             body: OnceCell::new(),
         }
     }
+    /// Are the parameters just names? If not, `arguments` does not follow them.
+    pub fn simple(&self) -> bool {
+        self.func.rest.is_none() && self.func.params.iter().all(|p| p.default.is_none() && matches!(p.pat, Pat::Name(..)))
+    }
     pub fn trace(&self, h: &mut Heap) {
         let Some(b) = self.body.get() else { return };
         for &c in &b.consts {
@@ -157,7 +163,7 @@ impl Code {
         for t in &b.templates {
             h.mark(t.1.get());
         }
-        for s in &b.sites {
+        for s in unsafe { &*b.sites.get() } {
             if !s.shape.is_null() {
                 h.mark_shape(Gc(s.shape));
             }

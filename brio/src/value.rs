@@ -27,6 +27,8 @@ pub const FALSE: Value = Value(TAG_MISC << 48 | 2);
 pub const TRUE: Value = Value(TAG_MISC << 48 | 3);
 /// Not a value scripts can see: a hole in an array, a variable not yet initialised.
 pub const EMPTY: Value = Value(TAG_MISC << 48 | 4);
+/// Thrown through a generator that is told to return, so that its `finally` blocks run.
+pub const FORCED: Value = Value(TAG_MISC << 48 | 5);
 
 /// The outcome of anything that may throw.
 pub type Res<T = Value> = Result<T, Value>;
@@ -478,6 +480,13 @@ pub struct Table {
 }
 
 impl Table {
+    pub fn of(entries: Vec<(Key, u8)>) -> Table {
+        let mut t = Table { entries, ..Default::default() };
+        if t.entries.len() > 8 {
+            t.rebuild();
+        }
+        t
+    }
     #[inline(always)]
     fn spot(&self, k: Key) -> usize {
         (k.0.wrapping_mul(0x9e37_79b1) >> 7) as usize & (self.map.len() - 1)
@@ -528,9 +537,6 @@ impl Table {
     pub fn remove(&mut self, at: usize) {
         self.entries[at] = (Key::NONE, 0);
         self.gone += 1;
-        if !self.map.is_empty() {
-            self.rebuild();
-        }
     }
     /// Close the gaps; the slots must be moved alike.
     pub fn compact(&mut self) {
@@ -559,8 +565,7 @@ impl Gc<Shape> {
                 }
                 return None;
             }
-            let mut t = Table { entries: self.list(), ..Default::default() };
-            t.rebuild();
+            let t = Table::of(self.list());
             let mut me = *self;
             me.table = Some(Box::new(t));
         }
@@ -755,6 +760,8 @@ pub struct Closure {
     pub home: Value,
     /// Of a class: the function that sets up the fields of a new object.
     pub fields: Value,
+    /// The shape of objects that `new` makes with it, once there were some.
+    pub made: Option<Gc<Shape>>,
 }
 
 pub type NativeFn = fn(&mut Vm, Value, Args) -> Res;

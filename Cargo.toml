@@ -1,3 +1,6 @@
+[workspace]
+members = ["brio"]
+
 [package]
 name = "swish"
 description = "Swish, a small fast web browser on Gliss, its own engine"
