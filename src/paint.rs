@@ -924,6 +924,13 @@ impl<'a> Painter<'a> {
                 }
                 continue;
             }
+            // A see-through box is painted whole, in one go, so that it can be faded as a unit.
+            if c.style.opacity < 0.999 {
+                if phase == INLINE {
+                    self.ctx(c, false);
+                }
+                continue;
+            }
             if phase == BG {
                 self.decor(c);
             }

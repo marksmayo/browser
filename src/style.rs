@@ -937,6 +937,66 @@ struct Entry<'a> {
     container: Option<&'a [Rc<ContainerQuery>]>,
     /// (origin << 56) | (specificity << 24) | order
     key: u64,
+    /// Hashes of up to two classes or ids that some ancestor must carry for the selector to match; 0 for none.
+    need: [u32; 2],
+}
+
+/// A hash of a class (kind '.') or id (kind '#'), never 0.
+fn key_hash(kind: u8, name: &str) -> u32 {
+    let mut h: u32 = 0x811C_9DC5 ^ kind as u32;
+    for b in name.bytes() {
+        h = (h ^ b as u32).wrapping_mul(0x0100_0193);
+    }
+    h | 1
+}
+
+/// What the ancestors of an element matching `sel` must have: taken from the compounds that
+/// stand before a descendant or child combinator.
+fn ancestor_needs(sel: &Selector) -> [u32; 2] {
+    let mut need = [0u32; 2];
+    let mut k = 0;
+    for i in (0..sel.compounds.len().saturating_sub(1)).rev() {
+        // A compound followed by a sibling combinator describes a sibling, not an ancestor.
+        if !matches!(sel.combs[i], Comb::Descendant | Comb::Child) || k == 2 {
+            continue;
+        }
+        let c = &sel.compounds[i];
+        if let Some(id) = &c.id {
+            need[k] = key_hash(b'#', id);
+            k += 1;
+        } else if let Some(class) = c.classes.first() {
+            need[k] = key_hash(b'.', class);
+            k += 1;
+        }
+    }
+    need
+}
+
+/// Counts of the classes and ids on the ancestors of the element being styled, by hash.
+struct Ancestors {
+    counts: Vec<u16>,
+}
+
+impl Ancestors {
+    const MASK: u32 = 0x3FFF;
+    fn new() -> Ancestors {
+        Ancestors { counts: vec![0; Self::MASK as usize + 1] }
+    }
+    fn change(&mut self, e: &Element, add: bool) {
+        let mut bump = |h: u32| {
+            let slot = &mut self.counts[(h & Self::MASK) as usize];
+            *slot = if add { slot.saturating_add(1) } else { slot.saturating_sub(1) };
+        };
+        if let Some(id) = &e.id {
+            bump(key_hash(b'#', id));
+        }
+        for c in &e.classes {
+            bump(key_hash(b'.', c));
+        }
+    }
+    fn may_have(&self, need: [u32; 2]) -> bool {
+        need.iter().all(|&h| h == 0 || self.counts[(h & Self::MASK) as usize] > 0)
+    }
 }
 
 #[derive(Default)]
@@ -970,7 +1030,7 @@ impl<'a> Index<'a> {
                 }
                 *order += 1;
                 let key = (origin << 56) | (layer << 48) | ((sel.specificity.min(0xFF_FFFF) as u64) << 24) | (*order & 0xFF_FFFF);
-                let e = Entry { sel, decls: &rule.decls, key, container: rule.container.as_ref().map(|c| c.as_slice()) };
+                let e = Entry { sel, decls: &rule.decls, key, container: rule.container.as_ref().map(|c| c.as_slice()), need: ancestor_needs(sel) };
                 let last = sel.compounds.last().unwrap();
                 if let Some(id) = &last.id {
                     self.by_id.entry(id).or_default().push(e);
@@ -1312,6 +1372,13 @@ pub fn compute_from(dom: &Dom, doc_root: NodeId, author: &[Rc<Stylesheet>], vw: 
     }
 
     let sizes = CONTAINER_SIZES.with(|c| c.borrow().clone());
+    let trace = std::env::var_os("BROWSER_TRACE").is_some();
+    let started = std::time::Instant::now();
+    let (mut t_match, mut t_cascade, mut n_cands, mut n_hits) = (0.0f64, 0.0f64, 0usize, 0usize);
+    if trace {
+        let total: usize = index.by_id.values().chain(index.by_class.values()).chain(index.by_tag.values()).map(|v| v.len()).sum();
+        eprintln!("[trace] style index: {} entries, {} universal, built in {:.0} ms", total + index.universal.len(), index.universal.len(), started.elapsed().as_secs_f64() * 1000.0);
+    }
     let mut tree = StyleTree { styles: (0..dom.nodes.len()).map(|_| None).collect(), before: HashMap::new(), after: HashMap::new() };
     let mut root = Style::initial();
     root.vars = Rc::new(inherited_init.clone());
@@ -1320,9 +1387,20 @@ pub fn compute_from(dom: &Dom, doc_root: NodeId, author: &[Rc<Stylesheet>], vw: 
     let mut inline_decls: Vec<Decl>;
     let mut hint_decls: Vec<Decl> = Vec::new();
 
-    // Document order guarantees parents are styled before children.
+    // Document order guarantees parents are styled before children. A node is seen twice: to be
+    // styled, and again (marked) when its subtree is done, to leave the set of ancestors.
+    const LEAVE: usize = 1 << (usize::BITS - 1);
+    let mut ancestors = Ancestors::new();
+    // Selectors may look past the root of a frame's document, where the set knows nothing.
+    let filter = doc_root == Dom::ROOT;
     let mut stack: Vec<NodeId> = dom.nodes[doc_root].children.iter().rev().copied().collect();
     while let Some(node) = stack.pop() {
+        if node & LEAVE != 0 {
+            if let Some(e) = dom.element(node & !LEAVE) {
+                ancestors.change(e, false);
+            }
+            continue;
+        }
         let Some(e) = dom.element(node) else { continue };
         let parent_el = parent_element(dom, node);
         let parent: Rc<Style> = parent_el.and_then(|p| tree.styles[p].clone()).unwrap_or_else(|| root_style.clone());
@@ -1347,13 +1425,19 @@ pub fn compute_from(dom: &Dom, doc_root: NodeId, author: &[Rc<Stylesheet>], vw: 
             cands.extend(v);
         }
         cands.extend(&index.universal);
+        n_cands += cands.len();
+        let t0 = std::time::Instant::now();
         let mut hit: Vec<&Entry> = cands
             .into_iter()
+            .filter(|en| !filter || ancestors.may_have(en.need))
             .filter(|en| matches(dom, node, en.sel, en.sel.compounds.len() - 1))
             .filter(|en| en.container.is_none_or(|qs| containers_match(dom, &tree, node, qs, &sizes)))
             .collect();
         hit.sort_by_key(|en| en.key);
         hit.dedup_by_key(|en| en.key);
+        n_hits += hit.len();
+        t_match += t0.elapsed().as_secs_f64();
+        let t0 = std::time::Instant::now();
 
         hint_decls.clear();
         hints(dom, node, e, &mut hint_decls);
@@ -1386,7 +1470,15 @@ pub fn compute_from(dom: &Dom, doc_root: NodeId, author: &[Rc<Stylesheet>], vw: 
             }
         }
         tree.styles[node] = Some(st);
+        if filter && !dom.nodes[node].children.is_empty() {
+            ancestors.change(e, true);
+            stack.push(node | LEAVE);
+        }
         stack.extend(dom.nodes[node].children.iter().rev().copied());
+        t_cascade += t0.elapsed().as_secs_f64();
+    }
+    if trace {
+        eprintln!("[trace] style: {:.0} ms total, matching {:.0} ms ({} candidates, {} hits), cascade {:.0} ms", started.elapsed().as_secs_f64() * 1000.0, t_match * 1000.0, n_cands, n_hits, t_cascade * 1000.0);
     }
     tree
 }
