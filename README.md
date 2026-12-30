@@ -31,10 +31,7 @@ repository. It runs on Windows, macOS and Linux as a single small executable.
 
 ## Podium
 
-<table>
-<tr><td align="center" valign="bottom"><br><br>🥈<br><b>Edge</b><br>52 gold, 6 silver, 1 bronze</td><td align="center" valign="bottom">🥇<br><b>Chrome</b><br>53 gold, 31 silver, 5 bronze<br><br></td><td align="center" valign="bottom"><br><br><br>🥉<br><b>Firefox</b><br>48 gold, 11 silver, 30 bronze</td></tr>
-<tr><td align="center">2nd</td><td align="center">1st</td><td align="center">3rd</td></tr>
-</table>
+<p align="center"><img alt="1. Chrome, 53 gold; 2. Edge, 52 gold; 3. Firefox, 48 gold; 4. browser (ours), 39 gold" src="docs/podium.svg" width="860"></p>
 
 | Place | Browser | 🥇 Gold | 🥈 Silver | 🥉 Bronze | Total |
 |---:|---|---:|---:|---:|---:|
@@ -43,7 +40,16 @@ repository. It runs on Windows, macOS and Linux as a single small executable.
 | 3 | Firefox | 48 | 11 | 30 | 89 |
 | 4 | browser (ours) | 39 | 25 | 0 | 64 |
 
-Standings are ordered by golds, then silvers, then bronzes.
+Placings count the medals of every event on this page, ordered by golds, then silvers, then bronzes. Where they come from (🥇 / 🥈 / 🥉):
+
+| Events | Chrome | Edge | Firefox | browser (ours) |
+|---|:---:|:---:|:---:|:---:|
+| Speed | 0 / 13 / 1 | 0 / 0 / 0 | 0 / 1 / 13 | 14 / 0 / 0 |
+| Memory | 0 / 12 / 2 | 0 / 0 / 0 | 0 / 2 / 12 | 14 / 0 / 0 |
+| Footprint | 0 / 2 / 2 | 0 / 0 / 1 | 0 / 2 / 1 | 4 / 0 / 0 |
+| Conformance | 5 / 2 / 0 | 3 / 4 / 0 | 2 / 1 / 4 | 1 / 0 / 0 |
+| Features | 48 / 2 / 0 | 49 / 2 / 0 | 46 / 5 / 0 | 6 / 25 / 0 |
+| **All events** | **53 / 31 / 5** | **52 / 6 / 1** | **48 / 11 / 30** | **39 / 25 / 0** |
 
 ### Measured events
 

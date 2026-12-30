@@ -124,7 +124,7 @@
   class KeyboardEvent extends UIEvent {
     constructor(type, init) {
       super(type, init); init = init || {};
-      this.key = init.key || ''; this.code = init.code || ''; this.keyCode = init.keyCode || 0;
+      this.key = init.key || ''; this.code = init.code || ''; this.keyCode = init.keyCode || 0; this.charCode = init.charCode || 0; this.which = init.which || this.keyCode || this.charCode; this.location = init.location || 0; this.isComposing = !!init.isComposing;
       for (const k of ['ctrlKey', 'shiftKey', 'altKey', 'metaKey', 'repeat']) this[k] = !!init[k];
     }
   }

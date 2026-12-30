@@ -42,6 +42,11 @@ TESTS = {
     # "start" is run once the page has loaded, for suites that wait for a click.
     "motionmark": {"url": "https://browserbench.org/MotionMark1.3.2/", "kind": "suite", "selector": "#results .score", "start": "benchmarkController.startBenchmark()",
                    "regex": r"^\s*(\d+(?:\.\d+)?)\s*@", "timeout": 900, "target": "higher is better"},
+    # "read" is an expression to evaluate where the text of one element is not enough: this suite counts up as it goes.
+    # sendresults=false asks the site not to keep the results.
+    "browseraudit": {"url": "https://browseraudit.com/test?sendresults=false&displaymode=summary", "kind": "suite", "selector": "#browseraudit-tally-pass",
+                     "read": "/finished/.test(document.querySelector('#notification-bar').textContent) ? document.querySelector('#browseraudit-tally-pass').textContent : ''",
+                     "regex": r"^\s*(\d+)\s*$", "timeout": 600, "target": "security tests passed, higher is better"},
     # Web Platform Tests: the number of subtests passed across a fixed set of test files.
     "wpt-webrtc": {"urls": [f"https://wpt.live/webrtc/{t}.html" for t in (
                        "RTCPeerConnection-constructor", "RTCPeerConnection-createDataChannel", "RTCPeerConnection-createOffer",
@@ -68,7 +73,7 @@ def ours_suite(exe, spec):
     total = None
     for url in suite_urls(spec):
         try:
-            out = subprocess.run([exe, f"--query={spec['selector']}", f"--window-size={W},{H}", url], timeout=240, capture_output=True, text=True, encoding="utf-8", errors="replace")
+            out = subprocess.run([exe, f"--eval={spec['read']}" if "read" in spec else f"--query={spec['selector']}", f"--window-size={W},{H}", url], timeout=240, capture_output=True, text=True, encoding="utf-8", errors="replace")
         except Exception as e:
             print(f"ours failed on {url}: {e}", file=sys.stderr)
             continue
@@ -90,7 +95,8 @@ def reference_suite(d, spec):
         end = time.time() + spec["timeout"]
         while time.time() < end:
             time.sleep(1)
-            txt = d.execute_script("var e=document.querySelector(arguments[0]); return e ? e.textContent : ''", spec["selector"]) or ""
+            read = f"return {spec['read']}" if "read" in spec else "var e=document.querySelector(arguments[0]); return e ? e.textContent : ''"
+            txt = d.execute_script(read, spec["selector"]) or ""
             m = re.search(spec["regex"], txt)
             stable = stable + 1 if m and txt == last else 0
             last = txt
@@ -304,7 +310,7 @@ def main():
         "Acid1 and Acid2 are scored as the share of pixels matching Chrome's rendering of the same page "
         "(so Chrome is 100% by definition; text anti-aliasing accounts for the last fraction of a percent). "
         "Acid3 and HTML5test report their own scores and need JavaScript. The other rows are public suites "
-        "(CSS3 Test, Octane 2.0, Speedometer 3.1, JetStream 3, MotionMark 1.3.2) and fixed sets of Web Platform Tests, read from the page; "
+        "(CSS3 Test, Octane 2.0, Speedometer 3.1, JetStream 3, MotionMark 1.3.2, BrowserAudit) and fixed sets of Web Platform Tests, read from the page; "
         "n/a means the browser produced no result.",
         "",
     ]

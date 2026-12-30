@@ -1577,8 +1577,11 @@ fn natives() -> Vec<(&'static str, Native)> {
         let (code, at) = (str_arg(a, 1, ctx)?, str_arg(a, 2, ctx)?);
         let realm = realm_arg(a, 0, ctx);
         let code = without_markers(&code);
-        let script = boa_engine::Script::parse(Source::from_bytes(code.as_bytes()).with_path(std::path::Path::new(&at)), Some(realm), ctx)?;
-        script.evaluate(ctx)
+        let script = boa_engine::Script::parse(Source::from_bytes(code.as_bytes()).with_path(std::path::Path::new(&at)), Some(realm.clone()), ctx)?;
+        let was = ctx.enter_realm(realm);
+        let out = script.evaluate(ctx);
+        ctx.enter_realm(was);
+        out
     }));
     // __dropDoc(id): a frame has gone, or shows something else
     v.push(("__dropDoc", |_, a, _| {
@@ -1687,6 +1690,8 @@ impl Js {
         let mut ctx = Context::builder().module_loader(loader.clone()).build().unwrap_or_default();
         // A page that never stops looping must not hang the browser.
         ctx.runtime_limits_mut().set_loop_iteration_limit(200_000_000);
+        ctx.runtime_limits_mut().set_recursion_limit(6000);
+        ctx.runtime_limits_mut().set_stack_size_limit(1 << 20);
         let profile = std::env::var_os("BROWSER_TRACE").is_some();
         for (name, f) in natives() {
             let native = if profile {

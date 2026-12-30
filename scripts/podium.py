@@ -20,6 +20,8 @@ import statistics
 import sys
 from pathlib import Path
 
+import stage
+
 ROOT = Path(__file__).resolve().parent.parent
 BROWSERS = ["ours", "chrome", "firefox", "edge"]
 NAME = {"ours": "browser (ours)", "chrome": "Chrome", "firefox": "Firefox", "edge": "Edge"}
@@ -137,6 +139,7 @@ def measured_events():
             ("css3test", "CSS3 Test (percent of CSS features recognised)", "{:.0f}%"),
             ("wpt-dom", "Web Platform Tests: DOM subset (subtests passed)", "{:.0f}"),
             ("wpt-webrtc", "Web Platform Tests: WebRTC subset (subtests passed)", "{:.0f}"),
+            ("browseraudit", "BrowserAudit (security tests passed)", "{:.0f}"),
             ("octane", "Octane 2.0 JavaScript score", "{:.0f}"),
             ("speedometer", "Speedometer 3.1 (runs per minute)", "{:.1f}"),
             ("jetstream", "JetStream 3 (JavaScript and WebAssembly)", "{:.1f}"),
@@ -164,7 +167,12 @@ def shared(full):
 def main():
     events, visual, systems = measured_events()
     features = load(ROOT / "features" / "features.json")["events"]
-    tally = {b: [0, 0, 0] for b in BROWSERS}
+    # Medals by kind of event; the placings count them all.
+    kinds = {}
+
+    def award(kind, b, place):
+        kinds.setdefault(kind, {b: [0, 0, 0] for b in BROWSERS})[b][place] += 1
+
 
     rows = []
     group = None
@@ -178,7 +186,7 @@ def main():
                 continue
             value = e["fmt"].format(e["values"][b])
             if p <= 3:
-                tally[b][p - 1] += 1
+                award(e["group"], b, p - 1)
                 value = f"{MEDALS[p - 1]} {value}"
             cells.append(value)
         if e["group"] != group:
@@ -195,9 +203,9 @@ def main():
         ticked += tick
         for b in BROWSERS if not tick else []:
             if f[b] == "gold":
-                tally[b][0] += 1
+                award("Features", b, 0)
             elif f[b] == "silver":
-                tally[b][1] += 1
+                award("Features", b, 1)
         if f["category"] != category:
             category = f["category"]
             feature_rows.append(f"| **{category}** | | | | | |")
@@ -210,25 +218,18 @@ def main():
         ticked += tick
         for b in BROWSERS:
             if ok[b] and not tick:
-                tally[b][0] += 1
+                award("Rendering tests", b, 0)
         mark = TICK if tick else GOLD
         feature_rows.append(f"| {label} renders correctly | " + " | ".join(mark if ok[b] else "" for b in BROWSERS) + " | |")
 
+    tally = {b: [sum(k[b][m] for k in kinds.values()) for m in range(3)] for b in BROWSERS}
     standing = sorted(BROWSERS, key=lambda b: tally[b], reverse=True)
 
-    def block(i):
-        b = standing[i]
-        g, s, z = tally[b]
-        return f"{MEDALS[i]}<br><b>{NAME[b]}</b><br>{g} gold, {s} silver, {z} bronze"
-
+    (ROOT / "docs" / "podium.svg").write_text(stage.draw(standing, NAME, tally, kinds), encoding="utf-8", newline="\n")
+    told = "; ".join(f"{i + 1}. {NAME[b]}, {tally[b][0]} gold" for i, b in enumerate(standing))
     out = [START, "", "## Podium", ""]
     out += [
-        "<table>",
-        f'<tr><td align="center" valign="bottom"><br><br>{block(1)}</td>'
-        f'<td align="center" valign="bottom">{block(0)}<br><br></td>'
-        f'<td align="center" valign="bottom"><br><br><br>{block(2)}</td></tr>',
-        '<tr><td align="center">2nd</td><td align="center">1st</td><td align="center">3rd</td></tr>',
-        "</table>",
+        f'<p align="center"><img alt="{told}" src="docs/podium.svg" width="860"></p>',
         "",
         f"| Place | Browser | {GOLD} Gold | {SILVER} Silver | {BRONZE} Bronze | Total |",
         "|---:|---|---:|---:|---:|---:|",
@@ -236,7 +237,16 @@ def main():
     for i, b in enumerate(standing):
         g, s, z = tally[b]
         out.append(f"| {i + 1} | {NAME[b]} | {g} | {s} | {z} | {g + s + z} |")
-    out += ["", "Standings are ordered by golds, then silvers, then bronzes.", ""]
+    out += [
+        "",
+        "Placings count the medals of every event on this page, ordered by golds, then silvers, then bronzes. Where they come from "
+        f"({GOLD} / {SILVER} / {BRONZE}):",
+        "",
+        "| Events | " + " | ".join(NAME[b] for b in standing) + " |",
+        "|---|" + ":---:|" * len(standing),
+    ]
+    out += [f"| {kind} | " + " | ".join(" / ".join(map(str, won[b])) for b in standing) + " |" for kind, won in kinds.items()]
+    out += ["| **All events** | " + " | ".join("**" + " / ".join(map(str, tally[b])) + "**" for b in standing) + " |", ""]
 
     if rows:
         out += [

@@ -42,3 +42,5 @@ strip = true
 # functions. To be dropped once Boa has a fix of its own.
 [patch.crates-io]
 boa_ast = { path = "vendor/boa_ast" }
+boa_parser = { path = "vendor/boa_parser" }
+boa_engine = { path = "vendor/boa_engine" }

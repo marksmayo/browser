@@ -154,7 +154,7 @@ password-manager content script) plus per-API unit tests.
 ## 5. Benchmarks and conformance tracking
 - Running in CI now: launch-to-pixels on 14 pages, peak memory, install size, process count, CPU
   time, first-run disk use; Acid1 to Acid3; HTML5test; CSS3 Test; Octane 2.0; Speedometer 3.1;
-  JetStream 3; MotionMark 1.3.2; the hundred most popular sites visited in a row (weekly);
+  JetStream 3; MotionMark 1.3.2; BrowserAudit; the hundred most popular sites visited in a row (weekly);
   fixed subsets of Web Platform Tests for DOM and WebRTC.
 - A score of our own needs, for MotionMark, frames that are drawn; for JetStream 3, WebAssembly.
 - To add: a WebGL
