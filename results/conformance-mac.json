@@ -1,0 +1,158 @@
+{
+  "acid1": {
+    "ours": 0.0,
+    "chrome": 100.0,
+    "safari": 17.32,
+    "opera": 100.0,
+    "versions": {
+      "ours": null,
+      "chrome": "Chrome 159.0.8154.59",
+      "safari": "Safari 27.2",
+      "opera": "Opera 142.0.0.0"
+    },
+    "date": "2026-12-30"
+  },
+  "acid2": {
+    "ours": 0.0,
+    "chrome": 100.0,
+    "safari": 98.28,
+    "opera": 100.0,
+    "versions": {
+      "ours": null,
+      "chrome": "Chrome 159.0.8154.59",
+      "safari": "Safari 27.2",
+      "opera": "Opera 142.0.0.0"
+    },
+    "date": "2026-12-30"
+  },
+  "acid3": {
+    "ours": null,
+    "chrome": 96,
+    "safari": 96,
+    "opera": 96,
+    "versions": {
+      "ours": null,
+      "chrome": "Chrome 159.0.8154.59",
+      "safari": "Safari 27.2",
+      "opera": "Opera 142.0.0.0"
+    },
+    "date": "2026-12-30"
+  },
+  "html5test": {
+    "ours": null,
+    "chrome": 521,
+    "safari": 515,
+    "opera": 523,
+    "versions": {
+      "ours": null,
+      "chrome": "Chrome 159.0.8154.59",
+      "safari": "Safari 27.2",
+      "opera": "Opera 142.0.0.0"
+    },
+    "date": "2026-12-30"
+  },
+  "css3test": {
+    "ours": null,
+    "chrome": 73,
+    "safari": 68,
+    "opera": 73,
+    "versions": {
+      "ours": null,
+      "chrome": "Chrome 159.0.8154.59",
+      "safari": "Safari 27.2",
+      "opera": "Opera 142.0.0.0"
+    },
+    "date": "2026-12-30"
+  },
+  "octane": {
+    "ours": null,
+    "chrome": 33181,
+    "safari": 49326,
+    "opera": 66984,
+    "versions": {
+      "ours": null,
+      "chrome": "Chrome 159.0.8154.59",
+      "safari": "Safari 27.2",
+      "opera": "Opera 142.0.0.0"
+    },
+    "date": "2026-12-30"
+  },
+  "speedometer": {
+    "ours": null,
+    "chrome": 17.8,
+    "safari": 11.6,
+    "opera": 24,
+    "versions": {
+      "ours": null,
+      "chrome": "Chrome 159.0.8154.59",
+      "safari": "Safari 27.2",
+      "opera": "Opera 142.0.0.0"
+    },
+    "date": "2026-12-30"
+  },
+  "jetstream": {
+    "ours": null,
+    "chrome": 143.18,
+    "safari": 134.12,
+    "opera": 223.08,
+    "versions": {
+      "ours": null,
+      "chrome": "Chrome 159.0.8154.59",
+      "safari": "Safari 27.2",
+      "opera": "Opera 142.0.0.0"
+    },
+    "date": "2026-12-30"
+  },
+  "motionmark": {
+    "ours": null,
+    "chrome": 271.33,
+    "safari": null,
+    "opera": 576.22,
+    "versions": {
+      "ours": null,
+      "chrome": "Chrome 159.0.8154.59",
+      "safari": "Safari 27.2",
+      "opera": "Opera 142.0.0.0"
+    },
+    "date": "2026-12-30"
+  },
+  "browseraudit": {
+    "ours": null,
+    "chrome": 398,
+    "safari": 402,
+    "opera": 398,
+    "versions": {
+      "ours": null,
+      "chrome": "Chrome 159.0.8154.59",
+      "safari": "Safari 27.2",
+      "opera": "Opera 142.0.0.0"
+    },
+    "date": "2026-12-30"
+  },
+  "wpt-webrtc": {
+    "ours": null,
+    "chrome": 204,
+    "safari": 192,
+    "opera": 204,
+    "versions": {
+      "ours": null,
+      "chrome": "Chrome 159.0.8154.59",
+      "safari": "Safari 27.2",
+      "opera": "Opera 142.0.0.0"
+    },
+    "date": "2026-12-30"
+  },
+  "wpt-dom": {
+    "ours": null,
+    "chrome": 13763,
+    "safari": 13763,
+    "opera": 13763,
+    "versions": {
+      "ours": null,
+      "chrome": "Chrome 159.0.8154.59",
+      "safari": "Safari 27.2",
+      "opera": "Opera 142.0.0.0"
+    },
+    "date": "2026-12-30"
+  }
+}

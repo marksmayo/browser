@@ -11,13 +11,13 @@
 [![Acid1: pass](https://img.shields.io/badge/Acid1-pass-brightgreen)](#podium)
 [![Acid2: pass](https://img.shields.io/badge/Acid2-pass-brightgreen)](#podium)
 [![Acid3: 100/100](https://img.shields.io/badge/Acid3-100%2F100-brightgreen)](#podium)
-[![HTML5test: 268/555](https://img.shields.io/badge/HTML5test-268%2F555-yellow)](#podium)
+[![HTML5test: 280/555](https://img.shields.io/badge/HTML5test-280%2F555-yellow)](#podium)
 [![CSS3 Test: 0% (best: 73%)](https://img.shields.io/badge/CSS3%20Test-0%25%20%28best%3A%2073%25%29-orange)](#podium)
 [![WPT DOM: 2,957 (best: 13,763)](https://img.shields.io/badge/WPT%20DOM-2%2C957%20%28best%3A%2013%2C763%29-orange)](#podium)
 [![WPT CSS: no result yet](https://img.shields.io/badge/WPT%20CSS-no%20result%20yet-lightgrey)](#podium)
 [![WPT WebRTC: does not finish yet](https://img.shields.io/badge/WPT%20WebRTC-does%20not%20finish%20yet-lightgrey)](#podium)
 [![WPT CSP: no result yet](https://img.shields.io/badge/WPT%20CSP-no%20result%20yet-lightgrey)](#podium)
-[![BrowserAudit: does not finish yet](https://img.shields.io/badge/BrowserAudit-does%20not%20finish%20yet-lightgrey)](#podium)
+[![BrowserAudit: 249 (best: 400)](https://img.shields.io/badge/BrowserAudit-249%20%28best%3A%20400%29-yellow)](#podium)
 [![badssl.com: no result yet](https://img.shields.io/badge/badssl.com-no%20result%20yet-lightgrey)](#podium)
 [![Speedometer 3.1: does not finish yet](https://img.shields.io/badge/Speedometer%203.1-does%20not%20finish%20yet-lightgrey)](#podium)
 [![JetStream 3: does not finish yet](https://img.shields.io/badge/JetStream%203-does%20not%20finish%20yet-lightgrey)](#podium)
@@ -25,7 +25,7 @@
 [![Octane 2.0: does not finish yet](https://img.shields.io/badge/Octane%202.0-does%20not%20finish%20yet-lightgrey)](#podium)
 [![Kraken 1.1: no result yet](https://img.shields.io/badge/Kraken%201.1-no%20result%20yet-lightgrey)](#podium)
 [![ARES-6: no result yet](https://img.shields.io/badge/ARES--6-no%20result%20yet-lightgrey)](#podium)
-[![install size: 13.3 MB](https://img.shields.io/badge/install%20size-13.3%20MB-informational)](#podium)
+[![install size: 13.4 MB](https://img.shields.io/badge/install%20size-13.4%20MB-informational)](#podium)
 
 [![lines of code: 44,578](https://img.shields.io/badge/lines%20of%20code-44%2C578-informational)](https://github.com/marksmayo/browser)
 [![Rust: 37,791](https://img.shields.io/badge/Rust-37%2C791-dea584?logo=rust&logoColor=white)](https://github.com/marksmayo/browser/search?l=Rust)
@@ -48,28 +48,28 @@ repository. It runs on Windows, macOS and Linux as a single small executable.
 
 ## Podium
 
-<p align="center"><img alt="1. Chrome, 57 gold; 2. Edge, 52 gold; 3. Firefox, 51 gold; 4. Safari, 48 gold; 5. Opera, 46 gold; 6. Swish, 39 gold" src="docs/podium.svg" width="860"></p>
+<p align="center"><img alt="1. Chrome, 55 gold; 2. Edge, 51 gold; 3. Firefox, 50 gold; 4. Safari, 50 gold; 5. Opera, 49 gold; 6. Swish, 39 gold" src="docs/podium.svg" width="860"></p>
 
 | Place | Browser | 🥇 Gold | 🥈 Silver | 🥉 Bronze | Total |
 |---:|---|---:|---:|---:|---:|
-| 1 | <img src="docs/logos/chrome.png" width="20" alt=""> Chrome | 57 | 29 | 9 | 95 |
-| 2 | <img src="docs/logos/edge.png" width="20" alt=""> Edge | 52 | 8 | 5 | 65 |
-| 3 | <img src="docs/logos/firefox.png" width="20" alt=""> Firefox | 51 | 14 | 30 | 95 |
-| 4 | <img src="docs/logos/safari.png" width="20" alt=""> Safari | 48 | 1 | 0 | 49 |
-| 5 | <img src="docs/logos/opera.png" width="20" alt=""> Opera | 46 | 3 | 0 | 49 |
+| 1 | <img src="docs/logos/chrome.png" width="20" alt=""> Chrome | 55 | 32 | 6 | 93 |
+| 2 | <img src="docs/logos/edge.png" width="20" alt=""> Edge | 51 | 10 | 4 | 65 |
+| 3 | <img src="docs/logos/firefox.png" width="20" alt=""> Firefox | 50 | 12 | 31 | 93 |
+| 4 | <img src="docs/logos/safari.png" width="20" alt=""> Safari | 50 | 2 | 0 | 52 |
+| 5 | <img src="docs/logos/opera.png" width="20" alt=""> Opera | 49 | 4 | 1 | 54 |
 | 6 | <img src="docs/logos/ours.png" width="20" alt=""> Swish | 39 | 27 | 0 | 66 |
 
 Placings count the medals of every event on this page, ordered by golds, then silvers, then bronzes. Where they come from (🥇 / 🥈 / 🥉):
 
 | Events | <img src="docs/logos/chrome.png" width="20" alt=""> Chrome | <img src="docs/logos/edge.png" width="20" alt=""> Edge | <img src="docs/logos/firefox.png" width="20" alt=""> Firefox | <img src="docs/logos/safari.png" width="20" alt=""> Safari | <img src="docs/logos/opera.png" width="20" alt=""> Opera | <img src="docs/logos/ours.png" width="20" alt=""> Swish |
 |---|:---:|:---:|:---:|:---:|:---:|:---:|
-| Speed | 0 / 10 / 4 | 0 / 0 / 0 | 0 / 4 / 10 | 0 / 0 / 0 | 0 / 0 / 0 | 14 / 0 / 0 |
-| Memory | 0 / 13 / 1 | 0 / 0 / 0 | 0 / 1 / 13 | 0 / 0 / 0 | 0 / 0 / 0 | 14 / 0 / 0 |
-| Footprint | 0 / 2 / 2 | 0 / 0 / 1 | 0 / 2 / 1 | 0 / 0 / 0 | 0 / 0 / 0 | 4 / 0 / 0 |
+| Speed | 0 / 14 / 0 | 0 / 0 / 0 | 0 / 0 / 14 | 0 / 0 / 0 | 0 / 0 / 0 | 14 / 0 / 0 |
+| Memory | 0 / 11 / 3 | 0 / 0 / 0 | 0 / 3 / 11 | 0 / 0 / 0 | 0 / 0 / 0 | 14 / 0 / 0 |
+| Footprint | 0 / 2 / 1 | 0 / 0 / 1 | 0 / 2 / 1 | 0 / 0 / 0 | 0 / 0 / 1 | 4 / 0 / 0 |
 | Popular sites | 1 / 0 / 2 | 0 / 0 / 3 | 2 / 1 / 0 | 0 / 0 / 0 | 0 / 0 / 0 | 0 / 2 / 0 |
-| Conformance | 8 / 2 / 0 | 3 / 6 / 1 | 3 / 1 / 6 | 0 / 0 / 0 | 0 / 0 / 0 | 1 / 0 / 0 |
+| Conformance | 6 / 3 / 0 | 2 / 8 / 0 | 2 / 1 / 5 | 2 / 1 / 0 | 3 / 1 / 0 | 1 / 0 / 0 |
 | Features | 48 / 2 / 0 | 49 / 2 / 0 | 46 / 5 / 0 | 48 / 1 / 0 | 46 / 3 / 0 | 6 / 25 / 0 |
-| **All events** | **57 / 29 / 9** | **52 / 8 / 5** | **51 / 14 / 30** | **48 / 1 / 0** | **46 / 3 / 0** | **39 / 27 / 0** |
+| **All events** | **55 / 32 / 6** | **51 / 10 / 4** | **50 / 12 / 31** | **50 / 2 / 0** | **49 / 4 / 1** | **39 / 27 / 0** |
 
 ### Measured events
 
@@ -78,55 +78,55 @@ Ranked on results from the CI run (Linux, Windows, macOS; averaged where an even
 | Event | <img src="docs/logos/ours.png" width="20" alt=""> Swish | <img src="docs/logos/chrome.png" width="20" alt=""> Chrome | <img src="docs/logos/firefox.png" width="20" alt=""> Firefox | <img src="docs/logos/edge.png" width="20" alt=""> Edge | <img src="docs/logos/safari.png" width="20" alt=""> Safari | <img src="docs/logos/opera.png" width="20" alt=""> Opera |
 |---|---:|---:|---:|---:|---:|---:|
 | **Speed** | | | | | | |
-| Launch to pixels: blank page | 🥇 19 ms | 🥉 1610 ms | 🥈 1221 ms | 1988 ms | not measured | not measured |
-| Launch to pixels: long article | 🥇 32 ms | 🥈 1143 ms | 🥉 1471 ms | 1804 ms | not measured | not measured |
-| Launch to pixels: 1,500-row table | 🥇 71 ms | 🥉 1305 ms | 🥈 1148 ms | 2408 ms | not measured | not measured |
-| Launch to pixels: 600 floats | 🥇 28 ms | 🥈 1276 ms | 🥉 1718 ms | 1791 ms | not measured | not measured |
-| Launch to pixels: deeply nested boxes | 🥇 21 ms | 🥈 1046 ms | 🥉 1401 ms | 2016 ms | not measured | not measured |
-| Launch to pixels: 55,000-node document | 🥇 111 ms | 🥈 1201 ms | 🥉 1238 ms | 2128 ms | not measured | not measured |
-| Launch to pixels: 3,000 rows built by JavaScript | 🥇 446 ms | 🥈 1092 ms | 🥉 1395 ms | 1716 ms | not measured | not measured |
-| Launch to pixels: 1,500 style rules on 4,000 elements | 🥇 104 ms | 🥈 1093 ms | 🥉 1449 ms | 1582 ms | not measured | not measured |
-| Launch to pixels: 1,500 overlapping positioned boxes | 🥇 24 ms | 🥈 1084 ms | 🥉 1163 ms | 2150 ms | not measured | not measured |
-| Launch to pixels: 18,000 inline spans and links | 🥇 93 ms | 🥈 1165 ms | 🥉 1315 ms | 1743 ms | not measured | not measured |
-| Launch to pixels: 200 PNG images | 🥇 37 ms | 🥉 1175 ms | 🥈 1055 ms | 1571 ms | not measured | not measured |
-| Launch to pixels: 1,200 form controls | 🥇 24 ms | 🥈 1155 ms | 🥉 1481 ms | 1713 ms | not measured | not measured |
-| Launch to pixels: JavaScript computation (sieve, sort, strings, JSON) | 🥇 600 ms | 🥈 1300 ms | 🥉 1338 ms | 1662 ms | not measured | not measured |
-| Launch to pixels: DOM queries and updates from JavaScript | 🥇 345 ms | 🥉 1212 ms | 🥈 1107 ms | 1667 ms | not measured | not measured |
+| Launch to pixels: blank page | 🥇 19 ms | 🥈 1074 ms | 🥉 1399 ms | 1736 ms | not measured | not measured |
+| Launch to pixels: long article | 🥇 33 ms | 🥈 1127 ms | 🥉 1460 ms | 1670 ms | not measured | not measured |
+| Launch to pixels: 1,500-row table | 🥇 67 ms | 🥈 1212 ms | 🥉 1439 ms | 1754 ms | not measured | not measured |
+| Launch to pixels: 600 floats | 🥇 27 ms | 🥈 1146 ms | 🥉 1531 ms | 1613 ms | not measured | not measured |
+| Launch to pixels: deeply nested boxes | 🥇 20 ms | 🥈 1017 ms | 🥉 1397 ms | 1715 ms | not measured | not measured |
+| Launch to pixels: 55,000-node document | 🥇 110 ms | 🥈 1269 ms | 🥉 1598 ms | 1981 ms | not measured | not measured |
+| Launch to pixels: 3,000 rows built by JavaScript | 🥇 458 ms | 🥈 1111 ms | 🥉 1500 ms | 1661 ms | not measured | not measured |
+| Launch to pixels: 1,500 style rules on 4,000 elements | 🥇 103 ms | 🥈 1127 ms | 🥉 1339 ms | 1696 ms | not measured | not measured |
+| Launch to pixels: 1,500 overlapping positioned boxes | 🥇 24 ms | 🥈 1064 ms | 🥉 1368 ms | 1666 ms | not measured | not measured |
+| Launch to pixels: 18,000 inline spans and links | 🥇 93 ms | 🥈 1184 ms | 🥉 1354 ms | 1925 ms | not measured | not measured |
+| Launch to pixels: 200 PNG images | 🥇 39 ms | 🥈 1068 ms | 🥉 1301 ms | 1629 ms | not measured | not measured |
+| Launch to pixels: 1,200 form controls | 🥇 24 ms | 🥈 1023 ms | 🥉 1533 ms | 1769 ms | not measured | not measured |
+| Launch to pixels: JavaScript computation (sieve, sort, strings, JSON) | 🥇 579 ms | 🥈 1094 ms | 🥉 1354 ms | 1586 ms | not measured | not measured |
+| Launch to pixels: DOM queries and updates from JavaScript | 🥇 332 ms | 🥈 1014 ms | 🥉 1369 ms | 1571 ms | not measured | not measured |
 | **Memory** | | | | | | |
-| Peak memory: blank page | 🥇 7 MB | 🥈 169 MB | 🥉 223 MB | 234 MB | not measured | not measured |
-| Peak memory: long article | 🥇 22 MB | 🥈 186 MB | 🥉 200 MB | 257 MB | not measured | not measured |
-| Peak memory: 1,500-row table | 🥇 39 MB | 🥉 280 MB | 🥈 231 MB | 368 MB | not measured | not measured |
-| Peak memory: 600 floats | 🥇 15 MB | 🥈 180 MB | 🥉 193 MB | 253 MB | not measured | not measured |
-| Peak memory: deeply nested boxes | 🥇 15 MB | 🥈 178 MB | 🥉 199 MB | 259 MB | not measured | not measured |
-| Peak memory: 55,000-node document | 🥇 84 MB | 🥈 242 MB | 🥉 263 MB | 318 MB | not measured | not measured |
-| Peak memory: 3,000 rows built by JavaScript | 🥇 62 MB | 🥈 212 MB | 🥉 230 MB | 292 MB | not measured | not measured |
-| Peak memory: 1,500 style rules on 4,000 elements | 🥇 47 MB | 🥈 216 MB | 🥉 230 MB | 293 MB | not measured | not measured |
-| Peak memory: 1,500 overlapping positioned boxes | 🥇 16 MB | 🥈 185 MB | 🥉 218 MB | 255 MB | not measured | not measured |
-| Peak memory: 18,000 inline spans and links | 🥇 69 MB | 🥈 227 MB | 🥉 235 MB | 301 MB | not measured | not measured |
-| Peak memory: 200 PNG images | 🥇 13 MB | 🥈 177 MB | 🥉 225 MB | 255 MB | not measured | not measured |
-| Peak memory: 1,200 form controls | 🥇 21 MB | 🥈 190 MB | 🥉 212 MB | 264 MB | not measured | not measured |
-| Peak memory: JavaScript computation (sieve, sort, strings, JSON) | 🥇 39 MB | 🥈 176 MB | 🥉 199 MB | 250 MB | not measured | not measured |
-| Peak memory: DOM queries and updates from JavaScript | 🥇 44 MB | 🥈 192 MB | 🥉 208 MB | 269 MB | not measured | not measured |
+| Peak memory: blank page | 🥇 11 MB | 🥈 170 MB | 🥉 193 MB | 242 MB | not measured | not measured |
+| Peak memory: long article | 🥇 21 MB | 🥈 183 MB | 🥉 207 MB | 266 MB | not measured | not measured |
+| Peak memory: 1,500-row table | 🥇 39 MB | 🥉 277 MB | 🥈 206 MB | 378 MB | not measured | not measured |
+| Peak memory: 600 floats | 🥇 17 MB | 🥈 178 MB | 🥉 189 MB | 256 MB | not measured | not measured |
+| Peak memory: deeply nested boxes | 🥇 15 MB | 🥈 178 MB | 🥉 195 MB | 263 MB | not measured | not measured |
+| Peak memory: 55,000-node document | 🥇 82 MB | 🥈 241 MB | 🥉 246 MB | 328 MB | not measured | not measured |
+| Peak memory: 3,000 rows built by JavaScript | 🥇 62 MB | 🥉 214 MB | 🥈 206 MB | 295 MB | not measured | not measured |
+| Peak memory: 1,500 style rules on 4,000 elements | 🥇 47 MB | 🥉 218 MB | 🥈 210 MB | 301 MB | not measured | not measured |
+| Peak memory: 1,500 overlapping positioned boxes | 🥇 16 MB | 🥈 184 MB | 🥉 202 MB | 262 MB | not measured | not measured |
+| Peak memory: 18,000 inline spans and links | 🥇 69 MB | 🥈 236 MB | 🥉 240 MB | 309 MB | not measured | not measured |
+| Peak memory: 200 PNG images | 🥇 16 MB | 🥈 180 MB | 🥉 207 MB | 259 MB | not measured | not measured |
+| Peak memory: 1,200 form controls | 🥇 20 MB | 🥈 188 MB | 🥉 228 MB | 268 MB | not measured | not measured |
+| Peak memory: JavaScript computation (sieve, sort, strings, JSON) | 🥇 39 MB | 🥈 176 MB | 🥉 188 MB | 255 MB | not measured | not measured |
+| Peak memory: DOM queries and updates from JavaScript | 🥇 45 MB | 🥈 194 MB | 🥉 210 MB | 273 MB | not measured | not measured |
 | **Footprint** | | | | | | |
-| Install size | 🥇 13.3 MB | 🥉 578.8 MB | 🥈 401.7 MB | 938.0 MB | not measured | no result |
+| Install size | 🥇 13.4 MB | 578.8 MB | 🥈 401.7 MB | 938.0 MB | not measured | 🥉 423.6 MB |
 | Processes started to show one page | 🥇 1 | 🥉 12 | 🥈 6 | 15 | not measured | not measured |
-| CPU time to show the 55,000-node document | 🥇 102 ms | 🥈 1381 ms | 🥉 1980 ms | 2240 ms | not measured | not measured |
-| Disk written by a first run (new profile) | 🥇 0.0 MB | 🥈 2.9 MB | 14.8 MB | 🥉 5.5 MB | not measured | not measured |
+| CPU time to show the 55,000-node document | 🥇 103 ms | 🥈 1469 ms | 🥉 2130 ms | 2346 ms | not measured | not measured |
+| Disk written by a first run (new profile) | 🥇 0.0 MB | 🥈 2.9 MB | 14.0 MB | 🥉 5.5 MB | not measured | not measured |
 | **Popular sites** | | | | | | |
 | Sites loaded without an error (of the 100 most popular) | 🥈 79 | 🥉 70 | 🥇 86 | 🥉 70 | no result | no result |
 | Most sites in a row without an error | 🥈 22 | 🥉 13 | 🥇 30 | 🥉 13 | no result | no result |
 | Median time to load a site (67 that all of them loaded) | 2.9 s | 🥇 1.3 s | 🥈 1.3 s | 🥉 1.4 s | no result | no result |
 | **Conformance** | | | | | | |
-| Acid3 score (out of 100) | 🥇 100 | 🥈 96 | 🥈 96 | 🥈 96 | 0 | 0 |
-| HTML5test score (out of 555) | 268 | 🥇 521 | 🥉 513 | 🥇 521 | 0 | 0 |
-| CSS3 Test (percent of CSS features recognised) | no result | 🥇 73% | 🥉 68% | 🥇 73% | no result | no result |
-| Web Platform Tests: DOM subset (subtests passed) | 2957 | 🥇 13763 | 🥇 13763 | 🥇 13763 | no result | no result |
-| Web Platform Tests: WebRTC subset (subtests passed) | no result | 🥈 220 | 🥇 265 | 🥈 220 | no result | no result |
-| BrowserAudit (security tests passed) | no result | 🥇 399 | 🥇 399 | 🥉 398 | no result | no result |
-| Octane 2.0 JavaScript score | no result | 🥇 61586 | 🥉 45086 | 🥈 60773 | no result | no result |
-| Speedometer 3.1 (runs per minute) | no result | 🥇 25.4 | 🥉 16.6 | 🥈 18.6 | no result | no result |
-| JetStream 3 (JavaScript and WebAssembly) | no result | 🥇 152.4 | 🥉 102.4 | 🥈 141.7 | no result | no result |
-| MotionMark 1.3.2 (animation) | no result | 🥇 1248.5 | 🥉 879.7 | 🥈 1192.8 | no result | no result |
+| Acid3 score (out of 100) | 🥇 100 | 🥈 96 | 🥈 96 | 🥈 96 | 🥈 96 | 🥈 96 |
+| HTML5test score (out of 555) | 280 | 🥈 521 | 513 | 🥈 521 | 515 | 🥇 523 |
+| CSS3 Test (percent of CSS features recognised) | no result | 🥇 73% | 68% | 🥇 73% | 68% | 🥇 73% |
+| Web Platform Tests: DOM subset (subtests passed) | 2957 | 🥇 13763 | 🥇 13763 | 🥇 13763 | 🥇 13763 | 🥇 13763 |
+| Web Platform Tests: WebRTC subset (subtests passed) | no result | 🥈 220 | 🥇 265 | 🥈 220 | 192 | 204 |
+| BrowserAudit (security tests passed) | 249 | 398 | 🥉 399 | 🥈 400 | 🥇 402 | 398 |
+| Octane 2.0 JavaScript score | no result | 🥇 65017 | 🥉 44511 | 🥈 60549 | 49326† | 66984† |
+| Speedometer 3.1 (runs per minute) | no result | 🥇 17.5 | 🥉 11.5 | 🥈 13.5 | 11.6† | 24.0† |
+| JetStream 3 (JavaScript and WebAssembly) | no result | 🥇 143.5 | 🥉 98.8 | 🥈 132.0 | 134.1† | 223.1† |
+| MotionMark 1.3.2 (animation) | no result | 🥇 973.7 | 🥉 625.4 | 🥈 904.1 | no result | 576.2† |
 
 ### Popular sites
 
@@ -147,21 +147,21 @@ adobe.com (HTTP 403), epicgames.com (HTTP 403), chatgpt.com (crashed), reddit.co
 | Test | <img src="docs/logos/ours.png" width="20" alt=""> Swish | <img src="docs/logos/chrome.png" width="20" alt=""> Chrome | <img src="docs/logos/firefox.png" width="20" alt=""> Firefox | <img src="docs/logos/edge.png" width="20" alt=""> Edge | <img src="docs/logos/safari.png" width="20" alt=""> Safari | <img src="docs/logos/opera.png" width="20" alt=""> Opera | Date |
 |---|---|---|---|---|---|---|---|
 | Speed, memory and footprint (macOS) | 0.1.0 (2aea938) | 159.0.8154.59 | 162.0 | 159.0.4402.55 | not recorded | not recorded | 2026-12-30 |
-| Speed, memory and footprint (Linux) | 0.1.0 (2aea938) | 159.0.8154.58 | 162.0 | 159.0.4402.55 | not recorded | not recorded | 2026-12-30 |
-| Speed, memory and footprint (Windows) | 0.1.0 (2aea938) | 159.0.8154.59 | 162.0 | 159.0.4402.55 | not recorded | not recorded | 2026-12-30 |
+| Speed, memory and footprint (Linux) | 0.1.0 (16f7c8c) | 159.0.8154.58 | 162.0 | 159.0.4402.55 | not recorded | 143.0.6115.8 | 2026-12-30 |
+| Speed, memory and footprint (Windows) | 0.1.0 (16f7c8c) | 159.0.8154.59 | 162.0 | 159.0.4402.55 | not recorded | 142.0.6098.63 | 2026-12-30 |
 | Popular sites | 0.1.0 (7afcd26) | 159.0.8154.58 | 162.0 | 159.0.4402.55 | not recorded | not recorded | 2026-12-30 |
-| Acid1 | 0.1.0 (2aea938) | 159.0.8154.58 | 162.0 | 159.0.4402.55 | not recorded | not recorded | 2026-12-30 |
-| Acid2 | 0.1.0 (2aea938) | 159.0.8154.58 | 162.0 | 159.0.4402.55 | not recorded | not recorded | 2026-12-30 |
-| Acid3 | 0.1.0 (2aea938) | 159.0.8154.58 | 162.0 | 159.0.4402.55 | not recorded | not recorded | 2026-12-30 |
-| HTML5test | 0.1.0 (2aea938) | 159.0.8154.58 | 162.0 | 159.0.4402.55 | not recorded | not recorded | 2026-12-30 |
-| CSS3 Test | 0.1.0 (2aea938) | 159.0.8154.58 | 162.0 | 159.0.4402.55 | not recorded | not recorded | 2026-12-30 |
-| Octane 2.0 | 0.1.0 (2aea938) | 159.0.8154.58 | 162.0 | 159.0.4402.55 | not recorded | not recorded | 2026-12-30 |
-| Speedometer 3.1 | 0.1.0 (2aea938) | 159.0.8154.58 | 162.0 | 159.0.4402.55 | not recorded | not recorded | 2026-12-30 |
-| Web Platform Tests: WebRTC | 0.1.0 (2aea938) | 159.0.8154.58 | 162.0 | 159.0.4402.55 | not recorded | not recorded | 2026-12-30 |
-| Web Platform Tests: DOM | 0.1.0 (2aea938) | 159.0.8154.58 | 162.0 | 159.0.4402.55 | not recorded | not recorded | 2026-12-30 |
-| BrowserAudit | 0.1.0 (2aea938) | 159.0.8154.58 | 162.0 | 159.0.4402.55 | not recorded | not recorded | 2026-12-30 |
-| JetStream 3 | 0.1.0 (2aea938) | 159.0.8154.58 | 162.0 | 159.0.4402.55 | not recorded | not recorded | 2026-12-30 |
-| MotionMark 1.3.2 | 0.1.0 (2aea938) | 159.0.8154.58 | 162.0 | 159.0.4402.55 | not recorded | not recorded | 2026-12-30 |
+| Acid1 | 0.1.0 (16f7c8c) | 159.0.8154.58 | 162.0 | 159.0.4402.55 | 27.2 | 142.0.0.0 | 2026-12-30 |
+| Acid2 | 0.1.0 (16f7c8c) | 159.0.8154.58 | 162.0 | 159.0.4402.55 | 27.2 | 142.0.0.0 | 2026-12-30 |
+| Acid3 | 0.1.0 (16f7c8c) | 159.0.8154.58 | 162.0 | 159.0.4402.55 | 27.2 | 142.0.0.0 | 2026-12-30 |
+| HTML5test | 0.1.0 (16f7c8c) | 159.0.8154.58 | 162.0 | 159.0.4402.55 | 27.2 | 142.0.0.0 | 2026-12-30 |
+| CSS3 Test | 0.1.0 (16f7c8c) | 159.0.8154.58 | 162.0 | 159.0.4402.55 | 27.2 | 142.0.0.0 | 2026-12-30 |
+| Octane 2.0 | 0.1.0 (16f7c8c) | 159.0.8154.58 | 162.0 | 159.0.4402.55 | 27.2 | 142.0.0.0 | 2026-12-30 |
+| Speedometer 3.1 | 0.1.0 (16f7c8c) | 159.0.8154.58 | 162.0 | 159.0.4402.55 | 27.2 | 142.0.0.0 | 2026-12-30 |
+| Web Platform Tests: WebRTC | 0.1.0 (16f7c8c) | 159.0.8154.58 | 162.0 | 159.0.4402.55 | 27.2 | 142.0.0.0 | 2026-12-30 |
+| Web Platform Tests: DOM | 0.1.0 (16f7c8c) | 159.0.8154.58 | 162.0 | 159.0.4402.55 | 27.2 | 142.0.0.0 | 2026-12-30 |
+| BrowserAudit | 0.1.0 (16f7c8c) | 159.0.8154.58 | 162.0 | 159.0.4402.55 | 27.2 | 142.0.0.0 | 2026-12-30 |
+| JetStream 3 | 0.1.0 (16f7c8c) | 159.0.8154.58 | 162.0 | 159.0.4402.55 | 27.2 | 142.0.0.0 | 2026-12-30 |
+| MotionMark 1.3.2 | 0.1.0 (16f7c8c) | 159.0.8154.58 | 162.0 | 159.0.4402.55 | not recorded | 142.0.0.0 | 2026-12-30 |
 
 </details>
 
@@ -259,8 +259,8 @@ adobe.com (HTTP 403), epicgames.com (HTTP 403), chatgpt.com (crashed), reddit.co
 | Runs as a single process | 🥇 |  |  |  |  |  | The others start several helper processes |
 | Builds from source in minutes with one command | 🥇 |  | 🥈 |  |  |  | cargo build; the others need hours and a large toolchain |
 | **Rendering tests** | | | | | | | |
-| Acid1 renders correctly | ✅ | ✅ | ✅ | ✅ |  |  | |
-| Acid2 renders correctly | ✅ | ✅ | ✅ | ✅ |  |  | |
+| Acid1 renders correctly | ✅ | ✅ | ✅ | ✅ |  | ✅ | |
+| Acid2 renders correctly | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | |
 
 The Swish column is kept in step with the code by hand; the other feature columns are curated and may lag their latest releases. The others are complete browsers with JIT-compiling JavaScript engines, GPU compositors and sandboxes, so they do far more work at start-up than this engine does yet: the speed and memory medals will get harder to keep as features land. Generated by `scripts/podium.py`.
 
@@ -273,12 +273,12 @@ This is an early engine. The numbers below are measured anew by CI on every push
 <!-- stands:start -->
 | Goal | Today |
 |---|---|
-| Acid1 | Passes: 98.98% of pixels as in Chrome's picture (Firefox 97.76%, Edge 100.00%); between engines, font anti-aliasing accounts for the last few |
-| Acid2 | Passes: 99.95% of pixels as in Chrome's picture (Firefox 99.76%, Edge 100.00%); between engines, font anti-aliasing accounts for the last few |
-| Acid3 | 100/100 (Chrome 96, Firefox 96, Edge 96) |
-| HTML5test | 268/555 (Chrome 521, Firefox 513, Edge 521) |
-| Speed | 8 to 780 ms from launch to pixels on the benchmark pages, against 385 to 4737 ms for the others |
-| Memory | 7 to 90 MB, against 149 to 414 MB for the others (memory unique to the process tree) |
+| Acid1 | Passes: 98.98% of pixels as in Chrome's picture (Firefox 97.76%, Edge 100.00%, Safari 17.32%, Opera 100.00%); between engines, font anti-aliasing accounts for the last few |
+| Acid2 | Passes: 99.95% of pixels as in Chrome's picture (Firefox 99.76%, Edge 100.00%, Safari 98.28%, Opera 100.00%); between engines, font anti-aliasing accounts for the last few |
+| Acid3 | 100/100 (Chrome 96, Firefox 96, Edge 96, Safari 96, Opera 96) |
+| HTML5test | 280/555 (Chrome 521, Firefox 513, Edge 521, Safari 515, Opera 523) |
+| Speed | 9 to 696 ms from launch to pixels on the benchmark pages, against 482 to 2754 ms for the others |
+| Memory | 9 to 91 MB, against 148 to 438 MB for the others (memory unique to the process tree) |
 | Install size | 11 to 16 MB, against 314 to 1171 MB |
 <!-- stands:end -->
 
