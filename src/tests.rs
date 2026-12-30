@@ -279,3 +279,47 @@ fn script_cssom_svg_and_forms() {
     let a = dom.descendants(crate::dom::Dom::ROOT).into_iter().find(|&n| dom.element(n).is_some_and(|e| e.id.as_deref() == Some("a"))).unwrap();
     assert_eq!(dom.text_content(a), "pointer 2 #a 192 true true false 2");
 }
+
+#[test]
+fn live_page_runs_timers_and_input() {
+    let mut fonts = crate::font::Fonts::new();
+    let mut net = crate::net::Net::default();
+    let url = url::Url::parse("https://example.com/a/").unwrap();
+    let html = "<!DOCTYPE html><body style='margin:0'><div id=b style='width:100px;height:50px' onclick=\"this.textContent='clicked'\">button</div>
+        <a id=l href='https://example.com/' onclick='return false' style='display:block;height:20px'>link</a><p id=t>waiting</p>
+        <script>
+          setTimeout(function () { document.getElementById('t').textContent = 'fired'; }, 30);
+          addEventListener('keydown', function (e) { document.title = e.key + e.isTrusted; if (e.key == 'x') location.href = '/next'; });
+          addEventListener('scroll', function () { document.body.setAttribute('data-y', scrollY); scrollTo(0, 7); });
+        </script>";
+    let mut page = crate::page::Page::build(&url, html, &mut net, &mut fonts, 800.0, 600.0, true);
+    assert!(page.is_live());
+    let text = |p: &crate::page::Page, id: &str| {
+        let n = p.dom.descendants(Dom::ROOT).into_iter().find(|&n| p.dom.element(n).is_some_and(|e| e.id.as_deref() == Some(id))).unwrap();
+        p.dom.text_content(n)
+    };
+    // The timer has not come due at load; it does once real time has passed.
+    assert_eq!(text(&page, "t"), "waiting");
+    let (_, wait) = page.pump(&mut net, 0.0, 800.0, 600.0);
+    assert!(wait.is_some());
+    std::thread::sleep(std::time::Duration::from_millis(60));
+    let (dirty, wait) = page.pump(&mut net, 0.0, 800.0, 600.0);
+    assert!(dirty && wait.is_none());
+    assert_eq!(text(&page, "t"), "fired");
+    page.layout(&mut net, &mut fonts, 800.0, 600.0);
+    // A click reaches the element under the point; a handler returning false cancels the link.
+    let (go, dirty) = page.input(&mut net, "click", Some((10.0, 10.0)), "", 800.0, 600.0);
+    assert!(go && dirty);
+    assert_eq!(text(&page, "b"), "clicked");
+    page.layout(&mut net, &mut fonts, 800.0, 600.0);
+    assert!(!page.input(&mut net, "click", Some((10.0, 60.0)), "", 800.0, 600.0).0);
+    // Keys, scrolling and script-driven navigation.
+    page.input(&mut net, "keydown", None, "a", 800.0, 600.0);
+    assert_eq!(page.title, "atrue");
+    page.pump(&mut net, 120.0, 800.0, 600.0);
+    let body = page.dom.find_tag("body").unwrap();
+    assert_eq!(page.dom.element(body).unwrap().attr("data-y"), Some("120"));
+    assert_eq!(page.pending_scroll, Some(7.0));
+    page.input(&mut net, "keydown", None, "x", 800.0, 600.0);
+    assert_eq!(page.pending_nav.as_ref().map(|u| u.as_str()), Some("https://example.com/next"));
+}

@@ -50,8 +50,11 @@ password-manager content script) plus per-API unit tests.
 ## 3. Engine
 
 ### JavaScript and DOM
-- Scripts stop once the page settles: **keep the script context alive in the window**, with real
-  timers, an event loop, and input events (click, key, scroll, focus) dispatched to the page.
+- Scripts stay alive in the window: **partial**. Timers follow the real clock; clicks, key presses,
+  scrolling and resizing reach the page; `location` changes and `scrollTo` act on the window; the
+  page is restyled and repainted when a script changes it. Left: hover and focus events, typing
+  into form fields, `mousemove`, a full restyle on every change (see incremental layout), and
+  frames having their own timers.
 - Wrapper objects and removed nodes are never freed: add collection for both.
 - Live collections recompute on any tree change: cache per collection and invalidate narrowly.
 - Speed: Boa is an interpreter. Options are contributing to Boa, a bytecode cache, or a second

@@ -35,6 +35,10 @@ struct Host {
     frames: HashMap<NodeId, NodeId>,
     /// Linked stylesheets already fetched, by URL.
     linked: HashMap<String, Vec<Rc<Stylesheet>>>,
+    /// Where a script asked the window to go (`location.href = ...`).
+    nav: Option<Url>,
+    /// Where a script asked the window to scroll.
+    scroll_to: Option<f32>,
 }
 
 impl Host {
@@ -220,6 +224,12 @@ pub struct Js {
     ctx: Context,
     console: bool,
     start: Instant,
+    frames: HashMap<NodeId, NodeId>,
+    linked: HashMap<String, Vec<Rc<Stylesheet>>>,
+    /// A navigation a script asked for, until the window takes it.
+    pub nav: Option<Url>,
+    /// A scroll position a script asked for, until the window takes it.
+    pub scroll_to: Option<f32>,
 }
 
 fn id_arg(args: &[JsValue], i: usize) -> Option<NodeId> {
@@ -633,6 +643,16 @@ fn natives() -> Vec<(&'static str, Native)> {
             _ => JsValue::undefined(),
         }))
     }));
+    v.push(("__navigate", |_, a, ctx| {
+        let to = str_arg(a, 0, ctx)?;
+        host(|h| h.nav = h.base.join(to.trim()).ok());
+        Ok(JsValue::undefined())
+    }));
+    v.push(("__scrollTo", |_, a, ctx| {
+        let y = a.first().map(|v| v.to_number(ctx)).transpose()?.unwrap_or(0.0);
+        host(|h| h.scroll_to = Some(if y.is_finite() { y.max(0.0) as f32 } else { 0.0 }));
+        Ok(JsValue::undefined())
+    }));
     v.push(("__resolve", |_, a, ctx| {
         let rel = str_arg(a, 0, ctx)?;
         Ok(host(|h| h.base.join(rel.trim()).map(|u| s(u.as_str())).unwrap_or(s(&rel))))
@@ -739,16 +759,24 @@ impl Js {
         for (name, f) in natives() {
             let _ = ctx.register_global_callable(JsString::from(name), 0, NativeFunction::from_fn_ptr(f));
         }
-        Js { ctx, console, start: Instant::now() }
+        Js { ctx, console, start: Instant::now(), frames: HashMap::new(), linked: HashMap::new(), nav: None, scroll_to: None }
     }
 
     /// Run `f` with the DOM made available to scripts. Returns `f`'s result and whether the DOM changed.
     pub fn enter<R>(&mut self, dom: &mut Dom, net: &mut Net, base: &Url, viewport: (f32, f32), f: impl FnOnce(&mut Js) -> R) -> (R, bool) {
-        let state = Host { dom: std::mem::replace(dom, Dom::new()), net, base: base.clone(), viewport, console: self.console, dirty: false, start: self.start, styles: HashMap::new(), frames: HashMap::new(), linked: HashMap::new() };
+        let state = Host { dom: std::mem::replace(dom, Dom::new()), net, base: base.clone(), viewport, console: self.console, dirty: false, start: self.start, styles: HashMap::new(), frames: std::mem::take(&mut self.frames), linked: std::mem::take(&mut self.linked), nav: None, scroll_to: None };
         HOST.with(|h| *h.borrow_mut() = Some(state));
         let out = f(self);
         let state = HOST.with(|h| h.borrow_mut().take()).expect("script host vanished");
         *dom = state.dom;
+        self.frames = state.frames;
+        self.linked = state.linked;
+        if state.nav.is_some() {
+            self.nav = state.nav;
+        }
+        if state.scroll_to.is_some() {
+            self.scroll_to = state.scroll_to;
+        }
         (out, state.dirty)
     }
 
@@ -811,6 +839,24 @@ impl Js {
         self.call("__setCurrentScript", &[JsValue::from(node as f64)]);
         self.exec(src, name);
         self.call("__setCurrentScript", &[JsValue::null()]);
+    }
+
+    /// Fire DOMContentLoaded and load, then switch timers to the real clock: the page stays alive
+    /// and `pump` runs whatever has come due.
+    pub fn go_live(&mut self) {
+        self.call("__fireLoad", &[]);
+        self.call("__goLive", &[]);
+    }
+
+    /// Run the timers that are due, for at most a few milliseconds. Returns how long until the
+    /// next one, in ms, or None when no timer is waiting.
+    pub fn pump(&mut self) -> Option<f64> {
+        self.call("__pump", &[]).as_number().filter(|d| *d >= 0.0)
+    }
+
+    /// Deliver an input event to a node. Returns false when the page cancelled the default action.
+    pub fn input(&mut self, kind: &str, node: Option<NodeId>, x: f32, y: f32, detail: &str) -> bool {
+        self.call("__input", &[s(kind), opt_id(node), JsValue::from(x as f64), JsValue::from(y as f64), s(detail)]).to_boolean()
     }
 
     /// Fire DOMContentLoaded and load, then run timers in virtual time until

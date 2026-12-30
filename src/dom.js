@@ -2,7 +2,7 @@
 (function (g) {
   const N = {};
   for (const k of ['type', 'name', 'parent', 'children', 'data', 'setData', 'text', 'getAttr', 'setAttr', 'removeAttr', 'attrNames',
-    'create', 'insert', 'remove', 'clone', 'parse', 'serialize', 'query', 'matches', 'log', 'now', 'env', 'resolve', 'fetch', 'computed', 'loadDoc', 'checked', 'setChecked', 'doctype', 'ns', 'parseDoc', 'setSheet']) {
+    'create', 'insert', 'remove', 'clone', 'parse', 'serialize', 'query', 'matches', 'log', 'now', 'env', 'resolve', 'fetch', 'computed', 'loadDoc', 'checked', 'setChecked', 'doctype', 'ns', 'parseDoc', 'setSheet', 'navigate', 'scrollTo']) {
     N[k] = g['__' + k];
     try { delete g['__' + k]; } catch (e) { /* stays as a harmless global */ }
   }
@@ -1792,8 +1792,11 @@
   const timers = [];
   let nextTimer = 1, vnow = 0, seq = 0;
   const VIRTUAL_LIMIT = 20000;
+  // In a window the page goes live after load: timers then follow the real clock.
+  let real = false;
   function addTimer(fn, ms, args, repeat) {
     ms = Math.max(+ms || 0, repeat ? 4 : 0);
+    if (real) vnow = N.now();
     const t = { id: nextTimer++, at: vnow + ms, seq: seq++, fn, args, every: repeat ? ms : -1 };
     timers.push(t);
     return t.id;
@@ -1811,6 +1814,69 @@
       if (typeof t.fn === 'function') t.fn.apply(g, t.args); else (0, eval)(String(t.fn));
     } catch (e) { report(e); }
     return true;
+  };
+  g.__goLive = function () {
+    const now = N.now();
+    for (const t of timers) t.at = now + Math.max(0, t.at - vnow);
+    vnow = now; real = true;
+  };
+  // Run due timers for a few milliseconds; answer the wait until the next one, or -1 if none is queued.
+  g.__pump = function () {
+    const began = N.now();
+    for (;;) {
+      if (!timers.length) return -1;
+      let best = 0;
+      for (let i = 1; i < timers.length; i++) if (timers[i].at < timers[best].at || (timers[i].at === timers[best].at && timers[i].seq < timers[best].seq)) best = i;
+      const t = timers[best], now = N.now();
+      if (t.at > now) return t.at - now;
+      if (now - began > 8) return 0;
+      vnow = now;
+      if (t.every >= 0) { t.at = now + t.every; t.seq = seq++; } else timers.splice(best, 1);
+      try {
+        if (typeof t.fn === 'function') t.fn.apply(g, t.args); else (0, eval)(String(t.fn));
+      } catch (e) { report(e); }
+    }
+  };
+  const KEY_CODES = { Enter: 13, Escape: 27, ' ': 32, ArrowLeft: 37, ArrowUp: 38, ArrowRight: 39, ArrowDown: 40, Backspace: 8, Tab: 9, Delete: 46, PageUp: 33, PageDown: 34, End: 35, Home: 36 };
+  // Input from the window. Answers false when the page cancelled the default action.
+  g.__input = function (kind, id, x, y, detail) {
+    const trusted = (ev) => { ev.isTrusted = true; return ev; };
+    if (kind === 'scroll') {
+      g.scrollY = g.pageYOffset = y; g.scrollX = g.pageXOffset = x;
+      dispatch(document, trusted(new Event('scroll', { bubbles: true })));
+      return true;
+    }
+    if (kind === 'resize') {
+      g.innerWidth = g.outerWidth = x; g.innerHeight = g.outerHeight = y;
+      dispatch(g, trusted(new Event('resize')));
+      return true;
+    }
+    if (kind === 'keydown' || kind === 'keyup') {
+      const key = String(detail);
+      const code = key.length === 1 ? (/[a-z]/i.test(key) ? 'Key' + key.toUpperCase() : /\d/.test(key) ? 'Digit' + key : key === ' ' ? 'Space' : '') : key;
+      const keyCode = KEY_CODES[key] || (key.length === 1 ? key.toUpperCase().charCodeAt(0) : 0);
+      const ev = trusted(new KeyboardEvent(kind, { bubbles: true, cancelable: true, view: g, key, code, keyCode }));
+      ev.which = keyCode;
+      return dispatch(document.activeElement || document, ev);
+    }
+    const target = id === null ? document.documentElement : wrap(id);
+    if (!target) return true;
+    // Text nodes are not event targets: the event goes to the element that holds them.
+    const el = target.nodeType === 1 ? target : target.parentNode || document.documentElement;
+    const init = { bubbles: true, cancelable: true, view: g, clientX: x, clientY: y - g.scrollY, screenX: x, screenY: y - g.scrollY, detail: 1 };
+    if (kind !== 'click') {
+      const ev = trusted(new MouseEvent(kind, init));
+      ev.pageX = x; ev.pageY = y;
+      return dispatch(el, ev);
+    }
+    const input = el.localName === 'input' ? el.type : '';
+    const was = input === 'checkbox' || input === 'radio' ? el.checked : null;
+    if (input === 'checkbox') el.checked = !was; else if (input === 'radio') el.checked = true;
+    const ev = trusted(new MouseEvent('click', init));
+    ev.pageX = x; ev.pageY = y;
+    const go = dispatch(el, ev);
+    if (!go && was !== null) el.checked = was;
+    return go;
   };
   g.__setCurrentScript = function (id) { currentScript = id === null ? null : wrap(id); };
   g.__fireLoad = function () {
@@ -1831,7 +1897,8 @@
   };
   const href = N.env('url');
   const loc = urlParts(href);
-  const location = Object.assign({}, loc, { assign() {}, replace() {}, reload() {}, toString() { return href; } });
+  const location = Object.assign({}, loc, { assign(u) { N.navigate(String(u)); }, replace(u) { N.navigate(String(u)); }, reload() { N.navigate(href); }, toString() { return href; } });
+  Object.defineProperty(location, 'href', { get() { return href; }, set(u) { N.navigate(String(u)); }, enumerable: true, configurable: true });
   class XMLHttpRequest extends EventTarget {
     constructor() { super(); this.readyState = 0; this.status = 0; this.statusText = ''; this.responseText = ''; this.response = ''; this.responseType = ''; this.responseXML = null; this.withCredentials = false; }
     open(method, url, async) { def(this, '_url', String(url)); def(this, '_async', async !== false); def(this, '_type', ''); this._state(1); }
@@ -1870,7 +1937,9 @@
     cancelAnimationFrame: clearTimer,
     queueMicrotask(fn) { Promise.resolve().then(fn); },
     getComputedStyle: computedStyle,
-    scrollTo() {}, scrollBy() {}, scroll() {}, focus() {}, blur() {}, close() {}, stop() {},
+    scrollTo(x, y) { N.scrollTo(typeof x === 'object' && x !== null ? x.top : y); },
+    scrollBy(x, y) { N.scrollTo(g.scrollY + (+(typeof x === 'object' && x !== null ? x.top : y) || 0)); },
+    scroll(x, y) { N.scrollTo(typeof x === 'object' && x !== null ? x.top : y); }, focus() {}, blur() {}, close() {}, stop() {},
     addEventListener: EventTarget.prototype.addEventListener, removeEventListener: EventTarget.prototype.removeEventListener,
     dispatchEvent: EventTarget.prototype.dispatchEvent,
     Node, Element, HTMLElement, HTMLUnknownElement, Document, HTMLDocument, DocumentFragment, DocumentType, CharacterData, Text, Comment, Attr,
@@ -1883,6 +1952,7 @@
   win.Image.prototype = ifaces.HTMLImageElement.prototype;
   win.Option.prototype = ifaces.HTMLOptionElement.prototype;
   for (const k in win) def(g, k, win[k]);
+  Object.defineProperty(g, 'location', { get() { return location; }, set(u) { N.navigate(String(u)); }, configurable: true });
   for (const k in svgClasses) def(g, k, svgClasses[k]);
   g.Window = function Window() { throw new TypeError('Illegal constructor'); };
 })(globalThis);

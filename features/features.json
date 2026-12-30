@@ -32,7 +32,7 @@
     {"category": "Scripting", "event": "DOM and Web APIs", "ours": "silver", "chrome": "gold", "firefox": "gold", "edge": "gold", "note": "Ours: core DOM, events, traversal, ranges, timers, XMLHttpRequest, style sheets; no canvas, storage, workers or media APIs"},
     {"category": "Scripting", "event": "WebAssembly", "ours": "none", "chrome": "gold", "firefox": "gold", "edge": "gold"},
     {"category": "Scripting", "event": "Modern ECMAScript (ES2015 and later)", "ours": "silver", "chrome": "gold", "firefox": "gold", "edge": "gold", "note": "Ours: the Boa interpreter passes most, not all, of the test262 suite"},
-    {"category": "Scripting", "event": "Scripts keep running after load (timers, input events)", "ours": "none", "chrome": "gold", "firefox": "gold", "edge": "gold", "note": "Ours: scripts run until the page settles, then stop"},
+    {"category": "Scripting", "event": "Scripts keep running after load (timers, input events)", "ours": "silver", "chrome": "gold", "firefox": "gold", "edge": "gold", "note": "Ours: timers, clicks, keys, scroll and resize reach the page in the window; no hover, focus or typing into fields yet"},
     {"category": "Scripting", "event": "ES modules and dynamic import", "ours": "none", "chrome": "gold", "firefox": "gold", "edge": "gold"},
     {"category": "Scripting", "event": "Web Workers and Service Workers", "ours": "none", "chrome": "gold", "firefox": "gold", "edge": "gold"},
     {"category": "Scripting", "event": "Fetch, XMLHttpRequest and WebSockets", "ours": "silver", "chrome": "gold", "firefox": "gold", "edge": "gold", "note": "Ours: XMLHttpRequest only"},

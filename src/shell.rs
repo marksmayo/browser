@@ -14,7 +14,7 @@ use url::Url;
 use winit::application::ApplicationHandler;
 use winit::dpi::LogicalSize;
 use winit::event::{ElementState, MouseButton, MouseScrollDelta, WindowEvent};
-use winit::event_loop::{ActiveEventLoop, EventLoop};
+use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 use winit::keyboard::{Key, ModifiersState, NamedKey};
 use winit::window::{CursorIcon, Window, WindowId};
 
@@ -253,6 +253,9 @@ impl App {
         let (vw, vh) = self.viewport();
         let page = if url.as_str() == "about:blank" {
             Page::from_html(&url, START_PAGE, &mut self.net, &mut self.fonts, vw, vh)
+        } else if self.window.is_some() {
+            // In a window the page's scripts stay alive.
+            Page::load_live(&url, &mut self.net, &mut self.fonts, vw, vh)
         } else {
             Page::load(&url, &mut self.net, &mut self.fonts, vw, vh)
         };
@@ -269,6 +272,34 @@ impl App {
         self.status = None;
         self.sync_address();
         self.redraw();
+    }
+
+    /// Send an input event to the active page's scripts. Returns whether the default action should go ahead.
+    fn page_input(&mut self, kind: &str, at: Option<(f32, f32)>, detail: &str) -> bool {
+        let (vw, vh) = self.viewport();
+        let tab = &mut self.tabs[self.active];
+        let Some(page) = tab.page.as_mut().filter(|p| p.is_live()) else { return true };
+        let (go, dirty) = page.input(&mut self.net, kind, at, detail, vw, vh);
+        if dirty {
+            page.layout(&mut self.net, &mut self.fonts, vw, vh);
+            self.redraw();
+        }
+        go
+    }
+
+    /// Carry out what the active page's scripts asked of the window: scrolling and navigation.
+    fn page_requests(&mut self) {
+        let max = self.max_scroll();
+        let tab = &mut self.tabs[self.active];
+        let Some(page) = tab.page.as_mut() else { return };
+        if let Some(y) = page.pending_scroll.take() {
+            tab.scroll = y.clamp(0.0, max);
+            self.redraw();
+        }
+        let tab = &mut self.tabs[self.active];
+        if let Some(u) = tab.page.as_mut().and_then(|p| p.pending_nav.take()) {
+            self.load(u, true);
+        }
     }
 
     fn go(&mut self, delta: isize) {
@@ -628,10 +659,15 @@ impl ApplicationHandler for App {
                             self.sync_address();
                         }
                         let top = self.chrome();
+                        let at = (self.cursor.0, self.cursor.1 - top + self.tabs[self.active].scroll);
+                        self.page_input("mousedown", Some(at), "");
+                        self.page_input("mouseup", Some(at), "");
+                        let go = self.page_input("click", Some(at), "");
                         let tab = &self.tabs[self.active];
-                        let link = tab.page.as_ref().and_then(|p| p.link_at(self.cursor.0, self.cursor.1 - top + tab.scroll));
-                        if let Some(u) = link {
-                            self.load(u, true);
+                        let link = tab.page.as_ref().and_then(|p| p.link_at(at.0, at.1));
+                        match link {
+                            Some(u) if go => self.load(u, true),
+                            _ => self.page_requests(),
                         }
                         self.redraw();
                     }
@@ -679,6 +715,8 @@ impl ApplicationHandler for App {
                             }
                         }
                     }
+                    // Keys go to the page first; it can cancel the window's own handling.
+                    k if !ctrl && !alt && !self.page_input("keydown", None, &key_name(k)) => self.page_requests(),
                     Key::Named(NamedKey::ArrowDown) => self.scroll_by(40.0),
                     Key::Named(NamedKey::ArrowUp) => self.scroll_by(-40.0),
                     Key::Named(NamedKey::PageDown) | Key::Named(NamedKey::Space) => self.scroll_by(vh * 0.9),
@@ -689,8 +727,51 @@ impl ApplicationHandler for App {
                 }
                 self.redraw();
             }
+            WindowEvent::KeyboardInput { event, .. } if !self.editing => {
+                self.page_input("keyup", None, &key_name(&event.logical_key));
+                self.page_requests();
+            }
             _ => {}
         }
+    }
+
+    /// Between window events: run page timers that have come due, and sleep until the next one.
+    fn about_to_wait(&mut self, el: &ActiveEventLoop) {
+        let (vw, vh) = self.viewport();
+        let mut next: Option<std::time::Duration> = None;
+        for i in 0..self.tabs.len() {
+            let tab = &mut self.tabs[i];
+            let scroll = tab.scroll;
+            let Some(page) = tab.page.as_mut().filter(|p| p.is_live()) else { continue };
+            let (dirty, wait) = page.pump(&mut self.net, scroll, vw, vh);
+            if dirty && i == self.active {
+                page.layout(&mut self.net, &mut self.fonts, vw, vh);
+                if let Some(w) = &self.window {
+                    w.set_title(&if page.title.is_empty() { "browser".to_string() } else { format!("{} - browser", page.title) });
+                    w.request_redraw();
+                }
+            }
+            if let Some(w) = wait {
+                // A background tab's timers are checked at most once a second.
+                let w = if i == self.active { w } else { w.max(std::time::Duration::from_secs(1)) };
+                next = Some(next.map_or(w, |n| n.min(w)));
+            }
+        }
+        self.page_requests();
+        el.set_control_flow(match next {
+            Some(w) => ControlFlow::WaitUntil(std::time::Instant::now() + w.max(std::time::Duration::from_millis(1))),
+            None => ControlFlow::Wait,
+        });
+    }
+}
+
+/// The DOM `key` value of a pressed key.
+fn key_name(k: &Key) -> String {
+    match k {
+        Key::Character(c) => c.to_string(),
+        Key::Named(NamedKey::Space) => " ".to_string(),
+        Key::Named(n) => format!("{n:?}"),
+        _ => "Unidentified".to_string(),
     }
 }
 

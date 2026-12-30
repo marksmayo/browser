@@ -36,6 +36,18 @@ pub struct Page {
     pub canvas_bg: Color,
     pub timing: Timing,
     laid_out_for: (f32, f32),
+    /// The script engine of a page that stays alive in a window.
+    js: Option<crate::js::Js>,
+    /// Decoded images by URL, so a script-driven refresh does not fetch them again.
+    image_cache: HashMap<String, Option<Rc<Image>>>,
+    /// Linked stylesheets by URL, for the same reason.
+    sheet_cache: HashMap<String, Vec<Rc<Stylesheet>>>,
+    /// Scroll position and viewport last reported to scripts.
+    told: (f32, f32, f32),
+    /// Where a script asked the window to go.
+    pub pending_nav: Option<Url>,
+    /// Where a script asked the window to scroll.
+    pub pending_scroll: Option<f32>,
 }
 
 fn ms(t: Instant) -> f64 {
@@ -77,6 +89,15 @@ pub fn decode_image(bytes: &[u8]) -> Option<Image> {
 
 impl Page {
     pub fn load(url: &Url, net: &mut Net, fonts: &mut Fonts, vw: f32, vh: f32) -> Page {
+        Page::fetch(url, net, fonts, vw, vh, false)
+    }
+
+    /// Load a page for a window: its scripts stay alive and `pump` keeps their timers running.
+    pub fn load_live(url: &Url, net: &mut Net, fonts: &mut Fonts, vw: f32, vh: f32) -> Page {
+        Page::fetch(url, net, fonts, vw, vh, true)
+    }
+
+    fn fetch(url: &Url, net: &mut Net, fonts: &mut Fonts, vw: f32, vh: f32, live: bool) -> Page {
         let t = Instant::now();
         let (html, final_url) = match net.fetch(url) {
             Ok(r) => {
@@ -97,18 +118,107 @@ impl Page {
             ),
         };
         let fetch_ms = ms(t);
-        let mut page = Page::from_html(&final_url, &html, net, fonts, vw, vh);
+        let mut page = Page::build(&final_url, &html, net, fonts, vw, vh, live);
         page.timing.fetch_ms += fetch_ms;
         page
     }
 
     pub fn from_html(url: &Url, html: &str, net: &mut Net, fonts: &mut Fonts, vw: f32, vh: f32) -> Page {
+        Page::build(url, html, net, fonts, vw, vh, false)
+    }
+
+    pub(crate) fn build(url: &Url, html: &str, net: &mut Net, fonts: &mut Fonts, vw: f32, vh: f32, live: bool) -> Page {
         let mut timing = Timing::default();
         let t = Instant::now();
         let mut dom = crate::html::parse(html);
         timing.parse_ms = ms(t);
-        timing.script_ms = run_scripts(&mut dom, url, net, vw, vh);
+        let (script_ms, js) = run_scripts(&mut dom, url, net, vw, vh, live);
+        timing.script_ms = script_ms;
+        let mut page = Page {
+            url: url.clone(),
+            base: url.clone(),
+            dom,
+            title: String::new(),
+            sheets: Vec::new(),
+            images: HashMap::new(),
+            bg_images: HashMap::new(),
+            styles: None,
+            root: None,
+            height: 0.0,
+            canvas_bg: Color::WHITE,
+            timing,
+            laid_out_for: (0.0, 0.0),
+            js,
+            image_cache: HashMap::new(),
+            sheet_cache: HashMap::new(),
+            told: (0.0, vw, vh),
+            pending_nav: None,
+            pending_scroll: None,
+        };
+        page.take_requests();
+        page.collect(net, vw, vh);
+        page.layout(net, fonts, vw, vh);
+        page
+    }
 
+    fn take_requests(&mut self) {
+        if let Some(js) = &mut self.js {
+            if let Some(u) = js.nav.take() {
+                self.pending_nav = Some(u);
+            }
+            if let Some(y) = js.scroll_to.take() {
+                self.pending_scroll = Some(y);
+            }
+        }
+    }
+
+    /// Run the timers that have come due and tell scripts about scrolling and resizing. Returns
+    /// whether the document changed (it then needs `layout` and a repaint) and how long until the
+    /// next timer.
+    pub fn pump(&mut self, net: &mut Net, scroll: f32, vw: f32, vh: f32) -> (bool, Option<std::time::Duration>) {
+        let Some(js) = &mut self.js else { return (false, None) };
+        let told = self.told;
+        self.told = (scroll, vw, vh);
+        let (next, dirty) = js.enter(&mut self.dom, net, &self.url, (vw, vh), |js| {
+            if (told.1, told.2) != (vw, vh) {
+                js.input("resize", None, vw, vh, "");
+            }
+            if told.0 != scroll {
+                js.input("scroll", None, 0.0, scroll, "");
+            }
+            js.pump()
+        });
+        self.take_requests();
+        if dirty {
+            self.collect(net, vw, vh);
+        }
+        (dirty, next.map(|d| std::time::Duration::from_secs_f64(d / 1000.0)))
+    }
+
+    /// Deliver an input event ("click", "mousedown", "keydown", ...) to scripts. `at` is a point in
+    /// document space. Returns whether the default action should go ahead, and whether the document changed.
+    pub fn input(&mut self, net: &mut Net, kind: &str, at: Option<(f32, f32)>, detail: &str, vw: f32, vh: f32) -> (bool, bool) {
+        let node = at.and_then(|(x, y)| layout::hit(self.root.as_ref()?, x, y));
+        let Some(js) = &mut self.js else { return (true, false) };
+        let (x, y) = at.unwrap_or((0.0, 0.0));
+        let (go, dirty) = js.enter(&mut self.dom, net, &self.url, (vw, vh), |js| js.input(kind, node, x, y, detail));
+        self.take_requests();
+        if dirty {
+            self.collect(net, vw, vh);
+        }
+        (go, dirty)
+    }
+
+    /// Whether scripts are alive on this page.
+    pub fn is_live(&self) -> bool {
+        self.js.is_some()
+    }
+
+    /// Read the title, stylesheets and images out of the document, and drop the layout so the next
+    /// `layout` call redoes it.
+    fn collect(&mut self, net: &mut Net, vw: f32, vh: f32) {
+        let dom = &self.dom;
+        let url = &self.url;
         let mut base = url.clone();
         if let Some(b) = dom.find_tag("base").and_then(|n| dom.element(n)).and_then(|e| e.attr("href")) {
             if let Ok(u) = url.join(b) {
@@ -138,15 +248,19 @@ impl Page {
                         load_sheet(css, &base, net, &mut sheets, 0);
                     } else if rel.split_ascii_whitespace().any(|r| r == "stylesheet") && !rel.contains("alternate") && media_ok {
                         if let Some(u) = e.attr("href").and_then(|h| base.join(h.trim()).ok()) {
-                            let ft = Instant::now();
-                            let res = net.fetch(&u);
-                            sub_ms += ms(ft);
-                            if let Ok(r) = res {
-                                // A stylesheet served as HTML (e.g. a 404 page) must be ignored.
-                                if !r.content_type.starts_with("text/html") {
-                                    load_sheet(&decode_text(&r.bytes, &r.content_type), &r.url, net, &mut sheets, 0);
+                            if !self.sheet_cache.contains_key(u.as_str()) {
+                                let ft = Instant::now();
+                                let mut out = Vec::new();
+                                if let Ok(r) = net.fetch(&u) {
+                                    // A stylesheet served as HTML (e.g. a 404 page) must be ignored.
+                                    if !r.content_type.starts_with("text/html") {
+                                        load_sheet(&decode_text(&r.bytes, &r.content_type), &r.url, net, &mut out, 0);
+                                    }
                                 }
+                                sub_ms += ms(ft);
+                                self.sheet_cache.insert(u.to_string(), out);
                             }
+                            sheets.extend(self.sheet_cache[u.as_str()].iter().cloned());
                         }
                     }
                 }
@@ -156,38 +270,27 @@ impl Page {
                         continue;
                     }
                     if let Some(u) = e.attr(attr).filter(|s| !s.trim().is_empty()).and_then(|s| base.join(s.trim()).ok()) {
-                        let ft = Instant::now();
-                        if let Ok(r) = net.fetch(&u) {
-                            if let Some(img) = decode_image(&r.bytes) {
-                                images.insert(n, Rc::new(img));
-                            }
+                        if !self.image_cache.contains_key(u.as_str()) {
+                            let ft = Instant::now();
+                            let img = net.fetch(&u).ok().and_then(|r| decode_image(&r.bytes)).map(Rc::new);
+                            sub_ms += ms(ft);
+                            self.image_cache.insert(u.to_string(), img);
                         }
-                        sub_ms += ms(ft);
+                        if let Some(img) = &self.image_cache[u.as_str()] {
+                            images.insert(n, img.clone());
+                        }
                     }
                 }
                 _ => {}
             }
         }
-        timing.fetch_ms = sub_ms;
-        timing.parse_ms += ms(t) - sub_ms;
-
-        let mut page = Page {
-            url: url.clone(),
-            base,
-            dom,
-            title,
-            sheets,
-            images,
-            bg_images: HashMap::new(),
-            styles: None,
-            root: None,
-            height: 0.0,
-            canvas_bg: Color::WHITE,
-            timing,
-            laid_out_for: (0.0, 0.0),
-        };
-        page.layout(net, fonts, vw, vh);
-        page
+        self.timing.fetch_ms += sub_ms;
+        self.timing.parse_ms += ms(t) - sub_ms;
+        self.base = base;
+        self.title = title;
+        self.sheets = sheets;
+        self.images = images;
+        self.root = None;
     }
 
     pub fn layout(&mut self, net: &mut Net, fonts: &mut Fonts, vw: f32, vh: f32) {
@@ -282,7 +385,7 @@ impl Page {
 
 /// Run the document's scripts, then its load handlers and timers. Returns the time spent, in ms.
 /// Pages without scripts never start the JavaScript engine.
-fn run_scripts(dom: &mut Dom, url: &Url, net: &mut Net, vw: f32, vh: f32) -> f64 {
+fn run_scripts(dom: &mut Dom, url: &Url, net: &mut Net, vw: f32, vh: f32, live: bool) -> (f64, Option<crate::js::Js>) {
     let mut scripts = Vec::new();
     let mut handlers = false;
     for n in dom.descendants(Dom::ROOT) {
@@ -307,7 +410,7 @@ fn run_scripts(dom: &mut Dom, url: &Url, net: &mut Net, vw: f32, vh: f32) -> f64
         }
     }
     if scripts.is_empty() && !handlers && crate::js::EVAL.lock().map(|e| e.is_none()).unwrap_or(true) {
-        return 0.0;
+        return (0.0, None);
     }
     let t = Instant::now();
     let mut js = crate::js::Js::new();
@@ -316,9 +419,14 @@ fn run_scripts(dom: &mut Dom, url: &Url, net: &mut Net, vw: f32, vh: f32) -> f64
         for (node, src, name) in &scripts {
             js.run_script(*node, src, name);
         }
-        js.settle(30000.0);
+        if live {
+            js.go_live();
+            js.pump();
+        } else {
+            js.settle(30000.0);
+        }
     });
-    ms(t)
+    (ms(t), live.then_some(js))
 }
 
 pub(crate) fn load_sheet(src: &str, base: &Url, net: &mut Net, out: &mut Vec<Rc<Stylesheet>>, depth: usize) {

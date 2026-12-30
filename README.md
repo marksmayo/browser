@@ -20,7 +20,7 @@ repository. It runs on Windows, macOS and Linux as a single small executable.
 | 1 | Chrome | 62 | 27 | 9 | 98 |
 | 2 | Edge | 61 | 6 | 1 | 68 |
 | 3 | Firefox | 58 | 14 | 26 | 98 |
-| 4 | browser (ours) | 40 | 14 | 0 | 54 |
+| 4 | browser (ours) | 40 | 15 | 0 | 55 |
 
 Standings are ordered by golds, then silvers, then bronzes.
 
@@ -110,7 +110,7 @@ Ranked on results from the CI run (Linux, Windows, macOS; averaged where an even
 | DOM and Web APIs | 🥈 | 🥇 | 🥇 | 🥇 | Ours: core DOM, events, traversal, ranges, timers, XMLHttpRequest, style sheets; no canvas, storage, workers or media APIs |
 | WebAssembly |  | 🥇 | 🥇 | 🥇 |  |
 | Modern ECMAScript (ES2015 and later) | 🥈 | 🥇 | 🥇 | 🥇 | Ours: the Boa interpreter passes most, not all, of the test262 suite |
-| Scripts keep running after load (timers, input events) |  | 🥇 | 🥇 | 🥇 | Ours: scripts run until the page settles, then stop |
+| Scripts keep running after load (timers, input events) | 🥈 | 🥇 | 🥇 | 🥇 | Ours: timers, clicks, keys, scroll and resize reach the page in the window; no hover, focus or typing into fields yet |
 | ES modules and dynamic import |  | 🥇 | 🥇 | 🥇 |  |
 | Web Workers and Service Workers |  | 🥇 | 🥇 | 🥇 |  |
 | Fetch, XMLHttpRequest and WebSockets | 🥈 | 🥇 | 🥇 | 🥇 | Ours: XMLHttpRequest only |
