@@ -1,27 +1,27 @@
 {
  "brio": {
-  "score": 3168,
+  "score": 2902,
   "parts": {
-   "Richards": 1490,
-   "DeltaBlue": 1827,
-   "Crypto": 3431,
-   "RayTrace": 4088,
-   "EarleyBoyer": 5778,
-   "RegExp": 2366,
-   "Splay": 5944,
-   "NavierStokes": 3266
+   "Richards": 1484,
+   "DeltaBlue": 1802,
+   "Crypto": 2538,
+   "RayTrace": 3599,
+   "EarleyBoyer": 5516,
+   "RegExp": 2269,
+   "Splay": 6856,
+   "NavierStokes": 2398
   },
   "raw": {
-   "Richards": 2372.0,
-   "DeltaBlue": 2751.0,
-   "Crypto": 2727.0,
-   "RayTrace": 4565.0,
-   "EarleyBoyer": 8046.0,
-   "RegExp": 3311.0,
-   "Splay": 5577.0,
-   "NavierStokes": 4278.0
+   "Richards": 1598.0,
+   "DeltaBlue": 1770.0,
+   "Crypto": 1405.0,
+   "RayTrace": 2832.0,
+   "EarleyBoyer": 5185.0,
+   "RegExp": 2162.0,
+   "Splay": 4360.0,
+   "NavierStokes": 2235.0
   },
-  "raw_score": 3883,
+  "raw_score": 2433,
   "es5": 1.0,
   "es6": 0.981,
   "later": 1.0,
@@ -47,16 +47,16 @@
  "reference": {
   "name": "QuickJS-NG",
   "raw": {
-   "Richards": 1180.0,
-   "DeltaBlue": 1107.0,
-   "Crypto": 593.0,
-   "RayTrace": 1504.0,
-   "EarleyBoyer": 2299.0,
-   "RegExp": 326.0,
-   "Splay": 2340.0,
-   "NavierStokes": 1505.0
+   "Richards": 798.0,
+   "DeltaBlue": 722.0,
+   "Crypto": 413.0,
+   "RayTrace": 1060.0,
+   "EarleyBoyer": 1552.0,
+   "RegExp": 222.0,
+   "Splay": 1586.0,
+   "NavierStokes": 1071.0
   },
-  "raw_score": 1151,
+  "raw_score": 787,
   "zoo_score": 939
  },
  "engines": [
@@ -66,6 +66,7 @@
    "language": "C++",
    "jit": true,
    "score": 47285,
+   "all": true,
    "es5": 1.0,
    "es6": 0.9802,
    "later": 0.9968
@@ -76,9 +77,21 @@
    "language": "C++",
    "jit": true,
    "score": 45366,
+   "all": true,
    "es5": 1.0,
    "es6": 1.0,
    "later": 1.0
+  },
+  {
+   "name": "ChakraCore / Chakra Edge",
+   "url": "https://github.com/chakra-core/ChakraCore.git",
+   "language": "C++",
+   "jit": true,
+   "score": 30263,
+   "all": false,
+   "es5": 0.9952,
+   "es6": 0.9593,
+   "later": 0.4962
   },
   {
    "name": "SpiderMonkey",
@@ -86,6 +99,7 @@
    "language": "C++",
    "jit": true,
    "score": 19782,
+   "all": true,
    "es5": 1.0,
    "es6": 0.981,
    "later": 1.0
@@ -96,6 +110,7 @@
    "language": "Java",
    "jit": true,
    "score": 11531,
+   "all": true,
    "es5": 1.0,
    "es6": 0.981,
    "later": 0.9968
@@ -106,6 +121,7 @@
    "language": "C++",
    "jit": true,
    "score": 4324,
+   "all": true,
    "es5": 0.9905,
    "es6": 0.109,
    "later": 0.0176
@@ -116,6 +132,7 @@
    "language": "Java",
    "jit": true,
    "score": 3761,
+   "all": true,
    "es5": 0.9857,
    "es6": 0.2953,
    "later": 0.0313
@@ -126,6 +143,7 @@
    "language": "C++",
    "jit": true,
    "score": 3251,
+   "all": true,
    "es5": 0.981,
    "es6": 0.1613,
    "later": 0.0143
@@ -136,9 +154,21 @@
    "language": "C++",
    "jit": false,
    "score": 2432,
+   "all": true,
    "es5": 0.9786,
    "es6": 0.901,
    "later": 0.8062
+  },
+  {
+   "name": "QV4 / QJSEngine",
+   "url": "https://wiki.qt.io/V4",
+   "language": "C++",
+   "jit": true,
+   "score": 1856,
+   "all": false,
+   "es5": 0.981,
+   "es6": 0.8716,
+   "later": 0.2056
   },
   {
    "name": "Hermes",
@@ -146,6 +176,7 @@
    "language": "C++",
    "jit": false,
    "score": 1495,
+   "all": true,
    "es5": 0.9929,
    "es6": 0.7769,
    "later": 0.5678
@@ -156,6 +187,7 @@
    "language": "C++",
    "jit": false,
    "score": 1315,
+   "all": true,
    "es5": 1.0,
    "es6": 0.9766,
    "later": 1.0
@@ -166,6 +198,7 @@
    "language": "C",
    "jit": false,
    "score": 1047,
+   "all": true,
    "es5": 1.0,
    "es6": 0.9699,
    "later": 1.0
@@ -176,9 +209,21 @@
    "language": "C",
    "jit": false,
    "score": 939,
+   "all": true,
    "es5": 1.0,
    "es6": 0.9661,
    "later": 0.9508
+  },
+  {
+   "name": "njs",
+   "url": "https://nginx.org/en/docs/njs/index.html",
+   "language": "C",
+   "jit": false,
+   "score": 910,
+   "all": false,
+   "es5": 0.881,
+   "es6": 0.3893,
+   "later": 0.2854
   },
   {
    "name": "LibJS",
@@ -186,6 +231,7 @@
    "language": "C++",
    "jit": false,
    "score": 731,
+   "all": true,
    "es5": 1.0,
    "es6": 0.9712,
    "later": 1.0
@@ -196,6 +242,7 @@
    "language": "C++",
    "jit": false,
    "score": 711,
+   "all": true,
    "es5": 0.9976,
    "es6": 0.9775,
    "later": 0.682
@@ -206,9 +253,21 @@
    "language": "C#, Go",
    "jit": false,
    "score": 676,
+   "all": true,
    "es5": 1.0,
    "es6": 0.9699,
    "later": 0.947
+  },
+  {
+   "name": "KJS",
+   "url": "https://invent.kde.org/frameworks/kjs",
+   "language": "C++",
+   "jit": false,
+   "score": 653,
+   "all": false,
+   "es5": 0.8595,
+   "es6": 0.0641,
+   "later": 0.0422
   },
   {
    "name": "Duktape",
@@ -216,9 +275,43 @@
    "language": "C",
    "jit": false,
    "score": 637,
+   "all": true,
    "es5": 0.9976,
    "es6": 0.2906,
    "later": 0.0778
+  },
+  {
+   "name": "Yantra",
+   "url": "https://github.com/yantrajs/yantra.git",
+   "language": "C#",
+   "jit": true,
+   "score": 554,
+   "all": false,
+   "es5": 0.781,
+   "es6": 0.5089,
+   "later": 0.2778
+  },
+  {
+   "name": "castl",
+   "url": "https://github.com/PaulBernier/castl.git",
+   "language": "Lua, JavaScript",
+   "jit": true,
+   "score": 511,
+   "all": false,
+   "es5": 0.781,
+   "es6": 0.086,
+   "later": 0.0452
+  },
+  {
+   "name": "MuJS",
+   "url": "https://mujs.com/",
+   "language": "C",
+   "jit": false,
+   "score": 421,
+   "all": false,
+   "es5": 0.9214,
+   "es6": 0.0142,
+   "later": 0.019
   },
   {
    "name": "XS",
@@ -226,9 +319,54 @@
    "language": "C",
    "jit": false,
    "score": 375,
+   "all": true,
    "es5": 0.9952,
    "es6": 0.9799,
    "later": 0.9787
+  },
+  {
+   "name": "NiL.JS",
+   "url": "https://github.com/nilproject/NiL.JS.git",
+   "language": "C#",
+   "jit": false,
+   "score": 349,
+   "all": false,
+   "es5": 0.9619,
+   "es6": 0.439,
+   "later": 0.1852
+  },
+  {
+   "name": "StarlingMonkey",
+   "url": "https://github.com/bytecodealliance/StarlingMonkey.git",
+   "language": "C++",
+   "jit": false,
+   "score": 321,
+   "all": false,
+   "es5": 1.0,
+   "es6": 0.976,
+   "later": 0.9442
+  },
+  {
+   "name": "Jurassic",
+   "url": "https://github.com/paulbartrum/jurassic.git",
+   "language": "C#",
+   "jit": true,
+   "score": 312,
+   "all": false,
+   "es5": 0.9833,
+   "es6": 0.6517,
+   "later": 0.1457
+  },
+  {
+   "name": "SophonJS",
+   "url": "https://github.com/gkmail/SophonJS.git",
+   "language": "C",
+   "jit": false,
+   "score": 309,
+   "all": false,
+   "es5": 0.8429,
+   "es6": 0.0304,
+   "later": 0.0257
   },
   {
    "name": "fastschema/qjs",
@@ -236,6 +374,7 @@
    "language": "Go",
    "jit": false,
    "score": 292,
+   "all": true,
    "es5": 1.0,
    "es6": 0.9661,
    "later": 0.9308
@@ -246,6 +385,7 @@
    "language": "Rust",
    "jit": false,
    "score": 275,
+   "all": true,
    "es5": 1.0,
    "es6": 0.9731,
    "later": 0.9735
@@ -256,6 +396,7 @@
    "language": "Go",
    "jit": false,
    "score": 275,
+   "all": true,
    "es5": 0.9905,
    "es6": 0.9599,
    "later": 0.6623
@@ -266,9 +407,21 @@
    "language": "Go",
    "jit": false,
    "score": 267,
+   "all": true,
    "es5": 0.9905,
    "es6": 0.9599,
    "later": 0.6623
+  },
+  {
+   "name": "JerryScript",
+   "url": "https://jerryscript.net/",
+   "language": "C",
+   "jit": false,
+   "score": 242,
+   "all": false,
+   "es5": 0.9929,
+   "es6": 0.9649,
+   "later": 0.6954
   },
   {
    "name": "sablejs",
@@ -276,6 +429,7 @@
    "language": "JavaScript",
    "jit": false,
    "score": 238,
+   "all": true,
    "es5": 0.9048,
    "es6": 0.0297,
    "later": 0.0276
@@ -286,6 +440,7 @@
    "language": "Go",
    "jit": false,
    "score": 231,
+   "all": true,
    "es5": 1.0,
    "es6": 0.9386,
    "later": 0.7804
@@ -296,6 +451,7 @@
    "language": "Rust",
    "jit": false,
    "score": 217,
+   "all": true,
    "es5": 0.9857,
    "es6": 0.9767,
    "later": 0.8919
@@ -306,6 +462,7 @@
    "language": "Zig",
    "jit": false,
    "score": 214,
+   "all": true,
    "es5": 0.9905,
    "es6": 0.9226,
    "later": 0.942
@@ -316,9 +473,43 @@
    "language": "C#",
    "jit": false,
    "score": 178,
+   "all": true,
    "es5": 0.9929,
    "es6": 0.9663,
    "later": 0.9168
+  },
+  {
+   "name": "eval5",
+   "url": "https://github.com/bplok20010/eval5.git",
+   "language": "TypeScript",
+   "jit": false,
+   "score": 118,
+   "all": false,
+   "es5": 0.9357,
+   "es6": 0.412,
+   "later": 0.3138
+  },
+  {
+   "name": "Nova",
+   "url": "https://trynova.dev/",
+   "language": "Rust",
+   "jit": false,
+   "score": 100,
+   "all": false,
+   "es5": 0.919,
+   "es6": 0.8762,
+   "later": 0.8415
+  },
+  {
+   "name": "BESEN",
+   "url": "https://github.com/BeRo1985/besen.git",
+   "language": "Pascal",
+   "jit": true,
+   "score": 78,
+   "all": false,
+   "es5": 0.9095,
+   "es6": null,
+   "later": null
   },
   {
    "name": "sval",
@@ -326,9 +517,98 @@
    "language": "TypeScript",
    "jit": false,
    "score": 66,
+   "all": true,
    "es5": 0.9333,
    "es6": 0.8643,
    "later": 0.926
+  },
+  {
+   "name": "DMDScript",
+   "url": "https://www.digitalmars.com/dscript/",
+   "language": "D",
+   "jit": false,
+   "score": 60,
+   "all": false,
+   "es5": 0.7357,
+   "es6": 0.0136,
+   "later": 0.019
+  },
+  {
+   "name": "otto",
+   "url": "https://github.com/robertkrimen/otto.git",
+   "language": "Go",
+   "jit": false,
+   "score": 47,
+   "all": false,
+   "es5": 0.9143,
+   "es6": 0.0459,
+   "later": 0.0607
+  },
+  {
+   "name": "rust-js",
+   "url": "https://github.com/rust-js/rjs.git",
+   "language": "Rust",
+   "jit": false,
+   "score": 40,
+   "all": false,
+   "es5": 0.9333,
+   "es6": 0.025,
+   "later": 0.0058
+  },
+  {
+   "name": "Yavashark",
+   "url": "https://github.com/Sharktheone/yavashark.git",
+   "language": "Rust",
+   "jit": false,
+   "score": 33,
+   "all": false,
+   "es5": 0.8762,
+   "es6": 0.6426,
+   "later": 0.7178
+  },
+  {
+   "name": "JS-Interpreter",
+   "url": "https://neil.fraser.name/software/JS-Interpreter/docs.html",
+   "language": "JavaScript",
+   "jit": false,
+   "score": 21,
+   "all": false,
+   "es5": 0.9238,
+   "es6": 0.0286,
+   "later": 0.0389
+  },
+  {
+   "name": "Js2Py",
+   "url": "https://github.com/PiotrDabkowski/Js2Py.git",
+   "language": "Python",
+   "jit": false,
+   "score": 8,
+   "all": false,
+   "es5": 0.8833,
+   "es6": 0.0741,
+   "later": 0.0566
+  },
+  {
+   "name": "kodjodevf/js_interpreter",
+   "url": "https://github.com/kodjodevf/js_interpreter.git",
+   "language": "Dart",
+   "jit": false,
+   "score": 3,
+   "all": false,
+   "es5": 0.7952,
+   "es6": 0.5744,
+   "later": 0.5857
+  },
+  {
+   "name": "Lampese/NocturneJS",
+   "url": "https://github.com/Lampese/NocturneJS.git",
+   "language": "MoonBit",
+   "jit": false,
+   "score": 1,
+   "all": false,
+   "es5": 1.0,
+   "es6": 0.9549,
+   "later": 1.0
   }
  ]
 }
