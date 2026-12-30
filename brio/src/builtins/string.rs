@@ -67,7 +67,7 @@ pub fn recase(c: Chars, upper: bool) -> Vec<u16> {
 impl Vm {
     /// What `$1` and the like stand for in a replacement.
     #[allow(clippy::too_many_arguments)]
-    pub fn substitute(&mut self, out: &mut Vec<u16>, with: Chars, s: Chars, at: usize, end: usize, groups: &[Value], named: Value) -> Res<()> {
+    pub fn substitute(&mut self, out: &mut Joined, with: Chars, s: Chars, at: usize, end: usize, groups: &[Value], named: Value) -> Res<()> {
         let mut i = 0;
         let n = with.len();
         while i < n {
@@ -80,9 +80,9 @@ impl Vm {
             let d = with.at(i + 1);
             match d {
                 36 => out.push(36),
-                38 => out.extend(s.slice(at, end).iter()),
-                96 => out.extend(s.slice(0, at).iter()),
-                39 => out.extend(s.slice(end.min(s.len()), s.len()).iter()),
+                38 => out.chars(s.slice(at, end)),
+                96 => out.chars(s.slice(0, at)),
+                39 => out.chars(s.slice(end.min(s.len()), s.len())),
                 48..=57 => {
                     let one = (d - 48) as usize;
                     let two = if i + 2 < n && (48..58).contains(&with.at(i + 2)) { one * 10 + (with.at(i + 2) - 48) as usize } else { 0 };
@@ -90,11 +90,11 @@ impl Vm {
                     if g.0 >= 1 && g.0 <= groups.len() {
                         let v = groups[g.0 - 1];
                         if !v.is_undef() {
-                            out.extend(self.to_str(v)?.chars().iter());
+                            out.chars(self.to_str(v)?.chars());
                         }
                         i += g.1;
                     } else {
-                        out.extend([36, d]);
+                        out.chars(Chars::Two(&[36, d]));
                     }
                 }
                 60 if !named.is_undef() => match (i + 2..n).find(|&j| with.at(j) == 62) {
@@ -102,13 +102,13 @@ impl Vm {
                         let k = self.core.intern(&with.slice(i + 2, j).units());
                         let v = self.get_v(named, k)?;
                         if !v.is_undef() {
-                            out.extend(self.to_str(v)?.chars().iter());
+                            out.chars(self.to_str(v)?.chars());
                         }
                         i = j - 1;
                     }
-                    None => out.extend([36, d]),
+                    None => out.chars(Chars::Two(&[36, d])),
                 },
-                _ => out.extend([36, d]),
+                _ => out.chars(Chars::Two(&[36, d])),
             }
             i += 2;
         }
@@ -179,27 +179,27 @@ fn replace(vm: &mut Vm, this: Value, args: Args, all: bool) -> Res {
     let w = vm.to_str(what)?;
     let to = if with.is_callable() { None } else { Some(vm.to_str(with)?) };
     let (c, wc) = (s.chars(), w.chars());
-    let mut out: Vec<u16> = Vec::new();
+    let mut out = Joined::new();
     let mut from = 0;
     let mut at = c.find(wc, 0);
     if at.is_none() {
         return Ok(Value::str(s));
     }
     while let Some(i) = at {
-        out.extend(c.slice(from, i).iter());
+        out.chars(c.slice(from, i));
         match to {
             Some(t) => vm.substitute(&mut out, t.chars(), c, i, i + wc.len(), &[], UNDEFINED)?,
             None => {
                 let r = vm.call(with, UNDEFINED, &[Value::str(w), Value::int(i as i32), Value::str(s)])?;
-                out.extend(vm.to_str(r)?.chars().iter());
+                out.chars(vm.to_str(r)?.chars());
             }
         }
         from = i + wc.len();
         let next = i + wc.len().max(1);
         at = if all && next <= c.len() { c.find(wc, next) } else { None };
     }
-    out.extend(c.slice(from.min(c.len()), c.len()).iter());
-    Ok(vm.ustr(&out))
+    out.chars(c.slice(from.min(c.len()), c.len()));
+    Ok(Value::str(out.text(&mut vm.core)))
 }
 
 fn tag(vm: &mut Vm, this: Value, name: &str, tag: &str, attr: Option<(&str, Value)>) -> Res {

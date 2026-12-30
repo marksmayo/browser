@@ -277,6 +277,9 @@ The Swish column is kept in step with the code by hand; the other feature column
 
 <!-- podium:end -->
 
+<!-- engines:start -->
+<!-- engines:end -->
+
 ## Where it stands
 
 This is an early engine. The numbers below are measured anew by CI on every push.

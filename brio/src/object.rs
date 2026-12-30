@@ -192,8 +192,8 @@ impl Vm {
         };
         if let Some(c) = nt.closure() {
             // The usual case: the same function makes object after object.
-            if let Some((i, 0..=7)) = nt.shape.find(a::PROTOTYPE) {
-                let p = nt.slot(i);
+            {
+                let p = self.get(nt, a::PROTOTYPE)?;
                 if p.is_obj() {
                     let s = match c.made {
                         Some(s) if s.proto == Some(p.as_obj()) => s,
@@ -267,8 +267,24 @@ impl Vm {
         self.get(o, k)
     }
     /// A property of an object, with `this` for getters.
-    pub fn get_from(&mut self, mut o: Gc<Obj>, k: Key, this: Value) -> Res {
+    #[inline]
+    pub fn get_from(&mut self, o: Gc<Obj>, k: Key, this: Value) -> Res {
+        let f = &self.found[(o.shape.0 as usize >> 4 ^ k.0 as usize) % crate::vm::FOUND];
+        if f.shape == o.shape.0 && f.key == k && f.epoch == self.epoch {
+            let v = if f.holder.is_null() { o.slot(f.slot as usize) } else { Gc(f.holder).slot(f.slot as usize) };
+            if !v.is_empty() {
+                return Ok(v);
+            }
+        }
+        self.get_far(o, k, this)
+    }
+    #[inline(never)]
+    fn get_far(&mut self, start: Gc<Obj>, k: Key, this: Value) -> Res {
+        let mut o = start;
+        // Can the outcome be remembered by shape?
+        let mut plain = !k.is_index() && k != a::LENGTH;
         loop {
+            plain &= !o.has(EXOTIC);
             if o.has(EXOTIC) {
                 if let Some(v) = self.exotic_get(o, k, this)? {
                     return Ok(v);
@@ -288,7 +304,15 @@ impl Vm {
                     let g = v.as_env().get(0);
                     return if g.is_undef() { Ok(UNDEFINED) } else { self.call(g, this, &[]) };
                 }
-                return Ok(if v.is_empty() { self.lazy_proto(o) } else { v });
+                if v.is_empty() {
+                    return Ok(self.lazy_proto(o));
+                }
+                if plain {
+                    let at = (start.shape.0 as usize >> 4 ^ k.0 as usize) % crate::vm::FOUND;
+                    let holder = if o == start { std::ptr::null_mut() } else { o.0 };
+                    self.found[at] = crate::vm::Found { shape: start.shape.0, holder, key: k, epoch: self.epoch, slot: i as u32 };
+                }
+                return Ok(v);
             }
             match o.proto() {
                 Some(p) => o = p,

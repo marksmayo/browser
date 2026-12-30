@@ -6,6 +6,10 @@ use brio::vm::{Host, Vm};
 use std::io::Write;
 use std::rc::Rc;
 
+/// Small pieces of memory come from lists of our own.
+#[global_allocator]
+static POOL: brio::pool::Pool = brio::pool::Pool;
+
 struct Shell;
 
 impl Host for Shell {

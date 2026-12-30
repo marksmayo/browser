@@ -70,6 +70,8 @@ impl<T> Arena<T> {
         self.free.clear();
         self.live = 0;
         let mut keep = Vec::new();
+        // Empty blocks to have ready for what comes next.
+        let mut spare = 128.max(self.blocks.len() / 4);
         for &b in &self.blocks {
             let before = self.free.len();
             for i in (0..Self::FIT).rev() {
@@ -88,12 +90,14 @@ impl<T> Arena<T> {
                 }
                 self.free.push(p as *mut T);
             }
-            if self.free.len() - before == Self::FIT && !keep.is_empty() {
+            let empty = self.free.len() - before == Self::FIT;
+            if empty && spare == 0 {
                 // Nothing left in it: back to the system.
                 self.free.truncate(before);
                 self.known.remove(&(b as usize));
                 unsafe { std::alloc::dealloc(b, Self::layout()) };
             } else {
+                spare -= empty as usize;
                 keep.push(b);
             }
         }

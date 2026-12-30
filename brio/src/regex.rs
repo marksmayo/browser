@@ -143,6 +143,14 @@ pub struct Program {
     unicode: bool,
     /// What a match can start with, if that is known.
     first: Option<Set>,
+    /// The one character that it has to start with.
+    lead: Option<u32>,
+    /// Text that is somewhere in every match.
+    must: Vec<u32>,
+    /// Matches only at the very start.
+    anchored: bool,
+    /// Room for the way back, kept from the last match.
+    spare: std::cell::Cell<Vec<Undo>>,
 }
 
 struct Parser<'a> {
@@ -898,6 +906,43 @@ fn category(name: &str) -> Option<Set> {
     Some(Set::new(parts.iter().filter_map(|p| lines("g", p)).flat_map(set_of).collect()))
 }
 
+/// Find the longest text that every match has in it. `run` is the text just before.
+fn required(n: &Node, f: Flags, run: &mut Vec<u32>, best: &mut Vec<u32>) {
+    let mut end = |run: &mut Vec<u32>| {
+        let r = std::mem::take(run);
+        if r.len() > best.len() {
+            *best = r;
+        }
+    };
+    match n {
+        // Pairs may be read as one or as two.
+        Node::Char(c) if !f.i && *c < 0xd800 => run.push(*c),
+        Node::Seq(l) => l.iter().for_each(|n| required(n, f, run, best)),
+        Node::Group(n, _) => required(n, f, run, best),
+        Node::Flags(n, f) => required(n, *f, run, best),
+        Node::Repeat(n, lo, ..) if *lo > 0 => {
+            end(run);
+            required(n, f, run, best);
+            let r = std::mem::take(run);
+            if r.len() > best.len() {
+                *best = r;
+            }
+        }
+        Node::Empty | Node::Start | Node::End | Node::Word(_) => {}
+        _ => end(run),
+    }
+}
+fn anchored(n: &Node, f: Flags) -> bool {
+    match n {
+        Node::Start => !f.m,
+        Node::Seq(l) => l.first().is_some_and(|n| anchored(n, f)),
+        Node::Alt(l) => l.iter().all(|n| anchored(n, f)),
+        Node::Group(n, _) => anchored(n, f),
+        Node::Flags(n, f) => anchored(n, *f),
+        _ => false,
+    }
+}
+
 struct Compiler {
     ops: Vec<Op>,
     sets: Vec<Set>,
@@ -935,7 +980,15 @@ impl Compiler {
         match n {
             Node::Empty => {}
             Node::Char(c) => {
-                if self.flags.i {
+                if self.flags.i && *c < 128 && !self.unicode {
+                    if (*c as u8).is_ascii_alphabetic() {
+                        let l = *c | 32;
+                        let i = self.set(Set::new(vec![(l, l), (l - 32, l - 32)]));
+                        self.emit(Op::Set(i));
+                    } else {
+                        self.emit(Op::Char(*c));
+                    }
+                } else if self.flags.i {
                     let f = fold(*c, self.unicode);
                     self.emit(Op::CharI(f));
                 } else {
@@ -1138,7 +1191,14 @@ pub fn compile(pattern: &[u16], flags: &str) -> Result<Program, String> {
     c.node(&n)?;
     c.emit(Op::Match);
     let first = c.first(&n, flags).filter(|x| !x.1).map(|x| Set::new(x.0));
-    Ok(Program { ops: c.ops, sets: c.sets, groups: p.groups + 1, counters: c.counters, names: c.names, unicode, first })
+    let mut must = Vec::new();
+    let mut run = Vec::new();
+    required(&n, flags, &mut run, &mut must);
+    if run.len() > must.len() {
+        must = run;
+    }
+    let lead = first.as_ref().and_then(|f| (f.ranges.len() == 1 && f.ranges[0].0 == f.ranges[0].1 && f.ranges[0].0 < 0xd800).then(|| f.ranges[0].0));
+    Ok(Program { ops: c.ops, sets: c.sets, groups: p.groups + 1, counters: c.counters, names: c.names, unicode, first, lead, must, anchored: anchored(&n, flags), spare: Default::default() })
 }
 
 const NO: u32 = u32::MAX;
@@ -1157,9 +1217,9 @@ enum Undo {
     Floor,
 }
 
-struct Matcher<'a> {
+struct Matcher<'a, U> {
     p: &'a Program,
-    s: Chars<'a>,
+    s: &'a [U],
     n: usize,
     caps: Vec<u32>,
     counts: Vec<u32>,
@@ -1171,13 +1231,13 @@ fn is_line(c: u32) -> bool {
     matches!(c, 10 | 13 | 0x2028 | 0x2029)
 }
 
-impl Matcher<'_> {
+impl<U: Copy + Into<u32> + PartialEq> Matcher<'_, U> {
     #[inline(always)]
     fn next(&self, at: &mut usize) -> u32 {
-        let c = self.s.at(*at) as u32;
+        let c: u32 = self.s[*at].into();
         *at += 1;
         if self.p.unicode && c & 0xfc00 == 0xd800 && *at < self.n {
-            let d = self.s.at(*at) as u32;
+            let d: u32 = self.s[*at].into();
             if d & 0xfc00 == 0xdc00 {
                 *at += 1;
                 return 0x10000 + ((c - 0xd800) << 10) + (d - 0xdc00);
@@ -1188,9 +1248,9 @@ impl Matcher<'_> {
     #[inline(always)]
     fn prev(&self, at: &mut usize) -> u32 {
         *at -= 1;
-        let c = self.s.at(*at) as u32;
+        let c: u32 = self.s[*at].into();
         if self.p.unicode && c & 0xfc00 == 0xdc00 && *at > 0 {
-            let d = self.s.at(*at - 1) as u32;
+            let d: u32 = self.s[*at - 1].into();
             if d & 0xfc00 == 0xd800 {
                 *at -= 1;
                 return 0x10000 + ((d - 0xd800) << 10) + (c - 0xdc00);
@@ -1199,7 +1259,7 @@ impl Matcher<'_> {
         c
     }
     fn word(&self, i: usize, fold: bool) -> bool {
-        let c = self.s.at(i);
+        let c: u32 = self.s[i].into();
         matches!(c, 48..=57 | 65..=90 | 95 | 97..=122) || (fold && matches!(c, 0x17f | 0x212a))
     }
 
@@ -1238,6 +1298,12 @@ impl Matcher<'_> {
                                 self.next(&mut a);
                             } else {
                                 self.prev(&mut a);
+                            }
+                            // Further back at once, to where what follows can match.
+                            if let (Op::Char(x), false) = (&p.ops[i as usize], back) {
+                                while a as u32 != least && (a >= self.n || self.s[a].into() != *x) && !p.unicode {
+                                    a -= 1;
+                                }
                             }
                             if a as u32 != least {
                                 self.undo.push(Undo::Less(i, a as u32, least));
@@ -1306,7 +1372,7 @@ impl Matcher<'_> {
                     }
                 }
                 Op::StartLine => {
-                    if at != 0 && !is_line(self.s.at(at - 1) as u32) {
+                    if at != 0 && !is_line(self.s[at - 1].into()) {
                         fail!()
                     }
                 }
@@ -1316,7 +1382,7 @@ impl Matcher<'_> {
                     }
                 }
                 Op::EndLine => {
-                    if at != self.n && !is_line(self.s.at(at) as u32) {
+                    if at != self.n && !is_line(self.s[at].into()) {
                         fail!()
                     }
                 }
@@ -1355,7 +1421,7 @@ impl Matcher<'_> {
                     let from = if back { at - len } else { at };
                     let i = matches!(op, Op::BackI(_));
                     let same = (0..len).all(|k| {
-                        let (x, y) = (self.s.at(a as usize + k) as u32, self.s.at(from + k) as u32);
+                        let (x, y): (u32, u32) = (self.s[a as usize + k].into(), self.s[from + k].into());
                         x == y || (i && fold(x, p.unicode) == fold(y, p.unicode))
                     });
                     if !same {
@@ -1434,34 +1500,82 @@ impl Program {
     /// Find a match from a position on, or only just there. Gives the starts and ends of the
     /// groups, with the greatest number for those that took no part. An error: it takes too long.
     pub fn exec(&self, s: Chars, from: usize, sticky: bool) -> Result<Option<Vec<u32>>, ()> {
+        match s {
+            Chars::One(b) => self.find(b, from, sticky),
+            Chars::Two(u) => self.find(u, from, sticky),
+        }
+    }
+
+    fn find<U: Copy + Into<u32> + PartialEq + TryFrom<u32>>(&self, s: &[U], from: usize, sticky: bool) -> Result<Option<Vec<u32>>, ()> {
         let n = s.len();
-        let mut m = Matcher { p: self, s, n, caps: vec![NO; self.groups as usize * 2], counts: vec![0; self.counters as usize], undo: Vec::new(), steps: 0 };
         let mut at = from;
-        loop {
-            if !sticky {
-                if let Some(f) = &self.first {
-                    while at < n && {
-                        let mut a = at;
-                        !f.has(m.next(&mut a)) && !(self.unicode && s.at(at) & 0xfc00 == 0xd800)
-                    } {
-                        at += 1;
+        if self.anchored && from > 0 {
+            return Ok(None);
+        }
+        if self.must.len() > 1 {
+            let c = self.must[0];
+            let mut i = from;
+            loop {
+                match s[i..].iter().position(|&x| x.into() == c) {
+                    Some(k) if i + k + self.must.len() <= n => i += k,
+                    _ => return Ok(None),
+                }
+                if s[i..i + self.must.len()].iter().zip(&self.must).all(|(&a, &b)| a.into() == b) {
+                    break;
+                }
+                i += 1;
+            }
+        }
+        // One character that every match starts with?
+        let lead: Option<U> = match self.lead {
+            Some(c) if !sticky => match U::try_from(c) {
+                Ok(c) => Some(c),
+                Err(_) => return Ok(None),
+            },
+            _ => None,
+        };
+        let mut m: Option<Matcher<U>> = None;
+        let r = loop {
+            if let Some(c) = lead {
+                match s[at.min(n)..].iter().position(|&x| x == c) {
+                    Some(i) => at += i,
+                    None => break Ok(None),
+                }
+            } else if let (Some(f), false) = (&self.first, sticky) {
+                while at < n {
+                    let c: u32 = s[at].into();
+                    if f.has(c) || (self.unicode && c & 0xfc00 == 0xd800) {
+                        break;
                     }
-                    if at >= n {
-                        return Ok(None);
-                    }
+                    at += 1;
+                }
+                if at >= n {
+                    break Ok(None);
                 }
             }
-            if let Some(end) = m.run(0, at, false)? {
-                m.caps[0] = at as u32;
-                m.caps[1] = end as u32;
-                return Ok(Some(m.caps));
+            let m = m.get_or_insert_with(|| Matcher { p: self, s, n, caps: vec![NO; self.groups as usize * 2], counts: vec![0; self.counters as usize], undo: self.spare.take(), steps: 0 });
+            match m.run(0, at, false) {
+                Ok(Some(end)) => {
+                    m.caps[0] = at as u32;
+                    m.caps[1] = end as u32;
+                    break Ok(Some(std::mem::take(&mut m.caps)));
+                }
+                Ok(None) => {}
+                Err(()) => break Err(()),
             }
-            if sticky || at >= n {
-                return Ok(None);
+            if sticky || at >= n || self.anchored {
+                break Ok(None);
             }
             m.undo.clear();
             m.next(&mut at);
+        };
+        if let Some(mut m) = m {
+            if m.undo.capacity() < 1 << 16 {
+                m.undo.clear();
+                self.spare.set(m.undo);
+            }
         }
+        r
     }
 }
 
@@ -1487,7 +1601,7 @@ mod tests {
             ("(a*)*", "", "b", "|?"), ("(?:a*?)*b", "", "aab", "aab"), ("a{2,3}", "", "aaaa", "aaa"), ("a{2,3}?", "", "aaaa", "aa"), ("[^]", "", "\n", "\n"),
             ("(?<y>\\d{4})-\\k<y>", "", "2020-2020", "2020-2020|2020"), ("\\u{1f600}", "u", "x\u{1f600}", "\u{1f600}"), (".", "su", "\u{1f600}", "\u{1f600}"),
             ("[a-z]+", "i", "123ABC", "ABC"), ("\\bfoo\\b", "", "a foo b", "foo"), ("(?!foo)...", "", "foobar", "oob"), ("[\\p{Lu}--[A-C]]+", "v", "ABCDE", "DE"),
-            ("(?i:a)b", "", "Ab", "Ab"), ("(?<=(\\d+)(\\d+))$", "", "1053", "|1|053"), ("(?<=\\1(.))x", "", "aax", "x|a"), ("x*", "", "aaa", ""), ("\\W", "iu", "s\u{17f}!", "!"),
+            ("(?i:a)b", "", "Ab", "Ab"), ("(?<=(\\d+)(\\d+))$", "", "1053", "|1|053"), ("(?<=\\1(.))x", "", "aax", "x|a"), ("x*", "", "aaa", ""), ("(^|[^\\\\])\"b(-?\\d+)c", "", "\"b\"b12c", "b\"b12c|b|12"), ("(?:ab){2,}c", "", "ababc", "ababc"), (".*b", "", "abbc", "abb"), ("^a|^b", "", "ba", "b"), ("\\W", "iu", "s\u{17f}!", "!"),
         ] {
             assert_eq!(all(p, f, s), want, "/{p}/{f} on {s}");
         }

@@ -20,6 +20,7 @@ main() {
     done < "$new/changed"
     python3 scripts/charts.py
     python3 scripts/podium.py
+    python3 scripts/engines.py
     python3 scripts/badges.py
     git add README.md results docs
     if git diff --cached --quiet; then

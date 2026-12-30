@@ -722,24 +722,26 @@ impl Vm {
 
     /// Leave the function on top with a value. What it gives to the caller, if that is Rust.
     fn leave(&mut self, mut v: Value) -> Option<Value> {
-        let f = self.pop_frame();
-        if f.flags & NEW != 0 && !v.is_obj() {
+        let f = self.frames.last().unwrap();
+        let (flags, realm, ret, coro) = (f.flags, f.realm, f.ret, f.coro);
+        if flags & NEW != 0 && !v.is_obj() {
             v = unsafe { *f.regs };
         }
         let code = unsafe { &*f.code };
-        if code.is_async && !code.is_gen && f.coro.is_none() {
-            let was = std::mem::replace(&mut self.realm, f.realm);
+        self.drop_frame();
+        if code.is_async && !code.is_gen && coro.is_none() {
+            let was = std::mem::replace(&mut self.realm, realm);
             let p = self.new_promise();
             self.resolve_promise(p, v);
             v = Value::obj(p);
             self.realm = was;
         }
-        if f.flags & ENTRY != 0 {
+        if flags & ENTRY != 0 {
             self.signal = Signal::Return;
             return Some(v);
         }
         let to = self.frames.last().unwrap().regs;
-        unsafe { *to.add(f.ret as usize) = v };
+        unsafe { *to.add(ret as usize) = v };
         None
     }
 
@@ -826,8 +828,10 @@ impl Vm {
     // Odds and ends that instructions need.
 
     fn make_arguments(&mut self, env: Value) -> Value {
-        let f = self.frames.last().unwrap();
-        let args: Vec<Value> = f.args.as_deref().unwrap_or(&[]).to_vec();
+        let f = self.frames.last_mut().unwrap();
+        // Nobody else asks for them, but for rest parameters.
+        let last = unsafe { &*f.code }.func.rest.is_none();
+        let args: Vec<Value> = if last { f.args.take().unwrap_or_default().into_vec() } else { f.args.as_deref().unwrap_or(&[]).to_vec() };
         let (func, body, strict) = (f.func, unsafe { &*f.body }, unsafe { (*f.code).strict || !(*f.code).simple() });
         let n = args.len();
         let mapped = body.mapped.as_ref().filter(|_| env.is_env()).map(|m| m.iter().take(n).copied().collect::<Vec<u32>>());
@@ -1014,7 +1018,21 @@ impl Vm {
                 macro_rules! same {
                     ($x:expr, $y:expr) => {{
                         let (x, y) = ($x, $y);
-                        if x.is_int() && y.is_int() { x == y } else { self.strict_eq(x, y) }
+                        if x.is_int() && y.is_int() || x.is_obj() { x == y } else { self.strict_eq(x, y) }
+                    }};
+                }
+                macro_rules! alike {
+                    ($x:expr, $y:expr) => {{
+                        let (x, y) = ($x, $y);
+                        if x.is_int() && y.is_int() {
+                            x == y
+                        } else if y.is_nullish() && !x.is_obj() {
+                            x.is_nullish()
+                        } else if x.is_obj() && y.is_obj() && x == y {
+                            true
+                        } else {
+                            t!(self.loose_eq(x, y))
+                        }
                     }};
                 }
                 macro_rules! branch {
@@ -1037,7 +1055,7 @@ impl Vm {
                         let f = unsafe { &*fp };
                         if f.flags == 0 && !unsafe { &*f.code }.is_async {
                             let to = f.ret;
-                            self.pop_frame();
+                            self.drop_frame();
                             load!();
                             r!(to) = v;
                             continue;
@@ -1126,11 +1144,11 @@ impl Vm {
                         Op::SEq(d, x, y) => r!(d) = Value::bool(same!(r!(x), r!(y))),
                         Op::SNe(d, x, y) => r!(d) = Value::bool(!same!(r!(x), r!(y))),
                         Op::Eq(d, x, y) => {
-                            let b = t!(self.loose_eq(r!(x), r!(y)));
+                            let b = alike!(r!(x), r!(y));
                             r!(d) = Value::bool(b);
                         }
                         Op::Ne(d, x, y) => {
-                            let b = t!(self.loose_eq(r!(x), r!(y)));
+                            let b = alike!(r!(x), r!(y));
                             r!(d) = Value::bool(!b);
                         }
                         Op::In(d, x, y) => {
@@ -1249,8 +1267,8 @@ impl Vm {
                         Op::JSNe(x, y, o) => branch!(!same!(r!(x), r!(y)), o),
                         Op::JSEqI(x, n, o) => branch!(same!(r!(x), Value::int(n as i32)), o),
                         Op::JSNeI(x, n, o) => branch!(!same!(r!(x), Value::int(n as i32)), o),
-                        Op::JEq(x, y, o) => branch!(t!(self.loose_eq(r!(x), r!(y))), o),
-                        Op::JNe(x, y, o) => branch!(!t!(self.loose_eq(r!(x), r!(y))), o),
+                        Op::JEq(x, y, o) => branch!(alike!(r!(x), r!(y)), o),
+                        Op::JNe(x, y, o) => branch!(!alike!(r!(x), r!(y)), o),
 
                         Op::NewEnv(d, p, n) => {
                             let parent = if p == u16::MAX { UNDEFINED } else { r!(p) };

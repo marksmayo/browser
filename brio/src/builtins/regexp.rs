@@ -208,7 +208,7 @@ fn replace(vm: &mut Vm, this: Value, args: Args) -> Res {
         }
     }
     let c = s.chars();
-    let mut out: Vec<u16> = Vec::new();
+    let mut out = Joined::new();
     let mut from = 0;
     for i in 0..found.len() {
         let m = found[i].as_obj();
@@ -223,7 +223,7 @@ fn replace(vm: &mut Vm, this: Value, args: Args) -> Res {
             groups.push(if g.is_undef() { g } else { Value::str(vm.to_str(g)?) });
         }
         let mut named = vm.get(m, a::GROUPS)?;
-        let mut piece = Vec::new();
+        let mut piece = Joined::new();
         match text {
             None => {
                 let mut l = List::from(vec![Value::str(t)]);
@@ -233,7 +233,7 @@ fn replace(vm: &mut Vm, this: Value, args: Args) -> Res {
                     l.push(named);
                 }
                 let v = vm.call(with, UNDEFINED, &l)?;
-                piece.extend(vm.to_str(v)?.chars().iter());
+                piece.chars(vm.to_str(v)?.chars());
             }
             Some(w) => {
                 if !named.is_undef() {
@@ -243,8 +243,8 @@ fn replace(vm: &mut Vm, this: Value, args: Args) -> Res {
             }
         }
         if at >= from {
-            out.extend(c.slice(from, at).iter());
-            out.extend(piece);
+            out.chars(c.slice(from, at));
+            out.append(piece);
             from = at + t.len();
         }
     }
@@ -252,9 +252,9 @@ fn replace(vm: &mut Vm, this: Value, args: Args) -> Res {
         return Ok(Value::str(s));
     }
     if from < c.len() {
-        out.extend(c.slice(from, c.len()).iter());
+        out.chars(c.slice(from, c.len()));
     }
-    Ok(vm.ustr(&out))
+    Ok(Value::str(out.text(&mut vm.core)))
 }
 
 fn replace_fast(vm: &mut Vm, mut r: Gc<Obj>, s: Gc<Str>, with: Value, text: Option<Gc<Str>>) -> Res {
@@ -268,7 +268,7 @@ fn replace_fast(vm: &mut Vm, mut r: Gc<Obj>, s: Gc<Str>, with: Value, text: Opti
     let sticky = d.has('y');
     let mut at = if sticky && !global { r.slot(0).as_int().max(0) as usize } else { 0 };
     let c = s.chars();
-    let mut out: Vec<u16> = Vec::new();
+    let mut out = Joined::new();
     let mut from = 0;
     let mut any = false;
     let simple = text.is_some_and(|t| t.chars().iter().all(|c| c != 36));
@@ -277,12 +277,9 @@ fn replace_fast(vm: &mut Vm, mut r: Gc<Obj>, s: Gc<Str>, with: Value, text: Opti
         let Some(m) = m else { break };
         any = true;
         let (a, b) = (m[0] as usize, m[1] as usize);
-        out.extend(c.slice(from, a).iter());
+        out.chars(c.slice(from, a));
         match text {
-            Some(t) if simple => match t.chars() {
-                Chars::One(b) => out.extend(b.iter().map(|&c| c as u16)),
-                Chars::Two(u) => out.extend_from_slice(u),
-            },
+            Some(t) if simple => out.chars(t.chars()),
             _ => {
                 let mut l = List::new();
                 for i in 0..m.len() / 2 {
@@ -299,7 +296,7 @@ fn replace_fast(vm: &mut Vm, mut r: Gc<Obj>, s: Gc<Str>, with: Value, text: Opti
                             l.push(named);
                         }
                         let v = vm.call(with, UNDEFINED, &l)?;
-                        out.extend(vm.to_str(v)?.chars().iter());
+                        out.chars(vm.to_str(v)?.chars());
                     }
                 }
             }
@@ -317,8 +314,8 @@ fn replace_fast(vm: &mut Vm, mut r: Gc<Obj>, s: Gc<Str>, with: Value, text: Opti
     if !any {
         return Ok(Value::str(s));
     }
-    out.extend(c.slice(from.min(c.len()), c.len()).iter());
-    Ok(vm.ustr(&out))
+    out.chars(c.slice(from.min(c.len()), c.len()));
+    Ok(Value::str(out.text(&mut vm.core)))
 }
 
 fn split(vm: &mut Vm, this: Value, args: Args) -> Res {

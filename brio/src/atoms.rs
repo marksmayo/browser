@@ -233,6 +233,63 @@ impl Core {
     }
 }
 
+/// Text being put together: bytes, as long as they will do.
+#[derive(Default)]
+pub struct Joined {
+    one: Vec<u8>,
+    two: Vec<u16>,
+    wide: bool,
+}
+
+impl Joined {
+    pub fn new() -> Joined {
+        Joined::default()
+    }
+    #[inline]
+    pub fn push(&mut self, c: u16) {
+        if self.wide {
+            self.two.push(c);
+        } else if c < 256 {
+            self.one.push(c as u8);
+        } else {
+            self.widen();
+            self.two.push(c);
+        }
+    }
+    #[cold]
+    fn widen(&mut self) {
+        self.wide = true;
+        self.two = Vec::with_capacity(self.one.len() * 2);
+        self.two.extend(self.one.iter().map(|&c| c as u16));
+        self.one = Vec::new();
+    }
+    #[inline]
+    pub fn chars(&mut self, c: Chars) {
+        match c {
+            Chars::One(b) if !self.wide => self.one.extend_from_slice(b),
+            Chars::One(b) => self.two.extend(b.iter().map(|&c| c as u16)),
+            Chars::Two(u) => {
+                if !self.wide {
+                    self.widen();
+                }
+                self.two.extend_from_slice(u);
+            }
+        }
+    }
+    pub fn len(&self) -> usize {
+        self.one.len() + self.two.len()
+    }
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+    pub fn append(&mut self, o: Joined) {
+        self.chars(if o.wide { Chars::Two(&o.two) } else { Chars::One(&o.one) });
+    }
+    pub fn text(self, core: &mut Core) -> Gc<Str> {
+        if self.wide { core.units(&self.two) } else { core.heap.str(Text::One(self.one.as_slice().into()), self.one.len()) }
+    }
+}
+
 impl Default for Core {
     fn default() -> Self {
         Core::new()

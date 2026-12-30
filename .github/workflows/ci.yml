@@ -31,7 +31,7 @@ jobs:
       - name: Rust toolchain
         run: rustup update stable && rustup default stable
       - name: Test
-        run: cargo test --release
+        run: cargo test --release --workspace
       - name: Build
         run: cargo build --release
       - name: Smoke test (render a page to PNG)
@@ -78,7 +78,7 @@ jobs:
           gh release download -R taiki-e/cargo-llvm-cov -p 'cargo-llvm-cov-x86_64-unknown-linux-gnu.tar.gz' -D "$RUNNER_TEMP"
           tar -xzf "$RUNNER_TEMP/cargo-llvm-cov-x86_64-unknown-linux-gnu.tar.gz" -C ~/.cargo/bin cargo-llvm-cov
       - name: Measure
-        run: cargo llvm-cov --json --summary-only --ignore-filename-regex 'vendor|/\.cargo/|src/tests' --output-path coverage-report.json
+        run: cargo llvm-cov --workspace --json --summary-only --ignore-filename-regex 'vendor|/\.cargo/|src/tests' --output-path coverage-report.json
       - name: Compare with the floor
         run: |
           set -o pipefail
@@ -120,6 +120,26 @@ jobs:
         with:
           name: bench-${{ matrix.os }}
           path: bench/results/
+
+  # Brio among the engines of https://zoo.js.org/, by the tests of the zoo.
+  zoo:
+    name: Brio among the JavaScript engines
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Rust toolchain
+        run: rustup update stable && rustup default stable
+      - name: Build
+        run: cargo build --release -p brio
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Benchmarks and conformance tests
+        run: python zoo/run.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: zoo
+          path: results/zoo.json
 
   suites:
     name: Build for the test suites
@@ -184,7 +204,7 @@ jobs:
 
   podium:
     name: Update README podium
-    needs: [test, bench, conformance, coverage]
+    needs: [test, bench, conformance, coverage, zoo]
     if: ${{ !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-latest
     permissions:
@@ -204,6 +224,7 @@ jobs:
             mv merged.json results/conformance.json
           fi
           cp artifacts/coverage/coverage.json results/ 2>/dev/null || true
+          cp artifacts/zoo/zoo.json results/ 2>/dev/null || true
           cp artifacts/window-shots/*.png docs/ 2>/dev/null || true
           ls -l results
       - name: Publish

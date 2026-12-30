@@ -22,6 +22,7 @@ impl Vm {
         Value::big(self.core.heap.bigs.alloc(Big { mark: LIVE, n }))
     }
 
+    #[inline]
     pub fn truthy(&self, v: Value) -> bool {
         if v.is_bool() {
             return v == TRUE;
@@ -496,7 +497,7 @@ impl Vm {
         let Some(mut o) = v.to_obj() else { return Ok(false) };
         let p = self.get(f.as_obj(), a::PROTOTYPE)?;
         let Some(p) = p.to_obj() else { return self.type_err("Function has non-object prototype in instanceof check") };
-        while let Some(q) = self.get_proto(o)? {
+        while let Some(q) = if o.has(EXOTIC) { self.get_proto(o)? } else { o.proto() } {
             if q == p {
                 return Ok(true);
             }

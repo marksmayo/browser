@@ -100,6 +100,25 @@ pub struct Vm {
     pub joining: Vec<Gc<Obj>>,
     /// The last match of a regular expression: `RegExp.$1` and the like.
     pub last_match: (Value, Vec<u32>),
+    /// Where properties were found that no site in the code remembers.
+    pub found: Box<[Found; FOUND]>,
+}
+
+pub const FOUND: usize = 1024;
+
+/// A property looked up: for objects of a shape, the object that has it (none: the object itself)
+/// and the slot there.
+#[derive(Clone, Copy)]
+pub struct Found {
+    pub shape: *mut Shape,
+    pub holder: *mut Obj,
+    pub key: Key,
+    pub epoch: u32,
+    pub slot: u32,
+}
+
+impl Found {
+    pub const NONE: Found = Found { shape: std::ptr::null_mut(), holder: std::ptr::null_mut(), key: Key::NONE, epoch: 0, slot: 0 };
 }
 
 impl Deref for Vm {
@@ -208,6 +227,7 @@ impl Vm {
             regexes: Default::default(),
             joining: Vec::new(),
             last_match: (UNDEFINED, Vec::new()),
+            found: Box::new([Found::NONE; FOUND]),
         };
         // Nothing may be collected while the first objects refer to a realm that is not there yet.
         let realm = vm.new_realm();
@@ -278,6 +298,7 @@ impl Vm {
         h.mark_stack(self.high);
         let due = h.finish();
         self.roots.retain(|_, s| s.mark & BLACK_ != 0);
+        self.found.fill(Found::NONE);
         self.core.heap.sweep();
         for (f, held) in due {
             self.jobs.push_back(Job::Call(f, held));
@@ -589,7 +610,10 @@ impl Vm {
         for i in n..np {
             unsafe { *regs.add(1 + i) = UNDEFINED };
         }
-        self.frames.push(Frame {
+        // Room was made for as many as there may be.
+        debug_assert!(self.frames.len() < self.frames.capacity());
+        let to = unsafe { self.frames.as_mut_ptr().add(self.frames.len()) };
+        let frame = Frame {
             func,
             code,
             body,
@@ -602,7 +626,11 @@ impl Vm {
             flags,
             args,
             coro: None,
-        });
+        };
+        unsafe {
+            to.write(frame);
+            self.frames.set_len(self.frames.len() + 1);
+        }
         self.realm = c.realm;
         self.top = unsafe { regs.add(body.nregs as usize) };
         self.safepoint();
@@ -622,6 +650,24 @@ impl Vm {
             self.call(fields, o, &[])?;
         }
         Ok(o)
+    }
+
+    /// Leave a function whose frame is of no more use.
+    #[inline(always)]
+    pub fn drop_frame(&mut self) {
+        let n = self.frames.len() - 1;
+        unsafe {
+            self.frames.set_len(n);
+            let f = self.frames.as_mut_ptr().add(n);
+            if (*f).args.is_some() {
+                (*f).args = None;
+            }
+            if n > 0 {
+                let p = &*f.sub(1);
+                self.realm = p.realm;
+                self.top = p.regs.add((*p.body).nregs as usize);
+            }
+        }
     }
 
     pub fn pop_frame(&mut self) -> Frame {

@@ -1,6 +1,7 @@
 //! Brio, a JavaScript engine written from scratch: a parser, a compiler to bytecode for a machine
 //! with registers, an interpreter with inline caches, a garbage collector and the built-in objects.
 
+pub mod pool;
 pub mod ast;
 pub mod atoms;
 pub mod bigint;
