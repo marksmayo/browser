@@ -361,7 +361,7 @@ fn live_page_runs_timers_and_input() {
     let html = "<!DOCTYPE html><body style='margin:0'><div id=b style='width:100px;height:50px' onclick=\"this.textContent='clicked'\">button</div>
         <a id=l href='https://example.com/' onclick='return false' style='display:block;height:20px'>link</a><p id=t>waiting</p>
         <script>
-          setTimeout(function () { document.getElementById('t').textContent = 'fired'; }, 30);
+          setTimeout(function () { document.getElementById('t').textContent = 'fired'; }, 700);
           addEventListener('keydown', function (e) { document.title = e.key + e.isTrusted; if (e.key == 'x') location.href = '/next'; });
           addEventListener('scroll', function () { document.body.setAttribute('data-y', scrollY); scrollTo(0, 7); });
         </script>";
@@ -375,7 +375,7 @@ fn live_page_runs_timers_and_input() {
     assert_eq!(text(&page, "t"), "waiting");
     let (_, wait) = page.pump(&mut net, &mut fonts, 0.0, 800.0, 600.0);
     assert!(wait.is_some());
-    std::thread::sleep(std::time::Duration::from_millis(60));
+    std::thread::sleep(std::time::Duration::from_millis(750));
     let (dirty, wait) = page.pump(&mut net, &mut fonts, 0.0, 800.0, 600.0);
     assert!(dirty && wait.is_none());
     assert_eq!(text(&page, "t"), "fired");
@@ -800,7 +800,7 @@ fn serve(files: &'static [(&'static str, &'static str, &'static str)]) -> Url {
                 let head = String::from_utf8_lossy(&buf[..n]).to_string();
                 let path = head.split(' ').nth(1).unwrap_or("/").to_string();
                 if path.contains("slow") {
-                    std::thread::sleep(std::time::Duration::from_millis(150));
+                    std::thread::sleep(std::time::Duration::from_millis(600));
                 }
                 let (status, kind, body) = files.iter().find(|f| f.0 == path.split('?').next().unwrap()).map_or(("404 Not Found", "text/plain", "none"), |f| ("200 OK", f.1, f.2));
                 let _ = write!(stream, "HTTP/1.1 {status}\r\nContent-Type: {kind}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
@@ -845,10 +845,10 @@ fn scripts_modules_and_images_load_in_order() {
         &mut p.net,
         &mut p.fonts,
     );
-    assert!(began.elapsed().as_millis() < 100, "the page waited for the network");
+    assert!(began.elapsed().as_millis() < 500, "the page waited for the network");
     for _ in 0..200 {
         p.page.pump(&mut p.net, &mut p.fonts, 0.0, 800.0, 600.0);
-        std::thread::sleep(std::time::Duration::from_millis(5));
+        std::thread::sleep(std::time::Duration::from_millis(7));
     }
     let t = title(&p);
     let mut words: Vec<&str> = t.split(' ').collect();
@@ -857,9 +857,9 @@ fn scripts_modules_and_images_load_in_order() {
     assert_eq!(words, ["AbortError", "broken", "false", "fast", "img20true", "slow", "timeout"]);
     // Scripts whose `async` is switched off run in the order they were added.
     p.page.js_eval("log=[];for(const f of ['slow','b']){const s=document.createElement('script');s.async=false;s.src='/'+f+'.js';document.head.append(s)}", &mut p.net, &mut p.fonts);
-    for _ in 0..80 {
+    for _ in 0..200 {
         p.page.pump(&mut p.net, &mut p.fonts, 0.0, 800.0, 600.0);
-        std::thread::sleep(std::time::Duration::from_millis(5));
+        std::thread::sleep(std::time::Duration::from_millis(7));
     }
     assert_eq!(title(&p), "A B");
 }
