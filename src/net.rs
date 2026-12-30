@@ -91,7 +91,7 @@ fn agent() -> &'static ureq::Agent {
             .timeout(Duration::from_secs(30))
             .max_idle_connections(64)
             .max_idle_connections_per_host(12)
-            .user_agent("Mozilla/5.0 (compatible; browser/0.1)")
+            .user_agent(USER_AGENT)
             .redirects(0)
             .build()
     })
@@ -492,3 +492,12 @@ pub fn decode_text(bytes: &[u8], content_type: &str) -> String {
         Err(_) => String::from_utf8_lossy(bytes).into_owned(),
     }
 }
+
+/// How the browser introduces itself: the system it runs on, the engine and the browser.
+pub const USER_AGENT: &str = if cfg!(windows) {
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Gliss/0.1 Swish/0.1"
+} else if cfg!(target_os = "macos") {
+    "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) Gliss/0.1 Swish/0.1"
+} else {
+    "Mozilla/5.0 (X11; Linux x86_64) Gliss/0.1 Swish/0.1"
+};

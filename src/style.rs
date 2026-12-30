@@ -1110,7 +1110,7 @@ summary, label { cursor: default }
 a:link { cursor: pointer }
 textarea { white-space: pre-wrap; cursor: text; font-family: monospace; vertical-align: text-bottom }
 fieldset { border: 2px groove #c0c0c0; padding: .35em .75em .625em; margin: 0 2px }
-iframe { border: 2px inset }
+iframe { border: 2px inset #eee }
 slot { display: contents }
 "#;
 

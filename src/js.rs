@@ -36,16 +36,18 @@ struct Host {
     engines: HashMap<NodeId, style::Engine>,
     /// The documents whose every element is styled, not only the ones a script asked about.
     complete: std::collections::HashSet<NodeId>,
-    /// The frame element each loaded frame document belongs to.
-    frames: HashMap<NodeId, NodeId>,
     /// The documents whose engines know the shadow trees as they are now.
     scoped: std::collections::HashSet<NodeId>,
-    /// The addresses of the documents in frames, where they have one of their own.
-    addresses: HashMap<NodeId, Url>,
+    /// The pictures of the page, for the sizes they give their boxes.
+    images: Rc<HashMap<NodeId, Rc<crate::layout::Image>>>,
+    /// The room that frames have for their documents, as last laid out.
+    sizes: HashMap<NodeId, (f32, f32)>,
+    /// Something changed in the page itself, not only in its frames.
+    outer: bool,
     /// Linked stylesheets already fetched, by URL.
     linked: HashMap<String, Vec<Rc<Stylesheet>>>,
     /// The laid-out boxes of the document rooted at the given node, valid until the next mutation.
-    layouts: HashMap<NodeId, Option<crate::layout::LBox>>,
+    layouts: HashMap<NodeId, Option<Rc<crate::layout::LBox>>>,
     /// Where a script asked the window to go (`location.href = ...`).
     nav: Option<crate::forms::Request>,
     /// Where a script asked the window to scroll.
@@ -79,26 +81,12 @@ impl Host {
 
     /// The address that relative ones in the document of `n` are taken against.
     fn base_of(&self, n: NodeId) -> Url {
-        let mut root = n;
-        while let Some(p) = self.dom.up(root) {
-            root = p;
-        }
-        if root == Dom::ROOT || !self.frames.contains_key(&root) {
-            return crate::loads::base(&self.dom, &self.base);
-        }
-        let own = match self.addresses.get(&root) {
-            Some(u) => u.clone(),
-            // A document written by a script is where the page holding the frame is.
-            None => self.base_of(self.frames[&root]),
-        };
-        let base = self.dom.descendants(root).into_iter().find(|&k| self.dom.tag(k) == "base");
-        base.and_then(|k| self.dom.element(k)?.attr("href").and_then(|h| own.join(h).ok())).unwrap_or(own)
+        crate::loads::base_of(&self.dom, n, &self.base)
     }
 
     /// A script changed part of a document. Forget the styles that could now be different:
     /// those of `top` and of everything under it. Styles elsewhere stay as they were.
     fn invalidate(&mut self, top: NodeId) {
-        self.dirty = true;
         let mut root = top;
         while let Some(p) = self.dom.up(root) {
             root = p;
@@ -107,15 +95,49 @@ impl Host {
             // A tree that is not in any document is not shown, and has no styles to forget.
             return;
         }
-        self.layouts.clear();
-        // A frame's size may hang on a style of this document.
-        self.styles.retain(|r, _| *r == root);
-        self.complete.clear();
+        self.changed_in(root);
         let Some(tree) = self.styles.get_mut(&root) else { return };
         let count = tree.forget(&self.dom, top, true);
         if count > 500 && std::env::var_os("BROWSER_TRACE").is_some() {
             eprintln!("[trace] {count} styles to redo: {}", WHY.with(|w| w.borrow().clone()));
         }
+    }
+
+    /// Something changed in this document: its layout is out of date, and so is all that is known of
+    /// the frames in it, whose sizes may hang on a style here.
+    fn changed_in(&mut self, root: NodeId) {
+        self.dirty = true;
+        self.outer |= !self.dom.frames.contains_key(&root);
+        self.layouts.remove(&root);
+        self.complete.remove(&root);
+        for doc in self.dom.frames.keys().copied().collect::<Vec<_>>() {
+            let mut at = doc;
+            while let Some(&f) = self.dom.frames.get(&at).filter(|_| at != root) {
+                at = self.dom.top(f);
+            }
+            if at == root && doc != root {
+                self.forget_doc(doc);
+            }
+        }
+    }
+
+    fn forget_doc(&mut self, doc: NodeId) {
+        self.layouts.remove(&doc);
+        self.complete.remove(&doc);
+        self.scoped.remove(&doc);
+        self.styles.remove(&doc);
+        self.sizes.remove(&doc);
+    }
+
+    /// Everything in the document of `n` is to be styled afresh.
+    fn touch_in(&mut self, n: NodeId) {
+        let root = self.dom.top(n);
+        if !matches!(self.dom.nodes[root].data, NodeData::Document) {
+            return;
+        }
+        self.changed_in(root);
+        self.scoped.remove(&root);
+        self.styles.remove(&root);
     }
 
     /// The element whose subtree holds everything a change to `n` (its attributes, or its being
@@ -172,7 +194,6 @@ impl Host {
             return;
         }
         if !self.connected(n) {
-            self.dirty = true;
             return;
         }
         let mut root = n;
@@ -183,17 +204,14 @@ impl Host {
         let seen = self.engines.get(&root).is_some_and(|e| name != "style" && e.has.attribute(name, old, new));
         let placed = self.dom.has_shadows() && (matches!(name, "slot" | "part" | "exportparts") || (name == "name" && self.dom.tag(n) == "slot"));
         if sheet || seen || placed {
-            self.touch();
+            self.touch_in(n);
             return;
         }
         match self.engines.get(&root).map_or(3, |e| e.reach(name, old, new)) {
             1 => {
                 // The element alone can match differently; what is under it follows only if
                 // something it hands down changes.
-                self.dirty = true;
-                self.layouts.clear();
-                self.styles.retain(|r, _| *r == root);
-                self.complete.clear();
+                self.changed_in(root);
                 if let (Some(engine), Some(tree)) = (self.engines.get_mut(&root), self.styles.get_mut(&root)) {
                     engine.restyle(&self.dom, tree, n);
                 }
@@ -206,7 +224,6 @@ impl Host {
     /// `n` was put into the tree, or is about to be taken out of it.
     fn tree_changed(&mut self, n: NodeId) {
         if !self.connected(n) {
-            self.dirty = true;
             return;
         }
         if self.dom.has_shadows() {
@@ -221,7 +238,7 @@ impl Host {
             }
         }
         if self.holds_sheet(n) || self.seen_by_has(n) {
-            self.touch();
+            self.touch_in(n);
         } else {
             self.invalidate(self.scope_of(n));
         }
@@ -229,6 +246,8 @@ impl Host {
 
     fn touch(&mut self) {
         self.dirty = true;
+        self.outer = true;
+        self.sizes.clear();
         self.scoped.clear();
         if std::env::var_os("BROWSER_TRACE").is_some() && !self.styles.is_empty() {
             eprintln!("[trace] styles dropped: {}", WHY.with(|w| w.borrow().clone()));
@@ -240,7 +259,10 @@ impl Host {
 
     /// The viewport of the document rooted at `root`: the window, or the frame that shows it.
     fn viewport_of(&mut self, root: NodeId) -> (f32, f32) {
-        let Some(&frame) = self.frames.get(&root) else { return self.viewport };
+        let Some(&frame) = self.dom.frames.get(&root) else { return self.viewport };
+        if let Some(size) = self.sizes.get(&root) {
+            return *size;
+        }
         let (pw, ph) = self.viewport;
         let attr = |h: &Host, name: &str| h.dom.element(frame).and_then(|e| e.attr(name)).and_then(|v| v.trim().trim_end_matches("px").parse::<f32>().ok());
         let (aw, ah) = (attr(self, "width").unwrap_or(300.0), attr(self, "height").unwrap_or(150.0));
@@ -273,7 +295,7 @@ impl Host {
             self.style_all(root)?;
             let (vw, vh) = self.viewport_of(root);
             let t = Instant::now();
-            let images = HashMap::new();
+            let images = self.images.clone();
             let tree = self.styles.get(&root)?;
             // SAFETY: the pointer is set by `Js::enter`, which holds the unique borrow for the whole call.
             let fonts = std::cell::RefCell::new(unsafe { &mut *self.fonts });
@@ -290,9 +312,9 @@ impl Host {
             if std::env::var_os("BROWSER_TRACE").is_some() {
                 eprintln!("[trace] layout for a script: {:.0} ms", t.elapsed().as_secs_f64() * 1000.0);
             }
-            self.layouts.insert(root, lbox);
+            self.layouts.insert(root, lbox.map(Rc::new));
         }
-        crate::layout::rect_of(self.layouts.get(&root)?.as_ref()?, &self.dom, n)
+        crate::layout::rect_of(self.layouts.get(&root)?.as_deref()?, &self.dom, n)
     }
 
     /// The computed style of an element, computing its document's styles if needed.
@@ -561,13 +583,25 @@ fn response(r: Option<crate::net::Resource>, binary: bool, ctx: &mut Context) ->
     }
 }
 
+/// What is known of the documents in frames from one time scripts run to the next.
+#[derive(Default)]
+struct Kept {
+    styles: HashMap<NodeId, StyleTree>,
+    layouts: HashMap<NodeId, Option<Rc<crate::layout::LBox>>>,
+    complete: std::collections::HashSet<NodeId>,
+    scoped: std::collections::HashSet<NodeId>,
+    sizes: HashMap<NodeId, (f32, f32)>,
+}
+
 pub struct Js {
     ctx: Context,
-    addresses: HashMap<NodeId, Url>,
     loader: Rc<crate::modules::Loader>,
     console: bool,
     start: Instant,
-    frames: HashMap<NodeId, NodeId>,
+    kept: Kept,
+    images: Rc<HashMap<NodeId, Rc<crate::layout::Image>>>,
+    /// The last scripts changed the page itself, not only its frames.
+    pub outer: bool,
     engines: HashMap<NodeId, style::Engine>,
     linked: HashMap<String, Vec<Rc<Stylesheet>>>,
     /// A navigation a script asked for, until the window takes it.
@@ -888,7 +922,7 @@ fn natives() -> Vec<(&'static str, Native)> {
                 let k = import(&parsed, c, &mut h.dom);
                 h.dom.append(doc, k);
             }
-            h.touch();
+            h.touch_in(doc);
         });
         Ok(JsValue::undefined())
     }));
@@ -899,7 +933,7 @@ fn natives() -> Vec<(&'static str, Native)> {
             host(|h| {
                 let src = h.dom.text_content(n);
                 h.dom.sheets.insert(n, (src, css));
-                h.touch();
+                h.touch_in(n);
             });
         }
         Ok(JsValue::undefined())
@@ -956,8 +990,8 @@ fn natives() -> Vec<(&'static str, Native)> {
                         h.scoped.clear();
                         h.invalidate(host);
                     }
-                    Some(_) => h.dirty = true,
-                    None => h.touch(),
+                    Some(_) => {}
+                    None => h.touch_in(n),
                 }
             });
         }
@@ -1174,6 +1208,7 @@ fn natives() -> Vec<(&'static str, Native)> {
             "scale" => JsValue::from(css::device_scale() as f64),
             "width" => JsValue::from(h.viewport.0 as f64),
             "height" => JsValue::from(h.viewport.1 as f64),
+            "agent" => s(crate::net::USER_AGENT),
             "quirks" => JsValue::from(h.dom.quirks),
             _ => JsValue::undefined(),
         }))
@@ -1216,7 +1251,7 @@ fn natives() -> Vec<(&'static str, Native)> {
             host(|h| {
                 if let NodeData::Element(e) = &mut h.dom.nodes[n].data {
                     e.checked = Some(on);
-                    h.touch();
+                    h.touch_in(n);
                 }
             });
         }
@@ -1417,7 +1452,7 @@ fn natives() -> Vec<(&'static str, Native)> {
                 while let Some(p) = h.dom.up(root) {
                     root = p;
                 }
-                let used = h.layouts.get(&root).and_then(|l| l.as_ref()).and_then(|l| crate::layout::used_size(l, n));
+                let used = h.layouts.get(&root).and_then(|l| l.as_deref()).and_then(|l| crate::layout::used_size(l, n));
                 if let Some((w, tall)) = used {
                     return s(&px(if prop == "width" { w } else { tall }));
                 }
@@ -1455,14 +1490,14 @@ fn natives() -> Vec<(&'static str, Native)> {
         let (id, kind) = host(|h| {
             let doc = h.dom.create(NodeData::Document);
             if let Some(f) = frame {
-                h.frames.insert(doc, f);
+                h.dom.frames.insert(doc, f);
             }
             let mut kind = "";
             let url = if rel.trim().is_empty() { None } else { frame.map_or_else(|| h.base.clone(), |f| h.base_of(f)).join(rel.trim()).ok().filter(|u| u.scheme() != "about") };
             // The documents of other origins are not for this page to see.
             let url = url.filter(|u| !matches!(u.scheme(), "http" | "https") || u.origin() == h.base.origin());
             if let Some(r) = url.and_then(|u| h.net().fetch(&u).ok()) {
-                h.addresses.insert(doc, r.url.clone());
+                h.dom.addresses.insert(doc, r.url.clone());
                 let ty = r.content_type.to_ascii_lowercase();
                 if ty.contains("xml") && !ty.starts_with("text/html") {
                     kind = "xml";
@@ -1746,11 +1781,11 @@ fn natives() -> Vec<(&'static str, Native)> {
     v.push(("__dropDoc", |_, a, _| {
         if let Some(n) = id_arg(a, 0) {
             host(|h| {
-                h.frames.remove(&n);
-                h.addresses.remove(&n);
+                h.changed_in(n);
+                h.forget_doc(n);
                 h.engines.remove(&n);
-                h.styles.remove(&n);
-                h.layouts.remove(&n);
+                h.dom.addresses.remove(&n);
+                h.dom.frames.remove(&n);
             });
         }
         Ok(JsValue::undefined())
@@ -1872,18 +1907,47 @@ impl Js {
             };
             let _ = ctx.register_global_callable(JsString::from(name), 0, native);
         }
-        Js { ctx, loader, console, start: Instant::now(), frames: HashMap::new(), addresses: HashMap::new(), linked: HashMap::new(), engines: HashMap::new(), nav: None, scroll_to: None, url_change: None, history_go: None }
+        Js { ctx, loader, console, start: Instant::now(), kept: Default::default(), images: Default::default(), outer: false, linked: HashMap::new(), engines: HashMap::new(), nav: None, scroll_to: None, url_change: None, history_go: None }
     }
 
     /// Run `f` with the DOM made available to scripts. Returns `f`'s result and whether the DOM changed.
     pub fn enter<R>(&mut self, dom: &mut Dom, net: &mut Net, fonts: &mut crate::font::Fonts, base: &Url, viewport: (f32, f32), f: impl FnOnce(&mut Js) -> R) -> (R, bool) {
-        let state = Host { dom: std::mem::replace(dom, Dom::new()), net, fonts, layouts: HashMap::new(), base: base.clone(), viewport, console: self.console, dirty: false, start: self.start, styles: HashMap::new(), engines: std::mem::take(&mut self.engines), complete: Default::default(), scoped: Default::default(), frames: std::mem::take(&mut self.frames), addresses: std::mem::take(&mut self.addresses), linked: std::mem::take(&mut self.linked), nav: None, scroll_to: None, url_change: None, history_go: None };
+        // What is known of the documents in frames holds until a script changes them. The page itself
+        // may have changed in other ways since.
+        let mut kept = std::mem::take(&mut self.kept);
+        kept.styles.remove(&Dom::ROOT);
+        kept.layouts.remove(&Dom::ROOT);
+        kept.complete.remove(&Dom::ROOT);
+        kept.scoped.remove(&Dom::ROOT);
+        let state = Host {
+            dom: std::mem::replace(dom, Dom::new()),
+            net,
+            fonts,
+            layouts: kept.layouts,
+            base: base.clone(),
+            viewport,
+            console: self.console,
+            dirty: false,
+            outer: false,
+            start: self.start,
+            styles: kept.styles,
+            engines: std::mem::take(&mut self.engines),
+            complete: kept.complete,
+            scoped: kept.scoped,
+            sizes: kept.sizes,
+            images: self.images.clone(),
+            linked: std::mem::take(&mut self.linked),
+            nav: None,
+            scroll_to: None,
+            url_change: None,
+            history_go: None,
+        };
         HOST.with(|h| *h.borrow_mut() = Some(state));
         let out = f(self);
         let state = HOST.with(|h| h.borrow_mut().take()).expect("script host vanished");
         *dom = state.dom;
-        self.frames = state.frames;
-        self.addresses = state.addresses;
+        self.kept = Kept { styles: state.styles, layouts: state.layouts, complete: state.complete, scoped: state.scoped, sizes: state.sizes };
+        self.outer = state.outer;
         self.linked = state.linked;
         self.engines = state.engines;
         if state.nav.is_some() {
@@ -1899,6 +1963,40 @@ impl Js {
             self.history_go = state.history_go;
         }
         (out, state.dirty)
+    }
+
+    /// The page's pictures have come in, or are others than before.
+    pub fn set_images(&mut self, images: Rc<HashMap<NodeId, Rc<crate::layout::Image>>>) {
+        let same = self.images.len() == images.len() && images.iter().all(|(n, i)| self.images.get(n).is_some_and(|o| Rc::ptr_eq(o, i)));
+        if !same {
+            self.kept.layouts.clear();
+        }
+        self.images = images;
+    }
+
+    /// The documents in the frames of a page laid out as `top`, as they are to be shown, by frame
+    /// element. Must be called inside `enter`.
+    pub fn frames(&mut self, top: &crate::layout::LBox) -> HashMap<NodeId, crate::frames::Shown> {
+        let mut out = HashMap::new();
+        host(|h| {
+            let docs: HashMap<NodeId, NodeId> = h.dom.frames.iter().map(|(d, f)| (*f, *d)).collect();
+            let mut todo = Vec::new();
+            crate::frames::holes(top, &docs, &mut todo);
+            while let Some((el, doc, size)) = todo.pop() {
+                if h.viewport_of(doc) != size {
+                    h.forget_doc(doc);
+                }
+                h.sizes.insert(doc, size);
+                let first = h.dom.nodes[doc].children.iter().copied().find(|&c| h.dom.element(c).is_some());
+                let Some(first) = first else { continue };
+                h.rect_of(first);
+                let (Some(Some(root)), Some(tree)) = (h.layouts.get(&doc).cloned(), h.styles.get(&doc)) else { continue };
+                crate::frames::holes(&root, &docs, &mut todo);
+                let base = h.base_of(doc);
+                out.insert(el, crate::frames::Shown::new(&h.dom, doc, root, tree, size, base));
+            }
+        });
+        out
     }
 
     /// Install the DOM API. Must be called inside `enter`, once.
@@ -2037,10 +2135,15 @@ impl Js {
         }
         host(|h| h.dirty |= changed);
         if let Some(code) = EVAL.lock().ok().and_then(|mut e| e.take()) {
-            match self.ctx.eval(Source::from_bytes(code.as_bytes())) {
-                Ok(v) => println!("{}", v.to_string(&mut self.ctx).map(|s| s.to_std_string_lossy()).unwrap_or_default()),
-                Err(e) => println!("eval error: {e}"),
-            }
+            println!("{}", self.ask(&code));
+        }
+    }
+
+    /// The value of an expression, as text.
+    pub fn ask(&mut self, code: &str) -> String {
+        match self.ctx.eval(Source::from_bytes(code.as_bytes())) {
+            Ok(v) => v.to_string(&mut self.ctx).map(|s| s.to_std_string_lossy()).unwrap_or_default(),
+            Err(e) => format!("eval error: {e}"),
         }
     }
 }

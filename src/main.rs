@@ -12,6 +12,7 @@ mod effects;
 mod entities;
 mod ext;
 mod font;
+mod frames;
 mod forms;
 mod gridcss;
 mod html;
@@ -51,6 +52,8 @@ Options:
   --dump-text           Print the document's text content and exit
   --dump-layout         Print the laid-out box tree and exit
   --eval=CODE           Evaluate JavaScript once the page has loaded and print the result
+  --wait=SECONDS        With --eval: keep the page running and painted, in real time, until the
+                        result is not empty and stays the same, for at most this long
   --no-script           Do not run the page's scripts
   --console             Print console output and script errors to stderr
   --visit=FILE          Load every address in a file, one after another, and print a line of JSON for each
@@ -121,6 +124,7 @@ fn run() {
     let mut scale = 1.0f32;
     let (mut dump_text, mut timing, mut full_page, mut dump_layout) = (false, false, false, false);
     let mut target: Option<String> = None;
+    let mut wait: Option<f64> = None;
     let mut hold_ms = 0u64;
     let mut query: Option<String> = None;
     let mut visit: Option<String> = None;
@@ -190,6 +194,8 @@ fn run() {
             visit = Some(v);
         } else if let Some(v) = value("--eval") {
             *js::EVAL.lock().unwrap() = Some(v);
+        } else if let Some(v) = value("--wait") {
+            wait = v.parse::<f64>().ok().filter(|s| *s > 0.0);
         } else if a == "--no-script" {
             js::NO_SCRIPT.store(true, std::sync::atomic::Ordering::Relaxed);
         } else if a == "--console" {
@@ -203,7 +209,7 @@ fn run() {
         } else if a == "--version" || a == "-V" {
             // Builds made by CI say which commit they are of.
             let commit = option_env!("GITHUB_SHA").and_then(|c| c.get(..7)).map(|c| format!(" ({c})")).unwrap_or_default();
-            println!("browser {}{commit}", env!("CARGO_PKG_VERSION"));
+            println!("Swish {}{commit}", env!("CARGO_PKG_VERSION"));
             return;
         } else if a == "--help" || a == "-h" {
             print!("{USAGE}");
@@ -264,6 +270,16 @@ fn run() {
         return;
     }
     css::set_device_scale(scale);
+    if let (Some(limit), true) = (wait, has_eval) {
+        let code = js::EVAL.lock().ok().and_then(|mut e| e.take()).unwrap_or_default();
+        let (answer, canvas) = visit::watch(&url, &code, std::time::Duration::from_secs_f64(limit), size);
+        println!("{answer}");
+        if let Some(Err(e)) = screenshot.as_deref().map(|p| write_png(p, &canvas)) {
+            eprintln!("error: {e}");
+            std::process::exit(1);
+        }
+        return;
+    }
     let mut fonts = font::Fonts::new();
     let mut net = net::Net::default();
     let (vw, vh) = (size.0 as f32, size.1 as f32);

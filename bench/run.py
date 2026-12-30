@@ -237,7 +237,7 @@ def engine_timing(exe, url, workdir):
         return None
 
 
-LABEL = {"ours": "**browser** (ours)", "chrome": "Chrome", "firefox": "Firefox", "edge": "Edge", "opera": "Opera"}
+LABEL = {"ours": "**Swish** (ours)", "chrome": "Chrome", "firefox": "Firefox", "edge": "Edge", "opera": "Opera"}
 
 
 def mb(n):
@@ -302,7 +302,7 @@ def report(res):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--ours", default=str(HERE.parent / "target" / "release" / ("browser.exe" if os.name == "nt" else "browser")))
+    ap.add_argument("--ours", default=str(HERE.parent / "target" / "release" / ("swish.exe" if os.name == "nt" else "swish")))
     ap.add_argument("--pages", default=str(HERE / "pages"))
     ap.add_argument("--out", default=str(HERE / "results"))
     ap.add_argument("--runs", type=int, default=7)

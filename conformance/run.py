@@ -72,9 +72,15 @@ def number(text):
 def ours_suite(exe, spec):
     """Sum of the suite's result over its pages, or None if our browser produced no result at all."""
     total = None
+    read = spec.get("read") or f"(document.querySelector({json.dumps(spec['selector'])})||{{}}).textContent||''"
+    # As in a window: time passes, and every change is laid out and painted. It answers with the
+    # result once that has stopped changing.
+    code = f"(t=>/{spec['regex'].replace('/', chr(92) + '/')}/.test(t)?t:'')(String({read}))"
+    if "start" in spec:
+        code = f"(performance.now()>3000&&!window.__begun&&(window.__begun=true,{spec['start']}),{code})"
     for url in suite_urls(spec):
         try:
-            out = subprocess.run([exe, f"--eval={spec['read']}" if "read" in spec else f"--query={spec['selector']}", f"--window-size={W},{H}", url], timeout=240, capture_output=True, text=True, encoding="utf-8", errors="replace")
+            out = subprocess.run([exe, f"--eval={code}", f"--wait={spec['timeout']}", f"--window-size={W},{H}", url], timeout=spec["timeout"] + 60, capture_output=True, text=True, encoding="utf-8", errors="replace")
         except Exception as e:
             print(f"ours failed on {url}: {e}", file=sys.stderr)
             continue
@@ -297,13 +303,17 @@ def reference(name, out):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--ours", default=str(HERE.parent / "target" / "release" / ("browser.exe" if os.name == "nt" else "browser")))
+    ap.add_argument("--ours", default=str(HERE.parent / "target" / "release" / ("swish.exe" if os.name == "nt" else "swish")))
     ap.add_argument("--out", default=str(HERE / "results"))
-    ap.add_argument("--refs", default="chrome,firefox,edge,safari,opera")
+    ap.add_argument("--refs", default="chrome,firefox,edge")
+    ap.add_argument("--without-ours", action="store_true", help="only the reference browsers")
     ap.add_argument("--only", default="", help="comma-separated test names to run")
     args = ap.parse_args()
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
+    if args.without_ours:
+        global ours_visual, ours_score, ours_suite, our_version
+        ours_visual = ours_score = ours_suite = our_version = lambda *a: None
     if args.only:
         for name in [t for t in TESTS if t not in args.only.split(",")]:
             del TESTS[name]
@@ -349,7 +359,7 @@ def main():
     today = datetime.date.today().isoformat()
 
     names = ["ours"] + list(refs)
-    label = {"ours": "**browser** (ours)", "chrome": "Chrome", "firefox": "Firefox", "edge": "Edge", "safari": "Safari", "opera": "Opera"}
+    label = {"ours": "**Swish** (ours)", "chrome": "Chrome", "firefox": "Firefox", "edge": "Edge", "safari": "Safari", "opera": "Opera"}
 
     def cell(test, v):
         if v is None:

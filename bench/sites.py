@@ -135,8 +135,9 @@ def report(name, n, sites, r):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--ours", default=str(ROOT / "target" / "release" / ("browser.exe" if os.name == "nt" else "browser")))
-    ap.add_argument("--refs", default="chrome,firefox,edge,safari,opera")
+    ap.add_argument("--ours", default=str(ROOT / "target" / "release" / ("swish.exe" if os.name == "nt" else "swish")))
+    ap.add_argument("--refs", default="chrome,firefox,edge")
+    ap.add_argument("--without-ours", action="store_true", help="only the reference browsers")
     ap.add_argument("--first", type=int, default=0, help="only the first so many sites")
     ap.add_argument("--out", default=str(ROOT / "results" / "sites.json"))
     args = ap.parse_args()
@@ -145,8 +146,10 @@ def main():
         sites = sites[: args.first]
     from run import our_version
 
-    VERSIONS["ours"] = our_version(args.ours)
-    tours = {"ours": refusals(tour_ours(args.ours, sites))}
+    tours = {}
+    if not args.without_ours:
+        VERSIONS["ours"] = our_version(args.ours)
+        tours["ours"] = refusals(tour_ours(args.ours, sites))
     for name in filter(None, args.refs.split(",")):
         try:
             tours[name] = refusals(tour_reference(name, sites))

@@ -92,7 +92,7 @@ fn connect(url: &Url, origin: &str, protocols: &str, cross: bool) -> Result<(Box
     let key = base64(&random::<16>());
     let target = format!("{}{}", url.path(), url.query().map(|q| format!("?{q}")).unwrap_or_default());
     let place = url.port().map_or(host.to_string(), |p| format!("{host}:{p}"));
-    let mut ask = format!("GET {target} HTTP/1.1\r\nHost: {place}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: {key}\r\nSec-WebSocket-Version: 13\r\nOrigin: {origin}\r\nUser-Agent: Mozilla/5.0 (compatible; browser/0.1)\r\n");
+    let mut ask = format!("GET {target} HTTP/1.1\r\nHost: {place}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: {key}\r\nSec-WebSocket-Version: 13\r\nOrigin: {origin}\r\nUser-Agent: {}\r\n", crate::net::USER_AGENT);
     if !protocols.is_empty() {
         ask += &format!("Sec-WebSocket-Protocol: {protocols}\r\n");
     }

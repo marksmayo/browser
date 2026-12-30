@@ -33,7 +33,7 @@ pub struct Page {
     pub status: u16,
     pub failed: Option<String>,
     pub sheets: Vec<Rc<Stylesheet>>,
-    pub images: HashMap<NodeId, Rc<Image>>,
+    pub images: Rc<HashMap<NodeId, Rc<Image>>>,
     pub bg_images: HashMap<String, Option<Rc<Image>>>,
     pub styles: Option<StyleTree>,
     pub root: Option<LBox>,
@@ -42,7 +42,10 @@ pub struct Page {
     pub timing: Timing,
     laid_out_for: (f32, f32),
     /// The script engine of a page that stays alive in a window.
-    js: Option<crate::js::Js>,
+    pub(crate) js: Option<crate::js::Js>,
+    /// What the frames show, by element.
+    pub(crate) frames: HashMap<NodeId, crate::frames::Shown>,
+    pub(crate) frames_stale: bool,
     /// It has been put together once.
     built: bool,
     /// Linked stylesheets by URL, for the same reason.
@@ -75,6 +78,9 @@ pub struct Page {
     pub(crate) born: Instant,
     pub input: crate::interact::Input,
 }
+
+/// A picture to load: its element, address, density and whether to ask with CORS.
+type Picture = (NodeId, Url, f32, Option<crate::net::Credentials>);
 
 fn ms(t: Instant) -> f64 {
     t.elapsed().as_secs_f64() * 1000.0
@@ -228,7 +234,9 @@ impl Page {
             status: 200,
             failed: None,
             sheets: Vec::new(),
-            images: HashMap::new(),
+            images: Default::default(),
+            frames: HashMap::new(),
+            frames_stale: true,
             bg_images: HashMap::new(),
             styles: None,
             root: None,
@@ -264,7 +272,7 @@ impl Page {
     }
 
     fn take_requests(&mut self) {
-        if let Some(js) = &mut self.js {
+        if let Some(js) = self.js.as_mut().filter(|_| self.lives) {
             if let Some(u) = js.nav.take() {
                 self.pending_nav = Some(u);
                 
@@ -289,7 +297,7 @@ impl Page {
     /// whether the document changed (it then needs `layout` and a repaint) and how long until the
     /// next timer.
     pub fn pump(&mut self, net: &mut Net, fonts: &mut Fonts, scroll: f32, vw: f32, vh: f32) -> (bool, Option<std::time::Duration>) {
-        let Some(js) = &mut self.js else { return (false, None) };
+        let Some(js) = self.js.as_mut().filter(|_| self.lives) else { return (false, None) };
         let told = self.told;
         self.told = (scroll, vw, vh);
         self.view = self.told;
@@ -305,9 +313,13 @@ impl Page {
         });
         self.repaint |= crate::canvas::take_changed();
         self.take_requests();
-        if dirty {
+        let outer = self.js.as_ref().is_some_and(|js| js.outer);
+        if dirty && outer {
             self.collect(net, vw, vh);
         } else {
+            if dirty {
+                self.frames_changed(net);
+            }
             self.ui_changed(&ui);
         }
         (dirty, next.map(|d| std::time::Duration::from_secs_f64(d / 1000.0)))
@@ -316,7 +328,7 @@ impl Page {
     /// Deliver an input event ("click", "mousedown", "keydown", ...) to scripts. `at` is a point in
     /// document space. Returns whether the default action should go ahead, and whether the document changed.
     pub fn input(&mut self, net: &mut Net, fonts: &mut Fonts, kind: &str, at: Option<(f32, f32)>, detail: &str, vw: f32, vh: f32) -> (bool, bool) {
-        let node = at.and_then(|(x, y)| layout::hit(self.root.as_ref()?, x, y, self.view.0));
+        let (node, at) = at.and_then(|(x, y)| self.find(x, y)).map_or((None, at), |(n, p)| (Some(n), Some(p)));
         self.deliver(net, fonts, kind, node, at.unwrap_or((0.0, 0.0)), detail, vw, vh)
     }
 
@@ -324,13 +336,22 @@ impl Page {
     pub(crate) fn deliver(&mut self, net: &mut Net, fonts: &mut Fonts, kind: &str, node: Option<NodeId>, at: (f32, f32), detail: &str, vw: f32, vh: f32) -> (bool, bool) {
         let ui = self.dom.ui.clone();
         let mods = self.input.mods;
-        let Some(js) = &mut self.js else { return (true, false) };
+        // In a frame, places count from the frame's corner.
+        let at = match node.filter(|&n| !self.dom.frames.is_empty() && self.dom.top(n) != Dom::ROOT) {
+            Some(_) => self.find(at.0, at.1).map_or(at, |(n, p)| (p.0, p.1 + self.told.0 - self.scroll_around(n))),
+            None => at,
+        };
+        let Some(js) = self.js.as_mut().filter(|_| self.lives) else { return (true, false) };
         let (go, dirty) = js.enter(&mut self.dom, net, fonts, &self.url, (vw, vh), |js| js.input(kind, node, at.0, at.1, detail, mods));
         self.repaint |= crate::canvas::take_changed();
         self.take_requests();
-        if dirty {
+        let outer = self.js.as_ref().is_some_and(|js| js.outer);
+        if dirty && outer {
             self.collect(net, vw, vh);
         } else {
+            if dirty {
+                self.frames_changed(net);
+            }
             self.ui_changed(&ui);
         }
         (go, dirty)
@@ -443,6 +464,12 @@ impl Page {
         self.dom.descendants(Dom::ROOT).into_iter().find(|&n| self.dom.element(n).is_some_and(|e| e.id.as_deref() == Some(frag)))
     }
 
+    /// The value of an expression, as text.
+    pub fn ask(&mut self, code: &str, net: &mut Net, fonts: &mut Fonts) -> String {
+        let Some(js) = &mut self.js else { return String::new() };
+        js.enter(&mut self.dom, net, fonts, &self.url, (self.view.1, self.view.2), |js| js.ask(code)).0
+    }
+
     #[cfg(test)]
     pub fn js_eval(&mut self, code: &str, net: &mut Net, fonts: &mut Fonts) {
         if let Some(js) = &mut self.js {
@@ -456,7 +483,7 @@ impl Page {
 
     /// Whether scripts are alive on this page.
     pub fn is_live(&self) -> bool {
-        self.js.is_some()
+        self.lives && self.js.is_some()
     }
 
     /// Read the title, stylesheets and images out of the document, and drop the layout so the next
@@ -519,6 +546,7 @@ impl Page {
                 _ => {}
             }
         }
+        self.frame_pictures(net, &mut pictures);
         // The page is first shown with all its pictures; ones that scripts add later turn up when they do.
         if !self.built {
             let ft = Instant::now();
@@ -538,14 +566,58 @@ impl Page {
         sheets.extend(crate::shadow::adopted(dom, Dom::ROOT, &self.base, (vw, vh), net));
         self.scopes = crate::shadow::scopes(dom, Dom::ROOT, &self.base, (vw, vh), net);
         self.sheets = sheets;
-        self.images = images;
+        self.set_images(images);
         self.root = None;
         self.unstyle();
         self.repaint = true;
     }
 
+    fn set_images(&mut self, images: HashMap<NodeId, Rc<Image>>) {
+        self.images = Rc::new(images);
+        if let Some(js) = &mut self.js {
+            js.set_images(self.images.clone());
+        }
+    }
+
+    /// The pictures in the documents of frames: element, address, density and whether to ask with CORS.
+    fn frame_pictures(&self, net: &mut Net, out: &mut Vec<Picture>) {
+        for &doc in self.dom.frames.keys() {
+            let mut base = None;
+            for n in self.dom.all_under(doc) {
+                if !matches!(self.dom.tag(n), "img" | "input" | "object" | "video") {
+                    continue;
+                }
+                let Some((src, density)) = crate::loads::image_source(&self.dom, n) else { continue };
+                let base = base.get_or_insert_with(|| crate::loads::base_of(&self.dom, doc, &self.url));
+                if let Ok(u) = base.join(&src) {
+                    let cors = crate::loads::image_cors(&self.dom, n);
+                    crate::loads::image(net, &u, density, cors);
+                    out.push((n, u, density, cors));
+                }
+            }
+        }
+    }
+
+    /// Scripts changed documents in frames, but nothing in the page around them.
+    fn frames_changed(&mut self, net: &mut Net) {
+        let mut pictures = Vec::new();
+        self.frame_pictures(net, &mut pictures);
+        let mut images: HashMap<_, _> = self.images.iter().filter(|(n, _)| self.dom.top(**n) == Dom::ROOT).map(|(n, i)| (*n, i.clone())).collect();
+        for (n, u, density, cors) in pictures {
+            if let Some(Some(img)) = crate::loads::image(net, &u, density, cors) {
+                images.insert(n, img);
+            }
+        }
+        self.set_images(images);
+        self.frames_stale = true;
+        self.repaint = true;
+    }
+
     pub fn layout(&mut self, net: &mut Net, fonts: &mut Fonts, vw: f32, vh: f32) {
         if self.root.is_some() && self.laid_out_for == (vw, vh) {
+            if self.frames_stale {
+                self.show_frames(net, fonts);
+            }
             return;
         }
         let t = Instant::now();
@@ -623,7 +695,7 @@ impl Page {
         let body = self.dom.find_tag("body");
         for n in [html, body].into_iter().flatten() {
             if let Some(st) = &styles.styles[n] {
-                if st.background_color.a > 0 {
+                if st.background_color.a > 0 || !st.bg.images.is_empty() {
                     self.canvas_bg = st.background_color;
                     break;
                 }
@@ -634,6 +706,8 @@ impl Page {
         self.styled = true;
         self.root = root;
         self.laid_out_for = (vw, vh);
+        self.view = (self.view.0, vw, vh);
+        self.show_frames(net, fonts);
     }
 
     /// Paint the page into `canvas`, offset `top` pixels down, scrolled by `scroll_y`.
@@ -646,7 +720,7 @@ impl Page {
         if let Some(root) = &self.root {
             let bg = &self.bg_images;
             let lookup = |u: &str| bg.get(u).cloned().flatten();
-            let mut p = Painter { canvas, fonts, images: &lookup, ox: 0.0, oy: top - scroll_y, scroll: scroll_y, in_fixed: false, clipping: false, shadowed: None, in_sticky: false, fading: false, grouping: false, stencil: false };
+            let mut p = Painter { canvas, fonts, images: &lookup, frames: &self.frames, ox: 0.0, oy: top - scroll_y, scroll: scroll_y, in_fixed: false, clipping: false, shadowed: None, in_sticky: false, canvas_from: None, fading: false, grouping: false, stencil: false };
             p.paint(root);
         }
         self.paint_popup(canvas, fonts, top - scroll_y);
@@ -676,14 +750,14 @@ impl Page {
 
     /// The link target under a document-space point, if any.
     pub fn link_at(&self, x: f32, y: f32) -> Option<Url> {
-        self.link_of(layout::hit(self.root.as_ref()?, x, y, self.view.0)?)
+        self.link_of(self.find(x, y)?.0)
     }
 
     /// The address of the link a node is in.
     pub(crate) fn link_of(&self, node: NodeId) -> Option<Url> {
         let a = self.dom.closest(node, "a")?;
         let href = self.dom.element(a)?.attr("href")?;
-        self.base.join(href.trim()).ok()
+        if self.dom.frames.is_empty() { self.base.join(href.trim()).ok() } else { crate::loads::base_of(&self.dom, node, &self.url).join(href.trim()).ok() }
     }
 }
 
@@ -715,6 +789,10 @@ fn run_scripts(dom: &mut Dom, url: &Url, net: &mut Net, fonts: &mut Fonts, vw: f
     for n in dom.descendants(Dom::ROOT).into_iter().filter(|_| !off) {
         let Some(e) = dom.element(n) else { continue };
         if e.tag == "body" && e.attr("onload").is_some() {
+            handlers = true;
+        }
+        // The documents in frames are loaded by the script engine.
+        if e.tag == "iframe" && (e.attr("srcdoc").is_some() || e.attr("src").and_then(|s| base.join(s.trim()).ok()).is_some_and(|u| !matches!(u.scheme(), "http" | "https" | "about") || u.origin() == url.origin())) {
             handlers = true;
         }
         if e.tag != "script" {
@@ -776,7 +854,8 @@ fn run_scripts(dom: &mut Dom, url: &Url, net: &mut Net, fonts: &mut Fonts, vw: f
             crate::js::print_profile();
         }
     });
-    (ms(t), live.then_some(js))
+    let keep = live || !dom.frames.is_empty();
+    (ms(t), keep.then_some(js))
 }
 
 pub(crate) fn load_sheet(src: &str, base: &Url, net: &mut Net, out: &mut Vec<Rc<Stylesheet>>, depth: usize) {

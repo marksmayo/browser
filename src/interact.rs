@@ -234,7 +234,7 @@ impl Page {
     }
 
     fn at(&self, x: f32, y: f32) -> Option<NodeId> {
-        layout::hit(self.root.as_ref()?, x, y, self.view.0)
+        self.find(x, y).map(|f| f.0)
     }
 
     /// The element a node is, or the one that holds it.

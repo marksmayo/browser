@@ -84,13 +84,17 @@ pub struct Dom {
     pub animations: HashMap<NodeId, Vec<std::rc::Rc<crate::anim::Scripted>>>,
     /// Shadow trees and the contents of templates.
     pub shadows: crate::shadow::Shadows,
+    /// The documents in frames, each with the element that shows it.
+    pub frames: HashMap<NodeId, NodeId>,
+    /// The addresses of those documents, where they have one of their own.
+    pub addresses: HashMap<NodeId, url::Url>,
 }
 
 impl Dom {
     pub const ROOT: NodeId = 0;
 
     pub fn new() -> Dom {
-        Dom { nodes: vec![Node { parent: None, children: Vec::new(), data: NodeData::Document }], quirks: false, sheets: HashMap::new(), values: HashMap::new(), custom_errors: HashMap::new(), ui: Ui::default(), animations: HashMap::new(), shadows: Default::default() }
+        Dom { nodes: vec![Node { parent: None, children: Vec::new(), data: NodeData::Document }], quirks: false, sheets: HashMap::new(), values: HashMap::new(), custom_errors: HashMap::new(), ui: Ui::default(), animations: HashMap::new(), shadows: Default::default(), frames: HashMap::new(), addresses: HashMap::new() }
     }
     pub fn create(&mut self, data: NodeData) -> NodeId {
         self.nodes.push(Node { parent: None, children: Vec::new(), data });

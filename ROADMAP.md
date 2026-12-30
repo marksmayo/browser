@@ -62,9 +62,12 @@ password-manager content script) plus per-API unit tests.
   module's imports are fetched one after another, on the page's thread; streaming response bodies.
 - Wrapper objects and removed nodes are never freed: add collection for both.
 - Live collections recompute on any tree change: cache per collection and invalidate narrowly.
-- Speed: Boa is an interpreter, and on heavy pages (cnn.com: about 14 s of script) it is where
-  the time goes. Options are contributing to Boa, a bytecode cache, or a second engine behind the
-  same binding layer. Measure with Octane and Speedometer first.
+- **An engine of our own instead of Boa**, written from scratch in Rust, as the rest of Gliss is.
+  In steps: values, objects and a garbage collector; parser and bytecode compiler; interpreter;
+  built-ins; regular expressions; the binding layer in `src/js.rs`; then Boa goes. It is measured with
+  the tests of [javascript-zoo](https://github.com/ivankra/javascript-zoo) (V8's benchmark suite, ES1
+  to ES5 and compat-table conformance), and the README shows where it stands among the top 50 of
+  [zoo.js.org](https://zoo.js.org/). Scores will drop at first.
 - Done: ES modules, dynamic `import()`, import maps, `defer` and ordered added scripts. Left:
   `async` scripts in markup run after the page is read, CSS modules, top-level `await` across a
   timer in a module graph audit.
@@ -78,7 +81,8 @@ password-manager content script) plus per-API unit tests.
   upstream and drop the copy.
 - A JIT compiler is a medal-table event we do not plan to win soon; see Speed above.
 - Frames: done are a world of its own for each frame of the page's origin (globals, modules, timers,
-  location, history, messages). Left: drawing them, and running frames of other origins.
+  location, history, messages), drawn and clickable, with links that go where their target says.
+  Left: frames of other origins (they stay blank), scrolling inside a frame, typing in one.
 - Forms (`src/interact.rs`): done are typing, selection, clipboard, undo, lists, focus by mouse and
   Tab, validation, and sending by GET and POST. Left: `contenteditable`, date, colour and file
   pickers, sliders, input methods for composed text, messages for invalid fields, a blinking caret.

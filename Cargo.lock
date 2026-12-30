@@ -340,33 +340,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "browser"
-version = "0.1.0"
-dependencies = [
- "ab_glyph",
- "arboard",
- "boa_engine",
- "brotli-decompressor",
- "flate2",
- "fontdb",
- "gif",
- "image-webp",
- "miniz_oxide 0.8.9",
- "png",
- "regress",
- "ring",
- "rustls",
- "serde_json",
- "softbuffer",
- "ureq",
- "url",
- "webpki-roots 1.0.12",
- "winit",
- "wuff",
- "zune-jpeg",
-]
-
-[[package]]
 name = "bumpalo"
 version = "3.20.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2484,6 +2457,33 @@ name = "subtle"
 version = "2.6.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "13c2bddecc57b384dee18652358fb23172facb8a2c51ccc10d74c157bdea3292"
+
+[[package]]
+name = "swish"
+version = "0.1.0"
+dependencies = [
+ "ab_glyph",
+ "arboard",
+ "boa_engine",
+ "brotli-decompressor",
+ "flate2",
+ "fontdb",
+ "gif",
+ "image-webp",
+ "miniz_oxide 0.8.9",
+ "png",
+ "regress",
+ "ring",
+ "rustls",
+ "serde_json",
+ "softbuffer",
+ "ureq",
+ "url",
+ "webpki-roots 1.0.12",
+ "winit",
+ "wuff",
+ "zune-jpeg",
+]
 
 [[package]]
 name = "syn"

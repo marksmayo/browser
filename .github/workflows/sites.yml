@@ -17,9 +17,33 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # Safari needs a Mac. When none is to be had, the last results stay.
+  mac:
+    name: Visit 100 sites in a row (Safari and Opera)
+    runs-on: macos-latest
+    timeout-minutes: 120
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Python dependencies
+        run: python -m pip install --quiet pillow selenium
+      - name: Safari and Opera
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          sudo safaridriver --enable
+          bash scripts/get_opera.sh
+      - name: Visit the sites
+        run: python bench/sites.py --without-ours --refs safari,opera --out results/sites-mac.json
+      - name: Publish
+        run: bash scripts/publish.sh "Update popular sites from CI results [skip ci]"
+
   tour:
     name: Visit 100 sites in a row
-    runs-on: macos-latest
+    runs-on: ubuntu-latest
     timeout-minutes: 240
     steps:
       - uses: actions/checkout@v4
@@ -32,12 +56,6 @@ jobs:
           python-version: "3.12"
       - name: Python dependencies
         run: python -m pip install --quiet pillow selenium
-      - name: Safari and Opera
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          sudo safaridriver --enable
-          bash scripts/get_opera.sh
       - name: Visit the sites
         run: python bench/sites.py
       - uses: actions/upload-artifact@v4

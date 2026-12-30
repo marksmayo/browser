@@ -21,6 +21,44 @@ fn shows(b: &LBox) -> bool {
         || b.children.iter().any(shows)
 }
 
+/// `--wait=SECONDS --eval=CODE`: show a page the way a window does, with time passing and every change
+/// laid out and painted, until the expression has had the same answer, other than nothing, for four seconds.
+pub fn watch(url: &Url, code: &str, limit: Duration, size: (u32, u32)) -> (String, Canvas) {
+    let (vw, vh) = (size.0 as f32, size.1 as f32);
+    let (mut net, mut fonts) = (Net::default(), Fonts::new());
+    let start = Instant::now();
+    let mut page = Page::load_live(url, &mut net, &mut fonts, vw, vh);
+    let mut canvas = Canvas::new(size.0 as usize, size.1 as usize);
+    let (mut answer, mut since, mut asked) = (String::new(), Instant::now(), Instant::now());
+    let mut frame = Instant::now();
+    let mut stale = true;
+    while start.elapsed() < limit {
+        let (dirty, next) = page.pump(&mut net, &mut fonts, 0.0, vw, vh);
+        let moving = page.animate(&mut net, &mut fonts);
+        stale |= dirty | std::mem::take(&mut page.repaint);
+        // Sixty times a second at most, like a screen.
+        let due = Duration::from_millis(16).saturating_sub(frame.elapsed());
+        if stale && due.is_zero() {
+            frame = Instant::now();
+            page.layout(&mut net, &mut fonts, vw, vh);
+            page.paint(&mut canvas, &mut fonts, 0.0, 0.0);
+            stale = false;
+        }
+        if asked.elapsed() > Duration::from_secs(1) {
+            asked = Instant::now();
+            let now = page.ask(code, &mut net, &mut fonts);
+            if now != answer {
+                (answer, since) = (now, Instant::now());
+            } else if !answer.trim().is_empty() && since.elapsed() > Duration::from_secs(4) {
+                break;
+            }
+        }
+        let rest = [next, moving, stale.then_some(due)].into_iter().flatten().min().unwrap_or(Duration::from_millis(50));
+        std::thread::sleep(rest.min(Duration::from_millis(50)));
+    }
+    (answer, canvas)
+}
+
 pub fn run(list: &str, shots: Option<&str>, size: (u32, u32)) {
     let (vw, vh) = (size.0 as f32, size.1 as f32);
     let mut net = Net::default();

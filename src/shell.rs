@@ -308,7 +308,7 @@ impl App {
         self.selected = false;
         let title = self.tabs[self.active].title.clone();
         if let Some(w) = &self.window {
-            w.set_title(&if title.is_empty() { "browser".to_string() } else { format!("{title} - browser") });
+            w.set_title(&if title.is_empty() { "Swish".to_string() } else { format!("{title} - Swish") });
         }
     }
 
@@ -401,7 +401,7 @@ impl App {
                 if active {
                     let title = self.tabs[i].title.clone();
                     if let Some(w) = &self.window {
-                        w.set_title(&if title.is_empty() { "browser".to_string() } else { format!("{title} - browser") });
+                        w.set_title(&if title.is_empty() { "Swish".to_string() } else { format!("{title} - Swish") });
                     }
                 }
             }
@@ -818,7 +818,7 @@ impl ApplicationHandler for App {
             return;
         }
         let attrs = Window::default_attributes()
-            .with_title("browser")
+            .with_title("Swish")
             .with_inner_size(LogicalSize::new(self.size.0, self.size.1 + (TABS_H + TOOL_H) as u32))
             .with_min_inner_size(LogicalSize::new(420, 260));
         let window = Rc::new(el.create_window(attrs).expect("failed to create window"));

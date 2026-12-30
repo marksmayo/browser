@@ -409,6 +409,16 @@ pub fn image_source(dom: &Dom, node: NodeId) -> Option<(String, f32)> {
 }
 
 /// The address relative ones in the document are taken against.
+/// The address that relative ones in the document of `n` are taken against, in a page at `page`.
+pub fn base_of(dom: &Dom, n: crate::dom::NodeId, page: &Url) -> Url {
+    let root = dom.top(n);
+    let Some(&frame) = dom.frames.get(&root).filter(|_| root != Dom::ROOT) else { return base(dom, page) };
+    // A document written by a script is where the page holding the frame is.
+    let own = dom.addresses.get(&root).cloned().unwrap_or_else(|| base_of(dom, frame, page));
+    let tag = dom.descendants(root).into_iter().find(|&k| dom.tag(k) == "base");
+    tag.and_then(|k| dom.element(k)?.attr("href").and_then(|h| own.join(h).ok())).unwrap_or(own)
+}
+
 pub fn base(dom: &Dom, url: &Url) -> Url {
     let href = dom.find_tag("base").and_then(|n| dom.element(n)).and_then(|e| e.attr("href"));
     href.and_then(|h| url.join(h).ok()).unwrap_or_else(|| url.clone())

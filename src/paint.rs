@@ -614,6 +614,8 @@ pub struct Painter<'a> {
     pub canvas: &'a mut Canvas,
     pub fonts: &'a mut Fonts,
     pub images: &'a dyn Fn(&str) -> Option<std::rc::Rc<Image>>,
+    /// What the frames show, by element.
+    pub frames: &'a std::collections::HashMap<crate::dom::NodeId, crate::frames::Shown>,
     /// Translation from document to canvas coordinates.
     pub ox: f32,
     pub oy: f32,
@@ -630,6 +632,8 @@ pub struct Painter<'a> {
     pub fading: bool,
     /// Set while a box is painted on a canvas of its own (see `group`).
     pub grouping: bool,
+    /// The root element or body, once its background is painted across the whole canvas.
+    pub canvas_from: Option<*const LBox>,
     /// Painting letters as a mask for `background-clip: text`.
     pub stencil: bool,
 }
@@ -912,8 +916,23 @@ impl<'a> Painter<'a> {
         let rounded = radii.iter().any(|r| *r > 0.25);
         let on_canvas = (bb.0 + self.ox, bb.1 + self.oy, bb.2 + self.ox, bb.3 + self.oy);
         // The root wrapper and the canvas-propagated background are painted separately.
-        if b.node != Some(usize::MAX) {
-            let painted = st.background_color.a > 0 || !st.bg.images.is_empty() || st.mask_image.is_some();
+        if b.node == Some(usize::MAX) {
+            let shows = |b: &&LBox| b.style.background_color.a > 0 || !b.style.bg.images.is_empty();
+            let html = b.children.first();
+            let from = html.filter(shows).or_else(|| html.and_then(|h| h.children.iter().find(|c| c.node.is_some())).filter(shows));
+            self.canvas_from = from.map(|b| b as *const LBox);
+            if let (Some(from), Some(html)) = (from.filter(|f| !f.style.bg.images.is_empty() && f.style.bg.clips[0] != 3), html) {
+                let (w, h) = self.canvas.size();
+                // Its colour is there already.
+                let mut st = (*from.style).clone();
+                st.background_color.a = 0;
+                // The margins of what is in the root element do not push the root itself down.
+                let r = html.border_box();
+                let place = (r.0, r.1.min(b.y + html.style.margin[0].or0(b.w)), r.2, r.3);
+                self.background(&st, (-self.ox, -self.oy, w - self.ox, h - self.oy), place, place);
+            }
+        } else {
+            let painted = (st.background_color.a > 0 || !st.bg.images.is_empty() || st.mask_image.is_some()) && self.canvas_from != Some(b as *const LBox);
             if !self.shadowed.is_some_and(|p| std::ptr::eq(p, b)) {
                 self.shadows(b);
             }
@@ -956,6 +975,10 @@ impl<'a> Painter<'a> {
             }
             self.canvas.restore_clip(old);
         }
+        // Content is cut to the inner edge of a rounded border.
+        let inside = (on_canvas.0 + b.b[3], on_canvas.1 + b.b[0], on_canvas.2 - b.b[1], on_canvas.3 - b.b[2]);
+        let edge = b.b.iter().copied().fold(0.0, f32::max);
+        let inner = radii.map(|r| (r - edge).max(0.0));
         match &b.kind {
             Kind::Replaced(Replaced::Image(Some(_)) | Replaced::Canvas(..)) => {
                 let drawn;
@@ -982,12 +1005,31 @@ impl<'a> Painter<'a> {
                 let (dw, dh) = scale.map_or((bw, bh), |s| (iw * s, ih * s));
                 let (x, y) = (b.x + self.ox + (bw - dw) / 2.0, b.y + self.oy + (bh - dh) / 2.0);
                 let content = (b.x + self.ox, b.y + self.oy, b.x + self.ox + bw, b.y + self.oy + bh);
-                let saved = if rounded { Some(self.canvas.save_corners(on_canvas, radii)) } else { None };
+                let saved = if rounded { Some(self.canvas.save_corners(inside, inner)) } else { None };
                 let old = self.canvas.set_clip(content.0, content.1, content.2, content.3);
                 self.canvas.image(img, x, y, dw, dh);
                 self.canvas.restore_clip(old);
                 if let Some(saved) = &saved {
-                    self.canvas.round_corners(saved, on_canvas, radii);
+                    self.canvas.round_corners(saved, inside, inner);
+                }
+            }
+            Kind::Replaced(Replaced::Empty) => {
+                let Some(f) = b.node.and_then(|n| self.frames.get(&n)) else { return };
+                let saved = if rounded { Some(self.canvas.save_corners(inside, inner)) } else { None };
+                let (x, y) = (b.x + self.ox, b.y + self.oy);
+                let old = self.canvas.set_clip(x, y, x + b.w, y + b.h);
+                self.canvas.fill_rect(x, y, x + b.w, y + b.h, f.bg);
+                // A document of its own, scrolled on its own.
+                let from = self.canvas_from;
+                let outer = (self.ox, self.oy, self.scroll, self.in_fixed, self.clipping, self.in_sticky, self.fading, self.grouping);
+                (self.ox, self.oy, self.scroll) = (x, y - f.scroll, f.scroll);
+                (self.in_fixed, self.clipping, self.in_sticky, self.fading, self.grouping) = (false, false, false, false, false);
+                self.paint(&f.root);
+                self.canvas_from = from;
+                (self.ox, self.oy, self.scroll, self.in_fixed, self.clipping, self.in_sticky, self.fading, self.grouping) = outer;
+                self.canvas.restore_clip(old);
+                if let Some(saved) = &saved {
+                    self.canvas.round_corners(saved, inside, inner);
                 }
             }
             Kind::Replaced(Replaced::Checkbox(on)) => {

@@ -25,7 +25,7 @@ import stage
 
 ROOT = Path(__file__).resolve().parent.parent
 BROWSERS = ["ours", "chrome", "firefox", "edge", "safari", "opera"]
-NAME = {"ours": "browser (ours)", "chrome": "Chrome", "firefox": "Firefox", "edge": "Edge", "safari": "Safari", "opera": "Opera"}
+NAME = {"ours": "Swish (ours)", "chrome": "Chrome", "firefox": "Firefox", "edge": "Edge", "safari": "Safari", "opera": "Opera"}
 GOLD, SILVER, BRONZE = "\U0001F947", "\U0001F948", "\U0001F949"
 TICK = "\u2705"
 MEDALS = [GOLD, SILVER, BRONZE]
@@ -53,6 +53,37 @@ def load(path):
         return json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return None
+
+
+# Tests whose result depends on how fast the machine is.
+TIMED = ("octane", "speedometer", "jetstream", "motionmark")
+
+
+def load_sites():
+    """The tour of popular sites, with the browsers that made it on a Mac. Returns it and those browsers."""
+    data, mac = load(ROOT / "results" / "sites.json"), load(ROOT / "results" / "sites-mac.json")
+    apart = set()
+    if data and mac and mac["sites"] == data["sites"]:
+        for b in ("safari", "opera"):
+            if mac["browsers"].get(b) and not data["browsers"].get(b):
+                data["browsers"][b] = mac["browsers"][b]
+                data["versions"][b] = mac["versions"].get(b)
+                apart.add(b)
+    return data, apart
+
+
+def load_conformance():
+    """The conformance results, each with "apart": the browsers that were run on a Mac."""
+    data = load(ROOT / "results" / "conformance.json") or {}
+    mac = load(ROOT / "results" / "conformance-mac.json") or {}
+    for test, row in data.items():
+        row["apart"] = set()
+        for b in ("safari", "opera"):
+            if mac.get(test, {}).get(b) is not None and row.get(b) is None:
+                row[b] = mac[test][b]
+                row.setdefault("versions", {})[b] = mac[test]["versions"].get(b)
+                row["apart"].add(b)
+    return data
 
 
 def rank(values, higher_is_better):
@@ -114,7 +145,7 @@ def measured_events():
     for e in events[before:]:
         e["unmeasured"] = ("safari",) if e["event"] == "Install size" else ("safari", "opera")
 
-    sites = load(ROOT / "results" / "sites.json")
+    sites, apart = load_sites()
     if sites:
         n = len(sites["sites"])
         tours = {b: sites["browsers"].get(b) for b in BROWSERS}
@@ -132,9 +163,9 @@ def measured_events():
         both = [i for i in range(n) if all(g[i] for g in good.values() if g)]
         if both:
             middle = {b: statistics.median(t[i]["ms"] for i in both) / 1000 if t else None for b, t in tours.items()}
-            events.append({"group": "Popular sites", "event": f"Median time to load a site ({len(both)} that all of them loaded)", "values": middle, "fmt": "{:.1f} s", "higher": False})
+            events.append({"group": "Popular sites", "event": f"Median time to load a site ({len(both)} that all of them loaded)", "values": middle, "fmt": "{:.1f} s", "higher": False, "apart": apart})
 
-    conf = load(ROOT / "results" / "conformance.json")
+    conf = load_conformance()
     passed = []
     if conf:
         for test, label, out_of in (("acid3", "Acid3", 100), ("html5test", "HTML5test", 555)):
@@ -157,7 +188,7 @@ def measured_events():
             row = conf.get(test)
             if row and any(row.get(b) for b in BROWSERS):
                 vals = {b: (row.get(b) or None) for b in BROWSERS}
-                events.append({"group": "Conformance", "event": label, "values": vals, "fmt": fmt, "higher": True})
+                events.append({"group": "Conformance", "event": label, "values": vals, "fmt": fmt, "higher": True, "apart": row["apart"] if test in TIMED else ()})
         for test, label in (("acid1", "Acid1"), ("acid2", "Acid2")):
             row = conf.get(test)
             if row:
@@ -191,10 +222,10 @@ def versions_tested():
         if bench:
             system = bench["os"].split()[0].replace("Darwin", "macOS")
             add(f"Speed, memory and footprint ({system})", {b: i["version"] for b, i in bench["browsers"].items()}, bench.get("date"))
-    sites = load(ROOT / "results" / "sites.json")
+    sites, _ = load_sites()
     if sites:
         add("Popular sites", sites.get("versions"), sites.get("date"))
-    conf = load(ROOT / "results" / "conformance.json") or {}
+    conf = load_conformance()
     for test, row in conf.items():
         add(TESTS.get(test, test), row.get("versions"), row.get("date"))
     if not rows:
@@ -221,10 +252,15 @@ def main():
     rows = []
     group = None
     for e in events:
-        places = rank(e["values"], e["higher"])
+        # A time from another kind of machine is shown, but not ranked against the rest.
+        apart = e.get("apart", ())
+        places = rank({b: v for b, v in e["values"].items() if b not in apart}, e["higher"])
         cells = []
         for b in BROWSERS:
             p = places.get(b)
+            if p is None and b in apart and e["values"][b] is not None:
+                cells.append(e["fmt"].format(e["values"][b]) + "\u2020")
+                continue
             if p is None:
                 cells.append("not measured" if b in e.get("unmeasured", ()) else e.get("unplaced", "no result"))
                 continue
@@ -297,8 +333,9 @@ def main():
             "### Measured events",
             "",
             f"Ranked on results from the CI run ({systems}; averaged where an event ran on more than one system). "
-            "Lower is better for time, memory and size; higher is better for scores. Popular sites and conformance run on macOS, the one "
-            "system that has all six browsers. Safari and Opera cannot be told to load a page and write a picture of it from the command line, "
+            "Lower is better for time, memory and size; higher is better for scores. Popular sites and conformance run on Linux, "
+            "but Safari only exists on a Mac, and it and Opera are run there: \u2020 marks a result that depends on the speed of that other machine, "
+            "which is shown but earns no medal. Safari and Opera cannot be told to load a page and write a picture of it from the command line, "
             "which is how speed and memory are measured; Safari's engine is part of macOS, so its size cannot be told apart.",
             "",
             "| Event | " + " | ".join(NAME[b] for b in BROWSERS) + " |",

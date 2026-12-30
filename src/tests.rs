@@ -1176,3 +1176,42 @@ fn functions_see_what_later_scripts_declare() {
     let p = Hands::at(talk(answer));
     assert_eq!(p.page.dom.text_content(p.page.dom.find_tag("title").unwrap()), "function,undefined,1,c|5|function,undefined,5,c");
 }
+
+#[test]
+fn frames_show_their_documents() {
+    fn answer(_: &str, path: &str) -> String {
+        let page = match path {
+            "/in" => "<!DOCTYPE html><title>in</title><body style='margin:0;background:#00f'><a id=a href='/next' style='display:block;height:50px'>x</a>",
+            "/next" => "<!DOCTYPE html><title>next</title><body style='margin:0;background:#0f0'>",
+            _ => "<!DOCTYPE html><title>-</title><body style='margin:0'><iframe id=f src='/in' style='width:100px;height:100px;border:0;display:block'></iframe>\
+                  <script>f.onload=()=>{document.title=f.contentDocument.title}</script>",
+        };
+        reply("200 OK", "Content-Type: text/html\r\n", page)
+    }
+    let mut p = Hands::at(talk(answer));
+    let wait = |p: &mut Hands, title: &str| {
+        let start = std::time::Instant::now();
+        loop {
+            p.page.pump(&mut p.net, &mut p.fonts, 0.0, 800.0, 600.0);
+            let now = p.page.dom.text_content(p.page.dom.find_tag("title").unwrap());
+            if now == title || start.elapsed().as_secs() > 10 {
+                assert_eq!(now, title);
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+    };
+    wait(&mut p, "in");
+    let pixel = |p: &mut Hands| {
+        p.page.layout(&mut p.net, &mut p.fonts, 800.0, 600.0);
+        let mut c = crate::paint::Canvas::new(800, 600);
+        p.page.paint(&mut c, &mut p.fonts, 0.0, 0.0);
+        (c.px[80 * 800 + 80] & 0xFF_FFFF, c.px[80 * 800 + 120] & 0xFF_FFFF)
+    };
+    assert_eq!(pixel(&mut p), (0x0000FF, 0xFFFFFF));
+    // A link in the frame goes there in the frame.
+    p.page.pointer_down(&mut p.net, &mut p.fonts, 10.0, 10.0, 1);
+    p.page.pointer_up(&mut p.net, &mut p.fonts, 10.0, 10.0, 1);
+    wait(&mut p, "next");
+    assert_eq!(pixel(&mut p), (0x00FF00, 0xFFFFFF));
+}

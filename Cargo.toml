@@ -1,5 +1,6 @@
 [package]
-name = "browser"
+name = "swish"
+description = "Swish, a small fast web browser on Gliss, its own engine"
 version = "0.1.0"
 edition = "2024"
 

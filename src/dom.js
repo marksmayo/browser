@@ -2692,12 +2692,23 @@
     const box = how === 'dialog' ? up(form, 'dialog') : null;
     if (box) box.close(by ? by.value : undefined); else N.submit(form[ID], by ? by[ID] : null);
   }
+  // Links go where their target says: a frame, or the document they are in.
+  function follow(a) {
+    const doc = a.ownerDocument;
+    let to = a.getAttribute('target');
+    if (to === null) { const b = doc.querySelector('base[target]'); to = b ? b.getAttribute('target') : ''; }
+    const own = frameDocs.has(doc[ID]) ? doc : null;
+    let into = !to || /^_self$/i.test(to) ? own : null;
+    if (/^_parent$/i.test(to) && own) { const p = own._frame.ownerDocument; into = frameDocs.has(p[ID]) ? p : null; }
+    else if (to && to[0] !== '_') into = [...frameDocs.values()].find((d) => d._frame.getAttribute('name') === to) || null;
+    if (into) frameGo(into, viewOf(into), a.href); else goTo(a.href);
+  }
   // What a click on an element does once its events have had their say.
   function activate(el) {
     const act = N.activation(el[ID]);
     if (!act) return;
     const on = wrap(act[1]);
-    if (act[0] === 'link') goTo(on.href);
+    if (act[0] === 'link') follow(on);
     else if (act[0] === 'submit') submitForm(on, act[2] === null ? null : wrap(act[2]));
     else if (act[0] === 'reset') on.reset();
     else if (act[0] === 'control') on.click();
@@ -4232,7 +4243,7 @@
   };
   const win = {
     window: g, self: g, top: g, parent: g, frames: g, document, location, console,
-    navigator: { userAgent: 'Mozilla/5.0 (compatible; browser/0.1)', appName: 'Netscape', appCodeName: 'Mozilla', appVersion: '5.0', product: 'Gecko',
+    navigator: { userAgent: N.env('agent'), appName: 'Netscape', appCodeName: 'Mozilla', appVersion: N.env('agent').slice(8), product: 'Gecko',
       platform: '', vendor: '', language: 'en-US', languages: ['en-US', 'en'], onLine: true, cookieEnabled: true, javaEnabled() { return false; } },
     screen: { width: N.env('width'), height: N.env('height'), availWidth: N.env('width'), availHeight: N.env('height'), colorDepth: 24, pixelDepth: 24 },
     innerWidth: N.env('width'), innerHeight: N.env('height'), outerWidth: N.env('width'), outerHeight: N.env('height'),

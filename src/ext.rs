@@ -371,19 +371,31 @@ pub fn resource(url: &Url) -> Option<Vec<u8>> {
 
 // ---------------------------------------------------------------- the profile folder
 
-/// Where installed extensions and their stored data live. `BROWSER_PROFILE` overrides the default.
+/// Where installed extensions, cookies and stored data live. `SWISH_PROFILE` overrides the default.
 pub fn profile_dir() -> Option<PathBuf> {
+    static DIR: std::sync::OnceLock<Option<PathBuf>> = std::sync::OnceLock::new();
     let env = |k: &str| std::env::var_os(k).filter(|v| !v.is_empty()).map(PathBuf::from);
-    if let Some(p) = env("BROWSER_PROFILE") {
+    if let Some(p) = env("SWISH_PROFILE") {
         return Some(p);
     }
-    if cfg!(windows) {
-        env("APPDATA").map(|p| p.join("browser"))
-    } else if cfg!(target_os = "macos") {
-        env("HOME").map(|p| p.join("Library/Application Support/browser"))
-    } else {
-        env("XDG_CONFIG_HOME").or_else(|| env("HOME").map(|p| p.join(".config"))).map(|p| p.join("browser"))
-    }
+    DIR.get_or_init(|| {
+        let (home, name) = if cfg!(windows) {
+            (env("APPDATA")?, "Swish")
+        } else if cfg!(target_os = "macos") {
+            (env("HOME")?.join("Library/Application Support"), "Swish")
+        } else {
+            (env("XDG_CONFIG_HOME").or_else(|| env("HOME").map(|p| p.join(".config")))?, "swish")
+        };
+        let dir = home.join(name);
+        // Before it had a name, the browser kept its profile in a folder called "browser".
+        let old = home.join("browser");
+        let ours = ["cookies.json", "storage", "extensions"].iter().any(|f| old.join(f).exists());
+        if !dir.exists() && ours && std::fs::rename(&old, &dir).is_err() {
+            return Some(old);
+        }
+        Some(dir)
+    })
+    .clone()
 }
 
 fn copy_dir(from: &Path, to: &Path) -> std::io::Result<()> {

@@ -13,11 +13,11 @@
 [![HTML5test: 268/555](https://img.shields.io/badge/HTML5test-268%2F555-yellow)](#podium)
 [![install size: 13.3 MB](https://img.shields.io/badge/install%20size-13.3%20MB-informational)](#podium)
 
-[![lines of code: 35,591](https://img.shields.io/badge/lines%20of%20code-35%2C591-informational)](https://github.com/marksmayo/browser)
-[![Rust: 29,091](https://img.shields.io/badge/Rust-29%2C091-dea584?logo=rust&logoColor=white)](https://github.com/marksmayo/browser/search?l=Rust)
-[![JavaScript: 4,844](https://img.shields.io/badge/JavaScript-4%2C844-f1e05a?logo=javascript&logoColor=white)](https://github.com/marksmayo/browser/search?l=JavaScript)
-[![Python: 1,453](https://img.shields.io/badge/Python-1%2C453-3572a5?logo=python&logoColor=white)](https://github.com/marksmayo/browser/search?l=Python)
-[![YAML: 200](https://img.shields.io/badge/YAML-200-cb171e?logo=yaml&logoColor=white)](https://github.com/marksmayo/browser/search?l=YAML)
+[![lines of code: 36,079](https://img.shields.io/badge/lines%20of%20code-36%2C079-informational)](https://github.com/marksmayo/browser)
+[![Rust: 29,495](https://img.shields.io/badge/Rust-29%2C495-dea584?logo=rust&logoColor=white)](https://github.com/marksmayo/browser/search?l=Rust)
+[![JavaScript: 4,854](https://img.shields.io/badge/JavaScript-4%2C854-f1e05a?logo=javascript&logoColor=white)](https://github.com/marksmayo/browser/search?l=JavaScript)
+[![Python: 1,491](https://img.shields.io/badge/Python-1%2C491-3572a5?logo=python&logoColor=white)](https://github.com/marksmayo/browser/search?l=Python)
+[![YAML: 236](https://img.shields.io/badge/YAML-236-cb171e?logo=yaml&logoColor=white)](https://github.com/marksmayo/browser/search?l=YAML)
 [![CSS: 3](https://img.shields.io/badge/CSS-3-663399?logo=css&logoColor=white)](https://github.com/marksmayo/browser/search?l=CSS)
 <!-- badges:end -->
 
@@ -31,7 +31,7 @@ repository. It runs on Windows, macOS and Linux as a single small executable.
 
 ## Podium
 
-<p align="center"><img alt="1. Chrome, 57 gold; 2. Edge, 52 gold; 3. Firefox, 51 gold; 4. Safari, 48 gold; 5. Opera, 46 gold; 6. browser (ours), 39 gold" src="docs/podium.svg" width="860"></p>
+<p align="center"><img alt="1. Chrome, 57 gold; 2. Edge, 52 gold; 3. Firefox, 51 gold; 4. Safari, 48 gold; 5. Opera, 46 gold; 6. Swish (ours), 39 gold" src="docs/podium.svg" width="860"></p>
 
 | Place | Browser | 🥇 Gold | 🥈 Silver | 🥉 Bronze | Total |
 |---:|---|---:|---:|---:|---:|
@@ -40,11 +40,11 @@ repository. It runs on Windows, macOS and Linux as a single small executable.
 | 3 | Firefox | 51 | 14 | 30 | 95 |
 | 4 | Safari | 48 | 1 | 0 | 49 |
 | 5 | Opera | 46 | 3 | 0 | 49 |
-| 6 | browser (ours) | 39 | 27 | 0 | 66 |
+| 6 | Swish (ours) | 39 | 27 | 0 | 66 |
 
 Placings count the medals of every event on this page, ordered by golds, then silvers, then bronzes. Where they come from (🥇 / 🥈 / 🥉):
 
-| Events | Chrome | Edge | Firefox | Safari | Opera | browser (ours) |
+| Events | Chrome | Edge | Firefox | Safari | Opera | Swish (ours) |
 |---|:---:|:---:|:---:|:---:|:---:|:---:|
 | Speed | 0 / 10 / 4 | 0 / 0 / 0 | 0 / 4 / 10 | 0 / 0 / 0 | 0 / 0 / 0 | 14 / 0 / 0 |
 | Memory | 0 / 13 / 1 | 0 / 0 / 0 | 0 / 1 / 13 | 0 / 0 / 0 | 0 / 0 / 0 | 14 / 0 / 0 |
@@ -56,9 +56,9 @@ Placings count the medals of every event on this page, ordered by golds, then si
 
 ### Measured events
 
-Ranked on results from the CI run (Linux, Windows, macOS; averaged where an event ran on more than one system). Lower is better for time, memory and size; higher is better for scores. Popular sites and conformance run on macOS, the one system that has all six browsers. Safari and Opera cannot be told to load a page and write a picture of it from the command line, which is how speed and memory are measured; Safari's engine is part of macOS, so its size cannot be told apart.
+Ranked on results from the CI run (Linux, Windows, macOS; averaged where an event ran on more than one system). Lower is better for time, memory and size; higher is better for scores. Popular sites and conformance run on Linux, but Safari only exists on a Mac, and it and Opera are run there: † marks a result that depends on the speed of that other machine, which is shown but earns no medal. Safari and Opera cannot be told to load a page and write a picture of it from the command line, which is how speed and memory are measured; Safari's engine is part of macOS, so its size cannot be told apart.
 
-| Event | browser (ours) | Chrome | Firefox | Edge | Safari | Opera |
+| Event | Swish (ours) | Chrome | Firefox | Edge | Safari | Opera |
 |---|---:|---:|---:|---:|---:|---:|
 | **Speed** | | | | | | |
 | Launch to pixels: blank page | 🥇 19 ms | 🥉 1610 ms | 🥈 1221 ms | 1988 ms | not measured | not measured |
@@ -127,7 +127,7 @@ adobe.com (HTTP 403), epicgames.com (HTTP 403), chatgpt.com (crashed), reddit.co
 
 <details><summary>Browser versions tested, for each test</summary>
 
-| Test | browser (ours) | Chrome | Firefox | Edge | Safari | Opera | Date |
+| Test | Swish (ours) | Chrome | Firefox | Edge | Safari | Opera | Date |
 |---|---|---|---|---|---|---|---|
 | Speed, memory and footprint (macOS) | 0.1.0 (2aea938) | 159.0.8154.59 | 162.0 | 159.0.4402.55 | not recorded | not recorded | 2026-12-30 |
 | Speed, memory and footprint (Linux) | 0.1.0 (2aea938) | 159.0.8154.58 | 162.0 | 159.0.4402.55 | not recorded | not recorded | 2026-12-30 |
@@ -154,7 +154,7 @@ adobe.com (HTTP 403), epicgames.com (HTTP 403), chatgpt.com (crashed), reddit.co
 
 ✅ marks a feature that we and at least one other browser have in full. Those 23 are not events and earn no medals: the tick only shows who has them in full.
 
-| Event | browser (ours) | Chrome | Firefox | Edge | Safari | Opera | Notes |
+| Event | Swish (ours) | Chrome | Firefox | Edge | Safari | Opera | Notes |
 |---|:---:|:---:|:---:|:---:|:---:|:---:|---|
 | **HTML** | | | | | | | |
 | HTML parsing with implied tags and error recovery | 🥈 | 🥇 | 🥇 | 🥇 | 🥇 | 🥇 | No adoption-agency or foster-parenting yet |
