@@ -221,6 +221,15 @@ pub fn set_waker(wake: impl Fn() + Send + Sync + 'static) {
     WAKER.with(|w| *w.borrow_mut() = Some(Arc::new(wake)));
 }
 
+/// The way to wake this thread, if it waits for its window.
+pub fn woken() -> Option<Arc<dyn Fn() + Send + Sync>> {
+    WAKER.with(|w| w.borrow().clone())
+}
+
+pub fn is_visible() -> bool {
+    VISIBLE.with(|v| v.get())
+}
+
 /// The user pressed a button or a key on the page of this thread.
 pub fn acted() {
     ACTED.with(|a| a.set(Some(Instant::now())));
@@ -274,6 +283,7 @@ pub fn new_page(live: bool) {
 /// Whether the page of this thread is on show: its frames paint only then.
 pub fn visible(on: bool) {
     VISIBLE.with(|v| v.set(on));
+    crate::service::visible(on);
     APART.with(|a| a.borrow().kids.values().filter(|k| k.shown).for_each(|k| k.remote.send(Cmd::Visible(on))));
 }
 

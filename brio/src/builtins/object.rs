@@ -206,6 +206,15 @@ impl Vm {
         if o.class == Class::Array && !o.has(SPARSE) && o.elems.len() == o.len as usize && !o.elems.contains(&EMPTY) {
             return Ok(o.elems.clone());
         }
+        // `arguments` as it was made, but for what was written to its elements.
+        if o.class == Class::Arguments
+            && !o.has(EXOTIC | SPARSE)
+            && (o.shape == self.realm.args_callee_shape || matches!(o.shape.find(a::LENGTH), Some((0, f)) if f & ACCESSOR == 0))
+            && o.slot(0) == Value::int(o.elems.len() as i32)
+            && !o.elems.contains(&EMPTY)
+        {
+            return Ok(o.elems.clone());
+        }
         let n = self.length_of(o)?;
         if n > 1e7 {
             return self.range_err("Invalid array length");
@@ -685,6 +694,8 @@ pub fn setup(vm: &mut Vm) {
     let h = vm.symbol_method(fp, sym::HAS_INSTANCE, "[Symbol.hasInstance]", 1, |vm, this, args| vm.has_instance(this, args.get(0)).map(Value::bool), 0);
     let mut r = r;
     r.has_instance = h;
+    r.fn_apply = vm.get_name(fp, "apply").unwrap_or(UNDEFINED);
+    r.fn_call = vm.get_name(fp, "call").unwrap_or(UNDEFINED);
     let t = vm.native("", 0, |vm, _, _| vm.type_err("'caller', 'callee', and 'arguments' properties may not be accessed on strict mode functions or the arguments objects for calls to them"));
     vm.put(t, a::LENGTH, Value::int(0), 0);
     let e = Value::str(vm.empty);

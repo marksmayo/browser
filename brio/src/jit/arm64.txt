@@ -1,0 +1,346 @@
+# Made by brio/tools/arm64.py. Jumps are to where the piece of code begins, or to 64 bytes from there.
+a.enter(TAG, 0xfffb << 48, |_| {})
+    a9b67bfd stp x29, x30, [sp, #-0xa0]!
+    910003fd mov x29, sp
+    a90153f3 stp x19, x20, [sp, #0x10]
+    a9025bf5 stp x21, x22, [sp, #0x20]
+    a90363f7 stp x23, x24, [sp, #0x30]
+    a9046bf9 stp x25, x26, [sp, #0x40]
+    a90573fb stp x27, x28, [sp, #0x50]
+    6d0627e8 stp d8, d9, [sp, #0x60]
+    6d072fea stp d10, d11, [sp, #0x70]
+    6d0837ec stp d12, d13, [sp, #0x80]
+    6d093fee stp d14, d15, [sp, #0x90]
+    aa0003f4 mov x20, x0
+    aa0103e5 mov x5, x1
+    aa0203e0 mov x0, x2
+    d2ffff36 mov x22, #-0x7000000000000 // =-1970324836974592
+    d2ffff77 mov x23, #-0x5000000000000 // =-1407374883553280
+    d61f00a0 br x5
+a.leave()
+    a94153f3 ldp x19, x20, [sp, #0x10]
+    a9425bf5 ldp x21, x22, [sp, #0x20]
+    a94363f7 ldp x23, x24, [sp, #0x30]
+    a9446bf9 ldp x25, x26, [sp, #0x40]
+    a94573fb ldp x27, x28, [sp, #0x50]
+    6d4627e8 ldp d8, d9, [sp, #0x60]
+    6d472fea ldp d10, d11, [sp, #0x70]
+    6d4837ec ldp d12, d13, [sp, #0x80]
+    6d493fee ldp d14, d15, [sp, #0x90]
+    a8ca7bfd ldp x29, x30, [sp], #0xa0
+    d65f03c0 ret
+a.go_back()
+    d65f03c0 ret
+a.call_rust(0x1234_5678_9abc, true)
+    a9bf7bfd stp x29, x30, [sp, #-0x10]!
+    aa1403e0 mov x0, x20
+    d2935790 mov x16, #0x9abc // =39612
+    f2aacf10 movk x16, #0x5678, lsl #16
+    f2c24690 movk x16, #0x1234, lsl #32
+    d63f0200 blr x16
+    a8c17bfd ldp x29, x30, [sp], #0x10
+a.call_rust(0x1000, false)
+    aa1403e0 mov x0, x20
+    d2820010 mov x16, #0x1000 // =4096
+    d63f0200 blr x16
+a.mov(T0, T1)
+    aa0103e0 mov x0, x1
+a.mov(T1, T1)
+a.mov32(T0, T1)
+    2a0103e0 mov w0, w1
+a.movi(T0, 0)
+    d2e00000 movz x0, #0x0, lsl #48
+a.movi(T0, 77)
+    d28009a0 mov x0, #0x4d // =77
+a.movi(T0, !0)
+    92e00000 movn x0, #0x0, lsl #48
+a.movi(T0, 0xffff_ffff_ffff_1234)
+    929db960 mov x0, #-0xedcc // =-60876
+a.movi(T0, 0x0001_0002_0003_0004)
+    d2800080 mov x0, #0x4 // =4
+    f2a00060 movk x0, #0x3, lsl #16
+    f2c00040 movk x0, #0x2, lsl #32
+    f2e00020 movk x0, #0x1, lsl #48
+a.movi(T0, 1 << 48)
+    d2e00020 mov x0, #0x1000000000000 // =281474976710656
+a.adr(T5, l)
+    10000005 adr x5, 0x0
+a.lea(T3, near)
+    9100a283 add x3, x20, #0x28
+a.lea(T3, far)
+    d2938811 mov x17, #0x9c40 // =40000
+    8b110283 add x3, x20, x17
+a.lea(T3, Mem::ix(T1, T2, 3, -24))
+    8b020c23 add x3, x1, x2, lsl #3
+    d1006063 sub x3, x3, #0x18
+a.ld(T0, near)
+    f9401680 ldr x0, [x20, #0x28]
+a.ld(T0, Mem::at(T1, -8))
+    f85f8020 ldur x0, [x1, #-0x8]
+a.ld(T0, far)
+    d2938811 mov x17, #0x9c40 // =40000
+    8b110290 add x16, x20, x17
+    f9400200 ldr x0, [x16]
+a.ld(T0, Mem::ix(T1, T2, 3, 24))
+    8b020c30 add x16, x1, x2, lsl #3
+    f9400e00 ldr x0, [x16, #0x18]
+a.ld(T0, Mem::at(T1, 3))
+    f8403020 ldur x0, [x1, #0x3]
+a.ld32(T0, near)
+    b9402a80 ldr w0, [x20, #0x28]
+a.ld16(T0, near)
+    79405280 ldrh w0, [x20, #0x28]
+a.ld8(T0, near)
+    3940a280 ldrb w0, [x20, #0x28]
+a.ld16s(T0, near)
+    79c05280 ldrsh w0, [x20, #0x28]
+a.ld8s(T0, near)
+    39c0a280 ldrsb w0, [x20, #0x28]
+a.st(T0, near)
+    f9001680 str x0, [x20, #0x28]
+a.st32(T0, near)
+    b9002a80 str w0, [x20, #0x28]
+a.st16(T0, near)
+    79005280 strh w0, [x20, #0x28]
+a.st8(T0, near)
+    3900a280 strb w0, [x20, #0x28]
+a.sti(!0xffff, near)
+    929ffff1 mov x17, #-0x10000 // =-65536
+    f9001691 str x17, [x20, #0x28]
+a.sti(5, far)
+    d2938811 mov x17, #0x9c40 // =40000
+    8b110290 add x16, x20, x17
+    d28000b1 mov x17, #0x5 // =5
+    f9000211 str x17, [x16]
+a.sti8(2, near)
+    d2800051 mov x17, #0x2 // =2
+    3900a291 strb w17, [x20, #0x28]
+a.add(T0, T1)
+    8b010000 add x0, x0, x1
+a.or(T0, T1)
+    aa010000 orr x0, x0, x1
+a.xor(T0, T1)
+    ca010000 eor x0, x0, x1
+a.addi(T2, -5)
+    d1001442 sub x2, x2, #0x5
+a.addi(T2, 70000)
+    d2822e11 mov x17, #0x1170 // =4464
+    f2a00031 movk x17, #0x1, lsl #16
+    8b110042 add x2, x2, x17
+a.upper(T1, T4, l)
+    d370fc24 lsr x4, x1, #48
+    b5ffffe4 cbnz x4, 0x0
+a.shri(T2, 48)
+    d370fc42 lsr x2, x2, #48
+a.pointer(T2)
+    d340bc42 ubfx x2, x2, #0, #48
+a.addm(-1, near)
+    f9401691 ldr x17, [x20, #0x28]
+    d1000631 sub x17, x17, #0x1
+    f9001691 str x17, [x20, #0x28]
+a.count_down(near, l)
+    b9402a91 ldr w17, [x20, #0x28]
+    71000631 subs w17, w17, #0x1
+    b9002a91 str w17, [x20, #0x28]
+    54ffffa0 b.eq 0x0
+a.add32o(T0, T1, l)
+    2b010000 adds w0, w0, w1
+    54ffffe6 b.vs 0x0
+a.add32io(T0, 9, l)
+    31002400 adds w0, w0, #0x9
+    54ffffe6 b.vs 0x0
+a.add32io(T0, -9, l)
+    71002400 subs w0, w0, #0x9
+    54ffffe6 b.vs 0x0
+a.add32io(T0, 70000, l)
+    d2822e11 mov x17, #0x1170 // =4464
+    f2a00031 movk x17, #0x1, lsl #16
+    2b110000 adds w0, w0, w17
+    54ffffa6 b.vs 0x0
+a.sub32o(T0, T1, l)
+    6b010000 subs w0, w0, w1
+    54ffffe6 b.vs 0x0
+a.mul32o(T0, T1, l)
+    9b217c10 smull x16, w0, w1
+    eb30c21f cmp x16, w16, sxtw
+    54ffffc1 b.ne 0x0
+    2a1003e0 mov w0, w16
+a.and32(T0, T1)
+    0a010000 and w0, w0, w1
+a.or32(T0, T1)
+    2a010000 orr w0, w0, w1
+a.xor32(T0, T1)
+    4a010000 eor w0, w0, w1
+a.and32i(T0, 255)
+    d2801ff1 mov x17, #0xff // =255
+    0a110000 and w0, w0, w17
+a.or32i(T0, -256)
+    d29fe011 mov x17, #0xff00 // =65280
+    f2bffff1 movk x17, #0xffff, lsl #16
+    2a110000 orr w0, w0, w17
+a.not32(T3)
+    2a2303e3 mvn w3, w3
+a.neg32(T3)
+    4b0303e3 neg w3, w3
+a.shl32(T0, T1)
+    1ac12000 lsl w0, w0, w1
+a.shr32(T0, T1)
+    1ac12400 lsr w0, w0, w1
+a.sar32(T0, T1)
+    1ac12800 asr w0, w0, w1
+a.shl32i(T0, 5)
+    531b6800 lsl w0, w0, #5
+a.shl32i(T0, 0)
+    53007c00 lsr w0, w0, #0
+a.shr32i(T0, 5)
+    53057c00 lsr w0, w0, #5
+a.sar32i(T0, 5)
+    13057c00 asr w0, w0, #5
+a.rem32(T1)
+    1ac10810 udiv w16, w0, w1
+    1b018200 msub w0, w16, w1, w0
+a.cmp(T0, T1)
+    eb01001f cmp x0, x1
+a.cmpi(T0, 3)
+    f1000c1f cmp x0, #0x3
+a.cmpi(T0, -3)
+    b1000c1f cmn x0, #0x3
+a.cmpi(T0, 70000)
+    d2822e10 mov x16, #0x1170 // =4464
+    f2a00030 movk x16, #0x1, lsl #16
+    eb10001f cmp x0, x16
+a.cmp32i(T0, 77)
+    7101341f cmp w0, #0x4d
+a.cmp32i(T0, -77)
+    3101341f cmn w0, #0x4d
+a.cmp32i(T0, i32::MIN)
+    d2b00010 mov x16, #0x80000000 // =2147483648
+    6b10001f cmp w0, w16
+a.cmpm(T0, near)
+    f9401691 ldr x17, [x20, #0x28]
+    eb11001f cmp x0, x17
+a.cmp32m(T0, near)
+    b9402a91 ldr w17, [x20, #0x28]
+    6b11001f cmp w0, w17
+a.cmp32mi(near, 9)
+    b9402a91 ldr w17, [x20, #0x28]
+    7100263f cmp w17, #0x9
+a.cmp8mi(near, 200)
+    3940a291 ldrb w17, [x20, #0x28]
+    7103223f cmp w17, #0xc8
+a.cmpmi(near, -1)
+    f9401691 ldr x17, [x20, #0x28]
+    b100063f cmn x17, #0x1
+a.cmpmi32(near, 12000)
+    f9401691 ldr x17, [x20, #0x28]
+    d285dc10 mov x16, #0x2ee0 // =12000
+    eb10023f cmp x17, x16
+a.test32i(T0, 6)
+    d28000d1 mov x17, #0x6 // =6
+    6a11001f tst w0, w17
+a.jmp(l)
+    14000000 b 0x0
+a.jcc(Cond::Eq, l)
+    54000000 b.eq 0x0
+a.jcc(Cond::Ne, l)
+    54000001 b.ne 0x0
+a.jcc(Cond::Lt, l)
+    5400000b b.lt 0x0
+a.jcc(Cond::Ge, l)
+    5400000a b.ge 0x0
+a.jcc(Cond::Le, l)
+    5400000d b.le 0x0
+a.jcc(Cond::Gt, l)
+    5400000c b.gt 0x0
+a.jcc(Cond::Below, l)
+    54000003 b.lo 0x0
+a.jcc(Cond::AboveEq, l)
+    54000002 b.hs 0x0
+a.jcc(Cond::BelowEq, l)
+    54000009 b.ls 0x0
+a.jcc(Cond::Above, l)
+    54000008 b.hi 0x0
+a.jmpr(T2)
+    d61f0040 br x2
+a.jmpm(near)
+    f9401691 ldr x17, [x20, #0x28]
+    d61f0220 br x17
+a.jmp_far(64)
+    14000010 b 0x40
+a.call_far(64)
+    94000010 bl 0x40
+a.fld(F1, near)
+    fd401681 ldr d1, [x20, #0x28]
+a.fst(F1, near)
+    fd001681 str d1, [x20, #0x28]
+a.fld32(F1, near)
+    bd402a81 ldr s1, [x20, #0x28]
+    1e22c021 fcvt d1, s1
+a.fst32(F1, near)
+    1e624021 fcvt s1, d1
+    bd002a81 str s1, [x20, #0x28]
+a.fbits(F0, T1)
+    9e670020 fmov d0, x1
+a.bitsf(T1, F0)
+    9e660001 fmov x1, d0
+a.fadd(F0, F1)
+    1e612800 fadd d0, d0, d1
+a.fsub(F0, F1)
+    1e613800 fsub d0, d0, d1
+a.fmul(F0, F1)
+    1e610800 fmul d0, d0, d1
+a.fdiv(F0, F1)
+    1e611800 fdiv d0, d0, d1
+a.fint(F0, T1)
+    1e620020 scvtf d0, w1
+a.whole(T0, F1, l)
+    1e780020 fcvtzs w0, d1
+    1e620002 scvtf d2, w0
+    1e612040 fcmp d2, d1
+    54ffffa1 b.ne 0x0
+    7100001f cmp w0, #0x0
+    54000081 b.ne 0x24
+    9e660030 fmov x16, d1
+    f100021f cmp x16, #0x0
+    54ffff01 b.ne 0x0
+a.wrap(T0, F1, l)
+    9e780020 fcvtzs x0, d1
+    f100041f cmp x0, #0x1
+    54ffffc6 b.vs 0x0
+    b100041f cmn x0, #0x1
+    54ffff86 b.vs 0x0
+    2a0003e0 mov w0, w0
+a.fbr(FCond::Gt, F0, F1, l)
+    1e612000 fcmp d0, d1
+    54ffffec b.gt 0x0
+a.fbr(FCond::Ge, F0, F1, l)
+    1e612000 fcmp d0, d1
+    54ffffea b.ge 0x0
+a.fbr(FCond::Lt, F0, F1, l)
+    1e612000 fcmp d0, d1
+    54ffffe4 b.mi 0x0
+a.fbr(FCond::Le, F0, F1, l)
+    1e612000 fcmp d0, d1
+    54ffffe9 b.ls 0x0
+a.fbr(FCond::Eq, F0, F1, l)
+    1e612000 fcmp d0, d1
+    54ffffe0 b.eq 0x0
+a.fbr(FCond::NGt, F0, F1, l)
+    1e612000 fcmp d0, d1
+    54ffffed b.le 0x0
+a.fbr(FCond::NGe, F0, F1, l)
+    1e612000 fcmp d0, d1
+    54ffffeb b.lt 0x0
+a.fbr(FCond::NLt, F0, F1, l)
+    1e612000 fcmp d0, d1
+    54ffffe5 b.pl 0x0
+a.fbr(FCond::NLe, F0, F1, l)
+    1e612000 fcmp d0, d1
+    54ffffe8 b.hi 0x0
+a.fbr(FCond::NEq, F0, F1, l)
+    1e612000 fcmp d0, d1
+    54ffffe1 b.ne 0x0
+a.fnan(F0, l)
+    1e602000 fcmp d0, d0
+    54ffffe6 b.vs 0x0
+a.forget()

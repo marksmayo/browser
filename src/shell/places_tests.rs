@@ -153,6 +153,21 @@ fn the_bookmarks_bar_holds_bookmarks_and_folders() {
     button(&mut app, ElementState::Released, MouseButton::Left);
     assert_eq!(on_bar(&app), ["Two", "Folder", "One"]);
     assert!(app.tabs[0].loading.is_none(), "it is not gone to as well");
+    // Let go on a folder, it goes into it.
+    let (from, to) = (place_of(&mut app, Hit::Place(At::Item(0))), place_of(&mut app, Hit::Place(At::Item(1))));
+    point(&mut app, from.0, from.1);
+    button(&mut app, ElementState::Pressed, MouseButton::Left);
+    point(&mut app, to.0, to.1);
+    button(&mut app, ElementState::Released, MouseButton::Left);
+    assert_eq!(on_bar(&app), ["Folder", "One"]);
+    point_at(&mut app, Hit::Place(At::Item(0)));
+    click(&mut app, MouseButton::Left);
+    assert_eq!(labels(&app, 0), ["Inner", "Deeper", "Two"]);
+    // The other button in a list opens the menu of what is under it, a folder too.
+    point_at(&mut app, Hit::Place(At::Pop(0, Some(1))));
+    click(&mut app, MouseButton::Right);
+    assert_eq!(labels(&app, 0)[0], "Open all (1)");
+    key(&mut app, "Escape");
 
     // What does not fit is behind the chevron at the end.
     places::change(|t, now| {

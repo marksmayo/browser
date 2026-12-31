@@ -200,7 +200,7 @@ pub fn ask(page: &Url, text: &str) -> String {
             let (title, url) = (text_of("title"), text_of("url"));
             // What is typed for an address is taken as the address field takes it.
             let url = (!url.trim().is_empty()).then(|| if Url::parse(url.trim()).is_ok_and(|u| u.scheme().len() > 1) { url.trim().to_string() } else { format!("https://{}", url.trim()) });
-            let bad = url.as_deref().is_some_and(|u| Url::parse(u).is_err());
+            let bad = url.as_deref().is_some_and(|u| !store::may_mark(u));
             let id = v["id"].as_u64().unwrap_or(0);
             let parent = v["parent"].as_u64().unwrap_or(super::OTHER);
             let which = ids(&v["ids"]);
@@ -229,7 +229,7 @@ pub fn ask(page: &Url, text: &str) -> String {
                 })
             };
             let said = match done {
-                _ if bad => "That is not an address",
+                _ if bad => "That is not an address that can be a bookmark",
                 Some(true) => "",
                 Some(false) => "That could not be done",
                 None => "The bookmarks could not be changed",
@@ -365,9 +365,11 @@ pub fn history() -> String {
 <p id=said></p>\
 <div id=sel class='sel off'><span id=seln></span><button data-do=delsel>Delete</button><button data-do=nosel>Cancel</button></div>\
 <div id=list></div><p id=more class=off><button data-do=more>Show more</button></p><p id=none class='none off'></p>";
-    const SCRIPT: &str = "var q=$('q'),list=$('list'),shown=0,more=false,lastDay='',range='hour',busy=false;\
+    const SCRIPT: &str = "var q=$('q'),list=$('list'),shown=0,more=false,lastDay='',range='hour',busy=false,from=null;\
 function picks(){var a=[],c=list.querySelectorAll('.pick');for(var i=0;i<c.length;i++)if(c[i].checked)a.push(c[i].parentNode);return a}\
 function sel(){var n=picks().length;show($('sel'),n>0);$('seln').textContent=n+' selected'}\
+function reach(to,on){var c=list.querySelectorAll('.pick'),a=-1,b=-1;for(var i=0;i<c.length;i++){if(c[i]==from)a=i;if(c[i]==to)b=i}\
+if(on&&a>=0)for(var i=Math.min(a,b);i<=Math.max(a,b);i++)if(c[i]!=to)c[i].checked=from.checked;from=to}\
 function load(reset){if(reset){shown=0;lastDay='';list.innerHTML='';sel()}\
 var r=B({ask:'history',q:q.value,skip:shown,n:150}),h='';\
 for(var i=0;i<r.rows.length;i++){var v=r.rows[i];\
@@ -380,7 +382,7 @@ function near(){if(more&&!busy&&window.innerHeight+window.scrollY>document.docum
 q.addEventListener('input',function(){load(true)});\
 window.addEventListener('scroll',near);\
 list.addEventListener('change',sel);\
-document.addEventListener('click',function(e){var t=doing(e);if(!t){setTimeout(sel,0);return}var what=t.getAttribute('data-do'),row=rowOf(t);\
+document.addEventListener('click',function(e){var t=doing(e);if(!t){if(e.target.className=='pick')reach(e.target,e.shiftKey);setTimeout(sel,0);return}var what=t.getAttribute('data-do'),row=rowOf(t);\
 if(what=='more')load(false);\
 else if(what=='del'&&row){B({ask:'forget',which:[[row.getAttribute('data-u'),+row.getAttribute('data-at')]]});load(true)}\
 else if(what=='delsel'){var p=picks(),w=[];for(var i=0;i<p.length;i++)w.push([p[i].getAttribute('data-u'),+p[i].getAttribute('data-at')]);B({ask:'forget',which:w});load(true)}\

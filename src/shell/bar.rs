@@ -93,11 +93,13 @@ pub(super) struct Row {
     icon: Icon,
     /// How far in the label begins: folders inside folders, in the list the bubble picks from.
     indent: f32,
+    /// The bookmark or folder it stands for, whose menu the other button opens.
+    node: Option<u64>,
 }
 
 impl Row {
     fn new(label: &str, does: Does) -> Row {
-        Row { label: label.to_string(), does, icon: Icon::None, indent: 0.0 }
+        Row { label: label.to_string(), does, icon: Icon::None, indent: 0.0, node: None }
     }
 
     fn rule() -> Row {
@@ -106,13 +108,13 @@ impl Row {
 
     fn place(url: &str, title: &str) -> Row {
         let label = if title.trim().is_empty() { places::store::bare(url).trim_end_matches('/') } else { title };
-        Row { label: label.to_string(), does: Does::Go(url.to_string()), icon: Icon::Site(url.to_string()), indent: 0.0 }
+        Row { label: label.to_string(), does: Does::Go(url.to_string()), icon: Icon::Site(url.to_string()), indent: 0.0, node: None }
     }
 
     fn of(n: &Node) -> Row {
         match &n.url {
-            Some(url) => Row::place(url, &n.title),
-            None => Row { label: n.label().to_string(), does: Does::Folder(n.id), icon: Icon::Folder, indent: 0.0 },
+            Some(url) => Row { node: Some(n.id), ..Row::place(url, &n.title) },
+            None => Row { icon: Icon::Folder, node: Some(n.id), ..Row::new(n.label(), Does::Folder(n.id)) },
         }
     }
 
@@ -245,12 +247,12 @@ struct Laid {
 impl App {
     /// How high the bookmarks bar is just now, in logical pixels.
     pub(super) fn bar_h(&self) -> f32 {
-        if self.places.shown { BAR_ROW } else { 0.0 }
+        if self.places.shown && self.app.is_none() { BAR_ROW } else { 0.0 }
     }
 
     /// Where the bar begins and ends, down the window.
     fn bar_span(&self) -> (f32, f32) {
-        (((menu::BAR_H + TABS_H + TOOL_H) * self.scale).round() - 1.0, self.chrome())
+        ((apps::chrome_h(self.app.is_some()) * self.scale).round() - 1.0, self.chrome())
     }
 
     /// Take in what has changed among the places: what is on the bar, which pages are marked,
@@ -312,6 +314,13 @@ impl App {
         Laid { items, more, other }
     }
 
+    /// The folder of the bar that a bookmark dragged there would go into: the pointer is well inside it.
+    fn drop_into(&self, laid: &Laid, dragged: usize) -> Option<usize> {
+        let x = self.cursor.0;
+        let i = laid.items.iter().position(|r| x > r.0 + (r.1 - r.0) * 0.25 && x < r.1 - (r.1 - r.0) * 0.25)?;
+        (i != dragged && self.places.items[i].is_folder()).then_some(i)
+    }
+
     /// The part of the places' own at a point of the window, if there is one.
     pub(super) fn places_at(&mut self, x: f32, y: f32) -> Option<At> {
         if let Some(at) = self.pops_at(x, y) {
@@ -324,7 +333,7 @@ impl App {
             return Some(At::Offer(i));
         }
         let (top, bottom) = self.bar_span();
-        if !self.places.shown || y < top + 1.0 || y >= bottom {
+        if self.bar_h() == 0.0 || y < top + 1.0 || y >= bottom {
             return None;
         }
         let laid = self.bar_laid();
@@ -819,7 +828,7 @@ impl App {
         let Some(b) = self.places.bubble.take() else { return };
         if keep {
             let name = b.fields[0].1.trim().to_string();
-            let url = b.fields.get(1).map(|f| f.1.trim().to_string()).filter(|u| Url::parse(u).is_ok());
+            let url = b.fields.get(1).map(|f| f.1.trim().to_string()).filter(|u| places::store::may_mark(u));
             places::change(|t, _| t.edit(b.id, Some(&name), url.as_deref()));
         }
         self.places_tick();
@@ -858,7 +867,7 @@ impl App {
     fn bubble_folders(&mut self) {
         let Some((id, n)) = self.places.bubble.as_ref().map(|b| (b.id, b.fields.len())) else { return };
         let Some(r) = self.bubble_rect(n) else { return };
-        let rows: Vec<Row> = places::with(|s| s.tree.folders()).into_iter().filter(|f| f.0 != id).map(|(fid, title, depth)| Row { label: title, does: Does::Pick(fid), icon: Icon::Folder, indent: depth as f32 * 14.0 }).collect();
+        let rows: Vec<Row> = places::with(|s| s.tree.folders()).into_iter().filter(|f| f.0 != id).map(|(fid, title, depth)| Row { label: title, does: Does::Pick(fid), icon: Icon::Folder, indent: depth as f32 * 14.0, node: None }).collect();
         let bubble = self.places.bubble.take();
         self.pop_open(rows, (r.0, r.3 + 2.0 * self.scale), true);
         self.places.bubble = bubble;
@@ -969,13 +978,15 @@ impl App {
     /// another. A private window leaves nothing.
     pub(super) fn places_end(&mut self) {
         places::flush();
-        if places::private() {
+        if places::private() || self.app.is_some() {
             return;
         }
+        let blank = |t: &&Tab| t.history.iter().all(|u| u.as_str() == "about:blank");
+        let active = self.tabs[..self.active.min(self.tabs.len())].iter().filter(|t| !blank(t)).count();
         let tabs: Vec<serde_json::Value> = self
             .tabs
             .iter()
-            .filter(|t| !t.history.is_empty() && t.history.iter().any(|u| u.as_str() != "about:blank"))
+            .filter(|t| !blank(t))
             .map(|t| {
                 let from = t.history.len().saturating_sub(50);
                 serde_json::json!({ "title": t.title, "pos": t.hist_pos.clamp(from, t.history.len() - 1) - from, "urls": t.history[from..].iter().map(Url::as_str).collect::<Vec<_>>() })
@@ -984,7 +995,7 @@ impl App {
         if tabs.is_empty() {
             return;
         }
-        let window = serde_json::json!({ "at": crate::cookies::now(), "active": self.active.min(tabs.len() - 1), "tabs": tabs });
+        let window = serde_json::json!({ "at": crate::cookies::now(), "active": active.min(tabs.len() - 1), "tabs": tabs });
         places::keep_file("closed.json", |old| {
             let mut all = old.and_then(|t| serde_json::from_str::<Vec<serde_json::Value>>(&t).ok()).unwrap_or_default();
             all.push(window);
@@ -1157,12 +1168,11 @@ impl App {
                         }
                         // The other button on a bookmark in a list: the menu for it, in place of the lists.
                         (Hit::Place(At::Pop(level, Some(row))), MouseButton::Right) => {
-                            if let Does::Go(url) = self.places.pops[level].rows[row].does.clone() {
-                                if let Some(node) = places::with(|s| s.tree.by_url(&url).cloned()) {
-                                    self.pops_close();
-                                    let rows = self.ctx_rows(Some(&node));
-                                    self.pop_open(rows, (x, y), false);
-                                }
+                            let id = self.places.pops[level].rows[row].node;
+                            if let Some(node) = id.and_then(|id| places::with(|s| s.tree.find(id).cloned())) {
+                                self.pops_close();
+                                let rows = self.ctx_rows(Some(&node));
+                                self.pop_open(rows, (x, y), false);
                             }
                             true
                         }
@@ -1190,8 +1200,15 @@ impl App {
                 let Some(press) = self.places.press.take() else { return false };
                 let Some(node) = self.places.items.get(press.item).cloned() else { return true };
                 if press.dragging {
-                    // Let go along the bar: the bookmark moves to where it was let go.
+                    // Let go on a folder, the bookmark goes into it; else to where it was let go along the bar.
                     let laid = self.bar_laid();
+                    if let Some(folder) = self.drop_into(&laid, press.item) {
+                        let folder = self.places.items[folder].id;
+                        places::change(|t, _| t.move_to(node.id, folder, usize::MAX));
+                        self.places_tick();
+                        self.redraw();
+                        return true;
+                    }
                     let to = laid.items.iter().filter(|r| (r.0 + r.1) / 2.0 < self.cursor.0).count();
                     places::change(|t, _| t.move_to(node.id, BAR, to));
                     self.places_tick();
@@ -1258,8 +1275,8 @@ impl App {
             (Hit::Back | Hit::Forward, MouseButton::Right) => {
                 let rows = self.hist_rows(hit == Hit::Back);
                 if !rows.is_empty() {
-                    let (xs, ..) = self.buttons();
-                    self.pop_open(rows, (xs[if hit == Hit::Back { 0 } else { 1 }] - 15.0 * self.scale, self.bar_span().0), false);
+                    let x = if self.app.is_some() { 4.0 * self.scale } else { self.buttons().0[(hit == Hit::Forward) as usize] - 15.0 * self.scale };
+                    self.pop_open(rows, (x, self.bar_span().0), false);
                 }
             }
             (Hit::Place(At::Item(i)), _) => {
@@ -1343,7 +1360,7 @@ impl App {
         // The tabs: a site's own picture goes over its badge.
         let (bar_h, tw) = ((menu::BAR_H * s).round(), self.tab_width());
         let cy = (bar_h + 6.0 * s + bar_h + TABS_H * s) / 2.0 + 1.0 * s;
-        for i in 0..self.tabs.len() {
+        for i in 0..if self.app.is_some() { 0 } else { self.tabs.len() } {
             let tab = &self.tabs[i];
             let Some(icon) = tab.url.as_ref().filter(|_| tab.loading.is_none()).and_then(|u| crate::favicon::get(u.as_str())) else { continue };
             let x0 = TAB_LEFT * s + i as f32 * tw;
@@ -1351,7 +1368,7 @@ impl App {
             self.canvas.fill_rect(x0 + 11.0 * s, cy - 9.0 * s, x0 + 29.0 * s, cy + 9.0 * s, under);
             self.canvas.image(&crate::layout::Image::new(icon.w, icon.h, icon.rgba.clone()), x0 + 12.0 * s, cy - 8.0 * s, 16.0 * s, 16.0 * s);
         }
-        if self.places.shown {
+        if self.bar_h() > 0.0 {
             self.draw_bar();
         }
         self.draw_drop();
@@ -1370,11 +1387,12 @@ impl App {
             _ => None,
         };
         let dragged = self.places.press.as_ref().filter(|p| p.dragging).map(|p| p.item);
+        let into = dragged.and_then(|d| self.drop_into(&laid, d));
         let c = &mut self.canvas;
         for (i, &(x0, x1)) in laid.items.iter().enumerate() {
             let node = &self.places.items[i];
-            if hover == Some(At::Item(i)) || dragged == Some(i) {
-                rrect(c, x0, top + 4.0 * s, x1, bottom - 4.0 * s, 6.0 * s, PAPER_HOVER);
+            if hover == Some(At::Item(i)) || dragged == Some(i) || into == Some(i) {
+                rrect(c, x0, top + 4.0 * s, x1, bottom - 4.0 * s, 6.0 * s, if into == Some(i) { EMBER_TINT } else { PAPER_HOVER });
             }
             match &node.url {
                 Some(url) => site_icon(c, &mut self.fonts, bold, url, x0 + 8.0 * s, mid - 8.0 * s, s),
@@ -1406,7 +1424,7 @@ impl App {
             c.text(&mut self.fonts, font, size_px, 14.0 * s, base, "Bookmarks put here show under the toolbar: Ctrl+D adds this page", MUTED, 0.0);
         }
         // Where a bookmark being dragged would go.
-        if dragged.is_some() {
+        if dragged.is_some() && into.is_none() {
             let x = self.cursor.0;
             let to = laid.items.iter().filter(|r| (r.0 + r.1) / 2.0 < x).count();
             let at = laid.items.get(to).map_or(laid.items.last().map_or(6.0 * s, |r| r.1 + 1.0 * s), |r| r.0 - 1.0 * s);

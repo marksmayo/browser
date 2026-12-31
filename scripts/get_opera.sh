@@ -15,7 +15,8 @@ case "$RUNNER_OS" in
     wget -qO- https://deb.opera.com/archive.key | sudo gpg --dearmor -o /usr/share/keyrings/opera.gpg
     echo "deb [signed-by=/usr/share/keyrings/opera.gpg] https://deb.opera.com/opera-stable/ stable non-free" | sudo tee /etc/apt/sources.list.d/opera.list
     sudo apt-get update -q >/dev/null
-    sudo DEBIAN_FRONTEND=noninteractive apt-get install -yq opera-stable >/dev/null
+    # Without the desktop's settings schemas Opera ends as soon as it starts.
+    sudo DEBIAN_FRONTEND=noninteractive apt-get install -yq opera-stable gsettings-desktop-schemas >/dev/null
     ;;
   Windows)
     driver_zip=operadriver_win64.zip

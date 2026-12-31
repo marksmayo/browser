@@ -21,6 +21,12 @@ const TAG_BIG: u64 = 0xfffe;
 const TAG_ENV: u64 = 0xffff;
 const PTR: u64 = 0x0000_ffff_ffff_ffff;
 
+/// Where in a value its kind lies, counted in pieces of sixteen bits, and the kinds that the
+/// interpreter asks for there: it reads them from a register without the rest of the value.
+pub const KIND_AT: usize = if cfg!(target_endian = "little") { 3 } else { 0 };
+pub const KIND_INT: u16 = TAG_INT as u16;
+pub const KIND_OBJ: u16 = TAG_OBJ as u16;
+
 pub const UNDEFINED: Value = Value(TAG_MISC << 48);
 pub const NULL: Value = Value(TAG_MISC << 48 | 1);
 pub const FALSE: Value = Value(TAG_MISC << 48 | 2);
@@ -81,6 +87,16 @@ impl Value {
     #[inline(always)]
     pub fn as_int(self) -> i32 {
         self.0 as i32
+    }
+    /// Does it point to a cell of the heap?
+    #[inline(always)]
+    pub fn is_cell(self) -> bool {
+        self.0 >= TAG_OBJ << 48
+    }
+    /// Where the cell is that it points to.
+    #[inline(always)]
+    pub fn cell(self) -> *const u8 {
+        (self.0 & PTR) as *const u8
     }
     #[inline(always)]
     pub fn is_double(self) -> bool {
@@ -725,10 +741,11 @@ impl Drop for Obj {
     }
 }
 
-/// What an object is besides its properties.
+/// What an object is besides its properties. Laid out as in C, since machine code looks in here.
+#[repr(u8)]
 pub enum Data {
     None,
-    Func(Box<Closure>),
+    Func(Box<Closure>) = Data::FUNC,
     Native(Box<Native>),
     Bound(Box<Bound>),
     /// The value in a wrapper object, or whatever one value an object is about.
@@ -741,7 +758,7 @@ pub enum Data {
     Gen(Box<crate::interp::Suspended>),
     /// Target and handler; both null once revoked.
     Proxy(Box<(Value, Value)>),
-    Buffer(Box<crate::builtins::typed::BufferData>),
+    Buffer(Box<crate::builtins::typed::BufferData>) = Data::BUFFER,
     Typed(Box<crate::builtins::typed::TypedData>),
     Iter(Box<crate::builtins::iterator::IterData>),
     ForIn(Box<(Vec<Key>, usize, Gc<Obj>)>),
@@ -749,6 +766,11 @@ pub enum Data {
     Args(Box<(Gc<Env>, Vec<u32>)>),
     Namespace(Box<crate::module::Namespace>),
     Host(Box<dyn std::any::Any>),
+}
+
+impl Data {
+    pub const FUNC: u8 = 1;
+    pub const BUFFER: u8 = 12;
 }
 
 /// A function written in JavaScript.

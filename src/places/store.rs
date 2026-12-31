@@ -117,6 +117,12 @@ fn key_of(url: &str, title: &str) -> String {
     format!("{}\n{}", bare(url).to_lowercase(), title.to_lowercase())
 }
 
+/// Can an address be a bookmark? One that is a script cannot: it would run in the page it is
+/// chosen from, which may be one of the browser's own.
+pub fn may_mark(url: &str) -> bool {
+    url::Url::parse(url).is_ok_and(|u| u.scheme() != "javascript")
+}
+
 /// Does `word` begin a word of `hay`? Both in small letters.
 pub fn begins_word(hay: &str, word: &str) -> bool {
     if word.is_empty() {
@@ -555,8 +561,12 @@ fn stamp_now() -> String {
 
 /// Hold the lock of a profile folder until what is answered is dropped. `None` where there is no way to.
 fn lock(dir: &Path) -> Option<std::fs::File> {
+    lock_as(dir, "places.lock")
+}
+
+fn lock_as(dir: &Path, name: &str) -> Option<std::fs::File> {
     let _ = std::fs::create_dir_all(dir);
-    let f = std::fs::OpenOptions::new().create(true).truncate(false).write(true).open(dir.join("places.lock")).ok()?;
+    let f = std::fs::OpenOptions::new().create(true).truncate(false).write(true).open(dir.join(name)).ok()?;
     f.lock().ok()?;
     Some(f)
 }
@@ -606,7 +616,6 @@ fn append_held(dir: &Path, lines: &str) -> std::io::Result<()> {
     f.write_all(text.as_bytes())
 }
 
-/// What a file is like on the disk: its length and when it was last written.
 /// Change a small file of the folder, with the lock held so that no other window changes it
 /// meanwhile: `f` is given what the file holds (if it is there) and answers what it is to hold.
 pub fn keep(dir: &Path, name: &str, f: impl FnOnce(Option<String>) -> Option<String>) -> Option<String> {
@@ -618,6 +627,7 @@ pub fn keep(dir: &Path, name: &str, f: impl FnOnce(Option<String>) -> Option<Str
     Some(new)
 }
 
+/// What a file is like on the disk: its length and when it was last written.
 fn sign(path: &Path) -> Option<(u64, std::time::SystemTime)> {
     let m = std::fs::metadata(path).ok()?;
     Some((m.len(), m.modified().ok()?))
@@ -634,6 +644,8 @@ pub struct Store {
     marked: HashMap<String, String>,
     /// The file of bookmarks is there but cannot be read: nothing is written over it.
     pub frozen: bool,
+    /// The log is there but could not be read the last time: it is not written out afresh.
+    unread: bool,
     /// What there is to tell the user: a file set aside, a copy fallen back on.
     pub said: Vec<String>,
     /// Bookmarks taken out, to be put back: each with the folder it was in and where.
@@ -643,7 +655,7 @@ pub struct Store {
 impl Store {
     /// Read the places of a profile folder.
     pub fn open(dir: Option<PathBuf>) -> Store {
-        let mut s = Store { dir, history: History::default(), tree: Tree::default(), tree_sign: None, marked: HashMap::default(), frozen: false, said: Vec::new(), undo: Vec::new() };
+        let mut s = Store { dir, history: History::default(), tree: Tree::default(), tree_sign: None, marked: HashMap::default(), frozen: false, unread: false, said: Vec::new(), undo: Vec::new() };
         s.read_tree();
         s.read_log();
         s.adopt();
@@ -666,7 +678,7 @@ impl Store {
         let Some(path) = self.file("bookmarks.json") else { return };
         let bak = path.with_extension("json.bak");
         self.frozen = false;
-        let from = |p: &Path| std::fs::read_to_string(p).map(|t| Tree::from_json(&t));
+        let from = |p: &Path| std::fs::read(p).map(|b| std::str::from_utf8(&b).ok().and_then(Tree::from_json));
         match from(&path) {
             Ok(Some(tree)) => self.tree = tree,
             Ok(None) => {
@@ -760,9 +772,14 @@ impl Store {
     // ------------------------------------------------------------ history
 
     fn read_log(&mut self) {
-        self.history = History::default();
         let Some(path) = self.file("history.log") else { return };
-        let Ok(bytes) = std::fs::read(&path) else { return };
+        let read = std::fs::read(&path);
+        self.unread = read.as_ref().is_err_and(|e| e.kind() != std::io::ErrorKind::NotFound);
+        if self.unread {
+            return;
+        }
+        self.history = History::default();
+        let Ok(bytes) = read else { return };
         let text = String::from_utf8_lossy(&bytes);
         let (first, rest) = text.split_once('\n').unwrap_or((&text, ""));
         if first.starts_with("swish-history ") {
@@ -779,13 +796,19 @@ impl Store {
     /// last read. Answers whether there was anything.
     pub fn catch_up(&mut self) -> bool {
         let Some(path) = self.file("history.log") else { return false };
-        let Ok(mut f) = std::fs::File::open(&path) else {
-            let had = self.history.seen > 0;
-            if had {
-                self.history = History::default();
+        let mut f = match std::fs::File::open(&path) {
+            Ok(f) => f,
+            Err(e) => {
+                // Gone, or only held by something else for now.
+                self.unread = e.kind() != std::io::ErrorKind::NotFound;
+                let had = self.history.seen > 0 && !self.unread;
+                if had {
+                    self.history = History::default();
+                }
+                return had;
             }
-            return had;
         };
+        self.unread = false;
         let len = f.metadata().map_or(0, |m| m.len());
         let mut first = vec![0u8; self.history.stamp.len()];
         let same = len >= self.history.seen && !self.history.stamp.is_empty() && f.read_exact(&mut first).is_ok() && first == self.history.stamp.as_bytes();
@@ -800,6 +823,7 @@ impl Store {
         }
         let mut more = Vec::new();
         if f.seek(SeekFrom::Start(self.history.seen)).is_err() || f.read_to_end(&mut more).is_err() {
+            self.unread = true;
             return false;
         }
         // Only whole lines: the rest of a line being written is read the next time.
@@ -833,6 +857,9 @@ impl Store {
         let Some(path) = self.file("history.log") else { return };
         let _held = self.dir.as_deref().and_then(lock);
         self.catch_up();
+        if self.unread {
+            return;
+        }
         let stamp = stamp_now();
         let text = self.history.fresh(&stamp);
         let bak = path.with_extension("log.bak");
@@ -841,7 +868,7 @@ impl Store {
             let _ = std::fs::copy(&path, path.with_extension(format!("log.corrupt-{}", crate::cookies::now())));
         }
         if !keep {
-            let _ = std::fs::remove_file(&bak);
+            self.forget_copies();
         }
         if replace(&path, &text, keep.then_some(bak.as_path())).is_ok() {
             let h = &mut self.history;
@@ -885,14 +912,19 @@ impl Store {
         self.forget(&format!("C\t{from}\t{to}\n"));
     }
 
-    /// Bring in what an earlier Swish kept in `places.json`, once.
+    /// Bring in what an earlier Swish kept in `places.json`: whatever of it is not here already, as
+    /// this window may have written its first visit by now, or another been stopped half way. The
+    /// file is then renamed, which says that it is done, and stays.
     fn adopt(&mut self) {
-        let (Some(old), Some(log), Some(marks)) = (self.file("places.json"), self.file("history.log"), self.file("bookmarks.json")) else { return };
-        if !old.exists() || log.exists() || marks.exists() {
+        let (Some(dir), Some(old)) = (self.dir.clone(), self.file("places.json")) else { return };
+        if !old.exists() {
             return;
         }
-        let Ok(text) = std::fs::read_to_string(&old) else { return };
-        let Ok(v) = serde_json::from_str::<Value>(&text) else {
+        let _held = lock_as(&dir, "places.old.lock");
+        // Another window may have done it while this one waited.
+        self.refresh();
+        let Ok(bytes) = std::fs::read(&old) else { return };
+        let Ok(v) = serde_json::from_slice::<Value>(&bytes) else {
             let aside = old.with_extension(format!("json.corrupt-{}", crate::cookies::now()));
             if std::fs::rename(&old, &aside).is_ok() {
                 self.said.push(format!("The old file of places made no sense and is set aside as {}", aside.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()));
@@ -901,34 +933,56 @@ impl Store {
         };
         let list = |k: &str| v[k].as_array().cloned().unwrap_or_default();
         let mut lines = String::new();
+        let have: HashSet<(&str, i64)> = self.history.visits.iter().map(|v| (self.history.places[v.place as usize].url.as_str(), v.at)).collect();
         for e in list("history") {
-            if let (Some(url), Some(at)) = (e["url"].as_str().filter(|u| !u.contains(['\t', '\n'])), e["at"].as_i64()) {
-                lines.push_str(&format!("V\t{at}\tl\t{url}\n"));
-                if let Some(t) = e["title"].as_str().filter(|t| !t.is_empty()) {
+            if let (Some(url), Some(at)) = (e["url"].as_str().filter(|u| !u.contains(['\t', '\n', '\r'])), e["at"].as_i64()) {
+                if !have.contains(&(url, at)) {
+                    lines.push_str(&format!("V\t{at}\tl\t{url}\n"));
+                }
+                let named = self.history.find(url).is_some_and(|p| !p.title.is_empty());
+                if let Some(t) = e["title"].as_str().filter(|t| !t.is_empty() && !named) {
                     lines.push_str(&format!("T\t{url}\t{}\n", flat(t)));
                 }
             }
         }
-        if let Some(dir) = self.dir.clone() {
-            if !lines.is_empty() && append(&dir, &lines).is_err() {
-                return;
-            }
+        if !lines.is_empty() && append(&dir, &lines).is_err() {
+            return;
         }
         let marks = list("bookmarks");
-        if !marks.is_empty() {
-            let done = self.change(|t, now| {
-                for e in &marks {
-                    if let Some(url) = e["url"].as_str() {
-                        t.add(BAR, None, e["title"].as_str().unwrap_or(""), Some(url), now);
-                    }
+        let done = self.change(|t, now| {
+            for e in &marks {
+                if let Some(url) = e["url"].as_str().filter(|u| t.by_url(u).is_none()) {
+                    t.add(BAR, None, e["title"].as_str().unwrap_or(""), Some(url), now);
                 }
-            });
-            if done.is_err() {
-                return;
             }
+        });
+        if done.is_err() {
+            return;
         }
         self.catch_up();
-        let _ = std::fs::rename(&old, old.with_extension("json.migrated"));
+        let mut to = old.with_extension("json.migrated");
+        if to.exists() {
+            to = old.with_extension(format!("json.migrated-{}", crate::cookies::now()));
+        }
+        let _ = std::fs::rename(&old, to);
+    }
+
+    /// The copies of old files hold visits too: when some are forgotten, those go. (The
+    /// bookmarks in them stay.)
+    fn forget_copies(&self) {
+        let Some(dir) = &self.dir else { return };
+        for path in std::fs::read_dir(dir).into_iter().flatten().flatten().map(|e| e.path()) {
+            let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+            if name == "history.log.bak" || name.starts_with("history.log.corrupt-") {
+                let _ = std::fs::remove_file(&path);
+            } else if name.starts_with("places.json.migrated") {
+                let Some(mut v) = std::fs::read(&path).ok().and_then(|b| serde_json::from_slice::<Value>(&b).ok()) else { continue };
+                if v["history"].as_array().is_some_and(|h| !h.is_empty()) {
+                    v["history"] = json!([]);
+                    let _ = replace(&path, &v.to_string(), None);
+                }
+            }
+        }
     }
 
     // ------------------------------------------------------------ questions
@@ -1445,7 +1499,23 @@ pub(crate) mod tests {
         assert_eq!(s.visits("", 0, 9).0, [Row { url: "https://b.test/", title: "", at: n - 40 }, Row { url: "https://a.test/", title: "A", at: n - 50 }]);
         assert_eq!(s.tree.roots[0].kids[0].url.as_deref(), Some("https://m.test/"));
         assert!(t.0.join("places.json.migrated").exists() && !t.0.join("places.json").exists());
-        // Once: and an old file that makes no sense is set aside, not lost.
+        // It is no hindrance that this window has written a visit, or that an earlier try got only
+        // so far; and an older Swish run since then has its file brought in as well.
+        std::fs::remove_file(t.0.join("bookmarks.json")).unwrap();
+        append(&t.0, &format!("V\t{n}\tl\thttps://first.test/\nT\thttps://b.test/\tNewer\n")).unwrap();
+        std::fs::rename(t.0.join("places.json.migrated"), t.0.join("places.json")).unwrap();
+        let s = t.open();
+        assert_eq!(s.visits("", 0, 9).0.iter().map(|r| (r.url, r.title)).collect::<Vec<_>>(), [("https://first.test/", ""), ("https://b.test/", "Newer"), ("https://a.test/", "A")]);
+        assert_eq!(s.tree.count(), 1);
+        std::fs::write(t.0.join("places.json"), json!({ "history": [{ "url": "https://c.test/", "title": "C", "at": n }], "bookmarks": [{ "url": "https://m.test/", "title": "M" }, { "url": "https://o.test/", "title": "O" }] }).to_string()).unwrap();
+        let mut s = t.open();
+        assert_eq!((s.history.visits.len(), s.tree.count()), (4, 2));
+        let copies = || std::fs::read_dir(&t.0).unwrap().flatten().filter(|e| e.file_name().to_string_lossy().starts_with("places.json.migrated")).map(|e| std::fs::read_to_string(e.path()).unwrap()).collect::<Vec<_>>();
+        assert_eq!(copies().len(), 2, "neither copy takes the place of the other");
+        // What is forgotten is not left in them, though the bookmarks are.
+        s.forget_between(0, i64::MAX);
+        assert!(copies().iter().all(|c| !c.contains("a.test") && !c.contains("c.test") && c.contains("https://m.test/")), "{:?}", copies());
+        // An old file that makes no sense is set aside, not lost.
         let u = Temp::new("adopt-bad");
         std::fs::write(u.0.join("places.json"), "{\"history\": [").unwrap();
         let s = u.open();

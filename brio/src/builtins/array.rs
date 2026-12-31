@@ -292,6 +292,9 @@ pub fn setup(vm: &mut Vm) {
     let p = vm.object_of(Class::Array, Some(up), Data::None);
     r.set_proto(P::Array, p);
     r.array_shape = vm.root_shape(Some(p));
+    let s = vm.transition(r.array_shape, a::INDEX, ALL);
+    let s = vm.transition(s, a::INPUT, ALL);
+    r.match_shape = vm.transition(s, a::GROUPS, ALL);
     let c = vm.constructor(P::Array, "Array", 1, |vm, _, args| {
         let nt = if vm.new_target.is_undef() { vm.callee } else { vm.new_target };
         let mut o = if nt == vm.callee { vm.array(Vec::new()) } else { vm.object_for(nt, P::Array, Class::Array, Data::None)? };

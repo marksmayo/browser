@@ -387,6 +387,8 @@ fn draw_shape(cx: &mut Cx, contours: &[(Vec<Pt>, bool)], m: Mat, opacity: f32, p
 /// A stretch of text in one style.
 struct Run {
     contours: Vec<(Vec<Pt>, bool)>,
+    /// Glyphs in colours of their own.
+    pics: Vec<crate::font::Pic>,
     paint: Paint,
     opacity: f32,
 }
@@ -408,6 +410,7 @@ impl Line {
         let by = (self.at.0 - self.start.0) * self.anchor;
         for r in &mut self.runs[self.start.1..] {
             r.contours.iter_mut().flat_map(|c| &mut c.0).for_each(|p| p.0 -= by);
+            r.pics.iter_mut().for_each(|p| p.at.0 -= by);
         }
         self.start = (self.at.0, self.runs.len());
     }
@@ -453,9 +456,9 @@ fn text(cx: &mut Cx, node: NodeId, scale: f32, paint: &Paint, opacity: f32, line
                         line.spaced = false;
                     }
                 }
-                let mut contours = Vec::new();
-                line.at.0 += cx.fonts.shape(stack, paint.size, &words, (line.at.0, line.at.1 + drop), spacing, scale, &mut contours);
-                line.runs.push(Run { contours, paint: paint.clone(), opacity });
+                let (mut contours, mut pics) = (Vec::new(), Vec::new());
+                line.at.0 += cx.fonts.shape(stack, paint.size, &words, (line.at.0, line.at.1 + drop), spacing, scale, &mut contours, &mut pics);
+                line.runs.push(Run { contours, pics, paint: paint.clone(), opacity });
             }
             NodeData::Element(ce) if matches!(ce.tag.as_str(), "tspan" | "a" | "textPath" | "textpath") => {
                 let st = cx.styles.and_then(|s| s.styles.get(c).cloned().flatten());
@@ -584,6 +587,15 @@ fn draw_element(cx: &mut Cx, node: NodeId, m: Mat, opacity: f32, paint: &Paint, 
             line.settle();
             for r in &line.runs {
                 draw_shape(cx, &r.contours, m, r.opacity, &Paint { evenodd: false, ..r.paint.clone() }, false, depth);
+                for p in &r.pics {
+                    let Some((img, to)) = cx.fonts.pic(p, scale, cx.color) else { continue };
+                    let (w, h) = (img.w as f32, img.h as f32);
+                    let at = m.then(&to);
+                    if let Some(t) = Tile::new(img, at, (false, false), true) {
+                        let corners = [(0.0, 0.0), (w, 0.0), (w, h), (0.0, h)].map(|p| at.apply(p)).to_vec();
+                        cx.out.fill(&[corners], false, &Source::Tile(t), r.opacity * r.paint.fill_opacity, cx.clip.as_ref().map(|c| &c[..]), Op::SourceOver);
+                    }
+                }
             }
             return;
         }
@@ -680,6 +692,16 @@ fn view_matrix(e: &crate::dom::Element, w: f32, h: f32) -> Mat {
 }
 
 /// The size the element asks for in CSS pixels: its `width` and `height`, else its view box.
+/// The size of a drawing in a room of this size, which it fills where it does not say otherwise.
+pub fn size_in(e: &crate::dom::Element, vw: f32, vh: f32) -> (f32, f32) {
+    let side = |name: &str, room: f32| match e.attr(name).map(str::trim) {
+        Some(v) if v.ends_with('%') => v.trim_end_matches('%').trim().parse::<f32>().map_or(room, |p| room * p / 100.0),
+        Some(v) => length(Some(v), 0.0).filter(|v| *v > 0.0).unwrap_or(room),
+        None => room,
+    };
+    (side("width", vw), side("height", vh))
+}
+
 pub fn natural_size(e: &crate::dom::Element) -> (f32, f32) {
     let vb = view_box(e);
     let abs = |name: &str| e.attr(name).filter(|v| !v.trim().ends_with('%')).and_then(|v| length(Some(v), 0.0)).filter(|v| *v > 0.0);

@@ -479,6 +479,11 @@ fn folder(origin: &str) -> Option<PathBuf> {
     Some(crate::ext::data_dir()?.join("databases").join(crate::ext::derive_id(origin)))
 }
 
+/// How much the databases of an origin take up on the disk.
+pub fn usage(origin: &str) -> u64 {
+    folder(origin).and_then(|d| std::fs::read_dir(d).ok()).into_iter().flatten().flatten().filter_map(|f| f.metadata().ok()).map(|m| m.len()).sum()
+}
+
 /// Read a database, if there is one, and see to it that nobody else writes to it.
 fn load(dir: Option<&Path>, name: &str) -> Db {
     let mut db = Db::default();

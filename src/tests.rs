@@ -280,7 +280,7 @@ fn observers_report_geometry() {
 
 #[test]
 fn modern_layout_details() {
-    // Sticky boxes stay in flow, clipped boxes keep their place, and clamped text loses lines.
+    // Sticky boxes keep their place in the flow while they are held elsewhere, clipped boxes keep their place, and clamped text loses lines.
     let page = load(
         "<!DOCTYPE html><body style='margin:0;font:16px/20px sans-serif'>\
          <div id=s style='position:sticky;top:80px;height:10px'></div>\
@@ -289,7 +289,7 @@ fn modern_layout_details() {
          <div id=t style='border-inline-start:6px solid black'>t</div>",
     );
     let root = page.root.as_ref().unwrap();
-    assert_eq!(find(root, &page.dom, "s").unwrap().y, 0.0);
+    assert_eq!((find(root, &page.dom, "s").unwrap().y, find(root, &page.dom, "c").unwrap().y), (80.0, 10.0));
     assert_eq!(find(root, &page.dom, "c").unwrap().h, 40.0);
     assert_eq!(find(root, &page.dom, "b").unwrap().w, 24.0);
     assert_eq!(find(root, &page.dom, "t").unwrap().b[3], 6.0);
@@ -359,7 +359,7 @@ fn live_page_runs_timers_and_input() {
     let mut net = crate::net::Net::default();
     let url = url::Url::parse("https://example.com/a/").unwrap();
     let html = "<!DOCTYPE html><body style='margin:0'><div id=b style='width:100px;height:50px' onclick=\"this.textContent='clicked'\">button</div>
-        <a id=l href='https://example.com/' onclick='return false' style='display:block;height:20px'>link</a><p id=t>waiting</p>
+        <a id=l href='https://example.com/' onclick='return false' style='display:block;height:20px'>link</a><p id=t>waiting</p><div style='height:2000px'></div>
         <script>
           setTimeout(function () { document.getElementById('t').textContent = 'fired'; }, 700);
           addEventListener('keydown', function (e) { document.title = e.key + e.isTrusted; if (e.key == 'x') location.href = '/next'; });
@@ -654,6 +654,190 @@ const FORM: &str = "<!DOCTYPE html><style>#h{color:rgb(1,1,1)} #w:hover #h{color
     <button name=go value=1 id=b>Go</button></form><details id=d><summary id=su>more</summary><p id=in>inside</p></details><a href='#h' id=a>up</a>";
 
 #[test]
+fn an_emoji_of_several_characters_is_passed_and_deleted_whole() {
+    let mut p = Hands::on("<!DOCTYPE html><input id=q>");
+    let value = |p: &Hands| crate::forms::value(&p.page.dom, p.id("q"));
+    p.click("q");
+    let (family, flag) = ("\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F466}", "\u{1F1F3}\u{1F1FF}");
+    p.type_in(&format!("a{family}{flag}b"));
+    p.key("ArrowLeft", 0);
+    p.key("ArrowLeft", 0);
+    p.type_in("x");
+    assert_eq!(value(&p), format!("a{family}x{flag}b"));
+    p.key("Delete", 0);
+    p.key("Backspace", 0);
+    assert_eq!(value(&p), format!("a{family}b"));
+    p.key("Backspace", 0);
+    assert_eq!(value(&p), "ab");
+    p.key("ArrowLeft", 0);
+    p.type_in(flag);
+    p.key("ArrowLeft", crate::interact::SHIFT);
+    p.type_in("-");
+    assert_eq!(value(&p), "-ab", "and picked whole");
+}
+
+/// A font in which every letter of "ab" is as wide as the text is high, or twice.
+fn wide_font(wide: u16) -> Vec<u8> {
+    crate::fontkit::font(&['a', 'b', ' '], 0, |_| wide, &[])
+}
+
+/// A server that has a page, and fonts, which it keeps back until it is told to let go.
+fn keeps(html: &str) -> (Url, std::sync::Arc<std::sync::atomic::AtomicBool>) {
+    use std::io::{Read, Write};
+    let go = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = Url::parse(&format!("http://127.0.0.1:{}/", listener.local_addr().unwrap().port())).unwrap();
+    let (gate, html) = (go.clone(), html.to_string());
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let (Ok(mut stream), gate, html) = (stream, gate.clone(), html.clone()) else { return };
+            std::thread::spawn(move || {
+                let mut buf = [0u8; 4096];
+                let n = stream.read(&mut buf).unwrap_or(0);
+                if buf.starts_with(b"GET / ") {
+                    let _ = write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{html}", html.len());
+                    return;
+                }
+                while !gate.load(std::sync::atomic::Ordering::SeqCst) {
+                    std::thread::sleep(std::time::Duration::from_millis(5));
+                }
+                let body = if String::from_utf8_lossy(&buf[..n]).contains("lost") { Vec::new() } else { wide_font(2000) };
+                let _ = write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: font/ttf\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len());
+                let _ = stream.write_all(&body);
+            });
+        }
+    });
+    (url, go)
+}
+
+/// A page of such a server whose text shows before its fonts have come.
+fn held(html: &str) -> (Hands, std::sync::Arc<std::sync::atomic::AtomicBool>) {
+    let (url, go) = keeps(html);
+    let (net, mut fonts) = (crate::net::Net::default(), crate::font::Fonts::new());
+    fonts.patient = false;
+    let mut p = Hands { page: Page::build(&url, html, &mut crate::net::Net::default(), &mut fonts, 800.0, 600.0, true), net, fonts };
+    p.width("t");
+    (p, go)
+}
+
+impl Hands {
+    fn width(&mut self, id: &str) -> f32 {
+        self.page.layout(&mut self.net, &mut self.fonts, 800.0, 600.0);
+        let [r, _] = crate::layout::rect_of(self.page.root.as_ref().unwrap(), &self.page.dom, self.id(id)).unwrap();
+        r.2 - r.0
+    }
+    /// Is any of the text of these families kept back?
+    fn unseen(&mut self, family: &str) -> bool {
+        let s = self.fonts.resolve(&[family.to_string(), "stand-in".to_string()], 400, false);
+        self.fonts.hidden(s)
+    }
+    /// Let the page go on until this holds, or for a long time.
+    fn until(&mut self, done: impl Fn(&mut Hands) -> bool) -> bool {
+        let start = std::time::Instant::now();
+        while start.elapsed().as_secs() < 20 {
+            self.page.pump(&mut self.net, &mut self.fonts, 0.0, 800.0, 600.0);
+            if done(self) {
+                return true;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        false
+    }
+}
+
+fn face(family: &str, src: &str, more: &str) -> String {
+    format!("@font-face {{ font-family: {family}; src: url({src}); {more} }}")
+}
+
+fn as_data(font: &[u8]) -> String {
+    format!("data:font/ttf;base64,{}", crate::socket::base64(font))
+}
+
+#[test]
+fn text_shows_as_font_display_has_it_while_its_font_is_awaited() {
+    let html = |display: &str| {
+        format!("<!DOCTYPE html><style>{}{} span {{ font: 10px web, stand-in }}</style><span id=t>ab</span><script></script>", face("stand-in", &as_data(&wide_font(1000)), ""), face("web", "web.ttf", &format!("font-display: {display}")))
+    };
+    for (display, unseen) in [("block", true), ("auto", true), ("swap", false)] {
+        let (mut p, go) = held(&html(display));
+        assert_eq!((p.width("t"), p.unseen("web")), (20.0, unseen), "{display}: laid out in the other font, and seen or not");
+        go.store(true, std::sync::atomic::Ordering::SeqCst);
+        assert!(p.until(|p| p.width("t") == 40.0), "{display}: laid out again when it has come");
+        assert!(!p.unseen("web"));
+    }
+    // One that is not needed much is not waited for long, and is not used when it comes late.
+    let (mut p, go) = held(&html("optional"));
+    assert!(p.until(|p| !p.unseen("web")), "seen after a moment");
+    std::thread::sleep(std::time::Duration::from_millis(120));
+    go.store(true, std::sync::atomic::Ordering::SeqCst);
+    assert!(p.until(|p| p.eval("[...document.fonts][1].status") == "loaded"), "{} {:?}", p.eval("[...document.fonts].map(x => x.family + x.status)"), p.fonts.stages());
+    assert_eq!(p.width("t"), 20.0);
+    // One that cannot be had leaves the other, which is seen.
+    let (mut p, go) = held(&html("block").replace("web.ttf", "lost.ttf"));
+    assert!(p.unseen("web"));
+    go.store(true, std::sync::atomic::Ordering::SeqCst);
+    assert!(p.until(|p| !p.unseen("web")));
+    assert_eq!(p.width("t"), 20.0);
+}
+
+#[test]
+fn a_tab_shows_a_page_without_scripts_again_when_its_font_has_come() {
+    use crate::tabhost::{Cmd, Note};
+    let html = format!("<!DOCTYPE html><style>{}{} body {{ margin: 0; font: 10px web, stand-in; color: #f00 }}</style>ab", face("stand-in", &as_data(&wide_font(1000)), ""), face("web", "/web.ttf", "font-display: swap"));
+    let (url, go) = keeps(&html);
+    let tab = crate::tabhost::spawn(|| ());
+    tab.send(Cmd::View { scroll: 0.0, vw: 200.0, vh: 100.0, scale: 1.0 });
+    tab.send(Cmd::Load { id: 1, url, push: false, start_page: None, live: true });
+    let widest = |most: usize| loop {
+        match tab.rx.recv_timeout(std::time::Duration::from_secs(30)).expect("a frame") {
+            Note::Frame(f) => {
+                let row = |y: usize| f.px[y * f.w..][..f.w].iter().filter(|&&p| p & 0xFF_FFFF == 0xFF_0000).count();
+                let w = (0..f.h).map(row).max().unwrap_or(0);
+                if w > most {
+                    return w;
+                }
+            }
+            _ => {}
+        }
+    };
+    let first = widest(0);
+    assert!((16..=20).contains(&first), "{first}");
+    go.store(true, std::sync::atomic::Ordering::SeqCst);
+    let then = widest(first);
+    assert!((36..=40).contains(&then), "{then}");
+}
+
+#[test]
+fn scripts_are_told_when_fonts_are_loading_and_when_they_have_loaded() {
+    let html = format!("<!DOCTYPE html><title>-</title><style>{}{} span {{ font: 10px web, stand-in }}</style><span id=t>ab</span><script>\
+        const log = [], f = document.fonts; f.onloading = e => log.push('loading ' + e.fontfaces.length); f.addEventListener('loadingdone', e => log.push('done ' + e.fontfaces[0].family));\
+        f.ready.then(x => log.push('ready ' + (x === f) + f.status + document.getElementById('t').offsetWidth))</script>", face("stand-in", &as_data(&wide_font(1000)), ""), face("web", "web.ttf", "font-display: swap"));
+    let (mut p, go) = held(&html);
+    assert!(p.until(|p| p.eval("log") == "loading 1"), "{}", p.eval("log"));
+    assert_eq!(p.eval("[f.status, [...f].map(x => x.family + ':' + x.status + ':' + x.display), f.check('10px web', 'a'), f.check('10px stand-in')]"), "loading,stand-in:loaded:auto,web:loading:swap,false,true");
+    go.store(true, std::sync::atomic::Ordering::SeqCst);
+    assert!(p.until(|p| p.eval("log.length") == "3"), "{}", p.eval("log"));
+    assert_eq!(p.eval("log.slice().sort()"), "done web,loading 1,ready trueloaded40");
+}
+
+#[test]
+fn scripts_make_fonts_of_their_own() {
+    let html = format!("<!DOCTYPE html><title>-</title><style>{} span {{ font: 10px mine, stand-in }}</style><span id=t>ab</span><script>(async () => {{\
+        const log = [], say = (...x) => log.push(x.join(' ')), w = () => document.getElementById('t').getBoundingClientRect().width;\
+        const a = new FontFace('mine', 'url({})', {{ display: 'swap', weight: '400' }});\
+        say(a.family, a.display, a.weight, a.status, w(), document.fonts.size, document.fonts.has(a));\
+        a.display = 'block'; say(a.display); document.fonts.add(a); say(document.fonts.size, document.fonts.has(a));\
+        const got = await a.load(); say(got === a, a.status, w(), document.fonts.check('10px mine'));\
+        say(document.fonts.delete(a), document.fonts.delete(a), w());\
+        const bytes = Uint8Array.from(atob('{}'), c => c.charCodeAt(0)), b = new FontFace('mine', bytes.buffer); say(b.status); document.fonts.add(b); say(w());\
+        await new FontFace('x', 'nonsense').load().catch(e => say(e.name)); await new FontFace('x', new ArrayBuffer(8)).loaded.catch(e => say(e.name));\
+        await new FontFace('x', 'url(data:font/ttf;base64,AAAA)').load().catch(e => say(e.name));\
+        const of = await document.fonts.load('10px stand-in'); say(of.length, of[0].status); await document.fonts.load('nonsense').catch(e => say(e.name));\
+        document.title = log.join('\\n') }})()</script>", face("stand-in", &as_data(&wide_font(1000)), "font-display: optional"), as_data(&wide_font(2000)), crate::socket::base64(&wide_font(3000)));
+    page_says(&html, "mine swap 400 unloaded 20 1 false\nblock\n2 true\ntrue loaded 40 true\ntrue false 20\nloaded\n60\nSyntaxError\nSyntaxError\nNetworkError\n1 loaded\nSyntaxError");
+}
+
+#[test]
 fn a_page_without_scripts_takes_input() {
     let mut p = Hands::on(FORM);
     assert!(!p.page.is_live());
@@ -901,7 +1085,7 @@ fn cookies_go_where_they_belong() {
 }
 
 /// A server that answers by looking at the whole request, and speaks WebSocket at `/ws`.
-fn talk(answer: fn(&str, &str) -> String) -> Url {
+pub(crate) fn talk(answer: fn(&str, &str) -> String) -> Url {
     use std::io::{Read, Write};
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
@@ -957,7 +1141,7 @@ fn talk(answer: fn(&str, &str) -> String) -> Url {
     Url::parse(&format!("http://127.0.0.1:{port}/")).unwrap()
 }
 
-fn reply(status: &str, headers: &str, body: &str) -> String {
+pub(crate) fn reply(status: &str, headers: &str, body: &str) -> String {
     format!("HTTP/1.1 {status}\r\n{headers}Content-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len())
 }
 
@@ -1338,7 +1522,7 @@ fn a_style_block_keeps_shorthands_and_longhands_in_step() {
     assert_eq!(p.eval("a.cssText"), "color: blue; margin-right: ; margin-bottom: ; margin-left: ; margin-top: 1px; background: url(\"a;b:c.png\");");
     assert_eq!(p.eval("[a.color, a.marginTop, a.marginLeft, a.margin, a.length, a.item(1)].join('|')"), "blue|1px|||6|margin-right");
     // A shorthand answers for its longhands, and comes apart when one of them is changed.
-    assert_eq!(p.eval("(() => { b.flex = '2 3'; return [b.flexGrow, b.flexShrink, b.flexBasis, b.length, b.item(2), b.cssText].join('|'); })()"), "2|3|0%|3|flex-basis|flex: 2 3;");
+    assert_eq!(p.eval("(() => { b.flex = '2 3'; return [b.flexGrow, b.flexShrink, b.flexBasis, b.length, b.item(2), b.cssText].join('|'); })()"), "2|3|0%|3|flex-basis|flex: 2 3 0%;");
     assert_eq!(p.eval("(() => { b.flexShrink = ''; return [b.flex, b.flexGrow, b.length, b.cssText].join('|'); })()"), "|2|2|flex-grow: 2; flex-basis: 0%;");
     assert_eq!(p.eval("(() => { b.flexShrink = '4'; b.marginTop = b.marginBottom = '1px'; b.marginLeft = b.marginRight = 'auto'; return [b.flex, b.margin, b.padding].join('|'); })()"), "2 4 0%|1px auto|");
     assert_eq!(p.eval("(() => { b.cssText = ''; b.flexFlow = 'wrap column'; b.flexDirection = 'row'; return b.cssText; })()"), "flex-wrap: wrap; flex-direction: row;");
@@ -1430,6 +1614,119 @@ fn told(b: &LBox, out: &mut String) {
         out.push(' ');
         told(c, out);
     }
+}
+
+/// The lines of a page set in letters that are half as wide as they are high, 20 pixels, in boxes 80 wide.
+#[test]
+fn lines_end_within_words_as_in_other_browsers() {
+    fn rows(b: &LBox, out: &mut Vec<String>) {
+        for l in &b.lines {
+            let mut s = String::new();
+            for f in &l.frags {
+                match &f.kind {
+                    FragKind::Text { text, .. } => s.push_str(text),
+                    FragKind::Atomic(a) if a.lines.is_empty() => s.push('#'),
+                    FragKind::Atomic(a) => rows(a, out),
+                    _ => {}
+                }
+            }
+            out.push(s.trim().replace('\u{AD}', "~"));
+        }
+        b.children.iter().for_each(|c| rows(c, out));
+    }
+    let lines = |style: &str, html: &str| {
+        let page = load(&format!("<style>@font-face {{ font-family: even; src: url({}) }} p {{ font: 20px/24px even; width: 80px; {style} }}</style><p>{html}</p>", crate::fontkit::even()));
+        let mut out = Vec::new();
+        rows(page.root.as_ref().unwrap(), &mut out);
+        out.join("|")
+    };
+    // What each says was compared with Chrome, with a font of the same kind.
+    for (style, html, want) in [
+        ("width: 70px", "one <b style='font-weight: 400'>two</b>, three", "one|two,|three"),
+        ("", "aa <b style='font-weight: 400'>bbbb</b>ccc dd", "aa|bbbbccc|dd"),
+        ("", "well-known fact", "well-|known|fact"),
+        ("", "aa <span style='white-space: nowrap'>bb cc dd</span> ee", "aa|bb cc dd|ee"),
+        ("white-space: nowrap", "aaaa bbbb-cccc", "aaaa bbbb-cccc"),
+        ("white-space: pre-wrap", "aaa  bbbb-cccc", "aaa|bbbb-|cccc"),
+        ("overflow-wrap: anywhere", "ab abcdefghijkl m", "ab|abcdefgh|ijkl m"),
+        ("word-wrap: break-word", "abcdefghijkl", "abcdefgh|ijkl"),
+        ("word-break: break-word", "abcdefghijkl", "abcdefgh|ijkl"),
+        ("word-break: break-all", "ab abcdefghijkl", "ab abcde|fghijkl"),
+        ("", "abcdefghijkl m", "abcdefghijkl|m"),
+        ("", "abcdef<wbr>ghi", "abcdef|ghi"),
+        ("", "<nobr>abcdef<wbr>ghi</nobr>", "abcdef|ghi"),
+        ("", "aaaa&shy;bbbb&shy;cc", "aaaa~|bbbb~cc"),
+        ("", "aa&shy;bb", "aa~bb"),
+        ("", "aa <span style='padding: 0 10px'>bbbb</span>", "aa|bbbb"),
+        ("", "aaaaaa <img style='width: 20px; height: 10px'>, b", "aaaaaa|#, b"),
+        ("", "aaaa(<b style='font-weight: 400'>bbbb</b>)", "aaaa(bbbb)"),
+        ("width: min-content", "well-known", "well-|known"),
+        ("width: min-content; overflow-wrap: anywhere", "ab", "a|b"),
+        ("width: min-content; overflow-wrap: break-word", "ab", "ab"),
+        ("width: min-content", "a <span style='white-space: nowrap'>b c</span>-d", "a|b c-|d"),
+    ] {
+        assert_eq!(lines(style, html), want, "{style} {html}");
+    }
+}
+
+/// Letters are 10 wide and lines 20 high here.
+#[test]
+fn boxes_out_of_the_flow_start_where_they_would_have_stood() {
+    let at = |style: &str, html: &str| {
+        let page = load(&format!("<style>@font-face {{ font-family: even; src: url({}) }} body {{ margin: 0 }} main {{ display: block; position: relative; width: 100px; font: 20px/20px even; {style} }} i {{ font-style: normal; position: absolute }}</style><main>{html}</main>", crate::fontkit::even()));
+        let b = find(page.root.as_ref().unwrap(), &page.dom, "x").unwrap();
+        (b.x, b.y, b.w)
+    };
+    // As in Chrome. What would have been a block is below the line, unless nothing is before it.
+    for (style, html, want) in [
+        ("", "aa<i id=x>x</i>", (20.0, 0.0, 10.0)),
+        ("", "aa<i id=x style='display: block'>x</i>", (0.0, 20.0, 10.0)),
+        ("", "aa<i id=x style='display: block'>x</i>bb", (0.0, 20.0, 10.0)),
+        ("", "<i id=x style='display: block'>x</i>aa", (0.0, 0.0, 10.0)),
+        ("text-align: right", "aa bb<i id=x>x</i>", (100.0, 0.0, 10.0)),
+        ("text-align: right", "aa<i id=x>x</i> bb", (70.0, 0.0, 10.0)),
+        ("text-align: center", "aa bb<i id=x>x</i> <br>cc", (75.0, 0.0, 10.0)),
+        ("text-align: center", "<i id=x>x</i>", (50.0, 0.0, 10.0)),
+        ("text-align: right", "<i id=x>x</i>", (100.0, 0.0, 10.0)),
+        ("direction: rtl", "aa<i id=x>x</i>", (70.0, 0.0, 10.0)),
+        ("text-indent: 10px", "<i id=x>x</i>", (10.0, 0.0, 20.0)),
+    ] {
+        let (x, y, w) = at(style, html);
+        // Its text is indented too, which is in its width.
+        assert_eq!((x, y, w), want, "{style} {html}");
+    }
+}
+
+#[test]
+fn overflow_on_the_body_is_about_the_window() {
+    for (css, cut) in [("body { overflow: hidden }", false), ("html { overflow: hidden }", false), ("html, body { overflow: hidden }", true)] {
+        let page = load(&format!("<style>html, body {{ height: 10px }} {css}</style><body id=b><p>text"));
+        let b = find(page.root.as_ref().unwrap(), &page.dom, "b").unwrap();
+        assert_eq!(b.style.overflow != css::Overflow::Visible, cut, "{css}");
+    }
+}
+
+/// A closed list is as wide as the widest of what is in it, with room for its arrow.
+#[test]
+fn a_list_has_room_for_each_of_its_options() {
+    let page = load(&format!("<style>@font-face {{ font-family: even; src: url({}) }} select {{ font: 20px/60px even }}</style><select id=a><option>i<option>four</select><select id=b><option label=label>i</select><select id=c style='appearance: none'><option>i</select><select id=d style='width: 50px'><option>four</select><select id=e><optgroup label=group><option>i</optgroup></select>", crate::fontkit::even()));
+    let wide = |id| {
+        let b = find(page.root.as_ref().unwrap(), &page.dom, id).unwrap();
+        (b.w + b.p[1] + b.p[3] + b.b[1] + b.b[3], b.h)
+    };
+    assert_eq!(["a", "b", "c", "d", "e"].map(wide), [(62.0, 20.0), (72.0, 20.0), (12.0, 20.0), (50.0, 20.0), (72.0, 20.0)]);
+}
+
+/// A word that is broken over two lines is still one word to who looks for it, or copies it.
+#[test]
+fn a_word_on_two_lines_is_one() {
+    let (mut fonts, mut net) = (Fonts::new(), Net::default());
+    let page = Page::from_html(&Url::parse("about:blank").unwrap(), "<p style='width: 1px'>well-known hy&shy;phen</p>", &mut net, &mut fonts, 800.0, 600.0);
+    let root = page.root.as_ref().unwrap();
+    let mut find = |s: &str| crate::layout::find_text(root, s, &mut fonts);
+    assert_eq!(find("well-known").len(), 1);
+    assert_eq!(find("hyphen")[0].len(), 2);
+    assert_eq!(crate::layout::picked_text(root, 0, 100).replace('\u{AD}', ""), "well-known hyphen");
 }
 
 fn tell(html: &str) -> String {
@@ -1689,6 +1986,49 @@ fn first_letters_and_first_lines_have_styles() {
 }
 
 #[test]
+fn an_object_shows_its_document_or_else_what_is_inside_it() {
+    // HTML, 4.8.7: what is inside is shown only where the address gives nothing that can be shown.
+    fn answer(_: &str, path: &str) -> String {
+        match path {
+            "/" => reply("200 OK", "Content-Type: text/html\r\n", "<!DOCTYPE html><style>body { margin: 0 } object { display: block; width: 100px; height: 50px } p { margin: 0; height: 50px; background: #f00 }</style>\
+                          <object data=/doc><p>x</p></object><object data=/none><p>x</p></object><a id=b href=/doc>b</a><a id=c href=/other>c</a>"),
+            "/doc" => reply("200 OK", "Content-Type: text/html\r\n", "<!DOCTYPE html><body style='background:#0f0'>"),
+            _ => reply("404 Not Found", "Content-Type: text/html\r\n", "<!DOCTYPE html><body style='background:#00f'>"),
+        }
+    }
+    let at = talk(answer);
+    let (mut net, mut fonts) = (Net::default(), Fonts::new());
+    let mut page = Page::load(&at, &mut net, &mut fonts, 400.0, 300.0);
+    page.layout(&mut net, &mut fonts, 400.0, 300.0);
+    let mut c = crate::paint::Canvas::new(400, 300);
+    page.paint(&mut c, &mut fonts, 0.0, 0.0);
+    let px = |x: usize, y: usize| c.px[y * 400 + x] & 0xFF_FFFF;
+    assert_eq!((px(80, 25), px(80, 75)), (0x00FF00, 0xFF0000));
+    // A picture sent with word that it is not there is one for an <img>, but not for an <object>.
+    fn pictures(_: &str, path: &str) -> String {
+        let svg = "<svg xmlns='http://www.w3.org/2000/svg' width='100' height='50'><rect width='100' height='50' fill='#00f'/></svg>";
+        match path {
+            "/" => reply("200 OK", "Content-Type: text/html\r\n", "<!DOCTYPE html><style>body { margin: 0 } object, img { display: block; width: 100px; height: 50px } p { margin: 0; height: 50px; background: #f00 }</style>\
+                          <object data=/there.svg><p>x</p></object><object data=/gone.svg><p>x</p></object><img src=/gone.svg>"),
+            "/there.svg" => reply("200 OK", "Content-Type: image/svg+xml\r\n", svg),
+            _ => reply("404 Not Found", "Content-Type: image/svg+xml\r\n", svg),
+        }
+    }
+    let mut other = Page::load(&talk(pictures), &mut net, &mut fonts, 400.0, 300.0);
+    other.layout(&mut net, &mut fonts, 400.0, 300.0);
+    let mut c = crate::paint::Canvas::new(400, 300);
+    other.paint(&mut c, &mut fonts, 0.0, 0.0);
+    assert_eq!([25, 75, 125].map(|y: usize| c.px[y * 400 + 80] & 0xFF_FFFF), [0x0000FF, 0xFF0000, 0x0000FF]);
+    // What a frame showed has been gone to.
+    let page = Page::load(&at, &mut net, &mut fonts, 400.0, 300.0);
+    let colour = |id: &str| {
+        let n = page.dom.by_name(Dom::ROOT, id, false).unwrap();
+        page.styles.as_ref().unwrap().styles[n].as_ref().unwrap().color
+    };
+    assert_eq!((colour("b"), colour("c")), (Color::rgb(0x55, 0x1A, 0x8B), Color::rgb(0, 0, 0xEE)));
+}
+
+#[test]
 fn links_gone_to_are_visited() {
     fn answer(_: &str, path: &str) -> String {
         match path {
@@ -1742,6 +2082,136 @@ fn the_wheel_is_told_to_scripts() {
     let (x, y) = p.middle("b");
     assert!(p.page.wheel(&mut p.net, &mut p.fonts, x, y, -50.0));
     assert_eq!(p.page.dom.text_content(p.page.dom.find_tag("title").unwrap()), format!("b -50 {x} true true"));
+}
+
+#[test]
+fn boxes_scroll_by_the_wheel_and_by_their_bars() {
+    let mut p = Hands::on("<!DOCTYPE html><title></title><style>body { margin: 0 } .s { width: 100px; height: 100px; overflow: auto } .t { height: 300px }</style>\
+        <div class=s id=out><div class=s id=in style='height:80px;width:80px'><div class=t id=t></div></div><div class=t></div></div><div style='height:2000px'></div>\
+        <script>for (const e of [document.getElementById('in'), out]) e.onscroll = (ev) => { document.title += e.id + e.scrollTop + (ev.isTrusted && !ev.bubbles ? ' ' : '?'); };</script>");
+    let at = |p: &Hands, id: &str| p.page.dom.scrolls.get(&p.id(id)).map_or(0.0, |s| s.1);
+    // The innermost box goes first, then the one around it, and then the window.
+    assert!(p.page.wheel(&mut p.net, &mut p.fonts, 20.0, 20.0, 150.0));
+    assert!(p.page.wheel(&mut p.net, &mut p.fonts, 20.0, 20.0, 150.0));
+    assert_eq!((at(&p, "in"), at(&p, "out")), (220.0, 0.0));
+    assert!(p.page.wheel(&mut p.net, &mut p.fonts, 20.0, 20.0, 30.0));
+    assert_eq!((at(&p, "in"), at(&p, "out")), (220.0, 30.0));
+    assert!(!p.page.wheel(&mut p.net, &mut p.fonts, 20.0, 300.0, 30.0));
+    // Where it shows is where it is, also after a new layout.
+    let top = |p: &Hands| find(p.page.root.as_ref().unwrap(), &p.page.dom, "t").unwrap().y;
+    assert_eq!(top(&p), -250.0);
+    p.page.root = None;
+    p.page.layout(&mut p.net, &mut p.fonts, 800.0, 600.0);
+    assert_eq!(top(&p), -250.0);
+    // The handle of the outer bar: 100 of 380 pixels, on a way of 100.
+    p.page.wheel(&mut p.net, &mut p.fonts, 20.0, 90.0, -30.0);
+    assert_eq!(at(&p, "out"), 0.0);
+    p.page.pointer_down(&mut p.net, &mut p.fonts, 95.0, 85.0, 1);
+    p.page.pointer_up(&mut p.net, &mut p.fonts, 95.0, 85.0, 1);
+    assert_eq!(at(&p, "out"), 90.0, "a press beside the handle goes on by a page");
+    p.page.scroll_part(&mut p.net, &mut p.fonts, p.page.dom.scrolls.keys().copied().find(|&n| p.page.dom.element(n).unwrap().id.as_deref() == Some("out")).unwrap(), (0.0, 28.0));
+    p.page.pointer_down(&mut p.net, &mut p.fonts, 95.0, 20.0, 1);
+    p.page.pointer_move(&mut p.net, &mut p.fonts, 95.0, 1000.0);
+    p.page.pointer_up(&mut p.net, &mut p.fonts, 95.0, 1000.0, 1);
+    assert_eq!(at(&p, "out"), 280.0);
+}
+
+#[test]
+fn lists_with_rows_are_chosen_from_in_the_page() {
+    let mut p = Hands::on("<!DOCTYPE html><title></title><style>select { font-size: 20px }</style>\
+        <select id=m multiple size=3 onchange='document.title += [...this.selectedOptions].map(o => o.id).join(\"\") + \" \"'><option id=a>a<option id=b>b<option id=c>c<option id=d disabled>d<option id=e>e</select>\
+        <select id=s size=2><option id=x>x<option id=y>y</select><p id=o></p><script>o.id = String(s.selectedIndex)</script>");
+    let title = |p: &Hands| p.page.dom.text_content(p.page.dom.find_tag("title").unwrap()).trim().to_string();
+    // Nothing is chosen where nobody did, and three rows of 25 pixels show.
+    let b = find(p.page.root.as_ref().unwrap(), &p.page.dom, "m").unwrap();
+    assert_eq!((b.h, b.port.unwrap().size.1), (75.0, 125.0));
+    let press = |p: &mut Hands, id: &str, mods: u32| {
+        p.page.input.mods = mods;
+        let (x, y) = p.middle(id);
+        p.page.pointer_down(&mut p.net, &mut p.fonts, x, y, 1);
+        p.page.pointer_up(&mut p.net, &mut p.fonts, x, y, 1);
+        p.page.layout(&mut p.net, &mut p.fonts, 800.0, 600.0);
+    };
+    press(&mut p, "a", 0);
+    press(&mut p, "c", crate::interact::CTRL);
+    press(&mut p, "c", crate::interact::CTRL);
+    press(&mut p, "b", 0);
+    p.page.wheel(&mut p.net, &mut p.fonts, 20.0, 30.0, 100.0);
+    press(&mut p, "e", crate::interact::SHIFT);
+    press(&mut p, "d", 0);
+    assert_eq!(title(&p), "aacabbce");
+    // The keys go over what is switched off, and what they come to is brought into view.
+    p.page.key(&mut p.net, &mut p.fonts, "Home", "", 0, true);
+    assert_eq!((title(&p).as_str(), p.page.dom.scrolls[&p.id("m")].1), ("aacabbcea", 0.0));
+    press(&mut p, "y", crate::interact::CTRL);
+    assert_eq!(crate::forms::value(&p.page.dom, p.id("s")), "y");
+}
+
+/// What Chrome says of the same page.
+#[test]
+fn sticky_boxes_are_held_at_every_edge() {
+    let p = Hands::on("<!DOCTYPE html><style>body { margin: 0; font: 16px/20px Arial } .s { width: 200px; height: 100px; overflow: auto; border: 3px solid; padding: 5px; scrollbar-width: none; position: relative } .w { height: 20px; width: 30px } .p { position: sticky }</style>\
+        <div class=s><div style='height:150px'></div><div class='w p' id=a style='bottom:4px'></div><div style='height:100px'></div></div>\
+        <div class=s><div style='width:500px;display:flex'><div style='width:250px;flex:none'></div><div class='w p' id=b style='right:6px'></div></div><div style='height:300px'></div></div>\
+        <div class=s><div style='width:500px;height:30px;border:2px solid;padding:3px'><div class='w p' id=c style='left:6px;margin:4px'></div></div><div style='height:300px'></div></div>\
+        <div class=s><div style='padding-top:140px;height:60px'><div class='w p' id=d style='bottom:0;top:0'></div></div><div style='height:300px'></div></div>\
+        <div class=s><div style='height:20px'></div><div style='height:90px'><div class='w p' id=e style='top:10%;margin-bottom:5px'></div></div><div style='height:300px'></div></div>\
+        <div class=s><div class=p id=f style='top:0;height:50px'><div class='w p' id=g style='top:10px;height:10px'></div></div><div style='height:400px'></div></div>\
+        <p id=o></p><script>const L = [], S = [...document.querySelectorAll('.s')], E = [...document.querySelectorAll('.p')];\
+        for (const at of [[0, 0], [0, 40], [60, 90], [260, 200], [400, 400]]) { for (const s of S) s.scrollTo(...at); L.push(E.map(e => { const r = e.getBoundingClientRect(), q = e.closest('.s').getBoundingClientRect(); return e.id + (r.x - q.x) + ',' + (r.y - q.y); }).join(' ')); }\
+        o.id = L.join('; ')</script>");
+    p.id("a8,84 b172,8 c17,17 d8,148 e8,28 f8,8 g8,18; a8,84 b172,-32 c17,-23 d8,108 e8,18 f8,8 g8,18; a8,68 b172,-82 c14,-73 d8,58 e8,3 f8,8 g8,18; \
+        a8,-12 b-2,-192 c14,-183 d8,-12 e8,-107 f8,8 g8,18; a8,-12 b-42,-212 c14,-223 d8,-212 e8,-217 f8,8 g8,18");
+}
+
+/// What Chrome says of the same page: scripts find the window scrolled at once, and as far as it goes.
+#[test]
+fn scripts_scroll_the_window() {
+    let p = Hands::on("<!DOCTYPE html><style>body { margin: 0 }</style><div style='height:1200px'></div><div style='height:800px'><div style='height:60px'></div><i id=a style='display:block;position:sticky;bottom:4px;height:20px'></i><i id=b style='display:block;position:sticky;top:10px;height:20px'></i></div>\
+        <p id=o style='margin:0'></p><script>const L = []; for (const y of [0, 900, 1600, 1e9]) { scrollTo(0, y); L.push([scrollY, a.getBoundingClientRect().y, b.getBoundingClientRect().y, b.offsetTop].join(' ')); }\
+        scrollBy(0, -400); scrollTo({ left: 5 }); L.push(document.documentElement.scrollTop); o.id = L.join(', ')</script>");
+    p.id("0 1200 1280 1280, 900 360 380 1280, 1400 -140 10 1410, 1400 -140 10 1410, 1000");
+}
+
+/// What Chrome says of the same page.
+#[test]
+fn text_in_monospace_alone_is_smaller() {
+    let p = Hands::on("<!DOCTYPE html><style>div{font-size:40px}.mm{font-family:monospace,monospace}.k{font-size:large}.e{font-size:.5em}</style>\
+        <div><code>x</code><code class=k>x</code><code class=e>x</code></div><code>x</code><code class=mm>x</code><code class=k>x</code><code class=e>x<span style='font-family:Arial'>x</span></code>\
+        <pre>x<code>x</code><b style='font-family:serif'>x</b></pre><code style='font-size:1em'>x</code><code style='font-size:1rem'>x</code><h2><code>x</code></h2><p id=o></p>\
+        <script>o.id = [...document.querySelectorAll('code, span, pre, b')].map(e => parseFloat(getComputedStyle(e).fontSize)).join(' ')</script>");
+    p.id("40 16 20 13 16 16 6.5 8 13 13 16 13 16 19.5");
+}
+
+/// What Chrome says of the same page.
+#[test]
+fn boxes_in_a_grid_are_not_stretched_beyond_their_limits() {
+    let p = Hands::on("<!DOCTYPE html><style>section { display: grid; grid-template-columns: 100px 100px } i { display: block; height: 300px }</style>\
+        <section><div style='max-height: 50px; overflow: auto'><i></i></div><div style='height: 80px'></div></section>\
+        <section><div style='max-height: 50%; overflow: auto'><i></i></div><div style='height: 80px'></div></section>\
+        <section><div style='min-height: 90px'></div><div style='height: 80px'></div></section><p id=o></p>\
+        <script>o.id = [...document.querySelectorAll('div:first-child')].map(e => e.offsetHeight).join(' ')</script>");
+    p.id("50 150 90");
+}
+
+/// What Chrome says of the same page.
+#[test]
+fn scripts_scroll_boxes() {
+    let p = Hands::on("<!DOCTYPE html><title></title><style>body { margin: 0 } .s { width: 100px; height: 50px; overflow: auto } .t { height: 200px; width: 30px } .a { position: absolute; left: 150px; top: 120px; width: 10px; height: 10px }</style>\
+        <div class=s id=a><div class=t></div></div><div class=s id=b style='padding:5px;border:2px solid'><div class=t style='width:300px;margin:7px'></div></div>\
+        <div class=s id=c><div class=a></div></div><div class=s id=d style='position:relative'><div class=a></div></div><div class=s id=f style='overflow:clip'><div class=t></div></div>\
+        <div class=s id=j><div style='height:30px'></div><div style='height:150px'><div id=k style='position:sticky;top:4px;height:10px'></div></div><div style='height:100px'></div></div>\
+        <div class=s id=n><div class=s id=m style='height:80px'><div class=t id=l></div></div></div>\
+        <script>const out = [], say = (...v) => out.push(v.join(' ')), y = (e) => e.getBoundingClientRect().y;\
+        for (const e of [a, b, c, d, f]) { say(e.id, e.scrollWidth, e.scrollHeight); e.scrollTop = 20; e.scrollLeft = 1000; say(e.scrollTop, e.scrollLeft); }\
+        say(getComputedStyle(f).overflow); a.style.overflowX = 'hidden'; say(getComputedStyle(a).overflow); a.style.overflow = 'visible clip'; say(getComputedStyle(a).overflow, a.scrollTop); a.style.overflow = '';\
+        for (const to of [20, 60, 500, 0]) { j.scrollTop = to; say(j.scrollTop, y(k) - y(j), k.offsetTop - j.offsetTop); }\
+        l.scrollIntoView({ block: 'end' }); say(n.scrollTop, m.scrollTop); a.scrollTo(0, 30); a.scrollBy({ top: 5 }); say(a.scrollTop); a.style.height = '195px'; say(a.scrollTop);\
+        say(document.elementFromPoint(20, 100).className, document.elementFromPoint(20, 590).localName);\
+        document.title = out.join(', ');</script>");
+    assert_eq!(p.page.dom.text_content(p.page.dom.find_tag("title").unwrap()),
+        "a 100 200, 20 0, b 324 224, 20 214, c 100 50, 0 0, d 160 130, 20 60, f 100 200, 0 0, clip, hidden auto, visible clip 0, \
+         20 10 30, 60 4 64, 230 -60 170, 0 30 30, 30 120, 35, 5, t html");
 }
 
 #[test]
@@ -2116,7 +2586,7 @@ fn the_menus_hold_what_can_be_done() {
     for (i, a) in all.iter().enumerate() {
         assert!(!all[..i].contains(a), "{a:?} is there twice");
         assert!(!a.label(&st).is_empty());
-        assert!(matches!(a, Act::About | Act::Port) || !a.keys().is_empty(), "{a:?} has no key");
+        assert!(matches!(a, Act::About | Act::Port | Act::Keep | Act::Apps) || !a.keys().is_empty(), "{a:?} has no key");
         // (What opens a list beside the menu has a mark for that where the others name their keys.)
         assert!(a.keys().is_empty() || a.sub() || all[..i].iter().all(|b| b.keys() != a.keys()), "{} is the key of two entries", a.keys());
     }
@@ -2154,7 +2624,7 @@ fn the_menus_hold_what_can_be_done() {
     // Letters: with Alt for a menu, and in an open menu for its entries.
     assert_eq!((menu::lettered("f"), menu::lettered("E"), menu::lettered("s"), menu::lettered("h"), menu::lettered("z"), menu::lettered("fe")), (Some(0), Some(1), Some(3), Some(5), None, None));
     assert_eq!(menu::beginning(BAR[0].rows, &st, "n"), [0, 1, 2]);
-    assert_eq!(menu::beginning(BAR[0].rows, &st, "Q"), [7]);
+    assert_eq!(menu::beginning(BAR[0].rows, &st, "Q"), [10]);
     assert_eq!(menu::beginning(history, &st, "b"), [] as [usize; 0]);
 
     // Where things are. Text is taken to be 7 pixels a letter.
@@ -2426,4 +2896,50 @@ fn the_menus_answer_the_mouse_and_the_keyboard() {
     assert_eq!(w.address("example.org", &[Edit::SelectAll]), ("example.org".to_string(), true));
     assert_eq!(w.address("example.org", &[Edit::Copy, Edit::Paste, Edit::SelectAll, Edit::Cut, Edit::Paste, Edit::Paste]).0, "example.orgexample.orgexample.orgexample.org");
     assert!(w.state().copy && w.state().cut && w.state().paste);
+}
+
+#[test]
+fn xml_from_a_server_is_read_as_its_type_says_and_brings_nothing_in() {
+    static ASKED: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+    fn answer(_: &str, path: &str) -> String {
+        ASKED.lock().unwrap().push(path.to_string());
+        let hostile = "<!DOCTYPE r SYSTEM 'evil.dtd' [<!ENTITY e SYSTEM 'evil.ent'><!ENTITY % p SYSTEM 'evil.pe'>%p;]>";
+        match path {
+            "/" => reply("200 OK", "Content-Type: application/xhtml+xml\r\n", "<?xml version='1.0'?><?xml-stylesheet href='look.css'?><!DOCTYPE html PUBLIC '-//W3C//DTD XHTML 1.0 Strict//EN' 'evil.dtd'>\
+                <html xmlns='http://www.w3.org/1999/xhtml'><head><title>&eacute;</title></head><body><p>x</p><iframe src='frame.xml'/>\
+                <script><![CDATA[addEventListener('load', () => { const d = document.querySelector('iframe').contentDocument;\
+                const get = (u) => { const x = new XMLHttpRequest(); x.open('GET', u, false); x.send(); return x.responseXML && new XMLSerializer().serializeToString(x.responseXML.documentElement) + x.responseXML.URL.replace(/.*[/]/, ' ') + x.responseXML.characterSet; };\
+                document.title += [d.contentType, d.documentElement.localName, d.documentElement.textContent, get('data.xml'), get('bad.xml'), get('latin.xml'), get('page.html'), getComputedStyle(document.querySelector('p')).color].join('|'); })]]></script></body></html>"),
+            "/look.css" => reply("200 OK", "Content-Type: text/css\r\n", "p { color: rgb(1, 2, 3) } P { color: red }"),
+            "/frame.xml" => reply("200 OK", "Content-Type: application/atom+xml\r\n", &format!("{hostile}<r>[&e;]</r>")),
+            "/data.xml" => reply("200 OK", "Content-Type: text/xml\r\n", &format!("{hostile}<r><a/>&e;</r>")),
+            "/bad.xml" => reply("200 OK", "Content-Type: text/xml\r\n", "<r><a></r>"),
+            "/latin.xml" => reply("200 OK", "Content-Type: text/xml; charset=windows-1251\r\n", "<r>1</r>"),
+            "/page.html" => reply("200 OK", "Content-Type: text/html\r\n", "<p>x</p>"),
+            _ => reply("200 OK", "Content-Type: text/plain\r\n", "stolen"),
+        }
+    }
+    let mut p = Hands::at(talk(answer));
+    let title = |p: &Hands| p.page.dom.text_content(p.page.dom.find_tag("title").unwrap());
+    for _ in 0..600 {
+        p.page.pump(&mut p.net, &mut p.fonts, 0.0, 800.0, 600.0);
+        if title(&p).contains('|') {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    assert_eq!(title(&p), "\u{e9}application/atom+xml|r|[]|<r><a/></r> data.xmlUTF-8||<r>1</r> latin.xmlwindows-1251||rgb(1, 2, 3)");
+    let asked = ASKED.lock().unwrap();
+    assert!(!asked.iter().any(|p| p.contains("evil")), "{asked:?}");
+}
+
+#[test]
+fn the_box_that_says_what_is_wrong_is_painted_in_its_colour() {
+    let (mut net, mut fonts) = (Net::default(), Fonts::new());
+    let url = Url::parse("https://site.example/a.xml").unwrap();
+    let mut page = Page::build_with(&url, || crate::xmldoc::page(b"<a><b></a>", "text/xml"), &mut net, &mut fonts, 800.0, 600.0, false);
+    let mut c = crate::paint::Canvas::new(800, 600);
+    page.paint(&mut c, &mut fonts, 0.0, 0.0);
+    // In the box, near its corner, and outside of it.
+    assert_eq!((c.px[22 * 800 + 700] & 0xFF_FFFF, c.px[400 * 800 + 400] & 0xFF_FFFF), (0xFFDDDD, 0xFFFFFF));
 }

@@ -177,7 +177,7 @@ pub fn from_html(text: &str) -> Option<Read> {
             "a" => {
                 let (title, end) = text_to("</a>");
                 rest = &after[end..];
-                if let Some(url) = attr(tag, "href").filter(|u| !u.is_empty() && !u.starts_with("place:") && !u.starts_with("javascript:") && url::Url::parse(u).is_ok()) {
+                if let Some(url) = attr(tag, "href").filter(|u| !u.is_empty() && !u.starts_with("place:") && super::store::may_mark(u)) {
                     if let Some(icon) = attr(tag, "icon").filter(|i| i.starts_with("data:image/")) {
                         read.icons.push((url.clone(), icon));
                     }
@@ -246,7 +246,7 @@ pub fn from_chrome(json: &str) -> Option<Read> {
         let title = v["name"].as_str().unwrap_or("").to_string();
         match v["type"].as_str()? {
             "url" => {
-                let url = v["url"].as_str().filter(|u| url::Url::parse(u).is_ok() && !u.starts_with("javascript:"))?;
+                let url = v["url"].as_str().filter(|u| super::store::may_mark(u))?;
                 Some(Node { id: 0, title, url: Some(url.to_string()), added, kids: Vec::new() })
             }
             "folder" => Some(Node { id: 0, title, url: None, added, kids: v["children"].as_array()?.iter().filter_map(node).collect() }),
@@ -337,7 +337,7 @@ pub fn from_firefox_json(json: &str) -> Option<Read> {
         let title = v["title"].as_str().unwrap_or("").to_string();
         match v["type"].as_str()? {
             "text/x-moz-place" => {
-                let url = v["uri"].as_str().filter(|u| !u.starts_with("place:") && !u.starts_with("javascript:") && url::Url::parse(u).is_ok())?;
+                let url = v["uri"].as_str().filter(|u| !u.starts_with("place:") && super::store::may_mark(u))?;
                 Some(Node { id: 0, title, url: Some(url.to_string()), added, kids: Vec::new() })
             }
             "text/x-moz-place-container" => Some(Node { id: 0, title, url: None, added, kids: v["children"].as_array().map(|c| c.iter().filter_map(node).collect()).unwrap_or_default() }),

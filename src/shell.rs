@@ -59,6 +59,7 @@ fn edge_at(x: f32, y: f32, w: f32, h: f32, reach: f32) -> Option<u8> {
     })
 }
 
+mod apps;
 mod bar;
 mod dev;
 mod omnibox;
@@ -94,6 +95,10 @@ enum Hit {
     Address,
     /// The mark at the end of the address field: is this page one to come back to?
     Mark,
+    /// The mark that says the site can be kept as an app.
+    Keep,
+    /// The menu of an app's window.
+    AppMenu,
     /// How much the page is enlarged, shown in the address field while it is.
     Zoom,
     /// A title of the menu bar.
@@ -169,13 +174,15 @@ struct Tab {
     editable: Editable,
     /// The developer tools, while they show.
     dev: Option<Box<dev::Panel>>,
+    /// The page can be kept as an app.
+    offer: Option<Rc<crate::apps::Offer>>,
 }
 
 impl Tab {
     fn new(wake: &Wake) -> Tab {
         let wake = wake.clone();
         Tab { remote: crate::tabhost::spawn(move || wake()), loading: None, load_id: 0, frame: None, title: String::new(), url: None, height: 0.0, link: None, scroll: 0.0, sent: (0.0, 0.0, 0.0, 0.0),
-            zoom: 1.0, history: Vec::new(), hist_pos: 0, find: None, found: (0, 0), marked: false, reader: false, editable: Editable::default(), dev: None }
+            zoom: 1.0, history: Vec::new(), hist_pos: 0, find: None, found: (0, 0), marked: false, reader: false, editable: Editable::default(), dev: None, offer: None }
     }
 }
 
@@ -227,6 +234,15 @@ struct App {
     files: (std::sync::mpsc::Sender<Chosen>, std::sync::mpsc::Receiver<Chosen>),
     /// The bookmarks bar, the lists and the bubble of the places, and the editing of the address.
     places: bar::Places,
+    /// The app whose window this is.
+    app: Option<crate::apps::App>,
+    /// The user is being asked whether to keep a site as an app.
+    asking: Option<apps::Asking>,
+    /// What would have been started, and where apps are kept.
+    #[cfg(test)]
+    launched: Vec<String>,
+    #[cfg(test)]
+    home: Option<std::path::PathBuf>,
 }
 
 // ---------------------------------------------------------------- drawing helpers
@@ -305,7 +321,7 @@ fn site_color(host: &str) -> Color {
 
 impl App {
     fn chrome(&self) -> f32 {
-        ((menu::BAR_H + TABS_H + TOOL_H + self.bar_h()) * self.scale).round()
+        ((apps::chrome_h(self.app.is_some()) + self.bar_h()) * self.scale).round()
     }
 
     fn viewport(&self) -> (f32, f32) {
@@ -398,10 +414,14 @@ impl App {
             zoom: tab.zoom,
             link: self.spot_link.is_some(),
             bar: self.places.shown,
+            app: tab.offer.is_some(),
         }
     }
 
     fn open_menu(&mut self, i: usize, first: bool) {
+        if self.app.is_some() {
+            return self.open_app_menu();
+        }
         let x = self.titles()[i].0;
         self.spot_link = None;
         self.menu = Some(Open { bar: Some(i), rows: menu::BAR[i].rows.to_vec(), at: None, corner: (x, (menu::BAR_H * self.scale).round()), page: false });
@@ -570,6 +590,9 @@ impl App {
     /// Do what a menu entry, or the key named beside it, stands for. Answers whether the
     /// window is to close.
     fn run(&mut self, act: Act) -> bool {
+        if let Some(quit) = self.app_run(act) {
+            return quit;
+        }
         match act {
             Act::NewTab => self.new_tab(),
             Act::NewWindow => new_window(crate::ext::private()),
@@ -608,6 +631,7 @@ impl App {
                     crate::interact::copy(&mut self.clip, url.as_str());
                 }
             }
+            Act::Keep | Act::Apps | Act::CopyAddress | Act::InBrowser | Act::RemoveApp => {}
         }
         false
     }
@@ -695,6 +719,9 @@ impl App {
         if y >= self.chrome() {
             return Hit::Page;
         }
+        if self.app.is_some() {
+            return self.app_hit(x);
+        }
         let empty = if OWN_FRAME { Hit::Drag } else { Hit::None };
         if y < menu::BAR_H * s {
             if OWN_FRAME && x >= self.canvas.w as f32 - 3.0 * WIN_W * s {
@@ -733,6 +760,8 @@ impl App {
                 Hit::Mark
             } else if x > f.2 - 86.0 * s && x <= f.2 - 36.0 * s && !self.editing && (tab.zoom - 1.0).abs() > 0.001 {
                 Hit::Zoom
+            } else if self.on_keep(x) {
+                Hit::Keep
             } else {
                 Hit::Address
             }
@@ -753,7 +782,7 @@ impl App {
         self.hint = None;
         let title = self.tabs[self.active].title.clone();
         if let Some(w) = &self.window {
-            w.set_title(&window_title(&title));
+            w.set_title(&self.title(&title));
         }
     }
 
@@ -825,6 +854,11 @@ impl App {
                 tab.scroll = 0.0;
                 tab.sent.0 = 0.0;
                 tab.reader = false;
+                tab.offer = None;
+                if active {
+                    self.asking = None;
+                }
+                let tab = &mut self.tabs[i];
                 if self.live {
                     if push {
                         bar::visited(&mut self.places, i, id, &url);
@@ -876,10 +910,13 @@ impl App {
                 if active {
                     let title = self.tabs[i].title.clone();
                     if let Some(w) = &self.window {
-                        w.set_title(&window_title(&title));
+                        w.set_title(&self.title(&title));
                     }
                 }
             }
+            Note::App(offer) => self.tabs[i].offer = Some(Rc::from(offer)),
+            Note::AskApp => self.page_asks(i),
+            Note::OpenTab(url) if self.app.is_some() => self.in_browser(&url),
             Note::OpenTab(url) => {
                 self.tabs.push(Tab::new(&self.wake));
                 let k = self.tabs.len() - 1;
@@ -900,6 +937,7 @@ impl App {
                     self.status = link;
                 }
             }
+            Note::Navigate(url) if self.leaves(&url) => {}
             Note::Navigate(url) => self.load_tab(i, url, true),
             Note::History(d) => self.go_tab(i, d as isize),
             Note::ScrollTo(y) => {
@@ -1067,6 +1105,9 @@ impl App {
 
     /// Open one of the browser's own pages in a tab of its own.
     fn open(&mut self, address: &str) {
+        if self.app.is_some() {
+            return;
+        }
         self.new_tab();
         self.load(Url::parse(address).unwrap(), true);
     }
@@ -1082,6 +1123,9 @@ impl App {
     }
 
     fn focus_address(&mut self) {
+        if self.app.is_some() {
+            return;
+        }
         self.editing = true;
         self.selected = !self.address.is_empty();
         self.redraw();
@@ -1194,6 +1238,11 @@ impl App {
             let old = c.set_clip(0.0, by0, bx1 - 8.0 * s, h as f32);
             c.text(&mut self.fonts, self.ui_font, size_px, 10.0 * s, h as f32 - 8.0 * s, &status, Color::rgb(232, 233, 238), 0.0);
             c.restore_clip(old);
+        }
+
+        if self.app.is_some() {
+            self.app_bar_draw();
+            return self.draw_over(vw, h, top);
         }
 
         // Tab strip.
@@ -1327,7 +1376,7 @@ impl App {
         };
         let (xs, cy, r) = self.buttons();
         let (fx0, fy0, fx1, fy1) = self.field();
-        let hover = self.hover;
+        let (hover, keep_w) = (self.hover, self.keep_w());
         let c = &mut self.canvas;
         c.fill_rect(0.0, tabs_h, vw, top, PAPER);
         c.fill_rect(0.0, top - 1.0, vw, top, RULE);
@@ -1407,7 +1456,7 @@ impl App {
             if tab.reader {
                 let size_px = 11.5 * s;
                 let lw = self.fonts.measure(self.ui_bold, size_px, "Reader");
-                let x1 = fx1 - if (tab.zoom - 1.0).abs() > 0.001 { 92.0 } else { 36.0 } * s;
+                let x1 = fx1 - if (tab.zoom - 1.0).abs() > 0.001 { 92.0 } else { 36.0 } * s - keep_w;
                 rrect(c, x1 - lw - 16.0 * s, mid - 10.0 * s, x1, mid + 10.0 * s, 10.0 * s, EMBER_TINT);
                 c.text(&mut self.fonts, self.ui_bold, size_px, x1 - lw - 8.0 * s, mid + size_px * 0.36, "Reader", TEXT, 0.0);
             }
@@ -1423,6 +1472,13 @@ impl App {
             c.text(&mut self.fonts, self.ui_bold, size_px, (x0 + x1 - lw) / 2.0, mid + size_px * 0.36, &label, TEXT, 0.0);
         }
 
+        self.draw_over(vw, h, top);
+    }
+
+    /// What lies over the page, whatever is above it: what is on its way, the find bar and the menu.
+    fn draw_over(&mut self, vw: f32, h: u32, top: f32) {
+        let s = self.scale;
+        let c = &mut self.canvas;
         // A page on its way: a bar that sweeps along the bottom edge of the toolbar, and what we wait for.
         if let Some(l) = &self.tabs[self.active].loading {
             let t = l.since.elapsed().as_secs_f32();
@@ -1471,6 +1527,7 @@ impl App {
         }
         self.dev_draw();
         self.places_draw();
+        self.apps_draw();
 
         // The open menu, over everything.
         if let Some(p) = self.panel() {
@@ -1563,6 +1620,9 @@ fn choose_file() -> Chosen {
 impl App {
     /// Anything but a key.
     fn event(&mut self, event: WindowEvent) -> bool {
+        if self.ask_event(&event) {
+            return false;
+        }
         // The developer tools see what happens first, and keep what is theirs.
         if self.dev_event(&event) {
             return false;
@@ -1587,15 +1647,20 @@ impl App {
             WindowEvent::MouseWheel { delta, .. } => {
                 self.alt_alone = false;
                 self.close_menu();
-                let dy = match delta {
-                    MouseScrollDelta::LineDelta(_, y) => -y * 100.0,
-                    MouseScrollDelta::PixelDelta(p) => -p.y as f32,
+                let (dx, dy) = match delta {
+                    MouseScrollDelta::LineDelta(x, y) => (-x * 100.0, -y * 100.0),
+                    MouseScrollDelta::PixelDelta(p) => (-p.x as f32, -p.y as f32),
                 };
                 if self.mods.control_key() {
                     self.zoom(if dy < 0.0 { 1 } else { -1 });
                 } else if self.hover == Hit::Page {
                     let at = self.on_page();
-                    self.tabs[self.active].remote.send(Cmd::Wheel(at.0, at.1, dy));
+                    if dx != 0.0 {
+                        self.tabs[self.active].remote.send(Cmd::WheelAcross(at.0, at.1, dx));
+                    }
+                    if dy != 0.0 {
+                        self.tabs[self.active].remote.send(Cmd::Wheel(at.0, at.1, dy));
+                    }
                 } else {
                     self.scroll_by(dy);
                 }
@@ -1652,6 +1717,8 @@ impl App {
                 let hit = self.hit(self.cursor.0, self.cursor.1);
                 match (button, hit) {
                     (MouseButton::Left, Hit::Menu(i)) => self.open_menu(i, false),
+                    (MouseButton::Left, Hit::AppMenu) => self.open_app_menu(),
+                    (MouseButton::Left, Hit::Keep) => return self.run(Act::Keep),
                     (MouseButton::Left, Hit::Win(2)) => return true,
                     (MouseButton::Left, Hit::Win(k)) => {
                         if let Some(w) = &self.window {
@@ -1742,7 +1809,7 @@ impl App {
 
     /// A key went down (which types `text`) or came up.
     fn key_event(&mut self, key: &Key, text: Option<&str>, pressed: bool, repeat: bool) -> bool {
-        if self.dev_keys(key, text, pressed) {
+        if self.ask_key(key, pressed, repeat) || self.dev_keys(key, text, pressed) {
             return false;
         }
         if let Some(quit) = self.places_keys(key, text, pressed) {
@@ -1872,9 +1939,9 @@ impl ApplicationHandler for App {
         }
         let attrs = Window::default_attributes()
             .with_decorations(!OWN_FRAME)
-            .with_title(window_title(""))
-            .with_window_icon(crate::brand::icon().and_then(|(w, h, rgba)| winit::window::Icon::from_rgba(rgba, w, h).ok()))
-            .with_inner_size(LogicalSize::new(self.size.0, self.size.1 + (menu::BAR_H + TABS_H + TOOL_H) as u32))
+            .with_title(self.title(""))
+            .with_window_icon(crate::apps::icon().or_else(crate::brand::icon).and_then(|(w, h, rgba)| winit::window::Icon::from_rgba(rgba, w, h).ok()))
+            .with_inner_size(LogicalSize::new(self.size.0, self.size.1 + apps::chrome_h(self.app.is_some()) as u32))
             .with_min_inner_size(LogicalSize::new(420, 260));
         // Without a bar of the system's, the window still casts its shadow.
         #[cfg(windows)]
@@ -2014,10 +2081,17 @@ fn new_app(url: Url, size: (u32, u32), wake: Wake, live: bool) -> App {
         choosing: false,
         files: std::sync::mpsc::channel(),
         places: bar::Places::new(),
+        app: crate::apps::open().cloned(),
+        asking: None,
+        #[cfg(test)]
+        launched: Vec::new(),
+        #[cfg(test)]
+        home: None,
     }
 }
 
 pub fn run(url: Url, size: (u32, u32), zoom: f32) {
+    crate::apps::WINDOW.store(true, std::sync::atomic::Ordering::Relaxed);
     let event_loop = EventLoop::<()>::with_user_event().build().expect("failed to create event loop");
     let proxy = event_loop.create_proxy();
     let wake: Wake = std::sync::Arc::new(move || {
@@ -2039,7 +2113,7 @@ pub fn snapshot(urls: &[Url], size: (u32, u32), scale: f32, zoom: f32, open: Opt
     let mut app = new_app(urls[0].clone(), size, std::sync::Arc::new(|| {}), false);
     app.scale = scale;
     app.tabs[0].zoom = zoom;
-    let (w, h) = (size.0, size.1 + ((menu::BAR_H + TABS_H + TOOL_H) * scale) as u32);
+    let (w, h) = (size.0, size.1 + (apps::chrome_h(app.app.is_some()) * scale) as u32);
     app.canvas = Canvas::new(w as usize, h as usize);
     for (i, u) in urls.iter().enumerate() {
         if i > 0 {
