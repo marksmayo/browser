@@ -58,7 +58,7 @@ These are results of the work below, so they have no size of their own except wh
 |---|---|---|---|:---:|
 | 1.1 | Acid1 | about 99% pixel match with Chrome | Text anti-aliasing; check sub-pixel glyph positioning | S |
 | 1.2 | Acid2 | about 99.9% pixel match | As for Acid1 | – |
-| 1.3 | Acid3 | 99/100 on the score; 100 until `f793831` | The lost point is test 35, which wants the root element not to match `:first-child` (Selectors 3). Selectors 4 and the Web Platform Tests want it to match, and Chrome, Edge and Firefox fail test 35 the same way. The finished page is to be compared with its reference pixel by pixel | S |
+| 1.3 | Acid3 | 99/100 on the score; 100 until `f793831` | The lost point is test 35, which wants the root element not to match `:first-child` (Selectors 3). Selectors 4 and the Web Platform Tests want it to match, and Chrome, Edge and Firefox fail test 35 the same way. The finished page has nothing red on it; it is still to be compared with its reference pixel by pixel | S |
 | 1.4 | HTML5test | 328 of 555 | Almost everything below feeds this: media, input types, service workers, WebRTC, WebGL | – |
 | 1.5 | Medal table | Fifth of six | Every feature event where we hold silver or nothing is in section 3 or 4. No result yet in JetStream, MotionMark, Kraken, badssl.com and the WebRTC subset | – |
 | 1.6 | Fastest | Ahead on launch, start-up, memory and install size | Keep it true as features land; JavaScript computation is behind (3.8, 3.9) | – |

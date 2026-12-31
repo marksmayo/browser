@@ -26,6 +26,8 @@ pub struct Image {
     pub inline_svg: bool,
     /// May scripts see its pixels? Not those of pictures from elsewhere.
     pub open: bool,
+    /// Sent with word that there is no such thing: an `<img>` shows it all the same, an `<object>` does not.
+    pub refused: bool,
     /// What a moving picture shows after this, its first frame.
     pub film: Option<Film>,
 }
@@ -40,7 +42,7 @@ pub struct Film {
 
 impl Image {
     pub fn new(w: u32, h: u32, rgba: Vec<u8>) -> Image {
-        Image { w, h, rgba, mips: std::cell::OnceCell::new(), density: 1.0, inline_svg: false, open: true, film: None }
+        Image { w, h, rgba, mips: std::cell::OnceCell::new(), density: 1.0, inline_svg: false, open: true, refused: false, film: None }
     }
 
     /// Where a moving picture is at a time: how far into a run, and whether it has stopped.
@@ -1118,7 +1120,7 @@ impl<'a> Builder<'a> {
                 let mut b = match tag {
                     "br" => return vec![LBox::new(st, Some(node), Kind::Br)],
                     "img" => LBox::new(st, Some(node), Kind::Replaced(Replaced::Image(self.images.get(&node).cloned()))),
-                    "object" if self.images.contains_key(&node) => {
+                    "object" if self.images.get(&node).is_some_and(|i| !i.refused) => {
                         LBox::new(st, Some(node), Kind::Replaced(Replaced::Image(self.images.get(&node).cloned())))
                     }
                     "object" if dom.frames.iter().any(|(d, &el)| el == node && dom.held.contains(d)) => LBox::new(st, Some(node), Kind::Replaced(Replaced::Empty)),

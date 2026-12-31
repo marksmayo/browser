@@ -1707,6 +1707,21 @@ fn an_object_shows_its_document_or_else_what_is_inside_it() {
     page.paint(&mut c, &mut fonts, 0.0, 0.0);
     let px = |x: usize, y: usize| c.px[y * 400 + x] & 0xFF_FFFF;
     assert_eq!((px(80, 25), px(80, 75)), (0x00FF00, 0xFF0000));
+    // A picture sent with word that it is not there is one for an <img>, but not for an <object>.
+    fn pictures(_: &str, path: &str) -> String {
+        let svg = "<svg xmlns='http://www.w3.org/2000/svg' width='100' height='50'><rect width='100' height='50' fill='#00f'/></svg>";
+        match path {
+            "/" => reply("200 OK", "Content-Type: text/html\r\n", "<!DOCTYPE html><style>body { margin: 0 } object, img { display: block; width: 100px; height: 50px } p { margin: 0; height: 50px; background: #f00 }</style>\
+                          <object data=/there.svg><p>x</p></object><object data=/gone.svg><p>x</p></object><img src=/gone.svg>"),
+            "/there.svg" => reply("200 OK", "Content-Type: image/svg+xml\r\n", svg),
+            _ => reply("404 Not Found", "Content-Type: image/svg+xml\r\n", svg),
+        }
+    }
+    let mut other = Page::load(&talk(pictures), &mut net, &mut fonts, 400.0, 300.0);
+    other.layout(&mut net, &mut fonts, 400.0, 300.0);
+    let mut c = crate::paint::Canvas::new(400, 300);
+    other.paint(&mut c, &mut fonts, 0.0, 0.0);
+    assert_eq!([25, 75, 125].map(|y: usize| c.px[y * 400 + 80] & 0xFF_FFFF), [0x0000FF, 0xFF0000, 0x0000FF]);
     // What a frame showed has been gone to.
     let page = Page::load(&at, &mut net, &mut fonts, 400.0, 300.0);
     let colour = |id: &str| {
