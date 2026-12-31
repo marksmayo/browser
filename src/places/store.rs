@@ -607,6 +607,17 @@ fn append_held(dir: &Path, lines: &str) -> std::io::Result<()> {
 }
 
 /// What a file is like on the disk: its length and when it was last written.
+/// Change a small file of the folder, with the lock held so that no other window changes it
+/// meanwhile: `f` is given what the file holds (if it is there) and answers what it is to hold.
+pub fn keep(dir: &Path, name: &str, f: impl FnOnce(Option<String>) -> Option<String>) -> Option<String> {
+    let _ = std::fs::create_dir_all(dir);
+    let _held = lock(dir);
+    let path = dir.join(name);
+    let new = f(std::fs::read_to_string(&path).ok())?;
+    replace(&path, &new, None).ok()?;
+    Some(new)
+}
+
 fn sign(path: &Path) -> Option<(u64, std::time::SystemTime)> {
     let m = std::fs::metadata(path).ok()?;
     Some((m.len(), m.modified().ok()?))

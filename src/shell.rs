@@ -59,7 +59,9 @@ fn edge_at(x: f32, y: f32, w: f32, h: f32, reach: f32) -> Option<u8> {
     })
 }
 
+mod bar;
 mod dev;
+mod omnibox;
 
 // Chrome metrics, in logical pixels (multiplied by the display scale when drawn).
 const TABS_H: f32 = 38.0;
@@ -102,6 +104,8 @@ enum Hit {
     Drag,
     /// An edge or corner of the window, by which it is sized: see `EDGES`.
     Edge(u8),
+    /// A part of the bookmarks bar, of a list or the bubble of the places, or of what the address field offers.
+    Place(bar::At),
     Page,
 }
 
@@ -221,6 +225,8 @@ struct App {
     /// The user is being asked for a file to open; the answer comes here.
     choosing: bool,
     files: (std::sync::mpsc::Sender<Chosen>, std::sync::mpsc::Receiver<Chosen>),
+    /// The bookmarks bar, the lists and the bubble of the places, and the editing of the address.
+    places: bar::Places,
 }
 
 // ---------------------------------------------------------------- drawing helpers
@@ -299,7 +305,7 @@ fn site_color(host: &str) -> Color {
 
 impl App {
     fn chrome(&self) -> f32 {
-        ((menu::BAR_H + TABS_H + TOOL_H) * self.scale).round()
+        ((menu::BAR_H + TABS_H + TOOL_H + self.bar_h()) * self.scale).round()
     }
 
     fn viewport(&self) -> (f32, f32) {
@@ -391,6 +397,7 @@ impl App {
             reader: tab.reader,
             zoom: tab.zoom,
             link: self.spot_link.is_some(),
+            bar: self.places.shown,
         }
     }
 
@@ -476,6 +483,10 @@ impl App {
     /// An entry of the open menu was chosen: the menu closes. Answers what is to be done (see
     /// `run`), unless it was an editing entry of a menu opened on the page, which goes straight there.
     fn choose(&mut self, act: Act) -> Option<Act> {
+        // An entry that opens a list beside the menu leaves the menu open.
+        if self.sub_open(act, true) {
+            return None;
+        }
         let on_page = self.menu.take().is_some_and(|m| m.page);
         self.redraw();
         match act.edit() {
@@ -583,6 +594,7 @@ impl App {
             Act::ClearHistory => self.forget(),
             Act::Mark => self.mark(),
             Act::Bookmarks => self.open("about:bookmarks"),
+            Act::MarksBar | Act::MarkAll | Act::Reopen | Act::Port | Act::Closed | Act::Recent | Act::MarksIn | Act::MarksOther => self.places_run(act),
             Act::Help => self.open("about:help"),
             Act::About => self.open("about:swish"),
             Act::OpenLink => {
@@ -604,8 +616,7 @@ impl App {
     /// for, or else the page (its focused field, or the text picked out of it).
     fn edit(&mut self, what: Edit) {
         if self.editing {
-            menu::edit_line(&mut self.address, &mut self.selected, what, &mut self.clip);
-            self.hint = None;
+            self.address_edit(what);
         } else if let Some(text) = &mut self.tabs[self.active].find {
             let before = text.clone();
             menu::edit_line(text, &mut false, what, &mut self.clip);
@@ -627,12 +638,10 @@ impl App {
         self.redraw();
     }
 
-    /// Forget where the user has been.
+    /// Ask what to forget, and from how long ago: the page of the history, with its choices of what to clear open.
     fn forget(&mut self) {
-        crate::places::forget();
-        if self.tab().url.as_ref().is_some_and(|u| u.as_str() == "about:history") {
-            self.reload();
-        }
+        self.new_tab();
+        self.load(Url::parse("about:history#clear").unwrap(), true);
     }
 
     /// Ask the user for a file and show it. The asking is done off this thread, by the
@@ -679,6 +688,9 @@ impl App {
             if let Some(k) = edge_at(x, y, size.width as f32, size.height as f32, EDGE * s) {
                 return Hit::Edge(k);
             }
+        }
+        if let Some(at) = self.places_at(x, y) {
+            return Hit::Place(at);
         }
         if y >= self.chrome() {
             return Hit::Page;
@@ -815,7 +827,7 @@ impl App {
                 tab.reader = false;
                 if self.live {
                     if push {
-                        crate::places::visit(&url);
+                        bar::visited(&mut self.places, i, id, &url);
                     }
                     tab.marked = crate::places::marked(&url);
                 }
@@ -829,6 +841,7 @@ impl App {
                     }
                 }
             }
+            Note::Failed { id } => self.places.failed = Some((i, id)),
             Note::Notice(text) => {
                 self.notice = Some((text, std::time::Instant::now()));
                 self.redraw();
@@ -1013,6 +1026,7 @@ impl App {
         if self.tabs.len() == 1 {
             return true;
         }
+        self.tab_closing(i);
         // Dropping the tab ends its page thread.
         self.tabs.remove(i);
         if self.active > i || self.active >= self.tabs.len() {
@@ -1047,10 +1061,7 @@ impl App {
 
     /// Mark the page as one to come back to, or take the mark off.
     fn mark(&mut self) {
-        let tab = self.tab();
-        if let Some(url) = tab.url.clone().filter(|u| u.as_str() != "about:blank") {
-            tab.marked = crate::places::mark(&url, &tab.title);
-        }
+        self.mark_page();
         self.redraw();
     }
 
@@ -1349,19 +1360,8 @@ impl App {
             c.fill_circle(icon_x, mid - 1.0 * s, 4.6 * s, MUTED);
             c.fill_circle(icon_x, mid - 1.0 * s, 3.0 * s, Color::WHITE);
             line(c, (icon_x + 3.4 * s, mid + 2.4 * s), (icon_x + 6.4 * s, mid + 5.4 * s), 1.7 * s, MUTED);
-            let width = self.fonts.measure(self.ui_font, size_px, &self.address);
-            if let Some(rest) = self.hint.clone().filter(|_| !self.selected) {
-                let more = self.fonts.measure(self.ui_font, size_px, &rest);
-                c.fill_rect(tx + width + 3.0 * s, fy0 + 5.0 * s, tx + width + more + 5.0 * s, fy1 - 5.0 * s, EMBER_TINT);
-                c.text(&mut self.fonts, self.ui_font, size_px, tx + width + 3.0 * s, base, &rest, MUTED, 0.0);
-            }
-            if self.selected && !self.address.is_empty() {
-                c.fill_rect(tx - 2.0 * s, fy0 + 5.0 * s, tx + width + 2.0 * s, fy1 - 5.0 * s, EMBER_TINT);
-            }
-            c.text(&mut self.fonts, self.ui_font, size_px, tx, base, &self.address, TEXT, 0.0);
-            if !self.selected {
-                c.fill_rect(tx + width + 1.0, fy0 + 6.0 * s, tx + width + 1.0 + (1.5 * s).max(1.0), fy1 - 6.0 * s, EMBER);
-            }
+            // The line as it is edited: its selection, its caret, and what is offered to finish it.
+            App::draw_address(c, &mut self.fonts, self.ui_font, s, (fx0, fy0, fx1, fy1), &self.address, &self.places.line, self.selected, self.hint.as_deref());
         } else if self.address.is_empty() {
             c.fill_circle(icon_x, mid - 1.0 * s, 4.6 * s, MUTED);
             c.fill_circle(icon_x, mid - 1.0 * s, 3.0 * s, FIELD);
@@ -1470,6 +1470,7 @@ impl App {
             c.restore_clip(old);
         }
         self.dev_draw();
+        self.places_draw();
 
         // The open menu, over everything.
         if let Some(p) = self.panel() {
@@ -1501,6 +1502,8 @@ impl App {
                 c.text(&mut self.fonts, font, size_px, p.x1 - 14.0 * s - kw, base, keys, if able { MUTED } else { FAINT }, 0.0);
             }
         }
+        // And the lists of the places, which open over the menu too.
+        self.pops_draw();
     }
 }
 
@@ -1562,6 +1565,10 @@ impl App {
     fn event(&mut self, event: WindowEvent) -> bool {
         // The developer tools see what happens first, and keep what is theirs.
         if self.dev_event(&event) {
+            return false;
+        }
+        // Then the bookmarks bar, the lists and the bubble of the places, and the address being edited.
+        if self.places_event(&event) {
             return false;
         }
         match event {
@@ -1738,6 +1745,9 @@ impl App {
         if self.dev_keys(key, text, pressed) {
             return false;
         }
+        if let Some(quit) = self.places_keys(key, text, pressed) {
+            return quit;
+        }
         if pressed {
             return self.key_down(key, text, repeat);
         }
@@ -1879,6 +1889,7 @@ impl ApplicationHandler for App {
         let url = self.initial.clone();
         self.load(url, true);
         self.dev_begin(false);
+        self.places_begin();
     }
 
     fn window_event(&mut self, el: &ActiveEventLoop, _id: WindowId, event: WindowEvent) {
@@ -1896,6 +1907,7 @@ impl ApplicationHandler for App {
     fn about_to_wait(&mut self, el: &ActiveEventLoop) {
         self.read_notes();
         self.files_chosen();
+        self.places_tick();
         if self.tabs.iter().any(|t| t.loading.is_some()) {
             if self.tabs[self.active].loading.is_some() {
                 self.redraw();
@@ -2001,6 +2013,7 @@ fn new_app(url: Url, size: (u32, u32), wake: Wake, live: bool) -> App {
         clip: String::new(),
         choosing: false,
         files: std::sync::mpsc::channel(),
+        places: bar::Places::new(),
     }
 }
 
@@ -2012,9 +2025,12 @@ pub fn run(url: Url, size: (u32, u32), zoom: f32) {
     });
     let mut app = new_app(url, size, wake, true);
     app.tabs[0].zoom = zoom;
+    // The places are read meanwhile, on a thread of their own: the window does not wait for them.
+    crate::places::warm(app.wake.clone());
     if let Err(e) = event_loop.run_app(&mut app) {
         eprintln!("error: {e}");
     }
+    app.places_end();
 }
 
 /// Render the window, chrome included, without opening it: one tab per URL, the first one active,
@@ -2042,6 +2058,7 @@ pub fn snapshot(urls: &[Url], size: (u32, u32), scale: f32, zoom: f32, open: Opt
     app.dev_begin(true);
     match open.map(|name| (name, menu::BAR.iter().position(|m| m.title.eq_ignore_ascii_case(name)))) {
         Some((_, Some(i))) => app.open_menu(i, true),
+        Some((name, None)) if app.places_show(name) => {}
         Some((name, None)) if name.eq_ignore_ascii_case("page") => {
             let rows = menu::context(&app.state(), false);
             app.open_at(rows, (w as f32 * 0.4, app.chrome() + 60.0 * scale), true);
@@ -2422,7 +2439,7 @@ mod tests {
         assert_eq!(app.address, "a");
         key(&mut app, "Ctrl+a");
         assert!(app.selected);
-        key(&mut app, "ArrowLeft");
+        key(&mut app, "ArrowRight");
         typed(&mut app, "b");
         assert_eq!(app.address, "ab");
         key(&mut app, "Ctrl+a");
@@ -2430,6 +2447,7 @@ mod tests {
         assert_eq!((app.address.as_str(), app.selected), ("", false));
         // Cut and paste work on it.
         typed(&mut app, "xy");
+        key(&mut app, "Ctrl+a");
         key(&mut app, "Ctrl+x");
         assert_eq!(app.address, "");
         key(&mut app, "Ctrl+v");
@@ -2675,12 +2693,12 @@ mod tests {
             assert_eq!(app.address, address);
         }
         assert_eq!((app.tabs.len(), app.active), (4, 3));
-        // Clearing the history forgets where the user has been.
+        // Clearing asks first what to forget, and from how long ago: the page of the history opens with its choices.
         app.switch_tab(1);
         key(&mut app, "Ctrl+Shift+Delete");
-        assert!(crate::places::with(|s| s.recent(9).is_empty()));
         arrive(&mut app);
-        assert_eq!(app.address, "about:history", "the page that lists it is read again");
+        assert_eq!((app.address.as_str(), app.tabs.len(), app.active), ("about:history#clear", 5, 4));
+        assert!(!crate::places::with(|s| s.recent(9).is_empty()), "nothing is forgotten before the user says what");
     }
 
     #[test]
@@ -2919,17 +2937,27 @@ mod tests {
         let article = format!("<!DOCTYPE html><title>Piece</title><body style='margin:0'><nav>Somewhere else</nav><article><p>{P}</p><p>{P}</p><p>{P}</p></article>");
         let first = site("read", &[("article.html", &article), ("b.html", B)]);
         let mut app = window(first.clone());
-        // Ctrl+D marks the page as one to come back to; the ribbon in the field shows it, and a press there takes the mark off.
+        // Ctrl+D marks the page as one to come back to; the ribbon in the field shows it, and a bubble opens to name the bookmark.
         assert!(!app.state().marked);
         key(&mut app, "Ctrl+d");
         assert!(app.tabs[0].marked && app.state().marked && crate::places::marked(&first));
         assert_eq!(seen(&mut app, 886.0 - 22.0, 86.0), EMBER);
+        assert!(app.places.bubble.is_some());
+        key(&mut app, "Enter");
+        assert!(app.places.bubble.is_none() && app.tabs[0].marked);
+        // A press on the ribbon opens the bubble again; Remove, there, takes the mark off.
         point(&mut app, 870.0, 86.0);
         assert_eq!(app.hover, Hit::Mark);
         click(&mut app, MouseButton::Left);
-        assert!(!app.tabs[0].marked && !crate::places::marked(&first));
+        assert!(app.places.bubble.is_some() && app.tabs[0].marked);
+        key(&mut app, "Tab");
+        key(&mut app, "Tab");
+        key(&mut app, "Enter");
+        assert!(app.places.bubble.is_none() && !app.tabs[0].marked && !crate::places::marked(&first));
         assert_ne!(seen(&mut app, 886.0 - 22.0, 86.0), EMBER);
         key(&mut app, "Ctrl+d");
+        key(&mut app, "Escape");
+        assert!(app.places.bubble.is_none() && app.tabs[0].marked, "Escape leaves the bookmark as it was made");
         // A marked page is known for one when it is come back to.
         app.load(first.join("b.html").unwrap(), true);
         arrive(&mut app);
@@ -3030,4 +3058,7 @@ mod tests {
         assert_ne!(site_color("example.org"), site_color("example.com"));
         assert_eq!(page_view((900.0, 600.0), 2.0, 1.5), (300.0, 200.0, 3.0));
     }
+
+    // The bookmarks bar, the bubble, the lists and what the address field offers.
+    include!("shell/places_tests.rs");
 }

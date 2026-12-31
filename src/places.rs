@@ -313,6 +313,32 @@ pub fn forget_between(from: i64, to: i64) {
     touch();
 }
 
+/// Forget one place altogether: every visit to it.
+pub fn forget_place(url: &str) {
+    with(|s| s.forget_url(url));
+    #[cfg(not(test))]
+    live::send(live::Job::Forgot);
+    #[cfg(test)]
+    local::LOCAL.with(|l| l.borrow_mut().writer.forgot());
+    touch();
+}
+
+/// Take bookmarks or folders out (they can be put back from the bookmarks page). Answers how many went.
+pub fn remove(ids: &[u64]) -> usize {
+    let n = with(|s| s.remove(ids));
+    touch();
+    n
+}
+
+/// Read or change a small file kept beside the places (see `store::keep`). Nothing is kept for a private window.
+pub fn keep_file(name: &str, f: impl FnOnce(Option<String>) -> Option<String>) -> Option<String> {
+    #[cfg(test)]
+    let dir = Some(test_dir());
+    #[cfg(not(test))]
+    let dir = crate::ext::profile_dir();
+    store::keep(&dir?, name, f)
+}
+
 /// Is the page among the bookmarks? While the store is still being read the answer is no: the
 /// window asks again when it is told that the places changed.
 pub fn marked(url: &Url) -> bool {

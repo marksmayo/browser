@@ -260,8 +260,8 @@ impl Page {
             Ok(_) if url.as_str() == "about:help" => (crate::brand::help_page(), url.clone()),
             Ok(_) if url.as_str() == "about:swish" => (crate::brand::about_page(), url.clone()),
             Ok(_) if url.as_str() == "about:extensions" => (crate::ext::about_page(), url.clone()),
-            Ok(_) if url.as_str() == "about:bookmarks" => (crate::places::bookmarks_page(), url.clone()),
-            Ok(_) if url.as_str() == "about:history" => (crate::places::history_page(), url.clone()),
+            Ok(_) if url.scheme() == "about" && url.path() == "bookmarks" => (crate::places::bookmarks_page(), url.clone()),
+            Ok(_) if url.scheme() == "about" && url.path() == "history" => (crate::places::history_page(), url.clone()),
             Ok(r) => {
                 let text = decode_text(&r.bytes, &r.content_type);
                 if r.content_type.starts_with("text/plain") {

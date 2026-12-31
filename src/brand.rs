@@ -41,8 +41,11 @@ const KEYS: &str = "<table>\
 <tr><td><b>Ctrl+F</b><td>Find in the page: <b>Enter</b> for the next place, <b>Shift+Enter</b> for the last, <b>Esc</b> to stop\
 <tr><td><b>Ctrl+A</b> / <b>Ctrl+C</b><td>Pick all the text of the page; copy what is picked\
 <tr><td><b>Ctrl+X</b> / <b>Ctrl+V</b><td>Cut from a field, or paste into it\
-<tr><td><b>Ctrl+D</b><td>Mark this page to come back to, or take the mark off\
-<tr><td><b>Ctrl+Shift+O</b> / <b>Ctrl+H</b><td>Bookmarks; history (<b>Ctrl+Shift+Delete</b> forgets it)\
+<tr><td><b>Ctrl+D</b> / <b>Ctrl+Shift+D</b><td>Bookmark this page, or name, move or remove its bookmark; bookmark every tab in a new folder\
+<tr><td><b>Ctrl+Shift+B</b><td>Show the bookmarks bar under the toolbar, or put it away\
+<tr><td><b>Ctrl+Shift+O</b> / <b>Ctrl+H</b><td>Bookmarks; history (<b>Ctrl+Shift+Delete</b> chooses what to clear, and from how long ago)\
+<tr><td><b>Ctrl+Shift+T</b><td>Open the tab closed last again, with where it had been\
+<tr><td><b>Down</b> / <b>Tab</b> in the address<td>Go through the places offered; <b>Shift+Delete</b> forgets the one in hand\
 <tr><td><b>F9</b><td>Show only the article of the page, or the whole page again\
 <tr><td><b>F12</b><td>Developer tools: the console, the elements, the requests (<b>Ctrl+Shift+C</b> picks an element out of the page)\
 <tr><td><b>F1</b><td>Help\

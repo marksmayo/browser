@@ -448,7 +448,7 @@ else if(what=='port'){var p=$('port');show(p,/off/.test(p.className))}\
 else if(what=='import')ask({ask:'import',from:t.getAttribute('data-from')});\
 else if(what=='importfile')ask({ask:'import',from:'file',path:$('path').value});\
 else if(what=='export')ask({ask:'export'})});\
-take(B({ask:'tree'}));";
+take(B({ask:'tree'}));if(location.hash=='#port')show($('port'),true);";
     format!("<!DOCTYPE html><title>Bookmarks</title>{LOOK}{BODY}<script>{COMMON}{SCRIPT}</script>")
 }
 

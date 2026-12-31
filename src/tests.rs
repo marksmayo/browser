@@ -2116,8 +2116,9 @@ fn the_menus_hold_what_can_be_done() {
     for (i, a) in all.iter().enumerate() {
         assert!(!all[..i].contains(a), "{a:?} is there twice");
         assert!(!a.label(&st).is_empty());
-        assert!(*a == Act::About || !a.keys().is_empty(), "{a:?} has no key");
-        assert!(all[..i].iter().all(|b| b.keys() != a.keys()), "{} is the key of two entries", a.keys());
+        assert!(matches!(a, Act::About | Act::Port) || !a.keys().is_empty(), "{a:?} has no key");
+        // (What opens a list beside the menu has a mark for that where the others name their keys.)
+        assert!(a.keys().is_empty() || a.sub() || all[..i].iter().all(|b| b.keys() != a.keys()), "{} is the key of two entries", a.keys());
     }
     for want in [Act::NewTab, Act::NewWindow, Act::NewPrivate, Act::OpenFile, Act::CloseTab, Act::Quit, Act::Cut, Act::Copy, Act::Paste, Act::SelectAll, Act::Find, Act::ZoomIn, Act::ZoomOut, Act::ZoomReset, Act::Reload, Act::Reader, Act::Back, Act::Forward, Act::History, Act::ClearHistory, Act::Mark, Act::Bookmarks, Act::Help, Act::About] {
         assert!(all.contains(&want), "{want:?} is in no menu");
@@ -2132,12 +2133,15 @@ fn the_menus_hold_what_can_be_done() {
     }
     assert!(!Act::Forward.enabled(&busy) && !Act::Cut.enabled(&busy));
     assert!(!Act::ZoomIn.enabled(&State { zoom: 5.0, ..st }) && !Act::ZoomOut.enabled(&State { zoom: 0.3, ..st }));
-    assert_eq!((Act::Mark.label(&st), Act::Mark.label(&busy)), ("Bookmark this page", "Remove bookmark"));
+    assert_eq!((Act::Mark.label(&st), Act::Mark.label(&busy)), ("Bookmark this page\u{2026}", "Edit this bookmark\u{2026}"));
+    assert_eq!((Act::MarksBar.label(&st), Act::MarksBar.label(&State { bar: true, ..st })), ("Show bookmarks bar", "Hide bookmarks bar"));
+    assert!(Act::Closed.sub() && Act::Recent.sub() && Act::MarksIn.sub() && Act::MarksOther.sub() && !Act::Reopen.sub());
     assert_eq!((Act::Reader.label(&st), Act::Reader.label(&busy)), ("Reader view", "Leave reader view"));
 
     // The arrow keys go from entry to entry, round and round, past the rules and what is greyed.
-    let history = BAR[3].rows;
-    assert_eq!(history, [Some(Act::Back), Some(Act::Forward), None, Some(Act::History), Some(Act::ClearHistory)]);
+    assert_eq!(BAR[3].rows, [Some(Act::Back), Some(Act::Forward), None, Some(Act::History), Some(Act::ClearHistory), None, Some(Act::Reopen), Some(Act::Closed), Some(Act::Recent)]);
+    assert_eq!(BAR[4].rows, [Some(Act::Mark), Some(Act::MarkAll), None, Some(Act::Bookmarks), Some(Act::Port), None, Some(Act::MarksIn), Some(Act::MarksOther)]);
+    let history = &BAR[3].rows[..5];
     assert_eq!(menu::step(history, &st, None, false), Some(3));
     assert_eq!(menu::step(history, &st, Some(3), false), Some(4));
     assert_eq!(menu::step(history, &st, Some(4), false), Some(3));
