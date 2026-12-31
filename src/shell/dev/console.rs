@@ -555,3 +555,214 @@ pub(super) fn draw_console(pen: &mut Pen, g: &Geom, p: &mut Panel) {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::super::tests::*;
+    use super::*;
+
+    const SAID: &str = "<!DOCTYPE html><title>Told</title><body><p id=x>text</p><script>\nconsole.log('user', {name: 'Ann', tags: ['a', 'b'], get shout() { return 'HEY'; }});\nfor (let i = 0; i < 3; i++) console.log('again');\nconsole.warn('careful'); console.error('bad'); console.debug('quiet'); console.info('fyi');\nconsole.log(document.getElementById('x'));\nfunction deep() { console.trace('here'); }\ndeep();\n</script>";
+
+    fn lines(app: &mut App) -> Vec<String> {
+        let g = app.dev_geom().unwrap();
+        let p = app.tabs[0].dev.as_ref().unwrap();
+        let cw = app.fonts.measure(p.mono, SIZE * g.s, "0");
+        let (.., cols, _) = p.console_room(&g, cw);
+        p.console_lines(cols).iter().map(|l| format!("{}{}", " ".repeat(l.indent), l.text())).collect()
+    }
+
+    /// Press on the first piece of the console that `want` says yes to, scrolling to it if need be.
+    fn hit(app: &mut App, want: impl Fn(&Seg) -> bool) {
+        let g = app.dev_geom().unwrap();
+        let p = app.tabs[0].dev.as_mut().unwrap();
+        let cw = app.fonts.measure(p.mono, SIZE * g.s, "0");
+        let (top, _, cols, rows) = p.console_room(&g, cw);
+        let all = p.console_lines(cols);
+        let (i, col) = all
+            .iter()
+            .enumerate()
+            .find_map(|(i, l)| {
+                let mut col = l.indent;
+                l.segs.iter().find_map(|seg| {
+                    let at = col;
+                    col += seg.text.chars().count();
+                    want(seg).then_some((i, at))
+                })
+            })
+            .unwrap_or_else(|| panic!("nothing like that in {:?}", all.iter().map(|l| l.text()).collect::<Vec<_>>()));
+        p.back = (all.len() - 1 - i).min(all.len().saturating_sub(rows));
+        let start = (all.len() - p.back).saturating_sub(rows);
+        press(app, GUTTER * g.s + (col as f32 + 0.5) * cw, top + ((i - start) as f32 + 0.5) * g.line);
+        app.dev_wait();
+    }
+
+    fn switch(app: &mut App, which: Switch) {
+        let g = app.dev_geom().unwrap();
+        let at = switches(&mut app.fonts, app.ui_font, &g).into_iter().find(|s| s.0 == which).unwrap();
+        press(app, at.1 + 4.0, g.body + g.line / 2.0);
+    }
+
+    fn ask(app: &mut App, code: &str) -> String {
+        typed(app, code);
+        assert!(named(app, NamedKey::Enter));
+        app.dev_wait();
+        panel(app).messages.last().unwrap().text.clone()
+    }
+
+    #[test]
+    fn what_was_said_opens_and_leads_to_where_it_is_from() {
+        crate::devtools::watch_all();
+        let mut app = living(SAID);
+        chord(&mut app, "j");
+        app.dev_wait();
+        let said = lines(&mut app);
+        assert!(said[0].starts_with("user \u{25b8} {name: \"Ann\""), "{said:?}");
+        // Said three times running, it is one line that says so.
+        let again = panel(&app).messages.iter().position(|m| m.text == "again").unwrap();
+        assert_eq!((panel(&app).counts[again], said.iter().filter(|l| *l == "again").count()), (3, 1));
+        // A press on the arrow of an object shows what is in it; what is in that opens too.
+        hit(&mut app, |s| matches!(s.hot, Some(Hot::Open(_))));
+        let said = lines(&mut app);
+        assert!(said[0].starts_with("user \u{25be} {"), "{said:?}");
+        assert_eq!(said[1], "    name: \"Ann\"", "{said:?}");
+        assert!(said[2].starts_with("  \u{25b8} tags: "), "{said:?}");
+        hit(&mut app, |s| matches!(s.hot, Some(Hot::Open(_))) && s.text.starts_with('\u{25b8}'));
+        let said = lines(&mut app);
+        assert_eq!(said[3..5], ["      0: \"a\"", "      1: \"b\""], "{said:?}");
+        // What is worked out only when asked for is, on a press.
+        assert!(said.iter().any(|l| l.trim() == "shout: (...)"), "{said:?}");
+        hit(&mut app, |s| matches!(s.hot, Some(Hot::Getter(..))));
+        let said = lines(&mut app);
+        assert!(said.iter().any(|l| l.trim() == "shout: \"HEY\""), "{said:?}");
+        app.render(900, 700);
+        // A press on the arrow again closes it.
+        hit(&mut app, |s| matches!(s.hot, Some(Hot::Open(_))));
+        assert!(lines(&mut app)[1].starts_with("again"));
+        // A trace says where it was called from, and a line of it leads there.
+        let said = lines(&mut app);
+        assert!(said.iter().any(|l| l.trim_start().starts_with("at deep")), "{said:?}");
+        hit(&mut app, |s| matches!(&s.hot, Some(Hot::Source(_))) && s.text.contains("at deep"));
+        app.dev_wait();
+        let p = panel(&app);
+        assert_eq!((p.pane, p.source, p.mark), (Pane::Sources, Some(0), Some(6)));
+        assert!(p.text[5].contains("console.trace"));
+        app.render(900, 700);
+        // An element that was said leads to itself in the tree.
+        show(&mut app, Pane::Console);
+        hit(&mut app, |s| matches!(s.hot, Some(Hot::Node(_))));
+        let p = panel(&app);
+        assert_eq!((p.pane, p.detail.as_ref().map(|d| d.path.as_str())), (Pane::Elements, Some("html > body > p#x")));
+        assert!(p.rows.iter().any(|r| r.text() == "<p id=\"x\">text</p>"));
+    }
+
+    #[test]
+    fn the_console_is_filtered_and_keeps_its_log_if_told_to() {
+        crate::devtools::watch_all();
+        let mut app = living(&SAID.replace("Told", "Sieve"));
+        chord(&mut app, "j");
+        app.dev_wait();
+        let has = |app: &mut App, what: &str| lines(app).iter().any(|l| l == what);
+        assert!(has(&mut app, "bad") && has(&mut app, "careful") && has(&mut app, "quiet") && has(&mut app, "fyi") && has(&mut app, "again"));
+        // Each kind of message is shown or not.
+        switch(&mut app, Switch::Level(0));
+        assert!(!has(&mut app, "bad") && has(&mut app, "careful"));
+        switch(&mut app, Switch::Level(1));
+        switch(&mut app, Switch::Level(3));
+        assert!(!has(&mut app, "careful") && !has(&mut app, "quiet") && has(&mut app, "fyi"));
+        switch(&mut app, Switch::Level(2));
+        assert_eq!(lines(&mut app), Vec::<String>::new());
+        app.render(900, 700);
+        for i in 0..4 {
+            switch(&mut app, Switch::Level(i));
+        }
+        // Only what holds the words typed into the filter is shown, whatever their case.
+        switch(&mut app, Switch::Filter);
+        typed(&mut app, "CARE");
+        assert_eq!(lines(&mut app), ["careful"]);
+        app.render(900, 700);
+        assert!(named(&mut app, NamedKey::Enter));
+        assert!(panel(&app).edit.is_none());
+        assert_eq!(ask(&mut app, "'care' + 1"), "\"care1\"");
+        assert_eq!(lines(&mut app), ["careful", "'care' + 1", "\"care1\""]);
+        switch(&mut app, Switch::Filter);
+        for _ in 0..4 {
+            named(&mut app, NamedKey::Backspace);
+        }
+        assert!(named(&mut app, NamedKey::Escape));
+        assert!(has(&mut app, "bad"));
+        // Going to another page clears what was said, unless the log is kept.
+        go(&mut app, "<!DOCTYPE html><title>Sieve 2</title><script>console.log('second')</script>");
+        assert_eq!(panel(&app).messages.iter().map(|m| m.text.as_str()).collect::<Vec<_>>(), ["second"]);
+        switch(&mut app, Switch::Preserve);
+        assert!(panel(&app).preserve);
+        go(&mut app, "<!DOCTYPE html><title>Sieve 3</title><script>console.log('third')</script>");
+        let said: Vec<&str> = panel(&app).messages.iter().map(|m| m.text.as_str()).collect();
+        assert_eq!((said[0], said[2], said.len()), ("second", "third", 3), "{said:?}");
+        assert!(said[1].starts_with("Navigated to data:text/html"), "{said:?}");
+    }
+
+    #[test]
+    fn the_line_offers_what_could_come_next_and_knows_the_tools_own_words() {
+        crate::devtools::watch_all();
+        let mut app = living(&SAID.replace("Told", "Line"));
+        chord(&mut app, "j");
+        app.dev_wait();
+        // Names are offered as they are typed: Tab or Right takes the first.
+        typed(&mut app, "docu");
+        app.dev_wait();
+        let h = panel(&app).hints.as_ref().expect("names are offered");
+        assert_eq!((h.list[0].as_str(), h.at), ("document", 4));
+        app.render(900, 700);
+        assert!(named(&mut app, NamedKey::Tab));
+        assert_eq!((panel(&app).input.as_str(), panel(&app).caret), ("document", 8));
+        typed(&mut app, ".tit");
+        app.dev_wait();
+        assert_eq!(panel(&app).hints.as_ref().map(|h| h.list[0].as_str()), Some("title"));
+        assert!(named(&mut app, NamedKey::ArrowRight));
+        assert_eq!(panel(&app).input, "document.title");
+        assert!(named(&mut app, NamedKey::Enter));
+        app.dev_wait();
+        assert_eq!(panel(&app).messages.last().unwrap().text, "\"Line\"");
+        // The arrows choose among them, and then Enter takes the one chosen; Escape puts them away.
+        typed(&mut app, "document.query");
+        app.dev_wait();
+        let list = panel(&app).hints.as_ref().unwrap().list.clone();
+        assert_eq!(list[..2], ["querySelector", "querySelectorAll"], "{list:?}");
+        assert!(named(&mut app, NamedKey::ArrowDown));
+        app.render(900, 700);
+        assert!(named(&mut app, NamedKey::Enter));
+        assert_eq!(panel(&app).input, "document.querySelectorAll");
+        typed(&mut app, "('p').len");
+        app.dev_wait();
+        assert!(panel(&app).hints.is_some());
+        assert!(named(&mut app, NamedKey::Escape));
+        assert!(panel(&app).hints.is_none() && panel(&app).focus);
+        typed(&mut app, "gth");
+        app.dev_wait();
+        assert_eq!(ask(&mut app, ""), "1");
+        // Shift+Enter makes another line of what is asked.
+        typed(&mut app, "1 +");
+        app.mods = ModifiersState::SHIFT;
+        assert!(named(&mut app, NamedKey::Enter));
+        app.mods = ModifiersState::empty();
+        assert_eq!(ask(&mut app, "2"), "3");
+        let n = panel(&app).messages.len();
+        assert_eq!(panel(&app).messages[n - 2].text, "1 +\n2");
+        app.render(900, 700);
+        // The last answer, the page's elements by selector, and what is awaited.
+        assert_eq!(ask(&mut app, "$_ * 2"), "6");
+        assert_eq!(ask(&mut app, "$('p').id + $$('p').length"), "\"x1\"");
+        assert_eq!(ask(&mut app, "await Promise.resolve(7)"), "7");
+        // `copy` puts text where it can be pasted from; `inspect` shows an element in the tree, which is then `$0`.
+        ask(&mut app, "copy($('p').id)");
+        assert_eq!(panel(&app).copied.as_deref(), Some("x"));
+        ask(&mut app, "inspect($('p'))");
+        app.dev_wait();
+        assert_eq!((panel(&app).pane, panel(&app).detail.as_ref().map(|d| d.path.as_str())), (Pane::Elements, Some("html > body > p#x")));
+        show(&mut app, Pane::Console);
+        assert_eq!(ask(&mut app, "$0.textContent"), "\"text\"");
+        // `clear()` empties it.
+        ask(&mut app, "clear()");
+        assert!(!panel(&app).messages.iter().any(|m| m.text == "again"), "{:?}", panel(&app).messages.iter().map(|m| &m.text).collect::<Vec<_>>());
+    }
+}
