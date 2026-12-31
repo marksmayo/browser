@@ -146,3 +146,87 @@ pub fn page(dom: &Dom, base: &Url, title: &str) -> Option<String> {
     let host = base.host_str().unwrap_or("this page");
     Some(format!("<!DOCTYPE html><meta charset=utf-8><title>{head}</title>{LOOK}{heading}<p class=from>From <a href=\"{from}\">{host}</a></p>{body}"))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const P: &str = "This is a sentence of the article, which goes on for a while, and then goes on some more so that it says enough to count.";
+
+    fn read(html: &str) -> Option<String> {
+        let dom = crate::html::parse(html);
+        // Only what comes after the heading and the line that says where it is from.
+        page(&dom, &Url::parse("http://site.test/dir/page.html").unwrap(), "A <Title> & more").map(|p| p.split_once("</p>").unwrap().1.to_string())
+    }
+
+    #[test]
+    fn a_page_that_says_little_has_no_article() {
+        assert_eq!(read(""), None);
+        assert_eq!(read("<p>Short.</p><p>Also short.</p>"), None);
+        assert_eq!(read(&format!("<p>{P}</p>")), None);
+        // Nor is what stands around an article one, however much it says.
+        assert_eq!(read(&format!("<nav><p>{P}</p><p>{P}</p><p>{P}</p></nav>")), None);
+        assert_eq!(read(&format!("<div class='Comments-list'><p>{P}</p><p>{P}</p><p>{P}</p></div>")), None);
+        assert_eq!(read(&format!("<div hidden><p>{P}</p><p>{P}</p><p>{P}</p></div>")), None);
+        assert!(read(&format!("<div><p>{P}</p><p>{P}</p><p>{P}</p></div>")).is_some());
+        // The page's own frame may be called anything.
+        assert!(read(&format!("<body class='menu-open has-sidebar'><p>{P}</p><p>{P}</p><p>{P}</p>")).is_some());
+    }
+
+    #[test]
+    fn the_article_is_kept_and_what_is_around_it_is_not() {
+        let got = read(&format!(
+            "<body><nav><a href=/>Home</a></nav><div id=content><h2>Heading</h2><p>{P}</p><aside>Aside</aside><p>{P}</p><div class=share-buttons>Share</div>\
+             <p aria-hidden=true>Unseen</p><script>var script;</script><style>.style{{}}</style><form><input value=field></form><button>Press</button><p>{P}</p><ul><li>Item</ul></div><footer>Footer</footer>"
+        ))
+        .unwrap();
+        assert_eq!(got, format!("<h2>Heading</h2><p>{P}</p><p>{P}</p><p>{P}</p><ul><li>Item</li></ul>"));
+    }
+
+    #[test]
+    fn what_is_kept_is_kept_plainly() {
+        let got = read(&format!(
+            "<article><p>{P}</p><p>{P}</p><p>{P}</p>\
+             <p class=lead style='color:red' onclick='x()' id=p1>a &lt; b &amp; \"c\"</p>\
+             <p><a href='next.html#part' target=_blank onclick='x()'>rel</a><a href='//other.test/x'>scheme</a><a href='javascript:alert(1)'>js</a><a href='mailto:a@b.test'>mail</a><a name=anchor>none</a><a href='data:text/html,x'>data</a></p>\
+             <img src='pic.png' alt='A \"pic\"' width=10 height=20 class=c onerror='x()'><span>span <font>font</font></span><div>div</div><section>section</section>\
+             <table><tr><td colspan=2 bgcolor=red>cell</table><ol start=3 reversed class=c><li value=7>li</ol><time datetime=2026-12-31 class=c>today</time><br><hr></article>"
+        ))
+        .unwrap();
+        let rest = got.strip_prefix(&format!("<p>{P}</p><p>{P}</p><p>{P}</p>")).unwrap();
+        assert_eq!(
+            rest,
+            "<p>a &lt; b &amp; &quot;c&quot;</p>\
+             <p><a href=\"http://site.test/dir/next.html#part\">rel</a><a href=\"http://other.test/x\">scheme</a><a>js</a><a href=\"mailto:a@b.test\">mail</a><a>none</a><a>data</a></p>\
+             <img src=\"http://site.test/dir/pic.png\" alt=\"A &quot;pic&quot;\" width=\"10\" height=\"20\">span fontdiv<br>section<br>\
+             <table><tbody><tr><td colspan=\"2\">cell</td></tr></tbody></table><ol start=\"3\" reversed=\"\"><li>li</li></ol><time datetime=\"2026-12-31\">today</time><br><hr>"
+        );
+    }
+
+    #[test]
+    fn the_page_is_headed_by_its_title_once() {
+        let dom = crate::html::parse(&format!("<main><p>{P}</p><p>{P}</p><p>{P}</p></main>"));
+        let base = Url::parse("https://www.site.test/a?b=1&c=2").unwrap();
+        let page_ = page(&dom, &base, "A <Title> & more").unwrap();
+        assert!(page_.starts_with("<!DOCTYPE html><meta charset=utf-8><title>A &lt;Title> &amp; more</title>"));
+        assert!(page_.contains("<h1>A &lt;Title> &amp; more</h1><p class=from>From <a href=\"https://www.site.test/a?b=1&amp;c=2\">www.site.test</a></p><p>"));
+        // An article with a heading of its own is not given another.
+        let dom = crate::html::parse(&format!("<main><h1>Its own</h1><p>{P}</p><p>{P}</p><p>{P}</p></main>"));
+        let page_ = page(&dom, &base, "Title").unwrap();
+        assert_eq!(page_.matches("<h1").count(), 1);
+        assert!(page_.contains("<h1>Its own</h1>"));
+        // What it shows is itself a page that reads back the same.
+        let again = crate::html::parse(&page_);
+        assert_eq!(again.descendants(Dom::ROOT).into_iter().filter(|&n| again.tag(n) == "p").count(), 4);
+    }
+
+    #[test]
+    fn the_element_marked_as_the_article_is_taken_at_its_word() {
+        // The inner box says most, but the main element around it says nearly as much and more besides.
+        let got = read(&format!("<main><div><p>{P}</p><p>{P}</p><p>{P}</p></div><p>Last, {P}</p></main>")).unwrap();
+        assert!(got.ends_with(&format!("<p>Last, {P}</p>")), "{got}");
+        // An article that says little beside the rest of the page is not it.
+        let got = read(&format!("<article><p>{P}</p></article><div><p>{P}</p><p>{P}</p><p>{P}</p><p>Last, {P}</p></div>")).unwrap();
+        assert!(got.ends_with(&format!("<p>Last, {P}</p>")) && got.matches("<p>").count() == 4, "{got}");
+    }
+}

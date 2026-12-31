@@ -295,3 +295,132 @@ pub fn run(url: Url, origin: String, protocols: String, cross: bool, orders: Rec
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn base64_as_the_rfc_has_it() {
+        for (plain, coded) in [("", ""), ("f", "Zg=="), ("fo", "Zm8="), ("foo", "Zm9v"), ("foob", "Zm9vYg=="), ("fooba", "Zm9vYmE="), ("foobar", "Zm9vYmFy")] {
+            assert_eq!(base64(plain.as_bytes()), coded);
+        }
+        assert_eq!(base64(&[0xfb, 0xff, 0xbf]), "+/+/");
+        assert_eq!(base64(&[0, 0, 0, 255]), "AAAA/w==");
+        // The handshake's worked example from RFC 6455: the key, the fixed text, SHA-1, base64.
+        let digest = ring::digest::digest(&ring::digest::SHA1_FOR_LEGACY_USE_ONLY, b"dGhlIHNhbXBsZSBub25jZQ==258EAFA5-E914-47DA-95CA-C5AB0DC85B11");
+        assert_eq!(base64(digest.as_ref()), "s3pPLMBiTxaQ9kYGzzhZRbK+xOo=");
+        // And it is what the reader in `net` reads back.
+        let bytes: Vec<u8> = (0..=255).collect();
+        assert_eq!(crate::net::base64_decode(&base64(&bytes)), bytes);
+    }
+
+    #[test]
+    fn frames_are_taken_from_what_has_arrived() {
+        // The examples of RFC 6455, 5.7: "Hello" whole, and in two parts.
+        let mut buf = vec![0x81, 0x05, b'H', b'e', b'l', b'l', b'o'];
+        assert_eq!(frame(&mut buf), Ok(Some((true, 1, b"Hello".to_vec()))));
+        assert!(buf.is_empty());
+        let mut buf = vec![0x01, 0x03, b'H', b'e', b'l', 0x80, 0x02, b'l', b'o', 0x89];
+        assert_eq!(frame(&mut buf), Ok(Some((false, 1, b"Hel".to_vec()))));
+        assert_eq!(frame(&mut buf), Ok(Some((true, 0, b"lo".to_vec()))));
+        // What is left is the start of the next, which has not all come yet.
+        assert_eq!(buf, [0x89]);
+        assert_eq!(frame(&mut buf), Ok(None));
+        buf.push(0x00);
+        assert_eq!(frame(&mut buf), Ok(Some((true, 9, Vec::new()))));
+        assert_eq!(frame(&mut Vec::new()), Ok(None));
+        // A frame is not taken until all of it is there.
+        let mut buf = vec![0x82, 0x04, 1, 2, 3];
+        assert_eq!(frame(&mut buf), Ok(None));
+        assert_eq!(buf.len(), 5);
+        buf.push(4);
+        assert_eq!(frame(&mut buf), Ok(Some((true, 2, vec![1, 2, 3, 4]))));
+    }
+
+    #[test]
+    fn longer_frames_say_their_length_in_more_bytes() {
+        let mut buf = vec![0x82, 125];
+        buf.extend(vec![7u8; 125]);
+        assert_eq!(frame(&mut buf).unwrap().unwrap().2.len(), 125);
+        // 126 means the next two bytes are the length, 127 the next eight.
+        let mut buf = vec![0x82, 126, 0x01];
+        assert_eq!(frame(&mut buf), Ok(None));
+        buf.extend([0x00]);
+        buf.extend(vec![7u8; 255]);
+        assert_eq!(frame(&mut buf), Ok(None));
+        buf.push(8);
+        let (fin, op, data) = frame(&mut buf).unwrap().unwrap();
+        assert_eq!((fin, op, data.len(), data[255]), (true, 2, 256, 8));
+        let mut buf = vec![0x82, 127, 0, 0, 0, 0, 0, 1, 0];
+        assert_eq!(frame(&mut buf), Ok(None));
+        buf.push(0);
+        buf.extend(vec![9u8; 65536]);
+        assert_eq!(frame(&mut buf).unwrap().unwrap().2.len(), 65536);
+        assert!(buf.is_empty());
+    }
+
+    #[test]
+    fn frames_that_break_the_rules_end_the_connection() {
+        // A server does not mask, and no extension was agreed to that could set the reserved bits.
+        assert_eq!(frame(&mut vec![0x81, 0x85, 1, 2, 3, 4, 5, 6, 7, 8, 9]), Err(1002));
+        for reserved in [0x40, 0x20, 0x10] {
+            assert_eq!(frame(&mut vec![0x81 | reserved, 0x00]), Err(1002));
+        }
+        // Too big to take, said before any of it is read.
+        let mut huge = vec![0x82, 127];
+        huge.extend((LARGEST as u64 + 1).to_be_bytes());
+        assert_eq!(frame(&mut huge), Err(1009));
+        let mut huge = vec![0x82, 127];
+        huge.extend(u64::MAX.to_be_bytes());
+        assert_eq!(frame(&mut huge), Err(1009));
+    }
+
+    /// What `send` writes, kept.
+    struct Kept(Vec<u8>, TcpStream);
+    impl std::io::Read for Kept {
+        fn read(&mut self, _: &mut [u8]) -> std::io::Result<usize> {
+            Ok(0)
+        }
+    }
+    impl std::io::Write for Kept {
+        fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
+            self.0.extend_from_slice(b);
+            Ok(b.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    impl Wire for Kept {
+        fn tcp(&self) -> &TcpStream {
+            &self.1
+        }
+    }
+
+    #[test]
+    fn what_is_sent_is_masked_and_reads_back() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let mut wire = Kept(Vec::new(), TcpStream::connect(listener.local_addr().unwrap()).unwrap());
+        for len in [0usize, 5, 125, 126, 65535, 65536] {
+            let data: Vec<u8> = (0..len).map(|i| (i * 7) as u8).collect();
+            wire.0.clear();
+            send(&mut wire, 2, &data).unwrap();
+            let sent = &wire.0;
+            // A client's frame is whole, of the kind asked, and always masked.
+            assert_eq!(sent[0], 0x82);
+            assert_eq!(sent[1] & 0x80, 0x80);
+            let (said, at) = match sent[1] & 0x7f {
+                126 => (u16::from_be_bytes([sent[2], sent[3]]) as usize, 4),
+                127 => (u64::from_be_bytes(sent[2..10].try_into().unwrap()) as usize, 10),
+                n => (n as usize, 2),
+            };
+            assert_eq!(said, len);
+            // The shortest way of saying the length is the one used.
+            assert_eq!(at, if len <= 125 { 2 } else if len <= 65535 { 4 } else { 10 });
+            let mask = &sent[at..at + 4];
+            let back: Vec<u8> = sent[at + 4..].iter().enumerate().map(|(i, b)| b ^ mask[i % 4]).collect();
+            assert_eq!(back, data);
+        }
+    }
+}

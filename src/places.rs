@@ -182,3 +182,98 @@ pub fn history_page() -> String {
     let note = if crate::ext::private() { "A private window adds nothing here." } else { "Nowhere yet. Ctrl+Shift+Delete forgets everything here." };
     format!("<!DOCTYPE html><title>History</title>{LOOK}<h1>History</h1>{}", if out.is_empty() { format!("<p class=none>{note}</p>") } else { out })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn times_are_told_as_days_and_hours() {
+        let d = |at: i64| {
+            let (date, time) = day(at);
+            format!("{date} {time}")
+        };
+        assert_eq!(d(0), "1970-01-01 00:00");
+        assert_eq!(d(59), "1970-01-01 00:00");
+        assert_eq!(d(86399), "1970-01-01 23:59");
+        assert_eq!(d(86400), "1970-01-02 00:00");
+        assert_eq!(d(784111777), "1994-11-06 08:49");
+        // Leap days, in a year that has one because it divides by 400 and around one that has none.
+        assert_eq!(d(951782400), "2000-02-29 00:00");
+        assert_eq!(d(951868800), "2000-03-01 00:00");
+        assert_eq!(d(1709164800), "2024-02-29 00:00");
+        assert_eq!(d(4107456000), "2100-02-28 00:00");
+        assert_eq!(d(4107542400), "2100-03-01 00:00");
+        assert_eq!(d(1798761599), "2026-12-31 23:59");
+        assert_eq!(d(1798761600), "2027-01-01 00:00");
+        assert_eq!(d(-1), "1969-12-31 23:59");
+        // And it is the same reckoning as the one that reads dates.
+        for at in [0, 1, 86399, 951782400, 1709164800, 1798761599, 4107542400, 32503680000] {
+            let (date, time) = day(at);
+            let (y, rest) = date.split_once('-').unwrap();
+            let (m, dd) = rest.split_once('-').unwrap();
+            let month = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"][m.parse::<usize>().unwrap() - 1];
+            assert_eq!(crate::cookies::parse_date(&format!("{dd} {month} {y} {time}:00")), Some(at - at % 60));
+        }
+    }
+
+    #[test]
+    fn typed_addresses_are_finished_with_the_place_gone_to_most() {
+        KEPT.with(|k| k.borrow_mut().clear());
+        for u in ["https://www.example.com/a", "https://example.com/b", "http://example.org/", "https://example.org/x", "https://example.org/y", "https://exotic.test/", "file:///C:/page.html", "about:blank"] {
+            visit(&Url::parse(u).unwrap());
+        }
+        assert_eq!(complete("ex").as_deref(), Some("example.org"));
+        assert_eq!(complete("example.c").as_deref(), Some("example.com"));
+        assert_eq!(complete("exo").as_deref(), Some("exotic.test"));
+        // The scheme and "www." are neither needed nor in the way.
+        assert_eq!(complete("https://www.example.c").as_deref(), Some("example.com"));
+        assert_eq!(complete("www.exo").as_deref(), Some("exotic.test"));
+        assert_eq!(complete("e"), None);
+        assert_eq!(complete("example com"), None);
+        assert_eq!(complete("nowhere"), None);
+        assert_eq!(complete("xample"), None);
+        // The browser's own pages are not places, and going to a page again at once is one visit.
+        let p = read();
+        assert_eq!(p.history.len(), 7);
+        visit(&Url::parse("file:///C:/page.html").unwrap());
+        assert_eq!(read().history.len(), 7);
+        visit(&Url::parse("https://exotic.test/").unwrap());
+        assert_eq!(read().history.len(), 8);
+        // A page is named once it is known what it is called, if it is still the last.
+        name(&Url::parse("https://exotic.test/").unwrap(), "Exotic <things> & \"more\"");
+        name(&Url::parse("https://example.org/y").unwrap(), "Too late");
+        name(&Url::parse("https://exotic.test/").unwrap(), "");
+        let page = history_page();
+        assert!(page.contains("Exotic &lt;things> &amp; &quot;more&quot;"), "{page}");
+        assert!(!page.contains("Too late"));
+        // The latest is first.
+        assert!(page.find("exotic.test").unwrap() < page.find("example.com").unwrap());
+        forget();
+        assert!(history_page().contains("Nowhere yet"));
+        assert_eq!(complete("ex"), None);
+    }
+
+    #[test]
+    fn marks_are_put_on_and_taken_off() {
+        KEPT.with(|k| k.borrow_mut().clear());
+        let (a, b) = (Url::parse("https://a.test/one?x=<1>&y=\"2\"").unwrap(), Url::parse("https://b.test/").unwrap());
+        assert!(bookmarks_page().contains("Nothing is marked yet"));
+        assert!(!marked(&a));
+        assert!(mark(&a, "One"));
+        assert!(mark(&b, ""));
+        assert!(marked(&a) && marked(&b));
+        let page = bookmarks_page();
+        // In the order they were marked, each a link, and one without a title under its address.
+        assert!(page.find("One").unwrap() < page.find("b.test").unwrap());
+        assert!(page.contains("href=\"https://a.test/one?x=%3C1%3E&amp;y=%222%22\""), "{page}");
+        assert!(page.contains("href=\"https://b.test/\">https://b.test/<small>"), "{page}");
+        // A marked place finishes an address too, and forgetting where one has been leaves the marks.
+        assert_eq!(complete("a.t").as_deref(), Some("a.test"));
+        forget();
+        assert!(marked(&a));
+        assert!(!mark(&a, "One"));
+        assert!(!marked(&a) && marked(&b));
+        assert!(!bookmarks_page().contains("a.test"));
+    }
+}
