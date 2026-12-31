@@ -150,3 +150,10 @@ same(/[/]\/(?<n>a)/.exec('//a').groups.n, 'a');
   same(typeof async, 'undefined'); var async = (...a) => a.length; same([async (1, 2), async
   (3)], [2, 1]);
 }
+
+// A function with more property accesses than it has places to remember them in.
+{
+  let body = 'var s = 0;';
+  for (let i = 0; i < 70000; i++) body += 's += o.p' + (i % 7) + ';';
+  same(new Function('o', body + 'return s;')({ p0: 1, p1: 2, p2: 3, p3: 4, p4: 5, p5: 6, p6: 7 }), 280000);
+}

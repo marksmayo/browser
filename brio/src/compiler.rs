@@ -53,6 +53,8 @@ pub struct Compiler<'a> {
     consts: Vec<Value>,
     const_map: QuickMap<u64, u32>,
     sites: Vec<Site>,
+    /// In a function with very many property accesses, the place the later ones of a name share.
+    shared_sites: QuickMap<u32, u16>,
     funcs: Vec<Rc<Code>>,
     handlers: Vec<Handler>,
     places: Vec<(u32, Pos)>,
@@ -97,6 +99,7 @@ fn run(core: &mut Core, code: &Code, plain: bool) -> Option<Body> {
         consts: Vec::new(),
         const_map: QuickMap::default(),
         sites: Vec::new(),
+        shared_sites: QuickMap::default(),
         funcs: Vec::new(),
         handlers: Vec::new(),
         places: Vec::new(),
@@ -240,12 +243,14 @@ impl<'a> Compiler<'a> {
         self.emit(Op::Const(d, c));
     }
     fn site(&mut self, k: Key) -> u16 {
-        if self.sites.len() >= u16::MAX as usize {
-            // Rare enough to share: the last ones just remember less well.
-            if let Some(i) = self.sites.iter().rposition(|s| s.key == k) {
-                return i as u16;
+        // A function has room for 65535 places. Past half of them (code a compiler wrote, as a rule),
+        // the accesses of one name share a place: they just remember less well.
+        if self.sites.len() >= u16::MAX as usize / 2 {
+            if let Some(&i) = self.shared_sites.get(&k.0) {
+                return i;
             }
-            panic!("function uses too many properties");
+            assert!(self.sites.len() < u16::MAX as usize, "function uses too many properties");
+            self.shared_sites.insert(k.0, self.sites.len() as u16);
         }
         self.sites.push(Site::new(k));
         self.sites.len() as u16 - 1
