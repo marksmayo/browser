@@ -608,10 +608,13 @@ pub fn base_of(dom: &Dom, n: crate::dom::NodeId, page: &Url) -> Url {
     // A document written by a script is where the page holding the frame is.
     let own = dom.addresses.get(&root).cloned().unwrap_or_else(|| base_of(dom, frame, page));
     let tag = dom.descendants(root).into_iter().find(|&k| dom.tag(k) == "base");
-    tag.and_then(|k| dom.element(k)?.attr("href").and_then(|h| own.join(h).ok())).unwrap_or(own)
+    let named = tag.and_then(|k| dom.element(k)?.attr("href").and_then(|h| own.join(h).ok()));
+    // Not where the policy of the frame's document says its addresses may not be taken from.
+    named.filter(|u| crate::csp::within(root, || crate::csp::base(u))).unwrap_or(own)
 }
 
 pub fn base(dom: &Dom, url: &Url) -> Url {
     let href = dom.find_tag("base").and_then(|n| dom.element(n)).and_then(|e| e.attr("href"));
-    href.and_then(|h| url.join(h).ok()).unwrap_or_else(|| url.clone())
+    // Not where the page's policy says its addresses may not be taken from (`base-uri`).
+    href.and_then(|h| url.join(h).ok()).filter(crate::csp::base).unwrap_or_else(|| url.clone())
 }

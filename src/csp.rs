@@ -260,6 +260,11 @@ pub fn frame(url: &Url) -> bool {
     once((4, url.as_str(), None), || allows(Kind::Frame, url))
 }
 
+/// May a `<base>` element make this the address that relative ones are taken against?
+pub fn base(url: &Url) -> bool {
+    once((5, url.as_str(), None), || allows(Kind::Base, url))
+}
+
 /// The policies that `<meta>` elements of a document state: the page's (root 0) or a frame's.
 pub fn read_metas(dom: &crate::dom::Dom, root: usize) {
     for n in dom.descendants(root) {
@@ -734,5 +739,26 @@ mod tests {
         arriving(&only_reports);
         let got = noted("<!DOCTYPE html><body><script>function f() { var near = 'seen'; try { return eval('near'); } catch (e) { return e.name; } }\ndocument.body.setAttribute('eval', f());</script>");
         assert_eq!(got("eval").as_deref(), Some("seen"));
+    }
+    #[test]
+    fn a_base_element_is_held_to_base_uri() {
+        let page = |policy: &str| {
+            let html = format!("<!DOCTYPE html>\n<meta http-equiv=\"Content-Security-Policy\" content=\"{policy}\">\n<base href=\"https://elsewhere.test/dir/\">\n<body><a id=l href=\"next\">x</a>");
+            let mut fonts = crate::font::Fonts::new();
+            let mut net = crate::net::Net::default();
+            let page = crate::page::Page::from_html(&u("https://example.com/at/page"), &html, &mut net, &mut fonts, 800.0, 600.0);
+            let base = crate::loads::base(&page.dom, &page.url);
+            let refused = take_violations();
+            new_page(&u("about:blank"));
+            (base.to_string(), refused)
+        };
+        // A script with a nonce and a relative address is not to be fetched from wherever a planted <base> points.
+        let (base, refused) = page("script-src 'nonce-abc'; base-uri 'none'");
+        assert_eq!(base, "https://example.com/at/page");
+        assert_eq!(refused.iter().map(|v| (v.effective.as_str(), v.blocked.as_str())).collect::<Vec<_>>(), [("base-uri", "https://elsewhere.test/dir/")]);
+        assert_eq!(page("base-uri 'self'").0, "https://example.com/at/page");
+        assert_eq!(page("base-uri https://elsewhere.test").0, "https://elsewhere.test/dir/");
+        // Nothing else speaks for it: without the directive a <base> is free.
+        assert_eq!(page("default-src 'none'"), ("https://elsewhere.test/dir/".to_string(), Vec::new()));
     }
 }
