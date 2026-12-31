@@ -7,6 +7,7 @@ pub mod apps;
 pub mod brand;
 pub mod cache;
 pub mod computed;
+pub mod breaks;
 pub mod canvas;
 pub mod colour;
 pub mod cookies;

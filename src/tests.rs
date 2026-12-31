@@ -1616,6 +1616,71 @@ fn told(b: &LBox, out: &mut String) {
     }
 }
 
+/// The lines of a page set in letters that are half as wide as they are high, 20 pixels, in boxes 80 wide.
+#[test]
+fn lines_end_within_words_as_in_other_browsers() {
+    fn rows(b: &LBox, out: &mut Vec<String>) {
+        for l in &b.lines {
+            let mut s = String::new();
+            for f in &l.frags {
+                match &f.kind {
+                    FragKind::Text { text, .. } => s.push_str(text),
+                    FragKind::Atomic(a) if a.lines.is_empty() => s.push('#'),
+                    FragKind::Atomic(a) => rows(a, out),
+                    _ => {}
+                }
+            }
+            out.push(s.trim().replace('\u{AD}', "~"));
+        }
+        b.children.iter().for_each(|c| rows(c, out));
+    }
+    let lines = |style: &str, html: &str| {
+        let page = load(&format!("<style>@font-face {{ font-family: even; src: url({}) }} p {{ font: 20px/24px even; width: 80px; {style} }}</style><p>{html}</p>", crate::fontkit::even()));
+        let mut out = Vec::new();
+        rows(page.root.as_ref().unwrap(), &mut out);
+        out.join("|")
+    };
+    // What each says was compared with Chrome, with a font of the same kind.
+    for (style, html, want) in [
+        ("width: 70px", "one <b style='font-weight: 400'>two</b>, three", "one|two,|three"),
+        ("", "aa <b style='font-weight: 400'>bbbb</b>ccc dd", "aa|bbbbccc|dd"),
+        ("", "well-known fact", "well-|known|fact"),
+        ("", "aa <span style='white-space: nowrap'>bb cc dd</span> ee", "aa|bb cc dd|ee"),
+        ("white-space: nowrap", "aaaa bbbb-cccc", "aaaa bbbb-cccc"),
+        ("white-space: pre-wrap", "aaa  bbbb-cccc", "aaa|bbbb-|cccc"),
+        ("overflow-wrap: anywhere", "ab abcdefghijkl m", "ab|abcdefgh|ijkl m"),
+        ("word-wrap: break-word", "abcdefghijkl", "abcdefgh|ijkl"),
+        ("word-break: break-word", "abcdefghijkl", "abcdefgh|ijkl"),
+        ("word-break: break-all", "ab abcdefghijkl", "ab abcde|fghijkl"),
+        ("", "abcdefghijkl m", "abcdefghijkl|m"),
+        ("", "abcdef<wbr>ghi", "abcdef|ghi"),
+        ("", "<nobr>abcdef<wbr>ghi</nobr>", "abcdef|ghi"),
+        ("", "aaaa&shy;bbbb&shy;cc", "aaaa~|bbbb~cc"),
+        ("", "aa&shy;bb", "aa~bb"),
+        ("", "aa <span style='padding: 0 10px'>bbbb</span>", "aa|bbbb"),
+        ("", "aaaaaa <img style='width: 20px; height: 10px'>, b", "aaaaaa|#, b"),
+        ("", "aaaa(<b style='font-weight: 400'>bbbb</b>)", "aaaa(bbbb)"),
+        ("width: min-content", "well-known", "well-|known"),
+        ("width: min-content; overflow-wrap: anywhere", "ab", "a|b"),
+        ("width: min-content; overflow-wrap: break-word", "ab", "ab"),
+        ("width: min-content", "a <span style='white-space: nowrap'>b c</span>-d", "a|b c-|d"),
+    ] {
+        assert_eq!(lines(style, html), want, "{style} {html}");
+    }
+}
+
+/// A word that is broken over two lines is still one word to who looks for it, or copies it.
+#[test]
+fn a_word_on_two_lines_is_one() {
+    let (mut fonts, mut net) = (Fonts::new(), Net::default());
+    let page = Page::from_html(&Url::parse("about:blank").unwrap(), "<p style='width: 1px'>well-known hy&shy;phen</p>", &mut net, &mut fonts, 800.0, 600.0);
+    let root = page.root.as_ref().unwrap();
+    let mut find = |s: &str| crate::layout::find_text(root, s, &mut fonts);
+    assert_eq!(find("well-known").len(), 1);
+    assert_eq!(find("hyphen")[0].len(), 2);
+    assert_eq!(crate::layout::picked_text(root, 0, 100).replace('\u{AD}', ""), "well-known hyphen");
+}
+
 fn tell(html: &str) -> String {
     let page = load(html);
     let mut s = String::new();

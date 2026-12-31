@@ -314,7 +314,8 @@ pub fn find_text(root: &LBox, wanted: &str, fonts: &mut Fonts) -> Vec<Vec<(f32, 
         for l in &b.lines {
             for f in &l.frags {
                 match &f.kind {
-                    FragKind::Text { text, .. } if f.style.visibility == Visibility::Visible => run.extend(text.chars().enumerate().map(|(i, c)| (plain(c), Some((f, i))))),
+                    // What may be a hyphen or nothing is nothing here.
+                    FragKind::Text { text, .. } if f.style.visibility == Visibility::Visible => run.extend(text.chars().enumerate().filter(|c| c.1 != SOFT).map(|(i, c)| (plain(c), Some((f, i))))),
                     FragKind::Atomic(a) => {
                         run.push(('\0', None));
                         inner.push(a);
@@ -322,8 +323,8 @@ pub fn find_text(root: &LBox, wanted: &str, fonts: &mut Fonts) -> Vec<Vec<(f32, 
                     _ => {}
                 }
             }
-            // Where a line was broken there was a space.
-            if run.last().is_some_and(|c| c.0 != ' ') {
+            // Where a line was broken there was a space, unless it was within a word.
+            if !l.cut && run.last().is_some_and(|c| c.0 != ' ') {
                 run.push((' ', None));
             }
         }
@@ -372,6 +373,8 @@ struct Piece<'a> {
     from: usize,
     block: usize,
     line: usize,
+    /// The line before ends within a word that goes on here.
+    goes_on: bool,
 }
 
 impl Piece<'_> {
@@ -390,13 +393,15 @@ fn reading(root: &LBox) -> Vec<Piece<'_>> {
         ids.0 += 1;
         let block = ids.0;
         let mut inner = Vec::new();
+        let mut cut = false;
         for l in &b.lines {
             ids.1 += 1;
+            let goes_on = std::mem::replace(&mut cut, l.cut);
             for f in &l.frags {
                 match &f.kind {
                     FragKind::Text { text, font } if f.style.visibility == Visibility::Visible => {
                         let from = out.last().map_or(0, |p| p.from + p.len());
-                        out.push(Piece { frag: f, text, font: *font, from, block, line: ids.1 });
+                        out.push(Piece { frag: f, text, font: *font, from, block, line: ids.1, goes_on });
                     }
                     FragKind::Atomic(a) => inner.push(a),
                     _ => {}
@@ -467,7 +472,7 @@ pub fn picked_text(root: &LBox, a: usize, b: usize) -> String {
         match last {
             Some((block, _)) if block != p.block => out.push('\n'),
             // Where a line was broken there was a space.
-            Some((_, line)) if line != p.line && !out.ends_with(char::is_whitespace) => out.push(' '),
+            Some((_, line)) if line != p.line && !p.goes_on && !out.ends_with(char::is_whitespace) => out.push(' '),
             _ => {}
         }
         out.extend(p.text.chars().skip(from - p.from).take(to - from));
@@ -651,6 +656,8 @@ pub fn caret_line(root: &mut LBox, node: NodeId, text: &str, at: usize, down: bo
 #[derive(Clone)]
 pub struct Line {
     pub frags: Vec<Frag>,
+    /// It ends within a word: there was no space where it was broken.
+    pub cut: bool,
     pub y: f32,
     pub h: f32,
     pub baseline: f32,
@@ -1171,6 +1178,7 @@ impl<'a> Builder<'a> {
                 let st = if matches!(tag, "input" | "button" | "select" | "textarea") { self.dressed(&st) } else { st };
                 let mut b = match tag {
                     "br" => return vec![LBox::new(st, Some(node), Kind::Br)],
+                    "wbr" => return vec![LBox::new(st, Some(node), Kind::Text(BREAK.to_string()))],
                     "img" => LBox::new(st, Some(node), Kind::Replaced(Replaced::Image(self.images.get(&node).cloned()))),
                     "object" if self.images.get(&node).is_some_and(|i| !i.refused) => {
                         LBox::new(st, Some(node), Kind::Replaced(Replaced::Image(self.images.get(&node).cloned())))
@@ -2057,6 +2065,19 @@ struct Ifc {
     oof: Vec<LBox>,
     cb_h: Option<f32>,
     shift: f32,
+    /// The last two characters on the line, if it may not end after them for another reason.
+    last: Option<char>,
+    older: Option<char>,
+}
+
+impl Ifc {
+    /// May the line end before this character?
+    fn ends_before(&self, c: char, wrap: bool, how: WordBreak) -> bool {
+        wrap && self.last.is_none_or(|a| crate::breaks::between(self.older, a, c, how))
+    }
+    fn room(&self) -> f32 {
+        self.right - self.left - self.x + 0.01
+    }
 }
 
 enum Seg<'a> {
@@ -2374,7 +2395,7 @@ impl<'a> Lay<'a> {
         }
         if b.inline_content() {
             let mut s = Intr::default();
-            self.inline_intrinsic(&b.children, &mut s);
+            self.inline_intrinsic(&b.children, &mut s, wraps(b.style.white_space));
             s.end_line();
             return (s.min, s.max);
         }
@@ -2397,13 +2418,17 @@ impl<'a> Lay<'a> {
         (mn, mx)
     }
 
-    fn inline_intrinsic(&mut self, children: &[LBox], s: &mut Intr) {
+    /// `within`: may the lines of what these are in be broken?
+    fn inline_intrinsic(&mut self, children: &[LBox], s: &mut Intr, within: bool) {
         for c in children {
             match &c.kind {
                 Kind::Text(t) => {
                     let st = c.style.clone();
                     let font = self.font_for(&st);
-                    let wrap = !matches!(st.white_space, WhiteSpace::Nowrap | WhiteSpace::Pre);
+                    let wrap = wraps(st.white_space);
+                    let (how, _) = splitting(&st);
+                    let least = st.overflow_wrap == OverflowWrap::Anywhere || st.word_break == WordBreak::BreakWord;
+                    let mut first = true;
                     let text = transform(t, st.text_transform);
                     let sw = self.fonts.advance(font, st.font_size, ' ') + st.word_spacing + st.letter_spacing;
                     // What was written last: letters stand closer to some than to others.
@@ -2415,17 +2440,40 @@ impl<'a> Lay<'a> {
                     };
                     for seg in segments(&text, st.white_space) {
                         match seg {
-                            Seg::Word(w) => {
-                                let ww = self.text_width(&st, font, w);
-                                s.add_near(ww, joint(self, w));
+                            Seg::Word(mut w) => {
+                                while !w.is_empty() {
+                                    let (p, rest) = w.split_at(if wrap { crate::breaks::first(w, how) } else { w.len() });
+                                    w = rest;
+                                    if p == "\u{200B}" && wrap {
+                                        s.break_op();
+                                        (s.last, s.older, first) = (None, None, false);
+                                        continue;
+                                    }
+                                    s.meet(p.chars().next().unwrap_or(GLUE), if first { within } else { wrap }, how);
+                                    first = false;
+                                    let near = joint(self, p);
+                                    if wrap && least {
+                                        let each = self.fonts.widths(font, st.font_size, st.letter_spacing, p);
+                                        s.add_loose(each.iter().sum(), near, each.iter().fold(0.0, |a: f32, &b| a.max(b)));
+                                    } else {
+                                        let ww = self.text_width(&st, font, p);
+                                        s.add_near(ww, near);
+                                    }
+                                    (s.last, s.older) = crate::breaks::ending(p);
+                                }
                             }
-                            Seg::Space => s.space(sw + joint(self, " "), wrap),
+                            Seg::Space => {
+                                s.space(sw + joint(self, " "), wrap);
+                                (s.last, s.older) = (if wrap { None } else { s.last.map(|_| GLUE) }, None);
+                                first = false;
+                            }
                             Seg::Pre(p) => {
                                 let ww = self.text_width(&st, font, p) + joint(self, p);
                                 s.add(ww);
                                 if wrap {
                                     s.break_op();
                                 }
+                                (s.last, s.older) = (if wrap { None } else { Some(GLUE) }, None);
                             }
                             Seg::Newline => s.end_line(),
                         }
@@ -2435,7 +2483,7 @@ impl<'a> Lay<'a> {
                 Kind::Inline if !c.out_of_flow() => {
                     let st = &c.style;
                     s.edge(st.margin[3].or0(0.0) + st.bw(3) + st.padding[3].or0(0.0));
-                    self.inline_intrinsic(&c.children, s);
+                    self.inline_intrinsic(&c.children, s, wraps(st.white_space));
                     s.edge(st.margin[1].or0(0.0) + st.bw(1) + st.padding[1].or0(0.0));
                 }
                 _ => {
@@ -2449,13 +2497,13 @@ impl<'a> Lay<'a> {
                         s.line += z;
                         continue;
                     }
-                    s.break_op();
-                    s.min = s.min.max(a);
-                    s.pending_space = 0.0_f32.max(s.pending_space);
+                    s.meet(THING, within, WordBreak::Normal);
                     s.line += s.pending_space + z;
                     s.pending_space = 0.0;
+                    s.word += a;
+                    s.min = s.min.max(s.word);
                     s.started = true;
-                    s.break_op();
+                    (s.last, s.older) = (Some(THING), None);
                 }
             }
         }
@@ -2795,6 +2843,15 @@ impl<'a> Lay<'a> {
     }
 
     fn finish_line(&mut self, ifc: &mut Ifc, fl: &mut Floats, forced: bool) {
+        let cut = !forced && !ifc.last_space;
+        if let Some(Frag { kind: FragKind::Text { text, font }, w, style, .. }) = ifc.frags.last_mut().filter(|_| cut) {
+            if text.ends_with(SOFT) {
+                let more = self.fonts.advance(*font, style.font_size, '-');
+                *w += more;
+                ifc.x += more;
+            }
+        }
+        (ifc.last, ifc.older) = (None, None);
         // Drop a collapsible trailing space.
         if ifc.last_space && ifc.trail_w > 0.0 {
             if let Some(f) = ifc.frags.last_mut() {
@@ -2894,7 +2951,7 @@ impl<'a> Lay<'a> {
                 }
             }
         }
-        ifc.lines.push(Line { frags, y: ifc.y, h, baseline });
+        ifc.lines.push(Line { frags, cut, y: ifc.y, h, baseline });
         ifc.y += h;
         ifc.x = 0.0;
         ifc.has_content = false;
@@ -2907,12 +2964,110 @@ impl<'a> Lay<'a> {
         self.new_band(ifc, fl);
     }
 
+    /// The hyphen that may show at the end of the line does not, as the line does not end there.
+    fn unhyphen(ifc: &mut Ifc) {
+        if let Some(FragKind::Text { text, .. }) = ifc.frags.last_mut().map(|f| &mut f.kind) {
+            if text.ends_with(SOFT) {
+                text.pop();
+            }
+        }
+    }
+
+    /// How wide what follows the item `at` is, up to where a line may end. `ends` are the last two
+    /// characters before that, and `open` the inline boxes that it is in.
+    fn ahead(&mut self, items: &[Item], at: usize, mut ends: (Option<char>, Option<char>), open: &[Rc<Style>], within: &Style, cw: f32) -> f32 {
+        let mut wide = 0.0;
+        let mut open: Vec<&Rc<Style>> = open.iter().collect();
+        // What is wider than the box does not fit anyway; and so many boxes are not looked through for a word.
+        for item in items[at + 1..].iter().take(500) {
+            if wide > cw {
+                break;
+            }
+            match item {
+                Item::Start(s, _) => {
+                    wide += s.margin[3].or0(cw) + s.bw(3) + s.padding[3].or0(cw);
+                    open.push(s);
+                }
+                Item::End => {
+                    let Some(s) = open.pop() else { break };
+                    wide += s.padding[1].or0(cw) + s.bw(1) + s.margin[1].or0(cw);
+                }
+                Item::Abs(_) => {}
+                Item::Text(t, st, _) => {
+                    let Some(c) = t.chars().next() else { continue };
+                    let (wrap, (how, _)) = (wraps(st.white_space), splitting(st));
+                    if c.is_ascii_whitespace() && (wrap || c == '\n') {
+                        break;
+                    }
+                    if wraps(within.white_space) && ends.0.is_some_and(|a| crate::breaks::between(ends.1, a, c, how)) {
+                        break;
+                    }
+                    let text = transform(t, st.text_transform);
+                    let some = if wrap {
+                        let word = text.split(|c: char| c.is_ascii_whitespace()).next().unwrap_or("");
+                        &word[..crate::breaks::first(word, how)]
+                    } else {
+                        text.split('\n').next().unwrap_or("")
+                    };
+                    let font = self.font_for(st);
+                    wide += self.text_width(st, font, some);
+                    if some.len() < text.len() {
+                        break;
+                    }
+                    ends = crate::breaks::ending(some);
+                }
+                _ => break,
+            }
+        }
+        wide
+    }
+
+    /// Text that is wider than a line, over as many as it needs: what is left of it at the end.
+    #[allow(clippy::too_many_arguments)]
+    fn spread_out<'t>(&mut self, ifc: &mut Ifc, fl: &mut Floats, mut s: &'t str, st: &Rc<Style>, node: Option<NodeId>, font: usize, m: (f32, f32, f32, f32)) -> &'t str {
+        loop {
+            // Many widths are added up here, each a little off.
+            let room = ifc.room() + 0.05;
+            // No more of a very long word is measured than a line needs.
+            let mut some = 1024;
+            let wide = loop {
+                let end = (some..s.len()).find(|&i| s.is_char_boundary(i)).unwrap_or(s.len());
+                let wide = self.fonts.widths(font, st.font_size, st.letter_spacing, &s[..end]);
+                if end == s.len() || wide.iter().sum::<f32>() > room {
+                    break wide;
+                }
+                some *= 4;
+            };
+            let (mut w, mut fits, mut to) = (0.0, 0.0, 0);
+            for (((i, _), first), one) in s.char_indices().zip(crate::emoji::firsts(s)).zip(&wide) {
+                if first {
+                    // At least one character stands on each line.
+                    if w > room && (to > 0 || ifc.has_content) {
+                        break;
+                    }
+                    (fits, to) = (w, i);
+                }
+                w += one;
+            }
+            if w <= room || to == 0 && !ifc.has_content {
+                return s;
+            }
+            if to > 0 {
+                self.push_text(ifc, &s[..to], fits, st, node, font, m);
+                ifc.last_space = false;
+                ifc.trail_w = 0.0;
+                s = &s[to..];
+            }
+            self.finish_line(ifc, fl, false);
+        }
+    }
+
     /// Make room for `w` on the current line, wrapping or moving below floats as needed.
     fn make_room(&mut self, ifc: &mut Ifc, fl: &mut Floats, w: f32, wrap: bool) {
         if wrap && ifc.has_content && ifc.x + w > ifc.right - ifc.left + 0.01 {
             self.finish_line(ifc, fl, false);
         }
-        if !ifc.has_content && wrap {
+        if !ifc.has_content {
             // Nothing on the line yet: if floats make it too narrow, move down past them.
             while ifc.x + w > ifc.right - ifc.left + 0.01 && (ifc.left > ifc.bx || ifc.right < ifc.bx + ifc.bw) {
                 match fl.next_y(ifc.y) {
@@ -2940,6 +3095,7 @@ impl<'a> Lay<'a> {
                 }
             }
         }
+        Self::unhyphen(ifc);
         let depth_shift = ifc.shift;
         ifc.frags.push(Frag {
             x: ifc.x,
@@ -2987,17 +3143,45 @@ impl<'a> Lay<'a> {
             oof: Vec::new(),
             cb_h: spec_h,
             shift: 0.0,
+            last: None,
+            older: None,
         };
         self.new_band(&mut ifc, fl);
         // The styles of text on the first line, by the style it has on the others.
         let first_line = b.first_line.clone();
         let mut firsts: Vec<(Rc<Style>, Rc<Style>)> = Vec::new();
 
-        for item in items {
+        // What an item may not be parted from: found before the items are used up.
+        let mut open: Vec<Rc<Style>> = Vec::new();
+        let mut tails = Vec::with_capacity(items.len());
+        for (i, item) in items.iter().enumerate() {
+            tails.push(match item {
+                Item::Text(t, s, _) => match t.chars().next_back() {
+                    Some(c) if !(c.is_ascii_whitespace() && (wraps(s.white_space) || c == '\n')) => self.ahead(&items, i, crate::breaks::ending(t), &open, &st, b.w),
+                    _ => 0.0,
+                },
+                Item::Atomic(_) => self.ahead(&items, i, (Some(THING), None), &open, &st, b.w),
+                Item::Start(s, _) => {
+                    open.push(s.clone());
+                    // Its edge goes to the next line with what it begins with.
+                    if s.bw(3) + s.padding[3].or0(b.w) == 0.0 { 0.0 } else { self.ahead(&items, i, (None, None), &open, &st, b.w) }
+                }
+                Item::End => {
+                    open.pop();
+                    0.0
+                }
+                _ => 0.0,
+            });
+        }
+        let within = wraps(st.white_space);
+
+        for (item, tail) in items.into_iter().zip(tails) {
             match item {
                 Item::Text(t, plain, node) => {
                     let ws = plain.white_space;
-                    let wrap = !matches!(ws, WhiteSpace::Nowrap | WhiteSpace::Pre);
+                    let wrap = wraps(ws);
+                    let (how, anywhere) = splitting(&plain);
+                    let (mut first, mut led) = (true, false);
                     let text = transform(&t, plain.text_transform);
                     let dress = |me: &mut Self, ts: &Rc<Style>| {
                         let font = me.font_for(ts);
@@ -3019,36 +3203,71 @@ impl<'a> Lay<'a> {
                         });
                         dress(self, &ts)
                     });
-                    for seg in segments(&text, ws) {
+                    let segs = segments(&text, ws);
+                    // Text whose lines are not broken stays together.
+                    let whole = if wrap || segs.len() < 2 {
+                        0.0
+                    } else {
+                        segs.iter().take_while(|s| !matches!(s, Seg::Newline)).map(|s| match s {
+                            Seg::Word(w) | Seg::Pre(w) => self.text_width(&usual.0, usual.1, w),
+                            _ => usual.3,
+                        }).sum::<f32>()
+                    };
+                    let count = segs.len();
+                    for (nth, seg) in segs.into_iter().enumerate() {
                         let (mut ts, mut font, mut m, sw) = match &special {
                             Some(s) if ifc.lines.is_empty() => s.clone(),
                             _ => usual.clone(),
                         };
                         match seg {
-                            Seg::Word(w) => {
+                            Seg::Word(mut left) => while !left.is_empty() {
+                                let (mut w, rest) = left.split_at(if wrap { crate::breaks::first(left, how) } else { left.len() });
+                                let ends = ifc.ends_before(w.chars().next().unwrap_or(GLUE), if first { within } else { wrap }, how);
+                                first = false;
+                                if w == "\u{200B}" {
+                                    // Nothing to see, so no line is there for it.
+                                    (ifc.last, ifc.older) = (if wrap { None } else { ifc.last }, None);
+                                    left = rest;
+                                    continue;
+                                }
                                 let mut ww = self.text_width(&ts, font, w);
                                 let near = self.joint(&ifc, w, &ts, node, font);
                                 let mut lines = ifc.lines.len();
-                                self.make_room(&mut ifc, fl, ww + near, wrap);
+                                let after = if nth + 1 == count { tail } else { 0.0 };
+                                let mut need = if whole > 0.0 && !std::mem::replace(&mut led, true) { whole + tail } else if rest.is_empty() { ww + near + after } else { ww + near };
+                                if w.ends_with(SOFT) {
+                                    // The hyphen shows, unless all of the word fits.
+                                    let all = self.text_width(&ts, font, left) + near + after;
+                                    need = if all <= ifc.room() { all } else { ww + near + self.fonts.advance(font, ts.font_size, '-') };
+                                }
+                                self.make_room(&mut ifc, fl, need, ends);
                                 // A word that did not fit the first line is not part of it.
                                 if special.is_some() && !ifc.lines.is_empty() && !Rc::ptr_eq(&ts, &usual.0) {
                                     (ts, font, m, _) = usual.clone();
                                     ww = self.text_width(&ts, font, w);
                                     lines = usize::MAX;
                                 }
+                                if anywhere && ww + near > ifc.room() {
+                                    w = self.spread_out(&mut ifc, fl, w, &ts, node, font, m);
+                                    ww = self.text_width(&ts, font, w);
+                                }
                                 // On a line of its own it stands next to nothing.
                                 ww += if ifc.lines.len() == lines { near } else { self.joint(&ifc, w, &ts, node, font) };
                                 self.push_text(&mut ifc, w, ww, &ts, node, font, m);
                                 ifc.last_space = false;
                                 ifc.trail_w = 0.0;
-                            }
+                                (ifc.last, ifc.older) = crate::breaks::ending(w);
+                                left = rest;
+                            },
                             Seg::Space => {
+                                first = false;
                                 if !ifc.last_space && (ifc.has_content || !ifc.frags.is_empty()) {
                                     let sw = sw + self.joint(&ifc, " ", &ts, node, font);
                                     self.push_text(&mut ifc, " ", sw, &ts, node, font, m);
                                     ifc.last_space = true;
                                     ifc.trail_w = sw;
                                 }
+                                (ifc.last, ifc.older) = (if wrap { None } else { ifc.last.map(|_| GLUE) }, None);
                             }
                             Seg::Pre(p) => {
                                 let expanded = p.replace('\t', "        ");
@@ -3056,8 +3275,12 @@ impl<'a> Lay<'a> {
                                 self.push_text(&mut ifc, &expanded, ww, &ts, node, font, m);
                                 ifc.last_space = false;
                                 ifc.trail_w = 0.0;
+                                first = false;
+                                (ifc.last, ifc.older) = (if wrap { None } else { Some(GLUE) }, None);
                             }
                             Seg::Newline => {
+                                Self::unhyphen(&mut ifc);
+                                first = false;
                                 ifc.trail_w = 0.0;
                                 self.finish_line(&mut ifc, fl, true);
                             }
@@ -3065,6 +3288,7 @@ impl<'a> Lay<'a> {
                     }
                 }
                 Item::Br(s) => {
+                    Self::unhyphen(&mut ifc);
                     self.finish_line(&mut ifc, fl, true);
                     if s.clear != Clear::None {
                         ifc.y = ifc.y.max(fl.clear_y(s.clear));
@@ -3074,6 +3298,10 @@ impl<'a> Lay<'a> {
                     let m = self.metrics(&s);
                     let ml = s.margin[3].or0(b.w);
                     let edge = s.bw(3) + s.padding[3].or0(b.w);
+                    if tail > 0.0 {
+                        let ends = within && ifc.last.is_none();
+                        self.make_room(&mut ifc, fl, ml + edge + tail, ends);
+                    }
                     let parent_fs = ifc.open.last().map(|o| o.style.font_size).unwrap_or(st.font_size);
                     let own = match s.vertical_align {
                         VAlignC::Sub => parent_fs * 0.2,
@@ -3125,8 +3353,10 @@ impl<'a> Lay<'a> {
                     self.layout_block(&mut a, 0.0, b.w, spec_h, 0.0, &mut inner, fw);
                     let mw = a.w + a.hextra() + a.m[1] + a.m[3];
                     let mh = a.h + a.p[0] + a.p[2] + a.b[0] + a.b[2] + a.m[0] + a.m[2];
-                    let wrap = !matches!(st.white_space, WhiteSpace::Nowrap | WhiteSpace::Pre);
-                    self.make_room(&mut ifc, fl, mw, wrap);
+                    let ends = ifc.ends_before(THING, within, WordBreak::Normal);
+                    self.make_room(&mut ifc, fl, mw + tail, ends);
+                    Self::unhyphen(&mut ifc);
+                    (ifc.last, ifc.older) = (Some(THING), None);
                     // Baseline: last line box of an inline-block, else the bottom margin edge.
                     let use_baseline = a.style.overflow == Overflow::Visible && !a.is_replaced();
                     let mut asc = match a.baseline {
@@ -3198,6 +3428,7 @@ impl<'a> Lay<'a> {
                 }
             }
         }
+        Self::unhyphen(&mut ifc);
         self.finish_line(&mut ifc, fl, false);
         let mut height = ifc.y - b.y;
         let edge = b.x + b.w;
@@ -3398,8 +3629,30 @@ impl<'a> Lay<'a> {
     }
 }
 
+/// A hyphen that shows only where a line ends at it: laid out text has it at its end, or it does not show.
+pub const SOFT: char = '\u{AD}';
+/// Nothing, but a line may end at it.
+const BREAK: char = '\u{200B}';
+/// Stands for a picture or another box in a line: lines end beside it as beside a Chinese character.
+const THING: char = '\u{6F22}';
+/// Stands for a space at which no line may end.
+const GLUE: char = '\u{2060}';
+
+fn wraps(ws: WhiteSpace) -> bool {
+    !matches!(ws, WhiteSpace::Nowrap | WhiteSpace::Pre)
+}
+
+/// How lines may end within the words of a text: by which rules, and whether anywhere if all else fails.
+fn splitting(st: &Style) -> (WordBreak, bool) {
+    let how = if st.word_break == WordBreak::BreakWord { WordBreak::Normal } else { st.word_break };
+    (how, wraps(st.white_space) && (st.overflow_wrap != OverflowWrap::Normal || st.word_break == WordBreak::BreakWord))
+}
+
 #[derive(Default)]
 struct Intr {
+    /// The last two characters, if the line may not end after them for another reason.
+    last: Option<char>,
+    older: Option<char>,
     min: f32,
     max: f32,
     line: f32,
@@ -3423,6 +3676,20 @@ impl Intr {
         self.line += w;
         self.word += w;
         self.min = self.min.max(self.word);
+    }
+    /// Is this character the first on a line, or could be?
+    fn meet(&mut self, c: char, wrap: bool, how: WordBreak) {
+        if wrap && self.last.is_none_or(|a| crate::breaks::between(self.older, a, c, how)) {
+            self.break_op();
+        }
+    }
+    /// Text of which a line needs to hold no more than `least`.
+    fn add_loose(&mut self, w: f32, by: f32, least: f32) {
+        self.line += self.pending_space + w + by;
+        self.pending_space = 0.0;
+        self.word = least;
+        self.min = self.min.max(least);
+        self.started = true;
     }
     /// Text that stands closer or further, by so much, from what is before it on the same line.
     fn add_near(&mut self, w: f32, by: f32) {
@@ -3451,6 +3718,7 @@ impl Intr {
         self.word = 0.0;
         self.pending_space = 0.0;
         self.started = false;
+        (self.last, self.older) = (None, None);
     }
 }
 

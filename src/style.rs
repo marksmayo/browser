@@ -121,6 +121,8 @@ pub struct Style {
     pub text_indent: Size,
     pub text_transform: TextTransform,
     pub white_space: WhiteSpace,
+    pub word_break: WordBreak,
+    pub overflow_wrap: OverflowWrap,
     pub vertical_align: VAlignC,
     pub z_index: Option<i32>,
     pub overflow: Overflow,
@@ -270,6 +272,8 @@ impl Style {
             text_indent: Size::Px(0.0),
             text_transform: TextTransform::None,
             white_space: WhiteSpace::Normal,
+            word_break: WordBreak::Normal,
+            overflow_wrap: OverflowWrap::Normal,
             vertical_align: VAlignC::Baseline,
             z_index: None,
             overflow: Overflow::Visible,
@@ -360,6 +364,8 @@ impl Style {
             text_indent: parent.text_indent,
             text_transform: parent.text_transform,
             white_space: parent.white_space,
+            word_break: parent.word_break,
+            overflow_wrap: parent.overflow_wrap,
             visibility: parent.visibility,
             pointer_events: parent.pointer_events,
             cursor: parent.cursor,
@@ -554,6 +560,8 @@ pub fn copy_prop(st: &mut Style, from: &Style, prop: Prop) {
         TextIndent => st.text_indent = from.text_indent,
         TextTransform => st.text_transform = from.text_transform,
         WhiteSpace => st.white_space = from.white_space,
+        WordBreak => st.word_break = from.word_break,
+        OverflowWrap => st.overflow_wrap = from.overflow_wrap,
         VerticalAlign => st.vertical_align = from.vertical_align,
         ZIndex => st.z_index = from.z_index,
         ColumnCount => st.columns.0 = from.columns.0,
@@ -849,6 +857,8 @@ fn apply(st: &mut Style, parent: &Style, prop: Prop, val: &Val, cx: &Ctx) {
         (P::TextIndent, Val::Len(l)) => st.text_indent = size(l),
         (P::TextTransform, Val::TextTransform(t)) => st.text_transform = *t,
         (P::WhiteSpace, Val::WhiteSpace(w)) => st.white_space = *w,
+        (P::WordBreak, Val::WordBreak(w)) => st.word_break = *w,
+        (P::OverflowWrap, Val::OverflowWrap(w)) => st.overflow_wrap = *w,
         (P::VerticalAlign, Val::VAlign(v)) => {
             st.vertical_align = match v {
                 VAlign::Baseline => VAlignC::Baseline,
@@ -1339,6 +1349,7 @@ ul ul ul, ol ul ul, ul ol ul, ol ol ul { list-style-type: square }
 ol ul, ul ol, ul ul, ol ol { margin-top: 0; margin-bottom: 0 }
 center { text-align: center }
 nobr { white-space: nowrap }
+nobr wbr { white-space: normal }
 a:any-link { color: #0000EE; text-decoration: underline }
 a:visited { color: #551A8B }
 table { display: table; box-sizing: border-box; border-spacing: 2px; border-color: gray; text-indent: 0; text-align: left;
@@ -1377,7 +1388,7 @@ input[type=color] { border: 1px solid #767676; padding: 1px 2px; background-colo
 input[type=search], input[type=text], input:not([type]) { cursor: text }
 summary, label { cursor: default }
 a:any-link, svg|a:any-link { cursor: pointer }
-textarea { white-space: pre-wrap; cursor: text; font-family: monospace; vertical-align: text-bottom; padding: 2px;
+textarea { white-space: pre-wrap; overflow-wrap: break-word; cursor: text; font-family: monospace; vertical-align: text-bottom; padding: 2px;
         border: 1px solid #767676; border-radius: 3px }
 fieldset { border: 2px groove #c0c0c0; padding: .35em .75em .625em; margin: 0 2px }
 iframe { border: 2px inset #eee }

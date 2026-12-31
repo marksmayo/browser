@@ -444,6 +444,8 @@ kw_enum!(BorderStyle {
 });
 kw_enum!(TextAlign { Start = "start", End = "end", Left = "left", Right = "right", Center = "center", Justify = "justify" });
 kw_enum!(TextTransform { None = "none", Uppercase = "uppercase", Lowercase = "lowercase", Capitalize = "capitalize" });
+kw_enum!(WordBreak { Normal = "normal", BreakAll = "break-all", KeepAll = "keep-all", BreakWord = "break-word" });
+kw_enum!(OverflowWrap { Normal = "normal", BreakWord = "break-word", Anywhere = "anywhere" });
 kw_enum!(WhiteSpace { Normal = "normal", Nowrap = "nowrap", Pre = "pre", PreWrap = "pre-wrap", PreLine = "pre-line" });
 kw_enum!(Overflow { Visible = "visible", Hidden = "hidden", Scroll = "scroll", Auto = "auto" });
 kw_enum!(Visibility { Visible = "visible", Hidden = "hidden", Collapse = "collapse" });
@@ -731,7 +733,7 @@ pub enum Prop {
     Top, Right, Bottom, Left,
     Color, BackgroundColor, BackgroundImage, BackgroundRepeat, BackgroundPosition, BackgroundAttachment,
     FontFamily, FontSize, FontWeight, FontStyle, LineHeight,
-    TextAlign, TextDecoration, TextIndent, TextTransform, WhiteSpace, VerticalAlign, Direction,
+    TextAlign, TextDecoration, TextIndent, TextTransform, WhiteSpace, WordBreak, OverflowWrap, VerticalAlign, Direction,
     ZIndex, Overflow, Visibility, ListStyleType, ListStyleInside, Content, CounterReset, CounterIncrement, CounterSet, Quotes,
     BorderCollapse, BorderSpacing, BorderSpacingDown, CaptionSide, TableLayout, EmptyCells, LetterSpacing, WordSpacing, TextShadow, BoxSizing, Opacity, Cursor,
     // In the order of `look::SETS`.
@@ -771,6 +773,8 @@ pub enum Val {
     TextAlign(TextAlign),
     TextTransform(TextTransform),
     WhiteSpace(WhiteSpace),
+    WordBreak(WordBreak),
+    OverflowWrap(OverflowWrap),
     Overflow(Overflow),
     Visibility(Visibility),
     Cursor(Cursor),
@@ -1331,6 +1335,8 @@ fn longhand(name: &str) -> Option<Prop> {
         "text-indent" => TextIndent,
         "text-transform" => TextTransform,
         "white-space" => WhiteSpace,
+        "word-break" => WordBreak,
+        "overflow-wrap" | "word-wrap" => OverflowWrap,
         "vertical-align" => VerticalAlign,
         "z-index" => ZIndex,
         "column-count" => ColumnCount,
@@ -1519,7 +1525,7 @@ pub(crate) fn inherits(p: Prop) -> bool {
     use Prop::*;
     matches!(
         p,
-        Color | FontFamily | FontSize | FontWeight | FontStyle | LineHeight | TextAlign | Direction | TextDecoration | TextIndent | TextTransform | WhiteSpace | LetterSpacing | WordSpacing | TextShadow | Visibility | Cursor
+        Color | FontFamily | FontSize | FontWeight | FontStyle | LineHeight | TextAlign | Direction | TextDecoration | TextIndent | TextTransform | WhiteSpace | WordBreak | OverflowWrap | LetterSpacing | WordSpacing | TextShadow | Visibility | Cursor
             | FontVariantLigatures | FontVariantCaps | FontVariantNumeric | FontVariantEastAsian | FontVariantPosition | FontVariantEmoji | FontVariantAlternates | FontKerning | FontFeatureSettings
             | ListStyleType | ListStyleInside | Quotes | BorderCollapse | BorderSpacing | BorderSpacingDown | CaptionSide | EmptyCells | PointerEvents | Fill | Stroke | StrokeWidth | FillRule
     )
@@ -2321,6 +2327,8 @@ fn parse_value(name: &str, v: &[&Tok], raw: &[Tok], out: &mut Vec<(Prop, Val)>) 
         "text-indent" => one!(P::TextIndent, len_pct(v[0]).map(Val::Len)),
         "text-transform" => one!(P::TextTransform, TextTransform::parse(kws).map(Val::TextTransform)),
         "white-space" => one!(P::WhiteSpace, WhiteSpace::parse(kws).map(Val::WhiteSpace)),
+        "word-break" => one!(P::WordBreak, WordBreak::parse(kws).map(Val::WordBreak)),
+        "overflow-wrap" | "word-wrap" => one!(P::OverflowWrap, OverflowWrap::parse(kws).map(Val::OverflowWrap)),
         "vertical-align" => one!(P::VerticalAlign, match kws {
             "baseline" => Some(Val::VAlign(VAlign::Baseline)),
             "sub" => Some(Val::VAlign(VAlign::Sub)),

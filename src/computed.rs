@@ -366,6 +366,8 @@ fn plain(st: &Style, prop: &str) -> Option<String> {
         "cursor" => st.cursor.name().to_string(),
         "overflow" | "overflow-x" | "overflow-y" => st.overflow.name().to_string(),
         "white-space" => st.white_space.name().to_string(),
+        "word-break" => st.word_break.name().to_string(),
+        "overflow-wrap" | "word-wrap" => st.overflow_wrap.name().to_string(),
         "text-align" => st.text_align.name().to_string(),
         "text-transform" => st.text_transform.name().to_string(),
         "z-index" => st.z_index.map(|z| z.to_string()).unwrap_or("auto".into()),
@@ -803,7 +805,7 @@ mod tests {
             ("animation-play-state", "paused"),
             // And those that are inherited anyway, when asked outright.
             ("color", "rgb(10, 20, 30)"), ("font-family", "monospace"), ("font-size", "31px"), ("font-weight", "700"), ("font-style", "italic"), ("line-height", "37px"),
-            ("text-align", "center"), ("text-indent", "12px"), ("text-transform", "uppercase"), ("white-space", "pre"), ("visibility", "hidden"), ("pointer-events", "none"),
+            ("text-align", "center"), ("text-indent", "12px"), ("text-transform", "uppercase"), ("white-space", "pre"), ("word-break", "break-all"), ("overflow-wrap", "anywhere"), ("visibility", "hidden"), ("pointer-events", "none"),
             ("cursor", "pointer"), ("list-style-type", "square"), ("list-style-position", "inside"), ("quotes", "\"<\" \">\""), ("border-collapse", "collapse"),
             ("border-spacing", "3px 4px"), ("caption-side", "bottom"), ("empty-cells", "hide"), ("letter-spacing", "2px"), ("word-spacing", "3px"), ("text-shadow", "rgb(255, 0, 0) 1px 2px 3px"),
             ("font-variant-ligatures", "no-common-ligatures contextual"), ("font-variant-caps", "small-caps"), ("font-variant-numeric", "oldstyle-nums tabular-nums"), ("font-variant-east-asian", "ruby"),

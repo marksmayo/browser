@@ -1625,6 +1625,8 @@ impl<'a> Painter<'a> {
                         if st.visibility != Visibility::Visible {
                             continue;
                         }
+                        let hyphened = text.strip_suffix(crate::layout::SOFT).map(|t| format!("{t}-"));
+                        let text = hyphened.as_ref().unwrap_or(text);
                         if !self.stencil {
                             // The first shadow is the topmost, and all are under the text.
                             for (s, own) in st.text_shadow.iter().rev() {

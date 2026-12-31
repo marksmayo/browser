@@ -67,6 +67,12 @@ pub fn font(chars: &[char], more: usize, wide: impl Fn(usize) -> u16, tables: &[
     out.0
 }
 
+/// The address of a font in which every ASCII character is half as wide as the font is high.
+pub fn even() -> String {
+    let chars: Vec<char> = (' '..='~').collect();
+    format!("data:font/ttf;base64,{}", crate::socket::base64(&font(&chars, 0, |_| 500, &[])))
+}
+
 /// GSUB or GPOS: for the script `latn`, each feature with its lookup's type and only subtable.
 pub fn layout(features: &[(&[u8; 4], i32, Vec<u8>)]) -> Vec<u8> {
     let n = features.len() as i32;
