@@ -176,6 +176,8 @@ pub struct Stubs {
     ret: u32,
     /// Functions in Rust, called with the instruction in ARG.
     one: u32,
+    make: u32,
+    compare: u32,
     turn: u32,
     collect: u32,
     get_prop: u32,
@@ -211,6 +213,8 @@ pub fn stubs(region: &Rc<Region>) -> Option<(Piece, Stubs)> {
         throw: 0,
         ret: 0,
         one: 0,
+        make: 0,
+        compare: 0,
         turn: 0,
         collect: 0,
         get_prop: 0,
@@ -266,6 +270,8 @@ pub fn stubs(region: &Rc<Region>) -> Option<(Piece, Stubs)> {
         at
     };
     s.one = rust(&mut a, runtime::one);
+    s.make = rust(&mut a, runtime::make);
+    s.compare = rust(&mut a, runtime::compare);
     s.turn = rust(&mut a, runtime::turn);
     s.collect = rust(&mut a, runtime::collect);
     s.get_prop = rust(&mut a, runtime::get_prop);
@@ -548,12 +554,19 @@ impl Baseline<'_> {
         });
         l
     }
+    /// Who decides a comparison that is not decided here.
+    fn asks(&self) -> u32 {
+        match self.body.ops[self.i] {
+            Op::SEq(..) | Op::SNe(..) | Op::Eq(..) | Op::Ne(..) | Op::JSEq(..) | Op::JSNe(..) | Op::JEq(..) | Op::JNe(..) | Op::LSNe(..) | Op::LNe(..) => self.stubs.compare,
+            _ => self.stubs.one,
+        }
+    }
     /// The same for an instruction that may jump: Rust tells whether it does.
     fn slow_jump(&mut self, target: Label) -> Label {
         let l = self.a.label();
         self.later(move |b| {
             b.a.bind(l);
-            b.rust(b.stubs.one);
+            b.rust(b.asks());
             b.a.cmp32i(T0, 0);
             b.a.jcc(Cond::Ne, target);
             let next = b.next();
@@ -1022,8 +1035,29 @@ impl Baseline<'_> {
             b.a.jcc(Cond::Eq, good);
             b.a.jmp(bad);
             b.a.bind(whole);
-            b.is_int(x, slow);
+            let (float, text) = (b.a.label(), b.a.label());
+            b.is_int(x, float);
             b.a.cmp32mi(r(x), 0);
+            b.a.jcc(Cond::Ne, good);
+            b.a.jmp(bad);
+            // 0, -0 and what is not a number are false.
+            b.a.bind(float);
+            b.a.ld(T0, r(x));
+            b.a.cmp(T0, TINT);
+            b.a.jcc(Cond::AboveEq, text);
+            b.a.fbits(F0, T0);
+            b.a.movi(T0, 0);
+            b.a.fbits(F1, T0);
+            b.a.fbr(FCond::Gt, F0, F1, good);
+            b.a.fbr(FCond::Lt, F0, F1, good);
+            b.a.jmp(bad);
+            b.a.bind(text);
+            b.a.mov(T1, T0);
+            b.a.shri(T1, 48);
+            b.a.cmp32i(T1, STR);
+            b.a.jcc(Cond::Ne, slow);
+            b.a.pointer(T0);
+            b.a.cmp32mi(Mem::at(T0, STR_LEN), 0);
             b.a.jcc(Cond::Ne, good);
             b.a.jmp(bad);
         });
@@ -1057,7 +1091,7 @@ impl Baseline<'_> {
     }
     /// The outcome of a condition as a value.
     fn outcome(&mut self, d: R, test: impl FnOnce(&mut Self, Label, Label)) {
-        let slow = self.slow(self.stubs.one);
+        let slow = self.slow(self.asks());
         let yes = self.a.label();
         test(self, yes, slow);
         self.set(d, FALSE);
@@ -1611,6 +1645,7 @@ impl Baseline<'_> {
                 let to = self.target(o as i32);
                 self.a.jcc(Cond::Ne, to);
             }
+            Op::InstanceOf(..) | Op::TypeOf(..) | Op::MakeArgs(..) | Op::NewEnv(..) | Op::Closure(..) | Op::Object(..) | Op::Array(..) | Op::Push(..) | Op::DefProp(..) => self.rust(self.stubs.make),
             // The rest is done by Rust and goes on with the next instruction, or throws.
             _ => self.rust(self.stubs.one),
         }

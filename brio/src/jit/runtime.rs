@@ -78,6 +78,9 @@ impl Vm {
             let f = &*self.jit.frame;
             (&*f.code, &*f.body, f.ip)
         };
+        if let Some(at) = self.native_at(body, ip) {
+            return at;
+        }
         let h = body.heat.get();
         if h > 0 {
             body.heat.set(h - 1);
@@ -96,6 +99,95 @@ pub unsafe extern "C" fn one(vm: *mut Vm, ip: *const Op) -> u64 {
     match vm.run_one() {
         Ok(_) => if unsafe { (*f).ip == ip.add(1) } { DONE } else { JUMP },
         Err(e) => vm.failed(e),
+    }
+}
+
+/// The instructions that mostly make something, without the way through the interpreter.
+pub unsafe extern "C" fn make(vm: *mut Vm, ip: *const Op) -> u64 {
+    frame!(vm, ip, regs);
+    let env = |vm: &Vm, e: R| if e == u16::MAX { unsafe { (*vm.frames.as_ptr().add(vm.frames.len() - 1)).env } } else { r!(e) };
+    match unsafe { *ip } {
+        Op::InstanceOf(d, x, y) => match vm.instance_quick(r!(x), r!(y)) {
+            Some(b) => r!(d) = Value::bool(b),
+            None => return unsafe { one(vm, ip) },
+        },
+        Op::TypeOf(d, x) => {
+            let k = vm.type_of(r!(x));
+            r!(d) = vm.core.atoms.list[k.0 as usize];
+        }
+        Op::MakeArgs(d, e) => {
+            let env = if e == u16::MAX { UNDEFINED } else { r!(e) };
+            r!(d) = vm.make_arguments(env);
+        }
+        Op::NewEnv(d, p, n) => {
+            let parent = if p == u16::MAX { UNDEFINED } else { r!(p) };
+            let mut e = vm.core.heap.env(parent, n as usize);
+            for i in 0..n as usize {
+                e.set(i, EMPTY);
+            }
+            r!(d) = Value::env(e);
+        }
+        Op::Closure(d, i, e) => {
+            let env = env(vm, e);
+            // SAFETY: the function on top keeps its code.
+            let code = unsafe { (&(*(*vm.top_frame()).body).funcs)[i as usize].clone() };
+            r!(d) = Value::obj(vm.closure(code, env));
+        }
+        Op::Object(d) => r!(d) = Value::obj(vm.object()),
+        Op::Array(d, n) => r!(d) = Value::obj(vm.array(Vec::with_capacity(n.min(1 << 16) as usize))),
+        Op::Push(t, x) => {
+            let mut o = r!(t).as_obj();
+            o.elems.push(r!(x));
+            o.len += 1;
+        }
+        Op::DefProp(o, x, s) => {
+            // SAFETY: a site of the function on top, copied before anything else runs.
+            let site = unsafe { *vm.site(s) };
+            let mut p = r!(o).as_obj();
+            if site.kind != 3 || p.shape.0 != site.shape {
+                return unsafe { one(vm, ip) };
+            }
+            let i = site.slot as usize;
+            p.reserve(i);
+            p.shape = Gc(site.next);
+            p.set_slot(i, r!(x));
+        }
+        _ => return unsafe { one(vm, ip) },
+    }
+    DONE
+}
+
+/// `==` and `===` of what machine code cannot compare by itself, mostly two strings.
+pub unsafe extern "C" fn compare(vm: *mut Vm, ip: *const Op) -> u64 {
+    frame!(vm, ip, regs);
+    let op = unsafe { *ip };
+    // Which two, whether objects may be converted, whether it asks if they differ, and where the answer goes.
+    let (x, y, loose, not, d) = match op {
+        Op::SEq(d, x, y) => (x, y, false, false, Some(d)),
+        Op::SNe(d, x, y) => (x, y, false, true, Some(d)),
+        Op::Eq(d, x, y) => (x, y, true, false, Some(d)),
+        Op::Ne(d, x, y) => (x, y, true, true, Some(d)),
+        Op::JSEq(x, y, _) => (x, y, false, false, None),
+        Op::JSNe(x, y, _) | Op::LSNe(x, y, _) => (x, y, false, true, None),
+        Op::JEq(x, y, _) => (x, y, true, false, None),
+        Op::JNe(x, y, _) | Op::LNe(x, y, _) => (x, y, true, true, None),
+        _ => unreachable!(),
+    };
+    let (x, y) = (r!(x), r!(y));
+    let same = if loose {
+        match vm.loose_eq(x, y) {
+            Ok(b) => b,
+            Err(e) => return vm.failed(e),
+        }
+    } else {
+        vm.strict_eq(x, y)
+    };
+    match d {
+        Some(d) => {
+            r!(d) = Value::bool(same != not);
+            DONE
+        }
+        None => if same != not { JUMP } else { DONE },
     }
 }
 

@@ -782,7 +782,8 @@ impl Vm {
         loop {
             let f = self.frames.last_mut().unwrap();
             let body = unsafe { &*f.body };
-            let at = unsafe { f.ip.offset_from(body.ops.as_ptr()) } as u32 - 1;
+            // A loop that is stopped at the start of the function is before its first instruction.
+            let at = (unsafe { f.ip.offset_from(body.ops.as_ptr()) } as u32).wrapping_sub(1);
             if !self.stopping {
                 if let Some(h) = body.handlers.iter().find(|h| h.from <= at && at < h.to && (!h.user || err != FORCED)) {
                     f.ip = unsafe { body.ops.as_ptr().add(h.target as usize) };
@@ -912,7 +913,7 @@ impl Vm {
         }
     }
 
-    fn make_arguments(&mut self, env: Value) -> Value {
+    pub(crate) fn make_arguments(&mut self, env: Value) -> Value {
         let f = self.frames.last_mut().unwrap();
         // Nobody else asks for them, but for rest parameters.
         let last = unsafe { &*f.code }.func.rest.is_none();
@@ -1547,7 +1548,9 @@ impl Vm {
                                 t!(self.tick());
                             }
                             self.safepoint();
-                            warm!();
+                            if !ONE {
+                                warm!();
+                            }
                         }
                         Op::LLt(x, y, o) => turn!(less!(x, reg y, <), o),
                         Op::LLe(x, y, o) => turn!(less!(x, reg y, <=), o),

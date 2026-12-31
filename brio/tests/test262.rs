@@ -6,7 +6,8 @@
 //!   TEST262=path/to/test262 cargo test --release -p brio --test test262 -- --nocapture
 //!
 //! `TEST262_ONLY` picks the tests with that in their path, `TEST262_OUT` names a file for the list of
-//! those that failed. Without TEST262 there is nothing to do.
+//! those that failed, `TEST262_JOBS` says how many processes run at a time. Without TEST262 there is
+//! nothing to do.
 
 use brio::jit::Mode;
 use brio::realm::Realm;
@@ -17,8 +18,46 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
+/// Memory with a limit: some tests want more than a machine has, and what runs next to them needs some.
+struct Limited;
+
+static USED: AtomicUsize = AtomicUsize::new(0);
+static MOST: AtomicUsize = AtomicUsize::new(usize::MAX);
+
+impl Limited {
+    /// Is there room for so much more?
+    fn take(&self, n: usize) -> bool {
+        let fits = USED.fetch_add(n, Ordering::Relaxed).saturating_add(n) <= MOST.load(Ordering::Relaxed);
+        if !fits {
+            USED.fetch_sub(n, Ordering::Relaxed);
+        }
+        fits
+    }
+}
+
+// SAFETY: everything is passed on to the allocator that the engine has elsewhere too.
+unsafe impl std::alloc::GlobalAlloc for Limited {
+    unsafe fn alloc(&self, l: std::alloc::Layout) -> *mut u8 {
+        if self.take(l.size()) { unsafe { brio::pool::Pool.alloc(l) } } else { std::ptr::null_mut() }
+    }
+    unsafe fn alloc_zeroed(&self, l: std::alloc::Layout) -> *mut u8 {
+        if self.take(l.size()) { unsafe { brio::pool::Pool.alloc_zeroed(l) } } else { std::ptr::null_mut() }
+    }
+    unsafe fn realloc(&self, p: *mut u8, l: std::alloc::Layout, n: usize) -> *mut u8 {
+        if !self.take(n) {
+            return std::ptr::null_mut();
+        }
+        USED.fetch_sub(l.size(), Ordering::Relaxed);
+        unsafe { brio::pool::Pool.realloc(p, l, n) }
+    }
+    unsafe fn dealloc(&self, p: *mut u8, l: std::alloc::Layout) {
+        USED.fetch_sub(l.size(), Ordering::Relaxed);
+        unsafe { brio::pool::Pool.dealloc(p, l) }
+    }
+}
+
 #[global_allocator]
-static POOL: brio::pool::Pool = brio::pool::Pool;
+static MEMORY: Limited = Limited;
 
 struct Files;
 
@@ -181,57 +220,119 @@ fn all(dir: &Path, only: &str, out: &mut Vec<PathBuf>) {
 }
 
 const MODES: [(Mode, &str); 3] = [(Mode::Off, "interpreter"), (Mode::On, "compiler"), (Mode::Always, "everything compiled")];
+/// How many tests one process runs before the next takes over.
+const PART: usize = 200;
+
+/// The part of a process that runs tests: those of the files whose numbers it reads. It says what it
+/// begins and how that ended, so that it is known what it was at if it dies.
+fn work(files: &[PathBuf], harness: &Path) {
+    for i in std::io::stdin().lines().map_while(|l| l.ok()?.parse::<usize>().ok()) {
+        let Some(t) = read(files[i].clone()) else { continue };
+        let has = |f: &str| t.flags.iter().any(|x| x == f);
+        // Agents that wait for each other need threads, which the engine leaves to others.
+        if t.text.contains("$262.agent") {
+            continue;
+        }
+        for strict in [false, true] {
+            if if strict { has("noStrict") || has("raw") || has("module") } else { has("onlyStrict") } {
+                continue;
+            }
+            for (n, m) in MODES.iter().enumerate() {
+                println!("\n@ {i} {} {n}", strict as u8);
+                match run(&t, harness, strict, m.0) {
+                    Ok(()) => println!("\n= ok"),
+                    Err(e) => println!("\n= {}", e.lines().next().unwrap_or("?")),
+                }
+            }
+        }
+    }
+}
+
+/// What came of a test in one way: nothing, or what went wrong.
+type Ends = std::collections::BTreeMap<(usize, bool, usize), Option<String>>;
+
+/// Have other processes do these, however often they die.
+fn hand_out(mut part: Vec<usize>, out: &mut Ends) {
+    use std::io::Write;
+    let me = std::env::current_exe().unwrap();
+    while !part.is_empty() {
+        let mut child = std::process::Command::new(&me)
+            .args(["the_standard", "--exact", "--nocapture"])
+            .env("TEST262_WORK", "1")
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        let numbers: String = part.iter().map(|i| format!("{i}\n")).collect();
+        // It has died already if this fails, which shows below.
+        let _ = child.stdin.take().unwrap().write_all(numbers.as_bytes());
+        let said = child.wait_with_output().unwrap();
+        let mut at = None;
+        for l in String::from_utf8_lossy(&said.stdout).lines() {
+            if let Some(w) = l.strip_prefix("@ ") {
+                let n: Vec<usize> = w.split(' ').filter_map(|x| x.parse().ok()).collect();
+                at = Some((n[0], n[1] == 1, n[2]));
+            } else if let (Some(w), Some(k)) = (l.strip_prefix("= "), at) {
+                out.insert(k, (w != "ok").then(|| w.to_string()));
+                at = None;
+            }
+        }
+        if said.status.success() {
+            return;
+        }
+        // The rest of that file is left out: the ways after this one count as not run.
+        let Some(k) = at else { panic!("a process that runs tests did not start: {}", said.status) };
+        out.insert(k, Some(format!("the program ended: {}", said.status)));
+        part.drain(..=part.iter().position(|&i| i == k.0).unwrap());
+    }
+}
 
 #[test]
 fn the_standard() {
     let Some(root) = std::env::var_os("TEST262").map(PathBuf::from) else { return };
     let mut files = Vec::new();
     all(&root.join("test"), &std::env::var("TEST262_ONLY").unwrap_or_default(), &mut files);
+    let harness = root.join("harness");
+    if std::env::var_os("TEST262_WORK").is_some() {
+        MOST.store(1 << 30, Ordering::Relaxed);
+        let run = move || work(&files, &harness);
+        std::thread::Builder::new().stack_size(64 << 20).spawn(run).unwrap().join().unwrap();
+        return;
+    }
     assert!(!files.is_empty(), "no tests in {}", root.display());
-    let (files, harness) = (std::sync::Arc::new(files), root.join("harness"));
-    let at = std::sync::Arc::new(AtomicUsize::new(0));
-    let threads: Vec<_> = (0..std::thread::available_parallelism().map_or(2, |n| n.get()))
-        .map(|_| {
-            let (files, harness, at) = (files.clone(), harness.clone(), at.clone());
-            std::thread::Builder::new()
-                .stack_size(64 << 20)
-                .spawn(move || {
-                    let mut out = Vec::new();
-                    loop {
-                        let i = at.fetch_add(1, Ordering::Relaxed);
-                        let Some(f) = files.get(i) else { return out };
-                        let Some(t) = read(f.clone()) else { continue };
-                        let has = |f: &str| t.flags.iter().any(|x| x == f);
-                        // Agents that wait for each other need threads, which the engine leaves to others.
-                        if t.text.contains("$262.agent") {
-                            continue;
-                        }
-                        for strict in [false, true] {
-                            if if strict { has("noStrict") || has("raw") || has("module") } else { has("onlyStrict") } {
-                                continue;
-                            }
-                            out.push((i, strict, MODES.map(|m| run(&t, &harness, strict, m.0).err())));
-                        }
-                    }
-                })
-                .unwrap()
-        })
-        .collect();
-    let mut results: Vec<_> = threads.into_iter().flat_map(|t| t.join().unwrap()).collect();
-    results.sort_by_key(|r| (r.0, r.1));
-    let mut differ = Vec::new();
-    let mut failed = String::new();
-    for (i, strict, r) in &results {
-        let name = format!("{}{}", files[*i].strip_prefix(&root).unwrap_or(&files[*i]).display(), if *strict { " (strict)" } else { "" });
-        if r.iter().any(|x| x.is_some() != r[0].is_some()) {
+    let many = std::env::var("TEST262_JOBS").ok().and_then(|n| n.parse().ok());
+    let many = many.unwrap_or(std::thread::available_parallelism().map_or(2, |n| n.get()));
+    let at = AtomicUsize::new(0);
+    let results: Ends = std::thread::scope(|s| {
+        let work = || {
+            let mut out = Ends::new();
+            loop {
+                let i = at.fetch_add(PART, Ordering::Relaxed);
+                if i >= files.len() {
+                    return out;
+                }
+                hand_out((i..(i + PART).min(files.len())).collect(), &mut out);
+            }
+        };
+        let threads: Vec<_> = (0..many).map(|_| s.spawn(work)).collect();
+        threads.into_iter().flat_map(|t| t.join().unwrap()).collect()
+    });
+    let (mut differ, mut failed) = (Vec::new(), String::new());
+    let mut tests: Vec<_> = results.keys().map(|k| (k.0, k.1)).collect();
+    tests.dedup();
+    for &(i, strict) in &tests {
+        let name = format!("{}{}", files[i].strip_prefix(&root).unwrap_or(&files[i]).display(), if strict { " (strict)" } else { "" });
+        let r = [0, 1, 2].map(|n| results.get(&(i, strict, n)));
+        if r.iter().any(|x| x.map(|x| x.is_some()) != r[0].map(|x| x.is_some())) {
             differ.push(format!("{name}: {r:?}"));
         }
-        if let Some(e) = &r[0] {
-            failed += &format!("{name}: {}\n", e.lines().next().unwrap_or(""));
+        if let Some(Some(e)) = r[0] {
+            failed += &format!("{name}: {e}\n");
         }
     }
     for (n, m) in MODES.iter().enumerate() {
-        println!("{}: {} of {} pass", m.1, results.iter().filter(|r| r.2[n].is_none()).count(), results.len());
+        println!("{}: {} of {} pass", m.1, results.iter().filter(|r| r.0.2 == n && r.1.is_none()).count(), tests.len());
     }
     if let Some(f) = std::env::var_os("TEST262_OUT") {
         std::fs::write(f, failed).unwrap();

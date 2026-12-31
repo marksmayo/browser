@@ -47,7 +47,12 @@ impl Region {
     /// Set addresses aside. None if the system does not want us to have code of our own.
     pub fn new() -> Option<Region> {
         let base = sys::reserve(MOST)?;
-        Some(Region { base, ready: Cell::new(0), used: Cell::new(0), free: RefCell::new(Vec::new()), live: Cell::new(0) })
+        let region = Region { base, ready: Cell::new(PAGE), used: Cell::new(0), free: RefCell::new(Vec::new()), live: Cell::new(0) };
+        // Some systems give memory but refuse to make what was written executable. Find out now, while
+        // there is no code yet that would be left in a page like that.
+        // SAFETY: the first pages of the region, with nothing in them.
+        let fine = sys::commit(base, PAGE) && unsafe { sys::writable(base, PAGE) && sys::executable(base, PAGE) };
+        fine.then_some(region)
     }
 
     pub fn base(&self) -> *const u8 {
@@ -116,8 +121,8 @@ impl Region {
                 return None;
             }
             std::ptr::copy_nonoverlapping(bytes.as_ptr(), self.base.add(at), bytes.len());
-            // A page that is left writable would have to be a bug of the system; other code in it could
-            // not run any more, so there is no going on from there.
+            // The system has done this before, see `new`. If it stops to, other code in the page cannot
+            // run any more, so there is no going on from there.
             assert!(sys::executable(self.base.add(from), to - from), "code cannot be made executable");
             sys::flush(self.base.add(at), len);
         }
