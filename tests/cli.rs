@@ -6,15 +6,37 @@ use std::process::{Command, Output};
 
 const P: &str = "This is a sentence of the article, which goes on for a while, and then goes on some more so that it says enough to count.";
 
-/// A folder of the test's own, with these files in it.
-fn folder(name: &str, files: &[(&str, &str)]) -> PathBuf {
+/// A folder of the test's own, taken away again when the test is over.
+struct Folder(PathBuf);
+
+impl std::ops::Deref for Folder {
+    type Target = Path;
+    fn deref(&self) -> &Path {
+        &self.0
+    }
+}
+
+impl AsRef<Path> for Folder {
+    fn as_ref(&self) -> &Path {
+        &self.0
+    }
+}
+
+impl Drop for Folder {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// A folder with these files in it.
+fn folder(name: &str, files: &[(&str, &str)]) -> Folder {
     let dir = std::env::temp_dir().join(format!("swish-cli-{}-{name}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     for (file, text) in files {
         std::fs::write(dir.join(file), text).unwrap();
     }
-    dir
+    Folder(dir)
 }
 
 /// Run the browser with a profile of its own, so that nothing of the user's is read or written.

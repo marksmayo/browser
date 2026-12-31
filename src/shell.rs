@@ -2031,10 +2031,26 @@ mod tests {
     const B: &str = "<!DOCTYPE html><title>B</title><body style='margin:0'>\
         <button style='display:block;height:30px;width:200px' onclick='history.back()'>back</button><p>findme one findme two findme</p>";
 
+    /// The folders a test made, taken away again when the test is over.
+    struct Made(std::cell::RefCell<Vec<std::path::PathBuf>>);
+
+    impl Drop for Made {
+        fn drop(&mut self) {
+            for dir in self.0.borrow().iter() {
+                let _ = std::fs::remove_dir_all(dir);
+            }
+        }
+    }
+
+    thread_local! {
+        static MADE: Made = const { Made(std::cell::RefCell::new(Vec::new())) };
+    }
+
     /// Pages in a folder of their own; answers the address of the first.
     fn site(name: &str, files: &[(&str, &str)]) -> Url {
         let dir = std::env::temp_dir().join(format!("swish-window-{}-{name}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
+        MADE.with(|m| m.0.borrow_mut().push(dir.clone()));
         for (file, text) in files {
             std::fs::write(dir.join(file), text).unwrap();
         }
