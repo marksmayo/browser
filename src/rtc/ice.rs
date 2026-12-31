@@ -98,6 +98,8 @@ struct Pair {
 pub struct Agent {
     ufrag: String,
     pwd: String,
+    /// The name and password before the last restart: the other side may use them until it hears of it.
+    before: Option<(String, String)>,
     remote: Option<(String, String)>,
     pub controlling: bool,
     tiebreaker: u64,
@@ -123,15 +125,18 @@ fn random<const N: usize>() -> [u8; N] {
     b
 }
 
+/// Higher ports where other services listen (those of the Fetch standard's bad ports).
+const TAKEN: [u16; 18] = [1719, 1720, 1723, 2049, 3659, 4045, 4190, 5060, 5061, 6000, 6566, 6665, 6666, 6667, 6668, 6669, 6697, 10080];
+
 /// A check is not sent to the ports where other services listen (as other browsers do not), nor to
 /// no address at all.
 pub fn may_ask(addr: &SocketAddr) -> bool {
-    (addr.port() >= 1024 || addr.port() == 443) && !addr.ip().is_unspecified() && !addr.ip().is_multicast()
+    (addr.port() >= 1024 || addr.port() == 443) && !TAKEN.contains(&addr.port()) && !addr.ip().is_unspecified() && !addr.ip().is_multicast()
 }
 
 impl Agent {
     pub fn new(ufrag: &str, pwd: &str, controlling: bool) -> Agent {
-        Agent { ufrag: ufrag.into(), pwd: pwd.into(), remote: None, controlling, tiebreaker: u64::from_be_bytes(random()), pairs: Vec::new(), chosen: None, naming: None, state: State::New, began: None, paced: None, all_told: false, out: Vec::new(), sent: 0, answers: 0, trip: None }
+        Agent { ufrag: ufrag.into(), pwd: pwd.into(), before: None, remote: None, controlling, tiebreaker: u64::from_be_bytes(random()), pairs: Vec::new(), chosen: None, naming: None, state: State::New, began: None, paced: None, all_told: false, out: Vec::new(), sent: 0, answers: 0, trip: None }
     }
 
     pub fn state(&self) -> State {
@@ -154,10 +159,29 @@ impl Agent {
     }
 
     pub fn set_remote(&mut self, ufrag: &str, pwd: &str, now: Instant) {
-        self.remote = Some((ufrag.into(), pwd.into()));
+        let new = Some((ufrag.to_string(), pwd.to_string()));
+        if self.remote.is_some() && self.remote != new && self.state != State::Closed {
+            // It starts over (RFC 8445, 9): every pair is asked again and one is chosen anew. The one
+            // in use stays in use until then, if it still answers.
+            self.naming = None;
+            if !self.consents(now) {
+                self.chosen = None;
+            }
+            for p in self.pairs.iter_mut() {
+                (p.progress, p.tries, p.since, p.named) = (Progress::Waiting, 0, now, false);
+                p.asked.clear();
+            }
+            self.began = Some(now);
+        }
+        self.remote = new;
         self.began.get_or_insert(now);
         self.pairs.iter_mut().for_each(|p| p.next = now);
         self.settle(now);
+    }
+
+    /// Our own name and password change: this side starts over, or answers the other's doing so.
+    pub fn set_local(&mut self, ufrag: &str, pwd: &str) {
+        self.before = Some((std::mem::replace(&mut self.ufrag, ufrag.into()), std::mem::replace(&mut self.pwd, pwd.into())));
     }
 
     pub fn add_remote(&mut self, addr: SocketAddr, priority: u32, now: Instant) {
@@ -227,8 +251,13 @@ impl Agent {
     fn asked(&mut self, from: SocketAddr, bytes: &[u8], read: &stun::Read, now: Instant) {
         let m = &read.message;
         // Only who holds our password is answered: nobody else learns anything from this socket.
-        let ours = m.get(stun::USERNAME).is_some_and(|u| u.strip_prefix(self.ufrag.as_bytes()).is_some_and(|rest| rest.first() == Some(&b':')));
-        if !ours || !read.signed_with(bytes, self.pwd.as_bytes()) {
+        let named = |ufrag: &str| m.get(stun::USERNAME).is_some_and(|u| u.strip_prefix(ufrag.as_bytes()).is_some_and(|rest| rest.first() == Some(&b':')));
+        let pwd = match &self.before {
+            _ if named(&self.ufrag) => self.pwd.clone(),
+            Some((ufrag, pwd)) if named(ufrag) => pwd.clone(),
+            _ => return,
+        };
+        if !read.signed_with(bytes, pwd.as_bytes()) {
             return;
         }
         let number = |kind| m.get(kind).and_then(|v| <[u8; 8]>::try_from(v).ok()).map(u64::from_be_bytes);
@@ -243,14 +272,14 @@ impl Agent {
             Some(true) => {
                 answer.class = Class::Error;
                 answer.put_error(487, "Role Conflict");
-                self.out.push((from, answer.write(Some(self.pwd.as_bytes()), true)));
+                self.out.push((from, answer.write(Some(pwd.as_bytes()), true)));
                 return;
             }
             Some(false) => self.swap(now),
             None => {}
         }
         answer.put_address(stun::XOR_MAPPED_ADDRESS, from);
-        self.out.push((from, answer.write(Some(self.pwd.as_bytes()), true)));
+        self.out.push((from, answer.write(Some(pwd.as_bytes()), true)));
         let i = match self.pairs.iter().position(|p| p.remote == from) {
             Some(i) => i,
             None if self.pairs.len() < MOST_PAIRS && from.is_ipv4() => {
@@ -266,6 +295,7 @@ impl Agent {
             p.progress = if p.progress == Progress::Failed { Progress::Waiting } else { p.progress };
             p.next = now;
             p.since = now;
+            self.paced = None;
         }
         if !self.controlling && m.get(stun::USE_CANDIDATE).is_some() {
             p.named = true;
@@ -309,6 +339,7 @@ impl Agent {
                 // The first pair that works is the one: say so in the next question.
                 self.naming = Some(i);
                 self.pairs[i].next = now;
+                self.paced = None;
             }
         } else if p.named {
             self.choose(i);
@@ -333,7 +364,7 @@ impl Agent {
                 let pick = (0..self.pairs.len()).filter(|&i| due(&self.pairs[i])).max_by_key(|&i| (self.chosen == Some(i) || self.naming == Some(i), self.pairs[i].tries == 0, self.pairs[i].priority));
                 if let Some(i) = pick {
                     // A pair that works and is not the one in use is asked no more.
-                    if self.pairs[i].progress == Progress::Succeeded && self.chosen.is_some() && self.chosen != Some(i) {
+                    if self.pairs[i].progress == Progress::Succeeded && self.chosen.is_some() && self.chosen != Some(i) && self.naming != Some(i) {
                         self.pairs[i].next = now + CONSENT;
                     } else {
                         self.ask(i, now);
@@ -432,6 +463,47 @@ mod tests {
         a.tick(later);
         assert_eq!(a.state(), State::Failed);
         assert!(!a.consents(later));
+    }
+
+    #[test]
+    fn a_side_that_starts_over_is_followed_and_may_have_moved() {
+        let (at_a, at_b) = (addr("10.0.0.1:5000"), addr("10.0.0.2:6000"));
+        let (mut a, mut b) = (Agent::new("aaaa", "password-of-a-is-this-long", true), Agent::new("bbbb", "password-of-b-is-this-long", false));
+        let mut now = Instant::now();
+        a.set_remote("bbbb", "password-of-b-is-this-long", now);
+        b.set_remote("aaaa", "password-of-a-is-this-long", now);
+        a.add_remote(at_b, 1, now);
+        b.add_remote(at_a, 1, now);
+        for _ in 0..40 {
+            a.tick(now);
+            b.tick(now);
+            carry(&mut a, at_a, &mut b, at_b, now);
+            now += Duration::from_millis(50);
+        }
+        assert_eq!((a.chosen(), b.chosen()), (Some(at_b), Some(at_a)));
+        // A starts over. Until B has heard, both go on with what they know.
+        a.set_local("cccc", "password-of-c-is-this-long");
+        for _ in 0..80 {
+            a.tick(now);
+            b.tick(now);
+            carry(&mut a, at_a, &mut b, at_b, now);
+            now += Duration::from_millis(50);
+            assert!(a.consents(now) && b.consents(now));
+        }
+        // B answers with a new name too, and from another place: that is where A sends from now on.
+        let moved = addr("10.0.0.3:7000");
+        b.set_local("dddd", "password-of-d-is-this-long");
+        b.set_remote("cccc", "password-of-c-is-this-long", now);
+        a.set_remote("dddd", "password-of-d-is-this-long", now);
+        a.add_remote(moved, 1, now);
+        for _ in 0..80 {
+            a.tick(now);
+            b.tick(now);
+            carry(&mut a, at_a, &mut b, moved, now);
+            now += Duration::from_millis(50);
+        }
+        assert_eq!((a.chosen(), b.chosen()), (Some(moved), Some(at_a)));
+        assert!(a.consents(now) && b.consents(now));
     }
 
     #[test]

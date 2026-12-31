@@ -2594,8 +2594,7 @@ fn natives() -> Vec<(&'static str, NativeFn)> {
     // __rtcLoad(): WebRTC's part of the platform is read and run, the first time a page asks for it.
     v.push(("__rtcLoad", |ctx, _, _| {
         let how = brio::parser::Options { module: false, strict: false, outer: None, eval: false };
-        let dev = std::env::var("SWISH_RTC_DEV").ok().and_then(|p| std::fs::read_to_string(p).ok()); // DEVONLY
-        let p = ctx.parse(dev.as_deref().unwrap_or(include_str!("webrtc.js")).encode_utf16().collect(), "webrtc.js", how)?;
+        let p = ctx.parse(include_str!("webrtc.js").encode_utf16().collect(), "webrtc.js", how)?;
         ctx.run_script(p)
     }));
     v.push(("__cookies", |ctx, _, _| Ok(s(&host(|h| crate::cookies::for_script(&h.base)), ctx))));

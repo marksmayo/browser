@@ -5,7 +5,7 @@
   const inner = g.__inner, rtc = g.__rtc, load = g.__rtcLoad;
   delete g.__rtc; delete g.__rtcLoad;
   const names = ['RTCPeerConnection', 'RTCSessionDescription', 'RTCIceCandidate', 'RTCDataChannel', 'RTCDataChannelEvent', 'RTCPeerConnectionIceEvent', 'RTCPeerConnectionIceErrorEvent',
-    'RTCCertificate', 'RTCSctpTransport', 'RTCDtlsTransport', 'RTCIceTransport', 'RTCRtpTransceiver', 'RTCRtpSender', 'RTCRtpReceiver', 'RTCTrackEvent', 'RTCStatsReport', 'RTCError', 'RTCErrorEvent',
+    'RTCCertificate', 'RTCSctpTransport', 'RTCDtlsTransport', 'RTCIceTransport', 'RTCIceCandidatePair', 'RTCRtpTransceiver', 'RTCRtpSender', 'RTCRtpReceiver', 'RTCTrackEvent', 'RTCStatsReport', 'RTCError', 'RTCErrorEvent',
     'MediaStream', 'MediaStreamTrack', 'MediaStreamTrackEvent', 'MediaDevices', 'MediaDeviceInfo'];
   let made = null;
   const all = () => {

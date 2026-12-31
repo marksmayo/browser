@@ -304,6 +304,11 @@ impl Association {
         self.queued
     }
 
+    /// Is anything on a stream still to go out?
+    pub fn waiting(&self, stream: u16) -> bool {
+        self.queue.iter().any(|m| m.stream == stream)
+    }
+
     fn packet(&self, tag: u32, chunks: &[u8]) -> Vec<u8> {
         let mut p = Vec::with_capacity(12 + chunks.len());
         p.extend_from_slice(&self.local_port.to_be_bytes());

@@ -19,16 +19,7 @@
   const slots = (cls, names) => attrs(cls, Object.fromEntries(names.map((k) => [k, function () { return this['_' + k]; }])));
   // ---------------------------------------------------------------- what scripts hand over, as Web IDL reads it
   const text = (v) => `${v}`;
-  const usv = (v) => {
-    const s = text(v);
-    let out = '';
-    for (let i = 0; i < s.length; i++) {
-      const c = s.charCodeAt(i);
-      if (c >= 0xd800 && c <= 0xdbff && i + 1 < s.length && s.charCodeAt(i + 1) >= 0xdc00 && s.charCodeAt(i + 1) <= 0xdfff) { out += s[i] + s[i + 1]; i++; }
-      else out += c >= 0xd800 && c <= 0xdfff ? '\ufffd' : s[i];
-    }
-    return out;
-  };
+  const usv = (v) => text(v).toWellFormed();
   const oneOf = (v, list, what) => { v = text(v); if (!list.includes(v)) throw new TypeError(`'${v}' is not a valid ${what}`); return v; };
   const dict = (v, what) => { if (v === undefined || v === null) return {}; if (typeof v !== 'object' && typeof v !== 'function') throw new TypeError(what + ' must be an object'); return v; };
   const seq = (v, what) => { if (v === null || (typeof v !== 'object' && typeof v !== 'function') || typeof v[Symbol.iterator] !== 'function') throw new TypeError(what + ' must be a sequence'); return Array.from(v); };
@@ -53,10 +44,10 @@
       const detail = oneOf(init.errorDetail, DETAILS, 'kind of error');
       super(message === undefined ? '' : text(message), 'OperationError');
       const n = (k) => (init[k] === undefined || init[k] === null ? null : Number(init[k]));
-      def(this, '_d', { errorDetail: detail, sdpLineNumber: n('sdpLineNumber'), sctpCauseCode: n('sctpCauseCode'), receivedAlert: n('receivedAlert'), sentAlert: n('sentAlert'), httpRequestStatusCode: n('httpRequestStatusCode') });
+      def(this, '_d', { errorDetail: detail, sdpLineNumber: n('sdpLineNumber'), sctpCauseCode: n('sctpCauseCode'), receivedAlert: n('receivedAlert'), sentAlert: n('sentAlert') });
     }
   }
-  attrs(RTCError, Object.fromEntries(['errorDetail', 'sdpLineNumber', 'sctpCauseCode', 'receivedAlert', 'sentAlert', 'httpRequestStatusCode'].map((k) => [k, function () { return this._d[k]; }])));
+  attrs(RTCError, Object.fromEntries(['errorDetail', 'sdpLineNumber', 'sctpCauseCode', 'receivedAlert', 'sentAlert'].map((k) => [k, function () { return this._d[k]; }])));
   class RTCErrorEvent extends Event {
     constructor(type, init) {
       if (arguments.length < 2) throw new TypeError('RTCErrorEvent needs a type and an error');
@@ -81,13 +72,15 @@
   }
   slots(RTCSessionDescription, ['type', 'sdp']);
   const CANDIDATE = ['foundation', 'component', 'priority', 'address', 'protocol', 'port', 'type', 'tcpType', 'relatedAddress', 'relatedPort'];
+  // Some hand over the whole line of the description.
+  const bare = (line) => (line.startsWith('a=candidate:') ? line.slice(2) : line);
   class RTCIceCandidate {
     constructor(init) {
       init = dict(init, 'the candidate');
       const orNull = (v, f) => (v === undefined || v === null ? null : f(v));
       const c = { candidate: init.candidate === undefined ? '' : text(init.candidate), relayProtocol: orNull(init.relayProtocol, (v) => oneOf(v, ['udp', 'tcp', 'tls'], 'protocol of a relay')), sdpMLineIndex: orNull(init.sdpMLineIndex, short), sdpMid: orNull(init.sdpMid, text), url: orNull(init.url, text), usernameFragment: orNull(init.usernameFragment, text) };
       if (c.sdpMid === null && c.sdpMLineIndex === null) throw new TypeError('a candidate needs sdpMid or sdpMLineIndex');
-      const read = c.candidate === '' ? null : ask('candidate', c.candidate);
+      const read = c.candidate === '' ? null : ask('candidate', bare(c.candidate));
       for (const k of CANDIDATE) c[k] = read ? read[k] : null;
       def(this, '_c', c);
     }
@@ -297,16 +290,20 @@
     get gatheringState() { return this._gathering; }
     getLocalCandidates() { return this._pc._found.map((c) => this._pc._candidate(c)); }
     getRemoteCandidates() { return this._pc._heardOf.map((c) => new RTCIceCandidate({ candidate: c, sdpMid: this._pc._dataMid })); }
-    getSelectedCandidatePair() { return this._pair; }
+    getSelectedCandidatePair() { return this._state === 'closed' ? null : this._pair; }
     getLocalParameters() { return { usernameFragment: this._pc._ufrag, password: this._pc._pwd }; }
     getRemoteParameters() { return this._remote; }
   }
   handlerProp(RTCIceTransport, ['statechange', 'gatheringstatechange', 'selectedcandidatepairchange']);
+  class RTCIceCandidatePair {
+    constructor(local, remote) { if (!making) illegal(); def(this, '_local', local); def(this, '_remote', remote); }
+  }
+  slots(RTCIceCandidatePair, ['local', 'remote']);
   class RTCDtlsTransport extends EventTarget {
     constructor(ice) { if (!making) illegal(); super(); def(this, '_ice', ice); def(this, '_state', 'new'); }
     get iceTransport() { return this._ice; }
     get state() { return this._state; }
-    getRemoteCertificates() { return []; }
+    getRemoteCertificates() { return this._cert && this._state !== 'closed' ? [N.unbase64(this._cert)] : []; }
   }
   handlerProp(RTCDtlsTransport, ['statechange', 'error']);
   class RTCSctpTransport extends EventTarget {
@@ -433,14 +430,13 @@
       own('sctp', null); own('dtls', null); own('ice', null); own('trickle', null); own('n', 0); own('waiting', []); own('opened', false);
       own('ufrag', letters(4)); own('pwd', letters(24)); own('session', String(1 + Math.floor(Math.random() * 9007199254740990))); own('version', 1); own('mids', 0); own('dataMid', null);
       own('client', null); own('controlling', null); own('found', []); own('done', false); own('heardOf', []); own('toldRemote', false);
-      own('needed', false); own('wondering', false); own('openedCount', 0); own('closedCount', 0); own('dtlsState', 'new'); own('pair', null); own('readSome', 0); own('asking', []);
+      own('needed', false); own('wondering', false); own('openedCount', 0); own('closedCount', 0); own('dtlsState', 'new'); own('pair', null); own('readSome', 0); own('asking', []); own('own', null); own('restart', null);
       own('idpLoginUrl', null);
     }
     // -------- what it was told
     getConfiguration() {
       const c = this._config;
-      if (!c.certificates) c.certificates = [certificate()];
-      const out = { bundlePolicy: c.bundlePolicy, certificates: c.certificates.slice(), iceCandidatePoolSize: c.iceCandidatePoolSize, iceServers: c.iceServers.map((s) => Object.assign({}, s, { urls: s.urls.slice() })), iceTransportPolicy: c.iceTransportPolicy, rtcpMuxPolicy: c.rtcpMuxPolicy };
+      const out = { bundlePolicy: c.bundlePolicy, certificates: (c.certificates || []).slice(), iceCandidatePoolSize: c.iceCandidatePoolSize, iceServers: c.iceServers.map((s) => Object.assign({}, s, { urls: s.urls.slice() })), iceTransportPolicy: c.iceTransportPolicy, rtcpMuxPolicy: c.rtcpMuxPolicy };
       return out;
     }
     setConfiguration() {
@@ -502,6 +498,7 @@
     }
     // -------- is there something new to agree on?
     _unsettled() {
+      if (this._restart && this._signaling === 'stable') return true;
       if (this._wanted.includes('data') && !this._sections.some((s) => s.kind === 'application')) return true;
       return this._transceivers.some((t) => !t._stopped && t._mid === null);
     }
@@ -527,13 +524,13 @@
       for (const [k, kind] of [['offerToReceiveAudio', 'audio'], ['offerToReceiveVideo', 'video']]) {
         if (o[k] && !this._transceivers.some((t) => t._kind === kind && !t._stopped)) this.addTransceiver(kind, { direction: 'recvonly' });
       }
-      return this._chain(() => this._offerNow());
+      return this._chain(() => { if (o.iceRestart) this._startOver(); return this._offerNow(); });
     }
     _offerNow() {
         if (this._signaling !== 'stable' && this._signaling !== 'have-local-offer') fail('InvalidStateError', 'an offer cannot be made now');
         return Promise.resolve().then(() => {
           // What there was before, and then what was asked for since, in the order of asking.
-          const plan = this._sections.map((s) => Object.assign({}, s, s.kind === 'application' && s.accepted ? { setup: 'actpass' } : {}));
+          const plan = this._sections.map((s) => Object.assign({}, s, s.accepted ? { setup: 'actpass' } : {}));
           for (const w of this._wanted) {
             if (w === 'data') {
               if (!plan.some((s) => s.kind === 'application' && s.accepted)) plan.push({ kind: 'application', mid: this._dataMid === null ? (this._dataMid = String(this._mids++)) : this._dataMid, accepted: true, proto: 'UDP/DTLS/SCTP', fmts: ['webrtc-datachannel'], setup: 'actpass' });
@@ -542,7 +539,7 @@
               plan.push({ kind: w._kind, mid: w._offered, accepted: false, proto: 'UDP/TLS/RTP/SAVPF', fmts: ['0'] });
             }
           }
-          this._lastOffer = { sdp: this._write(plan), plan };
+          this._lastOffer = { sdp: this._write(plan), plan, fresh: this._restart };
           return { type: 'offer', sdp: this._lastOffer.sdp };
         });
     }
@@ -554,31 +551,44 @@
         if (this._signaling !== 'have-remote-offer' && this._signaling !== 'have-local-pranswer') fail('InvalidStateError', 'there is no offer to answer');
         return Promise.resolve().then(() => {
           let data = false;
-          const plan = this._remote.pending.media.map((m, i) => {
+          const media = this._remote.pending.media, ready = (m) => m && m.port !== 0 && m.ufrag && m.pwd && m.fingerprints.length;
+          // Data that shares its way with media before it: the first of the bundle holds the way
+          // (RFC 9143), and turning it down would take the data with it. It is taken up with nothing
+          // sent in it.
+          const channel = media.find((m) => m.kind === 'application' && m.port !== 0), bundle = channel && this._remote.pending.bundles.find((b) => b.includes(channel.mid));
+          const lead = bundle ? media.find((m) => m.mid === bundle[0]) : null;
+          const setupFor = (m) => (this._client !== null ? (this._client ? 'active' : 'passive') : m.setup === 'active' ? 'passive' : 'active');
+          const plan = media.map((m, i) => {
             const mid = m.mid === null ? String(i) : m.mid;
             // The one thing taken up: data channels, as they are spoken of now.
-            if (m.kind === 'application' && m.port !== 0 && m.proto === 'UDP/DTLS/SCTP' && !data && m.ufrag && m.pwd && m.fingerprints.length) {
+            if (m.kind === 'application' && m.proto === 'UDP/DTLS/SCTP' && !data && ready(m)) {
               data = true;
-              const setup = this._client !== null ? (this._client ? 'active' : 'passive') : m.setup === 'active' ? 'passive' : 'active';
-              return { kind: m.kind, mid, accepted: true, proto: m.proto, fmts: ['webrtc-datachannel'], setup };
+              return { kind: m.kind, mid, accepted: true, proto: m.proto, fmts: ['webrtc-datachannel'], setup: setupFor(ready(lead) ? lead : m) };
             }
+            if (m === lead && (m.kind === 'audio' || m.kind === 'video') && ready(m)) return { kind: m.kind, mid, accepted: true, proto: m.proto, fmts: m.fmts.slice(0, 1), map: m.map, setup: setupFor(m) };
             return { kind: m.kind, mid, accepted: false, proto: m.proto, fmts: m.fmts.slice(0, 1) };
           });
-          this._lastAnswer = { sdp: this._write(plan), plan };
+          // The other side starts over: so does this one (RFC 9429, 5.3.1).
+          const taken = plan.findIndex((s) => s.accepted);
+          if (taken >= 0 && this._ice && this._ice._remote && media[taken].ufrag !== this._ice._remote.usernameFragment) this._startOver();
+          this._lastAnswer = { sdp: this._write(plan), plan, fresh: this._restart };
           return { type: 'answer', sdp: this._lastAnswer.sdp };
         });
     }
     _write(plan) {
-      if (!this._config.certificates) this._config.certificates = [certificate()];
-      const media = plan.map((s) => (s.accepted ? Object.assign({ candidates: this._found, ended: this._done }, s) : s));
-      return ask('write', JSON.stringify({ id: this._session, version: this._version++, ufrag: this._ufrag, pwd: this._pwd, fingerprint: this._config.certificates[0]._c.fingerprint, media }));
+      this._certificate();
+      const fresh = this._restart, media = plan.map((s) => (s.accepted ? Object.assign(fresh ? {} : { candidates: this._found, ended: this._done }, s) : s));
+      return ask('write', JSON.stringify({ id: this._session, version: this._version++, ufrag: fresh ? fresh.ufrag : this._ufrag, pwd: fresh ? fresh.pwd : this._pwd, fingerprint: this._certificate().fingerprint, media }));
     }
+    // The certificate it shows: the first it was given, or one made when it is first needed.
+    _certificate() { return this._own || (this._own = (this._config.certificates && this._config.certificates[0] || certificate())._c); }
     setLocalDescription(d, ok, bad) { return arguments.length >= 2 ? told(this._setLocal(d), ok, bad) : this._setLocal(d); }
     setRemoteDescription(d, ok, bad) { return arguments.length >= 2 ? told(this._setRemote(d, arguments.length), ok, bad) : this._setRemote(d, arguments.length); }
     _setLocal(d) {
       let type, sdp;
       try { d = dict(d, 'the description'); sdp = d.sdp === undefined ? '' : text(d.sdp); type = d.type === undefined ? undefined : oneOf(d.type, TYPES, 'type of description'); } catch (e) { return Promise.reject(e); }
       return this._chain(() => {
+        if (type !== undefined) this._fits(true, type);
         if (type === undefined) type = ['stable', 'have-local-offer', 'have-remote-pranswer'].includes(this._signaling) ? 'offer' : 'answer';
         const last = type === 'offer' ? this._lastOffer : type === 'rollback' ? null : this._lastAnswer;
         if (type !== 'rollback' && sdp !== '' && (!last || sdp !== last.sdp)) fail('InvalidModificationError', 'the description is not the one that was made here');
@@ -603,13 +613,14 @@
         if (!back) this._fits(false, type);
         const read = ask('read', sdp);
         if (read.error) throw new RTCError({ errorDetail: 'sdp-syntax-error', sdpLineNumber: read.line === null ? undefined : read.line }, read.error);
+        if (read.media.some((m) => m.port !== 0 && !m.mux && m.kind !== 'application')) fail('InvalidAccessError', 'media without rtcp-mux cannot be taken');
         return (back ? this._apply(true, 'rollback', null) : Promise.resolve()).then(() => this._apply(false, type, read));
       });
     }
     // May a description of this type be set now?
     _fits(local, type) {
       const s = this._signaling;
-      const ok = type === 'rollback' ? s === 'have-local-offer' || s === 'have-remote-offer'
+      const ok = type === 'rollback' ? s === (local ? 'have-local-offer' : 'have-remote-offer')
         : type === 'offer' ? s === 'stable' || s === (local ? 'have-local-offer' : 'have-remote-offer')
         : local ? s === 'have-remote-offer' || s === 'have-local-pranswer' : s === 'have-local-offer' || s === 'have-remote-pranswer';
       if (!ok) fail('InvalidStateError', `a description of type ${type} cannot be set when the state is ${s}`);
@@ -622,6 +633,8 @@
         if (type === 'rollback') {
           mine.pending = theirs.pending = null;
           this._signaling = 'stable';
+          // What was only offered is gone with the offer.
+          if (!this._sections.some((s) => s.accepted) && this._sctp) this._sctp = null;
         } else if (local) {
           mine.pending = { type, sdp: what.sdp, plan: what.plan };
         } else {
@@ -631,9 +644,10 @@
             const i = offer.plan.findIndex((s) => s.kind === 'application' && s.accepted);
             if (i >= 0 && what.media[i].port !== 0 && (!what.media[i].ufrag || !what.media[i].pwd || !what.media[i].fingerprints.length)) fail('InvalidAccessError', 'the answer lacks what a transport needs');
           }
-          theirs.pending = { type, sdp: what.sdp, media: what.media };
+          theirs.pending = { type, sdp: what.sdp, media: what.media, bundles: what.bundles };
           const all = what.media.filter((m) => m.port !== 0);
           this._trickle = all.length === 0 || all.some((m) => m.trickle);
+          if (type === 'offer' && !this._sctp && all.some((m) => m.kind === 'application')) { this._transports(); this._sctp = make(RTCSctpTransport, this._dtls, 65536); }
         }
         if (type === 'offer') this._signaling = local ? 'have-local-offer' : 'have-remote-offer';
         else if (type === 'pranswer') this._signaling = local ? 'have-local-pranswer' : 'have-remote-pranswer';
@@ -643,7 +657,17 @@
           mine.current = mine.pending; theirs.current = theirs.pending; mine.pending = theirs.pending = null;
           this._signaling = 'stable';
         }
-        if (local && type !== 'rollback' && what.plan.some((s) => s.accepted)) this._open(type === 'offer');
+        if (local && type !== 'rollback' && what.plan.some((s) => s.accepted)) {
+          this._open(type === 'offer');
+          if (type === 'offer' && !this._sctp) this._sctp = make(RTCSctpTransport, this._dtls, 65536);
+          if (what.fresh && what.fresh === this._restart) {
+            // Starting over: the thread takes the new name, and tells again what can be reached.
+            this._restart = null;
+            this._ufrag = what.fresh.ufrag; this._pwd = what.fresh.pwd; this._found = []; this._done = false;
+            if (this._gathering === 'complete') this._gathering = 'new';
+            this._tell({ op: 'local', ufrag: this._ufrag, pwd: this._pwd });
+          }
+        }
         if (type === 'pranswer') this._meet(local, local ? theirs.pending : mine.pending, local ? mine.pending : theirs.pending);
         if (!local && type !== 'rollback') for (const m of what.media) { for (const c of m.candidates) this._their(c); if (m.ended && m.port !== 0) this._tell({ op: 'end' }); }
         if (this._signaling !== was) hear(this, 'signalingstatechange');
@@ -662,6 +686,7 @@
       });
       this._meet(local, offer, answer);
       const data = this._sections.find((s) => s.kind === 'application');
+      if (!data || !data.accepted) this._sctp = null;
       if (data && !data.accepted) for (const ch of Array.from(this._channels)) ch._ended(new RTCError({ errorDetail: 'data-channel-failure' }, 'the other side takes no data channels'));
     }
     // Both sides' transports are known: who starts the handshake, and so who numbers channels how.
@@ -669,17 +694,17 @@
       const plan = local ? answer.plan : offer.plan, far = local ? offer.media : answer.media;
       const i = plan.findIndex((s, j) => s.kind === 'application' && s.accepted && far[j].port !== 0);
       if (i < 0) return;
-      const m = far[i];
-      if (this._client === null) this._client = local ? plan[i].setup === 'active' : m.setup === 'passive';
-      if (!this._sctp) {
-        this._transports();
-        const theirs = m.maxMessageSize === null ? 65536 : m.maxMessageSize === 0 ? Infinity : m.maxMessageSize;
-        this._sctp = make(RTCSctpTransport, this._dtls, Math.min(theirs, OUR_LARGEST));
-      }
-      if (!this._toldRemote && m.ufrag && m.pwd) {
+      // The way is that of the first medium taken up; the rest is about the channels.
+      const m = far[i], j = plan.findIndex((s, k) => s.accepted && far[k].port !== 0), way = far[j];
+      if (this._client === null) this._client = local ? plan[j].setup === 'active' : way.setup === 'passive';
+      this._transports();
+      const theirs = m.maxMessageSize === null ? 65536 : m.maxMessageSize === 0 ? Infinity : m.maxMessageSize;
+      if (!this._sctp) this._sctp = make(RTCSctpTransport, this._dtls, 0);
+      this._sctp._most = Math.min(theirs, OUR_LARGEST);
+      if ((!this._toldRemote || way.ufrag !== this._ice._remote.usernameFragment) && way.ufrag && way.pwd) {
         this._toldRemote = true;
-        this._ice._remote = { usernameFragment: m.ufrag, password: m.pwd };
-        this._tell({ op: 'remote', ufrag: m.ufrag, pwd: m.pwd, fingerprints: m.fingerprints, client: this._client, port: m.sctpPort === null ? 5000 : m.sctpPort });
+        this._ice._remote = { usernameFragment: way.ufrag, password: way.pwd };
+        this._tell({ op: 'remote', ufrag: way.ufrag, pwd: way.pwd, fingerprints: way.fingerprints, client: this._client, port: m.sctpPort === null ? 5000 : m.sctpPort });
       }
       for (const ch of this._channels) this._number(ch);
     }
@@ -708,7 +733,7 @@
       this._transports();
       const servers = [];
       for (const s of this._config.iceServers) for (const u of s.urls) { const at = ask('server', u); if (at && !at.turn && !at.secure) servers.push([at.host, at.port]); }
-      this._n = rtc('open', JSON.stringify({ ufrag: this._ufrag, pwd: this._pwd, cert: this._config.certificates[0]._c.id, controlling: offering, relay: this._config.iceTransportPolicy === 'relay', servers }));
+      this._n = rtc('open', JSON.stringify({ ufrag: this._ufrag, pwd: this._pwd, cert: this._certificate().id, controlling: offering, relay: this._config.iceTransportPolicy === 'relay', servers }));
       if (!this._n) {
         // There is to be no network side: nothing is found, and nothing will connect.
         later(() => { if (!this._closed) { this._gather('gathering'); this._heard([0, 'text', '{"e":"gathered"}']); } });
@@ -724,9 +749,14 @@
       fire(this._ice, 'gatheringstatechange');
       hear(this, 'icegatheringstatechange');
     }
-    _candidate(line) { const i = this._index(); return new RTCIceCandidate({ candidate: line, sdpMid: this._dataMid, sdpMLineIndex: i < 0 ? 0 : i, usernameFragment: this._ufrag }); }
-    // The other side's candidate that is in use, if it is one the page was told of.
-    _far() { const c = this._heardOf.map((l) => ask('candidate', l)).findIndex((c) => c && c.address === this._pair.remote && c.port === this._pair.remotePort); return c < 0 ? null : new RTCIceCandidate({ candidate: this._heardOf[c], sdpMid: this._dataMid }); }
+    _candidate(line) { const d = this._local.pending || this._local.current, i = this._index(); return new RTCIceCandidate({ candidate: line, sdpMid: i < 0 ? this._dataMid : d.plan[i].mid, sdpMLineIndex: i < 0 ? 0 : i, usernameFragment: this._ufrag }); }
+    // The other side's candidate that is in use. If the page was not told of it, neither is its address.
+    _far(line) {
+      if (line) return new RTCIceCandidate({ candidate: line, sdpMid: this._dataMid });
+      const c = new RTCIceCandidate({ sdpMid: this._dataMid });
+      Object.assign(c._c, { type: 'prflx', protocol: 'udp', component: 'rtp', port: this._pair.farPort });
+      return c;
+    }
     // Where the transport's medium is in the local description.
     _index() { const d = this._local.pending || this._local.current; return d ? d.plan.findIndex((s) => s.accepted) : -1; }
     // Add a line to the transport's medium in the descriptions of one side.
@@ -780,11 +810,11 @@
         }
         case 'pair':
           this._pair = e;
-          this._ice._pair = { local: this._found.length ? this._candidate(this._found[0]) : null, remote: this._far() };
+          this._ice._pair = make(RTCIceCandidatePair, this._found.length ? this._candidate(this._found[0]) : null, this._far(e.far));
           fire(this._ice, 'selectedcandidatepairchange');
           break;
         case 'dtls':
-          this._dtlsState = e.state; this._dtls._state = e.state;
+          this._dtlsState = e.state; this._dtls._state = e.state; if (e.cert) def(this._dtls, '_cert', e.cert);
           fire(this._dtls, 'statechange');
           if (e.state === 'failed') {
             const error = new RTCError({ errorDetail: /fingerprint/.test(e.error) ? 'fingerprint-failure' : 'dtls-failure' }, e.error);
@@ -833,10 +863,9 @@
       let line, mid, index, ufrag;
       try {
         c = c instanceof RTCIceCandidate ? c._c : dict(c, 'the candidate');
-        line = c.candidate === undefined ? '' : text(c.candidate);
-        mid = c.sdpMid === undefined || c.sdpMid === null ? null : text(c.sdpMid);
-        index = c.sdpMLineIndex === undefined || c.sdpMLineIndex === null ? null : short(c.sdpMLineIndex);
-        ufrag = c.usernameFragment === undefined || c.usernameFragment === null ? null : text(c.usernameFragment);
+        // Each is read once, in the order of their names.
+        const once = (v, f) => (v === undefined || v === null ? null : f(v));
+        line = c.candidate; line = line === undefined ? '' : bare(text(line)); index = once(c.sdpMLineIndex, short); mid = once(c.sdpMid, text); ufrag = once(c.usernameFragment, text);
         if (line !== '' && mid === null && index === null) throw new TypeError('a candidate needs sdpMid or sdpMLineIndex');
       } catch (e) { return Promise.reject(e); }
       return this._chain(() => {
@@ -855,7 +884,9 @@
         });
       });
     }
-    restartIce() {}
+    // Another name and password for the way between the two, once there is one to replace.
+    _startOver() { if (this._opened && !this._restart) this._restart = { ufrag: letters(4), pwd: letters(24) }; }
+    restartIce() { if (this._closed || !this._opened) return; this._startOver(); this._wonder(); }
     // -------- data channels
     createDataChannel(label) {
       if (arguments.length === 0) throw new TypeError('createDataChannel needs a label');
@@ -933,13 +964,13 @@
       })();
     }
     _report(wire) {
-        const timestamp = Date.now(), list = [{ id: 'P', timestamp, type: 'peer-connection', dataChannelsOpened: this._openedCount, dataChannelsClosed: this._closedCount }];
+        const timestamp = performance.timeOrigin + performance.now(), list = [{ id: 'P', timestamp, type: 'peer-connection', dataChannelsOpened: this._openedCount, dataChannelsClosed: this._closedCount }];
         for (const ch of this._channels) {
           if (ch._o.id === null) continue;
           list.push({ id: 'D' + ch._o.id, timestamp, type: 'data-channel', label: ch._o.label, protocol: ch._o.protocol, dataChannelIdentifier: ch._o.id, state: ch._state, messagesSent: ch._count.sent, bytesSent: ch._count.sentBytes, messagesReceived: ch._count.got, bytesReceived: ch._count.gotBytes });
         }
         if (this._opened) {
-          const cert = this._config.certificates[0]._c;
+          const cert = this._certificate();
           list.push({ id: 'CF', timestamp, type: 'certificate', fingerprint: cert.fingerprint, fingerprintAlgorithm: 'sha-256', base64Certificate: cert.der });
           const t = { id: 'T', timestamp, type: 'transport', dtlsState: this._dtlsState, iceState: this._iceState, iceRole: this._ice.role, iceLocalUsernameFragment: this._ufrag, localCertificateId: 'CF' };
           if (this._client !== null) t.dtlsRole = this._client ? 'client' : 'server';
@@ -947,12 +978,11 @@
           // Of the way chosen, the addresses are not told: the page has no business knowing them.
           if (wire) Object.assign(t, { bytesSent: wire.bytesSent, packetsSent: wire.packetsSent, bytesReceived: wire.bytesReceived, packetsReceived: wire.packetsReceived });
           if (this._pair) {
-            const far = this._far();
             t.selectedCandidatePairId = 'CP';
             const pair = { id: 'CP', timestamp, type: 'candidate-pair', transportId: 'T', localCandidateId: 'L', remoteCandidateId: 'R', state: 'succeeded', nominated: true };
             if (wire) { Object.assign(pair, { bytesSent: wire.bytesSent, packetsSent: wire.packetsSent, bytesReceived: wire.bytesReceived, packetsReceived: wire.packetsReceived, requestsSent: wire.asked, responsesReceived: wire.answers }); if (wire.trip !== null) pair.currentRoundTripTime = wire.trip; }
             list.push(pair, { id: 'L', timestamp, type: 'local-candidate', transportId: 'T', candidateType: 'host', protocol: 'udp', port: this._pair.port },
-              { id: 'R', timestamp, type: 'remote-candidate', transportId: 'T', candidateType: far ? far.type : 'prflx', protocol: 'udp', port: this._pair.remotePort });
+              { id: 'R', timestamp, type: 'remote-candidate', transportId: 'T', candidateType: this._far(wire ? wire.far : this._pair.far).type, protocol: 'udp', port: this._pair.farPort });
           }
           list.push(t);
         }
@@ -980,6 +1010,6 @@
   const shown = (d) => { if (!d) return null; if (!d.seen) Object.defineProperty(d, 'seen', { value: new RTCSessionDescription({ type: d.type, sdp: d.sdp }) }); return d.seen; };
   handlerProp(RTCPeerConnection, ['negotiationneeded', 'icecandidate', 'icecandidateerror', 'signalingstatechange', 'iceconnectionstatechange', 'icegatheringstatechange', 'connectionstatechange', 'track', 'datachannel']);
   Object.assign(made, { RTCPeerConnection, RTCSessionDescription, RTCIceCandidate, RTCDataChannel, RTCDataChannelEvent, RTCPeerConnectionIceEvent, RTCPeerConnectionIceErrorEvent, RTCCertificate,
-    RTCSctpTransport, RTCDtlsTransport, RTCIceTransport, RTCRtpTransceiver, RTCRtpSender, RTCRtpReceiver, RTCTrackEvent, RTCStatsReport, RTCError, RTCErrorEvent,
+    RTCSctpTransport, RTCDtlsTransport, RTCIceTransport, RTCIceCandidatePair, RTCRtpTransceiver, RTCRtpSender, RTCRtpReceiver, RTCTrackEvent, RTCStatsReport, RTCError, RTCErrorEvent,
     MediaStream, MediaStreamTrack, MediaStreamTrackEvent, MediaDevices, MediaDeviceInfo, mediaDevices: make(MediaDevices) });
 })(globalThis);

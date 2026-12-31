@@ -48,7 +48,9 @@ fn medium(s: &Session, m: &Media) -> Value {
     let prints: Vec<Value> = s.fingerprints(m).iter().map(|(hash, bytes)| json!([hash, super::cert::show(bytes)])).collect();
     // A medium that is offered only in the bundle says port 0, and is not turned down for it (RFC 9143).
     let port = if m.port == 0 && m.attr("bundle-only").is_some() { 9 } else { m.port };
-    json!({ "kind": m.kind, "port": port, "proto": m.proto, "fmts": m.fmts, "mid": m.attr("mid"), "direction": m.direction(), "ufrag": s.of(m, "ice-ufrag"), "pwd": s.of(m, "ice-pwd"),
+    // What the first format is, for a medium that is taken up with nothing sent in it.
+    let map = m.attrs("rtpmap").find(|r| r.split(' ').next() == m.fmts.first().map(|f| f.as_str()));
+    json!({ "kind": m.kind, "port": port, "map": map, "mux": m.attr("rtcp-mux").is_some(), "proto": m.proto, "fmts": m.fmts, "mid": m.attr("mid"), "direction": m.direction(), "ufrag": s.of(m, "ice-ufrag"), "pwd": s.of(m, "ice-pwd"),
         "setup": s.of(m, "setup"), "fingerprints": prints, "sctpPort": m.attr("sctp-port").and_then(|p| p.parse::<u16>().ok()), "maxMessageSize": m.attr("max-message-size").and_then(|p| p.parse::<u64>().ok()),
         "candidates": m.attrs("candidate").map(|c| format!("candidate:{c}")).collect::<Vec<_>>(), "ended": m.attr("end-of-candidates").is_some(),
         "trickle": s.of(m, "ice-options").is_some_and(|o| o.split(' ').any(|o| o == "trickle")) })
@@ -69,16 +71,20 @@ fn write(spec: &Value) -> String {
         s.lines.push(line('a', format!("group:BUNDLE {}", together.join(" "))));
     }
     s.lines.push(line('a', "msid-semantic: WMS".into()));
+    let mut first = true;
     for m in &media {
         let accepted = m["accepted"] == true;
         let fmts: Vec<String> = m["fmts"].as_array().map(|f| f.iter().filter_map(|f| f.as_str().map(str::to_string)).collect()).unwrap_or_default();
         let mut out = Media { kind: text(m, "kind"), port: if accepted { 9 } else { 0 }, ports: None, proto: text(m, "proto"), fmts, lines: vec![('c', "IN IP4 0.0.0.0".into())] };
         if accepted {
-            for c in m["candidates"].as_array().into_iter().flatten().filter_map(|c| c.as_str()) {
-                out.lines.push(('a', c.to_string()));
-            }
-            if m["ended"] == true {
-                out.put("end-of-candidates", "");
+            // All share one way, whose candidates are told with the first of them.
+            if std::mem::take(&mut first) {
+                for c in m["candidates"].as_array().into_iter().flatten().filter_map(|c| c.as_str()) {
+                    out.lines.push(('a', c.to_string()));
+                }
+                if m["ended"] == true {
+                    out.put("end-of-candidates", "");
+                }
             }
             out.put("ice-ufrag", &text(spec, "ufrag"));
             out.put("ice-pwd", &text(spec, "pwd"));
@@ -86,8 +92,17 @@ fn write(spec: &Value) -> String {
             out.put("fingerprint", &format!("sha-256 {}", text(spec, "fingerprint")));
             out.put("setup", &text(m, "setup"));
             out.put("mid", &text(m, "mid"));
-            out.put("sctp-port", &peer::SCTP_PORT.to_string());
-            out.put("max-message-size", &peer::MAX_MESSAGE.to_string());
+            if m["kind"] == "application" {
+                out.put("sctp-port", &peer::SCTP_PORT.to_string());
+                out.put("max-message-size", &peer::MAX_MESSAGE.to_string());
+            } else {
+                // Taken up for the sake of the way it shares, with nothing sent in it either way.
+                out.put("inactive", "");
+                out.put("rtcp-mux", "");
+                if let Some(map) = m["map"].as_str() {
+                    out.put("rtpmap", map);
+                }
+            }
         } else {
             if m["mid"].is_string() {
                 out.put("mid", &text(m, "mid"));
@@ -143,7 +158,7 @@ pub fn call(op: &str, a: &str, b: &str, c: &str) -> String {
     out.to_string()
 }
 
-fn base64(bytes: &[u8]) -> String {
+pub fn base64(bytes: &[u8]) -> String {
     const A: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     let mut out = String::new();
     for c in bytes.chunks(3) {

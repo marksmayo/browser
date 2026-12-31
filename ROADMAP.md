@@ -219,6 +219,9 @@ Done:
 - PNG, JPEG, WebP, GIF (moving ones play, as pictures and as backgrounds), SVG (inline and as images;
   shapes, dashes, joins, gradients, patterns, clipping, masks, text, `<use>`, `<style>`).
 - `<picture>`, `srcset` and `sizes`.
+- WebRTC data channels (`src/rtc/`, `src/webrtc.js`): `RTCPeerConnection` with offers, answers, candidates,
+  restarts and statistics; STUN, ICE, DTLS 1.2 and SCTP written here. The page is told a made-up name and
+  not the machine's address. `conformance/webrtc_interop.py` tries it against Chrome.
 - Canvas 2D (`src/canvas.rs` over `src/vector.rs`), `Path2D`, `OffscreenCanvas`, `createImageBitmap`,
   export as PNG, JPEG and WebP.
 
@@ -235,7 +238,7 @@ Done:
 | 3.53 | `<video>`: MP4 and WebM read, H.264 and VP9 decoded, sound and picture kept together, controls | XL |
 | 3.54 | AV1 and the machine's own video decoders; Media Source Extensions, which most streaming sites need | XL |
 | 3.55 | Web Audio | L |
-| 3.56 | WebRTC: data channels first, then camera, microphone and calls. *Under way* | XL |
+| 3.56 | WebRTC, beyond data channels: camera and microphone (capture on each system, asking the user), sound out (3.52), RTP, RTCP and SRTP, Opus, VP8 or H.264, an echo canceller; relays (TURN), IPv6, and announcing its made-up names on the network so that two that hide their addresses meet without a STUN server | XL |
 | 3.57 | Built-in PDF viewer. *Under way* | L |
 | 3.58 | Drawing by the GPU, smooth scrolling, and repainting only what changed | XL |
 

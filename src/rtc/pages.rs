@@ -44,8 +44,8 @@ fn a_peer_connection_says_what_it_was_told_and_refuses_what_makes_no_sense() {
     assert_eq!(p.ask("[typeof RTCPeerConnection, RTCPeerConnection.length, 'RTCDataChannel' in window, typeof navigator.mediaDevices.getUserMedia]"), r#"["function",0,true,"function"]"#);
     p.ask("(globalThis.pc = new RTCPeerConnection({ iceServers: [{ urls: 'stun:stun.example.org' }, { urls: ['turn:turn.example.org:3479?transport=tcp'], username: 'u', credential: 'c' }], iceCandidatePoolSize: 2 }), 0)");
     assert_eq!(p.ask("[pc.signalingState, pc.iceGatheringState, pc.iceConnectionState, pc.connectionState, pc.localDescription, pc.remoteDescription, pc.canTrickleIceCandidates, pc.sctp]"), r#"["stable","new","new","new",null,null,null,null]"#);
-    assert_eq!(p.ask("(globalThis.c = pc.getConfiguration(), [c.iceServers, c.iceTransportPolicy, c.bundlePolicy, c.rtcpMuxPolicy, c.iceCandidatePoolSize, c.certificates.length, c.certificates[0].expires > Date.now()])"),
-        r#"[[{"urls":["stun:stun.example.org"]},{"credential":"c","urls":["turn:turn.example.org:3479?transport=tcp"],"username":"u"}],"all","balanced","require",2,1,true]"#);
+    assert_eq!(p.ask("(globalThis.c = pc.getConfiguration(), [c.iceServers, c.iceTransportPolicy, c.bundlePolicy, c.rtcpMuxPolicy, c.iceCandidatePoolSize, c.certificates.length])"),
+        r#"[[{"urls":["stun:stun.example.org"]},{"credential":"c","urls":["turn:turn.example.org:3479?transport=tcp"],"username":"u"}],"all","balanced","require",2,0]"#);
     // Web IDL's errors, then the standard's own.
     let throws = |p: &mut Asked, code: &str| p.ask(&format!("(() => {{ {code}; return 'nothing' }})()"));
     for (code, name) in [
@@ -70,6 +70,7 @@ fn a_peer_connection_says_what_it_was_told_and_refuses_what_makes_no_sense() {
         r#"["1","rtp","udp",2113937151,"192.0.2.1",5000,"srflx",null,"10.0.0.1",8,"u",null,["candidate","sdpMid","sdpMLineIndex","usernameFragment"]]"#);
     assert_eq!(p.ask("(globalThis.odd = new RTCIceCandidate({ candidate: 'nonsense', sdpMLineIndex: 0 }), [odd.candidate, odd.foundation, odd.port, odd.type])"), r#"["nonsense",null,null,null]"#);
     // An offer: data channels as a medium, the transceiver's as one that is turned down, since no codec is spoken.
+    p.until("log.includes('needed')", 20);
     p.ask("(globalThis.tr = pc.addTransceiver('audio'), pc.onsignalingstatechange = () => log.push(pc.signalingState), pc.createOffer().then(o => { globalThis.offer = o; return pc.setLocalDescription(o) }).then(() => log.push('set'), e => log.push('failed ' + e)), 0)");
     p.until("log.includes('set')", 20);
     assert_eq!(p.ask("log.slice(0, 3)"), r#"["needed","have-local-offer","set"]"#);
@@ -137,7 +138,13 @@ fn two_connections_in_a_page_open_channels_and_talk() {
     p.ask("(a.getStats().then(r => { globalThis.stats = Array.from(r.values()) }), 0)");
     p.until("!!globalThis.stats", 20);
     assert_eq!(p.ask("[stats.map(s => s.type).sort(), stats.find(s => s.type === 'candidate-pair').bytesSent > 200000, stats.find(s => s.type === 'remote-candidate').candidateType, stats.find(s => s.type === 'data-channel' && s.label === 'chat').bytesSent, stats.find(s => s.type === 'transport').dtlsState, JSON.stringify(stats).includes('address')]"),
-        r#"[["candidate-pair","certificate","data-channel","data-channel","local-candidate","peer-connection","remote-candidate","transport"],true,"prflx",200014,"connected",false]"#);
+        r#"[["candidate-pair","certificate","data-channel","data-channel","local-candidate","peer-connection","remote-candidate","transport"],true,"host",200014,"connected",false]"#);
+    // One side starts over: both get new names, it is gathered again, and the channel lives on.
+    p.ask("(globalThis.names = [a, b].map(c => c.localDescription.sdp.match(/ice-ufrag:(.*)/)[1]), a.onnegotiationneeded = async () => { log.push('again'); await a.setLocalDescription(); await b.setRemoteDescription(a.localDescription); await b.setLocalDescription(); await a.setRemoteDescription(b.localDescription); log.push('over') }, a.restartIce(), 0)");
+    p.until("log.includes('over') && a.iceGatheringState === 'complete' && b.iceGatheringState === 'complete'", 30);
+    p.ask("(heard.length = 0, chat.send('still here'), 0)");
+    p.until("heard.length === 1", 30);
+    assert_eq!(p.ask("[log.filter(l => l === 'again').length, [a, b].map((c, i) => c.localDescription.sdp.includes(names[i])), a.connectionState, a.sctp.transport.iceTransport.getSelectedCandidatePair() instanceof RTCIceCandidatePair]"), r#"[1,[false,false],"connected",true]"#);
     // One side closes a channel and both hear of it; then the connection, and all is closed.
     p.ask("(chat.onclose = () => log.push('chat closed'), got.chat.onclose = () => log.push('their chat closed'), got.fast.onclose = () => log.push('their fast closed'), chat.close(), 0)");
     p.until("log.includes('chat closed') && log.includes('their chat closed')", 30);
@@ -200,16 +207,17 @@ fn a_connection_whose_certificate_was_not_promised_fails() {
     assert_eq!(p.ask("[a.sctp.transport.state, heard.length, said.length]"), r#"["failed",0,0]"#);
 }
 
-/// Another browser offers audio beside its data, all in one bundle: the data is taken up alone.
+/// Another browser offers audio beside its data, all in one bundle: the data is taken up, and the
+/// audio, whose way it shares, with nothing sent in it.
 #[test]
-fn data_is_taken_up_from_a_bundle_whose_audio_is_turned_down() {
+fn data_is_taken_up_from_a_bundle_whose_audio_stays_silent() {
     let mut p = page("http://site.example/");
     let print = vec!["AB"; 32].join(":");
     let transport = format!("a=ice-ufrag:abcd\\r\\na=ice-pwd:aaaaaaaaaaaaaaaaaaaaaaaa\\r\\na=fingerprint:sha-256 {print}\\r\\na=setup:actpass\\r\\n");
-    let sdp = format!("v=0\\r\\no=- 1 2 IN IP4 127.0.0.1\\r\\ns=-\\r\\nt=0 0\\r\\na=group:BUNDLE 0 1\\r\\nm=audio 9 UDP/TLS/RTP/SAVPF 111\\r\\nc=IN IP4 0.0.0.0\\r\\n{transport}a=mid:0\\r\\na=recvonly\\r\\nm=application 0 UDP/DTLS/SCTP webrtc-datachannel\\r\\nc=IN IP4 0.0.0.0\\r\\na=bundle-only\\r\\n{transport}a=mid:1\\r\\na=sctp-port:5000\\r\\n");
+    let sdp = format!("v=0\\r\\no=- 1 2 IN IP4 127.0.0.1\\r\\ns=-\\r\\nt=0 0\\r\\na=group:BUNDLE 0 1\\r\\nm=audio 9 UDP/TLS/RTP/SAVPF 111\\r\\nc=IN IP4 0.0.0.0\\r\\na=rtcp-mux\\r\\n{transport}a=mid:0\\r\\na=recvonly\\r\\nm=application 0 UDP/DTLS/SCTP webrtc-datachannel\\r\\nc=IN IP4 0.0.0.0\\r\\na=bundle-only\\r\\n{transport}a=mid:1\\r\\na=sctp-port:5000\\r\\n");
     p.ask(&format!("(globalThis.log = [], globalThis.pc = new RTCPeerConnection(), pc.setRemoteDescription({{ type: 'offer', sdp: '{sdp}' }}).then(() => pc.setLocalDescription()).then(() => log.push('set'), e => log.push('' + e)), 0)"));
     p.until("log.length > 0", 20);
-    assert_eq!(p.ask("[log, pc.localDescription.sdp.match(/^(m=\\S+ \\d+|a=group.*|a=mid.*|a=setup.*)/gm), pc.sctp && pc.sctp.maxMessageSize]"), r#"[["set"],["a=group:BUNDLE 1","m=audio 0","a=mid:0","m=application 9","a=setup:active","a=mid:1"],65536]"#);
+    assert_eq!(p.ask("[log, pc.localDescription.sdp.match(/^(m=\\S+ \\d+|a=group.*|a=mid.*|a=setup.*)/gm), pc.sctp && pc.sctp.maxMessageSize]"), r#"[["set"],["a=group:BUNDLE 0 1","m=audio 9","a=setup:active","a=mid:0","m=application 9","a=setup:active","a=mid:1"],65536]"#);
 }
 
 #[test]

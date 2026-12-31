@@ -22,7 +22,12 @@ PAGE = r"""<!DOCTYPE html><meta charset=utf-8><title>WebRTC between browsers</ti
 const q = new URLSearchParams(location.search), me = q.get('me'), other = q.get('other'), offers = q.get('role') === 'offer';
 const seen = { me, role: q.get('role'), states: [], got: [], candidates: [] };
 const tell = (what) => fetch('/send?to=' + other, { method: 'POST', body: JSON.stringify(what) });
-const report = () => fetch('/result?me=' + me, { method: 'POST', body: JSON.stringify(seen) });
+let dirty = false, reporting = false;
+async function report() {
+  dirty = true; if (reporting) return; reporting = true;
+  while (dirty) { dirty = false; try { await fetch('/result?me=' + me, { method: 'POST', body: JSON.stringify(seen) }); } catch (e) { dirty = true; await new Promise((r) => setTimeout(r, 200)); } }
+  reporting = false;
+}
 const media = q.get('media') === '1';
 const pc = new RTCPeerConnection(media ? { bundlePolicy: 'max-bundle' } : {});
 let first = null;
@@ -39,13 +44,14 @@ function second(ch, mine) {
 async function stats() {
   const all = {}; (await pc.getStats()).forEach((s) => { all[s.type] = s; });
   const t = all.transport || {}, d = all['data-channel'] || {}, p = all['candidate-pair'] || {};
-  seen.stats = [t.dtlsState, t.dtlsRole, t.bytesSent > 150000, t.bytesReceived > 150000, d.messagesSent, d.messagesReceived, p.state, typeof p.currentRoundTripTime];
+  seen.stats = [t.dtlsState, t.dtlsRole, t.bytesSent > 150000, t.bytesReceived > 150000, d.messagesSent >= 4, d.messagesReceived >= 4, p.state, typeof p.currentRoundTripTime];
 }
 let told = false;
 async function finish(ch) {
   if (told || seen.got.length < 3 || !seen.theyAreDone) return;
   told = true; await stats(); report();
-  if (offers) ch.close();
+  // Who offered closes the channel, when the other has looked too.
+  if (!offers) ch.send('looked'); else if (seen.looked) ch.close();
 }
 function use(ch) {
   first = ch;
@@ -59,6 +65,7 @@ function use(ch) {
     report();
   };
   ch.onmessage = (e) => {
+    if (e.data === 'looked') { seen.looked = true; if (seen.stats) ch.close(); return; }
     if (e.data === 'done') { seen.theyAreDone = true; return finish(ch); }
     if (typeof e.data === 'string') seen.got.push(e.data);
     else { const b = new Uint8Array(e.data); let ok = true; if (b.length === 150000) for (let i = 0; i < b.length; i++) ok = ok && b[i] === ((i * 31) & 255); seen.got.push(b.length === 150000 ? 'large ' + (ok ? 'intact' : 'damaged') : Array.from(b).join()); }
@@ -87,6 +94,13 @@ setInterval(async () => {
 }, 150);
 (async () => { if (offers) { await pc.setLocalDescription(await pc.createOffer()); tell({ sdp: { type: 'offer', sdp: pc.localDescription.sdp } }); } })().catch((e) => { seen.error = String(e); report(); });
 </script>"""
+
+
+class Server(http.server.ThreadingHTTPServer):
+    request_queue_size = 64
+
+    def handle_error(self, *a):
+        pass  # A browser that is stopped leaves its connections as they are.
 
 
 class Relay(http.server.BaseHTTPRequestHandler):
@@ -178,7 +192,7 @@ def main():
     ap.add_argument("--hide", action="store_true", help="leave Chrome hiding its address behind a name")
     ap.add_argument("--seconds", type=int, default=40)
     args = ap.parse_args()
-    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Relay)
+    server = Server(("127.0.0.1", 0), Relay)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     ok = True
     try:
@@ -193,7 +207,7 @@ def main():
                 # The one that stays is told that the other broke the connection off, and why.
                 rest = {"closed": True, "again": "again" if offering else "and back", "second": ["second", False, 2], "ended": "closed", "broken": ["OperationError", "sctp-failure", 12] if offering else None}
                 known = r.get("stats") or []
-                good = bool(r.get("open")) and r.get("got") == want and all(r.get(k) == v for k, v in rest.items()) and known[:1] == ["connected"] and known[2:] == [True, True, 4, 4, "succeeded", "number"]
+                good = bool(r.get("open")) and r.get("got") == want and all(r.get(k) == v for k, v in rest.items()) and known[:1] == ["connected"] and known[2:] == [True, True, True, True, "succeeded", "number"]
                 ok = ok and good
                 print(f"  {who}: {'ok' if good else 'NOT ok'}  states={r.get('states')} channel={r.get('channel')} got={r.get('got')} candidates={r.get('candidates')} stats={r.get('stats')} closed={r.get('closed')} second={r.get('second')} again={r.get('again')} broken={r.get('broken')} ended={r.get('ended')}" + (f" error={r['error']}" if r.get("error") else "") + (f" refused={r['refused']}" if r.get("refused") else ""))
     finally:

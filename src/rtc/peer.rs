@@ -56,6 +56,8 @@ struct Channel {
     closing: bool,
     ours_reset: bool,
     theirs_reset: bool,
+    /// Bytes of the page's that went out and that it was not told of yet.
+    gone: usize,
     /// Bytes of our own (the announcement, its answer) that are not the page's.
     hidden: usize,
     label: String,
@@ -106,6 +108,10 @@ pub struct Peer {
     dtls_state: dtls::State,
     sctp_up: bool,
     chosen: Option<SocketAddr>,
+    /// What a STUN server said our address is, with the foundation of the candidate that told of it.
+    mapped: Option<(SocketAddr, u32)>,
+    /// The other side's candidates that the page told of, by where they lead.
+    told: Vec<(SocketAddr, String)>,
     pub out: Vec<(SocketAddr, Vec<u8>)>,
     pub said: Vec<Said>,
     pub stopped: bool,
@@ -124,7 +130,7 @@ impl Peer {
         let name = random::<16>().iter().map(|b| format!("{b:02x}")).collect::<String>();
         let name = format!("{}-{}-{}-{}-{}.local", &name[..8], &name[8..12], &name[12..16], &name[16..20], &name[20..]);
         let unresolved = if host.is_some() { setup.servers } else { 0 };
-        Peer { setup, agent, dtls: None, sctp: None, remote: None, host: host.map(|h| (h, name)), channels: HashMap::new(), queries: Vec::new(), unresolved, gathered: false, early: Vec::new(), strangers: Vec::new(), asked_names: 0, counts: [0; 4], ice_state: ice::State::New, dtls_state: dtls::State::New, sctp_up: false, chosen: None, out: Vec::new(), said: Vec::new(), stopped: false }
+        Peer { setup, agent, dtls: None, sctp: None, remote: None, host: host.map(|h| (h, name)), channels: HashMap::new(), queries: Vec::new(), unresolved, gathered: false, early: Vec::new(), strangers: Vec::new(), asked_names: 0, counts: [0; 4], ice_state: ice::State::New, dtls_state: dtls::State::New, sctp_up: false, chosen: None, mapped: None, told: Vec::new(), out: Vec::new(), said: Vec::new(), stopped: false }
     }
 
     fn tell(&mut self, v: Value) {
@@ -133,12 +139,16 @@ impl Peer {
 
     /// Begin gathering: the machine's own address, under a name.
     pub fn start(&mut self, now: Instant) {
+        self.tell_host();
+        self.pump(now);
+    }
+
+    fn tell_host(&mut self) {
         if let (Some((at, name)), true) = (&self.host, self.setup.hosts) {
             super::names::put(name, at.ip());
             let c = format!("candidate:1 1 udp {} {name} {} typ host ufrag {}", ice::priority(Kind::Host, 65535), at.port(), self.setup.ufrag);
             self.tell(json!({ "e": "candidate", "c": c }));
         }
-        self.pump(now);
     }
 
     /// The address of a STUN server is known (or it has none).
@@ -162,12 +172,26 @@ impl Peer {
                 }
                 self.agent.set_remote(&str_of("ufrag"), &str_of("pwd"), now);
             }
+            // This side starts over with another name and password; the socket stays, so what there is
+            // to be found is told again under them.
+            "local" => {
+                self.agent.set_local(&str_of("ufrag"), &str_of("pwd"));
+                (self.setup.ufrag, self.setup.pwd) = (str_of("ufrag"), str_of("pwd"));
+                self.tell_host();
+                if let Some((mapped, rank)) = self.mapped {
+                    self.tell_mapped(mapped, rank);
+                }
+                self.gathered = false;
+            }
             "candidate" => {
                 let Some(c) = Candidate::read(&str_of("c")) else { return };
                 // A name is one of this browser's own, or one the system is asked about.
                 let ip = c.address.parse::<IpAddr>().ok().or_else(|| super::names::get(&c.address));
                 if let (Some(ip), "udp", 1) = (ip, c.protocol.as_str(), c.component) {
                     self.agent.add_remote(SocketAddr::new(ip, c.port), c.priority, now);
+                    if self.told.len() < ice::MOST_PAIRS {
+                        self.told.push((SocketAddr::new(ip, c.port), str_of("c")));
+                    }
                 } else if ip.is_none() && c.protocol == "udp" && c.component == 1 && super::names::made_up(&c.address) && self.host.is_some() && self.asked_names < MOST_STRANGERS {
                     self.asked_names += 1;
                     self.strangers.push((c.address.clone(), c.port, c.priority));
@@ -195,7 +219,7 @@ impl Peer {
             "stats" => {
                 let [sent, packets, got, got_packets] = self.counts;
                 let trip = self.agent.trip.map(|t| t.as_secs_f64());
-                self.tell(json!({ "e": "stats", "bytesSent": sent, "packetsSent": packets, "bytesReceived": got, "packetsReceived": got_packets, "asked": self.agent.sent, "answers": self.agent.answers, "trip": trip }));
+                self.tell(json!({ "e": "stats", "far": self.far(), "bytesSent": sent, "packetsSent": packets, "bytesReceived": got, "packetsReceived": got_packets, "asked": self.agent.sent, "answers": self.agent.answers, "trip": trip }));
             }
             "stop" => self.stop(now),
             _ => {}
@@ -304,8 +328,8 @@ impl Peer {
                 if let (Some(mapped), Some((host, _))) = (mapped, &self.host) {
                     // Behind no NAT, it is the address that may not be told: nothing new is learnt.
                     if mapped.ip() != host.ip() && mapped.is_ipv4() {
-                        let c = format!("candidate:{} 1 udp {} {} {} typ srflx raddr 0.0.0.0 rport 0 ufrag {}", 2 + q.tries, ice::priority(Kind::Srflx, 65535), mapped.ip(), mapped.port(), self.setup.ufrag);
-                        self.tell(json!({ "e": "candidate", "c": c }));
+                        self.mapped = Some((mapped, 2 + q.tries));
+                        self.tell_mapped(mapped, 2 + q.tries);
                     }
                 }
             } else {
@@ -324,6 +348,17 @@ impl Peer {
             }
         }
         self.pump(now);
+    }
+
+    /// The address the world sees, as a STUN server told it.
+    fn tell_mapped(&mut self, mapped: SocketAddr, foundation: u32) {
+        let c = format!("candidate:{foundation} 1 udp {} {} {} typ srflx raddr 0.0.0.0 rport 0 ufrag {}", ice::priority(Kind::Srflx, 65535), mapped.ip(), mapped.port(), self.setup.ufrag);
+        self.tell(json!({ "e": "candidate", "c": c }));
+    }
+
+    /// The other side's candidate that is in use, as the page gave it, if it did.
+    fn far(&self) -> Option<&str> {
+        self.told.iter().find(|t| Some(t.0) == self.chosen).map(|t| t.1.as_str())
     }
 
     /// When to call `tick` at the latest.
@@ -383,8 +418,8 @@ impl Peer {
         if self.agent.chosen() != self.chosen {
             self.chosen = self.agent.chosen();
             if let (Some(to), Some((host, _))) = (self.chosen, &self.host) {
-                let hidden = !self.setup.hosts;
-                self.tell(json!({ "e": "pair", "port": host.port(), "hidden": hidden, "remote": to.ip().to_string(), "remotePort": to.port(), "controlling": self.agent.controlling }));
+                let pair = json!({ "e": "pair", "port": host.port(), "far": self.far(), "farPort": to.port() });
+                self.tell(pair);
             }
         }
         // The handshake begins when there is a way and it is known whose certificate to expect.
@@ -402,7 +437,8 @@ impl Peer {
             self.dtls_state = state;
             let error = self.dtls.as_ref().map_or(String::new(), |d| d.error.clone());
             let role = self.dtls.as_ref().map_or("", |d| if d.is_client() { "client" } else { "server" });
-            self.tell(json!({ "e": "dtls", "state": state.name(), "error": error, "role": role }));
+            let cert = self.dtls.as_ref().filter(|_| state == dtls::State::Connected).map(|d| super::api::base64(d.peer_certificate()));
+            self.tell(json!({ "e": "dtls", "state": state.name(), "error": error, "role": role, "cert": cert }));
             match state {
                 dtls::State::Connected => {
                     let mut s = Association::new(SCTP_PORT, self.remote.as_ref().map_or(SCTP_PORT, |r| r.port), MAX_MESSAGE, now);
@@ -474,8 +510,12 @@ impl Peer {
                     let Some(ch) = self.channels.get_mut(&stream) else { continue };
                     let ours = ch.hidden.min(bytes);
                     ch.hidden -= ours;
-                    if bytes > ours {
-                        self.tell(json!({ "e": "sent", "sid": stream, "bytes": bytes - ours }));
+                    // Told in lumps, and at the end: not for every packet.
+                    ch.gone += bytes - ours;
+                    let empty = self.sctp.as_ref().is_none_or(|s| !s.waiting(stream));
+                    if ch.gone >= 32 * 1024 || (ch.gone > 0 && empty) {
+                        let gone = std::mem::take(&mut ch.gone);
+                        self.tell(json!({ "e": "sent", "sid": stream, "bytes": gone }));
                     }
                 }
                 sctp::Event::ResetDone(streams) => {
@@ -863,7 +903,9 @@ mod tests {
         let print = json!([["sha-256", a.setup.cert.fingerprint()]]);
         a.order(&json!({ "op": "remote", "ufrag": "bbbb", "pwd": "bbbbbbbbbbbbbbbbbbbbbbbb", "fingerprints": print, "client": true, "port": 5000 }).to_string(), now);
         a.order(&json!({ "op": "candidate", "c": "candidate:1 1 udp 2130706431 10.0.0.2 5002 typ host" }).to_string(), now);
-        a.order(&json!({ "op": "candidate", "c": "candidate:1 1 udp 2130706431 10.0.0.2 22 typ host" }).to_string(), now);
+        for port in [22, 5060, 10080] {
+            a.order(&json!({ "op": "candidate", "c": format!("candidate:1 1 udp 2130706431 10.0.0.2 {port} typ host") }).to_string(), now);
+        }
         a.order(&json!({ "op": "candidate", "c": "candidate:1 1 udp 2130706431 nobody.local 5002 typ host" }).to_string(), now);
         a.order(&json!({ "op": "candidate", "c": "candidate:1 1 tcp 2130706431 10.0.0.3 5002 typ host tcptype passive" }).to_string(), now);
         let mut t = now;
