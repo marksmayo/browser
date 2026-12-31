@@ -216,3 +216,38 @@ fn extensions_are_installed_listed_used_and_removed() {
     assert_eq!(none.status.code(), Some(1));
     assert!(err(&none).starts_with("error: "));
 }
+
+#[test]
+fn an_extension_keeps_what_it_stores_and_reads_its_own_files() {
+    let manifest = r#"{"manifest_version": 3, "name": "Counter", "version": "1.5", "description": "Counts <visits> & greets", "default_locale": "en",
+        "content_scripts": [{"matches": ["<all_urls>"], "js": ["count.js"]}]}"#;
+    let script = "const api = typeof browser === 'object' ? browser : chrome;\
+        const seen = [];\
+        api.storage.onChanged.addListener((changes, area) => seen.push(area + ':' + Object.keys(changes).map(k => k + '=' + changes[k].oldValue + '>' + changes[k].newValue)));\
+        api.storage.local.get({ visits: 0 }).then(got => api.storage.local.set({ visits: got.visits + 1 })).then(() => api.storage.local.get('visits')).then(got => {\
+            const file = new XMLHttpRequest(); file.open('GET', api.runtime.getURL('/kept.txt'), false); file.send();\
+            document.title = [got.visits, seen, api.i18n.getMessage('GREETING', ['you', 'unused']), api.i18n.getMessage('none'), file.responseText.trim(), api.runtime.getManifest().version, api.runtime.getURL('a.txt') === 'chrome-extension://' + api.runtime.id + '/a.txt'].join(' | ');\
+        });";
+    let dir = folder("extension-data", &[("page.html", PAGE)]);
+    std::fs::create_dir_all(dir.join("counter/_locales/en")).unwrap();
+    std::fs::write(dir.join("counter/manifest.json"), manifest).unwrap();
+    std::fs::write(dir.join("counter/count.js"), script).unwrap();
+    std::fs::write(dir.join("counter/kept.txt"), "kept in the package\n").unwrap();
+    std::fs::write(dir.join("counter/_locales/en/messages.json"), r#"{"greeting": {"message": "Hello, $1! It costs $$5"}}"#).unwrap();
+    let title = |more: &[&str]| out(&swish(&dir, &[more, &["--load-extension=counter", "--eval=document.title", "page.html"]].concat()));
+    assert_eq!(title(&[]), "1 | local:visits=undefined>1 | Hello, you! It costs $5 | | kept in the package | 1.5 | true\n");
+    // What it stored is there the next time, in the profile.
+    assert_eq!(title(&[]), "2 | local:visits=1>2 | Hello, you! It costs $5 | | kept in the package | 1.5 | true\n");
+    let kept: Vec<_> = std::fs::read_dir(dir.join("profile/extension-data")).unwrap().flatten().collect();
+    assert_eq!(kept.len(), 1);
+    assert_eq!(std::fs::read_to_string(kept[0].path()).unwrap(), r#"{"local":{"visits":2}}"#);
+    // A private session is shown nothing that was kept and writes nothing down, though what it stores is there while it runs.
+    assert!(title(&["--private"]).starts_with("1 | local:visits=undefined>1 | "));
+    assert!(title(&["--incognito"]).starts_with("1 | "));
+    assert_eq!(std::fs::read_to_string(kept[0].path()).unwrap(), r#"{"local":{"visits":2}}"#);
+    // The page that lists the extensions says what each is, with what it says of itself made harmless.
+    let listed = out(&swish(&dir, &["--load-extension=counter", "--dump-text", "about:extensions"]));
+    assert!(listed.contains("Counter 1.5") && listed.contains("Counts <visits> & greets") && listed.contains("Manifest V3 \u{b7} 1 content script group(s)"), "{listed}");
+    let none = out(&swish(&dir, &["--dump-text", "about:extensions"]));
+    assert!(none.contains("No extensions are loaded.") && !none.contains("Counter"), "{none}");
+}
