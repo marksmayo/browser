@@ -280,13 +280,13 @@
     {
       "category": "Scripting",
       "event": "JavaScript JIT compiler",
-      "ours": "none",
+      "ours": "silver",
       "chrome": "gold",
       "firefox": "gold",
       "edge": "gold",
       "safari": "gold",
       "opera": "gold",
-      "note": "Swish runs JavaScript in an interpreter, Brio"
+      "note": "Brio compiles functions that run often, in one tier, by default only on Windows with an x86-64 processor"
     },
     {
       "category": "Scripting",

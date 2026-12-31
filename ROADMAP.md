@@ -15,7 +15,7 @@ Status words: **done** (shipped and tested), **partial** (works for common cases
 | Acid3 | 99/100 on the score; 100 until `f793831` | The lost point is test 35, which wants the root element not to match `:first-child` (Selectors 3). Selectors 4 and the Web Platform Tests want it to match, and Chrome, Edge and Firefox fail test 35 the same way. The final render is not right yet: `text-shadow` is not drawn, `hsla(0, 0, 0, 1)` with commas and no percent signs is accepted, an `<object>` holding an HTML page shows its fallback, and the text of the `:visited` link shows |
 | HTML5test | 321 of 555 | Almost everything below feeds this: media, input types, service workers, WebRTC, WebGL |
 | Medal table | Fourth of four | Every feature event where we hold silver or nothing is listed in section 3 or 4; the measured events with no result (CSS3 Test, Octane, Speedometer, the WebRTC subset) need the pages to run to completion in our engine first |
-| Fastest of the four | Ahead on launch, memory and install size | Keep it true as features land; JavaScript computation is behind (no JIT) |
+| Fastest of the four | Ahead on launch, memory and install size | Keep it true as features land; JavaScript computation is behind (the JIT compiler has only its first tier) |
 
 ## 2. Extensions (Chrome and Firefox)
 
@@ -67,7 +67,8 @@ password-manager content script) plus per-API unit tests.
   the engines of [zoo.js.org](https://zoo.js.org/), by the tests of
   [javascript-zoo](https://github.com/ivankra/javascript-zoo), measured by CI. Left: cheaper calls and
   property access; `Intl` in the engine; proper tail calls; the proposals next in line (decorators,
-  `using`, async iterator helpers); a run of test262.
+  `using`, async iterator helpers); the 14% of test262 that fail, most of them `Temporal`
+  (`brio/tests/test262.rs` runs it).
 - Done: ES modules, dynamic `import()`, import maps, `defer` and ordered added scripts. Left:
   `async` scripts in markup run after the page is read, CSS modules, top-level `await` across a
   timer in a module graph audit.
@@ -81,7 +82,11 @@ password-manager content script) plus per-API unit tests.
   Missing: shared and service workers,
   `Intl` for other locales, dialogs for `alert` / `confirm` / `prompt`.
 - WebAssembly: an interpreter of our own in Brio, behind a `WebAssembly` object.
-- A JIT compiler is a medal-table event we do not plan to win soon; see Speed above.
+- The JIT compiler of Brio (`brio/src/jit/`) turns functions that run often into machine code, in one
+  pass. It is on by default on Windows with an x86-64 processor; `BRIO_JIT=on` turns it on elsewhere,
+  `BRIO_JIT=off` turns it off. Left: the whole of the tests on Linux and on a real Mac, then on by
+  default there; making objects and `f.apply(this, arguments)` without a call of Rust; a second tier
+  that uses the types seen; machine code for WebAssembly.
 - Frames: done are a world of its own for each frame of the page's origin (globals, modules, timers,
   location, history, messages), drawn and clickable, with links that go where their target says.
   A frame of another origin is a page of its own (`src/apart.rs`): its own tree, script engine and
