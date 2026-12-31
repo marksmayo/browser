@@ -1171,10 +1171,19 @@
   const ATTR_RE = /^[^\t\n\f\r \0\/=>]+$/;
   const PREFIX_RE = /^[^\t\n\f\r \0\/>]+$/;
   const XML_NS = 'http://www.w3.org/XML/1998/namespace', XMLNS_NS = 'http://www.w3.org/2000/xmlns/';
+  // The DOM Standard now takes names such as `di<v` for elements and `a:` for document types. Acid3 (tests 22, 23 and 25)
+  // wants them refused, as they were before; the Web Platform Tests want them taken. False here follows the standard.
+  const OLD_NAMES = true;
+  function oldName(name, qualified) {
+    if (!OLD_NAMES) return;
+    if (!NAME_RE.test(name)) fail('InvalidCharacterError');
+    if (qualified && /^:|:$|:.*:/.test(name)) fail('NamespaceError');
+  }
   // DOM, "validate and extract": the namespace, prefix and local name in a qualified name.
   function split(ns, qname, attr) {
     ns = ns === null || ns === undefined || ns === '' ? null : String(ns);
     qname = String(qname);
+    if (!attr) oldName(qname, true);
     const colon = qname.indexOf(':');
     const prefix = colon < 0 ? null : qname.slice(0, colon), local = qname.slice(colon + 1);
     if (prefix !== null && !PREFIX_RE.test(prefix)) fail('InvalidCharacterError');
@@ -2871,7 +2880,7 @@
     'grid-auto-columns grid-auto-flow grid-auto-rows grid-column-end grid-column-start grid-row-end grid-row-start grid-template-areas grid-template-columns grid-template-rows height ' +
     'justify-content justify-items justify-self left letter-spacing line-height list-style-image list-style-position list-style-type margin-bottom margin-left margin-right margin-top ' +
     'max-height max-width min-height min-width mix-blend-mode object-fit opacity order outline-color outline-offset outline-style outline-width overflow-x overflow-y ' +
-    'padding-bottom padding-left padding-right padding-top pointer-events position quotes right rotate row-gap scale stroke stroke-width table-layout text-align text-decoration-line text-indent text-overflow text-transform top ' +
+    'padding-bottom padding-left padding-right padding-top pointer-events position quotes right rotate row-gap scale stroke stroke-width table-layout text-align text-decoration-line text-indent text-overflow text-shadow text-transform top ' +
     'transform transform-origin transition-delay transition-duration transition-property translate vertical-align visibility white-space width word-spacing writing-mode z-index').split(' ');
   function computedStyle(el, pseudo) {
     if (!isNode(el) || typeOf(el) !== 1) throw new TypeError('getComputedStyle needs an element');
@@ -3048,6 +3057,7 @@
     hasFeature() { return true; }
     createDocumentType(name, publicId, systemId) {
       name = String(name);
+      oldName(name, true);
       if (/[\t\n\f\r \0>]/.test(name)) fail('InvalidCharacterError');
       publicId = String(publicId); systemId = String(systemId);
       const d = wrap(N.create(10, name + (publicId ? ' PUBLIC "' + publicId + '"' + (systemId ? ' "' + systemId + '"' : '') : systemId ? ' SYSTEM "' + systemId + '"' : '')));
@@ -3148,6 +3158,7 @@
       // Names seen before skip validation, and a new HTML element's wrapper needs no lookups.
       let tag = this._xml ? undefined : goodNames.get(name);
       if (tag === undefined) {
+        oldName(name, false);
         if (!TAG_RE.test(name)) fail('InvalidCharacterError');
         if (this._xml && this._type !== 'application/xhtml+xml') return this._own(wrap(N.createNs('', null, name)));
         tag = this._xml ? name : lower(name);

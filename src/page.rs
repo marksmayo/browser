@@ -88,6 +88,9 @@ pub struct Page {
     pub(crate) born: Instant,
     /// How far the page's clock runs ahead of the time since then: tests move it on.
     pub(crate) ahead: std::time::Duration,
+    /// The clock stands but for what tests add to it, however long the machine takes.
+    #[cfg(test)]
+    pub(crate) still: bool,
     pub input: crate::interact::Input,
 }
 
@@ -383,6 +386,8 @@ impl Page {
             lives: live,
             born: Instant::now(),
             ahead: std::time::Duration::ZERO,
+            #[cfg(test)]
+            still: false,
             input: Default::default(),
         };
         page.dom.ui.target = page.target();
@@ -507,9 +512,10 @@ impl Page {
         if !self.styled {
             return;
         }
+        let now = self.now();
         if let (Some(engine), Some(tree)) = (&mut self.engine, &mut self.styles) {
             crate::css::set_media_viewport(self.view.1, self.view.2);
-            engine.clock.now = (self.born.elapsed() + self.ahead).as_secs_f64() * 1000.0;
+            engine.clock.now = now;
             let old = (tree.styles.clone(), tree.before.clone(), tree.after.clone());
             if engine.state_changed(&self.dom, tree, nodes) {
                 self.adopt(old);
@@ -517,7 +523,18 @@ impl Page {
         }
     }
 
+    /// Stop the clock where it is.
+    #[cfg(test)]
+    pub(crate) fn hold_still(&mut self) {
+        self.ahead += self.born.elapsed();
+        self.still = true;
+    }
+
     fn now(&self) -> f64 {
+        #[cfg(test)]
+        if self.still {
+            return self.ahead.as_secs_f64() * 1000.0;
+        }
         (self.born.elapsed() + self.ahead).as_secs_f64() * 1000.0
     }
 
@@ -1068,6 +1085,13 @@ fn run_scripts(dom: &mut Dom, url: &Url, net: &mut Net, fonts: &mut Fonts, vw: f
         }
         // The documents in frames are loaded by the script engine, and so are the pages of other origins there.
         if e.tag == "iframe" && (e.attr("srcdoc").is_some() || e.attr("src").and_then(|s| base.join(s.trim()).ok()).is_some_and(|u| u.scheme() != "about")) {
+            handlers = true;
+        }
+        // So are those in objects, which mostly hold pictures: these need no engine.
+        if e.tag == "object" && e.attr("data").and_then(|s| base.join(s.trim()).ok()).is_some_and(|u| {
+            let name = u.path().to_ascii_lowercase();
+            u.scheme() != "about" && ![".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg", ".bmp", ".ico", ".avif"].iter().any(|x| name.ends_with(x))
+        }) {
             handlers = true;
         }
         let drawing = e.ns.as_deref() == Some(crate::html::SVG_NS);

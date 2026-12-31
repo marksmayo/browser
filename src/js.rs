@@ -1967,6 +1967,15 @@ fn natives() -> Vec<(&'static str, NativeFn)> {
                 }
                 h.dom.addresses.insert(doc, r.url.clone());
                 let ty = r.content_type.to_ascii_lowercase();
+                if let Some(f) = frame {
+                    // It has been gone to, as far as links to it are concerned.
+                    crate::style::visit(Some(&h.base), &r.url);
+                    // An object shows the document it was given, unless that is only the server's word that there is none.
+                    if h.dom.tag(f) == "object" && (200..300).contains(&r.status) && (ty.contains("html") || ty.contains("xml")) {
+                        h.dom.held.insert(doc);
+                        h.invalidate(f);
+                    }
+                }
                 if crate::xmldoc::is_xml(&ty) {
                     kind = "xml";
                     crate::xmldoc::into(&mut h.dom, doc, &r.bytes, &r.content_type);

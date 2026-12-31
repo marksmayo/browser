@@ -3,265 +3,344 @@
 What is still to do, in rough priority order inside each section. The medal table in the
 README is the scoreboard: every item here should end up moving an event there.
 
-Status words: **done** (shipped and tested), **partial** (works for common cases, gaps listed),
-**not started**.
+## How long it will take
+
+**About 260 hours of work, which is likely to be one to two weeks** (estimated on 31 December 2026).
+That is with coding agents doing the work, about three at a time:
+
+- Three at a time without a pause would be under 4 days, and one at a time 11 days.
+- The rest is an allowance, not a measurement: for merging and review, waiting for CI, builds that slow each
+  other down on one machine, limits on use, and work that has to be done again.
+- The fifteen largest tasks (XL) are close to half of the hours, and some wait for others, so more
+  agents do not help in proportion. If they go badly, it is three weeks or more.
+
+It covers building and testing, not what only people can do or decide: buying signing certificates (4.24),
+accounts and servers for updates and sync (4.12, 4.23), trying out televisions, cameras, screen readers and
+Macs by hand, licences for patented codecs such as H.264 and AAC (3.52, 3.53), what Google allows for casting
+(4.18), and an outside review of security before anyone relies on the JIT and the sandbox (3.8, 4.22). Nor is
+it the end of the work: the web's standards go on changing, and "done" here means as listed, not equal to
+Chrome in every page.
+
+| Section | Tasks | S | M | L | XL | Hours |
+|---|---:|---:|---:|---:|---:|---:|
+| 1. Targets | 2 | 2 | 0 | 0 | 0 | 1 |
+| 2. Extensions | 11 | 1 | 5 | 5 | 0 | 18 |
+| 3. Engine | 64 | 6 | 25 | 22 | 11 | 171 |
+| 4. Browser features | 24 | 4 | 8 | 8 | 4 | 62 |
+| 5. Benchmarks | 6 | 3 | 3 | 0 | 0 | 4.5 |
+| 6. Housekeeping | 4 | 1 | 3 | 0 | 0 | 3.5 |
+| **All** | **111** | **17** | **44** | **35** | **15** | **260** |
+
+**Sizes** are working time for one coding agent, with its tests, builds and fixes:
+
+| Size | About | What it looks like |
+|:---:|---:|---|
+| S | half an hour | one place in the code, a few hundred lines at most |
+| M | 1 hour | a feature inside one part of the browser |
+| L | 2½ hours | a new part, or a change through several |
+| XL | 8 hours | a system of its own, built and hardened in stages |
+
+The sizes were judged task by task; the hours come from the times between commits here. Tables and
+ES modules took about 10 minutes each, Web Workers 20, canvas with more of SVG 30, IndexedDB 45; the PDF viewer
+had 14,500 lines after an hour and a half and was not finished. The hours above are longer than those times,
+because what is left is harder, has to be held to the standards' own tests, and is built on a machine
+that several agents share. S to L rest on
+more examples than XL, which is the weakest guess: one of those can miss by far.
+
+**Numbers** stay with a task for good: a finished one is taken out of its table and its number is not
+used again. *Under way* means that work exists on a branch that is not merged; its full size is still counted.
 
 ## 1. Targets we have committed to
 
-| Target | Status | What is left |
-|---|---|---|
-| Acid1 | partial: about 99% pixel match with Chrome | Remaining difference is text anti-aliasing; check sub-pixel glyph positioning |
-| Acid2 | partial: about 99.9% pixel match | Same as Acid1 |
-| Acid3 | 99/100 on the score; 100 until `f793831` | The lost point is test 35, which wants the root element not to match `:first-child` (Selectors 3). Selectors 4 and the Web Platform Tests want it to match, and Chrome, Edge and Firefox fail test 35 the same way. The final render is not right yet: `text-shadow` is not drawn, `hsla(0, 0, 0, 1)` with commas and no percent signs is accepted, an `<object>` holding an HTML page shows its fallback, and the text of the `:visited` link shows |
-| HTML5test | 321 of 555 | Almost everything below feeds this: media, input types, service workers, WebRTC, WebGL |
-| Medal table | Fourth of four | Every feature event where we hold silver or nothing is listed in section 3 or 4; the measured events with no result (CSS3 Test, Octane, Speedometer, the WebRTC subset) need the pages to run to completion in our engine first |
-| Fastest of the four | Ahead on launch, memory and install size | Keep it true as features land; JavaScript computation is behind (no JIT) |
+These are results of the work below, so they have no size of their own except where one is given.
+
+| # | Target | Now | What is left | Size |
+|---|---|---|---|:---:|
+| 1.1 | Acid1 | about 99% pixel match with Chrome | Text anti-aliasing; check sub-pixel glyph positioning | S |
+| 1.2 | Acid2 | about 99.9% pixel match | As for Acid1 | – |
+| 1.3 | Acid3 | 99/100 on the score; 100 until `f793831` | The lost point is test 35, which wants the root element not to match `:first-child` (Selectors 3). Selectors 4 and the Web Platform Tests want it to match, and Chrome, Edge and Firefox fail test 35 the same way. Tests 22, 23 and 25 want names refused that the DOM Standard now takes, and that costs hundreds of Web Platform Tests: `OLD_NAMES` in `src/dom.js` chooses. The finished page has nothing red on it; it is still to be compared with its reference pixel by pixel | S |
+| 1.4 | HTML5test | 328 of 555 | Almost everything below feeds this: media, input types, service workers, WebRTC, WebGL | – |
+| 1.5 | Medal table | Fifth of six | Every feature event where we hold silver or nothing is in section 3 or 4. No result yet in JetStream, MotionMark, Kraken, badssl.com and the WebRTC subset | – |
+| 1.6 | Fastest | Ahead on launch, start-up, memory and install size | Keep it true as features land; JavaScript computation is behind (3.8, 3.9) | – |
 
 ## 2. Extensions (Chrome and Firefox)
 
 Goal: install and run both Chrome extensions (`.crx`, Manifest V3) and Firefox add-ons (`.xpi`),
-which share the WebExtensions model. Steps 1 to 3 are in (see `src/ext.rs` and
-`examples/extensions/reading-mode`); the rest is not started.
+which share the WebExtensions model (see `src/ext.rs` and `examples/extensions/reading-mode`).
 
-1. **Package loading: done.** Unpacks `.crx` (version 2 and 3 headers), `.xpi`, `.zip` and
-   unpacked folders; reads `manifest.json` (Manifest V2 and V3, comments, `__MSG_` names,
-   Firefox's `browser_specific_settings`). Left: checking package signatures.
-2. **Extension store on disk: partial.** Profile folder with `--install-extension`,
-   `--remove-extension`, `--list-extensions`, `--load-extension`, and a read-only
-   `about:extensions`. Left: enable/disable, and adding or removing from that page.
-3. **Content scripts: partial.** Match patterns, `exclude_matches`, injected CSS, `document_start`
-   versus later, and `chrome.*` / `browser.*` with `storage` (kept on disk), `i18n`, `runtime.getURL`
-   and `getManifest`. Left: a truly isolated world (declarations are private, but the global
-   object is shared with the page), `document_start` before the document is parsed, `all_frames`,
-   `include_globs`, and `runtime.sendMessage` reaching a background context.
-4. **Background context.** Service worker (Chrome MV3) and event page or background scripts
-   (Firefox, MV2), each in its own JavaScript context with its own lifetime.
-5. **API surface, both namespaces.** `chrome.*` with callbacks and promises, and `browser.*` with
-   promises. First set: `runtime` (messaging, `getURL`, `onInstalled`), `storage` (local, sync as
-   local), `tabs`, `scripting`, `action` / `browserAction`, `alarms`, `i18n`, `permissions`.
-6. **Request control.** `declarativeNetRequest` (Chrome) and blocking `webRequest` (Firefox), so
-   content blockers work. Needs a hook in the network layer.
-7. **Extension UI.** Toolbar buttons, popups, options pages, context-menu entries, badges.
-8. **Permissions and safety.** Install-time prompt listing what the extension asks for, host
-   permission checks on every API call, `web_accessible_resources`, content security policy for
-   extension pages.
-9. **Later.** `cookies`, `downloads`, `history`, `bookmarks`, `commands`, `sidePanel` / `sidebarAction`,
-   native messaging, `devtools`. Installing straight from the Chrome Web Store and
-   addons.mozilla.org (signature checks, update manifests).
+Done: **package loading** (`.crx` with version 2 and 3 headers, `.xpi`, `.zip` and unpacked folders;
+`manifest.json` of Manifest V2 and V3, comments, `__MSG_` names, `browser_specific_settings`); the
+**store on disk** (`--install-extension`, `--remove-extension`, `--list-extensions`, `--load-extension`,
+a read-only `about:extensions`); **content scripts** in part (match patterns, `exclude_matches`, injected
+CSS, `document_start` and later, `storage` kept on disk, `i18n`, `runtime.getURL`, `getManifest`).
 
-Test plan: a small set of real extensions as fixtures (a content blocker, a dark-mode styler, a
-password-manager content script) plus per-API unit tests.
+| # | Task | Size |
+|---|---|:---:|
+| 2.1 | Checking package signatures | M |
+| 2.2 | `about:extensions`: enable, disable, add and remove | S |
+| 2.3 | Content scripts: an isolated world of their own, `document_start` before the document is read, `all_frames`, `include_globs` | M |
+| 2.4 | Background context: service worker (Chrome, V3), event page and background scripts (Firefox, V2), each with its own lifetime. Needs 3.4 | L |
+| 2.5 | API, `chrome.*` and `browser.*`: `runtime` messaging, `storage`, `tabs`, `scripting`, `action`, `alarms`, `i18n`, `permissions` | L |
+| 2.6 | Request control: `declarativeNetRequest`, blocking `webRequest` | L |
+| 2.7 | Extension UI: toolbar buttons, popups, options pages, context-menu entries, badges | L |
+| 2.8 | Permissions: a prompt at install, host checks on every call, `web_accessible_resources`, content security policy of extension pages | M |
+| 2.9 | Further APIs: `cookies`, `downloads`, `history`, `bookmarks`, `commands`, side panels, native messaging, `devtools` | L |
+| 2.10 | Installing from the Chrome Web Store and addons.mozilla.org, with updates | M |
+| 2.11 | A test set of real extensions: a content blocker, a dark-mode styler, a password manager's content script | M |
 
 ## 3. Engine
 
 ### JavaScript and DOM
-- Each tab's page runs on its own thread, so the window never waits for a page. Left: stopping a
-  load that is under way (a new address waits for the running script to finish), touch and
-  drag events. Done: `wheel` events, which a page can cancel to keep the window from scrolling.
-- Done: requests by scripts, added scripts and added images load while the page goes on. Left: a
-  module's imports are fetched one after another, on the page's thread; response bodies that arrive in
-  pieces (`Response.body` is a stream, but only starts when all is there).
-- Wrapper objects and removed nodes are never freed: add collection for both.
-- Live collections recompute on any tree change: cache per collection and invalidate narrowly.
+
+Done:
+- Each tab's page runs on its own thread, so the window never waits for a page. `wheel` events, which a
+  page can cancel to keep the window from scrolling.
+- Requests by scripts, added scripts and added images load while the page goes on.
 - **Brio, our own JavaScript engine** (`brio/`), runs all scripts. The README shows where it stands among
   the engines of [zoo.js.org](https://zoo.js.org/), by the tests of
-  [javascript-zoo](https://github.com/ivankra/javascript-zoo), measured by CI. Left: cheaper calls and
-  property access; `Intl` in the engine; proper tail calls; the proposals next in line (decorators,
-  `using`, async iterator helpers); a run of test262.
-- Done: ES modules, dynamic `import()`, import maps, `defer` and ordered added scripts. Left:
-  `async` scripts in markup run after the page is read, CSS modules, top-level `await` across a
-  timer in a module graph audit.
-- Done: `fetch`, `URL`, `FormData`, `MutationObserver`, `ResizeObserver`, `IntersectionObserver`,
+  [javascript-zoo](https://github.com/ivankra/javascript-zoo), measured by CI.
+- ES modules, dynamic `import()`, import maps, `defer` and ordered added scripts.
+- `fetch`, `URL`, `FormData`, `MutationObserver`, `ResizeObserver`, `IntersectionObserver`,
   `PerformanceObserver`, storage, History API, custom elements, `Intl` (English only),
-  `BroadcastChannel`, cookies, WebSocket, `EventSource`. shadow DOM with slots, parts and
-  constructed style sheets. Web Workers on threads of their own
-  (ports, nested workers, modules, `importScripts`), `blob:` addresses, streams and compression.
-  IndexedDB (`src/idb.rs`, `src/idb.js`), kept in a log file per database and shared by tabs and workers.
-  `ElementInternals` (form values, validity, labels, the form callbacks, states for `:state()`).
-  Missing: shared and service workers,
-  `Intl` for other locales, dialogs for `alert` / `confirm` / `prompt`.
-- WebAssembly: an interpreter of our own in Brio, behind a `WebAssembly` object.
-- A JIT compiler is a medal-table event we do not plan to win soon; see Speed above.
-- Frames: done are a world of its own for each frame of the page's origin (globals, modules, timers,
-  location, history, messages), drawn and clickable, with links that go where their target says.
-  A frame of another origin is a page of its own (`src/apart.rs`): its own tree, script engine and
-  thread, as a tab has, sharing with the page around it only pictures, input and messages
-  (`postMessage` both ways, with the sender's origin and the origin it is meant for). It scrolls,
-  takes clicks and typing, follows its links, may refuse to be framed (`X-Frame-Options`,
-  `frame-ancestors`), and sends the page around it elsewhere only after the user acted on it.
-  Left: scrolling and typing inside a frame of the page's own origin; for frames of other origins,
-  `sandbox` beyond what it says of scripts and of sending the page elsewhere (a frame that may not
-  run scripts as its own origin stays empty), `allow` and other permission policies, storage kept
-  apart by the site of the outermost page (cookies are: `SameSite` holds there), `window.frames[n]`
-  and `length` of such a window, the history of a frame, finding text and the menu of the other
-  button in one, a see-through background, and `<frameset>`.
-- Forms (`src/interact.rs`): done are typing, selection, clipboard, undo, lists, focus by mouse and
-  Tab, validation, and sending by GET and POST. Left: `contenteditable`, date, colour and file
-  pickers, input methods for composed text, messages for invalid fields, a blinking caret.
+  `BroadcastChannel`, cookies, WebSocket, `EventSource`. Shadow DOM with slots, parts and
+  constructed style sheets. Web Workers on threads of their own (ports, nested workers, modules,
+  `importScripts`), `blob:` addresses, streams and compression. IndexedDB (`src/idb.rs`, `src/idb.js`),
+  kept in a log file per database and shared by tabs and workers. `ElementInternals` (form values,
+  validity, labels, the form callbacks, states for `:state()`).
+- Frames: a world of its own for each frame of the page's origin (globals, modules, timers, location,
+  history, messages), drawn and clickable, with links that go where their target says. A frame of
+  another origin is a page of its own (`src/apart.rs`): its own tree, script engine and thread, as a tab
+  has, sharing with the page around it only pictures, input and messages. It scrolls, takes clicks and
+  typing, follows its links, may refuse to be framed (`X-Frame-Options`, `frame-ancestors`), and sends
+  the page around it elsewhere only after the user acted on it. An `<object>` shows a document as a frame does.
+- Forms (`src/interact.rs`): typing, selection, clipboard, undo, lists, focus by mouse and Tab,
+  validation, and sending by GET and POST.
+
+| # | Task | Size |
+|---|---|:---:|
+| 3.1 | Stopping a load that is under way; touch and drag events | M |
+| 3.2 | A module's imports fetched together and off the page's thread; response bodies that arrive in pieces; `async` scripts in markup, CSS modules, an audit of top-level `await` | M |
+| 3.3 | Wrapper objects and removed nodes are never freed: collection for both | L |
+| 3.4 | Service workers and the Cache API. *Under way, with 4.17* | L |
+| 3.5 | Shared workers | M |
+| 3.6 | Live collections kept per collection, and undone only where a change reaches | S |
+| 3.7 | Brio: the interpreter made faster (zoo score 3,200 and more). *Under way* | L |
+| 3.8 | Brio: a baseline JIT compiler beside the interpreter. *Under way* | XL |
+| 3.9 | Brio: an optimising compiler, with what the baseline learns about types | XL |
+| 3.10 | Brio: a run of test262 in CI, and what it finds | L |
+| 3.11 | Brio: proper tail calls, decorators, `using`, async iterator helpers | M |
+| 3.12 | `Intl` in the engine, and for locales other than English | L |
+| 3.13 | WebAssembly: an interpreter of our own behind a `WebAssembly` object | L |
+| 3.14 | WebAssembly compiled, once 3.8 is there | L |
+| 3.15 | Dialogs for `alert`, `confirm` and `prompt` | S |
+| 3.16 | Frames of the page's own origin: scrolling and typing inside them | M |
+| 3.17 | Frames of other origins: the rest of `sandbox`, `allow` and permission policies, storage kept apart by the outermost site, `window.frames[n]` and `length`, history, finding text, the menu of the other button, a see-through background | L |
+| 3.18 | `contenteditable` | L |
+| 3.19 | Date, colour and file pickers; messages for invalid fields; a blinking caret | M |
+| 3.20 | Input methods for composed text | M |
 
 ### HTML
-- Done: the HTML5 tree builder mends what is badly nested (the adoption agency, foster parenting,
-  elements that end their own kind); the full table of named character references.
-  Left: `<script>` that blocks the parser mid-document, `<frameset>` in place of a body.
-- Incremental parsing and rendering while the page downloads.
-- Encodings of East Asia (Shift_JIS, EUC, Big5, GBK), and for HTML all beyond UTF-8 and Latin-1.
-- Done: XML and XHTML documents (`src/xml.rs`, `src/xmldoc.rs`): read by the rules of XML, with namespaces,
-  entities declared in the document, limits on their growth and on depth; errors shown with their place; style
-  sheets named by `<?xml-stylesheet?>`, else a tree that folds; `@namespace`; XPath (`src/xpath.rs`); `XMLSerializer`.
-  Left: two attributes of one element with the same name in different namespaces. XSLT is not planned:
-  Chrome 158 and later are without it, and the others mean to follow.
+
+Done: the HTML5 tree builder mends what is badly nested (the adoption agency, foster parenting,
+elements that end their own kind); the full table of named character references. XML and XHTML documents
+(`src/xml.rs`, `src/xmldoc.rs`) are read by the rules of XML, with namespaces, entities declared in the
+document, limits on their growth and on depth; errors shown with their place; style sheets named by
+`<?xml-stylesheet?>`, else a tree that folds; `@namespace`; XPath (`src/xpath.rs`); `XMLSerializer`. XSLT is not
+planned: Chrome 158 and later are without it, and the others mean to follow.
+
+| # | Task | Size |
+|---|---|:---:|
+| 3.21 | `<script>` that blocks the parser mid-document; `<frameset>` | M |
+| 3.22 | Incremental parsing and rendering while the page downloads | L |
+| 3.23 | The encodings of East Asia (Shift_JIS, EUC, Big5, GBK); for HTML, all beyond UTF-8 and Latin-1 | M |
 
 ### CSS and layout
-- Done: flexbox, tables (`src/table.rs`: automatic and fixed layout, shared
-  borders, captions, column and row groups), grid (`src/grid.rs`: named lines and areas, `minmax()`, `auto-fit`, dense packing), custom properties,
-  `calc()`, `@layer`, `@supports`, nesting, container queries, `:is()` / `:where()` / `:has()`,
-  `@property`, rounded corners, outlines, box shadows, all gradient kinds, layered backgrounds,
+
+Done:
+- Flexbox, tables (`src/table.rs`: automatic and fixed layout, shared borders, captions, column and row
+  groups), grid (`src/grid.rs`: named lines and areas, `minmax()`, `auto-fit`, dense packing), custom
+  properties, `calc()`, `@layer`, `@supports`, nesting, container queries, `:is()` / `:where()` / `:has()`,
+  `@property`, rounded corners, outlines, box and text shadows, all gradient kinds, layered backgrounds,
   opacity, masks, 2D transforms, filters, `backdrop-filter`, blend modes, web fonts,
-  `:hover` / `:focus` / `:active`, `clip` and `clip-path: inset()`,
-  sticky positioning, `line-clamp`, `text-overflow`, `display: contents`, logical properties,
-  counters (`counter-reset`, `counter-increment`, `counter-set`, `counter()` and `counters()` in
-  generated content, the `list-item` counter of lists), quotation marks and the `quotes` property,
-  pictures as generated content (`content: url()`), `::marker`, `::placeholder`, `::first-letter`,
-  `::first-line`, `:visited` (a site sees as visited only its own pages and what was gone to from them).
-- Styles for scripts are computed on demand and redone only where a change can reach. Left: the
-  same for layout (a script that asks for a rectangle still lays the whole page out).
-- Backgrounds and `text-transform` of `::first-line`; visits kept from one run to the next.
-- Generated content: `@counter-style`, pictures as markers (`list-style-image`), pictures in content
-  when a script asks for a size before the page is first drawn.
-- Transforms with real depth: 3D ones are flattened, with no `perspective`.
-- Grid: rows of a subgrid (its columns work), items aligned to the last baseline.
-- `clip-path` shapes other than `inset()`; `border-image`; several mask layers.
-- Done: transitions, `@keyframes` and `element.animate()`. Left: transitions of custom properties,
-  `@starting-style`, `animation-composition`, scroll-driven animations, `getAnimations()` for CSS
-  animations, and `getComputedStyle` part way through one (it gives the end state).
-- Done: multi-column layout (`columns`, `column-count`, `column-width`, the gap and the rule between,
-  columns of even height, `column-span: all`, `break-inside: avoid`, breaks asked for before and after).
-  Left: a box cut between two columns has its border and background in the first only;
-  `column-fill`, `widows` and `orphans`; a spanning box deeper than a child.
-- `overflow: scroll` with real scrolling boxes.
-- Done: `@media` rules, `media` attributes and `matchMedia` follow the window as its size changes.
-  Left: conditions on `@import`, and fonts and keyframes inside `@media`, are settled when the sheet is
-  read; print styles.
+  `:hover` / `:focus` / `:active`, `clip` and `clip-path: inset()`, sticky positioning, `line-clamp`,
+  `text-overflow`, `display: contents`, logical properties, counters, quotation marks, pictures as
+  generated content, `::marker`, `::placeholder`, `::first-letter`, `::first-line`, `:visited` (a site sees
+  as visited only its own pages and what was gone to from them).
+- Transitions, `@keyframes` and `element.animate()`; multi-column layout; `@media` rules, `media`
+  attributes and `matchMedia` follow the window as its size changes.
+- Styles for scripts are computed on demand and redone only where a change can reach.
+
+| # | Task | Size |
+|---|---|:---:|
+| 3.25 | Flexbox held to the specification and the Web Platform Tests. *Under way* | L |
+| 3.26 | Layout for scripts redone only where a change can reach (now the whole page) | L |
+| 3.27 | `::first-line` backgrounds and `text-transform`; visits kept from one run to the next | S |
+| 3.28 | `@counter-style`, `list-style-image`, the size of pictures in content before the first drawing | M |
+| 3.29 | Transforms with real depth, and `perspective` | L |
+| 3.30 | Grid: rows of a subgrid, `justify-self: end`, items aligned to the last baseline | M |
+| 3.31 | `clip-path` shapes other than `inset()`; `border-image`; several mask layers | M |
+| 3.32 | Animations: custom properties, `@starting-style`, `animation-composition`, `getAnimations()` for CSS animations, `getComputedStyle` part way through | M |
+| 3.33 | Scroll-driven animations | M |
+| 3.34 | Columns: a box cut in two has its border and background in both, `column-fill`, `widows` and `orphans`, deeper spanning boxes | M |
+| 3.35 | `overflow: scroll` with real scrolling boxes | L |
+| 3.36 | Conditions on `@import`, and fonts and keyframes inside `@media`, that follow the window | S |
+| 3.37 | Print styles and the layout of pages | L |
 
 ### Text
-- Colour fonts (emoji are drawn in one colour), `font-feature-settings`, `font-display`.
-- Shaping for complex scripts, bidirectional text, hyphenation, justification quality.
-- Done: find in page (`Ctrl+F`: every place is marked, whatever its case and across elements and line
-  ends; `Enter` and `Shift+Enter` go from one to the next); picking text out of the page with the
-  mouse (a drag, two presses for a word, three for a paragraph, Shift to pick up to a press, `Ctrl+A`
-  for all) and copying it with `Ctrl+C`. Left: finding and picking in frames and in text fields;
-  `getSelection()` does not tell scripts what the user picked; `user-select`; `::selection`.
+
+Done: find in page (`Ctrl+F`: every place is marked, whatever its case and across elements and line
+ends; `Enter` and `Shift+Enter` go from one to the next); picking text out of the page with the mouse (a
+drag, two presses for a word, three for a paragraph, Shift to pick up to a press, `Ctrl+A` for all) and
+copying it with `Ctrl+C`.
+
+| # | Task | Size |
+|---|---|:---:|
+| 3.38 | Colour fonts (emoji are drawn in one colour). *Under way* | M |
+| 3.39 | `font-feature-settings`. *Under way* | M |
+| 3.40 | `font-display`. *Under way* | S |
+| 3.41 | Shaping for complex scripts | XL |
+| 3.42 | Bidirectional text and right-to-left layout | L |
+| 3.43 | Hyphenation; justification quality | M |
+| 3.44 | Finding and picking in frames and text fields; `getSelection()` tells what the user picked; `user-select`; `::selection` | M |
 
 ### Graphics and media
-- Done: PNG, JPEG, WebP, GIF (moving ones play, as pictures and as backgrounds), SVG (inline and as images; shapes, dashes, joins,
-  gradients, patterns, clipping, masks, text, `<use>`, `<style>`). Left: moving WebP and PNG, AVIF, ICO;
-  favicons in tabs; SVG filters, markers and text on a path, its stroke, clip and text properties
-  from style sheets, and SVG elements in the script API.
-- Done: `<picture>`, `srcset` and `sizes`. Left: video posters drawn, choosing again on resize,
-  `loading=lazy`.
-- Done: canvas 2D (`src/canvas.rs` over `src/vector.rs`), `Path2D`, `OffscreenCanvas`,
-  `createImageBitmap`, export as PNG, JPEG and WebP. Left: `filter`, right-to-left text, web
-  fonts only a canvas uses, drawing off the page's thread, then WebGL (through `wgpu`) and WebGPU.
-- `<audio>` and `<video>` playback, Web Audio, WebRTC.
-- Built-in PDF viewer.
-- GPU compositing and smooth scrolling; damage tracking so only changed areas repaint.
+
+Done:
+- PNG, JPEG, WebP, GIF (moving ones play, as pictures and as backgrounds), SVG (inline and as images;
+  shapes, dashes, joins, gradients, patterns, clipping, masks, text, `<use>`, `<style>`).
+- `<picture>`, `srcset` and `sizes`.
+- Canvas 2D (`src/canvas.rs` over `src/vector.rs`), `Path2D`, `OffscreenCanvas`, `createImageBitmap`,
+  export as PNG, JPEG and WebP.
+
+| # | Task | Size |
+|---|---|:---:|
+| 3.45 | SVG: filters, markers, text on a path, properties from style sheets, elements in the script API. *Under way* | L |
+| 3.46 | Moving WebP and PNG; ICO; favicons in tabs | M |
+| 3.47 | AVIF, which needs an AV1 decoder (shared with 3.54) | L |
+| 3.48 | Video posters, choosing a source again on resize, `loading=lazy` | S |
+| 3.49 | Canvas: `filter`, right-to-left text, web fonts only a canvas uses, drawing off the page's thread | M |
+| 3.50 | WebGL and WebGL 2, through `wgpu` | XL |
+| 3.51 | WebGPU | XL |
+| 3.52 | `<audio>`: sound out of the machine, MP3, AAC, Opus, Vorbis, FLAC and WAV | L |
+| 3.53 | `<video>`: MP4 and WebM read, H.264 and VP9 decoded, sound and picture kept together, controls | XL |
+| 3.54 | AV1 and the machine's own video decoders; Media Source Extensions, which most streaming sites need | XL |
+| 3.55 | Web Audio | L |
+| 3.56 | WebRTC: data channels first, then camera, microphone and calls. *Under way* | XL |
+| 3.57 | Built-in PDF viewer. *Under way* | L |
+| 3.58 | Drawing by the GPU, smooth scrolling, and repainting only what changed | XL |
 
 ### Networking
-- Done: cookies (`src/cookies.rs`), a disk cache kept apart per site (`src/cache.rs`), gzip, brotli
-  and deflate, CORS with preflights, HTTPS upgrades on secure pages, HSTS, WebSocket
-  (`src/socket.rs`), server-sent events (`src/events.rs`: read as they come, asked for again when the
-  stream breaks off). Left: HTTP/2, then HTTP/3; zstd; the full public suffix list; `SameSite=Strict`
-  on links followed from another site; compressed WebSocket messages.
-- Done: subresource integrity (`integrity` on scripts and style sheets, and as an option of `fetch`).
-- Done: Content Security Policy (`src/csp.rs`), from the response's headers and from `<meta>`: scripts
-  (addresses, nonces, hashes, `'strict-dynamic'`, handlers written as attributes, `eval`), style sheets,
-  pictures and `fetch`/`XMLHttpRequest`; policies that only report; `securitypolicyviolation` events.
-  Left: `style` attributes, fonts, media, frames, workers and sockets; `report-uri`/`report-to`;
-  `frame-ancestors`, `sandbox`, `form-action`, `base-uri`; the policies of documents in frames.
-  Left: the HSTS preload list, certificate error pages.
-- Done: `--proxy=URL` (or `SWISH_PROXY`, `HTTPS_PROXY`, `ALL_PROXY`) sends requests through an HTTP
-  proxy, except those to the machine itself; `--ca-file=FILE` (or `SWISH_CA_FILE`) adds the
-  certificates of a PEM file to those trusted, for pages and for WebSockets.
-  Left: a settings page, the system's own proxy settings, SOCKS, proxy auto-configuration, WebSockets
-  through the proxy, a way to look at a site's certificate.
-- Device APIs (WebUSB, Web Serial, Web Bluetooth): last, and only behind a permission prompt.
+
+Done:
+- Cookies (`src/cookies.rs`), a disk cache kept apart per site (`src/cache.rs`), gzip, brotli and
+  deflate, CORS with preflights, HTTPS upgrades on secure pages, HSTS, WebSocket (`src/socket.rs`),
+  server-sent events (`src/events.rs`), subresource integrity.
+- Content Security Policy (`src/csp.rs`), from headers and from `<meta>`: scripts, style sheets, pictures,
+  connections, frames and `base-uri`; policies that only report; `securitypolicyviolation` events; a
+  policy of its own for each document in a frame; fonts and workers.
+- `--proxy=URL` (or `SWISH_PROXY`, `HTTPS_PROXY`, `ALL_PROXY`) sends requests through an HTTP proxy,
+  except those to the machine itself; `--ca-file=FILE` (or `SWISH_CA_FILE`) adds the certificates of a
+  PEM file to those trusted, for pages and for WebSockets.
+
+| # | Task | Size |
+|---|---|:---:|
+| 3.59 | HTTP/2 | L |
+| 3.60 | HTTP/3, over a QUIC of our own | XL |
+| 3.61 | zstd; the full public suffix list; `SameSite=Strict` on links from another site; compressed WebSocket messages | M |
+| 3.62 | Content Security Policy: `style` attributes, `form-action`, `object-src`, `media-src`, `sandbox`, `report-uri` and `report-to` | M |
+| 3.63 | Certificate error pages, a way to look at a site's certificate, the HSTS preload list | M |
+| 3.64 | Proxies: the system's settings, SOCKS, automatic configuration, WebSockets through one | M |
+| 3.65 | Device APIs (WebUSB, Web Serial, Web Bluetooth): last, and only behind a permission prompt | XL |
 
 ## 4. Browser features
-- Done: pages drawn at the display's scale, page zoom (Ctrl and +, -, 0 or the wheel; `--zoom`; the
-  address field shows the percentage, and a press on it goes back to 100%).
-- Done: a menu bar drawn by the window itself (`src/menu.rs` holds what is in it, `src/shell.rs`
-  draws and answers it): File, Edit, View, History, Bookmarks, Help, by mouse or keyboard (`Alt`,
-  `F10`, `Alt` and a letter, arrows, `Enter`, `Esc`), each entry with its key, greyed when it cannot
-  be chosen; entries and keys end in the same function. Cut, copy, paste and select all act on what
-  has the focus: a field of the page, the text picked out of it, the address field or the find bar.
-  Open file asks with the system's file chooser, by way of a helper program (PowerShell, `zenity` or
-  `kdialog`, `osascript`), there being no toolkit to ask with.
-  Left: the address field and the find bar are still edited only at their end (no caret, no partial
-  selection); submenus, a recently-closed list and the bookmarks themselves in the menus; undo and
-  redo entries; menus are not read out to screen readers.
-- Done: a menu for the place under the other mouse button: back, forward, reload, select all, copy
-  when something is selected, cut and paste in a field, open or copy the link there; and one for
-  the address field. Left: scripts are not sent `contextmenu` (so pages cannot replace it); nothing
-  for images, frames or saving; no key for it.
-- Done: bookmarks (`Ctrl+D` or the ribbon in the address field; `about:bookmarks`) and a history that
-  is kept (`about:history`, `Ctrl+H`; `Ctrl+Shift+Delete` forgets it), both in `places.json` in the
-  profile; a typed address is finished with the place gone to most that begins so.
-  Left: folders and a bar for bookmarks, searching the history, importing from other browsers.
-- Done: downloads. What a server calls an attachment, and what cannot be shown (archives, programs,
-  documents, sound and film), is kept in the Downloads folder (`SWISH_DOWNLOADS` names another) under
-  a name no file there has; the page on show stays, and the window says what was kept. Links marked
-  `download` keep what they point at when it is the page's own, a `blob:` or `data:`. The list is at
-  `about:downloads` (`Ctrl+J`), in `downloads.json` in the profile. A picture gone to by itself is
-  shown in a page made for it.
-  Left: progress, pausing and files over 64 MB (a file is fetched whole before it is written); a menu
-  entry, "Save page" and "Save link"; asking where to keep a file; opening the folder.
-- Session restore, settings page.
-- Drag and drop of tabs, pinned tabs, tab search, full screen, print to PDF.
-- Done: private windows (`Ctrl+Shift+N` or `--private`: a browser of its own whose cookies, storage,
-  databases and cache stay in memory and go when it closes) and new windows (`Ctrl+N`).
-  Left: profiles; password store; sync across devices.
-- Done: tracker blocking on by default (`src/trackers.rs`: a page is refused what it would bring in
-  from the hosts known to follow people from site to site; `--allow-trackers` lets them be).
-  Left: a list that is kept up to date, a count of what was refused, a switch for one site.
-- Done: reader mode (`F9`, `src/reader.rs`: the element whose paragraphs say most is shown by itself,
-  without scripts, set to be read; `F9` again shows the whole page). Left: a choice of type and
-  colours, articles over several pages.
-- Installable web apps (needs service workers and a manifest reader).
-- Done: developer tools (`F12`, `src/devtools.rs` and `src/shell/dev.rs`: a panel under the page with a
-  console that shows what the page logs and what goes wrong in its scripts, with file and line, and
-  works out what is typed into it in the page; the document as a tree, with the rules that speak of
-  the chosen element, its computed style and its box, which is marked on the page, and `Ctrl+Shift+C`
-  to pick an element out of the page; the requests of the page with their headers; the text of its
-  scripts and sheets; its cookies and local storage. `--dump-dom`, `--dump-network` and
-  `--inspect=SELECTOR` print the same without a window). Left: changing styles, attributes and text
-  from the tools, a debugger with breakpoints, a profiler, request and response bodies and a timeline
-  of the requests, inherited rules and the browser's own sheet among the rules, the console of
-  workers, objects that open in the console, completion as one types.
-- Accessibility tree with platform screen-reader support; keyboard navigation of pages.
-- Process isolation and sandboxing per site.
-- **Auto-update.** Check for a new release in the background, download only what changed, verify its
+
+Done:
+- Pages drawn at the display's scale, page zoom (Ctrl and +, -, 0 or the wheel; `--zoom`; the address
+  field shows the percentage, and a press on it goes back to 100%).
+- A menu bar drawn by the window itself (`src/menu.rs` holds what is in it, `src/shell.rs` draws and
+  answers it): File, Edit, View, History, Bookmarks, Help, by mouse or keyboard, each entry with its key,
+  greyed when it cannot be chosen. Cut, copy, paste and select all act on what has the focus. Open file
+  asks with the system's file chooser, by way of a helper program (PowerShell, `zenity` or `kdialog`,
+  `osascript`). A menu for the place under the other mouse button, and one for the address field.
+- Bookmarks (`Ctrl+D` or the ribbon in the address field; `about:bookmarks`) and a history that is kept
+  (`about:history`, `Ctrl+H`; `Ctrl+Shift+Delete` forgets it), both in `places.json` in the profile; a
+  typed address is finished with the place gone to most that begins so.
+- Downloads: what a server calls an attachment, and what cannot be shown, is kept in the Downloads
+  folder (`SWISH_DOWNLOADS` names another) under a name no file there has. The list is at
+  `about:downloads` (`Ctrl+J`), in `downloads.json` in the profile.
+- Private windows (`Ctrl+Shift+N` or `--private`: a browser of its own whose cookies, storage, databases
+  and cache stay in memory and go when it closes) and new windows (`Ctrl+N`).
+- Tracker blocking on by default (`src/trackers.rs`; `--allow-trackers` lets them be).
+- Reader mode (`F9`, `src/reader.rs`).
+- Developer tools (`F12`, `src/devtools.rs` and `src/shell/dev.rs`): console, the document as a tree with
+  rules, computed style and box, picking an element (`Ctrl+Shift+C`), requests with their headers, the
+  text of scripts and sheets, cookies and local storage. `--dump-dom`, `--dump-network` and
+  `--inspect=SELECTOR` print the same without a window.
+
+| # | Task | Size |
+|---|---|:---:|
+| 4.1 | The address field and find bar edited at any place, with a caret and selection | M |
+| 4.2 | Menus: submenus, recently closed tabs, bookmarks, undo and redo, downloads | S |
+| 4.3 | The other button's menu: pages are sent `contextmenu`; entries for images, frames and saving; a key for it | S |
+| 4.4 | Bookmarks and history: folders, a bar, searching, importing from other browsers. *Under way* | L |
+| 4.5 | Downloads: progress, pausing, files over 64 MB, "Save page" and "Save link", asking where, opening the folder | M |
+| 4.6 | Session restore | M |
+| 4.7 | A settings page | M |
+| 4.8 | Tabs: dragging, pinning, searching; full screen | M |
+| 4.9 | Printing, and print to PDF. Needs 3.37 | L |
+| 4.10 | Profiles | M |
+| 4.11 | A password store, kept safe by the system, with filling in | L |
+| 4.12 | Sync across devices, encrypted before it leaves the machine | XL |
+| 4.13 | Trackers: a list that is kept up to date, a count of what was refused, a switch for one site | S |
+| 4.14 | Reader mode: type and colours, articles over several pages | S |
+| 4.15 | Developer tools: changing styles, attributes and text; bodies and a timeline of requests; inherited rules; objects that open; completion; the console of workers. *Under way* | L |
+| 4.16 | Developer tools: a debugger with breakpoints, and a profiler | L |
+| 4.17 | Installable web apps. Needs 3.4. *Under way* | L |
+| 4.18 | Casting to a television: a video or sound of the page | L |
+| 4.19 | Casting: the Remote Playback API, and the Presentation API if it is worth having | M |
+| 4.20 | Casting a tab or the whole screen. Needs 3.53 and 3.56 | XL |
+| 4.21 | An accessibility tree with the screen readers of each system; the keyboard in pages and menus | XL |
+| 4.22 | Process isolation and sandboxing per site | XL |
+| 4.23 | Auto-update | L |
+| 4.24 | Signed installers for Windows, macOS and Linux | M |
+
+Notes:
+- **Casting (4.18 to 4.20).** Devices are found on the network (mDNS), the user chooses one, and it is given
+  the media's address, which it fetches and plays by itself; play, pause, seek, volume and stop from the
+  browser. This does not wait for `<video>` to play here. The network is searched only when the user asks
+  to cast, and no page is told which devices are there. To find out first: what the protocol and Google's
+  terms allow a browser that is not Google's.
+- **Auto-update (4.23).** Check for a new release in the background, download only what changed, verify its
   signature against a key built into the browser, and swap it in at the next start with the tabs
   restored. Keep the previous version to roll back to if the new one fails to start. Needs release
   builds published by CI with a signed manifest, stable and preview channels, a setting to turn it off,
   and the current version and update state shown on an about page. Linux packages leave updating to the
   package manager.
-- Signed installers for Windows, macOS and Linux.
 
 ## 5. Benchmarks and conformance tracking
-- Running in CI now: launch-to-pixels on 14 pages, peak memory, install size, process count, CPU
-  time, first-run disk use; Acid1 to Acid3; HTML5test; CSS3 Test; Octane 2.0; Speedometer 3.1;
-  JetStream 3; MotionMark 1.3.2; BrowserAudit; the hundred most popular sites visited in a row (weekly);
-  fixed subsets of Web Platform Tests for DOM and WebRTC.
-- A score of our own needs, for MotionMark, frames that are drawn; for JetStream 3, WebAssembly.
-- To add: a WebGL
-  conformance subset (Khronos suite with `include=`), the ECMAScript compatibility tables,
-  test262 run against the engine directly, larger Web Platform Test subsets per area (CSS,
-  HTML, fetch), scrolling and interaction latency once the window runs scripts, energy use.
-- Compare against published Web Platform Test results (wpt.fyi) instead of re-running the three
-  large browsers for every area.
-- Track results over time (a history file per run) so regressions show up as a trend, not a diff.
+
+Running in CI now: launch-to-pixels on 14 pages, start-up to a window, peak memory, install size, process
+count, CPU time, first-run disk use; Acid1 to Acid3; HTML5test; CSS3 Test; Octane 2.0; Speedometer 3.1;
+JetStream 3; MotionMark 1.3.2; Kraken; ARES-6; BrowserAudit; badssl.com; the hundred most popular sites
+visited in a row; fixed subsets of Web Platform Tests for DOM, CSS, CSP, IndexedDB and WebRTC; CodSpeed
+for the parts of Gliss and Brio.
+
+| # | Task | Size |
+|---|---|:---:|
+| 5.1 | A score of our own in Kraken and badssl.com; in MotionMark, which needs frames that are drawn; in JetStream, which needs 3.13 | M |
+| 5.2 | A WebGL conformance subset. Needs 3.50 | S |
+| 5.3 | The ECMAScript compatibility tables | S |
+| 5.4 | Larger Web Platform Test subsets for each area, held against the results published on wpt.fyi | M |
+| 5.5 | Scrolling and interaction latency; energy use | M |
+| 5.6 | Results kept over time, so that a regression shows as a trend | S |
 
 ## 6. Housekeeping
-- Unit tests for each new subsystem; fuzzing for the HTML, CSS and XML parsers.
-- Split `layout.rs`, `css.rs` and `dom.js` as they grow.
-- Document the script binding layer so a second JavaScript engine could plug in.
+
+Each new part comes with its tests; that is in its size.
+
+| # | Task | Size |
+|---|---|:---:|
+| 6.1 | The engine moved into a crate of its own, `gliss/` | M |
+| 6.2 | Fuzzing for the HTML, CSS and XML parsers, and for Brio | M |
+| 6.3 | `layout.rs`, `css.rs` and `dom.js` split as they grow | M |
+| 6.4 | The script binding layer documented, so that a second JavaScript engine could plug in | S |

@@ -26,6 +26,8 @@ pub struct Image {
     pub inline_svg: bool,
     /// May scripts see its pixels? Not those of pictures from elsewhere.
     pub open: bool,
+    /// Sent with word that there is no such thing: an `<img>` shows it all the same, an `<object>` does not.
+    pub refused: bool,
     /// What a moving picture shows after this, its first frame.
     pub film: Option<Film>,
 }
@@ -40,7 +42,7 @@ pub struct Film {
 
 impl Image {
     pub fn new(w: u32, h: u32, rgba: Vec<u8>) -> Image {
-        Image { w, h, rgba, mips: std::cell::OnceCell::new(), density: 1.0, inline_svg: false, open: true, film: None }
+        Image { w, h, rgba, mips: std::cell::OnceCell::new(), density: 1.0, inline_svg: false, open: true, refused: false, film: None }
     }
 
     /// Where a moving picture is at a time: how far into a run, and whether it has stopped.
@@ -530,6 +532,7 @@ pub fn restyle(root: &mut LBox, swap: &HashMap<*const Style, Rc<Style>>, nodes: 
             let Some(new) = node.and_then(|n| nodes.get(&n)) else { return false };
             let mut c = (**st).clone();
             (c.color, c.visibility, c.pointer_events, c.cursor) = (new.color, new.visibility, new.pointer_events, new.cursor);
+            c.text_shadow = new.text_shadow.clone();
             if !text {
                 (c.fx, c.bg, c.box_shadow, c.outline) = (new.fx.clone(), new.bg.clone(), new.box_shadow.clone(), new.outline);
                 (c.background_color, c.opacity, c.z_index) = (new.background_color, new.opacity, new.z_index);
@@ -1122,9 +1125,10 @@ impl<'a> Builder<'a> {
                 let mut b = match tag {
                     "br" => return vec![LBox::new(st, Some(node), Kind::Br)],
                     "img" => LBox::new(st, Some(node), Kind::Replaced(Replaced::Image(self.images.get(&node).cloned()))),
-                    "object" if self.images.contains_key(&node) => {
+                    "object" if self.images.get(&node).is_some_and(|i| !i.refused) => {
                         LBox::new(st, Some(node), Kind::Replaced(Replaced::Image(self.images.get(&node).cloned())))
                     }
+                    "object" if dom.frames.iter().any(|(d, &el)| el == node && dom.held.contains(d)) => LBox::new(st, Some(node), Kind::Replaced(Replaced::Empty)),
                     "svg" => {
                         // Drawn at the size the style gives it, else at its own.
                         let (nw, nh) = if dom.nodes[node].parent.is_some_and(|p| dom.xml.contains_key(&p)) {

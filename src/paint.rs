@@ -723,7 +723,7 @@ fn ink(b: &LBox) -> (f32, f32, f32, f32) {
     for l in &b.lines {
         for f in &l.frags {
             // Letters may stick out of their line a little.
-            let by = f.style.font_size * 0.3;
+            let by = f.style.font_size * 0.3 + f.style.text_shadow.iter().map(|(s, _)| s.x.abs().max(s.y.abs()) + s.blur * 1.5).fold(0.0, f32::max);
             r = (r.0.min(f.x - by), r.1.min(f.y - by), r.2.max(f.x + f.w + by), r.3.max(f.y + f.h + by));
         }
     }
@@ -867,7 +867,8 @@ impl<'a> Painter<'a> {
             let (pw, ph) = (place.2 - place.0, place.3 - place.1);
             // Never paint outside the visible canvas.
             area = (area.0.max(-self.ox), area.1.max(-self.oy), area.2.min(self.canvas.size().0 - self.ox), area.3.min(self.canvas.size().1 - self.oy));
-            if area.2 <= area.0 || area.3 <= area.1 || pw <= 0.0 || ph <= 0.0 {
+            // An image has a size of its own even where the area it is placed against has none.
+            if area.2 <= area.0 || area.3 <= area.1 {
                 continue;
             }
             let img = match image {
@@ -1279,6 +1280,61 @@ impl<'a> Painter<'a> {
         }
     }
 
+    /// A piece of text with the lines under, over and through it, in its own colours or all in one.
+    fn letters(&mut self, f: &Frag, text: &str, font: usize, one: Option<Color>) {
+        let st = &f.style;
+        let baseline = f.y + (self.fonts.face(font).ascent * st.font_size).round();
+        let color = one.unwrap_or(if self.stencil { Color::BLACK } else { st.color });
+        self.canvas.text(self.fonts, font, st.font_size, f.x + self.ox, baseline + self.oy, text, color, st.letter_spacing);
+        if st.text_decoration == 0 {
+            return;
+        }
+        // The line has the colour of the box that asked for it, not of the text it is under.
+        let deco = one.unwrap_or(st.deco_color.unwrap_or(st.color));
+        let t = self.canvas.snap(st.font_size / 16.0).max(1.0);
+        let (x0, x1) = (f.x + self.ox, f.x + f.w + self.ox);
+        for (bit, y) in [(1, baseline + self.oy + t.max(st.font_size * 0.1)), (2, f.y + self.oy), (4, baseline + self.oy - st.font_size * 0.28)] {
+            if st.text_decoration & bit != 0 {
+                let y = self.canvas.snap(y);
+                self.canvas.fill_rect(x0, y, x1, y + t, deco);
+            }
+        }
+    }
+
+    /// One shadow of a piece of text (CSS Text Decoration 3, 4).
+    fn text_shadow(&mut self, f: &Frag, text: &str, font: usize, sh: &crate::style::ShadowC, color: Color) {
+        if color.a == 0 {
+            return;
+        }
+        let (ox, oy) = (self.ox, self.oy);
+        (self.ox, self.oy) = (ox + sh.x, oy + sh.y);
+        let s = self.canvas.scale;
+        if sh.blur * s < 1.0 {
+            self.letters(f, text, font, Some(color));
+        } else {
+            // Drawn apart, blurred, and laid over: as much of it as can reach what is seen.
+            let clip = self.canvas.clip();
+            let (reach, out) = (sh.blur * 1.5 * s + 1.0, f.style.font_size * 0.5 * s);
+            let x0 = ((f.x + self.ox) * s - out - reach).max(clip.0 as f32 - reach).floor();
+            let y0 = ((f.y + self.oy) * s - out - reach).max(clip.1 as f32 - reach).floor();
+            let x1 = ((f.x + f.w + self.ox) * s + out + reach).min(clip.2 as f32 + reach).ceil();
+            let y1 = ((f.y + f.h + self.oy) * s + out + reach).min(clip.3 as f32 + reach).ceil();
+            if x1 > x0 && y1 > y0 {
+                let mut pic = Canvas::transparent((x1 - x0) as usize, (y1 - y0) as usize);
+                pic.scale = s;
+                (self.ox, self.oy) = (self.ox - x0 / s, self.oy - y0 / s);
+                std::mem::swap(self.canvas, &mut pic);
+                self.letters(f, text, font, Some(color));
+                std::mem::swap(self.canvas, &mut pic);
+                // The blur radius is twice the standard deviation.
+                let (w, h) = (pic.w, pic.h);
+                crate::effects::blur(&mut pic.px, w, h, sh.blur * s / 2.0);
+                crate::effects::composite(self.canvas, &pic, (x0, y0), &IDENTITY, 1.0, Blend::Normal);
+            }
+        }
+        (self.ox, self.oy) = (ox, oy);
+    }
+
     /// The shadows a box casts outside itself.
     fn shadows(&mut self, b: &LBox) {
         let st = &b.style;
@@ -1544,29 +1600,13 @@ impl<'a> Painter<'a> {
                         if st.visibility != Visibility::Visible {
                             continue;
                         }
-                        let face = self.fonts.face(*font);
-                        let asc = (face.ascent * st.font_size).round();
-                        let baseline = f.y + asc;
-                        let color = if self.stencil { Color::BLACK } else { st.color };
-                        self.canvas.text(self.fonts, *font, st.font_size, f.x + self.ox, baseline + self.oy, text, color, st.letter_spacing);
-                        if st.text_decoration != 0 {
-                            // The line has the colour of the box that asked for it, not of the text it is under.
-                            let deco = st.deco_color.unwrap_or(st.color);
-                            let t = self.canvas.snap(st.font_size / 16.0).max(1.0);
-                            let (x0, x1) = (f.x + self.ox, f.x + f.w + self.ox);
-                            if st.text_decoration & 1 != 0 {
-                                let y = self.canvas.snap(baseline + self.oy + t.max(st.font_size * 0.1));
-                                self.canvas.fill_rect(x0, y, x1, y + t, deco);
-                            }
-                            if st.text_decoration & 2 != 0 {
-                                let y = self.canvas.snap(f.y + self.oy);
-                                self.canvas.fill_rect(x0, y, x1, y + t, deco);
-                            }
-                            if st.text_decoration & 4 != 0 {
-                                let y = self.canvas.snap(baseline + self.oy - st.font_size * 0.28);
-                                self.canvas.fill_rect(x0, y, x1, y + t, deco);
+                        if !self.stencil {
+                            // The first shadow is the topmost, and all are under the text.
+                            for (s, own) in st.text_shadow.iter().rev() {
+                                self.text_shadow(f, text, *font, s, if *own { st.color } else { s.color });
                             }
                         }
+                        self.letters(f, text, *font, None);
                     }
                     FragKind::Atomic(a) => {
                         if !a.style.layered() {
@@ -2286,5 +2326,35 @@ mod tests {
         s.is(&[(10, 5, RED), (390, 5, BLUE), (10, 290, RED), (390, 290, BLUE), (190, 150, RED), (210, 150, BLUE)]);
         let s = shot(&format!("<style>body {{ background: {DOT} no-repeat 20px 30px #00f; height: 10px }}</style><body>"));
         s.is(&[(25, 35, RED), (5, 5, BLUE), (35, 35, BLUE), (300, 250, BLUE)]);
+        // Also where neither it nor the root has any height to place the image against.
+        let s = shot(&format!("<style>body {{ margin: 0; height: 0; background: {DOT} no-repeat 20px 30px #00f }}</style><body>"));
+        s.is(&[(25, 35, RED), (5, 5, BLUE), (35, 35, BLUE), (300, 250, BLUE)]);
+    }
+
+    #[test]
+    fn text_casts_its_shadows_under_itself() {
+        // CSS Text Decoration 3, 4. The letters are hidden by being see-through; what is left is their shadows.
+        let count = |css: &str, c: (u8, u8, u8), rows: std::ops::Range<usize>| {
+            let s = shot(&format!("<body style='margin:0;font:40px monospace;{css}'>MMMM"));
+            rows.flat_map(|y| (0..200).map(move |x| (x, y))).filter(|&(x, y)| s.px(x, y) == c).count()
+        };
+        let red = (255, 0, 0);
+        assert_eq!(count("color:transparent", red, 0..300), 0);
+        let near = count("color:transparent;text-shadow:0 0 #f00", red, 0..60);
+        assert!(near > 100, "{near}");
+        // Moved down whole, and nothing left where it was.
+        assert_eq!(count("color:transparent;text-shadow:0 100px #f00", red, 100..160), near);
+        assert_eq!(count("color:transparent;text-shadow:0 100px #f00", red, 0..60), 0);
+        // The text is over its shadow, and the first shadow is over the second.
+        assert_eq!(count("color:#00f;text-shadow:0 0 #f00", red, 0..60), 0);
+        assert_eq!(count("color:transparent;text-shadow:0 0 #0f0, 0 0 #f00", red, 0..60), 0);
+        // Without a colour it has that of the text, also where the text is of a box inside.
+        let s = |inner: &str| shot(&format!("<body style='margin:0;font:40px monospace;color:#00f;text-shadow:0 100px'><span style='{inner}'>MMMM</span>"));
+        let has = |s: &Shot, c: (u8, u8, u8)| (100..160).any(|y| (0..200).any(|x| s.px(x, y) == c));
+        assert!(has(&s(""), (0, 0, 255)) && has(&s("color:#f00"), red) && !has(&s("color:#f00"), (0, 0, 255)));
+        // Blurred it is fainter and reaches further.
+        let soft = shot("<body style='margin:0;font:40px monospace;color:transparent;text-shadow:0 100px 12px #f00'>MMMM");
+        assert!(!has(&soft, red));
+        assert!((100..160).any(|y| { let p = soft.px(50, y); p.0 == 255 && p.1 < 230 }));
     }
 }

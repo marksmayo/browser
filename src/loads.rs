@@ -131,11 +131,13 @@ fn carry_out(job: Job) -> Sent {
         What::Data(id, ..) => Sent::Data(id, got),
         What::Image(key, density, cors) => {
             let open = cors.is_some() || url.scheme() == "data" || got.as_ref().is_some_and(|r| page.is_some_and(|p| p.origin() == r.url.origin() && p.origin() == url.origin()));
+            let refused = got.as_ref().is_some_and(|r| r.status >= 400);
             // Bytes that upset a decoder must cost the picture, not the worker.
             let img = got.and_then(|r| std::panic::catch_unwind(|| crate::page::decode_image(&r.bytes)).ok().flatten());
             Sent::Image(key, img.map(|mut i| {
                 i.density *= density;
                 i.open = open;
+                i.refused = refused;
                 i
             }))
         }
