@@ -103,6 +103,11 @@ def heading(name, more=0):
     return f"| **{name}** |" + " |" * (len(BROWSERS) + more)
 
 
+def driven(benches):
+    """The browsers whose speed and memory were measured by steering them through WebDriver."""
+    return {b for bench in benches for page in bench["pages"].values() for b, r in page.items() if r and r.get("driven")}
+
+
 def measured_events():
     events = []
     benches = [b for b in (load(p) for p in sorted((ROOT / "results").glob("bench-*.json"))) if b]
@@ -147,6 +152,8 @@ def measured_events():
 
     for e in events[before:]:
         e["unmeasured"] = ("safari",) if e["event"] == "Install size" else ("safari", "opera")
+        if e["event"] != "Install size":
+            e["apart"] = driven(benches)
 
     sites, apart = load_sites()
     if sites:
@@ -220,7 +227,7 @@ COLUMN = {"acid3": "Score (of 100)", "html5test": "Score (of 555)", "css3test": 
           "browseraudit": "Security tests passed", "badssl": "Servers treated as they should be", "octane": "Score", "speedometer": "Runs per minute",
           "jetstream": "Score", "motionmark": "Score", "kraken": "Time", "ares6": "Time"}
 # Said under the tables in which a result has the mark.
-DAGGER = "\u2020 Run on a Mac, which is another machine than the rest ran on: shown, but not ranked."
+DAGGER = "\u2020 Measured apart from the rest, so shown but not ranked: run on a Mac, which is another machine, or, for speed and memory, steered through WebDriver, whose own start is in the time."
 
 
 def ranking(title, columns, e, more=None):
@@ -308,7 +315,7 @@ def where_it_stands(events, visual):
         return lambda b: [fmt.format(min(v[b])), fmt.format(max(v[b]))] if v[b] else ["", ""]
 
     def middle(v, fmt):
-        return {"values": {b: statistics.median(x) if x else None for b, x in v.items()}, "fmt": fmt, "higher": False, "unmeasured": ("safari", "opera")}
+        return {"values": {b: statistics.median(x) if x else None for b, x in v.items()}, "fmt": fmt, "higher": False, "unmeasured": ("safari", "opera"), "apart": driven(benches)}
     pages = len({p for bench in benches for p in bench["pages"]})
     speed, memory = spread("median_ms", 1), spread("uss", 1048576)
     if speed["ours"] or memory["ours"]:

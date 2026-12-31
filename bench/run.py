@@ -10,6 +10,11 @@ For every page in the corpus and every browser found on the machine:
             the processes, which does not double count shared pages)
 * install - size on disk of the browser installation
 
+Opera and Safari write no screenshot when asked to on the command line, so they
+are steered through WebDriver: launched by their driver, sent to the page and
+asked for a picture of it. Their times include the driver's own start, and are
+marked as measured another way ("driven").
+
 Results go to a JSON file and a Markdown report (also appended to
 $GITHUB_STEP_SUMMARY when set).
 """
@@ -23,6 +28,7 @@ import statistics
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from pathlib import Path
 
@@ -85,6 +91,9 @@ def discover(ours):
     )
     if opera:
         b["opera"] = opera
+    safari = "/Applications/Safari.app/Contents/MacOS/Safari"
+    if platform.system() == "Darwin" and Path(safari).exists() and shutil.which("safaridriver"):
+        b["safari"] = safari
     if chrome:
         b["chrome"] = chrome
     if firefox:
@@ -121,8 +130,12 @@ def tree(proc):
 
 def sample(proc, cpu):
     """Memory of the process tree now, how many processes it has, and (into `cpu`) the CPU time each has used."""
+    return sample_all(tree(proc), cpu)
+
+
+def sample_all(procs, cpu):
     rss = uss = count = 0
-    for p in tree(proc):
+    for p in procs:
         try:
             rss += p.memory_info().rss
             count += 1
@@ -145,7 +158,102 @@ def kill(proc):
             pass
 
 
+# The browsers that are steered through WebDriver.
+DRIVEN = ("opera", "safari")
+
+
+def can_drive(name):
+    """Is there what it takes to steer this browser?"""
+    try:
+        import selenium  # noqa: F401
+    except ImportError:
+        return False
+    return name == "safari" or bool(os.environ.get("OPERADRIVER") and Path(os.environ["OPERADRIVER"]).exists())
+
+
+def start_driven(name, exe, profile):
+    from selenium import webdriver
+    if name == "safari":
+        return webdriver.Safari()
+    o = webdriver.ChromeOptions()
+    o.binary_location = exe
+    args = ["--headless=new", "--no-sandbox", "--hide-scrollbars", "--no-first-run", "--no-default-browser-check", "--disable-extensions",
+            "--disable-background-networking", "--disable-component-update", "--disable-sync", f"--user-data-dir={profile}", f"--window-size={W},{H}"]
+    if platform.system() != "Darwin":
+        args.append("--disable-gpu")
+    for a in args:
+        o.add_argument(a)
+    return webdriver.Chrome(service=webdriver.ChromeService(os.environ["OPERADRIVER"]), options=o)
+
+
+def driven_procs(name, driver):
+    """The browser's own processes, without the driver that steers it."""
+    try:
+        if name == "safari":
+            # Safari is started by the system, not as a child of its driver.
+            return [p for p in psutil.process_iter(["name"]) if (p.info["name"] or "") == "Safari" or (p.info["name"] or "").startswith("com.apple.WebKit")]
+        return psutil.Process(driver.service.process.pid).children(recursive=True)
+    except (psutil.Error, AttributeError):
+        return []
+
+
+def run_driven(name, exe, url, workdir, measure_memory, timeout=120):
+    png = str(Path(workdir) / "shot.png")
+    if os.path.exists(png):
+        os.remove(png)
+    profile = tempfile.mkdtemp(prefix=f"prof-{name}-", dir=workdir)
+    peak = [0, 0, 0]
+    cpu = {}
+    stop = threading.Event()
+    driver = None
+    ok = True
+
+    def watch():
+        while not stop.is_set():
+            rss, uss, count = sample_all(driven_procs(name, driver), cpu)
+            peak[0], peak[1], peak[2] = max(peak[0], rss), max(peak[1], uss), max(peak[2], count)
+            stop.wait(0.005)
+
+    t0 = time.perf_counter()
+    try:
+        driver = start_driven(name, exe, profile)
+        watcher = threading.Thread(target=watch, daemon=True) if measure_memory else None
+        if watcher:
+            watcher.start()
+        driver.set_page_load_timeout(timeout)
+        if name == "safari":
+            driver.set_window_size(W, H)
+        driver.get(url)
+        ok = bool(driver.save_screenshot(png))
+        elapsed = time.perf_counter() - t0
+        if watcher:
+            # As long as the others are held to be measured.
+            time.sleep(0.4)
+    except Exception as e:  # a driver that does not fit its browser, a page that does not load
+        print(f"{name}: {str(e).splitlines()[0] if str(e) else type(e).__name__}", file=sys.stderr, flush=True)
+        ok, elapsed = False, time.perf_counter() - t0
+    finally:
+        stop.set()
+        left = driven_procs(name, driver) if driver and name != "safari" else []
+        try:
+            if driver:
+                driver.quit()
+        except Exception:
+            pass
+        for p in left:
+            try:
+                p.kill()
+            except psutil.Error:
+                pass
+    ok = ok and os.path.exists(png) and os.path.getsize(png) > 0
+    disk = dir_size(profile)
+    shutil.rmtree(profile, ignore_errors=True)
+    return {"ok": ok, "ms": elapsed * 1000.0, "rss": peak[0], "uss": peak[1], "procs": peak[2], "cpu_ms": sum(cpu.values()) * 1000.0, "disk": disk}
+
+
 def run_once(name, exe, url, workdir, measure_memory, timeout=120):
+    if name in DRIVEN:
+        return run_driven(name, exe, url, workdir, measure_memory, timeout)
     png = str(Path(workdir) / "shot.png")
     if os.path.exists(png):
         os.remove(png)
@@ -194,6 +302,9 @@ def dir_size(path):
 
 def install_size(name, exe):
     real = Path(os.path.realpath(exe))
+    if name == "safari":
+        # Its engine is part of the system, so its size cannot be told apart.
+        return 0, "part of macOS"
     if name == "ours":
         return real.stat().st_size, str(real)
     # A launcher script (Linux) points at the real install directory.
@@ -212,6 +323,13 @@ def install_size(name, exe):
 
 
 def version(name, exe):
+    if name == "safari":
+        # Asking the program itself would open it.
+        try:
+            out = subprocess.run(["defaults", "read", "/Applications/Safari.app/Contents/Info", "CFBundleShortVersionString"], capture_output=True, text=True, timeout=30)
+            return out.stdout.strip() or "?"
+        except Exception:
+            return "?"
     if platform.system() == "Windows" and name != "ours":
         try:
             out = subprocess.run(
@@ -237,7 +355,7 @@ def engine_timing(exe, url, workdir):
         return None
 
 
-LABEL = {"ours": "**Swish**", "chrome": "Chrome", "firefox": "Firefox", "edge": "Edge", "opera": "Opera"}
+LABEL = {"ours": "**Swish**", "chrome": "Chrome", "firefox": "Firefox", "edge": "Edge", "opera": "Opera", "safari": "Safari"}
 
 
 def mb(n):
@@ -245,14 +363,15 @@ def mb(n):
 
 
 def report(res):
-    order = [b for b in ("ours", "chrome", "firefox", "edge", "opera") if b in res["browsers"]]
+    order = [b for b in ("ours", "chrome", "firefox", "edge", "opera", "safari") if b in res["browsers"]]
     out = [f"## Benchmark: {res['os']}", ""]
     out.append("| Browser | Version | Install size |")
     out.append("|---|---|---:|")
     for b in order:
         info = res["browsers"][b]
         out.append(f"| {LABEL[b]} | {info['version']} | {mb(info['install_bytes'])} MB |")
-    order = [b for b in order if b != "opera"]
+    # Only those that were timed: a browser that could not be steered has its size alone.
+    order = [b for b in order if any(b in per for per in res["pages"].values())]
     out += ["", f"### Launch to pixels (median of {res['runs']} cold runs, ms, lower is better)", ""]
     out.append("| Page | " + " | ".join(LABEL[b] for b in order) + " | Fastest |")
     out.append("|---|" + "---:|" * len(order) + "---|")
@@ -292,6 +411,7 @@ def report(res):
     out += [
         "",
         "Notes: every run is a fresh process with a fresh profile, headless, writing a 1024x768 PNG. "
+        "Opera and Safari are steered through WebDriver, as they write no picture when asked to on the command line: their times include the driver's start. "
         "RSS double counts memory shared between a browser's processes; USS does not. "
         "Chrome, Firefox and Edge are complete browsers with JIT-compiling JavaScript engines, GPU compositors and sandboxes "
         "that this engine does not have yet, so they do far more work at start-up.",
@@ -326,13 +446,20 @@ def main():
         res["browsers"][name] = {"path": exe, "version": version(name, exe), "install_bytes": size, "install_path": where}
         print(f"{name}: {exe}  ({mb(size)} MB at {where})", flush=True)
 
-    # Opera does not write a screenshot when asked to on the command line, so only its size is known.
-    browsers.pop("opera", None)
+    # Opera and Safari write no screenshot when asked to on the command line: they are steered, where
+    # there is a driver for them, and otherwise only their size is known.
+    for name in DRIVEN:
+        if name in browsers and not can_drive(name):
+            print(f"{name}: no driver to steer it with, so it is not timed", flush=True)
+            browsers.pop(name)
 
     with tempfile.TemporaryDirectory(prefix="bench-") as work:
-        for name, exe in browsers.items():
+        for name, exe in list(browsers.items()):
             # Warm the OS file cache so the first measured run is not penalised.
-            run_once(name, exe, pages[0].as_uri(), work, False)
+            warm = run_once(name, exe, pages[0].as_uri(), work, False)
+            if name in DRIVEN and not warm["ok"]:
+                print(f"{name}: could not be steered, so it is not timed", flush=True)
+                browsers.pop(name)
         for page in pages:
             url = page.as_uri()
             res["pages"][page.stem] = {}
@@ -351,6 +478,8 @@ def main():
                     cpu.append(r["cpu_ms"])
                 entry = {"ok": ok, "median_ms": statistics.median(times), "min_ms": min(times), "max_ms": max(times), "rss": rss, "uss": uss,
                          "procs": procs, "cpu_ms": statistics.median(cpu) if cpu else 0, "disk": disk}
+                if name in DRIVEN:
+                    entry["driven"] = True
                 res["pages"][page.stem][name] = entry
                 print(f"{page.stem:10} {name:8} {entry['median_ms']:8.1f} ms  rss {mb(rss):>7} MB  uss {mb(uss):>7} MB  {'ok' if ok else 'FAILED'}", flush=True)
             if "ours" in browsers:

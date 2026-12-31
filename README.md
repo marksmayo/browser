@@ -489,7 +489,7 @@ Each browser's picture of the page is laid over Chrome's, which is why Chrome ha
 | – | <img src="docs/logos/safari.png" width="20" alt=""> Safari | 16.2 ms† |
 | – | <img src="docs/logos/opera.png" width="20" alt=""> Opera | 12.6 ms† |
 
-† Run on a Mac, which is another machine than the rest ran on: shown, but not ranked.
+† Measured apart from the rest, so shown but not ranked: run on a Mac, which is another machine, or, for speed and memory, steered through WebDriver, whose own start is in the time.
 
 ### Speed, memory and size
 
@@ -600,7 +600,7 @@ Over the systems (Linux, Windows, macOS). Safari's engine is part of macOS, so i
 | – | <img src="docs/logos/safari.png" width="20" alt=""> Safari | 0.0 s† |
 | – | <img src="docs/logos/opera.png" width="20" alt=""> Opera | 2.0 s† |
 
-† Run on a Mac, which is another machine than the rest ran on: shown, but not ranked.
+† Measured apart from the rest, so shown but not ranked: run on a Mac, which is another machine, or, for speed and memory, steered through WebDriver, whose own start is in the time.
 
 </details>
 <!-- stands:end -->
