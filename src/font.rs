@@ -4,6 +4,9 @@
 //! usual file locations, and the (slow) system font scan only happens the
 //! first time a page asks for a family we cannot find that way.
 
+use crate::css::Color;
+use crate::look::{Look, Small};
+use crate::shape::{Item, Plan};
 use crate::webfont::{FontRule, Source};
 use ab_glyph::{Font, FontVec, GlyphId, PxScale, VariableFont};
 use crate::map::HashMap;
@@ -18,18 +21,139 @@ pub struct Face {
     pub line_gap: f32,
     ascii_adv: [f32; 128], // in em units
     ascii_gid: [u16; 128],
+    /// Its place in its file, and the weight a variable font was set to: what its tables are read with.
+    index: u32,
+    wght: Option<f32>,
+    /// Has it glyphs in colours of their own?
+    colour: bool,
+    /// How much closer pairs of its letters stand, once somebody asked.
+    kern: Option<Kern>,
     /// Drawn heavier or slanted, for a family that has no such face of its own.
     bold: bool,
     slant: bool,
 }
 
+impl Face {
+    /// The tables of the font.
+    fn tables(&self) -> Option<ttf_parser::Face<'_>> {
+        let mut t = ttf_parser::Face::parse(self.font.as_slice(), self.index).ok()?;
+        if let Some(w) = self.wght {
+            t.set_variation(ttf_parser::Tag::from_bytes(b"wght"), w);
+        }
+        Some(t)
+    }
+
+    /// How much further from one glyph than its advance the next stands, in em units. For ASCII
+    /// characters it is asked for a whole row of pairs at a time.
+    fn pair(&mut self, a: u16, b: u16, ascii: Option<(char, char)>) -> f32 {
+        if self.kern.is_none() {
+            let plan = self.tables().map(|t| crate::shape::plan(&t, &[b"latn"], &[], true)).unwrap_or_default();
+            self.kern = Some(Kern { any: plan.kern || !plan.pos.is_empty(), plan, rows: Vec::new(), pairs: HashMap::default() });
+        }
+        if !self.kern.as_ref().is_some_and(|k| k.any) {
+            return 0.0;
+        }
+        let row = |face: &Face, kern: &Kern, a: u16, seconds: &[u16]| -> Vec<f32> {
+            let Some(t) = face.tables() else { return vec![0.0; seconds.len()] };
+            if !kern.plan.kerns(&t, a) {
+                return vec![0.0; seconds.len()];
+            }
+            seconds.iter().map(|&b| kern.plan.pair(&t, a, b) as f32 / face.upm).collect()
+        };
+        let Some(mut kern) = self.kern.take() else { return 0.0 };
+        let by = match ascii {
+            Some((x, y)) => {
+                let (i, j) = (x as usize - 32, y as usize - 32);
+                if kern.rows.is_empty() {
+                    kern.rows.resize(95, None);
+                }
+                if kern.rows[i].is_none() {
+                    kern.rows[i] = Some(row(self, &kern, a, &self.ascii_gid[32..127]).into());
+                }
+                kern.rows[i].as_ref().map_or(0.0, |r| r[j])
+            }
+            None => match kern.pairs.get(&(a, b)) {
+                Some(&by) => by,
+                None => {
+                    let by = row(self, &kern, a, &[b])[0];
+                    kern.pairs.insert((a, b), by);
+                    by
+                }
+            },
+        };
+        self.kern = Some(kern);
+        by
+    }
+}
+
+struct Kern {
+    any: bool,
+    plan: Plan,
+    /// For each printable ASCII character, how it stands to each other.
+    rows: Vec<Option<Box<[f32]>>>,
+    pairs: HashMap<(u16, u16), f32>,
+}
+
+#[derive(Clone)]
 pub struct Glyph {
     pub w: usize,
     pub h: usize,
     pub left: i32,
     pub top: i32,
     pub cov: Vec<u8>,
+    /// The pixels of one in colour (0xAARRGGBB), which `cov` then has the shape of.
+    pub px: Vec<u32>,
 }
+
+/// One glyph of a line of text.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Step {
+    face: u32,
+    gid: u16,
+    /// How many characters it stands for; none if it belongs to the glyph before it.
+    pub chars: u16,
+    /// How far the next is from it, and how far from its own place it is drawn, in em units.
+    pub adv: f32,
+    dx: f32,
+    dy: f32,
+    /// Its size, of that of the text: small capitals a font does not have are made from large ones.
+    size: f32,
+    /// An emoji: characters that are one picture.
+    whole: bool,
+    /// To be slanted, in a face that is not so by itself.
+    lean: bool,
+}
+
+impl Step {
+    fn plain(hit: (u32, u16, f32)) -> Step {
+        Step { face: hit.0, gid: hit.1, chars: 1, adv: hit.2, dx: 0.0, dy: 0.0, size: 1.0, whole: false, lean: false }
+    }
+
+    /// How far from its place in the line a glyph is drawn, for text of `px` to the em.
+    pub fn moved(&self, px: f32) -> (f32, f32) {
+        (self.dx * px, -self.dy * px)
+    }
+}
+
+/// A glyph in colour in a line of text that is drawn from outlines: where, and how large.
+#[derive(Clone, Copy, Debug)]
+pub struct Pic {
+    step: Step,
+    pub at: (f32, f32),
+    px: f32,
+}
+
+/// What a face makes of text with the features a stack asks for.
+struct Shaping {
+    /// For words of ASCII alone, and for others: marks are composed only where there are any.
+    plain: Plan,
+    full: Plan,
+    /// What small capitals are made from, in a face that has none.
+    small: Option<Small>,
+}
+
+/// How many words a stack remembers the glyphs of.
+const WORDS: usize = 4096;
 
 /// What a font-family list, weight and slant come down to: the faces to look in, character by
 /// character. Layout and paint refer to one of these by its index.
@@ -44,8 +168,18 @@ struct Stack {
     /// The first face with a space: its metrics are the line's.
     primary: usize,
     ascii: [(u32, u16, f32); 128],
-    /// Where other characters were found: face, glyph and advance in em units.
-    other: HashMap<char, (u32, u16, f32)>,
+    /// Where other characters were found: face, glyph and advance in em units, and whether a word with
+    /// it has to go through the tables of the font.
+    other: HashMap<char, ((u32, u16, f32), bool)>,
+    look: Rc<Look>,
+    /// The letters are set apart: none of them join.
+    spaced: bool,
+    kern: bool,
+    /// Which ASCII characters are of that kind, once that is known, and whether any is.
+    joins: Option<Box<[bool; 128]>>,
+    joined: bool,
+    shaping: HashMap<(u32, u8), Rc<Shaping>>,
+    words: HashMap<Box<str>, Rc<[Step]>>,
 }
 
 struct WebFace {
@@ -64,11 +198,19 @@ enum Loaded {
 pub struct Fonts {
     faces: Vec<Option<Face>>,
     stacks: Vec<Stack>,
-    by_stack: HashMap<(Vec<String>, u16, bool), usize>,
+    by_stack: HashMap<(Vec<String>, u16, bool, Rc<Look>, bool), usize>,
+    plain: Rc<Look>,
+    /// Room for the glyphs of a line, lent to whoever draws one.
+    pub line: Vec<Step>,
     by_key: HashMap<(String, bool, bool), Option<usize>>,
     by_path: HashMap<(PathBuf, u32), usize>,
     db: Option<fontdb::Database>,
-    glyphs: HashMap<(u32, u16, u32), Glyph>,
+    /// By face, glyph and size; whether it is slanted, and the colour of the text if that shows in it.
+    glyphs: HashMap<(u32, u16, u32, bool, u32), Glyph>,
+    /// The glyphs in colour that have some of the colour of the text in them.
+    tinted: crate::map::HashSet<(u32, u16)>,
+    /// The font the system has for emoji, once one was needed.
+    emoji: Option<Option<usize>>,
     fallback: Option<usize>,
     web: Vec<WebFace>,
     /// Unpacked font files by URL; `None` for one that could not be used.
@@ -98,6 +240,48 @@ const FALLBACK: &[(&str, u32)] = &[
 /// Characters that take no space and are never drawn.
 fn invisible(c: char) -> bool {
     matches!(c as u32, 0..=0x1F | 0x7F..=0x9F | 0xAD | 0x200B..=0x200F | 0x202A..=0x202E | 0x2060..=0x206F | 0xFE00..=0xFE0F | 0xFEFF)
+}
+
+/// Where the systems keep the font they have for emoji.
+#[cfg(windows)]
+const EMOJI: &[&str] = &["seguiemj.ttf"];
+#[cfg(target_os = "macos")]
+const EMOJI: &[&str] = &["Apple Color Emoji.ttc"];
+#[cfg(not(any(windows, target_os = "macos")))]
+const EMOJI: &[&str] = &["truetype/noto/NotoColorEmoji.ttf", "noto/NotoColorEmoji.ttf", "google-noto-color-emoji-fonts/NotoColorEmoji.ttf", "noto-emoji/NotoColorEmoji.ttf", "truetype/NotoColorEmoji.ttf"];
+
+/// The script a character is of, by which a font picks its features; none for those that go with any.
+fn script(c: char) -> Option<u8> {
+    Some(match c as u32 {
+        0x41..=0x5A | 0x61..=0x7A | 0xAA | 0xBA | 0xC0..=0xD6 | 0xD8..=0xF6 | 0xF8..=0x2AF | 0x1E00..=0x1EFF | 0x2C60..=0x2C7F | 0xA720..=0xA7FF | 0xFB00..=0xFB06 => LATIN,
+        0x370..=0x3FF | 0x1F00..=0x1FFF => 1,
+        0x400..=0x52F | 0x1C80..=0x1C8F | 0x2DE0..=0x2DFF | 0xA640..=0xA69F => 2,
+        0..=0x36F | 0x1AB0..=0x1AFF | 0x1DC0..=0x1DFF | 0x2000..=0x2BFF => return None,
+        0x2E80..=0x9FFF | 0xAC00..=0xD7AF | 0xF900..=0xFAFF | 0xFF00..=0xFFEF | 0x1B000..=0x1B16F | 0x20000..=0x3FFFF => EASTERN,
+        _ => OTHER,
+    })
+}
+const LATIN: u8 = 0;
+const EASTERN: u8 = 3;
+/// Emoji, and scripts whose shapes are not worked out here.
+const OTHER: u8 = 4;
+const SCRIPTS: [&[&[u8; 4]]; 5] = [&[b"latn"], &[b"grek"], &[b"cyrl"], &[b"hani", b"kana", b"hang"], &[]];
+
+/// Is a run of characters that can be an emoji to be shown as one, and is it because it was asked for?
+fn shown(seq: &[char], look: Option<bool>) -> Option<bool> {
+    use crate::emoji::{able, picture, AS_PICTURE, AS_TEXT};
+    let first = *seq.first()?;
+    match seq.get(1) {
+        Some(&AS_PICTURE) => return Some(true),
+        Some(&AS_TEXT) => return None,
+        _ => {}
+    }
+    match look {
+        Some(true) => Some(true),
+        Some(false) => None,
+        None if picture(first) => Some(false),
+        None => (seq.len() > 1 && able(first)).then_some(true),
+    }
 }
 
 const SERIF: &[&str] = &["times new roman", "liberation serif", "dejavu serif", "noto serif", "times", "georgia"];
@@ -152,16 +336,42 @@ fn font_dir() -> PathBuf {
     }
 }
 
+impl Stack {
+    fn new(families: Vec<String>, weight: u16, italic: bool) -> Stack {
+        Stack {
+            families,
+            weight,
+            italic,
+            faces: Vec::new(),
+            looked: 0,
+            primary: usize::MAX,
+            ascii: [(u32::MAX, 0, 0.0); 128],
+            other: HashMap::default(),
+            look: Rc::default(),
+            spaced: false,
+            kern: true,
+            joins: None,
+            joined: false,
+            shaping: HashMap::default(),
+            words: HashMap::default(),
+        }
+    }
+}
+
 impl Fonts {
     pub fn new() -> Fonts {
         Fonts {
             faces: Vec::new(),
             stacks: Vec::new(),
             by_stack: HashMap::default(),
+            plain: Rc::default(),
+            line: Vec::new(),
             by_key: HashMap::default(),
             by_path: HashMap::default(),
             db: None,
             glyphs: HashMap::default(),
+            tinted: Default::default(),
+            emoji: None,
             fallback: None,
             web: Vec::new(),
             web_data: HashMap::default(),
@@ -187,7 +397,7 @@ impl Fonts {
             ascii_gid[c as usize] = g.0;
             ascii_adv[c as usize] = font.h_advance_unscaled(g) / upm;
         }
-        let face = Face {
+        let mut face = Face {
             ascent: font.ascent_unscaled() / upm,
             descent: -font.descent_unscaled() / upm,
             line_gap: font.line_gap_unscaled() / upm,
@@ -195,9 +405,14 @@ impl Fonts {
             font,
             ascii_adv,
             ascii_gid,
+            index,
+            wght: weight.map(f32::from),
+            colour: false,
+            kern: None,
             bold,
             slant,
         };
+        face.colour = face.tables().is_some_and(|t| crate::colour::any(&t));
         // Reuse the place of a face an earlier page left behind.
         if let Some(i) = self.faces.iter().position(|f| f.is_none()) {
             self.faces[i] = Some(face);
@@ -341,6 +556,7 @@ impl Fonts {
         let gone: Vec<usize> = self.web_faces.drain().map(|(_, i)| i).collect();
         if !gone.is_empty() {
             self.glyphs.retain(|k, _| !gone.contains(&(k.0 as usize)));
+            self.tinted.retain(|k| !gone.contains(&(k.0 as usize)));
             for i in gone {
                 self.faces[i] = None;
             }
@@ -476,6 +692,11 @@ impl Fonts {
 
     /// Resolve a CSS font-family list to a stack of faces.
     pub fn resolve(&mut self, families: &[String], weight: u16, italic: bool) -> usize {
+        self.resolve_as(families, weight, italic, &self.plain.clone(), false)
+    }
+
+    /// The same, for text that wants certain of the shapes a font has. `spaced`: its letters are set apart.
+    pub fn resolve_as(&mut self, families: &[String], weight: u16, italic: bool, look: &Rc<Look>, spaced: bool) -> usize {
         // System families come in few weights, so there is no need to tell the others apart.
         let weight = if !self.web.is_empty() {
             weight
@@ -489,11 +710,12 @@ impl Fonts {
                 _ => 900,
             }
         };
-        let key = (families.to_vec(), weight, italic);
+        let key = (families.to_vec(), weight, italic, look.clone(), spaced);
         if let Some(&i) = self.by_stack.get(&key) {
             return i;
         }
-        let mut stack = Stack { families: families.to_vec(), weight, italic, faces: Vec::new(), looked: 0, primary: usize::MAX, ascii: [(u32::MAX, 0, 0.0); 128], other: HashMap::default() };
+        let kern = look.settings.iter().find(|f| &f.0 == b"kern").map_or(look.kerning(), |f| f.1 > 0);
+        let mut stack = Stack { look: look.clone(), spaced, kern, ..Stack::new(families.to_vec(), weight, italic) };
         // Look through the families until every ASCII character has a glyph.
         let mut missing = 95;
         while missing > 0 && self.look_further(&mut stack) {
@@ -576,12 +798,133 @@ impl Fonts {
         if ch == '\u{A0}' {
             return self.stacks[stack].ascii[32];
         }
+        self.find_other(stack, ch).0
+    }
+
+    fn find_other(&mut self, stack: usize, ch: char) -> ((u32, u16, f32), bool) {
         if let Some(&hit) = self.stacks[stack].other.get(&ch) {
             return hit;
         }
         let hit = self.find_slow(stack, ch);
-        self.stacks[stack].other.insert(ch, hit);
-        hit
+        let joins = crate::emoji::joins(ch) || crate::emoji::picture(ch) || (self.stacks[stack].look.emoji() == Some(true) && crate::emoji::able(ch)) || {
+            // The features that are on without being asked for matter to few scripts.
+            let of = script(ch).unwrap_or(LATIN);
+            hit.1 != 0 && (of < EASTERN || (of == EASTERN && *self.stacks[stack].look != *self.plain)) && {
+                let sh = self.shaping(stack, hit.0, of);
+                sh.small.is_some_and(|s| (s.lower && ch.is_lowercase()) || (s.upper && ch.is_uppercase())) || self.faces[hit.0 as usize].as_ref().and_then(|f| f.tables()).is_some_and(|t| sh.full.starts(&t, hit.1))
+            }
+        };
+        self.stacks[stack].other.insert(ch, (hit, joins));
+        (hit, joins)
+    }
+
+    /// The features at work in a face, for a script.
+    fn shaping(&mut self, stack: usize, face: u32, of: u8) -> Rc<Shaping> {
+        let st = &self.stacks[stack];
+        if let Some(s) = st.shaping.get(&(face, of)) {
+            return s.clone();
+        }
+        let mut sh = Shaping { plain: Plan::default(), full: Plan::default(), small: None };
+        if let Some(t) = self.faces[face as usize].as_ref().and_then(|f| f.tables()) {
+            let mut wanted = st.look.features(st.spaced);
+            if let Some((tags, small)) = st.look.small() {
+                let has = |tags: &[&[u8; 4]]| crate::shape::has(&t, SCRIPTS[of as usize], tags);
+                // Petite capitals may be small ones, and small ones may be large ones made smaller.
+                if !has(tags) {
+                    let near: &[&[u8; 4]] = if small.upper && small.lower { &[b"smcp", b"c2sc"] } else { &[b"smcp"] };
+                    if small.lower && has(near) {
+                        wanted.extend(near.iter().map(|t| (**t, 1)));
+                    } else {
+                        sh.small = Some(small);
+                    }
+                }
+            }
+            sh.full = crate::shape::plan(&t, SCRIPTS[of as usize], &wanted, st.kern);
+            wanted.extend([b"ccmp", b"locl", b"rlig", b"rclt"].iter().filter(|t| !st.look.settings.iter().any(|f| f.0 == ***t)).map(|t| (**t, 0)));
+            sh.plain = crate::shape::plan(&t, SCRIPTS[of as usize], &wanted, st.kern);
+        }
+        let sh = Rc::new(sh);
+        self.stacks[stack].shaping.insert((face, of), sh.clone());
+        sh
+    }
+
+    /// Find out which ASCII characters a word has to go through the tables of the font for.
+    fn ready(&mut self, stack: usize) {
+        if self.stacks[stack].joins.is_some() {
+            return;
+        }
+        let ascii = self.stacks[stack].ascii;
+        let mut joins = Box::new([false; 128]);
+        let mut faces: Vec<u32> = ascii[32..127].iter().map(|h| h.0).collect();
+        faces.sort_unstable();
+        faces.dedup();
+        for f in faces {
+            let sh = self.shaping(stack, f, LATIN);
+            if sh.plain.sub.is_empty() && !sh.plain.morx && sh.plain.pos.is_empty() && sh.small.is_none() {
+                continue;
+            }
+            let Some(t) = self.faces[f as usize].as_ref().and_then(|f| f.tables()) else { continue };
+            for c in 33u8..127 {
+                let small = sh.small.is_some_and(|s| (s.lower && c.is_ascii_lowercase()) || (s.upper && c.is_ascii_uppercase()));
+                joins[c as usize] |= ascii[c as usize].0 == f && ascii[c as usize].1 != 0 && (small || sh.plain.starts(&t, ascii[c as usize].1));
+            }
+        }
+        self.stacks[stack].joined = joins.iter().any(|j| *j);
+        self.stacks[stack].joins = Some(joins);
+    }
+
+    /// The font the system has for emoji. It is large, and not read before there is one to show.
+    fn system_emoji(&mut self) -> Option<usize> {
+        if let Some(known) = self.emoji {
+            return known;
+        }
+        let mut found = EMOJI.iter().find_map(|name| self.load_path(font_dir().join(name), 0));
+        if found.is_none() {
+            let db = self.db.get_or_insert_with(|| {
+                let mut db = fontdb::Database::new();
+                db.load_system_fonts();
+                db
+            });
+            let source = db.faces().find(|f| f.families.iter().any(|n| n.0.to_ascii_lowercase().contains("color emoji"))).map(|f| (f.source.clone(), f.index));
+            if let Some((fontdb::Source::File(p), index)) = source {
+                found = self.load_path(p, index);
+            }
+        }
+        self.emoji = Some(found);
+        found
+    }
+
+    /// The face for an emoji. The page's own fonts come first; where a picture was asked for, only
+    /// if it is one in colour that they have.
+    fn picture_face(&mut self, stack: usize, c: char, asked: bool) -> Option<u32> {
+        let mut seen = 0;
+        loop {
+            while let Some((f, ranges)) = self.stacks[stack].faces.get(seen) {
+                seen += 1;
+                if !in_ranges(ranges, c as u32) {
+                    continue;
+                }
+                if let Some(hit) = self.glyph_in(*f, c) {
+                    let face = self.faces[*f].as_ref();
+                    if !asked || face.is_some_and(|f| f.colour && f.tables().is_some_and(|t| crate::colour::has(&t, hit.1))) {
+                        return Some(hit.0);
+                    }
+                }
+            }
+            if !self.look_on(stack) {
+                break;
+            }
+        }
+        let f = self.system_emoji()?;
+        self.glyph_in(f, c).map(|h| h.0)
+    }
+
+    /// Add the faces of the next family of a stack.
+    fn look_on(&mut self, stack: usize) -> bool {
+        let mut s = std::mem::replace(&mut self.stacks[stack], Stack::new(Vec::new(), 400, false));
+        let more = self.look_further(&mut s);
+        self.stacks[stack] = s;
+        more
     }
 
     fn find_slow(&mut self, stack: usize, ch: char) -> (u32, u16, f32) {
@@ -600,10 +943,7 @@ impl Fonts {
                 }
             }
             // The rest of the page's own list, then fonts the system has for other scripts.
-            let mut s = std::mem::replace(&mut self.stacks[stack], Stack { families: Vec::new(), weight: 400, italic: false, faces: Vec::new(), looked: 0, primary, ascii: [(0, 0, 0.0); 128], other: HashMap::default() });
-            let more = self.look_further(&mut s);
-            self.stacks[stack] = s;
-            if !more {
+            if !self.look_on(stack) {
                 break;
             }
         }
@@ -646,27 +986,304 @@ impl Fonts {
         self.find(stack, ch).2 * px
     }
 
+    /// The glyphs of a line of text, one after another.
+    fn walk(&mut self, stack: usize, text: &str, mut out: impl FnMut(Step)) {
+        self.ready(stack);
+        let quick = !self.stacks[stack].joined && text.is_ascii();
+        let kern = self.stacks[stack].kern;
+        // The one before, which waits to be told how close the next stands to it.
+        let mut last: Option<(Step, char)> = None;
+        let mut rest = text;
+        while !rest.is_empty() {
+            let word = if quick {
+                rest
+            } else {
+                match rest.find([' ', '\u{A0}']) {
+                    Some(0) => &rest[..if rest.as_bytes()[0] == b' ' { 1 } else { 2 }],
+                    Some(i) => &rest[..i],
+                    None => rest,
+                }
+            };
+            rest = &rest[word.len()..];
+            if !quick && self.word_joins(stack, word) {
+                for (word, run) in self.runs(stack, word) {
+                    let first = word.chars().next().unwrap_or(' ');
+                    for (i, s) in run.iter().enumerate() {
+                        if let Some((mut l, c)) = last.take() {
+                            if i == 0 && kern {
+                                l.adv += self.close(&l, s, c, first, false);
+                            }
+                            out(l);
+                        }
+                        last = Some((*s, ' '));
+                    }
+                    if let Some(l) = &mut last {
+                        l.1 = word.chars().next_back().unwrap_or(' ');
+                    }
+                }
+                continue;
+            }
+            for c in word.chars() {
+                let s = Step::plain(self.find(stack, c));
+                if let Some((mut l, before)) = last {
+                    if kern {
+                        l.adv += self.close(&l, &s, before, c, true);
+                    }
+                    out(l);
+                }
+                last = Some((s, c));
+            }
+        }
+        if let Some((l, _)) = last {
+            out(l);
+        }
+    }
+
+    /// How much closer or further than they would a glyph and the next stand. `plain`: they are the
+    /// ones their characters have of themselves.
+    #[inline]
+    fn close(&mut self, l: &Step, s: &Step, a: char, b: char, plain: bool) -> f32 {
+        if l.face != s.face || l.gid == 0 || s.gid == 0 || l.whole || s.whole {
+            return 0.0;
+        }
+        let Some(f) = self.faces[l.face as usize].as_mut() else { return 0.0 };
+        if f.kern.as_ref().is_some_and(|k| !k.any) {
+            return 0.0;
+        }
+        let ascii = |c: char| (' '..='~').contains(&c);
+        if plain && ascii(a) && ascii(b) {
+            return f.pair(l.gid, s.gid, Some((a, b)));
+        }
+        let of = |c: char| script(c).is_none_or(|s| s < EASTERN);
+        if of(a) && of(b) { f.pair(l.gid, s.gid, None) * l.size } else { 0.0 }
+    }
+
+    fn word_joins(&mut self, stack: usize, word: &str) -> bool {
+        word.chars().any(|c| match &self.stacks[stack].joins {
+            Some(j) if (c as usize) < 128 => j[c as usize],
+            _ => c != '\u{A0}' && self.find_other(stack, c).1,
+        })
+    }
+
+    /// The glyphs of a word that has to go through the tables; of a very long one, in parts.
+    fn runs<'t>(&mut self, stack: usize, word: &'t str) -> Vec<(&'t str, Rc<[Step]>)> {
+        const PART: usize = 200;
+        let mut out = Vec::new();
+        let mut rest = word;
+        while !rest.is_empty() {
+            let cut = rest.char_indices().enumerate().find(|(n, (_, c))| *n >= PART && !crate::emoji::joins(*c) || *n >= PART * 2).map_or(rest.len(), |(_, (i, _))| i);
+            let part = &rest[..cut];
+            rest = &rest[cut..];
+            let run = match self.stacks[stack].words.get(part) {
+                Some(r) => r.clone(),
+                None => {
+                    let r: Rc<[Step]> = self.run(stack, part).into();
+                    let words = &mut self.stacks[stack].words;
+                    if words.len() >= WORDS {
+                        words.clear();
+                    }
+                    words.insert(part.into(), r.clone());
+                    r
+                }
+            };
+            out.push((part, run));
+        }
+        out
+    }
+
+    fn run(&mut self, stack: usize, word: &str) -> Vec<Step> {
+        use crate::emoji::{sequence, AS_PICTURE, AS_TEXT};
+        let chars: Vec<char> = word.chars().collect();
+        let ascii = word.is_ascii();
+        let look = self.stacks[stack].look.emoji();
+        let mut out: Vec<Step> = Vec::new();
+        let mut at = 0;
+        while at < chars.len() {
+            let n = sequence(chars[at..].iter().copied());
+            if let Some(asked) = shown(&chars[at..at + n], look) {
+                if let Some(f) = self.picture_face(stack, chars[at], asked) {
+                    self.picture(stack, f, &chars[at..at + n], &mut out);
+                    at += n;
+                    continue;
+                }
+            }
+            if let (AS_TEXT | AS_PICTURE, Some(head)) = (chars[at], out.iter_mut().rev().find(|s| s.chars > 0)) {
+                head.chars += 1;
+                at += 1;
+                continue;
+            }
+            let hit = self.find(stack, chars[at]);
+            if hit.1 == 0 {
+                out.push(Step::plain(hit));
+                at += 1;
+                continue;
+            }
+            // As many as are of the same face and script.
+            let mut of = script(chars[at]);
+            let mut end = at + 1;
+            while end < chars.len() {
+                let c = chars[end];
+                let next = self.find(stack, c);
+                let s = script(c);
+                if next.0 != hit.0 || next.1 == 0 || (s.is_some() && of.is_some() && s != of) || shown(&chars[end..end + sequence(chars[end..].iter().copied())], look).is_some() {
+                    break;
+                }
+                of = of.or(s);
+                end += 1;
+            }
+            self.letters(stack, hit.0, of.unwrap_or(LATIN), &chars[at..end], ascii, &mut out);
+            at = end;
+        }
+        out
+    }
+
+    /// The glyphs of letters that are of one face and script.
+    fn letters(&mut self, stack: usize, face: u32, of: u8, chars: &[char], ascii: bool, out: &mut Vec<Step>) {
+        let sh = self.shaping(stack, face, of);
+        let mut items = Vec::new();
+        // Which of the characters are made smaller.
+        let mut small = vec![false; chars.len()];
+        for (i, &c) in chars.iter().enumerate() {
+            let mut put = |gid: u16| items.push(Item { gid, from: i as u16, dx: 0, dy: 0, more: 0 });
+            if let Some(s) = sh.small {
+                if s.lower && c.is_lowercase() {
+                    let large: Vec<u16> = c.to_uppercase().filter_map(|u| self.glyph_in(face as usize, u)).map(|h| h.1).collect();
+                    if !large.is_empty() {
+                        large.into_iter().for_each(&mut put);
+                        small[i] = true;
+                        continue;
+                    }
+                }
+                small[i] = s.upper && c.is_uppercase();
+            }
+            put(self.find(stack, c).1);
+        }
+        let Some(f) = self.faces[face as usize].as_ref() else { return };
+        if let Some(t) = f.tables() {
+            if ascii { &sh.plain } else { &sh.full }.run(&t, &mut items);
+        }
+        self.settle(face, &items, chars.len(), &small, false, false, out);
+    }
+
+    /// The glyphs of characters that are one emoji.
+    fn picture(&mut self, stack: usize, face: u32, chars: &[char], out: &mut Vec<Step>) {
+        let sh = self.shaping(stack, face, OTHER);
+        let italic = self.stacks[stack].italic;
+        let Some(f) = self.faces[face as usize].as_ref() else { return };
+        let mut items: Vec<Item> = Vec::new();
+        for (i, &c) in chars.iter().enumerate() {
+            let gid = f.font.glyph_id(c).0;
+            if gid != 0 || !invisible(c) && !('\u{E0020}'..='\u{E007F}').contains(&c) {
+                items.push(Item { gid, from: i as u16, dx: 0, dy: 0, more: 0 });
+            }
+        }
+        let before = items.clone();
+        if let Some(t) = f.tables() {
+            sh.full.run(&t, &mut items);
+        }
+        // What only joins or steers, and is left, is not drawn.
+        items.retain(|i| !(before.contains(&Item { dx: 0, dy: 0, more: 0, ..*i }) && (invisible(chars[i.from as usize]) || matches!(chars[i.from as usize], '\u{E0020}'..='\u{E007F}'))));
+        items.iter_mut().for_each(|i| i.from = 0);
+        self.settle(face, &items, chars.len(), &[false], true, italic && !f.slant, out);
+    }
+
+    /// Turn the glyphs a face gave for `n` characters into steps.
+    #[allow(clippy::too_many_arguments)]
+    fn settle(&self, face: u32, items: &[Item], n: usize, small: &[bool], whole: bool, lean: bool, out: &mut Vec<Step>) {
+        let Some(f) = self.faces[face as usize].as_ref() else { return };
+        if items.is_empty() {
+            return out.push(Step { chars: n as u16, whole, ..Step::plain((face, 0, 0.0)) });
+        }
+        let mut at = 0;
+        while at < items.len() {
+            // Glyphs that came from the same characters stay together, with those of characters that have none.
+            let from = items[at].from;
+            let end = items[at..].iter().position(|i| i.from != from).map_or(items.len(), |k| at + k);
+            let until = items.get(end).map_or(n, |i| i.from as usize);
+            let start = if at == 0 { 0 } else { from as usize };
+            for (k, i) in items[at..end].iter().enumerate() {
+                let size = if small.get(from as usize) == Some(&true) { 0.7 } else { 1.0 };
+                out.push(Step {
+                    face,
+                    gid: i.gid,
+                    chars: if k == 0 { until.saturating_sub(start) as u16 } else { 0 },
+                    adv: (f.font.h_advance_unscaled(GlyphId(i.gid)) + i.more as f32) / f.upm * size,
+                    dx: i.dx as f32 / f.upm * size,
+                    dy: i.dy as f32 / f.upm * size,
+                    size,
+                    whole,
+                    lean,
+                });
+            }
+            at = end;
+        }
+    }
+
+    /// The glyphs of a line of text, put in `out`.
+    pub fn steps(&mut self, stack: usize, text: &str, out: &mut Vec<Step>) {
+        out.clear();
+        self.walk(stack, text, |s| out.push(s));
+    }
+
     pub fn measure(&mut self, stack: usize, px: f32, text: &str) -> f32 {
         let mut w = 0.0;
-        for ch in text.chars() {
-            w += self.find(stack, ch).2;
-        }
+        self.walk(stack, text, |s| w += s.adv);
         w * px
     }
 
-    /// The outlines of a line of text whose baseline starts at (x, y), added to `out`; answers how
-    /// wide it is. `scale` is how many pixels a unit is drawn at.
+    /// How wide a line of text is whose letters are set apart by `spacing`.
+    pub fn width(&mut self, stack: usize, px: f32, spacing: f32, text: &str) -> f32 {
+        let (mut w, mut n) = (0.0, 0);
+        self.walk(stack, text, |s| {
+            w += s.adv;
+            n += (s.chars > 0) as usize;
+        });
+        w * px + spacing * n as f32
+    }
+
+    /// How wide each character of a line of text is. All of an emoji is where its first character is;
+    /// letters that are joined share what they have.
+    pub fn widths(&mut self, stack: usize, px: f32, spacing: f32, text: &str) -> Vec<f32> {
+        let mut parts: Vec<(usize, f32, bool)> = Vec::new();
+        self.walk(stack, text, |s| match parts.last_mut() {
+            Some(p) if s.chars == 0 => p.1 += s.adv,
+            _ => parts.push((s.chars as usize, s.adv, s.whole)),
+        });
+        let mut out = Vec::with_capacity(text.len());
+        for (n, adv, whole) in parts {
+            let w = adv * px + spacing;
+            out.extend((0..n).map(|i| if !whole { w / n as f32 } else if i == 0 { w } else { 0.0 }));
+        }
+        out
+    }
+
+    /// How much closer the first letter of a text stands to what is written before it.
+    pub fn joint(&mut self, stack: usize, px: f32, before: char, first: char) -> f32 {
+        if !self.stacks[stack].kern {
+            return 0.0;
+        }
+        let (a, b) = (Step::plain(self.find(stack, before)), Step::plain(self.find(stack, first)));
+        self.close(&a, &b, before, first, true) * px
+    }
+
+    /// The outlines of a line of text whose baseline starts at (x, y), added to `out`, and its glyphs in
+    /// colour, added to `pics`; answers how wide it is. `scale` is how many pixels a unit is drawn at.
     #[allow(clippy::too_many_arguments)]
-    pub fn shape(&mut self, stack: usize, px: f32, text: &str, at: (f32, f32), spacing: f32, scale: f32, out: &mut Vec<(Vec<(f32, f32)>, bool)>) -> f32 {
+    pub fn shape(&mut self, stack: usize, px: f32, text: &str, at: (f32, f32), spacing: f32, scale: f32, out: &mut Vec<(Vec<(f32, f32)>, bool)>, pics: &mut Vec<Pic>) -> f32 {
         use ab_glyph::OutlineCurve::*;
+        let mut steps = Vec::new();
+        self.steps(stack, text, &mut steps);
         let mut pen = at.0;
-        for ch in text.chars() {
-            let (face, gid, adv) = self.find(stack, ch);
-            let outline = self.faces[face as usize].as_ref().filter(|_| adv != 0.0 || gid != 0).and_then(|f| Some((f, f.font.outline(GlyphId(gid))?)));
-            if let Some((f, o)) = outline {
+        for (i, s) in steps.iter().enumerate() {
+            let face = self.faces[s.face as usize].as_ref().filter(|_| s.adv != 0.0 || s.gid != 0);
+            let (px, whole) = (px * s.size, px);
+            let (x, y) = (pen + s.dx * whole, at.1 - s.dy * whole);
+            if face.is_some_and(|f| f.colour && f.tables().is_some_and(|t| crate::colour::has(&t, s.gid))) {
+                pics.push(Pic { step: *s, at: (x, y), px });
+            } else if let Some((f, o)) = face.and_then(|f| Some((f, f.font.outline(GlyphId(s.gid))?))) {
                 let k = px / f.upm;
-                let lean = if f.slant { 0.25 } else { 0.0 };
-                let to = |p: ab_glyph::Point| (pen + (p.x + p.y * lean) * k, at.1 - p.y * k);
+                let lean = if f.slant || s.lean { 0.25 } else { 0.0 };
+                let to = |p: ab_glyph::Point| (x + (p.x + p.y * lean) * k, y - p.y * k);
                 let mut pb = crate::vector::PathBuilder::new(scale);
                 for c in o.curves {
                     let (a, b) = match c {
@@ -689,79 +1306,138 @@ impl Fonts {
                 }
                 out.extend(pb.contours);
             }
-            pen += adv * px + spacing;
+            // The space between letters comes after all that belongs to one.
+            pen += s.adv * whole + if steps.get(i + 1).is_none_or(|n| n.chars > 0) { spacing } else { 0.0 };
         }
         pen - at.0
     }
 
-    /// Rasterise (or fetch from cache) the glyph for `ch` at `px` em size.
-    pub fn glyph(&mut self, stack: usize, px: f32, ch: char) -> &Glyph {
-        let (face, gid, adv) = self.find(stack, ch);
-        let key = (face, gid, px.to_bits());
-        let blank = adv == 0.0 && gid == 0;
-        let faces = &self.faces;
-        self.glyphs.entry(key).or_insert_with(|| {
-            let empty = Glyph { w: 0, h: 0, left: 0, top: 0, cov: Vec::new() };
-            let Some(f) = faces[face as usize].as_ref().filter(|_| !blank) else { return empty };
-            let scale = PxScale::from(px * f.font.height_unscaled() / f.upm);
-            let g = GlyphId(gid).with_scale_and_position(scale, ab_glyph::point(0.0, 0.0));
-            let outlined = if f.slant {
-                f.font.outline(GlyphId(gid)).map(|mut o| {
-                    // Lean to the right by about 14 degrees, as browsers do.
-                    let lean = |p: &mut ab_glyph::Point| p.x += p.y * 0.25;
-                    for c in &mut o.curves {
-                        match c {
-                            ab_glyph::OutlineCurve::Line(a, b) => [a, b].into_iter().for_each(lean),
-                            ab_glyph::OutlineCurve::Quad(a, b, c) => [a, b, c].into_iter().for_each(lean),
-                            ab_glyph::OutlineCurve::Cubic(a, b, c, d) => [a, b, c, d].into_iter().for_each(lean),
-                        }
-                    }
-                    let h = (o.bounds.max.y.abs().max(o.bounds.min.y.abs())) * 0.25;
-                    o.bounds.min.x -= h;
-                    o.bounds.max.x += h;
-                    let k = f.font.as_scaled(scale);
-                    use ab_glyph::ScaleFont;
-                    ab_glyph::OutlinedGlyph::new(g, o, ab_glyph::PxScaleFactor { horizontal: k.h_scale_factor(), vertical: k.v_scale_factor() })
-                })
-            } else {
-                f.font.outline_glyph(g)
-            };
-            let Some(o) = outlined else { return empty };
-            let b = o.px_bounds();
-            let (w, h) = (b.width().ceil() as usize, b.height().ceil() as usize);
-            let mut cov = vec![0u8; w * h];
-            o.draw(|x, y, c| {
-                let i = y as usize * w + x as usize;
-                if i < cov.len() {
-                    cov[i] = (c.clamp(0.0, 1.0) * 255.0 + 0.5) as u8;
-                }
-            });
-            let (left, top) = (b.min.x.floor() as i32, b.min.y.floor() as i32);
-            if !f.bold || w == 0 {
-                return Glyph { w, h, left, top, cov };
-            }
-            // Thicken the strokes sideways by about a twenty-fourth of the size.
-            let extra = (px / 24.0).max(0.5);
-            let (whole, part) = (extra.floor() as usize, extra.fract());
-            let wide = w + whole + 1;
-            let mut out = vec![0u8; wide * h];
-            for y in 0..h {
-                for x in 0..w {
-                    let c = cov[y * w + x];
-                    if c == 0 {
-                        continue;
-                    }
-                    for k in 0..=whole + 1 {
-                        let v = if k <= whole { c } else { (c as f32 * part) as u8 };
-                        if let Some(d) = out[y * wide..(y + 1) * wide].get_mut(x + k) {
-                            *d = (*d).max(v);
-                        }
-                    }
-                }
-            }
-            Glyph { w: wide, h, left, top, cov: out }
-        })
+    /// A glyph in colour as a picture, `scale` pixels to the unit, with what leads from its pixels to
+    /// where it is in the text.
+    pub fn pic(&mut self, p: &Pic, scale: f32, ink: Color) -> Option<(Rc<crate::layout::Image>, crate::vector::Mat)> {
+        use crate::vector::Mat;
+        // No larger than can be of use.
+        let scale = scale.min(2048.0 / p.px.max(1e-3)).max(1e-3);
+        let g = self.glyph_of(&p.step, p.px / p.step.size * scale, ink);
+        if g.w == 0 || g.h == 0 || g.px.is_empty() {
+            return None;
+        }
+        let rgba = g.px.iter().flat_map(|p| [(p >> 16) as u8, (p >> 8) as u8, *p as u8, (p >> 24) as u8]).collect();
+        let m = Mat::shift(p.at.0, p.at.1).then(&Mat::stretch(1.0 / scale, 1.0 / scale)).then(&Mat::shift(g.left as f32, g.top as f32));
+        Some((Rc::new(crate::layout::Image::new(g.w as u32, g.h as u32, rgba)), m))
     }
+
+    /// Rasterise (or fetch from cache) the glyph for `ch` at `px` em size.
+    #[cfg(test)]
+    pub fn glyph(&mut self, stack: usize, px: f32, ch: char) -> &Glyph {
+        let s = Step::plain(self.find(stack, ch));
+        self.glyph_of(&s, px, Color::BLACK)
+    }
+
+    /// Rasterise (or fetch from cache) a glyph of text of `px` to the em, which is written in `ink`.
+    pub fn glyph_of(&mut self, s: &Step, px: f32, ink: Color) -> &Glyph {
+        let (face, gid, px) = (s.face, s.gid, px * s.size);
+        let rgb = (ink.r as u32) << 16 | (ink.g as u32) << 8 | ink.b as u32 | 0xFF00_0000;
+        let tint = if !self.tinted.is_empty() && self.tinted.contains(&(face, gid)) { rgb } else { 0 };
+        let mut key = (face, gid, px.to_bits(), s.lean, tint);
+        if !self.glyphs.contains_key(&key) {
+            let blank = s.adv == 0.0 && gid == 0;
+            let f = self.faces[face as usize].as_ref().filter(|_| !blank);
+            let pic = f.filter(|f| f.colour).and_then(|f| in_colour(f, gid, px, Color { a: 255, ..ink }, f.slant || s.lean));
+            let g = match (pic, f) {
+                (Some((g, tinted)), _) => {
+                    if tinted {
+                        self.tinted.insert((face, gid));
+                        key.4 = rgb;
+                    }
+                    g
+                }
+                (None, Some(f)) => outlined(f, gid, px, s.lean),
+                _ => Glyph::empty(),
+            };
+            self.glyphs.insert(key, g);
+        }
+        &self.glyphs[&key]
+    }
+}
+
+impl Glyph {
+    fn empty() -> Glyph {
+        Glyph { w: 0, h: 0, left: 0, top: 0, cov: Vec::new(), px: Vec::new() }
+    }
+}
+
+/// A glyph with colours of its own, and whether that of the text is among them.
+fn in_colour(f: &Face, gid: u16, px: f32, ink: Color, slant: bool) -> Option<(Glyph, bool)> {
+    let t = f.tables()?;
+    if !crate::colour::has(&t, gid) {
+        return None;
+    }
+    let p = crate::colour::draw(&t, gid, px, ink, 0, if slant { 0.25 } else { 0.0 })?;
+    let px: Vec<u32> = p.px.px.chunks_exact(4).map(|c| (c[3] as u32) << 24 | (c[0] as u32) << 16 | (c[1] as u32) << 8 | c[2] as u32).collect();
+    let cov = px.iter().map(|p| (p >> 24) as u8).collect();
+    Some((Glyph { w: p.px.w, h: p.px.h, left: p.left, top: p.top, cov, px }, p.tinted))
+}
+
+/// A glyph drawn from its outline.
+fn outlined(f: &Face, gid: u16, px: f32, lean: bool) -> Glyph {
+    let scale = PxScale::from(px * f.font.height_unscaled() / f.upm);
+    let g = GlyphId(gid).with_scale_and_position(scale, ab_glyph::point(0.0, 0.0));
+    let outlined = if f.slant || lean {
+        f.font.outline(GlyphId(gid)).map(|mut o| {
+            // Lean to the right by about 14 degrees, as browsers do.
+            let lean = |p: &mut ab_glyph::Point| p.x += p.y * 0.25;
+            for c in &mut o.curves {
+                match c {
+                    ab_glyph::OutlineCurve::Line(a, b) => [a, b].into_iter().for_each(lean),
+                    ab_glyph::OutlineCurve::Quad(a, b, c) => [a, b, c].into_iter().for_each(lean),
+                    ab_glyph::OutlineCurve::Cubic(a, b, c, d) => [a, b, c, d].into_iter().for_each(lean),
+                }
+            }
+            let h = (o.bounds.max.y.abs().max(o.bounds.min.y.abs())) * 0.25;
+            o.bounds.min.x -= h;
+            o.bounds.max.x += h;
+            let k = f.font.as_scaled(scale);
+            use ab_glyph::ScaleFont;
+            ab_glyph::OutlinedGlyph::new(g, o, ab_glyph::PxScaleFactor { horizontal: k.h_scale_factor(), vertical: k.v_scale_factor() })
+        })
+    } else {
+        f.font.outline_glyph(g)
+    };
+    let Some(o) = outlined else { return Glyph::empty() };
+    let b = o.px_bounds();
+    let (w, h) = (b.width().ceil() as usize, b.height().ceil() as usize);
+    let mut cov = vec![0u8; w * h];
+    o.draw(|x, y, c| {
+        let i = y as usize * w + x as usize;
+        if i < cov.len() {
+            cov[i] = (c.clamp(0.0, 1.0) * 255.0 + 0.5) as u8;
+        }
+    });
+    let (left, top) = (b.min.x.floor() as i32, b.min.y.floor() as i32);
+    if !f.bold || w == 0 {
+        return Glyph { w, h, left, top, cov, px: Vec::new() };
+    }
+    // Thicken the strokes sideways by about a twenty-fourth of the size.
+    let extra = (px / 24.0).max(0.5);
+    let (whole, part) = (extra.floor() as usize, extra.fract());
+    let wide = w + whole + 1;
+    let mut out = vec![0u8; wide * h];
+    for y in 0..h {
+        for x in 0..w {
+            let c = cov[y * w + x];
+            if c == 0 {
+                continue;
+            }
+            for k in 0..=whole + 1 {
+                let v = if k <= whole { c } else { (c as f32 * part) as u8 };
+                if let Some(d) = out[y * wide..(y + 1) * wide].get_mut(x + k) {
+                    *d = (*d).max(v);
+                }
+            }
+        }
+    }
+    Glyph { w: wide, h, left, top, cov: out, px: Vec::new() }
 }
 
 fn in_ranges(ranges: &Option<Rc<[(u32, u32)]>>, c: u32) -> bool {
@@ -956,7 +1632,7 @@ pub(crate) mod tests {
         // The outlines say the same.
         let mut drawn = |stack: usize| {
             let mut out = Vec::new();
-            let wide = fonts.shape(stack, 24.0, "l l", (100.0, 50.0), 3.0, 1.0, &mut out);
+            let wide = fonts.shape(stack, 24.0, "l l", (100.0, 50.0), 3.0, 1.0, &mut out, &mut Vec::new());
             let xs = out.iter().flat_map(|(c, _)| c.iter().map(|p| p.0));
             let (left, right) = xs.fold((f32::MAX, f32::MIN), |(lo, hi), x| (lo.min(x), hi.max(x)));
             let top = out.iter().flat_map(|(c, _)| c.iter().map(|p| p.1)).fold(f32::MAX, f32::min);
@@ -1024,7 +1700,9 @@ pub(crate) mod tests {
     #[test]
     fn text_is_measured_letter_by_letter() {
         let mut fonts = Fonts::new();
-        let serif = fonts.resolve(&names(&["serif"]), 400, false);
+        // Without what pairs of letters do.
+        let apart = Rc::new(Look { sets: [1, 0, 0, 0, 0, 0, 0, 2], ..Look::default() });
+        let serif = fonts.resolve_as(&names(&["serif"]), 400, false, &apart, false);
         let (a, b) = (fonts.advance(serif, 10.0, 'a'), fonts.advance(serif, 10.0, 'W'));
         assert!(a > 2.0 && b > a && b < 12.0, "{a} {b}");
         assert!((fonts.measure(serif, 10.0, "aWa") - (a + b + a)).abs() < 1e-4);
@@ -1035,7 +1713,7 @@ pub(crate) mod tests {
         // Marks that only steer the text take no room and are not drawn.
         assert_eq!(fonts.measure(serif, 10.0, "\u{200B}\u{AD}\u{FEFF}\u{200E}\u{202A}\u{2060}\u{FE0F}\u{7}"), 0.0);
         let mut out = Vec::new();
-        assert_eq!(fonts.shape(serif, 10.0, "\u{200B}\u{AD}", (0.0, 0.0), 0.0, 1.0, &mut out), 0.0);
+        assert_eq!(fonts.shape(serif, 10.0, "\u{200B}\u{AD}", (0.0, 0.0), 0.0, 1.0, &mut out, &mut Vec::new()), 0.0);
         assert!(out.is_empty());
         // A character no font has, of the kind fonts make up for themselves, is the missing glyph of the first.
         let (face, glyph, _) = fonts.find(serif, '\u{F0000}');
@@ -1050,8 +1728,150 @@ pub(crate) mod tests {
         let lost = fonts.resolve(&names(&["no such family at all"]), 400, false);
         assert_eq!(fonts.stacks[lost].primary, fonts.stacks[serif].primary);
         // System families come in few weights: nearby ones are one and the same.
-        assert_eq!(fonts.resolve(&names(&["serif"]), 450, false), serif);
-        assert_ne!(fonts.resolve(&names(&["serif"]), 700, false), serif);
+        let plain = fonts.resolve(&names(&["serif"]), 400, false);
+        assert_eq!(fonts.resolve(&names(&["serif"]), 450, false), plain);
+        assert_ne!(fonts.resolve(&names(&["serif"]), 700, false), plain);
         assert_eq!(fonts.resolve(&names(&["serif"]), 700, false), fonts.resolve(&names(&["serif"]), 760, false));
+    }
+
+    /// Fonts with one of the page's own, "made", and what resolves it with a look.
+    fn with(data: Vec<u8>) -> Fonts {
+        let mut fonts = Fonts::new();
+        fonts.set_web(vec![rule("made", (400, 400), false, &[], "u:made")]);
+        fonts.remember("u:made".into(), Some(data));
+        fonts.provide(0, Some("u:made".into()));
+        fonts
+    }
+    fn look(css: &str) -> Rc<Look> {
+        let mut l = Look::default();
+        let toks = crate::css::tokenize(css);
+        if let Some(s) = crate::look::settings(&toks) {
+            l.settings = s;
+        } else {
+            let v: Vec<_> = toks.iter().filter(|t| !matches!(t, crate::css::Tok::Ws)).collect();
+            match crate::look::variant(&v) {
+                Some(sets) => l.sets[..7].copy_from_slice(&sets),
+                None => l.sets[7] = crate::look::words(7, &v).expect("a word of font-kerning"),
+            }
+        }
+        Rc::new(l)
+    }
+
+    #[test]
+    fn pairs_of_letters_stand_closer_in_layout_and_when_drawn() {
+        use crate::fontkit::{font, layout, pair};
+        let mut fonts = with(font(&['A', 'V', 'o', ' '], 0, |_| 600, &[(b"GPOS", layout(&[(b"kern", 2, pair(1, 2, -100)), (b"dist", 2, pair(4, 1, -50))]))]));
+        let s = fonts.resolve(&names(&["made"]), 400, false);
+        assert_eq!(fonts.measure(s, 10.0, "AVA"), 17.0);
+        assert_eq!(fonts.width(s, 10.0, 1.0, "AVA"), 20.0);
+        assert_eq!(fonts.widths(s, 10.0, 0.0, "AVA"), [5.0, 6.0, 6.0]);
+        assert_eq!((fonts.joint(s, 10.0, 'A', 'V'), fonts.joint(s, 10.0, 'V', 'A')), (-1.0, 0.0), "text that is put together piece by piece comes to the same");
+        let mut out = Vec::new();
+        assert_eq!(fonts.shape(s, 10.0, "AVA", (0.0, 0.0), 0.0, 1.0, &mut out, &mut Vec::new()), 17.0);
+        assert_eq!(out[1].0.iter().map(|p| p.0).fold(f32::MAX, f32::min), 5.5);
+        for css in ["none", "'kern' 0"] {
+            let l = if css == "none" { Rc::new(Look { sets: [0, 0, 0, 0, 0, 0, 0, 2], ..Look::default() }) } else { look(css) };
+            let off = fonts.resolve_as(&names(&["made"]), 400, false, &l, false);
+            assert_eq!(fonts.measure(off, 10.0, "AVA"), 18.0, "{css}");
+        }
+    }
+
+    #[test]
+    fn letters_join_unless_they_are_set_apart_or_told_not_to() {
+        use crate::fontkit::{font, layout, ligature, single};
+        let mut fonts = with(font(&['f', 'i', 'x', '1', ' '], 2, |g| if g == 6 { 900 } else { 600 }, &[(b"GSUB", layout(&[(b"liga", 4, ligature(&[1, 2], 6)), (b"onum", 1, single(4, 7))]))]));
+        let list = names(&["made"]);
+        let s = fonts.resolve(&list, 400, false);
+        let mut steps = Vec::new();
+        fonts.steps(s, "xfi fix", &mut steps);
+        assert_eq!(steps.iter().map(|s| (s.gid, s.chars)).collect::<Vec<_>>(), [(3, 1), (6, 2), (5, 1), (6, 2), (3, 1)]);
+        assert_eq!(fonts.widths(s, 10.0, 0.0, "xfi"), [6.0, 4.5, 4.5], "a caret can stand in the middle");
+        let apart = fonts.resolve_as(&list, 400, false, &Rc::default(), true);
+        assert_eq!(fonts.width(apart, 10.0, 1.0, "fi"), 14.0);
+        for css in ["none", "no-common-ligatures", "'liga' off"] {
+            let off = fonts.resolve_as(&list, 400, false, &look(css), false);
+            assert_eq!(fonts.measure(off, 10.0, "fi"), 12.0, "{css}");
+        }
+        for css in ["oldstyle-nums", "'onum'"] {
+            let on = fonts.resolve_as(&list, 400, false, &look(css), false);
+            fonts.steps(on, "1x", &mut steps);
+            assert_eq!(steps[0].gid, 7, "{css}");
+        }
+        fonts.steps(s, "1x", &mut steps);
+        assert_eq!(steps[0].gid, 4);
+    }
+
+    #[test]
+    fn small_capitals_come_from_the_font_or_from_its_large_ones() {
+        use crate::fontkit::{font, layout, single};
+        let list = names(&["made"]);
+        let caps = look("small-caps");
+        let mut fonts = with(font(&['a', 'A', ' '], 1, |g| if g == 4 { 500 } else { 1000 }, &[(b"GSUB", layout(&[(b"smcp", 1, single(1, 4))]))]));
+        let s = fonts.resolve_as(&list, 400, false, &caps, false);
+        assert_eq!(fonts.measure(s, 10.0, "Aa"), 15.0);
+        let mut fonts = with(font(&['a', 'A', ' '], 0, |g| if g == 1 { 400 } else { 1000 }, &[]));
+        let s = fonts.resolve_as(&list, 400, false, &caps, false);
+        assert_eq!(fonts.measure(s, 10.0, "Aa"), 17.0);
+        let all = fonts.resolve_as(&list, 400, false, &look("all-small-caps"), false);
+        assert_eq!(fonts.measure(all, 10.0, "Aa"), 14.0);
+        let mut steps = Vec::new();
+        fonts.steps(s, "Aa", &mut steps);
+        let high = |fonts: &mut Fonts, s: &Step| fonts.glyph_of(s, 100.0, Color::BLACK).h;
+        assert_eq!((high(&mut fonts, &steps[0]), high(&mut fonts, &steps[1])), (70, 49));
+    }
+
+    #[test]
+    fn a_glyph_in_colour_is_drawn_so_and_follows_the_text_where_it_wants_to() {
+        use crate::fontkit::{colr0, cpal, font};
+        let data = font(&['A', 'B', ' '], 0, |_| 1000, &[(b"CPAL", cpal(&[[255, 0, 0, 255]])), (b"COLR", colr0(1, &[(1, 0), (2, 0xFFFF)]))]);
+        let mut fonts = with(data);
+        let s = fonts.resolve(&names(&["made"]), 400, false);
+        let mut steps = Vec::new();
+        fonts.steps(s, "AB", &mut steps);
+        let green = Color { r: 0, g: 128, b: 0, a: 100 };
+        let g = fonts.glyph_of(&steps[0], 10.0, green).clone();
+        assert_eq!((g.w, g.h, g.px.len()), (10, 7, 70));
+        assert_eq!((g.px[35], g.cov[35]), (0xFF00_8000, 255), "how see-through the text is, is for all of it at once");
+        assert_eq!(fonts.glyph_of(&steps[0], 10.0, Color::rgb(0, 0, 255)).px[35], 0xFF00_00FF, "not kept from the last colour");
+        assert!(fonts.glyph_of(&steps[1], 10.0, green).px.is_empty(), "the others of such a font are like any");
+        let (mut out, mut pics) = (Vec::new(), Vec::new());
+        fonts.shape(s, 10.0, "BA", (5.0, 20.0), 0.0, 1.0, &mut out, &mut pics);
+        assert_eq!((out.len(), pics.len(), pics[0].at), (1, 1, (15.0, 20.0)));
+        let (img, m) = fonts.pic(&pics[0], 2.0, green).unwrap();
+        assert_eq!((img.w, img.h, m.apply((0.0, 0.0))), (18, 14, (15.5, 13.0)));
+    }
+
+    #[test]
+    fn characters_that_are_one_emoji_are_one_glyph_and_one_step() {
+        use crate::fontkit::{colr0, cpal, font, layout, ligature};
+        let (man, join, girl) = ('\u{1F468}', '\u{200D}', '\u{1F467}');
+        let data = font(&[man, join, girl, ' '], 1, |g| if g == 2 { 0 } else { 1200 }, &[
+            (b"GSUB", layout(&[(b"ccmp", 4, ligature(&[1, 2, 3], 5))])),
+            (b"CPAL", cpal(&[[255, 0, 0, 255]])),
+            (b"COLR", colr0(5, &[(1, 0)])),
+        ]);
+        let mut fonts = with(data);
+        let s = fonts.resolve(&names(&["made"]), 400, false);
+        let family = format!("{man}{join}{girl}");
+        let mut steps = Vec::new();
+        fonts.steps(s, &family, &mut steps);
+        assert_eq!(steps.iter().map(|s| (s.gid, s.chars, s.whole)).collect::<Vec<_>>(), [(5, 3, true)]);
+        assert_eq!(fonts.widths(s, 10.0, 1.0, &format!("{family}{girl}")), [13.0, 0.0, 0.0, 13.0]);
+        // Without such a glyph the parts are shown side by side, and are still one.
+        let other = format!("{girl}{join}{man}");
+        fonts.steps(s, &other, &mut steps);
+        assert_eq!(steps.iter().map(|s| (s.gid, s.chars)).collect::<Vec<_>>(), [(3, 3), (1, 0)], "the joiner itself is not drawn");
+        assert_eq!(fonts.widths(s, 10.0, 0.0, &other), [24.0, 0.0, 0.0]);
+        assert!(fonts.emoji.is_none(), "the system's large font is not read for what the page has");
+    }
+
+    #[test]
+    fn a_sign_is_a_picture_when_it_is_asked_for() {
+        let of = |text: &str, look: Option<bool>| shown(&text.chars().collect::<Vec<_>>(), look);
+        assert_eq!((of("\u{1F600}", None), of("\u{2764}", None)), (Some(false), None));
+        assert_eq!((of("\u{2764}\u{FE0F}", None), of("\u{1F600}\u{FE0E}", None)), (Some(true), None));
+        assert_eq!((of("\u{2764}", Some(true)), of("\u{1F600}", Some(false))), (Some(true), None));
+        assert_eq!((of("1\u{FE0F}\u{20E3}", None), of("1\u{20E3}", None), of("", None)), (Some(true), None, None));
+        assert_eq!((of("\u{261D}\u{1F3FD}", None), of("\u{2764}\u{FE0F}", Some(false))), (Some(true), Some(true)));
     }
 }

@@ -654,6 +654,29 @@ const FORM: &str = "<!DOCTYPE html><style>#h{color:rgb(1,1,1)} #w:hover #h{color
     <button name=go value=1 id=b>Go</button></form><details id=d><summary id=su>more</summary><p id=in>inside</p></details><a href='#h' id=a>up</a>";
 
 #[test]
+fn an_emoji_of_several_characters_is_passed_and_deleted_whole() {
+    let mut p = Hands::on("<!DOCTYPE html><input id=q>");
+    let value = |p: &Hands| crate::forms::value(&p.page.dom, p.id("q"));
+    p.click("q");
+    let (family, flag) = ("\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F466}", "\u{1F1F3}\u{1F1FF}");
+    p.type_in(&format!("a{family}{flag}b"));
+    p.key("ArrowLeft", 0);
+    p.key("ArrowLeft", 0);
+    p.type_in("x");
+    assert_eq!(value(&p), format!("a{family}x{flag}b"));
+    p.key("Delete", 0);
+    p.key("Backspace", 0);
+    assert_eq!(value(&p), format!("a{family}b"));
+    p.key("Backspace", 0);
+    assert_eq!(value(&p), "ab");
+    p.key("ArrowLeft", 0);
+    p.type_in(flag);
+    p.key("ArrowLeft", crate::interact::SHIFT);
+    p.type_in("-");
+    assert_eq!(value(&p), "-ab", "and picked whole");
+}
+
+#[test]
 fn a_page_without_scripts_takes_input() {
     let mut p = Hands::on(FORM);
     assert!(!p.page.is_live());

@@ -97,6 +97,21 @@ pub fn after(text: &[char], at: usize) -> usize {
     (at + sequence(text.get(at..).unwrap_or_default().iter().copied()).max(1)).min(text.len())
 }
 
+/// For each character of a text, whether it is not one of the later ones of an emoji.
+pub fn firsts(text: &str) -> Vec<bool> {
+    if text.is_ascii() {
+        return vec![true; text.len()];
+    }
+    let chars: Vec<char> = text.chars().collect();
+    let mut out = vec![false; chars.len()];
+    let mut at = 0;
+    while at < chars.len() {
+        out[at] = true;
+        at = after(&chars, at);
+    }
+    out
+}
+
 /// The place before the character that ends at `at`, or before the whole of the emoji that does.
 pub fn before(text: &[char], at: usize) -> usize {
     let at = at.min(text.len());

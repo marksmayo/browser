@@ -40,8 +40,21 @@ pub fn has(face: &Face, gid: u16) -> bool {
 /// `lean` is how far it leans to the right for each pixel upwards.
 pub fn draw(face: &Face, gid: u16, px: f32, ink: Color, palette: u16, lean: f32) -> Option<Picture> {
     let g = GlyphId(gid);
-    if !(px > 0.0 && px <= LARGEST) {
+    if !(px > 0.0 && px <= LARGEST * 4.0) {
         return None;
+    }
+    if px > LARGEST {
+        // One that is larger than the page is a picture of itself, made larger.
+        let p = draw(face, gid, LARGEST, ink, palette, lean)?;
+        let k = px / LARGEST;
+        let (left, top) = (p.left as f32 * k, p.top as f32 * k);
+        let (x0, y0) = (left.floor(), top.floor());
+        let (w, h) = (p.px.w as f32 * k, p.px.h as f32 * k);
+        let m = Mat::shift(left - x0, top - y0);
+        let tile = Tile::new(Rc::new(Image::new(p.px.w as u32, p.px.h as u32, p.px.px)), m.then(&Mat::stretch(k, k)), (false, false), true)?;
+        let mut out = Raster::new((w + left - x0).ceil() as usize, (h + top - y0).ceil() as usize);
+        out.fill(&[[(0.0, 0.0), (w, 0.0), (w, h), (0.0, h)].map(|q| m.apply(q)).to_vec()], false, &Source::Tile(tile), 1.0, None, Op::SourceOver);
+        return Some(Picture { left: x0 as i32, top: y0 as i32, px: out, tinted: p.tinted });
     }
     if face.tables().colr.is_some_and(|c| c.contains(g)) {
         return layers(face, g, px, ink, palette, lean);
@@ -176,7 +189,7 @@ fn weight(face: &Face, g: GlyphId) -> Option<u32> {
     // A glyph of version 0 in such a font has only its layers.
     let Some(top) = base(g.0) else { return Some(1) };
     let mut stack: Vec<(usize, Vec<usize>, u32)> = Vec::new();
-    let mut parts = |at: usize| -> Vec<usize> {
+    let parts = |at: usize| -> Vec<usize> {
         let part = |field: usize| u24_at(at + field).map(|o| at + o);
         match data.get(at) {
             Some(1) if layers != 0 => {
@@ -326,8 +339,8 @@ impl<'a, 'b> Painting<'a, 'b> {
             Paint::SweepGradient(g) => {
                 let mut stops = sorted(&mut g.stops(self.palette, coords));
                 let (a, b) = fit(&mut stops)?;
-                // Parts of a turn, against the clock from the right.
-                let at = |t: f32| between(g.start_angle, g.end_angle, t) / 2.0;
+                // Parts of a turn, against the clock from the right. They are kept as half turns less one.
+                let at = |t: f32| (between(g.start_angle, g.end_angle, t) + 1.0) / 2.0;
                 let (from, to) = (at(a), at(b));
                 Source::Ramp(Ramp { along: Along::Turn((g.center_x, g.center_y), 0.0), stops: turn(&stops, from, to, spread(g.extend)), spread: Spread::Pad, back })
             }
@@ -493,5 +506,181 @@ impl OutlineBuilder for Outline {
     }
     fn close(&mut self) {
         self.pb.finish(true);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::fontkit::{colr0, colr1, cpal, font, w, W};
+
+    const RED: [u8; 4] = [255, 0, 0, 255];
+    const GREEN: [u8; 4] = [0, 255, 0, 255];
+    const BLUE: [u8; 4] = [0, 0, 255, 255];
+    const INK: Color = Color { r: 9, g: 8, b: 7, a: 255 };
+
+    /// Glyph 1 is a square from 50 to 950, glyph 2 one from 50 to 450; both 700 high.
+    fn made(tables: &[(&[u8; 4], Vec<u8>)]) -> Vec<u8> {
+        font(&['A'], 1, |g| if g == 2 { 500 } else { 1000 }, tables)
+    }
+
+    fn pic(data: &[u8], px: f32) -> Option<Picture> {
+        let f = Face::parse(data, 0).unwrap();
+        draw(&f, 1, px, INK, 0, 0.0)
+    }
+
+    /// The colour at a place given in units of the font.
+    fn at(p: &Picture, px: f32, x: f32, y: f32) -> [u8; 4] {
+        let (x, y) = ((x * px / 1000.0).floor() as i32 - p.left, (-y * px / 1000.0).floor() as i32 - p.top);
+        if x < 0 || y < 0 || x as usize >= p.px.w || y as usize >= p.px.h {
+            return [0; 4];
+        }
+        let i = (y as usize * p.px.w + x as usize) * 4;
+        p.px.px[i..i + 4].try_into().unwrap()
+    }
+
+    #[test]
+    fn layers_are_drawn_over_each_other_in_the_colours_of_the_palette() {
+        let data = made(&[(b"CPAL", cpal(&[RED, BLUE])), (b"COLR", colr0(1, &[(1, 1), (2, 0xFFFF)]))]);
+        let f = Face::parse(&data, 0).unwrap();
+        assert!(any(&f) && has(&f, 1) && !has(&f, 2));
+        let p = pic(&data, 100.0).unwrap();
+        assert_eq!((p.left, p.top, p.px.w, p.px.h), (5, -70, 90, 70));
+        assert_eq!(at(&p, 100.0, 700.0, 300.0), BLUE);
+        assert_eq!(at(&p, 100.0, 200.0, 300.0), [9, 8, 7, 255], "the colour of the text");
+        assert!(p.tinted);
+        let plain = made(&[(b"CPAL", cpal(&[RED])), (b"COLR", colr0(1, &[(1, 0)]))]);
+        assert!(!pic(&plain, 100.0).unwrap().tinted);
+        assert!(!any(&Face::parse(&made(&[]), 0).unwrap()));
+    }
+
+    /// A glyph filled with the paint that follows.
+    fn glyph(g: i32, paint: W) -> W {
+        w().b(&[10]).b24(6).h(&[g]).b(&paint.0)
+    }
+    fn solid(colour: i32) -> W {
+        w().b(&[2]).h(&[colour, 0x4000])
+    }
+    fn stops(extend: u8, list: &[(f32, i32)]) -> W {
+        list.iter().fold(w().b(&[extend]).h(&[list.len() as i32]), |t, s| t.h(&[(s.0 * 16384.0) as i32, s.1, 0x4000]))
+    }
+    fn whole(paint: W) -> Vec<u8> {
+        made(&[(b"CPAL", cpal(&[RED, GREEN, BLUE])), (b"COLR", colr1(1, &paint.0))])
+    }
+
+    #[test]
+    fn gradients_run_along_lines_circles_and_turns() {
+        let near = |c: [u8; 4], want: [u8; 4]| assert!(c.iter().zip(want).all(|(a, b)| a.abs_diff(b) < 24), "{c:?}, not {want:?}");
+        // From the left edge to the right one; the third point makes the lines of one colour upright.
+        let line = whole(glyph(1, w().b(&[4]).b24(16).h(&[0, 0, 1000, 0, 0, 1000]).b(&stops(0, &[(0.0, 0), (1.0, 2)]).0)));
+        let p = pic(&line, 100.0).unwrap();
+        near(at(&p, 100.0, 60.0, 300.0), RED);
+        near(at(&p, 100.0, 500.0, 300.0), [127, 0, 127, 255]);
+        near(at(&p, 100.0, 940.0, 300.0), BLUE);
+        // The same again and again, and there and back.
+        for (extend, want) in [(1, RED), (2, BLUE)] {
+            let p = pic(&whole(glyph(1, w().b(&[4]).b24(16).h(&[0, 0, 500, 0, 0, 1000]).b(&stops(extend, &[(0.0, 0), (1.0, 2)]).0))), 100.0).unwrap();
+            near(at(&p, 100.0, 520.0, 300.0), want);
+        }
+        let round = whole(glyph(1, w().b(&[6]).b24(16).h(&[500, 350, 0, 500, 350, 300]).b(&stops(0, &[(0.0, 1), (1.0, 2)]).0)));
+        let p = pic(&round, 100.0).unwrap();
+        near(at(&p, 100.0, 505.0, 350.0), GREEN);
+        near(at(&p, 100.0, 100.0, 350.0), BLUE);
+        // A whole turn against the clock from the right: a quarter of the way is up.
+        let turn = whole(glyph(1, w().b(&[8]).b24(12).h(&[500, 350, -0x4000, 0x4000]).b(&stops(0, &[(0.0, 0), (0.25, 1), (0.5, 2), (1.0, 0)]).0)));
+        let p = pic(&turn, 200.0).unwrap();
+        near(at(&p, 200.0, 502.0, 690.0), GREEN);
+        near(at(&p, 200.0, 60.0, 352.0), BLUE);
+    }
+
+    #[test]
+    fn paints_are_moved_and_put_together() {
+        // The narrow glyph, moved 400 to the right.
+        let moved = whole(w().b(&[14]).b24(8).h(&[400, 0]).b(&glyph(2, solid(1)).0));
+        let p = pic(&moved, 100.0).unwrap();
+        assert_eq!((at(&p, 100.0, 100.0, 300.0), at(&p, 100.0, 600.0, 300.0)), ([0; 4], GREEN));
+        // Red where the narrow one is, cut out of the wide one in blue and laid over it.
+        let both = |mode: u8| {
+            let first = glyph(2, solid(0));
+            whole(w().b(&[32]).b24(8).b(&[mode]).b24(8 + first.0.len() as u32).b(&first.0).b(&glyph(1, solid(2)).0))
+        };
+        let look = |mode: u8| pic(&both(mode), 100.0).map(|p| (at(&p, 100.0, 200.0, 300.0), at(&p, 100.0, 700.0, 300.0))).unwrap();
+        assert_eq!(look(3), (RED, BLUE), "over");
+        assert_eq!(look(5), (RED, [0; 4]), "in");
+        assert_eq!(look(7), ([0; 4], [0; 4]), "out");
+        assert_eq!(look(8), ([0; 4], BLUE), "what is under, out");
+    }
+
+    #[test]
+    fn a_paint_of_very_many_paints_is_not_drawn() {
+        // Each of forty is made of two of the next.
+        let mut bomb = w();
+        for _ in 0..40 {
+            bomb = bomb.b(&[32]).b24(8).b(&[3]).b24(8);
+        }
+        let data = whole(bomb.b(&glyph(1, solid(0)).0));
+        assert!(weight(&Face::parse(&data, 0).unwrap(), GlyphId(1)).unwrap() > PAINTS);
+        assert!(pic(&data, 20.0).is_none());
+        // And one that is made of itself comes to nothing.
+        let circle = whole(w().b(&[11]).h(&[1]));
+        assert!(pic(&circle, 20.0).is_none());
+    }
+
+    fn png(c: [u8; 4], side: u32) -> Vec<u8> {
+        let mut out = Vec::new();
+        let mut e = png::Encoder::new(&mut out, side, side);
+        e.set_color(png::ColorType::Rgba);
+        let mut e = e.write_header().unwrap();
+        e.write_image_data(&c.repeat((side * side) as usize)).unwrap();
+        e.finish().unwrap();
+        out
+    }
+
+    /// Three glyphs, of which the second has a picture 20 pixels to the em.
+    fn pictured() -> [Vec<u8>; 2] {
+        let p = png(GREEN, 20);
+        let n = p.len() as u32;
+        let sbix = w().h(&[1, 1]).l(&[1, 12]).h(&[20, 72]).l(&[20, 20, 28 + n, 28 + n]).h(&[0, -4]).b(b"png ").b(&p).0;
+        // CBLC: one size, one stretch of glyphs, one offset for each; CBDT: metrics, length and picture.
+        let cblc = w().h(&[3, 0]).l(&[1, 56, 24, 1, 0]).b(&[0; 24]).h(&[1, 1]).b(&[20, 20, 32, 1]).h(&[1, 1]).l(&[8]).h(&[1, 17]).l(&[4, 0, 9 + n]).0;
+        let cbdt = w().h(&[3, 0]).b(&[20, 20, 0, 16, 20]).l(&[n]).b(&p).0;
+        [made(&[(b"sbix", sbix)]), made(&[(b"CBLC", cblc), (b"CBDT", cbdt)])]
+    }
+
+    #[test]
+    fn pictures_of_glyphs_are_drawn_at_the_size_asked_for() {
+        for data in pictured() {
+            let f = Face::parse(&data, 0).unwrap();
+            assert!(has(&f, 1) && !has(&f, 2));
+            let p = pic(&data, 40.0).unwrap();
+            assert_eq!((p.left, p.top, p.px.w, p.px.h, p.tinted), (0, -32, 40, 40, false));
+            assert_eq!(p.px.px[(20 * 40 + 20) * 4..][..4], GREEN);
+        }
+    }
+
+    #[test]
+    fn a_damaged_font_draws_something_or_nothing_but_does_not_upset() {
+        let layered = glyph(1, w().b(&[4]).b24(16).h(&[0, 0, 500, 0, 0, 1000]).b(&stops(1, &[(0.0, 0), (1.0, 2)]).0));
+        let first = w().b(&[12]).b24(7).b24(7 + layered.0.len() as u32).b(&layered.0).h(&[1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0]);
+        let mut fonts = vec![
+            made(&[(b"CPAL", cpal(&[RED, BLUE])), (b"COLR", colr0(1, &[(1, 1), (2, 0)]))]),
+            whole(w().b(&[32]).b24(8).b(&[5]).b24(8 + first.0.len() as u32).b(&first.0).b(&glyph(2, solid(1)).0)),
+        ];
+        fonts.extend(pictured());
+        for good in fonts {
+            let try_it = |data: &[u8]| {
+                if let Ok(f) = Face::parse(data, 0) {
+                    let _ = (has(&f, 1), draw(&f, 1, 12.0, INK, 0, 0.0), draw(&f, 2, 12.0, INK, 3, 0.25));
+                }
+            };
+            for i in 0..good.len() {
+                try_it(&good[..i]);
+                for v in [0x00, 0x7F, 0x80, 0xFF] {
+                    let mut bad = good.clone();
+                    bad[i] = v;
+                    try_it(&bad);
+                }
+            }
+        }
     }
 }

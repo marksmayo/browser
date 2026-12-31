@@ -874,8 +874,8 @@ impl Page {
                 "ArrowRight" if lo != hi && !shift => to = Some(hi),
                 "ArrowLeft" if ctrl => to = Some(word(&chars, caret, true)),
                 "ArrowRight" if ctrl => to = Some(word(&chars, caret, false)),
-                "ArrowLeft" => to = Some(caret.saturating_sub(1)),
-                "ArrowRight" => to = Some((caret + 1).min(len)),
+                "ArrowLeft" => to = Some(crate::emoji::before(&chars, caret)),
+                "ArrowRight" => to = Some(crate::emoji::after(&chars, caret)),
                 "Home" => to = Some(if ctrl { 0 } else { line_start(caret) }),
                 "End" => to = Some(if ctrl { len } else { line_end(caret) }),
                 "ArrowUp" | "ArrowDown" if area => {
@@ -908,9 +908,9 @@ impl Page {
                 let (from, to) = match (lo != hi, back, ctrl) {
                     (true, ..) => (lo, hi),
                     (_, true, true) => (word(&chars, caret, true), caret),
-                    (_, true, false) => (caret.saturating_sub(1), caret),
+                    (_, true, false) => (crate::emoji::before(&chars, caret), caret),
                     (_, false, true) => (caret, word(&chars, caret, false)),
-                    (_, false, false) => (caret, (caret + 1).min(len)),
+                    (_, false, false) => (caret, crate::emoji::after(&chars, caret)),
                 };
                 if from != to {
                     self.edit(net, fonts, f, from, to, "", if back { "deleteContentBackward" } else { "deleteContentForward" });

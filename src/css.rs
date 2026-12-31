@@ -724,6 +724,8 @@ pub enum Prop {
     TextAlign, TextDecoration, TextIndent, TextTransform, WhiteSpace, VerticalAlign,
     ZIndex, Overflow, Visibility, ListStyleType, ListStyleInside, Content, CounterReset, CounterIncrement, CounterSet, Quotes,
     BorderCollapse, BorderSpacing, BorderSpacingDown, CaptionSide, TableLayout, EmptyCells, LetterSpacing, WordSpacing, TextShadow, BoxSizing, Opacity, Cursor,
+    // In the order of `look::SETS`.
+    FontVariantLigatures, FontVariantCaps, FontVariantNumeric, FontVariantEastAsian, FontVariantPosition, FontVariantEmoji, FontVariantAlternates, FontKerning, FontFeatureSettings,
     FlexDirection, FlexWrap, JustifyContent, AlignItems, AlignSelf, JustifyItems, JustifySelf, AlignContent,
     FlexGrow, FlexShrink, FlexBasis, Order, RowGap, ColumnGap,
     ColumnCount, ColumnWidth, ColumnRuleWidth, ColumnRuleStyle, ColumnRuleColor, ColumnSpan, BreakInside, BreakBefore, BreakAfter,
@@ -798,6 +800,9 @@ pub enum Val {
     Blend(crate::effects::Blend),
     Gradient(Rc<Gradient>),
     Shadows(Rc<[Shadow]>),
+    /// Which words of a property of `look::SETS` are there.
+    Words(u16),
+    Features(Rc<[crate::look::Feature]>),
     /// What of a box shows: `clip: rect()` edges measured from its top left corner (true), or
     /// `clip-path: inset()` distances in from each edge (false). Top, right, bottom, left.
     Clip(Option<Rc<(bool, [Len; 4])>>),
@@ -1206,7 +1211,8 @@ pub fn longhands(name: &str) -> Option<Vec<Prop>> {
         "border-bottom" => vec![BorderBottomWidth, BorderBottomStyle, BorderBottomColor],
         "border-left" => vec![BorderLeftWidth, BorderLeftStyle, BorderLeftColor],
         "background" => vec![BackgroundColor, BackgroundImage, BackgroundRepeat, BackgroundPosition, BackgroundAttachment, BackgroundSize, BackgroundClip, BackgroundOrigin],
-        "font" => vec![FontFamily, FontSize, FontWeight, FontStyle, LineHeight],
+        "font" => [&[FontFamily, FontSize, FontWeight, FontStyle, LineHeight], &LOOKS[..]].concat(),
+        "font-variant" => LOOKS[..7].to_vec(),
         "list-style" => vec![ListStyleType, ListStyleInside],
         "overflow" => vec![Overflow],
         "flex" => vec![FlexGrow, FlexShrink, FlexBasis],
@@ -1386,6 +1392,8 @@ fn longhand(name: &str) -> Option<Prop> {
         "letter-spacing" => LetterSpacing,
         "word-spacing" => WordSpacing,
         "text-shadow" => TextShadow,
+        "font-feature-settings" => FontFeatureSettings,
+        n if n.starts_with("font-") => LOOKS[crate::look::SETS.iter().position(|s| s.0 == n)?],
         "box-sizing" => BoxSizing,
         "opacity" => Opacity,
         _ => return None,
@@ -1442,12 +1450,20 @@ fn parse_plain(name: &str, toks: &[Tok], out: &mut Vec<(Prop, Val)>) -> bool {
     ok
 }
 
+/// The properties that choose among the shapes of a font: the parts of `font-variant`, and two that
+/// only `font` sets back.
+pub(crate) const LOOKS: [Prop; 9] = {
+    use Prop::*;
+    [FontVariantLigatures, FontVariantCaps, FontVariantNumeric, FontVariantEastAsian, FontVariantPosition, FontVariantEmoji, FontVariantAlternates, FontKerning, FontFeatureSettings]
+};
+
 /// Whether a property takes its parent's value when nothing sets it.
 pub(crate) fn inherits(p: Prop) -> bool {
     use Prop::*;
     matches!(
         p,
         Color | FontFamily | FontSize | FontWeight | FontStyle | LineHeight | TextAlign | TextDecoration | TextIndent | TextTransform | WhiteSpace | LetterSpacing | WordSpacing | TextShadow | Visibility | Cursor
+            | FontVariantLigatures | FontVariantCaps | FontVariantNumeric | FontVariantEastAsian | FontVariantPosition | FontVariantEmoji | FontVariantAlternates | FontKerning | FontFeatureSettings
             | ListStyleType | ListStyleInside | Quotes | BorderCollapse | BorderSpacing | BorderSpacingDown | CaptionSide | EmptyCells | PointerEvents | Fill | Stroke | StrokeWidth | FillRule
     )
 }
@@ -2071,6 +2087,10 @@ fn parse_value(name: &str, v: &[&Tok], raw: &[Tok], out: &mut Vec<(Prop, Val)>) 
             }
             None => false,
         },
+        "font-variant-ligatures" | "font-variant-caps" | "font-variant-numeric" | "font-variant-east-asian" | "font-variant-position" | "font-variant-emoji" | "font-variant-alternates" | "font-kerning" => {
+            let set = crate::look::SETS.iter().position(|s| s.0 == name).unwrap_or(0);
+            crate::look::words(set, v).map(|w| out.push((LOOKS[set], Val::Words(w)))).is_some()
+        }
         "font-size" => one!(P::FontSize, font_size_val(v[0])),
         "font-weight" => one!(P::FontWeight, font_weight_val(v[0])),
         "font-style" => one!(P::FontStyle, match kws {
@@ -2078,18 +2098,27 @@ fn parse_value(name: &str, v: &[&Tok], raw: &[Tok], out: &mut Vec<(Prop, Val)>) 
             "italic" | "oblique" => Some(Val::Bool(true)),
             _ => None,
         }),
-        "font-variant" => v.len() == 1 && matches!(kws, "normal" | "small-caps"),
+        "font-variant" => match crate::look::variant(v) {
+            Some(sets) => {
+                out.extend(LOOKS.iter().zip(sets).map(|(p, s)| (*p, Val::Words(s))));
+                true
+            }
+            None => false,
+        },
+        "font-feature-settings" => crate::look::settings(raw).map(|f| out.push((P::FontFeatureSettings, Val::Features(f)))).is_some(),
         "font" => {
             if v.len() == 1 && matches!(kws, "caption" | "icon" | "menu" | "message-box" | "small-caption" | "status-bar") {
                 return true;
             }
-            let (mut style, mut weight) = (Val::Bool(false), Val::FontWeight(FontWeight::Abs(400)));
+            let (mut style, mut weight, mut caps) = (Val::Bool(false), Val::FontWeight(FontWeight::Abs(400)), 0);
             let mut i = 0;
             // Optional style / variant / weight in any order.
             while i < v.len() {
                 let k = ident(v[i]);
                 let k = k.as_deref().unwrap_or("");
-                if k == "normal" || k == "small-caps" {
+                if k == "normal" {
+                } else if k == "small-caps" {
+                    caps = 1;
                 } else if k == "italic" || k == "oblique" {
                     style = Val::Bool(true);
                 } else if let Some(w) = font_weight_val(v[i]) {
@@ -2136,6 +2165,8 @@ fn parse_value(name: &str, v: &[&Tok], raw: &[Tok], out: &mut Vec<(Prop, Val)>) 
             out.push((P::FontSize, size));
             out.push((P::LineHeight, lh));
             out.push((P::FontFamily, fam));
+            out.extend(LOOKS[..8].iter().map(|&p| (p, Val::Words(if p == P::FontVariantCaps { caps } else { 0 }))));
+            out.push((P::FontFeatureSettings, Val::Features(Rc::from([]))));
             true
         }
         "line-height" => one!(P::LineHeight, line_height_val(v[0])),

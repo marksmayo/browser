@@ -92,6 +92,8 @@ pub struct Style {
     pub font_size: f32,
     pub font_weight: u16,
     pub italic: bool,
+    /// Which of the shapes a font has are wanted.
+    pub look: Rc<crate::look::Look>,
     pub line_height: LineH,
     pub text_align: TextAlign,
     pub text_decoration: u8,
@@ -202,6 +204,7 @@ thread_local! {
     static NO_TRACKS: Rc<Template<Size>> = Rc::new(Template::none());
     static AUTO_TRACKS: Rc<[Track<Size>]> = Rc::from(vec![Track { min: Bound::Auto, max: Bound::Auto }]);
     static NO_SHADOWS: Rc<[ShadowC]> = Rc::from(Vec::new());
+    static PLAIN_LOOK: Rc<crate::look::Look> = Rc::default();
     static NO_TEXT_SHADOWS: Rc<[(ShadowC, bool)]> = Rc::from(Vec::new());
     static EMPTY_VARS: Rc<crate::cssx::Vars> = Rc::new(crate::cssx::Vars::default());
     static DEFAULT_FAMILY: Rc<[String]> = Rc::from(vec!["serif".to_string()]);
@@ -260,6 +263,7 @@ impl Style {
             table_fixed: false,
             empty_hide: false,
             letter_spacing: 0.0,
+            look: PLAIN_LOOK.with(|l| l.clone()),
             text_shadow: NO_TEXT_SHADOWS.with(|t| t.clone()),
             word_spacing: 0.0,
             border_box: false,
@@ -337,6 +341,7 @@ impl Style {
             caption_below: parent.caption_below,
             empty_hide: parent.empty_hide,
             letter_spacing: parent.letter_spacing,
+            look: parent.look.clone(),
             text_shadow: parent.text_shadow.clone(),
             word_spacing: parent.word_spacing,
             vars: parent.vars.clone(),
@@ -465,6 +470,14 @@ pub fn copy_prop(st: &mut Style, from: &Style, prop: Prop) {
         MixBlendMode => Rc::make_mut(&mut st.fx).blend = from.fx.blend,
         BoxShadow => st.box_shadow = from.box_shadow.clone(),
         TextShadow => st.text_shadow = from.text_shadow.clone(),
+        FontFeatureSettings if st.look.settings != from.look.settings => Rc::make_mut(&mut st.look).settings = from.look.settings.clone(),
+        FontFeatureSettings => {}
+        FontVariantLigatures | FontVariantCaps | FontVariantNumeric | FontVariantEastAsian | FontVariantPosition | FontVariantEmoji | FontVariantAlternates | FontKerning => {
+            let i = prop as usize - FontVariantLigatures as usize;
+            if st.look.sets[i] != from.look.sets[i] {
+                Rc::make_mut(&mut st.look).sets[i] = from.look.sets[i];
+            }
+        }
         Clip => st.clip = from.clip,
         LineClamp => st.line_clamp = from.line_clamp,
         HeightFit => st.height_fit = from.height_fit,
@@ -739,6 +752,17 @@ fn apply(st: &mut Style, parent: &Style, prop: Prop, val: &Val, cx: &Ctx) {
         (P::ContainerType, Val::Num(n)) => st.container_type = *n as u8,
         (P::ContainerName, Val::Families(n)) => st.container_name = if n.is_empty() { None } else { Some(n.join(" ").as_str().into()) },
         (P::Clip, Val::Clip(c)) => st.clip = c.as_ref().map(|c| (c.0, [size(&c.1[0]), size(&c.1[1]), size(&c.1[2]), size(&c.1[3])])),
+        (p, Val::Words(w)) => {
+            let i = p as usize - P::FontVariantLigatures as usize;
+            if st.look.sets[i] != *w {
+                Rc::make_mut(&mut st.look).sets[i] = *w;
+            }
+        }
+        (_, Val::Features(f)) => {
+            if st.look.settings != *f {
+                Rc::make_mut(&mut st.look).settings = f.clone();
+            }
+        }
         (P::TextShadow, Val::Shadows(list)) => {
             st.text_shadow = list
                 .iter()
@@ -1256,7 +1280,8 @@ img, object, embed, video, canvas, svg, iframe { display: inline-block }
 input, button, select, textarea { display: inline-block; font-family: sans-serif; font-size: 13.3333px;
         color: black; line-height: normal; text-align: left; text-indent: 0; text-transform: none;
         letter-spacing: normal; word-spacing: normal; text-shadow: none;
-        white-space: pre; font-weight: normal; font-style: normal }
+        white-space: pre; font-weight: normal; font-style: normal; font-variant: normal; font-kerning: auto;
+        font-feature-settings: normal }
 input::placeholder, textarea::placeholder { color: #757575 }
 q::before { content: open-quote }
 q::after { content: close-quote }

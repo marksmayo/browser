@@ -207,7 +207,8 @@ fn spots(b: &LBox, text: &str, fonts: &mut Fonts) -> Vec<Spot> {
             let FragKind::Text { text: shown, font } = &f.kind else { continue };
             any = true;
             let mut x = f.x;
-            for c in shown.chars() {
+            let wide = fonts.widths(*font, f.style.font_size, f.style.letter_spacing, shown);
+            for ((c, w), first) in shown.chars().zip(wide).zip(crate::emoji::firsts(shown)) {
                 // Characters the layout left out (a space at the end of a line) take no room.
                 let mut skip = at;
                 while skip < text.len() && text[skip] != c && text[skip] != '\n' {
@@ -216,8 +217,11 @@ fn spots(b: &LBox, text: &str, fonts: &mut Fonts) -> Vec<Spot> {
                 if text.get(skip) == Some(&c) {
                     at = skip;
                 }
-                out.push(Spot { at: at.min(text.len()), x, y: f.y, h: f.h });
-                x += fonts.advance(*font, f.style.font_size, c) + f.style.letter_spacing;
+                // There is no place for the caret within an emoji of several characters.
+                if first {
+                    out.push(Spot { at: at.min(text.len()), x, y: f.y, h: f.h });
+                }
+                x += w;
                 at = (at + 1).min(text.len());
             }
             out.push(Spot { at, x, y: f.y, h: f.h });
@@ -266,7 +270,7 @@ pub fn text_rects(root: &LBox, node: NodeId, text: &str, from: usize, to: usize,
         let FragKind::Text { text: shown, font } = &f.kind else { continue };
         let mut x = f.x;
         let mut span: Option<(f32, f32)> = None;
-        for c in shown.chars() {
+        for (c, w) in shown.chars().zip(fonts.widths(*font, f.style.font_size, f.style.letter_spacing, shown)) {
             // White space that the layout left out takes no room.
             let mut skip = at;
             while skip < text.len() && !same(text[skip], c) {
@@ -275,7 +279,7 @@ pub fn text_rects(root: &LBox, node: NodeId, text: &str, from: usize, to: usize,
             if skip < text.len() {
                 at = skip;
             }
-            let next = x + fonts.advance(*font, f.style.font_size, c) + f.style.letter_spacing;
+            let next = x + w;
             if at >= from && at < to {
                 span = Some((span.map_or(x, |s| s.0), next));
             } else if from == to && at == from && out.is_empty() {
@@ -330,8 +334,9 @@ pub fn find_text(root: &LBox, wanted: &str, fonts: &mut Fonts) -> Vec<Vec<(f32, 
             for &(_, place) in &run[at..at + wanted.len()] {
                 let Some((f, i)) = place else { continue };
                 let FragKind::Text { text, font } = &f.kind else { continue };
-                let wide = |n: usize, fonts: &mut Fonts| text.chars().take(n).map(|c| fonts.advance(*font, f.style.font_size, c) + f.style.letter_spacing).sum::<f32>();
-                let (x0, x1) = (f.x + wide(i, fonts), f.x + wide(i + 1, fonts));
+                let wide = fonts.widths(*font, f.style.font_size, f.style.letter_spacing, text);
+                let x0 = f.x + wide[..i].iter().sum::<f32>();
+                let x1 = x0 + wide[i];
                 match rects.last_mut() {
                     Some(r) if last == Some(f as *const Frag) => r.2 = x1,
                     _ => rects.push((x0, f.y, x1, f.y + f.h)),
@@ -371,7 +376,8 @@ impl Piece<'_> {
     }
     /// How far from its left edge its `n`th character starts.
     fn wide(&self, n: usize, fonts: &mut Fonts) -> f32 {
-        self.text.chars().take(n).map(|c| fonts.advance(self.font, self.frag.style.font_size, c) + self.frag.style.letter_spacing).sum()
+        let st = &self.frag.style;
+        fonts.widths(self.font, st.font_size, st.letter_spacing, self.text).iter().take(n).sum()
     }
 }
 
@@ -418,9 +424,10 @@ pub fn text_at(root: &LBox, x: f32, y: f32, fonts: &mut Fonts) -> Option<(usize,
     let near = pieces.iter().min_by(|a, b| off(a).partial_cmp(&off(b)).unwrap_or(std::cmp::Ordering::Equal))?;
     let mut left = near.frag.x;
     let mut at = near.len();
-    for (i, c) in near.text.chars().enumerate() {
-        let w = fonts.advance(near.font, near.frag.style.font_size, c) + near.frag.style.letter_spacing;
-        if x < left + w / 2.0 {
+    let st = &near.frag.style;
+    let wide = fonts.widths(near.font, st.font_size, st.letter_spacing, near.text);
+    for (i, (w, first)) in wide.into_iter().zip(crate::emoji::firsts(near.text)).enumerate() {
+        if first && x < left + w / 2.0 {
             at = i;
             break;
         }
@@ -2030,11 +2037,16 @@ fn transform(text: &str, t: TextTransform) -> std::borrow::Cow<'_, str> {
     }
 }
 
+/// Is text at `x` more of the piece `f`, in the same style and from the same node?
+fn goes_on(f: &Frag, ff: usize, x: f32, st: &Rc<Style>, node: Option<NodeId>, font: usize) -> bool {
+    ff == font && Rc::ptr_eq(&f.style, st) && f.node == node && (f.x + f.w - x).abs() < 0.01
+}
+
 pub struct Lay<'a> {
     pub fonts: &'a mut Fonts,
     pub vw: f32,
     pub vh: f32,
-    font_cache: HashMap<(usize, u16, bool), usize>,
+    font_cache: HashMap<(usize, u16, bool, usize, bool), usize>,
     warped: bool,
     /// The column widths and gap a subgrid that is about to be laid out takes over.
     subgrid: Option<(Vec<f32>, f32)>,
@@ -2048,21 +2060,29 @@ impl<'a> Lay<'a> {
     }
 
     pub fn font_for(&mut self, st: &Style) -> usize {
-        let key = (Rc::as_ptr(&st.font_family) as *const u8 as usize, st.font_weight, st.italic);
+        let key = (Rc::as_ptr(&st.font_family) as *const u8 as usize, st.font_weight, st.italic, Rc::as_ptr(&st.look) as usize, st.letter_spacing != 0.0);
         if let Some(&f) = self.font_cache.get(&key) {
             return f;
         }
-        let f = self.fonts.resolve(&st.font_family, st.font_weight, st.italic);
+        let f = self.fonts.resolve_as(&st.font_family, st.font_weight, st.italic, &st.look, st.letter_spacing != 0.0);
         self.font_cache.insert(key, f);
         f
     }
 
     fn text_width(&mut self, st: &Style, font: usize, text: &str) -> f32 {
-        let mut w = self.fonts.measure(font, st.font_size, text);
-        if st.letter_spacing != 0.0 {
-            w += st.letter_spacing * text.chars().count() as f32;
+        self.fonts.width(font, st.font_size, st.letter_spacing, text)
+    }
+
+    /// How much closer text stands to the piece before it on the line, if it goes on from there.
+    fn joint(&mut self, ifc: &Ifc, s: &str, st: &Rc<Style>, node: Option<NodeId>, font: usize) -> f32 {
+        let (Some(f), Some(first)) = (ifc.frags.last(), s.chars().next()) else { return 0.0 };
+        match &f.kind {
+            FragKind::Text { text, font: ff } if goes_on(f, *ff, ifc.x, st, node, font) => match text.chars().next_back() {
+                Some(last) => self.fonts.joint(font, st.font_size, last, first),
+                None => 0.0,
+            },
+            _ => 0.0,
         }
-        w
     }
 
     /// (asc, desc) including half-leading, plus raw font ascent and descent.
@@ -2209,15 +2229,22 @@ impl<'a> Lay<'a> {
                     let wrap = !matches!(st.white_space, WhiteSpace::Nowrap | WhiteSpace::Pre);
                     let text = transform(t, st.text_transform);
                     let sw = self.fonts.advance(font, st.font_size, ' ') + st.word_spacing + st.letter_spacing;
+                    // What was written last: letters stand closer to some than to others.
+                    let mut before = None;
+                    let mut joint = |me: &mut Self, s: &str| {
+                        let k = before.zip(s.chars().next()).map_or(0.0, |(a, b)| me.fonts.joint(font, st.font_size, a, b));
+                        before = s.chars().next_back();
+                        k
+                    };
                     for seg in segments(&text, st.white_space) {
                         match seg {
                             Seg::Word(w) => {
                                 let ww = self.text_width(&st, font, w);
-                                s.add(ww);
+                                s.add_near(ww, joint(self, w));
                             }
-                            Seg::Space => s.space(sw, wrap),
+                            Seg::Space => s.space(sw + joint(self, " "), wrap),
                             Seg::Pre(p) => {
-                                let ww = self.text_width(&st, font, p);
+                                let ww = self.text_width(&st, font, p) + joint(self, p);
                                 s.add(ww);
                                 if wrap {
                                     s.break_op();
@@ -3093,8 +3120,9 @@ impl<'a> Lay<'a> {
     #[allow(clippy::too_many_arguments)]
     fn push_text(&mut self, ifc: &mut Ifc, s: &str, w: f32, st: &Rc<Style>, node: Option<NodeId>, font: usize, m: (f32, f32, f32, f32)) {
         if let Some(f) = ifc.frags.last_mut() {
-            if let FragKind::Text { text, font: ff } = &mut f.kind {
-                if *ff == font && Rc::ptr_eq(&f.style, st) && f.node == node && (f.x + f.w - ifc.x).abs() < 0.01 {
+            let same = matches!(&f.kind, FragKind::Text { font: ff, .. } if goes_on(f, *ff, ifc.x, st, node, font));
+            if let FragKind::Text { text, .. } = &mut f.kind {
+                if same {
                     text.push_str(s);
                     f.w += w;
                     ifc.x += w;
@@ -3171,7 +3199,7 @@ impl<'a> Lay<'a> {
                             macro_rules! take {
                                 ($($f:ident),*) => { $(if s.$f == st.$f { s.$f = fls.$f.clone(); })* };
                             }
-                            take!(color, font_family, font_size, font_weight, italic, line_height, letter_spacing, word_spacing, text_decoration);
+                            take!(color, font_family, font_size, font_weight, italic, line_height, letter_spacing, word_spacing, text_decoration, look);
                             let s = Rc::new(s);
                             firsts.push((plain.clone(), s.clone()));
                             s
@@ -3186,18 +3214,21 @@ impl<'a> Lay<'a> {
                         match seg {
                             Seg::Word(w) => {
                                 let mut ww = self.text_width(&ts, font, w);
-                                self.make_room(&mut ifc, fl, ww, wrap);
+                                let near = self.joint(&ifc, w, &ts, node, font);
+                                self.make_room(&mut ifc, fl, ww + near, wrap);
                                 // A word that did not fit the first line is not part of it.
                                 if special.is_some() && !ifc.lines.is_empty() && !Rc::ptr_eq(&ts, &usual.0) {
                                     (ts, font, m, _) = usual.clone();
                                     ww = self.text_width(&ts, font, w);
                                 }
+                                ww += self.joint(&ifc, w, &ts, node, font);
                                 self.push_text(&mut ifc, w, ww, &ts, node, font, m);
                                 ifc.last_space = false;
                                 ifc.trail_w = 0.0;
                             }
                             Seg::Space => {
                                 if !ifc.last_space && (ifc.has_content || !ifc.frags.is_empty()) {
+                                    let sw = sw + self.joint(&ifc, " ", &ts, node, font);
                                     self.push_text(&mut ifc, " ", sw, &ts, node, font, m);
                                     ifc.last_space = true;
                                     ifc.trail_w = sw;
@@ -3205,7 +3236,7 @@ impl<'a> Lay<'a> {
                             }
                             Seg::Pre(p) => {
                                 let expanded = p.replace('\t', "        ");
-                                let ww = self.text_width(&ts, font, &expanded);
+                                let ww = self.text_width(&ts, font, &expanded) + self.joint(&ifc, &expanded, &ts, node, font);
                                 self.push_text(&mut ifc, &expanded, ww, &ts, node, font, m);
                                 ifc.last_space = false;
                                 ifc.trail_w = 0.0;
@@ -3391,7 +3422,8 @@ impl<'a> Lay<'a> {
                     f.w = w;
                     break;
                 }
-                kept.pop();
+                let chars: Vec<char> = kept.chars().collect();
+                kept = chars[..crate::emoji::before(&chars, chars.len())].iter().collect();
                 kept.truncate(kept.trim_end().len());
             }
         }
@@ -3560,6 +3592,11 @@ impl Intr {
         self.word += w;
         self.min = self.min.max(self.word);
         self.started = true;
+    }
+    /// Text that stands closer or further, by so much, from what is before it on the same line.
+    fn add_near(&mut self, w: f32, by: f32) {
+        self.add(w);
+        self.line += by;
     }
     fn space(&mut self, w: f32, wrap: bool) {
         if !self.started {

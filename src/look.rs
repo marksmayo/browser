@@ -1,5 +1,5 @@
 //! Which of the shapes a font has for its characters are wanted: `font-feature-settings`, the
-//! `font-variant-*` properties, `font-kerning` and `font-palette` (CSS Fonts 4, 6 and 7).
+//! `font-variant-*` properties and `font-kerning` (CSS Fonts 4, 6).
 
 use crate::css::Tok;
 use std::rc::Rc;
@@ -41,8 +41,6 @@ pub struct Look {
     /// For each of `SETS`, a bit for each word that is there.
     pub sets: [u16; 8],
     pub settings: Rc<[Feature]>,
-    /// The palette of a font in colour: `light`, `dark` or the name of one the page made.
-    pub palette: Option<Rc<str>>,
 }
 
 /// How lower case and capitals are to be made smaller, for a font that has no small capitals.

@@ -312,7 +312,10 @@ pub fn value(st: &Style, prop: &str, used: &mut dyn FnMut() -> Option<Used>) -> 
             });
         }
         "list-style" => return Some(["list-style-position", "list-style-image", "list-style-type"].map(&mut part).join(" ")),
-        "font" => return Some(format!("{} {} {} / {} {}", part("font-style"), part("font-weight"), part("font-size"), part("line-height"), part("font-family")).replacen("normal ", "", 1).replacen("400 ", "", 1).replace(" / normal", "")),
+        "font-variant" => return Some(crate::look::variant_written(&st.look)),
+        // There is no such value for what `font` cannot say.
+        "font" if *st.look != (crate::look::Look { sets: [0, st.look.sets[1] & 1, 0, 0, 0, 0, 0, 0], ..Default::default() }) => return Some(String::new()),
+        "font" => return Some(format!("{} {}{} {} / {} {}", part("font-style"), if st.look.sets[1] == 1 { "small-caps " } else { "" }, part("font-weight"), part("font-size"), part("line-height"), part("font-family")).replacen("normal ", "", 1).replacen("400 ", "", 1).replace(" / normal", "")),
         "background" => return Some(format!("{} {} {} {} / {}", part("background-color"), part("background-image"), part("background-repeat"), part("background-position"), part("background-size"))),
         _ => {}
     }
@@ -517,6 +520,11 @@ fn plain(st: &Style, prop: &str) -> Option<String> {
         "text-indent" => size(st.text_indent, "0px"),
         "letter-spacing" => if st.letter_spacing == 0.0 { "normal".to_string() } else { px(st.letter_spacing) },
         "word-spacing" => px(st.word_spacing),
+        "font-feature-settings" => crate::look::settings_written(&st.look.settings),
+        p if p.starts_with("font-") && crate::look::SETS.iter().any(|s| s.0 == p) => {
+            let i = crate::look::SETS.iter().position(|s| s.0 == p)?;
+            crate::look::written(i, st.look.sets[i])
+        }
         "text-shadow" if st.text_shadow.is_empty() => "none".to_string(),
         "text-shadow" => list(&st.text_shadow, |(s, own)| format!("{} {} {} {}", color(if *own { st.color } else { s.color }), px(s.x), px(s.y), px(s.blur))),
         "border-collapse" => if st.border_collapse { "collapse" } else { "separate" }.to_string(),
@@ -792,6 +800,8 @@ mod tests {
             ("text-align", "center"), ("text-indent", "12px"), ("text-transform", "uppercase"), ("white-space", "pre"), ("visibility", "hidden"), ("pointer-events", "none"),
             ("cursor", "pointer"), ("list-style-type", "square"), ("list-style-position", "inside"), ("quotes", "\"<\" \">\""), ("border-collapse", "collapse"),
             ("border-spacing", "3px 4px"), ("caption-side", "bottom"), ("empty-cells", "hide"), ("letter-spacing", "2px"), ("word-spacing", "3px"), ("text-shadow", "rgb(255, 0, 0) 1px 2px 3px"),
+            ("font-variant-ligatures", "no-common-ligatures contextual"), ("font-variant-caps", "small-caps"), ("font-variant-numeric", "oldstyle-nums tabular-nums"), ("font-variant-east-asian", "ruby"),
+            ("font-variant-position", "sub"), ("font-variant-emoji", "text"), ("font-variant-alternates", "historical-forms"), ("font-kerning", "none"), ("font-feature-settings", "\"cv02\" 3, \"ss01\""),
             ("fill", "rgb(1, 1, 1)"), ("stroke", "rgb(2, 2, 2)"), ("stroke-width", "3px"),
         ];
         let props: Vec<&str> = given.iter().map(|g| g.0).collect();
