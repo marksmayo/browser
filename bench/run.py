@@ -183,6 +183,8 @@ def start_driven(name, exe, profile):
         args.append("--disable-gpu")
     for a in args:
         o.add_argument(a)
+    # Opera's driver takes no session without being told which protocol is spoken.
+    o.add_experimental_option("w3c", True)
     return webdriver.Chrome(service=webdriver.ChromeService(os.environ["OPERADRIVER"]), options=o)
 
 
