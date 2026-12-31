@@ -431,7 +431,7 @@
       "edge": "gold",
       "safari": "gold",
       "opera": "gold",
-      "note": "Swish: JPEG, WebP and the first frame of a GIF; no AVIF or animation"
+      "note": "Swish: JPEG, WebP and GIF, moving ones too; no AVIF, and no moving WebP or PNG"
     },
     {
       "category": "Graphics and media",

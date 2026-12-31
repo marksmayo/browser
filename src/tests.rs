@@ -1822,3 +1822,44 @@ fn custom_elements_have_internals() {
     p.page.dom.internals.insert(b, vec![("k".to_string(), "v w".to_string())]);
     assert_eq!(crate::forms::entries(&p.page.dom, f, None), [("k".to_string(), "v w".to_string()), ("i".to_string(), "1".to_string())]);
 }
+
+#[test]
+fn moving_pictures_move() {
+    // Three frames: red all over, then a blue corner over it, then green with the rest cleared.
+    let mut bytes = Vec::new();
+    {
+        let mut e = gif::Encoder::new(&mut bytes, 4, 4, &[255, 0, 0, 0, 0, 255, 0, 255, 0, 0, 0, 0]).unwrap();
+        e.set_repeat(gif::Repeat::Infinite).unwrap();
+        let frame = |w: u16, h: u16, colour: u8, delay: u16, dispose| {
+            let mut f = gif::Frame::from_indexed_pixels(w, h, vec![colour; (w * h) as usize], Some(3));
+            (f.delay, f.dispose) = (delay, dispose);
+            f
+        };
+        e.write_frame(&frame(4, 4, 0, 50, gif::DisposalMethod::Keep)).unwrap();
+        e.write_frame(&frame(2, 2, 1, 50, gif::DisposalMethod::Background)).unwrap();
+        e.write_frame(&frame(4, 4, 3, 100, gif::DisposalMethod::Keep)).unwrap();
+    }
+    let img = crate::page::decode_image(&bytes).unwrap();
+    let film = img.film.as_ref().unwrap();
+    assert_eq!((film.frames.len(), film.plays, film.frames[2].0), (3, None, 2000.0));
+    assert_eq!((&img.shown(600.0).rgba[..4], &img.shown(600.0).rgba[60..]), (&[0, 0, 255, 255][..], &[255, 0, 0, 255][..]));
+    // The corner was cleared, and the last frame is all clear over it.
+    assert_eq!((&img.shown(1500.0).rgba[..4], &img.shown(1500.0).rgba[60..]), (&[0u8; 4][..], &[255, 0, 0, 255][..]));
+    assert_eq!((img.changes(600.0), img.changes(2100.0)), (Some(1000.0), Some(2500.0)));
+
+    let mut p = Hands::on(&format!("<body style='margin:0'><img src='data:image/gif;base64,{}' style='width:40px;height:40px'><div style='width:40px;height:40px;background:url(data:image/gif;base64,{0})'></div>", crate::socket::base64(&bytes)));
+    let pixels = |p: &mut Hands, ms: u64| {
+        p.page.ahead += std::time::Duration::from_millis(ms);
+        p.page.animate(&mut p.net, &mut p.fonts);
+        let again = std::mem::take(&mut p.page.repaint);
+        p.page.layout(&mut p.net, &mut p.fonts, 800.0, 600.0);
+        let mut c = crate::paint::Canvas::new(800, 600);
+        p.page.paint(&mut c, &mut p.fonts, 0.0, 0.0);
+        (again, c.px[5 * 800 + 5] & 0xFF_FFFF, c.px[45 * 800 + 5] & 0xFF_FFFF, c.px[35 * 800 + 35] & 0xFF_FFFF)
+    };
+    assert_eq!(pixels(&mut p, 0), (true, 0xFF0000, 0xFF0000, 0xFF0000));
+    assert_eq!(pixels(&mut p, 100), (false, 0xFF0000, 0xFF0000, 0xFF0000));
+    assert_eq!(pixels(&mut p, 500), (true, 0x0000FF, 0x0000FF, 0xFF0000));
+    // Round again to the first frame.
+    assert_eq!(pixels(&mut p, 1500), (true, 0xFF0000, 0xFF0000, 0xFF0000));
+}

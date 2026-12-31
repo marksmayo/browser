@@ -70,6 +70,8 @@ pub struct Page {
     pub url_changed: bool,
     /// The page looks different from when it was last painted.
     pub repaint: bool,
+    /// When the moving pictures last drawn next change, by the page's clock.
+    pub(crate) reel: Option<f64>,
     /// `styles` is up to date with the document; only the layout has to be redone.
     pub(crate) styled: bool,
     engine: Option<style::Engine>,
@@ -90,7 +92,7 @@ fn ms(t: Instant) -> f64 {
     t.elapsed().as_secs_f64() * 1000.0
 }
 
-/// Decode a PNG, JPEG, WebP or GIF (first frame) to RGBA.
+/// Decode a PNG, JPEG, WebP or GIF (every frame of a moving one) to RGBA.
 pub fn decode_image(bytes: &[u8]) -> Option<Image> {
     if bytes.first().is_some_and(|b| *b == b'<' || *b == 0xEF || b.is_ascii_whitespace()) && crate::svg::sniff(bytes) {
         return crate::svg::render_file(bytes);
@@ -115,20 +117,54 @@ pub fn decode_image(bytes: &[u8]) -> Option<Image> {
         options.set_color_output(gif::ColorOutput::RGBA);
         let mut decoder = options.read_info(std::io::Cursor::new(bytes)).ok()?;
         let (w, h) = (decoder.width() as u32, decoder.height() as u32);
-        let frame = decoder.read_next_frame().ok()??;
-        // The first frame may cover only part of the canvas.
+        if w == 0 || h == 0 {
+            return None;
+        }
+        // Each frame is drawn over what the one before left, and may cover only part of the canvas.
         let mut rgba = vec![0u8; (w * h * 4) as usize];
-        for row in 0..frame.height as u32 {
-            let y = frame.top as u32 + row;
-            if y >= h {
+        let mut frames: Vec<(f64, Image)> = Vec::new();
+        let mut end = 0.0;
+        // No more frames are kept than fit in this many bytes.
+        let room = (256usize << 20) / rgba.len();
+        while let Ok(Some(frame)) = decoder.read_next_frame() {
+            let (fw, fh, left, top) = (frame.width as u32, frame.height as u32, frame.left as u32, frame.top as u32);
+            let before = matches!(frame.dispose, gif::DisposalMethod::Previous).then(|| rgba.clone());
+            let (cols, rows) = (fw.min(w.saturating_sub(left)), fh.min(h.saturating_sub(top)));
+            for row in 0..rows {
+                for col in 0..cols {
+                    let src = ((row * fw + col) * 4) as usize;
+                    if frame.buffer[src + 3] != 0 {
+                        let dst = (((top + row) * w + left + col) * 4) as usize;
+                        rgba[dst..dst + 4].copy_from_slice(&frame.buffer[src..src + 4]);
+                    }
+                }
+            }
+            // Delays too short to be meant are a tenth of a second, as everywhere.
+            end += if frame.delay <= 1 { 100.0 } else { frame.delay as f64 * 10.0 };
+            frames.push((end, Image::new(w, h, rgba.clone())));
+            match frame.dispose {
+                gif::DisposalMethod::Background => {
+                    for row in 0..rows {
+                        let dst = (((top + row) * w + left) * 4) as usize;
+                        rgba[dst..dst + cols as usize * 4].fill(0);
+                    }
+                }
+                gif::DisposalMethod::Previous => rgba = before.unwrap_or(rgba),
+                _ => {}
+            }
+            if frames.len() >= room {
                 break;
             }
-            let n = (frame.width as u32).min(w.saturating_sub(frame.left as u32)) as usize * 4;
-            let src = (row * frame.width as u32 * 4) as usize;
-            let dst = ((y * w + frame.left as u32) * 4) as usize;
-            rgba[dst..dst + n].copy_from_slice(&frame.buffer[src..src + n]);
         }
-        return Some(Image::new(w, h, rgba));
+        let plays = match decoder.repeat() {
+            gif::Repeat::Infinite => None,
+            gif::Repeat::Finite(n) => Some(n as u32 + 1),
+        };
+        let mut img = Image::new(w, h, frames.first()?.1.rgba.clone());
+        if frames.len() > 1 {
+            img.film = Some(layout::Film { frames, plays });
+        }
+        return Some(img);
     }
     if !bytes.starts_with(&[0x89, b'P', b'N', b'G']) {
         return None;
@@ -269,6 +305,7 @@ impl Page {
             pending_history: None,
             url_changed: false,
             repaint: true,
+            reel: None,
             styled: false,
             engine: None,
             clock: Default::default(),
@@ -449,6 +486,23 @@ impl Page {
 
     /// Move the animations on. Answers how soon the next frame is due, if anything moves.
     pub fn animate(&mut self, net: &mut Net, fonts: &mut Fonts) -> Option<std::time::Duration> {
+        let styles = self.animate_styles(net, fonts);
+        // A moving picture that has come to its next frame is drawn again.
+        let now = self.now();
+        let pictures = self.reel.map(|at| {
+            if now >= at {
+                self.reel = None;
+                self.repaint = true;
+            }
+            std::time::Duration::from_secs_f64((at - now).max(0.0) / 1000.0).max(std::time::Duration::from_millis(15))
+        });
+        match (styles, pictures) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (a, b) => a.or(b),
+        }
+    }
+
+    fn animate_styles(&mut self, net: &mut Net, fonts: &mut Fonts) -> Option<std::time::Duration> {
         let now = self.now();
         let (Some(engine), Some(tree), true) = (&mut self.engine, &mut self.styles, self.styled) else { return None };
         if engine.clock.moving.is_empty() && engine.clock.events.is_empty() {
@@ -748,10 +802,12 @@ impl Page {
         let old = canvas.set_clip(0.0, top, w, h);
         canvas.fill_rect(0.0, top, w, h, Color::WHITE);
         canvas.fill_rect(0.0, top, w, h, self.canvas_bg);
+        let now = self.now();
+        self.reel = self.images.values().chain(self.bg_images.values().flatten()).filter_map(|i| i.changes(now)).reduce(f64::min);
         if let Some(root) = &self.root {
             let bg = &self.bg_images;
             let lookup = |u: &str| bg.get(u).cloned().flatten();
-            let mut p = Painter { canvas, fonts, images: &lookup, frames: &self.frames, ox: 0.0, oy: top - scroll_y, scroll: scroll_y, in_fixed: false, clipping: false, shadowed: None, in_sticky: false, canvas_from: None, fading: false, grouping: false, stencil: false };
+            let mut p = Painter { canvas, fonts, images: &lookup, frames: &self.frames, ox: 0.0, oy: top - scroll_y, scroll: scroll_y, now, in_fixed: false, clipping: false, shadowed: None, in_sticky: false, canvas_from: None, fading: false, grouping: false, stencil: false };
             p.paint(root);
         }
         self.paint_popup(canvas, fonts, top - scroll_y);

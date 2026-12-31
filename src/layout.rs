@@ -26,11 +26,50 @@ pub struct Image {
     pub inline_svg: bool,
     /// May scripts see its pixels? Not those of pictures from elsewhere.
     pub open: bool,
+    /// What a moving picture shows after this, its first frame.
+    pub film: Option<Film>,
+}
+
+/// The frames of a moving picture.
+pub struct Film {
+    /// Each frame, with the time it ends at in milliseconds from the start.
+    pub frames: Vec<(f64, Image)>,
+    /// How many times it plays: none is for ever.
+    pub plays: Option<u32>,
 }
 
 impl Image {
     pub fn new(w: u32, h: u32, rgba: Vec<u8>) -> Image {
-        Image { w, h, rgba, mips: std::cell::OnceCell::new(), density: 1.0, inline_svg: false, open: true }
+        Image { w, h, rgba, mips: std::cell::OnceCell::new(), density: 1.0, inline_svg: false, open: true, film: None }
+    }
+
+    /// Where a moving picture is at a time: how far into a run, and whether it has stopped.
+    fn reel(&self, now: f64) -> Option<(&Film, f64, bool)> {
+        let film = self.film.as_ref()?;
+        let whole = film.frames.last()?.0;
+        if whole <= 0.0 {
+            return None;
+        }
+        match film.plays {
+            Some(n) if now >= whole * n as f64 => Some((film, whole, true)),
+            _ => Some((film, now.max(0.0) % whole, false)),
+        }
+    }
+
+    /// The frame to draw at a time, in milliseconds since the page began.
+    pub fn shown(&self, now: f64) -> &Image {
+        match self.reel(now) {
+            Some((film, _, true)) => &film.frames.last().unwrap().1,
+            Some((film, t, _)) => film.frames.iter().find(|f| f.0 > t).map_or(self, |f| &f.1),
+            None => self,
+        }
+    }
+
+    /// When the frame shown at a time gives way to the next, if it ever does.
+    pub fn changes(&self, now: f64) -> Option<f64> {
+        let (film, t, false) = self.reel(now)? else { return None };
+        let end = film.frames.iter().find(|f| f.0 > t)?.0;
+        Some(now.max(0.0) + end - t)
     }
 
     /// The image's own size in CSS pixels.

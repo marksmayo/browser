@@ -621,6 +621,8 @@ pub struct Painter<'a> {
     pub oy: f32,
     /// Scroll offset, added back for fixed-position boxes so they stay put in the viewport.
     pub scroll: f32,
+    /// The page's clock, by which moving pictures choose their frame.
+    pub now: f64,
     pub in_fixed: bool,
     /// Painting a box whose clip is already in force.
     pub clipping: bool,
@@ -887,7 +889,7 @@ impl<'a> Painter<'a> {
                 let mut x = x_start;
                 while x < area.2 {
                     match (&img, image) {
-                        (Some(img), _) => self.canvas.image(img, x + self.ox, y + self.oy, iw, ih),
+                        (Some(img), _) => self.canvas.image(img.shown(self.now), x + self.ox, y + self.oy, iw, ih),
                         (None, BgImage::Gradient(g)) => self.canvas.fill_gradient((x + self.ox, y + self.oy, x + self.ox + iw, y + self.oy + ih), g),
                         _ => {}
                     }
@@ -1007,7 +1009,7 @@ impl<'a> Painter<'a> {
                 let content = (b.x + self.ox, b.y + self.oy, b.x + self.ox + bw, b.y + self.oy + bh);
                 let saved = if rounded { Some(self.canvas.save_corners(inside, inner)) } else { None };
                 let old = self.canvas.set_clip(content.0, content.1, content.2, content.3);
-                self.canvas.image(img, x, y, dw, dh);
+                self.canvas.image(img.shown(self.now), x, y, dw, dh);
                 self.canvas.restore_clip(old);
                 if let Some(saved) = &saved {
                     self.canvas.round_corners(saved, inside, inner);

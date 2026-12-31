@@ -130,8 +130,8 @@ password-manager content script) plus per-API unit tests.
 - Selecting and copying page text, find in page (text fields have both already).
 
 ### Graphics and media
-- Done: PNG, JPEG, WebP, GIF (first frame), SVG (inline and as images; shapes, dashes, joins,
-  gradients, patterns, clipping, masks, text, `<use>`, `<style>`). Left: animated GIF, AVIF, ICO;
+- Done: PNG, JPEG, WebP, GIF (moving ones play, as pictures and as backgrounds), SVG (inline and as images; shapes, dashes, joins,
+  gradients, patterns, clipping, masks, text, `<use>`, `<style>`). Left: moving WebP and PNG, AVIF, ICO;
   favicons in tabs; SVG filters, markers and text on a path, its stroke, clip and text properties
   from style sheets, and SVG elements in the script API.
 - Done: `<picture>`, `srcset` and `sizes`. Left: video posters drawn, choosing again on resize,
