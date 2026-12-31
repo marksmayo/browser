@@ -410,6 +410,15 @@ impl Page {
             if let Some(y) = js.scroll_to.take() {
                 self.pending_scroll = Some(y);
             }
+            for n in std::mem::take(&mut js.parts) {
+                let at = self.dom.scrolls.get(&n).copied().unwrap_or_default();
+                self.repaint = true;
+                if self.dom.top(n) != Dom::ROOT {
+                    self.frames_stale = true;
+                } else if let Some(r) = &mut self.root {
+                    crate::scroll::to(r, n, at);
+                }
+            }
             if let Some(d) = js.history_go.take() {
                 self.pending_history = Some(d);
             }
@@ -958,6 +967,8 @@ impl Page {
             let mut lay = Lay::new(fonts, vw, vh);
             lay.layout_root(r);
             self.height = layout::extent(r).max(vh);
+            let less = crate::scroll::settle(r, &self.dom);
+            self.dom.scrolls.extend(less);
             let ui = &mut self.dom.ui;
             if let Some(f) = ui.focus.filter(|&f| self.dom.nodes.get(f).is_some_and(|n| matches!(&n.data, crate::dom::NodeData::Element(e) if crate::forms::is_text_field(e)))) {
                 let ui = ui.clone();
@@ -1033,13 +1044,57 @@ impl Page {
         self.timing.paint_ms = ms(t);
     }
 
+    /// Scroll the box of an element towards a place, and tell scripts if it moved.
+    pub(crate) fn scroll_part(&mut self, net: &mut Net, fonts: &mut Fonts, n: NodeId, at: (f32, f32)) -> bool {
+        let doc = self.dom.top(n);
+        let now = if doc == Dom::ROOT {
+            self.root.as_mut().and_then(|r| crate::scroll::to(r, n, at))
+        } else {
+            let f = self.dom.frames.get(&doc).and_then(|el| self.frames.get_mut(el));
+            let now = f.and_then(|f| crate::scroll::to(Rc::make_mut(&mut f.root), n, at));
+            if let Some(js) = self.js.as_mut().filter(|_| now.is_some()) {
+                js.forget_layout(doc);
+            }
+            now
+        };
+        let Some(now) = now else { return false };
+        self.dom.scrolls.insert(n, now);
+        self.repaint = true;
+        let (_, vw, vh) = self.view;
+        self.deliver(net, fonts, "scroll", Some(n), (0.0, 0.0), "", vw, vh);
+        true
+    }
+
+    /// Scroll the boxes around an element so that it shows in them, at their top if `start` says so.
+    pub(crate) fn uncover(&mut self, net: &mut Net, fonts: &mut Fonts, n: NodeId, start: bool) {
+        let mut up = self.dom.up(n);
+        while let Some(p) = up {
+            up = self.dom.up(p);
+            let Some(root) = self.root.as_ref() else { return };
+            let Some(b) = layout::box_of(root, p) else { continue };
+            let Some(port) = b.port.filter(|_| b.style.overflow != crate::css::Overflow::Visible) else { continue };
+            let (o, Some([r, _])) = (b.padding_box(), layout::rect_of(root, &self.dom, n)) else { continue };
+            let by = (crate::scroll::needed(r.0, r.2, o.0, o.2), if start { r.1 - o.1 } else { crate::scroll::needed(r.1, r.3, o.1, o.3) });
+            self.scroll_part(net, fonts, p, (port.at.0 + by.0, port.at.1 + by.1));
+        }
+    }
+
+    /// The element that the fragment of the address names.
+    fn named(&self) -> Option<NodeId> {
+        let frag = self.url.fragment().filter(|f| !f.is_empty())?;
+        self.dom.descendants(Dom::ROOT).into_iter().find(|&n| self.dom.element(n).is_some_and(|e| e.id.as_deref() == Some(frag) || (e.tag == "a" && e.attr("name") == Some(frag))))
+    }
+
+    /// Scroll the boxes around what the fragment of the address names, so that it shows in them.
+    pub fn uncover_fragment(&mut self, net: &mut Net, fonts: &mut Fonts) {
+        if let Some(n) = self.named() {
+            self.uncover(net, fonts, n, true);
+        }
+    }
+
     /// Scroll offset that brings the URL fragment's target to the top of the viewport.
     pub fn fragment_scroll(&self, vh: f32) -> f32 {
-        let Some(frag) = self.url.fragment().filter(|f| !f.is_empty()) else { return 0.0 };
-        let target = self.dom.descendants(Dom::ROOT).into_iter().find(|&n| {
-            self.dom.element(n).is_some_and(|e| e.id.as_deref() == Some(frag) || (e.tag == "a" && e.attr("name") == Some(frag)))
-        });
-        let y = target.and_then(|n| {
+        let y = self.named().and_then(|n| {
             // An element without a box of its own (e.g. an empty anchor) scrolls to its nearest boxed ancestor.
             let mut cur = Some(n);
             while let Some(c) = cur {

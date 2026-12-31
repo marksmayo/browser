@@ -1640,15 +1640,20 @@ impl App {
             WindowEvent::MouseWheel { delta, .. } => {
                 self.alt_alone = false;
                 self.close_menu();
-                let dy = match delta {
-                    MouseScrollDelta::LineDelta(_, y) => -y * 100.0,
-                    MouseScrollDelta::PixelDelta(p) => -p.y as f32,
+                let (dx, dy) = match delta {
+                    MouseScrollDelta::LineDelta(x, y) => (-x * 100.0, -y * 100.0),
+                    MouseScrollDelta::PixelDelta(p) => (-p.x as f32, -p.y as f32),
                 };
                 if self.mods.control_key() {
                     self.zoom(if dy < 0.0 { 1 } else { -1 });
                 } else if self.hover == Hit::Page {
                     let at = self.on_page();
-                    self.tabs[self.active].remote.send(Cmd::Wheel(at.0, at.1, dy));
+                    if dx != 0.0 {
+                        self.tabs[self.active].remote.send(Cmd::WheelAcross(at.0, at.1, dx));
+                    }
+                    if dy != 0.0 {
+                        self.tabs[self.active].remote.send(Cmd::Wheel(at.0, at.1, dy));
+                    }
                 } else {
                     self.scroll_by(dy);
                 }

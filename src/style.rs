@@ -125,7 +125,12 @@ pub struct Style {
     pub overflow_wrap: OverflowWrap,
     pub vertical_align: VAlignC,
     pub z_index: Option<i32>,
+    /// Of both directions together: `Visible` unless the box is one that scrolls, if only by script.
     pub overflow: Overflow,
+    pub overflow_x: Overflow,
+    pub overflow_y: Overflow,
+    /// It scrolls without showing a bar.
+    pub no_bars: bool,
     pub visibility: Visibility,
     pub pointer_events: bool,
     /// Width, style, colour (`None` is the text's) and distance from the border box.
@@ -279,6 +284,9 @@ impl Style {
             vertical_align: VAlignC::Baseline,
             z_index: None,
             overflow: Overflow::Visible,
+            overflow_x: Overflow::Visible,
+            overflow_y: Overflow::Visible,
+            no_bars: false,
             visibility: Visibility::Visible,
             pointer_events: true,
             outline: (3.0, BorderStyle::None, None, 0.0),
@@ -417,6 +425,29 @@ impl Style {
     /// Whether it is what absolutely positioned boxes inside it are placed against.
     pub fn contains_abs(&self) -> bool {
         self.position != Position::Static || self.fx.moves() || !self.fx.filter.is_empty() || !self.fx.backdrop.is_empty()
+    }
+    /// Whether it cuts off what sticks out of it, in one direction at least.
+    pub fn clips(&self) -> bool {
+        (self.overflow_x, self.overflow_y) != (Overflow::Visible, Overflow::Visible)
+    }
+    pub fn set_overflow(&mut self, o: Overflow) {
+        (self.overflow, self.overflow_x, self.overflow_y) = (o, o, o);
+    }
+    /// Overflow 3, 3.1: a box that scrolls in one direction does so in the other.
+    fn join_overflow(&mut self) {
+        let still = |o| matches!(o, Overflow::Visible | Overflow::Clip);
+        if still(self.overflow_x) && still(self.overflow_y) {
+            self.overflow = Overflow::Visible;
+            return;
+        }
+        for o in [&mut self.overflow_x, &mut self.overflow_y] {
+            *o = match *o {
+                Overflow::Visible => Overflow::Auto,
+                Overflow::Clip => Overflow::Hidden,
+                o => o,
+            };
+        }
+        self.overflow = if self.overflow_x == Overflow::Hidden { self.overflow_y } else { self.overflow_x };
     }
     pub fn is_abs(&self) -> bool {
         matches!(self.position, Position::Absolute | Position::Fixed)
@@ -576,7 +607,9 @@ pub fn copy_prop(st: &mut Style, from: &Style, prop: Prop) {
         BreakInside => st.breaks.0 = from.breaks.0,
         BreakBefore => st.breaks.1 = from.breaks.1,
         BreakAfter => st.breaks.2 = from.breaks.2,
-        Overflow => st.overflow = from.overflow,
+        OverflowX => st.overflow_x = from.overflow_x,
+        OverflowY => st.overflow_y = from.overflow_y,
+        ScrollbarWidth => st.no_bars = from.no_bars,
         Visibility => st.visibility = from.visibility,
         PointerEvents => st.pointer_events = from.pointer_events,
         OutlineWidth => st.outline.0 = from.outline.0,
@@ -895,7 +928,9 @@ fn apply(st: &mut Style, parent: &Style, prop: Prop, val: &Val, cx: &Ctx) {
         (P::BoxFlex, Val::Num(n)) => st.old.flex = *n,
         (P::BoxGroup, Val::Int(Some(n))) => st.old.group = *n,
         (P::LineClamp, Val::Int(i)) => st.line_clamp = i.map(|n| n.max(0) as u32),
-        (P::Overflow, Val::Overflow(o)) => st.overflow = *o,
+        (P::OverflowX, Val::Overflow(o)) => st.overflow_x = *o,
+        (P::OverflowY, Val::Overflow(o)) => st.overflow_y = *o,
+        (P::ScrollbarWidth, Val::Bool(b)) => st.no_bars = *b,
         (P::OutlineWidth, Val::Len(l)) => st.outline.0 = to_px(*l, em, cx),
         (P::OutlineStyle, Val::BorderStyle(b)) => st.outline.1 = *b,
         (P::OutlineColor, Val::Color(c)) => st.outline.2 = *c,
@@ -1319,8 +1354,11 @@ html, address, blockquote, body, dd, div, dl, dt, fieldset, form, h1, h2, h3, h4
 center, dir, hr, menu, pre, article, aside, footer, header, hgroup, main, nav, section, figure, figcaption,
 details, summary, legend, search, listing, xmp, plaintext, optgroup { display: block }
 li { display: list-item }
-head, script, style, title, meta, link, base, template, noembed, param, datalist, area, source, track,
-option { display: none }
+head, script, style, title, meta, link, base, template, noembed, param, datalist, area, source, track { display: none }
+option { display: block; min-height: 1.2em; padding: 0 2px 1px; white-space: nowrap }
+optgroup { font-weight: bolder }
+select[multiple]:not([size="1"]), select[size]:not([size="1"]):not([size="0"]):not([size=""]) { vertical-align: text-bottom }
+optgroup option { font-weight: normal; padding-left: 20px }
 dialog:not([open]), rp, datalist, template { display: none }
 dialog { display: block }
 body { margin: 8px }
@@ -1961,6 +1999,7 @@ impl Default for OldBox {
 }
 
 fn finish(st: &mut Style, is_root: bool) {
+    st.join_overflow();
     // A decoration keeps the colour of the box that set it, for all the text under that box.
     if st.text_decoration != 0 && st.deco_color.is_none() {
         st.deco_color = Some(st.color);

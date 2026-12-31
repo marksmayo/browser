@@ -447,7 +447,7 @@ kw_enum!(TextTransform { None = "none", Uppercase = "uppercase", Lowercase = "lo
 kw_enum!(WordBreak { Normal = "normal", BreakAll = "break-all", KeepAll = "keep-all", BreakWord = "break-word" });
 kw_enum!(OverflowWrap { Normal = "normal", BreakWord = "break-word", Anywhere = "anywhere" });
 kw_enum!(WhiteSpace { Normal = "normal", Nowrap = "nowrap", Pre = "pre", PreWrap = "pre-wrap", PreLine = "pre-line" });
-kw_enum!(Overflow { Visible = "visible", Hidden = "hidden", Scroll = "scroll", Auto = "auto" });
+kw_enum!(Overflow { Visible = "visible", Hidden = "hidden", Scroll = "scroll", Auto = "auto", Clip = "clip" });
 kw_enum!(Visibility { Visible = "visible", Hidden = "hidden", Collapse = "collapse" });
 kw_enum!(ListType {
     Disc = "disc", Circle = "circle", Square = "square", Decimal = "decimal", LowerAlpha = "lower-alpha",
@@ -734,7 +734,7 @@ pub enum Prop {
     Color, BackgroundColor, BackgroundImage, BackgroundRepeat, BackgroundPosition, BackgroundAttachment,
     FontFamily, FontSize, FontWeight, FontStyle, LineHeight,
     TextAlign, TextDecoration, TextIndent, TextTransform, WhiteSpace, WordBreak, OverflowWrap, VerticalAlign, Direction,
-    ZIndex, Overflow, Visibility, ListStyleType, ListStyleInside, Content, CounterReset, CounterIncrement, CounterSet, Quotes,
+    ZIndex, OverflowX, OverflowY, ScrollbarWidth, Visibility, ListStyleType, ListStyleInside, Content, CounterReset, CounterIncrement, CounterSet, Quotes,
     BorderCollapse, BorderSpacing, BorderSpacingDown, CaptionSide, TableLayout, EmptyCells, LetterSpacing, WordSpacing, TextShadow, BoxSizing, Opacity, Cursor,
     // In the order of `look::SETS`.
     FontVariantLigatures, FontVariantCaps, FontVariantNumeric, FontVariantEastAsian, FontVariantPosition, FontVariantEmoji, FontVariantAlternates, FontKerning, FontFeatureSettings,
@@ -1255,7 +1255,7 @@ pub fn longhands(name: &str) -> Option<Vec<Prop>> {
         "font" => [&[FontFamily, FontSize, FontWeight, FontStyle, LineHeight], &LOOKS[..]].concat(),
         "font-variant" => LOOKS[..7].to_vec(),
         "list-style" => vec![ListStyleType, ListStyleInside],
-        "overflow" => vec![Overflow],
+        "overflow" => vec![OverflowX, OverflowY],
         "flex" => vec![FlexGrow, FlexShrink, FlexBasis],
         "flex-flow" => vec![FlexDirection, FlexWrap],
         "gap" | "grid-gap" => vec![RowGap, ColumnGap],
@@ -1348,7 +1348,9 @@ fn longhand(name: &str) -> Option<Prop> {
         "break-inside" | "page-break-inside" | "column-break-inside" => BreakInside,
         "break-before" | "page-break-before" | "column-break-before" => BreakBefore,
         "break-after" | "page-break-after" | "column-break-after" => BreakAfter,
-        "overflow-x" | "overflow-y" => Overflow,
+        "overflow-x" => OverflowX,
+        "overflow-y" => OverflowY,
+        "scrollbar-width" => ScrollbarWidth,
         "flex-direction" => FlexDirection,
         "flex-wrap" => FlexWrap,
         "justify-content" => JustifyContent,
@@ -2357,17 +2359,27 @@ fn parse_value(name: &str, v: &[&Tok], raw: &[Tok], out: &mut Vec<(Prop, Val)>) 
             _ => None,
         }),
         "overflow" | "overflow-x" | "overflow-y" => {
-            if v.len() > 2 {
-                return false;
+            // `overlay` is an old name of `auto`.
+            let one = |t: &Tok| match t {
+                Tok::Ident(k) if k.eq_ignore_ascii_case("overlay") => Some(Overflow::Auto),
+                Tok::Ident(k) => Overflow::parse(&k.to_ascii_lowercase()),
+                _ => None,
+            };
+            let told: Option<Vec<Overflow>> = v.iter().map(|t| one(t)).collect();
+            match (name, told.as_deref()) {
+                ("overflow", Some(&[x])) => out.extend([(P::OverflowX, Val::Overflow(x)), (P::OverflowY, Val::Overflow(x))]),
+                ("overflow", Some(&[x, y])) => out.extend([(P::OverflowX, Val::Overflow(x)), (P::OverflowY, Val::Overflow(y))]),
+                ("overflow-x", Some(&[x])) => out.push((P::OverflowX, Val::Overflow(x))),
+                ("overflow-y", Some(&[y])) => out.push((P::OverflowY, Val::Overflow(y))),
+                _ => return false,
             }
-            match Overflow::parse(kws) {
-                Some(o) => {
-                    out.push((P::Overflow, Val::Overflow(o)));
-                    true
-                }
-                None => false,
-            }
+            true
         }
+        "scrollbar-width" => one!(P::ScrollbarWidth, match kws {
+            "none" => Some(Val::Bool(true)),
+            "auto" | "thin" => Some(Val::Bool(false)),
+            _ => None,
+        }),
         "pointer-events" => one!(P::PointerEvents, kw.as_ref().map(|k| Val::Bool(k != "none"))),
         "visibility" => one!(P::Visibility, Visibility::parse(kws).map(Val::Visibility)),
         "cursor" => one!(P::Cursor, Cursor::parse(kws).map(Val::Cursor)),

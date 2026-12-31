@@ -725,7 +725,7 @@ fn ink(b: &LBox) -> (f32, f32, f32, f32) {
         let bb = b.border_box();
         add((bb.0 - (m.chars().count() as f32 + 2.0) * b.marker_style.as_ref().map_or(b.style.font_size, |s| s.font_size.max(b.style.font_size)), bb.1, bb.2, bb.3));
     }
-    if b.style.overflow != Overflow::Visible {
+    if b.style.clips() && b.style.overflow_x != Overflow::Visible && b.style.overflow_y != Overflow::Visible {
         return r;
     }
     let mut inside = |c: &LBox| {
@@ -1276,33 +1276,34 @@ impl<'a> Painter<'a> {
     }
 
     fn clip_for(&mut self, b: &LBox) -> Option<(i32, i32, i32, i32)> {
-        if b.style.overflow == Overflow::Visible || b.node == Some(usize::MAX) {
-            return None;
-        }
-        let pb = b.padding_box();
-        Some(self.canvas.set_clip(pb.0 + self.ox, pb.1 + self.oy, pb.2 + self.ox, pb.3 + self.oy))
+        clip_box(b).map(|r| self.cut_to(r))
     }
 
-    fn collect_positioned<'b>(&self, b: &'b LBox, out: &mut Vec<&'b LBox>) {
-        for c in &b.children {
-            if c.style.layered() {
-                out.push(c);
-            } else {
-                self.collect_positioned(c, out);
-            }
+    fn cut_to(&mut self, r: (f32, f32, f32, f32)) -> (i32, i32, i32, i32) {
+        self.canvas.set_clip(r.0 + self.ox, r.1 + self.oy, r.2 + self.ox, r.3 + self.oy)
+    }
+
+    /// Paint a layer that is in the box `b`, where `cut` is what the boxes between leave of it.
+    fn layer_in(&mut self, b: &LBox, p: &LBox, cut: Option<(f32, f32, f32, f32)>) {
+        let old = self.canvas.clip();
+        if cuts(b, p) {
+            self.clip_for(b);
         }
-        for l in &b.lines {
-            for f in &l.frags {
-                if let FragKind::Atomic(a) = &f.kind {
-                    if a.style.layered() {
-                        out.push(a);
-                    } else {
-                        self.collect_positioned(a, out);
-                    }
-                }
-            }
+        if let Some(r) = cut {
+            self.cut_to(r);
+        }
+        self.ctx(p, true);
+        self.canvas.restore_clip(old);
+    }
+
+    /// The bars of a box that can be scrolled, over what is in it.
+    fn bars(&mut self, b: &LBox) {
+        for (_, r) in crate::scroll::bars(b).into_iter().flatten() {
+            let (x0, y0, x1, y1) = (r.0 + self.ox + 2.0, r.1 + self.oy + 2.0, r.2 + self.ox - 2.0, r.3 + self.oy - 2.0);
+            self.canvas.fill_rect(x0, y0, x1, y1, Color { r: 128, g: 128, b: 128, a: 150 });
         }
     }
+
 
     /// A piece of text with the lines under, over and through it, in its own colours or all in one.
     fn letters(&mut self, f: &Frag, text: &str, font: usize, one: Option<Color>) {
@@ -1494,7 +1495,7 @@ impl<'a> Painter<'a> {
         let radii = radii_of(b);
         let bb = b.border_box();
         let on_canvas = (bb.0 + self.ox, bb.1 + self.oy, bb.2 + self.ox, bb.3 + self.oy);
-        if b.style.overflow != Overflow::Visible && radii.iter().any(|r| *r > 0.25) && !b.style.box_shadow.is_empty() && b.node != Some(usize::MAX) && self.visible(bb.1 - 200.0, bb.3 + 200.0) {
+        if b.style.clips() && radii.iter().any(|r| *r > 0.25) && !b.style.box_shadow.is_empty() && b.node != Some(usize::MAX) && self.visible(bb.1 - 200.0, bb.3 + 200.0) {
             // The shadow goes down before the corners are set aside, or cutting them would cut it too.
             self.shadows(b);
             self.shadowed = Some(b as *const LBox);
@@ -1502,36 +1503,28 @@ impl<'a> Painter<'a> {
         if !b.style.fx.backdrop.is_empty() {
             self.backdrop(on_canvas, radii, &b.style.fx.backdrop);
         }
-        let corners = if b.style.overflow != Overflow::Visible && radii.iter().any(|r| *r > 0.25) && self.visible(bb.1, bb.3) {
+        let corners = if b.style.clips() && radii.iter().any(|r| *r > 0.25) && self.visible(bb.1, bb.3) {
             Some(self.canvas.save_corners(on_canvas, radii))
         } else {
             None
         };
         self.decor(b);
-        let clip = self.clip_for(b);
-        let mut positioned = Vec::new();
-        if real {
-            self.collect_positioned(b, &mut positioned);
-            positioned.sort_by_key(|p| p.style.z_index.unwrap_or(0));
-            for p in positioned.iter().filter(|p| p.style.z_index.unwrap_or(0) < 0) {
-                self.ctx(p, true);
-            }
+        let positioned = if real { layers(b) } else { Vec::new() };
+        let under = positioned.partition_point(|p| p.0.style.z_index.unwrap_or(0) < 0);
+        for (p, cut) in &positioned[..under] {
+            self.layer_in(b, p, *cut);
         }
+        let clip = self.clip_for(b);
         self.layer(b, BG);
         self.layer(b, FLOATS);
         self.layer(b, INLINE);
         if let Some(c) = clip {
             self.canvas.restore_clip(c);
         }
-        // Positioned descendants escape this box's overflow clip only if it is not their containing block;
-        // approximating: clip applies when this box itself is positioned.
-        let clip2 = if b.style.is_positioned() { self.clip_for(b) } else { None };
-        for p in positioned.iter().filter(|p| p.style.z_index.unwrap_or(0) >= 0) {
-            self.ctx(p, true);
+        for (p, cut) in &positioned[under..] {
+            self.layer_in(b, p, *cut);
         }
-        if let Some(c) = clip2 {
-            self.canvas.restore_clip(c);
-        }
+        self.bars(b);
         if let Some(saved) = &corners {
             self.canvas.round_corners(saved, on_canvas, radii);
         }
@@ -1582,9 +1575,10 @@ impl<'a> Painter<'a> {
             }
             // A see-through box is painted whole, in one go, so that it can be faded as a unit.
             // So is a box that clips to rounded corners, which are cut out of everything painted inside it.
-            let rounded_clip = c.style.overflow != Overflow::Visible && radii_of(c).iter().any(|r| *r > 0.25);
+            let rounded_clip = c.style.clips() && radii_of(c).iter().any(|r| *r > 0.25);
             // Flexbox 1, 4.3: flex and grid items are painted whole too, one after the other.
-            if c.style.clip.is_some() || rounded_clip || c.item() {
+            // And one that scrolls, with its bars over what is in it.
+            if c.style.clip.is_some() || rounded_clip || c.item() || crate::scroll::by_hand(c) != (false, false) {
                 if phase == INLINE {
                     self.ctx(c, false);
                 }
@@ -1741,6 +1735,20 @@ mod tests {
     /// A box placed at (x, y) of a size, with more style.
     fn at(x: i32, y: i32, w: i32, h: i32, style: &str) -> String {
         format!("<div class=a style='left:{x}px;top:{y}px;width:{w}px;height:{h}px;{style}'></div>")
+    }
+
+    #[test]
+    fn boxes_that_scroll_cut_off_what_they_place_and_nothing_else() {
+        // A box moved from where the flow put it is cut; one that is placed by the page is not.
+        let s = shot("<style>body { margin: 0 }</style><div style='width:50px;height:50px;overflow:hidden'><div style='position:relative;width:100px;height:100px;background:#f00'></div><div style='position:absolute;left:60px;top:10px;width:20px;height:20px;background:#00f'></div></div>");
+        assert_eq!((s.bounds(RED), s.bounds(BLUE)), (Some((0, 0, 50, 50)), Some((60, 10, 20, 20))));
+        // In one direction only.
+        let s = shot("<style>body { margin: 0 }</style><div style='width:50px;height:50px;overflow-x:clip'><div style='width:100px;height:100px;background:#f00'></div></div>");
+        assert_eq!(s.bounds(RED), Some((0, 0, 50, 100)));
+        // Scrolled, with a bar at the side.
+        let s = shot("<style>body { margin: 0 }</style><div id=a style='width:50px;height:50px;overflow:auto'><div style='height:40px;background:#f00'></div><div style='height:100px;background:#00f'></div></div><script>a.scrollTop = 30</script>");
+        s.is(&[(10, 5, RED), (10, 20, BLUE), (45, 5, RED), (45, 45, BLUE)]);
+        assert_ne!(s.px(45, 25), BLUE);
     }
 
     #[test]

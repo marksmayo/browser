@@ -46,6 +46,7 @@ pub mod page;
 pub mod paint;
 pub mod places;
 pub mod reader;
+pub mod scroll;
 pub mod service;
 pub mod shape;
 pub mod shell;

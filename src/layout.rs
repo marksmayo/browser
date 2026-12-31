@@ -705,6 +705,10 @@ pub struct LBox {
     /// For a sticky box: how far below the top of the viewport it stays as the page scrolls,
     /// and the bottom edge (of its parent) it may not pass.
     pub stick: Option<(f32, f32)>,
+    /// The same for one in a box that scrolls by itself.
+    pub pin: Option<crate::scroll::Pin>,
+    /// Of a box that clips what is in it: how far that reaches, and how far it is scrolled.
+    pub port: Option<crate::scroll::Port>,
     /// A transform other than a plain move: maps where the box was laid out to where it shows.
     pub matrix: Option<Box<crate::effects::Matrix>>,
     /// The caret and selection, if this is the text field being typed into.
@@ -767,6 +771,8 @@ impl LBox {
             natural: false,
             own_size: (false, false),
             stick: None,
+            pin: None,
+            port: None,
             matrix: None,
             warped: false,
             auto_h: true,
@@ -1028,6 +1034,49 @@ impl<'a> Builder<'a> {
         })
     }
 
+    /// The boxes of an option, or of a group of them with its name, in a list that shows them.
+    fn choices(&self, node: NodeId) -> Vec<LBox> {
+        let dom = self.dom;
+        let Some(st) = self.styles.styles[node].clone().filter(|s| s.display != Display::None) else { return Vec::new() };
+        let mut b = LBox::new(st.clone(), Some(node), Kind::Block);
+        match dom.tag(node) {
+            "option" => {
+                if crate::forms::selected(dom, node) {
+                    b.style = self.with_style(&st, |s| (s.background_color, s.color) = (Color::rgb(206, 206, 206), Color::rgb(16, 16, 16)));
+                }
+                let label = crate::forms::label(dom, node);
+                b.children.push(self.text_box(&Rc::new(Style::inherit(&b.style)), Some(node), if label.is_empty() { "\u{A0}" } else { &label }));
+            }
+            "optgroup" => {
+                let mut name = LBox::new(self.with_style(&Rc::new(Style::inherit(&st)), |s| {
+                    s.display = Display::Block;
+                    s.white_space = WhiteSpace::Nowrap;
+                    s.min_height = Size::Px(s.font_size * 1.2);
+                    s.padding = [Size::Px(0.0), Size::Px(2.0), Size::Px(1.0), Size::Px(2.0)];
+                }), None, Kind::Block);
+                let label = dom.element(node).and_then(|e| e.attr("label")).unwrap_or("");
+                name.children.push(self.text_box(&Rc::new(Style::inherit(&name.style)), Some(node), if label.is_empty() { "\u{A0}" } else { label }));
+                b.children.push(name);
+                b.children.extend(dom.nodes[node].children.iter().flat_map(|&c| self.choices(c)));
+            }
+            _ => return Vec::new(),
+        }
+        vec![b]
+    }
+
+    /// How wide the widest of these boxes of `choices` is.
+    fn widest(&self, boxes: &[LBox]) -> f32 {
+        boxes.iter().map(|b| match &b.kind {
+            Kind::Text(t) => {
+                let st = &b.style;
+                let mut fonts = self.fonts.borrow_mut();
+                let font = fonts.resolve_as(&st.font_family, st.font_weight, st.italic, &st.look, false);
+                fonts.widths(font, st.font_size, st.letter_spacing, &transform(t, st.text_transform)).iter().sum()
+            }
+            _ => self.widest(&b.children) + b.style.padding[1].or0(0.0) + b.style.padding[3].or0(0.0),
+        }).fold(0.0, f32::max)
+    }
+
     /// Is `overflow` on this element about the window? That of the root is, and that of the body if the root has none.
     fn windowed(&self, node: NodeId) -> bool {
         let dom = self.dom;
@@ -1188,7 +1237,7 @@ impl<'a> Builder<'a> {
                 let st = match tag {
                     "input" | "button" | "textarea" => self.dressed(&st),
                     // What the page does not hold, the window scrolls to: these do not cut it off.
-                    "html" | "body" if st.overflow != Overflow::Visible && self.windowed(node) => self.with_style(&st, |s| s.overflow = Overflow::Visible),
+                    "html" | "body" if st.overflow != Overflow::Visible && self.windowed(node) => self.with_style(&st, |s| s.set_overflow(Overflow::Visible)),
                     _ => st,
                 };
                 let mut b = match tag {
@@ -1247,7 +1296,7 @@ impl<'a> Builder<'a> {
                             }
                             "file" => {
                                 let sized = if st.width.is_auto() { self.with_style(&st, |s| s.width = Size::Px((s.font_size * 19.0).round())) } else { st.clone() };
-                                let mut b = LBox::new(self.with_style(&sized, |s| s.overflow = Overflow::Hidden), Some(node), Kind::Block);
+                                let mut b = LBox::new(self.with_style(&sized, |s| s.set_overflow(Overflow::Hidden)), Some(node), Kind::Block);
                                 b.own_size.0 = st.width.is_auto();
                                 let plain = Rc::new(Style::inherit(&st));
                                 let many = e.attr("multiple").is_some();
@@ -1300,7 +1349,7 @@ impl<'a> Builder<'a> {
                                 } else {
                                     st.clone()
                                 };
-                                let sized = self.with_style(&sized, |s| s.overflow = Overflow::Hidden);
+                                let sized = self.with_style(&sized, |s| s.set_overflow(Overflow::Hidden));
                                 let mut b = LBox::new(sized, Some(node), Kind::Block);
                                 b.own_size.0 = st.width.is_auto();
                                 let value = if dom.ui.focus == Some(node) { crate::forms::raw(dom, node) } else { crate::forms::value(dom, node) };
@@ -1319,6 +1368,28 @@ impl<'a> Builder<'a> {
                                 b
                             }
                         }
+                    }
+                    "select" if crate::forms::rows(dom, node).is_some() => {
+                        // Its options stand in it one below the other.
+                        let children: Vec<LBox> = dom.nodes[node].children.iter().flat_map(|&c| self.choices(c)).collect();
+                        let sized = self.with_style(&st, |s| {
+                            (s.overflow, s.overflow_x, s.overflow_y) = (Overflow::Auto, Overflow::Hidden, Overflow::Auto);
+                            s.line_height = LineH::Normal;
+                            if s.width.is_auto() {
+                                // Room for a bar at the end.
+                                let edge = if s.border_box { s.bw(1) + s.bw(3) + s.padding[1].or0(0.0) + s.padding[3].or0(0.0) } else { 0.0 };
+                                s.width = Size::Px(self.widest(&children) + edge + 15.0);
+                            }
+                            if s.height.is_auto() {
+                                let edge = if s.border_box { s.bw(0) + s.bw(2) + s.padding[0].or0(0.0) + s.padding[2].or0(0.0) } else { 0.0 };
+                                let row = s.font_size * 1.2 + if children.is_empty() { 0.0 } else { 1.0 };
+                                s.height = Size::Px(row * crate::forms::rows(dom, node).unwrap_or(1) as f32 + edge);
+                            }
+                        });
+                        let mut b = LBox::new(sized, Some(node), Kind::Block);
+                        b.own_size = (st.width.is_auto(), st.height.is_auto());
+                        b.children = children;
+                        b
                     }
                     "select" => {
                         let chosen = crate::forms::chosen(dom, node);
@@ -1371,7 +1442,7 @@ impl<'a> Builder<'a> {
                             if s.height.is_auto() {
                                 s.height = Size::Px((rows * s.font_size * 1.2).round());
                             }
-                            s.overflow = Overflow::Hidden;
+                            s.set_overflow(Overflow::Hidden);
                         });
                         let mut b = LBox::new(sized, Some(node), Kind::Block);
                         b.own_size = (st.width.is_auto(), st.height.is_auto());
@@ -1838,6 +1909,20 @@ pub fn shift(b: &mut LBox, dx: f32, dy: f32) {
     if dx == 0.0 && dy == 0.0 {
         return;
     }
+    nudge(b, dx, dy);
+    nudge_lines(b, dx, dy);
+    for c in &mut b.children {
+        shift(c, dx, dy);
+    }
+    for f in b.lines.iter_mut().flat_map(|l| &mut l.frags) {
+        if let FragKind::Atomic(a) = &mut f.kind {
+            shift(a, dx, dy);
+        }
+    }
+}
+
+/// Move a box itself, and nothing in it.
+pub(crate) fn nudge(b: &mut LBox, dx: f32, dy: f32) {
     b.x += dx;
     b.y += dy;
     b.static_pos.0 += dx;
@@ -1854,19 +1939,63 @@ pub fn shift(b: &mut LBox, dx: f32, dy: f32) {
     for r in &mut b.rules {
         *r += dx;
     }
-    for c in &mut b.children {
-        shift(c, dx, dy);
-    }
+}
+
+/// Move the lines of a box, but not the boxes in them.
+pub(crate) fn nudge_lines(b: &mut LBox, dx: f32, dy: f32) {
     for l in &mut b.lines {
         l.y += dy;
         l.baseline += dy;
         for f in &mut l.frags {
             f.x += dx;
             f.y += dy;
-            if let FragKind::Atomic(a) = &mut f.kind {
-                shift(a, dx, dy);
+        }
+    }
+}
+
+type Rect = (f32, f32, f32, f32);
+
+/// What of a box's content shows, if it cuts any off.
+pub fn clip_box(b: &LBox) -> Option<Rect> {
+    if !b.style.clips() || b.node == Some(usize::MAX) {
+        return None;
+    }
+    let mut r = b.padding_box();
+    if b.style.overflow_x == Overflow::Visible {
+        (r.0, r.2) = (-1e6, 1e6);
+    }
+    if b.style.overflow_y == Overflow::Visible {
+        (r.1, r.3) = (-1e6, 1e8);
+    }
+    Some(r)
+}
+
+/// The layers in a box, those furthest down first, each with what the boxes between leave of it.
+pub fn layers(b: &LBox) -> Vec<(&LBox, Option<Rect>)> {
+    fn under<'b>(b: &'b LBox, cut: Option<Rect>, out: &mut Vec<(&'b LBox, Option<Rect>)>) {
+        let atoms = b.lines.iter().flat_map(|l| &l.frags).filter_map(|f| if let FragKind::Atomic(a) = &f.kind { Some(&**a) } else { None });
+        for c in b.children.iter().chain(atoms) {
+            if c.style.layered() {
+                // The boxes between are not what one placed absolutely is placed by, or they would be layers.
+                out.push((c, cut.filter(|_| !c.style.is_abs())));
+            } else {
+                let own = clip_box(c);
+                under(c, cut.zip(own).map(|(a, b)| (a.0.max(b.0), a.1.max(b.1), a.2.min(b.2), a.3.min(b.3))).or(cut).or(own), out);
             }
         }
+    }
+    let mut out = Vec::new();
+    under(b, None, &mut out);
+    out.sort_by_key(|p| p.0.style.z_index.unwrap_or(0));
+    out
+}
+
+/// Does a box cut off what sticks out of it of this one, which is a layer in it?
+pub fn cuts(b: &LBox, layer: &LBox) -> bool {
+    match layer.style.position {
+        Position::Fixed => b.style.fx.moves(),
+        Position::Absolute => b.style.contains_abs(),
+        _ => true,
     }
 }
 
@@ -3525,7 +3654,7 @@ impl<'a> Lay<'a> {
                 self.ellipsis(l, edge, true);
                 height = l.y + l.h - b.y;
             }
-        } else if st.text_ellipsis && st.overflow != Overflow::Visible {
+        } else if st.text_ellipsis && st.overflow_x != Overflow::Visible {
             for l in &mut ifc.lines {
                 self.ellipsis(l, edge, false);
             }
@@ -3811,7 +3940,7 @@ impl Intr {
 /// Lowest point of any box, for the scrollable document height.
 pub fn extent(b: &LBox) -> f32 {
     let mut bottom = b.border_box().3 + b.m[2].max(0.0);
-    if b.style.overflow == Overflow::Hidden {
+    if b.style.overflow_y != Overflow::Visible {
         return bottom;
     }
     for c in &b.children {
@@ -3928,13 +4057,6 @@ pub fn hit(root: &LBox, x: f32, y: f32, scroll: f32) -> Option<NodeId> {
     hit_layer(root, x, y, scroll, true, false)
 }
 
-fn layered_under<'b>(b: &'b LBox, out: &mut Vec<&'b LBox>) {
-    let atoms = b.lines.iter().flat_map(|l| &l.frags).filter_map(|f| if let FragKind::Atomic(a) = &f.kind { Some(&**a) } else { None });
-    for c in b.children.iter().chain(atoms) {
-        if c.style.layered() { out.push(c) } else { layered_under(c, out) }
-    }
-}
-
 /// A box painted as a layer, with the layers inside it.
 fn hit_layer(b: &LBox, x: f32, mut y: f32, scroll: f32, real: bool, fixed: bool) -> Option<NodeId> {
     let mut fixed = fixed;
@@ -3954,21 +4076,17 @@ fn hit_layer(b: &LBox, x: f32, mut y: f32, scroll: f32, real: bool, fixed: bool)
     }
     let bb = b.border_box();
     let within = x >= bb.0 && x < bb.2 && y >= bb.1 && y < bb.3;
-    if b.style.overflow != Overflow::Visible && !within && b.node != Some(usize::MAX) {
-        return None;
-    }
-    let mut above = Vec::new();
-    if real {
-        layered_under(b, &mut above);
-        above.sort_by_key(|p| p.style.z_index.unwrap_or(0));
-    }
-    let split = above.partition_point(|p| p.style.z_index.unwrap_or(0) < 0);
+    let shows = |r: Option<Rect>| r.is_none_or(|r| x >= r.0 && x < r.2 && y >= r.1 && y < r.3);
+    let inside = shows(clip_box(b));
+    let mut above = if real { layers(b) } else { Vec::new() };
+    above.retain(|(p, cut)| shows(*cut) && (inside || !cuts(b, p)));
+    let split = above.partition_point(|p| p.0.style.z_index.unwrap_or(0) < 0);
     above[split..]
         .iter()
         .rev()
-        .find_map(|p| hit_layer(p, x, y, scroll, true, fixed))
-        .or_else(|| hit_flow(b, x, y, scroll, fixed))
-        .or_else(|| above[..split].iter().rev().find_map(|p| hit_layer(p, x, y, scroll, true, fixed)))
+        .find_map(|p| hit_layer(p.0, x, y, scroll, true, fixed))
+        .or_else(|| if inside { hit_flow(b, x, y, scroll, fixed) } else { None })
+        .or_else(|| above[..split].iter().rev().find_map(|p| hit_layer(p.0, x, y, scroll, true, fixed)))
         .or_else(|| (within && b.style.pointer_events && b.style.visibility == Visibility::Visible).then_some(b.node).flatten().filter(|&n| n != usize::MAX))
 }
 

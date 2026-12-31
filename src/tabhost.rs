@@ -35,6 +35,8 @@ pub enum Cmd {
     Leave,
     /// The wheel turned over this place, by so much.
     Wheel(f32, f32, f32),
+    /// The same, sideways.
+    WheelAcross(f32, f32, f32),
     /// Open the link at a point of the document in a new tab.
     OpenAside(f32, f32),
     /// Look for text in the page; with a step, go on to the next place it shows or back to the last.
@@ -427,6 +429,9 @@ fn run(cmds: Receiver<Cmd>, notes: Sender<Note>, wake: impl Fn(), own: Sender<Cm
                     if host.act(|p, net, fonts| p.wheel(net, fonts, x, y, dy)) != Some(true) {
                         host.tell(Note::WheelUnhandled(dy));
                     }
+                }
+                Cmd::WheelAcross(x, y, dx) => {
+                    host.act(|p, net, fonts| p.wheel_across(net, fonts, x, y, dx));
                 }
                 Cmd::OpenAside(x, y) => {
                     if let Some(u) = host.page.as_ref().and_then(|p| p.link_at(x, y)) {

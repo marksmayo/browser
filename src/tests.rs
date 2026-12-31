@@ -2085,6 +2085,89 @@ fn the_wheel_is_told_to_scripts() {
 }
 
 #[test]
+fn boxes_scroll_by_the_wheel_and_by_their_bars() {
+    let mut p = Hands::on("<!DOCTYPE html><title></title><style>body { margin: 0 } .s { width: 100px; height: 100px; overflow: auto } .t { height: 300px }</style>\
+        <div class=s id=out><div class=s id=in style='height:80px;width:80px'><div class=t id=t></div></div><div class=t></div></div><div style='height:2000px'></div>\
+        <script>for (const e of [document.getElementById('in'), out]) e.onscroll = (ev) => { document.title += e.id + e.scrollTop + (ev.isTrusted && !ev.bubbles ? ' ' : '?'); };</script>");
+    let at = |p: &Hands, id: &str| p.page.dom.scrolls.get(&p.id(id)).map_or(0.0, |s| s.1);
+    // The innermost box goes first, then the one around it, and then the window.
+    assert!(p.page.wheel(&mut p.net, &mut p.fonts, 20.0, 20.0, 150.0));
+    assert!(p.page.wheel(&mut p.net, &mut p.fonts, 20.0, 20.0, 150.0));
+    assert_eq!((at(&p, "in"), at(&p, "out")), (220.0, 0.0));
+    assert!(p.page.wheel(&mut p.net, &mut p.fonts, 20.0, 20.0, 30.0));
+    assert_eq!((at(&p, "in"), at(&p, "out")), (220.0, 30.0));
+    assert!(!p.page.wheel(&mut p.net, &mut p.fonts, 20.0, 300.0, 30.0));
+    // Where it shows is where it is, also after a new layout.
+    let top = |p: &Hands| find(p.page.root.as_ref().unwrap(), &p.page.dom, "t").unwrap().y;
+    assert_eq!(top(&p), -250.0);
+    p.page.root = None;
+    p.page.layout(&mut p.net, &mut p.fonts, 800.0, 600.0);
+    assert_eq!(top(&p), -250.0);
+    // The handle of the outer bar: 100 of 380 pixels, on a way of 100.
+    p.page.wheel(&mut p.net, &mut p.fonts, 20.0, 90.0, -30.0);
+    assert_eq!(at(&p, "out"), 0.0);
+    p.page.pointer_down(&mut p.net, &mut p.fonts, 95.0, 85.0, 1);
+    p.page.pointer_up(&mut p.net, &mut p.fonts, 95.0, 85.0, 1);
+    assert_eq!(at(&p, "out"), 90.0, "a press beside the handle goes on by a page");
+    p.page.scroll_part(&mut p.net, &mut p.fonts, p.page.dom.scrolls.keys().copied().find(|&n| p.page.dom.element(n).unwrap().id.as_deref() == Some("out")).unwrap(), (0.0, 28.0));
+    p.page.pointer_down(&mut p.net, &mut p.fonts, 95.0, 20.0, 1);
+    p.page.pointer_move(&mut p.net, &mut p.fonts, 95.0, 1000.0);
+    p.page.pointer_up(&mut p.net, &mut p.fonts, 95.0, 1000.0, 1);
+    assert_eq!(at(&p, "out"), 280.0);
+}
+
+#[test]
+fn lists_with_rows_are_chosen_from_in_the_page() {
+    let mut p = Hands::on("<!DOCTYPE html><title></title><style>select { font-size: 20px }</style>\
+        <select id=m multiple size=3 onchange='document.title += [...this.selectedOptions].map(o => o.id).join(\"\") + \" \"'><option id=a>a<option id=b>b<option id=c>c<option id=d disabled>d<option id=e>e</select>\
+        <select id=s size=2><option id=x>x<option id=y>y</select><p id=o></p><script>o.id = String(s.selectedIndex)</script>");
+    let title = |p: &Hands| p.page.dom.text_content(p.page.dom.find_tag("title").unwrap()).trim().to_string();
+    // Nothing is chosen where nobody did, and three rows of 25 pixels show.
+    let b = find(p.page.root.as_ref().unwrap(), &p.page.dom, "m").unwrap();
+    assert_eq!((b.h, b.port.unwrap().size.1), (75.0, 125.0));
+    let press = |p: &mut Hands, id: &str, mods: u32| {
+        p.page.input.mods = mods;
+        let (x, y) = p.middle(id);
+        p.page.pointer_down(&mut p.net, &mut p.fonts, x, y, 1);
+        p.page.pointer_up(&mut p.net, &mut p.fonts, x, y, 1);
+        p.page.layout(&mut p.net, &mut p.fonts, 800.0, 600.0);
+    };
+    press(&mut p, "a", 0);
+    press(&mut p, "c", crate::interact::CTRL);
+    press(&mut p, "c", crate::interact::CTRL);
+    press(&mut p, "b", 0);
+    p.page.wheel(&mut p.net, &mut p.fonts, 20.0, 30.0, 100.0);
+    press(&mut p, "e", crate::interact::SHIFT);
+    press(&mut p, "d", 0);
+    assert_eq!(title(&p), "aacabbce");
+    // The keys go over what is switched off, and what they come to is brought into view.
+    p.page.key(&mut p.net, &mut p.fonts, "Home", "", 0, true);
+    assert_eq!((title(&p).as_str(), p.page.dom.scrolls[&p.id("m")].1), ("aacabbcea", 0.0));
+    press(&mut p, "y", crate::interact::CTRL);
+    assert_eq!(crate::forms::value(&p.page.dom, p.id("s")), "y");
+}
+
+/// What Chrome says of the same page.
+#[test]
+fn scripts_scroll_boxes() {
+    let p = Hands::on("<!DOCTYPE html><title></title><style>body { margin: 0 } .s { width: 100px; height: 50px; overflow: auto } .t { height: 200px; width: 30px } .a { position: absolute; left: 150px; top: 120px; width: 10px; height: 10px }</style>\
+        <div class=s id=a><div class=t></div></div><div class=s id=b style='padding:5px;border:2px solid'><div class=t style='width:300px;margin:7px'></div></div>\
+        <div class=s id=c><div class=a></div></div><div class=s id=d style='position:relative'><div class=a></div></div><div class=s id=f style='overflow:clip'><div class=t></div></div>\
+        <div class=s id=j><div style='height:30px'></div><div style='height:150px'><div id=k style='position:sticky;top:4px;height:10px'></div></div><div style='height:100px'></div></div>\
+        <div class=s id=n><div class=s id=m style='height:80px'><div class=t id=l></div></div></div>\
+        <script>const out = [], say = (...v) => out.push(v.join(' ')), y = (e) => e.getBoundingClientRect().y;\
+        for (const e of [a, b, c, d, f]) { say(e.id, e.scrollWidth, e.scrollHeight); e.scrollTop = 20; e.scrollLeft = 1000; say(e.scrollTop, e.scrollLeft); }\
+        say(getComputedStyle(f).overflow); a.style.overflowX = 'hidden'; say(getComputedStyle(a).overflow); a.style.overflow = 'visible clip'; say(getComputedStyle(a).overflow, a.scrollTop); a.style.overflow = '';\
+        for (const to of [20, 60, 500, 0]) { j.scrollTop = to; say(j.scrollTop, y(k) - y(j), k.offsetTop - j.offsetTop); }\
+        l.scrollIntoView({ block: 'end' }); say(n.scrollTop, m.scrollTop); a.scrollTo(0, 30); a.scrollBy({ top: 5 }); say(a.scrollTop); a.style.height = '195px'; say(a.scrollTop);\
+        say(document.elementFromPoint(20, 100).className, document.elementFromPoint(20, 590).localName);\
+        document.title = out.join(', ');</script>");
+    assert_eq!(p.page.dom.text_content(p.page.dom.find_tag("title").unwrap()),
+        "a 100 200, 20 0, b 324 224, 20 214, c 100 50, 0 0, d 160 130, 20 60, f 100 200, 0 0, clip, hidden auto, visible clip 0, \
+         20 10 30, 60 4 64, 230 -60 170, 0 30 30, 30 120, 35, 5, t html");
+}
+
+#[test]
 fn what_is_fetched_must_be_what_was_asked_for() {
     fn answer(_: &str, path: &str) -> String {
         use ring::digest::{digest, SHA256, SHA384, SHA512};

@@ -4,7 +4,7 @@
   const native = new Set(Object.getOwnPropertyNames(g));
   const N = {};
   for (const k of ['type', 'name', 'parent', 'children', 'data', 'setData', 'text', 'getAttr', 'setAttr', 'removeAttr', 'attrNames',
-    'intact', 'formValue', 'states', 'docKind', 'beXml', 'parseXml', 'xmlOf', 'xmlPiece', 'writeXml', 'prefix', 'createNs', 'createPi', 'cdata', 'attrNs', 'nameAttr', 'findAttr', 'byTag', 'byTagNs', 'nsOf', 'prefixOf', 'sheetPis', 'sheetPi', 'xpathNames', 'xpath', 'create', 'insert', 'remove', 'clone', 'parse', 'serialize', 'query', 'byId', 'beside', 'end', 'matches', 'log', 'now', 'env', 'resolve', 'fetch', 'computed', 'loadDoc', 'checked', 'setChecked', 'doctype', 'ns', 'parseDoc', 'setSheet', 'navigate', 'keep', 'scrollTo', 'extGet', 'extSet', 'value', 'setValue', 'resetValue', 'validity', 'custom', 'setCustom', 'rect', 'urlParse', 'random', 'digest', 'storeGet', 'storeSet', 'setUrl', 'historyGo', 'media', 'cssSupports', 'cssExpand', 'activation', 'submit', 'focus', 'selection', 'setSelection', 'selected', 'select', 'animate', 'send', 'arrived', 'busy', 'csp', 'cspTake', 'image', 'settleImages', 'module', 'socket', 'listen', 'say', 'cookies', 'setCookie', 'cv', 'cvs', 'cvDraw', 'cvPattern', 'cvRead', 'cvWrite', 'cvEncode', 'cvDecode', 'world', 'runIn', 'dropDoc', 'importMap', 'attachShadow', 'shadow', 'host', 'up', 'top', 'tpl', 'assigned', 'slotOf', 'allUnder', 'adopt', 'shadowed', 'textRects', 'utf8', 'fromUtf8', 'bytes', 'byteString', 'base64', 'unbase64', 'holds', 'pack', 'worker', 'tellWorker', 'endWorker', 'workerPost', 'workerError', 'workerClose', 'portPair', 'portHere', 'portLeaves', 'portSay', 'blobPut', 'blobGet', 'blobDrop', 'jobs', 'rest', 'dbOrigin', 'dbLock', 'dbClose', 'dbVersion', 'dbOthers', 'dbConnect', 'dbDestroy', 'dbList', 'dbSchema', 'dbBegin', 'dbReady', 'dbEnd', 'dbChange', 'dbNext', 'dbBump', 'dbPut', 'dbEntry', 'dbDelete', 'dbCount', 'dbWalk', 'farOpen', 'farClose', 'farGo', 'farPost', 'farNews', 'farUp', 'serviceFile', 'sw', 'hoard']) {
+    'intact', 'formValue', 'states', 'docKind', 'beXml', 'parseXml', 'xmlOf', 'xmlPiece', 'writeXml', 'prefix', 'createNs', 'createPi', 'cdata', 'attrNs', 'nameAttr', 'findAttr', 'byTag', 'byTagNs', 'nsOf', 'prefixOf', 'sheetPis', 'sheetPi', 'xpathNames', 'xpath', 'create', 'insert', 'remove', 'clone', 'parse', 'serialize', 'query', 'byId', 'beside', 'end', 'matches', 'log', 'now', 'env', 'resolve', 'fetch', 'computed', 'loadDoc', 'checked', 'setChecked', 'doctype', 'ns', 'parseDoc', 'setSheet', 'navigate', 'keep', 'scrollTo', 'port', 'scrollPart', 'scrolled', 'seen', 'hit', 'extGet', 'extSet', 'value', 'setValue', 'resetValue', 'validity', 'custom', 'setCustom', 'rect', 'urlParse', 'random', 'digest', 'storeGet', 'storeSet', 'setUrl', 'historyGo', 'media', 'cssSupports', 'cssExpand', 'activation', 'submit', 'focus', 'selection', 'setSelection', 'selected', 'select', 'animate', 'send', 'arrived', 'busy', 'csp', 'cspTake', 'image', 'settleImages', 'module', 'socket', 'listen', 'say', 'cookies', 'setCookie', 'cv', 'cvs', 'cvDraw', 'cvPattern', 'cvRead', 'cvWrite', 'cvEncode', 'cvDecode', 'world', 'runIn', 'dropDoc', 'importMap', 'attachShadow', 'shadow', 'host', 'up', 'top', 'tpl', 'assigned', 'slotOf', 'allUnder', 'adopt', 'shadowed', 'textRects', 'utf8', 'fromUtf8', 'bytes', 'byteString', 'base64', 'unbase64', 'holds', 'pack', 'worker', 'tellWorker', 'endWorker', 'workerPost', 'workerError', 'workerClose', 'portPair', 'portHere', 'portLeaves', 'portSay', 'blobPut', 'blobGet', 'blobDrop', 'jobs', 'rest', 'dbOrigin', 'dbLock', 'dbClose', 'dbVersion', 'dbOthers', 'dbConnect', 'dbDestroy', 'dbList', 'dbSchema', 'dbBegin', 'dbReady', 'dbEnd', 'dbChange', 'dbNext', 'dbBump', 'dbPut', 'dbEntry', 'dbDelete', 'dbCount', 'dbWalk', 'farOpen', 'farClose', 'farGo', 'farPost', 'farNews', 'farUp', 'serviceFile', 'sw', 'hoard']) {
     N[k] = g['__' + k];
     try { delete g['__' + k]; } catch (e) { /* stays as a harmless global */ }
   }
@@ -1577,6 +1577,18 @@
     focus(o) { if (focusable(this)) moveFocus(this); }
     blur() { if (document._active === this) moveFocus(null); }
     scrollIntoView(o) {
+      const way = (o && o.block) || (o === false ? 'end' : 'start'), across = (o && o.inline) || 'nearest';
+      // How far to go for what is from a to b to be seen from c to d.
+      const need = (how, a, b, c, d) => how === 'start' ? a - c : how === 'end' ? b - d : how === 'center' ? (a + b - c - d) / 2 : a < c || b - a > d - c ? a - c : b > d ? b - d : 0;
+      for (let p = N.up(this[ID]); p !== null; p = N.up(p)) {
+        if (N.type(p) !== 1) continue;
+        const box = wrap(p);
+        if (isRootBox(box) || box === document.body || N.computed(p, 'overflow') === 'visible') continue;
+        const a = this.getBoundingClientRect(), b = box.getBoundingClientRect(), x = b.left + box.clientLeft, y = b.top + box.clientTop;
+        const dx = need(across, a.left, a.right, x, x + box.clientWidth), dy = need(way, a.top, a.bottom, y, y + box.clientHeight);
+        if (dx) box.scrollLeft += dx;
+        if (dy) box.scrollTop += dy;
+      }
       const r = this.getBoundingClientRect(), h = g.innerHeight, block = (o && o.block) || (o === false ? 'end' : 'start');
       if (block === 'nearest' && r.top >= 0 && r.bottom <= h) return;
       N.scrollTo(g.scrollY + (block === 'center' ? r.top - (h - r.height) / 2 : block === 'end' || (block === 'nearest' && r.bottom > h) ? r.bottom - h : r.top));
@@ -1865,19 +1877,35 @@
     if (!p || (p === document.body && N.computed(p[ID], 'position') === 'static')) return null;
     return rectOf(p);
   }
+  // Offsets do not count how far the boxes between are scrolled.
+  function aroundOf(el, i) {
+    const p = offsetParentOf(el), by = N.scrolled(el[ID], p ? p[ID] : null);
+    return by && N.computed(el[ID], 'position') !== 'fixed' ? by[i] : 0;
+  }
+  // Scripts hear that a box was scrolled a moment later, once for however often it was.
+  const partsDue = new Set();
+  function scrolledPart(el) {
+    if (!partsDue.size) addTimer(() => {
+      const due = [...partsDue];
+      partsDue.clear();
+      for (const type of ['scroll', 'scrollend']) for (const e of due) { const ev = new Event(type); ev.isTrusted = true; dispatch(e, ev); }
+      if (g.__partMoved) g.__partMoved();
+    }, 16, [], false);
+    partsDue.add(el);
+  }
   mixin(Element, {
     offsetParent() { return offsetParentOf(this); },
     offsetWidth() { const r = rectOf(this); return r ? Math.round(r[2] - r[0]) : 0; },
     offsetHeight() { const r = rectOf(this); return r ? Math.round(r[3] - r[1]) : 0; },
-    offsetLeft() { const r = rectOf(this); if (!r) return 0; const pr = offsetOrigin(this); return Math.round(r[0] - (pr ? pr[4] : 0)); },
-    offsetTop() { const r = rectOf(this); if (!r) return 0; const pr = offsetOrigin(this); return Math.round(r[1] - (pr ? pr[5] : 0)); },
+    offsetLeft() { const r = rectOf(this); if (!r) return 0; const pr = offsetOrigin(this); return Math.round(r[0] - (pr ? pr[4] : 0) + aroundOf(this, 0)); },
+    offsetTop() { const r = rectOf(this); if (!r) return 0; const pr = offsetOrigin(this); return Math.round(r[1] - (pr ? pr[5] : 0) + aroundOf(this, 1)); },
     clientWidth() { if (isRootBox(this)) return g.innerWidth; const r = rectOf(this); return r ? Math.round(r[6] - r[4]) : 0; },
     clientHeight() { if (isRootBox(this)) return g.innerHeight; const r = rectOf(this); return r ? Math.round(r[7] - r[5]) : 0; },
     clientLeft() { const r = rectOf(this); return r ? Math.round(r[4] - r[0]) : 0; },
     clientTop() { const r = rectOf(this); return r ? Math.round(r[5] - r[1]) : 0; },
-    scrollWidth() { return this.clientWidth; },
+    scrollWidth() { if (isRootBox(this)) return this.clientWidth; const p = N.port(this[ID]); return p ? Math.round(p[2]) : 0; },
     scrollHeight() {
-      if (!isRootBox(this)) return this.clientHeight;
+      if (!isRootBox(this)) { const p = N.port(this[ID]); return p ? Math.round(p[3]) : 0; }
       const r = rectOf(document.documentElement);
       return Math.max(g.innerHeight, r ? Math.round(r[3]) : 0);
     },
@@ -1887,8 +1915,13 @@
   });
   for (const k of ['scrollTop', 'scrollLeft']) {
     Object.defineProperty(Element.prototype, k, {
-      get() { return isRootBox(this) ? (k === 'scrollTop' ? g.scrollY : g.scrollX) : 0; },
-      set(v) { if (isRootBox(this) && k === 'scrollTop') N.scrollTo(+v || 0); }, configurable: true, enumerable: true,
+      get() { if (isRootBox(this)) return k === 'scrollTop' ? g.scrollY : g.scrollX; const p = N.port(this[ID]); return p ? p[k === 'scrollTop' ? 1 : 0] : 0; },
+      set(v) {
+        v = +v || 0;
+        if (isRootBox(this)) { if (k === 'scrollTop') N.scrollTo(v); return; }
+        const p = N.port(this[ID]);
+        if (p && N.scrollPart(this[ID], k === 'scrollTop' ? p[0] : v, k === 'scrollTop' ? v : p[1])) scrolledPart(this);
+      }, configurable: true, enumerable: true,
     });
   }
   // ---------------------------------------------------------------- event handler properties
@@ -3493,6 +3526,7 @@
   }
   g.__input = function (kind, id, x, y, detail, mods) {
     const trusted = (ev) => { ev.isTrusted = true; return ev; };
+    if (kind === 'scroll' && id !== null) { scrolledPart(wrap(id)); return true; }
     if (kind === 'scroll') {
       g.scrollY = g.pageYOffset = y; g.scrollX = g.pageXOffset = x;
       dispatch(document, trusted(new Event('scroll', { bubbles: true })));
@@ -5565,7 +5599,16 @@
   if (!('exitFullscreen' in Document.prototype)) def(Document.prototype, 'exitFullscreen', function () { return Promise.resolve(); });
   if (!('elementsFromPoint' in Document.prototype)) {
     def(Document.prototype, 'elementsFromPoint', function (x, y) { const top = this.documentElement; return top ? boxesAt([top], x, y) : []; });
-    def(Document.prototype, 'elementFromPoint', function (x, y) { const all = this.elementsFromPoint(x, y); return all.length ? all[0] : null; });
+    def(Document.prototype, 'elementFromPoint', function (x, y) {
+      const top = this.documentElement;
+      x = +x; y = +y;
+      if (!top || !(x >= 0 && y >= 0) || (this === document && (x >= g.innerWidth || y >= g.innerHeight))) return null;
+      const by = this === document ? g.scrollY : 0;
+      let n = wrap(N.hit(top[ID], x, y + by, by));
+      // What is in a shadow tree is not told: its host is.
+      for (let r = n && n.getRootNode(); r && r !== this && r.host; r = n.getRootNode()) n = r.host;
+      return n || top;
+    });
   }
   // Fonts: what the page's @font-face rules and scripts have loaded, and what is still on its way.
   const STAGES = ['unloaded', 'loading', 'loaded', 'error'];
@@ -5856,8 +5899,10 @@
       const entries = [];
       for (const [el, old] of this._seen) {
         const r = el.getBoundingClientRect();
+        const cut = N.seen(el[ID], this.root && this.root.nodeType === 1 ? this.root[ID] : null), sx = g.scrollX, sy = g.scrollY;
         const shown = el.isConnected && !(r.width === 0 && r.height === 0 && r.left === 0 && r.top === 0);
-        const left = Math.max(r.left, root.left), top = Math.max(r.top, root.top), right = Math.min(r.right, root.right), bottom = Math.min(r.bottom, root.bottom);
+        let left = Math.max(r.left, root.left), top = Math.max(r.top, root.top), right = Math.min(r.right, root.right), bottom = Math.min(r.bottom, root.bottom);
+        if (cut) { left = Math.max(left, cut[0] - sx); top = Math.max(top, cut[1] - sy); right = Math.min(right, cut[2] - sx); bottom = Math.min(bottom, cut[3] - sy); }
         const hit = shown && right >= left && bottom >= top;
         const area = r.width * r.height;
         const ratio = !hit ? 0 : area > 0 ? Math.min(1, ((right - left) * (bottom - top)) / area) : 1;
@@ -5874,6 +5919,7 @@
   const input0 = g.__input;
   g.__input = function (kind) { const r = input0.apply(this, arguments); if (kind === 'scroll' || kind === 'resize') geometryChanged(); return r; };
   g.addEventListener('load', geometryChanged);
+  Object.defineProperty(g, '__partMoved', { value: geometryChanged });
   // ---- the window
   Object.assign(g.navigator, {
     hardwareConcurrency: 4, maxTouchPoints: 0, webdriver: false, doNotTrack: null, pdfViewerEnabled: false, plugins: [], mimeTypes: [],

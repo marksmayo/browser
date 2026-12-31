@@ -221,6 +221,13 @@ pub fn label(dom: &Dom, option: NodeId) -> String {
     own.map(str::to_string).unwrap_or_else(|| dom.text_content(option).split_whitespace().collect::<Vec<_>>().join(" "))
 }
 
+/// How many rows a `<select>` shows, if it shows its options in the page rather than one at a time.
+pub fn rows(dom: &Dom, select: NodeId) -> Option<usize> {
+    let e = dom.element(select)?;
+    let size = e.attr("size").and_then(|s| s.trim().parse().ok()).filter(|&n: &usize| n > 0);
+    Some(size.unwrap_or(if e.attr("multiple").is_some() { 4 } else { 1 })).filter(|&n| n > 1)
+}
+
 /// The first selected option of a `<select>`.
 pub fn chosen(dom: &Dom, select: NodeId) -> Option<NodeId> {
     let options = options(dom, select);
@@ -229,7 +236,11 @@ pub fn chosen(dom: &Dom, select: NodeId) -> Option<NodeId> {
         return options.iter().copied().find(on);
     }
     // Of several marked options in a list that takes one, the last counts.
-    options.iter().copied().rev().find(on).or_else(|| options.iter().copied().find(|&o| dom.element(o).is_some_and(|e| e.attr("disabled").is_none()))).or(options.first().copied())
+    let last = options.iter().copied().rev().find(on);
+    if last.is_some() || rows(dom, select).is_some() {
+        return last;
+    }
+    options.iter().copied().find(|&o| dom.element(o).is_some_and(|e| e.attr("disabled").is_none())).or(options.first().copied())
 }
 
 /// Is this option selected?

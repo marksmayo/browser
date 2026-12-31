@@ -85,6 +85,8 @@ struct Host {
     keeps: Vec<(Url, String)>,
     /// Where a script asked the window to scroll.
     scroll_to: Option<f32>,
+    /// The elements that scripts scrolled.
+    parts: Vec<NodeId>,
     /// The document's new address after history.pushState or a fragment change.
     url_change: Option<Url>,
     /// A move through the window's history that a script asked for.
@@ -485,6 +487,8 @@ impl Host {
                     crate::webfont::ensure(fonts, net, &engine.sheets, tree, &self.dom);
                 }
                 crate::layout::Lay::new(fonts, vw, vh).layout_root(r);
+                let less = crate::scroll::settle(r, &self.dom);
+                self.dom.scrolls.extend(less);
             }
             if std::env::var_os("BROWSER_TRACE").is_some() {
                 eprintln!("[trace] layout for a script: {:.0} ms", t.elapsed().as_secs_f64() * 1000.0);
@@ -492,6 +496,32 @@ impl Host {
             self.layouts.insert(root, lbox.map(Rc::new));
         }
         crate::layout::rect_of(self.layouts.get(&root)?.as_deref()?, &self.dom, n)
+    }
+
+    fn root_of(&self, n: NodeId) -> NodeId {
+        let mut root = n;
+        while let Some(p) = self.dom.up(root) {
+            root = p;
+        }
+        root
+    }
+
+    fn port_of(&mut self, n: NodeId) -> Option<crate::scroll::Port> {
+        self.rect_of(n)?;
+        let b = crate::layout::box_of(self.layouts.get(&self.root_of(n))?.as_deref()?, n)?;
+        Some(b.port.unwrap_or_else(|| crate::scroll::Port { at: (0.0, 0.0), size: crate::scroll::size(b) }))
+    }
+
+    fn scroll_part(&mut self, n: NodeId, at: (f32, f32)) -> bool {
+        if self.rect_of(n).is_none() {
+            return false;
+        }
+        let root = self.root_of(n);
+        let Some(l) = self.layouts.get_mut(&root).and_then(|l| l.as_mut()) else { return false };
+        let Some(now) = crate::scroll::to(Rc::make_mut(l), n, at) else { return false };
+        self.dom.scrolls.insert(n, now);
+        self.parts.push(n);
+        true
     }
 
     /// The computed style of an element, computing its document's styles if needed.
@@ -706,6 +736,8 @@ pub struct Js {
     pub keeps: Vec<(Url, String)>,
     /// A scroll position a script asked for, until the window takes it.
     pub scroll_to: Option<f32>,
+    /// The elements that scripts scrolled, until the page has moved what is in them.
+    pub parts: Vec<NodeId>,
     /// The document's address, when a script changed it without loading (pushState).
     pub url_change: Option<Url>,
     pub history_go: Option<i32>,
@@ -1863,6 +1895,60 @@ fn natives() -> Vec<(&'static str, NativeFn)> {
         host(|h| h.scroll_to = Some(if y.is_finite() { y.max(0.0) as f32 } else { 0.0 }));
         Ok(UNDEFINED)
     }));
+    // __port(id) -> [left, top, width, height]: how far an element is scrolled, and the size of all that is in it
+    v.push(("__port", |ctx, _, a| {
+        let Some(n) = id_arg(a, 0) else { return Ok(NULL) };
+        Ok(match host(|h| h.port_of(n)) {
+            Some(p) => array([p.at.0, p.at.1, p.size.0, p.size.1].map(|v| Value::from(v as f64)), ctx),
+            None => NULL,
+        })
+    }));
+    // __scrollPart(id, x, y) -> whether anything moved
+    v.push(("__scrollPart", |ctx, _, a| {
+        let Some(n) = id_arg(a, 0) else { return Ok(Value::from(false)) };
+        let at = (or_zero(a, 1, ctx)?, or_zero(a, 2, ctx)?);
+        let whole = |v: f64| if v.is_nan() { 0.0 } else { v.clamp(0.0, 1e8) as f32 };
+        Ok(Value::from(host(|h| h.scroll_part(n, (whole(at.0), whole(at.1))))))
+    }));
+    // __seen(id, end) -> [left, top, right, bottom]: what the boxes around an element, up to that of `end`, leave of it
+    v.push(("__seen", |ctx, _, a| {
+        let (Some(n), end) = (id_arg(a, 0), id_arg(a, 1)) else { return Ok(NULL) };
+        let cut = host(|h| {
+            h.rect_of(n)?;
+            crate::scroll::cut_around(h.layouts.get(&h.root_of(n))?.as_deref()?, &h.dom, n, end)
+        });
+        Ok(cut.map_or(NULL, |c| array([c.0, c.1, c.2, c.3].map(|v| Value::from(v as f64)), ctx)))
+    }));
+    // __hit(root, x, y, scroll) -> the element that shows at a place in the document
+    v.push(("__hit", |ctx, _, a| {
+        let Some(top) = id_arg(a, 0) else { return Ok(NULL) };
+        let at = (or_zero(a, 1, ctx)? as f32, or_zero(a, 2, ctx)? as f32, or_zero(a, 3, ctx)? as f32);
+        Ok(opt_id(host(|h| {
+            h.rect_of(top)?;
+            let mut n = crate::layout::hit(h.layouts.get(&h.root_of(top))?.as_deref()?, at.0, at.1, at.2)?;
+            while h.dom.element(n).is_none() {
+                n = h.dom.up(n)?;
+            }
+            Some(n)
+        })))
+    }));
+    // __scrolled(id, end) -> [x, y]: how far the boxes around an element are scrolled together, out to that of `end`
+    v.push(("__scrolled", |ctx, _, a| {
+        let (n, end) = (id_arg(a, 0), id_arg(a, 1));
+        let sum = host(|h| {
+            if h.dom.scrolls.is_empty() {
+                return None;
+            }
+            let (mut sum, mut cur) = ((0.0, 0.0), n.and_then(|n| h.dom.up(n)));
+            while let Some(c) = cur {
+                let at = h.dom.scrolls.get(&c).copied().unwrap_or_default();
+                sum = (sum.0 + at.0, sum.1 + at.1);
+                cur = if cur == end { None } else { h.dom.up(c) };
+            }
+            Some(sum)
+        });
+        Ok(sum.map_or(NULL, |s| array([s.0, s.1].map(|v| Value::from(v as f64)), ctx)))
+    }));
     v.push(("__resolve", |ctx, _, a| {
         let rel = str_arg(a, 0, ctx)?;
         let node = id_arg(a, 1);
@@ -2875,7 +2961,7 @@ impl Js {
             });
             ctx.sampler = Some(s);
         }
-        Js { ctx, prelude: Vec::new(), stop: None, begun, loader, console, start: Instant::now(), kept: Default::default(), images: Default::default(), outer: false, linked: HashMap::default(), engines: HashMap::default(), nav: None, keeps: Vec::new(), scroll_to: None, url_change: None, history_go: None }
+        Js { ctx, prelude: Vec::new(), stop: None, begun, loader, console, start: Instant::now(), kept: Default::default(), images: Default::default(), outer: false, linked: HashMap::default(), engines: HashMap::default(), nav: None, keeps: Vec::new(), parts: Vec::new(), scroll_to: None, url_change: None, history_go: None }
     }
 
     /// Print where scripts spent their time: the functions they were in, and how they got there.
@@ -2930,6 +3016,7 @@ impl Js {
             nav: None,
             keeps: Vec::new(),
             scroll_to: None,
+            parts: Vec::new(),
             url_change: None,
             history_go: None,
         };
@@ -2945,6 +3032,7 @@ impl Js {
             self.nav = state.nav;
         }
         self.keeps.extend(state.keeps);
+        self.parts.extend(state.parts);
         if state.scroll_to.is_some() {
             self.scroll_to = state.scroll_to;
         }
@@ -2955,6 +3043,11 @@ impl Js {
             self.history_go = state.history_go;
         }
         (out, state.dirty)
+    }
+
+    /// The user scrolled something in the document of a frame.
+    pub fn forget_layout(&mut self, doc: NodeId) {
+        self.kept.layouts.remove(&doc);
     }
 
     /// Fonts have come: what is asked of the layout is worked out again.

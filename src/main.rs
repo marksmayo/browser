@@ -373,6 +373,9 @@ fn run() {
         let h = if full_page { (page.height.ceil() as usize).clamp(1, 32768) } else { size.1 as usize };
         let mut canvas = paint::Canvas::new((size.0 as f32 * scale).round() as usize, (h as f32 * scale).round() as usize);
         canvas.scale = scale;
+        if !full_page {
+            page.uncover_fragment(&mut net, &mut fonts);
+        }
         let scroll = if full_page { 0.0 } else { page.fragment_scroll(vh) };
         page.paint(&mut canvas, &mut fonts, 0.0, scroll);
         let t = Instant::now();
