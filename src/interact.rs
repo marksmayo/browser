@@ -137,8 +137,22 @@ pub struct Input {
     redo: Vec<(String, usize)>,
     /// Kind of the last edit: letters typed in a row are undone together.
     last_edit: &'static str,
+    /// The option last pressed in a list with several rows: a press with Shift takes all from there.
+    picked_option: Option<NodeId>,
+    /// The handle of a box's bar that the pointer holds.
+    bar: Option<Held>,
     /// Used instead of the system's clipboard when there is none.
     pub clip: String,
+}
+
+/// The handle of a bar: whose it is, whether it goes up and down, how far the box was scrolled when
+/// it was taken hold of, and where the pointer was.
+#[derive(Clone, Copy)]
+struct Held {
+    node: NodeId,
+    down: bool,
+    at: f32,
+    from: f32,
 }
 
 /// What the Edit menu and its keys do to whatever has the focus.
@@ -275,6 +289,9 @@ impl Page {
     /// Tell scripts, and answer whether to carry on.
     fn send(&mut self, net: &mut Net, fonts: &mut Fonts, kind: &str, node: Option<NodeId>, at: (f32, f32), detail: &str) -> bool {
         let (_, vw, vh) = self.view;
+        if let Some(n) = node.filter(|_| matches!(kind, "click" | "mousedown" | "mouseup")) {
+            crate::smil::happened(&mut self.dom, n, kind);
+        }
         self.deliver(net, fonts, kind, node, at, detail, vw, vh).0
     }
 
@@ -302,8 +319,18 @@ impl Page {
                 return (None, Cursor::Default);
             }
         }
+        if self.drag_bar(net, fonts, x, y) {
+            return (None, Cursor::Default);
+        }
         let node = self.at(x, y);
         let down = self.input.pressed.is_some();
+        if self.dom.ui.hover != node {
+            for (n, kind) in [(self.dom.ui.hover, "mouseout"), (node, "mouseover")] {
+                if let Some(n) = n.filter(|&n| n < self.dom.nodes.len()) {
+                    crate::smil::happened(&mut self.dom, n, kind);
+                }
+            }
+        }
         self.set_ui(|ui| ui.hover = node);
         if let (true, Some(f)) = (self.input.dragging, self.field()) {
             self.sync(net, fonts);
@@ -366,6 +393,9 @@ impl Page {
                 None => {}
             }
         }
+        if self.press_bar(net, fonts, x, y) {
+            return;
+        }
         let node = self.at(x, y);
         self.input.pressed = node.and_then(|n| self.element_of(n));
         self.set_ui(|ui| (ui.hover, ui.active) = (node, node));
@@ -425,6 +455,10 @@ impl Page {
                 });
                 self.input.dragging = clicks < 2;
             }
+        } else if let (Some(node), true) = (node, self.dom.tag(n) == "select" && forms::rows(&self.dom, n).is_some()) {
+            if let Some(o) = self.dom.closest(node, "option").filter(|&o| !forms::disabled(&self.dom, n) && self.able(o)) {
+                self.pick(net, fonts, n, o);
+            }
         } else if self.dom.tag(n) == "select" && self.dom.holds(n, node) {
             self.open_list(net, fonts, n);
         } else if node == Some(n) && self.dom.element(n).is_some_and(|e| e.tag == "input" && forms::input_type(e) == "range") {
@@ -452,6 +486,9 @@ impl Page {
     pub fn pointer_up(&mut self, net: &mut Net, fonts: &mut Fonts, x: f32, y: f32, clicks: u32) {
         self.sync(net, fonts);
         if self.far_release(x, y, clicks) {
+            return;
+        }
+        if self.input.bar.take().is_some() {
             return;
         }
         self.input.dragging = false;
@@ -512,6 +549,7 @@ impl Page {
                     self.dom.ui.target = self.target();
                     self.stale();
                     self.sync(net, fonts);
+                    self.uncover_fragment(net, fonts);
                     self.pending_scroll = Some(self.fragment_scroll(self.view.2));
                 } else {
                     self.pending_nav = Some((u, None));
@@ -639,6 +677,8 @@ impl Page {
 
     /// Scroll so that an element can be seen.
     fn show(&mut self, net: &mut Net, fonts: &mut Fonts, n: NodeId) {
+        self.sync(net, fonts);
+        self.uncover(net, fonts, n, false);
         self.sync(net, fonts);
         let (scroll, _, vh) = self.view;
         let Some([r, _]) = self.root.as_ref().and_then(|b| layout::rect_of(b, &self.dom, n)) else { return };
@@ -785,14 +825,12 @@ impl Page {
                 self.enter(net, fonts, n);
                 true
             }
-            ("select", " " | "Enter") => {
+            ("select", " " | "Enter") if forms::rows(&self.dom, n).is_none() => {
                 self.open_list(net, fonts, n);
                 true
             }
             ("select", "ArrowDown" | "ArrowUp" | "Home" | "End") => {
-                // The choices an open list would offer: not those switched off, by themselves or with their group, nor those hidden.
-                let off = |o: NodeId| self.dom.nodes[o].parent.filter(|&p| self.dom.tag(p) == "optgroup").and_then(|g| self.dom.element(g)).is_some_and(|g| g.attr("disabled").is_some());
-                let able: Vec<NodeId> = forms::options(&self.dom, n).into_iter().filter(|&o| self.dom.element(o).is_some_and(|e| e.attr("disabled").is_none() && e.attr("hidden").is_none()) && !off(o)).collect();
+                let able: Vec<NodeId> = forms::options(&self.dom, n).into_iter().filter(|&o| self.able(o)).collect();
                 let at = forms::chosen(&self.dom, n).and_then(|c| able.iter().position(|&o| o == c));
                 let last = able.len().saturating_sub(1);
                 let to = match name {
@@ -801,7 +839,14 @@ impl Page {
                     "ArrowUp" => at.unwrap_or(0).saturating_sub(1),
                     _ => at.map_or(0, |a| (a + 1).min(last)),
                 };
-                self.choose(net, fonts, n, able.get(to).copied());
+                if let (Some(_), Some(&o)) = (forms::rows(&self.dom, n), able.get(to)) {
+                    self.input.mods = 0;
+                    self.pick(net, fonts, n, o);
+                    self.sync(net, fonts);
+                    self.uncover(net, fonts, o, false);
+                } else {
+                    self.choose(net, fonts, n, able.get(to).copied());
+                }
                 true
             }
             ("radio", "ArrowDown" | "ArrowRight" | "ArrowUp" | "ArrowLeft") => {
@@ -875,8 +920,8 @@ impl Page {
                 "ArrowRight" if lo != hi && !shift => to = Some(hi),
                 "ArrowLeft" if ctrl => to = Some(word(&chars, caret, true)),
                 "ArrowRight" if ctrl => to = Some(word(&chars, caret, false)),
-                "ArrowLeft" => to = Some(caret.saturating_sub(1)),
-                "ArrowRight" => to = Some((caret + 1).min(len)),
+                "ArrowLeft" => to = Some(crate::emoji::before(&chars, caret)),
+                "ArrowRight" => to = Some(crate::emoji::after(&chars, caret)),
                 "Home" => to = Some(if ctrl { 0 } else { line_start(caret) }),
                 "End" => to = Some(if ctrl { len } else { line_end(caret) }),
                 "ArrowUp" | "ArrowDown" if area => {
@@ -909,9 +954,9 @@ impl Page {
                 let (from, to) = match (lo != hi, back, ctrl) {
                     (true, ..) => (lo, hi),
                     (_, true, true) => (word(&chars, caret, true), caret),
-                    (_, true, false) => (caret.saturating_sub(1), caret),
+                    (_, true, false) => (crate::emoji::before(&chars, caret), caret),
                     (_, false, true) => (caret, word(&chars, caret, false)),
-                    (_, false, false) => (caret, (caret + 1).min(len)),
+                    (_, false, false) => (caret, crate::emoji::after(&chars, caret)),
                 };
                 if from != to {
                     self.edit(net, fonts, f, from, to, "", if back { "deleteContentBackward" } else { "deleteContentForward" });
@@ -1036,7 +1081,7 @@ impl Page {
             match e.tag.as_str() {
                 "optgroup" => items.push((e.attr("label").unwrap_or("").to_string(), None, false)),
                 "option" if e.attr("hidden").is_none() => {
-                    let text = e.attr("label").map(str::to_string).unwrap_or_else(|| self.dom.text_content(n).split_whitespace().collect::<Vec<_>>().join(" "));
+                    let text = crate::forms::label(&self.dom, n);
                     items.push((if group.is_some() { format!("    {text}") } else { text }, Some(n), !off));
                 }
                 _ => {}
@@ -1070,6 +1115,42 @@ impl Page {
         self.send(net, fonts, "change", Some(select), (0.0, 0.0), "");
     }
 
+    /// Can this option be chosen: not switched off, by itself or with its group, nor hidden?
+    fn able(&self, o: NodeId) -> bool {
+        let group = self.dom.nodes[o].parent.filter(|&p| self.dom.tag(p) == "optgroup").and_then(|g| self.dom.element(g));
+        self.dom.element(o).is_some_and(|e| e.attr("disabled").is_none() && e.attr("hidden").is_none()) && group.is_none_or(|g| g.attr("disabled").is_none())
+    }
+
+    /// An option of a list with several rows was pressed. Where more than one can be chosen, Ctrl adds
+    /// or drops one, and Shift takes all from the one before.
+    fn pick(&mut self, net: &mut Net, fonts: &mut Fonts, select: NodeId, option: NodeId) {
+        let all = forms::options(&self.dom, select);
+        let was: Vec<bool> = all.iter().map(|&o| forms::selected(&self.dom, o)).collect();
+        let many = self.dom.element(select).is_some_and(|e| e.attr("multiple").is_some());
+        let place = |o: NodeId| all.iter().position(|&a| a == o);
+        let at = place(option).unwrap_or(0);
+        if many && self.input.mods & CTRL != 0 {
+            forms::select(&mut self.dom, option, !was[at]);
+        } else {
+            let from = self.input.picked_option.filter(|_| many && self.input.mods & SHIFT != 0).and_then(place).unwrap_or(at);
+            for (i, &o) in all.iter().enumerate() {
+                let on = (from.min(at)..=from.max(at)).contains(&i) && (o == option || self.able(o));
+                if on || was[i] {
+                    forms::select(&mut self.dom, o, on);
+                }
+            }
+        }
+        if self.input.mods & SHIFT == 0 {
+            self.input.picked_option = Some(option);
+        }
+        if all.iter().map(|&o| forms::selected(&self.dom, o)).eq(was) {
+            return;
+        }
+        self.value_changed(&[select]);
+        self.send(net, fonts, "input", Some(select), (0.0, 0.0), "");
+        self.send(net, fonts, "change", Some(select), (0.0, 0.0), "");
+    }
+
     /// The wheel turned over a place: scroll the open list, or tell the page's scripts.
     /// Answers whether that used it up, so that the window must not scroll.
     pub fn wheel(&mut self, net: &mut Net, fonts: &mut Fonts, x: f32, y: f32, dy: f32) -> bool {
@@ -1084,7 +1165,87 @@ impl Page {
             return true;
         }
         let node = self.at(x, y);
-        !self.send(net, fonts, "wheel", node, (x, y), &dy.to_string())
+        if !self.send(net, fonts, "wheel", node, (x, y), &dy.to_string()) {
+            return true;
+        }
+        let by = if self.input.mods & SHIFT != 0 { (dy, 0.0) } else { (0.0, dy) };
+        self.scroll_around_at(net, fonts, x, y, by)
+    }
+
+    /// The wheel, or two fingers, went sideways over a place.
+    pub fn wheel_across(&mut self, net: &mut Net, fonts: &mut Fonts, x: f32, y: f32, dx: f32) {
+        if self.input.popup.is_none() {
+            self.scroll_around_at(net, fonts, x, y, (dx, 0.0));
+        }
+    }
+
+    /// Scroll the innermost box around a place that can go that way.
+    fn scroll_around_at(&mut self, net: &mut Net, fonts: &mut Fonts, x: f32, y: f32, by: (f32, f32)) -> bool {
+        self.sync(net, fonts);
+        let mut cur = self.at(x, y);
+        while let Some(n) = cur {
+            cur = self.dom.up(n);
+            let Some(b) = self.box_in(n) else { continue };
+            let (Some(port), able) = (b.port, crate::scroll::by_hand(b)) else { continue };
+            let by = (if able.0 { by.0 } else { 0.0 }, if able.1 { by.1 } else { 0.0 });
+            if by != (0.0, 0.0) && self.scroll_part(net, fonts, n, (port.at.0 + by.0, port.at.1 + by.1)) {
+                return true;
+            }
+        }
+        false
+    }
+
+    /// The box of an element, in the page or in a frame of it.
+    fn box_in(&self, n: NodeId) -> Option<&layout::LBox> {
+        let doc = self.dom.top(n);
+        let root = if doc == Dom::ROOT { self.root.as_ref()? } else { &*self.frames.get(self.dom.frames.get(&doc)?)?.root };
+        layout::box_of(root, n)
+    }
+
+    /// The bar at a place: whose it is, whether it is the one at the side, and whether its handle is there.
+    fn bar_at(&self, x: f32, y: f32) -> Option<(NodeId, bool, bool)> {
+        let (node, at) = self.find(x, y)?;
+        let mut cur = Some(node);
+        while let Some(n) = cur {
+            if let Some(b) = self.box_in(n) {
+                let within = |r: (f32, f32, f32, f32)| at.0 >= r.0 && at.0 < r.2 && at.1 >= r.1 && at.1 < r.3;
+                for (i, bar) in crate::scroll::bars(b).into_iter().enumerate() {
+                    if let Some((_, handle)) = bar.filter(|b| within(b.0)) {
+                        return Some((n, i == 1, within(handle)));
+                    }
+                }
+            }
+            cur = self.dom.up(n);
+        }
+        None
+    }
+
+    /// The handle of a bar is held, and the pointer moved.
+    fn drag_bar(&mut self, net: &mut Net, fonts: &mut Fonts, x: f32, y: f32) -> bool {
+        let Some(h) = self.input.bar else { return false };
+        let Some(b) = self.box_in(h.node) else { return true };
+        let mut at = b.port.map_or((0.0, 0.0), |p| p.at);
+        let to = crate::scroll::dragged(b, h.down, h.at, if h.down { y } else { x } - h.from);
+        if h.down { at.1 = to } else { at.0 = to }
+        self.scroll_part(net, fonts, h.node, at);
+        true
+    }
+
+    /// A press on a bar takes hold of its handle, or goes on by a page.
+    fn press_bar(&mut self, net: &mut Net, fonts: &mut Fonts, x: f32, y: f32) -> bool {
+        let Some((node, down, handle)) = self.bar_at(x, y) else { return false };
+        let Some((port, room, bar)) = self.box_in(node).and_then(|b| Some((b.port?, crate::scroll::room(b), crate::scroll::bars(b)[down as usize]?))) else { return false };
+        let (at, from) = if down { (port.at.1, y) } else { (port.at.0, x) };
+        if handle {
+            self.input.bar = Some(Held { node, down, at, from });
+            return true;
+        }
+        let (_, place) = self.find(x, y).unwrap_or((node, (x, y)));
+        let back = if down { place.1 < bar.1 .1 } else { place.0 < bar.1 .0 };
+        let page = 0.9 * if back { -1.0 } else { 1.0 };
+        let to = if down { (port.at.0, port.at.1 + page * room.1) } else { (port.at.0 + page * room.0, port.at.1) };
+        self.scroll_part(net, fonts, node, to);
+        true
     }
 
     /// Draw the open list over the page.

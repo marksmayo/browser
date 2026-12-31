@@ -7,7 +7,7 @@ use crate::font::Fonts;
 use crate::layout::Image;
 use crate::map::HashMap;
 use crate::style::{Style, StyleTree};
-use crate::svg::{bounds_of, has_stroke, is_svg, outline, own_matrix, pen, root, standing, style, walk, Cx, Mode, Probed, Rect};
+use crate::svg::{bounds_of, is_svg, outline, own_matrix, pen, root, standing, style, walk, Cx, Mode, Probed, Rect};
 use crate::vector::{cover, length, point_at, stroke, Mat, Pt, Source, Tile};
 use std::rc::Rc;
 
@@ -53,7 +53,7 @@ fn inside(polys: &[Vec<Pt>], evenodd: bool, x: f32, y: f32) -> bool {
 /// Answer a script's question about an element of the drawing `top`, whose box on the page is
 /// `place` (left, top, right, bottom). The answers are numbers:
 /// `bbox` x, y, width, height in the element's own units; `ctm` and `screen` a matrix, to its
-/// viewport and to the page; `rect` left, top, right, bottom on the page; `length`; `point` x, y
+/// viewport and to the page; `view` the width and height of its viewport and its font size; `rect` left, top, right, bottom on the page; `length`; `point` x, y
 /// at `a` along; `fill` and `stroke` whether (a, b) is inside; `text` the length of its text;
 /// `chars` how many characters; `sub` the length of `b` characters from `a`; `char` the start,
 /// end, cell and turn of character `a`; `charAt` the character at (a, b); `hit` the element of
@@ -110,6 +110,7 @@ pub fn ask(dom: &Dom, styles: &StyleTree, fonts: &mut Fonts, top: NodeId, node: 
         }
     };
     cx.view = at.view;
+    cx.zoom = at.m.scale();
     let bbox = |cx: &mut Cx| -> Option<Rect> {
         if subject != top {
             return bounds_of(cx, subject, &at.parent, copied);
@@ -128,17 +129,15 @@ pub fn ask(dom: &Dom, styles: &StyleTree, fonts: &mut Fonts, top: NodeId, node: 
             let r = bbox(&mut cx).unwrap_or((0.0, 0.0, 0.0, 0.0));
             vec![r.0 as f64, r.1 as f64, r.2 as f64, r.3 as f64]
         }
+        // What percentages of lengths are of, and the size of the letters.
+        "view" => vec![at.view.0 as f64, at.view.1 as f64, st.font_size as f64],
         "ctm" => matrix(at.port.inverse()?.then(&at.m)),
         "screen" => matrix(onto_page),
         // What is not drawn where it stands has no place on the page.
         "rect" if copied => return None,
         "rect" => {
-            let mut r = bbox(&mut cx)?;
-            // What is stroked reaches half the stroke's width further.
-            if has_stroke(&st) && e.tag != "svg" && e.tag != "g" {
-                let by = st.stroke_width / 2.0;
-                r = (r.0 - by, r.1 - by, r.2 + by * 2.0, r.3 + by * 2.0);
-            }
+            // The stroke does not count, as it does not in other browsers.
+            let r = bbox(&mut cx)?;
             let pts = [(r.0, r.1), (r.0 + r.2, r.1), (r.0 + r.2, r.1 + r.3), (r.0, r.1 + r.3)].map(|p| onto_page.apply(p));
             let (x0, x1) = (pts.iter().map(|p| p.0).fold(f32::MAX, f32::min), pts.iter().map(|p| p.0).fold(f32::MIN, f32::max));
             let (y0, y1) = (pts.iter().map(|p| p.1).fold(f32::MAX, f32::min), pts.iter().map(|p| p.1).fold(f32::MIN, f32::max));
@@ -160,7 +159,7 @@ pub fn ask(dom: &Dom, styles: &StyleTree, fonts: &mut Fonts, top: NodeId, node: 
             }
         }
         _ if texty => {
-            let laid = crate::svgtext::layout(&mut cx, subject, &st, copied, 1.0);
+            let laid = crate::svgtext::layout(&mut cx, subject, &st, copied, at.m.scale());
             // The characters of the part asked about.
             let mine: Vec<usize> = laid.runs.iter().filter(|r| dom.holds(node, Some(r.node))).flat_map(|r| r.range.0..r.range.1).collect();
             let sum = |of: &[usize]| of.iter().map(|&i| laid.chars[i].advance as f64).sum::<f64>();
@@ -216,7 +215,7 @@ pub(crate) fn foreign(cx: &mut Cx, node: NodeId, r: Rect, m: Mat, alpha: f32, st
     let mut canvas = crate::paint::Canvas::transparent(pw, ph);
     canvas.scale = k;
     let frames = HashMap::default();
-    let mut painter = crate::paint::Painter { canvas: &mut canvas, fonts: cx.fonts, images: &|_| None, frames: &frames, ox: 0.0, oy: 0.0, scroll: 0.0, now: 0.0, in_fixed: false, clipping: false, shadowed: None, in_sticky: false, canvas_from: None, fading: false, grouping: false, stencil: false };
+    let mut painter = crate::paint::Painter { canvas: &mut canvas, fonts: cx.fonts, images: &|_| None, is_body: &|_| false, frames: &frames, ox: 0.0, oy: 0.0, scroll: 0.0, now: 0.0, in_fixed: false, clipping: false, shadowed: None, canvas_from: None, fading: false, grouping: false, stencil: false };
     painter.paint(&boxes);
     // The canvas holds colours multiplied by their alpha; a picture holds them plain.
     let mut rgba = Vec::with_capacity(pw * ph * 4);

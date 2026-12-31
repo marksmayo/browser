@@ -144,6 +144,10 @@ pub(crate) struct Cx<'a> {
     pub anims: Option<Rc<HashMap<NodeId, Rc<[NodeId]>>>>,
     /// The matrix of the nearest viewport, before its view box is fitted.
     pub port: Mat,
+    /// How many pixels a unit is where the element at hand stands: letters are measured by whole pixels.
+    pub zoom: f32,
+    /// What the line whose markers are being drawn is filled and stroked with.
+    context: [Option<Source>; 2],
 }
 
 /// Where an element stands in its drawing.
@@ -214,7 +218,7 @@ pub(crate) fn href(e: &Element) -> &str {
 
 impl<'a> Cx<'a> {
     pub(crate) fn new(dom: &'a Dom, styles: &'a StyleTree, fonts: &'a mut Fonts, size: (usize, usize), mode: Mode) -> Cx<'a> {
-        Cx { dom, styles, fonts, view: (0.0, 0.0), out: Raster::new(size.0, size.1), clip: None, dirty: NOWHERE, layers: 0, spare: Vec::new(), mode, density: 1.0, ids: HashMap::default(), pictures: None, using: Vec::new(), hit: None, bounds: None, now: None, nest: 0, probe: None, probed: None, anims: None, port: Mat::ID }
+        Cx { dom, styles, fonts, view: (0.0, 0.0), out: Raster::new(size.0, size.1), clip: None, dirty: NOWHERE, layers: 0, spare: Vec::new(), mode, density: 1.0, ids: HashMap::default(), pictures: None, using: Vec::new(), hit: None, bounds: None, now: None, nest: 0, probe: None, probed: None, anims: None, port: Mat::ID, zoom: 1.0, context: [None, None] }
     }
 
     pub(crate) fn by_id(&mut self, id: &str) -> Option<NodeId> {
@@ -550,6 +554,9 @@ fn server(cx: &mut Cx, id: &str, area: Rect, m: Mat, depth: usize) -> Option<Opt
 fn source(cx: &mut Cx, st: &Style, of_stroke: bool, area: Rect, m: Mat, depth: usize) -> Option<Source> {
     let (color, id) = if of_stroke { (st.stroke, &st.servers[1]) } else { (st.fill, &st.servers[0]) };
     if let Some(id) = id {
+        if let Some(i) = crate::svgcss::CONTEXT.iter().position(|c| *c == &**id) {
+            return cx.context[i].clone();
+        }
         if let Some(found) = server(cx, id, area, m, depth) {
             return found;
         }
@@ -684,6 +691,7 @@ pub(crate) fn walk(cx: &mut Cx, node: NodeId, m: Mat, parent: &Rc<Style>, copied
     if cx.mode == Mode::Bounds {
         return draw_element(cx, node, m, 1.0, &st, copied, depth);
     }
+    cx.zoom = m.scale();
     let drawing = cx.mode == Mode::Draw;
     let opacity = if drawing { st.opacity.clamp(0.0, 1.0) } else { 1.0 };
     if drawing && opacity <= 0.003 {
@@ -908,7 +916,7 @@ fn draw_element(cx: &mut Cx, node: NodeId, m: Mat, alpha: f32, st: &Rc<Style>, c
             cx.using.pop();
         }
         "text" => {
-            let laid = crate::svgtext::layout(cx, node, st, copied, scale);
+            let laid = crate::svgtext::layout(cx, node, st, copied, if cx.mode == Mode::Bounds { cx.zoom } else { scale });
             let area = laid.bounds();
             for r in &laid.runs {
                 match cx.mode {
@@ -916,6 +924,18 @@ fn draw_element(cx: &mut Cx, node: NodeId, m: Mat, alpha: f32, st: &Rc<Style>, c
                     // The outlines of letters are filled by the plain rule, whatever shapes are.
                     _ if r.style.fill_evenodd => draw_shape(cx, r.node, &r.contours, None, m, alpha * r.alpha, &Style { fill_evenodd: false, ..(*r.style).clone() }, false, area, depth),
                     _ => draw_shape(cx, r.node, &r.contours, None, m, alpha * r.alpha, &r.style, false, area, depth),
+                }
+                for (p, to) in &r.pics {
+                    if !matches!(cx.mode, Mode::Draw | Mode::Clip) || r.style.visibility != Visibility::Visible {
+                        break;
+                    }
+                    let Some((img, own)) = cx.fonts.pic(p, scale, r.style.color) else { continue };
+                    let (w, h) = (img.w as f32, img.h as f32);
+                    let at = m.then(to).then(&own);
+                    if let Some(t) = Tile::new(img, at, (false, false), true) {
+                        let whole = [(0.0, 0.0), (w, 0.0), (w, h), (0.0, h)].map(|p| at.apply(p)).to_vec();
+                        cx.paint(&[whole], false, &Source::Tile(t), alpha * r.alpha * r.style.svg.fill_opacity);
+                    }
                 }
             }
         }
@@ -1094,7 +1114,10 @@ fn draw_shape(cx: &mut Cx, node: NodeId, contours: &Contours, marks: Option<&[Co
             }
             2 => {
                 if let Some(marks) = marks {
+                    let paints = [source(cx, st, false, area, m, depth), source(cx, st, true, area, m, depth)];
+                    let outer = std::mem::replace(&mut cx.context, paints);
                     draw_markers(cx, marks, m, st, depth);
+                    cx.context = outer;
                 }
             }
             _ => {}
@@ -1195,6 +1218,16 @@ pub(crate) fn view_matrix(e: &Element, w: f32, h: f32) -> Mat {
         return Mat { e: -x, f: -y, ..Mat::ID };
     }
     fitted(e.attr("preserveAspectRatio").or(e.attr("preserveaspectratio")).unwrap_or(""), (x, y, vw, vh), w, h)
+}
+
+/// The size of a drawing in a room of this size, which it fills where it does not say otherwise.
+pub fn size_in(e: &Element, vw: f32, vh: f32) -> (f32, f32) {
+    let side = |name: &str, room: f32| match e.attr(name).map(str::trim) {
+        Some(v) if v.ends_with('%') => v.trim_end_matches('%').trim().parse::<f32>().map_or(room, |p| room * p / 100.0),
+        Some(v) => length(Some(v), 0.0, 16.0).filter(|v| *v > 0.0).unwrap_or(room),
+        None => room,
+    };
+    (side("width", vw), side("height", vh))
 }
 
 /// The size the element asks for in CSS pixels: its `width` and `height`, else its view box.

@@ -13,6 +13,8 @@ import sys
 from pathlib import Path
 from urllib.parse import quote
 
+import podium
+
 ROOT = Path(__file__).resolve().parent.parent
 REPO = "https://github.com/marksmayo/browser"
 START, END = "<!-- badges:start -->", "<!-- badges:end -->"
@@ -26,7 +28,6 @@ LANGUAGES = {
 }
 
 
-OTHERS = ("chrome", "firefox", "edge", "safari", "opera")
 # The suites that measure the JavaScript engine alone; the rest measure the rendering engine, or both together.
 SCRIPT = ("jetstream", "octane", "kraken", "ares6")
 # Tests that count the milliseconds.
@@ -73,8 +74,19 @@ def load(name):
         return {}
 
 
+def alike(test, row):
+    """The browsers whose results in a test can be ranked together: all, but for tests of speed those of one machine."""
+    return [b for b in podium.BROWSERS if row.get(b) is not None and not (test in podium.TIMED and b in row["apart"])]
+
+
+def placed(test, row):
+    """Our place in the table of a test."""
+    return podium.rank({b: row[b] for b in alike(test, row)}, test not in LOWER)["ours"]
+
+
 def main():
-    conf = load("conformance.json")
+    conf = podium.load_conformance()
+    table = lambda test: "#" + podium.anchor(test)
     state = [
         f"[![CI]({REPO}/actions/workflows/ci.yml/badge.svg)]({REPO}/actions/workflows/ci.yml)",
         "[![CodSpeed](https://img.shields.io/endpoint?url=https://codspeed.io/badge.json)](https://app.codspeed.io/marksmayo/browser?utm_source=badge)",
@@ -88,25 +100,24 @@ def main():
         if score is not None:
             # The same line as the podium: what is left are differences in font smoothing.
             ok = score >= 95.0
-            gliss.append(badge(name, "pass" if ok else "fail", "brightgreen" if ok else "red", "#podium"))
+            gliss.append(badge(name, "pass" if ok else "fail", "brightgreen" if ok else "red", table(key)))
     for key, name, most in (("acid3", "Acid3", 100), ("html5test", "HTML5test", 555)):
         score = conf.get(key, {}).get("ours")
         if score is not None:
-            share = score / most
-            gliss.append(badge(name, f"{score}/{most}", grade(share), "#podium"))
+            gliss.append(badge(name, f"#{placed(key, conf[key])}, {score}/{most}", grade(score / most), table(key)))
     # The rest have no full mark, so the colour says how close it is to the best of the other browsers.
     for key, name in SUITES.items():
         row = conf.get(key, {})
         tests = script if key in SCRIPT else gliss
         score = row.get("ours")
-        others = [row[b] for b in OTHERS if row.get(b)]
+        others = [row[b] for b in alike(key, row) if b != "ours" and row[b]] if row else []
         if score is None or not others:
-            tests.append(badge(name, "no result yet" if not row else "does not finish yet", "lightgrey", "#podium"))
+            tests.append(badge(name, "no result yet" if not row else "does not finish yet", "lightgrey", table(key) if others else "#podium"))
             continue
         best = min(others) if key in LOWER else max(others)
         share = (best / score if score else 0) if key in LOWER else score / best
         unit = "%" if key == "css3test" else " ms" if key in LOWER else ""
-        tests.append(badge(name, f"{score:,}{unit} (best: {best:,}{unit})", grade(share), "#podium"))
+        tests.append(badge(name, f"#{placed(key, row)}, {score:,}{unit} (best: {best:,}{unit})", grade(share), table(key)))
     zoo = load("zoo.json")
     if zoo:
         brio, best = zoo["brio"], max(e["score"] for e in zoo["engines"])
@@ -121,7 +132,7 @@ def main():
         state.append(badge("coverage", f"{share:.0f}%", "brightgreen" if share >= 90 else "yellowgreen" if share >= 70 else "yellow" if share >= 40 else "orange", "#results"))
     sizes = [r["browsers"]["ours"]["install_bytes"] for r in map(load, ("bench-windows.json", "bench-linux.json", "bench-darwin.json")) if r.get("browsers", {}).get("ours")]
     if sizes:
-        state.append(badge("install size", f"{sum(sizes) / len(sizes) / 1048576:.1f} MB", "informational", "#podium"))
+        state.append(badge("install size", f"{sum(sizes) / len(sizes) / 1048576:.1f} MB", "informational", table("size")))
     count = lines_of_code()
     code = [badge("lines of code", f"{sum(count.values()):,}", "informational", REPO)]
     for ext, n in sorted(count.items(), key=lambda x: -x[1]):

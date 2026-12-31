@@ -40,6 +40,7 @@ struct State {
     size: f32,
     weight: u16,
     italic: bool,
+    look: Rc<crate::look::Look>,
     align: u8,
     baseline: u8,
     spacing: f32,
@@ -62,6 +63,7 @@ impl State {
             size: 10.0,
             weight: 400,
             italic: false,
+            look: Rc::default(),
             align: 0,
             baseline: 0,
             spacing: 0.0,
@@ -407,10 +409,10 @@ impl Surface {
     }
 
     /// The outlines of a line of text around (0, 0), as its alignment has it, and how wide it is.
-    fn letters(&self, fonts: &mut Fonts, text: &str) -> (Vec<(Vec<Pt>, bool)>, f32, f32, (f32, f32)) {
+    fn letters(&self, fonts: &mut Fonts, text: &str) -> (Vec<(Vec<Pt>, bool)>, Vec<crate::font::Pic>, f32, f32, (f32, f32)) {
         let st = &self.st;
         let text: String = text.chars().map(|c| if c.is_ascii_whitespace() { ' ' } else { c }).collect();
-        let stack = fonts.resolve(&st.families, st.weight, st.italic);
+        let stack = fonts.resolve_as(&st.families, st.weight, st.italic, &st.look, st.spacing != 0.0);
         let face = fonts.face(stack);
         let (up, down) = (face.ascent * st.size, face.descent * st.size);
         let drop = match st.baseline {
@@ -420,15 +422,16 @@ impl Surface {
             4 | 5 => -down,
             _ => 0.0,
         };
-        let mut out = Vec::new();
-        let w = fonts.shape(stack, st.size, &text, (0.0, drop), st.spacing, st.m.scale(), &mut out);
+        let (mut out, mut pics) = (Vec::new(), Vec::new());
+        let w = fonts.shape(stack, st.size, &text, (0.0, drop), st.spacing, st.m.scale(), &mut out, &mut pics);
         let left = match st.align {
             1 => w,
             2 => w / 2.0,
             _ => 0.0,
         };
         out.iter_mut().flat_map(|c| &mut c.0).for_each(|p| p.0 -= left);
-        (out, w, left, (up - drop, down + drop))
+        pics.iter_mut().for_each(|p| p.at.0 -= left);
+        (out, pics, w, left, (up - drop, down + drop))
     }
 }
 
@@ -652,7 +655,7 @@ pub fn say(key: u64, code: u32, text: &str, n: &[f64], fonts: &mut Fonts) -> Opt
                     return None;
                 }
                 let mut st = s.st.clone();
-                (st.weight, st.italic) = (400, false);
+                (st.weight, st.italic, st.look) = (400, false, Rc::default());
                 for (p, v) in found {
                     match (p, v) {
                         (Prop::FontSize, Val::FontSize(crate::css::FontSize::Len(l))) => {
@@ -671,6 +674,7 @@ pub fn say(key: u64, code: u32, text: &str, n: &[f64], fonts: &mut Fonts) -> Opt
                             }
                         }
                         (Prop::FontStyle, Val::Bool(b)) => st.italic = b,
+                        (Prop::FontVariantCaps, Val::Words(w)) if w != 0 => Rc::make_mut(&mut st.look).sets[1] = w,
                         (Prop::FontFamily, Val::Families(f)) => st.families = f.to_vec(),
                         (_, Val::Inherit | Val::Initial) => return None,
                         _ => {}
@@ -684,7 +688,8 @@ pub fn say(key: u64, code: u32, text: &str, n: &[f64], fonts: &mut Fonts) -> Opt
                     700 => "bold ".into(),
                     w => format!("{w} "),
                 };
-                return Some(format!("{}{weight}{}px {}", if st.italic { "italic " } else { "" }, st.size, names.join(", ")));
+                let caps = if st.look.sets[1] == 1 { "small-caps " } else { "" };
+                return Some(format!("{}{caps}{weight}{}px {}", if st.italic { "italic " } else { "" }, st.size, names.join(", ")));
             }
             // Text runs from left to right.
             7 => s.st.align = [0, 1, 2, 0, 1][place(&["left", "right", "center", "start", "end"])?],
@@ -710,10 +715,12 @@ pub fn say(key: u64, code: u32, text: &str, n: &[f64], fonts: &mut Fonts) -> Opt
                 s.st.ink[n[0] as usize & 1] = Ink::Ramp(along, stops);
             }
             12..=14 => {
-                let (mut lines, w, left, (up, down)) = s.letters(fonts, text);
+                let (mut lines, pics, w, left, (up, down)) = s.letters(fonts, text);
                 if code == 14 {
                     let (mut x0, mut y0, mut x1, mut y1) = (0.0f32, 0.0f32, 0.0f32, 0.0f32);
-                    for (i, p) in lines.iter().flat_map(|c| &c.0).enumerate() {
+                    let boxes = pics.iter().filter_map(|p| fonts.pic(p, 1.0, Color::BLACK)).flat_map(|(i, m)| [(0.0, 0.0), (i.w as f32, i.h as f32)].map(|p| m.apply(p)));
+                    let ends: Vec<Pt> = boxes.collect();
+                    for (i, p) in lines.iter().flat_map(|c| &c.0).chain(&ends).enumerate() {
                         if i == 0 {
                             (x0, y0, x1, y1) = (p.0, p.1, p.0, p.1);
                         }
@@ -741,6 +748,16 @@ pub fn say(key: u64, code: u32, text: &str, n: &[f64], fonts: &mut Fonts) -> Opt
                         CHANGED.with(|c| c.set(true));
                     }
                     s.put(&polys, false, &src);
+                    // Glyphs in colours of their own are drawn as they are, whether filled or stroked.
+                    let ink = if let Source::Color(c) = src { c } else { Color::BLACK };
+                    for p in &pics {
+                        let m = s.st.m.then(&at);
+                        let Some((img, to)) = fonts.pic(p, m.scale(), ink) else { continue };
+                        let (w, h, m) = (img.w as f32, img.h as f32, m.then(&to));
+                        if let Some(t) = Tile::new(img, m, (false, false), true) {
+                            s.put(&[[(0.0, 0.0), (w, 0.0), (w, h), (0.0, h)].map(|p| m.apply(p)).to_vec()], false, &Source::Tile(t));
+                        }
+                    }
                 }
             }
             15 => {

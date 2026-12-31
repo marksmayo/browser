@@ -1,8 +1,7 @@
 //! The animation elements of SVG: `<animate>`, `<set>`, `<animateTransform>` and `<animateMotion>`
 //! (SVG Animations 2). The common cases are here: values from `from`, `to`, `by` or `values`,
 //! spread by `keyTimes` and `keySplines`; a time to begin, given as an offset or after another
-//! animation; a duration, a count of repeats, and `fill="freeze"`. Animations that begin on an
-//! event (a click, say) never begin.
+//! animation, or on an event; a duration, a count of repeats, and `fill="freeze"`.
 
 use crate::css::{Prop, Val};
 use crate::dom::{Dom, Element, NodeData, NodeId};
@@ -34,8 +33,8 @@ fn moves(tag: &str) -> bool {
 pub fn frame(dom: &Dom, now_ms: f64) -> Option<(bool, std::time::Duration)> {
     let at = now_ms / 1000.0;
     // Still to begin, or under way, or just over: what has ended is drawn once more as it ended.
-    let alive = dom.nodes.iter().any(|n| match &n.data {
-        NodeData::Element(e) if e.ns.is_some() && moves(&e.tag) => timing(dom, e, 0).is_some_and(|(begin, _, active)| at <= begin + active + 0.2),
+    let alive = dom.nodes.iter().enumerate().any(|(i, n)| match &n.data {
+        NodeData::Element(e) if e.ns.is_some() && moves(&e.tag) => timing(dom, i, 0).is_some_and(|(begin, _, active)| at <= begin + active + 0.2),
         _ => false,
     });
     if !alive {
@@ -77,9 +76,60 @@ fn clock(s: &str) -> Option<f64> {
     num.trim().parse::<f64>().ok().map(|v| sign * v * by)
 }
 
+/// A script's questions to an animation element, and what it tells it: `time` is the clock, `timing`
+/// when it begins and how long it takes, `begin` and `end` make it do so `by` seconds from now.
+pub fn ask(dom: &mut Dom, n: NodeId, what: &str, by: f64) -> Option<Vec<f64>> {
+    match what {
+        "time" => return Some(vec![now()]),
+        "timing" => return timing(dom, n, 0).map(|t| vec![t.0, t.1]),
+        "begin" => dom.begun.insert(n, (now() + by, f64::INFINITY)),
+        _ => {
+            let from = timing(dom, n, 0)?.0;
+            dom.begun.insert(n, (from, now() + by))
+        }
+    };
+    None
+}
+
+/// Something happened to an element: what waits for that begins.
+pub fn happened(dom: &mut Dom, n: NodeId, event: &str) {
+    let mut begun = Vec::new();
+    for (a, node) in dom.nodes.iter().enumerate() {
+        let NodeData::Element(e) = &node.data else { continue };
+        if e.ns.is_none() || !moves(&e.tag) {
+            continue;
+        }
+        for one in e.attr("begin").unwrap_or("").split(';').map(str::trim) {
+            let (name, offset) = match one.find(['+', '-']) {
+                Some(i) => (one[..i].trim(), clock(&one[i..]).unwrap_or(0.0)),
+                None => (one, 0.0),
+            };
+            // `click`: on what it works on; `id.click`: on the element with that id.
+            let on = match name.rsplit_once('.') {
+                Some((id, e)) if e == event => find_id(dom, id),
+                None if name == event => target(dom, a, e),
+                _ => continue,
+            };
+            if on.is_some_and(|on| dom.holds(on, Some(n))) {
+                begun.push((a, (now() + offset, f64::INFINITY)));
+            }
+        }
+    }
+    dom.begun.extend(begun);
+}
+
+/// The element an animation works on.
+fn target(dom: &Dom, n: NodeId, e: &Element) -> Option<NodeId> {
+    match local(href(e)) {
+        Some(id) => find_id(dom, id),
+        None => dom.up(n),
+    }
+}
+
 /// When an animation begins, how long one run of it takes and how long it is active, in seconds.
 /// Nothing if it never begins by itself.
-fn timing(dom: &Dom, e: &Element, depth: usize) -> Option<(f64, f64, f64)> {
+fn timing(dom: &Dom, n: NodeId, depth: usize) -> Option<(f64, f64, f64)> {
+    let e = dom.element(n)?;
     let dur = e.attr("dur").and_then(clock).filter(|d| *d > 0.0).unwrap_or(f64::INFINITY);
     let mut active = match (e.attr("repeatCount").map(str::trim), e.attr("repeatDur").map(str::trim)) {
         (Some("indefinite"), _) | (_, Some("indefinite")) => f64::INFINITY,
@@ -92,8 +142,10 @@ fn timing(dom: &Dom, e: &Element, depth: usize) -> Option<(f64, f64, f64)> {
             }
         }
     };
-    // The first of the times given that can be told beforehand.
+    // The time something began it, or the first of the times given that can be told beforehand.
+    let told = dom.begun.get(&n);
     let begin = match e.attr("begin") {
+        _ if told.is_some() => told.map_or(0.0, |t| t.0),
         None => 0.0,
         Some(list) => list.split(';').find_map(|one| {
             let one = one.trim();
@@ -109,7 +161,7 @@ fn timing(dom: &Dom, e: &Element, depth: usize) -> Option<(f64, f64, f64)> {
             if depth > 8 || !matches!(edge, "begin" | "end") {
                 return None;
             }
-            let other = find_id(dom, id.trim()).and_then(|n| dom.element(n)).filter(|o| moves(&o.tag))?;
+            let other = find_id(dom, id.trim()).filter(|&n| moves(dom.tag(n)))?;
             let (b, _, a) = timing(dom, other, depth + 1)?;
             Some(if edge == "begin" { b } else { b + a } + offset)
         })?,
@@ -117,12 +169,15 @@ fn timing(dom: &Dom, e: &Element, depth: usize) -> Option<(f64, f64, f64)> {
     if let Some(end) = e.attr("end").and_then(clock) {
         active = active.min((end - begin).max(0.0));
     }
+    if let Some((_, end)) = told {
+        active = active.min((end - begin).max(0.0));
+    }
     Some((begin, dur, active))
 }
 
 /// How far through one run an animation is at a time, from 0 to 1, if it has any effect then.
-fn progress(dom: &Dom, e: &Element, now: f64) -> Option<f64> {
-    let (begin, dur, active) = timing(dom, e, 0)?;
+fn progress(dom: &Dom, n: NodeId, e: &Element, now: f64) -> Option<f64> {
+    let (begin, dur, active) = timing(dom, n, 0)?;
     let t = now - begin;
     if t < 0.0 {
         return None;
@@ -328,11 +383,7 @@ fn index(dom: &Dom) -> HashMap<NodeId, Vec<NodeId>> {
         if !(e.ns.is_some() && moves(&e.tag) && is_svg(e)) {
             continue;
         }
-        let target = match local(href(e)) {
-            Some(id) => find_id(dom, id),
-            None => dom.up(n),
-        };
-        if let Some(t) = target {
+        if let Some(t) = target(dom, n, e) {
             out.entry(t).or_default().push(n);
         }
     }
@@ -356,7 +407,7 @@ pub(crate) fn attr<'a>(cx: &mut Cx, node: NodeId, e: &'a Element, name: &str) ->
     let mut got: Option<String> = None;
     for &a in list.iter() {
         let Some(ae) = dom.element(a) else { continue };
-        let Some(p) = progress(dom, ae, now) else { continue };
+        let Some(p) = progress(dom, a, ae, now) else { continue };
         if name == "transform" {
             if ae.tag != "animateTransform" {
                 continue;
@@ -386,7 +437,7 @@ pub(crate) fn styled(cx: &mut Cx, node: NodeId, e: &Element, parent: &Style) -> 
     for &a in list.iter() {
         let Some(ae) = dom.element(a).filter(|ae| matches!(ae.tag.as_str(), "animate" | "set")) else { continue };
         let Some(name) = ae.attr("attributeName").map(str::trim) else { continue };
-        let Some(p) = progress(dom, ae, now) else { continue };
+        let Some(p) = progress(dom, a, ae, now) else { continue };
         if let Some(v) = value(ae, name, e.attr(name), p) {
             crate::svgcss::hint(name, &v, &mut more);
         }
@@ -404,7 +455,7 @@ pub(crate) fn motion(cx: &mut Cx, node: NodeId) -> Mat {
     let mut m = Mat::ID;
     for &a in list.iter() {
         let Some(ae) = dom.element(a).filter(|ae| ae.tag == "animateMotion") else { continue };
-        let Some(p) = progress(dom, ae, now) else { continue };
+        let Some(p) = progress(dom, a, ae, now) else { continue };
         // Along a path: its own, or one that an `<mpath>` inside it names.
         let named = dom.nodes[a].children.iter().filter_map(|&c| dom.element(c)).find(|c| c.tag == "mpath").and_then(|mp| local(href(mp))).and_then(|id| find_id(dom, id)).and_then(|n| dom.element(n)).and_then(|pe| pe.attr("d"));
         let (at, angle) = match named.or(ae.attr("path")) {

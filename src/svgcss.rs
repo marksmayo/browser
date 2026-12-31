@@ -80,6 +80,9 @@ pub enum V {
     Touch(Touch, bool),
 }
 
+/// What stands for `context-fill` and `context-stroke` where the ids of paints are kept: no element has such an id.
+pub const CONTEXT: [&str; 2] = [" context-fill", " context-stroke"];
+
 /// What shapes and text take from the elements around them.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Drawn {
@@ -262,6 +265,11 @@ pub fn parse(name: &str, v: &[&Tok], out: &mut Vec<(Prop, Val)>) -> Option<bool>
         _ => false,
     };
     Some(match name {
+        // In a marker: what the line that carries it is painted with.
+        "fill" | "stroke" if single && matches!(k, "context-fill" | "context-stroke") => {
+            out.push((if name == "fill" { P::Fill } else { P::Stroke }, Val::Svg(V::Paint(if k == "context-fill" { CONTEXT[0] } else { CONTEXT[1] }.into(), Some(Color::TRANSPARENT)))));
+            true
+        }
         // A paint with something to fall back on: `url(#a) red`.
         "fill" | "stroke" if v.len() == 2 => {
             let (Some(id), p) = (target(v[0]), if name == "fill" { P::Fill } else { P::Stroke }) else { return Some(false) };
@@ -601,7 +609,7 @@ fn length_text(s: Size) -> String {
         Size::Px(v) => format!("{}px", number(v)),
         Size::Pct(v) => format!("{}%", number(v)),
         Size::Calc(px, pct) => format!("calc({}% + {}px)", number(pct), number(px)),
-        Size::Auto => "auto".to_string(),
+        _ => "auto".to_string(),
     }
 }
 
@@ -610,7 +618,7 @@ fn color_text(c: Color) -> String {
 }
 
 fn url_text(u: &Option<Rc<str>>) -> String {
-    u.as_ref().map_or("none".to_string(), |id| format!("url(\"#{id}\")"))
+    u.as_ref().map_or("none".to_string(), |id| if id.starts_with(' ') { id.trim().to_string() } else { format!("url(\"#{id}\")") })
 }
 
 /// What `getComputedStyle` says of one of these properties.

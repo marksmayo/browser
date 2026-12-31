@@ -53,11 +53,12 @@ jobs:
           python bench/gen_pages.py
           python bench/run.py --runs 5 --mem-runs 3
           cp bench/results/bench-*.json results/
-      # Chrome is there for the picture that the Acid tests are compared with.
+      # Ours too: the suites that depend on the speed of the machine have a table for the Mac alone.
+      # Chrome is also there for the picture that the Acid tests are compared with.
       - name: Conformance
         continue-on-error: true
         run: |
-          python conformance/run.py --without-ours --refs chrome,safari,opera
+          python conformance/run.py --refs chrome,safari,opera
           cp conformance/results/conformance.json results/conformance-mac.json
       - name: Popular sites
         continue-on-error: true

@@ -219,11 +219,16 @@ def screen():
     if not shutil.which("Xvfb"):
         return None
     # A machine without a screen is given one.
-    display = subprocess.Popen(["Xvfb", ":97", "-screen", "0", "1600x1200x24", "-nolisten", "tcp"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    time.sleep(1.0)
     env["DISPLAY"] = ":97"
     env.pop("WAYLAND_DISPLAY", None)
-    return env, display
+    return env, lit()
+
+
+def lit():
+    """A screen of the machine's own making."""
+    display = subprocess.Popen(["Xvfb", ":97", "-screen", "0", "1600x1200x24", "-nolisten", "tcp"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    time.sleep(1.0)
+    return display
 
 
 def window_command(name, exe, profile):
@@ -305,8 +310,17 @@ def startup(browsers, workdir, runs):
     try:
         for name, exe in browsers.items():
             try:
-                # Once to warm the file cache, as for the pages.
+                if display and display.poll() is not None:
+                    # The screen went away with the browser before: another is put up.
+                    print("startup: the screen was gone and is put up again", flush=True)
+                    display = lit()
+                # Once to warm the file cache, as for the pages; and once more if no window came, which a
+                # browser's first run on a machine may be too slow or too busy for.
                 first = start_once(name, exe, workdir, env)
+                if first is None:
+                    if display and display.poll() is not None:
+                        display = lit()
+                    first = start_once(name, exe, workdir, env)
                 # One that shows no window the first time is not waited for again and again.
                 times = [start_once(name, exe, workdir, env) for _ in range(runs)] if first is not None else []
             except Exception as e:

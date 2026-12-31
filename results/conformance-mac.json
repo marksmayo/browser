@@ -1,11 +1,11 @@
 {
   "acid1": {
-    "ours": 0.0,
+    "ours": 99.14,
     "chrome": 100.0,
-    "safari": 99.58,
+    "safari": 17.32,
     "opera": 100.0,
     "versions": {
-      "ours": null,
+      "ours": "Swish 0.1.0 (5515053)",
       "chrome": "Chrome 159.0.8154.59",
       "safari": "Safari 27.2",
       "opera": "Opera 142.0.0.0"
@@ -13,12 +13,12 @@
     "date": "2026-12-31"
   },
   "acid2": {
-    "ours": 0.0,
+    "ours": 99.95,
     "chrome": 100.0,
-    "safari": 99.98,
+    "safari": 98.28,
     "opera": 100.0,
     "versions": {
-      "ours": null,
+      "ours": "Swish 0.1.0 (5515053)",
       "chrome": "Chrome 159.0.8154.59",
       "safari": "Safari 27.2",
       "opera": "Opera 142.0.0.0"
@@ -26,12 +26,12 @@
     "date": "2026-12-31"
   },
   "acid3": {
-    "ours": null,
+    "ours": 99,
     "chrome": 96,
     "safari": 96,
     "opera": 96,
     "versions": {
-      "ours": null,
+      "ours": "Swish 0.1.0 (5515053)",
       "chrome": "Chrome 159.0.8154.59",
       "safari": "Safari 27.2",
       "opera": "Opera 142.0.0.0"
@@ -39,12 +39,12 @@
     "date": "2026-12-31"
   },
   "html5test": {
-    "ours": null,
-    "chrome": 523,
-    "safari": 520,
-    "opera": 523,
+    "ours": 342,
+    "chrome": 521,
+    "safari": 515,
+    "opera": 521,
     "versions": {
-      "ours": null,
+      "ours": "Swish 0.1.0 (5515053)",
       "chrome": "Chrome 159.0.8154.59",
       "safari": "Safari 27.2",
       "opera": "Opera 142.0.0.0"
@@ -52,12 +52,12 @@
     "date": "2026-12-31"
   },
   "css3test": {
-    "ours": null,
+    "ours": 38,
     "chrome": 73,
     "safari": 68,
     "opera": 73,
     "versions": {
-      "ours": null,
+      "ours": "Swish 0.1.0 (5515053)",
       "chrome": "Chrome 159.0.8154.59",
       "safari": "Safari 27.2",
       "opera": "Opera 142.0.0.0"
@@ -65,12 +65,12 @@
     "date": "2026-12-31"
   },
   "octane": {
-    "ours": null,
-    "chrome": 77995,
-    "safari": 78012,
-    "opera": 76398,
+    "ours": 4373,
+    "chrome": 35733,
+    "safari": 57439,
+    "opera": 62997,
     "versions": {
-      "ours": null,
+      "ours": "Swish 0.1.0 (5515053)",
       "chrome": "Chrome 159.0.8154.59",
       "safari": "Safari 27.2",
       "opera": "Opera 142.0.0.0"
@@ -78,12 +78,12 @@
     "date": "2026-12-31"
   },
   "speedometer": {
-    "ours": null,
-    "chrome": 23.8,
-    "safari": 28.8,
-    "opera": 28.5,
+    "ours": 2.15,
+    "chrome": 18.2,
+    "safari": 13.4,
+    "opera": 19.4,
     "versions": {
-      "ours": null,
+      "ours": "Swish 0.1.0 (5515053)",
       "chrome": "Chrome 159.0.8154.59",
       "safari": "Safari 27.2",
       "opera": "Opera 142.0.0.0"
@@ -92,11 +92,11 @@
   },
   "jetstream": {
     "ours": null,
-    "chrome": 309.53,
-    "safari": 267.42,
-    "opera": 285.68,
+    "chrome": 172.36,
+    "safari": 164,
+    "opera": 168.27,
     "versions": {
-      "ours": null,
+      "ours": "Swish 0.1.0 (5515053)",
       "chrome": "Chrome 159.0.8154.59",
       "safari": "Safari 27.2",
       "opera": "Opera 142.0.0.0"
@@ -105,11 +105,11 @@
   },
   "motionmark": {
     "ours": null,
-    "chrome": 212.07,
-    "safari": 6097.24,
-    "opera": 319.59,
+    "chrome": 361.46,
+    "safari": null,
+    "opera": 700.06,
     "versions": {
-      "ours": null,
+      "ours": "Swish 0.1.0 (5515053)",
       "chrome": "Chrome 159.0.8154.59",
       "safari": "Safari 27.2",
       "opera": "Opera 142.0.0.0"
@@ -117,12 +117,12 @@
     "date": "2026-12-31"
   },
   "browseraudit": {
-    "ours": null,
+    "ours": 350,
     "chrome": 398,
     "safari": 402,
     "opera": 398,
     "versions": {
-      "ours": null,
+      "ours": "Swish 0.1.0 (5515053)",
       "chrome": "Chrome 159.0.8154.59",
       "safari": "Safari 27.2",
       "opera": "Opera 142.0.0.0"
@@ -131,11 +131,11 @@
   },
   "kraken": {
     "ours": null,
-    "chrome": 422.5,
-    "safari": 400.9,
-    "opera": 397.2,
+    "chrome": 594.3,
+    "safari": 584.5,
+    "opera": 522.3,
     "versions": {
-      "ours": null,
+      "ours": "Swish 0.1.0 (5515053)",
       "chrome": "Chrome 159.0.8154.59",
       "safari": "Safari 27.2",
       "opera": "Opera 142.0.0.0"
@@ -143,12 +143,12 @@
     "date": "2026-12-31"
   },
   "ares6": {
-    "ours": null,
-    "chrome": 7.24,
-    "safari": 7.31,
-    "opera": 6.57,
+    "ours": 74.99,
+    "chrome": 10.79,
+    "safari": 11.63,
+    "opera": 9.22,
     "versions": {
-      "ours": null,
+      "ours": "Swish 0.1.0 (5515053)",
       "chrome": "Chrome 159.0.8154.59",
       "safari": "Safari 27.2",
       "opera": "Opera 142.0.0.0"
@@ -159,9 +159,9 @@
     "ours": null,
     "chrome": 37,
     "safari": null,
-    "opera": 36,
+    "opera": 37,
     "versions": {
-      "ours": null,
+      "ours": "Swish 0.1.0 (5515053)",
       "chrome": "Chrome 159.0.8154.59",
       "safari": "Safari 27.2",
       "opera": "Opera 142.0.0.0"
@@ -174,7 +174,7 @@
     "safari": 192,
     "opera": 204,
     "versions": {
-      "ours": null,
+      "ours": "Swish 0.1.0 (5515053)",
       "chrome": "Chrome 159.0.8154.59",
       "safari": "Safari 27.2",
       "opera": "Opera 142.0.0.0"
@@ -182,12 +182,12 @@
     "date": "2026-12-31"
   },
   "wpt-dom": {
-    "ours": null,
+    "ours": 12039,
     "chrome": 13763,
     "safari": 13763,
     "opera": 13763,
     "versions": {
-      "ours": null,
+      "ours": "Swish 0.1.0 (5515053)",
       "chrome": "Chrome 159.0.8154.59",
       "safari": "Safari 27.2",
       "opera": "Opera 142.0.0.0"
@@ -195,12 +195,12 @@
     "date": "2026-12-31"
   },
   "wpt-css": {
-    "ours": null,
+    "ours": 414,
     "chrome": 420,
     "safari": 413,
     "opera": 420,
     "versions": {
-      "ours": null,
+      "ours": "Swish 0.1.0 (5515053)",
       "chrome": "Chrome 159.0.8154.59",
       "safari": "Safari 27.2",
       "opera": "Opera 142.0.0.0"
@@ -208,12 +208,12 @@
     "date": "2026-12-31"
   },
   "wpt-csp": {
-    "ours": null,
+    "ours": 15,
     "chrome": 15,
     "safari": 15,
     "opera": 15,
     "versions": {
-      "ours": null,
+      "ours": "Swish 0.1.0 (5515053)",
       "chrome": "Chrome 159.0.8154.59",
       "safari": "Safari 27.2",
       "opera": "Opera 142.0.0.0"
@@ -221,12 +221,12 @@
     "date": "2026-12-31"
   },
   "wpt-idb": {
-    "ours": null,
+    "ours": 172,
     "chrome": 173,
     "safari": 173,
     "opera": 173,
     "versions": {
-      "ours": null,
+      "ours": "Swish 0.1.0 (5515053)",
       "chrome": "Chrome 159.0.8154.59",
       "safari": "Safari 27.2",
       "opera": "Opera 142.0.0.0"

@@ -7,13 +7,12 @@ use crate::dom::{NodeData, NodeId};
 use crate::style::{Size, Style};
 use crate::svg::{href, is_svg, length, local, outline, style, transform, Contours, Cx, Rect};
 use crate::svgcss::Baseline;
-use crate::vector::{flatten, point_at, segments, Pt};
+use crate::vector::{flatten, point_at, segments, Mat, Pt};
 use std::rc::Rc;
 
 /// A character where it has been put.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Placed {
-    pub ch: char,
     /// Where its baseline starts.
     pub at: Pt,
     pub advance: f32,
@@ -31,6 +30,8 @@ pub(crate) struct Run {
     pub contours: Contours,
     /// The cell of each letter: what the pointer touches and what the text's box is made of.
     pub cells: Contours,
+    /// Glyphs in colours of their own, each with where it is put.
+    pub pics: Vec<(crate::font::Pic, Mat)>,
     pub style: Rc<Style>,
     pub node: NodeId,
     pub alpha: f32,
@@ -77,13 +78,13 @@ struct Span {
 }
 
 #[allow(clippy::too_many_arguments)]
-fn gather(cx: &mut Cx, me: usize, copied: bool, spans: &mut Vec<Span>, chars: &mut Vec<(char, usize)>, spaced: &mut bool, depth: usize) {
+fn gather(cx: &mut Cx, me: usize, copied: bool, spans: &mut Vec<Span>, chars: &mut Vec<(char, usize)>, spaced: &mut bool, scale: f32, depth: usize) {
     let dom = cx.dom;
     let node = spans[me].node;
     for &c in &dom.nodes[node].children {
         match &dom.nodes[c].data {
             NodeData::Text(t) => {
-                for ch in t.chars() {
+                for ch in crate::layout::transform(t, spans[me].style.text_transform).chars() {
                     if matches!(ch, ' ' | '\t' | '\n' | '\r' | '\x0c') {
                         if spans[me].keep {
                             chars.push((' ', me));
@@ -101,10 +102,10 @@ fn gather(cx: &mut Cx, me: usize, copied: bool, spans: &mut Vec<Span>, chars: &m
                 let parent = spans[me].style.clone();
                 let Some(st) = style(cx, c, &parent, copied).filter(|s| s.display != Display::None) else { continue };
                 let on_path = e.tag == "textPath";
-                let span = span(cx, c, st, Some(&spans[me]), on_path.then_some(spans.len()).or(spans[me].path), chars.len());
+                let span = span(cx, c, st, Some(&spans[me]), on_path.then_some(spans.len()).or(spans[me].path), chars.len(), scale);
                 spans.push(span);
                 let i = spans.len() - 1;
-                gather(cx, i, copied, spans, chars, spaced, depth + 1);
+                gather(cx, i, copied, spans, chars, spaced, scale, depth + 1);
                 spans[i].range.1 = chars.len();
             }
             _ => {}
@@ -112,11 +113,13 @@ fn gather(cx: &mut Cx, me: usize, copied: bool, spans: &mut Vec<Span>, chars: &m
     }
 }
 
-fn span(cx: &mut Cx, node: NodeId, st: Rc<Style>, parent: Option<&Span>, path: Option<usize>, at: usize) -> Span {
+fn span(cx: &mut Cx, node: NodeId, st: Rc<Style>, parent: Option<&Span>, path: Option<usize>, at: usize, scale: f32) -> Span {
     let e = cx.dom.element(node);
-    let stack = cx.fonts.resolve(&st.font_family, st.font_weight, st.italic);
+    let stack = cx.fonts.resolve_as(&st.font_family, st.font_weight, st.italic, &st.look, st.letter_spacing != 0.0);
     let face = cx.fonts.face(stack);
     let (ascent, descent, size) = (face.ascent, face.descent, st.font_size);
+    // The reach is in whole pixels, as they are drawn.
+    let whole = |v: f32| (v * size * scale).round() / scale;
     // The line of the letters that sits on the text's position.
     let line = if st.svg_own.alignment != Baseline::Auto { st.svg_own.alignment } else { st.svg.baseline };
     let mut drop = size * match line {
@@ -140,7 +143,7 @@ fn span(cx: &mut Cx, node: NodeId, st: Rc<Style>, parent: Option<&Span>, path: O
         Some(v) => v == "preserve",
         None => matches!(st.white_space, WhiteSpace::Pre | WhiteSpace::PreWrap) || (st.white_space == WhiteSpace::Normal && parent.is_some_and(|p| p.keep)),
     };
-    Span { node, range: (at, at), path, drop: drop + parent.map_or(0.0, |p| p.drop_shift()), alpha: parent.map_or(1.0, |p| p.alpha * st.opacity.clamp(0.0, 1.0)), keep, stack, up: ascent * size, down: descent * size, style: st }
+    Span { node, range: (at, at), path, drop: drop + parent.map_or(0.0, |p| p.drop_shift()), alpha: parent.map_or(1.0, |p| p.alpha * st.opacity.clamp(0.0, 1.0)), keep, stack, up: whole(ascent), down: whole(descent), style: st }
 }
 
 impl Span {
@@ -184,10 +187,10 @@ fn path_of(cx: &mut Cx, node: NodeId, scale: f32) -> Contours {
 pub(crate) fn layout(cx: &mut Cx, node: NodeId, st: &Rc<Style>, copied: bool, scale: f32) -> Laid {
     let dom = cx.dom;
     let (vw, vh) = cx.view;
-    let mut spans = vec![span(cx, node, st.clone(), None, None, 0)];
+    let mut spans = vec![span(cx, node, st.clone(), None, None, 0, scale)];
     let mut chars: Vec<(char, usize)> = Vec::new();
     let mut spaced = true;
-    gather(cx, 0, copied, &mut spans, &mut chars, &mut spaced, 0);
+    gather(cx, 0, copied, &mut spans, &mut chars, &mut spaced, scale, 0);
     // A space at the very end goes, as one at the start did.
     if chars.last().is_some_and(|c| c.0 == ' ' && !spans[c.1].keep) {
         chars.pop();
@@ -223,10 +226,16 @@ pub(crate) fn layout(cx: &mut Cx, node: NodeId, st: &Rc<Style>, copied: bool, sc
         }
     }
     // How far each character moves the pen, and how much its outline is stretched to fit a length asked for.
-    let mut advance: Vec<f32> = chars.iter().map(|&(ch, s)| {
-        let st = &spans[s].style;
-        cx.fonts.advance(spans[s].stack, st.font_size, ch) + st.letter_spacing + if ch == ' ' { st.word_spacing } else { 0.0 }
-    }).collect();
+    // Letters are measured with their neighbours in the same element, which they may be drawn close to or joined with.
+    let mut natural: Vec<f32> = Vec::with_capacity(n);
+    while natural.len() < n {
+        let (from, s) = (natural.len(), &spans[chars[natural.len()].1]);
+        let text: String = chars[from..].iter().take_while(|c| c.1 == chars[from].1).map(|c| c.0).collect();
+        let count = text.chars().count();
+        natural.extend(cx.fonts.widths(s.stack, s.style.font_size, s.style.letter_spacing, &text));
+        natural.resize(from + count, 0.0);
+    }
+    let mut advance: Vec<f32> = chars.iter().zip(&natural).map(|(&(ch, s), w)| w + if ch == ' ' { spans[s].style.word_spacing } else { 0.0 }).collect();
     let mut stretch = vec![1.0f32; n];
     for s in &spans {
         let Some(e) = dom.element(s.node) else { continue };
@@ -246,7 +255,7 @@ pub(crate) fn layout(cx: &mut Cx, node: NodeId, st: &Rc<Style>, copied: bool, sc
             advance[from..to - 1].iter_mut().for_each(|a| *a += more);
         }
     }
-    let mut placed: Vec<Placed> = chars.iter().enumerate().map(|(i, &(ch, s))| Placed { ch, at: (0.0, 0.0), advance: advance[i], angle: turns[i], hidden: false, up: spans[s].up, down: spans[s].down }).collect();
+    let mut placed: Vec<Placed> = chars.iter().enumerate().map(|(i, &(_, s))| Placed { at: (0.0, 0.0), advance: advance[i], angle: turns[i], hidden: false, up: spans[s].up, down: spans[s].down }).collect();
     // Move what is anchored together to where its anchor wants it.
     let settle = |placed: &mut [Placed], from: usize, to: usize| {
         if from < to {
@@ -301,11 +310,12 @@ pub(crate) fn layout(cx: &mut Cx, node: NodeId, st: &Rc<Style>, copied: bool, sc
     // The outlines, element by element.
     let mut runs: Vec<Run> = Vec::new();
     let mut last = usize::MAX;
-    let mut buf = [0u8; 4];
+    // What is already drawn, with a character before it.
+    let mut done = 0;
     for (i, p) in placed.iter().enumerate() {
         let s = &spans[chars[i].1];
         if chars[i].1 != last {
-            runs.push(Run { contours: Vec::new(), cells: Vec::new(), style: s.style.clone(), node: s.node, alpha: s.alpha, range: (i, i) });
+            runs.push(Run { contours: Vec::new(), cells: Vec::new(), pics: Vec::new(), style: s.style.clone(), node: s.node, alpha: s.alpha, range: (i, i) });
             last = chars[i].1;
         }
         let run = runs.last_mut().expect("a run was begun");
@@ -316,16 +326,33 @@ pub(crate) fn layout(cx: &mut Cx, node: NodeId, st: &Rc<Style>, copied: bool, sc
         let (sin, cos) = p.angle.sin_cos();
         let put = |q: Pt| (p.at.0 + q.0 * cos - q.1 * sin, p.at.1 + q.0 * sin + q.1 * cos);
         run.cells.push((vec![put((0.0, s.drop - p.up)), put((p.advance, s.drop - p.up)), put((p.advance, s.drop + p.down)), put((0.0, s.drop + p.down)), put((0.0, s.drop - p.up))], true));
-        if p.ch == ' ' {
+        if i < done {
             continue;
         }
-        let text = p.ch.encode_utf8(&mut buf);
-        if p.angle == 0.0 && stretch[i] == 1.0 {
-            cx.fonts.shape(s.stack, s.style.font_size, text, (p.at.0, p.at.1 + s.drop), 0.0, scale, &mut run.contours);
+        // Letters that stand as they would in a line are drawn as one; those of one emoji always are.
+        let plain = p.angle == 0.0 && stretch[i] == 1.0;
+        let mut end = i + 1;
+        while end < n && chars[end].1 == chars[i].1 && !placed[end].hidden {
+            let (a, b) = (&placed[end - 1], &placed[end]);
+            let on = plain && b.angle == 0.0 && b.at.1 == a.at.1 && (b.at.0 - a.at.0 - natural[end - 1]).abs() < 0.01;
+            if !on && natural[end] != 0.0 {
+                break;
+            }
+            end += 1;
+        }
+        done = end;
+        let text: String = chars[i..end].iter().map(|c| c.0).collect();
+        let (size, spacing) = (s.style.font_size, s.style.letter_spacing);
+        let mut pics = Vec::new();
+        if plain {
+            cx.fonts.shape(s.stack, size, &text, (p.at.0, p.at.1 + s.drop), spacing, scale, &mut run.contours, &mut pics);
+            run.pics.extend(pics.into_iter().map(|g| (g, Mat::ID)));
         } else {
             let mut glyph = Vec::new();
-            cx.fonts.shape(s.stack, s.style.font_size, text, (0.0, 0.0), 0.0, scale, &mut glyph);
+            cx.fonts.shape(s.stack, size, &text, (0.0, 0.0), spacing, scale, &mut glyph, &mut pics);
             run.contours.extend(glyph.into_iter().map(|(c, z)| (c.into_iter().map(|q| put((q.0 * stretch[i], q.1 + s.drop))).collect(), z)));
+            let turned = Mat::shift(p.at.0, p.at.1).then(&crate::svg::rotation(p.angle)).then(&Mat::shift(0.0, s.drop)).then(&Mat::stretch(stretch[i], 1.0));
+            run.pics.extend(pics.into_iter().map(|g| (g, turned)));
         }
     }
     // Lines under, over and through the text of each element that asks for them.

@@ -28,7 +28,16 @@ fn size(s: Size, auto: &str) -> String {
         Size::Px(v) => px(v),
         Size::Pct(p) => format!("{p}%"),
         Size::Calc(v, p) => format!("calc({p}% + {})", px(v)),
+        Size::Min => "min-content".to_string(),
+        Size::Max => "max-content".to_string(),
+        Size::Fit => "fit-content".to_string(),
+        Size::Content => "content".to_string(),
     }
+}
+
+/// An alignment with the word that says whether it is safe, if any.
+fn safely(safety: u8, how: &str) -> String {
+    format!("{}{how}", ["", "safe ", "unsafe "][usize::from(safety.min(2))])
 }
 
 fn color(c: Color) -> String {
@@ -75,7 +84,7 @@ fn len(l: Len) -> String {
         Len::Pct(v) => format!("{v}%"),
         Len::Vw(v) => format!("{v}vw"),
         Len::Vh(v) => format!("{v}vh"),
-        Len::Calc(_) | Len::Auto => "auto".to_string(),
+        Len::Calc(_) | Len::Auto | Len::Min | Len::Max | Len::Fit | Len::Content => "auto".to_string(),
     }
 }
 
@@ -312,7 +321,10 @@ pub fn value(st: &Style, prop: &str, used: &mut dyn FnMut() -> Option<Used>) -> 
             });
         }
         "list-style" => return Some(["list-style-position", "list-style-image", "list-style-type"].map(&mut part).join(" ")),
-        "font" => return Some(format!("{} {} {} / {} {}", part("font-style"), part("font-weight"), part("font-size"), part("line-height"), part("font-family")).replacen("normal ", "", 1).replacen("400 ", "", 1).replace(" / normal", "")),
+        "font-variant" => return Some(crate::look::variant_written(&st.look)),
+        // There is no such value for what `font` cannot say.
+        "font" if *st.look != (crate::look::Look { sets: [0, st.look.sets[1] & 1, 0, 0, 0, 0, 0, 0], ..Default::default() }) => return Some(String::new()),
+        "font" => return Some(format!("{} {}{} {} / {} {}", part("font-style"), if st.look.sets[1] == 1 { "small-caps " } else { "" }, part("font-weight"), part("font-size"), part("line-height"), part("font-family")).replacen("normal ", "", 1).replacen("400 ", "", 1).replace(" / normal", "")),
         "background" => return Some(format!("{} {} {} {} / {}", part("background-color"), part("background-image"), part("background-repeat"), part("background-position"), part("background-size"))),
         _ => {}
     }
@@ -356,8 +368,13 @@ fn plain(st: &Style, prop: &str) -> Option<String> {
         "pointer-events" => if st.pointer_events { "auto" } else { "none" }.to_string(),
         "visibility" => st.visibility.name().to_string(),
         "cursor" => st.cursor.name().to_string(),
-        "overflow" | "overflow-x" | "overflow-y" => st.overflow.name().to_string(),
+        "overflow" if st.overflow_x != st.overflow_y => format!("{} {}", st.overflow_x.name(), st.overflow_y.name()),
+        "overflow" | "overflow-x" => st.overflow_x.name().to_string(),
+        "overflow-y" => st.overflow_y.name().to_string(),
+        "scrollbar-width" => if st.no_bars { "none" } else { "auto" }.to_string(),
         "white-space" => st.white_space.name().to_string(),
+        "word-break" => st.word_break.name().to_string(),
+        "overflow-wrap" | "word-wrap" => st.overflow_wrap.name().to_string(),
         "text-align" => st.text_align.name().to_string(),
         "text-transform" => st.text_transform.name().to_string(),
         "z-index" => st.z_index.map(|z| z.to_string()).unwrap_or("auto".into()),
@@ -411,14 +428,12 @@ fn plain(st: &Style, prop: &str) -> Option<String> {
         "flex-shrink" => st.flex_shrink.to_string(),
         "flex-basis" => size(st.flex_basis, "auto"),
         "order" => st.order.to_string(),
-        "justify-content" => st.justify_content.name().to_string(),
-        "align-content" => st.align_content.name().to_string(),
-        "align-items" => st.align_items.name().to_string(),
-        "justify-items" => st.justify_items.name().to_string(),
-        "align-self" | "justify-self" => match if prop == "align-self" { st.align_self } else { st.justify_self } {
-            css::Align::Normal => "auto".to_string(),
-            a => a.name().to_string(),
-        },
+        "justify-content" => safely(st.safety[3], st.justify_content.name()),
+        "align-content" => safely(st.safety[0], st.align_content.name()),
+        "align-items" => safely(st.safety[1], st.align_items.name()),
+        "justify-items" => safely(st.safety[4], st.justify_items.name()),
+        "align-self" => safely(st.safety[2], st.align_self.name()),
+        "justify-self" => safely(st.safety[5], st.justify_self.name()),
         "row-gap" | "grid-row-gap" => size(st.gap.0, "normal"),
         "column-gap" | "grid-column-gap" => size(st.gap.1, "normal"),
         "column-count" => st.columns.0.map_or("auto".to_string(), |n| n.to_string()),
@@ -454,7 +469,7 @@ fn plain(st: &Style, prop: &str) -> Option<String> {
             }).collect::<Vec<_>>().join(" "),
         },
         "object-fit" => st.object_fit.name().to_string(),
-        "aspect-ratio" => if st.aspect_ratio > 0.0 { format!("{} / 1", st.aspect_ratio) } else { "auto".to_string() },
+        "aspect-ratio" => if st.aspect_ratio == 0.0 { "auto".to_string() } else { format!("{}{} / 1", if st.aspect_ratio < 0.0 { "auto " } else { "" }, st.aspect_ratio.abs()) },
         "appearance" | "-webkit-appearance" => if st.bare { "none" } else { "auto" }.to_string(),
         "text-overflow" => if st.text_ellipsis { "ellipsis" } else { "clip" }.to_string(),
         "text-decoration" | "text-decoration-line" => {
@@ -498,7 +513,7 @@ fn plain(st: &Style, prop: &str) -> Option<String> {
         "stroke" => if st.stroke.a == 0 { "none".to_string() } else { color(st.stroke) },
         "stroke-width" => px(st.stroke_width),
         // Text always runs from left to right and lines from top to bottom.
-        "direction" => "ltr".to_string(),
+        "direction" => if st.rtl { "rtl" } else { "ltr" }.to_string(),
         "writing-mode" => "horizontal-tb".to_string(),
         p if p.starts_with("border-") && p.ends_with("-radius") => size(st.radius[CORNERS.iter().position(|c| p.contains(c))?], "0px"),
         "font-size" => px(st.font_size),
@@ -521,6 +536,13 @@ fn plain(st: &Style, prop: &str) -> Option<String> {
         "text-indent" => size(st.text_indent, "0px"),
         "letter-spacing" => if st.letter_spacing == 0.0 { "normal".to_string() } else { px(st.letter_spacing) },
         "word-spacing" => px(st.word_spacing),
+        "font-feature-settings" => crate::look::settings_written(&st.look.settings),
+        p if p.starts_with("font-") && crate::look::SETS.iter().any(|s| s.0 == p) => {
+            let i = crate::look::SETS.iter().position(|s| s.0 == p)?;
+            crate::look::written(i, st.look.sets[i])
+        }
+        "text-shadow" if st.text_shadow.is_empty() => "none".to_string(),
+        "text-shadow" => list(&st.text_shadow, |(s, own)| format!("{} {} {} {}", color(if *own { st.color } else { s.color }), px(s.x), px(s.y), px(s.blur))),
         "border-collapse" => if st.border_collapse { "collapse" } else { "separate" }.to_string(),
         "border-spacing" if st.border_spacing.0 == st.border_spacing.1 => px(st.border_spacing.0),
         "border-spacing" => format!("{} {}", px(st.border_spacing.0), px(st.border_spacing.1)),
@@ -748,7 +770,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "start and end are kept as flex-start and flex-end, so `justify-self: end` is told as flex-end; CSS Box Alignment keeps them apart (they differ in a flex container that runs backwards)"]
     fn the_end_is_not_the_end_of_the_flex_line() {
         assert_eq!(told("justify-self: end; align-self: end", &["justify-self", "align-self"]), ["end", "end"]);
         assert_eq!(told("justify-self: start; align-self: flex-end", &["justify-self", "align-self"]), ["start", "flex-end"]);
@@ -791,9 +812,11 @@ mod tests {
             ("animation-play-state", "paused"),
             // And those that are inherited anyway, when asked outright.
             ("color", "rgb(10, 20, 30)"), ("font-family", "monospace"), ("font-size", "31px"), ("font-weight", "700"), ("font-style", "italic"), ("line-height", "37px"),
-            ("text-align", "center"), ("text-indent", "12px"), ("text-transform", "uppercase"), ("white-space", "pre"), ("visibility", "hidden"), ("pointer-events", "none"),
+            ("text-align", "center"), ("text-indent", "12px"), ("text-transform", "uppercase"), ("white-space", "pre"), ("word-break", "break-all"), ("overflow-wrap", "anywhere"), ("visibility", "hidden"), ("pointer-events", "none"),
             ("cursor", "pointer"), ("list-style-type", "square"), ("list-style-position", "inside"), ("quotes", "\"<\" \">\""), ("border-collapse", "collapse"),
-            ("border-spacing", "3px 4px"), ("caption-side", "bottom"), ("empty-cells", "hide"), ("letter-spacing", "2px"), ("word-spacing", "3px"),
+            ("border-spacing", "3px 4px"), ("caption-side", "bottom"), ("empty-cells", "hide"), ("letter-spacing", "2px"), ("word-spacing", "3px"), ("text-shadow", "rgb(255, 0, 0) 1px 2px 3px"),
+            ("font-variant-ligatures", "no-common-ligatures contextual"), ("font-variant-caps", "small-caps"), ("font-variant-numeric", "oldstyle-nums tabular-nums"), ("font-variant-east-asian", "ruby"),
+            ("font-variant-position", "sub"), ("font-variant-emoji", "text"), ("font-variant-alternates", "historical-forms"), ("font-kerning", "none"), ("font-feature-settings", "\"cv02\" 3, \"ss01\""),
             ("fill", "rgb(1, 1, 1)"), ("stroke", "rgb(2, 2, 2)"), ("stroke-width", "3px"),
         ];
         let props: Vec<&str> = given.iter().map(|g| g.0).collect();
