@@ -1358,7 +1358,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "rt and rp do not end one another, and nobr nests: see the report"]
     fn ruby_text_and_nobr_end_where_the_next_begins() {
         // HTML, "in body": a start tag "rt" or "rp" generates implied end tags, of which rt and rp are two;
         // a start tag "nobr" with a nobr in scope runs the adoption agency algorithm for it first.
