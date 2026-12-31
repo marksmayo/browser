@@ -1230,7 +1230,7 @@
   const propName = (k) => { k = String(k); return k.startsWith('--') ? k : modern(lower(k)); };
   const styleName = (k) => modern(kebab(k));
   // How a value is told back: a shorthand of flexbox by what it stands for, not as it was written.
-  const canonical = (k, v) => { const e = k === 'flex' || k === 'flex-flow' ? expand(k, v) : null; return e && together(k, longhandsOf(k).map((x) => e.get(x))) || v; };
+  const canonical = (k, v) => { const e = k === 'flex' || k === 'flex-flow' ? expand(k, v) : null; const out = e && together(k, longhandsOf(k).map((x) => e.get(x))); return out && good(k, out) ? out : v; };
   // A CSSStyleDeclaration over a block of declarations kept as text.
   function declarations(getText, setText) {
     const parsed = (text) => settle(parseStyle(text).filter((d) => { d[0] = modern(d[0]); if (!good(d[0], d[1])) return false; d[1] = canonical(d[0], d[1]); return true; }));

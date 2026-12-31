@@ -1880,6 +1880,14 @@ fn natives() -> Vec<(&'static str, NativeFn)> {
                     return s(d.name(), ctx);
                 }
             }
+            // Sizing 3, 5.4: only an item has an automatic least size.
+            if (prop == "min-width" && st.min_width.is_auto() || prop == "min-height" && st.min_height.is_auto()) && pseudo == 0 {
+                use css::Display::*;
+                let above = h.dom.up(n).filter(|&p| h.dom.element(p).is_some()).and_then(|p| h.style_of(p)).map(|p| p.display);
+                if matches!(above, Some(Flex | InlineFlex | Grid | InlineGrid)) && !st.is_abs() {
+                    return s("auto", ctx);
+                }
+            }
             let mut used = || {
                 if pseudo != 0 {
                     return None;
@@ -3050,6 +3058,25 @@ mod tests {
     use crate::font::Fonts;
     use crate::net::Net;
     use crate::page::Page;
+
+    #[test]
+    fn scripts_know_the_sizes_of_pictures_that_have_come_in() {
+        let pic = "data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 width=%2240%22 height=%2220%22/%3E";
+        let mut p = page(&format!("<img id=a src='{pic}'><div style='display:flex'><img id=b src='{pic}'></div><script>onload = () => {{ seen = [a.offsetWidth, a.offsetHeight, b.offsetWidth, b.getBoundingClientRect().height] }}</script>"));
+        assert_eq!(p.ask("seen"), "[40,20,40,20]");
+    }
+
+    #[test]
+    fn flex_is_told_back_by_what_it_stands_for() {
+        let mut p = page("<div id=a></div>");
+        for (said, told) in [("none", "0 0 auto"), ("auto", "1 1 auto"), ("2", "2 1 0%"), ("1 10px", "1 1 10px"), ("1 3px 2", ""), ("10px 3 2", "3 2 10px"), ("content", "1 1 content")] {
+            assert_eq!(p.ask(&format!("(a.style.flex = '', a.style.flex = '{said}', a.style.flex)")), format!("\"{told}\""), "{said}");
+        }
+        assert_eq!(p.ask("(a.style.flexFlow = 'column nowrap', a.style.flexFlow)"), r#""column""#);
+        // The names they had with a prefix stand for the same properties.
+        assert_eq!(p.ask("(a.style.webkitAlignItems = 'center', a.style.setProperty('-webkit-order', '3'), [a.style.alignItems, a.style.order, getComputedStyle(a).webkitAlignItems])"), r#"["center","3","center"]"#);
+        assert_eq!(p.ask("(a.style.cssText = '-webkit-flex: 1; all: initial; direction: rtl', a.dir = 'ltr', getComputedStyle(a).direction)"), r#""rtl""#);
+    }
 
     /// A page whose scripts may be asked things.
     struct Asked(Net, Fonts, Page);

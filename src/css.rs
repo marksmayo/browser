@@ -433,7 +433,7 @@ kw_enum!(Display {
     TableHeaderGroup = "table-header-group", TableFooterGroup = "table-footer-group", TableRow = "table-row",
     TableCell = "table-cell", TableColumn = "table-column", TableColumnGroup = "table-column-group",
     TableCaption = "table-caption", Flex = "flex", InlineFlex = "inline-flex", Grid = "grid", InlineGrid = "inline-grid",
-    Contents = "contents", FlowRoot = "flow-root",
+    Contents = "contents", FlowRoot = "flow-root", OldBox = "-webkit-box", InlineOldBox = "-webkit-inline-box",
 });
 kw_enum!(Position { Static = "static", Relative = "relative", Absolute = "absolute", Fixed = "fixed", Sticky = "sticky" });
 kw_enum!(Float { None = "none", Left = "left", Right = "right" });
@@ -740,6 +740,7 @@ pub enum Prop {
     GridTemplateColumns, GridTemplateRows, GridColumnStart, GridColumnEnd, GridRowStart, GridRowEnd, GridAutoFlow, GridTemplateAreas, GridAutoColumns, GridAutoRows,
     BorderTopLeftRadius, BorderTopRightRadius, BorderBottomRightRadius, BorderBottomLeftRadius,
     AspectRatio, ObjectFit, Translate, TextOverflow, BackgroundSize, BoxShadow, ContainerType, ContainerName, Fill, Stroke, StrokeWidth, FillRule, MaskImage, Clip, LineClamp, HeightFit, Appearance,
+    BoxOrient, BoxDirection, BoxPack, BoxAlign, BoxFlex, BoxGroup,
     BackgroundClip, BackgroundOrigin, Transform, TransformOrigin, Rotate, Scale, Filter, BackdropFilter, MixBlendMode, PointerEvents, OutlineWidth, OutlineStyle, OutlineColor, OutlineOffset,
     TransitionProperty, TransitionDuration, TransitionTiming, TransitionDelay, AnimationName, AnimationDuration, AnimationTiming, AnimationDelay,
     AnimationCount, AnimationDirection, AnimationFill, AnimationPlay,
@@ -1374,6 +1375,12 @@ fn longhand(name: &str) -> Option<Prop> {
         "mix-blend-mode" => MixBlendMode,
         "text-overflow" => TextOverflow,
         "appearance" | "-webkit-appearance" | "-moz-appearance" => Appearance,
+        "-webkit-box-orient" => BoxOrient,
+        "-webkit-box-direction" => BoxDirection,
+        "-webkit-box-pack" => BoxPack,
+        "-webkit-box-align" => BoxAlign,
+        "-webkit-box-flex" => BoxFlex,
+        "-webkit-box-ordinal-group" => BoxGroup,
         "background-size" | "-webkit-background-size" => BackgroundSize,
         "background-clip" | "-webkit-background-clip" => BackgroundClip,
         "background-origin" => BackgroundOrigin,
@@ -1596,10 +1603,44 @@ fn parse_value(name: &str, v: &[&Tok], raw: &[Tok], out: &mut Vec<(Prop, Val)>) 
             None => false,
         },
         "display" => one!(P::Display, match kws {
-            "run-in" | "-webkit-box" => Some(Val::Display(Display::Block)),
+            "run-in" => Some(Val::Display(Display::Block)),
             "-webkit-flex" => Some(Val::Display(Display::Flex)),
             "-webkit-inline-flex" => Some(Val::Display(Display::InlineFlex)),
             _ => Display::parse(kws).map(Val::Display),
+        }),
+        // The flexible boxes of 2009 (Compatibility, 4.2): what each says in today's words.
+        "-webkit-box-orient" => one!(P::BoxOrient, match kws {
+            "horizontal" | "inline-axis" => Some(Val::Bool(false)),
+            "vertical" | "block-axis" => Some(Val::Bool(true)),
+            _ => None,
+        }),
+        "-webkit-box-direction" => one!(P::BoxDirection, match kws {
+            "normal" => Some(Val::Bool(false)),
+            "reverse" => Some(Val::Bool(true)),
+            _ => None,
+        }),
+        "-webkit-box-pack" => one!(P::BoxPack, match kws {
+            "start" => Some(Val::Justify(Justify::FlexStart, 0)),
+            "end" => Some(Val::Justify(Justify::FlexEnd, 0)),
+            "center" => Some(Val::Justify(Justify::Center, 0)),
+            "justify" => Some(Val::Justify(Justify::Between, 0)),
+            _ => None,
+        }),
+        "-webkit-box-align" => one!(P::BoxAlign, match kws {
+            "start" => Some(Val::Align(Align::FlexStart, 0)),
+            "end" => Some(Val::Align(Align::FlexEnd, 0)),
+            "center" => Some(Val::Align(Align::Center, 0)),
+            "baseline" => Some(Val::Align(Align::Baseline, 0)),
+            "stretch" => Some(Val::Align(Align::Stretch, 0)),
+            _ => None,
+        }),
+        "-webkit-box-flex" => one!(P::BoxFlex, match v[0] {
+            Tok::Num(n, _) if *n >= 0.0 => Some(Val::Num(*n)),
+            _ => None,
+        }),
+        "-webkit-box-ordinal-group" => one!(P::BoxGroup, match v[0] {
+            Tok::Num(n, true) if *n >= 0.0 => Some(Val::Int(Some(*n as i32))),
+            _ => None,
         }),
         "flex-direction" => one!(P::FlexDirection, FlexDir::parse(kws).map(Val::FlexDir)),
         "flex-wrap" => one!(P::FlexWrap, match kws {
@@ -1609,23 +1650,25 @@ fn parse_value(name: &str, v: &[&Tok], raw: &[Tok], out: &mut Vec<(Prop, Val)>) 
             _ => None,
         }),
         "flex-flow" => {
-            let mut any = false;
+            // What is not said goes back to how it is at first.
+            let (mut dir, mut wrap) = (None, None);
             for t in v {
                 let k = ident(t).unwrap_or_default();
-                if let Some(d) = FlexDir::parse(&k) {
-                    out.push((P::FlexDirection, Val::FlexDir(d)));
-                } else if matches!(k.as_str(), "nowrap" | "wrap" | "wrap-reverse") {
-                    out.push((P::FlexWrap, Val::Bits(match k.as_str() {
-                        "nowrap" => 0,
-                        "wrap" => 1,
-                        _ => 3,
-                    })));
-                } else {
-                    return false;
+                let bits = match k.as_str() {
+                    "nowrap" => Some(0),
+                    "wrap" => Some(1),
+                    "wrap-reverse" => Some(3),
+                    _ => None,
+                };
+                match (FlexDir::parse(&k), bits) {
+                    (Some(d), _) if dir.is_none() => dir = Some(d),
+                    (None, Some(b)) if wrap.is_none() => wrap = Some(b),
+                    _ => return false,
                 }
-                any = true;
             }
-            any
+            out.push((P::FlexDirection, Val::FlexDir(dir.unwrap_or(FlexDir::Row))));
+            out.push((P::FlexWrap, Val::Bits(wrap.unwrap_or(0))));
+            true
         }
         "justify-content" | "align-content" | "justify-items" | "justify-self" | "align-items" | "align-self" | "place-items" | "place-content" | "place-self" => {
             let words: Vec<String> = v.iter().map(|t| ident(t).unwrap_or_default()).collect();
@@ -1702,6 +1745,7 @@ fn parse_value(name: &str, v: &[&Tok], raw: &[Tok], out: &mut Vec<(Prop, Val)>) 
                 "auto" if v.len() == 1 => (grow, shrink, basis) = (Some(1.0), Some(1.0), Some(Len::Auto)),
                 _ => {
                     for t in v {
+                        let had = basis.is_some();
                         match t {
                             Tok::Num(n, _) if *n < 0.0 => return false,
                             Tok::Num(n, _) if grow.is_none() => grow = Some(*n),
@@ -1715,7 +1759,7 @@ fn parse_value(name: &str, v: &[&Tok], raw: &[Tok], out: &mut Vec<(Prop, Val)>) 
                                 _ => return false,
                             },
                         }
-                        split = grow.is_some() && basis.is_some();
+                        split |= !had && basis.is_some() && grow.is_some() && shrink.is_none();
                     }
                     // With a number given, an omitted basis is zero: "flex: 1" shares space evenly.
                     if grow.is_some() && basis.is_none() {

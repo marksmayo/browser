@@ -108,7 +108,7 @@ password-manager content script) plus per-API unit tests.
 - XML: entities declared in a DTD, XSLT.
 
 ### CSS and layout
-- Done: flexbox, tables (`src/table.rs`: automatic and fixed layout, shared
+- Done: flexbox (`src/flex.rs`), tables (`src/table.rs`: automatic and fixed layout, shared
   borders, captions, column and row groups), grid (`src/grid.rs`: named lines and areas, `minmax()`, `auto-fit`, dense packing), custom properties,
   `calc()`, `@layer`, `@supports`, nesting, container queries, `:is()` / `:where()` / `:has()`,
   `@property`, rounded corners, outlines, box shadows, all gradient kinds, layered backgrounds,
@@ -126,6 +126,10 @@ password-manager content script) plus per-API unit tests.
   when a script asks for a size before the page is first drawn.
 - Transforms with real depth: 3D ones are flattened, with no `perspective`.
 - Grid: rows of a subgrid (its columns work), items aligned to the last baseline.
+- Flexbox, what is left of its Web Platform Tests: containers in vertical writing modes,
+  `flex-wrap: balance` and `flex-line-count`, `height: stretch`.
+- `writing-mode` (text and boxes from top to bottom). `direction: rtl` puts blocks, lines and items at
+  the right, but logical properties (`margin-inline-start`) still take the left as the start.
 - `clip-path` shapes other than `inset()`; `border-image`; several mask layers.
 - Done: transitions, `@keyframes` and `element.animate()`. Left: transitions of custom properties,
   `@starting-style`, `animation-composition`, scroll-driven animations, `getAnimations()` for CSS

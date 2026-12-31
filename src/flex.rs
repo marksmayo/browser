@@ -145,6 +145,17 @@ fn level(it: &It, row: bool) -> Option<(usize, f32)> {
 
 /// The first and last baseline of a box that has been laid out, where it has any.
 pub(super) fn baselines(b: &LBox) -> (Option<f32>, Option<f32>) {
+    let (first, last) = lines_of(b);
+    if b.style.overflow == Overflow::Visible {
+        return (first, last);
+    }
+    // Box Alignment 3, 9.1: what is scrolled away does not count.
+    let bb = b.border_box();
+    let hold = |line: Option<f32>| line.map(|l| l.max(bb.1).min(bb.3.max(bb.1)));
+    (hold(first), hold(last))
+}
+
+fn lines_of(b: &LBox) -> (Option<f32>, Option<f32>) {
     if b.is_flex() || b.is_grid() {
         return (b.baseline, b.last_baseline.or(b.baseline));
     }
@@ -206,7 +217,8 @@ impl Lay<'_> {
         if !size.by_content() {
             return None;
         }
-        let (mn, mx) = self.intrinsic_content(b);
+        let tall = self.tall.or_else(|| self.known_height(b, cb_w, None));
+        let (mn, mx) = self.widths_at(b, tall);
         let st = &b.style;
         Some(match size {
             Size::Min => mn,
@@ -252,10 +264,12 @@ impl Lay<'_> {
                 if c.middle && !c.is_flex() && !c.is_grid() {
                     centre(c, h - was);
                 }
-                c.auto_h = false;
+                (c.auto_h, c.follows) = (false, loose);
             }
             _ => {
-                (c.forced_h, c.loose) = (Some(h), loose);
+                // A table that is as tall as it makes itself is left to it: its caption counts too.
+                let own = c.is_table() && (h - self.measure(c, cw, cb_h, it.w, false).h).abs() < 0.01;
+                (c.forced_h, c.loose) = (Some(h).filter(|_| !own), loose);
                 self.layout_block(c, 0.0, cw, cb_h, 0.0, &mut Floats::new(), Some(it.w));
                 (c.forced_h, c.loose) = (None, false);
             }
@@ -343,9 +357,20 @@ impl Lay<'_> {
         let clips = s.overflow != Overflow::Visible;
         let (least, most) = if c.is_replaced() {
             let w = self.natural_size(c, height, cw, known_h).0;
-            (w, w)
+            // Sizing 3, 5.2.2: one as wide as a share of its container can be squeezed.
+            let least = match own {
+                Size::Pct(_) => 0.0,
+                Size::Calc(v, _) => (v - adj).max(0.0),
+                _ => w,
+            };
+            (least, w)
         } else if len(basis).is_some() && (clips || !s.min_width.is_auto()) && !s.min_width.by_content() && !s.max_width.by_content() && !c.is_table() {
             (0.0, 0.0)
+        } else if c.is_table() && !s.flex_basis.is_auto() && !own.is_auto() {
+            // What its cells need, not what it says.
+            let mut bare = LBox { id: next_id(), ..c.clone() };
+            Rc::make_mut(&mut bare.style).width = Size::Auto;
+            self.widths_at(&bare, height)
         } else {
             self.widths_at(c, height)
         };
@@ -361,7 +386,7 @@ impl Lay<'_> {
         it.base = len(basis).unwrap_or_else(|| by(basis));
         it.max = len(s.max_width).unwrap_or(if s.max_width.by_content() { by(s.max_width) } else { f32::INFINITY });
         it.min = match s.min_width {
-            _ if c.is_table() => least,
+            v if c.is_table() => least.max(len(v).unwrap_or(0.0)),
             Size::Auto if clips && !c.own_size.0 => 0.0,
             // An <svg> gives way like anything else that has no content to protect.
             Size::Auto if matches!(&c.kind, Kind::Replaced(Replaced::Image(Some(img))) if img.inline_svg) => 0.0,
@@ -405,14 +430,18 @@ impl Lay<'_> {
         let w = if c.is_table() { w.max(self.intrinsic_content(c).0) } else { w };
         it.w = self.limit_w(c, w, cw);
         // Its width may still change, and laying it out uses it up.
-        let copy = copy || multi && it.stretch;
+        let copy = copy || multi;
 
         let adj = if s.border_box { it.edge[1] } else { 0.0 };
         let len = |v: Size| v.known(known_h).map(|v| (v - adj).max(0.0));
-        let basis = if s.flex_basis.is_auto() { own_h } else { len(s.flex_basis) };
+        // The height a table says it has is without its caption, and never less than its rows need.
+        let basis = if s.flex_basis.is_auto() { own_h.filter(|_| !c.is_table()) } else { len(s.flex_basis) };
         // The height of its content, if it has one that nothing need be laid out for.
         let plain = if c.is_replaced() {
-            Some(self.replaced_height(c, it.w, cw))
+            // The limits of its height say nothing of where it starts from.
+            let (w0, h0) = self.replaced_size(c);
+            let free = own_w.is_auto() && !(it.stretch && !multi) && h0 > 0.0 && self.limit_w(c, w0, cw) == w0;
+            Some(if free { h0 } else { self.replaced_height(c, it.w, cw) })
         } else if let (true, Size::Px(h)) = (c.own_size.1, s.height) {
             Some(h)
         } else {
@@ -423,7 +452,7 @@ impl Lay<'_> {
         it.base = match basis.or(shaped) {
             Some(h) => h,
             None => {
-                self.look(c, it, cw, known_h, true, copy);
+                self.look(c, it, cw, known_h, !c.is_table() || own_h.is_none(), copy);
                 it.seen.h
             }
         };
@@ -434,11 +463,15 @@ impl Lay<'_> {
             len(s.max_height).unwrap_or(f32::INFINITY)
         };
         it.min = match s.min_height {
+            v if c.is_table() => {
+                self.look(c, it, cw, known_h, true, copy);
+                it.seen.h.max(len(v).unwrap_or(0.0))
+            }
             Size::Auto if s.overflow != Overflow::Visible && !c.own_size.1 => 0.0,
             Size::Auto if matches!(&c.kind, Kind::Replaced(Replaced::Image(Some(img))) if img.inline_svg) => 0.0,
             Size::Auto if plain.is_some() => plain.unwrap_or(0.0).min(own_h.unwrap_or(f32::INFINITY)).min(it.max),
             // It cannot be squeezed: what its content needs is not asked for.
-            Size::Auto if s.flex_basis.is_auto() && own_h.is_some() && !c.is_table() => {
+            Size::Auto if s.flex_basis.is_auto() && own_h.is_some() => {
                 it.lazy = limit.is_some() && it.shrink > 0.0;
                 0.0
             }
@@ -466,18 +499,19 @@ impl Lay<'_> {
         } else {
             None
         };
-        let known = own.or(filled).or(plain).map(|h| h.clamp(lo, hi));
+        let known = own.or(filled).or(plain).map(|h| h.clamp(lo, hi)).filter(|_| !c.is_table());
         if known.is_none() || (matches!(it.align, Align::Baseline | Align::LastBaseline) && !c.is_replaced()) {
             self.look(c, it, cw, known_h, false, copy);
         }
-        it.h = known.unwrap_or(it.seen.h);
+        // A table is never less tall than its rows need.
+        it.h = known.unwrap_or(it.seen.h.max(filled.filter(|_| c.is_table()).unwrap_or(0.0)));
     }
 
     /// 9.9.1: the least and the greatest width of a row: such that every item, once the room is
     /// shared out, is as wide as it would be by itself.
     pub(super) fn row_widths(&mut self, b: &LBox) -> (f32, f32) {
         struct Part {
-            base: f32,
+            base: [f32; 2],
             size: [f32; 2],
             grow: f32,
             shrink: f32,
@@ -488,20 +522,32 @@ impl Lay<'_> {
         let mut parts: Vec<Part> = Vec::new();
         for c in b.children.iter().filter(|c| !c.style.is_abs()) {
             let s = c.style.clone();
-            let (least, most) = self.intrinsic_outer(c);
-            let mut p = Part { base: most, size: [least, most], grow: s.flex_grow, shrink: s.flex_shrink, inner: 1.0, min: least, max: most };
+            // One that is stretched to a known height is as wide as that makes it.
+            let filled = self.tall.filter(|_| {
+                let align = if s.align_self == Align::Auto { b.style.align_items } else { s.align_self };
+                !b.style.flex_wrap && s.height.is_auto() && matches!(align, Align::Normal | Align::Stretch) && !s.margin[0].is_auto() && !s.margin[2].is_auto()
+            });
+            let tall = match filled {
+                Some(h) => {
+                    let (lo, hi) = self.limits_h(&s, 0.0, self.tall);
+                    Some((h - self.px_vextra(&s, 0.0) - s.margin[0].or0(0.0) - s.margin[2].or0(0.0)).max(0.0).clamp(lo, hi))
+                }
+                None => self.known_height(c, 0.0, self.tall),
+            };
+            let (least, most) = self.outer_widths(c, tall);
+            let mut p = Part { base: [least, most], size: [least, most], grow: s.flex_grow, shrink: s.flex_shrink, inner: 1.0, min: least, max: most };
             // An item that starts from its own width comes to that.
             let own = if c.own_size.0 { Size::Auto } else { s.width };
             if !s.flex_basis.is_auto() && matches!(s.flex_basis, Size::Px(_) | Size::Min) {
                 let edges = self.px_hextra(&s, 0.0);
                 let around = edges + s.margin[1].or0(0.0) + s.margin[3].or0(0.0);
                 let adj = if s.border_box { edges } else { 0.0 };
-                let content = self.widths_at(c, self.known_height(c, 0.0, self.tall));
+                let content = self.widths_at(c, tall);
                 p.inner = match s.flex_basis {
                     Size::Px(v) => (v - adj).max(0.0),
                     _ => content.0,
                 };
-                p.base = p.inner + around;
+                p.base = [p.inner + around; 2];
                 let limit = |v: Size| match v {
                     Size::Px(v) => Some((v - adj).max(0.0)),
                     Size::Min => Some(content.0),
@@ -521,7 +567,7 @@ impl Lay<'_> {
         let gaps = gap * (parts.len() as f32 - 1.0).max(0.0);
         let total = |k: usize| {
             // How far each item is from what it would be, in shares of the room; the largest counts.
-            let share = |p: &Part| match p.size[k] - p.base {
+            let share = |p: &Part| match p.size[k] - p.base[k] {
                 d if d > 0.0 => if p.grow >= 1.0 { d / p.grow } else { d * p.grow },
                 d if d < 0.0 => if p.shrink * p.inner > 0.0 { d / (p.shrink * p.inner) } else { f32::NEG_INFINITY },
                 _ => 0.0,
@@ -535,11 +581,11 @@ impl Lay<'_> {
             let (mut sum, mut widest) = (0.0f32, 0.0f32);
             for p in &parts {
                 sum += if most > 0.0 {
-                    (p.base + p.grow * most).max(p.min).min(p.max)
-                } else if p.size[k] <= p.base && p.shrink > 0.0 {
+                    (p.base[k] + p.grow * most).max(p.min).min(p.max)
+                } else if p.size[k] <= p.base[k] && p.shrink > 0.0 {
                     p.size[k]
                 } else {
-                    p.base.max(p.min).min(p.max)
+                    p.base[k].max(p.min).min(p.max)
                 };
                 widest = widest.max(sum);
             }
@@ -549,10 +595,10 @@ impl Lay<'_> {
             let least = parts.iter().map(|p| {
                 let mut w = p.size[0];
                 if p.grow == 0.0 {
-                    w = w.min(p.base);
+                    w = w.min(p.base[0]);
                 }
                 if p.shrink == 0.0 {
-                    w = w.max(p.base);
+                    w = w.max(p.base[0]);
                 }
                 w.max(p.min).min(p.max)
             });
@@ -622,7 +668,6 @@ impl Lay<'_> {
             let (align, safety) = if s.align_self == Align::Auto { (st.align_items, st.safety[1]) } else { (s.align_self, s.safety[2]) };
             let auto = [0, 1, 2, 3].map(|k| s.margin[k].is_auto());
             let cross_auto = if row { auto[0] || auto[2] } else { auto[1] || auto[3] };
-            let fixed = matches!(children[i].kind, Kind::Replaced(Replaced::Checkbox(_) | Replaced::Radio(_)));
             let free = if row { s.height.is_auto() && !s.height_fit || children[i].own_size.1 } else { s.width.is_auto() || children[i].own_size.0 };
             collapsed |= s.visibility == Visibility::Collapse;
             items.push(It {
@@ -641,7 +686,7 @@ impl Lay<'_> {
                 definite: false,
                 align,
                 safe: safety == 1,
-                stretch: matches!(align, Align::Normal | Align::Stretch) && free && !cross_auto && !fixed,
+                stretch: matches!(align, Align::Normal | Align::Stretch) && free && !cross_auto,
                 w: 0.0,
                 h: 0.0,
                 seen: Measured::default(),
@@ -708,6 +753,11 @@ impl Lay<'_> {
                         self.height_across(c, it, cw, spec_h.filter(|_| !multi), known_h, again);
                     } else {
                         it.h = it.main;
+                        // A box that keeps its shape is as wide as its height makes it.
+                        if let (Some(r), true) = (self.ratio(c), (c.is_replaced() || c.children.is_empty()) && c.style.width.is_auto() && (multi || !it.stretch)) {
+                            let w = self.across(c, r, it.h, cw);
+                            it.w = self.limit_w(c, w, cw);
+                        }
                     }
                     let outer = if row { it.h + it.around(true) } else { it.w + it.around(false) };
                     match level(it, row) {
@@ -771,15 +821,21 @@ impl Lay<'_> {
                     (c.w, c.h, c.p, c.b, c.m) = (0.0, 0.0, [0.0; 4], [0.0; 4], [0.0; 4]);
                     continue;
                 }
-                let mut loose = false;
+                let loose;
                 if row {
                     if it.stretch {
                         let (lo, hi) = self.limits_h(&c.style, cw, known_h);
-                        it.h = (cross - it.around(true)).max(0.0).clamp(lo, hi);
+                        it.h = (cross - it.around(true)).max(0.0).clamp(lo, hi).max(if c.is_table() { it.seen.h } else { 0.0 });
                     }
+                    // 9.8: only a stretched item has a height that what is in it may take shares of.
+                    loose = !it.stretch && self.own_height(c, it, known_h).is_none() && self.ratio(c).is_none();
                 } else {
                     if it.stretch && multi {
                         it.w = self.limit_w(c, (cross - it.around(false)).max(0.0), cw);
+                    } else if multi && c.style.width.is_auto() && !c.is_replaced() && !c.is_table() && c.style.aspect_ratio == 0.0 {
+                        // It fits into its line, which may be wider than the container.
+                        let (mn, mx) = self.widths_at(c, None);
+                        it.w = self.limit_w(c, mx.min((cross - it.around(false)).max(mn)), cw);
                     }
                     loose = known_h.is_none() && !(it.definite && it.main == it.base);
                 }
@@ -921,6 +977,7 @@ impl Lay<'_> {
                 Align::End | Align::SelfEnd | Align::Right | Align::LastBaseline => 1.0 - start,
                 _ => 0.0,
             };
+            let across = if down && s.rtl != st.rtl && matches!(align, Align::SelfStart | Align::SelfEnd) { 1.0 - across } else { across };
             let along = if mirrored { 1.0 - along } else { along };
             let across = if turned { 1.0 - across } else { across };
             let (x, y) = if row { (along, across) } else { (across, along) };
@@ -1014,7 +1071,7 @@ mod tests {
         assert_eq!(tops("align-content:flex-end"), (70, 80));
         assert_eq!(tops("align-content:center"), (35, 45));
         assert_eq!(tops("align-content:space-between"), (0, 80));
-        assert_eq!(tops("align-content:space-around"), (17, 62));
+        assert_eq!(tops("align-content:space-around"), (18, 63));
         assert_eq!(tops("align-content:end;flex-wrap:wrap-reverse"), (90, 70));
         assert_eq!(tops("align-content:start;flex-wrap:wrap-reverse"), (20, 0));
         // A container that may wrap has lines even when there is only one.
@@ -1027,7 +1084,7 @@ mod tests {
 
     #[test]
     fn start_is_not_flex_start_when_the_flow_runs_backwards() {
-        let left = |style: &str| flex(&format!("width:100px;height:10px;{style}"), &["width:20px"])[0].0;
+        let left = |style: &str| flex(&format!("width:100px;height:10px;{style}"), &["width:20px;height:10px"])[0].0;
         assert_eq!((left("justify-content:start"), left("justify-content:end")), (0, 80));
         assert_eq!((left("flex-direction:row-reverse"), left("flex-direction:row-reverse;justify-content:flex-end")), (80, 0));
         assert_eq!((left("flex-direction:row-reverse;justify-content:start"), left("flex-direction:row-reverse;justify-content:end")), (0, 80));
@@ -1093,6 +1150,8 @@ mod tests {
         assert_eq!(pic("width:300px;flex-direction:column", ""), (0, 0, 300, 150));
         assert_eq!(pic("width:300px;flex-direction:column;align-items:center", ""), (130, 0, 40, 20));
         assert_eq!(pic("width:300px;flex-direction:column;align-items:flex-start", "max-height:10px"), (0, 0, 20, 10));
+        // Down a column the height is what is shared, and the width goes with it.
+        assert_eq!(pic("width:300px;height:50px;flex-direction:column;align-items:flex-start", "flex:1"), (0, 0, 100, 50));
         // So does a box with an aspect ratio.
         assert_eq!(flex("width:300px;align-items:flex-start", &["height:30px;aspect-ratio:2"])[0], (0, 0, 60, 30));
         assert_eq!(flex("width:300px;height:50px", &["aspect-ratio:1"])[0], (0, 0, 50, 50));
@@ -1116,7 +1175,7 @@ mod tests {
         let two = |a: &str, b: &str| boxes(&format!("<div style='display:flex'><div style='width:50px;height:10px;background:#f00;margin-right:-50px;{a}'></div><div style='width:50px;height:10px;background:#00f;margin-right:-50px;{b}'></div></div>"));
         // The blue one covers the red one, unless it comes first or the red one is lifted.
         assert_eq!(two("", "").len(), 1);
-        assert_eq!(shot("<div style='display:flex'><div style='width:50px;height:10px;background:#f00;margin-right:-50px;order:1'></div><div style='width:50px;height:10px;background:#00f'></div></div>").px(5, 5), RED);
+        assert_eq!(shot("<div style='display:flex'><div style='width:50px;height:10px;background:#f00;margin-right:-50px;order:1'></div><div style='width:50px;height:10px;background:#00f;margin-right:-50px'></div></div>").px(5, 5), RED);
         assert_eq!(shot("<div style='display:flex'><div style='width:50px;height:10px;background:#f00;margin-right:-50px;z-index:1'></div><div style='width:50px;height:10px;background:#00f'></div></div>").px(5, 5), RED);
         // An item is painted whole: what is in the first does not show through the second.
         assert_eq!(shot("<div style='display:flex'><div style='width:50px;margin-right:-50px'><span style='display:inline-block;width:50px;height:10px;background:#f00'></span></div><div style='width:50px;background:#00f'></div></div>").px(5, 5), BLUE);
@@ -1147,6 +1206,69 @@ mod tests {
         assert!((71..90).contains(&w("width:max-content")) && w("width:fit-content") == w("width:max-content"));
         assert_eq!(w("width:10px;min-width:min-content"), 40);
         assert_eq!(w("max-width:min-content"), 40);
+    }
+
+    #[test]
+    fn a_container_is_as_wide_as_its_items_need() {
+        // 9.9.1: such that each item comes to what it would be by itself, once the room is shared.
+        let w = |own: &str, a: &str, b: &str| boxes(&format!("<div style='display:flex;height:10px;background:#f00;{own}'><div style='{a}'></div><div style='{b}'></div></div>"))[0].2;
+        assert_eq!(w("width:max-content", "width:30px", "width:50px"), 80);
+        assert_eq!(w("width:max-content", "width:100px;flex:1 0 25px", "width:100px;flex:2 0 50px"), 300);
+        assert_eq!(w("width:max-content", "width:50px;flex:none", "flex:0 0 100px"), 150);
+        assert_eq!(w("width:max-content;column-gap:10px", "width:30px", "width:50px"), 90);
+        assert_eq!(w("width:min-content;flex-wrap:wrap", "width:30px", "width:50px"), 50);
+        // 9.9.2: columns that wrap stand side by side.
+        assert_eq!(w("width:max-content;height:100px;flex-flow:column wrap", "width:30px;height:60px", "width:50px;height:60px"), 80);
+    }
+
+    #[test]
+    fn shares_of_a_height_count_for_widths() {
+        // The picture is as tall as the item is stretched to, and the item as wide as the picture.
+        let v = boxes(&format!("<div style='display:flex;height:60px'><div style='flex:none'><img src='{PIC}' style='height:100%;display:block'></div><div style='width:10px;background:#00f'></div></div>"));
+        assert_eq!((v[0], v[1].0), ((0, 0, 120, 60), 120));
+        // A picture no wider than its item does not hold the item open.
+        let v = boxes(&format!("<div style='display:flex;width:100px;align-items:flex-start'><div style='width:30px'><img src='{PIC}' style='max-width:100%;display:block'></div><div style='width:10px;height:10px;background:#00f'></div></div>"));
+        assert_eq!((v[0], v[1].0), ((0, 0, 30, 15), 30));
+        // An item that is not stretched has no height to take shares of.
+        let v = boxes("<div style='display:flex;width:100px'><div style='margin:auto'><div style='height:100%;width:50px;background:#f00'></div><div style='height:50px;width:50px;background:#00f'></div></div></div>");
+        assert_eq!(v, [(25, 0, 50, 50)]);
+    }
+
+    #[test]
+    fn tables_are_items_too() {
+        // No less wide or tall than its cells need, whatever it says.
+        let table = |flex: &str, style: &str| boxes(&format!("<div style='display:flex;{flex}'><div style='display:table;background:#f00;{style}'><div style='display:table-cell'><div style='width:50px;height:40px'></div></div></div></div>"))[0];
+        assert_eq!(table("width:300px", "").2, 50);
+        assert_eq!(table("width:20px", "").2, 50);
+        assert_eq!(table("width:20px", "min-width:80px").2, 80);
+        assert_eq!(table("width:100px;height:10px", "").3, 40);
+        assert_eq!(table("width:100px;height:90px", "").3, 90);
+        assert_eq!(table("width:100px;height:0;flex-direction:column", "min-height:0").3, 40);
+        assert_eq!(table("width:100px;flex-direction:column", "height:70px").3, 70);
+    }
+
+    #[test]
+    fn heights_may_come_from_the_content() {
+        let h = |style: &str| boxes(&format!("<div style='width:50px;background:#f00;{style}'><div style='height:40px'></div></div>"))[0].3;
+        assert_eq!((h("height:0;min-height:max-content"), h("height:200px;max-height:min-content"), h("height:60px;min-height:min-content")), (40, 40, 60));
+        assert_eq!((h("display:flex;height:0;min-height:max-content"), h("display:flex;height:200px;max-height:fit-content")), (40, 40));
+    }
+
+    #[test]
+    fn the_flexible_boxes_of_2009_still_work() {
+        let v = boxes("<div style='display:-webkit-box;-webkit-box-align:center;width:100px;height:50px'><div style='width:20px;height:10px;background:#f00;-webkit-box-ordinal-group:2'></div><div style='-webkit-box-flex:1;height:10px;background:#00f'></div></div>");
+        assert_eq!(v, [(80, 20, 20, 10), (0, 20, 80, 10)]);
+        let v = boxes("<div style='display:-webkit-box;-webkit-box-orient:vertical;-webkit-box-pack:end;width:100px;height:50px'><div style='height:10px;background:#f00'></div></div>");
+        assert_eq!(v, [(0, 40, 100, 10)]);
+        // Unless a few lines of text are what is asked for.
+        let v = boxes("<div style='display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;width:20px;font:10px/10px Arial;background:#f00;color:#f00'>a<br>b<br>c<br>d</div>");
+        assert_eq!(v, [(0, 0, 20, 20)]);
+    }
+
+    #[test]
+    fn a_shorthand_resets_what_it_does_not_say() {
+        let v = flex("flex-direction:column;flex-flow:wrap;width:100px", &["width:20px;height:10px", "width:20px;height:10px"]);
+        assert_eq!((v[1].0, v[1].1), (20, 0));
     }
 
     #[test]

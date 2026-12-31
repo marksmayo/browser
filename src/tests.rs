@@ -1338,7 +1338,7 @@ fn a_style_block_keeps_shorthands_and_longhands_in_step() {
     assert_eq!(p.eval("a.cssText"), "color: blue; margin-right: ; margin-bottom: ; margin-left: ; margin-top: 1px; background: url(\"a;b:c.png\");");
     assert_eq!(p.eval("[a.color, a.marginTop, a.marginLeft, a.margin, a.length, a.item(1)].join('|')"), "blue|1px|||6|margin-right");
     // A shorthand answers for its longhands, and comes apart when one of them is changed.
-    assert_eq!(p.eval("(() => { b.flex = '2 3'; return [b.flexGrow, b.flexShrink, b.flexBasis, b.length, b.item(2), b.cssText].join('|'); })()"), "2|3|0%|3|flex-basis|flex: 2 3;");
+    assert_eq!(p.eval("(() => { b.flex = '2 3'; return [b.flexGrow, b.flexShrink, b.flexBasis, b.length, b.item(2), b.cssText].join('|'); })()"), "2|3|0%|3|flex-basis|flex: 2 3 0%;");
     assert_eq!(p.eval("(() => { b.flexShrink = ''; return [b.flex, b.flexGrow, b.length, b.cssText].join('|'); })()"), "|2|2|flex-grow: 2; flex-basis: 0%;");
     assert_eq!(p.eval("(() => { b.flexShrink = '4'; b.marginTop = b.marginBottom = '1px'; b.marginLeft = b.marginRight = 'auto'; return [b.flex, b.margin, b.padding].join('|'); })()"), "2 4 0%|1px auto|");
     assert_eq!(p.eval("(() => { b.cssText = ''; b.flexFlow = 'wrap column'; b.flexDirection = 'row'; return b.cssText; })()"), "flex-wrap: wrap; flex-direction: row;");

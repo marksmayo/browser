@@ -188,6 +188,8 @@ pub struct Style {
     pub height_fit: bool,
     /// `appearance: none`: a form control is a plain box.
     pub bare: bool,
+    /// What the flexible boxes of 2009 say of this one.
+    pub old: OldBox,
     /// The most lines of text the box shows; the last one then ends in an ellipsis.
     pub line_clamp: Option<u32>,
     /// What of the box shows (see `Val::Clip`).
@@ -313,6 +315,7 @@ impl Style {
             radius: [Size::Px(0.0); 4],
             clip: None,
             line_clamp: None,
+            old: OldBox::default(),
             height_fit: false,
             bare: false,
             aspect_ratio: 0.0,
@@ -492,6 +495,12 @@ pub fn copy_prop(st: &mut Style, from: &Style, prop: Prop) {
         BoxShadow => st.box_shadow = from.box_shadow.clone(),
         Clip => st.clip = from.clip,
         LineClamp => st.line_clamp = from.line_clamp,
+        BoxOrient => st.old.down = from.old.down,
+        BoxDirection => st.old.back = from.old.back,
+        BoxPack => st.old.pack = from.old.pack,
+        BoxAlign => st.old.align = from.old.align,
+        BoxFlex => st.old.flex = from.old.flex,
+        BoxGroup => st.old.group = from.old.group,
         HeightFit => st.height_fit = from.height_fit,
         Appearance => st.bare = from.bare,
         ContainerType => st.container_type = from.container_type,
@@ -830,6 +839,12 @@ fn apply(st: &mut Style, parent: &Style, prop: Prop, val: &Val, cx: &Ctx) {
         (P::BreakAfter, Val::Bool(b)) => st.breaks.2 = *b,
         (P::HeightFit, Val::Bool(b)) => st.height_fit = *b,
         (P::Appearance, Val::Bool(b)) => st.bare = *b,
+        (P::BoxOrient, Val::Bool(b)) => st.old.down = *b,
+        (P::BoxDirection, Val::Bool(b)) => st.old.back = *b,
+        (P::BoxPack, Val::Justify(j, _)) => st.old.pack = *j,
+        (P::BoxAlign, Val::Align(a, _)) => st.old.align = *a,
+        (P::BoxFlex, Val::Num(n)) => st.old.flex = *n,
+        (P::BoxGroup, Val::Int(Some(n))) => st.old.group = *n,
         (P::LineClamp, Val::Int(i)) => st.line_clamp = i.map(|n| n.max(0) as u32),
         (P::Overflow, Val::Overflow(o)) => st.overflow = *o,
         (P::OutlineWidth, Val::Len(l)) => st.outline.0 = to_px(*l, em, cx),
@@ -1828,6 +1843,26 @@ fn blockify(d: Display) -> Display {
     }
 }
 
+/// The flexible boxes of 2009, which some pages still write (Compatibility, 4.2). They are laid
+/// out as flex containers.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct OldBox {
+    /// This is such a container: its items go by `flex` and `group` below.
+    pub on: bool,
+    pub down: bool,
+    pub back: bool,
+    pub pack: Justify,
+    pub align: Align,
+    pub flex: f32,
+    pub group: i32,
+}
+
+impl Default for OldBox {
+    fn default() -> OldBox {
+        OldBox { on: false, down: false, back: false, pack: Justify::FlexStart, align: Align::Stretch, flex: 0.0, group: 1 }
+    }
+}
+
 fn finish(st: &mut Style, is_root: bool) {
     // A decoration keeps the colour of the box that set it, for all the text under that box.
     if st.text_decoration != 0 && st.deco_color.is_none() {
@@ -1835,6 +1870,25 @@ fn finish(st: &mut Style, is_root: bool) {
     }
     if st.display == Display::None {
         return;
+    }
+    if matches!(st.display, Display::OldBox | Display::InlineOldBox) {
+        let inline = st.display == Display::InlineOldBox;
+        if st.line_clamp.is_some() && st.old.down {
+            // The way to ask for a few lines of text only: not a flex container at all.
+            st.display = if inline { Display::InlineBlock } else { Display::Block };
+        } else {
+            st.display = if inline { Display::InlineFlex } else { Display::Flex };
+            st.old.on = true;
+            st.flex_direction = match (st.old.down, st.old.back) {
+                (false, false) => FlexDir::Row,
+                (false, true) => FlexDir::RowReverse,
+                (true, false) => FlexDir::Column,
+                (true, true) => FlexDir::ColumnReverse,
+            };
+            (st.flex_wrap, st.flex_wrap_reverse) = (false, false);
+            (st.justify_content, st.align_items) = (st.old.pack, st.old.align);
+            (st.safety[3], st.safety[1]) = (0, 0);
+        }
     }
     if st.is_abs() {
         st.float = Float::None;

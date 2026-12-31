@@ -148,7 +148,7 @@
       "edge": "gold",
       "safari": "gold",
       "opera": "gold",
-      "note": "Swish: rows, columns, wrapping, alignment, gaps and flexible sizes; not yet checked against the flexbox test suite"
+      "note": "Swish: rows, columns, wrapping, alignment, baselines, gaps, flexible and automatic least sizes, right to left; no vertical writing modes"
     },
     {
       "category": "CSS",

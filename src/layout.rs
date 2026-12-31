@@ -679,6 +679,8 @@ pub struct LBox {
     forced_h: Option<f32>,
     /// `forced_h` is the height it gets, but not one that shares of it can be taken of.
     loose: bool,
+    /// Its height follows from its content: nobody can take shares of it.
+    follows: bool,
     /// Lay it out as tall as its content is, whatever the style says of its height.
     natural: bool,
     /// The style's width, and height, are what this browser gives the control, not the page.
@@ -714,6 +716,10 @@ thread_local! {
     static NEXT_ID: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
 }
 
+fn next_id() -> u32 {
+    NEXT_ID.with(|n| n.replace(n.get().wrapping_add(1)))
+}
+
 impl LBox {
     fn new(style: Rc<Style>, node: Option<NodeId>, kind: Kind) -> LBox {
         LBox {
@@ -738,9 +744,9 @@ impl LBox {
             mb: (0.0, 0.0),
             static_pos: (0.0, 0.0),
             anchor: flex::Anchor::default(),
-            id: NEXT_ID.with(|n| n.replace(n.get().wrapping_add(1))),
+            id: next_id(),
             forced_h: None,
-            loose: false,
+            loose: false, follows: false,
             natural: false,
             own_size: (false, false),
             stick: None,
@@ -1505,6 +1511,13 @@ impl<'a> Builder<'a> {
                         other => other,
                     };
                     let lifted = c.style.z_index.is_some();
+                    if b.style.old.on {
+                        c.style = self.with_style(&c.style, |s| {
+                            (s.flex_grow, s.flex_shrink, s.flex_basis) = (s.old.flex, s.old.flex, Size::Auto);
+                            s.order = s.old.group;
+                            (s.align_self, s.safety[2]) = (Align::Auto, 0);
+                        });
+                    }
                     if blockified != d || c.style.float != Float::None || lifted {
                         c.style = self.with_style(&c.style, |s| {
                             s.display = blockified;
@@ -1522,7 +1535,8 @@ impl<'a> Builder<'a> {
             close(&mut run, &mut out, self, &b.style);
             // They are painted in the order they are placed in, not only placed so (5.4).
             if out.iter().any(|c| c.style.order != 0 && !matches!(c.kind, Kind::Text(_))) {
-                out.sort_by_key(|c| c.style.order);
+                // One that is placed absolutely is no item, and keeps to the order of the document.
+                out.sort_by_key(|c| if c.style.is_abs() { 0 } else { c.style.order });
             }
             b.children = out;
             return;
@@ -2186,15 +2200,24 @@ impl<'a> Lay<'a> {
 
     /// Min/max content widths of the box's margin box.
     fn intrinsic_outer(&mut self, b: &LBox) -> (f32, f32) {
+        let tall = self.known_height(b, 0.0, self.tall);
+        self.outer_widths(b, tall)
+    }
+
+    /// The same for a box whose content is `tall`, if that is known.
+    fn outer_widths(&mut self, b: &LBox, tall: Option<f32>) -> (f32, f32) {
         let st = b.style.clone();
         let extra = self.px_hextra(&st, 0.0) + st.margin[1].or0(0.0) + st.margin[3].or0(0.0);
-        let tall = self.known_height(b, 0.0, self.tall);
         let (mut mn, mut mx) = match st.width {
             Size::Px(w) if !b.is_table() => {
                 let w = if st.border_box { (w - self.px_hextra(&st, 0.0)).max(0.0) } else { w };
                 (w, w)
             }
-            _ => match self.shaped_width(b, 0.0, self.tall) {
+            _ if b.is_replaced() && st.width.is_auto() => {
+                let w = self.natural_size(b, tall, 0.0, self.tall).0;
+                (w, w)
+            }
+            _ => match self.ratio(b).zip(tall).map(|(r, h)| self.across(b, r, h, 0.0)) {
                 Some(w) if st.width.is_auto() => (w, w),
                 _ => {
                     let (mn, mx) = self.widths_at(b, tall);
@@ -2426,6 +2449,7 @@ impl<'a> Lay<'a> {
                 None => mx.min(avail).max(mn),
             }
         } else {
+            self.tall = spec_h.filter(|_| !b.loose);
             match self.spec_width(b, cb_w) {
                 Some(w) => w,
                 None => match self.by_content(b, st.width, cb_w).or_else(|| self.shaped_width(b, cb_w, cb_h)) {
@@ -2440,6 +2464,7 @@ impl<'a> Lay<'a> {
         if forced_w.is_none() || replaced {
             w = self.limit_w(b, w, cb_w);
         }
+        self.tall = None;
         if in_flow_block && (definite || w + extras + ml + mr != cb_w) {
             let rem = cb_w - w - extras;
             let (la, ra) = (st.margin[3].is_auto(), st.margin[1].is_auto());
@@ -2475,7 +2500,7 @@ impl<'a> Lay<'a> {
             b.h = spec_h.unwrap_or_else(|| self.replaced_height(b, w, cb_w));
         } else if is_table {
             let least = match st.min_height {
-                Size::Px(m) => Some(if st.border_box { (m - self.px_vextra(&st, cb_w)).max(0.0) } else { m }),
+                Size::Px(m) if !b.natural => Some(if st.border_box { (m - self.px_vextra(&st, cb_w)).max(0.0) } else { m }),
                 _ => None,
             };
             b.h = self.layout_table(b, spec_h.map_or(least, |s| Some(s.max(least.unwrap_or(0.0)))));
@@ -2496,11 +2521,14 @@ impl<'a> Lay<'a> {
             };
             // What is inside may take shares of a height only if it is known.
             let known_h = spec_h.filter(|_| !b.loose);
+            // An anonymous box passes on the height of what it is in (CSS 2, 9.2.1.1).
+            let known_h = if b.node.is_none() && !b.item { known_h.or(cb_h) } else { known_h };
             // Content in columns is laid out as one column first, as wide as each will be.
             let cols = if b.is_flex() || b.is_grid() { None } else { columns(&st, w) };
             if let Some((_, wide, _)) = cols {
                 b.w = wide;
             }
+            b.follows = known_h.is_none();
             let content_h = if b.is_flex() {
                 self.layout_flex(b, spec_h, cb_h)
             } else if b.is_grid() {
@@ -2562,18 +2590,16 @@ impl<'a> Lay<'a> {
             self.rtl = st.rtl;
             let m = merge(pending, cmt);
             let mut top = if first && top_through { y } else { y + sum(m) };
+            let mut cleared = false;
             if c.style.clear != Clear::None {
                 let cy = fl.clear_y(c.style.clear);
                 if cy > top {
-                    top = cy;
+                    (top, cleared) = (cy, true);
                 }
             }
             // Blocks that establish a formatting context must not overlap floats.
             if (c.bfc_root() || c.is_replaced()) && fl.any() {
-                let need = match c.style.width {
-                    Size::Px(w) => w + self.px_hextra(&c.style, cw),
-                    _ => 0.0,
-                };
+                let need = self.spec_width(c, cw).map_or(0.0, |w| w + self.px_hextra(&c.style, cw));
                 loop {
                     let (l, r) = fl.band(top, 1.0, cx, cx + cw);
                     if (l == cx && r == cx + cw) || r - l >= need.max(1.0) {
@@ -2598,7 +2624,8 @@ impl<'a> Lay<'a> {
             }
             let bottom = c.y + c.h + c.p[2] + c.b[2];
             let border_top = c.y - c.p[0] - c.b[0];
-            let collapsing = bottom == border_top && c.lines.is_empty() && !c.bfc_root() && c.auto_h && !c.is_replaced();
+            // An empty box that was moved below floats takes what it is in along with it.
+            let collapsing = !cleared && bottom == border_top && c.lines.is_empty() && !c.bfc_root() && c.auto_h && !c.is_replaced();
             if collapsing {
                 pending = merge(m, c.mb);
             } else {
@@ -2639,7 +2666,7 @@ impl<'a> Lay<'a> {
                     centre(c, h - c.h);
                 }
                 c.h = h;
-                c.auto_h = false;
+                (c.auto_h, c.follows) = (false, loose);
             }
         }
     }
@@ -3023,7 +3050,7 @@ impl<'a> Lay<'a> {
                     let wrap = !matches!(st.white_space, WhiteSpace::Nowrap | WhiteSpace::Pre);
                     self.make_room(&mut ifc, fl, mw, wrap);
                     // Baseline: last line box of an inline-block, else the bottom margin edge.
-                    let use_baseline = (a.style.overflow == Overflow::Visible || a.is_flex() || a.is_grid()) && !a.is_replaced();
+                    let use_baseline = a.style.overflow == Overflow::Visible && !a.is_replaced();
                     let mut asc = match a.baseline {
                         Some(bl) if use_baseline => bl + a.m[0],
                         _ => mh,
@@ -3183,7 +3210,8 @@ impl<'a> Lay<'a> {
                 cb.3 = self.vh;
             }
         }
-        let h = Some(b.h);
+        // CSS 2, 9.4.3: a share of a height that follows from the content is no offset.
+        let h = Some(b.h).filter(|_| !b.follows);
         let outer_end = self.table_end;
         if b.is_table() {
             self.table_end = b.y + b.h;
@@ -3597,6 +3625,38 @@ pub fn dump(b: &LBox, dom: &Dom, depth: usize, out: &mut String) {
 #[cfg(test)]
 mod tests {
     use crate::paint::shots::*;
+
+    #[test]
+    fn an_empty_box_below_floats_holds_open_what_it_is_in() {
+        // The old way to keep floats inside a box.
+        let s = shot("<style>.c::after { content: ''; display: block; clear: both }</style><div class=c style='background:#f00'><div style='float:left;width:10px;height:30px'></div></div>");
+        assert_eq!(s.bounds(RED), Some((0, 0, 400, 30)));
+    }
+
+    #[test]
+    fn text_that_runs_from_the_right_starts_there() {
+        let s = shot("<div dir=rtl style='width:200px;line-height:0'><div style='width:50px;height:10px;background:#f00'></div><span style='display:inline-block;width:20px;height:10px;background:#00f'></span><div style='width:30px;height:10px;background:#0f0'></div></div>");
+        assert_eq!((s.bounds(RED), s.bounds(BLUE)), (Some((150, 0, 50, 10)), Some((180, 10, 20, 10))));
+        assert_eq!(s.bounds(LIME), Some((170, 20, 30, 10)));
+        // `text-align` may still say something else.
+        let s = shot("<div style='width:200px;direction:rtl;text-align:left'><span style='display:inline-block;width:20px;height:10px;background:#f00'></span></div><div style='width:200px;direction:rtl;text-align:end'><span style='display:inline-block;width:20px;height:10px;background:#00f'></span></div>");
+        assert_eq!((s.bounds(RED).map(|b| b.0), s.bounds(BLUE).map(|b| b.0)), (Some(0), Some(0)));
+    }
+
+    #[test]
+    fn a_share_of_a_height_that_follows_from_the_content_is_no_offset() {
+        let y = |style: &str| shot(&format!("<div style='{style}'><div style='position:relative;top:50%;width:10px;height:20px;background:#f00'></div></div>")).bounds(RED).unwrap().1;
+        assert_eq!((y("height:100px"), y(""), y("min-height:100px")), (50, 0, 0));
+        // An item that is stretched has a height, one that is not has none.
+        let item = |style: &str| shot(&format!("<div style='display:flex;height:100px'><div style='{style}'><div style='position:relative;top:50%;width:10px;height:20px;background:#f00'></div></div></div>")).bounds(RED).unwrap().1;
+        assert_eq!((item(""), item("align-self:flex-start")), (50, 0));
+    }
+
+    #[test]
+    fn an_anonymous_box_hands_on_the_height_it_is_in() {
+        let s = shot("<div style='height:80px'><div></div><span style='display:inline-block;width:10px;height:50%;background:#f00'></span></div>");
+        assert_eq!(s.bounds(RED), Some((0, 0, 10, 40)));
+    }
 
     /// Where a colour is found in a page: (left, top, width, height) of the pixels painted exactly so.
     #[track_caller]
