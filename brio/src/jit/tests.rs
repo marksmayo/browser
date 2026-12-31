@@ -267,73 +267,162 @@ fn going_elsewhere() {
     assert_eq!(w[0], 1 + "6 2.000".len() as u64 + "42 14.000".len() as u64);
 }
 
-/// The code for arm64, for looking at with other tools, on machines of any kind:
-/// `ARM64_OUT=file cargo test -p brio arm64_code`, then
-/// `llvm-objcopy -I binary -O elf64-littleaarch64 file file.o && llvm-objdump -D file.o`.
+/// Every instruction for arm64, on machines of any kind, against `arm64.txt`. That file says beside each what
+/// LLVM reads in it, for people to compare with what was asked for; `brio/tools/arm64.py` writes it anew.
+/// That they do what they should is for the tests above, on a machine that has them.
 #[test]
 fn arm64_code() {
     use super::a64::*;
-    let Some(out) = std::env::var_os("ARM64_OUT") else { return };
-    let mut a = Asm::new();
-    let l = a.label();
-    a.bind(l);
-    a.enter(TAG, 0xfffb << 48, |_| {});
-    let near = Mem::at(VM, 40);
-    a.adr(T5, l);
-    for m in [Mem::at(T1, 16), Mem::at(T1, -8), Mem::at(T1, 40000), Mem::ix(T1, T2, 3, 24)] {
-        a.ld(T0, m);
-        a.ld32(T0, m);
-        a.ld16(T0, m);
-        a.ld8(T0, m);
-        a.ld16s(T0, m);
-        a.ld8s(T0, m);
-        a.st(T0, m);
-        a.st32(T0, m);
-        a.st16(T0, m);
-        a.st8(T0, m);
-        a.lea(T3, m);
-        a.fld(F1, m);
-        a.fst(F1, m);
-        a.fld32(F1, m);
-        a.fst32(F1, m);
+    macro_rules! each {
+        ($a:ident, $l:ident; $($what:expr;)*) => {
+            vec![$((stringify!($what), {
+                let mut $a = Asm::new();
+                let $l = $a.label();
+                $a.bind($l);
+                $what;
+                assert_eq!($a.place($l), 0);
+                $a.finish(0)
+            })),*]
+        };
     }
-    a.sti(!0xffff, near);
-    a.sti8(2, near);
-    a.addm(-1, near);
-    a.count_down(near, l);
-    a.addi(T2, -5);
-    a.shri(T2, 48);
-    a.pointer(T2);
-    a.add32o(T0, T1, l);
-    a.sub32o(T0, T1, l);
-    a.mul32o(T0, T1, l);
-    a.not32(T3);
-    a.neg32(T3);
-    a.shl32(T0, T1);
-    a.shr32(T0, T1);
-    a.sar32(T0, T1);
-    a.shl32i(T0, 5);
-    a.shr32i(T0, 5);
-    a.sar32i(T0, 5);
-    a.rem32(T1);
-    a.cmp(T0, T1);
-    a.cmpi(T0, -3);
-    a.cmp32i(T0, 77);
-    a.test32i(T0, 1);
-    a.jmpm(near);
-    a.fbits(F0, T1);
-    a.bitsf(T1, F0);
-    a.fadd(F0, F1);
-    a.fsub(F0, F1);
-    a.fmul(F0, F1);
-    a.fdiv(F0, F1);
-    a.fint(F0, T1);
-    a.whole(T0, F1, l);
-    a.wrap(T0, F1, l);
-    a.fbr(FCond::NLe, F0, F1, l);
-    a.fnan(F0, l);
-    a.call_rust(0x1234_5678_9abc, true);
-    a.go_back();
-    a.leave();
-    std::fs::write(out, a.finish(0)).unwrap();
+    let near = Mem::at(VM, 40);
+    let far = Mem::at(VM, 40000);
+    let made: Vec<(&str, Vec<u8>)> = each! { a, l;
+        a.enter(TAG, 0xfffb << 48, |_| {});
+        a.leave();
+        a.go_back();
+        a.call_rust(0x1234_5678_9abc, true);
+        a.call_rust(0x1000, false);
+        a.mov(T0, T1);
+        a.mov(T1, T1);
+        a.mov32(T0, T1);
+        a.movi(T0, 0);
+        a.movi(T0, 77);
+        a.movi(T0, !0);
+        a.movi(T0, 0xffff_ffff_ffff_1234);
+        a.movi(T0, 0x0001_0002_0003_0004);
+        a.movi(T0, 1 << 48);
+        a.adr(T5, l);
+        a.lea(T3, near);
+        a.lea(T3, far);
+        a.lea(T3, Mem::ix(T1, T2, 3, -24));
+        a.ld(T0, near);
+        a.ld(T0, Mem::at(T1, -8));
+        a.ld(T0, far);
+        a.ld(T0, Mem::ix(T1, T2, 3, 24));
+        a.ld(T0, Mem::at(T1, 3));
+        a.ld32(T0, near);
+        a.ld16(T0, near);
+        a.ld8(T0, near);
+        a.ld16s(T0, near);
+        a.ld8s(T0, near);
+        a.st(T0, near);
+        a.st32(T0, near);
+        a.st16(T0, near);
+        a.st8(T0, near);
+        a.sti(!0xffff, near);
+        a.sti(5, far);
+        a.sti8(2, near);
+        a.add(T0, T1);
+        a.or(T0, T1);
+        a.xor(T0, T1);
+        a.addi(T2, -5);
+        a.addi(T2, 70000);
+        a.upper(T1, T4, l);
+        a.shri(T2, 48);
+        a.pointer(T2);
+        a.addm(-1, near);
+        a.count_down(near, l);
+        a.add32o(T0, T1, l);
+        a.add32io(T0, 9, l);
+        a.add32io(T0, -9, l);
+        a.add32io(T0, 70000, l);
+        a.sub32o(T0, T1, l);
+        a.mul32o(T0, T1, l);
+        a.and32(T0, T1);
+        a.or32(T0, T1);
+        a.xor32(T0, T1);
+        a.and32i(T0, 255);
+        a.or32i(T0, -256);
+        a.not32(T3);
+        a.neg32(T3);
+        a.shl32(T0, T1);
+        a.shr32(T0, T1);
+        a.sar32(T0, T1);
+        a.shl32i(T0, 5);
+        a.shl32i(T0, 0);
+        a.shr32i(T0, 5);
+        a.sar32i(T0, 5);
+        a.rem32(T1);
+        a.cmp(T0, T1);
+        a.cmpi(T0, 3);
+        a.cmpi(T0, -3);
+        a.cmpi(T0, 70000);
+        a.cmp32i(T0, 77);
+        a.cmp32i(T0, -77);
+        a.cmp32i(T0, i32::MIN);
+        a.cmpm(T0, near);
+        a.cmp32m(T0, near);
+        a.cmp32mi(near, 9);
+        a.cmp8mi(near, 200);
+        a.cmpmi(near, -1);
+        a.cmpmi32(near, 12000);
+        a.test32i(T0, 6);
+        a.jmp(l);
+        a.jcc(Cond::Eq, l);
+        a.jcc(Cond::Ne, l);
+        a.jcc(Cond::Lt, l);
+        a.jcc(Cond::Ge, l);
+        a.jcc(Cond::Le, l);
+        a.jcc(Cond::Gt, l);
+        a.jcc(Cond::Below, l);
+        a.jcc(Cond::AboveEq, l);
+        a.jcc(Cond::BelowEq, l);
+        a.jcc(Cond::Above, l);
+        a.jmpr(T2);
+        a.jmpm(near);
+        a.jmp_far(64);
+        a.call_far(64);
+        a.fld(F1, near);
+        a.fst(F1, near);
+        a.fld32(F1, near);
+        a.fst32(F1, near);
+        a.fbits(F0, T1);
+        a.bitsf(T1, F0);
+        a.fadd(F0, F1);
+        a.fsub(F0, F1);
+        a.fmul(F0, F1);
+        a.fdiv(F0, F1);
+        a.fint(F0, T1);
+        a.whole(T0, F1, l);
+        a.wrap(T0, F1, l);
+        a.fbr(FCond::Gt, F0, F1, l);
+        a.fbr(FCond::Ge, F0, F1, l);
+        a.fbr(FCond::Lt, F0, F1, l);
+        a.fbr(FCond::Le, F0, F1, l);
+        a.fbr(FCond::Eq, F0, F1, l);
+        a.fbr(FCond::NGt, F0, F1, l);
+        a.fbr(FCond::NGe, F0, F1, l);
+        a.fbr(FCond::NLt, F0, F1, l);
+        a.fbr(FCond::NLe, F0, F1, l);
+        a.fbr(FCond::NEq, F0, F1, l);
+        a.fnan(F0, l);
+        a.forget();
+    };
+    let words = |code: &[u8]| code.chunks(4).map(|w| format!("{:08x}", u32::from_le_bytes(w.try_into().unwrap()))).collect::<Vec<_>>();
+    if let Some(out) = std::env::var_os("ARM64_OUT") {
+        let lines: Vec<String> = made.iter().map(|(what, code)| format!("{what}|{}", words(code).join(" "))).collect();
+        return std::fs::write(out, lines.join("\n")).unwrap();
+    }
+    // A line for each piece of code, and under it, set in, one for each instruction.
+    let mut lines = include_str!("arm64.txt").lines().filter(|l| !l.starts_with('#')).peekable();
+    for (what, code) in &made {
+        assert_eq!(lines.next(), Some(*what));
+        let mut kept = Vec::new();
+        while let Some(l) = lines.next_if(|l| l.starts_with(' ')) {
+            kept.push(l.split_whitespace().next().unwrap().to_string());
+        }
+        assert_eq!(words(code), kept, "{what}");
+    }
+    assert_eq!(lines.next(), None);
 }
