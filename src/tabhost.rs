@@ -73,7 +73,8 @@ pub enum Note {
     /// The page wants to go somewhere: a link was followed, or a script said so.
     Navigate(Url),
     History(i32),
-    ScrollTo(f32),
+    /// How far down, and how tall the page is by now: its first frame may not have come yet.
+    ScrollTo(f32, f32),
     /// history.pushState: the same document under a new address.
     UrlChanged(Url),
     /// The page left a key alone; the window may act on it.
@@ -187,7 +188,12 @@ impl<W: Fn()> Host<W> {
         let Some(page) = &mut self.page else { return };
         let mut out = Vec::new();
         if let Some(y) = page.pending_scroll.take() {
-            out.push(Note::ScrollTo(y));
+            let (_, vw, vh) = self.view;
+            page.layout(&mut self.net, &mut self.fonts, vw, vh);
+            // The next frame is of that place already.
+            self.view.0 = y.clamp(0.0, (page.height - vh).max(0.0));
+            self.stale = true;
+            out.push(Note::ScrollTo(y, page.height));
         }
         for (url, name) in std::mem::take(&mut page.pending_keep) {
             out.push(Note::Notice(match crate::downloads::fetch(&mut self.net, &url, &name) {
@@ -475,7 +481,7 @@ fn run(cmds: Receiver<Cmd>, notes: Sender<Note>, wake: impl Fn(), own: Sender<Cm
                     if let Some((at, of, scroll)) = host.act(|p, net, fonts| p.seek(net, fonts, &text, step)) {
                         host.tell(Note::Found(at, of));
                         if let Some(y) = scroll {
-                            host.tell(Note::ScrollTo(y));
+                            host.tell(Note::ScrollTo(y, host.page.as_ref().map_or(0.0, |p| p.height)));
                         }
                     }
                 }

@@ -307,7 +307,8 @@ fn open(file: Closed, password: &[u8], fonts: &mut Fonts) -> String {
             return SHOWN.with(|s| {
                 let id = s.borrow_mut().number(file.fresh);
                 let why = if file.tried { "That password does not open it." } else { "It opens only with a password." };
-                let html = sorry("This PDF is locked", &format!("<p>{why}</p><form data-swish-pdf={id}><input type=password autofocus aria-label=Password><button>Open</button></form>"));
+                // The form is seen to where scripts run, and they run only on a page that has one.
+                let html = sorry("This PDF is locked", &format!("<p>{why}</p><form data-swish-pdf={id}><input type=password autofocus aria-label=Password><button>Open</button></form><script>document.querySelector('input').focus()</script>"));
                 s.borrow_mut().locked.insert(id, file);
                 html
             });

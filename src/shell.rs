@@ -927,8 +927,9 @@ impl App {
             Note::Navigate(url) if self.leaves(&url) => {}
             Note::Navigate(url) => self.load_tab(i, url, true),
             Note::History(d) => self.go_tab(i, d as isize),
-            Note::ScrollTo(y) => {
+            Note::ScrollTo(y, height) => {
                 let tab = &mut self.tabs[i];
+                tab.height = height;
                 tab.scroll = y.clamp(0.0, (tab.height - vh).max(0.0));
                 self.send_view(i);
             }
@@ -2803,6 +2804,14 @@ mod tests {
         assert!(!app.editing);
         key(&mut app, "Escape");
         assert_eq!(app.tabs[0].find, None);
+    }
+
+    #[test]
+    fn a_page_may_scroll_as_it_loads() {
+        // Before its first frame, when the window does not know yet how tall it is.
+        let first = site("scrolls", &[("a.html", "<!DOCTYPE html><title>A</title><body style='margin:0'><div style='height:3000px'></div><script>scrollTo(0,700)</script>")]);
+        let mut app = window(first);
+        until(&mut app, "the page to be painted where it went", |a| a.tabs[0].scroll == 700.0 && a.tabs[0].frame.as_ref().is_some_and(|f| f.scroll == 700.0));
     }
 
     #[test]

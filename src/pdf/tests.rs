@@ -498,7 +498,8 @@ fn a_pdf_in_a_frame_is_shown_in_the_page() {
             assert_eq!((px(150, top + 150), px(20, top + 150)), (BLUE, [0x52, 0x56, 0x59]), "{what}");
         }
         // A page of 145 pixels with its margins fits in the 214 there are; made larger, it moves under the wheel.
-        page.ask("for (const f of document.querySelectorAll('iframe, embed, object')) { const d = f.contentDocument; if (d) for (let i = 0; i < 6; i++) d.getElementById('more').click(); }", &mut net, fonts);
+        page.js_eval("for (const f of document.querySelectorAll('iframe, embed, object')) { const d = f.contentDocument; if (d) for (let i = 0; i < 6; i++) d.getElementById('more').click(); }", &mut net, fonts);
+        page.frames_stale = true;
         page.layout(&mut net, fonts, 400.0, 800.0);
         assert!(page.wheel(&mut net, fonts, 150.0, 650.0, 60.0));
         assert_eq!(page.ask("Math.round(document.getElementById('i').contentDocument.getElementById('all').scrollTop)", &mut net, fonts), "60");

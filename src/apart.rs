@@ -508,7 +508,8 @@ pub fn gather(dom: &Dom, at: &Url) -> Option<Url> {
                     // The page in the frame goes elsewhere by itself: a link in it, or a script.
                     Note::Navigate(url) => goes.push((el, url)),
                     Note::UrlChanged(url) => kid.url = url,
-                    Note::ScrollTo(y) => {
+                    Note::ScrollTo(y, height) => {
+                        kid.height = height;
                         kid.scroll_to(y);
                     }
                     Note::WheelUnhandled(dy) => {
