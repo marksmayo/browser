@@ -1533,19 +1533,21 @@ impl<'a> Painter<'a> {
                         let color = if self.stencil { Color::BLACK } else { st.color };
                         self.canvas.text(self.fonts, *font, st.font_size, f.x + self.ox, baseline + self.oy, text, color, st.letter_spacing);
                         if st.text_decoration != 0 {
+                            // The line has the colour of the box that asked for it, not of the text it is under.
+                            let deco = st.deco_color.unwrap_or(st.color);
                             let t = self.canvas.snap(st.font_size / 16.0).max(1.0);
                             let (x0, x1) = (f.x + self.ox, f.x + f.w + self.ox);
                             if st.text_decoration & 1 != 0 {
                                 let y = self.canvas.snap(baseline + self.oy + t.max(st.font_size * 0.1));
-                                self.canvas.fill_rect(x0, y, x1, y + t, st.color);
+                                self.canvas.fill_rect(x0, y, x1, y + t, deco);
                             }
                             if st.text_decoration & 2 != 0 {
                                 let y = self.canvas.snap(f.y + self.oy);
-                                self.canvas.fill_rect(x0, y, x1, y + t, st.color);
+                                self.canvas.fill_rect(x0, y, x1, y + t, deco);
                             }
                             if st.text_decoration & 4 != 0 {
                                 let y = self.canvas.snap(baseline + self.oy - st.font_size * 0.28);
-                                self.canvas.fill_rect(x0, y, x1, y + t, st.color);
+                                self.canvas.fill_rect(x0, y, x1, y + t, deco);
                             }
                         }
                     }
@@ -2099,7 +2101,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "a decoration takes the colour of the text it is under: see the report"]
     fn a_line_under_text_has_the_colour_of_the_box_that_asked() {
         // CSS 2.2, 16.3.1: the colour of the decoration stays that of the decorating box, whatever the colour of its descendants.
         let s = shot("<div style='font:40px sans-serif;color:#f00;text-decoration:underline'><span style='color:#00f'>HHHHHH</span></div>");

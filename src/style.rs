@@ -95,6 +95,8 @@ pub struct Style {
     pub line_height: LineH,
     pub text_align: TextAlign,
     pub text_decoration: u8,
+    /// The colour of the box that asked for the decoration; none while that is this box itself.
+    pub deco_color: Option<Color>,
     pub text_indent: Size,
     pub text_transform: TextTransform,
     pub white_space: WhiteSpace,
@@ -230,6 +232,7 @@ impl Style {
             line_height: LineH::Normal,
             text_align: TextAlign::Left,
             text_decoration: 0,
+            deco_color: None,
             text_indent: Size::Px(0.0),
             text_transform: TextTransform::None,
             white_space: WhiteSpace::Normal,
@@ -312,6 +315,7 @@ impl Style {
             line_height: parent.line_height,
             text_align: parent.text_align,
             text_decoration: parent.text_decoration,
+            deco_color: parent.deco_color,
             text_indent: parent.text_indent,
             text_transform: parent.text_transform,
             white_space: parent.white_space,
@@ -483,7 +487,7 @@ pub fn copy_prop(st: &mut Style, from: &Style, prop: Prop) {
         FontStyle => st.italic = from.italic,
         LineHeight => st.line_height = from.line_height,
         TextAlign => st.text_align = from.text_align,
-        TextDecoration => st.text_decoration = from.text_decoration,
+        TextDecoration => (st.text_decoration, st.deco_color) = (from.text_decoration, from.deco_color),
         TextIndent => st.text_indent = from.text_indent,
         TextTransform => st.text_transform = from.text_transform,
         WhiteSpace => st.white_space = from.white_space,
@@ -760,7 +764,7 @@ fn apply(st: &mut Style, parent: &Style, prop: Prop, val: &Val, cx: &Ctx) {
             }
         }
         (P::TextAlign, Val::TextAlign(t)) => st.text_align = *t,
-        (P::TextDecoration, Val::Bits(b)) => st.text_decoration = *b,
+        (P::TextDecoration, Val::Bits(b)) => (st.text_decoration, st.deco_color) = (*b, None),
         (P::TextIndent, Val::Len(l)) => st.text_indent = size(l),
         (P::TextTransform, Val::TextTransform(t)) => st.text_transform = *t,
         (P::WhiteSpace, Val::WhiteSpace(w)) => st.white_space = *w,
@@ -1708,6 +1712,10 @@ fn blockify(d: Display) -> Display {
 }
 
 fn finish(st: &mut Style, is_root: bool) {
+    // A decoration keeps the colour of the box that set it, for all the text under that box.
+    if st.text_decoration != 0 && st.deco_color.is_none() {
+        st.deco_color = Some(st.color);
+    }
     if st.display == Display::None {
         return;
     }
