@@ -187,72 +187,45 @@ adobe.com (HTTP 403), epicgames.com (HTTP 403), chatgpt.com (crashed), reddit.co
 
 🥇 has the feature, 🥈 has it partly, blank means not at all. There is no bronze in a feature event.
 
-✅ marks a feature that Swish and at least one other browser have in full. Those 33 are not events and earn no medals: the tick only shows who has them in full.
+The 33 features that Swish and at least one other browser have in full are not events: they earn no medals and are left out of the table.
 
 | Event | <img src="docs/logos/ours.png" width="20" alt=""> Swish | <img src="docs/logos/chrome.png" width="20" alt=""> Chrome | <img src="docs/logos/firefox.png" width="20" alt=""> Firefox | <img src="docs/logos/edge.png" width="20" alt=""> Edge | <img src="docs/logos/safari.png" width="20" alt=""> Safari | <img src="docs/logos/opera.png" width="20" alt=""> Opera | Notes |
 |---|:---:|:---:|:---:|:---:|:---:|:---:|---|
 | **HTML** | | | | | | | |
 | HTML parsing with implied tags and error recovery | 🥈 | 🥇 | 🥇 | 🥇 | 🥇 | 🥇 | Swish: implied tags, the adoption agency and foster parenting; scripts run when the document has been read, not part way through |
-| Character references | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | Swish: every named reference of the HTML standard, and the legacy ones without a semicolon |
-| Forms: rendering | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |  |
 | Forms: typing and submission | 🥈 | 🥇 | 🥇 | 🥇 | 🥇 | 🥇 | Swish: text editing with selection, clipboard and undo, lists, checkboxes, validation, keyboard focus, GET and POST; no date, colour or file pickers, no contenteditable |
 | XML and XHTML documents | 🥈 | 🥇 | 🥇 | 🥇 | 🥇 | 🥇 | Swish: strict namespace-aware parser, used for documents in frames; no XSLT or DTD entities |
 | Frames (iframe, object) | 🥈 | 🥇 | 🥇 | 🥇 | 🥇 | 🥇 | Swish: frames of the same origin load, run scripts, are drawn and take clicks; those of other origins are not isolated yet |
 | **CSS** | | | | | | | |
-| Cascade, specificity, inheritance, !important | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |  |
-| Block layout, margin collapsing, floats (Acid1) | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |  |
-| Relative, absolute and fixed positioning | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |  |
-| Selectors Level 3 | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | Swish: all of it; a site sees as visited only its own pages and what was gone to from them |
-| Tables | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |  |
-| Generated content (::before, ::after) | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | Swish: text, attributes, counters, quotation marks with the quotes property, pictures, ::marker; no @counter-style |
-| Media queries | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | Swish: size, orientation, resolution, pointer and preference features, tested again as the window changes; no print styles |
 | Flexbox | 🥈 | 🥇 | 🥇 | 🥇 | 🥇 | 🥇 | Swish: rows, columns, wrapping, alignment, gaps and flexible sizes; not yet checked against the flexbox test suite |
 | Grid | 🥈 | 🥇 | 🥇 | 🥇 | 🥇 | 🥇 | Swish: named lines and areas, flexible and repeated tracks, dense packing; subgrid for columns only |
 | Web fonts (@font-face) | 🥈 | 🥇 | 🥇 | 🥇 | 🥇 | 🥇 | Swish: TrueType, OpenType, WOFF and WOFF2, variable weights, unicode-range; no font-feature-settings |
-| Rounded corners, shadows, gradients | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |  |
 | Transforms, transitions, animations | 🥈 | 🥇 | 🥇 | 🥇 | 🥇 | 🥇 | Swish: transitions, @keyframes, element.animate() and 2D transforms; 3D ones are flattened |
-| Custom properties and calc() | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |  |
 | CSS Object Model (styleSheets, insertRule, getComputedStyle) | 🥈 | 🥇 | 🥇 | 🥇 | 🥇 | 🥇 | Swish: rules can be read, inserted and deleted; computed values for the properties the engine supports |
 | Multi-column layout | 🥈 | 🥇 | 🥇 | 🥇 | 🥇 | 🥇 | Swish: columns by count and width, balanced, with gaps, rules, spanning boxes and breaks; the border of a box cut between columns is not carried on |
 | Sticky positioning | 🥈 | 🥇 | 🥇 | 🥇 | 🥇 | 🥇 | Swish: boxes stick to the top of the window; not to other edges or inside scrolling boxes |
 | Filters, blend modes and masks | 🥈 | 🥇 | 🥇 | 🥇 | 🥇 | 🥇 | Swish: every filter function, backdrop-filter, mix-blend-mode, one mask image or gradient; no SVG filters |
 | Print and paged media |  | 🥇 | 🥇 | 🥇 | 🥇 | 🥇 |  |
 | **Text** | | | | | | | |
-| Latin text layout with system fonts | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |  |
 | Complex shaping, bidirectional text, font fallback |  | 🥇 | 🥇 | 🥇 | 🥇 | 🥇 |  |
 | **Scripting** | | | | | | | |
 | JavaScript JIT compiler |  | 🥇 | 🥇 | 🥇 | 🥇 | 🥇 | Swish runs JavaScript in an interpreter, Brio |
-| JavaScript | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |  |
 | DOM and Web APIs | 🥈 | 🥇 | 🥇 | 🥇 | 🥇 | 🥇 | Swish: core DOM, events, ranges, timers, fetch, storage, History, observers (mutation, resize, intersection, performance), custom elements; no canvas, workers, IndexedDB or media APIs |
 | WebAssembly |  | 🥇 | 🥇 | 🥇 | 🥇 | 🥇 |  |
-| Modern ECMAScript (ES2015 and later) | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | By the compat-table tests of ES2015 to ES2025, where Brio, like V8, lacks only proper tail calls |
-| Scripts keep running after load (timers, input events) | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |  |
-| ES modules and dynamic import | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |  |
 | Web Workers and Service Workers | 🥈 | 🥇 | 🥇 | 🥇 | 🥇 | 🥇 | Swish: dedicated workers with ports, nested workers and modules; no shared or service workers |
-| Fetch, XMLHttpRequest and WebSockets | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |  |
-| Web Components (custom elements, shadow DOM) | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | Swish: custom elements, templates, shadow DOM with slots and parts, ElementInternals and :state() |
-| IndexedDB and Web Storage | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |  |
 | **Browser** | | | | | | | |
 | Extensions (WebExtensions) | 🥈 | 🥇 | 🥇 | 🥇 | 🥇 | 🥇 | Swish: content scripts, injected styles, storage and i18n; no background scripts, toolbar buttons or request blocking yet |
 | Installs both Chrome (.crx) and Firefox (.xpi) extension packages | 🥈 | 🥈 | 🥈 | 🥈 | 🥈 | 🥈 | Chrome, Edge and Opera take Chrome packages, Firefox takes its own and Safari its own converted form; Swish unpacks both but runs only the parts listed above |
-| Address bar, back/forward, reload, link navigation | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |  |
-| Tabs | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |  |
 | Bookmarks and history | 🥈 | 🥇 | 🥇 | 🥇 | 🥇 | 🥇 | Swish: bookmarks and a history kept between runs, with addresses completed from them; no folders, bookmarks bar or import |
 | Find in page, text selection, copy | 🥈 | 🥇 | 🥇 | 🥇 | 🥇 | 🥇 | Swish: find in page, and text selected with the mouse and copied; scripts are not told of the selection, and neither reaches into frames |
 | Downloads and printing |  | 🥇 | 🥇 | 🥇 | 🥇 | 🥇 |  |
 | Developer tools | 🥈 | 🥇 | 🥇 | 🥇 | 🥇 | 🥇 | Swish: a docked panel (F12) with a console that evaluates in the page, the DOM tree with matched rules, computed style, box model and element picking, a network log with headers, sources and storage, all read-only; no debugger, no editing of styles or the DOM, no profiler, no request bodies or timings waterfall |
 | Accessibility tree and screen-reader support |  | 🥇 | 🥇 | 🥇 | 🥇 | 🥇 |  |
 | Process sandboxing and site isolation |  | 🥇 | 🥇 | 🥇 | 🥇 | 🥇 |  |
-| Headless screenshots from the command line | ✅ | ✅ | ✅ | ✅ |  | ✅ | Safari has no headless mode |
-| Private browsing mode | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |  |
 | Password manager and sync across devices |  | 🥇 | 🥇 | 🥇 | 🥇 | 🥇 |  |
 | Installable web apps (PWA) |  | 🥇 | 🥈 | 🥇 | 🥇 |  | Firefox: limited on desktop; Opera: not on desktop |
-| Tracker blocking on by default | ✅ |  | ✅ | ✅ | ✅ |  | Chrome does not block trackers by default; Opera has a blocker that is off until switched on; Swish refuses requests to a built-in list of tracking hosts |
-| Reader mode | ✅ | ✅ | ✅ | ✅ | ✅ | partly | Opera: built in, but may have to be switched on under opera://flags |
 | Menus, context menu and page zoom | 🥈 | 🥇 | 🥇 | 🥇 | 🥇 | 🥇 | Swish: a menu bar worked by mouse or keyboard, a menu for the place under the other mouse button, zoom that lays the page out anew; no submenus, pages are not told of contextmenu, nothing for images or saving |
-| Keyboard shortcuts for tabs and navigation | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |  |
 | **Graphics and media** | | | | | | | |
-| PNG images | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |  |
 | JPEG, GIF, WebP, AVIF images | 🥈 | 🥇 | 🥇 | 🥇 | 🥇 | 🥇 | Swish: JPEG, WebP and GIF, moving ones too; no AVIF, and no moving WebP or PNG |
 | SVG | 🥈 | 🥇 | 🥇 | 🥇 | 🥇 | 🥇 | Swish: inline and as images, with shapes, gradients, patterns, clipping, masks and text; no filters, markers or text on a path |
 | Canvas 2D and WebGL | 🥈 | 🥇 | 🥇 | 🥇 | 🥇 | 🥇 | Swish: canvas 2D; no WebGL |
@@ -263,23 +236,16 @@ adobe.com (HTTP 403), epicgames.com (HTTP 403), chatgpt.com (crashed), reddit.co
 | Web Audio |  | 🥇 | 🥇 | 🥇 | 🥇 | 🥇 |  |
 | Built-in PDF viewer |  | 🥇 | 🥇 | 🥇 | 🥇 | 🥇 |  |
 | **Networking** | | | | | | | |
-| HTTPS with TLS 1.3 | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |  |
 | HTTP/2 and HTTP/3 |  | 🥇 | 🥇 | 🥇 | 🥇 | 🥇 |  |
-| Cookies and persistent storage | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |  |
-| HTTP cache | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |  |
 | Device APIs (WebUSB, Web Serial, Web Bluetooth) |  | 🥇 |  | 🥇 |  | 🥇 | Firefox and Safari do not implement these |
 | Proxy and custom certificate settings |  | 🥇 | 🥇 | 🥇 | 🥇 | 🥇 |  |
 | **Footprint** | | | | | | | |
 | Single self-contained executable | 🥇 |  |  |  |  |  |  |
 | No telemetry, accounts or background services | 🥇 |  |  |  |  |  | The others collect telemetry by default |
 | Engine written in a memory-safe language | 🥇 | 🥈 | 🥈 | 🥈 |  | 🥈 | The others are mostly C++ with some Rust components |
-| Fully open source | ✅ | partly | ✅ | partly | partly | partly | Chromium and WebKit are open; the Chrome, Edge, Opera and Safari products are not |
 | Starts in under 100 ms | 🥇 |  |  |  |  |  | Measured in the launch benchmarks above |
 | Runs as a single process | 🥇 |  |  |  |  |  | The others start several helper processes |
 | Builds from source in minutes with one command | 🥇 |  | 🥈 |  |  |  | cargo build; the others need hours and a large toolchain |
-| **Rendering tests** | | | | | | | |
-| Acid1 renders correctly | ✅ | ✅ | ✅ |  |  | ✅ | |
-| Acid2 renders correctly | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | |
 
 The Swish column is kept in step with the code by hand; the other feature columns are curated and may lag their latest releases. The others are complete browsers with JIT-compiling JavaScript engines, GPU compositors and sandboxes, so they do far more work at start-up than this engine does yet: the speed and memory medals will get harder to keep as features land. Generated by `scripts/podium.py`.
 

@@ -10,8 +10,8 @@ Inputs
 Measured events are ranked: gold, silver and bronze go to the best three
 browsers (ties share a medal). Feature events award gold for having the
 feature and silver for having it partly. A feature that we and at least one
-other browser have in full is not an event: it earns nobody a medal, and the
-table only ticks the browsers that have it in full.
+other browser have in full is not an event: it earns nobody a medal, and is
+counted but left out of the table.
 
 The section between the podium markers in README.md is replaced.
 """
@@ -29,7 +29,6 @@ NAME = {"ours": "Swish", "chrome": "Chrome", "firefox": "Firefox", "edge": "Edge
 # With its logo, for the tables.
 LOGO = {b: f'<img src="docs/logos/{b}.png" width="20" alt=""> {n}' for b, n in NAME.items()}
 GOLD, SILVER, BRONZE = "\U0001F947", "\U0001F948", "\U0001F949"
-TICK = "\u2705"
 MEDALS = [GOLD, SILVER, BRONZE]
 START, END = "<!-- podium:start -->", "<!-- podium:end -->"
 PAGES = {
@@ -339,21 +338,27 @@ def main():
                 award("Features", b, 0)
             elif f[b] == "silver":
                 award("Features", b, 1)
+        if tick:
+            # What we and another have in full is no contest: it is counted, and left out of the table.
+            continue
         if f["category"] != category:
             category = f["category"]
             feature_rows.append(heading(category, 1))
-        medal = {"gold": TICK, "silver": "partly", "none": ""} if tick else {"gold": GOLD, "silver": SILVER, "none": ""}
+        medal = {"gold": GOLD, "silver": SILVER, "none": ""}
         feature_rows.append(f"| {f['event']} | " + " | ".join(medal[f[b]] for b in BROWSERS) + f" | {f.get('note', '')} |")
-    if visual:
-        feature_rows.append(heading("Rendering tests", 1))
+    headed = False
     for label, ok, _row in visual:
         tick = shared(ok)
         ticked += tick
+        if tick:
+            continue
         for b in BROWSERS:
-            if ok[b] and not tick:
+            if ok[b]:
                 award("Rendering tests", b, 0)
-        mark = TICK if tick else GOLD
-        feature_rows.append(f"| {label} renders correctly | " + " | ".join(mark if ok[b] else "" for b in BROWSERS) + " | |")
+        if not headed:
+            headed = True
+            feature_rows.append(heading("Rendering tests", 1))
+        feature_rows.append(f"| {label} renders correctly | " + " | ".join(GOLD if ok[b] else "" for b in BROWSERS) + " | |")
 
     tally = {b: [sum(k[b][m] for k in kinds.values()) for m in range(3)] for b in BROWSERS}
     standing = sorted(BROWSERS, key=lambda b: tally[b], reverse=True)
@@ -419,8 +424,7 @@ def main():
         "",
         f"{GOLD} has the feature, {SILVER} has it partly, blank means not at all. There is no bronze in a feature event.",
         "",
-        f"{TICK} marks a feature that Swish and at least one other browser have in full. Those {ticked} are not events and earn no medals: "
-        "the tick only shows who has them in full.",
+        f"The {ticked} features that Swish and at least one other browser have in full are not events: they earn no medals and are left out of the table.",
         "",
         "| Event | " + " | ".join(LOGO[b] for b in BROWSERS) + " | Notes |",
         "|---|" + ":---:|" * len(BROWSERS) + "---|",
