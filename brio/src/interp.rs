@@ -1027,8 +1027,8 @@ impl Vm {
                         let (x, y) = ($x, $y);
                         if x.is_int() && y.is_int() {
                             x == y
-                        } else if y.is_nullish() && !x.is_obj() {
-                            x.is_nullish()
+                        } else if y.is_nullish() {
+                            x.is_nullish() || (x.is_obj() && x.as_obj().has(MASQUERADES))
                         } else if x.is_obj() && y.is_obj() && x == y {
                             true
                         } else {
@@ -1082,6 +1082,11 @@ impl Vm {
                         Op::Const(d, c) => r!(d) = *unsafe { body.consts.get_unchecked(c as usize) },
                         Op::Int(d, n) => r!(d) = Value::int(n),
                         Op::Undef(d) => r!(d) = UNDEFINED,
+                        Op::UndefN(d, n) => {
+                            for i in d..d + n {
+                                r!(i) = UNDEFINED;
+                            }
+                        }
                         Op::Null(d) => r!(d) = NULL,
                         Op::True(d) => r!(d) = TRUE,
                         Op::False(d) => r!(d) = FALSE,
@@ -1202,6 +1207,21 @@ impl Vm {
                                 if x.is_big() { self.big(x.as_big().n.add(&crate::bigint::BigInt::from_i64(by as i64))) } else { Value::num(x.as_num() + by as f64) }
                             };
                         }
+                        Op::PostInc(d, x) | Op::PostDec(d, x) => {
+                            let v = r!(x);
+                            let by = if matches!(op, Op::PostInc(..)) { 1 } else { -1 };
+                            if v.is_int() {
+                                r!(d) = v;
+                                r!(x) = match v.as_int().checked_add(by) {
+                                    Some(n) => Value::int(n),
+                                    None => Value::double(v.as_int() as f64 + by as f64),
+                                };
+                            } else {
+                                let v = t!(self.to_numeric(v));
+                                r!(d) = v;
+                                r!(x) = if v.is_big() { self.big(v.as_big().n.add(&crate::bigint::BigInt::from_i64(by as i64))) } else { Value::num(v.as_num() + by as f64) };
+                            }
+                        }
                         Op::ToNumeric(d, x) => {
                             let x = r!(x);
                             r!(d) = if x.is_num() { x } else { t!(self.to_numeric(x)) };
@@ -1246,6 +1266,14 @@ impl Vm {
                         }
                         Op::JNullish(x, o) => branch!(r!(x).is_nullish(), o),
                         Op::JNotNullish(x, o) => branch!(!r!(x).is_nullish(), o),
+                        Op::JEqNull(x, o) => {
+                            let x = r!(x);
+                            branch!(x.is_nullish() || (x.is_obj() && x.as_obj().has(MASQUERADES)), o)
+                        }
+                        Op::JNeNull(x, o) => {
+                            let x = r!(x);
+                            branch!(!(x.is_nullish() || (x.is_obj() && x.as_obj().has(MASQUERADES))), o)
+                        }
                         Op::JUndef(x, o) => branch!(r!(x).is_undef(), o),
                         Op::JNotUndef(x, o) => branch!(!r!(x).is_undef(), o),
                         Op::JLt(x, y, o) => branch!(less!(r!(x), r!(y), <), o),
@@ -1715,12 +1743,6 @@ impl Vm {
                         }
                         Op::Callee(d) => r!(d) = Value::obj(unsafe { (*fp).func }),
                         Op::NewTarget(d) => r!(d) = unsafe { (*fp).new_target },
-                        Op::CoerceThis(d) => {
-                            let v = r!(d);
-                            if !v.is_obj() {
-                                r!(d) = if v.is_nullish() { self.realm.this } else { Value::obj(t!(self.to_object(v))) };
-                            }
-                        }
                         Op::ToObj(d, x) => {
                             let o = t!(self.to_object(r!(x)));
                             r!(d) = Value::obj(o);

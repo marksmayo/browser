@@ -14,6 +14,8 @@ pub type R = u16;
 pub enum Op {
     // Values.
     Const(R, u32), Int(R, i32), Undef(R), Null(R), True(R), False(R), Empty(R), Move(R, R),
+    /// Undefined into as many registers as the second says, from the first on.
+    UndefN(R, u16),
     // Operators: result, left, right.
     Add(R, R, R), Sub(R, R, R), Mul(R, R, R), Div(R, R, R), Mod(R, R, R), Exp(R, R, R),
     BitAnd(R, R, R), BitOr(R, R, R), BitXor(R, R, R), Shl(R, R, R), Shr(R, R, R), UShr(R, R, R),
@@ -21,11 +23,15 @@ pub enum Op {
     In(R, R, R), InstanceOf(R, R, R),
     // With a small integer on the right.
     AddI(R, R, i16), SubI(R, R, i16), MulI(R, R, i16), AndI(R, R, i16), OrI(R, R, i16), ShlI(R, R, i16), ShrI(R, R, i16), UShrI(R, R, i16),
-    Neg(R, R), Plus(R, R), Not(R, R), BitNot(R, R), TypeOf(R, R), Inc(R, R), Dec(R, R), ToNumeric(R, R), ToStr(R, R), ToKey(R, R),
+    Neg(R, R), Plus(R, R), Not(R, R), BitNot(R, R), TypeOf(R, R), Inc(R, R), Dec(R, R),
+    /// `x++` and `x--` of a variable in a register: the old value as a number, and the variable.
+    PostInc(R, R), PostDec(R, R), ToNumeric(R, R), ToStr(R, R), ToKey(R, R),
     /// Join registers from the second on, as many as the third says, to a string.
     Concat(R, R, u16),
     // Jumps, counted from the next instruction.
     Jmp(i32), JT(R, i32), JF(R, i32), JNullish(R, i32), JNotNullish(R, i32), JUndef(R, i32), JNotUndef(R, i32),
+    /// `== null` and `!= null`, which objects that say they are undefined pass as well.
+    JEqNull(R, i32), JNeNull(R, i32),
     JLt(R, R, i16), JLe(R, R, i16), JGt(R, R, i16), JGe(R, R, i16), JNLt(R, R, i16), JNLe(R, R, i16), JNGt(R, R, i16), JNGe(R, R, i16),
     JSEq(R, R, i16), JSNe(R, R, i16), JEq(R, R, i16), JNe(R, R, i16),
     JLtI(R, i16, i16), JLeI(R, i16, i16), JGtI(R, i16, i16), JGeI(R, i16, i16), JNLtI(R, i16, i16), JNLeI(R, i16, i16), JNGtI(R, i16, i16), JNGeI(R, i16, i16),
@@ -59,7 +65,7 @@ pub enum Op {
     SetProto(R, R), CopyProps(R, R), CopyRest(R, R, R), SetHome(R, R), SetName(R, R, u16), Regex(R, u32), Template(R, u32),
     /// Result (and the prototype after it), parent or empty, constructor.
     Class(R, R, R), SetFields(R, R), PrivateName(R, R),
-    MakeArgs(R, R), MakeRest(R, u16), Callee(R), NewTarget(R), CoerceThis(R), ToObj(R, R), NullProto(R),
+    MakeArgs(R, R), MakeRest(R, u16), Callee(R), NewTarget(R), ToObj(R, R), NullProto(R),
     // Iteration: three registers hold the iterator, its `next` and whether it is done.
     Iter(R, R), AsyncIter(R, R), IterNext(R, R), IterStep(R, R, i16), IterClose(R), IterCloseQuiet(R, R), IterRest(R, R),
     /// Call `next` and keep the raw result, for loops that await it.
@@ -131,6 +137,8 @@ pub struct Body {
     pub nregs: u32,
     /// All arguments are kept, for `arguments` or a rest parameter.
     pub keeps_args: bool,
+    /// Sloppy code that uses `this`: whatever it is called with is made an object first.
+    pub coerce_this: bool,
     /// The slots of parameters that `arguments` shares.
     pub mapped: Option<Vec<u32>>,
     pub templates: Vec<(Rc<Vec<Quasi>>, Cell<Value>)>,

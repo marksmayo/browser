@@ -157,3 +157,42 @@ same(/[/]\/(?<n>a)/.exec('//a').groups.n, 'a');
   for (let i = 0; i < 70000; i++) body += 's += o.p' + (i % 7) + ';';
   same(new Function('o', body + 'return s;')({ p0: 1, p1: 2, p2: 3, p3: 4, p4: 5, p5: 6, p6: 7 }), 280000);
 }
+
+// Variables that change while an expression that has read them is still being evaluated.
+(function () {
+  var a = 1, b = 2, c, o = { x: 1, y: 2 }, l = [10, 20, 30, 40], i = 0;
+  same([a + (a = 5), a], [6, 5]); a = 1; same([a + a++ + a, a], [4, 2]); a = 1; same([a + ++a + a, a], [5, 2]);
+  a = 1; same([a * (b = 7) + b, b], [14, 7]); b = 2; same(a + (b += 1) + a, 5); same((a, b) + (b = 1), 4);
+  a = 1; same([++a + (a = 10), a], [12, 10]); a = 1; same([++a + a++, a], [4, 3]); a = 1; same([++a < (a = 0), a], [false, 0]);
+  a = 3; same([a - (c = a = 1), a, c], [2, 1, 1]); a = 3; same([(a = a + 1) + a, a], [8, 4]); a = 2; a = a * a + (a = 3); same(a, 7);
+  a = 1; a = a++ + a; same(a, 3); a = 1; a = (a = 5, a + 1) + a; same(a, 11); a = 1; a = a || (a = 9); same(a, 1); a = 0; a = a || a + 4; same(a, 4);
+  a = 0; a = (a = 3) ? a + 1 : a - 1; same(a, 4); a = 2; a += a += 3; same(a, 7); a = 2; a += a++; same(a, 4); a = 2; a *= (a = 5); same(a, 10);
+  same([l[i] + l[++i] + l[i++] + l[i], i], [80, 2]); i = 0; l[i] = l[i = 2]; same([l, i], [[30, 20, 30, 40], 2]); i = 0; l[i++] = i; same(l[0], 1);
+  i = 1; l[i] += (i = 3); same(l, [1, 23, 30, 40]); i = 0; l[++i] = l[++i] + i; same([l, i], [[1, 32, 30, 40], 2]); i = 0; same(l[i] + (l = [5])[i], 6);
+  var p = o; p.x = (p = { x: 0 }, 7); same([o.x, p.x], [7, 0]); p = o; p.x += (p = { x: 0 }, 1); same([o.x, p.x], [8, 0]); p = o; p[(p = null, 'y')] = 4; same(o.y, 4);
+  var f = function (x) { return x; }; same(f(a = 4, a = 5) + a, 9); same([f(a) + (a = 1), a], [6, 1]); same(f(a++) + f(a) + f(++a), 6);
+  var u, n = null; a = 1; a = u == null ? a + 1 : 0; a = n != null ? 0 : a + 1; same(a, 3);
+  var t = 0; try { t = t + (function () { throw 1; })(); } catch (e) { t += 10; } same(t, 10); try { t = (function () { throw 1; })(); } catch (e) { } same(t, 10);
+  var w = 5; var w = w + 1; same(w, 6); var v = v; same(v, undefined); var q = q || 3; same(q, 3); var r1 = 1, r2 = r1 + (r1 = 4), r3 = r1; same([r1, r2, r3], [4, 5, 4]);
+  var k = 5, s = ''; while (--k >= 2) s += k; same([s, k], ['432', 1]); k = 0; while (k++ < 3) s += k; same([s, k], ['432123', 4]); for (k = 3; k-- > 0;) s += k; same(s, '432123210');
+  var big = 2147483647, h = 0.5, str = '7', z = big++; same([z, big, h++, h, str++, str], [2147483647, 2147483648, 0.5, 1.5, 7, 8]);
+  var m = -2147483648, y = m--; same([y, m], [-2147483648, -2147483649]); var bi = 5n, bj = bi++; same([bj, bi], [5n, 6n]); bj = bi--; same([bj, bi], [6n, 5n]);
+  var ob = { valueOf: function () { return 41; } }, was = ob++; same([was, ob], [41, 42]); throws(TypeError, function () { var sy = Symbol(); sy++; });
+  let d1 = 1; d1 = d1 + (d1 = 2); same(d1, 3); let d2 = 1; d2 += d2++; same(d2, 2); const fn = function g() { g = 1; return typeof g; }; same(fn(), 'function');
+  throws(TypeError, function () { const cc = 1; cc = cc + 1; }); throws(ReferenceError, function () { tdz = tdz + 1; let tdz = 0; });
+  var named = function () { }; same(named.name, 'named'); var arrow; arrow = () => 1; same(arrow.name, 'arrow'); var K; K = class { }; same(K.name, 'K');
+})();
+
+// `== null`, and what `this` is in code that is not strict.
+(function () {
+  var seen = [], vals = [undefined, null, 0, '', false, NaN, {}, [], function () { }, Symbol(), 0n];
+  for (var i = 0; i < vals.length; i++) { var x = vals[i]; seen.push((x == null ? 1 : 0) + (x != null ? 2 : 0) + (null == x ? 4 : 0) + (x === null ? 8 : 0)); if (x == null) seen.push('y'); if (!(x != null)) seen.push('z'); }
+  same(seen, [5, 'y', 'z', 13, 'y', 'z', 2, 2, 2, 2, 2, 2, 2, 2, 2]);
+  var n = 0, o = { link: { link: null } }; while (o != null) { o = o.link; n++; } same(n, 2); do { n--; } while (n != null && n > 0); same(n, 0);
+  function self() { return this; } function kind() { return typeof this; } function strict() { 'use strict'; return this; }
+  same([self() === globalThis, self.call(null) === globalThis, self.call(undefined) === globalThis, kind.call(5), kind.call('s'), kind.call(true), typeof self.call(5).valueOf()], [true, true, true, 'object', 'object', 'object', 'number']);
+  same([strict(), strict.call(5), strict.call(null), self.call(o = {}) === o, new self() instanceof self, [1].map(kind)[0], [1].map(kind, 's')[0]], [undefined, 5, null, true, true, 'object', 'object']);
+  Number.prototype.me = function () { return this; }; same([typeof (5).me(), (5).me() == 5, (5).me() === 5], ['object', true, false]); delete Number.prototype.me;
+  function vars() { var a, b, c, d, e = 1, f, g; return [a, b, c, d, e, f, g, typeof this]; } same(vars.call(1), [undefined, undefined, undefined, undefined, 1, undefined, undefined, 'object']);
+  function* gen() { yield typeof this; } same(gen.call(1).next().value, 'object'); function few(a, b, c) { var d; return [a, b, c, d]; } same(few(1), [1, undefined, undefined, undefined]);
+})();

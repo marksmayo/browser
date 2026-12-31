@@ -650,6 +650,16 @@ impl Vm {
         if self.frames.len() >= DEPTH || used + body.nregs as usize + n + 64 > STACK {
             return self.overflow();
         }
+        if body.coerce_this {
+            let this = unsafe { *regs };
+            if !this.is_obj() {
+                // In the world of the function, not of who calls it.
+                let was = std::mem::replace(&mut self.realm, c.realm);
+                let o = if this.is_nullish() { Ok(c.realm.this) } else { self.to_object(this).map(Value::obj) };
+                self.realm = was;
+                unsafe { *regs = o? };
+            }
+        }
         let np = code.nparams as usize;
         let args = if body.keeps_args { Some(Args { at: unsafe { regs.add(1) }, n }.all().into()) } else { None };
         for i in n..np {

@@ -71,6 +71,7 @@ pub struct Compiler<'a> {
     /// Where a script keeps the value of its last expression.
     result: Option<R>,
     keeps_args: bool,
+    coerce_this: bool,
     mapped: Option<Vec<u32>>,
     /// Jumps got too long for the short forms.
     long: bool,
@@ -113,6 +114,7 @@ fn run(core: &mut Core, code: &Code, plain: bool) -> Option<Body> {
         chains: Vec::new(),
         result: None,
         keeps_args: false,
+        coerce_this: false,
         mapped: None,
         long: false,
         plain,
@@ -133,6 +135,7 @@ fn run(core: &mut Core, code: &Code, plain: bool) -> Option<Body> {
         places: c.places,
         nregs: c.max as u32 + 2,
         keeps_args: c.keeps_args,
+        coerce_this: c.coerce_this,
         mapped: c.mapped,
         templates: c.templates,
     })
@@ -235,6 +238,20 @@ impl<'a> Compiler<'a> {
         self.ops.push(op);
         self.ops.len() - 1
     }
+    /// Undefined for a variable at the start of a function, where nothing jumps to: those of
+    /// registers in a row are one instruction.
+    fn undef(&mut self, r: R) {
+        match self.ops.last_mut() {
+            Some(Op::Undef(s)) if *s + 1 == r => {
+                let s = *s;
+                *self.ops.last_mut().unwrap() = Op::UndefN(s, 2);
+            }
+            Some(Op::UndefN(s, n)) if *s + *n == r => *n += 1,
+            _ => {
+                self.emit(Op::Undef(r));
+            }
+        }
+    }
     fn place(&mut self, pos: Pos) {
         let n = self.ops.len() as u32;
         if self.places.last().is_some_and(|p| p.0 == n) {
@@ -255,7 +272,7 @@ impl<'a> Compiler<'a> {
         let mut fits = true;
         use Op::*;
         match &mut self.ops[at] {
-            Jmp(o) | JT(_, o) | JF(_, o) | JNullish(_, o) | JNotNullish(_, o) | JUndef(_, o) | JNotUndef(_, o) | Loop(o) | StarCall(_, o) | StarResult(_, o) => *o = d as i32,
+            Jmp(o) | JT(_, o) | JF(_, o) | JNullish(_, o) | JNotNullish(_, o) | JUndef(_, o) | JNotUndef(_, o) | JEqNull(_, o) | JNeNull(_, o) | Loop(o) | StarCall(_, o) | StarResult(_, o) => *o = d as i32,
             JLt(_, _, o) | JLe(_, _, o) | JGt(_, _, o) | JGe(_, _, o) | JNLt(_, _, o) | JNLe(_, _, o) | JNGt(_, _, o) | JNGe(_, _, o) | JSEq(_, _, o) | JSNe(_, _, o) | JEq(_, _, o)
             | JNe(_, _, o) | JLtI(_, _, o) | JLeI(_, _, o) | JGtI(_, _, o) | JGeI(_, _, o) | JNLtI(_, _, o) | JNLeI(_, _, o) | JNGtI(_, _, o) | JNGeI(_, _, o) | JSEqI(_, _, o)
             | JSNeI(_, _, o) | IterStep(_, _, o) | ForInNext(_, _, o) | IterResult(_, _, o) => {
@@ -750,7 +767,8 @@ impl<'a> Compiler<'a> {
                     match d.name {
                         a::THIS => {
                             if !f.strict && !main {
-                                self.emit(Op::CoerceThis(0));
+                                // Done by the machine as it starts the call.
+                                self.coerce_this = true;
                             }
                             if f.kind == FuncKind::DerivedCtor {
                                 self.emit(Op::Empty(0));
@@ -804,7 +822,7 @@ impl<'a> Compiler<'a> {
                             self.emit(Op::Empty(r));
                         }
                     } else {
-                        self.emit(Op::Undef(r));
+                        self.undef(r);
                     }
                     match d.slot {
                         Some(n) if !k.lexical() => {
@@ -1670,6 +1688,12 @@ impl<'a> Compiler<'a> {
                 }
                 return;
             }
+            Expr::Bin(op @ (BinOp::Eq | BinOp::Ne), l, r, _) if matches!(**r, Expr::Null) => {
+                let a = self.operand(l);
+                out.push(self.emit(if (*op == BinOp::Eq) == want { Op::JEqNull(a, 0) } else { Op::JNeNull(a, 0) }));
+                self.next = keep;
+                return;
+            }
             Expr::Bin(op, l, r, pos) if !self.plain => {
                 use BinOp::*;
                 if let (Lt | Le | Gt | Ge | SEq | SNe, Some(n)) = (*op, small(r)) {
@@ -2448,8 +2472,7 @@ impl<'a> Compiler<'a> {
             if let (Loc::Reg(own), true, false) = (v.loc, asks.is_empty(), matches!(v.kind, Kind::Const | Kind::FuncName)) {
                 match d {
                     Some(d) if !prefix && d != own => {
-                        self.emit(Op::ToNumeric(d, r));
-                        self.emit(step(own, d));
+                        self.emit(if by > 0 { Op::PostInc(d, own) } else { Op::PostDec(d, own) });
                     }
                     Some(d) if !prefix => {
                         // `x = x++` puts the old value back.
