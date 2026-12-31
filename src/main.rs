@@ -68,6 +68,7 @@ Options:
   --wait=SECONDS        With --eval: keep the page running and painted, in real time, until the
                         result is not empty and stays the same, for at most this long
   --no-script           Do not run the page's scripts
+  --reader              With --screenshot or --dump-text: only the article of the page, set to be read
   --private             Keep nothing of this session: cookies, storage and the cache stay in memory
   --allow-trackers      Let pages ask the hosts that follow people from site to site
   --console             Print console output and script errors to stderr
@@ -139,6 +140,7 @@ fn run() {
     let mut size = (1024u32, 768u32);
     let mut scale = 1.0f32;
     let (mut dump_text, mut timing, mut full_page, mut dump_layout) = (false, false, false, false);
+    let mut reader = false;
     let mut target: Option<String> = None;
     let mut wait: Option<f64> = None;
     let mut hold_ms = 0u64;
@@ -214,6 +216,8 @@ fn run() {
             wait = v.parse::<f64>().ok().filter(|s| *s > 0.0);
         } else if a == "--private" || a == "--incognito" {
             ext::PRIVATE.store(true, std::sync::atomic::Ordering::Relaxed);
+        } else if a == "--reader" {
+            reader = true;
         } else if a == "--allow-trackers" {
             trackers::ALLOWED.store(true, std::sync::atomic::Ordering::Relaxed);
         } else if a == "--no-script" {
@@ -312,6 +316,12 @@ fn run() {
     let mut net = net::Net::default();
     let (vw, vh) = (size.0 as f32, size.1 as f32);
     let mut page = page::Page::load(&url, &mut net, &mut fonts, vw, vh);
+    if reader {
+        match reader::page(&page.dom, &page.base, &page.title) {
+            Some(html) => page = page::Page::from_html(&url, &html, &mut net, &mut fonts, vw, vh),
+            None => eprintln!("There is no article on this page to show by itself"),
+        }
+    }
     if dump_text {
         if let Some(body) = page.dom.find_tag("body") {
             println!("{}", page.dom.text_content(body).trim());
