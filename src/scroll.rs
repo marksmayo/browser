@@ -2,11 +2,12 @@
 //!
 //! Layout puts everything where it is with nothing scrolled. `settle` then moves what is in each
 //! such box to where the user or a script scrolled it, so that painting, pointing and scripts all
-//! find it where it shows. Scrolling on moves it again, without a new layout.
+//! find it where it shows. Scrolling on moves it again, without a new layout. Sticky boxes are moved
+//! the same way, in such a box or in the window.
 
 use crate::css::{Overflow, Position};
 use crate::dom::{Dom, NodeId};
-use crate::layout::{clip_box, nudge, nudge_lines, shift, FragKind, LBox};
+use crate::layout::{clip_box, nudge, nudge_lines, shift, FragKind, LBox, Rect};
 
 /// What there is to say about a box that clips what is in it.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -15,18 +16,22 @@ pub struct Port {
     pub at: (f32, f32),
     /// The size of all that is in it, no less than its own.
     pub size: (f32, f32),
+    /// Whether sticky boxes in it are to be held in view.
+    pins: bool,
 }
 
-/// A sticky box in one that scrolls.
+/// A sticky box.
 #[derive(Clone, Copy, Debug)]
 pub struct Pin {
-    /// How far below the top of the scrolled box it stays.
-    top: f32,
-    /// How far it can go without leaving its parent.
-    room: f32,
+    /// How far it can go up, right, down and left without leaving its parent.
+    room: [f32; 4],
     /// How far it is moved now.
-    held: f32,
+    held: (f32, f32),
 }
+
+/// Of the whole page, if it has sticky boxes that the window holds: how far they think it is scrolled.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Window(f32, f32);
 
 /// How wide the bar at the side of a scrolled box is, with the space around it.
 pub const BAR: f32 = 10.0;
@@ -126,7 +131,21 @@ fn reach(b: &LBox, far: &mut (f32, f32), loose: &mut (f32, f32)) {
 pub fn settle(b: &mut LBox, dom: &Dom) -> Vec<(NodeId, (f32, f32))> {
     let mut less = Vec::new();
     settle_in(b, dom, &mut less);
+    b.window = pins(b).then_some(Window(f32::NAN, f32::NAN));
     less
+}
+
+/// Hold the sticky boxes of a page in view in the window, which is scrolled to `at`.
+pub fn window(b: &mut LBox, at: (f32, f32), size: (f32, f32)) {
+    if !settled(b, at) {
+        b.window = Some(Window(at.0, at.1));
+        hold(b, (at.0, at.1, at.0 + size.0, at.1 + size.1), true);
+    }
+}
+
+/// Whether there is nothing for `window` to do.
+pub fn settled(b: &LBox, at: (f32, f32)) -> bool {
+    b.window.is_none_or(|w| w == Window(at.0, at.1))
 }
 
 fn settle_in(b: &mut LBox, dom: &Dom, less: &mut Vec<(NodeId, (f32, f32))>) {
@@ -136,9 +155,21 @@ fn settle_in(b: &mut LBox, dom: &Dom, less: &mut Vec<(NodeId, (f32, f32))>) {
     if matches!(dom.tag(n), "input" | "textarea") {
         return;
     }
-    pin(b);
     let size = size(b);
-    b.port = Some(Port { at: (0.0, 0.0), size });
+    // What stands in the box itself can go wherever that scrolls to.
+    let (o, own, p) = (b.padding_box(), room(b), b.p);
+    each(b, &mut |c| {
+        let (r, m) = (c.border_box(), c.style.margin.map(|m| m.or0(own.0).max(0.0)));
+        if let Some(pin) = &mut c.pin {
+            pin.room[1] = (o.0 + size.0.max(own.0) - p[1] - r.2 - m[1]).max(0.0);
+            pin.room[2] = (o.1 + size.1.max(own.1) - p[2] - r.3 - m[2]).max(0.0);
+        }
+    });
+    let pins = pins(b);
+    b.port = Some(Port { at: (0.0, 0.0), size, pins });
+    if pins {
+        hold_in(b);
+    }
     if let Some(&at) = dom.scrolls.get(&n) {
         move_to(b, at);
         let now = b.port.map_or((0.0, 0.0), |p| p.at);
@@ -148,14 +179,51 @@ fn settle_in(b: &mut LBox, dom: &Dom, less: &mut Vec<(NodeId, (f32, f32))>) {
     }
 }
 
-/// Sticky boxes stay in view in the nearest box that scrolls, not in the window.
-fn pin(b: &mut LBox) {
+/// Say how far a sticky box can go in the content of its parent, which is `area`.
+pub fn pin(c: &mut LBox, area: Rect) {
+    // The margins that the page asked for: those in use may have been stretched to fill the line.
+    let (r, m) = (c.border_box(), c.style.margin.map(|m| m.or0(area.2 - area.0).max(0.0)));
+    let room = [r.1 - m[0] - area.1, area.2 - r.2 - m[1], area.3 - r.3 - m[2], r.0 - m[3] - area.0].map(|v| v.max(0.0));
+    c.pin = Some(Box::new(Pin { room, held: (0.0, 0.0) }));
+}
+
+/// Are there sticky boxes in this one that are not another's?
+fn pins(b: &LBox) -> bool {
+    b.children.iter().chain(atoms(b)).any(|c| c.pin.is_some() || c.port.is_none() && pins(c))
+}
+
+fn hold_in(b: &mut LBox) {
+    let (v, p) = (b.padding_box(), b.p);
+    hold(b, (v.0 + p[3], v.1 + p[0], v.2 - p[1], v.3 - p[2]), false);
+}
+
+/// Move the sticky boxes in this one to where they can be seen in `view`, those further out first.
+fn hold(b: &mut LBox, view: Rect, window: bool) {
     each(b, &mut |c| {
-        if let Some((top, end)) = c.stick.take() {
-            c.pin = Some(Pin { top, room: (end - c.border_box().3).max(0.0), held: 0.0 });
+        // What is placed in the window itself does not scroll with it.
+        if window && c.style.position == Position::Fixed {
+            return;
+        }
+        if let Some(mut pin) = c.pin.take() {
+            let r = c.border_box();
+            let r = (r.0 - pin.held.0, r.1 - pin.held.1, r.2 - pin.held.0, r.3 - pin.held.1);
+            let size = (view.2 - view.0, view.3 - view.1);
+            let edge = |i: usize| c.style.offset[i].known(Some(if i % 2 == 0 { size.1 } else { size.0 }));
+            // The top and the left have the last word.
+            let along = |first: Option<f32>, last: Option<f32>, at: (f32, f32), view: (f32, f32), room: (f32, f32)| {
+                let by = last.map_or(0.0, |e| (view.1 - e - at.1).min(0.0).max(-room.0));
+                first.map_or(by, |e| by + (view.0 + e - at.0 - by).max(0.0).min((room.1 - by).max(0.0)))
+            };
+            let held = (
+                along(edge(3), edge(1), (r.0, r.2), (view.0, view.2), (pin.room[3], pin.room[1])),
+                along(edge(0), edge(2), (r.1, r.3), (view.1, view.3), (pin.room[0], pin.room[2])),
+            );
+            shift(c, held.0 - pin.held.0, held.1 - pin.held.1);
+            pin.held = held;
+            c.pin = Some(pin);
         }
         if c.port.is_none() {
-            pin(c);
+            hold(c, view, window);
         }
     });
 }
@@ -170,31 +238,25 @@ fn move_to(b: &mut LBox, at: (f32, f32)) -> bool {
         return false;
     }
     b.port = Some(Port { at: to, ..port });
-    let (top, holds) = (b.padding_box().1, b.style.contains_abs());
+    let holds = b.style.contains_abs();
     nudge_lines(b, by.0, by.1);
-    slide(b, by, holds, false, Some(top));
+    slide(b, by, holds, false);
+    if port.pins {
+        hold_in(b);
+    }
     true
 }
 
 /// Move all that is in a box, but not what is placed by one further out. `holds` and `fixed` say whether
 /// what is placed absolutely, or in the window, is placed by a box that moves too.
-fn slide(b: &mut LBox, by: (f32, f32), holds: bool, fixed: bool, top: Option<f32>) {
+fn slide(b: &mut LBox, by: (f32, f32), holds: bool, fixed: bool) {
     each(b, &mut |c| {
         if if c.style.position == Position::Fixed { !fixed } else { c.style.is_abs() && !holds } {
             return;
         }
         nudge(c, by.0, by.1);
         nudge_lines(c, by.0, by.1);
-        // Sticky boxes in a box that scrolls by itself are that one's.
-        let inner = top.filter(|_| c.port.is_none());
-        slide(c, by, holds || c.style.contains_abs(), fixed || c.style.fx.moves(), inner);
-        if let (Some(top), Some(mut p)) = (top, c.pin) {
-            let rest = c.border_box().1 - p.held;
-            let held = (top + p.top - rest).clamp(0.0, p.room);
-            shift(c, 0.0, held - p.held);
-            p.held = held;
-            c.pin = Some(p);
-        }
+        slide(c, by, holds || c.style.contains_abs(), fixed || c.style.fx.moves());
     });
 }
 

@@ -1591,7 +1591,7 @@
       }
       const r = this.getBoundingClientRect(), h = g.innerHeight, block = (o && o.block) || (o === false ? 'end' : 'start');
       if (block === 'nearest' && r.top >= 0 && r.bottom <= h) return;
-      N.scrollTo(g.scrollY + (block === 'center' ? r.top - (h - r.height) / 2 : block === 'end' || (block === 'nearest' && r.bottom > h) ? r.bottom - h : r.top));
+      windowTo(g.scrollY + (block === 'center' ? r.top - (h - r.height) / 2 : block === 'end' || (block === 'nearest' && r.bottom > h) ? r.bottom - h : r.top));
     }
   }
   mixin(Element, Object.assign({}, ParentNode, SiblingGetters), Object.assign({}, ParentMethods, ChildMethods));
@@ -1913,12 +1913,14 @@
     getBoundingClientRect() { const r = rectOf(this); return r ? new DOMRect(r[0] - g.scrollX, r[1] - g.scrollY, r[2] - r[0], r[3] - r[1]) : new DOMRect(0, 0, 0, 0); },
     getClientRects() { const r = rectOf(this); return r ? [this.getBoundingClientRect()] : []; },
   });
+  /** Scroll the window as far as it goes; the event follows when it has been drawn there. */
+  const windowTo = (y) => { g.scrollY = g.pageYOffset = N.scrollTo(y); };
   for (const k of ['scrollTop', 'scrollLeft']) {
     Object.defineProperty(Element.prototype, k, {
       get() { if (isRootBox(this)) return k === 'scrollTop' ? g.scrollY : g.scrollX; const p = N.port(this[ID]); return p ? p[k === 'scrollTop' ? 1 : 0] : 0; },
       set(v) {
         v = +v || 0;
-        if (isRootBox(this)) { if (k === 'scrollTop') N.scrollTo(v); return; }
+        if (isRootBox(this)) { if (k === 'scrollTop') windowTo(v); return; }
         const p = N.port(this[ID]);
         if (p && N.scrollPart(this[ID], k === 'scrollTop' ? p[0] : v, k === 'scrollTop' ? v : p[1])) scrolledPart(this);
       }, configurable: true, enumerable: true,
@@ -5262,7 +5264,7 @@
     pushEntry(null, u, replace || u === href);
     const id = decodeURIComponent(u.slice(u.indexOf('#') + 1));
     const at = id && (document.getElementById(id) || document.querySelector('a[name="' + CSS.escape(id) + '"]'));
-    if (at) at.scrollIntoView(); else if (!id || id === 'top') N.scrollTo(0);
+    if (at) at.scrollIntoView(); else if (!id || id === 'top') windowTo(0);
     if (old !== u) addTimer(() => { dispatch(g, new PopStateEvent('popstate', { state: null })); dispatch(g, new HashChangeEvent('hashchange', { oldURL: old, newURL: u })); }, 0, [], false);
   }
   function pushEntry(state, url, replace) {
@@ -5315,9 +5317,9 @@
     cancelAnimationFrame: clearTimer,
     queueMicrotask(fn) { Promise.resolve().then(fn); },
     getComputedStyle: computedStyle,
-    scrollTo(x, y) { N.scrollTo(typeof x === 'object' && x !== null ? x.top : y); },
-    scrollBy(x, y) { N.scrollTo(g.scrollY + (+(typeof x === 'object' && x !== null ? x.top : y) || 0)); },
-    scroll(x, y) { N.scrollTo(typeof x === 'object' && x !== null ? x.top : y); }, focus() {}, blur() {}, close() {}, stop() {},
+    scrollTo(x, y) { const to = typeof x === 'object' && x !== null ? x.top : y; if (to !== undefined) windowTo(to); },
+    scrollBy(x, y) { windowTo(g.scrollY + (+(typeof x === 'object' && x !== null ? x.top : y) || 0)); },
+    scroll(x, y) { g.scrollTo(x, y); }, focus() {}, blur() {}, close() {}, stop() {},
     addEventListener: EventTarget.prototype.addEventListener, removeEventListener: EventTarget.prototype.removeEventListener,
     dispatchEvent: EventTarget.prototype.dispatchEvent,
     Node, Element, HTMLElement, HTMLUnknownElement, Document, HTMLDocument, XMLDocument, ProcessingInstruction, DocumentFragment, ShadowRoot, DocumentType, CharacterData, Text, CDATASection, Comment, Attr, HTMLAllCollection,

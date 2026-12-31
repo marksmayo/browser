@@ -673,8 +673,6 @@ pub struct Painter<'a> {
     pub clipping: bool,
     /// The box whose shadows are already painted.
     pub shadowed: Option<*const LBox>,
-    /// Painting inside a sticky box that scrolling has moved.
-    pub in_sticky: bool,
     /// Set while the box whose opacity is being applied paints itself.
     pub fading: bool,
     /// Set while a box is painted on a canvas of its own (see `group`).
@@ -1103,12 +1101,12 @@ impl<'a> Painter<'a> {
                 self.canvas.fill_rect(x, y, x + b.w, y + b.h, f.bg);
                 // A document of its own, scrolled on its own.
                 let from = self.canvas_from;
-                let outer = (self.ox, self.oy, self.scroll, self.in_fixed, self.clipping, self.in_sticky, self.fading, self.grouping);
+                let outer = (self.ox, self.oy, self.scroll, self.in_fixed, self.clipping, self.fading, self.grouping);
                 (self.ox, self.oy, self.scroll) = (x, y - f.scroll, f.scroll);
-                (self.in_fixed, self.clipping, self.in_sticky, self.fading, self.grouping) = (false, false, false, false, false);
+                (self.in_fixed, self.clipping, self.fading, self.grouping) = (false, false, false, false);
                 self.paint(&f.root);
                 self.canvas_from = from;
-                (self.ox, self.oy, self.scroll, self.in_fixed, self.clipping, self.in_sticky, self.fading, self.grouping) = outer;
+                (self.ox, self.oy, self.scroll, self.in_fixed, self.clipping, self.fading, self.grouping) = outer;
                 self.canvas.restore_clip(old);
                 if let Some(saved) = &saved {
                     self.canvas.round_corners(saved, inside, inner);
@@ -1428,7 +1426,7 @@ impl<'a> Painter<'a> {
     /// Paint a box and its descendants as one layer. `real` is true for
     /// positioned boxes and the root, which also own positioned descendants.
     fn ctx(&mut self, b: &LBox, real: bool) {
-        // Sticky and fixed boxes are moved first, then transformed in place.
+        // Fixed boxes are moved first, then transformed in place.
         if b.style.position == Position::Fixed && !self.in_fixed {
             self.in_fixed = true;
             self.oy += self.scroll;
@@ -1436,19 +1434,6 @@ impl<'a> Painter<'a> {
             self.oy -= self.scroll;
             self.in_fixed = false;
             return;
-        }
-        if let (Some((top, limit)), false, false) = (b.stick, self.in_sticky, self.in_fixed) {
-            // A sticky box is held below the top of the viewport, but not past the end of its parent.
-            let bb = b.border_box();
-            let dy = (self.scroll + top).min(limit - (bb.3 - bb.1)) - bb.1;
-            if dy > 0.0 {
-                self.in_sticky = true;
-                self.oy += dy;
-                self.ctx(b, real);
-                self.oy -= dy;
-                self.in_sticky = false;
-                return;
-            }
         }
         let grouping = std::mem::replace(&mut self.grouping, false);
         if (b.matrix.as_ref().is_some_and(|m| **m != IDENTITY) || b.style.fx.grouped()) && !grouping {

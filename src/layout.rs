@@ -702,11 +702,10 @@ pub struct LBox {
     natural: bool,
     /// The style's width, and height, are what this browser gives the control, not the page.
     own_size: (bool, bool),
-    /// For a sticky box: how far below the top of the viewport it stays as the page scrolls,
-    /// and the bottom edge (of its parent) it may not pass.
-    pub stick: Option<(f32, f32)>,
-    /// The same for one in a box that scrolls by itself.
-    pub pin: Option<crate::scroll::Pin>,
+    /// For a sticky box: how far it can go, and how far it is moved.
+    pub pin: Option<Box<crate::scroll::Pin>>,
+    /// Of the root of a page with such boxes: how far the window is scrolled.
+    pub window: Option<crate::scroll::Window>,
     /// Of a box that clips what is in it: how far that reaches, and how far it is scrolled.
     pub port: Option<crate::scroll::Port>,
     /// A transform other than a plain move: maps where the box was laid out to where it shows.
@@ -770,7 +769,7 @@ impl LBox {
             loose: false, follows: false,
             natural: false,
             own_size: (false, false),
-            stick: None,
+            window: None,
             pin: None,
             port: None,
             matrix: None,
@@ -1953,7 +1952,7 @@ pub(crate) fn nudge_lines(b: &mut LBox, dx: f32, dy: f32) {
     }
 }
 
-type Rect = (f32, f32, f32, f32);
+pub(crate) type Rect = (f32, f32, f32, f32);
 
 /// What of a box's content shows, if it cuts any off.
 pub fn clip_box(b: &LBox) -> Option<Rect> {
@@ -2346,7 +2345,7 @@ pub struct Lay<'a> {
     /// The column widths and gap a subgrid that is about to be laid out takes over.
     subgrid: Option<(Vec<f32>, f32)>,
     /// The bottom of the table around what is being positioned.
-    table_end: f32,
+    table_area: Rect,
     /// The container of the box about to be laid out runs right to left.
     rtl: bool,
     /// What copies of boxes were laid out to find out.
@@ -2361,7 +2360,7 @@ pub struct Lay<'a> {
 
 impl<'a> Lay<'a> {
     pub fn new(fonts: &'a mut Fonts, vw: f32, vh: f32) -> Lay<'a> {
-        Lay { fonts, vw, vh, font_cache: HashMap::default(), warped: false, subgrid: None, table_end: 0.0, rtl: false, tall: None, measured: HashMap::default(), measuring: false, widths: HashMap::default() }
+        Lay { fonts, vw, vh, font_cache: HashMap::default(), warped: false, subgrid: None, table_area: (0.0, 0.0, 0.0, 0.0), rtl: false, tall: None, measured: HashMap::default(), measuring: false, widths: HashMap::default() }
     }
 
     pub fn font_for(&mut self, st: &Style) -> usize {
@@ -3737,17 +3736,18 @@ impl<'a> Lay<'a> {
         }
         // CSS 2, 9.4.3: a share of a height that follows from the content is no offset.
         let h = Some(b.h).filter(|_| !b.follows);
-        let outer_end = self.table_end;
+        let outer_area = self.table_area;
+        let own = (b.x, b.y, b.x + b.w, b.y + b.h);
         if b.is_table() {
-            self.table_end = b.y + b.h;
+            self.table_area = own;
         }
         // Rows do not hold back the cells that stick: those go on to the end of the table.
-        let end = if table_part(b.style.display) && b.style.display != Display::TableCell && b.style.display != Display::TableCaption { self.table_end } else { b.y + b.h };
+        let area = if table_part(b.style.display) && b.style.display != Display::TableCell && b.style.display != Display::TableCaption { self.table_area } else { own };
         let mut children = std::mem::take(&mut b.children);
         for c in &mut children {
-            if c.style.position == Position::Sticky && !c.style.offset[0].is_auto() {
+            if c.style.position == Position::Sticky {
                 // It stays where the flow put it; scrolling may hold it back, inside its parent.
-                c.stick = Some((c.style.offset[0].or0(self.vh), end));
+                crate::scroll::pin(c, area);
             }
             if c.style.is_abs() {
                 let ccb = if c.style.position == Position::Fixed { (0.0, 0.0, self.vw, self.vh) } else { cb };
@@ -3755,12 +3755,15 @@ impl<'a> Lay<'a> {
             }
             self.finalize(c, cb, h);
         }
-        self.table_end = outer_end;
+        self.table_area = outer_area;
         b.children = children;
         let mut lines = std::mem::take(&mut b.lines);
         for l in &mut lines {
             for f in &mut l.frags {
                 if let FragKind::Atomic(a) = &mut f.kind {
+                    if a.style.position == Position::Sticky {
+                        crate::scroll::pin(a, area);
+                    }
                     self.finalize(a, cb, h);
                 }
             }
@@ -4052,7 +4055,7 @@ fn laid_rect_of(root: &LBox, dom: &Dom, node: NodeId) -> Option<[(f32, f32, f32,
 }
 
 /// The element under a point in document space, taking boxes in the reverse of the order they are
-/// painted in. `scroll` is how far the page is scrolled, which moves fixed and sticky boxes.
+/// painted in. `scroll` is how far the page is scrolled, which moves fixed boxes.
 pub fn hit(root: &LBox, x: f32, y: f32, scroll: f32) -> Option<NodeId> {
     hit_layer(root, x, y, scroll, true, false)
 }
@@ -4063,12 +4066,6 @@ fn hit_layer(b: &LBox, x: f32, mut y: f32, scroll: f32, real: bool, fixed: bool)
     if b.style.position == Position::Fixed && !fixed {
         y -= scroll;
         fixed = true;
-    } else if let (Some((top, limit)), false) = (b.stick, fixed) {
-        let bb = b.border_box();
-        let dy = (scroll + top).min(limit - (bb.3 - bb.1)) - bb.1;
-        if dy > 0.0 {
-            y -= dy;
-        }
     }
     let (mut x, mut y) = (x, y);
     if let Some(m) = &b.matrix {

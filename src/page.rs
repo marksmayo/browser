@@ -1001,7 +1001,19 @@ impl Page {
         self.laid_out_for = (vw, vh);
         self.view = (self.view.0, vw, vh);
         self.show_frames(net, fonts);
+        self.stick(self.view.0);
         self.far_rooms();
+    }
+
+    /// Hold sticky boxes, those in frames too, in view in the window.
+    fn stick(&mut self, scroll: f32) {
+        let size = (self.laid_out_for.0, self.laid_out_for.1);
+        if let Some(r) = &mut self.root {
+            crate::scroll::window(r, (0.0, scroll), size);
+        }
+        for f in self.frames.values_mut().filter(|f| !crate::scroll::settled(&f.root, (0.0, f.scroll))) {
+            crate::scroll::window(Rc::make_mut(&mut f.root), (0.0, f.scroll), f.size);
+        }
     }
 
     /// Paint the page into `canvas`, offset `top` pixels down, scrolled by `scroll_y`.
@@ -1010,6 +1022,7 @@ impl Page {
         if !self.lives {
             self.far_settle();
         }
+        self.stick(scroll_y);
         let t = Instant::now();
         let (w, h) = canvas.size();
         let old = canvas.set_clip(0.0, top, w, h);
@@ -1022,7 +1035,7 @@ impl Page {
             let lookup = |u: &str| bg.get(u).cloned().flatten();
             let dom = &self.dom;
             let is_body = |n: NodeId| dom.element(n).is_some_and(|e| e.tag == "body" && e.ns.is_none());
-            let mut p = Painter { canvas, fonts, images: &lookup, is_body: &is_body, frames: &self.frames, ox: 0.0, oy: top - scroll_y, scroll: scroll_y, now, in_fixed: false, clipping: false, shadowed: None, in_sticky: false, canvas_from: None, fading: false, grouping: false, stencil: false };
+            let mut p = Painter { canvas, fonts, images: &lookup, is_body: &is_body, frames: &self.frames, ox: 0.0, oy: top - scroll_y, scroll: scroll_y, now, in_fixed: false, clipping: false, shadowed: None, canvas_from: None, fading: false, grouping: false, stencil: false };
             p.paint(root);
         }
         if let (Some((a, b)), Some(root)) = (self.picked, &self.root) {

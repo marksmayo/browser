@@ -85,6 +85,8 @@ struct Host {
     keeps: Vec<(Url, String)>,
     /// Where a script asked the window to scroll.
     scroll_to: Option<f32>,
+    /// How far the window is scrolled.
+    window: f32,
     /// The elements that scripts scrolled.
     parts: Vec<NodeId>,
     /// The document's new address after history.pushState or a fragment change.
@@ -495,6 +497,14 @@ impl Host {
             }
             self.layouts.insert(root, lbox.map(Rc::new));
         }
+        // The page's own window has scrolled since.
+        let at = (0.0, if root == Dom::ROOT { self.window } else { 0.0 });
+        if self.layouts.get(&root).and_then(|l| l.as_deref()).is_some_and(|l| !crate::scroll::settled(l, at)) {
+            let size = self.viewport_of(root);
+            if let Some(Some(l)) = self.layouts.get_mut(&root) {
+                crate::scroll::window(Rc::make_mut(l), at, size);
+            }
+        }
         crate::layout::rect_of(self.layouts.get(&root)?.as_deref()?, &self.dom, n)
     }
 
@@ -506,10 +516,11 @@ impl Host {
         root
     }
 
-    fn port_of(&mut self, n: NodeId) -> Option<crate::scroll::Port> {
+    /// How far an element is scrolled, and the size of all that is in it.
+    fn port_of(&mut self, n: NodeId) -> Option<((f32, f32), (f32, f32))> {
         self.rect_of(n)?;
         let b = crate::layout::box_of(self.layouts.get(&self.root_of(n))?.as_deref()?, n)?;
-        Some(b.port.unwrap_or_else(|| crate::scroll::Port { at: (0.0, 0.0), size: crate::scroll::size(b) }))
+        Some(b.port.map_or_else(|| ((0.0, 0.0), crate::scroll::size(b)), |p| (p.at, p.size)))
     }
 
     fn scroll_part(&mut self, n: NodeId, at: (f32, f32)) -> bool {
@@ -707,6 +718,7 @@ struct Kept {
     scoped: crate::map::HashSet<NodeId>,
     sizes: HashMap<NodeId, (f32, f32)>,
     came: usize,
+    window: f32,
 }
 
 /// How many seconds a script may run without a pause. Someone who asked for a page to be kept
@@ -1892,14 +1904,22 @@ fn natives() -> Vec<(&'static str, NativeFn)> {
     }));
     v.push(("__scrollTo", |ctx, _, a| {
         let y = or_zero(a, 0, ctx)?;
-        host(|h| h.scroll_to = Some(if y.is_finite() { y.max(0.0) as f32 } else { 0.0 }));
-        Ok(UNDEFINED)
+        let y = if y.is_finite() { y.max(0.0) as f32 } else { 0.0 };
+        Ok(Value::from(host(|h| {
+            // As far as the page goes.
+            let y = h.rect_of(Dom::ROOT).map_or(y, |_| {
+                let tall = h.layouts.get(&Dom::ROOT).and_then(|l| l.as_deref()).map_or(0.0, crate::layout::extent);
+                y.round().min((tall - h.viewport.1).max(0.0))
+            });
+            (h.scroll_to, h.window) = (Some(y), y);
+            y as f64
+        })))
     }));
     // __port(id) -> [left, top, width, height]: how far an element is scrolled, and the size of all that is in it
     v.push(("__port", |ctx, _, a| {
         let Some(n) = id_arg(a, 0) else { return Ok(NULL) };
         Ok(match host(|h| h.port_of(n)) {
-            Some(p) => array([p.at.0, p.at.1, p.size.0, p.size.1].map(|v| Value::from(v as f64)), ctx),
+            Some((at, size)) => array([at.0, at.1, size.0, size.1].map(|v| Value::from(v as f64)), ctx),
             None => NULL,
         })
     }));
@@ -3016,6 +3036,7 @@ impl Js {
             nav: None,
             keeps: Vec::new(),
             scroll_to: None,
+            window: kept.window,
             parts: Vec::new(),
             url_change: None,
             history_go: None,
@@ -3024,7 +3045,7 @@ impl Js {
         let out = f(self);
         let state = HOST.with(|h| h.borrow_mut().take()).expect("script host vanished");
         *dom = state.dom;
-        self.kept = Kept { styles: state.styles, layouts: state.layouts, complete: state.complete, scoped: state.scoped, sizes: state.sizes, came: state.came };
+        self.kept = Kept { styles: state.styles, layouts: state.layouts, complete: state.complete, scoped: state.scoped, sizes: state.sizes, came: state.came, window: state.window };
         self.outer = state.outer;
         self.linked = state.linked;
         self.engines = state.engines;
@@ -3316,6 +3337,9 @@ impl Js {
         // What the user does lets a page in a frame send the page around it elsewhere, for a moment.
         if matches!(kind, "mousedown" | "mouseup" | "click" | "keydown") {
             crate::apart::acted();
+        }
+        if (kind, node) == ("scroll", None) {
+            host(|h| h.window = y);
         }
         let (kind, detail) = (self.s(kind), self.s(detail));
         let go = self.call("__input", &[kind, opt_id(node), Value::from(x as f64), Value::from(y as f64), detail, Value::from(mods)]);

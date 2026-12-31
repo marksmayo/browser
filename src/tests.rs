@@ -280,7 +280,7 @@ fn observers_report_geometry() {
 
 #[test]
 fn modern_layout_details() {
-    // Sticky boxes stay in flow, clipped boxes keep their place, and clamped text loses lines.
+    // Sticky boxes keep their place in the flow while they are held elsewhere, clipped boxes keep their place, and clamped text loses lines.
     let page = load(
         "<!DOCTYPE html><body style='margin:0;font:16px/20px sans-serif'>\
          <div id=s style='position:sticky;top:80px;height:10px'></div>\
@@ -289,7 +289,7 @@ fn modern_layout_details() {
          <div id=t style='border-inline-start:6px solid black'>t</div>",
     );
     let root = page.root.as_ref().unwrap();
-    assert_eq!(find(root, &page.dom, "s").unwrap().y, 0.0);
+    assert_eq!((find(root, &page.dom, "s").unwrap().y, find(root, &page.dom, "c").unwrap().y), (80.0, 10.0));
     assert_eq!(find(root, &page.dom, "c").unwrap().h, 40.0);
     assert_eq!(find(root, &page.dom, "b").unwrap().w, 24.0);
     assert_eq!(find(root, &page.dom, "t").unwrap().b[3], 6.0);
@@ -359,7 +359,7 @@ fn live_page_runs_timers_and_input() {
     let mut net = crate::net::Net::default();
     let url = url::Url::parse("https://example.com/a/").unwrap();
     let html = "<!DOCTYPE html><body style='margin:0'><div id=b style='width:100px;height:50px' onclick=\"this.textContent='clicked'\">button</div>
-        <a id=l href='https://example.com/' onclick='return false' style='display:block;height:20px'>link</a><p id=t>waiting</p>
+        <a id=l href='https://example.com/' onclick='return false' style='display:block;height:20px'>link</a><p id=t>waiting</p><div style='height:2000px'></div>
         <script>
           setTimeout(function () { document.getElementById('t').textContent = 'fired'; }, 700);
           addEventListener('keydown', function (e) { document.title = e.key + e.isTrusted; if (e.key == 'x') location.href = '/next'; });
@@ -2145,6 +2145,32 @@ fn lists_with_rows_are_chosen_from_in_the_page() {
     assert_eq!((title(&p).as_str(), p.page.dom.scrolls[&p.id("m")].1), ("aacabbcea", 0.0));
     press(&mut p, "y", crate::interact::CTRL);
     assert_eq!(crate::forms::value(&p.page.dom, p.id("s")), "y");
+}
+
+/// What Chrome says of the same page.
+#[test]
+fn sticky_boxes_are_held_at_every_edge() {
+    let p = Hands::on("<!DOCTYPE html><style>body { margin: 0; font: 16px/20px Arial } .s { width: 200px; height: 100px; overflow: auto; border: 3px solid; padding: 5px; scrollbar-width: none; position: relative } .w { height: 20px; width: 30px } .p { position: sticky }</style>\
+        <div class=s><div style='height:150px'></div><div class='w p' id=a style='bottom:4px'></div><div style='height:100px'></div></div>\
+        <div class=s><div style='width:500px;display:flex'><div style='width:250px;flex:none'></div><div class='w p' id=b style='right:6px'></div></div><div style='height:300px'></div></div>\
+        <div class=s><div style='width:500px;height:30px;border:2px solid;padding:3px'><div class='w p' id=c style='left:6px;margin:4px'></div></div><div style='height:300px'></div></div>\
+        <div class=s><div style='padding-top:140px;height:60px'><div class='w p' id=d style='bottom:0;top:0'></div></div><div style='height:300px'></div></div>\
+        <div class=s><div style='height:20px'></div><div style='height:90px'><div class='w p' id=e style='top:10%;margin-bottom:5px'></div></div><div style='height:300px'></div></div>\
+        <div class=s><div class=p id=f style='top:0;height:50px'><div class='w p' id=g style='top:10px;height:10px'></div></div><div style='height:400px'></div></div>\
+        <p id=o></p><script>const L = [], S = [...document.querySelectorAll('.s')], E = [...document.querySelectorAll('.p')];\
+        for (const at of [[0, 0], [0, 40], [60, 90], [260, 200], [400, 400]]) { for (const s of S) s.scrollTo(...at); L.push(E.map(e => { const r = e.getBoundingClientRect(), q = e.closest('.s').getBoundingClientRect(); return e.id + (r.x - q.x) + ',' + (r.y - q.y); }).join(' ')); }\
+        o.id = L.join('; ')</script>");
+    p.id("a8,84 b172,8 c17,17 d8,148 e8,28 f8,8 g8,18; a8,84 b172,-32 c17,-23 d8,108 e8,18 f8,8 g8,18; a8,68 b172,-82 c14,-73 d8,58 e8,3 f8,8 g8,18; \
+        a8,-12 b-2,-192 c14,-183 d8,-12 e8,-107 f8,8 g8,18; a8,-12 b-42,-212 c14,-223 d8,-212 e8,-217 f8,8 g8,18");
+}
+
+/// What Chrome says of the same page: scripts find the window scrolled at once, and as far as it goes.
+#[test]
+fn scripts_scroll_the_window() {
+    let p = Hands::on("<!DOCTYPE html><style>body { margin: 0 }</style><div style='height:1200px'></div><div style='height:800px'><div style='height:60px'></div><i id=a style='display:block;position:sticky;bottom:4px;height:20px'></i><i id=b style='display:block;position:sticky;top:10px;height:20px'></i></div>\
+        <p id=o style='margin:0'></p><script>const L = []; for (const y of [0, 900, 1600, 1e9]) { scrollTo(0, y); L.push([scrollY, a.getBoundingClientRect().y, b.getBoundingClientRect().y, b.offsetTop].join(' ')); }\
+        scrollBy(0, -400); scrollTo({ left: 5 }); L.push(document.documentElement.scrollTop); o.id = L.join(', ')</script>");
+    p.id("0 1200 1280 1280, 900 360 380 1280, 1400 -140 10 1410, 1400 -140 10 1410, 1000");
 }
 
 /// What Chrome says of the same page.
