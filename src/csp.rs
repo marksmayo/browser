@@ -384,6 +384,8 @@ enum Ask<'a> {
     Load { url: &'a Url, nonce: Option<&'a str>, by_script: bool },
     /// Code or style written in the page itself.
     Inline { text: &'a str, nonce: Option<&'a str>, by_script: bool },
+    /// A module that a script which is running imports.
+    Import { url: &'a Url },
     Eval,
 }
 
@@ -405,6 +407,18 @@ fn list_allows(kind: Kind, list: &[String], ask: &Ask, own: &Url) -> bool {
                 k if k.starts_with('\'') => false,
                 _ => source_covers(s, url, own),
             })
+        }
+        // The script that imports was let run, and what it imports goes by the nonce it had: which one
+        // that was is not known here, so a list that names a nonce at all is taken to have been met.
+        Ask::Import { url } => {
+            strict
+                || list.iter().any(|s| match s.to_ascii_lowercase().as_str() {
+                    "'none'" => false,
+                    "'self'" => same_origin_or_safer(url, own),
+                    k if k.starts_with("'nonce-") => true,
+                    k if k.starts_with('\'') => false,
+                    _ => source_covers(s, url, own),
+                })
         }
         Ask::Inline { text, nonce, by_script } => {
             let attr = matches!(kind, Kind::ScriptAttr | Kind::StyleAttr);
@@ -444,12 +458,12 @@ fn check(kind: Kind, ask: Ask) -> bool {
                 continue;
             }
             let blocked = match &ask {
-                Ask::Load { url, .. } if matches!(url.scheme(), "http" | "https" | "ws" | "wss") => {
+                Ask::Load { url, .. } | Ask::Import { url } if matches!(url.scheme(), "http" | "https" | "ws" | "wss") => {
                     let mut u = (*url).clone();
                     u.set_fragment(None);
                     u.to_string()
                 }
-                Ask::Load { url, .. } => url.scheme().to_string(),
+                Ask::Load { url, .. } | Ask::Import { url } => url.scheme().to_string(),
                 Ask::Inline { .. } => "inline".to_string(),
                 Ask::Eval => "eval".to_string(),
             };
@@ -476,6 +490,11 @@ pub fn allows(kind: Kind, url: &Url) -> bool {
 /// May the page load a script or style sheet from this address? `by_script` says a script added the element.
 pub fn allows_element(kind: Kind, url: &Url, nonce: Option<&str>, by_script: bool) -> bool {
     check(kind, Ask::Load { url, nonce, by_script })
+}
+
+/// May a script that is running import a module from this address?
+pub fn allows_import(url: &Url) -> bool {
+    check(Kind::Script, Ask::Import { url })
 }
 
 /// May code or style written in the page itself be used?
@@ -656,4 +675,51 @@ mod tests {
         }
         assert_eq!(got("still").as_deref(), Some("true"));
     }
+    #[test]
+    fn what_a_script_imports_is_held_to_the_policy() {
+        set_for_test("https://example.com/", "script-src 'self' https://cdn.test");
+        assert!(allows_import(&u("https://example.com/m.js")) && allows_import(&u("https://cdn.test/m.js")));
+        assert!(!allows_import(&u("https://other.test/m.js")) && !allows_import(&u("data:text/javascript,1")));
+        assert_eq!(take_violations().iter().map(|v| v.blocked.clone()).collect::<Vec<_>>(), ["https://other.test/m.js", "data"]);
+        // A script let in by its nonce hands the nonce on; so does one trusted to load others.
+        set_for_test("https://example.com/", "script-src 'nonce-abc'");
+        assert!(allows_import(&u("https://other.test/m.js")));
+        set_for_test("https://example.com/", "script-src 'sha256-bhHHL3z2vDgxUt0W3dWQOrprscmda2Y5pLsLg4GF+pI=' 'strict-dynamic'");
+        assert!(allows_import(&u("https://other.test/m.js")));
+        set_for_test("https://example.com/", "script-src 'none'");
+        assert!(!allows_import(&u("https://example.com/m.js")));
+        // In the page: a module from an address the policy does not name is not fetched.
+        let page = |policy: &str| {
+            format!(
+                "<!DOCTYPE html>\n<meta http-equiv=\"Content-Security-Policy\" content=\"{policy}\">\n<body>\n<script>\n\
+                 import('data:text/javascript,document.body.setAttribute(\"module\", \"ran\")').then(() => document.body.setAttribute('import', 'done'), () => document.body.setAttribute('import', 'refused'));\n</script>"
+            )
+        };
+        let got = noted(&page("script-src 'unsafe-inline'"));
+        assert_eq!((got("module"), got("import").as_deref()), (None, Some("refused")));
+        let got = noted(&page("script-src 'unsafe-inline' data:"));
+        assert_eq!((got("module").as_deref(), got("import").as_deref()), (Some("ran"), Some("done")));
+    }
+
+    #[test]
+    fn every_way_of_connecting_is_held_to_the_policy() {
+        let page = |policy: &str, sockets: bool| {
+            format!(
+                "<!DOCTYPE html>\n<meta http-equiv=\"Content-Security-Policy\" content=\"{policy}\">\n<body>\n<script>\n\
+                 const b = document.body, refused = [], sockets = {sockets};\n\
+                 document.addEventListener('securitypolicyviolation', (e) => {{ refused.push(e.effectiveDirective + ' ' + e.blockedURI); b.setAttribute('refused', refused.join(', ')); }});\n\
+                 try {{ const x = new XMLHttpRequest(); x.open('GET', 'data:text/plain,hello', false); x.send(); b.setAttribute('waited', x.responseText); }} catch (e) {{ b.setAttribute('waited', e.name); }}\n\
+                 if (sockets) {{ const w = new WebSocket('ws://127.0.0.1:9/'); w.onerror = () => b.setAttribute('socket', 'failed'); }}\n\
+                 if (sockets) {{ const s = new EventSource('http://127.0.0.1:9/'); s.onerror = () => b.setAttribute('stream', 'failed'); }}\n</script>"
+            )
+        };
+        let got = noted(&page("connect-src 'none'", true));
+        assert_eq!(got("waited").as_deref(), Some("NetworkError"));
+        assert_eq!((got("socket").as_deref(), got("stream").as_deref()), (Some("failed"), Some("failed")));
+        assert_eq!(got("refused").as_deref(), Some("connect-src data, connect-src ws://127.0.0.1:9/, connect-src http://127.0.0.1:9/"));
+        // A policy that lets them is not in their way.
+        let got = noted(&page("connect-src data:", false));
+        assert_eq!((got("waited").as_deref(), got("refused")), (Some("hello"), None));
+    }
+
 }

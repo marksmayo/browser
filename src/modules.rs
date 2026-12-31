@@ -98,7 +98,8 @@ impl brio::vm::Host for Names {
     }
 
     fn load(&mut self, full: &str) -> Result<(String, Vec<u16>), String> {
-        let found = Url::parse(full).ok().and_then(|u| crate::js::fetch(&u)).filter(|r| (200..300).contains(&r.status));
+        // What a module brings in is a script of the page, and held to its policy.
+        let found = Url::parse(full).ok().filter(crate::csp::allows_import).and_then(|u| crate::js::fetch(&u)).filter(|r| (200..300).contains(&r.status));
         let r = found.ok_or_else(|| format!("Failed to fetch dynamically imported module: {full}"))?;
         Ok((r.url.into(), decode_text(&r.bytes, &r.content_type).encode_utf16().collect()))
     }

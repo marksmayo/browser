@@ -3828,6 +3828,8 @@
   function transfer(url, method, headers, body, mode, credentials) {
     const blob = blobAt(url);
     if (blob) return method === 'GET' ? { status: 200, type: blob.type, bytes: blob._bytes, url, headers: [['content-type', blob.type], ['content-length', String(blob.size)]] } : null;
+    // A request that is waited for is held to the policy like one that is not.
+    if (cspOn && mode !== 'script' && !cspAsk('connect', url)) return null;
     return answer(N.fetch(url, method, body ? toByteString(body) : null, JSON.stringify(headers), true, mode, credentials));
   }
   function answer(r) {
@@ -4074,6 +4076,8 @@
       if (location.protocol === 'https:' && at.startsWith('ws:') && !/^(localhost|127\.0\.0\.1)$/.test(u[4])) fail('SecurityError', 'A secure page needs a secure WebSocket');
       this.binaryType = 'blob';
       def(this, '_url', at); def(this, '_state', 0); def(this, '_protocol', '');
+      // Where the policy does not let the page connect, the socket fails as one that reached nobody.
+      if (cspOn && !cspAsk('connect', at)) { def(this, '_n', 0); addTimer(() => this._heard([0, 'close', 1006, '', false]), 0, [], false); return; }
       def(this, '_n', N.socket(at, list.join(', ')));
       sockets.set(this._n, this);
     }
@@ -4122,7 +4126,7 @@
       for (const k of ['_buf', '_data', '_type', '_id']) def(this, k, '');
       def(this, '_cr', false); def(this, '_bom', true);
       const mixed = location.protocol === 'https:' && u[0].startsWith('http:') && !/^(localhost|127\.0\.0\.1)$/.test(u[4]);
-      if (mixed || !/^https?:/.test(u[0])) this._timer = addTimer(() => this._heard([0, 'close', 1006, '', false]), 0, [], false);
+      if (mixed || !/^https?:/.test(u[0]) || (cspOn && !cspAsk('connect', u[0]))) this._timer = addTimer(() => this._heard([0, 'close', 1006, '', false]), 0, [], false);
       else this._connect();
     }
     get url() { return this._url; } get readyState() { return this._state; } get withCredentials() { return this._cred; }
