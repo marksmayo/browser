@@ -44,6 +44,7 @@ const KEYS: &str = "<table>\
 <tr><td><b>Ctrl+D</b><td>Mark this page to come back to, or take the mark off\
 <tr><td><b>Ctrl+Shift+O</b> / <b>Ctrl+H</b><td>Bookmarks; history (<b>Ctrl+Shift+Delete</b> forgets it)\
 <tr><td><b>F9</b><td>Show only the article of the page, or the whole page again\
+<tr><td><b>F12</b><td>Developer tools: the console, the elements, the requests (<b>Ctrl+Shift+C</b> picks an element out of the page)\
 <tr><td><b>F1</b><td>Help\
 </table>";
 

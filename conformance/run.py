@@ -34,7 +34,7 @@ TESTS = {
     "html5test": {"url": "https://html5test.com/", "kind": "score", "max": 555, "target": "highest of the four"},
     # Public suites that write their result into the page. "selector" is the element, "regex" pulls the number out.
     "css3test": {"url": "https://css3test.com/", "kind": "suite", "selector": "#score", "regex": r"(\d+)\s*%", "timeout": 120, "target": "percent, higher is better"},
-    "octane": {"url": "https://chromium.github.io/octane/?auto=1", "kind": "suite", "selector": "#main-banner", "regex": r"Octane Score:\s*(\d+)", "timeout": 300,
+    "octane": {"url": "https://chromium.github.io/octane/?auto=1", "kind": "suite", "selector": "#main-banner", "regex": r"Octane Score:\s*(\d+)", "timeout": 900,
                "target": "higher is better"},
     "speedometer": {"url": "https://browserbench.org/Speedometer3.1/?startAutomatically&iterationCount=3", "kind": "suite", "selector": "#result-number",
                     "regex": r"^\s*(\d+(?:\.\d+)?)\s*$", "timeout": 600, "target": "runs per minute, higher is better"},

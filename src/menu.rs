@@ -25,6 +25,8 @@ pub enum Act {
     ZoomReset,
     Reload,
     Reader,
+    /// Open or close the developer tools.
+    DevTools,
     Back,
     Forward,
     History,
@@ -92,6 +94,7 @@ impl Act {
             Act::Reload => "Reload",
             Act::Reader if st.reader => "Leave reader view",
             Act::Reader => "Reader view",
+            Act::DevTools => "Developer tools",
             Act::Back => "Back",
             Act::Forward => "Forward",
             Act::History => "Show history",
@@ -125,6 +128,7 @@ impl Act {
             Act::ZoomReset => "Ctrl+0",
             Act::Reload => "F5",
             Act::Reader => "F9",
+            Act::DevTools => "F12",
             Act::Back => "Alt+Left",
             Act::Forward => "Alt+Right",
             Act::History => "Ctrl+H",
@@ -180,7 +184,7 @@ pub struct Menu {
 pub static BAR: [Menu; 6] = [
     Menu { title: "File", letter: 'f', rows: &[Some(Act::NewTab), Some(Act::NewWindow), Some(Act::NewPrivate), None, Some(Act::OpenFile), None, Some(Act::CloseTab), Some(Act::Quit)] },
     Menu { title: "Edit", letter: 'e', rows: &[Some(Act::Cut), Some(Act::Copy), Some(Act::Paste), None, Some(Act::SelectAll), None, Some(Act::Find)] },
-    Menu { title: "View", letter: 'v', rows: &[Some(Act::ZoomIn), Some(Act::ZoomOut), Some(Act::ZoomReset), None, Some(Act::Reload), Some(Act::Reader)] },
+    Menu { title: "View", letter: 'v', rows: &[Some(Act::ZoomIn), Some(Act::ZoomOut), Some(Act::ZoomReset), None, Some(Act::Reload), Some(Act::Reader), None, Some(Act::DevTools)] },
     Menu { title: "History", letter: 's', rows: &[Some(Act::Back), Some(Act::Forward), None, Some(Act::History), Some(Act::ClearHistory)] },
     Menu { title: "Bookmarks", letter: 'b', rows: &[Some(Act::Mark), Some(Act::Bookmarks)] },
     Menu { title: "Help", letter: 'h', rows: &[Some(Act::Help), Some(Act::About)] },

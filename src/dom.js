@@ -2797,7 +2797,9 @@
     }
     try { return String(v); } catch (e) { return '[object]'; }
   };
-  for (const k of ['log', 'info', 'warn', 'error', 'debug', 'trace']) console[k] = (...a) => N.log(a.map((v) => show(v, 0)).join(' '));
+  for (const k of ['log', 'info', 'warn', 'error', 'debug', 'trace']) console[k] = (...a) => N.log(a.map((v) => show(v, 0)).join(' '), k);
+  // What the developer tools' console shows a value as.
+  g.__inspect = (v) => (typeof v === 'string' ? JSON.stringify(v) : show(v, 0));
   for (const k of ['group', 'groupCollapsed', 'groupEnd', 'time', 'timeEnd', 'table', 'count', 'dir']) console[k] = () => {};
   console.assert = (ok, ...a) => { if (!ok) console.error('Assertion failed:', ...a); };
   // Timers run in virtual time: the clock jumps to each timer as it comes due.

@@ -586,6 +586,37 @@ impl Page {
         self.take_requests();
     }
 
+    /// Work out an expression in the page, for the developer tools' console: what it comes to as
+    /// the console shows it, or what went wrong. A page without scripts gets an engine for it.
+    pub(crate) fn evaluate(&mut self, net: &mut Net, fonts: &mut Fonts, code: &str) -> Result<String, String> {
+        let (_, vw, vh) = self.view;
+        if self.js.is_none() {
+            let (mut js, live) = (crate::js::Js::next(), self.lives);
+            js.enter(&mut self.dom, net, fonts, &self.url, (vw, vh), |js| {
+                js.boot();
+                if live {
+                    js.go_live();
+                }
+            });
+            self.js = Some(js);
+        }
+        let ui = self.dom.ui.clone();
+        let js = self.js.as_mut().ok_or("no script engine")?;
+        let (out, dirty) = js.enter(&mut self.dom, net, fonts, &self.url, (vw, vh), |js| js.inspect(code));
+        self.repaint |= crate::canvas::take_changed();
+        self.take_requests();
+        if dirty && (self.js.as_ref().is_some_and(|js| js.outer) || !self.lives) {
+            self.collect(net, vw, vh);
+        } else {
+            if dirty {
+                self.frames_changed(net);
+            }
+            self.ui_changed(&ui);
+        }
+        self.repaint |= dirty;
+        out
+    }
+
     /// Whether scripts are alive on this page.
     pub fn is_live(&self) -> bool {
         self.lives && self.js.is_some()

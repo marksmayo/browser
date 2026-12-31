@@ -63,7 +63,7 @@ repository. It runs on Windows, macOS and Linux as a single small executable.
 | 3 | <img src="docs/logos/opera.png" width="20" alt=""> Opera | 46 | 4 | 1 | 51 |
 | 4 | <img src="docs/logos/safari.png" width="20" alt=""> Safari | 45 | 2 | 0 | 47 |
 | 5 | <img src="docs/logos/firefox.png" width="20" alt=""> Firefox | 41 | 12 | 34 | 87 |
-| 6 | <img src="docs/logos/ours.png" width="20" alt=""> Swish | 40 | 22 | 2 | 64 |
+| 6 | <img src="docs/logos/ours.png" width="20" alt=""> Swish | 40 | 23 | 2 | 65 |
 
 Placings count the medals of every event on this page, ordered by golds, then silvers, then bronzes. Where they come from (🥇 / 🥈 / 🥉):
 
@@ -74,8 +74,8 @@ Placings count the medals of every event on this page, ordered by golds, then si
 | Footprint | 0 / 2 / 1 | 0 / 0 / 1 | 0 / 0 / 1 | 0 / 0 / 0 | 0 / 2 / 1 | 4 / 0 / 0 |
 | Popular sites | 1 / 0 / 0 | 0 / 1 / 0 | 0 / 0 / 0 | 2 / 0 / 0 | 0 / 2 / 1 | 0 / 0 / 2 |
 | Conformance | 13 / 3 / 0 | 6 / 9 / 1 | 7 / 2 / 0 | 4 / 1 / 0 | 4 / 1 / 6 | 2 / 0 / 0 |
-| Features | 40 / 2 / 0 | 40 / 2 / 0 | 39 / 2 / 0 | 39 / 1 / 0 | 37 / 5 / 0 | 6 / 22 / 0 |
-| **All events** | **54 / 33 / 3** | **46 / 12 / 2** | **46 / 4 / 1** | **45 / 2 / 0** | **41 / 12 / 34** | **40 / 22 / 2** |
+| Features | 40 / 2 / 0 | 40 / 2 / 0 | 39 / 2 / 0 | 39 / 1 / 0 | 37 / 5 / 0 | 6 / 23 / 0 |
+| **All events** | **54 / 33 / 3** | **46 / 12 / 2** | **46 / 4 / 1** | **45 / 2 / 0** | **41 / 12 / 34** | **40 / 23 / 2** |
 
 ### Measured events
 
@@ -240,7 +240,7 @@ adobe.com (HTTP 403), epicgames.com (HTTP 403), chatgpt.com (crashed), reddit.co
 | Bookmarks and history | 🥈 | 🥇 | 🥇 | 🥇 | 🥇 | 🥇 | Swish: bookmarks and a history kept between runs, with addresses completed from them; no folders, bookmarks bar or import |
 | Find in page, text selection, copy | 🥈 | 🥇 | 🥇 | 🥇 | 🥇 | 🥇 | Swish: find in page, and text selected with the mouse and copied; scripts are not told of the selection, and neither reaches into frames |
 | Downloads and printing |  | 🥇 | 🥇 | 🥇 | 🥇 | 🥇 |  |
-| Developer tools |  | 🥇 | 🥇 | 🥇 | 🥇 | 🥇 |  |
+| Developer tools | 🥈 | 🥇 | 🥇 | 🥇 | 🥇 | 🥇 | Swish: a docked panel (F12) with a console that evaluates in the page, the DOM tree with matched rules, computed style, box model and element picking, a network log with headers, sources and storage, all read-only; no debugger, no editing of styles or the DOM, no profiler, no request bodies or timings waterfall |
 | Accessibility tree and screen-reader support |  | 🥇 | 🥇 | 🥇 | 🥇 | 🥇 |  |
 | Process sandboxing and site isolation |  | 🥇 | 🥇 | 🥇 | 🥇 | 🥇 |  |
 | Headless screenshots from the command line | ✅ | ✅ | ✅ | ✅ |  | ✅ | Safari has no headless mode |
@@ -359,6 +359,12 @@ cargo build --release
 
 # Per-phase timings (parse, style, layout, paint) as JSON on stderr
 ./target/release/swish --screenshot=out.png --timing page.html
+
+# What the developer tools know, without a window
+./target/release/swish --dump-dom page.html                # the document as a tree
+./target/release/swish --dump-network https://example.com  # the requests the page made
+./target/release/swish --inspect='h1' page.html            # an element's box, rules and computed style
+./target/release/swish --headless --console page.html      # console output and script errors
 ```
 
 ![A new tab in Swish](docs/window.png)
@@ -387,6 +393,19 @@ menu for the place on the page (back, forward, reload, the link there, copy, and
 In the window: `Ctrl+L` focuses the address bar, `Ctrl+T` / `Ctrl+W` open and close tabs, `Ctrl+N` opens a new window and `Ctrl+Shift+N` a private one, `Ctrl+Tab`
 switches between them, `Alt+Left` / `Alt+Right` go back and forward, `F5`
 reloads, `Ctrl+D` bookmarks the page, `Ctrl+Shift+O` and `Ctrl+H` show bookmarks and history, `F9` shows only the article of a page, `Ctrl+O` opens a file, `Ctrl++` / `Ctrl+-` / `Ctrl+0` (or `Ctrl` and the wheel) make the page larger, smaller or its own size (the address field says how much while it is not 100%), `Ctrl+X` / `Ctrl+C` / `Ctrl+V` / `Ctrl+A` cut, copy, paste and select all in a field of the page, the address field or the find bar, `Ctrl+F` finds text in the page (`Enter` and `Shift+Enter` go from place to place), and the mouse wheel, arrow keys, `PageUp` / `PageDown`, `Home` and `End` scroll.
+
+`F12` (or `Ctrl+Shift+I`) opens the developer tools under the page. The **Console** shows what the page
+logs and what goes wrong in its scripts, with the file and line, and works out what is typed on its
+last line in the page (`Up` and `Down` bring back what was asked before). **Elements** shows the
+document as a tree that opens and closes; the element chosen there is marked on the page, margin,
+border, padding and content, and beside the tree are the rules that speak of it (those overridden
+struck through), its computed style and its box. `Ctrl+Shift+C`, or the ring at the end of the bar,
+picks an element by pointing at it in the page. **Network** lists the requests made from when the
+tools were first opened (`F5` to see a page's from the start), each with its method, status, type,
+size and time, and its request and response headers when chosen. **Sources** shows the text of the
+page's scripts and stylesheets, and **Storage** its cookies and local storage. The tools only show:
+they do not yet change styles or the document, and there is no debugger. `--devtools[=PANE]` opens
+the window with them showing.
 
 ## Run the comparisons yourself
 
@@ -417,6 +436,7 @@ python scripts/badges.py         # rebuild the badges, lines of code included
 | `src/dom.js` | The DOM API itself (nodes, events, traversal, ranges, timers, style sheets, SVG interfaces), written in JavaScript on those primitives |
 | `src/ext.rs` | Extensions: `.crx` / `.xpi` unpacking, manifests, match patterns, the installed set |
 | `src/shell.rs` | Window: tabs, toolbar, address bar, scrolling and navigation |
+| `src/devtools.rs`, `src/shell/dev.rs` | Developer tools: what a page's thread tells of its console, document, styles, requests and storage, and the panel that shows it |
 
 Layout, style, painting and JavaScript are all written from scratch. The JavaScript engine starts only
 when a page actually has a script, so script-free pages pay nothing for it.

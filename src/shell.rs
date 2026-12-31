@@ -20,6 +20,8 @@ use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 use winit::keyboard::{Key, ModifiersState, NamedKey};
 use winit::window::{CursorIcon, Window, WindowId};
 
+mod dev;
+
 // Chrome metrics, in logical pixels (multiplied by the display scale when drawn).
 const TABS_H: f32 = 38.0;
 const TOOL_H: f32 = 44.0;
@@ -116,13 +118,15 @@ struct Tab {
     found: (usize, usize),
     /// What the page has for the Edit menu to act on, as of its last frame.
     editable: Editable,
+    /// The developer tools, while they show.
+    dev: Option<Box<dev::Panel>>,
 }
 
 impl Tab {
     fn new(wake: &Wake) -> Tab {
         let wake = wake.clone();
         Tab { remote: crate::tabhost::spawn(move || wake()), loading: None, load_id: 0, frame: None, title: String::new(), url: None, height: 0.0, link: None, scroll: 0.0, sent: (0.0, 0.0, 0.0, 0.0),
-            zoom: 1.0, history: Vec::new(), hist_pos: 0, find: None, found: (0, 0), marked: false, reader: false, editable: Editable::default() }
+            zoom: 1.0, history: Vec::new(), hist_pos: 0, find: None, found: (0, 0), marked: false, reader: false, editable: Editable::default(), dev: None }
     }
 }
 
@@ -250,7 +254,7 @@ impl App {
     }
 
     fn viewport(&self) -> (f32, f32) {
-        let v = page_view((self.canvas.w as f32, self.canvas.h as f32 - self.chrome()), self.scale, self.tabs[self.active].zoom);
+        let v = page_view((self.canvas.w as f32, (self.canvas.h as f32 - self.chrome() - self.dev_h()).max(1.0)), self.scale, self.tabs[self.active].zoom);
         (v.0, v.1)
     }
 
@@ -522,6 +526,7 @@ impl App {
             Act::ZoomReset => self.zoom(0),
             Act::Reload => self.reload(),
             Act::Reader => self.read(),
+            Act::DevTools => self.toggle_devtools(),
             Act::Back => self.go(-1),
             Act::Forward => self.go(1),
             Act::History => self.open("about:history"),
@@ -680,7 +685,7 @@ impl App {
 
     /// Tell a tab's page thread where the window is looking, if that changed.
     fn send_view(&mut self, i: usize) {
-        let (vw, vh, scale) = page_view((self.canvas.w as f32, self.canvas.h as f32 - self.chrome()), self.scale, self.tabs[i].zoom);
+        let (vw, vh, scale) = page_view((self.canvas.w as f32, (self.canvas.h as f32 - self.chrome() - if i == self.active { self.dev_h() } else { 0.0 }).max(1.0)), self.scale, self.tabs[i].zoom);
         let tab = &mut self.tabs[i];
         let view = (tab.scroll, vw, vh, scale);
         if tab.sent != view {
@@ -833,6 +838,7 @@ impl App {
                 }
                 self.redraw();
             }
+            Note::Dev(tell) => self.dev_note(i, tell),
             Note::Found(at, of) => {
                 self.tabs[i].found = (at, of);
                 self.redraw();
@@ -1049,6 +1055,8 @@ impl App {
         }
         let s = self.scale;
         let top = self.chrome();
+        // The developer tools take the foot of the window: the page ends where they begin.
+        let h = h - (self.dev_h() as u32).min(h);
         let (vw, vh) = (w as f32, (h as f32 - top).max(1.0));
 
         // Page: the frame its thread last painted. It may be for another scroll offset or size
@@ -1067,7 +1075,7 @@ impl App {
         }
         if let Some(f) = &tab.frame {
             let dy = ((f.scroll - tab.scroll) * f.scale).round() as i64;
-            let (cw, ch, first) = (self.canvas.w, self.canvas.h as i64, top as i64);
+            let (cw, ch, first) = (self.canvas.w, h as i64, top as i64);
             let n = f.w.min(cw);
             for row in 0..f.h as i64 {
                 let y = first + row + dy;
@@ -1347,6 +1355,7 @@ impl App {
             }
             c.restore_clip(old);
         }
+        self.dev_draw();
 
         // The open menu, over everything.
         if let Some(p) = self.panel() {
@@ -1451,9 +1460,14 @@ impl ApplicationHandler for App {
         self.window = Some(window);
         let url = self.initial.clone();
         self.load(url, true);
+        self.dev_begin(false);
     }
 
     fn window_event(&mut self, el: &ActiveEventLoop, _id: WindowId, event: WindowEvent) {
+        // The developer tools see what happens first, and keep what is theirs.
+        if self.dev_event(&event) {
+            return;
+        }
         match event {
             WindowEvent::CloseRequested => el.exit(),
             WindowEvent::Resized(_) => self.redraw(),
@@ -1851,6 +1865,7 @@ pub fn snapshot(urls: &[Url], size: (u32, u32), scale: f32, zoom: f32, open: Opt
     }
     app.active = 0;
     app.sync_address();
+    app.dev_begin(true);
     match open.map(|name| (name, menu::BAR.iter().position(|m| m.title.eq_ignore_ascii_case(name)))) {
         Some((_, Some(i))) => app.open_menu(i, true),
         Some((name, None)) if name.eq_ignore_ascii_case("page") => {

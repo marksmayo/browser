@@ -45,6 +45,8 @@ pub enum Cmd {
     Edit(crate::interact::Edit),
     /// The other button went down at a point of the document: what is there, for the menu that opens?
     Spot(f32, f32),
+    /// Something the developer tools ask about the page.
+    Dev(crate::devtools::Ask),
 }
 
 pub enum Note {
@@ -72,6 +74,8 @@ pub enum Note {
     Reader(bool),
     /// What is at the place asked about with `Cmd::Spot`.
     Spot(crate::interact::Spot),
+    /// Something for the developer tools.
+    Dev(crate::devtools::Tell),
 }
 
 /// The page as painted for one view of it.
@@ -168,6 +172,7 @@ impl<W: Fn()> Host<W> {
 
     fn load(&mut self, id: u64, url: Url, push: bool, start_page: Option<&'static str>, live: bool) {
         let (_, vw, vh) = self.view;
+        crate::devtools::new_page(&url);
         let page = match start_page {
             Some(html) => Page::from_html(&url, html, &mut self.net, &mut self.fonts, vw, vh),
             None => {
@@ -204,6 +209,7 @@ impl<W: Fn()> Host<W> {
             c
         };
         page.paint(&mut canvas, &mut self.fonts, 0.0, scroll);
+        crate::devtools::overlay(&mut canvas, page, scroll);
         self.stale = false;
         let frame = Frame { w: canvas.w, h: canvas.h, px: canvas.px, scale: canvas.scale, scroll, height: page.height, title: page.title.clone(), url: page.url.clone(), editable: page.editable() };
         self.tell(Note::Frame(frame));
@@ -230,7 +236,7 @@ fn run(cmds: Receiver<Cmd>, notes: Sender<Note>, wake: impl Fn()) {
         // Of several addresses asked for while the thread was busy, only the last matters, and
         // what came before it was meant for a page that is going away.
         if let Some(i) = batch.iter().rposition(|c| matches!(c, Cmd::Load { .. })) {
-            let keep: Vec<Cmd> = batch.drain(..i).filter(|c| matches!(c, Cmd::View { .. } | Cmd::Visible(_) | Cmd::Again)).collect();
+            let keep: Vec<Cmd> = batch.drain(..i).filter(|c| matches!(c, Cmd::View { .. } | Cmd::Visible(_) | Cmd::Again | Cmd::Dev(_))).collect();
             batch.splice(0..0, keep);
         }
         let mut hover = None;
@@ -281,6 +287,7 @@ fn run(cmds: Receiver<Cmd>, notes: Sender<Note>, wake: impl Fn()) {
                     match made {
                         Some((html, url)) => {
                             let (_, vw, vh) = host.view;
+                            crate::devtools::new_page(&url);
                             let page = Page::from_html(&url, &html, &mut host.net, &mut host.fonts, vw, vh);
                             host.view.0 = 0.0;
                             host.tell(Note::Loaded { id, url, push: false });
@@ -300,6 +307,11 @@ fn run(cmds: Receiver<Cmd>, notes: Sender<Note>, wake: impl Fn()) {
                 Cmd::Spot(x, y) => {
                     let spot = host.act(|p, net, fonts| p.spot(net, fonts, x, y)).unwrap_or_default();
                     host.tell(Note::Spot(spot));
+                }
+                Cmd::Dev(ask) => {
+                    let mut told = Vec::new();
+                    host.stale |= crate::devtools::answer(ask, host.page.as_mut(), &mut host.net, &mut host.fonts, &mut told);
+                    told.into_iter().for_each(|t| host.tell(Note::Dev(t)));
                 }
                 Cmd::Find { text, step } => {
                     if let Some((at, of, scroll)) = host.act(|p, net, fonts| p.seek(net, fonts, &text, step)) {
@@ -333,8 +345,13 @@ fn run(cmds: Receiver<Cmd>, notes: Sender<Note>, wake: impl Fn()) {
                 host.tell(Note::Link(link, cursor));
             }
         }
+        let changed = host.stale;
         if host.stale && host.visible {
             host.paint();
         }
+        // The developer tools hear of what is new, if they are showing.
+        let mut told = Vec::new();
+        crate::devtools::news(host.page.as_mut(), &mut host.net, &mut host.fonts, changed, &mut told);
+        told.into_iter().for_each(|t| host.tell(Note::Dev(t)));
     }
 }

@@ -733,7 +733,7 @@ fn storage_file(origin: &str) -> Option<std::path::PathBuf> {
 static UNKEPT: std::sync::Mutex<Option<std::collections::HashMap<String, String>>> = std::sync::Mutex::new(None);
 
 /// The JSON text an origin saved with localStorage.
-fn stored(url: &Url) -> String {
+pub(crate) fn stored(url: &Url) -> String {
     let Some(origin) = storage_origin(url) else { return "{}".into() };
     let kept = match storage_file(&origin) {
         Some(f) => std::fs::read_to_string(f).ok(),
@@ -1396,6 +1396,9 @@ fn natives() -> Vec<(&'static str, NativeFn)> {
         if host(|h| h.console) {
             eprintln!("{text}");
         }
+        // The developer tools keep it, with where it was said if they are looking.
+        let level = str_arg(a, 1, ctx)?;
+        crate::devtools::log(&level, text, || ctx.trace());
         Ok(UNDEFINED)
     }));
     v.push(("__now", |_, _, _| Ok(Value::from(host(|h| h.start.elapsed().as_secs_f64() * 1000.0)))));
@@ -2553,7 +2556,7 @@ impl Js {
 
     fn uncaught(&mut self, origin: &str, e: Value) {
         self.ctx.stopping = false;
-        if self.console && !self.stopped() {
+        if !self.stopped() {
             let text = self.ctx.describe(e);
             self.report(origin, &text);
         }
@@ -2563,6 +2566,7 @@ impl Js {
         if self.console {
             eprintln!("[js error] {origin}: {msg}");
         }
+        crate::devtools::log("error", format!("{origin}: {msg}"), String::new);
     }
 
     /// Text as a value to call a function with.
@@ -2700,6 +2704,25 @@ impl Js {
         if let Some(code) = EVAL.lock().ok().and_then(|mut e| e.take()) {
             println!("{}", self.ask(&code));
         }
+    }
+
+    /// What an expression comes to as the console shows it, or what went wrong working it out.
+    pub fn inspect(&mut self, code: &str) -> Result<String, String> {
+        self.begun.set(Instant::now());
+        let out = match self.ctx.eval(code, "console") {
+            Ok(v) => {
+                let handle = self.ctx.keep(v);
+                let shown = self.function("__inspect").and_then(|f| self.ctx.call(f, UNDEFINED, &[v]).ok()).unwrap_or(v);
+                self.ctx.release(handle);
+                Ok(self.ctx.to_text(shown).unwrap_or_default())
+            }
+            Err(e) => {
+                self.ctx.stopping = false;
+                Err(self.ctx.describe(e))
+            }
+        };
+        self.jobs();
+        out
     }
 
     /// The value of an expression, as text.

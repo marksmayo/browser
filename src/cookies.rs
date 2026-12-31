@@ -355,6 +355,21 @@ pub fn header(url: &Url, cross: bool, safe: bool) -> String {
     list(url, |c| !cross || c.same_site == 0 || (safe && c.same_site == 1))
 }
 
+/// The cookies an address is sent, for the developer tools: name, value, and what else each says.
+pub fn shown(url: &Url) -> Vec<(String, String, String)> {
+    let Some(host) = url.host_str().map(|h| h.trim_end_matches('.').to_ascii_lowercase()) else { return Vec::new() };
+    let mut jar = JAR.lock().unwrap();
+    jar.open();
+    let now = now();
+    let mine = jar.cookies.iter().filter(|c| c.expires.is_none_or(|e| e > now) && if c.host_only { c.domain == host } else { under(&host, &c.domain) });
+    mine.map(|c| {
+        let mut more = vec![format!("{}{}", c.domain, c.path), c.expires.map_or("session".to_string(), |e| format!("{} days", ((e - now) as f64 / 86400.0).ceil()))];
+        more.extend([(c.secure, "Secure"), (c.http_only, "HttpOnly"), (c.same_site == 1, "SameSite=Lax"), (c.same_site == 2, "SameSite=Strict")].iter().filter(|f| f.0).map(|f| f.1.to_string()));
+        (c.name.clone(), c.value.clone(), more.join("; "))
+    })
+    .collect()
+}
+
 /// `document.cookie`.
 pub fn for_script(url: &Url) -> String {
     list(url, |c| !c.http_only)
