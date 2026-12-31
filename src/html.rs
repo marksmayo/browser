@@ -693,6 +693,8 @@ impl<'a> Parser<'a> {
                 self.stack.pop();
             }
         }
+        // "image" is an old way of writing "img".
+        let name = if name == "image" { "img" } else { name };
         let apart = self.in_template();
         if apart && matches!(name, "html" | "head" | "body") {
             return;
