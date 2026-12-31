@@ -251,21 +251,38 @@ def is_of(pid, proc, exe, since):
         return False
 
 
+def gone(proc):
+    try:
+        return not proc.is_running() or proc.status() == psutil.STATUS_ZOMBIE
+    except psutil.Error:
+        return True
+
+
 def start_once(name, exe, workdir, env, timeout=60):
     """Milliseconds from launching a browser to its window being on the screen, or None if none came."""
     profile = tempfile.mkdtemp(prefix=f"prof-{name}-", dir=workdir)
     before = set(windows_now(env))
     since = time.time() - 0.5
     t0 = time.perf_counter()
-    proc = psutil.Popen(window_command(name, exe, profile), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=env)
+    said = open(Path(workdir) / f"said-{name}.txt", "w+b")
+    proc = psutil.Popen(window_command(name, exe, profile), stdout=subprocess.DEVNULL, stderr=said, env=env)
     took, owners = None, set()
     while time.perf_counter() - t0 < timeout:
+        if gone(proc):
+            # It may have handed over to another process of its own: that one is given a little while.
+            timeout = min(timeout, time.perf_counter() - t0 + 5)
         mine = [pid for w, pid in windows_now(env).items() if w not in before and is_of(pid, proc, exe, since)]
         if mine:
             took = (time.perf_counter() - t0) * 1000.0
             owners = {pid for pid in mine if pid}
             break
         time.sleep(0.002)
+    if took is None:
+        # Why no window came is worth knowing.
+        said.seek(0)
+        last = said.read().decode("utf-8", "replace").strip().splitlines()[-6:]
+        print(f"startup {name}: no window; it said: " + (" | ".join(s[:200] for s in last) or "nothing"), file=sys.stderr, flush=True)
+    said.close()
     kill(proc)
     for pid in owners:
         try:
@@ -289,7 +306,9 @@ def startup(browsers, workdir, runs):
         for name, exe in browsers.items():
             try:
                 # Once to warm the file cache, as for the pages.
-                times = [start_once(name, exe, workdir, env) for _ in range(runs + 1)][1:]
+                first = start_once(name, exe, workdir, env)
+                # One that shows no window the first time is not waited for again and again.
+                times = [start_once(name, exe, workdir, env) for _ in range(runs)] if first is not None else []
             except Exception as e:
                 print(f"startup {name}: {e}", file=sys.stderr, flush=True)
                 continue
