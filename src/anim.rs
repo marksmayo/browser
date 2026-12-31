@@ -56,14 +56,20 @@ impl Ease {
             let a: Vec<&Tok> = args.iter().filter(|t| !matches!(t, Tok::Ws | Tok::Comma)).collect();
             let num = |i: usize| if let Some(Tok::Num(n, _)) = a.get(i) { Some(*n) } else { None };
             return match f.to_ascii_lowercase().as_str() {
-                "cubic-bezier" if a.len() == 4 => Some(Ease::Cubic(num(0)?.clamp(0.0, 1.0), num(1)?, num(2)?.clamp(0.0, 1.0), num(3)?)),
-                "steps" => {
-                    let n = num(0)?.max(1.0);
-                    let (start, end) = match a.get(1).and_then(|t| ident(t)).as_deref() {
+                "cubic-bezier" if a.len() == 4 => {
+                    // Time only goes forwards: the curve's control points lie between its ends.
+                    let x = |i: usize| num(i).filter(|x| (0.0..=1.0).contains(x));
+                    Some(Ease::Cubic(x(0)?, num(1)?, x(2)?, num(3)?))
+                }
+                "steps" if a.len() <= 2 => {
+                    let n = num(0).filter(|n| *n >= 1.0 && n.fract() == 0.0)?;
+                    let (start, end) = match a.get(1).map(|t| ident(t).unwrap_or_default()).as_deref() {
                         Some("start" | "jump-start") => (true, false),
                         Some("jump-both") => (true, true),
-                        Some("jump-none") => (false, false),
-                        _ => (false, true),
+                        // With no jump at either end, one step would be no change at all.
+                        Some("jump-none") if n >= 2.0 => (false, false),
+                        Some("end" | "jump-end") | None => (false, true),
+                        _ => return None,
                     };
                     Some(Ease::Steps(n, start, end))
                 }
