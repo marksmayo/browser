@@ -299,7 +299,7 @@ Done:
 | 4.14 | Reader mode: type and colours, articles over several pages | S |
 | 4.15 | Developer tools: changing styles, attributes and text; bodies and a timeline of requests; inherited rules; objects that open; completion; the console of workers. *Under way* | L |
 | 4.16 | Developer tools: a debugger with breakpoints, and a profiler | L |
-| 4.17 | Installed web apps: entries tried on Linux and macOS, updating when the manifest does, cookies and registrations shared live with the browser's windows, shortcuts, links opened in the app's window, badges, `navigator.share` | M |
+| 4.17 | Installed web apps: entries tried on Linux and macOS, updating when the manifest does, cookies that end with the session, and registrations, shared live with the browser's windows, shortcuts, links opened in the app's window, badges, `navigator.share` | M |
 | 4.25 | Notifications and push messages, which need a push service, their encryption (RFC 8291) and something that listens while no window is open | L |
 | 4.18 | Casting to a television: a video or sound of the page | L |
 | 4.19 | Casting: the Remote Playback API, and the Presentation API if it is worth having | M |
