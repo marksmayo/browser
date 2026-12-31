@@ -81,13 +81,17 @@ struct Tab {
     zoom: f32,
     history: Vec<Url>,
     hist_pos: usize,
+    /// What is being looked for in the page, while the bar for it is open.
+    find: Option<String>,
+    /// Which of the places it shows at is in hand (from one), and how many there are.
+    found: (usize, usize),
 }
 
 impl Tab {
     fn new(wake: &Wake) -> Tab {
         let wake = wake.clone();
         Tab { remote: crate::tabhost::spawn(move || wake()), loading: None, load_id: 0, frame: None, title: String::new(), url: None, height: 0.0, link: None, scroll: 0.0, sent: (0.0, 0.0, 0.0, 0.0),
-            zoom: 1.0, history: Vec::new(), hist_pos: 0 }
+            zoom: 1.0, history: Vec::new(), hist_pos: 0, find: None, found: (0, 0) }
     }
 }
 
@@ -353,6 +357,11 @@ impl App {
                     return;
                 }
                 tab.loading = None;
+                // What was being looked for is looked for in the new page.
+                tab.found = (0, 0);
+                if let Some(text) = tab.find.clone().filter(|t| !t.is_empty()) {
+                    tab.remote.send(Cmd::Find { text, step: 0 });
+                }
                 if push {
                     tab.history.truncate(tab.hist_pos + 1);
                     if tab.history.last() != Some(&url) {
@@ -431,6 +440,10 @@ impl App {
                 if active && !self.editing {
                     self.sync_address();
                 }
+            }
+            Note::Found(at, of) => {
+                self.tabs[i].found = (at, of);
+                self.redraw();
             }
             Note::KeyUnhandled(name) => {
                 if active {
@@ -531,6 +544,16 @@ impl App {
             self.sync_address();
             self.redraw();
         }
+    }
+
+    /// Look in the page for what the find bar holds, or go on to the next place or back to the last.
+    fn seek(&mut self, step: i32) {
+        let tab = self.tab();
+        let text = tab.find.clone().unwrap_or_default();
+        if text.is_empty() {
+            tab.found = (0, 0);
+        }
+        tab.remote.send(Cmd::Find { text, step });
     }
 
     fn focus_address(&mut self) {
@@ -804,6 +827,35 @@ impl App {
                 c.text(&mut self.fonts, self.ui_font, size_px, 10.0 * s, h as f32 - 8.0 * s, &label, Color::rgb(232, 233, 238), 0.0);
             }
         }
+
+        // The find bar: what is looked for, and which of the places it shows at is in hand.
+        let tab = &self.tabs[self.active];
+        if let Some(text) = &tab.find {
+            let (x1, y0) = (vw - 16.0 * s, top + 8.0 * s);
+            let (x0, y1) = ((x1 - 320.0 * s).max(8.0 * s), y0 + 36.0 * s);
+            rrect(c, x0 - 1.0 * s, y0 - 1.0 * s, x1 + 1.0 * s, y1 + 1.0 * s, 9.0 * s, if self.editing { RULE } else { EMBER });
+            rrect(c, x0, y0, x1, y1, 8.0 * s, Color::WHITE);
+            let size_px = 13.5 * s;
+            let base = (y0 + y1) / 2.0 + size_px * 0.36;
+            let count = match tab.found {
+                _ if text.is_empty() => String::new(),
+                (_, 0) => "No matches".to_string(),
+                (at, of) => format!("{at} of {of}"),
+            };
+            let cw = self.fonts.measure(self.ui_font, size_px, &count);
+            c.text(&mut self.fonts, self.ui_font, size_px, x1 - 12.0 * s - cw, base, &count, if tab.found.1 == 0 { EMBER } else { MUTED }, 0.0);
+            let old = c.set_clip(x0, y0, x1 - 20.0 * s - cw, y1);
+            if text.is_empty() {
+                c.text(&mut self.fonts, self.ui_font, size_px, x0 + 12.0 * s, base, "Find in page", FAINT, 0.0);
+            } else {
+                c.text(&mut self.fonts, self.ui_font, size_px, x0 + 12.0 * s, base, text, TEXT, 0.0);
+            }
+            if !self.editing {
+                let tw = self.fonts.measure(self.ui_font, size_px, text);
+                c.fill_rect(x0 + 13.0 * s + tw, y0 + 9.0 * s, x0 + 13.0 * s + tw + (1.5 * s).max(1.0), y1 - 9.0 * s, EMBER);
+            }
+            c.restore_clip(old);
+        }
     }
 }
 
@@ -936,7 +988,25 @@ impl ApplicationHandler for App {
             WindowEvent::KeyboardInput { event, .. } if event.state == ElementState::Pressed => {
                 let ctrl = self.mods.control_key() || self.mods.super_key();
                 let alt = self.mods.alt_key();
+                let finding = !self.editing && self.tabs[self.active].find.is_some();
+                let onward = if self.mods.shift_key() { -1 } else { 1 };
                 match &event.logical_key {
+                    Key::Character(c) if ctrl && c.eq_ignore_ascii_case("f") => {
+                        if self.editing {
+                            self.sync_address();
+                        }
+                        self.tab().find.get_or_insert_with(String::new);
+                    }
+                    Key::Named(NamedKey::Escape) if finding => {
+                        self.tab().find = None;
+                        self.seek(0);
+                    }
+                    Key::Named(NamedKey::Enter | NamedKey::F3) if finding => self.seek(onward),
+                    Key::Character(c) if ctrl && finding && c.eq_ignore_ascii_case("g") => self.seek(onward),
+                    Key::Named(NamedKey::Backspace) if finding => {
+                        self.tab().find.as_mut().map(|t| t.pop());
+                        self.seek(0);
+                    }
                     Key::Named(NamedKey::Enter) if self.editing => self.submit_address(),
                     Key::Named(NamedKey::Escape) if self.editing => self.sync_address(),
                     Key::Named(NamedKey::Backspace) if self.editing => {
@@ -968,6 +1038,11 @@ impl ApplicationHandler for App {
                     }
                     Key::Named(NamedKey::ArrowLeft) if alt => self.go(-1),
                     Key::Named(NamedKey::ArrowRight) if alt => self.go(1),
+                    _ if finding && !ctrl && !alt && event.text.as_ref().is_some_and(|t| t.chars().any(|c| !c.is_control())) => {
+                        let typed: String = event.text.as_ref().unwrap().chars().filter(|c| !c.is_control()).collect();
+                        self.tab().find.as_mut().unwrap().push_str(&typed);
+                        self.seek(0);
+                    }
                     _ if self.editing => {
                         if let Some(t) = &event.text {
                             let typed: String = t.chars().filter(|c| !c.is_control()).collect();

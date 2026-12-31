@@ -63,7 +63,7 @@ repository. It runs on Windows, macOS and Linux as a single small executable.
 | 3 | <img src="docs/logos/opera.png" width="20" alt=""> Opera | 46 | 4 | 2 | 52 |
 | 4 | <img src="docs/logos/safari.png" width="20" alt=""> Safari | 46 | 2 | 0 | 48 |
 | 5 | <img src="docs/logos/firefox.png" width="20" alt=""> Firefox | 42 | 12 | 34 | 88 |
-| 6 | <img src="docs/logos/ours.png" width="20" alt=""> Swish | 39 | 20 | 2 | 61 |
+| 6 | <img src="docs/logos/ours.png" width="20" alt=""> Swish | 39 | 21 | 2 | 62 |
 
 Placings count the medals of every event on this page, ordered by golds, then silvers, then bronzes. Where they come from (🥇 / 🥈 / 🥉):
 
@@ -74,8 +74,8 @@ Placings count the medals of every event on this page, ordered by golds, then si
 | Footprint | 0 / 2 / 1 | 0 / 0 / 1 | 0 / 0 / 1 | 0 / 0 / 0 | 0 / 2 / 1 | 4 / 0 / 0 |
 | Popular sites | 1 / 0 / 0 | 0 / 1 / 0 | 0 / 0 / 0 | 2 / 0 / 0 | 0 / 2 / 1 | 0 / 0 / 2 |
 | Conformance | 12 / 3 / 1 | 8 / 8 / 0 | 7 / 1 / 1 | 4 / 1 / 0 | 4 / 1 / 6 | 1 / 0 / 0 |
-| Features | 41 / 2 / 0 | 41 / 2 / 0 | 39 / 3 / 0 | 40 / 1 / 0 | 38 / 5 / 0 | 6 / 20 / 0 |
-| **All events** | **54 / 33 / 4** | **49 / 11 / 1** | **46 / 4 / 2** | **46 / 2 / 0** | **42 / 12 / 34** | **39 / 20 / 2** |
+| Features | 41 / 2 / 0 | 41 / 2 / 0 | 39 / 3 / 0 | 40 / 1 / 0 | 38 / 5 / 0 | 6 / 21 / 0 |
+| **All events** | **54 / 33 / 4** | **49 / 11 / 1** | **46 / 4 / 2** | **46 / 2 / 0** | **42 / 12 / 34** | **39 / 21 / 2** |
 
 ### Measured events
 
@@ -238,7 +238,7 @@ adobe.com (HTTP 403), epicgames.com (HTTP 403), chatgpt.com (crashed), reddit.co
 | Address bar, back/forward, reload, link navigation | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |  |
 | Tabs | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |  |
 | Bookmarks and history | 🥈 | 🥇 | 🥇 | 🥇 | 🥇 | 🥇 | Session history only |
-| Find in page, text selection, copy |  | 🥇 | 🥇 | 🥇 | 🥇 | 🥇 |  |
+| Find in page, text selection, copy | 🥈 | 🥇 | 🥇 | 🥇 | 🥇 | 🥇 | Swish: find in page; text can be selected and copied in text fields only |
 | Downloads and printing |  | 🥇 | 🥇 | 🥇 | 🥇 | 🥇 |  |
 | Developer tools |  | 🥇 | 🥇 | 🥇 | 🥇 | 🥇 |  |
 | Accessibility tree and screen-reader support |  | 🥇 | 🥇 | 🥇 | 🥇 | 🥇 |  |
@@ -381,7 +381,7 @@ background scripts, toolbar buttons and request blocking are still to come (see 
 
 In the window: `Ctrl+L` focuses the address bar, `Ctrl+T` / `Ctrl+W` open and close tabs, `Ctrl+Tab`
 switches between them, `Alt+Left` / `Alt+Right` go back and forward, `F5`
-reloads, and the mouse wheel, arrow keys, `PageUp` / `PageDown`, `Home` and `End` scroll.
+reloads, `Ctrl+F` finds text in the page (`Enter` and `Shift+Enter` go from place to place), and the mouse wheel, arrow keys, `PageUp` / `PageDown`, `Home` and `End` scroll.
 
 ## Run the comparisons yourself
 

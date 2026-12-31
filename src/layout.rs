@@ -293,6 +293,67 @@ pub fn text_rects(root: &LBox, node: NodeId, text: &str, from: usize, to: usize,
     out
 }
 
+/// Where a piece of text shows in the page, whatever its case and however its lines were broken:
+/// for each place, a rectangle for each stretch of a line.
+pub fn find_text(root: &LBox, wanted: &str, fonts: &mut Fonts) -> Vec<Vec<(f32, f32, f32, f32)>> {
+    fn plain(c: char) -> char {
+        if c.is_whitespace() { ' ' } else { c.to_lowercase().next().unwrap_or(c) }
+    }
+    fn walk(b: &LBox, wanted: &[char], fonts: &mut Fonts, out: &mut Vec<Vec<(f32, f32, f32, f32)>>) {
+        // The text of the lines in here, each character with the piece it is in and its place there.
+        let mut run: Vec<(char, Option<(&Frag, usize)>)> = Vec::new();
+        let mut inner = Vec::new();
+        for l in &b.lines {
+            for f in &l.frags {
+                match &f.kind {
+                    FragKind::Text { text, .. } if f.style.visibility == Visibility::Visible => run.extend(text.chars().enumerate().map(|(i, c)| (plain(c), Some((f, i))))),
+                    FragKind::Atomic(a) => {
+                        run.push(('\0', None));
+                        inner.push(a);
+                    }
+                    _ => {}
+                }
+            }
+            // Where a line was broken there was a space.
+            if run.last().is_some_and(|c| c.0 != ' ') {
+                run.push((' ', None));
+            }
+        }
+        let mut at = 0;
+        while at + wanted.len() <= run.len() {
+            if !run[at..].iter().zip(wanted).all(|(a, b)| a.0 == *b) {
+                at += 1;
+                continue;
+            }
+            let mut rects: Vec<(f32, f32, f32, f32)> = Vec::new();
+            let mut last: Option<*const Frag> = None;
+            for &(_, place) in &run[at..at + wanted.len()] {
+                let Some((f, i)) = place else { continue };
+                let FragKind::Text { text, font } = &f.kind else { continue };
+                let wide = |n: usize, fonts: &mut Fonts| text.chars().take(n).map(|c| fonts.advance(*font, f.style.font_size, c) + f.style.letter_spacing).sum::<f32>();
+                let (x0, x1) = (f.x + wide(i, fonts), f.x + wide(i + 1, fonts));
+                match rects.last_mut() {
+                    Some(r) if last == Some(f as *const Frag) => r.2 = x1,
+                    _ => rects.push((x0, f.y, x1, f.y + f.h)),
+                }
+                last = Some(f);
+            }
+            if !rects.is_empty() {
+                out.push(rects);
+            }
+            at += wanted.len();
+        }
+        inner.into_iter().for_each(|a| walk(a, wanted, fonts, out));
+        b.children.iter().for_each(|c| walk(c, wanted, fonts, out));
+    }
+    let wanted: Vec<char> = wanted.chars().map(plain).collect();
+    let mut out = Vec::new();
+    if !wanted.is_empty() {
+        walk(root, &wanted, fonts, &mut out);
+    }
+    out
+}
+
 /// The used width and height of an element's box, as its `box-sizing` counts them.
 pub fn used_size(root: &LBox, node: NodeId) -> Option<(f32, f32)> {
     let b = box_of(root, node)?;

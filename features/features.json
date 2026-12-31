@@ -613,12 +613,13 @@
     {
       "category": "Browser",
       "event": "Find in page, text selection, copy",
-      "ours": "none",
+      "ours": "silver",
       "chrome": "gold",
       "firefox": "gold",
       "edge": "gold",
       "safari": "gold",
-      "opera": "gold"
+      "opera": "gold",
+      "note": "Swish: find in page; text can be selected and copied in text fields only"
     },
     {
       "category": "Browser",

@@ -131,7 +131,9 @@ password-manager content script) plus per-API unit tests.
 ### Text
 - Colour fonts (emoji are drawn in one colour), `font-feature-settings`, `font-display`.
 - Shaping for complex scripts, bidirectional text, hyphenation, justification quality.
-- Selecting and copying page text, find in page (text fields have both already).
+- Done: find in page (`Ctrl+F`: every place is marked, whatever its case and across elements and line
+  ends; `Enter` and `Shift+Enter` go from one to the next). Left: selecting and copying page text
+  (text fields have it already), finding in frames and in text fields.
 
 ### Graphics and media
 - Done: PNG, JPEG, WebP, GIF (moving ones play, as pictures and as backgrounds), SVG (inline and as images; shapes, dashes, joins,

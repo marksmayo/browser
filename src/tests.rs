@@ -1938,3 +1938,30 @@ fn content_flows_through_columns() {
     }
     assert_eq!(lines, [(0.0, 255.0), (0.0, 275.0), (110.0, 255.0)]);
 }
+
+#[test]
+fn text_is_found_in_the_page() {
+    let mut p = Hands::on("<!DOCTYPE html><body style='margin:0;font:10px/20px monospace'><p style='margin:0;width:100px'>The quick <b>br</b>own fox jumps over the lazy dog</p>\
+        <div style='height:2000px'></div><p id=far>A Brown study</p><p style='visibility:hidden'>brown, unseen</p>");
+    let seek = |p: &mut Hands, text: &str, step: i32| p.page.seek(&mut p.net, &mut p.fonts, text, step);
+    // Whatever its case, across the edge of an element; the far one is out of view.
+    assert_eq!(seek(&mut p, "BROWN", 0), (1, 2, None));
+    assert_eq!(seek(&mut p, "brown", 0), (1, 2, None));
+    let (at, of, scroll) = seek(&mut p, "brown", 1);
+    assert_eq!((at, of), (2, 2));
+    assert!(scroll.is_some_and(|y| y > 1800.0));
+    assert_eq!(seek(&mut p, "brown", 1).0, 1);
+    assert_eq!(seek(&mut p, "brown", -1).0, 2);
+    // Across the end of a line, where the space was left out.
+    assert_eq!((seek(&mut p, "jumps over the lazy", 0).1, seek(&mut p, "quick  brown", 0).1, seek(&mut p, "brawn", 0)), (1, 0, (0, 0, None)));
+    // The place is marked in the picture of the page: the first two letters are in the first line.
+    seek(&mut p, "the quick", 0);
+    let mut c = crate::paint::Canvas::new(800, 600);
+    p.page.paint(&mut c, &mut p.fonts, 0.0, 0.0);
+    let marked = |c: &crate::paint::Canvas, x: usize, y: usize| (30..36).any(|x2| c.px[y * 800 + x + x2 - 30] & 0xFF < 0x90 && c.px[y * 800 + x + x2 - 30] >> 16 & 0xFF > 0xC0);
+    assert!(marked(&c, 30, 10) && !marked(&c, 70, 10) && !marked(&c, 30, 30));
+    seek(&mut p, "", 0);
+    let mut c = crate::paint::Canvas::new(800, 600);
+    p.page.paint(&mut c, &mut p.fonts, 0.0, 0.0);
+    assert!(!marked(&c, 30, 10));
+}

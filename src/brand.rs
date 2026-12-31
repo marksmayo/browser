@@ -34,6 +34,7 @@ const KEYS: &str = "<table>\
 <tr><td><b>Ctrl+Tab</b> / <b>Ctrl+Shift+Tab</b><td>Next or previous tab\
 <tr><td><b>Alt+Left</b> / <b>Alt+Right</b><td>Back and forward\
 <tr><td><b>F5</b><td>Reload\
+<tr><td><b>Ctrl+F</b><td>Find in the page: <b>Enter</b> for the next place, <b>Shift+Enter</b> for the last, <b>Esc</b> to stop\
 <tr><td><b>F1</b><td>Help\
 </table>";
 

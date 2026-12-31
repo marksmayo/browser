@@ -224,7 +224,7 @@ impl Page {
         }
     }
 
-    fn sync(&mut self, net: &mut Net, fonts: &mut Fonts) {
+    pub(crate) fn sync(&mut self, net: &mut Net, fonts: &mut Fonts) {
         let (_, vw, vh) = self.view;
         self.layout(net, fonts, vw, vh);
     }

@@ -37,6 +37,8 @@ pub enum Cmd {
     Wheel(f32, f32, f32),
     /// Open the link at a point of the document in a new tab.
     OpenAside(f32, f32),
+    /// Look for text in the page; with a step, go on to the next place it shows or back to the last.
+    Find { text: String, step: i32 },
 }
 
 pub enum Note {
@@ -58,6 +60,8 @@ pub enum Note {
     UrlChanged(Url),
     /// The page left a key alone; the window may act on it.
     KeyUnhandled(String),
+    /// What was looked for shows at so many places, of which this one (from one) is in hand.
+    Found(usize, usize),
 }
 
 /// The page as painted for one view of it.
@@ -260,6 +264,14 @@ fn run(cmds: Receiver<Cmd>, notes: Sender<Note>, wake: impl Fn()) {
                     }
                 }
                 Cmd::Hover(x, y) => hover = Some((x, y)),
+                Cmd::Find { text, step } => {
+                    if let Some((at, of, scroll)) = host.act(|p, net, fonts| p.seek(net, fonts, &text, step)) {
+                        host.tell(Note::Found(at, of));
+                        if let Some(y) = scroll {
+                            host.tell(Note::ScrollTo(y));
+                        }
+                    }
+                }
             }
         }
         // Timers that have come due, and news of scrolling and resizing.
