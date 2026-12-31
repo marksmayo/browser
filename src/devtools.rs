@@ -18,10 +18,13 @@ use crate::paint::Canvas;
 use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
 use std::hash::{Hash, Hasher};
-use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use url::Url;
+
+mod rules;
+mod styles;
+pub use styles::{Change, Decl, Key, Owner, Rule};
 
 /// Somebody is looking: requests are written down, and console messages say where they are from.
 static WATCHING: AtomicBool = AtomicBool::new(false);
@@ -67,6 +70,24 @@ impl Pane {
 
 // ------------------------------------------------------------------ what the window asks and is told
 
+/// A place in the tree where the tools write something.
+#[derive(Clone, PartialEq, Debug)]
+pub enum Target {
+    /// An attribute of an element, by its name.
+    Attr(NodeId, String),
+    /// Attributes to be added to an element.
+    NewAttr(NodeId),
+    /// The text of a text node, or of an element that holds nothing but text.
+    Text(NodeId),
+    /// A node as markup, with all that is in it.
+    Html(NodeId),
+}
+
+/// The states an element can be taken to be in, whatever the pointer and the keys do.
+pub const HOVER: u8 = 1;
+pub const ACTIVE: u8 = 2;
+pub const FOCUS: u8 = 4;
+
 /// What the window asks of a page thread.
 pub enum Ask {
     /// The tools are showing, on this pane: say what there is, and go on saying what changes.
@@ -75,6 +96,12 @@ pub enum Ask {
     /// Work out an expression in the page; the console tells what it came to.
     Eval(String),
     ClearConsole,
+    /// What is inside a value the console was shown.
+    Props(u32),
+    /// Call a getter of such a value, by its name.
+    Getter(u32, String),
+    /// What could come next where the typing stands.
+    Complete(String),
     /// Open an element of the tree, or close it.
     Toggle(NodeId),
     /// Open or close it and everything inside it.
@@ -82,8 +109,22 @@ pub enum Ask {
     Select(NodeId),
     /// Select the first element a selector matches.
     Find(String),
+    /// The nodes a selector matches, and those that hold this text.
+    Search(String),
     /// What is at this point of the document is the one to look at; with `done`, picking ends there.
     Pick { x: f32, y: f32, done: bool },
+    /// The text there is at a place of the tree, to be changed.
+    Begin(Target),
+    /// Write what was typed there.
+    Commit(Target, String),
+    /// Take a node out of the document.
+    Remove(NodeId),
+    /// Change the styles of an element as they were last told.
+    Style(NodeId, Change),
+    /// Take an element to be in a state (`HOVER`, `ACTIVE`, `FOCUS`), or no longer.
+    Force(NodeId, u8),
+    /// Bring an element into view in the page.
+    Show(NodeId),
     /// The text of one of the sources.
     Source(usize),
     /// Answer `Tell::Synced` once everything asked before has been answered.
@@ -94,22 +135,39 @@ pub enum Ask {
 pub enum Tell {
     /// More console messages; `reset` if they replace those there were.
     Console { reset: bool, more: Vec<Message> },
+    /// What is inside a value the console holds.
+    Props(u32, Vec<Part>),
+    /// What a getter of such a value came to.
+    Got(u32, Part),
+    /// What could come next after the text asked about: how much of its end they begin with, and the names.
+    Completions(String, usize, Vec<String>),
     Tree(Vec<Row>),
     /// The element in hand, and what is known of it.
     Node(Option<Box<Detail>>),
+    /// The text at a place of the tree, for changing.
+    Begin(Target, String),
+    /// What was searched for in the tree, and where it is.
+    Found(String, Vec<NodeId>),
     Requests { reset: bool, more: Vec<Arc<Request>> },
     Sources(Vec<String>),
     Source(usize, String),
     Storage(Vec<Kept>),
     /// Picking an element out of the page has ended.
     Picked,
+    /// The page went to another address.
+    Navigated(String),
+    /// Text for the clipboard (`copy()` in the console).
+    Copy(String),
+    /// The element in hand is to be shown in the tree (`inspect()` in the console).
+    Reveal,
     Synced,
 }
 
 // ------------------------------------------------------------------ console
 
-#[derive(Clone, Copy, PartialEq, Debug)]
+#[derive(Clone, Copy, PartialEq, Debug, Default)]
 pub enum Level {
+    #[default]
     Log,
     Info,
     Warn,
@@ -120,12 +178,96 @@ pub enum Level {
     Answer,
 }
 
-#[derive(Clone, PartialEq, Debug)]
+/// What kind of thing a piece of a message is, for its colour and for whether it opens.
+#[derive(Clone, Copy, PartialEq, Debug, Default)]
+pub enum Kind {
+    /// Words as they were said.
+    #[default]
+    Text,
+    String,
+    Number,
+    /// true, false, null, undefined, a symbol.
+    Word,
+    Object,
+    Array,
+    Function,
+    Node,
+    Error,
+    /// A getter not yet called.
+    Getter,
+    Note,
+}
+
+impl Kind {
+    fn named(k: &str) -> Kind {
+        match k {
+            "string" => Kind::String,
+            "number" | "bigint" => Kind::Number,
+            "boolean" | "null" | "undefined" | "symbol" => Kind::Word,
+            "object" => Kind::Object,
+            "array" => Kind::Array,
+            "function" => Kind::Function,
+            "node" => Kind::Node,
+            "error" => Kind::Error,
+            "getter" => Kind::Getter,
+            "note" => Kind::Note,
+            _ => Kind::Text,
+        }
+    }
+}
+
+/// A piece of a console message: a value as the page had it, in words, and how to look into it.
+#[derive(Clone, PartialEq, Debug, Default)]
+pub struct Part {
+    pub text: String,
+    pub kind: Kind,
+    /// What the page holds it under, if it can be opened; else 0.
+    pub handle: u32,
+    /// The node it is, if it is one.
+    pub node: Option<NodeId>,
+    /// As a property of something opened: its name.
+    pub name: String,
+    /// A property that does not count among those of its object.
+    pub dim: bool,
+}
+
+impl Part {
+    fn of(v: &serde_json::Value) -> Part {
+        Part {
+            text: v["s"].as_str().unwrap_or("").to_string(),
+            kind: Kind::named(v["k"].as_str().unwrap_or("")),
+            handle: v["h"].as_u64().unwrap_or(0) as u32,
+            node: v["n"].as_i64().filter(|n| *n >= 0).map(|n| n as NodeId),
+            name: v["n2"].as_str().unwrap_or("").to_string(),
+            dim: v["e"].as_i64() == Some(1),
+        }
+    }
+    fn list(json: &str) -> Vec<Part> {
+        serde_json::from_str::<serde_json::Value>(json).ok().and_then(|v| v.as_array().map(|a| a.iter().map(Part::of).collect())).unwrap_or_default()
+    }
+}
+
+#[derive(Clone, PartialEq, Debug, Default)]
 pub struct Message {
     pub level: Level,
     pub text: String,
     /// The script and line it is from, where that is known.
     pub source: String,
+    /// What was said piece by piece, where the page handed that over; else the text is all there is.
+    pub parts: Vec<Part>,
+    /// How many groups (`console.group`) it is inside of.
+    pub depth: u8,
+}
+
+impl Message {
+    pub fn new(level: Level, text: impl Into<String>) -> Message {
+        Message { level, text: text.into(), ..Message::default() }
+    }
+}
+
+/// The tools' end in the page (see `dev.js`), handed to it once somebody is looking.
+pub fn script() -> &'static str {
+    if watching() { include_str!("devtools/dev.js") } else { "" }
 }
 
 struct State {
@@ -151,21 +293,40 @@ struct State {
     net_told: u64,
     /// The address the page was asked for under.
     asked: Option<String>,
-    /// Linked stylesheets as tokens, by address.
-    sheets: HashMap<String, Rc<Vec<Tok>>>,
+    /// The page's sheets as read, and what the tools changed in them.
+    known: styles::Known,
+    /// The page went to this address, and the window has not heard of it.
+    went: Option<String>,
     sync: bool,
+}
+
+/// What comes of something the page's scripts said to the tools, to be seen to when the page is next in hand.
+enum Later {
+    Tell(Tell),
+    /// `inspect(node)` in the console.
+    Inspect(NodeId),
 }
 
 thread_local! {
     static STATE: RefCell<State> = RefCell::new(State {
         messages: VecDeque::new(), logged: 0, told: 0, open: false, pane: Pane::Console, fresh: false, expanded: HashSet::default(), selected: None,
-        tree: 0, detail: None, looked: None, owed: false, kept: 0, net_from: 0, net_told: 0, asked: None, sheets: HashMap::default(), sync: false,
+        tree: 0, detail: None, looked: None, owed: false, kept: 0, net_from: 0, net_told: 0, asked: None, known: styles::Known::default(), went: None, sync: false,
     });
     /// The tools of this thread's page are showing.
     static OPEN: Cell<bool> = const { Cell::new(false) };
     /// Requests the tools make themselves are not written down.
     static QUIET: Cell<bool> = const { Cell::new(false) };
+    static LATER: RefCell<Vec<Later>> = const { RefCell::new(Vec::new()) };
+    /// The elements taken to be in a state, each with the states; and whether there are any.
+    static FORCED: RefCell<Vec<(NodeId, u8)>> = const { RefCell::new(Vec::new()) };
+    static ANY_FORCED: Cell<bool> = const { Cell::new(false) };
 }
+
+/// Whether the tools take an element to be in a state (`HOVER`, `ACTIVE`, `FOCUS`): asked by the style engine.
+pub fn forced(n: NodeId, state: u8) -> bool {
+    ANY_FORCED.with(|a| a.get()) && FORCED.with(|f| f.borrow().iter().any(|f| f.0 == n && f.1 & state != 0))
+}
+
 
 fn state<R>(f: impl FnOnce(&mut State) -> R) -> R {
     STATE.with(|s| f(&mut s.borrow_mut()))
@@ -210,21 +371,66 @@ fn clip(mut text: String, most: usize) -> String {
 /// A console message of the page running on this thread. `place` is asked where the script
 /// stands only if somebody is looking.
 pub fn log(level: &str, text: String, place: impl FnOnce() -> String) {
+    said(level, text, None, place)
+}
+
+/// A console message, with what was said piece by piece if the page handed that over (see `dev.js`).
+/// The page's end of the tools speaks to them this way too, at levels of their own.
+pub fn said(level: &str, text: String, more: Option<String>, place: impl FnOnce() -> String) {
+    // Nobody hears it while the tools are away.
+    let later = |l: Later| {
+        if OPEN.with(|o| o.get()) {
+            LATER.with(|q| q.borrow_mut().push(l));
+        }
+    };
+    let mut parts = Vec::new();
+    let mut depth = 0;
+    let (mut level, mut text) = (level, text);
+    match level {
+        "dev:copy" => return later(Later::Tell(Tell::Copy(text))),
+        "dev:inspect" => return text.parse().ok().map(|n| later(Later::Inspect(n))).unwrap_or(()),
+        "dev:clear" => {
+            let _ = STATE.try_with(|s| {
+                if let Ok(mut s) = s.try_borrow_mut() {
+                    s.messages.clear();
+                    s.told = s.logged;
+                }
+            });
+            return later(Later::Tell(Tell::Console { reset: true, more: Vec::new() }));
+        }
+        // What something typed into the console came to, once it was there.
+        "dev:answer" => {
+            parts = answered(&text);
+            text = parts.iter().map(|p| p.text.as_str()).collect();
+            level = "answer";
+        }
+        _ => {}
+    }
     let level = match level {
         "info" => Level::Info,
         "warn" => Level::Warn,
         "error" => Level::Error,
         "debug" => Level::Debug,
+        "answer" => Level::Answer,
         _ => Level::Log,
     };
+    if let Some(v) = more.and_then(|m| serde_json::from_str::<serde_json::Value>(&m).ok()) {
+        depth = v["g"].as_u64().unwrap_or(0).min(40) as u8;
+        parts = v["p"].as_array().map(|a| a.iter().map(Part::of).collect()).unwrap_or_default();
+        // Without anything to open, the words are all there is to it.
+        if parts.iter().all(|p| p.kind == Kind::Text) {
+            parts.clear();
+        }
+        text = text.split_off((depth as usize * 2).min(text.len()));
+    }
     let looking = watching();
     // What went wrong says where in its own text.
     let mut source = if level == Level::Error { place_of(&text) } else { String::new() };
-    if source.is_empty() && looking {
+    if source.is_empty() && looking && level != Level::Answer {
         source = place_of(&place());
     }
     let (most, long) = if looking { (1000, 20000) } else { (50, 600) };
-    let message = Message { level, text: clip(text, long), source };
+    let message = Message { level, text: clip(text, long), source, parts, depth };
     // A script the console itself runs may log: the state is then in hand, and takes it after.
     let _ = STATE.try_with(|s| {
         if let Ok(mut s) = s.try_borrow_mut() {
@@ -236,6 +442,13 @@ pub fn log(level: &str, text: String, place: impl FnOnce() -> String) {
         }
     });
 }
+
+/// The pieces of what something typed came to, as the page's end of the tools wrote them down.
+fn answered(payload: &str) -> Vec<Part> {
+    let v: serde_json::Value = serde_json::from_str(payload.trim_start_matches('\u{1}')).unwrap_or_default();
+    v["p"].as_array().map(|a| a.iter().map(Part::of).collect()).unwrap_or_default()
+}
+
 
 /// The console messages of this thread's page, oldest first.
 #[cfg(test)]
@@ -251,12 +464,17 @@ pub fn new_page(url: &Url) {
         s.fresh = true;
         s.expanded.clear();
         s.selected = None;
-        s.sheets.clear();
+        s.known = styles::Known::default();
         s.net_from = SEQ.load(Ordering::Relaxed);
         s.net_told = s.net_from;
         s.asked = Some(url.to_string());
+        s.went = Some(address(url.as_str()));
     });
+    FORCED.with(|f| f.borrow_mut().clear());
+    ANY_FORCED.with(|a| a.set(false));
+    LATER.with(|q| q.borrow_mut().clear());
 }
+
 
 // ------------------------------------------------------------------ network
 
@@ -669,21 +887,13 @@ fn margins(b: &crate::layout::LBox) -> [f32; 4] {
     })
 }
 
-/// A style rule that speaks of the element.
-#[derive(Clone, PartialEq, Debug, Default)]
-pub struct Rule {
-    pub selector: String,
-    /// The sheet it is in.
-    pub from: String,
-    /// Property, value, and whether another rule has the last word on it.
-    pub decls: Vec<(String, String, bool)>,
-}
-
 #[derive(Clone, PartialEq, Debug, Default)]
 pub struct Detail {
     pub node: NodeId,
     /// The way down to it from the root.
     pub path: String,
+    /// The same as nodes: each element it is in, outermost first, and last itself.
+    pub crumbs: Vec<(NodeId, String)>,
     /// The border box: left, top, right, bottom, in the document.
     pub rect: Option<(f32, f32, f32, f32)>,
     /// The width and height of the content box.
@@ -692,9 +902,15 @@ pub struct Detail {
     pub margin: [f32; 4],
     pub border: [f32; 4],
     pub padding: [f32; 4],
+    /// The rules that speak of it, of its pseudo-elements, and of the elements it takes after.
     pub rules: Vec<Rule>,
     pub computed: Vec<(String, String)>,
+    /// For the properties of the computed style that a rule settled: the rule, and where it is written.
+    pub won: Vec<(String, String)>,
+    /// The states the tools take it to be in (`HOVER`, `ACTIVE`, `FOCUS`).
+    pub forced: u8,
 }
+
 
 /// The properties the computed style is shown for, where they have a value.
 const PROPS: &[&str] = &[
@@ -713,112 +929,30 @@ fn trim(toks: &[Tok]) -> &[Tok] {
     &toks[from..to]
 }
 
-/// The declarations of a block, as written.
-fn decls(body: &[Tok]) -> Vec<(String, String, bool)> {
-    let mut out = Vec::new();
-    for d in body.split(|t| matches!(t, Tok::Semi)) {
-        let Some(colon) = d.iter().position(|t| matches!(t, Tok::Colon)) else { continue };
-        // A rule nested in the block is not a declaration.
-        if d.iter().any(|t| matches!(t, Tok::Curly(_))) {
-            continue;
-        }
-        let name = crate::computed::text(trim(&d[..colon]));
-        let value = crate::computed::text(trim(&d[colon + 1..]));
-        if !name.is_empty() && !name.contains(' ') && !value.is_empty() {
-            out.push((if name.starts_with("--") { name } else { name.to_ascii_lowercase() }, value, false));
-        }
-    }
-    out
-}
-
-/// The rules of a sheet that speak of an element, each with how much its selector weighs.
-fn matched(dom: &Dom, n: NodeId, toks: &[Tok], from: &str, out: &mut Vec<(u32, Rule)>) {
-    let mut i = 0;
-    while i < toks.len() {
-        // A statement runs to its block, or to a semicolon.
-        let mut j = i;
-        while j < toks.len() && !matches!(toks[j], Tok::Curly(_) | Tok::Semi) {
-            j += 1;
-        }
-        let prelude = trim(&toks[i..j]);
-        match (prelude.first(), toks.get(j)) {
-            (Some(Tok::At(name)), Some(Tok::Curly(body))) => match name.as_str() {
-                "media" => {
-                    if css::media_matches(&prelude[1..]) {
-                        matched(dom, n, body, from, out);
-                    }
-                }
-                // Whether these hold is not asked: their rules are shown as if they did.
-                "supports" | "layer" | "container" => matched(dom, n, body, from, out),
-                _ => {}
-            },
-            (Some(Tok::At(_)), _) | (None, _) => {}
-            (Some(_), Some(Tok::Curly(body))) => {
-                if let Some(sels) = css::parse_selector_list(prelude) {
-                    let weight = sels.iter().filter(|s| s.pseudo_el == css::PseudoEl::None && !s.compounds.is_empty() && crate::style::matches(dom, n, s, s.compounds.len() - 1)).map(|s| s.specificity).max();
-                    if let Some(w) = weight {
-                        out.push((w, Rule { selector: crate::computed::text(prelude), from: from.to_string(), decls: decls(body) }));
-                    }
-                }
-            }
-            _ => {}
-        }
-        i = j + 1;
-    }
-}
-
-/// The stylesheets of the page as written, in the order of the document: where each is from, and its tokens.
-fn sheets(page: &Page, net: &mut Net, known: &mut HashMap<String, Rc<Vec<Tok>>>) -> Vec<(String, Rc<Vec<Tok>>)> {
-    let dom = &page.dom;
-    let base = crate::loads::base(dom, &page.url);
-    let mut out = Vec::new();
-    for n in dom.descendants(Dom::ROOT) {
-        let Some(e) = dom.element(n) else { continue };
-        if e.tag == "style" {
-            out.push(("<style>".to_string(), Rc::new(css::tokenize(&dom.sheet_text(n)))));
-        } else if e.tag == "link" && e.attr("rel").is_some_and(|r| r.to_ascii_lowercase().split_ascii_whitespace().any(|t| t == "stylesheet")) {
-            let Some(u) = e.attr("href").and_then(|h| base.join(h.trim()).ok()) else { continue };
-            let name = u.path().rsplit('/').next().filter(|s| !s.is_empty()).unwrap_or(u.as_str()).to_string();
-            if let Some(css) = dom.sheet_override(n) {
-                out.push((name, Rc::new(css::tokenize(css))));
-                continue;
-            }
-            let toks = match known.get(u.as_str()) {
-                Some(t) => t.clone(),
-                None => {
-                    let text = quietly(|| net.fetch(&u)).ok().filter(|r| !r.content_type.starts_with("text/html")).map(|r| crate::net::decode_text(&r.bytes, &r.content_type)).unwrap_or_default();
-                    let t = Rc::new(css::tokenize(&text));
-                    known.insert(u.to_string(), t.clone());
-                    t
-                }
-            };
-            out.push((name, toks));
-        }
-    }
-    out
-}
-
 /// What is known of an element: where its box is, which rules speak of it, and what its style comes to.
 /// The page must have been laid out.
 pub fn inspect(page: &Page, net: &mut Net, n: NodeId) -> Detail {
-    let mut known = state(|s| std::mem::take(&mut s.sheets));
+    let mut known = state(|s| std::mem::take(&mut s.known));
     let out = inspect_with(page, net, n, &mut known);
-    state(|s| s.sheets = known);
+    state(|s| s.known = known);
     out
 }
 
-fn inspect_with(page: &Page, net: &mut Net, n: NodeId, known: &mut HashMap<String, Rc<Vec<Tok>>>) -> Detail {
+fn inspect_with(page: &Page, net: &mut Net, n: NodeId, known: &mut styles::Known) -> Detail {
     let dom = &page.dom;
     let mut d = Detail { node: n, ..Detail::default() };
-    let mut names = vec![label(dom, n)];
+    d.crumbs = vec![(n, label(dom, n))];
     let mut cur = above(dom, n);
     while let Some(p) = cur.filter(|&p| p != Dom::ROOT) {
-        names.push(label(dom, p));
+        d.crumbs.push((p, label(dom, p)));
         cur = above(dom, p);
     }
-    names.reverse();
-    d.path = names.join(" > ");
-    let Some(e) = dom.element(n) else { return d };
+    d.crumbs.reverse();
+    d.path = d.crumbs.iter().map(|c| c.1.as_str()).collect::<Vec<_>>().join(" > ");
+    if dom.element(n).is_none() {
+        return d;
+    }
+    d.forced = FORCED.with(|f| f.borrow().iter().find(|f| f.0 == n).map_or(0, |f| f.1));
 
     // Its box, where it has one in the page's own document.
     let root = page.root.as_ref();
@@ -830,39 +964,7 @@ fn inspect_with(page: &Page, net: &mut Net, n: NodeId, known: &mut HashMap<Strin
     if let Some(b) = laid {
         (d.margin, d.border, d.padding, d.content) = (margins(b), b.b, b.p, (b.w, b.h));
     }
-
-    // The rules: what the element says of itself first, then the heaviest selector, the later of two equals before the other.
-    let mut found: Vec<(u32, Rule)> = Vec::new();
-    for (from, toks) in sheets(page, net, known) {
-        matched(dom, n, &toks, &from, &mut found);
-    }
-    let mut order: Vec<usize> = (0..found.len()).collect();
-    order.sort_by(|&a, &b| found[b].0.cmp(&found[a].0).then(b.cmp(&a)));
-    let mut rules: Vec<Rule> = Vec::new();
-    if let Some(own) = e.attr("style").filter(|s| !s.trim().is_empty()) {
-        rules.push(Rule { selector: "element.style".into(), from: String::new(), decls: decls(&css::tokenize(own)) });
-    }
-    let mut found: Vec<Option<Rule>> = found.into_iter().map(|f| Some(f.1)).collect();
-    rules.extend(order.into_iter().filter_map(|i| found[i].take()));
-    // Of the declarations of one property, an important one wins, else the first.
-    let mut winner: HashMap<String, (usize, usize)> = HashMap::default();
-    let important = |v: &str| v.to_ascii_lowercase().replace(' ', "").ends_with("!important");
-    for (ri, r) in rules.iter().enumerate() {
-        // Within a rule the last one counts.
-        for (di, (name, value, _)) in r.decls.iter().enumerate().rev() {
-            match winner.get(name) {
-                None => drop(winner.insert(name.clone(), (ri, di))),
-                Some(&(wr, wd)) if important(value) && !important(&rules[wr].decls[wd].1) => drop(winner.insert(name.clone(), (ri, di))),
-                _ => {}
-            }
-        }
-    }
-    for (ri, r) in rules.iter_mut().enumerate() {
-        for (di, d) in r.decls.iter_mut().enumerate() {
-            d.2 = winner.get(&d.0) != Some(&(ri, di));
-        }
-    }
-    d.rules = rules;
+    d.rules = styles::rules_of(page, net, n, known);
 
     if let Some(st) = page.styles.as_ref().and_then(|s| s.styles.get(n).cloned().flatten()) {
         let mut used = || {
@@ -876,8 +978,10 @@ fn inspect_with(page: &Page, net: &mut Net, n: NodeId, known: &mut HashMap<Strin
             }
         }
     }
+    d.won = styles::winners(&d.rules, &d.computed);
     d
 }
+
 
 fn sides(v: [f32; 4]) -> String {
     let f = |x: f32| ((x * 100.0).round() / 100.0).to_string();
@@ -892,19 +996,29 @@ pub fn describe(d: &Detail) -> String {
         None => out.push_str("box: none\n"),
     }
     out.push_str(&format!("content: {} x {}\nmargin: {}\nborder: {}\npadding: {}\n", sides([d.content.0; 4]), sides([d.content.1; 4]), sides(d.margin), sides(d.border), sides(d.padding)));
-    for r in &d.rules {
-        out.push_str(&format!("\n{} {{{}\n", r.selector, if r.from.is_empty() { String::new() } else { format!("  /* {} */", r.from) }));
-        for (k, v, over) in &r.decls {
-            out.push_str(&format!("  {k}: {v};{}\n", if *over { "  /* overridden */" } else { "" }));
+    let mut group = "";
+    for r in d.rules.iter().filter(|r| !r.decls.is_empty()) {
+        if r.group != group {
+            group = &r.group;
+            out.push_str(&format!("\n-- {group} --\n"));
+        }
+        let place = r.place();
+        out.push_str(&format!("\n{}{} {{{}\n", if r.media.is_empty() { String::new() } else { format!("{} ", r.media) }, r.selector, if place.is_empty() { String::new() } else { format!("  /* {place} */") }));
+        for decl in r.decls.iter().filter(|decl| !decl.dim) {
+            out.push_str(&format!("  {}: {}{};{}\n", decl.name, decl.value, if decl.important { " !important" } else { "" }, if decl.off { "  /* off */" } else if decl.over { "  /* overridden */" } else { "" }));
         }
         out.push_str("}\n");
     }
     out.push_str("\ncomputed:\n");
     for (k, v) in &d.computed {
-        out.push_str(&format!("  {k}: {v}\n"));
+        match d.won.iter().find(|w| w.0 == *k) {
+            Some(w) => out.push_str(&format!("  {k}: {v}  /* {} */\n", w.1)),
+            None => out.push_str(&format!("  {k}: {v}\n")),
+        }
     }
     out
 }
+
 
 /// The first element a selector matches.
 pub fn query(dom: &Dom, selector: &str) -> Option<NodeId> {
@@ -915,7 +1029,7 @@ pub fn query(dom: &Dom, selector: &str) -> Option<NodeId> {
 // ------------------------------------------------------------------ sources and storage
 
 /// The scripts and stylesheets of the page: a name for each, and where its text is.
-fn sources(page: &Page) -> Vec<(String, Result<Url, NodeId>)> {
+fn sources(page: &Page) -> Vec<(String, Result<Url, NodeId>, NodeId)> {
     let dom = &page.dom;
     let base = crate::loads::base(dom, &page.url);
     let mut out = Vec::new();
@@ -925,21 +1039,21 @@ fn sources(page: &Page) -> Vec<(String, Result<Url, NodeId>)> {
         let Some(e) = dom.element(n) else { continue };
         match e.tag.as_str() {
             "script" => match e.attr("src").map(|s| base.join(s.trim())) {
-                Some(Ok(u)) => out.push((name(&u), Ok(u))),
+                Some(Ok(u)) => out.push((name(&u), Ok(u), n)),
                 Some(Err(_)) => {}
                 None if dom.text_content(n).trim().is_empty() => {}
                 None => {
                     scripts += 1;
-                    out.push((format!("(inline script {scripts})"), Err(n)));
+                    out.push((format!("(inline script {scripts})"), Err(n), n));
                 }
             },
             "style" => {
                 styles += 1;
-                out.push((format!("(inline style {styles})"), Err(n)));
+                out.push((format!("(inline style {styles})"), Err(n), n));
             }
             "link" if e.attr("rel").is_some_and(|r| r.to_ascii_lowercase().split_ascii_whitespace().any(|t| t == "stylesheet")) => {
                 if let Some(Ok(u)) = e.attr("href").map(|h| base.join(h.trim())) {
-                    out.push((name(&u), Ok(u)));
+                    out.push((name(&u), Ok(u), n));
                 }
             }
             _ => {}
@@ -1023,17 +1137,108 @@ pub fn answer(ask: Ask, page: Option<&mut Page>, net: &mut Net, fonts: &mut Font
             true
         }
         Ask::Eval(code) => {
-            let said = |level, text: String| state(|s| {
-                s.messages.push_back(Message { level, text: clip(text, 20000), source: String::new() });
-                s.logged += 1;
-            });
-            said(Level::Asked, code.clone());
-            match page.map(|p| p.evaluate(net, fonts, &code)) {
-                Some(Ok(v)) => said(Level::Answer, v),
-                Some(Err(e)) => said(Level::Error, e),
-                None => said(Level::Error, "There is no page to ask".into()),
-            }
+            eval(page, net, fonts, &code);
             true
+        }
+        Ask::Props(h) => {
+            if let Some(Ok(json)) = page.map(|p| call(p, net, fonts, "props", &[h.into()])) {
+                out.push(Tell::Props(h, Part::list(&json)));
+            }
+            false
+        }
+        Ask::Getter(h, name) => {
+            let got = page.and_then(|p| call(p, net, fonts, "getter", &[h.into(), name.into()]).ok()).and_then(|j| serde_json::from_str::<serde_json::Value>(&j).ok());
+            if let Some(v) = got {
+                out.push(Tell::Got(h, Part::of(&v)));
+            }
+            false
+        }
+        Ask::Complete(text) => {
+            let got = page.and_then(|p| call(p, net, fonts, "complete", &[text.as_str().into()]).ok()).and_then(|j| serde_json::from_str::<serde_json::Value>(&j).ok());
+            let (at, list) = got.map(|v| (v["at"].as_u64().unwrap_or(0) as usize, v["list"].as_array().map(|a| a.iter().filter_map(|s| s.as_str().map(str::to_string)).collect()).unwrap_or_default())).unwrap_or_default();
+            out.push(Tell::Completions(text, at, list));
+            false
+        }
+        Ask::Search(q) => {
+            let Some(page) = page else { return false };
+            let found = search(&page.dom, &q);
+            out.push(Tell::Found(q, found));
+            false
+        }
+        Ask::Begin(target) => {
+            let Some(page) = page else { return false };
+            let text = match &target {
+                Target::Attr(n, name) => call(page, net, fonts, "attrText", &[(*n).into(), name.as_str().into()]),
+                Target::NewAttr(_) => Ok(String::new()),
+                Target::Text(n) => call(page, net, fonts, "text", &[(*n).into()]),
+                Target::Html(n) => call(page, net, fonts, "html", &[(*n).into()]),
+            };
+            match text {
+                Ok(t) => out.push(Tell::Begin(target, t)),
+                Err(e) => complain(e),
+            }
+            false
+        }
+        Ask::Commit(target, text) => {
+            let Some(page) = page else { return false };
+            let done = match &target {
+                Target::Attr(n, name) => call(page, net, fonts, "setAttrs", &[(*n).into(), name.as_str().into(), text.into()]),
+                Target::NewAttr(n) => call(page, net, fonts, "setAttrs", &[(*n).into(), serde_json::Value::Null, text.into()]),
+                Target::Text(n) => call(page, net, fonts, "setText", &[(*n).into(), text.into()]),
+                Target::Html(n) => call(page, net, fonts, "setHtml", &[(*n).into(), text.into()]),
+            };
+            changed(done)
+        }
+        Ask::Remove(n) => {
+            let Some(page) = page else { return false };
+            changed(call(page, net, fonts, "remove", &[n.into()]))
+        }
+        Ask::Style(n, change) => {
+            let Some(page) = page else { return false };
+            let Some(shown) = state(|s| s.detail.clone().flatten().filter(|d| d.node == n)) else { return false };
+            let mut known = state(|s| std::mem::take(&mut s.known));
+            let new = styles::change(page, net, &mut known, &shown.rules, &change);
+            state(|s| s.known = known);
+            // The page takes the new text in as it would from a script: through its style attribute, or the CSSOM.
+            let done = new.and_then(|(owner, text)| match owner {
+                Owner::Inline(n) => call(page, net, fonts, "style", &[n.into(), text.into()]),
+                Owner::Sheet(n) => call(page, net, fonts, "sheet", &[n.into(), text.into()]),
+                Owner::Own => call(page, net, fonts, "own", &[text.into()]).inspect(|now| state(|s| s.known.own = now.clone())),
+            });
+            changed(done)
+        }
+        Ask::Force(n, bit) => {
+            let Some(page) = page.filter(|p| n < p.dom.nodes.len()) else { return false };
+            FORCED.with(|f| {
+                let mut f = f.borrow_mut();
+                match f.iter().position(|e| e.0 == n) {
+                    Some(i) => {
+                        f[i].1 ^= bit;
+                        if f[i].1 == 0 {
+                            f.remove(i);
+                        }
+                    }
+                    None => f.push((n, bit)),
+                }
+                ANY_FORCED.with(|a| a.set(!f.is_empty()));
+            });
+            page.restyle_states(&[n]);
+            state(|s| (s.detail, s.looked) = (None, None));
+            true
+        }
+        Ask::Show(n) => {
+            let Some(page) = page.filter(|p| n < p.dom.nodes.len()) else { return false };
+            page.sync(net, fonts);
+            // What has no box of its own is where the element it is in is.
+            let mut at = Some(n);
+            while let Some(k) = at {
+                if let Some([r, _]) = page.root.as_ref().and_then(|root| crate::layout::rect_of(root, &page.dom, k)) {
+                    page.pending_scroll = Some((r.1 - 40.0).max(0.0));
+                    break;
+                }
+                at = above(&page.dom, k);
+            }
+            false
         }
         Ask::ClearConsole => {
             state(|s| {
@@ -1121,6 +1326,100 @@ pub fn answer(ask: Ask, page: Option<&mut Page>, net: &mut Net, fonts: &mut Font
     }
 }
 
+/// Ask the tools' end in the page (`dev.js`) to do something, and take its answer.
+fn call(page: &mut Page, net: &mut Net, fonts: &mut Fonts, name: &str, args: &[serde_json::Value]) -> Result<String, String> {
+    let args: Vec<String> = args.iter().map(|a| a.to_string()).collect();
+    let out = page.evaluate(net, fonts, &format!("__dev().{name}({})", args.join(",")))?;
+    Ok(serde_json::from_str::<String>(&out).unwrap_or(out))
+}
+
+/// Something the tools were to do could not be done: the console says why.
+fn complain(why: String) {
+    state(|s| {
+        s.messages.push_back(Message::new(Level::Error, clip(why, 2000)));
+        s.logged += 1;
+    });
+}
+
+/// The tools changed the document, or tried to: it is looked at afresh.
+fn changed(done: Result<String, String>) -> bool {
+    if let Err(e) = done {
+        complain(e);
+    }
+    state(|s| (s.tree, s.detail, s.looked) = (0, None, None));
+    true
+}
+
+/// Work out what was typed into the console, in the page: what was asked and what it came to are messages.
+fn eval(page: Option<&mut Page>, net: &mut Net, fonts: &mut Fonts, code: &str) {
+    let tell = |level, text: String, parts: Vec<Part>| {
+        state(|s| {
+            s.messages.push_back(Message { level, text: clip(text, 20000), parts, ..Message::default() });
+            s.logged += 1;
+        })
+    };
+    tell(Level::Asked, code.to_string(), Vec::new());
+    let Some(page) = page else { return tell(Level::Error, "There is no page to ask".into(), Vec::new()) };
+    // `$0` is the element in hand; the answer comes back in pieces that can be opened.
+    let chosen = state(|s| s.selected).map_or(-1, |n| n as i64);
+    let _ = call(page, net, fonts, "pre", &[chosen.into(), false.into()]);
+    let mut got = page.evaluate(net, fonts, code);
+    if code.contains("await") && got.as_ref().is_err_and(|e| e.contains("SyntaxError")) {
+        // An `await` outside of any function: the whole is the inside of an async one, and its answer is waited for.
+        for wrapped in [format!("(async () => (\n{code}\n))()"), format!("(async () => {{\n{code}\n}})()")] {
+            let _ = call(page, net, fonts, "pre", &[chosen.into(), true.into()]);
+            match page.evaluate(net, fonts, &wrapped) {
+                Err(e) if e.contains("SyntaxError") => continue,
+                r => {
+                    got = r;
+                    break;
+                }
+            }
+        }
+    }
+    let _ = call(page, net, fonts, "post", &[]);
+    match got {
+        Ok(v) if v.starts_with('\u{1}') => {
+            let parts = answered(&v);
+            if !parts.is_empty() {
+                tell(Level::Answer, parts.iter().map(|p| p.text.as_str()).collect(), parts);
+            }
+        }
+        Ok(v) => tell(Level::Answer, v, Vec::new()),
+        Err(e) => tell(Level::Error, e, Vec::new()),
+    }
+}
+
+/// The nodes a selector matches and those that hold some text, in the order of the document. Text is found by the element it is in.
+fn search(dom: &Dom, q: &str) -> Vec<NodeId> {
+    let q = q.trim();
+    if q.is_empty() {
+        return Vec::new();
+    }
+    let low = q.to_lowercase();
+    let sels = css::parse_selector_list(trim(&css::tokenize(q)));
+    let mut out: Vec<NodeId> = Vec::new();
+    for n in dom.descendants(Dom::ROOT) {
+        let hit = match &dom.nodes[n].data {
+            NodeData::Element(e) => {
+                let named = sels.as_ref().is_some_and(|s| s.iter().any(|s| !s.compounds.is_empty() && crate::style::matches(dom, n, s, s.compounds.len() - 1)));
+                (named || e.tag.contains(&low) || e.attrs.iter().any(|(k, v)| k.to_lowercase().contains(&low) || v.to_lowercase().contains(&low))).then_some(n)
+            }
+            NodeData::Text(t) if !t.trim().is_empty() && t.to_lowercase().contains(&low) => dom.up(n).filter(|&p| p != Dom::ROOT).or(Some(n)),
+            NodeData::Comment(t) if t.to_lowercase().contains(&low) => Some(n),
+            _ => None,
+        };
+        if let Some(n) = hit.filter(|n| !out.contains(n) || out.len() > 400) {
+            out.push(n);
+            if out.len() >= 2000 {
+                break;
+            }
+        }
+    }
+    out.dedup();
+    out
+}
+
 /// Say what the window does not know yet, if the tools are showing. `changed` if the page may
 /// look different from when this was last asked.
 pub fn news(mut page: Option<&mut Page>, net: &mut Net, fonts: &mut Fonts, changed: bool, out: &mut Vec<Tell>) {
@@ -1130,6 +1429,24 @@ pub fn news(mut page: Option<&mut Page>, net: &mut Net, fonts: &mut Fonts, chang
             out.push(Tell::Synced);
         }
         return;
+    }
+    if let Some(url) = state(|s| s.went.take()) {
+        out.push(Tell::Navigated(url));
+    }
+    // What the page's scripts said to the tools themselves (`copy()`, `inspect()`, `console.clear()`).
+    for later in LATER.with(|q| std::mem::take(&mut *q.borrow_mut())) {
+        match (later, page.as_deref()) {
+            (Later::Tell(t), _) => out.push(t),
+            (Later::Inspect(n), Some(page)) if n < page.dom.nodes.len() => {
+                state(|s| {
+                    s.selected = Some(n);
+                    reveal(s, &page.dom, n);
+                    (s.tree, s.detail, s.pane) = (0, None, Pane::Elements);
+                });
+                out.push(Tell::Reveal);
+            }
+            _ => {}
+        }
     }
     let (fresh, pane) = state(|s| (std::mem::take(&mut s.fresh), s.pane));
     if fresh {
@@ -1315,7 +1632,7 @@ mod tests {
         // Looking at an element reads the linked sheet, and that is not written down as a request of the page.
         page.sync(&mut net, &mut fonts);
         let d = inspect(&page, &mut net, id(&page, "p"));
-        assert_eq!(d.rules.iter().map(|r| (r.selector.as_str(), r.from.as_str())).collect::<Vec<_>>(), [("p", "s.css")]);
+        assert_eq!(d.rules.iter().filter(|r| !r.agent && r.selector != "element.style").map(|r| (r.selector.as_str(), r.place())).collect::<Vec<_>>(), [("p", "s.css:1".to_string())]);
         assert_eq!(requests(0, net.page.as_ref(), Some(base.as_str())).len(), 5);
         // The sources are the scripts and sheets, and each can be read.
         assert_eq!(sources(&page).into_iter().map(|s| s.0).collect::<Vec<_>>(), ["s.css", "a.js", "none.js"]);
@@ -1418,20 +1735,238 @@ mod tests {
         assert_eq!(d.path, "html > body > div#a.x");
         assert_eq!(d.rect, Some((20.0, 10.0, 134.0, 74.0)));
         assert_eq!((d.content, d.margin, d.border, d.padding), ((100.0, 50.0), [10.0, 20.0, 10.0, 20.0], [2.0; 4], [5.0; 4]));
-        let rules: Vec<(&str, &str)> = d.rules.iter().map(|r| (r.selector.as_str(), r.from.as_str())).collect();
-        assert_eq!(rules, [("element.style", ""), ("#a", "<style>"), ("#a", "<style>"), (".x", "<style>"), ("div", "<style>")]);
-        assert_eq!(d.rules[0].decls, [("height".to_string(), "50px".to_string(), false), ("top".to_string(), "0".to_string(), false)]);
+        let own: Vec<&Rule> = d.rules.iter().filter(|r| r.group.is_empty() && !r.agent).collect();
+        let rules: Vec<(&str, String)> = own.iter().map(|r| (r.selector.as_str(), r.place())).collect();
+        assert_eq!(rules, [("element.style", String::new()), ("#a", "<style>:1".into()), ("#a", "<style>:1".into()), (".x", "<style>:1".into()), ("div", "<style>:1".into())]);
+        let said = |r: &Rule| r.decls.iter().map(|d| (d.name.clone(), d.value.clone(), d.over)).collect::<Vec<_>>();
+        assert_eq!(said(own[0]), [("height".to_string(), "50px".to_string(), false), ("top".to_string(), "0".to_string(), false)]);
         // The later of the two `#a` rules comes first; the important colour wins over the heavier selector.
-        assert_eq!(d.rules[1].decls, [("display".to_string(), "block".to_string(), false)]);
-        let colour = |i: usize| d.rules[i].decls.iter().find(|d| d.0 == "color").map(|d| (d.1.as_str(), d.2));
-        assert_eq!((colour(2), colour(3), colour(4)), (Some(("blue", true)), Some(("green !important", false)), Some(("red", true))));
-        assert_eq!(d.rules[2].decls[4], ("height".to_string(), "40px".to_string(), true));
+        assert_eq!((said(own[1]), own[1].media.as_str()), (vec![("display".to_string(), "block".to_string(), false)], "@media (min-width:10px)"));
+        let colour = |i: usize| own[i].decls.iter().find(|d| d.name == "color").map(|d| (d.value.as_str(), d.important, d.over));
+        assert_eq!((colour(2), colour(3), colour(4)), (Some(("blue", false, true)), Some(("green", true, false)), Some(("red", false, true))));
+        assert_eq!(said(own[2])[4], ("height".to_string(), "40px".to_string(), true));
+        // A shorthand further up has the last word on its longhands too.
+        assert!(own[2].decls.iter().any(|d| d.name == "margin" && !d.over));
+        // The browser's own sheet comes after the page's, and is not to be changed.
+        let agent: Vec<&Rule> = d.rules.iter().filter(|r| r.agent && r.group.is_empty()).collect();
+        assert!(agent.iter().any(|r| r.selector.contains("div") && r.key.is_none() && r.decls.iter().any(|d| d.name == "display" && d.over)), "{agent:?}");
+        assert!(d.rules.iter().position(|r| r.agent).unwrap() > d.rules.iter().position(|r| r.selector == "div" && !r.agent).unwrap());
+        // What a rule settled is said with the computed style.
+        let won = |p: &str| d.won.iter().find(|w| w.0 == p).map(|w| w.1.as_str());
+        assert_eq!((won("color"), won("display"), won("height"), won("margin-left"), won("float")), (Some(".x  <style>:1"), Some("#a  <style>:1"), Some("element.style"), Some("#a  <style>:1"), None));
         let computed = |p: &str| d.computed.iter().find(|c| c.0 == p).map(|c| c.1.as_str());
         assert_eq!((computed("color"), computed("display"), computed("height"), computed("margin-left")), (Some("rgb(0, 128, 0)"), Some("block"), Some("50px"), Some("20px")));
         let said = describe(&d);
-        assert!(said.contains("box: 114 x 64 at (20, 10)") && said.contains("  color: blue;  /* overridden */") && said.contains("  display: block\n"), "{said}");
+        assert!(said.contains("box: 114 x 64 at (20, 10)") && said.contains("  color: blue;  /* overridden */") && said.contains("  display: block  /* #a  <style>:1 */\n"), "{said}");
         assert_eq!(query(&page.dom, "div.x"), Some(id(&page, "a")));
         assert_eq!(query(&page.dom, "table"), None);
+    }
+
+    /// Ask as the window would, and take what it is told.
+    fn ask(a: Ask, page: &mut Page, net: &mut Net, fonts: &mut Fonts) -> Vec<Tell> {
+        let mut out = Vec::new();
+        let again = answer(a, Some(page), net, fonts, &mut out);
+        news(Some(page), net, fonts, again, &mut out);
+        out
+    }
+
+    fn detail(tells: &[Tell]) -> Box<Detail> {
+        tells.iter().rev().find_map(|t| if let Tell::Node(Some(d)) = t { Some(d.clone()) } else { None }).expect("the element in hand was told")
+    }
+
+    #[test]
+    fn the_tools_change_the_document() {
+        watch_all();
+        let (mut page, mut net, mut fonts) = live("<!DOCTYPE html><body><div id=d class=a title='t \"q\"'><p id=p>old</p><span id=s>gone</span></div><!--note-->");
+        let (d, p, sp) = (id(&page, "d"), id(&page, "p"), id(&page, "s"));
+        ask(Ask::Open(Pane::Elements), &mut page, &mut net, &mut fonts);
+        let begun = |tells: Vec<Tell>| tells.into_iter().find_map(|t| if let Tell::Begin(_, text) = t { Some(text) } else { None }).unwrap();
+        // An attribute is shown as it would be written, and what is typed in its place is read as markup.
+        assert_eq!(begun(ask(Ask::Begin(Target::Attr(d, "title".into())), &mut page, &mut net, &mut fonts)), "title=\"t &quot;q&quot;\"");
+        let tells = ask(Ask::Commit(Target::Attr(d, "title".into()), "lang=en data-x=\"1 2\"".into()), &mut page, &mut net, &mut fonts);
+        let e = page.dom.element(d).unwrap();
+        assert_eq!((e.attr("title"), e.attr("lang"), e.attr("data-x"), e.attr("class")), (None, Some("en"), Some("1 2"), Some("a")));
+        assert!(tells.iter().any(|t| matches!(t, Tell::Tree(rows) if rows.iter().any(|r| r.text().starts_with("<div id=\"d\" class=\"a\" lang=\"en\" data-x=\"1 2\">")))), "the tree shows it at once");
+        ask(Ask::Commit(Target::Attr(d, "class".into()), "class=\"b c\"".into()), &mut page, &mut net, &mut fonts);
+        ask(Ask::Commit(Target::NewAttr(d), "hidden".into()), &mut page, &mut net, &mut fonts);
+        ask(Ask::Commit(Target::Attr(d, "lang".into()), String::new()), &mut page, &mut net, &mut fonts);
+        let e = page.dom.element(d).unwrap();
+        assert_eq!((e.attr("class"), e.attr("hidden"), e.attr("lang")), (Some("b c"), Some(""), None));
+        // Text.
+        assert_eq!(begun(ask(Ask::Begin(Target::Text(p)), &mut page, &mut net, &mut fonts)), "old");
+        ask(Ask::Commit(Target::Text(p), "new <b>".into()), &mut page, &mut net, &mut fonts);
+        assert_eq!(page.dom.text_content(p), "new <b>");
+        // A node as markup: what is typed takes its place.
+        assert_eq!(begun(ask(Ask::Begin(Target::Html(p)), &mut page, &mut net, &mut fonts)), "<p id=\"p\">new &lt;b&gt;</p>");
+        ask(Ask::Commit(Target::Html(p), "<h2 id=h>Head</h2><em id=e>and</em>".into()), &mut page, &mut net, &mut fonts);
+        assert_eq!(query(&page.dom, "#p"), None);
+        assert_eq!(page.dom.text_content(d), "Headandgone");
+        assert_eq!(page.dom.up(id(&page, "e")), Some(d));
+        // Taken out.
+        ask(Ask::Remove(sp), &mut page, &mut net, &mut fonts);
+        assert_eq!((query(&page.dom, "#s"), page.dom.text_content(d).as_str()), (None, "Headand"));
+        // What cannot be done is said in the console, and nothing breaks.
+        ask(Ask::Commit(Target::Html(id(&page, "h")), "<p>fine</p>".into()), &mut page, &mut net, &mut fonts);
+        let n = messages().len();
+        ask(Ask::Begin(Target::Attr(1 << 40, "x".into())), &mut page, &mut net, &mut fonts);
+        assert_eq!((messages().len(), messages().last().unwrap().level), (n + 1, Level::Error));
+        // Searching the tree: by selector, by what an attribute says, by text.
+        let found = |q: &str, page: &mut Page, net: &mut Net, fonts: &mut Fonts| ask(Ask::Search(q.into()), page, net, fonts).into_iter().find_map(|t| if let Tell::Found(_, n) = t { Some(n) } else { None }).unwrap();
+        assert_eq!(found("div.b", &mut page, &mut net, &mut fonts), [d]);
+        assert_eq!(found("FINE", &mut page, &mut net, &mut fonts).len(), 1);
+        assert_eq!(found("note", &mut page, &mut net, &mut fonts).len(), 1);
+        assert!(found("nothing like it", &mut page, &mut net, &mut fonts).is_empty());
+        // Bringing an element into view asks the window to scroll to it.
+        ask(Ask::Show(id(&page, "e")), &mut page, &mut net, &mut fonts);
+        assert!(page.pending_scroll.is_some());
+    }
+
+    #[test]
+    fn the_tools_change_styles_where_they_are_written() {
+        watch_all();
+        let (mut page, mut net, mut fonts) = live(
+            "<!DOCTYPE html><style>/* c */ p { color: red; top: 0 }\n@media (min-width: 10px) { .k { color: blue } }\np::before { content: 'b'; color: gray }\na:hover { color: lime }</style>\
+             <body><div id=o style='font-size: 20px; width: 300px'><p id=p class=k style='left: 0'>x</p><a id=a>link</a></div>",
+        );
+        let p = id(&page, "p");
+        ask(Ask::Open(Pane::Elements), &mut page, &mut net, &mut fonts);
+        let mut d = detail(&ask(Ask::Select(p), &mut page, &mut net, &mut fonts));
+        let rule = |d: &Detail, sel: &str| d.rules.iter().position(|r| r.selector == sel && !r.agent && r.group.is_empty()).unwrap_or_else(|| panic!("no rule {sel}"));
+        let decl = |d: &Detail, r: usize, name: &str| d.rules[r].decls.iter().position(|x| x.name == name).unwrap();
+        let computed = |d: &Detail, name: &str| d.computed.iter().find(|c| c.0 == name).map(|c| c.1.clone()).unwrap_or_default();
+        macro_rules! change {
+            ($c:expr) => {
+                d = detail(&ask(Ask::Style(p, $c), &mut page, &mut net, &mut fonts));
+                let _ = &d;
+            };
+        }
+        assert_eq!(computed(&d, "color"), "rgb(0, 0, 255)");
+        // What is handed down, and what is said of the pseudo-element, stand in groups of their own.
+        let groups: Vec<(&str, &str)> = d.rules.iter().filter(|r| !r.agent && !r.group.is_empty()).map(|r| (r.group.as_str(), r.selector.as_str())).collect();
+        assert_eq!(groups, [("Pseudo ::before", "p::before"), ("Inherited from div#o", "element.style")]);
+        let handed = d.rules.iter().find(|r| r.group.starts_with("Inherited") && !r.agent).unwrap();
+        assert_eq!(handed.decls.iter().map(|x| (x.name.as_str(), x.dim, x.over)).collect::<Vec<_>>(), [("font-size", false, false), ("width", true, false)]);
+        // A declaration is turned off: the sheet no longer has it, the page is styled without it, and the tools still show it.
+        let (k, c) = (rule(&d, ".k"), decl(&d, rule(&d, ".k"), "color"));
+        change!(Change::Toggle { rule: k, decl: c });
+        assert_eq!(computed(&d, "color"), "rgb(255, 0, 0)");
+        assert!(d.rules[k].decls[c].off && d.rules[k].media == "@media (min-width: 10px)");
+        assert_eq!(page.evaluate(&mut net, &mut fonts, "getComputedStyle(document.getElementById('p')).color"), Ok("\"rgb(255, 0, 0)\"".to_string()), "the page's scripts see it too");
+        // What is off can be rewritten, and comes back as rewritten.
+        change!(Change::Set { rule: k, decl: c, name: "color".into(), value: "navy".into() });
+        assert_eq!(computed(&d, "color"), "rgb(255, 0, 0)");
+        change!(Change::Toggle { rule: k, decl: c });
+        assert_eq!((computed(&d, "color"), d.rules[k].decls[c].off), ("rgb(0, 0, 128)".to_string(), false));
+        // A value written anew, with its importance; a name written anew; a declaration added and one taken away.
+        let (r, c) = (rule(&d, "p"), decl(&d, rule(&d, "p"), "color"));
+        change!(Change::Set { rule: r, decl: c, name: "color".into(), value: "green !important".into() });
+        assert_eq!(computed(&d, "color"), "rgb(0, 128, 0)");
+        assert!(d.rules[r].decls[c].important && d.rules[rule(&d, ".k")].decls[0].over);
+        change!(Change::Set { rule: r, decl: decl(&d, r, "top"), name: "margin-left".into(), value: "7px".into() });
+        change!(Change::Add { rule: r, name: "padding-left".into(), value: "3px;".into() });
+        assert_eq!((computed(&d, "margin-left"), computed(&d, "padding-left")), ("7px".to_string(), "3px".to_string()));
+        assert_eq!(d.rules[r].decls.iter().map(|x| x.name.as_str()).collect::<Vec<_>>(), ["color", "margin-left", "padding-left"]);
+        change!(Change::Set { rule: r, decl: 1, name: String::new(), value: String::new() });
+        assert_eq!((computed(&d, "margin-left"), d.rules[r].decls.len()), ("0px".to_string(), 2));
+        // The element's own style is its attribute.
+        let own = rule(&d, "element.style");
+        change!(Change::Set { rule: own, decl: 0, name: "left".into(), value: "5px".into() });
+        change!(Change::Add { rule: own, name: "position".into(), value: "relative".into() });
+        assert_eq!(page.dom.element(p).unwrap().attr("style"), Some("left: 5px; position: relative;"));
+        assert_eq!(computed(&d, "left"), "5px");
+        change!(Change::Toggle { rule: own, decl: 0 });
+        assert_eq!(page.dom.element(p).unwrap().attr("style"), Some("position: relative;"));
+        assert!(d.rules[own].decls[0].off && d.rules[own].decls[0].name == "left");
+        change!(Change::Toggle { rule: own, decl: 0 });
+        assert_eq!(page.dom.element(p).unwrap().attr("style"), Some("left: 5px; position: relative;"));
+        // A rule of the tools' own making, in a sheet of theirs.
+        change!(Change::NewRule("#p".into()));
+        let mine = rule(&d, "#p");
+        assert_eq!((d.rules[mine].from.as_str(), d.rules[mine].decls.len()), ("inspector-stylesheet", 0));
+        change!(Change::Add { rule: mine, name: "color".into(), value: "purple !important".into() });
+        assert_eq!(computed(&d, "color"), "rgb(128, 0, 128)");
+        assert_eq!(d.won.iter().find(|w| w.0 == "color").map(|w| w.1.as_str()), Some("#p  inspector-stylesheet:1"));
+        let n = messages().len();
+        change!(Change::NewRule("p >".into()));
+        assert_eq!(messages().len(), n + 1, "a selector that is none is refused, and the console says so");
+        // The browser's own rules are not changed.
+        let ua = d.rules.iter().position(|r| r.agent).unwrap();
+        change!(Change::Add { rule: ua, name: "color".into(), value: "red".into() });
+        assert!(messages().last().unwrap().text.contains("browser's own") && d.rules[ua].agent);
+
+        // An element is taken to be pointed at: its `:hover` rules hold until that is taken back.
+        let a = id(&page, "a");
+        let d = detail(&ask(Ask::Select(a), &mut page, &mut net, &mut fonts));
+        assert!(!d.rules.iter().any(|r| r.selector == "a:hover") && d.forced == 0);
+        let d = detail(&ask(Ask::Force(a, HOVER), &mut page, &mut net, &mut fonts));
+        assert_eq!((computed(&d, "color"), d.forced), ("rgb(0, 255, 0)".to_string(), HOVER));
+        assert!(d.rules.iter().any(|r| r.selector == "a:hover"));
+        let d = detail(&ask(Ask::Force(a, HOVER), &mut page, &mut net, &mut fonts));
+        assert_eq!((computed(&d, "color") == "rgb(0, 255, 0)", d.forced), (false, 0));
+    }
+
+    #[test]
+    fn the_console_holds_what_was_said_to_be_opened() {
+        watch_all();
+        let (mut page, mut net, mut fonts) = live(
+            "<!DOCTYPE html><p id=p class=c>x</p><script>var o = {a: 1, b: [1, 2, {c: 3}], get g() { return 'got' }};\nconsole.log('obj', o, 5);\nconsole.group('G'); console.count(); console.count(); console.groupEnd();\n\
+             console.table([{a: 1, b: 'x'}, {a: 22}]);\nconsole.assert(1 === 2, 'no');\nconsole.time('t'); console.timeEnd('t');\nfunction f() { console.trace('here') }\nf();\nconsole.dir(document.getElementById('p'));\n\
+             console.log(new Map([['k', 1]]), new Set([1]), new Uint8Array(2), null, undefined, 1.5, 'str', function add(a, b) {});</script>",
+        );
+        let all = messages();
+        let texts: Vec<&str> = all.iter().map(|m| m.text.as_str()).collect();
+        let first = &all[0];
+        assert_eq!(first.parts.iter().map(|p| (p.kind, p.text.as_str(), p.handle > 0)).collect::<Vec<_>>(), [(Kind::Text, "obj", false), (Kind::Object, "{a: 1, b: (3) [\u{2026}], g: (\u{2026})}", true), (Kind::Number, "5", false)]);
+        assert_eq!((texts[1], all[1].depth, texts[2], all[2].depth, texts[3], all[3].depth), ("G", 0, "default: 1", 1, "default: 2", 1));
+        assert_eq!(texts[4], "(index) | a  | b\n--------+----+--\n0       | 1  | x\n1       | 22 |  ");
+        assert_eq!((all[5].level, texts[5]), (Level::Error, "Assertion failed: no"));
+        assert!(texts[6].starts_with("t: ") && texts[6].ends_with(" ms"), "{}", texts[6]);
+        assert!(texts[7].starts_with("here \n    at f (inline script:7:") && texts[7].lines().count() == 3, "{}", texts[7]);
+        assert_eq!((all[8].parts[0].kind, all[8].parts[0].node, all[8].parts[0].text.as_str()), (Kind::Node, Some(id(&page, "p")), "<p id=\"p\" class=\"c\">"));
+        assert_eq!(
+            all[9].parts.iter().map(|p| (p.kind, p.text.as_str())).collect::<Vec<_>>(),
+            [(Kind::Object, "Map(1) {\"k\" => 1}"), (Kind::Object, "Set(1) {1}"), (Kind::Array, "Uint8Array(2) [0, 0]"), (Kind::Word, "null"), (Kind::Word, "undefined"), (Kind::Number, "1.5"), (Kind::Text, "str"), (Kind::Function, "\u{192} add(a, b)")]
+        );
+        // What is held is opened: its properties, each to be opened in turn; a getter is called when asked.
+        ask(Ask::Open(Pane::Console), &mut page, &mut net, &mut fonts);
+        let props = |h: u32, page: &mut Page, net: &mut Net, fonts: &mut Fonts| ask(Ask::Props(h), page, net, fonts).into_iter().find_map(|t| if let Tell::Props(_, p) = t { Some(p) } else { None }).unwrap();
+        let inside = props(first.parts[1].handle, &mut page, &mut net, &mut fonts);
+        assert_eq!(inside.iter().map(|p| (p.name.as_str(), p.text.as_str(), p.kind)).collect::<Vec<_>>(), [("a", "1", Kind::Number), ("b", "(3) [1, 2, {\u{2026}}]", Kind::Array), ("g", "(\u{2026})", Kind::Getter), ("[[Prototype]]", "Object", Kind::Object)]);
+        let deeper = props(inside[1].handle, &mut page, &mut net, &mut fonts);
+        assert_eq!(deeper.iter().map(|p| (p.name.as_str(), p.text.as_str())).collect::<Vec<_>>()[..4], [("0", "1"), ("1", "2"), ("2", "{c: 3}"), ("length", "3")]);
+        let got = ask(Ask::Getter(inside[2].handle, "g".into()), &mut page, &mut net, &mut fonts).into_iter().find_map(|t| if let Tell::Got(_, p) = t { Some(p) } else { None }).unwrap();
+        assert_eq!((got.name.as_str(), got.text.as_str(), got.kind), ("g", "\"got\"", Kind::String));
+        let map = props(all[9].parts[0].handle, &mut page, &mut net, &mut fonts);
+        assert_eq!((map[0].name.as_str(), map[0].text.as_str()), ("\"k\" =>", "1"));
+
+        // The console's own line: the element in hand, the last answer, the page's elements, an answer waited for.
+        ask(Ask::Select(id(&page, "p")), &mut page, &mut net, &mut fonts);
+        let mut say = |code: &str| {
+            let tells = ask(Ask::Eval(code.into()), &mut page, &mut net, &mut fonts);
+            let last = messages().last().cloned().unwrap();
+            (last.level, last.text, tells)
+        };
+        assert_eq!(say("$0.id").1, "\"p\"");
+        assert_eq!(say("$_ + '!'").1, "\"p!\"");
+        assert_eq!(say("$$('p').length + ($('#p') === $0 ? 1 : 0)").1, "2");
+        assert_eq!(say("o").1, "{a: 1, b: (3) [\u{2026}], g: (\u{2026})}");
+        assert_eq!(say("await Promise.resolve(6).then((v) => v + 1)").1, "7");
+        assert_eq!(say("const w = await Promise.resolve('late'); w").0, Level::Answer);
+        assert_eq!(say("nothing.here").0, Level::Error);
+        let (.., tells) = say("copy({a: [1]})");
+        assert!(tells.iter().any(|t| matches!(t, Tell::Copy(text) if text == "{\n  \"a\": [\n    1\n  ]\n}")));
+        let (.., tells) = say("inspect(document.body)");
+        assert!(tells.iter().any(|t| matches!(t, Tell::Reveal)) && tells.iter().any(|t| matches!(t, Tell::Node(Some(d)) if d.path == "html > body")));
+        let (.., tells) = say("clear()");
+        assert!(tells.iter().any(|t| matches!(t, Tell::Console { reset: true, .. })));
+        assert!(messages().len() <= 2, "{:?}", messages());
+        // What could come next where the typing stands.
+        let mut next = |text: &str| ask(Ask::Complete(text.into()), &mut page, &mut net, &mut fonts).into_iter().find_map(|t| if let Tell::Completions(_, at, list) = t { Some((at, list)) } else { None }).unwrap();
+        let (at, list) = next("1 + document.getElementsBy");
+        assert_eq!((at, list.iter().map(String::as_str).collect::<Vec<_>>()), (13, vec!["getElementsByName", "getElementsByTagName", "getElementsByClassName", "getElementsByTagNameNS"]));
+        assert_eq!(next("o.").1[..3], ["a", "b", "g"]);
+        assert!(next("conso").1.contains(&"console".to_string()) && next("docu").1.contains(&"document".to_string()));
+        assert!(next("fun").1.contains(&"function".to_string()) && next("nothing.here.").1.is_empty() && next("f().").1.is_empty() && next("1 +").1.is_empty());
     }
 
     #[test]
@@ -1453,7 +1988,8 @@ mod tests {
         assert!(matches!(out[..], [Tell::Synced]));
         // Opened on the elements: the console so far, the requests, the tree, and no element in hand.
         ask!(Ask::Open(Pane::Elements), &mut page, &mut out);
-        let Some(Tell::Console { reset: true, more }) = out.first() else { panic!("the console comes first") };
+        assert!(matches!(out.first(), Some(Tell::Navigated(_))), "the page it is at comes first");
+        let Some(Tell::Console { reset: true, more }) = out.get(1) else { panic!("then the console") };
         assert_eq!(more.iter().map(|m| m.text.as_str()).collect::<Vec<_>>(), ["hello"]);
         let rows = out.iter().find_map(|t| if let Tell::Tree(r) = t { Some(r.clone()) } else { None }).unwrap();
         let (a, p) = (id(&page, "a"), id(&page, "p"));

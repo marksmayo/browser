@@ -9,6 +9,8 @@ use crate::devtools::{Ask, Detail, Kept, Level, Message, Pane, Request, Row, Tel
 use crate::dom::NodeId;
 use std::sync::Arc;
 
+mod field;
+
 // Metrics, in logical pixels.
 const BAR: f32 = 30.0;
 const LINE: f32 = 19.0;
@@ -224,7 +226,7 @@ fn side_lines(d: &Detail, computed: bool) -> Vec<Side> {
     }
     for r in &d.rules {
         out.push(Side::Head(format!("{} {{", r.selector), r.from.clone()));
-        out.extend(r.decls.iter().map(|(k, v, over)| Side::Decl(k.clone(), v.clone(), *over)));
+        out.extend(r.decls.iter().map(|d| Side::Decl(d.name.clone(), d.value.clone(), d.over)));
         out.push(Side::Plain("}".into()));
         out.push(Side::Gap);
     }
@@ -443,6 +445,7 @@ impl App {
             Tell::Storage(kept) => p.kept = kept,
             Tell::Picked => p.picking = false,
             Tell::Synced => p.synced = true,
+            _ => {}
         }
     }
 
@@ -1425,7 +1428,7 @@ mod tests {
         press(&mut app, 300.0, g.body + (i as f32 + 0.5) * g.line);
         app.dev_wait();
         let d = panel(&app).detail.as_ref().unwrap();
-        assert_eq!((d.path.as_str(), d.rules.iter().map(|r| r.selector.as_str()).collect::<Vec<_>>()), ("html > body > div#d > p#x", vec!["p"]));
+        assert_eq!((d.path.as_str(), d.rules.iter().filter(|r| !r.agent).map(|r| r.selector.as_str()).collect::<Vec<_>>()), ("html > body > div#d > p#x", vec!["element.style", "p"]));
         assert!(d.computed.contains(&("color".to_string(), "rgb(255, 0, 0)".to_string())));
         // The arrows move through the tree: up to the element it is in, which Left then closes.
         assert!(named(&mut app, NamedKey::ArrowUp));
@@ -1810,7 +1813,7 @@ mod tests {
         app.dev_wait();
         assert_eq!(panel(&app).messages.iter().map(|m| m.text.as_str()).collect::<Vec<_>>(), ["1", "1"]);
         // Only the last two thousand things said are kept.
-        let more: Vec<Message> = (0..2500).map(|i| Message { level: Level::Log, text: i.to_string(), source: String::new() }).collect();
+        let more: Vec<Message> = (0..2500).map(|i| Message::new(Level::Log, i.to_string())).collect();
         app.dev_note(0, Tell::Console { reset: false, more });
         assert_eq!((panel(&app).messages.len(), panel(&app).messages[0].text.as_str(), panel(&app).messages[1999].text.as_str()), (2000, "500", "2499"));
         app.render(900, 700);

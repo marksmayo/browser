@@ -1070,9 +1070,10 @@ fn matches_compound(dom: &Dom, node: NodeId, e: &Element, c: &Compound) -> bool 
                 matches!(e.tag.as_str(), "input" | "button" | "select" | "textarea" | "option") && e.attr("disabled").is_none()
             }
             Pseudo::Always => true,
-            Pseudo::Hover => dom.ui.hover.is_some() && dom.holds(node, dom.ui.hover),
-            Pseudo::Active => dom.ui.active.is_some() && dom.holds(node, dom.ui.active),
-            Pseudo::Focus => dom.ui.focus == Some(node),
+            // The developer tools can take an element to be in any of these states.
+            Pseudo::Hover => (dom.ui.hover.is_some() && dom.holds(node, dom.ui.hover)) || crate::devtools::forced(node, crate::devtools::HOVER),
+            Pseudo::Active => (dom.ui.active.is_some() && dom.holds(node, dom.ui.active)) || crate::devtools::forced(node, crate::devtools::ACTIVE),
+            Pseudo::Focus => dom.ui.focus == Some(node) || crate::devtools::forced(node, crate::devtools::FOCUS),
             Pseudo::FocusVisible => dom.ui.focus == Some(node) && (dom.ui.ring || crate::forms::is_text_field(e)),
             Pseudo::FocusWithin => dom.ui.focus.is_some() && dom.holds(node, dom.ui.focus),
             Pseudo::Target => dom.ui.target == Some(node),
@@ -1188,7 +1189,7 @@ pub fn matches(dom: &Dom, node: NodeId, sel: &Selector, idx: usize) -> bool {
 
 // ───────────────────────────── cascade ─────────────────────────────
 
-const UA_CSS: &str = r#"
+pub(crate) const UA_CSS: &str = r#"
 html, address, blockquote, body, dd, div, dl, dt, fieldset, form, h1, h2, h3, h4, h5, h6, noframes, ol, p, ul,
 center, dir, hr, menu, pre, article, aside, footer, header, hgroup, main, nav, section, figure, figcaption,
 details, summary, legend, search, listing, xmp, plaintext, optgroup { display: block }
