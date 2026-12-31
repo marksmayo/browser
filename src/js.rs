@@ -1500,7 +1500,13 @@ fn natives() -> Vec<(&'static str, NativeFn)> {
     v.push(("__clone", |ctx, _, a| {
         let Some(n) = id_arg(a, 0) else { return Ok(NULL) };
         let deep = ctx.truthy(a.get(1));
-        Ok(Value::from(host(|h| clone_node(&mut h.dom, n, deep)) as f64))
+        // Less than nothing says that there are scripts in the copy.
+        Ok(Value::from(host(|h| {
+            let new = h.dom.nodes.len();
+            let id = clone_node(&mut h.dom, n, deep);
+            let scripts = h.dom.nodes[new..].iter().any(|n| matches!(&n.data, NodeData::Element(e) if e.tag == "script"));
+            if scripts { -(id as f64) } else { id as f64 }
+        })))
     }));
     // __parse(html) -> id of a detached fragment holding the parsed nodes
     v.push(("__parse", |ctx, _, a| {

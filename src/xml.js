@@ -69,7 +69,7 @@
       }
       return new XPathExpression(hidden, text, spaces);
     },
-    createNSResolver(node) { if (!isNode(node)) throw new TypeError('not a Node'); return node; },
+    createNSResolver(node) { if (!isNode(node) && !(node instanceof Attr)) throw new TypeError('not a Node'); return node; },
     evaluate(text, node, resolver, type, result) {
       if (arguments.length < 2) throw new TypeError('2 arguments required');
       if (!isNode(node)) throw new TypeError('The context is not a Node');

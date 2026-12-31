@@ -3412,6 +3412,15 @@ fn trim_ws(toks: &[Tok]) -> &[Tok] {
 
 /// An at-rule that holds other rules: its contents take part when its condition holds. Inside a
 /// style rule (`parent`) the contents are that rule's declarations and nested rules.
+/// The at-rules that have a block.
+fn at_rule_known(name: &str) -> bool {
+    const KNOWN: [&str; 16] = [
+        "media", "supports", "layer", "container", "scope", "starting-style", "font-face", "keyframes", "page", "property", "counter-style", "font-feature-values",
+        "font-palette-values", "position-try", "view-transition", "function",
+    ];
+    KNOWN.contains(&name.strip_prefix("-webkit-").unwrap_or(name))
+}
+
 fn group_rule(name: &str, prelude: &[Tok], body: Option<&Vec<Tok>>, sheet: &mut Stylesheet, layer: u32, parent: Option<&[Selector]>) {
     let mut inner_layer = layer;
     let enter = match name {
@@ -3678,9 +3687,10 @@ fn parse_rules(toks: &[Tok], sheet: &mut Stylesheet, top: bool, layer: u32) {
                     ("layer", Some(Tok::Semi)) | ("layer", None) => group_rule("layer", prelude, None, sheet, layer, None),
                     (_, Some(Tok::Curly(body))) => {
                         group_rule(&name, prelude, Some(body), sheet, layer, None);
-                        seen_rule = true;
+                        // What is no rule at all, or not where it may be, does not end the place of `@namespace`.
+                        seen_rule |= !matches!(name.as_str(), "import" | "namespace" | "charset") && at_rule_known(&name);
                     }
-                    _ => seen_rule = true,
+                    _ => {}
                 }
                 i = j + 1;
             }

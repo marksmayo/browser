@@ -345,6 +345,8 @@ mod tests {
             ("@namespace 'urn:x'; e { color: red }", [true, false, false]), ("@namespace 'urn:x'; * { color: red }", [true, false, false]), ("@namespace 'urn:x'; *|e { color: red }", [true, false, true]),
             ("|n { color: red }", [false, true, false]), ("|* { color: red }", [false, true, false]), ("@namespace y 'urn:x'; y|* { color: red }", [true, false, false]),
             ("@namespace y 'urn:x'; [y|k] { color: red }", [true, false, false]), ("[k] { color: red }", [false, false, true]), ("[*|k=v] { color: red }", [true, false, true]),
+            // What is no rule, or not where it may be, is passed over; so is a declaration with a block.
+            ("@import x {} @odd y { z: 1 } @namespace \u{5c}75rl(urn:x); @import 'n'; @namespace y 'urn:x'; @namespace 'urn:n' {} y|e, e { color: red }", [true, false, false]),
             // A prefix nobody declared spoils the rule, and a declaration after a rule is none.
             ("z|e, e { color: red }", [false; 3]), ("a { } @namespace 'urn:x'; e { color: red }", [true, false, true]),
             // Names in :is() and :not() that name no type mean any namespace.

@@ -853,14 +853,15 @@
       return old;
     }
     cloneNode(deep) {
-      const id = N.clone(this[ID], !!deep), of = this.ownerDocument;
+      const made = N.clone(this[ID], !!deep), id = Math.abs(made), of = this.ownerDocument;
       const c = wrap(id);
       if (docsMade && of && of !== document) def(c, '_doc', of);
-      if (typeOf(this) === 9) def(c, '_url', this.URL);
+      if (this instanceof Document) def(c, '_url', this.URL);
       // A script that has run has run in its copies too.
-      if (this.localName === 'script') { if (this._ran) def(c, '_ran', true); } else if (deep && N.children(id).length) {
+      if (made < 0) {
+        if (this._ran && this.localName === 'script') def(c, '_ran', true);
         const from = N.byTag(this[ID], 'script');
-        if (from.length) N.byTag(id, 'script').forEach((s, i) => { if (wrap(from[i])._ran) def(wrap(s), '_ran', true); });
+        if (deep) N.byTag(id, 'script').forEach((s, i) => { if (wrap(from[i])._ran) def(wrap(s), '_ran', true); });
       }
       if (registries.size && shown(this)) for (const id of customIn(c[ID])) upgrade(wrap(id));
       return c;
@@ -2198,7 +2199,9 @@
       else if (c === '}') { if (depth > 0) depth--; if (depth === 0) { if (cur.includes('{')) push(); else cur = ''; } }
       else if (c === ';' && depth === 0) { if (cur[0] === '@' || cur.trim()[0] === '@') push(); else cur = ''; }
     }
-    if (depth > 0) { cur += '}'.repeat(depth); push(); }
+    // What is open at the end is closed there.
+    if (quote) cur += quote;
+    if (depth > 0) { cur += '}'.repeat(depth); push(); } else if (cur.trim()[0] === '@') { cur += ';'; push(); }
     return out;
   }
   class CSSRule {
@@ -3067,6 +3070,7 @@
     get head() { const r = N.query(this[ID], 'html > head', true); return r && r.length ? wrap(r[0]) : null; }
     get body() { const r = N.query(this[ID], 'html > body, html > frameset', true); return r && r.length ? wrap(r[0]) : null; }
     set body(v) { const old = this.body; if (old) old.parentNode.replaceChild(v, old); else this.documentElement.appendChild(v); }
+    get rootElement() { const r = this.documentElement; return r && r.namespaceURI === SVG_NS && r.localName === 'svg' ? r : null; }
     // The element that says it: `<title>`, or in a drawing its own.
     _titled() {
       if (!xmlSeen) return this.querySelector('title');
@@ -4472,19 +4476,20 @@
     getAllResponseHeaders() { return this._res ? this._res.headers.map((h) => h[0] + ': ' + h[1] + '\r\n').join('') : ''; }
     _state(s) { this.readyState = s; dispatch(this, new Event('readystatechange')); }
     _fire(type, target) { const n = this._res ? this._res.bytes.length : 0; dispatch(target || this, new ProgressEvent(type, { lengthComputable: !!this._res, loaded: n, total: n })); }
-    _type() { return this._mime || (this._res && this._res.type) || ''; }
+    // The type of what came: as the script said or, without that, as the server did.
+    _type() { const fits = (t) => /^\s*[\w!#$%&'*+.^`|~-]+\/[\w!#$%&'*+.^`|~-]+\s*(?:;|$)/.test(t), t = this._res && this._res.type; return this._mime !== null ? (fits(this._mime) ? this._mime : 'application/octet-stream') : t && fits(t) ? t : 'text/xml'; }
     get responseText() {
       if (this.responseType !== '' && this.responseType !== 'text') fail('InvalidStateError');
       if (!this._res || this.readyState < 3) return '';
       if (this._text === undefined) def(this, '_text', this._decoded());
       return this._text;
     }
-    _decoded() { const cs = /charset=([^;]+)/i.exec(this._type()); let dec; try { dec = new TextDecoder(cs ? cs[1].trim().replace(/"/g, '') : 'utf-8'); } catch (e) { dec = new TextDecoder(); } return dec.decode(this._res.bytes); }
+    _decoded() { const cs = /charset=([^;]+)/i.exec(this._type()) || /charset=([^;]+)/i.exec((this._res && this._res.type) || ''); let dec; try { dec = new TextDecoder(cs ? cs[1].trim().replace(/"/g, '') : 'utf-8'); } catch (e) { dec = new TextDecoder(); } return dec.decode(this._res.bytes); }
     get responseXML() {
       if (this.responseType !== '' && this.responseType !== 'document') fail('InvalidStateError');
       if (!this._res || this.readyState !== 4) return null;
       if (this._doc === undefined) {
-        const mime = this._type() || 'text/xml', type = lower(mime.split(';')[0].trim());
+        const mime = this._type(), type = lower(mime.split(';')[0].trim());
         let doc = null;
         if (/^(?:text\/xml|application\/xml|[^\/]+\/.+\+xml)$/.test(type)) {
           const id = N.xmlOf(toByteString(this._res.bytes), mime);
