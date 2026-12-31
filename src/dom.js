@@ -2387,7 +2387,7 @@
     'background-attachment background-clip background-color background-image background-origin background-position background-repeat background-size ' +
     'border-bottom-color border-bottom-left-radius border-bottom-right-radius border-bottom-style border-bottom-width border-collapse border-left-color border-left-style border-left-width ' +
     'border-right-color border-right-style border-right-width border-spacing border-top-color border-top-left-radius border-top-right-radius border-top-style border-top-width bottom box-shadow box-sizing ' +
-    'caption-side clear color column-gap content counter-increment counter-reset counter-set cursor direction display empty-cells fill filter flex-basis flex-direction flex-grow flex-shrink flex-wrap float font-family font-size font-style font-weight ' +
+    'break-after break-before break-inside caption-side clear color column-count column-gap column-rule-color column-rule-style column-rule-width column-span column-width content counter-increment counter-reset counter-set cursor direction display empty-cells fill filter flex-basis flex-direction flex-grow flex-shrink flex-wrap float font-family font-size font-style font-weight ' +
     'grid-auto-columns grid-auto-flow grid-auto-rows grid-column-end grid-column-start grid-row-end grid-row-start grid-template-areas grid-template-columns grid-template-rows height ' +
     'justify-content justify-items justify-self left letter-spacing line-height list-style-image list-style-position list-style-type margin-bottom margin-left margin-right margin-top ' +
     'max-height max-width min-height min-width mix-blend-mode object-fit opacity order outline-color outline-offset outline-style outline-width overflow-x overflow-y ' +

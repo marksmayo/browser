@@ -1892,3 +1892,49 @@ fn trackers_are_not_asked() {
     };
     assert_eq!(title, "TypeError failed");
 }
+
+#[test]
+fn content_flows_through_columns() {
+    let mut p = Hands::on("<!DOCTYPE html><style>body{margin:0;font:10px/20px monospace} p{margin:0}\
+        #a{width:620px;column-count:3;column-gap:10px;column-rule:2px solid red} #a div{height:30px}\
+        #b{width:300px;columns:100px 5;gap:0} #b div{height:20px} #whole{height:50px!important;break-inside:avoid} #next{break-before:column}\
+        #c{width:300px;height:40px;columns:2} #c div{height:40px}\
+        #d{width:220px;columns:2;column-gap:20px} #d h2{column-span:all;margin:0;height:25px} #d div{height:20px}</style>\
+        <div id=a><div id=a1></div><div id=a2></div><div id=a3></div><div id=a4></div><div id=a5></div><div id=a6><a id=link href='#there'>link</a></div></div>\
+        <div id=b><div id=b1></div><div id=whole></div><div id=b3></div><div id=next></div></div>\
+        <div id=c><div id=c1></div><div id=c2></div><div id=c3></div></div>\
+        <div id=d><div id=d1></div><div id=d2></div><h2 id=h>Across</h2><div id=d3></div><div id=d4></div><div id=d5></div><div id=d6></div></div>\
+        <p id=text style='width:210px;columns:2;column-gap:10px'>aaaa bbbb cccc dddd eeee ffff gggg hhhh</p><p id=after>after</p>\
+        <script>var s=getComputedStyle(document.getElementById('a'));document.title=[s.columnCount,s.columnWidth,s.columnGap,s.columnRuleWidth,s.columnRuleStyle,getComputedStyle(document.body).columnGap,\
+        getComputedStyle(document.getElementById('b')).columns,getComputedStyle(document.getElementById('whole')).breakInside,getComputedStyle(document.getElementById('h')).columnSpan].join('|')</script>");
+    assert_eq!(p.page.title, "3|auto|10px|2px|solid|normal|100px 5|avoid|all");
+    let at = |p: &Hands, id: &str| {
+        let b = crate::layout::box_of(p.page.root.as_ref().unwrap(), p.id(id)).unwrap();
+        (b.x, b.y, b.w, b.h)
+    };
+    // Three columns of 200 with gaps of 10, two boxes in each; the box is as tall as a column.
+    assert_eq!([at(&p, "a1"), at(&p, "a2"), at(&p, "a3"), at(&p, "a6")], [(0.0, 0.0, 200.0, 30.0), (0.0, 30.0, 200.0, 30.0), (210.0, 0.0, 200.0, 30.0), (420.0, 30.0, 200.0, 30.0)]);
+    assert_eq!(at(&p, "a"), (0.0, 0.0, 620.0, 60.0));
+    let a = crate::layout::box_of(p.page.root.as_ref().unwrap(), p.id("a")).unwrap();
+    assert_eq!(a.rules, [205.0, 415.0]);
+    // What is in a later column is found where it is drawn.
+    let (x, y) = p.middle("link");
+    assert!(x > 420.0 && y > 30.0 && y < 60.0);
+    let found = crate::layout::hit(p.page.root.as_ref().unwrap(), x, y, 0.0).unwrap();
+    assert!(found == p.id("link") || p.page.dom.up(found) == Some(p.id("link")));
+    // No more columns than fit at their least width, as short as they can be; a break is made where one is asked for.
+    assert_eq!([at(&p, "b1"), at(&p, "whole"), at(&p, "b3"), at(&p, "next")], [(0.0, 60.0, 100.0, 20.0), (0.0, 80.0, 100.0, 50.0), (100.0, 60.0, 100.0, 20.0), (200.0, 60.0, 100.0, 20.0)]);
+    assert_eq!(at(&p, "b").3, 70.0);
+    // Columns no taller than the box: what is left over goes on to the right. The usual gap is 1em.
+    assert_eq!([at(&p, "c1"), at(&p, "c2"), at(&p, "c3"), at(&p, "c")], [(0.0, 130.0, 145.0, 40.0), (155.0, 130.0, 145.0, 40.0), (310.0, 130.0, 145.0, 40.0), (0.0, 130.0, 300.0, 40.0)]);
+    // A heading across all the columns, with columns before it and after.
+    assert_eq!([at(&p, "d1"), at(&p, "d2"), at(&p, "h"), at(&p, "d3"), at(&p, "d5"), at(&p, "d6")], [(0.0, 170.0, 100.0, 20.0), (120.0, 170.0, 100.0, 20.0), (0.0, 190.0, 220.0, 25.0), (0.0, 215.0, 100.0, 20.0), (120.0, 215.0, 100.0, 20.0), (120.0, 235.0, 100.0, 20.0)]);
+    // Lines of text go from column to column: of three, two are in the first.
+    assert_eq!((at(&p, "text"), at(&p, "after").1), ((0.0, 255.0, 210.0, 40.0), 295.0));
+    let mut lines = Vec::new();
+    let text = crate::layout::box_of(p.page.root.as_ref().unwrap(), p.id("text")).unwrap();
+    for l in &text.lines {
+        lines.push((l.frags[0].x, l.y));
+    }
+    assert_eq!(lines, [(0.0, 255.0), (0.0, 275.0), (110.0, 255.0)]);
+}

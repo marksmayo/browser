@@ -725,6 +725,7 @@ pub enum Prop {
     BorderCollapse, BorderSpacing, BorderSpacingDown, CaptionSide, TableLayout, EmptyCells, LetterSpacing, WordSpacing, BoxSizing, Opacity, Cursor,
     FlexDirection, FlexWrap, JustifyContent, AlignItems, AlignSelf, JustifyItems, JustifySelf, AlignContent,
     FlexGrow, FlexShrink, FlexBasis, Order, RowGap, ColumnGap,
+    ColumnCount, ColumnWidth, ColumnRuleWidth, ColumnRuleStyle, ColumnRuleColor, ColumnSpan, BreakInside, BreakBefore, BreakAfter,
     GridTemplateColumns, GridTemplateRows, GridColumnStart, GridColumnEnd, GridRowStart, GridRowEnd, GridAutoFlow, GridTemplateAreas, GridAutoColumns, GridAutoRows,
     BorderTopLeftRadius, BorderTopRightRadius, BorderBottomRightRadius, BorderBottomLeftRadius,
     AspectRatio, ObjectFit, Translate, TextOverflow, BackgroundSize, BoxShadow, ContainerType, ContainerName, Fill, Stroke, StrokeWidth, FillRule, MaskImage, Clip, LineClamp, HeightFit, Appearance,
@@ -1205,6 +1206,8 @@ pub fn longhands(name: &str) -> Option<Vec<Prop>> {
         "transition" => crate::anim::TRANSITION.to_vec(),
         "animation" => crate::anim::ANIMATION.to_vec(),
         "outline" => vec![OutlineWidth, OutlineStyle, OutlineColor],
+        "columns" => vec![ColumnCount, ColumnWidth],
+        "column-rule" => vec![ColumnRuleWidth, ColumnRuleStyle, ColumnRuleColor],
         "inset" => vec![Top, Right, Bottom, Left],
         "border-spacing" => vec![BorderSpacing, BorderSpacingDown],
         "place-items" => vec![AlignItems, JustifyItems],
@@ -1269,6 +1272,15 @@ fn longhand(name: &str) -> Option<Prop> {
         "white-space" => WhiteSpace,
         "vertical-align" => VerticalAlign,
         "z-index" => ZIndex,
+        "column-count" => ColumnCount,
+        "column-width" => ColumnWidth,
+        "column-rule-width" => ColumnRuleWidth,
+        "column-rule-style" => ColumnRuleStyle,
+        "column-rule-color" => ColumnRuleColor,
+        "column-span" => ColumnSpan,
+        "break-inside" | "page-break-inside" | "column-break-inside" => BreakInside,
+        "break-before" | "page-break-before" | "column-break-before" => BreakBefore,
+        "break-after" | "page-break-after" | "column-break-after" => BreakAfter,
         "overflow-x" | "overflow-y" => Overflow,
         "flex-direction" => FlexDirection,
         "flex-wrap" => FlexWrap,
@@ -1601,13 +1613,13 @@ fn parse_value(name: &str, v: &[&Tok], raw: &[Tok], out: &mut Vec<(Prop, Val)>) 
             _ => None,
         }),
         "row-gap" | "column-gap" | "grid-row-gap" | "grid-column-gap" => {
-            one!(longhand(name).unwrap(), if kws == "normal" { Some(Val::Len(Len::Px(0.0))) } else { len_pct(v[0]).filter(|l| !is_neg(l)).map(Val::Len) })
+            one!(longhand(name).unwrap(), if kws == "normal" { Some(Val::Len(Len::Auto)) } else { len_pct(v[0]).filter(|l| !is_neg(l)).map(Val::Len) })
         }
         "gap" | "grid-gap" => {
             if v.len() > 2 {
                 return false;
             }
-            let get = |t: &Tok| if ident(t).as_deref() == Some("normal") { Some(Len::Px(0.0)) } else { len_pct(t).filter(|l| !is_neg(l)) };
+            let get = |t: &Tok| if ident(t).as_deref() == Some("normal") { Some(Len::Auto) } else { len_pct(t).filter(|l| !is_neg(l)) };
             match (get(v[0]), get(v[v.len() - 1])) {
                 (Some(r), Some(c)) => {
                     out.push((P::RowGap, Val::Len(r)));
@@ -1768,7 +1780,55 @@ fn parse_value(name: &str, v: &[&Tok], raw: &[Tok], out: &mut Vec<(Prop, Val)>) 
         "border-width" => box4(v, SIDES_BW, border_width, out),
         "border-style" => box4(v, SIDES_BS, border_style, out),
         "border-color" => box4(v, SIDES_BC, color_val, out),
-        "border" | "border-top" | "border-right" | "border-bottom" | "border-left" | "outline" => {
+        "column-count" => one!(P::ColumnCount, match v[0] {
+            Tok::Num(n, true) if *n >= 1.0 => Some(Val::Int(Some(*n as i32))),
+            _ if kws == "auto" => Some(Val::Int(None)),
+            _ => None,
+        }),
+        "column-width" => one!(P::ColumnWidth, if kws == "auto" { Some(Val::Len(Len::Auto)) } else { parse_len(v[0]).filter(|l| !is_neg(l)).map(Val::Len) }),
+        "columns" => {
+            if v.len() > 2 {
+                return false;
+            }
+            let (mut count, mut width) = (None, None);
+            for t in v {
+                match t {
+                    _ if ident(t).as_deref() == Some("auto") => {}
+                    Tok::Num(n, true) if *n >= 1.0 && count.is_none() => count = Some(*n as i32),
+                    _ => match parse_len(t).filter(|l| !is_neg(l)) {
+                        Some(l) if width.is_none() => width = Some(l),
+                        _ => return false,
+                    },
+                }
+            }
+            out.push((P::ColumnCount, Val::Int(count)));
+            out.push((P::ColumnWidth, Val::Len(width.unwrap_or(Len::Auto))));
+            true
+        }
+        "column-rule-width" => one!(P::ColumnRuleWidth, border_width(v[0])),
+        "column-rule-style" => one!(P::ColumnRuleStyle, border_style(v[0])),
+        "column-rule-color" => one!(P::ColumnRuleColor, color_val(v[0])),
+        "column-span" => one!(P::ColumnSpan, match kws {
+            "all" => Some(Val::Bool(true)),
+            "none" => Some(Val::Bool(false)),
+            _ => None,
+        }),
+        "break-inside" | "page-break-inside" | "column-break-inside" => one!(P::BreakInside, match kws {
+            "avoid" | "avoid-column" | "avoid-page" => Some(Val::Bool(true)),
+            "auto" => Some(Val::Bool(false)),
+            _ => None,
+        }),
+        "break-before" | "page-break-before" | "column-break-before" | "break-after" | "page-break-after" | "column-break-after" => {
+            // Only a break between columns is one we make.
+            let forced = match kws {
+                "column" => true,
+                "always" => name.starts_with("column"),
+                "auto" | "avoid" | "avoid-column" | "avoid-page" | "page" | "left" | "right" | "recto" | "verso" | "all" => false,
+                _ => return false,
+            };
+            one!(if name.ends_with("before") { P::BreakBefore } else { P::BreakAfter }, Some(Val::Bool(forced)))
+        }
+        "border" | "border-top" | "border-right" | "border-bottom" | "border-left" | "outline" | "column-rule" => {
             if v.len() > 3 {
                 return false;
             }
@@ -1788,6 +1848,12 @@ fn parse_value(name: &str, v: &[&Tok], raw: &[Tok], out: &mut Vec<(Prop, Val)>) 
                 out.push((P::OutlineWidth, w.unwrap_or(Val::Len(Len::Px(3.0)))));
                 out.push((P::OutlineStyle, s.unwrap_or(Val::BorderStyle(BorderStyle::None))));
                 out.push((P::OutlineColor, c.unwrap_or(Val::Color(None))));
+                return true;
+            }
+            if name == "column-rule" {
+                out.push((P::ColumnRuleWidth, w.unwrap_or(Val::Len(Len::Px(3.0)))));
+                out.push((P::ColumnRuleStyle, s.unwrap_or(Val::BorderStyle(BorderStyle::None))));
+                out.push((P::ColumnRuleColor, c.unwrap_or(Val::Color(None))));
                 return true;
             }
             let sides: &[usize] = match name {

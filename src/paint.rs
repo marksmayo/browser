@@ -960,6 +960,24 @@ impl<'a> Painter<'a> {
                 self.borders(st, bb, b.b, (true, true));
             }
         }
+        // The lines between columns, down the middle of each gap.
+        let (rw, rs, rc) = st.column_rule;
+        if !b.rules.is_empty() && rw > 0.0 && !matches!(rs, BorderStyle::None | BorderStyle::Hidden) {
+            let color = rc.unwrap_or(st.color);
+            // Dots and dashes are as long as the line is wide, or three times that.
+            let piece = match rs {
+                BorderStyle::Dotted => rw,
+                BorderStyle::Dashed => rw * 3.0,
+                _ => b.h.max(rw),
+            };
+            for x in &b.rules {
+                let (x0, mut y, end) = (x - rw / 2.0 + self.ox, b.y + self.oy, b.y + self.oy + b.h);
+                while y < end {
+                    self.canvas.fill_rect(x0, y, x0 + rw, (y + piece).min(end), color);
+                    y += piece * 2.0;
+                }
+            }
+        }
         let (ow, os, oc, off) = st.outline;
         if ow > 0.0 && !matches!(os, BorderStyle::None | BorderStyle::Hidden) {
             let by = off + ow;

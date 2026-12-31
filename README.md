@@ -63,7 +63,7 @@ repository. It runs on Windows, macOS and Linux as a single small executable.
 | 3 | <img src="docs/logos/opera.png" width="20" alt=""> Opera | 46 | 4 | 2 | 52 |
 | 4 | <img src="docs/logos/safari.png" width="20" alt=""> Safari | 46 | 2 | 0 | 48 |
 | 5 | <img src="docs/logos/firefox.png" width="20" alt=""> Firefox | 42 | 12 | 34 | 88 |
-| 6 | <img src="docs/logos/ours.png" width="20" alt=""> Swish | 39 | 19 | 2 | 60 |
+| 6 | <img src="docs/logos/ours.png" width="20" alt=""> Swish | 39 | 20 | 2 | 61 |
 
 Placings count the medals of every event on this page, ordered by golds, then silvers, then bronzes. Where they come from (🥇 / 🥈 / 🥉):
 
@@ -74,8 +74,8 @@ Placings count the medals of every event on this page, ordered by golds, then si
 | Footprint | 0 / 2 / 1 | 0 / 0 / 1 | 0 / 0 / 1 | 0 / 0 / 0 | 0 / 2 / 1 | 4 / 0 / 0 |
 | Popular sites | 1 / 0 / 0 | 0 / 1 / 0 | 0 / 0 / 0 | 2 / 0 / 0 | 0 / 2 / 1 | 0 / 0 / 2 |
 | Conformance | 12 / 3 / 1 | 8 / 8 / 0 | 7 / 1 / 1 | 4 / 1 / 0 | 4 / 1 / 6 | 1 / 0 / 0 |
-| Features | 41 / 2 / 0 | 41 / 2 / 0 | 39 / 3 / 0 | 40 / 1 / 0 | 38 / 5 / 0 | 6 / 19 / 0 |
-| **All events** | **54 / 33 / 4** | **49 / 11 / 1** | **46 / 4 / 2** | **46 / 2 / 0** | **42 / 12 / 34** | **39 / 19 / 2** |
+| Features | 41 / 2 / 0 | 41 / 2 / 0 | 39 / 3 / 0 | 40 / 1 / 0 | 38 / 5 / 0 | 6 / 20 / 0 |
+| **All events** | **54 / 33 / 4** | **49 / 11 / 1** | **46 / 4 / 2** | **46 / 2 / 0** | **42 / 12 / 34** | **39 / 20 / 2** |
 
 ### Measured events
 
@@ -213,7 +213,7 @@ adobe.com (HTTP 403), epicgames.com (HTTP 403), chatgpt.com (crashed), reddit.co
 | Transforms, transitions, animations | 🥈 | 🥇 | 🥇 | 🥇 | 🥇 | 🥇 | Swish: transitions, @keyframes, element.animate() and 2D transforms; 3D ones are flattened |
 | Custom properties and calc() | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |  |
 | CSS Object Model (styleSheets, insertRule, getComputedStyle) | 🥈 | 🥇 | 🥇 | 🥇 | 🥇 | 🥇 | Swish: rules can be read, inserted and deleted; computed values for the properties the engine supports |
-| Multi-column layout |  | 🥇 | 🥇 | 🥇 | 🥇 | 🥇 |  |
+| Multi-column layout | 🥈 | 🥇 | 🥇 | 🥇 | 🥇 | 🥇 | Swish: columns by count and width, balanced, with gaps, rules, spanning boxes and breaks; the border of a box cut between columns is not carried on |
 | Sticky positioning | 🥈 | 🥇 | 🥇 | 🥇 | 🥇 | 🥇 | Swish: boxes stick to the top of the window; not to other edges or inside scrolling boxes |
 | Filters, blend modes and masks | 🥈 | 🥇 | 🥇 | 🥇 | 🥇 | 🥇 | Swish: every filter function, backdrop-filter, mix-blend-mode, one mask image or gradient; no SVG filters |
 | Print and paged media |  | 🥇 | 🥇 | 🥇 | 🥇 | 🥇 |  |

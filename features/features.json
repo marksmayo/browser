@@ -217,12 +217,13 @@
     {
       "category": "CSS",
       "event": "Multi-column layout",
-      "ours": "none",
+      "ours": "silver",
       "chrome": "gold",
       "firefox": "gold",
       "edge": "gold",
       "safari": "gold",
-      "opera": "gold"
+      "opera": "gold",
+      "note": "Swish: columns by count and width, balanced, with gaps, rules, spanning boxes and breaks; the border of a box cut between columns is not carried on"
     },
     {
       "category": "CSS",

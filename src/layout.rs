@@ -493,6 +493,8 @@ pub struct LBox {
     pub arrow: bool,
     /// Of a grid container: how wide its columns and how tall its rows came out.
     pub tracks: Option<Box<[Vec<f32>; 2]>>,
+    /// Of a box with columns: where the middle of each gap between two of them is.
+    pub rules: Vec<f32>,
 }
 
 impl LBox {
@@ -529,6 +531,7 @@ impl LBox {
             middle: false,
             arrow: false,
             tracks: None,
+            rules: Vec::new(),
         }
     }
     fn is_flex(&self) -> bool {
@@ -589,6 +592,7 @@ impl LBox {
         s.float != Float::None
             || s.is_abs()
             || s.overflow != Overflow::Visible
+            || s.columns != (None, None)
             || self.item
             || matches!(
                 s.display,
@@ -1295,6 +1299,38 @@ impl<'a> Builder<'a> {
             return; // handled by the enclosing table
         }
 
+        // A child that reaches across all the columns parts what is before it from what is after:
+        // each part flows through columns of its own, and the box itself has none.
+        let spans = |c: &LBox| c.style.column_span && c.block_level() && !c.out_of_flow();
+        if b.style.columns != (None, None) && matches!(b.kind, Kind::Block) && b.children.iter().any(spans) {
+            let st = b.style.clone();
+            let mut out: Vec<LBox> = Vec::new();
+            let mut run: Vec<LBox> = Vec::new();
+            let close = |run: &mut Vec<LBox>, out: &mut Vec<LBox>| {
+                if run.iter().all(|c| matches!(&c.kind, Kind::Text(t) if t.trim().is_empty())) {
+                    run.clear();
+                    return;
+                }
+                let mut s = Style::inherit(&st);
+                (s.display, s.columns, s.gap, s.column_rule) = (Display::Block, st.columns, st.gap, st.column_rule);
+                let mut part = LBox::new(Rc::new(s), None, Kind::Block);
+                part.children = std::mem::take(run);
+                self.fixup(&mut part);
+                out.push(part);
+            };
+            for c in std::mem::take(&mut b.children) {
+                if spans(&c) {
+                    close(&mut run, &mut out);
+                    out.push(c);
+                } else {
+                    run.push(c);
+                }
+            }
+            close(&mut run, &mut out);
+            b.children = out;
+            b.style = self.with_style(&st, |s| s.columns = (None, None));
+        }
+
         // Table parts without a table get an anonymous one.
         if b.children.iter().any(|c| table_part(c.style.display) && !c.out_of_flow() && !matches!(c.kind, Kind::Text(_))) {
             let kids = std::mem::take(&mut b.children);
@@ -1472,6 +1508,9 @@ pub fn shift(b: &mut LBox, dx: f32, dy: f32) {
     if let Some(bl) = &mut b.baseline {
         *bl += dy;
     }
+    for r in &mut b.rules {
+        *r += dx;
+    }
     for c in &mut b.children {
         shift(c, dx, dy);
     }
@@ -1486,6 +1525,172 @@ pub fn shift(b: &mut LBox, dx: f32, dy: f32) {
             }
         }
     }
+}
+
+/// The columns a box flows its content through: how many, how wide each, and the gap between two.
+fn columns(st: &Style, w: f32) -> Option<(usize, f32, f32)> {
+    let (count, least) = st.columns;
+    if count.is_none() && least.is_none() {
+        return None;
+    }
+    let gap = match st.gap.1 {
+        Size::Auto => st.font_size,
+        g => g.or0(w),
+    };
+    let fit = least.map(|l| ((w + gap) / (l.max(1.0) + gap)).floor().max(1.0) as u32);
+    let n = match (count, fit) {
+        (Some(c), Some(f)) => c.min(f),
+        (c, f) => c.or(f).unwrap_or(1),
+    }
+    .clamp(1, 1000) as usize;
+    Some((n, ((w - gap * (n - 1) as f32) / n as f32).max(0.0), gap))
+}
+
+/// May a box be cut between two columns? Else it goes to one of them whole.
+fn breakable(c: &LBox) -> bool {
+    matches!(c.kind, Kind::Block)
+        && !c.out_of_flow()
+        && !c.is_table()
+        && !c.is_flex()
+        && !c.is_grid()
+        && !c.bfc_root()
+        && !c.style.breaks.0
+        && c.matrix.is_none()
+        && (c.lines.len() > 1 || c.children.iter().any(|k| !k.out_of_flow()))
+}
+
+/// What a box with columns holds, as the pieces that may each go to a column of their own: lines,
+/// and boxes that are not to be cut. Each has its top, its bottom, and whether a column must start at it.
+#[derive(Default)]
+struct Pieces {
+    out: Vec<(f32, f32, bool)>,
+    /// The top edge of the boxes that the next piece is the first thing in: it goes where they go.
+    lead: Option<f32>,
+    forced: bool,
+}
+
+impl Pieces {
+    fn push(&mut self, top: f32, bottom: f32) {
+        let top = self.lead.take().map_or(top, |l| l.min(top));
+        self.out.push((top, bottom, std::mem::take(&mut self.forced)));
+    }
+
+    fn of(&mut self, b: &LBox) {
+        for l in &b.lines {
+            self.push(l.y, l.y + l.h);
+        }
+        for c in &b.children {
+            if c.out_of_flow() {
+                continue;
+            }
+            let (top, bottom) = (c.y - c.p[0] - c.b[0], c.y + c.h + c.p[2] + c.b[2]);
+            self.forced |= c.style.breaks.1;
+            let mark = self.out.len();
+            if breakable(c) {
+                self.lead = Some(self.lead.map_or(top, |l| l.min(top)));
+                self.of(c);
+            }
+            if self.out.len() > mark {
+                let last = self.out.last_mut().unwrap();
+                last.1 = last.1.max(bottom);
+            } else {
+                self.push(top, bottom);
+            }
+            self.forced |= c.style.breaks.2;
+        }
+    }
+}
+
+/// Where each column starts in content laid out as one long column, if none is to be taller than `tall`.
+fn column_starts(pieces: &[(f32, f32, bool)], top: f32, tall: f32) -> Vec<f32> {
+    let mut starts = vec![top];
+    for (i, &(t, b, forced)) in pieces.iter().enumerate() {
+        let from = *starts.last().unwrap();
+        if i > 0 && t > from + 0.01 && (forced || b - from > tall + 0.01) {
+            starts.push(t);
+        }
+    }
+    starts
+}
+
+fn column_of(starts: &[f32], y: f32) -> usize {
+    starts.partition_point(|s| *s <= y + 0.01).max(1) - 1
+}
+
+/// Move what is in a box, laid out as one long column, to the columns it falls in.
+fn to_columns(b: &mut LBox, starts: &[f32], top: f32, step: f32) {
+    let to = |y: f32| {
+        let k = column_of(starts, y);
+        (k as f32 * step, top - starts[k], starts.get(k + 1).copied())
+    };
+    for l in &mut b.lines {
+        let (dx, dy, _) = to(l.y);
+        l.y += dy;
+        l.baseline += dy;
+        for f in &mut l.frags {
+            f.x += dx;
+            f.y += dy;
+            if let FragKind::Atomic(a) = &mut f.kind {
+                shift(a, dx, dy);
+            }
+        }
+    }
+    for c in &mut b.children {
+        if c.style.is_abs() {
+            let (dx, dy, _) = to(c.static_pos.1);
+            shift(c, dx, dy);
+            continue;
+        }
+        let (dx, dy, end) = to(c.y - c.p[0] - c.b[0]);
+        if c.out_of_flow() || !breakable(c) {
+            shift(c, dx, dy);
+            continue;
+        }
+        to_columns(c, starts, top, step);
+        // The box itself stays with its top edge, and ends where that column does.
+        if let Some(end) = end.filter(|e| c.y + c.h > *e) {
+            c.h = (end - c.y).max(0.0);
+        }
+        c.x += dx;
+        c.y += dy;
+        c.static_pos.0 += dx;
+        c.static_pos.1 += dy;
+        if let Some(bl) = &mut c.baseline {
+            *bl += dy;
+        }
+    }
+}
+
+/// Flow the content of a box, laid out as one long column `tall`, through its columns, as evenly
+/// as it will go. Answers how tall the columns came out.
+fn flow_columns(b: &mut LBox, (n, wide, gap): (usize, f32, f32), tall: f32, spec_h: Option<f32>) -> f32 {
+    let mut pieces = Pieces::default();
+    pieces.of(b);
+    let pieces = pieces.out;
+    if pieces.is_empty() {
+        return tall;
+    }
+    let top = b.y;
+    let count = |h: f32| column_starts(&pieces, top, h).len();
+    // The least height at which no more columns are needed than there are.
+    let (mut low, mut high) = (tall / n as f32, tall.max(1.0));
+    if count(low) > n {
+        for _ in 0..24 {
+            let mid = (low + high) / 2.0;
+            if count(mid) > n {
+                low = mid;
+            } else {
+                high = mid;
+            }
+        }
+        low = high;
+    }
+    // A box with a height of its own has columns no taller: what is left over goes on to its right.
+    let starts = column_starts(&pieces, top, spec_h.map_or(low, |h| h.min(low)));
+    let used = pieces.iter().map(|&(t, bottom, _)| bottom - starts[column_of(&starts, t)]).fold(0.0, f32::max);
+    to_columns(b, &starts, top, wide + gap);
+    b.rules = (1..starts.len()).map(|k| b.x + k as f32 * (wide + gap) - gap / 2.0).collect();
+    used
 }
 
 /// Move what is in a form control down by half the room that its line leaves.
@@ -1960,6 +2165,11 @@ impl<'a> Lay<'a> {
                 }
                 other => other,
             };
+            // Content in columns is laid out as one column first, as wide as each will be.
+            let cols = if b.is_flex() || b.is_grid() { None } else { columns(&st, w) };
+            if let Some((_, wide, _)) = cols {
+                b.w = wide;
+            }
             let content_h = if b.is_flex() {
                 self.layout_flex(b, spec_h, cb_h)
             } else if b.is_grid() {
@@ -1972,6 +2182,10 @@ impl<'a> Lay<'a> {
             let mut h = content_h;
             if root && own.any() {
                 h = h.max(own.bottom() - b.y);
+            }
+            if let Some(cols) = cols {
+                b.w = w;
+                h = flow_columns(b, cols, h, spec_h);
             }
             b.h = spec_h.unwrap_or(h.max(0.0));
             tall = h;

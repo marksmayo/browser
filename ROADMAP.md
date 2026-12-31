@@ -119,7 +119,11 @@ password-manager content script) plus per-API unit tests.
 - Done: transitions, `@keyframes` and `element.animate()`. Left: transitions of custom properties,
   `@starting-style`, `animation-composition`, scroll-driven animations, `getAnimations()` for CSS
   animations, and `getComputedStyle` part way through one (it gives the end state).
-- Multi-column layout, `overflow: scroll` with real scrolling boxes.
+- Done: multi-column layout (`columns`, `column-count`, `column-width`, the gap and the rule between,
+  columns of even height, `column-span: all`, `break-inside: avoid`, breaks asked for before and after).
+  Left: a box cut between two columns has its border and background in the first only;
+  `column-fill`, `widows` and `orphans`; a spanning box deeper than a child.
+- `overflow: scroll` with real scrolling boxes.
 - Done: `@media` rules, `media` attributes and `matchMedia` follow the window as its size changes.
   Left: conditions on `@import`, and fonts and keyframes inside `@media`, are settled when the sheet is
   read; print styles.
