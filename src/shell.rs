@@ -926,6 +926,8 @@ impl App {
                     self.open_at(menu::context(&st, spot.editable.field), at, true);
                 }
             }
+            // A tab's page is in no frame.
+            Note::Up(_) => {}
             Note::KeyUnhandled(name) => {
                 if active {
                     let page = vh * 0.9;

@@ -88,6 +88,8 @@ impl Referrer {
 pub struct Net {
     /// The page the requests are made for. `None` while fetching a page itself.
     pub page: Option<Url>,
+    /// The outermost page, if the requests are made for a page in a frame of another origin.
+    pub top: Option<Url>,
     /// How much of the page's address the servers asked are told.
     pub refer: Referrer,
     /// Ask servers again even for what the cache holds: the user reloaded.
@@ -444,7 +446,7 @@ impl Net {
         let (mut url, mut method, mut body) = (url.clone(), method.to_string(), ask.body);
         for _ in 0..20 {
             // What a secure page brings in comes securely too, and some sites insist on it.
-            if url.scheme() == "http" && !matches!(url.host_str(), Some("localhost" | "127.0.0.1" | "[::1]")) && (self.page.as_ref().is_some_and(|p| p.scheme() == "https") || crate::cookies::https_only(&url)) {
+            if url.scheme() == "http" && !matches!(url.host_str(), Some("localhost" | "127.0.0.1" | "[::1]")) && (self.page.as_ref().or(self.top.as_ref()).is_some_and(|p| p.scheme() == "https") || crate::cookies::https_only(&url)) {
                 let _ = url.set_scheme("https");
             }
             if !ask.document && crate::trackers::refused(self.page.as_ref(), &url) {
@@ -483,6 +485,8 @@ impl Net {
     fn once_unseen(&mut self, url: &Url, method: &str, body: Option<&[u8]>, ask: &Ask, watch: &mut Option<crate::devtools::Watch>) -> Result<Resource, String> {
         let bare = ask.bare || ask.home.is_some_and(|h| h.origin() != url.origin());
         let cross = self.page.as_ref().or(self.sender.as_ref()).is_some_and(|p| matches!(p.scheme(), "http" | "https") && !crate::cookies::same_site(p, url));
+        // In a frame of another site's page, every request is one that another site's page makes.
+        let cross = cross || self.top.as_ref().is_some_and(|t| !crate::cookies::same_site(t, url));
         let cacheable = method == "GET" && body.is_none() && !ask.headers.iter().any(|h| !harmless(h) || h.0.eq_ignore_ascii_case("range"));
         let key = format!("{} {} {}", self.page.as_ref().map(crate::cookies::site).unwrap_or_default(), if bare { "-" } else { "" }.to_string() + ask.origin.unwrap_or(""), url);
         let mut known = if cacheable { crate::cache::get(&key) } else { None };
@@ -516,7 +520,7 @@ impl Net {
             req = req.set("Referer", &from);
         }
         if !bare {
-            let cookies = crate::cookies::header(url, cross, ask.document && method == "GET");
+            let cookies = crate::cookies::header(url, cross, ask.document && method == "GET" && self.top.is_none());
             if !cookies.is_empty() {
                 req = req.set("Cookie", &cookies);
             }

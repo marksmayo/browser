@@ -4,7 +4,7 @@
   const native = new Set(Object.getOwnPropertyNames(g));
   const N = {};
   for (const k of ['type', 'name', 'parent', 'children', 'data', 'setData', 'text', 'getAttr', 'setAttr', 'removeAttr', 'attrNames',
-    'intact', 'formValue', 'states', 'create', 'insert', 'remove', 'clone', 'parse', 'serialize', 'query', 'matches', 'log', 'now', 'env', 'resolve', 'fetch', 'computed', 'loadDoc', 'checked', 'setChecked', 'doctype', 'ns', 'parseDoc', 'setSheet', 'navigate', 'keep', 'scrollTo', 'extGet', 'extSet', 'value', 'setValue', 'resetValue', 'validity', 'custom', 'setCustom', 'rect', 'urlParse', 'random', 'digest', 'storeGet', 'storeSet', 'setUrl', 'historyGo', 'media', 'cssSupports', 'activation', 'submit', 'focus', 'selection', 'setSelection', 'selected', 'select', 'animate', 'send', 'arrived', 'busy', 'csp', 'cspTake', 'image', 'settleImages', 'module', 'socket', 'listen', 'say', 'cookies', 'setCookie', 'cv', 'cvs', 'cvDraw', 'cvPattern', 'cvRead', 'cvWrite', 'cvEncode', 'cvDecode', 'world', 'runIn', 'dropDoc', 'importMap', 'attachShadow', 'shadow', 'host', 'up', 'top', 'tpl', 'assigned', 'slotOf', 'allUnder', 'adopt', 'shadowed', 'textRects', 'utf8', 'fromUtf8', 'bytes', 'byteString', 'base64', 'unbase64', 'holds', 'pack', 'worker', 'tellWorker', 'endWorker', 'workerPost', 'workerError', 'workerClose', 'portPair', 'portHere', 'portLeaves', 'portSay', 'blobPut', 'blobGet', 'blobDrop', 'jobs', 'rest', 'dbOrigin', 'dbLock', 'dbClose', 'dbVersion', 'dbOthers', 'dbConnect', 'dbDestroy', 'dbList', 'dbSchema', 'dbBegin', 'dbReady', 'dbEnd', 'dbChange', 'dbNext', 'dbBump', 'dbPut', 'dbEntry', 'dbDelete', 'dbCount', 'dbWalk']) {
+    'intact', 'formValue', 'states', 'create', 'insert', 'remove', 'clone', 'parse', 'serialize', 'query', 'matches', 'log', 'now', 'env', 'resolve', 'fetch', 'computed', 'loadDoc', 'farOpen', 'farClose', 'farGo', 'farPost', 'farNews', 'farUp', 'checked', 'setChecked', 'doctype', 'ns', 'parseDoc', 'setSheet', 'navigate', 'keep', 'scrollTo', 'extGet', 'extSet', 'value', 'setValue', 'resetValue', 'validity', 'custom', 'setCustom', 'rect', 'urlParse', 'random', 'digest', 'storeGet', 'storeSet', 'setUrl', 'historyGo', 'media', 'cssSupports', 'activation', 'submit', 'focus', 'selection', 'setSelection', 'selected', 'select', 'animate', 'send', 'arrived', 'busy', 'csp', 'cspTake', 'image', 'settleImages', 'module', 'socket', 'listen', 'say', 'cookies', 'setCookie', 'cv', 'cvs', 'cvDraw', 'cvPattern', 'cvRead', 'cvWrite', 'cvEncode', 'cvDecode', 'world', 'runIn', 'dropDoc', 'importMap', 'attachShadow', 'shadow', 'host', 'up', 'top', 'tpl', 'assigned', 'slotOf', 'allUnder', 'adopt', 'shadowed', 'textRects', 'utf8', 'fromUtf8', 'bytes', 'byteString', 'base64', 'unbase64', 'holds', 'pack', 'worker', 'tellWorker', 'endWorker', 'workerPost', 'workerError', 'workerClose', 'portPair', 'portHere', 'portLeaves', 'portSay', 'blobPut', 'blobGet', 'blobDrop', 'jobs', 'rest', 'dbOrigin', 'dbLock', 'dbClose', 'dbVersion', 'dbOthers', 'dbConnect', 'dbDestroy', 'dbList', 'dbSchema', 'dbBegin', 'dbReady', 'dbEnd', 'dbChange', 'dbNext', 'dbBump', 'dbPut', 'dbEntry', 'dbDelete', 'dbCount', 'dbWalk']) {
     N[k] = g['__' + k];
     try { delete g['__' + k]; } catch (e) { /* stays as a harmless global */ }
   }
@@ -455,6 +455,7 @@
   function removing(id) {
     for (const it of iterators) it._removing(id);
     if (frameDocs.size) for (const doc of [...frameDocs.values()]) { const el = doc._frame; if (el[ID] === id || inside(id, el[ID])) unloadFrame(el); }
+    if (farEls.size) for (const el of [...farEls]) if (el[ID] === id || inside(id, el[ID])) unloadFrame(el);
     if (!ranges.length) return;
     const node = wrap(id), parent = wrap(N.parent(id)), i = N.children(parent[ID]).indexOf(id);
     for (const r of ranges) {
@@ -494,12 +495,15 @@
       if (!el.isConnected) return;
       const doc = frameDocument(el);
       if (doc) whenRead(doc, () => { if (el._cdoc === doc) dispatch(el, new Event('load')); });
+      // The page of another origin says when it is there.
+      else if (farEls.has(el)) return;
       else if (el.localName === 'iframe') dispatch(el, new Event('load'));
     }, 0, [], false);
   }
   function unloadFrame(el) {
     const doc = el._cdoc;
     delete el._cdoc; delete el._ran;
+    if (farEls.delete(el)) { N.farClose(el[ID]); delete el._farLoad; }
     if (!doc) return;
     const view = doc._view;
     if (view) for (let i = timers.length - 1; i >= 0; i--) if (timers[i].view === view) timers.splice(i, 1);
@@ -507,8 +511,131 @@
     registries.delete(doc[ID]);
     N.dropDoc(doc[ID]);
     for (const inner of [...frameDocs.values()]) if (inside(doc[ID], inner._frame[ID])) unloadFrame(inner._frame);
+    for (const inner of [...farEls]) if (inside(doc[ID], inner[ID])) unloadFrame(inner);
   }
   function whenRead(doc, then) { if (doc._waiting) doc._waiting.push(then); else then(); }
+  // ---------------------------------------------------------------- frames of other origins
+  // The document in such a frame is a page of its own, with its own tree and scripts on its own thread
+  // (apart.rs): nothing of it is here. Scripts on either side see of the other what any origin may see
+  // of another: a window that can be sent a message, and sent elsewhere, and nothing more.
+  const farEls = new Set();
+  // The parts of the platform that have files of their own, once they are read.
+  let shared = null;
+  const denied = () => fail('SecurityError', 'Blocked a frame from accessing a cross-origin frame');
+  // A window of another origin, seen from outside. `say` sends it a message and `go` sends it elsewhere;
+  // `around` knows the windows that hold it.
+  function outsideView(say, go, around) {
+    const place = new Proxy(Object.create(null), {
+      get(t, k) { if (k === 'replace') return (u) => { go(String(u)); }; return typeof k === 'symbol' || k === 'then' ? undefined : denied(); },
+      set(t, k, v) { if (k !== 'href') denied(); go(String(v)); return true; },
+      has() { return false; }, ownKeys() { return []; }, getOwnPropertyDescriptor() { return undefined; },
+      defineProperty() { return denied(); }, deleteProperty() { return denied(); }, getPrototypeOf() { return null; }, setPrototypeOf() { return denied(); },
+    });
+    const own = {
+      length: 0, opener: null,
+      postMessage(data, origin, moved) {
+        if (!arguments.length) throw new TypeError('postMessage needs a message');
+        if (typeof origin === 'object' && origin !== null) { moved = origin.transfer; origin = origin.targetOrigin; }
+        say(data, farTarget(origin), moved);
+      },
+      focus() {}, blur() {}, close() {},
+    };
+    const view = new Proxy(Object.create(null), {
+      get(t, k) {
+        if (k === 'window' || k === 'self' || k === 'frames') return view;
+        if (k === 'location') return place;
+        if (k === 'parent') return around.parent();
+        if (k === 'top') return around.top();
+        if (k === 'closed') return around.closed();
+        if (Object.prototype.hasOwnProperty.call(own, k)) return own[k];
+        return typeof k === 'symbol' || k === 'then' ? undefined : denied();
+      },
+      set(t, k, v) { if (k !== 'location') denied(); go(String(v)); return true; },
+      has() { return false; }, ownKeys() { return []; }, getOwnPropertyDescriptor() { return undefined; },
+      defineProperty() { return denied(); }, deleteProperty() { return denied(); }, getPrototypeOf() { return null; }, setPrototypeOf() { return denied(); },
+    });
+    return view;
+  }
+  // The origin a message is meant for: any, the sender's own, or the one of an address.
+  function farTarget(origin) {
+    if (origin === '*') return '*';
+    if (origin === undefined || origin === '/') return N.urlParse(N.env('url'))[9];
+    const p = N.urlParse(String(origin), null);
+    if (p === null) fail('SyntaxError', 'Invalid target origin');
+    return p[9];
+  }
+  // A message leaves as a copy: text, and the bytes of what it holds.
+  function farSay(send, data, target, moved) {
+    const p = shared.pack(data, moved === undefined || moved === null ? [] : Array.from(moved));
+    send(target, ...p);
+    if (p.after) p.after();
+  }
+  // May an <object> show a document from there? Not if it says, or its address does, that it holds a picture.
+  const farFits = (el, to) => el.localName !== 'object' || (/^(text\/html)?$/i.test((el.getAttribute('type') || '').trim()) && !/\.(png|jpe?g|gif|webp|svg|bmp|ico|avif)([?#]|$)/i.test(to));
+  function farOpen(el, to) {
+    // Of what `sandbox` asks, this much is done: a frame that may not run scripts as the origin it is of
+    // stays empty, and one that may is held to what it says of sending the page elsewhere.
+    const box = el.localName === 'iframe' ? el.getAttribute('sandbox') : null, may = box === null ? [] : lower(box).split(/\s+/);
+    if (box !== null && !(may.includes('allow-scripts') && may.includes('allow-same-origin'))) return;
+    const away = box === null ? '' : may.includes('allow-top-navigation') ? 'free' : may.includes('allow-top-navigation-by-user-activation') ? 'acted' : 'never';
+    if (farEls.has(el) || !shown(el) || !farFits(el, to) || !N.farOpen(el[ID], to, away)) return;
+    farEls.add(el);
+    // Those waiting for the page to be there; none once it is.
+    def(el, '_farLoad', []);
+  }
+  function farGo(el, to) {
+    if (farEls.has(el) && N.farGo(el[ID], to) && !el._farLoad) def(el, '_farLoad', []);
+  }
+  function farView(el) {
+    if (!el._far) {
+      def(el, '_far', outsideView(
+        (data, target, moved) => { if (farEls.has(el)) farSay((...a) => N.farPost(el[ID], ...a), data, target, moved); },
+        (to) => { const p = N.urlParse(to, document.baseURI); if (p === null) fail('SyntaxError', 'Invalid URL'); farGo(el, p[0]); },
+        { parent: () => viewOf(el.ownerDocument) || g, top: () => g.top, closed: () => !farEls.has(el) }));
+    }
+    return el._far;
+  }
+  // Take in one thing the pages in the frames have to tell; answers whether there was any.
+  function farTake() {
+    const got = N.farNews();
+    if (got === null) return false;
+    const el = wrap(got[1]);
+    if (!farEls.has(el)) return true;
+    if (got[0] === 'load') {
+      const waiting = el._farLoad;
+      def(el, '_farLoad', null);
+      if (waiting && waiting.length) for (const f of waiting) { try { f(); } catch (e) { report(e); } } else dispatch(el, new Event('load'));
+      return true;
+    }
+    let data, ports;
+    try { [data, ports] = shared.unpack(got[2], got[3]); } catch (e) { return true; }
+    // One meant for the outermost page that came through another has no window here to answer to.
+    dispatch(got[5] ? g : viewOf(el.ownerDocument) || g, new MessageEvent('message', { data, origin: got[4], source: got[6] ? null : farView(el), ports }));
+    return true;
+  }
+  // The page is itself in a frame of another origin: the windows around it, seen from here.
+  const farAbove = (() => {
+    const list = N.env('framed');
+    if (!list) return null;
+    const origins = JSON.parse(list), views = {};
+    const up = (top) => outsideView(
+      (data, target, moved) => farSay((t, ...p) => N.farUp('post', t, top, ...p), data, target, moved),
+      (to) => { const p = N.urlParse(to, document.baseURI); if (p === null) fail('SyntaxError', 'Invalid URL'); farAway(p[0], top); },
+      { parent: () => views.top, top: () => views.top, closed: () => false });
+    views.top = up(true);
+    views.parent = origins.length === 1 ? views.top : up(false);
+    return { origins, parent: views.parent, top: views.top };
+  })();
+  // Send the page around this one elsewhere, or the outermost: only one of its own origin may, or one the user has just acted on.
+  function farAway(to, top) {
+    if (!N.farUp('go', to, top)) console.error('Refused to send the page around this frame to ' + to + ': the frame is of another origin, and the user has not just acted on it');
+  }
+  g.__farMessage = function (text, buffers, origin) {
+    if (!farAbove) return;
+    let data, ports;
+    try { [data, ports] = shared.unpack(text, buffers); } catch (e) { return; }
+    dispatch(g, new MessageEvent('message', { data, origin, source: farAbove.parent, ports }));
+  };
   // An attribute changed: a frame whose address changes after it has loaded loads again.
   function attrChanged(el, attr) {
     const tag = N.name(el[ID]);
@@ -1418,7 +1545,7 @@
   Object.defineProperty(ifaces.HTMLScriptElement.prototype, 'text', { get() { return this.textContent; }, set(v) { this.textContent = v; }, configurable: true });
   Object.defineProperty(ifaces.HTMLTitleElement.prototype, 'text', { get() { return this.textContent; }, set(v) { this.textContent = v; }, configurable: true });
   for (const c of ['HTMLIFrameElement', 'HTMLObjectElement']) {
-    own(c, { contentDocument() { return this.localName === 'iframe' && !this.isConnected ? null : frameDocument(this); }, contentWindow() { if (!this.isConnected && this.localName === 'iframe') return null; const d = frameDocument(this); if (d) return viewOf(d); if (!this._far) { const w = { parent: g, top: g, closed: false, length: 0, postMessage() {}, focus() {}, blur() {}, close() {} }; w.self = w.window = w.frames = w; def(this, '_far', w); } return this._far; } },
+    own(c, { contentDocument() { return this.localName === 'iframe' && !this.isConnected ? null : frameDocument(this); }, contentWindow() { if (!this.isConnected && this.localName === 'iframe') return null; const d = frameDocument(this); return d ? viewOf(d) : farView(this); } },
       { getSVGDocument() { return frameDocument(this); } });
   }
   const INPUT_TYPES = 'hidden text search tel url email password date month week time datetime-local number range color checkbox radio file submit image reset button'.split(' ');
@@ -2482,8 +2609,11 @@
       if (el.localName === 'object' && src === null) { def(el, '_cdoc', null); return null; }
       // What is of another origin stays out of reach.
       const at = src ? N.urlParse(src, el.baseURI) : null;
-      if (at !== null && /^https?:$/.test(at[1]) && at[9] !== N.urlParse(N.env('url'))[9]) { def(el, '_cdoc', null); return null; }
+      // It is shown, as a page of its own.
+      if (at !== null && /^https?:$/.test(at[1]) && at[9] !== N.urlParse(N.env('url'))[9]) { def(el, '_cdoc', null); farOpen(el, at[0]); return null; }
       const loaded = N.loadDoc(src || '', el[ID]);
+      // So is what the page's own origin sends on to another.
+      if (loaded[1] === 'far') { N.dropDoc(loaded[0]); def(el, '_cdoc', null); farOpen(el, at[0]); return null; }
       const doc = wrap(loaded[0]);
       // The document may have come with a policy of its own.
       if (!cspOn && N.csp('on', '', null, 0, 0)) cspOn = true;
@@ -2514,7 +2644,7 @@
     };
     const parent = viewOf(el.ownerDocument) || g;
     const own = {
-      window: view, self: view, frames: view, document: doc, parent, top: g, frameElement: el, name: el.getAttribute('name') || '', length: 0, closed: false,
+      window: view, self: view, frames: view, document: doc, parent, top: g.top, frameElement: el, name: el.getAttribute('name') || '', length: 0, closed: false,
       history: frameHistory(doc, view),
       setTimeout(fn, ms, ...args) { return timer(fn, ms, args, false); },
       setInterval(fn, ms, ...args) { return timer(fn, ms, args, true); },
@@ -2841,8 +2971,11 @@
   const clearTimer = (id) => { const i = timers.findIndex((t) => t.id === id); if (i >= 0) timers.splice(i, 1); };
   // What has arrived from the network, waiting for it if asked to.
   function arrive(wait) {
+    if (farTake()) return true;
     const got = N.arrived(wait);
     if (got === null) return false;
+    // A frame of another origin has something to tell.
+    if (got === 0) { farTake(); return true; }
     if (got === true) { checkImages(); return true; }
     if (got.length === 4) { if (hear) try { hear(...got); } catch (e) { report(e); } return true; }
     if (got.length === 5) { const s = sockets.get(got[0]); if (s) try { s._heard(got); } catch (e) { report(e); } return true; }
@@ -2963,6 +3096,10 @@
     let into = !to || /^_self$/i.test(to) ? own : null;
     if (/^_parent$/i.test(to) && own) { const p = own._frame.ownerDocument; into = frameDocs.has(p[ID]) ? p : null; }
     else if (to && to[0] !== '_') into = [...frameDocs.values()].find((d) => d._frame.getAttribute('name') === to) || null;
+    // A frame of another origin is sent there by name too; and from inside one, the pages around it are.
+    const far = !into && to && to[0] !== '_' ? [...farEls].find((f) => f.getAttribute('name') === to) : undefined;
+    if (far) { farGo(far, a.href); return; }
+    if (farAbove && (/^_top$/i.test(to) || (/^_parent$/i.test(to) && !own))) { farAway(a.href, /^_top$/i.test(to)); return; }
     if (into) frameGo(into, viewOf(into), a.href); else goTo(a.href);
   }
   // What a click on an element does once its events have had their say.
@@ -3186,7 +3323,7 @@
       left++;
       try {
         const d = frameDocument(el), told = () => { if (d || el.localName === 'iframe') dispatch(el, new Event('load')); one(); };
-        if (d) whenRead(d, told); else told();
+        if (d) whenRead(d, told); else if (farEls.has(el) && el._farLoad) el._farLoad.push(told); else told();
       } catch (e) { report(e); one(); }
     }
     one();
@@ -3196,6 +3333,7 @@
   const loc = urlParts(href);
   const location = Object.assign({}, loc, { assign(u) { goTo(String(u)); }, replace(u) { goTo(String(u), true); }, reload() { N.navigate(href); }, toString() { return href; } });
   Object.defineProperty(location, 'href', { get() { return href; }, set(u) { goTo(String(u)); }, enumerable: true, configurable: true });
+  location.ancestorOrigins = Object.assign(farAbove ? farAbove.origins.slice() : [], { item(i) { return i in this ? this[i] : null; }, contains(o) { return this.includes(o); } });
   // ---------------------------------------------------------------- MutationObserver
   const observers = new Set();
   let delivering = false;
@@ -4689,7 +4827,7 @@
     forward() { this.go(1); },
   };
   const win = {
-    window: g, self: g, top: g, parent: g, frames: g, document, location, console,
+    window: g, self: g, top: farAbove ? farAbove.top : g, parent: farAbove ? farAbove.parent : g, frames: g, document, location, console,
     navigator: { userAgent: N.env('agent'), appName: 'Netscape', appCodeName: 'Mozilla', appVersion: N.env('agent').slice(8), product: 'Gecko',
       platform: '', vendor: '', language: 'en-US', languages: ['en-US', 'en'], onLine: true, cookieEnabled: true, javaEnabled() { return false; } },
     screen: { width: N.env('width'), height: N.env('height'), availWidth: N.env('width'), availHeight: N.env('height'), colorDepth: 24, pixelDepth: 24 },
@@ -5460,7 +5598,7 @@
   }
   nameWindow(g, document);
   // For the parts of the platform that have files of their own.
-  g.__inner = { N, def, addTimer, dispatch, handlerProp, EventTarget, Event, MessageEvent, ErrorEvent, MessagePort, Blob, File, fail, transfer, decodeText,
+  g.__inner = shared = { N, def, addTimer, dispatch, handlerProp, EventTarget, Event, MessageEvent, ErrorEvent, MessagePort, Blob, File, fail, transfer, decodeText,
     expose(k, v) { def(g, k, v); platform.push([k, Object.getOwnPropertyDescriptor(g, k)]); },
     heard(f) { hear = f; }, after(f) { ended = f; }, reported(f) { passOn = f; },
     resolve(u) { const p = N.urlParse(u, document.baseURI); return p === null ? null : p[0]; } };
