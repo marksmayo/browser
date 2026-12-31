@@ -170,6 +170,11 @@ impl Look {
         self.has(EMOJI, "unicode")
     }
 
+    /// Is it said at all how such characters show?
+    pub fn sorts(&self) -> bool {
+        self.sets[EMOJI] != 0
+    }
+
     /// The features to be on and off. `spaced`: the letters are set apart, so that none of them join
     /// that do not have to (CSS Text 3, 8.2). `own`: what the rule of the font says, which counts
     /// before what is usual, and after what the element says (CSS Fonts 4, 7.2).

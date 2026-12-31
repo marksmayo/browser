@@ -1,8 +1,8 @@
 //! What a font does to a run of its glyphs: other shapes for some, one for several, and closer or
 //! wider places for pairs (the OpenType tables GSUB and GPOS, and Apple's `morx`).
 //!
-//! The marks of scripts that stack them (`mark`, `mkmk`, `curs`) are not placed here, and glyphs
-//! stay in the order they are written.
+//! Marks (`mark`, `mkmk`) are placed for emoji only, those of scripts that stack them are not (`curs`
+//! neither), and glyphs stay in the order they are written.
 
 use ttf_parser::gpos::{Anchor, PairAdjustment, PositioningSubtable, SingleAdjustment, ValueRecord};
 use ttf_parser::gsub::{SingleSubstitution, SubstitutionSubtable};

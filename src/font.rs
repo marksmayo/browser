@@ -922,7 +922,7 @@ impl Fonts {
             return hit;
         }
         let hit = self.find_slow(stack, ch);
-        let joins = crate::emoji::joins(ch) || crate::emoji::picture(ch) || (self.stacks[stack].look.emoji() == Some(true) && crate::emoji::able(ch)) || {
+        let joins = crate::emoji::joins(ch) || crate::emoji::picture(ch) || (self.stacks[stack].look.sorts() && crate::emoji::able(ch)) || {
             // The features that are on without being asked for matter to few scripts.
             let of = script(ch).unwrap_or(LATIN);
             hit.1 != 0 && (of < EASTERN || (of == EASTERN && *self.stacks[stack].look != *self.plain)) && {
@@ -1244,6 +1244,7 @@ impl Fonts {
         let chars: Vec<char> = word.chars().collect();
         let ascii = word.is_ascii();
         let (look, by_kind) = (self.stacks[stack].look.emoji(), self.stacks[stack].look.by_kind());
+        let sorts = self.stacks[stack].look.sorts();
         let mut out: Vec<Step> = Vec::new();
         let mut at = 0;
         while at < chars.len() {
@@ -1254,7 +1255,7 @@ impl Fonts {
                     at += n;
                     continue;
                 }
-            } else if chars[at..at + n].iter().any(|c| matches!(*c, AS_TEXT | '\u{20E3}')) {
+            } else if chars[at..at + n].iter().any(|c| matches!(*c, AS_TEXT | '\u{20E3}')) || (sorts && !chars[at].is_ascii() && crate::emoji::able(chars[at])) {
                 if let Some(f) = self.text_face(stack, &chars[at..at + n]) {
                     self.picture(stack, f, &chars[at..at + n], &mut out);
                     at += n;
@@ -2018,6 +2019,27 @@ pub(crate) mod tests {
         assert_eq!((out.len(), pics.len(), pics[0].at), (1, 1, (15.0, 20.0)));
         let (img, m) = fonts.pic(&pics[0], 2.0, green).unwrap();
         assert_eq!((img.w, img.h, m.apply((0.0, 0.0))), (18, 14, (15.5, 13.0)));
+    }
+
+    #[test]
+    fn a_page_says_whether_signs_are_in_colour_or_not() {
+        use crate::fontkit::{colr0, cpal, font};
+        let (sign, face) = ('\u{2139}', '\u{1F600}');
+        let mut fonts = Fonts::new();
+        fonts.set_web(vec![rule("plain", (400, 400), false, &[], "p"), rule("colour", (400, 400), false, &[], "c")]);
+        fonts.remember("p".into(), Some(font(&[' ', sign, face], 0, |_| 1000, &[])));
+        fonts.remember("c".into(), Some(font(&[' ', sign, face], 0, |_| 500, &[(b"CPAL", cpal(&[[255, 0, 0, 255]])), (b"COLR", colr0(2, &[(2, 0)]))])));
+        fonts.provide(0, Some("p".into()));
+        fonts.provide(1, Some("c".into()));
+        // How wide it is tells which font it is from. The colour font has only the sign in colour.
+        let mut of = |families: [&str; 2], css: &str, c: char| {
+            let s = fonts.resolve_as(&names(&families), 400, false, &look(css), false);
+            fonts.measure(s, 1.0, &c.to_string())
+        };
+        for (css, first) in [("normal", 0.5), ("text", 1.0), ("emoji", 0.5), ("unicode", 1.0)] {
+            assert_eq!(of(["colour", "plain"], css, sign), first, "{css}");
+        }
+        assert_eq!((of(["plain", "colour"], "normal", sign), of(["plain", "colour"], "emoji", sign)), (1.0, 0.5));
     }
 
     #[test]
