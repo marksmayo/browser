@@ -724,7 +724,7 @@ impl Page {
                     // Typing goes to the next option that begins so.
                     let at = p.at.map_or(0, |a| a + 1);
                     let n = p.items.len();
-                    let begins = |i: &usize| p.items[*i].2 && !name.is_empty() && p.items[*i].0.to_lowercase().starts_with(&name.to_lowercase());
+                    let begins = |i: &usize| p.items[*i].2 && !name.is_empty() && p.items[*i].0.trim_start().to_lowercase().starts_with(&name.to_lowercase());
                     if let Some(i) = (0..n).map(|k| (at + k) % n).find(begins) {
                         p.at = Some(i);
                         p.first = p.first.min(i).max((i + 1).saturating_sub(p.rows));
@@ -770,7 +770,9 @@ impl Page {
                 true
             }
             ("select", "ArrowDown" | "ArrowUp" | "Home" | "End") => {
-                let able: Vec<NodeId> = forms::options(&self.dom, n).into_iter().filter(|&o| self.dom.element(o).is_some_and(|e| e.attr("disabled").is_none())).collect();
+                // The choices an open list would offer: not those switched off, by themselves or with their group, nor those hidden.
+                let off = |o: NodeId| self.dom.nodes[o].parent.filter(|&p| self.dom.tag(p) == "optgroup").and_then(|g| self.dom.element(g)).is_some_and(|g| g.attr("disabled").is_some());
+                let able: Vec<NodeId> = forms::options(&self.dom, n).into_iter().filter(|&o| self.dom.element(o).is_some_and(|e| e.attr("disabled").is_none() && e.attr("hidden").is_none()) && !off(o)).collect();
                 let at = forms::chosen(&self.dom, n).and_then(|c| able.iter().position(|&o| o == c));
                 let last = able.len().saturating_sub(1);
                 let to = match name {
