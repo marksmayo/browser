@@ -708,7 +708,10 @@ impl Vm {
     /// As for `push_frame`: `at` is a place on the stack of this machine where `func`, a function
     /// written in JavaScript of which `c` is the closure, `this` and `n` arguments lie. The frame is
     /// written past the length of `frames`, which has room for `DEPTH` of them and more.
-    #[inline(always)]
+    ///
+    /// Not part of the loop of the interpreter: there it took registers of the processor from
+    /// the instructions that do arithmetic, which then ran slower than the calls ran faster.
+    #[inline(never)]
     pub unsafe fn quick_frame(&mut self, func: Gc<Obj>, c: &Closure, at: *mut Value, n: usize, ret: R) -> Option<&'static Body> {
         unsafe {
             let code: &'static Code = &*Rc::as_ptr(&c.code);
