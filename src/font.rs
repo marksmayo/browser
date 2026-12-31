@@ -774,3 +774,284 @@ fn system_fonts() -> fontdb::Database {
     db.load_system_fonts();
     db
 }
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use super::*;
+    use crate::map::HashSet;
+
+    /// A font file this machine has: the one plain serif text is set in.
+    pub(crate) fn a_font_file() -> PathBuf {
+        let mut fonts = Fonts::new();
+        let stack = fonts.resolve(&["serif".to_string()], 400, false);
+        let primary = fonts.stacks[stack].primary;
+        fonts.by_path.iter().find(|&(_, &face)| face == primary).expect("a serif font that is a file").0.0.clone()
+    }
+
+    fn rule(family: &str, weight: (u16, u16), italic: bool, ranges: &[(u32, u32)], url: &str) -> FontRule {
+        FontRule { family: family.into(), sources: vec![Source::Url(url.into())], weight, italic, ranges: ranges.into() }
+    }
+
+    fn names(list: &[&str]) -> Vec<String> {
+        list.iter().map(|s| s.to_string()).collect()
+    }
+
+    /// CSS Fonts 4, 5.2: the weight asked for, or else the nearest in an order that depends on it.
+    #[test]
+    fn the_face_nearest_in_weight_is_chosen_as_css_orders_them() {
+        let mut fonts = Fonts::new();
+        fonts.set_web(vec![
+            rule("f", (300, 300), false, &[], "f300"),
+            rule("f", (500, 500), false, &[], "f500"),
+            rule("f", (600, 600), false, &[], "f600"),
+            rule("f", (900, 900), false, &[], "f900"),
+            rule("g", (300, 300), false, &[], "g300"),
+            rule("g", (600, 600), false, &[], "g600"),
+            rule("h", (400, 400), false, &[], "h400"),
+            rule("h", (700, 700), false, &[], "h700"),
+            rule("v", (300, 300), false, &[], "v300"),
+            rule("v", (350, 800), false, &[], "v350-800"),
+        ]);
+        let chosen = |family: &str, weight: u16| -> Vec<String> {
+            fonts.web_matches(family, weight, false).into_iter().map(|i| match &fonts.web[i].rule.sources[0] {
+                Source::Url(u) => u.clone(),
+                Source::Local(n) => n.clone(),
+            }).collect()
+        };
+        // From 400 to 500: upwards as far as 500 first, then downwards, then upwards beyond.
+        assert_eq!(chosen("f", 400), ["f500"]);
+        assert_eq!(chosen("f", 450), ["f500"]);
+        assert_eq!(chosen("f", 500), ["f500"]);
+        assert_eq!(chosen("g", 400), ["g300"]);
+        assert_eq!(chosen("g", 500), ["g300"]);
+        assert_eq!(chosen("h", 500), ["h400"]);
+        assert_eq!(chosen("h", 450), ["h400"]);
+        // Below 400: downwards first, then upwards.
+        assert_eq!(chosen("f", 350), ["f300"]);
+        assert_eq!(chosen("f", 200), ["f300"]);
+        assert_eq!(chosen("h", 100), ["h400"]);
+        // Above 500: upwards first, then downwards.
+        assert_eq!(chosen("f", 550), ["f600"]);
+        assert_eq!(chosen("f", 700), ["f900"]);
+        assert_eq!(chosen("f", 1000), ["f900"]);
+        assert_eq!(chosen("h", 600), ["h700"]);
+        assert_eq!(chosen("h", 900), ["h700"]);
+        // A face that covers a range of weights has every weight within it.
+        assert_eq!(chosen("v", 400), ["v350-800"]);
+        assert_eq!(chosen("v", 800), ["v350-800"]);
+        assert_eq!(chosen("v", 300), ["v300"]);
+        assert_eq!(chosen("v", 900), ["v350-800"]);
+        assert_eq!(chosen("nothing", 400), [] as [&str; 0]);
+    }
+
+    #[test]
+    fn a_slanted_face_is_chosen_for_slanted_text_where_there_is_one() {
+        let mut fonts = Fonts::new();
+        fonts.set_web(vec![
+            rule("both", (400, 400), false, &[], "upright"),
+            rule("both", (400, 400), true, &[], "italic"),
+            rule("one", (400, 400), false, &[], "only"),
+            rule("parts", (400, 400), false, &[(0, 0xFF)], "latin"),
+            rule("parts", (400, 400), false, &[(0x370, 0x3FF)], "greek"),
+        ]);
+        assert_eq!(fonts.web_matches("both", 400, true), [1]);
+        assert_eq!(fonts.web_matches("both", 400, false), [0]);
+        assert_eq!(fonts.web_matches("one", 400, true), [2], "to be slanted in the drawing");
+        // Faces of one weight that are for different characters are all taken, the last first.
+        assert_eq!(fonts.web_matches("parts", 400, false), [4, 3]);
+    }
+
+    #[test]
+    fn only_faces_whose_characters_are_written_are_needed() {
+        let mut fonts = Fonts::new();
+        fonts.set_web(vec![
+            rule("parts", (400, 400), false, &[(0, 0xFF)], "latin"),
+            rule("parts", (400, 400), false, &[(0x370, 0x3FF)], "greek"),
+            rule("parts", (400, 400), false, &[(0x400, 0x4FF)], "cyrillic"),
+            rule("whole", (400, 400), false, &[], "whole"),
+        ]);
+        let needed = |fonts: &Fonts, families: &[&str], text: &str| {
+            let mut out = Vec::new();
+            fonts.web_needed(&names(families), 400, false, &text.chars().collect::<HashSet<char>>(), &mut out);
+            out.sort();
+            out
+        };
+        assert_eq!(needed(&fonts, &["parts"], ""), [0], "letters and digits are always expected");
+        assert_eq!(needed(&fonts, &["parts"], "\u{3b1}"), [0, 1]);
+        assert_eq!(needed(&fonts, &["parts", "whole"], "\u{416}"), [0, 2, 3]);
+        assert_eq!(needed(&fonts, &["serif"], "\u{3b1}"), [] as [usize; 0]);
+        // What has arrived, and what never will, is not asked for again.
+        fonts.provide(0, None);
+        fonts.remember("whole".into(), None);
+        fonts.provide(3, Some("whole".into()));
+        assert_eq!(needed(&fonts, &["parts", "whole"], "\u{3b1}"), [1]);
+        // The same rules set again keep what is known of them; a changed one starts afresh.
+        fonts.set_web(vec![
+            rule("parts", (400, 400), false, &[(0, 0xFF)], "latin"),
+            rule("parts", (400, 400), false, &[(0x370, 0x3FF)], "greek"),
+            rule("whole", (400, 400), false, &[], "another"),
+        ]);
+        assert_eq!(needed(&fonts, &["parts", "whole"], "\u{3b1}"), [1, 2]);
+        assert_eq!(fonts.web_source(2, 0), Some(Source::Url("another".into())));
+        assert_eq!(fonts.web_source(2, 1), None);
+    }
+
+    #[test]
+    fn a_font_that_came_is_used_and_one_that_did_not_is_passed_over() {
+        let data = std::fs::read(a_font_file()).unwrap();
+        let mut fonts = Fonts::new();
+        fonts.set_web(vec![rule("mine", (400, 400), false, &[], "u:font"), rule("gone", (400, 400), false, &[], "u:gone"), rule("junk", (400, 400), false, &[], "u:junk")]);
+        assert_eq!(fonts.web_known("u:font"), None);
+        fonts.remember("u:font".into(), Some(data.clone()));
+        fonts.remember("u:gone".into(), None);
+        fonts.remember("u:junk".into(), Some(b"wOF2 but nothing of the kind".to_vec()));
+        assert_eq!((fonts.web_known("u:font"), fonts.web_known("u:gone"), fonts.web_known("u:junk")), (Some(true), Some(false), Some(false)));
+        fonts.provide(0, Some("u:font".into()));
+        fonts.provide(1, None);
+        fonts.provide(2, None);
+
+        let mono = fonts.resolve(&names(&["monospace"]), 400, false);
+        let plain = fonts.resolve(&names(&["mine", "monospace"]), 400, false);
+        assert_ne!(fonts.stacks[plain].primary, fonts.stacks[mono].primary);
+        assert_eq!(fonts.resolve(&names(&["mine", "monospace"]), 400, false), plain, "what was asked before is not worked out again");
+        for family in ["gone", "junk"] {
+            let s = fonts.resolve(&names(&[family, "monospace"]), 400, false);
+            assert_eq!(fonts.stacks[s].primary, fonts.stacks[mono].primary, "{family}");
+        }
+        // The same letters as the file they came from.
+        let serif = fonts.resolve(&names(&["serif"]), 400, false);
+        assert_eq!(fonts.measure(plain, 20.0, "Hello, world"), fonts.measure(serif, 20.0, "Hello, world"));
+        assert!(fonts.measure(plain, 20.0, "Hello, world") != fonts.measure(mono, 20.0, "Hello, world"));
+        let face = fonts.face(plain);
+        assert!(face.ascent > 0.5 && face.descent > 0.0 && face.ascent + face.descent + face.line_gap < 2.0);
+    }
+
+    #[test]
+    fn a_family_with_one_face_is_thickened_and_leant_for_bold_and_italic() {
+        let data = std::fs::read(a_font_file()).unwrap();
+        let mut fonts = Fonts::new();
+        fonts.set_web(vec![rule("mine", (400, 400), false, &[], "u:font")]);
+        fonts.remember("u:font".into(), Some(data));
+        fonts.provide(0, Some("u:font".into()));
+        let list = names(&["mine"]);
+        let (plain, bold, leant) = (fonts.resolve(&list, 400, false), fonts.resolve(&list, 700, false), fonts.resolve(&list, 400, true));
+        assert_eq!((fonts.face(plain).bold, fonts.face(plain).slant), (false, false));
+        assert_eq!((fonts.face(bold).bold, fonts.face(bold).slant), (true, false));
+        assert_eq!((fonts.face(leant).bold, fonts.face(leant).slant), (false, true));
+        // Neither changes how far apart the letters stand.
+        assert_eq!(fonts.measure(bold, 24.0, "Hill"), fonts.measure(plain, 24.0, "Hill"));
+        assert_eq!(fonts.measure(leant, 24.0, "Hill"), fonts.measure(plain, 24.0, "Hill"));
+
+        let size = |g: &Glyph| (g.w, g.h, g.left, g.top);
+        let l = size(fonts.glyph(plain, 24.0, 'l'));
+        let thick = size(fonts.glyph(bold, 24.0, 'l'));
+        let slanted = size(fonts.glyph(leant, 24.0, 'l'));
+        assert_eq!(thick, (l.0 + 2, l.1, l.2, l.3), "a twenty-fourth of the size wider, and a pixel for the part of one");
+        assert!(slanted.0 > l.0 && slanted.1 == l.1, "{slanted:?} against {l:?}");
+        let ink = |g: &Glyph| g.cov.iter().map(|&c| c as u32).sum::<u32>();
+        assert!(ink(fonts.glyph(bold, 24.0, 'l')) > ink(fonts.glyph(plain, 24.0, 'l')));
+        assert_eq!(size(fonts.glyph(plain, 24.0, ' ')), (0, 0, 0, 0));
+        assert_eq!(size(fonts.glyph(plain, 24.0, '\u{200B}')), (0, 0, 0, 0));
+
+        // The outlines say the same.
+        let mut drawn = |stack: usize| {
+            let mut out = Vec::new();
+            let wide = fonts.shape(stack, 24.0, "l l", (100.0, 50.0), 3.0, 1.0, &mut out);
+            let xs = out.iter().flat_map(|(c, _)| c.iter().map(|p| p.0));
+            let (left, right) = xs.fold((f32::MAX, f32::MIN), |(lo, hi), x| (lo.min(x), hi.max(x)));
+            let top = out.iter().flat_map(|(c, _)| c.iter().map(|p| p.1)).fold(f32::MAX, f32::min);
+            (wide, out.len(), left, right, top)
+        };
+        let (wide, parts, left, right, top) = drawn(plain);
+        assert!(left >= 100.0 && right <= 100.0 + wide && top < 50.0 && top > 26.0, "{left} {right} {top}");
+        let (bold_wide, bold_parts, _, bold_right, _) = drawn(bold);
+        assert_eq!((bold_wide, bold_parts), (wide, parts * 2), "each stroke drawn twice, the second a little to the right");
+        assert!((bold_right - right - 1.0).abs() < 0.01);
+        let (leant_wide, leant_parts, _, leant_right, leant_top) = drawn(leant);
+        assert_eq!((leant_wide, leant_parts, leant_top), (wide, parts, top));
+        assert!(leant_right > right + 2.0, "the top of a letter leans a quarter of its height to the right");
+    }
+
+    #[test]
+    fn a_face_gives_only_the_characters_it_is_for() {
+        let data = std::fs::read(a_font_file()).unwrap();
+        let mut fonts = Fonts::new();
+        fonts.set_web(vec![rule("capitals", (400, 400), false, &[(0x41, 0x5A), (0xC0, 0xDE)], "u:font")]);
+        fonts.remember("u:font".into(), Some(data));
+        fonts.provide(0, Some("u:font".into()));
+        let mono = fonts.resolve(&names(&["monospace"]), 400, false);
+        let other = fonts.stacks[mono].primary as u32;
+        let stack = fonts.resolve(&names(&["capitals", "monospace"]), 400, false);
+        let from = |fonts: &mut Fonts, c: char| fonts.find(stack, c).0;
+        assert_ne!(from(&mut fonts, 'A'), other);
+        assert_eq!(from(&mut fonts, 'a'), other);
+        assert_eq!(from(&mut fonts, '1'), other);
+        assert_ne!(from(&mut fonts, '\u{C9}'), other);
+        assert_eq!(from(&mut fonts, '\u{E9}'), other);
+        assert_eq!(fonts.stacks[stack].primary as u32, other, "the line's measures come from the face that has the space");
+    }
+
+    #[test]
+    fn a_new_page_leaves_the_last_ones_fonts_behind() {
+        let data = std::fs::read(a_font_file()).unwrap();
+        let mut fonts = Fonts::new();
+        let list = names(&["mine", "serif"]);
+        let page = |fonts: &mut Fonts| {
+            fonts.set_web(vec![rule("mine", (400, 400), false, &[], "u:font")]);
+            fonts.remember("u:font".into(), Some(data.clone()));
+            fonts.provide(0, Some("u:font".into()));
+            let stacks = [fonts.resolve(&list, 400, false), fonts.resolve(&list, 700, false)];
+            fonts.glyph(stacks[0], 16.0, 'a');
+            fonts.glyph(stacks[1], 16.0, 'a');
+            stacks
+        };
+        assert_eq!(page(&mut fonts), [0, 1]);
+        let (faces, glyphs) = (fonts.faces.len(), fonts.glyphs.len());
+        assert_eq!((fonts.faces.iter().flatten().count(), glyphs), (2, 2));
+        fonts.new_page();
+        assert_eq!((fonts.faces.iter().flatten().count(), fonts.glyphs.len(), fonts.web_known("u:font")), (0, 0, None));
+        let s = fonts.resolve(&names(&["serif"]), 400, false);
+        assert_eq!(s, 0, "stacks are counted from the start again");
+        let serif = fonts.stacks[s].primary;
+        fonts.new_page();
+        // The places of the faces that went are filled again; the system's stay where they are.
+        assert_eq!(page(&mut fonts), [0, 1]);
+        assert_eq!(fonts.faces.len(), faces + 1);
+        let again = fonts.resolve(&names(&["serif"]), 400, false);
+        assert_eq!(fonts.stacks[again].primary, serif);
+    }
+
+    #[test]
+    fn text_is_measured_letter_by_letter() {
+        let mut fonts = Fonts::new();
+        let serif = fonts.resolve(&names(&["serif"]), 400, false);
+        let (a, b) = (fonts.advance(serif, 10.0, 'a'), fonts.advance(serif, 10.0, 'W'));
+        assert!(a > 2.0 && b > a && b < 12.0, "{a} {b}");
+        assert!((fonts.measure(serif, 10.0, "aWa") - (a + b + a)).abs() < 1e-4);
+        assert_eq!(fonts.measure(serif, 20.0, "aWa"), fonts.measure(serif, 10.0, "aWa") * 2.0);
+        assert_eq!(fonts.measure(serif, 10.0, ""), 0.0);
+        // A space that does not break is as wide as one that does.
+        assert_eq!(fonts.advance(serif, 10.0, '\u{A0}'), fonts.advance(serif, 10.0, ' '));
+        // Marks that only steer the text take no room and are not drawn.
+        assert_eq!(fonts.measure(serif, 10.0, "\u{200B}\u{AD}\u{FEFF}\u{200E}\u{202A}\u{2060}\u{FE0F}\u{7}"), 0.0);
+        let mut out = Vec::new();
+        assert_eq!(fonts.shape(serif, 10.0, "\u{200B}\u{AD}", (0.0, 0.0), 0.0, 1.0, &mut out), 0.0);
+        assert!(out.is_empty());
+        // A character no font has, of the kind fonts make up for themselves, is the missing glyph of the first.
+        let (face, glyph, _) = fonts.find(serif, '\u{F0000}');
+        assert_eq!((face as usize, glyph), (fonts.stacks[serif].primary, 0));
+
+        // In a fixed-pitch font every letter is as wide as every other.
+        let mono = fonts.resolve(&names(&["monospace"]), 400, false);
+        assert_eq!(fonts.advance(mono, 10.0, 'i'), fonts.advance(mono, 10.0, 'W'));
+        // A family nobody has falls back to the next, and in the end to the default.
+        let fallen = fonts.resolve(&names(&["no such family at all", "monospace"]), 400, false);
+        assert_eq!(fonts.stacks[fallen].primary, fonts.stacks[mono].primary);
+        let lost = fonts.resolve(&names(&["no such family at all"]), 400, false);
+        assert_eq!(fonts.stacks[lost].primary, fonts.stacks[serif].primary);
+        // System families come in few weights: nearby ones are one and the same.
+        assert_eq!(fonts.resolve(&names(&["serif"]), 450, false), serif);
+        assert_ne!(fonts.resolve(&names(&["serif"]), 700, false), serif);
+        assert_eq!(fonts.resolve(&names(&["serif"]), 700, false), fonts.resolve(&names(&["serif"]), 760, false));
+    }
+}
