@@ -23,6 +23,7 @@ pub mod font;
 pub mod frames;
 pub mod forms;
 pub mod gridcss;
+pub mod hoard;
 pub mod html;
 pub mod interact;
 pub mod js;
@@ -37,6 +38,7 @@ pub mod page;
 pub mod paint;
 pub mod places;
 pub mod reader;
+pub mod service;
 pub mod shell;
 pub mod socket;
 pub mod shadow;
@@ -50,6 +52,8 @@ pub mod idb;
 pub mod workers;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod servicetests;
 pub mod xml;
 
 use url::Url;

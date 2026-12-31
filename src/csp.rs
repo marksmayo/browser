@@ -241,6 +241,11 @@ pub fn hold(doc: usize) -> Held {
     })
 }
 
+/// The document on whose behalf things are asked now: 0 is the page.
+pub fn current() -> usize {
+    STATE.with(|s| s.borrow().cur)
+}
+
 /// Is any policy in force? Pages without one pay nothing more.
 pub fn any() -> bool {
     STATE.with(|s| {

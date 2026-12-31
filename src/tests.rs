@@ -901,7 +901,7 @@ fn cookies_go_where_they_belong() {
 }
 
 /// A server that answers by looking at the whole request, and speaks WebSocket at `/ws`.
-fn talk(answer: fn(&str, &str) -> String) -> Url {
+pub(crate) fn talk(answer: fn(&str, &str) -> String) -> Url {
     use std::io::{Read, Write};
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
@@ -957,7 +957,7 @@ fn talk(answer: fn(&str, &str) -> String) -> Url {
     Url::parse(&format!("http://127.0.0.1:{port}/")).unwrap()
 }
 
-fn reply(status: &str, headers: &str, body: &str) -> String {
+pub(crate) fn reply(status: &str, headers: &str, body: &str) -> String {
     format!("HTTP/1.1 {status}\r\n{headers}Content-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len())
 }
 

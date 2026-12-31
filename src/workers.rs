@@ -46,6 +46,8 @@ pub struct Order {
     pub name: String,
     /// The page or worker that asks for it.
     pub page: Option<Url>,
+    /// The page or worker as service workers know it.
+    pub holder: u64,
 }
 
 /// May a page start a worker from this address?
@@ -76,8 +78,8 @@ pub fn start(order: Order, up: Up, tx: Sender<Sent>, rx: Receiver<Sent>) -> Hand
 }
 
 fn run(order: Order, stop: Arc<AtomicBool>) {
-    let Order { url, module, name, page } = order;
-    let mut net = Net { page, ..Net::default() };
+    let Order { url, module, name, page, holder } = order;
+    let mut net = Net { page, client: holder, dest: "worker", ..Net::default() };
     let far = matches!(url.scheme(), "http" | "https");
     let mut ask = || net.for_script(&url, "GET", &[], None, Mode::SameOrigin, Credentials::SameOrigin);
     let got = if far { crate::js::meanwhile(ask) } else { ask() }.ok().filter(|r| r.status < 400);
@@ -86,11 +88,14 @@ fn run(order: Order, stop: Arc<AtomicBool>) {
         return;
     };
     let code = decode_text(&got.bytes, &got.content_type);
+    net.client = 0;
     // Its own requests are those of its script, unless that has no address of its own.
     if matches!(got.url.scheme(), "http" | "https") {
         net.page = Some(got.url.clone());
     }
+    crate::service::arriving(Some(&got));
     let base = got.url;
+    crate::service::new_worker(&base, net.page.as_ref(), holder);
     let (mut dom, mut fonts) = (crate::dom::Dom::new(), crate::font::Fonts::new());
     let mut js = Js::next();
     js.stop_when(stop.clone());
