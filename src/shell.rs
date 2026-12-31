@@ -18,7 +18,46 @@ use winit::dpi::LogicalSize;
 use winit::event::{ElementState, MouseButton, MouseScrollDelta, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 use winit::keyboard::{Key, ModifiersState, NamedKey};
-use winit::window::{CursorIcon, Window, WindowId};
+use winit::window::{CursorIcon, ResizeDirection, Window, WindowId};
+
+/// The window has no title bar from the system: its top row is the menu bar, with the buttons that
+/// put the window away, fill the screen with it and close it at the end, and it is moved by its
+/// empty places. A Mac keeps the bar it gives, with the buttons where its users look for them.
+const OWN_FRAME: bool = cfg!(not(target_os = "macos"));
+/// How wide each of the three window buttons is.
+const WIN_W: f32 = 44.0;
+/// How near an edge of the window the pointer takes hold of it to change its size.
+const EDGE: f32 = 5.0;
+/// The edges and corners a window is sized by, as `Hit::Edge` counts them.
+const EDGES: [(ResizeDirection, CursorIcon); 8] = [
+    (ResizeDirection::North, CursorIcon::NsResize),
+    (ResizeDirection::South, CursorIcon::NsResize),
+    (ResizeDirection::West, CursorIcon::EwResize),
+    (ResizeDirection::East, CursorIcon::EwResize),
+    (ResizeDirection::NorthWest, CursorIcon::NwseResize),
+    (ResizeDirection::SouthEast, CursorIcon::NwseResize),
+    (ResizeDirection::NorthEast, CursorIcon::NeswResize),
+    (ResizeDirection::SouthWest, CursorIcon::NeswResize),
+];
+
+/// Which edge or corner of a window of this size a point takes hold of, if any.
+fn edge_at(x: f32, y: f32, w: f32, h: f32, reach: f32) -> Option<u8> {
+    let (top, bottom, left, right) = (y < reach, y >= h - reach, x < reach, x >= w - reach);
+    // Corners reach a little further along each side.
+    let near = reach * 3.0;
+    let (ntop, nbottom, nleft, nright) = (y < near, y >= h - near, x < near, x >= w - near);
+    Some(match () {
+        _ if (top && nleft) || (left && ntop) => 4,
+        _ if (bottom && nright) || (right && nbottom) => 5,
+        _ if (top && nright) || (right && ntop) => 6,
+        _ if (bottom && nleft) || (left && nbottom) => 7,
+        _ if top => 0,
+        _ if bottom => 1,
+        _ if left => 2,
+        _ if right => 3,
+        _ => return None,
+    })
+}
 
 mod dev;
 
@@ -57,6 +96,12 @@ enum Hit {
     Zoom,
     /// A title of the menu bar.
     Menu(usize),
+    /// A button of the window itself: put it away (0), fill the screen or not (1), close (2).
+    Win(u8),
+    /// An empty place of the top rows, by which the window is moved.
+    Drag,
+    /// An edge or corner of the window, by which it is sized: see `EDGES`.
+    Edge(u8),
     Page,
 }
 
@@ -152,6 +197,8 @@ struct App {
     cursor: (f32, f32),
     /// When and where on the page the button last went down, and how many times in a row.
     last_press: Option<(std::time::Instant, (f32, f32), u32)>,
+    /// When and where an empty place of the top rows was last pressed.
+    last_drag: Option<(std::time::Instant, (f32, f32))>,
     /// The button went down on the page and is still down.
     pressing: bool,
     hover: Hit,
@@ -624,11 +671,22 @@ impl App {
 
     fn hit(&mut self, x: f32, y: f32) -> Hit {
         let s = self.scale;
+        // A window that does not fill the screen is sized by its edges.
+        if let Some(w) = self.window.as_ref().filter(|w| OWN_FRAME && !w.is_maximized()) {
+            let size = w.inner_size();
+            if let Some(k) = edge_at(x, y, size.width as f32, size.height as f32, EDGE * s) {
+                return Hit::Edge(k);
+            }
+        }
         if y >= self.chrome() {
             return Hit::Page;
         }
+        let empty = if OWN_FRAME { Hit::Drag } else { Hit::None };
         if y < menu::BAR_H * s {
-            return menu::title_at(&self.titles(), x).map_or(Hit::None, Hit::Menu);
+            if OWN_FRAME && x >= self.canvas.w as f32 - 3.0 * WIN_W * s {
+                return Hit::Win((2.0 - ((self.canvas.w as f32 - x) / (WIN_W * s)).floor()).clamp(0.0, 2.0) as u8);
+            }
+            return menu::title_at(&self.titles(), x).map_or(empty, Hit::Menu);
         }
         let y = y - menu::BAR_H * s;
         if y < TABS_H * s {
@@ -645,7 +703,7 @@ impl App {
                     return Hit::NewTab;
                 }
             }
-            return Hit::None;
+            return empty;
         }
         let y = y + menu::BAR_H * s;
         let (xs, cy, r) = self.buttons();
@@ -1139,6 +1197,40 @@ impl App {
             let ink = if on { Color::WHITE } else { INK_TEXT };
             self.canvas.text(&mut self.fonts, self.ui_font, size_px, x0 + 9.0 * s, (bar_h + 2.0 * s) / 2.0 + size_px * 0.36, menu::BAR[i].title, ink, 0.0);
         }
+        // The window's own buttons, at the end of the top row.
+        if OWN_FRAME {
+            let full = self.window.as_ref().is_some_and(|w| w.is_maximized());
+            for k in 0..3u8 {
+                let x0 = vw - (3 - k) as f32 * WIN_W * s;
+                let on = self.hover == Hit::Win(k);
+                if on {
+                    self.canvas.fill_rect(x0, 0.0, x0 + WIN_W * s, bar_h, if k == 2 { Color::rgb(214, 48, 49) } else { INK_HOVER });
+                }
+                let ink = if on { Color::WHITE } else { INK_TEXT };
+                let (cx, cy, r, w) = ((x0 + WIN_W * s / 2.0).round(), (bar_h / 2.0).round(), 4.5 * s, (1.0 * s).max(1.0));
+                match k {
+                    0 => self.canvas.fill_rect(cx - r, cy, cx + r, cy + w, ink),
+                    1 => {
+                        // One square; two, one behind the other, while the window fills the screen.
+                        let square = |c: &mut Canvas, x: f32, y: f32, r: f32| {
+                            c.fill_rect(x - r, y - r, x + r, y - r + w, ink);
+                            c.fill_rect(x - r, y + r - w, x + r, y + r, ink);
+                            c.fill_rect(x - r, y - r, x - r + w, y + r, ink);
+                            c.fill_rect(x + r - w, y - r, x + r, y + r, ink);
+                        };
+                        if full {
+                            let d = 1.5 * s;
+                            square(&mut self.canvas, cx + d, cy - d, r - d);
+                            self.canvas.fill_rect(cx - r, cy - r + 2.0 * d, cx + r - 2.0 * d, cy + r, if on { INK_HOVER } else { INK });
+                            square(&mut self.canvas, cx - d, cy + d, r - d);
+                        } else {
+                            square(&mut self.canvas, cx, cy, r);
+                        }
+                    }
+                    _ => cross(&mut self.canvas, cx, cy, r, 1.2 * s, ink),
+                }
+            }
+        }
         // A private session says so, at the end of the strip.
         if crate::ext::private() {
             let size_px = 11.5 * s;
@@ -1464,10 +1556,14 @@ impl ApplicationHandler for App {
             return;
         }
         let attrs = Window::default_attributes()
+            .with_decorations(!OWN_FRAME)
             .with_title(window_title(""))
             .with_window_icon(crate::brand::icon().and_then(|(w, h, rgba)| winit::window::Icon::from_rgba(rgba, w, h).ok()))
             .with_inner_size(LogicalSize::new(self.size.0, self.size.1 + (menu::BAR_H + TABS_H + TOOL_H) as u32))
             .with_min_inner_size(LogicalSize::new(420, 260));
+        // Without a bar of the system's, the window still casts its shadow.
+        #[cfg(windows)]
+        let attrs = winit::platform::windows::WindowAttributesExtWindows::with_undecorated_shadow(attrs, true);
         let window = Rc::new(el.create_window(attrs).expect("failed to create window"));
         let context = softbuffer::Context::new(window.clone()).expect("failed to create display context");
         self.surface = Some(softbuffer::Surface::new(&context, window.clone()).expect("failed to create surface"));
@@ -1544,7 +1640,11 @@ impl ApplicationHandler for App {
                 if let Some(w) = &self.window {
                     // Over the page, the page thread says what the pointer looks like.
                     if hit != Hit::Page {
-                        w.set_cursor(if hit == Hit::Address { CursorIcon::Text } else { CursorIcon::Default });
+                        w.set_cursor(match hit {
+                            Hit::Address => CursorIcon::Text,
+                            Hit::Edge(k) => EDGES[k as usize].1,
+                            _ => CursorIcon::Default,
+                        });
                     }
                 }
                 if hit != self.hover || status != self.status {
@@ -1564,6 +1664,29 @@ impl ApplicationHandler for App {
                 let hit = self.hit(self.cursor.0, self.cursor.1);
                 match (button, hit) {
                     (MouseButton::Left, Hit::Menu(i)) => self.open_menu(i, false),
+                    (MouseButton::Left, Hit::Win(2)) => el.exit(),
+                    (MouseButton::Left, Hit::Win(k)) => {
+                        if let Some(w) = &self.window {
+                            if k == 0 { w.set_minimized(true) } else { w.set_maximized(!w.is_maximized()) }
+                        }
+                        self.hover = Hit::None;
+                        self.redraw();
+                    }
+                    (MouseButton::Left, Hit::Edge(k)) => {
+                        if let Some(w) = &self.window {
+                            let _ = w.drag_resize_window(EDGES[k as usize].0);
+                        }
+                    }
+                    (MouseButton::Left, Hit::Drag) => {
+                        // Twice in the same place fills the screen with the window, or stops filling it; once moves it.
+                        let now = std::time::Instant::now();
+                        let again = self.last_drag.is_some_and(|(t, p)| now - t < std::time::Duration::from_millis(500) && (p.0 - self.cursor.0).abs() < 4.0 && (p.1 - self.cursor.1).abs() < 4.0);
+                        self.last_drag = if again { None } else { Some((now, self.cursor)) };
+                        if let Some(w) = &self.window {
+                            if again { w.set_maximized(!w.is_maximized()) } else { let _ = w.drag_window(); }
+                        }
+                        self.redraw();
+                    }
                     (MouseButton::Left, Hit::Zoom) => self.run(Act::ZoomReset, el),
                     // The other button opens a menu for the place: the page says what is there first.
                     (MouseButton::Right, Hit::Page) => {
@@ -1832,6 +1955,7 @@ fn new_app(url: Url, size: (u32, u32), wake: Wake, live: bool) -> App {
         mods: ModifiersState::empty(),
         cursor: (0.0, 0.0),
         last_press: None,
+        last_drag: None,
         pressing: false,
         hover: Hit::None,
         status: None,

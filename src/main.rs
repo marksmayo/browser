@@ -1,4 +1,6 @@
 //! A web browser written from scratch in Rust.
+// A window of its own, and no console window beside it. See `console`.
+#![cfg_attr(windows, windows_subsystem = "windows")]
 
 /// Pages are made of a great many small things.
 #[global_allocator]
@@ -131,7 +133,44 @@ fn write_png(path: &str, canvas: &paint::Canvas) -> Result<(), String> {
     w.finish().map_err(|e| e.to_string())
 }
 
+/// A program made for windows is given no console. Started from one, it joins it, so that what it
+/// prints is read there; what was sent to a file or another program goes there as it always did.
+#[cfg(windows)]
+fn console() {
+    use std::ffi::c_void;
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn AttachConsole(process: u32) -> i32;
+        fn GetStdHandle(which: u32) -> isize;
+        fn SetStdHandle(which: u32, handle: isize) -> i32;
+        fn CreateFileW(name: *const u16, access: u32, share: u32, security: *const c_void, how: u32, flags: u32, template: isize) -> isize;
+    }
+    const PARENT: u32 = u32::MAX;
+    let (read, write, share, existing): (u32, u32, u32, u32) = (0x8000_0000, 0x4000_0000, 3, 3);
+    // SAFETY: plain calls into the system with constants and a NUL-terminated name that outlives
+    // the call; the handles they return are checked before they are used.
+    unsafe {
+        if AttachConsole(PARENT) == 0 {
+            return;
+        }
+        for (which, name) in [(-10i32 as u32, "CONIN$"), (-11i32 as u32, "CONOUT$"), (-12i32 as u32, "CONOUT$")] {
+            // Only what is not already going somewhere.
+            let now = GetStdHandle(which);
+            if now != 0 && now != -1 {
+                continue;
+            }
+            let wide: Vec<u16> = name.encode_utf16().chain([0]).collect();
+            let handle = CreateFileW(wide.as_ptr(), read | write, share, std::ptr::null(), existing, 0, 0);
+            if handle != 0 && handle != -1 {
+                SetStdHandle(which, handle);
+            }
+        }
+    }
+}
+
 fn main() {
+    #[cfg(windows)]
+    console();
     // Pages nest deeply: without a window they need the room the window's page threads have.
     let headless = !std::env::args().any(|a| a.starts_with("--devtools")) && std::env::args().any(|a| ["--headless", "--screenshot", "--dump-text", "--dump-layout", "--dump-dom", "--dump-network", "--inspect", "--query", "--eval", "--visit"].iter().any(|h| a.starts_with(h)));
     if !headless {
