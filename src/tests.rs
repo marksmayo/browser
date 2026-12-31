@@ -2037,3 +2037,21 @@ fn places_are_remembered() {
     assert_eq!(Page::load_live(&at("about:history"), &mut net, &mut fonts, 800.0, 600.0).title, "History");
     assert_eq!(Page::load_live(&at("about:bookmarks"), &mut net, &mut fonts, 800.0, 600.0).title, "Bookmarks");
 }
+
+#[test]
+fn the_article_is_shown_by_itself() {
+    let long = "Words that say something, at some length, so that the paragraph counts for what it is, namely the text of an article.";
+    let page = load(&format!("<title>The news</title><nav><p>{long} In the menu.</p><a href='/x'>Menu</a></nav><div id=wrap><div class=sidebar><p>{long} At the side.</p></div>\
+        <div id=story><h2>Heading</h2><p>{long} First.</p><div class='share-buttons'><p>{long} Share this!</p></div><p>Then <a href='more.html' onclick='x()'>a link</a> &amp; <img src='/pic.png' alt='a \"picture\"' onerror='y()'>.</p>\
+        <script>bad()</script><p>{long} Second.</p><p>{long} Third.</p></div></div><footer><p>{long} At the foot.</p></footer>"));
+    let html = crate::reader::page(&page.dom, &Url::parse("https://news.example/2026/story.html").unwrap(), "The news").unwrap();
+    for part in ["<h1>The news</h1>", "<h2>Heading</h2>", "First.</p>", "Third.</p>", "<a href=\"https://news.example/2026/more.html\">a link</a> &amp; <img src=\"https://news.example/pic.png\" alt=\"a &quot;picture&quot;\">", "From <a href=\"https://news.example/2026/story.html\">news.example</a>"] {
+        assert!(html.contains(part), "{part} is not in {html}");
+    }
+    for part in ["In the menu", "At the side", "Share this", "At the foot", "bad()", "onclick", "onerror"] {
+        assert!(!html.contains(part), "{part} is in {html}");
+    }
+    // A page of links and little else has no article.
+    let page = load("<ul><li><a href=a>One</a><li><a href=b>Two</a></ul><p>Short.</p>");
+    assert!(crate::reader::page(&page.dom, &Url::parse("https://news.example/").unwrap(), "").is_none());
+}

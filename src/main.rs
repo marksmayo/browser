@@ -34,6 +34,7 @@ mod net;
 mod page;
 mod paint;
 mod places;
+mod reader;
 mod shell;
 mod socket;
 mod shadow;

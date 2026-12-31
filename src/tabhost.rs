@@ -39,6 +39,8 @@ pub enum Cmd {
     OpenAside(f32, f32),
     /// Look for text in the page; with a step, go on to the next place it shows or back to the last.
     Find { text: String, step: i32 },
+    /// Show only the article of the page, set to be read. `id` is handed back with `Note::Loaded`.
+    Reader { id: u64 },
 }
 
 pub enum Note {
@@ -62,6 +64,8 @@ pub enum Note {
     KeyUnhandled(String),
     /// What was looked for shows at so many places, of which this one (from one) is in hand.
     Found(usize, usize),
+    /// The page now shows only its article; or, with false, it has none to show.
+    Reader(bool),
 }
 
 /// The page as painted for one view of it.
@@ -264,6 +268,21 @@ fn run(cmds: Receiver<Cmd>, notes: Sender<Note>, wake: impl Fn()) {
                     }
                 }
                 Cmd::Hover(x, y) => hover = Some((x, y)),
+                Cmd::Reader { id } => {
+                    let made = host.page.as_ref().and_then(|p| crate::reader::page(&p.dom, &p.base, &p.title).map(|html| (html, p.url.clone())));
+                    match made {
+                        Some((html, url)) => {
+                            let (_, vw, vh) = host.view;
+                            let page = Page::from_html(&url, &html, &mut host.net, &mut host.fonts, vw, vh);
+                            host.view.0 = 0.0;
+                            host.tell(Note::Loaded { id, url, push: false });
+                            host.tell(Note::Reader(true));
+                            host.page = Some(page);
+                            host.stale = true;
+                        }
+                        None => host.tell(Note::Reader(false)),
+                    }
+                }
                 Cmd::Find { text, step } => {
                     if let Some((at, of, scroll)) = host.act(|p, net, fonts| p.seek(net, fonts, &text, step)) {
                         host.tell(Note::Found(at, of));

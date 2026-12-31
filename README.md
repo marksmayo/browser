@@ -54,15 +54,15 @@ repository. It runs on Windows, macOS and Linux as a single small executable.
 
 ## Podium
 
-<p align="center"><img alt="1. Chrome, 53 gold; 2. Edge, 48 gold; 3. Opera, 45 gold; 4. Safari, 45 gold; 5. Firefox, 41 gold; 6. Swish, 39 gold" src="docs/podium.svg" width="860"></p>
+<p align="center"><img alt="1. Chrome, 52 gold; 2. Edge, 47 gold; 3. Opera, 45 gold; 4. Safari, 44 gold; 5. Firefox, 40 gold; 6. Swish, 39 gold" src="docs/podium.svg" width="860"></p>
 
 | Place | Browser | 🥇 Gold | 🥈 Silver | 🥉 Bronze | Total |
 |---:|---|---:|---:|---:|---:|
-| 1 | <img src="docs/logos/chrome.png" width="20" alt=""> Chrome | 53 | 33 | 4 | 90 |
-| 2 | <img src="docs/logos/edge.png" width="20" alt=""> Edge | 48 | 11 | 1 | 60 |
-| 3 | <img src="docs/logos/opera.png" width="20" alt=""> Opera | 45 | 4 | 2 | 51 |
-| 4 | <img src="docs/logos/safari.png" width="20" alt=""> Safari | 45 | 2 | 0 | 47 |
-| 5 | <img src="docs/logos/firefox.png" width="20" alt=""> Firefox | 41 | 12 | 34 | 87 |
+| 1 | <img src="docs/logos/chrome.png" width="20" alt=""> Chrome | 52 | 33 | 4 | 89 |
+| 2 | <img src="docs/logos/edge.png" width="20" alt=""> Edge | 47 | 11 | 1 | 59 |
+| 3 | <img src="docs/logos/opera.png" width="20" alt=""> Opera | 45 | 3 | 2 | 50 |
+| 4 | <img src="docs/logos/safari.png" width="20" alt=""> Safari | 44 | 2 | 0 | 46 |
+| 5 | <img src="docs/logos/firefox.png" width="20" alt=""> Firefox | 40 | 12 | 34 | 86 |
 | 6 | <img src="docs/logos/ours.png" width="20" alt=""> Swish | 39 | 21 | 2 | 62 |
 
 Placings count the medals of every event on this page, ordered by golds, then silvers, then bronzes. Where they come from (🥇 / 🥈 / 🥉):
@@ -74,8 +74,8 @@ Placings count the medals of every event on this page, ordered by golds, then si
 | Footprint | 0 / 2 / 1 | 0 / 0 / 1 | 0 / 0 / 1 | 0 / 0 / 0 | 0 / 2 / 1 | 4 / 0 / 0 |
 | Popular sites | 1 / 0 / 0 | 0 / 1 / 0 | 0 / 0 / 0 | 2 / 0 / 0 | 0 / 2 / 1 | 0 / 0 / 2 |
 | Conformance | 12 / 3 / 1 | 8 / 8 / 0 | 7 / 1 / 1 | 4 / 1 / 0 | 4 / 1 / 6 | 1 / 0 / 0 |
-| Features | 40 / 2 / 0 | 40 / 2 / 0 | 38 / 3 / 0 | 39 / 1 / 0 | 37 / 5 / 0 | 6 / 21 / 0 |
-| **All events** | **53 / 33 / 4** | **48 / 11 / 1** | **45 / 4 / 2** | **45 / 2 / 0** | **41 / 12 / 34** | **39 / 21 / 2** |
+| Features | 39 / 2 / 0 | 39 / 2 / 0 | 38 / 2 / 0 | 38 / 1 / 0 | 36 / 5 / 0 | 6 / 21 / 0 |
+| **All events** | **52 / 33 / 4** | **47 / 11 / 1** | **45 / 3 / 2** | **44 / 2 / 0** | **40 / 12 / 34** | **39 / 21 / 2** |
 
 ### Measured events
 
@@ -187,7 +187,7 @@ adobe.com (HTTP 403), epicgames.com (HTTP 403), chatgpt.com (crashed), reddit.co
 
 🥇 has the feature, 🥈 has it partly, blank means not at all. There is no bronze in a feature event.
 
-✅ marks a feature that Swish and at least one other browser have in full. Those 32 are not events and earn no medals: the tick only shows who has them in full.
+✅ marks a feature that Swish and at least one other browser have in full. Those 33 are not events and earn no medals: the tick only shows who has them in full.
 
 | Event | <img src="docs/logos/ours.png" width="20" alt=""> Swish | <img src="docs/logos/chrome.png" width="20" alt=""> Chrome | <img src="docs/logos/firefox.png" width="20" alt=""> Firefox | <img src="docs/logos/edge.png" width="20" alt=""> Edge | <img src="docs/logos/safari.png" width="20" alt=""> Safari | <img src="docs/logos/opera.png" width="20" alt=""> Opera | Notes |
 |---|:---:|:---:|:---:|:---:|:---:|:---:|---|
@@ -248,7 +248,7 @@ adobe.com (HTTP 403), epicgames.com (HTTP 403), chatgpt.com (crashed), reddit.co
 | Password manager and sync across devices |  | 🥇 | 🥇 | 🥇 | 🥇 | 🥇 |  |
 | Installable web apps (PWA) |  | 🥇 | 🥈 | 🥇 | 🥇 |  | Firefox: limited on desktop; Opera: not on desktop |
 | Tracker blocking on by default | ✅ |  | ✅ | ✅ | ✅ |  | Chrome does not block trackers by default; Opera has a blocker that is off until switched on; Swish refuses requests to a built-in list of tracking hosts |
-| Reader mode |  | 🥇 | 🥇 | 🥇 | 🥇 | 🥈 | Opera: built in, but may have to be switched on under opera://flags |
+| Reader mode | ✅ | ✅ | ✅ | ✅ | ✅ | partly | Opera: built in, but may have to be switched on under opera://flags |
 | Keyboard shortcuts for tabs and navigation | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |  |
 | **Graphics and media** | | | | | | | |
 | PNG images | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |  |
@@ -381,7 +381,7 @@ background scripts, toolbar buttons and request blocking are still to come (see 
 
 In the window: `Ctrl+L` focuses the address bar, `Ctrl+T` / `Ctrl+W` open and close tabs, `Ctrl+N` opens a new window and `Ctrl+Shift+N` a private one, `Ctrl+Tab`
 switches between them, `Alt+Left` / `Alt+Right` go back and forward, `F5`
-reloads, `Ctrl+D` bookmarks the page, `Ctrl+Shift+O` and `Ctrl+H` show bookmarks and history, `Ctrl+F` finds text in the page (`Enter` and `Shift+Enter` go from place to place), and the mouse wheel, arrow keys, `PageUp` / `PageDown`, `Home` and `End` scroll.
+reloads, `Ctrl+D` bookmarks the page, `Ctrl+Shift+O` and `Ctrl+H` show bookmarks and history, `F9` shows only the article of a page, `Ctrl+F` finds text in the page (`Enter` and `Shift+Enter` go from place to place), and the mouse wheel, arrow keys, `PageUp` / `PageDown`, `Home` and `End` scroll.
 
 ## Run the comparisons yourself
 

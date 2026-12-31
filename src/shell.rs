@@ -87,6 +87,8 @@ struct Tab {
     find: Option<String>,
     /// The page is among the bookmarks.
     marked: bool,
+    /// Only the article of the page is shown.
+    reader: bool,
     /// Which of the places it shows at is in hand (from one), and how many there are.
     found: (usize, usize),
 }
@@ -95,7 +97,7 @@ impl Tab {
     fn new(wake: &Wake) -> Tab {
         let wake = wake.clone();
         Tab { remote: crate::tabhost::spawn(move || wake()), loading: None, load_id: 0, frame: None, title: String::new(), url: None, height: 0.0, link: None, scroll: 0.0, sent: (0.0, 0.0, 0.0, 0.0),
-            zoom: 1.0, history: Vec::new(), hist_pos: 0, find: None, found: (0, 0), marked: false }
+            zoom: 1.0, history: Vec::new(), hist_pos: 0, find: None, found: (0, 0), marked: false, reader: false }
     }
 }
 
@@ -382,6 +384,7 @@ impl App {
                 }
                 tab.scroll = 0.0;
                 tab.sent.0 = 0.0;
+                tab.reader = false;
                 if self.live {
                     if push {
                         crate::places::visit(&url);
@@ -460,6 +463,13 @@ impl App {
                 if active && !self.editing {
                     self.sync_address();
                 }
+            }
+            Note::Reader(on) => {
+                self.tabs[i].reader = on;
+                if active && !on {
+                    self.status = Some("There is no article on this page to show by itself".to_string());
+                }
+                self.redraw();
             }
             Note::Found(at, of) => {
                 self.tabs[i].found = (at, of);
@@ -563,6 +573,19 @@ impl App {
             self.show(i);
             self.sync_address();
             self.redraw();
+        }
+    }
+
+    /// Show only the article of the page, or the whole page again.
+    fn read(&mut self) {
+        let tab = self.tab();
+        if tab.reader {
+            if let Some(url) = tab.url.clone() {
+                self.load(url, false);
+            }
+        } else if tab.loading.is_none() {
+            tab.load_id += 1;
+            tab.remote.send(Cmd::Reader { id: tab.load_id });
         }
     }
 
@@ -875,6 +898,13 @@ impl App {
                 ribbon(c, 0.0, if hover == Hit::Mark { TEXT } else { MUTED });
                 ribbon(c, -1.4 * s, if hover == Hit::Address || hover == Hit::Mark { PAPER_HOVER } else { FIELD });
             }
+            if tab.reader {
+                let size_px = 11.5 * s;
+                let lw = self.fonts.measure(self.ui_bold, size_px, "Reader");
+                let x1 = fx1 - 36.0 * s;
+                rrect(c, x1 - lw - 16.0 * s, mid - 10.0 * s, x1, mid + 10.0 * s, 10.0 * s, EMBER_TINT);
+                c.text(&mut self.fonts, self.ui_bold, size_px, x1 - lw - 8.0 * s, mid + size_px * 0.36, "Reader", TEXT, 0.0);
+            }
         }
 
         // A page on its way: a bar that sweeps along the bottom edge of the toolbar, and what we wait for.
@@ -1116,6 +1146,7 @@ impl ApplicationHandler for App {
                         self.switch_tab(if self.mods.shift_key() { (self.active + n - 1) % n } else { (self.active + 1) % n });
                     }
                     Key::Named(NamedKey::F5) => self.reload(),
+                    Key::Named(NamedKey::F9) => self.read(),
                     Key::Named(NamedKey::F1) => {
                         self.new_tab();
                         self.load(Url::parse("about:help").unwrap(), true);
