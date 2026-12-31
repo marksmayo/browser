@@ -2794,7 +2794,9 @@ impl<'a> Lay<'a> {
                         s.margin[0].is_auto() as usize + s.margin[2].is_auto() as usize
                     }).sum();
                     if autos == 0 {
+                        // In a reversed column the start is at the bottom.
                         match st.justify_content {
+                            Justify::End if reverse => {}
                             Justify::End => y = free,
                             Justify::Center => y = free / 2.0,
                             Justify::Between if n > 1 => between += free / (n as f32 - 1.0),
@@ -2806,6 +2808,7 @@ impl<'a> Lay<'a> {
                                 between += free / (n as f32 + 1.0);
                                 y = free / (n as f32 + 1.0);
                             }
+                            _ if reverse => y = free,
                             _ => {}
                         }
                     } else {
