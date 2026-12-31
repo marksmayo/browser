@@ -1276,9 +1276,11 @@ impl<'a> Builder<'a> {
                         };
                         // With proportions and no size it is as wide as the block it is in (SVG 2, 8.7).
                         let filling = st.width.is_auto() && st.height.is_auto() && e.attr("width").is_none() && e.attr("height").is_none() && crate::svg::view_box(e).is_some()
-                            && matches!(st.display, Display::Block | Display::Inline) && st.float == Float::None && !matches!(st.position, Position::Absolute | Position::Fixed)
-                            && dom.up(node).and_then(|p| self.styles.styles[p].as_ref()).is_some_and(|p| p.display == Display::Block);
-                        let st = if filling { self.with_style(&st, |s| s.width = Size::Pct(100.0)) } else { st };
+                            && !matches!(st.position, Position::Absolute | Position::Fixed)
+                            && std::iter::successors(dom.up(node), |&p| dom.up(p)).map_while(|p| self.styles.styles[p].as_ref()).find(|p| p.display != Display::Inline)
+                                .is_some_and(|p| matches!(p.display, Display::Block | Display::Flex | Display::Grid) && p.float == Float::None && !matches!(p.position, Position::Absolute | Position::Fixed));
+                        let pads = if st.border_box { 0.0 } else { st.padding[1].or0(0.0) + st.padding[3].or0(0.0) };
+                        let st = if filling { self.with_style(&st, |s| s.width = if pads > 0.0 { Size::Calc(-pads, 100.0) } else { Size::Pct(100.0) }) } else { st };
                         let (w, h) = match (st.width, st.height) {
                             (Size::Px(w), Size::Px(h)) => (w, h),
                             (Size::Px(w), _) => (w, w * nh / nw),

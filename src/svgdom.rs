@@ -147,6 +147,7 @@ pub fn ask(dom: &Dom, styles: &StyleTree, fonts: &mut Fonts, top: NodeId, node: 
             vec![r.0 as f64, r.1 as f64, r.2 as f64, r.3 as f64]
         }
         // What percentages of lengths are of, and the size of the letters.
+        "view" if node == top => vec![w as f64, h as f64, st.font_size as f64],
         "view" => vec![at.view.0 as f64, at.view.1 as f64, st.font_size as f64],
         "ctm" => matrix(at.port.inverse()?.then(&at.m)),
         "screen" => matrix(onto_page),
@@ -379,7 +380,9 @@ mod tests {
         assert_eq!(p.ask("((a, b) => [Math.abs(a.x + a.width - b.x - b.width) < .01, b.x > a.x + 5, a.height === b.height, six($('ts').getCTM())])($('t').getBBox(), $('ts').getBBox())"), "[true,true,true,[2,0,0,2,0,0]]");
         assert_eq!(p.ask("getComputedStyle($('g')).transform"), r#""matrix(0, 1, -1, 0, 10, 5)""#);
         // With proportions but no size, it is as wide as there is room.
-        assert_eq!(p.ask("(r => [r.width, r.height])($('v').getBoundingClientRect())"), "[300,150]");
+        assert_eq!(p.ask("(r => [r.width, r.height, $('v').width.baseVal.value])($('v').getBoundingClientRect())"), "[300,150,300]");
+        let mut p = page("<style>div{width:300px}</style><div><svg viewBox='0 0 20 10'></svg></div><div><a><svg viewBox='0 0 20 10'></svg></a></div><div style='display:flex'><svg viewBox='0 0 20 10'></svg></div><div style='display:grid'><svg viewBox='0 0 20 10'></svg></div><div><svg style='padding:5px' viewBox='0 0 20 10'></svg></div><div><svg viewBox='0 0 20 10' width=40></svg></div>");
+        assert_eq!(p.ask("[...document.querySelectorAll('svg')].map(e => e.getBoundingClientRect()).map(r => [r.width, r.height])"), "[[300,150],[300,150],[300,150],[300,150],[300,155],[40,20]]");
         assert_eq!(p.ask("['fill:red', 'cx:5px', 'paint-order:stroke', '(fill:red) and (r:1px)', 'fill:12px'].map(s => CSS.supports(s))"), "[true,true,true,true,false]");
     }
 
