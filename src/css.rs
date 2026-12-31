@@ -819,6 +819,15 @@ pub fn parse_len(t: &Tok) -> Option<Len> {
             "q" => Len::Px(*v * 96.0 / 101.6),
             "vw" | "svw" | "lvw" | "dvw" | "vi" => Len::Vw(*v),
             "vh" | "svh" | "lvh" | "dvh" | "vb" => Len::Vh(*v),
+            // The smaller and the larger of the two.
+            "vmin" | "svmin" | "lvmin" | "dvmin" => {
+                let (w, h) = media_viewport();
+                if w < h { Len::Vw(*v) } else { Len::Vh(*v) }
+            }
+            "vmax" | "svmax" | "lvmax" | "dvmax" => {
+                let (w, h) = media_viewport();
+                if w > h { Len::Vw(*v) } else { Len::Vh(*v) }
+            }
             "lh" => Len::Em(*v * 1.2),
             _ => return None,
         }),
