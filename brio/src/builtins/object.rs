@@ -206,6 +206,10 @@ impl Vm {
         if o.class == Class::Array && !o.has(SPARSE) && o.elems.len() == o.len as usize && !o.elems.contains(&EMPTY) {
             return Ok(o.elems.clone());
         }
+        // `arguments` as it was made, but for what was written to its elements.
+        if o.class == Class::Arguments && !o.has(EXOTIC | SPARSE) && matches!(o.shape.find(a::LENGTH), Some((0, f)) if f & ACCESSOR == 0) && o.slot(0) == Value::int(o.elems.len() as i32) && !o.elems.contains(&EMPTY) {
+            return Ok(o.elems.clone());
+        }
         let n = self.length_of(o)?;
         if n > 1e7 {
             return self.range_err("Invalid array length");

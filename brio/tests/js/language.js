@@ -196,3 +196,27 @@ same(/[/]\/(?<n>a)/.exec('//a').groups.n, 'a');
   function vars() { var a, b, c, d, e = 1, f, g; return [a, b, c, d, e, f, g, typeof this]; } same(vars.call(1), [undefined, undefined, undefined, undefined, 1, undefined, undefined, 'object']);
   function* gen() { yield typeof this; } same(gen.call(1).next().value, 'object'); function few(a, b, c) { var d; return [a, b, c, d]; } same(few(1), [1, undefined, undefined, undefined]);
 })();
+
+// `instanceof`, `new` and `apply` the quick way and the slow way give the same.
+(function () {
+  function A() { } function B() { } B.prototype = Object.create(A.prototype); function C() { return 5; } function D() { return [1]; }
+  var a = new A(), b = new B(), out = [];
+  for (var i = 0; i < 3; i++) out.push(a instanceof A, b instanceof A, a instanceof B, b instanceof B, 5 instanceof A, null instanceof A, Object.create(null) instanceof A, A instanceof Function);
+  same(out.join(), 'true,true,false,true,false,false,false,true,true,true,false,true,false,false,false,true,true,true,false,true,false,false,false,true');
+  var old = A.prototype; A.prototype = {}; same([a instanceof A, new A() instanceof A, b instanceof A], [false, true, false]); A.prototype = old; same(a instanceof A, true);
+  Object.defineProperty(B, Symbol.hasInstance, { value: function (v) { return v === 1; } }); same([b instanceof B, 1 instanceof B], [false, true]);
+  A.prototype = 5; throws(TypeError, function () { return a instanceof A; }); same(5 instanceof A, false); A.prototype = old;
+  var bound = A.bind(null); same([a instanceof bound, b instanceof bound], [true, true]); throws(TypeError, function () { return a instanceof {}; });
+  var p = new Proxy(a, { getPrototypeOf: function () { return B.prototype; } }); same([p instanceof A, a instanceof A], [true, true]);
+  Object.setPrototypeOf(b, null); same(b instanceof A, false); var arrow = () => 1; throws(TypeError, function () { return a instanceof arrow; });
+  same([typeof new C(), new C() instanceof C, new D() instanceof D, new D()], ['object', true, false, [1]]);
+  function count() { return arguments.length; } function pass() { return count.apply(null, arguments); } function sum() { var s = 0; for (var i = 0; i < arguments.length; i++) s += arguments[i]; return s; }
+  function via() { return sum.apply(this, arguments); } function cut() { arguments.length = 1; return sum.apply(null, arguments); } function hole() { delete arguments[0]; return count.apply(null, arguments) + ':' + sum.apply(null, arguments); }
+  function mapped(x) { x = 10; return sum.apply(null, arguments); } function grown() { arguments[2] = 5; arguments.length = 3; return sum.apply(null, arguments); }
+  same([pass(), pass(1, 2, 3), via(1, 2, 3), cut(1, 2, 3), hole(1, 2), mapped(1, 2), grown(1, 2), sum.apply(null, { length: 2, 0: 3, 1: 4 })], [0, 3, 6, 1, '2:NaN', 12, 8, 7]);
+  function Node(k) { this.key = k; } Node.prototype.left = null; Node.prototype.right = null; var nodes = [], seen = '';
+  for (var i = 0; i < 6; i++) { var n = new Node(i); if (i & 1) n.left = i; if (i & 2) n.right = -i; if (i == 5) { n.right = 9; n.left = 8; } nodes.push(n); }
+  for (var j = 0; j < 3; j++) for (var i = 0; i < 6; i++) seen += nodes[i].left + ',' + nodes[i].right + ';'; same(seen.length, 3 * 'null,null;1,null;null,-2;3,-3;null,null;8,9;'.length);
+  Node.prototype.left = 'L'; same([nodes[0].left, nodes[1].left, nodes[2].left, nodes[4].left], ['L', 1, 'L', 'L']); Object.defineProperty(Node.prototype, 'right', { get: function () { return 'G' + this.key; } });
+  same([nodes[0].right, nodes[2].right, nodes[4].right], ['G0', -2, 'G4']);
+})();

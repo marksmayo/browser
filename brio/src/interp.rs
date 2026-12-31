@@ -129,17 +129,40 @@ impl Vm {
                 None => return self.get_v(v, k),
             },
         };
+        // A place that sees objects of several shapes forgets one for the other each time, but
+        // what was found for each shape is still known to the machine as a whole.
+        let at = (start.shape.0 as usize >> 4 ^ k.0 as usize) % FOUND;
+        if !prim {
+            let f = self.found[at];
+            if f.shape == start.shape.0 && f.key == k && f.epoch == self.epoch {
+                let x = if f.holder.is_null() { start.slot(f.slot as usize) } else { Gc(f.holder).slot(f.slot as usize) };
+                if !x.is_empty() {
+                    s.kind = if f.holder.is_null() { 1 } else { 2 };
+                    s.slot = f.slot;
+                    s.epoch = f.epoch;
+                    s.shape = f.shape;
+                    s.holder = f.holder;
+                    return Ok(x);
+                }
+            }
+        }
         let mut p = start;
+        // Nothing on the way that answers for properties by itself?
+        let mut plain = !prim;
         loop {
             if p.has(EXOTIC) && (matches!(p.class, Class::Proxy | Class::Namespace | Class::Host) || (p.class == Class::Typed && self.is_numeric(k))) {
                 return self.get_v(v, k);
             }
+            plain &= !p.has(EXOTIC);
             if let Some((i, f)) = p.shape.find(k) {
                 let x = p.slot(i);
                 if x.is_empty() {
                     return Ok(self.lazy_proto(p));
                 }
                 let own = p == start && !prim;
+                if plain && f & ACCESSOR == 0 {
+                    self.found[at] = Found { shape: start.shape.0, holder: if own { std::ptr::null_mut() } else { p.0 }, key: k, epoch: self.epoch, slot: i as u32 };
+                }
                 if f & ACCESSOR == 0 || !own {
                     s.kind = match (own, f & ACCESSOR != 0) {
                         (true, _) => 1,
@@ -1055,7 +1078,10 @@ impl Vm {
                         // The usual case: back to the JavaScript function that called, whose frame is
                         // the one before. Frames that Rust code or `new` made, and those of async
                         // functions, have flags.
-                        if unsafe { (*fp).flags } == 0 {
+                        let flags = unsafe { (*fp).flags };
+                        if flags & !NEW == 0 {
+                            // `new` gives the object it made unless the function returns another.
+                            let v = if flags != 0 && !v.is_obj() { r!(0) } else { v };
                             unsafe {
                                 let to = (*fp).ret;
                                 self.frames.set_len(self.frames.len() - 1);
@@ -1179,7 +1205,10 @@ impl Vm {
                             r!(d) = Value::bool(b);
                         }
                         Op::InstanceOf(d, x, y) => {
-                            let b = t!(self.instance_of(r!(x), r!(y)));
+                            let b = match self.instance_quick(r!(x), r!(y)) {
+                                Some(b) => b,
+                                None => t!(self.instance_of(r!(x), r!(y))),
+                            };
                             r!(d) = Value::bool(b);
                         }
 
