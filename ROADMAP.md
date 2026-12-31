@@ -180,7 +180,16 @@ password-manager content script) plus per-API unit tests.
   without scripts, set to be read; `F9` again shows the whole page). Left: a choice of type and
   colours, articles over several pages.
 - Installable web apps (needs service workers and a manifest reader).
-- Developer tools: console first, then DOM inspector and network log.
+- Done: developer tools (`F12`, `src/devtools.rs` and `src/shell/dev.rs`: a panel under the page with a
+  console that shows what the page logs and what goes wrong in its scripts, with file and line, and
+  works out what is typed into it in the page; the document as a tree, with the rules that speak of
+  the chosen element, its computed style and its box, which is marked on the page, and `Ctrl+Shift+C`
+  to pick an element out of the page; the requests of the page with their headers; the text of its
+  scripts and sheets; its cookies and local storage. `--dump-dom`, `--dump-network` and
+  `--inspect=SELECTOR` print the same without a window). Left: changing styles, attributes and text
+  from the tools, a debugger with breakpoints, a profiler, request and response bodies and a timeline
+  of the requests, inherited rules and the browser's own sheet among the rules, the console of
+  workers, objects that open in the console, completion as one types.
 - Accessibility tree with platform screen-reader support; keyboard navigation of pages.
 - Process isolation and sandboxing per site.
 - **Auto-update.** Check for a new release in the background, download only what changed, verify its
