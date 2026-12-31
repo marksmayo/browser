@@ -29,6 +29,8 @@ Options:
                         result is not empty and stays the same, for at most this long
   --no-script           Do not run the page's scripts
   --reader              With --screenshot or --dump-text: only the article of the page, set to be read
+  --app=URL             Open the page in a window of its own, without tabs or an address, as a site
+                        kept as an app has it
   --private             Keep nothing of this session: cookies, storage and the cache stay in memory
   --proxy=URL           Reach the network through a go-between, such as http://user:pass@host:3128
                         (or set SWISH_PROXY, HTTPS_PROXY or ALL_PROXY); the machine itself is reached directly
@@ -126,6 +128,7 @@ fn run() {
     let mut session_exts: Vec<String> = Vec::new();
     let mut list_exts = false;
     let (mut dump_dom, mut dump_network) = (false, false);
+    let mut app = false;
 
     let args: Vec<String> = std::env::args().skip(1).collect();
     let mut i = 0;
@@ -195,6 +198,10 @@ fn run() {
         } else if let Some(v) = value("--wait") {
             wait = v.parse::<f64>().ok().filter(|s| *s > 0.0);
             js::PATIENCE.fetch_max(wait.unwrap_or(0.0) as u64, std::sync::atomic::Ordering::Relaxed);
+        } else if let Some(v) = value("--app") {
+            app = true;
+            targets.push(v.clone());
+            target = Some(v);
         } else if let Some(v) = value("--proxy") {
             let _ = net::PROXY.set(v);
         } else if let Some(v) = value("--ca-file") {
@@ -258,6 +265,9 @@ fn run() {
         return;
     }
 
+    if let Some(t) = target.as_deref().filter(|_| app) {
+        apps::open_as(&to_url(t));
+    }
     let url = target.as_deref().map(to_url).unwrap_or_else(|| Url::parse("about:blank").unwrap());
 
     if let Some(path) = &window_shot {

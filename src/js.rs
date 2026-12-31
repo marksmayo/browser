@@ -19,7 +19,7 @@ use std::time::Instant;
 use url::Url;
 
 /// What makes up the platform, in order.
-const PRELUDE: [(&str, &str); 5] = [("dom.js", include_str!("dom.js")), ("streams.js", include_str!("streams.js")), ("workers.js", include_str!("workers.js")), ("xml.js", include_str!("xml.js")), ("idb.js", include_str!("idb.js"))];
+const PRELUDE: [(&str, &str); 6] = [("dom.js", include_str!("dom.js")), ("streams.js", include_str!("streams.js")), ("workers.js", include_str!("workers.js")), ("xml.js", include_str!("xml.js")), ("idb.js", include_str!("idb.js")), ("later.js", include_str!("later.js"))];
 
 #[path = "xmljs.rs"]
 mod xmljs;
@@ -449,7 +449,7 @@ impl Host {
                     let key = if wanted.is_empty() { u.to_string() } else { format!("{u} {wanted}") };
                     if !self.linked.contains_key(&key) {
                         let mut out = Vec::new();
-                        if let Ok(r) = self.net().fetch(&u) {
+                        if let Ok(r) = self.net().fetch_for("style", &u) {
                             if !r.content_type.starts_with("text/html") && crate::net::intact(&wanted, &r.bytes) {
                                 crate::page::load_sheet(&decode_text(&r.bytes, &r.content_type), &r.url, self.net(), &mut out, 0);
                             }
@@ -542,7 +542,11 @@ fn host<R>(f: impl FnOnce(&mut Host) -> R) -> R {
 
 /// Fetch something for a running script, waiting for it.
 pub fn fetch(url: &Url) -> Option<crate::net::Resource> {
-    host(|h| h.net().fetch(url).ok())
+    host(|h| match h.net().scripts.clone() {
+        // A service worker has all its scripts from when it was installed.
+        Some(s) => s.get(h.net(), url).ok(),
+        None => h.net().fetch_for("script", url).ok(),
+    })
 }
 
 /// The address relative ones in the running page are taken against.
@@ -554,6 +558,7 @@ pub fn base() -> Url {
 fn response(r: Option<crate::net::Resource>, binary: bool, ctx: &mut Vm) -> Value {
     match r {
         Some(r) => {
+            crate::service::mind(&r);
             let body = if binary { byte_string(&r.bytes, ctx) } else { s(&decode_text(&r.bytes, &r.content_type), ctx) };
             let headers = serde_json::to_string(&r.headers).unwrap_or_else(|_| "[]".into());
             array([Value::from(r.status as i32), s(&r.content_type, ctx), body, s(r.url.as_str(), ctx), s(&headers, ctx)], ctx)
@@ -609,10 +614,34 @@ fn id_arg(a: Args, i: usize) -> Option<NodeId> {
     host(|h| if n >= 0.0 && (n as usize) < h.dom.nodes.len() { Some(n as usize) } else { None })
 }
 
+/// What else is said of a request, in words: what it is for, what to do if it is sent elsewhere,
+/// and whether the server is to be asked in any case.
+fn how_of(s: &str) -> crate::loads::How {
+    use crate::net::Redirect;
+    let mut how = crate::loads::How::default();
+    for w in s.split(' ') {
+        match w {
+            "manual" => how.redirect = Redirect::Manual,
+            "error" => how.redirect = Redirect::Error,
+            "again" => how.again = true,
+            _ => how.dest = ["script", "style", "image", "font", "manifest", "worker"].into_iter().find(|d| *d == w).unwrap_or(how.dest),
+        }
+    }
+    how
+}
+
+/// How much an origin keeps with localStorage, in bytes.
+pub fn stored_size(origin: &str) -> u64 {
+    match storage_file(origin) {
+        Some(f) => f.metadata().map_or(0, |m| m.len()),
+        None => UNKEPT.lock().ok().and_then(|m| m.as_ref()?.get(origin).map(|t| t.len() as u64)).unwrap_or(0),
+    }
+}
+
 fn mode_of(s: &str) -> crate::net::Mode {
     match s {
         "no-cors" => crate::net::Mode::NoCors,
-        "same-origin" => crate::net::Mode::SameOrigin,
+        "same-origin" | "navigate" => crate::net::Mode::SameOrigin,
         "script" => crate::net::Mode::Script,
         _ => crate::net::Mode::Cors,
     }
@@ -1084,6 +1113,110 @@ fn frames_apart(v: &mut Vec<(&'static str, NativeFn)>) {
             return Ok(Value::from(true));
         }
         Ok(Value::from(host(|h| Url::parse(&what).is_ok_and(|url| crate::apart::go_up(url, top, &h.base)))))
+    }));
+}
+
+/// Service workers and the caches of an origin (see `service.js`).
+fn services(v: &mut Vec<(&'static str, NativeFn)>) {
+    use crate::hoard::{self, Entry, Loosely};
+    use serde_json::{Value as Json, json};
+    /// The arguments from the second on: a text of JSON, and buffers.
+    fn asked(a: Args, ctx: &mut Vm) -> Res<(Json, Vec<Vec<u8>>)> {
+        let (text, buffers) = message(a, 1, ctx)?;
+        Ok((serde_json::from_str(&text).unwrap_or(Json::Null), buffers))
+    }
+    // __serviceFile(): what scripts see of service workers, read when a page first looks for it
+    v.push(("__serviceFile", |ctx, _, _| {
+        ctx.eval(include_str!("service.js"), "service.js")?;
+        Ok(UNDEFINED)
+    }));
+    // __sw(what, json, ...buffers) -> json, or null
+    v.push(("__sw", |ctx, _, a| {
+        let what = str_arg(a, 0, ctx)?;
+        // A page that can be kept as an app would have the user asked.
+        if what == "app" {
+            return Ok(s(&json!(crate::apps::want()).to_string(), ctx));
+        }
+        let (v, buffers) = asked(a, ctx)?;
+        let (url, top) = host(|h| (h.net().page.clone().unwrap_or_else(|| h.base.clone()), h.net().top.clone()));
+        let out = crate::service::op(&what, &v, buffers, &crate::service::Who { url: &url, top: top.as_ref() });
+        Ok(out.map_or(NULL, |v| s(&v.to_string(), ctx)))
+    }));
+    // __hoard(what, json, body) -> [json, body], or null if the page has no caches
+    v.push(("__hoard", |ctx, _, a| {
+        let what = str_arg(a, 0, ctx)?;
+        let (v, mut buffers) = asked(a, ctx)?;
+        let Some(key) = crate::service::my_key() else { return Ok(NULL) };
+        let (id, text) = (v[0].as_u64().unwrap_or(0), |i: usize| v[i].as_str().unwrap_or("").to_string());
+        // [.., url, method, headers, how]: a request, and how closely it has to be matched
+        let request = |i: usize| {
+            let how = &v[i + 3];
+            let how = Loosely { ignore_search: how["ignoreSearch"] == true, ignore_method: how["ignoreMethod"] == true, ignore_vary: how["ignoreVary"] == true };
+            (text(i), text(i + 1), serde_json::from_value::<hoard::Headers>(v[i + 2].clone()).unwrap_or_default(), how)
+        };
+        // What scripts get to know of an entry: of a response that is not for them to see, nothing.
+        let shown = |cache: u64, n: u64, e: Entry| {
+            if !e.kind.starts_with("opaque") {
+                return json!({ "n": n, "cache": cache, "e": e.json() });
+            }
+            let bytes = hoard::body(&key, cache, n).map(|b| b.to_vec()).unwrap_or_default();
+            let Ok(url) = Url::parse(&e.from) else { return Json::Null };
+            let r = crate::service::hide(crate::net::Resource { bytes, content_type: e.headers.iter().find(|h| h.0 == "content-type").map(|h| h.1.clone()).unwrap_or_default(), url, status: e.status, headers: e.headers }, &e.kind);
+            crate::service::mind(&r);
+            let hidden = crate::service::aside(&r, ":hidden").and_then(|h| h.parse::<u64>().ok());
+            json!({ "n": n, "cache": cache, "hidden": hidden, "e": [e.url, e.method, e.asked, 0, "", e.kind, "", false, []] })
+        };
+        let mut body = None;
+        let out = match what.as_str() {
+            "open" => json!(hoard::open(&key, &text(0))),
+            "names" => json!(hoard::names(&key)),
+            "drop" => json!(hoard::delete(&key, &text(0))),
+            "find" => {
+                let q = v[1].is_string().then(|| request(1));
+                let found = hoard::find(&key, id, q.as_ref().map(|q| (q.0.as_str(), q.1.as_str(), q.2.as_slice())), q.as_ref().map(|q| q.3).unwrap_or_default());
+                // The addresses alone are wanted, or the first, or all.
+                match v[5].as_str() {
+                    Some("keys") => found.into_iter().map(|f| json!([f.1.url, f.1.method, f.1.asked])).collect(),
+                    Some("first") => found.into_iter().next().map_or(Json::Null, |f| shown(id, f.0, f.1)),
+                    _ => found.into_iter().map(|f| shown(id, f.0, f.1)).collect(),
+                }
+            }
+            "any" => {
+                let q = request(1);
+                hoard::find_any(&key, v[0].as_str(), &q.0, &q.1, &q.2, q.3).map_or(Json::Null, |f| shown(f.0, f.1, f.2))
+            }
+            "body" => {
+                let n = v[1].as_u64().unwrap_or(0);
+                let open = hoard::find(&key, id, None, Loosely::default()).into_iter().any(|e| e.0 == n && !e.1.kind.starts_with("opaque"));
+                body = if open { hoard::body(&key, id, n) } else { None };
+                json!(body.is_some())
+            }
+            // [cache, number of one put away, entry], body
+            "put" => {
+                let entry = Entry::from_json(&v[2]);
+                let bytes = buffers.pop().unwrap_or_default();
+                let whole = match v[1].as_u64() {
+                    Some(h) => crate::service::reveal(h).zip(entry).map(|((r, kind), e)| {
+                        let headers = r.headers.into_iter().filter(|h| !h.0.starts_with(':')).collect();
+                        (Entry { status: r.status, status_text: String::new(), kind, from: r.url.into(), redirected: false, headers, ..e }, r.bytes)
+                    }),
+                    None => entry.filter(|e| !e.kind.starts_with("opaque")).map(|e| (e, bytes)),
+                };
+                match whole.ok_or("the response is gone".to_string()).and_then(|(e, b)| hoard::put(&key, id, e, b.into())) {
+                    Ok(()) => json!(true),
+                    Err(why) => json!({ "e": why }),
+                }
+            }
+            "remove" => {
+                let q = request(1);
+                json!(hoard::remove(&key, id, &q.0, &q.1, &q.2, q.3))
+            }
+            "size" => json!([hoard::usage(&key), hoard::beside(&key), hoard::QUOTA, crate::service::home().is_some()]),
+            _ => Json::Null,
+        };
+        let text = s(&out.to_string(), ctx);
+        let body = body.map_or(NULL, |b| buffer(b.to_vec(), ctx));
+        Ok(array([text, body], ctx))
     }));
 }
 
@@ -1936,7 +2069,7 @@ fn natives() -> Vec<(&'static str, NativeFn)> {
     v.push(("__loadDoc", |ctx, _, a| {
         let rel = str_arg(a, 0, ctx)?;
         let frame = id_arg(a, 1);
-        let (id, kind) = host(|h| {
+        let (id, kind, apart, at) = host(|h| {
             let doc = h.dom.create(NodeData::Document);
             if let Some(f) = frame {
                 h.dom.frames.insert(doc, f);
@@ -1950,7 +2083,17 @@ fn natives() -> Vec<(&'static str, NativeFn)> {
             // A document that no server sent (one written into the frame, or carried whole in a data:
             // address) is the work of the document that holds the frame, and is held to that one's policy.
             let mut sent = false;
-            let got = url.and_then(|u| h.net().fetch(&u).ok());
+            let mut plain = None;
+            // One that is held apart from its origin is not for that one's service worker.
+            let mut apart = frame.is_some_and(|f| crate::service::apart(&h.dom, f));
+            let got = url.and_then(|u| {
+                let was = std::mem::replace(&mut h.net().bypass, apart);
+                let got = h.net().fetch_frame(&u).ok();
+                h.net().bypass = was;
+                got
+            });
+            apart |= frame.is_some() && got.as_ref().is_some_and(|r| crate::csp::holds_apart(&r.headers));
+            let client = got.as_ref().and_then(|r| crate::service::aside(r, ":client")).map(str::to_string);
             // What the page's own origin answers with may be a document of another, where it sends
             // the asker on: that is no more for this page to see, and is shown as a page of its own.
             let far = got.as_ref().is_some_and(|r| matches!(r.url.scheme(), "http" | "https") && r.url.origin() != h.base.origin());
@@ -1979,6 +2122,9 @@ fn natives() -> Vec<(&'static str, NativeFn)> {
                 if crate::xmldoc::is_xml(&ty) {
                     kind = "xml";
                     crate::xmldoc::into(&mut h.dom, doc, &r.bytes, &r.content_type);
+                } else if (ty.starts_with("text/") && !ty.contains("html")) || ty.contains("json") || ty.contains("javascript") {
+                    // Text is shown as it is.
+                    plain = Some(decode_text(&r.bytes, &r.content_type));
                 } else if ty.contains("html") {
                     kind = "html";
                     let parsed = crate::html::parse(&decode_text(&r.bytes, &r.content_type));
@@ -1989,6 +2135,13 @@ fn natives() -> Vec<(&'static str, NativeFn)> {
                     if sent {
                         crate::csp::read_metas(&h.dom, doc);
                     }
+                }
+            }
+            if let Some(f) = frame {
+                let at = h.dom.addresses.get(&doc).cloned().filter(|_| sent);
+                match apart {
+                    true => crate::service::apart_doc(doc),
+                    false => crate::service::frame_doc(doc, at.as_ref(), client, h.dom.top(f)),
                 }
             }
             if let Some(f) = frame.filter(|_| !sent) {
@@ -2003,13 +2156,20 @@ fn natives() -> Vec<(&'static str, NativeFn)> {
                 for tag in ["head", "body"] {
                     let k = h.dom.create(NodeData::Element(Element::new(tag, Vec::new())));
                     h.dom.append(html, k);
+                    if let Some(t) = plain.take_if(|_| tag == "body") {
+                        let pre = h.dom.create(NodeData::Element(Element::new("pre", Vec::new())));
+                        let t = h.dom.create(NodeData::Text(t));
+                        h.dom.append(pre, t);
+                        h.dom.append(k, pre);
+                    }
                 }
             }
-            (doc, kind)
+            let at = h.dom.addresses.get(&doc).filter(|u| sent && matches!(u.scheme(), "http" | "https")).map(|u| u.to_string());
+            (doc, kind, apart, at.unwrap_or_default())
         });
-        Ok(array([Value::from(id as f64), s(kind, ctx)], ctx))
+        Ok(array([Value::from(id as f64), s(kind, ctx), Value::from(apart), s(&at, ctx)], ctx))
     }));
-    // __fetch(url, method, body, headersJson, binary) -> [status, contentType, body, finalUrl, headersJson] or null.
+    // __fetch(url, method, body, headersJson, binary, mode, credentials, how, document) -> [status, contentType, body, finalUrl, headersJson] or null.
     // Bodies cross as byte strings (one character per byte) when binary is set, else as text.
     v.push(("__fetch", |ctx, _, a| {
         let rel = str_arg(a, 0, ctx)?;
@@ -2026,22 +2186,29 @@ fn natives() -> Vec<(&'static str, NativeFn)> {
             _ => Vec::new(),
         };
         let binary = ctx.truthy(a.get(4));
-        let (mode, credentials) = if a.n > 6 { (Some(mode_of(&str_arg(a, 5, ctx)?)), Some(credentials_of(&str_arg(a, 6, ctx)?))) } else { (None, None) };
+        let (how, doc) = (if a.n > 7 { how_of(&str_arg(a, 7, ctx)?) } else { Default::default() }, id_arg(a, 8).unwrap_or(0));
+        let (mode, credentials) = if a.n > 6 && !a.get(5).is_nullish() { (Some(mode_of(&str_arg(a, 5, ctx)?)), Some(credentials_of(&str_arg(a, 6, ctx)?))) } else { (None, None) };
         let t = Instant::now();
         let res = host(|h| {
             let url = h.base.join(rel.trim()).ok()?;
+            let _for = crate::csp::hold(doc);
+            let was = (h.net().redirect, h.net().again);
+            let net = h.net();
+            (net.dest, net.redirect, net.again) = (how.dest, how.redirect, how.again || was.1);
             // Only a page's own requests come with a mode; the rest are for scripts and styles.
-            match (mode, credentials) {
-                (Some(m), Some(c)) => h.net().for_script(&url, &method, &headers, body.as_deref(), m, c).ok(),
-                _ => h.net().request(&url, &method, &headers, body.as_deref()).ok(),
-            }
+            let out = match (mode, credentials) {
+                (Some(m), Some(c)) => net.for_script(&url, &method, &headers, body.as_deref(), m, c).ok(),
+                _ => net.request(&url, &method, &headers, body.as_deref()).ok(),
+            };
+            (net.dest, net.redirect, net.again) = ("", was.0, was.1);
+            out
         });
         if std::env::var_os("BROWSER_TRACE").is_some() {
             eprintln!("[trace] script fetch: {:.0} ms {method} {}", t.elapsed().as_secs_f64() * 1000.0, rel.chars().take(100).collect::<String>());
         }
         Ok(response(res, binary, ctx))
     }));
-    // __send(url, method, body, headers) -> a number under which `__arrived` gives the answer, or 0
+    // __send(url, method, body, headers, mode, credentials, how, document) -> a number under which `__arrived` gives the answer, or 0
     v.push(("__send", |ctx, _, a| {
         let (rel, method) = (str_arg(a, 0, ctx)?, str_arg(a, 1, ctx)?.to_ascii_uppercase());
         let body = match a.get(2) {
@@ -2050,7 +2217,9 @@ fn natives() -> Vec<(&'static str, NativeFn)> {
         };
         let headers = serde_json::from_str::<Vec<(String, String)>>(&str_arg(a, 3, ctx)?).unwrap_or_default();
         let (mode, credentials) = (mode_of(&str_arg(a, 4, ctx)?), credentials_of(&str_arg(a, 5, ctx)?));
-        let id = host(|h| h.base.join(rel.trim()).ok().map(|url| crate::loads::send(h.net(), url, &method, headers, body, mode, credentials)));
+        let (how, doc) = (how_of(&str_arg(a, 6, ctx)?), id_arg(a, 7).unwrap_or(0));
+        let _for = crate::csp::hold(doc);
+        let id = host(|h| h.base.join(rel.trim()).ok().map(|url| crate::loads::send(h.net(), url, &method, headers, body, mode, credentials, how)));
         Ok(Value::from(id.unwrap_or(0)))
     }));
     // __arrived(wait) -> [number, answer, its text] for a request, true for an image, or null if nothing came within `wait` ms
@@ -2088,8 +2257,9 @@ fn natives() -> Vec<(&'static str, NativeFn)> {
     v.push(("__worker", |ctx, _, a| {
         let (at, module, name) = (str_arg(a, 0, ctx)?, ctx.truthy(a.get(1)), str_arg(a, 2, ctx)?);
         let page = host(|h| h.net().page.clone().or_else(|| Some(h.base.clone())));
+        let _by = or_zero(a, 3, ctx).map(|d| crate::csp::hold(d as usize))?;
         Ok(match Url::parse(&at) {
-            Ok(url) if crate::workers::allowed(&url, page.as_ref()) && crate::csp::allows(crate::csp::Kind::Worker, &url) => Value::from(crate::loads::worker(crate::workers::Order { url, module, name, page })),
+            Ok(url) if crate::workers::allowed(&url, page.as_ref()) && crate::csp::allows(crate::csp::Kind::Worker, &url) => Value::from(crate::loads::worker(crate::workers::Order { url, module, name, page, holder: crate::service::holder() })),
             _ => Value::from(0),
         })
     }));
@@ -2136,6 +2306,7 @@ fn natives() -> Vec<(&'static str, NativeFn)> {
     }));
     databases(&mut v);
     xmljs::natives(&mut v);
+    services(&mut v);
     frames_apart(&mut v);
     // __jobs(): do what promises have to do now
     v.push(("__jobs", |ctx, _, _| {
@@ -2368,6 +2539,7 @@ fn natives() -> Vec<(&'static str, NativeFn)> {
                 h.dom.addresses.remove(&n);
                 h.dom.frames.remove(&n);
             });
+            crate::service::drop_frame(n);
         }
         Ok(UNDEFINED)
     }));
@@ -2740,6 +2912,19 @@ impl Js {
         } else {
             self.exec(code, url);
         }
+    }
+
+    /// Set up as a service worker instead of a page, and run its script. Must be called inside `enter`.
+    pub fn be_service(&mut self, url: &str, code: &str, module: bool) {
+        self.boot();
+        let at = self.s(url);
+        self.call("__beService", &[at]);
+        if crate::csp::any() {
+            self.csp_on();
+        }
+        self.call("__goLive", &[]);
+        let (code, at) = (self.s(code), self.s(url));
+        self.call("__runService", &[code, at, Value::from(module)]);
     }
 
     pub fn exec(&mut self, src: &str, name: &str) {

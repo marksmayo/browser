@@ -249,6 +249,7 @@ impl Page {
             return Err(k.clone());
         }
         crate::csp::arriving(got.as_ref().map_or(&[], |r| &r.headers));
+        crate::service::arriving(got.as_ref().ok());
         // What the page's own requests tell of it, if its server says.
         net.refer = got.as_ref().ok().and_then(|r| r.headers.iter().rev().find(|h| h.0.eq_ignore_ascii_case("referrer-policy"))).and_then(|h| crate::net::Referrer::parse(&h.1)).unwrap_or_default();
         let mut xml = None;
@@ -265,6 +266,7 @@ impl Page {
             Ok(_) if url.as_str() == "about:swish" => (crate::brand::about_page(), url.clone()),
             Ok(_) if url.as_str() == "about:extensions" => (crate::ext::about_page(), url.clone()),
             Ok(_) if url.as_str() == "about:bookmarks" => (crate::places::bookmarks_page(), url.clone()),
+            Ok(_) if url.scheme() == "about" && url.path() == "apps" => (crate::apps::page(url.query(), crate::apps::home().as_deref(), |a| crate::apps::launch(&format!("--app={}", a.start))), url.clone()),
             Ok(_) if url.as_str() == "about:history" => (crate::places::history_page(), url.clone()),
             Ok(r) if crate::xmldoc::is_xml(&r.content_type) => {
                 xml = Some(r.bytes);
@@ -323,6 +325,7 @@ impl Page {
         crate::loads::new_page();
         crate::canvas::new_page();
         crate::idb::new_page();
+        crate::service::new_page(url, net.top.as_ref());
         net.page = Some(url.clone());
         style::set_link_base(url);
         crate::css::set_media_viewport(vw, vh);
@@ -779,7 +782,7 @@ impl Page {
                             if !self.sheet_cache.contains_key(&key) {
                                 let ft = Instant::now();
                                 let mut out = Vec::new();
-                                if let Ok(r) = net.fetch(&u) {
+                                if let Ok(r) = net.fetch_for("style", &u) {
                                     // A stylesheet served as HTML (e.g. a 404 page) must be ignored, and so must one that is not what was asked for.
                                     if !r.content_type.starts_with("text/html") && crate::net::intact(wanted, &r.bytes) {
                                         load_sheet(&decode_text(&r.bytes, &r.content_type), &r.url, net, &mut out, 0);
@@ -931,7 +934,7 @@ impl Page {
             }).collect::<Vec<_>>();
             for u in st.bg.urls().chain(&st.mask_image).chain(&shown) {
                 if !self.bg_images.contains_key(&**u) {
-                    let img = self.base.join(u).ok().filter(crate::csp::image).and_then(|abs| net.fetch(&abs).ok()).and_then(|r| decode_image(&r.bytes)).map(Rc::new);
+                    let img = self.base.join(u).ok().filter(crate::csp::image).and_then(|abs| net.fetch_for("image", &abs).ok()).and_then(|r| decode_image(&r.bytes)).map(Rc::new);
                     self.bg_images.insert(u.to_string(), img);
                 }
             }
@@ -1124,7 +1127,7 @@ fn run_scripts(dom: &mut Dom, url: &Url, net: &mut Net, fonts: &mut Fonts, vw: f
                 Some(text)
             }
             (Some(_), Some(u)) if !crate::csp::allows_element(crate::csp::Kind::Script, u, nonce, false) => None,
-            (Some(_), Some(u)) => net.fetch(u).ok().filter(|r| r.status < 400 && crate::net::intact(e.attr("integrity").unwrap_or(""), &r.bytes)).map(|r| decode_text(&r.bytes, &r.content_type)),
+            (Some(_), Some(u)) => net.fetch_for("script", u).ok().filter(|r| r.status < 400 && crate::net::intact(e.attr("integrity").unwrap_or(""), &r.bytes)).map(|r| decode_text(&r.bytes, &r.content_type)),
             _ => None,
         };
         let s = PageScript { node: n, kind, external: src.is_some(), url: at.unwrap_or_else(|| url.clone()), code };
@@ -1180,7 +1183,7 @@ pub(crate) fn load_sheet(src: &str, base: &Url, net: &mut Net, out: &mut Vec<Rc<
         for (imp, layer) in std::mem::take(&mut sheet.imports) {
             let first = out.len();
             if let Ok(u) = base.join(&imp).map_err(drop).and_then(|u| if crate::csp::style_link(&u, None) { Ok(u) } else { Err(()) }) {
-                if let Ok(r) = net.fetch(&u) {
+                if let Ok(r) = net.fetch_for("style", &u) {
                     if !r.content_type.starts_with("text/html") {
                         load_sheet(&decode_text(&r.bytes, &r.content_type), &r.url, net, out, depth + 1);
                     }

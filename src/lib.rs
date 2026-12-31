@@ -3,6 +3,7 @@
 
 pub mod anim;
 pub mod apart;
+pub mod apps;
 pub mod brand;
 pub mod cache;
 pub mod computed;
@@ -23,12 +24,14 @@ pub mod font;
 pub mod frames;
 pub mod forms;
 pub mod gridcss;
+pub mod hoard;
 pub mod html;
 pub mod interact;
 pub mod js;
 pub mod jpeg;
 pub mod layout;
 pub mod loads;
+pub mod manifest;
 pub mod map;
 pub mod menu;
 pub mod modules;
@@ -37,6 +40,7 @@ pub mod page;
 pub mod paint;
 pub mod places;
 pub mod reader;
+pub mod service;
 pub mod shell;
 pub mod socket;
 pub mod shadow;
@@ -50,6 +54,8 @@ pub mod idb;
 pub mod workers;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod servicetests;
 pub mod xml;
 pub mod xmldoc;
 pub mod xmlout;

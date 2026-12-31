@@ -4,7 +4,7 @@
   const native = new Set(Object.getOwnPropertyNames(g));
   const N = {};
   for (const k of ['type', 'name', 'parent', 'children', 'data', 'setData', 'text', 'getAttr', 'setAttr', 'removeAttr', 'attrNames',
-    'intact', 'formValue', 'states', 'docKind', 'beXml', 'parseXml', 'xmlOf', 'xmlPiece', 'writeXml', 'prefix', 'createNs', 'createPi', 'cdata', 'attrNs', 'nameAttr', 'findAttr', 'byTag', 'byTagNs', 'nsOf', 'prefixOf', 'sheetPis', 'sheetPi', 'xpathNames', 'xpath', 'create', 'insert', 'remove', 'clone', 'parse', 'serialize', 'query', 'byId', 'beside', 'end', 'matches', 'log', 'now', 'env', 'resolve', 'fetch', 'computed', 'loadDoc', 'checked', 'setChecked', 'doctype', 'ns', 'parseDoc', 'setSheet', 'navigate', 'keep', 'scrollTo', 'extGet', 'extSet', 'value', 'setValue', 'resetValue', 'validity', 'custom', 'setCustom', 'rect', 'urlParse', 'random', 'digest', 'storeGet', 'storeSet', 'setUrl', 'historyGo', 'media', 'cssSupports', 'cssExpand', 'activation', 'submit', 'focus', 'selection', 'setSelection', 'selected', 'select', 'animate', 'send', 'arrived', 'busy', 'csp', 'cspTake', 'image', 'settleImages', 'module', 'socket', 'listen', 'say', 'cookies', 'setCookie', 'cv', 'cvs', 'cvDraw', 'cvPattern', 'cvRead', 'cvWrite', 'cvEncode', 'cvDecode', 'world', 'runIn', 'dropDoc', 'importMap', 'attachShadow', 'shadow', 'host', 'up', 'top', 'tpl', 'assigned', 'slotOf', 'allUnder', 'adopt', 'shadowed', 'textRects', 'utf8', 'fromUtf8', 'bytes', 'byteString', 'base64', 'unbase64', 'holds', 'pack', 'worker', 'tellWorker', 'endWorker', 'workerPost', 'workerError', 'workerClose', 'portPair', 'portHere', 'portLeaves', 'portSay', 'blobPut', 'blobGet', 'blobDrop', 'jobs', 'rest', 'dbOrigin', 'dbLock', 'dbClose', 'dbVersion', 'dbOthers', 'dbConnect', 'dbDestroy', 'dbList', 'dbSchema', 'dbBegin', 'dbReady', 'dbEnd', 'dbChange', 'dbNext', 'dbBump', 'dbPut', 'dbEntry', 'dbDelete', 'dbCount', 'dbWalk', 'farOpen', 'farClose', 'farGo', 'farPost', 'farNews', 'farUp']) {
+    'intact', 'formValue', 'states', 'docKind', 'beXml', 'parseXml', 'xmlOf', 'xmlPiece', 'writeXml', 'prefix', 'createNs', 'createPi', 'cdata', 'attrNs', 'nameAttr', 'findAttr', 'byTag', 'byTagNs', 'nsOf', 'prefixOf', 'sheetPis', 'sheetPi', 'xpathNames', 'xpath', 'create', 'insert', 'remove', 'clone', 'parse', 'serialize', 'query', 'byId', 'beside', 'end', 'matches', 'log', 'now', 'env', 'resolve', 'fetch', 'computed', 'loadDoc', 'checked', 'setChecked', 'doctype', 'ns', 'parseDoc', 'setSheet', 'navigate', 'keep', 'scrollTo', 'extGet', 'extSet', 'value', 'setValue', 'resetValue', 'validity', 'custom', 'setCustom', 'rect', 'urlParse', 'random', 'digest', 'storeGet', 'storeSet', 'setUrl', 'historyGo', 'media', 'cssSupports', 'cssExpand', 'activation', 'submit', 'focus', 'selection', 'setSelection', 'selected', 'select', 'animate', 'send', 'arrived', 'busy', 'csp', 'cspTake', 'image', 'settleImages', 'module', 'socket', 'listen', 'say', 'cookies', 'setCookie', 'cv', 'cvs', 'cvDraw', 'cvPattern', 'cvRead', 'cvWrite', 'cvEncode', 'cvDecode', 'world', 'runIn', 'dropDoc', 'importMap', 'attachShadow', 'shadow', 'host', 'up', 'top', 'tpl', 'assigned', 'slotOf', 'allUnder', 'adopt', 'shadowed', 'textRects', 'utf8', 'fromUtf8', 'bytes', 'byteString', 'base64', 'unbase64', 'holds', 'pack', 'worker', 'tellWorker', 'endWorker', 'workerPost', 'workerError', 'workerClose', 'portPair', 'portHere', 'portLeaves', 'portSay', 'blobPut', 'blobGet', 'blobDrop', 'jobs', 'rest', 'dbOrigin', 'dbLock', 'dbClose', 'dbVersion', 'dbOthers', 'dbConnect', 'dbDestroy', 'dbList', 'dbSchema', 'dbBegin', 'dbReady', 'dbEnd', 'dbChange', 'dbNext', 'dbBump', 'dbPut', 'dbEntry', 'dbDelete', 'dbCount', 'dbWalk', 'farOpen', 'farClose', 'farGo', 'farPost', 'farNews', 'farUp', 'serviceFile', 'sw', 'hoard']) {
     N[k] = g['__' + k];
     try { delete g['__' + k]; } catch (e) { /* stays as a harmless global */ }
   }
@@ -30,7 +30,7 @@
     if (!list) return;
     for (const v of JSON.parse(list)) {
       try {
-        dispatch(v.doc ? wrap(v.doc) : document, new SecurityPolicyViolationEvent('securitypolicyviolation', { bubbles: true, composed: true, documentURI: document.URL, referrer: document.referrer, blockedURI: v.blocked,
+        dispatch(v.doc ? wrap(v.doc) : document || g, new SecurityPolicyViolationEvent('securitypolicyviolation', { bubbles: true, composed: true, documentURI: document ? document.URL : g.location.href, referrer: document ? document.referrer : '', blockedURI: v.blocked,
           violatedDirective: v.effective, effectiveDirective: v.effective, originalPolicy: v.policy, disposition: v.enforced ? 'enforce' : 'report', statusCode: 200, lineNumber: v.line }));
       } catch (e) { report(e); }
     }
@@ -426,7 +426,7 @@
       if (!slot) { go(); return; }
       slot.go = go;
       while (inOrder.length && inOrder[0].go) inOrder.shift().go();
-    });
+    }, 'script');
   }
   // Is an answer what the digests of an `integrity` say it must be?
   const intact = (r, wanted) => !wanted || !/\S/.test(wanted) || N.intact(r.bytes.buffer, r.bytes.byteOffset, r.bytes.byteLength, String(wanted));
@@ -716,7 +716,7 @@
         }
       }
       if (src !== null) {
-        const r = N.fetch(N.resolve(src, id));
+        const r = N.fetch(N.resolve(src, id), null, null, null, false, null, null, 'script', doc[ID]);
         if (r === null || r[0] >= 400) { dispatch(el, new Event('error')); continue; }
         code = r[2]; url = r[3];
       }
@@ -1820,6 +1820,7 @@
     own(c, { contentDocument() { return this.localName === 'iframe' && !this.isConnected ? null : frameDocument(this); }, contentWindow() { if (!this.isConnected && this.localName === 'iframe') return null; const d = frameDocument(this); return d ? viewOf(d) : farView(this); } },
       { getSVGDocument() { return frameDocument(this); } });
   }
+  Object.defineProperty(ifaces.HTMLIFrameElement.prototype, 'sandbox', { get() { if (!this._box) def(this, '_box', new DOMTokenList(this, 'sandbox')); return this._box; }, set(v) { this.sandbox.value = v; }, configurable: true, enumerable: true });
   const INPUT_TYPES = 'hidden text search tel url email password date month week time datetime-local number range color checkbox radio file submit image reset button'.split(' ');
   const typeProp = (known, missing) => ({
     get() { const t = lower(N.getAttr(this[ID], 'type') || ''); return known.includes(t) ? t : missing; },
@@ -2923,7 +2924,10 @@
       if (!cspOn && N.csp('on', '', null, 0, 0)) cspOn = true;
       if (inline !== null && el._goto === undefined) N.parseDoc(doc[ID], inline);
       def(doc, '_frame', el);
-      def(doc, '_url', at !== null ? at[0] : inline !== null ? 'about:srcdoc' : 'about:blank');
+      if (loaded[2]) def(doc, '_apart', true);
+      // Where it was sent on to is where it is.
+      const sent = loaded[3] && at !== null && loaded[3].replace(/#.*$/, '') !== at[0].replace(/#.*$/, '');
+      def(doc, '_url', sent ? loaded[3] : at !== null ? at[0] : inline !== null ? 'about:srcdoc' : 'about:blank');
       def(el, '_cdoc', doc);
       frameDocs.set(doc[ID], doc);
       runFrameScripts(doc);
@@ -2936,6 +2940,7 @@
     if (doc._view || !frameDocs.has(doc[ID])) return doc._view || null;
     const view = N.world(), el = doc._frame;
     def(doc, '_view', view);
+    shared.frameView(doc, view);
     for (const [k, d] of platform) if (!Object.prototype.hasOwnProperty.call(view, k)) Object.defineProperty(view, k, d);
     if (cspOn) cspGuard(view, doc[ID]);
     const at = (u) => N.resolve(String(u), doc[ID]);
@@ -2967,6 +2972,8 @@
       fetch: (input, init) => asking(doc, () => g.fetch(typeof input === 'string' || input instanceof URL ? at(input) : input, init)),
       XMLHttpRequest: class XMLHttpRequest extends g.XMLHttpRequest { open(method, url, ...rest) { super.open(method, at(url), ...rest); } send(body) { return asking(doc, () => super.send(body)); } },
       Request: class Request extends g.Request { constructor(input, init) { super(typeof input === 'string' || input instanceof URL ? at(input) : input, init); } },
+      // A worker made in a frame is of the frame: of its address, its policy and its service worker.
+      Worker: g.Worker && class Worker extends g.Worker { constructor(address, opts) { if (!arguments.length) super(); else super(at(address), opts, { ownerDocument: doc }); } },
       Image: function Image(w, h) { const i = doc.createElement('img'); if (w !== undefined) i.width = w; if (h !== undefined) i.height = h; return i; },
       onload: null, onmessage: null, onhashchange: null, onpopstate: null, onerror: null, onresize: null,
     };
@@ -3942,6 +3949,7 @@
     return out;
   }
   const bytesOf = (v) => {
+    if ((ArrayBuffer.isView(v) ? v.buffer : v).detached) return new Uint8Array(0);
     if (v instanceof ArrayBuffer) return new Uint8Array(v);
     if (ArrayBuffer.isView(v)) return new Uint8Array(v.buffer, v.byteOffset, v.byteLength);
     throw new TypeError('not an ArrayBuffer or a view of one');
@@ -4204,6 +4212,8 @@
     get(n) { const v = this._map.get(this._name(n)); return v === undefined ? null : v; }
     has(n) { return this._map.has(this._name(n)); }
     delete(n) { this._map.delete(this._name(n)); }
+    // Those of what came from the network, or was asked for by others, stay as they are.
+    _lock() { const no = () => { throw new TypeError('these headers cannot be changed'); }; for (const k of ['append', 'set', 'delete']) def(this, k, no); return this; }
     forEach(f, self) { for (const [k, v] of this) f.call(self, v, k, this); }
     *entries() { for (const k of Array.from(this._map.keys()).sort()) yield [k, this._map.get(k)]; }
     *keys() { for (const [k] of this.entries()) yield k; }
@@ -4254,6 +4264,7 @@
       const from = input instanceof Request ? input : null;
       const parts = N.urlParse(from ? from.url : String(input), N.env('url'));
       if (parts === null) throw new TypeError('Invalid URL: ' + input);
+      if (!from && /^[a-z]+:\/\/[^/?#]*@/i.test(parts[0])) throw new TypeError('an address with a name or password in it cannot be asked for');
       def(this, '_url', parts[0]);
       const method = String(init.method || (from ? from.method : 'GET')).toUpperCase();
       if (!/^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/.test(method) || /^(CONNECT|TRACE|TRACK)$/.test(method)) throw new TypeError('method not allowed: ' + method);
@@ -4264,15 +4275,21 @@
       const enc = body instanceof Uint8Array && from ? [body, null] : encodeBody(body);
       def(this, '_body', enc[0]);
       if (enc[1] && !this._headers.has('content-type')) this._headers.set('content-type', enc[1]);
+      if (init.mode !== undefined && String(init.mode) === 'navigate') throw new TypeError('Invalid mode');
+      if (init.redirect !== undefined && !/^(follow|error|manual)$/.test(init.redirect)) throw new TypeError('Invalid redirect');
+      if (init.cache !== undefined && !/^(default|no-store|reload|no-cache|force-cache|only-if-cached)$/.test(init.cache)) throw new TypeError('Invalid cache');
       for (const k of ['mode', 'credentials', 'cache', 'redirect', 'referrer', 'integrity']) def(this, '_' + k, init[k] !== undefined ? String(init[k]) : from ? from[k] : { mode: 'cors', credentials: 'same-origin', cache: 'default', redirect: 'follow', referrer: 'about:client', integrity: '' }[k]);
       if (!/^(cors|no-cors|same-origin|navigate)$/.test(this._mode)) throw new TypeError('Invalid mode');
+      // What was asked for as a page is that no more once something is said about it.
+      if (this._mode === 'navigate' && Object.keys(init).length) def(this, '_mode', 'same-origin');
       if (!/^(omit|same-origin|include)$/.test(this._credentials)) throw new TypeError('Invalid credentials');
       def(this, '_signal', init.signal || (from ? from.signal : null) || new AbortController().signal);
     }
     get url() { return this._url; } get method() { return this._method; } get headers() { return this._headers; } get signal() { return this._signal; }
     get mode() { return this._mode; } get credentials() { return this._credentials; } get cache() { return this._cache; } get redirect() { return this._redirect; }
     get referrer() { return this._referrer; } get integrity() { return this._integrity; } get bodyUsed() { return used(this); }
-    clone() { if (used(this)) throw new TypeError('the body has already been read'); return new Request(this); }
+    get destination() { return this._destination || ''; } get isReloadNavigation() { return !!this._reload; } get isHistoryNavigation() { return false; } get keepalive() { return false; } get referrerPolicy() { return ''; }
+    clone() { if (used(this)) throw new TypeError('the body has already been read'); const r = new Request(this); for (const k of ['_destination', '_reload', '_mode']) def(r, k, this[k]); return r; }
   }
   class Response {
     constructor(body, init) {
@@ -4288,8 +4305,8 @@
       def(this, '_headers', new Headers(init.headers)); def(this, '_url', ''); def(this, '_type', 'default'); def(this, '_redirected', false);
       if (enc[1] && !this._headers.has('content-type')) this._headers.set('content-type', enc[1]);
     }
-    static error() { const r = new Response(null); def(r, '_status', 0); def(r, '_type', 'error'); return r; }
-    static redirect(url, status) { status = status === undefined ? 302 : status; if (![301, 302, 303, 307, 308].includes(status)) throw new RangeError('not a redirect status'); const r = new Response(null, { status: 200, headers: { location: new URL(url, N.env('url')).href } }); def(r, '_status', status); return r; }
+    static error() { const r = new Response(null); def(r, '_status', 0); def(r, '_type', 'error'); r._headers._lock(); return r; }
+    static redirect(url, status) { status = status === undefined ? 302 : status; if (![301, 302, 303, 307, 308].includes(status)) throw new RangeError('not a redirect status'); const r = new Response(null, { status: 200, headers: { location: new URL(url, N.env('url')).href } }); def(r, '_status', status); r._headers._lock(); return r; }
     static json(data, init) { const r = new Response(JSON.stringify(data), init); if (!(init && init.headers && new Headers(init.headers).has('content-type'))) r.headers.set('content-type', 'application/json'); return r; }
     get status() { return this._status; } get ok() { return this._status >= 200 && this._status < 300; } get statusText() { return this._statusText; }
     get headers() { return this._headers; } get url() { return this._url; } get type() { return this._type; } get redirected() { return this._redirected; }
@@ -4303,7 +4320,7 @@
       }
       return this._stream;
     }
-    clone() { if (used(this) || (this._stream && this._stream.locked)) throw new TypeError('the body has already been read'); let mine = this._body; if (this._from) { const [a, b] = this._stream.tee(); def(this, '_stream', a); mine = b; } const r = new Response(mine, { status: 200, headers: this._headers }); for (const k of ['_status', '_statusText', '_url', '_type', '_redirected']) def(r, k, this[k]); return r; }
+    clone() { if (used(this) || (this._stream && this._stream.locked)) throw new TypeError('the body has already been read'); let mine = this._body; if (this._from) { const [a, b] = this._stream.tee(); def(this, '_stream', a); mine = b; } const r = new Response(mine, { status: 200, headers: this._headers }); for (const k of ['_status', '_statusText', '_url', '_type', '_redirected', '_hidden']) def(r, k, this[k]); return r; }
   }
   for (const cls of [Request, Response]) for (const k in Body) def(cls.prototype, k, Body[k]);
   class AbortSignal extends EventTarget {
@@ -4320,25 +4337,35 @@
   }
   const STATUS_TEXT = { 200: 'OK', 201: 'Created', 202: 'Accepted', 204: 'No Content', 206: 'Partial Content', 301: 'Moved Permanently', 302: 'Found', 304: 'Not Modified', 400: 'Bad Request', 401: 'Unauthorized', 403: 'Forbidden', 404: 'Not Found', 405: 'Method Not Allowed', 410: 'Gone', 429: 'Too Many Requests', 500: 'Internal Server Error', 502: 'Bad Gateway', 503: 'Service Unavailable' };
   // Carry out a request. Answers null on a network error, else { status, type, bytes, url, headers }.
-  function transfer(url, method, headers, body, mode, credentials) {
+  // `how` says what it is for and what else there is to say of it, in words (see js.rs).
+  const askingFor = (from = cspFrom) => (from && from.ownerDocument && frameDocs.has(from.ownerDocument[ID]) ? from.ownerDocument[ID] : 0);
+  function transfer(url, method, headers, body, mode, credentials, how) {
     const blob = blobAt(url);
     if (blob) return method === 'GET' ? { status: 200, type: blob.type, bytes: blob._bytes, url, headers: [['content-type', blob.type], ['content-length', String(blob.size)]] } : null;
     // A request that is waited for is held to the policy like one that is not.
     if (cspOn && mode !== 'script' && !cspAsk('connect', url, null, false, cspFrom)) return null;
-    return answer(N.fetch(url, method, body ? toByteString(body) : null, JSON.stringify(headers), true, mode, credentials));
+    return answer(N.fetch(url, method, body ? toByteString(body) : null, JSON.stringify(headers), true, mode, credentials, how || '', askingFor()));
   }
   function answer(r) {
     if (r === null) return null;
     let list = [];
     try { list = JSON.parse(r[4]); } catch (e) { /* no headers */ }
+    const out = { status: r[0], type: r[1], bytes: fromByteString(r[2]), url: r[3], headers: list };
+    // What is known of the answer beside its headers comes along under names that no header can have.
+    if (list.some((h) => h[0][0] === ':')) {
+      const get = (n) => { const h = list.find((h) => h[0] === n); return h ? h[1] : undefined; };
+      out.kind = get(':type'); out.hidden = +get(':hidden') || 0; out.statusText = get(':status-text'); out.redirected = get(':redirected') !== undefined;
+      out.serviced = !out.hidden; out.from = get(':from');
+      out.headers = list = list.filter((h) => h[0][0] !== ':');
+    }
     if (!list.some((h) => h[0] === 'content-type') && r[1]) list.push(['content-type', r[1]]);
-    return { status: r[0], type: r[1], bytes: fromByteString(r[2]), url: r[3], headers: list };
+    return out;
   }
   // The same without waiting for it: `then` gets the answer. Answers a function that calls it off.
-  function transferLater(url, method, headers, body, mode, credentials, then) {
-    if (/^blob:/i.test(url)) { const t = addTimer(() => then(transfer(url, method, headers, body, mode, credentials)), 0, [], false); return () => clearTimer(t); }
+  function transferLater(url, method, headers, body, mode, credentials, then, how) {
+    if (/^blob:/i.test(url)) { const t = addTimer(() => then(transfer(url, method, headers, body, mode, credentials, how)), 0, [], false); return () => clearTimer(t); }
     if (cspOn && mode !== 'script' && !cspAsk('connect', url, null, false, cspFrom)) { addTimer(() => then(null), 0, [], false); return () => {}; }
-    const id = N.send(url, method, body ? toByteString(body) : null, JSON.stringify(headers), mode, credentials);
+    const id = N.send(url, method, body ? toByteString(body) : null, JSON.stringify(headers), mode, credentials, how || '', askingFor());
     if (!id) { addTimer(() => then(null), 0, [], false); return () => {}; }
     requests.set(id, (r) => then(answer(r)));
     return () => requests.delete(id);
@@ -4355,12 +4382,25 @@
       signal.addEventListener('abort', () => { if (stop) stop(); reject(signal.reason); });
       stop = transferLater(req.url, req.method, Array.from(req.headers), req._body, req.mode, req.credentials, (r) => {
         if (r === null || !intact(r, req.integrity)) { reject(new TypeError('Failed to fetch')); return; }
-        const res = new Response(null);
-        def(res, '_body', r.bytes); def(res, '_status', r.status); def(res, '_statusText', STATUS_TEXT[r.status] || ''); def(res, '_headers', new Headers(r.headers));
-        def(res, '_url', r.url); def(res, '_type', r.status === 0 ? 'opaque' : N.urlParse(r.url)[9] === N.urlParse(N.env('url'))[9] ? 'basic' : 'cors'); def(res, '_redirected', r.url !== req.url);
-        resolve(res);
-      });
+        resolve(fetched(r, req.url));
+      }, (req.redirect === 'follow' ? '' : req.redirect) + (/^(no-store|reload|no-cache)$/.test(req.cache) ? ' again' : ''));
     });
+  }
+  // The Response that an answer from the network, or from a service worker, is.
+  function fetched(r, asked) {
+    const res = new Response(null), bare = (u) => u.replace(/#.*$/, '');
+    if (r.hidden || r.status === 0) {
+      // Whose it is, and what it says, is not for scripts to know.
+      const kind = r.kind || 'opaque';
+      def(res, '_status', 0); def(res, '_type', kind); def(res, '_hidden', r.hidden); def(res, '_url', kind === 'opaqueredirect' ? bare(asked) : '');
+      res._headers._lock();
+      return res;
+    }
+    const empty = !r.bytes.length && [204, 205, 304].includes(r.status);
+    def(res, '_body', empty ? null : r.bytes); def(res, '_status', r.status); def(res, '_statusText', r.serviced ? r.statusText || '' : STATUS_TEXT[r.status] || ''); def(res, '_headers', new Headers(r.headers)._lock());
+    const url = bare(r.serviced && r.from || r.url);
+    def(res, '_url', url); def(res, '_type', r.kind || (N.urlParse(r.url)[9] === N.urlParse(N.env('url'))[9] || /^(data|blob):/.test(r.url) ? 'basic' : 'cors')); def(res, '_redirected', r.redirected || (!r.from && url !== bare(asked)));
+    return res;
   }
   // ---------------------------------------------------------------- storage
   class Storage {}
@@ -4557,7 +4597,7 @@
         if (this._timer) { clearTimer(this._timer); this._timer = 0; }
         if (r === null) { this._state(4); def(this, '_sent', false); this._fire('error'); this._fire('loadend'); if (!this._async) fail('NetworkError'); return; }
         def(this, '_res', r);
-        this.status = r.status; this.statusText = STATUS_TEXT[r.status] || ''; this.responseURL = r.url;
+        this.status = r.status; this.statusText = r.serviced ? r.statusText || '' : STATUS_TEXT[r.status] || ''; this.responseURL = (r.from || r.url).replace(/#.*$/, '');
         this._state(2); this._state(3); this._fire('progress'); this._state(4);
         def(this, '_sent', false);
         this._fire('load'); this._fire('loadend');
@@ -5703,7 +5743,7 @@
     vibrate() { return false; },
   });
   Object.defineProperty(g, 'origin', { get() { return location.origin; }, configurable: true });
-  def(g, 'isSecureContext', /^(https:|file:)$/.test(location.protocol) || /^(localhost|127\.0\.0\.1)$/.test(location.hostname));
+  def(g, 'isSecureContext', /^(https:|file:)$/.test(location.protocol) || /^((.*\.)?localhost|127(\.\d+){3}|\[::1\])$/.test(location.hostname));
   // There is no dialog UI yet: the message goes to the console and the page carries on.
   def(g, 'alert', (m) => { N.log('[alert] ' + (m === undefined ? '' : String(m))); });
   def(g, 'confirm', (m) => { N.log('[confirm] ' + (m === undefined ? '' : String(m))); return false; });
@@ -5993,7 +6033,8 @@
   }
   nameWindow(g, document);
   // For the parts of the platform that have files of their own.
-  g.__inner = shared = { ID, wrap, isNode, attrNode, mixin, Attr, Document, version: () => ver, N, def, addTimer, dispatch, handlerProp, EventTarget, Event, MessageEvent, ErrorEvent, MessagePort, Blob, File, fail, transfer, decodeText,
+  g.__inner = shared = { ID, wrap, isNode, attrNode, mixin, Attr, Document, version: () => ver, N, def, cspAsk, askingFor, addTimer, dispatch, handlerProp, EventTarget, Event, MessageEvent, ErrorEvent, MessagePort, Blob, File, fail, transfer, decodeText, Request, Response, Headers, fetched,
+    idOf(doc) { return doc[ID]; }, listens(t, type) { const m = listeners.get(t), l = m && m.get(type); return !!l && l.length > 0; },
     expose(k, v) { def(g, k, v); platform.push([k, Object.getOwnPropertyDescriptor(g, k)]); },
     heard(f) { hear = f; }, after(f) { ended = f; }, reported(f) { passOn = f; },
     resolve(u) { const p = N.urlParse(u, document.baseURI); return p === null ? null : p[0]; } };

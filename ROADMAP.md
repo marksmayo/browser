@@ -25,11 +25,11 @@ Chrome in every page.
 |---|---:|---:|---:|---:|---:|---:|
 | 1. Targets | 2 | 2 | 0 | 0 | 0 | 1 |
 | 2. Extensions | 11 | 1 | 5 | 5 | 0 | 18 |
-| 3. Engine | 64 | 6 | 25 | 22 | 11 | 171 |
-| 4. Browser features | 24 | 4 | 8 | 8 | 4 | 62 |
+| 3. Engine | 63 | 6 | 25 | 21 | 11 | 168.5 |
+| 4. Browser features | 25 | 4 | 9 | 8 | 4 | 63 |
 | 5. Benchmarks | 6 | 3 | 3 | 0 | 0 | 4.5 |
 | 6. Housekeeping | 4 | 1 | 3 | 0 | 0 | 3.5 |
-| **All** | **111** | **17** | **44** | **35** | **15** | **260** |
+| **All** | **111** | **17** | **45** | **34** | **15** | **258.5** |
 
 **Sizes** are working time for one coding agent, with its tests, builds and fixes:
 
@@ -79,7 +79,7 @@ CSS, `document_start` and later, `storage` kept on disk, `i18n`, `runtime.getURL
 | 2.1 | Checking package signatures | M |
 | 2.2 | `about:extensions`: enable, disable, add and remove | S |
 | 2.3 | Content scripts: an isolated world of their own, `document_start` before the document is read, `all_frames`, `include_globs` | M |
-| 2.4 | Background context: service worker (Chrome, V3), event page and background scripts (Firefox, V2), each with its own lifetime. Needs 3.4 | L |
+| 2.4 | Background context: service worker (Chrome, V3), event page and background scripts (Firefox, V2), each with its own lifetime | L |
 | 2.5 | API, `chrome.*` and `browser.*`: `runtime` messaging, `storage`, `tabs`, `scripting`, `action`, `alarms`, `i18n`, `permissions` | L |
 | 2.6 | Request control: `declarativeNetRequest`, blocking `webRequest` | L |
 | 2.7 | Extension UI: toolbar buttons, popups, options pages, context-menu entries, badges | L |
@@ -106,7 +106,10 @@ Done:
   constructed style sheets. Web Workers on threads of their own (ports, nested workers, modules,
   `importScripts`), `blob:` addresses, streams and compression. IndexedDB (`src/idb.rs`, `src/idb.js`),
   kept in a log file per database and shared by tabs and workers. `ElementInternals` (form values,
-  validity, labels, the form callbacks, states for `:state()`).
+  validity, labels, the form callbacks, states for `:state()`). Service workers (`src/service.rs`,
+  `src/service.js`): installing, updating, waiting and taking over, `fetch` events for pages, frames and what
+  they load, navigation preload, messages, and registrations that last; the Cache API (`src/hoard.rs`), on
+  disk for each origin and within a quota.
 - Frames: a world of its own for each frame of the page's origin (globals, modules, timers, location,
   history, messages), drawn and clickable, with links that go where their target says. A frame of
   another origin is a page of its own (`src/apart.rs`): its own tree, script engine and thread, as a tab
@@ -121,8 +124,7 @@ Done:
 | 3.1 | Stopping a load that is under way; touch and drag events | M |
 | 3.2 | A module's imports fetched together and off the page's thread; response bodies that arrive in pieces; `async` scripts in markup, CSS modules, an audit of top-level `await` | M |
 | 3.3 | Wrapper objects and removed nodes are never freed: collection for both | L |
-| 3.4 | Service workers and the Cache API. *Under way, with 4.17* | L |
-| 3.5 | Shared workers | M |
+| 3.5 | Shared workers; in service workers, answers that stream, `WindowClient.navigate`, `openWindow` and `focus`, the static router; the page's policy held against where a worker's answer came from | M |
 | 3.6 | Live collections kept per collection, and undone only where a change reaches | S |
 | 3.7 | Brio: the interpreter made faster (zoo score 3,200 and more). *Under way* | L |
 | 3.8 | Brio: a baseline JIT compiler beside the interpreter. *Under way* | XL |
@@ -272,6 +274,8 @@ Done:
   and cache stay in memory and go when it closes) and new windows (`Ctrl+N`).
 - Tracker blocking on by default (`src/trackers.rs`; `--allow-trackers` lets them be).
 - Reader mode (`F9`, `src/reader.rs`).
+- Sites kept as apps: the manifest (`src/manifest.rs`), `beforeinstallprompt`, asking the user, a window of the
+  app's own (`--app=ADDRESS`), `about:apps`, and entries in the system's menu (`src/apps.rs`).
 - Developer tools (`F12`, `src/devtools.rs` and `src/shell/dev.rs`): console, the document as a tree with
   rules, computed style and box, picking an element (`Ctrl+Shift+C`), requests with their headers, the
   text of scripts and sheets, cookies and local storage. `--dump-dom`, `--dump-network` and
@@ -295,7 +299,8 @@ Done:
 | 4.14 | Reader mode: type and colours, articles over several pages | S |
 | 4.15 | Developer tools: changing styles, attributes and text; bodies and a timeline of requests; inherited rules; objects that open; completion; the console of workers. *Under way* | L |
 | 4.16 | Developer tools: a debugger with breakpoints, and a profiler | L |
-| 4.17 | Installable web apps. Needs 3.4. *Under way* | L |
+| 4.17 | Installed web apps: entries tried on Linux and macOS, updating when the manifest does, cookies and registrations shared live with the browser's windows, shortcuts, links opened in the app's window, badges, `navigator.share` | M |
+| 4.25 | Notifications and push messages, which need a push service, their encryption (RFC 8291) and something that listens while no window is open | L |
 | 4.18 | Casting to a television: a video or sound of the page | L |
 | 4.19 | Casting: the Remote Playback API, and the Presentation API if it is worth having | M |
 | 4.20 | Casting a tab or the whole screen. Needs 3.53 and 3.56 | XL |

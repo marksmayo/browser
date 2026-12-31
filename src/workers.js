@@ -3,7 +3,7 @@
 (function (g) {
   'use strict';
   const { N, def, addTimer, dispatch, handlerProp, EventTarget, Event, MessageEvent, ErrorEvent, MessagePort, Blob, File, fail, expose, transfer, decodeText, heard, resolve } = g.__inner;
-  const reported = g.__inner.reported;
+  const inner = g.__inner, reported = inner.reported;
   Object.assign(g.__inner, { pack, unpack });
   const VIEWS = ['Int8Array', 'Uint8Array', 'Uint8ClampedArray', 'Int16Array', 'Uint16Array', 'Int32Array', 'Uint32Array', 'Float16Array', 'Float32Array', 'Float64Array', 'BigInt64Array', 'BigUint64Array', 'DataView'];
   const known = new Set(Object.getOwnPropertyNames(g));
@@ -190,7 +190,7 @@ const kind = tag.slice(8, -1);
       if (type !== 'classic' && type !== 'module') throw new TypeError('not a type of worker: ' + type);
       const url = resolve(String(address));
       if (url === null) fail('SyntaxError', 'not an address: ' + address);
-      const id = N.worker(url, type === 'module', opts.name === undefined ? '' : String(opts.name));
+      const id = N.worker(url, type === 'module', opts.name === undefined ? '' : String(opts.name), inner.askingFor(arguments[2]));
       if (!id) fail('SecurityError', 'a worker\'s script has to be of the same origin');
       def(this, '_n', id);
       workers.set(id, this);
@@ -202,6 +202,7 @@ const kind = tag.slice(8, -1);
   expose('Worker', Worker);
   heard((id, kind, text, buffers) => {
     if (kind === 'port') { const p = ports.get(id); if (p) deliver(p, text, buffers); return; }
+    if (kind === 'service') { inner.serviceSays(text, buffers); return; }
     if (kind === 'told') { if (inWorker) arrived(g, text, buffers); return; }
     const w = workers.get(id);
     if (!w) return;
@@ -228,7 +229,7 @@ const kind = tag.slice(8, -1);
     'WebSocket EventSource BroadcastChannel ImageData OffscreenCanvas OffscreenCanvasRenderingContext2D ImageBitmap createImageBitmap Path2D CanvasGradient CanvasPattern TextMetrics FontFace FontFaceSet PerformanceObserver PerformanceEntry PerformanceMark PerformanceMeasure isSecureContext Intl reportError scheduler location origin ' +
     'CountQueuingStrategy ByteLengthQueuingStrategy ReadableStream ReadableStreamDefaultReader ReadableStreamBYOBReader ReadableStreamDefaultController ReadableByteStreamController WritableStream WritableStreamDefaultWriter ' +
     'WritableStreamDefaultController TransformStream TransformStreamDefaultController TextDecoderStream TextEncoderStream CompressionStream DecompressionStream Worker ' +
-    'indexedDB IDBFactory IDBRequest IDBOpenDBRequest IDBDatabase IDBTransaction IDBObjectStore IDBIndex IDBCursor IDBCursorWithValue IDBKeyRange IDBRecord IDBVersionChangeEvent DOMStringList').split(' '));
+    'caches Cache CacheStorage StorageManager indexedDB IDBFactory IDBRequest IDBOpenDBRequest IDBDatabase IDBTransaction IDBObjectStore IDBIndex IDBCursor IDBCursorWithValue IDBKeyRange IDBRecord IDBVersionChangeEvent DOMStringList').split(' '));
   g.__beWorker = function (name, url) {
     inWorker = true;
     for (const k of Object.getOwnPropertyNames(g)) if (!k.startsWith('__') && !own.has(k) && !EXPOSED.has(k)) delete g[k];
@@ -242,6 +243,7 @@ const kind = tag.slice(8, -1);
     def(g, 'WorkerLocation', WorkerLocation); def(g, 'location', loc);
     class WorkerNavigator {}
     const nav = Object.assign(new WorkerNavigator(), Object.fromEntries(['userAgent', 'appName', 'appCodeName', 'appVersion', 'product', 'platform', 'language', 'languages', 'onLine', 'hardwareConcurrency'].map((k) => [k, g.navigator[k]])));
+    inner.workerNavigator(nav);
     def(g, 'WorkerNavigator', WorkerNavigator); def(g, 'navigator', nav);
     def(g, 'self', g); def(g, 'name', name);
     for (const k of ['message', 'messageerror', 'error', 'unhandledrejection', 'rejectionhandled', 'languagechange', 'online', 'offline']) g['on' + k] = null;

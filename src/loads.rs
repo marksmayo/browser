@@ -28,7 +28,19 @@ struct Job {
     top: Option<Url>,
     /// How much of the page's address the server is told.
     refer: crate::net::Referrer,
+    /// The page as service workers know it.
+    client: u64,
+    how: How,
     what: What,
+}
+
+/// What else a script says of a request.
+#[derive(Clone, Copy, Default)]
+pub struct How {
+    pub dest: &'static str,
+    pub redirect: crate::net::Redirect,
+    /// Ask the server even if the cache holds an answer.
+    pub again: bool,
 }
 
 enum What {
@@ -58,6 +70,8 @@ pub enum Sent {
     Told(Message),
     Port(u64, Message),
     Stop,
+    /// Of service workers, for a page that uses them or for one of them (see `service`).
+    Service(Message),
     /// The page in a frame of another origin has something to tell.
     Frame,
 }
@@ -114,11 +128,11 @@ thread_local! {
 }
 
 fn carry_out(job: Job) -> Sent {
-    let Job { url, method, headers, body, warm, page, top, refer, what } = job;
+    let Job { url, method, headers, body, warm, page, top, refer, client, how, what } = job;
     let got = match warm {
         Some(r) => Some(r),
         None => {
-            let mut net = Net { page: page.clone(), top, refer, ..Net::default() };
+            let mut net = Net { page: page.clone(), top, refer, client, dest: how.dest, redirect: how.redirect, again: how.again, ..Net::default() };
             match what {
                 What::Data(_, mode, credentials) => net.for_script(&url, &method, &headers, body.as_deref(), mode, credentials).ok(),
                 // Asked for so that scripts may look at it.
@@ -130,7 +144,7 @@ fn carry_out(job: Job) -> Sent {
     match what {
         What::Data(id, ..) => Sent::Data(id, got),
         What::Image(key, density, cors) => {
-            let open = cors.is_some() || url.scheme() == "data" || got.as_ref().is_some_and(|r| page.is_some_and(|p| p.origin() == r.url.origin() && p.origin() == url.origin()));
+            let open = cors.is_some() || url.scheme() == "data" || got.as_ref().is_some_and(|r| !crate::service::aside(r, ":type").is_some_and(|t| t.starts_with("opaque")) && page.is_some_and(|p| p.origin() == r.url.origin() && p.origin() == url.origin()));
             let refused = got.as_ref().is_some_and(|r| r.status >= 400);
             // Bytes that upset a decoder must cost the picture, not the worker.
             let img = got.and_then(|r| std::panic::catch_unwind(|| crate::page::decode_image(&r.bytes)).ok().flatten());
@@ -202,7 +216,7 @@ impl Loads {
     fn receive(&mut self, wait: Duration) -> Option<Sent> {
         let got = match self.stash.pop_front() {
             Some(s) => s,
-            None if wait.is_zero() || (self.out == 0 && self.sockets.is_empty() && !self.owed() && !crate::apart::busy()) => self.rx.try_recv().ok()?,
+            None if wait.is_zero() || (self.out == 0 && self.sockets.is_empty() && !self.owed() && !crate::apart::busy() && !crate::service::busy()) => self.rx.try_recv().ok()?,
             None => match self.rx.recv_timeout(wait) {
                 Ok(s) => s,
                 Err(_) => {
@@ -233,7 +247,7 @@ impl Loads {
                     u.taken += 1;
                 }
             }
-            Sent::Worker(..) | Sent::Stop | Sent::Frame => {}
+            Sent::Worker(..) | Sent::Stop | Sent::Frame | Sent::Service(_) => {}
         }
         Some(got)
     }
@@ -297,6 +311,16 @@ pub fn become_worker(up: Up, tx: Sender<Sent>, rx: Receiver<Sent>) {
         new.up = Some(up);
         *l.borrow_mut() = new;
     });
+}
+
+/// This thread is to be a service worker, which hears on `rx`.
+pub fn become_service(tx: Sender<Sent>, rx: Receiver<Sent>) {
+    LOADS.with(|l| *l.borrow_mut() = Loads::new(tx, rx, 0));
+}
+
+/// The way to this thread.
+pub fn sender() -> Sender<Sent> {
+    LOADS.with(|l| l.borrow().tx.clone())
 }
 
 /// The way to the thread that made this worker, if this is one.
@@ -375,17 +399,18 @@ pub fn wait(most: Duration) {
 
 /// Start a request for a script; the answer comes from `arrived` under the number returned.
 #[allow(clippy::too_many_arguments)]
-pub fn send(net: &mut Net, url: Url, method: &str, headers: Vec<(String, String)>, body: Option<Vec<u8>>, mode: Mode, credentials: Credentials) -> u32 {
+pub fn send(net: &mut Net, url: Url, method: &str, headers: Vec<(String, String)>, body: Option<Vec<u8>>, mode: Mode, credentials: Credentials, how: How) -> u32 {
     // What was fetched ahead was fetched for the page's markup, so it is only good for its own origin.
     let own = net.page.as_ref().is_some_and(|p| p.origin() == url.origin());
-    let warm = if method == "GET" && (own || mode == Mode::NoCors) && headers.is_empty() { net.warm.remove(url.as_str()) } else { None };
+    let warm = if method == "GET" && (own || mode == Mode::NoCors) && headers.is_empty() && how.redirect == crate::net::Redirect::Follow && !how.again { net.warm.remove(url.as_str()) } else { None };
+    let client = crate::service::here();
     LOADS.with(|l| {
         let mut l = l.borrow_mut();
         l.next += 1;
         let id = l.next;
         match warm {
             Some(r) => l.early.push_back((id, Some(r))),
-            None => l.give(Job { url, method: method.to_string(), headers, body, warm: None, page: net.page.clone(), top: net.top.clone(), refer: net.refer, what: What::Data(id, mode, credentials) }),
+            None => l.give(Job { url, method: method.to_string(), headers, body, warm: None, page: net.page.clone(), top: net.top.clone(), refer: net.refer, client, how, what: What::Data(id, mode, credentials) }),
         }
         id
     })
@@ -396,7 +421,7 @@ pub fn send(net: &mut Net, url: Url, method: &str, headers: Vec<(String, String)
 pub fn busy() -> u8 {
     LOADS.with(|l| {
         let l = l.borrow();
-        if l.out > 0 || l.opening > 0 || !l.early.is_empty() || !l.stash.is_empty() || l.owed() { 2 } else { if !(l.sockets.is_empty() && l.workers.is_empty()) { 1 } else { crate::idb::in_use() as u8 * 3 } }
+        if l.out > 0 || l.opening > 0 || !l.early.is_empty() || !l.stash.is_empty() || l.owed() || crate::service::busy() { 2 } else { if !(l.sockets.is_empty() && l.workers.is_empty()) || crate::service::talks() { 1 } else { crate::idb::in_use() as u8 * 3 } }
     })
 }
 
@@ -426,6 +451,7 @@ pub fn arrived(wait: Duration) -> Option<Arrival> {
                 Some(Arrival::Message(id as f64, kind, m))
             }
             Sent::Stop => Some(Arrival::Message(0.0, "stop", Message::default())),
+            Sent::Service(m) => Some(Arrival::Message(0.0, "service", m)),
             Sent::Frame => Some(Arrival::Frame),
         }
     })
@@ -461,7 +487,7 @@ pub fn image(net: &mut Net, url: &Url, density: f32, cors: Option<Credentials>) 
         }
         l.images.insert(key.clone(), None);
         let warm = if cors.is_none() { net.warm.remove(url.as_str()) } else { None };
-        l.give(Job { url: url.clone(), method: "GET".into(), headers: Vec::new(), body: None, warm, page: net.page.clone(), top: net.top.clone(), refer: net.refer, what: What::Image(key.clone(), density, cors) });
+        l.give(Job { url: url.clone(), method: "GET".into(), headers: Vec::new(), body: None, warm, page: net.page.clone(), top: net.top.clone(), refer: net.refer, client: crate::service::here(), how: How { dest: "image", ..How::default() }, what: What::Image(key.clone(), density, cors) });
         if !matches!(url.scheme(), "http" | "https") {
             // It is there already.
             drop(l);

@@ -255,7 +255,7 @@ pub fn scopes(dom: &Dom, doc: NodeId, base: &Url, size: (f32, f32), net: &mut Ne
                 let key = (Rc::from(""), u.to_string());
                 let known = PARSED.with(|p| p.borrow().get(&key).cloned());
                 let found = known.unwrap_or_else(|| {
-                    let r = net.fetch(&u).ok().filter(|r| !r.content_type.starts_with("text/html"));
+                    let r = net.fetch_for("style", &u).ok().filter(|r| !r.content_type.starts_with("text/html"));
                     let s = r.map(|r| parsed(decode_text(&r.bytes, &r.content_type).into(), &r.url, size, net)).unwrap_or_default();
                     PARSED.with(|p| p.borrow_mut().insert(key, s.clone()));
                     s

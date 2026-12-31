@@ -194,21 +194,21 @@ pub fn ensure(fonts: &mut Fonts, net: &mut Net, sheets: &[Rc<Stylesheet>], style
         let mut got: Vec<(String, Option<Vec<u8>>)> = Vec::new();
         let (web, near): (Vec<_>, Vec<_>) = remote.into_iter().map(|(_, u)| u).filter(|u| u.scheme() == "data" && !crate::csp::any() || crate::csp::font(u)).partition(|u| matches!(u.scheme(), "http" | "https"));
         for u in near {
-            got.push((u.to_string(), net.fetch(&u).ok().and_then(|r| unpack(r.bytes))));
+            got.push((u.to_string(), net.fetch_for("font", &u).ok().and_then(|r| unpack(r.bytes))));
         }
         if !web.is_empty() {
             let queue = std::sync::Mutex::new(web.into_iter());
             let done = std::sync::Mutex::new(Vec::new());
-            let (page, again) = (net.page.clone(), net.again);
+            let (page, again, client) = (net.page.clone(), net.again, crate::service::here());
             std::thread::scope(|scope| {
                 for _ in 0..6 {
                     scope.spawn(|| {
                         // Text should not wait long for a font: after this the next family is used.
-                        let mut net = Net { page: page.clone(), again, patience: Some(std::time::Duration::from_secs(4)), ..Net::default() };
+                        let mut net = Net { page: page.clone(), again, client, patience: Some(std::time::Duration::from_secs(4)), ..Net::default() };
                         loop {
                             let Some(u) = queue.lock().unwrap().next() else { break };
                             let t = std::time::Instant::now();
-                            let file = net.fetch(&u).ok().filter(|r| r.status == 200);
+                            let file = net.fetch_for("font", &u).ok().filter(|r| r.status == 200);
                             let fetched = t.elapsed().as_millis();
                             let data = file.and_then(|r| unpack(r.bytes));
                             if std::env::var_os("BROWSER_TRACE").is_some() {

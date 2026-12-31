@@ -102,6 +102,41 @@ pub struct Net {
     pub patience: Option<Duration>,
     /// Responses fetched ahead of time (see `prefetch`), each handed out once.
     pub warm: crate::map::HashMap<String, Resource>,
+    /// What the next fetch is for, as a service worker is told: "script", "style", "image" and so
+    /// on; "iframe" is a page of its own.
+    pub dest: &'static str,
+    /// What is done when a server sends the asker elsewhere.
+    pub redirect: Redirect,
+    /// The page or worker, as service workers know it, that this thread asks for (see `service`);
+    /// 0 for whichever this thread has itself.
+    pub client: u64,
+    /// No service worker is asked.
+    pub bypass: bool,
+    /// The next fetch is the document of a frame.
+    pub framed: bool,
+    /// How often a service worker has led on from one address to another.
+    pub hops: u8,
+    /// The scripts of the service worker that this thread is.
+    pub scripts: Option<std::sync::Arc<crate::service::Scripts>>,
+}
+
+/// What to do when a server sends the asker elsewhere (`redirect` of `fetch`).
+#[derive(Clone, Copy, PartialEq, Debug, Default)]
+pub enum Redirect {
+    #[default]
+    Follow,
+    Error,
+    Manual,
+}
+
+impl Redirect {
+    pub fn name(self) -> &'static str {
+        match self {
+            Redirect::Follow => "follow",
+            Redirect::Error => "error",
+            Redirect::Manual => "manual",
+        }
+    }
 }
 
 /// Fetch a page and the stylesheets, scripts and images its markup names, several at a time.
@@ -109,7 +144,7 @@ pub struct Net {
 pub fn prefetch(url: &Url, again: bool) -> crate::map::HashMap<String, Resource> {
     let mut out = crate::map::HashMap::default();
     let Ok(main) = crate::js::meanwhile(|| Net { again, ..Net::default() }.fetch(url)) else { return out };
-    let mut wanted: Vec<Url> = Vec::new();
+    let mut wanted: Vec<(Url, &'static str)> = Vec::new();
     if main.content_type.is_empty() || main.content_type.contains("html") {
         let dom = crate::html::parse(&decode_text(&main.bytes, &main.content_type));
         let base = crate::loads::base(&dom, &main.url);
@@ -123,22 +158,24 @@ pub fn prefetch(url: &Url, again: bool) -> crate::map::HashMap<String, Resource>
             };
             let image = if link.is_none() { crate::loads::image_source(&dom, at).map(|s| s.0) } else { None };
             let Some(u) = link.or(image.as_deref()).and_then(|l| base.join(l.trim()).ok()) else { continue };
-            if matches!(u.scheme(), "http" | "https") && !wanted.contains(&u) && wanted.len() < 160 {
-                wanted.push(u);
+            if matches!(u.scheme(), "http" | "https") && !wanted.iter().any(|w| w.0 == u) && wanted.len() < 160 {
+                wanted.push((u, match e.tag.as_str() { "link" if e.attr("rel").is_some_and(|r| r.eq_ignore_ascii_case("modulepreload")) => "script", "link" => "style", "script" => "script", _ => "image" }));
             }
         }
     }
     let page = main.url.clone();
+    // The page has a service worker, perhaps, which then answers for these too.
+    let client = crate::service::aside(&main, ":client").map_or(0, crate::service::client_of);
     out.insert(url.to_string(), main);
     let queue = std::sync::Mutex::new(wanted.into_iter());
     let done = std::sync::Mutex::new(Vec::new());
     std::thread::scope(|scope| {
         for _ in 0..12 {
             scope.spawn(|| {
-                let mut net = Net { page: Some(page.clone()), again, ..Net::default() };
+                let mut net = Net { page: Some(page.clone()), again, client, ..Net::default() };
                 loop {
-                    let Some(u) = queue.lock().unwrap().next() else { break };
-                    if let Ok(r) = net.fetch(&u) {
+                    let Some((u, dest)) = queue.lock().unwrap().next() else { break };
+                    if let Ok(r) = net.fetch_for(dest, &u) {
                         done.lock().unwrap().push((u.to_string(), r));
                     }
                 }
@@ -400,6 +437,14 @@ pub enum Credentials {
     Include,
 }
 
+/// What a page may be, for the servers asked for one.
+const PAGES: &str = "text/html,application/xhtml+xml,application/xml;q=0.9,image/webp,*/*;q=0.8";
+
+/// Does a response send the asker elsewhere?
+fn leads_on(r: &Resource) -> bool {
+    matches!(r.status, 301 | 302 | 303 | 307 | 308) && get_header(r, "location").is_some()
+}
+
 fn get_header<'a>(r: &'a Resource, name: &str) -> Option<&'a str> {
     r.headers.iter().find(|h| h.0 == name).map(|h| h.1.trim())
 }
@@ -447,6 +492,10 @@ impl Net {
     /// Carry out an HTTP request, following redirects.
     fn exchange(&mut self, url: &Url, method: &str, ask: &Ask) -> Result<Resource, String> {
         let (mut url, mut method, mut body) = (url.clone(), method.to_string(), ask.body);
+        // A page, or the document of a frame: whoever has the address in its scope may answer.
+        let framed = std::mem::take(&mut self.framed);
+        let page = (ask.document || framed) && !self.bypass;
+        let mut client = None;
         for _ in 0..20 {
             // What a secure page brings in comes securely too, and some sites insist on it.
             if url.scheme() == "http" && !matches!(url.host_str(), Some("localhost" | "127.0.0.1" | "[::1]")) && (self.page.as_ref().or(self.top.as_ref()).is_some_and(|p| p.scheme() == "https") || crate::cookies::https_only(&url)) {
@@ -455,12 +504,32 @@ impl Net {
             if !ask.document && crate::trackers::refused(self.page.as_ref(), &url) {
                 return Err(format!("{} follows people from site to site, and is not asked", url.host_str().unwrap_or("")));
             }
-            let r = self.once(&url, &method, body, ask)?;
+            let served = if page {
+                let mut headers = ask.headers.to_vec();
+                headers.push(("Accept".into(), PAGES.into()));
+                let q = crate::service::Ask { url: &url, method: &method, headers: &headers, body, mode: "navigate", credentials: "include", dest: if framed || self.top.is_some() { "iframe" } else { "document" }, redirect: Redirect::Manual, referrer: self.page.as_ref().and_then(|p| self.refer.told(p, &url)).unwrap_or_default(), reload: self.again };
+                let (got, who) = crate::service::navigate(self, &q);
+                std::mem::replace(&mut client, who).iter().for_each(|c| crate::service::not_wanted(c));
+                got
+            } else {
+                crate::service::Got::Pass
+            };
+            let mut r = match served {
+                crate::service::Got::Response(r) => r,
+                crate::service::Got::Failed(e) => return Err(e),
+                crate::service::Got::Pass => self.once(&url, &method, body, ask)?,
+            };
             let next = match r.status {
                 301 | 302 | 303 | 307 | 308 => get_header(&r, "location").and_then(|l| url.join(l).ok()),
                 _ => None,
             };
-            let Some(mut next) = next else { return Ok(r) };
+            let Some(mut next) = next.filter(|_| self.redirect != Redirect::Manual) else {
+                r.headers.extend(client.map(|c| (":client".to_string(), c)));
+                return Ok(r);
+            };
+            if self.redirect == Redirect::Error {
+                return Err("the server sends the asker elsewhere".into());
+            }
             if !matches!(next.scheme(), "http" | "https") {
                 return Err(format!("redirected to {next}"));
             }
@@ -509,7 +578,7 @@ impl Net {
             req = if body.is_none() && k.eq_ignore_ascii_case("content-type") { req } else { req.set(k, v) };
         }
         if !given("accept") {
-            req = req.set("Accept", if ask.document { "text/html,application/xhtml+xml,application/xml;q=0.9,image/webp,*/*;q=0.8" } else { "*/*" });
+            req = req.set("Accept", if ask.document { PAGES } else { "*/*" });
         }
         if !given("accept-language") {
             req = req.set("Accept-Language", "en-US,en;q=0.9");
@@ -585,7 +654,17 @@ impl Net {
 
     /// A request made by a script, within what other origins allow it.
     pub fn for_script(&mut self, url: &Url, method: &str, headers: &[(String, String)], body: Option<&[u8]>, mode: Mode, credentials: Credentials) -> Result<Resource, String> {
+        if let Some(s) = self.scripts.clone().filter(|_| mode == Mode::Script) {
+            return s.get(self, url);
+        }
         let Some(page) = self.page.clone().filter(|_| matches!(url.scheme(), "http" | "https") && mode != Mode::Script) else { return self.request(url, method, headers, body) };
+        if let Some(done) = self.served(url, method, headers, body, mode, credentials) {
+            return done.map(|r| match crate::service::aside(&r, ":type") {
+                Some("opaqueredirect") => crate::service::hide(r, "opaqueredirect"),
+                Some(t) if t.starts_with("opaque") => crate::service::hide(r, "opaque"),
+                _ => r,
+            });
+        }
         let headers: Vec<(String, String)> = headers.iter().filter(|h| !forbidden(&h.0)).cloned().collect();
         let origin = page.origin().ascii_serialization();
         let own = page.origin() == url.origin();
@@ -593,8 +672,14 @@ impl Net {
         let mut ask = Ask { headers: &headers, body, bare, home: (credentials == Credentials::SameOrigin).then_some(&page), origin: (!own || !matches!(method, "GET" | "HEAD")).then_some(&origin), ..Ask::get() };
         if own {
             let r = self.exchange(url, method, &ask)?;
+            if self.redirect == Redirect::Manual && leads_on(&r) {
+                return Ok(crate::service::hide(r, "opaqueredirect"));
+            }
             // Sent on to another origin, it is that one's to say whether it may be read.
-            return if r.url.origin() == page.origin() || mode == Mode::NoCors { Ok(r) } else { allow(r, &origin, credentials == Credentials::Include) };
+            if r.url.origin() != page.origin() && mode == Mode::NoCors {
+                return Ok(crate::service::hide(r, "opaque"));
+            }
+            return if r.url.origin() == page.origin() { Ok(r) } else { allow(r, &origin, credentials == Credentials::Include) };
         }
         match mode {
             Mode::SameOrigin => return Err("not the same origin".into()),
@@ -602,8 +687,9 @@ impl Net {
                 let plain: Vec<(String, String)> = headers.iter().filter(|h| harmless(h)).cloned().collect();
                 ask.headers = &plain;
                 let r = self.exchange(url, method, &ask)?;
-                // It was made, and that is all the script gets to know.
-                return Ok(Resource { bytes: Vec::new(), content_type: String::new(), url: r.url, status: 0, headers: Vec::new() });
+                // It was made, and that is all the script gets to know. What came back is kept out of
+                // its sight, for a cache or a page to have.
+                return Ok(crate::service::hide(r, "opaque"));
             }
             Mode::Cors | Mode::Script => {}
         }
@@ -639,8 +725,89 @@ impl Net {
             }
         }
         let r = self.exchange(url, method, &ask)?;
+        if self.redirect == Redirect::Manual && leads_on(&r) {
+            return Ok(crate::service::hide(r, "opaqueredirect"));
+        }
         allow(r, &origin, !bare)
     }
+
+    /// Have the service worker of the page answer, if it has one and that wants to.
+    fn served(&mut self, url: &Url, method: &str, headers: &[(String, String)], body: Option<&[u8]>, mode: Mode, credentials: Credentials) -> Option<Result<Resource, String>> {
+        let dest = std::mem::take(&mut self.dest);
+        if self.bypass {
+            return None;
+        }
+        let client = if self.client != 0 { self.client } else { crate::service::here() };
+        if client == 0 {
+            return None;
+        }
+        let mut given = headers.to_vec();
+        if !given.iter().any(|h| h.0.eq_ignore_ascii_case("accept")) {
+            given.push(("accept".into(), "*/*".into()));
+        }
+        let ask = crate::service::Ask {
+            url,
+            method,
+            headers: &given,
+            body,
+            mode: match mode {
+                Mode::SameOrigin => "same-origin",
+                Mode::Cors => "cors",
+                Mode::Script | Mode::NoCors => "no-cors",
+            },
+            credentials: match credentials {
+                Credentials::Include => "include",
+                Credentials::SameOrigin => "same-origin",
+                Credentials::Omit => "omit",
+            },
+            dest,
+            redirect: self.redirect,
+            referrer: self.page.as_ref().and_then(|p| self.refer.told(p, url)).unwrap_or_default(),
+            reload: self.again,
+        };
+        // The script of a worker is asked of whoever has its address in its scope.
+        let (got, made) = if dest == "worker" { crate::service::navigate(self, &ask) } else { (crate::service::intercept(client, &ask), None) };
+        let r = match got {
+            crate::service::Got::Pass => {
+                made.iter().for_each(|c| crate::service::not_wanted(c));
+                return None;
+            }
+            crate::service::Got::Failed(e) => return Some(Err(e)),
+            crate::service::Got::Response(mut r) => {
+                r.headers.extend(made.map(|c| (":client".to_string(), c)));
+                r
+            }
+        };
+        // What it answered may lead elsewhere, which is then asked for as any other thing is.
+        if self.redirect == Redirect::Follow && leads_on(&r) {
+            self.hops += 1;
+            let next = get_header(&r, "location").and_then(|l| url.join(l).ok()).filter(|u| self.hops < 20 && matches!(u.scheme(), "http" | "https"));
+            let out = match next {
+                Some(u) => self.for_script(&u, method, headers, body, mode, credentials),
+                None => Err("the service worker leads nowhere".into()),
+            };
+            self.hops -= 1;
+            return Some(out);
+        }
+        Some(Ok(r))
+    }
+
+    /// Fetch something for a page, saying what it is for.
+    pub fn fetch_for(&mut self, dest: &'static str, url: &Url) -> Result<Resource, String> {
+        self.dest = dest;
+        let out = self.fetch(url);
+        self.dest = "";
+        out
+    }
+
+    /// Fetch the document of a frame of this page's own origin.
+    pub fn fetch_frame(&mut self, url: &Url) -> Result<Resource, String> {
+        self.framed = matches!(url.scheme(), "http" | "https");
+        let out = self.fetch(url);
+        self.framed = false;
+        out
+    }
+
     pub fn fetch(&mut self, url: &Url) -> Result<Resource, String> {
         if let Some((kind, body)) = self.post.take() {
             let headers = [("Content-Type".into(), kind)];
@@ -693,6 +860,10 @@ impl Net {
                 let (kind, bytes) = known.ok_or("no such blob")?;
                 Ok(Resource::local(bytes.to_vec(), kind, url))
             }
+            "http" | "https" if self.page.is_some() && !self.framed => match self.served(url, method, headers, body, Mode::NoCors, Credentials::Include) {
+                Some(done) => done,
+                None => self.exchange(url, method, &Ask { headers, body, ..Ask::get() }),
+            },
             "http" | "https" => self.exchange(url, method, &Ask { headers, body, document: self.page.is_none(), ..Ask::get() }),
             "chrome-extension" | "moz-extension" => match crate::ext::resource(url) {
                 Some(bytes) => Ok(Resource::local(bytes, guess_type(url.path()).into(), url)),

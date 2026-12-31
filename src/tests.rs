@@ -901,7 +901,7 @@ fn cookies_go_where_they_belong() {
 }
 
 /// A server that answers by looking at the whole request, and speaks WebSocket at `/ws`.
-fn talk(answer: fn(&str, &str) -> String) -> Url {
+pub(crate) fn talk(answer: fn(&str, &str) -> String) -> Url {
     use std::io::{Read, Write};
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
@@ -957,7 +957,7 @@ fn talk(answer: fn(&str, &str) -> String) -> Url {
     Url::parse(&format!("http://127.0.0.1:{port}/")).unwrap()
 }
 
-fn reply(status: &str, headers: &str, body: &str) -> String {
+pub(crate) fn reply(status: &str, headers: &str, body: &str) -> String {
     format!("HTTP/1.1 {status}\r\n{headers}Content-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len())
 }
 
@@ -2156,8 +2156,8 @@ fn the_menus_hold_what_can_be_done() {
     for (i, a) in all.iter().enumerate() {
         assert!(!all[..i].contains(a), "{a:?} is there twice");
         assert!(!a.label(&st).is_empty());
-        assert!(*a == Act::About || !a.keys().is_empty(), "{a:?} has no key");
-        assert!(all[..i].iter().all(|b| b.keys() != a.keys()), "{} is the key of two entries", a.keys());
+        assert!(matches!(a, Act::About | Act::Keep | Act::Apps) || !a.keys().is_empty(), "{a:?} has no key");
+        assert!(a.keys().is_empty() || all[..i].iter().all(|b| b.keys() != a.keys()), "{} is the key of two entries", a.keys());
     }
     for want in [Act::NewTab, Act::NewWindow, Act::NewPrivate, Act::OpenFile, Act::CloseTab, Act::Quit, Act::Cut, Act::Copy, Act::Paste, Act::SelectAll, Act::Find, Act::ZoomIn, Act::ZoomOut, Act::ZoomReset, Act::Reload, Act::Reader, Act::Back, Act::Forward, Act::History, Act::ClearHistory, Act::Mark, Act::Bookmarks, Act::Help, Act::About] {
         assert!(all.contains(&want), "{want:?} is in no menu");
@@ -2190,7 +2190,7 @@ fn the_menus_hold_what_can_be_done() {
     // Letters: with Alt for a menu, and in an open menu for its entries.
     assert_eq!((menu::lettered("f"), menu::lettered("E"), menu::lettered("s"), menu::lettered("h"), menu::lettered("z"), menu::lettered("fe")), (Some(0), Some(1), Some(3), Some(5), None, None));
     assert_eq!(menu::beginning(BAR[0].rows, &st, "n"), [0, 1, 2]);
-    assert_eq!(menu::beginning(BAR[0].rows, &st, "Q"), [7]);
+    assert_eq!(menu::beginning(BAR[0].rows, &st, "Q"), [10]);
     assert_eq!(menu::beginning(history, &st, "b"), [] as [usize; 0]);
 
     // Where things are. Text is taken to be 7 pixels a letter.
