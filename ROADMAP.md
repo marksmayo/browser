@@ -64,7 +64,7 @@ password-manager content script) plus per-API unit tests.
 - Wrapper objects and removed nodes are never freed: add collection for both.
 - Live collections recompute on any tree change: cache per collection and invalidate narrowly.
 - **Brio, our own JavaScript engine** (`brio/`), runs all scripts. The README shows where it stands among
-  the top 50 of [zoo.js.org](https://zoo.js.org/), by the tests of
+  the engines of [zoo.js.org](https://zoo.js.org/), by the tests of
   [javascript-zoo](https://github.com/ivankra/javascript-zoo), measured by CI. Left: cheaper calls and
   property access; `Intl` in the engine; proper tail calls; the proposals next in line (decorators,
   `using`, async iterator helpers); a run of test262.

@@ -6,7 +6,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 START, END = "<!-- engines:start -->", "<!-- engines:end -->"
-TOP = 50
+TOP = 10
 
 
 def share(v):
@@ -25,7 +25,7 @@ def section(data):
         "## Brio among the JavaScript engines",
         "",
         f"**Brio is at place {place} with a score of {ours['score']:,}**, among the engines of the [JavaScript engines zoo](https://zoo.js.org/), "
-        "by the zoo's [own tests](https://github.com/ivankra/javascript-zoo).",
+        f"by the zoo's [own tests](https://github.com/ivankra/javascript-zoo). These are the first {TOP}" + (" and Brio" if place > TOP else "") + f" of {len(rows)}.",
         "",
         "| Place | Engine | Written in | JIT | Score | ES1–ES5 | ES6 | ES2016+ |",
         "|---:|---|---|:---:|---:|---:|---:|---:|",
@@ -48,9 +48,9 @@ def section(data):
         f"Brio's is measured by CI and put on the same scale with {ref['name']}, which runs next to it: Brio got {ours['raw_score']:,} there and {ref['name']} {ref['raw_score']:,}, which has {ref['zoo_score']:,} in the zoo. "
         "Engines with a tick under JIT compile scripts to machine code; the others interpret them. The last columns are the shares of the zoo's conformance tests passed.",
         "",
-        "¹ Does not get through all eight benchmarks; the score is the mean of those it can do.",
-        "",
     ]
+    if not all(e.get("all", True) for _, e in shown):
+        out += ["¹ Does not get through all eight benchmarks; the score is the mean of those it can do.", ""]
     return "\n".join(out)
 
 
