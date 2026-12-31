@@ -722,7 +722,7 @@ fn blend(out: &mut Style, a: &Style, b: &Style, p: Prop, t: f32) -> bool {
             }).collect();
             v.map(|v| background(out).sizes = v).is_some()
         }
-        _ => false,
+        _ => crate::svgcss::between(a, b, t, p, out),
     }
 }
 
@@ -740,7 +740,8 @@ const SMOOTH: &[Prop] = {
         BorderBottomRightRadius, BorderBottomLeftRadius, Color, BackgroundColor, Fill, Stroke, StrokeWidth, OutlineWidth, OutlineOffset,
         OutlineColor, Opacity, FontSize, FontWeight, LineHeight, LetterSpacing, WordSpacing, TextIndent, FlexGrow, FlexShrink, FlexBasis,
         RowGap, ColumnGap, ZIndex, Visibility, BoxShadow, Transform, Translate, Rotate, Scale, TransformOrigin, Filter, BackdropFilter,
-        BackgroundPosition, BackgroundSize,
+        BackgroundPosition, BackgroundSize, FillOpacity, StrokeOpacity, StrokeMiterlimit, StrokeDasharray, StrokeDashoffset, StopColor, StopOpacity, FloodColor, FloodOpacity,
+        Cx, Cy, R, Rx, Ry,
     ]
 };
 

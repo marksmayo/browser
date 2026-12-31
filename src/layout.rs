@@ -947,6 +947,24 @@ impl<'a> Builder<'a> {
         Some(root)
     }
 
+    /// Build the boxes of what is inside an element as a document of their own: the content of a
+    /// `<foreignObject>`, which the drawing around it lays out in the room it has for it.
+    pub fn build_inside(&self, node: NodeId, st: &Style) -> LBox {
+        let mut b = LBox::new(Rc::new(Style { display: Display::Block, ..Style::inherit(st) }), None, Kind::Block);
+        for &c in self.dom.shown(node).iter() {
+            b.children.extend(self.build(c));
+        }
+        self.fixup(&mut b);
+        // Two boxes around it stand where a page has its root element and its body, so that no
+        // background in the content is taken for the page's own and spread over everything.
+        let plain = Rc::new(Style { display: Display::Block, ..Style::initial() });
+        let mut body = LBox::new(plain.clone(), None, Kind::Block);
+        body.children.push(b);
+        let mut root = LBox::new(plain, Some(usize::MAX), Kind::Block);
+        root.children.push(body);
+        root
+    }
+
     fn with_style(&self, st: &Rc<Style>, f: impl FnOnce(&mut Style)) -> Rc<Style> {
         let mut s = (**st).clone();
         f(&mut s);
@@ -1129,7 +1147,7 @@ impl<'a> Builder<'a> {
                             (_, Size::Px(h)) => (h * nw / nh, h),
                             _ => (nw, nh),
                         };
-                        match crate::svg::render_node(dom, self.styles, &mut self.fonts.borrow_mut(), node, w, h) {
+                        match crate::svg::render_node(dom, self.styles, &mut self.fonts.borrow_mut(), node, w, h, self.images) {
                             Some(mut img) => {
                                 if (w, h) != (nw, nh) && !(matches!(st.width, Size::Px(_)) && matches!(st.height, Size::Px(_))) {
                                     // Its own size still decides the layout when the style leaves it open.

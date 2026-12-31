@@ -34,7 +34,7 @@ impl Shown {
         for n in dom.all_under(doc) {
             let styles = [of(n), tree.before.get(&n).cloned(), tree.after.get(&n).cloned()];
             for s in styles.iter().flatten() {
-                urls.extend(s.bg.urls().chain(&s.mask_image).map(|u| u.to_string()));
+                urls.extend(s.bg.urls().chain(s.mask_image.iter().filter(|u| !u.starts_with('#'))).map(|u| u.to_string()));
             }
         }
         let height = layout::extent(&root).max(size.1);
@@ -86,7 +86,25 @@ impl Page {
             let Some(hit) = layout::hit(&f.root, inner.0, inner.1, f.scroll) else { break };
             (top, n, at) = (&f.root, hit, inner);
         }
+        // In a drawing, what is under the point is the shape drawn there.
+        if let Some(shape) = self.shape_at(top, n, at) {
+            n = shape;
+        }
         Some((n, at))
+    }
+
+    /// The shape of a drawing in the page that is under a point, if `n` is such a drawing.
+    fn shape_at(&self, top: &LBox, n: NodeId, at: (f32, f32)) -> Option<NodeId> {
+        self.dom.element(n).filter(|e| e.tag == "svg" && crate::svg::is_svg(e))?;
+        let styles = self.styles.as_ref().filter(|_| self.dom.top(n) == Dom::ROOT)?;
+        let mut r = None;
+        boxes(top, &mut |b| {
+            if b.node == Some(n) && matches!(b.kind, Kind::Replaced(_)) {
+                r = Some((b.x, b.y, b.w, b.h));
+            }
+        });
+        let (x, y, w, h) = r?;
+        crate::svgdom::hit(&self.dom, styles, &self.images, n, (w, h), (at.0 - x, at.1 - y))
     }
 
     /// The same, for what is drawn in a box that it fills: the point counts from the corner of that box.

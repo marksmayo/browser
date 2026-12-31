@@ -54,6 +54,7 @@ pub fn activation(dom: &Dom, node: NodeId) -> Action {
             }
             "select" | "textarea" => return Action::None,
             "a" | "area" if e.attr("href").is_some() => return Action::Link(n),
+            "a" if e.attr("xlink:href").is_some() && crate::svg::is_svg(e) => return Action::Link(n),
             "summary" => {
                 if let Some(d) = cur.filter(|&d| dom.tag(d) == "details") {
                     if dom.nodes[d].children.iter().copied().find(|&c| dom.tag(c) == "summary") == Some(n) {

@@ -594,10 +594,15 @@ impl Page {
             }
             std::time::Duration::from_secs_f64((at - now).max(0.0) / 1000.0).max(std::time::Duration::from_millis(15))
         });
-        match (styles, pictures) {
-            (Some(a), Some(b)) => Some(a.min(b)),
-            (a, b) => a.or(b),
-        }
+        // The animation elements of drawings move by the clock alone: each frame is drawn afresh.
+        let drawings = crate::smil::frame(&self.dom, now).map(|(due, wait)| {
+            if due && self.root.is_some() {
+                self.root = None;
+                self.repaint = true;
+            }
+            wait
+        });
+        [styles, pictures, drawings].into_iter().flatten().min()
     }
 
     fn animate_styles(&mut self, net: &mut Net, fonts: &mut Fonts) -> Option<std::time::Duration> {
@@ -750,6 +755,14 @@ impl Page {
                         pictures.push((n, u, density, cors));
                     }
                 }
+                // A picture in a drawing; one written out in the address itself needs no fetching.
+                "image" if crate::svg::is_svg(e) => {
+                    let src = crate::svg::href(e).trim();
+                    if let Some(u) = Some(src).filter(|s| !s.is_empty() && !s.starts_with("data:") && !s.starts_with('#')).and_then(|s| base.join(s).ok()) {
+                        crate::loads::image(net, &u, 1.0, None);
+                        pictures.push((n, u, 1.0, None));
+                    }
+                }
                 _ => {}
             }
         }
@@ -879,7 +892,7 @@ impl Page {
                 crate::css::ContentItem::Image(u) => Some(Rc::<str>::from(u.as_str())),
                 _ => None,
             }).collect::<Vec<_>>();
-            for u in st.bg.urls().chain(&st.mask_image).chain(&shown) {
+            for u in st.bg.urls().chain(st.mask_image.iter().filter(|u| !u.starts_with('#'))).chain(&shown) {
                 if !self.bg_images.contains_key(&**u) {
                     let img = self.base.join(u).ok().filter(crate::csp::image).and_then(|abs| net.fetch(&abs).ok()).and_then(|r| decode_image(&r.bytes)).map(Rc::new);
                     self.bg_images.insert(u.to_string(), img);
@@ -893,6 +906,8 @@ impl Page {
         if let Some(r) = &mut root {
             let mut lay = Lay::new(fonts, vw, vh);
             lay.layout_root(r);
+            // Drawings whose size only the layout could settle are drawn again at that size.
+            crate::svg::fit(r, &self.dom, &styles, fonts, &self.images);
             self.height = layout::extent(r).max(vh);
             let ui = &mut self.dom.ui;
             if let Some(f) = ui.focus.filter(|&f| self.dom.nodes.get(f).is_some_and(|n| matches!(&n.data, crate::dom::NodeData::Element(e) if crate::forms::is_text_field(e)))) {
@@ -995,7 +1010,9 @@ impl Page {
     /// The address of the link a node is in.
     pub(crate) fn link_of(&self, node: NodeId) -> Option<Url> {
         let a = self.dom.closest(node, "a")?;
-        let href = self.dom.element(a)?.attr("href")?;
+        let e = self.dom.element(a)?;
+        // A link in a drawing may give its address the old way.
+        let href = e.attr("href").or_else(|| e.attr("xlink:href").filter(|_| crate::svg::is_svg(e)))?;
         if self.dom.frames.is_empty() { self.base.join(href.trim()).ok() } else { crate::loads::base_of(&self.dom, node, &self.url).join(href.trim()).ok() }
     }
 }
@@ -1150,7 +1167,8 @@ pub(crate) fn load_sheet(src: &str, base: &Url, net: &mut Net, out: &mut Vec<Rc<
         if let Some(decls) = Rc::get_mut(&mut rule.decls) {
             for d in decls.iter_mut() {
                 match &mut d.1 {
-                    Val::Url(Some(u)) => {
+                    // Only pictures are fetched; what else is referred to is in the document.
+                    Val::Url(Some(u)) if d.0 == crate::css::Prop::MaskImage && !u.starts_with('#') => {
                         if let Ok(abs) = base.join(u) {
                             *u = abs.as_str().into();
                         }

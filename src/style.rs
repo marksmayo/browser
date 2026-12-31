@@ -181,6 +181,9 @@ pub struct Style {
     pub servers: [Option<Rc<str>>; 2],
     pub stroke_width: f32,
     pub fill_evenodd: bool,
+    /// The rest of what SVG draws by: what is inherited, and what is not.
+    pub svg: Rc<crate::svgcss::Drawn>,
+    pub svg_own: Rc<crate::svgcss::Own>,
     /// The box's background is painted only where this image is opaque.
     pub mask_image: Option<Rc<str>>,
     /// 0: not a query container; 1: for its inline size; 2: for both sizes.
@@ -300,6 +303,8 @@ impl Style {
             servers: [None, None],
             stroke_width: 1.0,
             fill_evenodd: false,
+            svg: crate::svgcss::Drawn::initial(),
+            svg_own: crate::svgcss::Own::initial(),
             mask_image: None,
             box_shadow: NO_SHADOWS.with(|t| t.clone()),
             vars: EMPTY_VARS.with(|v| v.clone()),
@@ -340,6 +345,7 @@ impl Style {
             servers: parent.servers.clone(),
             stroke_width: parent.stroke_width,
             fill_evenodd: parent.fill_evenodd,
+            svg: parent.svg.clone(),
             ..Style::initial()
         }
     }
@@ -374,6 +380,7 @@ impl Style {
     }
 }
 
+#[derive(Clone)]
 pub struct Ctx {
     pub root_font: f32,
     pub vw: f32,
@@ -455,11 +462,17 @@ pub fn copy_prop(st: &mut Style, from: &Style, prop: Prop) {
         TransformOrigin => Rc::make_mut(&mut st.fx).origin = from.fx.origin,
         Rotate => Rc::make_mut(&mut st.fx).rotate = from.fx.rotate,
         Scale => Rc::make_mut(&mut st.fx).scale = from.fx.scale,
-        Filter => Rc::make_mut(&mut st.fx).filter = from.fx.filter.clone(),
+        Filter => {
+            Rc::make_mut(&mut st.fx).filter = from.fx.filter.clone();
+            crate::svgcss::copy(st, from, prop);
+        }
         BackdropFilter => Rc::make_mut(&mut st.fx).backdrop = from.fx.backdrop.clone(),
         MixBlendMode => Rc::make_mut(&mut st.fx).blend = from.fx.blend,
         BoxShadow => st.box_shadow = from.box_shadow.clone(),
-        Clip => st.clip = from.clip,
+        Clip => {
+            st.clip = from.clip;
+            crate::svgcss::copy(st, from, prop);
+        }
         LineClamp => st.line_clamp = from.line_clamp,
         HeightFit => st.height_fit = from.height_fit,
         Appearance => st.bare = from.bare,
@@ -507,7 +520,12 @@ pub fn copy_prop(st: &mut Style, from: &Style, prop: Prop) {
         BreakAfter => st.breaks.2 = from.breaks.2,
         Overflow => st.overflow = from.overflow,
         Visibility => st.visibility = from.visibility,
-        PointerEvents => st.pointer_events = from.pointer_events,
+        PointerEvents => {
+            st.pointer_events = from.pointer_events;
+            if (st.svg.touch, st.svg.touch_hidden) != (from.svg.touch, from.svg.touch_hidden) {
+                (Rc::make_mut(&mut st.svg).touch, Rc::make_mut(&mut st.svg).touch_hidden) = (from.svg.touch, from.svg.touch_hidden);
+            }
+        }
         OutlineWidth => st.outline.0 = from.outline.0,
         OutlineStyle => st.outline.1 = from.outline.1,
         OutlineColor => st.outline.2 = from.outline.2,
@@ -564,6 +582,9 @@ pub fn copy_prop(st: &mut Style, from: &Style, prop: Prop) {
         TextOverflow => st.text_ellipsis = from.text_ellipsis,
         TransitionProperty | TransitionDuration | TransitionTiming | TransitionDelay | AnimationName | AnimationDuration | AnimationTiming
         | AnimationDelay | AnimationCount | AnimationDirection | AnimationFill | AnimationPlay => Rc::make_mut(&mut st.anim).copy(&from.anim, prop),
+        FillOpacity | StrokeOpacity | StrokeLinecap | StrokeLinejoin | StrokeMiterlimit | StrokeDasharray | StrokeDashoffset | TextAnchor | DominantBaseline | ClipRule | MarkerStart | MarkerMid
+        | MarkerEnd | PaintOrder | ColorInterpolationFilters | StopColor | StopOpacity | FloodColor | FloodOpacity | LightingColor | VectorEffect | MaskType | AlignmentBaseline | BaselineShift
+        | TransformBox | Cx | Cy | R | Rx | Ry | X | Y => crate::svgcss::copy(st, from, prop),
         Custom | Deferred => {}
     }
 }
@@ -705,6 +726,9 @@ fn apply(st: &mut Style, parent: &Style, prop: Prop, val: &Val, cx: &Ctx) {
                 .collect();
             let fx = Rc::make_mut(&mut st.fx);
             if prop == P::Filter { fx.filter = list } else { fx.backdrop = list }
+            if prop == P::Filter && st.svg_own.filter.is_some() {
+                Rc::make_mut(&mut st.svg_own).filter = None;
+            }
         }
         (P::MixBlendMode, Val::Blend(b)) => Rc::make_mut(&mut st.fx).blend = *b,
         (P::MaskImage, Val::Gradient(g)) => {
@@ -719,8 +743,9 @@ fn apply(st: &mut Style, parent: &Style, prop: Prop, val: &Val, cx: &Ctx) {
             st.stroke = c.unwrap_or(st.color);
             st.servers[1] = None;
         }
-        (P::Fill, Val::Url(u)) => st.servers[0] = u.clone(),
-        (P::Stroke, Val::Url(u)) => st.servers[1] = u.clone(),
+        // Without a colour to fall back on, a paint that is not there paints nothing.
+        (P::Fill, Val::Url(u)) => (st.servers[0], st.fill) = (u.clone(), Color::TRANSPARENT),
+        (P::Stroke, Val::Url(u)) => (st.servers[1], st.stroke) = (u.clone(), Color::TRANSPARENT),
         (P::StrokeWidth, Val::Num(n)) => st.stroke_width = *n,
         (P::StrokeWidth, Val::Len(l)) => st.stroke_width = to_px(*l, em, cx),
         (P::FillRule, Val::Bool(b)) => st.fill_evenodd = *b,
@@ -732,7 +757,12 @@ fn apply(st: &mut Style, parent: &Style, prop: Prop, val: &Val, cx: &Ctx) {
         }
         (P::ContainerType, Val::Num(n)) => st.container_type = *n as u8,
         (P::ContainerName, Val::Families(n)) => st.container_name = if n.is_empty() { None } else { Some(n.join(" ").as_str().into()) },
-        (P::Clip, Val::Clip(c)) => st.clip = c.as_ref().map(|c| (c.0, [size(&c.1[0]), size(&c.1[1]), size(&c.1[2]), size(&c.1[3])])),
+        (P::Clip, Val::Clip(c)) => {
+            st.clip = c.as_ref().map(|c| (c.0, [size(&c.1[0]), size(&c.1[1]), size(&c.1[2]), size(&c.1[3])]));
+            if st.svg_own.clip_path.is_some() {
+                Rc::make_mut(&mut st.svg_own).clip_path = None;
+            }
+        }
         (P::BoxShadow, Val::Shadows(list)) => {
             let color = st.color;
             st.box_shadow = list
@@ -804,7 +834,12 @@ fn apply(st: &mut Style, parent: &Style, prop: Prop, val: &Val, cx: &Ctx) {
         (P::OutlineColor, Val::Color(c)) => st.outline.2 = *c,
         (P::OutlineOffset, Val::Len(l)) => st.outline.3 = to_px(*l, em, cx),
         (_, Val::Anim(s)) => Rc::make_mut(&mut st.anim).copy(s, prop),
-        (P::PointerEvents, Val::Bool(b)) => st.pointer_events = *b,
+        (P::PointerEvents, Val::Bool(b)) => {
+            st.pointer_events = *b;
+            if st.svg.touch != crate::svgcss::Touch::Painted || st.svg.touch_hidden {
+                (Rc::make_mut(&mut st.svg).touch, Rc::make_mut(&mut st.svg).touch_hidden) = (crate::svgcss::Touch::Painted, false);
+            }
+        }
         (P::Visibility, Val::Visibility(v)) => st.visibility = *v,
         (P::Cursor, Val::Cursor(v)) => st.cursor = *v,
         (P::ListStyleType, Val::ListType(l)) => st.list_style_type = *l,
@@ -860,7 +895,9 @@ fn apply(st: &mut Style, parent: &Style, prop: Prop, val: &Val, cx: &Ctx) {
         (P::ObjectFit, Val::ObjectFit(o)) => st.object_fit = *o,
         (P::Translate, Val::Pos(x, y)) => Rc::make_mut(&mut st.fx).translate = (size(x), size(y)),
         (P::TextOverflow, Val::Bool(b)) => st.text_ellipsis = *b,
-        _ => {}
+        _ => {
+            crate::svgcss::apply(st, prop, val, &size);
+        }
     }
 }
 
@@ -1241,6 +1278,7 @@ colgroup { display: table-column-group }
 td, th { display: table-cell; padding: 1px; vertical-align: inherit }
 th { text-align: center }
 img, object, embed, video, canvas, svg, iframe { display: inline-block }
+svg svg, symbol, marker, pattern, foreignObject { overflow: hidden }
 input, button, select, textarea { display: inline-block; font-family: sans-serif; font-size: 13.3333px;
         color: black; line-height: normal; text-align: left; text-indent: 0; text-transform: none;
         letter-spacing: normal; word-spacing: normal; text-shadow: none;
@@ -1581,9 +1619,75 @@ pub struct StyleTree {
     pub more: HashMap<(NodeId, PseudoEl), Rc<Style>>,
     /// The elements with a declaration that says `inherit`: they follow any change to their parent.
     pub explicit: crate::map::HashSet<NodeId>,
+    /// What is said of each SVG element (see `Said`), and what lengths are measured by.
+    pub said: HashMap<NodeId, Rc<Said>>,
+    said_cx: Option<Rc<Ctx>>,
+}
+
+/// What the rules, the attributes and the `style` attribute say of an SVG element, in the order
+/// they apply. It is kept because such an element may be drawn where it does not stand: as a copy
+/// made by `<use>`, or as part of a pattern or a marker under something that is not displayed. Its
+/// style is then worked out again there, under the element it is drawn for.
+pub struct Said {
+    decls: Vec<(Decl, Tier)>,
+    /// A number that is the same for the same declarations.
+    pub stamp: u64,
+}
+
+impl Said {
+    /// The ids of what the declarations refer to with `url(#id)`.
+    pub fn refs(&self) -> impl Iterator<Item = &str> {
+        self.decls.iter().filter_map(|(d, _)| match &d.1 {
+            Val::Url(Some(u)) => Some(u.rsplit('#').next().unwrap_or(u)),
+            Val::Svg(crate::svgcss::V::Paint(id, _)) => Some(&id[..]),
+            _ => None,
+        })
+    }
+}
+
+/// Feeds what is written to it into a hash.
+struct HashWriter(std::collections::hash_map::DefaultHasher);
+
+impl std::fmt::Write for HashWriter {
+    fn write_str(&mut self, s: &str) -> std::fmt::Result {
+        std::hash::Hasher::write(&mut self.0, s.as_bytes());
+        Ok(())
+    }
 }
 
 impl StyleTree {
+    /// The style of an SVG element drawn as a child of something other than its parent.
+    pub fn restyled(&self, node: NodeId, parent: &Style) -> Option<Style> {
+        self.restyled_with(node, parent, &[])
+    }
+
+    /// The same, with more declarations laid over what is said: those of the animation elements.
+    pub fn restyled_with(&self, node: NodeId, parent: &Style, more: &[(Prop, Val)]) -> Option<Style> {
+        let (said, cx) = (self.said.get(&node)?, self.said_cx.as_ref()?);
+        let more: Vec<Decl> = more.iter().map(|(p, v)| (*p, v.clone(), false)).collect();
+        let matched: Vec<(&Decl, Tier)> = said.decls.iter().map(|(d, t)| (d, *t)).chain(more.iter().map(|d| (d, INLINE))).collect();
+        let mut st = Style::inherit(parent);
+        st.local_vars = cx.local_init.clone();
+        cascade(&mut st, parent, &matched, cx);
+        finish(&mut st, false);
+        Some(st)
+    }
+
+    fn say(&mut self, node: NodeId, matched: &[(&Decl, Tier)], cx: &Ctx) {
+        let same = self.said.get(&node).is_some_and(|s| s.decls.len() == matched.len() && s.decls.iter().zip(matched).all(|(a, b)| a.1 == b.1 && a.0 == *b.0));
+        if !same {
+            use std::fmt::Write;
+            let mut h = HashWriter(Default::default());
+            for (d, t) in matched {
+                let _ = write!(h, "{d:?}{t}");
+            }
+            self.said.insert(node, Rc::new(Said { decls: matched.iter().map(|(d, t)| ((*d).clone(), *t)).collect(), stamp: std::hash::Hasher::finish(&h.0) }));
+        }
+        if self.said_cx.as_ref().is_none_or(|c| (c.root_font, c.vw, c.vh) != (cx.root_font, cx.vw, cx.vh)) {
+            self.said_cx = Some(Rc::new(cx.clone()));
+        }
+    }
+
     /// Forget the styles of everything under `top`, and of `top` itself if asked.
     pub fn forget(&mut self, dom: &Dom, top: NodeId, itself: bool) -> usize {
         let shadows = dom.has_shadows();
@@ -1640,15 +1744,12 @@ fn hints(dom: &Dom, node: NodeId, e: &Element, out: &mut Vec<Decl>) {
     // SVG presentation attributes.
     if e.ns.as_deref() == Some(crate::html::SVG_NS) {
         let mut found = Vec::new();
-        for name in ["fill", "stroke", "stroke-width", "fill-rule", "opacity", "color", "display", "visibility", "font-family", "font-weight", "font-style"] {
-            if let Some(v) = e.attr(name) {
-                parse_declaration(name, &tokenize(v), &mut found);
-            }
+        // Inside a drawing, transforms turn about its corner unless they say otherwise.
+        if dom.up(node).and_then(|p| dom.element(p)).is_some_and(|p| p.ns.as_deref() == Some(crate::html::SVG_NS)) {
+            found.push((P::TransformOrigin, Val::Pos(Len::Px(0.0), Len::Px(0.0))));
         }
-        if let Some(v) = e.attr("font-size") {
-            // Sizes need no unit here.
-            let v = if v.trim().parse::<f32>().is_ok() { format!("{}px", v.trim()) } else { v.to_string() };
-            parse_declaration("font-size", &tokenize(&v), &mut found);
+        for (name, v) in &e.attrs {
+            crate::svgcss::hint(name, v, &mut found);
         }
         out.extend(found.into_iter().map(|(p, v)| (p, v, false)));
         return;
@@ -1949,10 +2050,10 @@ fn cascade(st: &mut Style, parent: &Style, matched: &[(&Decl, Tier)], cx: &Ctx) 
 }
 
 fn cascade_plain(st: &mut Style, parent: &Style, matched: &[(&Decl, Tier)], cx: &Ctx) {
-    // Font size first: other lengths may be relative to it.
+    // Font size first: other lengths may be relative to it. And the colour, which others may take.
     for pass in 0..2 {
         for d in in_order(matched) {
-            if (d.0 == Prop::FontSize) == (pass == 0) {
+            if matches!(d.0, Prop::FontSize | Prop::Color) == (pass == 0) {
                 apply(st, parent, d.0, &d.1, cx);
                 // Back to what the browser's own sheet says of the property.
                 if d.1 == Val::Revert {
@@ -2508,7 +2609,7 @@ impl Engine {
     }
 
     pub fn empty_tree(dom: &Dom) -> StyleTree {
-        StyleTree { styles: (0..dom.nodes.len()).map(|_| None).collect(), before: HashMap::default(), after: HashMap::default(), more: HashMap::default(), explicit: Default::default() }
+        StyleTree { styles: (0..dom.nodes.len()).map(|_| None).collect(), before: HashMap::default(), after: HashMap::default(), more: HashMap::default(), explicit: Default::default(), said: HashMap::default(), said_cx: None }
     }
 
     /// Style one element, whose parent is already styled. `ancestors`, when given, is the set of
@@ -2529,7 +2630,10 @@ impl Engine {
         }
         let parent_el = dom.shown_in(node);
         let parent: Rc<Style> = parent_el.and_then(|p| tree.styles[p].clone()).unwrap_or_else(|| self.root_style.clone());
-        if parent_el.is_some() && parent.display == Display::None {
+        let hidden = parent_el.is_some() && parent.display == Display::None;
+        // What is said of an SVG element is kept even so: it may be drawn elsewhere.
+        let svg = e.ns.as_deref() == Some(crate::html::SVG_NS);
+        if hidden && !svg {
             // Nothing under display:none generates boxes.
             self.clock.forget(node);
             tree.styles[node] = Some(parent.clone());
@@ -2578,6 +2682,14 @@ impl Engine {
         let inline_decls = e.attr("style").map(|s| parse_declarations(&tokenize(s))).unwrap_or_default();
 
         let matched = build(&hit, PseudoEl::None, &hint_decls, &inline_decls);
+        if svg {
+            tree.say(node, &matched, &self.cx);
+        }
+        if hidden {
+            self.clock.forget(node);
+            tree.styles[node] = Some(parent.clone());
+            return;
+        }
         if matched.iter().any(|(d, _)| matches!(d.1, Val::Inherit)) {
             tree.explicit.insert(node);
         }

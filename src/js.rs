@@ -390,6 +390,20 @@ impl Host {
         crate::layout::rect_of(self.layouts.get(&root)?.as_deref()?, &self.dom, n)
     }
 
+    /// What a drawing says of one of its elements: its box, its matrix, the length of its path and the like.
+    fn svg_ask(&mut self, n: NodeId, what: &str, a: f64, b: f64) -> Option<Vec<f64>> {
+        let top = crate::svgdom::outermost(&self.dom, n)?;
+        let [_, place] = self.rect_of(top)?;
+        let mut root = n;
+        while let Some(p) = self.dom.up(root) {
+            root = p;
+        }
+        let tree = self.styles.get(&root)?;
+        // SAFETY: the pointer is set by `Js::enter`, which holds the unique borrow for the whole call.
+        let fonts = unsafe { &mut *self.fonts };
+        crate::svgdom::ask(&self.dom, tree, fonts, top, n, place, what, a, b)
+    }
+
     /// The computed style of an element, computing its document's styles if needed.
     fn style_of(&mut self, n: NodeId) -> Option<Rc<Style>> {
         let mut root = n;
@@ -410,7 +424,8 @@ impl Host {
             let _held = crate::csp::hold(self.dom.top(root));
             for e in self.dom.descendants(root) {
                 let Some(el) = self.dom.element(e) else { continue };
-                if el.ns.is_some() || !css::media_attr_matches(el.attr("media").unwrap_or("")) {
+                // A style element in a drawing is a style sheet of the page, as one outside it is.
+                if (el.ns.is_some() && !(el.tag == "style" && crate::svg::is_svg(el))) || !css::media_attr_matches(el.attr("media").unwrap_or("")) {
                     continue;
                 }
                 if el.tag == "style" {
@@ -1790,6 +1805,16 @@ fn natives() -> Vec<(&'static str, NativeFn)> {
             });
         }
         Ok(UNDEFINED)
+    }));
+    // __svg(id, what, a, b) -> the numbers a drawing gives about one of its elements (see `svgdom::ask`), or null
+    v.push(("__svg", |ctx, _, a| {
+        let what = str_arg(a, 1, ctx)?;
+        let Some(n) = id_arg(a, 0) else { return Ok(NULL) };
+        let num = |i: usize| if a.get(i).is_num() { a.get(i).as_num() } else { 0.0 };
+        Ok(match host(|h| h.svg_ask(n, &what, num(2), num(3))) {
+            Some(v) => array(v.into_iter().map(Value::from), ctx),
+            None => NULL,
+        })
     }));
     // __rect(id) -> [left, top, right, bottom] of the border box then of the padding box, or null if the node has no box
     v.push(("__rect", |ctx, _, a| {

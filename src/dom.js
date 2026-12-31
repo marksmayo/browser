@@ -4,7 +4,7 @@
   const native = new Set(Object.getOwnPropertyNames(g));
   const N = {};
   for (const k of ['type', 'name', 'parent', 'children', 'data', 'setData', 'text', 'getAttr', 'setAttr', 'removeAttr', 'attrNames',
-    'intact', 'formValue', 'states', 'create', 'insert', 'remove', 'clone', 'parse', 'serialize', 'query', 'matches', 'log', 'now', 'env', 'resolve', 'fetch', 'computed', 'loadDoc', 'checked', 'setChecked', 'doctype', 'ns', 'parseDoc', 'setSheet', 'navigate', 'keep', 'scrollTo', 'extGet', 'extSet', 'value', 'setValue', 'resetValue', 'validity', 'custom', 'setCustom', 'rect', 'urlParse', 'random', 'digest', 'storeGet', 'storeSet', 'setUrl', 'historyGo', 'media', 'cssSupports', 'cssExpand', 'activation', 'submit', 'focus', 'selection', 'setSelection', 'selected', 'select', 'animate', 'send', 'arrived', 'busy', 'csp', 'cspTake', 'image', 'settleImages', 'module', 'socket', 'listen', 'say', 'cookies', 'setCookie', 'cv', 'cvs', 'cvDraw', 'cvPattern', 'cvRead', 'cvWrite', 'cvEncode', 'cvDecode', 'world', 'runIn', 'dropDoc', 'importMap', 'attachShadow', 'shadow', 'host', 'up', 'top', 'tpl', 'assigned', 'slotOf', 'allUnder', 'adopt', 'shadowed', 'textRects', 'utf8', 'fromUtf8', 'bytes', 'byteString', 'base64', 'unbase64', 'holds', 'pack', 'worker', 'tellWorker', 'endWorker', 'workerPost', 'workerError', 'workerClose', 'portPair', 'portHere', 'portLeaves', 'portSay', 'blobPut', 'blobGet', 'blobDrop', 'jobs', 'rest', 'dbOrigin', 'dbLock', 'dbClose', 'dbVersion', 'dbOthers', 'dbConnect', 'dbDestroy', 'dbList', 'dbSchema', 'dbBegin', 'dbReady', 'dbEnd', 'dbChange', 'dbNext', 'dbBump', 'dbPut', 'dbEntry', 'dbDelete', 'dbCount', 'dbWalk', 'farOpen', 'farClose', 'farGo', 'farPost', 'farNews', 'farUp']) {
+    'intact', 'formValue', 'states', 'create', 'insert', 'remove', 'clone', 'parse', 'serialize', 'query', 'matches', 'log', 'now', 'env', 'resolve', 'fetch', 'computed', 'loadDoc', 'checked', 'setChecked', 'doctype', 'ns', 'parseDoc', 'setSheet', 'navigate', 'keep', 'scrollTo', 'extGet', 'extSet', 'value', 'setValue', 'resetValue', 'validity', 'custom', 'setCustom', 'rect', 'svg', 'urlParse', 'random', 'digest', 'storeGet', 'storeSet', 'setUrl', 'historyGo', 'media', 'cssSupports', 'cssExpand', 'activation', 'submit', 'focus', 'selection', 'setSelection', 'selected', 'select', 'animate', 'send', 'arrived', 'busy', 'csp', 'cspTake', 'image', 'settleImages', 'module', 'socket', 'listen', 'say', 'cookies', 'setCookie', 'cv', 'cvs', 'cvDraw', 'cvPattern', 'cvRead', 'cvWrite', 'cvEncode', 'cvDecode', 'world', 'runIn', 'dropDoc', 'importMap', 'attachShadow', 'shadow', 'host', 'up', 'top', 'tpl', 'assigned', 'slotOf', 'allUnder', 'adopt', 'shadowed', 'textRects', 'utf8', 'fromUtf8', 'bytes', 'byteString', 'base64', 'unbase64', 'holds', 'pack', 'worker', 'tellWorker', 'endWorker', 'workerPost', 'workerError', 'workerClose', 'portPair', 'portHere', 'portLeaves', 'portSay', 'blobPut', 'blobGet', 'blobDrop', 'jobs', 'rest', 'dbOrigin', 'dbLock', 'dbClose', 'dbVersion', 'dbOthers', 'dbConnect', 'dbDestroy', 'dbList', 'dbSchema', 'dbBegin', 'dbReady', 'dbEnd', 'dbChange', 'dbNext', 'dbBump', 'dbPut', 'dbEntry', 'dbDelete', 'dbCount', 'dbWalk', 'farOpen', 'farClose', 'farGo', 'farPost', 'farNews', 'farUp']) {
     N[k] = g['__' + k];
     try { delete g['__' + k]; } catch (e) { /* stays as a harmless global */ }
   }
@@ -1007,9 +1007,14 @@
     const visit = (el) => {
       const cs = computedStyle(el);
       if (cs.display === 'none') return;
-      for (const c of el.children) visit(c);
+      // What is in a drawing is found by the drawing, which knows the shapes and not only their boxes.
+      const drawing = el.localName === 'svg' && el.namespaceURI === SVG_NS;
+      if (!drawing) for (const c of el.children) visit(c);
       const r = el.getBoundingClientRect();
-      if (x >= r.left && x < r.right && y >= r.top && y < r.bottom && cs.visibility === 'visible' && cs.pointerEvents !== 'none') out.push(el);
+      if (x >= r.left && x < r.right && y >= r.top && y < r.bottom && cs.visibility === 'visible' && cs.pointerEvents !== 'none') {
+        if (drawing) { const hit = N.svg(el[ID], 'hit', x + g.scrollX, y + g.scrollY); for (let s = hit ? wrap(hit[0]) : null; s && s !== el; s = s.parentNode) out.push(s); }
+        out.push(el);
+      }
     };
     tops.forEach(visit);
     return out;
@@ -2214,7 +2219,8 @@
   own('HTMLStyleElement', { sheet() { return sheetOf(this); } });
   own('HTMLLinkElement', { sheet() { return /(^|\s)stylesheet(\s|$)/i.test(this.getAttribute('rel') || '') ? sheetOf(this) : null; } });
   // ---------------------------------------------------------------- SVG
-  // The SVG interfaces cover the document structure and attribute values; nothing is drawn yet.
+  // The SVG interfaces: structure and attribute values here, and what the drawing itself knows
+  // (boxes, matrices, lengths of paths, places of letters) asked of it through N.svg.
   const SVG_UNITS = ['', '', '%', 'em', 'ex', 'px', 'cm', 'mm', 'in', 'pt', 'pc'];
   const SVG_PX = { '': 1, px: 1, em: 16, ex: 8, cm: 96 / 2.54, mm: 96 / 25.4, in: 96, pt: 96 / 72, pc: 16 };
   class SVGLength {
@@ -2245,23 +2251,159 @@
     set baseVal(v) { this._el.setAttribute(this._attr, v); }
     get animVal() { return this.baseVal; }
   }
+  const svgAsk = (el, what, a, b) => N.svg(el[ID], what, a === undefined ? 0 : +a, b === undefined ? 0 : +b);
+  class SVGAnimatedNumber {
+    constructor(el, attr, or) { def(this, '_el', el); def(this, '_attr', attr); def(this, '_or', or || 0); }
+    get baseVal() { const v = parseFloat(this._el.getAttribute(this._attr)); return isNaN(v) ? this._or : v; }
+    set baseVal(v) { this._el.setAttribute(this._attr, String(+v)); }
+    get animVal() { return this.baseVal; }
+  }
+  // The view box as a rectangle whose parts can be set.
+  class SVGAnimatedRect {
+    constructor(el) { def(this, '_el', el); }
+    get baseVal() {
+      const el = this._el, v = (el.getAttribute('viewBox') || '').trim().split(/[\s,]+/).map(Number);
+      const r = v.length === 4 && v.every(isFinite) ? v : [0, 0, 0, 0], out = {};
+      ['x', 'y', 'width', 'height'].forEach((k, i) => Object.defineProperty(out, k, { get() { return r[i]; }, set(n) { r[i] = +n; el.setAttribute('viewBox', r.join(' ')); }, enumerable: true }));
+      return out;
+    }
+    get animVal() { return this.baseVal; }
+  }
+  // One step of a transform attribute, and the list of them.
+  class SVGTransform {
+    constructor(list) { def(this, '_list', list || null); def(this, '_t', 1); def(this, '_m', null); def(this, '_a', 0); def(this, '_s', 'matrix(1 0 0 1 0 0)'); }
+    get type() { return this._t; }
+    get matrix() { if (!this._m) this._m = new DOMMatrix(); return this._m; }
+    get angle() { return this._a; }
+    _set(t, s, m, a) { this._t = t; this._s = s; this._m = m; this._a = a || 0; if (this._list) this._list._write(); }
+    setMatrix(m) { this._set(1, 'matrix(' + [m.a, m.b, m.c, m.d, m.e, m.f].join(' ') + ')', DOMMatrix.fromMatrix(m)); }
+    setTranslate(x, y) { this._set(2, 'translate(' + (+x) + ' ' + (+y) + ')', new DOMMatrix().translateSelf(+x, +y)); }
+    setScale(x, y) { this._set(3, 'scale(' + (+x) + ' ' + (+y) + ')', new DOMMatrix().scaleSelf(+x, +y)); }
+    setRotate(a, cx, cy) { cx = +cx || 0; cy = +cy || 0; this._set(4, 'rotate(' + (+a) + ' ' + cx + ' ' + cy + ')', new DOMMatrix().translateSelf(cx, cy).rotateSelf(+a).translateSelf(-cx, -cy), +a); }
+    setSkewX(a) { this._set(5, 'skewX(' + (+a) + ')', new DOMMatrix().skewXSelf(+a), +a); }
+    setSkewY(a) { this._set(6, 'skewY(' + (+a) + ')', new DOMMatrix().skewYSelf(+a), +a); }
+  }
+  Object.assign(SVGTransform, { SVG_TRANSFORM_UNKNOWN: 0, SVG_TRANSFORM_MATRIX: 1, SVG_TRANSFORM_TRANSLATE: 2, SVG_TRANSFORM_SCALE: 3, SVG_TRANSFORM_ROTATE: 4, SVG_TRANSFORM_SKEWX: 5, SVG_TRANSFORM_SKEWY: 6 });
+  const svgTransforms = (text, list) => {
+    const out = [], re = /(matrix|translate|scale|rotate|skewX|skewY)\s*\(([^)]*)\)/g;
+    for (let m; (m = re.exec(text));) {
+      const v = m[2].trim().split(/[\s,]+/).filter(Boolean).map(Number), t = new SVGTransform(null);
+      if (m[1] === 'matrix' && v.length === 6) t.setMatrix({ a: v[0], b: v[1], c: v[2], d: v[3], e: v[4], f: v[5] });
+      else if (m[1] === 'translate') t.setTranslate(v[0] || 0, v[1] || 0);
+      else if (m[1] === 'scale') t.setScale(v[0], v.length > 1 ? v[1] : v[0]);
+      else if (m[1] === 'rotate') t.setRotate(v[0] || 0, v[1], v[2]);
+      else if (m[1] === 'skewX') t.setSkewX(v[0] || 0);
+      else if (m[1] === 'skewY') t.setSkewY(v[0] || 0);
+      else continue;
+      def(t, '_list', list);
+      out.push(t);
+    }
+    return out;
+  };
+  class SVGTransformList {
+    constructor(el, attr) { def(this, '_el', el); def(this, '_attr', attr); def(this, '_src', null); def(this, '_items', []); }
+    _sync() { const s = this._el.getAttribute(this._attr) || ''; if (s !== this._src) { this._src = s; this._items = svgTransforms(s, this); } return this._items; }
+    _write() { this._src = this._items.map((t) => t._s).join(' '); this._el.setAttribute(this._attr, this._src); }
+    _own(t) { if (!(t instanceof SVGTransform)) throw new TypeError('not a transform'); if (t._list && t._list !== this) { const c = new SVGTransform(this); c._t = t._t; c._s = t._s; c._m = t._m; c._a = t._a; return c; } def(t, '_list', this); return t; }
+    get numberOfItems() { return this._sync().length; }
+    get length() { return this._sync().length; }
+    getItem(i) { const t = this._sync()[i]; if (!t) fail('IndexSizeError'); return t; }
+    clear() { this._sync(); this._items = []; this._write(); }
+    initialize(t) { this._sync(); t = this._own(t); this._items = [t]; this._write(); return t; }
+    appendItem(t) { this._sync(); t = this._own(t); this._items.push(t); this._write(); return t; }
+    insertItemBefore(t, i) { this._sync(); t = this._own(t); this._items.splice(Math.min(i >>> 0, this._items.length), 0, t); this._write(); return t; }
+    replaceItem(t, i) { if (!this._sync()[i]) fail('IndexSizeError'); t = this._own(t); this._items[i] = t; this._write(); return t; }
+    removeItem(i) { if (!this._sync()[i]) fail('IndexSizeError'); const t = this._items.splice(i, 1)[0]; this._write(); return t; }
+    createSVGTransformFromMatrix(m) { const t = new SVGTransform(null); t.setMatrix(m); return t; }
+    consolidate() {
+      const items = this._sync();
+      if (!items.length) return null;
+      const m = new DOMMatrix();
+      for (const t of items) m.multiplySelf(t.matrix);
+      const t = new SVGTransform(null);
+      t.setMatrix(m);
+      def(t, '_list', this);
+      this._items = [t];
+      this._write();
+      return t;
+    }
+    [Symbol.iterator]() { return this._sync()[Symbol.iterator](); }
+  }
+  class SVGAnimatedTransformList { constructor(el, attr) { const v = new SVGTransformList(el, attr); def(this, 'baseVal', v); def(this, 'animVal', v); } }
   class SVGElement extends Element {
     get className() { if (!this._cls) def(this, '_cls', new SVGAnimatedString(this, 'class')); return this._cls; }
     set className(v) { /* read only */ }
     get style() { if (!this._style) def(this, '_style', styleOf(this)); return this._style; }
+    set style(v) { this.setAttribute('style', String(v)); }
     get ownerSVGElement() { for (let p = this.parentNode; p; p = p.parentNode) if (p instanceof SVGSVGElement) return p; return null; }
     get viewportElement() { return this.ownerSVGElement; }
+    focus() {} blur() {}
+    // The drawing itself has a box in the page; what is in it is placed by the drawing.
+    getBoundingClientRect() {
+      if (this instanceof SVGSVGElement && !(this.parentNode instanceof SVGElement)) return Element.prototype.getBoundingClientRect.call(this);
+      const r = svgAsk(this, 'rect');
+      return r ? new DOMRect(r[0] - g.scrollX, r[1] - g.scrollY, r[2] - r[0], r[3] - r[1]) : new DOMRect(0, 0, 0, 0);
+    }
+    getClientRects() {
+      if (this instanceof SVGSVGElement && !(this.parentNode instanceof SVGElement)) return Element.prototype.getClientRects.call(this);
+      return svgAsk(this, 'rect') ? [this.getBoundingClientRect()] : [];
+    }
   }
-  class SVGGraphicsElement extends SVGElement {}
+  const svgMatrix = (v) => (v ? new DOMMatrix([v[0], v[1], v[2], v[3], v[4], v[5]]) : null);
+  class SVGGraphicsElement extends SVGElement {
+    get transform() { if (!this._tf) def(this, '_tf', new SVGAnimatedTransformList(this, 'transform')); return this._tf; }
+    getBBox() { const r = svgAsk(this, 'bbox'); return r ? new DOMRect(r[0], r[1], r[2], r[3]) : new DOMRect(0, 0, 0, 0); }
+    getCTM() { return svgMatrix(svgAsk(this, 'ctm')); }
+    getScreenCTM() { const v = svgAsk(this, 'screen'); return v ? new DOMMatrix([v[0], v[1], v[2], v[3], v[4] - g.scrollX, v[5] - g.scrollY]) : null; }
+    get requiredExtensions() { return []; }
+    get systemLanguage() { return (this.getAttribute('systemLanguage') || '').split(/[\s,]+/).filter(Boolean); }
+  }
   class SVGSVGElement extends SVGGraphicsElement {
     getElementById(id) { const r = N.query(this[ID], '[id="' + String(id).replace(/["\\]/g, '\\$&') + '"]', true); return r && r.length ? wrap(r[0]) : null; }
+    get viewBox() { if (!this._vb) def(this, '_vb', new SVGAnimatedRect(this)); return this._vb; }
+    get preserveAspectRatio() { return new SVGAnimatedString(this, 'preserveAspectRatio'); }
+    get currentScale() { return 1; }
+    set currentScale(v) {}
+    get currentTranslate() { return new DOMPoint(0, 0); }
+    createSVGPoint() { return new DOMPoint(0, 0); }
+    createSVGMatrix() { return new DOMMatrix(); }
+    createSVGRect() { return new DOMRect(0, 0, 0, 0); }
+    createSVGNumber() { return { value: 0 }; }
+    createSVGLength() { const holder = document.createElementNS(SVG_NS, 'g'); return new SVGLength(holder, 'x'); }
+    createSVGAngle() { return { value: 0, unitType: 1, valueInSpecifiedUnits: 0, valueAsString: '0' }; }
+    createSVGTransform() { return new SVGTransform(null); }
+    createSVGTransformFromMatrix(m) { const t = new SVGTransform(null); t.setMatrix(m); return t; }
+    suspendRedraw() { return 0; }
+    unsuspendRedraw() {} unsuspendRedrawAll() {} forceRedraw() {}
+    pauseAnimations() {} unpauseAnimations() {}
+    animationsPaused() { return false; }
+    getCurrentTime() { return performance.now() / 1000; }
+    setCurrentTime() {}
+    deselectAll() {}
   }
-  class SVGGeometryElement extends SVGGraphicsElement {}
+  class SVGGeometryElement extends SVGGraphicsElement {
+    get pathLength() { return new SVGAnimatedNumber(this, 'pathLength'); }
+    getTotalLength() { const r = svgAsk(this, 'length'); return r ? r[0] : 0; }
+    getPointAtLength(d) { const r = svgAsk(this, 'point', d); return new DOMPoint(r ? r[0] : 0, r ? r[1] : 0); }
+    isPointInFill(p) { const r = svgAsk(this, 'fill', p && p.x, p && p.y); return !!(r && r[0]); }
+    isPointInStroke(p) { const r = svgAsk(this, 'stroke', p && p.x, p && p.y); return !!(r && r[0]); }
+  }
+  const svgChar = (el, i) => { const r = i >= 0 ? svgAsk(el, 'char', i) : null; if (!r) fail('IndexSizeError'); return r; };
   class SVGTextContentElement extends SVGGraphicsElement {
-    getNumberOfChars() { return this.textContent.length; }
+    get textLength() { return new SVGAnimatedLength(this, 'textLength'); }
+    getNumberOfChars() { const r = svgAsk(this, 'chars'); return r ? r[0] : this.textContent.length; }
+    getComputedTextLength() { const r = svgAsk(this, 'text'); return r ? r[0] : 0; }
+    getSubStringLength(i, n) { const r = svgAsk(this, 'sub', i, n); return r ? r[0] : 0; }
+    getStartPositionOfChar(i) { const r = svgChar(this, i); return new DOMPoint(r[0], r[1]); }
+    getEndPositionOfChar(i) { const r = svgChar(this, i); return new DOMPoint(r[2], r[3]); }
+    getExtentOfChar(i) { const r = svgChar(this, i); return new DOMRect(r[4], r[5], r[6], r[7]); }
+    getRotationOfChar(i) { return svgChar(this, i)[8]; }
+    getCharNumAtPosition(p) { const r = svgAsk(this, 'charAt', p && p.x, p && p.y); return r ? r[0] : -1; }
+    selectSubString() {}
   }
   class SVGTextPositioningElement extends SVGTextContentElement {}
-  const svgProto = {}, svgClasses = { SVGElement, SVGGraphicsElement, SVGSVGElement, SVGGeometryElement, SVGTextContentElement, SVGTextPositioningElement, SVGLength, SVGAnimatedLength, SVGAnimatedString };
+  const svgProto = {}, svgClasses = { SVGElement, SVGGraphicsElement, SVGSVGElement, SVGGeometryElement, SVGTextContentElement, SVGTextPositioningElement, SVGLength, SVGAnimatedLength, SVGAnimatedString,
+    SVGAnimatedNumber, SVGAnimatedRect, SVGTransform, SVGTransformList, SVGAnimatedTransformList };
   const SVG_TAGS = {
     svg: ['SVG', SVGSVGElement, 'x y width height'], g: ['G', SVGGraphicsElement, ''], defs: ['Defs', SVGGraphicsElement, ''],
     rect: ['Rect', SVGGeometryElement, 'x y width height rx ry'], circle: ['Circle', SVGGeometryElement, 'cx cy r'],
@@ -2270,6 +2412,10 @@
     image: ['Image', SVGGraphicsElement, 'x y width height'], use: ['Use', SVGGraphicsElement, 'x y width height'],
     text: ['Text', SVGTextPositioningElement, ''], tspan: ['TSpan', SVGTextPositioningElement, ''], textPath: ['TextPath', SVGTextContentElement, ''],
     title: ['Title', SVGElement, ''], desc: ['Desc', SVGElement, ''], style: ['Style', SVGElement, ''], a: ['A', SVGGraphicsElement, ''],
+    symbol: ['Symbol', SVGGraphicsElement, ''], switch: ['Switch', SVGGraphicsElement, ''], foreignObject: ['ForeignObject', SVGGraphicsElement, 'x y width height'],
+    marker: ['Marker', SVGElement, 'refX refY markerWidth markerHeight'], clipPath: ['ClipPath', SVGElement, ''], mask: ['Mask', SVGElement, 'x y width height'],
+    pattern: ['Pattern', SVGElement, 'x y width height'], linearGradient: ['LinearGradient', SVGElement, 'x1 y1 x2 y2'], radialGradient: ['RadialGradient', SVGElement, 'cx cy r fx fy'],
+    stop: ['Stop', SVGElement, ''], filter: ['Filter', SVGElement, 'x y width height'], metadata: ['Metadata', SVGElement, ''], view: ['View', SVGElement, ''],
   };
   for (const tag in SVG_TAGS) {
     const [name, base, lengths] = SVG_TAGS[tag];
@@ -2279,7 +2425,9 @@
     for (const attr of lengths.split(' ').filter(Boolean)) {
       Object.defineProperty(cls.prototype, attr, { get() { const k = '_len_' + attr; if (!this[k]) def(this, k, new SVGAnimatedLength(this, attr)); return this[k]; }, configurable: true, enumerable: true });
     }
-    if (tag === 'a' || tag === 'use' || tag === 'image' || tag === 'textPath') Object.defineProperty(cls.prototype, 'href', { get() { if (!this._href) def(this, '_href', new SVGAnimatedString(this, this.hasAttribute('href') || !this.hasAttribute('xlink:href') ? 'href' : 'xlink:href')); return this._href; }, configurable: true, enumerable: true });
+    if (tag === 'linearGradient' || tag === 'radialGradient' || tag === 'pattern') Object.defineProperty(cls.prototype, tag === 'pattern' ? 'patternTransform' : 'gradientTransform', { get() { if (!this._gt) def(this, '_gt', new SVGAnimatedTransformList(this, tag === 'pattern' ? 'patternTransform' : 'gradientTransform')); return this._gt; }, configurable: true, enumerable: true });
+    if (tag === 'svg' || tag === 'symbol' || tag === 'marker' || tag === 'pattern' || tag === 'view') { if (tag !== 'svg') Object.defineProperty(cls.prototype, 'viewBox', { get() { if (!this._vb) def(this, '_vb', new SVGAnimatedRect(this)); return this._vb; }, configurable: true, enumerable: true }); }
+    if (tag === 'a' || tag === 'use' || tag === 'image' || tag === 'textPath' || tag === 'linearGradient' || tag === 'radialGradient' || tag === 'pattern' || tag === 'filter') Object.defineProperty(cls.prototype, 'href', { get() { if (!this._href) def(this, '_href', new SVGAnimatedString(this, this.hasAttribute('href') || !this.hasAttribute('xlink:href') ? 'href' : 'xlink:href')); return this._href; }, configurable: true, enumerable: true });
     svgProto[tag] = cls.prototype;
     svgClasses[full] = cls;
   }

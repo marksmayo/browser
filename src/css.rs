@@ -733,6 +733,10 @@ pub enum Prop {
     BackgroundClip, BackgroundOrigin, Transform, TransformOrigin, Rotate, Scale, Filter, BackdropFilter, MixBlendMode, PointerEvents, OutlineWidth, OutlineStyle, OutlineColor, OutlineOffset,
     TransitionProperty, TransitionDuration, TransitionTiming, TransitionDelay, AnimationName, AnimationDuration, AnimationTiming, AnimationDelay,
     AnimationCount, AnimationDirection, AnimationFill, AnimationPlay,
+    // What SVG adds (see `svgcss`).
+    FillOpacity, StrokeOpacity, StrokeLinecap, StrokeLinejoin, StrokeMiterlimit, StrokeDasharray, StrokeDashoffset, TextAnchor, DominantBaseline, ClipRule,
+    MarkerStart, MarkerMid, MarkerEnd, PaintOrder, ColorInterpolationFilters, StopColor, StopOpacity, FloodColor, FloodOpacity, LightingColor, VectorEffect, MaskType,
+    AlignmentBaseline, BaselineShift, TransformBox, Cx, Cy, R, Rx, Ry, X, Y,
     /// A custom property (`--name`): its value is `Val::Tokens`.
     Custom,
     /// A declaration that uses `var()`: parsed once the variables are known, at cascade time.
@@ -743,6 +747,8 @@ pub enum Prop {
 pub enum Val {
     /// The transition and animation longhands.
     Anim(Rc<crate::anim::Spec>),
+    /// A value of one of SVG's own properties.
+    Svg(crate::svgcss::V),
     Inherit,
     Initial,
     /// `revert`: what the browser's own sheet gives, as if the page's had said nothing.
@@ -1385,7 +1391,7 @@ fn longhand(name: &str) -> Option<Prop> {
         "word-spacing" => WordSpacing,
         "box-sizing" => BoxSizing,
         "opacity" => Opacity,
-        _ => return None,
+        _ => return crate::svgcss::longhand(name),
     })
 }
 
@@ -1446,7 +1452,7 @@ pub(crate) fn inherits(p: Prop) -> bool {
         p,
         Color | FontFamily | FontSize | FontWeight | FontStyle | LineHeight | TextAlign | TextDecoration | TextIndent | TextTransform | WhiteSpace | LetterSpacing | WordSpacing | Visibility | Cursor
             | ListStyleType | ListStyleInside | Quotes | BorderCollapse | BorderSpacing | BorderSpacingDown | CaptionSide | EmptyCells | PointerEvents | Fill | Stroke | StrokeWidth | FillRule
-    )
+    ) || crate::svgcss::inherits(p)
 }
 
 /// The physical properties a flow-relative one stands for, in a left-to-right horizontal document.
@@ -1534,6 +1540,9 @@ fn parse_value(name: &str, v: &[&Tok], raw: &[Tok], out: &mut Vec<(Prop, Val)>) 
         }};
     }
     use crate::effects::{parse_box, parse_image, parse_layer, parse_repeat, parse_size, Layer};
+    if let Some(ok) = crate::svgcss::parse(name, v, out) {
+        return ok;
+    }
     let kw = ident(v[0]);
     let kws = kw.as_deref().unwrap_or("");
     match name {
