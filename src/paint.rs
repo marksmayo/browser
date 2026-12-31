@@ -255,6 +255,28 @@ impl Canvas {
         }
     }
 
+    /// The pixels of a rectangle, to be put back with `restore_rect` after something was painted over them.
+    pub fn save_rect(&self, r: (f32, f32, f32, f32)) -> (usize, usize, usize, Vec<u32>) {
+        let at = |v: f32, most: usize| ((v * self.scale).round().max(0.0) as usize).min(most);
+        let (x0, y0, x1, y1) = (at(r.0, self.w), at(r.1, self.h), at(r.2, self.w), at(r.3, self.h));
+        let mut px = Vec::with_capacity((x1 - x0.min(x1)) * (y1 - y0.min(y1)));
+        for y in y0..y1 {
+            px.extend_from_slice(&self.px[y * self.w + x0..y * self.w + x1.max(x0)]);
+        }
+        (x0, y0, x1.max(x0) - x0, px)
+    }
+
+    pub fn restore_rect(&mut self, saved: &(usize, usize, usize, Vec<u32>)) {
+        let (x0, y0, w, px) = saved;
+        if *w == 0 {
+            return;
+        }
+        for (row, line) in px.chunks(*w).enumerate() {
+            let at = (y0 + row) * self.w + x0;
+            self.px[at..at + w].copy_from_slice(line);
+        }
+    }
+
     /// The outline between a rounded rectangle and the one inset by `widths` (top, right, bottom, left).
     pub fn stroke_rrect(&mut self, r: (f32, f32, f32, f32), radii: [f32; 4], widths: [f32; 4], colors: [Color; 4]) {
         if colors.iter().all(|c| c.a == 0) {
@@ -949,6 +971,7 @@ impl<'a> Painter<'a> {
             if let Some(saved) = &saved {
                 self.canvas.round_corners(saved, on_canvas, radii);
             }
+            self.inset_shadows(b);
             let solid = (0..4).all(|i| b.b[i] == 0.0 || matches!(st.border_style[i], BorderStyle::Solid | BorderStyle::None | BorderStyle::Hidden));
             if rounded && solid {
                 let widths: [f32; 4] = std::array::from_fn(|i| if matches!(st.border_style[i], BorderStyle::Solid) { b.b[i] } else { 0.0 });
@@ -1245,8 +1268,12 @@ impl<'a> Painter<'a> {
         let bb = b.frame();
         let radii = radii_of(b);
         let on_canvas = (bb.0 + self.ox, bb.1 + self.oy, bb.2 + self.ox, bb.3 + self.oy);
-        // Shadows are drawn under boxes that hide them; a see-through box would show its own shadow.
-        if st.background_color.a > 200 || st.bg.has_gradient() {
+        if !st.box_shadow.iter().any(|s| !s.inset && s.color.a > 0) {
+            return;
+        }
+        // A shadow lies outside the box only: what a see-through box would show of its own is put back as it was.
+        let under = (!(st.background_color.a > 200 || st.bg.has_gradient())).then(|| self.canvas.save_rect(on_canvas));
+        {
             for sh in st.box_shadow.iter().rev().filter(|s| !s.inset && s.color.a > 0) {
                 let grow = |r: (f32, f32, f32, f32), by: f32| (r.0 - by, r.1 - by, r.2 + by, r.3 + by);
                 let base = grow((on_canvas.0 + sh.x, on_canvas.1 + sh.y, on_canvas.2 + sh.x, on_canvas.3 + sh.y), sh.spread);
@@ -1263,6 +1290,38 @@ impl<'a> Painter<'a> {
                     if r.2 > r.0 && r.3 > r.1 {
                         self.canvas.fill_rrect(r, radii.map(|v| (v + sh.spread + by).max(0.0)), Color { a: alpha, ..sh.color });
                     }
+                }
+            }
+        }
+        if let Some(under) = &under {
+            self.canvas.restore_rect(under);
+        }
+    }
+
+    /// The shadows a box casts inside itself: over its background, within the padding edge.
+    fn inset_shadows(&mut self, b: &LBox) {
+        let st = &b.style;
+        if !st.box_shadow.iter().any(|s| s.inset && s.color.a > 0) {
+            return;
+        }
+        let pb = b.padding_box();
+        let r = (pb.0 + self.ox, pb.1 + self.oy, pb.2 + self.ox, pb.3 + self.oy);
+        let outer = radii_of(b);
+        let radii = [outer[0] - b.b[0].max(b.b[3]), outer[1] - b.b[0].max(b.b[1]), outer[2] - b.b[2].max(b.b[1]), outer[3] - b.b[2].max(b.b[3])].map(|v| v.max(0.0));
+        for sh in st.box_shadow.iter().rev().filter(|s| s.inset && s.color.a > 0) {
+            // The shadow is what an opening, moved by the offset and narrowed by the spread, leaves covered.
+            let widths = [sh.spread + sh.y, sh.spread - sh.x, sh.spread - sh.y, sh.spread + sh.x];
+            if sh.blur < 1.0 {
+                self.canvas.stroke_rrect(r, radii, widths.map(|w| w.max(0.0)), [sh.color; 4]);
+                continue;
+            }
+            let steps = (sh.blur / 1.5).clamp(3.0, 12.0) as usize;
+            let alpha = (sh.color.a as f32 / steps as f32 * 1.15).clamp(1.0, 255.0) as u8;
+            for k in 0..steps {
+                let by = sh.blur / 2.0 - sh.blur * k as f32 / (steps - 1) as f32;
+                let w = widths.map(|w| (w + by).max(0.0));
+                if w.iter().any(|w| *w > 0.0) {
+                    self.canvas.stroke_rrect(r, radii, w, [Color { a: alpha, ..sh.color }; 4]);
                 }
             }
         }
@@ -2033,7 +2092,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "a box without a solid background casts no shadow: see the report"]
     fn see_through_boxes_cast_shadows() {
         // Backgrounds 3, 6.1.1: the shadow is drawn outside the border edge only, whatever the box's background.
         let s = shot(&at(50, 50, 50, 50, "box-shadow:0 0 0 10px #f00"));
@@ -2049,7 +2107,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "inset shadows are not painted: see the report"]
     fn inset_shadows_lie_inside_the_box() {
         // Backgrounds 3, 6.1.2: an inner shadow is drawn inside the padding edge, over the background.
         let s = shot(&at(50, 50, 50, 50, "background:#00f;box-shadow:inset 0 0 0 10px #f00"));
