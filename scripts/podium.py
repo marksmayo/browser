@@ -318,6 +318,9 @@ def main():
             if p <= 3:
                 award(e["group"], b, p - 1)
                 value = f"{MEDALS[p - 1]} {value}"
+            elif e["group"] == "Conformance":
+                # Every browser with a score has its place said, not only the first three.
+                value = f"{p}th \u00b7 {value}"
             cells.append(value)
         if e["group"] != group:
             group = e["group"]
@@ -383,7 +386,8 @@ def main():
             "### Measured events",
             "",
             f"Ranked on results from the CI run ({systems}; averaged where an event ran on more than one system). "
-            "Lower is better for time, memory and size; higher is better for scores. Popular sites and conformance run on Linux, "
+            "Lower is better for time, memory and size; higher is better for scores. In the conformance tests every browser with a score "
+            "is ranked: a medal for the first three places, the place itself after that, and browsers with the same score share one. Popular sites and conformance run on Linux, "
             "but Safari only exists on a Mac, and it and Opera are run there: \u2020 marks a result that depends on the speed of that other machine, "
             "which is shown but earns no medal. Safari and Opera cannot be told to load a page and write a picture of it from the command line, "
             "which is how speed and memory are measured; Safari's engine is part of macOS, so its size cannot be told apart.",

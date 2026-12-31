@@ -79,7 +79,7 @@ Placings count the medals of every event on this page, ordered by golds, then si
 
 ### Measured events
 
-Ranked on results from the CI run (Linux, Windows, macOS; averaged where an event ran on more than one system). Lower is better for time, memory and size; higher is better for scores. Popular sites and conformance run on Linux, but Safari only exists on a Mac, and it and Opera are run there: † marks a result that depends on the speed of that other machine, which is shown but earns no medal. Safari and Opera cannot be told to load a page and write a picture of it from the command line, which is how speed and memory are measured; Safari's engine is part of macOS, so its size cannot be told apart.
+Ranked on results from the CI run (Linux, Windows, macOS; averaged where an event ran on more than one system). Lower is better for time, memory and size; higher is better for scores. In the conformance tests every browser with a score is ranked: a medal for the first three places, the place itself after that, and browsers with the same score share one. Popular sites and conformance run on Linux, but Safari only exists on a Mac, and it and Opera are run there: † marks a result that depends on the speed of that other machine, which is shown but earns no medal. Safari and Opera cannot be told to load a page and write a picture of it from the command line, which is how speed and memory are measured; Safari's engine is part of macOS, so its size cannot be told apart.
 
 | Event | <img src="docs/logos/ours.png" width="20" alt=""> Swish | <img src="docs/logos/chrome.png" width="20" alt=""> Chrome | <img src="docs/logos/firefox.png" width="20" alt=""> Firefox | <img src="docs/logos/edge.png" width="20" alt=""> Edge | <img src="docs/logos/safari.png" width="20" alt=""> Safari | <img src="docs/logos/opera.png" width="20" alt=""> Opera |
 |---|---:|---:|---:|---:|---:|---:|
@@ -124,21 +124,21 @@ Ranked on results from the CI run (Linux, Windows, macOS; averaged where an even
 | Median time to load a site (65 that all of them loaded) | 2.9 s | 🥇 1.3 s | 🥉 1.5 s | 🥈 1.4 s | 0.0 s† | 1.7 s† |
 | **Conformance** | | | | | | |
 | Acid3 score (out of 100) | 🥇 100 | 🥈 96 | 🥈 96 | 🥈 96 | 🥈 96 | 🥈 96 |
-| HTML5test score (out of 555) | 326 | 🥇 521 | 513 | 🥇 521 | 515 | 🥇 521 |
-| CSS3 Test (percent of CSS features recognised) | 37% | 🥇 73% | 68% | 🥇 73% | 68% | 🥇 73% |
-| Web Platform Tests: DOM subset (subtests passed) | 2957 | 🥇 13763 | 🥇 13763 | 🥇 13763 | 🥇 13763 | 🥇 13763 |
-| Web Platform Tests: WebRTC subset (subtests passed) | no result | 🥈 220 | 🥇 265 | 🥈 220 | 192 | 204 |
-| BrowserAudit (security tests passed) | 264 | 🥈 399 | 396 | 🥈 399 | 🥇 402 | 398 |
+| HTML5test score (out of 555) | 6th · 326 | 🥇 521 | 5th · 513 | 🥇 521 | 4th · 515 | 🥇 521 |
+| CSS3 Test (percent of CSS features recognised) | 6th · 37% | 🥇 73% | 4th · 68% | 🥇 73% | 4th · 68% | 🥇 73% |
+| Web Platform Tests: DOM subset (subtests passed) | 6th · 2957 | 🥇 13763 | 🥇 13763 | 🥇 13763 | 🥇 13763 | 🥇 13763 |
+| Web Platform Tests: WebRTC subset (subtests passed) | no result | 🥈 220 | 🥇 265 | 🥈 220 | 5th · 192 | 4th · 204 |
+| BrowserAudit (security tests passed) | 6th · 264 | 🥈 399 | 5th · 396 | 🥈 399 | 🥇 402 | 4th · 398 |
 | Octane 2.0 JavaScript score | no result | 🥇 64503 | 🥉 44647 | 🥈 61904 | 47377† | 48443† |
 | Speedometer 3.1 (runs per minute) | no result | 🥇 21.6 | 🥉 14.6 | 🥈 16.4 | 11.9† | 17.2† |
 | JetStream 3 (JavaScript and WebAssembly) | no result | 🥇 151.6 | 🥉 98.4 | 🥈 141.7 | 143.0† | 153.6† |
 | MotionMark 1.3.2 (animation) | no result | 🥇 1462.1 | 🥉 1011.0 | 🥈 1209.4 | no result | 298.0† |
 | Kraken 1.1 (Mozilla's JavaScript suite) | no result | 🥈 582 ms | 🥉 757 ms | 🥇 575 ms | 508 ms† | 618 ms† |
 | ARES-6 (newer JavaScript) | no result | 🥇 12.2 ms | 🥉 21.1 ms | 🥈 13.2 ms | 10.4 ms† | 13.3 ms† |
-| badssl.com (servers with good and bad security, treated as they should be) | no result | 🥇 37 | 29 | 🥉 36 | no result | 🥇 37 |
-| Web Platform Tests: CSS subset (subtests passed) | 226 | 🥇 420 | 414 | 🥇 420 | 413 | 🥇 420 |
-| Web Platform Tests: Content Security Policy subset (subtests passed) | 5 | 🥇 15 | 🥇 15 | 🥇 15 | 🥇 15 | 🥇 15 |
-| Web Platform Tests: IndexedDB subset (subtests passed) | 172 | 🥇 173 | 🥇 173 | 🥇 173 | 🥇 173 | 🥇 173 |
+| badssl.com (servers with good and bad security, treated as they should be) | no result | 🥇 37 | 4th · 29 | 🥉 36 | no result | 🥇 37 |
+| Web Platform Tests: CSS subset (subtests passed) | 6th · 226 | 🥇 420 | 4th · 414 | 🥇 420 | 5th · 413 | 🥇 420 |
+| Web Platform Tests: Content Security Policy subset (subtests passed) | 6th · 5 | 🥇 15 | 🥇 15 | 🥇 15 | 🥇 15 | 🥇 15 |
+| Web Platform Tests: IndexedDB subset (subtests passed) | 6th · 172 | 🥇 173 | 🥇 173 | 🥇 173 | 🥇 173 | 🥇 173 |
 
 ### Popular sites
 
@@ -192,7 +192,7 @@ adobe.com (HTTP 403), epicgames.com (HTTP 403), chatgpt.com (crashed), reddit.co
 | Event | <img src="docs/logos/ours.png" width="20" alt=""> Swish | <img src="docs/logos/chrome.png" width="20" alt=""> Chrome | <img src="docs/logos/firefox.png" width="20" alt=""> Firefox | <img src="docs/logos/edge.png" width="20" alt=""> Edge | <img src="docs/logos/safari.png" width="20" alt=""> Safari | <img src="docs/logos/opera.png" width="20" alt=""> Opera | Notes |
 |---|:---:|:---:|:---:|:---:|:---:|:---:|---|
 | **HTML** | | | | | | | |
-| HTML parsing with implied tags and error recovery | 🥈 | 🥇 | 🥇 | 🥇 | 🥇 | 🥇 | No adoption-agency or foster-parenting yet |
+| HTML parsing with implied tags and error recovery | 🥈 | 🥇 | 🥇 | 🥇 | 🥇 | 🥇 | Swish: implied tags, the adoption agency and foster parenting; scripts run when the document has been read, not part way through |
 | Character references | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | Swish: every named reference of the HTML standard, and the legacy ones without a semicolon |
 | Forms: rendering | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |  |
 | Forms: typing and submission | 🥈 | 🥇 | 🥇 | 🥇 | 🥇 | 🥇 | Swish: text editing with selection, clipboard and undo, lists, checkboxes, validation, keyboard focus, GET and POST; no date, colour or file pickers, no contenteditable |

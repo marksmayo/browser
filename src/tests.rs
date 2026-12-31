@@ -2055,3 +2055,28 @@ fn the_article_is_shown_by_itself() {
     let page = load("<ul><li><a href=a>One</a><li><a href=b>Two</a></ul><p>Short.</p>");
     assert!(crate::reader::page(&page.dom, &Url::parse("https://news.example/").unwrap(), "").is_none());
 }
+
+#[test]
+fn html_mends_what_is_badly_nested() {
+    let body = |src: &str| {
+        let dom = html::parse(src);
+        let mut out = String::new();
+        crate::js::serialize(&dom, dom.find_tag("body").unwrap(), false, &mut out);
+        out
+    };
+    for (src, wanted) in [
+        ("<p>1<b>2<i>3</b>4</i>5</p>", "<p>1<b>2<i>3</i></b><i>4</i>5</p>"),
+        ("<b>1<p>2</b>3</p>", "<b>1</b><p><b>2</b>3</p>"),
+        ("<a>1<a>2", "<a>1</a><a>2</a>"),
+        // What strays into a table goes in front of it, with the formatting that was in effect.
+        ("<table>x<td>y", "x<table><tbody><tr><td>y</td></tr></tbody></table>"),
+        ("<table><b><tr><td>aaa</td></tr>bbb</table>ccc", "<b></b><b>bbb</b><table><tbody><tr><td>aaa</td></tr></tbody></table><b>ccc</b>"),
+        // Buttons, forms, unbroken stretches and the parts of a ruby do not nest in their own kind.
+        ("<button>a<button>b", "<button>a</button><button>b</button>"),
+        ("<form><form><input></form>x", "<form><input></form>x"),
+        ("<nobr>a<nobr>b", "<nobr>a</nobr><nobr>b</nobr>"),
+        ("<ruby>a<rt>b<rp>c</ruby>", "<ruby>a<rt>b</rt><rp>c</rp></ruby>"),
+    ] {
+        assert_eq!(body(src), wanted, "{src}");
+    }
+}

@@ -90,8 +90,9 @@ password-manager content script) plus per-API unit tests.
   pickers, input methods for composed text, messages for invalid fields, a blinking caret.
 
 ### HTML
-- Finish the HTML5 tree builder: adoption agency algorithm, foster parenting,
-  `<script>` that blocks the parser mid-document. Done: the full table of named character references.
+- Done: the HTML5 tree builder mends what is badly nested (the adoption agency, foster parenting,
+  elements that end their own kind); the full table of named character references.
+  Left: `<script>` that blocks the parser mid-document, `<frameset>` in place of a body.
 - Incremental parsing and rendering while the page downloads.
 - Encodings beyond UTF-8 and Latin-1.
 - XML: entities declared in a DTD, XSLT.

@@ -334,8 +334,12 @@ impl<'a> Parser<'a> {
         for k in i..self.afe.len() {
             let Some(old) = self.afe[k] else { continue };
             let n = self.clone_element(old);
-            let parent = self.cur();
-            self.dom.append(parent, n);
+            if self.in_table_context() {
+                self.foster(n);
+            } else {
+                let parent = self.cur();
+                self.dom.append(parent, n);
+            }
             self.stack.push(n);
             self.afe[k] = Some(n);
         }
@@ -548,6 +552,10 @@ impl<'a> Parser<'a> {
         } else if ws_only && self.cur_tag() == "html" {
             return;
         }
+        // Formatting still in effect is opened again around text that strays into a table.
+        if !ws_only && self.in_table_context() && matches!(self.afe.last(), Some(Some(n)) if !self.stack.contains(n)) {
+            self.reconstruct();
+        }
         if !ws_only && self.in_table_context() {
             // Text directly inside a table is moved in front of it.
             let table = self.stack.iter().rev().copied().take_while(|&n| self.dom.tag(n) != "template").find(|&n| self.dom.tag(n) == "table");
@@ -743,10 +751,28 @@ impl<'a> Parser<'a> {
             self.ensure_body();
         }
 
+        // A form inside a form is not one.
+        if name == "form" && !apart && self.stack.iter().any(|&n| self.dom.tag(n) == "form" && !self.is_foreign(n)) {
+            return;
+        }
         if CLOSES_P.contains(&name) {
             self.close_p();
         }
         match name {
+            // A button ends the button it is in, and a nobr the nobr.
+            "button" if self.in_scope("button", &[]) => self.pop_to("button"),
+            "nobr" => {
+                self.reconstruct();
+                if self.in_scope("nobr", &[]) {
+                    self.adoption_agency("nobr");
+                }
+            }
+            // The parts of a ruby annotation end one another.
+            "rp" | "rt" | "rb" | "rtc" if self.in_scope("ruby", &[]) => {
+                while matches!(self.cur_tag(), "rp" | "rt" | "rb") || (self.cur_tag() == "rtc" && matches!(name, "rb" | "rtc")) {
+                    self.stack.pop();
+                }
+            }
             _ if is_heading(name) => {
                 if is_heading(self.cur_tag()) {
                     self.stack.pop();
