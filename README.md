@@ -2,6 +2,7 @@
 
 <!-- badges:start -->
 [![CI](https://github.com/marksmayo/browser/actions/workflows/ci.yml/badge.svg)](https://github.com/marksmayo/browser/actions/workflows/ci.yml)
+[![CodSpeed](https://img.shields.io/endpoint?url=https://codspeed.io/badge.json)](https://app.codspeed.io/marksmayo/browser?utm_source=badge)
 [![license: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 [![platforms: Windows | macOS | Linux](https://img.shields.io/badge/platforms-Windows%20%7C%20macOS%20%7C%20Linux-555)](https://github.com/marksmayo/browser/actions/workflows/ci.yml)
 [![Last commit](https://img.shields.io/github/last-commit/marksmayo/browser)](https://github.com/marksmayo/browser/commits/main)
@@ -698,6 +699,16 @@ python bench/run.py              # time, memory and install size against install
 python conformance/run.py        # Acid1-3, HTML5test, CSS3 Test, Octane, Speedometer, WPT subsets
 python scripts/podium.py         # rebuild the podium from results/*.json
 python scripts/badges.py         # rebuild the badges, lines of code included
+```
+
+The engine and Brio also have benchmarks of their own, which [CodSpeed](https://app.codspeed.io/marksmayo/browser)
+runs on every pull request and compares with `main`: `benches/render.rs` parses, loads (style, scripts and
+layout) and paints each page of the corpus, and `brio/benches/engine.rs` starts Brio, parses the scripts of
+the browser and runs small programs in `brio/benches/js`.
+
+```sh
+python bench/gen_pages.py        # the pages the engine benchmarks read
+cargo bench --workspace          # time them here
 ```
 
 ## How it is put together

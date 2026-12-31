@@ -10,3 +10,10 @@ path = "src/lib.rs"
 [[bin]]
 name = "brio"
 path = "src/main.rs"
+
+[dev-dependencies]
+divan = { version = "6.2.0", package = "codspeed-divan-compat" }
+
+[[bench]]
+name = "engine"
+harness = false
