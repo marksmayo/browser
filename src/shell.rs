@@ -46,6 +46,8 @@ enum Hit {
     Forward,
     Reload,
     Address,
+    /// The mark at the end of the address field: is this page one to come back to?
+    Mark,
     Page,
 }
 
@@ -83,6 +85,8 @@ struct Tab {
     hist_pos: usize,
     /// What is being looked for in the page, while the bar for it is open.
     find: Option<String>,
+    /// The page is among the bookmarks.
+    marked: bool,
     /// Which of the places it shows at is in hand (from one), and how many there are.
     found: (usize, usize),
 }
@@ -91,7 +95,7 @@ impl Tab {
     fn new(wake: &Wake) -> Tab {
         let wake = wake.clone();
         Tab { remote: crate::tabhost::spawn(move || wake()), loading: None, load_id: 0, frame: None, title: String::new(), url: None, height: 0.0, link: None, scroll: 0.0, sent: (0.0, 0.0, 0.0, 0.0),
-            zoom: 1.0, history: Vec::new(), hist_pos: 0, find: None, found: (0, 0) }
+            zoom: 1.0, history: Vec::new(), hist_pos: 0, find: None, found: (0, 0), marked: false }
     }
 }
 
@@ -109,6 +113,8 @@ struct App {
     size: (u32, u32),
     address: String,
     editing: bool,
+    /// What a place the user has been to would finish the typed address with.
+    hint: Option<String>,
     /// The whole address is selected: the next key replaces it.
     selected: bool,
     mods: ModifiersState,
@@ -285,7 +291,11 @@ impl App {
             }
         }
         let f = self.field();
-        if x >= f.0 && x <= f.2 && y >= f.1 && y <= f.3 { Hit::Address } else { Hit::None }
+        if x >= f.0 && x <= f.2 && y >= f.1 && y <= f.3 {
+            if x > f.2 - 34.0 * s && !self.editing && self.tabs[self.active].url.is_some() { Hit::Mark } else { Hit::Address }
+        } else {
+            Hit::None
+        }
     }
 
     fn sync_address(&mut self) {
@@ -297,6 +307,7 @@ impl App {
         };
         self.editing = false;
         self.selected = false;
+        self.hint = None;
         let title = self.tabs[self.active].title.clone();
         if let Some(w) = &self.window {
             w.set_title(&window_title(&title));
@@ -371,6 +382,12 @@ impl App {
                 }
                 tab.scroll = 0.0;
                 tab.sent.0 = 0.0;
+                if self.live {
+                    if push {
+                        crate::places::visit(&url);
+                    }
+                    tab.marked = crate::places::marked(&url);
+                }
                 tab.url = Some(url);
                 tab.title.clear();
                 if active {
@@ -385,6 +402,9 @@ impl App {
                 let tab = &mut self.tabs[i];
                 tab.height = frame.height;
                 if tab.loading.is_none() {
+                    if self.live && tab.title != frame.title {
+                        crate::places::name(&frame.url, &frame.title);
+                    }
                     tab.title = frame.title.clone();
                     tab.url = Some(frame.url.clone());
                 }
@@ -546,6 +566,21 @@ impl App {
         }
     }
 
+    /// Mark the page as one to come back to, or take the mark off.
+    fn mark(&mut self) {
+        let tab = self.tab();
+        if let Some(url) = tab.url.clone().filter(|u| u.as_str() != "about:blank") {
+            tab.marked = crate::places::mark(&url, &tab.title);
+        }
+        self.redraw();
+    }
+
+    /// Open one of the browser's own pages in a tab of its own.
+    fn open(&mut self, address: &str) {
+        self.new_tab();
+        self.load(Url::parse(address).unwrap(), true);
+    }
+
     /// Look in the page for what the find bar holds, or go on to the next place or back to the last.
     fn seek(&mut self, step: i32) {
         let tab = self.tab();
@@ -580,6 +615,9 @@ impl App {
     }
 
     fn submit_address(&mut self) {
+        if let Some(rest) = self.hint.take() {
+            self.address.push_str(&rest);
+        }
         let text = self.address.trim().to_string();
         if text.is_empty() {
             return;
@@ -783,6 +821,11 @@ impl App {
             c.fill_circle(icon_x, mid - 1.0 * s, 3.0 * s, Color::WHITE);
             line(c, (icon_x + 3.4 * s, mid + 2.4 * s), (icon_x + 6.4 * s, mid + 5.4 * s), 1.7 * s, MUTED);
             let width = self.fonts.measure(self.ui_font, size_px, &self.address);
+            if let Some(rest) = self.hint.clone().filter(|_| !self.selected) {
+                let more = self.fonts.measure(self.ui_font, size_px, &rest);
+                c.fill_rect(tx + width + 3.0 * s, fy0 + 5.0 * s, tx + width + more + 5.0 * s, fy1 - 5.0 * s, EMBER_TINT);
+                c.text(&mut self.fonts, self.ui_font, size_px, tx + width + 3.0 * s, base, &rest, MUTED, 0.0);
+            }
             if self.selected && !self.address.is_empty() {
                 c.fill_rect(tx - 2.0 * s, fy0 + 5.0 * s, tx + width + 2.0 * s, fy1 - 5.0 * s, EMBER_TINT);
             }
@@ -817,6 +860,22 @@ impl App {
             }
         }
         c.restore_clip(old);
+        // A ribbon at the end of the field: filled when the page is among the bookmarks.
+        let tab = &self.tabs[self.active];
+        if !self.editing && tab.url.as_ref().is_some_and(|u| u.as_str() != "about:blank") {
+            let (cx, w, t, b) = (fx1 - 20.0 * s, 4.5 * s, mid - 7.0 * s, mid + 7.0 * s);
+            let ribbon = |c: &mut Canvas, grow: f32, col: Color| {
+                let (w, t, b) = (w + grow, t - grow, b + grow * 1.6);
+                c.fill_poly(&[(cx - w, t), (cx, t), (cx, b - w), (cx - w, b)], col);
+                c.fill_poly(&[(cx, t), (cx + w, t), (cx + w, b), (cx, b - w)], col);
+            };
+            if tab.marked {
+                ribbon(c, 0.0, EMBER);
+            } else {
+                ribbon(c, 0.0, if hover == Hit::Mark { TEXT } else { MUTED });
+                ribbon(c, -1.4 * s, if hover == Hit::Address || hover == Hit::Mark { PAPER_HOVER } else { FIELD });
+            }
+        }
 
         // A page on its way: a bar that sweeps along the bottom edge of the toolbar, and what we wait for.
         if let Some(l) = &self.tabs[self.active].loading {
@@ -957,6 +1016,7 @@ impl ApplicationHandler for App {
                     (MouseButton::Left, Hit::Back) | (MouseButton::Back, _) => self.go(-1),
                     (MouseButton::Left, Hit::Forward) | (MouseButton::Forward, _) => self.go(1),
                     (MouseButton::Left, Hit::Reload) => self.reload(),
+                    (MouseButton::Left, Hit::Mark) => self.mark(),
                     (MouseButton::Left, Hit::Address) => {
                         if self.editing {
                             self.selected = false;
@@ -1018,6 +1078,11 @@ impl ApplicationHandler for App {
                     Key::Named(NamedKey::Enter) if self.editing => self.submit_address(),
                     Key::Named(NamedKey::Escape) if self.editing => self.sync_address(),
                     Key::Named(NamedKey::Backspace) if self.editing => {
+                        // The first press only turns down what was offered.
+                        if self.hint.take().is_some() {
+                            self.redraw();
+                            return;
+                        }
                         if self.selected {
                             self.address.clear();
                         } else {
@@ -1030,6 +1095,15 @@ impl ApplicationHandler for App {
                     Key::Character(c) if ctrl && c.eq_ignore_ascii_case("a") && self.editing => self.selected = !self.address.is_empty(),
                     Key::Character(c) if ctrl && c.eq_ignore_ascii_case("n") => new_window(self.mods.shift_key() || crate::ext::private()),
                     Key::Character(c) if ctrl && self.mods.shift_key() && c.eq_ignore_ascii_case("p") => new_window(true),
+                    Key::Character(c) if ctrl && c.eq_ignore_ascii_case("d") => self.mark(),
+                    Key::Character(c) if ctrl && c.eq_ignore_ascii_case("h") => self.open("about:history"),
+                    Key::Character(c) if ctrl && self.mods.shift_key() && c.eq_ignore_ascii_case("o") => self.open("about:bookmarks"),
+                    Key::Named(NamedKey::Delete) if ctrl && self.mods.shift_key() => {
+                        crate::places::forget();
+                        if self.tab().url.as_ref().is_some_and(|u| u.as_str() == "about:history") {
+                            self.reload();
+                        }
+                    }
                     Key::Character(c) if ctrl && c.eq_ignore_ascii_case("t") => self.new_tab(),
                     Key::Character(c) if ctrl && c.eq_ignore_ascii_case("w") => self.close_tab(self.active, el),
                     Key::Character(c) if ctrl && c.eq_ignore_ascii_case("r") => self.reload(),
@@ -1062,6 +1136,11 @@ impl ApplicationHandler for App {
                                     self.selected = false;
                                 }
                                 self.address.push_str(&typed);
+                                // A place gone to before that begins so is offered: Enter takes it.
+                                self.hint = crate::places::complete(&self.address).and_then(|whole| {
+                                    let bare = self.address.trim_start_matches("https://").trim_start_matches("http://").trim_start_matches("www.");
+                                    whole.strip_prefix(bare).filter(|rest| !rest.is_empty()).map(str::to_string)
+                                });
                             }
                         }
                     }
@@ -1170,6 +1249,7 @@ fn new_app(url: Url, size: (u32, u32), wake: Wake, live: bool) -> App {
         size,
         address: String::new(),
         editing: false,
+        hint: None,
         selected: false,
         mods: ModifiersState::empty(),
         cursor: (0.0, 0.0),

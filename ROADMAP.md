@@ -164,7 +164,11 @@ password-manager content script) plus per-API unit tests.
 
 ## 4. Browser features
 - Done: pages drawn at the display's scale, page zoom (Ctrl and +, -, 0 or the wheel).
-- Session restore, persistent history, bookmarks bar, downloads list, settings page.
+- Done: bookmarks (`Ctrl+D` or the ribbon in the address field; `about:bookmarks`) and a history that
+  is kept (`about:history`, `Ctrl+H`; `Ctrl+Shift+Delete` forgets it), both in `places.json` in the
+  profile; a typed address is finished with the place gone to most that begins so.
+  Left: folders and a bar for bookmarks, searching the history, importing from other browsers.
+- Session restore, downloads list, settings page.
 - Context menus, drag and drop of tabs, pinned tabs, tab search, full screen, print to PDF.
 - Done: private windows (`Ctrl+Shift+N` or `--private`: a browser of its own whose cookies, storage,
   databases and cache stay in memory and go when it closes) and new windows (`Ctrl+N`).

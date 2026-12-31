@@ -237,7 +237,7 @@ adobe.com (HTTP 403), epicgames.com (HTTP 403), chatgpt.com (crashed), reddit.co
 | Installs both Chrome (.crx) and Firefox (.xpi) extension packages | 🥈 | 🥈 | 🥈 | 🥈 | 🥈 | 🥈 | Chrome, Edge and Opera take Chrome packages, Firefox takes its own and Safari its own converted form; Swish unpacks both but runs only the parts listed above |
 | Address bar, back/forward, reload, link navigation | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |  |
 | Tabs | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |  |
-| Bookmarks and history | 🥈 | 🥇 | 🥇 | 🥇 | 🥇 | 🥇 | Session history only |
+| Bookmarks and history | 🥈 | 🥇 | 🥇 | 🥇 | 🥇 | 🥇 | Swish: bookmarks and a history kept between runs, with addresses completed from them; no folders, bookmarks bar or import |
 | Find in page, text selection, copy | 🥈 | 🥇 | 🥇 | 🥇 | 🥇 | 🥇 | Swish: find in page, and text selected with the mouse and copied; scripts are not told of the selection, and neither reaches into frames |
 | Downloads and printing |  | 🥇 | 🥇 | 🥇 | 🥇 | 🥇 |  |
 | Developer tools |  | 🥇 | 🥇 | 🥇 | 🥇 | 🥇 |  |
@@ -381,7 +381,7 @@ background scripts, toolbar buttons and request blocking are still to come (see 
 
 In the window: `Ctrl+L` focuses the address bar, `Ctrl+T` / `Ctrl+W` open and close tabs, `Ctrl+N` opens a new window and `Ctrl+Shift+N` a private one, `Ctrl+Tab`
 switches between them, `Alt+Left` / `Alt+Right` go back and forward, `F5`
-reloads, `Ctrl+F` finds text in the page (`Enter` and `Shift+Enter` go from place to place), and the mouse wheel, arrow keys, `PageUp` / `PageDown`, `Home` and `End` scroll.
+reloads, `Ctrl+D` bookmarks the page, `Ctrl+Shift+O` and `Ctrl+H` show bookmarks and history, `Ctrl+F` finds text in the page (`Enter` and `Shift+Enter` go from place to place), and the mouse wheel, arrow keys, `PageUp` / `PageDown`, `Home` and `End` scroll.
 
 ## Run the comparisons yourself
 

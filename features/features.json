@@ -608,7 +608,7 @@
       "edge": "gold",
       "safari": "gold",
       "opera": "gold",
-      "note": "Session history only"
+      "note": "Swish: bookmarks and a history kept between runs, with addresses completed from them; no folders, bookmarks bar or import"
     },
     {
       "category": "Browser",

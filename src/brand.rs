@@ -37,6 +37,8 @@ const KEYS: &str = "<table>\
 <tr><td><b>F5</b><td>Reload\
 <tr><td><b>Ctrl+F</b><td>Find in the page: <b>Enter</b> for the next place, <b>Shift+Enter</b> for the last, <b>Esc</b> to stop\
 <tr><td><b>Ctrl+A</b> / <b>Ctrl+C</b><td>Pick all the text of the page; copy what is picked\
+<tr><td><b>Ctrl+D</b><td>Mark this page to come back to, or take the mark off\
+<tr><td><b>Ctrl+Shift+O</b> / <b>Ctrl+H</b><td>Bookmarks; history (<b>Ctrl+Shift+Delete</b> forgets it)\
 <tr><td><b>F1</b><td>Help\
 </table>";
 

@@ -33,6 +33,7 @@ mod modules;
 mod net;
 mod page;
 mod paint;
+mod places;
 mod shell;
 mod socket;
 mod shadow;

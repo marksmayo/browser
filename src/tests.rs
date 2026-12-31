@@ -2010,3 +2010,30 @@ fn text_is_picked_out_of_the_page() {
     p.key("c", crate::interact::CTRL);
     assert_eq!(p.page.input.clip, "The quick");
 }
+
+#[test]
+fn places_are_remembered() {
+    use crate::places;
+    let at = |s: &str| Url::parse(s).unwrap();
+    for (address, title) in [("https://www.example.org/a", "A"), ("https://github.com/x", "X <b>"), ("https://github.com/x", "X"), ("https://github.com/y", "Y"), ("about:help", "Help"), ("https://gitlab.com/", "")] {
+        places::visit(&at(address));
+        places::name(&at(address), title);
+    }
+    // The latest first, a visit over again counted once, the browser's own pages left out.
+    let page = places::history_page();
+    let order: Vec<usize> = ["gitlab.com", "github.com/y", "github.com/x", "example.org/a"].iter().map(|t| page.find(t).unwrap_or(usize::MAX)).collect();
+    assert!(order.windows(2).all(|w| w[0] < w[1]) && !page.contains("about:help") && page.matches("href=\"https://github.com/x\"").count() == 1, "{page}");
+    // What is typed is finished with the place gone to most that begins so.
+    assert_eq!((places::complete("gi").as_deref(), places::complete("www.ex").as_deref(), places::complete("nowhere"), places::complete("g")), (Some("github.com"), Some("example.org"), None, None));
+    // A mark is put on and taken off, and a title is shown as text.
+    let here = at("https://github.com/y");
+    assert!(!places::marked(&here) && places::mark(&here, "Y <b>") && places::marked(&here));
+    assert!(places::bookmarks_page().contains("href=\"https://github.com/y\">Y &lt;b><small>"), "{}", places::bookmarks_page());
+    assert!(!places::mark(&here, "Y") && !places::marked(&here) && places::bookmarks_page().contains("Nothing is marked"));
+    places::forget();
+    assert!(places::history_page().contains("Nowhere yet"));
+    // The pages are there to go to.
+    let (mut net, mut fonts) = (Net::default(), Fonts::new());
+    assert_eq!(Page::load_live(&at("about:history"), &mut net, &mut fonts, 800.0, 600.0).title, "History");
+    assert_eq!(Page::load_live(&at("about:bookmarks"), &mut net, &mut fonts, 800.0, 600.0).title, "Bookmarks");
+}
