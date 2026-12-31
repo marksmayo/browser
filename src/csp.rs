@@ -616,4 +616,44 @@ mod tests {
         assert_eq!(page.dom.scripts.values().map(|s| s.0).max(), Some(7));
         new_page(&u("about:blank"));
     }
+    /// Build a page from markup and give back what its scripts noted on its body.
+    fn noted(html: &str) -> impl Fn(&str) -> Option<String> + use<> {
+        let mut fonts = crate::font::Fonts::new();
+        let mut net = crate::net::Net::default();
+        let page = crate::page::Page::from_html(&u("about:blank"), html, &mut net, &mut fonts, 800.0, 600.0);
+        new_page(&u("about:blank"));
+        move |name: &str| page.dom.element(page.dom.find_tag("body").unwrap()).unwrap().attr(name).map(str::to_string)
+    }
+
+    #[test]
+    fn code_in_an_address_or_on_the_body_is_held_to_the_policy() {
+        let page = |policy: &str| {
+            format!(
+                "<!DOCTYPE html>\n<meta http-equiv=\"Content-Security-Policy\" content=\"{policy}\">\n<body onload=\"document.body.setAttribute('loaded', 'ran')\">\n\
+                 <a id=l href=\"javascript:document.body.setAttribute('link', 'ran')\">x</a>\n\
+                 <script nonce=abc>\nlocation.href = \"javascript:document.body.setAttribute('place', 'ran')\";\ndocument.getElementById('l').click();\n</script>"
+            )
+        };
+        let got = noted(&page("script-src 'nonce-abc'"));
+        assert_eq!(got("place"), None, "a javascript: address given to location ran");
+        assert_eq!(got("link"), None, "a javascript: link ran");
+        assert_eq!(got("loaded"), None, "the body's onload attribute ran");
+        // Where code written in the page is allowed, all three run as they did.
+        let got = noted(&page("script-src 'unsafe-inline'"));
+        assert_eq!((got("place").as_deref(), got("link").as_deref(), got("loaded").as_deref()), (Some("ran"), Some("ran"), Some("ran")));
+    }
+
+    #[test]
+    fn no_maker_of_functions_turns_text_into_code() {
+        let html = "<!DOCTYPE html>\n<meta http-equiv=\"Content-Security-Policy\" content=\"script-src 'nonce-abc'\">\n<body>\n<script nonce=abc>\n\
+            const b = document.body, makers = { plain: function () {}, async: async function () {}, gen: function* () {}, asyncgen: async function* () {} };\n\
+            for (const k in makers) { try { makers[k].constructor(\"document.body.setAttribute('ran-\" + k + \"', '1')\")(); b.setAttribute(k, 'made'); } catch (e) { b.setAttribute(k, e.name); } }\n\
+            b.setAttribute('still', String((async function () {}) instanceof makers.async.constructor && typeof makers.gen().next === 'function'));\n</script>";
+        let got = noted(html);
+        for k in ["plain", "async", "gen", "asyncgen"] {
+            assert_eq!(got(k).as_deref(), Some("EvalError"), "{k}");
+            assert_eq!(got(&format!("ran-{k}")), None, "{k}");
+        }
+        assert_eq!(got("still").as_deref(), Some("true"));
+    }
 }

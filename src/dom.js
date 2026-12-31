@@ -43,6 +43,16 @@
     F.prototype = FunctionWas.prototype;
     try { Object.defineProperty(FunctionWas.prototype, 'constructor', { value: F, writable: true, configurable: true }); } catch (e) { /* it stays */ }
     view.Function = F;
+    // The makers of async functions and generators have no names, and are reached through what they make.
+    let made = [];
+    try { made = FunctionWas('return [async function () {}, function* () {}, async function* () {}]')(); } catch (e) { /* none of them here */ }
+    for (const f of made) {
+      const proto = Object.getPrototypeOf(f), Was = proto && proto.constructor;
+      if (typeof Was !== 'function' || Was === F || proto === FunctionWas.prototype) continue;
+      const G = function (...a) { if (!ask()) throw refused(); return Reflect.construct(Was, a); };
+      G.prototype = proto;
+      try { Object.defineProperty(proto, 'constructor', { value: G, writable: true, configurable: true }); } catch (e) { /* it stays */ }
+    }
   }
   g.__cspOn = function () {
     cspOn = true;
@@ -2547,7 +2557,14 @@
   function frameGo(doc, view, to) {
     const parts = N.urlParse(String(to), doc.baseURI);
     if (parts === null) fail('SyntaxError', 'Invalid URL');
-    if (parts[1] === 'javascript:') { try { N.runIn(view, decodeURIComponent(parts[0].slice(11)), doc._url); } catch (e) { report(e); } return; }
+    if (parts[1] === 'javascript:') {
+      // Code in an address is code written in the page: the policy of the frame's document has its say.
+      try {
+        const code = decodeURIComponent(parts[0].slice(11));
+        if (!cspOn || cspAsk('script-attr', code, null, false, { ownerDocument: doc })) N.runIn(view, code, doc._url);
+      } catch (e) { report(e); }
+      return;
+    }
     const old = doc._url, bare = (u) => u.replace(/#.*$/, '');
     if (parts[0].indexOf('#') < 0 || bare(parts[0]) !== bare(old)) {
       const el = doc._frame;
@@ -3165,7 +3182,7 @@
       const body = document.body;
       if (typeof g.onload !== 'function' && body) {
         const src = N.getAttr(body[ID], 'onload');
-        if (src !== null) { try { g.onload = new RealFunction('event', src); } catch (e) { report(e); } }
+        if (src !== null) { try { g.onload = compile(body, src); } catch (e) { report(e); } }
       }
       dispatch(g, new Event('load'));
       dispatch(g, new Event('pageshow'));
@@ -4633,7 +4650,14 @@
     const parts = N.urlParse(String(to), document.baseURI || href);
     if (parts === null) { N.navigate(String(to)); return; }
     const u = parts[0], bare = (s) => s.replace(/#.*$/, '');
-    if (/^javascript:/i.test(u)) { try { realEval(decodeURIComponent(u.slice(11))); } catch (e) { report(e); } return; }
+    if (/^javascript:/i.test(u)) {
+      // Code in an address is code written in the page: its policy has its say.
+      try {
+        const code = decodeURIComponent(u.slice(11));
+        if (!cspOn || cspAsk('script-attr', code)) realEval(code);
+      } catch (e) { report(e); }
+      return;
+    }
     if (u.indexOf('#') < 0 || bare(u) !== bare(href)) { N.navigate(u); return; }
     const old = href;
     pushEntry(null, u, replace || u === href);
