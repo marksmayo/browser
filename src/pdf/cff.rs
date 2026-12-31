@@ -166,10 +166,14 @@ impl Cff {
         };
         let cid_keyed = find(&top, 0x0C1E).is_some();
         let (mut privates, mut select) = (Vec::new(), Vec::new());
+        let square = |dd: &[(u16, Vec<f64>)]| find(dd, 0x0C07).and_then(|m| <[f64; 6]>::try_from(m).ok());
+        let mut part_matrix = None;
         if cid_keyed {
             let fonts = Index::read(d, num(0x0C24)?)?;
             for i in 0..fonts.count.min(256) {
-                privates.push(private(&dict(fonts.get(d, i)?)));
+                let part = dict(fonts.get(d, i)?);
+                privates.push(private(&part));
+                part_matrix = part_matrix.or(square(&part));
             }
             // Which font dictionary each glyph is of: one by one, or in runs.
             let at = num(0x0C25)?;
@@ -229,10 +233,13 @@ impl Cff {
             }
         }
         charset.resize(n.max(1), 0);
-        let matrix = match find(&top, 0x0C07) {
-            Some(m) if m.len() == 6 => std::array::from_fn(|i| m[i] as f32),
-            _ => [0.001, 0.0, 0.0, 0.001, 0.0, 0.0],
-        };
+        // The size may be said for the whole font, for its parts (taken to be alike), or for both, one within the other.
+        let matrix = match (square(&top), part_matrix) {
+            (Some(a), Some(b)) => [b[0] * a[0] + b[1] * a[2], b[0] * a[1] + b[1] * a[3], b[2] * a[0] + b[3] * a[2], b[2] * a[1] + b[3] * a[3], b[4] * a[0] + b[5] * a[2] + a[4], b[4] * a[1] + b[5] * a[3] + a[5]],
+            (Some(m), None) | (None, Some(m)) => m,
+            (None, None) => [0.001, 0.0, 0.0, 0.001, 0.0, 0.0],
+        }
+        .map(|v| v as f32);
         let mut f = Cff { data, chars, global, strings, privates, select, charset, cid_keyed, matrix, encoding: Box::new([0; 256]), by_name: HashMap::default(), by_cid: HashMap::default() };
         if cid_keyed {
             f.by_cid = f.charset.iter().enumerate().map(|(g, &c)| (c, g as u32)).collect();

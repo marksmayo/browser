@@ -511,12 +511,13 @@
     {
       "category": "Graphics and media",
       "event": "Built-in PDF viewer",
-      "ours": "none",
+      "ours": "silver",
       "chrome": "gold",
       "firefox": "gold",
       "edge": "gold",
       "safari": "gold",
-      "opera": "gold"
+      "opera": "gold",
+      "note": "Swish: pages, zoom, links, the outline, passwords, finding and copying text, in tabs and in frames; forms cannot be filled in, and there is no printing"
     },
     {
       "category": "Networking",

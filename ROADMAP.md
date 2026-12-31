@@ -222,6 +222,9 @@ Done:
 - `<picture>`, `srcset` and `sizes`.
 - Canvas 2D (`src/canvas.rs` over `src/vector.rs`), `Path2D`, `OffscreenCanvas`, `createImageBitmap`,
   export as PNG, JPEG and WebP.
+- PDF files (`src/pdf/`), in tabs and in frames: fonts, pictures, shadings, transparency and layers;
+  files with a password; zoom, fit, going to a page, links and the outline; text that can be found,
+  picked out and copied; saving the file.
 
 | # | Task | Size |
 |---|---|:---:|
@@ -237,7 +240,7 @@ Done:
 | 3.54 | AV1 and the machine's own video decoders; Media Source Extensions, which most streaming sites need | XL |
 | 3.55 | Web Audio | L |
 | 3.56 | WebRTC: data channels first, then camera, microphone and calls. *Under way* | XL |
-| 3.57 | Built-in PDF viewer. *Under way* | L |
+| 3.57 | PDF viewer: filling in forms and showing fields that bring no picture of themselves, notes without one, knockout groups, colour profiles, JBIG2 with Huffman codes, printing (with 4.9) | M |
 | 3.58 | Drawing by the GPU, smooth scrolling, and repainting only what changed | XL |
 
 ### Networking

@@ -237,7 +237,7 @@ const LOOK: &str = "<style>html{background:#525659}body{margin:0;font:13px sans-
 #bar b{flex:1 1 0;min-width:0;overflow:hidden;text-overflow:ellipsis}#bar a,.toc a{color:#9cf;text-decoration:none}\
 .tools{display:none}.live .tools{display:flex;gap:4px;align-items:center}#bar>*{flex:none}\
 #bar button{font:inherit;color:#eee;background:#474c50;border:0;border-radius:3px;height:24px;padding:0 9px;margin:0;white-space:nowrap}#bar button.on{background:#1a73e8}\
-#size{min-width:52px}@media(max-width:560px){#bar{gap:8px;padding:0 6px}#bar b{display:none}}@media(max-width:400px){#size,#bar .fits{display:none}}#number{font:inherit;width:42px;height:22px;box-sizing:border-box;padding:0 4px;text-align:right;color:#eee;background:#1e2022;border:1px solid #5f6368}\
+#size{min-width:52px}@media(max-width:560px){#bar{gap:8px;padding:0 6px}#bar b{display:none}}@media(max-width:470px){#size,#whole{display:none}}@media(max-width:330px){#bar .fits{display:none}}#number{font:inherit;width:42px;height:22px;box-sizing:border-box;padding:0 4px;text-align:right;color:#eee;background:#1e2022;border:1px solid #5f6368}\
 .toc{position:relative}.toc summary{cursor:pointer}.toc ul{list-style:none;margin:0;padding:0 0 0 14px}\
 .toc>ul{position:absolute;right:0;top:24px;width:340px;max-height:70vh;overflow:auto;background:#323639;padding:10px 14px;border:1px solid #1e2022}\
 .toc li{margin:3px 0;overflow:hidden;text-overflow:ellipsis}\

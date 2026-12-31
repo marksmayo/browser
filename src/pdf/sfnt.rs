@@ -3,6 +3,7 @@
 //! here table by table, asking for no more than the outlines need.
 
 use super::font::Seg;
+use super::names;
 
 fn u16_at(d: &[u8], o: usize) -> u16 {
     d.get(o..o + 2).map_or(0, |b| u16::from_be_bytes([b[0], b[1]]))
@@ -244,6 +245,33 @@ impl Sfnt {
         self.cmaps().into_iter().find(|c| c.0 == platform && c.1 == encoding).map(|c| c.2)
     }
 
+    /// The glyph of this name, by the table of names (`post`). `guess`: without one, the glyphs
+    /// are taken to come in the order most fonts have them.
+    pub fn by_name(&self, name: &str, guess: bool) -> Option<u32> {
+        let post = self.table(b"post").unwrap_or(&[]);
+        // The order every Macintosh font had: ASCII from the fourth on, then the rest of its character set.
+        let usual = names::MAC_ROMAN.iter().position(|n| *n == name).and_then(|code| match code {
+            0x20..=0x7E => Some(code - 29),
+            0x80..=0xFF => Some(code - 30),
+            _ => None,
+        });
+        if u32_at(post, 0) != 0x0002_0000 {
+            return usual.filter(|&g| (guess || u32_at(post, 0) == 0x0001_0000) && g < self.glyphs).map(|g| g as u32);
+        }
+        // Of each glyph a number: below 258 one of the usual names, else one of those written after.
+        let count = u16_at(post, 32) as usize;
+        let (mut at, mut own) = (34 + count * 2, None);
+        for i in 0..count {
+            let Some(&long) = post.get(at) else { break };
+            if post.get(at + 1..at + 1 + long as usize) == Some(name.as_bytes()) {
+                own = Some(i + 258);
+                break;
+            }
+            at += 1 + long as usize;
+        }
+        (0..count).find(|g| Some(u16_at(post, 34 + g * 2) as usize) == own.or(usual)).map(|g| g as u32)
+    }
+
     /// The glyph a character map (at `sub` in the table) has for a code; 0 for none.
     pub fn lookup(&self, sub: usize, code: u32) -> u32 {
         let Some(t) = self.table(b"cmap").and_then(|t| t.get(sub..)) else { return 0 };
@@ -371,6 +399,17 @@ pub mod tests {
         f.outline(0, &mut none);
         f.outline(7, &mut none);
         assert!(none.is_empty());
+    }
+
+    #[test]
+    fn glyphs_are_found_by_name() {
+        // OpenType, `post`: version 2 has a number for each glyph, and names of its own after them.
+        let post = |start: u32, rest: &[u8]| Sfnt { data: [&start.to_be_bytes()[..], &[0; 28], rest].concat(), tables: vec![(*b"post", 0, 32 + rest.len())], upm: 1000.0, long_loca: false, glyphs: 200, metrics: 0 };
+        let two = post(0x0002_0000, &[0, 4, 0, 0, 1, 3, 0, 36, 1, 2, 2, b'a', b'b', 3, b'f', b'_', b'i']);
+        assert_eq!(["f_i", "A", "ab", "B", "gone"].map(|n| two.by_name(n, true)), [Some(1), Some(2), Some(3), None, None]);
+        // Version 1 is the usual order, and so is what is guessed for a font that says nothing.
+        assert_eq!(["A", "Adieresis", "gone"].map(|n| post(0x0001_0000, &[]).by_name(n, false)), [Some(36), Some(98), None]);
+        assert_eq!([true, false].map(|guess| post(0x0003_0000, &[]).by_name("M", guess)), [Some(48), None]);
     }
 
     #[test]

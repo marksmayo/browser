@@ -659,6 +659,11 @@ impl Font {
         if let Some(found) = unicode.or(any).map(|map| s.lookup(map, code)).filter(|&g| g != 0) {
             return found;
         }
+        if let (Some(name), true) = (name, !self.symbolic || self.has_encoding) {
+            if let Some(found) = s.by_name(name, any.is_none()) {
+                return found;
+            }
+        }
         // No character map at all: the code is taken for the glyph.
         if any.is_none() && (code as usize) < s.glyphs { code } else { 0 }
     }
@@ -801,7 +806,7 @@ impl Font {
             out.extend(char::from_u32(ch.code));
             return;
         }
-        if self.by_glyph {
+        if self.by_glyph && self.to_unicode.is_none() {
             // Most fonts have the characters of ASCII in order from their fourth glyph on.
             out.extend((3..98).contains(&ch.cid).then(|| (ch.cid as u8 + 29) as char));
             return;
