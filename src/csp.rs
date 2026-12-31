@@ -179,6 +179,24 @@ pub fn within<R>(doc: usize, f: impl FnOnce() -> R) -> R {
     out
 }
 
+/// Asking on behalf of a document for as long as this is held.
+pub struct Held(usize);
+
+impl Drop for Held {
+    fn drop(&mut self) {
+        STATE.with(|s| s.borrow_mut().cur = self.0);
+    }
+}
+
+/// Ask on behalf of a document until what is given back is dropped.
+pub fn hold(doc: usize) -> Held {
+    STATE.with(|s| {
+        let mut s = s.borrow_mut();
+        let doc = if s.docs.contains_key(&doc) { doc } else { 0 };
+        Held(std::mem::replace(&mut s.cur, doc))
+    })
+}
+
 /// Is any policy in force? Pages without one pay nothing more.
 pub fn any() -> bool {
     STATE.with(|s| {

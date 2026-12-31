@@ -1049,7 +1049,7 @@ pub(crate) fn load_sheet(src: &str, base: &Url, net: &mut Net, out: &mut Vec<Rc<
     let mut sheet = parse_stylesheet(src);
     if depth < 8 {
         for imp in std::mem::take(&mut sheet.imports) {
-            if let Ok(u) = base.join(&imp) {
+            if let Ok(u) = base.join(&imp).map_err(drop).and_then(|u| if crate::csp::style_link(&u, None) { Ok(u) } else { Err(()) }) {
                 if let Ok(r) = net.fetch(&u) {
                     if !r.content_type.starts_with("text/html") {
                         load_sheet(&decode_text(&r.bytes, &r.content_type), &r.url, net, out, depth + 1);

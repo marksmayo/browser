@@ -351,6 +351,7 @@ impl Host {
                 // SAFETY: the pointer is set by `Js::enter`, which holds the unique borrow for the whole call.
                 let (fonts, net) = unsafe { (&mut *self.fonts, &mut *self.net) };
                 if let Some(engine) = self.engines.get(&root) {
+                    let _held = crate::csp::hold(self.dom.top(root));
                     crate::webfont::ensure(fonts, net, &engine.sheets, tree, &self.dom);
                 }
                 crate::layout::Lay::new(fonts, vw, vh).layout_root(r);
@@ -379,6 +380,8 @@ impl Host {
             css::set_media_viewport(vw, vh);
             let mut sheets = Vec::new();
             let home = self.base_of(root);
+            // What the sheets bring in is held to the policy of the document they are for.
+            let _held = crate::csp::hold(self.dom.top(root));
             for e in self.dom.descendants(root) {
                 let Some(el) = self.dom.element(e) else { continue };
                 if el.ns.is_some() || !css::media_attr_matches(el.attr("media").unwrap_or("")) {

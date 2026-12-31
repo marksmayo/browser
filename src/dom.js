@@ -32,16 +32,21 @@
       } catch (e) { report(e); }
     }
   }
+  // Text is not turned into code in a world whose document's policy does not allow it.
+  function cspGuard(view, docId) {
+    if (!N.csp('guards', '', null, 0, docId)) return;
+    const ask = () => { const ok = N.csp('eval', '', null, 0, docId); if (!cspDue) { cspDue = true; addTimer(cspFlush, 0, [], false); } return ok; };
+    const refused = () => new view.EvalError("Refused to evaluate a string as JavaScript because 'unsafe-eval' is not an allowed source of script in the page's Content Security Policy");
+    const evalWas = view.eval, FunctionWas = view.Function;
+    view.eval = function (x) { if (typeof x !== 'string') return x; if (!ask()) throw refused(); return evalWas(x); };
+    const F = function Function(...a) { if (!ask()) throw refused(); return FunctionWas(...a); };
+    F.prototype = FunctionWas.prototype;
+    try { Object.defineProperty(FunctionWas.prototype, 'constructor', { value: F, writable: true, configurable: true }); } catch (e) { /* it stays */ }
+    view.Function = F;
+  }
   g.__cspOn = function () {
     cspOn = true;
-    if (!N.csp('guards', '', null, 0)) return;
-    // Text is not turned into code where the policy does not allow it.
-    const refused = () => new EvalError("Refused to evaluate a string as JavaScript because 'unsafe-eval' is not an allowed source of script in the page's Content Security Policy");
-    g.eval = function (x) { if (typeof x !== 'string') return x; if (!cspAsk('eval', '')) throw refused(); return realEval(x); };
-    const F = function Function(...a) { if (!cspAsk('eval', '')) throw refused(); return RealFunction(...a); };
-    F.prototype = RealFunction.prototype;
-    try { Object.defineProperty(RealFunction.prototype, 'constructor', { value: F, writable: true, configurable: true }); } catch (e) { /* it stays */ }
-    g.Function = F;
+    cspGuard(g, 0);
   };
   const ID = Symbol('node');
   const HTML_NS = 'http://www.w3.org/1999/xhtml';
@@ -2496,8 +2501,10 @@
     const view = N.world(), el = doc._frame;
     def(doc, '_view', view);
     for (const [k, d] of platform) if (!Object.prototype.hasOwnProperty.call(view, k)) Object.defineProperty(view, k, d);
+    if (cspOn) cspGuard(view, doc[ID]);
     const at = (u) => N.resolve(String(u), doc[ID]);
     const timer = (fn, ms, args, every) => {
+      if (typeof fn !== 'function' && cspOn && !cspAsk('eval', '', null, false, { ownerDocument: doc })) return 0;
       const id = addTimer(typeof fn === 'function' ? () => fn.apply(view, args) : () => N.runIn(view, String(fn), doc._url), ms, [], every);
       timers[timers.length - 1].view = view;
       return id;
@@ -2762,6 +2769,9 @@
         if (this._buf === undefined) this.open();
         this._buf += parts.join('');
         N.parseDoc(this[ID], this._buf); ver++;
+        // Pages forget to close what they wrote: its scripts run once the writing script is done.
+        const wrote = (this._wrote || 0) + 1; def(this, '_wrote', wrote);
+        addTimer(() => { if (this._wrote === wrote) this.close(); }, 0, [], false);
         return;
       }
       const frag = wrap(N.parse(parts.join('')));
@@ -4675,8 +4685,8 @@
     innerWidth: N.env('width'), innerHeight: N.env('height'), outerWidth: N.env('width'), outerHeight: N.env('height'),
     devicePixelRatio: N.env('scale'), scrollX: 0, scrollY: 0, pageXOffset: 0, pageYOffset: 0, name: '', closed: false, length: 0, frameElement: null, opener: null,
     performance: { now() { return N.now(); }, timeOrigin: Date.now() },
-    setTimeout(fn, ms, ...args) { return addTimer(fn, ms, args, false); },
-    setInterval(fn, ms, ...args) { return addTimer(fn, ms, args, true); },
+    setTimeout(fn, ms, ...args) { return typeof fn !== 'function' && cspOn && !cspAsk('eval', '') ? 0 : addTimer(fn, ms, args, false); },
+    setInterval(fn, ms, ...args) { return typeof fn !== 'function' && cspOn && !cspAsk('eval', '') ? 0 : addTimer(fn, ms, args, true); },
     clearTimeout: clearTimer, clearInterval: clearTimer,
     requestAnimationFrame(fn) { return addTimer(() => fn(N.now()), 16, [], false); },
     cancelAnimationFrame: clearTimer,
