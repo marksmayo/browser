@@ -27,7 +27,9 @@ esac
 if [ -n "$driver_zip" ] && [ -n "$RUNNER_TEMP" ]; then
   mkdir -p "$RUNNER_TEMP/operadriver"
   gh release download -R operasoftware/operachromiumdriver -p "$driver_zip" -D "$RUNNER_TEMP/operadriver" --clobber
-  unzip -qo "$RUNNER_TEMP/operadriver/$driver_zip" -d "$RUNNER_TEMP/operadriver"
+  # The shell on Windows has no unzip.
+  unzip -qo "$RUNNER_TEMP/operadriver/$driver_zip" -d "$RUNNER_TEMP/operadriver" 2>/dev/null ||
+    python -m zipfile -e "$RUNNER_TEMP/operadriver/$driver_zip" "$RUNNER_TEMP/operadriver"
   driver=$(find "$RUNNER_TEMP/operadriver" -type f \( -name operadriver -o -name operadriver.exe \) | head -1)
   if [ -n "$driver" ]; then
     chmod +x "$driver"
