@@ -75,7 +75,7 @@ pub(crate) fn dial(url: &Url, secure: bool) -> Result<Box<dyn Wire>, String> {
     let _ = tcp.set_read_timeout(Some(Duration::from_secs(15)));
     let _ = tcp.set_write_timeout(Some(Duration::from_secs(15)));
     Ok(if secure {
-        let roots = rustls::RootCertStore { roots: webpki_roots::TLS_SERVER_ROOTS.to_vec() };
+        let roots = crate::net::roots();
         // Marked as old for its lack of post-quantum key exchange; the other provider needs a C compiler and NASM.
         #[allow(deprecated)]
         let config = rustls::ClientConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))

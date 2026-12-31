@@ -572,12 +572,13 @@
     {
       "category": "Networking",
       "event": "Proxy and custom certificate settings",
-      "ours": "none",
+      "ours": "silver",
       "chrome": "gold",
       "firefox": "gold",
       "edge": "gold",
       "safari": "gold",
-      "opera": "gold"
+      "opera": "gold",
+      "note": "Swish: --proxy or the usual environment variables name an HTTP proxy (the machine itself is reached directly), --ca-file adds certificates to trust; no settings page, no SOCKS or automatic configuration, and WebSockets go direct"
     },
     {
       "category": "Browser",

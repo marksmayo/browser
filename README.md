@@ -63,7 +63,7 @@ repository. It runs on Windows, macOS and Linux as a single small executable.
 | 3 | <img src="docs/logos/opera.png" width="20" alt=""> Opera | 46 | 3 | 2 | 51 |
 | 4 | <img src="docs/logos/safari.png" width="20" alt=""> Safari | 45 | 2 | 0 | 47 |
 | 5 | <img src="docs/logos/firefox.png" width="20" alt=""> Firefox | 41 | 12 | 34 | 87 |
-| 6 | <img src="docs/logos/ours.png" width="20" alt=""> Swish | 40 | 24 | 2 | 66 |
+| 6 | <img src="docs/logos/ours.png" width="20" alt=""> Swish | 40 | 25 | 2 | 67 |
 
 Placings count the medals of every event on this page, ordered by golds, then silvers, then bronzes. Where they come from (🥇 / 🥈 / 🥉):
 
@@ -74,8 +74,8 @@ Placings count the medals of every event on this page, ordered by golds, then si
 | Footprint | 0 / 2 / 1 | 0 / 0 / 2 | 0 / 0 / 1 | 0 / 0 / 0 | 0 / 2 / 0 | 4 / 0 / 0 |
 | Popular sites | 1 / 0 / 0 | 0 / 1 / 0 | 0 / 0 / 0 | 2 / 0 / 0 | 0 / 2 / 1 | 0 / 0 / 2 |
 | Conformance | 11 / 5 / 0 | 7 / 6 / 1 | 7 / 1 / 1 | 4 / 1 / 0 | 4 / 2 / 6 | 2 / 0 / 0 |
-| Features | 40 / 2 / 0 | 40 / 2 / 0 | 39 / 2 / 0 | 39 / 1 / 0 | 37 / 5 / 0 | 6 / 24 / 0 |
-| **All events** | **52 / 36 / 2** | **47 / 9 / 3** | **46 / 3 / 2** | **45 / 2 / 0** | **41 / 12 / 34** | **40 / 24 / 2** |
+| Features | 40 / 2 / 0 | 40 / 2 / 0 | 39 / 2 / 0 | 39 / 1 / 0 | 37 / 5 / 0 | 6 / 25 / 0 |
+| **All events** | **52 / 36 / 2** | **47 / 9 / 3** | **46 / 3 / 2** | **45 / 2 / 0** | **41 / 12 / 34** | **40 / 25 / 2** |
 
 ### Measured events
 
@@ -238,7 +238,7 @@ The 33 features that Swish and at least one other browser have in full are not e
 | **Networking** | | | | | | | |
 | HTTP/2 and HTTP/3 |  | 🥇 | 🥇 | 🥇 | 🥇 | 🥇 |  |
 | Device APIs (WebUSB, Web Serial, Web Bluetooth) |  | 🥇 |  | 🥇 |  | 🥇 | Firefox and Safari do not implement these |
-| Proxy and custom certificate settings |  | 🥇 | 🥇 | 🥇 | 🥇 | 🥇 |  |
+| Proxy and custom certificate settings | 🥈 | 🥇 | 🥇 | 🥇 | 🥇 | 🥇 | Swish: --proxy or the usual environment variables name an HTTP proxy (the machine itself is reached directly), --ca-file adds certificates to trust; no settings page, no SOCKS or automatic configuration, and WebSockets go direct |
 | **Footprint** | | | | | | | |
 | Single self-contained executable | 🥇 |  |  |  |  |  |  |
 | No telemetry, accounts or background services | 🥇 |  |  |  |  |  | The others collect telemetry by default |

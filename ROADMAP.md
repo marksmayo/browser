@@ -165,7 +165,11 @@ password-manager content script) plus per-API unit tests.
   Left: `style` attributes, fonts, media, frames, workers and sockets; `report-uri`/`report-to`;
   `frame-ancestors`, `sandbox`, `form-action`, `base-uri`; the policies of documents in frames.
   Left: the HSTS preload list, certificate error pages.
-- Proxy settings, custom certificates.
+- Done: `--proxy=URL` (or `SWISH_PROXY`, `HTTPS_PROXY`, `ALL_PROXY`) sends requests through an HTTP
+  proxy, except those to the machine itself; `--ca-file=FILE` (or `SWISH_CA_FILE`) adds the
+  certificates of a PEM file to those trusted, for pages and for WebSockets.
+  Left: a settings page, the system's own proxy settings, SOCKS, proxy auto-configuration, WebSockets
+  through the proxy, a way to look at a site's certificate.
 - Device APIs (WebUSB, Web Serial, Web Bluetooth): last, and only behind a permission prompt.
 
 ## 4. Browser features

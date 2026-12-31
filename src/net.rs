@@ -81,20 +81,128 @@ pub fn prefetch(url: &Url, again: bool) -> crate::map::HashMap<String, Resource>
     out
 }
 
+/// A go-between to reach the network through, given with `--proxy` before anything is fetched.
+pub static PROXY: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+/// A file of certificates to trust besides the usual ones, given with `--ca-file`.
+pub static CA_FILE: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+
+/// The go-between to use: what the command line named, or the environment as other programs read it.
+pub fn proxy() -> Option<String> {
+    let env = |k: &str| std::env::var(k).ok();
+    PROXY.get().cloned().or_else(|| ["SWISH_PROXY", "HTTPS_PROXY", "https_proxy", "ALL_PROXY", "all_proxy"].iter().find_map(|k| env(k))).map(|p| p.trim().to_string()).filter(|p| !p.is_empty())
+}
+
+/// The certificates in a PEM file, each as the bytes between its BEGIN and END lines stand for.
+pub fn pem_certificates(text: &str) -> Vec<Vec<u8>> {
+    let mut out = Vec::new();
+    let mut body: Option<String> = None;
+    for line in text.lines().map(str::trim) {
+        match (&mut body, line) {
+            (None, "-----BEGIN CERTIFICATE-----") => body = Some(String::new()),
+            (Some(b), "-----END CERTIFICATE-----") => {
+                out.extend(unbase64(b));
+                body = None;
+            }
+            (Some(b), l) => b.push_str(l),
+            _ => {}
+        }
+    }
+    out
+}
+
+/// The bytes that base64 text stands for, or nothing if it is not base64.
+fn unbase64(text: &str) -> Option<Vec<u8>> {
+    let mut out = Vec::with_capacity(text.len() * 3 / 4);
+    let (mut acc, mut bits) = (0u32, 0);
+    for c in text.bytes().filter(|c| !c.is_ascii_whitespace() && *c != b'=') {
+        let v = match c {
+            b'A'..=b'Z' => c - b'A',
+            b'a'..=b'z' => c - b'a' + 26,
+            b'0'..=b'9' => c - b'0' + 52,
+            b'+' | b'-' => 62,
+            b'/' | b'_' => 63,
+            _ => return None,
+        };
+        acc = acc << 6 | v as u32;
+        bits += 6;
+        if bits >= 8 {
+            bits -= 8;
+            out.push((acc >> bits) as u8);
+            acc &= (1 << bits) - 1;
+        }
+    }
+    Some(out)
+}
+
+/// The authorities whose word on a server is taken: the usual ones, and whatever `--ca-file` or
+/// `SWISH_CA_FILE` adds, for networks that put a certificate of their own in between.
+pub fn roots() -> rustls::RootCertStore {
+    let mut roots = rustls::RootCertStore { roots: webpki_roots::TLS_SERVER_ROOTS.to_vec() };
+    let file = CA_FILE.get().cloned().or_else(|| std::env::var("SWISH_CA_FILE").ok()).filter(|f| !f.trim().is_empty());
+    if let Some(file) = file {
+        match std::fs::read_to_string(&file) {
+            Ok(text) => {
+                let certs = pem_certificates(&text);
+                let (added, _) = roots.add_parsable_certificates(certs.into_iter().map(rustls::pki_types::CertificateDer::from));
+                if added == 0 {
+                    eprintln!("{file}: no certificate in it could be read");
+                }
+            }
+            Err(e) => eprintln!("{file}: {e}"),
+        }
+    }
+    roots
+}
+
+fn has_own_roots() -> bool {
+    CA_FILE.get().is_some() || std::env::var("SWISH_CA_FILE").is_ok_and(|f| !f.trim().is_empty())
+}
+
+/// Is this address on the machine itself? Nothing goes between a machine and itself.
+fn local(url: &Url) -> bool {
+    match url.host() {
+        Some(url::Host::Domain(d)) => d.eq_ignore_ascii_case("localhost") || d.to_ascii_lowercase().ends_with(".localhost"),
+        Some(url::Host::Ipv4(a)) => a.is_loopback(),
+        Some(url::Host::Ipv6(a)) => a.is_loopback(),
+        None => true,
+    }
+}
+
+fn build_agent(proxy: Option<String>) -> ureq::Agent {
+    let mut b = ureq::AgentBuilder::new()
+        .timeout_connect(Duration::from_secs(10))
+        .timeout(Duration::from_secs(30))
+        .max_idle_connections(64)
+        .max_idle_connections_per_host(12)
+        .user_agent(USER_AGENT)
+        .redirects(0);
+    if let Some(p) = proxy {
+        match ureq::Proxy::new(&p) {
+            Ok(p) => b = b.proxy(p),
+            Err(e) => eprintln!("--proxy: {p}: {e}"),
+        }
+    }
+    if has_own_roots() {
+        // Marked as old for its lack of post-quantum key exchange; the other provider needs a C compiler and NASM.
+        #[allow(deprecated)]
+        let config = rustls::ClientConfig::builder_with_provider(std::sync::Arc::new(rustls::crypto::ring::default_provider())).with_safe_default_protocol_versions().map(|c| c.with_root_certificates(roots()).with_no_client_auth());
+        match config {
+            Ok(c) => b = b.tls_config(std::sync::Arc::new(c)),
+            Err(e) => eprintln!("--ca-file: {e}"),
+        }
+    }
+    b.build()
+}
+
 /// The connections every page and worker shares. Made on first network use, so local pages pay no
-/// TLS set-up cost.
-fn agent() -> &'static ureq::Agent {
+/// TLS set-up cost. Those to the machine itself never pass through a go-between.
+fn agent(url: &Url) -> &'static ureq::Agent {
     static AGENT: std::sync::OnceLock<ureq::Agent> = std::sync::OnceLock::new();
-    AGENT.get_or_init(|| {
-        ureq::AgentBuilder::new()
-            .timeout_connect(Duration::from_secs(10))
-            .timeout(Duration::from_secs(30))
-            .max_idle_connections(64)
-            .max_idle_connections_per_host(12)
-            .user_agent(USER_AGENT)
-            .redirects(0)
-            .build()
-    })
+    static DIRECT: std::sync::OnceLock<ureq::Agent> = std::sync::OnceLock::new();
+    match proxy() {
+        Some(_) if local(url) => DIRECT.get_or_init(|| build_agent(None)),
+        p => AGENT.get_or_init(|| build_agent(p)),
+    }
 }
 
 const MAX_BODY: u64 = 64 * 1024 * 1024;
@@ -316,7 +424,7 @@ impl Net {
             watch.iter_mut().for_each(|w| w.cached = true);
             return Ok(Resource { bytes: e.bytes, content_type: e.content_type, url: e.url, status: 200, headers: e.headers });
         }
-        let mut req = agent().request(method, url.as_str());
+        let mut req = agent(url).request(method, url.as_str());
         if let Some(t) = self.patience {
             req = req.timeout(t);
         }
@@ -574,6 +682,19 @@ pub const USER_AGENT: &str = if cfg!(windows) {
 mod tests {
     use super::*;
     use std::io::Write;
+
+    #[test]
+    fn certificates_are_read_from_pem_and_local_addresses_go_direct() {
+        // Two certificates among other things; what is not base64 is passed over.
+        let pem = "junk\n-----BEGIN CERTIFICATE-----\nAQID\nBA==\n-----END CERTIFICATE-----\n-----BEGIN PRIVATE KEY-----\nAAAA\n-----END PRIVATE KEY-----\n -----BEGIN CERTIFICATE----- \n/+8=\n-----END CERTIFICATE-----\n-----BEGIN CERTIFICATE-----\n!!\n-----END CERTIFICATE-----\n";
+        assert_eq!(pem_certificates(pem), vec![vec![1, 2, 3, 4], vec![0xff, 0xef]]);
+        assert_eq!((unbase64("TWFu"), unbase64("TWE="), unbase64("TQ=="), unbase64("*")), (Some(b"Man".to_vec()), Some(b"Ma".to_vec()), Some(b"M".to_vec()), None));
+        // The usual authorities are always there.
+        assert!(roots().len() > 50);
+        let is_local = |u: &str| local(&Url::parse(u).unwrap());
+        assert!(is_local("http://localhost:8080/") && is_local("http://127.0.0.1/") && is_local("http://[::1]/") && is_local("http://app.localhost/"));
+        assert!(!is_local("https://example.com/") && !is_local("http://10.0.0.1/") && !is_local("http://localhost.example.com/"));
+    }
 
     /// A server that answers each request, given whole as text, with the bytes of a response.
     fn serve(answer: fn(&str) -> Vec<u8>) -> Url {

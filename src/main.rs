@@ -79,6 +79,9 @@ Options:
   --no-script           Do not run the page's scripts
   --reader              With --screenshot or --dump-text: only the article of the page, set to be read
   --private             Keep nothing of this session: cookies, storage and the cache stay in memory
+  --proxy=URL           Reach the network through a go-between, such as http://user:pass@host:3128
+                        (or set SWISH_PROXY, HTTPS_PROXY or ALL_PROXY); the machine itself is reached directly
+  --ca-file=FILE        Also trust the certificates in this PEM file (or set SWISH_CA_FILE)
   --allow-trackers      Let pages ask the hosts that follow people from site to site
   --console             Print console output and script errors to stderr
   --devtools[=PANE]     Open the window with the developer tools showing (console, elements, network,
@@ -274,6 +277,10 @@ fn run() {
         } else if let Some(v) = value("--wait") {
             wait = v.parse::<f64>().ok().filter(|s| *s > 0.0);
             js::PATIENCE.fetch_max(wait.unwrap_or(0.0) as u64, std::sync::atomic::Ordering::Relaxed);
+        } else if let Some(v) = value("--proxy") {
+            let _ = net::PROXY.set(v);
+        } else if let Some(v) = value("--ca-file") {
+            let _ = net::CA_FILE.set(v);
         } else if a == "--private" || a == "--incognito" {
             ext::PRIVATE.store(true, std::sync::atomic::Ordering::Relaxed);
         } else if a == "--reader" {
