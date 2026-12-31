@@ -379,3 +379,214 @@ pub fn declaration(name: &str, v: &[&Tok], out: &mut Out) -> Option<()> {
     }
     Some(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::css::tokenize;
+
+    fn values(s: &str) -> Vec<Tok> {
+        tokenize(s).into_iter().filter(|t| !matches!(t, Tok::Ws)).collect()
+    }
+
+    fn bound_text(b: &Bound<Len>) -> String {
+        let len = |l: &Len| match l {
+            Len::Px(v) => format!("{v}px"),
+            Len::Pct(v) => format!("{v}%"),
+            Len::Em(v) => format!("{v}em"),
+            other => format!("{other:?}"),
+        };
+        match b {
+            Bound::Len(l) => len(l),
+            Bound::Fr(n) => format!("{n}fr"),
+            Bound::Auto => "auto".into(),
+            Bound::Min => "min".into(),
+            Bound::Max => "max".into(),
+            Bound::Fit(l) => format!("fit({})", len(l)),
+        }
+    }
+
+    fn tracks_text(t: &[Track<Len>]) -> String {
+        t.iter().map(|t| if t.min == t.max { bound_text(&t.max) } else { format!("{}..{}", bound_text(&t.min), bound_text(&t.max)) }).collect::<Vec<_>>().join(" ")
+    }
+
+    fn names_text(n: &[(Rc<str>, usize)]) -> String {
+        n.iter().map(|(n, i)| format!("{n}@{i}")).collect::<Vec<_>>().join(" ")
+    }
+
+    /// A track list as its tracks, then its line names with their lines.
+    fn list(s: &str) -> Option<(String, String)> {
+        let v = values(s);
+        let t = template(&v.iter().collect::<Vec<_>>())?;
+        Some((tracks_text(&t.tracks), names_text(&t.names)))
+    }
+
+    fn tracks(s: &str) -> Option<String> {
+        list(s).map(|l| l.0)
+    }
+
+    #[test]
+    fn track_lists() {
+        assert_eq!(tracks("100px 1fr auto").as_deref(), Some("100px auto..1fr auto"));
+        assert_eq!(tracks("10% 2em min-content max-content 2.5FR").as_deref(), Some("10% 2em min max auto..2.5fr"));
+        assert_eq!(tracks("minmax(10px, 1fr) minmax(auto, 50%) minmax(min-content, max-content)").as_deref(), Some("10px..1fr auto..50% min..max"));
+        assert_eq!(tracks("fit-content(100px) fit-content(50%)").as_deref(), Some("auto..fit(100px) auto..fit(50%)"));
+        assert_eq!(tracks("calc(10px + 5px) 0").as_deref(), Some("15px 0px"));
+        assert_eq!(tracks("none").as_deref(), Some(""));
+        // A flexible share cannot be the least a track may be, and sizes are not negative.
+        for bad in ["", "minmax(1fr, 2fr)", "minmax(10px)", "minmax(10px, 20px, 30px)", "fit-content()", "fit-content(1fr)", "-10px", "10px red", "10", "10px, 20px", "'a'"] {
+            assert_eq!(tracks(bad), None, "{bad}");
+        }
+    }
+
+    #[test]
+    fn lines_have_names() {
+        assert_eq!(list("[a] 1fr [b c] 2fr [d]"), Some(("auto..1fr auto..2fr".into(), "a@0 b@1 c@1 d@2".into())));
+        assert_eq!(list("[] 10px [full-start] 10px"), Some(("10px 10px".into(), "full-start@1".into())));
+        assert_eq!(list("10px [a] [b] 20px"), Some(("10px 20px".into(), "a@1 b@1".into())));
+    }
+
+    #[test]
+    fn tracks_are_repeated() {
+        assert_eq!(tracks("repeat(3, 10px)").as_deref(), Some("10px 10px 10px"));
+        assert_eq!(tracks("5px repeat(2, 10px 1fr) 5px").as_deref(), Some("5px 10px auto..1fr 10px auto..1fr 5px"));
+        assert_eq!(list("repeat(2, [x] 10px 20px [y])"), Some(("10px 20px 10px 20px".into(), "x@0 y@2 x@2 y@4".into())));
+        assert_eq!(list("[a] repeat(2, [b] 10px) [c]"), Some(("10px 10px".into(), "a@0 b@0 b@1 c@2".into())));
+        assert_eq!(tracks("repeat( 1 , minmax(0, 1fr) )").as_deref(), Some("0px..1fr"));
+        for bad in ["repeat(0, 10px)", "repeat(-1, 10px)", "repeat(1.5, 10px)", "repeat(2)", "repeat(2,)", "repeat(2, [a])", "repeat(, 10px)", "repeat(two, 10px)", "repeat(2, repeat(2, 10px))"] {
+            assert_eq!(tracks(bad), None, "{bad}");
+        }
+        // As many as fit: kept apart from the tracks that are certain, with where it goes among them.
+        let v = values("10px repeat(auto-fill, [col] minmax(100px, 1fr) 20px) 30px");
+        let t = template(&v.iter().collect::<Vec<_>>()).unwrap();
+        let r = t.repeat.as_ref().unwrap();
+        assert_eq!((tracks_text(&t.tracks), r.at, tracks_text(&r.tracks), names_text(&r.names), r.fit), ("10px 30px".into(), 1, "100px..1fr 20px".into(), "col@0".into(), false));
+        let v = values("repeat(AUTO-FIT, 50px)");
+        assert!(template(&v.iter().collect::<Vec<_>>()).unwrap().repeat.unwrap().fit);
+        // Only one such can be in a list.
+        assert_eq!(tracks("repeat(auto-fill, 10px) repeat(auto-fit, 10px)"), None);
+        // A grid inside a grid may take its tracks from it, with names of its own for the lines.
+        let v = values("subgrid [a] [b c]");
+        let t = template(&v.iter().collect::<Vec<_>>()).unwrap();
+        assert_eq!((t.subgrid, t.tracks.len(), names_text(&t.names)), (true, 0, "a@0 b@1 c@1".into()));
+    }
+
+    #[test]
+    fn areas_are_rectangles_of_cells() {
+        let a = areas(["head head side", "main main side", ". foot foot"].into_iter()).unwrap();
+        assert_eq!((a.rows, a.cols), (3, 3));
+        let of = |n: &str| a.list.iter().find(|(name, _)| &**name == n).map(|(_, b)| *b);
+        // First column, end column, first row, end row.
+        assert_eq!(of("head"), Some([0, 2, 0, 1]));
+        assert_eq!(of("side"), Some([2, 3, 0, 2]));
+        assert_eq!(of("main"), Some([0, 2, 1, 2]));
+        assert_eq!(of("foot"), Some([1, 3, 2, 3]));
+        assert_eq!(of("."), None);
+        assert_eq!(a.list.len(), 4);
+        let a = areas(["  a   ...  b  "].into_iter()).unwrap();
+        assert_eq!((a.rows, a.cols, a.list.len()), (1, 3, 2));
+        // Not a rectangle, not all of a length, or nothing at all.
+        assert_eq!(areas(["a b", "b a"].into_iter()), None);
+        assert_eq!(areas(["a a", "a ."].into_iter()), None);
+        assert_eq!(areas(["a . a"].into_iter()), None);
+        assert_eq!(areas(["a a", "b"].into_iter()), None);
+        assert_eq!(areas(["a", ""].into_iter()), None);
+        assert_eq!(areas(std::iter::empty()), None);
+    }
+
+    fn place(s: &str) -> Option<GridLine> {
+        let v = values(s);
+        line(&v.iter().collect::<Vec<_>>())
+    }
+
+    #[test]
+    fn where_an_item_begins_and_ends() {
+        use GridLine::*;
+        let n = |s: &str| -> Rc<str> { Rc::from(s) };
+        assert_eq!(place("auto"), Some(Auto));
+        assert_eq!(place("2"), Some(Line(2)));
+        assert_eq!(place("-1"), Some(Line(-1)));
+        assert_eq!(place("span 3"), Some(Span(3)));
+        assert_eq!(place("3 span"), Some(Span(3)));
+        assert_eq!(place("side"), Some(Area(n("side"))));
+        assert_eq!(place("side 2"), Some(Named(n("side"), 2)));
+        assert_eq!(place("2 side"), Some(Named(n("side"), 2)));
+        assert_eq!(place("-2 side"), Some(Named(n("side"), -2)));
+        assert_eq!(place("span side"), Some(Until(n("side"), 1)));
+        assert_eq!(place("span 2 side"), Some(Until(n("side"), 2)));
+        assert_eq!(place("side span 2"), Some(Until(n("side"), 2)));
+        for bad in ["", "0", "1.5", "span", "span 0", "span -1", "2 3", "side other", "2px", "span -1 side"] {
+            assert_eq!(place(bad), None, "{bad}");
+        }
+    }
+
+    /// What a declaration sets, each as "Property: value" in debug form.
+    fn sets(name: &str, value: &str) -> Option<Vec<String>> {
+        let v = values(value);
+        let mut out = Vec::new();
+        declaration(name, &v.iter().collect::<Vec<_>>(), &mut out)?;
+        Some(out.iter().map(|(p, v)| match v {
+            Val::GridLine(l) => format!("{p:?}: {l:?}"),
+            Val::GridTemplate(t) => format!("{p:?}: [{}]", tracks_text(&t.tracks)),
+            Val::GridTracks(t) => format!("{p:?}: [{}]", tracks_text(t)),
+            Val::GridAreas(a) => format!("{p:?}: {}", a.as_ref().map_or("none".into(), |a| format!("{}x{} {}", a.cols, a.rows, a.list.iter().map(|l| &*l.0).collect::<Vec<_>>().join(" ")))),
+            Val::GridFlow(column, dense) => format!("{p:?}: {}{}", if *column { "column" } else { "row" }, if *dense { " dense" } else { "" }),
+            other => format!("{p:?}: {other:?}"),
+        }).collect())
+    }
+
+    #[test]
+    fn shorthands_for_placing() {
+        let s = |name: &str, value: &str| sets(name, value).map(|v| v.join("; "));
+        assert_eq!(s("grid-column", "1 / 3").as_deref(), Some("GridColumnStart: Line(1); GridColumnEnd: Line(3)"));
+        assert_eq!(s("grid-row", "2 / span 2").as_deref(), Some("GridRowStart: Line(2); GridRowEnd: Span(2)"));
+        // An end left out is automatic, unless the start is a name, which then names both.
+        assert_eq!(s("grid-column", "2").as_deref(), Some("GridColumnStart: Line(2); GridColumnEnd: Auto"));
+        assert_eq!(s("grid-column", "side").as_deref(), Some("GridColumnStart: Area(\"side\"); GridColumnEnd: Area(\"side\")"));
+        assert_eq!(s("grid-column", "1 / 2 / 3"), None);
+        assert_eq!(s("grid-column", "1 /"), None);
+        assert_eq!(s("grid-row-start", "span 2").as_deref(), Some("GridRowStart: Span(2)"));
+        assert_eq!(s("grid-column-end", "-1").as_deref(), Some("GridColumnEnd: Line(-1)"));
+        // Row start, column start, row end, column end.
+        assert_eq!(s("grid-area", "1 / 2 / 3 / 4").as_deref(), Some("GridRowStart: Line(1); GridColumnStart: Line(2); GridRowEnd: Line(3); GridColumnEnd: Line(4)"));
+        assert_eq!(s("grid-area", "head").as_deref(), Some("GridRowStart: Area(\"head\"); GridColumnStart: Area(\"head\"); GridRowEnd: Area(\"head\"); GridColumnEnd: Area(\"head\")"));
+        assert_eq!(s("grid-area", "1 / side").as_deref(), Some("GridRowStart: Line(1); GridColumnStart: Area(\"side\"); GridRowEnd: Auto; GridColumnEnd: Area(\"side\")"));
+        assert_eq!(s("grid-area", "1 / 2 / 3").as_deref(), Some("GridRowStart: Line(1); GridColumnStart: Line(2); GridRowEnd: Line(3); GridColumnEnd: Auto"));
+        assert_eq!(s("grid-area", "1 / 2 / 3 / 4 / 5"), None);
+        assert_eq!(s("grid-auto-flow", "row").as_deref(), Some("GridAutoFlow: row"));
+        assert_eq!(s("grid-auto-flow", "COLUMN dense").as_deref(), Some("GridAutoFlow: column dense"));
+        assert_eq!(s("grid-auto-flow", "dense").as_deref(), Some("GridAutoFlow: row dense"));
+        assert_eq!(s("grid-auto-flow", "dense column").as_deref(), Some("GridAutoFlow: column dense"));
+        for bad in ["row column", "dense dense", "sideways", "", "row 1"] {
+            assert_eq!(s("grid-auto-flow", bad), None, "{bad}");
+        }
+        assert_eq!(s("grid-auto-rows", "10px minmax(20px, 1fr)").as_deref(), Some("GridAutoRows: [10px 20px..1fr]"));
+        assert_eq!(s("grid-auto-columns", ""), None);
+        assert_eq!(s("grid-template-areas", "'a b' 'c d'").as_deref(), Some("GridTemplateAreas: 2x2 a b c d"));
+        assert_eq!(s("grid-template-areas", "none").as_deref(), Some("GridTemplateAreas: none"));
+        assert_eq!(s("grid-template-areas", "'a b' c"), None);
+        assert_eq!(s("grid-template-areas", "'a b' 'c'"), None);
+        assert_eq!(s("grid-nonsense", "1"), None);
+    }
+
+    #[test]
+    fn shorthands_for_the_whole_grid() {
+        let s = |name: &str, value: &str| sets(name, value).map(|v| v.join("; "));
+        assert_eq!(s("grid-template", "100px auto / 1fr 2fr").as_deref(), Some("GridTemplateRows: [100px auto]; GridTemplateColumns: [auto..1fr auto..2fr]; GridTemplateAreas: none"));
+        assert_eq!(s("grid-template", "none").as_deref(), Some("GridTemplateRows: []; GridTemplateColumns: []; GridTemplateAreas: none"));
+        // Each row of areas may be followed by its height.
+        assert_eq!(s("grid-template", "'a b' 40px 'c d' / 1fr 2fr").as_deref(), Some("GridTemplateRows: [40px auto]; GridTemplateColumns: [auto..1fr auto..2fr]; GridTemplateAreas: 2x2 a b c d"));
+        assert_eq!(s("grid-template", "[top] 'a' [mid] 'b' 10px [end]").as_deref(), Some("GridTemplateRows: [auto 10px]; GridTemplateColumns: []; GridTemplateAreas: 1x2 a b"));
+        for bad in ["100px", "100px / 1fr / 2fr", "40px 'a'", "'a' / 1fr / 1fr", "'a b' 'c'", ""] {
+            assert_eq!(s("grid-template", bad), None, "{bad}");
+        }
+        // `grid` is the template, with tracks made as needed back to automatic...
+        assert_eq!(s("grid", "100px / 1fr").as_deref(), Some("GridTemplateRows: [100px]; GridTemplateColumns: [auto..1fr]; GridTemplateAreas: none; GridAutoRows: [auto]; GridAutoColumns: [auto]; GridAutoFlow: row"));
+        // ...or one side given and the other growing, by rows or by columns.
+        assert_eq!(s("grid", "auto-flow / 1fr 1fr").as_deref(), Some("GridTemplateRows: []; GridTemplateColumns: [auto..1fr auto..1fr]; GridTemplateAreas: none; GridAutoRows: [auto]; GridAutoColumns: [auto]; GridAutoFlow: row"));
+        assert_eq!(s("grid", "auto-flow dense 50px / 1fr").as_deref(), Some("GridTemplateRows: []; GridTemplateColumns: [auto..1fr]; GridTemplateAreas: none; GridAutoRows: [50px]; GridAutoColumns: [auto]; GridAutoFlow: row dense"));
+        assert_eq!(s("grid", "100px / auto-flow 20px 30px").as_deref(), Some("GridTemplateRows: [100px]; GridTemplateColumns: []; GridTemplateAreas: none; GridAutoRows: [auto]; GridAutoColumns: [20px 30px]; GridAutoFlow: column"));
+        assert_eq!(s("grid", "auto-flow"), None);
+        assert_eq!(s("grid", "auto-flow / auto-flow"), None);
+    }
+}

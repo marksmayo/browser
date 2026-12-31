@@ -3482,3 +3482,220 @@ fn parse_rules(toks: &[Tok], sheet: &mut Stylesheet, top: bool, layer: u32) {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn id(s: &str) -> Tok {
+        Tok::Ident(s.into())
+    }
+    fn dim(v: f32, u: &str) -> Tok {
+        Tok::Dim(v, u.into())
+    }
+
+    #[test]
+    fn tokens_of_names_and_escapes() {
+        assert_eq!(tokenize("abc -abc --abc _a1 a-b"), [id("abc"), Tok::Ws, id("-abc"), Tok::Ws, id("--abc"), Tok::Ws, id("_a1"), Tok::Ws, id("a-b")]);
+        assert_eq!(tokenize("caf\u{e9}"), [id("caf\u{e9}")]);
+        // An escape is up to six hex digits and one white space after them, or any other one character.
+        assert_eq!(tokenize("a\\41 b"), [id("aAb")]);
+        assert_eq!(tokenize("a\\41  b"), [id("aA"), Tok::Ws, id("b")]);
+        assert_eq!(tokenize("\\000041b"), [id("Ab")]);
+        assert_eq!(tokenize("\\41\r\nb"), [id("Ab")]);
+        assert_eq!(tokenize("a\\.b\\:c"), [id("a.b:c")]);
+        assert_eq!(tokenize("\\31 23"), [id("123")]);
+        assert_eq!(tokenize("-\\41"), [id("-A")]);
+        assert_eq!(tokenize("\\1F600"), [id("\u{1F600}")]);
+        // Nothing, a surrogate, and what is beyond Unicode are the replacement character.
+        assert_eq!(tokenize("\\0 \\D800 \\110000"), [id("\u{fffd}\u{fffd}\u{fffd}")]);
+        // A backslash before a line break escapes nothing.
+        assert_eq!(tokenize("a\\\nb"), [id("a"), Tok::Delim('\\'), Tok::Ws, id("b")]);
+        assert_eq!(tokenize("- -"), [Tok::Delim('-'), Tok::Ws, Tok::Delim('-')]);
+        assert_eq!(tokenize("@Media @-x @ @1"), [Tok::At("media".into()), Tok::Ws, Tok::At("-x".into()), Tok::Ws, Tok::Delim('@'), Tok::Ws, Tok::Delim('@'), Tok::Num(1.0, true)]);
+        assert_eq!(tokenize("#abc #1a # #\\41"), [Tok::Hash("abc".into()), Tok::Ws, Tok::Hash("1a".into()), Tok::Ws, Tok::Delim('#'), Tok::Ws, Tok::Hash("A".into())]);
+    }
+
+    #[test]
+    fn tokens_of_numbers() {
+        assert_eq!(tokenize("12"), [Tok::Num(12.0, true)]);
+        assert_eq!(tokenize("1.5"), [Tok::Num(1.5, false)]);
+        assert_eq!(tokenize("1.0"), [Tok::Num(1.0, false)]);
+        assert_eq!(tokenize("+.5"), [Tok::Num(0.5, false)]);
+        assert_eq!(tokenize("-.5e1"), [Tok::Num(-5.0, false)]);
+        assert_eq!(tokenize("-1e3"), [Tok::Num(-1000.0, false)]);
+        assert_eq!(tokenize("1E-2"), [Tok::Num(0.01, false)]);
+        assert_eq!(tokenize("1e+2"), [Tok::Num(100.0, false)]);
+        assert_eq!(tokenize("10%"), [Tok::Pct(10.0)]);
+        assert_eq!(tokenize("-2.5%"), [Tok::Pct(-2.5)]);
+        assert_eq!(tokenize("10PX"), [dim(10.0, "px")]);
+        assert_eq!(tokenize("1.5em"), [dim(1.5, "em")]);
+        assert_eq!(tokenize("2--x"), [dim(2.0, "--x")]);
+        // An "e" without digits after it is a unit, and a dot without digits is not part of the number.
+        assert_eq!(tokenize("1e"), [dim(1.0, "e")]);
+        assert_eq!(tokenize("1e+"), [dim(1.0, "e"), Tok::Delim('+')]);
+        assert_eq!(tokenize("1."), [Tok::Num(1.0, true), Tok::Delim('.')]);
+        assert_eq!(tokenize("1.2.3"), [Tok::Num(1.2, false), Tok::Num(0.3, false)]);
+        // A sign belongs to the number it touches.
+        assert_eq!(tokenize("1-2"), [Tok::Num(1.0, true), Tok::Num(-2.0, true)]);
+        assert_eq!(tokenize("1 - 2"), [Tok::Num(1.0, true), Tok::Ws, Tok::Delim('-'), Tok::Ws, Tok::Num(2.0, true)]);
+        assert_eq!(tokenize("1+2"), [Tok::Num(1.0, true), Tok::Num(2.0, true)]);
+        assert_eq!(tokenize("+ 2"), [Tok::Delim('+'), Tok::Ws, Tok::Num(2.0, true)]);
+        assert_eq!(tokenize("1a"), [dim(1.0, "a")]);
+    }
+
+    #[test]
+    fn tokens_of_strings_and_addresses() {
+        let s = |t: &str| Tok::Str(t.into());
+        assert_eq!(tokenize("\"a b\""), [s("a b")]);
+        assert_eq!(tokenize("'it''s'"), [s("it"), s("s")]);
+        assert_eq!(tokenize("\"a\\\"b\" 'c\\'d'"), [s("a\"b"), Tok::Ws, s("c'd")]);
+        assert_eq!(tokenize("\"\\26 B\\41\""), [s("&BA")]);
+        // A line break in a string must be escaped, and then it is not part of it.
+        assert_eq!(tokenize("'a\\\nb'"), [s("ab")]);
+        assert_eq!(tokenize("'a\\\r\nb'"), [s("ab")]);
+        assert_eq!(tokenize("'a\nb'")[0], Tok::BadStr);
+        // The end of the sheet closes a string.
+        assert_eq!(tokenize("'abc"), [s("abc")]);
+        assert_eq!(tokenize("'abc\\"), [s("abc")]);
+        let u = |t: &str| Tok::Url(t.into());
+        assert_eq!(tokenize("url(a.png)"), [u("a.png")]);
+        assert_eq!(tokenize("URL(  a.png  )"), [u("a.png")]);
+        assert_eq!(tokenize("url()"), [u("")]);
+        assert_eq!(tokenize("url('a b')"), [u("a b")]);
+        assert_eq!(tokenize("url( \"a)b\" )"), [u("a)b")]);
+        assert_eq!(tokenize("url(a\\)b\\ c)"), [u("a)b c")]);
+        assert_eq!(tokenize("url(a.png"), [u("a.png")]);
+        assert_eq!(tokenize("url(data:image/png;base64,AAAA==)"), [u("data:image/png;base64,AAAA==")]);
+        // An address with a gap, a quote or a bracket in it is no address, up to its closing bracket.
+        assert_eq!(tokenize("url(a b) c"), [Tok::BadStr, Tok::Ws, id("c")]);
+        assert_eq!(tokenize("url(a'b) c"), [Tok::BadStr, Tok::Ws, id("c")]);
+        assert_eq!(tokenize("url(a(b) c"), [Tok::BadStr, Tok::Ws, id("c")]);
+        assert_eq!(tokenize("url('a' b) c"), [Tok::BadStr, Tok::Ws, id("c")]);
+    }
+
+    #[test]
+    fn tokens_of_blocks_and_the_rest() {
+        assert_eq!(tokenize("a{b:[c (d)]}"), [id("a"), Tok::Curly(vec![id("b"), Tok::Colon, Tok::Square(vec![id("c"), Tok::Ws, Tok::Paren(vec![id("d")])])])]);
+        assert_eq!(tokenize("RGB(1,2)"), [Tok::Function("rgb".into(), vec![Tok::Num(1.0, true), Tok::Comma, Tok::Num(2.0, true)])]);
+        // The end of the sheet closes whatever is open; a bracket that closes nothing is only itself.
+        assert_eq!(tokenize("f(a [b"), [Tok::Function("f".into(), vec![id("a"), Tok::Ws, Tok::Square(vec![id("b")])])]);
+        assert_eq!(tokenize("a)b]c}"), [id("a"), Tok::Delim(')'), id("b"), Tok::Delim(']'), id("c"), Tok::Delim('}')]);
+        assert_eq!(tokenize("a;b"), [id("a"), Tok::Semi, id("b")]);
+        assert_eq!(tokenize("a/**/b/* c */d"), [id("a"), id("b"), id("d")]);
+        assert_eq!(tokenize("a/* never closed"), [id("a")]);
+        assert_eq!(tokenize("a /b"), [id("a"), Tok::Ws, Tok::Delim('/'), id("b")]);
+        assert_eq!(tokenize(" \t\r\n a"), [Tok::Ws, id("a")]);
+        // The marks that hid sheets from old browsers are white space.
+        assert_eq!(tokenize("<!--a -->b"), [Tok::Ws, id("a"), Tok::Ws, Tok::Ws, id("b")]);
+        // But a name may end in hyphens, so this is not the closing mark.
+        assert_eq!(tokenize("a-->"), [id("a--"), Tok::Delim('>')]);
+        assert_eq!(tokenize("a>b+c~d*e|f"), [id("a"), Tok::Delim('>'), id("b"), Tok::Delim('+'), id("c"), Tok::Delim('~'), id("d"), Tok::Delim('*'), id("e"), Tok::Delim('|'), id("f")]);
+        assert_eq!(tokenize("\u{2603}!"), [id("\u{2603}"), Tok::Delim('!')]);
+        // Ranges of letters are read as such only where they are expected.
+        assert_eq!(tokenize("unicode-range: U+26, u+0-7F, U+4??; x: u+26"), [
+            id("unicode-range"), Tok::Colon, Tok::Ws, id("u+26"), Tok::Comma, Tok::Ws, id("u+0-7f"), Tok::Comma, Tok::Ws, id("u+4??"), Tok::Semi, Tok::Ws,
+            id("x"), Tok::Colon, Tok::Ws, id("u"), Tok::Num(26.0, true),
+        ]);
+    }
+
+    fn color(s: &str) -> Option<Option<Color>> {
+        match &tokenize(s)[..] {
+            [t] => parse_color(t),
+            other => panic!("{s} is not one token: {other:?}"),
+        }
+    }
+    fn rgba(r: u8, g: u8, b: u8, a: u8) -> Option<Option<Color>> {
+        Some(Some(Color { r, g, b, a }))
+    }
+
+    #[test]
+    fn colours_by_name_and_in_hex() {
+        assert_eq!(color("red"), rgba(255, 0, 0, 255));
+        assert_eq!(color("ReD"), rgba(255, 0, 0, 255));
+        assert_eq!(color("rebeccapurple"), rgba(102, 51, 153, 255));
+        assert_eq!(color("aliceblue"), rgba(240, 248, 255, 255));
+        assert_eq!(color("yellowgreen"), rgba(154, 205, 50, 255));
+        assert_eq!(color("grey"), color("gray"));
+        assert_eq!(color("transparent"), rgba(0, 0, 0, 0));
+        // The colour of the text is not known until it is used.
+        assert_eq!(color("currentColor"), Some(None));
+        assert_eq!(color("reddish"), None);
+        assert_eq!(color("#f00"), rgba(255, 0, 0, 255));
+        assert_eq!(color("#F0a"), rgba(255, 0, 170, 255));
+        assert_eq!(color("#f008"), rgba(255, 0, 0, 136));
+        assert_eq!(color("#12abEF"), rgba(0x12, 0xab, 0xef, 255));
+        assert_eq!(color("#12abef80"), rgba(0x12, 0xab, 0xef, 128));
+        for bad in ["#f", "#ff", "#fffff", "#fffffff", "#fffffffff", "#ggg", "#red", "12", "'red'", "1px"] {
+            assert_eq!(color(bad), None, "{bad}");
+        }
+    }
+
+    #[test]
+    fn colours_by_their_parts() {
+        assert_eq!(color("rgb(1, 2, 3)"), rgba(1, 2, 3, 255));
+        assert_eq!(color("rgb(1 2 3)"), rgba(1, 2, 3, 255));
+        assert_eq!(color("RGBA(1,2,3,0.5)"), rgba(1, 2, 3, 128));
+        assert_eq!(color("rgb(1 2 3 / 50%)"), rgba(1, 2, 3, 128));
+        assert_eq!(color("rgb(1 2 3 / 0)"), rgba(1, 2, 3, 0));
+        assert_eq!(color("rgb(100%, 0%, 50%)"), rgba(255, 0, 128, 255));
+        assert_eq!(color("rgb(0.4 0.5 254.6)"), rgba(0, 1, 255, 255));
+        // Out of range is the nearest in range.
+        assert_eq!(color("rgb(300, -5, 0, 7)"), rgba(255, 0, 0, 255));
+        assert_eq!(color("rgb(0 0 0 / -1)"), rgba(0, 0, 0, 0));
+        assert_eq!(color("rgb(none 2 3)"), rgba(0, 2, 3, 255));
+        assert_eq!(color("rgb(calc(100 + 100) calc(50% + 50%) 0)"), rgba(200, 255, 0, 255));
+        assert_eq!(color("hsl(0, 100%, 50%)"), rgba(255, 0, 0, 255));
+        assert_eq!(color("hsl(120 100% 50%)"), rgba(0, 255, 0, 255));
+        assert_eq!(color("hsl(240deg 100% 50%)"), rgba(0, 0, 255, 255));
+        assert_eq!(color("hsl(-120 100% 50%)"), rgba(0, 0, 255, 255));
+        assert_eq!(color("hsl(480 100% 50%)"), rgba(0, 255, 0, 255));
+        assert_eq!(color("hsl(0.5turn 100% 50%)"), rgba(0, 255, 255, 255));
+        assert_eq!(color("hsl(3.14159265rad 100% 50%)"), rgba(0, 255, 255, 255));
+        assert_eq!(color("hsl(0 0% 50%)"), rgba(128, 128, 128, 255));
+        assert_eq!(color("hsl(0 100% 100%)"), rgba(255, 255, 255, 255));
+        assert_eq!(color("hsl(77 50% 0%)"), rgba(0, 0, 0, 255));
+        assert_eq!(color("hsl(60 100% 25%)"), rgba(128, 128, 0, 255));
+        assert_eq!(color("hsl(210 50% 40%)"), rgba(51, 102, 153, 255));
+        assert_eq!(color("hsla(0, 100%, 50%, 0.25)"), rgba(255, 0, 0, 64));
+        assert_eq!(color("hsl(0 200% 50% / 200%)"), rgba(255, 0, 0, 255));
+        for bad in ["rgb(1, 2)", "rgb(1 2 3 4 5)", "rgb(red 2 3)", "rgb(1px 2 3)", "rgb(1 2 3 / red)", "hsl(0 100%)", "hsl(red 100% 50%)", "hsl(0 100% 50px)", "rgb()"] {
+            assert_eq!(color(bad), None, "{bad}");
+        }
+    }
+
+    #[test]
+    #[ignore = "hsl() does not take a hue in grads: see the report"]
+    fn hues_in_grads() {
+        // CSS Values: an <angle> may be in deg, grad, rad or turn.
+        assert_eq!(color("hsl(200grad 100% 50%)"), rgba(0, 255, 255, 255));
+    }
+
+    #[test]
+    fn lengths_in_every_unit() {
+        let l = |s: &str| match &tokenize(s)[..] {
+            [t] => len_pct(t),
+            other => panic!("{s} is not one token: {other:?}"),
+        };
+        assert_eq!(l("12px"), Some(Len::Px(12.0)));
+        assert_eq!(l("-1.5PX"), Some(Len::Px(-1.5)));
+        assert_eq!(l("2em"), Some(Len::Em(2.0)));
+        assert_eq!(l("2rem"), Some(Len::Rem(2.0)));
+        assert_eq!(l("50%"), Some(Len::Pct(50.0)));
+        assert_eq!(l("10vw"), Some(Len::Vw(10.0)));
+        assert_eq!(l("10dvh"), Some(Len::Vh(10.0)));
+        for same in ["1in", "72pt", "6pc", "2.54cm", "25.4mm", "101.6q", "96px"] {
+            let Some(Len::Px(v)) = l(same) else { panic!("{same}") };
+            assert!((v - 96.0).abs() < 0.001, "{same} is {v}");
+        }
+        // Nothing needs no unit, but anything else does.
+        assert_eq!(l("0"), Some(Len::Px(0.0)));
+        assert_eq!(l("0.0"), Some(Len::Px(0.0)));
+        assert_eq!(l("12"), None);
+        assert_eq!(l("12furlongs"), None);
+        assert_eq!(l("auto"), None);
+        assert_eq!(l("calc(1px + 1in)"), Some(Len::Px(97.0)));
+        let t = &tokenize("50%")[0];
+        assert_eq!(parse_len(t), None);
+    }
+}
