@@ -284,8 +284,8 @@ mod tests {
         assert_eq!(p.ask("[box($('r').getBBox()), box($('c').getBBox()), box($('g').getBBox())]"), "[[5,5,20,10],[40,10,20,20],[5,5,55,25]]");
         // getCTM leads to the viewport and getScreenCTM to the window: here the view box doubles everything.
         assert_eq!(p.ask("[six($('r').getCTM()), six($('r').getScreenCTM()), six($('s').getScreenCTM())]"), "[[2,0,0,2,20,10],[2,0,0,2,20,10],[2,0,0,2,0,0]]");
-        // CSSOM View, 7: the rectangle of a shape on the page is that of what it paints, stroke and all.
-        assert_eq!(p.ask("[box($('r').getBoundingClientRect()), box($('s').getBoundingClientRect()), $('r').getClientRects().length]"), "[[26,16,48,28],[0,0,200,100],1]");
+        // CSSOM View, 7: the rectangle of a shape on the page is that of its fill, as in Chrome.
+        assert_eq!(p.ask("[box($('r').getBoundingClientRect()), box($('s').getBoundingClientRect()), $('r').getClientRects().length]"), "[[30,20,40,20],[0,0,200,100],1]");
         // A point of the window, taken into the units of a shape, as pointer code does.
         assert_eq!(p.ask("(pt => (pt.x = 40, pt.y = 30, pt = pt.matrixTransform($('r').getScreenCTM().inverse()), [pt.x, pt.y]))($('s').createSVGPoint())"), "[10,10]");
         // What stands in defs is measured too, though it is not drawn.
@@ -331,6 +331,47 @@ mod tests {
         // CSSOM, 6.6: the style of a shape, as computed and as set.
         assert_eq!(p.ask("(c => [c.strokeWidth, c.fill, c.stroke, c.strokeLinecap, c.fillOpacity, c.getPropertyValue('stroke-dasharray')])(getComputedStyle($('r')))"), r#"["4px","rgb(0, 0, 0)","rgb(0, 0, 0)","butt","1","none"]"#);
         assert_eq!(p.ask("($('r').style.fill = 'red', $('r').style.strokeDasharray = '4 2', $('r').classList.add('more'), $('r').dataset.k = 'v', [getComputedStyle($('r')).fill, getComputedStyle($('r')).strokeDasharray, $('r').getAttribute('class'), $('r').getAttribute('data-k')])"), r#"["rgb(255, 0, 0)","4px, 2px","box more","v"]"#);
+    }
+
+    #[test]
+    fn values_of_attributes_are_objects() {
+        // The answers are Chrome's.
+        let mut p = page("<svg id=s width=200 height=100 viewBox='0 0 100 50'><defs><linearGradient id=lg gradientTransform='rotate(45)'><stop id=stp offset='.5' /></linearGradient><marker id=m /><mask id=mk /><clipPath id=cp /><filter id=f><feGaussianBlur id=gb stdDeviation='2 3' in=SourceGraphic /></filter></defs><polygon id=pg points='0,0 10,0 10,10' /><polyline id=pl points='1 2 3 4' /><line id=l x1=1 y1=2 x2='50%' y2=9 /><text id=t x='10 20 30' y=20 rotate='0 90' font-size=10>abcd</text><rect id=r width=20 height=10 /></svg>");
+        p.ask("(globalThis.$ = id => document.getElementById(id), globalThis.q = (x, y) => { const p = $('s').createSVGPoint(); p.x = x; p.y = y; return p }, 0)");
+        assert_eq!(p.ask("[$('pg').points.numberOfItems, $('pg').points[1].x, $('pg').points.getItem(2).y, $('pg').animatedPoints.length, Object.prototype.toString.call($('pg').points)]"), r#"[3,10,10,3,"[object SVGPointList]"]"#);
+        // What is done to a list, and to something in it, is written into the attribute.
+        assert_eq!(p.ask("(L => { const s = () => $('pl').getAttribute('points'), out = []; L.appendItem(q(7, 8)); out.push(s()); L.getItem(0).x = 99; out.push(s()); L.removeItem(0); out.push(s(), L.length); L.replaceItem(q(7, 0), 0); L.insertItemBefore(q(0, 0), 0); out.push(s()); L.clear(); out.push(s(), L.length); return out })($('pl').points)"), r#"["1 2 3 4 7 8","99 2 3 4 7 8","3 4 7 8",2,"0 0 7 0 7 8","",0]"#);
+        assert_eq!(p.ask("$('pl').points.getItem(5)"), "threw IndexSizeError: IndexSizeError");
+        // Percentages are of the viewport.
+        assert_eq!(p.ask("(w => [w.value, w.unitType, w.valueAsString])($('l').x2.baseVal)"), r#"[50,2,"50%"]"#);
+        assert_eq!(p.ask("(w => (w.valueAsString = '2cm', w.convertToSpecifiedUnits(5), w.newValueSpecifiedUnits(7, 10), [w.valueAsString, Math.round(w.value * 10)]))($('s').createSVGLength())"), r#"["10mm",378]"#);
+        assert_eq!(p.ask("[$('t').x.baseVal.numberOfItems, $('t').x.baseVal[1].value, $('t').rotate.baseVal[1].value, ($('t').x.baseVal[1].value = 25, $('t').getAttribute('x'))]"), r#"[3,20,90,"10 25 30"]"#);
+        assert_eq!(p.ask("[$('gb').stdDeviationX.baseVal, $('gb').stdDeviationY.baseVal, $('gb').in1.baseVal, $('lg').gradientUnits.baseVal, $('lg').gradientTransform.baseVal.length, $('lg').spreadMethod.baseVal, $('stp').offset.baseVal, $('lg').x2.baseVal.valueAsString]"), r#"[2,3,"SourceGraphic",2,1,1,0.5,"100%"]"#);
+        assert_eq!(p.ask("[$('mk').maskUnits.baseVal, $('mk').maskContentUnits.baseVal, $('cp').clipPathUnits.baseVal, $('m').markerUnits.baseVal, $('m').orientType.baseVal, $('f').filterUnits.baseVal]"), "[2,1,1,2,2,2]");
+        assert_eq!(p.ask("(a => [a.align, a.meetOrSlice, (a.align = SVGPreserveAspectRatio.SVG_PRESERVEASPECTRATIO_XMINYMAX, $('s').getAttribute('preserveAspectRatio'))])($('s').preserveAspectRatio.baseVal)"), r#"[6,1,"xMinYMax meet"]"#);
+        assert_eq!(p.ask("($('s').viewBox.baseVal.width = 50, $('s').getAttribute('viewBox'))"), r#""0 0 50 50""#);
+        assert_eq!(p.ask("[$('gb') instanceof SVGFEGaussianBlurElement, Object.getPrototypeOf(SVGLinearGradientElement).name, typeof $('r').focus, $('r').tabIndex, 'onclick' in $('r')]"), r#"[true,"SVGGradientElement","function",-1,true]"#);
+    }
+
+    #[test]
+    fn animations_begin_when_told() {
+        // SVG Animations 2, 2.8.1: on an event, or by a script.
+        let mut p = page("<svg width=200 height=200 style='display:block'><rect id=r width=40 height=40 fill='#f00'><set attributeName=fill to='#0f0' begin=click /><set id=x attributeName=y to=100 begin=indefinite /></rect></svg>");
+        let frame = |p: &mut Asked| {
+            let Asked(net, fonts, page) = p;
+            page.ahead += std::time::Duration::from_secs(1);
+            page.animate(net, fonts);
+            p.shot()
+        };
+        frame(&mut p).is(&[(20, 20, RED)]);
+        let Asked(net, fonts, page) = &mut p;
+        page.pointer_down(net, fonts, 20.0, 20.0, 1);
+        page.pointer_up(net, fonts, 20.0, 20.0, 1);
+        frame(&mut p).is(&[(20, 20, LIME)]);
+        p.ask("(document.getElementById('x').beginElement(), 0)");
+        frame(&mut p).is(&[(20, 20, WHITE), (20, 120, LIME)]);
+        p.ask("(document.getElementById('x').endElement(), 0)");
+        frame(&mut p).is(&[(20, 20, LIME), (20, 120, WHITE)]);
     }
 
     #[test]

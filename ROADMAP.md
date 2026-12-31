@@ -224,7 +224,7 @@ Done:
 
 | # | Task | Size |
 |---|---|:---:|
-| 3.45 | SVG: filters, markers, text on a path, properties from style sheets, elements in the script API. *Under way* | L |
+| 3.45 | SVG, what is left: filters, clip paths and masks of a drawing on elements of HTML; `pauseAnimations` and `setCurrentTime`, `accumulate`, the values of animated attributes for scripts and the events of animations; `transform` attributes in computed styles; text that runs down or from the right | M |
 | 3.46 | Moving WebP and PNG; ICO; favicons in tabs | M |
 | 3.47 | AVIF, which needs an AV1 decoder (shared with 3.54) | L |
 | 3.48 | Video posters, choosing a source again on resize, `loading=lazy` | S |

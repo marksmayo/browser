@@ -692,7 +692,7 @@ pub fn copy_prop(st: &mut Style, from: &Style, prop: Prop) {
         | AnimationDelay | AnimationCount | AnimationDirection | AnimationFill | AnimationPlay => Rc::make_mut(&mut st.anim).copy(&from.anim, prop),
         FillOpacity | StrokeOpacity | StrokeLinecap | StrokeLinejoin | StrokeMiterlimit | StrokeDasharray | StrokeDashoffset | TextAnchor | DominantBaseline | ClipRule | MarkerStart | MarkerMid
         | MarkerEnd | PaintOrder | ColorInterpolationFilters | StopColor | StopOpacity | FloodColor | FloodOpacity | LightingColor | VectorEffect | MaskType | AlignmentBaseline | BaselineShift
-        | TransformBox | Cx | Cy | R | Rx | Ry | X | Y => crate::svgcss::copy(st, from, prop),
+        | TransformBox | Cx | Cy | R | Rx | Ry | X | Y | D => crate::svgcss::copy(st, from, prop),
         Custom | Deferred => {}
     }
 }

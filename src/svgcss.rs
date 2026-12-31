@@ -78,6 +78,8 @@ pub enum V {
     /// A gradient or pattern by id, and the colour to use if there is none such (`None`: the text's).
     Paint(Rc<str>, Option<Color>),
     Touch(Touch, bool),
+    /// The steps of a path, as written.
+    Path(Option<Rc<str>>),
 }
 
 /// What stands for `context-fill` and `context-stroke` where the ids of paints are kept: no element has such an id.
@@ -129,6 +131,8 @@ pub struct Own {
     pub fill_box: bool,
     /// The geometry a style sheet gives: cx, cy, r, rx, ry, x, y.
     pub geom: [Option<Size>; 7],
+    /// The path a style sheet gives.
+    pub path: Option<Rc<str>>,
 }
 
 thread_local! {
@@ -163,6 +167,7 @@ thread_local! {
         shift: (0, Size::Px(0.0)),
         fill_box: false,
         geom: [None; 7],
+        path: None,
     });
 }
 
@@ -216,6 +221,7 @@ pub fn longhand(name: &str) -> Option<Prop> {
         "ry" => Ry,
         "x" => X,
         "y" => Y,
+        "d" => D,
         _ => return None,
     })
 }
@@ -405,6 +411,14 @@ pub fn parse(name: &str, v: &[&Tok], out: &mut Vec<(Prop, Val)>) -> Option<bool>
             "view-box" => Some(Val::Bool(false)),
             _ => None,
         }),
+        "d" => one(P::D, match v[0] {
+            Tok::Function(f, a) if f == "path" => match a.iter().filter(|t| !matches!(t, Tok::Ws)).collect::<Vec<_>>()[..] {
+                [Tok::Str(s)] => Some(Val::Svg(V::Path(Some(s.as_str().into())))),
+                _ => None,
+            },
+            _ if k == "none" => Some(Val::Svg(V::Path(None))),
+            _ => None,
+        }),
         "cx" | "cy" | "r" | "rx" | "ry" | "x" | "y" => one(longhand(name)?, if k == "auto" { Some(Val::Len(Len::Auto)) } else { length(v[0]).map(Val::Len) }),
         _ => return None,
     })
@@ -455,6 +469,7 @@ pub fn copy(st: &mut Style, from: &Style, p: Prop) {
         TransformBox => to.fill_box = from.fill_box,
         Clip => to.clip_path = from.clip_path.clone(),
         Filter => to.filter = from.filter.clone(),
+        D => to.path = from.path.clone(),
         Cx | Cy | R | Rx | Ry | X | Y => {
             let i = GEOM.iter().position(|g| *g == p).unwrap_or(0);
             to.geom[i] = from.geom[i];
@@ -523,6 +538,7 @@ pub fn apply(st: &mut Style, p: Prop, v: &Val, size: &dyn Fn(&Len) -> Size) -> b
             let c = c.unwrap_or(st.color);
             own(st, &|o| o.lighting_color = c);
         }
+        (P::D, Val::Svg(V::Path(d))) => own(st, &|o| o.path = Some(d.clone().unwrap_or_else(|| "".into()))),
         (P::StopOpacity, Val::Num(n)) => own(st, &|o| o.stop_opacity = *n),
         (P::FloodOpacity, Val::Num(n)) => own(st, &|o| o.flood_opacity = *n),
         (P::VectorEffect, Val::Bool(b)) => own(st, &|o| o.non_scaling = *b),
@@ -584,7 +600,14 @@ pub fn between(a: &Style, b: &Style, t: f32, p: Prop, out: &mut Style) -> bool {
         P::FloodColor => Rc::make_mut(&mut out.svg_own).flood_color = crate::anim::mix_color(a.svg_own.flood_color, b.svg_own.flood_color, t),
         P::StopOpacity => Rc::make_mut(&mut out.svg_own).stop_opacity = unit(mix(a.svg_own.stop_opacity, b.svg_own.stop_opacity, t)),
         P::FloodOpacity => Rc::make_mut(&mut out.svg_own).flood_opacity = unit(mix(a.svg_own.flood_opacity, b.svg_own.flood_opacity, t)),
-        P::Cx | P::Cy | P::R | P::Rx | P::Ry => {
+        P::D => match (&a.svg_own.path, &b.svg_own.path) {
+            (Some(x), Some(y)) => match crate::smil::mix_paths(x, y, t) {
+                Some(d) => Rc::make_mut(&mut out.svg_own).path = Some(d.as_str().into()),
+                None => return false,
+            },
+            _ => return false,
+        },
+        P::Cx | P::Cy | P::R | P::Rx | P::Ry | P::X | P::Y => {
             let i = GEOM.iter().position(|g| *g == p).unwrap_or(0);
             match (a.svg_own.geom[i], b.svg_own.geom[i]) {
                 (Some(x), Some(y)) => match mix_size(x, y, t) {
@@ -663,6 +686,7 @@ pub fn computed(st: &Style, name: &str) -> Option<String> {
         "vector-effect" => if o.non_scaling { "non-scaling-stroke" } else { "none" }.to_string(),
         "mask-type" => if o.mask_alpha { "alpha" } else { "luminance" }.to_string(),
         "transform-box" => if o.fill_box { "fill-box" } else { "view-box" }.to_string(),
+        "d" => o.path.as_ref().filter(|d| !d.is_empty()).map_or("none".to_string(), |d| format!("path(\"{d}\")")),
         "clip-path" if o.clip_path.is_some() => url_text(&o.clip_path),
         "filter" if o.filter.is_some() => url_text(&o.filter),
         "fill" if st.servers[0].is_some() => url_text(&st.servers[0]),

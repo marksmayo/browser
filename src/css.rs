@@ -753,7 +753,7 @@ pub enum Prop {
     // What SVG adds (see `svgcss`).
     FillOpacity, StrokeOpacity, StrokeLinecap, StrokeLinejoin, StrokeMiterlimit, StrokeDasharray, StrokeDashoffset, TextAnchor, DominantBaseline, ClipRule,
     MarkerStart, MarkerMid, MarkerEnd, PaintOrder, ColorInterpolationFilters, StopColor, StopOpacity, FloodColor, FloodOpacity, LightingColor, VectorEffect, MaskType,
-    AlignmentBaseline, BaselineShift, TransformBox, Cx, Cy, R, Rx, Ry, X, Y,
+    AlignmentBaseline, BaselineShift, TransformBox, Cx, Cy, R, Rx, Ry, X, Y, D,
     /// A custom property (`--name`): its value is `Val::Tokens`.
     Custom,
     /// A declaration that uses `var()`: parsed once the variables are known, at cascade time.

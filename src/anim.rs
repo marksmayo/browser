@@ -758,7 +758,7 @@ const SMOOTH: &[Prop] = {
         OutlineColor, Opacity, FontSize, FontWeight, LineHeight, LetterSpacing, WordSpacing, TextShadow, TextIndent, FlexGrow, FlexShrink, FlexBasis, Order,
         RowGap, ColumnGap, ZIndex, Visibility, BoxShadow, Transform, Translate, Rotate, Scale, TransformOrigin, Filter, BackdropFilter,
         BackgroundPosition, BackgroundSize, FillOpacity, StrokeOpacity, StrokeMiterlimit, StrokeDasharray, StrokeDashoffset, StopColor, StopOpacity, FloodColor, FloodOpacity,
-        Cx, Cy, R, Rx, Ry,
+        Cx, Cy, R, Rx, Ry, X, Y, D,
     ]
 };
 

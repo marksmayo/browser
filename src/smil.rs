@@ -257,6 +257,12 @@ fn colour(s: &str) -> Option<crate::css::Color> {
     crate::css::parse_color(&toks[0]).flatten()
 }
 
+/// A path between two others, if they have the same steps.
+pub fn mix_paths(a: &str, b: &str, t: f32) -> Option<String> {
+    let steps = |s: &str| s.chars().filter(|c| c.is_ascii_alphabetic() && *c != 'e').collect::<String>();
+    (parts(a).0.len() == parts(b).0.len() && steps(a) == steps(b)).then(|| mix(a, b, t as f64))
+}
+
 /// What lies between two values, a share `t` of the way from the first to the second.
 fn mix(a: &str, b: &str, t: f64) -> String {
     let (na, ta) = parts(a);
@@ -555,7 +561,7 @@ mod tests {
         let ride = "<rect width=20 height=10 fill='#f00'><animateMotion path='M0,0 H100 V100' dur=4s rotate=auto /></rect>";
         assert_eq!(at(1.0, ride).bounds(RED), Some((50, 0, 20, 10)));
         assert_eq!(at(3.0, ride).bounds(RED), Some((90, 50, 10, 20)));
-        // An animation that waits for a click never begins.
+        // An animation that waits for a click has not begun.
         assert_eq!(at(9.0, "<rect width=20 height=20 fill='#f00'><animate attributeName=x to=100 dur=1s begin=click fill=freeze /></rect>").bounds(RED), Some((0, 0, 20, 20)));
     }
 

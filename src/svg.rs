@@ -798,7 +798,10 @@ pub(crate) fn outline(cx: &mut Cx, node: NodeId, e: &Element, st: &Style, scale:
     let mut contours: Contours = Vec::new();
     match e.tag.as_str() {
         "path" => {
-            let segs = segments(&attr(cx, "d").unwrap_or_default());
+            let segs = match &st.svg_own.path {
+                Some(d) => segments(d),
+                None => segments(&attr(cx, "d").unwrap_or_default()),
+            };
             return (flatten(&segs, scale), Some(segs));
         }
         "rect" => {
@@ -1877,6 +1880,19 @@ mod tests {
         assert_eq!(s.bounds(BLUE), Some((20, 120, 40, 40)));
         // And one in a style rule takes the place of the attribute.
         draw("<rect width=50 height=50 fill='#f00' transform='translate(150 150)' style='transform:translate(100px,0)'/>").is(&[(125, 25, RED), (175, 175, WHITE)]);
+    }
+
+    #[test]
+    fn paths_and_the_colours_of_markers_come_from_elsewhere() {
+        // SVG 2, 9.3.2: the path may be given by a style sheet, over the attribute.
+        let s = page("<style>.p{d:path('M0 0H50V50H0z');fill:#f00}</style><svg width=200 height=200><path class=p d='M100 100h50v50h-50z' /></svg>");
+        assert_eq!(s.bounds(RED), Some((0, 0, 50, 50)));
+        // 13.6: a marker may take the paint of the line that carries it.
+        let s = draw("<marker id=m markerWidth=20 markerHeight=20 markerUnits=userSpaceOnUse><rect width=20 height=20 fill=context-stroke /></marker><path d='M50 50H150' stroke='#f00' marker-start='url(#m)' /><path d='M50 100H150' stroke='#00f' marker-start='url(#m)' />");
+        s.is(&[(60, 60, RED), (60, 110, BLUE)]);
+        // A class on the drawing colours what says currentColor in the sheet (the tag icons of GitHub).
+        let s = page("<style>.octicon{fill:currentColor}.green{color:#0f0}</style><div class=green><svg class=octicon width=20 height=20 style='display:block'><path d='M0 0h20v20H0z'/></svg></div>");
+        s.is(&[(10, 10, LIME)]);
     }
 
     #[test]
