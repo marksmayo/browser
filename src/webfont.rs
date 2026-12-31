@@ -7,6 +7,8 @@ use crate::net::Net;
 use crate::style::StyleTree;
 use crate::map::{HashMap, HashSet};
 use std::rc::Rc;
+use std::sync::mpsc::{Receiver, Sender};
+use std::time::{Duration, Instant};
 use url::Url;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -14,6 +16,45 @@ pub enum Source {
     Url(String),
     /// A font installed on the system, by name.
     Local(String),
+}
+
+/// `font-display`: what is shown while a font is on its way (CSS Fonts 4, 4.9).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum Display {
+    #[default]
+    Auto,
+    Block,
+    Swap,
+    Fallback,
+    Optional,
+}
+
+impl Display {
+    const NAMES: [(&'static str, Display); 5] = [("auto", Display::Auto), ("block", Display::Block), ("swap", Display::Swap), ("fallback", Display::Fallback), ("optional", Display::Optional)];
+
+    pub fn name(self) -> &'static str {
+        Display::NAMES.iter().find(|n| n.1 == self).map_or("auto", |n| n.0)
+    }
+
+    /// How long the text is not seen while its font is awaited, and after how long the font is no longer wanted.
+    pub fn periods(self) -> (Duration, Option<Duration>) {
+        let ms = Duration::from_millis;
+        match self {
+            Display::Auto | Display::Block => (ms(3000), None),
+            Display::Swap => (ms(0), None),
+            Display::Fallback => (ms(100), Some(ms(3100))),
+            Display::Optional => (ms(100), Some(ms(100))),
+        }
+    }
+}
+
+/// How far a face has got.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Stage {
+    Unloaded,
+    Loading,
+    Loaded,
+    Failed,
 }
 
 /// One `@font-face` rule.
@@ -26,6 +67,28 @@ pub struct FontRule {
     pub italic: bool,
     /// The characters the face is for; empty means all.
     pub ranges: Rc<[(u32, u32)]>,
+    pub display: Display,
+    /// What `font-feature-settings` in the rule turns on and off.
+    pub features: Rc<[crate::look::Feature]>,
+}
+
+impl FontRule {
+    /// Its descriptors as `FontFace` tells them.
+    pub fn weights(&self) -> String {
+        match self.weight {
+            (400, 400) => "normal".to_string(),
+            (700, 700) => "bold".to_string(),
+            (a, b) if a == b => a.to_string(),
+            (a, b) => format!("{a} {b}"),
+        }
+    }
+
+    pub fn range(&self) -> String {
+        if self.ranges.is_empty() {
+            return "U+0-10FFFF".to_string();
+        }
+        self.ranges.iter().map(|&(a, b)| if a == b { format!("U+{a:X}") } else { format!("U+{a:X}-{b:X}") }).collect::<Vec<_>>().join(", ")
+    }
 }
 
 fn weight_of(t: &Tok) -> Option<u16> {
@@ -52,7 +115,7 @@ fn range_of(s: &str) -> Option<(u32, u32)> {
 
 /// The contents of an `@font-face` rule.
 pub fn parse_rule(body: &[Tok]) -> Option<FontRule> {
-    let mut rule = FontRule { family: String::new(), sources: Vec::new(), weight: (400, 400), italic: false, ranges: Rc::from([]) };
+    let mut rule = FontRule { family: String::new(), sources: Vec::new(), weight: (400, 400), italic: false, ranges: Rc::from([]), display: Display::Auto, features: Rc::from([]) };
     for d in body.split(|t| matches!(t, Tok::Semi)) {
         let mut toks = d.iter().filter(|t| !matches!(t, Tok::Ws));
         let (Some(Tok::Ident(name)), Some(Tok::Colon)) = (toks.next(), toks.next()) else { continue };
@@ -73,7 +136,7 @@ pub fn parse_rule(body: &[Tok]) -> Option<FontRule> {
                             }
                             _ => true,
                         }),
-                        Tok::Function(f, args) if f == "tech" => args.iter().all(|a| !matches!(a, Tok::Ident(s) if s.starts_with("color") || s == "incremental")),
+                        Tok::Function(f, args) if f == "tech" => args.iter().all(|a| !matches!(a, Tok::Ident(s) if s.eq_ignore_ascii_case("color-svg") || s.eq_ignore_ascii_case("palettes") || s.eq_ignore_ascii_case("incremental"))),
                         _ => true,
                     });
                     match part.first() {
@@ -94,6 +157,17 @@ pub fn parse_rule(body: &[Tok]) -> Option<FontRule> {
                 }
             }
             "font-style" => rule.italic = matches!(v.first(), Some(Tok::Ident(s)) if !s.eq_ignore_ascii_case("normal")),
+            "font-display" => {
+                if let [Tok::Ident(w)] = v[..] {
+                    if let Some(d) = Display::NAMES.iter().find(|n| w.eq_ignore_ascii_case(n.0)) {
+                        rule.display = d.1;
+                    }
+                }
+            }
+            "font-feature-settings" => {
+                let v: Vec<Tok> = v.into_iter().cloned().collect();
+                rule.features = crate::look::settings(&v).unwrap_or_else(|| rule.features.clone());
+            }
             "unicode-range" => rule.ranges = v.iter().filter_map(|t| if let Tok::Ident(s) = t { range_of(s) } else { None }).collect(),
             _ => {}
         }
@@ -102,7 +176,7 @@ pub fn parse_rule(body: &[Tok]) -> Option<FontRule> {
 }
 
 /// Unpack WOFF and WOFF2; other font files are used as they are.
-fn unpack(bytes: Vec<u8>) -> Option<Vec<u8>> {
+pub fn unpack(bytes: Vec<u8>) -> Option<Vec<u8>> {
     match bytes.get(..4)? {
         b"wOF2" => wuff::decompress_woff2(&bytes).ok(),
         b"wOFF" => wuff::decompress_woff1(&bytes).ok(),
@@ -111,14 +185,119 @@ fn unpack(bytes: Vec<u8>) -> Option<Vec<u8>> {
     }
 }
 
+/// Fonts that are fetched while the page goes on, and how they come back.
+pub struct Coming {
+    tx: Sender<(String, Option<Vec<u8>>)>,
+    rx: Receiver<(String, Option<Vec<u8>>)>,
+    /// The addresses that have not answered yet.
+    pub out: HashSet<String>,
+}
+
+impl Default for Coming {
+    fn default() -> Coming {
+        let (tx, rx) = std::sync::mpsc::channel();
+        Coming { tx, rx, out: HashSet::default() }
+    }
+}
+
+impl Coming {
+    /// What has arrived.
+    pub fn arrived(&mut self) -> Vec<(String, Option<Vec<u8>>)> {
+        let got: Vec<_> = self.rx.try_iter().collect();
+        for g in &got {
+            self.out.remove(&g.0);
+        }
+        got
+    }
+}
+
+/// Fetch one font file and unpack it.
+fn fetch(net: &mut Net, u: &Url) -> Option<Vec<u8>> {
+    let t = Instant::now();
+    let file = net.fetch_for("font", u).ok().filter(|r| r.status == 200 || !matches!(u.scheme(), "http" | "https"));
+    let fetched = t.elapsed().as_millis();
+    let data = file.and_then(|r| unpack(r.bytes));
+    if std::env::var_os("BROWSER_TRACE").is_some() {
+        eprintln!("[trace] font: {fetched} ms to fetch, {} ms to unpack: {u}", t.elapsed().as_millis() - fetched);
+    }
+    data
+}
+
+fn allowed(u: &Url) -> bool {
+    u.scheme() == "data" && !crate::csp::any() || crate::csp::font(u)
+}
+
+/// Have a face loaded while the page goes on: what lies on this machine at once, the rest when it comes.
+pub fn start(fonts: &mut Fonts, net: &mut Net, i: usize) {
+    for n in 0.. {
+        match fonts.web_source(i, n) {
+            None => return fonts.provide(i, None),
+            Some(Source::Local(name)) => {
+                if fonts.provide_local(i, &name) {
+                    return;
+                }
+            }
+            Some(Source::Url(u)) => {
+                match (fonts.web_known(&u), Url::parse(&u).ok().filter(allowed)) {
+                    (Some(true), _) => return fonts.provide(i, Some(u)),
+                    (Some(false), _) | (None, None) => continue,
+                    (None, Some(url)) if matches!(url.scheme(), "http" | "https") => {
+                        fonts.await_web(i);
+                        if fonts.coming.out.insert(u.clone()) {
+                            let (tx, page, again, refer, client) = (fonts.coming.tx.clone(), net.page.clone(), net.again, net.refer, crate::service::here());
+                            std::thread::spawn(move || {
+                                let mut net = Net { page, again, refer, client, ..Net::default() };
+                                let _ = tx.send((u, fetch(&mut net, &url)));
+                            });
+                        }
+                        return;
+                    }
+                    (None, Some(url)) => {
+                        let data = fetch(net, &url);
+                        let good = data.is_some();
+                        fonts.remember(u.clone(), data);
+                        if good && fonts.web_known(&u) == Some(true) {
+                            return fonts.provide(i, Some(u));
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Load a face that a script has made, or see how far it has got.
+pub fn load(fonts: &mut Fonts, net: &mut Net, rule: FontRule) -> Stage {
+    // It is among the page's faces for this only.
+    let i = fonts.lend(rule);
+    if fonts.patient {
+        settle(fonts, net, vec![i]);
+    } else {
+        start(fonts, net, i);
+    }
+    fonts.give_back()
+}
+
+/// Take in the fonts that have arrived. Answers whether any did, so that the page is to be laid out
+/// again, and whether text that was not shown is to be seen from now on.
+pub fn news(fonts: &mut Fonts) -> (bool, bool) {
+    let got = fonts.coming.arrived();
+    let came = !got.is_empty();
+    for (u, data) in got {
+        fonts.remember(u, data);
+    }
+    (came, fonts.unveil())
+}
+
 /// Make the web fonts the styled document uses available to layout. Only faces whose characters
 /// appear in text set in their family are fetched, several at a time.
 pub fn ensure(fonts: &mut Fonts, net: &mut Net, sheets: &[Rc<Stylesheet>], styles: &StyleTree, dom: &Dom) {
-    if sheets.iter().all(|s| s.fonts.is_empty()) {
+    if sheets.iter().all(|s| s.fonts.is_empty()) && fonts.added.is_empty() {
         fonts.set_web(Vec::new());
         return;
     }
-    fonts.set_web(sheets.iter().flat_map(|s| s.fonts.iter().cloned()).collect());
+    let scripts = fonts.added.clone();
+    fonts.set_web(sheets.iter().flat_map(|s| s.fonts.iter().cloned()).chain(scripts).collect());
 
     // The characters set in each combination of family list, weight and slant.
     let mut used: HashMap<(usize, u16, bool), (Rc<[String]>, HashSet<char>)> = HashMap::default();
@@ -164,6 +343,14 @@ pub fn ensure(fonts: &mut Fonts, net: &mut Net, sheets: &[Rc<Stylesheet>], style
     }
     wanted.sort_unstable();
     wanted.dedup();
+    if !fonts.patient {
+        return wanted.into_iter().for_each(|i| start(fonts, net, i));
+    }
+    settle(fonts, net, wanted);
+}
+
+/// Load faces and wait for them: what is drawn once is drawn with its fonts.
+pub fn settle(fonts: &mut Fonts, net: &mut Net, mut wanted: Vec<usize>) {
     // Try each face's sources in turn: round by round, so a page's fonts arrive together.
     let mut round = 0;
     while !wanted.is_empty() {
@@ -192,9 +379,9 @@ pub fn ensure(fonts: &mut Fonts, net: &mut Net, sheets: &[Rc<Stylesheet>], style
             true
         });
         let mut got: Vec<(String, Option<Vec<u8>>)> = Vec::new();
-        let (web, near): (Vec<_>, Vec<_>) = remote.into_iter().map(|(_, u)| u).filter(|u| u.scheme() == "data" && !crate::csp::any() || crate::csp::font(u)).partition(|u| matches!(u.scheme(), "http" | "https"));
+        let (web, near): (Vec<_>, Vec<_>) = remote.into_iter().map(|(_, u)| u).filter(allowed).partition(|u| matches!(u.scheme(), "http" | "https"));
         for u in near {
-            got.push((u.to_string(), net.fetch_for("font", &u).ok().and_then(|r| unpack(r.bytes))));
+            got.push((u.to_string(), fetch(net, &u)));
         }
         if !web.is_empty() {
             let queue = std::sync::Mutex::new(web.into_iter());
@@ -207,13 +394,7 @@ pub fn ensure(fonts: &mut Fonts, net: &mut Net, sheets: &[Rc<Stylesheet>], style
                         let mut net = Net { page: page.clone(), again, client, patience: Some(std::time::Duration::from_secs(4)), ..Net::default() };
                         loop {
                             let Some(u) = queue.lock().unwrap().next() else { break };
-                            let t = std::time::Instant::now();
-                            let file = net.fetch_for("font", &u).ok().filter(|r| r.status == 200);
-                            let fetched = t.elapsed().as_millis();
-                            let data = file.and_then(|r| unpack(r.bytes));
-                            if std::env::var_os("BROWSER_TRACE").is_some() {
-                                eprintln!("[trace] font: {fetched} ms to fetch, {} ms to unpack: {u}", t.elapsed().as_millis() - fetched);
-                            }
+                            let data = fetch(&mut net, &u);
                             done.lock().unwrap().push((u.to_string(), data));
                         }
                     });
@@ -279,14 +460,25 @@ mod tests {
     }
 
     #[test]
+    fn a_face_says_what_is_shown_while_it_is_awaited() {
+        let of = |css: &str| rule(&format!("font-family: f; src: url(f.woff2); {css}")).unwrap().display;
+        assert_eq!(of(""), Display::Auto);
+        for (word, d) in Display::NAMES {
+            assert_eq!((of(&format!("font-display: {word}")), d.name()), (d, word));
+        }
+        assert_eq!(of("font-display: SWAP"), Display::Swap);
+        assert_eq!(of("font-display: swap; font-display: nonsense"), Display::Swap, "what is not understood changes nothing");
+    }
+
+    #[test]
     fn a_face_names_its_family_and_where_its_files_are() {
         let r = rule("font-family: \"Fira Sans\"; src: url(a.woff2) format(\"woff2\"), url(a.woff) format(\"woff\"), url(a.ttf) format(\"truetype\"), url(a.otf) format(opentype)").unwrap();
         assert_eq!(r.family, "fira sans");
         assert_eq!(r.sources, ["a.woff2", "a.woff", "a.ttf", "a.otf"].map(|u| Source::Url(u.into())));
         assert_eq!(rule("font-family: Fira   Sans; src: url(a.ttf)").unwrap().family, "fira sans");
         // Kinds of file that cannot be read are passed over, so that the next is tried.
-        let r = rule("font-family: f; src: url(a.eot) format('embedded-opentype'), url(a.svg) format(svg), url(v.woff2) format('woff2-variations'), url(c.woff2) format(woff2) tech(color-COLRv1), url(t.woff2) format(woff2) tech(variations), local(Some Font), local('Other')").unwrap();
-        assert_eq!(r.sources, [Source::Url("v.woff2".into()), Source::Url("t.woff2".into()), Source::Local("some font".into()), Source::Local("other".into())]);
+        let r = rule("font-family: f; src: url(a.eot) format('embedded-opentype'), url(a.svg) format(svg), url(v.woff2) format('woff2-variations'), url(c.woff2) format(woff2) tech(color-COLRv1), url(s.woff2) tech(color-SVG), url(t.woff2) format(woff2) tech(variations), local(Some Font), local('Other')").unwrap();
+        assert_eq!(r.sources, [Source::Url("v.woff2".into()), Source::Url("c.woff2".into()), Source::Url("t.woff2".into()), Source::Local("some font".into()), Source::Local("other".into())]);
         // The last src is the one that counts.
         assert_eq!(rule("font-family: f; src: url(old.ttf); src: url(new.ttf)").unwrap().sources, [Source::Url("new.ttf".into())]);
         // Without a family or without a usable file there is no face.

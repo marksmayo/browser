@@ -654,6 +654,190 @@ const FORM: &str = "<!DOCTYPE html><style>#h{color:rgb(1,1,1)} #w:hover #h{color
     <button name=go value=1 id=b>Go</button></form><details id=d><summary id=su>more</summary><p id=in>inside</p></details><a href='#h' id=a>up</a>";
 
 #[test]
+fn an_emoji_of_several_characters_is_passed_and_deleted_whole() {
+    let mut p = Hands::on("<!DOCTYPE html><input id=q>");
+    let value = |p: &Hands| crate::forms::value(&p.page.dom, p.id("q"));
+    p.click("q");
+    let (family, flag) = ("\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F466}", "\u{1F1F3}\u{1F1FF}");
+    p.type_in(&format!("a{family}{flag}b"));
+    p.key("ArrowLeft", 0);
+    p.key("ArrowLeft", 0);
+    p.type_in("x");
+    assert_eq!(value(&p), format!("a{family}x{flag}b"));
+    p.key("Delete", 0);
+    p.key("Backspace", 0);
+    assert_eq!(value(&p), format!("a{family}b"));
+    p.key("Backspace", 0);
+    assert_eq!(value(&p), "ab");
+    p.key("ArrowLeft", 0);
+    p.type_in(flag);
+    p.key("ArrowLeft", crate::interact::SHIFT);
+    p.type_in("-");
+    assert_eq!(value(&p), "-ab", "and picked whole");
+}
+
+/// A font in which every letter of "ab" is as wide as the text is high, or twice.
+fn wide_font(wide: u16) -> Vec<u8> {
+    crate::fontkit::font(&['a', 'b', ' '], 0, |_| wide, &[])
+}
+
+/// A server that has a page, and fonts, which it keeps back until it is told to let go.
+fn keeps(html: &str) -> (Url, std::sync::Arc<std::sync::atomic::AtomicBool>) {
+    use std::io::{Read, Write};
+    let go = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = Url::parse(&format!("http://127.0.0.1:{}/", listener.local_addr().unwrap().port())).unwrap();
+    let (gate, html) = (go.clone(), html.to_string());
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let (Ok(mut stream), gate, html) = (stream, gate.clone(), html.clone()) else { return };
+            std::thread::spawn(move || {
+                let mut buf = [0u8; 4096];
+                let n = stream.read(&mut buf).unwrap_or(0);
+                if buf.starts_with(b"GET / ") {
+                    let _ = write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{html}", html.len());
+                    return;
+                }
+                while !gate.load(std::sync::atomic::Ordering::SeqCst) {
+                    std::thread::sleep(std::time::Duration::from_millis(5));
+                }
+                let body = if String::from_utf8_lossy(&buf[..n]).contains("lost") { Vec::new() } else { wide_font(2000) };
+                let _ = write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: font/ttf\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len());
+                let _ = stream.write_all(&body);
+            });
+        }
+    });
+    (url, go)
+}
+
+/// A page of such a server whose text shows before its fonts have come.
+fn held(html: &str) -> (Hands, std::sync::Arc<std::sync::atomic::AtomicBool>) {
+    let (url, go) = keeps(html);
+    let (net, mut fonts) = (crate::net::Net::default(), crate::font::Fonts::new());
+    fonts.patient = false;
+    let mut p = Hands { page: Page::build(&url, html, &mut crate::net::Net::default(), &mut fonts, 800.0, 600.0, true), net, fonts };
+    p.width("t");
+    (p, go)
+}
+
+impl Hands {
+    fn width(&mut self, id: &str) -> f32 {
+        self.page.layout(&mut self.net, &mut self.fonts, 800.0, 600.0);
+        let [r, _] = crate::layout::rect_of(self.page.root.as_ref().unwrap(), &self.page.dom, self.id(id)).unwrap();
+        r.2 - r.0
+    }
+    /// Is any of the text of these families kept back?
+    fn unseen(&mut self, family: &str) -> bool {
+        let s = self.fonts.resolve(&[family.to_string(), "stand-in".to_string()], 400, false);
+        self.fonts.hidden(s)
+    }
+    /// Let the page go on until this holds, or for a long time.
+    fn until(&mut self, done: impl Fn(&mut Hands) -> bool) -> bool {
+        let start = std::time::Instant::now();
+        while start.elapsed().as_secs() < 20 {
+            self.page.pump(&mut self.net, &mut self.fonts, 0.0, 800.0, 600.0);
+            if done(self) {
+                return true;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        false
+    }
+}
+
+fn face(family: &str, src: &str, more: &str) -> String {
+    format!("@font-face {{ font-family: {family}; src: url({src}); {more} }}")
+}
+
+fn as_data(font: &[u8]) -> String {
+    format!("data:font/ttf;base64,{}", crate::socket::base64(font))
+}
+
+#[test]
+fn text_shows_as_font_display_has_it_while_its_font_is_awaited() {
+    let html = |display: &str| {
+        format!("<!DOCTYPE html><style>{}{} span {{ font: 10px web, stand-in }}</style><span id=t>ab</span><script></script>", face("stand-in", &as_data(&wide_font(1000)), ""), face("web", "web.ttf", &format!("font-display: {display}")))
+    };
+    for (display, unseen) in [("block", true), ("auto", true), ("swap", false)] {
+        let (mut p, go) = held(&html(display));
+        assert_eq!((p.width("t"), p.unseen("web")), (20.0, unseen), "{display}: laid out in the other font, and seen or not");
+        go.store(true, std::sync::atomic::Ordering::SeqCst);
+        assert!(p.until(|p| p.width("t") == 40.0), "{display}: laid out again when it has come");
+        assert!(!p.unseen("web"));
+    }
+    // One that is not needed much is not waited for long, and is not used when it comes late.
+    let (mut p, go) = held(&html("optional"));
+    assert!(p.until(|p| !p.unseen("web")), "seen after a moment");
+    std::thread::sleep(std::time::Duration::from_millis(120));
+    go.store(true, std::sync::atomic::Ordering::SeqCst);
+    assert!(p.until(|p| p.eval("[...document.fonts][1].status") == "loaded"), "{} {:?}", p.eval("[...document.fonts].map(x => x.family + x.status)"), p.fonts.stages());
+    assert_eq!(p.width("t"), 20.0);
+    // One that cannot be had leaves the other, which is seen.
+    let (mut p, go) = held(&html("block").replace("web.ttf", "lost.ttf"));
+    assert!(p.unseen("web"));
+    go.store(true, std::sync::atomic::Ordering::SeqCst);
+    assert!(p.until(|p| !p.unseen("web")));
+    assert_eq!(p.width("t"), 20.0);
+}
+
+#[test]
+fn a_tab_shows_a_page_without_scripts_again_when_its_font_has_come() {
+    use crate::tabhost::{Cmd, Note};
+    let html = format!("<!DOCTYPE html><style>{}{} body {{ margin: 0; font: 10px web, stand-in; color: #f00 }}</style>ab", face("stand-in", &as_data(&wide_font(1000)), ""), face("web", "/web.ttf", "font-display: swap"));
+    let (url, go) = keeps(&html);
+    let tab = crate::tabhost::spawn(|| ());
+    tab.send(Cmd::View { scroll: 0.0, vw: 200.0, vh: 100.0, scale: 1.0 });
+    tab.send(Cmd::Load { id: 1, url, push: false, start_page: None, live: true });
+    let widest = |most: usize| loop {
+        match tab.rx.recv_timeout(std::time::Duration::from_secs(30)).expect("a frame") {
+            Note::Frame(f) => {
+                let row = |y: usize| f.px[y * f.w..][..f.w].iter().filter(|&&p| p & 0xFF_FFFF == 0xFF_0000).count();
+                let w = (0..f.h).map(row).max().unwrap_or(0);
+                if w > most {
+                    return w;
+                }
+            }
+            _ => {}
+        }
+    };
+    let first = widest(0);
+    assert!((16..=20).contains(&first), "{first}");
+    go.store(true, std::sync::atomic::Ordering::SeqCst);
+    let then = widest(first);
+    assert!((36..=40).contains(&then), "{then}");
+}
+
+#[test]
+fn scripts_are_told_when_fonts_are_loading_and_when_they_have_loaded() {
+    let html = format!("<!DOCTYPE html><title>-</title><style>{}{} span {{ font: 10px web, stand-in }}</style><span id=t>ab</span><script>\
+        const log = [], f = document.fonts; f.onloading = e => log.push('loading ' + e.fontfaces.length); f.addEventListener('loadingdone', e => log.push('done ' + e.fontfaces[0].family));\
+        f.ready.then(x => log.push('ready ' + (x === f) + f.status + document.getElementById('t').offsetWidth))</script>", face("stand-in", &as_data(&wide_font(1000)), ""), face("web", "web.ttf", "font-display: swap"));
+    let (mut p, go) = held(&html);
+    assert!(p.until(|p| p.eval("log") == "loading 1"), "{}", p.eval("log"));
+    assert_eq!(p.eval("[f.status, [...f].map(x => x.family + ':' + x.status + ':' + x.display), f.check('10px web', 'a'), f.check('10px stand-in')]"), "loading,stand-in:loaded:auto,web:loading:swap,false,true");
+    go.store(true, std::sync::atomic::Ordering::SeqCst);
+    assert!(p.until(|p| p.eval("log.length") == "3"), "{}", p.eval("log"));
+    assert_eq!(p.eval("log.slice().sort()"), "done web,loading 1,ready trueloaded40");
+}
+
+#[test]
+fn scripts_make_fonts_of_their_own() {
+    let html = format!("<!DOCTYPE html><title>-</title><style>{} span {{ font: 10px mine, stand-in }}</style><span id=t>ab</span><script>(async () => {{\
+        const log = [], say = (...x) => log.push(x.join(' ')), w = () => document.getElementById('t').getBoundingClientRect().width;\
+        const a = new FontFace('mine', 'url({})', {{ display: 'swap', weight: '400' }});\
+        say(a.family, a.display, a.weight, a.status, w(), document.fonts.size, document.fonts.has(a));\
+        a.display = 'block'; say(a.display); document.fonts.add(a); say(document.fonts.size, document.fonts.has(a));\
+        const got = await a.load(); say(got === a, a.status, w(), document.fonts.check('10px mine'));\
+        say(document.fonts.delete(a), document.fonts.delete(a), w());\
+        const bytes = Uint8Array.from(atob('{}'), c => c.charCodeAt(0)), b = new FontFace('mine', bytes.buffer); say(b.status); document.fonts.add(b); say(w());\
+        await new FontFace('x', 'nonsense').load().catch(e => say(e.name)); await new FontFace('x', new ArrayBuffer(8)).loaded.catch(e => say(e.name));\
+        await new FontFace('x', 'url(data:font/ttf;base64,AAAA)').load().catch(e => say(e.name));\
+        const of = await document.fonts.load('10px stand-in'); say(of.length, of[0].status); await document.fonts.load('nonsense').catch(e => say(e.name));\
+        document.title = log.join('\\n') }})()</script>", face("stand-in", &as_data(&wide_font(1000)), "font-display: optional"), as_data(&wide_font(2000)), crate::socket::base64(&wide_font(3000)));
+    page_says(&html, "mine swap 400 unloaded 20 1 false\nblock\n2 true\ntrue loaded 40 true\ntrue false 20\nloaded\n60\nSyntaxError\nSyntaxError\nNetworkError\n1 loaded\nSyntaxError");
+}
+
+#[test]
 fn a_page_without_scripts_takes_input() {
     let mut p = Hands::on(FORM);
     assert!(!p.page.is_live());

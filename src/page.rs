@@ -428,7 +428,17 @@ impl Page {
     /// next timer.
     pub fn pump(&mut self, net: &mut Net, fonts: &mut Fonts, scroll: f32, vw: f32, vh: f32) -> (bool, Option<std::time::Duration>) {
         self.far_news();
-        let Some(js) = self.js.as_mut().filter(|_| self.lives) else { return (false, None) };
+        let (came, seen) = crate::webfont::news(fonts);
+        self.repaint |= seen;
+        if came {
+            self.root = None;
+            self.frames_stale = true;
+            if let Some(js) = &mut self.js {
+                js.relayout();
+            }
+        }
+        let soon = fonts.next_change();
+        let Some(js) = self.js.as_mut().filter(|_| self.lives) else { return (came, soon) };
         let told = self.told;
         self.told = (scroll, vw, vh);
         self.view = self.told;
@@ -453,7 +463,8 @@ impl Page {
             }
             self.ui_changed(&ui);
         }
-        (dirty, next.map(|d| std::time::Duration::from_secs_f64(d / 1000.0)))
+        let next = next.map(|d| std::time::Duration::from_secs_f64(d / 1000.0));
+        (dirty || came, next.into_iter().chain(soon).min())
     }
 
     /// Deliver an input event ("click", "mousedown", "keydown", ...) to scripts. `at` is a point in

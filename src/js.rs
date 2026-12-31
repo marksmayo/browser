@@ -357,6 +357,79 @@ impl Host {
         was
     }
 
+    /// What scripts ask of the page's web fonts. 0: list them, once the page has been laid out;
+    /// 1: read the descriptors in `text`; 2: load the face they describe, 3: add it to the page's,
+    /// 4: take it away; 5: which faces text (`more`) in the font `text` is set in; 6: load one of the list.
+    fn web_fonts(&mut self, what: u32, text: &str, more: &str) -> Option<String> {
+        use crate::webfont::{FontRule, Source, Stage};
+        let stage = |s: Stage| s as u8;
+        let at = self.base.clone();
+        let rule = || -> Option<FontRule> {
+            let mut r = crate::webfont::parse_rule(&crate::css::tokenize(text))?;
+            for src in &mut r.sources {
+                if let Source::Url(u) = src {
+                    if !u.starts_with("bytes:") {
+                        *u = at.join(u).ok()?.to_string();
+                    }
+                }
+            }
+            Some(r)
+        };
+        match what {
+            0 => {
+                let html = self.dom.find_tag("html")?;
+                self.rect_of(html);
+                let list: Vec<String> = self.fonts().stages().iter().map(|(r, s)| format!("{}\t{}\t{}\t{}\t{}\t{}", r.family, r.weights(), if r.italic { "italic" } else { "normal" }, r.display.name(), r.range(), stage(*s))).collect();
+                Some(list.join("\n"))
+            }
+            1 => rule().map(|r| format!("{}\t{}\t{}\t{}\t{}\t0", r.family, r.weights(), if r.italic { "italic" } else { "normal" }, r.display.name(), r.range())),
+            2 => {
+                let r = rule()?;
+                // SAFETY: the pointers are set by `Js::enter`, which holds the unique borrow for the whole call.
+                let (fonts, net) = unsafe { (&mut *self.fonts, &mut *self.net) };
+                Some(stage(crate::webfont::load(fonts, net, r)).to_string())
+            }
+            3 | 4 => {
+                let r = rule()?;
+                let fonts = self.fonts();
+                if what == 3 {
+                    fonts.added.push(r);
+                } else if let Some(i) = fonts.added.iter().position(|f| *f == r) {
+                    fonts.added.remove(i);
+                }
+                self.layouts.clear();
+                (self.dirty, self.outer) = (true, true);
+                Some(String::new())
+            }
+            6 => {
+                let i: usize = text.parse().ok()?;
+                // SAFETY: the pointers are set by `Js::enter`, which holds the unique borrow for the whole call.
+                let (fonts, net) = unsafe { (&mut *self.fonts, &mut *self.net) };
+                if i < fonts.stages().len() {
+                    if fonts.patient { crate::webfont::settle(fonts, net, vec![i]) } else { crate::webfont::start(fonts, net, i) }
+                }
+                Some(String::new())
+            }
+            _ => {
+                let mut found = Vec::new();
+                if !crate::css::parse_declaration("font", &crate::css::tokenize(text), &mut found) {
+                    return None;
+                }
+                let (mut families, mut weight, mut italic) = (Vec::new(), 400, false);
+                for (_, v) in found {
+                    match v {
+                        crate::css::Val::Families(f) => families = f.to_vec(),
+                        crate::css::Val::FontWeight(crate::css::FontWeight::Abs(w)) => weight = w,
+                        crate::css::Val::Bool(b) => italic = b,
+                        _ => {}
+                    }
+                }
+                let list = self.fonts().web_for(&families, weight, italic, more);
+                Some(list.iter().map(|i| i.to_string()).collect::<Vec<_>>().join(" "))
+            }
+        }
+    }
+
     fn net(&mut self) -> &mut Net {
         // SAFETY: the pointer is set by `Js::enter`, which holds the unique borrow for the whole call.
         unsafe { &mut *self.net }
@@ -2526,6 +2599,24 @@ fn natives() -> Vec<(&'static str, NativeFn)> {
         crate::canvas::draw(key as u64, Rc::new(img), &[0.0, 0.0]);
         Ok(array([Value::from(w as f64), Value::from(h as f64)], ctx))
     }));
+    // __fonts(what, text, more): the page's web fonts, for `FontFace` and `document.fonts`
+    v.push(("__fonts", |ctx, _, a| {
+        let (what, text, more) = (number(a, 0, ctx)? as u32, str_arg(a, 1, ctx)?, str_arg(a, 2, ctx)?);
+        let got = host(|h| h.web_fonts(what, &text, &more));
+        Ok(got.map_or(NULL, |t| s(&t, ctx)))
+    }));
+    // __fontData(buffer, from, length) -> an address the bytes of a font go by, or null if they are none
+    v.push(("__fontData", |ctx, _, a| {
+        let bytes = part(a, ctx)?.unwrap_or_default();
+        let got = host(|h| {
+            let fonts = h.fonts();
+            fonts.given += 1;
+            let name = format!("bytes:{}", fonts.given);
+            fonts.remember(name.clone(), crate::webfont::unpack(bytes));
+            (fonts.web_known(&name) == Some(true)).then_some(name)
+        });
+        Ok(got.map_or(NULL, |t| s(&t, ctx)))
+    }));
     // __settleImages(): wait for every image asked for
     v.push(("__settleImages", |_, _, _| {
         crate::loads::settle_images();
@@ -2864,6 +2955,11 @@ impl Js {
             self.history_go = state.history_go;
         }
         (out, state.dirty)
+    }
+
+    /// Fonts have come: what is asked of the layout is worked out again.
+    pub fn relayout(&mut self) {
+        self.kept.layouts.clear();
     }
 
     /// The page's pictures have come in, or are others than before.

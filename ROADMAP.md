@@ -25,11 +25,11 @@ Chrome in every page.
 |---|---:|---:|---:|---:|---:|---:|
 | 1. Targets | 2 | 2 | 0 | 0 | 0 | 1 |
 | 2. Extensions | 11 | 1 | 5 | 5 | 0 | 18 |
-| 3. Engine | 65 | 7 | 26 | 21 | 11 | 170 |
+| 3. Engine | 65 | 8 | 25 | 21 | 11 | 169.5 |
 | 4. Browser features | 25 | 4 | 9 | 8 | 4 | 63 |
 | 5. Benchmarks | 6 | 3 | 3 | 0 | 0 | 4.5 |
 | 6. Housekeeping | 4 | 1 | 3 | 0 | 0 | 3.5 |
-| **All** | **113** | **18** | **46** | **34** | **15** | **260** |
+| **All** | **113** | **19** | **45** | **34** | **15** | **259.5** |
 
 **Sizes** are working time for one coding agent, with its tests, builds and fixes:
 
@@ -196,13 +196,16 @@ Done:
 Done: find in page (`Ctrl+F`: every place is marked, whatever its case and across elements and line
 ends; `Enter` and `Shift+Enter` go from one to the next); picking text out of the page with the mouse (a
 drag, two presses for a word, three for a paragraph, Shift to pick up to a press, `Ctrl+A` for all) and
-copying it with `Ctrl+C`.
+copying it with `Ctrl+C`. Colour fonts (COLR 0 and 1, CBDT and `sbix`: `src/colour.rs`) in pages, drawings and on
+canvases, with an emoji of several characters as one for the caret and for deleting; the features of fonts
+(`font-feature-settings`, `font-variant-*`, `font-kerning`: `src/look.rs`, `src/shape.rs`), kerning and common
+ligatures among them; `font-display`, `FontFace` and `document.fonts`.
 
 | # | Task | Size |
 |---|---|:---:|
-| 3.38 | Colour fonts (emoji are drawn in one colour). *Under way* | M |
-| 3.39 | `font-feature-settings`. *Under way* | M |
-| 3.40 | `font-display`. *Under way* | S |
+| 3.68 | Fonts: `font-palette`, SVG glyphs, `@font-feature-values`, `font-synthesis`, all families installed on Windows by name, a face named like a generic family | M |
+| 3.69 | `opacity` and `background-clip: text` on inline boxes; `document.write` before `<body>` | S |
+| 3.70 | Emoji and features of fonts checked on a Mac and on Linux with their own fonts | S |
 | 3.41 | Shaping for complex scripts | XL |
 | 3.42 | Bidirectional text, and logical properties that follow `direction` (blocks, lines and items do) | L |
 | 3.43 | Hyphenation; justification quality | M |

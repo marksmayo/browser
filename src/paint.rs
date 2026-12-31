@@ -184,18 +184,28 @@ impl Canvas {
     }
 
     pub fn text(&mut self, fonts: &mut Fonts, font: usize, size: f32, x: f32, baseline: f32, text: &str, c: Color, letter_spacing: f32) {
+        self.write(fonts, font, size, (x, baseline), text, c, letter_spacing, false);
+    }
+
+    /// Draw a line of text. `flat`: glyphs in colours of their own are drawn in that of the text, like the others.
+    #[allow(clippy::too_many_arguments)]
+    fn write(&mut self, fonts: &mut Fonts, font: usize, size: f32, (x, baseline): (f32, f32), text: &str, c: Color, letter_spacing: f32, flat: bool) {
         let (size, x, baseline, letter_spacing) = (size * self.scale, x * self.scale, baseline * self.scale, letter_spacing * self.scale);
         let mut pen = x;
         let by = baseline.round() as i32;
-        if by < self.clip.1 - size as i32 * 2 || by > self.clip.3 + size as i32 * 2 {
+        if fonts.hidden(font) || by < self.clip.1 - size as i32 * 2 || by > self.clip.3 + size as i32 * 2 {
             return;
         }
-        for ch in text.chars() {
-            let adv = fonts.advance(font, size, ch) + letter_spacing;
-            if ch != ' ' && ch != '\u{A0}' && pen + adv + size >= self.clip.0 as f32 && pen - size < self.clip.2 as f32 {
-                let g = fonts.glyph(font, size, ch);
-                let gx = pen.round() as i32 + g.left;
-                let gy = by + g.top;
+        let mut steps = std::mem::take(&mut fonts.line);
+        fonts.steps(font, text, &mut steps);
+        for (i, s) in steps.iter().enumerate() {
+            // The space between letters comes after all that belongs to one.
+            let adv = s.adv * size + if steps.get(i + 1).is_none_or(|n| n.chars > 0) { letter_spacing } else { 0.0 };
+            if !s.space && pen + adv + size >= self.clip.0 as f32 && pen - size < self.clip.2 as f32 {
+                let g = fonts.glyph_of(s, size, c);
+                let by_steps = s.moved(size);
+                let gx = (pen + by_steps.0).round() as i32 + g.left;
+                let gy = by + by_steps.1.round() as i32 + g.top;
                 for row in 0..g.h as i32 {
                     let y = gy + row;
                     if y < self.clip.1 || y >= self.clip.3 {
@@ -206,9 +216,19 @@ impl Canvas {
                     if x0 >= x1 {
                         continue;
                     }
-                    let src = &g.cov[row as usize * g.w + (x0 - gx) as usize..row as usize * g.w + (x1 - gx) as usize];
+                    let part = row as usize * g.w + (x0 - gx) as usize..row as usize * g.w + (x1 - gx) as usize;
                     let dst = &mut self.px[y as usize * self.w + x0 as usize..y as usize * self.w + x1 as usize];
-                    for (d, &s) in dst.iter_mut().zip(src) {
+                    if !g.px.is_empty() && !flat {
+                        // In its own colours, as see-through as the text is.
+                        for (d, &p) in dst.iter_mut().zip(&g.px[part]) {
+                            let a = (p >> 24) * c.a as u32;
+                            if a != 0 {
+                                *d = blend(*d, Color { r: (p >> 16) as u8, g: (p >> 8) as u8, b: p as u8, a: 255 }, (a + 127) / 255);
+                            }
+                        }
+                        continue;
+                    }
+                    for (d, &s) in dst.iter_mut().zip(&g.cov[part]) {
                         if s != 0 {
                             *d = blend(*d, c, (s as u32 * c.a as u32 + 127) / 255);
                         }
@@ -217,6 +237,7 @@ impl Canvas {
             }
             pen += adv;
         }
+        fonts.line = steps;
     }
 
     /// Draw `img` scaled into the destination rectangle, tiled across `area` if requested.
@@ -1144,7 +1165,7 @@ impl<'a> Painter<'a> {
         if let Some(m) = &b.marker {
             if let Some(baseline) = first_baseline(b) {
                 let ms = b.marker_style.as_deref().unwrap_or(st);
-                let font = self.fonts.resolve(&ms.font_family, ms.font_weight, ms.italic);
+                let font = self.fonts.resolve_as(&ms.font_family, ms.font_weight, ms.italic, &ms.look, false);
                 let w = self.fonts.measure(font, ms.font_size, m);
                 let gap = st.font_size * 0.4;
                 self.canvas.text(self.fonts, font, ms.font_size, b.x + self.ox - w - gap, baseline + self.oy, m, ms.color, 0.0);
@@ -1288,7 +1309,7 @@ impl<'a> Painter<'a> {
         let st = &f.style;
         let baseline = f.y + (self.fonts.face(font).ascent * st.font_size).round();
         let color = one.unwrap_or(if self.stencil { Color::BLACK } else { st.color });
-        self.canvas.text(self.fonts, font, st.font_size, f.x + self.ox, baseline + self.oy, text, color, st.letter_spacing);
+        self.canvas.write(self.fonts, font, st.font_size, (f.x + self.ox, baseline + self.oy), text, color, st.letter_spacing, one.is_some() || self.stencil);
         if st.text_decoration == 0 {
             return;
         }
@@ -2360,5 +2381,33 @@ mod tests {
         let soft = shot("<body style='margin:0;font:40px monospace;color:transparent;text-shadow:0 100px 12px #f00'>MMMM");
         assert!(!has(&soft, red));
         assert!((100..160).any(|y| { let p = soft.px(50, y); p.0 == 255 && p.1 < 230 }));
+    }
+
+    /// A page's text in a font whose A is a red square with the colour of the text on its left, and whose B is plain.
+    fn coloured(css: &str, body: &str) -> Shot {
+        use crate::fontkit::{colr0, cpal, font};
+        let data = font(&['A', 'B', ' '], 1, |g| if g == 4 { 500 } else { 1000 }, &[(b"CPAL", cpal(&[[255, 0, 0, 255]])), (b"COLR", colr0(1, &[(1, 0), (4, 0xFFFF)]))]);
+        shot(&format!("<style>@font-face {{ font-family: made; src: url(data:font/ttf;base64,{}) }} body {{ margin: 0; font: 40px/40px made; color: #00f }} {css}</style>{body}", crate::socket::base64(&data)))
+    }
+
+    #[test]
+    fn letters_in_colour_keep_it_where_the_text_is_not_only_a_shape() {
+        // Upwards from 4 to 32, from 2 to 38; the left part is to 18.
+        let s = coloured("", "<div>AB</div>");
+        s.is(&[(10, 20, BLUE), (30, 20, RED), (60, 20, BLUE), (1, 20, WHITE)]);
+        // As see-through as the text is, and not there at all if that is.
+        let s = coloured("div { color: rgb(0 0 255 / 0.5) }", "<div>A</div>");
+        s.near(2, &[(10, 20, (127, 127, 255)), (30, 20, (255, 127, 127))]);
+        coloured("div { color: transparent }", "<div>A</div>").is(&[(10, 20, WHITE), (30, 20, WHITE)]);
+        // A shadow is all of one colour, and so is what shows of a background.
+        let s = coloured("div { text-shadow: 0 50px #0f0 }", "<div>A</div>");
+        s.is(&[(30, 20, RED), (10, 70, LIME), (30, 70, LIME)]);
+        let s = coloured("div { background: #0f0; background-clip: text; color: transparent }", "<div>A</div>");
+        s.is(&[(10, 20, LIME), (30, 20, LIME), (1, 20, WHITE)]);
+        // In a drawing and on a canvas they are the same, whether filled or stroked.
+        let s = coloured("", "<svg width=100 height=100 style='display: block'><text x=0 y=32 fill=blue>A</text><text x=50 y=32 fill=none stroke=lime>A</text></svg>");
+        s.near(2, &[(30, 20, RED), (80, 20, RED)]);
+        let s = coloured("", "<canvas id=c width=100 height=100 style='display: block'></canvas><p style='position: absolute; top: 200px'>A</p><script>document.body.offsetWidth; const x = c.getContext('2d'); x.font = '40px made'; x.fillStyle = 'blue'; x.fillText('A', 0, 32)</script>");
+        s.near(2, &[(10, 20, BLUE), (30, 20, RED)]);
     }
 }
