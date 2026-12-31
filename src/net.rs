@@ -538,6 +538,15 @@ fn allow(mut r: Resource, origin: &str, credentials: bool) -> Result<Resource, S
     Ok(r)
 }
 
+/// A byte of windows-1252, which is what pages mean by "iso-8859-1" too: Latin-1 but for 0x80 to
+/// 0x9F, where it has punctuation and letters instead of controls.
+fn windows_1252(b: u8) -> char {
+    match b {
+        0x80..=0x9F => crate::html::WIN1252[(b - 0x80) as usize],
+        _ => b as char,
+    }
+}
+
 /// Decode bytes to text, honouring a BOM or declared legacy single-byte charset.
 pub fn decode_text(bytes: &[u8], content_type: &str) -> String {
     if bytes.starts_with(&[0xEF, 0xBB, 0xBF]) {
@@ -547,9 +556,7 @@ pub fn decode_text(bytes: &[u8], content_type: &str) -> String {
     let declared_latin = |s: &str| s.contains("iso-8859-1") || s.contains("windows-1252") || s.contains("latin1") || s.contains("us-ascii");
     match std::str::from_utf8(bytes) {
         Ok(s) => s.to_string(),
-        Err(_) if declared_latin(content_type) || declared_latin(&head) || !content_type.contains("utf-8") => {
-            bytes.iter().map(|&b| b as char).collect()
-        }
+        Err(_) if declared_latin(content_type) || declared_latin(&head) || !content_type.contains("utf-8") => bytes.iter().map(|&b| windows_1252(b)).collect(),
         Err(_) => String::from_utf8_lossy(bytes).into_owned(),
     }
 }
@@ -562,3 +569,353 @@ pub const USER_AGENT: &str = if cfg!(windows) {
 } else {
     "Mozilla/5.0 (X11; Linux x86_64) Gliss/0.1 Swish/0.1"
 };
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Write;
+
+    /// A server that answers each request, given whole as text, with the bytes of a response.
+    fn serve(answer: fn(&str) -> Vec<u8>) -> Url {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let Ok(mut stream) = stream else { return };
+                std::thread::spawn(move || {
+                    let (mut all, mut buf) = (Vec::new(), [0u8; 4096]);
+                    loop {
+                        let text = String::from_utf8_lossy(&all).to_string();
+                        if let Some(end) = text.find("\r\n\r\n") {
+                            let length = text.lines().find_map(|l| l.to_ascii_lowercase().strip_prefix("content-length: ").and_then(|n| n.trim().parse::<usize>().ok())).unwrap_or(0);
+                            if all.len() >= end + 4 + length {
+                                break;
+                            }
+                        }
+                        match stream.read(&mut buf) {
+                            Ok(n) if n > 0 => all.extend_from_slice(&buf[..n]),
+                            _ => return,
+                        }
+                    }
+                    let _ = stream.write_all(&answer(&String::from_utf8_lossy(&all)));
+                });
+            }
+        });
+        Url::parse(&format!("http://127.0.0.1:{port}/")).unwrap()
+    }
+
+    fn reply(status: &str, headers: &str, body: &[u8]) -> Vec<u8> {
+        let mut out = format!("HTTP/1.1 {status}\r\n{headers}Content-Length: {}\r\nConnection: close\r\n\r\n", body.len()).into_bytes();
+        out.extend_from_slice(body);
+        out
+    }
+
+    fn path(request: &str) -> &str {
+        request.split(' ').nth(1).unwrap_or("/")
+    }
+
+    fn sent<'a>(request: &'a str, name: &str) -> &'a str {
+        request.split("\r\n\r\n").next().unwrap().lines().skip(1).find_map(|l| l.split_once(": ").filter(|h| h.0.eq_ignore_ascii_case(name))).map_or("-", |h| h.1)
+    }
+
+    fn text(r: &Resource) -> String {
+        String::from_utf8_lossy(&r.bytes).to_string()
+    }
+
+    fn redirecting(request: &str) -> Vec<u8> {
+        let to = |status: &str, to: &str| reply(status, &format!("Location: {to}\r\n"), b"");
+        match path(request) {
+            "/301" => to("301 Moved Permanently", "/echo"),
+            "/302" => to("302 Found", "echo"),
+            "/303" => to("303 See Other", "/echo"),
+            "/307" => to("307 Temporary Redirect", "/echo"),
+            "/308" => to("308 Permanent Redirect", "/echo"),
+            "/own" => to("302 Found", "/echo#own"),
+            "/round" => to("302 Found", "/round"),
+            "/away" => to("302 Found", "data:text/html,away"),
+            "/nowhere" => reply("302 Found", "", b"stay"),
+            "/300" => reply("300 Multiple Choices", "Location: /echo\r\n", b"choose"),
+            _ => reply("200 OK", "Content-Type: text/plain\r\n", format!("{} {} [{}]", request.split(' ').next().unwrap(), sent(request, "content-type"), request.split("\r\n\r\n").nth(1).unwrap_or("")).as_bytes()),
+        }
+    }
+
+    #[test]
+    fn redirects_are_followed_as_the_status_says() {
+        let at = serve(redirecting);
+        let mut net = Net::default();
+        let mut post = |p: &str| {
+            net.post = Some(("text/x-test".into(), b"a=1".to_vec()));
+            let r = net.fetch(&at.join(p).unwrap()).unwrap();
+            assert_eq!(r.url.path(), "/echo");
+            text(&r)
+        };
+        // What was posted is asked for with GET after 301, 302 and 303, and posted again after 307 and 308.
+        assert_eq!(post("/301"), "GET - []");
+        assert_eq!(post("/302"), "GET - []");
+        assert_eq!(post("/303"), "GET - []");
+        assert_eq!(post("/307"), "POST text/x-test [a=1]");
+        assert_eq!(post("/308"), "POST text/x-test [a=1]");
+        assert_eq!(post("/echo"), "POST text/x-test [a=1]");
+        // The form is sent once: the next fetch is an ordinary one.
+        assert_eq!(text(&net.fetch(&at.join("/echo").unwrap()).unwrap()), "GET - []");
+        // Other methods stay as they are but for 303.
+        let mut with = |m: &str, p: &str| text(&net.request(&at.join(p).unwrap(), m, &[("Content-Type".to_string(), "text/x-test".to_string())], Some(b"b")).unwrap());
+        assert_eq!(with("PUT", "/301"), "PUT text/x-test [b]");
+        assert_eq!(with("PUT", "/302"), "PUT text/x-test [b]");
+        assert_eq!(with("PUT", "/303"), "GET - []");
+        assert_eq!(with("DELETE", "/307"), "DELETE text/x-test [b]");
+    }
+
+    #[test]
+    fn redirects_keep_the_fragment_and_come_to_an_end() {
+        let at = serve(redirecting);
+        let mut net = Net::default();
+        let mut go = |p: &str| net.fetch(&at.join(p).unwrap());
+        assert_eq!(go("/302#part").unwrap().url.as_str(), at.join("/echo#part").unwrap().as_str());
+        assert_eq!(go("/own#part").unwrap().url.as_str(), at.join("/echo#own").unwrap().as_str());
+        assert_eq!(go("/round").err().unwrap(), "too many redirects");
+        assert!(go("/away").err().unwrap().starts_with("redirected to data:"));
+        // Without anywhere to go, or without a status that sends on, the response is the answer.
+        let r = go("/nowhere").unwrap();
+        assert_eq!((r.status, text(&r).as_str()), (302, "stay"));
+        let r = go("/300").unwrap();
+        assert_eq!((r.status, text(&r).as_str(), r.url.path()), (300, "choose", "/300"));
+    }
+
+    fn packed(request: &str) -> Vec<u8> {
+        let plain = b"plain text, plain text, plain text";
+        let gzip = |b: &[u8]| {
+            let mut e = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+            e.write_all(b).unwrap();
+            e.finish().unwrap()
+        };
+        let coded = |how: &str, b: &[u8]| reply("200 OK", &format!("Content-Encoding: {how}\r\n"), b);
+        match path(request) {
+            "/gzip" => coded("gzip", &gzip(plain)),
+            "/x-gzip" => coded("X-GZip", &gzip(plain)),
+            "/zlib" => coded("deflate", &miniz_oxide::deflate::compress_to_vec_zlib(plain, 6)),
+            "/raw" => coded("deflate", &miniz_oxide::deflate::compress_to_vec(plain, 6)),
+            "/twice" => coded("deflate, gzip", &gzip(&miniz_oxide::deflate::compress_to_vec_zlib(plain, 6))),
+            "/identity" => coded("identity", plain),
+            "/broken" => coded("gzip", plain),
+            "/empty" => coded("gzip", b""),
+            "/asked" => reply("200 OK", "", sent(request, "accept-encoding").as_bytes()),
+            _ => reply("404 Not Found", "Content-Type: Text/Plain; Charset=UTF-8\r\nX-Twice: a\r\nx-twice: b\r\n", b"none"),
+        }
+    }
+
+    #[test]
+    fn packed_bodies_are_unpacked() {
+        let at = serve(packed);
+        let mut net = Net::default();
+        let mut go = |p: &str| net.fetch(&at.join(p).unwrap());
+        for p in ["/gzip", "/x-gzip", "/zlib", "/raw", "/twice", "/identity"] {
+            assert_eq!(text(&go(p).unwrap()), "plain text, plain text, plain text", "{p}");
+        }
+        assert!(go("/broken").is_err());
+        assert_eq!(text(&go("/empty").unwrap()), "");
+        assert_eq!(text(&go("/asked").unwrap()), "gzip, deflate, br");
+        // A status that says no is still an answer, with its headers under lower-case names.
+        let r = go("/missing").unwrap();
+        assert_eq!((r.status, text(&r).as_str(), r.content_type.as_str()), (404, "none", "text/plain; charset=utf-8"));
+        assert_eq!(get_header(&r, "x-twice"), Some("a, b"));
+    }
+
+    fn telling(request: &str) -> Vec<u8> {
+        reply("200 OK", "", format!("{}|{}|{}", sent(request, "referer").replace(|c: char| c.is_ascii_digit(), ""), sent(request, "accept"), sent(request, "accept-language")).as_bytes())
+    }
+
+    #[test]
+    fn requests_say_where_they_come_from() {
+        let (at, other) = (serve(telling), serve(telling));
+        let mut net = Net::default();
+        // A page asked for by the user comes from nowhere.
+        assert_eq!(text(&net.fetch(&at).unwrap()), "-|text/html,application/xhtml+xml,application/xml;q=0.9,image/webp,*/*;q=0.8|en-US,en;q=0.9");
+        // What a page brings in from its own origin hears the page's address, without fragment or password.
+        let mut page = at.join("/dir/page?q=1#part").unwrap();
+        page.set_username("me").unwrap();
+        page.set_password(Some("secret")).unwrap();
+        net.page = Some(page);
+        assert_eq!(text(&net.fetch(&at.join("/x").unwrap()).unwrap()), "http://...:/dir/page?q=|*/*|en-US,en;q=0.9");
+        // Another origin hears only the origin.
+        assert_eq!(text(&net.fetch(&other).unwrap()), "http://...:/|*/*|en-US,en;q=0.9");
+        // And what a secure page brings in over plain HTTP hears nothing.
+        net.page = Some(Url::parse("https://localhost/secret").unwrap());
+        assert_eq!(text(&net.fetch(&at).unwrap()), "-|*/*|en-US,en;q=0.9");
+        // Headers given replace the usual ones.
+        net.page = None;
+        let own = [("accept".to_string(), "text/x-test".to_string()), ("Accept-Language".to_string(), "mi".to_string())];
+        assert_eq!(text(&net.request(&at, "GET", &own, None).unwrap()), "-|text/x-test|mi");
+    }
+
+    #[test]
+    fn addresses_that_are_not_on_the_web() {
+        let mut net = Net::default();
+        let mut get = |u: &str| net.fetch(&Url::parse(u).unwrap());
+        let r = get("about:blank").unwrap();
+        assert_eq!((r.status, r.bytes.len(), r.content_type.as_str()), (200, 0, "text/html"));
+        let data = |u: &str| {
+            let r = Net::default().fetch(&Url::parse(u).unwrap()).unwrap();
+            (r.content_type.clone(), text(&r))
+        };
+        assert_eq!(data("data:,a%20b%2Cc"), ("text/plain".to_string(), "a b,c".to_string()));
+        assert_eq!(data("data:TEXT/HTML;charset=utf-8,<p>%C3%A9</p>"), ("text/html".to_string(), "<p>\u{e9}</p>".to_string()));
+        assert_eq!(data("data:text/plain;base64,aGVsbG8sIHdvcmxk"), ("text/plain".to_string(), "hello, world".to_string()));
+        assert_eq!(data("data:;BASE64,aGk%3D"), ("text/plain".to_string(), "hi".to_string()));
+        // A percent sign that starts no escape stands for itself.
+        assert_eq!(data("data:text/plain,100%,%zz,%4"), ("text/plain".to_string(), "100%,%zz,%4".to_string()));
+        assert!(get("data:text/plain").is_err());
+        assert!(get("gopher://example.test/").err().unwrap().contains("gopher"));
+        assert!(get("blob:http://example.test/none").is_err());
+        assert!(get("file:///no/such/file/anywhere.html").is_err());
+    }
+
+    #[test]
+    fn files_are_for_pages_from_the_disk() {
+        let dir = std::env::temp_dir().join(format!("swish-net-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("a page.HTM"), "<p>hi").unwrap();
+        let url = Url::from_file_path(dir.join("a page.HTM")).unwrap();
+        let mut net = Net::default();
+        let r = net.fetch(&url).unwrap();
+        assert_eq!((text(&r).as_str(), r.content_type.as_str(), r.status), ("<p>hi", "text/html", 200));
+        net.page = Some(url.clone());
+        assert!(net.fetch(&url).is_ok());
+        net.page = Some(Url::parse("http://example.test/").unwrap());
+        assert!(net.fetch(&url).is_err());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn what_was_fetched_ahead_is_handed_out_once() {
+        let mut net = Net::default();
+        let url = Url::parse("data:text/plain,real").unwrap();
+        net.warm.insert(url.to_string(), Resource::local(b"warm".to_vec(), "text/plain".into(), &url));
+        // Not to a request that is not a GET.
+        assert_eq!(text(&net.request(&url, "POST", &[], None).unwrap()), "real");
+        assert_eq!(text(&net.fetch(&url).unwrap()), "warm");
+        assert_eq!(text(&net.fetch(&url).unwrap()), "real");
+    }
+
+    #[test]
+    fn file_names_say_what_files_are() {
+        assert_eq!(guess_type("/a/index.html"), "text/html");
+        assert_eq!(guess_type("/a/INDEX.HTM"), "text/html");
+        assert_eq!(guess_type("/a.b/style.css"), "text/css");
+        assert_eq!(guess_type("photo.JPEG"), "image/jpeg");
+        assert_eq!(guess_type("a.svg"), "image/svg+xml");
+        assert_eq!(guess_type("a.js"), "text/javascript");
+        assert_eq!(guess_type("/README"), "application/octet-stream");
+        assert_eq!(guess_type("archive.tar.gz"), "application/octet-stream");
+    }
+
+    #[test]
+    fn base64_and_percent_escapes_are_decoded() {
+        assert_eq!(base64_decode(""), b"");
+        assert_eq!(base64_decode("Zg=="), b"f");
+        assert_eq!(base64_decode("Zm8="), b"fo");
+        assert_eq!(base64_decode("Zm9v"), b"foo");
+        assert_eq!(base64_decode("Zm9vYmFy"), b"foobar");
+        // Without padding, with white space, and in the alphabet for addresses.
+        assert_eq!(base64_decode("Zm9vYg"), b"foob");
+        assert_eq!(base64_decode("Zm9v\r\n YmFy"), b"foobar");
+        assert_eq!(base64_decode("+/+/"), [0xfb, 0xff, 0xbf]);
+        assert_eq!(base64_decode("-_-_"), [0xfb, 0xff, 0xbf]);
+        assert_eq!(percent_decode("a%20b%2fc%2Fd"), b"a b/c/d");
+        assert_eq!(percent_decode("%"), b"%");
+        assert_eq!(percent_decode("%4"), b"%4");
+        assert_eq!(percent_decode("%GG%41"), b"%GGA");
+        assert_eq!(percent_decode("%ff%00"), [0xff, 0]);
+        // An escape is not looked for inside a letter of several bytes.
+        assert_eq!(percent_decode("%\u{e9}x"), "%\u{e9}x".as_bytes());
+    }
+
+    #[test]
+    fn integrity_is_checked_by_the_strongest_digest_named() {
+        // The digests of nothing at all.
+        let s256 = "sha256-47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU=";
+        let s384 = "sha384-OLBgp1GsljhM2TJ+sbHjaiH9txEUvgdDTAzHv2P24donTt6/529l+9Ua0vFImLlb";
+        let s512 = "sha512-z4PhNX7vuL3xVChQ1m2AB9Yg5AULVxXcg/SpIdNs6c5H0NE8XYXysP+DGNKHfuwvY7kxvUdBeoGlODJ6+SfaPg==";
+        for good in [s256, s384, s512] {
+            assert!(intact(good, b""), "{good}");
+            assert!(!intact(good, b"x"), "{good}");
+        }
+        assert!(intact(&s256.to_uppercase().replace("SHA256-47DEQPJ8HBSA+/TIMW+5JCEUQERKM5NMPJWZG3HSUFU=", s256), b""));
+        assert!(intact("SHA256-47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU=?opt=1", b""));
+        // Any one of several of the same kind will do.
+        assert!(intact(&format!("sha256-AAAA {s256}"), b""));
+        // A weaker digest that fits does not make up for a stronger one that does not.
+        assert!(!intact(&format!("{s256} sha512-AAAA"), b""));
+        assert!(intact(&format!("sha256-AAAA {s512}"), b""));
+        // What names no digest we know asks for nothing.
+        assert!(intact("", b"x"));
+        assert!(intact("md5-AAAA nonsense", b"x"));
+        assert!(!intact("md5-AAAA sha256-AAAA", b"x"));
+    }
+
+    #[test]
+    fn scripts_may_send_only_some_headers() {
+        for name in ["Cookie", "HOST", "Sec-Fetch-Site", "proxy-authorization", "Origin", "Referer", "Content-Length", "Transfer-Encoding", "Accept-Encoding", "Connection", "Date", "Via", "Upgrade", "TE", "DNT", "Set-Cookie", "Keep-Alive", "Expect", "Trailer", "Access-Control-Request-Method"] {
+            assert!(forbidden(name), "{name}");
+        }
+        for name in ["Accept", "Content-Type", "Authorization", "X-Requested-With", "Security", "Cache-Control", "User-Agent-X"] {
+            assert!(!forbidden(name), "{name}");
+        }
+        let h = |n: &str, v: &str| harmless(&(n.to_string(), v.to_string()));
+        assert!(h("Accept", "text/html") && h("accept-language", "en") && h("Content-Language", "en"));
+        assert!(!h("Accept", &"x".repeat(129)));
+        assert!(h("Content-Type", "text/plain") && h("content-type", "Text/Plain; charset=utf-8") && h("Content-Type", "multipart/form-data; boundary=x") && h("Content-Type", "application/x-www-form-urlencoded"));
+        assert!(!h("Content-Type", "application/json") && !h("Content-Type", "text/html"));
+        assert!(h("Range", "bytes=0-5") && !h("Range", "lines=1-2"));
+        assert!(!h("X-Custom", "1") && !h("Authorization", "Basic x"));
+    }
+
+    #[test]
+    fn other_origins_say_what_a_script_may_read() {
+        let from = |headers: &[(&str, &str)]| Resource { bytes: Vec::new(), content_type: String::new(), url: Url::parse("http://other.test/").unwrap(), status: 200, headers: headers.iter().map(|h| (h.0.to_string(), h.1.to_string())).collect() };
+        let me = "http://page.test";
+        let names = |r: Resource| r.headers.iter().map(|h| h.0.clone()).collect::<Vec<_>>().join(" ");
+        assert!(allow(from(&[]), me, false).is_err());
+        assert!(allow(from(&[("access-control-allow-origin", "http://elsewhere.test")]), me, false).is_err());
+        assert!(allow(from(&[("access-control-allow-origin", "http://page.test/")]), me, false).is_err());
+        assert!(allow(from(&[("access-control-allow-origin", "*")]), me, false).is_ok());
+        assert!(allow(from(&[("access-control-allow-origin", " http://page.test ")]), me, false).is_ok());
+        // With cookies sent, the origin must be named and the cookies agreed to.
+        assert!(allow(from(&[("access-control-allow-origin", "*"), ("access-control-allow-credentials", "true")]), me, true).is_err());
+        assert!(allow(from(&[("access-control-allow-origin", me)]), me, true).is_err());
+        assert!(allow(from(&[("access-control-allow-origin", me), ("access-control-allow-credentials", "True")]), me, true).is_err());
+        assert!(allow(from(&[("access-control-allow-origin", me), ("access-control-allow-credentials", "true")]), me, true).is_ok());
+        // Only the plainest headers are shown unless more are offered.
+        let all = [("access-control-allow-origin", "*"), ("content-type", "a"), ("cache-control", "a"), ("x-one", "1"), ("x-two", "2"), ("etag", "e"), ("last-modified", "l")];
+        assert_eq!(names(allow(from(&all), me, false).unwrap()), "content-type cache-control last-modified");
+        let some = [all.as_slice(), &[("access-control-expose-headers", "X-One, ETag")]].concat();
+        assert_eq!(names(allow(from(&some), me, false).unwrap()), "content-type cache-control x-one etag last-modified");
+        let every = [all.as_slice(), &[("access-control-expose-headers", "*")]].concat();
+        assert_eq!(names(allow(from(&every), me, false).unwrap()).split(' ').count(), 8);
+        // A star names no headers when cookies were sent.
+        let with = [("access-control-allow-origin", me), ("access-control-allow-credentials", "true"), ("access-control-expose-headers", "*"), ("x-one", "1"), ("content-type", "a")];
+        assert_eq!(names(allow(from(&with), me, true).unwrap()), "content-type");
+    }
+
+    #[test]
+    fn text_is_decoded_as_it_says_it_is_written() {
+        assert_eq!(decode_text(b"plain", ""), "plain");
+        assert_eq!(decode_text("caf\u{e9} \u{2603}".as_bytes(), ""), "caf\u{e9} \u{2603}");
+        // A byte order mark is not part of the text.
+        assert_eq!(decode_text(b"\xEF\xBB\xBFa", "text/html; charset=iso-8859-1"), "a");
+        // Bytes that are not UTF-8 are one letter each where an older encoding is declared, or none is.
+        assert_eq!(decode_text(b"caf\xE9", "text/html; charset=iso-8859-1"), "caf\u{e9}");
+        assert_eq!(decode_text(b"caf\xE9", "text/html"), "caf\u{e9}");
+        assert_eq!(decode_text(b"<meta charset=windows-1252>caf\xE9", "text/html"), "<meta charset=windows-1252>caf\u{e9}");
+        // Declared UTF-8 with a bad byte: the bad byte alone is lost.
+        assert_eq!(decode_text(b"caf\xE9 ok", "text/html; charset=utf-8"), "caf\u{fffd} ok");
+    }
+
+    #[test]
+    fn windows_1252_has_its_own_punctuation() {
+        // The Encoding standard reads "iso-8859-1" and "windows-1252" alike as windows-1252, where
+        // 0x80 to 0x9F are punctuation and letters, not controls.
+        assert_eq!(decode_text(b"\x93quoted\x94 \x96 it\x92s \x80 5 \x85", "text/html; charset=windows-1252"), "\u{201c}quoted\u{201d} \u{2013} it\u{2019}s \u{20ac} 5 \u{2026}");
+        assert_eq!(decode_text(b"\x99\x8c\x9c\x9f\x81", "text/html; charset=iso-8859-1"), "\u{2122}\u{152}\u{153}\u{178}\u{81}");
+    }
+}

@@ -815,3 +815,300 @@ pub fn render_file(bytes: &[u8]) -> Option<Image> {
     img.inline_svg = false;
     Some(img)
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::paint::shots::*;
+
+    fn page(html: &str) -> Shot {
+        shot(html)
+    }
+
+    /// A drawing 200 by 200 at the corner of the page.
+    fn draw(body: &str) -> Shot {
+        page(&format!("<svg width=200 height=200>{body}</svg>"))
+    }
+
+    #[test]
+    fn basic_shapes_are_filled() {
+        let s = draw("<rect x=10 y=20 width=50 height=30 fill='#f00'/><circle cx=100 cy=100 r=20 fill='#00f'/><ellipse cx=150 cy=40 rx=40 ry=10 fill='#0f0'/>");
+        s.is(&[(12, 22, RED), (58, 48, RED), (5, 30, WHITE), (65, 30, WHITE), (30, 15, WHITE), (30, 55, WHITE)]);
+        s.is(&[(100, 100, BLUE), (100, 82, BLUE), (118, 100, BLUE), (116, 116, WHITE), (100, 123, WHITE)]);
+        s.is(&[(150, 40, LIME), (185, 40, LIME), (150, 48, LIME), (150, 53, WHITE), (185, 48, WHITE)]);
+        // Black unless told otherwise; "none" is no fill.
+        draw("<rect width=50 height=50 />").is(&[(25, 25, BLACK)]);
+        draw("<rect width=50 height=50 fill=none />").is(&[(25, 25, WHITE)]);
+        // Rounded rectangles: one radius given serves for both.
+        let s = draw("<rect width=100 height=100 rx=50 fill='#f00'/>");
+        s.is(&[(3, 3, WHITE), (96, 96, WHITE), (50, 50, RED), (50, 2, RED)]);
+        // A shape with no size is not drawn.
+        let s = draw("<rect width=0 height=50 fill='#f00' stroke='#f00'/><circle cx=100 cy=100 r=0 fill='#f00'/>");
+        assert_eq!((0..200).map(|y| s.count(y, 0, 400, RED)).sum::<usize>(), 0);
+    }
+
+    #[test]
+    fn lines_and_polygons_join_their_points() {
+        let s = draw("<line x1=0 y1=150 x2=200 y2=150 stroke='#0f0' stroke-width=10 /><polygon points='150,10 190,10 190,50' fill='#f00'/><polyline points='10,10 60,10 60,60' fill='#00f'/>");
+        s.is(&[(100, 147, LIME), (100, 153, LIME), (100, 143, WHITE), (100, 157, WHITE)]);
+        s.is(&[(185, 15, RED), (155, 45, WHITE), (175, 30, RED)]);
+        // A polyline is filled as though closed.
+        s.is(&[(55, 15, BLUE), (15, 55, WHITE)]);
+        // A line has no inside: without a stroke there is nothing.
+        let s = draw("<line x1=0 y1=50 x2=200 y2=50 fill='#f00' />");
+        assert_eq!(s.count(50, 0, 400, WHITE), 400);
+        // Points may be separated by spaces, commas or both.
+        draw("<polygon points='0 0, 100 0 100,100' fill='#f00'/>").is(&[(90, 10, RED), (10, 90, WHITE)]);
+    }
+
+    #[test]
+    fn paths_follow_their_commands() {
+        // Absolute and relative straight lines.
+        draw("<path d='M10 10 H60 V60 H10 Z' fill='#f00'/>").is(&[(35, 35, RED), (5, 35, WHITE), (65, 35, WHITE)]);
+        draw("<path d='m10 10 h50 v50 h-50 z' fill='#f00'/>").is(&[(35, 35, RED), (65, 35, WHITE)]);
+        draw("<path d='M10,10L60,10 60,60z' fill='#f00'/>").is(&[(50, 20, RED), (20, 50, WHITE)]);
+        // After a move, further pairs are lines; numbers may run together.
+        draw("<path d='M10 10 60 10 60 60' fill='#f00'/>").is(&[(50, 20, RED), (20, 50, WHITE)]);
+        draw("<path d='M10-10l50 0 0 50-50 0z' transform='translate(0 20)' fill='#f00'/>").is(&[(35, 35, RED), (35, 65, WHITE)]);
+        draw("<path d='M.5.5l99 0 0 99z' fill='#f00'/>").is(&[(90, 10, RED), (10, 90, WHITE)]);
+        // An arc: a quarter of a disc of radius 50 about (100, 100).
+        let s = draw("<path d='M100 100 L150 100 A50 50 0 0 1 100 150 Z' fill='#f00'/>");
+        s.is(&[(120, 120, RED), (130, 130, RED), (140, 140, WHITE), (90, 120, WHITE), (120, 90, WHITE)]);
+        // The large-arc flag takes the long way round; the sweep flag chooses the side.
+        let s = draw("<path d='M100 50 A50 50 0 1 1 50 100 L100 100 Z' fill='#f00'/>");
+        s.is(&[(130, 130, RED), (130, 70, RED), (70, 130, RED), (70, 70, WHITE)]);
+        let s = draw("<path d='M50 100 A50 50 0 0 0 150 100 Z' fill='#f00'/>");
+        s.is(&[(100, 130, RED), (100, 70, WHITE)]);
+        let s = draw("<path d='M50 100 A50 50 0 0 1 150 100 Z' fill='#f00'/>");
+        s.is(&[(100, 70, RED), (100, 130, WHITE)]);
+        // Curves: a cubic that bulges to (about) y = 75 in the middle, and a quadratic to y = 50.
+        let s = draw("<path d='M0 0 C0 100 200 100 200 0 Z' fill='#f00'/>");
+        s.is(&[(100, 70, RED), (100, 80, WHITE), (10, 5, RED)]);
+        let s = draw("<path d='M0 0 Q100 100 200 0 Z' fill='#f00'/>");
+        s.is(&[(100, 45, RED), (100, 55, WHITE)]);
+        // The smooth forms mirror the last control point.
+        let s = draw("<path d='M0 100 Q50 0 100 100 T200 100 Z' fill='#f00'/>");
+        s.is(&[(50, 60, RED), (150, 140, RED), (50, 140, WHITE), (150, 60, WHITE)]);
+        let s = draw("<path d='M0 100 C0 50 50 0 100 100 S200 150 200 100 Z' fill='#f00'/>");
+        s.is(&[(40, 80, RED), (160, 120, RED), (40, 120, WHITE), (160, 80, WHITE)]);
+        // A path with a mistake is drawn up to the mistake.
+        draw("<path d='M10 10 H60 V60 H10 Z M100 100 L150 oops' fill='#f00'/>").is(&[(35, 35, RED)]);
+        // Each closed part is its own outline.
+        draw("<path d='M0 0h40v40h-40z M100 100h40v40h-40z' fill='#f00'/>").is(&[(20, 20, RED), (120, 120, RED), (70, 70, WHITE)]);
+    }
+
+    #[test]
+    fn the_fill_rule_decides_what_is_inside() {
+        // Two squares wound the same way: all inside by the default rule, a hole by even-odd.
+        let d = "M0 0h90v90h-90z M30 30h30v30h-30z";
+        draw(&format!("<path d='{d}' fill='#f00'/>")).is(&[(45, 45, RED), (10, 10, RED)]);
+        draw(&format!("<path d='{d}' fill='#f00' fill-rule='evenodd'/>")).is(&[(45, 45, WHITE), (10, 10, RED)]);
+        // Wound opposite ways there is a hole either way.
+        draw("<path d='M0 0h90v90h-90z M30 30v30h30v-30z' fill='#f00'/>").is(&[(45, 45, WHITE), (10, 10, RED)]);
+    }
+
+    #[test]
+    fn strokes_straddle_the_outline() {
+        let s = draw("<rect x=50 y=50 width=100 height=100 fill='#00f' stroke='#f00' stroke-width=10 />");
+        s.is(&[(47, 100, RED), (53, 100, RED), (43, 100, WHITE), (57, 100, BLUE), (100, 100, BLUE), (153, 100, RED)]);
+        // One unit wide unless said.
+        let s = draw("<line x1=0 y1=50.5 x2=200 y2=50.5 stroke='#f00'/>");
+        s.is(&[(100, 50, RED), (100, 48, WHITE), (100, 52, WHITE)]);
+        // Dashes: ten on, ten off.
+        let s = draw("<line x1=0 y1=50 x2=200 y2=50 stroke='#f00' stroke-width=10 stroke-dasharray='10' />");
+        s.is(&[(5, 50, RED), (15, 50, WHITE), (25, 50, RED), (35, 50, WHITE), (185, 50, RED), (195, 50, WHITE)]);
+        let s = draw("<line x1=0 y1=50 x2=200 y2=50 stroke='#f00' stroke-width=10 stroke-dasharray='10 30' stroke-dashoffset=5 />");
+        s.is(&[(2, 50, RED), (8, 50, WHITE), (30, 50, WHITE), (38, 50, RED), (48, 50, WHITE)]);
+        // Caps lengthen the ends by half the width; butt ends do not.
+        let ends = |cap: &str| draw(&format!("<line x1=50 y1=50 x2=150 y2=50 stroke='#f00' stroke-width=20 stroke-linecap='{cap}' />"));
+        ends("butt").is(&[(52, 50, RED), (47, 50, WHITE), (153, 50, WHITE)]);
+        ends("square").is(&[(42, 42, RED), (158, 58, RED), (38, 50, WHITE)]);
+        ends("round").is(&[(42, 50, RED), (158, 50, RED), (41, 41, WHITE), (38, 50, WHITE)]);
+        // Joins: a mitre reaches the corner, a bevel cuts it off, a round one is between.
+        let corner = |join: &str| draw(&format!("<polyline points='50,150 50,50 150,50' fill='none' stroke='#f00' stroke-width=20 stroke-linejoin='{join}' />"));
+        corner("miter").is(&[(41, 41, RED), (50, 50, RED)]);
+        corner("bevel").is(&[(41, 41, WHITE), (47, 47, RED)]);
+        corner("round").is(&[(41, 41, WHITE), (44, 44, RED)]);
+    }
+
+    #[test]
+    fn groups_pass_on_paint_and_transforms() {
+        // Fill and stroke are inherited; the nearest wins.
+        let s = draw("<g fill='#f00' stroke='#00f' stroke-width=4><rect width=50 height=50 /><rect x=100 width=50 height=50 fill='#0f0'/></g>");
+        s.is(&[(25, 25, RED), (125, 25, LIME), (50, 25, BLUE), (150, 25, BLUE)]);
+        // Style rules and the style attribute beat the plain attribute.
+        let s = page("<style>.x { fill: #0f0 }</style><svg width=200 height=200><rect class=x width=50 height=50 fill='#f00'/><rect x=100 width=50 height=50 fill='#f00' style='fill:#00f'/></svg>");
+        s.is(&[(25, 25, LIME), (125, 25, BLUE)]);
+        // currentColor is the text colour.
+        page("<svg width=200 height=200 style='color:#0f0'><rect width=50 height=50 fill=currentColor /></svg>").is(&[(25, 25, LIME)]);
+        // Transforms, in the order written, each in the axes the one before has set.
+        draw("<rect width=20 height=20 fill='#f00' transform='translate(100,50)'/>").is(&[(110, 60, RED), (10, 10, WHITE)]);
+        draw("<rect width=20 height=20 fill='#f00' transform='translate(100)'/>").is(&[(110, 10, RED)]);
+        draw("<rect width=20 height=20 fill='#f00' transform='scale(2)'/>").is(&[(35, 35, RED), (45, 45, WHITE)]);
+        draw("<rect width=20 height=20 fill='#f00' transform='scale(5,2)'/>").is(&[(95, 35, RED), (95, 45, WHITE)]);
+        draw("<rect width=100 height=20 fill='#f00' transform='rotate(90)' x=20 y=-60 />").is(&[(50, 30, RED), (50, 110, RED), (30, 30, WHITE), (70, 30, WHITE)]);
+        draw("<rect x=100 y=90 width=80 height=20 fill='#f00' transform='rotate(90 100 100)'/>").is(&[(100, 170, RED), (170, 100, WHITE)]);
+        draw("<rect width=20 height=20 fill='#f00' transform='translate(100,0) scale(2)'/>").is(&[(135, 35, RED), (95, 10, WHITE)]);
+        draw("<rect width=20 height=20 fill='#f00' transform='scale(2) translate(50,0)'/>").is(&[(135, 35, RED), (95, 10, WHITE), (60, 10, WHITE)]);
+        draw("<rect width=20 height=20 fill='#f00' transform='matrix(1 0 0 1 100 50)'/>").is(&[(110, 60, RED)]);
+        draw("<rect width=50 height=50 fill='#f00' transform='skewX(45)'/>").is(&[(10, 2, RED), (10, 45, WHITE), (90, 45, RED)]);
+        // Nested groups multiply.
+        draw("<g transform='translate(100,0)'><g transform='scale(2)'><rect width=20 height=20 fill='#f00'/></g></g>").is(&[(135, 35, RED), (95, 10, WHITE)]);
+        // See-through: of the shape, of its fill alone, and of a group as a whole.
+        draw("<rect width=50 height=50 opacity='.5'/>").near(2, &[(25, 25, (128, 128, 128))]);
+        draw("<rect width=50 height=50 fill-opacity='.5' stroke='#f00' stroke-width=10 />").near(2, &[(25, 25, (128, 128, 128)), (50, 25, RED)]);
+        draw("<rect width=50 height=50 fill='#00f' stroke='#000' stroke-width=10 stroke-opacity='.5'/>").near(2, &[(53, 25, (128, 128, 128)), (47, 25, (0, 0, 128))]);
+        // What is not to be shown.
+        draw("<rect width=50 height=50 display=none /><rect x=100 width=50 height=50 visibility=hidden /><defs><rect y=100 width=50 height=50 /></defs>").is(&[(25, 25, WHITE), (125, 25, WHITE), (25, 125, WHITE)]);
+    }
+
+    #[test]
+    fn the_view_box_is_fitted_to_the_drawing() {
+        let fit = |attrs: &str, body: &str| page(&format!("<svg {attrs}>{body}</svg>"));
+        // Ten units across a hundred pixels.
+        let s = fit("width=100 height=100 viewBox='0 0 10 10'", "<rect width=5 height=5 fill='#f00'/>");
+        s.is(&[(45, 45, RED), (55, 45, WHITE), (45, 55, WHITE)]);
+        // The origin of the box may be elsewhere.
+        let s = fit("width=100 height=100 viewBox='10 10 10 10'", "<rect x=15 y=15 width=5 height=5 fill='#f00'/>");
+        s.is(&[(55, 55, RED), (45, 45, WHITE)]);
+        // A box of another shape is scaled evenly and centred...
+        let s = fit("width=200 height=100 viewBox='0 0 10 10'", "<rect width=10 height=10 fill='#f00'/>");
+        s.is(&[(25, 50, WHITE), (55, 5, RED), (145, 95, RED), (175, 50, WHITE)]);
+        // ...or put to one side, or stretched, or made to cover.
+        let s = fit("width=200 height=100 viewBox='0 0 10 10' preserveAspectRatio='xMinYMid'", "<rect width=10 height=10 fill='#f00'/>");
+        s.is(&[(5, 50, RED), (95, 50, RED), (105, 50, WHITE)]);
+        let s = fit("width=200 height=100 viewBox='0 0 10 10' preserveAspectRatio='xMaxYMid meet'", "<rect width=10 height=10 fill='#f00'/>");
+        s.is(&[(95, 50, WHITE), (105, 50, RED), (195, 50, RED)]);
+        let s = fit("width=200 height=100 viewBox='0 0 10 10' preserveAspectRatio='none'", "<rect width=5 height=5 fill='#f00'/>");
+        s.is(&[(95, 45, RED), (105, 45, WHITE), (95, 55, WHITE)]);
+        let s = fit("width=200 height=100 viewBox='0 0 10 10' preserveAspectRatio='xMidYMid slice'", "<rect width=10 height=5 fill='#f00'/>");
+        s.is(&[(5, 45, RED), (195, 45, RED), (100, 55, WHITE)]);
+        // What falls outside the drawing is cut off.
+        let s = fit("width=100 height=100", "<rect width=300 height=50 fill='#f00'/>");
+        s.is(&[(95, 25, RED), (105, 25, WHITE)]);
+        // Percentages are of the drawing's size.
+        let s = fit("width=200 height=100", "<rect width='50%' height='50%' fill='#f00'/>");
+        s.is(&[(95, 45, RED), (105, 45, WHITE), (95, 55, WHITE)]);
+        // With a view box and one dimension, the other follows the proportions.
+        let s = page("<svg width=100 viewBox='0 0 10 20'><rect width=10 height=20 fill='#f00'/></svg><div style='width:50px;height:50px;background:#00f'></div>");
+        s.is(&[(50, 195, RED), (25, 225, BLUE)]);
+    }
+
+    #[test]
+    fn gradients_and_patterns_paint_shapes() {
+        // Across the shape's own box by default.
+        let s = draw("<defs><linearGradient id=g><stop offset=0 stop-color='#f00'/><stop offset=1 stop-color='#00f'/></linearGradient></defs><rect x=50 width=100 height=50 fill='url(#g)'/>");
+        s.near(8, &[(51, 25, RED), (148, 25, BLUE), (100, 25, (128, 0, 128))]);
+        s.is(&[(40, 25, WHITE)]);
+        // Downwards, with stops in percent and a see-through stop.
+        let s = draw("<linearGradient id=g x1=0 y1=0 x2=0 y2=1><stop offset='50%' stop-color='#f00'/><stop offset='50%' stop-color='#00f' stop-opacity='.5'/></linearGradient><rect width=100 height=100 fill='url(#g)'/>");
+        s.is(&[(50, 40, RED), (10, 45, RED)]);
+        s.near(2, &[(50, 60, (128, 128, 255))]);
+        // In the drawing's own units.
+        let s = draw("<linearGradient id=g gradientUnits=userSpaceOnUse x1=0 x2=200><stop offset='.5' stop-color='#f00'/><stop offset='.5' stop-color='#00f'/></linearGradient><rect width=200 height=20 fill='url(#g)'/><rect y=50 width=90 height=20 fill='url(#g)'/>");
+        s.is(&[(95, 10, RED), (105, 10, BLUE), (85, 60, RED), (5, 60, RED)]);
+        // Round.
+        let s = draw("<radialGradient id=g><stop offset='.5' stop-color='#f00'/><stop offset='.5' stop-color='#00f'/></radialGradient><rect width=100 height=100 fill='url(#g)'/>");
+        s.is(&[(50, 50, RED), (70, 50, RED), (80, 50, BLUE), (50, 80, BLUE), (5, 5, BLUE)]);
+        // One gradient may take its stops from another.
+        let s = draw("<linearGradient id=a><stop offset='.5' stop-color='#f00'/><stop offset='.5' stop-color='#00f'/></linearGradient><linearGradient id=g href='#a' x2=0 y2=1 /><rect width=100 height=100 fill='url(#g)'/>");
+        s.is(&[(90, 40, RED), (10, 60, BLUE)]);
+        // A pattern is a tile.
+        let s = draw("<pattern id=p width=20 height=20 patternUnits=userSpaceOnUse><rect width=10 height=10 fill='#f00'/></pattern><rect width=100 height=100 fill='url(#p)'/>");
+        s.is(&[(5, 5, RED), (15, 5, WHITE), (25, 5, RED), (5, 15, WHITE), (85, 85, RED), (95, 95, WHITE)]);
+    }
+
+    #[test]
+    fn parts_are_used_again_and_clipped() {
+        // A copy placed elsewhere, by either spelling of the reference.
+        let s = draw("<defs><rect id=r width=20 height=20 fill='#f00'/></defs><use href='#r' x=50 y=10 /><use xlink:href='#r' x=100 y=40 />");
+        s.is(&[(60, 20, RED), (110, 50, RED), (10, 10, WHITE), (110, 20, WHITE)]);
+        // A symbol is drawn only when used, fitted to the size asked.
+        let s = draw("<symbol id=s viewBox='0 0 10 10'><rect width=5 height=10 fill='#f00'/></symbol><use href='#s' x=100 y=0 width=100 height=100 />");
+        s.is(&[(125, 50, RED), (175, 50, WHITE), (25, 50, WHITE)]);
+        // A clip path keeps what is inside it.
+        let s = draw("<clipPath id=c><circle cx=50 cy=50 r=50 /></clipPath><rect width=100 height=100 fill='#f00' clip-path='url(#c)'/>");
+        s.is(&[(50, 50, RED), (3, 3, WHITE), (96, 96, WHITE), (50, 3, RED)]);
+        // A mask shows through by its lightness: white all, black none, a grey of 0.737 that much.
+        let s = draw("<mask id=m><rect width=50 height=100 fill='#fff'/><rect x=50 width=50 height=100 fill='#000'/><rect x=100 width=50 height=100 fill='#bcbcbc'/></mask><rect width=200 height=100 mask='url(#m)'/>");
+        s.is(&[(25, 50, BLACK), (75, 50, WHITE), (175, 50, WHITE)]);
+        s.near(3, &[(125, 50, (67, 67, 67))]);
+        // A drawing inside a drawing has its own corner.
+        let s = draw("<svg x=100 y=50 width=50 height=50><rect width=200 height=200 fill='#f00'/></svg>");
+        s.is(&[(125, 75, RED), (95, 75, WHITE), (125, 45, WHITE)]);
+        // A link is a group.
+        draw("<a href='#'><rect width=50 height=50 fill='#f00'/></a>").is(&[(25, 25, RED)]);
+    }
+
+    #[test]
+    fn drawings_serve_as_pictures() {
+        let file = |svg: &str| super::render_file(svg.as_bytes());
+        // The picture may be drawn finer than its size; its density says by how much.
+        let img = file("<svg xmlns='http://www.w3.org/2000/svg' width='20' height='10'><rect width='10' height='10' fill='#f00'/></svg>").unwrap();
+        assert_eq!((img.w as f32 / img.density, img.h as f32 / img.density), (20.0, 10.0));
+        let at = |x: f32, y: f32| { let i = 4 * ((y * img.density) as usize * img.w as usize + (x * img.density) as usize); img.rgba[i..i + 4].to_vec() };
+        assert_eq!((at(5.0, 5.0), at(15.0, 5.0)), (vec![255, 0, 0, 255], vec![0, 0, 0, 0]));
+        // Without a size, the view box gives one.
+        let img = file("<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 30 40'/>").unwrap();
+        assert_eq!((img.w as f32 / img.density, img.h as f32 / img.density), (30.0, 40.0));
+        // What is not a drawing is not a picture.
+        assert!(file("<html xmlns='http://www.w3.org/1999/xhtml'/>").is_none());
+        assert!(file("not xml at all").is_none());
+        // As a picture in a page, scaled to the size asked.
+        let s = page("<img style='display:block' width=100 height=100 src=\"data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20'><rect width='10' height='10' fill='blue'/></svg>\">");
+        s.is(&[(40, 40, BLUE), (60, 40, WHITE), (40, 60, WHITE)]);
+    }
+
+    #[test]
+    fn text_is_drawn_at_its_baseline() {
+        let inked = |s: &Shot, x0: usize, y0: usize, x1: usize, y1: usize| (y0..y1).any(|y| (x0..x1).any(|x| s.px(x, y) != WHITE));
+        let s = draw("<text x=20 y=100 font-size=40 fill='#f00'>HH</text>");
+        // The letters stand on the line y = 100 and begin at x = 20.
+        assert!(inked(&s, 20, 60, 100, 100));
+        assert!(!inked(&s, 0, 0, 18, 200) && !inked(&s, 0, 104, 200, 200) && !inked(&s, 0, 0, 200, 55));
+        assert!((60..100).any(|y| s.count(y, 0, 400, RED) > 0));
+        // Anchored at its middle or its end, the text is moved left.
+        let s = draw("<text x=100 y=100 font-size=40 text-anchor=end>HH</text>");
+        assert!(inked(&s, 40, 60, 100, 100) && !inked(&s, 102, 0, 200, 200));
+        let s = draw("<text x=100 y=100 font-size=40 text-anchor=middle>HH</text>");
+        assert!(inked(&s, 60, 60, 100, 100) && inked(&s, 100, 60, 140, 100));
+    }
+
+    #[test]
+    #[ignore = "what is used does not take its paint from the use element: see the report"]
+    fn what_is_used_inherits_from_where_it_is_used() {
+        // SVG 2, 5.6: the copy is a child of the use element, and properties are inherited from there.
+        let s = draw("<defs><rect id=r width=20 height=20 /></defs><use href='#r' x=50 y=10 fill='#f00'/><use href='#r' x=100 y=10 fill='#00f'/>");
+        s.is(&[(60, 20, RED), (110, 20, BLUE)]);
+    }
+
+    #[test]
+    #[ignore = "a group's opacity is given to each child by itself: see the report"]
+    fn a_see_through_group_is_faded_as_a_whole() {
+        // CSS Color 4, 4: the group is painted whole and then faded, so where its children overlap it is no darker.
+        draw("<g opacity='.5'><rect width=60 height=60 /><rect x=30 y=30 width=60 height=60 /></g>").near(2, &[(45, 45, (128, 128, 128)), (10, 10, (128, 128, 128))]);
+    }
+
+    #[test]
+    #[ignore = "a paint that refers to nothing is black: see the report"]
+    fn a_paint_that_refers_to_nothing_falls_back() {
+        // SVG 2, 13.2: url() with a fallback colour uses the fallback when the reference is not valid, and without one paints nothing.
+        draw("<rect width=50 height=50 fill='url(#nothing) #0f0'/>").is(&[(25, 25, LIME)]);
+        draw("<rect width=50 height=50 fill='url(#nothing)'/>").is(&[(25, 25, WHITE)]);
+    }
+
+    #[test]
+    #[ignore = "clipPathUnits is not read: see the report"]
+    fn a_clip_path_may_be_in_units_of_the_shape() {
+        // CSS Masking 1, 5.1: with clipPathUnits=objectBoundingBox, lengths in the clip path are fractions of the clipped shape's box.
+        let s = draw("<clipPath id=c clipPathUnits=objectBoundingBox><rect width='.5' height=1 /></clipPath><rect x=100 width=100 height=100 fill='#f00' clip-path='url(#c)'/>");
+        s.is(&[(125, 50, RED), (175, 50, WHITE)]);
+    }
+
+    #[test]
+    #[ignore = "a drawing inside a drawing does not clip to its size: see the report"]
+    fn an_inner_drawing_clips_to_its_size() {
+        // SVG 2, 8.2: an inner svg element makes a new viewport, and what overflows it is hidden by default.
+        let s = draw("<svg x=100 y=50 width=50 height=50><rect width=200 height=200 fill='#f00'/></svg>");
+        s.is(&[(125, 75, RED), (155, 75, WHITE), (125, 105, WHITE)]);
+    }
+}

@@ -1507,3 +1507,554 @@ fn first_baseline(b: &LBox) -> Option<f32> {
     }
     b.children.iter().filter(|c| c.style.float == Float::None && !c.style.is_abs()).find_map(first_baseline)
 }
+
+/// Pages painted for tests, and looked at pixel by pixel.
+#[cfg(test)]
+pub(crate) mod shots {
+    use super::Canvas;
+    use crate::font::Fonts;
+    use crate::net::Net;
+    use crate::page::Page;
+
+    pub type Rgb = (u8, u8, u8);
+    pub const RED: Rgb = (255, 0, 0);
+    pub const LIME: Rgb = (0, 255, 0);
+    pub const BLUE: Rgb = (0, 0, 255);
+    pub const YELLOW: Rgb = (255, 255, 0);
+    pub const WHITE: Rgb = (255, 255, 255);
+    pub const BLACK: Rgb = (0, 0, 0);
+    pub const CYAN: Rgb = (0, 255, 255);
+
+    /// A page as it is painted in a window 400 by 300.
+    pub struct Shot(pub Canvas);
+
+    /// The page scrolled down by `scroll`. Its margins are taken off, and the class `a` places a box absolutely.
+    pub fn scrolled(html: &str, scroll: f32) -> Shot {
+        let mut fonts = Fonts::new();
+        let mut net = Net::default();
+        let url = url::Url::parse("about:blank").unwrap();
+        let src = format!("<!doctype html><style>html, body {{ margin: 0 }} .a {{ position: absolute }} svg {{ display: block }}</style>{html}");
+        let mut page = Page::from_html(&url, &src, &mut net, &mut fonts, 400.0, 300.0);
+        page.layout(&mut net, &mut fonts, 400.0, 300.0);
+        let mut c = Canvas::new(400, 300);
+        page.paint(&mut c, &mut fonts, 0.0, scroll);
+        Shot(c)
+    }
+
+    pub fn shot(html: &str) -> Shot {
+        scrolled(html, 0.0)
+    }
+
+    impl Shot {
+        pub fn px(&self, x: usize, y: usize) -> Rgb {
+            let p = self.0.px[y * self.0.w + x];
+            ((p >> 16) as u8, (p >> 8) as u8, p as u8)
+        }
+        /// Every listed pixel is the colour named, give or take `slack` in each channel.
+        #[track_caller]
+        pub fn near(&self, slack: u8, want: &[(usize, usize, Rgb)]) {
+            for &(x, y, c) in want {
+                let got = self.px(x, y);
+                let ok = got.0.abs_diff(c.0) <= slack && got.1.abs_diff(c.1) <= slack && got.2.abs_diff(c.2) <= slack;
+                assert!(ok, "at ({x}, {y}): {got:?}, not {c:?}");
+            }
+        }
+        #[track_caller]
+        pub fn is(&self, want: &[(usize, usize, Rgb)]) {
+            self.near(0, want);
+        }
+        /// How many pixels of a row, from `x0` up to `x1`, are of a colour.
+        pub fn count(&self, y: usize, x0: usize, x1: usize, c: Rgb) -> usize {
+            (x0..x1).filter(|&x| self.px(x, y) == c).count()
+        }
+        /// Whether any pixel of a rectangle is other than white.
+        pub fn inked(&self, x0: usize, y0: usize, x1: usize, y1: usize) -> bool {
+            (y0..y1).any(|y| (x0..x1).any(|x| self.px(x, y) != WHITE))
+        }
+        /// The smallest rectangle holding every pixel of a colour: left, top, width, height.
+        pub fn bounds(&self, c: Rgb) -> Option<(usize, usize, usize, usize)> {
+            let mut b: Option<(usize, usize, usize, usize)> = None;
+            for y in 0..self.0.h {
+                for x in 0..self.0.w {
+                    if self.px(x, y) == c {
+                        b = Some(b.map_or((x, y, x, y), |b| (b.0.min(x), b.1.min(y), b.2.max(x), b.3.max(y))));
+                    }
+                }
+            }
+            b.map(|b| (b.0, b.1, b.2 - b.0 + 1, b.3 - b.1 + 1))
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::shots::*;
+
+    /// A red square ten pixels a side, as a picture.
+    const DOT: &str = "url(\"data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' width='10' height='10'><rect width='10' height='10' fill='red'/></svg>\")";
+
+    /// A box placed at (x, y) of a size, with more style.
+    fn at(x: i32, y: i32, w: i32, h: i32, style: &str) -> String {
+        format!("<div class=a style='left:{x}px;top:{y}px;width:{w}px;height:{h}px;{style}'></div>")
+    }
+
+    #[test]
+    fn backgrounds_and_borders_fill_their_boxes() {
+        // The content box is 100 square; the border lies outside it and the margin outside that.
+        let s = shot("<div style='width:100px;height:100px;background:#00f;border:10px solid #f00;margin:20px'></div>");
+        s.is(&[(25, 25, RED), (80, 80, BLUE), (10, 10, WHITE), (135, 80, RED), (145, 80, WHITE), (80, 135, RED), (80, 145, WHITE)]);
+        // With border-box sizing the border is inside the width.
+        let s = shot("<div style='box-sizing:border-box;width:100px;height:100px;background:#00f;border:10px solid #f00'></div>");
+        s.is(&[(95, 50, RED), (105, 50, WHITE), (50, 50, BLUE)]);
+        // Each side has its colour, and the corners are shared along the diagonal.
+        let s = shot(&at(0, 0, 60, 60, "border:20px solid;border-color:#f00 #0f0 #00f #ff0"));
+        s.is(&[(50, 10, RED), (90, 50, LIME), (50, 90, BLUE), (10, 50, YELLOW), (16, 4, RED), (4, 16, YELLOW), (96, 84, LIME), (84, 96, BLUE), (50, 50, WHITE)]);
+        // A border without a style is not there at all, and takes no room.
+        let s = shot("<div style='width:50px;height:50px;border:10px none #f00;background:#00f'></div><div style='width:50px;height:50px;background:#0f0'></div>");
+        s.is(&[(5, 5, BLUE), (55, 25, WHITE), (25, 55, LIME)]);
+        // The border's colour is the text's unless another is given.
+        let s = shot(&at(0, 0, 50, 50, "color:#0f0;border:10px solid"));
+        s.is(&[(5, 30, LIME)]);
+    }
+
+    #[test]
+    fn border_styles_are_drawn_as_named() {
+        // A double border is two lines with the background showing between them.
+        let s = shot(&at(0, 0, 100, 100, "border:9px double #f00;background:#00f"));
+        s.is(&[(1, 50, RED), (4, 50, BLUE), (7, 50, RED), (50, 50, BLUE)]);
+        // Dashes and dots leave gaps, through which the background is seen.
+        for style in ["dashed", "dotted"] {
+            let s = shot(&at(0, 0, 200, 100, &format!("border:6px {style} #f00;background:#00f")));
+            let red = s.count(3, 20, 200, RED);
+            assert!(red > 30 && red < 150, "{style}: {red}");
+            assert!(s.count(3, 20, 200, BLUE) > 20, "{style}");
+        }
+        // A hidden border is as none.
+        let s = shot(&at(0, 0, 50, 50, "border:10px hidden #f00"));
+        assert!(!s.inked(0, 0, 80, 80));
+    }
+
+    #[test]
+    fn rounded_corners_cut_the_box_and_what_it_clips() {
+        let s = shot(&at(0, 0, 100, 100, "background:#00f;border-radius:50%"));
+        s.is(&[(2, 2, WHITE), (97, 2, WHITE), (2, 97, WHITE), (97, 97, WHITE), (50, 50, BLUE), (50, 2, BLUE), (2, 50, BLUE), (20, 20, BLUE), (10, 10, WHITE)]);
+        // One corner alone.
+        let s = shot(&at(0, 0, 100, 100, "background:#00f;border-top-left-radius:40px"));
+        s.is(&[(3, 3, WHITE), (96, 3, BLUE), (3, 96, BLUE), (96, 96, BLUE)]);
+        // Radii too large for the box are scaled down together, so a wide box ends in half circles.
+        let s = shot(&at(0, 0, 200, 100, "background:#00f;border-radius:1000px"));
+        s.is(&[(3, 3, WHITE), (50, 3, BLUE), (100, 3, BLUE), (3, 50, BLUE), (12, 12, WHITE), (20, 20, BLUE)]);
+        // The border follows the curve.
+        let s = shot(&at(0, 0, 80, 80, "border:10px solid #f00;background:#00f;border-radius:50px"));
+        s.is(&[(3, 3, WHITE), (50, 4, RED), (4, 50, RED), (50, 50, BLUE), (18, 18, RED)]);
+        // What overflows a rounded box that hides its overflow is cut along the curve.
+        let s = shot(&format!("<div class=a style='left:0;top:0;width:100px;height:100px;border-radius:50px;overflow:hidden'>{}</div>", at(0, 0, 100, 100, "background:#f00")));
+        s.is(&[(4, 4, WHITE), (95, 95, WHITE), (50, 50, RED), (50, 3, RED)]);
+    }
+
+    #[test]
+    fn see_through_colours_and_groups_blend() {
+        let s = shot(&at(0, 0, 50, 50, "background:#000;opacity:.5"));
+        s.near(1, &[(25, 25, (128, 128, 128))]);
+        let s = shot(&format!("{}{}", at(0, 0, 50, 50, "background:#00f"), at(0, 0, 50, 50, "background:rgba(255,0,0,.5)")));
+        s.near(1, &[(25, 25, (128, 0, 128))]);
+        // A see-through element is painted whole and then faded: where its children overlap it is no darker.
+        let s = shot(&format!("<div class=a style='left:0;top:0;opacity:.5'>{}{}</div>", at(0, 0, 60, 60, "background:#000"), at(30, 30, 60, 60, "background:#000")));
+        s.near(1, &[(10, 10, (128, 128, 128)), (45, 45, (128, 128, 128)), (80, 80, (128, 128, 128))]);
+        // Nothing is seen of what is wholly see-through, and transparent is no colour at all.
+        let s = shot(&format!("{}{}", at(0, 0, 50, 50, "background:#f00;opacity:0"), at(60, 0, 50, 50, "background:transparent")));
+        assert!(!s.inked(0, 0, 120, 60));
+    }
+
+    #[test]
+    fn boxes_are_painted_in_stacking_order() {
+        // Of two placed boxes the later is on top, unless z-index says otherwise.
+        let s = shot(&format!("{}{}", at(0, 0, 60, 60, "background:#f00"), at(30, 30, 60, 60, "background:#00f")));
+        s.is(&[(45, 45, BLUE), (10, 10, RED)]);
+        let s = shot(&format!("{}{}", at(0, 0, 60, 60, "background:#f00;z-index:1"), at(30, 30, 60, 60, "background:#00f")));
+        s.is(&[(45, 45, RED), (80, 80, BLUE)]);
+        // A negative z-index is behind what is in the flow, but in front of the page's own background.
+        let s = shot(&format!("<body style='background:#ff0'>{}<div style='width:50px;height:50px;background:#00f'></div>", at(0, 0, 100, 100, "background:#f00;z-index:-1")));
+        s.is(&[(25, 25, BLUE), (75, 75, RED), (150, 150, YELLOW)]);
+        // A placed box is in front of a later one that is in the flow; a float is in front of blocks' backgrounds.
+        let s = shot("<div style='position:relative;width:100px;height:100px;background:#f00'></div><div style='margin-top:-50px;width:100px;height:100px;background:#00f'></div>");
+        s.is(&[(50, 75, RED), (50, 125, BLUE)]);
+        let s = shot("<div style='float:left;width:50px;height:50px;background:#f00'></div><div style='width:100px;height:100px;background:#00f'></div>");
+        s.is(&[(25, 25, RED), (75, 25, BLUE)]);
+        // A z-index counts only within its stacking context: 999 inside a context of 1 is below a context of 2.
+        let s = shot(&format!("<div class=a style='left:0;top:0;z-index:1'>{}</div>{}", at(0, 0, 60, 60, "background:#f00;z-index:999"), at(30, 30, 60, 60, "background:#00f;z-index:2")));
+        s.is(&[(45, 45, BLUE)]);
+        // Opacity makes a stacking context too.
+        let s = shot(&format!("<div class=a style='left:0;top:0;opacity:.99'>{}</div>{}", at(0, 0, 60, 60, "background:#f00;z-index:999"), at(30, 30, 60, 60, "background:#00f;z-index:2")));
+        s.is(&[(45, 45, BLUE)]);
+    }
+
+    #[test]
+    fn overflow_and_clip_paths_cut_what_is_painted() {
+        let s = shot("<div style='width:50px;height:50px;overflow:hidden'><div style='width:100px;height:100px;background:#f00'></div></div>");
+        s.is(&[(25, 25, RED), (75, 25, WHITE), (25, 75, WHITE)]);
+        // Without it the child is painted outside its parent.
+        let s = shot("<div style='width:50px;height:50px'><div style='width:100px;height:100px;background:#f00'></div></div>");
+        s.is(&[(75, 75, RED)]);
+        // A placed child whose containing block is outside the clipping box is not clipped by it.
+        let s = shot(&format!("<div style='width:50px;height:50px;overflow:hidden'>{}</div>", at(0, 0, 100, 100, "background:#f00")));
+        s.is(&[(75, 75, RED)]);
+        let s = shot(&format!("<div style='position:relative;width:50px;height:50px;overflow:hidden'>{}</div>", at(0, 0, 100, 100, "background:#f00")));
+        s.is(&[(25, 25, RED), (75, 75, WHITE)]);
+        // clip-path: inset() cuts in from each side.
+        let s = shot(&at(0, 0, 100, 100, "background:#f00;clip-path:inset(10px 20px 30px 40px)"));
+        s.is(&[(50, 5, WHITE), (50, 15, RED), (35, 50, WHITE), (45, 50, RED), (75, 50, RED), (85, 50, WHITE), (50, 65, RED), (50, 75, WHITE)]);
+    }
+
+    #[test]
+    fn what_is_hidden_is_not_painted() {
+        // visibility: hidden keeps the room but paints nothing; a child may be made visible again.
+        let s = shot("<div style='visibility:hidden;width:100px;height:50px;background:#f00'><div style='visibility:visible;width:20px;height:20px;background:#00f'></div></div><div style='width:50px;height:50px;background:#0f0'></div>");
+        s.is(&[(60, 25, WHITE), (10, 10, BLUE), (25, 75, LIME)]);
+        // display: none takes no room either.
+        let s = shot("<div style='display:none;width:100px;height:50px;background:#f00'></div><div style='width:50px;height:50px;background:#0f0'></div>");
+        s.is(&[(25, 25, LIME), (75, 25, WHITE)]);
+        let s = shot("<div hidden style='width:100px;height:50px;background:#f00'></div><div style='width:50px;height:50px;background:#0f0'></div>");
+        s.is(&[(25, 25, LIME)]);
+    }
+
+    #[test]
+    fn transforms_move_turn_and_scale() {
+        let red = |x: i32, y: i32, w: i32, h: i32, style: &str| shot(&at(x, y, w, h, &format!("background:#f00;{style}")));
+        red(0, 0, 50, 50, "transform:translate(100px,50px)").is(&[(125, 75, RED), (25, 25, WHITE)]);
+        // A percentage is of the box's own size.
+        red(0, 0, 50, 20, "transform:translate(100%,200%)").is(&[(75, 50, RED), (25, 10, WHITE), (75, 30, WHITE)]);
+        red(0, 0, 50, 50, "transform:translateX(100px)").is(&[(125, 25, RED)]);
+        red(0, 0, 50, 50, "transform:matrix(1,0,0,1,30,60)").is(&[(40, 70, RED), (20, 20, WHITE)]);
+        // Turning is about the middle of the box.
+        let s = red(100, 100, 100, 20, "transform:rotate(90deg)");
+        s.is(&[(150, 70, RED), (150, 150, RED), (110, 110, WHITE), (190, 110, WHITE)]);
+        let s = red(100, 100, 50, 50, "transform:scale(2)");
+        s.is(&[(80, 80, RED), (170, 170, RED), (70, 70, WHITE), (180, 180, WHITE)]);
+        let s = red(100, 100, 50, 50, "transform:scale(2);transform-origin:0 0");
+        s.is(&[(190, 190, RED), (95, 95, WHITE), (205, 205, WHITE)]);
+        let s = red(100, 100, 50, 50, "transform:scale(2,1);transform-origin:right bottom");
+        s.is(&[(60, 125, RED), (45, 125, WHITE), (125, 95, WHITE), (155, 125, WHITE)]);
+        // The properties of their own do the same.
+        red(0, 0, 50, 50, "translate:100px 50px").is(&[(125, 75, RED), (25, 25, WHITE)]);
+        red(100, 100, 100, 20, "rotate:90deg").is(&[(150, 70, RED), (110, 110, WHITE)]);
+        red(100, 100, 50, 50, "scale:2").is(&[(80, 80, RED), (70, 70, WHITE)]);
+        // A list of functions is applied from the right: the last named is done first, in the axes the earlier have set.
+        red(100, 100, 20, 20, "transform:rotate(90deg) translate(100px,0)").is(&[(110, 210, RED), (210, 110, WHITE)]);
+        red(100, 100, 20, 20, "transform:translate(100px,0) rotate(90deg)").is(&[(210, 110, RED), (110, 210, WHITE)]);
+        red(0, 0, 20, 20, "transform:scale(2) translate(50px,0)").is(&[(110, 10, RED), (60, 10, WHITE)]);
+        // A transform moves what is painted, not what is laid out around it.
+        let s = shot("<div style='width:50px;height:50px;background:#f00;transform:translate(200px,100px)'></div><div style='width:50px;height:50px;background:#00f'></div>");
+        s.is(&[(225, 125, RED), (25, 75, BLUE), (25, 25, WHITE)]);
+        // Children are carried along.
+        let s = shot(&format!("<div class=a style='left:0;top:0;width:50px;height:50px;transform:translate(100px,0)'>{}</div>", at(10, 10, 10, 10, "background:#f00")));
+        s.is(&[(115, 15, RED), (15, 15, WHITE)]);
+        // A skew leans the box: its top edge stays, its bottom edge shifts.
+        let s = red(100, 100, 100, 100, "transform:skewX(45deg);transform-origin:0 0");
+        s.is(&[(110, 102, RED), (104, 190, WHITE), (250, 190, RED)]);
+    }
+
+    #[test]
+    fn straight_gradients_run_where_they_are_told() {
+        let grad = |g: &str| shot(&at(0, 0, 200, 100, &format!("background:{g}")));
+        let s = grad("linear-gradient(to right, #f00, #00f)");
+        s.near(6, &[(1, 50, RED), (198, 50, BLUE), (100, 50, (128, 0, 128)), (50, 10, (191, 0, 64)), (50, 90, (191, 0, 64))]);
+        // By default downwards.
+        let s = grad("linear-gradient(#f00, #00f)");
+        s.near(6, &[(100, 1, RED), (100, 98, BLUE), (10, 50, (128, 0, 128)), (190, 50, (128, 0, 128))]);
+        // Angles turn clockwise from "to top".
+        grad("linear-gradient(0deg, #f00, #00f)").near(6, &[(100, 98, RED), (100, 1, BLUE)]);
+        grad("linear-gradient(90deg, #f00, #00f)").near(6, &[(1, 50, RED), (198, 50, BLUE)]);
+        grad("linear-gradient(0.25turn, #f00, #00f)").near(6, &[(1, 50, RED), (198, 50, BLUE)]);
+        grad("linear-gradient(to left, #f00, #00f)").near(6, &[(198, 50, RED), (1, 50, BLUE)]);
+        // To a corner: the two far corners are the end colours and the other diagonal is half way.
+        let s = grad("linear-gradient(to bottom right, #f00, #00f)");
+        s.near(8, &[(1, 1, RED), (198, 98, BLUE), (198, 1, (128, 0, 128)), (1, 98, (128, 0, 128))]);
+        // Stops at the same place make an edge; before the first and after the last the colour holds.
+        let s = grad("linear-gradient(to right, #f00 50%, #00f 50%)");
+        s.is(&[(95, 50, RED), (105, 50, BLUE), (2, 50, RED), (197, 50, BLUE)]);
+        let s = grad("linear-gradient(to right, #f00 20px, #00f 20px, #00f 40px, #0f0 40px)");
+        s.is(&[(15, 50, RED), (25, 50, BLUE), (35, 50, BLUE), (45, 50, LIME), (190, 50, LIME)]);
+        // A stop with two places is two stops; one without a place is half way between its neighbours.
+        grad("linear-gradient(to right, #f00 0 25%, #00f 25% 100%)").is(&[(45, 50, RED), (55, 50, BLUE)]);
+        grad("linear-gradient(to right, #f00, #00f, #f00)").near(6, &[(100, 50, BLUE), (1, 50, RED), (198, 50, RED), (50, 50, (128, 0, 128))]);
+        // A place before the one in front of it is moved up to it.
+        grad("linear-gradient(to right, #f00 60%, #00f 30%)").is(&[(110, 50, RED), (125, 50, BLUE)]);
+        // Repeating.
+        let s = grad("repeating-linear-gradient(to right, #f00 0 10px, #00f 10px 20px)");
+        s.is(&[(5, 5, RED), (15, 5, BLUE), (25, 5, RED), (35, 5, BLUE), (185, 5, RED), (195, 5, BLUE)]);
+        // Several layers: the first named is on top, the colour is at the bottom.
+        let s = grad("linear-gradient(to right, #f00 50%, transparent 50%), linear-gradient(#0f0 50%, transparent 50%), #00f");
+        s.is(&[(50, 25, RED), (50, 75, RED), (150, 25, LIME), (150, 75, BLUE)]);
+        // Fading to transparent does not go through black.
+        let s = grad("linear-gradient(to right, #f00, transparent)");
+        let (r, g, b) = s.px(100, 50);
+        assert!(r == 255 && g.abs_diff(128) <= 6 && b.abs_diff(128) <= 6, "{:?}", (r, g, b));
+    }
+
+    #[test]
+    fn round_gradients_run_from_their_centre() {
+        let grad = |g: &str| shot(&at(0, 0, 200, 100, &format!("background:{g}")));
+        let s = grad("radial-gradient(circle, #f00 0 20px, #00f 20px)");
+        s.is(&[(100, 50, RED), (115, 50, RED), (100, 65, RED), (125, 50, BLUE), (100, 75, BLUE), (116, 66, BLUE), (5, 5, BLUE)]);
+        // Otherwise an ellipse reaching the farthest corner: red in the middle, blue at the corners,
+        // and as far along the wide axis as along the narrow one in proportion.
+        let s = grad("radial-gradient(#f00, #00f)");
+        s.near(10, &[(100, 50, RED), (1, 1, BLUE), (198, 98, BLUE)]);
+        let (across, down) = (s.px(150, 50), s.px(100, 75));
+        assert!(across.0.abs_diff(down.0) <= 8 && across.2.abs_diff(down.2) <= 8, "{across:?} {down:?}");
+        // Placed elsewhere, and of a named size.
+        let s = grad("radial-gradient(circle at 0 0, #f00 0 30px, #00f 30px)");
+        s.is(&[(10, 10, RED), (25, 5, RED), (25, 25, BLUE), (100, 50, BLUE)]);
+        let s = grad("radial-gradient(circle closest-side at 50px 50px, #f00 0 50%, #00f 50%)");
+        s.is(&[(50, 50, RED), (70, 50, RED), (80, 50, BLUE), (50, 80, BLUE)]);
+        let s = grad("radial-gradient(40px 20px at center, #f00 0 100%, #00f 100%)");
+        s.is(&[(100, 50, RED), (135, 50, RED), (145, 50, BLUE), (100, 65, RED), (100, 75, BLUE)]);
+        let s = grad("repeating-radial-gradient(circle, #f00 0 10px, #00f 10px 20px)");
+        s.is(&[(100, 50, RED), (115, 50, BLUE), (125, 50, RED), (100, 85, BLUE)]);
+        // A conic gradient starts upwards and turns clockwise.
+        let s = grad("conic-gradient(#f00 0 25%, #0f0 0 50%, #00f 0 75%, #ff0 0)");
+        s.is(&[(150, 25, RED), (150, 75, LIME), (50, 75, BLUE), (50, 25, YELLOW)]);
+        let s = grad("conic-gradient(from 90deg at 50px 50px, #f00 0 50%, #00f 0)");
+        s.is(&[(50, 80, RED), (150, 90, RED), (50, 20, BLUE), (150, 10, BLUE)]);
+        let s = grad("conic-gradient(#f00 0 90deg, #00f 0)");
+        s.is(&[(150, 25, RED), (150, 75, BLUE), (50, 25, BLUE)]);
+    }
+
+    #[test]
+    fn shadows_and_outlines_lie_outside_the_box() {
+        let s = shot(&at(50, 50, 50, 50, "background:#00f;box-shadow:30px 0 0 0 #f00"));
+        s.is(&[(75, 75, BLUE), (110, 75, RED), (125, 75, RED), (135, 75, WHITE), (110, 45, WHITE), (45, 75, WHITE)]);
+        // Spread grows it on every side; a negative spread shrinks it.
+        let s = shot(&at(50, 50, 50, 50, "background:#00f;box-shadow:0 0 0 10px #f00"));
+        s.is(&[(45, 75, RED), (35, 75, WHITE), (75, 105, RED), (75, 115, WHITE), (75, 75, BLUE)]);
+        let s = shot(&at(50, 50, 50, 50, "background:#00f;box-shadow:0 40px 0 -10px #f00"));
+        s.is(&[(75, 125, RED), (55, 125, WHITE), (75, 135, WHITE)]);
+        // A blurred shadow fades with distance.
+        let s = shot(&at(50, 50, 50, 50, "background:#00f;box-shadow:0 0 10px 0 #000"));
+        let (near, far) = (s.px(49, 75).0, s.px(46, 75).0);
+        assert!(near < far && near > 0, "{near} {far}");
+        s.is(&[(20, 75, WHITE), (75, 75, BLUE)]);
+        // Several shadows: the first is on top.
+        let s = shot(&at(50, 50, 50, 50, "background:#00f;box-shadow:0 0 0 5px #f00, 0 0 0 10px #0f0"));
+        s.is(&[(47, 75, RED), (42, 75, LIME), (37, 75, WHITE)]);
+        // An outline is drawn outside the border and moves nothing.
+        let s = shot("<div style='margin:20px;width:50px;height:50px;background:#00f;outline:5px solid #f00'></div><div style='margin:20px;width:50px;height:50px;background:#0f0'></div>");
+        s.is(&[(17, 45, RED), (13, 45, WHITE), (22, 45, BLUE), (45, 72, RED), (45, 100, LIME), (45, 85, WHITE)]);
+        let s = shot(&at(50, 50, 50, 50, "background:#00f;outline:5px solid #f00;outline-offset:5px"));
+        s.is(&[(47, 75, WHITE), (42, 75, RED), (38, 75, WHITE)]);
+    }
+
+    #[test]
+    fn filters_change_the_colours() {
+        let f = |color: &str, filter: &str| shot(&at(0, 0, 50, 50, &format!("background:{color};filter:{filter}"))).px(25, 25);
+        #[track_caller]
+        fn like(got: Rgb, want: Rgb) {
+            assert!(got.0.abs_diff(want.0) <= 2 && got.1.abs_diff(want.1) <= 2 && got.2.abs_diff(want.2) <= 2, "{got:?}, not {want:?}");
+        }
+        like(f("#f00", "invert(1)"), CYAN);
+        like(f("#f00", "invert(100%)"), CYAN);
+        like(f("#f00", "invert(.5)"), (128, 128, 128));
+        like(f("#f00", "grayscale(1)"), (54, 54, 54));
+        like(f("#0f0", "grayscale(1)"), (182, 182, 182));
+        like(f("#fff", "brightness(.5)"), (128, 128, 128));
+        like(f("#404040", "brightness(2)"), (128, 128, 128));
+        like(f("#f00", "contrast(0)"), (128, 128, 128));
+        like(f("#404040", "contrast(2)"), (0, 0, 0));
+        like(f("#fff", "sepia(1)"), (255, 255, 239));
+        like(f("#00f", "saturate(0)"), (18, 18, 18));
+        like(f("#f00", "hue-rotate(180deg)"), (0, 109, 109));
+        like(f("#f00", "hue-rotate(360deg)"), RED);
+        like(f("#000", "opacity(.5)"), (128, 128, 128));
+        // One after another, left to right.
+        like(f("#f00", "invert(1) grayscale(1)"), (201, 201, 201));
+        like(f("#f00", "grayscale(1) invert(1)"), (201, 201, 201));
+        like(f("#fff", "brightness(.5) invert(1)"), (127, 127, 127));
+        // Left out, an amount is all of it.
+        like(f("#f00", "invert()"), CYAN);
+        like(f("#f00", "none"), RED);
+        // A blur spreads the edge and leaves the middle of a large box alone.
+        let s = shot(&at(50, 50, 100, 100, "background:#000;filter:blur(5px)"));
+        s.is(&[(100, 100, BLACK), (20, 100, WHITE)]);
+        let (inside, outside) = (s.px(53, 100).0, s.px(47, 100).0);
+        assert!(inside > 0 && inside < outside && outside < 255, "{inside} {outside}");
+        // A filter takes the children with the element.
+        let s = shot(&format!("<div class=a style='left:0;top:0;width:50px;height:50px;filter:invert(1)'>{}</div>", at(10, 10, 10, 10, "background:#f00")));
+        like(s.px(15, 15), CYAN);
+    }
+
+    #[test]
+    fn blend_modes_mix_with_what_is_behind() {
+        let mix = |behind: &str, over: &str, mode: &str| shot(&format!("{}{}", at(0, 0, 50, 50, &format!("background:{behind}")), at(0, 0, 50, 50, &format!("background:{over};mix-blend-mode:{mode}")))).px(25, 25);
+        #[track_caller]
+        fn like(got: Rgb, want: Rgb) {
+            assert!(got.0.abs_diff(want.0) <= 2 && got.1.abs_diff(want.1) <= 2 && got.2.abs_diff(want.2) <= 2, "{got:?}, not {want:?}");
+        }
+        like(mix("#ff0", "#808080", "normal"), (128, 128, 128));
+        like(mix("#ff0", "#808080", "multiply"), (128, 128, 0));
+        like(mix("#00f", "#808080", "screen"), (128, 128, 255));
+        like(mix("#f00", "#808080", "overlay"), RED);
+        like(mix("#808080", "#f00", "hard-light"), RED);
+        like(mix("#0f0", "#f00", "darken"), BLACK);
+        like(mix("#0f0", "#f00", "lighten"), YELLOW);
+        like(mix("#f00", "#fff", "difference"), CYAN);
+        like(mix("#f00", "#fff", "exclusion"), CYAN);
+        like(mix("#404040", "#808080", "color-dodge"), (129, 129, 129));
+        like(mix("#c0c0c0", "#808080", "color-burn"), (129, 129, 129));
+        like(mix("#800000", "#008000", "plus-lighter"), (128, 128, 0));
+        // Half see-through, the blend is half applied.
+        let s = shot(&format!("{}{}", at(0, 0, 50, 50, "background:#ff0"), at(0, 0, 50, 50, "background:#000;mix-blend-mode:multiply;opacity:.5")));
+        like(s.px(25, 25), (128, 128, 0));
+    }
+
+    #[test]
+    fn background_pictures_are_placed_sized_and_repeated() {
+        let bg = |w: i32, h: i32, style: &str| shot(&format!("<style>#b {{ background: #00f {DOT}; {style} }}</style><div id=b class=a style='left:0;top:0;width:{w}px;height:{h}px'></div>"));
+        // Tiled over the whole box by default.
+        bg(100, 100, "").is(&[(5, 5, RED), (50, 50, RED), (95, 95, RED), (105, 50, WHITE)]);
+        let s = bg(100, 100, "background-repeat:no-repeat");
+        s.is(&[(5, 5, RED), (15, 5, BLUE), (5, 15, BLUE)]);
+        bg(100, 100, "background-repeat:repeat-x").is(&[(95, 5, RED), (5, 15, BLUE)]);
+        bg(100, 100, "background-repeat:repeat-y").is(&[(5, 95, RED), (15, 5, BLUE)]);
+        let s = bg(100, 100, "background-repeat:no-repeat;background-position:20px 30px");
+        s.is(&[(25, 35, RED), (15, 35, BLUE), (35, 35, BLUE), (25, 25, BLUE), (25, 45, BLUE)]);
+        // A percentage lines up that point of the picture with that point of the box.
+        bg(100, 100, "background-repeat:no-repeat;background-position:right bottom").is(&[(95, 95, RED), (85, 95, BLUE), (95, 85, BLUE)]);
+        bg(100, 100, "background-repeat:no-repeat;background-position:center").is(&[(50, 50, RED), (42, 50, BLUE), (58, 50, BLUE)]);
+        bg(100, 100, "background-repeat:no-repeat;background-position:50% 100%").is(&[(50, 95, RED), (50, 85, BLUE)]);
+        bg(100, 100, "background-repeat:no-repeat;background-position:right 20px top 10px").is(&[(75, 15, RED), (85, 15, BLUE), (75, 5, BLUE)]);
+        // Sizes.
+        bg(100, 100, "background-repeat:no-repeat;background-size:50px 30px").is(&[(45, 25, RED), (55, 25, BLUE), (45, 35, BLUE)]);
+        bg(100, 100, "background-repeat:no-repeat;background-size:40px").is(&[(35, 35, RED), (45, 35, BLUE), (35, 45, BLUE)]);
+        bg(100, 100, "background-repeat:no-repeat;background-size:50% 100%").is(&[(45, 95, RED), (55, 95, BLUE)]);
+        bg(200, 100, "background-repeat:no-repeat;background-size:contain").is(&[(95, 95, RED), (105, 50, BLUE)]);
+        bg(200, 100, "background-repeat:no-repeat;background-size:cover").is(&[(5, 5, RED), (195, 95, RED)]);
+        // In the shorthand, the size follows the position after a slash.
+        let s = shot(&format!("<style>#b {{ background: {DOT} 10px 20px / 30px 40px no-repeat #00f }}</style>{}", "<div id=b class=a style='left:0;top:0;width:100px;height:100px'></div>"));
+        s.is(&[(15, 25, RED), (35, 55, RED), (5, 25, BLUE), (45, 25, BLUE), (15, 65, BLUE), (15, 15, BLUE)]);
+        // Places are measured from the padding edge unless background-origin says otherwise.
+        let edge = "border:10px solid transparent;padding:10px;background-repeat:no-repeat;background-color:transparent";
+        bg(60, 60, edge).is(&[(15, 15, RED), (5, 5, WHITE), (25, 25, WHITE)]);
+        bg(60, 60, &format!("{edge};background-origin:content-box")).is(&[(25, 25, RED), (15, 15, WHITE)]);
+        bg(60, 60, &format!("{edge};background-origin:border-box")).is(&[(5, 5, RED), (15, 15, WHITE)]);
+        // A picture as an element is drawn at the size asked.
+        let s = shot(&format!("<img style='display:block' width=50 height=30 src=\"{}\">", &DOT[5..DOT.len() - 2]));
+        s.is(&[(45, 25, RED), (55, 25, WHITE), (45, 35, WHITE)]);
+    }
+
+    #[test]
+    fn backgrounds_are_clipped_to_the_box_named() {
+        let b = |style: &str| shot(&at(0, 0, 40, 40, &format!("border:10px solid transparent;padding:10px;background-color:#f00;{style}")));
+        // Under the border too, unless told otherwise.
+        b("").is(&[(5, 5, RED), (15, 15, RED), (40, 40, RED), (85, 40, WHITE)]);
+        b("background-clip:padding-box").is(&[(5, 5, WHITE), (15, 15, RED), (40, 40, RED)]);
+        b("background-clip:content-box").is(&[(5, 5, WHITE), (15, 15, WHITE), (25, 25, RED), (40, 40, RED)]);
+        // The page's background covers the whole window, whether set on the root or on the body.
+        shot("<body style='background:#f00'><p>x").is(&[(390, 290, RED), (5, 5, RED)]);
+        shot("<html style='background:#00f'><body style='background:#f00;height:50px'>").is(&[(390, 290, BLUE), (5, 5, RED), (5, 60, BLUE)]);
+    }
+
+    #[test]
+    fn scrolling_moves_all_but_what_is_fixed() {
+        let html = "<div style='height:100px'></div><div style='width:50px;height:50px;background:#f00'></div><div style='height:1000px'></div>\
+            <div style='position:fixed;left:200px;top:10px;width:50px;height:50px;background:#00f'></div>";
+        scrolled(html, 0.0).is(&[(25, 125, RED), (25, 25, WHITE), (225, 35, BLUE)]);
+        scrolled(html, 100.0).is(&[(25, 25, RED), (25, 125, WHITE), (225, 35, BLUE)]);
+        // A sticky box scrolls until it reaches its place and then stays there.
+        let html = "<div style='height:100px'></div><div style='position:sticky;top:10px;width:50px;height:50px;background:#f00'></div><div style='height:1000px'></div>";
+        scrolled(html, 0.0).is(&[(25, 125, RED)]);
+        scrolled(html, 50.0).is(&[(25, 75, RED), (25, 125, WHITE)]);
+        scrolled(html, 300.0).is(&[(25, 35, RED), (25, 5, WHITE), (25, 65, WHITE)]);
+    }
+
+    #[test]
+    fn text_is_painted_in_its_colour_with_its_lines() {
+        let reddish = |s: &Shot, x0: usize, y0: usize, x1: usize, y1: usize| (y0..y1).flat_map(|y| (x0..x1).map(move |x| (x, y))).filter(|&(x, y)| matches!(s.px(x, y), (r, g, b) if r > 200 && g < 60 && b < 60)).count();
+        /// The longest unbroken run of red in any row.
+        fn run(s: &Shot) -> usize {
+            (0..100).map(|y| (0..400).fold((0, 0), |(best, cur), x| if s.px(x, y) == RED { (best.max(cur + 1), cur + 1) } else { (best, 0) }).0).max().unwrap()
+        }
+        let line = |style: &str| shot(&format!("<div style='font:40px sans-serif;color:#f00;{style}'>HHHHHH</div>"));
+        let s = line("");
+        assert!(reddish(&s, 0, 0, 200, 60) > 200);
+        assert!(!s.inked(0, 70, 400, 300));
+        assert!(run(&s) < 60, "{}", run(&s));
+        assert_eq!(reddish(&line("color:#00f"), 0, 0, 400, 60), 0);
+        assert_eq!(reddish(&line("visibility:hidden"), 0, 0, 400, 60), 0);
+        // A line under, over or through the text runs the whole width of it.
+        for deco in ["underline", "overline", "line-through"] {
+            let s = line(&format!("text-decoration:{deco}"));
+            assert!(run(&s) > 100, "{deco}: {}", run(&s));
+        }
+        // Aligned to the right, the ink is at the right.
+        let s = line("text-align:right");
+        assert!(!s.inked(0, 0, 150, 60) && s.inked(300, 0, 400, 60));
+        let s = line("text-align:center");
+        assert!(!s.inked(0, 0, 80, 60) && !s.inked(320, 0, 400, 60) && s.inked(150, 0, 250, 60));
+        // List items have their markers in the gutter; none when the list says so.
+        let s = shot("<ul style='margin:0;font:20px sans-serif'><li>HH</ul>");
+        assert!(s.inked(0, 0, 38, 30) && s.inked(40, 0, 80, 30));
+        let s = shot("<ul style='margin:0;font:20px sans-serif;list-style:none'><li>HH</ul>");
+        assert!(!s.inked(0, 0, 38, 30) && s.inked(40, 0, 80, 30));
+        let s = shot("<ol style='margin:0;font:20px sans-serif'><li>HH</ol>");
+        assert!(s.inked(0, 0, 38, 30));
+    }
+
+    #[test]
+    fn table_borders_are_shared_when_collapsed() {
+        let table = |style: &str| shot(&format!("<table style='border-spacing:0;{style}'><tr><td style='border:4px solid #f00;width:50px;height:50px;padding:0'></td><td style='border:4px solid #f00;width:50px;height:50px;padding:0'></td></table>"));
+        // Apart, each cell has its own borders: four lines across a row of two cells.
+        assert_eq!(table("").count(30, 0, 400, RED), 16);
+        // Collapsed, neighbours share one: three lines.
+        assert_eq!(table("border-collapse:collapse").count(30, 0, 400, RED), 12);
+        // Spacing between cells shows the table's background, and lies around the outside too.
+        let s = shot("<table style='border-spacing:10px;background:#00f'><tr><td style='background:#f00;width:50px;height:50px;padding:0'></td><td style='background:#f00;width:50px;height:50px;padding:0'></td></table>");
+        s.is(&[(5, 30, BLUE), (30, 30, RED), (65, 30, BLUE), (90, 30, RED), (125, 30, BLUE), (135, 30, WHITE), (30, 5, BLUE), (30, 65, BLUE)]);
+    }
+
+    #[test]
+    #[ignore = "hue, saturation, color and luminosity are painted as normal: see the report"]
+    fn blends_that_keep_hue_or_lightness() {
+        // Compositing and Blending 1, section 10.2: the non-separable modes.
+        let mix = |behind: &str, over: &str, mode: &str| shot(&format!("{}{}", at(0, 0, 50, 50, &format!("background:{behind}")), at(0, 0, 50, 50, &format!("background:{over};mix-blend-mode:{mode}"))));
+        mix("#f00", "#000", "luminosity").near(2, &[(25, 25, BLACK)]);
+        mix("#f00", "#808080", "color").near(2, &[(25, 25, (77, 77, 77))]);
+        mix("#f00", "#808080", "saturation").near(2, &[(25, 25, (77, 77, 77))]);
+        mix("#808080", "#f00", "hue").near(2, &[(25, 25, (128, 128, 128))]);
+    }
+
+    #[test]
+    #[ignore = "a placed box with z-index: auto is painted as a stacking context: see the report"]
+    fn a_placed_box_without_a_z_index_makes_no_stacking_context() {
+        // CSS 2.2, 9.9.1 and appendix E: with z-index: auto the box makes no stacking context,
+        // so its child of z-index 999 takes part in the outer context and is above the box of z-index 2.
+        let s = shot(&format!("<div class=a style='left:0;top:0'>{}</div>{}", at(0, 0, 60, 60, "background:#f00;z-index:999"), at(30, 30, 60, 60, "background:#00f;z-index:2")));
+        s.is(&[(45, 45, RED)]);
+    }
+
+    #[test]
+    #[ignore = "a box without a solid background casts no shadow: see the report"]
+    fn see_through_boxes_cast_shadows() {
+        // Backgrounds 3, 6.1.1: the shadow is drawn outside the border edge only, whatever the box's background.
+        let s = shot(&at(50, 50, 50, 50, "box-shadow:0 0 0 10px #f00"));
+        s.is(&[(75, 75, WHITE), (45, 75, RED)]);
+    }
+
+    #[test]
+    #[ignore = "a decoration takes the colour of the text it is under: see the report"]
+    fn a_line_under_text_has_the_colour_of_the_box_that_asked() {
+        // CSS 2.2, 16.3.1: the colour of the decoration stays that of the decorating box, whatever the colour of its descendants.
+        let s = shot("<div style='font:40px sans-serif;color:#f00;text-decoration:underline'><span style='color:#00f'>HHHHHH</span></div>");
+        assert!((0..100).any(|y| s.count(y, 0, 400, RED) > 100));
+    }
+
+    #[test]
+    #[ignore = "inset shadows are not painted: see the report"]
+    fn inset_shadows_lie_inside_the_box() {
+        // Backgrounds 3, 6.1.2: an inner shadow is drawn inside the padding edge, over the background.
+        let s = shot(&at(50, 50, 50, 50, "background:#00f;box-shadow:inset 0 0 0 10px #f00"));
+        s.is(&[(55, 75, RED), (75, 75, BLUE), (45, 75, WHITE)]);
+        let s = shot(&at(50, 50, 50, 50, "background:#00f;box-shadow:inset 20px 0 0 0 #f00"));
+        s.is(&[(60, 75, RED), (80, 75, BLUE), (95, 75, BLUE)]);
+    }
+}

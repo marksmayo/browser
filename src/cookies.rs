@@ -386,7 +386,7 @@ pub fn insist_on_https(url: &Url, text: &str) {
     jar.open();
     let until = now().saturating_add(age);
     // Rewriting the file for every response would be a waste: a day's difference does not matter.
-    if jar.https.iter().any(|h| h.0 == host && h.2 == subs && (h.1 - until).abs() < 86400) {
+    if age > 0 && jar.https.iter().any(|h| h.0 == host && h.2 == subs && (h.1 - until).abs() < 86400) {
         return;
     }
     jar.https.retain(|h| h.0 != host);
@@ -403,4 +403,277 @@ pub fn https_only(url: &Url) -> bool {
     jar.open();
     let now = now();
     jar.https.iter().any(|h| h.1 > now && (h.0 == host || (h.2 && under(host, &h.0))))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn at(s: &str) -> Url {
+        Url::parse(s).unwrap()
+    }
+
+    #[test]
+    fn dates_are_read_in_every_form_servers_write() {
+        // The three forms of RFC 9110, which all name the same second.
+        assert_eq!(parse_date("Sun, 06 Nov 1994 08:49:37 GMT"), Some(784111777));
+        assert_eq!(parse_date("Sunday, 06-Nov-94 08:49:37 GMT"), Some(784111777));
+        assert_eq!(parse_date("Sun Nov  6 08:49:37 1994"), Some(784111777));
+        assert_eq!(parse_date("Thu, 01 Jan 1970 00:00:00 GMT"), Some(0));
+        // Two-digit years: 70 to 99 are in the 1900s, 0 to 69 in the 2000s.
+        assert_eq!(parse_date("01 Jan 70 00:00:00"), Some(0));
+        assert_eq!(parse_date("01 Jan 00 00:00:00"), Some(946684800));
+        assert_eq!(parse_date("01-JANUARY-2000 00:00:00"), Some(946684800));
+        // Leap days.
+        assert_eq!(parse_date("29 Feb 2000 00:00:00"), Some(951782400));
+        assert_eq!(parse_date("1 Mar 2000 00:00:00"), Some(951868800));
+        assert_eq!(parse_date("1 Mar 2100 00:00:00").unwrap() - parse_date("28 Feb 2100 00:00:00").unwrap(), 86400);
+        assert_eq!(parse_date("31 Dec 1969 23:59:59"), Some(-1));
+        // What is not a date.
+        for bad in ["", "soon", "06 Nov 1994", "32 Nov 1994 08:49:37", "0 Nov 1994 08:49:37", "06 Nov 1994 24:00:00", "06 Nov 1994 08:60:00", "06 Foo 1994 08:49:37", "06 Nov 1600 08:49:37", "08:49:37"] {
+            assert_eq!(parse_date(bad), None, "{bad}");
+        }
+    }
+
+    #[test]
+    fn sites_are_what_one_owner_holds() {
+        assert!(same_site(&at("https://www.example.co.uk/a"), &at("https://shop.example.co.uk/b")));
+        assert!(!same_site(&at("https://one.co.uk/"), &at("https://two.co.uk/")));
+        assert!(same_site(&at("https://a.b.example.com/"), &at("https://example.com/")));
+        assert!(!same_site(&at("https://example.com/"), &at("https://example.org/")));
+        // Anyone can have a name under these, so each is a site of its own.
+        assert!(!same_site(&at("https://one.github.io/"), &at("https://two.github.io/")));
+        assert!(same_site(&at("https://x.one.github.io/"), &at("https://one.github.io/")));
+        // The scheme is part of the site.
+        assert!(!same_site(&at("http://example.com/"), &at("https://example.com/")));
+        assert!(same_site(&at("http://127.0.0.1:1/"), &at("http://127.0.0.1:2/")));
+        assert!(!same_site(&at("http://127.0.0.1/"), &at("http://127.0.0.2/")));
+        assert!(!same_site(&at("data:text/plain,a"), &at("data:text/plain,a")));
+        assert_eq!(site(&at("https://www.example.co.uk/x")), "example.co.uk");
+        assert_eq!(site(&at("https://deep.er.example.com/x")), "example.com");
+        assert_eq!(site(&at("http://127.0.0.1:8080/")), "127.0.0.1");
+        assert_eq!(site(&at("about:blank")), "about");
+    }
+
+    #[test]
+    fn a_cookie_goes_to_its_path_and_below() {
+        let u = |p: &str| at(&format!("http://paths.cookie.test{p}"));
+        set(&u("/a/b/c"), "deep=1", false);
+        set(&u("/top"), "top=1", false);
+        set(&u("/a/b/c"), "named=1; Path=/a", false);
+        // A path that does not start with a slash is not one: the default is used.
+        set(&u("/q/r"), "odd=1; Path=q", false);
+        assert_eq!(header(&u("/a/b/c"), false, true), "deep=1; named=1; top=1");
+        assert_eq!(header(&u("/a/b"), false, true), "deep=1; named=1; top=1");
+        assert_eq!(header(&u("/a/b/"), false, true), "deep=1; named=1; top=1");
+        // "/a/bc" is not under "/a/b".
+        assert_eq!(header(&u("/a/bc"), false, true), "named=1; top=1");
+        assert_eq!(header(&u("/a"), false, true), "named=1; top=1");
+        assert_eq!(header(&u("/ab"), false, true), "top=1");
+        assert_eq!(header(&u("/q/x"), false, true), "odd=1; top=1");
+        assert_eq!(header(&u("/"), false, true), "top=1");
+    }
+
+    #[test]
+    fn a_cookie_goes_to_its_host_or_its_domain() {
+        let www = at("http://www.domains.test/");
+        let other = at("http://other.domains.test/");
+        let apex = at("http://domains.test/");
+        set(&www, "host=1", false);
+        set(&www, "wide=1; Domain=.Domains.Test", false);
+        // Not for a domain the host is not under, nor one that only ends the same.
+        set(&www, "stolen=1; Domain=elsewhere.test", false);
+        set(&www, "near=1; Domain=mains.test", false);
+        set(&www, "below=1; Domain=sub.www.domains.test", false);
+        assert_eq!(header(&www, false, true), "host=1; wide=1");
+        assert_eq!(header(&other, false, true), "wide=1");
+        assert_eq!(header(&apex, false, true), "wide=1");
+        assert_eq!(header(&at("http://xdomains.test/"), false, true), "");
+        // Nor for everyone under a name anyone can register under.
+        set(&at("http://www.wide.co.uk/"), "all=1; Domain=co.uk", false);
+        set(&at("http://www.wide.co.uk/"), "all=1; Domain=uk", false);
+        assert_eq!(header(&at("http://www.wide.co.uk/"), false, true), "");
+        assert_eq!(header(&at("http://other.co.uk/"), false, true), "");
+        // An address in numbers has no domain above it, but may name itself.
+        set(&at("http://10.9.8.7/"), "up=1; Domain=9.8.7", false);
+        set(&at("http://10.9.8.7/"), "self=1; Domain=10.9.8.7", false);
+        assert_eq!(header(&at("http://10.9.8.7/"), false, true), "self=1");
+        // Hosts are compared without regard to case or a closing dot.
+        assert_eq!(header(&at("http://WWW.domains.test./"), false, true), "host=1; wide=1");
+    }
+
+    #[test]
+    fn secure_cookies_keep_to_https() {
+        let plain = at("http://secure.cookie.test/");
+        let safe = at("https://secure.cookie.test/");
+        set(&plain, "a=1; Secure", false);
+        assert_eq!(header(&safe, false, true), "");
+        set(&safe, "a=2; Secure", false);
+        set(&safe, "b=3", false);
+        assert_eq!(header(&safe, false, true), "a=2; b=3");
+        assert_eq!(header(&plain, false, true), "b=3");
+        // SameSite=None is only for secure cookies.
+        set(&safe, "n=1; SameSite=None", false);
+        assert_eq!(header(&safe, false, true), "a=2; b=3");
+        // The prefixes promise how a cookie was set.
+        set(&safe, "__Secure-x=1", false);
+        set(&safe, "__Host-x=1; Secure; Path=/; Domain=secure.cookie.test", false);
+        set(&at("https://secure.cookie.test/dir/page"), "__Host-y=1; Secure", false);
+        set(&safe, "__Host-z=1; Secure; Path=/dir", false);
+        assert_eq!(header(&safe, false, true), "a=2; b=3");
+        set(&safe, "__secure-ok=1; Secure", false);
+        set(&safe, "__Host-ok=1; Secure; Path=/", false);
+        assert_eq!(header(&safe, false, true), "a=2; b=3; __secure-ok=1; __Host-ok=1");
+        // This machine is trusted without HTTPS.
+        set(&at("http://localhost:9/"), "l=1; Secure", false);
+        assert_eq!(header(&at("http://localhost:9/"), false, true), "l=1");
+    }
+
+    #[test]
+    fn cookies_end_when_they_say() {
+        let u = at("http://ages.cookie.test/");
+        set(&u, "a=1; Max-Age=100", false);
+        set(&u, "b=1; Expires=Wed, 01 Jan 3000 00:00:00 GMT", false);
+        set(&u, "c=1; Max-Age=0", false);
+        set(&u, "d=1; Expires=Thu, 01 Jan 1970 00:00:00 GMT", false);
+        // Max-Age wins over Expires, whichever comes first.
+        set(&u, "e=1; Max-Age=100; Expires=Thu, 01 Jan 1970 00:00:00 GMT", false);
+        set(&u, "f=1; Expires=Wed, 01 Jan 3000 00:00:00 GMT; Max-Age=-1", false);
+        // A date that cannot be read is no date: the cookie lasts the session.
+        set(&u, "g=1; Expires=whenever", false);
+        assert_eq!(header(&u, false, true), "a=1; b=1; e=1; g=1");
+        // Setting it again replaces it; an old date takes it away.
+        set(&u, "a=2", false);
+        set(&u, "b=; Expires=Thu, 01 Jan 1970 00:00:00 GMT", false);
+        set(&u, "g=1; Max-Age=0", false);
+        let mut left: Vec<String> = header(&u, false, true).split("; ").map(str::to_string).collect();
+        left.sort();
+        assert_eq!(left, ["a=2", "e=1"]);
+        // Nothing is kept for more than 400 days.
+        let jar = JAR.lock().unwrap();
+        let e = |n: &str| jar.cookies.iter().find(|c| c.domain == "ages.cookie.test" && c.name == n).unwrap().expires;
+        assert_eq!(e("a"), None);
+        assert!(e("e").is_some_and(|e| (e - now() - 100).abs() < 5));
+        drop(jar);
+        set(&u, "h=1; Expires=Wed, 01 Jan 3000 00:00:00 GMT", false);
+        let jar = JAR.lock().unwrap();
+        let h = jar.cookies.iter().find(|c| c.domain == "ages.cookie.test" && c.name == "h").unwrap().expires.unwrap();
+        assert!((h - now() - 400 * 86400).abs() < 5);
+    }
+
+    #[test]
+    fn scripts_see_what_is_not_hidden_from_them() {
+        let u = at("http://script.cookie.test/dir/page");
+        set(&u, "hidden=1; HttpOnly; Path=/", false);
+        set(&u, "shown=1; Path=/", false);
+        assert_eq!(for_script(&u), "shown=1");
+        assert_eq!(header(&u, false, true), "hidden=1; shown=1");
+        // A script can neither hide a cookie nor replace a hidden one.
+        set_by_script(&u, "mine=1; HttpOnly");
+        set_by_script(&u, "hidden=2; Path=/");
+        set_by_script(&u, "shown=2; Path=/");
+        set_by_script(&u, "  spaced  =  out  ");
+        assert_eq!(header(&u, false, true), "spaced=out; hidden=1; shown=2");
+        assert_eq!(for_script(&u), "spaced=out; shown=2");
+        // A cookie without a name is its value alone; one without either is nothing.
+        let v = at("http://nameless.cookie.test/");
+        set_by_script(&v, "bare");
+        set_by_script(&v, "=");
+        set_by_script(&v, "");
+        set_by_script(&v, "ctl=a\u{1}b");
+        assert_eq!(for_script(&v), "bare");
+        set_by_script(&v, "=also");
+        assert_eq!(for_script(&v), "also");
+        set_by_script(&v, &format!("big={}", "x".repeat(4096)));
+        set_by_script(&v, &format!("fits={}", "x".repeat(4092)));
+        assert_eq!(for_script(&v).len(), "also; fits=".len() + 4092);
+        assert_eq!(for_script(&at("data:text/html,x")), "");
+    }
+
+    #[test]
+    fn other_sites_get_only_what_they_may() {
+        let u = at("https://samesite.cookie.test/");
+        set(&u, "lax=1; SameSite=Lax", false);
+        set(&u, "strict=1; SameSite=Strict", false);
+        set(&u, "none=1; SameSite=None; Secure", false);
+        set(&u, "unsaid=1", false);
+        set(&u, "odd=1; SameSite=Sometimes", false);
+        assert_eq!(header(&u, false, false), "lax=1; strict=1; none=1; unsaid=1; odd=1");
+        // Another site's page asking for a picture or posting a form: only what said None.
+        assert_eq!(header(&u, true, false), "none=1");
+        // A link followed from another site: all but the strict.
+        assert_eq!(header(&u, true, true), "lax=1; none=1; unsaid=1; odd=1");
+        // What comes back to another site's page is kept only if it says None.
+        let v = at("https://third.cookie.test/");
+        set(&v, "kept=1; SameSite=None; Secure", true);
+        set(&v, "dropped=1", true);
+        set(&v, "dropped2=1; SameSite=Strict", true);
+        assert_eq!(header(&v, false, false), "kept=1");
+    }
+
+    #[test]
+    fn sites_can_insist_on_https() {
+        let plain = at("http://hsts.test/");
+        let safe = at("https://hsts.test/");
+        let sub = at("http://www.hsts.test/");
+        assert!(!https_only(&plain));
+        // Said over plain HTTP it means nothing: anyone on the way could have said it.
+        insist_on_https(&plain, "max-age=31536000");
+        assert!(!https_only(&plain));
+        insist_on_https(&safe, "includeSubDomains");
+        insist_on_https(&safe, "max-age=soon");
+        assert!(!https_only(&plain));
+        insist_on_https(&safe, "Max-Age=\"31536000\"");
+        assert!(https_only(&plain));
+        assert!(!https_only(&sub));
+        assert!(!https_only(&at("http://nothsts.test/")));
+        insist_on_https(&safe, "max-age=31536000 ; IncludeSubDomains");
+        assert!(https_only(&sub) && https_only(&plain));
+        assert_eq!(JAR.lock().unwrap().https.iter().filter(|h| h.0 == "hsts.test").count(), 1);
+        // An age of nothing takes the promise back.
+        insist_on_https(&safe, "max-age=0; includeSubDomains");
+        assert!(!https_only(&plain) && !https_only(&sub));
+        // Addresses in numbers make no such promises.
+        insist_on_https(&at("https://127.0.0.1/"), "max-age=31536000");
+        assert!(!https_only(&at("http://127.0.0.1/")));
+    }
+
+    #[test]
+    fn a_short_promise_of_https_can_be_taken_back() {
+        let safe = at("https://short.hsts.test/");
+        insist_on_https(&safe, "max-age=600");
+        assert!(https_only(&safe));
+        insist_on_https(&safe, "max-age=0");
+        assert!(!https_only(&safe));
+    }
+
+    #[test]
+    fn what_is_written_to_disk_is_what_lasts() {
+        let u = at("http://disk.cookie.test/");
+        let mut jar = Jar { read: true, ..Jar::default() };
+        jar.put(parse(&u, "session=1").unwrap());
+        jar.put(parse(&u, "kept=\"a b\"; Max-Age=1000; HttpOnly").unwrap());
+        jar.https.push(("disk.test".into(), now() + 50, true));
+        jar.https.push(("old.test".into(), now() - 50, true));
+        let v: serde_json::Value = serde_json::from_str(&jar.json()).unwrap();
+        assert_eq!(v["cookies"].as_array().unwrap().len(), 1);
+        assert_eq!(v["cookies"][0][0], "kept");
+        assert_eq!(v["cookies"][0][1], "\"a b\"");
+        assert_eq!(v["cookies"][0][7], true);
+        assert_eq!(v["https"].as_array().unwrap().len(), 1);
+        assert_eq!(v["https"][0][0], "disk.test");
+    }
+
+    #[test]
+    fn a_site_keeps_only_so_many() {
+        let u = at("http://many.cookie.test/");
+        let mut jar = Jar { read: true, ..Jar::default() };
+        for i in 0..200 {
+            jar.put(parse(&u, &format!("c{i}=1")).unwrap());
+        }
+        assert_eq!(jar.cookies.len(), 180);
+        // The oldest went first.
+        assert_eq!(jar.cookies[0].name, "c20");
+        assert_eq!(jar.cookies[179].name, "c199");
+    }
 }

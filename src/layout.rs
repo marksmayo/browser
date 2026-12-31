@@ -2794,7 +2794,9 @@ impl<'a> Lay<'a> {
                         s.margin[0].is_auto() as usize + s.margin[2].is_auto() as usize
                     }).sum();
                     if autos == 0 {
+                        // In a reversed column the start is at the bottom.
                         match st.justify_content {
+                            Justify::End if reverse => {}
                             Justify::End => y = free,
                             Justify::Center => y = free / 2.0,
                             Justify::Between if n > 1 => between += free / (n as f32 - 1.0),
@@ -2806,6 +2808,7 @@ impl<'a> Lay<'a> {
                                 between += free / (n as f32 + 1.0);
                                 y = free / (n as f32 + 1.0);
                             }
+                            _ if reverse => y = free,
                             _ => {}
                         }
                     } else {
@@ -3789,5 +3792,467 @@ pub fn dump(b: &LBox, dom: &Dom, depth: usize, out: &mut String) {
     }
     for c in &b.children {
         dump(c, dom, depth + 1, out);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::paint::shots::*;
+
+    /// Where a colour is found in a page: (left, top, width, height) of the pixels painted exactly so.
+    #[track_caller]
+    fn place(html: &str, c: Rgb) -> (usize, usize, usize, usize) {
+        shot(html).bounds(c).expect("the colour is nowhere")
+    }
+
+    #[test]
+    fn blocks_stack_and_fill_the_width() {
+        let s = shot("<div style='height:50px;background:#f00'></div><div style='height:30px;background:#00f'></div>");
+        assert_eq!((s.bounds(RED), s.bounds(BLUE)), (Some((0, 0, 400, 50)), Some((0, 50, 400, 30))));
+        // A box as tall as what it holds, and no taller.
+        let s = shot("<div style='background:#f00'><div style='height:20px'></div><div style='height:25px'></div></div>");
+        assert_eq!(s.bounds(RED), Some((0, 0, 400, 45)));
+        // Widths: fixed, a share of the container, and limited from above and below.
+        assert_eq!(place("<div style='width:100px;height:10px;background:#f00'></div>", RED), (0, 0, 100, 10));
+        assert_eq!(place("<div style='width:50%;height:10px;background:#f00'></div>", RED), (0, 0, 200, 10));
+        assert_eq!(place("<div style='width:300px;max-width:100px;height:10px;background:#f00'></div>", RED), (0, 0, 100, 10));
+        assert_eq!(place("<div style='width:50px;min-width:100px;height:10px;background:#f00'></div>", RED), (0, 0, 100, 10));
+        // The least width wins over the most.
+        assert_eq!(place("<div style='width:50px;min-width:100px;max-width:80px;height:10px;background:#f00'></div>", RED), (0, 0, 100, 10));
+        assert_eq!(place("<div style='height:10px;min-height:40px;max-height:20px;background:#f00'></div>", RED), (0, 0, 400, 40));
+        assert_eq!(place("<div style='height:100px;max-height:20px;background:#f00'></div>", RED), (0, 0, 400, 20));
+        // Padding and border are added to the width, unless the box is sized by its border.
+        assert_eq!(place("<div style='width:100px;height:10px;padding:5px 10px;border:5px solid #f00;background:#f00'></div>", RED), (0, 0, 130, 30));
+        assert_eq!(place("<div style='box-sizing:border-box;width:100px;height:40px;padding:5px 10px;border:5px solid #f00;background:#f00'></div>", RED), (0, 0, 100, 40));
+        // With no width given the margins, border and padding come off the room there is.
+        assert_eq!(place("<div style='margin:0 30px 0 20px;padding:0 10px;height:10px;background:#f00'></div>", RED), (20, 0, 350, 10));
+        // Margins set to auto share what is left: both centre the box, one pushes it aside.
+        assert_eq!(place("<div style='width:100px;margin:0 auto;height:10px;background:#f00'></div>", RED), (150, 0, 100, 10));
+        assert_eq!(place("<div style='width:100px;margin-left:auto;height:10px;background:#f00'></div>", RED), (300, 0, 100, 10));
+        // Percentages of padding and margin are of the container's width, top and bottom as well.
+        assert_eq!(place("<div style='width:200px'><div style='margin-left:25%;padding-top:5%;background:#f00'></div></div>", RED), (50, 0, 150, 10));
+        assert_eq!(place("<div style='width:200px;padding-top:1px'><div style='margin-top:10%;height:10px;background:#f00'></div></div>", RED), (0, 21, 200, 10));
+        // A percentage height needs a height to be a percentage of.
+        assert_eq!(place("<div style='height:200px'><div style='height:25%;background:#f00'></div></div>", RED), (0, 0, 400, 50));
+        assert_eq!(shot("<div><div style='height:25%;background:#f00'></div></div>").bounds(RED), None);
+        // An aspect ratio gives the height that is not otherwise known.
+        assert_eq!(place("<div style='width:100px;aspect-ratio:2/1;background:#f00'></div>", RED), (0, 0, 100, 50));
+        assert_eq!(place("<div style='width:100px;aspect-ratio:1;background:#f00'></div>", RED), (0, 0, 100, 100));
+    }
+
+    #[test]
+    fn margins_between_blocks_collapse() {
+        // Of two that meet, the larger is kept.
+        let two = |a: &str, b: &str| shot(&format!("<div style='height:50px;background:#f00;margin-bottom:{a}'></div><div style='height:50px;background:#00f;margin-top:{b}'></div>")).bounds(BLUE).unwrap().1;
+        assert_eq!((two("30px", "20px"), two("20px", "30px"), two("30px", "30px"), two("0", "0")), (80, 80, 80, 50));
+        // A negative one is taken from the positive; of two negatives, the more negative.
+        assert_eq!((two("30px", "-10px"), two("-10px", "-20px")), (70, 30));
+        // A first child's top margin joins its parent's, and moves the parent.
+        let s = shot("<div style='background:#0f0'><div style='margin-top:40px;height:20px;background:#f00'></div></div>");
+        assert_eq!((s.bounds(RED), s.bounds(LIME)), (Some((0, 40, 400, 20)), None));
+        // And a last child's bottom margin its parent's bottom.
+        let s = shot("<div><div style='margin-bottom:40px;height:20px;background:#f00'></div></div><div style='height:10px;background:#00f'></div>");
+        assert_eq!(s.bounds(BLUE), Some((0, 60, 400, 10)));
+        // Padding, a border, or a new formatting context keeps them apart.
+        for keep in ["padding-top:1px", "border-top:1px solid #0f0", "overflow:hidden"] {
+            let s = shot(&format!("<div style='background:#0f0;{keep}'><div style='margin-top:40px;height:20px;background:#f00'></div></div>"));
+            assert_eq!(s.bounds(LIME).map(|b| b.1), Some(0), "{keep}");
+        }
+        // An empty block's own margins collapse through it.
+        let s = shot("<div style='height:10px;background:#f00'></div><div style='margin:20px 0 30px'></div><div style='height:10px;background:#00f'></div>");
+        assert_eq!(s.bounds(BLUE), Some((0, 40, 400, 10)));
+        // Margins of floats and of placed boxes do not collapse.
+        let s = shot("<div style='height:10px;margin-bottom:20px;background:#f00'></div><div style='float:left;margin-top:20px;width:10px;height:10px;background:#00f'></div>");
+        assert_eq!(s.bounds(BLUE), Some((0, 50, 10, 10)));
+        // Margins to the sides never collapse.
+        let s = shot("<div style='font-size:0'><span style='display:inline-block;width:50px;height:10px;margin-right:20px;background:#f00'></span><span style='display:inline-block;width:50px;height:10px;margin-left:30px;background:#00f'></span></div>");
+        assert_eq!(s.bounds(BLUE), Some((100, 0, 50, 10)));
+    }
+
+    #[test]
+    fn floats_go_to_the_side_and_the_rest_flows_round() {
+        let s = shot("<div style='float:left;width:100px;height:50px;background:#f00'></div><div style='float:right;width:60px;height:50px;background:#00f'></div>");
+        assert_eq!((s.bounds(RED), s.bounds(BLUE)), (Some((0, 0, 100, 50)), Some((340, 0, 60, 50))));
+        // Floats line up side by side, and go below when there is no room.
+        let s = shot("<div style='float:left;width:250px;height:50px;background:#f00'></div><div style='float:left;width:100px;height:30px;background:#00f'></div><div style='float:left;width:100px;height:20px;background:#0f0'></div>");
+        assert_eq!((s.bounds(BLUE), s.bounds(LIME)), (Some((250, 0, 100, 30)), Some((250, 30, 100, 20))));
+        // A block after a float starts under nothing: its box is behind the float, its lines are shortened.
+        let s = shot("<div style='float:left;width:100px;height:50px;background:#f00'></div><div style='height:80px;background:#00f'></div>");
+        s.is(&[(50, 25, RED), (150, 25, BLUE), (50, 65, BLUE)]);
+        let s = shot("<div style='float:left;width:100px;height:50px'></div><div style='font:20px/20px sans-serif'><span style='display:inline-block;width:30px;height:10px;background:#00f'></span></div>");
+        assert_eq!(s.bounds(BLUE).map(|b| b.0), Some(100));
+        // clear puts a block below the floats on that side.
+        let below = |clear: &str| shot(&format!("<div style='float:left;width:100px;height:50px'></div><div style='float:right;width:100px;height:80px'></div><div style='clear:{clear};height:10px;background:#00f'></div>")).bounds(BLUE).unwrap().1;
+        assert_eq!((below("none"), below("left"), below("right"), below("both")), (0, 50, 80, 80));
+        // A float is as wide as what it holds; a parent does not grow to hold its floats unless it is a root for them.
+        let s = shot("<div style='float:left;background:#f00'><div style='width:70px;height:20px'></div></div>");
+        assert_eq!(s.bounds(RED), Some((0, 0, 70, 20)));
+        let s = shot("<div style='background:#0f0'><div style='float:left;width:50px;height:50px'></div></div><div style='height:10px;background:#00f'></div>");
+        assert_eq!((s.bounds(LIME), s.bounds(BLUE).map(|b| b.1)), (None, Some(0)));
+        for root in ["overflow:hidden", "overflow:auto", "float:left;width:100%", "position:absolute;width:100%", "display:inline-block;width:100%"] {
+            let s = shot(&format!("<div style='background:#0f0;{root}'><div style='float:left;width:50px;height:50px'></div></div>"));
+            assert_eq!(s.bounds(LIME), Some((0, 0, 400, 50)), "{root}");
+        }
+        // Such a root next to a float stands beside it, not under it.
+        let s = shot("<div style='float:left;width:100px;height:50px;background:#f00'></div><div style='overflow:hidden;height:30px;background:#00f'></div>");
+        assert_eq!(s.bounds(BLUE), Some((100, 0, 300, 30)));
+        // A float is never above the line or block before it.
+        let s = shot("<div style='height:40px'></div><div style='float:right;width:10px;height:10px;background:#f00'></div>");
+        assert_eq!(s.bounds(RED), Some((390, 40, 10, 10)));
+    }
+
+    #[test]
+    fn placed_boxes_stand_where_they_are_told() {
+        // Moved from its place, a relative box leaves the others where they were.
+        let s = shot("<div style='position:relative;left:30px;top:20px;width:50px;height:50px;background:#f00'></div><div style='width:50px;height:10px;background:#00f'></div>");
+        assert_eq!((s.bounds(RED), s.bounds(BLUE)), (Some((30, 20, 50, 50)), Some((0, 50, 30, 10))));
+        // left wins over right, top over bottom.
+        assert_eq!(place("<div style='position:relative;left:10px;right:50px;top:5px;bottom:50px;width:50px;height:50px;background:#f00'></div>", RED), (10, 5, 50, 50));
+        assert_eq!(place("<div style='margin:50px;position:relative;right:10px;bottom:20px;width:50px;height:50px;background:#f00'></div>", RED), (40, 30, 50, 50));
+        // An absolute box is placed in the padding box of the nearest placed ancestor, or else in the window.
+        let inside = "<div style='margin:20px;border:10px solid #ccc;padding:15px;width:200px;height:100px;POS'><div style='position:absolute;ABS;background:#f00'></div></div>";
+        let abs = |pos: &str, abs: &str| place(&inside.replace("POS", pos).replace("ABS", abs), RED);
+        assert_eq!(abs("position:relative", "left:0;top:0;width:10px;height:10px"), (30, 30, 10, 10));
+        assert_eq!(abs("", "left:0;top:0;width:10px;height:10px"), (0, 0, 10, 10));
+        assert_eq!(abs("position:relative", "right:0;bottom:0;width:10px;height:10px"), (250, 150, 10, 10));
+        assert_eq!(abs("", "right:0;bottom:0;width:10px;height:10px"), (390, 290, 10, 10));
+        assert_eq!(abs("position:relative", "right:5px;bottom:5px;width:10px;height:10px"), (245, 145, 10, 10));
+        // With both sides given and no size, it is stretched between them.
+        assert_eq!(abs("position:relative", "inset:0"), (30, 30, 230, 130));
+        assert_eq!(abs("position:relative", "left:10px;right:20px;top:30px;bottom:40px"), (40, 60, 200, 60));
+        // Percentages are of that padding box.
+        assert_eq!(abs("position:relative", "left:50%;top:50%;width:10%;height:10%"), (145, 95, 23, 13));
+        // With both sides and a size, auto margins centre it.
+        assert_eq!(abs("position:relative", "inset:0;margin:auto;width:30px;height:30px"), (130, 80, 30, 30));
+        // A transform on an ancestor also makes it the one to be placed in.
+        assert_eq!(abs("transform:translate(0)", "left:0;top:0;width:10px;height:10px"), (30, 30, 10, 10));
+        // With no place given it stays where it would have been, and takes no room.
+        let s = shot("<div style='height:40px'></div><div style='position:absolute;width:10px;height:10px;background:#f00'></div><div style='height:10px;width:50px;background:#00f'></div>");
+        assert_eq!((s.bounds(RED), s.bounds(BLUE)), (Some((0, 40, 10, 10)), Some((10, 40, 40, 10))));
+        // Without a width it is as wide as what it holds.
+        assert_eq!(place("<div style='position:absolute;left:5px;top:5px;background:#f00'><div style='width:33px;height:22px'></div></div>", RED), (5, 5, 33, 22));
+        // Fixed boxes are placed in the window.
+        assert_eq!(place("<div style='position:relative;margin:50px'><div style='position:fixed;right:0;top:0;width:10px;height:10px;background:#f00'></div></div>", RED), (390, 0, 10, 10));
+    }
+
+    #[test]
+    fn inline_boxes_fill_lines() {
+        // Side by side when there is room, on the next line when not.
+        let ib = |w: i32, c: &str| format!("<span style='display:inline-block;width:{w}px;height:20px;background:{c}'></span>");
+        let s = shot(&format!("<div style='font-size:0'>{}{}{}</div>", ib(150, "#f00"), ib(150, "#00f"), ib(150, "#0f0")));
+        assert_eq!((s.bounds(RED), s.bounds(BLUE), s.bounds(LIME)), (Some((0, 0, 150, 20)), Some((150, 0, 150, 20)), Some((0, 20, 150, 20))));
+        // Lines are aligned as text-align says.
+        let line = |align: &str| shot(&format!("<div style='font-size:0;text-align:{align}'>{}</div>", ib(100, "#f00"))).bounds(RED).unwrap().0;
+        assert_eq!((line("left"), line("center"), line("right"), line("start"), line("end")), (0, 150, 300, 0, 300));
+        // White space between them is one space wide, however it is written; with none there is no gap.
+        let gap = |between: &str| { let s = shot(&format!("<div style='font:20px sans-serif'>{}{between}{}</div>", ib(50, "#f00"), ib(50, "#00f"))); s.bounds(BLUE).unwrap().0 - 50 };
+        assert_eq!(gap(""), 0);
+        assert!(gap(" ") > 2 && gap(" ") < 12);
+        assert_eq!((gap(" "), gap(" "), gap(" ")), (gap("\n\n   \t"), gap("  "), gap("<!-- x --> ")));
+        // A line is as tall as line-height says; the next block starts below it.
+        let s = shot("<div style='font:20px sans-serif;line-height:50px'>x</div><div style='height:10px;background:#00f'></div>");
+        assert_eq!(s.bounds(BLUE).map(|b| b.1), Some(50));
+        let s = shot("<div style='font:20px sans-serif;line-height:2'>x<br>x</div><div style='height:10px;background:#00f'></div>");
+        assert_eq!(s.bounds(BLUE).map(|b| b.1), Some(80));
+        // The first line is set in by text-indent.
+        let s = shot(&format!("<div style='font-size:0;text-indent:40px;width:200px'>{}{}</div>", ib(150, "#f00"), ib(150, "#00f")));
+        assert_eq!((s.bounds(RED).map(|b| b.0), s.bounds(BLUE).map(|b| (b.0, b.1))), (Some(40), Some((0, 20))));
+        // Text wraps at spaces when it must, and not when told not to.
+        let tall = |style: &str| shot(&format!("<div style='width:100px;font:20px/20px sans-serif;{style}'>aaaa bbbb cccc dddd eeee</div><div style='height:10px;background:#00f'></div>")).bounds(BLUE).unwrap().1;
+        assert!(tall("") >= 40);
+        assert_eq!((tall("white-space:nowrap"), tall("white-space:pre")), (20, 20));
+        // Line ends in the source count when white space is kept.
+        let lines = |ws: &str| shot(&format!("<div style='font:20px/20px sans-serif;white-space:{ws}'>a\nb\nc</div><div style='height:10px;background:#00f'></div>")).bounds(BLUE).unwrap().1;
+        assert_eq!((lines("normal"), lines("nowrap"), lines("pre"), lines("pre-wrap"), lines("pre-line")), (20, 20, 60, 60, 60));
+        // Inline boxes stand on the baseline by default, and may be raised to the top of the line or dropped to its foot.
+        let two = |va: &str| { let s = shot(&format!("<div style='font-size:0'><span style='display:inline-block;width:10px;height:60px'></span><span style='display:inline-block;width:10px;height:20px;background:#f00;vertical-align:{va}'></span></div>")); s.bounds(RED).unwrap().1 };
+        assert_eq!((two("baseline"), two("top"), two("bottom")), (40, 0, 40));
+        // A padded inline box does not make its line taller, but its background is painted.
+        let s = shot("<div style='font:20px/20px sans-serif'><span style='padding:10px;background:#f00'>x</span></div><div style='height:10px;background:#00f'></div>");
+        assert_eq!(s.bounds(BLUE).map(|b| b.1), Some(20));
+        assert!(s.bounds(RED).unwrap().3 >= 30);
+    }
+
+    #[test]
+    fn flexible_boxes_share_the_main_axis() {
+        let item = |c: &str, style: &str| format!("<div style='background:{c};{style}'></div>");
+        let flex = |style: &str, items: &str| shot(&format!("<div style='display:flex;width:300px;height:100px;{style}'>{items}</div>"));
+        let three = format!("{}{}{}", item("#f00", "width:50px"), item("#00f", "width:50px"), item("#0f0", "width:50px"));
+        // In a row, from the start, stretched to the height of the line.
+        let s = flex("", &three);
+        assert_eq!((s.bounds(RED), s.bounds(BLUE), s.bounds(LIME)), (Some((0, 0, 50, 100)), Some((50, 0, 50, 100)), Some((100, 0, 50, 100))));
+        // The room left over, placed as justify-content says.
+        let xs = |style: &str| { let s = flex(style, &three); (s.bounds(RED).unwrap().0, s.bounds(BLUE).unwrap().0, s.bounds(LIME).unwrap().0) };
+        assert_eq!(xs("justify-content:flex-end"), (150, 200, 250));
+        assert_eq!(xs("justify-content:center"), (75, 125, 175));
+        assert_eq!(xs("justify-content:space-between"), (0, 125, 250));
+        assert_eq!(xs("justify-content:space-around"), (25, 125, 225));
+        assert_eq!(xs("justify-content:space-evenly"), (38, 125, 213));
+        assert_eq!(xs("flex-direction:row-reverse"), (250, 200, 150));
+        assert_eq!(xs("gap:10px"), (0, 60, 120));
+        assert_eq!(xs("column-gap:20px;justify-content:flex-end"), (110, 180, 250));
+        // Across the line, as align-items says.
+        let ys = |style: &str| { let s = flex(style, &item("#f00", "width:50px;height:20px")); let b = s.bounds(RED).unwrap(); (b.1, b.3) };
+        assert_eq!((ys(""), ys("align-items:flex-start"), ys("align-items:center"), ys("align-items:flex-end"), ys("align-items:stretch")), ((0, 20), (0, 20), (40, 20), (80, 20), (0, 20)));
+        let s = flex("align-items:flex-end", &format!("{}{}", item("#f00", "width:50px;height:20px"), item("#00f", "width:50px;height:20px;align-self:flex-start")));
+        assert_eq!((s.bounds(RED).unwrap().1, s.bounds(BLUE).unwrap().1), (80, 0));
+        // Growing: the room left is shared by the growth factors.
+        let ws = |a: &str, b: &str| { let s = flex("", &format!("{}{}", item("#f00", a), item("#00f", b))); (s.bounds(RED).unwrap().2, s.bounds(BLUE).unwrap().2) };
+        assert_eq!(ws("flex-grow:1", "flex-grow:1"), (150, 150));
+        assert_eq!(ws("flex-grow:1", "flex-grow:2"), (100, 200));
+        assert_eq!(ws("width:60px;flex-grow:1", "width:40px;flex-grow:3"), (110, 190));
+        assert_eq!(ws("flex:1", "flex:1;width:100px"), (150, 150));
+        assert_eq!(ws("flex:1", "width:100px"), (200, 100));
+        assert_eq!(ws("flex:0 0 70px", "flex:1 1 0"), (70, 230));
+        assert_eq!(ws("flex:none;width:70px", "flex:auto"), (70, 230));
+        // Factors that add up to less than one leave room unused.
+        assert_eq!(ws("flex-grow:.25;width:0", "width:100px"), (50, 100));
+        // A growing item stops at its max-width, and the others take what it leaves.
+        assert_eq!(ws("flex-grow:1;max-width:50px", "flex-grow:1"), (50, 250));
+        // Shrinking: what is too much is taken off in proportion to shrink factor times base size.
+        assert_eq!(ws("width:200px", "width:200px"), (150, 150));
+        assert_eq!(ws("width:300px", "width:100px"), (225, 75));
+        assert_eq!(ws("width:200px;flex-shrink:0", "width:200px"), (200, 100));
+        assert_eq!(ws("width:200px;flex-shrink:3", "width:200px;flex-shrink:1"), (125, 175));
+        // An item does not shrink below its min-width.
+        assert_eq!(ws("width:200px;min-width:180px", "width:200px"), (180, 120));
+        // flex-basis is the size to start from, in place of width.
+        assert_eq!(ws("flex-basis:100px;width:20px", "flex-basis:50px"), (100, 50));
+        // An auto margin takes all the room left before justify-content sees it.
+        let s = flex("justify-content:center", &format!("{}{}", item("#f00", "width:50px"), item("#00f", "width:50px;margin-left:auto")));
+        assert_eq!((s.bounds(RED).unwrap().0, s.bounds(BLUE).unwrap().0), (0, 250));
+        let s = flex("", &item("#f00", "width:50px;height:20px;margin:auto"));
+        assert_eq!(s.bounds(RED), Some((125, 40, 50, 20)));
+        // order moves items without changing the source.
+        let s = flex("", &format!("{}{}{}", item("#f00", "width:50px;order:2"), item("#00f", "width:50px"), item("#0f0", "width:50px;order:-1")));
+        assert_eq!((s.bounds(LIME).unwrap().0, s.bounds(BLUE).unwrap().0, s.bounds(RED).unwrap().0), (0, 50, 100));
+    }
+
+    #[test]
+    fn flexible_boxes_wrap_and_stand_in_columns() {
+        let item = |c: &str, style: &str| format!("<div style='background:{c};{style}'></div>");
+        let flex = |style: &str, items: &str| shot(&format!("<div style='display:flex;width:300px;height:100px;{style}'>{items}</div>"));
+        // A column: the main axis runs down, and items are stretched across.
+        let s = flex("flex-direction:column", &format!("{}{}", item("#f00", "height:20px"), item("#00f", "flex:1")));
+        assert_eq!((s.bounds(RED), s.bounds(BLUE)), (Some((0, 0, 300, 20)), Some((0, 20, 300, 80))));
+        let s = flex("flex-direction:column;align-items:center;justify-content:flex-end", &item("#f00", "width:50px;height:20px"));
+        assert_eq!(s.bounds(RED), Some((125, 80, 50, 20)));
+        let s = flex("flex-direction:column-reverse", &format!("{}{}", item("#f00", "height:20px"), item("#00f", "height:30px")));
+        assert_eq!((s.bounds(RED).unwrap().1, s.bounds(BLUE).unwrap().1), (80, 50));
+        // Without wrapping items shrink to fit; with it they go to a new line, and lines share the height.
+        let wide = format!("{}{}{}", item("#f00", "width:120px"), item("#00f", "width:120px"), item("#0f0", "width:120px"));
+        let s = flex("", &wide);
+        assert_eq!((s.bounds(RED), s.bounds(LIME)), (Some((0, 0, 100, 100)), Some((200, 0, 100, 100))));
+        let s = flex("flex-wrap:wrap;align-content:flex-start", &format!("{}{}{}", item("#f00", "width:120px;height:10px"), item("#00f", "width:120px;height:20px"), item("#0f0", "width:120px;height:10px")));
+        assert_eq!((s.bounds(RED), s.bounds(BLUE), s.bounds(LIME)), (Some((0, 0, 120, 10)), Some((120, 0, 120, 20)), Some((0, 20, 120, 10))));
+        let s = flex("flex-flow:row wrap;gap:10px 20px;align-content:flex-start", &format!("{}{}{}", item("#f00", "width:140px;height:10px"), item("#00f", "width:140px;height:10px"), item("#0f0", "width:140px;height:10px")));
+        assert_eq!((s.bounds(BLUE), s.bounds(LIME)), (Some((160, 0, 140, 10)), Some((0, 20, 140, 10))));
+        // A flex container as wide as its container, or as its items when inline.
+        let s = shot("<div style='display:flex;background:#0f0'><div style='width:50px;height:20px'></div></div>");
+        assert_eq!(s.bounds(LIME), Some((0, 0, 400, 20)));
+        let s = shot("<div style='display:inline-flex;background:#0f0'><div style='width:50px;height:20px'></div></div>");
+        assert_eq!(s.bounds(LIME), Some((0, 0, 50, 20)));
+        // Text straight inside is an item of its own; floats and clears mean nothing there; margins do not collapse.
+        let s = shot("<div style='display:flex;width:300px'><div style='float:right;clear:both;width:50px;height:20px;background:#f00'></div><div style='width:50px;height:20px;margin-top:10px;background:#00f'></div></div>");
+        assert_eq!((s.bounds(RED), s.bounds(BLUE)), (Some((0, 0, 50, 20)), Some((50, 10, 50, 20))));
+        let s = shot("<div style='display:flex;flex-direction:column'><div style='height:20px;margin-bottom:10px'></div><div style='height:20px;margin-top:10px;background:#00f'></div></div>");
+        assert_eq!(s.bounds(BLUE).map(|b| b.1), Some(40));
+        // A box that is only its contents gives its children to the container.
+        let s = shot("<div style='display:flex;width:300px;height:50px'><div style='display:contents'><div style='flex:1;background:#f00'></div><div style='flex:1;background:#00f'></div></div></div>");
+        assert_eq!((s.bounds(RED), s.bounds(BLUE)), (Some((0, 0, 150, 50)), Some((150, 0, 150, 50))));
+    }
+
+    #[test]
+    fn grids_place_items_in_tracks() {
+        let cell = |c: &str, style: &str| format!("<div style='background:{c};{style}'></div>");
+        let grid = |style: &str, items: &str| shot(&format!("<div style='display:grid;width:300px;{style}'>{items}</div>"));
+        let rgb = format!("{}{}{}", cell("#f00", ""), cell("#00f", ""), cell("#0f0", ""));
+        // Fixed, shared and mixed columns; items fill them in order, row by row, stretched.
+        let s = grid("grid-template-columns:100px 200px;grid-template-rows:30px 40px", &rgb);
+        assert_eq!((s.bounds(RED), s.bounds(BLUE), s.bounds(LIME)), (Some((0, 0, 100, 30)), Some((100, 0, 200, 30)), Some((0, 30, 100, 40))));
+        let s = grid("grid-template-columns:1fr 2fr;grid-auto-rows:20px", &rgb);
+        assert_eq!((s.bounds(RED), s.bounds(BLUE), s.bounds(LIME)), (Some((0, 0, 100, 20)), Some((100, 0, 200, 20)), Some((0, 20, 100, 20))));
+        let s = grid("grid-template-columns:60px 1fr 1fr;grid-auto-rows:20px", &rgb);
+        assert_eq!((s.bounds(RED), s.bounds(BLUE), s.bounds(LIME)), (Some((0, 0, 60, 20)), Some((60, 0, 120, 20)), Some((180, 0, 120, 20))));
+        let s = grid("grid-template-columns:repeat(3, 1fr);grid-auto-rows:20px;gap:10px 30px", &format!("{rgb}{}", cell("#ff0", "")));
+        assert_eq!((s.bounds(RED), s.bounds(BLUE), s.bounds(LIME), s.bounds(YELLOW)), (Some((0, 0, 80, 20)), Some((110, 0, 80, 20)), Some((220, 0, 80, 20)), Some((0, 30, 80, 20))));
+        let s = grid("grid-template-columns:25% auto;grid-auto-rows:20px", &rgb);
+        assert_eq!((s.bounds(RED), s.bounds(BLUE)), (Some((0, 0, 75, 20)), Some((75, 0, 225, 20))));
+        let s = grid("grid-template-columns:minmax(50px, 100px) 1fr;grid-auto-rows:20px", &rgb);
+        assert_eq!((s.bounds(RED), s.bounds(BLUE)), (Some((0, 0, 100, 20)), Some((100, 0, 200, 20))));
+        // As many columns as fit.
+        let s = grid("grid-template-columns:repeat(auto-fill, 90px);grid-auto-rows:20px", &format!("{rgb}{}", cell("#ff0", "")));
+        assert_eq!((s.bounds(LIME), s.bounds(YELLOW)), (Some((180, 0, 90, 20)), Some((0, 20, 90, 20))));
+        // Rows that are not sized are as tall as what is in them.
+        let s = grid("grid-template-columns:1fr 1fr", &format!("{}{}{}", cell("#f00", "height:30px"), cell("#00f", ""), cell("#0f0", "height:10px")));
+        assert_eq!((s.bounds(BLUE), s.bounds(LIME)), (Some((150, 0, 150, 30)), Some((0, 30, 150, 10))));
+        // Items placed by line number, by span, from the end, and by area name.
+        let at = |place: &str| grid("grid-template-columns:repeat(3, 100px);grid-template-rows:repeat(3, 20px)", &cell("#f00", place)).bounds(RED).unwrap();
+        assert_eq!(at("grid-column:2;grid-row:2"), (100, 20, 100, 20));
+        assert_eq!(at("grid-column:2 / 4;grid-row:1 / 3"), (100, 0, 200, 40));
+        assert_eq!(at("grid-column:span 2;grid-row:3"), (0, 40, 200, 20));
+        assert_eq!(at("grid-column:2 / span 2;grid-row:1 / span 3"), (100, 0, 200, 60));
+        assert_eq!(at("grid-column:1 / -1;grid-row:-2"), (0, 40, 300, 20));
+        assert_eq!(at("grid-column-start:3;grid-row-end:3"), (200, 20, 100, 20));
+        assert_eq!(at("grid-area:2 / 1 / 4 / 3"), (0, 20, 200, 40));
+        let s = grid("grid-template:\"head head\" 20px \"side main\" 40px / 100px 200px", &format!("{}{}{}", cell("#f00", "grid-area:main"), cell("#00f", "grid-area:head"), cell("#0f0", "grid-area:side")));
+        assert_eq!((s.bounds(RED), s.bounds(BLUE), s.bounds(LIME)), (Some((100, 20, 200, 40)), Some((0, 0, 300, 20)), Some((0, 20, 100, 40))));
+        let s = grid("grid-template-columns:[a] 100px [b] 100px [c] 100px [d];grid-auto-rows:20px", &cell("#f00", "grid-column:b / d"));
+        assert_eq!(s.bounds(RED), Some((100, 0, 200, 20)));
+        // Items placed by hand do not move those that are not: the others fill the cells left.
+        let s = grid("grid-template-columns:repeat(2, 150px);grid-auto-rows:20px", &format!("{}{}{}", cell("#f00", "grid-column:1;grid-row:1"), cell("#00f", ""), cell("#0f0", "")));
+        assert_eq!((s.bounds(BLUE), s.bounds(LIME)), (Some((150, 0, 150, 20)), Some((0, 20, 150, 20))));
+        // Filling by columns.
+        let s = grid("grid-auto-flow:column;grid-template-rows:20px 20px;grid-auto-columns:50px", &rgb);
+        assert_eq!((s.bounds(RED), s.bounds(BLUE), s.bounds(LIME)), (Some((0, 0, 50, 20)), Some((0, 20, 50, 20)), Some((50, 0, 50, 20))));
+        // Dense filling goes back to holes.
+        let holes = |flow: &str| grid(&format!("grid-template-columns:repeat(3, 100px);grid-auto-rows:20px;grid-auto-flow:{flow}"), &format!("{}{}{}", cell("#f00", "grid-column:span 2"), cell("#00f", "grid-column:span 2"), cell("#0f0", ""))).bounds(LIME).unwrap();
+        assert_eq!((holes("row"), holes("row dense")), ((200, 20, 100, 20), (200, 0, 100, 20)));
+        // Items aligned inside their cells; tracks aligned inside the grid.
+        let inside = |style: &str, own: &str| grid(&format!("grid-template-columns:100px;grid-template-rows:60px;{style}"), &cell("#f00", &format!("width:20px;height:10px;{own}"))).bounds(RED).unwrap();
+        assert_eq!(inside("", ""), (0, 0, 20, 10));
+        assert_eq!(inside("justify-items:center;align-items:end", ""), (40, 50, 20, 10));
+        assert_eq!(inside("place-items:center", ""), (40, 25, 20, 10));
+        assert_eq!(inside("place-items:center", "justify-self:end;align-self:start"), (80, 0, 20, 10));
+        assert_eq!(inside("justify-content:center", ""), (100, 0, 20, 10));
+        assert_eq!(inside("justify-content:end;height:100px;align-content:end", ""), (200, 40, 20, 10));
+        // An inline grid is as wide as its tracks.
+        let s = shot("<div style='display:inline-grid;grid-template-columns:50px 70px;background:#0f0'><div style='height:10px'></div></div>");
+        assert_eq!(s.bounds(LIME).map(|b| (b.0, b.2, b.3)), Some((0, 120, 10)));
+    }
+
+    #[test]
+    fn tables_line_up_rows_and_columns() {
+        let td = |c: &str, style: &str, attrs: &str| format!("<td {attrs} style='padding:0;background:{c};{style}'></td>");
+        let table = |style: &str, rows: &str| shot(&format!("<table style='border-spacing:0;{style}'>{rows}</table>"));
+        // Cells of a row are as tall as the tallest; cells of a column as wide as the widest.
+        let s = table("", &format!("<tr>{}{}</tr><tr>{}{}</tr>", td("#f00", "width:50px;height:20px", ""), td("#00f", "width:30px;height:40px", ""), td("#0f0", "width:80px;height:10px", ""), td("#ff0", "", "")));
+        assert_eq!((s.bounds(RED), s.bounds(BLUE), s.bounds(LIME), s.bounds(YELLOW)), (Some((0, 0, 80, 40)), Some((80, 0, 30, 40)), Some((0, 40, 80, 10)), Some((80, 40, 30, 10))));
+        // A cell across columns or rows.
+        let s = table("", &format!("<tr>{}{}{}</tr><tr>{}{}</tr>", td("#f00", "width:50px;height:20px", ""), td("#00f", "width:50px", ""), td("#0f0", "width:50px", "rowspan=2"), td("#ff0", "height:20px", "colspan=2"), ""));
+        assert_eq!((s.bounds(LIME), s.bounds(YELLOW)), (Some((100, 0, 50, 40)), Some((0, 20, 100, 20))));
+        // Spacing goes between cells and round the edge; two pixels unless said.
+        let s = shot(&format!("<table><tr>{}{}</tr></table>", td("#f00", "width:50px;height:20px", ""), td("#00f", "width:50px", "")));
+        assert_eq!((s.bounds(RED), s.bounds(BLUE)), (Some((2, 2, 50, 20)), Some((54, 2, 50, 20))));
+        let s = table("border-spacing:10px 5px", &format!("<tr>{}{}</tr>", td("#f00", "width:50px;height:20px", ""), td("#00f", "width:50px", "")));
+        assert_eq!((s.bounds(RED), s.bounds(BLUE)), (Some((10, 5, 50, 20)), Some((70, 5, 50, 20))));
+        // A table is as wide as its cells need, or as wide as told, the extra shared out.
+        let s = table("width:300px", &format!("<tr>{}{}</tr>", td("#f00", "height:20px", ""), td("#00f", "", "")));
+        assert_eq!((s.bounds(RED), s.bounds(BLUE)), (Some((0, 0, 150, 20)), Some((150, 0, 150, 20))));
+        let s = table("width:300px", &format!("<tr>{}{}</tr>", td("#f00", "height:20px;width:100px", ""), td("#00f", "", "")));
+        assert_eq!((s.bounds(RED), s.bounds(BLUE)), (Some((0, 0, 100, 20)), Some((100, 0, 200, 20))));
+        let s = table("width:300px", &format!("<tr>{}{}</tr>", td("#f00", "height:20px;width:25%", ""), td("#00f", "", "")));
+        assert_eq!((s.bounds(RED), s.bounds(BLUE)), (Some((0, 0, 75, 20)), Some((75, 0, 225, 20))));
+        // With a fixed layout the first row decides, and the rest share evenly.
+        let s = table("width:300px;table-layout:fixed", &format!("<tr>{}{}{}</tr>", td("#f00", "height:20px;width:60px", ""), td("#00f", "", ""), td("#0f0", "", "")));
+        assert_eq!((s.bounds(RED), s.bounds(BLUE), s.bounds(LIME)), (Some((0, 0, 60, 20)), Some((60, 0, 120, 20)), Some((180, 0, 120, 20))));
+        // What is in a cell stands in the middle of it unless told otherwise.
+        let inner = |va: &str| table("", &format!("<tr><td style='padding:0;{va}'><div style='width:10px;height:20px;background:#f00'></div></td><td style='padding:0'><div style='height:100px'></div></td></tr>")).bounds(RED).unwrap().1;
+        assert_eq!((inner(""), inner("vertical-align:top"), inner("vertical-align:bottom"), inner("vertical-align:middle")), (40, 0, 80, 40));
+        // Cells have a pixel of padding unless the page says otherwise.
+        let s = shot("<table style='border-spacing:0'><tr><td style='background:#f00'><div style='width:10px;height:10px'></div></td></tr></table>");
+        assert_eq!(s.bounds(RED), Some((0, 0, 12, 12)));
+        // The caption stands above, or below when asked; head and foot go first and last wherever they are written.
+        let s = shot(&format!("<table style='border-spacing:0'><caption style='height:10px;background:#00f'></caption><tr>{}</tr></table>", td("#f00", "width:50px;height:20px", "")));
+        assert_eq!((s.bounds(BLUE), s.bounds(RED)), (Some((0, 0, 50, 10)), Some((0, 10, 50, 20))));
+        let s = shot(&format!("<table style='border-spacing:0'><caption style='height:10px;background:#00f;caption-side:bottom'></caption><tr>{}</tr></table>", td("#f00", "width:50px;height:20px", "")));
+        assert_eq!((s.bounds(BLUE), s.bounds(RED)), (Some((0, 20, 50, 10)), Some((0, 0, 50, 20))));
+        let s = table("", &format!("<tfoot><tr>{}</tr></tfoot><tbody><tr>{}</tr></tbody><thead><tr>{}</tr></thead>", td("#f00", "width:50px;height:10px", ""), td("#00f", "height:20px", ""), td("#0f0", "height:30px", "")));
+        assert_eq!((s.bounds(LIME).map(|b| b.1), s.bounds(BLUE).map(|b| b.1), s.bounds(RED).map(|b| b.1)), (Some(0), Some(30), Some(50)));
+        // Boxes made to act as tables get the rows and tables they lack.
+        let s = shot("<div style='display:table;border-spacing:0'><div style='display:table-cell;width:50px;height:20px;background:#f00'></div><div style='display:table-cell;width:30px;background:#00f'></div></div>");
+        assert_eq!((s.bounds(RED), s.bounds(BLUE)), (Some((0, 0, 50, 20)), Some((50, 0, 30, 20))));
+        let s = shot("<div><span style='display:table-cell;width:50px;height:20px;background:#f00'></span><span style='display:table-cell;width:30px;background:#00f'></span></div>");
+        assert_eq!((s.bounds(RED), s.bounds(BLUE)), (Some((0, 0, 50, 20)), Some((50, 0, 30, 20))));
+    }
+
+    #[test]
+    fn columns_split_what_is_in_them() {
+        let blocks = "<div style='height:40px;background:#f00'></div><div style='height:40px;background:#00f'></div><div style='height:40px;background:#0f0'></div><div style='height:40px;background:#ff0'></div>";
+        let s = shot(&format!("<div style='column-count:2;column-gap:0'>{blocks}</div><div style='height:5px;background:#0ff'></div>"));
+        assert_eq!((s.bounds(RED), s.bounds(BLUE), s.bounds(LIME), s.bounds(YELLOW), s.bounds(CYAN)), (Some((0, 0, 200, 40)), Some((0, 40, 200, 40)), Some((200, 0, 200, 40)), Some((200, 40, 200, 40)), Some((0, 80, 400, 5))));
+        let s = shot(&format!("<div style='column-count:2;column-gap:40px'>{blocks}</div>"));
+        assert_eq!((s.bounds(RED), s.bounds(LIME)), (Some((0, 0, 180, 40)), Some((220, 0, 180, 40))));
+        // By width: as many columns of at least that width as fit.
+        let s = shot(&format!("<div style='column-width:90px;column-gap:0'>{blocks}</div>"));
+        assert_eq!((s.bounds(RED), s.bounds(BLUE), s.bounds(YELLOW)), (Some((0, 0, 100, 40)), Some((100, 0, 100, 40)), Some((300, 0, 100, 40))));
+        // A rule is drawn in the middle of the gap.
+        let s = shot(&format!("<div style='column-count:2;column-gap:40px;column-rule:4px solid #0ff'>{blocks}</div>"));
+        assert_eq!(s.bounds(CYAN), Some((198, 0, 4, 80)));
+        // What spans all the columns breaks them in two sets.
+        let s = shot("<div style='column-count:2;column-gap:0'><div style='height:20px;background:#f00'></div><div style='height:20px;background:#00f'></div><div style='column-span:all;height:10px;background:#0ff'></div><div style='height:20px;background:#0f0'></div><div style='height:20px;background:#ff0'></div></div>");
+        assert_eq!((s.bounds(BLUE), s.bounds(CYAN), s.bounds(LIME), s.bounds(YELLOW)), (Some((200, 0, 200, 20)), Some((0, 20, 400, 10)), Some((0, 30, 200, 20)), Some((200, 30, 200, 20))));
+    }
+
+    #[test]
+    fn lengths_are_worked_out_from_their_units() {
+        let w = |style: &str| place(&format!("<div style='font-size:20px;width:200px'><div style='height:10px;background:#f00;{style}'></div></div>"), RED).2;
+        assert_eq!((w("width:5em"), w("width:5rem"), w("width:50%"), w("width:25vw"), w("width:10vh"), w("width:1in"), w("width:72pt"), w("width:6pc"), w("width:2.54cm"), w("width:25.4mm"), w("width:10vmin"), w("width:10vmax")), (100, 80, 100, 100, 30, 96, 96, 96, 96, 96, 30, 40));
+        // The font size of the element itself is what its em means, and a percentage font size is of the parent's.
+        assert_eq!((w("font-size:10px;width:5em"), w("font-size:50%;width:5em"), w("font-size:2em;width:2em"), w("font-size:1.5rem;width:2em")), (50, 50, 80, 48));
+        // Sums and limits.
+        assert_eq!((w("width:calc(100% - 50px)"), w("width:calc(50% + 2em)"), w("width:calc(100% / 4)"), w("width:calc(10px * 3 + 1em)"), w("width:calc((100% - 20px) / 2)")), (150, 140, 50, 50, 90));
+        assert_eq!((w("width:min(90px, 80px)"), w("width:max(90px, 80px)"), w("width:clamp(50px, 1em, 150px)"), w("width:clamp(50px, 10em, 150px)"), w("width:clamp(50px, 70px, 150px)"), w("width:min(10px, 20px, 5px)")), (80, 90, 50, 150, 70, 5));
+        // Custom properties, with what to use when one is missing.
+        assert_eq!((w("--w:70px;width:var(--w)"), w("width:var(--none, 30px)"), w("--a:20px;--b:calc(var(--a) * 2);width:var(--b)")), (70, 30, 40));
+        let s = shot("<style>:root { --w: 120px } div { width: var(--w); height: 10px; background: #f00 } .n { --w: 60px; background: #00f }</style><div></div><div class=n></div>");
+        assert_eq!((s.bounds(RED).map(|b| b.2), s.bounds(BLUE).map(|b| b.2)), (Some(120), Some(60)));
+        // A declaration that makes no sense is passed over, and the one before it stands.
+        assert_eq!((w("width:30px;width:nonsense"), w("width:30px;width:-5px"), w("width:30px;width:10"), w("width:30px;width:calc(1px +)"), w("width:30px;width:10 px")), (30, 30, 30, 30, 30));
+        // Zero needs no unit.
+        assert_eq!(place("<div style='width:50px;height:10px;margin-left:0;padding:0 0 0 20px;background:#f00'></div>", RED), (0, 0, 70, 10));
+    }
+
+    #[test]
+    #[ignore = "a first child's top margin in percent is taken of the wrong width when it joins its parent's: see the report"]
+    fn a_margin_in_percent_is_of_the_container_it_is_in() {
+        // CSS 2.2, 8.3: percentages of margin-top are of the width of the box's containing block, here 200 pixels.
+        assert_eq!(place("<div style='width:200px'><div style='margin-top:10%;height:10px;background:#f00'></div></div>", RED), (0, 20, 200, 10));
+    }
+
+    #[test]
+    #[ignore = "display: flow-root is laid out as a plain block: see the report"]
+    fn flow_roots_hold_their_floats_and_margins() {
+        // CSS Display 3, 2.1: flow-root makes a block that is a root for floats and keeps its children's margins in.
+        let s = shot("<div style='background:#0f0;display:flow-root'><div style='float:left;width:50px;height:50px'></div></div>");
+        assert_eq!(s.bounds(LIME), Some((0, 0, 400, 50)));
+        let s = shot("<div style='background:#0f0;display:flow-root'><div style='margin-top:40px;height:20px;background:#f00'></div></div>");
+        assert_eq!(s.bounds(LIME).map(|b| b.1), Some(0));
+    }
+
+    #[test]
+    #[ignore = "a cell with a height of its own keeps its content at the top: see the report"]
+    fn cells_with_a_height_centre_what_is_in_them() {
+        // CSS 2.2, 17.5.3: the content of a cell is placed in it by vertical-align, whose value for cells is middle unless set.
+        let inner = |va: &str| shot(&format!("<table style='border-spacing:0'><tr><td style='padding:0;height:100px;{va}'><div style='width:10px;height:20px;background:#f00'></div></td></tr></table>")).bounds(RED).unwrap().1;
+        assert_eq!((inner(""), inner("vertical-align:top"), inner("vertical-align:bottom"), inner("vertical-align:middle")), (40, 0, 80, 40));
+    }
+
+    #[test]
+    #[ignore = "the lines of a wrapping flex box do not share its height: see the report"]
+    fn wrapped_flex_lines_share_the_height() {
+        // Flexbox 1, 8.4 and 9.4: by default the lines are stretched to take up the container's height, and items to fill their lines.
+        let item = |c: &str| format!("<div style='background:{c};width:120px'></div>");
+        let s = shot(&format!("<div style='display:flex;flex-wrap:wrap;width:300px;height:100px'>{}{}{}</div>", item("#f00"), item("#00f"), item("#0f0")));
+        assert_eq!((s.bounds(RED), s.bounds(BLUE), s.bounds(LIME)), (Some((0, 0, 120, 50)), Some((120, 0, 120, 50)), Some((0, 50, 120, 50))));
+    }
+
+    #[test]
+    #[ignore = "min(), max() and clamp() do not weigh percentages against lengths: see the report"]
+    fn limits_weigh_percentages_against_lengths() {
+        // CSS Values 4, 10.2: the arguments are compared once the percentages are known; here the container is 200 wide.
+        let w = |style: &str| place(&format!("<div style='width:200px'><div style='height:10px;background:#f00;{style}'></div></div>"), RED).2;
+        assert_eq!((w("width:min(50%, 80px)"), w("width:max(50%, 80px)"), w("width:clamp(50px, 10%, 150px)"), w("width:clamp(50px, 90%, 150px)")), (80, 100, 50, 150));
+        // And once the font size is known: here 20 pixels.
+        assert_eq!(w("font-size:20px;width:max(5em, 80px)"), 100);
+    }
+
+    #[test]
+    #[ignore = "wrap-reverse wraps as wrap does: see the report"]
+    fn flex_lines_may_be_stacked_from_the_far_side() {
+        // Flexbox 1, 5.2: with wrap-reverse the cross-start and cross-end sides are swapped, so the first line is at the bottom.
+        let item = |c: &str| format!("<div style='background:{c};width:120px;height:10px'></div>");
+        let s = shot(&format!("<div style='display:flex;flex-wrap:wrap-reverse;align-content:flex-start;width:300px;height:100px'>{}{}{}</div>", item("#f00"), item("#00f"), item("#0f0")));
+        assert_eq!((s.bounds(RED).map(|b| b.1 + b.3), s.bounds(LIME).map(|b| b.1 + b.3)), (Some(100), Some(90)));
     }
 }

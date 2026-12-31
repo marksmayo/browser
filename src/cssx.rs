@@ -547,3 +547,351 @@ pub fn supports(prelude: &[Tok]) -> bool {
     }
     result
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::css::tokenize;
+
+    /// The length a math function written this way comes to.
+    fn len(s: &str) -> Option<Len> {
+        match &tokenize(s)[..] {
+            [Tok::Function(name, args)] => math_len(name, args),
+            other => panic!("{s} is not one function: {other:?}"),
+        }
+    }
+
+    fn px(s: &str) -> f32 {
+        match len(s) {
+            Some(Len::Px(v)) => (v * 1000.0).round() / 1000.0,
+            other => panic!("{s} came to {other:?}"),
+        }
+    }
+
+    #[test]
+    fn calc_adds_and_multiplies() {
+        assert_eq!(px("calc(1px + 2px)"), 3.0);
+        assert_eq!(px("calc(5px - 7px)"), -2.0);
+        assert_eq!(px("calc(1px + -2px)"), -1.0);
+        assert_eq!(px("calc(2 * 3px)"), 6.0);
+        assert_eq!(px("calc(3px * 2)"), 6.0);
+        assert_eq!(px("calc(2*3px)"), 6.0);
+        assert_eq!(px("calc(10px / 4)"), 2.5);
+        // Products before sums, and brackets before both.
+        assert_eq!(px("calc(1px + 2px * 3)"), 7.0);
+        assert_eq!(px("calc((1px + 2px) * 3)"), 9.0);
+        assert_eq!(px("calc(10px - 2px - 3px)"), 5.0);
+        assert_eq!(px("calc(12px / 2 / 3)"), 2.0);
+        assert_eq!(px("calc(2 * (3 + 4) * 1px)"), 14.0);
+        assert_eq!(px("calc(calc(1px + 1px) * 2)"), 4.0);
+        assert_eq!(px("CALC( 1PX + 2Px )"), 3.0);
+        assert_eq!(px("-webkit-calc(1px + 2px)"), 3.0);
+        assert_eq!(px("calc(0)"), 0.0);
+        assert_eq!(len("calc(1em + 1em)"), Some(Len::Em(2.0)));
+        assert_eq!(len("calc(10% * 3)"), Some(Len::Pct(30.0)));
+        assert_eq!(len("calc(1rem / 2)"), Some(Len::Rem(0.5)));
+        assert_eq!(len("calc(50vw - 10vw)"), Some(Len::Vw(40.0)));
+        assert_eq!(len("calc(1vh * 2)"), Some(Len::Vh(2.0)));
+        // Units that cancel out leave nothing.
+        assert_eq!(len("calc(1em - 1em)"), Some(Len::Px(0.0)));
+    }
+
+    #[test]
+    fn calc_refuses_what_has_no_meaning() {
+        for bad in ["calc()", "calc(1px +)", "calc(+ 1px)", "calc(1px 2px)", "calc(1px * 2px)", "calc(1px / 0)", "calc(1px / 2px)", "calc(2 / 1px)", "calc(1px, 2px)", "calc(1furlong + 1px)", "calc(5)", "calc(red)", "calc(1px+2px)", "calc(1px % 2)"]
+        {
+            assert_eq!(len(bad), None, "{bad}");
+        }
+    }
+
+    #[test]
+    #[ignore = "calc() adds numbers to lengths: see the report"]
+    fn calc_does_not_add_numbers_to_lengths() {
+        // CSS Values 4, 10.2: the two sides of + and - must be of the same type.
+        assert_eq!(len("calc(1px + 2)"), None);
+        assert_eq!(len("calc(2 - 1px)"), None);
+    }
+
+    #[test]
+    fn calc_knows_every_absolute_unit() {
+        for same in ["calc(1in)", "calc(72pt)", "calc(6pc)", "calc(2.54cm)", "calc(25.4mm)", "calc(101.6q)", "calc(96px)", "calc(1IN)"] {
+            assert_eq!(px(same), 96.0, "{same}");
+        }
+        assert_eq!(len("calc(2ex)"), Some(Len::Em(1.0)));
+        assert_eq!(len("calc(2ch)"), Some(Len::Em(1.0)));
+        assert_eq!(len("calc(1lh)"), Some(Len::Em(1.2)));
+        assert_eq!(len("calc(3dvh)"), Some(Len::Vh(3.0)));
+        assert_eq!(len("calc(3svw)"), Some(Len::Vw(3.0)));
+        crate::css::set_media_viewport(800.0, 600.0);
+        assert_eq!(len("calc(10vmin)"), Some(Len::Vh(10.0)));
+        assert_eq!(len("calc(10vmax)"), Some(Len::Vw(10.0)));
+        crate::css::set_media_viewport(600.0, 800.0);
+        assert_eq!(len("calc(10vmin)"), Some(Len::Vw(10.0)));
+        assert_eq!(len("calc(10vmax)"), Some(Len::Vh(10.0)));
+        assert_eq!(px("calc(pi * 1px)"), 3.142);
+        assert_eq!(px("calc(e * 1px)"), 2.718);
+    }
+
+    #[test]
+    fn calc_keeps_units_apart_until_layout() {
+        let Some(Len::Calc(i)) = len("calc(100% - 10px)") else { panic!() };
+        assert_eq!(calc_get(i), Calc { pct: 100.0, px: -10.0, ..Calc::default() });
+        // The same sum is the same length.
+        assert_eq!(len("calc(100% - 10px)"), len("calc(-10px + 50% * 2)"));
+        let Some(Len::Calc(i)) = len("calc(1em + 2rem + 3vw + 4vh + 5px + 6%)") else { panic!() };
+        assert_eq!(calc_get(i), Calc { num: 0.0, px: 5.0, em: 1.0, rem: 2.0, pct: 6.0, vw: 3.0, vh: 4.0 });
+        let Len::Calc(i) = from_end(Len::Px(10.0)) else { panic!() };
+        assert_eq!(calc_get(i), Calc { pct: 100.0, px: -10.0, ..Calc::default() });
+        let Len::Calc(j) = from_end(Len::Calc(i)) else { panic!() };
+        assert_eq!(calc_get(j), Calc { px: 10.0, ..Calc::default() });
+        assert_eq!(from_end(Len::Pct(30.0)), Len::Pct(70.0));
+        assert_eq!(from_end(Len::Auto), Len::Pct(100.0));
+        let Len::Calc(k) = from_end(Len::Em(2.0)) else { panic!() };
+        assert_eq!(calc_get(k), Calc { pct: 100.0, em: -2.0, ..Calc::default() });
+    }
+
+    #[test]
+    fn min_max_and_clamp_choose() {
+        assert_eq!(px("min(10px, 20px)"), 10.0);
+        assert_eq!(px("min(30px, 20px, 25px)"), 20.0);
+        assert_eq!(px("max(10px, 20px)"), 20.0);
+        assert_eq!(px("max(10px)"), 10.0);
+        assert_eq!(px("min(10px + 5px, 2 * 9px)"), 15.0);
+        assert_eq!(px("clamp(10px, 15px, 20px)"), 15.0);
+        assert_eq!(px("clamp(10px, 5px, 20px)"), 10.0);
+        assert_eq!(px("clamp(10px, 50px, 20px)"), 20.0);
+        // Where the least is more than the most, the least wins.
+        assert_eq!(px("clamp(30px, 15px, 20px)"), 30.0);
+        assert_eq!(px("calc(min(10px, 20px) + max(1px, 2px))"), 12.0);
+        assert_eq!(px("MAX(1px, 2px)"), 2.0);
+        // An em is taken as sixteen pixels to compare by.
+        assert_eq!(px("min(10px, 1em)"), 10.0);
+        assert_eq!(len("max(10px, 1em)"), Some(Len::Em(1.0)));
+        assert_eq!(len("min()"), None);
+        assert_eq!(len("min(1px,)"), None);
+        assert_eq!(len("clamp(1px, 2px)"), None);
+        assert_eq!(len("clamp(1px, 2px, 3px, 4px)"), None);
+    }
+
+    fn simple(s: &str) -> Option<Vec<Tok>> {
+        simplify(&tokenize(s)).map(|v| v.into_iter().filter(|t| !matches!(t, Tok::Ws)).collect())
+    }
+
+    #[test]
+    fn math_that_comes_to_one_value_is_that_value() {
+        assert_eq!(simple("calc(2 * 3)"), Some(vec![Tok::Num(6.0, true)]));
+        assert_eq!(simple("calc(1 / 4)"), Some(vec![Tok::Num(0.25, false)]));
+        assert_eq!(simple("calc(1px * 2)"), Some(vec![Tok::Dim(2.0, "px".into())]));
+        assert_eq!(simple("calc(50% + 10%)"), Some(vec![Tok::Pct(60.0)]));
+        assert_eq!(simple("1px calc(1in / 2) red"), Some(vec![Tok::Dim(1.0, "px".into()), Tok::Dim(48.0, "px".into()), Tok::Ident("red".into())]));
+        // What still mixes units stays a function.
+        assert_eq!(simple("calc(100% - 10px)"), Some(tokenize("calc(100% - 10px)")));
+        assert_eq!(simple("rgb(calc(100 + 155) 0 0)"), Some(vec![Tok::Function("rgb".into(), vec![Tok::Num(255.0, true), Tok::Ws, Tok::Num(0.0, true), Tok::Ws, Tok::Num(0.0, true)])]));
+        // env() is what it falls back to, or nothing.
+        assert_eq!(simple("env(safe-area-inset-top, 5px)"), Some(vec![Tok::Dim(5.0, "px".into())]));
+        assert_eq!(simple("env(safe-area-inset-top, calc(2px * 2))"), Some(vec![Tok::Dim(4.0, "px".into())]));
+        assert_eq!(simple("env(safe-area-inset-top)"), Some(vec![Tok::Dim(0.0, "px".into())]));
+        assert_eq!(simple("1px solid red"), None);
+        assert_eq!(simple("rgb(1 2 3)"), None);
+    }
+
+    fn vars(list: &[(&str, &str)]) -> Vars {
+        list.iter().map(|(k, v)| (Rc::from(*k), Rc::from(tokenize(v)))).collect()
+    }
+
+    /// What a value comes to once its variables are put in, without white space.
+    fn put(value: &str, vars: &Vars) -> Option<Vec<Tok>> {
+        let mut out = Vec::new();
+        substitute(&tokenize(value), vars, 0, &mut out)?;
+        Some(strip(out))
+    }
+
+    fn strip(toks: Vec<Tok>) -> Vec<Tok> {
+        toks.into_iter()
+            .filter(|t| !matches!(t, Tok::Ws))
+            .map(|t| match t {
+                Tok::Function(n, a) => Tok::Function(n, strip(a)),
+                Tok::Paren(a) => Tok::Paren(strip(a)),
+                t => t,
+            })
+            .collect()
+    }
+
+    fn plain(s: &str) -> Option<Vec<Tok>> {
+        Some(strip(tokenize(s)))
+    }
+
+    #[test]
+    fn variables_are_put_in_place() {
+        let v = vars(&[("--a", "1px"), ("--b", "var(--a) solid"), ("--c", "var(--b) var(--color, red)"), ("--empty", ""), ("--loop", "var(--pool)"), ("--pool", "var(--loop)"), ("--self", "var(--self)"), ("--broken", "var(--nothing)")]);
+        assert_eq!(put("var(--a)", &v), plain("1px"));
+        assert_eq!(put("0 var(--a) 2px", &v), plain("0 1px 2px"));
+        assert_eq!(put("var( --a )", &v), plain("1px"));
+        assert_eq!(put("var(--c)", &v), plain("1px solid red"));
+        assert!(has_var(&tokenize("calc(1px + (2 * var(--a)))")) && has_var(&tokenize("[var(--a)]")) && !has_var(&tokenize("calc(1px) variable")));
+        // Inside functions and brackets too.
+        assert_eq!(put("calc(var(--a) * 2)", &v), plain("calc(1px * 2)"));
+        assert_eq!(put("calc((var(--a) + 1px) * 2)", &v), plain("calc((1px + 1px) * 2)"));
+        // A variable that is not set gives way to the fallback, which may hold commas and variables.
+        assert_eq!(put("var(--none, 2px)", &v), plain("2px"));
+        assert_eq!(put("var(--none, a, b)", &v), plain("a, b"));
+        assert_eq!(put("var(--none, var(--a))", &v), plain("1px"));
+        assert_eq!(put("var(--none, var(--none2, 3px))", &v), plain("3px"));
+        assert_eq!(put("var(--a, 2px)", &v), plain("1px"));
+        // An empty value is a value; so is an empty fallback.
+        assert_eq!(put("var(--empty, 2px)", &v), Some(vec![]));
+        assert_eq!(put("var(--none,)", &v), Some(vec![]));
+        // Without one, the declaration is not valid.
+        assert_eq!(put("var(--none)", &v), None);
+        assert_eq!(put("1px var(--none) 2px", &v), None);
+        assert_eq!(put("calc(var(--none) * 2)", &v), None);
+        assert_eq!(put("var()", &v), None);
+        assert_eq!(put("var(1px)", &v), None);
+        // Variables that go round in circles have no value, like those that use one without.
+        assert_eq!(put("var(--loop)", &v), None);
+        assert_eq!(put("var(--self)", &v), None);
+        assert_eq!(put("var(--broken)", &v), None);
+        assert_eq!(put("var(--loop, 4px)", &v), plain("4px"));
+        assert_eq!(put("var(--broken, 4px)", &v), plain("4px"));
+    }
+
+    fn color(s: &str) -> Option<Color> {
+        match &tokenize(s)[..] {
+            [t] => parse_color(t).flatten(),
+            other => panic!("{s} is not one token: {other:?}"),
+        }
+    }
+
+    /// Is the colour written this way within `by` of these parts?
+    #[track_caller]
+    fn near(s: &str, want: (u8, u8, u8, u8), by: i32) {
+        let c = color(s).unwrap_or_else(|| panic!("{s} is not a colour"));
+        let off = |a: u8, b: u8| (a as i32 - b as i32).abs() <= by;
+        assert!(off(c.r, want.0) && off(c.g, want.1) && off(c.b, want.2) && off(c.a, want.3), "{s} is {c:?}, not {want:?}");
+    }
+
+    #[test]
+    fn hwb_colours() {
+        near("hwb(0 0% 0%)", (255, 0, 0, 255), 0);
+        near("hwb(120 0% 0%)", (0, 255, 0, 255), 0);
+        near("hwb(240deg 0% 0%)", (0, 0, 255, 255), 0);
+        near("hwb(0.5turn 0% 0%)", (0, 255, 255, 255), 0);
+        near("hwb(-120 0% 0%)", (0, 0, 255, 255), 0);
+        near("hwb(60 0% 0%)", (255, 255, 0, 255), 0);
+        near("hwb(0 100% 0%)", (255, 255, 255, 255), 0);
+        near("hwb(0 0% 100%)", (0, 0, 0, 255), 0);
+        near("hwb(120 20% 20%)", (51, 204, 51, 255), 0);
+        // More white and black than there is room for: a grey of their proportion.
+        near("hwb(0 60% 60%)", (128, 128, 128, 255), 0);
+        near("hwb(90 30% 10%)", (153, 230, 77, 255), 1);
+        near("hwb(0 0% 0% / 0.5)", (255, 0, 0, 128), 0);
+        near("hwb(0 0% 0% / 25%)", (255, 0, 0, 64), 0);
+        assert_eq!(color("hwb(0 0%)"), None);
+        assert_eq!(color("hwb(red 0% 0%)"), None);
+    }
+
+    #[test]
+    fn lab_and_oklab_colours() {
+        near("oklab(1 0 0)", (255, 255, 255, 255), 1);
+        near("oklab(0 0 0)", (0, 0, 0, 255), 0);
+        near("oklab(50% 0 0)", (99, 99, 99, 255), 1);
+        near("oklch(0.5 0 0)", (99, 99, 99, 255), 1);
+        near("oklch(62.8% 0.2577 29.23)", (255, 0, 0, 255), 2);
+        near("oklch(0.8664 0.2948 142.5)", (0, 255, 0, 255), 2);
+        near("oklch(0.452 0.3132 264.05)", (0, 0, 255, 255), 2);
+        near("oklab(0.628 0.2249 0.1258)", (255, 0, 0, 255), 2);
+        near("oklch(0.628 0.2577 0.0812turn / 50%)", (255, 0, 0, 128), 2);
+        near("lab(100 0 0)", (255, 255, 255, 255), 1);
+        near("lab(0 0 0)", (0, 0, 0, 255), 0);
+        near("lab(50 0 0)", (119, 119, 119, 255), 1);
+        near("lab(50% 0 0)", (119, 119, 119, 255), 1);
+        near("lab(54.29 80.8 69.89)", (255, 0, 0, 255), 2);
+        near("lab(87.82 -79.27 80.99)", (0, 255, 0, 255), 2);
+        near("lab(29.57 68.3 -112.03)", (0, 0, 255, 255), 2);
+        near("lch(54.29 106.84 40.85)", (255, 0, 0, 255), 2);
+        near("lch(50 0 0 / 0.25)", (119, 119, 119, 64), 1);
+        // `none` is a missing part, which counts for nothing.
+        near("oklch(1 none none)", (255, 255, 255, 255), 1);
+        // Lightness keeps within its range.
+        near("oklab(2 0 0)", (255, 255, 255, 255), 1);
+        near("lab(-10 0 0)", (0, 0, 0, 255), 0);
+        assert_eq!(color("oklch(1 0)"), None);
+        assert_eq!(color("lab(1px 0 0)"), None);
+        assert_eq!(color("oklch(1 0 0 /)"), None);
+    }
+
+    #[test]
+    fn colours_by_colour_space() {
+        near("color(srgb 1 0.5 0)", (255, 128, 0, 255), 0);
+        near("color(srgb 100% 0% 0% / 50%)", (255, 0, 0, 128), 0);
+        near("color(sRGB 0 0 0 / 0)", (0, 0, 0, 0), 0);
+        near("color(srgb 2 -1 0.2)", (255, 0, 51, 255), 0);
+        near("color(srgb-linear 1 0 0)", (255, 0, 0, 255), 0);
+        near("color(srgb-linear 0.5 0.5 0.5)", (188, 188, 188, 255), 1);
+        near("color(srgb-linear 0.2140 0.2140 0.2140)", (128, 128, 128, 255), 1);
+        assert_eq!(color("color(srgb 1 0)"), None);
+        assert_eq!(color("color(nonsense 1 0 0)"), None);
+        assert_eq!(color("color(1 0 0 0)"), None);
+        assert_eq!(color("nonsense(1 0 0)"), None);
+    }
+
+    #[test]
+    fn colours_are_mixed() {
+        near("color-mix(in srgb, red, blue)", (128, 0, 128, 255), 0);
+        near("color-mix(in srgb, red 25%, blue)", (64, 0, 191, 255), 0);
+        near("color-mix(in srgb, red, blue 25%)", (191, 0, 64, 255), 0);
+        near("color-mix(in srgb, 25% red, blue)", (64, 0, 191, 255), 0);
+        near("color-mix(in srgb, red 100%, blue)", (255, 0, 0, 255), 0);
+        near("color-mix(in srgb, red 0%, blue)", (0, 0, 255, 255), 0);
+        // Shares that do not come to the whole are scaled to it, and less than the whole lets through.
+        near("color-mix(in srgb, red 60%, blue 60%)", (128, 0, 128, 255), 0);
+        near("color-mix(in srgb, red 20%, blue 20%)", (128, 0, 128, 102), 0);
+        near("color-mix(in srgb, white, black)", (128, 128, 128, 255), 0);
+        // Transparent takes nothing of the colour, only of how solid it is.
+        near("color-mix(in srgb, transparent, red)", (255, 0, 0, 128), 0);
+        near("color-mix(in srgb, rgb(0 0 255 / 0.5), rgb(255 0 0 / 0.5))", (128, 0, 128, 128), 1);
+        near("color-mix(in srgb, transparent, transparent)", (0, 0, 0, 0), 0);
+        near("color-mix(in srgb, #f00, hsl(240 100% 50%) calc(10% + 15%))", (191, 0, 64, 255), 0);
+        // In oklab, half way from white to black is a darker grey than in sRGB.
+        near("color-mix(in oklab, white, black)", (99, 99, 99, 255), 1);
+        near("color-mix(in oklab, red, red)", (255, 0, 0, 255), 1);
+        near("color-mix(in oklch, blue 100%, red)", (0, 0, 255, 255), 1);
+        for bad in ["color-mix(red, blue)", "color-mix(in srgb, red)", "color-mix(in srgb, red, blue, green)", "color-mix(in srgb, red 0%, blue 0%)", "color-mix(srgb, red, blue)", "color-mix(in srgb, red, nonsense)", "color-mix(in srgb, 50%, blue)"] {
+            assert_eq!(color(bad), None, "{bad}");
+        }
+    }
+
+    #[test]
+    fn supports_asks_whether_a_declaration_is_understood() {
+        let s = |cond: &str| supports(&tokenize(cond));
+        assert!(s("(display: grid)"));
+        assert!(s("(display:grid)"));
+        assert!(s("( DISPLAY : grid )"));
+        assert!(!s("(display: nonsense)"));
+        assert!(!s("(nonsense: 1)"));
+        assert!(s("(width: calc(1px + 2px))"));
+        assert!(s("(--anything: at all)"));
+        assert!(s("not (display: nonsense)"));
+        assert!(!s("not (display: grid)"));
+        assert!(s("NOT (display: nonsense)"));
+        assert!(s("(display: grid) and (color: red)"));
+        assert!(!s("(display: grid) and (color: nonsense)"));
+        assert!(s("(display: nonsense) or (color: red)"));
+        assert!(!s("(display: nonsense) or (color: nonsense)"));
+        assert!(s("(display: grid) AND (not (color: nonsense))"));
+        assert!(s("((display: grid))"));
+        assert!(s("((display: nonsense) or (display: grid)) and (color: red)"));
+        assert!(!s("not ((display: nonsense) or (display: grid))"));
+        assert!(s("(display: grid) and (color: red) and (width: 1px)"));
+        assert!(s("selector(a > b)"));
+        assert!(s("selector(:hover)"));
+        assert!(!s("selector(a >)"));
+        assert!(s("not selector(a >)"));
+        // What is not understood is not supported, and what cannot be read is false.
+        assert!(!s("font-tech(color-COLRv1)"));
+        assert!(s("not font-tech(color-COLRv1)"));
+        for bad in ["", "display: grid", "(display: grid) and", "(display: grid) but (color: red)", "(display: grid) (color: red)", "and (display: grid)", "not", "grid"] {
+            assert!(!s(bad), "{bad}");
+        }
+    }
+}

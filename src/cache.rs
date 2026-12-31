@@ -157,3 +157,79 @@ fn tidy() {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A response kept `ago` seconds back, with these headers.
+    fn kept(ago: i64, headers: &[(&str, &str)]) -> Entry {
+        Entry { url: Url::parse("http://cache.test/").unwrap(), content_type: String::new(), headers: headers.iter().map(|h| (h.0.to_string(), h.1.to_string())).collect(), bytes: Vec::new(), stored: now() - ago }
+    }
+
+    #[test]
+    fn a_response_is_fresh_for_as_long_as_it_says() {
+        assert!(kept(10, &[("cache-control", "max-age=60")]).fresh());
+        assert!(!kept(100, &[("cache-control", "max-age=60")]).fresh());
+        assert!(kept(10, &[("cache-control", "public, Max-Age=\"60\"")]).fresh());
+        assert!(!kept(0, &[("cache-control", "max-age=0")]).fresh());
+        // Time spent in other caches on the way counts.
+        assert!(!kept(10, &[("cache-control", "max-age=60"), ("age", "55")]).fresh());
+        assert!(kept(10, &[("cache-control", "max-age=60"), ("age", " 5 ")]).fresh());
+        // "no-cache" means ask every time, however long it would last.
+        assert!(!kept(10, &[("cache-control", "max-age=60, no-cache")]).fresh());
+        assert!(!kept(10, &[("cache-control", "max-age=60"), ("cache-control", "no-cache")]).fresh());
+        // max-age wins over Expires.
+        assert!(kept(10, &[("cache-control", "max-age=60"), ("expires", "Thu, 01 Jan 1970 00:00:00 GMT")]).fresh());
+        assert!(!kept(100, &[("cache-control", "max-age=60"), ("expires", "Wed, 01 Jan 3000 00:00:00 GMT")]).fresh());
+        // Nothing said, nothing assumed.
+        assert!(!kept(0, &[]).fresh());
+        assert!(!kept(0, &[("etag", "\"a\"")]).fresh());
+    }
+
+    #[test]
+    fn expires_counts_from_the_date_the_server_gave() {
+        let h = [("date", "Sun, 06 Nov 1994 08:49:37 GMT"), ("expires", "Sun, 06 Nov 1994 08:59:37 GMT")];
+        assert!(kept(10, &h).fresh());
+        assert!(!kept(700, &h).fresh());
+        assert!(kept(10, &[("expires", "Wed, 01 Jan 3000 00:00:00 GMT")]).fresh());
+        // A date that cannot be read, such as "0", has passed.
+        assert!(!kept(0, &[("expires", "0")]).fresh());
+        assert!(!kept(0, &[("expires", "-1"), ("last-modified", "Sun, 06 Nov 1994 08:49:37 GMT")]).fresh());
+    }
+
+    #[test]
+    fn unchanged_for_long_is_trusted_for_a_while() {
+        // Unchanged for 1000 seconds when served: good for 100.
+        let h = [("date", "Sun, 06 Nov 1994 08:49:37 GMT"), ("last-modified", "Sun, 06 Nov 1994 08:32:57 GMT")];
+        assert!(kept(50, &h).fresh());
+        assert!(!kept(150, &h).fresh());
+        // But never for more than a day.
+        let old = [("date", "Sun, 06 Nov 1994 08:49:37 GMT"), ("last-modified", "Sun, 06 Nov 1984 08:49:37 GMT")];
+        assert!(kept(86000, &old).fresh());
+        assert!(!kept(87000, &old).fresh());
+    }
+
+    #[test]
+    fn the_server_is_asked_whether_it_changed() {
+        assert_eq!(kept(0, &[("etag", "W/\"v1\""), ("last-modified", "Sun, 06 Nov 1994 08:49:37 GMT")]).questions(), [("If-None-Match", "W/\"v1\""), ("If-Modified-Since", "Sun, 06 Nov 1994 08:49:37 GMT")]);
+        assert_eq!(kept(0, &[("last-modified", "x")]).questions(), [("If-Modified-Since", "x")]);
+        assert!(kept(0, &[("cache-control", "max-age=5")]).questions().is_empty());
+    }
+
+    #[test]
+    fn an_unchanged_response_takes_the_new_headers() {
+        let mut e = kept(1000, &[("cache-control", "max-age=60"), ("etag", "\"a\""), ("content-length", "5"), ("x-kept", "1")]);
+        assert!(!e.fresh());
+        let new = [("cache-control", "max-age=90"), ("content-length", "0"), ("set-cookie", "a=1"), ("x-new", "2")].map(|h| (h.0.to_string(), h.1.to_string()));
+        e.renew("cache test key", &new);
+        assert!(e.fresh());
+        let get = |n: &str| header(&e.headers, n).map(str::to_string);
+        assert_eq!(get("cache-control").as_deref(), Some("max-age=90"));
+        assert_eq!(e.headers.iter().filter(|h| h.0 == "cache-control").count(), 1);
+        // The body is the old one, so what describes the body stays.
+        assert_eq!(get("content-length").as_deref(), Some("5"));
+        assert_eq!(get("set-cookie"), None);
+        assert_eq!((get("x-kept").as_deref(), get("x-new").as_deref(), get("etag").as_deref()), (Some("1"), Some("2"), Some("\"a\"")));
+    }
+}

@@ -852,3 +852,411 @@ pub fn encode(key: u64, kind: &str, quality: f64) -> Option<(&'static str, Vec<u
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    /// Runs a drawing script on a canvas 100 by 100, whose context is `x`, and gives back what it found wrong.
+    /// `is(x, y, [r, g, b, a], slack)` checks a pixel, `same(got, want)` a value, `throws(name, f)` an exception.
+    fn faults(script: &str) -> String {
+        let mut dom = crate::html::parse("<canvas id=c width=100 height=100></canvas><p id=out></p>");
+        let mut net = crate::net::Net::default();
+        let url = url::Url::parse("about:blank").unwrap();
+        let mut js = crate::js::Js::new();
+        let code = format!(
+            "var c = document.getElementById('c'), x = c.getContext('2d'), log = [];
+            function is(a, b, want, slack) {{ var d = x.getImageData(a, b, 1, 1).data; for (var i = 0; i < 4; i++) if (Math.abs(d[i] - want[i]) > (slack || 0)) {{ log.push('(' + a + ',' + b + ') is ' + Array.from(d) + ' not ' + want); return; }} }}
+            function same(got, want) {{ if (String(got) !== String(want)) log.push(got + ' not ' + want); }}
+            function throws(name, f) {{ try {{ f(); log.push('no ' + name); }} catch (e) {{ if (e.name !== name) log.push(e.name + ' not ' + name); }} }}
+            var RED = [255, 0, 0, 255], BLUE = [0, 0, 255, 255], LIME = [0, 255, 0, 255], NONE = [0, 0, 0, 0], BLACK = [0, 0, 0, 255];
+            try {{ {script} }} catch (e) {{ log.push('threw ' + e); }}
+            document.getElementById('out').textContent = log.join('; ');"
+        );
+        js.enter(&mut dom, &mut net, &mut crate::font::Fonts::new(), &url, (800.0, 600.0), |js| {
+            js.boot();
+            js.exec(&code, "test");
+            js.settle(1000.0);
+        });
+        let out = dom.descendants(crate::dom::Dom::ROOT).into_iter().find(|&n| dom.element(n).is_some_and(|e| e.id.as_deref() == Some("out"))).unwrap();
+        dom.text_content(out)
+    }
+
+    #[test]
+    fn rectangles_are_filled_outlined_and_cleared() {
+        assert_eq!(faults("
+            is(5, 5, NONE);
+            x.fillRect(10, 10, 50, 50); is(20, 20, BLACK); is(5, 20, NONE); is(65, 20, NONE);
+            x.fillStyle = '#f00'; x.fillRect(10, 10, 50, 50); is(20, 20, RED);
+            x.clearRect(20, 20, 10, 10); is(25, 25, NONE); is(35, 25, RED);
+            x.strokeStyle = '#00f'; x.lineWidth = 4; x.strokeRect(70, 70, 20, 20);
+            is(70, 80, BLUE); is(71, 80, BLUE); is(80, 80, NONE); is(66, 80, NONE); is(80, 91, BLUE);
+            // Negative sizes run the other way; a rectangle with no area is nothing.
+            x.fillRect(100, 0, -20, 5); is(90, 2, RED);
+            x.fillRect(0, 95, 0, 5); is(0, 97, NONE);
+        "), "");
+    }
+
+    #[test]
+    fn the_drawing_state_begins_as_the_standard_says() {
+        assert_eq!(faults("
+            same(x.fillStyle, '#000000'); same(x.strokeStyle, '#000000'); same(x.globalAlpha, 1); same(x.lineWidth, 1);
+            same(x.lineCap, 'butt'); same(x.lineJoin, 'miter'); same(x.miterLimit, 10); same(x.lineDashOffset, 0);
+            same(x.globalCompositeOperation, 'source-over'); same(x.font, '10px sans-serif');
+            same(x.textAlign, 'start'); same(x.textBaseline, 'alphabetic'); same(x.shadowBlur, 0); same(x.shadowColor, 'rgba(0, 0, 0, 0)');
+            same(x.imageSmoothingEnabled, true); same(x.canvas, c); same(c.width + 'x' + c.height, '100x100');
+            // Colours read back in their shortest standard form.
+            x.fillStyle = 'red'; same(x.fillStyle, '#ff0000');
+            x.fillStyle = 'RGB(0, 128, 0)'; same(x.fillStyle, '#008000');
+            x.fillStyle = 'rgba(0, 0, 255, 0.25)'; same(x.fillStyle, 'rgba(0, 0, 255, 0.25)');
+            x.fillStyle = 'transparent'; same(x.fillStyle, 'rgba(0, 0, 0, 0)');
+            // Values that make no sense are ignored.
+            x.fillStyle = '#f00'; x.fillStyle = 'no such colour'; same(x.fillStyle, '#ff0000');
+            x.globalAlpha = 0.5; x.globalAlpha = 2; x.globalAlpha = -1; x.globalAlpha = NaN; same(x.globalAlpha, 0.5);
+            x.lineWidth = 5; x.lineWidth = 0; x.lineWidth = -3; x.lineWidth = Infinity; same(x.lineWidth, 5);
+            x.lineCap = 'round'; x.lineCap = 'pointed'; same(x.lineCap, 'round');
+            x.lineJoin = 'bevel'; x.lineJoin = 'sharp'; same(x.lineJoin, 'bevel');
+            x.miterLimit = 4; x.miterLimit = 0; x.miterLimit = -1; same(x.miterLimit, 4);
+            x.globalCompositeOperation = 'xor'; x.globalCompositeOperation = 'nonsense'; same(x.globalCompositeOperation, 'xor');
+            x.textAlign = 'center'; x.textAlign = 'middle'; same(x.textAlign, 'center');
+            x.textBaseline = 'middle'; x.textBaseline = 'center'; same(x.textBaseline, 'middle');
+            x.font = 'bold 20px serif'; x.font = 'nonsense'; same(x.font, 'bold 20px serif');
+            x.setLineDash([2, 3]); x.setLineDash([1, -1]); same(x.getLineDash(), '2,3');
+            // An odd number of dashes is doubled.
+            x.setLineDash([1, 2, 3]); same(x.getLineDash(), '1,2,3,1,2,3');
+        "), "");
+    }
+
+    #[test]
+    fn save_and_restore_keep_the_state_but_not_the_path() {
+        assert_eq!(faults("
+            x.fillStyle = '#f00'; x.globalAlpha = 0.5; x.lineWidth = 3; x.setLineDash([4, 4]); x.translate(10, 0);
+            x.save();
+            x.fillStyle = '#00f'; x.globalAlpha = 1; x.lineWidth = 7; x.setLineDash([]); x.translate(50, 0); x.globalCompositeOperation = 'copy';
+            x.save(); x.fillStyle = '#0f0'; x.restore(); same(x.fillStyle, '#0000ff');
+            x.restore();
+            same(x.fillStyle, '#ff0000'); same(x.globalAlpha, 0.5); same(x.lineWidth, 3); same(x.getLineDash(), '4,4'); same(x.globalCompositeOperation, 'source-over');
+            same(x.getTransform().e, 10);
+            // Restoring more than was saved does nothing.
+            x.restore(); x.restore(); same(x.fillStyle, '#ff0000');
+            // The path is not part of the state.
+            x.resetTransform(); x.globalAlpha = 1;
+            x.save(); x.beginPath(); x.rect(0, 0, 20, 20); x.restore(); x.fill(); is(10, 10, RED);
+            // Changing the size of the canvas wipes it and begins again.
+            c.width = 100; is(10, 10, NONE); same(x.fillStyle, '#000000'); same(x.getTransform().e, 0);
+        "), "");
+    }
+
+    #[test]
+    fn paths_are_built_from_lines_and_curves() {
+        assert_eq!(faults("
+            x.fillStyle = '#f00';
+            x.beginPath(); x.moveTo(10, 10); x.lineTo(60, 10); x.lineTo(60, 60); x.fill();
+            is(50, 20, RED); is(20, 50, NONE);
+            // A path is filled as though closed, and beginPath forgets it.
+            x.clearRect(0, 0, 100, 100); x.beginPath(); x.rect(70, 70, 20, 20); x.fill(); is(80, 80, RED); is(50, 20, NONE);
+            // Circles: a whole one, then the half below its centre (clockwise from 0 to pi), then the half above.
+            x.clearRect(0, 0, 100, 100); x.beginPath(); x.arc(50, 50, 30, 0, 2 * Math.PI); x.fill();
+            is(50, 50, RED); is(50, 22, RED); is(78, 50, RED); is(73, 73, NONE); is(27, 27, NONE);
+            x.clearRect(0, 0, 100, 100); x.beginPath(); x.arc(50, 50, 30, 0, Math.PI); x.fill(); is(50, 65, RED); is(50, 35, NONE);
+            x.clearRect(0, 0, 100, 100); x.beginPath(); x.arc(50, 50, 30, 0, Math.PI, true); x.fill(); is(50, 35, RED); is(50, 65, NONE);
+            throws('IndexSizeError', function () { x.arc(0, 0, -1, 0, 1); });
+            // An arc is joined to what came before by a line.
+            x.clearRect(0, 0, 100, 100); x.beginPath(); x.moveTo(0, 0); x.arc(50, 50, 30, 0, Math.PI / 2); x.fill(); is(40, 30, RED); is(60, 60, RED);
+            x.clearRect(0, 0, 100, 100); x.beginPath(); x.ellipse(50, 50, 40, 10, 0, 0, 2 * Math.PI); x.fill();
+            is(15, 50, RED); is(85, 50, RED); is(50, 42, RED); is(50, 65, NONE); is(85, 58, NONE);
+            // Turned a quarter, the long axis is upright.
+            x.clearRect(0, 0, 100, 100); x.beginPath(); x.ellipse(50, 50, 40, 10, Math.PI / 2, 0, 2 * Math.PI); x.fill(); is(50, 15, RED); is(15, 50, NONE);
+            // Curves.
+            x.clearRect(0, 0, 100, 100); x.beginPath(); x.moveTo(0, 0); x.quadraticCurveTo(50, 100, 100, 0); x.fill(); is(50, 45, RED); is(50, 55, NONE);
+            x.clearRect(0, 0, 100, 100); x.beginPath(); x.moveTo(0, 0); x.bezierCurveTo(0, 100, 100, 100, 100, 0); x.fill(); is(50, 70, RED); is(50, 80, NONE);
+            // arcTo rounds a corner: from (0,0) towards (100,0) and on towards (100,100), with radius 50.
+            x.clearRect(0, 0, 100, 100); x.beginPath(); x.moveTo(0, 0); x.arcTo(100, 0, 100, 100, 50); x.lineTo(100, 100); x.lineTo(0, 100); x.fill();
+            is(50, 50, RED); is(75, 15, RED); is(95, 5, NONE); is(90, 2, NONE); is(98, 60, RED);
+            x.clearRect(0, 0, 100, 100); x.beginPath(); x.roundRect(10, 10, 80, 80, 40); x.fill(); is(50, 50, RED); is(13, 13, NONE); is(50, 12, RED);
+            x.clearRect(0, 0, 100, 100); x.beginPath(); x.roundRect(10, 10, 80, 80, [0, 40, 0, 0]); x.fill(); is(12, 12, RED); is(87, 13, NONE); is(87, 87, RED);
+            // closePath goes back to the start of the part, and the next part starts there.
+            x.clearRect(0, 0, 100, 100); x.strokeStyle = '#00f'; x.lineWidth = 6; x.beginPath(); x.moveTo(10, 10); x.lineTo(90, 10); x.lineTo(90, 90); x.closePath(); x.lineTo(10, 90); x.stroke();
+            is(50, 50, BLUE); is(10, 50, BLUE); is(50, 10, BLUE); is(50, 90, NONE);
+        "), "");
+    }
+
+    #[test]
+    fn fills_follow_the_winding_rule_asked_for() {
+        assert_eq!(faults("
+            x.fillStyle = '#f00';
+            var both = function () { x.clearRect(0, 0, 100, 100); x.beginPath(); x.rect(0, 0, 90, 90); x.rect(30, 30, 30, 30); };
+            both(); x.fill(); is(45, 45, RED);
+            both(); x.fill('nonzero'); is(45, 45, RED);
+            both(); x.fill('evenodd'); is(45, 45, NONE); is(10, 10, RED);
+            both(); same(x.isPointInPath(45, 45), true); same(x.isPointInPath(45, 45, 'evenodd'), false); same(x.isPointInPath(95, 95), false);
+            // A point on the edge is in the path.
+            same(x.isPointInPath(0, 0), true); same(x.isPointInPath(90, 45), true);
+            // Points are given in canvas pixels whatever the transform is now.
+            x.beginPath(); x.translate(50, 50); x.rect(0, 0, 10, 10); same(x.isPointInPath(55, 55), true); same(x.isPointInPath(5, 5), false); x.resetTransform();
+            x.lineWidth = 10; x.beginPath(); x.moveTo(10, 50); x.lineTo(90, 50);
+            same(x.isPointInStroke(50, 53), true); same(x.isPointInStroke(50, 57), false); same(x.isPointInPath(50, 53), false);
+            // A path kept as an object.
+            var p = new Path2D(); p.rect(0, 0, 20, 20); var q = new Path2D('M40 0h20v20h-20z'); var r = new Path2D(p); r.addPath(q);
+            x.clearRect(0, 0, 100, 100); x.beginPath(); x.fill(r); is(10, 10, RED); is(50, 10, RED); is(30, 10, NONE);
+            same(x.isPointInPath(q, 50, 10), true); same(x.isPointInPath(q, 10, 10), false);
+        "), "");
+    }
+
+    #[test]
+    fn transforms_apply_to_what_is_drawn_after_them() {
+        assert_eq!(faults("
+            x.fillStyle = '#f00';
+            x.translate(50, 20); x.fillRect(0, 0, 10, 10); is(55, 25, RED); is(5, 5, NONE);
+            x.resetTransform(); x.clearRect(0, 0, 100, 100);
+            x.scale(2, 3); x.fillRect(10, 10, 10, 10); is(30, 50, RED); is(15, 15, NONE); is(45, 50, NONE); is(30, 65, NONE);
+            x.resetTransform(); x.clearRect(0, 0, 100, 100);
+            // A quarter turn clockwise takes the x axis to point down.
+            x.translate(50, 50); x.rotate(Math.PI / 2); x.fillRect(0, -5, 40, 10); is(50, 80, RED); is(80, 50, NONE);
+            x.resetTransform(); x.clearRect(0, 0, 100, 100);
+            // Each new transform is in the axes of those before.
+            x.translate(50, 0); x.scale(2, 2); x.translate(10, 0); x.fillRect(0, 0, 5, 5); is(75, 5, RED); is(65, 5, NONE);
+            same([x.getTransform().a, x.getTransform().d, x.getTransform().e, x.getTransform().f], '2,2,70,0');
+            x.setTransform(1, 0, 0, 1, 5, 6); same([x.getTransform().e, x.getTransform().f], '5,6');
+            x.transform(1, 0, 0, 1, 10, 10); same([x.getTransform().e, x.getTransform().f], '15,16');
+            x.setTransform(new DOMMatrix([2, 0, 0, 2, 0, 0])); same(x.getTransform().a, 2);
+            x.setTransform(); same(x.getTransform().isIdentity, true);
+            // Points go into the path where the transform of the moment puts them.
+            x.clearRect(0, 0, 100, 100); x.beginPath(); x.translate(50, 0); x.rect(0, 0, 10, 10); x.resetTransform(); x.rect(0, 50, 10, 10); x.fill();
+            is(55, 5, RED); is(5, 55, RED); is(5, 5, NONE);
+            // A scale that flattens everything draws nothing, and numbers that are not finite are ignored.
+            x.clearRect(0, 0, 100, 100); x.save(); x.scale(0, 1); x.fillRect(0, 0, 100, 100); x.restore(); is(50, 50, NONE);
+            x.translate(Infinity, 0); x.rotate(NaN); x.scale(NaN, 1); same(x.getTransform().isIdentity, true);
+            // Strokes are scaled with the rest.
+            x.strokeStyle = '#00f'; x.scale(1, 10); x.beginPath(); x.moveTo(0, 5); x.lineTo(100, 5); x.stroke(); is(50, 46, BLUE); is(50, 54, BLUE); is(50, 58, NONE);
+        "), "");
+    }
+
+    #[test]
+    fn see_through_paint_is_laid_over_what_is_there() {
+        assert_eq!(faults("
+            x.globalAlpha = 0.5; x.fillRect(0, 0, 50, 50); is(25, 25, [0, 0, 0, 128], 1);
+            // Twice half is three quarters.
+            x.fillRect(0, 0, 50, 50); is(25, 25, [0, 0, 0, 191], 2);
+            x.globalAlpha = 1; x.fillStyle = 'rgba(255, 0, 0, 0.5)'; x.fillRect(50, 0, 50, 50); is(75, 25, [255, 0, 0, 128], 1);
+            // Over something solid the result is solid and mixed.
+            x.fillStyle = '#00f'; x.fillRect(0, 50, 50, 50); x.fillStyle = 'rgba(255, 0, 0, 0.5)'; x.fillRect(0, 50, 50, 50); is(25, 75, [128, 0, 128, 255], 1);
+            // The two multiply.
+            x.clearRect(0, 0, 100, 100); x.globalAlpha = 0.5; x.fillRect(0, 0, 50, 50); is(25, 25, [255, 0, 0, 64], 1);
+            x.globalAlpha = 0; x.fillStyle = '#000'; x.fillRect(50, 50, 50, 50); is(75, 75, NONE);
+        "), "");
+    }
+
+    #[test]
+    fn compositing_inside_the_shape() {
+        // A red half on the left, then a blue half on the right overlapping it in the middle.
+        assert_eq!(faults("
+            var mix = function (op) { x.globalCompositeOperation = 'source-over'; x.clearRect(0, 0, 100, 100); x.fillStyle = '#f00'; x.fillRect(0, 0, 60, 100);
+                x.globalCompositeOperation = op; same(x.globalCompositeOperation, op); x.fillStyle = '#00f'; x.fillRect(40, 0, 60, 100); };
+            mix('source-over'); is(20, 50, RED); is(50, 50, BLUE); is(80, 50, BLUE);
+            mix('destination-over'); is(20, 50, RED); is(50, 50, RED); is(80, 50, BLUE);
+            mix('destination-out'); is(20, 50, RED); is(50, 50, NONE); is(80, 50, NONE);
+            mix('xor'); is(20, 50, RED); is(50, 50, NONE); is(80, 50, BLUE);
+            mix('lighter'); is(20, 50, RED); is(50, 50, [255, 0, 255, 255]); is(80, 50, BLUE);
+            mix('source-atop'); is(20, 50, RED); is(50, 50, BLUE); is(80, 50, NONE);
+            mix('multiply'); is(20, 50, RED); is(50, 50, BLACK); is(80, 50, BLUE);
+            mix('screen'); is(50, 50, [255, 0, 255, 255]); is(80, 50, BLUE);
+            mix('difference'); is(50, 50, [255, 0, 255, 255]);
+            mix('darken'); is(50, 50, BLACK);
+            mix('lighten'); is(50, 50, [255, 0, 255, 255]);
+        "), "");
+    }
+
+    #[test]
+    fn compositing_beyond_the_shape() {
+        // These modes also change what lies outside the shape drawn: there the source is transparent.
+        assert_eq!(faults("
+            var mix = function (op) { x.globalCompositeOperation = 'source-over'; x.clearRect(0, 0, 100, 100); x.fillStyle = '#f00'; x.fillRect(0, 0, 60, 100);
+                x.globalCompositeOperation = op; x.fillStyle = '#00f'; x.fillRect(40, 0, 60, 100); };
+            mix('source-in'); is(20, 50, NONE); is(50, 50, BLUE); is(80, 50, NONE);
+            mix('source-out'); is(20, 50, NONE); is(50, 50, NONE); is(80, 50, BLUE);
+            mix('destination-in'); is(20, 50, NONE); is(50, 50, RED); is(80, 50, NONE);
+            mix('destination-atop'); is(20, 50, NONE); is(50, 50, RED); is(80, 50, BLUE);
+            mix('copy'); is(20, 50, NONE); is(50, 50, BLUE); is(80, 50, BLUE);
+        "), "");
+    }
+
+    #[test]
+    fn gradients_and_patterns_are_paints() {
+        assert_eq!(faults("
+            var g = x.createLinearGradient(0, 0, 100, 0); g.addColorStop(0, '#f00'); g.addColorStop(1, '#00f');
+            x.fillStyle = g; same(x.fillStyle, g); x.fillRect(0, 0, 100, 100);
+            is(1, 50, RED, 6); is(98, 50, BLUE, 6); is(50, 10, [128, 0, 128, 255], 6); is(50, 90, [128, 0, 128, 255], 6);
+            // The gradient is placed in the canvas, not in the shape: a shape elsewhere shows that part of it.
+            x.clearRect(0, 0, 100, 100); x.fillRect(90, 0, 10, 10); is(95, 5, BLUE, 18);
+            // Stops at the same place make an edge, and the later one wins beyond it.
+            g = x.createLinearGradient(0, 0, 0, 100); g.addColorStop(0.5, '#f00'); g.addColorStop(0.5, '#00f');
+            x.fillStyle = g; x.fillRect(0, 0, 100, 100); is(50, 40, RED); is(50, 60, BLUE); is(5, 2, RED); is(95, 98, BLUE);
+            throws('IndexSizeError', function () { g.addColorStop(2, '#000'); });
+            throws('IndexSizeError', function () { g.addColorStop(-0.1, '#000'); });
+            throws('SyntaxError', function () { g.addColorStop(0.5, 'no such colour'); });
+            // A gradient from a point to itself paints nothing.
+            x.clearRect(0, 0, 100, 100); g = x.createLinearGradient(50, 50, 50, 50); g.addColorStop(0, '#f00'); x.fillStyle = g; x.fillRect(0, 0, 100, 100); is(50, 50, NONE);
+            // Round: from the centre out to radius 50.
+            g = x.createRadialGradient(50, 50, 0, 50, 50, 50); g.addColorStop(0.5, '#f00'); g.addColorStop(0.5, '#00f');
+            x.fillStyle = g; x.fillRect(0, 0, 100, 100); is(50, 50, RED); is(70, 50, RED); is(50, 30, RED); is(80, 50, BLUE); is(5, 5, BLUE);
+            throws('IndexSizeError', function () { x.createRadialGradient(0, 0, -1, 0, 0, 1); });
+            // Conic: from the angle given, clockwise from the x axis.
+            g = x.createConicGradient(0, 50, 50); g.addColorStop(0.25, '#f00'); g.addColorStop(0.25, '#00f');
+            x.fillStyle = g; x.fillRect(0, 0, 100, 100); is(75, 75, RED); is(25, 75, BLUE); is(25, 25, BLUE); is(75, 25, BLUE);
+            // Strokes take them too.
+            g = x.createLinearGradient(0, 0, 100, 0); g.addColorStop(0.5, '#f00'); g.addColorStop(0.5, '#00f');
+            x.clearRect(0, 0, 100, 100); x.strokeStyle = g; x.lineWidth = 10; x.beginPath(); x.moveTo(0, 50); x.lineTo(100, 50); x.stroke(); is(25, 50, RED); is(75, 50, BLUE);
+            // A pattern tiles another canvas.
+            var t = document.createElement('canvas'); t.width = 20; t.height = 20; var y = t.getContext('2d'); y.fillStyle = '#f00'; y.fillRect(0, 0, 10, 10);
+            x.clearRect(0, 0, 100, 100); x.fillStyle = x.createPattern(t, 'repeat'); x.fillRect(0, 0, 100, 100);
+            is(5, 5, RED); is(15, 5, NONE); is(25, 5, RED); is(5, 15, NONE); is(85, 85, RED);
+            x.clearRect(0, 0, 100, 100); x.fillStyle = x.createPattern(t, 'repeat-x'); x.fillRect(0, 0, 100, 100); is(45, 5, RED); is(5, 25, NONE);
+            x.clearRect(0, 0, 100, 100); x.fillStyle = x.createPattern(t, 'no-repeat'); x.fillRect(0, 0, 100, 100); is(5, 5, RED); is(25, 5, NONE); is(5, 25, NONE);
+            // An empty repetition means repeat.
+            x.clearRect(0, 0, 100, 100); x.fillStyle = x.createPattern(t, ''); x.fillRect(0, 0, 100, 100); is(85, 85, RED);
+            throws('SyntaxError', function () { x.createPattern(t, 'sideways'); });
+        "), "");
+    }
+
+    #[test]
+    fn clipping_limits_what_is_drawn() {
+        assert_eq!(faults("
+            x.fillStyle = '#f00';
+            x.save(); x.beginPath(); x.rect(0, 0, 50, 100); x.clip(); x.fillRect(0, 0, 100, 100); is(25, 50, RED); is(75, 50, NONE);
+            // A second clip narrows the first.
+            x.beginPath(); x.rect(0, 0, 100, 50); x.clip(); x.fillStyle = '#00f'; x.fillRect(0, 0, 100, 100); is(25, 25, BLUE); is(25, 75, RED); is(75, 25, NONE);
+            // Clearing is clipped as well.
+            x.clearRect(0, 0, 100, 100); is(25, 25, NONE); is(25, 75, RED);
+            // Restoring takes the clip away.
+            x.restore(); x.fillStyle = '#0f0'; x.fillRect(0, 0, 100, 100); is(75, 75, LIME);
+            // A round clip, and the even-odd rule.
+            x.clearRect(0, 0, 100, 100); x.save(); x.beginPath(); x.arc(50, 50, 40, 0, 7); x.clip(); x.fillRect(0, 0, 100, 100); x.restore(); is(50, 50, LIME); is(14, 14, NONE); is(50, 12, LIME);
+            x.clearRect(0, 0, 100, 100); x.save(); x.beginPath(); x.rect(0, 0, 90, 90); x.rect(30, 30, 30, 30); x.clip('evenodd'); x.fillRect(0, 0, 100, 100); x.restore(); is(45, 45, NONE); is(10, 10, LIME);
+            // Pixels put straight in are not clipped.
+            x.save(); x.beginPath(); x.rect(0, 0, 10, 10); x.clip(); var d = x.createImageData(1, 1); d.data.set([1, 2, 3, 255]); x.putImageData(d, 95, 95); x.restore(); is(95, 95, [1, 2, 3, 255]);
+        "), "");
+    }
+
+    #[test]
+    fn lines_have_width_ends_corners_and_dashes() {
+        assert_eq!(faults("
+            x.strokeStyle = '#f00';
+            var line = function () { x.clearRect(0, 0, 100, 100); x.beginPath(); x.moveTo(20, 50); x.lineTo(80, 50); x.stroke(); };
+            x.lineWidth = 10; line(); is(50, 46, RED); is(50, 54, RED); is(50, 43, NONE); is(50, 57, NONE); is(22, 50, RED); is(17, 50, NONE); is(83, 50, NONE);
+            x.lineCap = 'square'; line(); is(17, 46, RED); is(15, 45, RED); is(83, 54, RED); is(13, 50, NONE);
+            x.lineCap = 'round'; line(); is(17, 50, RED); is(15, 45, NONE); is(13, 50, NONE);
+            x.lineCap = 'butt';
+            // A line one pixel wide along a pixel boundary covers half of each row beside it.
+            x.lineWidth = 1; line(); is(50, 49, [255, 0, 0, 128], 2); is(50, 50, [255, 0, 0, 128], 2); is(50, 48, NONE);
+            // Corners.
+            var corner = function (join) { x.clearRect(0, 0, 100, 100); x.lineJoin = join; x.lineWidth = 20; x.beginPath(); x.moveTo(30, 90); x.lineTo(30, 30); x.lineTo(90, 30); x.stroke(); };
+            corner('miter'); is(21, 21, RED); is(30, 30, RED);
+            corner('bevel'); is(21, 21, NONE); is(27, 27, RED);
+            corner('round'); is(21, 21, NONE); is(24, 24, RED);
+            // A mitre longer than the limit allows is bevelled: a right angle needs a limit of at least the square root of two.
+            x.miterLimit = 1.4; corner('miter'); is(21, 21, NONE);
+            x.miterLimit = 1.5; corner('miter'); is(21, 21, RED);
+            // Dashes.
+            x.lineJoin = 'miter'; x.miterLimit = 10; x.lineWidth = 10; x.setLineDash([10, 10]);
+            x.clearRect(0, 0, 100, 100); x.beginPath(); x.moveTo(0, 50); x.lineTo(100, 50); x.stroke();
+            is(5, 50, RED); is(15, 50, NONE); is(25, 50, RED); is(35, 50, NONE); is(85, 50, RED); is(95, 50, NONE);
+            x.lineDashOffset = 10; x.clearRect(0, 0, 100, 100); x.stroke(); is(5, 50, NONE); is(15, 50, RED); is(25, 50, NONE);
+            x.lineDashOffset = 0; x.setLineDash([]); x.clearRect(0, 0, 100, 100); x.stroke(); is(15, 50, RED);
+            // A path of a single point has no line to draw.
+            x.clearRect(0, 0, 100, 100); x.beginPath(); x.moveTo(50, 50); x.stroke(); is(50, 50, NONE);
+        "), "");
+    }
+
+    #[test]
+    fn pixels_can_be_read_and_written() {
+        assert_eq!(faults("
+            var d = x.createImageData(3, 2); same([d.width, d.height, d.data.length], '3,2,24'); same(Array.from(d.data).every(function (v) { return v === 0; }), true);
+            same(d.data instanceof Uint8ClampedArray, true);
+            var e = x.createImageData(d); same([e.width, e.height], '3,2');
+            // Negative sizes count the same; nothing at all is an error.
+            same([x.createImageData(-3, 2).width, x.createImageData(-3, 2).height], '3,2');
+            throws('IndexSizeError', function () { x.createImageData(0, 2); });
+            throws('IndexSizeError', function () { x.getImageData(0, 0, 0, 1); });
+            var n = new ImageData(2, 2); same(n.data.length, 16);
+            n = new ImageData(new Uint8ClampedArray(8), 2); same([n.width, n.height], '2,1');
+            throws('InvalidStateError', function () { new ImageData(new Uint8ClampedArray(7), 2); });
+            // Pixels are written as they are: no transform, no alpha, no blending with what was there.
+            x.fillStyle = '#f00'; x.fillRect(0, 0, 100, 100); x.translate(50, 50); x.globalAlpha = 0.5; x.globalCompositeOperation = 'destination-over';
+            d.data.set([10, 20, 30, 255, 40, 50, 60, 255, 0, 0, 0, 0]); x.putImageData(d, 1, 1);
+            is(1, 1, [10, 20, 30, 255]); is(2, 1, [40, 50, 60, 255]); is(3, 1, NONE); is(1, 2, NONE); is(4, 1, RED); is(51, 51, RED);
+            x.resetTransform(); x.globalAlpha = 1; x.globalCompositeOperation = 'source-over';
+            // Only the part named is written.
+            var big = x.createImageData(10, 10); for (var i = 0; i < 400; i += 4) { big.data[i + 1] = 255; big.data[i + 3] = 255; }
+            x.putImageData(big, 20, 20, 2, 2, 3, 3); is(22, 22, LIME); is(24, 24, LIME); is(21, 21, RED); is(25, 25, RED);
+            // Reading: rows from the top, four bytes a pixel, transparent black beyond the edges.
+            var r = x.getImageData(21, 22, 2, 1); same(Array.from(r.data), '255,0,0,255,0,255,0,255');
+            r = x.getImageData(99, 99, 2, 2); same(Array.from(r.data), '255,0,0,255,0,0,0,0,0,0,0,0,0,0,0,0');
+            r = x.getImageData(-1, 0, 2, 1); same(Array.from(r.data), '0,0,0,0,255,0,0,255');
+            // A negative size reads the rectangle on the other side of the point.
+            r = x.getImageData(23, 23, -2, -1); same([r.width, r.height], '2,1'); same(Array.from(r.data), '255,0,0,255,0,255,0,255');
+            // What is read is a copy, and colours that are not premultiplied come back as they went in when solid.
+            r.data[0] = 0; is(21, 22, RED);
+            x.clearRect(0, 0, 100, 100); x.fillStyle = 'rgb(1, 2, 3)'; x.fillRect(0, 0, 1, 1); is(0, 0, [1, 2, 3, 255]);
+        "), "");
+    }
+
+    #[test]
+    fn canvases_are_drawn_into_one_another() {
+        assert_eq!(faults("
+            var t = document.createElement('canvas'); same([t.width, t.height], '300,150');
+            t.width = 20; t.height = 10; var y = t.getContext('2d'); y.fillStyle = '#f00'; y.fillRect(0, 0, 10, 10); y.fillStyle = '#00f'; y.fillRect(10, 0, 10, 10);
+            same(t.getContext('2d'), y); same(t.getContext('no such thing'), null);
+            x.drawImage(t, 30, 40); is(35, 45, RED); is(45, 45, BLUE); is(55, 45, NONE); is(35, 55, NONE); is(25, 45, NONE);
+            // Stretched to a size.
+            x.clearRect(0, 0, 100, 100); x.imageSmoothingEnabled = false; x.drawImage(t, 0, 0, 100, 100); is(45, 95, RED); is(55, 5, BLUE);
+            // A part of it, to a place and size.
+            x.clearRect(0, 0, 100, 100); x.drawImage(t, 10, 0, 10, 10, 50, 50, 20, 20); is(55, 55, BLUE); is(65, 65, BLUE); is(45, 55, NONE); is(75, 55, NONE);
+            // Under the transform, and with the alpha of the moment.
+            x.clearRect(0, 0, 100, 100); x.save(); x.translate(50, 0); x.scale(2, 2); x.globalAlpha = 0.5; x.drawImage(t, 0, 0); x.restore();
+            is(60, 10, [255, 0, 0, 128], 1); is(80, 10, [0, 0, 255, 128], 1); is(40, 10, NONE);
+            // A canvas may be drawn into itself.
+            x.clearRect(0, 0, 100, 100); x.fillStyle = '#0f0'; x.fillRect(0, 0, 10, 10); x.drawImage(c, 50, 50); is(55, 55, LIME);
+            // A canvas with no area cannot be drawn.
+            var none = document.createElement('canvas'); none.width = 0; throws('InvalidStateError', function () { x.drawImage(none, 0, 0); });
+            same(c.toDataURL().slice(0, 22), 'data:image/png;base64,'); same(none.toDataURL(), 'data:,');
+        "), "");
+    }
+
+    #[test]
+    fn text_is_drawn_from_its_anchor() {
+        assert_eq!(faults("
+            var ink = function (x0, y0, x1, y1) { var d = x.getImageData(x0, y0, x1 - x0, y1 - y0).data; for (var i = 3; i < d.length; i += 4) if (d[i]) return true; return false; };
+            x.font = '30px sans-serif'; same(x.font, '30px sans-serif');
+            var w = x.measureText('HH').width; same(w > 20 && w < 70, true); same(x.measureText('').width, 0);
+            same(Math.abs(x.measureText('HHHH').width - 2 * w) < 1, true);
+            // From the left, standing on the line.
+            x.fillText('HH', 10, 50); same(ink(10, 25, 10 + w, 50), true); same(ink(0, 0, 9, 100), false); same(ink(0, 53, 100, 100), false); same(ink(0, 0, 100, 20), false);
+            x.clearRect(0, 0, 100, 100); x.textAlign = 'right'; x.fillText('HH', 90, 50); same(ink(90 - w, 25, 90, 50), true); same(ink(92, 0, 100, 100), false);
+            x.clearRect(0, 0, 100, 100); x.textAlign = 'center'; x.fillText('HH', 50, 50); same(ink(50 - w / 2, 25, 50, 50), true); same(ink(50, 25, 50 + w / 2, 50), true); same(ink(0, 0, 48 - w / 2, 100), false);
+            // Hanging from the line rather than standing on it.
+            x.clearRect(0, 0, 100, 100); x.textAlign = 'left'; x.textBaseline = 'top'; x.fillText('HH', 10, 50); same(ink(10, 50, 100, 80), true); same(ink(0, 0, 100, 47), false);
+            x.clearRect(0, 0, 100, 100); x.textBaseline = 'middle'; x.fillText('HH', 10, 50); same(ink(10, 35, 100, 50), true); same(ink(10, 50, 100, 65), true);
+            // In the fill colour; outlined text in the stroke colour.
+            x.clearRect(0, 0, 100, 100); x.textBaseline = 'alphabetic'; x.fillStyle = '#f00'; x.fillText('HH', 10, 50);
+            var d = x.getImageData(0, 0, 100, 100).data, red = 0; for (var i = 0; i < d.length; i += 4) if (d[i] === 255 && d[i + 1] === 0 && d[i + 2] === 0 && d[i + 3] === 255) red++; same(red > 50, true);
+            x.clearRect(0, 0, 100, 100); x.strokeStyle = '#00f'; x.strokeText('HH', 10, 50); same(ink(10, 25, 60, 52), true);
+            // Squeezed into a width.
+            x.clearRect(0, 0, 100, 100); x.fillText('HHHH', 0, 50, 30); same(ink(0, 25, 30, 50), true); same(ink(33, 0, 100, 100), false);
+        "), "");
+    }
+
+    #[test]
+    fn shadows_follow_the_shape() {
+        assert_eq!(faults("
+            x.fillStyle = '#f00'; x.shadowColor = '#00f'; same(x.shadowColor, '#0000ff'); x.shadowOffsetX = 30; x.shadowOffsetY = 10;
+            x.fillRect(10, 10, 20, 20); is(20, 20, RED); is(45, 25, BLUE); is(55, 35, BLUE); is(65, 25, NONE); is(45, 45, NONE);
+            // The shadow is not moved by the transform, though the shape is.
+            x.clearRect(0, 0, 100, 100); x.save(); x.scale(2, 2); x.fillRect(5, 5, 10, 10); x.restore(); is(20, 20, RED); is(55, 35, BLUE); is(75, 35, NONE);
+            // Without a colour or an offset there is none.
+            x.clearRect(0, 0, 100, 100); x.shadowColor = 'transparent'; x.fillRect(10, 10, 20, 20); is(45, 25, NONE);
+            // Blurred, it fades.
+            x.clearRect(0, 0, 100, 100); x.shadowColor = '#00f'; x.shadowOffsetX = 50; x.shadowOffsetY = 0; x.shadowBlur = 10; x.fillRect(10, 40, 20, 20);
+            var edge = x.getImageData(58, 50, 1, 1).data[3], out = x.getImageData(54, 50, 1, 1).data[3], mid = x.getImageData(70, 50, 1, 1).data[3];
+            same(out > 0 && out < edge && edge < mid, true);
+        "), "");
+    }
+}

@@ -154,7 +154,7 @@ pub fn sanitize(e: &Element, value: &str) -> String {
             // Snap to the nearest step.
             if let Some(step) = step_of(e, "range") {
                 let snapped = min + ((v - min) / step).round() * step;
-                v = if snapped > max { snapped - step } else { snapped };
+                v = if snapped > max && max >= min { snapped - step } else { snapped };
             }
             format_number(v)
         }
@@ -287,14 +287,30 @@ pub fn disabled(dom: &Dom, n: NodeId) -> bool {
     if !matches!(e.tag.as_str(), "input" | "button" | "select" | "textarea") {
         return false;
     }
-    let mut p = Some(n);
+    e.attr("disabled").is_some() || fenced(dom, n)
+}
+
+/// Is this inside a disabled fieldset? What is in the fieldset's first legend is not switched off with it.
+fn fenced(dom: &Dom, n: NodeId) -> bool {
+    let (mut from, mut p) = (n, dom.nodes[n].parent);
     while let Some(a) = p {
-        if dom.element(a).is_some_and(|e| (a == n || e.tag == "fieldset") && e.attr("disabled").is_some()) {
-            return true;
+        if dom.element(a).is_some_and(|e| e.tag == "fieldset" && e.attr("disabled").is_some()) {
+            let legend = dom.nodes[a].children.iter().copied().find(|&c| dom.tag(c) == "legend");
+            if legend != Some(from) {
+                return true;
+            }
         }
-        p = dom.nodes[a].parent;
+        (from, p) = (a, dom.nodes[a].parent);
     }
     false
+}
+
+/// The radio buttons of which one is chosen: those of the same name in the same form, this one among them.
+fn radio_group(dom: &Dom, n: NodeId) -> Vec<NodeId> {
+    let Some(name) = dom.element(n).and_then(|e| e.attr("name")).filter(|v| !v.is_empty()) else { return vec![n] };
+    let form = owner(dom, n);
+    let radio = |&r: &NodeId| dom.element(r).is_some_and(|e| e.tag == "input" && e.attr("name") == Some(name) && input_type(e) == "radio") && owner(dom, r) == form;
+    dom.descendants(Dom::ROOT).into_iter().filter(radio).collect()
 }
 
 /// The names and values a form sends.
@@ -412,14 +428,8 @@ pub fn will_validate(dom: &Dom, n: NodeId) -> bool {
         return false;
     }
     // A control inside a disabled fieldset or a datalist is barred too.
-    let mut p = dom.nodes[n].parent;
-    while let Some(a) = p {
-        if let NodeData::Element(pe) = &dom.nodes[a].data {
-            if pe.tag == "datalist" || (pe.tag == "fieldset" && pe.attr("disabled").is_some()) {
-                return false;
-            }
-        }
-        p = dom.nodes[a].parent;
+    if fenced(dom, n) || dom.nodes[n].parent.is_some_and(|p| dom.closest(p, "datalist").is_some()) {
+        return false;
     }
     match e.tag.as_str() {
         "input" => !matches!(input_type(e).as_str(), "hidden" | "button" | "reset" | "image") && e.attr("readonly").is_none(),
@@ -483,9 +493,16 @@ pub fn validity(dom: &Dom, n: NodeId) -> Option<u32> {
     }
     let kind = if e.tag == "input" { input_type(e) } else { e.tag.clone() };
     let v = value(dom, n);
-    if e.attr("required").is_some() {
+    let on = |e: &Element| e.checked.unwrap_or(e.attr("checked").is_some());
+    if kind == "radio" {
+        // One ticked button fills in its whole group, and one required button asks it of them all.
+        let group: Vec<&Element> = radio_group(dom, n).into_iter().filter_map(|r| dom.element(r)).collect();
+        if group.iter().any(|r| r.attr("required").is_some()) && !group.iter().any(|r| on(r)) {
+            flags |= VALUE_MISSING;
+        }
+    } else if e.attr("required").is_some() {
         let missing = match kind.as_str() {
-            "checkbox" | "radio" => !e.checked.unwrap_or(e.attr("checked").is_some()),
+            "checkbox" => !on(e),
             "range" | "color" | "submit" => false,
             _ => v.is_empty(),
         };
@@ -539,4 +556,448 @@ pub fn read_write(e: &Element) -> bool {
         _ => return e.attr("contenteditable").is_some_and(|v| !v.eq_ignore_ascii_case("false")),
     };
     editable && e.attr("readonly").is_none() && e.attr("disabled").is_none()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn id(dom: &Dom, id: &str) -> NodeId {
+        dom.descendants(Dom::ROOT).into_iter().find(|&n| dom.element(n).is_some_and(|e| e.id.as_deref() == Some(id))).unwrap_or_else(|| panic!("no #{id}"))
+    }
+
+    /// The value an `<input>` written this way has.
+    fn held(attrs: &str) -> String {
+        let dom = crate::html::parse(&format!("<input id=i {attrs}>"));
+        value(&dom, id(&dom, "i"))
+    }
+
+    /// The value it has once this was typed or set.
+    fn given(attrs: &str, v: &str) -> String {
+        let mut dom = crate::html::parse(&format!("<input id=i {attrs}>"));
+        let i = id(&dom, "i");
+        dom.values.insert(i, v.to_string());
+        value(&dom, i)
+    }
+
+    /// The validity flags of the control with id "i".
+    fn flags(html: &str) -> Option<u32> {
+        let dom = crate::html::parse(html);
+        validity(&dom, id(&dom, "i"))
+    }
+
+    #[test]
+    fn numbers_are_read_as_html_writes_them() {
+        for (s, v) in [("0", 0.0), ("1", 1.0), ("-1.5", -1.5), (".5", 0.5), ("-.5", -0.5), ("1e3", 1000.0), ("1E-2", 0.01), ("2.5e+1", 25.0), ("007", 7.0), ("-0", 0.0)] {
+            assert_eq!(parse_number(s), Some(v), "{s}");
+        }
+        for s in ["", "+1", "1.", "-", ".", "1e", "1e+", "e5", " 1", "1 ", "0x10", "Infinity", "NaN", "1e999", "1,5", "1.2.3", "--1", "1e1.5"] {
+            assert_eq!(parse_number(s), None, "{s}");
+        }
+    }
+
+    #[test]
+    fn an_input_is_of_the_type_it_names_or_text() {
+        let kind = |attrs: &str| {
+            let dom = crate::html::parse(&format!("<input id=i {attrs}>"));
+            input_type(dom.element(id(&dom, "i")).unwrap())
+        };
+        assert_eq!(kind(""), "text");
+        assert_eq!(kind("type=EMAIL"), "email");
+        assert_eq!(kind("type=' Number '"), "number");
+        assert_eq!(kind("type=datetime"), "text");
+        assert_eq!(kind("type=nonsense"), "text");
+        assert_eq!(kind("type=datetime-local"), "datetime-local");
+    }
+
+    #[test]
+    fn text_values_lose_what_their_type_cannot_hold() {
+        assert_eq!(given("", "a\r\nb\nc"), "abc");
+        assert_eq!(given("type=password", " a\nb "), " ab ");
+        assert_eq!(given("type=url", "  http://a.test/\n "), "http://a.test/");
+        assert_eq!(given("type=email", " a@b.test \n"), "a@b.test");
+        assert_eq!(given("type=email multiple", " a@b.test , c@d.test "), "a@b.test,c@d.test");
+        assert_eq!(held("type=hidden value=' a\nb '"), " a\nb ");
+        assert_eq!(held("value='from\nthe attribute'"), "fromthe attribute");
+        // A checkbox or radio button without a value sends "on".
+        assert_eq!(held("type=checkbox"), "on");
+        assert_eq!(held("type=radio value=yes"), "yes");
+        assert_eq!(given("type=color", "#FFAA00"), "#ffaa00");
+        assert_eq!(given("type=color", "red"), "#000000");
+        assert_eq!(given("type=color", "#fa0"), "#000000");
+        assert_eq!(held("type=color"), "#000000");
+    }
+
+    #[test]
+    fn dates_and_times_must_be_real_ones() {
+        assert_eq!(given("type=date", "2024-02-29"), "2024-02-29");
+        for bad in ["2023-02-29", "1900-02-29", "2024-13-01", "2024-00-10", "2024-04-31", "2024-4-01", "24-01-01", "0000-01-01", "2024-01-01T00:00", "tomorrow", ""] {
+            assert_eq!(given("type=date", bad), "", "{bad}");
+        }
+        assert_eq!(given("type=date", "2000-02-29"), "2000-02-29");
+        assert_eq!(given("type=date", "12024-12-31"), "12024-12-31");
+        assert_eq!(given("type=month", "2024-12"), "2024-12");
+        assert_eq!(given("type=month", "2024-13"), "");
+        assert_eq!(given("type=month", "2024-1"), "");
+        assert_eq!(given("type=week", "2024-W01"), "2024-W01");
+        assert_eq!(given("type=week", "2020-W53"), "2020-W53");
+        for bad in ["2024-W00", "2024-W54", "2024-w01", "2024-W1", "2024-01"] {
+            assert_eq!(given("type=week", bad), "", "{bad}");
+        }
+        for good in ["00:00", "23:59", "12:30:45", "12:30:45.1", "12:30:45.123"] {
+            assert_eq!(given("type=time", good), good);
+        }
+        for bad in ["24:00", "12:60", "12:30:60", "1:30", "12:3", "12:30.5", "12:30:45.", "12:30:45.1234", "12", "12:30:45:10", "noon"] {
+            assert_eq!(given("type=time", bad), "", "{bad}");
+        }
+        assert_eq!(given("type=datetime-local", "2024-02-29T12:30"), "2024-02-29T12:30");
+        // Written with a space, it is held with a "T".
+        assert_eq!(given("type=datetime-local", "2024-02-29 12:30"), "2024-02-29T12:30");
+        assert_eq!(given("type=datetime-local", "2024-02-30T12:30"), "");
+        assert_eq!(given("type=datetime-local", "2024-02-29"), "");
+        assert_eq!(given("type=datetime-local", "2024-02-29T25:00"), "");
+    }
+
+    #[test]
+    fn numbers_and_sliders_hold_only_numbers() {
+        assert_eq!(given("type=number", "1e2"), "1e2");
+        assert_eq!(given("type=number", "-.5"), "-.5");
+        assert_eq!(given("type=number", "abc"), "");
+        assert_eq!(given("type=number", "1."), "");
+        assert_eq!(given("type=number", "+1"), "");
+        // A number field does not clamp: it only reports what is out of range.
+        assert_eq!(given("type=number min=0 max=10", "50"), "50");
+        // A slider starts in the middle and always stands somewhere on its track.
+        assert_eq!(held("type=range"), "50");
+        assert_eq!(held("type=range min=10 max=20"), "15");
+        assert_eq!(held("type=range min=10 max=5"), "10");
+        assert_eq!(held("type=range min=-1 max=1 step=any"), "0");
+        assert_eq!(given("type=range", "abc"), "50");
+        assert_eq!(given("type=range", "150"), "100");
+        assert_eq!(given("type=range", "-5"), "0");
+        assert_eq!(given("type=range min=10 max=5", "7"), "10");
+        // On a step, counted from the least value; the nearer one, and of two as near the greater.
+        assert_eq!(given("type=range", "33.4"), "33");
+        assert_eq!(given("type=range", "33.5"), "34");
+        assert_eq!(given("type=range min=0 max=10 step=3", "8"), "9");
+        assert_eq!(given("type=range min=0 max=10 step=3", "10"), "9");
+        assert_eq!(given("type=range min=1 max=10 step=4", "6"), "5");
+        assert_eq!(given("type=range min=0 max=10 step=4", "10"), "8");
+        assert_eq!(given("type=range min=0 max=1 step=0.25", "0.3"), "0.25");
+        assert_eq!(given("type=range step=any", "33.4"), "33.4");
+        // A step that is no positive number is the default of one.
+        assert_eq!(given("type=range step=-2", "33.4"), "33");
+        assert_eq!(given("type=range step=wide", "33.4"), "33");
+        let dom = crate::html::parse("<input id=i type=range min=10 max=30 value=15><input id=j type=range min=5 max=5>");
+        assert_eq!(ends(&dom, id(&dom, "i")), (10.0, 30.0));
+        assert_eq!(along(&dom, id(&dom, "i")), 0.25);
+        assert_eq!(along(&dom, id(&dom, "j")), 0.0);
+    }
+
+    const LISTS: &str = "<select id=none><option disabled>pick<option>  first \n one <option value=2>two</select>\
+        <select id=two><option selected>a<option selected value=B>b<option>c</select>\
+        <select id=many multiple><option id=m1>a<option id=m2 selected>b<option id=m3 selected>c</select>\
+        <select id=empty multiple><option>a</select><select id=bare></select>\
+        <select id=grouped><optgroup label=g><option>inner</optgroup><option id=g2>outer</select>\
+        <select id=off><option disabled>only</select>";
+
+    #[test]
+    fn a_list_has_the_value_of_its_chosen_option() {
+        let mut dom = crate::html::parse(LISTS);
+        let v = |dom: &Dom, s: &str| value(dom, id(dom, s));
+        // With none marked, the first that is not disabled; its text, with white space made plain, if it has no value.
+        assert_eq!(v(&dom, "none"), "first one");
+        // Of several marked where one can be, the last.
+        assert_eq!(v(&dom, "two"), "B");
+        assert_eq!(v(&dom, "many"), "b");
+        assert_eq!(v(&dom, "empty"), "");
+        assert_eq!(v(&dom, "bare"), "");
+        assert_eq!(v(&dom, "grouped"), "inner");
+        assert_eq!(v(&dom, "off"), "only");
+        assert_eq!(options(&dom, id(&dom, "grouped")).len(), 2);
+        assert!(selected(&dom, id(&dom, "m2")) && selected(&dom, id(&dom, "m3")) && !selected(&dom, id(&dom, "m1")));
+        // Choosing one in a list that takes one drops the others; in a list that takes many it does not.
+        let g2 = id(&dom, "g2");
+        select(&mut dom, g2, true);
+        assert_eq!(v(&dom, "grouped"), "outer");
+        assert_eq!(options(&dom, id(&dom, "grouped")).iter().filter(|&&o| selected(&dom, o)).count(), 1);
+        let (m1, m2) = (id(&dom, "m1"), id(&dom, "m2"));
+        select(&mut dom, m1, true);
+        select(&mut dom, m2, false);
+        assert!(selected(&dom, m1) && !selected(&dom, m2) && selected(&dom, id(&dom, "m3")));
+        assert_eq!(v(&dom, "many"), "a");
+    }
+
+    const FORM: &str = "<form id=f action='/send?old=1#part'>\
+        <input name=text value='a b&c'><input name=empty><input value=nameless><input name=off value=1 disabled>\
+        <input type=checkbox name=c1 checked><input type=checkbox name=c2 value=two checked><input type=checkbox name=c3>\
+        <input type=radio name=r value=1><input type=radio name=r value=2 checked>\
+        <input type=hidden name=h value=' kept '><input type=file name=file><input type=password name=p value=secret>\
+        <select name=s><option>one<option selected>two</select>\
+        <select name=m multiple><option selected>x<option>y<option selected>z<option selected disabled>w</select>\
+        <textarea name=t>line one\nline two</textarea>\
+        <fieldset disabled><input name=fenced value=1></fieldset>\
+        <datalist><input name=listed value=1></datalist>\
+        <input type=submit name=s1 value=One id=s1><input type=submit name=s2 value=Two id=s2><button name=b value=bv id=b>B</button><button type=button name=plain value=1>P</button>\
+        <input type=reset name=reset value=1><input type=image name=img id=img><input type=image id=img2>\
+        </form><input name=outside value=o form=f><form id=g><input name=theirs value=1 form=g><input name=taken value=t form=f id=taken></form><input name=nobody value=1>";
+
+    fn sent(dom: &Dom, form: &str, submitter: Option<&str>) -> String {
+        entries(dom, id(dom, form), submitter.map(|s| id(dom, s))).iter().map(|(k, v)| format!("{k}={v}")).collect::<Vec<_>>().join("&")
+    }
+
+    #[test]
+    fn a_form_sends_what_its_controls_hold() {
+        let mut dom = crate::html::parse(FORM);
+        let all = "text=a b&c&empty=&c1=on&c2=two&r=2&h= kept &file=&p=secret&s=two&m=x&m=z&t=line one\r\nline two";
+        // In the order of the document, wherever the form's own element is.
+        assert_eq!(sent(&dom, "f", None), format!("{all}&outside=o&taken=t"));
+        assert_eq!(sent(&dom, "g", None), "theirs=1");
+        // The button that sent it goes too, and no other.
+        assert_eq!(sent(&dom, "f", Some("s2")), format!("{all}&s2=Two&outside=o&taken=t"));
+        assert_eq!(sent(&dom, "f", Some("b")), format!("{all}&b=bv&outside=o&taken=t"));
+        assert_eq!(sent(&dom, "f", Some("img")), format!("{all}&img.x=0&img.y=0&outside=o&taken=t"));
+        assert_eq!(sent(&dom, "f", Some("img2")), format!("{all}&x=0&y=0&outside=o&taken=t"));
+        assert_eq!(owner(&dom, id(&dom, "taken")), Some(id(&dom, "f")));
+        assert_eq!(controls(&dom, id(&dom, "g")).len(), 1);
+        // What was typed and ticked since is what goes.
+        let f = id(&dom, "f");
+        let named = |dom: &Dom, name: &str, nth: usize| controls(dom, f).into_iter().filter(|&n| dom.element(n).unwrap().attr("name") == Some(name)).nth(nth).unwrap();
+        let (text, c1, c3, r1, r2, t) = (named(&dom, "text", 0), named(&dom, "c1", 0), named(&dom, "c3", 0), named(&dom, "r", 0), named(&dom, "r", 1), named(&dom, "t", 0));
+        dom.values.insert(text, "typed".into());
+        dom.values.insert(t, "new\ntext\r\nhere".into());
+        for (n, on) in [(c1, false), (c3, true), (r1, true), (r2, false)] {
+            if let NodeData::Element(e) = &mut dom.nodes[n].data {
+                e.checked = Some(on);
+            }
+        }
+        let changed = "text=typed&empty=&c2=two&c3=on&r=1&h= kept &file=&p=secret&s=two&m=x&m=z&t=new\r\ntext\r\nhere&outside=o&taken=t";
+        assert_eq!(sent(&dom, "f", None), changed);
+        // Reset puts everything back as the document has it.
+        reset(&mut dom, f);
+        assert_eq!(sent(&dom, "f", None), format!("{all}&outside=o&taken=t"));
+    }
+
+    #[test]
+    fn sending_a_form_makes_the_request_it_describes() {
+        let base = url::Url::parse("http://forms.test/dir/page?here=1").unwrap();
+        let go = |html: &str, submitter: Option<&str>| {
+            let dom = crate::html::parse(html);
+            submission(&dom, id(&dom, "f"), submitter.map(|s| id(&dom, s)), &base).map(|(u, body)| (u.to_string(), body.map(|(kind, bytes)| (kind, String::from_utf8(bytes).unwrap()))))
+        };
+        let fields = "<input name='a b' value='c&d=e'><input name=q value='caf\u{e9} +'><button id=s name=go value=1>";
+        // GET puts the fields in place of the query the action had.
+        assert_eq!(go(&format!("<form id=f action='/send?old=1'>{fields}</form>"), None), Some(("http://forms.test/send?a+b=c%26d%3De&q=caf%C3%A9+%2B".into(), None)));
+        // Without an action the form goes to the page it is on.
+        assert_eq!(go("<form id=f><input name=x value=1></form>", None), Some(("http://forms.test/dir/page?x=1".into(), None)));
+        assert_eq!(go("<form id=f action=' next '></form>", None), Some(("http://forms.test/dir/next?".into(), None)));
+        let post = go(&format!("<form id=f method=POST action=send>{fields}</form>"), Some("s")).unwrap();
+        assert_eq!(post, ("http://forms.test/dir/send".into(), Some(("application/x-www-form-urlencoded".into(), "a+b=c%26d%3De&q=caf%C3%A9+%2B&go=1".into()))));
+        let plain = go(&format!("<form id=f method=post enctype=TEXT/PLAIN>{fields}</form>"), None).unwrap();
+        assert_eq!(plain.1, Some(("text/plain".into(), "a b=c&d=e\r\nq=caf\u{e9} +\r\n".into())));
+        let (kind, body) = go("<form id=f method=post enctype=multipart/form-data><input name='a\"b' value='one'><textarea name=t>x\ny</textarea></form>", None).unwrap().1.unwrap();
+        let mark = kind.strip_prefix("multipart/form-data; boundary=").unwrap();
+        assert_eq!(body, format!("--{mark}\r\nContent-Disposition: form-data; name=\"a%22b\"\r\n\r\none\r\n--{mark}\r\nContent-Disposition: form-data; name=\"t\"\r\n\r\nx\r\ny\r\n--{mark}--\r\n"));
+        // An unknown way of packing is the usual one, and an unknown method is GET.
+        assert_eq!(go("<form id=f method=post enctype=application/json><input name=x value=1></form>", None).unwrap().1.unwrap().0, "application/x-www-form-urlencoded");
+        assert_eq!(go("<form id=f method=put><input name=x value=1></form>", None), Some(("http://forms.test/dir/page?x=1".into(), None)));
+        // The button that sends may say otherwise than the form.
+        let over = "<form id=f action=/a method=post><input name=x value=1><button id=s formaction=/b formmethod=get>go</button><button id=d formmethod=dialog>close</button></form>";
+        assert_eq!(go(over, Some("s")), Some(("http://forms.test/b?x=1".into(), None)));
+        assert_eq!(go(over, None).unwrap().0, "http://forms.test/a");
+        assert_eq!(go(over, Some("d")), None);
+        assert_eq!(go("<form id=f method=dialog></form>", None), None);
+        assert_eq!(go("<form id=f action='javascript:void(0)'></form>", None), None);
+        assert_eq!(go("<form id=f action='mailto:a@b.test'></form>", None), None);
+    }
+
+    #[test]
+    fn controls_are_switched_off_by_themselves_or_a_fieldset() {
+        let dom = crate::html::parse("<input id=a disabled><fieldset disabled><div><input id=b><select id=c></select><textarea id=d></textarea><button id=e></button><p id=p></p></div></fieldset><fieldset><input id=f></fieldset><div disabled><input id=g></div>");
+        for on in ["a", "b", "c", "d", "e"] {
+            assert!(disabled(&dom, id(&dom, on)), "{on}");
+            assert!(!will_validate(&dom, id(&dom, on)), "{on}");
+        }
+        for off in ["f", "g", "p"] {
+            assert!(!disabled(&dom, id(&dom, off)), "{off}");
+        }
+    }
+
+    #[test]
+    fn the_first_legend_of_a_disabled_fieldset_stays_on() {
+        // HTML: a control is disabled by a disabled fieldset around it unless it is inside that fieldset's first legend.
+        let dom = crate::html::parse("<form id=f><fieldset disabled><legend><input id=a name=a value=1></legend><legend><input id=b name=b value=1></legend><input id=c name=c value=1></fieldset></form>");
+        assert!(!disabled(&dom, id(&dom, "a")));
+        assert!(disabled(&dom, id(&dom, "b")) && disabled(&dom, id(&dom, "c")));
+        assert!(will_validate(&dom, id(&dom, "a")) && !will_validate(&dom, id(&dom, "b")));
+        assert_eq!(sent(&dom, "f", None), "a=1");
+    }
+
+    #[test]
+    fn only_some_controls_are_validated() {
+        let will = |html: &str| {
+            let dom = crate::html::parse(html);
+            will_validate(&dom, id(&dom, "i"))
+        };
+        assert!(will("<input id=i>") && will("<textarea id=i></textarea>") && will("<select id=i></select>") && will("<button id=i></button>") && will("<input id=i type=submit>") && will("<input id=i type=checkbox>"));
+        for not in ["<input id=i type=hidden>", "<input id=i type=button>", "<input id=i type=reset>", "<input id=i type=image>", "<input id=i readonly>", "<textarea id=i readonly></textarea>", "<input id=i disabled>",
+            "<button id=i type=BUTTON></button>", "<button id=i type=reset></button>", "<datalist><input id=i></datalist>", "<div id=i></div>", "<fieldset id=i></fieldset>", "<svg><input id=i /></svg>"] {
+            assert!(!will(not), "{not}");
+            assert_eq!(flags(not), None, "{not}");
+        }
+    }
+
+    #[test]
+    fn required_controls_must_be_filled_in() {
+        assert_eq!(flags("<input id=i required>"), Some(VALUE_MISSING));
+        assert_eq!(flags("<input id=i required value=x>"), Some(0));
+        assert_eq!(flags("<input id=i>"), Some(0));
+        assert_eq!(flags("<textarea id=i required></textarea>"), Some(VALUE_MISSING));
+        assert_eq!(flags("<textarea id=i required>x</textarea>"), Some(0));
+        assert_eq!(flags("<input id=i type=checkbox required>"), Some(VALUE_MISSING));
+        assert_eq!(flags("<input id=i type=checkbox required checked>"), Some(0));
+        // A value that its type cannot hold is no value.
+        assert_eq!(flags("<input id=i type=number required value=abc>"), Some(VALUE_MISSING));
+        assert_eq!(flags("<input id=i type=date required value=2023-02-30>"), Some(VALUE_MISSING));
+        // A slider and a colour always have one.
+        assert_eq!(flags("<input id=i type=range required>"), Some(0));
+        assert_eq!(flags("<input id=i type=color required>"), Some(0));
+        // A list whose chosen option is the empty placeholder has none.
+        assert_eq!(flags("<select id=i required><option value=''>Pick<option>a</select>"), Some(VALUE_MISSING));
+        assert_eq!(flags("<select id=i required><option value=''>Pick<option selected>a</select>"), Some(0));
+        assert_eq!(flags("<button id=i required></button>"), Some(0));
+    }
+
+    #[test]
+    fn one_ticked_radio_button_fills_in_its_group() {
+        // HTML: a required radio button is missing a value only if none in its group is checked.
+        let group = "<form><input type=radio name=g id=i required><input type=radio name=g id=j checked><input type=radio name=other></form><input type=radio name=g id=k>";
+        assert_eq!(flags(group), Some(0));
+        assert_eq!(flags(&group.replace(" checked", "")), Some(VALUE_MISSING));
+        // Another form's buttons, and those of another name, are another group.
+        assert_eq!(flags("<form><input type=radio name=g id=i required><input type=radio name=h checked></form><input type=radio name=g checked>"), Some(VALUE_MISSING));
+        // And if one of the group is required, all of it is.
+        let dom = crate::html::parse(&group.replace(" checked", ""));
+        assert_eq!(validity(&dom, id(&dom, "j")), Some(VALUE_MISSING));
+        assert_eq!(validity(&dom, id(&dom, "k")), Some(0));
+    }
+
+    #[test]
+    fn values_must_be_of_their_type_and_fit_their_pattern() {
+        let email = |v: &str| flags(&format!("<input id=i type=email value=\"{v}\">")).unwrap() & TYPE_MISMATCH != 0;
+        for good in ["a@b", "a@b.test", "first.last+tag@sub.example.com", "a!#$%&'*/=?^_`{|}~-@b-c.test", "1@2.3"] {
+            assert!(!email(good), "{good}");
+        }
+        for bad in ["a", "@b.test", "a@", "a@b..test", "a@.b", "a@b.", "a b@c.test", "a@-b.test", "a@b-.test", "a@b_c.test", "a@b@c", "a@b.test,c@d.test", "\u{e9}@b.test"] {
+            assert!(email(bad), "{bad}");
+        }
+        assert_eq!(flags("<input id=i type=email multiple value='a@b.test, c@d.test'>"), Some(0));
+        assert_eq!(flags("<input id=i type=email multiple value='a@b.test, nope'>"), Some(TYPE_MISMATCH));
+        // Empty is not wrong, only missing where required.
+        assert_eq!(flags("<input id=i type=email>"), Some(0));
+        assert_eq!(flags("<input id=i type=url value='http://a.test/x'>"), Some(0));
+        assert_eq!(flags("<input id=i type=url value='mailto:a@b.test'>"), Some(0));
+        assert_eq!(flags("<input id=i type=url value='a.test/x'>"), Some(TYPE_MISMATCH));
+        assert_eq!(flags("<input id=i type=url value='/x'>"), Some(TYPE_MISMATCH));
+        // The whole value must fit the pattern, not a part of it.
+        assert_eq!(flags("<input id=i pattern='[a-c]+' value=abc>"), Some(0));
+        assert_eq!(flags("<input id=i pattern='[a-c]+' value=abcd>"), Some(PATTERN_MISMATCH));
+        assert_eq!(flags("<input id=i pattern='a|b' value=ab>"), Some(PATTERN_MISMATCH));
+        assert_eq!(flags("<input id=i pattern='a|b' value=b>"), Some(0));
+        assert_eq!(flags("<input id=i pattern='[0-9]{3}' value=''>"), Some(0));
+        assert_eq!(flags("<input id=i pattern='\\p{Lu}.' value='\u{c9}\u{1F600}'>"), Some(0));
+        // A pattern that is no pattern asks nothing, and neither does one on a type that takes none.
+        assert_eq!(flags("<input id=i pattern='(' value=abc>"), Some(0));
+        assert_eq!(flags("<input id=i type=number pattern='9' value=5>"), Some(0));
+        assert_eq!(flags("<input id=i type=email pattern='.+@here\\.test' value='a@there.test' required>"), Some(PATTERN_MISMATCH));
+        assert_eq!(flags("<textarea id=i pattern='a'>b</textarea>"), Some(0));
+    }
+
+    #[test]
+    fn numbers_and_dates_keep_within_their_limits_and_on_their_steps() {
+        assert_eq!(flags("<input id=i type=number min=1 max=10 value=0>"), Some(RANGE_UNDERFLOW));
+        assert_eq!(flags("<input id=i type=number min=1 max=10 value=11>"), Some(RANGE_OVERFLOW));
+        assert_eq!(flags("<input id=i type=number min=1 max=10 value=1>"), Some(0));
+        assert_eq!(flags("<input id=i type=number min=1 max=10 value=10>"), Some(0));
+        assert_eq!(flags("<input id=i type=number min=1 max=10>"), Some(0));
+        assert_eq!(flags("<input id=i type=number min=low max=10 value=-5>"), Some(0));
+        // Limits mean nothing to text.
+        assert_eq!(flags("<input id=i min=5 max=10 value=1>"), Some(0));
+        assert_eq!(flags("<input id=i type=date min=2024-01-10 max=2024-01-20 value=2024-01-09>"), Some(RANGE_UNDERFLOW));
+        assert_eq!(flags("<input id=i type=date min=2024-01-10 max=2024-01-20 value=2024-01-21>"), Some(RANGE_OVERFLOW));
+        assert_eq!(flags("<input id=i type=date min=2024-01-10 max=2024-01-20 value=2024-01-20>"), Some(0));
+        assert_eq!(flags("<input id=i type=date min=someday value=2024-01-20>"), Some(0));
+        assert_eq!(flags("<input id=i type=time min=09:00 max=17:00 value=08:59>"), Some(RANGE_UNDERFLOW));
+        assert_eq!(flags("<input id=i type=month max=2024-06 value=2024-07>"), Some(RANGE_OVERFLOW));
+        // Steps are whole numbers unless said otherwise, and are counted from the least value.
+        let typed = |attrs: &str, v: &str| {
+            let mut dom = crate::html::parse(&format!("<input id=i type=number {attrs}>"));
+            let i = id(&dom, "i");
+            dom.values.insert(i, v.to_string());
+            validity(&dom, i)
+        };
+        assert_eq!(typed("", "1.5"), Some(STEP_MISMATCH));
+        assert_eq!(typed("step=0.1", "0.35"), Some(STEP_MISMATCH));
+        // Without a least value, the value the document gave is what steps are counted from.
+        assert_eq!(flags("<input id=i type=number value=1.5>"), Some(0));
+        assert_eq!(typed("value=1.5", "3.5"), Some(0));
+        assert_eq!(typed("value=1.5", "3"), Some(STEP_MISMATCH));
+        assert_eq!(flags("<input id=i type=number value=-3>"), Some(0));
+        assert_eq!(flags("<input id=i type=number step=any value=1.5>"), Some(0));
+        assert_eq!(flags("<input id=i type=number step=ANY value=1.5>"), Some(0));
+        assert_eq!(flags("<input id=i type=number step=0.1 value=0.3>"), Some(0));
+        assert_eq!(flags("<input id=i type=number min=1 step=2 value=4>"), Some(STEP_MISMATCH));
+        assert_eq!(flags("<input id=i type=number min=1 step=2 value=5>"), Some(0));
+        assert_eq!(flags("<input id=i type=number min=0.5 value=2.5>"), Some(0));
+        assert_eq!(flags("<input id=i type=number step=0 value=2>"), Some(0));
+        assert_eq!(flags("<input id=i type=number min=3 max=9 step=5 value=20>"), Some(RANGE_OVERFLOW | STEP_MISMATCH));
+        let has = |html: &str| {
+            let dom = crate::html::parse(html);
+            has_range(dom.element(id(&dom, "i")).unwrap())
+        };
+        assert!(has("<input id=i type=number min=1>") && has("<input id=i type=date max=2024-01-01>") && has("<input id=i type=range min=0>"));
+        assert!(!has("<input id=i type=number>") && !has("<input id=i min=1>") && !has("<input id=i type=checkbox max=1>") && !has("<textarea id=i min=1></textarea>"));
+    }
+
+    #[test]
+    fn a_script_can_call_any_control_wrong() {
+        let mut dom = crate::html::parse("<input id=i required><button id=b></button>");
+        let (i, b) = (id(&dom, "i"), id(&dom, "b"));
+        dom.custom_errors.insert(i, "No.".into());
+        dom.custom_errors.insert(b, "Not this either.".into());
+        assert_eq!(validity(&dom, i), Some(VALUE_MISSING | CUSTOM_ERROR));
+        assert_eq!(validity(&dom, b), Some(CUSTOM_ERROR));
+        // An empty message takes it back.
+        dom.custom_errors.insert(i, String::new());
+        assert_eq!(validity(&dom, i), Some(VALUE_MISSING));
+    }
+
+    #[test]
+    fn what_the_user_can_write_in() {
+        let can = |html: &str| {
+            let dom = crate::html::parse(html);
+            let e = dom.element(id(&dom, "i")).unwrap();
+            (read_write(e), is_text_field(e))
+        };
+        assert_eq!(can("<input id=i>"), (true, true));
+        assert_eq!(can("<input id=i type=email>"), (true, true));
+        assert_eq!(can("<input id=i type=number>"), (true, true));
+        assert_eq!(can("<textarea id=i></textarea>"), (true, true));
+        assert_eq!(can("<input id=i readonly>"), (false, true));
+        assert_eq!(can("<input id=i disabled>"), (false, true));
+        assert_eq!(can("<textarea id=i readonly></textarea>"), (false, true));
+        for kind in ["checkbox", "radio", "submit", "button", "hidden", "range", "color", "file", "image", "reset"] {
+            assert_eq!(can(&format!("<input id=i type={kind}>")), (false, false), "{kind}");
+        }
+        assert_eq!(can("<div id=i contenteditable></div>"), (true, false));
+        assert_eq!(can("<div id=i contenteditable=FALSE></div>"), (false, false));
+        assert_eq!(can("<div id=i></div>"), (false, false));
+        assert_eq!(can("<select id=i></select>"), (false, false));
+        // What was typed is kept as typed until it is asked for as a value.
+        let mut dom = crate::html::parse("<input id=i type=number value=5><textarea id=t>text</textarea>");
+        let (i, t) = (id(&dom, "i"), id(&dom, "t"));
+        assert_eq!((raw(&dom, i), raw(&dom, t)), ("5".to_string(), "text".to_string()));
+        dom.values.insert(i, "5-".into());
+        assert_eq!((raw(&dom, i), value(&dom, i)), ("5-".to_string(), String::new()));
+    }
 }
