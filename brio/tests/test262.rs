@@ -239,7 +239,9 @@ const PART: usize = 200;
 /// says what it begins and how that ended, so that it is known what it was at if it dies.
 fn work(harness: &Path) {
     for l in std::io::stdin().lines().map_while(|l| l.ok()) {
-        let Some((i, file)) = l.split_once(' ') else { continue };
+        // The number of the file, what of it was done before a process died, and its name.
+        let mut w = l.splitn(3, ' ');
+        let (Some(i), Some(done), Some(file)) = (w.next(), w.next().and_then(|n| n.parse::<usize>().ok()), w.next()) else { continue };
         let Some(t) = read(file.into()) else { continue };
         let has = |f: &str| t.flags.iter().any(|x| x == f);
         // Agents that wait for each other need threads, which the engine leaves to others.
@@ -251,6 +253,9 @@ fn work(harness: &Path) {
                 continue;
             }
             for (n, m) in MODES.iter().enumerate() {
+                if (strict as usize) * MODES.len() + n < done {
+                    continue;
+                }
                 println!("\n@ {i} {} {n}", strict as u8);
                 match run(&t, harness, strict, m.0) {
                     Ok(()) => println!("\n= ok"),
@@ -267,6 +272,7 @@ type Ends = std::collections::BTreeMap<(usize, bool, usize), Option<String>>;
 /// Have other processes do these, however often they die.
 fn hand_out(files: &[PathBuf], mut part: Vec<usize>, out: &mut Ends) {
     use std::io::Write;
+    let mut done = 0;
     let me = std::env::current_exe().unwrap();
     while !part.is_empty() {
         let mut child = std::process::Command::new(&me)
@@ -277,7 +283,7 @@ fn hand_out(files: &[PathBuf], mut part: Vec<usize>, out: &mut Ends) {
             .stderr(std::process::Stdio::null())
             .spawn()
             .unwrap();
-        let numbers: String = part.iter().map(|&i| format!("{i} {}\n", files[i].display())).collect();
+        let numbers: String = part.iter().enumerate().map(|(n, &i)| format!("{i} {} {}\n", if n == 0 { done } else { 0 }, files[i].display())).collect();
         // It has died already if this fails, which shows below.
         let _ = child.stdin.take().unwrap().write_all(numbers.as_bytes());
         let said = child.wait_with_output().unwrap();
@@ -294,10 +300,11 @@ fn hand_out(files: &[PathBuf], mut part: Vec<usize>, out: &mut Ends) {
         if said.status.success() {
             return;
         }
-        // The rest of that file is left out: the ways after this one count as not run.
+        // The next goes on after that one.
         let Some(k) = at else { panic!("a process that runs tests did not start: {}", said.status) };
         out.insert(k, Some(format!("the program ended: {}", said.status)));
-        part.drain(..=part.iter().position(|&i| i == k.0).unwrap());
+        part.drain(..part.iter().position(|&i| i == k.0).unwrap());
+        done = k.1 as usize * MODES.len() + k.2 + 1;
     }
 }
 

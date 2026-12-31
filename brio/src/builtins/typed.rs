@@ -1223,10 +1223,15 @@ pub fn setup(vm: &mut Vm) {
         }
         Ok((o, t, i))
     }
+    /// Is the element still there, after scripts ran to convert the other arguments?
+    fn again(vm: &mut Vm, args: Args, i: usize) -> Res<()> {
+        let (_, _, n) = valid(vm, args.get(0))?;
+        if i >= n { vm.range_err("Invalid atomic access index") } else { Ok(()) }
+    }
     fn change(vm: &mut Vm, args: Args, f: fn(u64, u64) -> u64) -> Res {
         let (o, t, i) = place(vm, args, false)?;
         let v = if t.kind.is_big() { vm.to_big(args.get(2))? } else { Value::num(vm.to_int(args.get(2))?) };
-        let (_, _, _) = valid(vm, args.get(0))?;
+        again(vm, args, i)?;
         let old = vm.typed_get(o, i).unwrap_or(UNDEFINED);
         let s = t.kind.size();
         let b = &mut t.bytes().unwrap()[i * s..i * s + s];
@@ -1249,7 +1254,7 @@ pub fn setup(vm: &mut Vm) {
                 let big = t.kind.is_big();
                 let want = if big { vm.to_big(args.get(2))? } else { Value::num(vm.to_int(args.get(2))?) };
                 let new = if big { vm.to_big(args.get(3))? } else { Value::num(vm.to_int(args.get(3))?) };
-                valid(vm, args.get(0))?;
+                again(vm, args, i)?;
                 let old = vm.typed_get(o, i).unwrap_or(UNDEFINED);
                 let s = t.kind.size();
                 let mut x = [0u8; 8];
@@ -1281,7 +1286,7 @@ pub fn setup(vm: &mut Vm) {
             ("store", 3, |vm, _, args| {
                 let (o, t, i) = place(vm, args, false)?;
                 let v = if t.kind.is_big() { vm.to_big(args.get(2))? } else { Value::num(vm.to_int(args.get(2))? + 0.0) };
-                valid(vm, args.get(0))?;
+                again(vm, args, i)?;
                 vm.typed_set(o, i, v)?;
                 Ok(v)
             }),

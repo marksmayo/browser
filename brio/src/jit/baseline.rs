@@ -503,7 +503,7 @@ pub fn compile(code: &Code, body: &Body, region: &Rc<Region>, stubs: &Stubs) -> 
         }
     }
     let Baseline { a, labels, .. } = b;
-    if a.code.len() >= 1 << 20 {
+    if a.code.len() >= LARGEST {
         return None;
     }
     let places = labels.iter().map(|&l| a.place(l)).collect();

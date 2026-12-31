@@ -53,6 +53,9 @@ pub struct Asm {
     pub far: Vec<(u32, u32)>,
 }
 
+/// How much code one function may have: branches reach a megabyte.
+pub const LARGEST: usize = 1 << 20;
+
 const NOWHERE: u32 = u32::MAX;
 // Conditions of the machine.
 const EQ: u32 = 0;
@@ -85,8 +88,7 @@ impl Asm {
         self.labels[l.0 as usize]
     }
     pub fn finish(mut self, at: usize) -> Vec<u8> {
-        // Branches reach a megabyte; the compiler stops well before that.
-        assert!(self.code.len() < 1 << 20);
+        assert!(self.code.len() < LARGEST);
         for &(from, l, how) in &self.fixes {
             let to = self.labels[l.0 as usize];
             assert!(to != NOWHERE, "a jump to nowhere");

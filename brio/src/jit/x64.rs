@@ -56,6 +56,9 @@ pub struct Asm {
     pub far: Vec<(u32, u32)>,
 }
 
+/// How much code one function may have. Jumps reach further; this is so that one does not take all.
+pub const LARGEST: usize = 4 << 20;
+
 const NOWHERE: u32 = u32::MAX;
 
 impl Asm {

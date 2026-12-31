@@ -838,7 +838,10 @@ impl Vm {
         let v = if d.has & HAS_VALUE != 0 { d.value } else { old.value };
         if k.is_index() && !o.has(SPARSE) {
             if flags == old.flags {
-                o.elems[k.as_index() as usize] = v;
+                // The characters of a string object are not among its elements, and stay as they are.
+                if let Some(e) = o.elems.get_mut(k.as_index() as usize) {
+                    *e = v;
+                }
                 return Ok(true);
             }
             self.make_sparse(o);
