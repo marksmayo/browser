@@ -41,3 +41,44 @@ pub fn refused(page: Option<&Url>, url: &Url) -> bool {
     let Some(page) = page.filter(|p| matches!(p.scheme(), "http" | "https")) else { return false };
     !ALLOWED.load(Ordering::Relaxed) && tracks(url) && !crate::cookies::same_site(page, url)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn at(s: &str) -> Url {
+        Url::parse(s).unwrap()
+    }
+
+    #[test]
+    fn trackers_are_known_by_host_and_sometimes_by_path() {
+        assert!(tracks(&at("https://doubleclick.net/x")));
+        assert!(tracks(&at("https://stats.g.doubleclick.net/collect?a=1")));
+        assert!(tracks(&at("http://WWW.Google-Analytics.com/analytics.js")));
+        // A name that only ends the same is another host.
+        assert!(!tracks(&at("https://notdoubleclick.net/x")));
+        assert!(!tracks(&at("https://doubleclick.net.example.com/x")));
+        // Where the rest of a host is in honest use, only the path that tracks is refused.
+        assert!(tracks(&at("https://www.facebook.com/tr?id=1")));
+        assert!(tracks(&at("https://www.facebook.com/tr/")));
+        assert!(!tracks(&at("https://www.facebook.com/")));
+        assert!(!tracks(&at("https://www.facebook.com/trends")));
+        assert!(!tracks(&at("https://www.facebook.com/page/tr")));
+        assert!(tracks(&at("https://bing.com/bat")) && tracks(&at("https://bat.bing.com/x")) && !tracks(&at("https://www.bing.com/search")));
+        assert!(!tracks(&at("data:text/plain,doubleclick.net")));
+        assert!(!tracks(&at("https://example.com/doubleclick.net")));
+    }
+
+    #[test]
+    fn a_tracker_is_refused_only_to_other_sites() {
+        let ad = at("https://ad.doubleclick.net/pixel.gif");
+        assert!(refused(Some(&at("https://news.example/story")), &ad));
+        assert!(refused(Some(&at("http://news.example/story")), &ad));
+        // Its own pages may use it, and so may what is not a page of the web.
+        assert!(!refused(Some(&at("https://www.doubleclick.net/")), &ad));
+        assert!(!refused(Some(&at("about:blank")), &ad));
+        assert!(!refused(Some(&at("file:///C:/page.html")), &ad));
+        assert!(!refused(None, &ad));
+        assert!(!refused(Some(&at("https://news.example/story")), &at("https://cdn.example.net/lib.js")));
+    }
+}
