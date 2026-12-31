@@ -128,6 +128,8 @@ password-manager content script) plus per-API unit tests.
 - Grid: rows of a subgrid (its columns work), items aligned to the last baseline.
 - Flexbox, what is left of its Web Platform Tests: containers in vertical writing modes,
   `flex-wrap: balance` and `flex-line-count`, `height: stretch`.
+- An absolutely placed block with no offsets that follows text in the same block stands beside the text,
+  where other browsers put it below; `overflow` on `body` should go to the window, and leave its margins alone.
 - `writing-mode` (text and boxes from top to bottom). `direction: rtl` puts blocks, lines and items at
   the right, but logical properties (`margin-inline-start`) still take the left as the start.
 - `clip-path` shapes other than `inset()`; `border-image`; several mask layers.
