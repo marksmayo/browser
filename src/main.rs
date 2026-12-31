@@ -30,6 +30,7 @@ mod jpeg;
 mod layout;
 mod loads;
 mod map;
+mod menu;
 mod modules;
 mod net;
 mod page;
@@ -61,7 +62,10 @@ Options:
   --screenshot=FILE     Render URL to a PNG and exit (no window)
   --window-size=W,H     Viewport size in CSS pixels (default 1024,768)
   --window-screenshot=FILE  Render the whole window, tabs and toolbar included, to a PNG (one tab per URL)
+  --window-menu=NAME    With --window-screenshot: with this menu open (File, Edit, View, History,
+                        Bookmarks, Help, or Page for the one a press of the other button opens)
   --device-scale-factor=N  Pixels per CSS pixel in screenshots (default 1)
+  --zoom=PERCENT        In the window (and with --window-screenshot): show the page this much larger or smaller (30 to 500)
   --full-page           With --screenshot: capture the whole document height
   --dump-text           Print the document's text content and exit
   --dump-layout         Print the laid-out box tree and exit
@@ -148,6 +152,8 @@ fn run() {
     let mut query: Option<String> = None;
     let mut visit: Option<String> = None;
     let mut window_shot: Option<String> = None;
+    let mut window_menu: Option<String> = None;
+    let mut zoom = 1.0f32;
     let mut targets: Vec<String> = Vec::new();
     let mut session_exts: Vec<String> = Vec::new();
     let mut list_exts = false;
@@ -168,6 +174,10 @@ fn run() {
         };
         if let Some(v) = value("--window-screenshot") {
             window_shot = Some(v);
+        } else if let Some(v) = value("--window-menu") {
+            window_menu = Some(v);
+        } else if let Some(v) = value("--zoom") {
+            zoom = v.trim_end_matches('%').parse::<f32>().ok().map(|p| (p / 100.0).clamp(0.3, 5.0)).unwrap_or(1.0);
         } else if let Some(v) = value("--screenshot") {
             screenshot = Some(v);
         } else if let Some(v) = value("--device-scale-factor") {
@@ -269,7 +279,7 @@ fn run() {
 
     if let Some(path) = &window_shot {
         let urls: Vec<Url> = if targets.is_empty() { vec![url.clone()] } else { targets.iter().map(|t| to_url(t)).collect() };
-        let canvas = shell::snapshot(&urls, size, scale);
+        let canvas = shell::snapshot(&urls, size, scale, zoom, window_menu.as_deref());
         if let Err(e) = write_png(path, &canvas) {
             eprintln!("error: {e}");
             std::process::exit(1);
@@ -288,7 +298,7 @@ fn run() {
     if screenshot.is_none() && !dump_text && !dump_layout && query.is_none() && visit.is_none() && !has_eval {
         // A private session reads no cookies from the disk and writes none, nor anything to the cache.
         cookies::PERSIST.store(!ext::private(), std::sync::atomic::Ordering::Relaxed);
-        shell::run(url, size);
+        shell::run(url, size, zoom);
         cookies::flush();
         return;
     }

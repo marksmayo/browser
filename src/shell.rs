@@ -1,10 +1,13 @@
 //! The browser window: tab strip, toolbar, address bar, scrolling, navigation.
 //!
-//! The look: an ink-dark tab strip over a warm paper toolbar, with a single ember
-//! accent that marks the active tab and keyboard focus.
+//! The look: an ink-dark menu bar and tab strip over a warm paper toolbar, with a single ember
+//! accent that marks the active tab and keyboard focus. There is no toolkit underneath: the
+//! menus are drawn and answered here like the rest (what they hold is in `menu`).
 
 use crate::css::Color;
 use crate::font::Fonts;
+use crate::interact::{Edit, Editable};
+use crate::menu::{self, Act, Panel};
 use crate::paint::Canvas;
 use crate::tabhost::{Cmd, Frame, Note, Remote};
 use std::num::NonZeroU32;
@@ -48,8 +51,28 @@ enum Hit {
     Address,
     /// The mark at the end of the address field: is this page one to come back to?
     Mark,
+    /// How much the page is enlarged, shown in the address field while it is.
+    Zoom,
+    /// A title of the menu bar.
+    Menu(usize),
     Page,
 }
+
+/// A menu that is open.
+struct Open {
+    /// Which of the bar's it is; `None` for one opened at a place with the other button.
+    bar: Option<usize>,
+    rows: Vec<menu::Row>,
+    /// The row in hand.
+    at: Option<usize>,
+    /// Where its corner was asked to be.
+    corner: (f32, f32),
+    /// It was opened on the page: its editing entries are for the page, whatever else has the focus.
+    page: bool,
+}
+
+/// What came of asking the user for a file: `None` if there was no way to ask.
+type Chosen = Option<Option<std::path::PathBuf>>;
 
 /// A page on its way: the tab's page thread is fetching and building it.
 struct Loading {
@@ -91,13 +114,15 @@ struct Tab {
     reader: bool,
     /// Which of the places it shows at is in hand (from one), and how many there are.
     found: (usize, usize),
+    /// What the page has for the Edit menu to act on, as of its last frame.
+    editable: Editable,
 }
 
 impl Tab {
     fn new(wake: &Wake) -> Tab {
         let wake = wake.clone();
         Tab { remote: crate::tabhost::spawn(move || wake()), loading: None, load_id: 0, frame: None, title: String::new(), url: None, height: 0.0, link: None, scroll: 0.0, sent: (0.0, 0.0, 0.0, 0.0),
-            zoom: 1.0, history: Vec::new(), hist_pos: 0, find: None, found: (0, 0), marked: false, reader: false }
+            zoom: 1.0, history: Vec::new(), hist_pos: 0, find: None, found: (0, 0), marked: false, reader: false, editable: Editable::default() }
     }
 }
 
@@ -130,6 +155,19 @@ struct App {
     scale: f32,
     ui_font: usize,
     ui_bold: usize,
+    /// The menu that is open.
+    menu: Option<Open>,
+    /// Alt went down and nothing else has since: letting go of it opens the menus.
+    alt_alone: bool,
+    /// Where in the window the other button went down on the page; its menu opens there once the page has said what is at the place.
+    spot_at: Option<(f32, f32)>,
+    /// The link at that place.
+    spot_link: Option<Url>,
+    /// What was last copied here, for when the system has no clipboard.
+    clip: String,
+    /// The user is being asked for a file to open; the answer comes here.
+    choosing: bool,
+    files: (std::sync::mpsc::Sender<Chosen>, std::sync::mpsc::Receiver<Chosen>),
 }
 
 // ---------------------------------------------------------------- drawing helpers
@@ -208,12 +246,12 @@ fn site_color(host: &str) -> Color {
 
 impl App {
     fn chrome(&self) -> f32 {
-        ((TABS_H + TOOL_H) * self.scale).round()
+        ((menu::BAR_H + TABS_H + TOOL_H) * self.scale).round()
     }
 
     fn viewport(&self) -> (f32, f32) {
-        let s = self.page_scale(self.active);
-        (self.canvas.w as f32 / s, (self.canvas.h as f32 - self.chrome()).max(1.0) / s)
+        let v = page_view((self.canvas.w as f32, self.canvas.h as f32 - self.chrome()), self.scale, self.tabs[self.active].zoom);
+        (v.0, v.1)
     }
 
     /// Window pixels per CSS pixel in a tab: the display's scale times the tab's zoom.
@@ -229,10 +267,8 @@ impl App {
 
     /// Zoom the page in (`by` > 0), out, or back to its own size (0).
     fn zoom(&mut self, by: i32) {
-        const STEPS: [f32; 15] = [0.3, 0.5, 0.67, 0.8, 0.9, 1.0, 1.1, 1.25, 1.5, 1.75, 2.0, 2.5, 3.0, 4.0, 5.0];
         let tab = self.tab();
-        let at = STEPS.iter().position(|z| *z >= tab.zoom - 0.01).unwrap_or(5) as i32;
-        tab.zoom = if by == 0 { 1.0 } else { STEPS[(at + by).clamp(0, STEPS.len() as i32 - 1) as usize] };
+        tab.zoom = menu::zoomed(tab.zoom, by);
         self.send_view(self.active);
         self.redraw();
     }
@@ -256,20 +292,338 @@ impl App {
     /// Centres of the three toolbar buttons and their radius.
     fn buttons(&self) -> ([f32; 3], f32, f32) {
         let s = self.scale;
-        ([26.0 * s, 62.0 * s, 98.0 * s], (TABS_H + TOOL_H / 2.0) * s, 15.0 * s)
+        ([26.0 * s, 62.0 * s, 98.0 * s], (menu::BAR_H + TABS_H + TOOL_H / 2.0) * s, 15.0 * s)
     }
 
     /// The address field: x0, y0, x1, y1.
     fn field(&self) -> (f32, f32, f32, f32) {
         let s = self.scale;
-        (124.0 * s, (TABS_H + 7.0) * s, self.canvas.w as f32 - 14.0 * s, (TABS_H + TOOL_H - 7.0) * s)
+        let top = menu::BAR_H + TABS_H;
+        (124.0 * s, (top + 7.0) * s, self.canvas.w as f32 - 14.0 * s, (top + TOOL_H - 7.0) * s)
     }
 
-    fn hit(&self, x: f32, y: f32) -> Hit {
+    /// Where each title of the menu bar begins and ends.
+    fn titles(&mut self) -> Vec<(f32, f32)> {
+        let (s, font, fonts) = (self.scale, self.ui_font, &mut self.fonts);
+        menu::titles(s, |t| fonts.measure(font, 12.5 * s, t))
+    }
+
+    /// Where the open menu is.
+    fn panel(&mut self) -> Option<Panel> {
+        let st = self.state();
+        let m = self.menu.as_ref()?;
+        let (s, font, fonts) = (self.scale, self.ui_font, &mut self.fonts);
+        Some(Panel::new(&m.rows, &st, m.corner, (self.canvas.w as f32, self.canvas.h as f32), s, |t| fonts.measure(font, 13.0 * s, t)))
+    }
+
+    /// What the menu entries depend on: the tab on show and whatever has the focus.
+    fn state(&self) -> menu::State {
+        let tab = &self.tabs[self.active];
+        let on_page = self.menu.as_ref().is_some_and(|m| m.page);
+        let (cut, copy, paste) = if !on_page && self.editing {
+            (!self.address.is_empty(), !self.address.is_empty(), true)
+        } else if let (false, Some(text)) = (on_page, &tab.find) {
+            (!text.is_empty(), !text.is_empty(), true)
+        } else {
+            (tab.editable.field && tab.editable.picked, tab.editable.picked, tab.editable.field)
+        };
+        menu::State {
+            back: tab.hist_pos > 0,
+            forward: tab.hist_pos + 1 < tab.history.len(),
+            page: tab.url.as_ref().is_some_and(|u| u.as_str() != "about:blank"),
+            cut,
+            copy,
+            paste,
+            marked: tab.marked,
+            reader: tab.reader,
+            zoom: tab.zoom,
+            link: self.spot_link.is_some(),
+        }
+    }
+
+    fn open_menu(&mut self, i: usize, first: bool) {
+        let x = self.titles()[i].0;
+        self.spot_link = None;
+        self.menu = Some(Open { bar: Some(i), rows: menu::BAR[i].rows.to_vec(), at: None, corner: (x, (menu::BAR_H * self.scale).round()), page: false });
+        self.menu_opened(first);
+    }
+
+    /// Open a menu at a place in the window.
+    fn open_at(&mut self, rows: Vec<menu::Row>, at: (f32, f32), page: bool) {
+        self.menu = Some(Open { bar: None, rows, at: None, corner: at, page });
+        self.menu_opened(false);
+    }
+
+    fn menu_opened(&mut self, first: bool) {
+        let st = self.state();
+        if let (true, Some(m)) = (first, &mut self.menu) {
+            m.at = menu::step(&m.rows, &st, None, false);
+        }
+        // The page is not pointed at while a menu is open.
+        self.tabs[self.active].remote.send(Cmd::Leave);
+        self.tabs[self.active].link = None;
+        self.status = None;
+        if let Some(w) = &self.window {
+            w.set_cursor(CursorIcon::Default);
+        }
+        self.redraw();
+    }
+
+    fn close_menu(&mut self) {
+        if self.menu.take().is_some() {
+            self.redraw();
+        }
+    }
+
+    /// The pointer moved while a menu is open.
+    fn menu_hover(&mut self) {
+        let (x, y) = self.cursor;
+        let hit = self.hit(x, y);
+        if let (Hit::Menu(i), Some(Some(j))) = (hit, self.menu.as_ref().map(|m| m.bar)) {
+            if i != j {
+                self.open_menu(i, false);
+            }
+        }
+        let Some(panel) = self.panel() else { return };
+        let st = self.state();
+        let hover = if matches!(hit, Hit::Menu(_)) { hit } else { Hit::None };
+        let Some(m) = &mut self.menu else { return };
+        // Off the menu, the row the keys got to stays in hand.
+        let at = if panel.holds(x, y) { panel.row_at(x, y).filter(|&i| m.rows[i].is_some_and(|a| a.enabled(&st))) } else { m.at };
+        if at != m.at || hover != self.hover {
+            m.at = at;
+            self.hover = hover;
+            self.redraw();
+        }
+    }
+
+    /// A button went down while a menu is open: on an entry it is chosen; anywhere else the
+    /// menu closes. Answers what is then to be done (see `run`).
+    fn menu_press(&mut self, button: MouseButton) -> Option<Act> {
+        let (x, y) = self.cursor;
+        if let Some(p) = self.panel().filter(|p| p.holds(x, y)) {
+            let st = self.state();
+            let act = p.row_at(x, y).and_then(|i| self.menu.as_ref()?.rows[i]).filter(|a| a.enabled(&st));
+            return match (button, act) {
+                (MouseButton::Left, Some(act)) => self.choose(act),
+                _ => None,
+            };
+        }
+        let hit = self.hit(x, y);
+        let was = self.menu.as_ref().and_then(|m| m.bar);
+        self.close_menu();
+        if let (MouseButton::Left, Hit::Menu(i)) = (button, hit) {
+            if was != Some(i) {
+                self.open_menu(i, false);
+            }
+        }
+        None
+    }
+
+    /// An entry of the open menu was chosen: the menu closes. Answers what is to be done (see
+    /// `run`), unless it was an editing entry of a menu opened on the page, which goes straight there.
+    fn choose(&mut self, act: Act) -> Option<Act> {
+        let on_page = self.menu.take().is_some_and(|m| m.page);
+        self.redraw();
+        match act.edit() {
+            Some(what) if on_page => {
+                self.tabs[self.active].remote.send(Cmd::Edit(what));
+                None
+            }
+            _ => Some(act),
+        }
+    }
+
+    /// Alt was let go. With nothing else pressed meanwhile, the menus open, or close.
+    fn alt_released(&mut self) {
+        if std::mem::take(&mut self.alt_alone) {
+            if self.menu.is_some() { self.close_menu() } else { self.open_menu(0, false) }
+        }
+    }
+
+    /// The keys that open the menus, and every key while one is open. Answers whether the key
+    /// was used up, and what an entry chosen with it stands for (see `run`).
+    fn menu_key(&mut self, key: &Key, repeat: bool) -> (bool, Option<Act>) {
+        let ctrl = self.mods.control_key() || self.mods.super_key();
+        if matches!(key, Key::Named(NamedKey::Alt)) {
+            if !repeat {
+                self.alt_alone = !ctrl && !self.mods.shift_key();
+            }
+            return (self.menu.is_some(), None);
+        }
+        self.alt_alone = false;
+        let lettered = match key {
+            Key::Character(c) if self.mods.alt_key() && !ctrl => menu::lettered(c),
+            _ => None,
+        };
+        if self.menu.is_none() {
+            match (key, lettered) {
+                (Key::Named(NamedKey::F10), _) => self.open_menu(0, true),
+                (_, Some(i)) => self.open_menu(i, true),
+                _ => return (false, None),
+            }
+            return (true, None);
+        }
+        let st = self.state();
+        let Some(m) = &mut self.menu else { return (false, None) };
+        let n = menu::BAR.len();
+        let mut chosen = None;
+        match key {
+            Key::Named(NamedKey::Escape | NamedKey::F10) => self.close_menu(),
+            Key::Named(NamedKey::ArrowDown) => m.at = menu::step(&m.rows, &st, m.at, false),
+            Key::Named(NamedKey::ArrowUp) => m.at = menu::step(&m.rows, &st, m.at, true),
+            Key::Named(NamedKey::Home) => m.at = menu::step(&m.rows, &st, None, false),
+            Key::Named(NamedKey::End) => m.at = menu::step(&m.rows, &st, None, true),
+            Key::Named(NamedKey::ArrowLeft | NamedKey::ArrowRight) => {
+                if let Some(i) = m.bar {
+                    self.open_menu(if matches!(key, Key::Named(NamedKey::ArrowLeft)) { (i + n - 1) % n } else { (i + 1) % n }, true);
+                }
+            }
+            Key::Named(NamedKey::Enter | NamedKey::Space) => {
+                if let Some(act) = m.at.and_then(|a| m.rows[a]).filter(|a| a.enabled(&st)) {
+                    chosen = self.choose(act);
+                }
+            }
+            Key::Character(_) if lettered.is_some() => self.open_menu(lettered.unwrap_or(0), true),
+            // A letter goes to the entry that begins with it, and chooses it if it is the only one.
+            Key::Character(c) => {
+                let found = menu::beginning(&m.rows, &st, c);
+                match found[..] {
+                    [] => {}
+                    [only] => {
+                        if let Some(act) = m.rows[only] {
+                            chosen = self.choose(act);
+                        }
+                    }
+                    _ => m.at = found.iter().copied().find(|&i| m.at.is_none_or(|a| i > a)).or(found.first().copied()),
+                }
+            }
+            _ => {}
+        }
+        (true, chosen)
+    }
+
+    /// Do what a menu entry, or the key named beside it, stands for.
+    fn run(&mut self, act: Act, el: &ActiveEventLoop) {
+        match act {
+            Act::NewTab => self.new_tab(),
+            Act::NewWindow => new_window(crate::ext::private()),
+            Act::NewPrivate => new_window(true),
+            Act::OpenFile => self.open_file(),
+            Act::CloseTab => self.close_tab(self.active, el),
+            Act::Quit => el.exit(),
+            Act::Cut => self.edit(Edit::Cut),
+            Act::Copy => self.edit(Edit::Copy),
+            Act::Paste => self.edit(Edit::Paste),
+            Act::SelectAll => self.edit(Edit::SelectAll),
+            Act::Find => self.find(),
+            Act::ZoomIn => self.zoom(1),
+            Act::ZoomOut => self.zoom(-1),
+            Act::ZoomReset => self.zoom(0),
+            Act::Reload => self.reload(),
+            Act::Reader => self.read(),
+            Act::Back => self.go(-1),
+            Act::Forward => self.go(1),
+            Act::History => self.open("about:history"),
+            Act::ClearHistory => self.forget(),
+            Act::Mark => self.mark(),
+            Act::Bookmarks => self.open("about:bookmarks"),
+            Act::Help => self.open("about:help"),
+            Act::About => self.open("about:swish"),
+            Act::OpenLink => {
+                if let Some(url) = self.spot_link.take() {
+                    self.tabs.push(Tab::new(&self.wake));
+                    self.load_tab(self.tabs.len() - 1, url, true);
+                }
+            }
+            Act::CopyLink => {
+                if let Some(url) = self.spot_link.take() {
+                    crate::interact::copy(&mut self.clip, url.as_str());
+                }
+            }
+        }
+    }
+
+    /// Cut, copy, paste or select all in whatever has the focus: the address, what is looked
+    /// for, or else the page (its focused field, or the text picked out of it).
+    fn edit(&mut self, what: Edit) {
+        if self.editing {
+            menu::edit_line(&mut self.address, &mut self.selected, what, &mut self.clip);
+            self.hint = None;
+        } else if let Some(text) = &mut self.tabs[self.active].find {
+            let before = text.clone();
+            menu::edit_line(text, &mut false, what, &mut self.clip);
+            if *text != before {
+                self.seek(0);
+            }
+        } else {
+            self.tabs[self.active].remote.send(Cmd::Edit(what));
+        }
+        self.redraw();
+    }
+
+    /// Open the bar for finding text in the page.
+    fn find(&mut self) {
+        if self.editing {
+            self.sync_address();
+        }
+        self.tab().find.get_or_insert_with(String::new);
+        self.redraw();
+    }
+
+    /// Forget where the user has been.
+    fn forget(&mut self) {
+        crate::places::forget();
+        if self.tab().url.as_ref().is_some_and(|u| u.as_str() == "about:history") {
+            self.reload();
+        }
+    }
+
+    /// Ask the user for a file and show it. The asking is done off this thread, by the
+    /// system's own file chooser; the answer is taken in `files_chosen`.
+    fn open_file(&mut self) {
+        if self.choosing {
+            return;
+        }
+        self.choosing = true;
+        let (tx, wake) = (self.files.0.clone(), self.wake.clone());
+        let spawned = std::thread::Builder::new().name("file chooser".into()).spawn(move || {
+            let _ = tx.send(choose_file());
+            wake();
+        });
+        if spawned.is_err() {
+            let _ = self.files.0.send(None);
+        }
+    }
+
+    fn files_chosen(&mut self) {
+        while let Ok(chosen) = self.files.1.try_recv() {
+            self.choosing = false;
+            match chosen {
+                Some(Some(path)) => {
+                    if let Ok(url) = Url::from_file_path(&path) {
+                        self.load(url, true);
+                    }
+                }
+                Some(None) => {}
+                None => {
+                    self.focus_address();
+                    self.status = Some("There is no file chooser here: type the path of the file as the address".to_string());
+                }
+            }
+            self.redraw();
+        }
+    }
+
+    fn hit(&mut self, x: f32, y: f32) -> Hit {
         let s = self.scale;
         if y >= self.chrome() {
             return Hit::Page;
         }
+        if y < menu::BAR_H * s {
+            return menu::title_at(&self.titles(), x).map_or(Hit::None, Hit::Menu);
+        }
+        let y = y - menu::BAR_H * s;
         if y < TABS_H * s {
             let tw = self.tab_width();
             let rel = x - TAB_LEFT * s;
@@ -286,6 +640,7 @@ impl App {
             }
             return Hit::None;
         }
+        let y = y + menu::BAR_H * s;
         let (xs, cy, r) = self.buttons();
         for (i, h) in [Hit::Back, Hit::Forward, Hit::Reload].into_iter().enumerate() {
             if (x - xs[i]).abs() <= r && (y - cy).abs() <= r {
@@ -294,7 +649,14 @@ impl App {
         }
         let f = self.field();
         if x >= f.0 && x <= f.2 && y >= f.1 && y <= f.3 {
-            if x > f.2 - 34.0 * s && !self.editing && self.tabs[self.active].url.is_some() { Hit::Mark } else { Hit::Address }
+            let tab = &self.tabs[self.active];
+            if x > f.2 - 34.0 * s && !self.editing && tab.url.is_some() {
+                Hit::Mark
+            } else if x > f.2 - 86.0 * s && x <= f.2 - 36.0 * s && !self.editing && (tab.zoom - 1.0).abs() > 0.001 {
+                Hit::Zoom
+            } else {
+                Hit::Address
+            }
         } else {
             Hit::None
         }
@@ -318,10 +680,9 @@ impl App {
 
     /// Tell a tab's page thread where the window is looking, if that changed.
     fn send_view(&mut self, i: usize) {
-        let scale = self.page_scale(i);
-        let (w, h) = (self.canvas.w as f32, (self.canvas.h as f32 - self.chrome()).max(1.0));
+        let (vw, vh, scale) = page_view((self.canvas.w as f32, self.canvas.h as f32 - self.chrome()), self.scale, self.tabs[i].zoom);
         let tab = &mut self.tabs[i];
-        let view = (tab.scroll, w / scale, h / scale, scale);
+        let view = (tab.scroll, vw, vh, scale);
         if tab.sent != view {
             tab.sent = view;
             tab.remote.send(Cmd::View { scroll: view.0, vw: view.1, vh: view.2, scale });
@@ -404,6 +765,7 @@ impl App {
             Note::Frame(frame) => {
                 let tab = &mut self.tabs[i];
                 tab.height = frame.height;
+                tab.editable = frame.editable;
                 if tab.loading.is_none() {
                     if self.live && tab.title != frame.title {
                         crate::places::name(&frame.url, &frame.title);
@@ -474,6 +836,15 @@ impl App {
             Note::Found(at, of) => {
                 self.tabs[i].found = (at, of);
                 self.redraw();
+            }
+            Note::Spot(spot) => {
+                self.tabs[i].editable = spot.editable;
+                if let (true, Some(at)) = (active, self.spot_at.take()) {
+                    self.spot_link = spot.link;
+                    self.menu = None;
+                    let st = menu::State { cut: spot.editable.field && spot.editable.picked, copy: spot.editable.picked, paste: spot.editable.field, ..self.state() };
+                    self.open_at(menu::context(&st, spot.editable.field), at, true);
+                }
             }
             Note::KeyUnhandled(name) => {
                 if active {
@@ -727,14 +1098,27 @@ impl App {
         }
 
         // Tab strip.
-        let tabs_h = TABS_H * s;
+        let bar_h = (menu::BAR_H * s).round();
+        let tabs_h = bar_h + TABS_H * s;
         let tw = self.tab_width();
         self.canvas.fill_rect(0.0, 0.0, vw, tabs_h, INK);
+        // The menu bar, along the top.
+        let titles = self.titles();
+        let open = self.menu.as_ref().and_then(|m| m.bar);
+        for (i, (x0, x1)) in titles.iter().copied().enumerate() {
+            let size_px = 12.5 * s;
+            let on = open == Some(i);
+            if on || self.hover == Hit::Menu(i) {
+                rrect(&mut self.canvas, x0, 3.0 * s, x1, bar_h - 1.0 * s, 5.0 * s, INK_HOVER);
+            }
+            let ink = if on { Color::WHITE } else { INK_TEXT };
+            self.canvas.text(&mut self.fonts, self.ui_font, size_px, x0 + 9.0 * s, (bar_h + 2.0 * s) / 2.0 + size_px * 0.36, menu::BAR[i].title, ink, 0.0);
+        }
         // A private session says so, at the end of the strip.
         if crate::ext::private() {
             let size_px = 11.5 * s;
             let lw = self.fonts.measure(self.ui_bold, size_px, "Private");
-            let (x1, mid) = (vw - 10.0 * s, tabs_h / 2.0);
+            let (x1, mid) = (vw - 10.0 * s, (bar_h + tabs_h) / 2.0);
             rrect(&mut self.canvas, x1 - lw - 18.0 * s, mid - 10.0 * s, x1, mid + 10.0 * s, 10.0 * s, EMBER);
             self.canvas.text(&mut self.fonts, self.ui_bold, size_px, x1 - lw - 9.0 * s, mid + size_px * 0.36, "Private", INK, 0.0);
         }
@@ -754,15 +1138,15 @@ impl App {
             };
             let c = &mut self.canvas;
             if is_active {
-                tab_shape(c, x0, 6.0 * s, x1, tabs_h, 9.0 * s, PAPER);
+                tab_shape(c, x0, bar_h + 6.0 * s, x1, tabs_h, 9.0 * s, PAPER);
                 // The ember cap: the one piece of colour in the chrome.
-                rrect(c, x0 + 12.0 * s, 6.0 * s, x1 - 12.0 * s, 8.5 * s, 1.25 * s, EMBER);
+                rrect(c, x0 + 12.0 * s, bar_h + 6.0 * s, x1 - 12.0 * s, bar_h + 8.5 * s, 1.25 * s, EMBER);
             } else if hovered {
-                rrect(c, x0 + 2.0 * s, 8.0 * s, x1 - 2.0 * s, tabs_h - 4.0 * s, 7.0 * s, INK_HOVER);
+                rrect(c, x0 + 2.0 * s, bar_h + 8.0 * s, x1 - 2.0 * s, tabs_h - 4.0 * s, 7.0 * s, INK_HOVER);
             } else if i + 1 != self.active && i + 1 < self.tabs.len() {
-                c.fill_rect(x1 - 0.5 * s, 14.0 * s, x1 + 0.5 * s, tabs_h - 10.0 * s, INK_HOVER);
+                c.fill_rect(x1 - 0.5 * s, bar_h + 14.0 * s, x1 + 0.5 * s, tabs_h - 10.0 * s, INK_HOVER);
             }
-            let cy = (6.0 * s + tabs_h) / 2.0 + 1.0 * s;
+            let cy = (bar_h + 6.0 * s + tabs_h) / 2.0 + 1.0 * s;
             // Site badge: a rounded square in the site's colour with its initial.
             let badge = if host.is_empty() { if is_active { FAINT } else { INK_HOVER } } else { site_color(&host) };
             let spin = self.tabs[i].loading.as_ref().filter(|l| l.url.as_str() != "about:blank").map(|l| l.since.elapsed().as_secs_f32());
@@ -781,7 +1165,7 @@ impl App {
             }
             let closable = tw > 70.0 * s && (self.tabs.len() > 1 || i != 0);
             let text_end = if closable { x1 - 28.0 * s } else { x1 - 10.0 * s };
-            let old = c.set_clip(x0 + 36.0 * s, 0.0, text_end, tabs_h);
+            let old = c.set_clip(x0 + 36.0 * s, bar_h, text_end, tabs_h);
             c.text(&mut self.fonts, self.ui_font, 12.5 * s, x0 + 36.0 * s, cy + 4.5 * s, &title, if is_active { TEXT } else { INK_TEXT }, 0.0);
             c.restore_clip(old);
             if closable && (is_active || hovered) {
@@ -795,7 +1179,7 @@ impl App {
         {
             let c = &mut self.canvas;
             let px = TAB_LEFT * s + self.tabs.len() as f32 * tw + 20.0 * s;
-            let cy = (6.0 * s + tabs_h) / 2.0 + 1.0 * s;
+            let cy = (bar_h + 6.0 * s + tabs_h) / 2.0 + 1.0 * s;
             if self.hover == Hit::NewTab {
                 c.fill_circle(px, cy, 13.0 * s, INK_HOVER);
             }
@@ -901,10 +1285,20 @@ impl App {
             if tab.reader {
                 let size_px = 11.5 * s;
                 let lw = self.fonts.measure(self.ui_bold, size_px, "Reader");
-                let x1 = fx1 - 36.0 * s;
+                let x1 = fx1 - if (tab.zoom - 1.0).abs() > 0.001 { 92.0 } else { 36.0 } * s;
                 rrect(c, x1 - lw - 16.0 * s, mid - 10.0 * s, x1, mid + 10.0 * s, 10.0 * s, EMBER_TINT);
                 c.text(&mut self.fonts, self.ui_bold, size_px, x1 - lw - 8.0 * s, mid + size_px * 0.36, "Reader", TEXT, 0.0);
             }
+        }
+
+        // How much the page is enlarged, while it is: a press brings it back to its own size.
+        if !self.editing && (tab.zoom - 1.0).abs() > 0.001 {
+            let label = format!("{}%", (tab.zoom * 100.0).round() as i32);
+            let size_px = 11.5 * s;
+            let lw = self.fonts.measure(self.ui_bold, size_px, &label);
+            let (x0, x1) = (fx1 - 86.0 * s, fx1 - 36.0 * s);
+            rrect(c, x0, mid - 10.0 * s, x1, mid + 10.0 * s, 10.0 * s, if hover == Hit::Zoom { EMBER } else { EMBER_TINT });
+            c.text(&mut self.fonts, self.ui_bold, size_px, (x0 + x1 - lw) / 2.0, mid + size_px * 0.36, &label, TEXT, 0.0);
         }
 
         // A page on its way: a bar that sweeps along the bottom edge of the toolbar, and what we wait for.
@@ -953,7 +1347,89 @@ impl App {
             }
             c.restore_clip(old);
         }
+
+        // The open menu, over everything.
+        if let Some(p) = self.panel() {
+            let st = self.state();
+            let (rows, at) = self.menu.as_ref().map(|m| (m.rows.clone(), m.at)).unwrap_or_default();
+            let (font, size_px) = (self.ui_font, 13.0 * s);
+            let c = &mut self.canvas;
+            for k in 0..5 {
+                let k = k as f32 * s;
+                c.fill_rect(p.x0 - k, p.y0 - k + 3.0 * s, p.x1 + k, p.y1 + k + 3.0 * s, Color { r: 0, g: 0, b: 0, a: 9 });
+            }
+            rrect(c, p.x0 - 1.0, p.y0 - 1.0, p.x1 + 1.0, p.y1 + 1.0, 8.0 * s, FAINT);
+            rrect(c, p.x0, p.y0, p.x1, p.y1, 7.0 * s, Color::WHITE);
+            for (i, row) in rows.iter().enumerate() {
+                let (top, bottom) = p.rows[i];
+                let Some(act) = row else {
+                    let y = ((top + bottom) / 2.0).round();
+                    c.fill_rect(p.x0 + 10.0 * s, y, p.x1 - 10.0 * s, y + s.max(1.0), RULE);
+                    continue;
+                };
+                let able = act.enabled(&st);
+                if at == Some(i) && able {
+                    rrect(c, p.x0 + 5.0 * s, top + 1.0 * s, p.x1 - 5.0 * s, bottom - 1.0 * s, 5.0 * s, EMBER_TINT);
+                }
+                let base = (top + bottom) / 2.0 + size_px * 0.36;
+                c.text(&mut self.fonts, font, size_px, p.x0 + 14.0 * s, base, act.label(&st), if able { TEXT } else { FAINT }, 0.0);
+                let keys = act.keys();
+                let kw = self.fonts.measure(font, size_px, keys);
+                c.text(&mut self.fonts, font, size_px, p.x1 - 14.0 * s - kw, base, keys, if able { MUTED } else { FAINT }, 0.0);
+            }
+        }
     }
+}
+
+/// The part of the window a page has, as the page sees it: its width and height in CSS pixels,
+/// and how many of the window's pixels one of those covers. A page shown larger has fewer CSS
+/// pixels to lay itself out in, so its lines are broken anew rather than cut off.
+pub(crate) fn page_view(px: (f32, f32), scale: f32, zoom: f32) -> (f32, f32, f32) {
+    let s = scale * zoom;
+    (px.0 / s, px.1.max(1.0) / s, s)
+}
+
+/// Ask the user for a file with the system's own chooser, by way of a helper every system has.
+/// `None` if there is no such helper; `Some(None)` if the user chose nothing.
+fn choose_file() -> Chosen {
+    use std::process::{Command, Stdio};
+    let mut tries: Vec<Command> = Vec::new();
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        let script = "[Console]::OutputEncoding = [Text.Encoding]::UTF8; Add-Type -AssemblyName System.Windows.Forms; \
+            $d = New-Object System.Windows.Forms.OpenFileDialog; $d.Title = 'Open file'; \
+            $d.Filter = 'Pages and pictures|*.html;*.htm;*.xhtml;*.svg;*.txt;*.png;*.jpg;*.jpeg;*.gif;*.webp|All files|*.*'; \
+            $f = New-Object System.Windows.Forms.Form -Property @{ TopMost = $true }; \
+            if ($d.ShowDialog($f) -eq 'OK') { [Console]::Out.Write($d.FileName) }";
+        let mut c = Command::new("powershell");
+        c.args(["-NoProfile", "-NonInteractive", "-STA", "-Command", script]);
+        // No console window of its own.
+        c.creation_flags(0x0800_0000);
+        tries.push(c);
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let mut c = Command::new("osascript");
+        c.args(["-e", "POSIX path of (choose file with prompt \"Open file\")"]);
+        tries.push(c);
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        let mut c = Command::new("zenity");
+        c.args(["--file-selection", "--title=Open file"]);
+        tries.push(c);
+        let mut c = Command::new("kdialog");
+        c.args(["--getopenfilename"]);
+        tries.push(c);
+    }
+    for mut c in tries {
+        if let Ok(out) = c.stdin(Stdio::null()).stderr(Stdio::null()).output() {
+            let path = String::from_utf8_lossy(&out.stdout).trim().to_string();
+            return Some((!path.is_empty()).then(|| path.into()));
+        }
+    }
+    None
 }
 
 impl ApplicationHandler for App {
@@ -964,7 +1440,7 @@ impl ApplicationHandler for App {
         let attrs = Window::default_attributes()
             .with_title(window_title(""))
             .with_window_icon(crate::brand::icon().and_then(|(w, h, rgba)| winit::window::Icon::from_rgba(rgba, w, h).ok()))
-            .with_inner_size(LogicalSize::new(self.size.0, self.size.1 + (TABS_H + TOOL_H) as u32))
+            .with_inner_size(LogicalSize::new(self.size.0, self.size.1 + (menu::BAR_H + TABS_H + TOOL_H) as u32))
             .with_min_inner_size(LogicalSize::new(420, 260));
         let window = Rc::new(el.create_window(attrs).expect("failed to create window"));
         let context = softbuffer::Context::new(window.clone()).expect("failed to create display context");
@@ -987,7 +1463,13 @@ impl ApplicationHandler for App {
             }
             WindowEvent::RedrawRequested => self.draw(),
             WindowEvent::ModifiersChanged(m) => self.mods = m.state(),
+            WindowEvent::Focused(false) => {
+                self.alt_alone = false;
+                self.close_menu();
+            }
             WindowEvent::MouseWheel { delta, .. } => {
+                self.alt_alone = false;
+                self.close_menu();
                 let dy = match delta {
                     MouseScrollDelta::LineDelta(_, y) => -y * 100.0,
                     MouseScrollDelta::PixelDelta(p) => -p.y as f32,
@@ -1011,6 +1493,9 @@ impl ApplicationHandler for App {
             }
             WindowEvent::CursorMoved { position, .. } => {
                 self.cursor = (position.x as f32, position.y as f32);
+                if self.menu.is_some() {
+                    return self.menu_hover();
+                }
                 let hit = self.hit(self.cursor.0, self.cursor.1);
                 let at = self.on_page();
                 let tab = &mut self.tabs[self.active];
@@ -1038,8 +1523,33 @@ impl ApplicationHandler for App {
                 }
             }
             WindowEvent::MouseInput { state: ElementState::Pressed, button, .. } => {
+                self.alt_alone = false;
+                if self.menu.is_some() {
+                    if let Some(act) = self.menu_press(button) {
+                        self.run(act, el);
+                    }
+                    return;
+                }
                 let hit = self.hit(self.cursor.0, self.cursor.1);
                 match (button, hit) {
+                    (MouseButton::Left, Hit::Menu(i)) => self.open_menu(i, false),
+                    (MouseButton::Left, Hit::Zoom) => self.run(Act::ZoomReset, el),
+                    // The other button opens a menu for the place: the page says what is there first.
+                    (MouseButton::Right, Hit::Page) => {
+                        if self.editing {
+                            self.sync_address();
+                        }
+                        let at = self.on_page();
+                        self.spot_at = Some(self.cursor);
+                        self.tabs[self.active].remote.send(Cmd::Spot(at.0, at.1));
+                    }
+                    (MouseButton::Right, Hit::Address) => {
+                        if !self.editing {
+                            self.focus_address();
+                        }
+                        self.spot_link = None;
+                        self.open_at(menu::line_context(), self.cursor, false);
+                    }
                     (MouseButton::Left, Hit::Tab(i)) => self.switch_tab(i),
                     (MouseButton::Left, Hit::TabClose(i)) | (MouseButton::Middle, Hit::Tab(i)) | (MouseButton::Middle, Hit::TabClose(i)) => self.close_tab(i, el),
                     (MouseButton::Left, Hit::NewTab) => self.new_tab(),
@@ -1087,13 +1597,24 @@ impl ApplicationHandler for App {
                 let ctrl = self.mods.control_key() || self.mods.super_key();
                 let alt = self.mods.alt_key();
                 let finding = !self.editing && self.tabs[self.active].find.is_some();
-                let onward = if self.mods.shift_key() { -1 } else { 1 };
+                let shift = self.mods.shift_key();
+                let onward = if shift { -1 } else { 1 };
+                let (used, chosen) = self.menu_key(&event.logical_key, event.repeat);
+                if let Some(act) = chosen {
+                    self.run(act, el);
+                }
+                if used {
+                    self.redraw();
+                    return;
+                }
+                // What the keys do, the menus do too: both go by way of `run`.
                 match &event.logical_key {
-                    Key::Character(c) if ctrl && c.eq_ignore_ascii_case("f") => {
-                        if self.editing {
-                            self.sync_address();
+                    Key::Character(c) if ctrl && c.eq_ignore_ascii_case("f") => self.run(Act::Find, el),
+                    // In the address or the find bar; in the page, its own handling of the keys does the same.
+                    Key::Character(c) if ctrl && !alt && !shift && (self.editing || finding) && Edit::of(c).is_some() => {
+                        if let Some(what) = Edit::of(c) {
+                            self.edit(what);
                         }
-                        self.tab().find.get_or_insert_with(String::new);
                     }
                     Key::Named(NamedKey::Escape) if finding => {
                         self.tab().find = None;
@@ -1122,37 +1643,29 @@ impl ApplicationHandler for App {
                     }
                     Key::Named(NamedKey::ArrowLeft) | Key::Named(NamedKey::ArrowRight) | Key::Named(NamedKey::End) | Key::Named(NamedKey::Home) if self.editing && !alt => self.selected = false,
                     Key::Character(c) if ctrl && c.eq_ignore_ascii_case("l") => self.focus_address(),
-                    Key::Character(c) if ctrl && c.eq_ignore_ascii_case("a") && self.editing => self.selected = !self.address.is_empty(),
-                    Key::Character(c) if ctrl && c.eq_ignore_ascii_case("n") => new_window(self.mods.shift_key() || crate::ext::private()),
-                    Key::Character(c) if ctrl && self.mods.shift_key() && c.eq_ignore_ascii_case("p") => new_window(true),
-                    Key::Character(c) if ctrl && c.eq_ignore_ascii_case("d") => self.mark(),
-                    Key::Character(c) if ctrl && c.eq_ignore_ascii_case("h") => self.open("about:history"),
-                    Key::Character(c) if ctrl && self.mods.shift_key() && c.eq_ignore_ascii_case("o") => self.open("about:bookmarks"),
-                    Key::Named(NamedKey::Delete) if ctrl && self.mods.shift_key() => {
-                        crate::places::forget();
-                        if self.tab().url.as_ref().is_some_and(|u| u.as_str() == "about:history") {
-                            self.reload();
-                        }
-                    }
-                    Key::Character(c) if ctrl && c.eq_ignore_ascii_case("t") => self.new_tab(),
-                    Key::Character(c) if ctrl && c.eq_ignore_ascii_case("w") => self.close_tab(self.active, el),
-                    Key::Character(c) if ctrl && c.eq_ignore_ascii_case("r") => self.reload(),
-                    Key::Character(c) if ctrl && c.eq_ignore_ascii_case("q") => el.exit(),
-                    Key::Character(c) if ctrl && matches!(c.as_str(), "+" | "=") => self.zoom(1),
-                    Key::Character(c) if ctrl && c == "-" => self.zoom(-1),
-                    Key::Character(c) if ctrl && c == "0" => self.zoom(0),
+                    Key::Character(c) if ctrl && c.eq_ignore_ascii_case("n") => self.run(if shift { Act::NewPrivate } else { Act::NewWindow }, el),
+                    Key::Character(c) if ctrl && shift && c.eq_ignore_ascii_case("p") => self.run(Act::NewPrivate, el),
+                    Key::Character(c) if ctrl && c.eq_ignore_ascii_case("d") => self.run(Act::Mark, el),
+                    Key::Character(c) if ctrl && c.eq_ignore_ascii_case("h") => self.run(Act::History, el),
+                    Key::Character(c) if ctrl && shift && c.eq_ignore_ascii_case("o") => self.run(Act::Bookmarks, el),
+                    Key::Character(c) if ctrl && c.eq_ignore_ascii_case("o") => self.run(Act::OpenFile, el),
+                    Key::Named(NamedKey::Delete) if ctrl && shift => self.run(Act::ClearHistory, el),
+                    Key::Character(c) if ctrl && c.eq_ignore_ascii_case("t") => self.run(Act::NewTab, el),
+                    Key::Character(c) if ctrl && c.eq_ignore_ascii_case("w") => self.run(Act::CloseTab, el),
+                    Key::Character(c) if ctrl && c.eq_ignore_ascii_case("r") => self.run(Act::Reload, el),
+                    Key::Character(c) if ctrl && c.eq_ignore_ascii_case("q") => self.run(Act::Quit, el),
+                    Key::Character(c) if ctrl && matches!(c.as_str(), "+" | "=") => self.run(Act::ZoomIn, el),
+                    Key::Character(c) if ctrl && matches!(c.as_str(), "-" | "_") => self.run(Act::ZoomOut, el),
+                    Key::Character(c) if ctrl && c == "0" => self.run(Act::ZoomReset, el),
                     Key::Named(NamedKey::Tab) if ctrl => {
                         let n = self.tabs.len();
                         self.switch_tab(if self.mods.shift_key() { (self.active + n - 1) % n } else { (self.active + 1) % n });
                     }
-                    Key::Named(NamedKey::F5) => self.reload(),
-                    Key::Named(NamedKey::F9) => self.read(),
-                    Key::Named(NamedKey::F1) => {
-                        self.new_tab();
-                        self.load(Url::parse("about:help").unwrap(), true);
-                    }
-                    Key::Named(NamedKey::ArrowLeft) if alt => self.go(-1),
-                    Key::Named(NamedKey::ArrowRight) if alt => self.go(1),
+                    Key::Named(NamedKey::F5) => self.run(Act::Reload, el),
+                    Key::Named(NamedKey::F9) => self.run(Act::Reader, el),
+                    Key::Named(NamedKey::F1) => self.run(Act::Help, el),
+                    Key::Named(NamedKey::ArrowLeft) if alt => self.run(Act::Back, el),
+                    Key::Named(NamedKey::ArrowRight) if alt => self.run(Act::Forward, el),
                     _ if finding && !ctrl && !alt && event.text.as_ref().is_some_and(|t| t.chars().any(|c| !c.is_control())) => {
                         let typed: String = event.text.as_ref().unwrap().chars().filter(|c| !c.is_control()).collect();
                         self.tab().find.as_mut().unwrap().push_str(&typed);
@@ -1184,7 +1697,8 @@ impl ApplicationHandler for App {
                 }
                 self.redraw();
             }
-            WindowEvent::KeyboardInput { event, .. } if !self.editing => {
+            WindowEvent::KeyboardInput { event, .. } if matches!(event.logical_key, Key::Named(NamedKey::Alt)) => self.alt_released(),
+            WindowEvent::KeyboardInput { event, .. } if !self.editing && self.menu.is_none() => {
                 self.tabs[self.active].remote.send(Cmd::Key { name: key_name(&event.logical_key), text: String::new(), mods: self.held(), down: false });
             }
             _ => {}
@@ -1195,6 +1709,7 @@ impl ApplicationHandler for App {
     /// they have something; while a page is on its way the progress bar keeps moving.
     fn about_to_wait(&mut self, el: &ActiveEventLoop) {
         self.read_notes();
+        self.files_chosen();
         if self.tabs.iter().any(|t| t.loading.is_some()) {
             if self.tabs[self.active].loading.is_some() {
                 self.redraw();
@@ -1291,26 +1806,36 @@ fn new_app(url: Url, size: (u32, u32), wake: Wake, live: bool) -> App {
         scale: 1.0,
         ui_font,
         ui_bold,
+        menu: None,
+        alt_alone: false,
+        spot_at: None,
+        spot_link: None,
+        clip: String::new(),
+        choosing: false,
+        files: std::sync::mpsc::channel(),
     }
 }
 
-pub fn run(url: Url, size: (u32, u32)) {
+pub fn run(url: Url, size: (u32, u32), zoom: f32) {
     let event_loop = EventLoop::<()>::with_user_event().build().expect("failed to create event loop");
     let proxy = event_loop.create_proxy();
     let wake: Wake = std::sync::Arc::new(move || {
         let _ = proxy.send_event(());
     });
     let mut app = new_app(url, size, wake, true);
+    app.tabs[0].zoom = zoom;
     if let Err(e) = event_loop.run_app(&mut app) {
         eprintln!("error: {e}");
     }
 }
 
-/// Render the window, chrome included, without opening it: one tab per URL, the first one active.
-pub fn snapshot(urls: &[Url], size: (u32, u32), scale: f32) -> Canvas {
+/// Render the window, chrome included, without opening it: one tab per URL, the first one active,
+/// its page shown at `zoom` times its size, and with the menu of that name open if one is asked for.
+pub fn snapshot(urls: &[Url], size: (u32, u32), scale: f32, zoom: f32, open: Option<&str>) -> Canvas {
     let mut app = new_app(urls[0].clone(), size, std::sync::Arc::new(|| {}), false);
     app.scale = scale;
-    let (w, h) = (size.0, size.1 + ((TABS_H + TOOL_H) * scale) as u32);
+    app.tabs[0].zoom = zoom;
+    let (w, h) = (size.0, size.1 + ((menu::BAR_H + TABS_H + TOOL_H) * scale) as u32);
     app.canvas = Canvas::new(w as usize, h as usize);
     for (i, u) in urls.iter().enumerate() {
         if i > 0 {
@@ -1326,7 +1851,120 @@ pub fn snapshot(urls: &[Url], size: (u32, u32), scale: f32) -> Canvas {
     }
     app.active = 0;
     app.sync_address();
+    match open.map(|name| (name, menu::BAR.iter().position(|m| m.title.eq_ignore_ascii_case(name)))) {
+        Some((_, Some(i))) => app.open_menu(i, true),
+        Some((name, None)) if name.eq_ignore_ascii_case("page") => {
+            let rows = menu::context(&app.state(), false);
+            app.open_at(rows, (w as f32 * 0.4, app.chrome() + 60.0 * scale), true);
+        }
+        _ => {}
+    }
     app.render(w, h);
     app.hover = Hit::None;
     std::mem::replace(&mut app.canvas, Canvas::new(1, 1))
+}
+
+/// A window that is not on any screen, for trying what the mouse and keyboard do to the menus.
+#[cfg(test)]
+pub(crate) struct Probe(App);
+
+#[cfg(test)]
+impl Probe {
+    pub fn new() -> Probe {
+        let mut app = new_app(Url::parse("about:blank").unwrap(), (800, 600), std::sync::Arc::new(|| {}), false);
+        app.canvas = Canvas::new(800, 600 + (menu::BAR_H + TABS_H + TOOL_H) as usize);
+        Probe(app)
+    }
+
+    /// Press a key: one of winit's names for it, or the letter it types; `alt` if Alt is held.
+    /// Answers what the menus made of it: whether they used it up, and what was chosen with it.
+    pub fn key(&mut self, name: &str, alt: bool) -> (bool, Option<Act>) {
+        let key = match name {
+            "Alt" => Key::Named(NamedKey::Alt),
+            "F10" => Key::Named(NamedKey::F10),
+            "Escape" => Key::Named(NamedKey::Escape),
+            "Enter" => Key::Named(NamedKey::Enter),
+            "ArrowDown" => Key::Named(NamedKey::ArrowDown),
+            "ArrowUp" => Key::Named(NamedKey::ArrowUp),
+            "ArrowLeft" => Key::Named(NamedKey::ArrowLeft),
+            "ArrowRight" => Key::Named(NamedKey::ArrowRight),
+            "Home" => Key::Named(NamedKey::Home),
+            "End" => Key::Named(NamedKey::End),
+            c => Key::Character(c.into()),
+        };
+        self.0.mods = if alt { ModifiersState::ALT } else { ModifiersState::empty() };
+        self.0.menu_key(&key, false)
+    }
+
+    /// Let go of Alt.
+    pub fn alt_up(&mut self) {
+        self.0.mods = ModifiersState::empty();
+        self.0.alt_released();
+    }
+
+    /// Move the pointer, as the window does while a menu is open.
+    pub fn point(&mut self, x: f32, y: f32) {
+        self.0.cursor = (x, y);
+        if self.0.menu.is_some() {
+            self.0.menu_hover();
+        }
+    }
+
+    /// Press the main button where the pointer is. Answers what was chosen.
+    pub fn press(&mut self) -> Option<Act> {
+        let (x, y) = self.0.cursor;
+        if self.0.menu.is_some() {
+            return self.0.menu_press(MouseButton::Left);
+        }
+        if let Hit::Menu(i) = self.0.hit(x, y) {
+            self.0.open_menu(i, false);
+        }
+        None
+    }
+
+    /// The menu that is open (which of the bar's, if it is one of them) and the entry in hand.
+    pub fn open(&self) -> Option<(Option<usize>, Option<Act>)> {
+        self.0.menu.as_ref().map(|m| (m.bar, m.at.and_then(|a| m.rows[a])))
+    }
+
+    /// The middle of a title of the bar.
+    pub fn title(&mut self, i: usize) -> (f32, f32) {
+        let t = self.0.titles()[i];
+        ((t.0 + t.1) / 2.0, menu::BAR_H / 2.0)
+    }
+
+    /// The middle of an entry of the open menu.
+    pub fn entry(&mut self, act: Act) -> (f32, f32) {
+        let p = self.0.panel().unwrap();
+        let i = self.0.menu.as_ref().unwrap().rows.iter().position(|r| *r == Some(act)).unwrap();
+        ((p.x0 + p.x1) / 2.0, (p.rows[i].0 + p.rows[i].1) / 2.0)
+    }
+
+    /// Open the menu for a place on the page, as when the page has said what is there.
+    pub fn spot(&mut self, at: (f32, f32), spot: crate::interact::Spot) {
+        self.0.spot_at = Some(at);
+        self.0.note(0, Note::Spot(spot));
+    }
+
+    /// Type into the address field, then cut, copy, paste or select all there.
+    pub fn address(&mut self, text: &str, what: &[Edit]) -> (String, bool) {
+        self.0.address = text.to_string();
+        (self.0.editing, self.0.selected) = (true, false);
+        for w in what {
+            self.0.edit(*w);
+        }
+        (self.0.address.clone(), self.0.selected)
+    }
+
+    pub fn state(&self) -> menu::State {
+        self.0.state()
+    }
+
+    /// As if the tab had been to two places and come back to the first.
+    pub fn been_about(&mut self) {
+        let tab = self.0.tab();
+        tab.history = vec![Url::parse("https://a.example/").unwrap(), Url::parse("https://b.example/").unwrap()];
+        tab.hist_pos = 0;
+        tab.url = Some(tab.history[0].clone());
+    }
 }

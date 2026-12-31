@@ -1,0 +1,344 @@
+//! The window's menus: what they hold, when an entry can be chosen, and where everything sits.
+//!
+//! Nothing here draws or knows of the window: the window asks where the titles and rows are,
+//! draws them, and carries out the entry that was chosen. The keys named beside the entries are
+//! the same ones the window answers to, and both end in the same place (`shell::App::run`).
+
+use crate::interact::Edit;
+
+/// Something a menu entry, or the key named beside it, does.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Act {
+    NewTab,
+    NewWindow,
+    NewPrivate,
+    OpenFile,
+    CloseTab,
+    Quit,
+    Cut,
+    Copy,
+    Paste,
+    SelectAll,
+    Find,
+    ZoomIn,
+    ZoomOut,
+    ZoomReset,
+    Reload,
+    Reader,
+    Back,
+    Forward,
+    History,
+    ClearHistory,
+    Mark,
+    Bookmarks,
+    Help,
+    About,
+    /// Only in the menu of a place on the page: the link there.
+    OpenLink,
+    CopyLink,
+}
+
+/// What the entries depend on: the tab on show and whatever has the focus.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct State {
+    pub back: bool,
+    pub forward: bool,
+    /// A page with an address of its own is shown (not the start page).
+    pub page: bool,
+    pub cut: bool,
+    pub copy: bool,
+    pub paste: bool,
+    pub marked: bool,
+    pub reader: bool,
+    pub zoom: f32,
+    pub link: bool,
+}
+
+impl Default for State {
+    fn default() -> State {
+        State { back: false, forward: false, page: false, cut: false, copy: false, paste: false, marked: false, reader: false, zoom: 1.0, link: false }
+    }
+}
+
+/// The sizes a page can be shown at.
+pub const ZOOMS: [f32; 15] = [0.3, 0.5, 0.67, 0.8, 0.9, 1.0, 1.1, 1.25, 1.5, 1.75, 2.0, 2.5, 3.0, 4.0, 5.0];
+
+/// The size one step up (`by` > 0) or down from `zoom`, or the page's own size (0).
+pub fn zoomed(zoom: f32, by: i32) -> f32 {
+    if by == 0 {
+        return 1.0;
+    }
+    let at = ZOOMS.iter().position(|z| *z >= zoom - 0.01).unwrap_or(ZOOMS.len() - 1) as i32;
+    ZOOMS[(at + by).clamp(0, ZOOMS.len() as i32 - 1) as usize]
+}
+
+impl Act {
+    pub fn label(self, st: &State) -> &'static str {
+        match self {
+            Act::NewTab => "New tab",
+            Act::NewWindow => "New window",
+            Act::NewPrivate => "New private window",
+            Act::OpenFile => "Open file\u{2026}",
+            Act::CloseTab => "Close tab",
+            Act::Quit => "Quit",
+            Act::Cut => "Cut",
+            Act::Copy => "Copy",
+            Act::Paste => "Paste",
+            Act::SelectAll => "Select all",
+            Act::Find => "Find in page\u{2026}",
+            Act::ZoomIn => "Zoom in",
+            Act::ZoomOut => "Zoom out",
+            Act::ZoomReset => "Actual size",
+            Act::Reload => "Reload",
+            Act::Reader if st.reader => "Leave reader view",
+            Act::Reader => "Reader view",
+            Act::Back => "Back",
+            Act::Forward => "Forward",
+            Act::History => "Show history",
+            Act::ClearHistory => "Clear history",
+            Act::Mark if st.marked => "Remove bookmark",
+            Act::Mark => "Bookmark this page",
+            Act::Bookmarks => "Show bookmarks",
+            Act::Help => "Help and keyboard shortcuts",
+            Act::About => "About Swish",
+            Act::OpenLink => "Open link in new tab",
+            Act::CopyLink => "Copy link address",
+        }
+    }
+
+    /// The key that does the same, as shown beside the entry.
+    pub fn keys(self) -> &'static str {
+        match self {
+            Act::NewTab => "Ctrl+T",
+            Act::NewWindow => "Ctrl+N",
+            Act::NewPrivate => "Ctrl+Shift+N",
+            Act::OpenFile => "Ctrl+O",
+            Act::CloseTab => "Ctrl+W",
+            Act::Quit => "Ctrl+Q",
+            Act::Cut => "Ctrl+X",
+            Act::Copy => "Ctrl+C",
+            Act::Paste => "Ctrl+V",
+            Act::SelectAll => "Ctrl+A",
+            Act::Find => "Ctrl+F",
+            Act::ZoomIn => "Ctrl++",
+            Act::ZoomOut => "Ctrl+-",
+            Act::ZoomReset => "Ctrl+0",
+            Act::Reload => "F5",
+            Act::Reader => "F9",
+            Act::Back => "Alt+Left",
+            Act::Forward => "Alt+Right",
+            Act::History => "Ctrl+H",
+            Act::ClearHistory => "Ctrl+Shift+Del",
+            Act::Mark => "Ctrl+D",
+            Act::Bookmarks => "Ctrl+Shift+O",
+            Act::Help => "F1",
+            Act::About | Act::OpenLink | Act::CopyLink => "",
+        }
+    }
+
+    /// Can the entry be chosen just now? One that cannot is drawn grey.
+    pub fn enabled(self, st: &State) -> bool {
+        match self {
+            Act::Back => st.back,
+            Act::Forward => st.forward,
+            Act::Cut => st.cut,
+            Act::Copy => st.copy,
+            Act::Paste => st.paste,
+            Act::ZoomIn => st.zoom < ZOOMS[ZOOMS.len() - 1] - 0.01,
+            Act::ZoomOut => st.zoom > ZOOMS[0] + 0.01,
+            Act::ZoomReset => (st.zoom - 1.0).abs() > 0.001,
+            Act::Reader => st.page || st.reader,
+            Act::Mark => st.page,
+            Act::OpenLink | Act::CopyLink => st.link,
+            _ => true,
+        }
+    }
+
+    /// The editing command an entry stands for.
+    pub fn edit(self) -> Option<Edit> {
+        match self {
+            Act::Cut => Some(Edit::Cut),
+            Act::Copy => Some(Edit::Copy),
+            Act::Paste => Some(Edit::Paste),
+            Act::SelectAll => Some(Edit::SelectAll),
+            _ => None,
+        }
+    }
+}
+
+/// A row of a menu: an entry, or (`None`) a rule between groups of them.
+pub type Row = Option<Act>;
+
+pub struct Menu {
+    pub title: &'static str,
+    /// The letter that opens it with Alt.
+    pub letter: char,
+    pub rows: &'static [Row],
+}
+
+/// The menus of the bar, left to right.
+pub static BAR: [Menu; 6] = [
+    Menu { title: "File", letter: 'f', rows: &[Some(Act::NewTab), Some(Act::NewWindow), Some(Act::NewPrivate), None, Some(Act::OpenFile), None, Some(Act::CloseTab), Some(Act::Quit)] },
+    Menu { title: "Edit", letter: 'e', rows: &[Some(Act::Cut), Some(Act::Copy), Some(Act::Paste), None, Some(Act::SelectAll), None, Some(Act::Find)] },
+    Menu { title: "View", letter: 'v', rows: &[Some(Act::ZoomIn), Some(Act::ZoomOut), Some(Act::ZoomReset), None, Some(Act::Reload), Some(Act::Reader)] },
+    Menu { title: "History", letter: 's', rows: &[Some(Act::Back), Some(Act::Forward), None, Some(Act::History), Some(Act::ClearHistory)] },
+    Menu { title: "Bookmarks", letter: 'b', rows: &[Some(Act::Mark), Some(Act::Bookmarks)] },
+    Menu { title: "Help", letter: 'h', rows: &[Some(Act::Help), Some(Act::About)] },
+];
+
+/// The menu a letter pressed with Alt opens.
+pub fn lettered(key: &str) -> Option<usize> {
+    let mut cs = key.chars();
+    let c = cs.next().filter(|_| cs.next().is_none())?.to_ascii_lowercase();
+    BAR.iter().position(|m| m.letter == c)
+}
+
+/// The menu for a place on the page: the link there, getting about, and what can be done with
+/// what is selected or with the field in hand.
+pub fn context(st: &State, field: bool) -> Vec<Row> {
+    let mut rows = Vec::new();
+    if st.link {
+        rows.extend([Some(Act::OpenLink), Some(Act::CopyLink), None]);
+    }
+    rows.extend([Some(Act::Back), Some(Act::Forward), Some(Act::Reload), None]);
+    if field {
+        rows.push(Some(Act::Cut));
+    }
+    if st.copy || field {
+        rows.push(Some(Act::Copy));
+    }
+    if field {
+        rows.push(Some(Act::Paste));
+    }
+    rows.push(Some(Act::SelectAll));
+    rows
+}
+
+/// The menu for a line of text in the window's own chrome: the address, or what is looked for.
+pub fn line_context() -> Vec<Row> {
+    vec![Some(Act::Cut), Some(Act::Copy), Some(Act::Paste), None, Some(Act::SelectAll)]
+}
+
+/// The row to move to from `at` with the arrow keys: the next entry that can be chosen, round
+/// and round. `None` if there is none at all.
+pub fn step(rows: &[Row], st: &State, at: Option<usize>, back: bool) -> Option<usize> {
+    let n = rows.len();
+    let able = |i: &usize| rows[*i].is_some_and(|a| a.enabled(st));
+    match (at, back) {
+        (Some(a), false) => (1..=n).map(|k| (a + k) % n).find(able),
+        (Some(a), true) => (1..=n).map(|k| (a + n - k % n) % n).find(able),
+        (None, false) => (0..n).find(able),
+        (None, true) => (0..n).rev().find(able),
+    }
+}
+
+/// The entries that begin with a letter and can be chosen, for typing a letter in an open menu.
+pub fn beginning(rows: &[Row], st: &State, key: &str) -> Vec<usize> {
+    let mut cs = key.chars();
+    let Some(c) = cs.next().filter(|c| cs.next().is_none() && c.is_alphanumeric()) else { return Vec::new() };
+    (0..rows.len()).filter(|&i| rows[i].is_some_and(|a| a.enabled(st) && a.label(st).chars().next().is_some_and(|l| l.eq_ignore_ascii_case(&c)))).collect()
+}
+
+// Metrics, in logical pixels.
+pub const BAR_H: f32 = 26.0;
+const TITLE_PAD: f32 = 9.0;
+const BAR_LEFT: f32 = 6.0;
+const ROW_H: f32 = 28.0;
+const RULE_H: f32 = 9.0;
+const PAD: f32 = 5.0;
+const SIDE: f32 = 14.0;
+const GAP: f32 = 36.0;
+const MIN_W: f32 = 190.0;
+
+/// Where each title of the bar begins and ends, given how wide its text is at the display's scale `s`.
+pub fn titles(s: f32, mut measure: impl FnMut(&str) -> f32) -> Vec<(f32, f32)> {
+    let mut x = BAR_LEFT * s;
+    BAR.iter()
+        .map(|m| {
+            let w = measure(m.title) + 2.0 * TITLE_PAD * s;
+            x += w;
+            (x - w, x)
+        })
+        .collect()
+}
+
+/// The title of the bar at `x`.
+pub fn title_at(titles: &[(f32, f32)], x: f32) -> Option<usize> {
+    titles.iter().position(|t| x >= t.0 && x < t.1)
+}
+
+/// An open menu's place in the window.
+#[derive(Clone, PartialEq, Debug)]
+pub struct Panel {
+    pub x0: f32,
+    pub y0: f32,
+    pub x1: f32,
+    pub y1: f32,
+    /// Top and bottom of each row.
+    pub rows: Vec<(f32, f32)>,
+}
+
+impl Panel {
+    /// Lay a menu out with its corner at (`x`, `y`), moved as much as it takes to fit in a window `bounds` wide and high.
+    pub fn new(rows: &[Row], st: &State, at: (f32, f32), bounds: (f32, f32), s: f32, mut measure: impl FnMut(&str) -> f32) -> Panel {
+        let (mut label, mut keys) = (0.0f32, 0.0f32);
+        for a in rows.iter().flatten() {
+            label = label.max(measure(a.label(st)));
+            keys = keys.max(measure(a.keys()));
+        }
+        let w = (label + keys + (2.0 * SIDE + if keys > 0.0 { GAP } else { 0.0 }) * s).max(MIN_W * s);
+        let h = rows.iter().map(|r| if r.is_some() { ROW_H } else { RULE_H }).sum::<f32>() * s + 2.0 * PAD * s;
+        let x0 = at.0.min(bounds.0 - w - 2.0 * s).max(0.0).round();
+        let y0 = if at.1 + h > bounds.1 { (bounds.1 - h - 2.0 * s).max(0.0) } else { at.1 }.round();
+        let mut y = y0 + PAD * s;
+        let rows = rows
+            .iter()
+            .map(|r| {
+                let top = y;
+                y += if r.is_some() { ROW_H } else { RULE_H } * s;
+                (top, y)
+            })
+            .collect();
+        Panel { x0, y0, x1: x0 + w, y1: y0 + h, rows }
+    }
+
+    pub fn holds(&self, x: f32, y: f32) -> bool {
+        x >= self.x0 && x < self.x1 && y >= self.y0 && y < self.y1
+    }
+
+    /// The row at a point.
+    pub fn row_at(&self, x: f32, y: f32) -> Option<usize> {
+        if x < self.x0 || x >= self.x1 {
+            return None;
+        }
+        self.rows.iter().position(|r| y >= r.0 && y < r.1)
+    }
+}
+
+/// Cut, copy, paste or select all in a line of the window's own: the address, or what is looked
+/// for. Such a line is selected whole or not at all, and typing goes on at its end.
+pub fn edit_line(text: &mut String, selected: &mut bool, what: Edit, clip: &mut String) {
+    match what {
+        Edit::SelectAll => *selected = !text.is_empty(),
+        Edit::Copy | Edit::Cut => {
+            if !text.is_empty() {
+                crate::interact::copy(clip, text);
+                if what == Edit::Cut {
+                    text.clear();
+                    *selected = false;
+                }
+            }
+        }
+        Edit::Paste => {
+            let got: String = crate::interact::paste(clip).chars().filter(|c| !c.is_control()).collect();
+            if got.is_empty() {
+                return;
+            }
+            if *selected {
+                text.clear();
+            }
+            *selected = false;
+            text.push_str(got.trim());
+        }
+    }
+}

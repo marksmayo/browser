@@ -54,16 +54,16 @@ repository. It runs on Windows, macOS and Linux as a single small executable.
 
 ## Podium
 
-<p align="center"><img alt="1. Chrome, 52 gold; 2. Edge, 46 gold; 3. Opera, 45 gold; 4. Safari, 44 gold; 5. Firefox, 40 gold; 6. Swish, 39 gold" src="docs/podium.svg" width="860"></p>
+<p align="center"><img alt="1. Chrome, 53 gold; 2. Edge, 47 gold; 3. Opera, 46 gold; 4. Safari, 45 gold; 5. Firefox, 41 gold; 6. Swish, 39 gold" src="docs/podium.svg" width="860"></p>
 
 | Place | Browser | 🥇 Gold | 🥈 Silver | 🥉 Bronze | Total |
 |---:|---|---:|---:|---:|---:|
-| 1 | <img src="docs/logos/chrome.png" width="20" alt=""> Chrome | 52 | 35 | 2 | 89 |
-| 2 | <img src="docs/logos/edge.png" width="20" alt=""> Edge | 46 | 11 | 2 | 59 |
-| 3 | <img src="docs/logos/opera.png" width="20" alt=""> Opera | 45 | 3 | 1 | 49 |
-| 4 | <img src="docs/logos/safari.png" width="20" alt=""> Safari | 44 | 2 | 0 | 46 |
-| 5 | <img src="docs/logos/firefox.png" width="20" alt=""> Firefox | 40 | 11 | 35 | 86 |
-| 6 | <img src="docs/logos/ours.png" width="20" alt=""> Swish | 39 | 21 | 2 | 62 |
+| 1 | <img src="docs/logos/chrome.png" width="20" alt=""> Chrome | 53 | 35 | 2 | 90 |
+| 2 | <img src="docs/logos/edge.png" width="20" alt=""> Edge | 47 | 11 | 2 | 60 |
+| 3 | <img src="docs/logos/opera.png" width="20" alt=""> Opera | 46 | 3 | 1 | 50 |
+| 4 | <img src="docs/logos/safari.png" width="20" alt=""> Safari | 45 | 2 | 0 | 47 |
+| 5 | <img src="docs/logos/firefox.png" width="20" alt=""> Firefox | 41 | 11 | 35 | 87 |
+| 6 | <img src="docs/logos/ours.png" width="20" alt=""> Swish | 39 | 22 | 2 | 63 |
 
 Placings count the medals of every event on this page, ordered by golds, then silvers, then bronzes. Where they come from (🥇 / 🥈 / 🥉):
 
@@ -74,8 +74,8 @@ Placings count the medals of every event on this page, ordered by golds, then si
 | Footprint | 0 / 2 / 1 | 0 / 0 / 1 | 0 / 0 / 1 | 0 / 0 / 0 | 0 / 2 / 1 | 4 / 0 / 0 |
 | Popular sites | 1 / 0 / 0 | 0 / 1 / 0 | 0 / 0 / 0 | 2 / 0 / 0 | 0 / 2 / 1 | 0 / 0 / 2 |
 | Conformance | 12 / 4 / 0 | 7 / 8 / 1 | 7 / 1 / 0 | 4 / 1 / 0 | 4 / 1 / 6 | 1 / 0 / 0 |
-| Features | 39 / 2 / 0 | 39 / 2 / 0 | 38 / 2 / 0 | 38 / 1 / 0 | 36 / 5 / 0 | 6 / 21 / 0 |
-| **All events** | **52 / 35 / 2** | **46 / 11 / 2** | **45 / 3 / 1** | **44 / 2 / 0** | **40 / 11 / 35** | **39 / 21 / 2** |
+| Features | 40 / 2 / 0 | 40 / 2 / 0 | 39 / 2 / 0 | 39 / 1 / 0 | 37 / 5 / 0 | 6 / 22 / 0 |
+| **All events** | **53 / 35 / 2** | **47 / 11 / 2** | **46 / 3 / 1** | **45 / 2 / 0** | **41 / 11 / 35** | **39 / 22 / 2** |
 
 ### Measured events
 
@@ -249,6 +249,7 @@ adobe.com (HTTP 403), epicgames.com (HTTP 403), chatgpt.com (crashed), reddit.co
 | Installable web apps (PWA) |  | 🥇 | 🥈 | 🥇 | 🥇 |  | Firefox: limited on desktop; Opera: not on desktop |
 | Tracker blocking on by default | ✅ |  | ✅ | ✅ | ✅ |  | Chrome does not block trackers by default; Opera has a blocker that is off until switched on; Swish refuses requests to a built-in list of tracking hosts |
 | Reader mode | ✅ | ✅ | ✅ | ✅ | ✅ | partly | Opera: built in, but may have to be switched on under opera://flags |
+| Menus, context menu and page zoom | 🥈 | 🥇 | 🥇 | 🥇 | 🥇 | 🥇 | Swish: a menu bar worked by mouse or keyboard, a menu for the place under the other mouse button, zoom that lays the page out anew; no submenus, pages are not told of contextmenu, nothing for images or saving |
 | Keyboard shortcuts for tabs and navigation | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |  |
 | **Graphics and media** | | | | | | | |
 | PNG images | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |  |
@@ -379,9 +380,13 @@ Chrome packages (`.crx`, `.zip` or an unpacked folder) and Firefox packages (`.x
 pages its match patterns cover, with `chrome.*` / `browser.*` `storage`, `i18n` and `runtime.getURL`;
 background scripts, toolbar buttons and request blocking are still to come (see [ROADMAP.md](ROADMAP.md)).
 
+The window has a menu bar (File, Edit, View, History, Bookmarks, Help): press a title, or `Alt` or `F10` and then the arrow
+keys, `Enter` and `Esc`; `Alt` with a letter (`F`, `E`, `V`, `S`, `B`, `H`) opens one menu. Each entry names its key, and what cannot be done just now is grey. The other mouse button opens a
+menu for the place on the page (back, forward, reload, the link there, copy, and cut and paste in a field) or for the address field.
+
 In the window: `Ctrl+L` focuses the address bar, `Ctrl+T` / `Ctrl+W` open and close tabs, `Ctrl+N` opens a new window and `Ctrl+Shift+N` a private one, `Ctrl+Tab`
 switches between them, `Alt+Left` / `Alt+Right` go back and forward, `F5`
-reloads, `Ctrl+D` bookmarks the page, `Ctrl+Shift+O` and `Ctrl+H` show bookmarks and history, `F9` shows only the article of a page, `Ctrl+F` finds text in the page (`Enter` and `Shift+Enter` go from place to place), and the mouse wheel, arrow keys, `PageUp` / `PageDown`, `Home` and `End` scroll.
+reloads, `Ctrl+D` bookmarks the page, `Ctrl+Shift+O` and `Ctrl+H` show bookmarks and history, `F9` shows only the article of a page, `Ctrl+O` opens a file, `Ctrl++` / `Ctrl+-` / `Ctrl+0` (or `Ctrl` and the wheel) make the page larger, smaller or its own size (the address field says how much while it is not 100%), `Ctrl+X` / `Ctrl+C` / `Ctrl+V` / `Ctrl+A` cut, copy, paste and select all in a field of the page, the address field or the find bar, `Ctrl+F` finds text in the page (`Enter` and `Shift+Enter` go from place to place), and the mouse wheel, arrow keys, `PageUp` / `PageDown`, `Home` and `End` scroll.
 
 ## Run the comparisons yourself
 

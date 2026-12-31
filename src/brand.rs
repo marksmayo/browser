@@ -29,14 +29,18 @@ table{margin:0 auto;border-spacing:0;font-size:14px;color:#55565e;text-align:lef
 .card h2{margin:14px 0 6px;font-size:24px;letter-spacing:1px}.card p{margin:0;font-size:13px;color:#aab4c3;line-height:1.45}</style>";
 
 const KEYS: &str = "<table>\
+<tr><td><b>Alt</b> or <b>F10</b><td>Open the menus: arrows to move, <b>Enter</b> to choose, <b>Esc</b> to leave\
 <tr><td><b>Ctrl+L</b><td>Type an address or a search\
 <tr><td><b>Ctrl+T</b> / <b>Ctrl+W</b><td>Open or close a tab\
 <tr><td><b>Ctrl+N</b> / <b>Ctrl+Shift+N</b><td>Open a new window, or a private one that keeps nothing\
 <tr><td><b>Ctrl+Tab</b> / <b>Ctrl+Shift+Tab</b><td>Next or previous tab\
 <tr><td><b>Alt+Left</b> / <b>Alt+Right</b><td>Back and forward\
 <tr><td><b>F5</b><td>Reload\
+<tr><td><b>Ctrl+O</b><td>Open a file\
+<tr><td><b>Ctrl++</b> / <b>Ctrl+-</b> / <b>Ctrl+0</b><td>Make the page larger or smaller, or its own size again\
 <tr><td><b>Ctrl+F</b><td>Find in the page: <b>Enter</b> for the next place, <b>Shift+Enter</b> for the last, <b>Esc</b> to stop\
 <tr><td><b>Ctrl+A</b> / <b>Ctrl+C</b><td>Pick all the text of the page; copy what is picked\
+<tr><td><b>Ctrl+X</b> / <b>Ctrl+V</b><td>Cut from a field, or paste into it\
 <tr><td><b>Ctrl+D</b><td>Mark this page to come back to, or take the mark off\
 <tr><td><b>Ctrl+Shift+O</b> / <b>Ctrl+H</b><td>Bookmarks; history (<b>Ctrl+Shift+Delete</b> forgets it)\
 <tr><td><b>F9</b><td>Show only the article of the page, or the whole page again\
@@ -65,5 +69,20 @@ pub fn help_page() -> String {
         card(GLISS, "Gliss", "The engine: parses, styles, lays out and paints pages"),
         card(BRIO, "Brio", "The JavaScript engine: compiles scripts to bytecode and runs them"),
         env!("CARGO_PKG_VERSION")
+    )
+}
+
+/// The `about:swish` page: what this is, and which one.
+pub fn about_page() -> String {
+    format!(
+        "<!DOCTYPE html><title>About Swish</title>{LOOK}<div style='padding-top:9vh'><img src='{}' width=132 height=132 alt=''><h1>Swish</h1>\
+         <p class=by>A small, fast web browser, written from scratch in Rust.</p>\
+         <p>Version {}</p>\
+         <p class=with style='margin-top:26px'><img src='{}' width=30 height=30 alt=''>Gliss, the engine<img src='{}' width=30 height=30 alt=''>Brio, the JavaScript engine</p>\
+         <p class=with><a href='about:help'>Help and keyboard shortcuts</a> &middot; <a href='about:extensions'>Extensions</a> &middot; <a href='https://github.com/marksmayo/browser'>Source and roadmap</a></p></div>",
+        src(SWISH),
+        env!("CARGO_PKG_VERSION"),
+        src(GLISS),
+        src(BRIO)
     )
 }

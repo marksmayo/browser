@@ -169,13 +169,28 @@ password-manager content script) plus per-API unit tests.
 - Device APIs (WebUSB, Web Serial, Web Bluetooth): last, and only behind a permission prompt.
 
 ## 4. Browser features
-- Done: pages drawn at the display's scale, page zoom (Ctrl and +, -, 0 or the wheel).
+- Done: pages drawn at the display's scale, page zoom (Ctrl and +, -, 0 or the wheel; `--zoom`; the
+  address field shows the percentage, and a press on it goes back to 100%).
+- Done: a menu bar drawn by the window itself (`src/menu.rs` holds what is in it, `src/shell.rs`
+  draws and answers it): File, Edit, View, History, Bookmarks, Help, by mouse or keyboard (`Alt`,
+  `F10`, `Alt` and a letter, arrows, `Enter`, `Esc`), each entry with its key, greyed when it cannot
+  be chosen; entries and keys end in the same function. Cut, copy, paste and select all act on what
+  has the focus: a field of the page, the text picked out of it, the address field or the find bar.
+  Open file asks with the system's file chooser, by way of a helper program (PowerShell, `zenity` or
+  `kdialog`, `osascript`), there being no toolkit to ask with.
+  Left: the address field and the find bar are still edited only at their end (no caret, no partial
+  selection); submenus, a recently-closed list and the bookmarks themselves in the menus; undo and
+  redo entries; menus are not read out to screen readers.
+- Done: a menu for the place under the other mouse button: back, forward, reload, select all, copy
+  when something is selected, cut and paste in a field, open or copy the link there; and one for
+  the address field. Left: scripts are not sent `contextmenu` (so pages cannot replace it); nothing
+  for images, frames or saving; no key for it.
 - Done: bookmarks (`Ctrl+D` or the ribbon in the address field; `about:bookmarks`) and a history that
   is kept (`about:history`, `Ctrl+H`; `Ctrl+Shift+Delete` forgets it), both in `places.json` in the
   profile; a typed address is finished with the place gone to most that begins so.
   Left: folders and a bar for bookmarks, searching the history, importing from other browsers.
 - Session restore, downloads list, settings page.
-- Context menus, drag and drop of tabs, pinned tabs, tab search, full screen, print to PDF.
+- Drag and drop of tabs, pinned tabs, tab search, full screen, print to PDF.
 - Done: private windows (`Ctrl+Shift+N` or `--private`: a browser of its own whose cookies, storage,
   databases and cache stay in memory and go when it closes) and new windows (`Ctrl+N`).
   Left: profiles; password store; sync across devices.

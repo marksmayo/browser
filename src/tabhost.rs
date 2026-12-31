@@ -41,6 +41,10 @@ pub enum Cmd {
     Find { text: String, step: i32 },
     /// Show only the article of the page, set to be read. `id` is handed back with `Note::Loaded`.
     Reader { id: u64 },
+    /// Cut, copy, paste or select all, in whatever of the page has the focus: an entry of the Edit menu.
+    Edit(crate::interact::Edit),
+    /// The other button went down at a point of the document: what is there, for the menu that opens?
+    Spot(f32, f32),
 }
 
 pub enum Note {
@@ -66,6 +70,8 @@ pub enum Note {
     Found(usize, usize),
     /// The page now shows only its article; or, with false, it has none to show.
     Reader(bool),
+    /// What is at the place asked about with `Cmd::Spot`.
+    Spot(crate::interact::Spot),
 }
 
 /// The page as painted for one view of it.
@@ -80,6 +86,8 @@ pub struct Frame {
     pub height: f32,
     pub title: String,
     pub url: Url,
+    /// What the page has for the Edit menu to act on.
+    pub editable: crate::interact::Editable,
 }
 
 /// The window's end of a tab's page thread. Dropping it ends the thread.
@@ -197,7 +205,7 @@ impl<W: Fn()> Host<W> {
         };
         page.paint(&mut canvas, &mut self.fonts, 0.0, scroll);
         self.stale = false;
-        let frame = Frame { w: canvas.w, h: canvas.h, px: canvas.px, scale: canvas.scale, scroll, height: page.height, title: page.title.clone(), url: page.url.clone() };
+        let frame = Frame { w: canvas.w, h: canvas.h, px: canvas.px, scale: canvas.scale, scroll, height: page.height, title: page.title.clone(), url: page.url.clone(), editable: page.editable() };
         self.tell(Note::Frame(frame));
     }
 }
@@ -282,6 +290,16 @@ fn run(cmds: Receiver<Cmd>, notes: Sender<Note>, wake: impl Fn()) {
                         }
                         None => host.tell(Note::Reader(false)),
                     }
+                }
+                Cmd::Edit(what) => {
+                    host.act(|p, net, fonts| {
+                        p.sync(net, fonts);
+                        p.command(net, fonts, what)
+                    });
+                }
+                Cmd::Spot(x, y) => {
+                    let spot = host.act(|p, net, fonts| p.spot(net, fonts, x, y)).unwrap_or_default();
+                    host.tell(Note::Spot(spot));
                 }
                 Cmd::Find { text, step } => {
                     if let Some((at, of, scroll)) = host.act(|p, net, fonts| p.seek(net, fonts, &text, step)) {
