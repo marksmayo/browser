@@ -14,6 +14,9 @@
   let cspOn = false, cspDue = false;
   // The document an element's policy is that of: 0 is the page, else the document of a frame.
   const cspDoc = (el) => (el && frameDocs.size && el.ownerDocument && frameDocs.has(el.ownerDocument[ID]) ? el.ownerDocument[ID] : 0);
+  // The document whose script is asking for something over the network, while it asks: a frame's, or none for the page's.
+  let cspFrom;
+  function asking(doc, f) { const was = cspFrom; cspFrom = { ownerDocument: doc }; try { return f(); } finally { cspFrom = was; } }
   function cspAsk(kind, what, nonce, byScript, el) {
     if (!cspOn) return true;
     const ok = N.csp(kind, String(what), nonce === null || nonce === undefined ? null : String(nonce), byScript ? 1 : 0, cspDoc(el));
@@ -2528,8 +2531,8 @@
       },
       scrollTo() {}, scrollBy() {}, scroll() {},
       getSelection() { return doc.getSelection(); },
-      fetch: (input, init) => g.fetch(typeof input === 'string' || input instanceof URL ? at(input) : input, init),
-      XMLHttpRequest: class XMLHttpRequest extends g.XMLHttpRequest { open(method, url, ...rest) { super.open(method, at(url), ...rest); } },
+      fetch: (input, init) => asking(doc, () => g.fetch(typeof input === 'string' || input instanceof URL ? at(input) : input, init)),
+      XMLHttpRequest: class XMLHttpRequest extends g.XMLHttpRequest { open(method, url, ...rest) { super.open(method, at(url), ...rest); } send(body) { return asking(doc, () => super.send(body)); } },
       Request: class Request extends g.Request { constructor(input, init) { super(typeof input === 'string' || input instanceof URL ? at(input) : input, init); } },
       Image: function Image(w, h) { const i = doc.createElement('img'); if (w !== undefined) i.width = w; if (h !== undefined) i.height = h; return i; },
       onload: null, onmessage: null, onhashchange: null, onpopstate: null, onerror: null, onresize: null,
@@ -3816,6 +3819,7 @@
   function transfer(url, method, headers, body, mode, credentials) {
     const blob = blobAt(url);
     if (blob) return method === 'GET' ? { status: 200, type: blob.type, bytes: blob._bytes, url, headers: [['content-type', blob.type], ['content-length', String(blob.size)]] } : null;
+    if (cspOn && mode !== 'script' && !cspAsk('connect', url, null, false, cspFrom)) return null;
     return answer(N.fetch(url, method, body ? toByteString(body) : null, JSON.stringify(headers), true, mode, credentials));
   }
   function answer(r) {
@@ -3828,7 +3832,7 @@
   // The same without waiting for it: `then` gets the answer. Answers a function that calls it off.
   function transferLater(url, method, headers, body, mode, credentials, then) {
     if (/^blob:/i.test(url)) { const t = addTimer(() => then(transfer(url, method, headers, body, mode, credentials)), 0, [], false); return () => clearTimer(t); }
-    if (cspOn && mode !== 'script' && !cspAsk('connect', url)) { addTimer(() => then(null), 0, [], false); return () => {}; }
+    if (cspOn && mode !== 'script' && !cspAsk('connect', url, null, false, cspFrom)) { addTimer(() => then(null), 0, [], false); return () => {}; }
     const id = N.send(url, method, body ? toByteString(body) : null, JSON.stringify(headers), mode, credentials);
     if (!id) { addTimer(() => then(null), 0, [], false); return () => {}; }
     requests.set(id, (r) => then(answer(r)));
@@ -4019,7 +4023,9 @@
       else if (!none) enc = encodeBody(body);
       const headers = this._req.slice();
       if (enc[1] && !headers.some((h) => lower(h[0]) === 'content-type')) headers.push(['Content-Type', enc[1]]);
-      const run = () => {
+      // The document that sent it is the one whose policy it is held to, when it goes later too.
+      const from = cspFrom, go = () => { const was = cspFrom; cspFrom = from; try { run0(); } finally { cspFrom = was; } };
+      const run0 = () => {
         this._fire('loadstart');
         if (enc[0]) { for (const t of ['loadstart', 'progress', 'load', 'loadend']) dispatch(this._upload, new ProgressEvent(t, { lengthComputable: true, loaded: enc[0].length, total: enc[0].length })); }
         if (this._async) this._stop = transferLater(this._url, this._method, headers, enc[0], 'cors', this.withCredentials ? 'include' : 'same-origin', done); else done(transfer(this._url, this._method, headers, enc[0], 'cors', this.withCredentials ? 'include' : 'same-origin'));
@@ -4034,14 +4040,14 @@
         this._fire('load'); this._fire('loadend');
       };
       if (this._async) {
-        def(this, '_job', addTimer(run, 0, [], false));
+        def(this, '_job', addTimer(go, 0, [], false));
         if (+this.timeout > 0) this._timer = addTimer(() => {
           this._timer = 0;
           if (!this._sent) return;
           if (this._stop) this._stop();
           this._state(4); def(this, '_sent', false); this._fire('timeout'); this._fire('loadend');
         }, +this.timeout, [], false);
-      } else run();
+      } else go();
     }
   }
   handlerProp(XMLHttpRequestEventTarget, ['loadstart', 'progress', 'abort', 'error', 'load', 'timeout', 'loadend']);
