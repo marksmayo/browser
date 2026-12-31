@@ -761,4 +761,15 @@ mod tests {
         // Nothing else speaks for it: without the directive a <base> is free.
         assert_eq!(page("default-src 'none'"), ("https://elsewhere.test/dir/".to_string(), Vec::new()));
     }
+    #[test]
+    fn what_a_trusted_script_writes_into_the_page_is_not_trusted_for_it() {
+        // 'strict-dynamic' trusts the scripts a trusted script makes, not markup it writes: that is read as the page's own is.
+        let html = "<!DOCTYPE html>\n<meta http-equiv=\"Content-Security-Policy\" content=\"script-src 'nonce-abc' 'strict-dynamic'\">\n<body>\n<script nonce=abc>\n\
+            document.write(\"<script>document.body.setAttribute('written', 'ran')<\\/script>\");\n\
+            document.write(\"<script nonce=abc>document.body.setAttribute('written-with-nonce', 'ran')<\\/script>\");\n\
+            const s = document.createElement('script'); s.textContent = \"document.body.setAttribute('made', 'ran')\"; document.body.appendChild(s);\n</script>";
+        let got = noted(html);
+        assert_eq!(got("written"), None, "markup written by a trusted script ran without a nonce");
+        assert_eq!((got("written-with-nonce").as_deref(), got("made").as_deref()), (Some("ran"), Some("ran")));
+    }
 }

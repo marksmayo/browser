@@ -381,7 +381,9 @@
     const src = el.getAttribute('src');
     if (cspOn) {
       const nonce = el.getAttribute('nonce');
-      if (src === null ? !cspAsk('script-inline', el.textContent, nonce, true, el) : !cspAsk('script-url', N.resolve(src, el[ID]), nonce, true, el)) {
+      // What a script wrote into the page as markup is the page's own markup, and not vouched for by the script.
+      const by = !el._written;
+      if (src === null ? !cspAsk('script-inline', el.textContent, nonce, by, el) : !cspAsk('script-url', N.resolve(src, el[ID]), nonce, by, el)) {
         if (src !== null) addTimer(() => dispatch(el, new Event('error')), 0, [], false);
         return;
       }
@@ -2798,6 +2800,7 @@
         return;
       }
       const frag = wrap(N.parse(parts.join('')));
+      if (cspOn) for (const id of N.query(frag[ID], 'script', false) || []) def(wrap(id), '_written', true);
       // While the page's own scripts run, written markup lands where the parser was: after the script.
       const s = booted ? null : currentScript;
       if (s && s.parentNode) {
