@@ -1,0 +1,125 @@
+<!DOCTYPE html>
+<meta charset="utf-8">
+<title>What scripts ask of the DOM</title>
+<style>
+  li { margin-left: 4px; color: #123 }
+  li.odd { color: rgb(200, 0, 0) }
+  li.on { font-weight: bold }
+  #list { width: 400px; padding-left: 40px }
+</style>
+<body>
+<ul id="list"></ul>
+<div id="host"></div>
+<script>
+// The page that `benches/parts.rs` asks things of. Each piece of work leaves the document as it found
+// it and says what it counted; the counts are the ones other browsers give (open this file with
+// #check at the end of its address and they are put in the title).
+var list = document.getElementById('list'), host = document.getElementById('host');
+for (let i = 0; i < 500; i++) {
+  const li = document.createElement('li');
+  li.id = 'i' + i;
+  li.className = i % 2 ? 'odd' : 'even';
+  li.dataset.k = i % 10;
+  li.innerHTML = '<span>item ' + i + '</span> <b>' + i + '</b>';
+  list.appendChild(li);
+}
+
+var work = {
+  // Elements made, given attributes and text, put in the page and taken out again.
+  build() {
+    const f = document.createDocumentFragment();
+    for (let i = 0; i < 1500; i++) {
+      const d = document.createElement('div');
+      d.className = 'made n' + (i % 7);
+      d.setAttribute('data-i', i);
+      d.textContent = 'made ' + i;
+      f.appendChild(d);
+    }
+    host.appendChild(f);
+    const n = host.childNodes.length + host.lastChild.dataset.i.length;
+    host.replaceChildren();
+    return n;
+  },
+  // The page searched by selectors of several kinds.
+  query() {
+    let n = 0;
+    for (let i = 0; i < 20; i++) {
+      n += document.querySelectorAll('li.odd > span').length;
+      n += document.querySelectorAll('#list li:nth-child(3n+1)').length;
+      n += document.querySelectorAll('[data-k="5"], .even b').length;
+      n += document.getElementsByClassName('odd').length;
+      n += document.querySelector('#list li:last-child span') ? 1 : 0;
+      n += document.getElementById('i250').closest('ul').matches('#list') ? 1 : 0;
+    }
+    return n;
+  },
+  // Markup read into elements and written out again.
+  markup() {
+    let n = 0;
+    const row = '<tr><td class=a>one &amp; two</td><td><a href="/x?y=1&amp;z=2">link <b>bold</b></a></td></tr>';
+    for (let i = 0; i < 20; i++) {
+      host.innerHTML = '<table>' + row.repeat(60) + '</table>';
+      n += host.innerHTML.length + host.querySelectorAll('td').length + host.firstChild.rows.length;
+    }
+    host.replaceChildren();
+    return n;
+  },
+  // What the styles of elements come to.
+  styles() {
+    let n = 0;
+    const all = document.querySelectorAll('#list li');
+    for (let i = 0; i < all.length; i += 2) {
+      const s = getComputedStyle(all[i]);
+      n += s.color.length + s.display.length + parseFloat(s.marginLeft) + s.getPropertyValue('font-weight').length;
+    }
+    return n;
+  },
+  // Where elements are, which needs the page laid out after each change.
+  measure() {
+    let n = 0;
+    const all = document.querySelectorAll('#list li');
+    for (let i = 0; i < 12; i++) {
+      list.style.width = 300 + i * 20 + 'px';
+      n += all[i * 40].getBoundingClientRect().width + list.offsetWidth + all[i * 40].offsetLeft;
+    }
+    list.style.width = '';
+    return n;
+  },
+  // Classes and attributes changed on many elements.
+  classes() {
+    let n = 0;
+    const all = document.querySelectorAll('#list li');
+    for (let round = 0; round < 6; round++) {
+      for (const li of all) {
+        li.classList.toggle('on');
+        li.dataset.round = round;
+        n += li.classList.contains('on') ? 1 : 0;
+      }
+    }
+    for (const li of all) li.removeAttribute('data-round');
+    return n;
+  },
+  // Events sent through the tree to those that listen at several depths.
+  events() {
+    let n = 0;
+    const count = (e) => { n += e.detail % 2; };
+    const deep = document.getElementById('i250').firstChild;
+    const path = [deep, deep.parentNode, list, document.body, document];
+    for (const p of path) p.addEventListener('ping', count);
+    document.body.addEventListener('ping', count, true);
+    for (let i = 0; i < 300; i++) deep.dispatchEvent(new CustomEvent('ping', { bubbles: true, detail: i }));
+    for (const p of path) p.removeEventListener('ping', count);
+    document.body.removeEventListener('ping', count, true);
+    return n;
+  },
+  // Text read from the tree, and the tree walked node by node.
+  walk() {
+    let n = list.textContent.length;
+    const w = document.createTreeWalker(list, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT);
+    while (w.nextNode()) n++;
+    for (let e = list.firstElementChild; e; e = e.nextElementSibling) n += e.children.length + (e.previousSibling ? 1 : 0);
+    return n;
+  },
+};
+if (location.hash === '#check') document.title = Object.keys(work).map((k) => k + '=' + work[k]()).join(' ');
+</script>

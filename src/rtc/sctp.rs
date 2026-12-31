@@ -36,6 +36,8 @@ const AHEAD: usize = 8192;
 /// How much the application may have waiting to go out.
 pub const BACKLOG: usize = 32 << 20;
 const STREAMS: u16 = 65535;
+/// The cause of an ABORT that says the application wanted it (RFC 9260, 3.3.10.12).
+const USER_ABORT: u16 = 12;
 const RTO_FIRST: Duration = Duration::from_millis(600);
 const RTO_LEAST: Duration = Duration::from_millis(200);
 const RTO_MOST: Duration = Duration::from_secs(8);
@@ -80,8 +82,8 @@ pub enum Event {
     ResetDone(Vec<u16>),
     /// This much of what the application queued on a stream has gone out for the first time.
     Sent { stream: u16, bytes: usize },
-    /// It is over; with an error or not.
-    Closed(bool),
+    /// It is over; with an error or not, and the reason the other side gave for ending it at once.
+    Closed(bool, Option<u16>),
 }
 
 /// How hard to try (RFC 3758): forever, a number of times again, or for some time.
@@ -126,6 +128,11 @@ struct Piece {
     ssn: u16,
     ppid: u32,
     data: Vec<u8>,
+}
+
+/// What keeping a piece of so many bytes costs, so that a great many tiny ones are not free.
+fn cost(bytes: usize) -> usize {
+    bytes + 512
 }
 
 #[derive(Default)]
@@ -177,6 +184,8 @@ pub struct Association {
     sack: bool,
     streams: HashMap<u16, Inbound>,
     held: usize,
+    /// Handed over, but not read by the page yet: the other side is slowed down by this too.
+    unread: usize,
     // Resets.
     my_request: u32,
     peer_request: u32,
@@ -273,6 +282,7 @@ impl Association {
             sack: false,
             streams: HashMap::new(),
             held: 0,
+            unread: 0,
             my_request: first,
             peer_request: 0,
             last_result: 0,
@@ -329,10 +339,10 @@ impl Association {
         self.t1 = Some(now + self.rto);
     }
 
-    fn over(&mut self, error: bool) {
+    fn over(&mut self, error: bool, cause: Option<u16>) {
         if self.state != State::Closed {
             self.state = State::Closed;
-            self.events.push_back(Event::Closed(error));
+            self.events.push_back(Event::Closed(error, cause));
         }
         self.queue.clear();
         self.sent.clear();
@@ -346,10 +356,10 @@ impl Association {
     /// End it at once, telling the other side.
     pub fn close(&mut self) {
         if !matches!(self.state, State::New | State::Closed) && self.peer_tag != 0 {
-            let p = self.packet(self.peer_tag, &chunk(ABORT, 0, &[]));
+            let p = self.packet(self.peer_tag, &chunk(ABORT, 0, &param(USER_ABORT, &[])));
             self.out.push(p);
         }
-        self.over(false);
+        self.over(false, None);
     }
 
     /// End it once everything sent has arrived.
@@ -395,7 +405,7 @@ impl Association {
             State::CookieWait | State::CookieEchoed | State::ShutdownSent | State::ShutdownAckSent if self.t1.is_some_and(|t| t <= now) => {
                 self.tries += 1;
                 if self.tries > GIVE_UP {
-                    return self.over(true);
+                    return self.over(true, None);
                 }
                 self.rto = (self.rto * 2).min(RTO_MOST);
                 self.t1 = Some(now + self.rto);
@@ -416,7 +426,7 @@ impl Association {
             // Nothing came back in time: slow right down, and send again what is out.
             self.tries += 1;
             if self.tries > GIVE_UP {
-                return self.over(true);
+                return self.over(true, None);
             }
             self.ssthresh = (self.cwnd / 2).max(4 * PACKET);
             self.cwnd = PACKET;
@@ -485,7 +495,7 @@ impl Association {
         let mut chunks: Vec<Vec<u8>> = std::mem::take(&mut self.control);
         if self.sack {
             self.sack = false;
-            let room = ROOM.saturating_sub(self.held) as u32;
+            let room = ROOM.saturating_sub(self.held + self.unread) as u32;
             let mut body = (self.cum as u32).to_be_bytes().to_vec();
             body.extend_from_slice(&room.to_be_bytes());
             let mut gaps = Vec::new();
@@ -674,7 +684,7 @@ impl Association {
                 SACK => self.acked(body, now),
                 HEARTBEAT => self.control.push(chunk(HEARTBEAT_ACK, 0, body)),
                 HEARTBEAT_ACK => {}
-                ABORT => return self.over(true),
+                ABORT => return self.over(true, pieces(body, true).first().map(|c| c.0)),
                 SHUTDOWN => {
                     if matches!(self.state, State::Established | State::ShutdownSent) {
                         self.acked_upto(be32(body, 0).unwrap_or(self.next_tsn.wrapping_sub(1)), now);
@@ -689,10 +699,10 @@ impl Association {
                     if matches!(self.state, State::ShutdownSent | State::ShutdownAckSent) {
                         let p = self.packet(self.peer_tag, &chunk(SHUTDOWN_COMPLETE, 0, &[]));
                         self.out.push(p);
-                        return self.over(false);
+                        return self.over(false, None);
                     }
                 }
-                SHUTDOWN_COMPLETE if self.state == State::ShutdownAckSent => return self.over(false),
+                SHUTDOWN_COMPLETE if self.state == State::ShutdownAckSent => return self.over(false, None),
                 RECONFIG => self.reconfigure(body, now),
                 FORWARD_TSN => self.forwarded(body),
                 // What is not known is skipped, or ends the reading of the packet, as its number says.
@@ -762,7 +772,8 @@ impl Association {
         }
         let i = ahead as usize - 1;
         // Too far ahead, or no room for it: as if it never came. The next in order is always taken.
-        if i >= AHEAD || (i > 0 && self.held + data.len() > ROOM) {
+        // Unless the page is far behind with reading: then all has to wait.
+        if i >= AHEAD || (i > 0 && self.held + self.unread + cost(data.len()) > ROOM) || self.unread > 2 * ROOM {
             return;
         }
         if self.seen.len() <= i {
@@ -778,7 +789,7 @@ impl Association {
             self.seen.pop_front();
             self.cum += 1;
         }
-        self.held += data.len();
+        self.held += cost(data.len());
         if self.held > ROOM + self.max_message + PACKET {
             self.close();
             return;
@@ -806,7 +817,7 @@ impl Association {
             if (ssn.wrapping_sub(s.next_ssn) as i16) < 0 {
                 // A number that has been and gone: nobody is waiting for it.
                 for at in from..=to {
-                    self.held = self.held.saturating_sub(s.pieces.remove(&at).map_or(0, |p| p.data.len()));
+                    self.held = self.held.saturating_sub(s.pieces.remove(&at).map_or(0, |p| cost(p.data.len())));
                 }
                 return;
             }
@@ -835,7 +846,7 @@ impl Association {
         let mut ppid = 0;
         for at in from..=to {
             if let Some(p) = s.pieces.remove(&at) {
-                self.held = self.held.saturating_sub(p.data.len());
+                self.held = self.held.saturating_sub(cost(p.data.len()));
                 ppid = p.ppid;
                 if data.len() + p.data.len() <= self.max_message {
                     data.extend_from_slice(&p.data);
@@ -845,7 +856,19 @@ impl Association {
                 }
             }
         }
+        self.unread += data.len();
         self.events.push_back(Event::Message { stream, ppid, data });
+    }
+
+    /// So much of what was handed over has been read.
+    pub fn read(&mut self, bytes: usize, now: Instant) {
+        let full = self.held + self.unread > ROOM / 2;
+        self.unread = self.unread.saturating_sub(bytes);
+        if full && self.held + self.unread <= ROOM / 2 && self.state == State::Established {
+            // There is room again, and the other side may be waiting to hear it.
+            self.sack = true;
+            self.flush(now);
+        }
     }
 
     /// The other side gave up on everything up to a number: nothing before it is waited for.
@@ -887,7 +910,7 @@ impl Association {
             }
             for at in gone {
                 if let Some(p) = s.pieces.remove(&at) {
-                    self.held = self.held.saturating_sub(p.data.len());
+                    self.held = self.held.saturating_sub(cost(p.data.len()));
                 }
             }
             s.ready.retain(|ssn, _| (ssn.wrapping_sub(next) as i16) >= 0);
@@ -990,6 +1013,10 @@ impl Association {
             self.t3 = None;
         }
         self.peer_room = room as usize;
+        if self.peer_room < PIECE {
+            // It is there, and has no room: that is not a failure to answer.
+            self.tries = 0;
+        }
         if self.sent.is_empty() {
             self.t3 = None;
             self.flight = 0;
@@ -1026,7 +1053,7 @@ impl Association {
                             let which: Vec<u16> = if streams.is_empty() { self.streams.keys().copied().collect() } else { streams };
                             for id in &which {
                                 if let Some(s) = self.streams.remove(id) {
-                                    self.held = self.held.saturating_sub(s.pieces.values().map(|p| p.data.len()).sum());
+                                    self.held = self.held.saturating_sub(s.pieces.values().map(|p| cost(p.data.len())).sum());
                                 }
                             }
                             self.events.push_back(Event::Reset(which));
@@ -1321,11 +1348,11 @@ mod tests {
         net.run(&mut a, &mut b, &mut now, 200);
         assert_eq!(messages(&mut b).len(), 1);
         assert_eq!((a.state(), b.state()), (State::Closed, State::Closed));
-        assert_eq!(b.events.pop_front(), Some(Event::Closed(false)));
+        assert_eq!(b.events.pop_front(), Some(Event::Closed(false, None)));
         let (mut a, mut b, mut now) = pair(&mut net);
         a.close();
         net.run(&mut a, &mut b, &mut now, 20);
-        assert_eq!(b.events.pop_front(), Some(Event::Closed(true)));
+        assert_eq!(b.events.pop_front(), Some(Event::Closed(true, Some(USER_ABORT))));
         // Nobody there: it gives up.
         let mut alone = Association::new(5000, 5000, 1000, now);
         alone.start(now);
@@ -1335,6 +1362,70 @@ mod tests {
         }
         assert_eq!(alone.state(), State::Closed);
         assert!(alone.out.len() <= GIVE_UP as usize + 1);
+    }
+
+    #[test]
+    fn a_page_that_does_not_read_holds_the_other_side_back() {
+        let mut net = Net { seed: 11, loss: 0, shuffle: false };
+        let (mut a, mut b, mut now) = pair(&mut net);
+        let mut want = 0;
+        for i in 0..40u8 {
+            assert!(a.send(1, 53, body(100_000, i), Effort::default(), now));
+            want += 100_000;
+        }
+        // For minutes, nobody reads: what is handed over stays within bounds, and nobody gives up.
+        net.run(&mut a, &mut b, &mut now, 2000);
+        assert!(b.unread <= 3 * ROOM && a.queued() > 0, "{} {}", b.unread, a.queued());
+        assert_eq!((a.state(), b.state()), (State::Established, State::Established));
+        // Then it is read, and the rest comes.
+        let mut got = 0;
+        for _ in 0..400 {
+            let n: usize = messages(&mut b).iter().map(|m| m.2.len()).sum();
+            got += n;
+            b.read(n, now);
+            net.run(&mut a, &mut b, &mut now, 20);
+        }
+        assert_eq!((got, a.queued(), b.held, b.unread), (want, 0, 0, 0));
+    }
+
+    /// Real packets with bytes changed, cut off or doubled (and the checksum made right again).
+    #[test]
+    fn damaged_packets_never_panic() {
+        let mut net = Net { seed: 12, loss: 0, shuffle: false };
+        for round in 0..60u64 {
+            let (mut a, mut b, mut now) = pair(&mut net);
+            for i in 0..6u8 {
+                a.send(i as u16, 53, body(3000, i), Effort { unordered: i % 2 == 0, retransmits: (i % 3 == 0).then_some(0), lifetime: None }, now);
+            }
+            a.reset(1, now);
+            b.send(1, 53, body(5000, 3), Effort::default(), now);
+            for _ in 0..12 {
+                for (from_a, p) in std::mem::take(&mut a.out).into_iter().map(|p| (true, p)).chain(std::mem::take(&mut b.out).into_iter().map(|p| (false, p))).collect::<Vec<_>>() {
+                    let mut bad = p.clone();
+                    for _ in 0..1 + net.roll() % 4 {
+                        let at = 12 + net.roll() as usize % (bad.len() - 12);
+                        match net.roll() % 4 {
+                            0 => bad[at] = net.roll() as u8,
+                            1 => bad[at] = [0, 0xff, 0x7f, 0x80][net.roll() as usize % 4],
+                            2 if at > 16 => bad.truncate(at),
+                            _ => bad.extend_from_within(at..),
+                        }
+                    }
+                    bad[8..12].fill(0);
+                    let sum = crc32c(&bad).to_le_bytes();
+                    bad[8..12].copy_from_slice(&sum);
+                    let to = if from_a { &mut b } else { &mut a };
+                    to.handle(&bad, now);
+                    if round % 2 == 0 {
+                        to.handle(&p, now);
+                    }
+                }
+                now += Duration::from_millis(300);
+                a.tick(now);
+                b.tick(now);
+                assert!(a.held <= ROOM + 262_144 + 2 * PACKET && b.held <= ROOM + 262_144 + 2 * PACKET);
+            }
+        }
     }
 
     #[test]
@@ -1372,6 +1463,7 @@ mod tests {
             d.extend_from_slice(&[0x61; 1100]);
             b.handle(&good(&b, &chunk(DATA, 0, &d)), now);
             tsn = tsn.wrapping_add(1);
+            b.read(usize::MAX, now);
             assert!(b.held <= ROOM + 262_144 + 2 * PACKET);
         }
         assert_eq!(b.state(), State::Closed);
@@ -1385,6 +1477,7 @@ mod tests {
             d.extend_from_slice(&[0, 0, 0, 0, 0, 51]);
             d.extend_from_slice(&[0x62; 1100]);
             b.handle(&a.packet(b.my_tag, &chunk(DATA, 3, &d)), now);
+            b.read(usize::MAX, now);
             assert!(b.held <= ROOM && b.seen.len() <= AHEAD);
         }
         b.out.clear();
@@ -1393,6 +1486,17 @@ mod tests {
         f.extend_from_slice(&[0, 5, 0, 9]);
         b.handle(&a.packet(b.my_tag, &chunk(FORWARD_TSN, 0, &f)), now);
         assert_eq!(b.held, 0);
+        // Tiny pieces of a message that never ends cost more than their bytes, and end sooner for it.
+        let (a, mut b, _) = pair(&mut net);
+        let first = (b.cum as u32).wrapping_add(1);
+        let mut n = 0u32;
+        while b.state() == State::Established {
+            let mut d = first.wrapping_add(n).to_be_bytes().to_vec();
+            d.extend_from_slice(&[0, 1, 0, 0, 0, 0, 0, 51, 0x61]);
+            b.handle(&a.packet(b.my_tag, &chunk(DATA, if n == 0 { 2 } else { 0 }, &d)), now);
+            n += 1;
+            assert!(n < 3000);
+        }
         // A cookie that we did not make is not taken.
         let mut c = Association::new(5000, 5000, 1000, now);
         c.handle(&a.packet(c.my_tag, &chunk(COOKIE_ECHO, 0, &[9; 54])), now);

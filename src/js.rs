@@ -19,7 +19,10 @@ use std::time::Instant;
 use url::Url;
 
 /// What makes up the platform, in order.
-const PRELUDE: [(&str, &str); 5] = [("dom.js", include_str!("dom.js")), ("streams.js", include_str!("streams.js")), ("workers.js", include_str!("workers.js")), ("webrtc.js", include_str!("webrtc-lazy.js")), ("idb.js", include_str!("idb.js"))];
+const PRELUDE: [(&str, &str); 7] = [("dom.js", include_str!("dom.js")), ("streams.js", include_str!("streams.js")), ("workers.js", include_str!("workers.js")), ("xml.js", include_str!("xml.js")), ("webrtc.js", include_str!("webrtc-lazy.js")), ("idb.js", include_str!("idb.js")), ("later.js", include_str!("later.js"))];
+
+#[path = "xmljs.rs"]
+mod xmljs;
 
 thread_local! {
     /// An engine that is ready for the next page.
@@ -66,6 +69,8 @@ struct Host {
     scoped: crate::map::HashSet<NodeId>,
     /// The pictures of the page, for the sizes they give their boxes.
     images: Rc<HashMap<NodeId, Rc<crate::layout::Image>>>,
+    /// How many pictures had come in when documents were last laid out.
+    came: usize,
     /// The room that frames have for their documents, as last laid out.
     sizes: HashMap<NodeId, (f32, f32)>,
     /// Something changed in the page itself, not only in its frames.
@@ -80,6 +85,10 @@ struct Host {
     keeps: Vec<(Url, String)>,
     /// Where a script asked the window to scroll.
     scroll_to: Option<f32>,
+    /// How far the window is scrolled.
+    window: f32,
+    /// The elements that scripts scrolled.
+    parts: Vec<NodeId>,
     /// The document's new address after history.pushState or a fragment change.
     url_change: Option<Url>,
     /// A move through the window's history that a script asked for.
@@ -311,7 +320,7 @@ impl Host {
         let attr = |h: &Host, name: &str| h.dom.element(frame).and_then(|e| e.attr(name)).and_then(|v| v.trim().trim_end_matches("px").parse::<f32>().ok());
         let (aw, ah) = (attr(self, "width").unwrap_or(300.0), attr(self, "height").unwrap_or(150.0));
         let dim = |s: Size, auto: f32, of: f32| match s {
-            Size::Auto => auto,
+            Size::Auto | Size::Min | Size::Max | Size::Fit | Size::Content => auto,
             Size::Px(v) => v,
             Size::Pct(p) => of * p / 100.0,
             Size::Calc(v, p) => v + of * p / 100.0,
@@ -331,7 +340,7 @@ impl Host {
         match self.style_of(frame) {
             Some(st) => {
                 let dim = |s: Size, auto: f32, of: f32| match s {
-                    Size::Auto => auto,
+                    Size::Auto | Size::Min | Size::Max | Size::Fit | Size::Content => auto,
                     Size::Px(v) => v,
                     Size::Pct(p) => of * p / 100.0,
                     Size::Calc(v, p) => v + of * p / 100.0,
@@ -352,9 +361,102 @@ impl Host {
         was
     }
 
+    /// What scripts ask of the page's web fonts. 0: list them, once the page has been laid out;
+    /// 1: read the descriptors in `text`; 2: load the face they describe, 3: add it to the page's,
+    /// 4: take it away; 5: which faces text (`more`) in the font `text` is set in; 6: load one of the list.
+    fn web_fonts(&mut self, what: u32, text: &str, more: &str) -> Option<String> {
+        use crate::webfont::{FontRule, Source, Stage};
+        let stage = |s: Stage| s as u8;
+        let at = self.base.clone();
+        let rule = || -> Option<FontRule> {
+            let mut r = crate::webfont::parse_rule(&crate::css::tokenize(text))?;
+            for src in &mut r.sources {
+                if let Source::Url(u) = src {
+                    if !u.starts_with("bytes:") {
+                        *u = at.join(u).ok()?.to_string();
+                    }
+                }
+            }
+            Some(r)
+        };
+        match what {
+            0 => {
+                let html = self.dom.find_tag("html")?;
+                self.rect_of(html);
+                let list: Vec<String> = self.fonts().stages().iter().map(|(r, s)| format!("{}\t{}\t{}\t{}\t{}\t{}", r.family, r.weights(), if r.italic { "italic" } else { "normal" }, r.display.name(), r.range(), stage(*s))).collect();
+                Some(list.join("\n"))
+            }
+            1 => rule().map(|r| format!("{}\t{}\t{}\t{}\t{}\t0", r.family, r.weights(), if r.italic { "italic" } else { "normal" }, r.display.name(), r.range())),
+            2 => {
+                let r = rule()?;
+                // SAFETY: the pointers are set by `Js::enter`, which holds the unique borrow for the whole call.
+                let (fonts, net) = unsafe { (&mut *self.fonts, &mut *self.net) };
+                Some(stage(crate::webfont::load(fonts, net, r)).to_string())
+            }
+            3 | 4 => {
+                let r = rule()?;
+                let fonts = self.fonts();
+                if what == 3 {
+                    fonts.added.push(r);
+                } else if let Some(i) = fonts.added.iter().position(|f| *f == r) {
+                    fonts.added.remove(i);
+                }
+                self.layouts.clear();
+                (self.dirty, self.outer) = (true, true);
+                Some(String::new())
+            }
+            6 => {
+                let i: usize = text.parse().ok()?;
+                // SAFETY: the pointers are set by `Js::enter`, which holds the unique borrow for the whole call.
+                let (fonts, net) = unsafe { (&mut *self.fonts, &mut *self.net) };
+                if i < fonts.stages().len() {
+                    if fonts.patient { crate::webfont::settle(fonts, net, vec![i]) } else { crate::webfont::start(fonts, net, i) }
+                }
+                Some(String::new())
+            }
+            _ => {
+                let mut found = Vec::new();
+                if !crate::css::parse_declaration("font", &crate::css::tokenize(text), &mut found) {
+                    return None;
+                }
+                let (mut families, mut weight, mut italic) = (Vec::new(), 400, false);
+                for (_, v) in found {
+                    match v {
+                        crate::css::Val::Families(f) => families = f.to_vec(),
+                        crate::css::Val::FontWeight(crate::css::FontWeight::Abs(w)) => weight = w,
+                        crate::css::Val::Bool(b) => italic = b,
+                        _ => {}
+                    }
+                }
+                let list = self.fonts().web_for(&families, weight, italic, more);
+                Some(list.iter().map(|i| i.to_string()).collect::<Vec<_>>().join(" "))
+            }
+        }
+    }
+
     fn net(&mut self) -> &mut Net {
         // SAFETY: the pointer is set by `Js::enter`, which holds the unique borrow for the whole call.
         unsafe { &mut *self.net }
+    }
+
+    /// The pictures a document is laid out with: those the page has, and those that have come in since.
+    fn pictures_of(&mut self, root: NodeId) -> Rc<HashMap<NodeId, Rc<crate::layout::Image>>> {
+        let mut images = self.images.clone();
+        for n in self.dom.descendants(root) {
+            if !matches!(self.dom.tag(n), "img" | "input" | "object" | "video") {
+                continue;
+            }
+            let Some((src, density)) = crate::loads::image_source(&self.dom, n) else { continue };
+            let Ok(u) = self.base_of(n).join(&src) else { continue };
+            let cors = crate::loads::image_cors(&self.dom, n);
+            let was = self.refer_as(n);
+            let refer = std::mem::replace(&mut self.net().refer, was);
+            match crate::loads::image_here(&u, density, cors, refer) {
+                Some(i) if images.get(&n).is_none_or(|o| !Rc::ptr_eq(o, &i)) => drop(Rc::make_mut(&mut images).insert(n, i)),
+                _ => {}
+            }
+        }
+        images
     }
 
     /// Where an element is on the page: its border box and padding box, laying its document out if needed.
@@ -363,11 +465,17 @@ impl Host {
         while let Some(p) = self.dom.up(root) {
             root = p;
         }
+        // What was laid out while pictures were on their way did not know their sizes.
+        let came = crate::loads::images_came();
+        if self.came != came {
+            self.came = came;
+            self.layouts.clear();
+        }
         if !self.layouts.contains_key(&root) {
             self.style_all(root)?;
             let (vw, vh) = self.viewport_of(root);
             let t = Instant::now();
-            let images = self.images.clone();
+            let images = self.pictures_of(root);
             let tree = self.styles.get(&root)?;
             // SAFETY: the pointer is set by `Js::enter`, which holds the unique borrow for the whole call.
             let fonts = std::cell::RefCell::new(unsafe { &mut *self.fonts });
@@ -381,13 +489,50 @@ impl Host {
                     crate::webfont::ensure(fonts, net, &engine.sheets, tree, &self.dom);
                 }
                 crate::layout::Lay::new(fonts, vw, vh).layout_root(r);
+                let less = crate::scroll::settle(r, &self.dom);
+                self.dom.scrolls.extend(less);
             }
             if std::env::var_os("BROWSER_TRACE").is_some() {
                 eprintln!("[trace] layout for a script: {:.0} ms", t.elapsed().as_secs_f64() * 1000.0);
             }
             self.layouts.insert(root, lbox.map(Rc::new));
         }
+        // The page's own window has scrolled since.
+        let at = (0.0, if root == Dom::ROOT { self.window } else { 0.0 });
+        if self.layouts.get(&root).and_then(|l| l.as_deref()).is_some_and(|l| !crate::scroll::settled(l, at)) {
+            let size = self.viewport_of(root);
+            if let Some(Some(l)) = self.layouts.get_mut(&root) {
+                crate::scroll::window(Rc::make_mut(l), at, size);
+            }
+        }
         crate::layout::rect_of(self.layouts.get(&root)?.as_deref()?, &self.dom, n)
+    }
+
+    fn root_of(&self, n: NodeId) -> NodeId {
+        let mut root = n;
+        while let Some(p) = self.dom.up(root) {
+            root = p;
+        }
+        root
+    }
+
+    /// How far an element is scrolled, and the size of all that is in it.
+    fn port_of(&mut self, n: NodeId) -> Option<((f32, f32), (f32, f32))> {
+        self.rect_of(n)?;
+        let b = crate::layout::box_of(self.layouts.get(&self.root_of(n))?.as_deref()?, n)?;
+        Some(b.port.map_or_else(|| ((0.0, 0.0), crate::scroll::size(b)), |p| (p.at, p.size)))
+    }
+
+    fn scroll_part(&mut self, n: NodeId, at: (f32, f32)) -> bool {
+        if self.rect_of(n).is_none() {
+            return false;
+        }
+        let root = self.root_of(n);
+        let Some(l) = self.layouts.get_mut(&root).and_then(|l| l.as_mut()) else { return false };
+        let Some(now) = crate::scroll::to(Rc::make_mut(l), n, at) else { return false };
+        self.dom.scrolls.insert(n, now);
+        self.parts.push(n);
+        true
     }
 
     /// The computed style of an element, computing its document's styles if needed.
@@ -409,8 +554,15 @@ impl Host {
             // What the sheets bring in is held to the policy of the document they are for.
             let _held = crate::csp::hold(self.dom.top(root));
             for e in self.dom.descendants(root) {
-                let Some(el) = self.dom.element(e) else { continue };
-                if el.ns.is_some() || !css::media_attr_matches(el.attr("media").unwrap_or("")) {
+                let named;
+                let el = match self.dom.element(e) {
+                    Some(el) => el,
+                    None => match crate::xmldoc::sheet_element(&self.dom, e) {
+                        Some(l) => { named = l; &named }
+                        None => continue,
+                    },
+                };
+                if (el.ns.is_some() && !(el.tag == "style" && el.ns.as_deref() == Some(crate::html::SVG_NS))) || !css::media_attr_matches(el.attr("media").unwrap_or("")) {
                     continue;
                 }
                 if el.tag == "style" {
@@ -428,7 +580,7 @@ impl Host {
                         self.linked.insert(key.clone(), out);
                     }
                     sheets.extend(self.linked[&key].iter().cloned());
-                } else if el.tag == "link" && el.attr("rel").is_some_and(|r| r.to_ascii_lowercase().split_ascii_whitespace().any(|r| r == "stylesheet")) {
+                } else if el.tag == "link" && el.attr("rel").is_some_and(|r| r.to_ascii_lowercase().split_ascii_whitespace().any(|r| r == "stylesheet") && !r.contains("alternate")) {
                     if let Some(css) = self.dom.sheet_override(e).map(|c| c.to_string()) {
                         let base = home.clone();
                         crate::page::load_sheet(&css, &base, self.net(), &mut sheets, 0);
@@ -439,7 +591,7 @@ impl Host {
                     let key = if wanted.is_empty() { u.to_string() } else { format!("{u} {wanted}") };
                     if !self.linked.contains_key(&key) {
                         let mut out = Vec::new();
-                        if let Ok(r) = self.net().fetch(&u) {
+                        if let Ok(r) = self.net().fetch_for("style", &u) {
                             if !r.content_type.starts_with("text/html") && crate::net::intact(&wanted, &r.bytes) {
                                 crate::page::load_sheet(&decode_text(&r.bytes, &r.content_type), &r.url, self.net(), &mut out, 0);
                             }
@@ -532,7 +684,11 @@ fn host<R>(f: impl FnOnce(&mut Host) -> R) -> R {
 
 /// Fetch something for a running script, waiting for it.
 pub fn fetch(url: &Url) -> Option<crate::net::Resource> {
-    host(|h| h.net().fetch(url).ok())
+    host(|h| match h.net().scripts.clone() {
+        // A service worker has all its scripts from when it was installed.
+        Some(s) => s.get(h.net(), url).ok(),
+        None => h.net().fetch_for("script", url).ok(),
+    })
 }
 
 /// The address relative ones in the running page are taken against.
@@ -544,6 +700,7 @@ pub fn base() -> Url {
 fn response(r: Option<crate::net::Resource>, binary: bool, ctx: &mut Vm) -> Value {
     match r {
         Some(r) => {
+            crate::service::mind(&r);
             let body = if binary { byte_string(&r.bytes, ctx) } else { s(&decode_text(&r.bytes, &r.content_type), ctx) };
             let headers = serde_json::to_string(&r.headers).unwrap_or_else(|_| "[]".into());
             array([Value::from(r.status as i32), s(&r.content_type, ctx), body, s(r.url.as_str(), ctx), s(&headers, ctx)], ctx)
@@ -560,6 +717,8 @@ struct Kept {
     complete: crate::map::HashSet<NodeId>,
     scoped: crate::map::HashSet<NodeId>,
     sizes: HashMap<NodeId, (f32, f32)>,
+    came: usize,
+    window: f32,
 }
 
 /// How many seconds a script may run without a pause. Someone who asked for a page to be kept
@@ -589,6 +748,8 @@ pub struct Js {
     pub keeps: Vec<(Url, String)>,
     /// A scroll position a script asked for, until the window takes it.
     pub scroll_to: Option<f32>,
+    /// The elements that scripts scrolled, until the page has moved what is in them.
+    pub parts: Vec<NodeId>,
     /// The document's address, when a script changed it without loading (pushState).
     pub url_change: Option<Url>,
     pub history_go: Option<i32>,
@@ -599,10 +760,34 @@ fn id_arg(a: Args, i: usize) -> Option<NodeId> {
     host(|h| if n >= 0.0 && (n as usize) < h.dom.nodes.len() { Some(n as usize) } else { None })
 }
 
+/// What else is said of a request, in words: what it is for, what to do if it is sent elsewhere,
+/// and whether the server is to be asked in any case.
+fn how_of(s: &str) -> crate::loads::How {
+    use crate::net::Redirect;
+    let mut how = crate::loads::How::default();
+    for w in s.split(' ') {
+        match w {
+            "manual" => how.redirect = Redirect::Manual,
+            "error" => how.redirect = Redirect::Error,
+            "again" => how.again = true,
+            _ => how.dest = ["script", "style", "image", "font", "manifest", "worker"].into_iter().find(|d| *d == w).unwrap_or(how.dest),
+        }
+    }
+    how
+}
+
+/// How much an origin keeps with localStorage, in bytes.
+pub fn stored_size(origin: &str) -> u64 {
+    match storage_file(origin) {
+        Some(f) => f.metadata().map_or(0, |m| m.len()),
+        None => UNKEPT.lock().ok().and_then(|m| m.as_ref()?.get(origin).map(|t| t.len() as u64)).unwrap_or(0),
+    }
+}
+
 fn mode_of(s: &str) -> crate::net::Mode {
     match s {
         "no-cors" => crate::net::Mode::NoCors,
-        "same-origin" => crate::net::Mode::SameOrigin,
+        "same-origin" | "navigate" => crate::net::Mode::SameOrigin,
         "script" => crate::net::Mode::Script,
         _ => crate::net::Mode::Cors,
     }
@@ -810,6 +995,7 @@ fn ids(v: Vec<NodeId>, ctx: &mut Vm) -> Value {
 }
 
 fn detach(dom: &mut Dom, child: NodeId) {
+    crate::dom::changed();
     if let Some(p) = dom.nodes[child].parent.take() {
         dom.nodes[p].children.retain(|&c| c != child);
     }
@@ -846,8 +1032,11 @@ pub fn serialize(dom: &Dom, n: NodeId, outer: bool, out: &mut String) {
         }
         NodeData::Doctype(d) => {
             out.push_str("<!DOCTYPE ");
-            out.push_str(d);
+            out.push_str(d.split_whitespace().next().unwrap_or(""));
             out.push('>');
+        }
+        NodeData::Pi(t, d) => {
+            out.push_str(&format!("<?{t} {d}>"));
         }
         NodeData::Document => {
             for &c in &node.children {
@@ -856,9 +1045,14 @@ pub fn serialize(dom: &Dom, n: NodeId, outer: bool, out: &mut String) {
         }
         NodeData::Element(e) => {
             let wrap = outer && !e.tag.starts_with('#');
+            // Elements of HTML, SVG and MathML go by their local names, others by their whole names.
+            let name = match e.ns.as_deref() {
+                None | Some(crate::html::SVG_NS | "http://www.w3.org/1998/Math/MathML") => e.tag.as_str().into(),
+                _ => e.qname(),
+            };
             if wrap {
                 out.push('<');
-                out.push_str(&e.tag);
+                out.push_str(&name);
                 for (k, v) in &e.attrs {
                     out.push(' ');
                     out.push_str(k);
@@ -867,7 +1061,7 @@ pub fn serialize(dom: &Dom, n: NodeId, outer: bool, out: &mut String) {
                     out.push('"');
                 }
                 out.push('>');
-                if VOID.contains(&e.tag.as_str()) {
+                if e.ns.is_none() && VOID.contains(&e.tag.as_str()) {
                     return;
                 }
             }
@@ -876,7 +1070,7 @@ pub fn serialize(dom: &Dom, n: NodeId, outer: bool, out: &mut String) {
             }
             if wrap {
                 out.push_str("</");
-                out.push_str(&e.tag);
+                out.push_str(&name);
                 out.push('>');
             }
         }
@@ -884,15 +1078,19 @@ pub fn serialize(dom: &Dom, n: NodeId, outer: bool, out: &mut String) {
 }
 
 /// Copy a subtree from one DOM into another, returning the new root.
-fn import(src: &Dom, n: NodeId, dst: &mut Dom) -> NodeId {
+pub(crate) fn import(src: &Dom, n: NodeId, dst: &mut Dom) -> NodeId {
     let data = match &src.nodes[n].data {
-        NodeData::Element(e) => NodeData::Element(Element { ns: e.ns.clone(), ..Element::new(&e.tag, e.attrs.clone()) }),
+        NodeData::Element(e) => NodeData::Element(e.copy()),
+        NodeData::Pi(t, d) => NodeData::Pi(t.clone(), d.clone()),
         NodeData::Text(t) => NodeData::Text(t.clone()),
         NodeData::Comment(t) => NodeData::Comment(t.clone()),
         NodeData::Doctype(t) => NodeData::Doctype(t.clone()),
         NodeData::Document => NodeData::Element(Element::new("#document-fragment", Vec::new())),
     };
     let id = dst.create(data);
+    if src.cdata.contains(&n) {
+        dst.cdata.insert(id);
+    }
     for &c in &src.nodes[n].children {
         let k = import(src, c, dst);
         dst.append(id, k);
@@ -916,13 +1114,21 @@ fn import(src: &Dom, n: NodeId, dst: &mut Dom) -> NodeId {
 
 fn clone_node(dom: &mut Dom, n: NodeId, deep: bool) -> NodeId {
     let data = match &dom.nodes[n].data {
-        NodeData::Element(e) => NodeData::Element(Element { ns: e.ns.clone(), ..Element::new(&e.tag, e.attrs.clone()) }),
+        NodeData::Element(e) => NodeData::Element(e.copy()),
+        NodeData::Pi(t, d) => NodeData::Pi(t.clone(), d.clone()),
         NodeData::Text(t) => NodeData::Text(t.clone()),
         NodeData::Comment(t) => NodeData::Comment(t.clone()),
         NodeData::Doctype(t) => NodeData::Doctype(t.clone()),
+        NodeData::Document if dom.host_of(n).is_none() => NodeData::Document,
         NodeData::Document => NodeData::Element(Element::new("#document-fragment", Vec::new())),
     };
     let id = dom.create(data);
+    if let Some(d) = dom.xml.get(&n).cloned() {
+        dom.xml.insert(id, d);
+    }
+    if dom.cdata.contains(&n) {
+        dom.cdata.insert(id);
+    }
     if deep {
         for c in dom.nodes[n].children.clone() {
             let k = clone_node(dom, c, true);
@@ -1053,6 +1259,110 @@ fn frames_apart(v: &mut Vec<(&'static str, NativeFn)>) {
             return Ok(Value::from(true));
         }
         Ok(Value::from(host(|h| Url::parse(&what).is_ok_and(|url| crate::apart::go_up(url, top, &h.base)))))
+    }));
+}
+
+/// Service workers and the caches of an origin (see `service.js`).
+fn services(v: &mut Vec<(&'static str, NativeFn)>) {
+    use crate::hoard::{self, Entry, Loosely};
+    use serde_json::{Value as Json, json};
+    /// The arguments from the second on: a text of JSON, and buffers.
+    fn asked(a: Args, ctx: &mut Vm) -> Res<(Json, Vec<Vec<u8>>)> {
+        let (text, buffers) = message(a, 1, ctx)?;
+        Ok((serde_json::from_str(&text).unwrap_or(Json::Null), buffers))
+    }
+    // __serviceFile(): what scripts see of service workers, read when a page first looks for it
+    v.push(("__serviceFile", |ctx, _, _| {
+        ctx.eval(include_str!("service.js"), "service.js")?;
+        Ok(UNDEFINED)
+    }));
+    // __sw(what, json, ...buffers) -> json, or null
+    v.push(("__sw", |ctx, _, a| {
+        let what = str_arg(a, 0, ctx)?;
+        // A page that can be kept as an app would have the user asked.
+        if what == "app" {
+            return Ok(s(&json!(crate::apps::want()).to_string(), ctx));
+        }
+        let (v, buffers) = asked(a, ctx)?;
+        let (url, top) = host(|h| (h.net().page.clone().unwrap_or_else(|| h.base.clone()), h.net().top.clone()));
+        let out = crate::service::op(&what, &v, buffers, &crate::service::Who { url: &url, top: top.as_ref() });
+        Ok(out.map_or(NULL, |v| s(&v.to_string(), ctx)))
+    }));
+    // __hoard(what, json, body) -> [json, body], or null if the page has no caches
+    v.push(("__hoard", |ctx, _, a| {
+        let what = str_arg(a, 0, ctx)?;
+        let (v, mut buffers) = asked(a, ctx)?;
+        let Some(key) = crate::service::my_key() else { return Ok(NULL) };
+        let (id, text) = (v[0].as_u64().unwrap_or(0), |i: usize| v[i].as_str().unwrap_or("").to_string());
+        // [.., url, method, headers, how]: a request, and how closely it has to be matched
+        let request = |i: usize| {
+            let how = &v[i + 3];
+            let how = Loosely { ignore_search: how["ignoreSearch"] == true, ignore_method: how["ignoreMethod"] == true, ignore_vary: how["ignoreVary"] == true };
+            (text(i), text(i + 1), serde_json::from_value::<hoard::Headers>(v[i + 2].clone()).unwrap_or_default(), how)
+        };
+        // What scripts get to know of an entry: of a response that is not for them to see, nothing.
+        let shown = |cache: u64, n: u64, e: Entry| {
+            if !e.kind.starts_with("opaque") {
+                return json!({ "n": n, "cache": cache, "e": e.json() });
+            }
+            let bytes = hoard::body(&key, cache, n).map(|b| b.to_vec()).unwrap_or_default();
+            let Ok(url) = Url::parse(&e.from) else { return Json::Null };
+            let r = crate::service::hide(crate::net::Resource { bytes, content_type: e.headers.iter().find(|h| h.0 == "content-type").map(|h| h.1.clone()).unwrap_or_default(), url, status: e.status, headers: e.headers }, &e.kind);
+            crate::service::mind(&r);
+            let hidden = crate::service::aside(&r, ":hidden").and_then(|h| h.parse::<u64>().ok());
+            json!({ "n": n, "cache": cache, "hidden": hidden, "e": [e.url, e.method, e.asked, 0, "", e.kind, "", false, []] })
+        };
+        let mut body = None;
+        let out = match what.as_str() {
+            "open" => json!(hoard::open(&key, &text(0))),
+            "names" => json!(hoard::names(&key)),
+            "drop" => json!(hoard::delete(&key, &text(0))),
+            "find" => {
+                let q = v[1].is_string().then(|| request(1));
+                let found = hoard::find(&key, id, q.as_ref().map(|q| (q.0.as_str(), q.1.as_str(), q.2.as_slice())), q.as_ref().map(|q| q.3).unwrap_or_default());
+                // The addresses alone are wanted, or the first, or all.
+                match v[5].as_str() {
+                    Some("keys") => found.into_iter().map(|f| json!([f.1.url, f.1.method, f.1.asked])).collect(),
+                    Some("first") => found.into_iter().next().map_or(Json::Null, |f| shown(id, f.0, f.1)),
+                    _ => found.into_iter().map(|f| shown(id, f.0, f.1)).collect(),
+                }
+            }
+            "any" => {
+                let q = request(1);
+                hoard::find_any(&key, v[0].as_str(), &q.0, &q.1, &q.2, q.3).map_or(Json::Null, |f| shown(f.0, f.1, f.2))
+            }
+            "body" => {
+                let n = v[1].as_u64().unwrap_or(0);
+                let open = hoard::find(&key, id, None, Loosely::default()).into_iter().any(|e| e.0 == n && !e.1.kind.starts_with("opaque"));
+                body = if open { hoard::body(&key, id, n) } else { None };
+                json!(body.is_some())
+            }
+            // [cache, number of one put away, entry], body
+            "put" => {
+                let entry = Entry::from_json(&v[2]);
+                let bytes = buffers.pop().unwrap_or_default();
+                let whole = match v[1].as_u64() {
+                    Some(h) => crate::service::reveal(h).zip(entry).map(|((r, kind), e)| {
+                        let headers = r.headers.into_iter().filter(|h| !h.0.starts_with(':')).collect();
+                        (Entry { status: r.status, status_text: String::new(), kind, from: r.url.into(), redirected: false, headers, ..e }, r.bytes)
+                    }),
+                    None => entry.filter(|e| !e.kind.starts_with("opaque")).map(|e| (e, bytes)),
+                };
+                match whole.ok_or("the response is gone".to_string()).and_then(|(e, b)| hoard::put(&key, id, e, b.into())) {
+                    Ok(()) => json!(true),
+                    Err(why) => json!({ "e": why }),
+                }
+            }
+            "remove" => {
+                let q = request(1);
+                json!(hoard::remove(&key, id, &q.0, &q.1, &q.2, q.3))
+            }
+            "size" => json!([hoard::usage(&key), hoard::beside(&key), hoard::QUOTA, crate::service::home().is_some()]),
+            _ => Json::Null,
+        };
+        let text = s(&out.to_string(), ctx);
+        let body = body.map_or(NULL, |b| buffer(b.to_vec(), ctx));
+        Ok(array([text, body], ctx))
     }));
 }
 
@@ -1198,6 +1508,7 @@ fn natives() -> Vec<(&'static str, NativeFn)> {
             NodeData::Element(_) => 1,
             NodeData::Text(_) => 3,
             NodeData::Comment(_) => 8,
+            NodeData::Pi(..) => 7,
         })))
     }));
     v.push(("__name", |ctx, _, a| {
@@ -1205,6 +1516,7 @@ fn natives() -> Vec<(&'static str, NativeFn)> {
         Ok(host(|h| match &h.dom.nodes[n].data {
             NodeData::Element(e) => s(&e.tag, ctx),
             NodeData::Doctype(d) => s(d.split_whitespace().next().unwrap_or(""), ctx),
+            NodeData::Pi(t, _) => s(t, ctx),
             _ => NULL,
         }))
     }));
@@ -1309,6 +1621,16 @@ fn natives() -> Vec<(&'static str, NativeFn)> {
         Ok(UNDEFINED)
     }));
     v.push(("__parent", |_, _, a| Ok(opt_id(id_arg(a, 0).and_then(|n| host(|h| h.dom.nodes[n].parent))))));
+    // The node before (a true second argument) or after a node, and the first or last (likewise) in
+    // one; a true third argument looks at elements only.
+    v.push(("__beside", |ctx, _, a| {
+        let (back, elements) = (ctx.truthy(a.get(1)), ctx.truthy(a.get(2)));
+        Ok(opt_id(id_arg(a, 0).and_then(|n| host(|h| h.dom.beside(n, back, elements)))))
+    }));
+    v.push(("__end", |ctx, _, a| {
+        let (last, elements) = (ctx.truthy(a.get(1)), ctx.truthy(a.get(2)));
+        Ok(opt_id(id_arg(a, 0).and_then(|n| host(|h| h.dom.end(n, last, elements)))))
+    }));
     v.push(("__children", |ctx, _, a| {
         // A true second argument keeps only the element children.
         let only_elements = ctx.truthy(a.get(1));
@@ -1328,7 +1650,7 @@ fn natives() -> Vec<(&'static str, NativeFn)> {
     v.push(("__data", |ctx, _, a| {
         let Some(n) = id_arg(a, 0) else { return Ok(NULL) };
         Ok(host(|h| match &h.dom.nodes[n].data {
-            NodeData::Text(t) | NodeData::Comment(t) => s(t, ctx),
+            NodeData::Text(t) | NodeData::Comment(t) | NodeData::Pi(_, t) => s(t, ctx),
             _ => NULL,
         }))
     }));
@@ -1336,7 +1658,7 @@ fn natives() -> Vec<(&'static str, NativeFn)> {
         let text = str_arg(a, 1, ctx)?;
         if let Some(n) = id_arg(a, 0) {
             host(|h| {
-                if let NodeData::Text(t) | NodeData::Comment(t) = &mut h.dom.nodes[n].data {
+                if let NodeData::Text(t) | NodeData::Comment(t) | NodeData::Pi(_, t) = &mut h.dom.nodes[n].data {
                     *t = text;
                     h.note("setData", n, "");
                     if h.tree_changed(n) {
@@ -1382,6 +1704,7 @@ fn natives() -> Vec<(&'static str, NativeFn)> {
                 if let NodeData::Element(e) = &mut h.dom.nodes[n].data {
                     let Some(old) = e.attr(&name).map(|v| v.to_string()) else { return };
                     e.attrs.retain(|(k, _)| *k != name);
+                    e.attr_ns.retain(|(k, _)| *k != name);
                     e.refresh();
                     h.note("removeAttr", n, &name);
                     h.attr_changed(n, &name, &old, "", false);
@@ -1431,6 +1754,7 @@ fn natives() -> Vec<(&'static str, NativeFn)> {
             let at = before.and_then(|b| kids.iter().position(|&k| k == b)).unwrap_or(kids.len());
             kids.insert(at, c);
             h.dom.nodes[c].parent = Some(p);
+            crate::dom::changed();
             h.note("insert", c, "");
             if h.tree_changed(c) {
                 h.has_seen(h.dom.up(c).unwrap_or(c));
@@ -1455,7 +1779,13 @@ fn natives() -> Vec<(&'static str, NativeFn)> {
     v.push(("__clone", |ctx, _, a| {
         let Some(n) = id_arg(a, 0) else { return Ok(NULL) };
         let deep = ctx.truthy(a.get(1));
-        Ok(Value::from(host(|h| clone_node(&mut h.dom, n, deep)) as f64))
+        // Less than nothing says that there are scripts in the copy.
+        Ok(Value::from(host(|h| {
+            let new = h.dom.nodes.len();
+            let id = clone_node(&mut h.dom, n, deep);
+            let scripts = h.dom.nodes[new..].iter().any(|n| matches!(&n.data, NodeData::Element(e) if e.tag == "script"));
+            if scripts { -(id as f64) } else { id as f64 }
+        })))
     }));
     // __parse(html) -> id of a detached fragment holding the parsed nodes
     v.push(("__parse", |ctx, _, a| {
@@ -1491,6 +1821,13 @@ fn natives() -> Vec<(&'static str, NativeFn)> {
         }))
     }));
     // __query(root, selector, firstOnly) -> ids, or null for an invalid selector
+    // The first element under a node with this id, or (with a true third argument) named so in the
+    // way that makes an element a variable of the window.
+    v.push(("__byId", |ctx, _, a| {
+        let key = str_arg(a, 1, ctx)?;
+        let named = ctx.truthy(a.get(2));
+        Ok(opt_id(id_arg(a, 0).and_then(|root| host(|h| h.dom.by_name(root, &key, named)))))
+    }));
     v.push(("__query", |ctx, _, a| {
         let sel = str_arg(a, 1, ctx)?;
         let first = ctx.truthy(a.get(2));
@@ -1567,8 +1904,70 @@ fn natives() -> Vec<(&'static str, NativeFn)> {
     }));
     v.push(("__scrollTo", |ctx, _, a| {
         let y = or_zero(a, 0, ctx)?;
-        host(|h| h.scroll_to = Some(if y.is_finite() { y.max(0.0) as f32 } else { 0.0 }));
-        Ok(UNDEFINED)
+        let y = if y.is_finite() { y.max(0.0) as f32 } else { 0.0 };
+        Ok(Value::from(host(|h| {
+            // As far as the page goes.
+            let y = h.rect_of(Dom::ROOT).map_or(y, |_| {
+                let tall = h.layouts.get(&Dom::ROOT).and_then(|l| l.as_deref()).map_or(0.0, crate::layout::extent);
+                y.round().min((tall - h.viewport.1).max(0.0))
+            });
+            (h.scroll_to, h.window) = (Some(y), y);
+            y as f64
+        })))
+    }));
+    // __port(id) -> [left, top, width, height]: how far an element is scrolled, and the size of all that is in it
+    v.push(("__port", |ctx, _, a| {
+        let Some(n) = id_arg(a, 0) else { return Ok(NULL) };
+        Ok(match host(|h| h.port_of(n)) {
+            Some((at, size)) => array([at.0, at.1, size.0, size.1].map(|v| Value::from(v as f64)), ctx),
+            None => NULL,
+        })
+    }));
+    // __scrollPart(id, x, y) -> whether anything moved
+    v.push(("__scrollPart", |ctx, _, a| {
+        let Some(n) = id_arg(a, 0) else { return Ok(Value::from(false)) };
+        let at = (or_zero(a, 1, ctx)?, or_zero(a, 2, ctx)?);
+        let whole = |v: f64| if v.is_nan() { 0.0 } else { v.clamp(0.0, 1e8) as f32 };
+        Ok(Value::from(host(|h| h.scroll_part(n, (whole(at.0), whole(at.1))))))
+    }));
+    // __seen(id, end) -> [left, top, right, bottom]: what the boxes around an element, up to that of `end`, leave of it
+    v.push(("__seen", |ctx, _, a| {
+        let (Some(n), end) = (id_arg(a, 0), id_arg(a, 1)) else { return Ok(NULL) };
+        let cut = host(|h| {
+            h.rect_of(n)?;
+            crate::scroll::cut_around(h.layouts.get(&h.root_of(n))?.as_deref()?, &h.dom, n, end)
+        });
+        Ok(cut.map_or(NULL, |c| array([c.0, c.1, c.2, c.3].map(|v| Value::from(v as f64)), ctx)))
+    }));
+    // __hit(root, x, y, scroll) -> the element that shows at a place in the document
+    v.push(("__hit", |ctx, _, a| {
+        let Some(top) = id_arg(a, 0) else { return Ok(NULL) };
+        let at = (or_zero(a, 1, ctx)? as f32, or_zero(a, 2, ctx)? as f32, or_zero(a, 3, ctx)? as f32);
+        Ok(opt_id(host(|h| {
+            h.rect_of(top)?;
+            let mut n = crate::layout::hit(h.layouts.get(&h.root_of(top))?.as_deref()?, at.0, at.1, at.2)?;
+            while h.dom.element(n).is_none() {
+                n = h.dom.up(n)?;
+            }
+            Some(n)
+        })))
+    }));
+    // __scrolled(id, end) -> [x, y]: how far the boxes around an element are scrolled together, out to that of `end`
+    v.push(("__scrolled", |ctx, _, a| {
+        let (n, end) = (id_arg(a, 0), id_arg(a, 1));
+        let sum = host(|h| {
+            if h.dom.scrolls.is_empty() {
+                return None;
+            }
+            let (mut sum, mut cur) = ((0.0, 0.0), n.and_then(|n| h.dom.up(n)));
+            while let Some(c) = cur {
+                let at = h.dom.scrolls.get(&c).copied().unwrap_or_default();
+                sum = (sum.0 + at.0, sum.1 + at.1);
+                cur = if cur == end { None } else { h.dom.up(c) };
+            }
+            Some(sum)
+        });
+        Ok(sum.map_or(NULL, |s| array([s.0, s.1].map(|v| Value::from(v as f64)), ctx)))
     }));
     v.push(("__resolve", |ctx, _, a| {
         let rel = str_arg(a, 0, ctx)?;
@@ -1832,6 +2231,14 @@ fn natives() -> Vec<(&'static str, NativeFn)> {
                     return s(d.name(), ctx);
                 }
             }
+            // Sizing 3, 5.4: only an item has an automatic least size.
+            if (prop == "min-width" && st.min_width.is_auto() || prop == "min-height" && st.min_height.is_auto()) && pseudo == 0 {
+                use css::Display::*;
+                let above = h.dom.up(n).filter(|&p| h.dom.element(p).is_some()).and_then(|p| h.style_of(p)).map(|p| p.display);
+                if matches!(above, Some(Flex | InlineFlex | Grid | InlineGrid)) && !st.is_abs() {
+                    return s("auto", ctx);
+                }
+            }
             let mut used = || {
                 if pseudo != 0 {
                     return None;
@@ -1878,7 +2285,7 @@ fn natives() -> Vec<(&'static str, NativeFn)> {
     v.push(("__loadDoc", |ctx, _, a| {
         let rel = str_arg(a, 0, ctx)?;
         let frame = id_arg(a, 1);
-        let (id, kind) = host(|h| {
+        let (id, kind, apart, at) = host(|h| {
             let doc = h.dom.create(NodeData::Document);
             if let Some(f) = frame {
                 h.dom.frames.insert(doc, f);
@@ -1892,7 +2299,17 @@ fn natives() -> Vec<(&'static str, NativeFn)> {
             // A document that no server sent (one written into the frame, or carried whole in a data:
             // address) is the work of the document that holds the frame, and is held to that one's policy.
             let mut sent = false;
-            let got = url.and_then(|u| h.net().fetch(&u).ok());
+            let mut plain = None;
+            // One that is held apart from its origin is not for that one's service worker.
+            let mut apart = frame.is_some_and(|f| crate::service::apart(&h.dom, f));
+            let got = url.and_then(|u| {
+                let was = std::mem::replace(&mut h.net().bypass, apart);
+                let got = h.net().fetch_frame(&u).ok();
+                h.net().bypass = was;
+                got
+            });
+            apart |= frame.is_some() && got.as_ref().is_some_and(|r| crate::csp::holds_apart(&r.headers));
+            let client = got.as_ref().and_then(|r| crate::service::aside(r, ":client")).map(str::to_string);
             // What the page's own origin answers with may be a document of another, where it sends
             // the asker on: that is no more for this page to see, and is shown as a page of its own.
             let far = got.as_ref().is_some_and(|r| matches!(r.url.scheme(), "http" | "https") && r.url.origin() != h.base.origin());
@@ -1909,24 +2326,21 @@ fn natives() -> Vec<(&'static str, NativeFn)> {
                 }
                 h.dom.addresses.insert(doc, r.url.clone());
                 let ty = r.content_type.to_ascii_lowercase();
-                if ty.contains("xml") && !ty.starts_with("text/html") {
-                    kind = "xml";
-                    match crate::xml::parse(&r.bytes) {
-                        Ok(parsed) => {
-                            for &c in &parsed.nodes[Dom::ROOT].children {
-                                let k = import(&parsed, c, &mut h.dom);
-                                h.dom.append(doc, k);
-                            }
-                        }
-                        Err(msg) => {
-                            // Not well formed: the document holds only a description of the error.
-                            let ns = Some("http://www.mozilla.org/newlayout/xml/parsererror.xml".into());
-                            let root = h.dom.create(NodeData::Element(Element { ns, ..Element::new("parsererror", Vec::new()) }));
-                            let text = h.dom.create(NodeData::Text(format!("XML parsing error: {msg}")));
-                            h.dom.append(root, text);
-                            h.dom.append(doc, root);
-                        }
+                if let Some(f) = frame {
+                    // It has been gone to, as far as links to it are concerned.
+                    crate::style::visit(Some(&h.base), &r.url);
+                    // An object shows the document it was given, unless that is only the server's word that there is none.
+                    if h.dom.tag(f) == "object" && (200..300).contains(&r.status) && (ty.contains("html") || ty.contains("xml")) {
+                        h.dom.held.insert(doc);
+                        h.invalidate(f);
                     }
+                }
+                if crate::xmldoc::is_xml(&ty) {
+                    kind = "xml";
+                    crate::xmldoc::into(&mut h.dom, doc, &r.bytes, &r.content_type);
+                } else if (ty.starts_with("text/") && !ty.contains("html")) || ty.contains("json") || ty.contains("javascript") {
+                    // Text is shown as it is.
+                    plain = Some(decode_text(&r.bytes, &r.content_type));
                 } else if ty.contains("html") {
                     kind = "html";
                     let parsed = crate::html::parse(&decode_text(&r.bytes, &r.content_type));
@@ -1937,6 +2351,13 @@ fn natives() -> Vec<(&'static str, NativeFn)> {
                     if sent {
                         crate::csp::read_metas(&h.dom, doc);
                     }
+                }
+            }
+            if let Some(f) = frame {
+                let at = h.dom.addresses.get(&doc).cloned().filter(|_| sent);
+                match apart {
+                    true => crate::service::apart_doc(doc),
+                    false => crate::service::frame_doc(doc, at.as_ref(), client, h.dom.top(f)),
                 }
             }
             if let Some(f) = frame.filter(|_| !sent) {
@@ -1951,13 +2372,20 @@ fn natives() -> Vec<(&'static str, NativeFn)> {
                 for tag in ["head", "body"] {
                     let k = h.dom.create(NodeData::Element(Element::new(tag, Vec::new())));
                     h.dom.append(html, k);
+                    if let Some(t) = plain.take_if(|_| tag == "body") {
+                        let pre = h.dom.create(NodeData::Element(Element::new("pre", Vec::new())));
+                        let t = h.dom.create(NodeData::Text(t));
+                        h.dom.append(pre, t);
+                        h.dom.append(k, pre);
+                    }
                 }
             }
-            (doc, kind)
+            let at = h.dom.addresses.get(&doc).filter(|u| sent && matches!(u.scheme(), "http" | "https")).map(|u| u.to_string());
+            (doc, kind, apart, at.unwrap_or_default())
         });
-        Ok(array([Value::from(id as f64), s(kind, ctx)], ctx))
+        Ok(array([Value::from(id as f64), s(kind, ctx), Value::from(apart), s(&at, ctx)], ctx))
     }));
-    // __fetch(url, method, body, headersJson, binary) -> [status, contentType, body, finalUrl, headersJson] or null.
+    // __fetch(url, method, body, headersJson, binary, mode, credentials, how, document) -> [status, contentType, body, finalUrl, headersJson] or null.
     // Bodies cross as byte strings (one character per byte) when binary is set, else as text.
     v.push(("__fetch", |ctx, _, a| {
         let rel = str_arg(a, 0, ctx)?;
@@ -1974,22 +2402,29 @@ fn natives() -> Vec<(&'static str, NativeFn)> {
             _ => Vec::new(),
         };
         let binary = ctx.truthy(a.get(4));
-        let (mode, credentials) = if a.n > 6 { (Some(mode_of(&str_arg(a, 5, ctx)?)), Some(credentials_of(&str_arg(a, 6, ctx)?))) } else { (None, None) };
+        let (how, doc) = (if a.n > 7 { how_of(&str_arg(a, 7, ctx)?) } else { Default::default() }, id_arg(a, 8).unwrap_or(0));
+        let (mode, credentials) = if a.n > 6 && !a.get(5).is_nullish() { (Some(mode_of(&str_arg(a, 5, ctx)?)), Some(credentials_of(&str_arg(a, 6, ctx)?))) } else { (None, None) };
         let t = Instant::now();
         let res = host(|h| {
             let url = h.base.join(rel.trim()).ok()?;
+            let _for = crate::csp::hold(doc);
+            let was = (h.net().redirect, h.net().again);
+            let net = h.net();
+            (net.dest, net.redirect, net.again) = (how.dest, how.redirect, how.again || was.1);
             // Only a page's own requests come with a mode; the rest are for scripts and styles.
-            match (mode, credentials) {
-                (Some(m), Some(c)) => h.net().for_script(&url, &method, &headers, body.as_deref(), m, c).ok(),
-                _ => h.net().request(&url, &method, &headers, body.as_deref()).ok(),
-            }
+            let out = match (mode, credentials) {
+                (Some(m), Some(c)) => net.for_script(&url, &method, &headers, body.as_deref(), m, c).ok(),
+                _ => net.request(&url, &method, &headers, body.as_deref()).ok(),
+            };
+            (net.dest, net.redirect, net.again) = ("", was.0, was.1);
+            out
         });
         if std::env::var_os("BROWSER_TRACE").is_some() {
             eprintln!("[trace] script fetch: {:.0} ms {method} {}", t.elapsed().as_secs_f64() * 1000.0, rel.chars().take(100).collect::<String>());
         }
         Ok(response(res, binary, ctx))
     }));
-    // __send(url, method, body, headers) -> a number under which `__arrived` gives the answer, or 0
+    // __send(url, method, body, headers, mode, credentials, how, document) -> a number under which `__arrived` gives the answer, or 0
     v.push(("__send", |ctx, _, a| {
         let (rel, method) = (str_arg(a, 0, ctx)?, str_arg(a, 1, ctx)?.to_ascii_uppercase());
         let body = match a.get(2) {
@@ -1998,7 +2433,9 @@ fn natives() -> Vec<(&'static str, NativeFn)> {
         };
         let headers = serde_json::from_str::<Vec<(String, String)>>(&str_arg(a, 3, ctx)?).unwrap_or_default();
         let (mode, credentials) = (mode_of(&str_arg(a, 4, ctx)?), credentials_of(&str_arg(a, 5, ctx)?));
-        let id = host(|h| h.base.join(rel.trim()).ok().map(|url| crate::loads::send(h.net(), url, &method, headers, body, mode, credentials)));
+        let (how, doc) = (how_of(&str_arg(a, 6, ctx)?), id_arg(a, 7).unwrap_or(0));
+        let _for = crate::csp::hold(doc);
+        let id = host(|h| h.base.join(rel.trim()).ok().map(|url| crate::loads::send(h.net(), url, &method, headers, body, mode, credentials, how)));
         Ok(Value::from(id.unwrap_or(0)))
     }));
     // __arrived(wait) -> [number, answer, its text] for a request, true for an image, or null if nothing came within `wait` ms
@@ -2036,8 +2473,9 @@ fn natives() -> Vec<(&'static str, NativeFn)> {
     v.push(("__worker", |ctx, _, a| {
         let (at, module, name) = (str_arg(a, 0, ctx)?, ctx.truthy(a.get(1)), str_arg(a, 2, ctx)?);
         let page = host(|h| h.net().page.clone().or_else(|| Some(h.base.clone())));
+        let _by = or_zero(a, 3, ctx).map(|d| crate::csp::hold(d as usize))?;
         Ok(match Url::parse(&at) {
-            Ok(url) if crate::workers::allowed(&url, page.as_ref()) && crate::csp::allows(crate::csp::Kind::Worker, &url) => Value::from(crate::loads::worker(crate::workers::Order { url, module, name, page })),
+            Ok(url) if crate::workers::allowed(&url, page.as_ref()) && crate::csp::allows(crate::csp::Kind::Worker, &url) => Value::from(crate::loads::worker(crate::workers::Order { url, module, name, page, holder: crate::service::holder() })),
             _ => Value::from(0),
         })
     }));
@@ -2083,6 +2521,8 @@ fn natives() -> Vec<(&'static str, NativeFn)> {
         Ok(UNDEFINED)
     }));
     databases(&mut v);
+    xmljs::natives(&mut v);
+    services(&mut v);
     frames_apart(&mut v);
     // __jobs(): do what promises have to do now
     v.push(("__jobs", |ctx, _, _| {
@@ -2282,6 +2722,24 @@ fn natives() -> Vec<(&'static str, NativeFn)> {
         crate::canvas::draw(key as u64, Rc::new(img), &[0.0, 0.0]);
         Ok(array([Value::from(w as f64), Value::from(h as f64)], ctx))
     }));
+    // __fonts(what, text, more): the page's web fonts, for `FontFace` and `document.fonts`
+    v.push(("__fonts", |ctx, _, a| {
+        let (what, text, more) = (number(a, 0, ctx)? as u32, str_arg(a, 1, ctx)?, str_arg(a, 2, ctx)?);
+        let got = host(|h| h.web_fonts(what, &text, &more));
+        Ok(got.map_or(NULL, |t| s(&t, ctx)))
+    }));
+    // __fontData(buffer, from, length) -> an address the bytes of a font go by, or null if they are none
+    v.push(("__fontData", |ctx, _, a| {
+        let bytes = part(a, ctx)?.unwrap_or_default();
+        let got = host(|h| {
+            let fonts = h.fonts();
+            fonts.given += 1;
+            let name = format!("bytes:{}", fonts.given);
+            fonts.remember(name.clone(), crate::webfont::unpack(bytes));
+            (fonts.web_known(&name) == Some(true)).then_some(name)
+        });
+        Ok(got.map_or(NULL, |t| s(&t, ctx)))
+    }));
     // __settleImages(): wait for every image asked for
     v.push(("__settleImages", |_, _, _| {
         crate::loads::settle_images();
@@ -2332,6 +2790,7 @@ fn natives() -> Vec<(&'static str, NativeFn)> {
                 h.dom.addresses.remove(&n);
                 h.dom.frames.remove(&n);
             });
+            crate::service::drop_frame(n);
         }
         Ok(UNDEFINED)
     }));
@@ -2539,7 +2998,7 @@ impl Js {
             });
             ctx.sampler = Some(s);
         }
-        Js { ctx, prelude: Vec::new(), stop: None, begun, loader, console, start: Instant::now(), kept: Default::default(), images: Default::default(), outer: false, linked: HashMap::default(), engines: HashMap::default(), nav: None, keeps: Vec::new(), scroll_to: None, url_change: None, history_go: None }
+        Js { ctx, prelude: Vec::new(), stop: None, begun, loader, console, start: Instant::now(), kept: Default::default(), images: Default::default(), outer: false, linked: HashMap::default(), engines: HashMap::default(), nav: None, keeps: Vec::new(), parts: Vec::new(), scroll_to: None, url_change: None, history_go: None }
     }
 
     /// Print where scripts spent their time: the functions they were in, and how they got there.
@@ -2589,10 +3048,13 @@ impl Js {
             scoped: kept.scoped,
             sizes: kept.sizes,
             images: self.images.clone(),
+            came: kept.came,
             linked: std::mem::take(&mut self.linked),
             nav: None,
             keeps: Vec::new(),
             scroll_to: None,
+            window: kept.window,
+            parts: Vec::new(),
             url_change: None,
             history_go: None,
         };
@@ -2600,7 +3062,7 @@ impl Js {
         let out = f(self);
         let state = HOST.with(|h| h.borrow_mut().take()).expect("script host vanished");
         *dom = state.dom;
-        self.kept = Kept { styles: state.styles, layouts: state.layouts, complete: state.complete, scoped: state.scoped, sizes: state.sizes };
+        self.kept = Kept { styles: state.styles, layouts: state.layouts, complete: state.complete, scoped: state.scoped, sizes: state.sizes, came: state.came, window: state.window };
         self.outer = state.outer;
         self.linked = state.linked;
         self.engines = state.engines;
@@ -2608,6 +3070,7 @@ impl Js {
             self.nav = state.nav;
         }
         self.keeps.extend(state.keeps);
+        self.parts.extend(state.parts);
         if state.scroll_to.is_some() {
             self.scroll_to = state.scroll_to;
         }
@@ -2618,6 +3081,16 @@ impl Js {
             self.history_go = state.history_go;
         }
         (out, state.dirty)
+    }
+
+    /// The user scrolled something in the document of a frame.
+    pub fn forget_layout(&mut self, doc: NodeId) {
+        self.kept.layouts.remove(&doc);
+    }
+
+    /// Fonts have come: what is asked of the layout is worked out again.
+    pub fn relayout(&mut self) {
+        self.kept.layouts.clear();
     }
 
     /// The page's pictures have come in, or are others than before.
@@ -2704,6 +3177,19 @@ impl Js {
         } else {
             self.exec(code, url);
         }
+    }
+
+    /// Set up as a service worker instead of a page, and run its script. Must be called inside `enter`.
+    pub fn be_service(&mut self, url: &str, code: &str, module: bool) {
+        self.boot();
+        let at = self.s(url);
+        self.call("__beService", &[at]);
+        if crate::csp::any() {
+            self.csp_on();
+        }
+        self.call("__goLive", &[]);
+        let (code, at) = (self.s(code), self.s(url));
+        self.call("__runService", &[code, at, Value::from(module)]);
     }
 
     pub fn exec(&mut self, src: &str, name: &str) {
@@ -2869,6 +3355,9 @@ impl Js {
         if matches!(kind, "mousedown" | "mouseup" | "click" | "keydown") {
             crate::apart::acted();
         }
+        if (kind, node) == ("scroll", None) {
+            host(|h| h.window = y);
+        }
         let (kind, detail) = (self.s(kind), self.s(detail));
         let go = self.call("__input", &[kind, opt_id(node), Value::from(x as f64), Value::from(y as f64), detail, Value::from(mods)]);
         self.ctx.truthy(go)
@@ -3019,6 +3508,25 @@ mod tests {
     use crate::net::Net;
     use crate::page::Page;
 
+    #[test]
+    fn scripts_know_the_sizes_of_pictures_that_have_come_in() {
+        let pic = "data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 width=%2240%22 height=%2220%22/%3E";
+        let mut p = page(&format!("<img id=a src='{pic}'><div style='display:flex'><img id=b src='{pic}'></div><script>onload = () => {{ seen = [a.offsetWidth, a.offsetHeight, b.offsetWidth, b.getBoundingClientRect().height] }}</script>"));
+        assert_eq!(p.ask("seen"), "[40,20,40,20]");
+    }
+
+    #[test]
+    fn flex_is_told_back_by_what_it_stands_for() {
+        let mut p = page("<div id=a></div>");
+        for (said, told) in [("none", "0 0 auto"), ("auto", "1 1 auto"), ("2", "2 1 0%"), ("1 10px", "1 1 10px"), ("1 3px 2", ""), ("10px 3 2", "3 2 10px"), ("content", "1 1 content")] {
+            assert_eq!(p.ask(&format!("(a.style.flex = '', a.style.flex = '{said}', a.style.flex)")), format!("\"{told}\""), "{said}");
+        }
+        assert_eq!(p.ask("(a.style.flexFlow = 'column nowrap', a.style.flexFlow)"), r#""column""#);
+        // The names they had with a prefix stand for the same properties.
+        assert_eq!(p.ask("(a.style.webkitAlignItems = 'center', a.style.setProperty('-webkit-order', '3'), [a.style.alignItems, a.style.order, getComputedStyle(a).webkitAlignItems])"), r#"["center","3","center"]"#);
+        assert_eq!(p.ask("(a.style.cssText = '-webkit-flex: 1; all: initial; direction: rtl', a.dir = 'ltr', getComputedStyle(a).direction)"), r#""rtl""#);
+    }
+
     /// A page whose scripts may be asked things.
     struct Asked(Net, Fonts, Page);
 
@@ -3093,6 +3601,31 @@ mod tests {
         assert_eq!(p.ask("new DOMParser().parseFromString('<a><b></a>', 'application/xml').getElementsByTagName('parsererror').length"), "1");
         assert_eq!(p.ask("new DOMParser().parseFromString('<svg xmlns=\"http://www.w3.org/2000/svg\"/>', 'image/svg+xml').documentElement.namespaceURI"), r#""http://www.w3.org/2000/svg""#);
         assert!(p.ask("new DOMParser().parseFromString('<p>', 'text/plain')").starts_with("threw TypeError"));
+    }
+
+    #[test]
+    fn an_element_is_a_variable_by_its_id_for_as_long_as_it_has_one() {
+        // HTML, 7.2.2.3 "Named access on the Window object". The names in the document are gathered
+        // once and again when it changes, so what is named or unnamed after being asked for must show.
+        let mut p = page("<div id=first></div><form name=sign></form>");
+        assert_eq!(p.ask("[typeof first, first === document.getElementById('first'), sign.localName, typeof later, 'later' in window, window.later === undefined]"), r#"["object",true,"form","undefined",false,true]"#);
+        assert_eq!(p.ask("(document.body.appendChild(document.createElement('p')).id = 'later', [typeof later, later.localName, 'later' in window])"), r#"["object","p",true]"#);
+        assert_eq!(p.ask("(later.removeAttribute('id'), first.setAttribute('id', 'other'), [typeof later, typeof first, typeof other])"), r#"["undefined","undefined","object"]"#);
+        assert_eq!(p.ask("(document.body.insertAdjacentHTML('beforeend', '<img name=pic><b id=made></b>'), [pic.localName, made.localName])"), r#"["img","b"]"#);
+        assert_eq!(p.ask("(made.remove(), other.innerHTML = '<i id=inner></i>', [typeof made, inner.localName])"), r#"["undefined","i"]"#);
+        // A variable of the page's own comes before an element of that name.
+        assert_eq!(p.ask("(globalThis.other = 5, other)"), "5");
+    }
+
+    #[test]
+    fn a_list_is_walked_by_its_siblings_while_it_changes() {
+        // The place arrived at is remembered between steps: it must not be believed once the list is another.
+        let mut p = page("<ul id=l><li>0</li> <li>1</li><!--c--><li>2</li>x<li>3</li></ul><p id=lone></p>");
+        assert_eq!(p.ask("(() => { let s = ''; for (let n = l.firstChild; n; n = n.nextSibling) s += n.nodeType; return s; })()"), r#""1318131""#);
+        assert_eq!(p.ask("(() => { let s = ''; for (let n = l.lastElementChild; n; n = n.previousElementSibling) s += n.textContent; return s; })()"), r#""3210""#);
+        assert_eq!(p.ask("(() => { let s = ''; for (let n = l.firstElementChild; n;) { const next = n.nextElementSibling; if (n.textContent === '1') n.remove(); else s += n.textContent; n = next; } return s; })()"), r#""023""#);
+        assert_eq!(p.ask("(() => { const a = l.firstElementChild, b = a.nextElementSibling; l.insertBefore(document.createElement('b'), a); return [b.previousElementSibling === a, a.previousSibling.localName, a.nextElementSibling === b]; })()"), r#"[true,"b",true]"#);
+        assert_eq!(p.ask("[lone.firstChild, lone.lastElementChild, l.nextSibling === lone, document.createElement('i').nextSibling]"), "[null,null,true,null]");
     }
 
     #[test]

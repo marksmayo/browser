@@ -3,10 +3,13 @@
 
 pub mod anim;
 pub mod apart;
+pub mod apps;
 pub mod brand;
 pub mod cache;
 pub mod computed;
+pub mod breaks;
 pub mod canvas;
+pub mod colour;
 pub mod cookies;
 pub mod csp;
 pub mod css;
@@ -16,19 +19,25 @@ pub mod downloads;
 pub mod svg;
 pub mod dom;
 pub mod effects;
+pub mod emoji;
 pub mod entities;
 pub mod events;
 pub mod ext;
 pub mod font;
+#[cfg(test)]
+pub(crate) mod fontkit;
 pub mod frames;
 pub mod forms;
 pub mod gridcss;
+pub mod hoard;
 pub mod html;
 pub mod interact;
 pub mod js;
 pub mod jpeg;
 pub mod layout;
 pub mod loads;
+pub mod manifest;
+pub mod look;
 pub mod map;
 pub mod menu;
 pub mod modules;
@@ -38,6 +47,9 @@ pub mod paint;
 pub mod places;
 pub mod reader;
 pub mod rtc;
+pub mod scroll;
+pub mod service;
+pub mod shape;
 pub mod shell;
 pub mod socket;
 pub mod shadow;
@@ -51,7 +63,13 @@ pub mod idb;
 pub mod workers;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod servicetests;
 pub mod xml;
+pub mod xmldoc;
+pub mod xmlout;
+pub mod xpath;
+pub mod charsets;
 
 use url::Url;
 

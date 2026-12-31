@@ -60,6 +60,8 @@ struct Channel {
     hidden: usize,
     label: String,
     protocol: String,
+    /// How many bytes its names take, if the other side opened it.
+    names: usize,
     announced: bool,
 }
 
@@ -73,6 +75,11 @@ struct Query {
 
 /// The size of the largest message taken on a data channel, as descriptions say it.
 pub const MAX_MESSAGE: usize = 262_144;
+/// How many channels there may be before more from the other side are refused, how much their names
+/// may take in all, and how many of its candidates' names are looked up.
+const MOST_CHANNELS: usize = 2048;
+const MOST_NAMES: usize = 1 << 20;
+const MOST_STRANGERS: usize = 8;
 pub const SCTP_PORT: u16 = 5000;
 
 pub struct Peer {
@@ -89,6 +96,12 @@ pub struct Peer {
     gathered: bool,
     /// Datagrams of the handshake that came before a way was chosen.
     early: Vec<Vec<u8>>,
+    /// Names in the other side's candidates that somebody has to look up: with the port and the rank.
+    pub strangers: Vec<(String, u16, u32)>,
+    asked_names: usize,
+    /// Bytes and datagrams sent to the chosen far end, and got from it.
+    counts: [u64; 4],
+
     ice_state: ice::State,
     dtls_state: dtls::State,
     sctp_up: bool,
@@ -111,7 +124,7 @@ impl Peer {
         let name = random::<16>().iter().map(|b| format!("{b:02x}")).collect::<String>();
         let name = format!("{}-{}-{}-{}-{}.local", &name[..8], &name[8..12], &name[12..16], &name[16..20], &name[20..]);
         let unresolved = if host.is_some() { setup.servers } else { 0 };
-        Peer { setup, agent, dtls: None, sctp: None, remote: None, host: host.map(|h| (h, name)), channels: HashMap::new(), queries: Vec::new(), unresolved, gathered: false, early: Vec::new(), ice_state: ice::State::New, dtls_state: dtls::State::New, sctp_up: false, chosen: None, out: Vec::new(), said: Vec::new(), stopped: false }
+        Peer { setup, agent, dtls: None, sctp: None, remote: None, host: host.map(|h| (h, name)), channels: HashMap::new(), queries: Vec::new(), unresolved, gathered: false, early: Vec::new(), strangers: Vec::new(), asked_names: 0, counts: [0; 4], ice_state: ice::State::New, dtls_state: dtls::State::New, sctp_up: false, chosen: None, out: Vec::new(), said: Vec::new(), stopped: false }
     }
 
     fn tell(&mut self, v: Value) {
@@ -151,10 +164,13 @@ impl Peer {
             }
             "candidate" => {
                 let Some(c) = Candidate::read(&str_of("c")) else { return };
-                // A name is one of this browser's own, or nobody's that can be found.
+                // A name is one of this browser's own, or one the system is asked about.
                 let ip = c.address.parse::<IpAddr>().ok().or_else(|| super::names::get(&c.address));
                 if let (Some(ip), "udp", 1) = (ip, c.protocol.as_str(), c.component) {
                     self.agent.add_remote(SocketAddr::new(ip, c.port), c.priority, now);
+                } else if ip.is_none() && c.protocol == "udp" && c.component == 1 && super::names::made_up(&c.address) && self.host.is_some() && self.asked_names < MOST_STRANGERS {
+                    self.asked_names += 1;
+                    self.strangers.push((c.address.clone(), c.port, c.priority));
                 }
             }
             "end" => self.agent.all_told = true,
@@ -170,6 +186,16 @@ impl Peer {
             "close" => {
                 let sid = o["sid"].as_u64().unwrap_or(65535) as u16;
                 self.close_channel(sid, now);
+            }
+            "read" => {
+                if let Some(s) = &mut self.sctp {
+                    s.read(o["n"].as_u64().unwrap_or(0) as usize, now);
+                }
+            }
+            "stats" => {
+                let [sent, packets, got, got_packets] = self.counts;
+                let trip = self.agent.trip.map(|t| t.as_secs_f64());
+                self.tell(json!({ "e": "stats", "bytesSent": sent, "packetsSent": packets, "bytesReceived": got, "packetsReceived": got_packets, "asked": self.agent.sent, "answers": self.agent.answers, "trip": trip }));
             }
             "stop" => self.stop(now),
             _ => {}
@@ -190,6 +216,14 @@ impl Peer {
                 self.channels.remove(&sid);
                 self.tell(json!({ "e": "closed", "sid": sid }));
             }
+        }
+    }
+
+    /// A name in one of the other side's candidates was looked up.
+    pub fn found(&mut self, at: SocketAddr, priority: u32, now: Instant) {
+        if !self.stopped {
+            self.agent.add_remote(at, priority, now);
+            self.pump(now);
         }
     }
 
@@ -278,6 +312,10 @@ impl Peer {
                 self.agent.handle(from, bytes, now);
             }
         } else if matches!(bytes.first(), Some(20..=63)) {
+            if self.chosen == Some(from) {
+                self.counts[2] += bytes.len() as u64;
+                self.counts[3] += 1;
+            }
             // DTLS, from the far end that was chosen, or kept until one is.
             match (&mut self.dtls, self.chosen) {
                 (Some(d), Some(to)) if to == from || self.agent.knows(&from) => d.handle(bytes, now),
@@ -401,7 +439,11 @@ impl Peer {
                 let out = std::mem::take(&mut d.out);
                 // Only to who has said, and goes on saying, that it wants to hear from us.
                 if let Some(to) = self.chosen.filter(|_| self.agent.consents(now)) {
-                    out.into_iter().for_each(|p| self.out.push((to, p)));
+                    for p in out {
+                        self.counts[0] += p.len() as u64;
+                        self.counts[1] += 1;
+                        self.out.push((to, p));
+                    }
                 }
             }
             moved |= self.events(now);
@@ -422,10 +464,10 @@ impl Peer {
                     self.tell(json!({ "e": "sctp", "state": "connected" }));
                     self.announce(now);
                 }
-                sctp::Event::Closed(_) => {
+                sctp::Event::Closed(error, cause) => {
                     self.sctp_up = false;
                     self.channels.clear();
-                    self.tell(json!({ "e": "sctp", "state": "closed" }));
+                    self.tell(json!({ "e": "sctp", "state": "closed", "error": error, "cause": cause }));
                 }
                 sctp::Event::Message { stream, ppid, data } => self.heard(stream, ppid, data, now),
                 sctp::Event::Sent { stream, bytes } => {
@@ -482,8 +524,15 @@ impl Peer {
                     if sid == 65535 || self.channels.contains_key(&sid) {
                         return;
                     }
+                    let names = open.label.len() + open.protocol.len();
+                    if self.channels.len() >= MOST_CHANNELS || self.channels.values().map(|c| c.names).sum::<usize>() + names > MOST_NAMES {
+                        if let Some(s) = &mut self.sctp {
+                            s.reset(sid, now);
+                        }
+                        return;
+                    }
                     let effort = Effort { unordered: open.unordered, retransmits: open.retransmits.map(|n| n.min(65535) as u16), lifetime: open.lifetime.map(|ms| Duration::from_millis(ms as u64)) };
-                    self.channels.insert(sid, Channel { effort, open: true, announced: true, hidden: 1, ..Channel::default() });
+                    self.channels.insert(sid, Channel { effort, open: true, announced: true, hidden: 1, names, ..Channel::default() });
                     if let Some(s) = &mut self.sctp {
                         s.send(sid, dcep::CONTROL, dcep::ack(), Effort::default(), now);
                     }
@@ -493,15 +542,20 @@ impl Peer {
             }
             return;
         }
-        if !self.channels.get(&sid).is_some_and(|c| c.open || c.negotiated) {
-            return;
+        let len = data.len();
+        let read = |p: &mut Peer| if let Some(s) = &mut p.sctp { s.read(len, now) };
+        let Some(ch) = self.channels.get_mut(&sid) else { return read(self) };
+        if !ch.open {
+            // The other side uses the channel, so it has it: its answer is on the way, or was overtaken.
+            ch.open = true;
+            self.tell(json!({ "e": "open", "sid": sid }));
         }
         let (kind, data) = match ppid {
             dcep::TEXT | 54 => (0, data),
             dcep::BINARY | 52 => (1, data),
             dcep::EMPTY_TEXT => (0, Vec::new()),
             dcep::EMPTY_BINARY => (1, Vec::new()),
-            _ => return,
+            _ => return read(self),
         };
         let mut m = sid.to_be_bytes().to_vec();
         m.push(kind);
@@ -516,6 +570,8 @@ pub enum Input {
     Message(Vec<u8>),
     Packet(SocketAddr, Vec<u8>),
     Resolved(Option<SocketAddr>),
+    /// Where a name in a candidate leads, and the candidate's rank.
+    Found(SocketAddr, u32),
     Gone,
 }
 
@@ -558,7 +614,6 @@ pub fn run(setup: Setup, udp: bool, servers: Vec<(String, u16)>, more: std::sync
             let _ = more.send(Input::Resolved(at));
         });
     }
-    drop(more);
     let mut now = Instant::now();
     peer.start(now);
     loop {
@@ -568,6 +623,14 @@ pub fn run(setup: Setup, udp: bool, servers: Vec<(String, u16)>, more: std::sync
             }
         }
         peer.said.drain(..).for_each(&tell);
+        for (name, port, priority) in peer.strangers.drain(..) {
+            let more = more.clone();
+            std::thread::spawn(move || {
+                if let Some(at) = (name.as_str(), port).to_socket_addrs().ok().and_then(|mut a| a.find(|a| a.is_ipv4())) {
+                    let _ = more.send(Input::Found(at, priority));
+                }
+            });
+        }
         if peer.stopped {
             break;
         }
@@ -579,6 +642,7 @@ pub fn run(setup: Setup, udp: bool, servers: Vec<(String, u16)>, more: std::sync
             Ok(Input::Message(bytes)) => peer.message(&bytes, now),
             Ok(Input::Packet(from, bytes)) => peer.packet(from, &bytes, now),
             Ok(Input::Resolved(at)) => peer.resolved(at, now),
+            Ok(Input::Found(at, priority)) => peer.found(at, priority, now),
             Ok(Input::Gone) | Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => peer.stop(now),
             Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
         }
@@ -682,6 +746,112 @@ mod tests {
         carry(&mut a, at_a, &mut b, at_b, &mut now, 20);
         let eb = events(&mut b);
         assert!(has(&eb, "dtls", "state", "closed") && has(&eb, "sctp", "state", "closed"), "{eb:?}");
+    }
+
+    /// Two peers that are connected, and the time.
+    fn joined() -> (Peer, Peer, Instant) {
+        let (at_a, at_b): (SocketAddr, SocketAddr) = ("10.0.0.1:5001".parse().unwrap(), "10.0.0.2:5002".parse().unwrap());
+        let (mut a, mut b) = (Peer::new(setup("aaaa", true), Some(at_a)), Peer::new(setup("bbbb", false), Some(at_b)));
+        let mut now = Instant::now();
+        let print = |p: &Peer| json!([["sha-256", p.setup.cert.fingerprint()]]);
+        let (pa, pb) = (print(&a), print(&b));
+        a.order(&json!({ "op": "remote", "ufrag": "bbbb", "pwd": "bbbbbbbbbbbbbbbbbbbbbbbb", "fingerprints": pb, "client": false }).to_string(), now);
+        b.order(&json!({ "op": "remote", "ufrag": "aaaa", "pwd": "aaaaaaaaaaaaaaaaaaaaaaaa", "fingerprints": pa, "client": true }).to_string(), now);
+        a.order(&json!({ "op": "candidate", "c": "candidate:1 1 udp 1 10.0.0.2 5002 typ host" }).to_string(), now);
+        carry(&mut a, at_a, &mut b, at_b, &mut now, 60);
+        assert!(a.sctp_up && b.sctp_up);
+        events(&mut a);
+        events(&mut b);
+        (a, b, now)
+    }
+
+    #[test]
+    fn what_the_other_side_opens_and_says_has_bounds() {
+        let (mut a, _, now) = joined();
+        let open = |label: usize| dcep::Open { unordered: false, retransmits: None, lifetime: None, priority: 0, label: "x".repeat(label), protocol: String::new() }.write();
+        // Names that take more than their share, then channels without end: the rest are refused.
+        for sid in 0..40 {
+            a.heard(sid, dcep::CONTROL, open(60_000), now);
+        }
+        assert_eq!(a.channels.len(), MOST_NAMES / 60_000);
+        a.channels.clear();
+        for sid in 0..5000 {
+            a.heard(sid, dcep::CONTROL, open(1), now);
+        }
+        assert_eq!(a.channels.len(), MOST_CHANNELS);
+        // A message on a channel that is not there, and of a kind nobody knows, go nowhere.
+        a.said.clear();
+        a.heard(6000, dcep::TEXT, vec![1], now);
+        a.heard(1, 9999, vec![1], now);
+        assert!(a.said.is_empty());
+        // One that overtook the answer to our own opening says that the channel is there.
+        a.order(&json!({ "op": "channel", "sid": 9001, "label": "ours", "unordered": true }).to_string(), now);
+        a.heard(9001, dcep::TEXT, b"early".to_vec(), now);
+        assert!(events(&mut a).iter().any(|e| e["e"] == "open" && e["sid"] == 9001) && matches!(&a.said[..], [Said::Bytes(b)] if b[3..] == *b"early"));
+    }
+
+    #[test]
+    fn damaged_datagrams_never_panic_and_never_speak_for_the_other_side() {
+        let (at_a, at_b): (SocketAddr, SocketAddr) = ("10.0.0.1:5001".parse().unwrap(), "10.0.0.2:5002".parse().unwrap());
+        let mut seed = 5u64;
+        let mut roll = || {
+            seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            (seed >> 33) as usize
+        };
+        let (mut a, mut b) = (Peer::new(setup("aaaa", true), Some(at_a)), Peer::new(setup("bbbb", false), Some(at_b)));
+        let mut now = Instant::now();
+        let print = |p: &Peer| json!([["sha-256", p.setup.cert.fingerprint()]]);
+        let (pa, pb) = (print(&a), print(&b));
+        a.order(&json!({ "op": "channel", "sid": 1, "label": "chat" }).to_string(), now);
+        a.order(&json!({ "op": "remote", "ufrag": "bbbb", "pwd": "bbbbbbbbbbbbbbbbbbbbbbbb", "fingerprints": pb, "client": false }).to_string(), now);
+        b.order(&json!({ "op": "remote", "ufrag": "aaaa", "pwd": "aaaaaaaaaaaaaaaaaaaaaaaa", "fingerprints": pa, "client": true }).to_string(), now);
+        a.order(&json!({ "op": "candidate", "c": "candidate:1 1 udp 1 10.0.0.2 5002 typ host" }).to_string(), now);
+        for round in 0..400 {
+            a.tick(now);
+            b.tick(now);
+            if a.sctp_up && round % 10 == 0 {
+                a.message(&[&[0, 1, 0][..], b"true words"].concat(), now);
+            }
+            let out: Vec<_> = std::mem::take(&mut a.out).into_iter().map(|o| (true, o.1)).chain(std::mem::take(&mut b.out).into_iter().map(|o| (false, o.1))).collect();
+            for (from_a, bytes) in out {
+                let (to, from) = if from_a { (&mut b, at_a) } else { (&mut a, at_b) };
+                // Behind each true datagram comes a damaged one; of a handshake record only the
+                // head is left alone, since who changes one in the clear can end the handshake.
+                to.packet(from, &bytes, now);
+                let mut bad = bytes.clone();
+                let sealed = to.sctp_up && !stun::looks_like(&bytes);
+                if stun::looks_like(&bytes) || sealed {
+                    match roll() % 3 {
+                        0 => bad.truncate(roll() % bytes.len()),
+                        1 => bad.extend_from_within(..),
+                        _ => bad[roll() % bytes.len()] ^= 1 + (roll() % 255) as u8,
+                    }
+                    to.packet(from, &bad, now);
+                }
+                // And something made up altogether.
+                let made_up: Vec<u8> = (0..roll() % 200).map(|i| if i == 0 { [0, 1, 20, 21, 23, 63, 64][roll() % 7] } else { roll() as u8 }).collect();
+                to.packet(from, &made_up, now);
+            }
+            now += Duration::from_millis(20);
+        }
+        assert!(a.sctp_up && b.sctp_up);
+        let said: Vec<&Vec<u8>> = b.said.iter().filter_map(|s| if let Said::Bytes(b) = s { Some(b) } else { None }).collect();
+        assert!(said.len() > 20 && said.iter().all(|m| m[3..] == *b"true words"));
+    }
+
+    #[test]
+    fn only_names_that_browsers_make_up_are_looked_up() {
+        let mut a = Peer::new(setup("aaaa", true), Some("10.0.0.1:5001".parse().unwrap()));
+        let now = Instant::now();
+        for name in ["printer.local", "example.org", "0f0e0d0c-0b0a-4908-8706-050403020100.example.org", "0f0e0d0c-0b0a-4908-8706-05040302010g.local", ".local"] {
+            a.order(&json!({ "op": "candidate", "c": format!("candidate:1 1 udp 7 {name} 5002 typ host") }).to_string(), now);
+        }
+        assert!(a.strangers.is_empty());
+        for _ in 0..20 {
+            a.order(&json!({ "op": "candidate", "c": "candidate:1 1 udp 7 0f0e0d0c-0b0a-4908-8706-050403020100.local 5002 typ host" }).to_string(), now);
+        }
+        assert_eq!(a.strangers.len(), MOST_STRANGERS);
+        assert_eq!(a.strangers[0], ("0f0e0d0c-0b0a-4908-8706-050403020100.local".to_string(), 5002, 7));
     }
 
     #[test]

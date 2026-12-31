@@ -23,6 +23,7 @@ pub enum Kind {
     Worker,
     Form,
     Base,
+    Manifest,
 }
 
 impl Kind {
@@ -42,6 +43,7 @@ impl Kind {
             Kind::Worker => &["worker-src", "child-src", "script-src", "default-src"],
             Kind::Form => &["form-action"],
             Kind::Base => &["base-uri"],
+            Kind::Manifest => &["manifest-src", "default-src"],
         }
     }
 }
@@ -139,6 +141,12 @@ pub fn may_be_framed(headers: &[(String, String)], url: &Url, top: &Url) -> bool
         "sameorigin" => top.origin() == url.origin(),
         _ => true,
     })
+}
+
+/// Does a document that came with these headers ask to be held apart from its own origin (`sandbox`)?
+pub fn holds_apart(headers: &[(String, String)]) -> bool {
+    let policies = headers.iter().filter(|h| h.0.eq_ignore_ascii_case("content-security-policy")).flat_map(|h| parse(&h.1, false));
+    policies.into_iter().any(|p| p.directives.iter().any(|(n, l)| n == "sandbox" && !l.iter().any(|w| w.eq_ignore_ascii_case("allow-same-origin"))))
 }
 
 /// The response for the next page to be built came with these headers.
@@ -241,6 +249,11 @@ pub fn hold(doc: usize) -> Held {
     })
 }
 
+/// The document on whose behalf things are asked now: 0 is the page.
+pub fn current() -> usize {
+    STATE.with(|s| s.borrow().cur)
+}
+
 /// Is any policy in force? Pages without one pay nothing more.
 pub fn any() -> bool {
     STATE.with(|s| {
@@ -297,6 +310,11 @@ pub fn image(url: &Url) -> bool {
 /// May a font be fetched from this address?
 pub fn font(url: &Url) -> bool {
     once((3, url.as_str(), None), || allows(Kind::Font, url))
+}
+
+/// May the manifest of the page be fetched from this address?
+pub fn manifest(url: &Url) -> bool {
+    allows(Kind::Manifest, url)
 }
 
 /// May a document from this address be shown in a frame?

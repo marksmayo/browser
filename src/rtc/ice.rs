@@ -86,7 +86,7 @@ struct Pair {
     priority: u32,
     progress: Progress,
     /// The last few questions asked, and whether each named the pair as the one to use.
-    asked: Vec<([u8; 12], bool)>,
+    asked: Vec<([u8; 12], bool, Instant)>,
     tries: u32,
     next: Instant,
     since: Instant,
@@ -113,6 +113,8 @@ pub struct Agent {
     pub out: Vec<(SocketAddr, Vec<u8>)>,
     pub sent: u64,
     pub answers: u64,
+    /// How long the last answer took, from the chosen far end.
+    pub trip: Option<Duration>,
 }
 
 fn random<const N: usize>() -> [u8; N] {
@@ -129,7 +131,7 @@ pub fn may_ask(addr: &SocketAddr) -> bool {
 
 impl Agent {
     pub fn new(ufrag: &str, pwd: &str, controlling: bool) -> Agent {
-        Agent { ufrag: ufrag.into(), pwd: pwd.into(), remote: None, controlling, tiebreaker: u64::from_be_bytes(random()), pairs: Vec::new(), chosen: None, naming: None, state: State::New, began: None, paced: None, all_told: false, out: Vec::new(), sent: 0, answers: 0 }
+        Agent { ufrag: ufrag.into(), pwd: pwd.into(), remote: None, controlling, tiebreaker: u64::from_be_bytes(random()), pairs: Vec::new(), chosen: None, naming: None, state: State::New, began: None, paced: None, all_told: false, out: Vec::new(), sent: 0, answers: 0, trip: None }
     }
 
     pub fn state(&self) -> State {
@@ -185,7 +187,7 @@ impl Agent {
         }
         let bytes = m.write(Some(pwd.as_bytes()), true);
         let p = &mut self.pairs[i];
-        p.asked.push((id, naming));
+        p.asked.push((id, naming, now));
         if p.asked.len() > 6 {
             p.asked.remove(0);
         }
@@ -295,6 +297,7 @@ impl Agent {
             return;
         }
         self.answers += 1;
+        self.trip = self.pairs[i].asked.iter().find(|a| a.0 == m.id).map(|a| now.saturating_duration_since(a.2));
         let p = &mut self.pairs[i];
         p.progress = Progress::Succeeded;
         p.answered = Some(now);

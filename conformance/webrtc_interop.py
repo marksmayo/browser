@@ -2,8 +2,10 @@
 """Does a data channel open between Swish and Chrome, and do messages cross it both ways?
 
 A relay on this machine serves one page to both browsers and passes their offers, answers
-and candidates between them; the page opens a channel, sends text and bytes each way, and
-tells the relay what it saw. Run twice: with Swish offering, and with Chrome offering.
+and candidates between them; the page opens a channel, sends text and bytes each way, reads
+the statistics and closes the channel; then the other side opens one that may lose messages,
+uses it and closes the connection. The page tells the relay what it saw. Run four times: with
+Swish offering and with Chrome offering, data alone and beside audio in one bundle.
 
     python conformance/webrtc_interop.py [--swish PATH] [--chrome PATH] [--hide] [--seconds N]
 
@@ -21,10 +23,32 @@ const q = new URLSearchParams(location.search), me = q.get('me'), other = q.get(
 const seen = { me, role: q.get('role'), states: [], got: [], candidates: [] };
 const tell = (what) => fetch('/send?to=' + other, { method: 'POST', body: JSON.stringify(what) });
 const report = () => fetch('/result?me=' + me, { method: 'POST', body: JSON.stringify(seen) });
-const pc = new RTCPeerConnection();
+const media = q.get('media') === '1';
+const pc = new RTCPeerConnection(media ? { bundlePolicy: 'max-bundle' } : {});
+let first = null;
 pc.onicecandidate = (e) => { if (e.candidate) seen.candidates.push(e.candidate.candidate.replace(/\d+\.\d+\.\d+\.\d+/, 'address').split(' ').slice(4, 8).join(' ')); tell({ candidate: e.candidate ? e.candidate.toJSON() : null }); };
 pc.onconnectionstatechange = () => { seen.states.push(pc.connectionState); report(); };
+// The second channel: opened by who answered, and ended by closing the connection under it.
+function second(ch, mine) {
+  seen.second = [ch.label, ch.ordered, ch.maxRetransmits];
+  ch.onopen = () => { if (mine) ch.send('again'); };
+  ch.onmessage = (e) => { seen.again = e.data; if (mine) { report(); setTimeout(() => { pc.close(); seen.ended = pc.connectionState; report(); }, 300); } else ch.send('and back'); report(); };
+  ch.onerror = (e) => { seen.broken = [e.error.name, e.error.errorDetail, e.error.sctpCauseCode]; report(); };
+  ch.onclose = () => { if (!mine) { seen.ended = ch.readyState; report(); } };
+}
+async function stats() {
+  const all = {}; (await pc.getStats()).forEach((s) => { all[s.type] = s; });
+  const t = all.transport || {}, d = all['data-channel'] || {}, p = all['candidate-pair'] || {};
+  seen.stats = [t.dtlsState, t.dtlsRole, t.bytesSent > 150000, t.bytesReceived > 150000, d.messagesSent, d.messagesReceived, p.state, typeof p.currentRoundTripTime];
+}
+let told = false;
+async function finish(ch) {
+  if (told || seen.got.length < 3 || !seen.theyAreDone) return;
+  told = true; await stats(); report();
+  if (offers) ch.close();
+}
 function use(ch) {
+  first = ch;
   seen.channel = [ch.label, ch.protocol, ch.ordered, ch.id];
   ch.binaryType = 'arraybuffer';
   ch.onopen = () => {
@@ -35,13 +59,16 @@ function use(ch) {
     report();
   };
   ch.onmessage = (e) => {
+    if (e.data === 'done') { seen.theyAreDone = true; return finish(ch); }
     if (typeof e.data === 'string') seen.got.push(e.data);
     else { const b = new Uint8Array(e.data); let ok = true; if (b.length === 150000) for (let i = 0; i < b.length; i++) ok = ok && b[i] === ((i * 31) & 255); seen.got.push(b.length === 150000 ? 'large ' + (ok ? 'intact' : 'damaged') : Array.from(b).join()); }
+    if (seen.got.length === 3) { ch.send('done'); finish(ch); }
     report();
   };
-  ch.onclose = () => { seen.closed = true; report(); };
+  ch.onclose = () => { seen.closed = true; report(); if (!offers) second(pc.createDataChannel('second', { ordered: false, maxRetransmits: 2 }), true); };
 }
-if (offers) use(pc.createDataChannel('between', { protocol: 'test' })); else pc.ondatachannel = (e) => use(e.channel);
+if (offers) { if (media) pc.addTransceiver('audio', { direction: 'recvonly' }); use(pc.createDataChannel('between', { protocol: 'test' })); }
+pc.ondatachannel = (e) => { if (first) second(e.channel, false); else use(e.channel); };
 let waiting = [];
 async function hear(m) {
   if (m.sdp) {
@@ -113,21 +140,21 @@ def stop(p):
             p.kill()
 
 
-def run(args, port, swish_offers):
+def run(args, port, swish_offers, media):
     with Relay.lock:
         Relay.boxes.clear()
         Relay.results.clear()
-    at = lambda me, other, role: f"http://127.0.0.1:{port}/page.html?me={me}&other={other}&role={role}"
+    at = lambda me, other, role: f"http://127.0.0.1:{port}/page.html?me={me}&other={other}&role={role}&media={int(media)}"
     profile = tempfile.mkdtemp(prefix="swish-webrtc-chrome-")
     chrome = swish = None
     try:
-        flags = ["--headless=new", f"--user-data-dir={profile}", "--no-first-run", "--no-default-browser-check", "--disable-gpu", "--disable-extensions"]
+        flags = ["--headless=new", f"--user-data-dir={profile}", "--no-first-run", "--no-default-browser-check", "--disable-gpu", "--disable-extensions", "--disable-background-networking", "--disable-component-update", "--disable-sync", "--disable-default-apps", "--no-pings"]
         if not args.hide:
             flags.append("--disable-features=WebRtcHideLocalIpsWithMdns")
         chrome = subprocess.Popen([args.chrome, *flags, at("chrome", "swish", "answer" if swish_offers else "offer")], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         swish = subprocess.Popen([args.swish, "--headless", f"--wait={args.seconds + 5}", at("swish", "chrome", "offer" if swish_offers else "answer")], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         end = time.time() + args.seconds
-        done = lambda r: r.get("open") and len(r.get("got", [])) >= 3
+        done = lambda r: r.get("ended")
         while time.time() < end:
             with Relay.lock:
                 if all(done(Relay.results.get(k, {})) for k in ("swish", "chrome")):
@@ -155,16 +182,20 @@ def main():
     threading.Thread(target=server.serve_forever, daemon=True).start()
     ok = True
     try:
-        for swish_offers in (True, False):
-            results = run(args, server.server_address[1], swish_offers)
-            print(("Swish offers, Chrome answers" if swish_offers else "Chrome offers, Swish answers") + ":")
+        for swish_offers, media in ((True, False), (False, False), (True, True), (False, True)):
+            results = run(args, server.server_address[1], swish_offers, media)
+            print(("Swish offers, Chrome answers" if swish_offers else "Chrome offers, Swish answers") + (", with audio" if media else "") + ":")
             for who in ("swish", "chrome"):
                 r = results.get(who, {})
                 other = "chrome" if who == "swish" else "swish"
                 want = [f"hello from {other} \u00e9\u00e8", "1,2,3,254,255", "large intact"]
-                good = bool(r.get("open")) and sorted(r.get("got", [])) == sorted(want)
+                offering = (who == "swish") == swish_offers
+                # The one that stays is told that the other broke the connection off, and why.
+                rest = {"closed": True, "again": "again" if offering else "and back", "second": ["second", False, 2], "ended": "closed", "broken": ["OperationError", "sctp-failure", 12] if offering else None}
+                known = r.get("stats") or []
+                good = bool(r.get("open")) and r.get("got") == want and all(r.get(k) == v for k, v in rest.items()) and known[:1] == ["connected"] and known[2:] == [True, True, 4, 4, "succeeded", "number"]
                 ok = ok and good
-                print(f"  {who}: {'ok' if good else 'NOT ok'}  states={r.get('states')} channel={r.get('channel')} got={r.get('got')} candidates={r.get('candidates')}" + (f" error={r['error']}" if r.get("error") else "") + (f" refused={r['refused']}" if r.get("refused") else ""))
+                print(f"  {who}: {'ok' if good else 'NOT ok'}  states={r.get('states')} channel={r.get('channel')} got={r.get('got')} candidates={r.get('candidates')} stats={r.get('stats')} closed={r.get('closed')} second={r.get('second')} again={r.get('again')} broken={r.get('broken')} ended={r.get('ended')}" + (f" error={r['error']}" if r.get("error") else "") + (f" refused={r['refused']}" if r.get("refused") else ""))
     finally:
         server.shutdown()
     print("data channels between Swish and Chrome: " + ("they work" if ok else "they do NOT work"))

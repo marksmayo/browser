@@ -46,7 +46,9 @@ fn candidate(c: &Candidate) -> Value {
 
 fn medium(s: &Session, m: &Media) -> Value {
     let prints: Vec<Value> = s.fingerprints(m).iter().map(|(hash, bytes)| json!([hash, super::cert::show(bytes)])).collect();
-    json!({ "kind": m.kind, "port": m.port, "proto": m.proto, "fmts": m.fmts, "mid": m.attr("mid"), "direction": m.direction(), "ufrag": s.of(m, "ice-ufrag"), "pwd": s.of(m, "ice-pwd"),
+    // A medium that is offered only in the bundle says port 0, and is not turned down for it (RFC 9143).
+    let port = if m.port == 0 && m.attr("bundle-only").is_some() { 9 } else { m.port };
+    json!({ "kind": m.kind, "port": port, "proto": m.proto, "fmts": m.fmts, "mid": m.attr("mid"), "direction": m.direction(), "ufrag": s.of(m, "ice-ufrag"), "pwd": s.of(m, "ice-pwd"),
         "setup": s.of(m, "setup"), "fingerprints": prints, "sctpPort": m.attr("sctp-port").and_then(|p| p.parse::<u16>().ok()), "maxMessageSize": m.attr("max-message-size").and_then(|p| p.parse::<u64>().ok()),
         "candidates": m.attrs("candidate").map(|c| format!("candidate:{c}")).collect::<Vec<_>>(), "ended": m.attr("end-of-candidates").is_some(),
         "trickle": s.of(m, "ice-options").is_some_and(|o| o.split(' ').any(|o| o == "trickle")) })

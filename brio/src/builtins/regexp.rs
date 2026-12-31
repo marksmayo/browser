@@ -118,10 +118,19 @@ impl Vm {
             l.push(v);
         }
         let groups = self.named(&d.program, &l);
-        let arr = self.array(std::mem::take(&mut *l));
-        self.put(arr, a::INDEX, Value::int(c[0] as i32), ALL);
-        self.put(arr, a::INPUT, Value::str(s), ALL);
-        self.put(arr, a::GROUPS, groups, ALL);
+        let mut arr = self.array(std::mem::take(&mut *l));
+        // The shape that adding `index`, `input` and `groups` to an array leads to.
+        let shape = self.realm.match_shape;
+        if shape.count == 3 && arr.shape == self.realm.array_shape {
+            arr.shape = shape;
+            arr.set_slot(0, Value::int(c[0] as i32));
+            arr.set_slot(1, Value::str(s));
+            arr.set_slot(2, groups);
+        } else {
+            self.put(arr, a::INDEX, Value::int(c[0] as i32), ALL);
+            self.put(arr, a::INPUT, Value::str(s), ALL);
+            self.put(arr, a::GROUPS, groups, ALL);
+        }
         if d.has('d') {
             let mut l = List::new();
             for x in c.chunks(2) {

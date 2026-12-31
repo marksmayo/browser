@@ -60,7 +60,7 @@ fn a_peer_connection_says_what_it_was_told_and_refuses_what_makes_no_sense() {
         assert_eq!(throws(&mut p, code), format!("threw {name}"), "{code}");
     }
     // A channel before there is any connection, and one agreed on beforehand; the same id twice is refused.
-    assert_eq!(p.ask("(globalThis.ch = pc.createDataChannel('chat\\ud800', { ordered: null, protocol: 'p' }), [ch.label, ch.ordered, ch.protocol, ch.id, ch.readyState, ch.binaryType, ch.bufferedAmount, ch.maxRetransmits, ch.negotiated])"),
+    assert_eq!(p.ask("(globalThis.log = [], pc.onnegotiationneeded = () => log.push('needed'), globalThis.ch = pc.createDataChannel('chat\\ud800', { ordered: null, protocol: 'p' }), [ch.label, ch.ordered, ch.protocol, ch.id, ch.readyState, ch.binaryType, ch.bufferedAmount, ch.maxRetransmits, ch.negotiated])"),
         r#"["chat�",false,"p",null,"connecting","arraybuffer",0,null,false]"#);
     assert_eq!(p.ask("(globalThis.fixed = pc.createDataChannel('fixed', { negotiated: true, id: 7, maxRetransmits: 3 }), [fixed.id, fixed.negotiated, fixed.maxRetransmits])"), "[7,true,3]");
     assert_eq!(throws(&mut p, "pc.createDataChannel('again', { negotiated: true, id: 7 })"), "threw OperationError");
@@ -70,7 +70,7 @@ fn a_peer_connection_says_what_it_was_told_and_refuses_what_makes_no_sense() {
         r#"["1","rtp","udp",2113937151,"192.0.2.1",5000,"srflx",null,"10.0.0.1",8,"u",null,["candidate","sdpMid","sdpMLineIndex","usernameFragment"]]"#);
     assert_eq!(p.ask("(globalThis.odd = new RTCIceCandidate({ candidate: 'nonsense', sdpMLineIndex: 0 }), [odd.candidate, odd.foundation, odd.port, odd.type])"), r#"["nonsense",null,null,null]"#);
     // An offer: data channels as a medium, the transceiver's as one that is turned down, since no codec is spoken.
-    p.ask("(globalThis.log = [], globalThis.tr = pc.addTransceiver('audio'), pc.onnegotiationneeded = () => log.push('needed'), pc.onsignalingstatechange = () => log.push(pc.signalingState), pc.createOffer().then(o => { globalThis.offer = o; return pc.setLocalDescription(o) }).then(() => log.push('set'), e => log.push('failed ' + e)), 0)");
+    p.ask("(globalThis.tr = pc.addTransceiver('audio'), pc.onsignalingstatechange = () => log.push(pc.signalingState), pc.createOffer().then(o => { globalThis.offer = o; return pc.setLocalDescription(o) }).then(() => log.push('set'), e => log.push('failed ' + e)), 0)");
     p.until("log.includes('set')", 20);
     assert_eq!(p.ask("log.slice(0, 3)"), r#"["needed","have-local-offer","set"]"#);
     let offer = p.ask("offer.sdp");
@@ -131,20 +131,85 @@ fn two_connections_in_a_page_open_channels_and_talk() {
     // Text and bytes both ways, nothing at all, a large message that goes in many pieces, and the channel that may lose.
     p.ask("(globalThis.big = new Uint8Array(200000).map((_, i) => i * 7), chat.send('gr\\u00fc\\u00dfe'), chat.send(new Uint8Array([1, 2, 3])), chat.send(''), chat.send(new Blob(['blob'])), chat.send(big), globalThis.queued = chat.bufferedAmount, fast.send('quick'), got.chat.binaryType = 'blob', got.chat.send('back'), got.chat.send(new Uint8Array(5).buffer), 0)");
     p.until("heard.length >= 6 && said.length >= 2 && chat.bufferedAmount === 0", 30);
-    assert_eq!(p.ask("[heard.filter(h => h !== 'quick'), heard.includes('quick'), said[0], said[1].byteLength, queued]"), r#"[["grüße","1,2,3 of 3","","blob 4","blob 200000"],true,"back",5,200013]"#);
+    assert_eq!(p.ask("[heard.filter(h => h !== 'quick'), heard.includes('quick'), said[0], said[1].byteLength, queued]"), r#"[["grüße","blob 3","","blob 4","blob 200000"],true,"back",5,200014]"#);
     assert_eq!(p.ask("(() => { try { chat.send(new Uint8Array(262145)); return 'sent' } catch (e) { return e.name } })()"), r#""TypeError""#);
     // What is known of it all, in numbers; and no address among them.
     p.ask("(a.getStats().then(r => { globalThis.stats = Array.from(r.values()) }), 0)");
     p.until("!!globalThis.stats", 20);
-    assert_eq!(p.ask("[stats.map(s => s.type).sort(), stats.find(s => s.type === 'data-channel' && s.label === 'chat').bytesSent, stats.find(s => s.type === 'transport').dtlsState, JSON.stringify(stats).includes('address')]"),
-        r#"[["candidate-pair","certificate","data-channel","data-channel","peer-connection","transport"],200013,"connected",false]"#);
+    assert_eq!(p.ask("[stats.map(s => s.type).sort(), stats.find(s => s.type === 'candidate-pair').bytesSent > 200000, stats.find(s => s.type === 'remote-candidate').candidateType, stats.find(s => s.type === 'data-channel' && s.label === 'chat').bytesSent, stats.find(s => s.type === 'transport').dtlsState, JSON.stringify(stats).includes('address')]"),
+        r#"[["candidate-pair","certificate","data-channel","data-channel","local-candidate","peer-connection","remote-candidate","transport"],true,"prflx",200014,"connected",false]"#);
     // One side closes a channel and both hear of it; then the connection, and all is closed.
     p.ask("(chat.onclose = () => log.push('chat closed'), got.chat.onclose = () => log.push('their chat closed'), got.fast.onclose = () => log.push('their fast closed'), chat.close(), 0)");
     p.until("log.includes('chat closed') && log.includes('their chat closed')", 30);
     assert_eq!(p.ask("[chat.readyState, got.chat.readyState, fast.readyState]"), r#"["closed","closed","open"]"#);
-    p.ask("(a.close(), 0)");
+    p.ask("(got.fast.onerror = e => log.push(['broken', e.error.name, e.error.errorDetail, e.error.sctpCauseCode].join()), a.close(), 0)");
     p.until("log.includes('their fast closed') && b.sctp.state === 'closed'", 30);
-    assert_eq!(p.ask("[a.connectionState, fast.readyState, got.fast.readyState]"), r#"["closed","closed","closed"]"#);
+    assert_eq!(p.ask("[a.connectionState, fast.readyState, got.fast.readyState, log.filter(l => l.startsWith('broken'))]"), r#"["closed","closed","closed",["broken,OperationError,sctp-failure,12"]]"#);
+}
+
+/// Two pages with nothing between them but what the test hands over, as a server would. Each has a
+/// thread to itself, as tabs have.
+#[test]
+fn two_pages_talk_through_descriptions_carried_between_them() {
+    if crate::net::proxy().is_some() {
+        return;
+    }
+    fn start(at: &str) -> Asked {
+        let mut p = page(at);
+        p.ask("(globalThis.log = [], globalThis.pc = new RTCPeerConnection(), globalThis.use = c => { globalThis.ch = c; c.onmessage = e => log.push(e.data); c.onclose = () => log.push('closed') }, pc.ondatachannel = e => use(e.channel), 0)");
+        p
+    }
+    let ((to_b, offers), (to_a, answers)) = (std::sync::mpsc::channel::<String>(), std::sync::mpsc::channel::<String>());
+    let other = std::thread::spawn(move || {
+        let mut b = start("https://two.example/");
+        let offer = offers.recv().unwrap();
+        b.ask(&format!("(pc.setRemoteDescription({offer}).then(() => pc.setLocalDescription()).catch(e => log.push('' + e)), 0)"));
+        b.until("pc.iceGatheringState === 'complete' && pc.signalingState === 'stable'", 60);
+        to_a.send(b.ask("pc.localDescription")).unwrap();
+        b.until("!!globalThis.ch && ch.readyState === 'open'", 60);
+        b.ask("(ch.send('from two'), 0)");
+        b.until("log.includes('from one')", 60);
+        // The other page goes away without a word: this one hears that it has.
+        b.until("log.includes('closed')", 60);
+    });
+    let mut a = start("https://one.example/");
+    a.ask("(use(pc.createDataChannel('over')), pc.setLocalDescription().catch(e => log.push('' + e)), 0)");
+    a.until("pc.iceGatheringState === 'complete'", 60);
+    to_b.send(a.ask("pc.localDescription")).unwrap();
+    let answer = answers.recv().unwrap();
+    a.ask(&format!("(pc.setRemoteDescription({answer}).catch(e => log.push('' + e)), 0)"));
+    a.until("ch.readyState === 'open'", 60);
+    a.ask("(ch.send('from one'), 0)");
+    a.until("log.includes('from two') && ch.bufferedAmount === 0", 60);
+    drop(a);
+    // As when a tab closes, its thread's loads end with it.
+    crate::loads::new_page();
+    other.join().unwrap();
+}
+
+/// Whoever answers with another certificate than its description promised is not talked to.
+#[test]
+fn a_connection_whose_certificate_was_not_promised_fails() {
+    if crate::net::proxy().is_some() {
+        return;
+    }
+    let mut p = page("https://site.example/");
+    let changed = JOIN.replace("await a.setRemoteDescription(answer)", "await a.setRemoteDescription({ type: 'answer', sdp: answer.sdp.replace(/(a=fingerprint:sha-256 )(..)/, (_, x, y) => x + (y === '00' ? '01' : '00')) })");
+    p.ask(&changed);
+    p.until("a.connectionState === 'failed' && chat.readyState === 'closed'", 30);
+    assert_eq!(p.ask("[a.sctp.transport.state, heard.length, said.length]"), r#"["failed",0,0]"#);
+}
+
+/// Another browser offers audio beside its data, all in one bundle: the data is taken up alone.
+#[test]
+fn data_is_taken_up_from_a_bundle_whose_audio_is_turned_down() {
+    let mut p = page("http://site.example/");
+    let print = vec!["AB"; 32].join(":");
+    let transport = format!("a=ice-ufrag:abcd\\r\\na=ice-pwd:aaaaaaaaaaaaaaaaaaaaaaaa\\r\\na=fingerprint:sha-256 {print}\\r\\na=setup:actpass\\r\\n");
+    let sdp = format!("v=0\\r\\no=- 1 2 IN IP4 127.0.0.1\\r\\ns=-\\r\\nt=0 0\\r\\na=group:BUNDLE 0 1\\r\\nm=audio 9 UDP/TLS/RTP/SAVPF 111\\r\\nc=IN IP4 0.0.0.0\\r\\n{transport}a=mid:0\\r\\na=recvonly\\r\\nm=application 0 UDP/DTLS/SCTP webrtc-datachannel\\r\\nc=IN IP4 0.0.0.0\\r\\na=bundle-only\\r\\n{transport}a=mid:1\\r\\na=sctp-port:5000\\r\\n");
+    p.ask(&format!("(globalThis.log = [], globalThis.pc = new RTCPeerConnection(), pc.setRemoteDescription({{ type: 'offer', sdp: '{sdp}' }}).then(() => pc.setLocalDescription()).then(() => log.push('set'), e => log.push('' + e)), 0)"));
+    p.until("log.length > 0", 20);
+    assert_eq!(p.ask("[log, pc.localDescription.sdp.match(/^(m=\\S+ \\d+|a=group.*|a=mid.*|a=setup.*)/gm), pc.sctp && pc.sctp.maxMessageSize]"), r#"[["set"],["a=group:BUNDLE 1","m=audio 0","a=mid:0","m=application 9","a=setup:active","a=mid:1"],65536]"#);
 }
 
 #[test]

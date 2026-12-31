@@ -349,7 +349,9 @@
       else { kind = 0; bytes = utf8(usv(data)); }
       const sctp = this._pc._sctp;
       if (bytes.length > (sctp ? sctp._most : OUR_LARGEST)) throw new TypeError('the message is larger than the other side takes');
-      if (this._queued + bytes.length > MOST_QUEUED) fail('OperationError', 'too much is waiting to be sent');
+      let all = bytes.length;
+      for (const c of this._pc._channels) all += c._queued;
+      if (all > MOST_QUEUED) fail('OperationError', 'too much is waiting to be sent');
       const m = new Uint8Array(3 + bytes.length);
       m[0] = this._o.id >> 8; m[1] = this._o.id & 255; m[2] = kind; m.set(bytes, 3);
       this._queued += bytes.length; this._count.sent++; this._count.sentBytes += bytes.length;
@@ -431,7 +433,7 @@
       own('sctp', null); own('dtls', null); own('ice', null); own('trickle', null); own('n', 0); own('waiting', []); own('opened', false);
       own('ufrag', letters(4)); own('pwd', letters(24)); own('session', String(1 + Math.floor(Math.random() * 9007199254740990))); own('version', 1); own('mids', 0); own('dataMid', null);
       own('client', null); own('controlling', null); own('found', []); own('done', false); own('heardOf', []); own('toldRemote', false);
-      own('needed', false); own('wondering', false); own('openedCount', 0); own('closedCount', 0); own('dtlsState', 'new'); own('pair', null);
+      own('needed', false); own('wondering', false); own('openedCount', 0); own('closedCount', 0); own('dtlsState', 'new'); own('pair', null); own('readSome', 0); own('asking', []);
       own('idpLoginUrl', null);
     }
     // -------- what it was told
@@ -723,6 +725,8 @@
       hear(this, 'icegatheringstatechange');
     }
     _candidate(line) { const i = this._index(); return new RTCIceCandidate({ candidate: line, sdpMid: this._dataMid, sdpMLineIndex: i < 0 ? 0 : i, usernameFragment: this._ufrag }); }
+    // The other side's candidate that is in use, if it is one the page was told of.
+    _far() { const c = this._heardOf.map((l) => ask('candidate', l)).findIndex((c) => c && c.address === this._pair.remote && c.port === this._pair.remotePort); return c < 0 ? null : new RTCIceCandidate({ candidate: this._heardOf[c], sdpMid: this._dataMid }); }
     // Where the transport's medium is in the local description.
     _index() { const d = this._local.pending || this._local.current; return d ? d.plan.findIndex((s) => s.accepted) : -1; }
     // Add a line to the transport's medium in the descriptions of one side.
@@ -744,6 +748,9 @@
       if (this._closed) return;
       if (m[1] === 'bytes') {
         const b = new Uint8Array(N.bytes(m[2])), ch = this._ids.get((b[0] << 8) | b[1]);
+        // Say now and then how much has been read: the other side is held back until it is.
+        this._readSome += b.length - 3;
+        if (this._readSome >= 65536) { this._tell({ op: 'read', n: this._readSome }); this._readSome = 0; }
         if (ch) ch._message(b[2], b.subarray(3));
         return;
       }
@@ -773,7 +780,7 @@
         }
         case 'pair':
           this._pair = e;
-          this._ice._pair = { local: this._found.length ? this._candidate(this._found[0]) : null, remote: null };
+          this._ice._pair = { local: this._found.length ? this._candidate(this._found[0]) : null, remote: this._far() };
           fire(this._ice, 'selectedcandidatepairchange');
           break;
         case 'dtls':
@@ -788,7 +795,11 @@
           break;
         case 'sctp':
           if (this._sctp && this._sctp._state !== 'closed') { this._sctp._state = e.state; fire(this._sctp, 'statechange'); }
-          if (e.state === 'closed') for (const c of Array.from(this._channels)) if (c._told) c._ended();
+          if (e.state === 'closed') {
+            // Broken off by the other side, as when it closes its connection, is an error to the channels.
+            const why = e.error ? { errorDetail: 'sctp-failure', sctpCauseCode: e.cause === null ? undefined : e.cause } : null;
+            for (const c of Array.from(this._channels)) if (c._told) c._ended(why && new RTCError(why, 'the other side ended the connection'));
+          }
           break;
         case 'open':
           if (ch && ch._state === 'connecting') { ch._state = 'open'; this._openedCount++; fire(ch, 'open'); }
@@ -802,6 +813,7 @@
           if (c._state === 'open') fire(c, 'open');
           break;
         }
+        case 'stats': { const f = this._asking.shift(); if (f) f(e); break; }
         case 'sent': if (ch) ch._sent(e.bytes); break;
         case 'closing': if (ch && ch._state !== 'closing' && ch._state !== 'closed') { ch._state = 'closing'; fire(ch, 'closing'); } break;
         case 'closed': if (ch) ch._ended(); break;
@@ -915,6 +927,12 @@
           if (!this._transceivers.some((t) => t._sender._track === selector || t._receiver._track === selector)) fail('InvalidAccessError', 'the track is not of this connection');
           return Promise.resolve(make(RTCStatsReport, []));
         }
+        // The thread counts what goes over the wire; there is one until the connection is closed.
+        if (!this._n || this._closed) return Promise.resolve(this._report(null));
+        return new Promise((resolve) => { this._asking.push((e) => resolve(this._report(e))); this._tell({ op: 'stats' }); });
+      })();
+    }
+    _report(wire) {
         const timestamp = Date.now(), list = [{ id: 'P', timestamp, type: 'peer-connection', dataChannelsOpened: this._openedCount, dataChannelsClosed: this._closedCount }];
         for (const ch of this._channels) {
           if (ch._o.id === null) continue;
@@ -927,11 +945,18 @@
           if (this._client !== null) t.dtlsRole = this._client ? 'client' : 'server';
           if (this._dtlsState === 'connected') { t.tlsVersion = 'FEFD'; }
           // Of the way chosen, the addresses are not told: the page has no business knowing them.
-          if (this._pair) { t.selectedCandidatePairId = 'CP'; list.push({ id: 'CP', timestamp, type: 'candidate-pair', transportId: 'T', state: 'succeeded', nominated: true }); }
+          if (wire) Object.assign(t, { bytesSent: wire.bytesSent, packetsSent: wire.packetsSent, bytesReceived: wire.bytesReceived, packetsReceived: wire.packetsReceived });
+          if (this._pair) {
+            const far = this._far();
+            t.selectedCandidatePairId = 'CP';
+            const pair = { id: 'CP', timestamp, type: 'candidate-pair', transportId: 'T', localCandidateId: 'L', remoteCandidateId: 'R', state: 'succeeded', nominated: true };
+            if (wire) { Object.assign(pair, { bytesSent: wire.bytesSent, packetsSent: wire.packetsSent, bytesReceived: wire.bytesReceived, packetsReceived: wire.packetsReceived, requestsSent: wire.asked, responsesReceived: wire.answers }); if (wire.trip !== null) pair.currentRoundTripTime = wire.trip; }
+            list.push(pair, { id: 'L', timestamp, type: 'local-candidate', transportId: 'T', candidateType: 'host', protocol: 'udp', port: this._pair.port },
+              { id: 'R', timestamp, type: 'remote-candidate', transportId: 'T', candidateType: far ? far.type : 'prflx', protocol: 'udp', port: this._pair.remotePort });
+          }
           list.push(t);
         }
-        return Promise.resolve(make(RTCStatsReport, list));
-      })();
+        return make(RTCStatsReport, list);
     }
     // -------- the end
     close() {
@@ -948,6 +973,7 @@
       this._iceState = 'closed'; this._state = 'closed';
       if (this._n) N.say(this._n, 'text', '{"op":"stop"}');
       this._waiting.length = 0;
+      for (const f of this._asking.splice(0)) f(null);
     }
   }
   // A description as scripts see it: the same object until the description changes.

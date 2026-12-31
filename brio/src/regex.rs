@@ -1513,6 +1513,53 @@ impl<U: Copy + Into<u32> + PartialEq> Matcher<'_, U> {
     }
 }
 
+/// Where a unit first stands in text. On x86-64 sixteen bytes are compared at a time.
+#[inline]
+fn seek<U: Copy + Into<u32> + PartialEq>(s: &[U], c: u32) -> Option<usize> {
+    #[allow(unused_mut)]
+    let mut i = 0;
+    #[cfg(target_arch = "x86_64")]
+    {
+        use std::arch::x86_64::*;
+        let n = s.len();
+        // SAFETY: every x86-64 processor has SSE2. `U` is `u8` or `u16`, told apart by size, so
+        // the text is `n` units of that many bytes that are all written, and each load reads 16
+        // bytes that lie within it: `i + 16 <= n` bytes, or `i + 8 <= n` units of two. The loads
+        // ask for no alignment.
+        #[allow(unused_unsafe)]
+        unsafe {
+            if size_of::<U>() == 1 {
+                if c > 0xff {
+                    return None;
+                }
+                let p = s.as_ptr() as *const u8;
+                let want = _mm_set1_epi8(c as u8 as i8);
+                while i + 16 <= n {
+                    let m = _mm_movemask_epi8(_mm_cmpeq_epi8(_mm_loadu_si128(p.add(i) as *const __m128i), want));
+                    if m != 0 {
+                        return Some(i + m.trailing_zeros() as usize);
+                    }
+                    i += 16;
+                }
+            } else if size_of::<U>() == 2 {
+                if c > 0xffff {
+                    return None;
+                }
+                let p = s.as_ptr() as *const u16;
+                let want = _mm_set1_epi16(c as u16 as i16);
+                while i + 8 <= n {
+                    let m = _mm_movemask_epi8(_mm_cmpeq_epi16(_mm_loadu_si128(p.add(i) as *const __m128i), want));
+                    if m != 0 {
+                        return Some(i + m.trailing_zeros() as usize / 2);
+                    }
+                    i += 8;
+                }
+            }
+        }
+    }
+    s[i..].iter().position(|&x| x.into() == c).map(|k| i + k)
+}
+
 impl Program {
     /// Find a match from a position on, or only just there. Gives the starts and ends of the
     /// groups, with the greatest number for those that took no part. An error: it takes too long.
@@ -1533,7 +1580,7 @@ impl Program {
             let c = self.must[0];
             let mut i = from;
             loop {
-                match s[i..].iter().position(|&x| x.into() == c) {
+                match seek(&s[i..], c) {
                     Some(k) if i + k + self.must.len() <= n => i += k,
                     _ => return Ok(None),
                 }
@@ -1544,9 +1591,9 @@ impl Program {
             }
         }
         // One character that every match starts with?
-        let lead: Option<U> = match self.lead {
+        let lead: Option<u32> = match self.lead {
             Some(c) if !sticky => match U::try_from(c) {
-                Ok(c) => Some(c),
+                Ok(_) => Some(c),
                 Err(_) => return Ok(None),
             },
             _ => None,
@@ -1554,7 +1601,7 @@ impl Program {
         let mut m: Option<Matcher<U>> = None;
         let r = loop {
             if let Some(c) = lead {
-                match s[at.min(n)..].iter().position(|&x| x == c) {
+                match seek(&s[at.min(n)..], c) {
                     Some(i) => at += i,
                     None => break Ok(None),
                 }
@@ -1599,6 +1646,34 @@ impl Program {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn seeking() {
+        for n in 0..70usize {
+            let plain = vec![b'a'; n];
+            let wide: Vec<u16> = vec![0x161; n];
+            assert_eq!(seek(&plain, 'x' as u32), None);
+            assert_eq!(seek(&plain, 0x161), None);
+            assert_eq!(seek(&wide, 'x' as u32), None);
+            assert_eq!(seek(&wide, 0x10161), None);
+            for at in 0..n {
+                let mut a = plain.clone();
+                a[at] = 0xe9;
+                let mut w = wide.clone();
+                w[at] = 0xe9;
+                assert_eq!(seek(&a, 0xe9), Some(at));
+                assert_eq!(seek(&w, 0xe9), Some(at));
+                assert_eq!(seek(&a[at..], 0xe9), Some(0));
+                assert_eq!(seek(&w, 0x161), if at == 0 { (n > 1).then_some(1) } else { Some(0) });
+                if at + 3 < n {
+                    a[at + 3] = 0xe9;
+                    w[at + 3] = 0xe9;
+                    assert_eq!(seek(&a, 0xe9), Some(at));
+                    assert_eq!(seek(&w, 0xe9), Some(at));
+                }
+            }
+        }
+    }
 
     fn find(p: &str, f: &str, s: &str) -> Option<Vec<Option<String>>> {
         let u: Vec<u16> = s.encode_utf16().collect();
