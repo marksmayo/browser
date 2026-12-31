@@ -178,6 +178,33 @@ pub struct Frag {
     /// Font ascent used to place the content area on the baseline.
     font_asc: f32,
     valign: VAlignC,
+    /// The innermost positioned inline box that it is in, or is a piece of.
+    inside: Option<Rc<Inside>>,
+}
+
+/// An inline box that is positioned: it moves what is in it, and places absolute boxes.
+pub struct Inside {
+    style: Rc<Style>,
+    around: Option<Rc<Inside>>,
+}
+
+impl Inside {
+    /// How far relative offsets move what is in it, in a block so wide and high.
+    fn moved(&self, w: f32, h: f32) -> (f32, f32) {
+        let own = if self.style.position == Position::Relative { relative(&self.style, w, h) } else { (0.0, 0.0) };
+        let out = self.around.as_ref().map_or((0.0, 0.0), |a| a.moved(w, h));
+        (own.0 + out.0, own.1 + out.1)
+    }
+}
+
+/// CSS 2, 9.4.3: how far a relatively positioned box is moved.
+fn relative(st: &Style, w: f32, h: f32) -> (f32, f32) {
+    let along = |first: Size, last: Size, all: f32| match (first, last) {
+        (a, _) if !a.is_auto() => a.or0(all),
+        (_, z) if !z.is_auto() => -z.or0(all),
+        _ => 0.0,
+    };
+    (along(st.offset[3], st.offset[1], w), along(st.offset[0], st.offset[2], h))
 }
 
 /// The caret and the selected stretches of a text field.
@@ -704,6 +731,8 @@ pub struct LBox {
     own_size: (bool, bool),
     /// For a sticky box: how far it can go, and how far it is moved.
     pub pin: Option<Box<crate::scroll::Pin>>,
+    /// Of a box out of the flow: the innermost positioned inline box that it is in.
+    inside: Option<Rc<Inside>>,
     /// Of the root of a page with such boxes: how far the window is scrolled.
     pub window: Option<crate::scroll::Window>,
     /// Of a box that clips what is in it: how far that reaches, and how far it is scrolled.
@@ -771,6 +800,7 @@ impl LBox {
             own_size: (false, false),
             window: None,
             pin: None,
+            inside: None,
             port: None,
             matrix: None,
             warped: false,
@@ -2221,6 +2251,7 @@ struct Open {
     frag_idx: usize,
     left_edge: bool,
     shift: f32,
+    inside: Option<Rc<Inside>>,
     metrics: (f32, f32, f32, f32), // asc, desc (with half-leading), font ascent, font descent
 }
 
@@ -2247,6 +2278,7 @@ struct Ifc {
     rtl: bool,
     cb_h: Option<f32>,
     shift: f32,
+    inside: Option<Rc<Inside>>,
     /// The last two characters on the line, if it may not end after them for another reason.
     last: Option<char>,
     older: Option<char>,
@@ -3097,6 +3129,7 @@ impl<'a> Lay<'a> {
                 shift: o.shift,
                 font_asc: o.metrics.2,
                 valign: VAlignC::Baseline,
+                inside: o.inside.clone(),
             };
             let idx = o.frag_idx.min(ifc.frags.len());
             o.start_x = 0.0;
@@ -3328,6 +3361,7 @@ impl<'a> Lay<'a> {
             shift: depth_shift,
             font_asc: m.2,
             valign: VAlignC::Baseline,
+            inside: ifc.inside.clone(),
         });
         ifc.x += w;
         ifc.has_content = true;
@@ -3363,6 +3397,7 @@ impl<'a> Lay<'a> {
             rtl: st.rtl,
             cb_h: spec_h,
             shift: 0.0,
+            inside: None,
             last: None,
             older: None,
         };
@@ -3532,7 +3567,10 @@ impl<'a> Lay<'a> {
                         _ => 0.0,
                     };
                     ifc.shift += own;
-                    ifc.open.push(Open { style: s, node, start_x: ifc.x + ml, frag_idx: ifc.frags.len(), left_edge: true, shift: ifc.shift, metrics: m });
+                    if s.contains_abs() {
+                        ifc.inside = Some(Rc::new(Inside { style: s.clone(), around: ifc.inside.take() }));
+                    }
+                    ifc.open.push(Open { inside: ifc.inside.clone(), style: s, node, start_x: ifc.x + ml, frag_idx: ifc.frags.len(), left_edge: true, shift: ifc.shift, metrics: m });
                     ifc.x += ml + edge;
                     if ml + edge != 0.0 {
                         ifc.has_content = true;
@@ -3540,6 +3578,7 @@ impl<'a> Lay<'a> {
                 }
                 Item::End => {
                     if let Some(o) = ifc.open.pop() {
+                        ifc.inside = ifc.open.last().and_then(|p| p.inside.clone());
                         let s = o.style.clone();
                         let edge = s.padding[1].or0(b.w) + s.bw(1);
                         ifc.x += edge;
@@ -3561,6 +3600,7 @@ impl<'a> Lay<'a> {
                             shift: o.shift,
                             font_asc: o.metrics.2,
                             valign: VAlignC::Baseline,
+                            inside: o.inside,
                         };
                         let idx = o.frag_idx.min(ifc.frags.len());
                         ifc.frags.insert(idx, frag);
@@ -3621,6 +3661,7 @@ impl<'a> Lay<'a> {
                         shift: shift_v,
                         font_asc: 0.0,
                         valign: if matches!(va, VAlignC::Top | VAlignC::Bottom) { va } else { VAlignC::Baseline },
+                        inside: ifc.inside.clone(),
                     });
                     ifc.x += mw;
                     ifc.has_content = true;
@@ -3628,6 +3669,7 @@ impl<'a> Lay<'a> {
                     ifc.trail_w = 0.0;
                 }
                 Item::Float(mut c) => {
+                    c.inside = ifc.inside.clone();
                     // Measure first: does it fit beside what is already on this line?
                     let (mn, _) = self.intrinsic_outer(&c);
                     let need = match self.shrink_width(&c, b.w) {
@@ -3642,7 +3684,8 @@ impl<'a> Lay<'a> {
                         self.new_band(&mut ifc, fl);
                     }
                 }
-                Item::Abs(c) => {
+                Item::Abs(mut c) => {
+                    c.inside = ifc.inside.clone();
                     ifc.hang.push((ifc.oof.len(), ifc.x, ifc.has_content));
                     ifc.oof.push(c);
                 }
@@ -3707,17 +3750,7 @@ impl<'a> Lay<'a> {
         let st = b.style.clone();
         let mut cb = cb;
         if st.position == Position::Relative {
-            let dx = match (st.offset[3], st.offset[1]) {
-                (l, _) if !l.is_auto() => l.or0(cb.2),
-                (_, r) if !r.is_auto() => -r.or0(cb.2),
-                _ => 0.0,
-            };
-            let ph = parent_h.unwrap_or(0.0);
-            let dy = match (st.offset[0], st.offset[2]) {
-                (t, _) if !t.is_auto() => t.or0(ph),
-                (_, bo) if !bo.is_auto() => -bo.or0(ph),
-                _ => 0.0,
-            };
+            let (dx, dy) = relative(&st, cb.2, parent_h.unwrap_or(0.0));
             shift(b, dx, dy);
         }
         if st.fx.moves() {
@@ -3750,7 +3783,31 @@ impl<'a> Lay<'a> {
         // Rows do not hold back the cells that stick: those go on to the end of the table.
         let area = if table_part(b.style.display) && b.style.display != Display::TableCell && b.style.display != Display::TableCaption { self.table_area } else { own };
         let mut children = std::mem::take(&mut b.children);
+        // What inline boxes are moved by moves what is in them.
+        for f in b.lines.iter_mut().flat_map(|l| &mut l.frags) {
+            if let Some(i) = &f.inside {
+                let (dx, dy) = i.moved(b.w, h.unwrap_or(0.0));
+                (f.x, f.y) = (f.x + dx, f.y + dy);
+                if let FragKind::Atomic(a) = &mut f.kind {
+                    shift(a, dx, dy);
+                }
+            }
+        }
         for c in &mut children {
+            let mut cb = cb;
+            if let Some(i) = &c.inside.clone() {
+                let (dx, dy) = i.moved(b.w, h.unwrap_or(0.0));
+                shift(c, dx, dy);
+                // CSS 2, 10.1: from where the inline box begins to where it ends.
+                let mut pieces = b.lines.iter().flat_map(|l| &l.frags).filter(|f| matches!(f.kind, FragKind::Box { .. }) && f.inside.as_ref().is_some_and(|o| Rc::ptr_eq(o, i)));
+                let (x, y) = c.static_pos;
+                cb = pieces.next().map_or((x, y, 0.0, 0.0), |first| {
+                    let last = pieces.last().unwrap_or(first);
+                    let edge = [0, 1, 2, 3].map(|side| i.style.bw(side));
+                    let (x, y) = (first.x + edge[3], first.y + edge[0]);
+                    (x, y, (last.x + last.w - edge[1] - x).max(0.0), (last.y + last.h - edge[2] - y).max(0.0))
+                });
+            }
             if c.style.position == Position::Sticky {
                 // It stays where the flow put it; scrolling may hold it back, inside its parent.
                 crate::scroll::pin(c, area);
@@ -4055,9 +4112,35 @@ fn laid_rect_of(root: &LBox, dom: &Dom, node: NodeId) -> Option<[(f32, f32, f32,
         }
         false
     };
+    let mut own = Vec::new();
+    inline_rects(root, dom, node, &mut own);
+    if let Some(first) = own.first().copied() {
+        let r = own.iter().fold(first, |o, r| (o.0.min(r.0), o.1.min(r.1), o.2.max(r.2), o.3.max(r.3)));
+        return Some([r, r]);
+    }
     let mut out = None;
     pieces(root, &inside, &mut out);
     out.map(|r| [r, r])
+}
+
+/// The pieces of an inline box, one for each line it is on, and the blocks that stand between them.
+pub fn inline_rects(b: &LBox, dom: &Dom, node: NodeId, out: &mut Vec<Rect>) {
+    for f in b.lines.iter().flat_map(|l| &l.frags) {
+        match &f.kind {
+            FragKind::Box { .. } if f.node == Some(node) => out.push((f.x, f.y, f.x + f.w, f.y + f.h)),
+            FragKind::Atomic(a) if a.node.is_none_or(|n| n >= dom.nodes.len() || !dom.holds(node, Some(n))) => inline_rects(a, dom, node, out),
+            _ => {}
+        }
+    }
+    for c in &b.children {
+        if c.node.is_some_and(|n| n < dom.nodes.len() && dom.holds(node, Some(n))) {
+            if !c.style.is_abs() && c.style.float == Float::None {
+                out.push(c.border_box());
+            }
+        } else {
+            inline_rects(c, dom, node, out);
+        }
+    }
 }
 
 /// The element under a point in document space, taking boxes in the reverse of the order they are
