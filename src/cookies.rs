@@ -423,6 +423,30 @@ pub fn shown(url: &Url) -> Vec<(String, String, String)> {
     .collect()
 }
 
+/// The developer tools change a cookie: the one of this name, domain and path is taken away, and with
+/// `new` one of that name and value comes in its place, with all else as it was; or a new one of the page's.
+pub fn write(url: &Url, at: &str, old: Option<&str>, new: Option<(&str, &str)>) -> Result<(), String> {
+    let mut jar = JAR.lock().unwrap();
+    jar.open();
+    let was = old.and_then(|old| jar.cookies.iter().find(|c| c.name == old && format!("{}{}", c.domain, c.path) == at).cloned());
+    let made = match (new, &was) {
+        (None, _) => None,
+        (Some((name, value)), was) => {
+            // What is typed is a name and a value, and not the start of what else a cookie may say.
+            if name.contains([';', '=']) || value.contains(';') {
+                return Err("A cookie's name has no ';' or '=' in it, and its value no ';'".into());
+            }
+            let plain = parse(url, &format!("{name}={value}; Path=/")).ok_or("That cannot be a cookie of this page")?;
+            Some(was.as_ref().map_or(plain.clone(), |w| Cookie { name: plain.name, value: plain.value, ..w.clone() }))
+        }
+    };
+    if let Some(w) = was {
+        jar.put(Cookie { expires: Some(0), ..w });
+    }
+    made.into_iter().for_each(|c| jar.put(c));
+    Ok(())
+}
+
 /// `document.cookie`.
 pub fn for_script(url: &Url) -> String {
     list(url, |c| !c.http_only)

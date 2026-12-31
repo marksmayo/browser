@@ -3181,6 +3181,7 @@ impl Js {
 
     pub fn exec(&mut self, src: &str, name: &str) {
         self.begun.set(Instant::now());
+        let _timed = crate::devtools::Timed::new("Scripts", name);
         if let Err(e) = self.ctx.eval(src, name) {
             self.ctx.stopping = false;
             if self.stopped() {
@@ -3255,6 +3256,7 @@ impl Js {
     /// Call a function on the global object by name.
     pub fn call(&mut self, name: &str, args: &[Value]) -> Value {
         self.begun.set(Instant::now());
+        let _timed = crate::devtools::Timed::new("Scripts", "");
         let Some(f) = self.function(name) else { return UNDEFINED };
         let out = self.ctx.call(f, UNDEFINED, args).unwrap_or_else(|e| {
             self.uncaught(name, e);

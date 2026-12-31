@@ -5,14 +5,19 @@
 //! `Cmd::Dev` and told with `Note::Dev`. A tab whose tools were never opened has no panel.
 
 use super::*;
-use crate::devtools::{Ask, Detail, Kept, Level, Message, Pane, Part, Request, Row, Target, Tell, Tint};
+use crate::devtools::{Ask, Detail, Kept, Level, Message, Pane, Part, Request, Row, Target, Tell, Timings, Tint};
 use crate::map::{HashMap, HashSet};
 use crate::dom::NodeId;
 use std::sync::Arc;
 
 mod console;
+mod device;
 mod elements;
 mod field;
+mod network;
+mod sources;
+mod storage;
+mod timings;
 
 /// What is being typed into, when it is not the console's line.
 #[derive(Clone, PartialEq, Debug)]
@@ -24,8 +29,17 @@ enum What {
     DeclValue { rule: usize, decl: Option<usize>, name: String },
     /// The selector of a rule to make.
     NewRule,
-    /// The console's filter.
+    /// The console's filter, and that of the requests.
     Filter,
+    NetFilter,
+    /// What to look for in the sources, and the line to go to.
+    Seek,
+    GoLine,
+    /// The name or the value of something the page keeps; something new for it to keep, and where.
+    Kept { at: Kept, name: bool },
+    NewKept(&'static str),
+    /// The size of the window the page is to take itself to be in.
+    Room,
     /// What to look for in the tree.
     Search,
 }
@@ -84,6 +98,8 @@ pub(super) struct Panel {
     /// Only messages that hold this are shown; and of errors, warnings, what is said and what is said under the breath, those switched on.
     filter: String,
     levels: [bool; 4],
+    /// The size the page is to take its window to have, in its own pixels.
+    room: Option<(f32, f32)>,
     /// What was said and asked for stays when the page goes elsewhere.
     preserve: bool,
     /// The page went elsewhere and the log is kept: the console and the requests are each still to be told so.
@@ -117,14 +133,27 @@ pub(super) struct Panel {
     net_top: usize,
     request: Option<usize>,
     head_top: usize,
+    net_filter: String,
+    net_kind: usize,
+    net_tab: network::NetTab,
+    /// What is shown of a request, cut into lines, and the picture it brought.
+    net_lines: Option<((u64, network::NetTab, usize), Vec<network::Line>)>,
+    net_picture: Option<(u64, Option<crate::layout::Image>)>,
 
     sources: Vec<String>,
     source: Option<usize>,
     text: Vec<String>,
     text_top: usize,
+    shown: sources::Shown,
 
     kept: Vec<Kept>,
     kept_top: usize,
+    kept_place: usize,
+    kept_at: Option<usize>,
+
+    timings: Option<Box<Timings>>,
+    range: usize,
+    time_top: usize,
 }
 
 impl Panel {
@@ -132,12 +161,13 @@ impl Panel {
         Panel {
             pane: Pane::Console, height: 300.0, focus: false, dragging: false, picking: false, synced: false, mono,
             messages: Vec::new(), input: String::new(), caret: 0, history: Vec::new(), recall: None, back: 0,
-            counts: Vec::new(), props: HashMap::default(), opened: HashSet::default(), filter: String::new(), levels: [true; 4], preserve: false, kept_over: (false, false), hints: None, edit: None, copied: None,
+            counts: Vec::new(), props: HashMap::default(), opened: HashSet::default(), filter: String::new(), levels: [true; 4], room: None, preserve: false, kept_over: (false, false), hints: None, edit: None, copied: None,
             search: None, found: Vec::new(), found_at: 0, goto: None, mark: None,
             rows: Vec::new(), tree_top: 0, selected: None, reveal: false, detail: None, computed: false, side_top: 0, last_click: None,
-            requests: Vec::new(), net_top: 0, request: None, head_top: 0,
-            sources: Vec::new(), source: None, text: Vec::new(), text_top: 0,
-            kept: Vec::new(), kept_top: 0,
+            requests: Vec::new(), net_top: 0, request: None, head_top: 0, net_filter: String::new(), net_kind: 0, net_tab: network::NetTab::Headers, net_lines: None, net_picture: None,
+            sources: Vec::new(), source: None, text: Vec::new(), text_top: 0, shown: Default::default(),
+            kept: Vec::new(), kept_top: 0, kept_place: 0, kept_at: None,
+            timings: None, range: 0, time_top: 0,
         }
     }
 
@@ -146,6 +176,13 @@ impl Panel {
         let (source, file, _) = self.goto.as_ref()?;
         let named = |n: &str| self.sources.iter().position(|s| s == n);
         source.filter(|i| *i < self.sources.len()).or_else(|| named(file)).or_else(|| self.sources.iter().position(|s| file == "inline script" && s.starts_with("(inline script")))
+    }
+
+    /// Put text where it can be pasted from.
+    fn copy(&mut self, text: String) {
+        #[cfg(not(test))]
+        let _ = arboard::Clipboard::new().and_then(|mut c| c.set_text(text.clone()));
+        self.copied = Some(text);
     }
 
     fn row_of_selected(&self) -> Option<usize> {
@@ -211,47 +248,6 @@ fn wrap(text: &str, cols: usize, most: usize, out: &mut Vec<String>) {
     }
 }
 
-/// What is known of a request, as lines: a heading, or a name and a value.
-fn request_lines(r: &Request, cols: usize) -> Vec<(bool, String, String)> {
-    let mut out = Vec::new();
-    let head = |out: &mut Vec<(bool, String, String)>, t: &str| out.push((true, t.to_string(), String::new()));
-    let pair = |out: &mut Vec<(bool, String, String)>, k: &str, v: &str| {
-        let mut lines = Vec::new();
-        wrap(v, cols.saturating_sub(k.chars().count() + 2), 40, &mut lines);
-        for (i, l) in lines.into_iter().enumerate() {
-            out.push((false, if i == 0 { k.to_string() } else { String::new() }, l));
-        }
-    };
-    head(&mut out, "General");
-    pair(&mut out, "address", &r.url);
-    pair(&mut out, "method", &r.method);
-    pair(&mut out, "status", &format!("{}{}", r.status_text(), if r.cached { " (from the cache)" } else { "" }));
-    if let Some(e) = &r.error {
-        pair(&mut out, "error", e);
-    }
-    pair(&mut out, "type", if r.content_type.is_empty() { "-" } else { &r.content_type });
-    pair(&mut out, "size", &crate::devtools::size_text(r.size));
-    pair(&mut out, "time", &crate::devtools::time_text(r.ms));
-    if let Some(p) = &r.page {
-        pair(&mut out, "asked by", p);
-    }
-    head(&mut out, "Response headers");
-    if r.got.is_empty() {
-        pair(&mut out, "", "(none)");
-    }
-    for (k, v) in &r.got {
-        pair(&mut out, k, v);
-    }
-    head(&mut out, "Request headers");
-    if r.sent.is_empty() {
-        pair(&mut out, "", if r.cached { "(not sent: the cache had the answer)" } else { "(none)" });
-    }
-    for (k, v) in &r.sent {
-        pair(&mut out, &k.to_ascii_lowercase(), v);
-    }
-    out
-}
-
 /// What draws the panel: the canvas, the fonts, and the sizes everything is drawn at.
 struct Pen<'a> {
     c: &'a mut Canvas,
@@ -278,6 +274,16 @@ impl Pen<'_> {
     }
     fn label_width(&mut self, text: &str) -> f32 {
         self.fonts.measure(self.ui, 11.5 * self.s, text)
+    }
+    /// A box, ticked if what it says is so.
+    fn tick(&mut self, x: f32, y: f32, name: &str, on: bool) {
+        let s = self.s;
+        let by = y + (LINE * s - 9.0 * s) / 2.0;
+        rrect(self.c, x, by, x + 9.0 * s, by + 9.0 * s, 2.0 * s, if on { EMBER } else { FAINT });
+        if !on {
+            rrect(self.c, x + s, by + s, x + 8.0 * s, by + 8.0 * s, 1.5 * s, PAPER);
+        }
+        self.label(x + 13.0 * s, y - 1.0, name, if on { TEXT } else { MUTED }, false);
     }
     /// How far down a list is scrolled, shown at its right edge.
     fn thumb(&mut self, x1: f32, y0: f32, y1: f32, top: usize, shown: usize, total: usize) {
@@ -455,11 +461,7 @@ impl App {
                     p.hear(Message::new(Level::Info, format!("Navigated to {url}")));
                 }
             }
-            Tell::Copy(text) => {
-                #[cfg(not(test))]
-                let _ = arboard::Clipboard::new().and_then(|mut c| c.set_text(text.clone()));
-                p.copied = Some(text);
-            }
+            Tell::Copy(text) => p.copy(text),
             Tell::Reveal => {
                 (p.pane, p.reveal) = (Pane::Elements, true);
                 if i == self.active {
@@ -479,7 +481,7 @@ impl App {
                     p.requests.clear();
                     (p.request, p.net_top, p.head_top) = (None, 0, 0);
                 }
-                p.requests.extend(more);
+                more.into_iter().for_each(|r| p.net_hear(r));
                 // A page that keeps asking is not to fill the memory while the tools are open: the oldest go.
                 if p.requests.len() > MOST_REQUESTS {
                     let over = p.requests.len() - MOST_REQUESTS;
@@ -490,8 +492,8 @@ impl App {
             }
             Tell::Sources(list) => {
                 p.sources = list;
-                (p.source, p.text_top, p.mark) = (None, 0, None);
-                p.text.clear();
+                (p.source, p.text_top, p.mark, p.shown.hits, p.shown.list_top) = (None, 0, None, None, 0);
+                p.source_text("");
                 // The first of them is shown, unless somewhere in them was to be gone to.
                 if !p.sources.is_empty() {
                     let at = p.goto_source().unwrap_or(0);
@@ -500,11 +502,18 @@ impl App {
             }
             Tell::Source(at, text) => {
                 (p.source, p.text_top, p.mark) = (Some(at), 0, None);
-                p.text = text.split('\n').map(|l| l.trim_end_matches('\r').to_string()).collect();
+                p.source_text(&text);
                 if let Some((.., line)) = p.goto.take().filter(|g| g.2 > 0) {
-                    (p.text_top, p.mark) = ((line as usize).saturating_sub(4), Some(line));
+                    (p.shown.to_line, p.mark) = (Some(line as usize - 1), Some(line));
                 }
             }
+            Tell::Sought(q, hits) => {
+                if p.shown.all && p.shown.seek.as_ref() == Some(&q) {
+                    p.text_top = 0;
+                    p.shown.hits = Some((q, hits.into_iter().map(|(source, line, text)| sources::Hit { source, line, text }).collect()));
+                }
+            }
+            Tell::Timings(t) => p.timings = Some(t),
             Tell::Storage(kept) => p.kept = kept,
             Tell::Picked => p.picking = false,
             Tell::Synced => p.synced = true,
@@ -535,9 +544,16 @@ impl App {
         let mut asks = Vec::new();
         let took = match key {
             Key::Named(NamedKey::Escape) => {
-                if p.edit.take().is_some_and(|e| e.what == What::Search) {
-                    p.search = None;
-                    p.found.clear();
+                match p.edit.take().map(|e| e.what) {
+                    Some(What::Search) => {
+                        p.search = None;
+                        p.found.clear();
+                    }
+                    Some(What::Seek) => {
+                        (p.shown.seek, p.shown.hits) = (None, None);
+                        p.source_seek();
+                    }
+                    _ => {}
                 }
                 true
             }
@@ -549,7 +565,16 @@ impl App {
             }
             Key::Named(NamedKey::Enter | NamedKey::Tab) => {
                 match e.what {
-                    What::Filter => p.edit = None,
+                    What::Filter | What::NetFilter => p.edit = None,
+                    What::Seek if p.shown.all => asks.extend(p.shown.seek.clone().filter(|q| !q.is_empty()).map(Ask::Seek)),
+                    What::Seek => p.source_step(shift),
+                    What::GoLine => {
+                        let line = e.text.trim().parse::<u32>().ok().filter(|l| *l > 0);
+                        p.edit = None;
+                        if let Some(l) = line {
+                            (p.shown.to_line, p.mark) = (Some(l as usize - 1), Some(l));
+                        }
+                    }
                     // On to the next place it was found, or back to the one before.
                     What::Search => {
                         if !p.found.is_empty() {
@@ -561,9 +586,13 @@ impl App {
                     }
                     _ => {
                         let e = p.edit.take().unwrap();
-                        self.elements_commit(e, matches!(key, Key::Named(NamedKey::Tab)));
+                        self.edit_done(e, matches!(key, Key::Named(NamedKey::Tab)));
                     }
                 }
+                true
+            }
+            Key::Named(NamedKey::ArrowUp | NamedKey::ArrowDown) if e.what == What::Room => {
+                device::step(e, matches!(key, Key::Named(NamedKey::ArrowDown)));
                 true
             }
             _ => match field::type_key(&mut e.text, &mut e.caret, key, typed, ctrl, markup) {
@@ -571,6 +600,11 @@ impl App {
                     // Filters and searches follow the typing.
                     match e.what {
                         What::Filter => p.filter = e.text.clone(),
+                        What::NetFilter => (p.net_filter, p.net_top) = (e.text.clone(), 0),
+                        What::Seek => {
+                            (p.shown.seek, p.shown.hits) = (Some(e.text.clone()), None);
+                            p.source_seek();
+                        }
                         What::Search => {
                             p.search = Some(e.text.clone());
                             p.found.clear();
@@ -588,6 +622,15 @@ impl App {
             self.dev_ask(a);
         }
         took
+    }
+
+    /// What was typed into a field is done with: write it where it belongs, and go `on` to the next if that is asked.
+    fn edit_done(&mut self, e: Edit, on: bool) {
+        match e.what {
+            What::Kept { .. } | What::NewKept(_) => self.storage_commit(e),
+            What::Room => self.device_commit(&e.text),
+            _ => self.elements_commit(e, on),
+        }
     }
 
     /// Where the panes are named in the bar: each with where its name begins and ends.
@@ -707,9 +750,10 @@ impl App {
             Pane::Elements => by(&mut p.side_top),
             Pane::Network if p.request.is_some() && x >= g.head() => by(&mut p.head_top),
             Pane::Network => by(&mut p.net_top),
-            Pane::Sources if x < g.list() => {}
+            Pane::Sources if x < g.list() => by(&mut p.shown.list_top),
             Pane::Sources => by(&mut p.text_top),
             Pane::Storage => by(&mut p.kept_top),
+            Pane::Timings => by(&mut p.time_top),
         }
     }
 
@@ -725,12 +769,19 @@ impl App {
         if y < g.body {
             let near = |c: (f32, f32)| (x - c.0).abs() <= 12.0 * s && (y - c.1).abs() <= 12.0 * s;
             let [close, pick, clear] = g.buttons();
+            let pane = self.tabs[self.active].dev.as_ref().map(|p| p.pane);
             if near(close) {
                 self.toggle_devtools();
             } else if near(pick) {
                 self.dev_pick();
-            } else if near(clear) && self.tabs[self.active].dev.as_ref().is_some_and(|p| p.pane == Pane::Console) {
+            } else if near(clear) && pane == Some(Pane::Console) {
                 self.dev_ask(Ask::ClearConsole);
+            } else if near(clear) && pane == Some(Pane::Network) {
+                if let Some(p) = &mut self.tabs[self.active].dev {
+                    p.requests.clear();
+                    (p.request, p.net_top) = (None, 0);
+                }
+            } else if self.device_press(&g, x) {
             } else if let Some((pane, ..)) = self.dev_panes(&g).into_iter().find(|t| x >= t.1 && x < t.2) {
                 self.dev_open(pane);
             }
@@ -738,41 +789,17 @@ impl App {
         }
         // A press elsewhere ends what was being typed into a field, and writes it.
         if let Some(e) = self.tabs[self.active].dev.as_mut().and_then(|p| p.edit.take()) {
-            self.elements_commit(e, false);
+            self.edit_done(e, false);
         }
         let Some(p) = &mut self.tabs[self.active].dev else { return };
         p.focus = true;
         match p.pane {
-            Pane::Console => return self.console_press(g, x, y),
-            Pane::Elements => return self.elements_press(g, x, y),
-            _ => {}
-        }
-        let remote_ask = |app: &App, ask: Ask| app.dev_ask(ask);
-        let row = g.row_at(y, g.body).unwrap_or(0);
-        let mut asks = Vec::new();
-        match p.pane {
-            Pane::Console | Pane::Elements => {}
-            Pane::Network => {
-                if p.request.is_some() && x >= g.head() {
-                    // The cross at the corner of what is known of the request.
-                    if row == 0 && x >= g.w - 28.0 * s {
-                        p.request = None;
-                    }
-                } else if row >= 1 && row < g.rows.saturating_sub(1) {
-                    let at = p.net_top + row - 1;
-                    p.request = if at < p.requests.len() && p.request != Some(at) { Some(at) } else { None };
-                    p.head_top = 0;
-                }
-            }
-            Pane::Sources => {
-                if x < g.list() && row < p.sources.len() {
-                    asks.push(Ask::Source(row));
-                }
-            }
-            Pane::Storage => {}
-        }
-        for a in asks {
-            remote_ask(self, a);
+            Pane::Console => self.console_press(g, x, y),
+            Pane::Elements => self.elements_press(g, x, y),
+            Pane::Network => self.network_press(g, x, y),
+            Pane::Sources => self.sources_press(g, x, y),
+            Pane::Storage => self.storage_press(g, x, y),
+            Pane::Timings => self.timings_press(g, x, y),
         }
     }
 
@@ -818,9 +845,7 @@ impl App {
         if !p.focus || self.editing || finding || alt {
             return false;
         }
-        let mut asks = Vec::new();
         let typed: String = text.map(|t| t.chars().filter(|c| !c.is_control()).collect()).unwrap_or_default();
-        let page = g.rows.saturating_sub(2).max(1);
         // Something is being typed into a field of the tools: the keys are its.
         let escape = matches!(key, Key::Named(NamedKey::Escape));
         let (pane, field, hints) = (p.pane, p.edit.is_some(), p.hints.is_some());
@@ -833,6 +858,10 @@ impl App {
             Some(self.console_key(&g, key, &typed, ctrl, shift))
         } else if pane == Pane::Elements && !escape {
             Some(self.elements_key(&g, key, &typed, ctrl))
+        } else if pane == Pane::Sources && !escape {
+            Some(self.sources_key(&g, key, &typed, ctrl, shift))
+        } else if pane == Pane::Storage && !escape && !ctrl {
+            Some(self.storage_key(&g, key, &typed))
         } else {
             None
         };
@@ -849,6 +878,9 @@ impl App {
                     p.request = None;
                 } else if p.pane == Pane::Elements && p.search.take().is_some() {
                     p.found.clear();
+                } else if p.pane == Pane::Sources && p.shown.seek.take().is_some() {
+                    p.shown.hits = None;
+                    p.source_seek();
                 } else {
                     p.focus = false;
                 }
@@ -856,46 +888,12 @@ impl App {
             }
             (_, _) if ctrl => false,
             (Pane::Network, Key::Named(NamedKey::ArrowDown | NamedKey::ArrowUp)) => {
-                let down = matches!(key, Key::Named(NamedKey::ArrowDown));
-                let n = p.requests.len();
-                p.request = match p.request {
-                    _ if n == 0 => None,
-                    None => Some(0),
-                    Some(i) => Some(if down { (i + 1).min(n - 1) } else { i.saturating_sub(1) }),
-                };
-                if let Some(i) = p.request {
-                    let shown = g.rows.saturating_sub(2).max(1);
-                    p.net_top = p.net_top.min(i).max((i + 1).saturating_sub(shown));
-                    p.head_top = 0;
-                }
-                true
-            }
-            (Pane::Sources, Key::Named(NamedKey::ArrowDown | NamedKey::ArrowUp)) => {
-                let down = matches!(key, Key::Named(NamedKey::ArrowDown));
-                let next = match p.source {
-                    None => 0,
-                    Some(i) if down => i + 1,
-                    Some(i) => i.saturating_sub(1),
-                };
-                if next < p.sources.len() && Some(next) != p.source {
-                    asks.push(Ask::Source(next));
-                }
-                true
-            }
-            (Pane::Sources, Key::Named(NamedKey::PageDown)) => {
-                p.text_top += page;
-                true
-            }
-            (Pane::Sources, Key::Named(NamedKey::PageUp)) => {
-                p.text_top = p.text_top.saturating_sub(page);
+                p.net_step(&g, matches!(key, Key::Named(NamedKey::ArrowDown)));
                 true
             }
             // Typing while the tools have the keys does not go to the page behind them.
             _ => !typed.is_empty(),
         };
-        for a in asks {
-            self.dev_ask(a);
-        }
         if took {
             self.redraw();
         }
@@ -936,7 +934,8 @@ impl App {
         let ink = if p.picking { EMBER } else { MUTED };
         arc(pen.c, pick.0, pick.1, 5.6 * s, 0.0, 360.0, 1.4 * s, ink);
         pen.c.fill_circle(pick.0, pick.1, 1.9 * s, ink);
-        if p.pane == Pane::Console {
+        device::draw_device(&mut pen, &g, &p);
+        if matches!(p.pane, Pane::Console | Pane::Network) {
             arc(pen.c, clear.0, clear.1, 5.6 * s, 0.0, 360.0, 1.4 * s, MUTED);
             line(pen.c, (clear.0 - 3.8 * s, clear.1 + 3.8 * s), (clear.0 + 3.8 * s, clear.1 - 3.8 * s), 1.4 * s, MUTED);
         }
@@ -944,9 +943,10 @@ impl App {
         match p.pane {
             Pane::Console => console::draw_console(&mut pen, &g, &mut p),
             Pane::Elements => elements::draw_elements(&mut pen, &g, &mut p),
-            Pane::Network => draw_network(&mut pen, &g, &mut p),
-            Pane::Sources => draw_sources(&mut pen, &g, &mut p),
-            Pane::Storage => draw_storage(&mut pen, &g, &mut p),
+            Pane::Network => network::draw_network(&mut pen, &g, &mut p),
+            Pane::Sources => sources::draw_sources(&mut pen, &g, &mut p),
+            Pane::Storage => storage::draw_storage(&mut pen, &g, &mut p),
+            Pane::Timings => timings::draw_timings(&mut pen, &g, &mut p),
         }
         pen.c.restore_clip(old);
         self.tabs[self.active].dev = Some(p);
@@ -954,187 +954,12 @@ impl App {
 }
 
 /// A table's columns: each with its name and where it begins; the last runs to `x1`.
-fn columns(pen: &mut Pen, g: &Geom, x1: f32, cols: &[(&str, f32)]) {
-    pen.c.fill_rect(0.0, g.body, x1, g.body + g.line, PAPER);
-    pen.c.fill_rect(0.0, g.body + g.line - 1.0, x1, g.body + g.line, RULE);
+fn columns(pen: &mut Pen, y: f32, h: f32, x1: f32, cols: &[(&str, f32)]) {
+    pen.c.fill_rect(0.0, y, x1, y + h, PAPER);
+    pen.c.fill_rect(0.0, y + h - 1.0, x1, y + h, RULE);
     for (name, x) in cols {
-        pen.label(*x, g.body, name, MUTED, false);
+        pen.label(*x, y, name, MUTED, false);
     }
-}
-
-fn draw_network(pen: &mut Pen, g: &Geom, p: &mut Panel) {
-    let s = g.s;
-    p.request = p.request.filter(|&i| i < p.requests.len());
-    let x1 = if p.request.is_some() { g.head() } else { g.w };
-    // Name takes the room the others leave.
-    let widths: &[(&str, f32)] = if p.request.is_some() { &[("Status", 58.0)] } else { &[("Method", 64.0), ("Status", 62.0), ("Type", 96.0), ("Size", 84.0), ("Time", 78.0)] };
-    let mut cols = vec![("Name", 12.0 * s)];
-    let mut x = x1 - widths.iter().map(|w| w.1).sum::<f32>() * s - 8.0 * s;
-    let name_end = x;
-    for (name, w) in widths {
-        cols.push((*name, x));
-        x += w * s;
-    }
-    columns(pen, g, x1, &cols);
-    let shown = g.rows.saturating_sub(2).max(1);
-    p.net_top = p.net_top.min(p.requests.len().saturating_sub(shown));
-    let top = g.body + g.line;
-    let foot = g.bottom - g.line;
-    let old = pen.c.set_clip(0.0, top, x1, foot);
-    for (i, r) in p.requests.iter().enumerate().skip(p.net_top).take(shown + 1) {
-        let y = top + (i - p.net_top) as f32 * g.line;
-        if Some(i) == p.request {
-            pen.c.fill_rect(0.0, y, x1, y + g.line, EMBER_TINT);
-        } else if i % 2 == 1 {
-            pen.c.fill_rect(0.0, y, x1, y + g.line, Color { r: 250, g: 249, b: 246, a: 255 });
-        }
-        let bad = r.error.is_some() || r.status >= 400;
-        let ink = if bad { RED } else { TEXT };
-        let clip = pen.c.set_clip(0.0, y, name_end - 8.0 * s, y + g.line);
-        pen.code(12.0 * s, y, &r.name(), ink);
-        pen.c.restore_clip(clip);
-        let cells: Vec<String> = if p.request.is_some() {
-            vec![r.status_text()]
-        } else {
-            vec![r.method.clone(), r.status_text(), r.kind().to_string(), if r.cached { "(cache)".into() } else { crate::devtools::size_text(r.size) }, crate::devtools::time_text(r.ms)]
-        };
-        for (cell, (_, x)) in cells.iter().zip(&cols[1..]) {
-            pen.code(*x, y, cell, if bad { RED } else { MUTED });
-        }
-    }
-    pen.c.restore_clip(old);
-    pen.thumb(x1, top, foot, p.net_top, shown, p.requests.len());
-    if p.requests.is_empty() {
-        pen.label(12.0 * s, top + 4.0 * s, "Requests are written down from now on. Load the page again (F5) to see all of its requests.", MUTED, false);
-    }
-    // The foot: how many, and how much.
-    pen.c.fill_rect(0.0, foot, x1, g.bottom, PAPER);
-    pen.c.fill_rect(0.0, foot, x1, foot + 1.0, RULE);
-    let (bytes, failed) = (p.requests.iter().map(|r| r.size).sum::<usize>(), p.requests.iter().filter(|r| r.error.is_some() || r.status >= 400).count());
-    let sum = format!("{} requests   {} in all{}", p.requests.len(), crate::devtools::size_text(bytes), if failed > 0 { format!("   {failed} failed") } else { String::new() });
-    pen.label(12.0 * s, foot, &sum, MUTED, false);
-
-    // One request, looked into.
-    let Some(r) = p.request.map(|i| p.requests[i].clone()) else { return };
-    pen.c.fill_rect(x1, g.body, x1 + 1.0, g.bottom, RULE);
-    let x0 = x1 + 12.0 * s;
-    let cols = (((g.w - x0 - 16.0 * s) / pen.cw) as usize).max(24);
-    let lines = request_lines(&r, cols);
-    p.head_top = p.head_top.min(lines.len().saturating_sub(g.rows));
-    let old = pen.c.set_clip(x1 + 1.0, g.body, g.w, g.bottom);
-    for (i, (head, k, v)) in lines.iter().skip(p.head_top).take(g.rows + 1).enumerate() {
-        let y = g.body + i as f32 * g.line;
-        if *head {
-            pen.c.fill_rect(x1 + 1.0, y, g.w, y + g.line, PAPER);
-            pen.label(x0, y, k, TEXT, true);
-        } else {
-            let mut x = x0;
-            if !k.is_empty() {
-                x += pen.code(x, y, k, BROWN);
-                x += pen.code(x, y, ": ", MUTED);
-            } else {
-                x += 2.0 * pen.cw;
-            }
-            pen.code(x, y, v, TEXT);
-        }
-    }
-    if p.head_top == 0 {
-        cross(pen.c, g.w - 16.0 * s, g.body + g.line / 2.0, 3.2 * s, 1.4 * s, MUTED);
-    }
-    pen.c.restore_clip(old);
-    pen.thumb(g.w, g.body, g.bottom, p.head_top, g.rows, lines.len());
-}
-
-fn draw_sources(pen: &mut Pen, g: &Geom, p: &mut Panel) {
-    let s = g.s;
-    let list = g.list();
-    let old = pen.c.set_clip(0.0, g.body, list, g.bottom);
-    pen.c.fill_rect(0.0, g.body, list, g.bottom, Color { r: 250, g: 249, b: 246, a: 255 });
-    for (i, name) in p.sources.iter().enumerate().take(g.rows + 1) {
-        let y = g.body + i as f32 * g.line;
-        if Some(i) == p.source {
-            pen.c.fill_rect(0.0, y, list, y + g.line, EMBER_TINT);
-        }
-        pen.code(12.0 * s, y, name, TEXT);
-    }
-    pen.c.restore_clip(old);
-    pen.c.fill_rect(list, g.body, list + 1.0, g.bottom, RULE);
-    if p.sources.is_empty() {
-        pen.label(list + 12.0 * s, g.body + 4.0 * s, "The page has no scripts and no stylesheets.", MUTED, false);
-        return;
-    }
-    // The text, with its lines numbered; a long line goes on under its number.
-    let gutter = 6.0 * pen.cw;
-    let x0 = list + gutter + 14.0 * s;
-    let cols = (((g.w - x0 - 14.0 * s) / pen.cw) as usize).max(20);
-    let mut lines: Vec<(Option<usize>, String)> = Vec::new();
-    let mut pieces = Vec::new();
-    // Only what is on show is cut into lines, and a little before it to know where it begins.
-    let mut count = 0;
-    for (n, l) in p.text.iter().enumerate() {
-        let rows = (l.chars().count().max(1)).div_ceil(cols);
-        if count + rows > p.text_top && lines.len() <= g.rows {
-            pieces.clear();
-            wrap(l, cols, usize::MAX, &mut pieces);
-            for (k, piece) in pieces.drain(..).enumerate() {
-                if count + k >= p.text_top && lines.len() <= g.rows {
-                    lines.push(((k == 0).then_some(n + 1), piece));
-                }
-            }
-        }
-        count += rows;
-    }
-    if p.text_top + g.rows > count {
-        // Scrolled past the end: back to where the end is at the foot.
-        let top = count.saturating_sub(g.rows);
-        if top != p.text_top {
-            p.text_top = top;
-            return draw_sources(pen, g, p);
-        }
-    }
-    let old = pen.c.set_clip(list + 1.0, g.body, g.w, g.bottom);
-    for (i, (n, text)) in lines.iter().enumerate() {
-        let y = g.body + i as f32 * g.line;
-        if let Some(n) = n {
-            if p.mark == Some(*n as u32) {
-                pen.c.fill_rect(list + 1.0, y, g.w, y + g.line, EMBER_TINT);
-            }
-            let label = n.to_string();
-            pen.code(list + gutter + 4.0 * s - label.len() as f32 * pen.cw, y, &label, FAINT);
-        }
-        pen.code(x0, y, text, TEXT);
-    }
-    pen.c.restore_clip(old);
-    pen.thumb(g.w, g.body, g.bottom, p.text_top, g.rows, count);
-}
-
-fn draw_storage(pen: &mut Pen, g: &Geom, p: &mut Panel) {
-    let s = g.s;
-    let more = (g.w - 300.0 * s).max(g.w * 0.62);
-    let value = (160.0 * s + (more - 160.0 * s) * 0.4).round();
-    let cols = [("Kept as", 12.0 * s), ("Name", 130.0 * s), ("Value", value), ("More", more)];
-    columns(pen, g, g.w, &cols);
-    let shown = g.rows.saturating_sub(1).max(1);
-    p.kept_top = p.kept_top.min(p.kept.len().saturating_sub(shown));
-    let top = g.body + g.line;
-    for (i, k) in p.kept.iter().enumerate().skip(p.kept_top).take(shown + 1) {
-        let y = top + (i - p.kept_top) as f32 * g.line;
-        if i % 2 == 1 {
-            pen.c.fill_rect(0.0, y, g.w, y + g.line, Color { r: 250, g: 249, b: 246, a: 255 });
-        }
-        let cells = [(k.place, MUTED), (k.name.as_str(), BROWN), (k.value.as_str(), TEXT), (k.more.as_str(), MUTED)];
-        for (j, (text, ink)) in cells.into_iter().enumerate() {
-            let end = cols.get(j + 1).map_or(g.w, |c| c.1) - 10.0 * s;
-            let clip = pen.c.set_clip(cols[j].1, y, end, y + g.line);
-            let text: String = text.chars().take(400).collect();
-            pen.code(cols[j].1, y, &text, ink);
-            pen.c.restore_clip(clip);
-        }
-    }
-    if p.kept.is_empty() {
-        pen.label(12.0 * s, top + 4.0 * s, "The page keeps nothing here: no cookies, and nothing in local storage.", MUTED, false);
-    }
-    pen.thumb(g.w, top, g.bottom, p.kept_top, shown, p.kept.len());
 }
 
 #[cfg(test)]
@@ -1155,7 +980,43 @@ mod tests {
 
     fn window_of(html: &str, live: bool) -> App {
         let text: String = url::form_urlencoded::byte_serialize(html.as_bytes()).collect();
-        let url = Url::parse(&format!("data:text/html,{}", text.replace('+', "%20"))).unwrap();
+        window_at(Url::parse(&format!("data:text/html,{}", text.replace('+', "%20"))).unwrap(), live)
+    }
+
+    /// One at an address, as of a page that is served: such a page keeps things, and its requests are a server's.
+    pub(super) fn living_at(url: Url) -> App {
+        window_at(url, true)
+    }
+
+    /// A little web server with one page, which answers whatever else it is asked with what was sent to it.
+    pub(super) fn served(html: &'static str) -> Url {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let Ok(mut stream) = stream else { return };
+                std::thread::spawn(move || {
+                    let (mut all, mut buf) = (Vec::new(), [0u8; 4096]);
+                    let (path, body) = loop {
+                        let n = stream.read(&mut buf).unwrap_or(0);
+                        all.extend_from_slice(&buf[..n]);
+                        let text = String::from_utf8_lossy(&all).to_string();
+                        let Some((head, body)) = text.split_once("\r\n\r\n").filter(|_| n > 0) else { return };
+                        let long = head.lines().find_map(|l| l.to_ascii_lowercase().strip_prefix("content-length:").and_then(|v| v.trim().parse().ok())).unwrap_or(0);
+                        if body.len() >= long {
+                            break (head.split(' ').nth(1).unwrap_or("/").to_string(), body.to_string());
+                        }
+                    };
+                    let (kind, body) = if path == "/" { ("text/html", html.to_string()) } else { ("application/json", if body.is_empty() { "{}".into() } else { body }) };
+                    let _ = write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: {kind}\r\nSet-Cookie: seen=1; Path=/other\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
+                });
+            }
+        });
+        Url::parse(&format!("http://127.0.0.1:{port}/")).unwrap()
+    }
+
+    fn window_at(url: Url, live: bool) -> App {
         let mut app = new_app(url.clone(), (900, 618), std::sync::Arc::new(|| {}), live);
         app.canvas = Canvas::new(900, 700);
         app.load(url, true);
@@ -1262,7 +1123,7 @@ mod tests {
         press(&mut app, x, g.top + 12.0);
         app.dev_wait();
         assert_eq!(panel(&app).requests.len(), 1);
-        press(&mut app, 100.0, g.body + 1.5 * g.line);
+        press(&mut app, 100.0, g.body + 2.5 * g.line);
         assert_eq!(panel(&app).request, Some(0));
         app.render(900, 700);
         assert!(named(&mut app, NamedKey::Escape) && panel(&app).request.is_none());
@@ -1313,7 +1174,7 @@ mod tests {
         assert!(named(&mut app, NamedKey::F12));
         app.dev_wait();
         let request = |seq: u64| {
-            let r = crate::devtools::Request { seq, page: None, url: format!("https://example.com/poll?{seq}"), method: "GET".into(), status: 200, content_type: String::new(), size: 0, ms: 1.0, sent: Vec::new(), got: Vec::new(), error: None, cached: false };
+            let r = crate::devtools::Request { seq, page: None, url: format!("https://example.com/poll?{seq}"), method: "GET".into(), status: 200, content_type: String::new(), size: 0, ms: 1.0, at: seq as f64, wait: 0.5, sent: Vec::new(), got: Vec::new(), body: None, error: None, cached: false, still_good: false };
             std::sync::Arc::new(r)
         };
         // A page that asks for something every second, left open with its tools for a day.
@@ -1529,10 +1390,10 @@ mod tests {
         app.cursor = (g.w - 10.0, 600.0);
         wheel(&mut app, line(-1.0));
         assert_eq!((panel(&app).net_top, panel(&app).head_top), (3, 0), "one list, as wide as the window");
-        press(&mut app, 100.0, g.body + 1.5 * g.line);
+        press(&mut app, 100.0, g.body + 2.5 * g.line);
         assert_eq!(panel(&app).request, None, "a press under the last request chooses none");
         wheel(&mut app, line(1.0));
-        press(&mut app, 100.0, g.body + 1.5 * g.line);
+        press(&mut app, 100.0, g.body + 2.5 * g.line);
         assert_eq!(panel(&app).request, Some(0));
         app.cursor = (g.w - 10.0, 600.0);
         wheel(&mut app, line(-1.0));
@@ -1543,11 +1404,11 @@ mod tests {
         wheel(&mut app, line(1.0));
         app.render(900, 700);
         // The cross at its corner puts it away; so does a second press on the request.
-        press(&mut app, g.w - 14.0, g.body + 0.5 * g.line);
+        press(&mut app, g.w - 14.0, g.body + 1.5 * g.line);
         assert_eq!(panel(&app).request, None);
-        press(&mut app, 100.0, g.body + 1.5 * g.line);
+        press(&mut app, 100.0, g.body + 2.5 * g.line);
         assert_eq!(panel(&app).request, Some(0));
-        press(&mut app, 100.0, g.body + 1.5 * g.line);
+        press(&mut app, 100.0, g.body + 2.5 * g.line);
         assert_eq!(panel(&app).request, None);
 
         show(&mut app, Pane::Sources);

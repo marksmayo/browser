@@ -423,13 +423,7 @@ pub(super) fn draw_console(pen: &mut Pen, g: &Geom, p: &mut Panel) {
                     Switch::Level(i) => (LEVELS[i], p.levels[i]),
                     _ => ("Preserve log", p.preserve),
                 };
-                // A box, ticked if it is on.
-                let (bx, by) = (x0, g.body + (g.line - 9.0 * s) / 2.0);
-                rrect(pen.c, bx, by, bx + 9.0 * s, by + 9.0 * s, 2.0 * s, if on { EMBER } else { FAINT });
-                if !on {
-                    rrect(pen.c, bx + s, by + s, bx + 8.0 * s, by + 8.0 * s, 1.5 * s, PAPER);
-                }
-                pen.label(x0 + 13.0 * s, g.body - 1.0, name, if on { TEXT } else { MUTED }, false);
+                pen.tick(x0, g.body, name, on);
             }
         }
     }

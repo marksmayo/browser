@@ -22,8 +22,10 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use url::Url;
 
+mod overlay;
 mod rules;
 mod styles;
+pub use overlay::overlay;
 pub use styles::{Change, Decl, Key, Owner, Rule};
 
 /// Somebody is looking: requests are written down, and console messages say where they are from.
@@ -50,10 +52,11 @@ pub enum Pane {
     Network,
     Sources,
     Storage,
+    Timings,
 }
 
 impl Pane {
-    pub const ALL: [Pane; 5] = [Pane::Console, Pane::Elements, Pane::Network, Pane::Sources, Pane::Storage];
+    pub const ALL: [Pane; 6] = [Pane::Console, Pane::Elements, Pane::Network, Pane::Sources, Pane::Storage, Pane::Timings];
     pub fn name(self) -> &'static str {
         match self {
             Pane::Console => "Console",
@@ -61,6 +64,7 @@ impl Pane {
             Pane::Network => "Network",
             Pane::Sources => "Sources",
             Pane::Storage => "Storage",
+            Pane::Timings => "Timings",
         }
     }
     pub fn named(name: &str) -> Pane {
@@ -125,8 +129,16 @@ pub enum Ask {
     Force(NodeId, u8),
     /// Bring an element into view in the page.
     Show(NodeId),
+    /// Mark the lines of a flex or grid container on the page even when it is not in hand, or no longer.
+    Outline(NodeId),
     /// The text of one of the sources.
     Source(usize),
+    /// The lines of all the sources that hold this.
+    Seek(String),
+    /// Have the page keep something: where, for a cookie of which domain and path, and what it was called before.
+    Keep { place: &'static str, at: String, old: Option<String>, name: String, value: String },
+    /// Take away something it keeps; without a name, all that is kept there.
+    Unkeep { place: &'static str, at: String, name: Option<String> },
     /// Answer `Tell::Synced` once everything asked before has been answered.
     Sync,
 }
@@ -151,6 +163,9 @@ pub enum Tell {
     Requests { reset: bool, more: Vec<Arc<Request>> },
     Sources(Vec<String>),
     Source(usize, String),
+    /// What was looked for in the sources, and the lines it is on: the source, the line from one, and its text.
+    Sought(String, Vec<(usize, u32, String)>),
+    Timings(Box<Timings>),
     Storage(Vec<Kept>),
     /// Picking an element out of the page has ended.
     Picked,
@@ -281,6 +296,8 @@ struct State {
     fresh: bool,
     expanded: HashSet<NodeId>,
     selected: Option<NodeId>,
+    /// Containers whose lines are marked on the page whatever is in hand.
+    outlined: Vec<NodeId>,
     /// What the window last heard of the tree and of the element in hand.
     tree: u64,
     detail: Option<Option<Box<Detail>>>,
@@ -309,7 +326,7 @@ enum Later {
 
 thread_local! {
     static STATE: RefCell<State> = RefCell::new(State {
-        messages: VecDeque::new(), logged: 0, told: 0, open: false, pane: Pane::Console, fresh: false, expanded: HashSet::default(), selected: None,
+        messages: VecDeque::new(), logged: 0, told: 0, open: false, pane: Pane::Console, fresh: false, expanded: HashSet::default(), selected: None, outlined: Vec::new(),
         tree: 0, detail: None, looked: None, owed: false, kept: 0, net_from: 0, net_told: 0, asked: None, known: styles::Known::default(), went: None, sync: false,
     });
     /// The tools of this thread's page are showing.
@@ -320,6 +337,8 @@ thread_local! {
     /// The elements taken to be in a state, each with the states; and whether there are any.
     static FORCED: RefCell<Vec<(NodeId, u8)>> = const { RefCell::new(Vec::new()) };
     static ANY_FORCED: Cell<bool> = const { Cell::new(false) };
+    /// When the page was asked for, and what its thread was busy with since.
+    static SPANS: RefCell<(std::time::Instant, VecDeque<Span>)> = RefCell::new((std::time::Instant::now(), VecDeque::new()));
 }
 
 /// Whether the tools take an element to be in a state (`HOVER`, `ACTIVE`, `FOCUS`): asked by the style engine.
@@ -464,6 +483,7 @@ pub fn new_page(url: &Url) {
         s.fresh = true;
         s.expanded.clear();
         s.selected = None;
+        s.outlined.clear();
         s.known = styles::Known::default();
         s.net_from = SEQ.load(Ordering::Relaxed);
         s.net_told = s.net_from;
@@ -473,6 +493,7 @@ pub fn new_page(url: &Url) {
     FORCED.with(|f| f.borrow_mut().clear());
     ANY_FORCED.with(|a| a.set(false));
     LATER.with(|q| q.borrow_mut().clear());
+    SPANS.with(|s| *s.borrow_mut() = (std::time::Instant::now(), VecDeque::new()));
 }
 
 
@@ -492,11 +513,18 @@ pub struct Request {
     /// The size of the body, unpacked.
     pub size: usize,
     pub ms: f64,
+    /// When it was made, in milliseconds by a clock all requests share, and how long until the answer began.
+    pub at: f64,
+    pub wait: f64,
     pub sent: Vec<(String, String)>,
     pub got: Vec<(String, String)>,
+    /// What was sent with it.
+    pub body: Option<Arc<[u8]>>,
     pub error: Option<String>,
     /// It was answered from the cache, without asking the server.
     pub cached: bool,
+    /// The server was asked, and said that what the cache has is still good.
+    pub still_good: bool,
 }
 
 impl Request {
@@ -557,14 +585,69 @@ static REQUESTS: Mutex<VecDeque<Arc<Request>>> = Mutex::new(VecDeque::new());
 /// No more requests than this are remembered.
 const MOST_REQUESTS: usize = 4000;
 
+/// What came with the last requests, by their numbers, as long as it is not too much.
+static BODIES: Mutex<VecDeque<(u64, Arc<[u8]>)>> = Mutex::new(VecDeque::new());
+const MOST_BODY: usize = 8 << 20;
+const MOST_BODIES: usize = 48 << 20;
+
+/// What came with a request, if it is still held.
+pub fn body_of(seq: u64) -> Option<Arc<[u8]>> {
+    BODIES.lock().unwrap().iter().find(|b| b.0 == seq).map(|b| b.1.clone())
+}
+
+fn keep_body(seq: u64, bytes: &[u8]) {
+    if bytes.len() > MOST_BODY {
+        return;
+    }
+    let mut all = BODIES.lock().unwrap();
+    all.push_back((seq, bytes.into()));
+    let mut held: usize = all.iter().map(|b| b.1.len()).sum();
+    while held > MOST_BODIES || all.len() > MOST_REQUESTS {
+        held -= all.pop_front().map_or(0, |b| b.1.len());
+    }
+}
+
 /// A request under way that is being written down.
 pub struct Watch {
     page: Option<String>,
     url: String,
     method: String,
     began: std::time::Instant,
+    wait: Option<f64>,
     sent: Vec<(String, String)>,
+    /// Headers of the answer that are not handed on with it.
+    more: Vec<(String, String)>,
+    body: Option<Arc<[u8]>>,
     pub cached: bool,
+    pub still_good: bool,
+}
+
+/// The clock all requests share.
+fn clock(at: std::time::Instant) -> f64 {
+    static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+    at.saturating_duration_since(*START.get_or_init(|| at)).as_secs_f64() * 1000.0
+}
+
+/// A request as a command for `curl`, quoted for a POSIX shell.
+pub fn curl(r: &Request) -> String {
+    let quoted = |s: &str| format!("'{}'", s.replace('\'', "'\\''"));
+    let mut out = format!("curl {}", quoted(&r.url));
+    // With a body `curl` posts of its own accord.
+    if r.method != if r.body.is_some() { "POST" } else { "GET" } {
+        out.push_str(&if r.method == "HEAD" { " --head".to_string() } else { format!(" -X {}", quoted(&r.method)) });
+    }
+    for (k, v) in r.sent.iter().filter(|h| !h.0.eq_ignore_ascii_case("accept-encoding") && !h.0.eq_ignore_ascii_case("content-length")) {
+        out.push_str(&format!(" \\\n  -H {}", quoted(&format!("{k}: {v}"))));
+    }
+    if let Some(b) = &r.body {
+        let text = match std::str::from_utf8(b) {
+            Ok(t) if !t.contains('\0') => quoted(t),
+            // Bytes that are no text are written out one by one.
+            _ => format!("$'{}'", b.iter().map(|b| if b.is_ascii_alphanumeric() { (*b as char).to_string() } else { format!("\\x{b:02x}") }).collect::<String>()),
+        };
+        out.push_str(&format!(" \\\n  --data-raw {text}"));
+    }
+    out + " \\\n  --compressed"
 }
 
 /// An address as it is written down: one that carries its own content is cut short.
@@ -577,12 +660,20 @@ pub fn watch(page: Option<&Url>, url: &Url, method: &str) -> Option<Watch> {
     if !watching() || QUIET.with(|q| q.get()) {
         return None;
     }
-    Some(Watch { page: page.map(|p| address(p.as_str())), url: address(url.as_str()), method: method.to_string(), began: std::time::Instant::now(), sent: Vec::new(), cached: false })
+    Some(Watch { page: page.map(|p| address(p.as_str())), url: address(url.as_str()), method: method.to_string(), began: std::time::Instant::now(), wait: None, sent: Vec::new(), more: Vec::new(), body: None, cached: false, still_good: false })
 }
 
 impl Watch {
-    /// The headers it goes out with.
-    pub fn sends(&mut self, req: &ureq::Request) {
+    /// The answer has begun; a header of it that is not handed on.
+    pub fn answered(&mut self) {
+        self.wait = Some(self.began.elapsed().as_secs_f64() * 1000.0);
+    }
+    pub fn hears(&mut self, name: &str, value: &str) {
+        self.more.push((name.to_string(), value.to_string()));
+    }
+    /// The headers it goes out with, and the body.
+    pub fn sends(&mut self, req: &ureq::Request, body: Option<&[u8]>) {
+        self.body = body.filter(|b| b.len() <= MOST_BODY).map(|b| b.into());
         for name in req.header_names() {
             if let Some(v) = req.header(&name) {
                 self.sent.push((name, v.to_string()));
@@ -594,14 +685,20 @@ impl Watch {
 /// What came of a request that was being written down.
 pub fn seen(watch: Option<Watch>, out: &Result<Resource, String>) {
     let Some(w) = watch else { return };
+    took("Fetching", &w.url, w.began);
     let ms = w.began.elapsed().as_secs_f64() * 1000.0;
-    let (status, content_type, size, got, error) = match out {
+    let (status, content_type, size, mut got, error) = match out {
         Ok(r) => (r.status, r.content_type.clone(), r.bytes.len(), r.headers.clone(), None),
         Err(e) => (0, String::new(), 0, Vec::new(), Some(e.clone())),
     };
+    got.extend(w.more);
     let mut all = REQUESTS.lock().unwrap();
     let seq = SEQ.fetch_add(1, Ordering::Relaxed);
-    all.push_back(Arc::new(Request { seq, page: w.page, url: w.url, method: w.method, status, content_type, size, ms, sent: w.sent, got, error, cached: w.cached }));
+    if let Ok(r) = out {
+        keep_body(seq, &r.bytes);
+    }
+    let (at, wait) = (clock(w.began), w.wait.unwrap_or(if w.cached { 0.0 } else { ms }));
+    all.push_back(Arc::new(Request { seq, page: w.page, url: w.url, method: w.method, status, content_type, size, ms, at, wait, sent: w.sent, got, body: w.body, error, cached: w.cached, still_good: w.still_good }));
     while all.len() > MOST_REQUESTS {
         all.pop_front();
     }
@@ -911,6 +1008,9 @@ pub struct Detail {
     pub won: Vec<(String, String)>,
     /// The states the tools take it to be in (`HOVER`, `ACTIVE`, `FOCUS`).
     pub forced: u8,
+    /// "flex" or "grid", if it lays out what is in it that way, and whether its lines are marked whatever is in hand.
+    pub container: &'static str,
+    pub outlined: bool,
 }
 
 
@@ -966,6 +1066,8 @@ fn inspect_with(page: &Page, net: &mut Net, n: NodeId, known: &mut styles::Known
     if let Some(b) = laid {
         (d.margin, d.border, d.padding, d.content) = (margins(b), b.b, b.p, (b.w, b.h));
     }
+    d.container = laid.map_or("", overlay::container);
+    d.outlined = state(|s| s.outlined.contains(&n));
     d.rules = styles::rules_of(page, net, n, known);
 
     if let Some(st) = page.styles.as_ref().and_then(|s| s.styles.get(n).cloned().flatten()) {
@@ -1084,6 +1186,13 @@ pub struct Kept {
     pub more: String,
 }
 
+impl Kept {
+    /// Of a cookie, the domain and path that tell it from others of its name.
+    pub fn key(&self) -> &str {
+        if self.place == "Cookie" { self.more.split("; ").next().unwrap_or("") } else { "" }
+    }
+}
+
 /// What the page's address keeps: its cookies and its local storage.
 pub fn storage(url: &Url) -> Vec<Kept> {
     let mut out: Vec<Kept> = crate::cookies::shown(url).into_iter().map(|(name, value, more)| Kept { place: "Cookie", name, value, more }).collect();
@@ -1094,6 +1203,79 @@ pub fn storage(url: &Url) -> Vec<Kept> {
         }
     }
     out
+}
+
+// ------------------------------------------------------------------ what takes time
+
+/// The kinds of work that are timed. One may be done in the middle of another: a script that asks where something is has the page laid out.
+pub const WORK: [&str; 6] = ["Fetching", "Parsing", "Scripts", "Styles", "Layout", "Painting"];
+
+/// A piece of work of a page's thread: when it began, in milliseconds since the page was asked for, and how long it took.
+#[derive(Clone, PartialEq, Debug)]
+pub struct Span {
+    pub kind: &'static str,
+    /// What it was about: the script that ran.
+    pub what: String,
+    pub at: f64,
+    pub ms: f64,
+}
+
+/// What the timings pane shows.
+#[derive(Clone, PartialEq, Debug, Default)]
+pub struct Timings {
+    pub spans: Vec<Span>,
+    /// What the page is made of, in figures.
+    pub facts: Vec<(String, String)>,
+}
+
+/// Write down that work begun at `since` is done, if anybody is looking.
+pub fn took(kind: &'static str, what: &str, since: std::time::Instant) {
+    let ms = since.elapsed().as_secs_f64() * 1000.0;
+    // What takes next to no time is not worth a line of its own.
+    if !watching() || ms < 0.05 {
+        return;
+    }
+    let _ = SPANS.try_with(|s| {
+        if let Ok(mut s) = s.try_borrow_mut() {
+            let at = since.saturating_duration_since(s.0).as_secs_f64() * 1000.0;
+            s.1.push_back(Span { kind, what: clip(what.to_string(), 200), at, ms });
+            if s.1.len() > 5000 {
+                s.1.pop_front();
+            }
+        }
+    });
+}
+
+/// Work that is timed until this is let go of.
+pub struct Timed(Option<(&'static str, String, std::time::Instant)>);
+
+impl Timed {
+    pub fn new(kind: &'static str, what: &str) -> Timed {
+        Timed(watching().then(|| (kind, what.to_string(), std::time::Instant::now())))
+    }
+}
+
+impl Drop for Timed {
+    fn drop(&mut self) {
+        if let Some((kind, what, since)) = self.0.take() {
+            took(kind, &what, since);
+        }
+    }
+}
+
+fn timings(page: &Page) -> Timings {
+    let spans: Vec<Span> = SPANS.with(|s| s.borrow().1.iter().cloned().collect());
+    fn boxes(b: &crate::layout::LBox) -> usize {
+        1 + b.children.iter().map(boxes).sum::<usize>()
+    }
+    let first = spans.iter().find(|x| x.kind == "Painting").map(|x| time_text(x.at + x.ms));
+    let nodes = page.dom.descendants(Dom::ROOT);
+    let mut facts = vec![("first picture", first.unwrap_or("-".into())), ("nodes", nodes.len().to_string()), ("elements", nodes.iter().filter(|&&n| page.dom.element(n).is_some()).count().to_string())];
+    facts.push(("boxes", page.root.as_ref().map_or(0, boxes).to_string()));
+    facts.push(("height", format!("{:.0} px", page.height)));
+    facts.push(("sheets", page.sheets.len().to_string()));
+    facts.push(("rules", page.sheets.iter().map(|s| s.rules.len()).sum::<usize>().to_string()));
+    Timings { spans, facts: facts.into_iter().map(|(k, v)| (k.to_string(), v)).collect() }
 }
 
 // ------------------------------------------------------------------ the page thread's end
@@ -1321,6 +1503,57 @@ pub fn answer(ask: Ask, page: Option<&mut Page>, net: &mut Net, fonts: &mut Font
             }
             false
         }
+        Ask::Seek(q) => {
+            let Some(page) = page else { return false };
+            let low = q.to_lowercase();
+            let mut found = Vec::new();
+            for at in 0..sources(page).len() {
+                for (n, l) in source_text(page, net, at).lines().enumerate() {
+                    // Of a long line, what stands around it.
+                    let Some(i) = Some(l.to_lowercase()).and_then(|l| l.find(&low)).filter(|_| !low.is_empty()) else { continue };
+                    let from = (0..=i.saturating_sub(40).min(l.len())).rev().find(|&k| l.is_char_boundary(k)).unwrap_or(0);
+                    found.push((at, n as u32 + 1, clip(l[from..].trim().to_string(), 300)));
+                    if found.len() >= 2000 {
+                        break;
+                    }
+                }
+            }
+            found.truncate(2000);
+            out.push(Tell::Sought(q, found));
+            false
+        }
+        Ask::Keep { place, at, old, name, value } => {
+            let Some(page) = page else { return false };
+            let done = if place == "Cookie" {
+                crate::cookies::write(&page.url, &at, old.as_deref(), Some((&name, &value)))
+            } else {
+                let session: serde_json::Value = (place == "Session storage").into();
+                let gone = old.filter(|o| *o != name).map_or(Ok(String::new()), |o| call(page, net, fonts, "unkeep", &[session.clone(), o.into()]));
+                gone.and_then(|_| call(page, net, fonts, "keep", &[session, name.into(), value.into()])).map(drop)
+            };
+            done.unwrap_or_else(complain);
+            state(|s| s.kept = 0);
+            false
+        }
+        Ask::Unkeep { place, at, name } => {
+            let Some(page) = page else { return false };
+            let done = match (place, name) {
+                ("Cookie", Some(n)) => crate::cookies::write(&page.url, &at, Some(&n), None),
+                ("Cookie", None) => storage(&page.url).iter().filter(|k| k.place == "Cookie").try_for_each(|k| crate::cookies::write(&page.url, k.key(), Some(&k.name), None)),
+                (_, n) => call(page, net, fonts, "unkeep", &[(place == "Session storage").into(), n.into()]).map(drop),
+            };
+            done.unwrap_or_else(complain);
+            state(|s| s.kept = 0);
+            false
+        }
+        Ask::Outline(n) => {
+            state(|s| match s.outlined.iter().position(|o| *o == n) {
+                Some(i) => drop(s.outlined.remove(i)),
+                None => s.outlined.push(n),
+            });
+            state(|s| s.detail = None);
+            true
+        }
         Ask::Sync => {
             state(|s| s.sync = true);
             false
@@ -1509,8 +1742,16 @@ pub fn news(mut page: Option<&mut Page>, net: &mut Net, fonts: &mut Fonts, chang
                 }
             }
             Pane::Sources if fresh => out.push(Tell::Sources(sources(page).into_iter().map(|s| s.0).collect())),
+            Pane::Timings if changed || fresh || state(|s| s.kept == 0) => {
+                state(|s| s.kept = 1);
+                out.push(Tell::Timings(Box::new(timings(page))));
+            }
             Pane::Storage if changed || fresh || state(|s| s.kept == 0) => {
-                let kept = storage(&page.url);
+                let mut kept = storage(&page.url);
+                if page.js.is_some() {
+                    let session: Vec<(String, String)> = call(page, net, fonts, "kept", &[]).ok().and_then(|j| serde_json::from_str::<serde_json::Value>(&j).ok()).and_then(|v| Some(v.as_array()?.iter().filter_map(|e| Some((e[0].as_str()?.to_string(), e[1].as_str()?.to_string()))).collect())).unwrap_or_default();
+                    kept.extend(session.into_iter().map(|(name, value)| Kept { place: "Session storage", name, value, more: String::new() }));
+                }
                 let sum = hash_of(&kept) | 1;
                 if state(|s| std::mem::replace(&mut s.kept, sum)) != sum {
                     out.push(Tell::Storage(kept));
@@ -1522,31 +1763,6 @@ pub fn news(mut page: Option<&mut Page>, net: &mut Net, fonts: &mut Fonts, chang
     if state(|s| std::mem::take(&mut s.sync)) {
         out.push(Tell::Synced);
     }
-}
-
-/// Mark the element in hand on the page as painted: its margin, border, padding and content.
-pub fn overlay(canvas: &mut Canvas, page: &Page, scroll: f32) {
-    if !OPEN.with(|o| o.get()) {
-        return;
-    }
-    let Some(n) = state(|s| s.selected.filter(|_| s.pane == Pane::Elements)) else { return };
-    let Some(root) = page.root.as_ref().filter(|_| n < page.dom.nodes.len()) else { return };
-    let Some([border, padding]) = crate::layout::rect_of(root, &page.dom, n) else { return };
-    let b = crate::layout::box_of(root, n);
-    let grow = |r: (f32, f32, f32, f32), by: [f32; 4]| (r.0 - by[3].max(0.0), r.1 - by[0].max(0.0), r.2 + by[1].max(0.0), r.3 + by[2].max(0.0));
-    let shrink = |r: (f32, f32, f32, f32), by: [f32; 4]| (r.0 + by[3], r.1 + by[0], (r.2 - by[1]).max(r.0 + by[3]), (r.3 - by[2]).max(r.1 + by[0]));
-    let margin = b.map_or(border, |b| grow(border, margins(b)));
-    let content = b.map_or(padding, |b| shrink(padding, b.p));
-    // The part of `outer` that is not in `inner`.
-    let mut ring = |outer: (f32, f32, f32, f32), inner: (f32, f32, f32, f32), c: Color| {
-        for (x0, y0, x1, y1) in [(outer.0, outer.1, outer.2, inner.1), (outer.0, inner.3, outer.2, outer.3), (outer.0, inner.1, inner.0, inner.3), (inner.2, inner.1, outer.2, inner.3)] {
-            canvas.fill_rect(x0, y0 - scroll, x1, y1 - scroll, c);
-        }
-    };
-    ring(margin, border, Color { r: 246, g: 178, b: 107, a: 130 });
-    ring(border, padding, Color { r: 255, g: 217, b: 102, a: 150 });
-    ring(padding, content, Color { r: 147, g: 196, b: 125, a: 140 });
-    canvas.fill_rect(content.0, content.1 - scroll, content.2, content.3 - scroll, Color { r: 111, g: 168, b: 220, a: 130 });
 }
 
 #[cfg(test)]
@@ -2014,7 +2230,7 @@ mod tests {
         let mut canvas = Canvas::new(800, 600);
         page.paint(&mut canvas, &mut fonts, 0.0, 0.0);
         let plain = canvas.px[5 * 800 + 400];
-        overlay(&mut canvas, &page, 0.0);
+        overlay(&mut canvas, &mut fonts, &page, 0.0);
         assert_ne!(canvas.px[5 * 800 + 400], plain, "the element in hand is tinted");
         assert_eq!(canvas.px[25 * 800 + 400], 0xFFFF_FFFF, "and nothing else is");
         // What the console is asked goes into the console, and what it changed into the tree.
@@ -2030,7 +2246,7 @@ mod tests {
         let mut canvas = Canvas::new(800, 600);
         page.paint(&mut canvas, &mut fonts, 0.0, 0.0);
         let plain = canvas.px[5 * 800 + 400];
-        overlay(&mut canvas, &page, 0.0);
+        overlay(&mut canvas, &mut fonts, &page, 0.0);
         assert_eq!(canvas.px[5 * 800 + 400], plain);
     }
 }

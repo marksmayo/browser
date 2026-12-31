@@ -98,11 +98,15 @@ pub(super) fn side_lines(d: &Detail, computed: bool, edit: Option<&What>) -> Vec
     out
 }
 
+/// Not a state: whether the lines of a container are kept on the page.
+const LINES: u8 = 128;
+
 /// The states an element can be taken to be in, and the making of a rule: where each lies over the side.
-fn toggles(fonts: &mut Fonts, ui: usize, g: &Geom) -> Vec<(u8, &'static str, f32, f32)> {
+/// Of a flex or grid container also what keeps its lines on the page.
+fn toggles(fonts: &mut Fonts, ui: usize, g: &Geom, container: &'static str) -> Vec<(u8, &'static str, f32, f32)> {
     let mut x = g.w - 12.0 * g.s;
     let mut out = Vec::new();
-    for (bit, name) in [(0, "+ rule"), (FOCUS, ":focus"), (ACTIVE, ":active"), (HOVER, ":hover")] {
+    for (bit, name) in [(0, "+ rule"), (FOCUS, ":focus"), (ACTIVE, ":active"), (HOVER, ":hover"), (LINES, container)].into_iter().filter(|t| !t.1.is_empty()) {
         let w = fonts.measure(ui, 11.5 * g.s, name);
         out.push((bit, name, x - w - 4.0 * g.s, x + 4.0 * g.s));
         x -= w + 14.0 * g.s;
@@ -161,8 +165,8 @@ impl App {
         let side = g.side();
         let twice_within = std::time::Duration::from_millis(450);
         let alt = self.mods.alt_key();
-        let over = toggles(&mut self.fonts, self.ui_font, &g);
         let Some(p) = self.tabs[self.active].dev.as_mut() else { return };
+        let over = toggles(&mut self.fonts, self.ui_font, &g, p.detail.as_ref().map_or("", |d| d.container));
         let cw = self.fonts.measure(p.mono, SIZE * s, "0").max(1.0);
         let mut asks = Vec::new();
         let mut goto = None;
@@ -217,6 +221,7 @@ impl App {
                         (p.computed, p.side_top) = (false, 0);
                         p.edit = Some(Edit { what: What::NewRule, caret: text.chars().count(), text });
                     }
+                    (Some((LINES, ..)), Some(n)) => asks.push(Ask::Outline(n)),
                     (Some((bit, ..)), Some(n)) => asks.push(Ask::Force(n, bit)),
                     (Some(_), None) => {}
                     (None, _) => {
@@ -565,8 +570,8 @@ pub(super) fn draw_elements(pen: &mut Pen, g: &Geom, p: &mut Panel) {
     }
     // The states it can be taken to be in, and the making of a rule for it.
     if !d.computed.is_empty() {
-        for (bit, name, a, b) in toggles(pen.fonts, pen.ui, g) {
-            let on = bit != 0 && d.forced & bit != 0;
+        for (bit, name, a, b) in toggles(pen.fonts, pen.ui, g, d.container) {
+            let on = if bit == LINES { d.outlined } else { bit != 0 && d.forced & bit != 0 };
             if on {
                 rrect(pen.c, a, y + 2.0 * s, b, y + g.line - 2.0 * s, 3.0 * s, EMBER_TINT);
             }
@@ -966,7 +971,7 @@ mod tests {
         let r = rule(&app, "p");
         assert!(decl(&app, r, "color").1.over, "what the sheet says of the colour no longer counts");
         // A rule is made for the element, and added to.
-        let add = toggles(&mut app.fonts, app.ui_font, &g).into_iter().find(|t| t.0 == 0).unwrap();
+        let add = toggles(&mut app.fonts, app.ui_font, &g, "").into_iter().find(|t| t.0 == 0).unwrap();
         press(&mut app, (add.2 + add.3) / 2.0, g.body + 1.5 * g.line);
         assert_eq!(field(&app).0, "p#x.a");
         app.render(900, 700);
@@ -980,7 +985,7 @@ mod tests {
         // It is taken to be pointed at: the rules for that count.
         let d = panel(&app).detail.as_ref().unwrap();
         assert!(d.forced == 0 && !d.rules.iter().any(|r| r.selector == "#x:hover"));
-        let hover = toggles(&mut app.fonts, app.ui_font, &g).into_iter().find(|t| t.0 == HOVER).unwrap();
+        let hover = toggles(&mut app.fonts, app.ui_font, &g, "").into_iter().find(|t| t.0 == HOVER).unwrap();
         press(&mut app, (hover.2 + hover.3) / 2.0, g.body + 1.5 * g.line);
         app.dev_wait();
         let d = panel(&app).detail.as_ref().unwrap();
