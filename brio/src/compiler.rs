@@ -273,10 +273,10 @@ impl<'a> Compiler<'a> {
         let mut fits = true;
         use Op::*;
         match &mut self.ops[at] {
-            Jmp(o) | JT(_, o) | JF(_, o) | JNullish(_, o) | JNotNullish(_, o) | JUndef(_, o) | JNotUndef(_, o) | JEqNull(_, o) | JNeNull(_, o) | Loop(o) | StarCall(_, o) | StarResult(_, o) => *o = d as i32,
+            Jmp(o) | JT(_, o) | JF(_, o) | JNullish(_, o) | JNotNullish(_, o) | JUndef(_, o) | JNotUndef(_, o) | JEqNull(_, o) | JNeNull(_, o) | Loop(o) | LT(_, o) | LNeNull(_, o) | StarCall(_, o) | StarResult(_, o) => *o = d as i32,
             JLt(_, _, o) | JLe(_, _, o) | JGt(_, _, o) | JGe(_, _, o) | JNLt(_, _, o) | JNLe(_, _, o) | JNGt(_, _, o) | JNGe(_, _, o) | JSEq(_, _, o) | JSNe(_, _, o) | JEq(_, _, o)
             | JNe(_, _, o) | JLtI(_, _, o) | JLeI(_, _, o) | JGtI(_, _, o) | JGeI(_, _, o) | JNLtI(_, _, o) | JNLeI(_, _, o) | JNGtI(_, _, o) | JNGeI(_, _, o) | JSEqI(_, _, o)
-            | JSNeI(_, _, o) | IterStep(_, _, o) | ForInNext(_, _, o) | IterResult(_, _, o) => {
+            | JSNeI(_, _, o) | LLt(_, _, o) | LLe(_, _, o) | LGt(_, _, o) | LGe(_, _, o) | LNe(_, _, o) | LSNe(_, _, o) | LLtI(_, _, o) | LLeI(_, _, o) | LGtI(_, _, o) | LGeI(_, _, o) | IterStep(_, _, o) | ForInNext(_, _, o) | IterResult(_, _, o) => {
                 *o = short;
                 fits = short as i64 == d;
             }
@@ -288,6 +288,40 @@ impl<'a> Compiler<'a> {
         for j in list {
             self.patch(j);
         }
+    }
+    /// The end of a loop whose test was just compiled: `back` are its jumps for going round
+    /// again, `done` those for leaving.
+    fn turn(&mut self, top: usize, back: Vec<usize>, done: Vec<usize>) {
+        use Op::*;
+        // One jump that decides, with nothing after it: it goes back by itself.
+        if let [j] = back[..] {
+            let fused = match self.ops[j] {
+                JLt(a, b, _) => Some(LLt(a, b, 0)),
+                JLe(a, b, _) => Some(LLe(a, b, 0)),
+                JGt(a, b, _) => Some(LGt(a, b, 0)),
+                JGe(a, b, _) => Some(LGe(a, b, 0)),
+                JNe(a, b, _) => Some(LNe(a, b, 0)),
+                JSNe(a, b, _) => Some(LSNe(a, b, 0)),
+                JLtI(a, n, _) => Some(LLtI(a, n, 0)),
+                JLeI(a, n, _) => Some(LLeI(a, n, 0)),
+                JGtI(a, n, _) => Some(LGtI(a, n, 0)),
+                JGeI(a, n, _) => Some(LGeI(a, n, 0)),
+                JT(a, _) => Some(LT(a, 0)),
+                JNeNull(a, _) => Some(LNeNull(a, 0)),
+                _ => None,
+            };
+            if let Some(op) = fused.filter(|_| j + 1 == self.here() && top as i64 - j as i64 - 1 >= i16::MIN as i64) {
+                self.ops[j] = op;
+                self.patch_to(j, top);
+                self.patch_all(done);
+                return;
+            }
+        }
+        self.patch_all(done);
+        let end = self.emit(Op::Jmp(0));
+        self.patch_all(back);
+        self.jump_back(top);
+        self.patch(end);
     }
     fn jump_back(&mut self, to: usize) {
         let j = self.emit(Op::Loop(0));
@@ -1170,11 +1204,7 @@ impl<'a> Compiler<'a> {
                 let mut back = Vec::new();
                 let mut done = Vec::new();
                 self.jump_test(c, true, &mut back, &mut done);
-                self.patch_all(done);
-                let end = self.emit(Op::Jmp(0));
-                self.patch_all(back);
-                self.jump_back(top);
-                self.patch(end);
+                self.turn(top, back, done);
                 self.patch_all(out);
                 self.pop_target();
             }
@@ -1183,10 +1213,10 @@ impl<'a> Compiler<'a> {
                 let top = self.here();
                 self.stmt(body);
                 self.continue_here();
-                let mut out = Vec::new();
-                self.jump_unless(c, &mut out);
-                self.jump_back(top);
-                self.patch_all(out);
+                let mut back = Vec::new();
+                let mut done = Vec::new();
+                self.jump_test(c, true, &mut back, &mut done);
+                self.turn(top, back, done);
                 self.pop_target();
             }
             Stmt::For { scope, init, test, step, body } => self.for_loop(*scope, init.as_deref(), test.as_ref(), step.as_ref(), body, labels),
@@ -1526,11 +1556,7 @@ impl<'a> Compiler<'a> {
                 let mut done = Vec::new();
                 self.jump_test(t, true, &mut back, &mut done);
                 self.next = keep;
-                self.patch_all(done);
-                let end = self.emit(Op::Jmp(0));
-                self.patch_all(back);
-                self.jump_back(top);
-                self.patch(end);
+                self.turn(top, back, done);
             }
             None => self.jump_back(top),
         }

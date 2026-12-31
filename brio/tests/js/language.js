@@ -220,3 +220,33 @@ same(/[/]\/(?<n>a)/.exec('//a').groups.n, 'a');
   Node.prototype.left = 'L'; same([nodes[0].left, nodes[1].left, nodes[2].left, nodes[4].left], ['L', 1, 'L', 'L']); Object.defineProperty(Node.prototype, 'right', { get: function () { return 'G' + this.key; } });
   same([nodes[0].right, nodes[2].right, nodes[4].right], ['G0', -2, 'G4']);
 })();
+
+// `new` of plain functions, of classes, and of functions that return something.
+(function () {
+  function P(x, y) { this.x = x; this.y = y; } P.prototype.sum = function () { return this.x + this.y; };
+  function Q() { return { q: 1 }; } function R(a) { this.a = a; return 7; } function S() { 'use strict'; this.t = new.target; }
+  class K { constructor(v) { this.v = v; } } class F { f = 3; constructor() { this.g = this.f + 1; } } class D extends K { constructor() { super(9); this.d = 1; } }
+  var out = [];
+  for (var i = 0; i < 3; i++) { var p = new P(i, 2); out.push(p.sum(), p instanceof P, new P(1).y, new Q().q, new R(5).a, new S().t === S, new K(4).v, new F().g, new D().v + new D().d, Object.getPrototypeOf(new P()) === P.prototype); }
+  same(out.join(), '2,true,,1,5,true,4,4,10,true,3,true,,1,5,true,4,4,10,true,4,true,,1,5,true,4,4,10,true');
+  throws(TypeError, function () { K(1); }); P.prototype = null; same(Object.getPrototypeOf(new P(1, 2)), Object.prototype);
+  var proto = { z: 1 }; P.prototype = proto; same([new P(1, 2).z, Object.getPrototypeOf(new P(1, 2)) === proto], [1, true]);
+  function deep(n) { return n == 0 ? 0 : new Deep(n).n; } function Deep(n) { this.n = 1 + deep(n - 1); } same(deep(200), 200);
+  function forever() { return new Forever(); } function Forever() { this.x = forever(); } throws(RangeError, forever);
+})();
+
+// Loops whose test at the end is one instruction with the jump back.
+(function () {
+  var log = [], i, n = 5, o, s;
+  for (i = 0; i < n; i++) log.push(i); for (i = 0; i <= n; i += 2) log.push(i); for (i = n; i > 0; i--) log.push(i); for (i = n; i >= 3; i--) log.push(i);
+  for (i = 0; i < 3; i++) log.push(i); for (i = 0; i <= 1; i++) log.push(i); for (i = 2; i > 0; i--) log.push(i); for (i = 1; i >= 0; i--) log.push(i);
+  for (i = 0; i != 2; i++) log.push(i); for (i = 0; i !== 2; i++) log.push(i); i = 3; while (i) log.push(i--); i = 2; while (--i >= 0) log.push(i);
+  o = { v: 1, next: { v: 2, next: { v: 3, next: null } } }; while (o != null) { log.push(o.v); o = o.next; } o = { v: 4, next: { v: 5 } }; do { log.push(o.v); o = o.next; } while (o != null);
+  i = 0; do { log.push(i); } while (++i < 2); i = 0; do log.push(i); while (i++ < 1 && i < 9); for (i = 0; i < 4 && i != 2; i++) log.push(i); for (i = 0; i < 1 || i < 2; i++) log.push(i);
+  for (i = 0.5; i < 2; i++) log.push(i); for (s = 'a'; s < 'aaa'; s += 'a') log.push(s); for (i = 0; !(i >= 2); i++) log.push(i);
+  i = 0; while (true) { if (++i > 2) break; log.push(i); } i = 0; outer: for (; i < 3; i++) { for (var j = 0; j < 3; j++) { if (j == 1) continue outer; log.push(i * 10 + j); } }
+  same(log.join(), '0,1,2,3,4,0,2,4,5,4,3,2,1,5,4,3,0,1,2,0,1,2,1,1,0,0,1,0,1,3,2,1,1,0,1,2,3,4,5,0,1,0,1,0,1,0,1,0.5,1.5,a,aa,0,1,1,2,0,10,20');
+  var seen = 0, big = { valueOf: function () { seen++; return 3; } }; for (i = 0; i < big; i++) { } same([i, seen], [3, 4]);
+  var count = 0; for (i = 0; i < 100000; i++) { count += i & 1; } same(count, 50000); function thrower() { for (var k = 0; k < { valueOf: function () { throw new RangeError('x'); } }; k++) { } } throws(RangeError, thrower);
+  var c = 0; for (var a = 0; a < 3; a++) for (var b = 0; b < a; b++) c += b; same(c, 1); var u; i = 0; while (u != null) i++; same(i, 0); for (i = 0; i < u; i++) { } same(i, 0); for (i = 0; i < NaN; i++) { } same(i, 0);
+})();

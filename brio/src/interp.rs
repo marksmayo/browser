@@ -1066,6 +1066,19 @@ impl Vm {
                         }
                     };
                 }
+                // Round a loop again if the test at its end holds.
+                macro_rules! turn {
+                    ($c:expr, $o:expr) => {
+                        if $c {
+                            jump!($o);
+                            self.fuel -= 1;
+                            if self.fuel == 0 {
+                                t!(self.tick());
+                            }
+                            self.safepoint();
+                        }
+                    };
+                }
                 macro_rules! reload {
                     () => {{
                         load!();
@@ -1296,6 +1309,24 @@ impl Vm {
                                 t!(self.tick());
                             }
                             self.safepoint();
+                        }
+                        Op::LLt(x, y, o) => turn!(less!(r!(x), r!(y), <), o),
+                        Op::LLe(x, y, o) => turn!(less!(r!(x), r!(y), <=), o),
+                        Op::LGt(x, y, o) => turn!(less!(r!(x), r!(y), >), o),
+                        Op::LGe(x, y, o) => turn!(less!(r!(x), r!(y), >=), o),
+                        Op::LNe(x, y, o) => turn!(!alike!(r!(x), r!(y)), o),
+                        Op::LSNe(x, y, o) => turn!(!same!(r!(x), r!(y)), o),
+                        Op::LLtI(x, n, o) => turn!(less!(r!(x), Value::int(n as i32), <), o),
+                        Op::LLeI(x, n, o) => turn!(less!(r!(x), Value::int(n as i32), <=), o),
+                        Op::LGtI(x, n, o) => turn!(less!(r!(x), Value::int(n as i32), >), o),
+                        Op::LGeI(x, n, o) => turn!(less!(r!(x), Value::int(n as i32), >=), o),
+                        Op::LT(x, o) => {
+                            let x = r!(x);
+                            turn!(if x.is_bool() { x == TRUE } else { self.truthy(x) }, o);
+                        }
+                        Op::LNeNull(x, o) => {
+                            let x = r!(x);
+                            turn!(!(x.is_nullish() || (x.is_obj() && x.as_obj().has(MASQUERADES))), o)
                         }
                         Op::JT(x, o) => {
                             let x = r!(x);

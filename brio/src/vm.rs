@@ -718,7 +718,7 @@ impl Vm {
             let body = code.body.get()?;
             let regs = at.add(1);
             let depth = self.frames.len();
-            if !body.quick || func.flags & CLASS_CTOR != 0 || (body.coerce_this && !(*regs).is_obj()) || depth >= DEPTH || regs.add(body.nregs as usize + n) > self.limit {
+            if !body.quick || func.flags & CLASS_CTOR != 0 || (body.coerce_this && !(*regs).is_obj()) || depth >= DEPTH || regs.wrapping_add(body.nregs as usize + n) > self.limit {
                 return None;
             }
             for i in n..code.nparams as usize {

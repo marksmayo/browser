@@ -37,6 +37,10 @@ pub enum Op {
     JLtI(R, i16, i16), JLeI(R, i16, i16), JGtI(R, i16, i16), JGeI(R, i16, i16), JNLtI(R, i16, i16), JNLeI(R, i16, i16), JNGtI(R, i16, i16), JNGeI(R, i16, i16),
     JSEqI(R, i16, i16), JSNeI(R, i16, i16),
     Loop(i32),
+    /// The test at the end of a loop and the jump back to its start in one: `Loop` if it holds.
+    LLt(R, R, i16), LLe(R, R, i16), LGt(R, R, i16), LGe(R, R, i16), LNe(R, R, i16), LSNe(R, R, i16),
+    LLtI(R, i16, i16), LLeI(R, i16, i16), LGtI(R, i16, i16), LGeI(R, i16, i16),
+    LT(R, i32), LNeNull(R, i32),
     // Scopes: result, the scope around it, how many variables.
     NewEnv(R, R, u16), CopyEnv(R, R), ClosureEnv(R),
     GetEnv(R, R, u16), GetEnvC(R, R, u16), SetEnv(R, u16, R),
