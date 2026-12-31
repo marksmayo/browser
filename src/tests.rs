@@ -2149,6 +2149,27 @@ fn lists_with_rows_are_chosen_from_in_the_page() {
 
 /// What Chrome says of the same page.
 #[test]
+fn text_in_monospace_alone_is_smaller() {
+    let p = Hands::on("<!DOCTYPE html><style>div{font-size:40px}.mm{font-family:monospace,monospace}.k{font-size:large}.e{font-size:.5em}</style>\
+        <div><code>x</code><code class=k>x</code><code class=e>x</code></div><code>x</code><code class=mm>x</code><code class=k>x</code><code class=e>x<span style='font-family:Arial'>x</span></code>\
+        <pre>x<code>x</code><b style='font-family:serif'>x</b></pre><code style='font-size:1em'>x</code><code style='font-size:1rem'>x</code><h2><code>x</code></h2><p id=o></p>\
+        <script>o.id = [...document.querySelectorAll('code, span, pre, b')].map(e => parseFloat(getComputedStyle(e).fontSize)).join(' ')</script>");
+    p.id("40 16 20 13 16 16 6.5 8 13 13 16 13 16 19.5");
+}
+
+/// What Chrome says of the same page.
+#[test]
+fn boxes_in_a_grid_are_not_stretched_beyond_their_limits() {
+    let p = Hands::on("<!DOCTYPE html><style>section { display: grid; grid-template-columns: 100px 100px } i { display: block; height: 300px }</style>\
+        <section><div style='max-height: 50px; overflow: auto'><i></i></div><div style='height: 80px'></div></section>\
+        <section><div style='max-height: 50%; overflow: auto'><i></i></div><div style='height: 80px'></div></section>\
+        <section><div style='min-height: 90px'></div><div style='height: 80px'></div></section><p id=o></p>\
+        <script>o.id = [...document.querySelectorAll('div:first-child')].map(e => e.offsetHeight).join(' ')</script>");
+    p.id("50 150 90");
+}
+
+/// What Chrome says of the same page.
+#[test]
 fn scripts_scroll_boxes() {
     let p = Hands::on("<!DOCTYPE html><title></title><style>body { margin: 0 } .s { width: 100px; height: 50px; overflow: auto } .t { height: 200px; width: 30px } .a { position: absolute; left: 150px; top: 120px; width: 10px; height: 10px }</style>\
         <div class=s id=a><div class=t></div></div><div class=s id=b style='padding:5px;border:2px solid'><div class=t style='width:300px;margin:7px'></div></div>\

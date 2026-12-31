@@ -694,6 +694,8 @@ pub enum LineHeight {
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum FontSize {
+    /// `xx-small` to `xxx-large`, by number.
+    Word(u8),
     Len(Len),
     Larger,
     Smaller,
@@ -1109,19 +1111,20 @@ fn box4(v: &[&Tok], props: [Prop; 4], f: impl Fn(&Tok) -> Option<Val>, out: &mut
 
 fn font_size_val(t: &Tok) -> Option<Val> {
     if let Some(s) = ident(t) {
-        let px = match s.as_str() {
-            "xx-small" => 9.0,
-            "x-small" => 10.0,
-            "small" => 13.0,
-            "medium" => 16.0,
-            "large" => 18.0,
-            "x-large" => 24.0,
-            "xx-large" => 32.0,
+        let nth = match s.as_str() {
+            "xx-small" => 0,
+            "x-small" => 1,
+            "small" => 2,
+            "medium" => 3,
+            "large" => 4,
+            "x-large" => 5,
+            "xx-large" => 6,
+            "xxx-large" => 7,
             "larger" => return Some(Val::FontSize(FontSize::Larger)),
             "smaller" => return Some(Val::FontSize(FontSize::Smaller)),
             _ => return None,
         };
-        return Some(Val::FontSize(FontSize::Len(Len::Px(px))));
+        return Some(Val::FontSize(FontSize::Word(nth)));
     }
     len_pct(t).filter(|l| !is_neg(l)).map(|l| Val::FontSize(FontSize::Len(l)))
 }

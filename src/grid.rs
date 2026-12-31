@@ -648,7 +648,8 @@ impl Lay<'_> {
                 a => a,
             };
             if matches!(align, Align::Normal | Align::Stretch) && s.height.is_auto() && !s.height_fit && !c.is_replaced() && s.aspect_ratio == 0.0 && !s.margin[0].is_auto() && !s.margin[2].is_auto() {
-                let target = (area_h - (c.outer_h() - c.h)).max(0.0);
+                let (least, most) = self.limits_h(&s, area_w, Some(area_h));
+                let target = (area_h - (c.outer_h() - c.h)).max(0.0).clamp(least, most);
                 if self.measuring && only_seen.contains(&cell.i) {
                     c.h = target;
                 } else if (target - c.h).abs() > 0.5 || only_seen.contains(&cell.i) {

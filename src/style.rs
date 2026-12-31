@@ -107,6 +107,8 @@ pub struct Style {
     pub bg: Rc<Backgrounds>,
     pub font_family: Rc<[String]>,
     pub font_size: f32,
+    /// The size was given as so many pixels, here or further up, and not by a word or not at all.
+    pub exact_size: bool,
     pub font_weight: u16,
     pub italic: bool,
     /// Which of the shapes a font has are wanted.
@@ -269,6 +271,7 @@ impl Style {
             bg: NO_BACKGROUNDS.with(|b| b.clone()),
             font_family: DEFAULT_FAMILY.with(|f| f.clone()),
             font_size: 16.0,
+            exact_size: false,
             font_weight: 400,
             italic: false,
             line_height: LineH::Normal,
@@ -365,6 +368,7 @@ impl Style {
             color: parent.color,
             font_family: parent.font_family.clone(),
             font_size: parent.font_size,
+            exact_size: parent.exact_size,
             font_weight: parent.font_weight,
             italic: parent.italic,
             line_height: parent.line_height,
@@ -584,7 +588,7 @@ pub fn copy_prop(st: &mut Style, from: &Style, prop: Prop) {
         BackgroundPosition => Rc::make_mut(&mut st.bg).positions = from.bg.positions.clone(),
         BackgroundAttachment => Rc::make_mut(&mut st.bg).fixed = from.bg.fixed,
         FontFamily => st.font_family = from.font_family.clone(),
-        FontSize => st.font_size = from.font_size,
+        FontSize => (st.font_size, st.exact_size) = (from.font_size, from.exact_size),
         FontWeight => st.font_weight = from.font_weight,
         FontStyle => st.italic = from.italic,
         LineHeight => st.line_height = from.line_height,
@@ -863,7 +867,13 @@ fn apply(st: &mut Style, parent: &Style, prop: Prop, val: &Val, cx: &Ctx) {
         }
         (P::FontFamily, Val::Families(f)) => st.font_family = f.clone(),
         (P::FontSize, Val::FontSize(f)) => {
+            st.exact_size = match f {
+                FontSize::Word(_) => false,
+                FontSize::Larger | FontSize::Smaller | FontSize::Len(Len::Pct(_) | Len::Em(_)) => parent.exact_size,
+                FontSize::Len(_) => true,
+            };
             st.font_size = match f {
+                FontSize::Word(n) => FONT_WORDS[*n as usize % 8].0,
                 FontSize::Larger => parent.font_size * 1.2,
                 FontSize::Smaller => parent.font_size / 1.2,
                 FontSize::Len(Len::Pct(p)) => parent.font_size * p / 100.0,
@@ -1372,7 +1382,7 @@ h1, h2, h3, h4, h5, h6, b, strong, th { font-weight: bold }
 p, dl, menu, dir, ul, ol, pre, listing, xmp, plaintext { margin: 1em 0 }
 blockquote, figure { margin: 1em 40px }
 i, cite, em, var, address, dfn { font-style: italic }
-pre, tt, code, kbd, samp, listing, xmp, plaintext { font-family: monospace; font-size: 13px }
+pre, tt, code, kbd, samp, listing, xmp, plaintext { font-family: monospace }
 pre, listing, xmp, plaintext { white-space: pre }
 big { font-size: larger }
 small, sub, sup { font-size: smaller }
@@ -1860,8 +1870,7 @@ fn hints(dom: &Dom, node: NodeId, e: &Element, out: &mut Vec<Decl>) {
             let s = s.trim();
             let n: i32 = s.trim_start_matches(['+', '-']).parse().unwrap_or(3);
             let n = if s.starts_with('+') { 3 + n } else if s.starts_with('-') { 3 - n } else { n };
-            let px = [10.0, 13.0, 16.0, 18.0, 24.0, 32.0, 48.0][(n.clamp(1, 7) - 1) as usize];
-            push(P::FontSize, Val::FontSize(FontSize::Len(Len::Px(px))));
+            push(P::FontSize, Val::FontSize(FontSize::Word(n.clamp(1, 7) as u8)));
         }
     }
     if matches!(tag, "img" | "table" | "td" | "th" | "col" | "object" | "embed" | "iframe" | "video" | "hr" | "input") {
@@ -2167,6 +2176,9 @@ fn scope_of(st: &Style) -> crate::cssx::Vars {
     all
 }
 
+/// The font sizes from `xx-small` to `xxx-large`, and those in `monospace`.
+const FONT_WORDS: [(f32, f32); 8] = [(9.0, 9.0), (10.0, 10.0), (13.0, 12.0), (16.0, 13.0), (18.0, 16.0), (24.0, 20.0), (32.0, 26.0), (48.0, 39.0)];
+
 /// Apply an ordered declaration list (normal, then important) to a style.
 fn cascade(st: &mut Style, parent: &Style, matched: &[(&Decl, Tier)], cx: &Ctx) {
     if matched.iter().any(|(d, _)| matches!(d.0, Prop::Custom | Prop::Deferred)) {
@@ -2178,10 +2190,14 @@ fn cascade(st: &mut Style, parent: &Style, matched: &[(&Decl, Tier)], cx: &Ctx) 
 }
 
 fn cascade_plain(st: &mut Style, parent: &Style, matched: &[(&Decl, Tier)], cx: &Ctx) {
-    // Font size first: other lengths may be relative to it.
+    // Font size first: other lengths may be relative to it. And it hangs on the family.
     for pass in 0..2 {
+        let mut word = None;
         for d in in_order(matched) {
-            if (d.0 == Prop::FontSize) == (pass == 0) {
+            if matches!(d.0, Prop::FontSize | Prop::FontFamily) == (pass == 0) {
+                if d.0 == Prop::FontSize {
+                    word = if let Val::FontSize(FontSize::Word(n)) = d.1 { Some(n) } else { None };
+                }
                 apply(st, parent, d.0, &d.1, cx);
                 // Back to what the browser's own sheet says of the property.
                 if d.1 == Val::Revert {
@@ -2189,6 +2205,16 @@ fn cascade_plain(st: &mut Style, parent: &Style, matched: &[(&Decl, Tier)], cx: 
                         apply(st, parent, ua.0, &ua.1, cx);
                     }
                 }
+            }
+        }
+        if pass == 0 && matched.iter().any(|(d, _)| matches!(d.0, Prop::FontSize | Prop::FontFamily)) {
+            // Where nobody asked for so many pixels, text in `monospace` alone is smaller: 13 pixels for 16.
+            let even = |s: &Style| matches!(&*s.font_family, [one] if one == "monospace");
+            match (word, even(st), even(parent)) {
+                (Some(n), true, _) => st.font_size = FONT_WORDS[n as usize % 8].1,
+                (None, true, false) if !st.exact_size => st.font_size *= 13.0 / 16.0,
+                (None, false, true) if !st.exact_size => st.font_size *= 16.0 / 13.0,
+                _ => {}
             }
         }
     }
