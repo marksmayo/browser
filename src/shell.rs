@@ -2111,6 +2111,8 @@ pub fn run(url: Url, size: (u32, u32), zoom: f32) {
 /// Render the window, chrome included, without opening it: one tab per URL, the first one active,
 /// its page shown at `zoom` times its size, and with the menu of that name open if one is asked for.
 pub fn snapshot(urls: &[Url], size: (u32, u32), scale: f32, zoom: f32, open: Option<&str>) -> Canvas {
+    // A window has read its places by the time anyone looks at it.
+    crate::places::with(|_| ());
     let mut app = new_app(urls[0].clone(), size, std::sync::Arc::new(|| {}), false);
     app.scale = scale;
     app.tabs[0].zoom = zoom;

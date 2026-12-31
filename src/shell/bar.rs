@@ -225,6 +225,21 @@ pub(super) fn site_icon(c: &mut Canvas, fonts: &mut Fonts, bold: usize, url: &st
     }
 }
 
+/// A label as it fits in some room: cut short with an ellipsis if it is too long.
+fn fitted(fonts: &mut Fonts, font: usize, size_px: f32, text: &str, room: f32) -> String {
+    if fonts.measure(font, size_px, text) <= room {
+        return text.to_string();
+    }
+    let mut cut = text.to_string();
+    while cut.pop().is_some() {
+        let short = format!("{}\u{2026}", cut.trim_end());
+        if fonts.measure(font, size_px, &short) <= room {
+            return short;
+        }
+    }
+    String::new()
+}
+
 fn folder_icon(c: &mut Canvas, x: f32, y: f32, s: f32) {
     rrect(c, x + 1.0 * s, y + 2.0 * s, x + 8.0 * s, y + 7.0 * s, 1.5 * s, FOLDER);
     rrect(c, x + 1.0 * s, y + 4.0 * s, x + 15.0 * s, y + 14.0 * s, 2.0 * s, FOLDER);
@@ -1401,9 +1416,10 @@ impl App {
                 Some(url) => site_icon(c, &mut self.fonts, bold, url, x0 + 8.0 * s, mid - 8.0 * s, s),
                 None => folder_icon(c, x0 + 8.0 * s, mid - 8.0 * s, s),
             }
-            let old = c.set_clip(x0 + 30.0 * s, top, x1 - 6.0 * s, bottom);
-            c.text(&mut self.fonts, font, size_px, x0 + 30.0 * s, base, node.label(), TEXT, 0.0);
-            c.restore_clip(old);
+            if !node.title.trim().is_empty() || node.is_folder() {
+                let label = fitted(&mut self.fonts, font, size_px, node.label(), x1 - 7.0 * s - x0 - 30.0 * s);
+                c.text(&mut self.fonts, font, size_px, x0 + 30.0 * s, base, &label, TEXT, 0.0);
+            }
         }
         if let Some((x0, x1)) = laid.more {
             if hover == Some(At::More) {
