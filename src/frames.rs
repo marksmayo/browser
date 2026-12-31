@@ -125,7 +125,7 @@ impl Page {
             }
             for u in &f.urls {
                 if !self.bg_images.contains_key(u) {
-                    let img = f.base.join(u).ok().and_then(|abs| net.fetch(&abs).ok()).and_then(|r| crate::page::decode_image(&r.bytes)).map(Rc::new);
+                    let img = f.base.join(u).ok().and_then(|abs| net.fetch_for("image", &abs).ok()).and_then(|r| crate::page::decode_image(&r.bytes)).map(Rc::new);
                     self.bg_images.insert(u.clone(), img);
                 }
             }

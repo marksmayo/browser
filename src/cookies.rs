@@ -1,8 +1,10 @@
 //! Cookies, and the other things sites ask to be remembered by: which of them insist on HTTPS.
 
+use std::collections::HashSet;
+use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Mutex;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::sync::{LazyLock, Mutex};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use url::{Host, Url};
 
 /// Whether cookies and cached files are kept on disk: in a window they are, for a screenshot not.
@@ -33,9 +35,15 @@ struct Jar {
     https: Vec<(String, i64, bool)>,
     /// A write to disk is on its way.
     saving: bool,
+    /// What was changed here since the file was written.
+    changed: HashSet<Key>,
+    changed_https: HashSet<String>,
+    /// When the file was last looked at, and when what was read from it had been written.
+    looked: Option<Instant>,
+    seen: Option<SystemTime>,
 }
 
-static JAR: Mutex<Jar> = Mutex::new(Jar { read: false, cookies: Vec::new(), https: Vec::new(), saving: false });
+static JAR: LazyLock<Mutex<Jar>> = LazyLock::new(Default::default);
 
 pub fn now() -> i64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64)
@@ -143,35 +151,83 @@ fn secure(url: &Url) -> bool {
     url.scheme() == "https" || matches!(url.host_str(), Some("localhost" | "127.0.0.1" | "[::1]"))
 }
 
+/// Which cookie: one with the same of all these takes the place of another.
+type Key = (String, String, String, bool);
+
+impl Cookie {
+    fn key(&self) -> Key {
+        (self.name.clone(), self.domain.clone(), self.path.clone(), self.host_only)
+    }
+}
+
+/// What a file of cookies holds, if it is one.
+fn read(file: &Path) -> Option<(Vec<Cookie>, Vec<(String, i64, bool)>)> {
+    let v: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(file).ok()?).ok()?;
+    let text = |v: &serde_json::Value| v.as_str().unwrap_or("").to_string();
+    let cookies = v["cookies"].as_array()?.iter().map(|c| Cookie {
+        name: text(&c[0]),
+        value: text(&c[1]),
+        domain: text(&c[2]),
+        host_only: c[3].as_bool().unwrap_or(true),
+        path: text(&c[4]),
+        expires: c[5].as_i64(),
+        secure: c[6].as_bool().unwrap_or(true),
+        http_only: c[7].as_bool().unwrap_or(true),
+        same_site: c[8].as_u64().unwrap_or(1) as u8,
+        created: c[9].as_i64().unwrap_or(0),
+    });
+    let https = v["https"].as_array().into_iter().flatten().map(|h| (text(&h[0]), h[1].as_i64().unwrap_or(0), h[2].as_bool().unwrap_or(false)));
+    Some((cookies.collect(), https.collect()))
+}
+
 impl Jar {
     fn open(&mut self) {
-        if self.read {
+        // Other windows write the same file: it is looked at again now and then.
+        if self.read && self.looked.is_none_or(|t| t.elapsed() < Duration::from_secs(1)) {
             return;
         }
         self.read = true;
         if !PERSIST.load(Ordering::Relaxed) {
             return;
         }
-        let Some(text) = crate::ext::profile_dir().and_then(|d| std::fs::read_to_string(d.join("cookies.json")).ok()) else { return };
-        let Ok(v) = serde_json::from_str::<serde_json::Value>(&text) else { return };
-        let text = |v: &serde_json::Value| v.as_str().unwrap_or("").to_string();
-        for c in v["cookies"].as_array().into_iter().flatten() {
-            self.cookies.push(Cookie {
-                name: text(&c[0]),
-                value: text(&c[1]),
-                domain: text(&c[2]),
-                host_only: c[3].as_bool().unwrap_or(true),
-                path: text(&c[4]),
-                expires: c[5].as_i64(),
-                secure: c[6].as_bool().unwrap_or(true),
-                http_only: c[7].as_bool().unwrap_or(true),
-                same_site: c[8].as_u64().unwrap_or(1) as u8,
-                created: c[9].as_i64().unwrap_or(0),
-            });
+        self.looked = Some(Instant::now());
+        if let Some(dir) = crate::ext::profile_dir() {
+            self.look(&dir);
         }
-        for h in v["https"].as_array().into_iter().flatten() {
-            self.https.push((text(&h[0]), h[1].as_i64().unwrap_or(0), h[2].as_bool().unwrap_or(false)));
+    }
+
+    /// Take over what the file says, if it was written since, but for what was changed here and is not in it yet.
+    fn look(&mut self, dir: &Path) {
+        let file = dir.join("cookies.json");
+        let when = std::fs::metadata(&file).and_then(|m| m.modified()).ok();
+        if when.is_none() || when == self.seen {
+            return;
         }
+        let Some((cookies, https)) = read(&file) else { return };
+        self.seen = when;
+        let there: HashSet<Key> = cookies.iter().map(Cookie::key).collect();
+        // Cookies that go with the browser are in no file, so that they are not there says nothing.
+        self.cookies.retain(|c| self.changed.contains(&c.key()) || (c.expires.is_none() && !there.contains(&c.key())));
+        self.cookies.extend(cookies.into_iter().filter(|c| !self.changed.contains(&c.key())));
+        self.cookies.sort_by_key(|c| c.created);
+        self.https.retain(|h| self.changed_https.contains(&h.0));
+        self.https.extend(https.into_iter().filter(|h| !self.changed_https.contains(&h.0)));
+    }
+
+    /// Write the file: what is in it by now, with what was changed here.
+    fn write(&mut self, dir: &Path) -> std::io::Result<()> {
+        std::fs::create_dir_all(dir)?;
+        // One window at a time, or what another writes between the reading and the writing would be lost.
+        let lock = std::fs::File::create(dir.join("cookies.lock"))?;
+        lock.lock()?;
+        self.look(dir);
+        let (part, file) = (dir.join("cookies.json.part"), dir.join("cookies.json"));
+        std::fs::write(&part, self.json())?;
+        std::fs::rename(&part, &file)?;
+        self.seen = std::fs::metadata(&file)?.modified().ok();
+        self.changed.clear();
+        self.changed_https.clear();
+        Ok(())
     }
 
     fn json(&self) -> String {
@@ -199,6 +255,7 @@ impl Jar {
     }
 
     fn put(&mut self, c: Cookie) {
+        self.changed.insert(c.key());
         let old = self.cookies.iter().position(|o| o.name == c.name && o.domain == c.domain && o.path == c.path && o.host_only == c.host_only);
         let created = old.map_or(c.created, |i| self.cookies.remove(i).created);
         if c.expires.is_none_or(|e| e > now()) {
@@ -208,11 +265,13 @@ impl Jar {
             let domain = self.cookies[last].domain.clone();
             if self.cookies.iter().filter(|c| c.domain == domain).count() > 180 {
                 if let Some(i) = self.cookies.iter().position(|c| c.domain == domain) {
-                    self.cookies.remove(i);
+                    let gone = self.cookies.remove(i);
+                    self.changed.insert(gone.key());
                 }
             }
             if self.cookies.len() > 3000 {
-                self.cookies.remove(0);
+                let gone = self.cookies.remove(0);
+                self.changed.insert(gone.key());
             }
         }
         self.save();
@@ -224,20 +283,14 @@ pub fn flush() {
     if !PERSIST.load(Ordering::Relaxed) {
         return;
     }
-    let text = {
-        let mut jar = JAR.lock().unwrap();
-        if !jar.saving {
-            return;
-        }
-        jar.saving = false;
-        jar.json()
-    };
+    let mut jar = JAR.lock().unwrap();
+    if !jar.saving {
+        return;
+    }
+    jar.saving = false;
+    // What cannot be written now is still marked as changed, and goes with the next.
     if let Some(dir) = crate::ext::profile_dir() {
-        let _ = std::fs::create_dir_all(&dir);
-        let part = dir.join("cookies.json.part");
-        if std::fs::write(&part, text).is_ok() {
-            let _ = std::fs::rename(&part, dir.join("cookies.json"));
-        }
+        let _ = jar.write(&dir);
     }
 }
 
@@ -390,6 +443,7 @@ pub fn insist_on_https(url: &Url, text: &str) {
         return;
     }
     jar.https.retain(|h| h.0 != host);
+    jar.changed_https.insert(host.to_string());
     if age > 0 {
         jar.https.push((host.to_string(), until, subs));
     }
@@ -662,6 +716,57 @@ mod tests {
         assert_eq!(v["cookies"][0][7], true);
         assert_eq!(v["https"].as_array().unwrap().len(), 1);
         assert_eq!(v["https"][0][0], "disk.test");
+    }
+
+    #[test]
+    fn windows_keep_what_others_wrote() {
+        let u = at("http://windows.cookie.test/");
+        let dir = std::env::temp_dir().join(format!("swish-cookies-{}", std::process::id()));
+        let jar = || Jar { read: true, ..Jar::default() };
+        let (mut one, mut two) = (jar(), jar());
+        let names = |j: &Jar| {
+            let mut n: Vec<String> = j.cookies.iter().map(|c| format!("{}={}", c.name, c.value)).collect();
+            n.sort();
+            n.join(" ")
+        };
+        // The clock of a file system may be coarse: a file written again is taken for new.
+        let fresh = |j: &mut Jar| {
+            j.seen = None;
+            j.look(&dir);
+        };
+        one.put(parse(&u, "a=1; Max-Age=1000").unwrap());
+        one.write(&dir).unwrap();
+        fresh(&mut two);
+        assert_eq!(names(&two), "a=1");
+        // Each writes something of its own, and neither loses the other's.
+        one.put(parse(&u, "b=1; Max-Age=1000").unwrap());
+        one.put(parse(&u, "mine=1").unwrap());
+        two.put(parse(&u, "c=1; Max-Age=1000").unwrap());
+        two.https.push(("windows.test".into(), now() + 50, false));
+        two.changed_https.insert("windows.test".into());
+        one.write(&dir).unwrap();
+        two.seen = None;
+        two.write(&dir).unwrap();
+        fresh(&mut one);
+        assert_eq!(names(&two), "a=1 b=1 c=1");
+        assert_eq!(names(&one), "a=1 b=1 c=1 mine=1", "what goes with the browser stays in its window");
+        assert_eq!(one.https.len(), 1);
+        // What one takes away or changes is so for the other, whatever that one held before.
+        one.put(parse(&u, "a=1; Max-Age=0").unwrap());
+        one.put(parse(&u, "b=2; Max-Age=1000").unwrap());
+        one.write(&dir).unwrap();
+        two.seen = None;
+        two.put(parse(&u, "d=1; Max-Age=1000").unwrap());
+        two.write(&dir).unwrap();
+        assert_eq!(names(&two), "b=2 c=1 d=1");
+        // A file that is spoilt takes nothing away.
+        std::fs::write(dir.join("cookies.json"), "{").unwrap();
+        fresh(&mut two);
+        assert_eq!(names(&two), "b=2 c=1 d=1");
+        for f in ["cookies.json", "cookies.lock"] {
+            std::fs::remove_file(dir.join(f)).unwrap();
+        }
+        std::fs::remove_dir(&dir).unwrap();
     }
 
     #[test]

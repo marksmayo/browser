@@ -405,6 +405,11 @@ pub enum Len {
     /// A calc() mixing units: an index into the expressions `cssx` keeps.
     Calc(u32),
     Auto,
+    /// `min-content`, `max-content`, `fit-content` and, of a flex basis, `content`.
+    Min,
+    Max,
+    Fit,
+    Content,
 }
 
 macro_rules! kw_enum {
@@ -428,7 +433,7 @@ kw_enum!(Display {
     TableHeaderGroup = "table-header-group", TableFooterGroup = "table-footer-group", TableRow = "table-row",
     TableCell = "table-cell", TableColumn = "table-column", TableColumnGroup = "table-column-group",
     TableCaption = "table-caption", Flex = "flex", InlineFlex = "inline-flex", Grid = "grid", InlineGrid = "inline-grid",
-    Contents = "contents", FlowRoot = "flow-root",
+    Contents = "contents", FlowRoot = "flow-root", OldBox = "-webkit-box", InlineOldBox = "-webkit-inline-box",
 });
 kw_enum!(Position { Static = "static", Relative = "relative", Absolute = "absolute", Fixed = "fixed", Sticky = "sticky" });
 kw_enum!(Float { None = "none", Left = "left", Right = "right" });
@@ -437,10 +442,12 @@ kw_enum!(BorderStyle {
     None = "none", Hidden = "hidden", Dotted = "dotted", Dashed = "dashed", Solid = "solid", Double = "double",
     Groove = "groove", Ridge = "ridge", Inset = "inset", Outset = "outset",
 });
-kw_enum!(TextAlign { Left = "left", Right = "right", Center = "center", Justify = "justify" });
+kw_enum!(TextAlign { Start = "start", End = "end", Left = "left", Right = "right", Center = "center", Justify = "justify" });
 kw_enum!(TextTransform { None = "none", Uppercase = "uppercase", Lowercase = "lowercase", Capitalize = "capitalize" });
+kw_enum!(WordBreak { Normal = "normal", BreakAll = "break-all", KeepAll = "keep-all", BreakWord = "break-word" });
+kw_enum!(OverflowWrap { Normal = "normal", BreakWord = "break-word", Anywhere = "anywhere" });
 kw_enum!(WhiteSpace { Normal = "normal", Nowrap = "nowrap", Pre = "pre", PreWrap = "pre-wrap", PreLine = "pre-line" });
-kw_enum!(Overflow { Visible = "visible", Hidden = "hidden", Scroll = "scroll", Auto = "auto" });
+kw_enum!(Overflow { Visible = "visible", Hidden = "hidden", Scroll = "scroll", Auto = "auto", Clip = "clip" });
 kw_enum!(Visibility { Visible = "visible", Hidden = "hidden", Collapse = "collapse" });
 kw_enum!(ListType {
     Disc = "disc", Circle = "circle", Square = "square", Decimal = "decimal", LowerAlpha = "lower-alpha",
@@ -460,10 +467,15 @@ kw_enum!(BgRepeat { Repeat = "repeat", RepeatX = "repeat-x", RepeatY = "repeat-y
 
 kw_enum!(FlexDir { Row = "row", RowReverse = "row-reverse", Column = "column", ColumnReverse = "column-reverse" });
 kw_enum!(Justify {
-    Normal = "normal", Start = "flex-start", End = "flex-end", Center = "center", Between = "space-between",
-    Around = "space-around", Evenly = "space-evenly", Stretch = "stretch",
+    Normal = "normal", Start = "start", End = "end", FlexStart = "flex-start", FlexEnd = "flex-end", Left = "left", Right = "right",
+    Center = "center", Between = "space-between", Around = "space-around", Evenly = "space-evenly", Stretch = "stretch",
+    Baseline = "baseline", LastBaseline = "last baseline",
 });
-kw_enum!(Align { Normal = "normal", Stretch = "stretch", Start = "flex-start", End = "flex-end", Center = "center", Baseline = "baseline" });
+kw_enum!(Align {
+    Auto = "auto", Normal = "normal", Stretch = "stretch", Start = "start", End = "end", SelfStart = "self-start", SelfEnd = "self-end",
+    FlexStart = "flex-start", FlexEnd = "flex-end", Left = "left", Right = "right", Center = "center", Baseline = "baseline",
+    LastBaseline = "last baseline",
+});
 kw_enum!(ObjectFit { Fill = "fill", Contain = "contain", Cover = "cover", None = "none", ScaleDown = "scale-down" });
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -682,6 +694,8 @@ pub enum LineHeight {
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum FontSize {
+    /// `xx-small` to `xxx-large`, by number.
+    Word(u8),
     Len(Len),
     Larger,
     Smaller,
@@ -721,15 +735,18 @@ pub enum Prop {
     Top, Right, Bottom, Left,
     Color, BackgroundColor, BackgroundImage, BackgroundRepeat, BackgroundPosition, BackgroundAttachment,
     FontFamily, FontSize, FontWeight, FontStyle, LineHeight,
-    TextAlign, TextDecoration, TextIndent, TextTransform, WhiteSpace, VerticalAlign,
-    ZIndex, Overflow, Visibility, ListStyleType, ListStyleInside, Content, CounterReset, CounterIncrement, CounterSet, Quotes,
-    BorderCollapse, BorderSpacing, BorderSpacingDown, CaptionSide, TableLayout, EmptyCells, LetterSpacing, WordSpacing, BoxSizing, Opacity, Cursor,
+    TextAlign, TextDecoration, TextIndent, TextTransform, WhiteSpace, WordBreak, OverflowWrap, VerticalAlign, Direction,
+    ZIndex, OverflowX, OverflowY, ScrollbarWidth, Visibility, ListStyleType, ListStyleInside, Content, CounterReset, CounterIncrement, CounterSet, Quotes,
+    BorderCollapse, BorderSpacing, BorderSpacingDown, CaptionSide, TableLayout, EmptyCells, LetterSpacing, WordSpacing, TextShadow, BoxSizing, Opacity, Cursor,
+    // In the order of `look::SETS`.
+    FontVariantLigatures, FontVariantCaps, FontVariantNumeric, FontVariantEastAsian, FontVariantPosition, FontVariantEmoji, FontVariantAlternates, FontKerning, FontFeatureSettings,
     FlexDirection, FlexWrap, JustifyContent, AlignItems, AlignSelf, JustifyItems, JustifySelf, AlignContent,
     FlexGrow, FlexShrink, FlexBasis, Order, RowGap, ColumnGap,
     ColumnCount, ColumnWidth, ColumnRuleWidth, ColumnRuleStyle, ColumnRuleColor, ColumnSpan, BreakInside, BreakBefore, BreakAfter,
     GridTemplateColumns, GridTemplateRows, GridColumnStart, GridColumnEnd, GridRowStart, GridRowEnd, GridAutoFlow, GridTemplateAreas, GridAutoColumns, GridAutoRows,
     BorderTopLeftRadius, BorderTopRightRadius, BorderBottomRightRadius, BorderBottomLeftRadius,
     AspectRatio, ObjectFit, Translate, TextOverflow, BackgroundSize, BoxShadow, ContainerType, ContainerName, Fill, Stroke, StrokeWidth, FillRule, MaskImage, Clip, LineClamp, HeightFit, Appearance,
+    BoxOrient, BoxDirection, BoxPack, BoxAlign, BoxFlex, BoxGroup,
     BackgroundClip, BackgroundOrigin, Transform, TransformOrigin, Rotate, Scale, Filter, BackdropFilter, MixBlendMode, PointerEvents, OutlineWidth, OutlineStyle, OutlineColor, OutlineOffset,
     TransitionProperty, TransitionDuration, TransitionTiming, TransitionDelay, AnimationName, AnimationDuration, AnimationTiming, AnimationDelay,
     AnimationCount, AnimationDirection, AnimationFill, AnimationPlay,
@@ -758,6 +775,8 @@ pub enum Val {
     TextAlign(TextAlign),
     TextTransform(TextTransform),
     WhiteSpace(WhiteSpace),
+    WordBreak(WordBreak),
+    OverflowWrap(OverflowWrap),
     Overflow(Overflow),
     Visibility(Visibility),
     Cursor(Cursor),
@@ -779,8 +798,9 @@ pub enum Val {
     Int(Option<i32>),
     Num(f32),
     FlexDir(FlexDir),
-    Justify(Justify),
-    Align(Align),
+    /// An alignment, and whether it is safe (1), unsafe (2) or says nothing of that (0).
+    Justify(Justify, u8),
+    Align(Align, u8),
     ObjectFit(ObjectFit),
     GridTemplate(Rc<crate::gridcss::Template<Len>>),
     GridTracks(Rc<[crate::gridcss::Track<Len>]>),
@@ -798,6 +818,9 @@ pub enum Val {
     Blend(crate::effects::Blend),
     Gradient(Rc<Gradient>),
     Shadows(Rc<[Shadow]>),
+    /// Which words of a property of `look::SETS` are there.
+    Words(u16),
+    Features(Rc<[crate::look::Feature]>),
     /// What of a box shows: `clip: rect()` edges measured from its top left corner (true), or
     /// `clip-path: inset()` distances in from each edge (false). Top, right, bottom, left.
     Clip(Option<Rc<(bool, [Len; 4])>>),
@@ -860,6 +883,30 @@ fn len_pct_auto(t: &Tok) -> Option<Len> {
 fn size(t: &Tok) -> Option<Len> {
     len_pct_auto(t).filter(|l| !is_neg(l))
 }
+/// A size, or one of the keywords for a size that comes from the content.
+fn size_or_content(t: &Tok) -> Option<Len> {
+    match t {
+        Tok::Ident(k) => match k.to_ascii_lowercase().as_str() {
+            "min-content" | "-webkit-min-content" | "-moz-min-content" => Some(Len::Min),
+            "max-content" | "-webkit-max-content" | "-moz-max-content" => Some(Len::Max),
+            "fit-content" | "-webkit-fit-content" | "-moz-fit-content" => Some(Len::Fit),
+            _ => size(t),
+        },
+        _ => size(t),
+    }
+}
+/// Take one alignment off a list of words: its name, and whether it is safe (1) or unsafe (2).
+fn alignment(words: &mut &[String]) -> Option<(String, u8)> {
+    let (first, rest) = words.split_first()?;
+    let (how, safety, rest) = match (first.as_str(), rest) {
+        ("first", [b, rest @ ..]) if b == "baseline" => (b.clone(), 0, rest),
+        ("last", [b, rest @ ..]) if b == "baseline" => ("last baseline".to_string(), 0, rest),
+        ("safe" | "unsafe", [how, rest @ ..]) => (how.clone(), if first == "safe" { 1 } else { 2 }, rest),
+        _ => (first.clone(), 0, rest),
+    };
+    *words = rest;
+    Some((how, safety))
+}
 pub fn ident(t: &Tok) -> Option<String> {
     match t {
         Tok::Ident(s) => Some(s.to_ascii_lowercase()),
@@ -916,9 +963,11 @@ pub fn parse_color(t: &Tok) -> Option<Option<Color>> {
                         Tok::Dim(v, u) if u == "rad" => v.to_degrees(),
                         _ => return None,
                     };
+                    // Written the old way, with commas, only percentages will do (CSS Color 4, 7).
+                    let old = args.iter().any(|t| matches!(t, Tok::Comma));
                     let (s, l) = match (nums[1], nums[2]) {
                         (Tok::Pct(s), Tok::Pct(l)) => (s / 100.0, l / 100.0),
-                        (Tok::Num(s, _), Tok::Num(l, _)) => (s / 100.0, l / 100.0),
+                        (Tok::Num(s, _), Tok::Num(l, _)) if !old => (s / 100.0, l / 100.0),
                         _ => return None,
                     };
                     let a = alpha(nums.get(3))?;
@@ -1062,19 +1111,20 @@ fn box4(v: &[&Tok], props: [Prop; 4], f: impl Fn(&Tok) -> Option<Val>, out: &mut
 
 fn font_size_val(t: &Tok) -> Option<Val> {
     if let Some(s) = ident(t) {
-        let px = match s.as_str() {
-            "xx-small" => 9.0,
-            "x-small" => 10.0,
-            "small" => 13.0,
-            "medium" => 16.0,
-            "large" => 18.0,
-            "x-large" => 24.0,
-            "xx-large" => 32.0,
+        let nth = match s.as_str() {
+            "xx-small" => 0,
+            "x-small" => 1,
+            "small" => 2,
+            "medium" => 3,
+            "large" => 4,
+            "x-large" => 5,
+            "xx-large" => 6,
+            "xxx-large" => 7,
             "larger" => return Some(Val::FontSize(FontSize::Larger)),
             "smaller" => return Some(Val::FontSize(FontSize::Smaller)),
             _ => return None,
         };
-        return Some(Val::FontSize(FontSize::Len(Len::Px(px))));
+        return Some(Val::FontSize(FontSize::Word(nth)));
     }
     len_pct(t).filter(|l| !is_neg(l)).map(|l| Val::FontSize(FontSize::Len(l)))
 }
@@ -1191,8 +1241,9 @@ pub fn longhands(name: &str) -> Option<Vec<Prop>> {
     use Prop::*;
     Some(match name {
         // Every property there is, but the custom ones.
+        // Cascade 4, 3.2: all but the direction of the text.
         // SAFETY: the properties are numbered one after the other from 0, and those below `Custom` are all of them.
-        "all" => (0..Custom as u8).map(|i| unsafe { std::mem::transmute::<u8, Prop>(i) }).collect(),
+        "all" => (0..Custom as u8).map(|i| unsafe { std::mem::transmute::<u8, Prop>(i) }).filter(|p| *p != Direction).collect(),
         "margin" => SIDES_MARGIN.to_vec(),
         "padding" => SIDES_PADDING.to_vec(),
         "border-width" => SIDES_BW.to_vec(),
@@ -1204,9 +1255,10 @@ pub fn longhands(name: &str) -> Option<Vec<Prop>> {
         "border-bottom" => vec![BorderBottomWidth, BorderBottomStyle, BorderBottomColor],
         "border-left" => vec![BorderLeftWidth, BorderLeftStyle, BorderLeftColor],
         "background" => vec![BackgroundColor, BackgroundImage, BackgroundRepeat, BackgroundPosition, BackgroundAttachment, BackgroundSize, BackgroundClip, BackgroundOrigin],
-        "font" => vec![FontFamily, FontSize, FontWeight, FontStyle, LineHeight],
+        "font" => [&[FontFamily, FontSize, FontWeight, FontStyle, LineHeight], &LOOKS[..]].concat(),
+        "font-variant" => LOOKS[..7].to_vec(),
         "list-style" => vec![ListStyleType, ListStyleInside],
-        "overflow" => vec![Overflow],
+        "overflow" => vec![OverflowX, OverflowY],
         "flex" => vec![FlexGrow, FlexShrink, FlexBasis],
         "flex-flow" => vec![FlexDirection, FlexWrap],
         "gap" | "grid-gap" => vec![RowGap, ColumnGap],
@@ -1281,10 +1333,13 @@ fn longhand(name: &str) -> Option<Prop> {
         "font-style" => FontStyle,
         "line-height" => LineHeight,
         "text-align" => TextAlign,
+        "direction" => Direction,
         "text-decoration" | "text-decoration-line" => TextDecoration,
         "text-indent" => TextIndent,
         "text-transform" => TextTransform,
         "white-space" => WhiteSpace,
+        "word-break" => WordBreak,
+        "overflow-wrap" | "word-wrap" => OverflowWrap,
         "vertical-align" => VerticalAlign,
         "z-index" => ZIndex,
         "column-count" => ColumnCount,
@@ -1296,7 +1351,9 @@ fn longhand(name: &str) -> Option<Prop> {
         "break-inside" | "page-break-inside" | "column-break-inside" => BreakInside,
         "break-before" | "page-break-before" | "column-break-before" => BreakBefore,
         "break-after" | "page-break-after" | "column-break-after" => BreakAfter,
-        "overflow-x" | "overflow-y" => Overflow,
+        "overflow-x" => OverflowX,
+        "overflow-y" => OverflowY,
+        "scrollbar-width" => ScrollbarWidth,
         "flex-direction" => FlexDirection,
         "flex-wrap" => FlexWrap,
         "justify-content" => JustifyContent,
@@ -1337,6 +1394,12 @@ fn longhand(name: &str) -> Option<Prop> {
         "mix-blend-mode" => MixBlendMode,
         "text-overflow" => TextOverflow,
         "appearance" | "-webkit-appearance" | "-moz-appearance" => Appearance,
+        "-webkit-box-orient" => BoxOrient,
+        "-webkit-box-direction" => BoxDirection,
+        "-webkit-box-pack" => BoxPack,
+        "-webkit-box-align" => BoxAlign,
+        "-webkit-box-flex" => BoxFlex,
+        "-webkit-box-ordinal-group" => BoxGroup,
         "background-size" | "-webkit-background-size" => BackgroundSize,
         "background-clip" | "-webkit-background-clip" => BackgroundClip,
         "background-origin" => BackgroundOrigin,
@@ -1383,6 +1446,9 @@ fn longhand(name: &str) -> Option<Prop> {
         "empty-cells" => EmptyCells,
         "letter-spacing" => LetterSpacing,
         "word-spacing" => WordSpacing,
+        "text-shadow" => TextShadow,
+        "font-feature-settings" => FontFeatureSettings,
+        n if n.starts_with("font-") => LOOKS[crate::look::SETS.iter().position(|s| s.0 == n)?],
         "box-sizing" => BoxSizing,
         "opacity" => Opacity,
         _ => return None,
@@ -1392,6 +1458,7 @@ fn longhand(name: &str) -> Option<Prop> {
 /// Parse one declaration into longhand (property, value) pairs. Returns false
 /// (leaving `out` untouched) if the declaration is invalid or unsupported.
 pub fn parse_declaration(name: &str, toks: &[Tok], out: &mut Vec<(Prop, Val)>) -> bool {
+    let name = modern(name);
     let simplified = crate::cssx::simplify(toks);
     if parse_plain(name, simplified.as_deref().unwrap_or(toks), out) {
         return true;
@@ -1399,6 +1466,18 @@ pub fn parse_declaration(name: &str, toks: &[Tok], out: &mut Vec<(Prop, Val)>) -
     // Values 4, 10.12: what a math function comes to is never out of range when it is read, but is
     // brought to the nearest value the property takes.
     simplified.is_some() && crate::cssx::simplify_clamped(toks).is_some_and(|clamped| parse_plain(name, &clamped, out))
+}
+
+/// The name that goes for one of the flexbox properties written with the prefix they once had
+/// (Flexbox 1, appendix A).
+fn modern(name: &str) -> &str {
+    match name.strip_prefix("-webkit-") {
+        Some(
+            n @ ("align-content" | "align-items" | "align-self" | "flex" | "flex-basis" | "flex-direction" | "flex-flow" | "flex-grow" | "flex-shrink" | "flex-wrap" | "justify-content"
+            | "order"),
+        ) => n,
+        _ => name,
+    }
 }
 
 /// A declaration whose math functions have been worked out as far as they can be.
@@ -1439,12 +1518,20 @@ fn parse_plain(name: &str, toks: &[Tok], out: &mut Vec<(Prop, Val)>) -> bool {
     ok
 }
 
+/// The properties that choose among the shapes of a font: the parts of `font-variant`, and two that
+/// only `font` sets back.
+pub(crate) const LOOKS: [Prop; 9] = {
+    use Prop::*;
+    [FontVariantLigatures, FontVariantCaps, FontVariantNumeric, FontVariantEastAsian, FontVariantPosition, FontVariantEmoji, FontVariantAlternates, FontKerning, FontFeatureSettings]
+};
+
 /// Whether a property takes its parent's value when nothing sets it.
 pub(crate) fn inherits(p: Prop) -> bool {
     use Prop::*;
     matches!(
         p,
-        Color | FontFamily | FontSize | FontWeight | FontStyle | LineHeight | TextAlign | TextDecoration | TextIndent | TextTransform | WhiteSpace | LetterSpacing | WordSpacing | Visibility | Cursor
+        Color | FontFamily | FontSize | FontWeight | FontStyle | LineHeight | TextAlign | Direction | TextDecoration | TextIndent | TextTransform | WhiteSpace | WordBreak | OverflowWrap | LetterSpacing | WordSpacing | TextShadow | Visibility | Cursor
+            | FontVariantLigatures | FontVariantCaps | FontVariantNumeric | FontVariantEastAsian | FontVariantPosition | FontVariantEmoji | FontVariantAlternates | FontKerning | FontFeatureSettings
             | ListStyleType | ListStyleInside | Quotes | BorderCollapse | BorderSpacing | BorderSpacingDown | CaptionSide | EmptyCells | PointerEvents | Fill | Stroke | StrokeWidth | FillRule
     )
 }
@@ -1546,9 +1633,44 @@ fn parse_value(name: &str, v: &[&Tok], raw: &[Tok], out: &mut Vec<(Prop, Val)>) 
             None => false,
         },
         "display" => one!(P::Display, match kws {
-            "run-in" | "-webkit-box" => Some(Val::Display(Display::Block)),
+            "run-in" => Some(Val::Display(Display::Block)),
             "-webkit-flex" => Some(Val::Display(Display::Flex)),
+            "-webkit-inline-flex" => Some(Val::Display(Display::InlineFlex)),
             _ => Display::parse(kws).map(Val::Display),
+        }),
+        // The flexible boxes of 2009 (Compatibility, 4.2): what each says in today's words.
+        "-webkit-box-orient" => one!(P::BoxOrient, match kws {
+            "horizontal" | "inline-axis" => Some(Val::Bool(false)),
+            "vertical" | "block-axis" => Some(Val::Bool(true)),
+            _ => None,
+        }),
+        "-webkit-box-direction" => one!(P::BoxDirection, match kws {
+            "normal" => Some(Val::Bool(false)),
+            "reverse" => Some(Val::Bool(true)),
+            _ => None,
+        }),
+        "-webkit-box-pack" => one!(P::BoxPack, match kws {
+            "start" => Some(Val::Justify(Justify::FlexStart, 0)),
+            "end" => Some(Val::Justify(Justify::FlexEnd, 0)),
+            "center" => Some(Val::Justify(Justify::Center, 0)),
+            "justify" => Some(Val::Justify(Justify::Between, 0)),
+            _ => None,
+        }),
+        "-webkit-box-align" => one!(P::BoxAlign, match kws {
+            "start" => Some(Val::Align(Align::FlexStart, 0)),
+            "end" => Some(Val::Align(Align::FlexEnd, 0)),
+            "center" => Some(Val::Align(Align::Center, 0)),
+            "baseline" => Some(Val::Align(Align::Baseline, 0)),
+            "stretch" => Some(Val::Align(Align::Stretch, 0)),
+            _ => None,
+        }),
+        "-webkit-box-flex" => one!(P::BoxFlex, match v[0] {
+            Tok::Num(n, _) if *n >= 0.0 => Some(Val::Num(*n)),
+            _ => None,
+        }),
+        "-webkit-box-ordinal-group" => one!(P::BoxGroup, match v[0] {
+            Tok::Num(n, true) if *n >= 0.0 => Some(Val::Int(Some(*n as i32))),
+            _ => None,
         }),
         "flex-direction" => one!(P::FlexDirection, FlexDir::parse(kws).map(Val::FlexDir)),
         "flex-wrap" => one!(P::FlexWrap, match kws {
@@ -1558,87 +1680,116 @@ fn parse_value(name: &str, v: &[&Tok], raw: &[Tok], out: &mut Vec<(Prop, Val)>) 
             _ => None,
         }),
         "flex-flow" => {
-            let mut any = false;
+            // What is not said goes back to how it is at first.
+            let (mut dir, mut wrap) = (None, None);
             for t in v {
                 let k = ident(t).unwrap_or_default();
-                if let Some(d) = FlexDir::parse(&k) {
-                    out.push((P::FlexDirection, Val::FlexDir(d)));
-                } else if matches!(k.as_str(), "nowrap" | "wrap" | "wrap-reverse") {
-                    out.push((P::FlexWrap, Val::Bits(match k.as_str() {
-                        "nowrap" => 0,
-                        "wrap" => 1,
-                        _ => 3,
-                    })));
-                } else {
-                    return false;
+                let bits = match k.as_str() {
+                    "nowrap" => Some(0),
+                    "wrap" => Some(1),
+                    "wrap-reverse" => Some(3),
+                    _ => None,
+                };
+                match (FlexDir::parse(&k), bits) {
+                    (Some(d), _) if dir.is_none() => dir = Some(d),
+                    (None, Some(b)) if wrap.is_none() => wrap = Some(b),
+                    _ => return false,
                 }
-                any = true;
             }
-            any
+            out.push((P::FlexDirection, Val::FlexDir(dir.unwrap_or(FlexDir::Row))));
+            out.push((P::FlexWrap, Val::Bits(wrap.unwrap_or(0))));
+            true
         }
         "justify-content" | "align-content" | "justify-items" | "justify-self" | "align-items" | "align-self" | "place-items" | "place-content" | "place-self" => {
-            // "safe"/"unsafe" and "first"/"last" only qualify the keyword that follows.
-            let words: Vec<String> = v.iter().filter_map(|t| ident(t)).filter(|k| !matches!(k.as_str(), "safe" | "unsafe" | "first" | "last")).collect();
-            if words.is_empty() || words.len() > 2 {
-                return false;
-            }
-            let justify = |k: &str| match k {
-                "start" | "left" => Some(Justify::Start),
-                "end" | "right" => Some(Justify::End),
-                _ => Justify::parse(k),
+            let words: Vec<String> = v.iter().map(|t| ident(t).unwrap_or_default()).collect();
+            let mut words: &[String] = &words;
+            // Box Alignment 3, 4: which keywords each property takes, one value at a time.
+            let content = |words: &mut &[String], across: bool| -> Option<Val> {
+                let (how, safety) = alignment(words)?;
+                let j = Justify::parse(&how)?;
+                let fits = match j {
+                    Justify::Center | Justify::Start | Justify::End | Justify::FlexStart | Justify::FlexEnd => true,
+                    Justify::Left | Justify::Right => !across,
+                    Justify::Baseline | Justify::LastBaseline => across,
+                    _ => safety == 0,
+                };
+                fits.then_some(Val::Justify(j, safety))
             };
-            let align = |k: &str| match k {
-                "start" | "self-start" | "left" => Some(Align::Start),
-                "end" | "self-end" | "right" => Some(Align::End),
-                "auto" => Some(Align::Normal),
-                _ => Align::parse(k),
+            let item = |words: &mut &[String], across: bool, own: bool| -> Option<Val> {
+                let (how, safety) = alignment(words)?;
+                let a = Align::parse(&how)?;
+                let fits = match a {
+                    Align::Normal | Align::Stretch | Align::Baseline | Align::LastBaseline => safety == 0,
+                    Align::Auto => own && safety == 0,
+                    Align::Left | Align::Right => !across,
+                    _ => true,
+                };
+                fits.then_some(Val::Align(a, safety))
             };
-            let second = words.get(1).unwrap_or(&words[0]).as_str();
-            let first = words[0].as_str();
-            let vals: Option<Vec<(Prop, Val)>> = match name {
-                "justify-content" => justify(first).map(|j| vec![(P::JustifyContent, Val::Justify(j))]),
-                "align-content" => justify(first).map(|j| vec![(P::AlignContent, Val::Justify(j))]),
-                "place-content" => justify(first).zip(justify(second)).map(|(a, j)| vec![(P::AlignContent, Val::Justify(a)), (P::JustifyContent, Val::Justify(j))]),
-                "align-items" => align(first).map(|a| vec![(P::AlignItems, Val::Align(a))]),
-                "align-self" => align(first).map(|a| vec![(P::AlignSelf, Val::Align(a))]),
-                "justify-items" => align(first).map(|a| vec![(P::JustifyItems, Val::Align(a))]),
-                "justify-self" => align(first).map(|a| vec![(P::JustifySelf, Val::Align(a))]),
-                "place-items" => align(first).zip(align(second)).map(|(a, j)| vec![(P::AlignItems, Val::Align(a)), (P::JustifyItems, Val::Align(j))]),
-                _ => align(first).zip(align(second)).map(|(a, j)| vec![(P::AlignSelf, Val::Align(a)), (P::JustifySelf, Val::Align(j))]),
-            };
-            match vals {
-                Some(list) if name.starts_with("place") || words.len() == 1 => {
-                    out.extend(list);
-                    true
+            let had = out.len();
+            let read = (|| {
+                match name {
+                    "justify-content" => out.push((P::JustifyContent, content(&mut words, false)?)),
+                    "align-content" => out.push((P::AlignContent, content(&mut words, true)?)),
+                    "align-items" => out.push((P::AlignItems, item(&mut words, true, false)?)),
+                    "align-self" => out.push((P::AlignSelf, item(&mut words, true, true)?)),
+                    "justify-items" => out.push((P::JustifyItems, item(&mut words, false, false)?)),
+                    "justify-self" => out.push((P::JustifySelf, item(&mut words, false, true)?)),
+                    // One value stands for both; a baseline along the other axis is its start.
+                    "place-content" => {
+                        let first = content(&mut words, true)?;
+                        let second = if !words.is_empty() {
+                            content(&mut words, false)?
+                        } else if matches!(first, Val::Justify(Justify::Baseline | Justify::LastBaseline, _)) {
+                            Val::Justify(Justify::Start, 0)
+                        } else {
+                            first.clone()
+                        };
+                        out.extend([(P::AlignContent, first), (P::JustifyContent, second)]);
+                    }
+                    _ => {
+                        let own = name == "place-self";
+                        let first = item(&mut words, true, own)?;
+                        let second = if words.is_empty() { first.clone() } else { item(&mut words, false, own)? };
+                        out.extend(if own { [(P::AlignSelf, first), (P::JustifySelf, second)] } else { [(P::AlignItems, first), (P::JustifyItems, second)] });
+                    }
                 }
-                _ => false,
+                words.is_empty().then_some(())
+            })()
+            .is_some();
+            if !read {
+                out.truncate(had);
             }
+            read
         }
         "flex-grow" | "flex-shrink" => one!(longhand(name).unwrap(), match v[0] {
             Tok::Num(n, _) if *n >= 0.0 => Some(Val::Num(*n)),
             _ => None,
         }),
-        "flex-basis" => one!(P::FlexBasis, if matches!(kws, "content" | "max-content" | "min-content" | "fit-content") { Some(Val::Len(Len::Auto)) } else { size(v[0]).map(Val::Len) }),
+        "flex-basis" => one!(P::FlexBasis, if kws == "content" { Some(Val::Len(Len::Content)) } else { size_or_content(v[0]).map(Val::Len) }),
         "flex" => {
             let (mut grow, mut shrink, mut basis) = (None, None, None);
+            let mut split = false;
             match kws {
                 "none" if v.len() == 1 => (grow, shrink, basis) = (Some(0.0), Some(0.0), Some(Len::Auto)),
                 "auto" if v.len() == 1 => (grow, shrink, basis) = (Some(1.0), Some(1.0), Some(Len::Auto)),
                 _ => {
                     for t in v {
+                        let had = basis.is_some();
                         match t {
                             Tok::Num(n, _) if *n < 0.0 => return false,
                             Tok::Num(n, _) if grow.is_none() => grow = Some(*n),
-                            Tok::Num(n, _) if shrink.is_none() => shrink = Some(*n),
+                            // The two factors stand next to one another.
+                            Tok::Num(n, _) if shrink.is_none() && !split => shrink = Some(*n),
                             // A unitless zero after the numbers is the basis.
                             Tok::Num(n, _) if *n == 0.0 && basis.is_none() => basis = Some(Len::Px(0.0)),
-                            // Sizing 3, 5.1 and Flexbox 1, 7.2.1: the content decides, as "auto" does where no width is set.
-                            Tok::Ident(k) if basis.is_none() && matches!(k.to_ascii_lowercase().as_str(), "content" | "max-content" | "min-content" | "fit-content") => basis = Some(Len::Auto),
-                            other => match size(other) {
+                            Tok::Ident(k) if basis.is_none() && k.eq_ignore_ascii_case("content") => basis = Some(Len::Content),
+                            other => match size_or_content(other) {
                                 Some(l) if basis.is_none() => basis = Some(l),
                                 _ => return false,
                             },
                         }
+                        split |= !had && basis.is_some() && grow.is_some() && shrink.is_none();
                     }
                     // With a number given, an omitted basis is zero: "flex: 1" shares space evenly.
                     if grow.is_some() && basis.is_none() {
@@ -1714,7 +1865,9 @@ fn parse_value(name: &str, v: &[&Tok], raw: &[Tok], out: &mut Vec<(Prop, Val)>) 
             };
             match ratio {
                 Some(r) if r > 0.0 => {
-                    out.push((P::AspectRatio, Val::Num(r)));
+                    // "auto 2 / 1": only for a box that has no shape of its own.
+                    let auto = v.iter().any(|t| ident(t).as_deref() == Some("auto"));
+                    out.push((P::AspectRatio, Val::Num(if auto { -r } else { r })));
                     true
                 }
                 _ if kws == "auto" && v.len() == 1 => {
@@ -1794,14 +1947,14 @@ fn parse_value(name: &str, v: &[&Tok], raw: &[Tok], out: &mut Vec<(Prop, Val)>) 
         "clear" => one!(P::Clear, Clear::parse(kws).map(Val::Clear)),
         "height" if v.len() == 1 => {
             // A height that fits the content is an automatic one that is not stretched.
-            let fit = matches!(kws, "fit-content" | "max-content" | "min-content");
+            let fit = matches!(size_or_content(v[0]), Some(Len::Min | Len::Max | Len::Fit));
             let Some(len) = (if fit { Some(Len::Auto) } else { size(v[0]) }) else { return false };
             out.push((P::Height, Val::Len(len)));
             out.push((P::HeightFit, Val::Bool(fit)));
             true
         }
-        "width" | "height" | "min-width" | "min-height" => one!(longhand(name).unwrap(), size(v[0]).map(Val::Len)),
-        "max-width" | "max-height" => one!(longhand(name).unwrap(), if kws == "none" { Some(Val::Len(Len::Auto)) } else { len_pct(v[0]).filter(|l| !is_neg(l)).map(Val::Len) }),
+        "width" | "height" | "min-width" | "min-height" => one!(longhand(name).unwrap(), size_or_content(v[0]).map(Val::Len)),
+        "max-width" | "max-height" => one!(longhand(name).unwrap(), if kws == "none" { Some(Val::Len(Len::Auto)) } else { size_or_content(v[0]).filter(|l| *l != Len::Auto).map(Val::Len) }),
         "margin-top" | "margin-right" | "margin-bottom" | "margin-left" | "top" | "right" | "bottom" | "left" => {
             one!(longhand(name).unwrap(), len_pct_auto(v[0]).map(Val::Len))
         }
@@ -2004,6 +2157,21 @@ fn parse_value(name: &str, v: &[&Tok], raw: &[Tok], out: &mut Vec<(Prop, Val)>) 
             out.push((P::Clip, Val::Clip(Some(Rc::new((rect, edges))))));
             true
         }
+        "text-shadow" => {
+            if kws == "none" && v.len() == 1 {
+                out.push((P::TextShadow, Val::Shadows(Rc::from(Vec::new()))));
+                return true;
+            }
+            // As for boxes, but letters have no inside and are not made larger (CSS Text Decoration 3, 4).
+            let lengths = raw.split(|t| matches!(t, Tok::Comma)).all(|p| p.iter().filter(|t| parse_len(t).is_some()).count() <= 3);
+            match parse_shadows(raw).filter(|l| lengths && l.iter().all(|s| !s.inset && !matches!(s.blur, Len::Px(b) if b < 0.0))) {
+                Some(list) => {
+                    out.push((P::TextShadow, Val::Shadows(Rc::from(list))));
+                    true
+                }
+                None => false,
+            }
+        }
         "box-shadow" => {
             if kws == "none" && v.len() == 1 {
                 out.push((P::BoxShadow, Val::Shadows(Rc::from(Vec::new()))));
@@ -2053,6 +2221,10 @@ fn parse_value(name: &str, v: &[&Tok], raw: &[Tok], out: &mut Vec<(Prop, Val)>) 
             }
             None => false,
         },
+        "font-variant-ligatures" | "font-variant-caps" | "font-variant-numeric" | "font-variant-east-asian" | "font-variant-position" | "font-variant-emoji" | "font-variant-alternates" | "font-kerning" => {
+            let set = crate::look::SETS.iter().position(|s| s.0 == name).unwrap_or(0);
+            crate::look::words(set, v).map(|w| out.push((LOOKS[set], Val::Words(w)))).is_some()
+        }
         "font-size" => one!(P::FontSize, font_size_val(v[0])),
         "font-weight" => one!(P::FontWeight, font_weight_val(v[0])),
         "font-style" => one!(P::FontStyle, match kws {
@@ -2060,18 +2232,27 @@ fn parse_value(name: &str, v: &[&Tok], raw: &[Tok], out: &mut Vec<(Prop, Val)>) 
             "italic" | "oblique" => Some(Val::Bool(true)),
             _ => None,
         }),
-        "font-variant" => v.len() == 1 && matches!(kws, "normal" | "small-caps"),
+        "font-variant" => match crate::look::variant(v) {
+            Some(sets) => {
+                out.extend(LOOKS.iter().zip(sets).map(|(p, s)| (*p, Val::Words(s))));
+                true
+            }
+            None => false,
+        },
+        "font-feature-settings" => crate::look::settings(raw).map(|f| out.push((P::FontFeatureSettings, Val::Features(f)))).is_some(),
         "font" => {
             if v.len() == 1 && matches!(kws, "caption" | "icon" | "menu" | "message-box" | "small-caption" | "status-bar") {
                 return true;
             }
-            let (mut style, mut weight) = (Val::Bool(false), Val::FontWeight(FontWeight::Abs(400)));
+            let (mut style, mut weight, mut caps) = (Val::Bool(false), Val::FontWeight(FontWeight::Abs(400)), 0);
             let mut i = 0;
             // Optional style / variant / weight in any order.
             while i < v.len() {
                 let k = ident(v[i]);
                 let k = k.as_deref().unwrap_or("");
-                if k == "normal" || k == "small-caps" {
+                if k == "normal" {
+                } else if k == "small-caps" {
+                    caps = 1;
                 } else if k == "italic" || k == "oblique" {
                     style = Val::Bool(true);
                 } else if let Some(w) = font_weight_val(v[i]) {
@@ -2118,12 +2299,18 @@ fn parse_value(name: &str, v: &[&Tok], raw: &[Tok], out: &mut Vec<(Prop, Val)>) 
             out.push((P::FontSize, size));
             out.push((P::LineHeight, lh));
             out.push((P::FontFamily, fam));
+            out.extend(LOOKS[..8].iter().map(|&p| (p, Val::Words(if p == P::FontVariantCaps { caps } else { 0 }))));
+            out.push((P::FontFeatureSettings, Val::Features(Rc::from([]))));
             true
         }
         "line-height" => one!(P::LineHeight, line_height_val(v[0])),
+        // Right to left?
+        "direction" => one!(P::Direction, match kws {
+            "ltr" => Some(Val::Bool(false)),
+            "rtl" => Some(Val::Bool(true)),
+            _ => None,
+        }),
         "text-align" => one!(P::TextAlign, match kws {
-            "start" => Some(Val::TextAlign(TextAlign::Left)),
-            "end" => Some(Val::TextAlign(TextAlign::Right)),
             "-webkit-center" | "-moz-center" => Some(Val::TextAlign(TextAlign::Center)),
             _ => TextAlign::parse(kws).map(Val::TextAlign),
         }),
@@ -2145,6 +2332,8 @@ fn parse_value(name: &str, v: &[&Tok], raw: &[Tok], out: &mut Vec<(Prop, Val)>) 
         "text-indent" => one!(P::TextIndent, len_pct(v[0]).map(Val::Len)),
         "text-transform" => one!(P::TextTransform, TextTransform::parse(kws).map(Val::TextTransform)),
         "white-space" => one!(P::WhiteSpace, WhiteSpace::parse(kws).map(Val::WhiteSpace)),
+        "word-break" => one!(P::WordBreak, WordBreak::parse(kws).map(Val::WordBreak)),
+        "overflow-wrap" | "word-wrap" => one!(P::OverflowWrap, OverflowWrap::parse(kws).map(Val::OverflowWrap)),
         "vertical-align" => one!(P::VerticalAlign, match kws {
             "baseline" => Some(Val::VAlign(VAlign::Baseline)),
             "sub" => Some(Val::VAlign(VAlign::Sub)),
@@ -2173,17 +2362,27 @@ fn parse_value(name: &str, v: &[&Tok], raw: &[Tok], out: &mut Vec<(Prop, Val)>) 
             _ => None,
         }),
         "overflow" | "overflow-x" | "overflow-y" => {
-            if v.len() > 2 {
-                return false;
+            // `overlay` is an old name of `auto`.
+            let one = |t: &Tok| match t {
+                Tok::Ident(k) if k.eq_ignore_ascii_case("overlay") => Some(Overflow::Auto),
+                Tok::Ident(k) => Overflow::parse(&k.to_ascii_lowercase()),
+                _ => None,
+            };
+            let told: Option<Vec<Overflow>> = v.iter().map(|t| one(t)).collect();
+            match (name, told.as_deref()) {
+                ("overflow", Some(&[x])) => out.extend([(P::OverflowX, Val::Overflow(x)), (P::OverflowY, Val::Overflow(x))]),
+                ("overflow", Some(&[x, y])) => out.extend([(P::OverflowX, Val::Overflow(x)), (P::OverflowY, Val::Overflow(y))]),
+                ("overflow-x", Some(&[x])) => out.push((P::OverflowX, Val::Overflow(x))),
+                ("overflow-y", Some(&[y])) => out.push((P::OverflowY, Val::Overflow(y))),
+                _ => return false,
             }
-            match Overflow::parse(kws) {
-                Some(o) => {
-                    out.push((P::Overflow, Val::Overflow(o)));
-                    true
-                }
-                None => false,
-            }
+            true
         }
+        "scrollbar-width" => one!(P::ScrollbarWidth, match kws {
+            "none" => Some(Val::Bool(true)),
+            "auto" | "thin" => Some(Val::Bool(false)),
+            _ => None,
+        }),
         "pointer-events" => one!(P::PointerEvents, kw.as_ref().map(|k| Val::Bool(k != "none"))),
         "visibility" => one!(P::Visibility, Visibility::parse(kws).map(Val::Visibility)),
         "cursor" => one!(P::Cursor, Cursor::parse(kws).map(Val::Cursor)),
@@ -2383,9 +2582,44 @@ pub enum AttrOp {
     Substr,
 }
 
+/// Which namespace a selector asks for.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub enum Space {
+    #[default]
+    Any,
+    /// Only what is in none.
+    No,
+    Html,
+    Is(Rc<str>),
+}
+
+impl Space {
+    fn of(uri: &str) -> Space {
+        match uri {
+            "" => Space::No,
+            crate::xml::HTML_NS => Space::Html,
+            u => Space::Is(u.into()),
+        }
+    }
+
+    /// Does an element whose namespace is written this way (as `Element.ns`) fit?
+    pub fn holds(&self, ns: Option<&str>) -> bool {
+        match self {
+            Space::Any => true,
+            Space::Html => ns.is_none(),
+            Space::No => ns == Some(""),
+            Space::Is(u) => ns == Some(&**u),
+        }
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct AttrSel {
+    /// In lower case, as attributes of HTML are; `exact` is as written, if that is something else.
     pub name: String,
+    pub exact: Option<String>,
+    /// `No` unless the selector says otherwise.
+    pub space: Space,
     pub op: AttrOp,
     pub value: String,
     /// With the flag `i`: the value (kept in lower case here) is compared without regard to ASCII case.
@@ -2456,7 +2690,10 @@ pub enum Pseudo {
 
 #[derive(Clone, Debug, Default)]
 pub struct Compound {
+    /// In lower case, as elements of HTML are; `exact` is as written, if that is something else.
     pub tag: Option<String>,
+    pub exact: Option<String>,
+    pub space: Space,
     pub id: Option<String>,
     pub classes: Vec<String>,
     pub attrs: Vec<AttrSel>,
@@ -2535,13 +2772,68 @@ fn nth(args: &[Tok]) -> Option<(i32, i32)> {
     }
 }
 
+/// The namespace that a prefix was declared for in the sheet being read.
+fn space_of(prefix: &str) -> Option<Space> {
+    SPACES.with(|s| s.borrow().iter().rev().find(|(p, _)| p == prefix).map(|(_, u)| Space::of(u)))
+}
+
+/// A name in lower case, and as it is written if that is not the same.
+fn both_ways(s: &str) -> (String, Option<String>) {
+    let low = s.to_ascii_lowercase();
+    let exact = (low != s).then(|| s.to_string());
+    (low, exact)
+}
+
+/// Read the selectors in an argument where, unless a type is named, elements of any namespace are meant.
+fn anywhere<T>(read: impl FnOnce() -> T) -> T {
+    let before = ANYWHERE.with(|a| a.replace(true));
+    let out = read();
+    ANYWHERE.with(|a| a.set(before));
+    out
+}
+
 fn parse_compound(toks: &[Tok], i: &mut usize, pseudo_el: &mut PseudoEl) -> Option<Compound> {
     let mut c = Compound::default();
     let start = *i;
+    let bar = |k: usize| matches!(toks.get(k), Some(Tok::Delim('|')));
+    let mut named = false;
+    // What stands before a bar is the namespace of the type after it.
+    let after = match toks.get(*i) {
+        Some(Tok::Ident(p)) if bar(*i + 1) => {
+            c.space = space_of(p)?;
+            Some(*i + 2)
+        }
+        Some(Tok::Delim('*')) if bar(*i + 1) => Some(*i + 2),
+        Some(Tok::Delim('|')) => {
+            c.space = Space::No;
+            Some(*i + 1)
+        }
+        _ => None,
+    };
+    if let Some(at) = after {
+        match toks.get(at) {
+            Some(Tok::Ident(s)) => {
+                let (low, exact) = both_ways(s);
+                (c.tag, c.exact) = (Some(low), exact);
+            }
+            Some(Tok::Delim('*')) => {}
+            _ => return None,
+        }
+        *i = at + 1;
+        named = true;
+    }
     while *i < toks.len() {
         match &toks[*i] {
-            Tok::Ident(s) if *i == start => c.tag = Some(s.to_ascii_lowercase()),
-            Tok::Delim('*') if *i == start => {}
+            Tok::Ident(s) if *i == start => {
+                let (low, exact) = both_ways(s);
+                (c.tag, c.exact) = (Some(low), exact);
+                c.space = space_of("").unwrap_or_default();
+                named = true;
+            }
+            Tok::Delim('*') if *i == start => {
+                c.space = space_of("").unwrap_or_default();
+                named = true;
+            }
             // The nesting selector stands for the parent rule's selectors.
             Tok::Delim('&') => match NEST.with(|n| n.borrow().clone()) {
                 Some(parent) if parent.len() == 1 && parent[0].compounds.len() == 1 && parent[0].pseudo_el == PseudoEl::None => {
@@ -2549,6 +2841,14 @@ fn parse_compound(toks: &[Tok], i: &mut usize, pseudo_el: &mut PseudoEl) -> Opti
                     if c.tag.is_some() && p.tag.is_some() && c.tag != p.tag || c.id.is_some() && p.id.is_some() && c.id != p.id {
                         c.pseudos.push(Pseudo::Never);
                     }
+                    if named && p.space != Space::Any && c.space != Space::Any && c.space != p.space || c.exact.is_some() && p.exact.is_some() && c.exact != p.exact {
+                        c.pseudos.push(Pseudo::Never);
+                    }
+                    if !named || c.space == Space::Any {
+                        c.space = p.space.clone();
+                    }
+                    named = true;
+                    c.exact = c.exact.take().or_else(|| p.exact.clone());
                     c.tag = c.tag.take().or_else(|| p.tag.clone());
                     c.id = c.id.take().or_else(|| p.id.clone());
                     c.classes.extend(p.classes.iter().cloned());
@@ -2579,8 +2879,17 @@ fn parse_compound(toks: &[Tok], i: &mut usize, pseudo_el: &mut PseudoEl) -> Opti
             }
             Tok::Square(inner) => {
                 let v: Vec<&Tok> = inner.iter().filter(|t| !matches!(t, Tok::Ws)).collect();
-                let name = match v.first() {
-                    Some(Tok::Ident(s)) => s.to_ascii_lowercase(),
+                // A prefix and a bar may stand before the name; a bar with "=" after it is an operator.
+                let bar = |k: usize| matches!(v.get(k), Some(Tok::Delim('|'))) && matches!(v.get(k + 1), Some(Tok::Ident(_)));
+                let (space, skip) = match v.first() {
+                    Some(Tok::Ident(p)) if bar(1) => (space_of(p)?, 2),
+                    Some(Tok::Delim('*')) if bar(1) => (Space::Any, 2),
+                    Some(Tok::Delim('|')) if bar(0) => (Space::No, 1),
+                    _ => (Space::No, 0),
+                };
+                let v = &v[skip..];
+                let (name, exact) = match v.first() {
+                    Some(Tok::Ident(s)) => both_ways(s),
                     _ => return None,
                 };
                 let (op, vi) = match v.get(1) {
@@ -2613,7 +2922,7 @@ fn parse_compound(toks: &[Tok], i: &mut usize, pseudo_el: &mut PseudoEl) -> Opti
                 if v.len() > vi + 2 || (v.len() == vi + 2 && !matches!(v[vi + 1], Tok::Ident(f) if f.eq_ignore_ascii_case("i") || f.eq_ignore_ascii_case("s"))) {
                     return None;
                 }
-                c.attrs.push(AttrSel { name, op, value, fold });
+                c.attrs.push(AttrSel { name, exact, space, op, value, fold });
             }
             Tok::Colon => {
                 *i += 1;
@@ -2687,10 +2996,10 @@ fn parse_compound(toks: &[Tok], i: &mut usize, pseudo_el: &mut PseudoEl) -> Opti
                                 let mut j = 0;
                                 let inner: Vec<Tok> = args.iter().filter(|t| !matches!(t, Tok::Ws)).cloned().collect();
                                 let mut pe = PseudoEl::None;
-                                match parse_compound(&inner, &mut j, &mut pe) {
+                                match anywhere(|| parse_compound(&inner, &mut j, &mut pe)) {
                                     Some(comp) if j == inner.len() && pe == PseudoEl::None => Pseudo::Not(Box::new(comp)),
                                     _ => {
-                                        let list = parse_selector_list(args)?;
+                                        let list = anywhere(|| parse_selector_list(args))?;
                                         let spec = list.iter().map(|s| s.specificity).max().unwrap_or(0);
                                         Pseudo::NotAny(Rc::new(list), spec)
                                     }
@@ -2698,7 +3007,7 @@ fn parse_compound(toks: &[Tok], i: &mut usize, pseudo_el: &mut PseudoEl) -> Opti
                             }
                             "is" | "where" | "matches" | "-webkit-any" | "-moz-any" => {
                                 // A forgiving list: selectors that do not parse are left out.
-                                let list: Vec<Selector> = args.split(|t| matches!(t, Tok::Comma)).filter_map(parse_selector).collect();
+                                let list: Vec<Selector> = anywhere(|| args.split(|t| matches!(t, Tok::Comma)).filter_map(parse_selector).collect());
                                 let spec = if f == "where" { 0 } else { list.iter().map(|s| s.specificity).max().unwrap_or(0) };
                                 if list.is_empty() { Pseudo::Never } else { Pseudo::Is(Rc::new(list), spec) }
                             }
@@ -2770,6 +3079,9 @@ fn parse_compound(toks: &[Tok], i: &mut usize, pseudo_el: &mut PseudoEl) -> Opti
     if *i == start {
         return None;
     }
+    if !named && !ANYWHERE.with(|a| a.get()) {
+        c.space = space_of("").unwrap_or_default();
+    }
     Some(c)
 }
 
@@ -2799,6 +3111,27 @@ fn compound_specificity(c: &Compound) -> u32 {
 thread_local! {
     /// The selectors of the rule whose block is being parsed: what `&` stands for.
     static NEST: std::cell::RefCell<Option<Rc<Vec<Selector>>>> = const { std::cell::RefCell::new(None) };
+}
+
+thread_local! {
+    /// What `@namespace` says in the sheet being read: prefixes ("" for the default) and namespaces.
+    static SPACES: std::cell::RefCell<Vec<(String, String)>> = const { std::cell::RefCell::new(Vec::new()) };
+    /// The default namespace does not count where a type is not named.
+    static ANYWHERE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// The prefix and namespace that an `@namespace` rule declares.
+fn namespace_rule(prelude: &[Tok]) -> Option<(String, String)> {
+    let words: Vec<&Tok> = prelude.iter().filter(|t| !matches!(t, Tok::Ws)).collect();
+    let (prefix, uri) = match words.as_slice() {
+        [uri] => (String::new(), uri),
+        [Tok::Ident(p), uri] => (p.clone(), uri),
+        _ => return None,
+    };
+    match uri {
+        Tok::Url(u) | Tok::Str(u) => Some((prefix, u.clone())),
+        _ => None,
+    }
 }
 
 /// A comma-separated selector list; one bad selector spoils the list.
@@ -3137,6 +3470,15 @@ fn media_feature(body: &[Tok]) -> Option<bool> {
                 _ => None,
             };
         }
+        // How much of a browser is around the page: that of an app is its own.
+        "display-mode" if bound == 0 => {
+            return match value {
+                None => Some(true),
+                Some(Tok::Ident(v)) if v.eq_ignore_ascii_case("picture-in-picture") => Some(false),
+                Some(Tok::Ident(v)) => crate::manifest::Display::parse(v).map(|d| d == crate::apps::display()),
+                _ => None,
+            };
+        }
         "prefers-color-scheme" | "prefers-reduced-motion" | "hover" | "pointer" | "any-hover" | "any-pointer" | "grid" if bound == 0 => {
             let v = match value {
                 Some(Tok::Ident(v)) => v.to_ascii_lowercase(),
@@ -3247,7 +3589,9 @@ impl Stylesheet {
 pub fn parse_stylesheet(src: &str) -> Stylesheet {
     let toks = tokenize(src);
     let mut sheet = Stylesheet::default();
+    let outer = SPACES.with(|s| s.take());
     parse_rules(&toks, &mut sheet, true, 0);
+    SPACES.with(|s| s.replace(outer));
     sheet
 }
 
@@ -3276,6 +3620,15 @@ fn trim_ws(toks: &[Tok]) -> &[Tok] {
 
 /// An at-rule that holds other rules: its contents take part when its condition holds. Inside a
 /// style rule (`parent`) the contents are that rule's declarations and nested rules.
+/// The at-rules that have a block.
+fn at_rule_known(name: &str) -> bool {
+    const KNOWN: [&str; 16] = [
+        "media", "supports", "layer", "container", "scope", "starting-style", "font-face", "keyframes", "page", "property", "counter-style", "font-feature-values",
+        "font-palette-values", "position-try", "view-transition", "function",
+    ];
+    KNOWN.contains(&name.strip_prefix("-webkit-").unwrap_or(name))
+}
+
 fn group_rule(name: &str, prelude: &[Tok], body: Option<&Vec<Tok>>, sheet: &mut Stylesheet, layer: u32, parent: Option<&[Selector]>) {
     let mut inner_layer = layer;
     let enter = match name {
@@ -3481,6 +3834,7 @@ fn parse_block(body: &[Tok], selectors: &[Selector], sheet: &mut Stylesheet, lay
 fn parse_rules(toks: &[Tok], sheet: &mut Stylesheet, top: bool, layer: u32) {
     let mut i = 0;
     let mut seen_rule = false;
+    let mut seen_space = false;
     while i < toks.len() {
         match &toks[i] {
             Tok::Ws => {
@@ -3495,7 +3849,7 @@ fn parse_rules(toks: &[Tok], sheet: &mut Stylesheet, top: bool, layer: u32) {
                 let prelude = &toks[start..j];
                 let name = name.to_ascii_lowercase();
                 match (name.as_str(), toks.get(j)) {
-                    ("import", Some(Tok::Semi)) | ("import", None) if top && !seen_rule => {
+                    ("import", Some(Tok::Semi)) | ("import", None) if top && !seen_rule && !seen_space => {
                         let url = prelude.iter().find_map(|t| match t {
                             Tok::Url(u) | Tok::Str(u) => Some(u.clone()),
                             _ => None,
@@ -3532,12 +3886,19 @@ fn parse_rules(toks: &[Tok], sheet: &mut Stylesheet, top: bool, layer: u32) {
                         }
                     }
                     ("charset", _) => {}
+                    ("namespace", Some(Tok::Semi)) | ("namespace", None) if top && !seen_rule => {
+                        if let Some(one) = namespace_rule(prelude) {
+                            seen_space = true;
+                            SPACES.with(|s| s.borrow_mut().push(one));
+                        }
+                    }
                     ("layer", Some(Tok::Semi)) | ("layer", None) => group_rule("layer", prelude, None, sheet, layer, None),
                     (_, Some(Tok::Curly(body))) => {
                         group_rule(&name, prelude, Some(body), sheet, layer, None);
-                        seen_rule = true;
+                        // What is no rule at all, or not where it may be, does not end the place of `@namespace`.
+                        seen_rule |= !matches!(name.as_str(), "import" | "namespace" | "charset") && at_rule_known(&name);
                     }
-                    _ => seen_rule = true,
+                    _ => {}
                 }
                 i = j + 1;
             }
@@ -3722,6 +4083,10 @@ mod tests {
         assert_eq!(color("rgb(calc(100 + 100) calc(50% + 50%) 0)"), rgba(200, 255, 0, 255));
         assert_eq!(color("hsl(0, 100%, 50%)"), rgba(255, 0, 0, 255));
         assert_eq!(color("hsl(120 100% 50%)"), rgba(0, 255, 0, 255));
+        assert_eq!(color("hsl(120 100 50)"), rgba(0, 255, 0, 255));
+        for wrong in ["hsl(120, 100, 50)", "hsla(0, 0, 0, 1)"] {
+            assert!(color(wrong).is_none(), "{wrong}");
+        }
         assert_eq!(color("hsl(240deg 100% 50%)"), rgba(0, 0, 255, 255));
         assert_eq!(color("hsl(-120 100% 50%)"), rgba(0, 0, 255, 255));
         assert_eq!(color("hsl(480 100% 50%)"), rgba(0, 255, 0, 255));

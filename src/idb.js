@@ -725,5 +725,4 @@
   const parts = { DOMStringList, IDBFactory, IDBRequest, IDBOpenDBRequest, IDBDatabase, IDBTransaction, IDBObjectStore, IDBIndex, IDBCursor, IDBCursorWithValue, IDBKeyRange, IDBRecord, IDBVersionChangeEvent };
   for (const k of Object.keys(parts)) { Object.defineProperty(parts[k].prototype, Symbol.toStringTag, { value: k, configurable: true }); expose(k, parts[k]); }
   expose('indexedDB', new IDBFactory(KEY));
-  delete g.__inner;
 })(globalThis);

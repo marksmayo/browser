@@ -5,6 +5,7 @@ use crate::atoms::*;
 use crate::builtins::promise::PromiseData;
 use crate::code::*;
 use crate::heap::Heap;
+use crate::jit::Back;
 use crate::number;
 use crate::object::Desc;
 use crate::realm::P;
@@ -114,6 +115,12 @@ impl Vm {
 
     // What sites remember.
 
+    /// A site of the function on top.
+    pub(crate) fn site(&self, s: u16) -> *mut Site {
+        // SAFETY: the compiler numbers the sites of a function, and the body lives with its frame.
+        unsafe { (*(*self.frames[self.frames.len() - 1].body).sites.get()).as_mut_ptr().add(s as usize) }
+    }
+
     /// Look up a property, and remember where it was.
     #[inline(never)]
     fn get_slow(&mut self, v: Value, site: *mut Site) -> Res {
@@ -129,17 +136,40 @@ impl Vm {
                 None => return self.get_v(v, k),
             },
         };
+        // A place that sees objects of several shapes forgets one for the other each time, but
+        // what was found for each shape is still known to the machine as a whole.
+        let at = (start.shape.0 as usize >> 4 ^ k.0 as usize) % FOUND;
+        if !prim {
+            let f = self.found[at];
+            if f.shape == start.shape.0 && f.key == k && f.epoch == self.epoch {
+                let x = if f.holder.is_null() { start.slot(f.slot as usize) } else { Gc(f.holder).slot(f.slot as usize) };
+                if !x.is_empty() {
+                    s.kind = if f.holder.is_null() { 1 } else { 2 };
+                    s.slot = f.slot;
+                    s.epoch = f.epoch;
+                    s.shape = f.shape;
+                    s.holder = f.holder;
+                    return Ok(x);
+                }
+            }
+        }
         let mut p = start;
+        // Nothing on the way that answers for properties by itself?
+        let mut plain = !prim;
         loop {
             if p.has(EXOTIC) && (matches!(p.class, Class::Proxy | Class::Namespace | Class::Host) || (p.class == Class::Typed && self.is_numeric(k))) {
                 return self.get_v(v, k);
             }
+            plain &= !p.has(EXOTIC);
             if let Some((i, f)) = p.shape.find(k) {
                 let x = p.slot(i);
                 if x.is_empty() {
                     return Ok(self.lazy_proto(p));
                 }
                 let own = p == start && !prim;
+                if plain && f & ACCESSOR == 0 {
+                    self.found[at] = Found { shape: start.shape.0, holder: if own { std::ptr::null_mut() } else { p.0 }, key: k, epoch: self.epoch, slot: i as u32 };
+                }
                 if f & ACCESSOR == 0 || !own {
                     s.kind = match (own, f & ACCESSOR != 0) {
                         (true, _) => 1,
@@ -175,9 +205,9 @@ impl Vm {
         Ok(UNDEFINED)
     }
     #[inline(always)]
-    fn get_site(&mut self, v: Value, site: *mut Site) -> Res {
+    pub(crate) fn get_site(&mut self, v: Value, is_obj: bool, site: *mut Site) -> Res {
         let s = unsafe { &*site };
-        if v.is_obj() {
+        if is_obj {
             let o = v.as_obj();
             if o.shape.0 == s.shape {
                 if s.kind == 1 {
@@ -204,9 +234,9 @@ impl Vm {
     }
 
     #[inline(always)]
-    fn set_site(&mut self, t: Value, v: Value, site: *mut Site, strict: bool) -> Res<()> {
+    pub(crate) fn set_site(&mut self, t: Value, is_obj: bool, v: Value, site: *mut Site, strict: bool) -> Res<()> {
         let s = unsafe { &*site };
-        if t.is_obj() {
+        if is_obj {
             let mut o = t.as_obj();
             if o.shape.0 == s.shape {
                 if s.kind == 1 {
@@ -371,7 +401,7 @@ impl Vm {
 
     /// The name of what was called, from the code before the call.
     #[cold]
-    fn not_a_function(&mut self, base: R, v: Value, what: &str) -> Value {
+    pub(crate) fn not_a_function(&mut self, base: R, v: Value, what: &str) -> Value {
         let f = self.frames.last().unwrap();
         let body = unsafe { &*f.body };
         let at = unsafe { f.ip.offset_from(body.ops.as_ptr()) } as usize;
@@ -672,7 +702,7 @@ impl Vm {
         let code: &Code = unsafe { &*Rc::as_ptr(&s.func.closure().unwrap().code) };
         let body = code.body.get().expect("a function that ran");
         let realm = self.realm;
-        self.frames.push(Frame { func: s.func, code, body, ip: s.ip, regs: at, env: s.env, new_target: s.new_target, realm: s.realm, ret: 0, flags: ENTRY, args: s.args.take(), coro: Some(g) });
+        self.frames.push(Frame { func: s.func, code, body, ip: s.ip, regs: at, env: s.env, new_target: s.new_target, realm: s.realm, ret: 0, flags: ENTRY, args: s.args.take(), coro: Some(g), native: self.jit.stub });
         self.realm = s.realm;
         self.top = unsafe { at.add(s.regs.len()) };
         s.regs = Vec::new();
@@ -752,10 +782,12 @@ impl Vm {
         loop {
             let f = self.frames.last_mut().unwrap();
             let body = unsafe { &*f.body };
-            let at = unsafe { f.ip.offset_from(body.ops.as_ptr()) } as u32 - 1;
+            // A loop that is stopped at the start of the function is before its first instruction.
+            let at = (unsafe { f.ip.offset_from(body.ops.as_ptr()) } as u32).wrapping_sub(1);
             if !self.stopping {
                 if let Some(h) = body.handlers.iter().find(|h| h.from <= at && at < h.to && (!h.user || err != FORCED)) {
                     f.ip = unsafe { body.ops.as_ptr().add(h.target as usize) };
+                    f.native = self.jit.stub;
                     unsafe { *f.regs.add(h.reg as usize) = err };
                     self.top = unsafe { f.regs.add(body.nregs as usize) };
                     self.realm = f.realm;
@@ -828,7 +860,60 @@ impl Vm {
 
     // Odds and ends that instructions need.
 
-    fn make_arguments(&mut self, env: Value) -> Value {
+    /// `f.apply(x, list)` or `f.call(x, ..)` of a function written in JavaScript, when `apply` and
+    /// `call` are the ones the engine made: put `f`, `x` and the arguments where those of a call
+    /// lie, so that the interpreter calls `f` itself and need not start anew inside a function
+    /// written in Rust. Gives how many arguments there are now, or nothing if the general way
+    /// has to see to it; nothing was changed then.
+    ///
+    /// # Safety
+    /// `at` is a place on the stack of this machine where a function, `this` and `n` arguments
+    /// of a call lie. More arguments than that are written only below `limit`, the end of the
+    /// stack less a margin, and what lies above the arguments of a call is in use by nobody.
+    #[inline(never)]
+    pub(crate) unsafe fn forward(&mut self, at: *mut Value, n: usize, apply: bool) -> Option<usize> {
+        unsafe {
+            let target = *at.add(1);
+            if !matches!(target.to_obj()?.data, Data::Func(_)) {
+                return None;
+            }
+            let this = if n >= 1 { *at.add(2) } else { UNDEFINED };
+            let m = if !apply {
+                let m = n.saturating_sub(1);
+                std::ptr::copy(at.add(3), at.add(2), m);
+                m
+            } else {
+                let list = if n >= 2 { *at.add(3) } else { UNDEFINED };
+                if list.is_nullish() {
+                    0
+                } else {
+                    // A list whose elements are all there to be copied: an array, or `arguments`
+                    // as it was made. Whatever else it is may run code when it is read.
+                    let l = list.to_obj()?;
+                    let plain = match l.class {
+                        Class::Array => !l.has(SPARSE) && l.elems.len() == l.len as usize,
+                        Class::Arguments => {
+                            !l.has(EXOTIC | SPARSE)
+                                && (l.shape == self.realm.args_callee_shape || matches!(l.shape.find(a::LENGTH), Some((0, f)) if f & ACCESSOR == 0))
+                                && l.slot(0) == Value::int(l.elems.len() as i32)
+                        }
+                        _ => false,
+                    };
+                    let m = l.elems.len();
+                    if !plain || l.elems.contains(&EMPTY) || at.wrapping_add(2 + m) > self.limit {
+                        return None;
+                    }
+                    std::ptr::copy_nonoverlapping(l.elems.as_ptr(), at.add(2), m);
+                    m
+                }
+            };
+            *at = target;
+            *at.add(1) = this;
+            Some(m)
+        }
+    }
+
+    pub(crate) fn make_arguments(&mut self, env: Value) -> Value {
         let f = self.frames.last_mut().unwrap();
         // Nobody else asks for them, but for rest parameters.
         let last = unsafe { &*f.code }.func.rest.is_none();
@@ -845,7 +930,9 @@ impl Vm {
             let t = self.realm.thrower;
             self.put_accessor(o, a::CALLEE_, Some(t), Some(t), 0);
         } else {
-            self.add_slot(o, a::CALLEE_, HIDDEN, Value::obj(func));
+            // What adding `callee` leads to, known beforehand.
+            o.shape = self.realm.args_callee_shape;
+            o.set_slot(2, Value::obj(func));
         }
         if let Some(m) = mapped {
             o.data = Data::Args(Box::new((env.as_env(), m)));
@@ -894,7 +981,7 @@ impl Vm {
         Ok(())
     }
 
-    fn cross_check(&mut self, r: Value, this: Value) -> Res {
+    pub(crate) fn cross_check(&mut self, r: Value, this: Value) -> Res {
         if r.is_obj() {
             return Ok(r);
         }
@@ -910,12 +997,25 @@ impl Vm {
 
     /// Run the function on top until it is done.
     pub fn run(&mut self, start: Option<Value>) -> Res {
+        self.steps::<false>(start)
+    }
+    /// Do the one instruction that the function on top is at, for its machine code: one that does not
+    /// start another function in this loop, or leave this one.
+    pub(crate) fn run_one(&mut self) -> Res {
+        self.steps::<true>(None)
+    }
+
+    fn steps<const ONE: bool>(&mut self, start: Option<Value>) -> Res {
         let mut fp: *mut Frame;
         let mut regs: *mut Value;
         let mut ip: *const Op;
         let mut body: &'static Body;
         let mut sites: *mut Site;
         let mut pending = start;
+        // Machine code to go on in, and the value it waits for. Whoever goes on with a frame looks
+        // whether there is any: the interpreter must not run a frame that its machine code waits in.
+        let mut native: Option<(*const u8, Value)> = None;
+        let mut stepped = false;
 
         macro_rules! load {
             () => {
@@ -935,10 +1035,31 @@ impl Vm {
             };
         }
         load!();
+        let mut entered = !ONE && start.is_none();
         loop {
             let err: Value = 'op: {
                 if let Some(e) = pending.take() {
                     break 'op e;
+                }
+                if native.is_some() {
+                    break 'op UNDEFINED;
+                }
+                // Go on in the machine code of the function, if it has some or has run hot. Else count.
+                macro_rules! warm {
+                    () => {{
+                        let h = body.heat.get();
+                        if h == 0 {
+                            native = self.hot(unsafe { &*(*fp).code }, body, ip).map(|at| (at, UNDEFINED));
+                            if native.is_some() {
+                                break 'op UNDEFINED;
+                            }
+                        } else {
+                            body.heat.set(h - 1);
+                        }
+                    }};
+                }
+                if std::mem::take(&mut entered) {
+                    warm!();
                 }
                 // Something that may throw, or look at where the machine is.
                 macro_rules! t {
@@ -956,14 +1077,47 @@ impl Vm {
                         ip = unsafe { ip.offset($o as isize) }
                     };
                 }
+                // Is the value in a register a small integer, or an object? Its kind is read by
+                // itself, so that the processor compares it where it lies and the value need not
+                // be taken apart.
+                //
+                // Sound: `regs` points at registers of this frame, each a `Value` of eight bytes
+                // of which `KIND_AT` names the two that hold the kind, and the compiler names no
+                // register past those the frame has.
+                macro_rules! kind {
+                    ($i:expr) => {
+                        unsafe { (regs.add($i as usize) as *const u16).add(KIND_AT).read() }
+                    };
+                }
+                // Arithmetic on two registers ($y is a register), or a register and a small
+                // number written in the instruction ($n).
                 macro_rules! math {
-                    ($d:ident, $a:expr, $b:expr, $op:tt, $check:ident, $slow:expr) => {{
-                        let (x, y) = ($a, $b);
-                        if x.is_int() && y.is_int() {
-                            r!($d) = match x.as_int().$check(y.as_int()) {
+                    ($d:ident, $x:ident, reg $y:ident, $op:tt, $check:ident, $slow:expr) => {{
+                        if kind!($x) == KIND_INT && kind!($y) == KIND_INT {
+                            let (a, b) = (r!($x).as_int(), r!($y).as_int());
+                            r!($d) = match a.$check(b) {
                                 Some(n) => Value::int(n),
-                                None => Value::double(x.as_int() as f64 $op y.as_int() as f64),
+                                None => Value::double(a as f64 $op b as f64),
                             };
+                        } else {
+                            math!(@slow $d, r!($x), r!($y), $op, $slow)
+                        }
+                    }};
+                    ($d:ident, $x:ident, int $n:ident, $op:tt, $check:ident, $slow:expr) => {{
+                        if kind!($x) == KIND_INT {
+                            let (a, b) = (r!($x).as_int(), $n as i32);
+                            r!($d) = match a.$check(b) {
+                                Some(n) => Value::int(n),
+                                None => Value::double(a as f64 $op b as f64),
+                            };
+                        } else {
+                            math!(@slow $d, r!($x), Value::int($n as i32), $op, $slow)
+                        }
+                    }};
+                    (@slow $d:ident, $a:expr, $b:expr, $op:tt, $slow:expr) => {{
+                        let (x, y) = ($a, $b);
+                        if x.is_double() && y.is_double() {
+                            r!($d) = Value::double(f64::from_bits(x.0) $op f64::from_bits(y.0));
                         } else if x.is_num() && y.is_num() {
                             r!($d) = Value::double(x.as_num() $op y.as_num());
                         } else {
@@ -973,12 +1127,25 @@ impl Vm {
                     }};
                 }
                 macro_rules! bits {
-                    ($d:ident, $a:expr, $b:expr, $op:expr, |$x:ident, $y:ident| $e:expr) => {{
-                        let (x, y) = ($a, $b);
-                        if x.is_int() && y.is_int() {
-                            let ($x, $y) = (x.as_int(), y.as_int());
+                    ($d:ident, $p:ident, reg $q:ident, $op:expr, |$x:ident, $y:ident| $e:expr) => {{
+                        if kind!($p) == KIND_INT && kind!($q) == KIND_INT {
+                            let ($x, $y) = (r!($p).as_int(), r!($q).as_int());
                             r!($d) = Value::int($e);
-                        } else if x.is_num() && y.is_num() {
+                        } else {
+                            bits!(@slow $d, r!($p), r!($q), $op, |$x, $y| $e)
+                        }
+                    }};
+                    ($d:ident, $p:ident, int $n:ident, $op:expr, |$x:ident, $y:ident| $e:expr) => {{
+                        if kind!($p) == KIND_INT {
+                            let ($x, $y) = (r!($p).as_int(), $n as i32);
+                            r!($d) = Value::int($e);
+                        } else {
+                            bits!(@slow $d, r!($p), Value::int($n as i32), $op, |$x, $y| $e)
+                        }
+                    }};
+                    (@slow $d:ident, $a:expr, $b:expr, $op:expr, |$x:ident, $y:ident| $e:expr) => {{
+                        let (x, y) = ($a, $b);
+                        if x.is_num() && y.is_num() {
                             let ($x, $y) = (number::to_int32(x.as_num()), number::to_int32(y.as_num()));
                             r!($d) = Value::int($e);
                         } else {
@@ -999,12 +1166,80 @@ impl Vm {
                         }
                     }};
                 }
+                // A property by name: what most places find, a property of the object itself or
+                // of one it inherits from, without a call.
+                macro_rules! prop {
+                    ($o:ident, $s:ident) => {{
+                        let site = unsafe { sites.add($s as usize) };
+                        let is_obj = kind!($o) == KIND_OBJ;
+                        'found: {
+                            if is_obj {
+                                let st = unsafe { &*site };
+                                let p = r!($o).as_obj();
+                                if p.shape.0 == st.shape {
+                                    if st.kind == 1 {
+                                        let x = p.slot(st.slot as usize);
+                                        if !x.is_empty() {
+                                            break 'found x;
+                                        }
+                                    } else if st.kind == 2 && st.epoch == self.epoch {
+                                        break 'found Gc(st.holder).slot(st.slot as usize);
+                                    }
+                                }
+                            }
+                            t!(self.get_site(r!($o), is_obj, site))
+                        }
+                    }};
+                }
+                // `++x` and `--x`, and `x++` and `x--`, each with its own code: one more or less.
+                macro_rules! step {
+                    ($d:ident, $x:ident, $by:expr) => {{
+                        if kind!($x) == KIND_INT {
+                            let n = r!($x).as_int();
+                            r!($d) = match n.checked_add($by) {
+                                Some(n) => Value::int(n),
+                                None => Value::double(n as f64 + $by as f64),
+                            };
+                        } else {
+                            let x = t!(self.to_numeric(r!($x)));
+                            r!($d) = if x.is_big() { self.big(x.as_big().n.add(&crate::bigint::BigInt::from_i64($by as i64))) } else { Value::num(x.as_num() + $by as f64) };
+                        }
+                    }};
+                }
+                macro_rules! step_after {
+                    ($d:ident, $x:ident, $by:expr) => {{
+                        let v = r!($x);
+                        if kind!($x) == KIND_INT {
+                            r!($d) = v;
+                            r!($x) = match v.as_int().checked_add($by) {
+                                Some(n) => Value::int(n),
+                                None => Value::double(v.as_int() as f64 + $by as f64),
+                            };
+                        } else {
+                            let v = t!(self.to_numeric(v));
+                            r!($d) = v;
+                            r!($x) = if v.is_big() { self.big(v.as_big().n.add(&crate::bigint::BigInt::from_i64($by as i64))) } else { Value::num(v.as_num() + $by as f64) };
+                        }
+                    }};
+                }
                 macro_rules! less {
-                    ($x:expr, $y:expr, $op:tt) => {{
+                    ($x:ident, reg $y:ident, $op:tt) => {{
+                        if kind!($x) == KIND_INT && kind!($y) == KIND_INT {
+                            r!($x).as_int() $op r!($y).as_int()
+                        } else {
+                            less!(@slow r!($x), r!($y), $op)
+                        }
+                    }};
+                    ($x:ident, int $n:ident, $op:tt) => {{
+                        if kind!($x) == KIND_INT {
+                            r!($x).as_int() $op $n as i32
+                        } else {
+                            less!(@slow r!($x), Value::int($n as i32), $op)
+                        }
+                    }};
+                    (@slow $x:expr, $y:expr, $op:tt) => {{
                         let (x, y) = ($x, $y);
-                        if x.is_int() && y.is_int() {
-                            x.as_int() $op y.as_int()
-                        } else if x.is_num() && y.is_num() {
+                        if x.is_num() && y.is_num() {
                             x.as_num() $op y.as_num()
                         } else {
                             use std::cmp::Ordering::*;
@@ -1016,23 +1251,33 @@ impl Vm {
                         }
                     }};
                 }
+                // `===` of two registers, or of a register and a small number in the instruction.
                 macro_rules! same {
-                    ($x:expr, $y:expr) => {{
-                        let (x, y) = ($x, $y);
-                        if x.is_int() && y.is_int() || x.is_obj() { x == y } else { self.strict_eq(x, y) }
+                    ($x:ident, reg $y:ident) => {{
+                        let k = kind!($x);
+                        if (k == KIND_INT && kind!($y) == KIND_INT) || k == KIND_OBJ { r!($x) == r!($y) } else { self.strict_eq(r!($x), r!($y)) }
+                    }};
+                    ($x:ident, int $n:ident) => {{
+                        if kind!($x) == KIND_INT { r!($x).as_int() == $n as i32 } else { self.strict_eq(r!($x), Value::int($n as i32)) }
                     }};
                 }
+                // `==`: two small integers are compared here, and two objects.
                 macro_rules! alike {
-                    ($x:expr, $y:expr) => {{
-                        let (x, y) = ($x, $y);
-                        if x.is_int() && y.is_int() {
-                            x == y
-                        } else if y.is_nullish() && !x.is_obj() {
-                            x.is_nullish()
-                        } else if x.is_obj() && y.is_obj() && x == y {
-                            true
+                    ($x:ident, $y:ident) => {{
+                        let (k, l) = (kind!($x), kind!($y));
+                        if k == KIND_INT && l == KIND_INT {
+                            r!($x) == r!($y)
+                        } else if k == KIND_OBJ && l == KIND_OBJ {
+                            // As `loose_eq` has it: the same object, or two that say they are undefined.
+                            let (x, y) = (r!($x), r!($y));
+                            x == y || (x.as_obj().has(MASQUERADES) && y.as_obj().has(MASQUERADES))
                         } else {
-                            t!(self.loose_eq(x, y))
+                            let (x, y) = (r!($x), r!($y));
+                            if y.is_nullish() {
+                                x.is_nullish() || (x.is_obj() && x.as_obj().has(MASQUERADES))
+                            } else {
+                                t!(self.loose_eq(x, y))
+                            }
                         }
                     }};
                 }
@@ -1043,22 +1288,84 @@ impl Vm {
                         }
                     };
                 }
+                // Call a function written in JavaScript: its frame lies after this one, which
+                // was the last, and the interpreter goes on in it.
+                macro_rules! enter {
+                    ($o:expr, $c:expr, $at:expr, $n:expr, $d:expr) => {{
+                        unsafe { (*fp).ip = ip };
+                        if let Some(quick) = unsafe { self.quick_frame($o, $c, $at, $n, $d) } {
+                            unsafe {
+                                fp = fp.add(1);
+                                regs = $at.add(1);
+                                body = quick;
+                                ip = body.ops.as_ptr();
+                                sites = (*body.sites.get()).as_mut_ptr();
+                            }
+                            warm!();
+                            continue;
+                        }
+                        t!(self.push_frame($at, $n, UNDEFINED, $d, 0));
+                        load!();
+                        warm!();
+                        continue;
+                    }};
+                }
+                // Round a loop again if the test at its end holds.
+                macro_rules! turn {
+                    ($c:expr, $o:expr) => {
+                        if $c {
+                            jump!($o);
+                            self.fuel -= 1;
+                            if self.fuel == 0 {
+                                t!(self.tick());
+                            }
+                            self.safepoint();
+                            if !ONE {
+                                warm!();
+                            }
+                        }
+                    };
+                }
                 macro_rules! reload {
                     () => {{
                         load!();
+                        // Is it the machine code of that function that waits?
+                        native = self.native_waiting();
+                        if native.is_some() {
+                            break 'op UNDEFINED;
+                        }
                         continue;
                     }};
                 }
                 macro_rules! ret {
                     ($v:expr) => {{
                         let v = $v;
-                        // The usual case: back to another JavaScript function.
-                        let f = unsafe { &*fp };
-                        if f.flags == 0 && !unsafe { &*f.code }.is_async {
-                            let to = f.ret;
-                            self.drop_frame();
-                            load!();
-                            r!(to) = v;
+                        // The usual case: back to the JavaScript function that called, whose frame is
+                        // the one before. Frames that Rust code or `new` made, and those of async
+                        // functions, have flags.
+                        let flags = unsafe { (*fp).flags };
+                        if flags & !NEW == 0 {
+                            // `new` gives the object it made unless the function returns another.
+                            let v = if flags != 0 && !v.is_obj() { r!(0) } else { v };
+                            unsafe {
+                                let to = (*fp).ret;
+                                self.frames.set_len(self.frames.len() - 1);
+                                if (*fp).args.is_some() {
+                                    (*fp).args = None;
+                                }
+                                fp = fp.sub(1);
+                                regs = (*fp).regs;
+                                ip = (*fp).ip;
+                                body = &*(*fp).body;
+                                sites = (*body.sites.get()).as_mut_ptr();
+                                self.realm = (*fp).realm;
+                                self.top = regs.add(body.nregs as usize);
+                                *regs.add(to as usize) = v;
+                                if (*fp).native != self.jit.stub {
+                                    native = Some(((*fp).native, v));
+                                    break 'op UNDEFINED;
+                                }
+                            }
                             continue;
                         }
                         unsafe { (*fp).ip = ip };
@@ -1075,6 +1382,10 @@ impl Vm {
                     }};
                 }
                 loop {
+                    if ONE && std::mem::replace(&mut stepped, true) {
+                        unsafe { (*fp).ip = ip };
+                        return Ok(UNDEFINED);
+                    }
                     let op = unsafe { *ip };
                     ip = unsafe { ip.add(1) };
                     match op {
@@ -1082,32 +1393,40 @@ impl Vm {
                         Op::Const(d, c) => r!(d) = *unsafe { body.consts.get_unchecked(c as usize) },
                         Op::Int(d, n) => r!(d) = Value::int(n),
                         Op::Undef(d) => r!(d) = UNDEFINED,
+                        Op::UndefN(d, n) => {
+                            for i in d..d + n {
+                                r!(i) = UNDEFINED;
+                            }
+                        }
                         Op::Null(d) => r!(d) = NULL,
                         Op::True(d) => r!(d) = TRUE,
                         Op::False(d) => r!(d) = FALSE,
                         Op::Empty(d) => r!(d) = EMPTY,
 
-                        Op::Add(d, x, y) => math!(d, r!(x), r!(y), +, checked_add, |vm: &mut Vm, x, y| vm.add_values(x, y)),
-                        Op::AddI(d, x, n) => math!(d, r!(x), Value::int(n as i32), +, checked_add, |vm: &mut Vm, x, y| vm.add_values(x, y)),
-                        Op::Sub(d, x, y) => math!(d, r!(x), r!(y), -, checked_sub, |vm: &mut Vm, x, y| vm.arith(BinOp::Sub, x, y)),
-                        Op::SubI(d, x, n) => math!(d, r!(x), Value::int(n as i32), -, checked_sub, |vm: &mut Vm, x, y| vm.arith(BinOp::Sub, x, y)),
-                        Op::Mul(..) | Op::MulI(..) => {
-                            let (d, x, y) = match op {
-                                Op::Mul(d, x, y) => (d, r!(x), r!(y)),
-                                Op::MulI(d, x, n) => (d, r!(x), Value::int(n as i32)),
-                                _ => unreachable!(),
-                            };
-                            if x.is_int() && y.is_int() {
-                                let (p, q) = (x.as_int(), y.as_int());
+                        Op::Add(d, x, y) => math!(d, x, reg y, +, checked_add, |vm: &mut Vm, x, y| vm.add_values(x, y)),
+                        Op::AddI(d, x, n) => math!(d, x, int n, +, checked_add, |vm: &mut Vm, x, y| vm.add_values(x, y)),
+                        Op::Sub(d, x, y) => math!(d, x, reg y, -, checked_sub, |vm: &mut Vm, x, y| vm.arith(BinOp::Sub, x, y)),
+                        Op::SubI(d, x, n) => math!(d, x, int n, -, checked_sub, |vm: &mut Vm, x, y| vm.arith(BinOp::Sub, x, y)),
+                        Op::Mul(d, x, y) => {
+                            if kind!(x) == KIND_INT && kind!(y) == KIND_INT {
+                                let (p, q) = (r!(x).as_int(), r!(y).as_int());
                                 r!(d) = match p.checked_mul(q) {
                                     Some(n) if n != 0 || (p | q) >= 0 => Value::int(n),
                                     _ => Value::double(p as f64 * q as f64),
                                 };
-                            } else if x.is_num() && y.is_num() {
-                                r!(d) = Value::double(x.as_num() * y.as_num());
                             } else {
-                                let v = t!(self.arith(BinOp::Mul, x, y));
-                                r!(d) = v;
+                                math!(@slow d, r!(x), r!(y), *, |vm: &mut Vm, x, y| vm.arith(BinOp::Mul, x, y))
+                            }
+                        }
+                        Op::MulI(d, x, n) => {
+                            if kind!(x) == KIND_INT {
+                                let (p, q) = (r!(x).as_int(), n as i32);
+                                r!(d) = match p.checked_mul(q) {
+                                    Some(n) if n != 0 || (p | q) >= 0 => Value::int(n),
+                                    _ => Value::double(p as f64 * q as f64),
+                                };
+                            } else {
+                                math!(@slow d, r!(x), Value::int(n as i32), *, |vm: &mut Vm, x, y| vm.arith(BinOp::Mul, x, y))
                             }
                         }
                         Op::Div(d, x, y) => {
@@ -1126,30 +1445,30 @@ impl Vm {
                             let v = t!(self.arith(BinOp::Exp, r!(x), r!(y)));
                             r!(d) = v;
                         }
-                        Op::BitAnd(d, x, y) => bits!(d, r!(x), r!(y), BinOp::BitAnd, |a, b| a & b),
-                        Op::AndI(d, x, n) => bits!(d, r!(x), Value::int(n as i32), BinOp::BitAnd, |a, b| a & b),
-                        Op::BitOr(d, x, y) => bits!(d, r!(x), r!(y), BinOp::BitOr, |a, b| a | b),
-                        Op::OrI(d, x, n) => bits!(d, r!(x), Value::int(n as i32), BinOp::BitOr, |a, b| a | b),
-                        Op::BitXor(d, x, y) => bits!(d, r!(x), r!(y), BinOp::BitXor, |a, b| a ^ b),
-                        Op::Shl(d, x, y) => bits!(d, r!(x), r!(y), BinOp::Shl, |a, b| a.wrapping_shl(b as u32)),
-                        Op::ShlI(d, x, n) => bits!(d, r!(x), Value::int(n as i32), BinOp::Shl, |a, b| a.wrapping_shl(b as u32)),
-                        Op::Shr(d, x, y) => bits!(d, r!(x), r!(y), BinOp::Shr, |a, b| a.wrapping_shr(b as u32)),
-                        Op::ShrI(d, x, n) => bits!(d, r!(x), Value::int(n as i32), BinOp::Shr, |a, b| a.wrapping_shr(b as u32)),
+                        Op::BitAnd(d, x, y) => bits!(d, x, reg y, BinOp::BitAnd, |a, b| a & b),
+                        Op::AndI(d, x, n) => bits!(d, x, int n, BinOp::BitAnd, |a, b| a & b),
+                        Op::BitOr(d, x, y) => bits!(d, x, reg y, BinOp::BitOr, |a, b| a | b),
+                        Op::OrI(d, x, n) => bits!(d, x, int n, BinOp::BitOr, |a, b| a | b),
+                        Op::BitXor(d, x, y) => bits!(d, x, reg y, BinOp::BitXor, |a, b| a ^ b),
+                        Op::Shl(d, x, y) => bits!(d, x, reg y, BinOp::Shl, |a, b| a.wrapping_shl(b as u32)),
+                        Op::ShlI(d, x, n) => bits!(d, x, int n, BinOp::Shl, |a, b| a.wrapping_shl(b as u32)),
+                        Op::Shr(d, x, y) => bits!(d, x, reg y, BinOp::Shr, |a, b| a.wrapping_shr(b as u32)),
+                        Op::ShrI(d, x, n) => bits!(d, x, int n, BinOp::Shr, |a, b| a.wrapping_shr(b as u32)),
                         Op::UShr(d, x, y) => ushr!(d, r!(x), r!(y)),
                         Op::UShrI(d, x, n) => ushr!(d, r!(x), Value::int(n as i32)),
 
-                        Op::Lt(d, x, y) => r!(d) = Value::bool(less!(r!(x), r!(y), <)),
-                        Op::Le(d, x, y) => r!(d) = Value::bool(less!(r!(x), r!(y), <=)),
-                        Op::Gt(d, x, y) => r!(d) = Value::bool(less!(r!(x), r!(y), >)),
-                        Op::Ge(d, x, y) => r!(d) = Value::bool(less!(r!(x), r!(y), >=)),
-                        Op::SEq(d, x, y) => r!(d) = Value::bool(same!(r!(x), r!(y))),
-                        Op::SNe(d, x, y) => r!(d) = Value::bool(!same!(r!(x), r!(y))),
+                        Op::Lt(d, x, y) => r!(d) = Value::bool(less!(x, reg y, <)),
+                        Op::Le(d, x, y) => r!(d) = Value::bool(less!(x, reg y, <=)),
+                        Op::Gt(d, x, y) => r!(d) = Value::bool(less!(x, reg y, >)),
+                        Op::Ge(d, x, y) => r!(d) = Value::bool(less!(x, reg y, >=)),
+                        Op::SEq(d, x, y) => r!(d) = Value::bool(same!(x, reg y)),
+                        Op::SNe(d, x, y) => r!(d) = Value::bool(!same!(x, reg y)),
                         Op::Eq(d, x, y) => {
-                            let b = alike!(r!(x), r!(y));
+                            let b = alike!(x, y);
                             r!(d) = Value::bool(b);
                         }
                         Op::Ne(d, x, y) => {
-                            let b = alike!(r!(x), r!(y));
+                            let b = alike!(x, y);
                             r!(d) = Value::bool(!b);
                         }
                         Op::In(d, x, y) => {
@@ -1162,7 +1481,10 @@ impl Vm {
                             r!(d) = Value::bool(b);
                         }
                         Op::InstanceOf(d, x, y) => {
-                            let b = t!(self.instance_of(r!(x), r!(y)));
+                            let b = match self.instance_quick(r!(x), r!(y)) {
+                                Some(b) => b,
+                                None => t!(self.instance_of(r!(x), r!(y))),
+                            };
                             r!(d) = Value::bool(b);
                         }
 
@@ -1189,19 +1511,10 @@ impl Vm {
                             let k = self.type_of(r!(x));
                             r!(d) = self.core.atoms.list[k.0 as usize];
                         }
-                        Op::Inc(d, x) | Op::Dec(d, x) => {
-                            let x = r!(x);
-                            let by = if matches!(op, Op::Inc(..)) { 1 } else { -1 };
-                            r!(d) = if x.is_int() {
-                                match x.as_int().checked_add(by) {
-                                    Some(n) => Value::int(n),
-                                    None => Value::double(x.as_int() as f64 + by as f64),
-                                }
-                            } else {
-                                let x = t!(self.to_numeric(x));
-                                if x.is_big() { self.big(x.as_big().n.add(&crate::bigint::BigInt::from_i64(by as i64))) } else { Value::num(x.as_num() + by as f64) }
-                            };
-                        }
+                        Op::Inc(d, x) => step!(d, x, 1),
+                        Op::Dec(d, x) => step!(d, x, -1),
+                        Op::PostInc(d, x) => step_after!(d, x, 1),
+                        Op::PostDec(d, x) => step_after!(d, x, -1),
                         Op::ToNumeric(d, x) => {
                             let x = r!(x);
                             r!(d) = if x.is_num() { x } else { t!(self.to_numeric(x)) };
@@ -1235,6 +1548,27 @@ impl Vm {
                                 t!(self.tick());
                             }
                             self.safepoint();
+                            if !ONE {
+                                warm!();
+                            }
+                        }
+                        Op::LLt(x, y, o) => turn!(less!(x, reg y, <), o),
+                        Op::LLe(x, y, o) => turn!(less!(x, reg y, <=), o),
+                        Op::LGt(x, y, o) => turn!(less!(x, reg y, >), o),
+                        Op::LGe(x, y, o) => turn!(less!(x, reg y, >=), o),
+                        Op::LNe(x, y, o) => turn!(!alike!(x, y), o),
+                        Op::LSNe(x, y, o) => turn!(!same!(x, reg y), o),
+                        Op::LLtI(x, n, o) => turn!(less!(x, int n, <), o),
+                        Op::LLeI(x, n, o) => turn!(less!(x, int n, <=), o),
+                        Op::LGtI(x, n, o) => turn!(less!(x, int n, >), o),
+                        Op::LGeI(x, n, o) => turn!(less!(x, int n, >=), o),
+                        Op::LT(x, o) => {
+                            let x = r!(x);
+                            turn!(if x.is_bool() { x == TRUE } else { self.truthy(x) }, o);
+                        }
+                        Op::LNeNull(x, o) => {
+                            let x = r!(x);
+                            turn!(!(x.is_nullish() || (x.is_obj() && x.as_obj().has(MASQUERADES))), o)
                         }
                         Op::JT(x, o) => {
                             let x = r!(x);
@@ -1246,30 +1580,38 @@ impl Vm {
                         }
                         Op::JNullish(x, o) => branch!(r!(x).is_nullish(), o),
                         Op::JNotNullish(x, o) => branch!(!r!(x).is_nullish(), o),
+                        Op::JEqNull(x, o) => {
+                            let x = r!(x);
+                            branch!(x.is_nullish() || (x.is_obj() && x.as_obj().has(MASQUERADES)), o)
+                        }
+                        Op::JNeNull(x, o) => {
+                            let x = r!(x);
+                            branch!(!(x.is_nullish() || (x.is_obj() && x.as_obj().has(MASQUERADES))), o)
+                        }
                         Op::JUndef(x, o) => branch!(r!(x).is_undef(), o),
                         Op::JNotUndef(x, o) => branch!(!r!(x).is_undef(), o),
-                        Op::JLt(x, y, o) => branch!(less!(r!(x), r!(y), <), o),
-                        Op::JLe(x, y, o) => branch!(less!(r!(x), r!(y), <=), o),
-                        Op::JGt(x, y, o) => branch!(less!(r!(x), r!(y), >), o),
-                        Op::JGe(x, y, o) => branch!(less!(r!(x), r!(y), >=), o),
-                        Op::JNLt(x, y, o) => branch!(!less!(r!(x), r!(y), <), o),
-                        Op::JNLe(x, y, o) => branch!(!less!(r!(x), r!(y), <=), o),
-                        Op::JNGt(x, y, o) => branch!(!less!(r!(x), r!(y), >), o),
-                        Op::JNGe(x, y, o) => branch!(!less!(r!(x), r!(y), >=), o),
-                        Op::JLtI(x, n, o) => branch!(less!(r!(x), Value::int(n as i32), <), o),
-                        Op::JLeI(x, n, o) => branch!(less!(r!(x), Value::int(n as i32), <=), o),
-                        Op::JGtI(x, n, o) => branch!(less!(r!(x), Value::int(n as i32), >), o),
-                        Op::JGeI(x, n, o) => branch!(less!(r!(x), Value::int(n as i32), >=), o),
-                        Op::JNLtI(x, n, o) => branch!(!less!(r!(x), Value::int(n as i32), <), o),
-                        Op::JNLeI(x, n, o) => branch!(!less!(r!(x), Value::int(n as i32), <=), o),
-                        Op::JNGtI(x, n, o) => branch!(!less!(r!(x), Value::int(n as i32), >), o),
-                        Op::JNGeI(x, n, o) => branch!(!less!(r!(x), Value::int(n as i32), >=), o),
-                        Op::JSEq(x, y, o) => branch!(same!(r!(x), r!(y)), o),
-                        Op::JSNe(x, y, o) => branch!(!same!(r!(x), r!(y)), o),
-                        Op::JSEqI(x, n, o) => branch!(same!(r!(x), Value::int(n as i32)), o),
-                        Op::JSNeI(x, n, o) => branch!(!same!(r!(x), Value::int(n as i32)), o),
-                        Op::JEq(x, y, o) => branch!(alike!(r!(x), r!(y)), o),
-                        Op::JNe(x, y, o) => branch!(!alike!(r!(x), r!(y)), o),
+                        Op::JLt(x, y, o) => branch!(less!(x, reg y, <), o),
+                        Op::JLe(x, y, o) => branch!(less!(x, reg y, <=), o),
+                        Op::JGt(x, y, o) => branch!(less!(x, reg y, >), o),
+                        Op::JGe(x, y, o) => branch!(less!(x, reg y, >=), o),
+                        Op::JNLt(x, y, o) => branch!(!less!(x, reg y, <), o),
+                        Op::JNLe(x, y, o) => branch!(!less!(x, reg y, <=), o),
+                        Op::JNGt(x, y, o) => branch!(!less!(x, reg y, >), o),
+                        Op::JNGe(x, y, o) => branch!(!less!(x, reg y, >=), o),
+                        Op::JLtI(x, n, o) => branch!(less!(x, int n, <), o),
+                        Op::JLeI(x, n, o) => branch!(less!(x, int n, <=), o),
+                        Op::JGtI(x, n, o) => branch!(less!(x, int n, >), o),
+                        Op::JGeI(x, n, o) => branch!(less!(x, int n, >=), o),
+                        Op::JNLtI(x, n, o) => branch!(!less!(x, int n, <), o),
+                        Op::JNLeI(x, n, o) => branch!(!less!(x, int n, <=), o),
+                        Op::JNGtI(x, n, o) => branch!(!less!(x, int n, >), o),
+                        Op::JNGeI(x, n, o) => branch!(!less!(x, int n, >=), o),
+                        Op::JSEq(x, y, o) => branch!(same!(x, reg y), o),
+                        Op::JSNe(x, y, o) => branch!(!same!(x, reg y), o),
+                        Op::JSEqI(x, n, o) => branch!(same!(x, int n), o),
+                        Op::JSNeI(x, n, o) => branch!(!same!(x, int n), o),
+                        Op::JEq(x, y, o) => branch!(alike!(x, y), o),
+                        Op::JNe(x, y, o) => branch!(!alike!(x, y), o),
 
                         Op::NewEnv(d, p, n) => {
                             let parent = if p == u16::MAX { UNDEFINED } else { r!(p) };
@@ -1358,7 +1700,7 @@ impl Vm {
                         Op::GlobalThis(d) => r!(d) = self.realm.this,
 
                         Op::GetProp(d, o, s) => {
-                            let v = t!(self.get_site(r!(o), sites.add(s as usize)));
+                            let v = prop!(o, s);
                             r!(d) = v;
                         }
                         Op::GetLen(d, o, s) => {
@@ -1374,15 +1716,27 @@ impl Vm {
                             };
                         }
                         Op::GetMethod(d, o, s) => {
-                            let o = r!(o);
-                            let v = t!(self.get_site(o, sites.add(s as usize)));
+                            let v = prop!(o, s);
+                            r!(d + 1) = r!(o);
                             r!(d) = v;
-                            r!(d + 1) = o;
                         }
-                        Op::SetProp(o, x, s) => t!(self.set_site(r!(o), r!(x), sites.add(s as usize), (*(*fp).code).strict)),
+                        Op::SetProp(o, x, s) => {
+                            let site = unsafe { sites.add(s as usize) };
+                            let is_obj = kind!(o) == KIND_OBJ;
+                            if is_obj {
+                                let st = unsafe { &*site };
+                                let mut p = r!(o).as_obj();
+                                if p.shape.0 == st.shape && st.kind == 1 {
+                                    p.set_slot(st.slot as usize, r!(x));
+                                    continue;
+                                }
+                            }
+                            t!(self.set_site(r!(o), is_obj, r!(x), site, (*(*fp).code).strict))
+                        }
                         Op::GetElem(d, o, i) => {
+                            let quick = kind!(o) == KIND_OBJ && kind!(i) == KIND_INT;
                             let (o, i) = (r!(o), r!(i));
-                            if o.is_obj() && i.is_int() {
+                            if quick {
                                 let p = o.as_obj();
                                 if let Some(&v) = p.elems.get(i.as_int() as u32 as usize) {
                                     if !v.is_empty() && !p.has(EXOTIC) {
@@ -1406,8 +1760,9 @@ impl Vm {
                             r!(d + 1) = o;
                         }
                         Op::SetElem(o, i, x) => {
+                            let quick = kind!(o) == KIND_OBJ && kind!(i) == KIND_INT;
                             let (o, i) = (r!(o), r!(i));
-                            if o.is_obj() && i.is_int() {
+                            if quick {
                                 let mut p = o.as_obj();
                                 if !p.has(EXOTIC | FROZEN) {
                                     if let Some(v) = p.elems.get_mut(i.as_int() as u32 as usize) {
@@ -1499,15 +1854,24 @@ impl Vm {
                         }
 
                         Op::Call(d, b, n) => {
+                            let is_obj = kind!(b) == KIND_OBJ;
                             let f = r!(b);
-                            if f.is_obj() {
+                            if is_obj {
                                 let o = f.as_obj();
-                                if matches!(o.data, Data::Func(_)) {
-                                    t!(self.push_frame(regs.add(b as usize), n as usize, UNDEFINED, d, 0));
-                                    load!();
-                                    continue;
+                                if let Data::Func(c) = unsafe { &(*o.0).data } {
+                                    let at = unsafe { regs.add(b as usize) };
+                                    enter!(o, c, at, n as usize, d);
                                 }
                                 if o.has(CALLABLE) {
+                                    if f == self.realm.fn_apply || f == self.realm.fn_call {
+                                        let at = unsafe { regs.add(b as usize) };
+                                        if let Some(n) = unsafe { self.forward(at, n as usize, f == self.realm.fn_apply) } {
+                                            let o = unsafe { (*at).as_obj() };
+                                            if let Data::Func(c) = unsafe { &(*o.0).data } {
+                                                enter!(o, c, at, n, d);
+                                            }
+                                        }
+                                    }
                                     let v = t!(self.call_native(regs.add(b as usize), n as usize, UNDEFINED));
                                     r!(d) = v;
                                     continue;
@@ -1524,12 +1888,26 @@ impl Vm {
                                 break 'op self.not_a_function(b, f, "constructor");
                             }
                             r!(b + 1) = EMPTY;
-                            if matches!(f.as_obj().data, Data::Func(_)) {
-                                if let Some(v) = t!(self.push_frame(regs.add(b as usize), n as usize, f, d, 0)) {
+                            if let Data::Func(c) = unsafe { &(*f.as_obj().0).data } {
+                                let at = unsafe { regs.add(b as usize) };
+                                unsafe { (*fp).ip = ip };
+                                if let Some(quick) = unsafe { self.quick_new(f.as_obj(), c, at, n as usize, d) } {
+                                    unsafe {
+                                        fp = fp.add(1);
+                                        regs = at.add(1);
+                                        body = quick;
+                                        ip = body.ops.as_ptr();
+                                        sites = (*body.sites.get()).as_mut_ptr();
+                                    }
+                                    warm!();
+                                    continue;
+                                }
+                                if let Some(v) = t!(self.push_frame(at, n as usize, f, d, 0)) {
                                     r!(d) = v;
                                     continue;
                                 }
                                 load!();
+                                warm!();
                                 continue;
                             }
                             let v = t!(self.call_native(regs.add(b as usize), n as usize, f));
@@ -1715,12 +2093,6 @@ impl Vm {
                         }
                         Op::Callee(d) => r!(d) = Value::obj(unsafe { (*fp).func }),
                         Op::NewTarget(d) => r!(d) = unsafe { (*fp).new_target },
-                        Op::CoerceThis(d) => {
-                            let v = r!(d);
-                            if !v.is_obj() {
-                                r!(d) = if v.is_nullish() { self.realm.this } else { Value::obj(t!(self.to_object(v))) };
-                            }
-                        }
                         Op::ToObj(d, x) => {
                             let o = t!(self.to_object(r!(x)));
                             r!(d) = Value::obj(o);
@@ -1832,8 +2204,8 @@ impl Vm {
                                 self.signal = Signal::Return;
                                 return Ok(Value::obj(g));
                             }
-                            load!();
-                            r!(f.ret) = Value::obj(g);
+                            unsafe { *(*self.top_frame()).regs.add(f.ret as usize) = Value::obj(g) };
+                            reload!();
                         }
                         Op::Yield(_, x) => {
                             let v = r!(x);
@@ -1867,8 +2239,8 @@ impl Vm {
                                 self.signal = Signal::Return;
                                 return Ok(p);
                             }
-                            load!();
-                            r!(f.ret) = p;
+                            unsafe { *(*self.top_frame()).regs.add(f.ret as usize) = p };
+                            reload!();
                         }
                         Op::StarCall(b, o) => branch!(!t!(self.star_call(regs.add(b as usize))), o),
                         Op::StarResult(b, o) => {
@@ -1898,10 +2270,42 @@ impl Vm {
                     }
                 }
             };
-            match self.unwind(err)? {
-                Some(v) => return Ok(v),
-                None => {
-                    load!();
+            if ONE {
+                return Err(err);
+            }
+            let left = match native.take() {
+                Some((at, v)) => {
+                    // The interpreter may have this frame again after that, or another.
+                    match self.go_native(at, v) {
+                        Back::On => None,
+                        Back::Throw(e) => {
+                            pending = Some(e);
+                            None
+                        }
+                        Back::Return(v) => self.leave(v),
+                        Back::Result(v) => {
+                            // The frame that returned lies behind the last one, as it was.
+                            unsafe {
+                                let f = &*self.top_frame();
+                                let to = (*self.top_frame().add(1)).ret;
+                                *f.regs.add(to as usize) = v;
+                                self.realm = f.realm;
+                                self.top = f.regs.add((*f.body).nregs as usize);
+                            }
+                            None
+                        }
+                    }
+                }
+                None => self.unwind(err)?,
+            };
+            if left.is_some() {
+                return Ok(left.unwrap_or(UNDEFINED));
+            }
+            load!();
+            if pending.is_none() {
+                native = self.native_waiting();
+                if native.is_none() && body.native.get().is_some() {
+                    native = self.native_at(body, ip).map(|at| (at, UNDEFINED));
                 }
             }
         }

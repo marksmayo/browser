@@ -7,7 +7,7 @@
 
 use crate::dom::{Dom, Element, NodeData, NodeId};
 
-const VOID: &[&str] = &[
+pub(crate) const VOID: &[&str] = &[
     "area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "param", "source", "track", "wbr",
     "basefont", "bgsound", "frame", "keygen",
 ];
@@ -330,6 +330,16 @@ impl<'a> Parser<'a> {
         }
         let mut e = Element::new(&tag, attrs);
         e.ns = Some(ns);
+        // The names of attributes that stand for ones in a namespace (HTML, "adjust foreign attributes").
+        for (k, _) in &e.attrs {
+            let uri = match k.as_str() {
+                "xlink:actuate" | "xlink:arcrole" | "xlink:href" | "xlink:role" | "xlink:show" | "xlink:title" | "xlink:type" => "http://www.w3.org/1999/xlink",
+                "xml:lang" | "xml:space" => crate::xml::XML_NS,
+                "xmlns" | "xmlns:xlink" => crate::xml::XMLNS_NS,
+                _ => continue,
+            };
+            e.attr_ns.push((k.clone(), uri.into()));
+        }
         let n = self.dom.create(NodeData::Element(e));
         let parent = self.cur();
         self.dom.append(parent, n);
@@ -473,6 +483,7 @@ impl<'a> Parser<'a> {
                 self.dom.nodes[c].parent = Some(clone);
                 self.dom.nodes[clone].children.push(c);
             }
+            crate::dom::changed();
             self.dom.append(furthest, clone);
             if let Some(a) = self.afe.iter().position(|&e| e == Some(fe)) {
                 self.afe.remove(a);

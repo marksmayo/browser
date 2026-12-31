@@ -178,6 +178,16 @@ fn main() {
 
 fn run() -> i32 {
     let mut args: Vec<String> = std::env::args().skip(1).collect();
+    // What is compiled to machine code; the environment variable BRIO_JIT says the same.
+    let mut jit = None;
+    if let Some(how) = args.first().and_then(|a| a.strip_prefix("--jit=")) {
+        jit = brio::jit::Mode::named(how);
+        if jit.is_none() {
+            eprintln!("--jit is off, on or always, not {how}");
+            return 2;
+        }
+        args.remove(0);
+    }
     let module = args.first().is_some_and(|a| a == "-m" || a == "--module");
     if module {
         args.remove(0);
@@ -187,6 +197,9 @@ fn run() -> i32 {
         return 0;
     }
     let mut vm = Vm::new();
+    if let Some(mode) = jit {
+        vm.set_jit(mode);
+    }
     vm.host = Box::new(Shell);
     if args.first().is_some_and(|a| a == "--check") {
         return check(&mut vm, &args[1..]);

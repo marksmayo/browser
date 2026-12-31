@@ -88,6 +88,9 @@ pub struct Page {
     pub(crate) born: Instant,
     /// How far the page's clock runs ahead of the time since then: tests move it on.
     pub(crate) ahead: std::time::Duration,
+    /// The clock stands but for what tests add to it, however long the machine takes.
+    #[cfg(test)]
+    pub(crate) still: bool,
     pub input: crate::interact::Input,
 }
 
@@ -246,8 +249,10 @@ impl Page {
             return Err(k.clone());
         }
         crate::csp::arriving(got.as_ref().map_or(&[], |r| &r.headers));
+        crate::service::arriving(got.as_ref().ok());
         // What the page's own requests tell of it, if its server says.
         net.refer = got.as_ref().ok().and_then(|r| r.headers.iter().rev().find(|h| h.0.eq_ignore_ascii_case("referrer-policy"))).and_then(|h| crate::net::Referrer::parse(&h.1)).unwrap_or_default();
+        let mut xml = None;
         let (html, final_url) = match got {
             Ok(r) if kept.is_some() => match kept {
                 Some(Ok(k)) => (crate::downloads::kept_page(&k), r.url),
@@ -261,7 +266,12 @@ impl Page {
             Ok(_) if url.as_str() == "about:swish" => (crate::brand::about_page(), url.clone()),
             Ok(_) if url.as_str() == "about:extensions" => (crate::ext::about_page(), url.clone()),
             Ok(_) if url.as_str() == "about:bookmarks" => (crate::places::bookmarks_page(), url.clone()),
+            Ok(_) if url.scheme() == "about" && url.path() == "apps" => (crate::apps::page(url.query(), crate::apps::home().as_deref(), |a| crate::apps::launch(&format!("--app={}", a.start))), url.clone()),
             Ok(_) if url.as_str() == "about:history" => (crate::places::history_page(), url.clone()),
+            Ok(r) if crate::xmldoc::is_xml(&r.content_type) => {
+                xml = Some(r.bytes);
+                (r.content_type, r.url)
+            }
             Ok(r) => {
                 let text = decode_text(&r.bytes, &r.content_type);
                 if r.content_type.starts_with("text/plain") {
@@ -283,7 +293,10 @@ impl Page {
         if status != 0 {
             style::visit(from.as_ref(), &final_url);
         }
-        let mut page = Page::build(&final_url, &html, net, fonts, vw, vh, live);
+        let mut page = match xml {
+            Some(bytes) => Page::build_with(&final_url, || crate::xmldoc::page(&bytes, &html), net, fonts, vw, vh, live),
+            None => Page::build(&final_url, &html, net, fonts, vw, vh, live),
+        };
         page.timing.fetch_ms += fetch_ms;
         (page.status, page.failed) = (status, failed);
         Ok(page)
@@ -294,18 +307,30 @@ impl Page {
         Page::build(url, html, net, fonts, vw, vh, false)
     }
 
+    /// As `from_html`, for a page that stays as a tab's does: its scripts are kept, to be run and asked things.
+    pub fn live_from_html(url: &Url, html: &str, net: &mut Net, fonts: &mut Fonts, vw: f32, vh: f32) -> Page {
+        net.refer = Default::default();
+        Page::build(url, html, net, fonts, vw, vh, true)
+    }
+
     pub(crate) fn build(url: &Url, html: &str, net: &mut Net, fonts: &mut Fonts, vw: f32, vh: f32, live: bool) -> Page {
+        Page::build_with(url, || crate::html::parse(html), net, fonts, vw, vh, live)
+    }
+
+    /// Build a page of a document that is read here.
+    pub(crate) fn build_with(url: &Url, read: impl FnOnce() -> Dom, net: &mut Net, fonts: &mut Fonts, vw: f32, vh: f32, live: bool) -> Page {
         let mut timing = Timing::default();
         fonts.new_page();
         crate::apart::new_page(live);
         crate::loads::new_page();
         crate::canvas::new_page();
         crate::idb::new_page();
+        crate::service::new_page(url, net.top.as_ref());
         net.page = Some(url.clone());
         style::set_link_base(url);
         crate::css::set_media_viewport(vw, vh);
         let t = Instant::now();
-        let mut dom = crate::html::parse(html);
+        let mut dom = read();
         timing.parse_ms = ms(t);
         crate::csp::new_page(url);
         crate::csp::read_metas(&dom, Dom::ROOT);
@@ -364,6 +389,8 @@ impl Page {
             lives: live,
             born: Instant::now(),
             ahead: std::time::Duration::ZERO,
+            #[cfg(test)]
+            still: false,
             input: Default::default(),
         };
         page.dom.ui.target = page.target();
@@ -383,6 +410,15 @@ impl Page {
             if let Some(y) = js.scroll_to.take() {
                 self.pending_scroll = Some(y);
             }
+            for n in std::mem::take(&mut js.parts) {
+                let at = self.dom.scrolls.get(&n).copied().unwrap_or_default();
+                self.repaint = true;
+                if self.dom.top(n) != Dom::ROOT {
+                    self.frames_stale = true;
+                } else if let Some(r) = &mut self.root {
+                    crate::scroll::to(r, n, at);
+                }
+            }
             if let Some(d) = js.history_go.take() {
                 self.pending_history = Some(d);
             }
@@ -401,7 +437,17 @@ impl Page {
     /// next timer.
     pub fn pump(&mut self, net: &mut Net, fonts: &mut Fonts, scroll: f32, vw: f32, vh: f32) -> (bool, Option<std::time::Duration>) {
         self.far_news();
-        let Some(js) = self.js.as_mut().filter(|_| self.lives) else { return (false, None) };
+        let (came, seen) = crate::webfont::news(fonts);
+        self.repaint |= seen;
+        if came {
+            self.root = None;
+            self.frames_stale = true;
+            if let Some(js) = &mut self.js {
+                js.relayout();
+            }
+        }
+        let soon = fonts.next_change();
+        let Some(js) = self.js.as_mut().filter(|_| self.lives) else { return (came, soon) };
         let told = self.told;
         self.told = (scroll, vw, vh);
         self.view = self.told;
@@ -426,7 +472,8 @@ impl Page {
             }
             self.ui_changed(&ui);
         }
-        (dirty, next.map(|d| std::time::Duration::from_secs_f64(d / 1000.0)))
+        let next = next.map(|d| std::time::Duration::from_secs_f64(d / 1000.0));
+        (dirty || came, next.into_iter().chain(soon).min())
     }
 
     /// Deliver an input event ("click", "mousedown", "keydown", ...) to scripts. `at` is a point in
@@ -488,9 +535,10 @@ impl Page {
         if !self.styled {
             return;
         }
+        let now = self.now();
         if let (Some(engine), Some(tree)) = (&mut self.engine, &mut self.styles) {
             crate::css::set_media_viewport(self.view.1, self.view.2);
-            engine.clock.now = (self.born.elapsed() + self.ahead).as_secs_f64() * 1000.0;
+            engine.clock.now = now;
             let old = (tree.styles.clone(), tree.before.clone(), tree.after.clone());
             if engine.state_changed(&self.dom, tree, nodes) {
                 self.adopt(old);
@@ -498,7 +546,18 @@ impl Page {
         }
     }
 
+    /// Stop the clock where it is.
+    #[cfg(test)]
+    pub(crate) fn hold_still(&mut self) {
+        self.ahead += self.born.elapsed();
+        self.still = true;
+    }
+
     fn now(&self) -> f64 {
+        #[cfg(test)]
+        if self.still {
+            return self.ahead.as_secs_f64() * 1000.0;
+        }
         (self.born.elapsed() + self.ahead).as_secs_f64() * 1000.0
     }
 
@@ -689,7 +748,7 @@ impl Page {
     fn collect(&mut self, net: &mut Net, vw: f32, vh: f32) {
         let dom = &self.dom;
         let base = crate::loads::base(dom, &self.url);
-        let title = dom.find_tag("title").map(|n| dom.text_content(n).split_whitespace().collect::<Vec<_>>().join(" ")).unwrap_or_default();
+        let title = crate::xmldoc::title(dom, Dom::ROOT).map(|n| dom.text_content(n).split_whitespace().collect::<Vec<_>>().join(" ")).unwrap_or_default();
 
         // Stylesheets, in document order.
         crate::css::set_media_viewport(vw, vh);
@@ -700,7 +759,21 @@ impl Page {
         let mut pictures = Vec::new();
         let mut sub_ms = 0.0;
         for n in dom.all_under(Dom::ROOT) {
-            let Some(e) = dom.element(n) else { continue };
+            let named;
+            let e = match dom.element(n) {
+                Some(e) => e,
+                // The sheets that a document of XML names before its root.
+                None => match crate::xmldoc::sheet_element(dom, n) {
+                    Some(l) => {
+                        named = l;
+                        &named
+                    }
+                    None => continue,
+                },
+            };
+            if e.ns.is_some() && !(e.tag == "style" && e.ns.as_deref() == Some(crate::html::SVG_NS)) {
+                continue;
+            }
             // The sheets of shadow trees hold only in them.
             if matches!(e.tag.as_str(), "style" | "link") && dom.has_shadows() && dom.tree_root(n) != Dom::ROOT {
                 continue;
@@ -729,7 +802,7 @@ impl Page {
                             if !self.sheet_cache.contains_key(&key) {
                                 let ft = Instant::now();
                                 let mut out = Vec::new();
-                                if let Ok(r) = net.fetch(&u) {
+                                if let Ok(r) = net.fetch_for("style", &u) {
                                     // A stylesheet served as HTML (e.g. a 404 page) must be ignored, and so must one that is not what was asked for.
                                     if !r.content_type.starts_with("text/html") && crate::net::intact(wanted, &r.bytes) {
                                         load_sheet(&decode_text(&r.bytes, &r.content_type), &r.url, net, &mut out, 0);
@@ -881,7 +954,7 @@ impl Page {
             }).collect::<Vec<_>>();
             for u in st.bg.urls().chain(&st.mask_image).chain(&shown) {
                 if !self.bg_images.contains_key(&**u) {
-                    let img = self.base.join(u).ok().filter(crate::csp::image).and_then(|abs| net.fetch(&abs).ok()).and_then(|r| decode_image(&r.bytes)).map(Rc::new);
+                    let img = self.base.join(u).ok().filter(crate::csp::image).and_then(|abs| net.fetch_for("image", &abs).ok()).and_then(|r| decode_image(&r.bytes)).map(Rc::new);
                     self.bg_images.insert(u.to_string(), img);
                 }
             }
@@ -894,6 +967,8 @@ impl Page {
             let mut lay = Lay::new(fonts, vw, vh);
             lay.layout_root(r);
             self.height = layout::extent(r).max(vh);
+            let less = crate::scroll::settle(r, &self.dom);
+            self.dom.scrolls.extend(less);
             let ui = &mut self.dom.ui;
             if let Some(f) = ui.focus.filter(|&f| self.dom.nodes.get(f).is_some_and(|n| matches!(&n.data, crate::dom::NodeData::Element(e) if crate::forms::is_text_field(e)))) {
                 let ui = ui.clone();
@@ -909,8 +984,8 @@ impl Page {
 
         // The canvas takes the root element's background, or the body's if the root has none.
         self.canvas_bg = Color::WHITE;
-        let html = self.dom.find_tag("html");
-        let body = self.dom.find_tag("body");
+        let html = self.dom.document_element(Dom::ROOT);
+        let body = self.dom.find_tag("body").filter(|&b| self.dom.nodes[b].parent == html && self.dom.element(b).is_some_and(|e| e.ns.is_none()));
         for n in [html, body].into_iter().flatten() {
             if let Some(st) = &styles.styles[n] {
                 if st.background_color.a > 0 || !st.bg.images.is_empty() {
@@ -926,7 +1001,19 @@ impl Page {
         self.laid_out_for = (vw, vh);
         self.view = (self.view.0, vw, vh);
         self.show_frames(net, fonts);
+        self.stick(self.view.0);
         self.far_rooms();
+    }
+
+    /// Hold sticky boxes, those in frames too, in view in the window.
+    fn stick(&mut self, scroll: f32) {
+        let size = (self.laid_out_for.0, self.laid_out_for.1);
+        if let Some(r) = &mut self.root {
+            crate::scroll::window(r, (0.0, scroll), size);
+        }
+        for f in self.frames.values_mut().filter(|f| !crate::scroll::settled(&f.root, (0.0, f.scroll))) {
+            crate::scroll::window(Rc::make_mut(&mut f.root), (0.0, f.scroll), f.size);
+        }
     }
 
     /// Paint the page into `canvas`, offset `top` pixels down, scrolled by `scroll_y`.
@@ -935,6 +1022,7 @@ impl Page {
         if !self.lives {
             self.far_settle();
         }
+        self.stick(scroll_y);
         let t = Instant::now();
         let (w, h) = canvas.size();
         let old = canvas.set_clip(0.0, top, w, h);
@@ -945,7 +1033,9 @@ impl Page {
         if let Some(root) = &self.root {
             let bg = &self.bg_images;
             let lookup = |u: &str| bg.get(u).cloned().flatten();
-            let mut p = Painter { canvas, fonts, images: &lookup, frames: &self.frames, ox: 0.0, oy: top - scroll_y, scroll: scroll_y, now, in_fixed: false, clipping: false, shadowed: None, in_sticky: false, canvas_from: None, fading: false, grouping: false, stencil: false };
+            let dom = &self.dom;
+            let is_body = |n: NodeId| dom.element(n).is_some_and(|e| e.tag == "body" && e.ns.is_none());
+            let mut p = Painter { canvas, fonts, images: &lookup, is_body: &is_body, frames: &self.frames, ox: 0.0, oy: top - scroll_y, scroll: scroll_y, now, in_fixed: false, clipping: false, shadowed: None, canvas_from: None, fading: false, grouping: false, stencil: false };
             p.paint(root);
         }
         if let (Some((a, b)), Some(root)) = (self.picked, &self.root) {
@@ -967,13 +1057,57 @@ impl Page {
         self.timing.paint_ms = ms(t);
     }
 
+    /// Scroll the box of an element towards a place, and tell scripts if it moved.
+    pub(crate) fn scroll_part(&mut self, net: &mut Net, fonts: &mut Fonts, n: NodeId, at: (f32, f32)) -> bool {
+        let doc = self.dom.top(n);
+        let now = if doc == Dom::ROOT {
+            self.root.as_mut().and_then(|r| crate::scroll::to(r, n, at))
+        } else {
+            let f = self.dom.frames.get(&doc).and_then(|el| self.frames.get_mut(el));
+            let now = f.and_then(|f| crate::scroll::to(Rc::make_mut(&mut f.root), n, at));
+            if let Some(js) = self.js.as_mut().filter(|_| now.is_some()) {
+                js.forget_layout(doc);
+            }
+            now
+        };
+        let Some(now) = now else { return false };
+        self.dom.scrolls.insert(n, now);
+        self.repaint = true;
+        let (_, vw, vh) = self.view;
+        self.deliver(net, fonts, "scroll", Some(n), (0.0, 0.0), "", vw, vh);
+        true
+    }
+
+    /// Scroll the boxes around an element so that it shows in them, at their top if `start` says so.
+    pub(crate) fn uncover(&mut self, net: &mut Net, fonts: &mut Fonts, n: NodeId, start: bool) {
+        let mut up = self.dom.up(n);
+        while let Some(p) = up {
+            up = self.dom.up(p);
+            let Some(root) = self.root.as_ref() else { return };
+            let Some(b) = layout::box_of(root, p) else { continue };
+            let Some(port) = b.port.filter(|_| b.style.overflow != crate::css::Overflow::Visible) else { continue };
+            let (o, Some([r, _])) = (b.padding_box(), layout::rect_of(root, &self.dom, n)) else { continue };
+            let by = (crate::scroll::needed(r.0, r.2, o.0, o.2), if start { r.1 - o.1 } else { crate::scroll::needed(r.1, r.3, o.1, o.3) });
+            self.scroll_part(net, fonts, p, (port.at.0 + by.0, port.at.1 + by.1));
+        }
+    }
+
+    /// The element that the fragment of the address names.
+    fn named(&self) -> Option<NodeId> {
+        let frag = self.url.fragment().filter(|f| !f.is_empty())?;
+        self.dom.descendants(Dom::ROOT).into_iter().find(|&n| self.dom.element(n).is_some_and(|e| e.id.as_deref() == Some(frag) || (e.tag == "a" && e.attr("name") == Some(frag))))
+    }
+
+    /// Scroll the boxes around what the fragment of the address names, so that it shows in them.
+    pub fn uncover_fragment(&mut self, net: &mut Net, fonts: &mut Fonts) {
+        if let Some(n) = self.named() {
+            self.uncover(net, fonts, n, true);
+        }
+    }
+
     /// Scroll offset that brings the URL fragment's target to the top of the viewport.
     pub fn fragment_scroll(&self, vh: f32) -> f32 {
-        let Some(frag) = self.url.fragment().filter(|f| !f.is_empty()) else { return 0.0 };
-        let target = self.dom.descendants(Dom::ROOT).into_iter().find(|&n| {
-            self.dom.element(n).is_some_and(|e| e.id.as_deref() == Some(frag) || (e.tag == "a" && e.attr("name") == Some(frag)))
-        });
-        let y = target.and_then(|n| {
+        let y = self.named().and_then(|n| {
             // An element without a box of its own (e.g. an empty anchor) scrolls to its nearest boxed ancestor.
             let mut cur = Some(n);
             while let Some(c) = cur {
@@ -1035,7 +1169,15 @@ fn run_scripts(dom: &mut Dom, url: &Url, net: &mut Net, fonts: &mut Fonts, vw: f
         if e.tag == "iframe" && (e.attr("srcdoc").is_some() || e.attr("src").and_then(|s| base.join(s.trim()).ok()).is_some_and(|u| u.scheme() != "about")) {
             handlers = true;
         }
-        if e.tag != "script" {
+        // So are those in objects, which mostly hold pictures: these need no engine.
+        if e.tag == "object" && e.attr("data").and_then(|s| base.join(s.trim()).ok()).is_some_and(|u| {
+            let name = u.path().to_ascii_lowercase();
+            u.scheme() != "about" && ![".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg", ".bmp", ".ico", ".avif"].iter().any(|x| name.ends_with(x))
+        }) {
+            handlers = true;
+        }
+        let drawing = e.ns.as_deref() == Some(crate::html::SVG_NS);
+        if e.tag != "script" || (e.ns.is_some() && !drawing) {
             continue;
         }
         let kind = e.attr("type").or(e.attr("language")).unwrap_or("").trim().to_ascii_lowercase();
@@ -1048,7 +1190,7 @@ fn run_scripts(dom: &mut Dom, url: &Url, net: &mut Net, fonts: &mut Fonts, vw: f
         if kind == ScriptKind::Classic && e.attr("nomodule").is_some() {
             continue;
         }
-        let src = e.attr("src").filter(|_| kind != ScriptKind::ImportMap);
+        let src = if drawing { e.attr("href").or_else(|| e.attr_in("http://www.w3.org/1999/xlink", "href")) } else { e.attr("src") }.filter(|_| kind != ScriptKind::ImportMap);
         let waits = kind == ScriptKind::Module || (src.is_some() && (e.attr("defer").is_some() || e.attr("async").is_some()));
         let at = src.map_or(Some(url.clone()), |s| base.join(s.trim()).ok());
         let (line, believed) = dom.scripts.get(&n).copied().unwrap_or((0, true));
@@ -1064,7 +1206,7 @@ fn run_scripts(dom: &mut Dom, url: &Url, net: &mut Net, fonts: &mut Fonts, vw: f
                 Some(text)
             }
             (Some(_), Some(u)) if !crate::csp::allows_element(crate::csp::Kind::Script, u, nonce, false) => None,
-            (Some(_), Some(u)) => net.fetch(u).ok().filter(|r| r.status < 400 && crate::net::intact(e.attr("integrity").unwrap_or(""), &r.bytes)).map(|r| decode_text(&r.bytes, &r.content_type)),
+            (Some(_), Some(u)) => net.fetch_for("script", u).ok().filter(|r| r.status < 400 && crate::net::intact(e.attr("integrity").unwrap_or(""), &r.bytes)).map(|r| decode_text(&r.bytes, &r.content_type)),
             _ => None,
         };
         let s = PageScript { node: n, kind, external: src.is_some(), url: at.unwrap_or_else(|| url.clone()), code };
@@ -1120,7 +1262,7 @@ pub(crate) fn load_sheet(src: &str, base: &Url, net: &mut Net, out: &mut Vec<Rc<
         for (imp, layer) in std::mem::take(&mut sheet.imports) {
             let first = out.len();
             if let Ok(u) = base.join(&imp).map_err(drop).and_then(|u| if crate::csp::style_link(&u, None) { Ok(u) } else { Err(()) }) {
-                if let Ok(r) = net.fetch(&u) {
+                if let Ok(r) = net.fetch_for("style", &u) {
                     if !r.content_type.starts_with("text/html") {
                         load_sheet(&decode_text(&r.bytes, &r.content_type), &r.url, net, out, depth + 1);
                     }

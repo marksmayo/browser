@@ -33,7 +33,10 @@ jobs:
           tool: cargo-codspeed
       - name: Generate page corpus
         run: python3 bench/gen_pages.py
+      # One at a time: each holds the whole engine, and linking two together takes more memory than the machine has.
       - name: Build the benchmarks
+        env:
+          CARGO_BUILD_JOBS: 1
         run: cargo codspeed build -m simulation --workspace
       - name: Run the benchmarks
         uses: CodSpeedHQ/action@v5

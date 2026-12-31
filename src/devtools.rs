@@ -781,9 +781,10 @@ impl Walk<'_> {
             }
             NodeData::Doctype(name) => self.row(n, depth, None, false, vec![(Tint::Note, format!("<!DOCTYPE {name}>"))]),
             NodeData::Comment(t) => self.row(n, depth, None, false, vec![(Tint::Note, format!("<!-- {} -->", excerpt(t, 100)))]),
+            NodeData::Pi(t, d) => self.row(n, depth, None, false, vec![(Tint::Note, format!("<?{t} {}?>", excerpt(d, 100)))]),
             NodeData::Text(t) => self.row(n, depth, None, false, vec![(Tint::Mark, s("\"")), (Tint::Text, excerpt(t, 160)), (Tint::Mark, s("\""))]),
             NodeData::Element(e) => {
-                let mut parts = vec![(Tint::Mark, s("<")), (Tint::Tag, e.tag.clone())];
+                let mut parts = vec![(Tint::Mark, s("<")), (Tint::Tag, e.qname().into_owned())];
                 for (k, v) in &e.attrs {
                     parts.push((Tint::Name, format!(" {k}")));
                     if !v.is_empty() {
@@ -872,6 +873,7 @@ fn label(dom: &Dom, n: NodeId) -> String {
         }
         NodeData::Text(_) => "#text".into(),
         NodeData::Comment(_) => "#comment".into(),
+        NodeData::Pi(t, _) => format!("?{t}"),
         NodeData::Doctype(_) => "#doctype".into(),
         NodeData::Document => if dom.host_of(n).is_some() { "#shadow-root".into() } else { "#document".into() },
     }
