@@ -240,6 +240,9 @@ impl<W: Fn()> Host<W> {
         self.view.0 = 0.0;
         // What its scripts said to the page around it while it loaded comes before the news that it is there.
         self.ups();
+        if live {
+            crate::favicon::wanted(&page);
+        }
         self.tell(Note::Loaded { id, url: page.url.clone(), push });
         self.page = Some(page);
         self.stale = true;

@@ -219,6 +219,16 @@ impl Jar {
     }
 }
 
+/// Forget the cookies set since a time (all of them, from 0). Answers how many went.
+pub fn forget_since(from: i64) -> usize {
+    let mut jar = JAR.lock().unwrap();
+    jar.open();
+    let before = jar.cookies.len();
+    jar.cookies.retain(|c| c.created < from);
+    jar.save();
+    before - jar.cookies.len()
+}
+
 /// Write what is to be kept to disk now.
 pub fn flush() {
     if !PERSIST.load(Ordering::Relaxed) {

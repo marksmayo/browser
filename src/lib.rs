@@ -19,6 +19,7 @@ pub mod effects;
 pub mod entities;
 pub mod events;
 pub mod ext;
+pub mod favicon;
 pub mod font;
 pub mod frames;
 pub mod forms;

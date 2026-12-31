@@ -2448,6 +2448,11 @@ fn natives() -> Vec<(&'static str, NativeFn)> {
         let (format, back) = (str_arg(a, 3, ctx)?, ctx.truthy(a.get(4)));
         Ok(pack(&data, &format, back).map_or(NULL, |b| buffer(b, ctx)))
     }));
+    // __swish(json) -> json: what the browser's own pages about places ask of it; any other page gets "{}"
+    v.push(("__swish", |ctx, _, a| {
+        let ask = str_arg(a, 0, ctx)?;
+        Ok(s(&host(|h| crate::places::pages::ask(&h.base, &ask)), ctx))
+    }));
     // __storeGet() -> the JSON text this origin saved with localStorage; __storeSet(json)
     v.push(("__storeGet", |ctx, _, _| Ok(s(&host(|h| stored(&h.base)), ctx))));
     v.push(("__storeSet", |ctx, _, a| {

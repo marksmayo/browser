@@ -52,9 +52,10 @@ const KEYS: &str = "<table>\
 pub static START_PAGE: LazyLock<String> = LazyLock::new(|| {
     format!(
         "<!DOCTYPE html><title>New Tab</title>{LOOK}<div style='padding-top:9vh'><img src='{}' width=132 height=132 alt=''><h1>Swish</h1>\
-         <p class=by>A small, fast web browser, written from scratch in Rust.</p>{KEYS}\
+         <p class=by>A small, fast web browser, written from scratch in Rust.</p>{}{KEYS}\
          <p class=with><img src='{}' width=30 height=30 alt=''>Gliss, the engine<img src='{}' width=30 height=30 alt=''>Brio, the JavaScript engine to come</p></div>",
         src(SWISH),
+        crate::places::pages::NEW_TAB,
         src(GLISS),
         src(BRIO)
     )

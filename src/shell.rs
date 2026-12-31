@@ -2605,7 +2605,7 @@ mod tests {
         assert_eq!(app.address, second.as_str());
         assert_eq!(app.tabs[0].history, [first.clone(), second.clone()]);
         assert!(app.state().back && !app.state().forward);
-        assert!(crate::places::history_page().contains("b.html"), "where the user has been is remembered");
+        assert!(crate::places::with(|s| s.recent(9).iter().any(|p| p.0.ends_with("b.html"))), "where the user has been is remembered");
         // Back with the button of the toolbar, forward with the keys.
         point(&mut app, 26.0, 86.0);
         assert_eq!(app.hover, Hit::Back);
@@ -2678,7 +2678,7 @@ mod tests {
         // Clearing the history forgets where the user has been.
         app.switch_tab(1);
         key(&mut app, "Ctrl+Shift+Delete");
-        assert!(!crate::places::history_page().contains("b.html"));
+        assert!(crate::places::with(|s| s.recent(9).is_empty()));
         arrive(&mut app);
         assert_eq!(app.address, "about:history", "the page that lists it is read again");
     }

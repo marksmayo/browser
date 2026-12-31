@@ -2042,20 +2042,23 @@ fn places_are_remembered() {
         places::name(&at(address), title);
     }
     // The latest first, a visit over again counted once, the browser's own pages left out.
-    let page = places::history_page();
-    let order: Vec<usize> = ["gitlab.com", "github.com/y", "github.com/x", "example.org/a"].iter().map(|t| page.find(t).unwrap_or(usize::MAX)).collect();
-    assert!(order.windows(2).all(|w| w[0] < w[1]) && !page.contains("about:help") && page.matches("href=\"https://github.com/x\"").count() == 1, "{page}");
+    let (mut net, mut fonts) = (Net::default(), Fonts::new());
+    let mut shown = |address: &str, code: &str| {
+        let mut page = Page::load_live(&at(address), &mut net, &mut fonts, 800.0, 600.0);
+        page.ask(code, &mut net, &mut fonts)
+    };
+    let links = "Array.prototype.map.call(document.querySelectorAll('.p a'),function(a){return a.getAttribute('href')+' '+a.innerHTML}).join('|')";
+    assert_eq!(shown("about:history", links), "https://gitlab.com/ https://gitlab.com/|https://github.com/y Y|https://github.com/x X|https://www.example.org/a A");
     // What is typed is finished with the place gone to most that begins so.
     assert_eq!((places::complete("gi").as_deref(), places::complete("www.ex").as_deref(), places::complete("nowhere"), places::complete("g")), (Some("github.com"), Some("example.org"), None, None));
     // A mark is put on and taken off, and a title is shown as text.
     let here = at("https://github.com/y");
     assert!(!places::marked(&here) && places::mark(&here, "Y <b>") && places::marked(&here));
-    assert!(places::bookmarks_page().contains("href=\"https://github.com/y\">Y &lt;b><small>"), "{}", places::bookmarks_page());
-    assert!(!places::mark(&here, "Y") && !places::marked(&here) && places::bookmarks_page().contains("Nothing is marked"));
+    assert_eq!(shown("about:bookmarks", links), "https://github.com/y Y &lt;b&gt;");
+    assert!(!places::mark(&here, "Y") && !places::marked(&here) && shown("about:bookmarks", "document.querySelector('#list .none').textContent").starts_with("This folder is empty"));
     places::forget();
-    assert!(places::history_page().contains("Nowhere yet"));
+    assert!(shown("about:history", "document.getElementById('none').textContent").starts_with("Nowhere yet"));
     // The pages are there to go to.
-    let (mut net, mut fonts) = (Net::default(), Fonts::new());
     assert_eq!(Page::load_live(&at("about:history"), &mut net, &mut fonts, 800.0, 600.0).title, "History");
     assert_eq!(Page::load_live(&at("about:bookmarks"), &mut net, &mut fonts, 800.0, 600.0).title, "Bookmarks");
 }
