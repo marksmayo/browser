@@ -207,7 +207,12 @@ impl Vm {
             return Ok(o.elems.clone());
         }
         // `arguments` as it was made, but for what was written to its elements.
-        if o.class == Class::Arguments && !o.has(EXOTIC | SPARSE) && matches!(o.shape.find(a::LENGTH), Some((0, f)) if f & ACCESSOR == 0) && o.slot(0) == Value::int(o.elems.len() as i32) && !o.elems.contains(&EMPTY) {
+        if o.class == Class::Arguments
+            && !o.has(EXOTIC | SPARSE)
+            && (o.shape == self.realm.args_callee_shape || matches!(o.shape.find(a::LENGTH), Some((0, f)) if f & ACCESSOR == 0))
+            && o.slot(0) == Value::int(o.elems.len() as i32)
+            && !o.elems.contains(&EMPTY)
+        {
             return Ok(o.elems.clone());
         }
         let n = self.length_of(o)?;

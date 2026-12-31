@@ -883,7 +883,11 @@ impl Vm {
                     let l = list.to_obj()?;
                     let plain = match l.class {
                         Class::Array => !l.has(SPARSE) && l.elems.len() == l.len as usize,
-                        Class::Arguments => !l.has(EXOTIC | SPARSE) && matches!(l.shape.find(a::LENGTH), Some((0, f)) if f & ACCESSOR == 0) && l.slot(0) == Value::int(l.elems.len() as i32),
+                        Class::Arguments => {
+                            !l.has(EXOTIC | SPARSE)
+                                && (l.shape == self.realm.args_callee_shape || matches!(l.shape.find(a::LENGTH), Some((0, f)) if f & ACCESSOR == 0))
+                                && l.slot(0) == Value::int(l.elems.len() as i32)
+                        }
                         _ => false,
                     };
                     let m = l.elems.len();
