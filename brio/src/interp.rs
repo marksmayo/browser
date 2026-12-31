@@ -1742,8 +1742,20 @@ impl Vm {
                                 break 'op self.not_a_function(b, f, "constructor");
                             }
                             r!(b + 1) = EMPTY;
-                            if matches!(f.as_obj().data, Data::Func(_)) {
-                                if let Some(v) = t!(self.push_frame(regs.add(b as usize), n as usize, f, d, 0)) {
+                            if let Data::Func(c) = unsafe { &(*f.as_obj().0).data } {
+                                let at = unsafe { regs.add(b as usize) };
+                                unsafe { (*fp).ip = ip };
+                                if let Some(quick) = unsafe { self.quick_new(f.as_obj(), c, at, n as usize, d) } {
+                                    unsafe {
+                                        fp = fp.add(1);
+                                        regs = at.add(1);
+                                        body = quick;
+                                        ip = body.ops.as_ptr();
+                                        sites = (*body.sites.get()).as_mut_ptr();
+                                    }
+                                    continue;
+                                }
+                                if let Some(v) = t!(self.push_frame(at, n as usize, f, d, 0)) {
                                     r!(d) = v;
                                     continue;
                                 }

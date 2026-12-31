@@ -734,6 +734,43 @@ impl Vm {
         }
     }
 
+    /// Start `new f(..)` for a function that needs nothing special, and that made objects
+    /// before, so that the shape they start with is known: `this` is a new object of that shape.
+    /// Gives the code of the function, or nothing if `push_frame` has to see to it.
+    ///
+    /// # Safety
+    /// As for `quick_frame`.
+    #[inline(never)]
+    pub unsafe fn quick_new(&mut self, func: Gc<Obj>, c: &Closure, at: *mut Value, n: usize, ret: R) -> Option<&'static Body> {
+        unsafe {
+            let code: &'static Code = &*Rc::as_ptr(&c.code);
+            let body = code.body.get()?;
+            let regs = at.add(1);
+            let depth = self.frames.len();
+            if !body.quick || func.flags & DERIVED != 0 || !c.fields.is_undef() || depth >= DEPTH || regs.wrapping_add(body.nregs as usize + n) > self.limit {
+                return None;
+            }
+            // Its `prototype` is still the object that those it made inherit from?
+            let shape = c.made?;
+            let e = &self.found[(func.shape.0 as usize >> 4 ^ a::PROTOTYPE.0 as usize) % FOUND];
+            if e.shape != func.shape.0 || e.key != a::PROTOTYPE || e.epoch != self.epoch || !e.holder.is_null() || Some(func.slot(e.slot as usize)) != shape.proto.map(Value::obj) {
+                return None;
+            }
+            let this = self.core.heap.obj(Class::Object, shape, Data::None);
+            *regs = Value::obj(this);
+            for i in n..code.nparams as usize {
+                *regs.add(1 + i) = UNDEFINED;
+            }
+            let frame = Frame { func, code, body, ip: body.ops.as_ptr(), regs, env: c.env, new_target: Value::obj(func), realm: c.realm, ret, flags: NEW, args: None, coro: None };
+            self.frames.as_mut_ptr().add(depth).write(frame);
+            self.frames.set_len(depth + 1);
+            self.realm = c.realm;
+            self.top = regs.add(body.nregs as usize);
+            self.safepoint();
+            Some(body)
+        }
+    }
+
     /// The constructor of a class that has none written.
     fn default_ctor(&mut self, func: Gc<Obj>, args: Args, new_target: Value, this: Value) -> Res {
         if func.flags & DERIVED == 0 {
