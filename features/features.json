@@ -727,6 +727,17 @@
     },
     {
       "category": "Browser",
+      "event": "Menus, context menu and page zoom",
+      "ours": "silver",
+      "chrome": "gold",
+      "firefox": "gold",
+      "edge": "gold",
+      "safari": "gold",
+      "opera": "gold",
+      "note": "Swish: a menu bar worked by mouse or keyboard, a menu for the place under the other mouse button, zoom that lays the page out anew; no submenus, pages are not told of contextmenu, nothing for images or saving"
+    },
+    {
+      "category": "Browser",
       "event": "Keyboard shortcuts for tabs and navigation",
       "ours": "gold",
       "chrome": "gold",
