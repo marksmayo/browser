@@ -1,9 +1,25 @@
 //! Arena-backed DOM tree.
 
 use crate::map::HashMap;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 pub type NodeId = usize;
+
+/// How often a tree or an element's attributes have changed, in any document: what was found by a
+/// search is kept for as long as this stands still.
+static CHANGES: AtomicU64 = AtomicU64::new(1);
+
+/// To be said by whatever changes a tree or an element's attributes without going through `Dom`'s
+/// own ways of doing so.
+pub fn changed() {
+    CHANGES.fetch_add(1, Ordering::Relaxed);
+}
+
+/// What elements with a name of their own are found by: whether also by the `name` of those that
+/// the window names, and the name.
+type Found = HashMap<(NodeId, bool), HashMap<Box<str>, Option<NodeId>>>;
 
 #[derive(Debug)]
 pub enum NodeData {
@@ -34,6 +50,7 @@ impl Element {
     }
     /// Recompute the cached id/class lists from the attribute list.
     pub fn refresh(&mut self) {
+        changed();
         self.id = self.attr("id").map(|s| s.to_string());
         self.classes = self
             .attr("class")
@@ -95,24 +112,89 @@ pub struct Dom {
     pub frames: HashMap<NodeId, NodeId>,
     /// The addresses of those documents, where they have one of their own.
     pub addresses: HashMap<NodeId, url::Url>,
+    /// What was found by id or name since the last change, and the count of changes it was found at.
+    found: RefCell<(u64, Found)>,
+    /// The parent and the place in it of the node last arrived at by `beside`: only where to look first.
+    place: Cell<(NodeId, usize)>,
 }
 
 impl Dom {
     pub const ROOT: NodeId = 0;
 
     pub fn new() -> Dom {
-        Dom { nodes: vec![Node { parent: None, children: Vec::new(), data: NodeData::Document }], quirks: false, sheets: HashMap::default(), values: HashMap::default(), custom_errors: HashMap::default(), internals: HashMap::default(), states: HashMap::default(), ui: Ui::default(), animations: HashMap::default(), scripts: HashMap::default(), shadows: Default::default(), frames: HashMap::default(), addresses: HashMap::default() }
+        Dom { nodes: vec![Node { parent: None, children: Vec::new(), data: NodeData::Document }], quirks: false, sheets: HashMap::default(), values: HashMap::default(), custom_errors: HashMap::default(), internals: HashMap::default(), states: HashMap::default(), ui: Ui::default(), animations: HashMap::default(), scripts: HashMap::default(), shadows: Default::default(), frames: HashMap::default(), addresses: HashMap::default(), found: Default::default(), place: Default::default() }
+    }
+    /// The first element under `root`, in tree order, whose id is `key`; with `named`, or which the
+    /// window names by its `name` (HTML, 7.2.2.3: frames, forms, images, embeds and objects).
+    ///
+    /// Scripts ask this over and over (`getElementById`, an element named as a variable, and every
+    /// name the window does not have), so the answer is kept until something changes.
+    pub fn by_name(&self, root: NodeId, key: &str, named: bool) -> Option<NodeId> {
+        if key.is_empty() {
+            return None;
+        }
+        let now = CHANGES.load(Ordering::Relaxed);
+        let mut found = self.found.borrow_mut();
+        if found.0 != now {
+            *found = (now, Found::default());
+        }
+        let of_root = found.1.entry((root, named)).or_default();
+        if let Some(&n) = of_root.get(key) {
+            return n;
+        }
+        let mut hit = None;
+        let mut stack: Vec<NodeId> = self.nodes[root].children.iter().rev().copied().collect();
+        while let Some(n) = stack.pop() {
+            if let NodeData::Element(e) = &self.nodes[n].data {
+                let is = e.id.as_deref() == Some(key)
+                    || (named && e.ns.is_none() && matches!(e.tag.as_str(), "iframe" | "form" | "img" | "embed" | "object") && e.attr("name") == Some(key));
+                if is {
+                    hit = Some(n);
+                    break;
+                }
+            }
+            stack.extend(self.nodes[n].children.iter().rev().copied());
+        }
+        // A page that asks for name after name that nothing has is not let fill the memory with them.
+        if of_root.len() >= 4096 {
+            of_root.clear();
+        }
+        of_root.insert(key.into(), hit);
+        hit
+    }
+    /// The node before or after `id` among its parent's children; with `elements`, the nearest that is an element.
+    ///
+    /// Scripts walk long lists by this, so where the last step arrived is remembered, and the next
+    /// does not search the list for the place it is at.
+    pub fn beside(&self, id: NodeId, back: bool, elements: bool) -> Option<NodeId> {
+        let parent = self.nodes[id].parent?;
+        let kids = &self.nodes[parent].children;
+        let (of, i) = self.place.get();
+        let at = if of == parent && kids.get(i) == Some(&id) { i } else { kids.iter().position(|&k| k == id)? };
+        let fits = |i: &usize| !elements || self.element(kids[*i]).is_some();
+        let to = if back { (0..at).rev().find(fits) } else { (at + 1..kids.len()).find(fits) };
+        self.place.set((parent, to.unwrap_or(at)));
+        to.map(|i| kids[i])
+    }
+    /// The first or last child of `id`; with `elements`, of those that are elements.
+    pub fn end(&self, id: NodeId, last: bool, elements: bool) -> Option<NodeId> {
+        let kids = &self.nodes[id].children;
+        let fits = |k: &&NodeId| !elements || self.element(**k).is_some();
+        if last { kids.iter().rev().find(fits).copied() } else { kids.iter().find(fits).copied() }
     }
     pub fn create(&mut self, data: NodeData) -> NodeId {
+        changed();
         self.nodes.push(Node { parent: None, children: Vec::new(), data });
         self.nodes.len() - 1
     }
     pub fn append(&mut self, parent: NodeId, child: NodeId) {
+        changed();
         self.nodes[child].parent = Some(parent);
         self.nodes[parent].children.push(child);
     }
     /// Insert `child` into `parent` just before `before` (or at the end if `before` is not a child).
     pub fn insert_before(&mut self, parent: NodeId, child: NodeId, before: NodeId) {
+        changed();
         self.nodes[child].parent = Some(parent);
         let kids = &mut self.nodes[parent].children;
         let at = kids.iter().position(|&c| c == before).unwrap_or(kids.len());
@@ -120,6 +202,7 @@ impl Dom {
     }
     /// Take a node out of its parent.
     pub fn detach(&mut self, child: NodeId) {
+        changed();
         if let Some(p) = self.nodes[child].parent.take() {
             self.nodes[p].children.retain(|&c| c != child);
         }

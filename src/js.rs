@@ -810,6 +810,7 @@ fn ids(v: Vec<NodeId>, ctx: &mut Vm) -> Value {
 }
 
 fn detach(dom: &mut Dom, child: NodeId) {
+    crate::dom::changed();
     if let Some(p) = dom.nodes[child].parent.take() {
         dom.nodes[p].children.retain(|&c| c != child);
     }
@@ -1309,6 +1310,16 @@ fn natives() -> Vec<(&'static str, NativeFn)> {
         Ok(UNDEFINED)
     }));
     v.push(("__parent", |_, _, a| Ok(opt_id(id_arg(a, 0).and_then(|n| host(|h| h.dom.nodes[n].parent))))));
+    // The node before (a true second argument) or after a node, and the first or last (likewise) in
+    // one; a true third argument looks at elements only.
+    v.push(("__beside", |ctx, _, a| {
+        let (back, elements) = (ctx.truthy(a.get(1)), ctx.truthy(a.get(2)));
+        Ok(opt_id(id_arg(a, 0).and_then(|n| host(|h| h.dom.beside(n, back, elements)))))
+    }));
+    v.push(("__end", |ctx, _, a| {
+        let (last, elements) = (ctx.truthy(a.get(1)), ctx.truthy(a.get(2)));
+        Ok(opt_id(id_arg(a, 0).and_then(|n| host(|h| h.dom.end(n, last, elements)))))
+    }));
     v.push(("__children", |ctx, _, a| {
         // A true second argument keeps only the element children.
         let only_elements = ctx.truthy(a.get(1));
@@ -1431,6 +1442,7 @@ fn natives() -> Vec<(&'static str, NativeFn)> {
             let at = before.and_then(|b| kids.iter().position(|&k| k == b)).unwrap_or(kids.len());
             kids.insert(at, c);
             h.dom.nodes[c].parent = Some(p);
+            crate::dom::changed();
             h.note("insert", c, "");
             if h.tree_changed(c) {
                 h.has_seen(h.dom.up(c).unwrap_or(c));
@@ -1491,6 +1503,13 @@ fn natives() -> Vec<(&'static str, NativeFn)> {
         }))
     }));
     // __query(root, selector, firstOnly) -> ids, or null for an invalid selector
+    // The first element under a node with this id, or (with a true third argument) named so in the
+    // way that makes an element a variable of the window.
+    v.push(("__byId", |ctx, _, a| {
+        let key = str_arg(a, 1, ctx)?;
+        let named = ctx.truthy(a.get(2));
+        Ok(opt_id(id_arg(a, 0).and_then(|root| host(|h| h.dom.by_name(root, &key, named)))))
+    }));
     v.push(("__query", |ctx, _, a| {
         let sel = str_arg(a, 1, ctx)?;
         let first = ctx.truthy(a.get(2));
@@ -3076,6 +3095,31 @@ mod tests {
         assert_eq!(p.ask("new DOMParser().parseFromString('<a><b></a>', 'application/xml').getElementsByTagName('parsererror').length"), "1");
         assert_eq!(p.ask("new DOMParser().parseFromString('<svg xmlns=\"http://www.w3.org/2000/svg\"/>', 'image/svg+xml').documentElement.namespaceURI"), r#""http://www.w3.org/2000/svg""#);
         assert!(p.ask("new DOMParser().parseFromString('<p>', 'text/plain')").starts_with("threw TypeError"));
+    }
+
+    #[test]
+    fn an_element_is_a_variable_by_its_id_for_as_long_as_it_has_one() {
+        // HTML, 7.2.2.3 "Named access on the Window object". The names in the document are gathered
+        // once and again when it changes, so what is named or unnamed after being asked for must show.
+        let mut p = page("<div id=first></div><form name=sign></form>");
+        assert_eq!(p.ask("[typeof first, first === document.getElementById('first'), sign.localName, typeof later, 'later' in window, window.later === undefined]"), r#"["object",true,"form","undefined",false,true]"#);
+        assert_eq!(p.ask("(document.body.appendChild(document.createElement('p')).id = 'later', [typeof later, later.localName, 'later' in window])"), r#"["object","p",true]"#);
+        assert_eq!(p.ask("(later.removeAttribute('id'), first.setAttribute('id', 'other'), [typeof later, typeof first, typeof other])"), r#"["undefined","undefined","object"]"#);
+        assert_eq!(p.ask("(document.body.insertAdjacentHTML('beforeend', '<img name=pic><b id=made></b>'), [pic.localName, made.localName])"), r#"["img","b"]"#);
+        assert_eq!(p.ask("(made.remove(), other.innerHTML = '<i id=inner></i>', [typeof made, inner.localName])"), r#"["undefined","i"]"#);
+        // A variable of the page's own comes before an element of that name.
+        assert_eq!(p.ask("(globalThis.other = 5, other)"), "5");
+    }
+
+    #[test]
+    fn a_list_is_walked_by_its_siblings_while_it_changes() {
+        // The place arrived at is remembered between steps: it must not be believed once the list is another.
+        let mut p = page("<ul id=l><li>0</li> <li>1</li><!--c--><li>2</li>x<li>3</li></ul><p id=lone></p>");
+        assert_eq!(p.ask("(() => { let s = ''; for (let n = l.firstChild; n; n = n.nextSibling) s += n.nodeType; return s; })()"), r#""1318131""#);
+        assert_eq!(p.ask("(() => { let s = ''; for (let n = l.lastElementChild; n; n = n.previousElementSibling) s += n.textContent; return s; })()"), r#""3210""#);
+        assert_eq!(p.ask("(() => { let s = ''; for (let n = l.firstElementChild; n;) { const next = n.nextElementSibling; if (n.textContent === '1') n.remove(); else s += n.textContent; n = next; } return s; })()"), r#""023""#);
+        assert_eq!(p.ask("(() => { const a = l.firstElementChild, b = a.nextElementSibling; l.insertBefore(document.createElement('b'), a); return [b.previousElementSibling === a, a.previousSibling.localName, a.nextElementSibling === b]; })()"), r#"[true,"b",true]"#);
+        assert_eq!(p.ask("[lone.firstChild, lone.lastElementChild, l.nextSibling === lone, document.createElement('i').nextSibling]"), "[null,null,true,null]");
     }
 
     #[test]

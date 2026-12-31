@@ -473,6 +473,7 @@ impl<'a> Parser<'a> {
                 self.dom.nodes[c].parent = Some(clone);
                 self.dom.nodes[clone].children.push(c);
             }
+            crate::dom::changed();
             self.dom.append(furthest, clone);
             if let Some(a) = self.afe.iter().position(|&e| e == Some(fe)) {
                 self.afe.remove(a);

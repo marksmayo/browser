@@ -4,7 +4,7 @@
   const native = new Set(Object.getOwnPropertyNames(g));
   const N = {};
   for (const k of ['type', 'name', 'parent', 'children', 'data', 'setData', 'text', 'getAttr', 'setAttr', 'removeAttr', 'attrNames',
-    'intact', 'formValue', 'states', 'create', 'insert', 'remove', 'clone', 'parse', 'serialize', 'query', 'matches', 'log', 'now', 'env', 'resolve', 'fetch', 'computed', 'loadDoc', 'checked', 'setChecked', 'doctype', 'ns', 'parseDoc', 'setSheet', 'navigate', 'keep', 'scrollTo', 'extGet', 'extSet', 'value', 'setValue', 'resetValue', 'validity', 'custom', 'setCustom', 'rect', 'urlParse', 'random', 'digest', 'storeGet', 'storeSet', 'setUrl', 'historyGo', 'media', 'cssSupports', 'cssExpand', 'activation', 'submit', 'focus', 'selection', 'setSelection', 'selected', 'select', 'animate', 'send', 'arrived', 'busy', 'csp', 'cspTake', 'image', 'settleImages', 'module', 'socket', 'listen', 'say', 'cookies', 'setCookie', 'cv', 'cvs', 'cvDraw', 'cvPattern', 'cvRead', 'cvWrite', 'cvEncode', 'cvDecode', 'world', 'runIn', 'dropDoc', 'importMap', 'attachShadow', 'shadow', 'host', 'up', 'top', 'tpl', 'assigned', 'slotOf', 'allUnder', 'adopt', 'shadowed', 'textRects', 'utf8', 'fromUtf8', 'bytes', 'byteString', 'base64', 'unbase64', 'holds', 'pack', 'worker', 'tellWorker', 'endWorker', 'workerPost', 'workerError', 'workerClose', 'portPair', 'portHere', 'portLeaves', 'portSay', 'blobPut', 'blobGet', 'blobDrop', 'jobs', 'rest', 'dbOrigin', 'dbLock', 'dbClose', 'dbVersion', 'dbOthers', 'dbConnect', 'dbDestroy', 'dbList', 'dbSchema', 'dbBegin', 'dbReady', 'dbEnd', 'dbChange', 'dbNext', 'dbBump', 'dbPut', 'dbEntry', 'dbDelete', 'dbCount', 'dbWalk', 'farOpen', 'farClose', 'farGo', 'farPost', 'farNews', 'farUp']) {
+    'intact', 'formValue', 'states', 'create', 'insert', 'remove', 'clone', 'parse', 'serialize', 'query', 'byId', 'beside', 'end', 'matches', 'log', 'now', 'env', 'resolve', 'fetch', 'computed', 'loadDoc', 'checked', 'setChecked', 'doctype', 'ns', 'parseDoc', 'setSheet', 'navigate', 'keep', 'scrollTo', 'extGet', 'extSet', 'value', 'setValue', 'resetValue', 'validity', 'custom', 'setCustom', 'rect', 'urlParse', 'random', 'digest', 'storeGet', 'storeSet', 'setUrl', 'historyGo', 'media', 'cssSupports', 'cssExpand', 'activation', 'submit', 'focus', 'selection', 'setSelection', 'selected', 'select', 'animate', 'send', 'arrived', 'busy', 'csp', 'cspTake', 'image', 'settleImages', 'module', 'socket', 'listen', 'say', 'cookies', 'setCookie', 'cv', 'cvs', 'cvDraw', 'cvPattern', 'cvRead', 'cvWrite', 'cvEncode', 'cvDecode', 'world', 'runIn', 'dropDoc', 'importMap', 'attachShadow', 'shadow', 'host', 'up', 'top', 'tpl', 'assigned', 'slotOf', 'allUnder', 'adopt', 'shadowed', 'textRects', 'utf8', 'fromUtf8', 'bytes', 'byteString', 'base64', 'unbase64', 'holds', 'pack', 'worker', 'tellWorker', 'endWorker', 'workerPost', 'workerError', 'workerClose', 'portPair', 'portHere', 'portLeaves', 'portSay', 'blobPut', 'blobGet', 'blobDrop', 'jobs', 'rest', 'dbOrigin', 'dbLock', 'dbClose', 'dbVersion', 'dbOthers', 'dbConnect', 'dbDestroy', 'dbList', 'dbSchema', 'dbBegin', 'dbReady', 'dbEnd', 'dbChange', 'dbNext', 'dbBump', 'dbPut', 'dbEntry', 'dbDelete', 'dbCount', 'dbWalk', 'farOpen', 'farClose', 'farGo', 'farPost', 'farNews', 'farUp']) {
     N[k] = g['__' + k];
     try { delete g['__' + k]; } catch (e) { /* stays as a harmless global */ }
   }
@@ -798,10 +798,10 @@
       if (!this._childNodes) def(this, '_childNodes', live(() => N.children(this[ID]), NodeList.prototype, undefined, true));
       return this._childNodes;
     }
-    get firstChild() { const c = N.children(this[ID]); return c.length ? wrap(c[0]) : null; }
-    get lastChild() { const c = N.children(this[ID]); return c.length ? wrap(c[c.length - 1]) : null; }
-    get previousSibling() { const s = siblings(this), i = s.indexOf(this[ID]); return i > 0 ? wrap(s[i - 1]) : null; }
-    get nextSibling() { const s = siblings(this), i = s.indexOf(this[ID]); return i >= 0 && i + 1 < s.length ? wrap(s[i + 1]) : null; }
+    get firstChild() { return wrap(N.end(this[ID], false, false)); }
+    get lastChild() { return wrap(N.end(this[ID], true, false)); }
+    get previousSibling() { return wrap(N.beside(this[ID], true, false)); }
+    get nextSibling() { return wrap(N.beside(this[ID], false, false)); }
     get ownerDocument() {
       if (typeOf(this) === 9) return null;
       const r = N.top(this[ID]);
@@ -894,8 +894,8 @@
       if (!this._children) def(this, '_children', live(() => N.children(this[ID], true), HTMLCollection.prototype, byName, true));
       return this._children;
     },
-    firstElementChild() { const c = N.children(this[ID], true); return c.length ? wrap(c[0]) : null; },
-    lastElementChild() { const c = N.children(this[ID], true); return c.length ? wrap(c[c.length - 1]) : null; },
+    firstElementChild() { return wrap(N.end(this[ID], false, true)); },
+    lastElementChild() { return wrap(N.end(this[ID], true, true)); },
     childElementCount() { return N.children(this[ID], true).length; },
   };
   const ParentMethods = {
@@ -933,8 +933,8 @@
     replaceWith(...items) { const p = this.parentNode; if (p) { const next = this.nextSibling; remove(this); insert(p, toFragment(items), next); } },
   };
   const SiblingGetters = {
-    previousElementSibling() { const s = siblings(this); for (let i = s.indexOf(this[ID]) - 1; i >= 0; i--) if (N.type(s[i]) === 1) return wrap(s[i]); return null; },
-    nextElementSibling() { const s = siblings(this); const at = s.indexOf(this[ID]); if (at < 0) return null; for (let i = at + 1; i < s.length; i++) if (N.type(s[i]) === 1) return wrap(s[i]); return null; },
+    previousElementSibling() { return wrap(N.beside(this[ID], true, true)); },
+    nextElementSibling() { return wrap(N.beside(this[ID], false, true)); },
   };
   function mixin(cls, getters, methods) {
     for (const k in getters || {}) Object.defineProperty(cls.prototype, k, { get: getters[k], configurable: true, enumerable: true });
@@ -998,7 +998,7 @@
   mixin(DocumentType, null, ChildMethods);
   function assignedSlot(n) { const s = N.shadowed() ? N.slotOf(n[ID]) : null; return s !== null && N.shadow(N.host(treeRoot(s)))[1] ? wrap(s) : null; }
   class DocumentFragment extends Node {
-    getElementById(id) { return this.querySelector('[id="' + String(id).replace(/["\\]/g, '\\$&') + '"]'); }
+    getElementById(id) { const n = N.byId(this[ID], String(id), false); return n === null ? null : wrap(n); }
   }
   mixin(DocumentFragment, ParentNode, ParentMethods);
   // Hit testing by geometry: the deepest boxes containing the point, innermost first.
@@ -2254,7 +2254,7 @@
   }
   class SVGGraphicsElement extends SVGElement {}
   class SVGSVGElement extends SVGGraphicsElement {
-    getElementById(id) { const r = N.query(this[ID], '[id="' + String(id).replace(/["\\]/g, '\\$&') + '"]', true); return r && r.length ? wrap(r[0]) : null; }
+    getElementById(id) { return wrap(N.byId(this[ID], String(id), false)); }
   }
   class SVGGeometryElement extends SVGGraphicsElement {}
   class SVGTextContentElement extends SVGGraphicsElement {
@@ -3005,7 +3005,7 @@
       if (!isNode(root)) throw new TypeError('root is not a Node');
       return new TreeWalker(root, show === undefined ? 0xFFFFFFFF : show, filter || null);
     }
-    getElementById(id) { const r = N.query(this[ID], '[id="' + String(id).replace(/["\\]/g, '\\$&') + '"]', true); return r && r.length ? wrap(r[0]) : null; }
+    getElementById(id) { return wrap(N.byId(this[ID], String(id), false)); }
     getElementsByName(name) { name = String(name); return live(() => nodes(N.query(this[ID], '*', false)).filter((e) => e.getAttribute('name') === name), NodeList.prototype); }
     importNode(n, deep) {
       const c = n.cloneNode(deep);
@@ -5742,12 +5742,13 @@
   for (const k of Object.getOwnPropertyNames(g)) if (!k.startsWith('__')) platform.push([k, Object.getOwnPropertyDescriptor(g, k)]);
   // Elements can be named as if they were variables: by id, or some by name. That is looked at last.
   function nameWindow(view, doc) {
+    // Most names asked for are of nothing at all (`typeof feature`, the handler of an event passing by):
+    // the native side keeps what it found, and did not find, until the document changes.
     const find = (k) => {
       if (typeof k !== 'string' || k === '' || k.startsWith('__')) return undefined;
-      const q = k.replace(/["\\\n]/g, '\\$&');
-      const r = N.query(doc[ID], '[id="' + q + '"], iframe[name="' + q + '"], form[name="' + q + '"], img[name="' + q + '"], embed[name="' + q + '"], object[name="' + q + '"]', true);
-      if (!r || !r.length) return undefined;
-      const el = wrap(r[0]);
+      const r = N.byId(doc[ID], k, true);
+      if (r === null) return undefined;
+      const el = wrap(r);
       return el.localName === 'iframe' && el.getAttribute('name') === k ? el.contentWindow : el;
     };
     const base = Object.getPrototypeOf(view);

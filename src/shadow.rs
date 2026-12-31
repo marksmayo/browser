@@ -200,6 +200,7 @@ impl Dom {
                 self.nodes[k].parent = Some(into);
             }
             self.nodes[into].children = kids;
+            crate::dom::changed();
         }
     }
 }
