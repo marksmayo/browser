@@ -215,6 +215,7 @@ fn run() {
             *js::EVAL.lock().unwrap() = Some(v);
         } else if let Some(v) = value("--wait") {
             wait = v.parse::<f64>().ok().filter(|s| *s > 0.0);
+            js::PATIENCE.fetch_max(wait.unwrap_or(0.0) as u64, std::sync::atomic::Ordering::Relaxed);
         } else if a == "--private" || a == "--incognito" {
             ext::PRIVATE.store(true, std::sync::atomic::Ordering::Relaxed);
         } else if a == "--reader" {

@@ -533,8 +533,9 @@ struct Kept {
     sizes: HashMap<NodeId, (f32, f32)>,
 }
 
-/// How many seconds a script may run without a pause.
-const PATIENCE: u64 = 60;
+/// How many seconds a script may run without a pause. Someone who asked for a page to be kept
+/// running for longer (`--wait`) is as patient as that.
+pub static PATIENCE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(60);
 
 pub struct Js {
     ctx: Vm,
@@ -1743,6 +1744,8 @@ fn natives() -> Vec<(&'static str, NativeFn)> {
             let url = if rel.trim().is_empty() { None } else { frame.map_or_else(|| h.base.clone(), |f| h.base_of(f)).join(rel.trim()).ok().filter(|u| u.scheme() != "about") };
             // The documents of other origins are not for this page to see.
             let url = url.filter(|u| !matches!(u.scheme(), "http" | "https") || u.origin() == h.base.origin());
+            // Nor those the page's policy keeps out of its frames.
+            let url = url.filter(|u| frame.is_none() || crate::csp::frame(u));
             if let Some(r) = url.and_then(|u| h.net().fetch(&u).ok()) {
                 h.dom.addresses.insert(doc, r.url.clone());
                 let ty = r.content_type.to_ascii_lowercase();
@@ -1864,7 +1867,7 @@ fn natives() -> Vec<(&'static str, NativeFn)> {
         let (at, module, name) = (str_arg(a, 0, ctx)?, ctx.truthy(a.get(1)), str_arg(a, 2, ctx)?);
         let page = host(|h| h.net().page.clone().or_else(|| Some(h.base.clone())));
         Ok(match Url::parse(&at) {
-            Ok(url) if crate::workers::allowed(&url, page.as_ref()) => Value::from(crate::loads::worker(crate::workers::Order { url, module, name, page })),
+            Ok(url) if crate::workers::allowed(&url, page.as_ref()) && crate::csp::allows(crate::csp::Kind::Worker, &url) => Value::from(crate::loads::worker(crate::workers::Order { url, module, name, page })),
             _ => Value::from(0),
         })
     }));
@@ -2299,7 +2302,7 @@ impl Js {
         // A page that never stops looping must not hang the browser.
         let begun = Rc::new(Cell::new(Instant::now()));
         let since = begun.clone();
-        ctx.interrupt = Some(Box::new(move || since.get().elapsed().as_secs() < PATIENCE));
+        ctx.interrupt = Some(Box::new(move || since.get().elapsed().as_secs() < PATIENCE.load(std::sync::atomic::Ordering::Relaxed)));
         let global = ctx.realm.global;
         let profile = std::env::var_os("BROWSER_TRACE").is_some();
         for (name, f) in natives() {

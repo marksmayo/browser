@@ -192,7 +192,7 @@ pub fn ensure(fonts: &mut Fonts, net: &mut Net, sheets: &[Rc<Stylesheet>], style
             true
         });
         let mut got: Vec<(String, Option<Vec<u8>>)> = Vec::new();
-        let (web, near): (Vec<_>, Vec<_>) = remote.into_iter().map(|(_, u)| u).partition(|u| matches!(u.scheme(), "http" | "https"));
+        let (web, near): (Vec<_>, Vec<_>) = remote.into_iter().map(|(_, u)| u).filter(|u| u.scheme() == "data" && !crate::csp::any() || crate::csp::font(u)).partition(|u| matches!(u.scheme(), "http" | "https"));
         for u in near {
             got.push((u.to_string(), net.fetch(&u).ok().and_then(|r| unpack(r.bytes))));
         }

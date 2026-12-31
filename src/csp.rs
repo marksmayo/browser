@@ -189,6 +189,16 @@ pub fn image(url: &Url) -> bool {
     once((2, url.as_str(), None), || allows(Kind::Img, url))
 }
 
+/// May a font be fetched from this address?
+pub fn font(url: &Url) -> bool {
+    once((3, url.as_str(), None), || allows(Kind::Font, url))
+}
+
+/// May a document from this address be shown in a frame?
+pub fn frame(url: &Url) -> bool {
+    once((4, url.as_str(), None), || allows(Kind::Frame, url))
+}
+
 /// The policies that `<meta>` elements of a document state.
 pub fn read_metas(dom: &crate::dom::Dom) {
     for n in dom.descendants(crate::dom::Dom::ROOT) {
