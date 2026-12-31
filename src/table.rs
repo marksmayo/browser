@@ -824,10 +824,16 @@ impl Lay<'_> {
                 *cell = again;
             } else if extra > 0.0 {
                 cell.h += extra;
+            }
+            // What is in the cell is placed in the room it leaves, as vertical-align says.
+            let top = cell.y + cell.b[0] + cell.p[0];
+            let bottom = cell.children.iter().filter(|k| !k.style.is_abs()).map(|k| k.y + k.h + k.b[0] + k.b[2] + k.p[0] + k.p[2] + k.m[2]).chain(cell.lines.iter().map(|l| l.y + l.h)).fold(top, f32::max);
+            let spare = cell.h - (bottom - top);
+            if spare > 0.5 {
                 match (cell.style.vertical_align, lines[k]) {
-                    (VAlignC::Middle, _) => lower(cell, extra / 2.0),
-                    (VAlignC::Bottom, _) => lower(cell, extra),
-                    (_, Some(line)) => lower(cell, (rows[c.at[1]].above - line).clamp(0.0, extra)),
+                    (VAlignC::Middle, _) => lower(cell, spare / 2.0),
+                    (VAlignC::Bottom, _) => lower(cell, spare),
+                    (_, Some(line)) => lower(cell, (rows[c.at[1]].above - line).clamp(0.0, spare)),
                     _ => {}
                 }
             }

@@ -4221,7 +4221,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "a cell with a height of its own keeps its content at the top: see the report"]
     fn cells_with_a_height_centre_what_is_in_them() {
         // CSS 2.2, 17.5.3: the content of a cell is placed in it by vertical-align, whose value for cells is middle unless set.
         let inner = |va: &str| shot(&format!("<table style='border-spacing:0'><tr><td style='padding:0;height:100px;{va}'><div style='width:10px;height:20px;background:#f00'></div></td></tr></table>")).bounds(RED).unwrap().1;
