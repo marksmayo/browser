@@ -192,6 +192,8 @@ impl Cache {
     fn wipe(&self) {
         if let Some(d) = &self.dir {
             let _ = std::fs::remove_dir_all(d);
+            // The folder of the origin goes with its last cache.
+            let _ = d.parent().map(std::fs::remove_dir);
         }
     }
 

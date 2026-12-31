@@ -30,7 +30,7 @@
     if (!list) return;
     for (const v of JSON.parse(list)) {
       try {
-        dispatch(v.doc ? wrap(v.doc) : document, new SecurityPolicyViolationEvent('securitypolicyviolation', { bubbles: true, composed: true, documentURI: document.URL, referrer: document.referrer, blockedURI: v.blocked,
+        dispatch(v.doc ? wrap(v.doc) : document || g, new SecurityPolicyViolationEvent('securitypolicyviolation', { bubbles: true, composed: true, documentURI: document ? document.URL : g.location.href, referrer: document ? document.referrer : '', blockedURI: v.blocked,
           violatedDirective: v.effective, effectiveDirective: v.effective, originalPolicy: v.policy, disposition: v.enforced ? 'enforce' : 'report', statusCode: 200, lineNumber: v.line }));
       } catch (e) { report(e); }
     }
@@ -2786,6 +2786,8 @@
       fetch: (input, init) => asking(doc, () => g.fetch(typeof input === 'string' || input instanceof URL ? at(input) : input, init)),
       XMLHttpRequest: class XMLHttpRequest extends g.XMLHttpRequest { open(method, url, ...rest) { super.open(method, at(url), ...rest); } send(body) { return asking(doc, () => super.send(body)); } },
       Request: class Request extends g.Request { constructor(input, init) { super(typeof input === 'string' || input instanceof URL ? at(input) : input, init); } },
+      // A worker made in a frame is of the frame: of its address, its policy and its service worker.
+      Worker: g.Worker && class Worker extends g.Worker { constructor(address, opts) { if (!arguments.length) super(); else super(at(address), opts, { ownerDocument: doc }); } },
       Image: function Image(w, h) { const i = doc.createElement('img'); if (w !== undefined) i.width = w; if (h !== undefined) i.height = h; return i; },
       onload: null, onmessage: null, onhashchange: null, onpopstate: null, onerror: null, onresize: null,
     };
@@ -3719,6 +3721,7 @@
     return out;
   }
   const bytesOf = (v) => {
+    if ((ArrayBuffer.isView(v) ? v.buffer : v).detached) return new Uint8Array(0);
     if (v instanceof ArrayBuffer) return new Uint8Array(v);
     if (ArrayBuffer.isView(v)) return new Uint8Array(v.buffer, v.byteOffset, v.byteLength);
     throw new TypeError('not an ArrayBuffer or a view of one');
@@ -4033,6 +4036,7 @@
       const from = input instanceof Request ? input : null;
       const parts = N.urlParse(from ? from.url : String(input), N.env('url'));
       if (parts === null) throw new TypeError('Invalid URL: ' + input);
+      if (!from && /^[a-z]+:\/\/[^/?#]*@/i.test(parts[0])) throw new TypeError('an address with a name or password in it cannot be asked for');
       def(this, '_url', parts[0]);
       const method = String(init.method || (from ? from.method : 'GET')).toUpperCase();
       if (!/^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/.test(method) || /^(CONNECT|TRACE|TRACK)$/.test(method)) throw new TypeError('method not allowed: ' + method);
@@ -4106,7 +4110,7 @@
   const STATUS_TEXT = { 200: 'OK', 201: 'Created', 202: 'Accepted', 204: 'No Content', 206: 'Partial Content', 301: 'Moved Permanently', 302: 'Found', 304: 'Not Modified', 400: 'Bad Request', 401: 'Unauthorized', 403: 'Forbidden', 404: 'Not Found', 405: 'Method Not Allowed', 410: 'Gone', 429: 'Too Many Requests', 500: 'Internal Server Error', 502: 'Bad Gateway', 503: 'Service Unavailable' };
   // Carry out a request. Answers null on a network error, else { status, type, bytes, url, headers }.
   // `how` says what it is for and what else there is to say of it, in words (see js.rs).
-  const askingFor = () => (cspFrom && cspFrom.ownerDocument && frameDocs.has(cspFrom.ownerDocument[ID]) ? cspFrom.ownerDocument[ID] : 0);
+  const askingFor = (from = cspFrom) => (from && from.ownerDocument && frameDocs.has(from.ownerDocument[ID]) ? from.ownerDocument[ID] : 0);
   function transfer(url, method, headers, body, mode, credentials, how) {
     const blob = blobAt(url);
     if (blob) return method === 'GET' ? { status: 200, type: blob.type, bytes: blob._bytes, url, headers: [['content-type', blob.type], ['content-length', String(blob.size)]] } : null;
@@ -4166,8 +4170,8 @@
     }
     const empty = !r.bytes.length && [204, 205, 304].includes(r.status);
     def(res, '_body', empty ? null : r.bytes); def(res, '_status', r.status); def(res, '_statusText', r.serviced ? r.statusText || '' : STATUS_TEXT[r.status] || ''); def(res, '_headers', new Headers(r.headers)._lock());
-    const url = r.serviced ? r.from || '' : bare(r.url);
-    def(res, '_url', url); def(res, '_type', r.kind || (N.urlParse(r.url)[9] === N.urlParse(N.env('url'))[9] || /^(data|blob):/.test(r.url) ? 'basic' : 'cors')); def(res, '_redirected', r.serviced ? r.redirected : url !== bare(asked));
+    const url = bare(r.serviced && r.from || r.url);
+    def(res, '_url', url); def(res, '_type', r.kind || (N.urlParse(r.url)[9] === N.urlParse(N.env('url'))[9] || /^(data|blob):/.test(r.url) ? 'basic' : 'cors')); def(res, '_redirected', r.redirected || (!r.from && url !== bare(asked)));
     return res;
   }
   // ---------------------------------------------------------------- storage
@@ -4355,7 +4359,7 @@
         if (this._timer) { clearTimer(this._timer); this._timer = 0; }
         if (r === null) { this._state(4); def(this, '_sent', false); this._fire('error'); this._fire('loadend'); if (!this._async) fail('NetworkError'); return; }
         def(this, '_res', r);
-        this.status = r.status; this.statusText = STATUS_TEXT[r.status] || ''; this.responseURL = r.url;
+        this.status = r.status; this.statusText = r.serviced ? r.statusText || '' : STATUS_TEXT[r.status] || ''; this.responseURL = (r.from || r.url).replace(/#.*$/, '');
         this._state(2); this._state(3); this._fire('progress'); this._state(4);
         def(this, '_sent', false);
         this._fire('load'); this._fire('loadend');
@@ -5791,7 +5795,7 @@
   }
   nameWindow(g, document);
   // For the parts of the platform that have files of their own.
-  g.__inner = shared = { N, def, addTimer, dispatch, handlerProp, EventTarget, Event, MessageEvent, ErrorEvent, MessagePort, Blob, File, fail, transfer, decodeText, Request, Response, Headers, fetched,
+  g.__inner = shared = { N, def, cspAsk, askingFor, addTimer, dispatch, handlerProp, EventTarget, Event, MessageEvent, ErrorEvent, MessagePort, Blob, File, fail, transfer, decodeText, Request, Response, Headers, fetched,
     idOf(doc) { return doc[ID]; }, listens(t, type) { const m = listeners.get(t), l = m && m.get(type); return !!l && l.length > 0; },
     expose(k, v) { def(g, k, v); platform.push([k, Object.getOwnPropertyDescriptor(g, k)]); },
     heard(f) { hear = f; }, after(f) { ended = f; }, reported(f) { passOn = f; },

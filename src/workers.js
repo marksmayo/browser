@@ -190,7 +190,7 @@ const kind = tag.slice(8, -1);
       if (type !== 'classic' && type !== 'module') throw new TypeError('not a type of worker: ' + type);
       const url = resolve(String(address));
       if (url === null) fail('SyntaxError', 'not an address: ' + address);
-      const id = N.worker(url, type === 'module', opts.name === undefined ? '' : String(opts.name));
+      const id = N.worker(url, type === 'module', opts.name === undefined ? '' : String(opts.name), inner.askingFor(arguments[2]));
       if (!id) fail('SecurityError', 'a worker\'s script has to be of the same origin');
       def(this, '_n', id);
       workers.set(id, this);

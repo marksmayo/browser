@@ -102,6 +102,7 @@ impl State {
 }
 
 /// A script as it was fetched: its type and its bytes.
+/// The type of a script, with each policy that came with it on a line of its own after that; and its bytes.
 type Script = (String, Arc<[u8]>);
 
 /// The scripts of a worker, by address. They are fetched while it installs, and are the same ever after.
@@ -120,7 +121,7 @@ impl Scripts {
     pub fn get(&self, net: &mut Net, url: &Url) -> Result<Resource, String> {
         let known = self.known.lock().unwrap_or_else(|e| e.into_inner()).get(url.as_str()).cloned();
         if let Some((kind, bytes)) = known {
-            return Ok(Resource { bytes: bytes.to_vec(), content_type: kind, url: url.clone(), status: 200, headers: Vec::new() });
+            return Ok(Resource { bytes: bytes.to_vec(), content_type: kind.lines().next().unwrap_or("").into(), url: url.clone(), status: 200, headers: policies(&kind) });
         }
         if !self.open.load(Ordering::Relaxed) {
             return Err("a service worker's scripts are all fetched while it is installed".into());
@@ -133,6 +134,11 @@ impl Scripts {
     fn size(&self) -> u64 {
         self.known.lock().unwrap_or_else(|e| e.into_inner()).values().map(|s| s.1.len() as u64).sum()
     }
+}
+
+/// The policies that were kept with a script, as headers.
+fn policies(kind: &str) -> Vec<(String, String)> {
+    kind.lines().skip(1).filter_map(|l| l.split_once(": ")).map(|(n, v)| (n.into(), v.into())).collect()
 }
 
 fn is_script(content_type: &str) -> bool {
@@ -336,7 +342,8 @@ fn uuid() -> String {
 impl All {
     /// Read what an origin has registered, unless that has been done.
     fn know(&mut self, key: &str) {
-        if !any() || !self.read.insert(key.to_string()) {
+        // Where there was nothing yet, what comes later is known as it comes, and not read as well.
+        if !self.read.insert(key.to_string()) || !any() {
             return;
         }
         let Some(dir) = home_of(key).map(|h| h.join("service").join(crate::hoard::digest(key))) else { return };
@@ -593,6 +600,9 @@ thread_local! {
 fn work(id: u64, url: Url, module: bool, scripts: Arc<Scripts>, top: Option<Url>, stop: Arc<AtomicBool>) {
     let mut net = Net { page: Some(url.clone()), top, scripts: Some(scripts.clone()), ..Net::default() };
     let Ok(main) = scripts.get(&mut net, &url) else { return };
+    // It is held to the policy it came with, and not to that of any page.
+    crate::csp::arriving(&main.headers);
+    crate::csp::new_page(&url);
     let code = crate::net::decode_text(&main.bytes, "text/javascript; charset=utf-8");
     let (mut dom, mut fonts) = (crate::dom::Dom::new(), crate::font::Fonts::new());
     let mut js = Js::next();
@@ -734,7 +744,7 @@ fn fetch_main(job: &Job, script: &Url, module: bool, via: Via, register: bool) -
     let mut net = Net { page: Some(job.page.clone().filter(|_| register).unwrap_or_else(|| script.clone())), top: job.top.clone(), again: via != Via::All || stale, redirect: Redirect::Error, ..Net::default() };
     let _ = module;
     let headers = [("Service-Worker".to_string(), "script".to_string())];
-    let r = net.for_script(script, "GET", &headers, None, Mode::SameOrigin, Credentials::SameOrigin).map_err(|e| ("TypeError", format!("The script could not be fetched: {e}")))?;
+    let r = net.for_script(script, "GET", &headers, None, Mode::SameOrigin, Credentials::SameOrigin).map_err(|e| (if e.contains("elsewhere") { "SecurityError" } else { "TypeError" }, format!("The script could not be fetched: {e}")))?;
     if !(200..300).contains(&r.status) {
         return Err(("TypeError", format!("The script could not be fetched: the server answered with {}", r.status)));
     }
@@ -749,7 +759,11 @@ fn fetch_main(job: &Job, script: &Url, module: bool, via: Via, register: bool) -
     if !most.is_some_and(|m| job.scope.path().starts_with(m.path())) {
         return Err(("SecurityError", format!("The scope {} is not under the folder of the script, and its server does not allow it", job.scope.path())));
     }
-    Ok((r.content_type, r.bytes.into()))
+    let mut kind = r.content_type.lines().next().unwrap_or("").to_string();
+    for (n, v) in r.headers.iter().filter(|h| h.0.starts_with("content-security-policy")) {
+        kind = format!("{kind}\n{n}: {}", v.replace(['\r', '\n'], " "));
+    }
+    Ok((kind, r.bytes.into()))
 }
 
 /// Fetch the script of a worker, and install it if it is not the one there is already.
@@ -825,11 +839,12 @@ fn update(job: &Job, found: Option<u64>, script: &Url, module: bool, via: Via, r
             return Ok(None);
         }
         if let Some(w) = a.workers.get_mut(&id) {
-            (w.fetches, w.state) = (fetches, State::Installing);
+            w.fetches = fetches;
         }
         if let Some(r) = a.regs.get_mut(&reg) {
             (r.installing, r.gone) = (Some(id), false);
         }
+        a.turn(id, State::Installing);
         a.moved(reg);
         let v = a.reg_json(reg);
         a.answer(job.asker, Ok(v));
@@ -1228,7 +1243,11 @@ pub fn navigate(net: &Net, ask: &Ask) -> (Got, Option<String>) {
     let got = match ask_worker(worker, if net.client != 0 { net.client } else { here() }, Some(&uuid), ask, preload, net) {
         // The page is where it was asked for, whatever the worker answered with.
         Got::Response(mut r) => {
-            r.url = ask.url.clone();
+            // Where it leads is said from where it came, all the same.
+            let from = std::mem::replace(&mut r.url, ask.url.clone());
+            if let Some(h) = r.headers.iter_mut().find(|h| h.0 == "location") {
+                h.1 = from.join(&h.1).map_or_else(|_| h.1.clone(), Url::into);
+            }
             Got::Response(r)
         }
         other => other,
@@ -1356,7 +1375,7 @@ fn fetch_ahead(worker: u64, event: u64, says: String, ask: &Ask, net: &Net) {
     let (url, mut headers) = (ask.url.clone(), ask.headers.to_vec());
     headers.push(("Service-Worker-Navigation-Preload".into(), says));
     std::thread::spawn(move || {
-        let got = net.request(&url, "GET", &headers, None);
+        let got = net.request(&url, "GET", &headers, None).map(|r| if crate::net::leads_on(&r) { hide(r, "opaqueredirect") } else { r });
         let a = all();
         let Some(w) = a.workers.get(&worker).and_then(|w| w.run.as_ref()) else { return };
         let (what, body) = match got {

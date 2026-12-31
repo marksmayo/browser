@@ -388,6 +388,37 @@ pub fn user_model(app: &App) -> String {
     format!("Swish.App.{}", app.key)
 }
 
+/// The way to a file through the folders of Windows: this computer, a disk, each folder and the file.
+/// The system tells people by this where a shortcut leads.
+fn way(exe: &str) -> Vec<u8> {
+    if exe.as_bytes().get(1..3) != Some(br":\") {
+        return Vec::new();
+    }
+    // {20D04FE0-3AEA-1069-A2D8-08002B30309D}
+    let mut items = vec![vec![0x1F, 0x50, 0xE0, 0x4F, 0xD0, 0x20, 0xEA, 0x3A, 0x69, 0x10, 0xA2, 0xD8, 0x08, 0, 0x2B, 0x30, 0x30, 0x9D]];
+    let mut disk = vec![0x2F];
+    disk.extend(exe[..3].bytes());
+    disk.resize(23, 0);
+    items.push(disk);
+    let mut parts = exe[3..].split('\\').peekable();
+    while let Some(p) = parts.next() {
+        let (kind, attributes) = if parts.peek().is_some() { (0x35, 0x10) } else { (0x36, 0x20) };
+        // Neither its size nor its date is said.
+        let mut i = vec![kind, 0, 0, 0, 0, 0, 0, 0, 0, 0, attributes, 0];
+        for _ in 0..2 {
+            i.extend(p.encode_utf16().chain([0]).flat_map(u16::to_le_bytes));
+        }
+        items.push(i);
+    }
+    let mut list = Vec::new();
+    for i in items {
+        list.extend((i.len() as u16 + 2).to_le_bytes());
+        list.extend(i);
+    }
+    list.extend([0; 2]);
+    [&(list.len() as u16).to_le_bytes()[..], &list].concat()
+}
+
 /// A shortcut of Windows ([MS-SHLLINK]): the program, what it is told, a name and an icon.
 fn lnk(exe: &Path, args: &str, name: &str, icon: &Path, model: &str) -> Vec<u8> {
     let wide = |t: &str| t.encode_utf16().chain([0]).flat_map(u16::to_le_bytes).collect::<Vec<u8>>();
@@ -399,12 +430,14 @@ fn lnk(exe: &Path, args: &str, name: &str, icon: &Path, model: &str) -> Vec<u8> 
     // {00021401-0000-0000-C000-000000000046}
     out.extend([1, 0x14, 2, 0, 0, 0, 0, 0, 0xC0, 0, 0, 0, 0, 0, 0, 0x46]);
     // Where it is, a name, a folder to work in, arguments, an icon; in Unicode; and where it is once more.
-    out.extend((0x2u32 | 0x4 | 0x10 | 0x20 | 0x40 | 0x80 | 0x200).to_le_bytes());
+    let way = way(exe);
+    out.extend((u32::from(!way.is_empty()) | 0x2 | 0x4 | 0x10 | 0x20 | 0x40 | 0x80 | 0x200).to_le_bytes());
     out.extend(0x20u32.to_le_bytes());
     out.extend([0; 24]);
     out.extend([0; 8]);
     out.extend(1u32.to_le_bytes());
     out.extend([0; 12]);
+    out.extend(way);
     // Where it is: on a disk of this machine.
     let volume: &[u8] = &[0x11, 0, 0, 0, 3, 0, 0, 0, 0, 0, 0, 0, 0x10, 0, 0, 0, 0];
     let plain: Vec<u8> = exe.chars().map(|c| if c.is_ascii() { c as u8 } else { b'?' }).chain([0]).collect();

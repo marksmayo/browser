@@ -438,7 +438,7 @@ pub enum Credentials {
 const PAGES: &str = "text/html,application/xhtml+xml,application/xml;q=0.9,image/webp,*/*;q=0.8";
 
 /// Does a response send the asker elsewhere?
-fn leads_on(r: &Resource) -> bool {
+pub fn leads_on(r: &Resource) -> bool {
     matches!(r.status, 301 | 302 | 303 | 307 | 308) && get_header(r, "location").is_some()
 }
 

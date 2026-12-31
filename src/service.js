@@ -22,9 +22,10 @@
     if (v !== null && v.e) throw wrong(...v.e);
     return v;
   };
-  const ask = (what, args) => new Promise((resolve, reject) => {
+  // What `made` makes of the answer is made as it comes: news that comes after it is newer.
+  const ask = (what, args, made) => new Promise((resolve, reject) => {
     const n = ++last;
-    waiting.set(n, [resolve, reject]);
+    waiting.set(n, [(v) => resolve(made ? made(v) : v), reject]);
     try { now(what, [n, ...args]); } catch (e) { waiting.delete(n); reject(e); }
   });
 
@@ -61,7 +62,7 @@
     get scope() { return this._scope; }
     get updateViaCache() { return this._at.via; }
     get navigationPreload() { if (!this._pre) def(this, '_pre', new NavigationPreloadManager(KEY, this._n)); return this._pre; }
-    update() { return ask('update', [this._n]).then((r) => this._book.registration(r)); }
+    update() { return ask('update', [this._n], (r) => this._book.registration(r)); }
     unregister() { return ask('unregister', [this._n]); }
   }
   handlerProp(ServiceWorkerRegistration, ['updatefound']);
@@ -140,7 +141,7 @@
           if (/%2f|%5c/i.test(u[6])) throw new TypeError('the address holds a slash that is written as something else: ' + u[0]);
         }
         const bare = (u) => u[0].replace(/#.*$/, '');
-        resolve(ask('register', [bare(at), bare(scope), type === 'module', via]).then((r) => this._book.registration(r)));
+        resolve(ask('register', [bare(at), bare(scope), type === 'module', via], (r) => this._book.registration(r)));
       });
     }
     getRegistration(url) {
@@ -208,7 +209,7 @@
     return [JSON.parse(r[0]), r[1]];
   };
   const requestOf = (r) => (r instanceof Request ? r : new Request(r));
-  const how = (o) => { o = o || {}; return { ignoreSearch: !!o.ignoreSearch, ignoreMethod: !!o.ignoreMethod, ignoreVary: !!o.ignoreVary, name: o.cacheName }; };
+  const how = (o) => { o = o || {}; return { ignoreSearch: !!o.ignoreSearch, ignoreMethod: !!o.ignoreMethod, ignoreVary: !!o.ignoreVary }; };
   // What is asked for, as the native side wants it.
   const query = (r, o) => { r = requestOf(r); return [r.url, r.method, Array.from(r.headers), how(o)]; };
   // Make a response of what was found.
@@ -283,8 +284,8 @@
     async match(r, o) {
       need(arguments, 1);
       if (r instanceof Request && r.method !== 'GET' && !(o && o.ignoreMethod)) return undefined;
-      const h = how(o);
-      return found(store('any', [h.name === undefined ? null : String(h.name), ...query(r, o)])[0]);
+      const name = o ? o.cacheName : undefined;
+      return found(store('any', [name === undefined ? null : String(name), ...query(r, o)])[0]);
     }
     async has(name) { need(arguments, 1); return store('names', [])[0].includes(String(name)); }
     async open(name) { need(arguments, 1); return new Cache(KEY, store('open', [String(name)])[0]); }
@@ -376,7 +377,11 @@
       });
     }
     claim() { return ask('claim', []).then(() => undefined); }
-    openWindow() { return Promise.reject(new DOMException('The user has not asked for it', 'InvalidAccessError')); }
+    openWindow(url) {
+      need(arguments, 1);
+      if (parse(url, g.location.href) === null) return Promise.reject(new TypeError('Invalid URL'));
+      return Promise.reject(new DOMException('The user has not asked for it', 'InvalidAccessError'));
+    }
   }
 
   // Send an event to the worker's own listeners. `over` hears how its promises came out.
@@ -436,12 +441,15 @@
   function arrivedAhead(m, buffers) {
     const e = live.get(m.id);
     if (!e || !e.came) return;
-    if (m.e) e.failed(new TypeError(m.e)); else e.came(I.fetched({ status: m.r[0], type: m.r[1], bytes: new Uint8Array(buffers[0]), url: m.r[3], headers: JSON.parse(m.r[4]) }, m.r[3]));
+    if (m.e) { e.failed(new TypeError(m.e)); return; }
+    const headers = JSON.parse(m.r[4]), aside = (n) => (headers.find((h) => h[0] === n) || [])[1];
+    e.came(I.fetched({ status: m.r[0], type: m.r[1], bytes: new Uint8Array(buffers[0]), url: m.r[3], headers: headers.filter((h) => h[0][0] !== ':'), kind: aside(':type'), hidden: +aside(':hidden') || 0 }, m.r[3]));
   }
 
   // This thread is a service worker.
   function become(url) {
     for (const k of ['XMLHttpRequest', 'XMLHttpRequestUpload', 'XMLHttpRequestEventTarget', 'Worker', 'DedicatedWorkerGlobalScope', 'postMessage', 'close', 'name', 'onmessage', 'onmessageerror']) delete g[k];
+    for (const k of ['createObjectURL', 'revokeObjectURL']) delete g.URL[k];
     class ServiceWorkerGlobalScope extends g.WorkerGlobalScope {}
     Object.setPrototypeOf(g, ServiceWorkerGlobalScope.prototype);
     mine = new Book(0);
@@ -452,13 +460,14 @@
     }
     const me = now('me', []);
     const self = mine.worker(me.worker), registration = mine.registration(me.reg), clients = new Clients(KEY);
-    for (const [k, v] of [['clients', clients], ['registration', registration], ['serviceWorker', self]]) Object.defineProperty(g, k, { get: () => v, set() {}, enumerable: true, configurable: true });
+    for (const [k, v] of [['clients', clients], ['registration', registration], ['serviceWorker', self]]) Object.defineProperty(g, k, { get: () => v, enumerable: true, configurable: true });
     def(g, 'skipWaiting', () => ask('skip', []).then(() => undefined));
     for (const k of ['install', 'activate', 'fetch', 'message', 'messageerror']) g['on' + k] = null;
     def(g, 'importScripts', (...list) => {
       if (scope === 'module') throw new TypeError('a module brings in others with import');
       for (const u of list.map((u) => parse(u, url))) {
         if (u === null) fail('SyntaxError', 'not an address');
+        if (!I.cspAsk('script-url', u[0], null, false)) fail('NetworkError', 'the policy of the service worker does not allow the script: ' + u[0]);
         const r = transfer(u[0], 'GET', [], null, 'script', 'include');
         if (r === null) fail('NetworkError', 'the script could not be loaded: ' + u[0]);
         N.runIn(g, decodeText(r), u[0]);

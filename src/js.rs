@@ -2044,6 +2044,7 @@ fn natives() -> Vec<(&'static str, NativeFn)> {
             // A document that no server sent (one written into the frame, or carried whole in a data:
             // address) is the work of the document that holds the frame, and is held to that one's policy.
             let mut sent = false;
+            let mut plain = None;
             let got = url.and_then(|u| h.net().fetch_frame(&u).ok());
             let client = got.as_ref().and_then(|r| crate::service::aside(r, ":client")).map(str::to_string);
             // What the page's own origin answers with may be a document of another, where it sends
@@ -2080,6 +2081,9 @@ fn natives() -> Vec<(&'static str, NativeFn)> {
                             h.dom.append(doc, root);
                         }
                     }
+                } else if (ty.starts_with("text/") && !ty.contains("html")) || ty.contains("json") || ty.contains("javascript") {
+                    // Text is shown as it is.
+                    plain = Some(decode_text(&r.bytes, &r.content_type));
                 } else if ty.contains("html") {
                     kind = "html";
                     let parsed = crate::html::parse(&decode_text(&r.bytes, &r.content_type));
@@ -2108,6 +2112,12 @@ fn natives() -> Vec<(&'static str, NativeFn)> {
                 for tag in ["head", "body"] {
                     let k = h.dom.create(NodeData::Element(Element::new(tag, Vec::new())));
                     h.dom.append(html, k);
+                    if let Some(t) = plain.take_if(|_| tag == "body") {
+                        let pre = h.dom.create(NodeData::Element(Element::new("pre", Vec::new())));
+                        let t = h.dom.create(NodeData::Text(t));
+                        h.dom.append(pre, t);
+                        h.dom.append(k, pre);
+                    }
                 }
             }
             (doc, kind)
@@ -2202,6 +2212,7 @@ fn natives() -> Vec<(&'static str, NativeFn)> {
     v.push(("__worker", |ctx, _, a| {
         let (at, module, name) = (str_arg(a, 0, ctx)?, ctx.truthy(a.get(1)), str_arg(a, 2, ctx)?);
         let page = host(|h| h.net().page.clone().or_else(|| Some(h.base.clone())));
+        let _by = or_zero(a, 3, ctx).map(|d| crate::csp::hold(d as usize))?;
         Ok(match Url::parse(&at) {
             Ok(url) if crate::workers::allowed(&url, page.as_ref()) && crate::csp::allows(crate::csp::Kind::Worker, &url) => Value::from(crate::loads::worker(crate::workers::Order { url, module, name, page, holder: crate::service::holder() })),
             _ => Value::from(0),
@@ -2862,6 +2873,9 @@ impl Js {
         self.boot();
         let at = self.s(url);
         self.call("__beService", &[at]);
+        if crate::csp::any() {
+            self.csp_on();
+        }
         self.call("__goLive", &[]);
         let (code, at) = (self.s(code), self.s(url));
         self.call("__runService", &[code, at, Value::from(module)]);

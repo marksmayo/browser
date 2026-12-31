@@ -64,10 +64,25 @@
     lazy(g.navigator, 'storage', () => make().storage);
   }
   // The window of a frame has a container of its own.
+  // One that is held apart from its own origin (`sandbox`), or is in such a one, may have none of it.
+  const apart = (doc) => {
+    for (let el = doc._frame; el; el = el.ownerDocument && el.ownerDocument._frame) {
+      const box = el.localName === 'iframe' ? el.getAttribute('sandbox') : null;
+      if (box !== null && !box.toLowerCase().split(/\s+/).includes('allow-same-origin')) return true;
+    }
+    return false;
+  };
   I.frameView = (doc, view) => {
     if (!safe) return;
     names(view);
     const nav = Object.create(g.navigator);
+    if (apart(doc)) {
+      const no = () => { throw new DOMException('This frame is held apart from its origin', 'SecurityError'); };
+      lazy(view, 'caches', no);
+      for (const k of ['serviceWorker', 'storage']) lazy(nav, k, no);
+      def(view, 'navigator', nav);
+      return;
+    }
     lazy(nav, 'serviceWorker', () => make().container(doc));
     def(view, 'navigator', nav);
   };

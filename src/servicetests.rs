@@ -36,6 +36,11 @@ impl Tab {
         self.page = Page::load_live(url, &mut self.net, &mut self.fonts, 800.0, 600.0);
     }
 
+    /// Close it: to service workers it is gone.
+    fn close(self) {
+        crate::service::new_page(&Url::parse("about:blank").unwrap(), None);
+    }
+
     fn title(&self) -> String {
         self.page.dom.find_tag("title").map(|t| self.page.dom.text_content(t)).unwrap_or_default()
     }
@@ -93,21 +98,21 @@ fn a_worker_is_installed_and_answers_for_the_network() {
         const changed=new Promise(d=>navigator.serviceWorker.oncontrollerchange=d);await active(r);await changed;say(navigator.serviceWorker.controller.scriptURL.replace(/.*:\\d+/,''));\
         say((await navigator.serviceWorker.ready)===r);say((await navigator.serviceWorker.getRegistration('/app/x/y'))===r);say(String(await navigator.serviceWorker.getRegistration('/')));");
     assert_eq!(out, "null|/app/installing|/app/sw.js|true|true|undefined|end");
-    let out = t.run("const r=await fetch('made',{headers:{'x-a':'1'}});say([r.status,r.statusText,r.type,r.headers.get('x-b'),await r.text(),r.url].join());\
+    let out = t.run("const r=await fetch('made',{headers:{'x-a':'1'}});say([r.status,r.statusText,r.type,r.headers.get('x-b'),await r.text(),r.url.replace(/.*:\\d+/,'')].join());\
         say(await fetch('later',{method:'POST',body:'abc'}).then(text));say(await fetch('fails').catch(no));say(await fetch('error').catch(no));\
         const m=await fetch('moved');say([m.redirected,await m.text()].join());say((await fetch('missing')).status);say(await fetch('/plain.txt').then(text));\
         say(await fetch('kept.txt').then(text));const x=new XMLHttpRequest;x.open('GET','kept.txt',false);x.send();say(x.responseText);\
         navigator.serviceWorker.onmessage=e=>say(JSON.stringify(e.data));navigator.serviceWorker.controller.postMessage({a:1});await new Promise(d=>navigator.serviceWorker.addEventListener('message',d));");
     assert_eq!(
         out,
-        "201,Fine,default,c,made GET 1,|got abc|TypeError|TypeError|true,made GET null|404|plain|kept|kept|[{\"a\":1},\"made cors ,later cors ,fails cors ,error cors ,moved cors ,made cors ,missing cors ,kept.txt cors ,kept.txt cors \",\"part\",\"/app/\"]|end"
+        "201,Fine,default,c,made GET 1,/app/made|got abc|TypeError|TypeError|true,made GET null|404|plain|kept|kept|[{\"a\":1},\"made cors ,later cors ,fails cors ,error cors ,moved cors ,made cors ,missing cors ,n.txt cors ,kept.txt cors ,kept.txt cors \",\"part\",\"/app/\"]|end"
     );
     // It was fetched once, to be kept.
     assert_eq!(ASKED.load(Ordering::Relaxed), 1);
     // A page is answered for too, and so is what is in it: with its frames.
     t.go(&join(&url, "page.html"));
     assert!(t.page.dom.text_content(0).contains("from the cache"));
-    let out = t.run("const seen=()=>new Promise(d=>{navigator.serviceWorker.onmessage=e=>d(e.data[1].split(',').slice(9).join());navigator.serviceWorker.controller.postMessage(0)});say(await seen());\
+    let out = t.run("const seen=()=>new Promise(d=>{navigator.serviceWorker.onmessage=e=>d(e.data[1].split(',').slice(10).join());navigator.serviceWorker.controller.postMessage(0)});say(await seen());\
         const f=document.createElement('iframe');f.src='page.html#x';await new Promise(d=>{f.onload=d;document.body.append(f)});say(f.contentDocument.body.textContent.slice(0,14));say(f.contentWindow.navigator.serviceWorker.controller!==null);\
         say(f.contentWindow.navigator.serviceWorker!==navigator.serviceWorker);say((await seen()).split(',').slice(2).join())");
     assert_eq!(out, "page.html navigate document,part.js no-cors script|from the cache|true|true|page.html navigate iframe,part.js no-cors script|end");
@@ -141,11 +146,11 @@ fn the_checks_of_the_specification_hold() {
     let out = t.run(&format!("const go=(s,o)=>navigator.serviceWorker.register(s,o).then(r=>r.scope.replace(/.*:\\d+/,''),no);say(await go('ok.js',{{scope:'/'}}));say(await go('wide.js',{{scope:'/'}}));say(await go('{other}a/ok.js'));say(await go('ok.js',{{scope:'{other}'}}));\
         for(const s of ['text.js','broken.js','throws.js','none.js','sent.js','told.js','data:text/javascript,','a%2fok.js'])say(await go(s,{{scope:'/a/'+s.length+'/'}}));\
         const r=await navigator.serviceWorker.register('refuses.js',{{scope:'/a/r/'}});const w=r.installing;await new Promise(d=>w.onstatechange=d);say(w.state+(await navigator.serviceWorker.getRegistration('/a/r/')).scope.replace(/.*:\\d+/,''))"));
-    assert_eq!(out, "SecurityError|/|SecurityError|SecurityError|SecurityError|TypeError|TypeError|TypeError|TypeError|/a/7/|TypeError|TypeError|redundant/|end");
+    assert_eq!(out, "SecurityError|/|SecurityError|SecurityError|SecurityError|TypeError|TypeError|TypeError|SecurityError|/a/7/|TypeError|TypeError|redundant/|end");
     // Another origin knows nothing of it.
+    assert_eq!(t.run("say((await navigator.serviceWorker.getRegistrations()).length)"), "2|end");
     let mut u = Tab::at(&join(&other, "/a/"));
     assert_eq!(u.run("say((await navigator.serviceWorker.getRegistrations()).length);say((await caches.keys()).length)"), "0|0|end");
-    assert_eq!(t.run("say((await navigator.serviceWorker.getRegistrations()).length)"), "2|end");
     // Over plain http there are none, nor caches; the machine itself is trusted.
     let safe = |u: &str| crate::service::secure(&Url::parse(u).unwrap());
     assert!(safe("https://a.example/") && safe("http://localhost:1/") && safe("http://127.0.0.1/") && safe("http://[::1]/") && !safe("http://a.example/") && !safe("http://localhost.example/") && !safe("file:///C:/a.html"));
@@ -228,7 +233,7 @@ fn a_new_worker_waits_for_the_old_one() {
     TURN.store(3, Ordering::Relaxed);
     let out = t.run("await r.update();const n=r.installing;await new Promise(d=>n.addEventListener('statechange',()=>n.state==='installed'&&d()));say(await fetch('/v').then(text))");
     assert_eq!(out, "v2|end".replace("v2", "found installing|v2"));
-    drop(t);
+    t.close();
     let mut t = Tab::at(&url);
     assert_eq!(t.run("say(await fetch('/v').then(text))"), "v3|end");
 }
@@ -253,7 +258,7 @@ fn registrations_and_caches_last() {
     crate::service::TEST_HOME.lock().unwrap().push((origin.clone(), dir.clone()));
     let mut t = Tab::at(&url);
     assert_eq!(t.run("await active(await navigator.serviceWorker.register('/sw.js'));const e=await navigator.storage.estimate();say([e.usage>200,e.quota>e.usage].join())"), "true,true|end");
-    drop(t);
+    t.close();
     // As if the browser had been closed, and the network had gone.
     crate::service::forget(&origin);
     crate::hoard::forget(&origin);
@@ -261,9 +266,14 @@ fn registrations_and_caches_last() {
     let mut t = Tab::at(&url);
     assert!(t.page.dom.text_content(0).contains("works offline"));
     assert_eq!(t.run("say(navigator.serviceWorker.controller.state);say(await fetch('/x').then(text,no));say((await caches.keys()).join());const r=await navigator.serviceWorker.ready;say(await r.unregister());say(await caches.delete('c'))"), "activated|TypeError|c|true|true|end");
-    drop(t);
-    // Nothing is left behind.
-    assert!(!crate::service::kept(&origin) && std::fs::read_dir(dir.join("caches")).map_or(0, |d| d.count()) == 0);
+    t.close();
+    // Nothing is left behind, once the worker has ended.
+    let left = || crate::service::kept(&origin) || std::fs::read_dir(dir.join("caches")).map_or(0, |d| d.count()) != 0;
+    let began = Instant::now();
+    while left() && began.elapsed() < Duration::from_secs(20) {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert!(!left());
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
@@ -287,4 +297,31 @@ fn a_cache_does_as_the_specification_says() {
         const r=new Response('body');await c.put('/own',r);say([r.bodyUsed,await c.put('/own',r).catch(no),(await c.matchAll()).length].join());say([await c.delete('/1'),await c.delete('/1'),await c.match(new Request('/own',{method:'HEAD'}))].map(String).join());\
         const d=await caches.open('b');say([await caches.has('b'),(await caches.keys()).join('+'),await caches.delete('b'),await caches.has('b')].join());await d.put('/z',new Response('z'));say(await(await d.match('/z')).text())");
     assert_eq!(out, "/1,/2?q=1|/1/1|undefined,200,undefined,true,undefined|undefined,mi,200|TypeError|TypeError|TypeError|InvalidStateError|TypeError|TypeError|true,TypeError,4|true,false,undefined|true,a+b,true,false|z|end");
+}
+
+#[test]
+fn policies_and_frames_held_apart() {
+    fn answer(_: &str, path: &str) -> String {
+        match path {
+            "/" => html(LOG),
+            "/sw.js" => reply(
+                "200 OK",
+                "Content-Type: text/javascript\r\nContent-Security-Policy: script-src 'self'; connect-src 'none'\r\n",
+                "let code='runs';try{eval('1')}catch(e){code=e.name}\
+                addEventListener('activate',e=>e.waitUntil(clients.claim()));\
+                addEventListener('fetch',e=>{const p=new URL(e.request.url).pathname;if(p==='/code')e.respondWith(new Response(code));if(p==='/net')e.respondWith(fetch('/there').then(()=>new Response('fetched'),e=>new Response(e.name)))})",
+            ),
+            "/there" => reply("200 OK", "Content-Type: text/plain\r\n", "there"),
+            _ => html("in a frame"),
+        }
+    }
+    let url = talk(answer);
+    let mut t = Tab::at(&url);
+    // The worker is held to the policy its script came with; the page has none.
+    let out = t.run("await active(await navigator.serviceWorker.register('sw.js'));while(!navigator.serviceWorker.controller)await new Promise(d=>setTimeout(d,5));for(const p of ['/code','/net','/there'])say(await fetch(p).then(text))");
+    assert_eq!(out, "EvalError|TypeError|there|end");
+    // A frame that is held apart from its origin has none of what that keeps.
+    let out = t.run("for(const box of [null,'allow-scripts allow-same-origin','allow-scripts']){const f=document.createElement('iframe');if(box!==null)f.setAttribute('sandbox',box);f.src='/x';await new Promise(d=>{f.onload=d;document.body.append(f)});\
+        const w=f.contentWindow;for(const get of [()=>w&&w.navigator.serviceWorker,()=>w&&w.caches])try{say(get()?'there':'none')}catch(e){say(e.name)}}");
+    assert!(out.starts_with("there|there|there|there|") && !out[24..].contains("there"), "{out}");
 }

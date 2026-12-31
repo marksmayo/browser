@@ -78,7 +78,11 @@ password-manager content script) plus per-API unit tests.
   (ports, nested workers, modules, `importScripts`), `blob:` addresses, streams and compression.
   IndexedDB (`src/idb.rs`, `src/idb.js`), kept in a log file per database and shared by tabs and workers.
   `ElementInternals` (form values, validity, labels, the form callbacks, states for `:state()`).
-  Missing: shared and service workers,
+  Service workers (`src/service.rs`, `src/service.js`): installing, updating, waiting and taking over,
+  `fetch` events for pages, frames and what they load, navigation preload, messages, and registrations
+  that last; and the Cache API (`src/hoard.rs`), on disk for each origin and within a quota.
+  Missing: shared workers, answers of service workers that stream (they are passed on whole),
+  `WindowClient.navigate`, the static router,
   `Intl` for other locales, dialogs for `alert` / `confirm` / `prompt`.
 - WebAssembly: an interpreter of our own in Brio, behind a `WebAssembly` object.
 - A JIT compiler is a medal-table event we do not plan to win soon; see Speed above.
@@ -222,7 +226,12 @@ password-manager content script) plus per-API unit tests.
 - Done: reader mode (`F9`, `src/reader.rs`: the element whose paragraphs say most is shown by itself,
   without scripts, set to be read; `F9` again shows the whole page). Left: a choice of type and
   colours, articles over several pages.
-- Installable web apps (needs service workers and a manifest reader).
+- Installable web apps: done are the manifest (`src/manifest.rs`), `beforeinstallprompt`, asking the
+  user, a window of the app's own (`--app=ADDRESS`), `about:apps`, and shortcuts in the system's menu
+  (`src/apps.rs`; seen at work on Windows, written but not yet tried on Linux and macOS). Left: apps
+  that update when their manifest does, shortcuts within an app, opening links to it in its window,
+  badges, `navigator.share` and notifications. Push messages need a push service that Swish can
+  subscribe to, their encryption (RFC 8291), and something that listens while no window is open.
 - Done: developer tools (`F12`, `src/devtools.rs` and `src/shell/dev.rs`: a panel under the page with a
   console that shows what the page logs and what goes wrong in its scripts, with file and line, and
   works out what is typed into it in the page; the document as a tree, with the rules that speak of
