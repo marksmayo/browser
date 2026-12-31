@@ -2894,7 +2894,9 @@ fn the_menus_answer_the_mouse_and_the_keyboard() {
 
     // In the address field the same commands work on the address.
     assert_eq!(w.address("example.org", &[Edit::SelectAll]), ("example.org".to_string(), true));
-    assert_eq!(w.address("example.org", &[Edit::Copy, Edit::Paste, Edit::SelectAll, Edit::Cut, Edit::Paste, Edit::Paste]).0, "example.orgexample.orgexample.orgexample.org");
+    assert_eq!(w.address("example.org", &[Edit::SelectAll, Edit::Copy, Edit::Paste, Edit::Paste, Edit::SelectAll, Edit::Cut, Edit::Paste, Edit::Paste]).0, "example.orgexample.orgexample.orgexample.org");
+    assert!(!w.state().copy && !w.state().cut && w.state().paste, "nothing of it is selected");
+    w.address("example.org", &[Edit::SelectAll]);
     assert!(w.state().copy && w.state().cut && w.state().paste);
 }
 

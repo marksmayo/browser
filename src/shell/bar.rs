@@ -1157,6 +1157,9 @@ impl App {
             }
             WindowEvent::MouseInput { state: ElementState::Pressed, button, .. } => {
                 self.places_tick();
+                // Whatever was being dragged was let go where the window did not hear of it.
+                self.places.line.dragging = false;
+                self.places.press = None;
                 let (x, y) = self.cursor;
                 let hit = self.hit(x, y);
                 let ctrl = self.mods.control_key();

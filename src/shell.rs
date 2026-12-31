@@ -396,7 +396,8 @@ impl App {
         let tab = &self.tabs[self.active];
         let on_page = self.menu.as_ref().is_some_and(|m| m.page);
         let (cut, copy, paste) = if !on_page && self.editing {
-            (!self.address.is_empty(), !self.address.is_empty(), true)
+            let picked = self.address_picked();
+            (picked, picked, true)
         } else if let (false, Some(text)) = (on_page, &tab.find) {
             (!text.is_empty(), !text.is_empty(), true)
         } else {

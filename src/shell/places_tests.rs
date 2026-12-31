@@ -495,17 +495,17 @@ fn only_pages_that_were_really_gone_to_are_remembered() {
     }
     assert_eq!(places::with(|s| s.history.visits.len()), 1);
     // Going back is not going there again; going there again is.
-    app.load(first.clone(), true);
-    arrive(&mut app);
-    app.load(first.join("b.html").unwrap(), true);
-    arrive(&mut app);
+    for page in ["b.html", "a.html", "b.html"] {
+        app.load(first.join(page).unwrap(), true);
+        arrive(&mut app);
+    }
     app.go(-1);
     arrive(&mut app);
-    assert_eq!((seen_at(&first), places::with(|s| s.history.visits.len())), (2, 3));
+    assert_eq!((seen_at(&first), places::with(|s| s.history.visits.len())), (2, 4));
     // A private window writes nothing down.
     places::set_private(true);
     app.load(first.join("b.html").unwrap(), true);
     arrive(&mut app);
     places::set_private(false);
-    assert_eq!(places::with(|s| s.history.visits.len()), 3);
+    assert_eq!(places::with(|s| s.history.visits.len()), 4);
 }

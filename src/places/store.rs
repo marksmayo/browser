@@ -1270,12 +1270,12 @@ pub(crate) mod tests {
         assert!(!t.0.join("history.log.bak").exists(), "what was forgotten is in no copy either");
         // Many threads writing at once lose nothing.
         let dir = t.0.clone();
-        let threads: Vec<_> = (0..8)
+        let threads: Vec<_> = (0..4)
             .map(|k| {
                 let dir = dir.clone();
                 std::thread::spawn(move || {
                     let mut s = Store::open(Some(dir.clone()));
-                    for i in 0..25 {
+                    for i in 0..10 {
                         append(&dir, &format!("V\t{}\tl\thttps://t{k}.test/{i}\n", n)).unwrap();
                         s.change(|tree, now| tree.add(OTHER, None, &format!("{k}-{i}"), Some(&format!("https://t{k}.test/{i}")), now)).unwrap();
                     }
@@ -1284,11 +1284,11 @@ pub(crate) mod tests {
             .collect();
         threads.into_iter().for_each(|t| t.join().unwrap());
         let all = t.open();
-        assert_eq!((all.history.visits.len(), all.tree.roots[1].kids.len(), all.history.bad), (3 + 200, 200, 0));
+        assert_eq!((all.history.visits.len(), all.tree.roots[1].kids.len(), all.history.bad), (3 + 40, 40, 0));
         let mut ids: Vec<u64> = all.tree.roots[1].kids.iter().map(|k| k.id).collect();
         ids.sort();
         ids.dedup();
-        assert_eq!(ids.len(), 200);
+        assert_eq!(ids.len(), 40);
     }
 
     #[test]

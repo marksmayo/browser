@@ -322,6 +322,13 @@ impl App {
         self.places.line.sync(&self.address, self.selected);
     }
 
+    /// Is any of the address selected?
+    pub(super) fn address_picked(&self) -> bool {
+        let mut line = self.places.line.clone();
+        line.sync(&self.address, self.selected);
+        line.picked()
+    }
+
     fn line_left(&mut self) {
         self.selected = self.places.line.leave(&self.address);
     }
