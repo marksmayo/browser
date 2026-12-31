@@ -323,7 +323,7 @@ impl<W: Fn()> Host<W> {
             c
         };
         page.paint(&mut canvas, &mut self.fonts, 0.0, scroll);
-        crate::devtools::overlay(&mut canvas, page, scroll);
+        crate::devtools::overlay(&mut canvas, &mut self.fonts, page, scroll);
         self.stale = false;
         let theme = crate::apps::open().and_then(|_| crate::manifest::theme(&page.dom));
         let editable = crate::apart::editable().unwrap_or_else(|| page.editable());
