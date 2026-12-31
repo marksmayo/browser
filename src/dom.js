@@ -1669,6 +1669,7 @@
     own(c, { contentDocument() { return this.localName === 'iframe' && !this.isConnected ? null : frameDocument(this); }, contentWindow() { if (!this.isConnected && this.localName === 'iframe') return null; const d = frameDocument(this); return d ? viewOf(d) : farView(this); } },
       { getSVGDocument() { return frameDocument(this); } });
   }
+  Object.defineProperty(ifaces.HTMLIFrameElement.prototype, 'sandbox', { get() { if (!this._box) def(this, '_box', new DOMTokenList(this, 'sandbox')); return this._box; }, set(v) { this.sandbox.value = v; }, configurable: true, enumerable: true });
   const INPUT_TYPES = 'hidden text search tel url email password date month week time datetime-local number range color checkbox radio file submit image reset button'.split(' ');
   const typeProp = (known, missing) => ({
     get() { const t = lower(N.getAttr(this[ID], 'type') || ''); return known.includes(t) ? t : missing; },
@@ -2741,7 +2742,10 @@
       if (loaded[1] === 'xml') def(doc, '_xml', true);
       if (inline !== null && el._goto === undefined) N.parseDoc(doc[ID], inline);
       def(doc, '_frame', el);
-      def(doc, '_url', at !== null ? at[0] : inline !== null ? 'about:srcdoc' : 'about:blank');
+      if (loaded[2]) def(doc, '_apart', true);
+      // Where it was sent on to is where it is.
+      const sent = loaded[3] && at !== null && loaded[3].replace(/#.*$/, '') !== at[0].replace(/#.*$/, '');
+      def(doc, '_url', sent ? loaded[3] : at !== null ? at[0] : inline !== null ? 'about:srcdoc' : 'about:blank');
       def(el, '_cdoc', doc);
       frameDocs.set(doc[ID], doc);
       runFrameScripts(doc);

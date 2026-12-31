@@ -143,6 +143,12 @@ pub fn may_be_framed(headers: &[(String, String)], url: &Url, top: &Url) -> bool
     })
 }
 
+/// Does a document that came with these headers ask to be held apart from its own origin (`sandbox`)?
+pub fn holds_apart(headers: &[(String, String)]) -> bool {
+    let policies = headers.iter().filter(|h| h.0.eq_ignore_ascii_case("content-security-policy")).flat_map(|h| parse(&h.1, false));
+    policies.into_iter().any(|p| p.directives.iter().any(|(n, l)| n == "sandbox" && !l.iter().any(|w| w.eq_ignore_ascii_case("allow-same-origin"))))
+}
+
 /// The response for the next page to be built came with these headers.
 pub fn arriving(headers: &[(String, String)]) {
     let mut found = Vec::new();

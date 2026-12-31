@@ -438,7 +438,7 @@ pub enum Credentials {
 const PAGES: &str = "text/html,application/xhtml+xml,application/xml;q=0.9,image/webp,*/*;q=0.8";
 
 /// Does a response send the asker elsewhere?
-pub fn leads_on(r: &Resource) -> bool {
+fn leads_on(r: &Resource) -> bool {
     matches!(r.status, 301 | 302 | 303 | 307 | 308) && get_header(r, "location").is_some()
 }
 
@@ -504,7 +504,7 @@ impl Net {
             let served = if page {
                 let mut headers = ask.headers.to_vec();
                 headers.push(("Accept".into(), PAGES.into()));
-                let q = crate::service::Ask { url: &url, method: &method, headers: &headers, body, mode: "navigate", credentials: "include", dest: if framed || self.top.is_some() { "iframe" } else { "document" }, redirect: Redirect::Manual, referrer: String::new(), reload: self.again };
+                let q = crate::service::Ask { url: &url, method: &method, headers: &headers, body, mode: "navigate", credentials: "include", dest: if framed || self.top.is_some() { "iframe" } else { "document" }, redirect: Redirect::Manual, referrer: self.page.as_ref().and_then(|p| self.refer.told(p, &url)).unwrap_or_default(), reload: self.again };
                 let (got, who) = crate::service::navigate(self, &q);
                 std::mem::replace(&mut client, who).iter().for_each(|c| crate::service::not_wanted(c));
                 got
@@ -734,10 +734,14 @@ impl Net {
         if client == 0 {
             return None;
         }
+        let mut given = headers.to_vec();
+        if !given.iter().any(|h| h.0.eq_ignore_ascii_case("accept")) {
+            given.push(("accept".into(), "*/*".into()));
+        }
         let ask = crate::service::Ask {
             url,
             method,
-            headers,
+            headers: &given,
             body,
             mode: match mode {
                 Mode::SameOrigin => "same-origin",

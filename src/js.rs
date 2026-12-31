@@ -2030,7 +2030,7 @@ fn natives() -> Vec<(&'static str, NativeFn)> {
     v.push(("__loadDoc", |ctx, _, a| {
         let rel = str_arg(a, 0, ctx)?;
         let frame = id_arg(a, 1);
-        let (id, kind) = host(|h| {
+        let (id, kind, apart, at) = host(|h| {
             let doc = h.dom.create(NodeData::Document);
             if let Some(f) = frame {
                 h.dom.frames.insert(doc, f);
@@ -2045,7 +2045,15 @@ fn natives() -> Vec<(&'static str, NativeFn)> {
             // address) is the work of the document that holds the frame, and is held to that one's policy.
             let mut sent = false;
             let mut plain = None;
-            let got = url.and_then(|u| h.net().fetch_frame(&u).ok());
+            // One that is held apart from its origin is not for that one's service worker.
+            let mut apart = frame.is_some_and(|f| crate::service::apart(&h.dom, f));
+            let got = url.and_then(|u| {
+                let was = std::mem::replace(&mut h.net().bypass, apart);
+                let got = h.net().fetch_frame(&u).ok();
+                h.net().bypass = was;
+                got
+            });
+            apart |= frame.is_some() && got.as_ref().is_some_and(|r| crate::csp::holds_apart(&r.headers));
             let client = got.as_ref().and_then(|r| crate::service::aside(r, ":client")).map(str::to_string);
             // What the page's own origin answers with may be a document of another, where it sends
             // the asker on: that is no more for this page to see, and is shown as a page of its own.
@@ -2098,7 +2106,10 @@ fn natives() -> Vec<(&'static str, NativeFn)> {
             }
             if let Some(f) = frame {
                 let at = h.dom.addresses.get(&doc).cloned().filter(|_| sent);
-                crate::service::frame_doc(doc, at.as_ref(), client, h.dom.top(f));
+                match apart {
+                    true => crate::service::apart_doc(doc),
+                    false => crate::service::frame_doc(doc, at.as_ref(), client, h.dom.top(f)),
+                }
             }
             if let Some(f) = frame.filter(|_| !sent) {
                 crate::csp::frame_doc_from(doc, h.dom.top(f));
@@ -2120,9 +2131,10 @@ fn natives() -> Vec<(&'static str, NativeFn)> {
                     }
                 }
             }
-            (doc, kind)
+            let at = h.dom.addresses.get(&doc).filter(|u| sent && matches!(u.scheme(), "http" | "https")).map(|u| u.to_string());
+            (doc, kind, apart, at.unwrap_or_default())
         });
-        Ok(array([Value::from(id as f64), s(kind, ctx)], ctx))
+        Ok(array([Value::from(id as f64), s(kind, ctx), Value::from(apart), s(&at, ctx)], ctx))
     }));
     // __fetch(url, method, body, headersJson, binary, mode, credentials, how, document) -> [status, contentType, body, finalUrl, headersJson] or null.
     // Bodies cross as byte strings (one character per byte) when binary is set, else as text.

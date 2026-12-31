@@ -744,7 +744,7 @@ fn fetch_main(job: &Job, script: &Url, module: bool, via: Via, register: bool) -
     let mut net = Net { page: Some(job.page.clone().filter(|_| register).unwrap_or_else(|| script.clone())), top: job.top.clone(), again: via != Via::All || stale, redirect: Redirect::Error, ..Net::default() };
     let _ = module;
     let headers = [("Service-Worker".to_string(), "script".to_string())];
-    let r = net.for_script(script, "GET", &headers, None, Mode::SameOrigin, Credentials::SameOrigin).map_err(|e| (if e.contains("elsewhere") { "SecurityError" } else { "TypeError" }, format!("The script could not be fetched: {e}")))?;
+    let r = net.for_script(script, "GET", &headers, None, Mode::SameOrigin, Credentials::SameOrigin).map_err(|e| (if register && e.contains("elsewhere") { "SecurityError" } else { "TypeError" }, format!("The script could not be fetched: {e}")))?;
     if !(200..300).contains(&r.status) {
         return Err(("TypeError", format!("The script could not be fetched: the server answered with {}", r.status)));
     }
@@ -917,13 +917,13 @@ fn try_activate(a: &mut All, reg: u64) {
     }
     a.moved(reg);
     let using: Vec<u64> = a.clients.iter().filter(|c| old.is_some() && c.1.controller == old).map(|c| *c.0).collect();
-    for c in using {
-        control(a, c, Some(new));
-    }
     if let Some(o) = old {
         a.turn(o, State::Redundant);
     }
     a.turn(new, State::Activating);
+    for c in using {
+        control(a, c, Some(new));
+    }
     let (tx, rx) = channel();
     send_event(a, new, json!({ "type": "activate" }), Vec::new(), Some(tx));
     std::thread::spawn(move || {
@@ -1115,6 +1115,23 @@ pub fn frame_doc(doc: usize, url: Option<&Url>, given: Option<String>, holder: u
                 enter(doc, &u, None, "window", "nested", Some(from));
             }
         }
+    }
+}
+
+/// Is a frame held apart from its origin, by itself or by one that it is in?
+pub fn apart(dom: &crate::dom::Dom, frame: usize) -> bool {
+    let holder = HERE.with(|h| h.borrow().clients.get(&dom.top(frame)).copied());
+    let own = dom.element(frame).filter(|e| e.tag == "iframe").and_then(|e| e.attr("sandbox"));
+    own.is_some_and(|s| !s.split_ascii_whitespace().any(|w| w.eq_ignore_ascii_case("allow-same-origin"))) || holder.is_some_and(|c| all().clients.get(&c).is_some_and(|c| c.key.is_empty()))
+}
+
+/// The document of a frame that is held apart: no service worker has to do with it.
+pub fn apart_doc(doc: usize) {
+    let Ok(nowhere) = Url::parse("about:blank") else { return };
+    enter(doc, &nowhere, None, "window", "nested", None);
+    let mut a = all();
+    if let Some(c) = HERE.with(|h| h.borrow().clients.get(&doc).copied()).and_then(|c| a.clients.get_mut(&c)) {
+        (c.key, c.controller, c.without) = (String::new(), None, true);
     }
 }
 
@@ -1375,7 +1392,7 @@ fn fetch_ahead(worker: u64, event: u64, says: String, ask: &Ask, net: &Net) {
     let (url, mut headers) = (ask.url.clone(), ask.headers.to_vec());
     headers.push(("Service-Worker-Navigation-Preload".into(), says));
     std::thread::spawn(move || {
-        let got = net.request(&url, "GET", &headers, None).map(|r| if crate::net::leads_on(&r) { hide(r, "opaqueredirect") } else { r });
+        let got = net.request(&url, "GET", &headers, None).map(|r| if matches!(r.status, 301 | 302 | 303 | 307 | 308) { hide(r, "opaqueredirect") } else { r });
         let a = all();
         let Some(w) = a.workers.get(&worker).and_then(|w| w.run.as_ref()) else { return };
         let (what, body) = match got {

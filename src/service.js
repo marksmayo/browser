@@ -231,7 +231,7 @@
     if ((r.headers.get('vary') || '').split(',').some((v) => v.trim() === '*')) throw new TypeError('a response that is different every time cannot be kept');
   }
   function write(cache, q, r, body) {
-    const e = [q.url.replace(/#.*$/, ''), q.method, Array.from(q.headers), r._hidden ? 0 : r.status, r.statusText, r.type, r.url, r.redirected, Array.from(r.headers)];
+    const e = [q.url, q.method, Array.from(q.headers), r._hidden ? 0 : r.status, r.statusText, r.type, r.url, r.redirected, Array.from(r.headers)];
     const [v] = store('put', [cache, r._hidden || null, e], body ? bufferOf(body) : new ArrayBuffer(0));
     if (v !== true) throw new DOMException('It could not be kept: ' + v.e, 'QuotaExceededError');
   }
@@ -303,6 +303,8 @@
   // ---------------------------------------------------------------- the worker's side
   let mine = null, scope = null;
   const live = new Map();
+  // Once the small tasks that are waiting have been done, and those they bring.
+  const soon = (f) => { Promise.resolve().then(() => Promise.resolve()).then(f); };
   class ExtendableEvent extends Event {
     constructor(type, init) { super(type, init); def(this, '_n', 0); def(this, '_open', false); def(this, '_ok', true); }
     waitUntil(p) {
@@ -339,6 +341,7 @@
       this.stopImmediatePropagation();
       this._answer = Promise.resolve(r);
       this._more(this._answer);
+      this._given(this._answer);
     }
   }
   class ExtendableMessageEvent extends ExtendableEvent {
@@ -379,17 +382,19 @@
     claim() { return ask('claim', []).then(() => undefined); }
     openWindow(url) {
       need(arguments, 1);
-      if (parse(url, g.location.href) === null) return Promise.reject(new TypeError('Invalid URL'));
+      const at = parse(url, g.location.href);
+      if (at === null || !/^https?:$/.test(at[1])) return Promise.reject(new TypeError('Invalid URL'));
       return Promise.reject(new DOMException('The user has not asked for it', 'InvalidAccessError'));
     }
   }
 
-  // Send an event to the worker's own listeners. `over` hears how its promises came out.
-  function run(ev, over) {
+  // Send an event to the worker's own listeners. `after` is what there is to do once they have run,
+  // and `over` hears how its promises came out.
+  function run(ev, over, after) {
     ev.isTrusted = true;
     ev._open = true;
     def(ev, '_running', true); def(ev, '_done', over);
-    try { dispatch(g, ev); } finally { ev._running = false; }
+    try { dispatch(g, ev); } finally { soon(() => { ev._running = false; if (after) after(); ev._over(); }); }
   }
   // Something has happened, for the worker to see to.
   function happen(m, buffers) {
@@ -403,7 +408,6 @@
       ev = new ExtendableMessageEvent(type, init);
     } else ev = new (m.type === 'install' ? InstallEvent : ExtendableEvent)(m.type);
     run(ev, over);
-    ev._over();
   }
   function asked(m, buffers, over) {
     const q = new Request(m.url + (m.hash === null ? '' : '#' + m.hash), { headers: m.headers });
@@ -417,25 +421,25 @@
     const ev = new FetchEvent('fetch', init);
     const state = { came, failed };
     live.set(m.id, state);
-    run(ev, over);
-    if (!ev._answer) {
-      if (ev.defaultPrevented) now('failed', [m.id, 'the service worker prevented it']);
-      else now('seen', [m.id, false]);
+    ev._given = (answer) => {
+      now('seen', [m.id, true]);
+      const fails = (e) => { now('failed', [m.id, String(e)]); not(new TypeError('the answer was not one')); };
+      ev._more(answer.then(async (r) => {
+        if (!(r instanceof Response)) throw new TypeError('the service worker did not answer with a Response');
+        if (r.type === 'error') throw new TypeError('the service worker answered with an error');
+        if (r.bodyUsed || (r._stream && r._stream.locked)) throw new TypeError('the body of the answer has already been read');
+        const hidden = r._hidden || null;
+        const body = hidden ? null : await bodyOf(r);
+        now('respond', [m.id, hidden, r._status, r._statusText, r._type, r._url, r._redirected, Array.from(r._headers)], body ? bufferOf(body) : new ArrayBuffer(0));
+        handled();
+      }).catch(fails));
+    };
+    run(ev, over, () => {
+      if (ev._answer) return;
+      if (ev.defaultPrevented) { now('failed', [m.id, 'the service worker prevented it']); not(new TypeError('it was prevented')); return; }
+      now('seen', [m.id, false]);
       handled();
-      ev._over();
-      return;
-    }
-    now('seen', [m.id, true]);
-    const fails = (e) => { now('failed', [m.id, String(e)]); not(new TypeError('the answer was not one')); };
-    ev._more(ev._answer.then(async (r) => {
-      if (!(r instanceof Response)) throw new TypeError('the service worker did not answer with a Response');
-      if (r.type === 'error') throw new TypeError('the service worker answered with an error');
-      if (r.bodyUsed || (r._stream && r._stream.locked)) throw new TypeError('the body of the answer has already been read');
-      const hidden = r._hidden || null;
-      const body = hidden ? null : await bodyOf(r);
-      now('respond', [m.id, hidden, r._status, r._statusText, r._type, r._url, r._redirected, Array.from(r._headers)], body ? bufferOf(body) : new ArrayBuffer(0));
-      handled();
-    }).catch(fails));
+    });
   }
   // What was asked of the network while the worker started.
   function arrivedAhead(m, buffers) {
@@ -487,7 +491,10 @@
   };
 
   const caches = new CacheStorage(KEY);
-  I.service = { hear, container, become, storage: new StorageManager(KEY), names: { caches, Cache, CacheStorage, StorageManager, ServiceWorker, ServiceWorkerContainer, ServiceWorkerRegistration, NavigationPreloadManager } };
+  // Those of a frame that is held apart from its origin: every way to them is closed.
+  const closed = new CacheStorage(KEY);
+  for (const k of ['match', 'has', 'open', 'delete', 'keys']) def(closed, k, () => Promise.reject(new DOMException('This frame is held apart from its origin', 'SecurityError')));
+  I.service = { closed, hear, container, become, storage: new StorageManager(KEY), names: { caches, Cache, CacheStorage, StorageManager, ServiceWorker, ServiceWorkerContainer, ServiceWorkerRegistration, NavigationPreloadManager } };
   const names = I.service.names;
   for (const k in names) if (k !== 'caches') Object.defineProperty(names[k].prototype, Symbol.toStringTag, { value: k, configurable: true });
 })(globalThis);

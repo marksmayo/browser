@@ -322,6 +322,6 @@ fn policies_and_frames_held_apart() {
     assert_eq!(out, "EvalError|TypeError|there|end");
     // A frame that is held apart from its origin has none of what that keeps.
     let out = t.run("for(const box of [null,'allow-scripts allow-same-origin','allow-scripts']){const f=document.createElement('iframe');if(box!==null)f.setAttribute('sandbox',box);f.src='/x';await new Promise(d=>{f.onload=d;document.body.append(f)});\
-        const w=f.contentWindow;for(const get of [()=>w&&w.navigator.serviceWorker,()=>w&&w.caches])try{say(get()?'there':'none')}catch(e){say(e.name)}}");
-    assert!(out.starts_with("there|there|there|there|") && !out[24..].contains("there"), "{out}");
+        const w=f.contentWindow;if(w)say(await w.fetch('/code').then(text)==='EvalError'?'served':'not');for(const get of [()=>w&&w.navigator.serviceWorker,()=>w&&w.caches.keys()])try{say(await get()?'there':'none')}catch(e){say(e.name)}}");
+    assert_eq!(out, "served|there|there|served|there|there|not|SecurityError|SecurityError|end");
 }

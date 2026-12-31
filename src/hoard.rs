@@ -174,7 +174,8 @@ fn fits(e: &Entry, url: &str, method: &str, asked: &[(String, String)], how: Loo
     if cut(url) != cut(&e.url) {
         return false;
     }
-    if how.ignore_vary {
+    // Of what another origin said, how it varies is not for the site to know.
+    if how.ignore_vary || e.kind.starts_with("opaque") {
         return true;
     }
     header(&e.headers, "vary").unwrap_or("").split(',').map(str::trim).filter(|v| !v.is_empty()).all(|v| v != "*" && header(asked, v) == header(&e.asked, v))
