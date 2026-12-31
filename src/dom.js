@@ -368,6 +368,12 @@
   // Scripts added to the document by other scripts run asynchronously, in insertion order.
   // One whose `async` was switched off keeps its place among others like it.
   const inOrder = [];
+  // Markup set as text (innerHTML and its kin) is not a way to run scripts: those in it count as having run.
+  function parseInert(html, tag, ns) {
+    const frag = N.parse(html, tag, ns);
+    if (/<script/i.test(html)) for (const id of N.query(frag, 'script', false) || []) def(wrap(id), '_ran', true);
+    return frag;
+  }
   function runScript(el) {
     const kind = lower(el.getAttribute('type') || '').trim(), mod = kind === 'module';
     if (kind && !mod && !/javascript|ecmascript/.test(kind)) return;
@@ -882,7 +888,7 @@
     get clonable() { return false; }
     get serializable() { return false; }
     get innerHTML() { return N.serialize(this[ID], false); }
-    set innerHTML(html) { const f = wrap(N.parse(html === null ? '' : String(html), 'body', null)); for (const c of N.children(this[ID])) remove(wrap(c)); insert(this, f, null); }
+    set innerHTML(html) { const f = wrap(parseInert(html === null ? '' : String(html), 'body', null)); for (const c of N.children(this[ID])) remove(wrap(c)); insert(this, f, null); }
     setHTMLUnsafe(html) { this.innerHTML = html; }
     getHTML() { return this.innerHTML; }
     get activeElement() {
@@ -1117,7 +1123,7 @@
     }
     get innerHTML() { return N.serialize(this[ID], false); }
     set innerHTML(html) {
-      const frag = wrap(N.parse(html === null ? '' : String(html), this.localName, N.ns(this[ID])));
+      const frag = wrap(parseInert(html === null ? '' : String(html), this.localName, N.ns(this[ID])));
       const into = this.localName === 'template' && N.ns(this[ID]) === null ? this.content : this;
       for (const c of N.children(into[ID])) remove(wrap(c));
       insert(into, frag, null);
@@ -1135,7 +1141,7 @@
     get shadowRoot() { const s = N.shadow(this[ID]); return s !== null && s[1] ? wrap(s[0]) : null; }
     get assignedSlot() { return assignedSlot(this); }
     get outerHTML() { return N.serialize(this[ID], true); }
-    set outerHTML(html) { const p = this.parentNode; if (p) { const frag = wrap(N.parse(String(html), p.nodeType === 1 ? p.localName : 'body', p.nodeType === 1 ? N.ns(p[ID]) : null)); const next = this.nextSibling; remove(this); insert(p, frag, next); } }
+    set outerHTML(html) { const p = this.parentNode; if (p) { const frag = wrap(parseInert(String(html), p.nodeType === 1 ? p.localName : 'body', p.nodeType === 1 ? N.ns(p[ID]) : null)); const next = this.nextSibling; remove(this); insert(p, frag, next); } }
     insertAdjacentElement(where, el) {
       switch (lower(where)) {
         case 'beforebegin': if (this.parentNode) insert(this.parentNode, el, this); break;
@@ -1150,7 +1156,7 @@
       const outside = /^(beforebegin|afterend)$/i.test(where);
       const ctx = outside ? this.parentNode : this;
       const el = ctx && ctx.nodeType === 1 ? ctx : null;
-      this.insertAdjacentElement(where, wrap(N.parse(String(html), el ? el.localName : 'body', el ? N.ns(el[ID]) : null)));
+      this.insertAdjacentElement(where, wrap(parseInert(String(html), el ? el.localName : 'body', el ? N.ns(el[ID]) : null)));
     }
     insertAdjacentText(where, text) { this.insertAdjacentElement(where, document.createTextNode(String(text))); }
     matches(sel) { const r = N.matches(this[ID], String(sel)); if (r === null) fail('SyntaxError', 'invalid selector: ' + sel); return r; }
@@ -3949,7 +3955,13 @@
     parseFromString(text, type) {
       type = String(type);
       if (!/^(text\/html|text\/xml|application\/xml|application\/xhtml\+xml|image\/svg\+xml)$/.test(type)) throw new TypeError('unsupported type: ' + type);
-      if (type === 'text/html') { const doc = document.implementation.createHTMLDocument(''); N.parseDoc(doc[ID], String(text)); ver++; return doc; }
+      if (type === 'text/html') {
+        const doc = document.implementation.createHTMLDocument('');
+        N.parseDoc(doc[ID], String(text)); ver++;
+        // The scripts of a document read from text do not run, there or wherever they are moved to.
+        if (/<script/i.test(text)) for (const id of N.query(doc[ID], 'script', false) || []) def(wrap(id), '_ran', true);
+        return doc;
+      }
       const r = N.loadDoc('data:' + type + ';charset=utf-8,' + encodeURIComponent(String(text)), null);
       return wrap(r[0]);
     }

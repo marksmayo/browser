@@ -2745,3 +2745,34 @@ impl Js {
         }
     }
 }
+
+#[cfg(test)]
+mod markup_tests {
+    #[test]
+    fn scripts_in_markup_set_as_text_do_not_run() {
+        // HTML: the fragment parser marks its scripts "already started", as does a parser without
+        // scripting (DOMParser); they stay so wherever they are moved. Scripts made as elements, and
+        // those cloned out of a template, run when they are put in the page.
+        let html = "<!DOCTYPE html><body><div id=d></div><div id=e></div><template id=t><script>document.body.setAttribute('template', 'ran')</script></template><script>\n\
+            const note = (k) => \"<script>document.body.setAttribute('\" + k + \"', 'ran')<\\/script>\";\n\
+            const d = document.getElementById('d');\n\
+            d.innerHTML = '<p>x</p>' + note('inner');\n\
+            d.insertAdjacentHTML('beforeend', note('adjacent'));\n\
+            document.getElementById('e').outerHTML = '<section>' + note('outer') + '</section>';\n\
+            const moved = d.querySelector('script'); document.body.appendChild(moved);\n\
+            const read = new DOMParser().parseFromString(note('parsed'), 'text/html'); document.body.appendChild(document.adoptNode(read.querySelector('script')));\n\
+            document.body.appendChild(document.getElementById('t').content.cloneNode(true));\n\
+            const s = document.createElement('script'); s.textContent = \"document.body.setAttribute('made', 'ran')\"; document.body.appendChild(s);\n\
+            document.body.setAttribute('kept', String(document.querySelectorAll('script').length));\n</script>";
+        let mut fonts = crate::font::Fonts::new();
+        let mut net = crate::net::Net::default();
+        let page = crate::page::Page::from_html(&url::Url::parse("about:blank").unwrap(), html, &mut net, &mut fonts, 800.0, 600.0);
+        let got = |name: &str| page.dom.element(page.dom.find_tag("body").unwrap()).unwrap().attr(name).map(str::to_string);
+        for k in ["inner", "adjacent", "outer", "parsed"] {
+            assert_eq!(got(k), None, "a script in markup given as text ran ({k})");
+        }
+        assert_eq!((got("template").as_deref(), got("made").as_deref()), (Some("ran"), Some("ran")));
+        // They are in the tree all the same.
+        assert_eq!(got("kept").as_deref(), Some("7"));
+    }
+}
