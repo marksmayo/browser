@@ -32,8 +32,8 @@ use url::Url;
 /// How many documents may hold one another, counting the page.
 const DEEPEST: usize = 6;
 /// How many frames of other origins one page may hold, and all the pages of the browser together.
-const MOST: usize = 32;
-const MOST_ALIVE: usize = 256;
+const MOST: usize = 24;
+const MOST_ALIVE: usize = 96;
 /// How long a page that is drawn once waits for the pictures of its frames.
 const PATIENCE: Duration = Duration::from_secs(10);
 /// How long after the user did something a frame may still send the page around it elsewhere.
@@ -1015,6 +1015,30 @@ mod tests {
         said.sort();
         // What was meant for the outermost page comes to it, but with nobody there to answer: the frame it came through is another's.
         assert_eq!(said, ["between saw near true true false", "deep2 false true"]);
+    }
+
+    #[test]
+    fn a_tab_draws_its_frames_as_their_pictures_come() {
+        let other = serve(|_, path| match path {
+            "/next" => html("", RED),
+            _ => html("", "<!DOCTYPE html><body style='margin:0;background:#0000ff'><a href=/next style='display:block;width:200px;height:100px'>on</a>"),
+        });
+        let url = around(&other, "/", "");
+        // The page around the frame on a thread of its own, as in a window, which waits to be woken.
+        let tab = crate::tabhost::spawn(|| {});
+        tab.send(Cmd::View { scroll: 0.0, vw: 800.0, vh: 600.0, scale: 1.0 });
+        tab.send(Cmd::Load { id: 1, url, push: false, start_page: None, live: true });
+        let shows = |colour: u32| loop {
+            match tab.rx.recv_timeout(Duration::from_secs(20)) {
+                Ok(Note::Frame(f)) if f.px[50 * f.w + 100] & 0xFF_FFFF == colour => break true,
+                Ok(_) => {}
+                Err(_) => break false,
+            }
+        };
+        assert!(shows(0x0000FF));
+        tab.send(Cmd::Press { x: 100.0, y: 50.0, clicks: 1 });
+        tab.send(Cmd::Release { x: 100.0, y: 50.0, clicks: 1 });
+        assert!(shows(0xFF0000));
     }
 
     #[test]
