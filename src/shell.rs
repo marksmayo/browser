@@ -2358,15 +2358,17 @@ mod tests {
             // One tab alone has no cross to close it with.
             ((8.0 + 236.0 - 13.0, top + 20.0), Hit::Tab(0)),
             ((8.0 + 236.0 + 20.0, top + 20.0), Hit::NewTab),
-            ((600.0, top + 20.0), Hit::None),
-            ((2.0, top + 20.0), Hit::None),
+            // Where there is no tab the window is held to be moved, if it draws its own frame.
+            ((600.0, top + 20.0), if OWN_FRAME { Hit::Drag } else { Hit::None }),
+            ((2.0, top + 20.0), if OWN_FRAME { Hit::Drag } else { Hit::None }),
             ((26.0, top + 60.0), Hit::Back),
             ((62.0, top + 60.0), Hit::Forward),
             ((98.0, top + 60.0), Hit::Reload),
             ((400.0, top + 60.0), Hit::Address),
             ((870.0, top + 60.0), Hit::Mark),
             ((895.0, top + 60.0), Hit::None),
-            ((880.0, 5.0), Hit::None),
+            // The window's own buttons are at the end of the row of menus: the last of them closes it.
+            ((880.0, 5.0), if OWN_FRAME { Hit::Win(2) } else { Hit::None }),
         ];
         for (at, want) in places {
             assert_eq!(app.hit(at.0, at.1), want, "at {at:?}");
