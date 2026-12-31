@@ -154,7 +154,7 @@ pub fn sanitize(e: &Element, value: &str) -> String {
             // Snap to the nearest step.
             if let Some(step) = step_of(e, "range") {
                 let snapped = min + ((v - min) / step).round() * step;
-                v = if snapped > max { snapped - step } else { snapped };
+                v = if snapped > max && max >= min { snapped - step } else { snapped };
             }
             format_number(v)
         }
@@ -287,14 +287,30 @@ pub fn disabled(dom: &Dom, n: NodeId) -> bool {
     if !matches!(e.tag.as_str(), "input" | "button" | "select" | "textarea") {
         return false;
     }
-    let mut p = Some(n);
+    e.attr("disabled").is_some() || fenced(dom, n)
+}
+
+/// Is this inside a disabled fieldset? What is in the fieldset's first legend is not switched off with it.
+fn fenced(dom: &Dom, n: NodeId) -> bool {
+    let (mut from, mut p) = (n, dom.nodes[n].parent);
     while let Some(a) = p {
-        if dom.element(a).is_some_and(|e| (a == n || e.tag == "fieldset") && e.attr("disabled").is_some()) {
-            return true;
+        if dom.element(a).is_some_and(|e| e.tag == "fieldset" && e.attr("disabled").is_some()) {
+            let legend = dom.nodes[a].children.iter().copied().find(|&c| dom.tag(c) == "legend");
+            if legend != Some(from) {
+                return true;
+            }
         }
-        p = dom.nodes[a].parent;
+        (from, p) = (a, dom.nodes[a].parent);
     }
     false
+}
+
+/// The radio buttons of which one is chosen: those of the same name in the same form, this one among them.
+fn radio_group(dom: &Dom, n: NodeId) -> Vec<NodeId> {
+    let Some(name) = dom.element(n).and_then(|e| e.attr("name")).filter(|v| !v.is_empty()) else { return vec![n] };
+    let form = owner(dom, n);
+    let radio = |&r: &NodeId| dom.element(r).is_some_and(|e| e.tag == "input" && e.attr("name") == Some(name) && input_type(e) == "radio") && owner(dom, r) == form;
+    dom.descendants(Dom::ROOT).into_iter().filter(radio).collect()
 }
 
 /// The names and values a form sends.
@@ -412,14 +428,8 @@ pub fn will_validate(dom: &Dom, n: NodeId) -> bool {
         return false;
     }
     // A control inside a disabled fieldset or a datalist is barred too.
-    let mut p = dom.nodes[n].parent;
-    while let Some(a) = p {
-        if let NodeData::Element(pe) = &dom.nodes[a].data {
-            if pe.tag == "datalist" || (pe.tag == "fieldset" && pe.attr("disabled").is_some()) {
-                return false;
-            }
-        }
-        p = dom.nodes[a].parent;
+    if fenced(dom, n) || dom.nodes[n].parent.is_some_and(|p| dom.closest(p, "datalist").is_some()) {
+        return false;
     }
     match e.tag.as_str() {
         "input" => !matches!(input_type(e).as_str(), "hidden" | "button" | "reset" | "image") && e.attr("readonly").is_none(),
@@ -483,9 +493,16 @@ pub fn validity(dom: &Dom, n: NodeId) -> Option<u32> {
     }
     let kind = if e.tag == "input" { input_type(e) } else { e.tag.clone() };
     let v = value(dom, n);
-    if e.attr("required").is_some() {
+    let on = |e: &Element| e.checked.unwrap_or(e.attr("checked").is_some());
+    if kind == "radio" {
+        // One ticked button fills in its whole group, and one required button asks it of them all.
+        let group: Vec<&Element> = radio_group(dom, n).into_iter().filter_map(|r| dom.element(r)).collect();
+        if group.iter().any(|r| r.attr("required").is_some()) && !group.iter().any(|r| on(r)) {
+            flags |= VALUE_MISSING;
+        }
+    } else if e.attr("required").is_some() {
         let missing = match kind.as_str() {
-            "checkbox" | "radio" => !e.checked.unwrap_or(e.attr("checked").is_some()),
+            "checkbox" => !on(e),
             "range" | "color" | "submit" => false,
             _ => v.is_empty(),
         };
