@@ -301,6 +301,7 @@ impl Vm {
     #[inline(never)]
     pub fn collect(&mut self) {
         let h = &mut self.core.heap;
+        h.settle();
         self.core.atoms.list.iter().for_each(|&v| h.mark(v));
         self.kept.iter().for_each(|&v| h.mark(v));
         self.uncaught.iter().for_each(|&(p, v)| {

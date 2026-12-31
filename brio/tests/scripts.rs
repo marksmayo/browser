@@ -141,6 +141,25 @@ fn memory_is_given_back() {
 }
 
 #[test]
+fn memory_that_was_given_back_is_used_again() {
+    deep(|| {
+        let mut vm = Vm::new();
+        // Objects, strings, scopes, big numbers and symbols by turns, so that blocks go from one kind
+        // to another, with holes in some. Collected with stretches of cells half used.
+        for round in 0..12 {
+            let kind = ["({ i })", "'s' + i", "() => i", "BigInt(i)", "Symbol(i)"][round % 5];
+            vm.eval(&format!("var all = [], few = []; for (let i = 0; i < 30000; i++) {{ const v = {kind}; all.push(v); if (i % 97 == 0) few.push(v) }}"), "make").unwrap();
+            vm.collect();
+            vm.eval("all = null", "drop").unwrap();
+            vm.collect();
+            let is = ["v.i === i", "v === 's' + i", "v() === i", "v === BigInt(i)", "v.description === '' + i"][round % 5];
+            let v = vm.eval(&format!("var more = Array.from({{ length: 5000 }}, (_, i) => [i, 'm' + i]); more.every(([i, s]) => s === 'm' + i) && few.length === 310 && few.every((v, n) => {{ const i = n * 97; return {is} }})"), "look").unwrap();
+            assert_eq!(v, TRUE, "round {round}");
+        }
+    });
+}
+
+#[test]
 fn errors_say_where() {
     deep(|| {
         let mut vm = Vm::new();
