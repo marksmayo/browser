@@ -1,0 +1,42 @@
+name: CodSpeed
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  # Lets CodSpeed run the benchmarks on earlier commits, to fill in their history.
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write # to authenticate with CodSpeed by OIDC
+
+concurrency:
+  group: codspeed-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+# The engine (`benches/render.rs`) and Brio (`brio/benches/engine.rs`), measured in CPU simulation
+# and compared with main on every pull request: https://app.codspeed.io/marksmayo/browser
+jobs:
+  benchmarks:
+    name: Benchmarks
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Rust toolchain
+        run: rustup update stable && rustup default stable
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-codspeed
+      - name: Generate page corpus
+        run: python3 bench/gen_pages.py
+      - name: Build the benchmarks
+        run: cargo codspeed build -m simulation --workspace
+      - name: Run the benchmarks
+        uses: CodSpeedHQ/action@v5
+        with:
+          mode: simulation
+          run: cargo codspeed run --workspace
