@@ -656,7 +656,11 @@ impl Net {
         }
         let Some(page) = self.page.clone().filter(|_| matches!(url.scheme(), "http" | "https") && mode != Mode::Script) else { return self.request(url, method, headers, body) };
         if let Some(done) = self.served(url, method, headers, body, mode, credentials) {
-            return done.map(|r| if crate::service::aside(&r, ":type").is_some_and(|t| t.starts_with("opaque")) { crate::service::hide(r, "opaque") } else { r });
+            return done.map(|r| match crate::service::aside(&r, ":type") {
+                Some("opaqueredirect") => crate::service::hide(r, "opaqueredirect"),
+                Some(t) if t.starts_with("opaque") => crate::service::hide(r, "opaque"),
+                _ => r,
+            });
         }
         let headers: Vec<(String, String)> = headers.iter().filter(|h| !forbidden(&h.0)).cloned().collect();
         let origin = page.origin().ascii_serialization();
