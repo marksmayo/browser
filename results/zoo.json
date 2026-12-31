@@ -1,27 +1,27 @@
 {
  "brio": {
-  "score": 4163,
+  "score": 3844,
   "parts": {
-   "Richards": 1932,
-   "DeltaBlue": 2023,
-   "Crypto": 5389,
-   "RayTrace": 6272,
-   "EarleyBoyer": 7689,
-   "RegExp": 3305,
-   "Splay": 7288,
-   "NavierStokes": 3689
+   "Richards": 1844,
+   "DeltaBlue": 2090,
+   "Crypto": 3779,
+   "RayTrace": 5708,
+   "EarleyBoyer": 6877,
+   "RegExp": 2833,
+   "Splay": 8255,
+   "NavierStokes": 3566
   },
   "raw": {
-   "Richards": 2591.0,
-   "DeltaBlue": 2532.0,
-   "Crypto": 3706.0,
-   "RayTrace": 5760.0,
-   "EarleyBoyer": 8853.0,
-   "RegExp": 3731.0,
-   "Splay": 6826.0,
-   "NavierStokes": 4887.0
+   "Richards": 2108.0,
+   "DeltaBlue": 2244.0,
+   "Crypto": 2239.0,
+   "RayTrace": 4657.0,
+   "EarleyBoyer": 6848.0,
+   "RegExp": 3003.0,
+   "Splay": 6332.0,
+   "NavierStokes": 3585.0
   },
-  "raw_score": 4452,
+  "raw_score": 3510,
   "es5": 1.0,
   "es6": 0.981,
   "later": 1.0,
@@ -47,16 +47,16 @@
  "reference": {
   "name": "QuickJS-NG",
   "raw": {
-   "Richards": 994.0,
-   "DeltaBlue": 920.0,
-   "Crypto": 513.0,
-   "RayTrace": 1237.0,
-   "EarleyBoyer": 1901.0,
-   "RegExp": 263.0,
-   "Splay": 2336.0,
-   "NavierStokes": 1522.0
+   "Richards": 847.0,
+   "DeltaBlue": 789.0,
+   "Crypto": 442.0,
+   "RayTrace": 1099.0,
+   "EarleyBoyer": 1644.0,
+   "RegExp": 247.0,
+   "Splay": 1913.0,
+   "NavierStokes": 1155.0
   },
-  "raw_score": 1004,
+  "raw_score": 857,
   "zoo_score": 939
  },
  "engines": [

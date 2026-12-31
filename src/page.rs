@@ -290,6 +290,9 @@ impl Page {
             ),
         };
         let fetch_ms = ms(t);
+        if far {
+            crate::devtools::took("Fetching", url.as_str(), t);
+        }
         if status != 0 {
             style::visit(from.as_ref(), &final_url);
         }
@@ -332,6 +335,7 @@ impl Page {
         let t = Instant::now();
         let mut dom = read();
         timing.parse_ms = ms(t);
+        crate::devtools::took("Parsing", "", t);
         crate::csp::new_page(url);
         crate::csp::read_metas(&dom, Dom::ROOT);
         // <meta name=referrer> says the same as the header, for what is asked for after it.
@@ -945,6 +949,7 @@ impl Page {
             }
         }
         self.timing.style_ms = ms(t);
+        crate::devtools::took("Styles", "", t);
 
         // Background images referenced by computed styles.
         for st in styles.styles.iter().flatten().chain(styles.before.values()).chain(styles.after.values()) {
@@ -981,6 +986,7 @@ impl Page {
             }
         }
         self.timing.layout_ms = ms(t);
+        crate::devtools::took("Layout", "", t);
 
         // The canvas takes the root element's background, or the body's if the root has none.
         self.canvas_bg = Color::WHITE;
@@ -1055,6 +1061,7 @@ impl Page {
         self.paint_popup(canvas, fonts, top - scroll_y);
         canvas.restore_clip(old);
         self.timing.paint_ms = ms(t);
+        crate::devtools::took("Painting", "", t);
     }
 
     /// Scroll the box of an element towards a place, and tell scripts if it moved.

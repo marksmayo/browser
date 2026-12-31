@@ -25,11 +25,11 @@ Chrome in every page.
 |---|---:|---:|---:|---:|---:|---:|
 | 1. Targets | 2 | 2 | 0 | 0 | 0 | 1 |
 | 2. Extensions | 11 | 1 | 5 | 5 | 0 | 18 |
-| 3. Engine | 64 | 7 | 26 | 20 | 11 | 167.5 |
+| 3. Engine | 65 | 7 | 27 | 20 | 11 | 168.5 |
 | 4. Browser features | 25 | 4 | 9 | 8 | 4 | 63 |
 | 5. Benchmarks | 6 | 3 | 3 | 0 | 0 | 4.5 |
 | 6. Housekeeping | 4 | 1 | 3 | 0 | 0 | 3.5 |
-| **All** | **112** | **18** | **46** | **33** | **15** | **257.5** |
+| **All** | **113** | **18** | **47** | **33** | **15** | **258.5** |
 
 **Sizes** are working time for one coding agent, with its tests, builds and fixes:
 
@@ -189,7 +189,8 @@ Done:
 | 3.34 | Columns: a box cut in two has its border and background in both, `column-fill`, `widows` and `orphans`, deeper spanning boxes | M |
 | 3.36 | Conditions on `@import`, and fonts and keyframes inside `@media`, that follow the window | S |
 | 3.37 | Print styles and the layout of pages | L |
-| 3.71 | Scrolling in boxes: by the keys, smoothly, `scroll-snap`, `overscroll-behavior`, `scroll-margin` and `scroll-padding`, sticky at the other sides, `scrollTop` of a `<textarea>`; `overflow: hidden` on the page holds the window still | M |
+| 3.71 | Scrolling in boxes: by the keys, smoothly, `scroll-snap`, `overscroll-behavior`, `scroll-margin` and `scroll-padding`, sticky boxes in lines of text, `scrollTop` of a `<textarea>`; `overflow: hidden` on the page holds the window still | M |
+| 3.72 | The window scrolled sideways, by the user and by scripts, where a page is wider than it | M |
 | 3.66 | `writing-mode`: text and boxes from top to bottom, flex containers among them | XL |
 
 ### Text
@@ -287,9 +288,12 @@ Done:
 - Reader mode (`F9`, `src/reader.rs`).
 - Sites kept as apps: the manifest (`src/manifest.rs`), `beforeinstallprompt`, asking the user, a window of the
   app's own (`--app=ADDRESS`), `about:apps`, and entries in the system's menu (`src/apps.rs`).
-- Developer tools (`F12`, `src/devtools.rs` and `src/shell/dev.rs`): console, the document as a tree with
-  rules, computed style and box, picking an element (`Ctrl+Shift+C`), requests with their headers, the
-  text of scripts and sheets, cookies and local storage. `--dump-dom`, `--dump-network` and
+- Developer tools (`F12`, `src/devtools.rs`, `src/devtools/` and `src/shell/dev.rs`, `src/shell/dev/`): a console
+  that completes what is typed, opens objects, filters and keeps its history; the document as a tree and its rules
+  (inherited ones too), both changed in place; forced states; picking an element (`Ctrl+Shift+C`); the lines and gaps
+  of grid and flex containers on the page; requests with headers, bodies, a waterfall and copying as `curl`; sources
+  with colours and search; cookies, local and session storage, changed in place; the page in a window of another
+  size; and what the page's thread was busy with, when and how long. `--dump-dom`, `--dump-network` and
   `--inspect=SELECTOR` print the same without a window.
 
 | # | Task | Size |
@@ -308,8 +312,8 @@ Done:
 | 4.12 | Sync across devices, encrypted before it leaves the machine | XL |
 | 4.13 | Trackers: a list that is kept up to date, a count of what was refused, a switch for one site | S |
 | 4.14 | Reader mode: type and colours, articles over several pages | S |
-| 4.15 | Developer tools: changing styles, attributes and text; bodies and a timeline of requests; inherited rules; objects that open; completion; the console of workers. *Under way* | L |
-| 4.16 | Developer tools: a debugger with breakpoints, and a profiler | L |
+| 4.15 | Developer tools: the console of workers; IndexedDB and the cache in Storage; WebSocket messages in Network; slowing the network down; setting out scripts that were squeezed; saving changed styles | M |
+| 4.16 | Developer tools: a debugger with breakpoints and stepping (Brio needs a way to stop between statements, names for the variables its registers hold, and to stay out of machine code meanwhile; the page's thread must go on answering the window while it is stopped), and a profile by function | L |
 | 4.17 | Installed web apps: entries tried on Linux and macOS, updating when the manifest does, cookies that end with the session, and registrations, shared live with the browser's windows, shortcuts, links opened in the app's window, badges, `navigator.share` | M |
 | 4.25 | Notifications and push messages, which need a push service, their encryption (RFC 8291) and something that listens while no window is open | L |
 | 4.18 | Casting to a television: a video or sound of the page | L |

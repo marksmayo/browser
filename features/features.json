@@ -228,13 +228,13 @@
     {
       "category": "CSS",
       "event": "Sticky positioning",
-      "ours": "silver",
+      "ours": "gold",
       "chrome": "gold",
       "firefox": "gold",
       "edge": "gold",
       "safari": "gold",
       "opera": "gold",
-      "note": "Swish: boxes stick to the top of the window; not to other edges or inside scrolling boxes"
+      "note": "Swish: every edge, in the window and in scrolling boxes; not for boxes in a line of text"
     },
     {
       "category": "CSS",
@@ -641,7 +641,7 @@
       "edge": "gold",
       "safari": "gold",
       "opera": "gold",
-      "note": "Swish: a docked panel (F12) with a console that evaluates in the page, the DOM tree with matched rules, computed style, box model and element picking, a network log with headers, sources and storage, all read-only; no debugger, no editing of styles or the DOM, no profiler, no request bodies or timings waterfall"
+      "note": "Swish: a docked panel (F12) with a console that evaluates in the page, completes and opens objects; the DOM tree and the matched rules, both changed in place; forced :hover, :active and :focus; grid and flex overlays; requests with headers, what was sent and came back, a waterfall and copy as cURL; sources with colours and search; cookies and storage that can be edited; the page in a window of another size; and lanes of what its thread was busy with. No debugger with breakpoints, no profile by function, and nothing of WebSockets"
     },
     {
       "category": "Browser",

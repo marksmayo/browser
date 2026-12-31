@@ -48,6 +48,24 @@ struct Ask {
     max: f32,
 }
 
+/// Where the columns and the rows of a grid container begin and end, in the document: for the developer tools.
+pub fn shown_tracks(b: &LBox) -> Option<[Vec<(f32, f32)>; 2]> {
+    let (t, st) = (b.tracks.as_ref()?, &b.style);
+    let axis = |a: usize, room: f32, gap: Size, how: Justify, from: f32| {
+        let sizes = t[a].clone();
+        let axis = Axis { tracks: Vec::new(), gone: vec![false; sizes.len()], gap: gap.or0(room), sizes };
+        let used = axis.sizes.iter().sum::<f32>() + axis.gap * (axis.sizes.len() as f32 - 1.0).max(0.0);
+        let starts = axis.starts(room - used, how);
+        starts.iter().zip(&axis.sizes).map(|(x, w)| (from + x, from + x + w)).collect::<Vec<_>>()
+    };
+    let mut cols = axis(0, b.w, st.gap.1, st.justify_content, 0.0);
+    if st.rtl {
+        cols.iter_mut().for_each(|c| *c = (b.w - c.1, b.w - c.0));
+    }
+    cols.iter_mut().for_each(|c| *c = (c.0 + b.x, c.1 + b.x));
+    Some([cols, axis(1, b.h, st.gap.0, st.align_content, b.y)])
+}
+
 impl Axis {
     fn gaps(&self, at: usize, span: usize) -> f32 {
         let n = (at..at + span).filter(|&k| !self.gone[k]).count();
@@ -62,9 +80,8 @@ impl Axis {
     }
 
     /// Where each track starts, with spare room spread as the container's alignment says.
-    fn starts(&self, room: Option<f32>, how: Justify) -> Vec<f32> {
+    fn starts(&self, spare: f32, how: Justify) -> Vec<f32> {
         let n = self.gone.iter().filter(|g| !**g).count() as f32;
-        let spare = room.map_or(0.0, |r| r - self.total());
         let (first, between) = match how {
             Justify::Center => (spare / 2.0, 0.0),
             Justify::End | Justify::FlexEnd | Justify::Right | Justify::LastBaseline => (spare, 0.0),
@@ -567,7 +584,7 @@ impl Lay<'_> {
         let (cells, [mut cols, mut rows]) = self.grid_place(&st, &children, [Some(cw), spec_h], gaps, &given);
         let asks = self.grid_asks(&children, &cells);
         cols.size(&asks, Room::Px(cw), matches!(st.justify_content, Justify::Normal | Justify::Stretch));
-        let xs = cols.starts(Some(cw), st.justify_content);
+        let xs = cols.starts(cw - cols.total(), st.justify_content);
         // Lay the items out in their columns, to learn how tall they are.
         let mut forced: Vec<Option<f32>> = Vec::with_capacity(cells.len());
         let mut copies: Vec<Option<LBox>> = Vec::with_capacity(cells.len());
@@ -635,7 +652,7 @@ impl Lay<'_> {
             rows.size(&asks, Room::Px(total), stretch);
             (tall, found) = (Some(total), Some(total));
         }
-        let ys = rows.starts(tall, st.align_content);
+        let ys = rows.starts(tall.map_or(0.0, |t| t - rows.total()), st.align_content);
         // Items on a shared baseline: row, item, and how far below the row's top it is.
         let mut level: Vec<(usize, usize, f32)> = Vec::new();
         for (k, cell) in cells.iter().enumerate() {

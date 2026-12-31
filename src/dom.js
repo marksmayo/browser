@@ -4,7 +4,7 @@
   const native = new Set(Object.getOwnPropertyNames(g));
   const N = {};
   for (const k of ['type', 'name', 'parent', 'children', 'data', 'setData', 'text', 'getAttr', 'setAttr', 'removeAttr', 'attrNames',
-    'intact', 'formValue', 'states', 'docKind', 'beXml', 'parseXml', 'xmlOf', 'xmlPiece', 'writeXml', 'prefix', 'createNs', 'createPi', 'cdata', 'attrNs', 'nameAttr', 'findAttr', 'byTag', 'byTagNs', 'nsOf', 'prefixOf', 'sheetPis', 'sheetPi', 'xpathNames', 'xpath', 'create', 'insert', 'remove', 'clone', 'parse', 'serialize', 'query', 'byId', 'beside', 'end', 'matches', 'log', 'now', 'env', 'resolve', 'fetch', 'computed', 'loadDoc', 'checked', 'setChecked', 'doctype', 'ns', 'parseDoc', 'setSheet', 'navigate', 'keep', 'scrollTo', 'port', 'scrollPart', 'scrolled', 'seen', 'hit', 'extGet', 'extSet', 'value', 'setValue', 'resetValue', 'validity', 'custom', 'setCustom', 'rect', 'urlParse', 'random', 'digest', 'storeGet', 'storeSet', 'setUrl', 'historyGo', 'media', 'cssSupports', 'cssExpand', 'activation', 'submit', 'focus', 'selection', 'setSelection', 'selected', 'select', 'animate', 'send', 'arrived', 'busy', 'csp', 'cspTake', 'image', 'settleImages', 'module', 'socket', 'listen', 'say', 'cookies', 'setCookie', 'cv', 'cvs', 'cvDraw', 'cvPattern', 'cvRead', 'cvWrite', 'cvEncode', 'cvDecode', 'world', 'runIn', 'dropDoc', 'importMap', 'attachShadow', 'shadow', 'host', 'up', 'top', 'tpl', 'assigned', 'slotOf', 'allUnder', 'adopt', 'shadowed', 'textRects', 'utf8', 'fromUtf8', 'bytes', 'byteString', 'base64', 'unbase64', 'holds', 'pack', 'worker', 'tellWorker', 'endWorker', 'workerPost', 'workerError', 'workerClose', 'portPair', 'portHere', 'portLeaves', 'portSay', 'blobPut', 'blobGet', 'blobDrop', 'jobs', 'rest', 'dbOrigin', 'dbLock', 'dbClose', 'dbVersion', 'dbOthers', 'dbConnect', 'dbDestroy', 'dbList', 'dbSchema', 'dbBegin', 'dbReady', 'dbEnd', 'dbChange', 'dbNext', 'dbBump', 'dbPut', 'dbEntry', 'dbDelete', 'dbCount', 'dbWalk', 'farOpen', 'farClose', 'farGo', 'farPost', 'farNews', 'farUp', 'serviceFile', 'sw', 'hoard']) {
+    'intact', 'formValue', 'states', 'docKind', 'beXml', 'parseXml', 'xmlOf', 'xmlPiece', 'writeXml', 'prefix', 'createNs', 'createPi', 'cdata', 'attrNs', 'nameAttr', 'findAttr', 'byTag', 'byTagNs', 'nsOf', 'prefixOf', 'sheetPis', 'sheetPi', 'xpathNames', 'xpath', 'create', 'insert', 'remove', 'clone', 'parse', 'serialize', 'query', 'byId', 'beside', 'end', 'matches', 'log', 'now', 'env', 'resolve', 'fetch', 'computed', 'loadDoc', 'checked', 'setChecked', 'doctype', 'ns', 'parseDoc', 'setSheet', 'navigate', 'keep', 'scrollTo', 'port', 'scrollPart', 'scrolled', 'seen', 'hit', 'extGet', 'extSet', 'value', 'setValue', 'resetValue', 'validity', 'custom', 'setCustom', 'rect', 'rects', 'urlParse', 'random', 'digest', 'storeGet', 'storeSet', 'setUrl', 'historyGo', 'media', 'cssSupports', 'cssExpand', 'activation', 'submit', 'focus', 'selection', 'setSelection', 'selected', 'select', 'animate', 'send', 'arrived', 'busy', 'csp', 'cspTake', 'image', 'settleImages', 'module', 'socket', 'listen', 'say', 'cookies', 'setCookie', 'cv', 'cvs', 'cvDraw', 'cvPattern', 'cvRead', 'cvWrite', 'cvEncode', 'cvDecode', 'world', 'runIn', 'dropDoc', 'importMap', 'attachShadow', 'shadow', 'host', 'up', 'top', 'tpl', 'assigned', 'slotOf', 'allUnder', 'adopt', 'shadowed', 'textRects', 'utf8', 'fromUtf8', 'bytes', 'byteString', 'base64', 'unbase64', 'holds', 'pack', 'worker', 'tellWorker', 'endWorker', 'workerPost', 'workerError', 'workerClose', 'portPair', 'portHere', 'portLeaves', 'portSay', 'blobPut', 'blobGet', 'blobDrop', 'jobs', 'rest', 'dbOrigin', 'dbLock', 'dbClose', 'dbVersion', 'dbOthers', 'dbConnect', 'dbDestroy', 'dbList', 'dbSchema', 'dbBegin', 'dbReady', 'dbEnd', 'dbChange', 'dbNext', 'dbBump', 'dbPut', 'dbEntry', 'dbDelete', 'dbCount', 'dbWalk', 'farOpen', 'farClose', 'farGo', 'farPost', 'farNews', 'farUp', 'serviceFile', 'sw', 'hoard']) {
     N[k] = g['__' + k];
     try { delete g['__' + k]; } catch (e) { /* stays as a harmless global */ }
   }
@@ -1911,7 +1911,13 @@
     },
   }, {
     getBoundingClientRect() { const r = rectOf(this); return r ? new DOMRect(r[0] - g.scrollX, r[1] - g.scrollY, r[2] - r[0], r[3] - r[1]) : new DOMRect(0, 0, 0, 0); },
-    getClientRects() { const r = rectOf(this); return r ? [this.getBoundingClientRect()] : []; },
+    getClientRects() {
+      const r = rectOf(this), all = r && N.rects(this[ID]);
+      if (!all || all.length < 8) return r ? [this.getBoundingClientRect()] : [];
+      const out = [];
+      for (let i = 0; i < all.length; i += 4) out.push(new DOMRect(all[i] - g.scrollX, all[i + 1] - g.scrollY, all[i + 2] - all[i], all[i + 3] - all[i + 1]));
+      return out;
+    },
   });
   /** Scroll the window as far as it goes; the event follows when it has been drawn there. */
   const windowTo = (y) => { g.scrollY = g.pageYOffset = N.scrollTo(y); };
@@ -3363,10 +3369,44 @@
     }
     try { return String(v); } catch (e) { return '[object]'; }
   };
-  for (const k of ['log', 'info', 'warn', 'error', 'debug', 'trace']) console[k] = (...a) => N.log(a.map((v) => show(v, 0)).join(' '), k);
+  // The developer tools' end in the page (devtools/dev.js), brought in when somebody first looks:
+  // what is said is then handed over as it is, to be opened, as well as in words.
+  let dev;
+  const devtools = g.__dev = () => {
+    if (dev === undefined) { const src = N.env('dev'); if (src) dev = realEval(src)({ wrap, isNode, ID, show, log: N.log, splitRules, eval: realEval }); }
+    return dev;
+  };
+  let groups = 0;
+  const say = (k, a) => { const d = devtools(); N.log('  '.repeat(groups) + a.map((v) => show(v, 0)).join(' '), k, d ? d.said(a, groups) : undefined); };
+  for (const k of ['log', 'info', 'warn', 'error', 'debug']) console[k] = (...a) => say(k, a);
   // What the developer tools' console shows a value as.
   g.__inspect = (v) => (typeof v === 'string' ? JSON.stringify(v) : show(v, 0));
-  for (const k of ['group', 'groupCollapsed', 'groupEnd', 'time', 'timeEnd', 'table', 'count', 'dir']) console[k] = () => {};
+  const counts = new Map(), clocks = new Map();
+  const label = (l) => (l === undefined ? 'default' : String(l));
+  // A table in words: a row for each thing, a column for each of the names they have.
+  const table = (rows, cols) => {
+    if (rows === null || typeof rows !== 'object') return show(rows, 0);
+    const keys = Object.keys(rows), heads = [], cell = (v) => (typeof v === 'string' ? v : show(v, 1));
+    const whole = (r) => r !== null && typeof r === 'object';
+    for (const k of keys) if (whole(rows[k])) for (const c of Object.keys(rows[k])) if (!heads.includes(c) && (!cols || cols.includes(c))) heads.push(c);
+    const plain = keys.some((k) => !whole(rows[k]));
+    const grid = [['(index)', ...heads, ...(plain ? ['Value'] : [])]];
+    for (const k of keys) { const r = rows[k]; grid.push([k, ...heads.map((c) => (whole(r) && c in r ? cell(r[c]) : '')), ...(plain ? [whole(r) ? '' : cell(r)] : [])]); }
+    const w = grid[0].map((_, i) => Math.min(40, Math.max(...grid.map((r) => r[i].length))));
+    const row = (r) => r.map((c, i) => (c.length > w[i] ? c.slice(0, w[i] - 1) + '\u2026' : c.padEnd(w[i]))).join(' | ');
+    return [row(grid[0]), w.map((n) => '-'.repeat(n)).join('-+-'), ...grid.slice(1).map(row)].join('\n');
+  };
+  console.trace = (...a) => say('log', [...(a.length ? a : ['console.trace']), '\n' + String(new Error().stack || '').split('\n').filter((l) => /^\s*at /.test(l) && !/dom\.js:\d+/.test(l)).join('\n')]);
+  console.group = console.groupCollapsed = (...a) => { if (a.length) say('log', a); groups++; };
+  console.groupEnd = () => { if (groups) groups--; };
+  console.count = (l) => { l = label(l); counts.set(l, (counts.get(l) || 0) + 1); say('log', [l + ': ' + counts.get(l)]); };
+  console.countReset = (l) => { counts.delete(label(l)); };
+  console.time = (l) => { clocks.set(label(l), N.now()); };
+  console.timeLog = (l, ...a) => { const t = clocks.get(label(l)); if (t === undefined) say('warn', ["Timer '" + label(l) + "' does not exist"]); else say('log', [label(l) + ': ' + (N.now() - t).toFixed(1) + ' ms', ...a]); };
+  console.timeEnd = (l) => { console.timeLog(l); clocks.delete(label(l)); };
+  console.dir = console.dirxml = (v) => say('log', [v]);
+  console.table = (rows, cols) => say('log', [table(rows, cols)]);
+  console.clear = () => { N.log('', 'dev:clear'); };
   console.assert = (ok, ...a) => { if (!ok) console.error('Assertion failed:', ...a); };
   // Timers run in virtual time: the clock jumps to each timer as it comes due.
   const timers = [];
