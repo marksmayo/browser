@@ -1067,3 +1067,601 @@ pub fn only_paint(a: &Style, b: &Style) -> bool {
     c.text_decoration = b.text_decoration;
     c == *b
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::css::tokenize;
+    use crate::page::Page;
+
+    fn near(a: f32, b: f32) {
+        assert!((a - b).abs() < 0.01, "{a} is not {b}");
+    }
+
+    fn ease(text: &str) -> Option<Ease> {
+        let toks: Vec<Tok> = tokenize(text).into_iter().filter(|t| !matches!(t, Tok::Ws)).collect();
+        assert_eq!(toks.len(), 1, "{text}");
+        Ease::parse(&toks[0])
+    }
+
+    #[test]
+    fn easings_bend_time_as_they_are_drawn() {
+        // The curves with names, at their ends and in the middle.
+        for name in ["linear", "ease", "ease-in", "ease-out", "ease-in-out"] {
+            let e = ease(name).unwrap();
+            (near(e.at(0.0), 0.0), near(e.at(1.0), 1.0));
+        }
+        near(ease("linear").unwrap().at(0.3), 0.3);
+        near(ease("ease").unwrap().at(0.5), 0.8024);
+        near(ease("ease-in").unwrap().at(0.5), 0.3154);
+        near(ease("ease-out").unwrap().at(0.5), 0.6846);
+        near(ease("ease-in-out").unwrap().at(0.5), 0.5);
+        assert_eq!(ease("EASE"), Some(EASE));
+        assert_eq!(ease("cubic-bezier(0.25, 0.1, 0.25, 1)"), Some(EASE));
+        // A curve may go beyond its ends on the way, but only upwards and downwards.
+        let over = ease("cubic-bezier(0.5, 2, 0.5, -1)").unwrap();
+        assert!(over.at(0.2) > 0.5 && over.at(0.8) < 0.5);
+        near(over.at(0.5), 0.5);
+        for bad in ["cubic-bezier(0, 0, 1)", "cubic-bezier(0, 0, 1, x)", "bounce", "wobble(1)", "1s", "linear(1)", "linear(a, b)"] {
+            assert_eq!(ease(bad), None, "{bad}");
+        }
+
+        // Steps: the jump at the end of each unless said otherwise.
+        let at = |text: &str, t: f32| ease(text).unwrap().at(t);
+        for (t, want) in [(0.0, 0.0), (0.24, 0.0), (0.25, 0.25), (0.6, 0.5), (0.99, 0.75), (1.0, 1.0)] {
+            near(at("steps(4)", t), want);
+            near(at("steps(4, end)", t), want);
+            near(at("steps(4, jump-end)", t), want);
+        }
+        for (t, want) in [(0.0, 0.25), (0.24, 0.25), (0.25, 0.5), (0.99, 1.0), (1.0, 1.0)] {
+            near(at("steps(4, start)", t), want);
+            near(at("steps(4, jump-start)", t), want);
+        }
+        for (t, want) in [(0.0, 0.0), (0.3, 0.25), (0.5, 0.5), (0.9, 1.0), (1.0, 1.0)] {
+            near(at("steps(5, jump-none)", t), want);
+        }
+        for (t, want) in [(0.0, 0.25), (0.4, 0.5), (0.7, 0.75), (1.0, 1.0)] {
+            near(at("steps(3, jump-both)", t), want);
+        }
+        (near(at("step-start", 0.0), 1.0), near(at("step-start", 0.5), 1.0));
+        (near(at("step-end", 0.0), 0.0), near(at("step-end", 0.99), 0.0), near(at("step-end", 1.0), 1.0));
+
+        // linear(): straight lines between points; those without a place are spread evenly.
+        let l = ease("linear(0, 0.25 75%, 1)").unwrap();
+        assert_eq!(l, Ease::Points(vec![(0.0, 0.0), (0.75, 0.25), (1.0, 1.0)]));
+        (near(l.at(0.375), 0.125), near(l.at(0.875), 0.625), near(l.at(0.0), 0.0), near(l.at(1.0), 1.0));
+        assert_eq!(ease("linear(0, 1, 0, 1, 0)"), Some(Ease::Points(vec![(0.0, 0.0), (0.25, 1.0), (0.5, 0.0), (0.75, 1.0), (1.0, 0.0)])));
+        near(ease("linear(0, 2, 1)").unwrap().at(0.25), 1.0);
+        // One output held over a stretch, and a sudden jump where two points share a place.
+        assert_eq!(ease("linear(0, 0.5 25% 75%, 1)"), Some(Ease::Points(vec![(0.0, 0.0), (0.25, 0.5), (0.75, 0.5), (1.0, 1.0)])));
+        let jump = ease("linear(0, 0 50%, 1 50%, 1)").unwrap();
+        (near(jump.at(0.49), 0.0), near(jump.at(0.5), 1.0), near(jump.at(0.8), 1.0));
+    }
+
+    #[test]
+    fn curves_and_steps_that_cannot_be_are_not_taken() {
+        // CSS Easing Functions 1: the x of both control points must lie from 0 to 1, a step
+        // function has at least one step, and with `jump-none` at least two.
+        for bad in ["cubic-bezier(1.5, 0, 0, 1)", "cubic-bezier(0, 0, -0.1, 1)", "steps(0)", "steps(-2, start)", "steps(1, jump-none)", "steps(1.5)", "steps(2, sideways)"] {
+            assert_eq!(ease(bad), None, "{bad}");
+        }
+        assert_eq!(ease("steps(2, jump-none)"), Some(Ease::Steps(2.0, false, false)));
+        assert_eq!(ease("steps(1)"), Some(Ease::Steps(1.0, false, true)));
+    }
+
+    fn spec(name: &str, value: &str) -> Option<(Vec<Prop>, Spec)> {
+        parse(name, &tokenize(value))
+    }
+
+    #[test]
+    fn transitions_are_read_as_written() {
+        let (props, s) = spec("transition", "opacity 2s ease-in 500ms, transform 100ms, 1s").unwrap();
+        assert_eq!(props, TRANSITION);
+        assert_eq!(s.which, [Which::Props("opacity".into(), vec![Prop::Opacity]), Which::Props("transform".into(), vec![Prop::Transform]), Which::All]);
+        assert_eq!((&s.t_time, &s.t_delay), (&vec![2000.0, 100.0, 1000.0], &vec![500.0, 0.0, 0.0]));
+        assert_eq!(s.t_ease, [Ease::Cubic(0.42, 0.0, 1.0, 1.0), EASE, EASE]);
+        assert!(s.moves() && s.any());
+        // The first time is how long, the second how long to wait, wherever they stand.
+        let (_, s) = spec("transition", "linear 1s margin-left -2s").unwrap();
+        assert_eq!((s.t_time, s.t_delay, s.t_ease), (vec![1000.0], vec![-2000.0], vec![Ease::Linear]));
+        assert_eq!(s.which, [Which::Props("margin-left".into(), vec![Prop::MarginLeft])]);
+        // Shorthands stand for their longhands; what is not known has nothing to change.
+        let (_, s) = spec("transition", "margin 1s, inset 1s, background 1s, wibble 1s, none 1s, -webkit-transform 1s").unwrap();
+        let named = |w: &Which| match w {
+            Which::Props(n, l) => (n.to_string(), l.len()),
+            other => (format!("{other:?}"), 0),
+        };
+        assert_eq!(s.which.iter().map(named).collect::<Vec<_>>(), [("margin".to_string(), 4), ("inset".to_string(), 4), ("background".to_string(), 3), ("wibble".to_string(), 0), ("None".to_string(), 0), ("transform".to_string(), 1)]);
+        assert_eq!(s.transition(Prop::MarginTop).map(|t| t.0), Some(1000.0));
+        assert_eq!(s.transition(Prop::Opacity), None);
+        for bad in ["opacity transform 1s", "1s,, 2s", "", "opacity 1s 2s 3s 4s junk more"] {
+            assert_eq!(spec("transition", bad).map(|s| s.1.which), None, "{bad}");
+        }
+        // The longhands, each a list.
+        let (props, s) = spec("transition-property", "opacity, all, none").unwrap();
+        assert_eq!((props, s.which.len(), &s.which[1], &s.which[2]), (vec![Prop::TransitionProperty], 3, &Which::All, &Which::None));
+        assert_eq!(spec("transition-duration", "1s, 250ms").unwrap().1.t_time, [1000.0, 250.0]);
+        assert_eq!(spec("transition-delay", "-1S, 0s").unwrap().1.t_delay, [-1000.0, 0.0]);
+        assert_eq!(spec("transition-timing-function", "linear, steps(2)").unwrap().1.t_ease, [Ease::Linear, Ease::Steps(2.0, false, true)]);
+        for (name, bad) in [("transition-duration", "1px"), ("transition-duration", "fast"), ("transition-delay", "1s 2s"), ("transition-timing-function", "slow"), ("transition-property", "1s"), ("transition-wibble", "1s")] {
+            assert!(spec(name, bad).is_none(), "{name}: {bad}");
+        }
+        // Nothing takes time unless a time is given; a wait alone is time too.
+        assert!(!Spec::none().moves() && !Spec::none().any());
+        assert_eq!(Spec::none().transition(Prop::Opacity), None);
+        let (_, waits) = spec("transition", "opacity 0s 1s").unwrap();
+        assert!(waits.moves());
+        assert_eq!(waits.transition(Prop::Opacity).map(|t| (t.0, t.2)), Some((0.0, 1000.0)));
+        // Of two that name a property the later is the one meant, and lists of other lengths go round.
+        let mut both = spec("transition-property", "opacity, width, opacity").unwrap().1;
+        both.copy(&spec("transition-duration", "1s, 2s").unwrap().1, Prop::TransitionDuration);
+        both.copy(&spec("transition-delay", "5s").unwrap().1, Prop::TransitionDelay);
+        both.copy(&spec("transition-timing-function", "linear, ease").unwrap().1, Prop::TransitionTiming);
+        assert_eq!(both.transition(Prop::Opacity), Some((1000.0, &Ease::Linear, 5000.0)));
+        assert_eq!(both.transition(Prop::Width), Some((2000.0, &EASE, 5000.0)));
+    }
+
+    #[test]
+    fn animations_are_read_as_written() {
+        let (props, s) = spec("animation", "spin 2s linear 1s infinite alternate both paused, 'my anim' 300ms 3 reverse forwards, none").unwrap();
+        assert_eq!(props, ANIMATION);
+        assert_eq!(s.names, [Some("spin".into()), Some("my anim".into()), None]);
+        assert_eq!((&s.time, &s.delay), (&vec![2000.0, 300.0, 0.0], &vec![1000.0, 0.0, 0.0]));
+        assert_eq!(s.ease, [Ease::Linear, EASE, EASE]);
+        assert_eq!(s.count, [f32::INFINITY, 3.0, 1.0]);
+        assert_eq!((&s.direction, &s.fill, &s.paused), (&vec![2, 1, 0], &vec![3, 1, 0], &vec![true, false, false]));
+        assert!(s.any() && !s.moves());
+        // A word that could be a setting is one the first time, and the name the next.
+        let (_, s) = spec("animation", "ease-in ease-out 1s").unwrap();
+        assert_eq!((s.ease, s.names), (vec![Ease::Cubic(0.42, 0.0, 1.0, 1.0)], vec![Some("ease-out".into())]));
+        let (_, s) = spec("animation", "running paused backwards alternate-reverse 2.5").unwrap();
+        assert_eq!((s.paused, s.names, s.fill, s.direction, s.count), (vec![false], vec![Some("paused".into())], vec![2], vec![3], vec![2.5]));
+        for bad in ["a b 1s", "1s,", "spin 1s 5px"] {
+            assert!(spec("animation", bad).is_none(), "{bad}");
+        }
+        // The longhands.
+        assert_eq!(spec("animation-name", "a, none, 'b c'").unwrap().1.names, [Some("a".into()), None, Some("b c".into())]);
+        assert_eq!(spec("animation-duration", "2s, auto, 5ms").unwrap().1.time, [2000.0, 0.0, 5.0]);
+        assert_eq!(spec("animation-delay", "-500ms").unwrap().1.delay, [-500.0]);
+        assert_eq!(spec("animation-timing-function", "step-start, linear").unwrap().1.ease, [Ease::Steps(1.0, true, false), Ease::Linear]);
+        assert_eq!(spec("animation-iteration-count", "infinite, 0, 1.5").unwrap().1.count, [f32::INFINITY, 0.0, 1.5]);
+        assert_eq!(spec("animation-direction", "normal, reverse, alternate, alternate-reverse").unwrap().1.direction, [0, 1, 2, 3]);
+        assert_eq!(spec("animation-fill-mode", "none, forwards, backwards, both").unwrap().1.fill, [0, 1, 2, 3]);
+        assert_eq!(spec("animation-play-state", "paused, running").unwrap().1.paused, [true, false]);
+        for (name, bad) in [
+            ("animation-name", "1"),
+            ("animation-duration", "long"),
+            ("animation-delay", "auto"),
+            ("animation-timing-function", "5"),
+            ("animation-iteration-count", "-1"),
+            ("animation-iteration-count", "forever"),
+            ("animation-direction", "sideways"),
+            ("animation-direction", "1"),
+            ("animation-fill-mode", "all"),
+            ("animation-play-state", "stopped"),
+            ("animation-play-state", "1"),
+        ] {
+            assert!(spec(name, bad).is_none(), "{name}: {bad}");
+        }
+        // Each longhand is taken over by itself.
+        let from = spec("animation", "go 3s steps(2) 1s 4 reverse both paused").unwrap().1;
+        let mut to = Spec::none();
+        for p in ANIMATION {
+            to.copy(&from, p);
+        }
+        to.copy(&from, Prop::Opacity);
+        assert_eq!(to, from);
+    }
+
+    #[test]
+    fn keyframes_are_read_in_the_order_of_their_times() {
+        let k = parse_keyframes(&tokenize(
+            "to { opacity: 1 } 50%, 25% { opacity: 0.5; animation-timing-function: linear; animation-name: other; transition: none } \
+             from { opacity: 0; width: 10px !important } 150% { opacity: 9 } -10% { opacity: 9 } sideways { opacity: 9 } FROM { height: 1px }",
+        ));
+        assert_eq!(k.frames.iter().map(|f| f.0).collect::<Vec<_>>(), [0.0, 0.0, 0.25, 0.5, 1.0]);
+        // What is marked important is not part of a frame, nor is anything of animations and transitions but the easing from there on.
+        assert_eq!(k.frames.iter().map(|f| f.1[0].0).collect::<Vec<_>>(), [Prop::Opacity, Prop::Height, Prop::Opacity, Prop::Opacity, Prop::Opacity]);
+        assert!(k.frames.iter().all(|f| f.1.iter().all(|d| !matches!(d.0, Prop::Width | Prop::AnimationName | Prop::AnimationTiming | Prop::TransitionProperty))));
+        assert_eq!(k.frames.iter().map(|f| f.2.clone()).collect::<Vec<_>>(), [None, None, Some(Ease::Linear), Some(Ease::Linear), None]);
+        assert!(parse_keyframes(&tokenize("")).frames.is_empty());
+    }
+
+    #[test]
+    fn values_meet_half_way() {
+        // Colours are mixed as light is: what is see-through weighs nothing.
+        let (red, blue_gone) = (Color { r: 255, g: 0, b: 0, a: 255 }, Color { r: 0, g: 0, b: 255, a: 0 });
+        assert_eq!(mix_color(red, blue_gone, 0.5), Color { r: 255, g: 0, b: 0, a: 128 });
+        assert_eq!(mix_color(Color::rgb(0, 0, 0), Color::rgb(255, 255, 255), 0.5), Color::rgb(128, 128, 128));
+        assert_eq!(mix_color(Color::rgb(10, 20, 30), Color::rgb(110, 220, 130), 0.25), Color::rgb(35, 70, 55));
+        assert_eq!(mix_color(Color::TRANSPARENT, blue_gone, 0.5).a, 0);
+        assert_eq!(mix_color(red, Color::rgb(0, 0, 255), 0.0), red);
+        assert_eq!(mix_color(red, Color::rgb(0, 0, 255), 1.0), Color::rgb(0, 0, 255));
+        // Lengths with lengths, percentages with percentages, and the two together as a sum.
+        assert_eq!(mix_size(Size::Px(10.0), Size::Px(30.0), 0.5), Some(Size::Px(20.0)));
+        assert_eq!(mix_size(Size::Pct(10.0), Size::Pct(50.0), 0.25), Some(Size::Pct(20.0)));
+        assert_eq!(mix_size(Size::Px(100.0), Size::Pct(50.0), 0.5), Some(Size::Calc(50.0, 25.0)));
+        assert_eq!(mix_size(Size::Calc(10.0, 10.0), Size::Px(30.0), 0.5), Some(Size::Calc(20.0, 5.0)));
+        assert_eq!(mix_size(Size::Auto, Size::Px(30.0), 0.5), None);
+        assert_eq!(mix_size(Size::Px(30.0), Size::Auto, 0.5), None);
+        // Past either end, as a curve that overshoots asks for.
+        assert_eq!(mix_size(Size::Px(10.0), Size::Px(30.0), 1.5), Some(Size::Px(40.0)));
+    }
+
+    #[test]
+    fn an_animation_knows_where_it_is() {
+        // (time since it began, length of a round, rounds, direction, fill) gives how far through the round, whether there is more to come, and the round.
+        let at = |local: f64, count: f32, direction: u8, fill: u8| progress(local, 1000.0, count, direction, fill);
+        // Under way.
+        assert_eq!(at(250.0, 1.0, 0, 0), (Some(0.25), true, 0));
+        assert_eq!(at(250.0, 1.0, 1, 0), (Some(0.75), true, 0));
+        assert_eq!(at(1250.0, 3.0, 0, 0), (Some(0.25), true, 1));
+        // Alternate: forwards on the first round, back on the second; alternate-reverse the other way.
+        assert_eq!((at(250.0, 3.0, 2, 0).0, at(1250.0, 3.0, 2, 0).0, at(2250.0, 3.0, 2, 0).0), (Some(0.25), Some(0.75), Some(0.25)));
+        assert_eq!((at(250.0, 3.0, 3, 0).0, at(1250.0, 3.0, 3, 0).0), (Some(0.75), Some(0.25)));
+        // Before it begins it shows only if it fills backwards, and then as its first moment.
+        assert_eq!(at(-1.0, 1.0, 0, 0), (None, true, 0));
+        assert_eq!(at(-1.0, 1.0, 0, 1), (None, true, 0));
+        assert_eq!((at(-1.0, 1.0, 0, 2).0, at(-1.0, 1.0, 0, 3).0), (Some(0.0), Some(0.0)));
+        assert_eq!((at(-1.0, 1.0, 1, 2).0, at(-1.0, 2.0, 3, 3).0, at(-1.0, 2.0, 2, 3).0), (Some(1.0), Some(1.0), Some(0.0)));
+        // After it ends it shows only if it fills forwards, and then as its last moment.
+        assert_eq!(at(1000.0, 1.0, 0, 0), (None, false, u32::MAX));
+        assert_eq!(at(1000.0, 1.0, 0, 2), (None, false, u32::MAX));
+        assert_eq!((at(1000.0, 1.0, 0, 1).0, at(5000.0, 1.0, 0, 3).0), (Some(1.0), Some(1.0)));
+        assert_eq!(at(1000.0, 1.0, 1, 1).0, Some(0.0));
+        assert_eq!((at(2000.0, 2.0, 2, 1).0, at(3000.0, 3.0, 2, 1).0, at(2000.0, 2.0, 3, 1).0), (Some(0.0), Some(1.0), Some(1.0)));
+        // Part of a round is where it stops.
+        assert_eq!((at(2500.0, 2.5, 0, 1).0, at(1500.0, 1.5, 2, 1).0), (Some(0.5), Some(0.5)));
+        // No rounds at all: over at once, at its beginning.
+        assert_eq!(at(0.0, 0.0, 0, 1), (Some(0.0), false, u32::MAX));
+        // For ever.
+        assert_eq!(at(1.0e9 + 500.0, f32::INFINITY, 0, 0), (Some(0.5), true, 1_000_000));
+        assert_eq!(progress(0.0, 0.0, f32::INFINITY, 0, 1).1, false, "no time for ever is no time");
+    }
+
+    /// A page whose clock the test moves.
+    struct Show {
+        net: crate::net::Net,
+        fonts: crate::font::Fonts,
+        page: Page,
+    }
+
+    impl Show {
+        fn of(html: &str) -> Show {
+            let (mut net, mut fonts) = (crate::net::Net::default(), crate::font::Fonts::new());
+            let url = url::Url::parse("http://site.example/").unwrap();
+            let page = Page::build(&url, html, &mut net, &mut fonts, 800.0, 600.0, true);
+            let mut show = Show { net, fonts, page };
+            show.after(0);
+            show
+        }
+
+        /// Let so many seconds pass.
+        fn after(&mut self, secs: u64) {
+            self.page.ahead += std::time::Duration::from_secs(secs);
+            self.page.animate(&mut self.net, &mut self.fonts);
+            self.page.layout(&mut self.net, &mut self.fonts, 800.0, 600.0);
+        }
+
+        fn run(&mut self, js: &str) {
+            self.page.js_eval(js, &mut self.net, &mut self.fonts);
+            self.page.layout(&mut self.net, &mut self.fonts, 800.0, 600.0);
+        }
+
+        fn style(&self, id: &str) -> Rc<Style> {
+            let dom = &self.page.dom;
+            let n = dom.descendants(crate::dom::Dom::ROOT).into_iter().find(|&n| dom.element(n).is_some_and(|e| e.id.as_deref() == Some(id))).unwrap();
+            self.page.styles.as_ref().unwrap().styles[n].clone().unwrap()
+        }
+    }
+
+    fn px(s: Size) -> f32 {
+        match s {
+            Size::Px(v) => v,
+            other => panic!("{other:?} is not a length"),
+        }
+    }
+
+    #[test]
+    fn every_property_that_can_change_smoothly_does() {
+        let mut p = Show::of(
+            "<!DOCTYPE html><style>#a { transition: all 1000s linear; position: relative; border-style: solid; outline-style: solid }
+            .x { width: 100px; height: 40px; min-width: 10px; max-width: 1000px; min-height: 0px; max-height: 500px; margin: 0 0 0 -10px; padding: 0 0 0 0;
+              top: 0px; right: 0px; bottom: 10px; left: 10px; border-width: 2px 0 0 10px; border-color: rgb(0,0,0); border-radius: 0px; color: rgb(0,0,0); background-color: rgb(255,0,0);
+              fill: rgb(0,0,0); stroke: rgb(0,0,0); stroke-width: 1px; outline-width: 2px; outline-offset: 0px; outline-color: rgb(0,0,0); opacity: 0.2; font-size: 10px; font-weight: 400;
+              line-height: 20px; letter-spacing: 0px; word-spacing: 0px; text-indent: 0px; flex-grow: 0; flex-shrink: 1; flex-basis: 0px; row-gap: 0px; column-gap: 0px; z-index: 1;
+              visibility: hidden; box-shadow: 0 0 0 0 rgb(0,0,0); transform: translate(10px, 0px); translate: 0px 0px; rotate: 0deg; scale: 1; transform-origin: 0px 0px;
+              filter: blur(2px); backdrop-filter: opacity(1); background-position: 0px 0px; background-size: 10px 10px }
+            .y { width: 200px; height: 80px; min-width: 30px; max-width: 50%; min-height: 10px; max-height: 700px; margin: 8px 6px 4px 30px; padding: 20px 2px 4px 6px;
+              top: 40px; right: 20px; bottom: 30px; left: 50%; border-width: 6px 4px 2px 20px; border-color: rgb(100,200,50); border-radius: 10px 20px 30px 40px; color: rgb(200,100,50); background-color: rgba(255,0,0,0.2);
+              fill: rgb(100,0,0); stroke: rgb(0,100,0); stroke-width: 3px; outline-width: 6px; outline-offset: 4px; outline-color: rgb(100,100,100); opacity: 0.8; font-size: 30px; font-weight: 700;
+              line-height: 30px; letter-spacing: 4px; word-spacing: 8px; text-indent: 20px; flex-grow: 2; flex-shrink: 3; flex-basis: 100px; row-gap: 10px; column-gap: 20px; z-index: 4;
+              visibility: visible; box-shadow: 10px 20px 8px 4px rgb(100,100,100); transform: translate(30px, 0px) rotate(90deg); translate: 20px 40px; rotate: 90deg; scale: 3 2; transform-origin: 100px 50px;
+              filter: blur(6px); backdrop-filter: opacity(0.5); background-position: 20px 40px; background-size: 30px 50px }</style><div id=a class=x>a</div><script></script>",
+        );
+        assert_eq!(px(p.style("a").width), 100.0);
+        p.run("document.getElementById('a').className = 'y'");
+        p.after(0);
+        near(px(p.style("a").width), 100.0);
+        p.after(500);
+        let s = p.style("a");
+        for (got, want) in [
+            (px(s.width), 150.0),
+            (px(s.height), 60.0),
+            (px(s.min_width), 20.0),
+            (px(s.min_height), 5.0),
+            (px(s.max_height), 600.0),
+            (px(s.margin[0]), 4.0),
+            (px(s.margin[1]), 3.0),
+            (px(s.margin[2]), 2.0),
+            (px(s.margin[3]), 10.0),
+            (px(s.padding[0]), 10.0),
+            (px(s.padding[1]), 1.0),
+            (px(s.padding[2]), 2.0),
+            (px(s.padding[3]), 3.0),
+            (px(s.offset[0]), 20.0),
+            (px(s.offset[1]), 10.0),
+            (px(s.offset[2]), 20.0),
+            (s.border_width[0], 4.0),
+            (s.border_width[1], 2.0),
+            (s.border_width[2], 1.0),
+            (s.border_width[3], 15.0),
+            (px(s.radius[0]), 5.0),
+            (px(s.radius[1]), 10.0),
+            (px(s.radius[2]), 15.0),
+            (px(s.radius[3]), 20.0),
+            (s.stroke_width, 2.0),
+            (s.outline.0, 4.0),
+            (s.outline.3, 2.0),
+            (s.opacity, 0.5),
+            (s.font_size, 20.0),
+            (s.font_weight as f32, 550.0),
+            (s.letter_spacing, 2.0),
+            (s.word_spacing, 4.0),
+            (px(s.text_indent), 10.0),
+            (s.flex_grow, 1.0),
+            (s.flex_shrink, 2.0),
+            (px(s.flex_basis), 50.0),
+            (px(s.gap.0), 5.0),
+            (px(s.gap.1), 10.0),
+            (px(s.fx.translate.0), 10.0),
+            (px(s.fx.translate.1), 20.0),
+            (s.fx.rotate, std::f32::consts::FRAC_PI_4),
+            (s.fx.scale.0, 2.0),
+            (s.fx.scale.1, 1.5),
+            (px(s.fx.origin.0), 50.0),
+            (px(s.fx.origin.1), 25.0),
+            (px(s.bg.positions[0].0), 10.0),
+            (px(s.bg.positions[0].1), 20.0),
+        ] {
+            near(got, want);
+        }
+        // A length on its way to a percentage is so much of each.
+        let Size::Calc(len, pct) = s.max_width else { panic!("{:?}", s.max_width) };
+        (near(len, 500.0), near(pct, 25.0));
+        let Size::Calc(len, pct) = s.offset[3] else { panic!("{:?}", s.offset[3]) };
+        (near(len, 5.0), near(pct, 25.0));
+        let LineH::Px(line) = s.line_height else { panic!("{:?}", s.line_height) };
+        near(line, 25.0);
+        assert_eq!(s.z_index, Some(3), "whole numbers go by whole numbers, the half upwards");
+        assert_eq!(s.visibility, Visibility::Visible);
+        assert_eq!(s.color, Color::rgb(100, 50, 25));
+        assert_eq!(s.background_color, Color { r: 255, g: 0, b: 0, a: 153 }, "half way to a fifth as solid");
+        assert_eq!((s.fill, s.stroke), (Color::rgb(50, 0, 0), Color::rgb(0, 50, 0)));
+        assert_eq!(s.border_color, [Some(Color::rgb(50, 100, 25)); 4]);
+        assert_eq!(s.outline.2, Some(Color::rgb(50, 50, 50)));
+        assert_eq!(s.box_shadow.len(), 1);
+        let sh = &s.box_shadow[0];
+        (near(sh.x, 5.0), near(sh.y, 10.0), near(sh.blur, 4.0), near(sh.spread, 2.0));
+        assert_eq!((sh.color, sh.inset), (Color::rgb(50, 50, 50), false));
+        // The second list of functions is longer: the first goes on with ones that do nothing.
+        match &s.fx.transform[..] {
+            [Step::Move(x, y), Step::Rotate(r)] => (near(px(*x), 20.0), near(px(*y), 0.0), near(*r, std::f32::consts::FRAC_PI_4)),
+            other => panic!("{other:?}"),
+        };
+        match (&s.fx.filter[..], &s.fx.backdrop[..]) {
+            ([Filter::Blur(b)], [Filter::Opacity(o)]) => (near(*b, 4.0), near(*o, 0.75)),
+            other => panic!("{other:?}"),
+        };
+        match s.bg.sizes[0] {
+            BgSize::Len(w, h) => (near(px(w), 20.0), near(px(h), 30.0)),
+            other => panic!("{other:?}"),
+        };
+        // At the end everything is as the rules say, and nothing is moving any more.
+        p.after(501);
+        let s = p.style("a");
+        assert_eq!((s.width, s.max_width, s.z_index, s.font_weight, s.color), (Size::Px(200.0), Size::Pct(50.0), Some(4), 700, Color::rgb(200, 100, 50)));
+        assert_eq!(s.fx.transform, [Step::Move(Size::Px(30.0), Size::Px(0.0)), Step::Rotate(std::f32::consts::FRAC_PI_2)]);
+        assert!(p.page.animate(&mut p.net, &mut p.fonts).is_none());
+    }
+
+    #[test]
+    fn what_cannot_be_blended_changes_at_once() {
+        let mut p = Show::of(
+            "<!DOCTYPE html><style>div { transition: all 1000s linear }
+            .x #a { height: auto; line-height: normal; z-index: auto; position: relative; box-shadow: inset 0 0 0 2px rgb(0,0,0); background-size: cover; transform: translate(50%, 0px); filter: blur(4px) }
+            .y #a { height: 100px; line-height: 2; z-index: 3; position: relative; box-shadow: 0 0 0 2px rgb(0,0,0); background-size: contain; transform: rotate(90deg) translate(10px, 0px); filter: opacity(0.5) }
+            .x #b { line-height: 1; visibility: visible; transform: rotate(90deg); filter: none; box-shadow: none; background-size: 10px auto; display: block; width: 10px }
+            .y #b { line-height: 3; visibility: hidden; transform: scale(2); filter: grayscale(1) drop-shadow(10px 20px 4px rgb(100,100,100)); box-shadow: 4px 8px 2px rgb(200,100,0); background-size: 30px auto; display: inline-block; width: 30px }
+            .x #c { transform: none; display: none; width: 10px } .y #c { transform: translate(100px, 50px) scale(3); display: block; width: 30px }
+            .x #d { transition-property: none; width: 10px; transform: rotate(350deg) scale(1) } .y #d { transition-property: none; width: 30px; transform: scale(1) rotate(10deg) }
+            .x #e { transition-property: opacity; width: 10px; opacity: 0 } .y #e { transition-property: opacity; width: 30px; opacity: 1 }</style>
+            <body class=x><div id=a>a</div><div id=b>b</div><div id=c>c</div><div id=d>d</div><div id=e>e</div><script></script>",
+        );
+        p.run("document.body.className = 'y'");
+        p.after(500);
+        let a = p.style("a");
+        assert_eq!((a.height, a.line_height, a.z_index), (Size::Px(100.0), LineH::Number(2.0), Some(3)));
+        assert!(!a.box_shadow[0].inset, "a shadow does not move from inside the box to outside");
+        assert_eq!(a.bg.sizes, [BgSize::Contain]);
+        assert_eq!(a.fx.transform, [Step::Rotate(std::f32::consts::FRAC_PI_2), Step::Move(Size::Px(10.0), Size::Px(0.0))], "lists that do not match and depend on the box");
+        assert_eq!(a.fx.filter, [Filter::Opacity(0.5)]);
+        // What can be: numbers for line heights, lists of different lengths, a turn to a stretch by way of a matrix.
+        let b = p.style("b");
+        let LineH::Number(line) = b.line_height else { panic!("{:?}", b.line_height) };
+        near(line, 2.0);
+        assert_eq!(b.visibility, Visibility::Visible, "what is on its way to being hidden is seen until it is");
+        near(px(b.width), 20.0);
+        let m = b.fx.matrix(0.0, 0.0);
+        let h = 1.5 * std::f32::consts::FRAC_1_SQRT_2;
+        for (got, want) in m.iter().zip([h, h, -h, h, 0.0, 0.0]) {
+            near(*got, want);
+        }
+        match &b.fx.filter[..] {
+            [Filter::Colors(m), Filter::Shadow(x, y, blur, Some(c))] => {
+                // Half way to grey: each colour is half itself and half its share of the light.
+                (near(m[0][0], 0.5 + 0.5 * 0.2126), near(m[0][1], 0.5 * 0.7152), near(m[1][1], 0.5 + 0.5 * 0.7152), near(m[2][2], 0.5 + 0.5 * 0.0722));
+                (near(*x, 5.0), near(*y, 10.0), near(*blur, 2.0));
+                assert_eq!(((c.r, c.g, c.b), (127..=128).contains(&c.a)), ((100, 100, 100), true), "half as solid, and no other colour");
+            }
+            other => panic!("{other:?}"),
+        }
+        let sh = &b.box_shadow[0];
+        (near(sh.x, 2.0), near(sh.y, 4.0), near(sh.blur, 1.0));
+        assert_eq!(((sh.color.r, sh.color.g, sh.color.b), (127..=128).contains(&sh.color.a)), ((200, 100, 0), true));
+        let [BgSize::Len(w, Size::Auto)] = b.bg.sizes[..] else { panic!("{:?}", b.bg.sizes) };
+        near(px(w), 20.0);
+        // What was not shown has nothing to move from; what is told not to move does not.
+        let c = p.style("c");
+        assert_eq!((c.width, c.fx.transform.len()), (Size::Px(30.0), 2));
+        let d = p.style("d");
+        assert_eq!((d.width, d.fx.transform.clone()), (Size::Px(30.0), vec![Step::Scale(1.0, 1.0), Step::Rotate(10.0f32.to_radians())]));
+        let e = p.style("e");
+        assert_eq!(e.width, Size::Px(30.0));
+        near(e.opacity, 0.5);
+        p.after(250);
+        let LineH::Number(line) = p.style("b").line_height else { panic!() };
+        near(line, 2.5);
+        p.after(250);
+        assert_eq!(p.style("b").visibility, Visibility::Hidden);
+    }
+
+    #[test]
+    fn transforms_turn_the_short_way_round() {
+        // Two matrices: 350 degrees to 10 degrees is twenty degrees on, through nought, not 340 back.
+        let turn = |deg: f32| {
+            let (s, c) = deg.to_radians().sin_cos();
+            Step::Matrix([c, s, -s, c, 0.0, 0.0])
+        };
+        let mid = mix_steps(&[turn(350.0)], &[turn(10.0)], 0.5).unwrap();
+        let [Step::Matrix(m)] = mid[..] else { panic!("{mid:?}") };
+        for (got, want) in m.iter().zip([1.0, 0.0, 0.0, 1.0, 0.0, 0.0]) {
+            near(*got, want);
+        }
+        // A matrix is a move, a turn, a stretch and a slant: each goes its own way.
+        let a = [Step::Matrix([1.0, 0.0, 0.0, 1.0, 0.0, 0.0])];
+        let b = [Step::Matrix([0.0, 2.0, -4.0, 0.0, 100.0, 50.0])];
+        let mid = mix_steps(&a, &b, 0.5).unwrap();
+        let [Step::Matrix(m)] = mid[..] else { panic!("{mid:?}") };
+        let h = std::f32::consts::FRAC_1_SQRT_2;
+        for (got, want) in m.iter().zip([1.5 * h, 1.5 * h, -2.5 * h, 2.5 * h, 50.0, 25.0]) {
+            near(*got, want);
+        }
+        assert_eq!(split(&join(&[3.0, 4.0, 0.5, 2.0, 3.0, 0.25])).map(|v| (v * 1000.0).round() / 1000.0), [3.0, 4.0, 0.5, 2.0, 3.0, 0.25]);
+        // Slants and stretches by their own numbers.
+        let mid = mix_steps(&[Step::Skew(0.0, 0.2), Step::Scale(1.0, 1.0)], &[Step::Skew(0.4, 0.0)], 0.5).unwrap();
+        assert_eq!(mid, [Step::Skew(0.2, 0.1), Step::Scale(1.0, 1.0)]);
+        assert_eq!(mix_steps(&[], &[], 0.5), Some(vec![]));
+    }
+
+    #[test]
+    fn keyframes_pose_an_element_at_each_moment() {
+        let mut p = Show::of(
+            "<!DOCTYPE html><style>
+            @keyframes slide { from { margin-left: 0px } 50% { margin-left: 100px; animation-timing-function: steps(2) } to { margin-left: 300px } }
+            @keyframes grow { 50% { width: 200px } }
+            @keyframes show { from { visibility: hidden; float: left } to { visibility: visible; float: right } }
+            @keyframes fade { to { opacity: 0 } }
+            div { width: 100px; margin-left: 20px }
+            #a { animation: slide 1000s linear }
+            #b { animation: grow 1000s linear }
+            #c { animation: slide 1000s linear 500s backwards }
+            #d { animation: slide 1000s linear -200s 1.25 reverse forwards }
+            #e { animation: slide 1000s linear 2 alternate }
+            #f { animation: show 1000s linear }
+            #g { animation: fade 1000s linear, grow 2000s linear, missing 1s }
+            #h { animation: fade 1000s ease-in infinite }
+            .held #h { animation-play-state: paused }</style>
+            <div id=a></div><div id=b></div><div id=c></div><div id=d></div><div id=e></div><div id=f></div><div id=g></div><div id=h></div><script></script>",
+        );
+        let left = |p: &Show, id: &str| px(p.style(id).margin[3]);
+        let width = |p: &Show, id: &str| px(p.style(id).width);
+        let ease_in = |t: f32| Ease::Cubic(0.42, 0.0, 1.0, 1.0).at(t);
+        // At the beginning: what waits shows its first frame only if it fills backwards.
+        near(left(&p, "a"), 0.0);
+        near(left(&p, "c"), 0.0);
+        // Backwards, from a fifth of the way in: in the second of the two steps from the middle frame to the last.
+        near(left(&p, "d"), 200.0);
+        near(width(&p, "b"), 100.0);
+        p.after(200);
+        near(left(&p, "a"), 40.0);
+        // A frame that says nothing of a property leaves it to the element's own style at either end.
+        near(width(&p, "b"), 140.0);
+        near(left(&p, "c"), 0.0);
+        near(left(&p, "d"), 100.0);
+        near(left(&p, "e"), 40.0);
+        let f = p.style("f");
+        assert_eq!((f.visibility, f.float), (Visibility::Visible, crate::css::Float::Left), "what has no half way changes at the half; what is on its way to being seen is seen");
+        near(p.style("g").opacity, 0.8);
+        near(width(&p, "g"), 120.0);
+        near(p.style("h").opacity, 1.0 - ease_in(0.2));
+        p.after(500);
+        // The easing of a frame holds from that frame to the next: two steps from 100 to 300.
+        near(left(&p, "a"), 100.0);
+        near(width(&p, "b"), 160.0);
+        near(left(&p, "c"), 40.0);
+        near(left(&p, "d"), 20.0);
+        near(left(&p, "e"), 100.0);
+        assert_eq!(p.style("f").float, crate::css::Float::Right);
+        // Held where it is while paused, and on from there when let go.
+        p.run("document.body.className = 'held'");
+        let held = p.style("h").opacity;
+        near(held, 1.0 - ease_in(0.7));
+        p.after(100);
+        near(p.style("h").opacity, held);
+        p.run("document.body.className = ''");
+        p.after(250);
+        near(p.style("h").opacity, 1.0 - ease_in(0.95));
+        // After a thousand seconds: over, unless there is more to come or it fills forwards.
+        near(left(&p, "a"), 20.0);
+        near(width(&p, "b"), 100.0);
+        near(left(&p, "c"), 100.0);
+        // Stopped a quarter of the way through its second round, which ran backwards too, and held there.
+        near(left(&p, "d"), 200.0);
+        // The second of two rounds that take turns runs back from the end.
+        near(left(&p, "e"), 200.0);
+        p.after(250);
+        near(left(&p, "c"), 200.0);
+        near(left(&p, "d"), 200.0);
+        near(left(&p, "e"), 100.0);
+        near(p.style("g").opacity, 1.0);
+        near(width(&p, "g"), 170.0);
+        p.after(1000);
+        near(left(&p, "c"), 20.0);
+        near(left(&p, "d"), 200.0);
+        near(left(&p, "e"), 20.0);
+        near(width(&p, "g"), 100.0);
+    }
+
+    #[test]
+    fn a_page_that_does_not_live_shows_where_things_come_to_rest() {
+        let (mut net, mut fonts) = (crate::net::Net::default(), crate::font::Fonts::new());
+        let html = "<!DOCTYPE html><style>@keyframes fade { from { opacity: 0.2 } to { opacity: 0.6 } }
+            #a { animation: fade 3s forwards } #b { animation: fade 3s } #c { animation: fade 3s infinite } #d { animation: fade 3s 2 alternate both }
+            #e { opacity: 0.5; transition: opacity 5s } #e { opacity: 0.9 }</style><p id=a></p><p id=b></p><p id=c></p><p id=d></p><p id=e></p>";
+        let page = Page::from_html(&url::Url::parse("about:blank").unwrap(), html, &mut net, &mut fonts, 800.0, 600.0);
+        let opacity = |id: &str| {
+            let n = page.dom.descendants(crate::dom::Dom::ROOT).into_iter().find(|&n| page.dom.element(n).is_some_and(|e| e.id.as_deref() == Some(id))).unwrap();
+            page.styles.as_ref().unwrap().styles[n].as_ref().unwrap().opacity
+        };
+        // What ends has ended; what never ends is at its beginning.
+        assert_eq!((opacity("a"), opacity("b"), opacity("c"), opacity("d"), opacity("e")), (0.6, 1.0, 0.2, 0.2, 0.9));
+    }
+
+    #[test]
+    fn events_name_properties_as_style_sheets_do() {
+        assert_eq!(prop_name(Prop::Opacity), "opacity");
+        assert_eq!(prop_name(Prop::MarginLeft), "margin-left");
+        assert_eq!(prop_name(Prop::BorderTopLeftRadius), "border-top-left-radius");
+    }
+}
