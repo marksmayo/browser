@@ -59,6 +59,8 @@ pub struct Realm {
     /// Of regular expressions, and of their prototype, as they are made.
     pub regexp_shape: Gc<Shape>,
     pub regexp_proto_shape: Gc<Shape>,
+    /// Of what a match gives: an array with `index`, `input` and `groups`.
+    pub match_shape: Gc<Shape>,
     /// For the program around the engine.
     pub host: Vec<Value>,
 }
@@ -86,7 +88,7 @@ impl Realm {
         for v in [self.this, self.has_instance, self.fn_apply, self.fn_call, self.array_values, self.array_next, self.thrower, self.eval, self.promise_then, self.regexp_exec] {
             h.mark(v);
         }
-        for s in [self.object_shape, self.array_shape, self.iter_shape, self.args_shape, self.args_callee_shape, self.regexp_shape, self.regexp_proto_shape].iter().chain(&self.fn_shapes) {
+        for s in [self.object_shape, self.array_shape, self.iter_shape, self.args_shape, self.args_callee_shape, self.match_shape, self.regexp_shape, self.regexp_proto_shape].iter().chain(&self.fn_shapes) {
             h.mark_shape(*s);
         }
     }
@@ -123,6 +125,7 @@ impl Vm {
             regexp_exec: UNDEFINED,
             regexp_shape: root,
             regexp_proto_shape: root,
+            match_shape: root,
             host: Vec::new(),
         });
         self.realms.push(r);
