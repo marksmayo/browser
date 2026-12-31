@@ -422,7 +422,7 @@ impl Canvas {
                 let c = crate::cssx::calc_get(i);
                 (c.px + (c.em + c.rem) * 16.0) * s + c.pct / 100.0 * of
             }
-            Len::Auto => 0.0,
+            Len::Auto | Len::Min | Len::Max | Len::Fit | Len::Content => 0.0,
         };
         // The direction of the gradient line and its length across the box.
         let (dx, dy) = match g.corner {
@@ -1094,16 +1094,19 @@ impl<'a> Painter<'a> {
                 }
             }
             Kind::Replaced(Replaced::Checkbox(on)) => {
-                let (x, y) = (b.x + self.ox, b.y + self.oy);
-                self.canvas.fill_rect(x, y, x + b.w, y + b.h, Color::rgb(118, 118, 118));
-                self.canvas.fill_rect(x + 1.0, y + 1.0, x + b.w - 1.0, y + b.h - 1.0, if *on { Color::rgb(0, 117, 255) } else { Color::WHITE });
+                // A square in the middle of its box, which may have been stretched.
+                let side = b.w.min(b.h);
+                let (x, y) = (b.x + self.ox + (b.w - side) / 2.0, b.y + self.oy + (b.h - side) / 2.0);
+                self.canvas.fill_rect(x, y, x + side, y + side, Color::rgb(118, 118, 118));
+                self.canvas.fill_rect(x + 1.0, y + 1.0, x + side - 1.0, y + side - 1.0, if *on { Color::rgb(0, 117, 255) } else { Color::WHITE });
                 if *on {
-                    self.canvas.fill_poly(&[(x + 3.0, y + 6.5), (x + 5.5, y + 9.0), (x + 5.5, y + 11.0), (x + 2.0, y + 7.5)], Color::WHITE);
-                    self.canvas.fill_poly(&[(x + 5.5, y + 9.0), (x + 10.0, y + 3.0), (x + 11.0, y + 4.0), (x + 5.5, y + 11.0)], Color::WHITE);
+                    let tick = |points: [(f32, f32); 4]| points.map(|(dx, dy)| (x + dx * side / 13.0, y + dy * side / 13.0));
+                    self.canvas.fill_poly(&tick([(3.0, 6.5), (5.5, 9.0), (5.5, 11.0), (2.0, 7.5)]), Color::WHITE);
+                    self.canvas.fill_poly(&tick([(5.5, 9.0), (10.0, 3.0), (11.0, 4.0), (5.5, 11.0)]), Color::WHITE);
                 }
             }
             Kind::Replaced(Replaced::Radio(on)) => {
-                let (cx, cy, r) = (b.x + self.ox + b.w / 2.0, b.y + self.oy + b.h / 2.0, b.w / 2.0);
+                let (cx, cy, r) = (b.x + self.ox + b.w / 2.0, b.y + self.oy + b.h / 2.0, b.w.min(b.h) / 2.0);
                 self.canvas.fill_circle(cx, cy, r, if *on { Color::rgb(0, 117, 255) } else { Color::rgb(118, 118, 118) });
                 self.canvas.fill_circle(cx, cy, r - 1.0, Color::WHITE);
                 if *on {
@@ -1559,7 +1562,8 @@ impl<'a> Painter<'a> {
             // A see-through box is painted whole, in one go, so that it can be faded as a unit.
             // So is a box that clips to rounded corners, which are cut out of everything painted inside it.
             let rounded_clip = c.style.overflow != Overflow::Visible && radii_of(c).iter().any(|r| *r > 0.25);
-            if c.style.clip.is_some() || rounded_clip {
+            // Flexbox 1, 4.3: flex and grid items are painted whole too, one after the other.
+            if c.style.clip.is_some() || rounded_clip || c.item() {
                 if phase == INLINE {
                     self.ctx(c, false);
                 }

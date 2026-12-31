@@ -431,7 +431,7 @@ fn mix_size(a: Size, b: Size, t: f32) -> Option<Size> {
         Size::Px(v) => Some((v, 0.0)),
         Size::Pct(p) => Some((0.0, p)),
         Size::Calc(v, p) => Some((v, p)),
-        Size::Auto => None,
+        _ => None,
     };
     let ((ax, ap), (bx, bp)) = (parts(a)?, parts(b)?);
     Some(match (mix(ax, bx, t), mix(ap, bp, t)) {
@@ -582,6 +582,9 @@ fn blend(out: &mut Style, a: &Style, b: &Style, p: Prop, t: f32) -> bool {
             if let Size::Px(v) = out.$($f)+ {
                 out.$($f)+ = Size::Px(v.max(0.0));
             }
+            if let Size::Pct(v) = out.$($f)+ {
+                out.$($f)+ = Size::Pct(v.max(0.0));
+            }
             ok
         }};
     }
@@ -663,8 +666,18 @@ fn blend(out: &mut Style, a: &Style, b: &Style, p: Prop, t: f32) -> bool {
         LetterSpacing => num!(letter_spacing),
         WordSpacing => num!(word_spacing),
         TextIndent => size!(text_indent),
-        FlexGrow => num!(flex_grow),
-        FlexShrink => num!(flex_shrink),
+        FlexGrow => {
+            out.flex_grow = mix(a.flex_grow, b.flex_grow, t).max(0.0);
+            true
+        }
+        FlexShrink => {
+            out.flex_shrink = mix(a.flex_shrink, b.flex_shrink, t).max(0.0);
+            true
+        }
+        Order => {
+            out.order = (mix(a.order as f32, b.order as f32, t) + 0.5).floor() as i32;
+            true
+        }
         FlexBasis => length!(flex_basis),
         RowGap => length!(gap.0),
         ColumnGap => length!(gap.1),
@@ -742,7 +755,7 @@ const SMOOTH: &[Prop] = {
         PaddingBottom, PaddingLeft, Top, Right, Bottom, Left, BorderTopWidth, BorderRightWidth, BorderBottomWidth, BorderLeftWidth,
         BorderTopColor, BorderRightColor, BorderBottomColor, BorderLeftColor, BorderTopLeftRadius, BorderTopRightRadius,
         BorderBottomRightRadius, BorderBottomLeftRadius, Color, BackgroundColor, Fill, Stroke, StrokeWidth, OutlineWidth, OutlineOffset,
-        OutlineColor, Opacity, FontSize, FontWeight, LineHeight, LetterSpacing, WordSpacing, TextShadow, TextIndent, FlexGrow, FlexShrink, FlexBasis,
+        OutlineColor, Opacity, FontSize, FontWeight, LineHeight, LetterSpacing, WordSpacing, TextShadow, TextIndent, FlexGrow, FlexShrink, FlexBasis, Order,
         RowGap, ColumnGap, ZIndex, Visibility, BoxShadow, Transform, Translate, Rotate, Scale, TransformOrigin, Filter, BackdropFilter,
         BackgroundPosition, BackgroundSize,
     ]

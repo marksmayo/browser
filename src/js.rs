@@ -69,6 +69,8 @@ struct Host {
     scoped: crate::map::HashSet<NodeId>,
     /// The pictures of the page, for the sizes they give their boxes.
     images: Rc<HashMap<NodeId, Rc<crate::layout::Image>>>,
+    /// How many pictures had come in when documents were last laid out.
+    came: usize,
     /// The room that frames have for their documents, as last laid out.
     sizes: HashMap<NodeId, (f32, f32)>,
     /// Something changed in the page itself, not only in its frames.
@@ -314,7 +316,7 @@ impl Host {
         let attr = |h: &Host, name: &str| h.dom.element(frame).and_then(|e| e.attr(name)).and_then(|v| v.trim().trim_end_matches("px").parse::<f32>().ok());
         let (aw, ah) = (attr(self, "width").unwrap_or(300.0), attr(self, "height").unwrap_or(150.0));
         let dim = |s: Size, auto: f32, of: f32| match s {
-            Size::Auto => auto,
+            Size::Auto | Size::Min | Size::Max | Size::Fit | Size::Content => auto,
             Size::Px(v) => v,
             Size::Pct(p) => of * p / 100.0,
             Size::Calc(v, p) => v + of * p / 100.0,
@@ -334,7 +336,7 @@ impl Host {
         match self.style_of(frame) {
             Some(st) => {
                 let dim = |s: Size, auto: f32, of: f32| match s {
-                    Size::Auto => auto,
+                    Size::Auto | Size::Min | Size::Max | Size::Fit | Size::Content => auto,
                     Size::Px(v) => v,
                     Size::Pct(p) => of * p / 100.0,
                     Size::Calc(v, p) => v + of * p / 100.0,
@@ -360,17 +362,43 @@ impl Host {
         unsafe { &mut *self.net }
     }
 
+    /// The pictures a document is laid out with: those the page has, and those that have come in since.
+    fn pictures_of(&mut self, root: NodeId) -> Rc<HashMap<NodeId, Rc<crate::layout::Image>>> {
+        let mut images = self.images.clone();
+        for n in self.dom.descendants(root) {
+            if !matches!(self.dom.tag(n), "img" | "input" | "object" | "video") {
+                continue;
+            }
+            let Some((src, density)) = crate::loads::image_source(&self.dom, n) else { continue };
+            let Ok(u) = self.base_of(n).join(&src) else { continue };
+            let cors = crate::loads::image_cors(&self.dom, n);
+            let was = self.refer_as(n);
+            let refer = std::mem::replace(&mut self.net().refer, was);
+            match crate::loads::image_here(&u, density, cors, refer) {
+                Some(i) if images.get(&n).is_none_or(|o| !Rc::ptr_eq(o, &i)) => drop(Rc::make_mut(&mut images).insert(n, i)),
+                _ => {}
+            }
+        }
+        images
+    }
+
     /// Where an element is on the page: its border box and padding box, laying its document out if needed.
     fn rect_of(&mut self, n: NodeId) -> Option<[(f32, f32, f32, f32); 2]> {
         let mut root = n;
         while let Some(p) = self.dom.up(root) {
             root = p;
         }
+        // What was laid out while pictures were on their way did not know their sizes.
+        let came = crate::loads::images_came();
+        if self.came != came {
+            self.came = came;
+            self.layouts.clear();
+        }
         if !self.layouts.contains_key(&root) {
             self.style_all(root)?;
             let (vw, vh) = self.viewport_of(root);
             let t = Instant::now();
-            let images = self.images.clone();
+            let images = self.pictures_of(root);
             let tree = self.styles.get(&root)?;
             // SAFETY: the pointer is set by `Js::enter`, which holds the unique borrow for the whole call.
             let fonts = std::cell::RefCell::new(unsafe { &mut *self.fonts });
@@ -575,6 +603,7 @@ struct Kept {
     complete: crate::map::HashSet<NodeId>,
     scoped: crate::map::HashSet<NodeId>,
     sizes: HashMap<NodeId, (f32, f32)>,
+    came: usize,
 }
 
 /// How many seconds a script may run without a pause. Someone who asked for a page to be kept
@@ -2023,6 +2052,14 @@ fn natives() -> Vec<(&'static str, NativeFn)> {
                     return s(d.name(), ctx);
                 }
             }
+            // Sizing 3, 5.4: only an item has an automatic least size.
+            if (prop == "min-width" && st.min_width.is_auto() || prop == "min-height" && st.min_height.is_auto()) && pseudo == 0 {
+                use css::Display::*;
+                let above = h.dom.up(n).filter(|&p| h.dom.element(p).is_some()).and_then(|p| h.style_of(p)).map(|p| p.display);
+                if matches!(above, Some(Flex | InlineFlex | Grid | InlineGrid)) && !st.is_abs() {
+                    return s("auto", ctx);
+                }
+            }
             let mut used = || {
                 if pseudo != 0 {
                     return None;
@@ -2797,6 +2834,7 @@ impl Js {
             scoped: kept.scoped,
             sizes: kept.sizes,
             images: self.images.clone(),
+            came: kept.came,
             linked: std::mem::take(&mut self.linked),
             nav: None,
             keeps: Vec::new(),
@@ -2808,7 +2846,7 @@ impl Js {
         let out = f(self);
         let state = HOST.with(|h| h.borrow_mut().take()).expect("script host vanished");
         *dom = state.dom;
-        self.kept = Kept { styles: state.styles, layouts: state.layouts, complete: state.complete, scoped: state.scoped, sizes: state.sizes };
+        self.kept = Kept { styles: state.styles, layouts: state.layouts, complete: state.complete, scoped: state.scoped, sizes: state.sizes, came: state.came };
         self.outer = state.outer;
         self.linked = state.linked;
         self.engines = state.engines;
@@ -3239,6 +3277,25 @@ mod tests {
     use crate::font::Fonts;
     use crate::net::Net;
     use crate::page::Page;
+
+    #[test]
+    fn scripts_know_the_sizes_of_pictures_that_have_come_in() {
+        let pic = "data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 width=%2240%22 height=%2220%22/%3E";
+        let mut p = page(&format!("<img id=a src='{pic}'><div style='display:flex'><img id=b src='{pic}'></div><script>onload = () => {{ seen = [a.offsetWidth, a.offsetHeight, b.offsetWidth, b.getBoundingClientRect().height] }}</script>"));
+        assert_eq!(p.ask("seen"), "[40,20,40,20]");
+    }
+
+    #[test]
+    fn flex_is_told_back_by_what_it_stands_for() {
+        let mut p = page("<div id=a></div>");
+        for (said, told) in [("none", "0 0 auto"), ("auto", "1 1 auto"), ("2", "2 1 0%"), ("1 10px", "1 1 10px"), ("1 3px 2", ""), ("10px 3 2", "3 2 10px"), ("content", "1 1 content")] {
+            assert_eq!(p.ask(&format!("(a.style.flex = '', a.style.flex = '{said}', a.style.flex)")), format!("\"{told}\""), "{said}");
+        }
+        assert_eq!(p.ask("(a.style.flexFlow = 'column nowrap', a.style.flexFlow)"), r#""column""#);
+        // The names they had with a prefix stand for the same properties.
+        assert_eq!(p.ask("(a.style.webkitAlignItems = 'center', a.style.setProperty('-webkit-order', '3'), [a.style.alignItems, a.style.order, getComputedStyle(a).webkitAlignItems])"), r#"["center","3","center"]"#);
+        assert_eq!(p.ask("(a.style.cssText = '-webkit-flex: 1; all: initial; direction: rtl', a.dir = 'ltr', getComputedStyle(a).direction)"), r#""rtl""#);
+    }
 
     /// A page whose scripts may be asked things.
     struct Asked(Net, Fonts, Page);

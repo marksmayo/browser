@@ -14,11 +14,17 @@ pub enum Size {
     Pct(f32),
     /// calc(): pixels plus a percentage.
     Calc(f32, f32),
+    /// `min-content`, `max-content` and `fit-content`: the content decides.
+    Min,
+    Max,
+    Fit,
+    /// Of a flex basis: `content`.
+    Content,
 }
 impl Size {
     pub fn resolve(self, base: f32) -> Option<f32> {
         match self {
-            Size::Auto => None,
+            Size::Auto | Size::Min | Size::Max | Size::Fit | Size::Content => None,
             Size::Px(v) => Some(v),
             Size::Pct(p) => Some(base * p / 100.0),
             Size::Calc(px, p) => Some(px + base * p / 100.0),
@@ -29,6 +35,17 @@ impl Size {
     }
     pub fn is_auto(self) -> bool {
         self == Size::Auto
+    }
+    /// The size in pixels, a share only if what it is a share of is known.
+    pub fn known(self, base: Option<f32>) -> Option<f32> {
+        match self {
+            Size::Px(v) => Some(v),
+            _ => base.and_then(|b| self.resolve(b)),
+        }
+    }
+    /// Is it a keyword for a size that comes from the content?
+    pub fn by_content(self) -> bool {
+        matches!(self, Size::Min | Size::Max | Size::Fit)
     }
 }
 
@@ -94,6 +111,8 @@ pub struct Style {
     pub italic: bool,
     pub line_height: LineH,
     pub text_align: TextAlign,
+    /// `direction: rtl`: blocks, lines and flex containers start at the right. Letters are not reordered.
+    pub rtl: bool,
     pub text_decoration: u8,
     /// The colour of the box that asked for the decoration; none while that is this box itself.
     pub deco_color: Option<Color>,
@@ -138,10 +157,14 @@ pub struct Style {
     pub align_self: Align,
     pub justify_items: Align,
     pub justify_self: Align,
+    /// Of `align-content`, `align-items`, `align-self` and the same of `justify`: safe (1), unsafe (2) or neither (0).
+    pub safety: [u8; 6],
     pub flex_grow: f32,
     pub flex_shrink: f32,
     pub flex_basis: Size,
     pub order: i32,
+    /// Set for a flex or grid item with a `z-index`: it is painted as a layer though it is not positioned.
+    pub lifted: bool,
     /// Row gap, column gap.
     pub gap: (Size, Size),
     /// Columns to flow the content through: how many, and how wide each is to be at least.
@@ -167,11 +190,13 @@ pub struct Style {
     pub height_fit: bool,
     /// `appearance: none`: a form control is a plain box.
     pub bare: bool,
+    /// What the flexible boxes of 2009 say of this one.
+    pub old: OldBox,
     /// The most lines of text the box shows; the last one then ends in an ellipsis.
     pub line_clamp: Option<u32>,
     /// What of the box shows (see `Val::Clip`).
     pub clip: Option<(bool, [Size; 4])>,
-    /// Width over height, or 0 for none.
+    /// Width over height, or 0 for none. Less than 0: that shape, but only for a box that has none of its own.
     pub aspect_ratio: f32,
     pub object_fit: ObjectFit,
     pub fx: Rc<Effects>,
@@ -235,7 +260,8 @@ impl Style {
             font_weight: 400,
             italic: false,
             line_height: LineH::Normal,
-            text_align: TextAlign::Left,
+            text_align: TextAlign::Start,
+            rtl: false,
             text_decoration: 0,
             deco_color: None,
             text_indent: Size::Px(0.0),
@@ -270,13 +296,15 @@ impl Style {
             justify_content: Justify::Normal,
             align_content: Justify::Normal,
             align_items: Align::Normal,
-            align_self: Align::Normal,
+            align_self: Align::Auto,
             justify_items: Align::Normal,
-            justify_self: Align::Normal,
+            justify_self: Align::Auto,
+            safety: [0; 6],
             flex_grow: 0.0,
             flex_shrink: 1.0,
             flex_basis: Size::Auto,
             order: 0,
+            lifted: false,
             gap: (Size::Auto, Size::Auto),
             columns: (None, None),
             column_rule: (3.0, BorderStyle::None, None),
@@ -291,6 +319,7 @@ impl Style {
             radius: [Size::Px(0.0); 4],
             clip: None,
             line_clamp: None,
+            old: OldBox::default(),
             height_fit: false,
             bare: false,
             aspect_ratio: 0.0,
@@ -321,6 +350,7 @@ impl Style {
             italic: parent.italic,
             line_height: parent.line_height,
             text_align: parent.text_align,
+            rtl: parent.rtl,
             text_decoration: parent.text_decoration,
             deco_color: parent.deco_color,
             text_indent: parent.text_indent,
@@ -368,7 +398,7 @@ impl Style {
     }
     /// Whether the box is painted as a layer of its own, above the text around it.
     pub fn layered(&self) -> bool {
-        self.position != Position::Static || self.opacity < 0.999 || self.fx.grouped() || self.fx.moves() || !self.fx.backdrop.is_empty()
+        self.position != Position::Static || self.lifted || self.opacity < 0.999 || self.fx.grouped() || self.fx.moves() || !self.fx.backdrop.is_empty()
     }
     /// Whether it is what absolutely positioned boxes inside it are placed against.
     pub fn contains_abs(&self) -> bool {
@@ -404,6 +434,10 @@ fn to_size(l: Len, em: f32, cx: &Ctx) -> Size {
             if c.pct == 0.0 { Size::Px(px) } else { Size::Calc(px, c.pct) }
         }
         Len::Auto => Size::Auto,
+        Len::Min => Size::Min,
+        Len::Max => Size::Max,
+        Len::Fit => Size::Fit,
+        Len::Content => Size::Content,
     }
 }
 fn to_px(l: Len, em: f32, cx: &Ctx) -> f32 {
@@ -467,6 +501,12 @@ pub fn copy_prop(st: &mut Style, from: &Style, prop: Prop) {
         TextShadow => st.text_shadow = from.text_shadow.clone(),
         Clip => st.clip = from.clip,
         LineClamp => st.line_clamp = from.line_clamp,
+        BoxOrient => st.old.down = from.old.down,
+        BoxDirection => st.old.back = from.old.back,
+        BoxPack => st.old.pack = from.old.pack,
+        BoxAlign => st.old.align = from.old.align,
+        BoxFlex => st.old.flex = from.old.flex,
+        BoxGroup => st.old.group = from.old.group,
         HeightFit => st.height_fit = from.height_fit,
         Appearance => st.bare = from.bare,
         ContainerType => st.container_type = from.container_type,
@@ -496,6 +536,7 @@ pub fn copy_prop(st: &mut Style, from: &Style, prop: Prop) {
         FontStyle => st.italic = from.italic,
         LineHeight => st.line_height = from.line_height,
         TextAlign => st.text_align = from.text_align,
+        Direction => st.rtl = from.rtl,
         TextDecoration => (st.text_decoration, st.deco_color) = (from.text_decoration, from.deco_color),
         TextIndent => st.text_indent = from.text_indent,
         TextTransform => st.text_transform = from.text_transform,
@@ -538,12 +579,12 @@ pub fn copy_prop(st: &mut Style, from: &Style, prop: Prop) {
         Opacity => st.opacity = from.opacity,
         FlexDirection => st.flex_direction = from.flex_direction,
         FlexWrap => (st.flex_wrap, st.flex_wrap_reverse) = (from.flex_wrap, from.flex_wrap_reverse),
-        JustifyContent => st.justify_content = from.justify_content,
-        AlignContent => st.align_content = from.align_content,
-        AlignItems => st.align_items = from.align_items,
-        AlignSelf => st.align_self = from.align_self,
-        JustifyItems => st.justify_items = from.justify_items,
-        JustifySelf => st.justify_self = from.justify_self,
+        JustifyContent => (st.justify_content, st.safety[3]) = (from.justify_content, from.safety[3]),
+        AlignContent => (st.align_content, st.safety[0]) = (from.align_content, from.safety[0]),
+        AlignItems => (st.align_items, st.safety[1]) = (from.align_items, from.safety[1]),
+        AlignSelf => (st.align_self, st.safety[2]) = (from.align_self, from.safety[2]),
+        JustifyItems => (st.justify_items, st.safety[4]) = (from.justify_items, from.safety[4]),
+        JustifySelf => (st.justify_self, st.safety[5]) = (from.justify_self, from.safety[5]),
         FlexGrow => st.flex_grow = from.flex_grow,
         FlexShrink => st.flex_shrink = from.flex_shrink,
         FlexBasis => st.flex_basis = from.flex_basis,
@@ -779,6 +820,7 @@ fn apply(st: &mut Style, parent: &Style, prop: Prop, val: &Val, cx: &Ctx) {
             }
         }
         (P::TextAlign, Val::TextAlign(t)) => st.text_align = *t,
+        (P::Direction, Val::Bool(rtl)) => st.rtl = *rtl,
         (P::TextDecoration, Val::Bits(b)) => (st.text_decoration, st.deco_color) = (*b, None),
         (P::TextIndent, Val::Len(l)) => st.text_indent = size(l),
         (P::TextTransform, Val::TextTransform(t)) => st.text_transform = *t,
@@ -809,6 +851,12 @@ fn apply(st: &mut Style, parent: &Style, prop: Prop, val: &Val, cx: &Ctx) {
         (P::BreakAfter, Val::Bool(b)) => st.breaks.2 = *b,
         (P::HeightFit, Val::Bool(b)) => st.height_fit = *b,
         (P::Appearance, Val::Bool(b)) => st.bare = *b,
+        (P::BoxOrient, Val::Bool(b)) => st.old.down = *b,
+        (P::BoxDirection, Val::Bool(b)) => st.old.back = *b,
+        (P::BoxPack, Val::Justify(j, _)) => st.old.pack = *j,
+        (P::BoxAlign, Val::Align(a, _)) => st.old.align = *a,
+        (P::BoxFlex, Val::Num(n)) => st.old.flex = *n,
+        (P::BoxGroup, Val::Int(Some(n))) => st.old.group = *n,
         (P::LineClamp, Val::Int(i)) => st.line_clamp = i.map(|n| n.max(0) as u32),
         (P::Overflow, Val::Overflow(o)) => st.overflow = *o,
         (P::OutlineWidth, Val::Len(l)) => st.outline.0 = to_px(*l, em, cx),
@@ -838,12 +886,12 @@ fn apply(st: &mut Style, parent: &Style, prop: Prop, val: &Val, cx: &Ctx) {
         (P::Opacity, Val::Num(n)) => st.opacity = *n,
         (P::FlexDirection, Val::FlexDir(d)) => st.flex_direction = *d,
         (P::FlexWrap, Val::Bits(b)) => (st.flex_wrap, st.flex_wrap_reverse) = (*b & 1 != 0, *b & 2 != 0),
-        (P::JustifyContent, Val::Justify(j)) => st.justify_content = *j,
-        (P::AlignContent, Val::Justify(j)) => st.align_content = *j,
-        (P::AlignItems, Val::Align(a)) => st.align_items = *a,
-        (P::AlignSelf, Val::Align(a)) => st.align_self = *a,
-        (P::JustifyItems, Val::Align(a)) => st.justify_items = *a,
-        (P::JustifySelf, Val::Align(a)) => st.justify_self = *a,
+        (P::JustifyContent, Val::Justify(j, s)) => (st.justify_content, st.safety[3]) = (*j, *s),
+        (P::AlignContent, Val::Justify(j, s)) => (st.align_content, st.safety[0]) = (*j, *s),
+        (P::AlignItems, Val::Align(a, s)) => (st.align_items, st.safety[1]) = (*a, *s),
+        (P::AlignSelf, Val::Align(a, s)) => (st.align_self, st.safety[2]) = (*a, *s),
+        (P::JustifyItems, Val::Align(a, s)) => (st.justify_items, st.safety[4]) = (*a, *s),
+        (P::JustifySelf, Val::Align(a, s)) => (st.justify_self, st.safety[5]) = (*a, *s),
         (P::FlexGrow, Val::Num(n)) => st.flex_grow = *n,
         (P::FlexShrink, Val::Num(n)) => st.flex_shrink = *n,
         // A sum that comes to less than nothing is nothing (Values 4, 10.12).
@@ -1696,6 +1744,15 @@ fn hints(dom: &Dom, node: NodeId, e: &Element, out: &mut Vec<Decl>) {
             let v = if v.trim().parse::<f32>().is_ok() { format!("{}px", v.trim()) } else { v.to_string() };
             parse_declaration("font-size", &tokenize(&v), &mut found);
         }
+        // Of a drawing in a page these are its size in CSS, which `height: auto` is not.
+        let outermost = || dom.nodes[node].parent.and_then(|p| dom.element(p)).is_some_and(|p| p.ns.as_deref() != Some(crate::html::SVG_NS));
+        if e.tag == "svg" && outermost() {
+            for name in ["width", "height"] {
+                let Some(v) = e.attr(name).map(str::trim) else { continue };
+                let v = if v.parse::<f32>().is_ok() { format!("{v}px") } else { v.to_string() };
+                parse_declaration(name, &tokenize(&v), &mut found);
+            }
+        }
         out.extend(found.into_iter().map(|(p, v)| (p, v, false)));
         return;
     }
@@ -1777,6 +1834,11 @@ fn hints(dom: &Dom, node: NodeId, e: &Element, out: &mut Vec<Decl>) {
             push(P::Float, Val::Float(if a == "left" { Float::Left } else { Float::Right }));
         }
     }
+    match e.attr("dir").map(|d| d.trim().to_ascii_lowercase()).as_deref() {
+        Some("rtl") => push(P::Direction, Val::Bool(true)),
+        Some("ltr") => push(P::Direction, Val::Bool(false)),
+        _ => {}
+    }
     if tag == "tr" {
         if let Some(l) = e.attr("height").and_then(px_or_pct) {
             push(P::Height, Val::Len(l));
@@ -1839,6 +1901,26 @@ fn blockify(d: Display) -> Display {
     }
 }
 
+/// The flexible boxes of 2009, which some pages still write (Compatibility, 4.2). They are laid
+/// out as flex containers.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct OldBox {
+    /// This is such a container: its items go by `flex` and `group` below.
+    pub on: bool,
+    pub down: bool,
+    pub back: bool,
+    pub pack: Justify,
+    pub align: Align,
+    pub flex: f32,
+    pub group: i32,
+}
+
+impl Default for OldBox {
+    fn default() -> OldBox {
+        OldBox { on: false, down: false, back: false, pack: Justify::FlexStart, align: Align::Stretch, flex: 0.0, group: 1 }
+    }
+}
+
 fn finish(st: &mut Style, is_root: bool) {
     // A decoration keeps the colour of the box that set it, for all the text under that box.
     if st.text_decoration != 0 && st.deco_color.is_none() {
@@ -1846,6 +1928,25 @@ fn finish(st: &mut Style, is_root: bool) {
     }
     if st.display == Display::None {
         return;
+    }
+    if matches!(st.display, Display::OldBox | Display::InlineOldBox) {
+        let inline = st.display == Display::InlineOldBox;
+        if st.line_clamp.is_some() && st.old.down {
+            // The way to ask for a few lines of text only: not a flex container at all.
+            st.display = if inline { Display::InlineBlock } else { Display::Block };
+        } else {
+            st.display = if inline { Display::InlineFlex } else { Display::Flex };
+            st.old.on = true;
+            st.flex_direction = match (st.old.down, st.old.back) {
+                (false, false) => FlexDir::Row,
+                (false, true) => FlexDir::RowReverse,
+                (true, false) => FlexDir::Column,
+                (true, true) => FlexDir::ColumnReverse,
+            };
+            (st.flex_wrap, st.flex_wrap_reverse) = (false, false);
+            (st.justify_content, st.align_items) = (st.old.pack, st.old.align);
+            (st.safety[3], st.safety[1]) = (0, 0);
+        }
     }
     if st.is_abs() {
         st.float = Float::None;

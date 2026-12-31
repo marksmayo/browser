@@ -1340,10 +1340,16 @@
     const [t, r, b, l] = v;
     return l !== r ? v.join(' ') : b !== t ? [t, r, b].join(' ') : r !== t ? t + ' ' + r : t;
   }
-  const propName = (k) => { k = String(k); return k.startsWith('--') ? k : lower(k); };
+  // The flexbox properties go by their old names too.
+  const modern = (k) => (k.startsWith('-webkit-') || k.startsWith('webkit-') ? k.replace(/^-?webkit-(align-(content|items|self)|flex(-(basis|direction|flow|grow|shrink|wrap))?|justify-content|order)$/, '$1') : k);
+  const propName = (k) => { k = String(k); return k.startsWith('--') ? k : modern(lower(k)); };
+  const styleName = (k) => modern(kebab(k));
+  // How a value is told back: a shorthand of flexbox by what it stands for, not as it was written.
+  const canonical = (k, v) => { const e = k === 'flex' || k === 'flex-flow' ? expand(k, v) : null; const out = e && together(k, longhandsOf(k).map((x) => e.get(x))); return out && good(k, out) ? out : v; };
   // A CSSStyleDeclaration over a block of declarations kept as text.
   function declarations(getText, setText) {
-    const read = () => settle(parseStyle(getText()).filter((d) => good(d[0], d[1])));
+    const parsed = (text) => settle(parseStyle(text).filter((d) => { d[0] = modern(d[0]); if (!good(d[0], d[1])) return false; d[1] = canonical(d[0], d[1]); return true; }));
+    const read = () => parsed(getText());
     const text = (d) => d.map((p) => p[0] + ': ' + p[1] + (p[2] ? ' !important' : '')).join('; ') + (d.length ? ';' : '');
     const write = (d) => setText(text(d.filter((p) => p[1] !== '')));
     const names = (d) => d.flatMap((p) => longhandsOf(p[0]) || [p[0]]);
@@ -1356,7 +1362,7 @@
         if (v !== '' && !good(k, v)) return;
         const d = read();
         clear(d, k, 'important');
-        if (v !== '') d.push([k, v, pri ? 'important' : '']);
+        if (v !== '') d.push([k, canonical(k, v), pri ? 'important' : '']);
         write(d);
       },
       removeProperty(k) { k = propName(k); const d = read(); const p = lookUp(d, k); clear(d, k, 'important'); write(d); return p ? p[1] : ''; },
@@ -1370,16 +1376,16 @@
         if (k === 'length') return names(read()).length;
         const i = index(k);
         if (i >= 0) return t.item(i);
-        const name = kebab(k);
+        const name = styleName(k);
         return known(name) ? t.getPropertyValue(name) : undefined;
       },
       set(t, k, v) {
-        if (k === 'cssText') write(settle(parseStyle(v).filter((d) => good(d[0], d[1]))));
-        else if (typeof k === 'string' && known(kebab(k))) t.setProperty(kebab(k), v);
+        if (k === 'cssText') write(parsed(v));
+        else if (typeof k === 'string' && known(styleName(k))) t.setProperty(styleName(k), v);
         else t[k] = v;
         return true;
       },
-      has(t, k) { return k in t || (typeof k === 'string' && (k === 'cssText' || k === 'length' || known(kebab(k)))); },
+      has(t, k) { return k in t || (typeof k === 'string' && (k === 'cssText' || k === 'length' || known(styleName(k)))); },
     });
   }
   class DOMTokenList {
@@ -2889,7 +2895,7 @@
     const which = m ? (lower(m[1]) === 'before' ? 1 : 2) : 0;
     // Any other pseudo-element is one that has no style here.
     const none = !!pseudo && !m && String(pseudo)[0] === ':';
-    const value = (k) => { k = String(k); const v = none ? undefined : N.computed(el[ID], k.startsWith('--') ? k : lower(k), which); return v === undefined ? '' : v; };
+    const value = (k) => { k = String(k); const v = none ? undefined : N.computed(el[ID], propName(k), which); return v === undefined ? '' : v; };
     const item = (i) => COMPUTED[i] || '';
     return new Proxy({ getPropertyValue: value, getPropertyPriority() { return ''; }, item, length: COMPUTED.length, cssText: '', parentRule: null, setProperty() { fail('NoModificationAllowedError'); }, removeProperty() { fail('NoModificationAllowedError'); } }, {
       get(t, k) {
@@ -2898,11 +2904,11 @@
         if (k in t) return t[k];
         const i = index(k);
         if (i >= 0) return COMPUTED[i];
-        const name = kebab(k), v = value(name);
+        const name = styleName(k), v = value(name);
         return v === '' && !COMPUTED.includes(name) && !known(name) ? undefined : v;
       },
       set() { fail('NoModificationAllowedError'); },
-      has(t, k) { return typeof k === 'string' && (k in t || (index(k) >= 0 ? index(k) < COMPUTED.length : COMPUTED.includes(kebab(k)) || known(kebab(k)))); },
+      has(t, k) { return typeof k === 'string' && (k in t || (index(k) >= 0 ? index(k) < COMPUTED.length : COMPUTED.includes(styleName(k)) || known(styleName(k)))); },
     });
   }
   // The document held by an <iframe> or <object>, loaded on first use.

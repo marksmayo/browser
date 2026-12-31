@@ -5,13 +5,13 @@ README is the scoreboard: every item here should end up moving an event there.
 
 ## How long it will take
 
-**About 250 hours of work, which is likely to be one to two weeks** (estimated on 31 December 2026).
+**About 260 hours of work, which is likely to be one to two weeks** (estimated on 31 December 2026).
 That is with coding agents doing the work, about three at a time:
 
 - Three at a time without a pause would be under 4 days, and one at a time 11 days.
 - The rest is an allowance, not a measurement: for merging and review, waiting for CI, builds that slow each
   other down on one machine, limits on use, and work that has to be done again.
-- The fourteen largest tasks (XL) are close to half of the hours, and some wait for others, so more
+- The fifteen largest tasks (XL) are close to half of the hours, and some wait for others, so more
   agents do not help in proportion. If they go badly, it is three weeks or more.
 
 It covers building and testing, not what only people can do or decide: buying signing certificates (4.24),
@@ -25,11 +25,11 @@ Chrome in every page.
 |---|---:|---:|---:|---:|---:|---:|
 | 1. Targets | 2 | 2 | 0 | 0 | 0 | 1 |
 | 2. Extensions | 11 | 1 | 5 | 5 | 0 | 18 |
-| 3. Engine | 63 | 6 | 25 | 22 | 10 | 163 |
+| 3. Engine | 65 | 7 | 26 | 21 | 11 | 170 |
 | 4. Browser features | 25 | 4 | 9 | 8 | 4 | 63 |
 | 5. Benchmarks | 6 | 3 | 3 | 0 | 0 | 4.5 |
 | 6. Housekeeping | 4 | 1 | 3 | 0 | 0 | 3.5 |
-| **All** | **111** | **17** | **45** | **35** | **14** | **253** |
+| **All** | **113** | **18** | **46** | **34** | **15** | **260** |
 
 **Sizes** are working time for one coding agent, with its tests, builds and fixes:
 
@@ -160,7 +160,7 @@ planned: Chrome 158 and later are without it, and the others mean to follow.
 ### CSS and layout
 
 Done:
-- Flexbox, tables (`src/table.rs`: automatic and fixed layout, shared borders, captions, column and row
+- Flexbox (`src/flex.rs`), tables (`src/table.rs`: automatic and fixed layout, shared borders, captions, column and row
   groups), grid (`src/grid.rs`: named lines and areas, `minmax()`, `auto-fit`, dense packing), custom
   properties, `calc()`, `@layer`, `@supports`, nesting, container queries, `:is()` / `:where()` / `:has()`,
   `@property`, rounded corners, outlines, box and text shadows, all gradient kinds, layered backgrounds,
@@ -175,7 +175,7 @@ Done:
 
 | # | Task | Size |
 |---|---|:---:|
-| 3.25 | Flexbox held to the specification and the Web Platform Tests. *Under way* | L |
+| 3.25 | Flexbox: `flex-wrap: balance` and `flex-line-count`, `height: stretch`, `contain: strict`, `calc-size()`, baselines of fieldsets, tables and columns | M |
 | 3.26 | Layout for scripts redone only where a change can reach (now the whole page) | L |
 | 3.27 | `::first-line` backgrounds and `text-transform`; visits kept from one run to the next | S |
 | 3.28 | `@counter-style`, `list-style-image`, the size of pictures in content before the first drawing | M |
@@ -188,6 +188,8 @@ Done:
 | 3.35 | `overflow: scroll` with real scrolling boxes | L |
 | 3.36 | Conditions on `@import`, and fonts and keyframes inside `@media`, that follow the window | S |
 | 3.37 | Print styles and the layout of pages | L |
+| 3.66 | `writing-mode`: text and boxes from top to bottom, flex containers among them | XL |
+| 3.67 | An absolutely placed block after text stands below it, not beside; `overflow` on `body` goes to the window | S |
 
 ### Text
 
@@ -202,7 +204,7 @@ copying it with `Ctrl+C`.
 | 3.39 | `font-feature-settings`. *Under way* | M |
 | 3.40 | `font-display`. *Under way* | S |
 | 3.41 | Shaping for complex scripts | XL |
-| 3.42 | Bidirectional text and right-to-left layout | L |
+| 3.42 | Bidirectional text, and logical properties that follow `direction` (blocks, lines and items do) | L |
 | 3.43 | Hyphenation; justification quality | M |
 | 3.44 | Finding and picking in frames and text fields; `getSelection()` tells what the user picked; `user-select`; `::selection` | M |
 
