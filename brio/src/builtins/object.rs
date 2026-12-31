@@ -689,6 +689,8 @@ pub fn setup(vm: &mut Vm) {
     let h = vm.symbol_method(fp, sym::HAS_INSTANCE, "[Symbol.hasInstance]", 1, |vm, this, args| vm.has_instance(this, args.get(0)).map(Value::bool), 0);
     let mut r = r;
     r.has_instance = h;
+    r.fn_apply = vm.get_name(fp, "apply").unwrap_or(UNDEFINED);
+    r.fn_call = vm.get_name(fp, "call").unwrap_or(UNDEFINED);
     let t = vm.native("", 0, |vm, _, _| vm.type_err("'caller', 'callee', and 'arguments' properties may not be accessed on strict mode functions or the arguments objects for calls to them"));
     vm.put(t, a::LENGTH, Value::int(0), 0);
     let e = Value::str(vm.empty);

@@ -277,3 +277,33 @@ same(/[/]\/(?<n>a)/.exec('//a').groups.n, 'a');
   var k = 0; for (i = 0; i !== 5; i++) k += i; for (i = 0; i != 5; i++) k += i; i = 0; while (i !== 3) i++; do { i--; } while (i != 0); same([k, i], [20, 0]);
   if (o === p) k = -1; if (o == p) k = -1; if (!(o !== p)) k = -1; if (i === 0) k++; if (i !== 0) k = -1; if (i === 0.5) k = -1; if (s === 0) k = -1; if (s !== 0) k++; same(k, 22);
 })();
+
+// `apply` and `call`, which the interpreter sees to itself when it can.
+(function () {
+  function show() { 'use strict'; return [this === undefined ? 'u' : this === null ? 'n' : typeof this === 'object' ? 'o' : String(this), arguments.length].concat([].slice.call(arguments)).join(); }
+  function sloppy(a, b) { return [typeof this, this === globalThis, a, b, arguments.length].join(); }
+  function fwd() { return show.apply(this, arguments); } function fwd2(a, b) { return show.apply(null, arguments); } function mapped(a) { a = 9; return show.apply(1, arguments); }
+  var holes = [1, , 3], like = { length: 2, 0: 'x', get 1() { return 'y'; } }, big = [], i; for (i = 0; i < 5000; i++) big.push(i);
+  same([show.apply(), show.apply(5), show.apply(5, null), show.apply(5, undefined), show.apply('s', [1, 2]), show.apply(null, holes), show.apply(undefined, like), show.apply({}, []), fwd(), fwd.call(7, 1, 2, 3), fwd2(1), fwd2(1, 2, 3), mapped(1, 2)],
+    ['u,0', '5,0', '5,0', '5,0', 's,2,1,2', 'n,3,1,,3', 'u,2,x,y', 'o,0', 'o,0', 'o,3,1,2,3', 'n,1,1', 'n,3,1,2,3', '1,2,9,2']);
+  same([show.call(), show.call(5), show.call(null, 1), show.call('s', 1, 2, 3), sloppy.call(), sloppy.call(5, 1), sloppy.apply(null, [1, 2, 3]), sloppy.apply('s', [1])], ['u,0', '5,0', 'n,1,1', 's,3,1,2,3', 'object,true,,,0', 'object,false,1,,1', 'object,true,1,2,3', 'object,false,1,,1']);
+  same([show.apply(1, big).length, Math.max.apply(null, [1, 5, 3]), Math.max.call(null, 1, 5, 3), show.bind(4, 'b').apply(5, [1]), show.bind(4).call(5, 2), String.prototype.slice.call('hello', 1, 3), [].concat.apply([], [[1], [2]])], [show.apply(1, big).length, 5, 5, '4,2,b,1', '4,1,2', 'el', [1, 2]]);
+  throws(TypeError, function () { show.apply(1, 5); }); throws(TypeError, function () { show.apply(1, 'ab'); }); throws(TypeError, function () { Function.prototype.apply.call({}, 1, []); }); throws(TypeError, function () { Function.prototype.call.call(5); });
+  same([Function.prototype.apply.call(show, 1, [2]), Function.prototype.call.call(show, 1, 2), Function.prototype.call.apply(show, [1, 2]), Function.prototype.apply.apply(show, [1, [2, 3]]), show.call.call(show, 3), show.apply.apply(show, [3, [4]])], ['1,1,2', '1,1,2', '1,1,2', '1,2,2,3', '3,0', '3,1,4']);
+  function Point(x, y) { this.x = x; this.y = y; } function Point3(x, y, z) { Point.call(this, x, y); this.z = z; } function Point4() { Point3.apply(this, arguments); this.w = arguments[3]; }
+  var p = new Point4(1, 2, 3, 4); same([p.x, p.y, p.z, p.w, new Point3(5, 6, 7).y], [1, 2, 3, 4, 6]);
+  function* gen(a) { yield this.v + a; } async function later(a) { return this.v + a; } var arrow = (a) => a * 2, seen = [];
+  same([gen.call({ v: 1 }, 2).next().value, gen.apply({ v: 1 }, [3]).next().value, arrow.call(null, 4), arrow.apply(5, [5]), later.call({ v: 1 }, 1) instanceof Promise], [3, 4, 8, 10, true]);
+  class K { constructor() { this.k = 1; } static make() { return 'made' + this.name; } } throws(TypeError, function () { K.call({}); }); throws(TypeError, function () { K.apply({}, []); }); same(K.make.call({ name: 'X' }), 'madeX');
+  function nt() { return new.target; } same([nt.call(1), nt.apply(1, [])], [undefined, undefined]);
+  function depth(n) { return n == 0 ? 0 : 1 + depth.call(null, n - 1); } same(depth(300), 300); function depth2(n) { return n == 0 ? 0 : 1 + depth2.apply(null, [n - 1]); } same(depth2(300), 300);
+  function endless() { return endless.apply(this, arguments); } throws(RangeError, endless); function endless2() { return endless2.call(this); } throws(RangeError, endless2);
+  var huge = []; huge.length = 200000; for (i = 0; i < 200000; i += 1000) huge[i] = 0; var r; try { r = show.apply(1, huge.fill(0)).length > 0; } catch (e) { r = e instanceof RangeError; } same(r, true);
+  var own = function () { return 'f'; }; own.apply = function () { return 'mine'; }; own.call = function (a) { return 'mine' + a; }; same([own.apply(1, [2]), own.call(3)], ['mine', 'mine3']);
+  var keep = Function.prototype.apply, keep2 = Function.prototype.call; Function.prototype.apply = function () { return 'changed'; }; Function.prototype.call = function () { return 'changed2'; };
+  var got = [show.apply(1, [2]), show.call(1), keep.call(show, 1, [2])]; Function.prototype.apply = keep; Function.prototype.call = keep2; same(got, ['changed', 'changed2', 'changed2']); same(show.apply(1, [2]), '1,1,2');
+  function order() { seen.push('f'); } order.apply((seen.push('this'), 1), (seen.push('args'), [])); same(seen, ['this', 'args', 'f']);
+  function thrower() { throw new Error('inside'); } var msg; try { thrower.apply(1, []); } catch (e) { msg = e.message; } same(msg, 'inside'); try { thrower.call(1); } catch (e) { msg = e.message + 2; } same(msg, 'inside2');
+  function args() { return arguments; } var ar = args(1, 2, 3); ar[1] = 'b'; ar.length = 2; same(show.apply(0, ar), '0,2,1,b'); ar = args(1, 2); delete ar[0]; same(show.apply(0, ar), '0,2,,2'); ar = args(1); Object.defineProperty(ar, 'length', { get: function () { return 3; } }); same(show.apply(0, ar), '0,3,1,,');
+  function strictArgs() { 'use strict'; return arguments; } same([show.apply(0, strictArgs(1, 2)), typeof args(1).callee, Object.keys(args(1, 2)).join(), args(1, 2).length, Object.getOwnPropertyNames(args(1)).sort().join()], ['0,2,1,2', 'function', '0,1', 2, '0,callee,length']);
+})();

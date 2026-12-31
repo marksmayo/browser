@@ -41,10 +41,15 @@ pub struct Realm {
     pub array_shape: Gc<Shape>,
     pub iter_shape: Gc<Shape>,
     pub args_shape: Gc<Shape>,
+    /// The same with `callee`, as sloppy functions have it.
+    pub args_callee_shape: Gc<Shape>,
     /// Of functions: ordinary ones, classes, those without prototype, generators, async functions
     /// and async generators.
     pub fn_shapes: [Gc<Shape>; 6],
     pub has_instance: Value,
+    /// `Function.prototype.apply` and `call` as they were made.
+    pub fn_apply: Value,
+    pub fn_call: Value,
     pub array_values: Value,
     pub array_next: Value,
     pub thrower: Value,
@@ -78,10 +83,10 @@ impl Realm {
         for l in [&self.protos[..], &self.ctors, &self.lex, &self.host] {
             l.iter().for_each(|&v| h.mark(v));
         }
-        for v in [self.this, self.has_instance, self.array_values, self.array_next, self.thrower, self.eval, self.promise_then, self.regexp_exec] {
+        for v in [self.this, self.has_instance, self.fn_apply, self.fn_call, self.array_values, self.array_next, self.thrower, self.eval, self.promise_then, self.regexp_exec] {
             h.mark(v);
         }
-        for s in [self.object_shape, self.array_shape, self.iter_shape, self.args_shape, self.regexp_shape, self.regexp_proto_shape].iter().chain(&self.fn_shapes) {
+        for s in [self.object_shape, self.array_shape, self.iter_shape, self.args_shape, self.args_callee_shape, self.regexp_shape, self.regexp_proto_shape].iter().chain(&self.fn_shapes) {
             h.mark_shape(*s);
         }
     }
@@ -105,8 +110,11 @@ impl Vm {
             array_shape: root,
             iter_shape: root,
             args_shape: root,
+            args_callee_shape: root,
             fn_shapes: [root; 6],
             has_instance: UNDEFINED,
+            fn_apply: UNDEFINED,
+            fn_call: UNDEFINED,
             array_values: UNDEFINED,
             array_next: UNDEFINED,
             thrower: UNDEFINED,

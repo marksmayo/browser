@@ -68,7 +68,7 @@ pub struct Vm {
     pub core: Core,
     stack: *mut Value,
     /// Registers may not reach beyond this place on the stack.
-    limit: *mut Value,
+    pub(crate) limit: *mut Value,
     /// The first place on the stack that nothing uses.
     pub top: *mut Value,
     pub frames: Vec<Frame>,

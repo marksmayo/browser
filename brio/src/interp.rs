@@ -851,6 +851,55 @@ impl Vm {
 
     // Odds and ends that instructions need.
 
+    /// `f.apply(x, list)` or `f.call(x, ..)` of a function written in JavaScript, when `apply` and
+    /// `call` are the ones the engine made: put `f`, `x` and the arguments where those of a call
+    /// lie, so that the interpreter calls `f` itself and need not start anew inside a function
+    /// written in Rust. Gives how many arguments there are now, or nothing if the general way
+    /// has to see to it; nothing was changed then.
+    ///
+    /// # Safety
+    /// `at` is a place on the stack of this machine where a function, `this` and `n` arguments
+    /// of a call lie. More arguments than that are written only below `limit`, the end of the
+    /// stack less a margin, and what lies above the arguments of a call is in use by nobody.
+    #[inline(never)]
+    unsafe fn forward(&mut self, at: *mut Value, n: usize, apply: bool) -> Option<usize> {
+        unsafe {
+            let target = *at.add(1);
+            if !matches!(target.to_obj()?.data, Data::Func(_)) {
+                return None;
+            }
+            let this = if n >= 1 { *at.add(2) } else { UNDEFINED };
+            let m = if !apply {
+                let m = n.saturating_sub(1);
+                std::ptr::copy(at.add(3), at.add(2), m);
+                m
+            } else {
+                let list = if n >= 2 { *at.add(3) } else { UNDEFINED };
+                if list.is_nullish() {
+                    0
+                } else {
+                    // A list whose elements are all there to be copied: an array, or `arguments`
+                    // as it was made. Whatever else it is may run code when it is read.
+                    let l = list.to_obj()?;
+                    let plain = match l.class {
+                        Class::Array => !l.has(SPARSE) && l.elems.len() == l.len as usize,
+                        Class::Arguments => !l.has(EXOTIC | SPARSE) && matches!(l.shape.find(a::LENGTH), Some((0, f)) if f & ACCESSOR == 0) && l.slot(0) == Value::int(l.elems.len() as i32),
+                        _ => false,
+                    };
+                    let m = l.elems.len();
+                    if !plain || l.elems.contains(&EMPTY) || at.wrapping_add(2 + m) > self.limit {
+                        return None;
+                    }
+                    std::ptr::copy_nonoverlapping(l.elems.as_ptr(), at.add(2), m);
+                    m
+                }
+            };
+            *at = target;
+            *at.add(1) = this;
+            Some(m)
+        }
+    }
+
     fn make_arguments(&mut self, env: Value) -> Value {
         let f = self.frames.last_mut().unwrap();
         // Nobody else asks for them, but for rest parameters.
@@ -868,7 +917,9 @@ impl Vm {
             let t = self.realm.thrower;
             self.put_accessor(o, a::CALLEE_, Some(t), Some(t), 0);
         } else {
-            self.add_slot(o, a::CALLEE_, HIDDEN, Value::obj(func));
+            // What adding `callee` leads to, known beforehand.
+            o.shape = self.realm.args_callee_shape;
+            o.set_slot(2, Value::obj(func));
         }
         if let Some(m) = mapped {
             o.data = Data::Args(Box::new((env.as_env(), m)));
@@ -1189,6 +1240,26 @@ impl Vm {
                             jump!($o)
                         }
                     };
+                }
+                // Call a function written in JavaScript: its frame lies after this one, which
+                // was the last, and the interpreter goes on in it.
+                macro_rules! enter {
+                    ($o:expr, $c:expr, $at:expr, $n:expr, $d:expr) => {{
+                        unsafe { (*fp).ip = ip };
+                        if let Some(quick) = unsafe { self.quick_frame($o, $c, $at, $n, $d) } {
+                            unsafe {
+                                fp = fp.add(1);
+                                regs = $at.add(1);
+                                body = quick;
+                                ip = body.ops.as_ptr();
+                                sites = (*body.sites.get()).as_mut_ptr();
+                            }
+                            continue;
+                        }
+                        t!(self.push_frame($at, $n, UNDEFINED, $d, 0));
+                        load!();
+                        continue;
+                    }};
                 }
                 // Round a loop again if the test at its end holds.
                 macro_rules! turn {
@@ -1721,23 +1792,18 @@ impl Vm {
                                 let o = f.as_obj();
                                 if let Data::Func(c) = unsafe { &(*o.0).data } {
                                     let at = unsafe { regs.add(b as usize) };
-                                    unsafe { (*fp).ip = ip };
-                                    if let Some(quick) = unsafe { self.quick_frame(o, c, at, n as usize, d) } {
-                                        // Its frame lies after this one, which was the last.
-                                        unsafe {
-                                            fp = fp.add(1);
-                                            regs = at.add(1);
-                                            body = quick;
-                                            ip = body.ops.as_ptr();
-                                            sites = (*body.sites.get()).as_mut_ptr();
-                                        }
-                                        continue;
-                                    }
-                                    t!(self.push_frame(at, n as usize, UNDEFINED, d, 0));
-                                    load!();
-                                    continue;
+                                    enter!(o, c, at, n as usize, d);
                                 }
                                 if o.has(CALLABLE) {
+                                    if f == self.realm.fn_apply || f == self.realm.fn_call {
+                                        let at = unsafe { regs.add(b as usize) };
+                                        if let Some(n) = unsafe { self.forward(at, n as usize, f == self.realm.fn_apply) } {
+                                            let o = unsafe { (*at).as_obj() };
+                                            if let Data::Func(c) = unsafe { &(*o.0).data } {
+                                                enter!(o, c, at, n, d);
+                                            }
+                                        }
+                                    }
                                     let v = t!(self.call_native(regs.add(b as usize), n as usize, UNDEFINED));
                                     r!(d) = v;
                                     continue;
