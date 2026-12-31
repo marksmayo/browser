@@ -508,11 +508,13 @@ pub fn allows_eval() -> bool {
 }
 
 /// Would `eval` be refused? Asked without noting a violation, to decide whether to stand guard over it at all.
+/// A policy that only reports does not count: standing guard makes every `eval` an indirect one, which
+/// no longer sees the variables around it, and a page is not to be broken for the sake of a report.
 pub fn guards_eval() -> bool {
     STATE.with(|s| {
         let s = s.borrow();
         let policies = s.docs.get(&s.cur).map_or(&s.policies, |d| &d.1);
-        policies.iter().any(|p| Kind::Script.directives()[1..].iter().find_map(|d| p.directives.iter().find(|(n, _)| n == d)).is_some_and(|(_, list)| !keyword(list, "'unsafe-eval'")))
+        policies.iter().filter(|p| !p.report_only).any(|p| Kind::Script.directives()[1..].iter().find_map(|d| p.directives.iter().find(|(n, _)| n == d)).is_some_and(|(_, list)| !keyword(list, "'unsafe-eval'")))
     })
 }
 
@@ -722,4 +724,15 @@ mod tests {
         assert_eq!((got("waited").as_deref(), got("refused")), (Some("hello"), None));
     }
 
+    #[test]
+    fn a_policy_that_only_reports_leaves_eval_its_view_of_the_variables() {
+        let only_reports = [("Content-Security-Policy-Report-Only".to_string(), "script-src 'unsafe-inline'".to_string())];
+        arriving(&only_reports);
+        new_page(&u("about:blank"));
+        assert!(!guards_eval() && allows_eval());
+        assert_eq!(take_violations().len(), 1);
+        arriving(&only_reports);
+        let got = noted("<!DOCTYPE html><body><script>function f() { var near = 'seen'; try { return eval('near'); } catch (e) { return e.name; } }\ndocument.body.setAttribute('eval', f());</script>");
+        assert_eq!(got("eval").as_deref(), Some("seen"));
+    }
 }
