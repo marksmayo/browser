@@ -22,6 +22,7 @@ const FAIL: u64 = 2;
 /// The machine and the registers of the frame on top, which is told where it is.
 macro_rules! frame {
     ($vm:ident, $ip:ident, $regs:ident) => {
+        // SAFETY of all three: see above. A register that an instruction names lies in its frame.
         let $vm = unsafe { &mut *$vm };
         let $regs = unsafe {
             let f = $vm.frames.as_mut_ptr().add($vm.frames.len() - 1);
@@ -68,6 +69,7 @@ impl Vm {
     fn go_result(&mut self, v: Value) -> *const u8 {
         self.jit.value = v;
         self.jit.frame = self.top_frame();
+        // SAFETY: the frame on top, and there is one: that of the caller.
         unsafe { (*self.jit.frame).native }
     }
     /// A frame was made for the function called: into its code, if it has any.

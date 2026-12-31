@@ -138,11 +138,14 @@ impl Mode {
             _ => None,
         }
     }
-    /// What the environment asks for in `BRIO_JIT`, or else off, until all tests were run with it on.
+    /// What the environment asks for in `BRIO_JIT`, or else on where all tests were run with it: on
+    /// Windows with an x86-64 processor.
     fn usual() -> Mode {
         static USUAL: std::sync::OnceLock<Mode> = std::sync::OnceLock::new();
         *USUAL.get_or_init(|| {
-            std::env::var("BRIO_JIT").ok().and_then(|s| Mode::named(&s)).unwrap_or(Mode::Off)
+            let tested = cfg!(all(target_arch = "x86_64", windows));
+            let usual = if tested { Mode::On } else { Mode::Off };
+            std::env::var("BRIO_JIT").ok().and_then(|s| Mode::named(&s)).unwrap_or(usual)
         })
     }
 }
@@ -270,6 +273,7 @@ impl Vm {
     pub fn go_native(&mut self, at: *const u8, v: Value) -> Back {
         let Some(s) = &self.jit.shared else { unreachable!("machine code without a place for it") };
         let enter = s.enter;
+        // SAFETY: there is a frame, whose code this is.
         self.jit.frame = unsafe { self.frames.as_mut_ptr().add(self.frames.len() - 1) };
         let vm: *mut Vm = self;
         match enter(vm, at, v) {
