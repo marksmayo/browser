@@ -775,16 +775,21 @@ reloads, `Ctrl+D` bookmarks the page, `Ctrl+Shift+O` and `Ctrl+H` show bookmarks
 
 `F12` (or `Ctrl+Shift+I`) opens the developer tools under the page. The **Console** shows what the page
 logs and what goes wrong in its scripts, with the file and line, and works out what is typed on its
-last line in the page (`Up` and `Down` bring back what was asked before). **Elements** shows the
-document as a tree that opens and closes; the element chosen there is marked on the page, margin,
-border, padding and content, and beside the tree are the rules that speak of it (those overridden
-struck through), its computed style and its box. `Ctrl+Shift+C`, or the ring at the end of the bar,
+last line in the page, offering how a name may go on (`Up` and `Down` bring back what was asked before).
+Objects open to show what is in them, and what is shown can be chosen by kind and by words. **Elements**
+shows the document as a tree that opens and closes; the element chosen there is marked on the page, margin,
+border, padding and content, with the lines and gaps of a grid or flex container. Beside the tree are the
+rules that speak of it (those overridden struck through), its computed style and its box. A double press
+changes a tag, an attribute or a text where it stands, a press a declaration; the box before one turns it
+off, and `:hover`, `:active` and `:focus` can be forced. `Ctrl+Shift+C`, or the ring at the end of the bar,
 picks an element by pointing at it in the page. **Network** lists the requests made from when the
-tools were first opened (`F5` to see a page's from the start), each with its method, status, type,
-size and time, and its request and response headers when chosen. **Sources** shows the text of the
-page's scripts and stylesheets, and **Storage** its cookies and local storage. The tools only show:
-they do not yet change styles or the document, and there is no debugger. `--devtools[=PANE]` opens
-the window with them showing.
+tools were first opened (`F5` to see a page's from the start) beside a waterfall, by kind or by words of the
+address; one that is chosen shows its headers, what was sent, what came back and its timing, and can be copied
+as a `curl` command. **Sources** shows the page's scripts and stylesheets in colours (`Ctrl+F` searches one,
+`Ctrl+Shift+F` all of them, `Ctrl+G` goes to a line), **Storage** its cookies and its local and session storage,
+to be changed, added to and taken away, and **Timings** what the page's thread was busy with. The small screen in
+the bar shows the page as in a window of another size. There is no debugger yet. `--devtools[=PANE]` opens the
+window with the tools showing.
 
 ## Run the comparisons yourself
 
