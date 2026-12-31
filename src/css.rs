@@ -1403,7 +1403,8 @@ pub fn parse_declaration(name: &str, toks: &[Tok], out: &mut Vec<(Prop, Val)>) -
                     props.extend(p);
                 }
                 for p in props {
-                    out.push((p, if kw == "inherit" { Val::Inherit } else { Val::Initial }));
+                    // "unset" is "inherit" for the properties that inherit by themselves.
+                    out.push((p, if kw == "inherit" || (kw == "unset" && inherits(p)) { Val::Inherit } else { Val::Initial }));
                 }
                 return true;
             }
@@ -1421,6 +1422,16 @@ pub fn parse_declaration(name: &str, toks: &[Tok], out: &mut Vec<(Prop, Val)>) -
         out.truncate(start);
     }
     ok
+}
+
+/// Whether a property takes its parent's value when nothing sets it.
+fn inherits(p: Prop) -> bool {
+    use Prop::*;
+    matches!(
+        p,
+        Color | FontFamily | FontSize | FontWeight | FontStyle | LineHeight | TextAlign | TextDecoration | TextIndent | TextTransform | WhiteSpace | LetterSpacing | WordSpacing | Visibility | Cursor
+            | ListStyleType | ListStyleInside | Quotes | BorderCollapse | BorderSpacing | BorderSpacingDown | CaptionSide | EmptyCells | PointerEvents | Fill | Stroke | StrokeWidth | FillRule
+    )
 }
 
 /// The physical properties a flow-relative one stands for, in a left-to-right horizontal document.
