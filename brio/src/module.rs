@@ -421,7 +421,7 @@ impl Vm {
 
     // The object of a namespace.
 
-    fn namespace_find(&self, o: Gc<Obj>, k: Key) -> Option<(Value, u32)> {
+    pub(crate) fn namespace_find(&self, o: Gc<Obj>, k: Key) -> Option<(Value, u32)> {
         o.namespace()?.names.iter().find(|n| n.0 == k).map(|n| (n.1, n.2))
     }
     pub fn namespace_get(&mut self, o: Gc<Obj>, k: Key) -> Res {
