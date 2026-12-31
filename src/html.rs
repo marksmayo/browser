@@ -130,6 +130,38 @@ pub fn parse_fragment(src: &str, context: &str, ns: Option<&str>) -> (Dom, NodeI
     (p.dom, root)
 }
 
+/// Where the text of a script ends. Inside `<!--`, a `<script` hides the next `</script>`: pages wrote
+/// their scripts in comments, with markup for further scripts in them.
+fn script_end(s: &[u8], from: usize) -> usize {
+    let tag = |at: usize, word: &[u8]| s.len() >= at + word.len() && s[at..at + word.len()].eq_ignore_ascii_case(word) && s.get(at + word.len()).is_none_or(|c| c.is_ascii_whitespace() || *c == b'>' || *c == b'/');
+    // 0: script text; 1: in a comment; 2: in a script in the comment.
+    let (mut i, mut state) = (from, 0);
+    while i < s.len() {
+        if s[i] == b'<' {
+            if state == 0 && s[i..].starts_with(b"<!--") {
+                (state, i) = (1, i + 4);
+                continue;
+            }
+            if s[i..].starts_with(b"</") && tag(i + 2, b"script") {
+                if state != 2 {
+                    return i;
+                }
+                (state, i) = (1, i + 8);
+                continue;
+            }
+            if state == 1 && tag(i + 1, b"script") {
+                (state, i) = (2, i + 7);
+                continue;
+            }
+        } else if state != 0 && s[i..].starts_with(b"-->") {
+            (state, i) = (0, i + 3);
+            continue;
+        }
+        i += 1;
+    }
+    s.len()
+}
+
 struct Parser<'a> {
     s: &'a [u8],
     src: &'a str,
@@ -749,7 +781,7 @@ impl<'a> Parser<'a> {
             _ => {}
         }
 
-        if self.body.is_none() && !apart && HEAD_ONLY.contains(&name) {
+        if self.body.is_none() && !apart && (HEAD_ONLY.contains(&name) || name == "template") {
             let head = self.ensure_head();
             let html = self.ensure_html();
             self.stack.truncate(1);
@@ -773,6 +805,10 @@ impl<'a> Parser<'a> {
             self.ensure_body();
         }
 
+        // The parts of a table mean nothing where there is no table.
+        if TABLE_PARTS.contains(&name) && !apart && !self.stack.iter().any(|&n| matches!(self.dom.tag(n), "table" | "template") || TABLE_PARTS.contains(&self.dom.tag(n))) {
+            return;
+        }
         // A form inside a form is not one.
         if name == "form" && !apart && self.stack.iter().any(|&n| self.dom.tag(n) == "form" && !self.is_foreign(n)) {
             return;
@@ -950,6 +986,7 @@ impl<'a> Parser<'a> {
                 }
             }
         }
+        let end = if name == "script" { script_end(self.s, self.pos) } else { end };
         let mut body = &self.src[self.pos..end];
         if name == "textarea" && body.starts_with('\n') {
             body = &body[1..];
@@ -1374,7 +1411,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "table parts outside a table are made into elements: see the report"]
     fn table_parts_outside_a_table_are_ignored() {
         // HTML, "in body": start tags caption, col, colgroup, frame, head, tbody, td, tfoot, th, thead and tr are ignored.
         assert_eq!(inner("a<col><tr><td>b<caption>c<tbody>d"), "abcd");
@@ -1396,7 +1432,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "a script hidden in a comment ends at the first </script>: see the report"]
     fn scripts_in_comments_may_hold_their_own_end_tag() {
         // HTML, "script data double escaped" state: after "<!--" and "<script", "</script>" does not end
         // the script until the inner one has been closed.
@@ -1404,7 +1439,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "a template before the body is put in the body: see the report"]
     fn a_template_before_the_body_is_in_the_head() {
         // HTML, "in head": a start tag "template" is inserted there, and what follows is still of the head.
         assert_eq!(whole("<template>t</template><title>x</title><p>y"), "<html><head><template>t</template><title>x</title></head><body><p>y</p></body></html>");
