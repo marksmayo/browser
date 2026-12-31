@@ -114,1004 +114,1004 @@
  "browsers": {
   "safari": [
    {
-    "ms": 1099,
+    "ms": 1401,
     "error": null,
     "title": "Google"
-   },
-   {
-    "ms": 422,
-    "error": null,
-    "title": "Google"
-   },
-   {
-    "ms": 116,
-    "error": null,
-    "title": "Google"
-   },
-   {
-    "ms": 113,
-    "error": null,
-    "title": "Google"
-   },
-   {
-    "ms": 45,
-    "error": null,
-    "title": "Google"
-   },
-   {
-    "ms": 45,
-    "error": null,
-    "title": "Google"
-   },
-   {
-    "ms": 52,
-    "error": null,
-    "title": "Google"
-   },
-   {
-    "ms": 41,
-    "error": null,
-    "title": "Google"
-   },
-   {
-    "ms": 45,
-    "error": null,
-    "title": "Google"
-   },
-   {
-    "ms": 28,
-    "error": null,
-    "title": "Google"
-   },
-   {
-    "ms": 99,
-    "error": null,
-    "title": "Google"
-   },
-   {
-    "ms": 23,
-    "error": null,
-    "title": "Google"
-   },
-   {
-    "ms": 78,
-    "error": null,
-    "title": "Google"
-   },
-   {
-    "ms": 30,
-    "error": null,
-    "title": "Google"
-   },
-   {
-    "ms": 60,
-    "error": null,
-    "title": "Google"
-   },
-   {
-    "ms": 56,
-    "error": null,
-    "title": "Google"
-   },
-   {
-    "ms": 38,
-    "error": null,
-    "title": "Google"
-   },
-   {
-    "ms": 106,
-    "error": null,
-    "title": "Google"
-   },
-   {
-    "ms": 66,
-    "error": null,
-    "title": "Google"
-   },
-   {
-    "ms": 35,
-    "error": null,
-    "title": "Google"
-   },
-   {
-    "ms": 30,
-    "error": null,
-    "title": "Google"
-   },
-   {
-    "ms": 20,
-    "error": null,
-    "title": "Google"
-   },
-   {
-    "ms": 28,
-    "error": null,
-    "title": "Google"
-   },
-   {
-    "ms": 29,
-    "error": null,
-    "title": "Google"
-   },
-   {
-    "ms": 39,
-    "error": null,
-    "title": "Google"
-   },
-   {
-    "ms": 17,
-    "error": null,
-    "title": "Google"
-   },
-   {
-    "ms": 22,
-    "error": null,
-    "title": "Google"
-   },
-   {
-    "ms": 25,
-    "error": null,
-    "title": "Google"
-   },
-   {
-    "ms": 22,
-    "error": null,
-    "title": "Google"
-   },
-   {
-    "ms": 19,
-    "error": null,
-    "title": "Google"
-   },
-   {
-    "ms": 15,
-    "error": null,
-    "title": "Google"
-   },
-   {
-    "ms": 20,
-    "error": null,
-    "title": "Google"
-   },
-   {
-    "ms": 20,
-    "error": null,
-    "title": "Google"
-   },
-   {
-    "ms": 14,
-    "error": null,
-    "title": "Google"
-   },
-   {
-    "ms": 16,
-    "error": null,
-    "title": "Google"
-   },
-   {
-    "ms": 14,
-    "error": null,
-    "title": "Google"
-   },
-   {
-    "ms": 14,
-    "error": null,
-    "title": "Google"
-   },
-   {
-    "ms": 17,
-    "error": null,
-    "title": "Google"
-   },
-   {
-    "ms": 19,
-    "error": null,
-    "title": "Google"
-   },
-   {
-    "ms": 29,
-    "error": null,
-    "title": "Google"
-   },
-   {
-    "ms": 16,
-    "error": null,
-    "title": "Google"
-   },
-   {
-    "ms": 18,
-    "error": null,
-    "title": "Google"
-   },
-   {
-    "ms": 14,
-    "error": null,
-    "title": "Google"
-   },
-   {
-    "ms": 11,
-    "error": null,
-    "title": "Google"
-   },
-   {
-    "ms": 19,
-    "error": null,
-    "title": "Google"
-   },
-   {
-    "ms": 19,
-    "error": null,
-    "title": "Google"
-   },
-   {
-    "ms": 15,
-    "error": null,
-    "title": "Google"
-   },
-   {
-    "ms": 18,
-    "error": null,
-    "title": "Google"
-   },
-   {
-    "ms": 16,
-    "error": null,
-    "title": "Google"
-   },
-   {
-    "ms": 23,
-    "error": null,
-    "title": "Google"
-   },
-   {
-    "ms": 24,
-    "error": null,
-    "title": "Google"
-   },
-   {
-    "ms": 22,
-    "error": null,
-    "title": "Google"
-   },
-   {
-    "ms": 25,
-    "error": null,
-    "title": "Google"
-   },
-   {
-    "ms": 18,
-    "error": null,
-    "title": "Google"
-   },
-   {
-    "ms": 15,
-    "error": null,
-    "title": "Google"
-   },
-   {
-    "ms": 16,
-    "error": null,
-    "title": "Google"
-   },
-   {
-    "ms": 41,
-    "error": null,
-    "title": "Google"
-   },
-   {
-    "ms": 30,
-    "error": null,
-    "title": "Google"
-   },
-   {
-    "ms": 20,
-    "error": null,
-    "title": "Google"
-   },
-   {
-    "ms": 29,
-    "error": null,
-    "title": "Google"
-   },
-   {
-    "ms": 12,
-    "error": null,
-    "title": "Google"
-   },
-   {
-    "ms": 33,
-    "error": null,
-    "title": "Google"
-   },
-   {
-    "ms": 17,
-    "error": null,
-    "title": "Google"
-   },
-   {
-    "ms": 13,
-    "error": null,
-    "title": "Google"
-   },
-   {
-    "ms": 16,
-    "error": null,
-    "title": "Google"
-   },
-   {
-    "ms": 22,
-    "error": null,
-    "title": "Google"
-   },
-   {
-    "ms": 19,
-    "error": null,
-    "title": "Google"
-   },
-   {
-    "ms": 11,
-    "error": null,
-    "title": "Google"
-   },
-   {
-    "ms": 13,
-    "error": null,
-    "title": "Google"
-   },
-   {
-    "ms": 22,
-    "error": null,
-    "title": "Google"
-   },
-   {
-    "ms": 15,
-    "error": null,
-    "title": "Google"
-   },
-   {
-    "ms": 14,
-    "error": null,
-    "title": "Google"
-   },
-   {
-    "ms": 15,
-    "error": null,
-    "title": "Google"
-   },
-   {
-    "ms": 13,
-    "error": null,
-    "title": "Google"
-   },
-   {
-    "ms": 18,
-    "error": null,
-    "title": "Google"
-   },
-   {
-    "ms": 16,
-    "error": null,
-    "title": "Google"
-   },
-   {
-    "ms": 19,
-    "error": null,
-    "title": "Google"
-   },
-   {
-    "ms": 16,
-    "error": null,
-    "title": "Google"
-   },
-   {
-    "ms": 23,
-    "error": null,
-    "title": "Google"
-   },
-   {
-    "ms": 27,
-    "error": null,
-    "title": "Google"
-   },
-   {
-    "ms": 23,
-    "error": null,
-    "title": "Google"
-   },
-   {
-    "ms": 44,
-    "error": null,
-    "title": "Google"
-   },
-   {
-    "ms": 21,
-    "error": null,
-    "title": "Google"
-   },
-   {
-    "ms": 16,
-    "error": null,
-    "title": "Google"
-   },
-   {
-    "ms": 26,
-    "error": null,
-    "title": "Google"
-   },
-   {
-    "ms": 14,
-    "error": null,
-    "title": "Google"
-   },
-   {
-    "ms": 15,
-    "error": null,
-    "title": "Google"
-   },
-   {
-    "ms": 21,
-    "error": null,
-    "title": "Google"
-   },
-   {
-    "ms": 13,
-    "error": null,
-    "title": "Google"
-   },
-   {
-    "ms": 21,
-    "error": null,
-    "title": "Google"
-   },
-   {
-    "ms": 21,
-    "error": null,
-    "title": "Google"
-   },
-   {
-    "ms": 15,
-    "error": null,
-    "title": "Google"
-   },
-   {
-    "ms": 23,
-    "error": null,
-    "title": "Google"
-   },
-   {
-    "ms": 19,
-    "error": null,
-    "title": "Google"
-   },
-   {
-    "ms": 13,
-    "error": null,
-    "title": "Google"
-   },
-   {
-    "ms": 14,
-    "error": null,
-    "title": "Google"
-   },
-   {
-    "ms": 16,
-    "error": null,
-    "title": "Google"
-   },
-   {
-    "ms": 14,
-    "error": null,
-    "title": "Google"
-   },
-   {
-    "ms": 13,
-    "error": null,
-    "title": "Google"
-   },
-   {
-    "ms": 18,
-    "error": null,
-    "title": "Google"
-   }
-  ],
-  "opera": [
-   {
-    "ms": 1004,
-    "error": null,
-    "title": "Google"
-   },
-   {
-    "ms": 1819,
-    "error": null,
-    "title": "Facebook - log in or sign up"
-   },
-   {
-    "ms": 1340,
-    "error": null,
-    "title": "YouTube"
-   },
-   {
-    "ms": 763,
-    "error": null,
-    "title": "Apple"
-   },
-   {
-    "ms": 1334,
-    "error": null,
-    "title": "Instagram"
-   },
-   {
-    "ms": 4339,
-    "error": null,
-    "title": "Microsoft – AI, Cloud, Productivity, Computing, Gaming & Apps"
-   },
-   {
-    "ms": 1148,
-    "error": null,
-    "title": "Log In or Sign Up | LinkedIn"
-   },
-   {
-    "ms": 11326,
-    "error": null,
-    "title": "Mail: Почта, Облако, Календарь, Заметки, Покупки — сервисы для работы и жизни"
-   },
-   {
-    "ms": 5543,
-    "error": null,
-    "title": "Amazon.com. Spend less. Smile more."
-   },
-   {
-    "ms": 1667,
-    "error": null,
-    "title": "GitHub · Change is constant. GitHub keeps you ahead. · GitHub · GitHub"
-   },
-   {
-    "ms": 1434,
-    "error": null,
-    "title": "Wikipedia"
-   },
-   {
-    "ms": 2000,
-    "error": null,
-    "title": "Netflix - Watch TV Shows Online, Watch Movies Online"
-   },
-   {
-    "ms": 9549,
-    "error": null,
-    "title": "Дзен — главная новостная информационная платформа, которая помогает миллионам людей узнавать, что происходит в мире."
-   },
-   {
-    "ms": 538,
-    "error": "HTTP 403",
-    "title": "x.com"
-   },
-   {
-    "ms": 2091,
-    "error": null,
-    "title": "Microsoft 365 - Sign into Copilot"
-   },
-   {
-    "ms": 786,
-    "error": null,
-    "title": "Search - Microsoft Bing"
-   },
-   {
-    "ms": 1531,
-    "error": null,
-    "title": "Pinterest"
-   },
-   {
-    "ms": 1692,
-    "error": null,
-    "title": "WhatsApp | Secure and Reliable Free Private Messaging and Calling"
-   },
-   {
-    "ms": 1108,
-    "error": null,
-    "title": "iCloud"
-   },
-   {
-    "ms": 1990,
-    "error": null,
-    "title": "One platform to connect | Zoom"
-   },
-   {
-    "ms": 3320,
-    "error": null,
-    "title": "Explore - Find your favorite videos on TikTok"
-   },
-   {
-    "ms": 940,
-    "error": null,
-    "title": "Blog Tool, Publishing Platform, and CMS | WordPress.org"
-   },
-   {
-    "ms": 1353,
-    "error": null,
-    "title": "Adobe: Creative, marketing and document management solutions"
-   },
-   {
-    "ms": 1200,
-    "error": null,
-    "title": "Yahoo | Mail, Weather, Search, Politics, News, Finance, Sports & Videos"
-   },
-   {
-    "ms": 1783,
-    "error": null,
-    "title": "Opera Web Browser | Faster, Safer, Smarter | Opera"
-   },
-   {
-    "ms": 3363,
-    "error": null,
-    "title": "Spotify - Web Player: Listen to Music, Podcasts, and Audiobooks Online"
-   },
-   {
-    "ms": 3178,
-    "error": null,
-    "title": "Roblox: Play Free Online Games - Sign Up to Play!"
-   },
-   {
-    "ms": 7135,
-    "error": null,
-    "title": "百度一下，你就知道"
-   },
-   {
-    "ms": 2340,
-    "error": null,
-    "title": ""
-   },
-   {
-    "ms": 5965,
-    "error": null,
-    "title": "腾讯网"
-   },
-   {
-    "ms": 1072,
-    "error": "HTTP 403",
-    "title": "Just a moment..."
-   },
-   {
-    "ms": 2309,
-    "error": null,
-    "title": "Mozilla - Internet for people, not profit (US)"
-   },
-   {
-    "ms": 546,
-    "error": "HTTP 403",
-    "title": "Just a moment..."
-   },
-   {
-    "ms": 3665,
-    "error": null,
-    "title": "Intuit®: Outdo your financial goals—all in one place"
-   },
-   {
-    "ms": 3106,
-    "error": null,
-    "title": "Your gateway to the EU, News, Highlights | European Union"
-   },
-   {
-    "ms": 1568,
-    "error": null,
-    "title": "WordPress.com: Everything You Need to Build Your Website"
-   },
-   {
-    "ms": 236,
-    "error": "HTTP 403",
-    "title": ""
-   },
-   {
-    "ms": 4438,
-    "error": null,
-    "title": "Дзен — главная новостная информационная платформа, которая помогает миллионам людей узнавать, что происходит в мире."
-   },
-   {
-    "ms": 758,
-    "error": "HTTP 403",
-    "title": "Just a moment..."
    },
    {
     "ms": 2610,
     "error": null,
+    "title": "Facebook - log in or sign up"
+   },
+   {
+    "ms": 4716,
+    "error": null,
+    "title": "YouTube"
+   },
+   {
+    "ms": 4079,
+    "error": null,
+    "title": "Apple"
+   },
+   {
+    "ms": 1333,
+    "error": null,
+    "title": "Instagram"
+   },
+   {
+    "ms": 2235,
+    "error": null,
+    "title": "Microsoft – AI, Cloud, Productivity, Computing, Gaming & Apps"
+   },
+   {
+    "ms": 1279,
+    "error": null,
+    "title": "LinkedIn: Log In or Sign Up"
+   },
+   {
+    "ms": 20631,
+    "error": null,
+    "title": "Mail: Почта, Облако, Календарь, Заметки, Покупки — сервисы для работы и жизни"
+   },
+   {
+    "ms": 2885,
+    "error": null,
+    "title": "Amazon.com. Spend less. Smile more."
+   },
+   {
+    "ms": 1503,
+    "error": null,
+    "title": "GitHub · Change is constant. GitHub keeps you ahead. · GitHub · GitHub"
+   },
+   {
+    "ms": 1180,
+    "error": null,
+    "title": "Wikipedia"
+   },
+   {
+    "ms": 4260,
+    "error": null,
+    "title": "Netflix - Watch TV Shows Online, Watch Movies Online"
+   },
+   {
+    "ms": 4541,
+    "error": null,
+    "title": "Дзен — главная новостная информационная платформа, которая помогает миллионам людей узнавать, что происходит в мире."
+   },
+   {
+    "ms": 1598,
+    "error": null,
+    "title": "X"
+   },
+   {
+    "ms": 865,
+    "error": null,
+    "title": "X. It’s what’s happening / X"
+   },
+   {
+    "ms": 87,
+    "error": null,
+    "title": "X. It’s what’s happening / X"
+   },
+   {
+    "ms": 24,
+    "error": null,
+    "title": "X. It’s what’s happening / X"
+   },
+   {
+    "ms": 51,
+    "error": null,
+    "title": "X. It’s what’s happening / X"
+   },
+   {
+    "ms": 33,
+    "error": null,
+    "title": "X. It’s what’s happening / X"
+   },
+   {
+    "ms": 36,
+    "error": null,
+    "title": "X. It’s what’s happening / X"
+   },
+   {
+    "ms": 20,
+    "error": null,
+    "title": "X. It’s what’s happening / X"
+   },
+   {
+    "ms": 44,
+    "error": null,
+    "title": "X. It’s what’s happening / X"
+   },
+   {
+    "ms": 41,
+    "error": null,
+    "title": "X. It’s what’s happening / X"
+   },
+   {
+    "ms": 37,
+    "error": null,
+    "title": "X. It’s what’s happening / X"
+   },
+   {
+    "ms": 30,
+    "error": null,
+    "title": "X. It’s what’s happening / X"
+   },
+   {
+    "ms": 50,
+    "error": null,
+    "title": "X. It’s what’s happening / X"
+   },
+   {
+    "ms": 42,
+    "error": null,
+    "title": "X. It’s what’s happening / X"
+   },
+   {
+    "ms": 32,
+    "error": null,
+    "title": "X. It’s what’s happening / X"
+   },
+   {
+    "ms": 23,
+    "error": null,
+    "title": "X. It’s what’s happening / X"
+   },
+   {
+    "ms": 23,
+    "error": null,
+    "title": "X. It’s what’s happening / X"
+   },
+   {
+    "ms": 19,
+    "error": null,
+    "title": "X. It’s what’s happening / X"
+   },
+   {
+    "ms": 51,
+    "error": null,
+    "title": "X. It’s what’s happening / X"
+   },
+   {
+    "ms": 22,
+    "error": null,
+    "title": "X. It’s what’s happening / X"
+   },
+   {
+    "ms": 27,
+    "error": null,
+    "title": "X. It’s what’s happening / X"
+   },
+   {
+    "ms": 27,
+    "error": null,
+    "title": "X. It’s what’s happening / X"
+   },
+   {
+    "ms": 16,
+    "error": null,
+    "title": "X. It’s what’s happening / X"
+   },
+   {
+    "ms": 30,
+    "error": null,
+    "title": "X. It’s what’s happening / X"
+   },
+   {
+    "ms": 25,
+    "error": null,
+    "title": "X. It’s what’s happening / X"
+   },
+   {
+    "ms": 18,
+    "error": null,
+    "title": "X. It’s what’s happening / X"
+   },
+   {
+    "ms": 24,
+    "error": null,
+    "title": "X. It’s what’s happening / X"
+   },
+   {
+    "ms": 28,
+    "error": null,
+    "title": "X. It’s what’s happening / X"
+   },
+   {
+    "ms": 33,
+    "error": null,
+    "title": "X. It’s what’s happening / X"
+   },
+   {
+    "ms": 48,
+    "error": null,
+    "title": "X. It’s what’s happening / X"
+   },
+   {
+    "ms": 28,
+    "error": null,
+    "title": "X. It’s what’s happening / X"
+   },
+   {
+    "ms": 42,
+    "error": null,
+    "title": "X. It’s what’s happening / X"
+   },
+   {
+    "ms": 29,
+    "error": null,
+    "title": "X. It’s what’s happening / X"
+   },
+   {
+    "ms": 21,
+    "error": null,
+    "title": "X. It’s what’s happening / X"
+   },
+   {
+    "ms": 27,
+    "error": null,
+    "title": "X. It’s what’s happening / X"
+   },
+   {
+    "ms": 24,
+    "error": null,
+    "title": "X. It’s what’s happening / X"
+   },
+   {
+    "ms": 50,
+    "error": null,
+    "title": "X. It’s what’s happening / X"
+   },
+   {
+    "ms": 27,
+    "error": null,
+    "title": "X. It’s what’s happening / X"
+   },
+   {
+    "ms": 24,
+    "error": null,
+    "title": "X. It’s what’s happening / X"
+   },
+   {
+    "ms": 24,
+    "error": null,
+    "title": "X. It’s what’s happening / X"
+   },
+   {
+    "ms": 27,
+    "error": null,
+    "title": "X. It’s what’s happening / X"
+   },
+   {
+    "ms": 26,
+    "error": null,
+    "title": "X. It’s what’s happening / X"
+   },
+   {
+    "ms": 31,
+    "error": null,
+    "title": "X. It’s what’s happening / X"
+   },
+   {
+    "ms": 44,
+    "error": null,
+    "title": "X. It’s what’s happening / X"
+   },
+   {
+    "ms": 21,
+    "error": null,
+    "title": "X. It’s what’s happening / X"
+   },
+   {
+    "ms": 49,
+    "error": null,
+    "title": "X. It’s what’s happening / X"
+   },
+   {
+    "ms": 52,
+    "error": null,
+    "title": "X. It’s what’s happening / X"
+   },
+   {
+    "ms": 41,
+    "error": null,
+    "title": "X. It’s what’s happening / X"
+   },
+   {
+    "ms": 31,
+    "error": null,
+    "title": "X. It’s what’s happening / X"
+   },
+   {
+    "ms": 34,
+    "error": null,
+    "title": "X. It’s what’s happening / X"
+   },
+   {
+    "ms": 35,
+    "error": null,
+    "title": "X. It’s what’s happening / X"
+   },
+   {
+    "ms": 58,
+    "error": null,
+    "title": "X. It’s what’s happening / X"
+   },
+   {
+    "ms": 28,
+    "error": null,
+    "title": "X. It’s what’s happening / X"
+   },
+   {
+    "ms": 23,
+    "error": null,
+    "title": "X. It’s what’s happening / X"
+   },
+   {
+    "ms": 32,
+    "error": null,
+    "title": "X. It’s what’s happening / X"
+   },
+   {
+    "ms": 25,
+    "error": null,
+    "title": "X. It’s what’s happening / X"
+   },
+   {
+    "ms": 34,
+    "error": null,
+    "title": "X. It’s what’s happening / X"
+   },
+   {
+    "ms": 16,
+    "error": null,
+    "title": "X. It’s what’s happening / X"
+   },
+   {
+    "ms": 26,
+    "error": null,
+    "title": "X. It’s what’s happening / X"
+   },
+   {
+    "ms": 38,
+    "error": null,
+    "title": "X. It’s what’s happening / X"
+   },
+   {
+    "ms": 23,
+    "error": null,
+    "title": "X. It’s what’s happening / X"
+   },
+   {
+    "ms": 31,
+    "error": null,
+    "title": "X. It’s what’s happening / X"
+   },
+   {
+    "ms": 27,
+    "error": null,
+    "title": "X. It’s what’s happening / X"
+   },
+   {
+    "ms": 46,
+    "error": null,
+    "title": "X. It’s what’s happening / X"
+   },
+   {
+    "ms": 29,
+    "error": null,
+    "title": "X. It’s what’s happening / X"
+   },
+   {
+    "ms": 30,
+    "error": null,
+    "title": "X. It’s what’s happening / X"
+   },
+   {
+    "ms": 23,
+    "error": null,
+    "title": "X. It’s what’s happening / X"
+   },
+   {
+    "ms": 19,
+    "error": null,
+    "title": "X. It’s what’s happening / X"
+   },
+   {
+    "ms": 22,
+    "error": null,
+    "title": "X. It’s what’s happening / X"
+   },
+   {
+    "ms": 27,
+    "error": null,
+    "title": "X. It’s what’s happening / X"
+   },
+   {
+    "ms": 24,
+    "error": null,
+    "title": "X. It’s what’s happening / X"
+   },
+   {
+    "ms": 40,
+    "error": null,
+    "title": "X. It’s what’s happening / X"
+   },
+   {
+    "ms": 27,
+    "error": null,
+    "title": "X. It’s what’s happening / X"
+   },
+   {
+    "ms": 37,
+    "error": null,
+    "title": "X. It’s what’s happening / X"
+   },
+   {
+    "ms": 22,
+    "error": null,
+    "title": "X. It’s what’s happening / X"
+   },
+   {
+    "ms": 43,
+    "error": null,
+    "title": "X. It’s what’s happening / X"
+   },
+   {
+    "ms": 23,
+    "error": null,
+    "title": "X. It’s what’s happening / X"
+   },
+   {
+    "ms": 20,
+    "error": null,
+    "title": "X. It’s what’s happening / X"
+   },
+   {
+    "ms": 19,
+    "error": null,
+    "title": "X. It’s what’s happening / X"
+   },
+   {
+    "ms": 30,
+    "error": null,
+    "title": "X. It’s what’s happening / X"
+   },
+   {
+    "ms": 20,
+    "error": null,
+    "title": "X. It’s what’s happening / X"
+   },
+   {
+    "ms": 27,
+    "error": null,
+    "title": "X. It’s what’s happening / X"
+   },
+   {
+    "ms": 23,
+    "error": null,
+    "title": "X. It’s what’s happening / X"
+   },
+   {
+    "ms": 24,
+    "error": null,
+    "title": "X. It’s what’s happening / X"
+   },
+   {
+    "ms": 20,
+    "error": null,
+    "title": "X. It’s what’s happening / X"
+   },
+   {
+    "ms": 31,
+    "error": null,
+    "title": "X. It’s what’s happening / X"
+   },
+   {
+    "ms": 42,
+    "error": null,
+    "title": "X. It’s what’s happening / X"
+   }
+  ],
+  "opera": [
+   {
+    "ms": 1632,
+    "error": null,
+    "title": "Google"
+   },
+   {
+    "ms": 1710,
+    "error": null,
+    "title": "Facebook - log in or sign up"
+   },
+   {
+    "ms": 2870,
+    "error": null,
+    "title": "YouTube"
+   },
+   {
+    "ms": 1006,
+    "error": null,
+    "title": "Apple"
+   },
+   {
+    "ms": 936,
+    "error": null,
+    "title": "Instagram"
+   },
+   {
+    "ms": 5841,
+    "error": null,
+    "title": "Microsoft – AI, Cloud, Productivity, Computing, Gaming & Apps"
+   },
+   {
+    "ms": 1218,
+    "error": null,
+    "title": "Log In or Sign Up | LinkedIn"
+   },
+   {
+    "ms": 15387,
+    "error": null,
+    "title": "Mail: Почта, Облако, Календарь, Заметки, Покупки — сервисы для работы и жизни"
+   },
+   {
+    "ms": 4004,
+    "error": null,
+    "title": "Amazon.com. Spend less. Smile more."
+   },
+   {
+    "ms": 2244,
+    "error": null,
+    "title": "GitHub · Change is constant. GitHub keeps you ahead. · GitHub · GitHub"
+   },
+   {
+    "ms": 1444,
+    "error": null,
+    "title": "Wikipedia"
+   },
+   {
+    "ms": 4719,
+    "error": null,
+    "title": "Netflix - Watch TV Shows Online, Watch Movies Online"
+   },
+   {
+    "ms": 9265,
+    "error": null,
+    "title": "Дзен — главная новостная информационная платформа, которая помогает миллионам людей узнавать, что происходит в мире."
+   },
+   {
+    "ms": 574,
+    "error": "HTTP 403",
+    "title": "x.com"
+   },
+   {
+    "ms": 2016,
+    "error": null,
+    "title": "Microsoft 365 - Sign into Copilot"
+   },
+   {
+    "ms": 811,
+    "error": null,
+    "title": "Search - Microsoft Bing"
+   },
+   {
+    "ms": 1939,
+    "error": null,
+    "title": "Pinterest"
+   },
+   {
+    "ms": 2314,
+    "error": null,
+    "title": "WhatsApp | Secure and Reliable Free Private Messaging and Calling"
+   },
+   {
+    "ms": 1180,
+    "error": null,
+    "title": "iCloud"
+   },
+   {
+    "ms": 6485,
+    "error": null,
+    "title": "One platform to connect | Zoom"
+   },
+   {
+    "ms": 3437,
+    "error": null,
+    "title": "Explore - Find your favorite videos on TikTok"
+   },
+   {
+    "ms": 1127,
+    "error": null,
+    "title": "Blog Tool, Publishing Platform, and CMS | WordPress.org"
+   },
+   {
+    "ms": 1064,
+    "error": null,
+    "title": "Adobe: Creative, marketing and document management solutions"
+   },
+   {
+    "ms": 39081,
+    "error": null,
+    "title": "Yahoo | Mail, Weather, Search, Politics, News, Finance, Sports & Videos"
+   },
+   {
+    "ms": 2587,
+    "error": null,
+    "title": "Opera Web Browser | Faster, Safer, Smarter | Opera"
+   },
+   {
+    "ms": 4684,
+    "error": null,
+    "title": "Spotify - Web Player: Listen to Music, Podcasts, and Audiobooks Online"
+   },
+   {
+    "ms": 5531,
+    "error": null,
+    "title": "Roblox: Play Free Online Games - Sign Up to Play!"
+   },
+   {
+    "ms": 7656,
+    "error": null,
+    "title": "百度一下，你就知道"
+   },
+   {
+    "ms": 3418,
+    "error": null,
+    "title": ""
+   },
+   {
+    "ms": 10172,
+    "error": null,
+    "title": "腾讯网"
+   },
+   {
+    "ms": 1709,
+    "error": "HTTP 403",
+    "title": "Just a moment..."
+   },
+   {
+    "ms": 1346,
+    "error": null,
+    "title": "Mozilla - Internet for people, not profit (US)"
+   },
+   {
+    "ms": 968,
+    "error": "HTTP 403",
+    "title": "Just a moment..."
+   },
+   {
+    "ms": 4170,
+    "error": null,
+    "title": "Intuit®: Outdo your financial goals—all in one place"
+   },
+   {
+    "ms": 3509,
+    "error": null,
+    "title": "Your gateway to the EU, News, Highlights | European Union"
+   },
+   {
+    "ms": 1822,
+    "error": null,
+    "title": "WordPress.com: Everything You Need to Build Your Website"
+   },
+   {
+    "ms": 713,
+    "error": "HTTP 403",
+    "title": ""
+   },
+   {
+    "ms": 5252,
+    "error": null,
+    "title": "Дзен — главная новостная информационная платформа, которая помогает миллионам людей узнавать, что происходит в мире."
+   },
+   {
+    "ms": 1050,
+    "error": "HTTP 403",
+    "title": "Just a moment..."
+   },
+   {
+    "ms": 2508,
+    "error": null,
     "title": "Samsung US | Mobile | TV | Home Electronics | Home Appliances | Samsung US"
    },
    {
-    "ms": 20165,
+    "ms": 20001,
     "error": "blank page",
     "title": "MSN | Personalized News, Top Headlines, Live Updates and more"
    },
    {
-    "ms": 449,
+    "ms": 381,
     "error": "HTTP 403",
     "title": "Access Denied"
    },
    {
-    "ms": 355,
+    "ms": 471,
     "error": "HTTP 403",
     "title": "ERROR: The request could not be satisfied"
    },
    {
-    "ms": 4342,
+    "ms": 4019,
     "error": null,
     "title": "Dropbox: Secure cloud storage, file sharing, and more"
    },
    {
-    "ms": 911,
+    "ms": 1098,
     "error": null,
     "title": "Welcome to The Apache Software Foundation | Apache Software Foundation"
    },
    {
-    "ms": 492,
+    "ms": 778,
     "error": null,
     "title": "Shopify: The All-in-One Commerce Platform for Businesses - Shopify"
    },
    {
-    "ms": 20053,
+    "ms": 20019,
     "error": "blank page",
     "title": "Internet Archive: Digital Library of Free & Borrowable Texts, Movies, Music & Wayback Machine"
    },
    {
-    "ms": 60104,
-    "error": "timed out",
-    "title": ""
+    "ms": 1472,
+    "error": null,
+    "title": "Tumblr"
    },
    {
-    "ms": 4972,
+    "ms": 5294,
     "error": null,
     "title": "Breaking News, Latest News and Videos | CNN"
    },
    {
-    "ms": 1511,
+    "ms": 2150,
     "error": null,
     "title": "Telegram Messenger"
    },
    {
-    "ms": 6474,
+    "ms": 7663,
     "error": null,
     "title": "VK | Welcome!"
    },
    {
-    "ms": 15359,
+    "ms": 51132,
     "error": null,
     "title": "The enterprise Linux for open source innovation | Ubuntu"
    },
    {
-    "ms": 673,
+    "ms": 702,
     "error": null,
     "title": "Building tools for shared knowledge - Creative Commons"
    },
    {
-    "ms": 581,
+    "ms": 533,
     "error": "HTTP 403",
     "title": "nytimes.com"
    },
    {
-    "ms": 923,
+    "ms": 966,
     "error": null,
     "title": "Snapchat - Say It In A Snap"
    },
    {
-    "ms": 431,
+    "ms": 395,
     "error": null,
     "title": "W3C"
    },
    {
-    "ms": 536,
+    "ms": 484,
     "error": "HTTP 403",
     "title": "Access Denied"
    },
    {
-    "ms": 1260,
+    "ms": 906,
     "error": "HTTP 403",
     "title": "paypal.com"
    },
    {
-    "ms": 2541,
+    "ms": 2306,
     "error": null,
     "title": "Discord - Group Chat That’s All Fun & Games"
    },
    {
-    "ms": 1167,
+    "ms": 811,
     "error": null,
     "title": "Flickr | The best place to be a photographer online."
    },
    {
-    "ms": 60085,
-    "error": "timed out",
-    "title": ""
+    "ms": 774,
+    "error": null,
+    "title": "Latest news, sport and opinion from the Guardian"
    },
    {
-    "ms": 796,
+    "ms": 902,
     "error": null,
     "title": "Stream and listen to music online for free with SoundCloud"
    },
    {
-    "ms": 761,
+    "ms": 559,
     "error": "HTTP 403",
     "title": "Error Page | eBay"
    },
    {
-    "ms": 191,
+    "ms": 319,
     "error": "HTTP 403",
     "title": "Attention Required! | Cloudflare"
    },
    {
-    "ms": 1405,
+    "ms": 1432,
     "error": null,
     "title": "Roku – Streaming devices, smart TVs, smart home & audio products"
    },
    {
-    "ms": 5964,
+    "ms": 7032,
     "error": null,
     "title": "Kaspersky Cyber Security Solutions for Home and Business | Kaspersky"
    },
    {
-    "ms": 564,
+    "ms": 577,
     "error": null,
     "title": "Home \\ Anthropic"
    },
    {
-    "ms": 903,
+    "ms": 960,
     "error": null,
     "title": "National Institute of Standards and Technology"
    },
    {
-    "ms": 250,
+    "ms": 245,
     "error": "HTTP 403",
     "title": "ScienceDirect"
    },
    {
-    "ms": 715,
+    "ms": 738,
     "error": "HTTP 403",
     "title": "Technical Difficulties"
    },
    {
-    "ms": 1111,
+    "ms": 1513,
     "error": null,
     "title": "National and Local Weather Radar, Daily Forecast, Hurricane and information from The Weather Channel and weather.com"
    },
    {
-    "ms": 444,
+    "ms": 307,
     "error": "HTTP 403",
     "title": "Access Denied"
    },
    {
-    "ms": 600,
+    "ms": 527,
     "error": null,
     "title": "Stripe | Financial Infrastructure to Grow Your Revenue"
    },
    {
-    "ms": 1181,
+    "ms": 3017,
     "error": null,
     "title": "BBC Home | Breaking News, World News, US News, Sports, Business, Innovation, Climate, Culture, Travel, Video & Audio"
    },
    {
-    "ms": 1366,
+    "ms": 1292,
     "error": null,
     "title": "MIT - Massachusetts Institute of Technology"
    },
    {
-    "ms": 1170,
+    "ms": 842,
     "error": "HTTP 403",
     "title": "Access Denied"
    },
    {
-    "ms": 632,
+    "ms": 480,
     "error": "HTTP 403",
     "title": "forbes.com"
    },
    {
-    "ms": 974,
+    "ms": 1141,
     "error": null,
     "title": "Twitch"
    },
    {
-    "ms": 1606,
+    "ms": 3692,
     "error": null,
     "title": "AI Infrastructure, Secure Networking, and Software Solutions - Cisco"
    },
    {
-    "ms": 304,
+    "ms": 322,
     "error": "HTTP 403",
     "title": "Attention Required! | Cloudflare"
    },
    {
-    "ms": 191,
+    "ms": 155,
     "error": "HTTP 403",
     "title": "ResearchGate - Temporarily Unavailable"
    },
    {
-    "ms": 540,
+    "ms": 653,
     "error": "HTTP 403",
     "title": "Just a moment..."
    },
    {
-    "ms": 1639,
+    "ms": 1830,
     "error": null,
     "title": "World Health Organization (WHO)"
    },
    {
-    "ms": 674,
+    "ms": 755,
     "error": null,
     "title": "The browser that puts you first | Brave"
    },
    {
-    "ms": 1406,
+    "ms": 1920,
     "error": "HTTP 405",
     "title": "Let's confirm you are human"
    },
    {
-    "ms": 433,
+    "ms": 905,
     "error": "HTTP 403",
     "title": "Access Denied"
    },
    {
-    "ms": 4977,
+    "ms": 5421,
     "error": null,
     "title": "AI-Powered Customer Service Platform | Zendesk"
    },
    {
-    "ms": 2592,
+    "ms": 2573,
     "error": null,
     "title": "Nature"
    },
    {
-    "ms": 4812,
+    "ms": 4510,
     "error": null,
     "title": "IBM"
    },
    {
-    "ms": 1925,
+    "ms": 1608,
     "error": "HTTP 403",
     "title": "Just a moment..."
    },
    {
-    "ms": 2017,
+    "ms": 2307,
     "error": "HTTP 403",
     "title": "It seems there is no connection"
    },
    {
-    "ms": 1341,
+    "ms": 1179,
     "error": null,
     "title": "Welcome to Steam"
    },
    {
-    "ms": 17867,
+    "ms": 14606,
     "error": null,
     "title": "Slack | AI Work Platform & Productivity Tools"
    },
    {
-    "ms": 2742,
+    "ms": 2005,
     "error": null,
     "title": "Laptop Computers, Desktops, Printers, Ink & Toner | HP® Official Site"
    },
    {
-    "ms": 769,
+    "ms": 461,
     "error": "HTTP 401",
     "title": "reuters.com"
    },
    {
-    "ms": 60163,
+    "ms": 60152,
     "error": "timed out",
     "title": ""
    },
    {
-    "ms": 2512,
+    "ms": 3036,
     "error": null,
     "title": "Booking.com | Official site | The best hotels, flights, car rentals & accommodations"
    },
    {
-    "ms": 1891,
+    "ms": 2067,
     "error": "HTTP 503",
     "title": "Page Unavailable | Springer Nature Link"
    },
    {
-    "ms": 1000,
+    "ms": 953,
     "error": "HTTP 401",
     "title": "wsj.com"
    },
    {
-    "ms": 1853,
+    "ms": 1775,
     "error": null,
     "title": "HubSpot | Software & Tools for your Business - Homepage"
    }
