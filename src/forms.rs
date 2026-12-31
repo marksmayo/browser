@@ -215,6 +215,12 @@ pub fn options(dom: &Dom, select: NodeId) -> Vec<NodeId> {
     dom.descendants(select).into_iter().filter(|&o| dom.tag(o) == "option").collect()
 }
 
+/// What an option is called.
+pub fn label(dom: &Dom, option: NodeId) -> String {
+    let own = dom.element(option).and_then(|e| e.attr("label")).filter(|l| !l.is_empty());
+    own.map(str::to_string).unwrap_or_else(|| dom.text_content(option).split_whitespace().collect::<Vec<_>>().join(" "))
+}
+
 /// The first selected option of a `<select>`.
 pub fn chosen(dom: &Dom, select: NodeId) -> Option<NodeId> {
     let options = options(dom, select);

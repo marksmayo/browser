@@ -25,11 +25,11 @@ Chrome in every page.
 |---|---:|---:|---:|---:|---:|---:|
 | 1. Targets | 2 | 2 | 0 | 0 | 0 | 1 |
 | 2. Extensions | 11 | 1 | 5 | 5 | 0 | 18 |
-| 3. Engine | 65 | 8 | 25 | 21 | 11 | 169.5 |
+| 3. Engine | 64 | 7 | 25 | 21 | 11 | 169 |
 | 4. Browser features | 25 | 4 | 9 | 8 | 4 | 63 |
 | 5. Benchmarks | 6 | 3 | 3 | 0 | 0 | 4.5 |
 | 6. Housekeeping | 4 | 1 | 3 | 0 | 0 | 3.5 |
-| **All** | **113** | **19** | **45** | **34** | **15** | **259.5** |
+| **All** | **112** | **18** | **45** | **34** | **15** | **259** |
 
 **Sizes** are working time for one coding agent, with its tests, builds and fixes:
 
@@ -185,11 +185,10 @@ Done:
 | 3.32 | Animations: custom properties, `@starting-style`, `animation-composition`, `getAnimations()` for CSS animations, `getComputedStyle` part way through | M |
 | 3.33 | Scroll-driven animations | M |
 | 3.34 | Columns: a box cut in two has its border and background in both, `column-fill`, `widows` and `orphans`, deeper spanning boxes | M |
-| 3.35 | `overflow: scroll` with real scrolling boxes | L |
+| 3.35 | `overflow: scroll` with real scrolling boxes, lists with several rows (`<select multiple>`, `size`) among them; `overflow: hidden` on the page holds the window still | L |
 | 3.36 | Conditions on `@import`, and fonts and keyframes inside `@media`, that follow the window | S |
 | 3.37 | Print styles and the layout of pages | L |
 | 3.66 | `writing-mode`: text and boxes from top to bottom, flex containers among them | XL |
-| 3.67 | An absolutely placed block after text stands below it, not beside; `overflow` on `body` goes to the window | S |
 
 ### Text
 
@@ -199,7 +198,8 @@ drag, two presses for a word, three for a paragraph, Shift to pick up to a press
 copying it with `Ctrl+C`. Colour fonts (COLR 0 and 1, CBDT and `sbix`: `src/colour.rs`) in pages, drawings and on
 canvases, with an emoji of several characters as one for the caret and for deleting; the features of fonts
 (`font-feature-settings`, `font-variant-*`, `font-kerning`: `src/look.rs`, `src/shape.rs`), kerning and common
-ligatures among them; `font-display`, `FontFace` and `document.fonts`.
+ligatures among them; `font-display`, `FontFace` and `document.fonts`. Lines end within words as in
+Chrome (`src/breaks.rs`): `word-break`, `overflow-wrap`, `<wbr>`, soft hyphens, Chinese, Japanese and Korean.
 
 | # | Task | Size |
 |---|---|:---:|

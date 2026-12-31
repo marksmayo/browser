@@ -1035,7 +1035,7 @@ impl Page {
             match e.tag.as_str() {
                 "optgroup" => items.push((e.attr("label").unwrap_or("").to_string(), None, false)),
                 "option" if e.attr("hidden").is_none() => {
-                    let text = e.attr("label").map(str::to_string).unwrap_or_else(|| self.dom.text_content(n).split_whitespace().collect::<Vec<_>>().join(" "));
+                    let text = crate::forms::label(&self.dom, n);
                     items.push((if group.is_some() { format!("    {text}") } else { text }, Some(n), !off));
                 }
                 _ => {}

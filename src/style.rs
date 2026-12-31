@@ -194,6 +194,8 @@ pub struct Style {
     pub height_fit: bool,
     /// `appearance: none`: a form control is a plain box.
     pub bare: bool,
+    /// It would stand in a line of text, were it not out of the flow.
+    pub in_line: bool,
     /// What the flexible boxes of 2009 say of this one.
     pub old: OldBox,
     /// The most lines of text the box shows; the last one then ends in an ellipsis.
@@ -330,6 +332,7 @@ impl Style {
             old: OldBox::default(),
             height_fit: false,
             bare: false,
+            in_line: false,
             aspect_ratio: 0.0,
             object_fit: ObjectFit::Fill,
             fx: NO_EFFECTS.with(|e| e.clone()),
@@ -1375,6 +1378,7 @@ q::before { content: open-quote }
 q::after { content: close-quote }
 input, textarea, select { border: 2px inset #767676; background-color: white; padding: 1px 2px }
 button, select { white-space: normal }
+select { border: 1px solid #767676; padding: 0 }
 button, select, input[type=submit], input[type=button], input[type=reset], input[type=checkbox], input[type=radio], input[type=color] { box-sizing: border-box }
 input[type=hidden] { display: none }
 input[type=checkbox], input[type=radio] { border: 0; padding: 0; margin: 3px 3px 0 5px; background-color: transparent }
@@ -1987,6 +1991,7 @@ fn finish(st: &mut Style, is_root: bool) {
         st.float = Float::None;
     }
     if st.is_abs() || st.float != Float::None || is_root {
+        st.in_line = matches!(st.display, Display::Inline | Display::InlineBlock | Display::InlineTable | Display::InlineFlex | Display::InlineGrid);
         st.display = blockify(st.display);
     }
 }

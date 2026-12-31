@@ -144,7 +144,7 @@ pub enum Replaced {
 }
 
 /// How much of a closed list its arrow takes up.
-pub const ARROW: f32 = 18.0;
+pub const ARROW: f32 = 16.0;
 
 #[derive(Clone)]
 pub enum Kind {
@@ -1028,6 +1028,16 @@ impl<'a> Builder<'a> {
         })
     }
 
+    /// Is `overflow` on this element about the window? That of the root is, and that of the body if the root has none.
+    fn windowed(&self, node: NodeId) -> bool {
+        let dom = self.dom;
+        let Some(up) = dom.nodes[node].parent else { return false };
+        if dom.tag(node) == "html" {
+            return dom.element(up).is_none();
+        }
+        dom.tag(up) == "html" && dom.nodes[up].parent.is_some_and(|p| dom.element(p).is_none()) && self.styles.styles[up].as_ref().is_some_and(|s| s.overflow == Overflow::Visible)
+    }
+
     /// What a control's own line of text inherits: it stays one line.
     fn with_white(&self, st: &Style) -> Style {
         let mut s = Style::inherit(st);
@@ -1175,7 +1185,12 @@ impl<'a> Builder<'a> {
                     Some(crate::html::SVG_NS) if e.tag == "svg" => "svg",
                     Some(_) => "",
                 };
-                let st = if matches!(tag, "input" | "button" | "select" | "textarea") { self.dressed(&st) } else { st };
+                let st = match tag {
+                    "input" | "button" | "textarea" => self.dressed(&st),
+                    // What the page does not hold, the window scrolls to: these do not cut it off.
+                    "html" | "body" if st.overflow != Overflow::Visible && self.windowed(node) => self.with_style(&st, |s| s.overflow = Overflow::Visible),
+                    _ => st,
+                };
                 let mut b = match tag {
                     "br" => return vec![LBox::new(st, Some(node), Kind::Br)],
                     "wbr" => return vec![LBox::new(st, Some(node), Kind::Text(BREAK.to_string()))],
@@ -1307,11 +1322,40 @@ impl<'a> Builder<'a> {
                     }
                     "select" => {
                         let chosen = crate::forms::chosen(dom, node);
-                        let label = chosen.map(|o| dom.text_content(o)).unwrap_or_default();
-                        // Room at the end for the arrow.
-                        let roomy = if st.bare { st.clone() } else { self.with_style(&st, |s| if let Size::Px(p) = s.padding[1] { s.padding[1] = Size::Px(p + ARROW) }) };
+                        let label = chosen.map(|o| crate::forms::label(dom, o)).unwrap_or_default();
+                        let mut inner = self.with_white(&st);
+                        inner.line_height = LineH::Normal;
+                        let inner = Rc::new(inner);
+                        // As wide as the widest of what may be chosen.
+                        let mut fonts = self.fonts.borrow_mut();
+                        let font = fonts.resolve_as(&inner.font_family, inner.font_weight, inner.italic, &inner.look, false);
+                        let mut wide = 0.0f32;
+                        for o in crate::forms::options(dom, node) {
+                            let mut text = transform(crate::forms::label(dom, o).trim(), st.text_transform).to_string();
+                            if dom.nodes[o].parent.is_some_and(|p| dom.tag(p) == "optgroup") {
+                                text.insert_str(0, "    ");
+                            }
+                            wide = wide.max(fonts.widths(font, st.font_size, st.letter_spacing, &text).iter().sum::<f32>());
+                        }
+                        drop(fonts);
+                        let roomy = self.with_style(&st, |s| {
+                            s.line_height = LineH::Normal;
+                            if !st.bare {
+                                // Room at the end for the arrow.
+                                let (start, end) = if s.rtl { (1, 3) } else { (3, 1) };
+                                for (side, more) in [(start, 4.0), (end, ARROW), (0, 1.0), (2, 1.0)] {
+                                    if let Size::Px(p) = s.padding[side] {
+                                        s.padding[side] = Size::Px(p + more);
+                                    }
+                                }
+                            }
+                            if s.width.is_auto() {
+                                let edge = if s.border_box { s.bw(1) + s.bw(3) + s.padding[1].or0(0.0) + s.padding[3].or0(0.0) } else { 0.0 };
+                                s.width = Size::Px(wide.ceil() + edge);
+                            }
+                        });
                         let mut b = LBox::new(roomy, Some(node), Kind::Block);
-                        let inner = Rc::new(self.with_white(&st));
+                        b.own_size = (st.width.is_auto(), false);
                         b.children.push(self.text_box(&inner, Some(node), if label.trim().is_empty() { "\u{A0}" } else { label.trim() }));
                         b.middle = true;
                         b.arrow = !st.bare;
@@ -2063,6 +2107,10 @@ struct Ifc {
     align: TextAlign,
     deferred: Vec<LBox>,
     oof: Vec<LBox>,
+    /// Which of these are placed by the line under way, and how far along it.
+    /// Whether there was something on it before them is told too.
+    hang: Vec<(usize, f32, bool)>,
+    rtl: bool,
     cb_h: Option<f32>,
     shift: f32,
     /// The last two characters on the line, if it may not end after them for another reason.
@@ -2071,6 +2119,15 @@ struct Ifc {
 }
 
 impl Ifc {
+    /// How far the line is moved by the alignment of its text.
+    fn off(&self) -> f32 {
+        let free = (self.right - self.left - self.x).max(0.0);
+        match self.align {
+            TextAlign::Right => free,
+            TextAlign::Center => free / 2.0,
+            _ => 0.0,
+        }
+    }
     /// May the line end before this character?
     fn ends_before(&self, c: char, wrap: bool, how: WordBreak) -> bool {
         wrap && self.last.is_none_or(|a| crate::breaks::between(self.older, a, c, how))
@@ -2394,7 +2451,8 @@ impl<'a> Lay<'a> {
             return self.grid_intrinsic(b);
         }
         if b.inline_content() {
-            let mut s = Intr::default();
+            let indent = b.style.text_indent.or0(0.0);
+            let mut s = Intr { line: indent, word: indent, ..Intr::default() };
             self.inline_intrinsic(&b.children, &mut s, wraps(b.style.white_space));
             s.end_line();
             return (s.min, s.max);
@@ -2696,7 +2754,21 @@ impl<'a> Lay<'a> {
         for c in &mut children {
             if c.style.is_abs() {
                 // It starts at the right where the text does.
-                c.static_pos = (if st.rtl { cx + cw } else { cx }, y + sum(pending));
+                let along = if c.style.in_line {
+                    let indent = st.text_indent.or0(cw);
+                    match st.text_align {
+                        TextAlign::Right => (cw - indent).max(0.0) + indent,
+                        TextAlign::End if !st.rtl => (cw - indent).max(0.0) + indent,
+                        TextAlign::Center => (cw - indent).max(0.0) / 2.0 + indent,
+                        _ if st.rtl => cw - indent,
+                        _ => indent,
+                    }
+                } else if st.rtl {
+                    cw
+                } else {
+                    0.0
+                };
+                c.static_pos = (cx + along, y + sum(pending));
                 c.anchor.part[0] = if st.rtl { 1.0 } else { 0.0 };
                 continue;
             }
@@ -2870,6 +2942,7 @@ impl<'a> Lay<'a> {
         ifc.trail_w = 0.0;
         ifc.last_space = true;
         if !ifc.has_content && !forced {
+            self.hang(ifc, 0.0);
             return;
         }
         // Emit pieces for inline boxes still open at the end of this line.
@@ -2920,12 +2993,8 @@ impl<'a> Lay<'a> {
             }
         }
         let baseline = ifc.y + asc;
-        let avail = ifc.right - ifc.left;
-        let off = match ifc.align {
-            TextAlign::Right => (avail - ifc.x).max(0.0),
-            TextAlign::Center => ((avail - ifc.x) / 2.0).max(0.0),
-            _ => 0.0,
-        };
+        self.hang(ifc, h);
+        let off = ifc.off();
         for f in &mut frags {
             f.x += ifc.left + off;
             let base = match f.valign {
@@ -2962,6 +3031,21 @@ impl<'a> Lay<'a> {
             ifc.oof.push(c);
         }
         self.new_band(ifc, fl);
+    }
+
+    /// Boxes out of the flow start where they would have stood: in the line, or below it. `h` is its height.
+    fn hang(&self, ifc: &mut Ifc, h: f32) {
+        let start = ifc.left + ifc.off();
+        for (i, x, after) in std::mem::take(&mut ifc.hang) {
+            let c = &mut ifc.oof[i];
+            let x = x.min(ifc.x);
+            c.static_pos = match (c.style.in_line, ifc.rtl) {
+                (true, false) => (start + x, ifc.y),
+                (true, true) => (start + ifc.x - x, ifc.y),
+                (false, rtl) => (if rtl { ifc.bx + ifc.bw } else { ifc.bx }, if after { ifc.y + h } else { ifc.y }),
+            };
+            c.anchor.part[0] = if ifc.rtl { 1.0 } else { 0.0 };
+        }
     }
 
     /// The hyphen that may show at the end of the line does not, as the line does not end there.
@@ -3141,6 +3225,8 @@ impl<'a> Lay<'a> {
             },
             deferred: Vec::new(),
             oof: Vec::new(),
+            hang: Vec::new(),
+            rtl: st.rtl,
             cb_h: spec_h,
             shift: 0.0,
             last: None,
@@ -3422,8 +3508,8 @@ impl<'a> Lay<'a> {
                         self.new_band(&mut ifc, fl);
                     }
                 }
-                Item::Abs(mut c) => {
-                    c.static_pos = (ifc.left + ifc.x, ifc.y);
+                Item::Abs(c) => {
+                    ifc.hang.push((ifc.oof.len(), ifc.x, ifc.has_content));
                     ifc.oof.push(c);
                 }
             }

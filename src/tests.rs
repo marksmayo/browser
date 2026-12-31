@@ -1669,6 +1669,54 @@ fn lines_end_within_words_as_in_other_browsers() {
     }
 }
 
+/// Letters are 10 wide and lines 20 high here.
+#[test]
+fn boxes_out_of_the_flow_start_where_they_would_have_stood() {
+    let at = |style: &str, html: &str| {
+        let page = load(&format!("<style>@font-face {{ font-family: even; src: url({}) }} body {{ margin: 0 }} main {{ display: block; position: relative; width: 100px; font: 20px/20px even; {style} }} i {{ font-style: normal; position: absolute }}</style><main>{html}</main>", crate::fontkit::even()));
+        let b = find(page.root.as_ref().unwrap(), &page.dom, "x").unwrap();
+        (b.x, b.y, b.w)
+    };
+    // As in Chrome. What would have been a block is below the line, unless nothing is before it.
+    for (style, html, want) in [
+        ("", "aa<i id=x>x</i>", (20.0, 0.0, 10.0)),
+        ("", "aa<i id=x style='display: block'>x</i>", (0.0, 20.0, 10.0)),
+        ("", "aa<i id=x style='display: block'>x</i>bb", (0.0, 20.0, 10.0)),
+        ("", "<i id=x style='display: block'>x</i>aa", (0.0, 0.0, 10.0)),
+        ("text-align: right", "aa bb<i id=x>x</i>", (100.0, 0.0, 10.0)),
+        ("text-align: right", "aa<i id=x>x</i> bb", (70.0, 0.0, 10.0)),
+        ("text-align: center", "aa bb<i id=x>x</i> <br>cc", (75.0, 0.0, 10.0)),
+        ("text-align: center", "<i id=x>x</i>", (50.0, 0.0, 10.0)),
+        ("text-align: right", "<i id=x>x</i>", (100.0, 0.0, 10.0)),
+        ("direction: rtl", "aa<i id=x>x</i>", (70.0, 0.0, 10.0)),
+        ("text-indent: 10px", "<i id=x>x</i>", (10.0, 0.0, 20.0)),
+    ] {
+        let (x, y, w) = at(style, html);
+        // Its text is indented too, which is in its width.
+        assert_eq!((x, y, w), want, "{style} {html}");
+    }
+}
+
+#[test]
+fn overflow_on_the_body_is_about_the_window() {
+    for (css, cut) in [("body { overflow: hidden }", false), ("html { overflow: hidden }", false), ("html, body { overflow: hidden }", true)] {
+        let page = load(&format!("<style>html, body {{ height: 10px }} {css}</style><body id=b><p>text"));
+        let b = find(page.root.as_ref().unwrap(), &page.dom, "b").unwrap();
+        assert_eq!(b.style.overflow != css::Overflow::Visible, cut, "{css}");
+    }
+}
+
+/// A closed list is as wide as the widest of what is in it, with room for its arrow.
+#[test]
+fn a_list_has_room_for_each_of_its_options() {
+    let page = load(&format!("<style>@font-face {{ font-family: even; src: url({}) }} select {{ font: 20px/60px even }}</style><select id=a><option>i<option>four</select><select id=b><option label=label>i</select><select id=c style='appearance: none'><option>i</select><select id=d style='width: 50px'><option>four</select><select id=e><optgroup label=group><option>i</optgroup></select>", crate::fontkit::even()));
+    let wide = |id| {
+        let b = find(page.root.as_ref().unwrap(), &page.dom, id).unwrap();
+        (b.w + b.p[1] + b.p[3] + b.b[1] + b.b[3], b.h)
+    };
+    assert_eq!(["a", "b", "c", "d", "e"].map(wide), [(62.0, 20.0), (72.0, 20.0), (12.0, 20.0), (50.0, 20.0), (72.0, 20.0)]);
+}
+
 /// A word that is broken over two lines is still one word to who looks for it, or copies it.
 #[test]
 fn a_word_on_two_lines_is_one() {
