@@ -226,6 +226,15 @@ fn needs_simplify(toks: &[Tok]) -> bool {
 /// Replace math functions that come to a plain number, pixel length or percentage by that
 /// token, so every property parser accepts them; `env()` becomes its fallback.
 pub fn simplify(toks: &[Tok]) -> Option<Vec<Tok>> {
+    simplify_with(toks, false)
+}
+
+/// The same, with what comes to less than nothing made nothing: for properties that take no negative values.
+pub fn simplify_clamped(toks: &[Tok]) -> Option<Vec<Tok>> {
+    simplify_with(toks, true)
+}
+
+fn simplify_with(toks: &[Tok], clamp: bool) -> Option<Vec<Tok>> {
     if !needs_simplify(toks) {
         return None;
     }
@@ -233,13 +242,14 @@ pub fn simplify(toks: &[Tok]) -> Option<Vec<Tok>> {
     for t in toks {
         match t {
             Tok::Function(name, args) if is_math(name) => match math(name, args) {
+                Some(c) if clamp && c.parts().iter().all(|v| *v <= 0.0) && c.parts().iter().any(|v| *v < 0.0) => out.push(if c.is_num() { Tok::Num(0.0, true) } else { Tok::Dim(0.0, "px".into()) }),
                 Some(c) if c.is_num() => out.push(Tok::Num(c.num, c.num.fract() == 0.0)),
                 Some(c) if c == (Calc { px: c.px, ..Calc::default() }) => out.push(Tok::Dim(c.px, "px".into())),
                 Some(c) if c == (Calc { pct: c.pct, ..Calc::default() }) => out.push(Tok::Pct(c.pct)),
                 _ => out.push(t.clone()),
             },
             Tok::Function(name, args) if name == "env" => match args.iter().position(|t| matches!(t, Tok::Comma)) {
-                Some(comma) => out.extend(simplify(&args[comma + 1..]).unwrap_or_else(|| args[comma + 1..].to_vec())),
+                Some(comma) => out.extend(simplify_with(&args[comma + 1..], clamp).unwrap_or_else(|| args[comma + 1..].to_vec())),
                 None => out.push(Tok::Dim(0.0, "px".into())),
             },
             Tok::Function(name, args) => out.push(Tok::Function(name.clone(), simplify(args).unwrap_or_else(|| args.clone()))),
@@ -496,6 +506,84 @@ fn color_mix(args: &[Tok]) -> Option<Color> {
     }
 }
 
+// ───────────────────────────── shorthands taken apart ─────────────────────────────
+
+/// The longhands a shorthand declaration sets, each with its value as text (CSSOM, 6.7.2), for
+/// the shorthands whose parts can be told apart as written. `None` for any other property, and
+/// for a value the property does not take.
+pub fn expand_shorthand(name: &str, value: &[Tok]) -> Option<Vec<(&'static str, String)>> {
+    const SIDES: [&str; 4] = ["top", "right", "bottom", "left"];
+    let parts: Vec<&'static str> = match name {
+        "margin" => vec!["margin-top", "margin-right", "margin-bottom", "margin-left"],
+        "padding" => vec!["padding-top", "padding-right", "padding-bottom", "padding-left"],
+        "inset" => SIDES.to_vec(),
+        "border-width" => vec!["border-top-width", "border-right-width", "border-bottom-width", "border-left-width"],
+        "border-style" => vec!["border-top-style", "border-right-style", "border-bottom-style", "border-left-style"],
+        "border-color" => vec!["border-top-color", "border-right-color", "border-bottom-color", "border-left-color"],
+        "gap" => vec!["row-gap", "column-gap"],
+        "flex" => vec!["flex-grow", "flex-shrink", "flex-basis"],
+        "flex-flow" => vec!["flex-direction", "flex-wrap"],
+        "grid-row" => vec!["grid-row-start", "grid-row-end"],
+        "grid-column" => vec!["grid-column-start", "grid-column-end"],
+        "grid-area" => vec!["grid-row-start", "grid-column-start", "grid-row-end", "grid-column-end"],
+        _ => return None,
+    };
+    if !parse_declaration(name, value, &mut Vec::new()) {
+        return None;
+    }
+    let simplified = simplify(value);
+    let v: Vec<&Tok> = simplified.as_deref().unwrap_or(value).iter().filter(|t| !matches!(t, Tok::Ws)).collect();
+    // Keywords are written small; other tokens as they came.
+    let text = |t: &Tok| match t {
+        Tok::Ident(k) => k.to_ascii_lowercase(),
+        other => crate::computed::text(std::slice::from_ref(other)),
+    };
+    let texts: Vec<String> = match (name, v.as_slice()) {
+        (_, [Tok::Ident(k)]) if matches!(k.to_ascii_lowercase().as_str(), "inherit" | "initial" | "unset" | "revert" | "revert-layer") => vec![k.to_ascii_lowercase(); parts.len()],
+        ("flex", [Tok::Ident(k)]) if k.eq_ignore_ascii_case("none") => vec!["0".into(), "0".into(), "auto".into()],
+        ("flex", _) => {
+            // Flexbox 1, 7.1: a number alone makes the basis nothing, a basis alone makes the numbers one.
+            let (mut grow, mut shrink, mut basis) = (None, None, None);
+            for t in &v {
+                match t {
+                    Tok::Num(..) if grow.is_none() => grow = Some(text(t)),
+                    Tok::Num(..) if shrink.is_none() => shrink = Some(text(t)),
+                    Tok::Num(..) => basis = Some("0px".to_string()),
+                    _ => basis = Some(text(t)),
+                }
+            }
+            let basis = basis.unwrap_or_else(|| "0%".to_string());
+            vec![grow.unwrap_or_else(|| "1".into()), shrink.unwrap_or_else(|| "1".into()), basis]
+        }
+        ("flex-flow", _) => {
+            let wrap = v.iter().map(|t| text(t)).find(|k| k.contains("wrap"));
+            let way = v.iter().map(|t| text(t)).find(|k| !k.contains("wrap"));
+            vec![way.unwrap_or_else(|| "row".into()), wrap.unwrap_or_else(|| "nowrap".into())]
+        }
+        ("gap", _) => vec![text(v[0]), text(v[v.len() - 1])],
+        ("grid-row" | "grid-column" | "grid-area", _) => {
+            // Grid 1, 8.4: a line left out is the same name as the one across from it, or "auto".
+            let given: Vec<Vec<&Tok>> = value.split(|t| matches!(t, Tok::Delim('/'))).map(|p| p.iter().filter(|t| !matches!(t, Tok::Ws)).collect()).collect();
+            let line = |i: usize| given.get(i).map(|p| p.iter().map(|t| crate::computed::text(std::slice::from_ref(*t))).collect::<Vec<_>>().join(" "));
+            let named = |i: usize| matches!(given.get(i).map(|p| p.as_slice()), Some([Tok::Ident(k)]) if !k.eq_ignore_ascii_case("auto") && !k.eq_ignore_ascii_case("span"));
+            let or_like = |i: usize, like: usize| line(i).unwrap_or_else(|| if named(like) { line(like).unwrap_or_default() } else { "auto".to_string() });
+            if name == "grid-area" {
+                let column_start = if given.len() > 1 { 1 } else { 0 };
+                vec![or_like(0, 0), or_like(1, 0), or_like(2, 0), or_like(3, column_start)]
+            } else {
+                vec![or_like(0, 0), or_like(1, 0)]
+            }
+        }
+        // One to four values go round the sides from the top.
+        (_, [..]) if v.len() <= 4 => {
+            let at = |i: usize| text(v[[0, if v.len() > 1 { 1 } else { 0 }, if v.len() > 2 { 2 } else { 0 }, if v.len() > 3 { 3 } else if v.len() > 1 { 1 } else { 0 }][i]]);
+            (0..4).map(at).collect()
+        }
+        _ => return None,
+    };
+    Some(parts.into_iter().zip(texts).collect())
+}
+
 // ───────────────────────────── @supports ─────────────────────────────
 
 fn supports_test(t: &Tok) -> Option<bool> {
@@ -508,17 +596,31 @@ fn supports_test(t: &Tok) -> Option<bool> {
                     if name.starts_with("--") {
                         return Some(true);
                     }
-                    let value = &body[colon + 1..];
-                    let simplified = simplify(value);
-                    return Some(parse_declaration(&name.to_ascii_lowercase(), simplified.as_deref().unwrap_or(value), &mut Vec::new()));
+                    // "!important" may end the declaration, and says nothing about support.
+                    let mut value = trim(&body[colon + 1..]);
+                    if let [rest @ .., Tok::Delim('!'), Tok::Ident(i)] | [rest @ .., Tok::Delim('!'), Tok::Ws, Tok::Ident(i)] = value {
+                        if i.eq_ignore_ascii_case("important") {
+                            value = trim(rest);
+                        }
+                    }
+                    return Some(parse_declaration(&name.to_ascii_lowercase(), value, &mut Vec::new()));
                 }
             }
             Some(supports(body))
         }
         Tok::Function(name, args) if name == "selector" => Some(crate::css::parse_selector_list(args).is_some()),
+        // Conditional 5, 2: the kinds of font file that can be read here, and the at-rules that are understood.
+        Tok::Function(name, args) if name == "font-format" => Some(matches!(trim(args), [Tok::Ident(f)] if matches!(f.to_ascii_lowercase().as_str(), "woff" | "woff2" | "truetype" | "opentype"))),
+        Tok::Function(name, args) if name == "font-tech" => Some(matches!(trim(args), [Tok::Ident(f)] if f.eq_ignore_ascii_case("variations"))),
+        Tok::Function(name, args) if name == "at-rule" => Some(matches!(trim(args), [Tok::At(r)] if matches!(r.to_ascii_lowercase().as_str(), "import" | "media" | "supports" | "layer" | "property" | "container" | "font-face" | "keyframes" | "charset"))),
         Tok::Function(..) => Some(false),
         _ => None,
     }
+}
+
+/// The `supports()` of an `@import`: Cascade 5, 2, a condition as in `@supports`, or one bare declaration.
+pub fn supports_import(args: &[Tok]) -> bool {
+    supports_test(&Tok::Paren(args.to_vec())).unwrap_or(false)
 }
 
 /// Evaluate an `@supports` condition.
@@ -862,6 +964,38 @@ mod tests {
     }
 
     #[test]
+    fn shorthands_come_apart_into_their_longhands() {
+        // CSSOM, 6.7.2, with each shorthand's own rules for what is left out.
+        let x = |name: &str, value: &str| expand_shorthand(name, &tokenize(value)).map(|l| l.into_iter().map(|(n, v)| format!("{n}: {v}")).collect::<Vec<_>>().join("; "));
+        let flex = |value: &str| x("flex", value).map(|s| s.replace("flex-grow: ", "").replace("; flex-shrink: ", " ").replace("; flex-basis: ", " "));
+        assert_eq!(flex("none").as_deref(), Some("0 0 auto"));
+        assert_eq!((flex("1").as_deref(), flex("2 3").as_deref(), flex("4 5 6px").as_deref()), (Some("1 1 0%"), Some("2 3 0%"), Some("4 5 6px")));
+        assert_eq!((flex("7% 8").as_deref(), flex("auto").as_deref(), flex("AUTO 1 2").as_deref(), flex("1 2 0").as_deref()), (Some("8 1 7%"), Some("1 1 auto"), Some("1 2 auto"), Some("1 2 0px")));
+        assert_eq!((flex("content").as_deref(), flex("0 fit-content").as_deref(), flex("1 1 calc(1px + 1em)").as_deref()), (Some("1 1 content"), Some("0 1 fit-content"), Some("1 1 calc(1px + 1em)")));
+        assert_eq!((flex("inherit").as_deref(), flex("1 2 3"), flex("-1"), flex("nonsense")), (Some("inherit inherit inherit"), None, None, None));
+        assert_eq!(x("flex-flow", "nowrap column").as_deref(), Some("flex-direction: column; flex-wrap: nowrap"));
+        assert_eq!(x("flex-flow", "wrap-reverse").as_deref(), Some("flex-direction: row; flex-wrap: wrap-reverse"));
+        assert_eq!(x("margin", "1px auto").as_deref(), Some("margin-top: 1px; margin-right: auto; margin-bottom: 1px; margin-left: auto"));
+        assert_eq!(x("inset", "1px 2px 3px").as_deref(), Some("top: 1px; right: 2px; bottom: 3px; left: 2px"));
+        assert_eq!(x("border-color", "red rgb(1, 2, 3)").as_deref(), Some("border-top-color: red; border-right-color: rgb(1, 2, 3); border-bottom-color: red; border-left-color: rgb(1, 2, 3)"));
+        assert_eq!(x("gap", "1px").as_deref(), Some("row-gap: 1px; column-gap: 1px"));
+        assert_eq!(x("grid-column", "1 / span 2").as_deref(), Some("grid-column-start: 1; grid-column-end: span 2"));
+        assert_eq!((x("grid-row", "side").as_deref(), x("grid-row", "2").as_deref()), (Some("grid-row-start: side; grid-row-end: side"), Some("grid-row-start: 2; grid-row-end: auto")));
+        assert_eq!(x("grid-area", "a / 2").as_deref(), Some("grid-row-start: a; grid-column-start: 2; grid-row-end: a; grid-column-end: auto"));
+        // Others are not taken apart here, and nor is what is not a value of the property.
+        assert_eq!((x("background", "red"), x("color", "red"), x("margin", "1px 2px 3px 4px 5px"), x("margin", "red")), (None, None, None, None));
+    }
+
+    #[test]
+    fn a_math_function_out_of_range_is_brought_into_it() {
+        // Values 4, 10.12.
+        let ok = |name: &str, value: &str| parse_declaration(name, &tokenize(value), &mut Vec::new());
+        assert!(ok("flex", "calc(-1) calc(-1) 0") && ok("flex-basis", "calc(-10em)") && ok("width", "calc(0px - 5px)") && ok("padding", "calc(-1px)"));
+        assert!(!ok("flex", "-1") && !ok("width", "-5px") && !ok("padding-left", "-1em"));
+        assert!(ok("margin-left", "calc(-1px)") && ok("z-index", "calc(-1)"));
+    }
+
+    #[test]
     fn supports_asks_whether_a_declaration_is_understood() {
         let s = |cond: &str| supports(&tokenize(cond));
         assert!(s("(display: grid)"));
@@ -890,6 +1024,16 @@ mod tests {
         // What is not understood is not supported, and what cannot be read is false.
         assert!(!s("font-tech(color-COLRv1)"));
         assert!(s("not font-tech(color-COLRv1)"));
+        // The fonts that can be read, and the at-rules that are known.
+        assert!(s("font-format(woff2)") && s("font-format(opentype)") && !s("font-format(svg)") && !s("font-format(woff, woff2)"));
+        assert!(s("font-tech(variations)"));
+        assert!(s("at-rule(@media)") && s("at-rule(@import) and at-rule(@layer)") && !s("at-rule(@nonsense)") && !s("at-rule(media)"));
+        assert!(s("(display: grid !important)") && !s("(display: nonsense !important)"));
+        assert!(s("(flex: calc(-1) calc(-1) 0)") && s("(width: calc(-1px))") && !s("(width: -1px)"));
+        // The condition of an @import may be a declaration without brackets of its own.
+        let i = |cond: &str| supports_import(&tokenize(cond));
+        assert!(i("display: grid") && i("(display: grid) and (color: red)") && i("selector(a)") && i("display: grid !important"));
+        assert!(!i("") && !i("()") && !i("nonsense: 1") && !i("supports(display: grid)") && !i("not (display: grid)"));
         for bad in ["", "display: grid", "(display: grid) and", "(display: grid) but (color: red)", "(display: grid) (color: red)", "and (display: grid)", "not", "grid"] {
             assert!(!s(bad), "{bad}");
         }
