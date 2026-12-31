@@ -158,6 +158,7 @@ pub fn setup(vm: &mut Vm) {
     r.iter_shape = vm.transition(s, a::DONE, ALL);
     let s = vm.transition(root, a::LENGTH, HIDDEN);
     r.args_shape = vm.transition(s, sym::ITERATOR, HIDDEN);
+    r.args_callee_shape = vm.transition(r.args_shape, a::CALLEE_, HIDDEN);
 
     object::setup(vm);
     iterator::setup(vm);

@@ -18,6 +18,8 @@ const DEPTH: usize = 12_000;
 
 pub const ENTRY: u8 = 1;
 pub const NEW: u8 = 2;
+/// The frame of an async function: what it returns becomes a promise.
+pub const ASYNC: u8 = 4;
 
 /// A call in progress of a function written in JavaScript.
 pub struct Frame {
@@ -65,6 +67,8 @@ impl Host for NoHost {}
 pub struct Vm {
     pub core: Core,
     stack: *mut Value,
+    /// Registers may not reach beyond this place on the stack.
+    pub(crate) limit: *mut Value,
     /// The first place on the stack that nothing uses.
     pub top: *mut Value,
     pub frames: Vec<Frame>,
@@ -218,6 +222,7 @@ impl Vm {
         let mut vm = Vm {
             core,
             stack,
+            limit: unsafe { stack.add(STACK - 64) },
             top: stack,
             frames: Vec::with_capacity(DEPTH + 8),
             realm: Gc(std::ptr::null_mut()),
@@ -623,6 +628,9 @@ impl Vm {
         let code: &Code = unsafe { &*Rc::as_ptr(&c.code) };
         let regs = unsafe { at.add(1) };
         let mut flags = flags;
+        if code.is_async {
+            flags |= ASYNC;
+        }
         if !new_target.is_undef() {
             flags |= NEW;
             if func.flags & DERIVED == 0 {
@@ -649,6 +657,16 @@ impl Vm {
         let used = unsafe { regs.offset_from(self.stack) } as usize;
         if self.frames.len() >= DEPTH || used + body.nregs as usize + n + 64 > STACK {
             return self.overflow();
+        }
+        if body.coerce_this {
+            let this = unsafe { *regs };
+            if !this.is_obj() {
+                // In the world of the function, not of who calls it.
+                let was = std::mem::replace(&mut self.realm, c.realm);
+                let o = if this.is_nullish() { Ok(c.realm.this) } else { self.to_object(this).map(Value::obj) };
+                self.realm = was;
+                unsafe { *regs = o? };
+            }
         }
         let np = code.nparams as usize;
         let args = if body.keeps_args { Some(Args { at: unsafe { regs.add(1) }, n }.all().into()) } else { None };
@@ -680,6 +698,77 @@ impl Vm {
         self.top = unsafe { regs.add(body.nregs as usize) };
         self.safepoint();
         Ok(None)
+    }
+
+    /// Start a call of a function that needs nothing special: one that was run before, is not the
+    /// constructor of a class, keeps no `arguments`, and has the `this` it wants. Gives its code,
+    /// or nothing if `push_frame` has to see to the call.
+    ///
+    /// # Safety
+    /// As for `push_frame`: `at` is a place on the stack of this machine where `func`, a function
+    /// written in JavaScript of which `c` is the closure, `this` and `n` arguments lie. The frame is
+    /// written past the length of `frames`, which has room for `DEPTH` of them and more.
+    ///
+    /// Not part of the loop of the interpreter: there it took registers of the processor from
+    /// the instructions that do arithmetic, which then ran slower than the calls ran faster.
+    #[inline(never)]
+    pub unsafe fn quick_frame(&mut self, func: Gc<Obj>, c: &Closure, at: *mut Value, n: usize, ret: R) -> Option<&'static Body> {
+        unsafe {
+            let code: &'static Code = &*Rc::as_ptr(&c.code);
+            let body = code.body.get()?;
+            let regs = at.add(1);
+            let depth = self.frames.len();
+            if !body.quick || func.flags & CLASS_CTOR != 0 || (body.coerce_this && !(*regs).is_obj()) || depth >= DEPTH || regs.wrapping_add(body.nregs as usize + n) > self.limit {
+                return None;
+            }
+            for i in n..code.nparams as usize {
+                *regs.add(1 + i) = UNDEFINED;
+            }
+            let frame = Frame { func, code, body, ip: body.ops.as_ptr(), regs, env: c.env, new_target: UNDEFINED, realm: c.realm, ret, flags: 0, args: None, coro: None };
+            self.frames.as_mut_ptr().add(depth).write(frame);
+            self.frames.set_len(depth + 1);
+            self.realm = c.realm;
+            self.top = regs.add(body.nregs as usize);
+            self.safepoint();
+            Some(body)
+        }
+    }
+
+    /// Start `new f(..)` for a function that needs nothing special, and that made objects
+    /// before, so that the shape they start with is known: `this` is a new object of that shape.
+    /// Gives the code of the function, or nothing if `push_frame` has to see to it.
+    ///
+    /// # Safety
+    /// As for `quick_frame`.
+    #[inline(never)]
+    pub unsafe fn quick_new(&mut self, func: Gc<Obj>, c: &Closure, at: *mut Value, n: usize, ret: R) -> Option<&'static Body> {
+        unsafe {
+            let code: &'static Code = &*Rc::as_ptr(&c.code);
+            let body = code.body.get()?;
+            let regs = at.add(1);
+            let depth = self.frames.len();
+            if !body.quick || func.flags & DERIVED != 0 || !c.fields.is_undef() || depth >= DEPTH || regs.wrapping_add(body.nregs as usize + n) > self.limit {
+                return None;
+            }
+            // Its `prototype` is still the object that those it made inherit from?
+            let shape = c.made?;
+            let e = &self.found[(func.shape.0 as usize >> 4 ^ a::PROTOTYPE.0 as usize) % FOUND];
+            if e.shape != func.shape.0 || e.key != a::PROTOTYPE || e.epoch != self.epoch || !e.holder.is_null() || Some(func.slot(e.slot as usize)) != shape.proto.map(Value::obj) {
+                return None;
+            }
+            let this = self.core.heap.obj(Class::Object, shape, Data::None);
+            *regs = Value::obj(this);
+            for i in n..code.nparams as usize {
+                *regs.add(1 + i) = UNDEFINED;
+            }
+            let frame = Frame { func, code, body, ip: body.ops.as_ptr(), regs, env: c.env, new_target: Value::obj(func), realm: c.realm, ret, flags: NEW, args: None, coro: None };
+            self.frames.as_mut_ptr().add(depth).write(frame);
+            self.frames.set_len(depth + 1);
+            self.realm = c.realm;
+            self.top = regs.add(body.nregs as usize);
+            self.safepoint();
+            Some(body)
+        }
     }
 
     /// The constructor of a class that has none written.

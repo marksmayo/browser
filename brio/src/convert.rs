@@ -486,6 +486,36 @@ impl Vm {
         }
         self.has_instance(f, v)
     }
+    /// `v instanceof f` for a function written in JavaScript of which the machine remembers that
+    /// it has the usual `Symbol.hasInstance` and where its `prototype` is. None: ask `instance_of`.
+    #[inline]
+    pub fn instance_quick(&self, v: Value, f: Value) -> Option<bool> {
+        let f = f.to_obj()?;
+        if !matches!(f.data, Data::Func(_)) || f.has(EXOTIC) {
+            return None;
+        }
+        let known = |k: Key| {
+            let e = &self.found[(f.shape.0 as usize >> 4 ^ k.0 as usize) % crate::vm::FOUND];
+            (e.shape == f.shape.0 && e.key == k && e.epoch == self.epoch).then_some((e.holder, e.slot as usize))
+        };
+        let (holder, slot) = known(sym::HAS_INSTANCE)?;
+        if holder.is_null() || Gc(holder).slot(slot) != self.realm.has_instance {
+            return None;
+        }
+        let (holder, slot) = known(a::PROTOTYPE)?;
+        let p = if holder.is_null() { f.slot(slot) } else { return None }.to_obj()?;
+        let Some(mut o) = v.to_obj() else { return Some(false) };
+        loop {
+            if o.has(EXOTIC) {
+                return None;
+            }
+            match o.proto() {
+                Some(q) if q == p => return Some(true),
+                Some(q) => o = q,
+                None => return Some(false),
+            }
+        }
+    }
     pub fn has_instance(&mut self, f: Value, v: Value) -> Res<bool> {
         if !f.is_callable() {
             return Ok(false);
