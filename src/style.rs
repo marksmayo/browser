@@ -1042,7 +1042,7 @@ fn matches_compound(dom: &Dom, node: NodeId, e: &Element, c: &Compound) -> bool 
             Pseudo::NotAny(list, _) => !list.iter().any(|s| matches(dom, node, s, s.compounds.len() - 1)),
             Pseudo::NthOf(a, b, from_end, list) => {
                 let fits = |n: NodeId| list.iter().any(|s| s.pseudo_el == PseudoEl::None && matches(dom, n, s, s.compounds.len() - 1));
-                outer_element(dom, node).is_some() && fits(node) && {
+                fits(node) && {
                     let (sibs, _) = element_siblings(dom, node);
                     let among: Vec<NodeId> = sibs.iter().copied().filter(|&s| fits(s)).collect();
                     let i = among.iter().position(|&s| s == node).unwrap_or(0);
@@ -1077,10 +1077,7 @@ fn matches_compound(dom: &Dom, node: NodeId, e: &Element, c: &Compound) -> bool 
                 found
             }
             Pseudo::FirstChild | Pseudo::LastChild | Pseudo::OnlyChild | Pseudo::FirstOfType | Pseudo::LastOfType | Pseudo::OnlyOfType | Pseudo::Nth(..) => {
-                // The root element has no parent, so it is nobody's child.
-                if outer_element(dom, node).is_none() {
-                    return false;
-                }
+                // Selectors 4, 13.3: an element with no parent is still counted, as the only one in its list.
                 let (sibs, idx) = element_siblings(dom, node);
                 let same: Vec<NodeId> = sibs.iter().copied().filter(|&s| dom.tag(s) == e.tag).collect();
                 let tidx = same.iter().position(|&s| s == node).unwrap_or(0);
@@ -1370,11 +1367,11 @@ impl Scope {
         }
         let mut sheets = vec![UA_SHEET.with(|s| s.clone())];
         sheets.extend(author);
-        let (mut index, mut order, mut layers) = (Index::default(), 0, Vec::new());
+        let (mut index, mut order, ranks) = (Index::default(), 0, layer_ranks(&sheets));
         for (i, s) in sheets.iter().enumerate() {
             // SAFETY: as in `Engine::new`: the scope holds the sheets for as long as the index.
             let s: &'static Stylesheet = unsafe { &*Rc::as_ptr(s) };
-            index.add(s, if i == 0 { 0 } else { 2 }, &mut order, &mut layers);
+            index.add(s, if i == 0 { 0 } else { 2 }, &mut order, &ranks[i]);
         }
         let scope = Rc::new(Scope { index, sheets });
         SCOPES.with(|c| {
@@ -1389,20 +1386,57 @@ impl Scope {
     }
 }
 
+/// Where each layer of each sheet stands among all the layers of the sheets together: the higher wins.
+/// Cascade 5, 6.4.3: layers are taken in the order they were first named, each inside the layer it
+/// was named in, and what is straight in a layer comes after all the layers inside it.
+fn layer_ranks(sheets: &[Rc<Stylesheet>]) -> Vec<Vec<u64>> {
+    #[derive(Default)]
+    struct Node {
+        name: String,
+        inner: Vec<usize>,
+        rank: u64,
+    }
+    let mut nodes = vec![Node::default()];
+    let mut at: Vec<Vec<usize>> = Vec::with_capacity(sheets.len());
+    for (i, sheet) in sheets.iter().enumerate() {
+        at.push(
+            sheet
+                .layers
+                .iter()
+                .map(|full| {
+                    let mut cur = 0;
+                    for part in full.split('.') {
+                        // A layer without a name is itself only, whichever sheet it is in.
+                        let name = if part.starts_with('\u{1}') { format!("{part}:{i}") } else { part.to_string() };
+                        cur = match nodes[cur].inner.iter().copied().find(|&k| nodes[k].name == name) {
+                            Some(k) => k,
+                            None => {
+                                nodes.push(Node { name, ..Node::default() });
+                                let k = nodes.len() - 1;
+                                nodes[cur].inner.push(k);
+                                k
+                            }
+                        };
+                    }
+                    cur
+                })
+                .collect(),
+        );
+    }
+    fn number(nodes: &mut [Node], n: usize, next: &mut u64) {
+        for k in nodes[n].inner.clone() {
+            number(nodes, k, next);
+        }
+        nodes[n].rank = *next;
+        *next += 1;
+    }
+    number(&mut nodes, 0, &mut 0);
+    at.iter().map(|sheet| sheet.iter().map(|&n| nodes[n].rank).collect()).collect()
+}
+
 impl<'a> Index<'a> {
-    fn add(&mut self, sheet: &'a Stylesheet, origin: u64, order: &mut u64, layers: &mut Vec<String>) {
-        // Layers rank in the order they were first named, across sheets; rules outside any layer outrank them all.
-        let ranks: Vec<u64> = sheet
-            .layers
-            .iter()
-            .map(|name| match layers.iter().position(|l| l == name) {
-                Some(i) => i as u64,
-                None => {
-                    layers.push(name.clone());
-                    layers.len() as u64 - 1
-                }
-            })
-            .collect();
+    /// `ranks` is the sheet's share of `layer_ranks`; rules outside any layer outrank every layer.
+    fn add(&mut self, sheet: &'a Stylesheet, origin: u64, order: &mut u64, ranks: &[u64]) {
         for rule in &sheet.rules {
             if !rule.media_holds() {
                 continue;
@@ -1730,36 +1764,64 @@ fn finish(st: &mut Style, is_root: bool) {
     }
 }
 
-/// The declarations in the order they apply: normal ones, then important author ones, then important UA ones.
-fn in_order<'a>(matched: &'a [(&'a Decl, bool)]) -> impl Iterator<Item = &'a Decl> {
-    let normal = matched.iter().filter(|(d, _)| !d.2).map(|(d, _)| *d);
-    let author = matched.iter().filter(|(d, ua)| d.2 && !*ua).map(|(d, _)| *d);
-    let ua = matched.iter().filter(|(d, ua)| d.2 && *ua).map(|(d, _)| *d);
+/// Where a declaration comes from, as far as it matters once the rules are in order: `UA` for the
+/// browser's own sheet, else a number that is the same for declarations of one origin and layer and
+/// higher the more an important declaration from there counts.
+type Tier = u16;
+const UA: Tier = 0;
+/// The style attribute: Cascade 5, 6.1, what is attached to the element beats what rules say of it.
+const INLINE: Tier = Tier::MAX;
+
+/// The declarations with their tiers in the order they apply: normal ones, then important author
+/// ones, then important UA ones. Cascade 5, 6.4.3: among important declarations the layers are
+/// turned round, the first layer winning and what is in no layer losing to them all.
+fn in_order_tiered<'a>(matched: &'a [(&'a Decl, Tier)]) -> impl Iterator<Item = (&'a Decl, Tier)> {
+    let normal = matched.iter().filter(|(d, _)| !d.2).copied();
+    let mut author: Vec<(&Decl, Tier)> = matched.iter().filter(|(d, t)| d.2 && *t != UA).copied().collect();
+    if author.windows(2).any(|w| w[0].1 > w[1].1) {
+        author.sort_by_key(|(_, t)| *t);
+    }
+    let ua = matched.iter().filter(|(d, t)| d.2 && *t == UA).copied();
     normal.chain(author).chain(ua)
+}
+
+fn in_order<'a>(matched: &'a [(&'a Decl, Tier)]) -> impl Iterator<Item = &'a Decl> {
+    in_order_tiered(matched).map(|(d, _)| d)
 }
 
 /// Set the element's custom properties, then turn each declaration that uses `var()` into
 /// ordinary declarations. Returns the list to apply in place of `matched`.
-fn expand(st: &mut Style, parent: &Style, matched: &[(&Decl, bool)], cx: &Ctx) -> Vec<(Decl, bool)> {
+fn expand(st: &mut Style, parent: &Style, matched: &[(&Decl, Tier)], cx: &Ctx) -> Vec<(Decl, Tier)> {
     use crate::cssx::{has_var, substitute, Vars};
     let mut vars: Option<Vars> = None;
     let mut local: Option<Vars> = None;
     let mut declared: Vec<Rc<str>> = Vec::new();
-    for d in in_order(matched).filter(|d| d.0 == Prop::Custom) {
+    // What a CSS-wide keyword makes of a custom property; `below` is what the layers under the
+    // declaration's own came to (Cascade 5, 7.3.5, for `revert-layer`).
+    let keyword_value = |toks: &[Tok], name: &Rc<str>, is_local: bool, below: &Option<Rc<[Tok]>>| -> Option<Option<Rc<[Tok]>>> {
+        let keyword = match toks.iter().filter(|t| !matches!(t, Tok::Ws)).collect::<Vec<_>>().as_slice() {
+            [Tok::Ident(k)] => k.to_ascii_lowercase(),
+            _ => return None,
+        };
+        Some(match keyword.as_str() {
+            "initial" => if is_local { cx.local_init.get(name).cloned() } else { cx.inherited_init.get(name).cloned() },
+            "inherit" => parent.vars.get(name).or_else(|| parent.local_vars.get(name)).cloned(),
+            "unset" | "revert" => if is_local { cx.local_init.get(name).cloned() } else { parent.vars.get(name).cloned() },
+            "revert-layer" => below.clone(),
+            _ => return None,
+        })
+    };
+    // For each property, the tier that last set it and its value before that tier had its say.
+    let mut below: HashMap<Rc<str>, (Tier, bool, Option<Rc<[Tok]>>)> = HashMap::default();
+    for (d, tier) in in_order_tiered(matched).filter(|(d, _)| d.0 == Prop::Custom) {
         let Val::Tokens(t) = &d.1 else { continue };
         let name: Rc<str> = Rc::from(t.0.as_str());
         let is_local = cx.local_names.contains(&name);
         let map = if is_local { local.get_or_insert_with(|| (*st.local_vars).clone()) } else { vars.get_or_insert_with(|| (*st.vars).clone()) };
-        let keyword = match t.1.iter().filter(|t| !matches!(t, Tok::Ws)).collect::<Vec<_>>().as_slice() {
-            [Tok::Ident(k)] => k.to_ascii_lowercase(),
-            _ => String::new(),
-        };
-        let value: Option<Rc<[Tok]>> = match keyword.as_str() {
-            "initial" => if is_local { cx.local_init.get(&name).cloned() } else { cx.inherited_init.get(&name).cloned() },
-            "inherit" => parent.vars.get(&name).or_else(|| parent.local_vars.get(&name)).cloned(),
-            "unset" | "revert" | "revert-layer" => if is_local { cx.local_init.get(&name).cloned() } else { parent.vars.get(&name).cloned() },
-            _ => Some(Rc::from(t.1.clone())),
-        };
+        if below.get(&name).is_none_or(|b| (b.0, b.1) != (tier, d.2)) {
+            below.insert(name.clone(), (tier, d.2, map.get(&name).cloned()));
+        }
+        let value: Option<Rc<[Tok]>> = keyword_value(&t.1, &name, is_local, &below[&name].2).unwrap_or_else(|| Some(Rc::from(t.1.clone())));
         match value {
             Some(v) => {
                 map.insert(name.clone(), v);
@@ -1785,7 +1847,13 @@ fn expand(st: &mut Style, parent: &Style, matched: &[(&Decl, bool)], cx: &Ctx) -
         let mut out = Vec::new();
         let scope = scope_of(st);
         let resolved = substitute(&value, &scope, 0, &mut out).map(|_| Rc::<[Tok]>::from(out));
-        let map = if cx.local_names.contains(&name) { Rc::make_mut(&mut st.local_vars) } else { Rc::make_mut(&mut st.vars) };
+        let is_local = cx.local_names.contains(&name);
+        // Variables 1, 3: a keyword that a var() left behind means what it would have if written there.
+        let resolved = match &resolved {
+            Some(v) => keyword_value(v, &name, is_local, &below.get(&name).and_then(|b| b.2.clone())).unwrap_or_else(|| resolved.clone()),
+            None => None,
+        };
+        let map = if is_local { Rc::make_mut(&mut st.local_vars) } else { Rc::make_mut(&mut st.vars) };
         match resolved {
             Some(v) => {
                 map.insert(name, v);
@@ -1796,7 +1864,7 @@ fn expand(st: &mut Style, parent: &Style, matched: &[(&Decl, bool)], cx: &Ctx) -
         }
     }
     let scope = scope_of(st);
-    let mut out: Vec<(Decl, bool)> = Vec::with_capacity(matched.len());
+    let mut out: Vec<(Decl, Tier)> = Vec::with_capacity(matched.len());
     let mut toks = Vec::new();
     let mut parsed = Vec::new();
     for &(d, is_ua) in matched {
@@ -1829,16 +1897,16 @@ fn scope_of(st: &Style) -> crate::cssx::Vars {
 }
 
 /// Apply an ordered declaration list (normal, then important) to a style.
-fn cascade(st: &mut Style, parent: &Style, matched: &[(&Decl, bool)], cx: &Ctx) {
+fn cascade(st: &mut Style, parent: &Style, matched: &[(&Decl, Tier)], cx: &Ctx) {
     if matched.iter().any(|(d, _)| matches!(d.0, Prop::Custom | Prop::Deferred)) {
         let owned = expand(st, parent, matched, cx);
-        let refs: Vec<(&Decl, bool)> = owned.iter().map(|(d, ua)| (d, *ua)).collect();
+        let refs: Vec<(&Decl, Tier)> = owned.iter().map(|(d, ua)| (d, *ua)).collect();
         return cascade_plain(st, parent, &refs, cx);
     }
     cascade_plain(st, parent, matched, cx)
 }
 
-fn cascade_plain(st: &mut Style, parent: &Style, matched: &[(&Decl, bool)], cx: &Ctx) {
+fn cascade_plain(st: &mut Style, parent: &Style, matched: &[(&Decl, Tier)], cx: &Ctx) {
     // Font size first: other lengths may be relative to it.
     for pass in 0..2 {
         for d in in_order(matched) {
@@ -1846,7 +1914,7 @@ fn cascade_plain(st: &mut Style, parent: &Style, matched: &[(&Decl, bool)], cx: 
                 apply(st, parent, d.0, &d.1, cx);
                 // Back to what the browser's own sheet says of the property.
                 if d.1 == Val::Revert {
-                    for (ua, _) in matched.iter().filter(|(ua, is_ua)| *is_ua && !ua.2 && ua.0 == d.0 && ua.1 != Val::Revert) {
+                    for (ua, _) in matched.iter().filter(|(ua, tier)| *tier == UA && !ua.2 && ua.0 == d.0 && ua.1 != Val::Revert) {
                         apply(st, parent, ua.0, &ua.1, cx);
                     }
                 }
@@ -1858,7 +1926,7 @@ fn cascade_plain(st: &mut Style, parent: &Style, matched: &[(&Decl, bool)], cx: 
 /// The style a keyframe's declarations give an element.
 fn keyframe(base: &Style, parent: &Style, decls: &[Decl], cx: &Ctx) -> Style {
     let mut st = base.clone();
-    let matched: Vec<(&Decl, bool)> = decls.iter().map(|d| (d, false)).collect();
+    let matched: Vec<(&Decl, Tier)> = decls.iter().map(|d| (d, INLINE)).collect();
     cascade(&mut st, parent, &matched, cx);
     st
 }
@@ -1871,21 +1939,23 @@ fn shows_as(sel: &Selector) -> PseudoEl {
     }
 }
 
-fn build<'a>(hit: &[&'a Entry<'a>], which: PseudoEl, hints: &'a [Decl], inline: &'a [Decl]) -> Vec<(&'a Decl, bool)> {
-    let mut m: Vec<(&Decl, bool)> = Vec::new();
+fn build<'a>(hit: &[&'a Entry<'a>], which: PseudoEl, hints: &'a [Decl], inline: &'a [Decl]) -> Vec<(&'a Decl, Tier)> {
+    let mut m: Vec<(&Decl, Tier)> = Vec::new();
     let mut hints_done = false;
     for en in hit.iter().filter(|en| shows_as(en.sel) == which) {
-        let is_ua = en.key >> 56 == 0;
-        if !is_ua && !hints_done {
+        // The origin, then the layer the other way up: 1 for what is in no layer.
+        let (origin, layer) = ((en.key >> 56) as Tier, ((en.key >> 48) & 0xFF) as Tier);
+        let tier = if origin == 0 { UA } else { (origin << 9) | (0x100 - layer) };
+        if tier != UA && !hints_done {
             hints_done = true;
-            m.extend(hints.iter().map(|d| (d, false)));
+            m.extend(hints.iter().map(|d| (d, 1)));
         }
-        m.extend(en.decls.iter().map(|d| (d, is_ua)));
+        m.extend(en.decls.iter().map(|d| (d, tier)));
     }
     if !hints_done {
-        m.extend(hints.iter().map(|d| (d, false)));
+        m.extend(hints.iter().map(|d| (d, 1)));
     }
-    m.extend(inline.iter().map(|d| (d, false)));
+    m.extend(inline.iter().map(|d| (d, INLINE)));
     m
 }
 
@@ -2245,7 +2315,7 @@ impl Engine {
         let mut keyframes = HashMap::default();
         let (mut states, mut state_in_has) = (Vec::new(), false);
         let mut order = 0u64;
-        let mut layers = Vec::new();
+        let ranks = layer_ranks(&sheets);
         let mut local_init = crate::cssx::Vars::default();
         let mut inherited_init = crate::cssx::Vars::default();
         let mut local_names = crate::map::HashSet::default();
@@ -2253,7 +2323,7 @@ impl Engine {
             // SAFETY: a sheet is never changed once parsed, it lives on the heap behind its Rc, and
             // the engine holds that Rc for as long as it holds the index.
             let s: &'static Stylesheet = unsafe { &*Rc::as_ptr(s) };
-            index.add(s, if i == 0 { 0 } else { 2 }, &mut order, &mut layers);
+            index.add(s, if i == 0 { 0 } else { 2 }, &mut order, &ranks[i]);
             for sel in s.rules.iter().flat_map(|r| &r.selectors) {
                 has.selector(sel, false);
                 note_selector(&mut names, sel, 0);
@@ -2926,10 +2996,14 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "rules straight in a layer lose to those in a layer inside it: see the report"]
     fn a_layers_own_rules_beat_its_inner_layers() {
         // Cascade 5, 6.4.3: a layer's own rules come after those of all its nested layers.
-        assert_eq!(won("@layer a { @layer b { #t{1} } div{2} }", "<div id=t class=c>"), 2);
+        let t = "<div id=t class=c>";
+        assert_eq!(won("@layer a { @layer b { #t{1} } div{2} }", t), 2);
+        // A layer stands where it was first named, whatever is put inside it later.
+        assert_eq!((won("@layer a { div{1} } @layer c { div{2} } @layer a.b { #t{3} }", t), won("@layer b, a.b, a.a; @layer a { @layer a { div{2} } @layer b { #t{1} } } @layer b { #t{3} }", t)), (2, 2));
+        // Layers without a name are each their own, also inside one another.
+        assert_eq!(won("@layer { @layer { #t{1} } div{1} } @layer { @layer { @layer { #t{1} } } div{2} }", t), 2);
     }
 
     #[test]
@@ -2939,11 +3013,34 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "important declarations do not turn the order of layers round: see the report"]
     fn important_declarations_reverse_the_layers() {
         // Cascade 5, 6.4.3: for important declarations the earliest layer wins, and any layer beats what is in none.
         let t = "<div id=t class=c>";
         assert_eq!((won("@layer a { div{1!} } @layer b { #t{2!} }", t), won("@layer a { div{1!} } #t{2!}", t)), (1, 1));
+        // Within one layer the usual order holds, and the style attribute beats them all.
+        assert_eq!((won("@layer a { #t{1!} div{2!} }", t), won("@layer a { div{2!} }", "<div id=t style='background-color:#030000 !important'>")), (1, 3));
+    }
+
+    #[test]
+    fn an_element_without_a_parent_is_an_only_child() {
+        // Selectors 4, 13.3: the child-indexed pseudo-classes do not ask for a parent.
+        let dom = crate::html::parse("<!DOCTYPE html><p>x");
+        let root = dom.descendants(Dom::ROOT).into_iter().find(|&n| dom.tag(n) == "html").unwrap();
+        let fits = |sel: &str| crate::css::parse_selector_list(&crate::css::tokenize(sel)).is_some_and(|l| any_matches(&dom, root, &l));
+        for sel in [":first-child", ":last-child", ":only-child", ":first-of-type", ":only-of-type", ":nth-child(1)", ":nth-last-child(n)", ":nth-of-type(1)", ":nth-child(1 of html)"] {
+            assert!(fits(sel), "{sel}");
+        }
+        assert!(!fits(":nth-child(2)") && !fits(":nth-child(0)") && !fits(":nth-last-of-type(2)"));
+    }
+
+    #[test]
+    fn a_custom_property_can_go_back_a_layer() {
+        // Cascade 5, 7.3.5: revert-layer gives what the layers below came to. Variables 1, 3: a
+        // CSS-wide keyword that a var() fallback leaves behind means the same as if written.
+        let colour = |css: &str| of(&format!("body{{--c:#030000;--none:initial}} #t{{background-color:var(--c, #090000)}} {css}"), "<div id=t>").background_color.r;
+        assert_eq!(colour("@layer { #t{--c:#010000} } @layer { #t{--c:revert-layer} }"), 1);
+        assert_eq!(colour("@layer { #t{--c:#010000} } @layer { #t{--c:var(--none, revert-layer)} }"), 1);
+        assert_eq!((colour("#t{--c:var(--none, initial)}"), colour("#t{--c:var(--none, inherit)}"), colour("#t{--c:var(--none, unset)}")), (9, 3, 3));
     }
 
     #[test]
