@@ -2057,4 +2057,159 @@ mod tests {
         let s = shot(&at(50, 50, 50, 50, "background:#00f;box-shadow:inset 20px 0 0 0 #f00"));
         s.is(&[(60, 75, RED), (80, 75, BLUE), (95, 75, BLUE)]);
     }
+
+    #[test]
+    fn form_controls_are_drawn_as_what_they_are() {
+        let (edge, on) = ((118, 118, 118), (0, 117, 255));
+        // A box to tick: white inside its edge, and filled with a white tick in it once ticked.
+        let s = shot("<input type=checkbox style='display:block;margin:0'>");
+        s.is(&[(0, 0, edge), (2, 2, WHITE), (6, 6, WHITE)]);
+        let s = shot("<input type=checkbox checked style='display:block;margin:0'>");
+        s.is(&[(0, 0, edge), (2, 2, on), (10, 10, on)]);
+        assert!(s.count(8, 1, 12, on) < 11, "its tick");
+        // A radio button is round, with a dot in it when it is the one chosen.
+        let s = shot("<input type=radio style='display:block;margin:0'>");
+        s.is(&[(0, 0, WHITE), (6, 6, WHITE)]);
+        assert!(s.count(6, 0, 3, WHITE) < 3, "its ring");
+        let s = shot("<input type=radio checked style='display:block;margin:0'>");
+        s.is(&[(0, 0, WHITE), (6, 6, on)]);
+        // A slider: its thumb a quarter of the way along, and the track filled as far as the thumb.
+        let s = shot("<input type=range value=25 style='display:block;margin:0;width:200px;height:16px'>");
+        s.is(&[(54, 8, on), (54, 2, on), (20, 8, on), (20, 2, WHITE), (150, 8, (239, 239, 239)), (150, 2, WHITE), (70, 8, (239, 239, 239))]);
+        let s = shot("<input type=range min=10 max=20 value=20 style='display:block;margin:0;width:200px;height:16px'>");
+        s.is(&[(192, 8, on), (150, 8, on)]);
+        // The colour a colour control holds is shown in it.
+        let s = shot("<input type=color value='#00ff00' style='display:block;margin:0'>");
+        s.is(&[(0, 0, edge), (5, 5, LIME)]);
+        // A list that drops down has an arrow at its right, in the colour of its text.
+        let s = shot("<select style='display:block;margin:0;width:100px;color:#f00'></select>");
+        let arrow = s.bounds(RED).expect("an arrow");
+        assert!(arrow.0 > 75 && arrow.0 + arrow.2 <= 100 && arrow.2 >= 6 && arrow.3 >= 3, "{arrow:?}");
+    }
+
+    #[test]
+    fn round_gradients_reach_as_far_as_they_are_told() {
+        // Red inside the shape, blue outside it, in a box 200 by 100 with the centre at (30, 50).
+        let round = |shape: &str| shot(&at(0, 0, 200, 100, &format!("background:radial-gradient({shape} at 30px 50px, #f00 100%, #00f 100%)")));
+        // A circle to the nearest side: 30 across to the left edge.
+        round("circle closest-side").is(&[(30, 50, RED), (30, 24, RED), (30, 16, BLUE), (56, 50, RED), (64, 50, BLUE)]);
+        // To the farthest side: 170 to the right edge.
+        round("circle farthest-side").is(&[(195, 50, RED), (198, 98, BLUE), (198, 2, BLUE)]);
+        // To the nearest corner, which is 58.3 away; and to the farthest, which holds the whole box.
+        round("circle closest-corner").is(&[(84, 50, RED), (92, 50, BLUE), (2, 2, RED), (30, 99, RED)]);
+        round("circle farthest-corner").is(&[(198, 98, RED), (198, 2, RED)]);
+        round("circle").is(&[(198, 98, RED)]);
+        // An ellipse touches the nearest sides in each direction: 30 across and 50 up and down.
+        round("ellipse closest-side").is(&[(30, 4, RED), (56, 50, RED), (64, 50, BLUE), (50, 90, BLUE), (50, 80, RED)]);
+        round("ellipse farthest-side").is(&[(195, 50, RED), (30, 4, RED), (170, 90, BLUE)]);
+        // Through a corner, an ellipse of the same shape as the one that touches the sides.
+        round("ellipse closest-corner").is(&[(2, 2, RED), (70, 50, RED), (76, 50, BLUE)]);
+        round("farthest-corner").is(&[(198, 50, RED), (198, 2, RED), (198, 98, RED)]);
+        // Radii given outright, about the middle of the box.
+        let s = shot(&at(0, 0, 200, 100, "background:radial-gradient(40px 20px at 50% 50%, #f00 100%, #00f 100%)"));
+        s.is(&[(136, 50, RED), (144, 50, BLUE), (100, 66, RED), (100, 74, BLUE)]);
+        let s = shot(&at(0, 0, 200, 100, "background:radial-gradient(circle 40px at right 50px top 50px, #f00 100%, #00f 100%)"));
+        s.is(&[(150, 50, RED), (150, 14, RED), (150, 6, BLUE), (106, 50, BLUE), (186, 50, RED)]);
+    }
+
+    #[test]
+    fn gradients_go_to_corners_turn_and_repeat() {
+        // Towards a corner, the half-way line runs through the two other corners.
+        let s = shot(&at(0, 0, 200, 100, "background:linear-gradient(to top right, #f00 50%, #00f 50%)"));
+        s.is(&[(20, 60, RED), (100, 70, RED), (100, 30, BLUE), (180, 40, BLUE), (10, 95, RED), (190, 5, BLUE), (40, 30, RED), (160, 70, BLUE)]);
+        let s = shot(&at(0, 0, 200, 100, "background:linear-gradient(to bottom left, #f00 50%, #00f 50%)"));
+        s.is(&[(20, 60, BLUE), (180, 40, RED)]);
+        // A quarter of a turn, begun pointing right and going clockwise: the lower right quarter.
+        let s = shot(&at(0, 0, 100, 100, "background:conic-gradient(from 90deg, #f00 25%, #00f 25%)"));
+        s.is(&[(75, 75, RED), (25, 75, BLUE), (75, 25, BLUE), (25, 25, BLUE)]);
+        let s = shot(&at(0, 0, 100, 100, "background:conic-gradient(at 25% 25%, #f00 90deg, #00f 90deg)"));
+        s.is(&[(60, 10, RED), (60, 60, BLUE), (10, 10, BLUE), (30, 5, RED), (90, 20, RED)]);
+        // Stripes that begin again every twenty pixels.
+        let s = shot(&at(0, 0, 200, 50, "background:repeating-linear-gradient(to right, #f00, #f00 10px, #00f 10px, #00f 20px)"));
+        s.is(&[(5, 25, RED), (15, 25, BLUE), (25, 25, RED), (35, 25, BLUE), (185, 25, RED), (195, 25, BLUE)]);
+        let s = shot(&at(0, 0, 200, 100, "background:repeating-radial-gradient(circle at 100px 50px, #f00, #f00 10px, #00f 10px, #00f 20px)"));
+        s.is(&[(100, 50, RED), (115, 50, BLUE), (125, 50, RED), (135, 50, BLUE), (100, 75, RED)]);
+    }
+
+    #[test]
+    fn what_is_behind_a_box_is_filtered_through_it() {
+        let s = shot(&format!("{}{}", at(0, 0, 100, 100, "background:#00f"), at(25, 25, 50, 50, "backdrop-filter:invert(1)")));
+        s.is(&[(50, 50, YELLOW), (27, 27, YELLOW), (10, 10, BLUE), (80, 50, BLUE)]);
+        // Only inside the box's rounded edge.
+        let s = shot(&format!("{}{}", at(0, 0, 100, 100, "background:#00f"), at(25, 25, 50, 50, "backdrop-filter:invert(1);border-radius:25px")));
+        s.is(&[(50, 50, YELLOW), (27, 27, BLUE), (72, 72, BLUE), (50, 27, YELLOW)]);
+        // Blurred, an edge behind it is neither one colour nor the other; beside the box it stays sharp.
+        let s = shot(&format!("{}{}{}", at(0, 0, 50, 100, "background:#f00"), at(50, 0, 50, 100, "background:#00f"), at(25, 25, 50, 50, "backdrop-filter:blur(8px)")));
+        let (r, _, b) = s.px(50, 50);
+        assert!(r > 60 && b > 60, "{r} {b}");
+        s.is(&[(49, 10, RED), (50, 10, BLUE), (49, 90, RED), (50, 90, BLUE)]);
+    }
+
+    #[test]
+    fn a_background_may_show_only_through_the_letters() {
+        let s = shot("<div style='font:bold 60px sans-serif;background:#f00;-webkit-background-clip:text;background-clip:text;color:transparent'>HHHH</div>");
+        let (red, white) = (s.count(35, 0, 400, RED), s.count(35, 0, 400, WHITE));
+        assert!(red > 20 && white > 200, "{red} red and {white} white in a row through the letters");
+        let b = s.bounds(RED).unwrap();
+        assert!(b.2 < 300 && b.3 < 60, "nothing of it outside them: {b:?}");
+    }
+
+    #[test]
+    fn a_mask_lets_the_colour_through_where_its_picture_is_solid() {
+        const DISC: &str = "url(\"data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' width='10' height='10'><circle cx='5' cy='5' r='5'/></svg>\")";
+        let s = shot(&format!("<style>.m {{ mask-image: {DISC} }}</style><div class='a m' style='left:0;top:0;width:40px;height:40px;background-color:#00f'></div>"));
+        s.is(&[(20, 20, BLUE), (20, 3, BLUE), (2, 2, WHITE), (37, 37, WHITE)]);
+        // The picture is made as large as fits and put in the middle; with no background colour it is the text's.
+        let s = shot(&format!("<style>.m {{ mask-image: {DISC} }}</style><div class='a m' style='left:0;top:0;width:80px;height:40px;color:#f00'></div>"));
+        s.is(&[(40, 20, RED), (24, 20, RED), (56, 20, RED), (10, 20, WHITE), (70, 20, WHITE), (22, 2, WHITE)]);
+    }
+
+    #[test]
+    fn borders_that_look_carved_are_darker_on_one_side() {
+        let light = |c: Rgb| c.0 as u32 + c.1 as u32 + c.2 as u32;
+        let sides = |style: &str| {
+            let s = shot(&at(0, 0, 80, 80, &format!("border:10px {style} #969696")));
+            // The outer and the inner half of the left side, and of the right.
+            [s.px(2, 50), s.px(7, 50), s.px(97, 50), s.px(92, 50), s.px(50, 2), s.px(50, 97)].map(light)
+        };
+        // Pressed in: dark above and to the left. Standing out: the other way round.
+        let [left, left_in, right, right_in, top, bottom] = sides("inset");
+        assert!(left == left_in && right == right_in && left == top && right == bottom && left < right, "inset");
+        let [left, _, right, _, top, bottom] = sides("outset");
+        assert!(left == top && right == bottom && left > right, "outset");
+        // A groove is pressed in on its outer half and stands out on its inner; a ridge is the reverse.
+        let [left, left_in, right, right_in, ..] = sides("groove");
+        assert!(left < left_in && right > right_in && left == right_in, "groove");
+        let [left, left_in, right, right_in, ..] = sides("ridge");
+        assert!(left > left_in && right < right_in && left == right_in, "ridge");
+    }
+
+    #[test]
+    fn a_picture_is_fitted_into_its_box_as_asked() {
+        // A red square of ten pixels in a box 100 by 50.
+        let src = DOT.trim_start_matches("url(\"").trim_end_matches("\")");
+        let fit = |how: &str| shot(&format!("<img src=\"{src}\" style='display:block;width:100px;height:50px;object-fit:{how}'>"));
+        fit("fill").is(&[(2, 2, RED), (97, 47, RED), (50, 25, RED)]);
+        // Whole, and as large as will fit: 50 square in the middle.
+        fit("contain").is(&[(50, 25, RED), (27, 2, RED), (72, 47, RED), (22, 25, WHITE), (78, 25, WHITE)]);
+        // Covering the box, with what does not fit cut away.
+        fit("cover").is(&[(2, 2, RED), (97, 47, RED)]);
+        let s = fit("cover");
+        assert!(!s.inked(0, 50, 400, 300), "none of it is seen outside its box");
+        // Its own size, in the middle.
+        fit("none").is(&[(50, 25, RED), (46, 21, RED), (54, 29, RED), (42, 25, WHITE), (58, 25, WHITE), (50, 17, WHITE)]);
+        // Made smaller if it must be, but never larger.
+        fit("scale-down").is(&[(50, 25, RED), (42, 25, WHITE), (58, 25, WHITE)]);
+        let small = shot(&format!("<img src=\"{src}\" style='display:block;width:8px;height:4px;object-fit:scale-down'>"));
+        small.is(&[(4, 2, RED), (1, 2, WHITE), (6, 2, WHITE)]);
+    }
+
+    #[test]
+    fn the_background_of_the_body_covers_the_whole_window() {
+        // CSS Backgrounds 3, 2.11.2: with none on the root element, the body's background is the canvas's.
+        let s = shot("<body style='background:linear-gradient(to right, #f00 50%, #00f 50%);height:10px'>");
+        s.is(&[(10, 5, RED), (390, 5, BLUE), (10, 290, RED), (390, 290, BLUE), (190, 150, RED), (210, 150, BLUE)]);
+        let s = shot(&format!("<style>body {{ background: {DOT} no-repeat 20px 30px #00f; height: 10px }}</style><body>"));
+        s.is(&[(25, 35, RED), (5, 5, BLUE), (35, 35, BLUE), (300, 250, BLUE)]);
+    }
 }

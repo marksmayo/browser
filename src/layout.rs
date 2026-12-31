@@ -4256,4 +4256,142 @@ mod tests {
         let s = shot(&format!("<div style='display:flex;flex-wrap:wrap-reverse;align-content:flex-start;width:300px;height:100px'>{}{}{}</div>", item("#f00"), item("#00f"), item("#0f0")));
         assert_eq!((s.bounds(RED).map(|b| b.1 + b.3), s.bounds(LIME).map(|b| b.1 + b.3)), (Some(100), Some(90)));
     }
+
+    #[test]
+    fn a_column_of_flex_items_is_packed_as_asked() {
+        // Flexbox 1, 8.2: two items 20 tall in a column 100 tall leave 60 to be given out. Where each begins:
+        let tops = |style: &str, first: &str, second: &str| {
+            let s = shot(&format!("<div style='display:flex;flex-direction:column;height:100px;{style}'><div style='height:20px;background:#f00;{first}'></div><div style='height:20px;background:#00f;{second}'></div></div>"));
+            (s.bounds(RED).unwrap().1, s.bounds(BLUE).unwrap().1)
+        };
+        assert_eq!(tops("", "", ""), (0, 20));
+        assert_eq!(tops("justify-content:flex-end", "", ""), (60, 80));
+        assert_eq!(tops("justify-content:center", "", ""), (30, 50));
+        assert_eq!(tops("justify-content:space-between", "", ""), (0, 80));
+        assert_eq!(tops("justify-content:space-around", "", ""), (15, 65));
+        assert_eq!(tops("justify-content:space-evenly", "", ""), (20, 60));
+        // Turned over, the column begins at the bottom, and its end is the top.
+        assert_eq!(tops("flex-direction:column-reverse", "", ""), (80, 60));
+        assert_eq!(tops("flex-direction:column-reverse;justify-content:flex-end", "", ""), (20, 0));
+        assert_eq!(tops("flex-direction:column-reverse;justify-content:center", "", ""), (50, 30));
+        // 8.1: a margin that is auto takes the room there is, before any of it is given out otherwise.
+        assert_eq!(tops("justify-content:center", "", "margin-top:auto"), (0, 80));
+        assert_eq!(tops("", "margin-bottom:auto", ""), (0, 80));
+        assert_eq!(tops("", "margin-top:auto", ""), (60, 80));
+        // 9.7: items too tall for the column are made shorter, each by its share.
+        let s = shot("<div style='display:flex;flex-direction:column;height:100px'><div style='height:80px;overflow:hidden;background:#f00'></div><div style='height:120px;overflow:hidden;background:#00f'></div></div>");
+        assert_eq!((s.bounds(RED), s.bounds(BLUE)), (Some((0, 0, 400, 40)), Some((0, 40, 400, 60))));
+        let s = shot("<div style='display:flex;flex-direction:column;height:100px'><div style='height:80px;overflow:hidden;flex-shrink:0;background:#f00'></div><div style='height:120px;overflow:hidden;background:#00f'></div></div>");
+        assert_eq!((s.bounds(RED), s.bounds(BLUE)), (Some((0, 0, 400, 80)), Some((0, 80, 400, 20))));
+    }
+
+    #[test]
+    fn letters_are_shown_in_the_case_asked_for() {
+        // CSS Text 3, 2.1: the text is painted as though it had been written in that case.
+        let shown = |style: &str, text: &str| shot(&format!("<div style='font:30px sans-serif;{style}'>{text}</div>")).0.px;
+        assert!(shown("text-transform:capitalize", "hello wORLD, it's 2day") == shown("", "Hello WORLD, It's 2day"));
+        assert!(shown("text-transform:uppercase", "Hello world") == shown("", "HELLO WORLD"));
+        assert!(shown("text-transform:lowercase", "Hello WORLD") == shown("", "hello world"));
+        assert!(shown("text-transform:uppercase", "Hello world") != shown("", "Hello world"));
+        // What is asked of a box is asked of what is in it, unless that says otherwise.
+        assert!(shown("text-transform:uppercase", "ab <span style='text-transform:none'>cd</span>") == shown("", "AB <span>cd</span>"));
+    }
+
+    #[test]
+    fn boxes_in_a_line_are_raised_and_lowered() {
+        // CSS 2.2, 10.8.1. Two small boxes on a line: the first on the baseline, the second moved. (top, bottom) of each.
+        let pair = |va: &str| {
+            let s = shot(&format!("<div style='font:20px sans-serif;line-height:40px;margin-top:50px'><span style='display:inline-block;width:10px;height:10px;background:#f00'></span><span style='display:inline-block;width:10px;height:10px;background:#00f;vertical-align:{va}'></span></div>"));
+            let (r, b) = (s.bounds(RED).unwrap(), s.bounds(BLUE).unwrap());
+            (r.1 as i32, b.1 as i32)
+        };
+        let (red, blue) = pair("baseline");
+        assert_eq!(red, blue);
+        // A length raises the box by that much, or lowers it if less than nothing.
+        let (red, blue) = pair("5px");
+        assert_eq!(blue, red - 5);
+        let (red, blue) = pair("-7px");
+        assert_eq!(blue, red + 7);
+        // A percentage is of the box's own line height: here a quarter of 40.
+        let (red, blue) = pair("25%");
+        assert_eq!(blue, red - 10);
+        let (red, blue) = pair("super");
+        assert!(blue < red && blue >= red - 12, "{blue} {red}");
+        let (red, blue) = pair("sub");
+        assert!(blue > red && blue <= red + 8, "{blue} {red}");
+        // The top of the box at the top of the letters; its bottom at their bottom, which is below the baseline.
+        let (red, top) = pair("text-top");
+        let (_, bottom) = pair("text-bottom");
+        assert!(top < red && bottom > red, "{top} {red} {bottom}");
+        let letters = bottom + 10 - top;
+        assert!((18..=32).contains(&letters), "letters of 20 pixels are {letters} tall");
+    }
+
+    #[test]
+    fn what_does_not_fit_beside_a_float_goes_below_it() {
+        // CSS 2.2, 9.5: a line box is moved down until there is room for what it must hold.
+        let beside = |inner: &str| place(&format!("<div style='width:100px;font-size:0'><div style='float:left;width:80px;height:30px;background:#f00'></div>{inner}</div>"), BLUE);
+        assert_eq!(beside("<span style='display:inline-block;width:20px;height:10px;background:#00f'></span>"), (80, 0, 20, 10));
+        assert_eq!(beside("<span style='display:inline-block;width:50px;height:10px;background:#00f'></span>"), (0, 30, 50, 10));
+        // And so is a box that keeps floats out of itself, if it is too wide to stand beside them.
+        assert_eq!(beside("<div style='overflow:hidden;width:20px;height:10px;background:#00f'></div>"), (80, 0, 20, 10));
+        assert_eq!(beside("<div style='overflow:hidden;width:50px;height:10px;background:#00f'></div>"), (0, 30, 50, 10));
+        // Between two floats, one of them shorter: below the shorter is room enough.
+        let s = place("<div style='width:100px;font-size:0'><div style='float:left;width:40px;height:30px;background:#f00'></div><div style='float:right;width:40px;height:10px;background:#0f0'></div><div style='overflow:hidden;width:50px;height:10px;background:#00f'></div></div>", BLUE);
+        assert_eq!(s, (40, 10, 50, 10));
+    }
+
+    #[test]
+    fn a_sticky_box_stays_in_view_while_its_container_does() {
+        // CSS Positioned Layout 3, 3.4: it is held 10 pixels below the top of the window, but never leaves the box it is in.
+        let page = "<div style='height:50px'></div><div style='height:400px'><div style='position:sticky;top:10px;height:20px;background:#f00'></div><div style='height:20px;background:#00f'></div></div><div style='height:1000px'></div>";
+        assert_eq!(scrolled(page, 0.0).bounds(RED), Some((0, 50, 400, 20)));
+        assert_eq!(scrolled(page, 30.0).bounds(RED), Some((0, 20, 400, 20)));
+        let s = scrolled(page, 100.0);
+        assert_eq!(s.bounds(RED), Some((0, 10, 400, 20)));
+        // What comes after it stays where it was, and so has gone off the top.
+        assert_eq!(s.bounds(BLUE), None);
+        assert_eq!(scrolled(page, 300.0).bounds(RED), Some((0, 10, 400, 20)));
+        // The container ends at 450: the box goes up with it.
+        assert_eq!(scrolled(page, 430.0).bounds(RED), Some((0, 0, 400, 20)));
+        assert_eq!(scrolled(page, 440.0).bounds(RED), Some((0, 0, 400, 10)));
+        assert_eq!(scrolled(page, 460.0).bounds(RED), None);
+    }
+
+    #[test]
+    fn the_first_letter_is_styled_by_itself() {
+        // CSS Pseudo-Elements 4, 4.2. How wide the red behind the first letter is, if there is any.
+        let red = |inner: &str| shot(&format!("<style>.f::first-letter {{ background: #f00 }}</style><div class=f style='font:40px sans-serif'>{inner}</div>")).bounds(RED).map(|b| b.2);
+        let one = red("HHHH").expect("a first letter");
+        assert!((15..40).contains(&one), "{one}");
+        // Punctuation before the letter, and after it, belongs to it.
+        let quoted = red("\u{201C}HHHH").unwrap();
+        assert!(quoted > one + 5, "{quoted} {one}");
+        assert!(red("\u{201C}H\u{201D}HHH").unwrap() > quoted + 5);
+        // It is the first letter of the first line, though that is in a block inside.
+        assert_eq!(red("<p style='margin:0'>HHHH</p>"), Some(one));
+        assert_eq!(red("<span>HHHH</span>"), Some(one));
+        // White space before it is not it.
+        assert_eq!(red("  \n HHHH"), Some(one));
+        // There is none where the line begins with something that is not text.
+        assert_eq!(red("<span style='display:inline-block;width:10px;height:10px'></span>HHHH"), None);
+        assert_eq!(red(""), None);
+    }
+
+    #[test]
+    fn a_drawing_keeps_its_shape_when_one_side_is_given() {
+        // CSS 2.2, 10.3.2 and 10.6.2: a replaced box with a ratio and one side given takes the other from the ratio.
+        let svg = |style: &str| place(&format!("<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 10' width='20' height='10' style='{style}'><rect width='20' height='10' fill='red'/></svg>"), RED);
+        assert_eq!(svg(""), (0, 0, 20, 10));
+        assert_eq!(svg("width:100px;height:auto"), (0, 0, 100, 50));
+        assert_eq!(svg("height:50px;width:auto"), (0, 0, 100, 50));
+        assert_eq!(svg("width:60px;height:30px"), (0, 0, 60, 30));
+    }
+
+    #[test]
+    fn a_box_broken_into_columns_takes_what_is_in_it_along() {
+        // CSS Multi-column 1, 3: the content is balanced over the columns, whatever boxes it is wrapped in.
+        let s = shot("<div style='column-count:2;column-gap:0;width:200px'><section><div style='height:50px;background:#f00'></div><div style='height:50px;background:#00f'></div></section></div>");
+        assert_eq!((s.bounds(RED), s.bounds(BLUE)), (Some((0, 0, 100, 50)), Some((100, 0, 100, 50))));
+    }
 }

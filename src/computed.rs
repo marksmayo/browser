@@ -720,4 +720,54 @@ mod tests {
     fn a_property_of_the_pages_own_may_be_a_block() {
         assert_eq!(one("--x: {a: b; c}", "--x"), "{a: b; c}");
     }
+
+    #[test]
+    fn inherit_takes_the_value_of_the_box_outside() {
+        // CSS Cascade 4, 7.3.2: `inherit` gives a property the computed value it has on the parent,
+        // whether or not the property is one that is inherited of itself.
+        let given = [
+            ("display", "list-item"), ("position", "relative"), ("float", "right"), ("clear", "both"), ("width", "123px"), ("height", "45px"),
+            ("border-top-width", "3px"), ("border-right-width", "4px"), ("border-bottom-width", "5px"), ("border-left-width", "6px"),
+            ("border-top-style", "dashed"), ("border-right-style", "dotted"), ("border-bottom-style", "double"), ("border-left-style", "groove"),
+            ("border-top-color", "rgb(1, 2, 3)"), ("border-right-color", "rgb(2, 3, 4)"), ("border-bottom-color", "rgb(3, 4, 5)"), ("border-left-color", "rgb(4, 5, 6)"),
+            ("top", "7px"), ("right", "8px"), ("bottom", "9px"), ("left", "10px"),
+            ("background-color", "rgb(9, 8, 7)"), ("background-image", "linear-gradient(rgb(255, 0, 0), rgb(0, 0, 255))"), ("background-size", "10px 20px"), ("background-clip", "content-box"),
+            ("background-origin", "content-box"), ("background-repeat", "no-repeat"), ("background-position", "10px 20px"), ("background-attachment", "fixed"),
+            ("transform", "matrix(1, 0, 0, 1, 10, 20)"), ("transform-origin", "10px 20px"), ("rotate", "45deg"), ("scale", "2"), ("translate", "10px 20px"),
+            ("filter", "blur(2px)"), ("backdrop-filter", "blur(3px)"), ("mix-blend-mode", "multiply"), ("box-shadow", "rgb(255, 0, 0) 1px 2px 3px 0px"),
+            ("box-sizing", "border-box"), ("opacity", "0.5"), ("z-index", "7"), ("overflow", "hidden"), ("vertical-align", "top"), ("text-decoration-line", "underline"),
+            ("text-overflow", "ellipsis"), ("object-fit", "cover"), ("aspect-ratio", "2 / 1"),  
+            ("column-count", "3"), ("column-width", "80px"), ("column-rule-width", "2px"), ("column-rule-style", "solid"), ("column-rule-color", "rgb(5, 6, 7)"), ("column-span", "all"),
+            ("break-inside", "avoid"), ("break-before", "column"), ("break-after", "column"),
+            ("outline-width", "2px"), ("outline-style", "dotted"), ("outline-color", "rgb(6, 7, 8)"), ("outline-offset", "3px"),
+            ("counter-reset", "a 1"), ("counter-increment", "b 2"), ("counter-set", "c 3"), ("table-layout", "fixed"),
+            ("flex-direction", "column"), ("flex-wrap", "wrap"), ("justify-content", "center"), ("align-content", "center"), ("align-items", "center"), ("align-self", "center"),
+            ("justify-items", "center"), ("justify-self", "center"), ("flex-grow", "2"), ("flex-shrink", "3"), ("flex-basis", "40px"), ("order", "4"), ("row-gap", "5px"), ("column-gap", "6px"),
+            ("grid-template-columns", "10px 20px"), ("grid-template-rows", "30px"), ("grid-column-start", "2"), ("grid-column-end", "3"), ("grid-row-start", "4"), ("grid-row-end", "5"),
+            ("grid-auto-flow", "column"), ("grid-template-areas", "\"a b\""), ("grid-auto-columns", "11px"), ("grid-auto-rows", "12px"),
+            ("border-top-left-radius", "1px"), ("border-top-right-radius", "2px"), ("border-bottom-right-radius", "3px"), ("border-bottom-left-radius", "4px"),
+            ("transition-property", "opacity"), ("transition-duration", "2s"), ("transition-delay", "1s"),
+            ("animation-name", "spin"), ("animation-duration", "3s"), ("animation-delay", "2s"), ("animation-iteration-count", "4"),
+            ("animation-play-state", "paused"),
+            // And those that are inherited anyway, when asked outright.
+            ("color", "rgb(10, 20, 30)"), ("font-family", "monospace"), ("font-size", "31px"), ("font-weight", "700"), ("font-style", "italic"), ("line-height", "37px"),
+            ("text-align", "center"), ("text-indent", "12px"), ("text-transform", "uppercase"), ("white-space", "pre"), ("visibility", "hidden"), ("pointer-events", "none"),
+            ("cursor", "pointer"), ("list-style-type", "square"), ("list-style-position", "inside"), ("quotes", "\"<\" \">\""), ("border-collapse", "collapse"),
+            ("border-spacing", "3px 4px"), ("caption-side", "bottom"), ("empty-cells", "hide"), ("letter-spacing", "2px"), ("word-spacing", "3px"),
+            ("fill", "rgb(1, 1, 1)"), ("stroke", "rgb(2, 2, 2)"), ("stroke-width", "3px"),
+        ];
+        let props: Vec<&str> = given.iter().map(|g| g.0).collect();
+        let plain = told("", &props);
+        // The parent is given every value at once; borders and outlines need a style to have a width, and offsets a position.
+        let outer: String = given.iter().map(|(p, v)| format!("{p}: {v}; ")).collect();
+        let inherits: String = given.iter().map(|(p, _)| format!("{p}: inherit; ")).collect();
+        let got = told_in(&outer, &inherits, &props);
+        let mut wrong = Vec::new();
+        for (k, (prop, value)) in given.iter().enumerate() {
+            if got[k] != *value {
+                wrong.push(format!("{prop}: {:?}, not {value:?} (by itself {:?})", got[k], plain[k]));
+            }
+        }
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    }
 }
