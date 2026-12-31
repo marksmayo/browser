@@ -454,6 +454,10 @@ impl App {
 
     /// See whether something the window heard of is for the tools. Answers whether it was.
     pub(super) fn dev_event(&mut self, event: &WindowEvent) -> bool {
+        // An open menu lies over the tools and has the keys: nothing is theirs until it has closed.
+        if self.menu.is_some() {
+            return false;
+        }
         if let WindowEvent::KeyboardInput { event, .. } = event {
             // A key that went down in the tools does not come up in the page.
             let ours = !self.editing && self.tabs[self.active].dev.as_ref().is_some_and(|p| p.focus);
@@ -1437,5 +1441,31 @@ mod tests {
         press(&mut app, close.0, close.1);
         assert!(app.tabs[0].dev.is_none());
         assert_eq!(app.viewport().1, whole);
+    }
+    #[test]
+    fn an_open_menu_is_answered_before_the_tools_under_it() {
+        use winit::event::DeviceId;
+        let mut app = window("<!DOCTYPE html><body><p>text</p>");
+        assert!(named(&mut app, NamedKey::F12));
+        app.dev_wait();
+        let g = app.dev_geom().unwrap();
+        let moved = |x: f32, y: f32| WindowEvent::CursorMoved { device_id: DeviceId::dummy(), position: (x as f64, y as f64).into() };
+        let pressed = WindowEvent::MouseInput { device_id: DeviceId::dummy(), state: ElementState::Pressed, button: MouseButton::Left };
+        // Over the tools with no menu open, the pointer is theirs.
+        assert!(app.dev_event(&moved(100.0, g.top + 40.0)));
+        // A menu opened low on the page hangs down over the tools: its entries there are the menu's.
+        let rows = crate::menu::context(&app.state(), false);
+        app.open_at(rows, (100.0, g.top - 20.0), true);
+        let p = app.panel().unwrap();
+        let reload = app.menu.as_ref().unwrap().rows.iter().position(|r| *r == Some(crate::menu::Act::Reload)).unwrap();
+        let (x, y) = ((p.x0 + p.x1) / 2.0, (p.rows[reload].0 + p.rows[reload].1) / 2.0);
+        assert!(y > g.top, "the entry lies over the tools");
+        assert!(!app.dev_event(&moved(x, y)), "the tools took the pointer from an open menu");
+        app.cursor = (x, y);
+        assert!(!app.dev_event(&pressed), "the tools took a press on a menu entry");
+        assert_eq!(app.menu_press(MouseButton::Left), Some(crate::menu::Act::Reload));
+        assert!(app.menu.is_none() && app.tabs[0].dev.is_some());
+        // With the menu gone they have the pointer again.
+        assert!(app.dev_event(&moved(100.0, g.top + 40.0)));
     }
 }
