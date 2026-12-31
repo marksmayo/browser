@@ -37,11 +37,11 @@
 [![ES6: 98.1%](https://img.shields.io/badge/ES6-98.1%25-yellowgreen)](#brio-among-the-javascript-engines)
 [![ES2016+: 100%](https://img.shields.io/badge/ES2016%2B-100%25-brightgreen)](#brio-among-the-javascript-engines)
 
-[![lines of code: 92,806](https://img.shields.io/badge/lines%20of%20code-92%2C806-informational)](https://github.com/marksmayo/browser)
-[![Rust: 80,904](https://img.shields.io/badge/Rust-80%2C904-dea584?logo=rust&logoColor=white)](https://github.com/marksmayo/browser/search?l=Rust)
-[![JavaScript: 9,298](https://img.shields.io/badge/JavaScript-9%2C298-f1e05a?logo=javascript&logoColor=white)](https://github.com/marksmayo/browser/search?l=JavaScript)
-[![Python: 2,254](https://img.shields.io/badge/Python-2%2C254-3572a5?logo=python&logoColor=white)](https://github.com/marksmayo/browser/search?l=Python)
-[![YAML: 347](https://img.shields.io/badge/YAML-347-cb171e?logo=yaml&logoColor=white)](https://github.com/marksmayo/browser/search?l=YAML)
+[![lines of code: 99,299](https://img.shields.io/badge/lines%20of%20code-99%2C299-informational)](https://github.com/marksmayo/browser)
+[![Rust: 87,021](https://img.shields.io/badge/Rust-87%2C021-dea584?logo=rust&logoColor=white)](https://github.com/marksmayo/browser/search?l=Rust)
+[![JavaScript: 9,484](https://img.shields.io/badge/JavaScript-9%2C484-f1e05a?logo=javascript&logoColor=white)](https://github.com/marksmayo/browser/search?l=JavaScript)
+[![Python: 2,439](https://img.shields.io/badge/Python-2%2C439-3572a5?logo=python&logoColor=white)](https://github.com/marksmayo/browser/search?l=Python)
+[![YAML: 352](https://img.shields.io/badge/YAML-352-cb171e?logo=yaml&logoColor=white)](https://github.com/marksmayo/browser/search?l=YAML)
 [![CSS: 3](https://img.shields.io/badge/CSS-3-663399?logo=css&logoColor=white)](https://github.com/marksmayo/browser/search?l=CSS)
 <!-- badges:end -->
 
@@ -208,7 +208,7 @@ The 33 features that Swish and at least one other browser have in full are not e
 | XML and XHTML documents | 🥈 | 🥇 | 🥇 | 🥇 | 🥇 | 🥇 | Swish: pages, frames and scripts; entities of the document's own DTD, style sheets, a folding tree, XPath; no XSLT, no Shift_JIS, EUC, Big5 or GBK |
 | Frames (iframe, object) | 🥈 | 🥇 | 🥇 | 🥇 | 🥇 | 🥇 | Swish: frames of the same origin load, run scripts, are drawn and take clicks; those of other origins are pages of their own, each on its own thread with its own script engine, that scroll, take clicks and typing and talk to the page by postMessage. Left: scrolling and typing in frames of the same origin, and most of sandbox |
 | **CSS** | | | | | | | |
-| Flexbox | 🥈 | 🥇 | 🥇 | 🥇 | 🥇 | 🥇 | Swish: rows, columns, wrapping, alignment, gaps and flexible sizes; not yet checked against the flexbox test suite |
+| Flexbox | 🥈 | 🥇 | 🥇 | 🥇 | 🥇 | 🥇 | Swish: rows, columns, wrapping, alignment, baselines, gaps, flexible and automatic least sizes, right to left; no vertical writing modes |
 | Grid | 🥈 | 🥇 | 🥇 | 🥇 | 🥇 | 🥇 | Swish: named lines and areas, flexible and repeated tracks, dense packing; subgrid for columns only |
 | Web fonts (@font-face) | 🥈 | 🥇 | 🥇 | 🥇 | 🥇 | 🥇 | Swish: TrueType, OpenType, WOFF and WOFF2, variable weights, unicode-range; no font-feature-settings |
 | Transforms, transitions, animations | 🥈 | 🥇 | 🥇 | 🥇 | 🥇 | 🥇 | Swish: transitions, @keyframes, element.animate() and 2D transforms; 3D ones are flattened |
@@ -220,7 +220,7 @@ The 33 features that Swish and at least one other browser have in full are not e
 | **Text** | | | | | | | |
 | Complex shaping, bidirectional text, font fallback |  | 🥇 | 🥇 | 🥇 | 🥇 | 🥇 |  |
 | **Scripting** | | | | | | | |
-| JavaScript JIT compiler |  | 🥇 | 🥇 | 🥇 | 🥇 | 🥇 | Swish runs JavaScript in an interpreter, Brio |
+| JavaScript JIT compiler |  | 🥇 | 🥇 | 🥇 | 🥇 | 🥇 | Swish runs JavaScript in an interpreter; Brio has a compiler of one tier, which is off unless BRIO_JIT=on |
 | DOM and Web APIs | 🥈 | 🥇 | 🥇 | 🥇 | 🥇 | 🥇 | Swish: core DOM, events, ranges, timers, fetch, storage, History, observers (mutation, resize, intersection, performance), custom elements; no canvas, workers, IndexedDB or media APIs |
 | WebAssembly |  | 🥇 | 🥇 | 🥇 | 🥇 | 🥇 |  |
 | Web Workers and Service Workers | 🥈 | 🥇 | 🥇 | 🥇 | 🥇 | 🥇 | Swish: dedicated workers with ports, nested workers and modules; service workers with the Cache API; no shared workers, and service workers cannot stream their answers |
