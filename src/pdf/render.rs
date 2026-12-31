@@ -654,9 +654,10 @@ impl<'a> Run<'a> {
         // Is the space only turned and evenly scaled? Then the pen can be scaled with it.
         let even = (m.a * m.a + m.b * m.b - m.c * m.c - m.d * m.d).abs() < 1e-3 * k * k && (m.a * m.c + m.b * m.d).abs() < 1e-3 * k * k;
         let shape = if even || self.s.width * k < 1.5 {
-            // Never thinner than a pixel: a hairline is still a line.
+            // Thinner than a pixel it is fainter, down to a half; no width at all is the thinnest full line there is.
+            let wide = if self.s.width == 0.0 { 1.0 } else { (self.s.width * k).max(0.5) };
             let on: Vec<(Vec<Pt>, bool)> = lines.iter().map(|(points, closed)| (points.iter().map(|p| m.apply(*p)).collect(), *closed)).collect();
-            vector::stroke(&on, &pen((self.s.width * k).max(1.0), k), 1.0)
+            vector::stroke(&on, &pen(wide, k), 1.0)
         } else {
             vector::stroke(lines, &pen(self.s.width, 1.0), k).into_iter().map(|c| c.into_iter().map(|p| m.apply(p)).collect()).collect()
         };

@@ -75,7 +75,7 @@ impl File {
     }
 
     pub fn open_with(data: Vec<u8>, password: &[u8]) -> Result<File, String> {
-        if find(&data[..data.len().min(2048)], b"%PDF-").is_none() {
+        if find(&data[..data.len().min(2048)], b"%PDF-").is_none() && find(&data[data.len().saturating_sub(2048)..], b"startxref").is_none() {
             return Err("This is not a PDF file".into());
         }
         let mut f = File {

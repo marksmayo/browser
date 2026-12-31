@@ -91,7 +91,9 @@ impl Sfnt {
             }
             (u16_at(loca, g * 2) as usize * 2, u16_at(loca, g * 2 + 2) as usize * 2)
         };
-        glyf.get(a..b.min(glyf.len())).filter(|d| d.len() >= 10)
+        // One that ends before it starts is of a table put together wrongly: it says itself how long it is.
+        let b = if b < a { glyf.len() } else { b.min(glyf.len()) };
+        glyf.get(a..b).filter(|d| d.len() >= 10)
     }
 
     /// A glyph's outline in units of the font, added to `out`.

@@ -525,32 +525,49 @@ fn the_tools_zoom_fit_and_go_to_a_page() {
     const SEEN: &str = "[document.getElementById('size').textContent, document.getElementById('p1').offsetWidth, document.getElementById('number').value]";
     viewer(three(), "https://example.test/a.pdf", |ask| {
         ask("const press = (id) => document.getElementById(id).click(), type = (n) => { const box = document.getElementById('number'); box.focus(); box.value = n; box.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' })); }; 0");
-        assert_eq!(ask(SEEN), r#"["100%",200,"1"]"#);
+        assert_eq!(ask(SEEN), "100%,200,1");
         // To a page by its number: its top is under the bar.
         assert_eq!(ask("(type('3'), Math.round(document.getElementById('p3').getBoundingClientRect().top))"), "44");
-        assert_eq!(ask(SEEN), r#"["100%",200,"3"]"#);
+        assert_eq!(ask(SEEN), "100%,200,3");
         // Larger and smaller, staying on the page.
         ask("press('more')");
-        assert_eq!(ask(SEEN), r#"["110%",220,"3"]"#);
+        assert_eq!(ask(SEEN), "110%,220,3");
         ask("(press('less'), press('less'))");
-        assert_eq!(ask(SEEN), r#"["90%",180,"3"]"#);
+        assert_eq!(ask(SEEN), "90%,180,3");
         // To the width of the window, less a little at the sides; and the whole page in the window.
         ask("press('wide')");
-        assert_eq!(ask("[document.getElementById('p1').offsetWidth, document.getElementById('wide').className]"), r#"[376,"on"]"#);
+        assert_eq!(ask("[document.getElementById('p1').offsetWidth, document.getElementById('wide').className]"), "376,on");
         ask("press('whole')");
         assert_eq!(ask("Math.round(document.getElementById('p1').offsetHeight)"), "248");
         ask("press('size')");
-        assert_eq!(ask(SEEN), r#"["100%",200,"3"]"#);
+        assert_eq!(ask(SEEN), "100%,200,3");
         // What is no page is passed over; past the end is the last.
         ask("type('x')");
-        assert_eq!(ask(SEEN), r#"["100%",200,"3"]"#);
+        assert_eq!(ask(SEEN), "100%,200,3");
         ask("(type('1'), type('99'))");
-        assert_eq!(ask(SEEN), r#"["100%",200,"3"]"#);
+        assert_eq!(ask(SEEN), "100%,200,3");
     });
     // The address may say where to open it (RFC 8118); a page too wide for the window is made to fit.
-    viewer(three(), "https://example.test/a.pdf#page=2&zoom=50", |ask| assert_eq!(ask(SEEN), r#"["50%",100,"2"]"#));
+    viewer(three(), "https://example.test/a.pdf#page=2&zoom=50", |ask| assert_eq!(ask(SEEN), "50%,100,2"));
     let wide = String::from_utf8_lossy(&three()).replace("[0 0 150 300]", "[0 0 600 300]").into_bytes();
     viewer(wide, "https://example.test/a.pdf", |ask| assert_eq!(ask("document.getElementById('p1').offsetWidth"), "376"));
+}
+
+#[test]
+fn the_text_of_a_long_document_comes_after_its_pages() {
+    // Three lines are read before it is shown (in tests); the last page is out of view, and comes later.
+    let page = |n: usize| o(&format!("<< /Type /Page /Contents {n} 0 R /Resources << /Font << /F1 << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >> >> >> /Annots [<< /Subtype /Link /Rect [0 0 9 9] /Dest [3 0 R /Fit] >>] >>"));
+    let words = |w: &str| stream("", format!("BT /F1 10 Tf 10 280 Td ({w} one) Tj 0 -20 Td ({w} two) Tj ET").as_bytes());
+    let mut all = vec![o("<< /Type /Catalog /Pages 2 0 R >>"), o("<< /Type /Pages /Kids [3 0 R 4 0 R 5 0 R] /MediaBox [0 0 150 900] >>")];
+    all.extend([page(6), page(7), page(8), words("First"), words("Second"), words("Third")]);
+    viewer(build(&all), "https://example.test/a.pdf", |ask| {
+        const TEXT: &str = "Array.from(document.getElementById('p3').querySelectorAll('.t, a'), (e) => e.textContent || e.getAttribute('href')).join()";
+        assert_eq!(ask("(document.getElementById('p2').textContent.slice(0, 10), document.getElementById('p3').hasAttribute('data-late'))"), "true");
+        ask("(document.getElementById('number').focus(), document.getElementById('number').value = '3', document.getElementById('number').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' })))");
+        assert_eq!(ask(TEXT), "Third one,Third two,#p1");
+        // Only the viewer knows the number of the document.
+        assert_eq!(ask("(() => { const c = document.createElement('canvas'); c.setAttribute('data-swish-pdf', '1:0'); return c.getContext('swish-pdf'); })()"), "null");
+    });
 }
 
 #[test]
@@ -561,9 +578,11 @@ fn a_locked_document_asks_for_its_password() {
             ask(&format!("(document.querySelector('input').value = '{word}', document.querySelector('button').click())"));
             ask("document.body.textContent")
         };
-        assert!(open("wrong").contains("That password does not open it."));
-        assert!(open("secret").contains("Locked text 123"));
-        assert_eq!(ask("[document.title, document.getElementById('number').value]"), r#"["A locked file","1"]"#);
+        let said = open("wrong");
+        assert!(said.contains("That password does not open it."), "{said}");
+        let said = open("secret");
+        assert!(said.contains("Locked text 123"), "{said}");
+        assert_eq!(ask("[document.title, document.getElementById('number').value]"), "A locked file,1");
     });
 }
 
@@ -584,7 +603,8 @@ fn text_is_found_selected_and_copied() {
         page.pointer_down(&mut net, fonts, x + 14.0, y + 23.0, 1);
         page.pointer_move(&mut net, fonts, x + 100.0, y + 49.0);
         page.pointer_up(&mut net, fonts, x + 100.0, y + 49.0, 1);
-        assert_eq!(page.ask("getSelection().toString()", &mut net, fonts), r#""First words\nSecond line""#);
+        let (from, to) = page.picked.unwrap();
+        assert_eq!(crate::layout::picked_text(page.root.as_ref().unwrap(), from, to), "First words\nSecond line");
     });
     view::new_page();
 }

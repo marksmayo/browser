@@ -10,6 +10,8 @@ pub struct Type1 {
     pub matrix: [f32; 6],
     /// The glyph name of each code, if the font has an encoding of its own (else the standard one).
     pub encoding: Option<Vec<String>>,
+    /// The names of its glyphs, as they come.
+    pub order: Vec<String>,
     chars: HashMap<String, Vec<u8>>,
     subrs: Vec<Vec<u8>>,
 }
@@ -87,7 +89,7 @@ impl Type1 {
         let p = &private[..];
         let after = |hay: &[u8], key: &[u8]| super::file::find(hay, key).map(|i| i + key.len());
         let len_iv = after(p, b"/lenIV").and_then(|i| word(p, i)).and_then(|w| number(p, w)).map_or(4, |v| v.clamp(0.0, 16.0) as usize);
-        let mut font = Type1 { matrix: [0.001, 0.0, 0.0, 0.001, 0.0, 0.0], encoding: None, chars: HashMap::default(), subrs: Vec::new() };
+        let mut font = Type1 { matrix: [0.001, 0.0, 0.0, 0.001, 0.0, 0.0], encoding: None, order: Vec::new(), chars: HashMap::default(), subrs: Vec::new() };
         // `/Subrs 5 array` then `dup 0 15 RD` and fifteen bytes, for each.
         let chars_at = super::file::find(p, b"/CharStrings");
         if let Some(mut i) = after(p, b"/Subrs").filter(|&i| chars_at.is_none_or(|c| i < c)) {
@@ -127,7 +129,9 @@ impl Type1 {
             let (Some(size), Some(rd)) = (number(p, len), word(p, len.1)) else { continue };
             let size = size.max(0.0) as usize;
             let Some(code) = p.get(rd.1 + 1..(rd.1 + 1).saturating_add(size)) else { break };
-            font.chars.insert(String::from_utf8_lossy(&p[w.0 + 1..w.1]).into_owned(), decipher(code, 4330, len_iv));
+            let name = String::from_utf8_lossy(&p[w.0 + 1..w.1]).into_owned();
+            font.order.push(name.clone());
+            font.chars.insert(name, decipher(code, 4330, len_iv));
             i = rd.1 + 1 + size;
         }
         if font.chars.is_empty() {

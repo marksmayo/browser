@@ -19,7 +19,8 @@ pub enum Painted {
 fn jpeg(data: &[u8]) -> Option<(Vec<u8>, usize, usize, usize)> {
     use zune_jpeg::zune_core::colorspace::ColorSpace;
     use zune_jpeg::zune_core::options::DecoderOptions;
-    let mut probe = zune_jpeg::JpegDecoder::new_with_options(std::io::Cursor::new(data), DecoderOptions::default());
+    let options = DecoderOptions::default().set_max_width(65535).set_max_height(65535);
+    let mut probe = zune_jpeg::JpegDecoder::new_with_options(std::io::Cursor::new(data), options);
     probe.decode_headers().ok()?;
     let input = probe.input_colorspace()?;
     let info = probe.info()?;
@@ -32,7 +33,7 @@ fn jpeg(data: &[u8]) -> Option<(Vec<u8>, usize, usize, usize)> {
     if w == 0 || h == 0 || w * h * n > LARGEST {
         return None;
     }
-    let mut decoder = zune_jpeg::JpegDecoder::new_with_options(std::io::Cursor::new(data), DecoderOptions::default().jpeg_set_out_colorspace(out));
+    let mut decoder = zune_jpeg::JpegDecoder::new_with_options(std::io::Cursor::new(data), options.jpeg_set_out_colorspace(out));
     let mut px = decoder.decode().ok()?;
     if px.len() < w * h * n {
         return None;
@@ -91,9 +92,15 @@ pub fn load(doc: &Doc, dict: &Dict, mut parts: Decoded, spaces: Option<&Dict>, w
             (space, n, 8, data)
         }
         Some((Codec::Jpx, _)) => {
-            let p = super::jpx::decode(&parts.data, want)?;
+            let space = Space::load(file, &named, spaces);
+            // Numbers that stand for colours cannot be made smaller, and are numbers again.
+            let by_number = space.as_ref().is_some_and(|s| matches!(**s, Space::Indexed(_)));
+            let mut p = super::jpx::decode(&parts.data, if by_number { (f32::MAX, f32::MAX) } else { want })?;
+            if by_number && p.bits < 8 {
+                p.data.iter_mut().for_each(|v| *v = ((*v as u32 * ((1 << p.bits) - 1) + 127) / 255) as u8);
+            }
             (w, h) = (p.w, p.h);
-            let space = Space::load(file, &named, spaces).filter(|s| s.n() == p.n && !matches!(**s, Space::Pattern(_))).unwrap_or_else(|| by_count(p.n));
+            let space = space.filter(|s| s.n() == p.n && !matches!(**s, Space::Pattern(_))).unwrap_or_else(|| by_count(p.n));
             (space, p.n, 8, p.data)
         }
         Some(_) => return None,
@@ -111,7 +118,7 @@ pub fn load(doc: &Doc, dict: &Dict, mut parts: Decoded, spaces: Option<&Dict>, w
     }
     // Made smaller as it is read, when it is drawn much smaller than it is.
     let k = ((w as f32 / want.0.max(1.0)).min(h as f32 / want.1.max(1.0)).floor() as usize).clamp(1, 64);
-    let (ow, oh) = (w.div_ceil(k), h.div_ceil(k));
+    let (mut ow, mut oh) = (w.div_ceil(k), h.div_ceil(k));
     let mut samples = vec![0u8; w * n];
     let line = |y: usize| data.get(y * row..).map_or(&[][..], |d| &d[..row.min(d.len())]);
     if stencil {
@@ -201,6 +208,16 @@ pub fn load(doc: &Doc, dict: &Dict, mut parts: Decoded, spaces: Option<&Dict>, w
             None
         };
         if let Some((mw, mh, a)) = alpha {
+            // A finer mask over a coarse picture (letters over their colours, in scans): the picture is made as fine.
+            if mw > ow || mh > oh {
+                let (nw, nh) = (mw.max(ow), mh.max(oh));
+                let mut finer = Vec::with_capacity(nw * nh * 4);
+                for (y, x) in (0..nh).flat_map(|y| (0..nw).map(move |x| (y, x))) {
+                    let i = ((y * oh / nh) * ow + x * ow / nw) * 4;
+                    finer.extend_from_slice(&rgba[i..i + 4]);
+                }
+                (rgba, ow, oh) = (finer, nw, nh);
+            }
             for y in 0..oh {
                 let my = (y * mh / oh).min(mh - 1);
                 for x in 0..ow {

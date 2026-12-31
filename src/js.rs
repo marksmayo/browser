@@ -1905,7 +1905,12 @@ fn natives() -> Vec<(&'static str, NativeFn)> {
     // __pdfOpen(number, password) -> the page for a PDF that waited for a password, or null when none does
     v.push(("__pdfOpen", |ctx, _, a| {
         let (id, word) = (or_zero(a, 0, ctx)?, str_arg(a, 1, ctx)?);
-        Ok(host(|h| crate::pdf::view::unlock(id as u32, &word, h.fonts())).map_or(NULL, |html| ctx.str(&html)))
+        Ok(host(|h| crate::pdf::view::unlock(id as u64, &word, h.fonts())).map_or(NULL, |html| ctx.str(&html)))
+    }));
+    // __pdfText(what) -> the text and links of the page of a PDF that a canvas shows, for a page shown without them
+    v.push(("__pdfText", |ctx, _, a| {
+        let what = str_arg(a, 0, ctx)?;
+        Ok(host(|h| crate::pdf::view::late(&what, h.fonts())).map_or(NULL, |html| ctx.str(&html)))
     }));
     v.push(("__scrollTo", |ctx, _, a| {
         let y = or_zero(a, 0, ctx)?;

@@ -291,6 +291,9 @@ pub struct Font {
     pub dw2: (f32, f32),
     cid_to_gid: Option<Vec<u8>>,
     to_unicode: Option<ToUnicode>,
+    codes_are_text: bool,
+    /// Its CIDs are glyphs of a font that is not in the file.
+    by_glyph: bool,
     /// What to look for among the system's fonts when the file brings none.
     family: Vec<String>,
     weight: u16,
@@ -345,6 +348,8 @@ impl Font {
             dw2: (0.88, -1.0),
             cid_to_gid: None,
             to_unicode: None,
+            codes_are_text: false,
+            by_glyph: false,
             family: Vec::new(),
             weight: 400,
             italic: false,
@@ -357,6 +362,8 @@ impl Font {
             parse_cmap(&file.stream_bytes(s), &mut none, &mut uni);
             f.to_unicode = Some(uni).filter(|u| !u.singles.is_empty() || !u.ranges.is_empty());
         }
+        // Named rather than written out, it says that the codes are the characters.
+        f.codes_are_text = file.at(dict, "ToUnicode").name().is_some_and(|n| n.starts_with("Identity"));
         let base = file.at(dict, "BaseFont").name().unwrap_or("").to_string();
         if file.at(dict, "Subtype").name() == Some("Type0") {
             f.load_composite(file, dict, &base);
@@ -540,7 +547,13 @@ impl Font {
                 if let Some(n) = file.at(&s.dict, "UseCMap").name() {
                     self.cmap.named(n);
                 }
-                parse_cmap(&file.stream_bytes(&s), &mut self.cmap, &mut ToUnicode::default());
+                let mut text = ToUnicode::default();
+                parse_cmap(&file.stream_bytes(&s), &mut self.cmap, &mut text);
+                if self.cmap.singles.is_empty() && self.cmap.ranges.is_empty() {
+                    // Written with the operators for text, it is CIDs that are meant.
+                    self.cmap.singles.extend(text.singles.iter().filter_map(|(code, t)| Some((*code, t.encode_utf16().next()? as u32))));
+                    self.cmap.ranges.extend(text.ranges.iter().filter_map(|(lo, hi, t)| Some((*lo, *hi, *t.last()? as u32))));
+                }
                 if file.at(&s.dict, "WMode").int() == Some(1) {
                     self.cmap.vertical = true;
                 }
@@ -556,6 +569,8 @@ impl Font {
             self.load_program(file, d);
         }
         self.style(file, if base.is_empty() { file.at(kid, "BaseFont").name().unwrap_or("").to_string() } else { base.to_string() }.as_str(), desc.dict());
+        let info = file.at(kid, "CIDSystemInfo");
+        self.by_glyph = matches!(self.program, Program::None) && file.at(kid, "Subtype").name() == Some("CIDFontType2") && info.dict().is_none_or(|d| file.at(d, "Ordering").bytes().is_none_or(|o| o == b"Identity"));
         self.dw = file.at(kid, "DW").num().unwrap_or(1000.0) * 0.001;
         if let [v, w] = file.at(kid, "DW2").nums()[..] {
             self.dw2 = (v * 0.001, w * 0.001);
@@ -663,10 +678,13 @@ impl Font {
         if self.cmap.unicode && self.cid_to_gid.is_none() {
             return self.maps[0].map_or(0, |map| s.lookup(map, ch.code));
         }
-        match &self.cid_to_gid {
-            Some(map) => map.get(ch.cid as usize * 2..ch.cid as usize * 2 + 2).map_or(0, |b| u16::from_be_bytes([b[0], b[1]]) as u32),
-            None => ch.cid,
-        }
+        self.mapped(ch.cid).unwrap_or(ch.cid)
+    }
+
+    /// The glyph the file's own map from CIDs says, where it has one.
+    fn mapped(&self, cid: u32) -> Option<u32> {
+        let at = cid as usize * 2;
+        self.cid_to_gid.as_ref().map(|map| map.get(at..at + 2).map_or(0, |b| u16::from_be_bytes([b[0], b[1]]) as u32))
     }
 
     /// The outline of a character, in units of the em; nothing for one that draws nothing.
@@ -690,11 +708,11 @@ impl Font {
                 [1.0 / s.upm, 0.0, 0.0, 1.0 / s.upm, 0.0, 0.0]
             }
             Program::Cff(c) => {
-                c.outline(if self.composite { c.by_cid(ch.cid) } else { self.cff_glyph(c, ch.code) }, &mut segs);
+                c.outline(if self.composite { self.mapped(ch.cid).unwrap_or_else(|| c.by_cid(ch.cid)) } else { self.cff_glyph(c, ch.code) }, &mut segs);
                 c.matrix
             }
             Program::Type1(t) => {
-                let name = self.names.get(ch.code as usize).and_then(|n| n.as_deref()).filter(|n| t.has(n)).unwrap_or(".notdef");
+                let name = if self.composite { t.order.get(ch.cid as usize).map(|n| &n[..]) } else { self.names.get(ch.code as usize).and_then(|n| n.as_deref()) }.filter(|n| t.has(n)).unwrap_or(".notdef");
                 t.outline(name, &mut segs);
                 t.matrix
             }
@@ -779,8 +797,13 @@ impl Font {
             }
             return;
         }
-        if self.cmap.unicode {
+        if self.cmap.unicode || self.codes_are_text {
             out.extend(char::from_u32(ch.code));
+            return;
+        }
+        if self.by_glyph {
+            // Most fonts have the characters of ASCII in order from their fourth glyph on.
+            out.extend((3..98).contains(&ch.cid).then(|| (ch.cid as u8 + 29) as char));
             return;
         }
         match &self.program {

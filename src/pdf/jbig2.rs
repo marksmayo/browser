@@ -142,7 +142,7 @@ impl<'a> Arith<'a> {
 
     /// Is all of it used, and then some? What is made from here on is made of nothing.
     fn spent(&self) -> bool {
-        self.over > 1024
+        self.over > 1 << 20
     }
 }
 

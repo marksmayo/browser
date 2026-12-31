@@ -18,12 +18,13 @@ const PX: f32 = 96.0 / 72.0;
 /// The most memory the drawn pages of a thread's documents are kept in, and the most pixels one is drawn on.
 const KEPT: usize = 192 << 20;
 const MOST_PIXELS: usize = 24 << 20;
-/// How long, and for how many runs of text, the text of pages is read when a document is opened.
-const TEXT_TIME: Duration = Duration::from_secs(6);
-const TEXT_RUNS: usize = 120_000;
+/// How long, and for how many runs of text, the text of pages is read before a document is shown.
+/// That of the pages after is asked for by the viewer's script, a little at a time.
+const TEXT_TIME: Duration = Duration::from_secs(2);
+const TEXT_RUNS: usize = if cfg!(test) { 3 } else { 40_000 };
 
 struct Drawn {
-    doc: u32,
+    doc: u64,
     page: usize,
     w: usize,
     h: usize,
@@ -33,26 +34,29 @@ struct Drawn {
 
 #[derive(Default)]
 struct Shown {
-    docs: HashMap<u32, Rc<Doc>>,
+    docs: HashMap<u64, Rc<Doc>>,
     /// Documents that wait for a password.
-    locked: HashMap<u32, Closed>,
+    locked: HashMap<u64, Closed>,
     /// Documents opened for a page that is not built yet: they outlive the next clearing.
-    fresh: Vec<u32>,
-    next: u32,
+    fresh: Vec<u64>,
     /// Which page of which document each canvas element shows.
-    canvases: HashMap<usize, (u32, usize)>,
+    canvases: HashMap<usize, (u64, usize)>,
     drawn: Vec<Drawn>,
     clock: u64,
 }
 
 impl Shown {
-    /// A number for a document, and whether it is for a page that is not built yet.
-    fn number(&mut self, fresh: bool) -> u32 {
-        self.next += 1;
+    /// A number for a document, `fresh` if it is for a page that is not built yet. No other page
+    /// can guess it, and so read what is in the document.
+    fn number(&mut self, fresh: bool) -> u64 {
+        let mut b = [0u8; 8];
+        let _ = ring::rand::SecureRandom::fill(&ring::rand::SystemRandom::new(), &mut b);
+        // Scripts have whole numbers to 53 bits.
+        let id = u64::from_le_bytes(b) >> 11;
         if fresh {
-            self.fresh.push(self.next);
+            self.fresh.push(id);
         }
-        self.next
+        id
     }
 }
 
@@ -94,9 +98,15 @@ pub fn object(ty: Option<&str>, data: Option<&str>) -> bool {
     }
 }
 
+/// Which page of which document a canvas says it shows.
+fn said(what: &str) -> Option<(u64, usize)> {
+    let (doc, page) = what.split_once(':')?;
+    Some((doc.parse().ok()?, page.parse().ok()?))
+}
+
 /// Layout tells which canvas shows which page.
 pub fn place(node: usize, what: &str) {
-    let Some((doc, page)) = what.split_once(':').and_then(|(d, p)| Some((d.parse().ok()?, p.parse().ok()?))) else { return };
+    let Some((doc, page)) = said(what) else { return };
     SHOWN.with(|s| {
         let mut s = s.borrow_mut();
         if s.docs.contains_key(&doc) {
@@ -224,10 +234,10 @@ pub fn lines(glyphs: &[Glyph]) -> Vec<Line> {
 /// script makes the root's letters larger or smaller: that is the zoom.
 const LOOK: &str = "<style>html{background:#525659}body{margin:0;font:13px sans-serif;color:#eee}\
 #bar{position:sticky;top:0;z-index:2;background:#323639;height:36px;padding:0 14px;display:flex;gap:14px;align-items:center;white-space:nowrap}\
-#bar b{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis}#bar a,.toc a{color:#9cf;text-decoration:none}\
-.tools{display:none}.live .tools{display:flex;gap:4px;align-items:center}\
-#bar button{font:inherit;color:#eee;background:#474c50;border:0;border-radius:3px;height:24px;padding:0 9px;margin:0}#bar button.on{background:#1a73e8}\
-#size{min-width:52px}#number{font:inherit;width:42px;height:22px;box-sizing:border-box;padding:0 4px;text-align:right;color:#eee;background:#1e2022;border:1px solid #5f6368}\
+#bar b{flex:1 1 0;min-width:0;overflow:hidden;text-overflow:ellipsis}#bar a,.toc a{color:#9cf;text-decoration:none}\
+.tools{display:none}.live .tools{display:flex;gap:4px;align-items:center}#bar>*{flex:none}\
+#bar button{font:inherit;color:#eee;background:#474c50;border:0;border-radius:3px;height:24px;padding:0 9px;margin:0;white-space:nowrap}#bar button.on{background:#1a73e8}\
+#size{min-width:52px}@media(max-width:560px){#bar{gap:8px;padding:0 6px}#bar b{display:none}}@media(max-width:400px){#size,#bar .fits{display:none}}#number{font:inherit;width:42px;height:22px;box-sizing:border-box;padding:0 4px;text-align:right;color:#eee;background:#1e2022;border:1px solid #5f6368}\
 .toc{position:relative}.toc summary{cursor:pointer}.toc ul{list-style:none;margin:0;padding:0 0 0 14px}\
 .toc>ul{position:absolute;right:0;top:24px;width:340px;max-height:70vh;overflow:auto;background:#323639;padding:10px 14px;border:1px solid #1e2022}\
 .toc li{margin:3px 0;overflow:hidden;text-overflow:ellipsis}\
@@ -236,7 +246,7 @@ const LOOK: &str = "<style>html{background:#525659}body{margin:0;font:13px sans-
 .page canvas{position:absolute;left:0;top:0;width:100%;height:100%}\
 .t{position:absolute;white-space:pre;color:transparent;line-height:1;cursor:text}\
 .page a{position:absolute;display:block}.d{position:absolute;left:0;width:1px;height:1px}\
-.say{max-width:520px;margin:15vh auto;text-align:center;font-size:15px;line-height:1.5}.say h1{font-size:20px;font-weight:600}.say a{color:#9cf}.say input,.say button{font:inherit;padding:3px 8px;margin:0 3px}</style>";
+.say{max-width:520px;margin:15vh auto;text-align:center;font-size:15px;line-height:1.5}.say h1{font-size:20px;font-weight:600}.say a{color:#9cf}.say form{display:flex;justify-content:center;align-items:center}.say input,.say button{font:inherit;padding:3px 8px;margin:0 3px}</style>";
 /// Its tools: zoom, fit and the number of the page.
 const TOOLS: &str = include_str!("view.js");
 
@@ -252,7 +262,7 @@ pub fn framed(r: &Resource, fonts: &mut Fonts) -> String {
 }
 
 /// Try a password on a document that asked for one: the viewer's page, or the one that asks again.
-pub fn unlock(id: u32, password: &str, fonts: &mut Fonts) -> Option<String> {
+pub fn unlock(id: u64, password: &str, fonts: &mut Fonts) -> Option<String> {
     let mut file = SHOWN.with(|s| s.borrow_mut().locked.remove(&id))?;
     // The page that shows it is there by now.
     (file.fresh, file.tried) = (false, true);
@@ -319,7 +329,53 @@ fn rem(px: f32) -> String {
     format!("{}rem", v.trim_end_matches('0').trim_end_matches('.'))
 }
 
-fn write_page(doc: &Doc, id: u32, file: &Closed, fonts: &mut Fonts) -> String {
+/// The text of a page, each line of it over where it is drawn. How many there are.
+fn words(doc: &Doc, page: usize, fonts: &mut Fonts, html: &mut String) -> usize {
+    let stack = fonts.resolve(&["sans-serif".to_string()], 400, false);
+    let face = fonts.face(stack);
+    let (rise, drop) = (face.ascent, face.descent);
+    let lines = lines(&render::text(doc, page));
+    for l in &lines {
+        let size = l.size * PX;
+        let n = l.text.chars().count().max(1) as f32;
+        let natural = fonts.measure(stack, size, &l.text);
+        let spacing = ((l.long * PX - natural) / n).clamp(-0.5 * size, 4.0 * size);
+        // The line box is as high as the letters' size, with the baseline this far down it.
+        let down = size * (0.5 + (rise - drop) / 2.0);
+        let (x, y) = (l.at.0 * PX, l.at.1 * PX - down);
+        let _ = write!(html, "<div class=t style=\"left:{};top:{};font-size:{};letter-spacing:{}", rem(x), rem(y), rem(size), rem(spacing));
+        if l.way.0 < 0.999 {
+            let _ = write!(html, ";transform-origin:0 {};transform:rotate({:.2}deg)", rem(down), l.way.1.atan2(l.way.0).to_degrees());
+        }
+        let _ = write!(html, "\">{}</div>", esc(&l.text));
+    }
+    lines.len()
+}
+
+/// The links of a page; `mark` says the address of what one leads to.
+fn links(doc: &Doc, page: usize, mark: &mut dyn FnMut(&Target) -> String, html: &mut String) {
+    for link in doc.links(page) {
+        let [x0, y0, x1, y1] = link.rect.map(|v| v * PX);
+        let _ = write!(html, "<a href=\"{}\" style=\"left:{};top:{};width:{};height:{}\"></a>", mark(&link.target), rem(x0), rem(y0), rem(x1 - x0), rem(y1 - y0));
+    }
+}
+
+/// The text and the links of the page a canvas shows, for a page that was shown without them.
+pub fn late(what: &str, fonts: &mut Fonts) -> Option<String> {
+    let (id, page) = said(what)?;
+    let doc = SHOWN.with(|s| s.borrow().docs.get(&id).cloned())?;
+    let mut html = String::new();
+    words(&doc, page, fonts, &mut html);
+    // No marks are made any more: these lead to the top of a page.
+    let mut mark = |t: &Target| match t {
+        Target::Uri(u) => esc(u),
+        Target::Page(p, _) => format!("#p{}", p + 1),
+    };
+    links(&doc, page, &mut mark, &mut html);
+    Some(html)
+}
+
+fn write_page(doc: &Doc, id: u64, file: &Closed, fonts: &mut Fonts) -> String {
     let title = doc.title.clone().unwrap_or_else(|| file.name.clone());
     let count = doc.pages.len();
     let mut html = String::with_capacity(count * 256 + 4096);
@@ -328,7 +384,7 @@ fn write_page(doc: &Doc, id: u32, file: &Closed, fonts: &mut Fonts) -> String {
         "<!DOCTYPE html><html><head><meta charset=utf-8><title>{0}</title>{LOOK}</head><body{1}><div id=bar><b>{0}</b>\
          <span class=tools><input id=number value=1 inputmode=numeric autocomplete=off aria-label=Page></span><span>{2}{count}{3}</span>\
          <span class=tools><button id=less title=\"Zoom out\">\u{2212}</button><button id=size title=\"Actual size\">100%</button><button id=more title=\"Zoom in\">+</button></span>\
-         <span class=tools><button id=wide>Fit width</button><button id=whole>Fit page</button></span>",
+         <span class=\"tools fits\"><button id=wide>Fit width</button><button id=whole>Fit page</button></span>",
         esc(&title),
         if file.framed { " class=in" } else { "" },
         "/ ",
@@ -378,41 +434,24 @@ fn write_page(doc: &Doc, id: u32, file: &Closed, fonts: &mut Fonts) -> String {
     }
     let _ = write!(html, "{}</div><div id=all>", file.save);
     // The text of the pages, for as long and as much as is reasonable to read before showing anything.
-    let stack = fonts.resolve(&["sans-serif".to_string()], 400, false);
-    let face = fonts.face(stack);
-    let (rise, drop) = (face.ascent, face.descent);
     let started = Instant::now();
     let mut runs = 0usize;
     let mut bodies: Vec<String> = Vec::with_capacity(count);
+    let mut late = Vec::new();
     for i in 0..count {
         let mut body = String::new();
         if runs < TEXT_RUNS && started.elapsed() < TEXT_TIME {
-            for l in lines(&render::text(doc, i)) {
-                runs += 1;
-                let size = l.size * PX;
-                let n = l.text.chars().count().max(1) as f32;
-                let natural = fonts.measure(stack, size, &l.text);
-                let spacing = ((l.long * PX - natural) / n).clamp(-0.5 * size, 4.0 * size);
-                // The line box is as high as the letters' size, with the baseline this far down it.
-                let down = size * (0.5 + (rise - drop) / 2.0);
-                let (x, y) = (l.at.0 * PX, l.at.1 * PX - down);
-                let _ = write!(body, "<div class=t style=\"left:{};top:{};font-size:{};letter-spacing:{}", rem(x), rem(y), rem(size), rem(spacing));
-                if l.way.0 < 0.999 {
-                    let _ = write!(body, ";transform-origin:0 {};transform:rotate({:.2}deg)", rem(down), l.way.1.atan2(l.way.0).to_degrees());
-                }
-                let _ = write!(body, "\">{}</div>", esc(&l.text));
-            }
-            for link in doc.links(i) {
-                let [x0, y0, x1, y1] = link.rect.map(|v| v * PX);
-                let _ = write!(body, "<a href=\"{}\" style=\"left:{};top:{};width:{};height:{}\"></a>", mark(&link.target), rem(x0), rem(y0), rem(x1 - x0), rem(y1 - y0));
-            }
+            runs += words(doc, i, fonts, &mut body);
+            links(doc, i, &mut mark, &mut body);
+        } else {
+            late.push(i);
         }
         bodies.push(body);
     }
     for (i, body) in bodies.iter().enumerate() {
         let (w, h) = doc.pages[i].size();
         let (w, h) = ((w * PX).round().max(1.0), (h * PX).round().max(1.0));
-        let _ = write!(html, "<div class=page id=p{} style=\"width:{};height:{}\"><canvas data-swish-pdf=\"{id}:{i}\" width={w} height={h}></canvas>", i + 1, rem(w), rem(h));
+        let _ = write!(html, "<div class=page id=p{}{} style=\"width:{};height:{}\"><canvas data-swish-pdf=\"{id}:{i}\" width={w} height={h}></canvas>", i + 1, if late.contains(&i) { " data-late" } else { "" }, rem(w), rem(h));
         for (k, down) in &marks[i] {
             // A little above the place itself, so that the bar at the top does not cover it.
             let _ = write!(html, "<span class=d id=d{k} style=\"top:calc({} - 44px)\"></span>", rem(down * PX));

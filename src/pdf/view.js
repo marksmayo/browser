@@ -21,8 +21,27 @@
     while (lo < hi) { const m = (lo + hi + 1) >> 1; if (down(pages[m]) <= y) lo = m; else hi = m - 1; }
     return lo;
   }
+  // Pages of a long document are shown before their text is read: it is added to those in view,
+  // and then to the others a little at a time, so that all of it can be found.
+  const late = new Set(pages.filter((p) => p.hasAttribute('data-late')));
+  let moved = 0;
+  function read(p) {
+    if (!late.delete(p)) return;
+    p.insertAdjacentHTML('beforeend', p.firstElementChild.getContext('swish-pdf') || '');
+  }
+  function rest() {
+    if (!late.size) return;
+    const start = Date.now();
+    if (start - moved < 800) return void setTimeout(rest, 800);
+    for (const p of late) { read(p); if (Date.now() - start > 80) break; }
+    // How long it takes to lay them out counts too.
+    root.offsetHeight;
+    setTimeout(rest, Math.max(100, 3 * (Date.now() - start)));
+  }
+
   function tell() {
     now = current();
+    if (late.size) { moved = Date.now(); pages.slice(Math.max(0, now - 1), now + 3).forEach(read); }
     if (d.activeElement !== number) number.value = String(now + 1);
   }
   function show(i, along) { go(Math.max(0, down(pages[i]) - cover() - 8 + (along || 0))); tell(); }
@@ -80,6 +99,8 @@
     if (!a) return;
     const toc = a.closest('details');
     if (toc) toc.open = false;
+    const page = pages.indexOf($(a.getAttribute('href').slice(1)));
+    if (page >= 0) { e.preventDefault(); show(page); return; }
     const to = box && $(a.getAttribute('href').slice(1));
     if (to) { e.preventDefault(); go(Math.max(0, down(to) + 36)); tell(); }
   });
@@ -87,4 +108,5 @@
   if (pages[0].offsetWidth > room()[0]) fitted('wide');
   tell();
   asked();
+  rest();
 })();

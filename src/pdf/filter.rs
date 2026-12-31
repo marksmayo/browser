@@ -41,6 +41,7 @@ pub fn decode(file: &File, dict: &Dict, mut data: Vec<u8>, most: usize) -> Decod
         match name.name().unwrap_or("") {
             "FlateDecode" | "Fl" => data = predict(flate(&data, most), int("Predictor", 1), int("Colors", 1), int("BitsPerComponent", 8), int("Columns", 1)),
             "LZWDecode" | "LZW" => data = predict(lzw(&data, int("EarlyChange", 1) != 0, most), int("Predictor", 1), int("Colors", 1), int("BitsPerComponent", 8), int("Columns", 1)),
+            "BrotliDecode" | "Br" => data = predict(brotli(&data, most), int("Predictor", 1), int("Colors", 1), int("BitsPerComponent", 8), int("Columns", 1)),
             "ASCIIHexDecode" | "AHx" => data = ascii_hex(&data),
             "ASCII85Decode" | "A85" => data = ascii85(&data),
             "RunLengthDecode" | "RL" => data = run_length(&data, most),
@@ -70,6 +71,14 @@ pub fn flate(data: &[u8], most: usize) -> Vec<u8> {
     }
     // Some writers leave the zlib header out.
     inflate(data, false, most).0
+}
+
+/// Brotli (RFC 7932), which newer files may be packed with.
+fn brotli(data: &[u8], most: usize) -> Vec<u8> {
+    use std::io::Read;
+    let mut out = Vec::new();
+    let _ = brotli_decompressor::Decompressor::new(data, 16384).take(most as u64).read_to_end(&mut out);
+    out
 }
 
 /// Unpack until the end, the limit, or the first thing wrong: what came out, and whether it was the whole.

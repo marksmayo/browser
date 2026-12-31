@@ -21,7 +21,7 @@ pub enum Space {
 }
 
 /// Cyan, magenta, yellow and black as a press prints them on white paper: a fit to the
-/// measurements of a common press profile, close to what other readers show.
+/// measurements of a common press profile. The numbers are those of pdf.js (Mozilla, Apache License 2.0).
 pub fn cmyk(c: f32, m: f32, y: f32, k: f32) -> [f32; 3] {
     let (c, m, y, k) = (c.clamp(0.0, 1.0), m.clamp(0.0, 1.0), y.clamp(0.0, 1.0), k.clamp(0.0, 1.0));
     let r = 255.0

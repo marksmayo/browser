@@ -12,6 +12,8 @@ pub struct Picture {
     pub h: usize,
     /// How many numbers there are to a pixel, a byte each.
     pub n: usize,
+    /// How many bits a number had in the file.
+    pub bits: u32,
     pub data: Vec<u8>,
 }
 
@@ -596,9 +598,9 @@ pub fn decode(data: &[u8], want: (f32, f32)) -> Option<Picture> {
     if let (Some((of, colours)), 1) = (&around.palette, n) {
         let n = if *of >= 3 { 3 } else { 1 };
         let data = data.iter().flat_map(|v| (0..n).map(move |k| colours.get(*v as usize * of + k).copied().unwrap_or(0))).collect();
-        return Some(Picture { w, h, n, data });
+        return Some(Picture { w, h, n, bits: 8, data });
     }
-    Some(Picture { w, h, n, data })
+    Some(Picture { w, h, n, bits: parts[0].bits, data })
 }
 
 #[cfg(test)]

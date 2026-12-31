@@ -142,7 +142,11 @@ impl Doc {
             let Obj::Dict(d) = self.file.resolve(&node) else { continue };
             let take = |key: &str, slot: &mut Obj| {
                 if let Some(v) = d.get(key).map(|o| self.file.resolve(o)).filter(|o| !o.is_null()) {
-                    *slot = v;
+                    // The numbers of a box may each be somewhere else.
+                    *slot = match &v {
+                        Obj::Array(a) if a.len() == 4 => Obj::Array(a.iter().map(|o| self.file.resolve(o)).collect::<Vec<_>>().into()),
+                        _ => v,
+                    };
                 }
             };
             take("Resources", &mut left.resources);
