@@ -183,3 +183,31 @@ fn the_zoo() {
     let bad: Vec<String> = threads.into_iter().flat_map(|t| t.join().unwrap()).collect();
     assert!(bad.is_empty(), "{} of {} failed: {bad:?}", bad.len(), files.len());
 }
+
+#[test]
+fn accesses_that_share_a_place_keep_to_their_own_rules() {
+    deep(|| {
+        let mut vm = Vm::new();
+        // Past half of the places a function has, the accesses of one name share one: fill them up first.
+        let script = r#"
+            const fixed = 1;
+            var body = 'var s = 0;';
+            for (let i = 0; i < 40000; i++) body += 's += o.q' + (i % 7) + ';';
+            // Reading a property that cannot be written, and then writing it.
+            body += 'var f = Object.freeze({ x: 1 }); out.read = f.x; f.x = 2; out.frozen = f.x;';
+            // Reading a constant of the script, and then assigning to it.
+            body += 'out.constant = fixed; try { fixed = 2; out.assigned = "no error"; } catch (e) { out.assigned = e.name; } out.after = fixed;';
+            // Reading a global that cannot be written, and then writing it.
+            body += 'out.nan = NaN; NaN = 5; out.nanAfter = NaN;';
+            // Defining a property in a literal, and then setting one of that name where a setter waits for it.
+            body += 'var lit = { zz: 1 }; var heir = Object.create(proto); heir.zz = 5; out.setter = [seen, Object.keys(heir).length, lit.zz];';
+            // Setting a new property, and then defining it in a literal.
+            body += 'var a = {}; a.yy = 1; var b = { yy: 2 }; out.defined = [a.yy, b.yy];';
+            var seen = 0, proto = { set zz(v) { seen = v; } }, out = {};
+            new Function('o', 'out', 'proto', body)({ q0: 1, q1: 1, q2: 1, q3: 1, q4: 1, q5: 1, q6: 1 }, out, proto);
+            JSON.stringify([out.read, out.frozen, out.constant, out.assigned, out.after, String(out.nan), String(out.nanAfter), out.setter, out.defined, seen])
+        "#;
+        let v = vm.eval(script, "shared").unwrap();
+        assert_eq!(vm.describe(v), r#"[1,1,1,"TypeError",1,"NaN","NaN",[5,0,1],[1,2],5]"#);
+    });
+}
