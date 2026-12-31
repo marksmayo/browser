@@ -636,7 +636,6 @@ impl Lay<'_> {
             (tall, found) = (Some(total), Some(total));
         }
         let ys = rows.starts(tall, st.align_content);
-        let mut first_baseline = None;
         // Items on a shared baseline: row, item, and how far below the row's top it is.
         let mut level: Vec<(usize, usize, f32)> = Vec::new();
         for (k, cell) in cells.iter().enumerate() {
@@ -703,12 +702,17 @@ impl Lay<'_> {
                 shift(&mut children[i], 0.0, deepest - line);
             }
         }
-        for cell in &cells {
-            if first_baseline.is_none() {
-                first_baseline = children[cell.i].baseline;
-            }
-        }
-        b.baseline = first_baseline;
+        // 10.6: the baseline that items of the first row share, else that of the first item; the last one likewise.
+        let end = |last: bool| {
+            let ends = |c: &&Cell| (c.at[1] + if last { c.span[1] - 1 } else { 0 }, c.at[0]);
+            let first = if last { cells.iter().max_by_key(ends) } else { cells.iter().min_by_key(ends) }?;
+            let row = ends(&first).0;
+            let shared = level.iter().find(|l| l.0 == row).map(|l| l.1);
+            let c = &children[shared.unwrap_or(first.i)];
+            let own = super::flex::baselines(c);
+            Some(if last && shared.is_none() { own.1 } else { own.0 }.unwrap_or(c.border_box().3))
+        };
+        (b.baseline, b.last_baseline) = (end(false), end(true));
         // Grid 1, 9.2: one that is placed absolutely stands as if it were alone in the content box.
         let height = tall.unwrap_or_else(|| rows.total());
         for c in children.iter_mut().filter(|c| c.style.is_abs()) {

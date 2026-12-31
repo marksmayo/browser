@@ -954,7 +954,8 @@ impl Lay<'_> {
         let end = |last: bool| {
             let line = if last != st.flex_wrap_reverse { lines.last() } else { lines.first() }?;
             let mut there = line.clone().filter(|&k| !items[k].gone);
-            let sharing = line.clone().find(|&k| level(&items[k], row).is_some_and(|s| s.0 == usize::from(last)));
+            let shares = |kind: Option<bool>| line.clone().find(|&k| level(&items[k], row).is_some_and(|s| kind.is_none_or(|last| s.0 == usize::from(last))));
+            let sharing = shares(Some(last)).or_else(|| shares(None));
             let k = sharing.or_else(|| if last != backwards { there.next_back() } else { there.next() })?;
             Some(if last { own_lines[k].1 } else { own_lines[k].0 })
         };
@@ -1152,6 +1153,8 @@ mod tests {
         assert_eq!(pic("width:300px;flex-direction:column;align-items:flex-start", "max-height:10px"), (0, 0, 20, 10));
         // Down a column the height is what is shared, and the width goes with it.
         assert_eq!(pic("width:300px;height:50px;flex-direction:column;align-items:flex-start", "flex:1"), (0, 0, 100, 50));
+        // A limit of the height is one of the width.
+        assert_eq!(boxes("<div style='display:flex;flex-direction:column;float:left'><div style='min-height:90px;aspect-ratio:1;padding:5px;background:#f00'></div></div>"), [(0, 0, 100, 100)]);
         // So does a box with an aspect ratio.
         assert_eq!(flex("width:300px;align-items:flex-start", &["height:30px;aspect-ratio:2"])[0], (0, 0, 60, 30));
         assert_eq!(flex("width:300px;height:50px", &["aspect-ratio:1"])[0], (0, 0, 50, 50));
@@ -1245,6 +1248,22 @@ mod tests {
         assert_eq!(table("width:100px;height:90px", "").3, 90);
         assert_eq!(table("width:100px;height:0;flex-direction:column", "min-height:0").3, 40);
         assert_eq!(table("width:100px;flex-direction:column", "height:70px").3, 70);
+        // One of a fixed layout that asks for a share of its item makes the item take all it can.
+        assert_eq!(boxes("<div style='display:flex;width:300px'><div><div style='display:table;table-layout:fixed;width:100%;height:30px;background:#f00'></div></div></div>"), [(0, 0, 300, 30)]);
+    }
+
+    #[test]
+    fn a_grid_stands_on_the_baseline_of_its_first_row() {
+        let v = boxes("<div style='display:flex;align-items:baseline;line-height:0'><div style='width:10px;height:20px;background:#f00'></div><div style='display:grid;grid-template-columns:auto auto;align-items:baseline;gap:5px'><div style='align-self:start;width:10px;height:10px'></div><div style='width:10px;height:40px;background:#00f'></div><div style='height:30px'></div></div></div>");
+        assert_eq!(v, [(0, 20, 10, 20), (15, 0, 10, 40)]);
+    }
+
+    #[test]
+    fn a_wrapping_column_is_as_wide_as_its_lines() {
+        let items = "<div style='width:50px;height:100px'></div><div style='width:50px;height:100px'></div>";
+        for style in ["height:100px", "max-height:100px"] {
+            assert_eq!(boxes(&format!("<div style='display:flex;flex-flow:column wrap;width:max-content;background:#f00;{style}'>{items}</div>"))[0], (0, 0, 100, 100), "{style}");
+        }
     }
 
     #[test]

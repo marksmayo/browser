@@ -1242,7 +1242,16 @@ impl<'a> Builder<'a> {
                                     let (x, wide) = (fonts.advance(font, st.font_size, 'x').round(), fonts.advance(font, st.font_size, 'W'));
                                     let spare = if (wide - x).abs() < 1.0 { x } else { (st.font_size * 2.15).round() };
                                     drop(fonts);
-                                    self.with_style(&st, |s| (s.width, s.border_box) = (Size::Px((size * x + spare).round()), false))
+                                    self.with_style(&st, |s| {
+                                        // Its limits are still those of its border box.
+                                        let edges = if s.border_box { [1, 3].map(|i| s.bw(i) + s.padding[i].or0(0.0)).iter().sum() } else { 0.0 };
+                                        for limit in [&mut s.min_width, &mut s.max_width] {
+                                            if let Size::Px(w) = limit {
+                                                *w = (*w - edges).max(0.0);
+                                            }
+                                        }
+                                        (s.width, s.border_box) = (Size::Px((size * x + spare).round()), false);
+                                    })
                                 } else {
                                     st.clone()
                                 };
@@ -1681,6 +1690,7 @@ fn height_sensitive(b: &LBox) -> bool {
     b.children.iter().any(|c| match c.kind {
         Kind::Text(_) | Kind::Br => false,
         Kind::Inline => height_sensitive(c),
+        Kind::Block if c.node.is_none() && height_sensitive(c) => true,
         _ => share(c.style.height) || share(c.style.min_height) || share(c.style.max_height),
     })
 }
@@ -2220,7 +2230,14 @@ impl<'a> Lay<'a> {
             _ => match self.ratio(b).zip(tall).map(|(r, h)| self.across(b, r, h, 0.0)) {
                 Some(w) if st.width.is_auto() => (w, w),
                 _ => {
-                    let (mn, mx) = self.widths_at(b, tall);
+                    let (mut mn, mut mx) = self.widths_at(b, tall);
+                    // Sizing 4, 5.1.1: limits of the height are limits of the width too, for a box that keeps its shape.
+                    if let (Some(r), true) = (self.ratio(b), st.width.is_auto()) {
+                        let (lo, hi) = self.limits_h(&st, 0.0, self.tall);
+                        let lo = if lo > 0.0 { self.across(b, r, lo, 0.0) } else { 0.0 };
+                        let hi = if hi.is_finite() { self.across(b, r, hi, 0.0).max(lo) } else { f32::INFINITY };
+                        (mn, mx) = (mn.max(lo).min(hi), mx.max(lo).min(hi));
+                    }
                     match st.width {
                         Size::Min => (mn, mn),
                         Size::Max => (mx, mx),
@@ -2268,6 +2285,9 @@ impl<'a> Lay<'a> {
         if b.own_size.1 {
             return None;
         }
+        if b.node.is_none() && !b.item && b.style.height.is_auto() {
+            return cb_h;
+        }
         let h = b.style.height.known(cb_h)?;
         let h = if b.style.border_box { (h - self.px_vextra(&b.style, cb_w)).max(0.0) } else { h };
         let (lo, hi) = self.limits_h(&b.style, cb_w, cb_h);
@@ -2310,7 +2330,8 @@ impl<'a> Lay<'a> {
         if b.is_flex() && matches!(b.style.flex_direction, FlexDir::Row | FlexDir::RowReverse) {
             return self.row_widths(b);
         }
-        if let (true, true, Some(h)) = (b.is_flex(), b.style.flex_wrap, self.tall) {
+        let most = if b.is_flex() && b.style.flex_wrap { Some(self.limits_h(&b.style, 0.0, None).1).filter(|h| h.is_finite()) } else { None };
+        if let (true, true, Some(h)) = (b.is_flex(), b.style.flex_wrap, self.tall.or(most)) {
             return self.columns_width(b, h);
         }
         if b.is_grid() {
@@ -2371,15 +2392,21 @@ impl<'a> Lay<'a> {
                 Kind::Br => s.end_line(),
                 Kind::Inline if !c.out_of_flow() => {
                     let st = &c.style;
-                    s.add(st.margin[3].or0(0.0) + st.bw(3) + st.padding[3].or0(0.0));
+                    s.edge(st.margin[3].or0(0.0) + st.bw(3) + st.padding[3].or0(0.0));
                     self.inline_intrinsic(&c.children, s);
-                    s.add(st.margin[1].or0(0.0) + st.bw(1) + st.padding[1].or0(0.0));
+                    s.edge(st.margin[1].or0(0.0) + st.bw(1) + st.padding[1].or0(0.0));
                 }
                 _ => {
                     if c.style.is_abs() {
                         continue;
                     }
                     let (a, z) = self.intrinsic_outer(c);
+                    if c.style.float != Float::None {
+                        // It stands beside the line: spaces around it are where they would be without it.
+                        s.min = s.min.max(a);
+                        s.line += z;
+                        continue;
+                    }
                     s.break_op();
                     s.min = s.min.max(a);
                     s.pending_space = 0.0_f32.max(s.pending_space);
@@ -2454,6 +2481,8 @@ impl<'a> Lay<'a> {
                 Some(w) => w,
                 None => match self.by_content(b, st.width, cb_w).or_else(|| self.shaped_width(b, cb_w, cb_h)) {
                     Some(w) => w,
+                    // HTML, 15.5.1: a button is as wide as what is in it, whatever its `display`.
+                    None if b.middle => self.by_content(b, Size::Fit, cb_w).unwrap_or(0.0),
                     None => {
                         definite = false;
                         cb_w - extras - ml - mr
@@ -3339,6 +3368,12 @@ impl Intr {
         self.min = self.min.max(self.word);
         self.started = true;
     }
+    /// The margin, border and padding at an end of an inline box: spaces are taken away across it.
+    fn edge(&mut self, w: f32) {
+        self.line += w;
+        self.word += w;
+        self.min = self.min.max(self.word);
+    }
     fn space(&mut self, w: f32, wrap: bool) {
         if !self.started {
             return;
@@ -3650,6 +3685,24 @@ mod tests {
         // An item that is stretched has a height, one that is not has none.
         let item = |style: &str| shot(&format!("<div style='display:flex;height:100px'><div style='{style}'><div style='position:relative;top:50%;width:10px;height:20px;background:#f00'></div></div></div>")).bounds(RED).unwrap().1;
         assert_eq!((item(""), item("align-self:flex-start")), (50, 0));
+    }
+
+    #[test]
+    fn a_button_is_as_wide_as_what_is_in_it() {
+        // Whatever its `display`, and it can be centred.
+        for display in ["block", "flex", "grid"] {
+            let s = shot(&format!("<button style='display:{display};margin:0 auto;border:0;padding:0;height:20px;background:#f00'><div style='width:100px'></div></button>"));
+            assert_eq!(s.bounds(RED), Some((150, 0, 100, 20)), "{display}");
+        }
+    }
+
+    #[test]
+    fn spaces_that_are_not_seen_take_no_width() {
+        let wide = |inside: &str| shot(&format!("<div style='float:left;height:10px;background:#f00;font:20px Arial'>{inside}</div>")).bounds(RED).unwrap().2;
+        let (float, block) = ("<i style='float:left;width:20px'></i>", "<i style='display:inline-block;width:20px'></i>");
+        assert_eq!(wide(&format!(" {float} {float} ")), 40);
+        assert_eq!(wide(&format!(" <span style='padding:0 5px'> {block} </span> ")), 30);
+        assert!(wide(&format!("{block} {block}")) > 40);
     }
 
     #[test]
