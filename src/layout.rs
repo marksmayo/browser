@@ -2585,11 +2585,15 @@ impl<'a> Lay<'a> {
             }
             lines.push(start..items.len());
             let single = lines.len() == 1;
-            let mut y = cy;
             let mut first_baseline = None;
-            for (li, line) in lines.iter().enumerate() {
+            // First the lines are measured; then they share out the height, and their items are placed.
+            let mut crosses: Vec<f32> = Vec::with_capacity(lines.len());
+            let mut held: Vec<Vec<Option<LBox>>> = Vec::with_capacity(lines.len());
+            for line in lines.iter() {
                 let n = line.len();
                 if n == 0 {
+                    crosses.push(0.0);
+                    held.push(Vec::new());
                     continue;
                 }
                 let gaps = col_gap * (n as f32 - 1.0);
@@ -2655,6 +2659,33 @@ impl<'a> Lay<'a> {
                         cross = cross.max(m);
                     }
                 }
+                crosses.push(cross);
+                held.push(copies);
+            }
+            // The height the lines do not need is given to them, or put around them, as align-content says.
+            let needed: f32 = crosses.iter().sum::<f32>() + row_gap * (lines.len() as f32 - 1.0);
+            let tall = spec_h.or(min_h.filter(|m| *m > needed));
+            let (mut lead, mut apart) = (0.0f32, 0.0f32);
+            if let (Some(tall), false) = (tall, single) {
+                let (free, count) = (tall - needed, lines.len() as f32);
+                match st.align_content {
+                    Justify::Normal | Justify::Stretch if free > 0.0 => crosses.iter_mut().for_each(|c| *c += free / count),
+                    Justify::End => lead = free,
+                    Justify::Center => lead = free / 2.0,
+                    Justify::Between if free > 0.0 => apart = free / (count - 1.0),
+                    Justify::Around if free > 0.0 => (lead, apart) = (free / count / 2.0, free / count),
+                    Justify::Evenly if free > 0.0 => (lead, apart) = (free / (count + 1.0), free / (count + 1.0)),
+                    _ => {}
+                }
+            }
+            let mut y = cy + lead;
+            for (li, line) in lines.iter().enumerate() {
+                let n = line.len();
+                if n == 0 {
+                    continue;
+                }
+                let gaps = col_gap * (n as f32 - 1.0);
+                let (cross, copies) = (crosses[li], std::mem::take(&mut held[li]));
                 // Main axis: automatic margins take the free space first, then justify-content.
                 let used: f32 = items[line.clone()].iter().map(|it| children[it.i].outer_w()).sum::<f32>() + gaps;
                 let free = (cw - used).max(0.0);
@@ -2722,10 +2753,24 @@ impl<'a> Lay<'a> {
                         x += auto_share;
                     }
                 }
-                y += cross + if li + 1 < lines.len() { row_gap } else { 0.0 };
+                y += cross + if li + 1 < lines.len() { row_gap + apart } else { 0.0 };
+            }
+            let used = (y - cy).max(lead);
+            if st.flex_wrap_reverse {
+                // The lines are stacked from the bottom, and the items stand on the far side of their lines.
+                let whole = used.max(tall.unwrap_or(0.0));
+                first_baseline = None;
+                for it in &items {
+                    let c = &mut children[it.i];
+                    let top = c.y - c.b[0] - c.p[0] - c.m[0];
+                    shift(c, 0.0, 2.0 * cy + whole - c.outer_h() - 2.0 * top);
+                    if first_baseline.is_none() {
+                        first_baseline = c.baseline.or(Some(c.y + c.h));
+                    }
+                }
             }
             b.baseline = first_baseline;
-            y - cy
+            used
         } else {
             // Column: lay each item out at its width, then share out any definite height.
             let n = order.len();
@@ -4228,7 +4273,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "the lines of a wrapping flex box do not share its height: see the report"]
     fn wrapped_flex_lines_share_the_height() {
         // Flexbox 1, 8.4 and 9.4: by default the lines are stretched to take up the container's height, and items to fill their lines.
         let item = |c: &str| format!("<div style='background:{c};width:120px'></div>");
@@ -4247,7 +4291,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "wrap-reverse wraps as wrap does: see the report"]
     fn flex_lines_may_be_stacked_from_the_far_side() {
         // Flexbox 1, 5.2: with wrap-reverse the cross-start and cross-end sides are swapped, so the first line is at the bottom.
         let item = |c: &str| format!("<div style='background:{c};width:120px;height:10px'></div>");

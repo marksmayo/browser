@@ -373,7 +373,7 @@ fn plain(st: &Style, prop: &str) -> Option<String> {
         "box-shadow" if st.box_shadow.is_empty() => "none".to_string(),
         "box-shadow" => list(&st.box_shadow, |s| format!("{} {} {} {} {}{}", color(s.color), px(s.x), px(s.y), px(s.blur), px(s.spread), if s.inset { " inset" } else { "" })),
         "flex-direction" => st.flex_direction.name().to_string(),
-        "flex-wrap" => if st.flex_wrap { "wrap" } else { "nowrap" }.to_string(),
+        "flex-wrap" => if st.flex_wrap_reverse { "wrap-reverse" } else if st.flex_wrap { "wrap" } else { "nowrap" }.to_string(),
         "flex-grow" => st.flex_grow.to_string(),
         "flex-shrink" => st.flex_shrink.to_string(),
         "flex-basis" => size(st.flex_basis, "auto"),

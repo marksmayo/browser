@@ -1543,8 +1543,9 @@ fn parse_value(name: &str, v: &[&Tok], raw: &[Tok], out: &mut Vec<(Prop, Val)>) 
         }),
         "flex-direction" => one!(P::FlexDirection, FlexDir::parse(kws).map(Val::FlexDir)),
         "flex-wrap" => one!(P::FlexWrap, match kws {
-            "nowrap" => Some(Val::Bool(false)),
-            "wrap" | "wrap-reverse" => Some(Val::Bool(true)),
+            "nowrap" => Some(Val::Bits(0)),
+            "wrap" => Some(Val::Bits(1)),
+            "wrap-reverse" => Some(Val::Bits(3)),
             _ => None,
         }),
         "flex-flow" => {
@@ -1554,7 +1555,11 @@ fn parse_value(name: &str, v: &[&Tok], raw: &[Tok], out: &mut Vec<(Prop, Val)>) 
                 if let Some(d) = FlexDir::parse(&k) {
                     out.push((P::FlexDirection, Val::FlexDir(d)));
                 } else if matches!(k.as_str(), "nowrap" | "wrap" | "wrap-reverse") {
-                    out.push((P::FlexWrap, Val::Bool(k != "nowrap")));
+                    out.push((P::FlexWrap, Val::Bits(match k.as_str() {
+                        "nowrap" => 0,
+                        "wrap" => 1,
+                        _ => 3,
+                    })));
                 } else {
                     return false;
                 }
