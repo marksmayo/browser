@@ -2428,6 +2428,8 @@ pub enum Pseudo {
     /// `:nth-child(an+b of S)`: counted among the siblings that match one of the selectors. (a, b, from_end, S)
     NthOf(i32, i32, bool, Rc<Vec<Selector>>),
     Lang(String),
+    /// The text of the element runs this way: `true` for right to left.
+    Dir(bool),
     /// The host of the shadow tree the sheet is in; with a list, one that also matches that.
     Host(Option<Rc<Vec<Selector>>>),
     /// The same, when the host or something around it matches.
@@ -2722,7 +2724,14 @@ fn parse_compound(toks: &[Tok], i: &mut usize, pseudo_el: &mut PseudoEl) -> Opti
                                 [Tok::Ident(n)] => Pseudo::State(n.clone()),
                                 _ => return None,
                             },
-                            "dir" | "nth-col" | "nth-last-col" => Pseudo::Never,
+                            // Selectors 4, 9.1: one name; any but ltr and rtl is well formed and matches nothing.
+                            "dir" => match args.iter().filter(|t| !matches!(t, Tok::Ws)).collect::<Vec<_>>().as_slice() {
+                                [Tok::Ident(d)] if d.eq_ignore_ascii_case("ltr") => Pseudo::Dir(false),
+                                [Tok::Ident(d)] if d.eq_ignore_ascii_case("rtl") => Pseudo::Dir(true),
+                                [Tok::Ident(_)] => Pseudo::Never,
+                                _ => return None,
+                            },
+                            "nth-col" | "nth-last-col" => Pseudo::Never,
                             "nth-child" | "nth-last-child" | "nth-of-type" | "nth-last-of-type" => {
                                 let of = args.iter().position(|t| matches!(t, Tok::Ident(w) if w.eq_ignore_ascii_case("of"))).filter(|_| !f.contains("of-type"));
                                 let (a, b) = nth(&args[..of.unwrap_or(args.len())])?;
@@ -2889,7 +2898,8 @@ pub struct Property {
 #[derive(Default)]
 pub struct Stylesheet {
     pub rules: Vec<Rule>,
-    pub imports: Vec<String>,
+    /// The sheets to bring in: the address, and the layer to put the sheet in if any ("" for one without a name).
+    pub imports: Vec<(String, Option<String>)>,
     /// Cascade layer names, in the order they were first named.
     pub layers: Vec<String>,
     pub properties: Vec<Property>,
@@ -3208,6 +3218,20 @@ pub fn media_matches(prelude: &[Tok]) -> bool {
 pub fn media_attr_matches(media: &str) -> bool {
     media_matches(&tokenize(media))
 }
+impl Stylesheet {
+    /// Put the whole sheet in a layer, as `@import url() layer(name)` asks: its own layers go inside it.
+    pub fn into_layer(&mut self, name: &str) {
+        for l in &mut self.layers {
+            *l = format!("{name}.{l}");
+        }
+        self.layers.push(name.to_string());
+        let outer = self.layers.len() as u32;
+        for r in self.rules.iter_mut().filter(|r| r.layer == 0) {
+            r.layer = outer;
+        }
+    }
+}
+
 pub fn parse_stylesheet(src: &str) -> Stylesheet {
     let toks = tokenize(src);
     let mut sheet = Stylesheet::default();
@@ -3464,17 +3488,34 @@ fn parse_rules(toks: &[Tok], sheet: &mut Stylesheet, top: bool, layer: u32) {
                             Tok::Url(u) | Tok::Str(u) => Some(u.clone()),
                             _ => None,
                         });
-                        // What follows the address is a media query; layer and supports() clauses are passed over.
-                        let media: Vec<Tok> = prelude
-                            .iter()
-                            .skip_while(|t| !matches!(t, Tok::Url(_) | Tok::Str(_)))
-                            .skip(1)
-                            .filter(|t| !matches!(t, Tok::Function(f, _) if f == "layer" || f == "supports") && !matches!(t, Tok::Ident(f) if f == "layer"))
-                            .cloned()
-                            .collect();
+                        // Cascade 5, 2: after the address may come a layer, then supports(), then a media
+                        // query, in that order; the sheet is brought in when the conditions hold.
+                        let after = prelude.iter().position(|t| matches!(t, Tok::Url(_) | Tok::Str(_))).map_or(prelude.len(), |k| k + 1);
+                        let mut rest = trim_ws(&prelude[after..]);
+                        let mut into = None;
+                        match rest.first() {
+                            Some(Tok::Ident(w)) if w.eq_ignore_ascii_case("layer") => into = Some(String::new()),
+                            Some(Tok::Function(f, args)) if f == "layer" => {
+                                let name = crate::computed::text(trim_ws(args));
+                                if !name.is_empty() && name.split('.').all(|part| matches!(tokenize(part).as_slice(), [Tok::Ident(_)])) {
+                                    into = Some(name);
+                                }
+                            }
+                            _ => {}
+                        }
+                        if into.is_some() {
+                            rest = trim_ws(&rest[1..]);
+                        }
+                        let mut holds = true;
+                        if let Some(Tok::Function(f, args)) = rest.first() {
+                            if f == "supports" {
+                                holds = crate::cssx::supports_import(args);
+                                rest = trim_ws(&rest[1..]);
+                            }
+                        }
                         if let Some(u) = url {
-                            if media.iter().all(|t| matches!(t, Tok::Ws)) || media_matches(&media) {
-                                sheet.imports.push(u);
+                            if holds && (rest.is_empty() || media_matches(rest)) {
+                                sheet.imports.push((u, into));
                             }
                         }
                     }

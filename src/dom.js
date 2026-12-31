@@ -594,10 +594,12 @@
     if (shown(parent)) {
       for (const m of moved) {
         if (N.type(m) !== 1) continue;
-        const inner = N.shadowed() ? N.allUnder(m).filter((k) => /^(script|iframe|object|img)$/.test(N.name(k))) : N.children(m).length ? N.query(m, 'script, iframe, object, img', false) || [] : [];
+        const inner = N.shadowed() ? N.allUnder(m).filter((k) => /^(script|iframe|object|img|style)$/.test(N.name(k))) : N.children(m).length ? N.query(m, 'script, iframe, object, img, style', false) || [] : [];
         for (const s of [m].concat(inner)) {
           const el = wrap(s), tag = N.name(s);
           if (tag === 'script') { if (!el._ran) { def(el, '_ran', true); addTimer(() => runScript(el), 0, [], false); } } else if (tag === 'iframe' || tag === 'object') loadFrame(el); else if (tag === 'img') imageChanged(el);
+          // A style element says when its sheet, with all that it brings in, is there to be used.
+          else if (tag === 'style' && N.ns(s) === null) addTimer(() => { if (el.isConnected) dispatch(el, new Event('load')); }, 0, [], false);
         }
       }
     }

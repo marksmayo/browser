@@ -508,7 +508,13 @@ fn supports_test(t: &Tok) -> Option<bool> {
                     if name.starts_with("--") {
                         return Some(true);
                     }
-                    let value = &body[colon + 1..];
+                    // "!important" may end the declaration, and says nothing about support.
+                    let mut value = trim(&body[colon + 1..]);
+                    if let [rest @ .., Tok::Delim('!'), Tok::Ident(i)] | [rest @ .., Tok::Delim('!'), Tok::Ws, Tok::Ident(i)] = value {
+                        if i.eq_ignore_ascii_case("important") {
+                            value = trim(rest);
+                        }
+                    }
                     let simplified = simplify(value);
                     return Some(parse_declaration(&name.to_ascii_lowercase(), simplified.as_deref().unwrap_or(value), &mut Vec::new()));
                 }
@@ -516,9 +522,18 @@ fn supports_test(t: &Tok) -> Option<bool> {
             Some(supports(body))
         }
         Tok::Function(name, args) if name == "selector" => Some(crate::css::parse_selector_list(args).is_some()),
+        // Conditional 5, 2: the kinds of font file that can be read here, and the at-rules that are understood.
+        Tok::Function(name, args) if name == "font-format" => Some(matches!(trim(args), [Tok::Ident(f)] if matches!(f.to_ascii_lowercase().as_str(), "woff" | "woff2" | "truetype" | "opentype"))),
+        Tok::Function(name, args) if name == "font-tech" => Some(matches!(trim(args), [Tok::Ident(f)] if f.eq_ignore_ascii_case("variations"))),
+        Tok::Function(name, args) if name == "at-rule" => Some(matches!(trim(args), [Tok::At(r)] if matches!(r.to_ascii_lowercase().as_str(), "import" | "media" | "supports" | "layer" | "property" | "container" | "font-face" | "keyframes" | "charset"))),
         Tok::Function(..) => Some(false),
         _ => None,
     }
+}
+
+/// The `supports()` of an `@import`: Cascade 5, 2, a condition as in `@supports`, or one bare declaration.
+pub fn supports_import(args: &[Tok]) -> bool {
+    supports_test(&Tok::Paren(args.to_vec())).unwrap_or(false)
 }
 
 /// Evaluate an `@supports` condition.
@@ -890,6 +905,15 @@ mod tests {
         // What is not understood is not supported, and what cannot be read is false.
         assert!(!s("font-tech(color-COLRv1)"));
         assert!(s("not font-tech(color-COLRv1)"));
+        // The fonts that can be read, and the at-rules that are known.
+        assert!(s("font-format(woff2)") && s("font-format(opentype)") && !s("font-format(svg)") && !s("font-format(woff, woff2)"));
+        assert!(s("font-tech(variations)"));
+        assert!(s("at-rule(@media)") && s("at-rule(@import) and at-rule(@layer)") && !s("at-rule(@nonsense)") && !s("at-rule(media)"));
+        assert!(s("(display: grid !important)") && !s("(display: nonsense !important)"));
+        // The condition of an @import may be a declaration without brackets of its own.
+        let i = |cond: &str| supports_import(&tokenize(cond));
+        assert!(i("display: grid") && i("(display: grid) and (color: red)") && i("selector(a)") && i("display: grid !important"));
+        assert!(!i("") && !i("()") && !i("nonsense: 1") && !i("supports(display: grid)") && !i("not (display: grid)"));
         for bad in ["", "display: grid", "(display: grid) and", "(display: grid) but (color: red)", "(display: grid) (color: red)", "and (display: grid)", "not", "grid"] {
             assert!(!s(bad), "{bad}");
         }

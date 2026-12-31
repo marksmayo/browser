@@ -1071,11 +1071,22 @@ fn run_scripts(dom: &mut Dom, url: &Url, net: &mut Net, fonts: &mut Fonts, vw: f
 pub(crate) fn load_sheet(src: &str, base: &Url, net: &mut Net, out: &mut Vec<Rc<Stylesheet>>, depth: usize) {
     let mut sheet = parse_stylesheet(src);
     if depth < 8 {
-        for imp in std::mem::take(&mut sheet.imports) {
+        for (imp, layer) in std::mem::take(&mut sheet.imports) {
+            let first = out.len();
             if let Ok(u) = base.join(&imp).map_err(drop).and_then(|u| if crate::csp::style_link(&u, None) { Ok(u) } else { Err(()) }) {
                 if let Ok(r) = net.fetch(&u) {
                     if !r.content_type.starts_with("text/html") {
                         load_sheet(&decode_text(&r.bytes, &r.content_type), &r.url, net, out, depth + 1);
+                    }
+                }
+            }
+            // "layer" or "layer(name)" puts the sheet, and what it brings in itself, in that layer.
+            if let Some(name) = layer {
+                static NAMELESS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+                let name = if name.is_empty() { format!("\u{2}{}", NAMELESS.fetch_add(1, std::sync::atomic::Ordering::Relaxed)) } else { name };
+                for s in &mut out[first..] {
+                    if let Some(s) = Rc::get_mut(s) {
+                        s.into_layer(&name);
                     }
                 }
             }

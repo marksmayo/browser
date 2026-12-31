@@ -939,6 +939,43 @@ fn has_match(dom: &Dom, node: NodeId, list: &[(Comb, Selector)]) -> bool {
     })
 }
 
+/// Does the text of an element run from right to left? HTML, 3.2.6.4: its `dir` says, `auto`
+/// going by the first letter that has a direction; without one that counts, its parent's does.
+fn runs_rtl(dom: &Dom, node: NodeId) -> bool {
+    fn first_strong(dom: &Dom, node: NodeId) -> Option<bool> {
+        for &ch in &dom.nodes[node].children {
+            let found = match &dom.nodes[ch].data {
+                NodeData::Text(t) => t.chars().find_map(|c| match c as u32 {
+                    0x590..=0x8FF | 0xFB1D..=0xFDFF | 0xFE70..=0xFEFF | 0x10800..=0x10FFF | 0x1E800..=0x1EFFF => Some(true),
+                    _ if c.is_alphabetic() => Some(false),
+                    _ => None,
+                }),
+                NodeData::Element(e) if matches!(e.tag.as_str(), "bdi" | "script" | "style" | "textarea") || e.attr("dir").is_some() => None,
+                NodeData::Element(_) => first_strong(dom, ch),
+                _ => None,
+            };
+            if found.is_some() {
+                return found;
+            }
+        }
+        None
+    }
+    let mut cur = Some(node);
+    while let Some(n) = cur {
+        if let Some(e) = dom.element(n) {
+            match e.attr("dir").map(|d| d.to_ascii_lowercase()).as_deref() {
+                Some("ltr") => return false,
+                Some("rtl") => return true,
+                Some("auto") => return first_strong(dom, n).unwrap_or(false),
+                None if e.tag == "bdi" => return first_strong(dom, n).unwrap_or(false),
+                _ => {}
+            }
+        }
+        cur = outer_element(dom, n);
+    }
+    false
+}
+
 fn matches_compound(dom: &Dom, node: NodeId, e: &Element, c: &Compound) -> bool {
     if let Some(t) = &c.tag {
         if *t != e.tag {
@@ -1076,6 +1113,7 @@ fn matches_compound(dom: &Dom, node: NodeId, e: &Element, c: &Compound) -> bool 
                 }
                 found
             }
+            Pseudo::Dir(rtl) => runs_rtl(dom, node) == *rtl,
             Pseudo::FirstChild | Pseudo::LastChild | Pseudo::OnlyChild | Pseudo::FirstOfType | Pseudo::LastOfType | Pseudo::OnlyOfType | Pseudo::Nth(..) => {
                 // Selectors 4, 13.3: an element with no parent is still counted, as the only one in its list.
                 let (sibs, idx) = element_siblings(dom, node);
@@ -3019,6 +3057,33 @@ mod tests {
         assert_eq!((won("@layer a { div{1!} } @layer b { #t{2!} }", t), won("@layer a { div{1!} } #t{2!}", t)), (1, 1));
         // Within one layer the usual order holds, and the style attribute beats them all.
         assert_eq!((won("@layer a { #t{1!} div{2!} }", t), won("@layer a { div{2!} }", "<div id=t style='background-color:#030000 !important'>")), (1, 3));
+    }
+
+    #[test]
+    fn dir_goes_by_the_attribute_and_what_is_above() {
+        // Selectors 4, 9.1 and HTML, 3.2.6.4.
+        let (dom, tree) = styles(":dir(rtl) { background-color: #010203 }", "<!DOCTYPE html><div id=a><p id=b dir=rtl><i id=c></i><b id=d dir=ltr></b></p><p id=e dir=nonsense></p><p id=f dir=auto>\u{5d0}</p><p id=g dir=auto>a</p></div>");
+        let hit = |n: NodeId| tree.styles.get(n).cloned().flatten().is_some_and(|s| s.background_color.r == 1);
+        let ids: Vec<String> = dom.descendants(Dom::ROOT).into_iter().filter(|&n| hit(n)).filter_map(|n| dom.element(n).and_then(|e| e.id.clone())).collect();
+        assert_eq!(ids.join(" "), "b c f");
+        let parses = |sel: &str| crate::css::parse_selector_list(&crate::css::tokenize(sel)).is_some();
+        assert!(parses(":dir(ltr)") && parses(":dir( other )") && !parses(":dir()") && !parses(":dir(ltr, rtl)") && !parses(":dir('ltr')"));
+    }
+
+    #[test]
+    fn an_imported_sheet_can_be_put_in_a_layer() {
+        // Cascade 5, 2: "@import url() layer(a)" is as if the sheet were written inside "@layer a".
+        let mut inner = crate::css::parse_stylesheet("#t{background-color:#010000} @layer b { #t{background-color:#020000} }");
+        inner.into_layer("a");
+        let outer = crate::css::parse_stylesheet("@layer c { div{background-color:#030000} }");
+        let dom = crate::html::parse("<!DOCTYPE html><div id=t>");
+        let tree = compute(&dom, &[Rc::new(inner), Rc::new(outer)], 800.0, 600.0);
+        let t = dom.descendants(Dom::ROOT).into_iter().find(|&n| dom.element(n).is_some_and(|e| e.id.is_some())).unwrap();
+        assert_eq!(tree.styles[t].as_ref().unwrap().background_color.r, 3);
+        let imports = |css: &str| crate::css::parse_stylesheet(css).imports;
+        assert_eq!(imports("@import 'a.css' layer(x.y) supports(display: grid) screen; @import url(b.css) layer; @import 'c.css';"), [("a.css".to_string(), Some("x.y".to_string())), ("b.css".to_string(), Some(String::new())), ("c.css".to_string(), None)]);
+        // A condition that does not hold, or is out of place, keeps the sheet out.
+        assert_eq!(imports("@import 'a.css' supports(nonsense: 1); @import 'b.css' print; @import 'c.css' (min-width: 0px) supports(display: grid);"), []);
     }
 
     #[test]
