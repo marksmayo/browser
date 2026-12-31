@@ -120,7 +120,8 @@ impl State {
 
 pub(super) struct Run<'a> {
     pub doc: &'a Doc,
-    fonts: &'a mut Fonts,
+    /// The system's fonts, for glyphs the file does not bring; none when only text is read.
+    fonts: Option<&'a mut Fonts>,
     pub target: Option<Raster>,
     text: Option<Vec<Glyph>>,
     pub s: State,
@@ -196,7 +197,7 @@ pub(super) fn trace(segs: &[Seg], m: &Mat, out: &mut Vec<Vec<Pt>>) {
 }
 
 impl<'a> Run<'a> {
-    pub fn new(doc: &'a Doc, fonts: &'a mut Fonts, base: Mat, target: Option<Raster>, text: bool) -> Run<'a> {
+    pub fn new(doc: &'a Doc, fonts: Option<&'a mut Fonts>, base: Mat, target: Option<Raster>, text: bool) -> Run<'a> {
         let (w, h) = target.as_ref().map_or((0, 0), |t| (t.w, t.h));
         Run {
             doc,
@@ -1023,7 +1024,7 @@ impl<'a> Run<'a> {
                     self.type3_glyph(&font, ch.code, &placed);
                 }
             } else if draws && mode != 3 || (mode >= 4 && self.target.is_some()) {
-                if let Some(outline) = font.outline(ch, self.fonts) {
+                if let Some(outline) = self.fonts.as_deref_mut().and_then(|fonts| font.outline(ch, fonts)) {
                     trace(&outline, &placed, &mut outlines);
                 }
             }
@@ -1144,16 +1145,16 @@ pub fn draw(doc: &Doc, index: usize, w: usize, h: usize, fonts: &mut Fonts) -> O
     }
     let mut surface = Raster::new(w, h);
     surface.px.fill(255);
-    let mut run = Run::new(doc, fonts, page.matrix(w as f32 / page.size().0.max(1e-3)), Some(surface), false);
+    let mut run = Run::new(doc, Some(fonts), page.matrix(w as f32 / page.size().0.max(1e-3)), Some(surface), false);
     run.page(page);
     let done = run.target.take()?;
     Some(Image::new(w as u32, h as u32, done.px))
 }
 
 /// The characters of a page, placed in points from its top left corner as it is shown.
-pub fn text(doc: &Doc, index: usize, fonts: &mut Fonts) -> Vec<Glyph> {
+pub fn text(doc: &Doc, index: usize) -> Vec<Glyph> {
     let Some(page) = doc.pages.get(index) else { return Vec::new() };
-    let mut run = Run::new(doc, fonts, page.matrix(1.0), None, true);
+    let mut run = Run::new(doc, None, page.matrix(1.0), None, true);
     run.page(page);
     run.text.take().unwrap_or_default()
 }

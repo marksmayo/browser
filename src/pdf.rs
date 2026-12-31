@@ -12,5 +12,8 @@ pub mod function;
 pub mod image;
 pub mod names;
 pub mod object;
+pub mod render;
 pub mod sfnt;
+pub mod shade;
 pub mod type1;
+pub mod view;

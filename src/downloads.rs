@@ -50,6 +50,10 @@ pub fn wanted(r: &Resource) -> bool {
     if disposition(&r.headers).is_some_and(|d| d.trim_start().to_ascii_lowercase().starts_with("attachment")) {
         return true;
     }
+    // A PDF is shown by the viewer built in.
+    if crate::pdf::view::shows(r) {
+        return false;
+    }
     let ty = r.content_type.split(';').next().unwrap_or("").trim().to_ascii_lowercase();
     !(ty.is_empty() || ty.starts_with("text/") || ty.starts_with("image/") || ty.starts_with("multipart/") || ["html", "xml", "json", "javascript", "ecmascript"].iter().any(|k| ty.contains(k)))
 }
@@ -373,9 +377,12 @@ mod tests {
             assert!(!wanted(ty, &[]), "{ty}");
         }
         // Archives, programs, documents and film are kept.
-        for ty in ["application/zip", "application/octet-stream", "application/pdf", "video/mp4", "audio/mpeg", "application/x-msdownload", "font/woff2"] {
+        for ty in ["application/zip", "application/octet-stream", "video/mp4", "audio/mpeg", "application/x-msdownload", "font/woff2"] {
             assert!(wanted(ty, &[]), "{ty}");
         }
+        // A PDF is shown by the viewer built in, unless its server says it is to be kept.
+        assert!(!wanted("application/pdf", &[]));
+        assert!(wanted("application/pdf", &[("content-disposition", "attachment; filename=a.pdf")]));
         // And whatever the server says is an attachment, even a page; "inline" says the opposite.
         assert!(wanted("text/html", &[("content-disposition", "attachment; filename=a.html")]));
         assert!(wanted("text/html", &[("Content-Disposition", " ATTACHMENT")]));

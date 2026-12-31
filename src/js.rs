@@ -1903,13 +1903,23 @@ fn natives() -> Vec<(&'static str, NativeFn)> {
             // A document may refuse to be shown in a frame, or in the frames of others.
             let got = got.filter(|r| frame.is_none() || crate::csp::may_be_framed(&r.headers, &r.url, &h.base));
             if let Some(r) = got {
+                // A PDF in a frame is shown by the viewer built in, which is a document of the
+                // browser's own making: the policy sent with the file was not written for it.
+                let pdf = frame.is_some() && crate::pdf::view::shows(&r);
                 if frame.is_some() && !matches!(r.url.scheme(), "data" | "blob" | "about") {
-                    crate::csp::frame_doc(doc, &r.url, &r.headers);
+                    crate::csp::frame_doc(doc, &r.url, if pdf { &[] } else { &r.headers });
                     sent = true;
                 }
                 h.dom.addresses.insert(doc, r.url.clone());
                 let ty = r.content_type.to_ascii_lowercase();
-                if ty.contains("xml") && !ty.starts_with("text/html") {
+                if pdf {
+                    kind = "html";
+                    let parsed = crate::html::parse(&crate::pdf::view::page(&r, h.fonts()));
+                    for &c in &parsed.nodes[Dom::ROOT].children {
+                        let k = import(&parsed, c, &mut h.dom);
+                        h.dom.append(doc, k);
+                    }
+                } else if ty.contains("xml") && !ty.starts_with("text/html") {
                     kind = "xml";
                     match crate::xml::parse(&r.bytes) {
                         Ok(parsed) => {

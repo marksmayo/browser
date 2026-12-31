@@ -1027,7 +1027,8 @@ impl<'a> Painter<'a> {
                 let drawn;
                 let img = match &b.kind {
                     Kind::Replaced(Replaced::Image(Some(i))) => i,
-                    Kind::Replaced(Replaced::Canvas(n, ..)) => match crate::canvas::image(*n as u64) {
+                    // A canvas of the PDF viewer has its page drawn at the size it has on the screen.
+                    Kind::Replaced(Replaced::Canvas(n, ..)) => match crate::pdf::view::picture(*n, b.w, b.h, self.canvas.scale, self.fonts).or_else(|| crate::canvas::image(*n as u64)) {
                         Some(i) => {
                             drawn = i;
                             &drawn

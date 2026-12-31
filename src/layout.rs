@@ -1145,9 +1145,15 @@ impl<'a> Builder<'a> {
                     }
                     "canvas" => {
                         let size = |name: &str, or: f32| e.attr(name).and_then(|v| v.trim().parse::<u32>().ok()).map_or(or, |v| v as f32);
+                        // A canvas of the PDF viewer shows a page of a document, drawn when it is painted.
+                        if let Some(what) = e.attr("data-swish-pdf") {
+                            crate::pdf::view::place(node, what);
+                        }
                         LBox::new(st, Some(node), Kind::Replaced(Replaced::Canvas(node, size("width", 300.0), size("height", 150.0))))
                     }
                     "iframe" | "video" | "embed" | "audio" => LBox::new(st, Some(node), Kind::Replaced(Replaced::Empty)),
+                    // An <object> that holds a PDF is a frame for the viewer, as an <embed> is.
+                    "object" if crate::pdf::view::object(e.attr("type"), e.attr("data")) => LBox::new(st, Some(node), Kind::Replaced(Replaced::Empty)),
                     "input" if !(st.bare && matches!(crate::forms::input_type(e).as_str(), "checkbox" | "radio")) => {
                         let ty = e.attr("type").unwrap_or("text").to_ascii_lowercase();
                         match ty.as_str() {

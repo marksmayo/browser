@@ -245,7 +245,10 @@ impl Page {
             net.page = from;
             return Err(k.clone());
         }
-        crate::csp::arriving(got.as_ref().map_or(&[], |r| &r.headers));
+        // A PDF is shown by the viewer built in: a page of the browser's own making, which the
+        // policy sent with the file was not written for.
+        let pdf = kept.is_none() && got.as_ref().is_ok_and(crate::pdf::view::shows);
+        crate::csp::arriving(got.as_ref().ok().filter(|_| !pdf).map_or(&[], |r| &r.headers));
         // What the page's own requests tell of it, if its server says.
         net.refer = got.as_ref().ok().and_then(|r| r.headers.iter().rev().find(|h| h.0.eq_ignore_ascii_case("referrer-policy"))).and_then(|h| crate::net::Referrer::parse(&h.1)).unwrap_or_default();
         let (html, final_url) = match got {
@@ -254,6 +257,7 @@ impl Page {
                 Some(Err(e)) => (crate::downloads::failed_page(&r.url, &e), r.url),
                 None => unreachable!(),
             },
+            Ok(r) if pdf => (crate::pdf::view::page(&r, fonts), r.url),
             Ok(_) if url.as_str() == "about:downloads" => (crate::downloads::page(), url.clone()),
             // A picture gone to by itself is shown in a page made for it.
             Ok(r) if matches!(r.url.scheme(), "http" | "https" | "file") && r.content_type.to_ascii_lowercase().starts_with("image/") && !r.content_type.contains("svg") => (crate::downloads::picture_page(&r.url), r.url),
@@ -300,6 +304,7 @@ impl Page {
         crate::apart::new_page(live);
         crate::loads::new_page();
         crate::canvas::new_page();
+        crate::pdf::view::new_page();
         crate::idb::new_page();
         net.page = Some(url.clone());
         style::set_link_base(url);
