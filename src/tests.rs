@@ -2055,3 +2055,321 @@ fn the_article_is_shown_by_itself() {
     let page = load("<ul><li><a href=a>One</a><li><a href=b>Two</a></ul><p>Short.</p>");
     assert!(crate::reader::page(&page.dom, &Url::parse("https://news.example/").unwrap(), "").is_none());
 }
+
+#[test]
+fn the_menus_hold_what_can_be_done() {
+    use crate::menu::{self, Act, Panel, State, BAR};
+    let st = State::default();
+    assert_eq!(BAR.iter().map(|m| m.title).collect::<Vec<_>>(), ["File", "Edit", "View", "History", "Bookmarks", "Help"]);
+    // Every entry of the bar is in one menu only, and names its own key.
+    let all: Vec<Act> = BAR.iter().flat_map(|m| m.rows.iter().flatten().copied()).collect();
+    for (i, a) in all.iter().enumerate() {
+        assert!(!all[..i].contains(a), "{a:?} is there twice");
+        assert!(!a.label(&st).is_empty());
+        assert!(*a == Act::About || !a.keys().is_empty(), "{a:?} has no key");
+        assert!(all[..i].iter().all(|b| b.keys() != a.keys()), "{} is the key of two entries", a.keys());
+    }
+    for want in [Act::NewTab, Act::NewWindow, Act::NewPrivate, Act::OpenFile, Act::CloseTab, Act::Quit, Act::Cut, Act::Copy, Act::Paste, Act::SelectAll, Act::Find, Act::ZoomIn, Act::ZoomOut, Act::ZoomReset, Act::Reload, Act::Reader, Act::Back, Act::Forward, Act::History, Act::ClearHistory, Act::Mark, Act::Bookmarks, Act::Help, Act::About] {
+        assert!(all.contains(&want), "{want:?} is in no menu");
+    }
+    // What cannot be done is not to be chosen: nowhere to go back to, nothing to copy, a page at its own size.
+    for a in [Act::Back, Act::Forward, Act::Cut, Act::Copy, Act::Paste, Act::ZoomReset, Act::Mark, Act::Reader] {
+        assert!(!a.enabled(&st), "{a:?}");
+    }
+    let busy = State { back: true, copy: true, paste: true, page: true, zoom: 1.5, marked: true, reader: true, ..st };
+    for a in [Act::Back, Act::Copy, Act::Paste, Act::ZoomReset, Act::ZoomIn, Act::ZoomOut, Act::Mark, Act::Reader, Act::NewTab, Act::Quit] {
+        assert!(a.enabled(&busy), "{a:?}");
+    }
+    assert!(!Act::Forward.enabled(&busy) && !Act::Cut.enabled(&busy));
+    assert!(!Act::ZoomIn.enabled(&State { zoom: 5.0, ..st }) && !Act::ZoomOut.enabled(&State { zoom: 0.3, ..st }));
+    assert_eq!((Act::Mark.label(&st), Act::Mark.label(&busy)), ("Bookmark this page", "Remove bookmark"));
+    assert_eq!((Act::Reader.label(&st), Act::Reader.label(&busy)), ("Reader view", "Leave reader view"));
+
+    // The arrow keys go from entry to entry, round and round, past the rules and what is greyed.
+    let history = BAR[3].rows;
+    assert_eq!(history, [Some(Act::Back), Some(Act::Forward), None, Some(Act::History), Some(Act::ClearHistory)]);
+    assert_eq!(menu::step(history, &st, None, false), Some(3));
+    assert_eq!(menu::step(history, &st, Some(3), false), Some(4));
+    assert_eq!(menu::step(history, &st, Some(4), false), Some(3));
+    assert_eq!(menu::step(history, &st, Some(3), true), Some(4));
+    assert_eq!(menu::step(history, &busy, None, false), Some(0));
+    assert_eq!(menu::step(history, &busy, Some(0), false), Some(3));
+    assert_eq!(menu::step(history, &busy, Some(0), true), Some(4));
+    assert_eq!(menu::step(history, &busy, None, true), Some(4));
+    assert_eq!(menu::step(&[None, Some(Act::Back)], &st, None, false), None);
+    // Letters: with Alt for a menu, and in an open menu for its entries.
+    assert_eq!((menu::lettered("f"), menu::lettered("E"), menu::lettered("s"), menu::lettered("h"), menu::lettered("z"), menu::lettered("fe")), (Some(0), Some(1), Some(3), Some(5), None, None));
+    assert_eq!(menu::beginning(BAR[0].rows, &st, "n"), [0, 1, 2]);
+    assert_eq!(menu::beginning(BAR[0].rows, &st, "Q"), [7]);
+    assert_eq!(menu::beginning(history, &st, "b"), [] as [usize; 0]);
+
+    // Where things are. Text is taken to be 7 pixels a letter.
+    let wide = |t: &str| t.chars().count() as f32 * 7.0;
+    let titles = menu::titles(1.0, wide);
+    assert_eq!(titles.len(), 6);
+    assert!(titles.windows(2).all(|w| w[0].1 == w[1].0 && w[0].0 < w[0].1));
+    assert_eq!(titles[0], (6.0, 6.0 + 4.0 * 7.0 + 18.0));
+    assert_eq!((menu::title_at(&titles, 7.0), menu::title_at(&titles, titles[2].0), menu::title_at(&titles, titles[5].1 - 1.0)), (Some(0), Some(2), Some(5)));
+    assert_eq!((menu::title_at(&titles, 2.0), menu::title_at(&titles, titles[5].1)), (None, None));
+    // Twice the scale, twice the size.
+    assert_eq!(menu::titles(2.0, |t| wide(t) * 2.0)[5].1, titles[5].1 * 2.0);
+
+    let p = Panel::new(history, &st, (titles[3].0, 26.0), (1024.0, 768.0), 1.0, wide);
+    assert_eq!((p.x0, p.y0), (titles[3].0, 26.0));
+    assert_eq!(p.rows.len(), 5);
+    assert!(p.rows.windows(2).all(|w| w[0].1 == w[1].0));
+    assert!(p.rows[0].0 > p.y0 && p.rows[4].1 < p.y1);
+    // A rule takes less room than an entry, and the widest label and key both fit.
+    assert!(p.rows[2].1 - p.rows[2].0 < p.rows[1].1 - p.rows[1].0);
+    assert!(p.x1 - p.x0 >= wide("Clear history") + wide("Ctrl+Shift+Del") + 28.0);
+    let mid = |i: usize| (p.rows[i].0 + p.rows[i].1) / 2.0;
+    assert_eq!((p.row_at(p.x0 + 5.0, mid(0)), p.row_at(p.x1 - 1.0, mid(3)), p.row_at(p.x0 + 5.0, mid(2))), (Some(0), Some(3), Some(2)));
+    assert_eq!((p.row_at(p.x0 - 1.0, mid(0)), p.row_at(p.x1, mid(0)), p.row_at(p.x0 + 5.0, p.y0 + 1.0)), (None, None, None));
+    assert!(p.holds(p.x0 + 5.0, p.y0 + 1.0) && !p.holds(p.x0 + 5.0, p.y1) && !p.holds(p.x0 - 1.0, mid(0)));
+    // A menu asked for near the edge of the window is moved to fit in it.
+    let p = Panel::new(BAR[0].rows, &st, (1000.0, 760.0), (1024.0, 768.0), 1.0, wide);
+    assert!(p.x1 <= 1024.0 && p.y1 <= 768.0 && p.x0 >= 0.0 && p.y0 >= 0.0, "{p:?}");
+
+    // The menu for a place on the page.
+    assert_eq!(menu::context(&st, false), [Some(Act::Back), Some(Act::Forward), Some(Act::Reload), None, Some(Act::SelectAll)]);
+    assert_eq!(menu::context(&State { copy: true, ..st }, false)[4..], [Some(Act::Copy), Some(Act::SelectAll)]);
+    assert_eq!(menu::context(&State { link: true, ..st }, true), [Some(Act::OpenLink), Some(Act::CopyLink), None, Some(Act::Back), Some(Act::Forward), Some(Act::Reload), None, Some(Act::Cut), Some(Act::Copy), Some(Act::Paste), Some(Act::SelectAll)]);
+}
+
+#[test]
+fn a_line_of_the_window_is_cut_copied_and_pasted() {
+    use crate::interact::Edit;
+    use crate::menu::edit_line;
+    let (mut text, mut selected, mut clip) = ("example.org/a".to_string(), false, String::new());
+    edit_line(&mut text, &mut selected, Edit::SelectAll, &mut clip);
+    assert!(selected);
+    edit_line(&mut text, &mut selected, Edit::Copy, &mut clip);
+    assert_eq!((text.as_str(), selected, clip.as_str()), ("example.org/a", true, "example.org/a"));
+    // What is pasted takes the place of what is selected, or goes at the end.
+    clip = " swish.example\r\n".to_string();
+    edit_line(&mut text, &mut selected, Edit::Paste, &mut clip);
+    assert_eq!((text.as_str(), selected), ("swish.example", false));
+    clip = "/path".to_string();
+    edit_line(&mut text, &mut selected, Edit::Paste, &mut clip);
+    assert_eq!(text, "swish.example/path");
+    edit_line(&mut text, &mut selected, Edit::Cut, &mut clip);
+    assert_eq!((text.as_str(), selected, clip.as_str()), ("", false, "swish.example/path"));
+    // Nothing there: nothing is selected, and the clipboard keeps what it had.
+    edit_line(&mut text, &mut selected, Edit::SelectAll, &mut clip);
+    edit_line(&mut text, &mut selected, Edit::Copy, &mut clip);
+    assert_eq!((selected, clip.as_str()), (false, "swish.example/path"));
+}
+
+#[test]
+fn the_edit_menu_acts_on_the_page() {
+    use crate::interact::{Edit, Editable, CTRL};
+    let mut p = Hands::on("<!DOCTYPE html><p id=t>Some words <a id=a href='/there'>and a link</a></p><input id=q value='abc def'><input id=r readonly value=fixed><input id=pw type=password value=secret>");
+    let cmd = |p: &mut Hands, what| p.page.command(&mut p.net, &mut p.fonts, what);
+    // With no field in hand, it is the text of the page that is selected and copied.
+    assert_eq!(p.page.editable(), Editable { field: false, picked: false });
+    assert!(!cmd(&mut p, Edit::Copy) && !cmd(&mut p, Edit::Paste) && !cmd(&mut p, Edit::Cut));
+    assert!(cmd(&mut p, Edit::SelectAll));
+    assert_eq!(p.page.editable(), Editable { field: false, picked: true });
+    assert!(cmd(&mut p, Edit::Copy));
+    assert!(p.page.input.clip.starts_with("Some words and a link"), "{:?}", p.page.input.clip);
+
+    // In a field: select all, cut, paste twice.
+    p.click("q");
+    assert_eq!(p.page.editable(), Editable { field: true, picked: false });
+    let q = p.id("q");
+    assert!(cmd(&mut p, Edit::SelectAll));
+    assert_eq!(p.page.editable(), Editable { field: true, picked: true });
+    assert!(cmd(&mut p, Edit::Cut));
+    assert_eq!((crate::forms::value(&p.page.dom, q).as_str(), p.page.input.clip.as_str()), ("", "abc def"));
+    cmd(&mut p, Edit::Paste);
+    cmd(&mut p, Edit::Paste);
+    assert_eq!(crate::forms::value(&p.page.dom, q), "abc defabc def");
+    // The keys do the very same.
+    p.key("a", CTRL);
+    p.key("x", CTRL);
+    assert_eq!((crate::forms::value(&p.page.dom, q).as_str(), p.page.input.clip.as_str()), ("", "abc defabc def"));
+    p.key("v", CTRL);
+    assert_eq!(crate::forms::value(&p.page.dom, q), "abc defabc def");
+    p.key("z", CTRL);
+    assert_eq!(crate::forms::value(&p.page.dom, q), "");
+
+    // A field that cannot be written in takes no paste; a password is not copied.
+    p.click("r");
+    assert_eq!(p.page.editable(), Editable { field: false, picked: false });
+    cmd(&mut p, Edit::SelectAll);
+    cmd(&mut p, Edit::Paste);
+    assert_eq!(crate::forms::value(&p.page.dom, p.id("r")), "fixed");
+    p.click("pw");
+    cmd(&mut p, Edit::SelectAll);
+    p.page.input.clip = "kept".into();
+    cmd(&mut p, Edit::Copy);
+    assert_eq!(p.page.input.clip, "kept");
+
+    // The other button: what is at the place, and a field pressed so has the focus for Paste.
+    let (x, y) = p.middle("a");
+    let spot = p.page.spot(&mut p.net, &mut p.fonts, x, y);
+    assert_eq!(spot.link.map(|u| u.to_string()).as_deref(), Some("http://site.example/there"));
+    let (x, y) = p.middle("t");
+    assert_eq!(p.page.spot(&mut p.net, &mut p.fonts, x - 390.0, y).link, None);
+    let (x, y) = p.middle("q");
+    let spot = p.page.spot(&mut p.net, &mut p.fonts, x, y);
+    assert_eq!((spot.link, spot.editable.field, p.page.dom.ui.focus), (None, true, Some(q)));
+}
+
+#[test]
+fn a_page_shown_larger_is_laid_out_anew() {
+    use crate::menu::zoomed;
+    // The steps up and down, and back to the page's own size.
+    assert_eq!((zoomed(1.0, 1), zoomed(1.1, 1), zoomed(1.0, -1), zoomed(0.9, -1), zoomed(2.5, 0)), (1.1, 1.25, 0.9, 0.8, 1.0));
+    assert_eq!((zoomed(5.0, 1), zoomed(0.3, -1)), (5.0, 0.3));
+    // At twice the size the page has half as many CSS pixels across, each covering twice as many of the window's.
+    let window = (800.0, 600.0);
+    assert_eq!(crate::shell::page_view(window, 1.0, 1.0), (800.0, 600.0, 1.0));
+    assert_eq!(crate::shell::page_view(window, 1.0, 2.0), (400.0, 300.0, 2.0));
+    assert_eq!(crate::shell::page_view(window, 1.5, 2.0), (800.0 / 3.0, 200.0, 3.0));
+    // So the lines of the page are broken again, not cut off: nothing is wider than the window, and the text takes more lines.
+    let html = "<!DOCTYPE html><body style='margin:0'><p id=p style='margin:0;font:16px/20px sans-serif'>These are words enough to fill one line of a window eight hundred pixels wide, though not two.</p>";
+    let (mut net, mut fonts) = (Net::default(), Fonts::new());
+    let mut heights = Vec::new();
+    for zoom in [1.0, 2.0, 0.5] {
+        let (vw, vh, _) = crate::shell::page_view(window, 1.0, zoom);
+        let mut page = Page::from_html(&Url::parse("about:blank").unwrap(), html, &mut net, &mut fonts, vw, vh);
+        page.layout(&mut net, &mut fonts, vw, vh);
+        let b = find(page.root.as_ref().unwrap(), &page.dom, "p").unwrap();
+        assert!(b.w <= vw + 0.5, "{} in {vw}", b.w);
+        heights.push(b.h);
+    }
+    assert_eq!((heights[0], heights[2]), (20.0, 20.0));
+    assert!(heights[1] >= 40.0, "{heights:?}");
+}
+
+#[test]
+fn swish_says_what_it_is() {
+    let (mut net, mut fonts) = (Net::default(), Fonts::new());
+    let page = Page::load_live(&Url::parse("about:swish").unwrap(), &mut net, &mut fonts, 800.0, 600.0);
+    assert_eq!(page.title, "About Swish");
+    assert!(page.dom.text_content(crate::dom::Dom::ROOT).contains(env!("CARGO_PKG_VERSION")));
+    // The help names the keys the menus name.
+    let help = crate::brand::help_page();
+    for key in ["Ctrl+O", "Ctrl+0", "F10", "Ctrl+V", "Alt+Left"] {
+        assert!(help.contains(key), "{key}");
+    }
+}
+
+#[test]
+fn the_menus_answer_the_mouse_and_the_keyboard() {
+    use crate::interact::{Edit, Editable, Spot};
+    use crate::menu::Act;
+    let mut w = crate::shell::Probe::new();
+    assert_eq!(w.open(), None);
+    // Alt pressed and let go opens the first menu with nothing in hand; the arrows take it from there.
+    assert_eq!(w.key("Alt", false), (false, None));
+    w.alt_up();
+    assert_eq!(w.open(), Some((Some(0), None)));
+    assert_eq!(w.key("ArrowDown", false), (true, None));
+    assert_eq!(w.open(), Some((Some(0), Some(Act::NewTab))));
+    w.key("ArrowUp", false);
+    assert_eq!(w.open(), Some((Some(0), Some(Act::Quit))));
+    w.key("Home", false);
+    w.key("ArrowDown", false);
+    assert_eq!(w.open(), Some((Some(0), Some(Act::NewWindow))));
+    // Right and left go from menu to menu, round the ends; what is greyed is passed over.
+    w.key("ArrowRight", false);
+    assert_eq!(w.open(), Some((Some(1), Some(Act::SelectAll))));
+    w.key("ArrowLeft", false);
+    w.key("ArrowLeft", false);
+    assert_eq!(w.open(), Some((Some(5), Some(Act::Help))));
+    w.key("ArrowDown", false);
+    // Enter chooses and closes; every other key is kept from the page meanwhile.
+    assert_eq!(w.key("x", false), (true, None));
+    assert_eq!(w.key("Enter", false), (true, Some(Act::About)));
+    assert_eq!(w.open(), None);
+    assert_eq!(w.key("x", false), (false, None));
+    // Alt again closes; Alt used with another key opens nothing; Esc and F10 close too.
+    w.key("Alt", false);
+    w.alt_up();
+    w.key("Alt", false);
+    w.alt_up();
+    assert_eq!(w.open(), None);
+    w.key("Alt", false);
+    assert_eq!(w.key("ArrowLeft", true), (false, None));
+    w.alt_up();
+    assert_eq!(w.open(), None);
+    assert_eq!(w.key("F10", false), (true, None));
+    assert_eq!(w.open(), Some((Some(0), Some(Act::NewTab))));
+    w.key("Escape", false);
+    assert_eq!(w.open(), None);
+    // Alt and a letter opens that menu; a letter then chooses the one entry that begins with it,
+    // or goes round those that do.
+    assert_eq!(w.key("v", true), (true, None));
+    assert_eq!(w.open(), Some((Some(2), Some(Act::ZoomIn))));
+    w.key("z", false);
+    assert_eq!(w.open(), Some((Some(2), Some(Act::ZoomOut))));
+    w.key("z", false);
+    assert_eq!(w.open(), Some((Some(2), Some(Act::ZoomIn))));
+    assert_eq!(w.key("s", true), (true, None));
+    assert_eq!(w.open(), Some((Some(3), Some(Act::History))));
+    assert_eq!(w.key("c", false), (true, Some(Act::ClearHistory)));
+    assert_eq!(w.open(), None);
+
+    // The mouse: a press on a title opens its menu, moving along the bar changes menus,
+    // an entry under the pointer is in hand, and a press chooses it.
+    let at = w.title(3);
+    w.point(at.0, at.1);
+    assert_eq!(w.press(), None);
+    assert_eq!(w.open(), Some((Some(3), None)));
+    let show = w.entry(Act::History);
+    w.point(show.0, show.1);
+    assert_eq!(w.open(), Some((Some(3), Some(Act::History))));
+    // Back is greyed, with nowhere to go back to: it is not in hand, and a press on it does nothing.
+    let back = w.entry(Act::Back);
+    w.point(back.0, back.1);
+    assert_eq!(w.open(), Some((Some(3), None)));
+    assert_eq!(w.press(), None);
+    assert_eq!(w.open(), Some((Some(3), None)));
+    let at = w.title(0);
+    w.point(at.0, at.1);
+    assert_eq!(w.open(), Some((Some(0), None)));
+    let quit = w.entry(Act::Quit);
+    w.point(quit.0, quit.1);
+    assert_eq!(w.press(), Some(Act::Quit));
+    assert_eq!(w.open(), None);
+    // A press on the title of the open menu closes it, and so does one anywhere else.
+    w.point(at.0, at.1);
+    w.press();
+    assert_eq!(w.press(), None);
+    assert_eq!(w.open(), None);
+    w.press();
+    w.point(400.0, 400.0);
+    assert_eq!(w.open(), Some((Some(0), None)));
+    assert_eq!(w.press(), None);
+    assert_eq!(w.open(), None);
+
+    // Somewhere to go forward to: Forward can be chosen, Back still cannot.
+    w.been_about();
+    let st = w.state();
+    assert!(st.forward && !st.back && st.page);
+    w.key("s", true);
+    assert_eq!(w.open(), Some((Some(3), Some(Act::Forward))));
+    assert_eq!(w.key("Enter", false), (true, Some(Act::Forward)));
+
+    // The menu for a place on the page: a link there, and a field with something selected.
+    let link = Url::parse("https://b.example/x").ok();
+    w.spot((300.0, 300.0), Spot { link, editable: Editable { field: true, picked: true } });
+    assert_eq!(w.open(), Some((None, None)));
+    assert!(w.state().link && w.state().cut && w.state().paste);
+    let open = w.entry(Act::OpenLink);
+    assert!(open.0 > 300.0 && open.1 > 300.0);
+    w.key("ArrowDown", false);
+    assert_eq!(w.open(), Some((None, Some(Act::OpenLink))));
+    // Its editing entries go to the page itself, so there is nothing left for the window to do.
+    let paste = w.entry(Act::Paste);
+    w.point(paste.0, paste.1);
+    assert_eq!(w.press(), None);
+    assert_eq!(w.open(), None);
+
+    // In the address field the same commands work on the address.
+    assert_eq!(w.address("example.org", &[Edit::SelectAll]), ("example.org".to_string(), true));
+    assert_eq!(w.address("example.org", &[Edit::Copy, Edit::Paste, Edit::SelectAll, Edit::Cut, Edit::Paste, Edit::Paste]).0, "example.orgexample.orgexample.orgexample.org");
+    assert!(w.state().copy && w.state().cut && w.state().paste);
+}

@@ -140,7 +140,45 @@ pub struct Input {
     pub clip: String,
 }
 
-fn copy(clip: &mut String, text: &str) {
+/// What the Edit menu and its keys do to whatever has the focus.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Edit {
+    Cut,
+    Copy,
+    Paste,
+    SelectAll,
+}
+
+impl Edit {
+    /// The command a letter gives when pressed with Ctrl.
+    pub fn of(key: &str) -> Option<Edit> {
+        match key {
+            "x" | "X" => Some(Edit::Cut),
+            "c" | "C" => Some(Edit::Copy),
+            "v" | "V" => Some(Edit::Paste),
+            "a" | "A" => Some(Edit::SelectAll),
+            _ => None,
+        }
+    }
+}
+
+/// What the page has for the Edit menu to act on.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub struct Editable {
+    /// A text field has the focus, and can be typed into.
+    pub field: bool,
+    /// Something is selected: in the focused field, or in the text of the page.
+    pub picked: bool,
+}
+
+/// What is under a place of the page, for the menu a press of the other button opens there.
+#[derive(Clone, PartialEq, Debug, Default)]
+pub struct Spot {
+    pub link: Option<Url>,
+    pub editable: Editable,
+}
+
+pub(crate) fn copy(clip: &mut String, text: &str) {
     *clip = text.to_string();
     #[cfg(not(test))]
     if let Ok(mut c) = arboard::Clipboard::new() {
@@ -148,7 +186,7 @@ fn copy(clip: &mut String, text: &str) {
     }
 }
 
-fn paste(clip: &str) -> String {
+pub(crate) fn paste(clip: &str) -> String {
     #[cfg(not(test))]
     if let Ok(t) = arboard::Clipboard::new().and_then(|mut c| c.get_text()) {
         return t;
@@ -704,19 +742,9 @@ impl Page {
             return true;
         }
         // Outside a text field, Ctrl+C copies what is picked out of the page and Ctrl+A picks all of it.
-        if let (true, None, Some(root)) = (ctrl, self.field(), &self.root) {
-            match (name, self.picked) {
-                ("c" | "C", Some((a, b))) => {
-                    copy(&mut self.input.clip, &layout::picked_text(root, a, b));
-                    return true;
-                }
-                ("a" | "A", _) => {
-                    let all = layout::text_len(root);
-                    self.picked = (all > 0).then_some((0, all));
-                    self.repaint = true;
-                    return true;
-                }
-                _ => {}
+        if let (true, None, Some(what)) = (ctrl, self.field(), Edit::of(name)) {
+            if self.command(net, fonts, what) {
+                return true;
             }
         }
         let Some(n) = self.dom.ui.focus.filter(|&n| self.dom.element(n).is_some()) else { return false };
@@ -816,7 +844,6 @@ impl Page {
         let (caret, anchor) = (self.dom.ui.caret.min(len), self.dom.ui.anchor.min(len));
         let (lo, hi) = (caret.min(anchor), caret.max(anchor));
         let area = self.dom.tag(f) == "textarea";
-        let secret = !area && self.dom.element(f).is_some_and(|e| forms::input_type(e) == "password");
         let line_start = |at: usize| chars[..at].iter().rposition(|c| *c == '\n').map_or(0, |i| i + 1);
         let line_end = |at: usize| chars[at..].iter().position(|c| *c == '\n').map_or(len, |i| at + i);
         if !ctrl || name.len() > 1 {
@@ -877,23 +904,10 @@ impl Page {
                 self.enter(net, fonts, f);
                 true
             }
-            "a" if ctrl => {
-                self.set_ui(|ui| (ui.anchor, ui.caret) = (0, len));
-                true
-            }
-            k @ ("c" | "x") if ctrl => {
-                if lo != hi && !secret {
-                    let cut: String = chars[lo..hi].iter().collect();
-                    copy(&mut self.input.clip, &cut);
-                    if k == "x" {
-                        self.edit(net, fonts, f, lo, hi, "", "deleteByCut");
-                    }
+            k @ ("a" | "c" | "x" | "v") if ctrl => {
+                if let Some(what) = Edit::of(k) {
+                    self.command(net, fonts, what);
                 }
-                true
-            }
-            "v" if ctrl => {
-                let t = paste(&self.input.clip);
-                self.edit(net, fonts, f, lo, hi, &t, "insertFromPaste");
                 true
             }
             k @ ("z" | "y") if ctrl => {
@@ -916,6 +930,76 @@ impl Page {
                 true
             }
         }
+    }
+
+    /// Cut, copy, paste or select all, in the focused text field or else in the text of the page:
+    /// what the keys for them and the Edit menu both do. Answers whether there was anything to do it to.
+    pub fn command(&mut self, net: &mut Net, fonts: &mut Fonts, what: Edit) -> bool {
+        if let Some(f) = self.field() {
+            let chars: Vec<char> = forms::raw(&self.dom, f).chars().collect();
+            let len = chars.len();
+            let (caret, anchor) = (self.dom.ui.caret.min(len), self.dom.ui.anchor.min(len));
+            let (lo, hi) = (caret.min(anchor), caret.max(anchor));
+            let secret = self.dom.element(f).is_some_and(|e| e.tag == "input" && forms::input_type(e) == "password");
+            match what {
+                Edit::SelectAll => self.set_ui(|ui| (ui.anchor, ui.caret) = (0, len)),
+                Edit::Cut | Edit::Copy => {
+                    if lo != hi && !secret {
+                        let cut: String = chars[lo..hi].iter().collect();
+                        copy(&mut self.input.clip, &cut);
+                        if what == Edit::Cut {
+                            self.edit(net, fonts, f, lo, hi, "", "deleteByCut");
+                        }
+                    }
+                }
+                Edit::Paste => {
+                    let t = paste(&self.input.clip);
+                    self.edit(net, fonts, f, lo, hi, &t, "insertFromPaste");
+                }
+            }
+            return true;
+        }
+        let Some(root) = &self.root else { return false };
+        match (what, self.picked) {
+            (Edit::Copy, Some((a, b))) => {
+                copy(&mut self.input.clip, &layout::picked_text(root, a, b));
+                true
+            }
+            (Edit::SelectAll, _) => {
+                let all = layout::text_len(root);
+                self.picked = (all > 0).then_some((0, all));
+                self.repaint = true;
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// What the Edit menu can act on just now.
+    pub fn editable(&self) -> Editable {
+        match self.field() {
+            Some(f) => Editable { field: self.writable(f), picked: self.dom.ui.caret != self.dom.ui.anchor },
+            None => Editable { field: false, picked: self.picked.is_some() },
+        }
+    }
+
+    /// The other button went down at a place: what is there, for the menu that opens. A text
+    /// field pressed so takes the focus, so that Paste has somewhere to go.
+    pub fn spot(&mut self, net: &mut Net, fonts: &mut Fonts, x: f32, y: f32) -> Spot {
+        self.sync(net, fonts);
+        let node = self.at(x, y);
+        let mut cur = node;
+        while let Some(n) = cur {
+            if self.dom.element(n).is_some_and(forms::is_text_field) {
+                if self.dom.ui.focus != Some(n) && !forms::disabled(&self.dom, n) {
+                    self.focus(net, fonts, Some(n), false);
+                }
+                break;
+            }
+            cur = self.dom.up(n);
+        }
+        let link = node.filter(|&n| n < self.dom.nodes.len()).and_then(|n| self.link_of(n));
+        Spot { link, editable: self.editable() }
     }
 
     /// Show the list of a `<select>`.

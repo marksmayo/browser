@@ -225,6 +225,7 @@ impl Page {
         net.sender = None;
         let (html, final_url) = match got {
             Ok(_) if url.as_str() == "about:help" => (crate::brand::help_page(), url.clone()),
+            Ok(_) if url.as_str() == "about:swish" => (crate::brand::about_page(), url.clone()),
             Ok(_) if url.as_str() == "about:extensions" => (crate::ext::about_page(), url.clone()),
             Ok(_) if url.as_str() == "about:bookmarks" => (crate::places::bookmarks_page(), url.clone()),
             Ok(_) if url.as_str() == "about:history" => (crate::places::history_page(), url.clone()),
