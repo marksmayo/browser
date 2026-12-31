@@ -959,7 +959,8 @@ fn run_scripts(dom: &mut Dom, url: &Url, net: &mut Net, fonts: &mut Fonts, vw: f
     let base = crate::loads::base(dom, url);
     for n in dom.descendants(Dom::ROOT).into_iter().filter(|_| !off) {
         let Some(e) = dom.element(n) else { continue };
-        if e.tag == "body" && e.attr("onload").is_some() {
+        // An element may say in an attribute what is to be done when something happens to it.
+        if e.attrs.iter().any(|(name, _)| name.len() > 2 && name.starts_with("on")) {
             handlers = true;
         }
         // The documents in frames are loaded by the script engine.
@@ -1090,4 +1091,37 @@ pub(crate) fn load_sheet(src: &str, base: &Url, net: &mut Net, out: &mut Vec<Rc<
         }
     }
     out.push(Rc::new(sheet));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn text(page: &Page, id: &str) -> String {
+        let n = page.dom.descendants(Dom::ROOT).into_iter().find(|&n| page.dom.element(n).is_some_and(|e| e.id.as_deref() == Some(id))).unwrap();
+        page.dom.text_content(n)
+    }
+
+    #[test]
+    fn handlers_written_as_attributes_run_on_a_page_with_no_script_elements() {
+        // HTML, "Event handlers": a content attribute such as onclick is a script of the page's
+        // whether or not the page has any script element.
+        let (mut net, mut fonts) = (Net::default(), Fonts::new());
+        let url = Url::parse("http://site.example/").unwrap();
+        let html = "<!DOCTYPE html><body style='margin:0'><button id=b style='display:block;width:100px;height:30px' onclick=\"this.textContent = 'pressed'\">press</button>\
+            <input id=i style='display:block;width:100px;height:30px' oninput=\"document.getElementById('o').textContent = this.value\"><p id=o></p>";
+        let mut page = Page::build(&url, html, &mut net, &mut fonts, 800.0, 600.0, true);
+        assert!(page.is_live());
+        page.pointer_down(&mut net, &mut fonts, 20.0, 15.0, 1);
+        page.pointer_up(&mut net, &mut fonts, 20.0, 15.0, 1);
+        assert_eq!(text(&page, "b"), "pressed");
+        page.pointer_down(&mut net, &mut fonts, 20.0, 45.0, 1);
+        page.pointer_up(&mut net, &mut fonts, 20.0, 45.0, 1);
+        page.key(&mut net, &mut fonts, "h", "h", 0, true);
+        page.key(&mut net, &mut fonts, "i", "i", 0, true);
+        assert_eq!(text(&page, "o"), "hi");
+        // With scripts turned off for a page there is still nothing to run them: a page of plain markup starts no engine.
+        let plain = Page::build(&url, "<!DOCTYPE html><p id=o>plain</p>", &mut net, &mut fonts, 800.0, 600.0, true);
+        assert!(!plain.is_live());
+    }
 }
