@@ -2167,13 +2167,14 @@ fn sticky_boxes_are_held_at_every_edge() {
 /// What Chrome says of the same page.
 #[test]
 fn positioned_inline_boxes_move_and_place_what_is_in_them() {
-    let p = Hands::on("<!DOCTYPE html><style>body { margin: 0; font: 16px/20px Arial } .r { position: relative } p { margin: 0; width: 200px } i { font-style: normal }</style>\
-        <p><span class=r id=h style='left:10%;top:50%'>x</span><a class=r id=i style='right:3px'>y<span id=j style='position:absolute;left:0;top:0;width:8px'>z</span></a></p>\
-        <p><span class=r id=k style='left:7px;top:4px'><span id=l style='display:inline-block;width:9px'>x</span></span></p>\
-        <p><span class=r id=m style='padding:3px;border:2px solid'>two <i id=n style='position:absolute;right:0;bottom:0;width:5px;height:5px'></i>words that go on over many lines</span></p>\
-        <pre id=o></pre><script>const at = (e) => [...e.getClientRects()].map(r => [r.x, r.y].map(Math.round)).join('|');\
-        o.id = [h, i, j, k, l, n].map(e => e.id + at(e)).join(' ') + ' m' + m.getClientRects().length + ' ' + [...m.getClientRects()].map(r => r.height).join()</script>");
-    p.id("h20,1 i5,1 j5,1 k7,25 l7,24 n74,76 m2 27,27");
+    // No size here comes from a font: which there are differs from one machine to the next.
+    let p = Hands::on("<!DOCTYPE html><style>body { margin: 0 } .r { position: relative } p { margin: 0; width: 200px } b { display: inline-block; height: 9px; width: 8px } i { position: absolute; width: 5px; height: 5px }</style>\
+        <p><span class=r id=h style='left:10%'><b></b></span><a class=r id=i style='right:3px'><b></b><i id=j style='left:0;top:0'></i></a></p>\
+        <p><span class=r id=k style='left:7px;top:4px'><b id=l></b></span><span id=u><b id=v></b></span></p>\
+        <p><span class=r id=m style='padding:3px;border:2px solid'><b style='width:60px'></b><i id=n style='right:0;bottom:0'></i><b style='width:60px'></b><b style='width:60px'></b><b style='width:60px'></b></span></p>\
+        <pre id=o></pre><script>const r = (e) => e.getBoundingClientRect(), all = [...m.getClientRects()], end = all[all.length - 1];\
+        o.id = [r(h).x, r(i).x, r(j).x - r(i).x, r(j).y - r(i).y, r(k).x, r(l).x, r(v).x, r(k).y - r(u).y, r(l).y - r(v).y, '|', ...all.map(a => a.x + '+' + a.width), end.right - r(n).right, end.bottom - r(n).bottom].join(' ')</script>");
+    p.id("20 5 0 0 7 7 8 4 4 | 0+185 0+65 2 2");
 }
 
 /// What Chrome says of the same page: scripts find the window scrolled at once, and as far as it goes.
