@@ -187,8 +187,9 @@ pub struct Heap {
     /// Bytes taken since the last collection, roughly, and how many make the next one due.
     pub since: usize,
     pub limit: usize,
+    /// What was found to be pointed to and is yet to be looked at.
+    todo: Vec<Value>,
     /// Weak maps, sets and references, to be cleared of the dead.
-    todo: Vec<Gc<Obj>>,
     weak: Vec<Gc<Obj>>,
 }
 
@@ -254,10 +255,29 @@ impl Heap {
         o
     }
 
-    /// Mark what a value points to.
+    /// Mark what a value points to: not at once, but when `drain` comes to it. The cell is not
+    /// looked at here, since it is most likely not in the processor's cache, and waiting for
+    /// one cell after another is what marking a large heap would mostly consist of.
+    #[inline]
     pub fn mark(&mut self, v: Value) {
+        if v.is_cell() {
+            self.todo.push(v);
+        }
+    }
+
+    #[inline]
+    pub fn mark_obj(&mut self, o: Gc<Obj>) {
+        self.todo.push(Value::obj(o));
+    }
+
+    /// Mark the cell that a value points to, and find what it points to in turn.
+    fn visit(&mut self, v: Value) {
         if v.is_obj() {
-            self.mark_obj(v.as_obj());
+            let mut o = v.as_obj();
+            if o.mark & BLACK == 0 {
+                o.mark |= BLACK;
+                self.scan(o);
+            }
         } else if v.is_str() {
             self.mark_str(v.as_str());
         } else if v.is_env() {
@@ -270,13 +290,6 @@ impl Heap {
             }
         } else if v.is_big() {
             v.as_big().mark |= BLACK;
-        }
-    }
-
-    pub fn mark_obj(&mut self, mut o: Gc<Obj>) {
-        if o.mark & BLACK == 0 {
-            o.mark |= BLACK;
-            self.todo.push(o);
         }
     }
 
@@ -391,9 +404,34 @@ impl Heap {
         }
     }
 
+    /// Look at everything that waits to be marked, and at what that leads to. Each cell is
+    /// asked for from memory some steps before it is looked at, so that several are on their
+    /// way at a time.
     pub fn drain(&mut self) {
-        while let Some(o) = self.todo.pop() {
-            self.scan(o);
+        const AHEAD: usize = 16;
+        let mut ring = [UNDEFINED; AHEAD];
+        let mut at = 0;
+        let mut held = 0;
+        loop {
+            let Some(v) = self.todo.pop() else {
+                if held == 0 {
+                    break;
+                }
+                for i in 0..AHEAD {
+                    let v = std::mem::replace(&mut ring[(at + i) % AHEAD], UNDEFINED);
+                    self.visit(v);
+                }
+                held = 0;
+                continue;
+            };
+            fetch(v);
+            let old = std::mem::replace(&mut ring[at], v);
+            at = (at + 1) % AHEAD;
+            if old.is_cell() {
+                self.visit(old);
+            } else {
+                held += 1;
+            }
         }
     }
 
@@ -506,6 +544,11 @@ impl Heap {
 
     /// Free what is not marked. Tables with weak entries have been cleaned.
     pub fn sweep(&mut self) {
+        // The list of what waited to be marked keeps its room for the next time, unless it
+        // grew large: an array of very many references has every one of them wait at once.
+        if self.todo.capacity() > 1 << 16 {
+            self.todo = Vec::new();
+        }
         self.realms.sweep();
         self.objs.sweep();
         self.strs.sweep();
@@ -523,6 +566,26 @@ impl Default for Heap {
     fn default() -> Self {
         Heap::new()
     }
+}
+
+/// Ask for the cell that a value points to, to have it at hand shortly.
+#[inline(always)]
+fn fetch(v: Value) {
+    #[cfg(target_arch = "x86_64")]
+    {
+        use std::arch::x86_64::{_MM_HINT_T0, _mm_prefetch};
+        let p = v.cell() as *const i8;
+        // SAFETY: a hint to the processor that reads and writes nothing and cannot fault,
+        // whatever the address is; every x86-64 processor knows it. An object is two cache
+        // lines long.
+        #[allow(unused_unsafe)]
+        unsafe {
+            _mm_prefetch(p, _MM_HINT_T0);
+            _mm_prefetch(p.wrapping_add(64), _MM_HINT_T0);
+        }
+    }
+    #[cfg(not(target_arch = "x86_64"))]
+    let _ = v;
 }
 
 /// Copy the registers that a call preserves, which may be all that holds a pointer.

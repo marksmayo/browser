@@ -307,3 +307,33 @@ same(/[/]\/(?<n>a)/.exec('//a').groups.n, 'a');
   function args() { return arguments; } var ar = args(1, 2, 3); ar[1] = 'b'; ar.length = 2; same(show.apply(0, ar), '0,2,1,b'); ar = args(1, 2); delete ar[0]; same(show.apply(0, ar), '0,2,,2'); ar = args(1); Object.defineProperty(ar, 'length', { get: function () { return 3; } }); same(show.apply(0, ar), '0,3,1,,');
   function strictArgs() { 'use strict'; return arguments; } same([show.apply(0, strictArgs(1, 2)), typeof args(1).callee, Object.keys(args(1, 2)).join(), args(1, 2).length, Object.getOwnPropertyNames(args(1)).sort().join()], ['0,2,1,2', 'function', '0,1', 2, '0,callee,length']);
 })();
+
+// What is in use stays, through several collections, whatever kind of thing points to it.
+(function () {
+  function tree(d, tag) { return d == 0 ? { leaf: [tag, d, tag + 0.5], text: 'leaf ' + tag } : { left: tree(d - 1, tag * 2), right: tree(d - 1, tag * 2 + 1), tag: tag }; }
+  function sum(t) { return t.leaf ? t.leaf[0] + t.leaf[2] + t.text.length : sum(t.left) + sum(t.right) + t.tag; }
+  var root = tree(9, 1), want = sum(root), list = null, i, n = 0;
+  for (i = 0; i < 3000; i++) list = { next: list, value: i, name: 'n' + i };
+  var counter = (function () { var a = 1, b = [2], c = { d: 3 }, e = 'four', f = 5n, g = Symbol('six'); return function () { return [a++, b[0], c.d, e, f, g.description].join(); }; })();
+  var map = new Map(), set = new Set(), weak = new WeakMap(), keys = [], chain = {}, k = chain;
+  for (i = 0; i < 500; i++) { var key = { i: i }; keys.push(key); map.set(key, { v: i }); set.add('s' + i); weak.set(key, { w: i, self: key }); }
+  for (i = 0; i < 50; i++) { var next = { step: i }; weak.set(k, next); k = next; }
+  var rope = ''; for (i = 0; i < 2000; i++) rope += String.fromCharCode(97 + i % 26) + (i % 7 == 0 ? '\u0161' : '');
+  function* gen() { var held = { g: 1 }; while (true) { held.g += yield held.g; } } var it = gen(); it.next();
+  var bound = function (a, b) { return this.t + a.x + b; }.bind({ t: 1 }, { x: 2 }), proxy = new Proxy({ p: 7 }, { get: function (t, key) { return key == 'q' ? 8 : t[key]; } });
+  var typed = new Float64Array([1.5, 2.5]), view = new Uint8Array(typed.buffer), sym = Symbol('held'), bysym = {}; bysym[sym] = { s: 9 };
+  var re = /a(b+)c/g, date = new Date(86400000), big = 2n ** 100n, settled = 0, promise = Promise.resolve({ p: 1 }).then(function (v) { settled = v.p; return v; });
+  var ref = new WeakRef(root), boxed = [new Number(1.5), new String('boxed'), Object(sym), Object(3n)], args = (function () { return arguments; })({ a: 1 }, 'two');
+  var getter = { get v() { return root.tag; } }, cls = class A { #secret = { z: 26 }; static made = { m: 1 }; read() { return this.#secret.z; } }, inst = new cls();
+  // Enough new things to have what was made above looked at again and again; some of them kept.
+  var some = [], junk;
+  for (i = 0; i < 700000; i++) { junk = { a: i, b: [i, i + 1], c: 'junk' + (i & 255) }; if (i % 9973 == 0) some.push(junk); n += junk.b[1] - junk.a; }
+  same([n, some.length, some[70].a, some[70].b, some[70].c], [700000, 71, 698110, [698110, 698111], 'junk254']);
+  same(sum(root), want); for (i = 2999, k = list; k; k = k.next, i--) if (k.value != i || k.name != 'n' + i) throw new Error('list ' + i); same(i, -1);
+  same([counter(), counter()], ['1,2,3,four,5,six', '2,2,3,four,5,six']);
+  same([map.size, set.size, map.get(keys[499]).v, set.has('s250'), weak.get(keys[123]).w, weak.get(keys[7]).self === keys[7], weak.has({})], [500, 500, 499, true, 123, true, false]);
+  for (i = 0, k = chain; weak.has(k); i++) k = weak.get(k); same([i, k.step], [50, 49]);
+  same([rope.length, rope.charCodeAt(0), rope.slice(-3), rope.indexOf('\u0161'), it.next(4).value, it.next(5).value, bound(3), proxy.p, proxy.q], [2286, 97, 'vwx', 1, 5, 10, 6, 7, 8]);
+  same([typed[1], view.length, bysym[sym].s, sym.description, re.exec('xabbbc')[1], re.lastIndex, date.getTime(), String(big), ref.deref() === root], [2.5, 16, 9, 'held', 'bbb', 6, 86400000, '1267650600228229401496703205376', true]);
+  same([boxed[0] + 1, boxed[1].length, boxed[2].description, boxed[3] + 1n, args[0].a, args[1], args.length, getter.v, inst.read(), cls.made.m, typeof promise.then], [2.5, 5, 'held', 4n, 1, 'two', 2, 1, 26, 1, 'function']);
+})();

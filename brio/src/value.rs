@@ -88,6 +88,16 @@ impl Value {
     pub fn as_int(self) -> i32 {
         self.0 as i32
     }
+    /// Does it point to a cell of the heap?
+    #[inline(always)]
+    pub fn is_cell(self) -> bool {
+        self.0 >= TAG_OBJ << 48
+    }
+    /// Where the cell is that it points to.
+    #[inline(always)]
+    pub fn cell(self) -> *const u8 {
+        (self.0 & PTR) as *const u8
+    }
     #[inline(always)]
     pub fn is_double(self) -> bool {
         self.0 < TAG_INT << 48
