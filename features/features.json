@@ -704,13 +704,13 @@
     {
       "category": "Browser",
       "event": "Tracker blocking on by default",
-      "ours": "none",
+      "ours": "gold",
       "chrome": "none",
       "firefox": "gold",
       "edge": "gold",
       "safari": "gold",
       "opera": "none",
-      "note": "Chrome does not block trackers by default; Opera has a blocker that is off until switched on"
+      "note": "Chrome does not block trackers by default; Opera has a blocker that is off until switched on; Swish refuses requests to a built-in list of tracking hosts"
     },
     {
       "category": "Browser",

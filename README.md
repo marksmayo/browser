@@ -54,28 +54,28 @@ repository. It runs on Windows, macOS and Linux as a single small executable.
 
 ## Podium
 
-<p align="center"><img alt="1. Chrome, 54 gold; 2. Edge, 50 gold; 3. Safari, 47 gold; 4. Opera, 46 gold; 5. Firefox, 43 gold; 6. Swish, 39 gold" src="docs/podium.svg" width="860"></p>
+<p align="center"><img alt="1. Chrome, 54 gold; 2. Edge, 49 gold; 3. Opera, 46 gold; 4. Safari, 46 gold; 5. Firefox, 42 gold; 6. Swish, 39 gold" src="docs/podium.svg" width="860"></p>
 
 | Place | Browser | 🥇 Gold | 🥈 Silver | 🥉 Bronze | Total |
 |---:|---|---:|---:|---:|---:|
 | 1 | <img src="docs/logos/chrome.png" width="20" alt=""> Chrome | 54 | 33 | 4 | 91 |
-| 2 | <img src="docs/logos/edge.png" width="20" alt=""> Edge | 50 | 11 | 1 | 62 |
-| 3 | <img src="docs/logos/safari.png" width="20" alt=""> Safari | 47 | 2 | 0 | 49 |
-| 4 | <img src="docs/logos/opera.png" width="20" alt=""> Opera | 46 | 4 | 2 | 52 |
-| 5 | <img src="docs/logos/firefox.png" width="20" alt=""> Firefox | 43 | 12 | 34 | 89 |
+| 2 | <img src="docs/logos/edge.png" width="20" alt=""> Edge | 49 | 11 | 1 | 61 |
+| 3 | <img src="docs/logos/opera.png" width="20" alt=""> Opera | 46 | 4 | 2 | 52 |
+| 4 | <img src="docs/logos/safari.png" width="20" alt=""> Safari | 46 | 2 | 0 | 48 |
+| 5 | <img src="docs/logos/firefox.png" width="20" alt=""> Firefox | 42 | 12 | 34 | 88 |
 | 6 | <img src="docs/logos/ours.png" width="20" alt=""> Swish | 39 | 19 | 2 | 60 |
 
 Placings count the medals of every event on this page, ordered by golds, then silvers, then bronzes. Where they come from (🥇 / 🥈 / 🥉):
 
-| Events | <img src="docs/logos/chrome.png" width="20" alt=""> Chrome | <img src="docs/logos/edge.png" width="20" alt=""> Edge | <img src="docs/logos/safari.png" width="20" alt=""> Safari | <img src="docs/logos/opera.png" width="20" alt=""> Opera | <img src="docs/logos/firefox.png" width="20" alt=""> Firefox | <img src="docs/logos/ours.png" width="20" alt=""> Swish |
+| Events | <img src="docs/logos/chrome.png" width="20" alt=""> Chrome | <img src="docs/logos/edge.png" width="20" alt=""> Edge | <img src="docs/logos/opera.png" width="20" alt=""> Opera | <img src="docs/logos/safari.png" width="20" alt=""> Safari | <img src="docs/logos/firefox.png" width="20" alt=""> Firefox | <img src="docs/logos/ours.png" width="20" alt=""> Swish |
 |---|:---:|:---:|:---:|:---:|:---:|:---:|
 | Speed | 0 / 14 / 0 | 0 / 0 / 0 | 0 / 0 / 0 | 0 / 0 / 0 | 0 / 0 / 14 | 14 / 0 / 0 |
 | Memory | 0 / 12 / 2 | 0 / 0 / 0 | 0 / 0 / 0 | 0 / 0 / 0 | 0 / 2 / 12 | 14 / 0 / 0 |
-| Footprint | 0 / 2 / 1 | 0 / 0 / 1 | 0 / 0 / 0 | 0 / 0 / 1 | 0 / 2 / 1 | 4 / 0 / 0 |
-| Popular sites | 1 / 0 / 0 | 0 / 1 / 0 | 2 / 0 / 0 | 0 / 0 / 0 | 0 / 2 / 1 | 0 / 0 / 2 |
-| Conformance | 12 / 3 / 1 | 8 / 8 / 0 | 4 / 1 / 0 | 7 / 1 / 1 | 4 / 1 / 6 | 1 / 0 / 0 |
-| Features | 41 / 2 / 0 | 42 / 2 / 0 | 41 / 1 / 0 | 39 / 3 / 0 | 39 / 5 / 0 | 6 / 19 / 0 |
-| **All events** | **54 / 33 / 4** | **50 / 11 / 1** | **47 / 2 / 0** | **46 / 4 / 2** | **43 / 12 / 34** | **39 / 19 / 2** |
+| Footprint | 0 / 2 / 1 | 0 / 0 / 1 | 0 / 0 / 1 | 0 / 0 / 0 | 0 / 2 / 1 | 4 / 0 / 0 |
+| Popular sites | 1 / 0 / 0 | 0 / 1 / 0 | 0 / 0 / 0 | 2 / 0 / 0 | 0 / 2 / 1 | 0 / 0 / 2 |
+| Conformance | 12 / 3 / 1 | 8 / 8 / 0 | 7 / 1 / 1 | 4 / 1 / 0 | 4 / 1 / 6 | 1 / 0 / 0 |
+| Features | 41 / 2 / 0 | 41 / 2 / 0 | 39 / 3 / 0 | 40 / 1 / 0 | 38 / 5 / 0 | 6 / 19 / 0 |
+| **All events** | **54 / 33 / 4** | **49 / 11 / 1** | **46 / 4 / 2** | **46 / 2 / 0** | **42 / 12 / 34** | **39 / 19 / 2** |
 
 ### Measured events
 
@@ -187,7 +187,7 @@ adobe.com (HTTP 403), epicgames.com (HTTP 403), chatgpt.com (crashed), reddit.co
 
 🥇 has the feature, 🥈 has it partly, blank means not at all. There is no bronze in a feature event.
 
-✅ marks a feature that Swish and at least one other browser have in full. Those 30 are not events and earn no medals: the tick only shows who has them in full.
+✅ marks a feature that Swish and at least one other browser have in full. Those 31 are not events and earn no medals: the tick only shows who has them in full.
 
 | Event | <img src="docs/logos/ours.png" width="20" alt=""> Swish | <img src="docs/logos/chrome.png" width="20" alt=""> Chrome | <img src="docs/logos/firefox.png" width="20" alt=""> Firefox | <img src="docs/logos/edge.png" width="20" alt=""> Edge | <img src="docs/logos/safari.png" width="20" alt=""> Safari | <img src="docs/logos/opera.png" width="20" alt=""> Opera | Notes |
 |---|:---:|:---:|:---:|:---:|:---:|:---:|---|
@@ -247,7 +247,7 @@ adobe.com (HTTP 403), epicgames.com (HTTP 403), chatgpt.com (crashed), reddit.co
 | Private browsing mode |  | 🥇 | 🥇 | 🥇 | 🥇 | 🥇 |  |
 | Password manager and sync across devices |  | 🥇 | 🥇 | 🥇 | 🥇 | 🥇 |  |
 | Installable web apps (PWA) |  | 🥇 | 🥈 | 🥇 | 🥇 |  | Firefox: limited on desktop; Opera: not on desktop |
-| Tracker blocking on by default |  |  | 🥇 | 🥇 | 🥇 |  | Chrome does not block trackers by default; Opera has a blocker that is off until switched on |
+| Tracker blocking on by default | ✅ |  | ✅ | ✅ | ✅ |  | Chrome does not block trackers by default; Opera has a blocker that is off until switched on; Swish refuses requests to a built-in list of tracking hosts |
 | Reader mode |  | 🥇 | 🥇 | 🥇 | 🥇 | 🥈 | Opera: built in, but may have to be switched on under opera://flags |
 | Keyboard shortcuts for tabs and navigation | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |  |
 | **Graphics and media** | | | | | | | |

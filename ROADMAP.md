@@ -159,8 +159,10 @@ password-manager content script) plus per-API unit tests.
 - Session restore, persistent history, bookmarks bar, downloads list, settings page.
 - Context menus, drag and drop of tabs, pinned tabs, tab search, full screen, print to PDF.
 - Private windows; profiles; password store; sync across devices.
-- Reader mode; tracker blocking on by default (shares the request hook extensions need);
-  installable web apps (needs service workers and a manifest reader).
+- Done: tracker blocking on by default (`src/trackers.rs`: a page is refused what it would bring in
+  from the hosts known to follow people from site to site; `--allow-trackers` lets them be).
+  Left: a list that is kept up to date, a count of what was refused, a switch for one site.
+- Reader mode; installable web apps (needs service workers and a manifest reader).
 - Developer tools: console first, then DOM inspector and network log.
 - Accessibility tree with platform screen-reader support; keyboard navigation of pages.
 - Process isolation and sandboxing per site.

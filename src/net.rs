@@ -273,6 +273,9 @@ impl Net {
             if url.scheme() == "http" && !matches!(url.host_str(), Some("localhost" | "127.0.0.1" | "[::1]")) && (self.page.as_ref().is_some_and(|p| p.scheme() == "https") || crate::cookies::https_only(&url)) {
                 let _ = url.set_scheme("https");
             }
+            if !ask.document && crate::trackers::refused(self.page.as_ref(), &url) {
+                return Err(format!("{} follows people from site to site, and is not asked", url.host_str().unwrap_or("")));
+            }
             let r = self.once(&url, &method, body, ask)?;
             let next = match r.status {
                 301 | 302 | 303 | 307 | 308 => get_header(&r, "location").and_then(|l| url.join(l).ok()),

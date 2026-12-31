@@ -38,6 +38,7 @@ mod socket;
 mod shadow;
 mod style;
 mod tabhost;
+mod trackers;
 mod vector;
 mod visit;
 mod webfont;
@@ -65,6 +66,7 @@ Options:
   --wait=SECONDS        With --eval: keep the page running and painted, in real time, until the
                         result is not empty and stays the same, for at most this long
   --no-script           Do not run the page's scripts
+  --allow-trackers      Let pages ask the hosts that follow people from site to site
   --console             Print console output and script errors to stderr
   --visit=FILE          Load every address in a file, one after another, and print a line of JSON for each
                         (with --screenshot=DIR, also a picture of each in that directory)
@@ -207,6 +209,8 @@ fn run() {
             *js::EVAL.lock().unwrap() = Some(v);
         } else if let Some(v) = value("--wait") {
             wait = v.parse::<f64>().ok().filter(|s| *s > 0.0);
+        } else if a == "--allow-trackers" {
+            trackers::ALLOWED.store(true, std::sync::atomic::Ordering::Relaxed);
         } else if a == "--no-script" {
             js::NO_SCRIPT.store(true, std::sync::atomic::Ordering::Relaxed);
         } else if a == "--console" {

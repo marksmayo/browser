@@ -1863,3 +1863,32 @@ fn moving_pictures_move() {
     // Round again to the first frame.
     assert_eq!(pixels(&mut p, 1500), (true, 0xFF0000, 0xFF0000, 0xFF0000));
 }
+
+#[test]
+fn trackers_are_not_asked() {
+    let at = |s: &str| Url::parse(s).unwrap();
+    let tracks = |s: &str| crate::trackers::tracks(&at(s));
+    assert!(tracks("https://www.google-analytics.com/analytics.js") && tracks("https://stats.g.doubleclick.net/r/collect") && tracks("https://www.facebook.com/tr?id=1"));
+    assert!(!tracks("https://www.facebook.com/trending") && !tracks("https://notdoubleclick.net/") && !tracks("https://fonts.googleapis.com/css"));
+    // A page of another site is refused before anything is sent; the tracker's own pages are not.
+    let page = at("https://site.example/");
+    assert!(crate::trackers::refused(Some(&page), &at("https://connect.facebook.net/en_US/fbevents.js")));
+    assert!(!crate::trackers::refused(Some(&at("https://www.hotjar.com/")), &at("https://static.hotjar.com/c/hotjar.js")));
+    assert!(!crate::trackers::refused(None, &at("https://www.hotjar.com/")));
+    let mut net = Net { page: Some(page), ..Net::default() };
+    assert!(net.fetch(&at("https://www.googletagmanager.com/gtm.js?id=GTM-1")).is_err_and(|e| e.contains("follows people")));
+    // Scripts get the failure any unreachable host would give.
+    let mut p = Hands::at(serve(&[("/", "text/html", "<title>-</title><script>var log=[],say=w=>{log.push(w);document.title=log.sort().join(' ')};\
+        fetch('https://www.google-analytics.com/collect').then(()=>say('got'),e=>say(e.name));\
+        var s=document.createElement('script');s.src='https://www.googletagmanager.com/gtag/js';s.onerror=()=>say('failed');s.onload=()=>say('ran');document.head.append(s)</script>")]));
+    let start = std::time::Instant::now();
+    let title = loop {
+        p.page.pump(&mut p.net, &mut p.fonts, 0.0, 800.0, 600.0);
+        let now = p.page.dom.text_content(p.page.dom.find_tag("title").unwrap());
+        if now.contains(' ') || start.elapsed().as_secs() > 10 {
+            break now;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    };
+    assert_eq!(title, "TypeError failed");
+}
