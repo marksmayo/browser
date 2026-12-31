@@ -4394,4 +4394,104 @@ mod tests {
         let s = shot("<div style='column-count:2;column-gap:0;width:200px'><section><div style='height:50px;background:#f00'></div><div style='height:50px;background:#00f'></div></section></div>");
         assert_eq!((s.bounds(RED), s.bounds(BLUE)), (Some((0, 0, 100, 50)), Some((100, 0, 100, 50))));
     }
+
+    #[test]
+    fn rules_for_a_medium_hold_when_the_window_is_such() {
+        // Media Queries 4. The window is 400 by 300, and a pixel of it is a pixel of the screen.
+        let holds = |q: &str| shot(&format!("<style>@media {q} {{ .t {{ background: #f00 }} }}</style><div class=t style='height:10px'></div>")).bounds(RED).is_some();
+        let mut wrong = Vec::new();
+        let yes = ["(min-width: 400px)", "(max-width: 25em)", "(width: 400px)", "(min-height: 300px)", "(height: 300px)", "(min-width: 4in)", "(min-width: 10cm)", "(min-width: 100mm)", "(min-width: 300pt)",
+            "(min-width: 25pc)", "(min-width: 0)", "(orientation: landscape)", "(aspect-ratio: 4/3)", "(aspect-ratio: 4 / 3)", "(min-aspect-ratio: 1/1)", "(max-aspect-ratio: 16/9)", "(min-resolution: 1dppx)",
+            "(min-resolution: 96dpi)", "(resolution: 1x)", "(min-resolution: 30dpcm)", "(color)", "(min-color: 8)", "(prefers-color-scheme: light)",
+            "(prefers-reduced-motion: no-preference)", "(hover: hover)", "(hover)", "(pointer: fine)", "(any-pointer: fine)", "(grid: 0)", "screen", "all", "not print", "only screen", "all and (min-width: 100px)",
+            "screen and (min-width: 100px) and (max-width: 500px)", "print, (min-width: 100px)", "SCREEN AND (MIN-WIDTH: 100PX)", "(width >= 400px)", "(width <= 400px)", "(300px <= width < 500px)", "(height > 299px)",
+            "(400px = width)", "(min-device-width: 100px)", "not screen and (max-width: 100px)"];
+        let no = ["(min-width: 401px)", "(max-width: 24em)", "(width: 399px)", "(max-height: 299px)", "(min-width: 5in)", "(min-width: 11cm)", "(min-width: 301pt)", "(min-width: 26pc)", "(orientation: portrait)",
+            "(aspect-ratio: 1/1)", "(max-aspect-ratio: 1/1)", "(max-resolution: 0.5dppx)", "(min-resolution: 2x)", "(monochrome)", "(min-color: 9)", "(prefers-color-scheme: dark)", "(prefers-reduced-motion: reduce)",
+            "(hover: none)", "(pointer: coarse)", "(pointer: none)", "(grid)", "print", "not screen", "not all", "screen and (min-width: 100px) and (max-width: 200px)", "print and (min-width: 100px)",
+            "(width > 400px)", "(width < 400px)", "(500px <= width)", "(min-width: 100)", "(min-width: 10furlongs)", "(flying: yes)", "screen and (flying: yes)", "tv"];
+        for q in yes {
+            if !holds(q) {
+                wrong.push(format!("{q} should hold"));
+            }
+        }
+        for q in no {
+            if holds(q) {
+                wrong.push(format!("{q} should not hold"));
+            }
+        }
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    }
+
+    #[test]
+    fn rules_for_a_container_hold_when_the_container_is_such() {
+        // CSS Containment 3, 3 and 4: a box 300 wide and 100 tall asks to be a container, and a rule asks about it.
+        let holds = |container: &str, query: &str| shot(&format!("<style>@container {query} {{ .t {{ background: #f00 }} }}</style><div style='width:300px;height:100px;{container}'><div class=t style='height:10px'></div></div>")).bounds(RED).is_some();
+        assert!(holds("container-type:inline-size", "(min-width: 250px)"));
+        assert!(!holds("container-type:inline-size", "(min-width: 350px)"));
+        assert!(holds("container-type:inline-size", "(max-width: 300px)"));
+        assert!(holds("container-type:inline-size", "(width > 299px) and (width < 301px)"));
+        assert!(!holds("container-type:inline-size", "not (min-width: 250px)"));
+        // A box that is no container is not asked, and with none to ask the rule does not hold.
+        assert!(!holds("", "(min-width: 250px)"));
+        assert!(!holds("container-type:normal", "(min-width: 250px)"));
+        // By name: only the container so named answers.
+        assert!(holds("container-type:inline-size;container-name:side", "side (min-width: 250px)"));
+        assert!(!holds("container-type:inline-size;container-name:side", "main (min-width: 250px)"));
+        assert!(holds("container:side / inline-size", "side (min-width: 250px)"));
+        assert!(holds("container:main side / inline-size", "side (min-width: 250px)"));
+        assert!(!holds("container:side / inline-size", "side (min-width: 350px)"));
+        assert!(holds("container:side / inline-size", "(min-width: 250px)"));
+        // Its height may be asked of a container of both sizes.
+        assert!(holds("container-type:size", "(min-height: 80px)"));
+        assert!(!holds("container-type:size", "(min-height: 120px)"));
+        assert!(holds("container:box / size", "box (height: 100px) and (width: 300px)"));
+        // The nearest container is the one asked, though one further out would say otherwise.
+        let nested = |inner: u32, outer: u32| shot(&format!("<style>@container (min-width: 250px) {{ .t {{ background: #f00 }} }}</style><div style='width:{outer}px;container-type:inline-size'><div style='width:{inner}px;container-type:inline-size'><div class=t style='height:10px'></div></div></div>")).bounds(RED).is_some();
+        assert!((nested(300, 200), nested(200, 300)) == (true, false));
+        // Inside a rule for a medium, both must hold.
+        let both = |media: &str| shot(&format!("<style>@media {media} {{ @container (min-width: 250px) {{ .t {{ background: #f00 }} }} }}</style><div style='width:300px;container-type:inline-size'><div class=t style='height:10px'></div></div>")).bounds(RED).is_some();
+        assert!((both("screen"), both("print")) == (true, false));
+    }
+
+    #[test]
+    fn a_property_of_the_pages_own_may_be_given_a_first_value() {
+        // CSS Properties and Values API 1, 2: @property.
+        let wide = |rule: &str, outer: &str, inner: &str| place(&format!("<style>{rule}</style><div style='width:300px;{outer}'><div style='height:10px;background:#f00;{inner}'></div></div>"), RED).2;
+        let known = "@property --w { syntax: '<length>'; inherits: false; initial-value: 40px }";
+        assert_eq!(wide(known, "", "width:var(--w)"), 40);
+        // One that is not inherited is not got from the box outside; one that is, is.
+        assert_eq!(wide(known, "--w:80px", "width:var(--w)"), 40);
+        assert_eq!(wide("@property --w { syntax: '<length>'; inherits: true; initial-value: 40px }", "--w:80px", "width:var(--w)"), 80);
+        assert_eq!(wide(known, "", "--w:60px;width:var(--w)"), 60);
+        assert_eq!(wide(known, "", "width:var(--w, 90px)"), 40);
+        // A property nobody spoke of has no value, and what is said in case of that is used.
+        assert_eq!(wide("", "", "width:var(--w, 90px)"), 90);
+        assert_eq!(wide("", "--w:80px", "width:var(--w)"), 80);
+    }
+
+    #[test]
+    fn a_box_is_cut_to_the_shape_it_gives() {
+        // CSS Masking 1, 5.1 (inset()) and CSS 2.2, 11.1.2 (clip): what is left of a red box 100 square.
+        let left = |style: &str| shot(&format!("<div class=a style='left:0;top:0;width:100px;height:100px;background:#f00;{style}'></div>")).bounds(RED);
+        assert_eq!(left("clip-path:inset(10px)"), Some((10, 10, 80, 80)));
+        assert_eq!(left("clip-path:inset(10px 20px)"), Some((20, 10, 60, 80)));
+        assert_eq!(left("clip-path:inset(10px 20px 30px)"), Some((20, 10, 60, 60)));
+        assert_eq!(left("clip-path:inset(10px 20px 30px 40px)"), Some((40, 10, 40, 60)));
+        assert_eq!(left("clip-path:inset(10% 25%)"), Some((25, 10, 50, 80)));
+        assert_eq!(left("clip-path:inset(10px round 5px)"), Some((10, 10, 80, 80)));
+        assert_eq!(left("clip-path:inset(60px)"), None);
+        assert_eq!(left("clip-path:none"), Some((0, 0, 100, 100)));
+        // The old way: the edges of a rectangle, each measured from the top or the left of the box.
+        assert_eq!(left("clip:rect(10px, 60px, 40px, 20px)"), Some((20, 10, 40, 30)));
+        assert_eq!(left("clip:rect(auto, auto, auto, 50px)"), Some((50, 0, 50, 100)));
+        assert_eq!(left("clip:rect(10px, auto, 40px, auto)"), Some((0, 10, 100, 30)));
+        assert_eq!(left("clip:auto"), Some((0, 0, 100, 100)));
+        // Neither is a shape if it is not written as one.
+        assert_eq!(left("clip:rect(10px, 60px)"), Some((0, 0, 100, 100)));
+        assert_eq!(left("clip-path:inset(10px 20px 30px 40px 50px)"), Some((0, 0, 100, 100)));
+        // What is in the box is cut with it.
+        let s = shot("<div class=a style='left:0;top:0;width:100px;height:100px;clip-path:inset(0 50px 0 0)'><div style='height:20px;background:#00f'></div></div>");
+        assert_eq!(s.bounds(BLUE), Some((0, 0, 50, 20)));
+    }
 }

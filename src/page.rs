@@ -1124,4 +1124,47 @@ mod tests {
         let plain = Page::build(&url, "<!DOCTYPE html><p id=o>plain</p>", &mut net, &mut fonts, 800.0, 600.0, true);
         assert!(!plain.is_live());
     }
+
+    #[test]
+    fn style_sheets_bring_in_others_and_come_before_what_brings_them() {
+        // CSS Cascade 4, 2: @import. The sheets are files in a folder of their own.
+        let dir = std::env::temp_dir().join(format!("swish-sheets-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("sub")).unwrap();
+        let put = |name: &str, css: &str| std::fs::write(dir.join(name), css).unwrap();
+        put("a.css", "@charset \"utf-8\"; @import url(sub/c.css); @import \"print-only.css\" print; @import url(\"wide.css\") (min-width: 100px); @import 'narrow.css' screen and (max-width: 100px);\
+            @import url(layered.css) layer(base) screen; #one { background-color: rgb(255, 0, 0) } #two { background-color: rgb(1, 1, 1) }");
+        // Addresses in a sheet are from where the sheet is. This one brings in the first again, which must end somewhere.
+        put("sub/c.css", "@import 'd.css'; @import '../a.css'; #one { background-color: rgb(0, 0, 255) } #three { background-color: rgb(0, 0, 255) }");
+        put("sub/d.css", "#four { background-color: rgb(255, 255, 0) }");
+        put("d.css", "#four { background-color: rgb(9, 9, 9) }");
+        put("print-only.css", "#five { background-color: rgb(8, 8, 8) }");
+        put("print.css", "#five { background-color: rgb(7, 7, 7) }");
+        put("late.css", "#five { background-color: rgb(6, 6, 6) }");
+        put("narrow.css", "#five { background-color: rgb(5, 5, 5) }");
+        put("wide.css", "#six { background-color: rgb(255, 0, 255) }");
+        put("layered.css", "#seven { background-color: rgb(0, 255, 255) }");
+        put("not.html", "#five { background-color: rgb(4, 4, 4) }");
+        let html = "<!DOCTYPE html><link rel=stylesheet href=a.css><link rel=stylesheet href=print.css media=print><link rel=stylesheet href=missing.css><link rel=help href=d.css>\
+            <style>@import 'missing-too.css'; #two { background-color: rgb(0, 255, 0) } @import 'late.css';</style>\
+            <body><p id=one></p><p id=two></p><p id=three></p><p id=four></p><p id=five></p><p id=six></p><p id=seven></p><script></script>";
+        std::fs::write(dir.join("index.html"), html).unwrap();
+        let url = Url::from_file_path(dir.join("index.html")).unwrap();
+        let (mut net, mut fonts) = (Net::default(), Fonts::new());
+        let mut page = Page::build(&url, html, &mut net, &mut fonts, 800.0, 600.0, true);
+        page.evaluate(&mut net, &mut fonts, "document.title = ['one', 'two', 'three', 'four', 'five', 'six', 'seven'].map(id => getComputedStyle(document.getElementById(id)).backgroundColor).join('|')").unwrap();
+        let title = page.dom.descendants(Dom::ROOT).into_iter().find(|&n| page.dom.element(n).is_some_and(|e| e.tag == "title")).unwrap();
+        let said = page.dom.text_content(title);
+        let _ = std::fs::remove_dir_all(&dir);
+        let said: Vec<&str> = said.split('|').collect();
+        // What a sheet brings in comes before its own rules, which therefore win where they say the same.
+        assert_eq!(said[0], "rgb(255, 0, 0)");
+        // A later sheet wins over an earlier.
+        assert_eq!(said[1], "rgb(0, 255, 0)");
+        assert_eq!(said[2], "rgb(0, 0, 255)");
+        assert_eq!(said[3], "rgb(255, 255, 0)");
+        // Not brought in: for print, for a narrow window, after another rule, or by a link that is no style sheet.
+        assert_eq!(said[4], "rgba(0, 0, 0, 0)");
+        assert_eq!(said[5], "rgb(255, 0, 255)");
+        assert_eq!(said[6], "rgb(0, 255, 255)");
+    }
 }
