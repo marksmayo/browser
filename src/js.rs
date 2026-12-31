@@ -2923,12 +2923,13 @@ fn natives() -> Vec<(&'static str, NativeFn)> {
     v.push(("__setUrl", |ctx, _, a| {
         let to = str_arg(a, 0, ctx)?;
         Ok(Value::from(host(|h| match h.base.join(to.trim()) {
-            Ok(u) => {
+            // Never to another site, nor (from a page that is of none, as `data:` is) to one of the browser's own pages.
+            Ok(u) if u.origin() == h.base.origin() || (u.scheme() == h.base.scheme() && (u.scheme() == "file" || u.path() == h.base.path())) => {
                 h.base = u.clone();
                 h.url_change = Some(u);
                 true
             }
-            Err(_) => false,
+            _ => false,
         })))
     }));
     // __historyGo(delta): ask the window to move through its own history

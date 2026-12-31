@@ -710,6 +710,9 @@ mod tests {
         // What a web page's script calls gets nothing either.
         let mut p = Shown::of("https://evil.example/", "<!DOCTYPE html><p>x<script>var here = 1</script>");
         assert_eq!(p.ask("typeof __swish=='function'?__swish('{\"ask\":\"tree\"}'):'{}'"), "{}");
+        // Nor by taking the address of one of the browser's own: only a page of no site could try.
+        let mut p = Shown::of("data:text/html,x", "<!DOCTYPE html><p>x<script>try{history.pushState(0,'','about:bookmarks')}catch(e){}</script>");
+        assert_eq!(p.ask("__swish('{\"ask\":\"tree\"}')"), "{}");
     }
 
     #[test]
