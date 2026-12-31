@@ -10,7 +10,7 @@
       "safari": "Safari 27.2",
       "opera": "Opera 142.0.0.0"
     },
-    "date": "2026-12-30"
+    "date": "2026-12-31"
   },
   "acid2": {
     "ours": 0.0,
@@ -23,7 +23,7 @@
       "safari": "Safari 27.2",
       "opera": "Opera 142.0.0.0"
     },
-    "date": "2026-12-30"
+    "date": "2026-12-31"
   },
   "acid3": {
     "ours": null,
@@ -36,7 +36,7 @@
       "safari": "Safari 27.2",
       "opera": "Opera 142.0.0.0"
     },
-    "date": "2026-12-30"
+    "date": "2026-12-31"
   },
   "html5test": {
     "ours": null,
@@ -49,7 +49,7 @@
       "safari": "Safari 27.2",
       "opera": "Opera 142.0.0.0"
     },
-    "date": "2026-12-30"
+    "date": "2026-12-31"
   },
   "css3test": {
     "ours": null,
@@ -62,64 +62,64 @@
       "safari": "Safari 27.2",
       "opera": "Opera 142.0.0.0"
     },
-    "date": "2026-12-30"
+    "date": "2026-12-31"
   },
   "octane": {
     "ours": null,
-    "chrome": 35107,
-    "safari": 47377,
-    "opera": 48443,
+    "chrome": 34067,
+    "safari": 57189,
+    "opera": 59358,
     "versions": {
       "ours": null,
       "chrome": "Chrome 159.0.8154.59",
       "safari": "Safari 27.2",
       "opera": "Opera 142.0.0.0"
     },
-    "date": "2026-12-30"
+    "date": "2026-12-31"
   },
   "speedometer": {
     "ours": null,
-    "chrome": 18.6,
-    "safari": 11.9,
-    "opera": 17.2,
+    "chrome": 20.4,
+    "safari": 19.3,
+    "opera": 21,
     "versions": {
       "ours": null,
       "chrome": "Chrome 159.0.8154.59",
       "safari": "Safari 27.2",
       "opera": "Opera 142.0.0.0"
     },
-    "date": "2026-12-30"
+    "date": "2026-12-31"
   },
   "jetstream": {
     "ours": null,
-    "chrome": 162.08,
-    "safari": 142.99,
-    "opera": 153.57,
+    "chrome": 185.54,
+    "safari": 146.14,
+    "opera": 184.37,
     "versions": {
       "ours": null,
       "chrome": "Chrome 159.0.8154.59",
       "safari": "Safari 27.2",
       "opera": "Opera 142.0.0.0"
     },
-    "date": "2026-12-30"
+    "date": "2026-12-31"
   },
   "motionmark": {
     "ours": null,
-    "chrome": 100.67,
+    "chrome": 157.26,
     "safari": null,
-    "opera": 297.96,
+    "opera": 211.95,
     "versions": {
       "ours": null,
       "chrome": "Chrome 159.0.8154.59",
       "safari": "Safari 27.2",
       "opera": "Opera 142.0.0.0"
     },
-    "date": "2026-12-30"
+    "date": "2026-12-31"
   },
   "browseraudit": {
     "ours": null,
     "chrome": 398,
-    "safari": 402,
+    "safari": 401,
     "opera": 398,
     "versions": {
       "ours": null,
@@ -127,46 +127,46 @@
       "safari": "Safari 27.2",
       "opera": "Opera 142.0.0.0"
     },
-    "date": "2026-12-30"
+    "date": "2026-12-31"
   },
   "kraken": {
     "ours": null,
-    "chrome": 485.8,
-    "safari": 508.4,
-    "opera": 618,
+    "chrome": 777.6,
+    "safari": 413.8,
+    "opera": 561.7,
     "versions": {
       "ours": null,
       "chrome": "Chrome 159.0.8154.59",
       "safari": "Safari 27.2",
       "opera": "Opera 142.0.0.0"
     },
-    "date": "2026-12-30"
+    "date": "2026-12-31"
   },
   "ares6": {
     "ours": null,
-    "chrome": 9.36,
-    "safari": 10.42,
-    "opera": 13.3,
+    "chrome": 13.66,
+    "safari": 9.33,
+    "opera": 11.28,
     "versions": {
       "ours": null,
       "chrome": "Chrome 159.0.8154.59",
       "safari": "Safari 27.2",
       "opera": "Opera 142.0.0.0"
     },
-    "date": "2026-12-30"
+    "date": "2026-12-31"
   },
   "badssl": {
     "ours": null,
-    "chrome": 37,
+    "chrome": null,
     "safari": null,
-    "opera": 37,
+    "opera": 36,
     "versions": {
       "ours": null,
       "chrome": "Chrome 159.0.8154.59",
       "safari": "Safari 27.2",
       "opera": "Opera 142.0.0.0"
     },
-    "date": "2026-12-30"
+    "date": "2026-12-31"
   },
   "wpt-webrtc": {
     "ours": null,
@@ -179,7 +179,7 @@
       "safari": "Safari 27.2",
       "opera": "Opera 142.0.0.0"
     },
-    "date": "2026-12-30"
+    "date": "2026-12-31"
   },
   "wpt-dom": {
     "ours": null,
@@ -192,7 +192,7 @@
       "safari": "Safari 27.2",
       "opera": "Opera 142.0.0.0"
     },
-    "date": "2026-12-30"
+    "date": "2026-12-31"
   },
   "wpt-css": {
     "ours": null,
@@ -205,7 +205,7 @@
       "safari": "Safari 27.2",
       "opera": "Opera 142.0.0.0"
     },
-    "date": "2026-12-30"
+    "date": "2026-12-31"
   },
   "wpt-csp": {
     "ours": null,
@@ -218,7 +218,7 @@
       "safari": "Safari 27.2",
       "opera": "Opera 142.0.0.0"
     },
-    "date": "2026-12-30"
+    "date": "2026-12-31"
   },
   "wpt-idb": {
     "ours": null,
@@ -231,6 +231,6 @@
       "safari": "Safari 27.2",
       "opera": "Opera 142.0.0.0"
     },
-    "date": "2026-12-30"
+    "date": "2026-12-31"
   }
 }
