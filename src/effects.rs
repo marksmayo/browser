@@ -693,3 +693,79 @@ pub fn composite(canvas: &mut Canvas, pic: &Canvas, at: (f32, f32), m: &Matrix, 
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::paint::shots::*;
+
+    /// A red box 40 by 20 whose untransformed corner is at (100, 100), transformed about that corner.
+    #[track_caller]
+    fn moved(transform: &str) -> (usize, usize, usize, usize) {
+        shot(&format!("<div class=a style='left:100px;top:100px;width:40px;height:20px;background:#f00;transform-origin:0 0;{transform}'></div>")).bounds(RED).expect("nothing is painted")
+    }
+
+    #[test]
+    fn angles_are_read_in_every_unit() {
+        // CSS Values 4, 7.1: a quarter turn clockwise about the top left corner puts the box below and to the left.
+        let quarter = (80, 100, 20, 40);
+        for angle in ["90deg", "100grad", "0.25turn", "1.5707963rad", "-270deg"] {
+            assert_eq!(moved(&format!("transform:rotate({angle})")), quarter, "{angle}");
+            assert_eq!(moved(&format!("rotate:{angle}")), quarter, "{angle}");
+        }
+        assert_eq!(moved("transform:rotate(0)"), (100, 100, 40, 20));
+        assert_eq!(moved("transform:rotate(180deg)"), (60, 80, 40, 20));
+        // Turning about the axis that points out of the page is turning in the page.
+        assert_eq!(moved("transform:rotateZ(90deg)"), quarter);
+        assert_eq!(moved("transform:rotate3d(0, 0, 1, 90deg)"), quarter);
+        assert_eq!(moved("transform:rotate3d(0, 0, 5, 0.25turn)"), quarter);
+        assert_eq!(moved("rotate:z 90deg"), quarter);
+        // An angle with no unit is no angle, and the declaration is dropped.
+        assert_eq!(moved("transform:rotate(90)"), (100, 100, 40, 20));
+    }
+
+    #[test]
+    fn matrices_and_skews_move_the_corners() {
+        // CSS Transforms 1, 12: matrix(a, b, c, d, e, f) sends (x, y) to (ax + cy + e, bx + dy + f).
+        // The edges of what is made larger or slanted are soft: within four of where they should be.
+        let about = |style: &str, want: (usize, usize, usize, usize)| {
+            let got = moved(style);
+            assert!([(got.0, want.0), (got.1, want.1), (got.2, want.2), (got.3, want.3)].iter().all(|(g, w)| g.abs_diff(*w) <= 4), "{style}: {got:?}, not {want:?}");
+        };
+        assert_eq!(moved("transform:matrix(1, 0, 0, 1, 30, 40)"), (130, 140, 40, 20));
+        about("transform:matrix(2, 0, 0, 3, 0, 0)", (100, 100, 80, 60));
+        assert_eq!(moved("transform:matrix(0, 1, -1, 0, 0, 0)"), (80, 100, 20, 40));
+        assert_eq!(moved("transform:matrix(-1, 0, 0, 1, 0, 0)"), (60, 100, 40, 20));
+        // Of a matrix of sixteen, the part that lies in the page.
+        about("transform:matrix3d(2, 0, 0, 0, 0, 3, 0, 0, 0, 0, 1, 0, 30, 40, 0, 1)", (130, 140, 80, 60));
+        // Too few numbers are no matrix.
+        assert_eq!(moved("transform:matrix(2, 0, 0, 3)"), (100, 100, 40, 20));
+        // Skewed along x by 45 degrees, the bottom edge is 20 further right than the top.
+        about("transform:skewX(45deg)", (100, 100, 60, 20));
+        about("transform:skew(45deg)", (100, 100, 60, 20));
+        about("transform:skewY(45deg)", (100, 100, 40, 60));
+        about("transform:skew(0, 0.125turn)", (100, 100, 40, 60));
+        let s = shot("<div class=a style='left:100px;top:100px;width:40px;height:20px;background:#f00;transform-origin:0 0;transform:skewX(45deg)'></div>");
+        s.is(&[(103, 101, RED), (150, 101, WHITE), (103, 118, WHITE), (150, 118, RED)]);
+        // Several are done from the right: moved, then made larger about the corner.
+        about("transform:scale(2) translate(10px, 5px)", (120, 110, 80, 40));
+        about("transform:translate(10px, 5px) scale(2)", (110, 105, 80, 40));
+        about("translate:10px 5px;scale:2", (110, 105, 80, 40));
+    }
+
+    #[test]
+    fn a_shadow_is_dropped_by_what_is_painted() {
+        // Filter Effects 1, 7.5: drop-shadow paints the shape again, moved and in the colour given, under itself.
+        let s = shot("<div class=a style='left:50px;top:50px;width:40px;height:40px;background:#f00;filter:drop-shadow(20px 10px 0 #00f)'></div>");
+        s.is(&[(60, 60, RED), (88, 88, RED), (100, 80, BLUE), (80, 95, BLUE), (108, 98, BLUE), (112, 80, WHITE), (60, 45, WHITE), (95, 55, WHITE)]);
+        // Only where there is something to cast it: a hole in the shape is a hole in the shadow.
+        let s = shot("<div class=a style='left:50px;top:50px;width:40px;height:40px;border:5px solid #f00;filter:drop-shadow(60px 0 0 #00f)'></div>");
+        s.is(&[(52, 70, RED), (112, 70, BLUE), (130, 70, WHITE), (157, 70, BLUE)]);
+        // With no colour given it is that of the text.
+        let s = shot("<div class=a style='left:50px;top:50px;width:40px;height:40px;background:#f00;color:#0f0;filter:drop-shadow(50px 0 0)'></div>");
+        s.is(&[(120, 70, LIME)]);
+        // Blurred, it fades outwards from its edge.
+        let s = shot("<div class=a style='left:50px;top:50px;width:40px;height:40px;background:#f00;filter:drop-shadow(60px 0 6px #00f)'></div>");
+        let (edge, inside) = (s.px(150, 70), s.px(130, 70));
+        assert!(inside.2 == 255 && inside.0 < 60 && edge.0 > 60 && edge.0 < 250 && edge.2 == 255, "{inside:?} {edge:?}");
+    }
+}

@@ -473,6 +473,10 @@ impl Vm {
             if o.class == Class::Proxy {
                 return self.proxy_has(o, k);
             }
+            // A module has what it exports, whether or not that has a value yet.
+            if o.class == Class::Namespace && self.namespace_find(o, k).is_some() {
+                return Ok(true);
+            }
             if self.get_own(o, k)?.is_some() {
                 return Ok(true);
             }
@@ -911,6 +915,7 @@ impl Vm {
                 Class::Proxy => return self.proxy_delete(o, k),
                 Class::Typed if k.is_index() => return Ok(self.typed_get(o, k.as_index() as usize).is_none()),
                 Class::Typed if self.is_numeric(k) => return Ok(true),
+                Class::Namespace if self.namespace_find(o, k).is_some() => return Ok(false),
                 Class::Namespace => return Ok(self.namespace_own(o, k)?.is_none_or(|d| d.flags & CONFIGURABLE != 0)),
                 Class::String if self.exotic_own(o, k)?.is_some() => return Ok(false),
                 Class::Arguments if k.is_index() && self.mapped(o, k).is_some() => {

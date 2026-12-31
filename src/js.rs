@@ -2859,3 +2859,174 @@ mod markup_tests {
         assert_eq!(got("h").as_deref(), Some("false,true"));
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::font::Fonts;
+    use crate::net::Net;
+    use crate::page::Page;
+
+    /// A page whose scripts may be asked things.
+    struct Asked(Net, Fonts, Page);
+
+    fn page(body: &str) -> Asked {
+        let (mut net, mut fonts) = (Net::default(), Fonts::new());
+        let url = url::Url::parse("https://site.example/dir/page.html").unwrap();
+        let page = Page::build(&url, &format!("<!DOCTYPE html><title></title><body style='margin:0'>{body}<script></script>"), &mut net, &mut fonts, 800.0, 600.0, true);
+        Asked(net, fonts, page)
+    }
+
+    impl Asked {
+        /// What an expression comes to, as JSON.
+        #[track_caller]
+        fn ask(&mut self, expr: &str) -> String {
+            let Asked(net, fonts, page) = self;
+            page.evaluate(net, fonts, &format!("try {{ document.title = JSON.stringify({expr}) }} catch (e) {{ document.title = 'threw ' + e }}")).unwrap();
+            let title = page.dom.descendants(crate::dom::Dom::ROOT).into_iter().find(|&n| page.dom.element(n).is_some_and(|e| e.tag == "title")).unwrap();
+            page.dom.text_content(title)
+        }
+    }
+
+    #[test]
+    fn a_range_of_text_says_where_it_is_shown() {
+        // CSSOM View, 9: the rectangles of a range are those of the characters in it.
+        let mut p = page("<span id=t style='font:40px sans-serif'>HHHH</span><p id=two style='font:20px sans-serif;width:10px;margin:0'>HH HH</p>");
+        p.ask("(globalThis.t = document.getElementById('t').firstChild, globalThis.all = t.parentNode.getBoundingClientRect(), globalThis.r = document.createRange(), 0)");
+        assert_eq!(p.ask("all.width > 60 && all.left"), "0");
+        // The two letters in the middle are the middle half.
+        p.ask("(r.setStart(t, 1), r.setEnd(t, 3), globalThis.b = r.getBoundingClientRect(), 0)");
+        assert_eq!(p.ask("[Math.round(b.left * 4 / all.width), Math.round(b.width * 4 / all.width), r.getClientRects().length, b.top === all.top, b.height === all.height]"), "[1,2,1,true,true]");
+        // A range with nothing in it is where the caret would be, and has no width.
+        p.ask("(r.setStart(t, 2), r.collapse(true), globalThis.b = r.getClientRects()[0], 0)");
+        assert_eq!(p.ask("[Math.round(b.left * 4 / all.width), b.width]"), "[2,0]");
+        // Text on two lines has a rectangle for each, one under the other.
+        p.ask("(globalThis.two = document.getElementById('two'), r.selectNodeContents(two.firstChild), globalThis.rs = [...r.getClientRects()], 0)");
+        assert_eq!(p.ask("[rs.length, rs[1].top >= rs[0].bottom, rs[0].left === rs[1].left, Math.round(rs[0].width) === Math.round(rs[1].width)]"), "[2,true,true,true]");
+        // And a range from one node into another takes in what lies between.
+        p.ask("(r.setStart(t, 3), r.setEnd(two.firstChild, 2), globalThis.rs = [...r.getClientRects()], 0)");
+        assert_eq!(p.ask("[rs.length, Math.round(rs[0].width * 4 / all.width), rs[1].top === two.getBoundingClientRect().top]"), "[2,1,true]");
+    }
+
+    #[test]
+    fn copies_of_nodes_are_like_what_they_copy() {
+        // DOM, 4.4 "clone a node".
+        let mut p = page("<template id=tp><b class=k>x</b><!--c--></template><div id=d title='a&amp;b'>text<i>in</i></div><div id=host></div>");
+        p.ask("(globalThis.tp = document.getElementById('tp'), globalThis.d = document.getElementById('d'), 0)");
+        assert_eq!(p.ask("tp.cloneNode(true).content.firstChild.outerHTML"), r#""<b class=\"k\">x</b>""#);
+        assert_eq!(p.ask("[tp.cloneNode(true).content.childNodes.length, tp.cloneNode(false).content.childNodes.length, tp.cloneNode(true).content !== tp.content]"), "[2,0,true]");
+        assert_eq!(p.ask("[d.cloneNode().outerHTML, d.cloneNode(true).outerHTML, d.cloneNode(true).isEqualNode(d), d.cloneNode(true).parentNode]"), r#"["<div id=\"d\" title=\"a&amp;b\"></div>","<div id=\"d\" title=\"a&amp;b\">text<i>in</i></div>",true,null]"#);
+        assert_eq!(p.ask("[d.firstChild.cloneNode().data, tp.content.lastChild.cloneNode().nodeType, tp.content.lastChild.cloneNode().data]"), r#"["text",8,"c"]"#);
+        // What is brought in from another document is a copy that belongs here.
+        p.ask("(globalThis.other = new DOMParser().parseFromString('<p id=a>hi<template><i>t</i></template></p>', 'text/html'), globalThis.got = document.importNode(other.getElementById('a'), true), 0)");
+        assert_eq!(p.ask("[got.ownerDocument === document, got.outerHTML, got.lastChild.content.firstChild.localName, other.getElementById('a') !== null, document.importNode(other.getElementById('a')).childNodes.length]"), r#"[true,"<p id=\"a\">hi<template><i>t</i></template></p>","i",true,0]"#);
+        // A shadow tree is not copied with the element it hangs on.
+        assert_eq!(p.ask("(document.getElementById('host').attachShadow({ mode: 'open' }).innerHTML = '<u>s</u>', [document.getElementById('host').shadowRoot.innerHTML, document.getElementById('host').cloneNode(true).shadowRoot])"), r#"["<u>s</u>",null]"#);
+        // A fragment's copy is a fragment.
+        assert_eq!(p.ask("(globalThis.f = tp.content.cloneNode(true), [f.nodeType, f.childNodes.length, f.firstChild !== tp.content.firstChild])"), "[11,2,true]");
+    }
+
+    #[test]
+    fn markup_is_read_into_documents_of_its_own() {
+        // HTML, 8.5.1: DOMParser.
+        let mut p = page("");
+        p.ask("(globalThis.doc = new DOMParser().parseFromString('<!DOCTYPE html><title>T</title><template><i>t</i></template><p id=a>hi<script>globalThis.ran = 1</' + 'script>', 'text/html'), 0)");
+        assert_eq!(p.ask("[doc.doctype.name, doc.title, doc.getElementById('a').firstChild.data, doc.querySelector('template').content.firstChild.localName, doc.documentElement.namespaceURI, doc.contentType, typeof ran, doc !== document, doc.defaultView]"), r#"["html","T","hi","i","http://www.w3.org/1999/xhtml","text/html","undefined",true,null]"#);
+        assert_eq!(p.ask("[document.doctype.name, document.doctype.nodeType, document.doctype.publicId, document.doctype.systemId, new DOMParser().parseFromString('<p>', 'text/html').doctype]"), r#"["html",10,"","",null]"#);
+        // XML keeps the names as written, and the namespaces they are in.
+        p.ask("(globalThis.x = new DOMParser().parseFromString('<a xmlns=\"urn:x\" xmlns:k=\"urn:k\"><B k:at=\"1\"/><k:c>t</k:c></a>', 'application/xml'), 0)");
+        assert_eq!(p.ask("[x.documentElement.namespaceURI, x.documentElement.tagName, x.documentElement.firstChild.tagName, x.documentElement.lastChild.namespaceURI, x.documentElement.lastChild.localName, x.documentElement.lastChild.prefix, x.documentElement.lastChild.textContent, x.contentType]"), r#"["urn:x","a","B","urn:k","c","k","t","application/xml"]"#);
+        assert_eq!(p.ask("[x.documentElement.firstChild.getAttribute('k:at'), x.createElement('Q').tagName, document.createElement('Q').tagName, document.createElementNS('http://www.w3.org/2000/svg', 'linearGradient').tagName]"), r#"["1","Q","Q","linearGradient"]"#);
+        // XML that is not well formed gives a document that says so.
+        assert_eq!(p.ask("new DOMParser().parseFromString('<a><b></a>', 'application/xml').getElementsByTagName('parsererror').length"), "1");
+        assert_eq!(p.ask("new DOMParser().parseFromString('<svg xmlns=\"http://www.w3.org/2000/svg\"/>', 'image/svg+xml').documentElement.namespaceURI"), r#""http://www.w3.org/2000/svg""#);
+        assert!(p.ask("new DOMParser().parseFromString('<p>', 'text/plain')").starts_with("threw TypeError"));
+    }
+
+    #[test]
+    fn text_is_changed_in_place() {
+        // DOM, 4.10: CharacterData.
+        let mut p = page("<p id=p>one two</p><!--note-->");
+        p.ask("(globalThis.p = document.getElementById('p'), globalThis.t = p.firstChild, 0)");
+        assert_eq!(p.ask("(t.data = 'three four', [p.textContent, t.length, t.nodeValue, p.innerHTML])"), r#"["three four",10,"three four","three four"]"#);
+        assert_eq!(p.ask("(t.appendData('!'), t.insertData(0, '>'), t.deleteData(1, 6), t.replaceData(1, 4, 'x'), [t.data, t.substringData(1, 1), t.substringData(1, 99)])"), r#"[">x!","x","x!"]"#);
+        assert!(p.ask("t.substringData(9, 1)").starts_with("threw IndexSizeError"));
+        assert_eq!(p.ask("(t.data = 'ab<c>&', globalThis.rest = t.splitText(2), [t.data, rest.data, p.childNodes.length, p.innerHTML, rest.previousSibling === t])"), r#"["ab","<c>&",2,"ab&lt;c&gt;&amp;",true]"#);
+        assert_eq!(p.ask("(p.normalize(), [p.childNodes.length, p.firstChild.data])"), r#"[1,"ab<c>&"]"#);
+        assert_eq!(p.ask("(globalThis.c = p.nextSibling, c.data += ' more', [c.nodeType, c.data, c.length, t.data = null, t.data])"), r#"[8,"note more",9,null,""]"#);
+    }
+
+    #[test]
+    fn markup_is_written_out_as_the_standard_says() {
+        // HTML, 13.3: serialising HTML fragments.
+        let mut p = page("<div id=d></div>");
+        p.ask("(globalThis.d = document.getElementById('d'), 0)");
+        assert_eq!(p.ask("(d.textContent = 'a < b & c > d \\u00a0', d.innerHTML)"), r#""a &lt; b &amp; c &gt; d &nbsp;""#);
+        assert_eq!(p.ask("(d.textContent = '', d.setAttribute('title', 'say \"hi\" & go\\u00a0'), d.outerHTML)"), r#""<div id=\"d\" title=\"say &quot;hi&quot; &amp; go&nbsp;\"></div>""#);
+        // Elements with no content have no end tag; what is in a script or a style is not escaped.
+        assert_eq!(p.ask("(d.removeAttribute('title'), d.innerHTML = '<br><img src=x><input value=1><hr><p>a<p>b<script>1 < 2 && 3</' + 'script><style>a > b {}</style><!-- c --><textarea>x\\ny</textarea>', d.innerHTML)"), r#""<br><img src=\"x\"><input value=\"1\"><hr><p>a</p><p>b<script>1 < 2 && 3</script><style>a > b {}</style><!-- c --><textarea>x\ny</textarea></p>""#);
+        assert_eq!(p.ask("(d.innerHTML = '<template><b>t</b></template><svg viewBox=\"0 0 1 1\"><foreignObject/></svg>', [d.innerHTML, d.firstChild.innerHTML, d.firstChild.childNodes.length])"), r#"["<template><b>t</b></template><svg viewBox=\"0 0 1 1\"><foreignObject></foreignObject></svg>","<b>t</b>",0]"#);
+        assert_eq!(p.ask("(d.outerHTML = '<i id=d>new</i> tail', [document.getElementById('d').outerHTML, document.getElementById('d').nextSibling.data])"), r#"["<i id=\"d\">new</i>"," tail"]"#);
+    }
+
+    #[test]
+    fn the_selection_in_a_field_is_counted_in_code_units() {
+        // HTML, 4.10.20: the text control selection APIs.
+        let mut p = page("<input id=i value='h\u{e9}llo \u{1F600} you'><input id=c type=checkbox><textarea id=ta>one\ntwo</textarea>");
+        p.ask("(globalThis.i = document.getElementById('i'), i.focus(), i.setSelectionRange(1, 3), 0)");
+        assert_eq!(p.ask("[i.selectionStart, i.selectionEnd, i.selectionDirection, document.activeElement === i]"), r#"[1,3,"none",true]"#);
+        // The face is two units long: 6 and 7.
+        assert_eq!(p.ask("(i.setSelectionRange(6, 8, 'backward'), [i.selectionStart, i.selectionEnd, i.selectionDirection, i.value.slice(i.selectionStart, i.selectionEnd)])"), r#"[6,8,"backward","\ud83d\ude00"]"#.replace("\\ud83d\\ude00", "\u{1F600}"));
+        // Ends past the text are at its end, and a start past the end is the end.
+        assert_eq!(p.ask("(i.setSelectionRange(4, 99), [i.selectionStart, i.selectionEnd, i.value.length])"), "[4,12,12]");
+        assert_eq!(p.ask("(i.setSelectionRange(9, 2), [i.selectionStart, i.selectionEnd])"), "[2,2]");
+        assert_eq!(p.ask("(i.select(), [i.selectionStart, i.selectionEnd])"), "[0,12]");
+        // Setting the value puts the caret at the end.
+        assert_eq!(p.ask("(i.value = 'abc', [i.selectionStart, i.selectionEnd])"), "[3,3]");
+        // A box to tick has no selection, and says so.
+        assert_eq!(p.ask("document.getElementById('c').selectionStart"), "null");
+        assert!(p.ask("document.getElementById('c').setSelectionRange(0, 1)").starts_with("threw InvalidStateError"));
+        assert_eq!(p.ask("(globalThis.ta = document.getElementById('ta'), ta.focus(), ta.setSelectionRange(2, 5), [ta.selectionStart, ta.selectionEnd, ta.value.slice(2, 5)])"), r#"[2,5,"e\nt"]"#);
+    }
+
+    #[test]
+    fn the_options_of_a_list_are_chosen_one_or_many() {
+        // HTML, 4.10.7: the select element.
+        let mut p = page("<select id=s><option value=a>A<option value=b selected>B<option>C</select><select id=m multiple><option selected>1<option>2<option selected>3</select>");
+        p.ask("(globalThis.s = document.getElementById('s'), globalThis.m = document.getElementById('m'), 0)");
+        assert_eq!(p.ask("[s.value, s.selectedIndex, s.options.length, s.type, m.type, [...s.options].map(o => o.selected), s.selectedOptions.length]"), r#"["b",1,3,"select-one","select-multiple",[false,true,false],1]"#);
+        // Choosing one of a list of one lets go of the others; an option with no value has its text for one.
+        assert_eq!(p.ask("(s.options[2].selected = true, [s.value, s.selectedIndex, [...s.options].map(o => o.selected)])"), r#"["C",2,[false,false,true]]"#);
+        assert_eq!(p.ask("(s.value = 'a', [s.selectedIndex, s.options[0].selected, s.options[0].index, s.options[0].text, s.options[0].form])"), r#"[0,true,0,"A",null]"#);
+        assert_eq!(p.ask("(s.selectedIndex = 1, [s.value, m.value, m.selectedIndex, [...m.selectedOptions].map(o => o.value)])"), r#"["b","1",0,["1","3"]]"#);
+        // In a list of many each is chosen for itself.
+        assert_eq!(p.ask("(m.options[1].selected = true, m.options[0].selected = false, [[...m.options].map(o => o.selected), m.value, m.selectedIndex])"), r#"[[false,true,true],"2",1]"#);
+        // An option that is added chosen takes the choice.
+        assert_eq!(p.ask("(s.add(new Option('D', 'd', false, true)), [s.value, s.length, s.options[3].defaultSelected, new Option('E', 'e', true).defaultSelected, new Option('E', 'e', true).selected, new Option('E').value])"), r#"["d",4,false,true,false,"E"]"#);
+        assert_eq!(p.ask("(s.remove(3), s.remove(9), [s.value, s.length, s.isConnected])"), r#"["b",3,true]"#);
+        assert_eq!(p.ask("(s.remove(), [s.isConnected, document.getElementById('s')])"), "[false,null]");
+    }
+
+    #[test]
+    #[ignore = "a list of one with nothing chosen says its first option is: see the report"]
+    fn a_value_no_option_has_chooses_nothing() {
+        // HTML, 4.10.7: setting value to what no option has leaves every option unchosen, and selectedIndex is then -1.
+        let mut p = page("<select id=s><option value=a>A<option value=b selected>B</select>");
+        assert_eq!(p.ask("(globalThis.s = document.getElementById('s'), s.value = 'nope', [s.selectedIndex, s.value, s.selectedOptions.length])"), r#"[-1,"",0]"#);
+        assert_eq!(p.ask("(s.selectedIndex = -1, [s.selectedIndex, s.value])"), r#"[-1,""]"#);
+    }
+
+    #[test]
+    fn digests_are_those_of_the_standard() {
+        // FIPS 180-4, appendix: the digests of "abc". Web Cryptography, 14.3.5: digest.
+        let mut p = page("");
+        p.ask("(globalThis.got = {}, globalThis.hex = b => [...new Uint8Array(b)].map(x => x.toString(16).padStart(2, '0')).join(''), ['SHA-1', 'SHA-256', 'sha-384', { name: 'SHA-512' }, 'MD5'].forEach((a, k) => crypto.subtle.digest(a, new TextEncoder().encode('abc')).then(b => got[k] = hex(b), e => got[k] = e.name)), 0)");
+        assert_eq!(p.ask("got[0]"), r#""a9993e364706816aba3e25717850c26c9cd0d89d""#);
+        assert_eq!(p.ask("got[1]"), r#""ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad""#);
+        assert_eq!(p.ask("got[2]"), r#""cb00753f45a35e8bb5a03d699ac65007272c32ab0eded1631a8b605a43ff5bed8086072ba1e7cc2358baeca134c825a7""#);
+        assert_eq!(p.ask("got[3]"), r#""ddaf35a193617abacc417349ae20413112e6fa4e89a97ea20a9eeee64b55d39a2192992a274fc1a836ba3c23a3feebbd454d4423643ce80e2a9ac94fa54ca49f""#);
+        assert_eq!(p.ask("got[4]"), r#""NotSupportedError""#);
+        // Of nothing, and of a view onto part of a buffer.
+        p.ask("(crypto.subtle.digest('SHA-256', new ArrayBuffer(0)).then(b => got.none = hex(b)), crypto.subtle.digest('SHA-1', new Uint8Array(new TextEncoder().encode('xabcx').buffer, 1, 3)).then(b => got.part = hex(b)), 0)");
+        assert_eq!(p.ask("[got.none, got.part]"), r#"["e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855","a9993e364706816aba3e25717850c26c9cd0d89d"]"#);
+    }
+}

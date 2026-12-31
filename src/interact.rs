@@ -728,7 +728,7 @@ impl Page {
                     // Typing goes to the next option that begins so.
                     let at = p.at.map_or(0, |a| a + 1);
                     let n = p.items.len();
-                    let begins = |i: &usize| p.items[*i].2 && !name.is_empty() && p.items[*i].0.to_lowercase().starts_with(&name.to_lowercase());
+                    let begins = |i: &usize| p.items[*i].2 && !name.is_empty() && p.items[*i].0.trim_start().to_lowercase().starts_with(&name.to_lowercase());
                     if let Some(i) = (0..n).map(|k| (at + k) % n).find(begins) {
                         p.at = Some(i);
                         p.first = p.first.min(i).max((i + 1).saturating_sub(p.rows));
@@ -774,7 +774,9 @@ impl Page {
                 true
             }
             ("select", "ArrowDown" | "ArrowUp" | "Home" | "End") => {
-                let able: Vec<NodeId> = forms::options(&self.dom, n).into_iter().filter(|&o| self.dom.element(o).is_some_and(|e| e.attr("disabled").is_none())).collect();
+                // The choices an open list would offer: not those switched off, by themselves or with their group, nor those hidden.
+                let off = |o: NodeId| self.dom.nodes[o].parent.filter(|&p| self.dom.tag(p) == "optgroup").and_then(|g| self.dom.element(g)).is_some_and(|g| g.attr("disabled").is_some());
+                let able: Vec<NodeId> = forms::options(&self.dom, n).into_iter().filter(|&o| self.dom.element(o).is_some_and(|e| e.attr("disabled").is_none() && e.attr("hidden").is_none()) && !off(o)).collect();
                 let at = forms::chosen(&self.dom, n).and_then(|c| able.iter().position(|&o| o == c));
                 let last = able.len().saturating_sub(1);
                 let to = match name {
@@ -1096,5 +1098,653 @@ impl Page {
             let (a, b) = (p.first as f32 / n, (p.first + p.rows) as f32 / n);
             canvas.fill_rect(x + w - 6.0, y + a * total, x + w - 2.0, y + b * total, Color::rgb(170, 174, 180));
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A page with a pointer and a keyboard. Scripts on it write down what they hear in `heard`.
+    struct Hands {
+        net: Net,
+        fonts: Fonts,
+        page: Page,
+    }
+
+    const EARS: &str = "<script>var heard = []; for (const kind of ['input', 'change', 'submit', 'click']) addEventListener(kind, e => heard.push(kind + ' ' + (e.target.id || e.target.tagName)), true);</script>";
+
+    impl Hands {
+        /// A page whose scripts go on living, and hear of what is done to it.
+        fn on(html: &str) -> Hands {
+            Hands::of(&format!("<!DOCTYPE html><body style='margin:0'>{EARS}{html}"), true)
+        }
+
+        /// A page as it is when nothing of it is to run after it is built: what a press does is done without scripts.
+        fn still(html: &str) -> Hands {
+            Hands::of(&format!("<!DOCTYPE html><body style='margin:0'>{html}"), false)
+        }
+
+        fn of(html: &str, live: bool) -> Hands {
+            let (mut net, mut fonts) = (Net::default(), Fonts::new());
+            let url = Url::parse("http://site.example/dir/page").unwrap();
+            let page = Page::build(&url, html, &mut net, &mut fonts, 800.0, 600.0, live);
+            Hands { net, fonts, page }
+        }
+
+        fn id(&self, id: &str) -> NodeId {
+            self.page.dom.descendants(Dom::ROOT).into_iter().find(|&n| self.page.dom.element(n).is_some_and(|e| e.id.as_deref() == Some(id))).unwrap_or_else(|| panic!("nothing is called {id}"))
+        }
+
+        fn rect(&mut self, id: &str) -> (f32, f32, f32, f32) {
+            self.page.layout(&mut self.net, &mut self.fonts, 800.0, 600.0);
+            layout::rect_of(self.page.root.as_ref().unwrap(), &self.page.dom, self.id(id)).unwrap()[0]
+        }
+
+        fn middle(&mut self, id: &str) -> (f32, f32) {
+            let r = self.rect(id);
+            ((r.0 + r.2) / 2.0, (r.1 + r.3) / 2.0)
+        }
+
+        fn press(&mut self, x: f32, y: f32, clicks: u32) {
+            self.page.pointer_down(&mut self.net, &mut self.fonts, x, y, clicks);
+            self.page.pointer_up(&mut self.net, &mut self.fonts, x, y, clicks);
+        }
+
+        fn click(&mut self, id: &str) {
+            let (x, y) = self.middle(id);
+            self.press(x, y, 1);
+        }
+
+        fn key(&mut self, name: &str, mods: u32) -> bool {
+            let text = if name.chars().count() == 1 { name } else { "" };
+            let used = self.page.key(&mut self.net, &mut self.fonts, name, text, mods, true);
+            self.page.key(&mut self.net, &mut self.fonts, name, "", mods, false);
+            used
+        }
+
+        fn keys(&mut self, names: &[&str]) {
+            for name in names {
+                self.key(name, 0);
+            }
+        }
+
+        fn type_in(&mut self, text: &str) {
+            for c in text.chars() {
+                self.key(&c.to_string(), 0);
+            }
+        }
+
+        fn value(&self, id: &str) -> String {
+            forms::value(&self.page.dom, self.id(id))
+        }
+
+        fn checked(&self, id: &str) -> bool {
+            let e = self.page.dom.element(self.id(id)).unwrap();
+            e.checked.unwrap_or(e.attr("checked").is_some())
+        }
+
+        /// The ends of what is selected in the field with the focus: where it began, and the caret.
+        fn span(&self) -> (usize, usize) {
+            (self.page.dom.ui.anchor, self.page.dom.ui.caret)
+        }
+
+        fn focused(&self) -> String {
+            self.page.dom.ui.focus.and_then(|n| self.page.dom.element(n)?.id.clone()).unwrap_or_default()
+        }
+
+        /// What the scripts heard since they were last asked.
+        fn heard(&mut self) -> String {
+            self.page.js_eval("document.documentElement.setAttribute('data-heard', heard.join(', ')); heard = []", &mut self.net, &mut self.fonts);
+            let html = self.page.dom.find_tag("html").unwrap();
+            self.page.dom.element(html).unwrap().attr("data-heard").unwrap_or("").to_string()
+        }
+
+        /// Where the form was sent, if it was.
+        fn sent(&mut self) -> Option<String> {
+            self.page.pending_nav.take().map(|r| r.0.to_string())
+        }
+    }
+
+    const LIST: &str = "<select id=s style='display:block'>\
+        <option id=one>One<option id=two disabled>Two<optgroup label=More><option id=three>Three<option id=tri>Triangle</optgroup>\
+        <optgroup label=Off disabled><option id=four>Four</optgroup><option id=five hidden>Five<option id=six label='Half a dozen'>Six</select><p id=p>text</p>";
+
+    #[test]
+    fn a_list_of_choices_opens_under_its_control_and_is_chosen_from() {
+        let mut h = Hands::on(LIST);
+        assert!(h.page.input.popup.is_none());
+        h.click("s");
+        let labels: Vec<(String, bool)> = h.page.input.popup.as_ref().unwrap().items.iter().map(|i| (i.0.clone(), i.2)).collect();
+        assert_eq!(labels, [("One", true), ("Two", false), ("More", false), ("    Three", true), ("    Triangle", true), ("Off", false), ("    Four", false), ("Half a dozen", true)].map(|(l, able)| (l.to_string(), able)));
+        let (x, y, w, row) = h.page.input.popup.as_ref().unwrap().rect;
+        let under = h.rect("s");
+        assert_eq!((x, y, row), (under.0, under.3 + 2.0, 24.0));
+        assert!(w >= under.2 - under.0);
+        assert_eq!(h.page.input.popup.as_ref().unwrap().at, Some(0), "the one chosen now is marked");
+        let at = |h: &Hands| h.page.input.popup.as_ref().map(|p| p.at);
+        // The pointer marks what it is over, if that can be chosen.
+        h.page.pointer_move(&mut h.net, &mut h.fonts, x + 5.0, y + 3.5 * row);
+        assert_eq!(at(&h), Some(Some(3)));
+        h.page.pointer_move(&mut h.net, &mut h.fonts, x + 5.0, y + 1.5 * row);
+        assert_eq!(at(&h), Some(Some(3)), "not one that is switched off");
+        h.page.pointer_move(&mut h.net, &mut h.fonts, x + 5.0, y + 2.5 * row);
+        assert_eq!(at(&h), Some(Some(3)), "nor the name of a group");
+        // A press on a row that cannot be chosen closes the list and changes nothing.
+        h.heard();
+        h.press(x + 5.0, y + 1.5 * row, 1);
+        assert_eq!((at(&h), h.value("s").as_str(), h.heard().as_str()), (None, "One", ""));
+        // A press on one that can chooses it: scripts hear input and then change.
+        h.click("s");
+        h.heard();
+        h.press(x + 5.0, y + 3.5 * row, 1);
+        assert_eq!((at(&h), h.value("s").as_str(), h.heard().as_str()), (None, "Three", "input s, change s"));
+        // A press on the control itself, or anywhere else, closes the list.
+        h.click("s");
+        assert_eq!(at(&h), Some(Some(3)));
+        h.click("s");
+        assert_eq!(at(&h), None);
+        h.click("s");
+        h.press(400.0, 400.0, 1);
+        assert_eq!((at(&h), h.value("s").as_str()), (None, "Three"));
+        // Choosing what is chosen already is no change.
+        h.click("s");
+        h.heard();
+        h.press(x + 5.0, y + 3.5 * row, 1);
+        assert_eq!(h.heard(), "");
+    }
+
+    #[test]
+    fn the_keys_walk_an_open_list() {
+        let mut h = Hands::on(LIST);
+        h.click("s");
+        h.heard();
+        let at = |h: &Hands| h.page.input.popup.as_ref().map(|p| p.at.unwrap());
+        // The arrows pass over what cannot be chosen, and stop at the ends.
+        assert!(h.key("ArrowDown", 0));
+        assert_eq!(at(&h), Some(3));
+        h.keys(&["ArrowDown", "ArrowDown", "ArrowDown", "ArrowDown"]);
+        assert_eq!(at(&h), Some(7));
+        h.keys(&["ArrowUp"]);
+        assert_eq!(at(&h), Some(4));
+        h.keys(&["ArrowUp", "ArrowUp", "ArrowUp", "ArrowUp"]);
+        assert_eq!(at(&h), Some(0));
+        // A letter goes to the next choice that begins with it, round and round.
+        h.type_in("t");
+        assert_eq!(at(&h), Some(3));
+        h.type_in("T");
+        assert_eq!(at(&h), Some(4));
+        h.type_in("t");
+        assert_eq!(at(&h), Some(3));
+        h.type_in("h");
+        assert_eq!(at(&h), Some(7), "by what it is called in the list");
+        h.type_in("z");
+        assert_eq!(at(&h), Some(7));
+        assert_eq!((h.value("s").as_str(), h.heard().as_str()), ("One", ""), "nothing is chosen until it is said to be");
+        // Escape leaves things as they were; Enter chooses.
+        h.keys(&["Escape"]);
+        assert_eq!((at(&h), h.value("s").as_str(), h.heard().as_str()), (None, "One", ""));
+        assert!(h.key("Enter", 0), "Enter on the control opens its list again");
+        assert_eq!(at(&h), Some(0));
+        h.keys(&["ArrowDown", "Enter"]);
+        assert_eq!((at(&h), h.value("s").as_str(), h.heard().as_str()), (None, "Three", "input s, change s"));
+        h.keys(&[" ", "ArrowDown", "Tab"]);
+        assert_eq!((at(&h), h.value("s").as_str(), h.focused().as_str()), (None, "Triangle", "s"));
+    }
+
+    #[test]
+    fn a_list_that_is_closed_is_stepped_through_with_the_arrows() {
+        let mut h = Hands::on(LIST);
+        h.key("Tab", 0);
+        assert_eq!(h.focused(), "s");
+        let mut step = |key: &str| {
+            assert!(h.key(key, 0));
+            assert!(h.page.input.popup.is_none());
+            (h.value("s"), h.heard())
+        };
+        assert_eq!(step("ArrowDown"), ("Three".into(), "input s, change s".into()));
+        assert_eq!(step("ArrowDown"), ("Triangle".into(), "input s, change s".into()));
+        assert_eq!(step("End"), ("Six".into(), "input s, change s".into()));
+        assert_eq!(step("ArrowDown"), ("Six".into(), String::new()), "there is none after the last");
+        assert_eq!(step("ArrowUp"), ("Triangle".into(), "input s, change s".into()));
+        assert_eq!(step("Home"), ("One".into(), "input s, change s".into()));
+        assert_eq!(step("ArrowUp"), ("One".into(), String::new()));
+    }
+
+    #[test]
+    fn a_long_list_shows_as_much_as_there_is_room_for_and_scrolls() {
+        let options: String = (1..=40).map(|i| format!("<option>Number {i}")).collect();
+        let mut h = Hands::on(&format!("<div style='height:500px'></div><select id=s>{options}</select>"));
+        h.click("s");
+        let p = h.page.input.popup.as_ref().unwrap();
+        let (_, y, _, row) = p.rect;
+        // Above the control, where there is more room than below it, and no more than twenty rows.
+        assert_eq!((p.rows, p.first, y), (20, 0, 500.0 - 20.0 * row - 2.0));
+        let first = |h: &Hands| h.page.input.popup.as_ref().unwrap().first;
+        // The wheel is the list's, not the page's.
+        assert!(h.page.wheel(&mut h.net, &mut h.fonts, 10.0, 300.0, 100.0));
+        assert_eq!(first(&h), 3);
+        for _ in 0..10 {
+            h.page.wheel(&mut h.net, &mut h.fonts, 10.0, 300.0, 100.0);
+        }
+        assert_eq!(first(&h), 20, "no further than its end");
+        h.page.wheel(&mut h.net, &mut h.fonts, 10.0, 300.0, -100.0);
+        assert_eq!(first(&h), 17);
+        // A row is counted from the first one shown.
+        h.press(10.0, y + 0.5 * row, 1);
+        assert_eq!(h.value("s"), "Number 18");
+        // Opened again, the list shows the one that is chosen; the arrows bring others into sight.
+        h.click("s");
+        assert_eq!(first(&h), 0);
+        h.keys(&["ArrowDown", "ArrowDown", "ArrowDown"]);
+        assert_eq!((first(&h), h.page.input.popup.as_ref().unwrap().at), (1, Some(20)));
+        for _ in 0..25 {
+            h.key("ArrowUp", 0);
+        }
+        assert_eq!((first(&h), h.page.input.popup.as_ref().unwrap().at), (0, Some(0)));
+        // Drawn: the marked row in blue with white letters, the rest white, and a thumb at the right for how far along it is.
+        let mut canvas = Canvas::new(800, 600);
+        canvas.fill_rect(0.0, 0.0, 800.0, 600.0, Color::rgb(1, 2, 3));
+        h.page.paint_popup(&mut canvas, &mut h.fonts, 0.0);
+        let w = h.page.input.popup.as_ref().unwrap().rect.2;
+        let px = |x: f32, y: f32| canvas.px[y as usize * 800 + x as usize];
+        assert_eq!(px(w - 20.0, y + 3.0), 0xFF1A73E8);
+        assert_eq!(px(w - 20.0, y + row + 3.0), 0xFFFFFFFF);
+        assert_eq!(px(w - 4.0, y + row + 3.0), 0xFFAAAEB4);
+        assert_eq!(px(w - 4.0, y + 12.0 * row), 0xFFFFFFFF, "half of the choices are in sight, so the thumb is half as long");
+        assert_eq!(px(w + 40.0, y + 12.0 * row), 0xFF010203);
+        // When the wheel has no list to turn, scripts hear of it and may keep the page from scrolling.
+        h.keys(&["Escape"]);
+        assert!(!h.page.wheel(&mut h.net, &mut h.fonts, 10.0, 300.0, 100.0));
+        h.page.js_eval("addEventListener('wheel', e => e.preventDefault(), { passive: false })", &mut h.net, &mut h.fonts);
+        assert!(h.page.wheel(&mut h.net, &mut h.fonts, 10.0, 300.0, 100.0));
+    }
+
+    #[test]
+    fn radio_buttons_take_turns_under_the_arrows() {
+        let mut h = Hands::on("<form><input type=radio name=r id=a checked><input type=radio name=r id=b><input type=radio name=r id=c disabled><input type=radio name=r id=d>\
+            <input type=radio name=other id=o></form><input type=radio name=r id=outside>");
+        h.key("Tab", 0);
+        assert_eq!(h.focused(), "a");
+        let on = |h: &Hands| ["a", "b", "c", "d", "o", "outside"].into_iter().filter(|id| h.checked(id)).collect::<Vec<_>>().join(" ");
+        h.key("ArrowDown", 0);
+        assert_eq!((h.focused().as_str(), on(&h)), ("b", "b".into()));
+        h.key("ArrowRight", 0);
+        assert_eq!((h.focused().as_str(), on(&h)), ("d", "d".into()), "past the one that is switched off");
+        h.key("ArrowRight", 0);
+        assert_eq!((h.focused().as_str(), on(&h)), ("a", "a".into()), "and round to the first of the group: not to one of another name, nor one outside the form");
+        h.key("ArrowUp", 0);
+        assert_eq!((h.focused().as_str(), on(&h)), ("d", "d".into()));
+        h.key("ArrowLeft", 0);
+        assert_eq!((h.focused().as_str(), on(&h)), ("b", "b".into()));
+        assert!(h.heard().ends_with("click b, input b, change b"));
+        // The space bar checks the one with the focus; other keys are not for it.
+        h.click("o");
+        assert_eq!(on(&h), "b o");
+        assert!(!h.key("x", 0) && !h.key("Home", 0));
+    }
+
+    #[test]
+    fn a_slider_is_stepped_with_the_arrows_and_dragged_with_the_pointer() {
+        let mut h = Hands::on("<input type=range id=r style='display:block;width:216px;height:16px;margin:0'><input type=range id=q min=-1 max=1 step=0.25 value=0.9><input type=number id=n min=0 max=3 value=1><input type=number id=free>");
+        h.click("r");
+        assert_eq!((h.focused().as_str(), h.value("r").as_str(), h.heard().as_str()), ("r", "50", "click r"), "half way between nought and a hundred, until told otherwise");
+        let step = |h: &mut Hands, key: &str, id: &str| {
+            assert!(h.key(key, 0), "{key}");
+            (h.value(id), h.heard())
+        };
+        assert_eq!(step(&mut h, "ArrowRight", "r"), ("51".into(), "input r, change r".into()));
+        assert_eq!(step(&mut h, "ArrowUp", "r"), ("52".into(), "input r, change r".into()));
+        assert_eq!(step(&mut h, "ArrowLeft", "r"), ("51".into(), "input r, change r".into()));
+        assert_eq!(step(&mut h, "ArrowDown", "r"), ("50".into(), "input r, change r".into()));
+        assert_eq!(step(&mut h, "End", "r"), ("100".into(), "input r, change r".into()));
+        assert_eq!(step(&mut h, "ArrowRight", "r"), ("100".into(), String::new()), "no further than the end");
+        assert_eq!(step(&mut h, "Home", "r"), ("0".into(), "input r, change r".into()));
+        assert_eq!(step(&mut h, "ArrowLeft", "r"), ("0".into(), String::new()));
+        // Its own ends and its own step.
+        h.key("Tab", 0);
+        assert_eq!((h.focused().as_str(), h.value("q").as_str()), ("q", "1"), "the nearest step to what was written");
+        assert_eq!(step(&mut h, "ArrowLeft", "q").0, "0.75");
+        assert_eq!(step(&mut h, "ArrowLeft", "q").0, "0.5");
+        assert_eq!(step(&mut h, "Home", "q").0, "-1");
+        assert_eq!(step(&mut h, "End", "q").0, "1");
+        // The pointer takes the thumb where it goes: scripts hear input as it moves, and change when it is let go.
+        let r = h.rect("r");
+        h.heard();
+        h.page.pointer_down(&mut h.net, &mut h.fonts, r.0 + 8.0 + 50.0, r.1 + 8.0, 1);
+        assert_eq!((h.value("r").as_str(), h.heard().as_str()), ("25", "input r"));
+        h.page.pointer_move(&mut h.net, &mut h.fonts, r.0 + 8.0 + 150.0, r.1 + 30.0);
+        assert_eq!((h.value("r").as_str(), h.heard().as_str()), ("75", "input r"));
+        h.page.pointer_move(&mut h.net, &mut h.fonts, 700.0, r.1 + 30.0);
+        assert_eq!((h.value("r").as_str(), h.heard().as_str()), ("100", "input r"));
+        h.page.pointer_up(&mut h.net, &mut h.fonts, 700.0, r.1 + 30.0, 1);
+        assert_eq!((h.value("r").as_str(), h.heard().as_str()), ("100", "change r, click BODY"), "and a click, on what holds both where the button went down and where it came up");
+        h.page.pointer_move(&mut h.net, &mut h.fonts, r.0 + 8.0, r.1 + 8.0);
+        assert_eq!(h.value("r"), "100", "let go, it stays");
+        // A field for a number goes up and down by its step, between its ends.
+        h.click("n");
+        h.heard();
+        assert_eq!(step(&mut h, "ArrowUp", "n"), ("2".into(), "input n, change n".into()));
+        assert_eq!(step(&mut h, "ArrowUp", "n").0, "3");
+        assert_eq!(step(&mut h, "ArrowUp", "n"), ("3".into(), String::new()));
+        assert_eq!(h.span(), (1, 1), "the caret after the number");
+        for _ in 0..5 {
+            h.key("ArrowDown", 0);
+        }
+        assert_eq!(h.value("n"), "0");
+        h.click("free");
+        assert_eq!(step(&mut h, "ArrowDown", "free").0, "-1");
+        assert_eq!(step(&mut h, "ArrowDown", "free").0, "-2");
+    }
+
+    #[test]
+    fn the_caret_moves_by_letters_words_and_lines() {
+        let mut h = Hands::on("<input id=f value='one two_2  three'><textarea id=t rows=4 cols=20 style='display:block'>first\nsecond line\n\nlast</textarea>");
+        h.key("Tab", 0);
+        assert_eq!((h.focused().as_str(), h.span()), ("f", (0, 16)), "reached by the keyboard, a field of one line is selected whole");
+        // An arrow without Shift goes to that end of what is selected.
+        h.key("ArrowLeft", 0);
+        assert_eq!(h.span(), (0, 0));
+        h.key("a", CTRL);
+        h.key("ArrowRight", 0);
+        assert_eq!(h.span(), (16, 16));
+        let go = |h: &mut Hands, key: &str, mods: u32| {
+            assert!(h.key(key, mods));
+            h.span()
+        };
+        assert_eq!(go(&mut h, "ArrowLeft", CTRL), (11, 11));
+        assert_eq!(go(&mut h, "ArrowLeft", CTRL), (4, 4), "an underline is part of a word");
+        assert_eq!(go(&mut h, "ArrowRight", CTRL), (11, 11), "to where the next word begins");
+        assert_eq!(go(&mut h, "Home", 0), (0, 0));
+        assert_eq!(go(&mut h, "ArrowLeft", 0), (0, 0));
+        assert_eq!(go(&mut h, "ArrowRight", CTRL | SHIFT), (0, 4));
+        assert_eq!(go(&mut h, "ArrowRight", SHIFT), (0, 5));
+        assert_eq!(go(&mut h, "End", SHIFT), (0, 16));
+        assert_eq!(go(&mut h, "ArrowLeft", SHIFT), (0, 15));
+        assert_eq!(go(&mut h, "End", 0), (16, 16));
+        assert_eq!(go(&mut h, "ArrowRight", 0), (16, 16));
+        assert!(!h.key("ArrowUp", 0), "nothing is above a line that is the only one");
+
+        // In a field of several lines Home and End are the line's, and with Ctrl the whole text's.
+        h.click("t");
+        h.key("Home", CTRL);
+        assert_eq!(h.span(), (0, 0));
+        assert_eq!(go(&mut h, "ArrowDown", 0), (6, 6));
+        assert_eq!(go(&mut h, "End", 0), (17, 17));
+        assert_eq!(go(&mut h, "Home", 0), (6, 6));
+        assert_eq!(go(&mut h, "End", SHIFT), (6, 17));
+        assert_eq!(go(&mut h, "ArrowDown", 0), (18, 18), "onto the empty line");
+        assert_eq!(go(&mut h, "ArrowDown", 0), (19, 19));
+        assert_eq!(go(&mut h, "ArrowDown", 0), (23, 23), "down from the last line is the end");
+        assert_eq!(go(&mut h, "ArrowUp", SHIFT), (23, 18));
+        assert_eq!(go(&mut h, "Home", CTRL), (0, 0));
+        assert_eq!(go(&mut h, "ArrowUp", 0), (0, 0));
+        assert_eq!(go(&mut h, "End", CTRL | SHIFT), (0, 23));
+    }
+
+    #[test]
+    fn text_is_typed_cut_and_put_back() {
+        let mut h = Hands::on("<input id=f maxlength=14><textarea id=t></textarea><input id=secret type=password value=hidden><input id=fixed readonly value=fixed>");
+        h.click("f");
+        h.type_in("one two three four");
+        assert_eq!((h.value("f").as_str(), h.span()), ("one two three ", (14, 14)), "no more than it may hold");
+        // Backspace and Delete take a letter, or with Ctrl a word.
+        h.key("Backspace", CTRL);
+        assert_eq!(h.value("f"), "one two ");
+        h.key("Backspace", 0);
+        h.key("Home", 0);
+        h.key("Delete", 0);
+        assert_eq!(h.value("f"), "ne two");
+        h.key("Delete", CTRL);
+        assert_eq!((h.value("f").as_str(), h.span()), ("two", (0, 0)));
+        assert!(h.key("Backspace", 0), "nothing is before the caret, but the key is still the field's");
+        h.key("End", 0);
+        h.key("Delete", 0);
+        assert_eq!(h.value("f"), "two");
+        // What is selected is replaced by what is typed, and goes with either key.
+        h.key("ArrowLeft", SHIFT);
+        h.type_in("p");
+        assert_eq!(h.value("f"), "twp");
+        h.key("a", CTRL);
+        h.key("Delete", 0);
+        assert_eq!(h.value("f"), "");
+        // Scripts hear of each change as it is made, and once more when the field is left changed.
+        h.heard();
+        h.type_in("ab");
+        assert_eq!(h.heard(), "input f, input f");
+        h.click("t");
+        assert_eq!(h.heard(), "change f, click t");
+
+        // Copy, cut and paste by key and by command; Enter in a field of several lines is a new line.
+        h.type_in("some text");
+        h.key("Enter", 0);
+        h.type_in("more");
+        assert_eq!(h.value("t"), "some text\nmore");
+        h.key("ArrowLeft", CTRL | SHIFT);
+        h.key("c", CTRL);
+        assert_eq!(h.page.input.clip, "more");
+        assert_eq!(h.page.editable(), Editable { field: true, picked: true });
+        h.key("Home", CTRL);
+        h.key("v", CTRL);
+        assert_eq!((h.value("t").as_str(), h.span()), ("moresome text\nmore", (4, 4)));
+        h.key("ArrowRight", CTRL | SHIFT);
+        assert!(h.page.command(&mut h.net, &mut h.fonts, Edit::Cut));
+        assert_eq!((h.value("t").as_str(), h.page.input.clip.as_str()), ("moretext\nmore", "some "));
+        assert_eq!(h.page.editable(), Editable { field: true, picked: false });
+        h.key("x", CTRL);
+        assert_eq!(h.page.input.clip, "some ", "with nothing selected there is nothing to cut");
+        // What is pasted into a field of one line loses its line breaks.
+        h.page.input.clip = "two\r\nlines\rof\nit".into();
+        h.click("f");
+        h.key("a", CTRL);
+        h.key("v", CTRL);
+        assert_eq!(h.value("f"), "twolinesofit");
+        h.click("t");
+        h.key("a", CTRL);
+        h.key("v", CTRL);
+        assert_eq!(h.value("t"), "two\nlines\nof\nit");
+
+        // Undo goes back a step at a time, letters typed together as one step; redo comes forward again.
+        h.click("f");
+        h.key("End", 0);
+        h.type_in("!?");
+        h.key("Backspace", 0);
+        assert_eq!(h.value("f"), "twolinesofit!");
+        h.heard();
+        let back = |h: &mut Hands, key: &str, mods: u32| {
+            assert!(h.key(key, mods));
+            (h.value("f"), h.span().1)
+        };
+        assert_eq!(back(&mut h, "z", CTRL), ("twolinesofit!?".into(), 14), "the caret too is where it was");
+        assert_eq!(h.heard(), "input f");
+        assert_eq!(back(&mut h, "z", CTRL).0, "twolinesofit");
+        assert_eq!(back(&mut h, "y", CTRL).0, "twolinesofit!?");
+        assert_eq!(back(&mut h, "z", CTRL | SHIFT).0, "twolinesofit!");
+        assert_eq!(back(&mut h, "y", CTRL).0, "twolinesofit!", "nothing more to bring back");
+        assert_eq!(back(&mut h, "z", CTRL).0, "twolinesofit!?");
+        assert_eq!(back(&mut h, "z", CTRL).0, "twolinesofit");
+        h.type_in("x");
+        assert_eq!(back(&mut h, "y", CTRL).0, "twolinesofitx", "typing forgets what was undone");
+
+        // A secret is neither copied nor cut; a field that may only be read is not written in.
+        h.click("secret");
+        h.key("a", CTRL);
+        h.page.input.clip = "kept".into();
+        h.key("c", CTRL);
+        h.key("x", CTRL);
+        assert_eq!((h.page.input.clip.as_str(), h.value("secret").as_str()), ("kept", "hidden"));
+        assert_eq!(h.page.shown(h.id("secret")), "\u{2022}".repeat(6));
+        h.click("fixed");
+        h.type_in("x");
+        h.key("Backspace", 0);
+        h.key("v", CTRL);
+        assert_eq!(h.value("fixed"), "fixed");
+        assert_eq!(h.page.editable(), Editable { field: false, picked: false });
+        // Keys held with Ctrl or Alt that mean nothing to a field are left for the window.
+        h.click("f");
+        assert!(!h.key("s", CTRL) && !h.key("f", ALT) && !h.key("F5", 0));
+    }
+
+    #[test]
+    fn presses_in_a_field_put_the_caret_and_select() {
+        let mut h = Hands::on("<input id=f value='alpha beta_2 gamma' style='display:block;margin:0;font:16px monospace;width:400px'><p id=p>some words here</p>");
+        let r = h.rect("f");
+        let (x, y) = (r.0 + 40.0, (r.1 + r.3) / 2.0);
+        h.press(x, y, 1);
+        let (_, at) = h.span();
+        assert_eq!(h.span(), (at, at));
+        assert!((1..=6).contains(&at), "{at}");
+        // Twice selects the word under the pointer, three times everything.
+        h.press(r.0 + 100.0, y, 2);
+        assert_eq!(h.span(), (6, 12));
+        h.press(r.0 + 100.0, y, 3);
+        assert_eq!(h.span(), (0, 18));
+        // With Shift a press moves only the caret; so does dragging.
+        h.press(x, y, 1);
+        h.page.input.mods = SHIFT;
+        h.press(r.0 + 100.0, y, 1);
+        h.page.input.mods = 0;
+        let (from, to) = h.span();
+        assert!(from == at && to > from + 3, "{from} {to}");
+        h.page.pointer_down(&mut h.net, &mut h.fonts, x, y, 1);
+        h.page.pointer_move(&mut h.net, &mut h.fonts, r.0 + 100.0, y);
+        assert_eq!(h.span(), (from, to));
+        h.page.pointer_move(&mut h.net, &mut h.fonts, 790.0, y + 100.0);
+        assert_eq!(h.span(), (from, 18), "past the end of the text is its end");
+        h.page.pointer_up(&mut h.net, &mut h.fonts, 790.0, y + 100.0, 1);
+        h.page.pointer_move(&mut h.net, &mut h.fonts, x, y);
+        assert_eq!(h.span(), (from, 18), "let go, the pointer selects no more");
+    }
+
+    #[test]
+    fn the_tab_key_goes_round_what_can_take_the_focus() {
+        let mut h = Hands::on("<a id=link href=x>link</a><a id=nowhere>no link</a><input id=hidden type=hidden><input id=off disabled><button id=b>b</button>\
+            <div id=gone style='display:none'><input id=unseen></div><input id=ghost style='visibility:hidden'>\
+            <div id=edit contenteditable>edit</div><div id=not contenteditable=false>not</div><span id=never tabindex=-1>never</span><span id=second tabindex=2>second</span><span id=first tabindex=1>first</span>\
+            <details><summary id=sum>more</summary>inside</details><textarea id=t></textarea><select id=s><option>o</select><div style='height:2000px'></div><input id=far>");
+        let mut round = Vec::new();
+        for _ in 0..10 {
+            assert!(h.key("Tab", 0));
+            round.push(h.focused());
+        }
+        assert_eq!(round, ["first", "second", "link", "b", "edit", "sum", "t", "s", "far", "first"], "those given a place in the order first, then the rest as they come");
+        assert!(h.page.dom.ui.ring, "shown, having come by the keyboard");
+        // What is far down the page is brought into sight.
+        h.key("Tab", SHIFT);
+        assert_eq!(h.focused(), "far");
+        let far = h.rect("far");
+        assert_eq!(h.page.pending_scroll.take(), Some(far.3 - 600.0 + 20.0));
+        h.key("Tab", SHIFT);
+        assert_eq!(h.focused(), "s");
+        // With nothing in hand, backwards begins at the end.
+        h.page.focus(&mut h.net, &mut h.fonts, None, false);
+        h.key("Tab", SHIFT);
+        assert_eq!(h.focused(), "far");
+        // A press gives the focus to things Tab passes by, but not to what is switched off.
+        h.click("never");
+        assert_eq!((h.focused().as_str(), h.page.dom.ui.ring), ("never", false));
+        h.click("off");
+        assert_eq!(h.focused(), "");
+        // Ctrl+Tab is the window's.
+        h.click("b");
+        h.key("Tab", CTRL);
+        assert_eq!(h.focused(), "b");
+    }
+
+    #[test]
+    fn a_page_that_is_still_does_what_a_press_means_without_scripts() {
+        let mut h = Hands::still("<form id=form action=/go><input id=name name=name value=old required><input type=checkbox id=box name=box><label id=lab for=box>label</label>\
+            <label id=wrap><span id=inner>wrapped</span><input type=radio name=r id=r1></label><input type=radio name=r id=r2 checked><input type=radio name=r id=r3 disabled>\
+            <input type=reset id=reset><input type=submit id=send><button id=loose formnovalidate>loose</button></form>\
+            <details id=d><summary id=sum>more</summary><p>inside</p></details><details id=d2><p>no summary of its own here</p><summary id=late>late</summary><summary id=second>second</summary></details>");
+        // A box is ticked by a press on it or on its label; a radio button puts out the others of its group.
+        h.click("box");
+        assert!(h.checked("box"));
+        h.click("lab");
+        assert!(!h.checked("box"));
+        h.click("inner");
+        assert!(h.checked("r1") && !h.checked("r2"));
+        h.click("r1");
+        assert!(h.checked("r1"), "a radio button is not put out by a press on it");
+        h.click("r3");
+        assert!(h.checked("r1") && !h.checked("r3"));
+        // Reset puts everything back as the page had it.
+        h.click("name");
+        h.key("a", CTRL);
+        h.type_in("new");
+        h.click("box");
+        assert_eq!((h.value("name").as_str(), h.checked("box")), ("new", true));
+        h.click("reset");
+        assert_eq!((h.value("name").as_str(), h.checked("box"), h.checked("r2")), ("old", false, true));
+        // A form with something wrong in it is not sent: the first thing wrong gets the focus instead.
+        h.click("name");
+        h.key("a", CTRL);
+        h.key("Delete", 0);
+        h.click("send");
+        assert_eq!((h.sent(), h.focused().as_str()), (None, "name"));
+        h.key("Tab", 0);
+        h.key("Enter", 0);
+        assert_eq!(h.sent(), None, "nor by Enter in one of its fields");
+        // Unless the button pressed says not to look.
+        h.click("loose");
+        assert_eq!(h.sent().as_deref(), Some("http://site.example/go?name=&r=on"));
+        h.click("name");
+        h.type_in("x y");
+        h.click("box");
+        h.key("Enter", 0);
+        assert_eq!(h.sent().as_deref(), Some("http://site.example/go?name=x+y&box=on&r=on"), "Enter in a box sends the form by its first button");
+        // The first summary of a details opens and shuts it.
+        let open = |h: &Hands, id: &str| h.page.dom.element(h.id(id)).unwrap().attr("open").is_some();
+        h.click("sum");
+        assert!(open(&h, "d"));
+        h.click("sum");
+        assert!(!open(&h, "d"));
+        h.key("Enter", 0);
+        assert!(open(&h, "d"), "by key as well, once it has the focus");
+        h.key(" ", 0);
+        assert!(!open(&h, "d"));
+        h.click("late");
+        assert!(open(&h, "d2"));
+        h.click("second");
+        assert!(open(&h, "d2"), "a second summary is ordinary content");
+    }
+
+    #[test]
+    fn enter_in_a_field_sends_its_form_by_the_first_button() {
+        let mut h = Hands::still("<form action=/a><input id=a name=q value=1><button id=first name=by value=first>go</button><button name=by value=second>go</button></form>\
+            <form action=/b><input id=b name=q value=2><button disabled>go</button><input type=submit name=by value=late></form>\
+            <form action=/c><input id=c name=q value=3></form>\
+            <form action=/d method=dialog><input id=d name=q value=4><button>go</button></form>");
+        let mut enter = |id: &str| {
+            h.click(id);
+            assert!(h.key("Enter", 0));
+            h.sent()
+        };
+        assert_eq!(enter("a").as_deref(), Some("http://site.example/a?q=1&by=first"));
+        assert_eq!(enter("b"), None, "a first button that is switched off sends nothing");
+        assert_eq!(enter("c").as_deref(), Some("http://site.example/c?q=3"), "one field and no button");
+        assert_eq!(enter("d"), None);
+    }
+
+    #[test]
+    fn the_pointer_takes_the_shape_of_what_it_is_over() {
+        let mut h = Hands::on("<div style='height:30px'><a id=a href='/there?x=1'>link <b id=b>bold</b></a></div><p id=p style='margin:0;height:30px'>text</p>\
+            <div id=plain style='height:30px'></div><div id=wait style='height:30px;cursor:wait'>wait</div><a id=help href=/h style='display:block;height:30px;cursor:help'>help</a>");
+        let over = |h: &mut Hands, x: f32, y: f32| {
+            let (link, shape) = h.page.pointer_move(&mut h.net, &mut h.fonts, x, y);
+            (link.map(|u| u.to_string()), shape)
+        };
+        let (bx, by) = h.middle("b");
+        assert_eq!(over(&mut h, bx, by), (Some("http://site.example/there?x=1".into()), Cursor::Pointer));
+        assert_eq!(h.page.dom.ui.hover.and_then(|n| h.page.dom.up(n)), Some(h.id("b")));
+        assert_eq!(over(&mut h, 5.0, 40.0), (None, Cursor::Text));
+        assert_eq!(over(&mut h, 400.0, 75.0), (None, Cursor::Auto));
+        assert_eq!(over(&mut h, 400.0, 105.0), (None, Cursor::Wait));
+        assert_eq!(over(&mut h, 400.0, 135.0), (Some("http://site.example/h".into()), Cursor::Help), "the page's own choice comes before a link's");
+        h.page.pointer_left();
+        assert_eq!(h.page.dom.ui.hover, None);
+        // What the other button finds at a place: the link there, and whether there is something to cut or paste.
+        let spot = h.page.spot(&mut h.net, &mut h.fonts, bx, by);
+        assert_eq!((spot.link.map(|u| u.to_string()), spot.editable), (Some("http://site.example/there?x=1".into()), Editable::default()));
     }
 }

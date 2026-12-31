@@ -237,3 +237,153 @@ pub fn ensure(fonts: &mut Fonts, net: &mut Net, sheets: &[Rc<Stylesheet>], style
         round += 1;
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn rule(css: &str) -> Option<FontRule> {
+        crate::css::parse_stylesheet(&format!("@font-face {{ {css} }}")).fonts.into_iter().next()
+    }
+
+    #[test]
+    fn ranges_of_characters_are_read_in_their_three_forms() {
+        assert_eq!(range_of("u+a5"), Some((0xA5, 0xA5)));
+        assert_eq!(range_of("U+0025-00FF"), Some((0x25, 0xFF)));
+        assert_eq!(range_of("u+4??"), Some((0x400, 0x4FF)));
+        assert_eq!(range_of("U+??"), Some((0, 0xFF)));
+        assert_eq!(range_of("u+1F600-1F64F"), Some((0x1F600, 0x1F64F)));
+        assert_eq!(range_of("u+xyz"), None);
+        assert_eq!(range_of("u+12-zz"), None);
+        assert_eq!(range_of("u"), None);
+        let r = rule("font-family: f; src: url(f.woff2); unicode-range: U+0-7F, U+3??, U+2014").unwrap();
+        assert_eq!(&r.ranges[..], [(0, 0x7F), (0x300, 0x3FF), (0x2014, 0x2014)]);
+        assert!(rule("font-family: f; src: url(f.woff2)").unwrap().ranges.is_empty(), "every character");
+    }
+
+    #[test]
+    fn a_face_says_which_weights_and_slant_it_is() {
+        let of = |css: &str| {
+            let r = rule(&format!("font-family: f; src: url(f.woff2); {css}")).unwrap();
+            (r.weight, r.italic)
+        };
+        assert_eq!(of(""), ((400, 400), false));
+        assert_eq!(of("font-weight: bold; font-style: italic"), ((700, 700), true));
+        assert_eq!(of("font-weight: normal; font-style: normal"), ((400, 400), false));
+        assert_eq!(of("font-weight: 350"), ((350, 350), false));
+        assert_eq!(of("font-weight: 200 800; font-style: oblique"), ((200, 800), true));
+        assert_eq!(of("font-weight: 800 200"), ((200, 800), false), "either way round");
+        assert_eq!(of("FONT-WEIGHT: BOLD; Font-Style: Italic"), ((700, 700), true));
+        // Words that only mean something next to another weight are not for a face to say.
+        assert_eq!(of("font-weight: bolder"), ((400, 400), false));
+    }
+
+    #[test]
+    fn a_face_names_its_family_and_where_its_files_are() {
+        let r = rule("font-family: \"Fira Sans\"; src: url(a.woff2) format(\"woff2\"), url(a.woff) format(\"woff\"), url(a.ttf) format(\"truetype\"), url(a.otf) format(opentype)").unwrap();
+        assert_eq!(r.family, "fira sans");
+        assert_eq!(r.sources, ["a.woff2", "a.woff", "a.ttf", "a.otf"].map(|u| Source::Url(u.into())));
+        assert_eq!(rule("font-family: Fira   Sans; src: url(a.ttf)").unwrap().family, "fira sans");
+        // Kinds of file that cannot be read are passed over, so that the next is tried.
+        let r = rule("font-family: f; src: url(a.eot) format('embedded-opentype'), url(a.svg) format(svg), url(v.woff2) format('woff2-variations'), url(c.woff2) format(woff2) tech(color-COLRv1), url(t.woff2) format(woff2) tech(variations), local(Some Font), local('Other')").unwrap();
+        assert_eq!(r.sources, [Source::Url("v.woff2".into()), Source::Url("t.woff2".into()), Source::Local("some font".into()), Source::Local("other".into())]);
+        // The last src is the one that counts.
+        assert_eq!(rule("font-family: f; src: url(old.ttf); src: url(new.ttf)").unwrap().sources, [Source::Url("new.ttf".into())]);
+        // Without a family or without a usable file there is no face.
+        assert_eq!(rule("src: url(a.ttf)"), None);
+        assert_eq!(rule("font-family: f"), None);
+        assert_eq!(rule("font-family: f; src: url(a.eot) format('embedded-opentype')"), None);
+    }
+
+    #[test]
+    fn files_are_known_by_how_they_begin() {
+        let plain = |start: &[u8]| [start, &[0u8; 20][..]].concat();
+        for start in [&b"OTTO"[..], b"true", b"ttcf", &[0, 1, 0, 0]] {
+            assert_eq!(unpack(plain(start)), Some(plain(start)), "{start:?} is used as it is");
+        }
+        assert_eq!(unpack(b"<!DOCTYPE html><title>Not found</title>".to_vec()), None);
+        assert_eq!(unpack(b"wO".to_vec()), None);
+        assert_eq!(unpack(Vec::new()), None);
+        // Packed files that are not what they say come to nothing.
+        assert_eq!(unpack(plain(b"wOF2")), None);
+        assert_eq!(unpack(plain(b"wOFF")), None);
+    }
+
+    /// A folder with a page in it and copies of a font of this machine's, and the address of each.
+    fn site(name: &str, html: &str, fonts: &[&str]) -> (Url, std::path::PathBuf) {
+        let dir = std::env::temp_dir().join(format!("swish-webfont-{}-{name}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let font = crate::font::tests::a_font_file();
+        for f in fonts {
+            std::fs::copy(&font, dir.join(f)).unwrap();
+        }
+        std::fs::write(dir.join("junk.ttf"), "<!DOCTYPE html><title>Not found</title>").unwrap();
+        std::fs::write(dir.join("index.html"), html).unwrap();
+        (Url::from_file_path(dir.join("index.html")).unwrap(), dir)
+    }
+
+    #[test]
+    fn a_page_fetches_the_fonts_its_text_is_set_in_and_no_others() {
+        let html = "<!DOCTYPE html><style>\
+            @font-face { font-family: mine; src: url(missing.ttf), url(junk.ttf), url(mine.ttf), url(spare.ttf) }\
+            @font-face { font-family: greek; src: url(greek.ttf); unicode-range: U+370-3FF }\
+            @font-face { font-family: cyrillic; src: url(cyrillic.ttf); unicode-range: U+400-4FF }\
+            @font-face { font-family: unused; src: url(unused.ttf) }\
+            @font-face { font-family: hidden; src: url(hidden.ttf) }\
+            @font-face { font-family: marks; src: url(marks.ttf); unicode-range: U+2018-201D }\
+            @font-face { font-family: field; src: url(field.ttf); unicode-range: U+3A9 }\
+            @font-face { font-family: bold; font-weight: 700; src: url(bold.ttf) }\
+            @font-face { font-family: bold; font-weight: 400; src: url(regular.ttf) }\
+            @font-face { font-family: near; src: local(No Such Font Anywhere), local(Arial), local(Liberation Sans), local(DejaVu Sans), local(Helvetica), url(near.ttf) }\
+            q::before { font-family: marks }\
+            </style>\
+            <p style='font-family: mine, serif'>Hello</p>\
+            <p style='font-family: greek, serif'>\u{3b1}\u{3b2}</p>\
+            <p style='font-family: cyrillic, serif'>plain</p>\
+            <p style='font-family: hidden; display: none'>unseen</p>\
+            <p><q>said</q></p>\
+            <input style='font-family: field' placeholder='\u{3a9}'>\
+            <p style='font-family: bold'>regular</p>\
+            <p style='font-family: near'>local</p>";
+        let files = ["mine.ttf", "spare.ttf", "greek.ttf", "cyrillic.ttf", "unused.ttf", "hidden.ttf", "marks.ttf", "field.ttf", "bold.ttf", "regular.ttf", "near.ttf"];
+        let (url, dir) = site("page", html, &files);
+        let (mut net, mut fonts) = (Net::default(), Fonts::new());
+        let page = crate::page::Page::build(&url, html, &mut net, &mut fonts, 800.0, 600.0, false);
+        let known = |file: &str| fonts.web_known(url.join(file).unwrap().as_str());
+        // The files of a face are tried in the order they are written, as far as the first that can be used.
+        assert_eq!([known("missing.ttf"), known("junk.ttf"), known("mine.ttf"), known("spare.ttf")], [Some(false), Some(false), Some(true), None]);
+        assert_eq!(known("greek.ttf"), Some(true));
+        assert_eq!(known("cyrillic.ttf"), None, "no letter of the text is one of its");
+        assert_eq!(known("unused.ttf"), None);
+        assert_eq!(known("hidden.ttf"), None, "what is not shown needs no font");
+        assert_eq!(known("marks.ttf"), Some(true), "the quotation marks that are made up are text as well");
+        assert_eq!(known("field.ttf"), Some(true), "and so is what a field says should be typed in it");
+        assert_eq!([known("regular.ttf"), known("bold.ttf")], [Some(true), None], "only the weight that is used");
+        assert_eq!(known("near.ttf"), None, "a font the machine has is not fetched");
+        drop(page);
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn text_in_a_font_that_came_is_set_in_it() {
+        // The same text in a fixed-pitch system font, and in a web font that is this machine's serif.
+        let html = "<!DOCTYPE html><style>@font-face { font-family: mine; src: url(mine.ttf) } @font-face { font-family: lost; src: url(lost.ttf) }\
+            span { font-size: 20px }</style>\
+            <span id=a style='font-family: mine, monospace'>Will it fit</span><br>\
+            <span id=b style='font-family: serif'>Will it fit</span><br>\
+            <span id=c style='font-family: lost, monospace'>Will it fit</span><br>\
+            <span id=d style='font-family: monospace'>Will it fit</span>";
+        let (url, dir) = site("text", html, &["mine.ttf"]);
+        let (mut net, mut fonts) = (Net::default(), Fonts::new());
+        let page = crate::page::Page::build(&url, html, &mut net, &mut fonts, 800.0, 600.0, false);
+        let wide = |id: &str| {
+            let n = page.dom.descendants(Dom::ROOT).into_iter().find(|&n| page.dom.element(n).is_some_and(|e| e.id.as_deref() == Some(id))).unwrap();
+            crate::layout::rect_of(page.root.as_ref().unwrap(), &page.dom, n).unwrap()[0].2
+        };
+        assert!(wide("a") > 50.0);
+        assert_eq!(wide("a"), wide("b"));
+        assert_eq!(wide("c"), wide("d"), "a font that did not come leaves the text to the next family");
+        assert!(wide("a") != wide("d"));
+        std::fs::remove_dir_all(dir).ok();
+    }
+}

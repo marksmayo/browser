@@ -698,3 +698,92 @@ impl Lay<'_> {
         found.unwrap_or_else(|| rows.total())
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::paint::shots::*;
+
+    /// Where the red item is in a grid styled so: (left, top, width, height).
+    #[track_caller]
+    fn item(grid: &str, item: &str) -> (usize, usize, usize, usize) {
+        shot(&format!("<div style='display:grid;{grid}'><div style='background:#f00;{item}'></div></div>")).bounds(RED).expect("the item is nowhere")
+    }
+
+    #[test]
+    fn items_go_to_the_lines_they_name() {
+        // CSS Grid 1, 8.3: line-based placement.
+        let three = "width:150px;grid-template-columns:[a] 50px [b] 50px [c] 50px [d];grid-template-rows:20px 20px";
+        assert_eq!(item(three, "grid-column:2 / 4"), (50, 0, 100, 20));
+        assert_eq!(item(three, "grid-column:b / d"), (50, 0, 100, 20));
+        assert_eq!(item(three, "grid-column:c"), (100, 0, 50, 20));
+        // Counted from the far end.
+        assert_eq!(item(three, "grid-column:-2 / -1"), (100, 0, 50, 20));
+        assert_eq!(item(three, "grid-column:1 / -1;grid-row:-2"), (0, 20, 150, 20));
+        // Lines given the other way round are taken in order.
+        assert_eq!(item(three, "grid-column:4 / 2"), (50, 0, 100, 20));
+        // So many tracks from a line, or as far as the next line of a name, forwards and backwards.
+        assert_eq!(item(three, "grid-column:2 / span 2"), (50, 0, 100, 20));
+        assert_eq!(item(three, "grid-column:span 2 / 4"), (50, 0, 100, 20));
+        assert_eq!(item(three, "grid-column:1 / span c"), (0, 0, 100, 20));
+        assert_eq!(item(three, "grid-column:span b / 4"), (50, 0, 100, 20));
+        // Of several lines of one name, the one counted.
+        let same = "width:150px;grid-template-columns:[a] 50px [a] 50px [a] 50px;grid-template-rows:20px";
+        assert_eq!(item(same, "grid-column:a 2 / a 3"), (50, 0, 50, 20));
+        assert_eq!(item(same, "grid-column:a -1"), (100, 0, 50, 20));
+        assert_eq!(item(same, "grid-column:a / span a 2"), (0, 0, 100, 20));
+    }
+
+    #[test]
+    fn items_go_to_the_areas_they_name() {
+        // CSS Grid 1, 7.3: named areas, and the lines they name of themselves.
+        let areas = "width:150px;grid-template-columns:50px 100px;grid-template-rows:20px 30px;grid-template-areas:\"head head\" \"side main\"";
+        assert_eq!(item(areas, "grid-area:main"), (50, 20, 100, 30));
+        assert_eq!(item(areas, "grid-area:head"), (0, 0, 150, 20));
+        assert_eq!(item(areas, "grid-column:main;grid-row:side"), (50, 20, 100, 30));
+        assert_eq!(item(areas, "grid-column:side-start / main-end;grid-row:head-start / side-end"), (0, 0, 150, 50));
+        assert_eq!(item(areas, "grid-area:2 / 1 / 3 / 2"), (0, 20, 50, 30));
+    }
+
+    #[test]
+    fn an_item_is_put_in_its_area_as_it_asks() {
+        // CSS Grid 1, 10: an item 20 square in an area 100 square.
+        let one = "width:100px;grid-template-columns:100px;grid-template-rows:100px";
+        let at = |style: &str| { let b = item(one, &format!("width:20px;height:20px;{style}")); (b.0, b.1) };
+        assert_eq!(at(""), (0, 0));
+        assert_eq!((at("justify-self:center"), at("justify-self:end"), at("align-self:center"), at("align-self:end")), ((40, 0), (80, 0), (0, 40), (0, 80)));
+        assert_eq!(at("place-self:center"), (40, 40));
+        // Margins that are auto take the room before any alignment does.
+        assert_eq!((at("margin:auto"), at("margin-left:auto"), at("margin-top:auto"), at("margin-top:auto;align-self:center;margin-right:auto;justify-self:end")), ((40, 40), (80, 0), (0, 80), (0, 80)));
+        // What the grid says for all its items, each may say otherwise.
+        assert_eq!(item(&format!("{one};align-items:end;justify-items:center"), "width:20px;height:20px"), (40, 80, 20, 20));
+        assert_eq!(item(&format!("{one};align-items:end;justify-items:center"), "width:20px;height:20px;align-self:start;justify-self:start"), (0, 0, 20, 20));
+        // Left to itself an item fills its area.
+        assert_eq!(item(one, ""), (0, 0, 100, 100));
+    }
+
+    #[test]
+    fn tracks_are_as_wide_as_their_limits_allow() {
+        // CSS Grid 1, 7.2 and 11: how wide the first of two columns is, in a grid 300 wide.
+        let first = |columns: &str, inner: &str| shot(&format!("<div style='display:grid;width:300px;grid-template-columns:{columns}'><div style='background:#f00;height:10px;font-size:0'>{inner}</div><div style='height:10px'></div></div>")).bounds(RED).unwrap().2;
+        // So many pieces 20 wide, that may be broken between any two.
+        let pieces = |n: usize| "<span style='display:inline-block;width:20px;height:1px'></span>".repeat(n);
+        assert_eq!(first("minmax(50px, 100px) 1fr", ""), 100);
+        assert_eq!(first("minmax(50px, 30%) 1fr", ""), 90);
+        assert_eq!(first("minmax(50px, 100px) 250px", ""), 50);
+        assert_eq!(first("minmax(50px, 100px) 220px", ""), 80);
+        assert_eq!(first("30% 1fr", ""), 90);
+        // No wider than what is in it would like, up to the limit given; and no narrower than it must be.
+        assert_eq!(first("fit-content(100px) 1fr", &pieces(2)), 40);
+        assert_eq!(first("fit-content(100px) 1fr", &pieces(10)), 100);
+        assert_eq!(first("fit-content(50%) 1fr", &pieces(10)), 150);
+        assert_eq!(first("fit-content(10px) 1fr", &pieces(10)), 20);
+        assert_eq!(first("min-content 1fr", &pieces(4)), 20);
+        assert_eq!(first("max-content 1fr", &pieces(4)), 80);
+        // What is left over is shared out by the fractions.
+        assert_eq!(first("1fr 2fr", ""), 100);
+        assert_eq!(first("2fr 100px", ""), 200);
+        // Columns that are auto share what the fixed ones leave.
+        assert_eq!(first("auto 100px", ""), 200);
+        assert_eq!(first("auto auto", ""), 150);
+    }
+}

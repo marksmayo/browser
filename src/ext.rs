@@ -477,12 +477,26 @@ fn data_file(id: &str) -> Option<PathBuf> {
     known.then(|| data_dir()).flatten().map(|p| p.join("extension-data").join(format!("{id}.json")))
 }
 
+/// What extensions stored in a private session: kept for as long as it runs, and never written down.
+static UNWRITTEN: std::sync::Mutex<Vec<(String, String)>> = std::sync::Mutex::new(Vec::new());
+
 /// The JSON text an extension saved with `storage.local`, or `{}`.
 pub fn stored(id: &str) -> String {
+    if private() {
+        let kept = UNWRITTEN.lock().ok().and_then(|all| all.iter().find(|e| e.0 == id).map(|e| e.1.clone()));
+        return kept.unwrap_or_else(|| "{}".to_string());
+    }
     data_file(id).and_then(|f| std::fs::read_to_string(f).ok()).unwrap_or_else(|| "{}".to_string())
 }
 
 pub fn store(id: &str, json: &str) {
+    if private() {
+        if let Ok(mut all) = UNWRITTEN.lock() {
+            all.retain(|e| e.0 != id);
+            all.push((id.to_string(), json.to_string()));
+        }
+        return;
+    }
     if let Some(f) = data_file(id) {
         if let Some(dir) = f.parent() {
             let _ = std::fs::create_dir_all(dir);

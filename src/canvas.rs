@@ -1259,4 +1259,55 @@ mod tests {
             same(out > 0 && out < edge && edge < mid, true);
         "), "");
     }
+
+    #[test]
+    fn colours_are_blended_by_the_formulas_of_the_standard() {
+        // Compositing and Blending 1, 10: an opaque (51, 153, 204) drawn over an opaque (204, 102, 51), which are
+        // (0.2, 0.6, 0.8) over (0.8, 0.4, 0.2). Each result below is worked from the formula for its mode.
+        assert_eq!(faults("
+            var mix = function (op, under, over) { x.globalCompositeOperation = 'source-over'; x.fillStyle = under || 'rgb(204, 102, 51)'; x.fillRect(0, 0, 100, 100);
+                x.globalCompositeOperation = op; same(x.globalCompositeOperation, op); x.fillStyle = over || 'rgb(51, 153, 204)'; x.fillRect(0, 0, 50, 100); };
+            var kept = [204, 102, 51, 255];
+            mix('multiply'); is(25, 50, [41, 61, 41, 255], 2); is(75, 50, kept);
+            mix('screen'); is(25, 50, [214, 194, 214, 255], 2);
+            mix('overlay'); is(25, 50, [173, 122, 82, 255], 2);
+            mix('darken'); is(25, 50, [51, 102, 51, 255], 2);
+            mix('lighten'); is(25, 50, [204, 153, 204, 255], 2); is(75, 50, kept);
+            mix('color-dodge'); is(25, 50, [255, 255, 255, 255], 2);
+            mix('color-dodge', 'rgb(51, 102, 0)', 'rgb(0, 51, 255)'); is(25, 50, [51, 128, 0, 255], 2);
+            mix('color-burn'); is(25, 50, [0, 0, 0, 255], 2);
+            mix('color-burn', 'rgb(204, 153, 255)', 'rgb(255, 204, 0)'); is(25, 50, [204, 128, 255, 255], 2);
+            mix('hard-light'); is(25, 50, [82, 133, 173, 255], 2);
+            mix('soft-light'); is(25, 50, [180, 114, 89, 255], 2);
+            mix('difference'); is(25, 50, [153, 51, 153, 255], 2);
+            mix('exclusion'); is(25, 50, [173, 133, 173, 255], 2); is(75, 50, kept);
+            // Those that take the colour apart: its hue, how strong it is, and how light.
+            mix('hue'); is(25, 50, [50, 152, 203, 255], 2);
+            mix('saturation'); is(25, 50, [204, 102, 51, 255], 2);
+            mix('saturation', 'rgb(204, 102, 51)', 'rgb(128, 128, 128)'); is(25, 50, [127, 127, 127, 255], 2);
+            mix('color'); is(25, 50, [50, 152, 203, 255], 2);
+            mix('color', '#f00', '#808080'); is(25, 50, [77, 77, 77, 255], 2);
+            mix('luminosity'); is(25, 50, [205, 103, 52, 255], 2);
+            // A colour cannot be lighter than white nor darker than black, and is brought back in keeping its hue.
+            mix('luminosity', '#f00', '#fff'); is(25, 50, [255, 255, 255, 255], 2);
+            mix('luminosity', '#f00', '#000'); is(25, 50, [0, 0, 0, 255], 2);
+            mix('hue', 'rgb(204, 102, 51)', '#808080'); is(25, 50, [127, 127, 127, 255], 2);
+            // Where there was nothing underneath, what is drawn is seen as it is.
+            x.globalCompositeOperation = 'source-over'; x.clearRect(0, 0, 100, 100); x.globalCompositeOperation = 'multiply'; x.fillStyle = 'rgb(51, 153, 204)'; x.fillRect(0, 0, 50, 100);
+            is(25, 50, [51, 153, 204, 255], 1); is(75, 50, NONE);
+        "), "");
+    }
+
+    #[test]
+    fn a_line_of_no_length_has_its_caps() {
+        // HTML, 4.12.5.1.11 'trace a path': a subpath whose line has no length still gets the caps of the pen.
+        assert_eq!(faults("
+            var point = function (cap) { x.clearRect(0, 0, 100, 100); x.lineWidth = 20; x.lineCap = cap; x.strokeStyle = '#f00'; x.beginPath(); x.moveTo(50, 50); x.lineTo(50, 50); x.stroke(); };
+            point('round'); is(50, 50, RED); is(57, 50, RED); is(50, 43, RED); is(58, 58, NONE); is(62, 50, NONE);
+            point('square'); is(50, 50, RED); is(58, 58, RED); is(42, 42, RED); is(62, 50, NONE); is(50, 38, NONE);
+            point('butt'); is(50, 50, NONE); is(55, 50, NONE);
+            // A point alone, with no line from it, is no subpath to be stroked.
+            x.clearRect(0, 0, 100, 100); x.lineCap = 'round'; x.beginPath(); x.moveTo(50, 50); x.stroke(); is(50, 50, NONE);
+        "), "");
+    }
 }

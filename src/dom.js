@@ -1501,10 +1501,12 @@
   own('HTMLSelectElement', {
     options() { if (!this._options) def(this, '_options', live(() => within(this, 'option'), HTMLCollection.prototype, byName)); return this._options; },
     length() { return within(this, 'option').length; },
+    selectedOptions() { if (!this._chosen) def(this, '_chosen', live(() => within(this, 'option').filter((o) => o.selected), HTMLCollection.prototype, byName)); return this._chosen; },
     type() { return this.multiple ? 'select-multiple' : 'select-one'; },
   }, {
     add(o, before) { insert(this, o, typeof before === 'number' ? this.options[before] || null : before || null); },
     item(i) { return this.options[i] || null; },
+    remove(i) { const o = arguments.length ? this.options[i] : this; if (o && o.parentNode) o.parentNode.removeChild(o); },
   });
   Object.defineProperty(ifaces.HTMLSelectElement.prototype, 'selectedIndex', {
     get() { return within(this, 'option').findIndex((o) => o.selected); },
@@ -2787,7 +2789,7 @@
     get characterSet() { return 'UTF-8'; }
     get charset() { return 'UTF-8'; }
     get inputEncoding() { return 'UTF-8'; }
-    get contentType() { return 'text/html'; }
+    get contentType() { return this._type || 'text/html'; }
     get referrer() { return ''; }
     get domain() { return urlParts(N.env('url')).hostname; }
     get cookie() { return this === document || frameDocs.has(this[ID]) ? N.cookies() : ''; }
@@ -3260,7 +3262,8 @@
           const key = Object.keys(messages).find((k) => lower(k) === lower(String(name)));
           if (!key) return '';
           subs = subs === undefined ? [] : [].concat(subs);
-          return String(messages[key].message || '').replace(/\$(\d)/g, (m, n) => (subs[n - 1] === undefined ? '' : subs[n - 1])).replace(/\$\$/g, '$');
+          // Two dollar signs are one that stands for itself, whatever comes after it.
+          return String(messages[key].message || '').replace(/\$\$|\$(\d)/g, (m, n) => (n === undefined ? '$' : subs[n - 1] === undefined ? '' : subs[n - 1]));
         },
         getUILanguage() { return 'en-US'; },
         getAcceptLanguages(cb) { return answer(cb, ['en-US', 'en']); },
@@ -4087,7 +4090,9 @@
         return doc;
       }
       const r = N.loadDoc('data:' + type + ';charset=utf-8,' + encodeURIComponent(String(text)), null);
-      return wrap(r[0]);
+      const doc = wrap(r[0]);
+      def(doc, '_type', type);
+      return doc;
     }
   }
   class XMLSerializer { serializeToString(node) { if (!isNode(node)) throw new TypeError('not a Node'); return node.nodeType === 9 ? Array.from(node.childNodes, (c) => this.serializeToString(c)).join('') : node.nodeType === 1 ? N.serialize(node[ID], true) : node.nodeType === 3 ? node.data.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;') : node.nodeType === 8 ? '<!--' + node.data + '-->' : N.serialize(node[ID], false); } }
@@ -4883,7 +4888,7 @@
     CustomElementRegistry: function CustomElementRegistry() { throw new TypeError('Illegal constructor'); }, Crypto: function Crypto() { throw new TypeError('Illegal constructor'); },
     History: function History() { throw new TypeError('Illegal constructor'); },
     Image: function Image(w, h) { const i = document.createElement('img'); if (w !== undefined) i.width = w; if (h !== undefined) i.height = h; return i; },
-    Option: function Option(text, value) { const o = document.createElement('option'); if (text !== undefined) o.textContent = text; if (value !== undefined) o.value = value; return o; },
+    Option: function Option(text, value, defaultSelected, selected) { const o = document.createElement('option'); if (text !== undefined) o.textContent = text; if (value !== undefined) o.value = value; if (defaultSelected) o.setAttribute('selected', ''); if (defaultSelected || selected) o.selected = !!selected; return o; },
   };
   win.Image.prototype = ifaces.HTMLImageElement.prototype;
   win.Option.prototype = ifaces.HTMLOptionElement.prototype;

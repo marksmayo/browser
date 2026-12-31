@@ -537,3 +537,273 @@ fn plain(st: &Style, prop: &str) -> Option<String> {
         _ => return None,
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::font::Fonts;
+    use crate::net::Net;
+    use crate::page::Page;
+    use std::cell::RefCell;
+
+    thread_local! {
+        /// The page each test asks, made when it first does.
+        static ASKED: RefCell<Option<(Net, Fonts, Page)>> = const { RefCell::new(None) };
+    }
+
+    /// What getComputedStyle says of some properties of an element styled so. `outer` styles what it is in.
+    fn told_in(outer: &str, css: &str, props: &[&str]) -> Vec<String> {
+        ASKED.with_borrow_mut(|asked| {
+            let (net, fonts, page) = asked.get_or_insert_with(|| {
+                let (mut net, mut fonts) = (Net::default(), Fonts::new());
+                let url = url::Url::parse("http://site.example/").unwrap();
+                let page = Page::build(&url, "<!DOCTYPE html><style></style><body><div id=o><div id=t title=x></div></div><script></script>", &mut net, &mut fonts, 800.0, 600.0, true);
+                (net, fonts, page)
+            });
+            let sheet = format!("#o {{ {outer} }} #t {{ {css} }} #t::before {{ {css} }}");
+            let said = props.iter().map(|prop| {
+                let (prop, pseudo) = prop.strip_prefix("::before ").map_or((*prop, "null"), |p| (p, "'::before'"));
+                format!("getComputedStyle(document.getElementById('t'), {pseudo}).getPropertyValue('{prop}')")
+            });
+            let code = format!("document.querySelector('style').textContent = {sheet:?}; document.title = [{}].join('\\n')", said.collect::<Vec<_>>().join(", "));
+            page.evaluate(net, fonts, &code).unwrap();
+            let title = page.dom.descendants(crate::dom::Dom::ROOT).into_iter().find(|&n| page.dom.element(n).is_some_and(|e| e.tag == "title")).unwrap();
+            let text = page.dom.text_content(title);
+            text.split('\n').map(str::to_string).collect()
+        })
+    }
+
+    fn told(css: &str, props: &[&str]) -> Vec<String> {
+        told_in("", css, props)
+    }
+
+    fn one(css: &str, prop: &str) -> String {
+        told(css, &[prop]).remove(0)
+    }
+
+    #[test]
+    fn colours_are_told_in_rgb_with_no_more_of_the_alpha_than_is_needed() {
+        assert_eq!(told("color: #0a141e; background-color: rgba(10, 20, 30, 0.5)", &["color", "background-color"]), ["rgb(10, 20, 30)", "rgba(10, 20, 30, 0.5)"]);
+        assert_eq!(one("color: rgb(0 0 0 / 0.2)", "color"), "rgba(0, 0, 0, 0.2)");
+        assert_eq!(one("color: #00000054", "color"), "rgba(0, 0, 0, 0.33)");
+        assert_eq!(one("color: #00000001", "color"), "rgba(0, 0, 0, 0.004)", "a third digit where two would name another amount");
+        assert_eq!(one("color: transparent", "color"), "rgba(0, 0, 0, 0)");
+    }
+
+    #[test]
+    fn gradients_are_told_as_briefly_as_they_can_be() {
+        let image = |css: &str| one(&format!("background-image: {css}"), "background-image");
+        let (red, blue) = ("rgb(255, 0, 0)", "rgb(0, 0, 255)");
+        assert_eq!(image("none"), "none");
+        assert_eq!(image("linear-gradient(red, blue)"), format!("linear-gradient({red}, {blue})"));
+        assert_eq!(image("linear-gradient(to bottom, red, blue)"), format!("linear-gradient({red}, {blue})"), "downwards goes without saying");
+        assert_eq!(image("linear-gradient(180deg, red, blue)"), format!("linear-gradient({red}, {blue})"));
+        assert_eq!(image("linear-gradient(to right, red 10%, blue 30px)"), format!("linear-gradient(to right, {red} 10%, {blue} 30px)"));
+        assert_eq!(image("linear-gradient(to top, red, blue)"), format!("linear-gradient(to top, {red}, {blue})"));
+        assert_eq!(image("linear-gradient(45deg, red, blue)"), format!("linear-gradient(45deg, {red}, {blue})"));
+        assert_eq!(image("repeating-linear-gradient(red, blue 20px)"), format!("repeating-linear-gradient({red}, {blue} 20px)"));
+        assert_eq!(image("radial-gradient(red, blue)"), format!("radial-gradient({red}, {blue})"));
+        assert_eq!(image("radial-gradient(circle, red, blue)"), format!("radial-gradient(circle, {red}, {blue})"));
+        assert_eq!(image("radial-gradient(closest-side at 10px 20px, red, blue)"), format!("radial-gradient(closest-side at 10px 20px, {red}, {blue})"));
+        assert_eq!(image("radial-gradient(circle farthest-side, red, blue)"), format!("radial-gradient(circle farthest-side, {red}, {blue})"));
+        assert_eq!(image("radial-gradient(closest-corner, red, blue)"), format!("radial-gradient(closest-corner, {red}, {blue})"));
+        assert_eq!(image("radial-gradient(circle 50px, red, blue)"), format!("radial-gradient(50px, {red}, {blue})"), "one length can only be a circle");
+        assert_eq!(image("radial-gradient(10px 20px at 25% 75%, red, blue)"), format!("radial-gradient(10px 20px at 25% 75%, {red}, {blue})"));
+        assert_eq!(image("repeating-radial-gradient(red, blue 20px)"), format!("repeating-radial-gradient({red}, {blue} 20px)"));
+        assert_eq!(image("conic-gradient(red, blue)"), format!("conic-gradient({red}, {blue})"));
+        assert_eq!(image("conic-gradient(from 90deg, red, blue)"), format!("conic-gradient(from 90deg, {red}, {blue})"));
+        assert_eq!(image("conic-gradient(from 90deg at 10px 20px, red, blue)"), format!("conic-gradient(from 90deg at 10px 20px, {red}, {blue})"));
+        assert_eq!(image("conic-gradient(at 25% 75%, red 90deg, blue)"), format!("conic-gradient(at 25% 75%, {red} 90deg, {blue})"));
+        // Several pictures, one over another.
+        assert_eq!(image("url(a.png), none, linear-gradient(red, blue)"), format!("url(\"http://site.example/a.png\"), none, linear-gradient({red}, {blue})"));
+    }
+
+    #[test]
+    fn backgrounds_are_told_layer_by_layer() {
+        let css = "background: url(a.png) 10px 20px / cover no-repeat fixed content-box padding-box, linear-gradient(red, blue) right bottom / 10px 20px repeat-x";
+        assert_eq!(
+            told(css, &["background-repeat", "background-position", "background-position-x", "background-position-y", "background-size", "background-origin", "background-clip", "background-attachment"]),
+            ["no-repeat, repeat-x", "10px 20px, 100% 100%", "10px, 100%", "20px, 100%", "cover, 10px 20px", "content-box, padding-box", "padding-box, border-box", "fixed"]
+        );
+        assert_eq!(told("background-size: contain, auto, 30px, 40% auto, auto 50px", &["background-size"]), ["contain, auto, 30px, 40%, auto 50px"]);
+        assert_eq!(told("background-position: center; -webkit-background-clip: text", &["background-position", "-webkit-background-clip", "background-attachment"]), ["50% 50%", "text", "scroll"]);
+        assert_eq!(one("", "background-image"), "none");
+    }
+
+    #[test]
+    fn filters_are_told_by_their_kind_and_amount() {
+        let filter = |css: &str| one(&format!("color: rgb(1, 2, 3); filter: {css}"), "filter");
+        assert_eq!(filter("none"), "none");
+        assert_eq!(filter("blur(2px)"), "blur(2px)");
+        assert_eq!(filter("opacity(0.5)"), "opacity(0.5)");
+        assert_eq!(filter("drop-shadow(1px 2px 3px red)"), "drop-shadow(rgb(255, 0, 0) 1px 2px 3px)");
+        assert_eq!(filter("drop-shadow(1px 2px)"), "drop-shadow(rgb(1, 2, 3) 1px 2px 0px)", "in the colour of the text");
+        assert_eq!(filter("brightness(1.5)"), "brightness(1.5)");
+        assert_eq!(filter("contrast(2)"), "contrast(2)");
+        assert_eq!(filter("invert(1)"), "invert(1)");
+        assert_eq!(filter("grayscale(1)"), "grayscale(1)");
+        assert_eq!(filter("blur(1px) brightness(2) opacity(0.25)"), "blur(1px) brightness(2) opacity(0.25)");
+        assert_eq!(told("backdrop-filter: blur(4px); -webkit-filter: blur(1px)", &["backdrop-filter", "-webkit-backdrop-filter", "-webkit-filter"]), ["blur(4px)", "blur(4px)", "blur(1px)"]);
+    }
+
+    #[test]
+    fn the_single_transforms_and_the_blending_are_told() {
+        assert_eq!(told("", &["translate", "rotate", "scale", "mix-blend-mode", "transform"]), ["none", "none", "none", "normal", "none"]);
+        assert_eq!(told("translate: 10px; rotate: 45deg; scale: 2", &["translate", "rotate", "scale"]), ["10px", "45deg", "2"]);
+        assert_eq!(told("translate: 10px 20px; rotate: 0.25turn; scale: 2 3", &["translate", "rotate", "scale"]), ["10px 20px", "90deg", "2 3"]);
+        assert_eq!(told("translate: 50% 20px", &["translate"]), ["50% 20px"]);
+        for mode in ["multiply", "color-dodge", "color-burn", "hard-light", "soft-light", "plus-lighter"] {
+            assert_eq!(one(&format!("mix-blend-mode: {mode}"), "mix-blend-mode"), mode);
+        }
+    }
+
+    #[test]
+    fn transitions_and_animations_are_told_as_lists() {
+        assert_eq!(
+            told("transition: opacity 2s 1s, all 0.5s, margin-left 250ms", &["transition-property", "transition-duration", "transition-delay"]),
+            ["opacity, all, margin-left", "2s, 0.5s, 0.25s", "1s, 0s, 0s"]
+        );
+        assert_eq!(one("transition-property: none", "transition-property"), "none");
+        assert_eq!(
+            told("animation: spin 3s 500ms infinite paused, none, fade 1s 2.5", &["animation-name", "animation-duration", "animation-delay", "animation-iteration-count", "animation-play-state"]),
+            ["spin, none, fade", "3s, 0s, 1s", "0.5s, 0s, 0s", "infinite, 1, 2.5", "paused, running, running"]
+        );
+    }
+
+    #[test]
+    fn a_grid_tells_its_tracks_as_written_until_it_is_laid_out() {
+        // One that is not shown has no tracks of any size, so says what its style says.
+        let columns = |css: &str| one(&format!("display: none; {css}"), "grid-template-columns");
+        assert_eq!(columns("display: grid"), "none");
+        assert_eq!(columns("grid-template-columns: 100px 1fr minmax(10px, 2fr) fit-content(50px) min-content max-content auto 25%"), "100px 1fr minmax(10px, 2fr) fit-content(50px) min-content max-content auto 25%");
+        assert_eq!(columns("grid-template-columns: repeat(auto-fill, 100px)"), "repeat(auto-fill, 100px)");
+        assert_eq!(columns("grid-template-columns: 10px repeat(auto-fit, minmax(50px, 1fr)) 20px"), "10px repeat(auto-fit, minmax(50px, 1fr)) 20px");
+        assert_eq!(columns("grid-template-columns: repeat(2, 10px 1fr)"), "10px 1fr 10px 1fr");
+        // One that is shown says how wide each track came out.
+        assert_eq!(
+            told_in("width: 400px", "display: grid; grid-template-columns: 100px 1fr 2fr; grid-template-rows: 30px 20px", &["grid-template-columns", "grid-template-rows"]),
+            ["100px 100px 200px", "30px 20px"]
+        );
+        // Where an element is put on the grid of what it is in.
+        assert_eq!(told("", &["grid-column-start", "grid-row-end", "grid-column", "grid-area"]), ["auto", "auto", "auto", "auto"]);
+        assert_eq!(
+            told("grid-column: 2 / span 3; grid-row: a / span 2 b", &["grid-column-start", "grid-column-end", "grid-row-start", "grid-row-end", "grid-column", "grid-row", "grid-area"]),
+            ["2", "span 3", "a", "span 2 b", "2 / span 3", "a / span 2 b", "a / 2 / span 2 b / span 3"]
+        );
+        assert_eq!(told("grid-column: 2 line; grid-row: -1", &["grid-column", "grid-row"]), ["2 line", "-1"]);
+        assert_eq!(told("grid-template-areas: 'head head' 'side .'", &["grid-template-areas"]), ["\"head head\" \"side .\""]);
+        assert_eq!(told("align-self: center; justify-self: stretch; align-items: flex-end", &["align-self", "justify-self", "align-items"]), ["center", "stretch", "flex-end"]);
+        assert_eq!(told("", &["align-self", "justify-self"]), ["auto", "auto"]);
+    }
+
+    #[test]
+    fn lengths_are_told_in_pixels_once_they_are_known() {
+        // Of something that is not shown only its style can be told.
+        assert_eq!(
+            told("display: none; width: calc(50% + 10px); height: 40%; max-width: 100px; min-height: 5em; top: 2px; left: auto; margin-left: auto; padding-top: 10%", &["width", "height", "max-width", "max-height", "min-width", "min-height", "top", "left", "margin-left", "padding-top"]),
+            ["calc(50% + 10px)", "40%", "100px", "none", "0px", "80px", "2px", "auto", "auto", "10%"]
+        );
+        // Of something that is shown, what it came to.
+        assert_eq!(
+            told_in("width: 400px; height: 300px", "width: calc(50% + 10px); height: 40%; margin-left: auto; padding-top: 10%; box-sizing: border-box", &["width", "height", "margin-left", "padding-top", "margin", "padding", "box-sizing"]),
+            ["210px", "120px", "190px", "40px", "0px 0px 0px 190px", "40px 0px 0px", "border-box"]
+        );
+        assert_eq!(told("font-size: 20px; line-height: 1.5; letter-spacing: 2px; word-spacing: 3px; text-indent: 1em", &["line-height", "letter-spacing", "word-spacing", "text-indent"]), ["30px", "2px", "3px", "20px"]);
+        assert_eq!(told("line-height: 18px", &["line-height", "letter-spacing", "word-spacing", "text-indent"]), ["18px", "normal", "0px", "0px"]);
+        assert_eq!(one("", "line-height"), "normal");
+        assert_eq!(told("width: 10.5px; opacity: 0.25; z-index: 5", &["width", "opacity", "z-index"]), ["10.5px", "0.25", "5"]);
+        assert_eq!(told("", &["opacity", "z-index", "pointer-events", "visibility"]), ["1", "auto", "auto", "visible"]);
+    }
+
+    #[test]
+    fn tables_lists_and_made_up_content_are_told() {
+        assert_eq!(
+            told("border-collapse: collapse; border-spacing: 2px 4px; caption-side: bottom; table-layout: fixed; empty-cells: hide", &["border-collapse", "border-spacing", "caption-side", "table-layout", "empty-cells"]),
+            ["collapse", "2px 4px", "bottom", "fixed", "hide"]
+        );
+        assert_eq!(told("", &["border-collapse", "caption-side", "table-layout", "empty-cells", "box-sizing", "list-style-position"]), ["separate", "top", "auto", "show", "content-box", "outside"]);
+        assert_eq!(told("vertical-align: 5px", &["vertical-align"]), ["5px"]);
+        assert_eq!(told("vertical-align: 50%", &["vertical-align"]), ["50%"]);
+        assert_eq!(told("vertical-align: text-top; list-style-position: inside; pointer-events: none", &["vertical-align", "list-style-position", "pointer-events"]), ["text-top", "inside", "none"]);
+        assert_eq!(one("", "vertical-align"), "baseline");
+        assert_eq!(one("", "quotes"), "auto");
+        assert_eq!(one("quotes: none", "quotes"), "none");
+        assert_eq!(one("quotes: '\u{ab}' '\u{bb}' '\"' '\"'", "quotes"), "\"\u{ab}\" \"\u{bb}\" \"\\\"\" \"\\\"\"");
+        assert_eq!(one("", "content"), "normal");
+        assert_eq!(
+            one("content: 'a' attr(title) counter(c) counter(c, upper-roman) counters(c, '.') counters(c, '.', lower-alpha) open-quote close-quote no-open-quote no-close-quote", "::before content"),
+            "\"a\" attr(title) counter(c) counter(c, upper-roman) counters(c, \".\") counters(c, \".\", lower-alpha) open-quote close-quote no-open-quote no-close-quote"
+        );
+        assert_eq!(one("content: ''", "::before content"), "\"\"");
+    }
+
+    #[test]
+    fn properties_of_the_pages_own_are_told_as_they_were_written() {
+        assert_eq!(one("--x:  a(1, \"q\") [b] (c) #d 10% 5px ", "--x"), "a(1, \"q\") [b] (c) #d 10% 5px");
+        assert_eq!(one("--x: url(a.png) @media 'it\\'s'", "--x"), "url(\"a.png\") @media \"it's\"");
+        assert_eq!(one("", "--none"), "");
+    }
+
+    #[test]
+    #[ignore = "start and end are kept as flex-start and flex-end, so `justify-self: end` is told as flex-end; CSS Box Alignment keeps them apart (they differ in a flex container that runs backwards)"]
+    fn the_end_is_not_the_end_of_the_flex_line() {
+        assert_eq!(told("justify-self: end; align-self: end", &["justify-self", "align-self"]), ["end", "end"]);
+        assert_eq!(told("justify-self: start; align-self: flex-end", &["justify-self", "align-self"]), ["start", "flex-end"]);
+        assert_eq!(told("justify-self: flex-start; align-self: start", &["justify-self", "align-self"]), ["flex-start", "start"]);
+    }
+
+    #[test]
+    #[ignore = "a custom property whose value is a block in braces comes out empty; CSS Syntax takes everything up to the next semicolon outside any block as the value, braces and all"]
+    fn a_property_of_the_pages_own_may_be_a_block() {
+        assert_eq!(one("--x: {a: b; c}", "--x"), "{a: b; c}");
+    }
+
+    #[test]
+    fn inherit_takes_the_value_of_the_box_outside() {
+        // CSS Cascade 4, 7.3.2: `inherit` gives a property the computed value it has on the parent,
+        // whether or not the property is one that is inherited of itself.
+        let given = [
+            ("display", "list-item"), ("position", "relative"), ("float", "right"), ("clear", "both"), ("width", "123px"), ("height", "45px"),
+            ("border-top-width", "3px"), ("border-right-width", "4px"), ("border-bottom-width", "5px"), ("border-left-width", "6px"),
+            ("border-top-style", "dashed"), ("border-right-style", "dotted"), ("border-bottom-style", "double"), ("border-left-style", "groove"),
+            ("border-top-color", "rgb(1, 2, 3)"), ("border-right-color", "rgb(2, 3, 4)"), ("border-bottom-color", "rgb(3, 4, 5)"), ("border-left-color", "rgb(4, 5, 6)"),
+            ("top", "7px"), ("right", "8px"), ("bottom", "9px"), ("left", "10px"),
+            ("background-color", "rgb(9, 8, 7)"), ("background-image", "linear-gradient(rgb(255, 0, 0), rgb(0, 0, 255))"), ("background-size", "10px 20px"), ("background-clip", "content-box"),
+            ("background-origin", "content-box"), ("background-repeat", "no-repeat"), ("background-position", "10px 20px"), ("background-attachment", "fixed"),
+            ("transform", "matrix(1, 0, 0, 1, 10, 20)"), ("transform-origin", "10px 20px"), ("rotate", "45deg"), ("scale", "2"), ("translate", "10px 20px"),
+            ("filter", "blur(2px)"), ("backdrop-filter", "blur(3px)"), ("mix-blend-mode", "multiply"), ("box-shadow", "rgb(255, 0, 0) 1px 2px 3px 0px"),
+            ("box-sizing", "border-box"), ("opacity", "0.5"), ("z-index", "7"), ("overflow", "hidden"), ("vertical-align", "top"), ("text-decoration-line", "underline"),
+            ("text-overflow", "ellipsis"), ("object-fit", "cover"), ("aspect-ratio", "2 / 1"),  
+            ("column-count", "3"), ("column-width", "80px"), ("column-rule-width", "2px"), ("column-rule-style", "solid"), ("column-rule-color", "rgb(5, 6, 7)"), ("column-span", "all"),
+            ("break-inside", "avoid"), ("break-before", "column"), ("break-after", "column"),
+            ("outline-width", "2px"), ("outline-style", "dotted"), ("outline-color", "rgb(6, 7, 8)"), ("outline-offset", "3px"),
+            ("counter-reset", "a 1"), ("counter-increment", "b 2"), ("counter-set", "c 3"), ("table-layout", "fixed"),
+            ("flex-direction", "column"), ("flex-wrap", "wrap"), ("justify-content", "center"), ("align-content", "center"), ("align-items", "center"), ("align-self", "center"),
+            ("justify-items", "center"), ("justify-self", "center"), ("flex-grow", "2"), ("flex-shrink", "3"), ("flex-basis", "40px"), ("order", "4"), ("row-gap", "5px"), ("column-gap", "6px"),
+            ("grid-template-columns", "10px 20px"), ("grid-template-rows", "30px"), ("grid-column-start", "2"), ("grid-column-end", "3"), ("grid-row-start", "4"), ("grid-row-end", "5"),
+            ("grid-auto-flow", "column"), ("grid-template-areas", "\"a b\""), ("grid-auto-columns", "11px"), ("grid-auto-rows", "12px"),
+            ("border-top-left-radius", "1px"), ("border-top-right-radius", "2px"), ("border-bottom-right-radius", "3px"), ("border-bottom-left-radius", "4px"),
+            ("transition-property", "opacity"), ("transition-duration", "2s"), ("transition-delay", "1s"),
+            ("animation-name", "spin"), ("animation-duration", "3s"), ("animation-delay", "2s"), ("animation-iteration-count", "4"),
+            ("animation-play-state", "paused"),
+            // And those that are inherited anyway, when asked outright.
+            ("color", "rgb(10, 20, 30)"), ("font-family", "monospace"), ("font-size", "31px"), ("font-weight", "700"), ("font-style", "italic"), ("line-height", "37px"),
+            ("text-align", "center"), ("text-indent", "12px"), ("text-transform", "uppercase"), ("white-space", "pre"), ("visibility", "hidden"), ("pointer-events", "none"),
+            ("cursor", "pointer"), ("list-style-type", "square"), ("list-style-position", "inside"), ("quotes", "\"<\" \">\""), ("border-collapse", "collapse"),
+            ("border-spacing", "3px 4px"), ("caption-side", "bottom"), ("empty-cells", "hide"), ("letter-spacing", "2px"), ("word-spacing", "3px"),
+            ("fill", "rgb(1, 1, 1)"), ("stroke", "rgb(2, 2, 2)"), ("stroke-width", "3px"),
+        ];
+        let props: Vec<&str> = given.iter().map(|g| g.0).collect();
+        let plain = told("", &props);
+        // The parent is given every value at once; borders and outlines need a style to have a width, and offsets a position.
+        let outer: String = given.iter().map(|(p, v)| format!("{p}: {v}; ")).collect();
+        let inherits: String = given.iter().map(|(p, _)| format!("{p}: inherit; ")).collect();
+        let got = told_in(&outer, &inherits, &props);
+        let mut wrong = Vec::new();
+        for (k, (prop, value)) in given.iter().enumerate() {
+            if got[k] != *value {
+                wrong.push(format!("{prop}: {:?}, not {value:?} (by itself {:?})", got[k], plain[k]));
+            }
+        }
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    }
+}

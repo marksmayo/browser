@@ -469,9 +469,7 @@ impl App {
             return false;
         }
         if let WindowEvent::KeyboardInput { event, .. } = event {
-            // A key that went down in the tools does not come up in the page.
-            let ours = !self.editing && self.tabs[self.active].dev.as_ref().is_some_and(|p| p.focus);
-            return if event.state == ElementState::Pressed { self.dev_key(&event.logical_key, event.text.as_deref()) } else { ours };
+            return self.dev_keys(&event.logical_key, event.text.as_deref(), event.state == ElementState::Pressed);
         }
         let Some(g) = self.dev_geom() else { return false };
         let s = g.s;
@@ -646,6 +644,13 @@ impl App {
         for a in asks {
             remote_ask(self, a);
         }
+    }
+
+    /// A key went down (which types `text`) or came up. Answers whether the tools took it.
+    pub(super) fn dev_keys(&mut self, key: &Key, text: Option<&str>, pressed: bool) -> bool {
+        // A key that went down in the tools does not come up in the page.
+        let ours = !self.editing && self.tabs[self.active].dev.as_ref().is_some_and(|p| p.focus);
+        if pressed { self.dev_key(key, text) } else { ours }
     }
 
     /// A key went down, which types `text`. Answers whether the tools took it.
@@ -1325,9 +1330,20 @@ mod tests {
 
     /// A window that is not on any screen, with a page in its one tab.
     fn window(html: &str) -> App {
+        window_of(html, false)
+    }
+
+    /// One whose page goes on living, as in a window that is on a screen. The requests a page is shown are those
+    /// made for its address, of which no more than its beginning is kept when it is the page itself: so each
+    /// test has a page with a title of its own.
+    fn living(html: &str) -> App {
+        window_of(html, true)
+    }
+
+    fn window_of(html: &str, live: bool) -> App {
         let text: String = url::form_urlencoded::byte_serialize(html.as_bytes()).collect();
         let url = Url::parse(&format!("data:text/html,{}", text.replace('+', "%20"))).unwrap();
-        let mut app = new_app(url.clone(), (900, 618), std::sync::Arc::new(|| {}), false);
+        let mut app = new_app(url.clone(), (900, 618), std::sync::Arc::new(|| {}), live);
         app.canvas = Canvas::new(900, 700);
         app.load(url, true);
         while app.tabs[0].loading.is_some() || app.tabs[0].frame.is_none() {
@@ -1497,5 +1513,420 @@ mod tests {
         app.tabs[0].dev.as_mut().unwrap().request = Some(3999);
         app.dev_note(0, Tell::Requests { reset: false, more: vec![request(9000)] });
         assert_eq!(panel(&app).request, Some(3998), "the request in hand is still the same one");
+    }
+
+    fn moved(app: &mut App, x: f32, y: f32) -> bool {
+        app.dev_event(&WindowEvent::CursorMoved { device_id: winit::event::DeviceId::dummy(), position: winit::dpi::PhysicalPosition::new(x as f64, y as f64) })
+    }
+
+    fn button(app: &mut App, state: ElementState) -> bool {
+        app.dev_event(&WindowEvent::MouseInput { device_id: winit::event::DeviceId::dummy(), state, button: MouseButton::Left })
+    }
+
+    fn wheel(app: &mut App, delta: MouseScrollDelta) -> bool {
+        app.dev_event(&WindowEvent::MouseWheel { device_id: winit::event::DeviceId::dummy(), delta, phase: winit::event::TouchPhase::Moved })
+    }
+
+    /// Press a letter with Ctrl and Shift held.
+    fn chord(app: &mut App, letter: &str) -> bool {
+        app.mods = ModifiersState::CONTROL | ModifiersState::SHIFT;
+        let took = app.dev_keys(&Key::Character(letter.into()), None, true);
+        app.mods = ModifiersState::empty();
+        took
+    }
+
+    fn show(app: &mut App, pane: Pane) -> Geom {
+        let g = app.dev_geom().unwrap();
+        let x = app.dev_panes(&g).into_iter().find(|p| p.0 == pane).map(|p| (p.1 + p.2) / 2.0).unwrap();
+        press(app, x, g.top + 12.0);
+        app.dev_wait();
+        assert_eq!(panel(app).pane, pane);
+        g
+    }
+
+    const PAGE: &str = "<!DOCTYPE html><title>T</title><style>p{color:red}</style><body style='margin:0'><div id=d><p id=x style='margin:0'>text</p><span id=s>more <b>bold</b></span></div>\
+        <script>console.log('one'); console.warn('two')</script><script>var a = 1;\nvar b = 2;\nvar c = 3;</script>";
+
+    #[test]
+    fn keys_call_the_tools_and_the_pointer_picks_an_element_from_the_page() {
+        crate::devtools::watch_all();
+        let mut app = living(&PAGE.replace("<title>T<", "<title>Pick<"));
+        let letter = |app: &mut App, down: bool| app.dev_keys(&Key::Character("a".into()), Some("a"), down);
+        assert!(!letter(&mut app, true) && !letter(&mut app, false), "the page's own");
+        // Ctrl+Shift+J shows the console, and the keys are its.
+        assert!(chord(&mut app, "J"));
+        app.dev_wait();
+        assert_eq!((panel(&app).pane, panel(&app).focus), (Pane::Console, true));
+        assert_eq!(panel(&app).messages.iter().map(|m| (m.level, m.text.as_str())).collect::<Vec<_>>(), [(Level::Log, "one"), (Level::Warn, "two")]);
+        assert!(letter(&mut app, true) && letter(&mut app, false), "a key that went down in the tools does not come up in the page");
+        assert_eq!(panel(&app).input, "a");
+        // While the address is being typed the keys are the address field's.
+        app.editing = true;
+        assert!(!letter(&mut app, true) && !letter(&mut app, false));
+        app.editing = false;
+        // With Alt held they are the menus'; with Ctrl, the window's.
+        app.mods = ModifiersState::ALT;
+        assert!(!letter(&mut app, true));
+        app.mods = ModifiersState::CONTROL;
+        assert!(!letter(&mut app, true));
+        app.mods = ModifiersState::empty();
+        assert_eq!(panel(&app).input, "a");
+        // Ctrl+Shift+I puts them away, and shows them again.
+        assert!(chord(&mut app, "i"));
+        assert!(app.tabs[0].dev.is_none());
+        assert!(chord(&mut app, "I"));
+        assert_eq!(panel(&app).pane, Pane::Console);
+        assert_eq!(panel(&app).input, "", "what was half typed went with them");
+
+        // Ctrl+Shift+C is for picking an element: the pointer over the page chooses, a press settles it.
+        assert!(chord(&mut app, "c"));
+        assert_eq!((panel(&app).pane, panel(&app).picking), (Pane::Elements, true));
+        let top = app.chrome();
+        assert!(moved(&mut app, 10.0, top + 8.0));
+        assert_eq!(app.hover, Hit::Page);
+        app.dev_wait();
+        assert_eq!(panel(&app).detail.as_ref().unwrap().path, "html > body > div#d > p#x");
+        assert!(panel(&app).picking, "still choosing");
+        assert!(moved(&mut app, 60.0, top + 28.0));
+        app.dev_wait();
+        assert_eq!(panel(&app).detail.as_ref().unwrap().path, "html > body > div#d > span#s > b");
+        assert!(button(&mut app, ElementState::Pressed), "the press is not the page's: nothing is clicked");
+        assert!(!button(&mut app, ElementState::Released));
+        app.dev_wait();
+        assert!(!panel(&app).picking);
+        assert_eq!(panel(&app).detail.as_ref().unwrap().path, "html > body > div#d > span#s > b");
+        // The tree has opened as far as what was picked.
+        let lines: Vec<String> = panel(&app).rows.iter().map(|r| r.text()).collect();
+        assert!(lines.contains(&"<b>bold</b>".to_string()), "{lines:?}");
+        // Now that nothing is being picked the pointer over the page is the page's again, and so is a press there.
+        assert!(!moved(&mut app, 10.0, top + 8.0));
+        assert!(!button(&mut app, ElementState::Pressed));
+        assert!(!panel(&app).focus, "and the keys go where the press went");
+        assert!(!letter(&mut app, true));
+        // Escape gives up picking, and after that leaves the tools.
+        chord(&mut app, "C");
+        assert!(panel(&app).picking);
+        assert!(named(&mut app, NamedKey::Escape));
+        assert!(!panel(&app).picking);
+        assert!(!named(&mut app, NamedKey::Escape), "the keys are still the page's");
+        let g = app.dev_geom().unwrap();
+        press(&mut app, 100.0, g.body + 100.0);
+        assert!(panel(&app).focus);
+        assert!(named(&mut app, NamedKey::Escape));
+        assert!(!panel(&app).focus);
+        assert!(!named(&mut app, NamedKey::Escape));
+        // The button in the bar picks too.
+        let g = app.dev_geom().unwrap();
+        let [_, pick, _] = g.buttons();
+        press(&mut app, pick.0, pick.1);
+        assert!(panel(&app).picking);
+        press(&mut app, pick.0, pick.1);
+        assert!(!panel(&app).picking);
+    }
+
+    #[test]
+    fn the_tools_are_made_taller_and_shorter_and_scrolled_with_the_pointer() {
+        crate::devtools::watch_all();
+        let mut app = living(&PAGE.replace("<title>T<", "<title>Size<"));
+        let whole = app.viewport().1;
+        assert!(!moved(&mut app, 400.0, 650.0) && !wheel(&mut app, MouseScrollDelta::LineDelta(0.0, -1.0)), "nothing there yet");
+        named(&mut app, NamedKey::F12);
+        app.dev_wait();
+        let g = app.dev_geom().unwrap();
+        assert_eq!((g.top, g.bottom, g.rows), (400.0, 700.0, ((300.0 - BAR) / LINE) as usize));
+        // The edge between the page and the tools is taken hold of and moved.
+        assert!(moved(&mut app, 400.0, g.top + 1.0));
+        assert!(button(&mut app, ElementState::Pressed));
+        assert!(panel(&app).dragging);
+        assert!(moved(&mut app, 400.0, 300.0));
+        assert_eq!((app.dev_h(), app.viewport().1), (400.0, whole - 400.0));
+        assert!(moved(&mut app, 400.0, 0.0));
+        assert_eq!(app.viewport().1, 60.0, "the page keeps a little room");
+        assert!(moved(&mut app, 400.0, 690.0));
+        assert_eq!(app.dev_h(), 100.0, "and so do the tools");
+        assert!(moved(&mut app, 400.0, 450.0));
+        assert!(button(&mut app, ElementState::Released));
+        assert!(!panel(&app).dragging);
+        assert!(!button(&mut app, ElementState::Released), "a button let go that the tools did not have");
+        assert!(!moved(&mut app, 400.0, 300.0), "the pointer over the page is the page's");
+        assert_eq!(app.dev_h(), 250.0);
+        let g = app.dev_geom().unwrap();
+        assert_eq!(g.top, 450.0);
+
+        // The wheel moves what the pointer is over. The console counts back from its last line.
+        let line = |lines: f32| MouseScrollDelta::LineDelta(0.0, lines);
+        assert!(moved(&mut app, 100.0, 600.0));
+        assert!(wheel(&mut app, line(1.0)));
+        assert_eq!(panel(&app).back, 3);
+        assert!(wheel(&mut app, MouseScrollDelta::PixelDelta(winit::dpi::PhysicalPosition::new(0.0, (g.line * 2.0) as f64))));
+        assert_eq!(panel(&app).back, 5);
+        wheel(&mut app, line(-4.0));
+        assert_eq!(panel(&app).back, 0);
+        // With Ctrl held the wheel is for the size of the page.
+        app.mods = ModifiersState::CONTROL;
+        assert!(!wheel(&mut app, line(1.0)));
+        app.mods = ModifiersState::empty();
+        // Over the page it is the page's.
+        app.cursor = (100.0, 300.0);
+        assert!(!wheel(&mut app, line(1.0)));
+
+        let g = show(&mut app, Pane::Elements);
+        app.cursor = (g.side() - 10.0, 600.0);
+        wheel(&mut app, line(-1.0));
+        assert_eq!((panel(&app).tree_top, panel(&app).side_top), (3, 0));
+        app.cursor = (g.side() + 10.0, 600.0);
+        wheel(&mut app, line(-2.0));
+        wheel(&mut app, line(1.0));
+        assert_eq!((panel(&app).tree_top, panel(&app).side_top), (3, 3));
+        // Choosing between the rules and what they come to starts the side from its top.
+        press(&mut app, g.side() + 20.0, g.body + 1.5 * g.line);
+        assert_eq!((panel(&app).side_top, panel(&app).computed), (0, false));
+        // Drawn, nothing is scrolled further than there is something to show.
+        app.render(900, 700);
+        assert_eq!(panel(&app).tree_top, 0);
+
+        show(&mut app, Pane::Network);
+        app.cursor = (g.w - 10.0, 600.0);
+        wheel(&mut app, line(-1.0));
+        assert_eq!((panel(&app).net_top, panel(&app).head_top), (3, 0), "one list, as wide as the window");
+        press(&mut app, 100.0, g.body + 1.5 * g.line);
+        assert_eq!(panel(&app).request, None, "a press under the last request chooses none");
+        wheel(&mut app, line(1.0));
+        press(&mut app, 100.0, g.body + 1.5 * g.line);
+        assert_eq!(panel(&app).request, Some(0));
+        app.cursor = (g.w - 10.0, 600.0);
+        wheel(&mut app, line(-1.0));
+        assert_eq!((panel(&app).net_top, panel(&app).head_top), (0, 3), "beside the list, what is known of the request");
+        app.cursor = (g.head() - 10.0, 600.0);
+        wheel(&mut app, line(-1.0));
+        assert_eq!((panel(&app).net_top, panel(&app).head_top), (3, 3));
+        wheel(&mut app, line(1.0));
+        app.render(900, 700);
+        // The cross at its corner puts it away; so does a second press on the request.
+        press(&mut app, g.w - 14.0, g.body + 0.5 * g.line);
+        assert_eq!(panel(&app).request, None);
+        press(&mut app, 100.0, g.body + 1.5 * g.line);
+        assert_eq!(panel(&app).request, Some(0));
+        press(&mut app, 100.0, g.body + 1.5 * g.line);
+        assert_eq!(panel(&app).request, None);
+
+        show(&mut app, Pane::Sources);
+        app.cursor = (g.list() - 10.0, 600.0);
+        wheel(&mut app, line(-1.0));
+        assert_eq!(panel(&app).text_top, 0, "the list of sources stays");
+        app.cursor = (g.list() + 10.0, 600.0);
+        wheel(&mut app, line(-1.0));
+        assert_eq!(panel(&app).text_top, 3);
+        app.render(900, 700);
+        show(&mut app, Pane::Storage);
+        wheel(&mut app, line(-1.0));
+        assert_eq!(panel(&app).kept_top, 3);
+        app.render(900, 700);
+    }
+
+    #[test]
+    fn the_console_is_typed_in_and_remembers_what_was_asked() {
+        crate::devtools::watch_all();
+        let mut app = living(&PAGE.replace("<title>T<", "<title>Say<"));
+        chord(&mut app, "j");
+        app.dev_wait();
+        let line = |app: &App| (panel(app).input.clone(), panel(app).caret);
+        typed(&mut app, "bcd");
+        named(&mut app, NamedKey::Home);
+        typed(&mut app, "a");
+        assert_eq!(line(&app), ("abcd".into(), 1));
+        named(&mut app, NamedKey::Delete);
+        assert_eq!(line(&app), ("acd".into(), 1));
+        named(&mut app, NamedKey::End);
+        named(&mut app, NamedKey::Delete);
+        named(&mut app, NamedKey::ArrowRight);
+        assert_eq!(line(&app), ("acd".into(), 3));
+        // Letters of more than one byte are one place each.
+        typed(&mut app, "\u{e9}\u{4e2d}");
+        named(&mut app, NamedKey::ArrowLeft);
+        named(&mut app, NamedKey::Backspace);
+        assert_eq!(line(&app), ("acd\u{4e2d}".into(), 3));
+        named(&mut app, NamedKey::Home);
+        named(&mut app, NamedKey::Backspace);
+        named(&mut app, NamedKey::ArrowLeft);
+        assert_eq!(line(&app), ("acd\u{4e2d}".into(), 0));
+        // The space bar types a space; keys that type nothing are not taken.
+        assert!(app.dev_key(&Key::Named(NamedKey::Space), Some(" ")));
+        assert_eq!(line(&app), (" acd\u{4e2d}".into(), 1));
+        assert!(!named(&mut app, NamedKey::F5) && !named(&mut app, NamedKey::Tab));
+        while !panel(&app).input.is_empty() {
+            named(&mut app, NamedKey::Delete);
+            named(&mut app, NamedKey::Backspace);
+        }
+
+        // Looking back through what was said, and returning to its end by typing.
+        let page = app.dev_geom().unwrap().rows - 2;
+        named(&mut app, NamedKey::PageUp);
+        named(&mut app, NamedKey::PageUp);
+        assert_eq!(panel(&app).back, 2 * page);
+        named(&mut app, NamedKey::PageDown);
+        assert_eq!(panel(&app).back, page);
+        typed(&mut app, " ");
+        assert_eq!(panel(&app).back, 0);
+        // Nothing but spaces asks nothing.
+        named(&mut app, NamedKey::Enter);
+        app.dev_wait();
+        assert_eq!((panel(&app).messages.len(), panel(&app).history.len(), line(&app)), (2, 0, (String::new(), 0)));
+
+        for code in ["a + b", "a + b", "nothing.at.all", "c"] {
+            typed(&mut app, code);
+            named(&mut app, NamedKey::Enter);
+        }
+        app.dev_wait();
+        let said: Vec<(Level, String)> = panel(&app).messages.iter().skip(2).map(|m| (m.level, m.text.clone())).collect();
+        assert_eq!(said[..4], [(Level::Asked, "a + b".into()), (Level::Answer, "3".into()), (Level::Asked, "a + b".into()), (Level::Answer, "3".into())]);
+        assert_eq!((said[4].clone(), said[5].0), ((Level::Asked, "nothing.at.all".into()), Level::Error));
+        assert!(said[5].1.contains("nothing"), "{}", said[5].1);
+        assert_eq!(said[6..], [(Level::Asked, "c".into()), (Level::Answer, "3".into())]);
+        assert_eq!(panel(&app).history, ["a + b", "nothing.at.all", "c"], "the same thing asked twice running is remembered once");
+        let recall = |app: &mut App, key: NamedKey| {
+            named(app, key);
+            line(app).0
+        };
+        assert_eq!(recall(&mut app, NamedKey::ArrowDown), "");
+        assert_eq!(recall(&mut app, NamedKey::ArrowUp), "c");
+        assert_eq!(recall(&mut app, NamedKey::ArrowUp), "nothing.at.all");
+        assert_eq!(line(&app).1, 14, "ready to be added to");
+        assert_eq!(recall(&mut app, NamedKey::ArrowUp), "a + b");
+        assert_eq!(recall(&mut app, NamedKey::ArrowUp), "a + b");
+        assert_eq!(recall(&mut app, NamedKey::ArrowDown), "nothing.at.all");
+        assert_eq!(recall(&mut app, NamedKey::ArrowDown), "c");
+        assert_eq!(recall(&mut app, NamedKey::ArrowDown), "");
+        app.render(900, 700);
+
+        // The button in the bar clears what was said, in the window and in the page's own record.
+        let g = app.dev_geom().unwrap();
+        let [_, _, clear] = g.buttons();
+        press(&mut app, clear.0, clear.1);
+        app.dev_wait();
+        assert!(panel(&app).messages.is_empty());
+        typed(&mut app, "1");
+        named(&mut app, NamedKey::Enter);
+        app.dev_wait();
+        assert_eq!(panel(&app).messages.iter().map(|m| m.text.as_str()).collect::<Vec<_>>(), ["1", "1"]);
+        // Only the last two thousand things said are kept.
+        let more: Vec<Message> = (0..2500).map(|i| Message { level: Level::Log, text: i.to_string(), source: String::new() }).collect();
+        app.dev_note(0, Tell::Console { reset: false, more });
+        assert_eq!((panel(&app).messages.len(), panel(&app).messages[0].text.as_str(), panel(&app).messages[1999].text.as_str()), (2000, "500", "2499"));
+        app.render(900, 700);
+        app.dev_note(0, Tell::Console { reset: true, more: Vec::new() });
+        assert!(panel(&app).messages.is_empty());
+    }
+
+    #[test]
+    fn the_arrows_walk_the_tree_the_requests_and_the_sources() {
+        crate::devtools::watch_all();
+        let mut app = living(PAGE);
+        named(&mut app, NamedKey::F12);
+        let g = show(&mut app, Pane::Elements);
+        let chosen = |app: &App| panel(app).row_of_selected().map(|i| panel(app).rows[i].text());
+        let go = |app: &mut App, key: NamedKey| {
+            assert!(named(app, key));
+            app.dev_wait();
+            chosen(app)
+        };
+        assert_eq!(chosen(&app), None);
+        assert_eq!(go(&mut app, NamedKey::ArrowLeft), None);
+        assert_eq!(go(&mut app, NamedKey::ArrowRight), None);
+        assert_eq!(go(&mut app, NamedKey::ArrowDown).as_deref(), Some("<!DOCTYPE html>"));
+        assert_eq!(go(&mut app, NamedKey::ArrowUp).as_deref(), Some("<!DOCTYPE html>"), "nothing is above the first");
+        assert_eq!(go(&mut app, NamedKey::ArrowDown).as_deref(), Some("<html>"));
+        assert_eq!(go(&mut app, NamedKey::ArrowDown).as_deref(), Some("<head>\u{2026}</head>"));
+        // Right opens what is closed, and then goes in; Left goes out, and then closes.
+        assert_eq!(go(&mut app, NamedKey::ArrowRight).as_deref(), Some("<head>"));
+        assert_eq!(go(&mut app, NamedKey::ArrowRight).as_deref(), Some("<title>T</title>"));
+        assert_eq!(go(&mut app, NamedKey::ArrowRight).as_deref(), Some("<style>p{color:red}</style>"));
+        // Down from the last thing in an element passes the line that closes it.
+        assert_eq!(go(&mut app, NamedKey::ArrowDown).as_deref(), Some("<body style=\"margin:0\">"));
+        assert_eq!(go(&mut app, NamedKey::ArrowUp).as_deref(), Some("<style>p{color:red}</style>"));
+        assert_eq!(go(&mut app, NamedKey::ArrowLeft).as_deref(), Some("<head>"));
+        assert_eq!(go(&mut app, NamedKey::ArrowLeft).as_deref(), Some("<head>\u{2026}</head>"));
+        assert_eq!(go(&mut app, NamedKey::ArrowLeft).as_deref(), Some("<html>"));
+        assert!(!named(&mut app, NamedKey::Enter) && !named(&mut app, NamedKey::Home));
+        let page = g.rows - 2;
+        named(&mut app, NamedKey::PageDown);
+        named(&mut app, NamedKey::PageDown);
+        named(&mut app, NamedKey::PageUp);
+        assert_eq!(panel(&app).tree_top, page);
+        named(&mut app, NamedKey::PageUp);
+        named(&mut app, NamedKey::PageUp);
+        assert_eq!(panel(&app).tree_top, 0);
+
+        // Two presses on a row, one soon after the other, open it; with Alt, a press on its arrow opens all that is in it.
+        let row = |app: &App, text: &str| panel(app).rows.iter().position(|r| r.text().starts_with(text)).unwrap();
+        let i = row(&app, "<div");
+        for _ in 0..2 {
+            press(&mut app, 400.0, g.body + (i as f32 + 0.5) * g.line);
+        }
+        app.dev_wait();
+        assert_eq!(chosen(&app).as_deref(), Some("<div id=\"d\">"));
+        assert_eq!(panel(&app).rows[row(&app, "<span")].text(), "<span id=\"s\">\u{2026}</span>");
+        // And one more closes it again.
+        press(&mut app, 400.0, g.body + (i as f32 + 0.5) * g.line);
+        app.dev_wait();
+        assert_eq!(panel(&app).rows[row(&app, "<div")].text(), "<div id=\"d\">\u{2026}</div>");
+        app.mods = ModifiersState::ALT;
+        press(&mut app, 12.0 + 2.0 * 12.0, g.body + (i as f32 + 0.5) * g.line);
+        app.mods = ModifiersState::empty();
+        app.dev_wait();
+        let lines: Vec<String> = panel(&app).rows.iter().map(|r| r.text()).collect();
+        let from = row(&app, "<div");
+        assert_eq!(lines[from..from + 7], ["<div id=\"d\">", "<p id=\"x\" style=\"margin:0\">text</p>", "<span id=\"s\">", "\"more\"", "<b>bold</b>", "</span>", "</div>"]);
+        // A press on the line that closes an element chooses the element.
+        press(&mut app, 400.0, g.body + (from as f32 + 5.5) * g.line);
+        app.dev_wait();
+        assert_eq!(chosen(&app).as_deref(), Some("<span id=\"s\">"));
+        app.render(900, 700);
+
+        // The requests: the arrows choose among them, and Escape lets go.
+        show(&mut app, Pane::Network);
+        assert_eq!(panel(&app).requests.len(), 1);
+        for (key, at) in [(NamedKey::ArrowDown, 0), (NamedKey::ArrowDown, 0), (NamedKey::ArrowUp, 0)] {
+            assert!(named(&mut app, key));
+            assert_eq!(panel(&app).request, Some(at));
+        }
+        assert!(named(&mut app, NamedKey::Escape));
+        assert_eq!((panel(&app).request, panel(&app).focus), (None, true));
+        assert!(named(&mut app, NamedKey::ArrowUp));
+        assert_eq!(panel(&app).request, Some(0));
+        // A letter is not typed into the page while the tools have the keys.
+        assert!(app.dev_key(&Key::Character("x".into()), Some("x")));
+        assert!(!named(&mut app, NamedKey::PageDown));
+
+        // The sources: the first is shown, and the arrows and the pointer show the others.
+        show(&mut app, Pane::Sources);
+        assert_eq!(panel(&app).sources, ["(inline style 1)", "(inline script 1)", "(inline script 2)"]);
+        // The window asks for the first once it has the list.
+        app.dev_wait();
+        assert_eq!((panel(&app).source, panel(&app).text.clone()), (Some(0), vec!["p{color:red}".to_string()]));
+        assert!(named(&mut app, NamedKey::ArrowUp));
+        assert!(named(&mut app, NamedKey::ArrowDown));
+        app.dev_wait();
+        assert_eq!((panel(&app).source, panel(&app).text.clone()), (Some(1), vec!["console.log('one'); console.warn('two')".to_string()]));
+        press(&mut app, 20.0, g.body + 2.5 * g.line);
+        app.dev_wait();
+        assert_eq!((panel(&app).source, panel(&app).text.clone()), (Some(2), ["var a = 1;", "var b = 2;", "var c = 3;"].map(str::to_string).to_vec()));
+        assert!(named(&mut app, NamedKey::ArrowDown));
+        app.dev_wait();
+        assert_eq!(panel(&app).source, Some(2), "there is none after the last");
+        press(&mut app, 20.0, g.body + 5.5 * g.line);
+        named(&mut app, NamedKey::PageDown);
+        assert_eq!(panel(&app).text_top, page);
+        named(&mut app, NamedKey::PageUp);
+        named(&mut app, NamedKey::PageUp);
+        assert_eq!(panel(&app).text_top, 0);
+        named(&mut app, NamedKey::ArrowUp);
+        app.dev_wait();
+        assert_eq!(panel(&app).source, Some(1));
+        app.render(900, 700);
+        // Storage has nothing for the keys, but a letter still does not reach the page.
+        show(&mut app, Pane::Storage);
+        assert!(!named(&mut app, NamedKey::ArrowDown));
+        assert!(app.dev_key(&Key::Character("x".into()), Some("x")));
     }
 }

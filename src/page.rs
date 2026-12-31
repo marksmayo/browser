@@ -993,7 +993,8 @@ fn run_scripts(dom: &mut Dom, url: &Url, net: &mut Net, fonts: &mut Fonts, vw: f
     let base = crate::loads::base(dom, url);
     for n in dom.descendants(Dom::ROOT).into_iter().filter(|_| !off) {
         let Some(e) = dom.element(n) else { continue };
-        if e.tag == "body" && e.attr("onload").is_some() {
+        // An element may say in an attribute what is to be done when something happens to it.
+        if e.attrs.iter().any(|(name, _)| name.len() > 2 && name.starts_with("on")) {
             handlers = true;
         }
         // The documents in frames are loaded by the script engine.
@@ -1161,5 +1162,81 @@ mod image_tests {
         for (w, h) in [(32768, 32768), (65535, 65535), (65535, 1100), (1, 65535)] {
             assert_eq!(decode_image(&gif(w, h)).is_some(), (w as usize * h as usize * 4) <= 256 << 20, "{w} by {h}");
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn text(page: &Page, id: &str) -> String {
+        let n = page.dom.descendants(Dom::ROOT).into_iter().find(|&n| page.dom.element(n).is_some_and(|e| e.id.as_deref() == Some(id))).unwrap();
+        page.dom.text_content(n)
+    }
+
+    #[test]
+    fn handlers_written_as_attributes_run_on_a_page_with_no_script_elements() {
+        // HTML, "Event handlers": a content attribute such as onclick is a script of the page's
+        // whether or not the page has any script element.
+        let (mut net, mut fonts) = (Net::default(), Fonts::new());
+        let url = Url::parse("http://site.example/").unwrap();
+        let html = "<!DOCTYPE html><body style='margin:0'><button id=b style='display:block;width:100px;height:30px' onclick=\"this.textContent = 'pressed'\">press</button>\
+            <input id=i style='display:block;width:100px;height:30px' oninput=\"document.getElementById('o').textContent = this.value\"><p id=o></p>";
+        let mut page = Page::build(&url, html, &mut net, &mut fonts, 800.0, 600.0, true);
+        assert!(page.is_live());
+        page.pointer_down(&mut net, &mut fonts, 20.0, 15.0, 1);
+        page.pointer_up(&mut net, &mut fonts, 20.0, 15.0, 1);
+        assert_eq!(text(&page, "b"), "pressed");
+        page.pointer_down(&mut net, &mut fonts, 20.0, 45.0, 1);
+        page.pointer_up(&mut net, &mut fonts, 20.0, 45.0, 1);
+        page.key(&mut net, &mut fonts, "h", "h", 0, true);
+        page.key(&mut net, &mut fonts, "i", "i", 0, true);
+        assert_eq!(text(&page, "o"), "hi");
+        // With scripts turned off for a page there is still nothing to run them: a page of plain markup starts no engine.
+        let plain = Page::build(&url, "<!DOCTYPE html><p id=o>plain</p>", &mut net, &mut fonts, 800.0, 600.0, true);
+        assert!(!plain.is_live());
+    }
+
+    #[test]
+    fn style_sheets_bring_in_others_and_come_before_what_brings_them() {
+        // CSS Cascade 4, 2: @import. The sheets are files in a folder of their own.
+        let dir = std::env::temp_dir().join(format!("swish-sheets-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("sub")).unwrap();
+        let put = |name: &str, css: &str| std::fs::write(dir.join(name), css).unwrap();
+        put("a.css", "@charset \"utf-8\"; @import url(sub/c.css); @import \"print-only.css\" print; @import url(\"wide.css\") (min-width: 100px); @import 'narrow.css' screen and (max-width: 100px);\
+            @import url(layered.css) layer(base) screen; #one { background-color: rgb(255, 0, 0) } #two { background-color: rgb(1, 1, 1) }");
+        // Addresses in a sheet are from where the sheet is. This one brings in the first again, which must end somewhere.
+        put("sub/c.css", "@import 'd.css'; @import '../a.css'; #one { background-color: rgb(0, 0, 255) } #three { background-color: rgb(0, 0, 255) }");
+        put("sub/d.css", "#four { background-color: rgb(255, 255, 0) }");
+        put("d.css", "#four { background-color: rgb(9, 9, 9) }");
+        put("print-only.css", "#five { background-color: rgb(8, 8, 8) }");
+        put("print.css", "#five { background-color: rgb(7, 7, 7) }");
+        put("late.css", "#five { background-color: rgb(6, 6, 6) }");
+        put("narrow.css", "#five { background-color: rgb(5, 5, 5) }");
+        put("wide.css", "#six { background-color: rgb(255, 0, 255) }");
+        put("layered.css", "#seven { background-color: rgb(0, 255, 255) }");
+        put("not.html", "#five { background-color: rgb(4, 4, 4) }");
+        let html = "<!DOCTYPE html><link rel=stylesheet href=a.css><link rel=stylesheet href=print.css media=print><link rel=stylesheet href=missing.css><link rel=help href=d.css>\
+            <style>@import 'missing-too.css'; #two { background-color: rgb(0, 255, 0) } @import 'late.css';</style>\
+            <body><p id=one></p><p id=two></p><p id=three></p><p id=four></p><p id=five></p><p id=six></p><p id=seven></p><script></script>";
+        std::fs::write(dir.join("index.html"), html).unwrap();
+        let url = Url::from_file_path(dir.join("index.html")).unwrap();
+        let (mut net, mut fonts) = (Net::default(), Fonts::new());
+        let mut page = Page::build(&url, html, &mut net, &mut fonts, 800.0, 600.0, true);
+        page.evaluate(&mut net, &mut fonts, "document.title = ['one', 'two', 'three', 'four', 'five', 'six', 'seven'].map(id => getComputedStyle(document.getElementById(id)).backgroundColor).join('|')").unwrap();
+        let title = page.dom.descendants(Dom::ROOT).into_iter().find(|&n| page.dom.element(n).is_some_and(|e| e.tag == "title")).unwrap();
+        let said = page.dom.text_content(title);
+        let _ = std::fs::remove_dir_all(&dir);
+        let said: Vec<&str> = said.split('|').collect();
+        // What a sheet brings in comes before its own rules, which therefore win where they say the same.
+        assert_eq!(said[0], "rgb(255, 0, 0)");
+        // A later sheet wins over an earlier.
+        assert_eq!(said[1], "rgb(0, 255, 0)");
+        assert_eq!(said[2], "rgb(0, 0, 255)");
+        assert_eq!(said[3], "rgb(255, 255, 0)");
+        // Not brought in: for print, for a narrow window, after another rule, or by a link that is no style sheet.
+        assert_eq!(said[4], "rgba(0, 0, 0, 0)");
+        assert_eq!(said[5], "rgb(255, 0, 255)");
+        assert_eq!(said[6], "rgb(0, 255, 255)");
     }
 }

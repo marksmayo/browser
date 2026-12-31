@@ -12,8 +12,12 @@ struct Files;
 
 impl Host for Files {
     fn resolve(&mut self, name: &str, from: &str, _: Gc<Realm>) -> Result<String, String> {
+        // One name for a file however it was come by, so that it is one module.
         let path = Path::new(from).parent().unwrap_or(Path::new("")).join(name);
-        if path.is_file() { Ok(path.to_string_lossy().into_owned()) } else { Err(format!("Cannot find module '{name}'")) }
+        match path.canonicalize() {
+            Ok(path) if path.is_file() => Ok(path.to_string_lossy().into_owned()),
+            _ => Err(format!("Cannot find module '{name}'")),
+        }
     }
     fn load(&mut self, full: &str) -> Result<(String, Vec<u16>), String> {
         let text = std::fs::read_to_string(full).map_err(|e| e.to_string())?;
@@ -102,6 +106,10 @@ fn collections() {
 #[test]
 fn values() {
     script("values.js");
+}
+#[test]
+fn modules() {
+    script("modules.js");
 }
 
 #[test]

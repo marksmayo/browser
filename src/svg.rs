@@ -1111,4 +1111,56 @@ mod tests {
         let s = draw("<svg x=100 y=50 width=50 height=50><rect width=200 height=200 fill='#f00'/></svg>");
         s.is(&[(125, 75, RED), (155, 75, WHITE), (125, 105, WHITE)]);
     }
+
+    #[test]
+    fn numbers_in_paths_may_have_exponents() {
+        // SVG 2, 9.3.9: the grammar of path data takes numbers such as 1e1 and 9E+1, and needs no separator before a sign or a point.
+        let s = draw("<path d='M1e1,1e1 H9E+1 V500e-1 H100e-1Z' fill='#f00'/>");
+        assert_eq!(s.bounds(RED), Some((10, 10, 80, 40)));
+        let s = draw("<path d='M10-5.5.5-5 l0 15.5 80,0 0-10z' fill='#f00' transform='translate(0 20)'/>");
+        assert!(s.bounds(RED).is_some_and(|b| b.0 <= 11 && b.2 >= 78), "{:?}", s.bounds(RED));
+        let s = draw("<polygon points='1e1,1e1 9e1,1e1 9e1,5e1 1e1,5e1' fill='#00f'/>");
+        assert_eq!(s.bounds(BLUE), Some((10, 10, 80, 40)));
+        // An e that begins no exponent ends the number: here it is not a command, and the path stops before it.
+        let s = draw("<path d='M10,10 H90 V50 H10 Z e' fill='#f00'/>");
+        assert_eq!(s.bounds(RED), Some((10, 10, 80, 40)));
+    }
+
+    #[test]
+    fn pictures_are_drawn_inside_drawings() {
+        // SVG 2, 12.5: an image is fitted into its width and height as preserveAspectRatio says. Here a picture
+        // 20 by 10, red on its left half and blue on its right, in a place 100 square at (50, 50).
+        let picture = "data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' width='20' height='10'><rect width='10' height='10' fill='red'/><rect x='10' width='10' height='10' fill='blue'/></svg>";
+        let fitted = |how: &str| draw(&format!("<image href=\"{picture}\" x=50 y=50 width=100 height=100 {how}/>"));
+        // Whole and in the middle: 100 by 50, halfway down.
+        for how in ["", "preserveAspectRatio='xMidYMid meet'"] {
+            let s = fitted(how);
+            s.is(&[(52, 77, RED), (97, 122, RED), (103, 77, BLUE), (147, 122, BLUE), (100, 60, WHITE), (100, 140, WHITE), (40, 100, WHITE), (160, 100, WHITE)]);
+        }
+        // Stretched to fill.
+        fitted("preserveAspectRatio='none'").is(&[(52, 52, RED), (97, 147, RED), (103, 52, BLUE), (147, 147, BLUE), (100, 40, WHITE), (100, 160, WHITE)]);
+        // Filling its place, with what does not fit left out: here the red half and the blue are each cut to 50 wide.
+        fitted("preserveAspectRatio='xMidYMid slice'").is(&[(52, 52, RED), (97, 147, RED), (103, 52, BLUE), (147, 147, BLUE)]);
+        // A picture elsewhere is not fetched from inside a drawing, and one that is no picture draws nothing.
+        let s = draw("<image href='data:text/plain,nothing' width=100 height=100 /><rect x=150 y=150 width=10 height=10 fill='#0f0'/>");
+        assert_eq!(s.bounds(LIME), Some((150, 150, 10, 10)));
+        assert!(!s.inked(0, 0, 140, 140));
+    }
+
+    #[test]
+    fn parts_of_a_text_have_paint_of_their_own() {
+        let s = draw("<text x=10 y=100 font-size=40 fill='#00f'>HH<tspan fill='#f00'>HH</tspan>HH</text>");
+        let (red, blue) = (s.bounds(RED).expect("the part"), s.bounds(BLUE).expect("the rest"));
+        // The part in the middle is red, with blue on both sides of it, all on one line.
+        assert!(blue.0 < red.0 && red.0 + red.2 < blue.0 + blue.2 && red.1 == blue.1 && red.3 == blue.3, "{red:?} {blue:?}");
+        let third = blue.2 / 3;
+        assert!(red.2 > third - 12 && red.2 < third + 12, "{red:?} {blue:?}");
+        // A part that is not displayed takes no room.
+        let s = draw("<text x=10 y=100 font-size=40 fill='#00f'>HH<tspan fill='#f00' style='display:none'>HH</tspan>HH</text>");
+        assert_eq!(s.bounds(RED), None);
+        assert!(s.bounds(BLUE).unwrap().2 < blue.2 - third / 2);
+        // A see-through part is fainter than the rest.
+        let s = draw("<text x=10 y=100 font-size=40 fill='#00f'>HH<tspan opacity='.5'>HH</tspan></text>");
+        assert!((60..100).any(|y| (0..200).any(|x| { let p = s.px(x, y); p.2 == 255 && p.0 > 100 && p.0 < 150 && p.0 == p.1 })));
+    }
 }
