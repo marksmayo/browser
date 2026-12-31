@@ -271,6 +271,9 @@ impl Pen<'_> {
     }
 }
 
+/// No more requests than this are listed, as no more are remembered (`devtools::MOST_REQUESTS`).
+const MOST_REQUESTS: usize = 4000;
+
 impl App {
     /// How much of the window's height the tools of the tab on show take, in pixels.
     pub(super) fn dev_h(&self) -> f32 {
@@ -417,6 +420,13 @@ impl App {
                     (p.request, p.net_top, p.head_top) = (None, 0, 0);
                 }
                 p.requests.extend(more);
+                // A page that keeps asking is not to fill the memory while the tools are open: the oldest go.
+                if p.requests.len() > MOST_REQUESTS {
+                    let over = p.requests.len() - MOST_REQUESTS;
+                    p.requests.drain(..over);
+                    p.request = p.request.and_then(|at| at.checked_sub(over));
+                    p.net_top = p.net_top.saturating_sub(over);
+                }
             }
             Tell::Sources(list) => {
                 p.sources = list;
@@ -1467,5 +1477,25 @@ mod tests {
         assert!(app.menu.is_none() && app.tabs[0].dev.is_some());
         // With the menu gone they have the pointer again.
         assert!(app.dev_event(&moved(100.0, g.top + 40.0)));
+    }
+    #[test]
+    fn the_list_of_requests_does_not_grow_without_end() {
+        let mut app = window("<!DOCTYPE html><body><p>text</p>");
+        assert!(named(&mut app, NamedKey::F12));
+        app.dev_wait();
+        let request = |seq: u64| {
+            let r = crate::devtools::Request { seq, page: None, url: format!("https://example.com/poll?{seq}"), method: "GET".into(), status: 200, content_type: String::new(), size: 0, ms: 1.0, sent: Vec::new(), got: Vec::new(), error: None, cached: false };
+            std::sync::Arc::new(r)
+        };
+        // A page that asks for something every second, left open with its tools for a day.
+        app.dev_note(0, Tell::Requests { reset: true, more: (0..3000).map(request).collect() });
+        app.tabs[0].dev.as_mut().unwrap().request = Some(2990);
+        app.dev_note(0, Tell::Requests { reset: false, more: (3000..9000).map(request).collect() });
+        let p = panel(&app);
+        assert_eq!((p.requests.len(), p.requests[0].seq, p.requests.last().unwrap().seq), (4000, 5000, 8999));
+        assert_eq!(p.request, None, "the request in hand went with the oldest");
+        app.tabs[0].dev.as_mut().unwrap().request = Some(3999);
+        app.dev_note(0, Tell::Requests { reset: false, more: vec![request(9000)] });
+        assert_eq!(panel(&app).request, Some(3998), "the request in hand is still the same one");
     }
 }
