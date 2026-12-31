@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Write the badges at the top of README.md: build state, test scores, size and lines of code.
+"""Write the badges at the top of README.md: build state, the test scores of each engine (Gliss, which
+renders, and Brio, which runs JavaScript), size and lines of code.
 
 Lines of code leave out blank lines, comments and `vendor/` (other people's code). Scores and size
 come from results/*.json, so CI keeps them up to date. The section between the badge markers in
@@ -26,6 +27,8 @@ LANGUAGES = {
 
 
 OTHERS = ("chrome", "firefox", "edge", "safari", "opera")
+# The suites that measure the JavaScript engine alone; the rest measure the rendering engine, or both together.
+SCRIPT = ("jetstream", "octane", "kraken", "ares6")
 # Tests that count the milliseconds.
 LOWER = ("kraken", "ares6")
 SUITES = {
@@ -76,25 +79,24 @@ def main():
         f"[![CI]({REPO}/actions/workflows/ci.yml/badge.svg)]({REPO}/actions/workflows/ci.yml)",
         badge("license", "MIT", "blue", "LICENSE"),
         badge("platforms", "Windows | macOS | Linux", "555", f"{REPO}/actions/workflows/ci.yml"),
-        badge("engine", "Gliss, from scratch", "6a4be0", "ROADMAP.md"),
-        badge("JavaScript", "Brio, from scratch", "f2664f", "#brio-among-the-javascript-engines"),
         f"[![Last commit](https://img.shields.io/github/last-commit/marksmayo/browser)]({REPO}/commits/main)",
     ]
-    tests = []
+    gliss, script = [], []
     for key, name in (("acid1", "Acid1"), ("acid2", "Acid2")):
         score = conf.get(key, {}).get("ours")
         if score is not None:
             # The same line as the podium: what is left are differences in font smoothing.
             ok = score >= 95.0
-            tests.append(badge(name, "pass" if ok else "fail", "brightgreen" if ok else "red", "#podium"))
+            gliss.append(badge(name, "pass" if ok else "fail", "brightgreen" if ok else "red", "#podium"))
     for key, name, most in (("acid3", "Acid3", 100), ("html5test", "HTML5test", 555)):
         score = conf.get(key, {}).get("ours")
         if score is not None:
             share = score / most
-            tests.append(badge(name, f"{score}/{most}", grade(share), "#podium"))
+            gliss.append(badge(name, f"{score}/{most}", grade(share), "#podium"))
     # The rest have no full mark, so the colour says how close it is to the best of the other browsers.
     for key, name in SUITES.items():
         row = conf.get(key, {})
+        tests = script if key in SCRIPT else gliss
         score = row.get("ours")
         others = [row[b] for b in OTHERS if row.get(b)]
         if score is None or not others:
@@ -109,16 +111,16 @@ def main():
         brio, best = zoo["brio"], max(e["score"] for e in zoo["engines"])
         place = 1 + sum(e["score"] > brio["score"] for e in zoo["engines"])
         here = "#brio-among-the-javascript-engines"
-        tests.append(badge("JS engines zoo", f"#{place}, {brio['score']:,} (best: {best:,})", grade(brio["score"] / best), here))
+        script.append(badge("JS engines zoo", f"#{place}, {brio['score']:,} (best: {best:,})", grade(brio["score"] / best), here))
         for key, name in (("es5", "ES1 to ES5"), ("es6", "ES6"), ("later", "ES2016+")):
-            tests.append(badge(name, f"{int(brio[key] * 1000) / 10:g}%", grade(brio[key]), here))
+            script.append(badge(name, f"{int(brio[key] * 1000) / 10:g}%", grade(brio[key]), here))
     covered = load("coverage.json")
     if covered:
         share = covered["lines"]
-        tests.append(badge("coverage", f"{share:.0f}%", "brightgreen" if share >= 90 else "yellowgreen" if share >= 70 else "yellow" if share >= 40 else "orange", "#results"))
+        state.append(badge("coverage", f"{share:.0f}%", "brightgreen" if share >= 90 else "yellowgreen" if share >= 70 else "yellow" if share >= 40 else "orange", "#results"))
     sizes = [r["browsers"]["ours"]["install_bytes"] for r in map(load, ("bench-windows.json", "bench-linux.json", "bench-darwin.json")) if r.get("browsers", {}).get("ours")]
     if sizes:
-        tests.append(badge("install size", f"{sum(sizes) / len(sizes) / 1048576:.1f} MB", "informational", "#podium"))
+        state.append(badge("install size", f"{sum(sizes) / len(sizes) / 1048576:.1f} MB", "informational", "#podium"))
     count = lines_of_code()
     code = [badge("lines of code", f"{sum(count.values()):,}", "informational", REPO)]
     for ext, n in sorted(count.items(), key=lambda x: -x[1]):
@@ -129,7 +131,14 @@ def main():
     text = readme.read_text(encoding="utf-8")
     if START not in text or END not in text:
         sys.exit("README.md has no badge markers")
-    section = "\n\n".join("\n".join(row) for row in (state, tests, code) if row)
+    named = lambda title, what, colour, link, row: ["**" + title + "**, " + what + "<br>", badge(title, "from scratch", colour, link), *row]
+    rows = (
+        state,
+        named("Gliss", "the rendering engine", "6a4be0", "ROADMAP.md", gliss),
+        named("Brio", "the JavaScript engine", "f2664f", "#brio-among-the-javascript-engines", script),
+        code,
+    )
+    section = "\n\n".join("\n".join(row) for row in rows if row)
     text = text[: text.index(START)] + START + "\n" + section + "\n" + text[text.index(END):]
     readme.write_text(text, encoding="utf-8", newline="\n")
     print("badges:", ", ".join(f"{LANGUAGES[e][0]} {n:,}" for e, n in count.items()))

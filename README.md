@@ -4,10 +4,12 @@
 [![CI](https://github.com/marksmayo/browser/actions/workflows/ci.yml/badge.svg)](https://github.com/marksmayo/browser/actions/workflows/ci.yml)
 [![license: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 [![platforms: Windows | macOS | Linux](https://img.shields.io/badge/platforms-Windows%20%7C%20macOS%20%7C%20Linux-555)](https://github.com/marksmayo/browser/actions/workflows/ci.yml)
-[![engine: Gliss, from scratch](https://img.shields.io/badge/engine-Gliss%2C%20from%20scratch-6a4be0)](ROADMAP.md)
-[![JavaScript: Brio, from scratch](https://img.shields.io/badge/JavaScript-Brio%2C%20from%20scratch-f2664f)](#brio-among-the-javascript-engines)
 [![Last commit](https://img.shields.io/github/last-commit/marksmayo/browser)](https://github.com/marksmayo/browser/commits/main)
+[![coverage: 85%](https://img.shields.io/badge/coverage-85%25-yellowgreen)](#results)
+[![install size: 10.5 MB](https://img.shields.io/badge/install%20size-10.5%20MB-informational)](#podium)
 
+**Gliss**, the rendering engine<br>
+[![Gliss: from scratch](https://img.shields.io/badge/Gliss-from%20scratch-6a4be0)](ROADMAP.md)
 [![Acid1: pass](https://img.shields.io/badge/Acid1-pass-brightgreen)](#podium)
 [![Acid2: pass](https://img.shields.io/badge/Acid2-pass-brightgreen)](#podium)
 [![Acid3: 100/100](https://img.shields.io/badge/Acid3-100%2F100-brightgreen)](#podium)
@@ -21,8 +23,11 @@
 [![BrowserAudit: 311 (best: 400)](https://img.shields.io/badge/BrowserAudit-311%20%28best%3A%20400%29-yellowgreen)](#podium)
 [![badssl.com: does not finish yet](https://img.shields.io/badge/badssl.com-does%20not%20finish%20yet-lightgrey)](#podium)
 [![Speedometer 3.1: does not finish yet](https://img.shields.io/badge/Speedometer%203.1-does%20not%20finish%20yet-lightgrey)](#podium)
-[![JetStream 3: does not finish yet](https://img.shields.io/badge/JetStream%203-does%20not%20finish%20yet-lightgrey)](#podium)
 [![MotionMark 1.3.2: does not finish yet](https://img.shields.io/badge/MotionMark%201.3.2-does%20not%20finish%20yet-lightgrey)](#podium)
+
+**Brio**, the JavaScript engine<br>
+[![Brio: from scratch](https://img.shields.io/badge/Brio-from%20scratch-f2664f)](#brio-among-the-javascript-engines)
+[![JetStream 3: does not finish yet](https://img.shields.io/badge/JetStream%203-does%20not%20finish%20yet-lightgrey)](#podium)
 [![Octane 2.0: 3,353 (best: 48,981)](https://img.shields.io/badge/Octane%202.0-3%2C353%20%28best%3A%2048%2C981%29-orange)](#podium)
 [![Kraken 1.1: does not finish yet](https://img.shields.io/badge/Kraken%201.1-does%20not%20finish%20yet-lightgrey)](#podium)
 [![ARES-6: 74.06 ms (best: 10.29 ms)](https://img.shields.io/badge/ARES--6-74.06%20ms%20%28best%3A%2010.29%20ms%29-orange)](#podium)
@@ -30,13 +35,11 @@
 [![ES1 to ES5: 100%](https://img.shields.io/badge/ES1%20to%20ES5-100%25-brightgreen)](#brio-among-the-javascript-engines)
 [![ES6: 98.1%](https://img.shields.io/badge/ES6-98.1%25-yellowgreen)](#brio-among-the-javascript-engines)
 [![ES2016+: 100%](https://img.shields.io/badge/ES2016%2B-100%25-brightgreen)](#brio-among-the-javascript-engines)
-[![coverage: 85%](https://img.shields.io/badge/coverage-85%25-yellowgreen)](#results)
-[![install size: 10.5 MB](https://img.shields.io/badge/install%20size-10.5%20MB-informational)](#podium)
 
-[![lines of code: 77,319](https://img.shields.io/badge/lines%20of%20code-77%2C319-informational)](https://github.com/marksmayo/browser)
-[![Rust: 67,566](https://img.shields.io/badge/Rust-67%2C566-dea584?logo=rust&logoColor=white)](https://github.com/marksmayo/browser/search?l=Rust)
-[![JavaScript: 7,379](https://img.shields.io/badge/JavaScript-7%2C379-f1e05a?logo=javascript&logoColor=white)](https://github.com/marksmayo/browser/search?l=JavaScript)
-[![Python: 2,063](https://img.shields.io/badge/Python-2%2C063-3572a5?logo=python&logoColor=white)](https://github.com/marksmayo/browser/search?l=Python)
+[![lines of code: 77,735](https://img.shields.io/badge/lines%20of%20code-77%2C735-informational)](https://github.com/marksmayo/browser)
+[![Rust: 67,932](https://img.shields.io/badge/Rust-67%2C932-dea584?logo=rust&logoColor=white)](https://github.com/marksmayo/browser/search?l=Rust)
+[![JavaScript: 7,421](https://img.shields.io/badge/JavaScript-7%2C421-f1e05a?logo=javascript&logoColor=white)](https://github.com/marksmayo/browser/search?l=JavaScript)
+[![Python: 2,071](https://img.shields.io/badge/Python-2%2C071-3572a5?logo=python&logoColor=white)](https://github.com/marksmayo/browser/search?l=Python)
 [![YAML: 308](https://img.shields.io/badge/YAML-308-cb171e?logo=yaml&logoColor=white)](https://github.com/marksmayo/browser/search?l=YAML)
 [![CSS: 3](https://img.shields.io/badge/CSS-3-663399?logo=css&logoColor=white)](https://github.com/marksmayo/browser/search?l=CSS)
 <!-- badges:end -->
