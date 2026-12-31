@@ -51,7 +51,7 @@ pub type Place = ([u8; 4], u32);
 
 /// The sorts of shapes that a font numbers and `@font-feature-values` names, in the order they are
 /// told of an element, how many of them can be asked for at once, and how many numbers a name can have.
-const NAMED: [(&str, usize, usize); 6] = [("stylistic", 1, 1), ("styleset", 99, 99), ("character-variant", 99, 2), ("swash", 1, 1), ("ornaments", 1, 1), ("annotation", 1, 1)];
+const NAMED: [(&str, usize, usize); 6] = [("stylistic", 1, 1), ("swash", 1, 1), ("ornaments", 1, 1), ("annotation", 1, 1), ("styleset", 99, 99), ("character-variant", 99, 2)];
 
 /// Names for shapes: which of `NAMED` they are of, and the names.
 pub type Names = Rc<[(u8, Rc<[Rc<str>]>)]>;
@@ -253,8 +253,12 @@ fn named(t: &Tok, names: &mut Vec<(u8, Rc<[Rc<str>]>)>) -> Option<()> {
 }
 
 pub fn alternates_written(bits: u16, names: &Names) -> String {
-    let words = (bits != 0 || names.is_empty()).then(|| written(ALTERNATES, bits));
-    words.into_iter().chain(names.iter().map(|(k, l)| format!("{}({})", NAMED[*k as usize].0, l.join(", ")))).collect::<Vec<_>>().join(" ")
+    let mut out: Vec<String> = names.iter().map(|(k, l)| format!("{}({})", NAMED[*k as usize].0, l.join(", "))).collect();
+    if bits != 0 || names.is_empty() {
+        // The words come after `stylistic()` and before the rest.
+        out.insert(names.iter().take_while(|n| n.0 == 0).count(), written(ALTERNATES, bits));
+    }
+    out.join(" ")
 }
 
 /// `font-synthesis`: what may be made up, as the words of its three longhands.

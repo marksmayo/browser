@@ -665,7 +665,7 @@ fn a_page_chooses_the_colours_of_a_font() {
     let url = format!("data:font/ttf;base64,{}", crate::socket::base64(&data));
     let html = format!("<style>@font-face {{ font-family: c; src: url({url}) }} @font-palette-values --blue {{ font-family: c; override-colors: 0 #00f }} @font-palette-values --other {{ font-family: d; override-colors: 0 #0f0 }}
         body {{ margin: 0; font: 100px/100px c }} div {{ height: 100px }}</style><div>x</div><div style='font-palette: --blue'>x</div><div style='font-palette: --other'>x</div>");
-    shot(&html).is(&[(50, 50, crate::css::Color::rgb(255, 0, 0)), (50, 150, crate::css::Color::rgb(0, 0, 255)), (50, 250, crate::css::Color::rgb(255, 0, 0))]);
+    shot(&html).is(&[(50, 50, (255, 0, 0)), (50, 150, (0, 0, 255)), (50, 250, (255, 0, 0))]);
 }
 
 /// The glyphs of a font can be drawings.
@@ -677,7 +677,7 @@ fn a_glyph_can_be_a_drawing() {
     let svg = w().h(&[0]).l(&[10, 0]).h(&[1, 1, 1]).l(&[14, doc.len() as u32]).b(doc).0;
     let url = format!("data:font/ttf;base64,{}", crate::socket::base64(&font(&['x'], 0, |_| 1000, &[(b"SVG ", svg)])));
     let html = format!("<style>@font-face {{ font-family: c; src: url({url}) }} body {{ margin: 0; color: #0f0; font: 100px/100px c }}</style><div>x</div>");
-    shot(&html).is(&[(15, 30, crate::css::Color::rgb(0, 0, 255)), (50, 55, crate::css::Color::rgb(0, 255, 0)), (5, 50, crate::css::Color::WHITE)]);
+    shot(&html).is(&[(15, 30, (0, 0, 255)), (50, 55, (0, 255, 0)), (5, 50, WHITE)]);
 }
 
 /// The names that `font-variant-alternates` uses are said for each family.
@@ -1628,7 +1628,7 @@ fn computed_styles_tell_all() {
         ("c", "grid-column", "1 / span 2"),
         ("c", "grid-area", "auto / 1 / auto / span 2"),
         ("c", "flex", "1 0 auto"),
-        ("c", "font", "italic 700 16px / 32px arial, \"segoe ui\""),
+        ("c", "font", "italic 700 16px / 32px Arial, \"Segoe UI\""),
         ("d", "background-image", "linear-gradient(to right, rgb(255, 0, 0) 10%, rgb(0, 0, 255)), url(\"http://site.example/dir/x.png\")"),
         ("d", "background-size", "auto, cover"),
         ("d", "filter", "blur(2px) opacity(0.5)"),

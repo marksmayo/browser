@@ -205,9 +205,9 @@ Chrome (`src/breaks.rs`): `word-break`, `overflow-wrap`, `<wbr>`, soft hyphens, 
 
 | # | Task | Size |
 |---|---|:---:|
-| 3.68 | Fonts: `font-palette`, SVG glyphs, `@font-feature-values`, `font-synthesis`, all families installed on Windows by name, a face named like a generic family | M |
+| 3.68 | Fonts, what is left: `palette-mix()`, the number `font-size-adjust: from-font` comes to as a computed value, `ex` and `ch` by the font's own measures, changing a `FontFace` that a style sheet made | S |
 | 3.69 | `opacity` and `background-clip: text` on inline boxes; `document.write` before `<body>` | S |
-| 3.70 | Emoji and features of fonts checked on a Mac and on Linux with their own fonts | S |
+| 3.70 | Emoji, features and names of installed fonts checked on a Mac and on Linux with their own fonts | S |
 | 3.41 | Shaping for complex scripts | XL |
 | 3.42 | Bidirectional text, and logical properties that follow `direction` (blocks, lines and items do) | L |
 | 3.43 | Hyphenation; justification quality | M |

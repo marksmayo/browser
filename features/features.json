@@ -164,13 +164,13 @@
     {
       "category": "CSS",
       "event": "Web fonts (@font-face)",
-      "ours": "silver",
+      "ours": "gold",
       "chrome": "gold",
       "firefox": "gold",
       "edge": "gold",
       "safari": "gold",
       "opera": "gold",
-      "note": "Swish: TrueType, OpenType, WOFF and WOFF2, variable weights, unicode-range, colour fonts, font-feature-settings, font-display; no font-palette"
+      "note": "Swish: TrueType, OpenType, WOFF and WOFF2; all axes of variable fonts, matching by width, slant and weight, unicode-range, size-adjust and the metric overrides, font-size-adjust, colour fonts with font-palette, SVG glyphs, font-feature-settings, font-display, local() and installed fonts by any name, document.fonts and FontFace; no palette-mix()"
     },
     {
       "category": "CSS",

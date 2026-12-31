@@ -80,7 +80,7 @@ pub struct FontRule {
     pub size: f32,
     pub over: [Option<f32>; 3],
     /// The descriptors that `FontFace` tells, as they were given, in the order of `TOLD`.
-    said: [Option<Rc<str>>; TOLD.len()],
+    pub(crate) said: [Option<Rc<str>>; TOLD.len()],
 }
 
 /// The descriptors that scripts can ask for, and what those are that the rule does not have.

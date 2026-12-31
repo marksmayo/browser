@@ -731,13 +731,16 @@ impl Fonts {
             return r.clone();
         }
         let mut found = None;
-        // Between two weights the heavier is taken for what is heavier than medium.
-        if let Some((_, files)) = KNOWN.iter().find(|(n, _)| *n == family) {
+        // What is heavier than medium is bold. For other widths all there is of a family is looked at.
+        if let Some((_, files)) = KNOWN.iter().find(|(n, _)| *n == family && st.look.wider == 0) {
             let f = files[((st.weight > 500) as usize) | (((lean >= crate::look::ITALIC) as usize) << 1)];
             found = self.load_path(font_dir().join(f), 0).map(|f| (f, Rc::from([])));
         }
         if found.is_none() {
-            if let Some((e, fixed)) = crate::installed::find(installed(), family, (st.look.width(), lean, st.weight as f32)) {
+            let want = (st.look.width(), lean, st.weight as f32);
+            // Its plain face may be meant by a name that says so.
+            let near = crate::installed::find(installed(), family, want).or_else(|| crate::installed::find(installed(), family.strip_suffix(" regular")?, want));
+            if let Some((e, fixed)) = near {
                 found = self.load_path(e.path.clone(), e.index).map(|f| (f, fixed.iter().map(|p| (p.0, p.1.to_bits())).collect()));
             }
         }
@@ -756,7 +759,8 @@ impl Fonts {
                 }
             }
         }
-        let e = installed().iter().find(|e| e.own.iter().any(|n| n == name))?;
+        let all = installed();
+        let e = all.iter().find(|e| e.own.iter().any(|n| n == name)).or_else(|| all.iter().find(|e| e.parts.iter().any(|p| p.0 == name)))?;
         self.load_path(e.path.clone(), e.index)
     }
 
@@ -2168,8 +2172,8 @@ pub(crate) mod tests {
     fn text_is_measured_letter_by_letter() {
         let mut fonts = Fonts::new();
         // Without what pairs of letters do.
-        let apart = Rc::new(Look { sets: [1, 0, 0, 0, 0, 0, 0, 2], ..Look::default() });
-        let serif = fonts.resolve_as(&names(&["serif"]), 400, false, &apart, false);
+        let apart = Rc::new(Look { sets: [1, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 0], ..Look::default() });
+        let serif = fonts.resolve_as(&names(&["serif"]), 400, false, &apart, false, 16.0);
         let (a, b) = (fonts.advance(serif, 10.0, 'a'), fonts.advance(serif, 10.0, 'W'));
         assert!(a > 2.0 && b > a && b < 12.0, "{a} {b}");
         assert!((fonts.measure(serif, 10.0, "aWa") - (a + b + a)).abs() < 1e-4);
@@ -2194,11 +2198,14 @@ pub(crate) mod tests {
         assert_eq!(fonts.stacks[fallen].primary, fonts.stacks[mono].primary);
         let lost = fonts.resolve(&names(&["no such family at all"]), 400, false);
         assert_eq!(fonts.stacks[lost].primary, fonts.stacks[serif].primary);
-        // System families come in few weights: nearby ones are one and the same.
-        let plain = fonts.resolve(&names(&["serif"]), 400, false);
-        assert_eq!(fonts.resolve(&names(&["serif"]), 450, false), plain);
-        assert_ne!(fonts.resolve(&names(&["serif"]), 700, false), plain);
-        assert_eq!(fonts.resolve(&names(&["serif"]), 700, false), fonts.resolve(&names(&["serif"]), 760, false));
+        // A system family of few weights has the same face for nearby ones.
+        let mut face = |weight: u16| {
+            let s = fonts.resolve(&names(&["serif"]), weight, false);
+            fonts.stacks[s].primary
+        };
+        assert_eq!(face(450), face(400));
+        assert_ne!(face(700), face(400));
+        assert_eq!(face(760), face(700));
     }
 
     #[test]
@@ -2206,7 +2213,7 @@ pub(crate) mod tests {
         let mut fonts = Fonts::new();
         for family in ["serif", "sans-serif", "monospace"] {
             for css in ["normal", "none"] {
-                let s = fonts.resolve_as(&names(&[family]), 400, false, &look(css), false);
+                let s = fonts.resolve_as(&names(&[family]), 400, false, &look(css), false, 16.0);
                 for word in ["AVAWATo.", "Typography,", "office", "x", "To AV fit", "r\u{E9}sum\u{E9}", ""] {
                     let long = fonts.measure(s, 16.0, word);
                     for _ in 0..2 {
@@ -2236,7 +2243,7 @@ pub(crate) mod tests {
         } else {
             let v: Vec<_> = toks.iter().filter(|t| !matches!(t, crate::css::Tok::Ws)).collect();
             match crate::look::variant(&v) {
-                Some(sets) => l.sets[..7].copy_from_slice(&sets),
+                Some((sets, _)) => l.sets[..7].copy_from_slice(&sets),
                 None => l.sets[7] = crate::look::words(7, &v).expect("a word of font-kerning"),
             }
         }
@@ -2256,8 +2263,8 @@ pub(crate) mod tests {
         assert_eq!(fonts.shape(s, 10.0, "AVA", (0.0, 0.0), 0.0, 1.0, &mut out, &mut Vec::new()), 17.0);
         assert_eq!(out[1].0.iter().map(|p| p.0).fold(f32::MAX, f32::min), 5.5);
         for css in ["none", "'kern' 0"] {
-            let l = if css == "none" { Rc::new(Look { sets: [0, 0, 0, 0, 0, 0, 0, 2], ..Look::default() }) } else { look(css) };
-            let off = fonts.resolve_as(&names(&["made"]), 400, false, &l, false);
+            let l = if css == "none" { Rc::new(Look { sets: [0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 0], ..Look::default() }) } else { look(css) };
+            let off = fonts.resolve_as(&names(&["made"]), 400, false, &l, false, 16.0);
             assert_eq!(fonts.measure(off, 10.0, "AVA"), 18.0, "{css}");
         }
     }
@@ -2272,21 +2279,21 @@ pub(crate) mod tests {
         fonts.steps(s, "xfi fix", &mut steps);
         assert_eq!(steps.iter().map(|s| (s.gid, s.chars)).collect::<Vec<_>>(), [(3, 1), (6, 2), (5, 1), (6, 2), (3, 1)]);
         assert_eq!(fonts.widths(s, 10.0, 0.0, "xfi"), [6.0, 4.5, 4.5], "a caret can stand in the middle");
-        let apart = fonts.resolve_as(&list, 400, false, &Rc::default(), true);
+        let apart = fonts.resolve_as(&list, 400, false, &Rc::default(), true, 16.0);
         assert_eq!(fonts.width(apart, 10.0, 1.0, "fi"), 14.0);
         for css in ["none", "no-common-ligatures", "'liga' off"] {
-            let off = fonts.resolve_as(&list, 400, false, &look(css), false);
+            let off = fonts.resolve_as(&list, 400, false, &look(css), false, 16.0);
             assert_eq!(fonts.measure(off, 10.0, "fi"), 12.0, "{css}");
         }
         for css in ["oldstyle-nums", "'onum'"] {
-            let on = fonts.resolve_as(&list, 400, false, &look(css), false);
+            let on = fonts.resolve_as(&list, 400, false, &look(css), false, 16.0);
             fonts.steps(on, "1x", &mut steps);
             assert_eq!(steps[0].gid, 7, "{css}");
         }
         fonts.steps(s, "1x", &mut steps);
         assert_eq!(steps[0].gid, 4);
         // The rule that brings a font may say it too.
-        let data = fonts.web_data["u:made"].clone();
+        let data = fonts.web_data["u:made"].as_deref().cloned();
         let mut fonts = Fonts::new();
         fonts.set_web(vec![FontRule { features: Rc::from([(*b"liga", 0), (*b"onum", 1)]), ..rule("own", (400, 400), false, &[], "u") }]);
         fonts.remember("u".into(), data);
@@ -2302,12 +2309,12 @@ pub(crate) mod tests {
         let list = names(&["made"]);
         let caps = look("small-caps");
         let mut fonts = with(font(&['a', 'A', ' '], 1, |g| if g == 4 { 500 } else { 1000 }, &[(b"GSUB", layout(&[(b"smcp", 1, single(1, 4))]))]));
-        let s = fonts.resolve_as(&list, 400, false, &caps, false);
+        let s = fonts.resolve_as(&list, 400, false, &caps, false, 16.0);
         assert_eq!(fonts.measure(s, 10.0, "Aa"), 15.0);
         let mut fonts = with(font(&['a', 'A', ' '], 0, |g| if g == 1 { 400 } else { 1000 }, &[]));
-        let s = fonts.resolve_as(&list, 400, false, &caps, false);
+        let s = fonts.resolve_as(&list, 400, false, &caps, false, 16.0);
         assert_eq!(fonts.measure(s, 10.0, "Aa"), 17.0);
-        let all = fonts.resolve_as(&list, 400, false, &look("all-small-caps"), false);
+        let all = fonts.resolve_as(&list, 400, false, &look("all-small-caps"), false, 16.0);
         assert_eq!(fonts.measure(all, 10.0, "Aa"), 14.0);
         let mut steps = Vec::new();
         fonts.steps(s, "Aa", &mut steps);
@@ -2315,7 +2322,7 @@ pub(crate) mod tests {
         assert_eq!((high(&mut fonts, &steps[0]), high(&mut fonts, &steps[1])), (70, 49));
         // Characters of private use are of any script.
         let mut fonts = with(font(&['\u{E001}', ' '], 1, |g| if g == 3 { 500 } else { 1000 }, &[(b"GSUB", layout(&[(b"smcp", 1, single(1, 3))]))]));
-        let s = fonts.resolve_as(&list, 400, false, &caps, false);
+        let s = fonts.resolve_as(&list, 400, false, &caps, false, 16.0);
         assert_eq!(fonts.measure(s, 10.0, "\u{E001}"), 5.0);
     }
 
@@ -2352,7 +2359,7 @@ pub(crate) mod tests {
         fonts.provide(1, Some("c".into()));
         // How wide it is tells which font it is from. The colour font has only the sign in colour.
         let mut of = |families: [&str; 2], css: &str, c: char| {
-            let s = fonts.resolve_as(&names(&families), 400, false, &look(css), false);
+            let s = fonts.resolve_as(&names(&families), 400, false, &look(css), false, 16.0);
             fonts.measure(s, 1.0, &c.to_string())
         };
         for (css, first) in [("normal", 0.5), ("text", 1.0), ("emoji", 0.5), ("unicode", 1.0)] {
