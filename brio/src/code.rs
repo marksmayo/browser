@@ -137,6 +137,8 @@ pub struct Body {
     pub nregs: u32,
     /// All arguments are kept, for `arguments` or a rest parameter.
     pub keeps_args: bool,
+    /// Calls of it can start the quick way: no `arguments` to keep, and not an async function.
+    pub quick: bool,
     /// Sloppy code that uses `this`: whatever it is called with is made an object first.
     pub coerce_this: bool,
     /// The slots of parameters that `arguments` shares.

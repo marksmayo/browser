@@ -1052,13 +1052,25 @@ impl Vm {
                 macro_rules! ret {
                     ($v:expr) => {{
                         let v = $v;
-                        // The usual case: back to another JavaScript function.
-                        let f = unsafe { &*fp };
-                        if f.flags == 0 && !unsafe { &*f.code }.is_async {
-                            let to = f.ret;
-                            self.drop_frame();
-                            load!();
-                            r!(to) = v;
+                        // The usual case: back to the JavaScript function that called, whose frame is
+                        // the one before. Frames that Rust code or `new` made, and those of async
+                        // functions, have flags.
+                        if unsafe { (*fp).flags } == 0 {
+                            unsafe {
+                                let to = (*fp).ret;
+                                self.frames.set_len(self.frames.len() - 1);
+                                if (*fp).args.is_some() {
+                                    (*fp).args = None;
+                                }
+                                fp = fp.sub(1);
+                                regs = (*fp).regs;
+                                ip = (*fp).ip;
+                                body = &*(*fp).body;
+                                sites = (*body.sites.get()).as_mut_ptr();
+                                self.realm = (*fp).realm;
+                                self.top = regs.add(body.nregs as usize);
+                                *regs.add(to as usize) = v;
+                            }
                             continue;
                         }
                         unsafe { (*fp).ip = ip };
@@ -1530,8 +1542,21 @@ impl Vm {
                             let f = r!(b);
                             if f.is_obj() {
                                 let o = f.as_obj();
-                                if matches!(o.data, Data::Func(_)) {
-                                    t!(self.push_frame(regs.add(b as usize), n as usize, UNDEFINED, d, 0));
+                                if let Data::Func(c) = unsafe { &(*o.0).data } {
+                                    let at = unsafe { regs.add(b as usize) };
+                                    unsafe { (*fp).ip = ip };
+                                    if let Some(quick) = unsafe { self.quick_frame(o, c, at, n as usize, d) } {
+                                        // Its frame lies after this one, which was the last.
+                                        unsafe {
+                                            fp = fp.add(1);
+                                            regs = at.add(1);
+                                            body = quick;
+                                            ip = body.ops.as_ptr();
+                                            sites = (*body.sites.get()).as_mut_ptr();
+                                        }
+                                        continue;
+                                    }
+                                    t!(self.push_frame(at, n as usize, UNDEFINED, d, 0));
                                     load!();
                                     continue;
                                 }

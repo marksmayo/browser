@@ -135,6 +135,7 @@ fn run(core: &mut Core, code: &Code, plain: bool) -> Option<Body> {
         places: c.places,
         nregs: c.max as u32 + 2,
         keeps_args: c.keeps_args,
+        quick: !c.keeps_args && !code.is_async,
         coerce_this: c.coerce_this,
         mapped: c.mapped,
         templates: c.templates,
