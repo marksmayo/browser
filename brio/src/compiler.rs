@@ -44,6 +44,16 @@ enum Exit {
     Return,
 }
 
+/// What a place that remembers about a property or a variable is used for.
+#[derive(Clone, Copy)]
+enum How {
+    Get,
+    Set,
+    Define,
+    Name,
+    SetName,
+}
+
 pub struct Compiler<'a> {
     core: &'a mut Core,
     program: Rc<Program>,
@@ -54,7 +64,7 @@ pub struct Compiler<'a> {
     const_map: QuickMap<u64, u32>,
     sites: Vec<Site>,
     /// In a function with very many property accesses, the place the later ones of a name share.
-    shared_sites: QuickMap<u32, u16>,
+    shared_sites: QuickMap<u64, u16>,
     funcs: Vec<Rc<Code>>,
     handlers: Vec<Handler>,
     places: Vec<(u32, Pos)>,
@@ -242,15 +252,18 @@ impl<'a> Compiler<'a> {
         let c = self.key_const(k);
         self.emit(Op::Const(d, c));
     }
-    fn site(&mut self, k: Key) -> u16 {
+    fn site(&mut self, k: Key, how: How) -> u16 {
         // A function has room for 65535 places. Past half of them (code a compiler wrote, as a rule),
-        // the accesses of one name share a place: they just remember less well.
+        // the accesses of one name share a place: they just remember less well. Only accesses of one
+        // kind share: what a read remembers (where a property is) is not what a write may go by
+        // (that it may be written there), nor what holds of a property what holds of a variable.
         if self.sites.len() >= u16::MAX as usize / 2 {
-            if let Some(&i) = self.shared_sites.get(&k.0) {
+            let shared = (k.0 as u64) << 8 | how as u64;
+            if let Some(&i) = self.shared_sites.get(&shared) {
                 return i;
             }
             assert!(self.sites.len() < u16::MAX as usize, "function uses too many properties");
-            self.shared_sites.insert(k.0, self.sites.len() as u16);
+            self.shared_sites.insert(shared, self.sites.len() as u16);
         }
         self.sites.push(Site::new(k));
         self.sites.len() as u16 - 1
@@ -369,7 +382,7 @@ impl<'a> Compiler<'a> {
             }
             Loc::Global => {
                 let d = self.to(d);
-                let s = self.site(name);
+                let s = self.site(name, How::Name);
                 self.emit(Op::GetGlobal(d, s));
                 d
             }
@@ -428,7 +441,7 @@ impl<'a> Compiler<'a> {
         }
         let d = if asks.is_empty() { d } else { Some(self.to(d)) };
         let ends = self.ask(&asks, name, |c, o, _| {
-            let s = c.site(name);
+            let s = c.site(name, How::Get);
             c.place(pos);
             c.emit(Op::GetProp(d.unwrap(), o, s));
         });
@@ -439,7 +452,7 @@ impl<'a> Compiler<'a> {
             r
         } else if soft && matches!(v.loc, Loc::Global) {
             let d = self.to(d);
-            let s = self.site(name);
+            let s = self.site(name, How::Name);
             self.emit(Op::GetGlobalSoft(d, s));
             d
         } else {
@@ -457,7 +470,7 @@ impl<'a> Compiler<'a> {
             let keep = self.next;
             let o = self.load(loc, a::WITH_OBJ, false, None);
             let t = self.reg();
-            let k = self.site(name);
+            let k = self.site(name, How::Name);
             self.emit(Op::HasName(t, o, k));
             let no = self.emit(Op::JF(t, 0));
             then(self, o, with);
@@ -482,7 +495,7 @@ impl<'a> Compiler<'a> {
                 self.emit(Op::SetUp(h, i, r));
             }
             Loc::Global => {
-                let s = self.site(name);
+                let s = self.site(name, How::SetName);
                 self.emit(Op::SetGlobal(r, s));
             }
         }
@@ -493,7 +506,7 @@ impl<'a> Compiler<'a> {
         let (v, asks) = self.find(name);
         let strict = self.func.strict;
         let ends = self.ask(&asks, name, |c, o, _| {
-            let s = c.site(name);
+            let s = c.site(name, How::Set);
             c.emit(Op::SetProp(o, r, s));
         });
         self.place(pos);
@@ -537,7 +550,7 @@ impl<'a> Compiler<'a> {
         if matches!(v.loc, Loc::Global) && !asks.is_empty() {
             // A variable that an eval declares in the function around it.
             let ends = self.ask(&asks, name, |c, o, _| {
-                let s = c.site(name);
+                let s = c.site(name, How::Set);
                 c.emit(Op::SetProp(o, r, s));
             });
             self.store(v.loc, name, r);
@@ -1222,7 +1235,7 @@ impl<'a> Compiler<'a> {
                 match key {
                     PropKey::Name(n) => {
                         let v = self.field_value(value.as_ref(), Some(*n));
-                        let s = self.site(*n);
+                        let s = self.site(*n, How::Define);
                         self.emit(Op::DefProp(this, v, s));
                     }
                     PropKey::Private(n) => {
@@ -1707,7 +1720,7 @@ impl<'a> Compiler<'a> {
             self.load_key(k, r);
             self.emit(Op::GetElem(d, o, r));
         } else {
-            let s = self.site(k);
+            let s = self.site(k, How::Get);
             self.emit(if k == a::LENGTH { Op::GetLen(d, o, s) } else { Op::GetProp(d, o, s) });
         }
     }
@@ -2152,7 +2165,7 @@ impl<'a> Compiler<'a> {
                 let r = self.expr(o, None);
                 self.optional(*optional, r);
                 self.place(*pos);
-                let s = self.site(*k);
+                let s = self.site(*k, How::Get);
                 self.emit(Op::GetMethod(base, r, s));
             }
             Expr::Index(o, i, optional, pos) => {
@@ -2189,7 +2202,7 @@ impl<'a> Compiler<'a> {
                 if asks.iter().any(|a| a.1) {
                     // Functions found in the object of a `with` are its methods.
                     let ends = self.ask(&asks, *n, |c, o, with| {
-                        let s = c.site(*n);
+                        let s = c.site(*n, How::Get);
                         if with {
                             c.emit(Op::GetMethod(base, o, s));
                         } else {
@@ -2480,7 +2493,7 @@ impl<'a> Compiler<'a> {
         match *t {
             Target::Prop(o, k, pos) => {
                 self.place(pos);
-                let s = self.site(k);
+                let s = self.site(k, How::Set);
                 self.emit(Op::SetProp(o, r, s));
             }
             Target::Elem(o, i, pos) => {
@@ -2532,7 +2545,7 @@ impl<'a> Compiler<'a> {
                         if p.kind == PropKind::Method {
                             self.emit(Op::SetHome(r, t));
                         }
-                        let s = self.site(*k);
+                        let s = self.site(*k, How::Define);
                         self.emit(Op::DefProp(t, r, s));
                     }
                 }

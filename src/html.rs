@@ -217,11 +217,9 @@ impl<'a> Parser<'a> {
                     ("", body_start + 2)
                 } else {
                     // "--!>" ends a comment as "-->" does.
-                    match (find(self.s, body_start, b"-->"), find(self.s, body_start, b"--!>")) {
-                        (Some(e), Some(bang)) if bang < e => (&self.src[body_start..bang], bang + 4),
-                        (Some(e), _) => (&self.src[body_start..e], e + 3),
-                        (None, Some(bang)) => (&self.src[body_start..bang], bang + 4),
-                        (None, None) => (&self.src[body_start..], n),
+                    match comment_end(self.s, body_start) {
+                        Some((e, after)) => (&self.src[body_start..e], after),
+                        None => (&self.src[body_start..], n),
                     }
                 };
                 self.comment(text);
@@ -1096,6 +1094,21 @@ fn find(hay: &[u8], from: usize, needle: &[u8]) -> Option<usize> {
     hay[from..].windows(needle.len()).position(|w| w == needle).map(|p| p + from)
 }
 
+/// Where the comment whose text begins at `from` ends, and where the markup goes on after it: at the
+/// first "-->" or "--!>". Found in one pass: looking for each ending by itself had every comment of a
+/// page that never writes "--!>" search the whole rest of the page for it.
+fn comment_end(hay: &[u8], from: usize) -> Option<(usize, usize)> {
+    let mut at = from;
+    loop {
+        let dashes = find(hay, at, b"--")?;
+        match &hay[dashes + 2..] {
+            [b'>', ..] => return Some((dashes, dashes + 3)),
+            [b'!', b'>', ..] => return Some((dashes, dashes + 4)),
+            _ => at = dashes + 1,
+        }
+    }
+}
+
 /// Decode character references in a text or attribute value.
 pub fn decode_text(s: &str, in_attr: bool) -> String {
     if !s.contains('&') {
@@ -1466,5 +1479,19 @@ mod tests {
         assert!(quirks("<!DOCTYPE>"));
         // A document type after the page has begun says nothing.
         assert!(quirks("<p>early</p><!DOCTYPE html>"));
+    }
+    #[test]
+    fn a_page_of_many_comments_is_read_in_one_pass() {
+        // Both endings, whichever comes first, and a comment that never ends.
+        assert_eq!(inner("a<!-- b --!>c<!-- d -->e<!-- f --!> g -->h"), "a<!-- b -->c<!-- d -->e<!-- f --> g --&gt;h");
+        assert_eq!(inner("a<!-- b -- c --- d ---->e<!--f--"), "a<!-- b -- c --- d ---->e<!--f---->");
+        assert_eq!(comment_end(b"x-- --!>-->", 0), Some((4, 8)));
+        assert_eq!(comment_end(b"x--!", 0), None);
+        // Thirty thousand comments took well over a minute when each looked through the rest of the page.
+        let page: String = (0..30000).map(|i| format!("<!-- c{i} --><p>paragraph number {i} with some text in it to make the page a realistic size</p>\n")).collect();
+        let began = std::time::Instant::now();
+        let dom = parse(&page);
+        assert!(dom.nodes.len() > 90000);
+        assert!(began.elapsed().as_secs() < 20, "reading the comments took {:?}", began.elapsed());
     }
 }

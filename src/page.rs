@@ -122,37 +122,40 @@ pub fn decode_image(bytes: &[u8]) -> Option<Image> {
         let mut options = gif::DecodeOptions::new();
         options.set_color_output(gif::ColorOutput::RGBA);
         let mut decoder = options.read_info(std::io::Cursor::new(bytes)).ok()?;
-        let (w, h) = (decoder.width() as u32, decoder.height() as u32);
-        if w == 0 || h == 0 {
+        // The canvas may be as much as 65,535 each way, whatever the frames are: sizes are reckoned
+        // where they cannot overflow, and a canvas that would not fit in the room for frames is not drawn.
+        const ROOM: usize = 256 << 20;
+        let (w, h) = (decoder.width() as usize, decoder.height() as usize);
+        if w == 0 || h == 0 || w * h * 4 > ROOM {
             return None;
         }
         // Each frame is drawn over what the one before left, and may cover only part of the canvas.
-        let mut rgba = vec![0u8; (w * h * 4) as usize];
+        let mut rgba = vec![0u8; w * h * 4];
         let mut frames: Vec<(f64, Image)> = Vec::new();
         let mut end = 0.0;
         // No more frames are kept than fit in this many bytes.
-        let room = (256usize << 20) / rgba.len();
+        let room = ROOM / rgba.len();
         while let Ok(Some(frame)) = decoder.read_next_frame() {
-            let (fw, fh, left, top) = (frame.width as u32, frame.height as u32, frame.left as u32, frame.top as u32);
+            let (fw, fh, left, top) = (frame.width as usize, frame.height as usize, frame.left as usize, frame.top as usize);
             let before = matches!(frame.dispose, gif::DisposalMethod::Previous).then(|| rgba.clone());
             let (cols, rows) = (fw.min(w.saturating_sub(left)), fh.min(h.saturating_sub(top)));
             for row in 0..rows {
                 for col in 0..cols {
-                    let src = ((row * fw + col) * 4) as usize;
+                    let src = (row * fw + col) * 4;
                     if frame.buffer[src + 3] != 0 {
-                        let dst = (((top + row) * w + left + col) * 4) as usize;
+                        let dst = ((top + row) * w + left + col) * 4;
                         rgba[dst..dst + 4].copy_from_slice(&frame.buffer[src..src + 4]);
                     }
                 }
             }
             // Delays too short to be meant are a tenth of a second, as everywhere.
             end += if frame.delay <= 1 { 100.0 } else { frame.delay as f64 * 10.0 };
-            frames.push((end, Image::new(w, h, rgba.clone())));
+            frames.push((end, Image::new(w as u32, h as u32, rgba.clone())));
             match frame.dispose {
                 gif::DisposalMethod::Background => {
                     for row in 0..rows {
-                        let dst = (((top + row) * w + left) * 4) as usize;
-                        rgba[dst..dst + cols as usize * 4].fill(0);
+                        let dst = ((top + row) * w + left) * 4;
+                        rgba[dst..dst + cols * 4].fill(0);
                     }
                 }
                 gif::DisposalMethod::Previous => rgba = before.unwrap_or(rgba),
@@ -166,7 +169,7 @@ pub fn decode_image(bytes: &[u8]) -> Option<Image> {
             gif::Repeat::Infinite => None,
             gif::Repeat::Finite(n) => Some(n as u32 + 1),
         };
-        let mut img = Image::new(w, h, frames.first()?.1.rgba.clone());
+        let mut img = Image::new(w as u32, h as u32, frames.first()?.1.rgba.clone());
         if frames.len() > 1 {
             img.film = Some(layout::Film { frames, plays });
         }
@@ -1121,4 +1124,31 @@ pub(crate) fn load_sheet(src: &str, base: &Url, net: &mut Net, out: &mut Vec<Rc<
         }
     }
     out.push(Rc::new(sheet));
+}
+
+#[cfg(test)]
+mod image_tests {
+    use super::*;
+
+    /// A GIF of one frame, a black dot, on a canvas of a size.
+    fn gif(w: u16, h: u16) -> Vec<u8> {
+        let mut out = b"GIF89a".to_vec();
+        out.extend(w.to_le_bytes());
+        out.extend(h.to_le_bytes());
+        out.extend(b"\x80\x00\x00\x00\x00\x00\xff\xff\xff,\x00\x00\x00\x00\x01\x00\x01\x00\x00\x02\x02D\x01\x00;");
+        out
+    }
+
+    #[test]
+    fn a_gif_that_claims_a_vast_canvas_is_not_drawn() {
+        let dot = decode_image(&gif(1, 1)).unwrap();
+        assert_eq!(dot.natural(), (1.0, 1.0));
+        let wide = decode_image(&gif(3, 2)).unwrap();
+        assert_eq!((wide.natural(), wide.rgba.len(), &wide.rgba[..8]), ((3.0, 2.0), 24, &[0, 0, 0, 255, 0, 0, 0, 0][..]));
+        // 32,768 each way came to no bytes at all when reckoned in 32 bits, and the room for frames
+        // was divided by them; 65,535 each way came to four thousand million.
+        for (w, h) in [(32768, 32768), (65535, 65535), (65535, 1100), (1, 65535)] {
+            assert_eq!(decode_image(&gif(w, h)).is_some(), (w as usize * h as usize * 4) <= 256 << 20, "{w} by {h}");
+        }
+    }
 }

@@ -1779,12 +1779,16 @@ fn natives() -> Vec<(&'static str, NativeFn)> {
             let url = url.filter(|u| !matches!(u.scheme(), "http" | "https") || u.origin() == h.base.origin());
             // Nor those the page's policy keeps out of its frames.
             let url = url.filter(|u| frame.is_none_or(|f| crate::csp::within(h.dom.top(f), || crate::csp::frame(u))));
+            // A document that no server sent (one written into the frame, or carried whole in a data:
+            // address) is the work of the document that holds the frame, and is held to that one's policy.
+            let mut sent = false;
             let got = url.and_then(|u| h.net().fetch(&u).ok());
             // A document may refuse to be shown in a frame, or in the frames of others.
             let got = got.filter(|r| frame.is_none() || crate::csp::may_be_framed(&r.headers, &r.url, &h.base));
             if let Some(r) = got {
-                if frame.is_some() {
+                if frame.is_some() && !matches!(r.url.scheme(), "data" | "blob" | "about") {
                     crate::csp::frame_doc(doc, &r.url, &r.headers);
+                    sent = true;
                 }
                 h.dom.addresses.insert(doc, r.url.clone());
                 let ty = r.content_type.to_ascii_lowercase();
@@ -1813,9 +1817,15 @@ fn natives() -> Vec<(&'static str, NativeFn)> {
                         let k = import(&parsed, c, &mut h.dom);
                         h.dom.append(doc, k);
                     }
-                    if frame.is_some() {
+                    if sent {
                         crate::csp::read_metas(&h.dom, doc);
                     }
+                }
+            }
+            if let Some(f) = frame.filter(|_| !sent) {
+                crate::csp::frame_doc_from(doc, h.dom.top(f));
+                if kind == "html" {
+                    crate::csp::read_metas(&h.dom, doc);
                 }
             }
             if kind.is_empty() {
@@ -2778,5 +2788,66 @@ impl Js {
             Ok(v) => self.ctx.to_text(v).unwrap_or_default(),
             Err(e) => format!("eval error: {}", self.ctx.describe(e)),
         }
+    }
+}
+
+#[cfg(test)]
+mod markup_tests {
+    #[test]
+    fn scripts_in_markup_set_as_text_do_not_run() {
+        // HTML: the fragment parser marks its scripts "already started", as does a parser without
+        // scripting (DOMParser); they stay so wherever they are moved. Scripts made as elements, and
+        // those cloned out of a template, run when they are put in the page.
+        let html = "<!DOCTYPE html><body><div id=d></div><div id=e></div><template id=t><script>document.body.setAttribute('template', 'ran')</script></template><script>\n\
+            const note = (k) => \"<script>document.body.setAttribute('\" + k + \"', 'ran')<\\/script>\";\n\
+            const d = document.getElementById('d');\n\
+            d.innerHTML = '<p>x</p>' + note('inner');\n\
+            d.insertAdjacentHTML('beforeend', note('adjacent'));\n\
+            document.getElementById('e').outerHTML = '<section>' + note('outer') + '</section>';\n\
+            const moved = d.querySelector('script'); document.body.appendChild(moved);\n\
+            const read = new DOMParser().parseFromString(note('parsed'), 'text/html'); document.body.appendChild(document.adoptNode(read.querySelector('script')));\n\
+            document.body.appendChild(document.getElementById('t').content.cloneNode(true));\n\
+            const s = document.createElement('script'); s.textContent = \"document.body.setAttribute('made', 'ran')\"; document.body.appendChild(s);\n\
+            document.body.setAttribute('kept', String(document.querySelectorAll('script').length));\n</script>";
+        let mut fonts = crate::font::Fonts::new();
+        let mut net = crate::net::Net::default();
+        let page = crate::page::Page::from_html(&url::Url::parse("about:blank").unwrap(), html, &mut net, &mut fonts, 800.0, 600.0);
+        let got = |name: &str| page.dom.element(page.dom.find_tag("body").unwrap()).unwrap().attr(name).map(str::to_string);
+        for k in ["inner", "adjacent", "outer", "parsed"] {
+            assert_eq!(got(k), None, "a script in markup given as text ran ({k})");
+        }
+        assert_eq!((got("template").as_deref(), got("made").as_deref()), (Some("ran"), Some("ran")));
+        // They are in the tree all the same.
+        assert_eq!(got("kept").as_deref(), Some("7"));
+    }
+    #[test]
+    fn a_frame_written_into_over_time_keeps_what_was_written_first() {
+        // A document written into and not closed has its scripts run when the writing script is done,
+        // and stays open: what is written in a later task is added, and nothing runs or loads twice.
+        let html = "<!DOCTYPE html><body><iframe id=f></iframe><iframe id=g></iframe><iframe id=h></iframe><script>\n\
+            const b = document.body; var note = (k) => b.setAttribute(k, (b.getAttribute(k) || '') + 'x');\n\
+            const doc = (id) => document.getElementById(id).contentDocument, s = (k) => '<script>parent.note(\"' + k + '\")<\\/script>';\n\
+            const f = doc('f'); f.open(); f.write('<body><p id=one>one</p>' + s('f1') + '<script>document.write(\"<p id=w>w</p>\")<\\/script>');\n\
+            const g = doc('g'); g.open(); g.write('<body onload=\"parent.note(\\'gload\\')\">' + s('g1'));\n\
+            const h = doc('h'); h.open(); h.write('<p id=old>old</p>' + s('h1')); h.close();\n\
+            setTimeout(() => {\n\
+              f.write('<p id=two>two</p>' + s('f2')); f.close();\n\
+              g.close();\n\
+              h.write('<p id=new>new</p>' + s('h2')); h.close();\n\
+              setTimeout(() => {\n\
+                b.setAttribute('f', ['one', 'two'].map((id) => !!f.getElementById(id)).join());\n\
+                b.setAttribute('h', ['old', 'new'].map((id) => !!h.getElementById(id)).join());\n\
+              }, 10);\n\
+            }, 10);\n</script>";
+        let mut fonts = crate::font::Fonts::new();
+        let mut net = crate::net::Net::default();
+        let page = crate::page::Page::from_html(&url::Url::parse("about:blank").unwrap(), html, &mut net, &mut fonts, 800.0, 600.0);
+        let got = |name: &str| page.dom.element(page.dom.find_tag("body").unwrap()).unwrap().attr(name).map(str::to_string);
+        assert_eq!(got("f").as_deref(), Some("true,true"), "what was written first was lost when more was written");
+        for k in ["f1", "f2", "g1", "gload", "h1", "h2"] {
+            assert_eq!(got(k).as_deref(), Some("x"), "{k} ran this often");
+        }
+        // A document that was closed is begun anew by the next write.
+        assert_eq!(got("h").as_deref(), Some("false,true"));
     }
 }

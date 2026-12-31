@@ -46,6 +46,16 @@
     F.prototype = FunctionWas.prototype;
     try { Object.defineProperty(FunctionWas.prototype, 'constructor', { value: F, writable: true, configurable: true }); } catch (e) { /* it stays */ }
     view.Function = F;
+    // The makers of async functions and generators have no names, and are reached through what they make.
+    let made = [];
+    try { made = FunctionWas('return [async function () {}, function* () {}, async function* () {}]')(); } catch (e) { /* none of them here */ }
+    for (const f of made) {
+      const proto = Object.getPrototypeOf(f), Was = proto && proto.constructor;
+      if (typeof Was !== 'function' || Was === F || proto === FunctionWas.prototype) continue;
+      const G = function (...a) { if (!ask()) throw refused(); return Reflect.construct(Was, a); };
+      G.prototype = proto;
+      try { Object.defineProperty(proto, 'constructor', { value: G, writable: true, configurable: true }); } catch (e) { /* it stays */ }
+    }
   }
   g.__cspOn = function () {
     cspOn = true;
@@ -361,6 +371,12 @@
   // Scripts added to the document by other scripts run asynchronously, in insertion order.
   // One whose `async` was switched off keeps its place among others like it.
   const inOrder = [];
+  // Markup set as text (innerHTML and its kin) is not a way to run scripts: those in it count as having run.
+  function parseInert(html, tag, ns) {
+    const frag = N.parse(html, tag, ns);
+    if (/<script/i.test(html)) for (const id of N.query(frag, 'script', false) || []) def(wrap(id), '_ran', true);
+    return frag;
+  }
   function runScript(el) {
     const kind = lower(el.getAttribute('type') || '').trim(), mod = kind === 'module';
     if (kind && !mod && !/javascript|ecmascript/.test(kind)) return;
@@ -368,7 +384,9 @@
     const src = el.getAttribute('src');
     if (cspOn) {
       const nonce = el.getAttribute('nonce');
-      if (src === null ? !cspAsk('script-inline', el.textContent, nonce, true, el) : !cspAsk('script-url', N.resolve(src, el[ID]), nonce, true, el)) {
+      // What a script wrote into the page as markup is the page's own markup, and not vouched for by the script.
+      const by = !el._written;
+      if (src === null ? !cspAsk('script-inline', el.textContent, nonce, by, el) : !cspAsk('script-url', N.resolve(src, el[ID]), nonce, by, el)) {
         if (src !== null) addTimer(() => dispatch(el, new Event('error')), 0, [], false);
         return;
       }
@@ -875,7 +893,7 @@
     get clonable() { return false; }
     get serializable() { return false; }
     get innerHTML() { return N.serialize(this[ID], false); }
-    set innerHTML(html) { const f = wrap(N.parse(html === null ? '' : String(html), 'body', null)); for (const c of N.children(this[ID])) remove(wrap(c)); insert(this, f, null); }
+    set innerHTML(html) { const f = wrap(parseInert(html === null ? '' : String(html), 'body', null)); for (const c of N.children(this[ID])) remove(wrap(c)); insert(this, f, null); }
     setHTMLUnsafe(html) { this.innerHTML = html; }
     getHTML() { return this.innerHTML; }
     get activeElement() {
@@ -1110,7 +1128,7 @@
     }
     get innerHTML() { return N.serialize(this[ID], false); }
     set innerHTML(html) {
-      const frag = wrap(N.parse(html === null ? '' : String(html), this.localName, N.ns(this[ID])));
+      const frag = wrap(parseInert(html === null ? '' : String(html), this.localName, N.ns(this[ID])));
       const into = this.localName === 'template' && N.ns(this[ID]) === null ? this.content : this;
       for (const c of N.children(into[ID])) remove(wrap(c));
       insert(into, frag, null);
@@ -1128,7 +1146,7 @@
     get shadowRoot() { const s = N.shadow(this[ID]); return s !== null && s[1] ? wrap(s[0]) : null; }
     get assignedSlot() { return assignedSlot(this); }
     get outerHTML() { return N.serialize(this[ID], true); }
-    set outerHTML(html) { const p = this.parentNode; if (p) { const frag = wrap(N.parse(String(html), p.nodeType === 1 ? p.localName : 'body', p.nodeType === 1 ? N.ns(p[ID]) : null)); const next = this.nextSibling; remove(this); insert(p, frag, next); } }
+    set outerHTML(html) { const p = this.parentNode; if (p) { const frag = wrap(parseInert(String(html), p.nodeType === 1 ? p.localName : 'body', p.nodeType === 1 ? N.ns(p[ID]) : null)); const next = this.nextSibling; remove(this); insert(p, frag, next); } }
     insertAdjacentElement(where, el) {
       switch (lower(where)) {
         case 'beforebegin': if (this.parentNode) insert(this.parentNode, el, this); break;
@@ -1143,7 +1161,7 @@
       const outside = /^(beforebegin|afterend)$/i.test(where);
       const ctx = outside ? this.parentNode : this;
       const el = ctx && ctx.nodeType === 1 ? ctx : null;
-      this.insertAdjacentElement(where, wrap(N.parse(String(html), el ? el.localName : 'body', el ? N.ns(el[ID]) : null)));
+      this.insertAdjacentElement(where, wrap(parseInert(String(html), el ? el.localName : 'body', el ? N.ns(el[ID]) : null)));
     }
     insertAdjacentText(where, text) { this.insertAdjacentElement(where, document.createTextNode(String(text))); }
     matches(sel) { const r = N.matches(this[ID], String(sel)); if (r === null) fail('SyntaxError', 'invalid selector: ' + sel); return r; }
@@ -2550,7 +2568,14 @@
   function frameGo(doc, view, to) {
     const parts = N.urlParse(String(to), doc.baseURI);
     if (parts === null) fail('SyntaxError', 'Invalid URL');
-    if (parts[1] === 'javascript:') { try { N.runIn(view, decodeURIComponent(parts[0].slice(11)), doc._url); } catch (e) { report(e); } return; }
+    if (parts[1] === 'javascript:') {
+      // Code in an address is code written in the page: the policy of the frame's document has its say.
+      try {
+        const code = decodeURIComponent(parts[0].slice(11));
+        if (!cspOn || cspAsk('script-attr', code, null, false, { ownerDocument: doc })) N.runIn(view, code, doc._url);
+      } catch (e) { report(e); }
+      return;
+    }
     const old = doc._url, bare = (u) => u.replace(/#.*$/, '');
     if (parts[0].indexOf('#') < 0 || bare(parts[0]) !== bare(old)) {
       const el = doc._frame;
@@ -2772,12 +2797,23 @@
         if (this._buf === undefined) this.open();
         this._buf += parts.join('');
         N.parseDoc(this[ID], this._buf); ver++;
-        // Pages forget to close what they wrote: its scripts run once the writing script is done.
-        const wrote = (this._wrote || 0) + 1; def(this, '_wrote', wrote);
-        addTimer(() => { if (this._wrote === wrote) this.close(); }, 0, [], false);
+        // The markup is read again from its beginning: the scripts in it that have run do not run again.
+        if (this._seen) for (const id of (N.query(this[ID], 'script', false) || []).slice(0, this._seen)) def(wrap(id), '_ran', true);
+        // Pages forget to close what they wrote: its scripts run once the writing script is done. The
+        // document stays open all the same, and what is written later is added to it.
+        const wrote = (this._wrote || 0) + 1; def(this, '_wrote', wrote); def(this, '_idle', false);
+        addTimer(() => {
+          if (this._wrote !== wrote || this._buf === undefined) return;
+          const buf = this._buf, seen = (N.query(this[ID], 'script', false) || []).length;
+          // While its scripts run the document is being read: what they write lands after them.
+          delete this._buf;
+          runFrameScripts(this);
+          if (this._wrote === wrote && this._buf === undefined && frameDocs.has(this[ID])) { def(this, '_buf', buf); def(this, '_seen', seen); def(this, '_idle', true); }
+        }, 0, [], false);
         return;
       }
       const frag = wrap(N.parse(parts.join('')));
+      if (cspOn) for (const id of N.query(frag[ID], 'script', false) || []) def(wrap(id), '_written', true);
       // While the page's own scripts run, written markup lands where the parser was: after the script.
       const s = booted ? null : currentScript;
       if (s && s.parentNode) {
@@ -2788,7 +2824,7 @@
     writeln(...parts) { this.write(...parts, '\n'); }
     open() {
       if (this === document && !booted) return this;
-      def(this, '_buf', '');
+      def(this, '_buf', ''); def(this, '_seen', 0); def(this, '_idle', false); def(this, '_wrote', (this._wrote || 0) + 1);
       for (const c of N.children(this[ID])) { removing(c); N.remove(c); }
       ver++;
       return this;
@@ -2796,6 +2832,8 @@
     close() {
       if (this._buf === undefined) return;
       delete this._buf;
+      // Nothing was written since its scripts ran by themselves: there is nothing more to do.
+      if (this._idle) { def(this, '_idle', false); return; }
       runFrameScripts(this);
     }
   }
@@ -3173,7 +3211,7 @@
       const body = document.body;
       if (typeof g.onload !== 'function' && body) {
         const src = N.getAttr(body[ID], 'onload');
-        if (src !== null) { try { g.onload = new RealFunction('event', src); } catch (e) { report(e); } }
+        if (src !== null) { try { g.onload = compile(body, src); } catch (e) { report(e); } }
       }
       dispatch(g, new Event('load'));
       dispatch(g, new Event('pageshow'));
@@ -3819,6 +3857,7 @@
   function transfer(url, method, headers, body, mode, credentials) {
     const blob = blobAt(url);
     if (blob) return method === 'GET' ? { status: 200, type: blob.type, bytes: blob._bytes, url, headers: [['content-type', blob.type], ['content-length', String(blob.size)]] } : null;
+    // A request that is waited for is held to the policy like one that is not.
     if (cspOn && mode !== 'script' && !cspAsk('connect', url, null, false, cspFrom)) return null;
     return answer(N.fetch(url, method, body ? toByteString(body) : null, JSON.stringify(headers), true, mode, credentials));
   }
@@ -3939,7 +3978,13 @@
     parseFromString(text, type) {
       type = String(type);
       if (!/^(text\/html|text\/xml|application\/xml|application\/xhtml\+xml|image\/svg\+xml)$/.test(type)) throw new TypeError('unsupported type: ' + type);
-      if (type === 'text/html') { const doc = document.implementation.createHTMLDocument(''); N.parseDoc(doc[ID], String(text)); ver++; return doc; }
+      if (type === 'text/html') {
+        const doc = document.implementation.createHTMLDocument('');
+        N.parseDoc(doc[ID], String(text)); ver++;
+        // The scripts of a document read from text do not run, there or wherever they are moved to.
+        if (/<script/i.test(text)) for (const id of N.query(doc[ID], 'script', false) || []) def(wrap(id), '_ran', true);
+        return doc;
+      }
       const r = N.loadDoc('data:' + type + ';charset=utf-8,' + encodeURIComponent(String(text)), null);
       return wrap(r[0]);
     }
@@ -4068,6 +4113,8 @@
       if (location.protocol === 'https:' && at.startsWith('ws:') && !/^(localhost|127\.0\.0\.1)$/.test(u[4])) fail('SecurityError', 'A secure page needs a secure WebSocket');
       this.binaryType = 'blob';
       def(this, '_url', at); def(this, '_state', 0); def(this, '_protocol', '');
+      // Where the policy does not let the page connect, the socket fails as one that reached nobody.
+      if (cspOn && !cspAsk('connect', at)) { def(this, '_n', 0); addTimer(() => this._heard([0, 'close', 1006, '', false]), 0, [], false); return; }
       def(this, '_n', N.socket(at, list.join(', ')));
       sockets.set(this._n, this);
     }
@@ -4116,7 +4163,7 @@
       for (const k of ['_buf', '_data', '_type', '_id']) def(this, k, '');
       def(this, '_cr', false); def(this, '_bom', true);
       const mixed = location.protocol === 'https:' && u[0].startsWith('http:') && !/^(localhost|127\.0\.0\.1)$/.test(u[4]);
-      if (mixed || !/^https?:/.test(u[0])) this._timer = addTimer(() => this._heard([0, 'close', 1006, '', false]), 0, [], false);
+      if (mixed || !/^https?:/.test(u[0]) || (cspOn && !cspAsk('connect', u[0]))) this._timer = addTimer(() => this._heard([0, 'close', 1006, '', false]), 0, [], false);
       else this._connect();
     }
     get url() { return this._url; } get readyState() { return this._state; } get withCredentials() { return this._cred; }
@@ -4644,7 +4691,14 @@
     const parts = N.urlParse(String(to), document.baseURI || href);
     if (parts === null) { N.navigate(String(to)); return; }
     const u = parts[0], bare = (s) => s.replace(/#.*$/, '');
-    if (/^javascript:/i.test(u)) { try { realEval(decodeURIComponent(u.slice(11))); } catch (e) { report(e); } return; }
+    if (/^javascript:/i.test(u)) {
+      // Code in an address is code written in the page: its policy has its say.
+      try {
+        const code = decodeURIComponent(u.slice(11));
+        if (!cspOn || cspAsk('script-attr', code)) realEval(code);
+      } catch (e) { report(e); }
+      return;
+    }
     if (u.indexOf('#') < 0 || bare(u) !== bare(href)) { N.navigate(u); return; }
     const old = href;
     pushEntry(null, u, replace || u === href);

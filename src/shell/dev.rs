@@ -271,6 +271,9 @@ impl Pen<'_> {
     }
 }
 
+/// No more requests than this are listed, as no more are remembered (`devtools::MOST_REQUESTS`).
+const MOST_REQUESTS: usize = 4000;
+
 impl App {
     /// How much of the window's height the tools of the tab on show take, in pixels.
     pub(super) fn dev_h(&self) -> f32 {
@@ -417,6 +420,13 @@ impl App {
                     (p.request, p.net_top, p.head_top) = (None, 0, 0);
                 }
                 p.requests.extend(more);
+                // A page that keeps asking is not to fill the memory while the tools are open: the oldest go.
+                if p.requests.len() > MOST_REQUESTS {
+                    let over = p.requests.len() - MOST_REQUESTS;
+                    p.requests.drain(..over);
+                    p.request = p.request.and_then(|at| at.checked_sub(over));
+                    p.net_top = p.net_top.saturating_sub(over);
+                }
             }
             Tell::Sources(list) => {
                 p.sources = list;
@@ -454,6 +464,10 @@ impl App {
 
     /// See whether something the window heard of is for the tools. Answers whether it was.
     pub(super) fn dev_event(&mut self, event: &WindowEvent) -> bool {
+        // An open menu lies over the tools and has the keys: nothing is theirs until it has closed.
+        if self.menu.is_some() {
+            return false;
+        }
         if let WindowEvent::KeyboardInput { event, .. } = event {
             // A key that went down in the tools does not come up in the page.
             let ours = !self.editing && self.tabs[self.active].dev.as_ref().is_some_and(|p| p.focus);
@@ -1437,5 +1451,51 @@ mod tests {
         press(&mut app, close.0, close.1);
         assert!(app.tabs[0].dev.is_none());
         assert_eq!(app.viewport().1, whole);
+    }
+    #[test]
+    fn an_open_menu_is_answered_before_the_tools_under_it() {
+        use winit::event::DeviceId;
+        let mut app = window("<!DOCTYPE html><body><p>text</p>");
+        assert!(named(&mut app, NamedKey::F12));
+        app.dev_wait();
+        let g = app.dev_geom().unwrap();
+        let moved = |x: f32, y: f32| WindowEvent::CursorMoved { device_id: DeviceId::dummy(), position: (x as f64, y as f64).into() };
+        let pressed = WindowEvent::MouseInput { device_id: DeviceId::dummy(), state: ElementState::Pressed, button: MouseButton::Left };
+        // Over the tools with no menu open, the pointer is theirs.
+        assert!(app.dev_event(&moved(100.0, g.top + 40.0)));
+        // A menu opened low on the page hangs down over the tools: its entries there are the menu's.
+        let rows = crate::menu::context(&app.state(), false);
+        app.open_at(rows, (100.0, g.top - 20.0), true);
+        let p = app.panel().unwrap();
+        let reload = app.menu.as_ref().unwrap().rows.iter().position(|r| *r == Some(crate::menu::Act::Reload)).unwrap();
+        let (x, y) = ((p.x0 + p.x1) / 2.0, (p.rows[reload].0 + p.rows[reload].1) / 2.0);
+        assert!(y > g.top, "the entry lies over the tools");
+        assert!(!app.dev_event(&moved(x, y)), "the tools took the pointer from an open menu");
+        app.cursor = (x, y);
+        assert!(!app.dev_event(&pressed), "the tools took a press on a menu entry");
+        assert_eq!(app.menu_press(MouseButton::Left), Some(crate::menu::Act::Reload));
+        assert!(app.menu.is_none() && app.tabs[0].dev.is_some());
+        // With the menu gone they have the pointer again.
+        assert!(app.dev_event(&moved(100.0, g.top + 40.0)));
+    }
+    #[test]
+    fn the_list_of_requests_does_not_grow_without_end() {
+        let mut app = window("<!DOCTYPE html><body><p>text</p>");
+        assert!(named(&mut app, NamedKey::F12));
+        app.dev_wait();
+        let request = |seq: u64| {
+            let r = crate::devtools::Request { seq, page: None, url: format!("https://example.com/poll?{seq}"), method: "GET".into(), status: 200, content_type: String::new(), size: 0, ms: 1.0, sent: Vec::new(), got: Vec::new(), error: None, cached: false };
+            std::sync::Arc::new(r)
+        };
+        // A page that asks for something every second, left open with its tools for a day.
+        app.dev_note(0, Tell::Requests { reset: true, more: (0..3000).map(request).collect() });
+        app.tabs[0].dev.as_mut().unwrap().request = Some(2990);
+        app.dev_note(0, Tell::Requests { reset: false, more: (3000..9000).map(request).collect() });
+        let p = panel(&app);
+        assert_eq!((p.requests.len(), p.requests[0].seq, p.requests.last().unwrap().seq), (4000, 5000, 8999));
+        assert_eq!(p.request, None, "the request in hand went with the oldest");
+        app.tabs[0].dev.as_mut().unwrap().request = Some(3999);
+        app.dev_note(0, Tell::Requests { reset: false, more: vec![request(9000)] });
+        assert_eq!(panel(&app).request, Some(3998), "the request in hand is still the same one");
     }
 }

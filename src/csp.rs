@@ -196,6 +196,21 @@ pub fn frame_doc(doc: usize, url: &Url, headers: &[(String, String)]) {
     STATE.with(|s| s.borrow_mut().docs.insert(doc, (url.clone(), found)));
 }
 
+/// The document of a frame was not sent by any server: it is held to the policies of the document
+/// that holds the frame, as they are now, and to any it goes on to state itself.
+pub fn frame_doc_from(doc: usize, holder: usize) {
+    STATE.with(|s| {
+        let mut s = s.borrow_mut();
+        let held = match s.docs.get(&holder) {
+            Some(held) => Some(held.clone()),
+            None => s.own.clone().map(|own| (own, s.policies.clone())),
+        };
+        if let Some(held) = held {
+            s.docs.insert(doc, held);
+        }
+    });
+}
+
 /// Ask on behalf of a document: the page (0, or any document that is not in a frame) or the document of a frame.
 pub fn within<R>(doc: usize, f: impl FnOnce() -> R) -> R {
     let was = STATE.with(|s| {
@@ -287,6 +302,11 @@ pub fn font(url: &Url) -> bool {
 /// May a document from this address be shown in a frame?
 pub fn frame(url: &Url) -> bool {
     once((4, url.as_str(), None), || allows(Kind::Frame, url))
+}
+
+/// May a `<base>` element make this the address that relative ones are taken against?
+pub fn base(url: &Url) -> bool {
+    once((5, url.as_str(), None), || allows(Kind::Base, url))
 }
 
 /// The policies that `<meta>` elements of a document state: the page's (root 0) or a frame's.
@@ -394,7 +414,8 @@ fn has_nonce_or_hash(list: &[String]) -> bool {
 
 fn nonce_fits(list: &[String], nonce: Option<&str>) -> bool {
     let Some(nonce) = nonce.filter(|n| !n.is_empty()) else { return false };
-    list.iter().any(|s| s.len() > 8 && s[..7].eq_ignore_ascii_case("'nonce-") && s.ends_with('\'') && &s[7..s.len() - 1] == nonce)
+    // By bytes: a policy may hold any text, and a cut through a character of it is not to end the page.
+    list.iter().any(|s| s.len() > 8 && s.as_bytes()[..7].eq_ignore_ascii_case(b"'nonce-") && s.ends_with('\'') && &s.as_bytes()[7..s.len() - 1] == nonce.as_bytes())
 }
 
 fn hash_fits(list: &[String], text: &str) -> bool {
@@ -412,6 +433,8 @@ enum Ask<'a> {
     Load { url: &'a Url, nonce: Option<&'a str>, by_script: bool },
     /// Code or style written in the page itself.
     Inline { text: &'a str, nonce: Option<&'a str>, by_script: bool },
+    /// A module that a script which is running imports.
+    Import { url: &'a Url },
     Eval,
 }
 
@@ -433,6 +456,18 @@ fn list_allows(kind: Kind, list: &[String], ask: &Ask, own: &Url) -> bool {
                 k if k.starts_with('\'') => false,
                 _ => source_covers(s, url, own),
             })
+        }
+        // The script that imports was let run, and what it imports goes by the nonce it had: which one
+        // that was is not known here, so a list that names a nonce at all is taken to have been met.
+        Ask::Import { url } => {
+            strict
+                || list.iter().any(|s| match s.to_ascii_lowercase().as_str() {
+                    "'none'" => false,
+                    "'self'" => same_origin_or_safer(url, own),
+                    k if k.starts_with("'nonce-") => true,
+                    k if k.starts_with('\'') => false,
+                    _ => source_covers(s, url, own),
+                })
         }
         Ask::Inline { text, nonce, by_script } => {
             let attr = matches!(kind, Kind::ScriptAttr | Kind::StyleAttr);
@@ -472,12 +507,12 @@ fn check(kind: Kind, ask: Ask) -> bool {
                 continue;
             }
             let blocked = match &ask {
-                Ask::Load { url, .. } if matches!(url.scheme(), "http" | "https" | "ws" | "wss") => {
+                Ask::Load { url, .. } | Ask::Import { url } if matches!(url.scheme(), "http" | "https" | "ws" | "wss") => {
                     let mut u = (*url).clone();
                     u.set_fragment(None);
                     u.to_string()
                 }
-                Ask::Load { url, .. } => url.scheme().to_string(),
+                Ask::Load { url, .. } | Ask::Import { url } => url.scheme().to_string(),
                 Ask::Inline { .. } => "inline".to_string(),
                 Ask::Eval => "eval".to_string(),
             };
@@ -506,6 +541,11 @@ pub fn allows_element(kind: Kind, url: &Url, nonce: Option<&str>, by_script: boo
     check(kind, Ask::Load { url, nonce, by_script })
 }
 
+/// May a script that is running import a module from this address?
+pub fn allows_import(url: &Url) -> bool {
+    check(Kind::Script, Ask::Import { url })
+}
+
 /// May code or style written in the page itself be used?
 pub fn allows_inline(kind: Kind, text: &str, nonce: Option<&str>, by_script: bool) -> bool {
     check(kind, Ask::Inline { text, nonce, by_script })
@@ -517,11 +557,13 @@ pub fn allows_eval() -> bool {
 }
 
 /// Would `eval` be refused? Asked without noting a violation, to decide whether to stand guard over it at all.
+/// A policy that only reports does not count: standing guard makes every `eval` an indirect one, which
+/// no longer sees the variables around it, and a page is not to be broken for the sake of a report.
 pub fn guards_eval() -> bool {
     STATE.with(|s| {
         let s = s.borrow();
         let policies = s.docs.get(&s.cur).map_or(&s.policies, |d| &d.1);
-        policies.iter().any(|p| Kind::Script.directives()[1..].iter().find_map(|d| p.directives.iter().find(|(n, _)| n == d)).is_some_and(|(_, list)| !keyword(list, "'unsafe-eval'")))
+        policies.iter().filter(|p| !p.report_only).any(|p| Kind::Script.directives()[1..].iter().find_map(|d| p.directives.iter().find(|(n, _)| n == d)).is_some_and(|(_, list)| !keyword(list, "'unsafe-eval'")))
     })
 }
 
@@ -640,6 +682,16 @@ mod tests {
     }
 
     #[test]
+    fn a_policy_in_other_letters_is_read_without_harm() {
+        // A source that is not ASCII, of a length that had the nonce looked for in the middle of a character.
+        set_for_test("https://example.com/", "script-src 'nonc\u{20ac}x' 'abcde\u{e9}' 'nonce-\u{e9}t\u{e9}'");
+        assert!(!allows_inline(Kind::Script, "x()", Some("abc"), false));
+        assert!(allows_inline(Kind::Script, "x()", Some("\u{e9}t\u{e9}"), false));
+        take_violations();
+        new_page(&u("about:blank"));
+    }
+
+    #[test]
     fn a_page_is_held_to_its_policy() {
         let html = "<!DOCTYPE html>\n<meta http-equiv=\"Content-Security-Policy\" content=\"script-src 'nonce-abc'\">\n<body>\n<script nonce=abc>document.body.setAttribute('a', 'ran')</script>\n<script>document.body.setAttribute('b', 'ran')</script>\n<script <script nonce=abc>document.body.setAttribute('c', 'ran')</script>\n<script nonce=abc>try { eval('1') } catch (e) { document.body.setAttribute('d', e.name) }</script>";
         let mut fonts = crate::font::Fonts::new();
@@ -652,6 +704,162 @@ mod tests {
         assert_eq!(got("c"), None, "a nonce in a tag that markup was slipped into was believed");
         assert_eq!(got("d").as_deref(), Some("EvalError"));
         assert_eq!(page.dom.scripts.values().map(|s| s.0).max(), Some(7));
+        new_page(&u("about:blank"));
+    }
+    /// Build a page from markup and give back what its scripts noted on its body.
+    fn noted(html: &str) -> impl Fn(&str) -> Option<String> + use<> {
+        let mut fonts = crate::font::Fonts::new();
+        let mut net = crate::net::Net::default();
+        let page = crate::page::Page::from_html(&u("about:blank"), html, &mut net, &mut fonts, 800.0, 600.0);
+        new_page(&u("about:blank"));
+        move |name: &str| page.dom.element(page.dom.find_tag("body").unwrap()).unwrap().attr(name).map(str::to_string)
+    }
+
+    #[test]
+    fn code_in_an_address_or_on_the_body_is_held_to_the_policy() {
+        let page = |policy: &str| {
+            format!(
+                "<!DOCTYPE html>\n<meta http-equiv=\"Content-Security-Policy\" content=\"{policy}\">\n<body onload=\"document.body.setAttribute('loaded', 'ran')\">\n\
+                 <a id=l href=\"javascript:document.body.setAttribute('link', 'ran')\">x</a>\n\
+                 <script nonce=abc>\nlocation.href = \"javascript:document.body.setAttribute('place', 'ran')\";\ndocument.getElementById('l').click();\n</script>"
+            )
+        };
+        let got = noted(&page("script-src 'nonce-abc'"));
+        assert_eq!(got("place"), None, "a javascript: address given to location ran");
+        assert_eq!(got("link"), None, "a javascript: link ran");
+        assert_eq!(got("loaded"), None, "the body's onload attribute ran");
+        // Where code written in the page is allowed, all three run as they did.
+        let got = noted(&page("script-src 'unsafe-inline'"));
+        assert_eq!((got("place").as_deref(), got("link").as_deref(), got("loaded").as_deref()), (Some("ran"), Some("ran"), Some("ran")));
+    }
+
+    #[test]
+    fn no_maker_of_functions_turns_text_into_code() {
+        let html = "<!DOCTYPE html>\n<meta http-equiv=\"Content-Security-Policy\" content=\"script-src 'nonce-abc'\">\n<body>\n<script nonce=abc>\n\
+            const b = document.body, makers = { plain: function () {}, async: async function () {}, gen: function* () {}, asyncgen: async function* () {} };\n\
+            for (const k in makers) { try { makers[k].constructor(\"document.body.setAttribute('ran-\" + k + \"', '1')\")(); b.setAttribute(k, 'made'); } catch (e) { b.setAttribute(k, e.name); } }\n\
+            b.setAttribute('still', String((async function () {}) instanceof makers.async.constructor && typeof makers.gen().next === 'function'));\n</script>";
+        let got = noted(html);
+        for k in ["plain", "async", "gen", "asyncgen"] {
+            assert_eq!(got(k).as_deref(), Some("EvalError"), "{k}");
+            assert_eq!(got(&format!("ran-{k}")), None, "{k}");
+        }
+        assert_eq!(got("still").as_deref(), Some("true"));
+    }
+    #[test]
+    fn what_a_script_imports_is_held_to_the_policy() {
+        set_for_test("https://example.com/", "script-src 'self' https://cdn.test");
+        assert!(allows_import(&u("https://example.com/m.js")) && allows_import(&u("https://cdn.test/m.js")));
+        assert!(!allows_import(&u("https://other.test/m.js")) && !allows_import(&u("data:text/javascript,1")));
+        assert_eq!(take_violations().iter().map(|v| v.blocked.clone()).collect::<Vec<_>>(), ["https://other.test/m.js", "data"]);
+        // A script let in by its nonce hands the nonce on; so does one trusted to load others.
+        set_for_test("https://example.com/", "script-src 'nonce-abc'");
+        assert!(allows_import(&u("https://other.test/m.js")));
+        set_for_test("https://example.com/", "script-src 'sha256-bhHHL3z2vDgxUt0W3dWQOrprscmda2Y5pLsLg4GF+pI=' 'strict-dynamic'");
+        assert!(allows_import(&u("https://other.test/m.js")));
+        set_for_test("https://example.com/", "script-src 'none'");
+        assert!(!allows_import(&u("https://example.com/m.js")));
+        // In the page: a module from an address the policy does not name is not fetched.
+        let page = |policy: &str| {
+            format!(
+                "<!DOCTYPE html>\n<meta http-equiv=\"Content-Security-Policy\" content=\"{policy}\">\n<body>\n<script>\n\
+                 import('data:text/javascript,document.body.setAttribute(\"module\", \"ran\")').then(() => document.body.setAttribute('import', 'done'), () => document.body.setAttribute('import', 'refused'));\n</script>"
+            )
+        };
+        let got = noted(&page("script-src 'unsafe-inline'"));
+        assert_eq!((got("module"), got("import").as_deref()), (None, Some("refused")));
+        let got = noted(&page("script-src 'unsafe-inline' data:"));
+        assert_eq!((got("module").as_deref(), got("import").as_deref()), (Some("ran"), Some("done")));
+    }
+
+    #[test]
+    fn every_way_of_connecting_is_held_to_the_policy() {
+        let page = |policy: &str, sockets: bool| {
+            format!(
+                "<!DOCTYPE html>\n<meta http-equiv=\"Content-Security-Policy\" content=\"{policy}\">\n<body>\n<script>\n\
+                 const b = document.body, refused = [], sockets = {sockets};\n\
+                 document.addEventListener('securitypolicyviolation', (e) => {{ refused.push(e.effectiveDirective + ' ' + e.blockedURI); b.setAttribute('refused', refused.join(', ')); }});\n\
+                 try {{ const x = new XMLHttpRequest(); x.open('GET', 'data:text/plain,hello', false); x.send(); b.setAttribute('waited', x.responseText); }} catch (e) {{ b.setAttribute('waited', e.name); }}\n\
+                 if (sockets) {{ const w = new WebSocket('ws://127.0.0.1:9/'); w.onerror = () => b.setAttribute('socket', 'failed'); }}\n\
+                 if (sockets) {{ const s = new EventSource('http://127.0.0.1:9/'); s.onerror = () => b.setAttribute('stream', 'failed'); }}\n</script>"
+            )
+        };
+        let got = noted(&page("connect-src 'none'", true));
+        assert_eq!(got("waited").as_deref(), Some("NetworkError"));
+        assert_eq!((got("socket").as_deref(), got("stream").as_deref()), (Some("failed"), Some("failed")));
+        assert_eq!(got("refused").as_deref(), Some("connect-src data, connect-src ws://127.0.0.1:9/, connect-src http://127.0.0.1:9/"));
+        // A policy that lets them is not in their way.
+        let got = noted(&page("connect-src data:", false));
+        assert_eq!((got("waited").as_deref(), got("refused")), (Some("hello"), None));
+    }
+
+    #[test]
+    fn a_policy_that_only_reports_leaves_eval_its_view_of_the_variables() {
+        let only_reports = [("Content-Security-Policy-Report-Only".to_string(), "script-src 'unsafe-inline'".to_string())];
+        arriving(&only_reports);
+        new_page(&u("about:blank"));
+        assert!(!guards_eval() && allows_eval());
+        assert_eq!(take_violations().len(), 1);
+        arriving(&only_reports);
+        let got = noted("<!DOCTYPE html><body><script>function f() { var near = 'seen'; try { return eval('near'); } catch (e) { return e.name; } }\ndocument.body.setAttribute('eval', f());</script>");
+        assert_eq!(got("eval").as_deref(), Some("seen"));
+    }
+    #[test]
+    fn a_base_element_is_held_to_base_uri() {
+        let page = |policy: &str| {
+            let html = format!("<!DOCTYPE html>\n<meta http-equiv=\"Content-Security-Policy\" content=\"{policy}\">\n<base href=\"https://elsewhere.test/dir/\">\n<body><a id=l href=\"next\">x</a>");
+            let mut fonts = crate::font::Fonts::new();
+            let mut net = crate::net::Net::default();
+            let page = crate::page::Page::from_html(&u("https://example.com/at/page"), &html, &mut net, &mut fonts, 800.0, 600.0);
+            let base = crate::loads::base(&page.dom, &page.url);
+            let refused = take_violations();
+            new_page(&u("about:blank"));
+            (base.to_string(), refused)
+        };
+        // A script with a nonce and a relative address is not to be fetched from wherever a planted <base> points.
+        let (base, refused) = page("script-src 'nonce-abc'; base-uri 'none'");
+        assert_eq!(base, "https://example.com/at/page");
+        assert_eq!(refused.iter().map(|v| (v.effective.as_str(), v.blocked.as_str())).collect::<Vec<_>>(), [("base-uri", "https://elsewhere.test/dir/")]);
+        assert_eq!(page("base-uri 'self'").0, "https://example.com/at/page");
+        assert_eq!(page("base-uri https://elsewhere.test").0, "https://elsewhere.test/dir/");
+        // Nothing else speaks for it: without the directive a <base> is free.
+        assert_eq!(page("default-src 'none'"), ("https://elsewhere.test/dir/".to_string(), Vec::new()));
+    }
+    #[test]
+    fn what_a_trusted_script_writes_into_the_page_is_not_trusted_for_it() {
+        // 'strict-dynamic' trusts the scripts a trusted script makes, not markup it writes: that is read as the page's own is.
+        let html = "<!DOCTYPE html>\n<meta http-equiv=\"Content-Security-Policy\" content=\"script-src 'nonce-abc' 'strict-dynamic'\">\n<body>\n<script nonce=abc>\n\
+            document.write(\"<script>document.body.setAttribute('written', 'ran')<\\/script>\");\n\
+            document.write(\"<script nonce=abc>document.body.setAttribute('written-with-nonce', 'ran')<\\/script>\");\n\
+            const s = document.createElement('script'); s.textContent = \"document.body.setAttribute('made', 'ran')\"; document.body.appendChild(s);\n</script>";
+        let got = noted(html);
+        assert_eq!(got("written"), None, "markup written by a trusted script ran without a nonce");
+        assert_eq!((got("written-with-nonce").as_deref(), got("made").as_deref()), (Some("ran"), Some("ran")));
+    }
+    #[test]
+    fn a_document_no_server_sent_is_held_to_the_policy_of_the_one_that_holds_it() {
+        // In the page: a frame whose document is carried in its address does not run what the page may not.
+        let page = |policy: &str| {
+            format!(
+                "<!DOCTYPE html>\n<meta http-equiv=\"Content-Security-Policy\" content=\"{policy}\">\n<body>\n\
+                 <iframe src=\"data:text/html,<script>parent.document.body.setAttribute('frame', 'ran')</script>\"></iframe>\n\
+                 <object data=\"data:text/html,<script>parent.document.body.setAttribute('object', 'ran')</script>\"></object>"
+            )
+        };
+        let got = noted(&page("script-src 'nonce-abc'"));
+        assert_eq!((got("frame"), got("object")), (None, None), "a data: document in a frame ran a script the page's policy forbids");
+        let got = noted(&page("script-src 'unsafe-inline'"));
+        assert_eq!((got("frame").as_deref(), got("object").as_deref()), (Some("ran"), Some("ran")));
+        // In a frame: the document of a frame within it takes the frame's policies, not the page's.
+        set_for_test("https://example.com/", "img-src 'none'");
+        frame_doc(5, &u("https://example.com/framed"), &[("content-security-policy".to_string(), "script-src 'none'".to_string())]);
+        frame_doc_from(6, 5);
+        frame_doc_from(7, 0);
+        assert!(!within(6, || allows_inline(Kind::Script, "x()", None, false)));
+        assert!(within(6, || allows(Kind::Img, &u("https://example.com/p.png"))));
+        assert!(within(7, || allows_inline(Kind::Script, "x()", None, false)));
+        assert!(!within(7, || allows(Kind::Img, &u("https://example.com/p.png"))));
+        take_violations();
         new_page(&u("about:blank"));
     }
 }
