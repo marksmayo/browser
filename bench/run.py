@@ -9,6 +9,8 @@ For every page in the corpus and every browser found on the machine:
             externally: RSS summed over processes, and USS (memory unique to
             the processes, which does not double count shared pages)
 * install - size on disk of the browser installation
+* startup - wall-clock time from launching the browser as its user does, with
+            its window, to that window being on the screen (median of N runs)
 
 Opera and Safari write no screenshot when asked to on the command line, so they
 are steered through WebDriver: launched by their driver, sent to the page and
@@ -156,6 +158,150 @@ def kill(proc):
             p.kill()
         except psutil.Error:
             pass
+
+
+# Start-up: from launching the browser as its user does to its window being on the screen.
+
+# A window smaller than this is not a browser's: a tooltip, a splash, a helper.
+SMALLEST = (400, 300)
+SYSTEM = platform.system()
+
+
+def windows_now(env):
+    """The windows on the screen that are large enough to be a browser's: what each is known by, and whose it is (None if that cannot be told)."""
+    out = {}
+    if SYSTEM == "Windows":
+        import ctypes
+        from ctypes import wintypes
+        user, dwm = ctypes.windll.user32, ctypes.windll.dwmapi
+
+        def each(hwnd, _):
+            r, hidden, pid = wintypes.RECT(), ctypes.c_int(0), wintypes.DWORD(0)
+            if user.IsWindowVisible(hwnd) and user.GetWindowRect(hwnd, ctypes.byref(r)) and r.right - r.left >= SMALLEST[0] and r.bottom - r.top >= SMALLEST[1]:
+                # A window that is kept from the screen counts as shown to the calls above.
+                dwm.DwmGetWindowAttribute(hwnd, 14, ctypes.byref(hidden), ctypes.sizeof(hidden))
+                if not hidden.value:
+                    user.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+                    out[hwnd] = pid.value
+            return True
+        user.EnumWindows(ctypes.WINFUNCTYPE(ctypes.c_bool, wintypes.HWND, wintypes.LPARAM)(each), 0)
+    elif SYSTEM == "Darwin":
+        import Quartz
+        for w in Quartz.CGWindowListCopyWindowInfo(Quartz.kCGWindowListOptionOnScreenOnly, Quartz.kCGNullWindowID) or []:
+            b = w.get("kCGWindowBounds") or {}
+            if w.get("kCGWindowLayer") == 0 and b.get("Width", 0) >= SMALLEST[0] and b.get("Height", 0) >= SMALLEST[1]:
+                out[w["kCGWindowNumber"]] = w.get("kCGWindowOwnerPID")
+    else:
+        ask = lambda *a: subprocess.run(["xdotool", *a], capture_output=True, text=True, env=env, timeout=10).stdout
+        for wid in ask("search", "--onlyvisible", "--name", "").split():
+            size = dict(line.split("=", 1) for line in ask("getwindowgeometry", "--shell", wid).splitlines() if "=" in line)
+            if int(size.get("WIDTH", 0)) >= SMALLEST[0] and int(size.get("HEIGHT", 0)) >= SMALLEST[1]:
+                pid = ask("getwindowpid", wid).strip()
+                out[wid] = int(pid) if pid.isdigit() else None
+    return out
+
+
+def screen():
+    """What it takes to see windows come up: the environment to start browsers in and a display to stop afterwards, or None if they cannot be seen here."""
+    env = dict(os.environ)
+    if SYSTEM == "Windows":
+        return env, None
+    if SYSTEM == "Darwin":
+        try:
+            import Quartz  # noqa: F401
+        except ImportError:
+            return None
+        return env, None
+    if not shutil.which("xdotool"):
+        return None
+    if env.get("DISPLAY"):
+        return env, None
+    if not shutil.which("Xvfb"):
+        return None
+    # A machine without a screen is given one.
+    display = subprocess.Popen(["Xvfb", ":97", "-screen", "0", "1600x1200x24", "-nolisten", "tcp"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    time.sleep(1.0)
+    env["DISPLAY"] = ":97"
+    env.pop("WAYLAND_DISPLAY", None)
+    return env, display
+
+
+def window_command(name, exe, profile):
+    if name == "ours":
+        return [exe, "about:blank"]
+    if name == "firefox":
+        return [exe, "--no-remote", "--profile", profile, "about:blank"]
+    if name == "safari":
+        return [exe]
+    cmd = [exe, "--no-first-run", "--no-default-browser-check", "--disable-sync", "--disable-component-update", f"--user-data-dir={profile}", "about:blank"]
+    return cmd + ["--no-sandbox"] if SYSTEM == "Linux" else cmd
+
+
+def is_of(pid, proc, exe, since):
+    """Is a window's process the browser that was started? A browser may hand over to another process of its own,
+    which is then one of the same name that began after the launch: never a browser that was already open."""
+    if pid is None:
+        return True
+    if any(p.pid == pid for p in tree(proc)):
+        return True
+    try:
+        p = psutil.Process(pid)
+        return p.create_time() >= since and p.name().lower().split(".")[0] == Path(exe).name.lower().split(".")[0]
+    except psutil.Error:
+        return False
+
+
+def start_once(name, exe, workdir, env, timeout=60):
+    """Milliseconds from launching a browser to its window being on the screen, or None if none came."""
+    profile = tempfile.mkdtemp(prefix=f"prof-{name}-", dir=workdir)
+    before = set(windows_now(env))
+    since = time.time() - 0.5
+    t0 = time.perf_counter()
+    proc = psutil.Popen(window_command(name, exe, profile), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=env)
+    took, owners = None, set()
+    while time.perf_counter() - t0 < timeout:
+        mine = [pid for w, pid in windows_now(env).items() if w not in before and is_of(pid, proc, exe, since)]
+        if mine:
+            took = (time.perf_counter() - t0) * 1000.0
+            owners = {pid for pid in mine if pid}
+            break
+        time.sleep(0.002)
+    kill(proc)
+    for pid in owners:
+        try:
+            kill(psutil.Process(pid))
+        except psutil.Error:
+            pass
+    time.sleep(0.5)
+    shutil.rmtree(profile, ignore_errors=True)
+    return took
+
+
+def startup(browsers, workdir, runs):
+    """How long each browser takes to put its window on the screen."""
+    seen = screen()
+    if not seen:
+        print("startup: no way to see windows here, so it is not timed", flush=True)
+        return {}
+    env, display = seen
+    out = {}
+    try:
+        for name, exe in browsers.items():
+            try:
+                # Once to warm the file cache, as for the pages.
+                times = [start_once(name, exe, workdir, env) for _ in range(runs + 1)][1:]
+            except Exception as e:
+                print(f"startup {name}: {e}", file=sys.stderr, flush=True)
+                continue
+            if times and all(t is not None for t in times):
+                out[name] = {"ok": True, "median_ms": statistics.median(times), "min_ms": min(times), "max_ms": max(times)}
+                print(f"startup    {name:8} {out[name]['median_ms']:8.1f} ms", flush=True)
+            else:
+                print(f"startup    {name:8} no window came", flush=True)
+    finally:
+        if display:
+            display.kill()
+    return out
 
 
 # The browsers that are steered through WebDriver.
@@ -393,6 +539,12 @@ def report(res):
             if others:
                 note = f"{LABEL[best]} ({min(others) / per[best]['median_ms']:.1f}x vs next)"
         out.append(f"| {page} | " + " | ".join(cells) + f" | {note} |")
+    if res.get("startup"):
+        shown = [b for b in ("ours", "chrome", "firefox", "edge", "opera", "safari") if b in res["startup"]]
+        out += ["", f"### Start-up: launch to a window on the screen (median of {res['runs']} runs, ms, lower is better)", ""]
+        out.append("| " + " | ".join(LABEL[b] for b in shown) + " |")
+        out.append("|" + "---:|" * len(shown))
+        out.append("| " + " | ".join(f"{res['startup'][b]['median_ms']:.0f}" for b in shown) + " |")
     for key, title in (("uss", "Peak memory unique to the browser (USS, MB)"), ("rss", "Peak memory summed over processes (RSS, MB)")):
         out += ["", f"### {title}, lower is better", ""]
         out.append("| Page | " + " | ".join(LABEL[b] for b in order) + " |")
@@ -430,6 +582,7 @@ def main():
     ap.add_argument("--runs", type=int, default=7)
     ap.add_argument("--mem-runs", type=int, default=3)
     ap.add_argument("--only", default="", help="comma-separated browser names to include")
+    ap.add_argument("--no-startup", action="store_true", help="do not open the browsers' windows to time their start-up")
     args = ap.parse_args()
 
     browsers = discover(args.ours)
@@ -447,6 +600,10 @@ def main():
         size, where = install_size(name, exe)
         res["browsers"][name] = {"path": exe, "version": version(name, exe), "install_bytes": size, "install_path": where}
         print(f"{name}: {exe}  ({mb(size)} MB at {where})", flush=True)
+
+    if not args.no_startup:
+        with tempfile.TemporaryDirectory(prefix="bench-", ignore_cleanup_errors=True) as work:
+            res["startup"] = startup(browsers, work, args.runs)
 
     # Opera and Safari write no screenshot when asked to on the command line: they are steered, where
     # there is a driver for them, and otherwise only their size is known.

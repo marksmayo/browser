@@ -113,6 +113,9 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: bash scripts/get_opera.sh
+      - name: A screen to time start-up on
+        if: runner.os == 'Linux'
+        run: sudo apt-get install -yq xvfb xdotool >/dev/null
       - name: Generate page corpus
         run: python bench/gen_pages.py
       - name: Run benchmarks

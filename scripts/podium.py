@@ -123,6 +123,11 @@ def measured_events():
     before = len(events)
     if benches:
         pages = [p for p in PAGES if any(p in b["pages"] for b in benches)]
+        if any(b.get("startup") for b in benches):
+            def s(bench, b):
+                r = bench.get("startup", {}).get(b)
+                return r["median_ms"] if r and r["ok"] else None
+            events.append({"group": "Speed", "event": "Start-up: launch to a window on the screen", "values": mean_over_os(s), "fmt": "{:.0f} ms", "higher": False, "startup": True})
         for page in pages:
             def t(bench, b, page=page):
                 r = bench["pages"].get(page, {}).get(b)
@@ -152,7 +157,7 @@ def measured_events():
 
     for e in events[before:]:
         e["unmeasured"] = ("safari",) if e["event"] == "Install size" else ("safari", "opera")
-        if e["event"] != "Install size":
+        if e["event"] != "Install size" and not e.get("startup"):
             e["apart"] = driven(benches)
 
     sites, apart = load_sites()
@@ -324,6 +329,12 @@ def where_it_stands(events, visual):
         out += ranking("Speed", ["Median", "Fastest", "Slowest"], middle(speed, "{:.0f} ms"), ends(speed, "{:.0f} ms"))
         out += [f"The time from launching the browser to the pixels of a page, over the {pages} benchmark pages on each system ({systems}): "
                 "the median of them, and the fastest and the slowest. Each page has its own row in the measured events above.", ""]
+    start = next((e for e in events if e.get("startup")), None)
+    if start and start["values"].get("ours") is not None:
+        starts = {b: [bench["startup"][b][k] for bench in benches if (bench.get("startup") or {}).get(b) for k in ("min_ms", "max_ms")] for b in BROWSERS}
+        out += ranking("Start-up", ["Mean", "Fastest", "Slowest"], start, ends(starts, "{:.0f} ms"))
+        out += [f"The time from launching the browser as its user does, with a new profile, to its window being on the screen, over the systems ({systems}). "
+                "No page is asked for and no picture is taken, so every browser is measured the same way.", ""]
     if memory["ours"]:
         out += ranking("Memory", ["Median", "Least", "Most"], middle(memory, "{:.0f} MB"), ends(memory, "{:.0f} MB"))
         out += ["The most memory unique to the process tree while showing each of the same pages.", ""]
