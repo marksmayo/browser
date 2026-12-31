@@ -5,13 +5,13 @@ README is the scoreboard: every item here should end up moving an event there.
 
 ## How long it will take
 
-**About 260 hours of work, which is likely to be one to two weeks** (estimated on 31 December 2026).
+**About 250 hours of work, which is likely to be one to two weeks** (estimated on 31 December 2026).
 That is with coding agents doing the work, about three at a time:
 
 - Three at a time without a pause would be under 4 days, and one at a time 11 days.
 - The rest is an allowance, not a measurement: for merging and review, waiting for CI, builds that slow each
   other down on one machine, limits on use, and work that has to be done again.
-- The fifteen largest tasks (XL) are close to half of the hours, and some wait for others, so more
+- The fourteen largest tasks (XL) are close to half of the hours, and some wait for others, so more
   agents do not help in proportion. If they go badly, it is three weeks or more.
 
 It covers building and testing, not what only people can do or decide: buying signing certificates (4.24),
@@ -25,11 +25,11 @@ Chrome in every page.
 |---|---:|---:|---:|---:|---:|---:|
 | 1. Targets | 2 | 2 | 0 | 0 | 0 | 1 |
 | 2. Extensions | 11 | 1 | 5 | 5 | 0 | 18 |
-| 3. Engine | 63 | 6 | 25 | 21 | 11 | 168.5 |
+| 3. Engine | 63 | 6 | 25 | 22 | 10 | 163 |
 | 4. Browser features | 25 | 4 | 9 | 8 | 4 | 63 |
 | 5. Benchmarks | 6 | 3 | 3 | 0 | 0 | 4.5 |
 | 6. Housekeeping | 4 | 1 | 3 | 0 | 0 | 3.5 |
-| **All** | **111** | **17** | **45** | **34** | **15** | **258.5** |
+| **All** | **111** | **17** | **45** | **35** | **14** | **253** |
 
 **Sizes** are working time for one coding agent, with its tests, builds and fixes:
 
@@ -98,7 +98,8 @@ Done:
 - Requests by scripts, added scripts and added images load while the page goes on.
 - **Brio, our own JavaScript engine** (`brio/`), runs all scripts. The README shows where it stands among
   the engines of [zoo.js.org](https://zoo.js.org/), by the tests of
-  [javascript-zoo](https://github.com/ivankra/javascript-zoo), measured by CI.
+  [javascript-zoo](https://github.com/ivankra/javascript-zoo), measured by CI. It has an interpreter, and a compiler to machine code for functions that run often, which
+  has to be asked for.
 - ES modules, dynamic `import()`, import maps, `defer` and ordered added scripts.
 - `fetch`, `URL`, `FormData`, `MutationObserver`, `ResizeObserver`, `IntersectionObserver`,
   `PerformanceObserver`, storage, History API, custom elements, `Intl` (English only),
@@ -127,9 +128,9 @@ Done:
 | 3.5 | Shared workers; in service workers, answers that stream, `WindowClient.navigate`, `openWindow` and `focus`, the static router; the page's policy held against where a worker's answer came from | M |
 | 3.6 | Live collections kept per collection, and undone only where a change reaches | S |
 | 3.7 | Brio: the interpreter made faster (zoo score 3,200 and more). *Under way* | L |
-| 3.8 | Brio: a baseline JIT compiler beside the interpreter. *Under way* | XL |
+| 3.8 | Brio: the baseline JIT compiler (`brio/src/jit/`) on by default: it is off unless `BRIO_JIT=on`. Needs 4.22, all tests run on Linux and on a real Mac, objects made without a call of Rust, and the cause of the small programs that it slows | L |
 | 3.9 | Brio: an optimising compiler, with what the baseline learns about types | XL |
-| 3.10 | Brio: a run of test262 in CI, and what it finds | L |
+| 3.10 | Brio: test262 in CI (`brio/tests/test262.rs` runs it), and the 14% of it that fail, most of them `Temporal` | L |
 | 3.11 | Brio: proper tail calls, decorators, `using`, async iterator helpers | M |
 | 3.12 | `Intl` in the engine, and for locales other than English | L |
 | 3.13 | WebAssembly: an interpreter of our own behind a `WebAssembly` object | L |

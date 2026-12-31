@@ -286,7 +286,7 @@
       "edge": "gold",
       "safari": "gold",
       "opera": "gold",
-      "note": "Swish runs JavaScript in an interpreter, Brio"
+      "note": "Swish runs JavaScript in an interpreter; Brio has a compiler of one tier, which is off unless BRIO_JIT=on"
     },
     {
       "category": "Scripting",
