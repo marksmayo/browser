@@ -53,7 +53,7 @@
       "edge": "gold",
       "safari": "gold",
       "opera": "gold",
-      "note": "Swish: strict namespace-aware parser, used for documents in frames; no XSLT or DTD entities"
+      "note": "Swish: pages, frames and scripts; entities of the document's own DTD, style sheets, a folding tree, XPath; no XSLT, no Shift_JIS, EUC, Big5 or GBK"
     },
     {
       "category": "HTML",

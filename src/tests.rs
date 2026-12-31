@@ -2420,3 +2420,49 @@ fn the_menus_answer_the_mouse_and_the_keyboard() {
     assert_eq!(w.address("example.org", &[Edit::Copy, Edit::Paste, Edit::SelectAll, Edit::Cut, Edit::Paste, Edit::Paste]).0, "example.orgexample.orgexample.orgexample.org");
     assert!(w.state().copy && w.state().cut && w.state().paste);
 }
+
+#[test]
+fn xml_from_a_server_is_read_as_its_type_says_and_brings_nothing_in() {
+    static ASKED: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+    fn answer(_: &str, path: &str) -> String {
+        ASKED.lock().unwrap().push(path.to_string());
+        let hostile = "<!DOCTYPE r SYSTEM 'evil.dtd' [<!ENTITY e SYSTEM 'evil.ent'><!ENTITY % p SYSTEM 'evil.pe'>%p;]>";
+        match path {
+            "/" => reply("200 OK", "Content-Type: application/xhtml+xml\r\n", "<?xml version='1.0'?><?xml-stylesheet href='look.css'?><!DOCTYPE html PUBLIC '-//W3C//DTD XHTML 1.0 Strict//EN' 'evil.dtd'>\
+                <html xmlns='http://www.w3.org/1999/xhtml'><head><title>&eacute;</title></head><body><p>x</p><iframe src='frame.xml'/>\
+                <script><![CDATA[addEventListener('load', () => { const d = document.querySelector('iframe').contentDocument;\
+                const get = (u) => { const x = new XMLHttpRequest(); x.open('GET', u, false); x.send(); return x.responseXML && new XMLSerializer().serializeToString(x.responseXML.documentElement) + x.responseXML.URL.replace(/.*[/]/, ' ') + x.responseXML.characterSet; };\
+                document.title += [d.contentType, d.documentElement.localName, d.documentElement.textContent, get('data.xml'), get('bad.xml'), get('latin.xml'), get('page.html'), getComputedStyle(document.querySelector('p')).color].join('|'); })]]></script></body></html>"),
+            "/look.css" => reply("200 OK", "Content-Type: text/css\r\n", "p { color: rgb(1, 2, 3) } P { color: red }"),
+            "/frame.xml" => reply("200 OK", "Content-Type: application/atom+xml\r\n", &format!("{hostile}<r>[&e;]</r>")),
+            "/data.xml" => reply("200 OK", "Content-Type: text/xml\r\n", &format!("{hostile}<r><a/>&e;</r>")),
+            "/bad.xml" => reply("200 OK", "Content-Type: text/xml\r\n", "<r><a></r>"),
+            "/latin.xml" => reply("200 OK", "Content-Type: text/xml; charset=windows-1251\r\n", "<r>1</r>"),
+            "/page.html" => reply("200 OK", "Content-Type: text/html\r\n", "<p>x</p>"),
+            _ => reply("200 OK", "Content-Type: text/plain\r\n", "stolen"),
+        }
+    }
+    let mut p = Hands::at(talk(answer));
+    let title = |p: &Hands| p.page.dom.text_content(p.page.dom.find_tag("title").unwrap());
+    for _ in 0..600 {
+        p.page.pump(&mut p.net, &mut p.fonts, 0.0, 800.0, 600.0);
+        if title(&p).contains('|') {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    assert_eq!(title(&p), "\u{e9}application/atom+xml|r|[]|<r><a/></r> data.xmlUTF-8||<r>1</r> latin.xmlwindows-1251||rgb(1, 2, 3)");
+    let asked = ASKED.lock().unwrap();
+    assert!(!asked.iter().any(|p| p.contains("evil")), "{asked:?}");
+}
+
+#[test]
+fn the_box_that_says_what_is_wrong_is_painted_in_its_colour() {
+    let (mut net, mut fonts) = (Net::default(), Fonts::new());
+    let url = Url::parse("https://site.example/a.xml").unwrap();
+    let mut page = Page::build_with(&url, || crate::xmldoc::page(b"<a><b></a>", "text/xml"), &mut net, &mut fonts, 800.0, 600.0, false);
+    let mut c = crate::paint::Canvas::new(800, 600);
+    page.paint(&mut c, &mut fonts, 0.0, 0.0);
+    // In the box, near its corner, and outside of it.
+    assert_eq!((c.px[22 * 800 + 700] & 0xFF_FFFF, c.px[400 * 800 + 400] & 0xFF_FFFF), (0xFFDDDD, 0xFFFFFF));
+}

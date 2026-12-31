@@ -376,6 +376,23 @@ mod tests {
     }
 
     #[test]
+    fn a_click_folds_an_element_of_the_tree() {
+        let Asked(mut net, mut fonts, mut page) = show("text/xml", "<r><b>one</b><b>two</b></r>");
+        let summary = page.dom.descendants(page.dom.shadow_of(page.dom.document_element(Dom::ROOT).unwrap()).unwrap().0).into_iter().find(|&n| page.dom.tag(n) == "summary").unwrap();
+        let mut tall = Vec::new();
+        for _ in 0..3 {
+            page.layout(&mut net, &mut fonts, 800.0, 600.0);
+            let details = page.dom.nodes[summary].parent.unwrap();
+            let [r, _] = crate::layout::rect_of(page.root.as_ref().unwrap(), &page.dom, details).unwrap();
+            tall.push(r.3 - r.1);
+            let [r, _] = crate::layout::rect_of(page.root.as_ref().unwrap(), &page.dom, summary).unwrap();
+            page.pointer_down(&mut net, &mut fonts, r.0 + 20.0, (r.1 + r.3) / 2.0, 1);
+            page.pointer_up(&mut net, &mut fonts, r.0 + 20.0, (r.1 + r.3) / 2.0, 1);
+        }
+        assert!(tall[1] < tall[0] / 2.0 && tall[2] == tall[0], "{tall:?}");
+    }
+
+    #[test]
     fn what_is_not_well_formed_says_where() {
         let mut p = xhtml("<p>one</p>\n<p>two</b>");
         assert_eq!(p.ask("[document.documentElement.firstChild.localName, document.querySelectorAll('p').length, /line 2 at column 9/.test(document.documentElement.firstChild.textContent)]"), r#"["parsererror",2,true]"#);

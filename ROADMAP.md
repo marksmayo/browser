@@ -104,8 +104,12 @@ password-manager content script) plus per-API unit tests.
   elements that end their own kind); the full table of named character references.
   Left: `<script>` that blocks the parser mid-document, `<frameset>` in place of a body.
 - Incremental parsing and rendering while the page downloads.
-- Encodings beyond UTF-8 and Latin-1.
-- XML: entities declared in a DTD, XSLT.
+- Encodings of East Asia (Shift_JIS, EUC, Big5, GBK), and for HTML all beyond UTF-8 and Latin-1.
+- Done: XML and XHTML documents (`src/xml.rs`, `src/xmldoc.rs`): read by the rules of XML, with namespaces,
+  entities declared in the document, limits on their growth and on depth; errors shown with their place; style
+  sheets named by `<?xml-stylesheet?>`, else a tree that folds; `@namespace`; XPath (`src/xpath.rs`); `XMLSerializer`.
+  Left: two attributes of one element with the same name in different namespaces. XSLT is not planned:
+  Chrome 158 and later are without it, and the others mean to follow.
 
 ### CSS and layout
 - Done: flexbox, tables (`src/table.rs`: automatic and fixed layout, shared
