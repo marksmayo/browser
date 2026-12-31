@@ -123,6 +123,8 @@ pub struct Style {
     pub table_fixed: bool,
     pub empty_hide: bool,
     pub letter_spacing: f32,
+    /// Of each shadow of the text, whether it has the colour of the text, whatever that comes to be.
+    pub text_shadow: Rc<[(ShadowC, bool)]>,
     pub word_spacing: f32,
     pub border_box: bool,
     pub opacity: f32,
@@ -200,6 +202,7 @@ thread_local! {
     static NO_TRACKS: Rc<Template<Size>> = Rc::new(Template::none());
     static AUTO_TRACKS: Rc<[Track<Size>]> = Rc::from(vec![Track { min: Bound::Auto, max: Bound::Auto }]);
     static NO_SHADOWS: Rc<[ShadowC]> = Rc::from(Vec::new());
+    static NO_TEXT_SHADOWS: Rc<[(ShadowC, bool)]> = Rc::from(Vec::new());
     static EMPTY_VARS: Rc<crate::cssx::Vars> = Rc::new(crate::cssx::Vars::default());
     static DEFAULT_FAMILY: Rc<[String]> = Rc::from(vec!["serif".to_string()]);
 }
@@ -257,6 +260,7 @@ impl Style {
             table_fixed: false,
             empty_hide: false,
             letter_spacing: 0.0,
+            text_shadow: NO_TEXT_SHADOWS.with(|t| t.clone()),
             word_spacing: 0.0,
             border_box: false,
             opacity: 1.0,
@@ -333,6 +337,7 @@ impl Style {
             caption_below: parent.caption_below,
             empty_hide: parent.empty_hide,
             letter_spacing: parent.letter_spacing,
+            text_shadow: parent.text_shadow.clone(),
             word_spacing: parent.word_spacing,
             vars: parent.vars.clone(),
             fill: parent.fill,
@@ -459,6 +464,7 @@ pub fn copy_prop(st: &mut Style, from: &Style, prop: Prop) {
         BackdropFilter => Rc::make_mut(&mut st.fx).backdrop = from.fx.backdrop.clone(),
         MixBlendMode => Rc::make_mut(&mut st.fx).blend = from.fx.blend,
         BoxShadow => st.box_shadow = from.box_shadow.clone(),
+        TextShadow => st.text_shadow = from.text_shadow.clone(),
         Clip => st.clip = from.clip,
         LineClamp => st.line_clamp = from.line_clamp,
         HeightFit => st.height_fit = from.height_fit,
@@ -733,6 +739,12 @@ fn apply(st: &mut Style, parent: &Style, prop: Prop, val: &Val, cx: &Ctx) {
         (P::ContainerType, Val::Num(n)) => st.container_type = *n as u8,
         (P::ContainerName, Val::Families(n)) => st.container_name = if n.is_empty() { None } else { Some(n.join(" ").as_str().into()) },
         (P::Clip, Val::Clip(c)) => st.clip = c.as_ref().map(|c| (c.0, [size(&c.1[0]), size(&c.1[1]), size(&c.1[2]), size(&c.1[3])])),
+        (P::TextShadow, Val::Shadows(list)) => {
+            st.text_shadow = list
+                .iter()
+                .map(|s| (ShadowC { x: to_px(s.x, em, cx), y: to_px(s.y, em, cx), blur: to_px(s.blur, em, cx).max(0.0), spread: 0.0, color: s.color.unwrap_or(Color::BLACK), inset: false }, s.color.is_none()))
+                .collect();
+        }
         (P::BoxShadow, Val::Shadows(list)) => {
             let color = st.color;
             st.box_shadow = list

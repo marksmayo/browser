@@ -530,6 +530,7 @@ pub fn restyle(root: &mut LBox, swap: &HashMap<*const Style, Rc<Style>>, nodes: 
             let Some(new) = node.and_then(|n| nodes.get(&n)) else { return false };
             let mut c = (**st).clone();
             (c.color, c.visibility, c.pointer_events, c.cursor) = (new.color, new.visibility, new.pointer_events, new.cursor);
+            c.text_shadow = new.text_shadow.clone();
             if !text {
                 (c.fx, c.bg, c.box_shadow, c.outline) = (new.fx.clone(), new.bg.clone(), new.box_shadow.clone(), new.outline);
                 (c.background_color, c.opacity, c.z_index) = (new.background_color, new.opacity, new.z_index);

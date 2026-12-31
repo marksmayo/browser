@@ -723,7 +723,7 @@ pub enum Prop {
     FontFamily, FontSize, FontWeight, FontStyle, LineHeight,
     TextAlign, TextDecoration, TextIndent, TextTransform, WhiteSpace, VerticalAlign,
     ZIndex, Overflow, Visibility, ListStyleType, ListStyleInside, Content, CounterReset, CounterIncrement, CounterSet, Quotes,
-    BorderCollapse, BorderSpacing, BorderSpacingDown, CaptionSide, TableLayout, EmptyCells, LetterSpacing, WordSpacing, BoxSizing, Opacity, Cursor,
+    BorderCollapse, BorderSpacing, BorderSpacingDown, CaptionSide, TableLayout, EmptyCells, LetterSpacing, WordSpacing, TextShadow, BoxSizing, Opacity, Cursor,
     FlexDirection, FlexWrap, JustifyContent, AlignItems, AlignSelf, JustifyItems, JustifySelf, AlignContent,
     FlexGrow, FlexShrink, FlexBasis, Order, RowGap, ColumnGap,
     ColumnCount, ColumnWidth, ColumnRuleWidth, ColumnRuleStyle, ColumnRuleColor, ColumnSpan, BreakInside, BreakBefore, BreakAfter,
@@ -916,9 +916,11 @@ pub fn parse_color(t: &Tok) -> Option<Option<Color>> {
                         Tok::Dim(v, u) if u == "rad" => v.to_degrees(),
                         _ => return None,
                     };
+                    // Written the old way, with commas, only percentages will do (CSS Color 4, 7).
+                    let old = args.iter().any(|t| matches!(t, Tok::Comma));
                     let (s, l) = match (nums[1], nums[2]) {
                         (Tok::Pct(s), Tok::Pct(l)) => (s / 100.0, l / 100.0),
-                        (Tok::Num(s, _), Tok::Num(l, _)) => (s / 100.0, l / 100.0),
+                        (Tok::Num(s, _), Tok::Num(l, _)) if !old => (s / 100.0, l / 100.0),
                         _ => return None,
                     };
                     let a = alpha(nums.get(3))?;
@@ -1383,6 +1385,7 @@ fn longhand(name: &str) -> Option<Prop> {
         "empty-cells" => EmptyCells,
         "letter-spacing" => LetterSpacing,
         "word-spacing" => WordSpacing,
+        "text-shadow" => TextShadow,
         "box-sizing" => BoxSizing,
         "opacity" => Opacity,
         _ => return None,
@@ -1444,7 +1447,7 @@ pub(crate) fn inherits(p: Prop) -> bool {
     use Prop::*;
     matches!(
         p,
-        Color | FontFamily | FontSize | FontWeight | FontStyle | LineHeight | TextAlign | TextDecoration | TextIndent | TextTransform | WhiteSpace | LetterSpacing | WordSpacing | Visibility | Cursor
+        Color | FontFamily | FontSize | FontWeight | FontStyle | LineHeight | TextAlign | TextDecoration | TextIndent | TextTransform | WhiteSpace | LetterSpacing | WordSpacing | TextShadow | Visibility | Cursor
             | ListStyleType | ListStyleInside | Quotes | BorderCollapse | BorderSpacing | BorderSpacingDown | CaptionSide | EmptyCells | PointerEvents | Fill | Stroke | StrokeWidth | FillRule
     )
 }
@@ -2003,6 +2006,21 @@ fn parse_value(name: &str, v: &[&Tok], raw: &[Tok], out: &mut Vec<(Prop, Val)>) 
             };
             out.push((P::Clip, Val::Clip(Some(Rc::new((rect, edges))))));
             true
+        }
+        "text-shadow" => {
+            if kws == "none" && v.len() == 1 {
+                out.push((P::TextShadow, Val::Shadows(Rc::from(Vec::new()))));
+                return true;
+            }
+            // As for boxes, but letters have no inside and are not made larger (CSS Text Decoration 3, 4).
+            let lengths = raw.split(|t| matches!(t, Tok::Comma)).all(|p| p.iter().filter(|t| parse_len(t).is_some()).count() <= 3);
+            match parse_shadows(raw).filter(|l| lengths && l.iter().all(|s| !s.inset && !matches!(s.blur, Len::Px(b) if b < 0.0))) {
+                Some(list) => {
+                    out.push((P::TextShadow, Val::Shadows(Rc::from(list))));
+                    true
+                }
+                None => false,
+            }
         }
         "box-shadow" => {
             if kws == "none" && v.len() == 1 {
@@ -3722,6 +3740,10 @@ mod tests {
         assert_eq!(color("rgb(calc(100 + 100) calc(50% + 50%) 0)"), rgba(200, 255, 0, 255));
         assert_eq!(color("hsl(0, 100%, 50%)"), rgba(255, 0, 0, 255));
         assert_eq!(color("hsl(120 100% 50%)"), rgba(0, 255, 0, 255));
+        assert_eq!(color("hsl(120 100 50)"), rgba(0, 255, 0, 255));
+        for wrong in ["hsl(120, 100, 50)", "hsla(0, 0, 0, 1)"] {
+            assert!(color(wrong).is_none(), "{wrong}");
+        }
         assert_eq!(color("hsl(240deg 100% 50%)"), rgba(0, 0, 255, 255));
         assert_eq!(color("hsl(-120 100% 50%)"), rgba(0, 0, 255, 255));
         assert_eq!(color("hsl(480 100% 50%)"), rgba(0, 255, 0, 255));

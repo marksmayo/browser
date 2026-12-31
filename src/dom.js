@@ -2697,7 +2697,7 @@
     'grid-auto-columns grid-auto-flow grid-auto-rows grid-column-end grid-column-start grid-row-end grid-row-start grid-template-areas grid-template-columns grid-template-rows height ' +
     'justify-content justify-items justify-self left letter-spacing line-height list-style-image list-style-position list-style-type margin-bottom margin-left margin-right margin-top ' +
     'max-height max-width min-height min-width mix-blend-mode object-fit opacity order outline-color outline-offset outline-style outline-width overflow-x overflow-y ' +
-    'padding-bottom padding-left padding-right padding-top pointer-events position quotes right rotate row-gap scale stroke stroke-width table-layout text-align text-decoration-line text-indent text-overflow text-transform top ' +
+    'padding-bottom padding-left padding-right padding-top pointer-events position quotes right rotate row-gap scale stroke stroke-width table-layout text-align text-decoration-line text-indent text-overflow text-shadow text-transform top ' +
     'transform transform-origin transition-delay transition-duration transition-property translate vertical-align visibility white-space width word-spacing writing-mode z-index').split(' ');
   function computedStyle(el, pseudo) {
     if (!isNode(el) || typeOf(el) !== 1) throw new TypeError('getComputedStyle needs an element');

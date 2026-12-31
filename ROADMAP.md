@@ -12,7 +12,7 @@ Status words: **done** (shipped and tested), **partial** (works for common cases
 |---|---|---|
 | Acid1 | partial: about 99% pixel match with Chrome | Remaining difference is text anti-aliasing; check sub-pixel glyph positioning |
 | Acid2 | partial: about 99.9% pixel match | Same as Acid1 |
-| Acid3 | 99/100 on the score; 100 until `f793831` | The lost point is test 35, which wants the root element not to match `:first-child` (Selectors 3). Selectors 4 and the Web Platform Tests want it to match, and Chrome, Edge and Firefox fail test 35 the same way. The final render is not right yet: `text-shadow` is not drawn, `hsla(0, 0, 0, 1)` with commas and no percent signs is accepted, an `<object>` holding an HTML page shows its fallback, and the text of the `:visited` link shows |
+| Acid3 | 99/100 on the score; 100 until `f793831` | The lost point is test 35, which wants the root element not to match `:first-child` (Selectors 3). Selectors 4 and the Web Platform Tests want it to match, and Chrome, Edge and Firefox fail test 35 the same way. The final render is not right yet: an `<object>` holding an HTML page shows its fallback, and the text of the `:visited` link shows |
 | HTML5test | 321 of 555 | Almost everything below feeds this: media, input types, service workers, WebRTC, WebGL |
 | Medal table | Fourth of four | Every feature event where we hold silver or nothing is listed in section 3 or 4; the measured events with no result (CSS3 Test, Octane, Speedometer, the WebRTC subset) need the pages to run to completion in our engine first |
 | Fastest of the four | Ahead on launch, memory and install size | Keep it true as features land; JavaScript computation is behind (no JIT) |

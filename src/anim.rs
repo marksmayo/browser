@@ -681,6 +681,10 @@ fn blend(out: &mut Style, a: &Style, b: &Style, p: Prop, t: f32) -> bool {
             out.visibility = if seen && (a.visibility == self::Visibility::Visible || b.visibility == self::Visibility::Visible) { self::Visibility::Visible } else if t < 1.0 { a.visibility } else { b.visibility };
             true
         }
+        TextShadow => {
+            let list = |s: &Style| s.text_shadow.iter().map(|(sh, own)| if *own { ShadowC { color: s.color, ..*sh } } else { *sh }).collect::<Vec<_>>();
+            mix_shadows(&list(a), &list(b), t).map(|s| out.text_shadow = s.iter().map(|s| (*s, false)).collect()).is_some()
+        }
         BoxShadow => mix_shadows(&a.box_shadow, &b.box_shadow, t).map(|s| out.box_shadow = s).is_some(),
         Transform => mix_steps(&a.fx.transform, &b.fx.transform, t).map(|v| fx(out, &|e| e.transform = v.clone())).is_some(),
         Translate => match (mix_size(a.fx.translate.0, b.fx.translate.0, t), mix_size(a.fx.translate.1, b.fx.translate.1, t)) {
@@ -738,7 +742,7 @@ const SMOOTH: &[Prop] = {
         PaddingBottom, PaddingLeft, Top, Right, Bottom, Left, BorderTopWidth, BorderRightWidth, BorderBottomWidth, BorderLeftWidth,
         BorderTopColor, BorderRightColor, BorderBottomColor, BorderLeftColor, BorderTopLeftRadius, BorderTopRightRadius,
         BorderBottomRightRadius, BorderBottomLeftRadius, Color, BackgroundColor, Fill, Stroke, StrokeWidth, OutlineWidth, OutlineOffset,
-        OutlineColor, Opacity, FontSize, FontWeight, LineHeight, LetterSpacing, WordSpacing, TextIndent, FlexGrow, FlexShrink, FlexBasis,
+        OutlineColor, Opacity, FontSize, FontWeight, LineHeight, LetterSpacing, WordSpacing, TextShadow, TextIndent, FlexGrow, FlexShrink, FlexBasis,
         RowGap, ColumnGap, ZIndex, Visibility, BoxShadow, Transform, Translate, Rotate, Scale, TransformOrigin, Filter, BackdropFilter,
         BackgroundPosition, BackgroundSize,
     ]
@@ -1065,6 +1069,7 @@ pub fn only_paint(a: &Style, b: &Style) -> bool {
     (c.color, c.background_color, c.border_color, c.border_style, c.opacity) = (b.color, b.background_color, b.border_color, b.border_style, b.opacity);
     (c.outline, c.radius, c.visibility, c.pointer_events, c.cursor, c.z_index) = (b.outline, b.radius, b.visibility, b.pointer_events, b.cursor, b.z_index);
     c.text_decoration = b.text_decoration;
+    c.text_shadow = b.text_shadow.clone();
     c == *b
 }
 
@@ -1369,13 +1374,13 @@ mod tests {
             .x { width: 100px; height: 40px; min-width: 10px; max-width: 1000px; min-height: 0px; max-height: 500px; margin: 0 0 0 -10px; padding: 0 0 0 0;
               top: 0px; right: 0px; bottom: 10px; left: 10px; border-width: 2px 0 0 10px; border-color: rgb(0,0,0); border-radius: 0px; color: rgb(0,0,0); background-color: rgb(255,0,0);
               fill: rgb(0,0,0); stroke: rgb(0,0,0); stroke-width: 1px; outline-width: 2px; outline-offset: 0px; outline-color: rgb(0,0,0); opacity: 0.2; font-size: 10px; font-weight: 400;
-              line-height: 20px; letter-spacing: 0px; word-spacing: 0px; text-indent: 0px; flex-grow: 0; flex-shrink: 1; flex-basis: 0px; row-gap: 0px; column-gap: 0px; z-index: 1;
+              line-height: 20px; letter-spacing: 0px; text-shadow: 0px 0px 0px rgb(0,0,0); word-spacing: 0px; text-indent: 0px; flex-grow: 0; flex-shrink: 1; flex-basis: 0px; row-gap: 0px; column-gap: 0px; z-index: 1;
               visibility: hidden; box-shadow: 0 0 0 0 rgb(0,0,0); transform: translate(10px, 0px); translate: 0px 0px; rotate: 0deg; scale: 1; transform-origin: 0px 0px;
               filter: blur(2px); backdrop-filter: opacity(1); background-position: 0px 0px; background-size: 10px 10px }
             .y { width: 200px; height: 80px; min-width: 30px; max-width: 50%; min-height: 10px; max-height: 700px; margin: 8px 6px 4px 30px; padding: 20px 2px 4px 6px;
               top: 40px; right: 20px; bottom: 30px; left: 50%; border-width: 6px 4px 2px 20px; border-color: rgb(100,200,50); border-radius: 10px 20px 30px 40px; color: rgb(200,100,50); background-color: rgba(255,0,0,0.2);
               fill: rgb(100,0,0); stroke: rgb(0,100,0); stroke-width: 3px; outline-width: 6px; outline-offset: 4px; outline-color: rgb(100,100,100); opacity: 0.8; font-size: 30px; font-weight: 700;
-              line-height: 30px; letter-spacing: 4px; word-spacing: 8px; text-indent: 20px; flex-grow: 2; flex-shrink: 3; flex-basis: 100px; row-gap: 10px; column-gap: 20px; z-index: 4;
+              line-height: 30px; letter-spacing: 4px; text-shadow: 4px 8px 2px rgb(100,0,0); word-spacing: 8px; text-indent: 20px; flex-grow: 2; flex-shrink: 3; flex-basis: 100px; row-gap: 10px; column-gap: 20px; z-index: 4;
               visibility: visible; box-shadow: 10px 20px 8px 4px rgb(100,100,100); transform: translate(30px, 0px) rotate(90deg); translate: 20px 40px; rotate: 90deg; scale: 3 2; transform-origin: 100px 50px;
               filter: blur(6px); backdrop-filter: opacity(0.5); background-position: 20px 40px; background-size: 30px 50px }</style><div id=a class=x>a</div><script></script>",
         );
@@ -1418,6 +1423,8 @@ mod tests {
             (s.font_weight as f32, 550.0),
             (s.letter_spacing, 2.0),
             (s.word_spacing, 4.0),
+            (s.text_shadow[0].0.x, 2.0),
+            (s.text_shadow[0].0.y, 4.0),
             (px(s.text_indent), 10.0),
             (s.flex_grow, 1.0),
             (s.flex_shrink, 2.0),

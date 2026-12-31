@@ -517,6 +517,8 @@ fn plain(st: &Style, prop: &str) -> Option<String> {
         "text-indent" => size(st.text_indent, "0px"),
         "letter-spacing" => if st.letter_spacing == 0.0 { "normal".to_string() } else { px(st.letter_spacing) },
         "word-spacing" => px(st.word_spacing),
+        "text-shadow" if st.text_shadow.is_empty() => "none".to_string(),
+        "text-shadow" => list(&st.text_shadow, |(s, own)| format!("{} {} {} {}", color(if *own { st.color } else { s.color }), px(s.x), px(s.y), px(s.blur))),
         "border-collapse" => if st.border_collapse { "collapse" } else { "separate" }.to_string(),
         "border-spacing" if st.border_spacing.0 == st.border_spacing.1 => px(st.border_spacing.0),
         "border-spacing" => format!("{} {}", px(st.border_spacing.0), px(st.border_spacing.1)),
@@ -789,7 +791,7 @@ mod tests {
             ("color", "rgb(10, 20, 30)"), ("font-family", "monospace"), ("font-size", "31px"), ("font-weight", "700"), ("font-style", "italic"), ("line-height", "37px"),
             ("text-align", "center"), ("text-indent", "12px"), ("text-transform", "uppercase"), ("white-space", "pre"), ("visibility", "hidden"), ("pointer-events", "none"),
             ("cursor", "pointer"), ("list-style-type", "square"), ("list-style-position", "inside"), ("quotes", "\"<\" \">\""), ("border-collapse", "collapse"),
-            ("border-spacing", "3px 4px"), ("caption-side", "bottom"), ("empty-cells", "hide"), ("letter-spacing", "2px"), ("word-spacing", "3px"),
+            ("border-spacing", "3px 4px"), ("caption-side", "bottom"), ("empty-cells", "hide"), ("letter-spacing", "2px"), ("word-spacing", "3px"), ("text-shadow", "rgb(255, 0, 0) 1px 2px 3px"),
             ("fill", "rgb(1, 1, 1)"), ("stroke", "rgb(2, 2, 2)"), ("stroke-width", "3px"),
         ];
         let props: Vec<&str> = given.iter().map(|g| g.0).collect();
