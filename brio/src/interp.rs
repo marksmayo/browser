@@ -198,9 +198,9 @@ impl Vm {
         Ok(UNDEFINED)
     }
     #[inline(always)]
-    fn get_site(&mut self, v: Value, site: *mut Site) -> Res {
+    fn get_site(&mut self, v: Value, is_obj: bool, site: *mut Site) -> Res {
         let s = unsafe { &*site };
-        if v.is_obj() {
+        if is_obj {
             let o = v.as_obj();
             if o.shape.0 == s.shape {
                 if s.kind == 1 {
@@ -227,9 +227,9 @@ impl Vm {
     }
 
     #[inline(always)]
-    fn set_site(&mut self, t: Value, v: Value, site: *mut Site, strict: bool) -> Res<()> {
+    fn set_site(&mut self, t: Value, is_obj: bool, v: Value, site: *mut Site, strict: bool) -> Res<()> {
         let s = unsafe { &*site };
-        if t.is_obj() {
+        if is_obj {
             let mut o = t.as_obj();
             if o.shape.0 == s.shape {
                 if s.kind == 1 {
@@ -979,15 +979,46 @@ impl Vm {
                         ip = unsafe { ip.offset($o as isize) }
                     };
                 }
+                // Is the value in a register a small integer, or an object? Its kind is read by
+                // itself, so that the processor compares it where it lies and the value need not
+                // be taken apart.
+                //
+                // Sound: `regs` points at registers of this frame, each a `Value` of eight bytes
+                // of which `KIND_AT` names the two that hold the kind, and the compiler names no
+                // register past those the frame has.
+                macro_rules! kind {
+                    ($i:expr) => {
+                        unsafe { (regs.add($i as usize) as *const u16).add(KIND_AT).read() }
+                    };
+                }
+                // Arithmetic on two registers ($y is a register), or a register and a small
+                // number written in the instruction ($n).
                 macro_rules! math {
-                    ($d:ident, $a:expr, $b:expr, $op:tt, $check:ident, $slow:expr) => {{
-                        let (x, y) = ($a, $b);
-                        if x.is_int() && y.is_int() {
-                            r!($d) = match x.as_int().$check(y.as_int()) {
+                    ($d:ident, $x:ident, reg $y:ident, $op:tt, $check:ident, $slow:expr) => {{
+                        if kind!($x) == KIND_INT && kind!($y) == KIND_INT {
+                            let (a, b) = (r!($x).as_int(), r!($y).as_int());
+                            r!($d) = match a.$check(b) {
                                 Some(n) => Value::int(n),
-                                None => Value::double(x.as_int() as f64 $op y.as_int() as f64),
+                                None => Value::double(a as f64 $op b as f64),
                             };
-                        } else if x.is_num() && y.is_num() {
+                        } else {
+                            math!(@slow $d, r!($x), r!($y), $op, $slow)
+                        }
+                    }};
+                    ($d:ident, $x:ident, int $n:ident, $op:tt, $check:ident, $slow:expr) => {{
+                        if kind!($x) == KIND_INT {
+                            let (a, b) = (r!($x).as_int(), $n as i32);
+                            r!($d) = match a.$check(b) {
+                                Some(n) => Value::int(n),
+                                None => Value::double(a as f64 $op b as f64),
+                            };
+                        } else {
+                            math!(@slow $d, r!($x), Value::int($n as i32), $op, $slow)
+                        }
+                    }};
+                    (@slow $d:ident, $a:expr, $b:expr, $op:tt, $slow:expr) => {{
+                        let (x, y) = ($a, $b);
+                        if x.is_num() && y.is_num() {
                             r!($d) = Value::double(x.as_num() $op y.as_num());
                         } else {
                             let v = t!($slow(self, x, y));
@@ -996,12 +1027,25 @@ impl Vm {
                     }};
                 }
                 macro_rules! bits {
-                    ($d:ident, $a:expr, $b:expr, $op:expr, |$x:ident, $y:ident| $e:expr) => {{
-                        let (x, y) = ($a, $b);
-                        if x.is_int() && y.is_int() {
-                            let ($x, $y) = (x.as_int(), y.as_int());
+                    ($d:ident, $p:ident, reg $q:ident, $op:expr, |$x:ident, $y:ident| $e:expr) => {{
+                        if kind!($p) == KIND_INT && kind!($q) == KIND_INT {
+                            let ($x, $y) = (r!($p).as_int(), r!($q).as_int());
                             r!($d) = Value::int($e);
-                        } else if x.is_num() && y.is_num() {
+                        } else {
+                            bits!(@slow $d, r!($p), r!($q), $op, |$x, $y| $e)
+                        }
+                    }};
+                    ($d:ident, $p:ident, int $n:ident, $op:expr, |$x:ident, $y:ident| $e:expr) => {{
+                        if kind!($p) == KIND_INT {
+                            let ($x, $y) = (r!($p).as_int(), $n as i32);
+                            r!($d) = Value::int($e);
+                        } else {
+                            bits!(@slow $d, r!($p), Value::int($n as i32), $op, |$x, $y| $e)
+                        }
+                    }};
+                    (@slow $d:ident, $a:expr, $b:expr, $op:expr, |$x:ident, $y:ident| $e:expr) => {{
+                        let (x, y) = ($a, $b);
+                        if x.is_num() && y.is_num() {
                             let ($x, $y) = (number::to_int32(x.as_num()), number::to_int32(y.as_num()));
                             r!($d) = Value::int($e);
                         } else {
@@ -1022,12 +1066,80 @@ impl Vm {
                         }
                     }};
                 }
+                // A property by name: what most places find, a property of the object itself or
+                // of one it inherits from, without a call.
+                macro_rules! prop {
+                    ($o:ident, $s:ident) => {{
+                        let site = unsafe { sites.add($s as usize) };
+                        let is_obj = kind!($o) == KIND_OBJ;
+                        'found: {
+                            if is_obj {
+                                let st = unsafe { &*site };
+                                let p = r!($o).as_obj();
+                                if p.shape.0 == st.shape {
+                                    if st.kind == 1 {
+                                        let x = p.slot(st.slot as usize);
+                                        if !x.is_empty() {
+                                            break 'found x;
+                                        }
+                                    } else if st.kind == 2 && st.epoch == self.epoch {
+                                        break 'found Gc(st.holder).slot(st.slot as usize);
+                                    }
+                                }
+                            }
+                            t!(self.get_site(r!($o), is_obj, site))
+                        }
+                    }};
+                }
+                // `++x` and `--x`, and `x++` and `x--`, each with its own code: one more or less.
+                macro_rules! step {
+                    ($d:ident, $x:ident, $by:expr) => {{
+                        if kind!($x) == KIND_INT {
+                            let n = r!($x).as_int();
+                            r!($d) = match n.checked_add($by) {
+                                Some(n) => Value::int(n),
+                                None => Value::double(n as f64 + $by as f64),
+                            };
+                        } else {
+                            let x = t!(self.to_numeric(r!($x)));
+                            r!($d) = if x.is_big() { self.big(x.as_big().n.add(&crate::bigint::BigInt::from_i64($by as i64))) } else { Value::num(x.as_num() + $by as f64) };
+                        }
+                    }};
+                }
+                macro_rules! step_after {
+                    ($d:ident, $x:ident, $by:expr) => {{
+                        let v = r!($x);
+                        if kind!($x) == KIND_INT {
+                            r!($d) = v;
+                            r!($x) = match v.as_int().checked_add($by) {
+                                Some(n) => Value::int(n),
+                                None => Value::double(v.as_int() as f64 + $by as f64),
+                            };
+                        } else {
+                            let v = t!(self.to_numeric(v));
+                            r!($d) = v;
+                            r!($x) = if v.is_big() { self.big(v.as_big().n.add(&crate::bigint::BigInt::from_i64($by as i64))) } else { Value::num(v.as_num() + $by as f64) };
+                        }
+                    }};
+                }
                 macro_rules! less {
-                    ($x:expr, $y:expr, $op:tt) => {{
+                    ($x:ident, reg $y:ident, $op:tt) => {{
+                        if kind!($x) == KIND_INT && kind!($y) == KIND_INT {
+                            r!($x).as_int() $op r!($y).as_int()
+                        } else {
+                            less!(@slow r!($x), r!($y), $op)
+                        }
+                    }};
+                    ($x:ident, int $n:ident, $op:tt) => {{
+                        if kind!($x) == KIND_INT {
+                            r!($x).as_int() $op $n as i32
+                        } else {
+                            less!(@slow r!($x), Value::int($n as i32), $op)
+                        }
+                    }};
+                    (@slow $x:expr, $y:expr, $op:tt) => {{
                         let (x, y) = ($x, $y);
-                        if x.is_int() && y.is_int() {
-                            x.as_int() $op y.as_int()
-                        } else if x.is_num() && y.is_num() {
+                        if x.is_num() && y.is_num() {
                             x.as_num() $op y.as_num()
                         } else {
                             use std::cmp::Ordering::*;
@@ -1143,27 +1255,30 @@ impl Vm {
                         Op::False(d) => r!(d) = FALSE,
                         Op::Empty(d) => r!(d) = EMPTY,
 
-                        Op::Add(d, x, y) => math!(d, r!(x), r!(y), +, checked_add, |vm: &mut Vm, x, y| vm.add_values(x, y)),
-                        Op::AddI(d, x, n) => math!(d, r!(x), Value::int(n as i32), +, checked_add, |vm: &mut Vm, x, y| vm.add_values(x, y)),
-                        Op::Sub(d, x, y) => math!(d, r!(x), r!(y), -, checked_sub, |vm: &mut Vm, x, y| vm.arith(BinOp::Sub, x, y)),
-                        Op::SubI(d, x, n) => math!(d, r!(x), Value::int(n as i32), -, checked_sub, |vm: &mut Vm, x, y| vm.arith(BinOp::Sub, x, y)),
-                        Op::Mul(..) | Op::MulI(..) => {
-                            let (d, x, y) = match op {
-                                Op::Mul(d, x, y) => (d, r!(x), r!(y)),
-                                Op::MulI(d, x, n) => (d, r!(x), Value::int(n as i32)),
-                                _ => unreachable!(),
-                            };
-                            if x.is_int() && y.is_int() {
-                                let (p, q) = (x.as_int(), y.as_int());
+                        Op::Add(d, x, y) => math!(d, x, reg y, +, checked_add, |vm: &mut Vm, x, y| vm.add_values(x, y)),
+                        Op::AddI(d, x, n) => math!(d, x, int n, +, checked_add, |vm: &mut Vm, x, y| vm.add_values(x, y)),
+                        Op::Sub(d, x, y) => math!(d, x, reg y, -, checked_sub, |vm: &mut Vm, x, y| vm.arith(BinOp::Sub, x, y)),
+                        Op::SubI(d, x, n) => math!(d, x, int n, -, checked_sub, |vm: &mut Vm, x, y| vm.arith(BinOp::Sub, x, y)),
+                        Op::Mul(d, x, y) => {
+                            if kind!(x) == KIND_INT && kind!(y) == KIND_INT {
+                                let (p, q) = (r!(x).as_int(), r!(y).as_int());
                                 r!(d) = match p.checked_mul(q) {
                                     Some(n) if n != 0 || (p | q) >= 0 => Value::int(n),
                                     _ => Value::double(p as f64 * q as f64),
                                 };
-                            } else if x.is_num() && y.is_num() {
-                                r!(d) = Value::double(x.as_num() * y.as_num());
                             } else {
-                                let v = t!(self.arith(BinOp::Mul, x, y));
-                                r!(d) = v;
+                                math!(@slow d, r!(x), r!(y), *, |vm: &mut Vm, x, y| vm.arith(BinOp::Mul, x, y))
+                            }
+                        }
+                        Op::MulI(d, x, n) => {
+                            if kind!(x) == KIND_INT {
+                                let (p, q) = (r!(x).as_int(), n as i32);
+                                r!(d) = match p.checked_mul(q) {
+                                    Some(n) if n != 0 || (p | q) >= 0 => Value::int(n),
+                                    _ => Value::double(p as f64 * q as f64),
+                                };
+                            } else {
+                                math!(@slow d, r!(x), Value::int(n as i32), *, |vm: &mut Vm, x, y| vm.arith(BinOp::Mul, x, y))
                             }
                         }
                         Op::Div(d, x, y) => {
@@ -1182,22 +1297,22 @@ impl Vm {
                             let v = t!(self.arith(BinOp::Exp, r!(x), r!(y)));
                             r!(d) = v;
                         }
-                        Op::BitAnd(d, x, y) => bits!(d, r!(x), r!(y), BinOp::BitAnd, |a, b| a & b),
-                        Op::AndI(d, x, n) => bits!(d, r!(x), Value::int(n as i32), BinOp::BitAnd, |a, b| a & b),
-                        Op::BitOr(d, x, y) => bits!(d, r!(x), r!(y), BinOp::BitOr, |a, b| a | b),
-                        Op::OrI(d, x, n) => bits!(d, r!(x), Value::int(n as i32), BinOp::BitOr, |a, b| a | b),
-                        Op::BitXor(d, x, y) => bits!(d, r!(x), r!(y), BinOp::BitXor, |a, b| a ^ b),
-                        Op::Shl(d, x, y) => bits!(d, r!(x), r!(y), BinOp::Shl, |a, b| a.wrapping_shl(b as u32)),
-                        Op::ShlI(d, x, n) => bits!(d, r!(x), Value::int(n as i32), BinOp::Shl, |a, b| a.wrapping_shl(b as u32)),
-                        Op::Shr(d, x, y) => bits!(d, r!(x), r!(y), BinOp::Shr, |a, b| a.wrapping_shr(b as u32)),
-                        Op::ShrI(d, x, n) => bits!(d, r!(x), Value::int(n as i32), BinOp::Shr, |a, b| a.wrapping_shr(b as u32)),
+                        Op::BitAnd(d, x, y) => bits!(d, x, reg y, BinOp::BitAnd, |a, b| a & b),
+                        Op::AndI(d, x, n) => bits!(d, x, int n, BinOp::BitAnd, |a, b| a & b),
+                        Op::BitOr(d, x, y) => bits!(d, x, reg y, BinOp::BitOr, |a, b| a | b),
+                        Op::OrI(d, x, n) => bits!(d, x, int n, BinOp::BitOr, |a, b| a | b),
+                        Op::BitXor(d, x, y) => bits!(d, x, reg y, BinOp::BitXor, |a, b| a ^ b),
+                        Op::Shl(d, x, y) => bits!(d, x, reg y, BinOp::Shl, |a, b| a.wrapping_shl(b as u32)),
+                        Op::ShlI(d, x, n) => bits!(d, x, int n, BinOp::Shl, |a, b| a.wrapping_shl(b as u32)),
+                        Op::Shr(d, x, y) => bits!(d, x, reg y, BinOp::Shr, |a, b| a.wrapping_shr(b as u32)),
+                        Op::ShrI(d, x, n) => bits!(d, x, int n, BinOp::Shr, |a, b| a.wrapping_shr(b as u32)),
                         Op::UShr(d, x, y) => ushr!(d, r!(x), r!(y)),
                         Op::UShrI(d, x, n) => ushr!(d, r!(x), Value::int(n as i32)),
 
-                        Op::Lt(d, x, y) => r!(d) = Value::bool(less!(r!(x), r!(y), <)),
-                        Op::Le(d, x, y) => r!(d) = Value::bool(less!(r!(x), r!(y), <=)),
-                        Op::Gt(d, x, y) => r!(d) = Value::bool(less!(r!(x), r!(y), >)),
-                        Op::Ge(d, x, y) => r!(d) = Value::bool(less!(r!(x), r!(y), >=)),
+                        Op::Lt(d, x, y) => r!(d) = Value::bool(less!(x, reg y, <)),
+                        Op::Le(d, x, y) => r!(d) = Value::bool(less!(x, reg y, <=)),
+                        Op::Gt(d, x, y) => r!(d) = Value::bool(less!(x, reg y, >)),
+                        Op::Ge(d, x, y) => r!(d) = Value::bool(less!(x, reg y, >=)),
                         Op::SEq(d, x, y) => r!(d) = Value::bool(same!(r!(x), r!(y))),
                         Op::SNe(d, x, y) => r!(d) = Value::bool(!same!(r!(x), r!(y))),
                         Op::Eq(d, x, y) => {
@@ -1248,34 +1363,10 @@ impl Vm {
                             let k = self.type_of(r!(x));
                             r!(d) = self.core.atoms.list[k.0 as usize];
                         }
-                        Op::Inc(d, x) | Op::Dec(d, x) => {
-                            let x = r!(x);
-                            let by = if matches!(op, Op::Inc(..)) { 1 } else { -1 };
-                            r!(d) = if x.is_int() {
-                                match x.as_int().checked_add(by) {
-                                    Some(n) => Value::int(n),
-                                    None => Value::double(x.as_int() as f64 + by as f64),
-                                }
-                            } else {
-                                let x = t!(self.to_numeric(x));
-                                if x.is_big() { self.big(x.as_big().n.add(&crate::bigint::BigInt::from_i64(by as i64))) } else { Value::num(x.as_num() + by as f64) }
-                            };
-                        }
-                        Op::PostInc(d, x) | Op::PostDec(d, x) => {
-                            let v = r!(x);
-                            let by = if matches!(op, Op::PostInc(..)) { 1 } else { -1 };
-                            if v.is_int() {
-                                r!(d) = v;
-                                r!(x) = match v.as_int().checked_add(by) {
-                                    Some(n) => Value::int(n),
-                                    None => Value::double(v.as_int() as f64 + by as f64),
-                                };
-                            } else {
-                                let v = t!(self.to_numeric(v));
-                                r!(d) = v;
-                                r!(x) = if v.is_big() { self.big(v.as_big().n.add(&crate::bigint::BigInt::from_i64(by as i64))) } else { Value::num(v.as_num() + by as f64) };
-                            }
-                        }
+                        Op::Inc(d, x) => step!(d, x, 1),
+                        Op::Dec(d, x) => step!(d, x, -1),
+                        Op::PostInc(d, x) => step_after!(d, x, 1),
+                        Op::PostDec(d, x) => step_after!(d, x, -1),
                         Op::ToNumeric(d, x) => {
                             let x = r!(x);
                             r!(d) = if x.is_num() { x } else { t!(self.to_numeric(x)) };
@@ -1310,16 +1401,16 @@ impl Vm {
                             }
                             self.safepoint();
                         }
-                        Op::LLt(x, y, o) => turn!(less!(r!(x), r!(y), <), o),
-                        Op::LLe(x, y, o) => turn!(less!(r!(x), r!(y), <=), o),
-                        Op::LGt(x, y, o) => turn!(less!(r!(x), r!(y), >), o),
-                        Op::LGe(x, y, o) => turn!(less!(r!(x), r!(y), >=), o),
+                        Op::LLt(x, y, o) => turn!(less!(x, reg y, <), o),
+                        Op::LLe(x, y, o) => turn!(less!(x, reg y, <=), o),
+                        Op::LGt(x, y, o) => turn!(less!(x, reg y, >), o),
+                        Op::LGe(x, y, o) => turn!(less!(x, reg y, >=), o),
                         Op::LNe(x, y, o) => turn!(!alike!(r!(x), r!(y)), o),
                         Op::LSNe(x, y, o) => turn!(!same!(r!(x), r!(y)), o),
-                        Op::LLtI(x, n, o) => turn!(less!(r!(x), Value::int(n as i32), <), o),
-                        Op::LLeI(x, n, o) => turn!(less!(r!(x), Value::int(n as i32), <=), o),
-                        Op::LGtI(x, n, o) => turn!(less!(r!(x), Value::int(n as i32), >), o),
-                        Op::LGeI(x, n, o) => turn!(less!(r!(x), Value::int(n as i32), >=), o),
+                        Op::LLtI(x, n, o) => turn!(less!(x, int n, <), o),
+                        Op::LLeI(x, n, o) => turn!(less!(x, int n, <=), o),
+                        Op::LGtI(x, n, o) => turn!(less!(x, int n, >), o),
+                        Op::LGeI(x, n, o) => turn!(less!(x, int n, >=), o),
                         Op::LT(x, o) => {
                             let x = r!(x);
                             turn!(if x.is_bool() { x == TRUE } else { self.truthy(x) }, o);
@@ -1348,22 +1439,22 @@ impl Vm {
                         }
                         Op::JUndef(x, o) => branch!(r!(x).is_undef(), o),
                         Op::JNotUndef(x, o) => branch!(!r!(x).is_undef(), o),
-                        Op::JLt(x, y, o) => branch!(less!(r!(x), r!(y), <), o),
-                        Op::JLe(x, y, o) => branch!(less!(r!(x), r!(y), <=), o),
-                        Op::JGt(x, y, o) => branch!(less!(r!(x), r!(y), >), o),
-                        Op::JGe(x, y, o) => branch!(less!(r!(x), r!(y), >=), o),
-                        Op::JNLt(x, y, o) => branch!(!less!(r!(x), r!(y), <), o),
-                        Op::JNLe(x, y, o) => branch!(!less!(r!(x), r!(y), <=), o),
-                        Op::JNGt(x, y, o) => branch!(!less!(r!(x), r!(y), >), o),
-                        Op::JNGe(x, y, o) => branch!(!less!(r!(x), r!(y), >=), o),
-                        Op::JLtI(x, n, o) => branch!(less!(r!(x), Value::int(n as i32), <), o),
-                        Op::JLeI(x, n, o) => branch!(less!(r!(x), Value::int(n as i32), <=), o),
-                        Op::JGtI(x, n, o) => branch!(less!(r!(x), Value::int(n as i32), >), o),
-                        Op::JGeI(x, n, o) => branch!(less!(r!(x), Value::int(n as i32), >=), o),
-                        Op::JNLtI(x, n, o) => branch!(!less!(r!(x), Value::int(n as i32), <), o),
-                        Op::JNLeI(x, n, o) => branch!(!less!(r!(x), Value::int(n as i32), <=), o),
-                        Op::JNGtI(x, n, o) => branch!(!less!(r!(x), Value::int(n as i32), >), o),
-                        Op::JNGeI(x, n, o) => branch!(!less!(r!(x), Value::int(n as i32), >=), o),
+                        Op::JLt(x, y, o) => branch!(less!(x, reg y, <), o),
+                        Op::JLe(x, y, o) => branch!(less!(x, reg y, <=), o),
+                        Op::JGt(x, y, o) => branch!(less!(x, reg y, >), o),
+                        Op::JGe(x, y, o) => branch!(less!(x, reg y, >=), o),
+                        Op::JNLt(x, y, o) => branch!(!less!(x, reg y, <), o),
+                        Op::JNLe(x, y, o) => branch!(!less!(x, reg y, <=), o),
+                        Op::JNGt(x, y, o) => branch!(!less!(x, reg y, >), o),
+                        Op::JNGe(x, y, o) => branch!(!less!(x, reg y, >=), o),
+                        Op::JLtI(x, n, o) => branch!(less!(x, int n, <), o),
+                        Op::JLeI(x, n, o) => branch!(less!(x, int n, <=), o),
+                        Op::JGtI(x, n, o) => branch!(less!(x, int n, >), o),
+                        Op::JGeI(x, n, o) => branch!(less!(x, int n, >=), o),
+                        Op::JNLtI(x, n, o) => branch!(!less!(x, int n, <), o),
+                        Op::JNLeI(x, n, o) => branch!(!less!(x, int n, <=), o),
+                        Op::JNGtI(x, n, o) => branch!(!less!(x, int n, >), o),
+                        Op::JNGeI(x, n, o) => branch!(!less!(x, int n, >=), o),
                         Op::JSEq(x, y, o) => branch!(same!(r!(x), r!(y)), o),
                         Op::JSNe(x, y, o) => branch!(!same!(r!(x), r!(y)), o),
                         Op::JSEqI(x, n, o) => branch!(same!(r!(x), Value::int(n as i32)), o),
@@ -1458,7 +1549,7 @@ impl Vm {
                         Op::GlobalThis(d) => r!(d) = self.realm.this,
 
                         Op::GetProp(d, o, s) => {
-                            let v = t!(self.get_site(r!(o), sites.add(s as usize)));
+                            let v = prop!(o, s);
                             r!(d) = v;
                         }
                         Op::GetLen(d, o, s) => {
@@ -1474,15 +1565,27 @@ impl Vm {
                             };
                         }
                         Op::GetMethod(d, o, s) => {
-                            let o = r!(o);
-                            let v = t!(self.get_site(o, sites.add(s as usize)));
+                            let v = prop!(o, s);
+                            r!(d + 1) = r!(o);
                             r!(d) = v;
-                            r!(d + 1) = o;
                         }
-                        Op::SetProp(o, x, s) => t!(self.set_site(r!(o), r!(x), sites.add(s as usize), (*(*fp).code).strict)),
+                        Op::SetProp(o, x, s) => {
+                            let site = unsafe { sites.add(s as usize) };
+                            let is_obj = kind!(o) == KIND_OBJ;
+                            if is_obj {
+                                let st = unsafe { &*site };
+                                let mut p = r!(o).as_obj();
+                                if p.shape.0 == st.shape && st.kind == 1 {
+                                    p.set_slot(st.slot as usize, r!(x));
+                                    continue;
+                                }
+                            }
+                            t!(self.set_site(r!(o), is_obj, r!(x), site, (*(*fp).code).strict))
+                        }
                         Op::GetElem(d, o, i) => {
+                            let quick = kind!(o) == KIND_OBJ && kind!(i) == KIND_INT;
                             let (o, i) = (r!(o), r!(i));
-                            if o.is_obj() && i.is_int() {
+                            if quick {
                                 let p = o.as_obj();
                                 if let Some(&v) = p.elems.get(i.as_int() as u32 as usize) {
                                     if !v.is_empty() && !p.has(EXOTIC) {
@@ -1506,8 +1609,9 @@ impl Vm {
                             r!(d + 1) = o;
                         }
                         Op::SetElem(o, i, x) => {
+                            let quick = kind!(o) == KIND_OBJ && kind!(i) == KIND_INT;
                             let (o, i) = (r!(o), r!(i));
-                            if o.is_obj() && i.is_int() {
+                            if quick {
                                 let mut p = o.as_obj();
                                 if !p.has(EXOTIC | FROZEN) {
                                     if let Some(v) = p.elems.get_mut(i.as_int() as u32 as usize) {
@@ -1599,8 +1703,9 @@ impl Vm {
                         }
 
                         Op::Call(d, b, n) => {
+                            let is_obj = kind!(b) == KIND_OBJ;
                             let f = r!(b);
-                            if f.is_obj() {
+                            if is_obj {
                                 let o = f.as_obj();
                                 if let Data::Func(c) = unsafe { &(*o.0).data } {
                                     let at = unsafe { regs.add(b as usize) };

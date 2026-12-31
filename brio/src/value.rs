@@ -21,6 +21,12 @@ const TAG_BIG: u64 = 0xfffe;
 const TAG_ENV: u64 = 0xffff;
 const PTR: u64 = 0x0000_ffff_ffff_ffff;
 
+/// Where in a value its kind lies, counted in pieces of sixteen bits, and the kinds that the
+/// interpreter asks for there: it reads them from a register without the rest of the value.
+pub const KIND_AT: usize = if cfg!(target_endian = "little") { 3 } else { 0 };
+pub const KIND_INT: u16 = TAG_INT as u16;
+pub const KIND_OBJ: u16 = TAG_OBJ as u16;
+
 pub const UNDEFINED: Value = Value(TAG_MISC << 48);
 pub const NULL: Value = Value(TAG_MISC << 48 | 1);
 pub const FALSE: Value = Value(TAG_MISC << 48 | 2);
