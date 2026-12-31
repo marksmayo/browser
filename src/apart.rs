@@ -987,6 +987,37 @@ mod tests {
     }
 
     #[test]
+    fn the_wheel_and_the_keys_go_to_the_page_in_the_frame() {
+        let other = serve(|_, _| html("", "<!DOCTYPE html><body style='margin:0'><div style='height:300px;background:#0000ff'></div><div style='height:300px;background:#ff0000'><input id=i style='margin:20px'></div><script>i.addEventListener('input',()=>parent.postMessage(i.value,'*'))</script>"));
+        let url = around(&other, "/", "addEventListener('message',e=>say(e.data))");
+        let mut p = Shown::live(&url);
+        assert!(p.until(|p| p.pixel(100, 50) == 0x0000FF));
+        // The document in the frame scrolls by itself: the page around it stays where it is.
+        assert!(p.page.wheel(&mut p.net, &mut p.fonts, 100.0, 50.0, 300.0));
+        assert!(p.until(|p| p.pixel(190, 90) == 0xFF0000));
+        // A press on its field gives the frame the keyboard.
+        p.page.pointer_down(&mut p.net, &mut p.fonts, 40.0, 32.0, 1);
+        p.page.pointer_up(&mut p.net, &mut p.fonts, 40.0, 32.0, 1);
+        for key in ["h", "i"] {
+            assert!(p.page.key(&mut p.net, &mut p.fonts, key, key, 0, true));
+            assert!(p.page.key(&mut p.net, &mut p.fonts, key, key, 0, false));
+        }
+        assert!(p.until(|p| p.title() == "h|hi"), "{}", p.title());
+    }
+
+    #[test]
+    fn frames_in_frames_reach_the_outermost_page_through_those_between() {
+        let inner = serve(|_, _| html("", "<!DOCTYPE html><script>top.postMessage('deep'+location.ancestorOrigins.length,'*');parent.postMessage('near','*')</script>"));
+        let middle = serve(move |_, _| html("", &format!("<!DOCTYPE html><iframe id=f src='{inner}'></iframe><script>addEventListener('message',e=>parent.postMessage('between saw '+e.data+' '+(e.source===f.contentWindow),'*'))</script>")));
+        let url = around(&middle, "/", "addEventListener('message',e=>say(e.data+' '+(e.source===f.contentWindow)+' '+(e.source===null)))");
+        let p = Shown::once(&url);
+        let mut said: Vec<String> = p.title().split('|').map(String::from).collect();
+        said.sort();
+        // What was meant for the outermost page comes to it, but with nobody there to answer: the frame it came through is another's.
+        assert_eq!(said, ["between saw near true true false", "deep2 false true"]);
+    }
+
+    #[test]
     fn a_sandbox_without_scripts_of_its_origin_stays_empty() {
         let other = serve(|_, _| html("", RED));
         for (said, shown) in [("sandbox", false), ("sandbox=allow-scripts", false), ("sandbox='allow-same-origin allow-scripts allow-forms'", true)] {
