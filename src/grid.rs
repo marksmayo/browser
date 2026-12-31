@@ -692,7 +692,9 @@ impl Lay<'_> {
             let top = cy + ys[cell.at[1]];
             let left = xs[cell.at[0]] + dx;
             shift(c, cx + if st.rtl { cw - left - c.outer_w() } else { left }, top + dy + c.m[0]);
-            if let (Align::Baseline, Some(line)) = (align, c.baseline) {
+            if align == Align::Baseline {
+                // Its bottom edge stands in for one that it has not.
+                let line = super::flex::baselines(c).0.unwrap_or(c.border_box().3);
                 level.push((cell.at[1], cell.i, line - top));
             }
         }

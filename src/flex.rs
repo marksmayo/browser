@@ -1255,7 +1255,7 @@ mod tests {
     #[test]
     fn a_grid_stands_on_the_baseline_of_its_first_row() {
         let v = boxes("<div style='display:flex;align-items:baseline;line-height:0'><div style='width:10px;height:20px;background:#f00'></div><div style='display:grid;grid-template-columns:auto auto;align-items:baseline;gap:5px'><div style='align-self:start;width:10px;height:10px'></div><div style='width:10px;height:40px;background:#00f'></div><div style='height:30px'></div></div></div>");
-        assert_eq!(v, [(0, 20, 10, 20), (15, 0, 10, 40)]);
+        assert_eq!(v, [(0, 20, 10, 20), (25, 0, 10, 40)]);
     }
 
     #[test]
