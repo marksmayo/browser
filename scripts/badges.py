@@ -77,6 +77,7 @@ def main():
     conf = load("conformance.json")
     state = [
         f"[![CI]({REPO}/actions/workflows/ci.yml/badge.svg)]({REPO}/actions/workflows/ci.yml)",
+        "[![CodSpeed](https://img.shields.io/endpoint?url=https://codspeed.io/badge.json)](https://app.codspeed.io/marksmayo/browser?utm_source=badge)",
         badge("license", "MIT", "blue", "LICENSE"),
         badge("platforms", "Windows | macOS | Linux", "555", f"{REPO}/actions/workflows/ci.yml"),
         f"[![Last commit](https://img.shields.io/github/last-commit/marksmayo/browser)]({REPO}/commits/main)",

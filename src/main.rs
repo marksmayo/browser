@@ -6,58 +6,8 @@
 #[global_allocator]
 static POOL: brio::pool::Pool = brio::pool::Pool;
 
-mod anim;
-mod apart;
-mod brand;
-mod cache;
-mod computed;
-mod canvas;
-mod cookies;
-mod csp;
-mod css;
-mod cssx;
-mod devtools;
-mod downloads;
-mod svg;
-mod dom;
-mod effects;
-mod entities;
-mod events;
-mod ext;
-mod font;
-mod frames;
-mod forms;
-mod gridcss;
-mod html;
-mod interact;
-mod js;
-mod jpeg;
-mod layout;
-mod loads;
-mod map;
-mod menu;
-mod modules;
-mod net;
-mod page;
-mod paint;
-mod places;
-mod reader;
-mod shell;
-mod socket;
-mod shadow;
-mod style;
-mod tabhost;
-mod trackers;
-mod vector;
-mod visit;
-mod webfont;
-mod idb;
-mod workers;
-#[cfg(test)]
-mod tests;
-mod xml;
-
 use std::time::Instant;
+use swish::*;
 use url::Url;
 
 const USAGE: &str = "\
@@ -103,39 +53,6 @@ Options:
   --list-extensions     Print the installed extensions and exit
   --version             Print version and exit
 ";
-
-pub fn to_url(arg: &str) -> Url {
-    if let Ok(u) = Url::parse(arg) {
-        // "C:\path" parses as scheme "c"; treat single-letter schemes as paths.
-        if u.scheme().len() > 1 {
-            return u;
-        }
-    }
-    let p = std::path::Path::new(arg);
-    if p.exists() {
-        if let Ok(abs) = std::fs::canonicalize(p) {
-            if let Ok(u) = Url::from_file_path(&abs) {
-                return u;
-            }
-        }
-    }
-    Url::parse(&format!("https://{arg}")).unwrap_or_else(|_| Url::parse("about:blank").unwrap())
-}
-
-fn write_png(path: &str, canvas: &paint::Canvas) -> Result<(), String> {
-    let file = std::fs::File::create(path).map_err(|e| format!("{path}: {e}"))?;
-    let mut enc = png::Encoder::new(std::io::BufWriter::new(file), canvas.w as u32, canvas.h as u32);
-    enc.set_color(png::ColorType::Rgb);
-    enc.set_depth(png::BitDepth::Eight);
-    enc.set_compression(png::Compression::Fast);
-    let mut w = enc.write_header().map_err(|e| e.to_string())?;
-    let mut rgb = Vec::with_capacity(canvas.px.len() * 3);
-    for &p in &canvas.px {
-        rgb.extend_from_slice(&[(p >> 16) as u8, (p >> 8) as u8, p as u8]);
-    }
-    w.write_image_data(&rgb).map_err(|e| e.to_string())?;
-    w.finish().map_err(|e| e.to_string())
-}
 
 /// A program made for windows is given no console. Started from one, it joins it, so that what it
 /// prints is read there; what was sent to a file or another program goes there as it always did.
