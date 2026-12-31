@@ -51,6 +51,10 @@ pub mod workers;
 #[cfg(test)]
 mod tests;
 pub mod xml;
+pub mod xmldoc;
+pub mod xmlout;
+pub mod xpath;
+pub mod charsets;
 
 use url::Url;
 

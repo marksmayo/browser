@@ -2383,9 +2383,44 @@ pub enum AttrOp {
     Substr,
 }
 
+/// Which namespace a selector asks for.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub enum Space {
+    #[default]
+    Any,
+    /// Only what is in none.
+    No,
+    Html,
+    Is(Rc<str>),
+}
+
+impl Space {
+    fn of(uri: &str) -> Space {
+        match uri {
+            "" => Space::No,
+            crate::xml::HTML_NS => Space::Html,
+            u => Space::Is(u.into()),
+        }
+    }
+
+    /// Does an element whose namespace is written this way (as `Element.ns`) fit?
+    pub fn holds(&self, ns: Option<&str>) -> bool {
+        match self {
+            Space::Any => true,
+            Space::Html => ns.is_none(),
+            Space::No => ns == Some(""),
+            Space::Is(u) => ns == Some(&**u),
+        }
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct AttrSel {
+    /// In lower case, as attributes of HTML are; `exact` is as written, if that is something else.
     pub name: String,
+    pub exact: Option<String>,
+    /// `No` unless the selector says otherwise.
+    pub space: Space,
     pub op: AttrOp,
     pub value: String,
     /// With the flag `i`: the value (kept in lower case here) is compared without regard to ASCII case.
@@ -2456,7 +2491,10 @@ pub enum Pseudo {
 
 #[derive(Clone, Debug, Default)]
 pub struct Compound {
+    /// In lower case, as elements of HTML are; `exact` is as written, if that is something else.
     pub tag: Option<String>,
+    pub exact: Option<String>,
+    pub space: Space,
     pub id: Option<String>,
     pub classes: Vec<String>,
     pub attrs: Vec<AttrSel>,
@@ -2535,13 +2573,68 @@ fn nth(args: &[Tok]) -> Option<(i32, i32)> {
     }
 }
 
+/// The namespace that a prefix was declared for in the sheet being read.
+fn space_of(prefix: &str) -> Option<Space> {
+    SPACES.with(|s| s.borrow().iter().rev().find(|(p, _)| p == prefix).map(|(_, u)| Space::of(u)))
+}
+
+/// A name in lower case, and as it is written if that is not the same.
+fn both_ways(s: &str) -> (String, Option<String>) {
+    let low = s.to_ascii_lowercase();
+    let exact = (low != s).then(|| s.to_string());
+    (low, exact)
+}
+
+/// Read the selectors in an argument where, unless a type is named, elements of any namespace are meant.
+fn anywhere<T>(read: impl FnOnce() -> T) -> T {
+    let before = ANYWHERE.with(|a| a.replace(true));
+    let out = read();
+    ANYWHERE.with(|a| a.set(before));
+    out
+}
+
 fn parse_compound(toks: &[Tok], i: &mut usize, pseudo_el: &mut PseudoEl) -> Option<Compound> {
     let mut c = Compound::default();
     let start = *i;
+    let bar = |k: usize| matches!(toks.get(k), Some(Tok::Delim('|')));
+    let mut named = false;
+    // What stands before a bar is the namespace of the type after it.
+    let after = match toks.get(*i) {
+        Some(Tok::Ident(p)) if bar(*i + 1) => {
+            c.space = space_of(p)?;
+            Some(*i + 2)
+        }
+        Some(Tok::Delim('*')) if bar(*i + 1) => Some(*i + 2),
+        Some(Tok::Delim('|')) => {
+            c.space = Space::No;
+            Some(*i + 1)
+        }
+        _ => None,
+    };
+    if let Some(at) = after {
+        match toks.get(at) {
+            Some(Tok::Ident(s)) => {
+                let (low, exact) = both_ways(s);
+                (c.tag, c.exact) = (Some(low), exact);
+            }
+            Some(Tok::Delim('*')) => {}
+            _ => return None,
+        }
+        *i = at + 1;
+        named = true;
+    }
     while *i < toks.len() {
         match &toks[*i] {
-            Tok::Ident(s) if *i == start => c.tag = Some(s.to_ascii_lowercase()),
-            Tok::Delim('*') if *i == start => {}
+            Tok::Ident(s) if *i == start => {
+                let (low, exact) = both_ways(s);
+                (c.tag, c.exact) = (Some(low), exact);
+                c.space = space_of("").unwrap_or_default();
+                named = true;
+            }
+            Tok::Delim('*') if *i == start => {
+                c.space = space_of("").unwrap_or_default();
+                named = true;
+            }
             // The nesting selector stands for the parent rule's selectors.
             Tok::Delim('&') => match NEST.with(|n| n.borrow().clone()) {
                 Some(parent) if parent.len() == 1 && parent[0].compounds.len() == 1 && parent[0].pseudo_el == PseudoEl::None => {
@@ -2549,6 +2642,14 @@ fn parse_compound(toks: &[Tok], i: &mut usize, pseudo_el: &mut PseudoEl) -> Opti
                     if c.tag.is_some() && p.tag.is_some() && c.tag != p.tag || c.id.is_some() && p.id.is_some() && c.id != p.id {
                         c.pseudos.push(Pseudo::Never);
                     }
+                    if named && p.space != Space::Any && c.space != Space::Any && c.space != p.space || c.exact.is_some() && p.exact.is_some() && c.exact != p.exact {
+                        c.pseudos.push(Pseudo::Never);
+                    }
+                    if !named || c.space == Space::Any {
+                        c.space = p.space.clone();
+                    }
+                    named = true;
+                    c.exact = c.exact.take().or_else(|| p.exact.clone());
                     c.tag = c.tag.take().or_else(|| p.tag.clone());
                     c.id = c.id.take().or_else(|| p.id.clone());
                     c.classes.extend(p.classes.iter().cloned());
@@ -2579,8 +2680,17 @@ fn parse_compound(toks: &[Tok], i: &mut usize, pseudo_el: &mut PseudoEl) -> Opti
             }
             Tok::Square(inner) => {
                 let v: Vec<&Tok> = inner.iter().filter(|t| !matches!(t, Tok::Ws)).collect();
-                let name = match v.first() {
-                    Some(Tok::Ident(s)) => s.to_ascii_lowercase(),
+                // A prefix and a bar may stand before the name; a bar with "=" after it is an operator.
+                let bar = |k: usize| matches!(v.get(k), Some(Tok::Delim('|'))) && matches!(v.get(k + 1), Some(Tok::Ident(_)));
+                let (space, skip) = match v.first() {
+                    Some(Tok::Ident(p)) if bar(1) => (space_of(p)?, 2),
+                    Some(Tok::Delim('*')) if bar(1) => (Space::Any, 2),
+                    Some(Tok::Delim('|')) if bar(0) => (Space::No, 1),
+                    _ => (Space::No, 0),
+                };
+                let v = &v[skip..];
+                let (name, exact) = match v.first() {
+                    Some(Tok::Ident(s)) => both_ways(s),
                     _ => return None,
                 };
                 let (op, vi) = match v.get(1) {
@@ -2613,7 +2723,7 @@ fn parse_compound(toks: &[Tok], i: &mut usize, pseudo_el: &mut PseudoEl) -> Opti
                 if v.len() > vi + 2 || (v.len() == vi + 2 && !matches!(v[vi + 1], Tok::Ident(f) if f.eq_ignore_ascii_case("i") || f.eq_ignore_ascii_case("s"))) {
                     return None;
                 }
-                c.attrs.push(AttrSel { name, op, value, fold });
+                c.attrs.push(AttrSel { name, exact, space, op, value, fold });
             }
             Tok::Colon => {
                 *i += 1;
@@ -2687,10 +2797,10 @@ fn parse_compound(toks: &[Tok], i: &mut usize, pseudo_el: &mut PseudoEl) -> Opti
                                 let mut j = 0;
                                 let inner: Vec<Tok> = args.iter().filter(|t| !matches!(t, Tok::Ws)).cloned().collect();
                                 let mut pe = PseudoEl::None;
-                                match parse_compound(&inner, &mut j, &mut pe) {
+                                match anywhere(|| parse_compound(&inner, &mut j, &mut pe)) {
                                     Some(comp) if j == inner.len() && pe == PseudoEl::None => Pseudo::Not(Box::new(comp)),
                                     _ => {
-                                        let list = parse_selector_list(args)?;
+                                        let list = anywhere(|| parse_selector_list(args))?;
                                         let spec = list.iter().map(|s| s.specificity).max().unwrap_or(0);
                                         Pseudo::NotAny(Rc::new(list), spec)
                                     }
@@ -2698,7 +2808,7 @@ fn parse_compound(toks: &[Tok], i: &mut usize, pseudo_el: &mut PseudoEl) -> Opti
                             }
                             "is" | "where" | "matches" | "-webkit-any" | "-moz-any" => {
                                 // A forgiving list: selectors that do not parse are left out.
-                                let list: Vec<Selector> = args.split(|t| matches!(t, Tok::Comma)).filter_map(parse_selector).collect();
+                                let list: Vec<Selector> = anywhere(|| args.split(|t| matches!(t, Tok::Comma)).filter_map(parse_selector).collect());
                                 let spec = if f == "where" { 0 } else { list.iter().map(|s| s.specificity).max().unwrap_or(0) };
                                 if list.is_empty() { Pseudo::Never } else { Pseudo::Is(Rc::new(list), spec) }
                             }
@@ -2770,6 +2880,9 @@ fn parse_compound(toks: &[Tok], i: &mut usize, pseudo_el: &mut PseudoEl) -> Opti
     if *i == start {
         return None;
     }
+    if !named && !ANYWHERE.with(|a| a.get()) {
+        c.space = space_of("").unwrap_or_default();
+    }
     Some(c)
 }
 
@@ -2799,6 +2912,27 @@ fn compound_specificity(c: &Compound) -> u32 {
 thread_local! {
     /// The selectors of the rule whose block is being parsed: what `&` stands for.
     static NEST: std::cell::RefCell<Option<Rc<Vec<Selector>>>> = const { std::cell::RefCell::new(None) };
+}
+
+thread_local! {
+    /// What `@namespace` says in the sheet being read: prefixes ("" for the default) and namespaces.
+    static SPACES: std::cell::RefCell<Vec<(String, String)>> = const { std::cell::RefCell::new(Vec::new()) };
+    /// The default namespace does not count where a type is not named.
+    static ANYWHERE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// The prefix and namespace that an `@namespace` rule declares.
+fn namespace_rule(prelude: &[Tok]) -> Option<(String, String)> {
+    let words: Vec<&Tok> = prelude.iter().filter(|t| !matches!(t, Tok::Ws)).collect();
+    let (prefix, uri) = match words.as_slice() {
+        [uri] => (String::new(), uri),
+        [Tok::Ident(p), uri] => (p.clone(), uri),
+        _ => return None,
+    };
+    match uri {
+        Tok::Url(u) | Tok::Str(u) => Some((prefix, u.clone())),
+        _ => None,
+    }
 }
 
 /// A comma-separated selector list; one bad selector spoils the list.
@@ -3247,7 +3381,9 @@ impl Stylesheet {
 pub fn parse_stylesheet(src: &str) -> Stylesheet {
     let toks = tokenize(src);
     let mut sheet = Stylesheet::default();
+    let outer = SPACES.with(|s| s.take());
     parse_rules(&toks, &mut sheet, true, 0);
+    SPACES.with(|s| s.replace(outer));
     sheet
 }
 
@@ -3481,6 +3617,7 @@ fn parse_block(body: &[Tok], selectors: &[Selector], sheet: &mut Stylesheet, lay
 fn parse_rules(toks: &[Tok], sheet: &mut Stylesheet, top: bool, layer: u32) {
     let mut i = 0;
     let mut seen_rule = false;
+    let mut seen_space = false;
     while i < toks.len() {
         match &toks[i] {
             Tok::Ws => {
@@ -3495,7 +3632,7 @@ fn parse_rules(toks: &[Tok], sheet: &mut Stylesheet, top: bool, layer: u32) {
                 let prelude = &toks[start..j];
                 let name = name.to_ascii_lowercase();
                 match (name.as_str(), toks.get(j)) {
-                    ("import", Some(Tok::Semi)) | ("import", None) if top && !seen_rule => {
+                    ("import", Some(Tok::Semi)) | ("import", None) if top && !seen_rule && !seen_space => {
                         let url = prelude.iter().find_map(|t| match t {
                             Tok::Url(u) | Tok::Str(u) => Some(u.clone()),
                             _ => None,
@@ -3532,6 +3669,12 @@ fn parse_rules(toks: &[Tok], sheet: &mut Stylesheet, top: bool, layer: u32) {
                         }
                     }
                     ("charset", _) => {}
+                    ("namespace", Some(Tok::Semi)) | ("namespace", None) if top && !seen_rule => {
+                        if let Some(one) = namespace_rule(prelude) {
+                            seen_space = true;
+                            SPACES.with(|s| s.borrow_mut().push(one));
+                        }
+                    }
                     ("layer", Some(Tok::Semi)) | ("layer", None) => group_rule("layer", prelude, None, sheet, layer, None),
                     (_, Some(Tok::Curly(body))) => {
                         group_rule(&name, prelude, Some(body), sheet, layer, None);

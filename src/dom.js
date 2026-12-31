@@ -4,7 +4,7 @@
   const native = new Set(Object.getOwnPropertyNames(g));
   const N = {};
   for (const k of ['type', 'name', 'parent', 'children', 'data', 'setData', 'text', 'getAttr', 'setAttr', 'removeAttr', 'attrNames',
-    'intact', 'formValue', 'states', 'create', 'insert', 'remove', 'clone', 'parse', 'serialize', 'query', 'byId', 'beside', 'end', 'matches', 'log', 'now', 'env', 'resolve', 'fetch', 'computed', 'loadDoc', 'checked', 'setChecked', 'doctype', 'ns', 'parseDoc', 'setSheet', 'navigate', 'keep', 'scrollTo', 'extGet', 'extSet', 'value', 'setValue', 'resetValue', 'validity', 'custom', 'setCustom', 'rect', 'urlParse', 'random', 'digest', 'storeGet', 'storeSet', 'setUrl', 'historyGo', 'media', 'cssSupports', 'cssExpand', 'activation', 'submit', 'focus', 'selection', 'setSelection', 'selected', 'select', 'animate', 'send', 'arrived', 'busy', 'csp', 'cspTake', 'image', 'settleImages', 'module', 'socket', 'listen', 'say', 'cookies', 'setCookie', 'cv', 'cvs', 'cvDraw', 'cvPattern', 'cvRead', 'cvWrite', 'cvEncode', 'cvDecode', 'world', 'runIn', 'dropDoc', 'importMap', 'attachShadow', 'shadow', 'host', 'up', 'top', 'tpl', 'assigned', 'slotOf', 'allUnder', 'adopt', 'shadowed', 'textRects', 'utf8', 'fromUtf8', 'bytes', 'byteString', 'base64', 'unbase64', 'holds', 'pack', 'worker', 'tellWorker', 'endWorker', 'workerPost', 'workerError', 'workerClose', 'portPair', 'portHere', 'portLeaves', 'portSay', 'blobPut', 'blobGet', 'blobDrop', 'jobs', 'rest', 'dbOrigin', 'dbLock', 'dbClose', 'dbVersion', 'dbOthers', 'dbConnect', 'dbDestroy', 'dbList', 'dbSchema', 'dbBegin', 'dbReady', 'dbEnd', 'dbChange', 'dbNext', 'dbBump', 'dbPut', 'dbEntry', 'dbDelete', 'dbCount', 'dbWalk', 'farOpen', 'farClose', 'farGo', 'farPost', 'farNews', 'farUp']) {
+    'intact', 'formValue', 'states', 'docKind', 'beXml', 'parseXml', 'xmlOf', 'xmlPiece', 'writeXml', 'prefix', 'createNs', 'createPi', 'cdata', 'attrNs', 'nameAttr', 'findAttr', 'byTag', 'byTagNs', 'nsOf', 'prefixOf', 'sheetPis', 'sheetPi', 'xpathNames', 'xpath', 'create', 'insert', 'remove', 'clone', 'parse', 'serialize', 'query', 'byId', 'beside', 'end', 'matches', 'log', 'now', 'env', 'resolve', 'fetch', 'computed', 'loadDoc', 'checked', 'setChecked', 'doctype', 'ns', 'parseDoc', 'setSheet', 'navigate', 'keep', 'scrollTo', 'extGet', 'extSet', 'value', 'setValue', 'resetValue', 'validity', 'custom', 'setCustom', 'rect', 'urlParse', 'random', 'digest', 'storeGet', 'storeSet', 'setUrl', 'historyGo', 'media', 'cssSupports', 'cssExpand', 'activation', 'submit', 'focus', 'selection', 'setSelection', 'selected', 'select', 'animate', 'send', 'arrived', 'busy', 'csp', 'cspTake', 'image', 'settleImages', 'module', 'socket', 'listen', 'say', 'cookies', 'setCookie', 'cv', 'cvs', 'cvDraw', 'cvPattern', 'cvRead', 'cvWrite', 'cvEncode', 'cvDecode', 'world', 'runIn', 'dropDoc', 'importMap', 'attachShadow', 'shadow', 'host', 'up', 'top', 'tpl', 'assigned', 'slotOf', 'allUnder', 'adopt', 'shadowed', 'textRects', 'utf8', 'fromUtf8', 'bytes', 'byteString', 'base64', 'unbase64', 'holds', 'pack', 'worker', 'tellWorker', 'endWorker', 'workerPost', 'workerError', 'workerClose', 'portPair', 'portHere', 'portLeaves', 'portSay', 'blobPut', 'blobGet', 'blobDrop', 'jobs', 'rest', 'dbOrigin', 'dbLock', 'dbClose', 'dbVersion', 'dbOthers', 'dbConnect', 'dbDestroy', 'dbList', 'dbSchema', 'dbBegin', 'dbReady', 'dbEnd', 'dbChange', 'dbNext', 'dbBump', 'dbPut', 'dbEntry', 'dbDelete', 'dbCount', 'dbWalk', 'farOpen', 'farClose', 'farGo', 'farPost', 'farNews', 'farUp']) {
     N[k] = g['__' + k];
     try { delete g['__' + k]; } catch (e) { /* stays as a harmless global */ }
   }
@@ -65,6 +65,10 @@
   const HTML_NS = 'http://www.w3.org/1999/xhtml';
   const SVG_NS = 'http://www.w3.org/2000/svg';
   const cache = new Map();
+  // Has there been a document of XML, an element with a prefix, a document besides the page's? Until then nothing asks.
+  let xmlSeen = false, prefixSeen = false, docsMade = false;
+  // Is a node of a document that is XML, where names are as they are written?
+  const inXml = (n) => xmlSeen && !!(typeOf(n) === 9 ? n : n.ownerDocument)._xml;
   let ver = 0; // bumped on every tree mutation; live collections recompute when it changes
   const def = (o, k, v) => Object.defineProperty(o, k, { value: v, writable: true, configurable: true, enumerable: false });
   const lower = (s) => String(s).toLowerCase();
@@ -377,11 +381,15 @@
     if (/<script/i.test(html)) for (const id of N.query(frag, 'script', false) || []) def(wrap(id), '_ran', true);
     return frag;
   }
+  // Where the code of a script is, if not in it: a drawing's says so as its links do.
+  const scriptSrc = (el) => { if (N.ns(el[ID]) !== SVG_NS) return el.getAttribute('src'); const v = el.getAttribute('href'); return v !== null ? v : el.getAttributeNS('http://www.w3.org/1999/xlink', 'href'); };
+  const isScript = (id) => { const ns = N.ns(id); return ns === null || ns === SVG_NS; };
   function runScript(el) {
+    if (!isScript(el[ID])) return;
     const kind = lower(el.getAttribute('type') || '').trim(), mod = kind === 'module';
     if (kind && !mod && !/javascript|ecmascript/.test(kind)) return;
     if (!mod && el.hasAttribute('nomodule')) return;
-    const src = el.getAttribute('src');
+    const src = scriptSrc(el);
     if (cspOn) {
       const nonce = el.getAttribute('nonce');
       // What a script wrote into the page as markup is the page's own markup, and not vouched for by the script.
@@ -468,7 +476,7 @@
   }
   const ranges = [];
   const indexOf = (n) => siblings(n).indexOf(n[ID]);
-  const nodeLen = (n) => { const t = typeOf(n); return t === 3 || t === 8 ? N.data(n[ID]).length : t === 10 ? 0 : N.children(n[ID]).length; };
+  const nodeLen = (n) => { const t = typeOf(n); return t === 3 || t === 7 || t === 8 ? N.data(n[ID]).length : t === 10 ? 0 : N.children(n[ID]).length; };
   // Keep iterators and live ranges valid when a node is about to leave its parent.
   function removing(id) {
     for (const it of iterators) it._removing(id);
@@ -679,9 +687,9 @@
     def(doc, 'readyState', 'loading');
     // A script may write more markup, or take some away.
     for (;;) {
-      const id = (N.query(doc[ID], 'script', false) || []).find((id) => N.ns(id) === null && !wrap(id)._ran);
+      const id = (N.query(doc[ID], 'script', false) || []).find((id) => isScript(id) && !wrap(id)._ran);
       if (id === undefined) break;
-      const el = wrap(id), src = el.getAttribute('src'), kind = lower(el.getAttribute('type') || '').trim();
+      const el = wrap(id), src = scriptSrc(el), kind = lower(el.getAttribute('type') || '').trim();
       def(el, '_ran', true);
       if (kind === 'importmap') { try { N.importMap(el.textContent, el.baseURI, viewOf(doc)); } catch (e) { report(e); } continue; }
       const mod = kind === 'module';
@@ -755,6 +763,8 @@
   }
   function remove(node) {
     if (N.parent(node[ID]) === null) return;
+    // It still belongs to the document it was in.
+    if (docsMade) { const d = node.ownerDocument; if (node._doc !== (d === document ? undefined : d)) def(node, '_doc', d === document ? undefined : d); }
     removing(node[ID]);
     N.remove(node[ID]);
     ver++;
@@ -774,19 +784,20 @@
       switch (typeOf(this)) {
         case 1: return this.tagName;
         case 3: return '#text';
+        case 7: return N.name(this[ID]);
         case 8: return '#comment';
         case 9: return '#document';
         case 10: return N.name(this[ID]);
         default: return '#document-fragment';
       }
     }
-    get nodeValue() { const t = typeOf(this); return t === 3 || t === 8 ? N.data(this[ID]) : null; }
-    set nodeValue(v) { const t = typeOf(this); if (t === 3 || t === 8) replaceData(this, 0, Infinity, v === null ? '' : String(v)); }
-    get textContent() { const t = typeOf(this); return t === 9 || t === 10 ? null : t === 3 || t === 8 ? N.data(this[ID]) : N.text(this[ID]); }
+    get nodeValue() { const t = typeOf(this); return t === 3 || t === 7 || t === 8 ? N.data(this[ID]) : null; }
+    set nodeValue(v) { const t = typeOf(this); if (t === 3 || t === 7 || t === 8) replaceData(this, 0, Infinity, v === null ? '' : String(v)); }
+    get textContent() { const t = typeOf(this); return t === 9 || t === 10 ? null : t === 3 || t === 7 || t === 8 ? N.data(this[ID]) : N.text(this[ID]); }
     set textContent(v) {
       const t = typeOf(this);
       v = v === null || v === undefined ? '' : String(v);
-      if (t === 3 || t === 8) { replaceData(this, 0, Infinity, v); return; }
+      if (t === 3 || t === 7 || t === 8) { replaceData(this, 0, Infinity, v); return; }
       if (t !== 1 && t !== 11) return;
       for (const c of N.children(this[ID])) remove(wrap(c));
       // A new text node under an element needs none of the hierarchy checks.
@@ -832,8 +843,10 @@
       return old;
     }
     cloneNode(deep) {
-      const c = wrap(N.clone(this[ID], !!deep));
-      if (this._ns !== undefined) def(c, '_ns', this._ns);
+      const id = N.clone(this[ID], !!deep), of = this.ownerDocument;
+      if (this._xml) N.beXml(id, this._type);
+      const c = wrap(id);
+      if (docsMade && of && of !== document) def(c, '_doc', of);
       if (registries.size && shown(this)) for (const id of customIn(c[ID])) upgrade(wrap(id));
       return c;
     }
@@ -842,13 +855,14 @@
     isEqualNode(o) {
       if (!isNode(o) || typeOf(o) !== typeOf(this)) return false;
       const t = typeOf(this);
-      if (t === 3 || t === 8) return N.data(this[ID]) === N.data(o[ID]);
-      if (t === 10) return this.name === o.name;
+      if (t === 3 || t === 8) return this.nodeType === o.nodeType && N.data(this[ID]) === N.data(o[ID]);
+      if (t === 7) return this.target === o.target && this.data === o.data;
+      if (t === 10) return this.name === o.name && this.publicId === o.publicId && this.systemId === o.systemId;
       if (t === 1) {
-        if (this.localName !== o.localName || this.namespaceURI !== o.namespaceURI) return false;
+        if (this.localName !== o.localName || this.namespaceURI !== o.namespaceURI || this.prefix !== o.prefix) return false;
         const a = N.attrNames(this[ID]), b = N.attrNames(o[ID]);
         if (a.length !== b.length) return false;
-        for (const k of a) if (N.getAttr(this[ID], k) !== N.getAttr(o[ID], k)) return false;
+        for (const k of a) { const ns = N.attrNs(this[ID], k), other = ns === null ? k : N.findAttr(o[ID], ns, k.slice(k.indexOf(':') + 1)); if (other === null || N.attrNs(o[ID], other) !== ns || N.getAttr(this[ID], k) !== N.getAttr(o[ID], other)) return false; }
       }
       const x = N.children(this[ID]), y = N.children(o[ID]);
       if (x.length !== y.length) return false;
@@ -871,18 +885,21 @@
       for (const c of N.children(this[ID])) {
         const t = N.type(c);
         if (t === 1) wrap(c).normalize();
-        if (t !== 3) continue;
+        if (t !== 3 || N.cdata(c)) continue;
         if (N.parent(c) === null) continue;
         const kids = N.children(this[ID]);
         let i = kids.indexOf(c) + 1, data = N.data(c);
-        while (i < kids.length && N.type(kids[i]) === 3) { data += N.data(kids[i]); remove(wrap(kids[i])); i++; }
+        while (i < kids.length && N.type(kids[i]) === 3 && !N.cdata(kids[i])) { data += N.data(kids[i]); remove(wrap(kids[i])); i++; }
         if (data === '') remove(wrap(c)); else N.setData(c, data);
       }
       ver++;
     }
-    lookupNamespaceURI(prefix) { return prefix === null || prefix === '' ? HTML_NS : null; }
-    isDefaultNamespace(ns) { return ns === HTML_NS; }
+    lookupNamespaceURI(prefix) { const e = namer(this); return e === null ? null : N.nsOf(e[ID], prefix === null || prefix === undefined ? '' : String(prefix)); }
+    lookupPrefix(ns) { const e = ns === null || ns === undefined || ns === '' ? null : namer(this); return e === null ? null : N.prefixOf(e[ID], String(ns)); }
+    isDefaultNamespace(ns) { return this.lookupNamespaceURI(null) === (ns === undefined || ns === '' ? null : ns === null ? null : String(ns)); }
   }
+  // The element whose names of namespaces hold for a node.
+  const namer = (n) => { switch (n.nodeType) { case 1: return n; case 2: return n.ownerElement; case 9: return n.documentElement; case 10: case 11: return null; default: return n.parentElement; } };
   const NODE_CONST = { ELEMENT_NODE: 1, ATTRIBUTE_NODE: 2, TEXT_NODE: 3, CDATA_SECTION_NODE: 4, ENTITY_REFERENCE_NODE: 5, ENTITY_NODE: 6,
     PROCESSING_INSTRUCTION_NODE: 7, COMMENT_NODE: 8, DOCUMENT_NODE: 9, DOCUMENT_TYPE_NODE: 10, DOCUMENT_FRAGMENT_NODE: 11, NOTATION_NODE: 12,
     DOCUMENT_POSITION_DISCONNECTED: 1, DOCUMENT_POSITION_PRECEDING: 2, DOCUMENT_POSITION_FOLLOWING: 4, DOCUMENT_POSITION_CONTAINS: 8,
@@ -914,10 +931,12 @@
     },
     getElementsByTagName(name) {
       name = String(name);
-      const sel = name === '*' ? '*' : lower(name);
-      return live(() => N.query(this[ID], sel, false) || [], HTMLCollection.prototype, byName, true);
+      return live(() => N.byTag(this[ID], name), HTMLCollection.prototype, byName, true);
     },
-    getElementsByTagNameNS(ns, name) { return this.getElementsByTagName(name); },
+    getElementsByTagNameNS(ns, name) {
+      ns = ns === null || ns === undefined ? '' : String(ns); name = String(name);
+      return live(() => N.byTagNs(this[ID], ns, name), HTMLCollection.prototype, byName, true);
+    },
     getElementsByClassName(names) {
       const list = String(names).split(/\s+/).filter(Boolean);
       // Plain class names go to the native selector matcher; unusual ones are compared here.
@@ -982,8 +1001,12 @@
   }
   const CDATASection = asCData();
   class Comment extends CharacterData {}
+  class ProcessingInstruction extends CharacterData {
+    get target() { return N.name(this[ID]); }
+    get sheet() { return N.sheetPi(this[ID]) === null ? null : sheetOf(this); }
+  }
   class DocumentType extends Node {
-    get name() { return N.name(this[ID]); }
+    get name() { return this._name !== undefined ? this._name : N.name(this[ID]); }
     _ids() {
       if (this._public === undefined) {
         const m = /^\S+\s+(?:PUBLIC\s+(?:"([^"]*)"|'([^']*)')|SYSTEM)\s*(?:"([^"]*)"|'([^']*)')?/i.exec(N.doctype(this[ID]) || '') || [];
@@ -1022,7 +1045,7 @@
     get clonable() { return false; }
     get serializable() { return false; }
     get innerHTML() { return N.serialize(this[ID], false); }
-    set innerHTML(html) { const f = wrap(parseInert(html === null ? '' : String(html), 'body', null)); for (const c of N.children(this[ID])) remove(wrap(c)); insert(this, f, null); }
+    set innerHTML(html) { const f = wrap(markup(html === null ? '' : String(html), this.host)); for (const c of N.children(this[ID])) remove(wrap(c)); insert(this, f, null); }
     setHTMLUnsafe(html) { this.innerHTML = html; }
     getHTML() { return this.innerHTML; }
     get activeElement() {
@@ -1058,39 +1081,92 @@
     }
   }
   // ---------------------------------------------------------------- Element
-  class Attr {
-    constructor(owner, name) { def(this, '_owner', owner); def(this, '_name', name); def(this, '_value', ''); }
+  class Attr extends Node {
+    constructor(owner, name, ns, prefix, local) {
+      super();
+      def(this, '_owner', owner); def(this, '_name', name); def(this, '_value', '');
+      def(this, '_space', ns || null); def(this, '_prefix', prefix || null); def(this, '_local', local === undefined ? name : local);
+    }
     get name() { return this._name; }
-    get localName() { return this._name; }
+    get localName() { return this._local; }
     get nodeName() { return this._name; }
     get nodeType() { return 2; }
     get specified() { return true; }
     get ownerElement() { return this._owner; }
-    get namespaceURI() { return null; }
-    get prefix() { return null; }
+    get ownerDocument() { return this._owner ? this._owner.ownerDocument : this._doc || document; }
+    get namespaceURI() { return this._space; }
+    get prefix() { return this._prefix; }
     get value() { return this._owner ? N.getAttr(this._owner[ID], this._name) || '' : this._value; }
-    set value(v) { if (this._owner) this._owner.setAttribute(this._name, v); else this._value = String(v); }
+    set value(v) { if (this._owner) { N.setAttr(this._owner[ID], this._name, String(v)); ver++; attrChanged(this._owner, this._name); } else this._value = String(v); }
     get nodeValue() { return this.value; }
-    set nodeValue(v) { this.value = v; }
+    set nodeValue(v) { this.value = v === null ? '' : v; }
     get textContent() { return this.value; }
-    set textContent(v) { this.value = v; }
+    set textContent(v) { this.value = v === null ? '' : v; }
+    get parentNode() { return null; } get parentElement() { return null; } get previousSibling() { return null; } get nextSibling() { return null; }
+    get firstChild() { return null; } get lastChild() { return null; } get childNodes() { return staticList([]); } get isConnected() { return false; }
+    get baseURI() { return this.ownerDocument.baseURI; }
+    hasChildNodes() { return false; }
+    getRootNode() { return this; }
+    normalize() {}
+    contains(o) { return o === this; }
+    appendChild(n) { if (!isNode(n)) throw new TypeError('not a Node'); fail('HierarchyRequestError'); }
+    insertBefore(n) { return this.appendChild(n); }
+    replaceChild(n) { return this.appendChild(n); }
+    removeChild(n) { if (!isNode(n)) throw new TypeError('not a Node'); fail('NotFoundError'); }
+    cloneNode() { const a = new Attr(null, this._name, this._space, this._prefix, this._local); a._value = this.value; const d = this.ownerDocument; if (d !== document) def(a, '_doc', d); return a; }
+    isEqualNode(o) { return o instanceof Attr && o._space === this._space && o._local === this._local && o.value === this.value; }
+    // Let go of its element, keeping what it says.
+    _leave() { this._value = this.value; this._owner._attrs.delete(this._name); this._owner = null; }
   }
   const attrNode = (el, name) => {
     if (!el._attrs) def(el, '_attrs', new Map());
     let a = el._attrs.get(name);
-    if (!a) { a = new Attr(el, name); el._attrs.set(name, a); }
+    if (!a) { const ns = N.attrNs(el[ID], name), i = ns === null ? -1 : name.indexOf(':'); a = new Attr(el, name, ns, i < 0 ? null : name.slice(0, i), name.slice(i + 1)); el._attrs.set(name, a); }
     return a;
   };
   class NamedNodeMap {
     item(i) { const v = this[i >>> 0]; return v === undefined ? null : v; }
     getNamedItem(n) { return this._el.getAttributeNode(n); }
-    getNamedItemNS(ns, n) { return this._el.getAttributeNode(n); }
+    getNamedItemNS(ns, n) { return this._el.getAttributeNodeNS(ns, n); }
+    setNamedItemNS(a) { return this._el.setAttributeNodeNS(a); }
+    removeNamedItemNS(ns, n) { const a = this._el.getAttributeNodeNS(ns, n); if (!a) fail('NotFoundError'); return this._el.removeAttributeNode(a); }
     setNamedItem(a) { return this._el.setAttributeNode(a); }
     removeNamedItem(n) { const a = this._el.getAttributeNode(n); if (!a) fail('NotFoundError'); return this._el.removeAttributeNode(a); }
     *[Symbol.iterator]() { for (let i = 0; i < this.length; i++) yield this[i]; }
   }
   const goodNames = new Map();
   const NAME_RE = /^[A-Za-z_:\u0080-\uffff][\w.:\u0080-\uffff-]*$/;
+  // DOM, "valid element local name", "valid attribute local name" and "valid namespace prefix".
+  const TAG_RE = /^(?:[A-Za-z][^\t\n\f\r \0\/>]*|[:_\u0080-\uffff][A-Za-z0-9\-.:_\u0080-\uffff]*)$/;
+  const ATTR_RE = /^[^\t\n\f\r \0\/=>]+$/;
+  const PREFIX_RE = /^[^\t\n\f\r \0\/>]+$/;
+  const XML_NS = 'http://www.w3.org/XML/1998/namespace', XMLNS_NS = 'http://www.w3.org/2000/xmlns/';
+  // DOM, "validate and extract": the namespace, prefix and local name in a qualified name.
+  function split(ns, qname, attr) {
+    ns = ns === null || ns === undefined || ns === '' ? null : String(ns);
+    qname = String(qname);
+    const parts = qname.split(':');
+    const prefix = parts.length > 1 ? parts[0] : null, local = parts.length > 1 ? parts[1] : qname;
+    if (prefix !== null && !PREFIX_RE.test(prefix)) fail('InvalidCharacterError');
+    if (!(attr ? ATTR_RE : TAG_RE).test(local)) fail('InvalidCharacterError');
+    if ((prefix !== null && ns === null) || (prefix === 'xml' && ns !== XML_NS) || ((qname === 'xmlns' || prefix === 'xmlns') !== (ns === XMLNS_NS))) fail('NamespaceError');
+    return [ns, prefix, local];
+  }
+  // Markup set as text, read as what is in an element (or, without one, in a body): by the rules of the document it goes into.
+  function markup(text, el) {
+    if (el && inXml(el)) {
+      const id = N.xmlPiece(text, el[ID]);
+      if (typeof id === 'string') fail('SyntaxError', id);
+      for (const s of N.byTag(id, '*')) if (N.name(s) === 'script') def(wrap(s), '_ran', true);
+      return id;
+    }
+    return parseInert(text, el ? el.localName : 'body', el ? N.ns(el[ID]) : null);
+  }
+  function written(el, outer) {
+    if (!inXml(el)) return N.serialize(el[ID], outer);
+    const text = N.writeXml(el[ID], outer, true);
+    return text === null ? fail('InvalidStateError', 'this cannot be written as XML') : text;
+  }
   const camel = (s) => s.replace(/-([a-z])/g, (m, c) => c.toUpperCase());
   const kebab = (s) => (s === 'cssFloat' ? 'float' : s.replace(/[A-Z]/g, (c) => '-' + c.toLowerCase()));
   // The declarations of a block as [property, value, priority], in the order written.
@@ -1291,9 +1367,13 @@
   }
   class Element extends Node {
     get namespaceURI() { return this._ns === undefined ? HTML_NS : this._ns; }
-    get localName() { const n = N.name(this[ID]); const i = n.indexOf(':'); return this._ns !== undefined && i >= 0 ? n.slice(i + 1) : n; }
-    get prefix() { const n = N.name(this[ID]); const i = n.indexOf(':'); return this._ns !== undefined && i >= 0 ? n.slice(0, i) : null; }
-    get tagName() { const n = N.name(this[ID]); return this._ns === undefined ? n.toUpperCase() : n; }
+    get localName() { return N.name(this[ID]); }
+    get prefix() { return prefixSeen ? N.prefix(this[ID]) : null; }
+    get tagName() {
+      let n = N.name(this[ID]);
+      if (prefixSeen) { const p = N.prefix(this[ID]); if (p !== null) n = p + ':' + n; }
+      return this._ns === undefined && !inXml(this) ? n.replace(/[a-z]+/g, (c) => c.toUpperCase()) : n;
+    }
     get id() { return N.getAttr(this[ID], 'id') || ''; }
     set id(v) { this.setAttribute('id', v); }
     get className() { return N.getAttr(this[ID], 'class') || ''; }
@@ -1308,21 +1388,40 @@
       }
       return this._attributes;
     }
-    _an(name) { return this._ns === undefined ? lower(name) : String(name); }
+    _an(name) { return this._ns === undefined && !inXml(this) ? lower(name) : String(name); }
     getAttribute(name) { return N.getAttr(this[ID], this._an(name)); }
-    getAttributeNS(ns, name) { return N.getAttr(this[ID], String(name)); }
+    getAttributeNS(ns, name) { const k = this._key(ns, name); return k === null ? null : N.getAttr(this[ID], k); }
+    // The name that an attribute is kept under.
+    _key(ns, name) { return N.findAttr(this[ID], ns === null || ns === undefined ? '' : String(ns), String(name)); }
     setAttribute(name, value) {
       name = String(name);
-      if (!NAME_RE.test(name)) fail('InvalidCharacterError');
+      if (!ATTR_RE.test(name)) fail('InvalidCharacterError');
       N.setAttr(this[ID], this._an(name), String(value)); ver++;
       attrChanged(this, this._an(name));
     }
-    setAttributeNS(ns, name, value) { N.setAttr(this[ID], String(name), String(value)); ver++; }
+    setAttributeNS(ns, name, value) {
+      const [space, , local] = split(ns, name, true);
+      const old = this._key(space, local), key = old === null ? String(name) : old;
+      // Its namespace is known before anyone hears of it.
+      if (old === null && space !== null) N.nameAttr(this[ID], key, space);
+      N.setAttr(this[ID], key, String(value)); ver++;
+      attrChanged(this, key);
+    }
     hasAttribute(name) { return N.getAttr(this[ID], this._an(name)) !== null; }
-    hasAttributeNS(ns, name) { return N.getAttr(this[ID], String(name)) !== null; }
+    hasAttributeNS(ns, name) { return this._key(ns, name) !== null; }
     hasAttributes() { return N.attrNames(this[ID]).length > 0; }
-    removeAttribute(name) { N.removeAttr(this[ID], this._an(name)); ver++; }
-    removeAttributeNS(ns, name) { N.removeAttr(this[ID], String(name)); ver++; }
+    removeAttribute(name) {
+      name = this._an(name);
+      const a = this._attrs && this._attrs.get(name);
+      if (a) a._leave();
+      N.removeAttr(this[ID], name); ver++;
+    }
+    removeAttributeNS(ns, name) {
+      const k = this._key(ns, name), a = this._attrs && this._attrs.get(k);
+      if (k === null) return;
+      if (a) a._leave();
+      N.removeAttr(this[ID], k); ver++;
+    }
     getAttributeNames() { return N.attrNames(this[ID]); }
     toggleAttribute(name, force) {
       const has = this.hasAttribute(name);
@@ -1331,32 +1430,36 @@
       return want;
     }
     getAttributeNode(name) { name = this._an(name); return N.getAttr(this[ID], name) === null ? null : attrNode(this, name); }
-    getAttributeNodeNS(ns, name) { return this.getAttributeNode(name); }
+    getAttributeNodeNS(ns, name) { const k = this._key(ns, name); return k === null ? null : attrNode(this, k); }
     setAttributeNode(a) {
       if (!(a instanceof Attr)) throw new TypeError('not an Attr');
       if (a._owner && a._owner !== this) fail('InUseAttributeError');
-      const old = this.getAttributeNode(a._name);
+      const old = this.getAttributeNodeNS(a._space, a._local);
       if (!a._owner) {
         const v = a._value;
+        if (old) {
+          old._leave();
+          if (old._name !== a._name) { N.removeAttr(this[ID], old._name); }
+        }
         a._owner = this;
         if (!this._attrs) def(this, '_attrs', new Map());
-        if (old && old !== a) { old._value = old.value; old._owner = null; }
         this._attrs.set(a._name, a);
+        N.nameAttr(this[ID], a._name, a._space);
         N.setAttr(this[ID], a._name, v); ver++;
+        attrChanged(this, a._name);
       }
-      return old === a ? a : old;
+      return old;
     }
     setAttributeNodeNS(a) { return this.setAttributeNode(a); }
     removeAttributeNode(a) {
       if (!(a instanceof Attr) || a._owner !== this) fail('NotFoundError');
-      a._value = a.value; a._owner = null;
-      this._attrs.delete(a._name);
+      a._leave();
       N.removeAttr(this[ID], a._name); ver++;
       return a;
     }
-    get innerHTML() { return N.serialize(this[ID], false); }
+    get innerHTML() { return written(this, false); }
     set innerHTML(html) {
-      const frag = wrap(parseInert(html === null ? '' : String(html), this.localName, N.ns(this[ID])));
+      const frag = wrap(markup(html === null ? '' : String(html), this));
       const into = this.localName === 'template' && N.ns(this[ID]) === null ? this.content : this;
       for (const c of N.children(into[ID])) remove(wrap(c));
       insert(into, frag, null);
@@ -1373,8 +1476,15 @@
     }
     get shadowRoot() { const s = N.shadow(this[ID]); return s !== null && s[1] ? wrap(s[0]) : null; }
     get assignedSlot() { return assignedSlot(this); }
-    get outerHTML() { return N.serialize(this[ID], true); }
-    set outerHTML(html) { const p = this.parentNode; if (p) { const frag = wrap(parseInert(String(html), p.nodeType === 1 ? p.localName : 'body', p.nodeType === 1 ? N.ns(p[ID]) : null)); const next = this.nextSibling; remove(this); insert(p, frag, next); } }
+    get outerHTML() { return written(this, true); }
+    set outerHTML(html) {
+      const p = this.parentNode;
+      if (!p) return;
+      if (p.nodeType === 9) fail('NoModificationAllowedError');
+      const frag = wrap(markup(html === null ? '' : String(html), p.nodeType === 1 ? p : null)), next = this.nextSibling;
+      remove(this);
+      insert(p, frag, next);
+    }
     insertAdjacentElement(where, el) {
       switch (lower(where)) {
         case 'beforebegin': if (this.parentNode) insert(this.parentNode, el, this); break;
@@ -1387,9 +1497,11 @@
     }
     insertAdjacentHTML(where, html) {
       const outside = /^(beforebegin|afterend)$/i.test(where);
+      if (!outside && !/^(afterbegin|beforeend)$/i.test(where)) fail('SyntaxError');
       const ctx = outside ? this.parentNode : this;
-      const el = ctx && ctx.nodeType === 1 ? ctx : null;
-      this.insertAdjacentElement(where, wrap(parseInert(String(html), el ? el.localName : 'body', el ? N.ns(el[ID]) : null)));
+      if (ctx === null || ctx.nodeType === 9) fail('NoModificationAllowedError');
+      const el = ctx.nodeType === 1 && !(N.ns(ctx[ID]) === null && ctx.localName === 'html' && !inXml(ctx)) ? ctx : null;
+      this.insertAdjacentElement(where, wrap(markup(String(html), el)));
     }
     insertAdjacentText(where, text) { this.insertAdjacentElement(where, document.createTextNode(String(text))); }
     matches(sel) { const r = N.matches(this[ID], String(sel)); if (r === null) fail('SyntaxError', 'invalid selector: ' + sel); return r; }
@@ -2074,9 +2186,11 @@
     constructor(sheet, text) { def(this, 'parentStyleSheet', sheet); def(this, '_text', text); }
     get type() {
       const t = this._text;
-      return t[0] !== '@' ? 1 : /^@charset/i.test(t) ? 2 : /^@import/i.test(t) ? 3 : /^@media/i.test(t) ? 4 : /^@font-face/i.test(t) ? 5 : /^@page/i.test(t) ? 6 : 0;
+      return t[0] !== '@' ? 1 : /^@charset/i.test(t) ? 2 : /^@import/i.test(t) ? 3 : /^@media/i.test(t) ? 4 : /^@font-face/i.test(t) ? 5 : /^@page/i.test(t) ? 6 : /^@namespace/i.test(t) ? 10 : 0;
     }
     get cssText() { return this._text; }
+    get namespaceURI() { const m = this.type === 10 && /(?:url\(\s*)?(?:"([^"]*)"|'([^']*)'|([^\s"')]+))\s*\)?\s*;?\s*$/i.exec(this._text); return m ? m[1] || m[2] || m[3] || '' : undefined; }
+    get prefix() { if (this.type !== 10) return undefined; const m = /^@namespace\s+([^\s"'(]+)\s+/i.exec(this._text); return m ? m[1] : ''; }
     get parentRule() { return null; }
     get selectorText() { return this.type === 1 ? this._text.slice(0, this._text.indexOf('{')).trim() : undefined; }
     set selectorText(v) { if (this.type === 1) this._set(String(v) + ' ' + this._text.slice(this._text.indexOf('{'))); }
@@ -2103,13 +2217,16 @@
     }
     _set(text) { this._text = text; this.parentStyleSheet._commit(); }
   }
-  Object.assign(CSSRule, { STYLE_RULE: 1, CHARSET_RULE: 2, IMPORT_RULE: 3, MEDIA_RULE: 4, FONT_FACE_RULE: 5, PAGE_RULE: 6 });
-  Object.assign(CSSRule.prototype, { STYLE_RULE: 1, CHARSET_RULE: 2, IMPORT_RULE: 3, MEDIA_RULE: 4, FONT_FACE_RULE: 5, PAGE_RULE: 6 });
+  Object.assign(CSSRule, { STYLE_RULE: 1, CHARSET_RULE: 2, IMPORT_RULE: 3, MEDIA_RULE: 4, FONT_FACE_RULE: 5, PAGE_RULE: 6, NAMESPACE_RULE: 10 });
+  Object.assign(CSSRule.prototype, { STYLE_RULE: 1, CHARSET_RULE: 2, IMPORT_RULE: 3, MEDIA_RULE: 4, FONT_FACE_RULE: 5, PAGE_RULE: 6, NAMESPACE_RULE: 10 });
   class CSSRuleList { item(i) { const v = this[i >>> 0]; return v === undefined ? null : v; } *[Symbol.iterator]() { for (let i = 0; i < this.length; i++) yield this[i]; } }
   class StyleSheetList { item(i) { const v = this[i >>> 0]; return v === undefined ? null : v; } *[Symbol.iterator]() { for (let i = 0; i < this.length; i++) yield this[i]; } }
   class StyleSheet {}
   // The sheet of a <style> or <link rel=stylesheet> element. Its rules follow the element's text
   // until insertRule or deleteRule changes them; the style engine then uses the changed rules.
+  // Is the sheet of a node somewhere else? And what the node says of it: an element in attributes, an `<?xml-stylesheet?>` in its data.
+  const linked = (o) => !!o && (o.localName === 'link' || o instanceof ProcessingInstruction);
+  const sheetSays = (o, k) => { if (!(o instanceof ProcessingInstruction)) return o.getAttribute(k); const v = N.sheetPi(o[ID]); return v === null ? null : v[{ href: 0, media: 1, title: 2 }[k]] || null; };
   class CSSStyleSheet extends StyleSheet {
     constructor(owner) {
       super();
@@ -2129,9 +2246,9 @@
     _tell() { ver++; for (const root of this._users) adoptAll(root); }
     _text() { return this._off ? '' : this._media ? '@media ' + this._media + ' {' + this._css + '}' : this._css; }
     get type() { return 'text/css'; }
-    get href() { const o = this.ownerNode; return o && o.localName === 'link' ? o.href : null; }
-    get title() { return this.ownerNode ? this.ownerNode.getAttribute('title') : null; }
-    get media() { const me = this, o = this.ownerNode || { getAttribute() { return me._media; } }; return { get mediaText() { return o.getAttribute('media') || ''; }, get length() { return (o.getAttribute('media') || '').split(',').filter((m) => m.trim()).length; } }; }
+    get href() { const o = this.ownerNode; return !linked(o) ? null : o.localName === 'link' ? o.href : N.resolve(sheetSays(o, 'href') || '', o[ID]); }
+    get title() { return this.ownerNode ? sheetSays(this.ownerNode, 'title') : null; }
+    get media() { const me = this, o = this.ownerNode || { getAttribute() { return me._media; } }; return { get mediaText() { return sheetSays(o, 'media') || ''; }, get length() { return (sheetSays(o, 'media') || '').split(',').filter((m) => m.trim()).length; } }; }
     get disabled() { return !!this._off; }
     set disabled(v) { if (!this.ownerNode) { this._off = !!v; this._tell(); } }
     get parentStyleSheet() { return null; }
@@ -2139,8 +2256,8 @@
     _source() {
       const o = this.ownerNode;
       if (!o) return this._css;
-      if (o.localName !== 'link') return o.textContent;
-      const href = o.getAttribute('href') || '';
+      if (!linked(o)) return o.textContent;
+      const href = sheetSays(o, 'href') || '';
       if (this._from !== href) {
         const r = href ? N.fetch(href) : null;
         def(this, '_from', href); def(this, '_linked', r && !/^text\/html/i.test(r[1]) ? r[2] : '');
@@ -2288,25 +2405,32 @@
     if (id === null || id === undefined || id < 0) return null;
     let w = cache.get(id);
     if (w) return w;
-    let proto, ns = null;
+    let proto, ns = null, kind = null;
     switch (N.type(id)) {
       case 1: {
         const name = N.name(id);
         ns = N.ns(id);
         if (ns === null) proto = protoFor[name] || (name.includes('-') ? HTMLElement.prototype : HTMLUnknownElement.prototype);
-        else if (ns === SVG_NS) proto = svgProto[name.slice(name.indexOf(':') + 1)] || SVGElement.prototype;
+        else if (ns === SVG_NS) proto = svgProto[name] || SVGElement.prototype;
         else proto = Element.prototype;
         break;
       }
-      case 3: proto = Text.prototype; break;
+      case 3: proto = xmlSeen && N.cdata(id) ? CDATASection.prototype : Text.prototype; break;
+      case 7: proto = ProcessingInstruction.prototype; break;
       case 8: proto = Comment.prototype; break;
-      case 9: proto = Document.prototype; break;
+      case 9:
+        kind = N.docKind(id);
+        if (id !== 0) docsMade = true;
+        if (kind) xmlSeen = prefixSeen = true;
+        proto = kind ? XMLDocument.prototype : Document.prototype;
+        break;
       case 10: proto = DocumentType.prototype; break;
       default: proto = N.host(id) === null ? DocumentFragment.prototype : ShadowRoot.prototype;
     }
     w = Object.create(proto);
     def(w, ID, id);
     if (ns !== null) def(w, '_ns', ns === '' ? null : ns);
+    if (kind) { def(w, '_xml', true); def(w, '_type', kind[0]); def(w, '_charset', kind[1]); }
     cache.set(id, w);
     return w;
   }
@@ -2479,7 +2603,7 @@
     return -1;
   }
   const rootOf = (n) => n.getRootNode();
-  const isText = (n) => { const t = typeOf(n); return t === 3 || t === 8; };
+  const isText = (n) => { const t = typeOf(n); return t === 3 || t === 7 || t === 8; };
   class Range {
     constructor(doc) { def(this, 'sc', doc); def(this, 'so', 0); def(this, 'ec', doc); def(this, 'eo', 0); ranges.push(this); }
     get startContainer() { return this.sc; }
@@ -2603,6 +2727,15 @@
       return frag;
     }
     cloneContents() { return this._contents(false); }
+    createContextualFragment(text) {
+      const at = this.sc, el = typeOf(at) === 1 ? at : at.parentElement;
+      const id = markup(String(text), el && !(N.ns(el[ID]) === null && el.localName === 'html' && !inXml(el)) ? el : null), f = wrap(id);
+      // These scripts, unlike those of markup set as text, do run once they are put in the page.
+      for (const s of N.byTag(id, '*')) if (N.name(s) === 'script') delete wrap(s)._ran;
+      const doc = at.nodeType === 9 ? at : at.ownerDocument;
+      if (doc !== document) def(f, '_doc', doc);
+      return f;
+    }
     extractContents() { return this._contents(true); }
     deleteContents() { this._contents(true); }
     insertNode(node) {
@@ -2738,7 +2871,6 @@
       const doc = wrap(loaded[0]);
       // The document may have come with a policy of its own.
       if (!cspOn && N.csp('on', '', null, 0, 0)) cspOn = true;
-      if (loaded[1] === 'xml') def(doc, '_xml', true);
       if (inline !== null && el._goto === undefined) N.parseDoc(doc[ID], inline);
       def(doc, '_frame', el);
       def(doc, '_url', at !== null ? at[0] : inline !== null ? 'about:srcdoc' : 'about:blank');
@@ -2875,17 +3007,20 @@
     hasFeature() { return true; }
     createDocumentType(name, publicId, systemId) {
       name = String(name);
-      if (!NAME_RE.test(name)) fail('InvalidCharacterError');
-      if (/^:|:$|:.*:/.test(name)) fail('NamespaceError');
-      const d = wrap(N.create(10, name));
-      def(d, '_public', String(publicId || '')); def(d, '_system', String(systemId || ''));
-      return d;
+      if (/[\t\n\f\r \0>]/.test(name)) fail('InvalidCharacterError');
+      publicId = String(publicId); systemId = String(systemId);
+      const d = wrap(N.create(10, name + (publicId ? ' PUBLIC "' + publicId + '"' + (systemId ? ' "' + systemId + '"' : '') : systemId ? ' SYSTEM "' + systemId + '"' : '')));
+      def(d, '_public', publicId); def(d, '_system', systemId); def(d, '_name', name);
+      return this._of ? this._of._own(d) : d;
     }
     createDocument(ns, qname, doctype) {
-      const doc = wrap(N.create(9, ''));
-      def(doc, '_xml', true);
+      const id = N.create(9, '');
+      ns = ns === null || ns === undefined ? '' : String(ns);
+      N.beXml(id, ns === HTML_NS ? 'application/xhtml+xml' : ns === SVG_NS ? 'image/svg+xml' : 'application/xml');
+      const doc = wrap(id);
+      const root = qname !== null && qname !== undefined && qname !== '' ? doc.createElementNS(ns, qname) : null;
       if (doctype) doc.appendChild(doctype);
-      if (qname !== null && qname !== undefined && qname !== '') doc.appendChild(doc.createElementNS(ns, qname));
+      if (root) doc.appendChild(root);
       return doc;
     }
     createHTMLDocument(title) {
@@ -2897,28 +3032,43 @@
   }
   let currentScript = null, writeFor = null, writeRef = null;
   class Document extends Node {
-    constructor() { super(); return document.implementation.createDocument(null, ''); }
+    constructor() { super(); return Object.setPrototypeOf(document.implementation.createDocument(null, ''), new.target.prototype); }
     get documentElement() { const c = N.children(this[ID]).find((c) => N.type(c) === 1); return c === undefined ? null : wrap(c); }
     get doctype() { const c = N.children(this[ID]).find((c) => N.type(c) === 10); return c === undefined ? null : wrap(c); }
     get head() { const r = N.query(this[ID], 'html > head', true); return r && r.length ? wrap(r[0]) : null; }
     get body() { const r = N.query(this[ID], 'html > body, html > frameset', true); return r && r.length ? wrap(r[0]) : null; }
     set body(v) { const old = this.body; if (old) old.parentNode.replaceChild(v, old); else this.documentElement.appendChild(v); }
-    get title() { const r = N.query(this[ID], 'title', true); return r && r.length ? N.text(r[0]).replace(/\s+/g, ' ').trim() : ''; }
+    // The element that says it: `<title>`, or in a drawing its own.
+    _titled() {
+      if (!xmlSeen) return this.querySelector('title');
+      const root = this.documentElement, svg = !!root && root._ns === SVG_NS;
+      const id = svg ? N.children(root[ID]).find((c) => N.name(c) === 'title' && N.ns(c) === SVG_NS) : N.byTagNs(this[ID], HTML_NS, 'title')[0];
+      return id === undefined ? null : wrap(id);
+    }
+    get title() { const t = this._titled(); return t ? N.text(t[ID]).replace(/[\t\n\f\r ]+/g, ' ').trim() : ''; }
     set title(v) {
-      let t = this.querySelector('title');
+      const root = this.documentElement;
+      if (xmlSeen && root && root._ns !== undefined) {
+        if (root._ns !== SVG_NS) return;
+        let t = this._titled();
+        if (!t) { t = this.createElementNS(SVG_NS, 'title'); root.insertBefore(t, root.firstChild); }
+        t.textContent = v;
+        return;
+      }
+      let t = this._titled();
       if (!t) { t = this.createElement('title'); (this.head || this.documentElement).appendChild(t); }
       t.textContent = v;
     }
-    get implementation() { if (!this._impl) def(this, '_impl', new DOMImplementation()); return this._impl; }
+    get implementation() { if (!this._impl) { def(this, '_impl', new DOMImplementation()); def(this._impl, '_of', this); } return this._impl; }
     get defaultView() { return viewOf(this); }
     get location() { const v = viewOf(this); return v ? v.location : null; }
     set location(v) { const w = viewOf(this); if (w) w.location.href = v; }
     get URL() { return this === document ? N.env('url') : this._url || 'about:blank'; }
     get documentURI() { return this.URL; }
     get compatMode() { return N.env('quirks') ? 'BackCompat' : 'CSS1Compat'; }
-    get characterSet() { return 'UTF-8'; }
-    get charset() { return 'UTF-8'; }
-    get inputEncoding() { return 'UTF-8'; }
+    get characterSet() { return this._charset || 'UTF-8'; }
+    get charset() { return this.characterSet; }
+    get inputEncoding() { return this.characterSet; }
     get contentType() { return this._type || 'text/html'; }
     get referrer() { return ''; }
     get domain() { return urlParts(N.env('url')).hostname; }
@@ -2941,7 +3091,7 @@
     get anchors() { return this._col('a[name]'); }
     get embeds() { return this._col('embed'); }
     get styleSheets() {
-      if (!this._sheets) def(this, '_sheets', live(() => nodes(N.query(this[ID], 'style, link[rel~=stylesheet]', false) || []).filter((e) => N.ns(e[ID]) === null).map(sheetOf), StyleSheetList.prototype));
+      if (!this._sheets) def(this, '_sheets', live(() => nodes((this._xml ? N.sheetPis(this[ID]) : []).concat(N.query(this[ID], 'style, link[rel~=stylesheet]', false) || [])).filter((e) => { const ns = N.ns(e[ID]); return ns === null || (ns === SVG_NS && N.name(e[ID]) === 'style'); }).map(sheetOf), StyleSheetList.prototype));
       return this._sheets;
     }
     get all() { return this._col('*'); }
@@ -2955,7 +3105,8 @@
       // Names seen before skip validation, and a new HTML element's wrapper needs no lookups.
       let tag = this._xml ? undefined : goodNames.get(name);
       if (tag === undefined) {
-        if (!NAME_RE.test(name)) fail('InvalidCharacterError');
+        if (!TAG_RE.test(name)) fail('InvalidCharacterError');
+        if (this._xml && this._type !== 'application/xhtml+xml') return this._own(wrap(N.createNs('', null, name)));
         tag = this._xml ? name : lower(name);
         if (!this._xml && goodNames.size < 2000) goodNames.set(name, tag);
       }
@@ -2971,23 +3122,29 @@
     createRange() { return new Range(this); }
     createElementNS(ns, qname) {
       qname = String(qname);
-      if (!NAME_RE.test(qname) || /^:|:$|:.*:/.test(qname)) fail(NAME_RE.test(qname) ? 'NamespaceError' : 'InvalidCharacterError');
-      if (qname.includes(':') && (ns === null || ns === '')) fail('NamespaceError');
-      if (qname.startsWith('xml:') && ns !== 'http://www.w3.org/XML/1998/namespace') fail('NamespaceError');
-      if ((qname === 'xmlns' || qname.startsWith('xmlns:')) !== (ns === 'http://www.w3.org/2000/xmlns/')) fail('NamespaceError');
-      if (ns === HTML_NS) return this._own(wrap(N.create(1, qname)));
-      return this._own(wrap(N.create(1, qname, ns === null || ns === undefined ? '' : String(ns))));
+      const [space, prefix, local] = split(ns, qname, false);
+      if (prefix !== null) prefixSeen = true;
+      const el = this._own(wrap(N.createNs(space === HTML_NS ? null : space === null ? '' : space, prefix, local)));
+      if (registries.size && space === HTML_NS && local.includes('-')) upgrade(el);
+      return el;
     }
     createTextNode(data) { return this._own(wrap(N.create(3, String(data)))); }
     createCDATASection(data) {
       if (!this._xml) fail('NotSupportedError');
       if (String(data).includes(']]>')) fail('InvalidCharacterError');
-      return Object.setPrototypeOf(this.createTextNode(data), CDATASection.prototype);
+      const id = N.create(3, String(data));
+      N.cdata(id, true);
+      return this._own(wrap(id));
+    }
+    createProcessingInstruction(target, data) {
+      target = String(target); data = String(data);
+      if (!NAME_RE.test(target) || /[\u00d7\u00f7]/.test(target) || /^\u00b7/.test(target) || data.includes('?>')) fail('InvalidCharacterError');
+      return this._own(wrap(N.createPi(target, data)));
     }
     createComment(data) { return this._own(wrap(N.create(8, String(data)))); }
     createDocumentFragment() { return this._own(wrap(N.create(11, ''))); }
-    createAttribute(name) { name = String(name); if (!NAME_RE.test(name)) fail('InvalidCharacterError'); return new Attr(null, lower(name)); }
-    createAttributeNS(ns, name) { return new Attr(null, String(name)); }
+    createAttribute(name) { name = String(name); if (!ATTR_RE.test(name)) fail('InvalidCharacterError'); return this._own(new Attr(null, this._xml ? name : lower(name))); }
+    createAttributeNS(ns, name) { const [space, prefix, local] = split(ns, name, true); return this._own(new Attr(null, String(name), space, prefix, local)); }
     createEvent(kind) {
       const k = lower(kind);
       const map = { event: Event, events: Event, htmlevents: Event, customevent: CustomEvent, uievent: UIEvent, uievents: UIEvent,
@@ -3008,14 +3165,24 @@
     getElementById(id) { return wrap(N.byId(this[ID], String(id), false)); }
     getElementsByName(name) { name = String(name); return live(() => nodes(N.query(this[ID], '*', false)).filter((e) => e.getAttribute('name') === name), NodeList.prototype); }
     importNode(n, deep) {
+      if (!isNode(n)) throw new TypeError('not a Node');
+      if (n.nodeType === 9 || N.type(n[ID]) !== 1 && n instanceof ShadowRoot) fail('NotSupportedError');
       const c = n.cloneNode(deep);
       if (this !== document) this._own(c); else if (c._doc) def(c, '_doc', undefined);
       if (registries.size) for (const id of customIn(c[ID])) upgrade(wrap(id));
       return c;
     }
-    adoptNode(n) { if (typeOf(n) === 9) fail('NotSupportedError'); remove(n); return n; }
+    adoptNode(n) {
+      if (!isNode(n)) throw new TypeError('not a Node');
+      if (n.nodeType === 9) fail('NotSupportedError');
+      if (n instanceof ShadowRoot) fail('HierarchyRequestError');
+      if (n instanceof Attr) { if (n._owner) n._owner.removeAttributeNode(n); } else remove(n);
+      if (n._doc !== (this === document ? undefined : this)) def(n, '_doc', this === document ? undefined : this);
+      return n;
+    }
     hasFocus() { return true; }
     write(...parts) {
+      if (this._xml) fail('InvalidStateError', 'a document of XML cannot be written to');
       // What a script in a frame writes while the frame is being read lands after the script.
       const by = currentScript;
       if (this._buf === undefined && this._waiting && by && by.parentNode && by.ownerDocument === this) {
@@ -3056,6 +3223,7 @@
     }
     writeln(...parts) { this.write(...parts, '\n'); }
     open() {
+      if (this._xml) fail('InvalidStateError', 'a document of XML cannot be opened');
       if (this === document && !booted) return this;
       def(this, '_buf', ''); def(this, '_seen', 0); def(this, '_idle', false); def(this, '_wrote', (this._wrote || 0) + 1);
       for (const c of N.children(this[ID])) { removing(c); N.remove(c); }
@@ -3063,6 +3231,7 @@
       return this;
     }
     close() {
+      if (this._xml) fail('InvalidStateError');
       if (this._buf === undefined) return;
       delete this._buf;
       // Nothing was written since its scripts ran by themselves: there is nothing more to do.
@@ -3072,9 +3241,10 @@
   }
   mixin(Document, ParentNode, ParentMethods);
   class HTMLDocument extends Document {}
+  class XMLDocument extends Document {}
   for (const type in handlerProps) Object.defineProperty(Document.prototype, 'on' + type, handlerProps[type]);
   const document = wrap(0);
-  Object.setPrototypeOf(document, HTMLDocument.prototype);
+  if (!document._xml) Object.setPrototypeOf(document, HTMLDocument.prototype);
   def(document, 'readyState', 'loading');
   // ---------------------------------------------------------------- window
   const console = {};
@@ -3678,7 +3848,7 @@
         else if (name === 'disabled' && (old === null) !== (N.getAttr(id, 'disabled') === null)) call(el, 'formDisabledCallback', [old === null]);
       }
     }
-    queueMutation(id, 'attributes', (o) => o.attributes && (!o.attributeFilter || o.attributeFilter.includes(name)), (rec, o) => { rec.attributeName = name; if (o.attributeOldValue) rec.oldValue = old; });
+    queueMutation(id, 'attributes', (o) => o.attributes && (!o.attributeFilter || o.attributeFilter.includes(name)), (rec, o) => { rec.attributeNamespace = N.attrNs(id, name); rec.attributeName = rec.attributeNamespace === null ? name : name.slice(name.indexOf(':') + 1); if (o.attributeOldValue) rec.oldValue = old; });
     if (name === 'slot' && N.shadowed() && N.parent(id) !== null && N.shadow(N.parent(id)) !== null) { slotChanged(slotNamed(N.parent(id), old || '')); slotChanged(N.slotOf(id)); }
     if (registries.size && N.name(id).includes('-')) {
       const el = wrap(id), d = registryOf(id).get(N.name(id));
@@ -4227,13 +4397,18 @@
         if (/<script/i.test(text)) for (const id of N.query(doc[ID], 'script', false) || []) def(wrap(id), '_ran', true);
         return doc;
       }
-      const r = N.loadDoc('data:' + type + ';charset=utf-8,' + encodeURIComponent(String(text)), null);
-      const doc = wrap(r[0]);
-      def(doc, '_type', type);
+      const doc = wrap(N.parseXml(String(text), type));
+      def(doc, '_url', document.URL);
+      for (const id of N.byTag(doc[ID], '*')) if (N.name(id) === 'script') def(wrap(id), '_ran', true);
       return doc;
     }
   }
-  class XMLSerializer { serializeToString(node) { if (!isNode(node)) throw new TypeError('not a Node'); return node.nodeType === 9 ? Array.from(node.childNodes, (c) => this.serializeToString(c)).join('') : node.nodeType === 1 ? N.serialize(node[ID], true) : node.nodeType === 3 ? node.data.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;') : node.nodeType === 8 ? '<!--' + node.data + '-->' : N.serialize(node[ID], false); } }
+  class XMLSerializer {
+    serializeToString(node) {
+      if (!isNode(node)) throw new TypeError('not a Node');
+      return node instanceof Attr ? '' : N.writeXml(node[ID], true, false);
+    }
+  }
   class MediaQueryList extends EventTarget {
     constructor(q) { super(); def(this, '_q', q); }
     get media() { return this._q; }
@@ -4270,20 +4445,22 @@
     get responseText() {
       if (this.responseType !== '' && this.responseType !== 'text') fail('InvalidStateError');
       if (!this._res || this.readyState < 3) return '';
-      if (this._text === undefined) { const cs = /charset=([^;]+)/i.exec(this._type()); let dec; try { dec = new TextDecoder(cs ? cs[1].trim().replace(/"/g, '') : 'utf-8'); } catch (e) { dec = new TextDecoder(); } def(this, '_text', dec.decode(this._res.bytes)); }
+      if (this._text === undefined) def(this, '_text', this._decoded());
       return this._text;
     }
+    _decoded() { const cs = /charset=([^;]+)/i.exec(this._type()); let dec; try { dec = new TextDecoder(cs ? cs[1].trim().replace(/"/g, '') : 'utf-8'); } catch (e) { dec = new TextDecoder(); } return dec.decode(this._res.bytes); }
     get responseXML() {
       if (this.responseType !== '' && this.responseType !== 'document') fail('InvalidStateError');
       if (!this._res || this.readyState !== 4) return null;
       if (this._doc === undefined) {
-        const type = this._type().split(';')[0].trim();
+        const mime = this._type() || 'text/xml', type = lower(mime.split(';')[0].trim());
         let doc = null;
-        try {
-          const text = new TextDecoder().decode(this._res.bytes);
-          if (/xml$/.test(type)) doc = new DOMParser().parseFromString(text, 'application/xml');
-          else if (type === 'text/html' && this.responseType === 'document') doc = new DOMParser().parseFromString(text, 'text/html');
-        } catch (e) { doc = null; }
+        if (/^(?:text\/xml|application\/xml|[^\/]+\/.+\+xml)$/.test(type)) {
+          const id = N.xmlOf(toByteString(this._res.bytes), mime);
+          doc = id === null ? null : wrap(id);
+          if (doc) for (const s of N.byTag(id, '*')) if (N.name(s) === 'script') def(wrap(s), '_ran', true);
+        } else if (type === 'text/html' && this.responseType === 'document') doc = new DOMParser().parseFromString(this._decoded(), 'text/html');
+        if (doc) def(doc, '_url', this.responseURL);
         def(this, '_doc', doc);
       }
       return this._doc;
@@ -5006,7 +5183,7 @@
     scroll(x, y) { N.scrollTo(typeof x === 'object' && x !== null ? x.top : y); }, focus() {}, blur() {}, close() {}, stop() {},
     addEventListener: EventTarget.prototype.addEventListener, removeEventListener: EventTarget.prototype.removeEventListener,
     dispatchEvent: EventTarget.prototype.dispatchEvent,
-    Node, Element, HTMLElement, HTMLUnknownElement, Document, HTMLDocument, DocumentFragment, ShadowRoot, DocumentType, CharacterData, Text, CDATASection, Comment, Attr,
+    Node, Element, HTMLElement, HTMLUnknownElement, Document, HTMLDocument, XMLDocument, ProcessingInstruction, DocumentFragment, ShadowRoot, DocumentType, CharacterData, Text, CDATASection, Comment, Attr,
     NodeList, HTMLCollection, NamedNodeMap, DOMTokenList, DOMException, DOMImplementation, NodeFilter, NodeIterator, TreeWalker,
     Event, CustomEvent, UIEvent, MouseEvent, KeyboardEvent, EventTarget, XMLHttpRequest, Range, DOMRect, DOMRectReadOnly, ValidityState, FileList,
     StyleSheet, CSSStyleSheet, CSSRule, CSSRuleList, StyleSheetList,
@@ -5759,7 +5936,7 @@
   }
   nameWindow(g, document);
   // For the parts of the platform that have files of their own.
-  g.__inner = shared = { N, def, addTimer, dispatch, handlerProp, EventTarget, Event, MessageEvent, ErrorEvent, MessagePort, Blob, File, fail, transfer, decodeText,
+  g.__inner = shared = { ID, wrap, isNode, attrNode, mixin, Attr, Document, version: () => ver, N, def, addTimer, dispatch, handlerProp, EventTarget, Event, MessageEvent, ErrorEvent, MessagePort, Blob, File, fail, transfer, decodeText,
     expose(k, v) { def(g, k, v); platform.push([k, Object.getOwnPropertyDescriptor(g, k)]); },
     heard(f) { hear = f; }, after(f) { ended = f; }, reported(f) { passOn = f; },
     resolve(u) { const p = N.urlParse(u, document.baseURI); return p === null ? null : p[0]; } };

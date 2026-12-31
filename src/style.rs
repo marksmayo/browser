@@ -980,9 +980,19 @@ fn runs_rtl(dom: &Dom, node: NodeId) -> bool {
     false
 }
 
+/// Is this one of the elements that are links once they say where to?
+fn is_link(e: &Element) -> bool {
+    matches!(e.tag.as_str(), "a" | "area") && e.ns.as_deref().is_none_or(|u| u == crate::html::SVG_NS)
+}
+
 fn matches_compound(dom: &Dom, node: NodeId, e: &Element, c: &Compound) -> bool {
+    if !c.space.holds(e.ns.as_deref()) {
+        return false;
+    }
+    // Names of HTML in a page of HTML are the same in any capitals; all others are as they are written.
+    let plain = |exact: &Option<String>| exact.is_none() || (e.ns.is_none() && !dom.in_xml(node));
     if let Some(t) = &c.tag {
-        if *t != e.tag {
+        if e.tag != *(if plain(&c.exact) { t } else { c.exact.as_ref().unwrap_or(t) }) {
             return false;
         }
     }
@@ -997,10 +1007,11 @@ fn matches_compound(dom: &Dom, node: NodeId, e: &Element, c: &Compound) -> bool 
         }
     }
     for a in &c.attrs {
-        let Some(v) = e.attr(&a.name) else { return false };
+        let name = if plain(&a.exact) { &a.name } else { a.exact.as_ref().unwrap_or(&a.name) };
+        let fits = |v: &str| {
         let folded = a.fold.then(|| v.to_ascii_lowercase());
         let v = folded.as_deref().unwrap_or(v);
-        let ok = match a.op {
+        match a.op {
             AttrOp::Exists => true,
             AttrOp::Eq => v == a.value,
             AttrOp::Includes => !a.value.is_empty() && v.split_ascii_whitespace().any(|w| w == a.value),
@@ -1008,6 +1019,22 @@ fn matches_compound(dom: &Dom, node: NodeId, e: &Element, c: &Compound) -> bool 
             AttrOp::Prefix => !a.value.is_empty() && v.starts_with(a.value.as_str()),
             AttrOp::Suffix => !a.value.is_empty() && v.ends_with(a.value.as_str()),
             AttrOp::Substr => !a.value.is_empty() && v.contains(a.value.as_str()),
+        }
+        };
+        let ok = if a.space == crate::css::Space::No && e.attr_ns.is_empty() {
+            e.attr(name).is_some_and(fits)
+        } else {
+            e.attrs.iter().any(|(k, v)| {
+                let ns = e.ns_of_attr(k).map_or("", |u| u);
+                // An attribute of HTML's namespace is one like any other here: only those of none are its own.
+                let same = match &a.space {
+                    crate::css::Space::Any => true,
+                    crate::css::Space::No => ns.is_empty(),
+                    crate::css::Space::Html => ns == crate::xml::HTML_NS,
+                    crate::css::Space::Is(u) => ns == &**u,
+                };
+                same && e.local_attr(k) == name && fits(v)
+            })
         };
         if !ok {
             return false;
@@ -1016,8 +1043,8 @@ fn matches_compound(dom: &Dom, node: NodeId, e: &Element, c: &Compound) -> bool 
     for p in &c.pseudos {
         let ok = match p {
             Pseudo::Never => false,
-            Pseudo::Link => matches!(e.tag.as_str(), "a" | "area") && e.attr("href").is_some(),
-            Pseudo::Visited(want) => matches!(e.tag.as_str(), "a" | "area") && e.attr("href").is_some_and(|h| was_visited(h) == *want),
+            Pseudo::Link => is_link(e) && e.attr("href").is_some(),
+            Pseudo::Visited(want) => is_link(e) && e.attr("href").is_some_and(|h| was_visited(h) == *want),
             Pseudo::State(name) => dom.states.get(&node).is_some_and(|s| s.iter().any(|x| x == name)),
             Pseudo::Root => outer_element(dom, node).is_none(),
             Pseudo::Host(list) => dom.shadow_of(node).is_some() && list.as_ref().is_none_or(|l| any_matches(dom, node, l)),
@@ -1108,7 +1135,7 @@ fn matches_compound(dom: &Dom, node: NodeId, e: &Element, c: &Compound) -> bool 
                 let mut cur = Some(node);
                 let mut found = false;
                 while let Some(n) = cur {
-                    if let Some(v) = dom.element(n).and_then(|x| x.attr("lang")) {
+                    if let Some(v) = dom.element(n).and_then(|x| x.attr_in(crate::xml::XML_NS, "lang").or_else(|| x.attr("lang"))) {
                         let v = v.to_ascii_lowercase();
                         found = v == *l || (v.starts_with(l.as_str()) && v.as_bytes().get(l.len()) == Some(&b'-'));
                         break;
@@ -1121,7 +1148,7 @@ fn matches_compound(dom: &Dom, node: NodeId, e: &Element, c: &Compound) -> bool 
             Pseudo::FirstChild | Pseudo::LastChild | Pseudo::OnlyChild | Pseudo::FirstOfType | Pseudo::LastOfType | Pseudo::OnlyOfType | Pseudo::Nth(..) => {
                 // Selectors 4, 13.3: an element with no parent is still counted, as the only one in its list.
                 let (sibs, idx) = element_siblings(dom, node);
-                let same: Vec<NodeId> = sibs.iter().copied().filter(|&s| dom.tag(s) == e.tag).collect();
+                let same: Vec<NodeId> = sibs.iter().copied().filter(|&s| dom.element(s).is_some_and(|o| o.tag == e.tag && o.ns == e.ns)).collect();
                 let tidx = same.iter().position(|&s| s == node).unwrap_or(0);
                 match p {
                     Pseudo::FirstChild => idx == 0,
@@ -1189,6 +1216,8 @@ pub fn matches(dom: &Dom, node: NodeId, sel: &Selector, idx: usize) -> bool {
 // ───────────────────────────── cascade ─────────────────────────────
 
 const UA_CSS: &str = r#"
+@namespace "http://www.w3.org/1999/xhtml";
+@namespace svg "http://www.w3.org/2000/svg";
 html, address, blockquote, body, dd, div, dl, dt, fieldset, form, h1, h2, h3, h4, h5, h6, noframes, ol, p, ul,
 center, dir, hr, menu, pre, article, aside, footer, header, hgroup, main, nav, section, figure, figcaption,
 details, summary, legend, search, listing, xmp, plaintext, optgroup { display: block }
@@ -1240,7 +1269,8 @@ colgroup { display: table-column-group }
 [hidden] { display: none }
 td, th { display: table-cell; padding: 1px; vertical-align: inherit }
 th { text-align: center }
-img, object, embed, video, canvas, svg, iframe { display: inline-block }
+img, object, embed, video, canvas, svg|svg, iframe { display: inline-block }
+svg|script, svg|style, svg|title, svg|desc, svg|metadata { display: none }
 input, button, select, textarea { display: inline-block; font-family: sans-serif; font-size: 13.3333px;
         color: black; line-height: normal; text-align: left; text-indent: 0; text-transform: none;
         letter-spacing: normal; word-spacing: normal; text-shadow: none;
@@ -1259,10 +1289,10 @@ input[type=image], input[type=file], input[type=range] { border: 0; padding: 0; 
 input[type=range] { margin: 2px; cursor: default }
 input[type=search] { box-sizing: border-box }
 input[type=color] { border: 1px solid #767676; padding: 1px 2px; background-color: #efefef; cursor: default }
-:focus-visible { outline: 2px solid #1a73e8 }
+*|*:focus-visible { outline: 2px solid #1a73e8 }
 input[type=search], input[type=text], input:not([type]) { cursor: text }
 summary, label { cursor: default }
-a:any-link { cursor: pointer }
+a:any-link, svg|a:any-link { cursor: pointer }
 textarea { white-space: pre-wrap; cursor: text; font-family: monospace; vertical-align: text-bottom; padding: 2px;
         border: 1px solid #767676; border-radius: 3px }
 fieldset { border: 2px groove #c0c0c0; padding: .35em .75em .625em; margin: 0 2px }
@@ -1517,6 +1547,10 @@ impl<'a> Index<'a> {
                 } else if let Some(c) = last.classes.first() {
                     self.by_class.entry(c).or_default().push(e);
                 } else if let Some(t) = &last.tag {
+                    // What is not HTML is found by the name as it is written.
+                    if let Some(x) = &last.exact {
+                        self.by_tag.entry(x).or_default().push(Entry { decls: e.decls, ..e });
+                    }
                     self.by_tag.entry(t).or_default().push(e);
                 } else {
                     self.universal.push(e);
@@ -1651,6 +1685,9 @@ fn hints(dom: &Dom, node: NodeId, e: &Element, out: &mut Vec<Decl>) {
             parse_declaration("font-size", &tokenize(&v), &mut found);
         }
         out.extend(found.into_iter().map(|(p, v)| (p, v, false)));
+        return;
+    }
+    if e.ns.is_some() {
         return;
     }
     let mut push = |p: Prop, v: Val| out.push((p, v, false));
@@ -2033,7 +2070,9 @@ impl HasDeps {
             if c.tag.is_none() && c.id.is_none() && c.classes.is_empty() && c.attrs.is_empty() {
                 self.wild = true;
             }
-            self.names.extend(c.tag.iter().map(|t| t.to_ascii_lowercase()));
+            self.names.extend(c.tag.iter().chain(&c.exact).cloned());
+            // An attribute is known by its whole name, which a selector with a namespace does not say.
+            self.wild |= c.attrs.iter().any(|a| a.space != crate::css::Space::No || a.exact.is_some());
             self.names.extend(c.id.iter().map(|i| format!("#{i}")));
             self.names.extend(c.classes.iter().map(|k| format!(".{k}")));
             self.names.extend(c.attrs.iter().map(|a| format!("[{}", a.name.to_ascii_lowercase())));
@@ -2219,7 +2258,7 @@ fn note_states(states: &mut Vec<(Compound, u8)>, in_has: &mut bool, sel: &Select
         if let Some(at) = c.pseudos.iter().position(|p| matches!(p, Pseudo::Part(_))) {
             // The states of a part are those of the element that carries the name.
             if c.pseudos[at..].iter().any(has_state) {
-                states.push((Compound { attrs: vec![crate::css::AttrSel { name: "part".into(), op: AttrOp::Exists, value: String::new(), fold: false }], ..Default::default() }, REACH_SELF));
+                states.push((Compound { attrs: vec![crate::css::AttrSel { name: "part".into(), exact: None, space: crate::css::Space::No, op: AttrOp::Exists, value: String::new(), fold: false }], ..Default::default() }, REACH_SELF));
             }
         }
         for p in &c.pseudos {

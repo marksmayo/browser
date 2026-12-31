@@ -19,7 +19,10 @@ use std::time::Instant;
 use url::Url;
 
 /// What makes up the platform, in order.
-const PRELUDE: [(&str, &str); 4] = [("dom.js", include_str!("dom.js")), ("streams.js", include_str!("streams.js")), ("workers.js", include_str!("workers.js")), ("idb.js", include_str!("idb.js"))];
+const PRELUDE: [(&str, &str); 5] = [("dom.js", include_str!("dom.js")), ("streams.js", include_str!("streams.js")), ("workers.js", include_str!("workers.js")), ("xml.js", include_str!("xml.js")), ("idb.js", include_str!("idb.js"))];
+
+#[path = "xmljs.rs"]
+mod xmljs;
 
 thread_local! {
     /// An engine that is ready for the next page.
@@ -409,8 +412,15 @@ impl Host {
             // What the sheets bring in is held to the policy of the document they are for.
             let _held = crate::csp::hold(self.dom.top(root));
             for e in self.dom.descendants(root) {
-                let Some(el) = self.dom.element(e) else { continue };
-                if el.ns.is_some() || !css::media_attr_matches(el.attr("media").unwrap_or("")) {
+                let named;
+                let el = match self.dom.element(e) {
+                    Some(el) => el,
+                    None => match crate::xmldoc::sheet_element(&self.dom, e) {
+                        Some(l) => { named = l; &named }
+                        None => continue,
+                    },
+                };
+                if (el.ns.is_some() && !(el.tag == "style" && el.ns.as_deref() == Some(crate::html::SVG_NS))) || !css::media_attr_matches(el.attr("media").unwrap_or("")) {
                     continue;
                 }
                 if el.tag == "style" {
@@ -428,7 +438,7 @@ impl Host {
                         self.linked.insert(key.clone(), out);
                     }
                     sheets.extend(self.linked[&key].iter().cloned());
-                } else if el.tag == "link" && el.attr("rel").is_some_and(|r| r.to_ascii_lowercase().split_ascii_whitespace().any(|r| r == "stylesheet")) {
+                } else if el.tag == "link" && el.attr("rel").is_some_and(|r| r.to_ascii_lowercase().split_ascii_whitespace().any(|r| r == "stylesheet") && !r.contains("alternate")) {
                     if let Some(css) = self.dom.sheet_override(e).map(|c| c.to_string()) {
                         let base = home.clone();
                         crate::page::load_sheet(&css, &base, self.net(), &mut sheets, 0);
@@ -847,8 +857,11 @@ pub fn serialize(dom: &Dom, n: NodeId, outer: bool, out: &mut String) {
         }
         NodeData::Doctype(d) => {
             out.push_str("<!DOCTYPE ");
-            out.push_str(d);
+            out.push_str(d.split_whitespace().next().unwrap_or(""));
             out.push('>');
+        }
+        NodeData::Pi(t, d) => {
+            out.push_str(&format!("<?{t} {d}>"));
         }
         NodeData::Document => {
             for &c in &node.children {
@@ -857,9 +870,14 @@ pub fn serialize(dom: &Dom, n: NodeId, outer: bool, out: &mut String) {
         }
         NodeData::Element(e) => {
             let wrap = outer && !e.tag.starts_with('#');
+            // Elements of HTML, SVG and MathML go by their local names, others by their whole names.
+            let name = match e.ns.as_deref() {
+                None | Some(crate::html::SVG_NS | "http://www.w3.org/1998/Math/MathML") => e.tag.as_str().into(),
+                _ => e.qname(),
+            };
             if wrap {
                 out.push('<');
-                out.push_str(&e.tag);
+                out.push_str(&name);
                 for (k, v) in &e.attrs {
                     out.push(' ');
                     out.push_str(k);
@@ -868,7 +886,7 @@ pub fn serialize(dom: &Dom, n: NodeId, outer: bool, out: &mut String) {
                     out.push('"');
                 }
                 out.push('>');
-                if VOID.contains(&e.tag.as_str()) {
+                if e.ns.is_none() && VOID.contains(&e.tag.as_str()) {
                     return;
                 }
             }
@@ -877,7 +895,7 @@ pub fn serialize(dom: &Dom, n: NodeId, outer: bool, out: &mut String) {
             }
             if wrap {
                 out.push_str("</");
-                out.push_str(&e.tag);
+                out.push_str(&name);
                 out.push('>');
             }
         }
@@ -885,15 +903,19 @@ pub fn serialize(dom: &Dom, n: NodeId, outer: bool, out: &mut String) {
 }
 
 /// Copy a subtree from one DOM into another, returning the new root.
-fn import(src: &Dom, n: NodeId, dst: &mut Dom) -> NodeId {
+pub(crate) fn import(src: &Dom, n: NodeId, dst: &mut Dom) -> NodeId {
     let data = match &src.nodes[n].data {
-        NodeData::Element(e) => NodeData::Element(Element { ns: e.ns.clone(), ..Element::new(&e.tag, e.attrs.clone()) }),
+        NodeData::Element(e) => NodeData::Element(e.copy()),
+        NodeData::Pi(t, d) => NodeData::Pi(t.clone(), d.clone()),
         NodeData::Text(t) => NodeData::Text(t.clone()),
         NodeData::Comment(t) => NodeData::Comment(t.clone()),
         NodeData::Doctype(t) => NodeData::Doctype(t.clone()),
         NodeData::Document => NodeData::Element(Element::new("#document-fragment", Vec::new())),
     };
     let id = dst.create(data);
+    if src.cdata.contains(&n) {
+        dst.cdata.insert(id);
+    }
     for &c in &src.nodes[n].children {
         let k = import(src, c, dst);
         dst.append(id, k);
@@ -917,13 +939,17 @@ fn import(src: &Dom, n: NodeId, dst: &mut Dom) -> NodeId {
 
 fn clone_node(dom: &mut Dom, n: NodeId, deep: bool) -> NodeId {
     let data = match &dom.nodes[n].data {
-        NodeData::Element(e) => NodeData::Element(Element { ns: e.ns.clone(), ..Element::new(&e.tag, e.attrs.clone()) }),
+        NodeData::Element(e) => NodeData::Element(e.copy()),
+        NodeData::Pi(t, d) => NodeData::Pi(t.clone(), d.clone()),
         NodeData::Text(t) => NodeData::Text(t.clone()),
         NodeData::Comment(t) => NodeData::Comment(t.clone()),
         NodeData::Doctype(t) => NodeData::Doctype(t.clone()),
         NodeData::Document => NodeData::Element(Element::new("#document-fragment", Vec::new())),
     };
     let id = dom.create(data);
+    if dom.cdata.contains(&n) {
+        dom.cdata.insert(id);
+    }
     if deep {
         for c in dom.nodes[n].children.clone() {
             let k = clone_node(dom, c, true);
@@ -1199,6 +1225,7 @@ fn natives() -> Vec<(&'static str, NativeFn)> {
             NodeData::Element(_) => 1,
             NodeData::Text(_) => 3,
             NodeData::Comment(_) => 8,
+            NodeData::Pi(..) => 7,
         })))
     }));
     v.push(("__name", |ctx, _, a| {
@@ -1206,6 +1233,7 @@ fn natives() -> Vec<(&'static str, NativeFn)> {
         Ok(host(|h| match &h.dom.nodes[n].data {
             NodeData::Element(e) => s(&e.tag, ctx),
             NodeData::Doctype(d) => s(d.split_whitespace().next().unwrap_or(""), ctx),
+            NodeData::Pi(t, _) => s(t, ctx),
             _ => NULL,
         }))
     }));
@@ -1339,7 +1367,7 @@ fn natives() -> Vec<(&'static str, NativeFn)> {
     v.push(("__data", |ctx, _, a| {
         let Some(n) = id_arg(a, 0) else { return Ok(NULL) };
         Ok(host(|h| match &h.dom.nodes[n].data {
-            NodeData::Text(t) | NodeData::Comment(t) => s(t, ctx),
+            NodeData::Text(t) | NodeData::Comment(t) | NodeData::Pi(_, t) => s(t, ctx),
             _ => NULL,
         }))
     }));
@@ -1347,7 +1375,7 @@ fn natives() -> Vec<(&'static str, NativeFn)> {
         let text = str_arg(a, 1, ctx)?;
         if let Some(n) = id_arg(a, 0) {
             host(|h| {
-                if let NodeData::Text(t) | NodeData::Comment(t) = &mut h.dom.nodes[n].data {
+                if let NodeData::Text(t) | NodeData::Comment(t) | NodeData::Pi(_, t) = &mut h.dom.nodes[n].data {
                     *t = text;
                     h.note("setData", n, "");
                     if h.tree_changed(n) {
@@ -1393,6 +1421,7 @@ fn natives() -> Vec<(&'static str, NativeFn)> {
                 if let NodeData::Element(e) = &mut h.dom.nodes[n].data {
                     let Some(old) = e.attr(&name).map(|v| v.to_string()) else { return };
                     e.attrs.retain(|(k, _)| *k != name);
+                    e.attr_ns.retain(|(k, _)| *k != name);
                     e.refresh();
                     h.note("removeAttr", n, &name);
                     h.attr_changed(n, &name, &old, "", false);
@@ -1928,24 +1957,9 @@ fn natives() -> Vec<(&'static str, NativeFn)> {
                 }
                 h.dom.addresses.insert(doc, r.url.clone());
                 let ty = r.content_type.to_ascii_lowercase();
-                if ty.contains("xml") && !ty.starts_with("text/html") {
+                if crate::xmldoc::is_xml(&ty) {
                     kind = "xml";
-                    match crate::xml::parse(&r.bytes) {
-                        Ok(parsed) => {
-                            for &c in &parsed.nodes[Dom::ROOT].children {
-                                let k = import(&parsed, c, &mut h.dom);
-                                h.dom.append(doc, k);
-                            }
-                        }
-                        Err(msg) => {
-                            // Not well formed: the document holds only a description of the error.
-                            let ns = Some("http://www.mozilla.org/newlayout/xml/parsererror.xml".into());
-                            let root = h.dom.create(NodeData::Element(Element { ns, ..Element::new("parsererror", Vec::new()) }));
-                            let text = h.dom.create(NodeData::Text(format!("XML parsing error: {msg}")));
-                            h.dom.append(root, text);
-                            h.dom.append(doc, root);
-                        }
-                    }
+                    crate::xmldoc::into(&mut h.dom, doc, &r.bytes, &r.content_type);
                 } else if ty.contains("html") {
                     kind = "html";
                     let parsed = crate::html::parse(&decode_text(&r.bytes, &r.content_type));
@@ -2102,6 +2116,7 @@ fn natives() -> Vec<(&'static str, NativeFn)> {
         Ok(UNDEFINED)
     }));
     databases(&mut v);
+    xmljs::natives(&mut v);
     frames_apart(&mut v);
     // __jobs(): do what promises have to do now
     v.push(("__jobs", |ctx, _, _| {

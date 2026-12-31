@@ -28,6 +28,17 @@ pub enum NodeData {
     Element(Element),
     Text(String),
     Comment(String),
+    /// A processing instruction: its target and what follows it.
+    Pi(String, String),
+}
+
+/// What is known of a document that was read as XML, or made to hold XML.
+#[derive(Debug, Clone, Default)]
+pub struct XmlDoc {
+    /// The content type.
+    pub kind: Rc<str>,
+    /// The name of the encoding it was read in.
+    pub encoding: Rc<str>,
 }
 
 #[derive(Debug, Default)]
@@ -40,13 +51,40 @@ pub struct Element {
     pub checked: Option<bool>,
     /// Namespace: `None` is HTML, `Some("")` is no namespace, otherwise the namespace URI.
     pub ns: Option<Rc<str>>,
+    /// The prefix the name was written with; `tag` is without it.
+    pub prefix: Option<Rc<str>>,
+    /// The namespaces of the attributes that are in one, by the name the attribute is kept under.
+    pub attr_ns: Vec<(String, Rc<str>)>,
 }
 
 impl Element {
     pub fn new(tag: &str, attrs: Vec<(String, String)>) -> Element {
-        let mut e = Element { tag: tag.to_string(), attrs, id: None, classes: Vec::new(), checked: None, ns: None };
+        let mut e = Element { tag: tag.to_string(), attrs, id: None, classes: Vec::new(), checked: None, ns: None, prefix: None, attr_ns: Vec::new() };
         e.refresh();
         e
+    }
+    /// A new element of the same name and attributes.
+    pub fn copy(&self) -> Element {
+        Element { ns: self.ns.clone(), prefix: self.prefix.clone(), attr_ns: self.attr_ns.clone(), ..Element::new(&self.tag, self.attrs.clone()) }
+    }
+    /// The name with its prefix.
+    pub fn qname(&self) -> std::borrow::Cow<'_, str> {
+        match &self.prefix {
+            Some(p) => format!("{p}:{}", self.tag).into(),
+            None => self.tag.as_str().into(),
+        }
+    }
+    /// The namespace of an attribute, if it is in one.
+    pub fn ns_of_attr(&self, name: &str) -> Option<&Rc<str>> {
+        self.attr_ns.iter().find(|(k, _)| k == name).map(|(_, u)| u)
+    }
+    /// The name without the prefix of an attribute that is in a namespace, or the whole name of one that is not.
+    pub fn local_attr<'a>(&self, name: &'a str) -> &'a str {
+        if self.ns_of_attr(name).is_some() { name.split_once(':').map_or(name, |(_, l)| l) } else { name }
+    }
+    /// The value of the attribute with a namespace ("" for none) and local name.
+    pub fn attr_in(&self, ns: &str, local: &str) -> Option<&str> {
+        self.attrs.iter().find(|(k, _)| self.ns_of_attr(k).map_or("", |u| u) == ns && self.local_attr(k) == local).map(|(_, v)| v.as_str())
     }
     /// Recompute the cached id/class lists from the attribute list.
     pub fn refresh(&mut self) {
@@ -112,6 +150,10 @@ pub struct Dom {
     pub frames: HashMap<NodeId, NodeId>,
     /// The addresses of those documents, where they have one of their own.
     pub addresses: HashMap<NodeId, url::Url>,
+    /// The documents that are XML, the page itself among them if it is.
+    pub xml: HashMap<NodeId, XmlDoc>,
+    /// The text nodes that are CDATA sections.
+    pub cdata: crate::map::HashSet<NodeId>,
     /// What was found by id or name since the last change, and the count of changes it was found at.
     found: RefCell<(u64, Found)>,
     /// The parent and the place in it of the node last arrived at by `beside`: only where to look first.
@@ -122,7 +164,7 @@ impl Dom {
     pub const ROOT: NodeId = 0;
 
     pub fn new() -> Dom {
-        Dom { nodes: vec![Node { parent: None, children: Vec::new(), data: NodeData::Document }], quirks: false, sheets: HashMap::default(), values: HashMap::default(), custom_errors: HashMap::default(), internals: HashMap::default(), states: HashMap::default(), ui: Ui::default(), animations: HashMap::default(), scripts: HashMap::default(), shadows: Default::default(), frames: HashMap::default(), addresses: HashMap::default(), found: Default::default(), place: Default::default() }
+        Dom { nodes: vec![Node { parent: None, children: Vec::new(), data: NodeData::Document }], quirks: false, sheets: HashMap::default(), values: HashMap::default(), custom_errors: HashMap::default(), internals: HashMap::default(), states: HashMap::default(), ui: Ui::default(), animations: HashMap::default(), scripts: HashMap::default(), shadows: Default::default(), frames: HashMap::default(), addresses: HashMap::default(), xml: HashMap::default(), cdata: Default::default(), found: Default::default(), place: Default::default() }
     }
     /// The first element under `root`, in tree order, whose id is `key`; with `named`, or which the
     /// window names by its `name` (HTML, 7.2.2.3: frames, forms, images, embeds and objects).
@@ -182,6 +224,18 @@ impl Dom {
         let fits = |k: &&NodeId| !elements || self.element(**k).is_some();
         if last { kids.iter().rev().find(fits).copied() } else { kids.iter().find(fits).copied() }
     }
+    /// Is a node in an XML document? One that is in no document is taken to belong to the page.
+    pub fn in_xml(&self, n: NodeId) -> bool {
+        if self.xml.is_empty() {
+            return false;
+        }
+        let top = self.top(n);
+        self.xml.contains_key(&if matches!(self.nodes[top].data, NodeData::Document) { top } else { Dom::ROOT })
+    }
+    /// The element that holds all others of a document.
+    pub fn document_element(&self, doc: NodeId) -> Option<NodeId> {
+        self.nodes[doc].children.iter().copied().find(|&c| self.element(c).is_some())
+    }
     pub fn create(&mut self, data: NodeData) -> NodeId {
         changed();
         self.nodes.push(Node { parent: None, children: Vec::new(), data });
@@ -233,12 +287,12 @@ impl Dom {
         out
     }
     fn collect_text(&self, id: NodeId, out: &mut String) {
-        match &self.nodes[id].data {
-            NodeData::Text(t) => out.push_str(t),
-            _ => {
-                for &c in &self.nodes[id].children {
-                    self.collect_text(c, out);
-                }
+        // Documents may nest deeper than a function should.
+        let mut stack = vec![id];
+        while let Some(n) = stack.pop() {
+            match &self.nodes[n].data {
+                NodeData::Text(t) => out.push_str(t),
+                _ => stack.extend(self.nodes[n].children.iter().rev()),
             }
         }
     }

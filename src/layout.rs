@@ -1112,8 +1112,13 @@ impl<'a> Builder<'a> {
                 if st.display == Display::None {
                     return Vec::new();
                 }
-                let tag = e.tag.as_str();
-                let st = if matches!(tag, "input" | "button" | "select" | "textarea") && e.ns.is_none() { self.dressed(&st) } else { st };
+                // Only what is HTML, and drawings, is more than its style says.
+                let tag = match e.ns.as_deref() {
+                    None => e.tag.as_str(),
+                    Some(crate::html::SVG_NS) if e.tag == "svg" => "svg",
+                    Some(_) => "",
+                };
+                let st = if matches!(tag, "input" | "button" | "select" | "textarea") { self.dressed(&st) } else { st };
                 let mut b = match tag {
                     "br" => return vec![LBox::new(st, Some(node), Kind::Br)],
                     "img" => LBox::new(st, Some(node), Kind::Replaced(Replaced::Image(self.images.get(&node).cloned()))),
@@ -1122,7 +1127,13 @@ impl<'a> Builder<'a> {
                     }
                     "svg" => {
                         // Drawn at the size the style gives it, else at its own.
-                        let (nw, nh) = crate::svg::natural_size(e);
+                        let (nw, nh) = if dom.nodes[node].parent.is_some_and(|p| dom.xml.contains_key(&p)) {
+                            // A drawing that is a document of its own has the whole window, where it does not say how much it wants.
+                            let (vw, vh) = crate::css::media_viewport();
+                            crate::svg::size_in(e, vw, vh)
+                        } else {
+                            crate::svg::natural_size(e)
+                        };
                         let (w, h) = match (st.width, st.height) {
                             (Size::Px(w), Size::Px(h)) => (w, h),
                             (Size::Px(w), _) => (w, w * nh / nw),

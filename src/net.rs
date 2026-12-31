@@ -278,7 +278,10 @@ const MAX_BODY: u64 = 64 * 1024 * 1024;
 fn guess_type(path: &str) -> &'static str {
     let ext = path.rsplit('.').next().unwrap_or("").to_ascii_lowercase();
     match ext.as_str() {
-        "html" | "htm" | "xhtml" => "text/html",
+        "html" | "htm" => "text/html",
+        "xhtml" | "xht" => "application/xhtml+xml",
+        "xml" | "xsl" => "application/xml",
+        "mml" => "application/mathml+xml",
         "css" => "text/css",
         "png" => "image/png",
         "jpg" | "jpeg" => "image/jpeg",

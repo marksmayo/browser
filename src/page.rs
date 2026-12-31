@@ -248,6 +248,7 @@ impl Page {
         crate::csp::arriving(got.as_ref().map_or(&[], |r| &r.headers));
         // What the page's own requests tell of it, if its server says.
         net.refer = got.as_ref().ok().and_then(|r| r.headers.iter().rev().find(|h| h.0.eq_ignore_ascii_case("referrer-policy"))).and_then(|h| crate::net::Referrer::parse(&h.1)).unwrap_or_default();
+        let mut xml = None;
         let (html, final_url) = match got {
             Ok(r) if kept.is_some() => match kept {
                 Some(Ok(k)) => (crate::downloads::kept_page(&k), r.url),
@@ -262,6 +263,10 @@ impl Page {
             Ok(_) if url.as_str() == "about:extensions" => (crate::ext::about_page(), url.clone()),
             Ok(_) if url.as_str() == "about:bookmarks" => (crate::places::bookmarks_page(), url.clone()),
             Ok(_) if url.as_str() == "about:history" => (crate::places::history_page(), url.clone()),
+            Ok(r) if crate::xmldoc::is_xml(&r.content_type) => {
+                xml = Some(r.bytes);
+                (r.content_type, r.url)
+            }
             Ok(r) => {
                 let text = decode_text(&r.bytes, &r.content_type);
                 if r.content_type.starts_with("text/plain") {
@@ -283,7 +288,10 @@ impl Page {
         if status != 0 {
             style::visit(from.as_ref(), &final_url);
         }
-        let mut page = Page::build(&final_url, &html, net, fonts, vw, vh, live);
+        let mut page = match xml {
+            Some(bytes) => Page::build_with(&final_url, || crate::xmldoc::page(&bytes, &html), net, fonts, vw, vh, live),
+            None => Page::build(&final_url, &html, net, fonts, vw, vh, live),
+        };
         page.timing.fetch_ms += fetch_ms;
         (page.status, page.failed) = (status, failed);
         Ok(page)
@@ -301,6 +309,11 @@ impl Page {
     }
 
     pub(crate) fn build(url: &Url, html: &str, net: &mut Net, fonts: &mut Fonts, vw: f32, vh: f32, live: bool) -> Page {
+        Page::build_with(url, || crate::html::parse(html), net, fonts, vw, vh, live)
+    }
+
+    /// Build a page of a document that is read here.
+    pub(crate) fn build_with(url: &Url, read: impl FnOnce() -> Dom, net: &mut Net, fonts: &mut Fonts, vw: f32, vh: f32, live: bool) -> Page {
         let mut timing = Timing::default();
         fonts.new_page();
         crate::apart::new_page(live);
@@ -311,7 +324,7 @@ impl Page {
         style::set_link_base(url);
         crate::css::set_media_viewport(vw, vh);
         let t = Instant::now();
-        let mut dom = crate::html::parse(html);
+        let mut dom = read();
         timing.parse_ms = ms(t);
         crate::csp::new_page(url);
         crate::csp::read_metas(&dom, Dom::ROOT);
@@ -695,7 +708,7 @@ impl Page {
     fn collect(&mut self, net: &mut Net, vw: f32, vh: f32) {
         let dom = &self.dom;
         let base = crate::loads::base(dom, &self.url);
-        let title = dom.find_tag("title").map(|n| dom.text_content(n).split_whitespace().collect::<Vec<_>>().join(" ")).unwrap_or_default();
+        let title = crate::xmldoc::title(dom, Dom::ROOT).map(|n| dom.text_content(n).split_whitespace().collect::<Vec<_>>().join(" ")).unwrap_or_default();
 
         // Stylesheets, in document order.
         crate::css::set_media_viewport(vw, vh);
@@ -706,7 +719,21 @@ impl Page {
         let mut pictures = Vec::new();
         let mut sub_ms = 0.0;
         for n in dom.all_under(Dom::ROOT) {
-            let Some(e) = dom.element(n) else { continue };
+            let named;
+            let e = match dom.element(n) {
+                Some(e) => e,
+                // The sheets that a document of XML names before its root.
+                None => match crate::xmldoc::sheet_element(dom, n) {
+                    Some(l) => {
+                        named = l;
+                        &named
+                    }
+                    None => continue,
+                },
+            };
+            if e.ns.is_some() && !(e.tag == "style" && e.ns.as_deref() == Some(crate::html::SVG_NS)) {
+                continue;
+            }
             // The sheets of shadow trees hold only in them.
             if matches!(e.tag.as_str(), "style" | "link") && dom.has_shadows() && dom.tree_root(n) != Dom::ROOT {
                 continue;
@@ -915,8 +942,8 @@ impl Page {
 
         // The canvas takes the root element's background, or the body's if the root has none.
         self.canvas_bg = Color::WHITE;
-        let html = self.dom.find_tag("html");
-        let body = self.dom.find_tag("body");
+        let html = self.dom.document_element(Dom::ROOT);
+        let body = self.dom.find_tag("body").filter(|&b| self.dom.nodes[b].parent == html && self.dom.element(b).is_some_and(|e| e.ns.is_none()));
         for n in [html, body].into_iter().flatten() {
             if let Some(st) = &styles.styles[n] {
                 if st.background_color.a > 0 || !st.bg.images.is_empty() {
@@ -1041,7 +1068,8 @@ fn run_scripts(dom: &mut Dom, url: &Url, net: &mut Net, fonts: &mut Fonts, vw: f
         if e.tag == "iframe" && (e.attr("srcdoc").is_some() || e.attr("src").and_then(|s| base.join(s.trim()).ok()).is_some_and(|u| u.scheme() != "about")) {
             handlers = true;
         }
-        if e.tag != "script" {
+        let drawing = e.ns.as_deref() == Some(crate::html::SVG_NS);
+        if e.tag != "script" || (e.ns.is_some() && !drawing) {
             continue;
         }
         let kind = e.attr("type").or(e.attr("language")).unwrap_or("").trim().to_ascii_lowercase();
@@ -1054,7 +1082,7 @@ fn run_scripts(dom: &mut Dom, url: &Url, net: &mut Net, fonts: &mut Fonts, vw: f
         if kind == ScriptKind::Classic && e.attr("nomodule").is_some() {
             continue;
         }
-        let src = e.attr("src").filter(|_| kind != ScriptKind::ImportMap);
+        let src = if drawing { e.attr("href").or_else(|| e.attr_in("http://www.w3.org/1999/xlink", "href")) } else { e.attr("src") }.filter(|_| kind != ScriptKind::ImportMap);
         let waits = kind == ScriptKind::Module || (src.is_some() && (e.attr("defer").is_some() || e.attr("async").is_some()));
         let at = src.map_or(Some(url.clone()), |s| base.join(s.trim()).ok());
         let (line, believed) = dom.scripts.get(&n).copied().unwrap_or((0, true));

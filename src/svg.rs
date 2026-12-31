@@ -680,6 +680,16 @@ fn view_matrix(e: &crate::dom::Element, w: f32, h: f32) -> Mat {
 }
 
 /// The size the element asks for in CSS pixels: its `width` and `height`, else its view box.
+/// The size of a drawing in a room of this size, which it fills where it does not say otherwise.
+pub fn size_in(e: &crate::dom::Element, vw: f32, vh: f32) -> (f32, f32) {
+    let side = |name: &str, room: f32| match e.attr(name).map(str::trim) {
+        Some(v) if v.ends_with('%') => v.trim_end_matches('%').trim().parse::<f32>().map_or(room, |p| room * p / 100.0),
+        Some(v) => length(Some(v), 0.0).filter(|v| *v > 0.0).unwrap_or(room),
+        None => room,
+    };
+    (side("width", vw), side("height", vh))
+}
+
 pub fn natural_size(e: &crate::dom::Element) -> (f32, f32) {
     let vb = view_box(e);
     let abs = |name: &str| e.attr(name).filter(|v| !v.trim().ends_with('%')).and_then(|v| length(Some(v), 0.0)).filter(|v| *v > 0.0);
