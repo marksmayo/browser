@@ -1335,7 +1335,8 @@ mod tests {
         fn of(html: &str) -> Show {
             let (mut net, mut fonts) = (crate::net::Net::default(), crate::font::Fonts::new());
             let url = url::Url::parse("http://site.example/").unwrap();
-            let page = Page::build(&url, html, &mut net, &mut fonts, 800.0, 600.0, true);
+            let mut page = Page::build(&url, html, &mut net, &mut fonts, 800.0, 600.0, true);
+            page.hold_still();
             let mut show = Show { net, fonts, page };
             show.after(0);
             show

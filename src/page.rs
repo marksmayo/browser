@@ -88,6 +88,9 @@ pub struct Page {
     pub(crate) born: Instant,
     /// How far the page's clock runs ahead of the time since then: tests move it on.
     pub(crate) ahead: std::time::Duration,
+    /// The clock stands but for what tests add to it, however long the machine takes.
+    #[cfg(test)]
+    pub(crate) still: bool,
     pub input: crate::interact::Input,
 }
 
@@ -370,6 +373,8 @@ impl Page {
             lives: live,
             born: Instant::now(),
             ahead: std::time::Duration::ZERO,
+            #[cfg(test)]
+            still: false,
             input: Default::default(),
         };
         page.dom.ui.target = page.target();
@@ -494,9 +499,10 @@ impl Page {
         if !self.styled {
             return;
         }
+        let now = self.now();
         if let (Some(engine), Some(tree)) = (&mut self.engine, &mut self.styles) {
             crate::css::set_media_viewport(self.view.1, self.view.2);
-            engine.clock.now = (self.born.elapsed() + self.ahead).as_secs_f64() * 1000.0;
+            engine.clock.now = now;
             let old = (tree.styles.clone(), tree.before.clone(), tree.after.clone());
             if engine.state_changed(&self.dom, tree, nodes) {
                 self.adopt(old);
@@ -504,7 +510,18 @@ impl Page {
         }
     }
 
+    /// Stop the clock where it is.
+    #[cfg(test)]
+    pub(crate) fn hold_still(&mut self) {
+        self.ahead += self.born.elapsed();
+        self.still = true;
+    }
+
     fn now(&self) -> f64 {
+        #[cfg(test)]
+        if self.still {
+            return self.ahead.as_secs_f64() * 1000.0;
+        }
         (self.born.elapsed() + self.ahead).as_secs_f64() * 1000.0
     }
 
