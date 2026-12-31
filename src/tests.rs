@@ -2164,6 +2164,19 @@ fn sticky_boxes_are_held_at_every_edge() {
         a8,-12 b-2,-192 c14,-183 d8,-12 e8,-107 f8,8 g8,18; a8,-12 b-42,-212 c14,-223 d8,-212 e8,-217 f8,8 g8,18");
 }
 
+/// What Chrome says of the same page.
+#[test]
+fn positioned_inline_boxes_move_and_place_what_is_in_them() {
+    // No size here comes from a font: which there are differs from one machine to the next.
+    let p = Hands::on("<!DOCTYPE html><style>body { margin: 0 } .r { position: relative } p { margin: 0; width: 200px } b { display: inline-block; height: 9px; width: 8px } i { position: absolute; width: 5px; height: 5px }</style>\
+        <p><span class=r id=h style='left:10%'><b></b></span><a class=r id=i style='right:3px'><b></b><i id=j style='left:0;top:0'></i></a></p>\
+        <p><span class=r id=k style='left:7px;top:4px'><b id=l></b></span><span id=u><b id=v></b></span></p>\
+        <p><span class=r id=m style='padding:3px;border:2px solid'><b style='width:60px'></b><i id=n style='right:0;bottom:0'></i><b style='width:60px'></b><b style='width:60px'></b><b style='width:60px'></b></span></p>\
+        <pre id=o></pre><script>const r = (e) => e.getBoundingClientRect(), all = [...m.getClientRects()], end = all[all.length - 1];\
+        o.id = [r(h).x, r(i).x, r(j).x - r(i).x, r(j).y - r(i).y, r(k).x, r(l).x, r(v).x, r(k).y - r(u).y, r(l).y - r(v).y, '|', ...all.map(a => a.x + '+' + a.width), end.right - r(n).right, end.bottom - r(n).bottom].join(' ')</script>");
+    p.id("20 5 0 0 7 7 8 4 4 | 0+185 0+65 2 2");
+}
+
 /// What Chrome says of the same page: scripts find the window scrolled at once, and as far as it goes.
 #[test]
 fn scripts_scroll_the_window() {

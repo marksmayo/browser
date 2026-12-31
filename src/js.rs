@@ -2198,6 +2198,21 @@ fn natives() -> Vec<(&'static str, NativeFn)> {
             None => NULL,
         })
     }));
+    // __rects(id) -> [left, top, right, bottom, ...] of each piece of an inline box, or null if it is none
+    v.push(("__rects", |ctx, _, a| {
+        let Some(n) = id_arg(a, 0) else { return Ok(NULL) };
+        let all = host(|h| {
+            h.rect_of(n)?;
+            let l = h.layouts.get(&h.root_of(n))?.as_deref()?;
+            if crate::layout::box_of(l, n).is_some() {
+                return None;
+            }
+            let mut out = Vec::new();
+            crate::layout::inline_rects(l, &h.dom, n, &mut out);
+            Some(out).filter(|o| !o.is_empty())
+        });
+        Ok(all.map_or(NULL, |all| array(all.into_iter().flat_map(|r| [r.0, r.1, r.2, r.3]).map(|v| Value::from(v as f64)), ctx)))
+    }));
     v.push(("__computed", |ctx, _, a| {
         let prop = str_arg(a, 1, ctx)?;
         let pseudo = if a.get(2).is_num() { a.get(2).as_num() as u8 } else { 0 };

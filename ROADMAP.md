@@ -25,11 +25,11 @@ Chrome in every page.
 |---|---:|---:|---:|---:|---:|---:|
 | 1. Targets | 2 | 2 | 0 | 0 | 0 | 1 |
 | 2. Extensions | 11 | 1 | 5 | 5 | 0 | 18 |
-| 3. Engine | 64 | 7 | 26 | 20 | 11 | 167.5 |
+| 3. Engine | 65 | 7 | 27 | 20 | 11 | 168.5 |
 | 4. Browser features | 25 | 4 | 9 | 8 | 4 | 63 |
 | 5. Benchmarks | 6 | 3 | 3 | 0 | 0 | 4.5 |
 | 6. Housekeeping | 4 | 1 | 3 | 0 | 0 | 3.5 |
-| **All** | **112** | **18** | **46** | **33** | **15** | **257.5** |
+| **All** | **113** | **18** | **47** | **33** | **15** | **258.5** |
 
 **Sizes** are working time for one coding agent, with its tests, builds and fixes:
 
@@ -189,7 +189,8 @@ Done:
 | 3.34 | Columns: a box cut in two has its border and background in both, `column-fill`, `widows` and `orphans`, deeper spanning boxes | M |
 | 3.36 | Conditions on `@import`, and fonts and keyframes inside `@media`, that follow the window | S |
 | 3.37 | Print styles and the layout of pages | L |
-| 3.71 | Scrolling in boxes: by the keys, smoothly, `scroll-snap`, `overscroll-behavior`, `scroll-margin` and `scroll-padding`, sticky at the other sides, `scrollTop` of a `<textarea>`; `overflow: hidden` on the page holds the window still | M |
+| 3.71 | Scrolling in boxes: by the keys, smoothly, `scroll-snap`, `overscroll-behavior`, `scroll-margin` and `scroll-padding`, sticky boxes in lines of text, `scrollTop` of a `<textarea>`; `overflow: hidden` on the page holds the window still | M |
+| 3.72 | The window scrolled sideways, by the user and by scripts, where a page is wider than it | M |
 | 3.66 | `writing-mode`: text and boxes from top to bottom, flex containers among them | XL |
 
 ### Text

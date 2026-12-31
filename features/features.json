@@ -228,13 +228,13 @@
     {
       "category": "CSS",
       "event": "Sticky positioning",
-      "ours": "silver",
+      "ours": "gold",
       "chrome": "gold",
       "firefox": "gold",
       "edge": "gold",
       "safari": "gold",
       "opera": "gold",
-      "note": "Swish: boxes stick to the top of the window; not to other edges or inside scrolling boxes"
+      "note": "Swish: every edge, in the window and in scrolling boxes; not for boxes in a line of text"
     },
     {
       "category": "CSS",
