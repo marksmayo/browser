@@ -233,6 +233,15 @@ password-manager content script) plus per-API unit tests.
   from the tools, a debugger with breakpoints, a profiler, request and response bodies and a timeline
   of the requests, inherited rules and the browser's own sheet among the rules, the console of
   workers, objects that open in the console, completion as one types.
+- Casting to a television (Chromecast and what else speaks Google Cast), in three steps:
+  1. A video or sound of the page: find devices on the network (mDNS), let the user choose one, and
+     give it the media's address, which it fetches and plays by itself. Play, pause, seek, volume and
+     stop from the browser. This does not wait for `<video>` to play here.
+  2. The scripts of pages: the Remote Playback API, and the Presentation API if it is worth having.
+  3. A tab or the whole screen: needs a video encoder and a stream to the device, so it comes after
+     `<video>` and WebRTC.
+  The network is searched only when the user asks to cast, and no page is told which devices are there.
+  To find out first: what the protocol and Google's terms allow a browser that is not Google's.
 - Accessibility tree with platform screen-reader support; keyboard navigation of pages.
 - Process isolation and sandboxing per site.
 - **Auto-update.** Check for a new release in the background, download only what changed, verify its
