@@ -34,12 +34,17 @@ impl<T> Arena<T> {
     }
     #[cold]
     fn grow(&mut self) {
-        let b = unsafe { std::alloc::alloc_zeroed(Self::layout()) };
+        let b = unsafe { std::alloc::alloc(Self::layout()) };
         assert!(!b.is_null(), "out of memory");
         self.blocks.push(b);
         self.known.insert(b as usize);
+        self.free.reserve(Self::FIT);
         for i in (0..Self::FIT).rev() {
-            self.free.push(unsafe { b.add(START + i * Self::SIZE) as *mut T });
+            let p = unsafe { b.add(START + i * Self::SIZE) };
+            // Not in use. That byte is all that is ever read of a cell before something is
+            // written to it, so the rest of the block need not be cleared.
+            unsafe { *p = 0 };
+            self.free.push(p as *mut T);
         }
     }
     #[inline]
