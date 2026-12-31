@@ -2794,9 +2794,19 @@
         if (this._buf === undefined) this.open();
         this._buf += parts.join('');
         N.parseDoc(this[ID], this._buf); ver++;
-        // Pages forget to close what they wrote: its scripts run once the writing script is done.
-        const wrote = (this._wrote || 0) + 1; def(this, '_wrote', wrote);
-        addTimer(() => { if (this._wrote === wrote) this.close(); }, 0, [], false);
+        // The markup is read again from its beginning: the scripts in it that have run do not run again.
+        if (this._seen) for (const id of (N.query(this[ID], 'script', false) || []).slice(0, this._seen)) def(wrap(id), '_ran', true);
+        // Pages forget to close what they wrote: its scripts run once the writing script is done. The
+        // document stays open all the same, and what is written later is added to it.
+        const wrote = (this._wrote || 0) + 1; def(this, '_wrote', wrote); def(this, '_idle', false);
+        addTimer(() => {
+          if (this._wrote !== wrote || this._buf === undefined) return;
+          const buf = this._buf, seen = (N.query(this[ID], 'script', false) || []).length;
+          // While its scripts run the document is being read: what they write lands after them.
+          delete this._buf;
+          runFrameScripts(this);
+          if (this._wrote === wrote && this._buf === undefined && frameDocs.has(this[ID])) { def(this, '_buf', buf); def(this, '_seen', seen); def(this, '_idle', true); }
+        }, 0, [], false);
         return;
       }
       const frag = wrap(N.parse(parts.join('')));
@@ -2811,7 +2821,7 @@
     writeln(...parts) { this.write(...parts, '\n'); }
     open() {
       if (this === document && !booted) return this;
-      def(this, '_buf', '');
+      def(this, '_buf', ''); def(this, '_seen', 0); def(this, '_idle', false); def(this, '_wrote', (this._wrote || 0) + 1);
       for (const c of N.children(this[ID])) { removing(c); N.remove(c); }
       ver++;
       return this;
@@ -2819,6 +2829,8 @@
     close() {
       if (this._buf === undefined) return;
       delete this._buf;
+      // Nothing was written since its scripts ran by themselves: there is nothing more to do.
+      if (this._idle) { def(this, '_idle', false); return; }
       runFrameScripts(this);
     }
   }

@@ -2775,4 +2775,34 @@ mod markup_tests {
         // They are in the tree all the same.
         assert_eq!(got("kept").as_deref(), Some("7"));
     }
+    #[test]
+    fn a_frame_written_into_over_time_keeps_what_was_written_first() {
+        // A document written into and not closed has its scripts run when the writing script is done,
+        // and stays open: what is written in a later task is added, and nothing runs or loads twice.
+        let html = "<!DOCTYPE html><body><iframe id=f></iframe><iframe id=g></iframe><iframe id=h></iframe><script>\n\
+            const b = document.body; var note = (k) => b.setAttribute(k, (b.getAttribute(k) || '') + 'x');\n\
+            const doc = (id) => document.getElementById(id).contentDocument, s = (k) => '<script>parent.note(\"' + k + '\")<\\/script>';\n\
+            const f = doc('f'); f.open(); f.write('<body><p id=one>one</p>' + s('f1') + '<script>document.write(\"<p id=w>w</p>\")<\\/script>');\n\
+            const g = doc('g'); g.open(); g.write('<body onload=\"parent.note(\\'gload\\')\">' + s('g1'));\n\
+            const h = doc('h'); h.open(); h.write('<p id=old>old</p>' + s('h1')); h.close();\n\
+            setTimeout(() => {\n\
+              f.write('<p id=two>two</p>' + s('f2')); f.close();\n\
+              g.close();\n\
+              h.write('<p id=new>new</p>' + s('h2')); h.close();\n\
+              setTimeout(() => {\n\
+                b.setAttribute('f', ['one', 'two'].map((id) => !!f.getElementById(id)).join());\n\
+                b.setAttribute('h', ['old', 'new'].map((id) => !!h.getElementById(id)).join());\n\
+              }, 10);\n\
+            }, 10);\n</script>";
+        let mut fonts = crate::font::Fonts::new();
+        let mut net = crate::net::Net::default();
+        let page = crate::page::Page::from_html(&url::Url::parse("about:blank").unwrap(), html, &mut net, &mut fonts, 800.0, 600.0);
+        let got = |name: &str| page.dom.element(page.dom.find_tag("body").unwrap()).unwrap().attr(name).map(str::to_string);
+        assert_eq!(got("f").as_deref(), Some("true,true"), "what was written first was lost when more was written");
+        for k in ["f1", "f2", "g1", "gload", "h1", "h2"] {
+            assert_eq!(got(k).as_deref(), Some("x"), "{k} ran this often");
+        }
+        // A document that was closed is begun anew by the next write.
+        assert_eq!(got("h").as_deref(), Some("false,true"));
+    }
 }
