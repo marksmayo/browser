@@ -50,6 +50,7 @@ fn shapes_and_prototypes_change() {
     check("globalThis.g = 1; function f() { return g } let s = 0; for (let i = 0; i < 1000; i++) s += f(); Object.defineProperty(globalThis, 'g', { get() { return 100 }, configurable: true }); s += f(); delete globalThis.g; s", "1100");
     check("globalThis.g = 1; function f() { return g } for (let i = 0; i < 1000; i++) f(); delete globalThis.g; let r; try { f() } catch (e) { r = e.name } r", "ReferenceError");
     check("const p = { get v() { return this.n } }; function f(o) { return o.v } let s = 0; for (let i = 0; i < 1000; i++) s += f({ n: 1, __proto__: p }); s", "1000");
+    check("function f(g, p) { g.prototype = p } for (let i = 0; i < 1000; i++) f(function () {}, {}); function A() {} f(A, { x: 1 }); Object.freeze(A); A.prototype.x", "1");
 }
 
 #[test]
