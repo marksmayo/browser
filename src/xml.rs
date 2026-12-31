@@ -364,3 +364,133 @@ impl Parser<'_> {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn read(s: &str) -> Dom {
+        parse(s.as_bytes()).unwrap_or_else(|e| panic!("{s}: {e}"))
+    }
+
+    /// The children of the root element: text in quotes, elements by name, comments in brackets.
+    fn inside(dom: &Dom) -> Vec<String> {
+        let root = *dom.nodes[Dom::ROOT].children.iter().find(|&&n| dom.element(n).is_some()).unwrap();
+        dom.nodes[root].children.iter().map(|&c| match &dom.nodes[c].data {
+            NodeData::Text(t) => format!("{t:?}"),
+            NodeData::Element(e) => e.tag.clone(),
+            NodeData::Comment(c) => format!("[{c}]"),
+            other => format!("{other:?}"),
+        }).collect()
+    }
+
+    #[test]
+    fn documents_have_one_root_and_what_may_stand_around_it() {
+        let dom = read("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!-- before -->\n<?style sheet?>\n<!DOCTYPE a>\n<a/>\n<!-- after -->\n<?done?>\n");
+        let kinds: Vec<String> = dom.nodes[Dom::ROOT].children.iter().map(|&c| match &dom.nodes[c].data {
+            NodeData::Element(e) => e.tag.clone(),
+            NodeData::Comment(c) => format!("[{c}]"),
+            NodeData::Doctype(d) => format!("!{d}"),
+            other => format!("{other:?}"),
+        }).collect();
+        assert_eq!(kinds, ["[ before ]", "!a", "a", "[ after ]"]);
+        assert_eq!(read("\u{feff}<a/>").tag(1), "a");
+        // The inner part of a document type is passed over, brackets, quotes and all.
+        let dom = read("<!DOCTYPE a PUBLIC \"-//X//Y\" 'z.dtd' [<!ELEMENT a (#PCDATA)> <!ENTITY x \"]>\"> ]>\n<a/>");
+        assert!(matches!(&dom.nodes[1].data, NodeData::Doctype(d) if d == "a PUBLIC \"-//X//Y\" 'z.dtd'"));
+        assert_eq!(dom.tag(2), "a");
+    }
+
+    #[test]
+    fn text_is_what_was_written_once_references_are_read() {
+        assert_eq!(inside(&read("<a>one &lt;two&gt; &amp; &quot;three&quot; &apos;four&apos; &#65;&#x42;&#x1F600;</a>")), ["\"one <two> & \\\"three\\\" 'four' AB\u{1F600}\""]);
+        // A marked section is text as it stands, and joins the text around it.
+        assert_eq!(inside(&read("<a>x<![CDATA[<b>&amp;]]]]><![CDATA[>]]>y</a>")), ["\"x<b>&amp;]]>y\""]);
+        // Line ends are all one kind.
+        assert_eq!(inside(&read("<a>1\r\n2\r3\n4</a>")), ["\"1\\n2\\n3\\n4\""]);
+        assert_eq!(inside(&read("<a> <b/> x <!--c--><?p i?><d>y</d></a>")), ["\" \"", "b", "\" x \"", "[c]", "d"]);
+        assert_eq!(inside(&read("<a>&#9;&#10;&#13;</a>")), ["\"\\t\\n\\r\""]);
+        assert_eq!(inside(&read("<a><!----><!-- - --></a>")), ["[]", "[ - ]"]);
+        assert_eq!(inside(&read("<a>a]]b]>c>d</a>")), ["\"a]]b]>c>d\""]);
+    }
+
+    #[test]
+    fn attributes_are_quoted_and_said_once() {
+        let dom = read("<a one='1' two = \"t&lt;w&amp;o&#33;\" three=\"it's\" four='say \"hi\"' five='a\tb\nc' xml:lang='mi' empty=''/>");
+        let e = dom.element(1).unwrap();
+        assert_eq!(e.attr("one"), Some("1"));
+        assert_eq!(e.attr("two"), Some("t<w&o!"));
+        assert_eq!(e.attr("three"), Some("it's"));
+        assert_eq!(e.attr("four"), Some("say \"hi\""));
+        // White space in a value is all spaces.
+        assert_eq!(e.attr("five"), Some("a b c"));
+        assert_eq!(e.attr("xml:lang"), Some("mi"));
+        assert_eq!(e.attr("empty"), Some(""));
+        assert_eq!(e.attrs.len(), 7);
+        let dom = read("<a id='x' class='one two'/>");
+        assert_eq!((dom.element(1).unwrap().id.as_deref(), dom.element(1).unwrap().classes.len()), (Some("x"), 2));
+    }
+
+    #[test]
+    fn names_are_in_the_namespaces_declared_for_them() {
+        let dom = read("<svg xmlns='http://www.w3.org/2000/svg' xmlns:x='urn:x' xmlns:h='http://www.w3.org/1999/xhtml'><x:a/><b xmlns=''><c/></b><h:p/><g><x:d x:e='1'/></g></svg>");
+        let ns = |tag: &str| dom.element(dom.find_tag(tag).unwrap_or_else(|| panic!("no {tag}"))).unwrap().ns.as_deref().map(str::to_string);
+        assert_eq!(ns("svg").as_deref(), Some("http://www.w3.org/2000/svg"));
+        assert_eq!(ns("x:a").as_deref(), Some("urn:x"));
+        assert_eq!(ns("g").as_deref(), Some("http://www.w3.org/2000/svg"));
+        assert_eq!(ns("x:d").as_deref(), Some("urn:x"));
+        // The default can be taken away again, for an element and what is in it.
+        assert_eq!(ns("b").as_deref(), Some(""));
+        assert_eq!(ns("c").as_deref(), Some(""));
+        // Elements of HTML are known by their plain names, whatever prefix they came with.
+        assert_eq!(ns("p"), None);
+        let dom = read("<html xmlns='http://www.w3.org/1999/xhtml'><body><svg xmlns='http://www.w3.org/2000/svg'><a/></svg><a/></body></html>");
+        let found: Vec<bool> = dom.descendants(Dom::ROOT).into_iter().filter(|&n| dom.tag(n) == "a").map(|n| dom.element(n).unwrap().ns.is_none()).collect();
+        assert_eq!(found, [false, true]);
+        assert_eq!(read("<a/>").element(1).unwrap().ns.as_deref(), Some(""));
+        // A prefix lasts as long as the element that declared it.
+        assert!(parse(b"<a><b xmlns:p='urn:p'><p:c/></b><p:d/></a>").is_err());
+        assert!(parse(b"<a xmlns:p='urn:p'><b><p:c p:x='1'/></b></a>").is_ok());
+        assert!(parse(b"<a xmlns:xml='http://www.w3.org/XML/1998/namespace'/>").is_ok());
+    }
+
+    #[test]
+    fn older_encodings_are_read_when_declared() {
+        let dom = parse(b"<?xml version='1.0' encoding='ISO-8859-1'?><a>caf\xE9</a>").unwrap();
+        assert_eq!(dom.text_content(Dom::ROOT), "caf\u{e9}");
+        assert!(parse(b"<a>caf\xE9</a>").err().unwrap().contains("UTF-8"));
+        assert_eq!(parse("<a>caf\u{e9}</a>".as_bytes()).unwrap().text_content(Dom::ROOT), "caf\u{e9}");
+    }
+
+    #[test]
+    fn what_is_not_well_formed_is_not_read_at_all() {
+        for bad in [
+            "", "   ", "text", "<a>", "<a", "<a></b>", "<a></a", "<a></a x>", "<a/><b/>", "<a/>text", "text<a/>", "<a><b></a></b>", "<A></a>",
+            // Attributes.
+            "<a b=1/>", "<a b/>", "<a b='1' b='2'/>", "<a b='<'/>", "<a b='1'c='2'/>", "<a b='1/>", "<a ='1'/>", "<a b='&nope;'/>",
+            // References.
+            "<a>&nbsp;</a>", "<a>&#0;</a>", "<a>&#xD800;</a>", "<a>&#xFFFF;</a>", "<a>&#x110000;</a>", "<a>&amp</a>", "<a>&;</a>", "<a>&#;</a>", "<a>&#x;</a>", "<a>a & b</a>",
+            // Comments, marked sections and instructions.
+            "<a><!-- a -- b --></a>", "<a><!--a---></a>", "<a><!-- never closed</a>", "<a>]]></a>", "<a><![CDATA[x</a>", "<a><?p never closed</a>", "<a><?xml version='1.0'?></a>", " <?xml version='1.0'?><a/>",
+            "<?xml version='1.0'?><?xml version='1.0'?><a/>",
+            // Names and namespaces.
+            "<1a/>", "<-a/>", "< a/>", "<p:a/>", "<a p:b='1'/>", "<a xmlns:p=''/>", "<a xmlns:xmlns='urn:x'/>", "<a xmlns:xml='urn:x'/>", "<a xmlns:p='http://www.w3.org/XML/1998/namespace'/>",
+            "<a xmlns:p='http://www.w3.org/2000/xmlns/'/>", "<a:b:c xmlns:a='urn:a'/>", "<:a/>", "<a:/>",
+            // Document types and characters.
+            "<a/><!DOCTYPE a>", "<!DOCTYPE a><!DOCTYPE a><a/>", "<!DOCTYPE a", "<!DOCTYPE a [ <a/>", "<a>\u{1}</a>", "<a b='\u{0}'/>", "<a>\u{ffff}</a>",
+        ] {
+            assert!(parse(bad.as_bytes()).is_err(), "{bad:?} was read");
+        }
+        // The complaint says where.
+        let e = parse(b"<a>\n\n<b></c>\n</a>").err().unwrap();
+        assert!(e.contains("</b>") && e.contains("</c>") && e.ends_with("(line 3)"), "{e}");
+        assert!(parse(b"<a>\n&nbsp;</a>").err().unwrap().contains("nbsp"));
+    }
+
+    #[test]
+    #[ignore = "a line end written as CR LF in an attribute value becomes two spaces: see the report"]
+    fn a_line_end_in_an_attribute_is_one_space() {
+        // XML 1.0, 2.11 and 3.3.3: line ends are made one character before attribute values are normalised.
+        assert_eq!(read("<a b='1\r\n2'/>").element(1).unwrap().attr("b"), Some("1 2"));
+    }
+}

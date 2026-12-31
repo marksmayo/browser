@@ -1088,3 +1088,307 @@ pub(crate) const WIN1252: [char; 32] = [
     '\u{201D}', '\u{2022}', '\u{2013}', '\u{2014}', '\u{2DC}', '\u{2122}', '\u{161}', '\u{203A}', '\u{153}', '\u{9D}',
     '\u{17E}', '\u{178}',
 ];
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// What markup comes to inside a `<div>`, written out again.
+    fn inner(src: &str) -> String {
+        within(src, "div")
+    }
+
+    fn within(src: &str, context: &str) -> String {
+        let (dom, root) = parse_fragment(src, context, None);
+        let mut out = String::new();
+        crate::js::serialize(&dom, root, false, &mut out);
+        out
+    }
+
+    /// A whole document, written out again.
+    fn whole(src: &str) -> String {
+        let dom = parse(src);
+        let mut out = String::new();
+        crate::js::serialize(&dom, Dom::ROOT, false, &mut out);
+        out
+    }
+
+    #[test]
+    fn paragraphs_and_headings_end_where_the_next_block_begins() {
+        assert_eq!(inner("<p>a<div>b</div>c"), "<p>a</p><div>b</div>c");
+        assert_eq!(inner("<p>a<p>b<p>c"), "<p>a</p><p>b</p><p>c</p>");
+        for block in ["address", "article", "aside", "blockquote", "details", "dl", "fieldset", "figure", "footer", "form", "header", "main", "nav", "ol", "section", "ul", "pre", "h3", "hr", "table"] {
+            let want = if block == "hr" { "<p>a</p><hr>".to_string() } else if block == "table" { "<p>a</p><table></table>".to_string() } else { format!("<p>a</p><{block}></{block}>") };
+            assert_eq!(inner(&format!("<p>a<{block}>")), want, "{block}");
+        }
+        // Phrasing content does not end a paragraph.
+        assert_eq!(inner("<p>a<span>b<em>c<img><br><button>d</button>"), "<p>a<span>b<em>c<img><br><button>d</button></em></span></p>");
+        // An end tag for a paragraph that is not open makes an empty one.
+        assert_eq!(inner("a</p>b"), "a<p></p>b");
+        assert_eq!(inner("<h1>a<h2>b"), "<h1>a</h1><h2>b</h2>");
+        // Any heading's end tag ends the heading that is open.
+        assert_eq!(inner("<h1>a</h3>b"), "<h1>a</h1>b");
+        assert_eq!(inner("<h1><p>a</h1>b"), "<h1><p>a</p></h1>b");
+        assert_eq!(inner("<div><p>a</div>b"), "<div><p>a</p></div>b");
+    }
+
+    #[test]
+    fn list_items_end_where_the_next_begins() {
+        assert_eq!(inner("<ul><li>a<li>b<ul><li>c</ul><li>d</ul>"), "<ul><li>a</li><li>b<ul><li>c</li></ul></li><li>d</li></ul>");
+        assert_eq!(inner("<ol><li><p>a<li>b</ol>"), "<ol><li><p>a</p></li><li>b</li></ol>");
+        assert_eq!(inner("<dl><dt>a<dd>b<dt>c<dd>d</dl>"), "<dl><dt>a</dt><dd>b</dd><dt>c</dt><dd>d</dd></dl>");
+        // A list inside an item is a new nesting; a plain box inside one is not, and does not keep the item open.
+        assert_eq!(inner("<li>a<ul><li>b</ul>c"), "<li>a<ul><li>b</li></ul>c</li>");
+        assert_eq!(inner("<li>a<div><li>b</div>c"), "<li>a<div></div></li><li>bc</li>");
+        assert_eq!(inner("<dd>a<p><dt>b"), "<dd>a<p></p></dd><dt>b</dt>");
+        assert_eq!(inner("<li>a<span><li>b"), "<li>a<span></span></li><li>b</li>");
+        assert_eq!(inner("<select><option>a<option>b<optgroup label=x><option>c<optgroup label=y></select>d"), "<select><option>a</option><option>b</option><optgroup label=\"x\"><option>c</option></optgroup><optgroup label=\"y\"></optgroup></select>d");
+    }
+
+    #[test]
+    fn elements_that_cannot_hold_themselves() {
+        assert_eq!(inner("<a href=1>x<a href=2>y"), "<a href=\"1\">x</a><a href=\"2\">y</a>");
+        assert_eq!(inner("<a href=1><b>x<a href=2>y"), "<a href=\"1\"><b>x</b></a><b><a href=\"2\">y</a></b>");
+        assert_eq!(inner("<button>a<button>b"), "<button>a</button><button>b</button>");
+        assert_eq!(inner("<button>a<p>b<button>c"), "<button>a<p>b</p></button><button>c</button>");
+        assert_eq!(inner("<b><i>x</b>y</i>z"), "<b><i>x</i></b><i>y</i>z");
+        assert_eq!(inner("<b>1<p>2</b>3</p>4"), "<b>1</b><p><b>2</b>3</p>4");
+        assert_eq!(inner("<em><em><em>x</em>y"), "<em><em><em>x</em>y</em></em>");
+    }
+
+    #[test]
+    fn elements_without_content_and_stray_end_tags() {
+        assert_eq!(inner("<br>a<img src=x>b<hr>c<input>d<wbr>e<embed><area>"), "<br>a<img src=\"x\">b<hr>c<input>d<wbr>e<embed><area>");
+        assert_eq!(inner("<br></br>a</img>"), "<br><br>a");
+        // A slash closes nothing in HTML.
+        assert_eq!(inner("<div/>a<br/>b<span />c"), "<div>a<br>b<span>c</span></div>");
+        assert_eq!(inner("a</div>b</span>c</nonsense>d</li>e</h1>f"), "abcdef");
+        assert_eq!(inner("<div><span>a</div>b"), "<div><span>a</span></div>b");
+        assert_eq!(inner("<span><div>a</span>b</div>c"), "<span><div>ab</div>c</span>");
+        assert_eq!(inner("<image src=x>"), "<img src=\"x\">");
+        assert_eq!(inner("<custom-thing a=1>x</custom-thing><unknown>y"), "<custom-thing a=\"1\">x</custom-thing><unknown>y</unknown>");
+        // Parts of a document that are already there are not made again.
+        assert_eq!(inner("<html><head><body>a</body></html>b"), "ab");
+    }
+
+    #[test]
+    fn attributes_as_written() {
+        assert_eq!(inner("<P CLASS=X Id='Y' data-A=\"Z\">"), "<p class=\"X\" id=\"Y\" data-a=\"Z\"></p>");
+        // Of two of a name, the first counts.
+        assert_eq!(inner("<p id=a ID=b>"), "<p id=\"a\"></p>");
+        assert_eq!(inner("<input disabled value>"), "<input disabled=\"\" value=\"\">");
+        assert_eq!(inner("<a b='c\"d' e=\"f'g\" h=i>"), "<a b=\"c&quot;d\" e=\"f'g\" h=\"i\"></a>");
+        assert_eq!(inner("<a   b = c\n\td\t=\n'e' >"), "<a b=\"c\" d=\"e\"></a>");
+        assert_eq!(inner("<a b=c/>x"), "<a b=\"c/\">x</a>");
+        assert_eq!(inner("<a b='c'd='e'>"), "<a b=\"c\" d=\"e\"></a>");
+        assert_eq!(inner("<a b=1>2>3"), "<a b=\"1\">2&gt;3</a>");
+        assert_eq!(inner("<a title='a>b<c'>"), "<a title=\"a>b<c\"></a>");
+        assert_eq!(inner("<a b='line\none'>"), "<a b=\"line\none\"></a>");
+        // References are read in values, but not where a name runs on into the rest of an address.
+        assert_eq!(inner("<a href='?a=1&amp;b=2&copy=3&copy;&lt=4&reg'>"), "<a href=\"?a=1&amp;b=2&amp;copy=3\u{a9}&amp;lt=4\u{ae}\"></a>");
+        assert_eq!(inner("<a title=&quot;&#65;&#x42;&notit;>"), "<a title=\"&quot;AB&amp;notit;\"></a>");
+        let (dom, root) = parse_fragment("<p id=x class=' one  two\tthree '>", "div", None);
+        let e = dom.element(dom.nodes[root].children[0]).unwrap();
+        assert_eq!((e.id.as_deref(), e.classes.join("|")), (Some("x"), "one|two|three".to_string()));
+    }
+
+    #[test]
+    fn character_references() {
+        assert_eq!(inner("&lt;&gt;&amp;&quot;&apos;"), "&lt;&gt;&amp;\"'");
+        assert_eq!(inner("&#65;&#x42;&#X43;&#x1F600;"), "ABC\u{1F600}");
+        // Without a semicolon: numbers always, names only the old ones.
+        assert_eq!(inner("&#65 &#x42z &copy &amp= &ampx &lang &hearts"), "A Bz \u{a9} &amp;= &amp;x &amp;lang &amp;hearts");
+        assert_eq!(inner("&notit; &notin; &hearts; &NotEqualTilde;"), "\u{ac}it; \u{2209} \u{2665} \u{2242}\u{338}");
+        // What names nothing stays as written.
+        assert_eq!(inner("& &; &# &#x &#; &nonsense; a&b AT&T"), "&amp; &amp;; &amp;# &amp;#x &amp;#; &amp;nonsense; a&amp;b AT&amp;T");
+        // Numbers that are no character are the replacement character; 128 to 159 are read as windows-1252.
+        assert_eq!(inner("&#0;&#xD800;&#x110000;&#99999999999;"), "\u{fffd}\u{fffd}\u{fffd}\u{fffd}");
+        assert_eq!(inner("&#128;&#x92;&#150;&#153;"), "\u{20ac}\u{2019}\u{2013}\u{2122}");
+        assert_eq!(inner("&amp;amp; &amp;lt;"), "&amp;amp; &amp;lt;");
+        assert_eq!(decode_text("a &lt; b &copy=1 &notit;", false), "a < b \u{a9}=1 \u{ac}it;");
+        assert_eq!(decode_text("a &lt; b &copy=1 &copyright &notit;", true), "a < b &copy=1 &copyright &notit;");
+        assert_eq!(decode_text("no references", true), "no references");
+    }
+
+    #[test]
+    fn comments_and_what_looks_like_markup() {
+        assert_eq!(inner("<!--a-->b<!---->c<!-- -- -->"), "<!--a-->b<!---->c<!-- -- -->");
+        // Comments that end early or oddly.
+        assert_eq!(inner("<!-->a<!--->b"), "<!---->a<!---->b");
+        assert_eq!(inner("<!--a--!>b"), "<!--a-->b");
+        assert_eq!(inner("<!--a"), "<!--a-->");
+        // Anything else after "<!", "<?" or "</" that is no tag is a comment up to the next ">".
+        assert_eq!(inner("<!x>a<?y z?>b</ w>c"), "<!--x-->a<!--?y z?-->b<!-- w-->c");
+        assert_eq!(inner("a</>b"), "ab");
+        // A "<" that starts no tag is text.
+        assert_eq!(inner("1 < 2 <3 a<>b <= c"), "1 &lt; 2 &lt;3 a&lt;&gt;b &lt;= c");
+        assert_eq!(inner("a<"), "a&lt;");
+        assert_eq!(inner("<!DOCTYPE html>a"), "a");
+    }
+
+    #[test]
+    fn text_that_is_not_markup() {
+        assert_eq!(inner("<style>a<b>&amp;</style>c"), "<style>a<b>&amp;</style>c");
+        assert_eq!(inner("<script>if (a</b) '<p>&lt;'</script>c"), "<script>if (a</b) '<p>&lt;'</script>c");
+        assert_eq!(inner("<script>a</SCRIPT >b"), "<script>a</script>b");
+        assert_eq!(inner("<script>a</scripts>b</script>c"), "<script>a</scripts>b</script>c");
+        assert_eq!(inner("<xmp><b>&amp;</xmp>c"), "<xmp><b>&amp;</xmp>c");
+        assert_eq!(inner("<iframe><b></iframe>c"), "<iframe><b></iframe>c");
+        // In a title or a text area, references are read but tags are not.
+        assert_eq!(inner("<textarea><b>&amp;&lt;</b></textarea>c"), "<textarea>&lt;b&gt;&amp;&lt;&lt;/b&gt;</textarea>c");
+        assert_eq!(inner("<title>a &amp; <b></title>c"), "<title>a &amp; &lt;b&gt;</title>c");
+        // The first line break in a text area, a pre or a listing is not part of it.
+        assert_eq!(inner("<textarea>\nx\n</textarea><pre>\n\ny</pre><listing>\nz</listing><pre>w\n</pre>"), "<textarea>x\n</textarea><pre>\ny</pre><listing>z</listing><pre>w\n</pre>");
+        // Unclosed, they run to the end.
+        assert_eq!(inner("<style>a</b>"), "<style>a</b></style>");
+        assert_eq!(inner("<textarea>a<p>"), "<textarea>a&lt;p&gt;</textarea>");
+        assert_eq!(inner("a<plaintext>b</plaintext><p>&amp;"), "a<plaintext>b</plaintext><p>&amp;</plaintext>");
+    }
+
+    #[test]
+    fn tables_get_their_missing_parts() {
+        assert_eq!(inner("<table><tr><td>a<td>b<tr><th>c</table>d"), "<table><tbody><tr><td>a</td><td>b</td></tr><tr><th>c</th></tr></tbody></table>d");
+        assert_eq!(inner("<table><td>a</table>"), "<table><tbody><tr><td>a</td></tr></tbody></table>");
+        assert_eq!(inner("<table><caption>c<tr><td>x"), "<table><caption>c</caption><tbody><tr><td>x</td></tr></tbody></table>");
+        assert_eq!(inner("<table><thead><tr><th>h<tbody><tr><td>d<tfoot><tr><td>f</table>"), "<table><thead><tr><th>h</th></tr></thead><tbody><tr><td>d</td></tr></tbody><tfoot><tr><td>f</td></tr></tfoot></table>");
+        assert_eq!(inner("<table><col><col span=2><tr><td>x"), "<table><colgroup><col><col span=\"2\"></colgroup><tbody><tr><td>x</td></tr></tbody></table>");
+        assert_eq!(inner("<table><colgroup><col><tbody><tr><td>x"), "<table><colgroup><col></colgroup><tbody><tr><td>x</td></tr></tbody></table>");
+        // What may not be in a table goes in front of it; white space may stay.
+        assert_eq!(inner("<table>a<tr><td>b</td>c</tr> <p>d</table>"), "ac<p>d</p><table><tbody><tr><td>b</td></tr> </tbody></table>");
+        // A table in a cell is its own; a table in a table is not.
+        assert_eq!(inner("<table><td><table><td>a</table>b</table>"), "<table><tbody><tr><td><table><tbody><tr><td>a</td></tr></tbody></table>b</td></tr></tbody></table>");
+        assert_eq!(inner("<table><tr><td>a<table><tr><td>b"), "<table><tbody><tr><td>a<table><tbody><tr><td>b</td></tr></tbody></table></td></tr></tbody></table>");
+        assert_eq!(inner("<table><table>"), "<table></table><table></table>");
+        // Cells end what is open in them, and end tags for other cells' things are ignored.
+        assert_eq!(inner("<table><td><p>a<b>b<td>c</b></p></table>"), "<table><tbody><tr><td><p>a<b>b</b></p></td><td>c<p></p></td></tr></tbody></table>");
+        assert_eq!(inner("<table><tr><td>a</tr></tbody></div>b</table>"), "b<table><tbody><tr><td>a</td></tr></tbody></table>");
+        assert_eq!(within("<tr><td>a", "table"), "<tbody><tr><td>a</td></tr></tbody>");
+        assert_eq!(within("<td>b<tr><td>c", "tbody"), "<tr><td>b</td></tr><tr><td>c</td></tr>");
+    }
+
+    #[test]
+    fn other_languages_inside_html() {
+        let (dom, root) = parse_fragment("<svg><g/><G><CIRCLE r=1 /><lineargradient gradientunits=a xlink:href='#b'/></G><p>out", "div", None);
+        let kids = &dom.nodes[root].children;
+        let el = |n: NodeId| dom.element(n).unwrap();
+        // A slash closes here; names take the case the language gives them; HTML's own elements break out.
+        assert_eq!(kids.iter().map(|&k| dom.tag(k)).collect::<Vec<_>>(), ["svg", "p"]);
+        let svg: Vec<NodeId> = dom.descendants(kids[0]).into_iter().filter(|&n| dom.element(n).is_some()).collect();
+        assert_eq!(svg.iter().map(|&n| dom.tag(n)).collect::<Vec<_>>(), ["g", "g", "circle", "linearGradient"]);
+        assert!(svg.iter().all(|&n| el(n).ns.as_deref() == Some(SVG_NS)));
+        assert_eq!(dom.nodes[svg[0]].children.len(), 0);
+        assert_eq!(el(svg[3]).attr("gradientUnits"), Some("a"));
+        assert_eq!(el(svg[3]).attr("xlink:href"), Some("#b"));
+        assert_eq!(el(kids[1]).ns, None);
+        // Inside a title, a description or a foreign object, HTML is HTML again.
+        let (dom, root) = parse_fragment("<svg><title><b>t</b></title><desc><i>d</i></desc><text><b>x</b></text></svg>", "div", None);
+        let ns = |tag: &str| dom.descendants(root).into_iter().find(|&n| dom.tag(n) == tag).map(|n| dom.element(n).unwrap().ns.is_none());
+        assert_eq!((ns("b"), ns("i")), (Some(true), Some(true)));
+        let (dom, root) = parse_fragment("<math><mi>x</mi><mtext><b>y</b></mtext><annotation-xml encoding='text/html'><u>z</u></annotation-xml><mglyph/></math><i>w", "div", None);
+        let ns = |tag: &str| dom.descendants(root).into_iter().find(|&n| dom.tag(n) == tag).and_then(|n| dom.element(n).unwrap().ns.clone());
+        assert_eq!(ns("mi").as_deref(), Some(MATHML_NS));
+        assert_eq!(ns("mglyph").as_deref(), Some(MATHML_NS));
+        assert_eq!((ns("b"), ns("u"), ns("i")), (None, None, None));
+        assert_eq!(dom.nodes[root].children.len(), 2);
+        // Asked to read markup as the inside of an SVG element, it does.
+        let (dom, root) = parse_fragment("<circle/><foreignObject><p>x</p></foreignObject>", "svg", Some(SVG_NS));
+        let kids: Vec<_> = dom.nodes[root].children.iter().map(|&k| (dom.tag(k).to_string(), dom.element(k).unwrap().ns.is_some())).collect();
+        assert_eq!(kids, [("circle".to_string(), true), ("foreignObject".to_string(), true)]);
+        assert_eq!(dom.descendants(root).into_iter().find(|&n| dom.tag(n) == "p").map(|n| dom.element(n).unwrap().ns.is_none()), Some(true));
+    }
+
+    #[test]
+    fn documents_get_their_frame() {
+        assert_eq!(whole(""), "<html><head></head><body></body></html>");
+        assert_eq!(whole("x"), "<html><head></head><body>x</body></html>");
+        assert_eq!(whole("<!DOCTYPE html><title>t</title><p>x"), "<!DOCTYPE html><html><head><title>t</title></head><body><p>x</p></body></html>");
+        assert_eq!(whole("  <!-- c -->\n<html lang=en><head><meta charset=utf-8></head><body class=a>\nx\n</body>\n</html>\n"), "<!-- c --><html lang=\"en\"><head><meta charset=\"utf-8\"></head><body class=\"a\">\nx\n\n\n</body></html>");
+        // What belongs in the head goes there until something of the body is met.
+        assert_eq!(whole("<meta a><link b><base c><style>s</style><script>j</script><noscript>n</noscript><title>x</title><p>y<meta z>"),
+            "<html><head><meta a=\"\"><link b=\"\"><base c=\"\"><style>s</style><script>j</script><noscript>n</noscript><title>x</title></head><body><p>y<meta z=\"\"></p></body></html>");
+        assert_eq!(whole("<head></head><title>late</title><p>x"), "<html><head><title>late</title></head><body><p>x</p></body></html>");
+        // Attributes of a second html or body tag are added to the first, which keeps its own.
+        assert_eq!(whole("<html a=1><body b=2><html a=3 c=4><body b=5 d=6>x"), "<html a=\"1\" c=\"4\"><head></head><body b=\"2\" d=\"6\">x</body></html>");
+        // After the body, text is still of the body.
+        assert_eq!(whole("<body>a</body>b</html>c"), "<html><head></head><body>abc</body></html>");
+        assert_eq!(whole("<html><body><p>a</html><p>b"), "<html><head></head><body><p>a</p><p>b</p></body></html>");
+    }
+
+    #[test]
+    #[ignore = "rt and rp do not end one another, and nobr nests: see the report"]
+    fn ruby_text_and_nobr_end_where_the_next_begins() {
+        // HTML, "in body": a start tag "rt" or "rp" generates implied end tags, of which rt and rp are two;
+        // a start tag "nobr" with a nobr in scope runs the adoption agency algorithm for it first.
+        assert_eq!(inner("<ruby>a<rt>b<rt>c</ruby>"), "<ruby>a<rt>b</rt><rt>c</rt></ruby>");
+        assert_eq!(inner("<nobr>a<nobr>b"), "<nobr>a</nobr><nobr>b</nobr>");
+    }
+
+    #[test]
+    #[ignore = "a form inside a form is made: see the report"]
+    fn forms_do_not_nest() {
+        // HTML, "in body": a start tag "form" while the form element pointer is set is ignored,
+        // and the end tag then ends the outer form though other elements stay open.
+        assert_eq!(inner("<form><div><form>x</form>y</div></form>z"), "<form><div>xy</div></form>z");
+    }
+
+    #[test]
+    #[ignore = "table parts outside a table are made into elements: see the report"]
+    fn table_parts_outside_a_table_are_ignored() {
+        // HTML, "in body": start tags caption, col, colgroup, frame, head, tbody, td, tfoot, th, thead and tr are ignored.
+        assert_eq!(inner("a<col><tr><td>b<caption>c<tbody>d"), "abcd");
+    }
+
+    #[test]
+    #[ignore = "formatting put in front of a table is not taken up again after it: see the report"]
+    fn formatting_before_a_table_goes_on_after_it() {
+        // The <b> is moved in front of the table and closed by the row, but stays in the list of active
+        // formatting elements; the cell's marker hides it inside the cell, and after the table it is reopened.
+        assert_eq!(inner("<table><b>x<tr><td>y</table>z"), "<b>x</b><table><tbody><tr><td>y</td></tr></tbody></table><b>z</b>");
+    }
+
+    #[test]
+    #[ignore = "white space in the head, and between head and body, is dropped: see the report"]
+    fn white_space_around_the_head_is_kept() {
+        // HTML: white space is ignored before the head, but "in head" and "after head" it is inserted.
+        assert_eq!(whole("<html>\n<head>\n<meta charset=utf-8>\n</head>\n<body>x</body></html>"), "<html><head>\n<meta charset=\"utf-8\">\n</head>\n<body>x</body></html>");
+    }
+
+    #[test]
+    #[ignore = "a script hidden in a comment ends at the first </script>: see the report"]
+    fn scripts_in_comments_may_hold_their_own_end_tag() {
+        // HTML, "script data double escaped" state: after "<!--" and "<script", "</script>" does not end
+        // the script until the inner one has been closed.
+        assert_eq!(inner("<script><!--<script>a</script>--></script>b"), "<script><!--<script>a</script>--></script>b");
+    }
+
+    #[test]
+    #[ignore = "a template before the body is put in the body: see the report"]
+    fn a_template_before_the_body_is_in_the_head() {
+        // HTML, "in head": a start tag "template" is inserted there, and what follows is still of the head.
+        assert_eq!(whole("<template>t</template><title>x</title><p>y"), "<html><head><template>t</template><title>x</title></head><body><p>y</p></body></html>");
+    }
+
+    #[test]
+    fn the_document_type_says_how_strictly_to_read() {
+        let quirks = |doctype: &str| parse(&format!("{doctype}<p>x")).quirks;
+        assert!(!quirks("<!DOCTYPE html>"));
+        assert!(!quirks("<!doctype HTML>"));
+        assert!(!quirks("<!DOCTYPE html SYSTEM \"about:legacy-compat\">"));
+        assert!(!quirks("<!DOCTYPE HTML PUBLIC \"-//W3C//DTD HTML 4.01//EN\" \"http://www.w3.org/TR/html4/strict.dtd\">"));
+        assert!(!quirks("<!DOCTYPE HTML PUBLIC \"-//W3C//DTD HTML 4.01//EN\">"));
+        assert!(!quirks("<!DOCTYPE html PUBLIC \"-//W3C//DTD XHTML 1.0 Strict//EN\" \"http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd\">"));
+        // The in-between kinds, with an address for their definition, are read almost strictly.
+        assert!(!quirks("<!DOCTYPE HTML PUBLIC \"-//W3C//DTD HTML 4.01 Transitional//EN\" \"http://www.w3.org/TR/html4/loose.dtd\">"));
+        assert!(!quirks("<!DOCTYPE html PUBLIC \"-//W3C//DTD XHTML 1.0 Transitional//EN\" \"http://www.w3.org/TR/xhtml1/DTD/xhtml1-transitional.dtd\">"));
+        // Without one, and for older kinds, as pages were read in the 1990s.
+        assert!(quirks(""));
+        assert!(quirks("<!DOCTYPE HTML PUBLIC \"-//W3C//DTD HTML 4.01 Transitional//EN\">"));
+        assert!(quirks("<!DOCTYPE HTML PUBLIC \"-//W3C//DTD HTML 4.01 Frameset//EN\">"));
+        assert!(quirks("<!DOCTYPE HTML PUBLIC \"-//W3C//DTD HTML 3.2 Final//EN\">"));
+        assert!(quirks("<!DOCTYPE HTML PUBLIC \"-//IETF//DTD HTML 2.0//EN\">"));
+        assert!(quirks("<!DOCTYPE book>"));
+        assert!(quirks("<!DOCTYPE>"));
+        // A document type after the page has begun says nothing.
+        assert!(quirks("<p>early</p><!DOCTYPE html>"));
+    }
+}
