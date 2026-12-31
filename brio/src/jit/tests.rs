@@ -190,6 +190,7 @@ fn wide_numbers() {
         assert_eq!(jumps(&mut [x, 0], &|a, l| { a.cmpmi(at(0), 1); a.jcc(Cond::Eq, l) }), x == 1);
         assert_eq!(jumps(&mut [x, 0], &|a, l| { a.cmp8mi(at(0), 0xff); a.jcc(Cond::Eq, l) }), x as u8 == 0xff);
         assert_eq!(run(&mut [x], |a| { a.ld(T0, at(0)); a.shri(T0, 32) }), x >> 32);
+        assert_eq!(jumps(&mut [x, 0], &|a, l| a.upper(T0, T2, l)), x >> 48 != 0);
         assert_eq!(run(&mut [x], |a| { a.ld(T0, at(0)); a.pointer(T0) }), x << 16 >> 16);
         assert_eq!(run(&mut [x], |a| { a.ld(T0, at(0)); a.mov32(T0, T0) }), x as u32 as u64);
     }

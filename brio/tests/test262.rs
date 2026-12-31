@@ -145,6 +145,17 @@ fn read(path: PathBuf) -> Option<Test> {
     Some(Test { flags: list(&meta, "flags"), includes: list(&meta, "includes"), negative, text, path })
 }
 
+/// A file that many tests want, which is read once.
+fn helper(path: &Path) -> std::io::Result<Rc<str>> {
+    thread_local!(static READ: RefCell<std::collections::HashMap<PathBuf, Rc<str>>> = RefCell::default());
+    if let Some(t) = READ.with_borrow(|r| r.get(path).cloned()) {
+        return Ok(t);
+    }
+    let text: Rc<str> = std::fs::read_to_string(path)?.into();
+    READ.with_borrow_mut(|r| r.insert(path.to_path_buf(), text.clone()));
+    Ok(text)
+}
+
 /// Run one test in one way; what is wrong, if anything.
 fn run(t: &Test, harness: &Path, strict: bool, mode: Mode) -> Result<(), String> {
     let has = |f: &str| t.flags.iter().any(|x| x == f);
@@ -175,7 +186,7 @@ fn run(t: &Test, harness: &Path, strict: bool, mode: Mode) -> Result<(), String>
         }
         files.extend(t.includes.iter().cloned());
         for f in files {
-            let text = std::fs::read_to_string(harness.join(&f)).map_err(|e| format!("{f}: {e}"))?;
+            let text = helper(&harness.join(&f)).map_err(|e| format!("{f}: {e}"))?;
             if let Err(e) = vm.eval(&text, &f) {
                 return Err(format!("{f}: {}", vm.describe(e)));
             }
@@ -204,11 +215,12 @@ fn run(t: &Test, harness: &Path, strict: bool, mode: Mode) -> Result<(), String>
 }
 
 fn all(dir: &Path, only: &str, out: &mut Vec<PathBuf>) {
-    let mut l: Vec<PathBuf> = std::fs::read_dir(dir).into_iter().flatten().flatten().map(|e| e.path()).collect();
+    let list = std::fs::read_dir(dir).into_iter().flatten().flatten();
+    let mut l: Vec<_> = list.map(|e| (e.path(), e.file_type().is_ok_and(|t| t.is_dir()))).collect();
     l.sort();
-    for p in l {
+    for (p, folder) in l {
         let s = p.to_string_lossy().replace('\\', "/");
-        if p.is_dir() {
+        if folder {
             // Other proposals, and what is not part of the engine: `Intl`.
             if !s.ends_with("/intl402") && !s.ends_with("/staging") {
                 all(&p, only, out);
@@ -223,11 +235,12 @@ const MODES: [(Mode, &str); 3] = [(Mode::Off, "interpreter"), (Mode::On, "compil
 /// How many tests one process runs before the next takes over.
 const PART: usize = 200;
 
-/// The part of a process that runs tests: those of the files whose numbers it reads. It says what it
-/// begins and how that ended, so that it is known what it was at if it dies.
-fn work(files: &[PathBuf], harness: &Path) {
-    for i in std::io::stdin().lines().map_while(|l| l.ok()?.parse::<usize>().ok()) {
-        let Some(t) = read(files[i].clone()) else { continue };
+/// The part of a process that runs tests: those in the files that it reads the numbers and names of. It
+/// says what it begins and how that ended, so that it is known what it was at if it dies.
+fn work(harness: &Path) {
+    for l in std::io::stdin().lines().map_while(|l| l.ok()) {
+        let Some((i, file)) = l.split_once(' ') else { continue };
+        let Some(t) = read(file.into()) else { continue };
         let has = |f: &str| t.flags.iter().any(|x| x == f);
         // Agents that wait for each other need threads, which the engine leaves to others.
         if t.text.contains("$262.agent") {
@@ -252,7 +265,7 @@ fn work(files: &[PathBuf], harness: &Path) {
 type Ends = std::collections::BTreeMap<(usize, bool, usize), Option<String>>;
 
 /// Have other processes do these, however often they die.
-fn hand_out(mut part: Vec<usize>, out: &mut Ends) {
+fn hand_out(files: &[PathBuf], mut part: Vec<usize>, out: &mut Ends) {
     use std::io::Write;
     let me = std::env::current_exe().unwrap();
     while !part.is_empty() {
@@ -264,7 +277,7 @@ fn hand_out(mut part: Vec<usize>, out: &mut Ends) {
             .stderr(std::process::Stdio::null())
             .spawn()
             .unwrap();
-        let numbers: String = part.iter().map(|i| format!("{i}\n")).collect();
+        let numbers: String = part.iter().map(|&i| format!("{i} {}\n", files[i].display())).collect();
         // It has died already if this fails, which shows below.
         let _ = child.stdin.take().unwrap().write_all(numbers.as_bytes());
         let said = child.wait_with_output().unwrap();
@@ -291,15 +304,15 @@ fn hand_out(mut part: Vec<usize>, out: &mut Ends) {
 #[test]
 fn the_standard() {
     let Some(root) = std::env::var_os("TEST262").map(PathBuf::from) else { return };
-    let mut files = Vec::new();
-    all(&root.join("test"), &std::env::var("TEST262_ONLY").unwrap_or_default(), &mut files);
     let harness = root.join("harness");
     if std::env::var_os("TEST262_WORK").is_some() {
         MOST.store(1 << 30, Ordering::Relaxed);
-        let run = move || work(&files, &harness);
+        let run = move || work(&harness);
         std::thread::Builder::new().stack_size(64 << 20).spawn(run).unwrap().join().unwrap();
         return;
     }
+    let mut files = Vec::new();
+    all(&root.join("test"), &std::env::var("TEST262_ONLY").unwrap_or_default(), &mut files);
     assert!(!files.is_empty(), "no tests in {}", root.display());
     let many = std::env::var("TEST262_JOBS").ok().and_then(|n| n.parse().ok());
     let many = many.unwrap_or(std::thread::available_parallelism().map_or(2, |n| n.get()));
@@ -312,7 +325,8 @@ fn the_standard() {
                 if i >= files.len() {
                     return out;
                 }
-                hand_out((i..(i + PART).min(files.len())).collect(), &mut out);
+                eprintln!("{i} of {} files", files.len());
+                hand_out(&files, (i..(i + PART).min(files.len())).collect(), &mut out);
             }
         };
         let threads: Vec<_> = (0..many).map(|_| s.spawn(work)).collect();

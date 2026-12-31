@@ -605,10 +605,7 @@ impl Baseline<'_> {
     fn object(&mut self, t: Reg, x: R, not: Label) {
         self.a.ld(t, r(x));
         self.a.xor(t, TOBJ);
-        self.a.mov(T5, t);
-        self.a.shri(T5, 48);
-        self.a.cmp32i(T5, 0);
-        self.a.jcc(Cond::Ne, not);
+        self.a.upper(t, T5, not);
     }
     /// The pointer of a scope that a value holds.
     fn scope(&mut self, t: Reg) {

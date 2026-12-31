@@ -270,6 +270,12 @@ impl Asm {
     pub fn addi(&mut self, d: Reg, n: i32) {
         self.imm(true, 0, d, n);
     }
+    /// Jump if any of the upper 16 bits is set. Changes `t`.
+    pub fn upper(&mut self, s: Reg, t: Reg, l: Label) {
+        self.mov(t, s);
+        self.shri(t, 48);
+        self.jcc(Cond::Ne, l);
+    }
     pub fn shri(&mut self, d: Reg, n: u8) {
         self.rex(true, 0, 0, d.0, false);
         self.b(0xc1);

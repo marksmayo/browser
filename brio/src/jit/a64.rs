@@ -259,6 +259,12 @@ impl Asm {
     pub fn addi(&mut self, d: Reg, n: i32) {
         self.add_to(d, d, n);
     }
+    pub fn upper(&mut self, s: Reg, t: Reg, l: Label) {
+        self.r2(0xd340_fc00 | 48 << 16, t.0, s.0);
+        // cbnz
+        self.fixes.push((self.code.len() as u32, l, Fix::Branch));
+        self.w(0xb500_0000 | t.0 as u32);
+    }
     pub fn shri(&mut self, d: Reg, n: u8) {
         self.r2(0xd340_fc00 | (n as u32) << 16, d.0, d.0);
     }
