@@ -12,6 +12,7 @@ mod canvas;
 mod cookies;
 mod css;
 mod cssx;
+mod devtools;
 mod svg;
 mod dom;
 mod effects;
@@ -72,6 +73,12 @@ Options:
   --private             Keep nothing of this session: cookies, storage and the cache stay in memory
   --allow-trackers      Let pages ask the hosts that follow people from site to site
   --console             Print console output and script errors to stderr
+  --devtools[=PANE]     Open the window with the developer tools showing (console, elements, network,
+                        sources or storage); with --window-screenshot they are in the picture
+  --dump-dom            Print the document as the developer tools show it, as an indented tree, and exit
+  --dump-network        Print the requests the page made (method, status, type, size, time, address) and exit
+  --inspect=SELECTOR    Print the box, the matching style rules and the computed style of the first
+                        element a CSS selector matches, and exit
   --visit=FILE          Load every address in a file, one after another, and print a line of JSON for each
                         (with --screenshot=DIR, also a picture of each in that directory)
   --query=SELECTOR      Print the text of the first element matching a CSS selector and exit
@@ -120,7 +127,7 @@ fn write_png(path: &str, canvas: &paint::Canvas) -> Result<(), String> {
 
 fn main() {
     // Pages nest deeply: without a window they need the room the window's page threads have.
-    let headless = std::env::args().any(|a| ["--headless", "--screenshot", "--dump-text", "--dump-layout", "--query", "--eval", "--visit"].iter().any(|h| a.starts_with(h)));
+    let headless = !std::env::args().any(|a| a.starts_with("--devtools")) && std::env::args().any(|a| ["--headless", "--screenshot", "--dump-text", "--dump-layout", "--dump-dom", "--dump-network", "--inspect", "--query", "--eval", "--visit"].iter().any(|h| a.starts_with(h)));
     if !headless {
         return run();
     }
@@ -150,6 +157,7 @@ fn run() {
     let mut targets: Vec<String> = Vec::new();
     let mut session_exts: Vec<String> = Vec::new();
     let mut list_exts = false;
+    let (mut dump_dom, mut dump_network) = (false, false);
 
     let args: Vec<String> = std::env::args().skip(1).collect();
     let mut i = 0;
@@ -224,6 +232,16 @@ fn run() {
             js::NO_SCRIPT.store(true, std::sync::atomic::Ordering::Relaxed);
         } else if a == "--console" {
             js::CONSOLE.store(true, std::sync::atomic::Ordering::Relaxed);
+        } else if a == "--devtools" || a.starts_with("--devtools=") {
+            devtools::watch_all();
+            *devtools::SHOW.lock().unwrap() = Some(a.strip_prefix("--devtools=").unwrap_or("console").to_string());
+        } else if a == "--dump-dom" {
+            dump_dom = true;
+        } else if a == "--dump-network" {
+            devtools::watch_all();
+            dump_network = true;
+        } else if let Some(v) = value("--inspect") {
+            *devtools::INSPECT.lock().unwrap() = Some(v);
         } else if a == "--dump-layout" {
             dump_layout = true;
         } else if a == "--timing" {
@@ -276,14 +294,17 @@ fn run() {
     }
 
     // Without a window there is always something to work out, if only so that the page runs.
-    let asked = screenshot.is_some() || dump_text || dump_layout || query.is_some() || visit.is_some();
+    // What the developer tools know can be printed without a window.
+    let inspect = devtools::INSPECT.lock().unwrap().clone().filter(|_| window_shot.is_none() && devtools::SHOW.lock().unwrap().is_none());
+    let dev = dump_dom || dump_network || inspect.is_some();
+    let asked = screenshot.is_some() || dump_text || dump_layout || query.is_some() || visit.is_some() || dev;
     if !asked && std::env::args().any(|a| a.starts_with("--headless")) {
         if let Ok(mut e) = js::EVAL.lock() {
             e.get_or_insert_with(|| "''".to_string());
         }
     }
     let has_eval = js::EVAL.lock().map(|e| e.is_some()).unwrap_or(false);
-    if screenshot.is_none() && !dump_text && !dump_layout && query.is_none() && visit.is_none() && !has_eval {
+    if screenshot.is_none() && !dump_text && !dump_layout && query.is_none() && visit.is_none() && !has_eval && !dev {
         // A private session reads no cookies from the disk and writes none, nor anything to the cache.
         cookies::PERSIST.store(!ext::private(), std::sync::atomic::Ordering::Relaxed);
         shell::run(url, size);
@@ -336,6 +357,21 @@ fn run() {
         } else {
             eprintln!("error: invalid selector");
             std::process::exit(2);
+        }
+    }
+    if dump_dom {
+        print!("{}", devtools::dump_dom(&page.dom));
+    }
+    if dump_network {
+        print!("{}", devtools::dump_network());
+    }
+    if let Some(sel) = &inspect {
+        match devtools::query(&page.dom, sel) {
+            Some(n) => print!("{}", devtools::describe(&devtools::inspect(&page, &mut net, n))),
+            None => {
+                eprintln!("error: nothing matches {sel}");
+                std::process::exit(2);
+            }
         }
     }
     if dump_layout {

@@ -17,6 +17,8 @@ use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 use winit::keyboard::{Key, ModifiersState, NamedKey};
 use winit::window::{CursorIcon, Window, WindowId};
 
+mod dev;
+
 // Chrome metrics, in logical pixels (multiplied by the display scale when drawn).
 const TABS_H: f32 = 38.0;
 const TOOL_H: f32 = 44.0;
@@ -91,13 +93,15 @@ struct Tab {
     reader: bool,
     /// Which of the places it shows at is in hand (from one), and how many there are.
     found: (usize, usize),
+    /// The developer tools, while they show.
+    dev: Option<Box<dev::Panel>>,
 }
 
 impl Tab {
     fn new(wake: &Wake) -> Tab {
         let wake = wake.clone();
         Tab { remote: crate::tabhost::spawn(move || wake()), loading: None, load_id: 0, frame: None, title: String::new(), url: None, height: 0.0, link: None, scroll: 0.0, sent: (0.0, 0.0, 0.0, 0.0),
-            zoom: 1.0, history: Vec::new(), hist_pos: 0, find: None, found: (0, 0), marked: false, reader: false }
+            zoom: 1.0, history: Vec::new(), hist_pos: 0, find: None, found: (0, 0), marked: false, reader: false, dev: None }
     }
 }
 
@@ -213,7 +217,7 @@ impl App {
 
     fn viewport(&self) -> (f32, f32) {
         let s = self.page_scale(self.active);
-        (self.canvas.w as f32 / s, (self.canvas.h as f32 - self.chrome()).max(1.0) / s)
+        (self.canvas.w as f32 / s, (self.canvas.h as f32 - self.chrome() - self.dev_h()).max(1.0) / s)
     }
 
     /// Window pixels per CSS pixel in a tab: the display's scale times the tab's zoom.
@@ -319,7 +323,7 @@ impl App {
     /// Tell a tab's page thread where the window is looking, if that changed.
     fn send_view(&mut self, i: usize) {
         let scale = self.page_scale(i);
-        let (w, h) = (self.canvas.w as f32, (self.canvas.h as f32 - self.chrome()).max(1.0));
+        let (w, h) = (self.canvas.w as f32, (self.canvas.h as f32 - self.chrome() - if i == self.active { self.dev_h() } else { 0.0 }).max(1.0));
         let tab = &mut self.tabs[i];
         let view = (tab.scroll, w / scale, h / scale, scale);
         if tab.sent != view {
@@ -471,6 +475,7 @@ impl App {
                 }
                 self.redraw();
             }
+            Note::Dev(tell) => self.dev_note(i, tell),
             Note::Found(at, of) => {
                 self.tabs[i].found = (at, of);
                 self.redraw();
@@ -678,6 +683,8 @@ impl App {
         }
         let s = self.scale;
         let top = self.chrome();
+        // The developer tools take the foot of the window: the page ends where they begin.
+        let h = h - (self.dev_h() as u32).min(h);
         let (vw, vh) = (w as f32, (h as f32 - top).max(1.0));
 
         // Page: the frame its thread last painted. It may be for another scroll offset or size
@@ -696,7 +703,7 @@ impl App {
         }
         if let Some(f) = &tab.frame {
             let dy = ((f.scroll - tab.scroll) * f.scale).round() as i64;
-            let (cw, ch, first) = (self.canvas.w, self.canvas.h as i64, top as i64);
+            let (cw, ch, first) = (self.canvas.w, h as i64, top as i64);
             let n = f.w.min(cw);
             for row in 0..f.h as i64 {
                 let y = first + row + dy;
@@ -953,6 +960,7 @@ impl App {
             }
             c.restore_clip(old);
         }
+        self.dev_draw();
     }
 }
 
@@ -975,9 +983,14 @@ impl ApplicationHandler for App {
         self.window = Some(window);
         let url = self.initial.clone();
         self.load(url, true);
+        self.dev_begin(false);
     }
 
     fn window_event(&mut self, el: &ActiveEventLoop, _id: WindowId, event: WindowEvent) {
+        // The developer tools see what happens first, and keep what is theirs.
+        if self.dev_event(&event) {
+            return;
+        }
         match event {
             WindowEvent::CloseRequested => el.exit(),
             WindowEvent::Resized(_) => self.redraw(),
@@ -1326,6 +1339,7 @@ pub fn snapshot(urls: &[Url], size: (u32, u32), scale: f32) -> Canvas {
     }
     app.active = 0;
     app.sync_address();
+    app.dev_begin(true);
     app.render(w, h);
     app.hover = Hit::None;
     std::mem::replace(&mut app.canvas, Canvas::new(1, 1))

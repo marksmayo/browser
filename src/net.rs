@@ -297,14 +297,23 @@ impl Net {
         Err("too many redirects".into())
     }
 
-    /// One request and its response, from the cache if that will do.
+    /// One request and its response, written down for the developer tools if they are looking.
     fn once(&mut self, url: &Url, method: &str, body: Option<&[u8]>, ask: &Ask) -> Result<Resource, String> {
+        let mut watch = crate::devtools::watch(self.page.as_ref(), url, method);
+        let out = self.once_unseen(url, method, body, ask, &mut watch);
+        crate::devtools::seen(watch, &out);
+        out
+    }
+
+    /// One request and its response, from the cache if that will do.
+    fn once_unseen(&mut self, url: &Url, method: &str, body: Option<&[u8]>, ask: &Ask, watch: &mut Option<crate::devtools::Watch>) -> Result<Resource, String> {
         let bare = ask.bare || ask.home.is_some_and(|h| h.origin() != url.origin());
         let cross = self.page.as_ref().or(self.sender.as_ref()).is_some_and(|p| matches!(p.scheme(), "http" | "https") && !crate::cookies::same_site(p, url));
         let cacheable = method == "GET" && body.is_none() && !ask.headers.iter().any(|h| !harmless(h) || h.0.eq_ignore_ascii_case("range"));
         let key = format!("{} {} {}", self.page.as_ref().map(crate::cookies::site).unwrap_or_default(), if bare { "-" } else { "" }.to_string() + ask.origin.unwrap_or(""), url);
         let mut known = if cacheable { crate::cache::get(&key) } else { None };
         if let Some(e) = known.take_if(|e| !self.again && e.fresh()) {
+            watch.iter_mut().for_each(|w| w.cached = true);
             return Ok(Resource { bytes: e.bytes, content_type: e.content_type, url: e.url, status: 200, headers: e.headers });
         }
         let mut req = agent().request(method, url.as_str());
@@ -345,6 +354,7 @@ impl Net {
         for (k, v) in known.iter().flat_map(|e| e.questions()) {
             req = req.set(k, v);
         }
+        watch.iter_mut().for_each(|w| w.sends(&req));
         let sent = match body {
             Some(b) => req.send_bytes(b),
             None => req.call(),
@@ -470,6 +480,18 @@ impl Net {
                 return Ok(r);
             }
         }
+        // What comes from the disk or out of the address itself is a request too, to the developer tools.
+        if !matches!(url.scheme(), "http" | "https" | "about") {
+            if let Some(watch) = crate::devtools::watch(self.page.as_ref(), url, method) {
+                let out = self.local(url, method, headers, body);
+                crate::devtools::seen(Some(watch), &out);
+                return out;
+            }
+        }
+        self.local(url, method, headers, body)
+    }
+
+    fn local(&mut self, url: &Url, method: &str, headers: &[(String, String)], body: Option<&[u8]>) -> Result<Resource, String> {
         match url.scheme() {
             "about" => Ok(Resource::local(Vec::new(), "text/html".into(), url)),
             // Only a page from the disk may look at the disk.
