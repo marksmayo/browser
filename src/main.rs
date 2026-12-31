@@ -14,6 +14,7 @@ mod csp;
 mod css;
 mod cssx;
 mod devtools;
+mod downloads;
 mod svg;
 mod dom;
 mod effects;

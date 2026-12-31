@@ -76,6 +76,10 @@ pub enum Note {
     Spot(crate::interact::Spot),
     /// Something for the developer tools.
     Dev(crate::devtools::Tell),
+    /// Something to tell the user for a moment: a file was kept, or could not be.
+    Notice(String),
+    /// The address asked for held a file to keep: the page on show stays.
+    Stayed { id: u64 },
 }
 
 /// The page as painted for one view of it.
@@ -144,6 +148,12 @@ impl<W: Fn()> Host<W> {
         if let Some(y) = page.pending_scroll.take() {
             out.push(Note::ScrollTo(y));
         }
+        for (url, name) in std::mem::take(&mut page.pending_keep) {
+            out.push(Note::Notice(match crate::downloads::fetch(&mut self.net, &url, &name) {
+                Ok(k) => format!("{} is kept in Downloads (Ctrl+J)", k.name),
+                Err(e) => format!("Not kept: {e}"),
+            }));
+        }
         if page.url_changed {
             page.url_changed = false;
             out.push(Note::UrlChanged(page.url.clone()));
@@ -185,10 +195,21 @@ impl<W: Fn()> Host<W> {
                     }
                 }
                 self.tell(Note::Stage("Building"));
-                let page = if live { Page::load_live(&url, &mut self.net, &mut self.fonts, vw, vh) } else { Page::load(&url, &mut self.net, &mut self.fonts, vw, vh) };
+                let got = match (&self.page, live) {
+                    (Some(_), _) => Page::follow(&url, &mut self.net, &mut self.fonts, vw, vh, live),
+                    (None, true) => Ok(Page::load_live(&url, &mut self.net, &mut self.fonts, vw, vh)),
+                    (None, false) => Ok(Page::load(&url, &mut self.net, &mut self.fonts, vw, vh)),
+                };
                 self.net.warm.clear();
                 self.net.again = false;
-                page
+                match got {
+                    Ok(page) => page,
+                    Err(kept) => {
+                        self.tell(Note::Notice(format!("{} is kept in Downloads (Ctrl+J)", kept.name)));
+                        self.tell(Note::Stayed { id });
+                        return;
+                    }
+                }
             }
         };
         self.view.0 = 0.0;

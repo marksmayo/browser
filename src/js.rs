@@ -76,6 +76,8 @@ struct Host {
     layouts: HashMap<NodeId, Option<Rc<crate::layout::LBox>>>,
     /// Where a script asked the window to go (`location.href = ...`).
     nav: Option<crate::forms::Request>,
+    /// What links marked `download` asked to have kept.
+    keeps: Vec<(Url, String)>,
     /// Where a script asked the window to scroll.
     scroll_to: Option<f32>,
     /// The document's new address after history.pushState or a fragment change.
@@ -559,6 +561,8 @@ pub struct Js {
     linked: HashMap<String, Vec<Rc<Stylesheet>>>,
     /// A navigation a script asked for, until the window takes it.
     pub nav: Option<crate::forms::Request>,
+    /// What links marked `download` asked to have kept, until the window takes it.
+    pub keeps: Vec<(Url, String)>,
     /// A scroll position a script asked for, until the window takes it.
     pub scroll_to: Option<f32>,
     /// The document's address, when a script changed it without loading (pushState).
@@ -1426,6 +1430,16 @@ fn natives() -> Vec<(&'static str, NativeFn)> {
     v.push(("__navigate", |ctx, _, a| {
         let to = str_arg(a, 0, ctx)?;
         host(|h| h.nav = h.base.join(to.trim()).ok().map(|u| (u, None)));
+        Ok(UNDEFINED)
+    }));
+    // __keep(address, name): a link marked `download` was followed
+    v.push(("__keep", |ctx, _, a| {
+        let (to, name) = (str_arg(a, 0, ctx)?, str_arg(a, 1, ctx)?);
+        host(|h| {
+            if let Ok(u) = h.base.join(to.trim()) {
+                h.keeps.push((u, name));
+            }
+        });
         Ok(UNDEFINED)
     }));
     v.push(("__scrollTo", |ctx, _, a| {
@@ -2352,7 +2366,7 @@ impl Js {
             });
             ctx.sampler = Some(s);
         }
-        Js { ctx, prelude: Vec::new(), stop: None, begun, loader, console, start: Instant::now(), kept: Default::default(), images: Default::default(), outer: false, linked: HashMap::default(), engines: HashMap::default(), nav: None, scroll_to: None, url_change: None, history_go: None }
+        Js { ctx, prelude: Vec::new(), stop: None, begun, loader, console, start: Instant::now(), kept: Default::default(), images: Default::default(), outer: false, linked: HashMap::default(), engines: HashMap::default(), nav: None, keeps: Vec::new(), scroll_to: None, url_change: None, history_go: None }
     }
 
     /// Print where scripts spent their time: the functions they were in, and how they got there.
@@ -2404,6 +2418,7 @@ impl Js {
             images: self.images.clone(),
             linked: std::mem::take(&mut self.linked),
             nav: None,
+            keeps: Vec::new(),
             scroll_to: None,
             url_change: None,
             history_go: None,
@@ -2419,6 +2434,7 @@ impl Js {
         if state.nav.is_some() {
             self.nav = state.nav;
         }
+        self.keeps.extend(state.keeps);
         if state.scroll_to.is_some() {
             self.scroll_to = state.scroll_to;
         }

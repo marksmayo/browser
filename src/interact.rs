@@ -490,6 +490,10 @@ impl Page {
             Action::None => {}
             Action::Link(a) => {
                 let Some(u) = self.link_of(a) else { return };
+                if let Some(name) = self.dom.element(a).and_then(|e| e.attr("download")).filter(|_| crate::downloads::allowed(&self.url, &u)) {
+                    self.pending_keep.push((u, name.to_string()));
+                    return;
+                }
                 let bare = |u: &Url| u.as_str().split('#').next().unwrap_or("").to_string();
                 if u.fragment().is_some() && bare(&u) == bare(&self.url) {
                     // Another part of this document.

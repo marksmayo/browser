@@ -156,6 +156,8 @@ struct App {
     pressing: bool,
     hover: Hit,
     status: Option<String>,
+    /// Something told for a few seconds in the status line's place, and when it was said.
+    notice: Option<(String, std::time::Instant)>,
     scale: f32,
     ui_font: usize,
     ui_bold: usize,
@@ -767,6 +769,20 @@ impl App {
                     }
                 }
             }
+            Note::Notice(text) => {
+                self.notice = Some((text, std::time::Instant::now()));
+                self.redraw();
+            }
+            Note::Stayed { id } => {
+                let tab = &mut self.tabs[i];
+                if id == tab.load_id {
+                    tab.loading = None;
+                    if active && !self.editing {
+                        self.sync_address();
+                    }
+                    self.redraw();
+                }
+            }
             Note::Frame(frame) => {
                 let tab = &mut self.tabs[i];
                 tab.height = frame.height;
@@ -1093,8 +1109,9 @@ impl App {
             }
         }
 
-        // Status bubble for the hovered link.
-        if let Some(status) = self.status.clone() {
+        // Status bubble for the hovered link, or for what there is to tell for a few seconds.
+        let notice = self.notice.as_ref().filter(|n| n.1.elapsed().as_secs() < 8).map(|n| n.0.clone());
+        if let Some(status) = notice.or_else(|| self.status.clone()) {
             let size_px = 12.0 * s;
             let tw = self.fonts.measure(self.ui_font, size_px, &status).min(vw * 0.6);
             let (bx1, by0) = (tw + 22.0 * s, h as f32 - 24.0 * s);
@@ -1661,6 +1678,7 @@ impl ApplicationHandler for App {
                     Key::Character(c) if ctrl && shift && c.eq_ignore_ascii_case("p") => self.run(Act::NewPrivate, el),
                     Key::Character(c) if ctrl && c.eq_ignore_ascii_case("d") => self.run(Act::Mark, el),
                     Key::Character(c) if ctrl && c.eq_ignore_ascii_case("h") => self.run(Act::History, el),
+                    Key::Character(c) if ctrl && c.eq_ignore_ascii_case("j") => self.open("about:downloads"),
                     Key::Character(c) if ctrl && shift && c.eq_ignore_ascii_case("o") => self.run(Act::Bookmarks, el),
                     Key::Character(c) if ctrl && c.eq_ignore_ascii_case("o") => self.run(Act::OpenFile, el),
                     Key::Named(NamedKey::Delete) if ctrl && shift => self.run(Act::ClearHistory, el),
@@ -1817,6 +1835,7 @@ fn new_app(url: Url, size: (u32, u32), wake: Wake, live: bool) -> App {
         pressing: false,
         hover: Hit::None,
         status: None,
+        notice: None,
         scale: 1.0,
         ui_font,
         ui_bold,

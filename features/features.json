@@ -624,13 +624,12 @@
     {
       "category": "Browser",
       "event": "Downloads and printing",
-      "ours": "none",
+      "ours": "silver",
       "chrome": "gold",
       "firefox": "gold",
       "edge": "gold",
       "safari": "gold",
-      "opera": "gold"
-    },
+      "opera": "gold", "note": "Swish: files that are attachments or cannot be shown are kept in the Downloads folder under a name no file there has, as are links marked download; listed at about:downloads (Ctrl+J). Up to 64 MB, without progress or pausing; no printing"},
     {
       "category": "Browser",
       "event": "Developer tools",

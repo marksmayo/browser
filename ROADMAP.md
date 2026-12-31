@@ -165,7 +165,7 @@ password-manager content script) plus per-API unit tests.
   Left: `style` attributes, fonts, media, frames, workers and sockets; `report-uri`/`report-to`;
   `frame-ancestors`, `sandbox`, `form-action`, `base-uri`; the policies of documents in frames.
   Left: the HSTS preload list, certificate error pages.
-- Proxy settings, custom certificates, downloads.
+- Proxy settings, custom certificates.
 - Device APIs (WebUSB, Web Serial, Web Bluetooth): last, and only behind a permission prompt.
 
 ## 4. Browser features
@@ -189,7 +189,15 @@ password-manager content script) plus per-API unit tests.
   is kept (`about:history`, `Ctrl+H`; `Ctrl+Shift+Delete` forgets it), both in `places.json` in the
   profile; a typed address is finished with the place gone to most that begins so.
   Left: folders and a bar for bookmarks, searching the history, importing from other browsers.
-- Session restore, downloads list, settings page.
+- Done: downloads. What a server calls an attachment, and what cannot be shown (archives, programs,
+  documents, sound and film), is kept in the Downloads folder (`SWISH_DOWNLOADS` names another) under
+  a name no file there has; the page on show stays, and the window says what was kept. Links marked
+  `download` keep what they point at when it is the page's own, a `blob:` or `data:`. The list is at
+  `about:downloads` (`Ctrl+J`), in `downloads.json` in the profile. A picture gone to by itself is
+  shown in a page made for it.
+  Left: progress, pausing and files over 64 MB (a file is fetched whole before it is written); a menu
+  entry, "Save page" and "Save link"; asking where to keep a file; opening the folder.
+- Session restore, settings page.
 - Drag and drop of tabs, pinned tabs, tab search, full screen, print to PDF.
 - Done: private windows (`Ctrl+Shift+N` or `--private`: a browser of its own whose cookies, storage,
   databases and cache stay in memory and go when it closes) and new windows (`Ctrl+N`).

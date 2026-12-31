@@ -62,6 +62,8 @@ pub struct Page {
     pub view: (f32, f32, f32),
     /// Where a script asked the window to go.
     pub pending_nav: Option<crate::forms::Request>,
+    /// What links marked `download` asked to have kept: the address, and the name to keep it under.
+    pub pending_keep: Vec<(Url, String)>,
     /// Where a script asked the window to scroll.
     pub pending_scroll: Option<f32>,
     /// A move through the window's history that a script asked for.
@@ -204,15 +206,21 @@ pub fn decode_image(bytes: &[u8]) -> Option<Image> {
 
 impl Page {
     pub fn load(url: &Url, net: &mut Net, fonts: &mut Fonts, vw: f32, vh: f32) -> Page {
-        Page::fetch(url, net, fonts, vw, vh, false)
+        Page::fetch(url, net, fonts, vw, vh, false, false).ok().expect("a page is built when there is none to stay on")
+    }
+
+    /// Go somewhere from a page that is on show. What is there may be a file to keep and not a
+    /// page: then it is kept, nothing of the page on show is touched, and the file is the answer.
+    pub fn follow(url: &Url, net: &mut Net, fonts: &mut Fonts, vw: f32, vh: f32, live: bool) -> Result<Page, crate::downloads::Kept> {
+        Page::fetch(url, net, fonts, vw, vh, live, true)
     }
 
     /// Load a page for a window: its scripts stay alive and `pump` keeps their timers running.
     pub fn load_live(url: &Url, net: &mut Net, fonts: &mut Fonts, vw: f32, vh: f32) -> Page {
-        Page::fetch(url, net, fonts, vw, vh, true)
+        Page::fetch(url, net, fonts, vw, vh, true, false).ok().expect("a page is built when there is none to stay on")
     }
 
-    fn fetch(url: &Url, net: &mut Net, fonts: &mut Fonts, vw: f32, vh: f32, live: bool) -> Page {
+    fn fetch(url: &Url, net: &mut Net, fonts: &mut Fonts, vw: f32, vh: f32, live: bool, stay: bool) -> Result<Page, crate::downloads::Kept> {
         let t = Instant::now();
         let from = net.page.take();
         // What is fetched already, or lies on the disk, is not worth another thread.
@@ -223,8 +231,22 @@ impl Page {
             Err(e) => (0, Some(e.clone())),
         };
         net.sender = None;
+        // A file to keep is no page: where there is one on show, it stays.
+        let kept = got.as_ref().ok().filter(|r| crate::downloads::wanted(r)).map(crate::downloads::keep);
+        if let (Some(Ok(k)), true) = (&kept, stay) {
+            net.page = from;
+            return Err(k.clone());
+        }
         crate::csp::arriving(got.as_ref().map_or(&[], |r| &r.headers));
         let (html, final_url) = match got {
+            Ok(r) if kept.is_some() => match kept {
+                Some(Ok(k)) => (crate::downloads::kept_page(&k), r.url),
+                Some(Err(e)) => (crate::downloads::failed_page(&r.url, &e), r.url),
+                None => unreachable!(),
+            },
+            Ok(_) if url.as_str() == "about:downloads" => (crate::downloads::page(), url.clone()),
+            // A picture gone to by itself is shown in a page made for it.
+            Ok(r) if matches!(r.url.scheme(), "http" | "https" | "file") && r.content_type.to_ascii_lowercase().starts_with("image/") && !r.content_type.contains("svg") => (crate::downloads::picture_page(&r.url), r.url),
             Ok(_) if url.as_str() == "about:help" => (crate::brand::help_page(), url.clone()),
             Ok(_) if url.as_str() == "about:swish" => (crate::brand::about_page(), url.clone()),
             Ok(_) if url.as_str() == "about:extensions" => (crate::ext::about_page(), url.clone()),
@@ -254,7 +276,7 @@ impl Page {
         let mut page = Page::build(&final_url, &html, net, fonts, vw, vh, live);
         page.timing.fetch_ms += fetch_ms;
         (page.status, page.failed) = (status, failed);
-        page
+        Ok(page)
     }
 
     pub fn from_html(url: &Url, html: &str, net: &mut Net, fonts: &mut Fonts, vw: f32, vh: f32) -> Page {
@@ -311,6 +333,7 @@ impl Page {
             told: (0.0, vw, vh),
             view: (0.0, vw, vh),
             pending_nav: None,
+            pending_keep: Vec::new(),
             pending_scroll: None,
             pending_history: None,
             url_changed: false,
@@ -338,8 +361,8 @@ impl Page {
         if let Some(js) = self.js.as_mut().filter(|_| self.lives) {
             if let Some(u) = js.nav.take() {
                 self.pending_nav = Some(u);
-                
             }
+            self.pending_keep.append(&mut js.keeps);
             if let Some(y) = js.scroll_to.take() {
                 self.pending_scroll = Some(y);
             }

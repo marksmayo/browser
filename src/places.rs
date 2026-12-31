@@ -130,7 +130,7 @@ pub fn complete(typed: &str) -> Option<String> {
 }
 
 /// The day a time falls on, as "2026-12-31", and the time of day, as "09:05" (UTC).
-fn day(at: i64) -> (String, String) {
+pub(crate) fn day(at: i64) -> (String, String) {
     let (days, secs) = (at.div_euclid(86400), at.rem_euclid(86400));
     // Days to a date in the calendar, by the usual reckoning from the first of March.
     let z = days + 719468;
