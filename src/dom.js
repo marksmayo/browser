@@ -3113,7 +3113,8 @@
           const key = Object.keys(messages).find((k) => lower(k) === lower(String(name)));
           if (!key) return '';
           subs = subs === undefined ? [] : [].concat(subs);
-          return String(messages[key].message || '').replace(/\$(\d)/g, (m, n) => (subs[n - 1] === undefined ? '' : subs[n - 1])).replace(/\$\$/g, '$');
+          // Two dollar signs are one that stands for itself, whatever comes after it.
+          return String(messages[key].message || '').replace(/\$\$|\$(\d)/g, (m, n) => (n === undefined ? '$' : subs[n - 1] === undefined ? '' : subs[n - 1]));
         },
         getUILanguage() { return 'en-US'; },
         getAcceptLanguages(cb) { return answer(cb, ['en-US', 'en']); },
