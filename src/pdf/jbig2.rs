@@ -68,7 +68,7 @@ const STATES: [(u32, u8, u8, bool); 47] = [
 /// What is known of one context: the state, times two, and which bit is the likely one.
 type Cx = u8;
 
-struct Arith<'a> {
+pub(super) struct Arith<'a> {
     data: &'a [u8],
     at: usize,
     c: u32,
@@ -79,7 +79,7 @@ struct Arith<'a> {
 }
 
 impl<'a> Arith<'a> {
-    fn new(data: &'a [u8]) -> Arith<'a> {
+    pub fn new(data: &'a [u8]) -> Arith<'a> {
         let mut d = Arith { data, at: 0, c: (data.first().copied().unwrap_or(0xFF) as u32) << 16, a: 0x8000, ct: 0, over: 0 };
         d.byte_in();
         d.c <<= 7;
@@ -108,7 +108,7 @@ impl<'a> Arith<'a> {
     }
 
     #[inline]
-    fn bit(&mut self, cx: &mut Cx) -> usize {
+    pub fn bit(&mut self, cx: &mut Cx) -> usize {
         let (qe, likely, other, swap) = STATES[(*cx >> 1) as usize];
         let mps = *cx & 1;
         self.a -= qe;

@@ -138,6 +138,10 @@ fn pictures_are_put_on_the_unit_square() {
         0 1 0 rg 0 90 10 10 re f";
     let d = draw(content, "/XObject << /Im 5 0 R >>", &[two]);
     d.near(0, &[(20, 20, RED), (40, 20, BLUE), (5, 20, WHITE), (65, 75, BLACK), (75, 75, WHITE), (65, 65, WHITE), (75, 65, BLACK), (82, 85, BLUE), (88, 85, WHITE), (5, 95, GREEN)]);
+    // A stencil lets a shading through as well.
+    let ramp = "/Pattern << /Q << /PatternType 2 /Shading << /ShadingType 2 /ColorSpace /DeviceRGB /Coords [0 0 100 0] /Function << /FunctionType 2 /Domain [0 1] /C0 [1 0 0] /C1 [0 0 1] /N 1 >> >> >> >>";
+    let d = draw("/Pattern cs /Q scn q 100 0 0 100 0 0 cm BI /W 1 /H 2 /IM true /F /AHx ID 0080> EI Q", ramp, &[]);
+    d.near(8, &[(1, 75, RED), (98, 75, BLUE), (50, 25, WHITE)]);
     // A picture that cannot be read leaves a grey box where it would be, and the page goes on.
     let bad = stream("/Type /XObject /Subtype /Image /Width 2 /Height 2 /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /JPXDecode", b"not a picture");
     let d = draw("q 40 0 0 40 10 10 cm /Im Do Q 0 1 0 rg 60 60 10 10 re f", "/XObject << /Im 5 0 R >>", &[bad]);
@@ -164,6 +168,32 @@ fn shadings_and_patterns_fill_shapes() {
     let own = stream("/PatternType 1 /PaintType 1 /TilingType 1 /BBox [0 0 10 10] /XStep 10 /YStep 10 /Resources << /Pattern << /R 6 0 R >> >>", b"/Pattern cs /R scn 0 0 10 10 re f");
     let d = draw("/Under cs 0 0 1 /S scn 0 0 100 40 re f /Pattern cs /R scn 0 60 100 40 re f", "/ColorSpace << /Under [/Pattern /DeviceRGB] >> /Pattern << /S 5 0 R /R 6 0 R >>", &[stencil, own]);
     d.near(0, &[(2, 2, BLUE), (7, 7, WHITE)]);
+}
+
+#[test]
+fn meshes_of_triangles_and_patches_are_shaded() {
+    // Coordinates of 0 to 255 in a byte each, colours in three bytes, flags in one.
+    let mesh = |kind: u8, more: &str, data: &[u8]| {
+        let sh = stream(&format!("/ShadingType {kind} /ColorSpace /DeviceRGB /BitsPerCoordinate 8 /BitsPerComponent 8 {more}"), data);
+        draw("/Sh sh", "/Shading << /Sh 5 0 R >>", &[sh])
+    };
+    const PLAIN: &str = "/BitsPerFlag 8 /Decode [0 255 0 255 0 1 0 1 0 1]";
+    // 8.7.4.5.5: a triangle, and one that goes on from two of its corners.
+    let d = mesh(4, PLAIN, &[0, 0, 0, 255, 0, 0, 0, 100, 0, 0, 255, 0, 0, 0, 100, 0, 0, 255, 1, 100, 100, 0, 255, 0]);
+    d.near(12, &[(1, 1, RED), (97, 1, GREEN), (1, 97, BLUE), (97, 97, GREEN), (50, 50, [0, 128, 128]), (25, 25, [128, 64, 64])]);
+    // 8.7.4.5.6: rows of corners, here with a number to each that a function makes a colour of.
+    let d = mesh(5, "/VerticesPerRow 2 /Decode [0 255 0 255 0 1] /Function << /FunctionType 2 /Domain [0 1] /C0 [1 1 1] /C1 [1 0 0] /N 1 >>", &[0, 0, 0, 50, 0, 0, 0, 50, 255, 50, 50, 255]);
+    d.near(8, &[(25, 1, WHITE), (25, 48, RED), (25, 25, [255, 128, 128]), (75, 25, WHITE)]);
+    // 8.7.4.5.7: a square patch, and one on its right hand side that takes over an edge.
+    let square = [0u8, 0, 0, 0, 20, 0, 40, 0, 60, 20, 60, 40, 60, 60, 60, 60, 40, 60, 20, 60, 0, 40, 0, 20, 0, 255, 0, 0, 255, 0, 0, 0, 0, 255, 0, 0, 255];
+    let on = [2u8, 70, 0, 80, 0, 90, 0, 90, 20, 90, 40, 90, 60, 80, 60, 70, 60, 0, 255, 0, 0, 255, 0];
+    let d = mesh(6, PLAIN, &[&square[..], &on].concat());
+    d.near(16, &[(2, 5, RED), (2, 55, RED), (57, 30, BLUE), (30, 30, [128, 0, 128]), (89, 30, GREEN), (95, 30, WHITE), (30, 70, WHITE)]);
+    // 8.7.4.5.8: with the four points inside written out.
+    let inside = [&square[..25], &[20, 20, 20, 40, 40, 40, 40, 20], &square[25..]].concat();
+    mesh(7, PLAIN, &inside).near(16, &[(2, 5, RED), (57, 30, BLUE), (30, 30, [128, 0, 128])]);
+    // Cut short, there is as much of it as there is.
+    mesh(7, PLAIN, &inside[..20]).near(0, &[(30, 30, WHITE)]);
 }
 
 #[test]

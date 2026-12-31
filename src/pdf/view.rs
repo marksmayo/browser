@@ -289,7 +289,8 @@ impl Closed {
 }
 
 fn open(file: Closed, password: &[u8], fonts: &mut Fonts) -> String {
-    let sorry = |title: &str, more: &str| format!("<!DOCTYPE html><meta charset=utf-8><title>{}</title>{LOOK}<div class=say><h1>{title}</h1>{more}<p>{}</p></div>", esc(&file.name), file.save);
+    let (name, save) = (esc(&file.name), file.save.clone());
+    let sorry = |title: &str, more: &str| format!("<!DOCTYPE html><meta charset=utf-8><title>{name}</title>{LOOK}<div class=say><h1>{title}</h1>{more}<p>{save}</p></div>");
     let doc = match Doc::open_with(file.bytes.clone(), password) {
         Ok(doc) => Rc::new(doc),
         Err(Problem::Locked) => {

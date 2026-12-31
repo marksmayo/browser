@@ -81,13 +81,20 @@ pub fn load(doc: &Doc, dict: &Dict, mut parts: Decoded, spaces: Option<&Dict>, w
         parts = Decoded { data, image: None, unknown: false };
     }
     let named = file.at2(dict, "ColorSpace", "CS");
+    // Pictures that say themselves how many numbers a pixel is, where the file does not say what those are.
+    let by_count = |n: usize| Rc::new([Space::Gray, Space::Rgb, Space::Rgb, Space::Cmyk].into_iter().nth(n - 1).unwrap_or(Space::Rgb));
     let (space, n, bpc, data) = match &parts.image {
         Some((Codec::Dct, _)) => {
             let (data, n, jw, jh) = jpeg(&parts.data)?;
             (w, h) = (jw, jh);
-            let by_count = || Rc::new([Space::Gray, Space::Rgb, Space::Rgb, Space::Cmyk].into_iter().nth(n - 1).unwrap_or(Space::Rgb));
-            let space = Space::load(file, &named, spaces).filter(|s| s.n() == n && !matches!(**s, Space::Pattern(_))).unwrap_or_else(by_count);
+            let space = Space::load(file, &named, spaces).filter(|s| s.n() == n && !matches!(**s, Space::Pattern(_))).unwrap_or_else(|| by_count(n));
             (space, n, 8, data)
+        }
+        Some((Codec::Jpx, _)) => {
+            let p = super::jpx::decode(&parts.data, want)?;
+            (w, h) = (p.w, p.h);
+            let space = Space::load(file, &named, spaces).filter(|s| s.n() == p.n && !matches!(**s, Space::Pattern(_))).unwrap_or_else(|| by_count(p.n));
+            (space, p.n, 8, p.data)
         }
         Some(_) => return None,
         None if stencil => (Rc::new(Space::Gray), 1, 1, parts.data),

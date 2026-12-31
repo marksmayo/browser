@@ -580,11 +580,16 @@ impl<'a> Run<'a> {
         Some(Paint::Tiling(Rc::new(Tiling { stream, matrix: m, coloured }), under))
     }
 
+    /// How many pixels wide and high the surface is.
+    fn size(&self) -> (usize, usize) {
+        self.target.as_ref().map_or((0, 0), |t| (t.w, t.h))
+    }
+
     /// What a paint is on the surface, for the raster to take colours from.
     fn source(&mut self, paint: &Paint) -> Option<Source> {
         match paint {
             Paint::Flat(c) => Some(Source::Color(colour(*c))),
-            Paint::Shading(s, m) => s.source(m),
+            Paint::Shading(s, m) => s.source(m, self.size()),
             Paint::Tiling(t, c) => {
                 let key = (Rc::as_ptr(&t.stream) as usize, c.map(f32::to_bits));
                 if !self.tiles.contains_key(&key) {
@@ -945,11 +950,18 @@ impl<'a> Run<'a> {
         let img = match got {
             Some(Painted::Picture(img)) => img,
             Some(Painted::Stencil(iw, ih, cov)) => {
-                // A stencil lets the colour of the moment through.
-                let c = match &self.s.fill {
-                    Paint::Flat(c) | Paint::Tiling(_, c) => colour(*c),
-                    Paint::Shading(..) => Color { r: 128, g: 128, b: 128, a: 255 },
+                // A stencil lets the colour of the moment through; a pattern, by way of a mask made with it.
+                let paint = self.s.fill.clone();
+                let Paint::Flat(c) = paint else {
+                    let state = State::new(ctm, w, h);
+                    let Some(made) = self.aside(w, h, state, |run| run.picture(Some(Painted::Stencil(iw, ih, cov)), smooth)) else { return };
+                    if let Some(src) = self.source(&paint) {
+                        let cov = made.px.chunks_exact(4).map(|p| p[3]).collect();
+                        self.paint_mask(Mask { x: 0, y: 0, w, h, cov }, &src, self.s.fill_alpha);
+                    }
+                    return;
                 };
+                let c = colour(c);
                 Image::new(iw as u32, ih as u32, cov.iter().flat_map(|a| [c.r, c.g, c.b, *a]).collect())
             }
             None => {
@@ -1000,7 +1012,7 @@ impl<'a> Run<'a> {
         let Some(shading) = self.resource("Shading", name).and_then(|o| Shading::load(file, &file.resolve(&o), spaces.dict())) else { return };
         let c = &self.s.clip;
         let all = Mask { x: c.x0, y: c.y0, w: c.x1 - c.x0, h: c.y1 - c.y0, cov: vec![255; (c.x1 - c.x0) * (c.y1 - c.y0)] };
-        if let Some(src) = shading.source(&self.s.ctm) {
+        if let Some(src) = shading.source(&self.s.ctm, self.size()) {
             self.paint_mask(all, &src, self.s.fill_alpha);
         }
     }

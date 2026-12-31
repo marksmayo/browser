@@ -3,6 +3,7 @@
 use super::color::Space;
 use super::file::File;
 use super::function::Function;
+use super::mesh::Mesh;
 use super::object::{Dict, Obj};
 use super::render::{Run, Tiling};
 use crate::css::Color;
@@ -18,6 +19,8 @@ pub(super) enum Shading {
     Along(Along, Vec<Color>, (bool, bool)),
     /// Any colour at any point (type 1): worked out on a grid, with what leads from the grid to the shading's space.
     Grid(Rc<Image>, Mat),
+    /// Triangles and patches (types 4 to 7).
+    Mesh(Mesh),
 }
 
 /// One function of several outputs, or several of one (8.7.4.5.2).
@@ -50,7 +53,12 @@ impl Shading {
         };
         let space = Space::load(file, d.get("ColorSpace")?, spaces).filter(|s| !matches!(**s, Space::Pattern(_)))?;
         let kind = file.at(d, "ShadingType").int()?;
-        let fs = functions(file, d.get("Function")?)?;
+        // A mesh may have its colours written out, without a function.
+        let fs = match d.get("Function") {
+            Some(f) => functions(file, f)?,
+            None if kind >= 4 => Vec::new(),
+            None => return None,
+        };
         let domain = file.at(d, "Domain").nums();
         match kind {
             2 | 3 => {
@@ -81,13 +89,23 @@ impl Shading {
                 let grid = Mat { a: (x1 - x0) / SIDE as f32, b: 0.0, c: 0.0, d: (y1 - y0) / SIDE as f32, e: x0, f: y0 };
                 Some(Shading::Grid(Rc::new(Image::new(SIDE as u32, SIDE as u32, rgba)), own.then(&grid)))
             }
-            // Meshes of triangles and patches (types 4 to 7) are not drawn.
+            4..=7 => {
+                let data = file.stream_bytes(o.stream()?);
+                if fs.is_empty() {
+                    return Mesh::load(file, d, &data, kind, space.n(), &|c| space.rgb(c), None).map(Shading::Mesh);
+                }
+                let decode = file.at(d, "Decode").nums();
+                let (t0, t1) = (*decode.get(4)?, *decode.get(5)?);
+                let table = (0..=STEPS).map(|i| space.rgb(&eval(&fs, &[t0 + (t1 - t0) * i as f32 / STEPS as f32]))).collect();
+                Mesh::load(file, d, &data, kind, 1, &|c| [c[0], 0.0, 0.0], Some((t0, t1, table))).map(Shading::Mesh)
+            }
             _ => None,
         }
     }
 
-    /// The shading as something to take colours from, given what leads from its space to the surface.
-    pub fn source(&self, m: &Mat) -> Option<Source> {
+    /// The shading as something to take colours from, given what leads from its space to the
+    /// surface, and the size of that.
+    pub fn source(&self, m: &Mat, (w, h): (usize, usize)) -> Option<Source> {
         match self {
             Shading::Along(along, colours, extend) => {
                 let n = colours.len() - 1;
@@ -102,6 +120,7 @@ impl Shading {
                 }
                 Some(Source::Ramp(Ramp { along: along.clone(), stops, spread: Spread::Pad, back: m.inverse()? }))
             }
+            Shading::Mesh(mesh) => mesh.source(m, w, h),
             Shading::Grid(img, own) => Tile::new(img.clone(), m.then(own), (false, false), true).map(Source::Tile),
         }
     }
