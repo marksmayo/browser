@@ -516,6 +516,15 @@ fn allow(mut r: Resource, origin: &str, credentials: bool) -> Result<Resource, S
     Ok(r)
 }
 
+/// A byte of windows-1252, which is what pages mean by "iso-8859-1" too: Latin-1 but for 0x80 to
+/// 0x9F, where it has punctuation and letters instead of controls.
+fn windows_1252(b: u8) -> char {
+    match b {
+        0x80..=0x9F => crate::html::WIN1252[(b - 0x80) as usize],
+        _ => b as char,
+    }
+}
+
 /// Decode bytes to text, honouring a BOM or declared legacy single-byte charset.
 pub fn decode_text(bytes: &[u8], content_type: &str) -> String {
     if bytes.starts_with(&[0xEF, 0xBB, 0xBF]) {
@@ -525,9 +534,7 @@ pub fn decode_text(bytes: &[u8], content_type: &str) -> String {
     let declared_latin = |s: &str| s.contains("iso-8859-1") || s.contains("windows-1252") || s.contains("latin1") || s.contains("us-ascii");
     match std::str::from_utf8(bytes) {
         Ok(s) => s.to_string(),
-        Err(_) if declared_latin(content_type) || declared_latin(&head) || !content_type.contains("utf-8") => {
-            bytes.iter().map(|&b| b as char).collect()
-        }
+        Err(_) if declared_latin(content_type) || declared_latin(&head) || !content_type.contains("utf-8") => bytes.iter().map(|&b| windows_1252(b)).collect(),
         Err(_) => String::from_utf8_lossy(bytes).into_owned(),
     }
 }
