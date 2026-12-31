@@ -72,7 +72,17 @@
   let ver = 0; // bumped on every tree mutation; live collections recompute when it changes
   const def = (o, k, v) => Object.defineProperty(o, k, { value: v, writable: true, configurable: true, enumerable: false });
   // Names of the web's formats have two cases for the letters of ASCII only.
-  const lower = (s) => (/[\u0080-\uffff]/.test(s = String(s)) ? s.replace(/[A-Z]+/g, (m) => m.toLowerCase()) : s.toLowerCase());
+  // Those met before are remembered, as the same few are asked for all the time.
+  const cased = (from, to) => {
+    const known = new Map();
+    return (s) => {
+      s = String(s);
+      let t = known.get(s);
+      if (t === undefined) { t = s.replace(from, to); if (s.length < 40 && known.size < 2000) known.set(s, t); }
+      return t;
+    };
+  };
+  const lower = cased(/[A-Z]+/g, (m) => m.toLowerCase()), upper = cased(/[a-z]+/g, (m) => m.toUpperCase());
   // ---------------------------------------------------------------- mutation hooks
   // MutationObserver and custom elements need to hear about every change. The natives are wrapped
   // once; until something asks to watch, each call costs one boolean test.
@@ -1392,7 +1402,7 @@
     get tagName() {
       let n = N.name(this[ID]);
       if (prefixSeen) { const p = N.prefix(this[ID]); if (p !== null) n = p + ':' + n; }
-      return this._ns === undefined && !inXml(this) ? n.replace(/[a-z]+/g, (c) => c.toUpperCase()) : n;
+      return this._ns === undefined && !inXml(this) ? upper(n) : n;
     }
     get id() { return N.getAttr(this[ID], 'id') || ''; }
     set id(v) { this.setAttribute('id', v); }
