@@ -33,8 +33,8 @@
 [![coverage: 85%](https://img.shields.io/badge/coverage-85%25-yellowgreen)](#results)
 [![install size: 10.4 MB](https://img.shields.io/badge/install%20size-10.4%20MB-informational)](#podium)
 
-[![lines of code: 76,961](https://img.shields.io/badge/lines%20of%20code-76%2C961-informational)](https://github.com/marksmayo/browser)
-[![Rust: 67,317](https://img.shields.io/badge/Rust-67%2C317-dea584?logo=rust&logoColor=white)](https://github.com/marksmayo/browser/search?l=Rust)
+[![lines of code: 77,210](https://img.shields.io/badge/lines%20of%20code-77%2C210-informational)](https://github.com/marksmayo/browser)
+[![Rust: 67,566](https://img.shields.io/badge/Rust-67%2C566-dea584?logo=rust&logoColor=white)](https://github.com/marksmayo/browser/search?l=Rust)
 [![JavaScript: 7,375](https://img.shields.io/badge/JavaScript-7%2C375-f1e05a?logo=javascript&logoColor=white)](https://github.com/marksmayo/browser/search?l=JavaScript)
 [![Python: 1,958](https://img.shields.io/badge/Python-1%2C958-3572a5?logo=python&logoColor=white)](https://github.com/marksmayo/browser/search?l=Python)
 [![YAML: 308](https://img.shields.io/badge/YAML-308-cb171e?logo=yaml&logoColor=white)](https://github.com/marksmayo/browser/search?l=YAML)
