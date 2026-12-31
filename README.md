@@ -37,9 +37,9 @@
 [![ES6: 98.1%](https://img.shields.io/badge/ES6-98.1%25-yellowgreen)](#brio-among-the-javascript-engines)
 [![ES2016+: 100%](https://img.shields.io/badge/ES2016%2B-100%25-brightgreen)](#brio-among-the-javascript-engines)
 
-[![lines of code: 88,239](https://img.shields.io/badge/lines%20of%20code-88%2C239-informational)](https://github.com/marksmayo/browser)
-[![Rust: 76,909](https://img.shields.io/badge/Rust-76%2C909-dea584?logo=rust&logoColor=white)](https://github.com/marksmayo/browser/search?l=Rust)
-[![JavaScript: 8,726](https://img.shields.io/badge/JavaScript-8%2C726-f1e05a?logo=javascript&logoColor=white)](https://github.com/marksmayo/browser/search?l=JavaScript)
+[![lines of code: 92,806](https://img.shields.io/badge/lines%20of%20code-92%2C806-informational)](https://github.com/marksmayo/browser)
+[![Rust: 80,904](https://img.shields.io/badge/Rust-80%2C904-dea584?logo=rust&logoColor=white)](https://github.com/marksmayo/browser/search?l=Rust)
+[![JavaScript: 9,298](https://img.shields.io/badge/JavaScript-9%2C298-f1e05a?logo=javascript&logoColor=white)](https://github.com/marksmayo/browser/search?l=JavaScript)
 [![Python: 2,254](https://img.shields.io/badge/Python-2%2C254-3572a5?logo=python&logoColor=white)](https://github.com/marksmayo/browser/search?l=Python)
 [![YAML: 347](https://img.shields.io/badge/YAML-347-cb171e?logo=yaml&logoColor=white)](https://github.com/marksmayo/browser/search?l=YAML)
 [![CSS: 3](https://img.shields.io/badge/CSS-3-663399?logo=css&logoColor=white)](https://github.com/marksmayo/browser/search?l=CSS)
@@ -66,7 +66,7 @@ repository. It runs on Windows, macOS and Linux as a single small executable.
 | 2 | <img src="docs/logos/edge.png" width="20" alt=""> Edge | 46 | 12 | 7 | 65 |
 | 3 | <img src="docs/logos/safari.png" width="20" alt=""> Safari | 46 | 2 | 0 | 48 |
 | 4 | <img src="docs/logos/opera.png" width="20" alt=""> Opera | 44 | 5 | 2 | 51 |
-| 5 | <img src="docs/logos/ours.png" width="20" alt=""> Swish | 41 | 25 | 2 | 68 |
+| 5 | <img src="docs/logos/ours.png" width="20" alt=""> Swish | 41 | 26 | 2 | 69 |
 | 6 | <img src="docs/logos/firefox.png" width="20" alt=""> Firefox | 41 | 15 | 28 | 84 |
 
 Placings count the medals of every event on this page, ordered by golds, then silvers, then bronzes. Where they come from (🥇 / 🥈 / 🥉):
@@ -78,8 +78,8 @@ Placings count the medals of every event on this page, ordered by golds, then si
 | Footprint | 0 / 2 / 1 | 0 / 0 / 1 | 0 / 0 / 0 | 0 / 0 / 1 | 4 / 0 / 0 | 0 / 2 / 1 |
 | Popular sites | 1 / 0 / 0 | 0 / 0 / 1 | 2 / 0 / 0 | 0 / 0 / 0 | 0 / 0 / 2 | 0 / 3 / 0 |
 | Conformance | 12 / 3 / 1 | 6 / 9 / 1 | 5 / 1 / 0 | 5 / 3 / 0 | 2 / 0 / 0 | 4 / 1 / 7 |
-| Features | 40 / 2 / 0 | 40 / 2 / 0 | 39 / 1 / 0 | 39 / 2 / 0 | 6 / 25 / 0 | 37 / 5 / 0 |
-| **All events** | **53 / 31 / 6** | **46 / 12 / 7** | **46 / 2 / 0** | **44 / 5 / 2** | **41 / 25 / 2** | **41 / 15 / 28** |
+| Features | 40 / 2 / 0 | 40 / 2 / 0 | 39 / 1 / 0 | 39 / 2 / 0 | 6 / 26 / 0 | 37 / 5 / 0 |
+| **All events** | **53 / 31 / 6** | **46 / 12 / 7** | **46 / 2 / 0** | **44 / 5 / 2** | **41 / 26 / 2** | **41 / 15 / 28** |
 
 ### Measured events
 
@@ -223,7 +223,7 @@ The 33 features that Swish and at least one other browser have in full are not e
 | JavaScript JIT compiler |  | 🥇 | 🥇 | 🥇 | 🥇 | 🥇 | Swish runs JavaScript in an interpreter, Brio |
 | DOM and Web APIs | 🥈 | 🥇 | 🥇 | 🥇 | 🥇 | 🥇 | Swish: core DOM, events, ranges, timers, fetch, storage, History, observers (mutation, resize, intersection, performance), custom elements; no canvas, workers, IndexedDB or media APIs |
 | WebAssembly |  | 🥇 | 🥇 | 🥇 | 🥇 | 🥇 |  |
-| Web Workers and Service Workers | 🥈 | 🥇 | 🥇 | 🥇 | 🥇 | 🥇 | Swish: dedicated workers with ports, nested workers and modules; no shared or service workers |
+| Web Workers and Service Workers | 🥈 | 🥇 | 🥇 | 🥇 | 🥇 | 🥇 | Swish: dedicated workers with ports, nested workers and modules; service workers with the Cache API; no shared workers, and service workers cannot stream their answers |
 | **Browser** | | | | | | | |
 | Extensions (WebExtensions) | 🥈 | 🥇 | 🥇 | 🥇 | 🥇 | 🥇 | Swish: content scripts, injected styles, storage and i18n; no background scripts, toolbar buttons or request blocking yet |
 | Installs both Chrome (.crx) and Firefox (.xpi) extension packages | 🥈 | 🥈 | 🥈 | 🥈 | 🥈 | 🥈 | Chrome, Edge and Opera take Chrome packages, Firefox takes its own and Safari its own converted form; Swish unpacks both but runs only the parts listed above |
@@ -234,7 +234,7 @@ The 33 features that Swish and at least one other browser have in full are not e
 | Accessibility tree and screen-reader support |  | 🥇 | 🥇 | 🥇 | 🥇 | 🥇 |  |
 | Process sandboxing and site isolation |  | 🥇 | 🥇 | 🥇 | 🥇 | 🥇 |  |
 | Password manager and sync across devices |  | 🥇 | 🥇 | 🥇 | 🥇 | 🥇 |  |
-| Installable web apps (PWA) |  | 🥇 | 🥈 | 🥇 | 🥇 |  | Firefox: limited on desktop; Opera: not on desktop |
+| Installable web apps (PWA) | 🥈 | 🥇 | 🥈 | 🥇 | 🥇 |  | Swish: installs from a manifest, with a window of its own, offline by its service worker, and a shortcut in the system's menu (tried on Windows only); no push, badges or notifications; Firefox: limited on desktop; Opera: not on desktop |
 | Menus, context menu and page zoom | 🥈 | 🥇 | 🥇 | 🥇 | 🥇 | 🥇 | Swish: a menu bar worked by mouse or keyboard, a menu for the place under the other mouse button, zoom that lays the page out anew; no submenus, pages are not told of contextmenu, nothing for images or saving |
 | **Graphics and media** | | | | | | | |
 | JPEG, GIF, WebP, AVIF images | 🥈 | 🥇 | 🥇 | 🥇 | 🥇 | 🥇 | Swish: JPEG, WebP and GIF, moving ones too; no AVIF, and no moving WebP or PNG |
