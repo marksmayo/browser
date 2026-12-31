@@ -37,9 +37,9 @@
 [![ES6: 98.1%](https://img.shields.io/badge/ES6-98.1%25-yellowgreen)](#brio-among-the-javascript-engines)
 [![ES2016+: 100%](https://img.shields.io/badge/ES2016%2B-100%25-brightgreen)](#brio-among-the-javascript-engines)
 
-[![lines of code: 83,922](https://img.shields.io/badge/lines%20of%20code-83%2C922-informational)](https://github.com/marksmayo/browser)
-[![Rust: 73,448](https://img.shields.io/badge/Rust-73%2C448-dea584?logo=rust&logoColor=white)](https://github.com/marksmayo/browser/search?l=Rust)
-[![JavaScript: 7,902](https://img.shields.io/badge/JavaScript-7%2C902-f1e05a?logo=javascript&logoColor=white)](https://github.com/marksmayo/browser/search?l=JavaScript)
+[![lines of code: 84,493](https://img.shields.io/badge/lines%20of%20code-84%2C493-informational)](https://github.com/marksmayo/browser)
+[![Rust: 73,486](https://img.shields.io/badge/Rust-73%2C486-dea584?logo=rust&logoColor=white)](https://github.com/marksmayo/browser/search?l=Rust)
+[![JavaScript: 8,435](https://img.shields.io/badge/JavaScript-8%2C435-f1e05a?logo=javascript&logoColor=white)](https://github.com/marksmayo/browser/search?l=JavaScript)
 [![Python: 2,224](https://img.shields.io/badge/Python-2%2C224-3572a5?logo=python&logoColor=white)](https://github.com/marksmayo/browser/search?l=Python)
 [![YAML: 345](https://img.shields.io/badge/YAML-345-cb171e?logo=yaml&logoColor=white)](https://github.com/marksmayo/browser/search?l=YAML)
 [![CSS: 3](https://img.shields.io/badge/CSS-3-663399?logo=css&logoColor=white)](https://github.com/marksmayo/browser/search?l=CSS)
