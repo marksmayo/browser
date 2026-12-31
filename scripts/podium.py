@@ -13,7 +13,9 @@ feature and silver for having it partly. A feature that we and at least one
 other browser have in full is not an event: it earns nobody a medal, and is
 counted but left out of the table.
 
-The section between the podium markers in README.md is replaced.
+The section between the podium markers in README.md is replaced, and so is
+that between the stands markers: a ranking table for every test and benchmark,
+one row a browser, from the same events and by the same rules of placing.
 """
 import json
 import re
@@ -130,7 +132,7 @@ def measured_events():
         def size(bench, b):
             info = bench["browsers"].get(b)
             return info["install_bytes"] / 1048576 if info else None
-        events.append({"group": "Footprint", "event": "Install size", "values": mean_over_os(size), "fmt": "{:.1f} MB", "higher": False})
+        events.append({"group": "Footprint", "event": "Install size", "values": mean_over_os(size), "fmt": "{:.1f} MB", "higher": False, "column": "Install size"})
 
         # Measured while showing the largest page, where each browser is working hardest.
         def big(field, scale):
@@ -139,9 +141,9 @@ def measured_events():
                 return r[field] / scale if r and r["ok"] and field in r else None
             return get
         if any("procs" in r for b in benches for r in b["pages"].get("big", {}).values()):
-            events.append({"group": "Footprint", "event": "Processes started to show one page", "values": mean_over_os(big("procs", 1)), "fmt": "{:.0f}", "higher": False})
-            events.append({"group": "Footprint", "event": "CPU time to show the 55,000-node document", "values": mean_over_os(big("cpu_ms", 1)), "fmt": "{:.0f} ms", "higher": False})
-            events.append({"group": "Footprint", "event": "Disk written by a first run (new profile)", "values": mean_over_os(big("disk", 1048576), zero_ok=True), "fmt": "{:.1f} MB", "higher": False})
+            events.append({"group": "Footprint", "event": "Processes started to show one page", "values": mean_over_os(big("procs", 1)), "fmt": "{:.0f}", "higher": False, "column": "Processes"})
+            events.append({"group": "Footprint", "event": "CPU time to show the 55,000-node document", "values": mean_over_os(big("cpu_ms", 1)), "fmt": "{:.0f} ms", "higher": False, "column": "CPU time"})
+            events.append({"group": "Footprint", "event": "Disk written by a first run (new profile)", "values": mean_over_os(big("disk", 1048576), zero_ok=True), "fmt": "{:.1f} MB", "higher": False, "column": "Written"})
 
     for e in events[before:]:
         e["unmeasured"] = ("safari",) if e["event"] == "Install size" else ("safari", "opera")
@@ -158,13 +160,13 @@ def measured_events():
                 run = run + 1 if ok else 0
                 best = max(best, run)
             return best
-        events.append({"group": "Popular sites", "event": f"Sites loaded without an error (of the {n} most popular)", "values": {b: sum(g) if g else None for b, g in good.items()}, "fmt": "{:.0f}", "higher": True})
-        events.append({"group": "Popular sites", "event": "Most sites in a row without an error", "values": {b: longest(g) if g else None for b, g in good.items()}, "fmt": "{:.0f}", "higher": True})
+        events.append({"group": "Popular sites", "event": f"Sites loaded without an error (of the {n} most popular)", "values": {b: sum(g) if g else None for b, g in good.items()}, "fmt": "{:.0f}", "higher": True, "column": "Sites"})
+        events.append({"group": "Popular sites", "event": "Most sites in a row without an error", "values": {b: longest(g) if g else None for b, g in good.items()}, "fmt": "{:.0f}", "higher": True, "column": "Sites in a row"})
         # Compared over the sites that every browser loaded, so that failing fast gains nothing.
         both = [i for i in range(n) if all(g[i] for g in good.values() if g)]
         if both:
             middle = {b: statistics.median(t[i]["ms"] for i in both) / 1000 if t else None for b, t in tours.items()}
-            events.append({"group": "Popular sites", "event": f"Median time to load a site ({len(both)} that all of them loaded)", "values": middle, "fmt": "{:.1f} s", "higher": False, "apart": apart})
+            events.append({"group": "Popular sites", "event": f"Median time to load a site ({len(both)} that all of them loaded)", "values": middle, "fmt": "{:.1f} s", "higher": False, "apart": apart, "column": "Median time"})
 
     conf = load_conformance()
     passed = []
@@ -174,7 +176,7 @@ def measured_events():
             if row:
                 # A score of zero means the test could not run: no placing.
                 vals = {b: (row.get(b) or None) for b in BROWSERS}
-                events.append({"group": "Conformance", "event": f"{label} score (out of {out_of})", "values": vals, "fmt": "{:.0f}", "higher": True, "unplaced": "0"})
+                events.append({"group": "Conformance", "event": f"{label} score (out of {out_of})", "values": vals, "fmt": "{:.0f}", "higher": True, "unplaced": "0", "test": test})
         # Public suites and Web Platform Test subsets; a browser that produced no result is not placed.
         for test, label, fmt in (
             ("css3test", "CSS3 Test (percent of CSS features recognised)", "{:.0f}%"),
@@ -195,7 +197,7 @@ def measured_events():
             row = conf.get(test)
             if row and any(row.get(b) for b in BROWSERS):
                 vals = {b: (row.get(b) or None) for b in BROWSERS}
-                events.append({"group": "Conformance", "event": label, "values": vals, "fmt": fmt, "higher": not fmt.endswith(" ms"), "apart": row["apart"] if test in TIMED else ()})
+                events.append({"group": "Conformance", "event": label, "values": vals, "fmt": fmt, "higher": not fmt.endswith(" ms"), "apart": row["apart"] if test in TIMED else (), "test": test})
         for test, label in (("acid1", "Acid1"), ("acid2", "Acid2")):
             row = conf.get(test)
             if row:
@@ -212,44 +214,121 @@ TESTS = {"acid1": "Acid1", "acid2": "Acid2", "acid3": "Acid3", "html5test": "HTM
          "wpt-css": "Web Platform Tests: CSS", "wpt-csp": "Web Platform Tests: CSP", "wpt-idb": "Web Platform Tests: IndexedDB"}
 
 
-def where_it_stands():
-    """The table of goals and how far we are, from the last results."""
-    conf = load_conformance()
+# What the figure of each test is, for the head of its column in a table of its own.
+COLUMN = {"acid3": "Score (of 100)", "html5test": "Score (of 555)", "css3test": "CSS features recognised", "wpt-dom": "Subtests passed",
+          "wpt-webrtc": "Subtests passed", "wpt-css": "Subtests passed", "wpt-csp": "Subtests passed", "wpt-idb": "Subtests passed",
+          "browseraudit": "Security tests passed", "badssl": "Servers treated as they should be", "octane": "Score", "speedometer": "Runs per minute",
+          "jetstream": "Score", "motionmark": "Score", "kraken": "Time", "ares6": "Time"}
+# Said under the tables in which a result has the mark.
+DAGGER = "\u2020 Run on a Mac, which is another machine than the rest ran on: shown, but not ranked."
+
+
+def ranking(title, columns, e, more=None):
+    """A table of the browsers in the order of their places in one event, ours in bold; `more` gives each browser its further cells.
+
+    Places are those of rank(): ties share one. A result from another machine comes after the ranked ones with its mark,
+    and a browser without a result comes last; neither has a place."""
+    apart = e.get("apart", ())
+    values = e["values"]
+    places = rank({b: v for b, v in values.items() if b not in apart}, e["higher"])
+
+    def order(b):
+        if b in places:
+            return (0, places[b])
+        return (1, 0) if b in apart and values[b] is not None else (2, 0)
+    out = [f"**{title}**", "", "| Place | Browser | " + " | ".join(columns) + " |", "|---:|---|" + "---:|" * len(columns)]
+    for b in sorted(BROWSERS, key=order):
+        if b in places:
+            place, value = str(places[b]), e["fmt"].format(values[b])
+        elif b in apart and values[b] is not None:
+            place, value = "\u2013", e["fmt"].format(values[b]) + "\u2020"
+        else:
+            place, value = "\u2013", "not measured" if b in e.get("unmeasured", ()) else e.get("unplaced", "no result")
+        cells = [place, LOGO[b], value] + (more(b) if more else [])
+        if b == "ours":
+            cells = [f"**{place}**", LOGO[b].replace(NAME[b], f"**{NAME[b]}**")] + [f"**{c}**" if c else c for c in cells[2:]]
+        out.append("| " + " | ".join(cells) + " |")
+    return out + [""]
+
+
+def marked(lines):
+    """Is there a result from another machine among these lines?"""
+    return any("\u2020 |" in line or "\u2020** |" in line for line in lines)
+
+
+def folded(summary, tables):
+    """Tables that are shown when asked for."""
+    lines = [line for t in tables for line in t]
+    if not lines:
+        return []
+    return [f"<details><summary>{summary} ({len(tables)} tables)</summary>", "", *lines, *([DAGGER, ""] if marked(lines) else []), "</details>", ""]
+
+
+def where_it_stands(events, visual):
+    """A ranking table for every test and benchmark, from the same events as the medals."""
     benches = [b for b in (load(p) for p in sorted((ROOT / "results").glob("bench-*.json"))) if b]
-    out = ["| Goal | Today |", "|---|---|"]
-    others = [b for b in BROWSERS if b != "ours"]
+    systems = ", ".join(sorted({b["os"].split()[0].replace("Darwin", "macOS") for b in benches}))
+    by_test = {e["test"]: e for e in events if "test" in e}
+    out = []
 
-    def against(row, fmt):
-        return ", ".join(f"{NAME[b]} {fmt.format(row[b])}" for b in others if row.get(b) is not None)
-    for test, name in (("acid1", "Acid1"), ("acid2", "Acid2")):
-        row = conf.get(test, {})
-        if row.get("ours") is not None:
-            out.append(f"| {name} | {'Passes' if row['ours'] >= 95 else 'Fails'}: {row['ours']:.2f}% of pixels as in Chrome's picture ({against({b: v for b, v in row.items() if b != 'chrome'}, '{:.2f}%')}); between engines, font anti-aliasing accounts for the last few |")
-    for test, name, most in (("acid3", "Acid3", 100), ("html5test", "HTML5test", 555)):
-        row = conf.get(test, {})
-        if row.get("ours") is not None:
-            out.append(f"| {name} | {row['ours']}/{most} ({against(row, '{}')}) |")
+    def table(test):
+        e = by_test.get(test)
+        return ranking(TESTS[test], [COLUMN[test]], e) if e else []
 
-    def span(field, scale, fmt):
-        """Ours and theirs over all pages and systems, from the least to the most."""
-        v = {True: [], False: []}
+    # The pictures, then the scores.
+    out += ["### Conformance", ""]
+    for label, ok, row in visual:
+        e = {"values": {b: row.get(b) for b in BROWSERS}, "fmt": "{:.2f}%", "higher": True}
+        out += ranking(label, ["Pixels as in Chrome's picture", "Passes"], e, lambda b, ok=ok, row=row: ["" if row.get(b) is None else "yes" if ok[b] else "no"])
+    if visual:
+        out += ["Each browser's picture of the page is laid over Chrome's, which is why Chrome has all of its pixels. 95% and over passes: "
+                "between engines, font anti-aliasing accounts for the last few.", ""]
+    out += table("acid3") + table("html5test")
+    known = ("css3test", "wpt-dom", "wpt-css", "wpt-csp", "wpt-idb", "wpt-webrtc", "browseraudit", "badssl")
+    out += folded("The other conformance suites: CSS3 Test, Web Platform Tests, BrowserAudit, badssl.com",
+                  [t for t in (table(test) for test in known) if t])
+    timed = [t for t in (table(test) for test in TIMED) if t]
+    if timed:
+        out += ["### Benchmark suites", ""]
+        out += [line for t in timed for line in t]
+        if marked(out):
+            out += [DAGGER, ""]
+
+    def spread(field, scale):
+        """What each browser has in a field, over all pages and systems."""
+        v = {b: [] for b in BROWSERS}
         for bench in benches:
             for page in bench["pages"].values():
                 for b, r in page.items():
-                    if r and r.get("ok") and r.get(field):
-                        v[b == "ours"].append(r[field] / scale)
-        return [f"{fmt.format(min(x))} to {fmt.format(max(x))}" for x in (v[True], v[False])] if v[True] and v[False] else None
-    if (s := span("median_ms", 1, "{:.0f}")):
-        out.append(f"| Speed | {s[0]} ms from launch to pixels on the benchmark pages, against {s[1]} ms for the others |")
-    if (s := span("uss", 1048576, "{:.0f}")):
-        out.append(f"| Memory | {s[0]} MB, against {s[1]} MB for the others (memory unique to the process tree) |")
-    sizes = {True: [], False: []}
-    for bench in benches:
-        for b, info in bench["browsers"].items():
-            if info and info.get("install_bytes"):
-                sizes[b == "ours"].append(info["install_bytes"] / 1048576)
-    if sizes[True] and sizes[False]:
-        out.append(f"| Install size | {min(sizes[True]):.0f} to {max(sizes[True]):.0f} MB, against {min(sizes[False]):.0f} to {max(sizes[False]):.0f} MB |")
+                    if b in v and r and r.get("ok") and r.get(field):
+                        v[b].append(r[field] / scale)
+        return v
+
+    def ends(v, fmt):
+        return lambda b: [fmt.format(min(v[b])), fmt.format(max(v[b]))] if v[b] else ["", ""]
+
+    def middle(v, fmt):
+        return {"values": {b: statistics.median(x) if x else None for b, x in v.items()}, "fmt": fmt, "higher": False, "unmeasured": ("safari", "opera")}
+    pages = len({p for bench in benches for p in bench["pages"]})
+    speed, memory = spread("median_ms", 1), spread("uss", 1048576)
+    if speed["ours"] or memory["ours"]:
+        out += ["### Speed, memory and size", ""]
+    if speed["ours"]:
+        out += ranking("Speed", ["Median", "Fastest", "Slowest"], middle(speed, "{:.0f} ms"), ends(speed, "{:.0f} ms"))
+        out += [f"The time from launching the browser to the pixels of a page, over the {pages} benchmark pages on each system ({systems}): "
+                "the median of them, and the fastest and the slowest. Each page has its own row in the measured events above.", ""]
+    if memory["ours"]:
+        out += ranking("Memory", ["Median", "Least", "Most"], middle(memory, "{:.0f} MB"), ends(memory, "{:.0f} MB"))
+        out += ["The most memory unique to the process tree while showing each of the same pages.", ""]
+    size = next((e for e in events if e["event"] == "Install size"), None)
+    if size:
+        sizes = {b: [bench["browsers"][b]["install_bytes"] / 1048576 for bench in benches if (bench["browsers"].get(b) or {}).get("install_bytes")] for b in BROWSERS}
+        out += ranking("Install size", ["Mean", "Smallest", "Largest"], size, ends(sizes, "{:.0f} MB"))
+        out += [f"Over the systems ({systems}). Safari's engine is part of macOS, so its size cannot be told apart.", ""]
+    rest = [ranking(e["event"], [e["column"]], e) for e in events if "column" in e and e is not size]
+    out += folded("Footprint of one page, and the most popular sites", rest)
+    while out and not out[-1]:
+        out.pop()
     return out
 
 
@@ -449,7 +528,7 @@ def main():
         sys.exit("README.md has no podium markers")
     a, b = "<!-- stands:start -->\n", "<!-- stands:end -->"
     if a in text and b in text:
-        text = text[: text.index(a) + len(a)] + "\n".join(where_it_stands()) + "\n" + text[text.index(b):]
+        text = text[: text.index(a) + len(a)] + "\n".join(where_it_stands(events, visual)) + "\n" + text[text.index(b):]
     readme.write_text(text, encoding="utf-8", newline="\n")
     print("podium:", ", ".join(f"{NAME[b]} {tally[b]}" for b in standing))
 
