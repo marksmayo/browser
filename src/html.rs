@@ -180,9 +180,12 @@ impl<'a> Parser<'a> {
                 } else if self.s[body_start..].starts_with(b"->") {
                     ("", body_start + 2)
                 } else {
-                    match find(self.s, body_start, b"-->") {
-                        Some(e) => (&self.src[body_start..e], e + 3),
-                        None => (&self.src[body_start..], n),
+                    // "--!>" ends a comment as "-->" does.
+                    match (find(self.s, body_start, b"-->"), find(self.s, body_start, b"--!>")) {
+                        (Some(e), Some(bang)) if bang < e => (&self.src[body_start..bang], bang + 4),
+                        (Some(e), _) => (&self.src[body_start..e], e + 3),
+                        (None, Some(bang)) => (&self.src[body_start..bang], bang + 4),
+                        (None, None) => (&self.src[body_start..], n),
                     }
                 };
                 self.comment(text);
