@@ -2555,3 +2555,378 @@ impl Engine {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const DOC: &str = "<!DOCTYPE html><html id=h><body id=body><div id=a class='x y' title='Hello World' lang=en data-k='a-b'><p id=p1 class=x>one</p><p id=p2>two <span id=s1 class=y>s</span><em id=e1></em></p><span id=s2></span><p id=p3 class='x z'></p></div>\
+        <ul id=u><li id=l1></li><li id=l2 class=x></li><li id=l3></li><li id=l4></li><li id=l5></li></ul><input id=i1 type=checkbox checked><input id=i2 disabled><input id=i3 required value=''><a id=k1 href='https://example.com/x.pdf'></a><a id=k2></a></body></html>";
+
+    fn styles(css: &str, html: &str) -> (Dom, StyleTree) {
+        let dom = crate::html::parse(html);
+        let sheet = Rc::new(crate::css::parse_stylesheet(css));
+        let tree = compute(&dom, &[sheet], 800.0, 600.0);
+        (dom, tree)
+    }
+
+    /// The ids of the elements of the sample document that a selector picks, in document order.
+    fn picks(sel: &str) -> String {
+        let (dom, tree) = styles(&format!("{sel} {{ background-color: #010203 }}"), DOC);
+        let hit = |n: NodeId| tree.styles.get(n).cloned().flatten().is_some_and(|s| (s.background_color.r, s.background_color.g, s.background_color.b) == (1, 2, 3));
+        dom.descendants(Dom::ROOT).into_iter().filter(|&n| hit(n)).filter_map(|n| dom.element(n).and_then(|e| e.id.clone())).collect::<Vec<_>>().join(" ")
+    }
+
+    /// The style of the element with the id `t`.
+    fn of(css: &str, html: &str) -> Rc<Style> {
+        let (dom, tree) = styles(css, &format!("<!DOCTYPE html>{html}"));
+        let n = dom.descendants(Dom::ROOT).into_iter().find(|&n| dom.element(n).is_some_and(|e| e.id.as_deref() == Some("t"))).expect("no element t");
+        tree.styles[n].clone().expect("t has no style")
+    }
+
+    /// Which of the numbered rules won: the red of the background of `t`.
+    fn won(css: &str, html: &str) -> u8 {
+        of(&css.replace("{1}", "{background-color:#010000}").replace("{2}", "{background-color:#020000}").replace("{3}", "{background-color:#030000}").replace("{1!}", "{background-color:#010000 !important}").replace("{2!}", "{background-color:#020000 !important}"), html).background_color.r
+    }
+
+    const ALL: &str = "h body a p1 p2 s1 e1 s2 p3 u l1 l2 l3 l4 l5 i1 i2 i3 k1 k2";
+
+    #[test]
+    fn simple_selectors_pick_by_name_class_and_id() {
+        assert_eq!(picks("*"), ALL);
+        assert_eq!((picks("p"), picks("P"), picks("em"), picks("section")), ("p1 p2 p3".into(), "p1 p2 p3".into(), "e1".into(), String::new()));
+        assert_eq!((picks(".x"), picks(".x.y"), picks(".y.x"), picks(".X"), picks("p.x"), picks(".z.x")), ("a p1 p3 l2".into(), "a".into(), "a".into(), String::new(), "p1 p3".into(), "p3".into()));
+        assert_eq!((picks("#p2"), picks("p#p2"), picks("span#p2"), picks("#P2"), picks("#p2.x"), picks("*#p2")), ("p2".into(), "p2".into(), String::new(), String::new(), String::new(), "p2".into()));
+        // Several selectors: any of them.
+        assert_eq!((picks("em, #u, .z"), picks("p,em"), picks(" p , em ")), ("e1 p3 u".into(), "p1 p2 e1 p3".into(), "p1 p2 e1 p3".into()));
+        // Escapes stand for the characters they name.
+        assert_eq!((picks("#\\70 1"), picks(".\\78"), picks("#p\\31")), ("p1".into(), "a p1 p3 l2".into(), "p1".into()));
+        // A list with a mistake in it picks nothing at all, unless it is a forgiving one.
+        assert_eq!((picks("p, :no-such-thing"), picks("p, "), picks("p >"), picks("p..x"), picks("> p"), picks("p, 5")), Default::default());
+        assert_eq!((picks(":is(p, :no-such-thing)"), picks(":where(em, 5)")), ("p1 p2 p3".into(), "e1".into()));
+        // What picks a part of an element does not pick the element.
+        assert_eq!((picks("p::before"), picks("p::first-line")), Default::default());
+    }
+
+    #[test]
+    fn combinators_relate_elements() {
+        assert_eq!((picks("div p"), picks("div span"), picks("div > span"), picks("body span"), picks("body > span")), ("p1 p2 p3".into(), "s1 s2".into(), "s2".into(), "s1 s2".into(), String::new()));
+        assert_eq!((picks("p + span"), picks("p + p"), picks("p ~ p"), picks("#p1 ~ *"), picks("#p3 ~ *"), picks("span ~ p")), ("s2".into(), "p2".into(), "p2 p3".into(), "p2 s2 p3".into(), String::new(), "p3".into()));
+        assert_eq!((picks("div > p > span"), picks("body > div > p em"), picks("ul li + li + li"), picks("html > body > ul > li ~ .x ~ li"), picks("div>p+p>em"), picks("div   >   p")), ("s1".into(), "e1".into(), "l3 l4 l5".into(), "l3 l4 l5".into(), "e1".into(), "p1 p2 p3".into()));
+        // The one picked is the last in the chain, whatever the rest need to look at.
+        assert_eq!((picks(".x p"), picks(".x .x"), picks(".y .y"), picks("* * * * *"), picks("p *")), ("p1 p2 p3".into(), "p1 p3".into(), "s1".into(), "s1 e1".into(), "s1 e1".into()));
+    }
+
+    #[test]
+    fn attribute_selectors_compare_values() {
+        let a = String::from("a");
+        assert_eq!((picks("[title]"), picks("[TITLE]"), picks("[title='Hello World']"), picks("[title=\"Hello World\"]"), picks("div[title]"), picks("p[title]")), (a.clone(), a.clone(), a.clone(), a.clone(), a.clone(), String::new()));
+        // One word of a list, a beginning, an end, a part.
+        assert_eq!((picks("[title~=World]"), picks("[title~=Hello]"), picks("[title~='Hello World']"), picks("[title~=Wor]"), picks("[class~=y]")), (a.clone(), a.clone(), String::new(), String::new(), "a s1".into()));
+        assert_eq!((picks("[title^=Hell]"), picks("[title$=rld]"), picks("[title*='o W']"), picks("[title^=World]"), picks("[title$=Hello]"), picks("[title*=xyz]")), (a.clone(), a.clone(), a.clone(), String::new(), String::new(), String::new()));
+        // The empty text is the beginning, end and part of nothing.
+        assert_eq!((picks("[title^='']"), picks("[title$='']"), picks("[title*='']"), picks("[title~='']")), Default::default());
+        // The whole value, or the value up to a hyphen.
+        assert_eq!((picks("[lang|=en]"), picks("[data-k|=a]"), picks("[data-k|=b]"), picks("[data-k|='a-b']"), picks("[data-k|='a-']")), (a.clone(), a.clone(), String::new(), a.clone(), String::new()));
+        // Values are compared exactly unless told not to mind the case.
+        assert_eq!((picks("[title='hello world']"), picks("[title='Hello World' s]"), picks("[title='Hello World' x]")), (String::new(), a.clone(), String::new()));
+        assert_eq!((picks("[class='x y']"), picks("[class=x]"), picks("a[href$='.pdf']"), picks("a[href]"), picks("a:not([href])"), picks("[value]"), picks("[value='']"), picks("[disabled]")), (a.clone(), "p1 l2".into(), "k1".into(), "k1".into(), "k2".into(), "i3".into(), "i3".into(), "i2".into()));
+        assert_eq!((picks("[title=Hello World]"), picks("[=x]"), picks("[title=]"), picks("[1a]")), Default::default());
+    }
+
+    #[test]
+    fn positions_among_siblings() {
+        assert_eq!((picks("li:first-child"), picks("li:last-child"), picks("li:only-child"), picks("span:first-child"), picks("em:last-child"), picks("p:last-child")), ("l1".into(), "l5".into(), String::new(), "s1".into(), "e1".into(), "p3".into()));
+        assert_eq!((picks("p:first-of-type"), picks("p:last-of-type"), picks("span:only-of-type"), picks("em:only-of-type"), picks("p:only-of-type"), picks("div :first-of-type")), ("p1".into(), "p3".into(), "s1 s2".into(), "e1".into(), String::new(), "p1 s1 e1 s2".into()));
+        assert_eq!((picks("p:nth-child(2)"), picks("p:nth-child(3)"), picks("p:nth-child(4)"), picks("p:nth-of-type(3)"), picks("p:nth-last-of-type(1)"), picks("span:nth-last-child(2)")), ("p2".into(), String::new(), "p3".into(), "p3".into(), "p3".into(), "s1 s2".into()));
+        let li = |n: &str| picks(&format!("li:nth-child({n})"));
+        assert_eq!((li("odd"), li("even"), li("2n+1"), li("2n"), li("ODD"), li("2N+1")), ("l1 l3 l5".into(), "l2 l4".into(), "l1 l3 l5".into(), "l2 l4".into(), "l1 l3 l5".into(), "l1 l3 l5".into()));
+        assert_eq!((li("-n+2"), li("n+4"), li("3n"), li("3n-1"), li("+3"), li("n"), li("-n"), li("0"), li("0n+2"), li("-2n+5")), ("l1 l2".into(), "l4 l5".into(), "l3".into(), "l2 l5".into(), "l3".into(), "l1 l2 l3 l4 l5".into(), String::new(), String::new(), "l2".into(), "l1 l3 l5".into()));
+        assert_eq!((li(" 2n + 1 "), li("2n- 1"), li("+n+4"), li("n + 4")), ("l1 l3 l5".into(), "l1 l3 l5".into(), "l4 l5".into(), "l4 l5".into()));
+        // Not numbers of this kind: the whole rule is dropped.
+        assert_eq!((li("n+"), li("1.5"), li("")), Default::default());
+        assert_eq!((picks("li:nth-last-child(2)"), picks("li:nth-last-child(-n+2)"), picks("li:nth-last-child(odd)")), ("l4".into(), "l4 l5".into(), "l1 l3 l5".into()));
+        assert_eq!((picks(":root"), picks("div:root"), picks(":root > body"), picks(":empty"), picks("p:empty"), picks("ul:empty")), ("h".into(), String::new(), "body".into(), "e1 s2 p3 l1 l2 l3 l4 l5 i1 i2 i3 k1 k2".into(), "p3".into(), String::new()));
+    }
+
+    #[test]
+    fn selectors_inside_selectors() {
+        assert_eq!((picks("p:not(.x)"), picks("p:not(.x, #p2)"), picks("p:not(:first-child):not(:last-child)"), picks(":not(p, span, li, input, a, em, head)"), picks("p:not(*)"), picks(":not(:not(em))")), ("p2".into(), String::new(), "p2".into(), "h body a u".into(), String::new(), "e1".into()));
+        assert_eq!((picks(":is(p, span).x"), picks(":is(ul, div) > :is(.x, .y)"), picks(":where(.x)"), picks(":is(div p, ul li):first-child"), picks(":is()"), picks("p:is(.x):is(.z)")), ("p1 p3".into(), "p1 p3 l2".into(), "a p1 p3 l2".into(), "p1 l1".into(), String::new(), "p3".into()));
+        // :has looks down and forward from the element.
+        assert_eq!((picks("div:has(> span)"), picks("p:has(em)"), picks("p:has(> em)"), picks("div:has(em)"), picks("div:has(> em)"), picks("p:has(+ span)"), picks("p:has(~ span)"), picks("li:has(+ .x)"), picks(":has(> .z)")), ("a".into(), "p2".into(), "p2".into(), "a".into(), String::new(), "p2".into(), "p1 p2".into(), "l1".into(), "a".into()));
+        assert_eq!((picks("ul:not(:has(p))"), picks("div:has(.y, .nothing)"), picks("p:has(span):has(em)"), picks("p:has(span + em)"), picks("p:has(em + span)"), picks("body:has(#p1):has(#l5) em")), ("u".into(), "a".into(), "p2".into(), "p2".into(), String::new(), "e1".into()));
+        assert_eq!((picks(":checked"), picks(":disabled"), picks("input:enabled"), picks(":required"), picks("input:optional"), picks(":any-link"), picks("a:not(:any-link)")), ("i1".into(), "i2".into(), "i1 i3".into(), "i3".into(), "i1 i2".into(), "k1".into(), "k2".into()));
+        assert_eq!((picks(":lang(en)"), picks(":lang(fr)"), picks("p:lang(en)"), picks(":lang(EN)")), ("a p1 p2 s1 e1 s2 p3".into(), String::new(), "p1 p2 p3".into(), "a p1 p2 s1 e1 s2 p3".into()));
+    }
+
+    #[test]
+    fn the_more_specific_rule_wins() {
+        let t = "<div id=t class=c>";
+        // Ids over classes over names, wherever they stand in the sheet.
+        assert_eq!((won("#t{1} .c{2} div{3}", t), won("div{3} .c{2} #t{1}", t), won(".c{2} div{3}", t), won("div{3} .c{2}", t)), (1, 1, 2, 2));
+        // Many of a lesser kind never add up to one of a greater.
+        assert_eq!(won("#t{1} div.c.c.c.c.c.c.c.c.c.c.c.c{2}", t), 1);
+        assert_eq!(won(".c{1} html body div{2}", &format!("<html><body>{t}")), 1);
+        // Equal: the later wins; more of the same kind: the more wins.
+        assert_eq!((won("div{1} div{2}", t), won(".c.c{1} .c{2}", t), won("body div{1} div{2}", t), won("div.c{1} .c{2}", t), won("[class]{1} div{2}", t), won("div:first-child{1} div{2}", t)), (2, 1, 1, 1, 1, 1));
+        // The universal selector and combinators count for nothing.
+        assert_eq!((won("div{1} *{2}", t), won("div{1} * > *{2}", t), won("body > div{1} body div{2}", t)), (1, 1, 2));
+        // :where counts for nothing, :is and :not for their most specific argument, even one that did not match.
+        assert_eq!((won(":where(#t){1} div{2}", t), won(":is(#nope, div){1} .c{2}", t), won("div:not(#nope){1} div.c.c{2}", t), won(":is(div){1} .c{2}", t), won("div:has(#nope, p){1} .c{2}", "<div id=t class=c><p>")), (2, 1, 1, 2, 1));
+        // Of a list, each selector is weighed by itself.
+        assert_eq!(won("#nope, div{1} .c{2}", t), 2);
+        // Marked important, a declaration beats all that are not; among the important, the usual order holds.
+        assert_eq!((won("div{2!} #t{1}", t), won("#t{1!} div{2!}", t), won("div{1!} div{2!}", t), won("div{background-color:#020000!important} #t{1}", t), won("div{background-color:#020000 ! important} #t{1}", t)), (2, 1, 2, 2, 2));
+        // The style attribute beats the sheet, but not what the sheet marks important.
+        let inline = "<div id=t class=c style='background-color:#030000'>";
+        assert_eq!((won("#t{1}", inline), won("div{2!}", inline), won("div{2!}", "<div id=t style='background-color:#030000 !important'>")), (3, 2, 3));
+        // A declaration that cannot be understood does not unseat the one before it.
+        assert_eq!((won("div{background-color:#010000;background-color:nonsense}", t), won("div{1} div{background-color:12px}", t), won("div{1} div{backgroundcolor:#020000}", t), won("div{1} div{background-color:#020000 !imported}", t)), (1, 1, 1, 1));
+        // Nor does a rule that cannot be understood spoil those around it.
+        assert_eq!((won("div{1} div:nonsense{2} ", t), won("div{1} }}} div{2}", t), won("div{1} @nonsense { div{2} } ", t), won("@nonsense; div{1}", t), won("div{1} <!-- div{2} -->", t)), (1, 1, 1, 1, 2));
+    }
+
+    #[test]
+    fn layers_are_weighed_before_specificity() {
+        let t = "<div id=t class=c>";
+        // What is in no layer beats what is in one; of layers, the later beats the earlier.
+        assert_eq!((won("@layer a { #t{1} } div{2}", t), won("div{2} @layer a { #t{1} }", t), won("@layer a { #t{1} } @layer b { div{2} }", t), won("@layer b { div{2} } @layer a { #t{1} }", t)), (2, 2, 2, 1));
+        // The order is that in which the names were first met.
+        assert_eq!((won("@layer b, a; @layer a { div{1} } @layer b { #t{2} }", t), won("@layer a { div{1} } @layer b { #t{2} } @layer a { #t{3} }", t)), (1, 2));
+        // Layers inside layers: what is straight in the outer one beats what is in its inner ones.
+        assert_eq!((won("@layer a.b { #t{1} } @layer a { div{2} }", t), won("@layer a { @layer b { #t{1} } } @layer c { div{2} }", t)), (2, 2));
+        // A layer without a name is one by itself.
+        assert_eq!(won("@layer { #t{1} } @layer { div{2} }", t), 2);
+        // What is marked important beats what is not, layers or no.
+        assert_eq!(won("@layer a { div{1!} } #t{2}", t), 1);
+    }
+
+    #[test]
+    fn rules_apply_only_where_their_conditions_hold() {
+        let t = "<div id=t>";
+        /// Those that should hold and do not, and those that should not and do.
+        #[track_caller]
+        fn check(holds: &dyn Fn(&str) -> bool, yes: &[&str], no: &[&str]) {
+            let wrong: Vec<String> = yes.iter().filter(|q| !holds(q)).map(|q| format!("false: {q}")).chain(no.iter().filter(|q| holds(q)).map(|q| format!("true: {q}"))).collect();
+            assert!(wrong.is_empty(), "{wrong:?}");
+        }
+        // The window of these tests is 800 by 600.
+        let media = |q: &str| won(&format!("div{{1}} @media {q} {{ div{{2}} }}"), t) == 2;
+        check(&media, &["(min-width: 500px)", "(max-width: 800px)", "(min-width: 800px)", "(width: 800px)", "(height: 600px)"], &[]);
+        check(&media, &[], &["(max-width: 500px)", "(min-width: 801px)", "(width: 801px)", "(min-height: 601px)"]);
+        check(&media, &["screen", "all", "screen and (min-width: 100px)", "only screen", "SCREEN", "not print", "(min-width: 50em)"], &[]);
+        check(&media, &[], &["print", "not screen", "screen and (max-width: 100px)", "speech", "not all", "(min-width: 51em)"]);
+        check(&media, &["print, screen", "(max-width: 1px), (min-width: 1px)"], &["print, (max-width: 1px)"]);
+        check(&media, &["(orientation: landscape)", "(min-aspect-ratio: 4/3)", "(aspect-ratio: 4/3)"], &["(orientation: portrait)", "(min-aspect-ratio: 16/9)"]);
+        // Comparisons written out, and the words that join conditions.
+        check(&media, &["(width >= 500px)", "(width <= 800px)", "(400px < width < 900px)", "(900px > width >= 800px)", "(width = 800px)"], &["(width < 800px)", "(width > 800px)", "(400px < width < 800px)"]);
+        check(&media, &["(min-width: 1px) and (max-width: 900px)", "(max-width: 9px) or (min-width: 1px)", "not (max-width: 9px)", "((min-width: 1px))", "(not (max-width: 9px)) and (min-width: 1px)"], &["(min-width: 1px) and (max-width: 9px)", "not (min-width: 9px)"]);
+        // A feature by itself asks whether it is other than nothing.
+        check(&media, &["(width)", "(color)"], &["(monochrome)"]);
+        // A query that cannot be understood is false, alone or negated, but does not spoil the others in the list.
+        check(&media, &["(nonsense), screen"], &["(nonsense)", "(nonsense: 1px)", "screen and", "not (nonsense)", "and"]);
+        // With no query at all, the rules apply.
+        assert_eq!(won("@media { div{1} }", t), 1);
+        // One inside another: both must hold.
+        assert_eq!((won("@media screen { @media (min-width: 1px) { div{1} } }", t), won("div{2} @media screen { @media print { div{1} } }", t), won("div{2} @media print { @media screen { div{1} } }", t)), (1, 2, 2));
+        let supports = |q: &str| won(&format!("div{{1}} @supports {q} {{ div{{2}} }}"), t) == 2;
+        check(&supports, &["(display: grid)", "(display: grid) and (color: red)", "(display: nonsense) or (color: red)", "not (display: nonsense)", "selector(a > b)", "(--x: anything at all)"], &[]);
+        check(&supports, &[], &["(display: nonsense)", "(nonsense: 1)", "not (display: grid)", "(display: grid) and (display: nonsense)", "selector(:nonsense)", "(display)"]);
+    }
+
+    #[test]
+    fn rules_nest_inside_rules() {
+        let t = "<div class=o><p id=t class=c>";
+        assert_eq!((won(".o { p {1} }", t), won(".o { & p {1} }", t), won(".o { > p {1} }", t), won(".o { + p {1} } p{2}", t), won("p { &.c {1} }", t), won("p { .o & {1} }", t), won("p { .x & {1} } p{2}", t), won("p { &{1} }", t)), (1, 1, 1, 2, 1, 1, 2, 1));
+        // The parent's own declarations still apply to the parent, before and after the nested rule.
+        assert_eq!((won("p { background-color:#010000; span {2} }", t), won("p { span {2} background-color:#010000 }", t), won("p { span {2}; background-color:#010000 }", t)), (1, 1, 1));
+        // Nested, the parent selector weighs as :is() would: by its most specific part.
+        assert_eq!((won("#nope, p { & {1} } .c{2}", t), won(".c{2} p { & {1} }", t), won("p { &.c {1} } p.c{2}", t)), (1, 2, 2));
+        // Conditions nest too, and apply to the parent's element.
+        assert_eq!((won("p { @media screen {1} }", t), won("p {2} p { @media print {1} }", t), won("p { @media screen { &.c {1} } }", t), won("p { @supports (display: grid) { background-color:#010000 } }", t)), (1, 2, 1, 1));
+        assert_eq!((won(".o { p { &.c {1} } }", t), won(".o { .x, p { .y, & {1} } }", t)), (1, 1));
+    }
+
+    #[test]
+    fn values_are_inherited_or_begin_anew() {
+        let st = |css: &str| of(css, "<div class=o><p id=t>x</p></div>");
+        let rgb = |c: crate::css::Color| (c.r, c.g, c.b, c.a);
+        // Colour comes down from the parent; the background does not.
+        let s = st(".o { color: #010203; background-color: #040506 }");
+        assert_eq!((rgb(s.color), rgb(s.background_color)), ((1, 2, 3, 255), (0, 0, 0, 0)));
+        // Asked to inherit, it does; asked to begin anew, colour forgets the parent.
+        let s = st(".o { color: #010203; background-color: #040506 } p { background-color: inherit; color: initial }");
+        assert_eq!((rgb(s.background_color), rgb(s.color)), ((4, 5, 6, 255), (0, 0, 0, 255)));
+        // unset is whichever of the two the property does by itself.
+        let s = st(".o { color: #010203; background-color: #040506; display: flex } p { background-color: unset; color: unset; display: unset }");
+        assert_eq!((rgb(s.background_color), rgb(s.color), format!("{:?}", s.display)), ((0, 0, 0, 0), (1, 2, 3, 255), "Inline".into()));
+        // Font sizes: an em is the parent's size, and what is inherited is the size worked out, not the factor.
+        assert_eq!((st(".o { font-size: 20px }").font_size, st(".o { font-size: 20px } p { font-size: 2em }").font_size, st(".o { font-size: 20px } p { font-size: 50% }").font_size, st(".o { font-size: 2em } p { font-size: 2em }").font_size, st("p { font-size: 2rem }").font_size, st("html { font-size: 10px } .o { font-size: 30px } p { font-size: 2rem }").font_size), (20.0, 40.0, 10.0, 64.0, 32.0, 20.0));
+        assert_eq!((st("p { font-size: medium }").font_size, st("p { font-size: large }").font_size, st("p { font-size: small }").font_size, st("p { font-size: xx-large }").font_size, st("p { font-size: x-small }").font_size, st(".o { font-size: 10px } p { font-size: larger }").font_size, st("p { font-size: 20px; font-size: -1px }").font_size), (16.0, 18.0, 13.0, 32.0, 10.0, 12.0, 20.0));
+        // Lengths in em on other properties use the element's own font size.
+        assert_eq!((st(".o { font-size: 10px } p { font-size: 20px; width: 2em }").width, st(".o { font-size: 10px; width: 2em } p { width: inherit; font-size: 30px }").width), (Size::Px(40.0), Size::Px(20.0)));
+        // Weights: by name, by number, and one step from the parent's.
+        let w = |css: &str| st(css).font_weight;
+        assert_eq!((w(""), w("p { font-weight: bold }"), w("p { font-weight: 350 }"), w(".o { font-weight: bold } p { font-weight: normal }"), w(".o { font-weight: 300 }"), w("p { font-weight: bolder }"), w(".o { font-weight: 700 } p { font-weight: bolder }"), w(".o { font-weight: 700 } p { font-weight: lighter }"), w(".o { font-weight: 300 } p { font-weight: lighter }"), w("p { font-weight: 500; font-weight: 1001 }"), w("p { font-weight: 500; font-weight: 0 }")), (400, 700, 350, 400, 300, 700, 900, 400, 100, 500, 500));
+        // currentColor follows the element's own colour, even when the background that names it was inherited.
+        let s = st(".o { color: #010203; background-color: currentColor } p { color: #070809; background-color: inherit; border: 1px solid }");
+        assert_eq!((rgb(s.background_color), rgb(s.bc(0))), ((1, 2, 3, 255), (7, 8, 9, 255)));
+        // Custom properties come down too, and are looked up where they are used.
+        let s = st(".o { --c: #010203 } p { color: var(--c) }");
+        assert_eq!(rgb(s.color), (1, 2, 3, 255));
+        let s = st(".o { --c: #010203; color: var(--c) } p { --c: #040506 }");
+        assert_eq!(rgb(s.color), (1, 2, 3, 255));
+    }
+
+    #[test]
+    fn the_browser_has_styles_of_its_own() {
+        let show = |html: &str| format!("{:?}", of("", html).display);
+        assert_eq!((show("<div id=t>"), show("<span id=t>"), show("<p id=t>"), show("<ul><li id=t>"), show("<table id=t>"), show("<table><tr id=t>"), show("<table><tr><td id=t>"), show("<table><tbody id=t>"), show("<table><caption id=t>")), ("Block".into(), "Inline".into(), "Block".into(), "ListItem".into(), "Table".into(), "TableRow".into(), "TableCell".into(), "TableRowGroup".into(), "TableCaption".into()));
+        assert_eq!((show("<head id=t>"), show("<script id=t></script>"), show("<style id=t></style>"), show("<title id=t>x</title>"), show("<div id=t hidden>"), show("<template id=t></template>"), show("<input id=t type=hidden>"), show("<dialog id=t>"), show("<dialog id=t open>")), ("None".into(), "None".into(), "None".into(), "None".into(), "None".into(), "None".into(), "None".into(), "None".into(), "Block".into()));
+        assert_eq!((show("<button id=t>"), show("<h1 id=t>"), show("<pre id=t>"), show("<b id=t>"), show("<unknown-thing id=t>"), show("<summary id=t>")), ("InlineBlock".into(), "Block".into(), "Block".into(), "Inline".into(), "Inline".into(), "Block".into()));
+        // The page may say otherwise, the hidden attribute included.
+        assert_eq!(format!("{:?}", of("[hidden] { display: block } ", "<div id=t hidden>").display), "Block");
+        // Bold, slanted, big and small.
+        let font = |html: &str| { let s = of("", html); (s.font_weight, s.italic, s.font_size) };
+        assert_eq!((font("<b id=t>"), font("<strong id=t>"), font("<i id=t>"), font("<em id=t>"), font("<h1 id=t>"), font("<h2 id=t>"), font("<h3 id=t>"), font("<h4 id=t>"), font("<h6 id=t>"), font("<table><th id=t>"), font("<p id=t>")), ((700, false, 16.0), (700, false, 16.0), (400, true, 16.0), (400, true, 16.0), (700, false, 32.0), (700, false, 24.0), (700, false, 18.72), (700, false, 16.0), (700, false, 10.72), (700, false, 16.0), (400, false, 16.0)));
+        assert_eq!((font("<small id=t>").2 < 16.0, font("<sub id=t>").2 < 16.0, font("<big id=t>").2 > 16.0, font("<code id=t>").2, font("<pre id=t>").2), (true, true, true, 13.0, 13.0));
+        // Margins.
+        let m = |html: &str| { let s = of("", html); [0, 1, 2, 3].map(|i| s.margin[i].or0(0.0)) };
+        assert_eq!((m("<body id=t>"), m("<p id=t>"), m("<h1 id=t>"), m("<ul id=t>"), m("<blockquote id=t>"), m("<div id=t>"), m("<ul><li><ul id=t>")), ([8.0; 4], [16.0, 0.0, 16.0, 0.0], [21.44, 0.0, 21.44, 0.0], [16.0, 0.0, 16.0, 0.0], [16.0, 40.0, 16.0, 40.0], [0.0; 4], [0.0; 4]));
+        // Links, and a few oddments.
+        let s = of("", "<a id=t href='https://example.com/never-visited'>");
+        assert_eq!(((s.color.r, s.color.g, s.color.b), s.text_decoration & 1, format!("{:?}", s.cursor)), ((0, 0, 238), 1, "Pointer".into()));
+        let s = of("", "<a id=t>");
+        assert_eq!(((s.color.r, s.color.g, s.color.b), s.text_decoration), ((0, 0, 0), 0));
+        assert_eq!((format!("{:?}", of("", "<pre id=t>").white_space), format!("{:?}", of("", "<center id=t>").text_align), format!("{:?}", of("", "<table><th id=t>").text_align), of("", "<u id=t>").text_decoration & 1, of("", "<s id=t>").text_decoration & 4, of("", "<ins id=t>").text_decoration & 1, of("", "<del id=t>").text_decoration & 4), ("Pre".into(), "Center".into(), "Center".into(), 1, 4, 1, 4));
+    }
+
+    #[test]
+    fn old_attributes_still_style() {
+        let rgb = |c: crate::css::Color| (c.r, c.g, c.b);
+        assert_eq!(rgb(of("", "<body id=t bgcolor='#010203'>").background_color), (1, 2, 3));
+        assert_eq!(rgb(of("", "<body id=t text=red>").color), (255, 0, 0));
+        assert_eq!(rgb(of("", "<table><tr><td id=t bgcolor=#040506>").background_color), (4, 5, 6));
+        assert_eq!(rgb(of("", "<font id=t color=#070809>").color), (7, 8, 9));
+        // The old way of reading colours: missing digits are nothing, and names still count.
+        assert_eq!((rgb(of("", "<font id=t color=010203>").color), rgb(of("", "<font id=t color=blue>").color), rgb(of("", "<font id=t color=#f00>").color)), ((1, 2, 3), (0, 0, 255), (255, 0, 0)));
+        assert_eq!((of("", "<img id=t width=50 height=30>").width, of("", "<img id=t width=50 height=30>").height, of("", "<table id=t width=50%>").width, of("", "<table><tr><td id=t width=70>").width, of("", "<hr id=t width=40>").width), (Size::Px(50.0), Size::Px(30.0), Size::Pct(50.0), Size::Px(70.0), Size::Px(40.0)));
+        assert_eq!((format!("{:?}", of("", "<p id=t align=right>").text_align), format!("{:?}", of("", "<div id=t align=center>").text_align), format!("{:?}", of("", "<table><tr><td id=t align=right>").text_align), format!("{:?}", of("", "<table><tr><td id=t nowrap>").white_space)), ("Right".into(), "Center".into(), "Right".into(), "Nowrap".into()));
+        assert_eq!((of("", "<table id=t border=3>").bw(0), of("", "<table border=3><tr><td id=t>").bw(0), of("", "<table id=t border>").bw(0), of("", "<table><tr><td id=t>").bw(0)), (3.0, 1.0, 1.0, 0.0));
+        assert_eq!((of("", "<font id=t size=5>").font_size, of("", "<font id=t size=1>").font_size, of("", "<font id=t size=+1>").font_size, of("", "<font id=t size=7>").font_size), (24.0, 10.0, 18.0, 48.0));
+        // Any rule of the page's beats them, however weak.
+        assert_eq!(rgb(of("* { color: #010203 }", "<font id=t color=red>").color), (1, 2, 3));
+        assert_eq!(of("img { width: 10px }", "<img id=t width=50>").width, Size::Px(10.0));
+        // But they beat what would otherwise be inherited or the browser's own.
+        assert_eq!(rgb(of("body { color: #010203 }", "<font id=t color=red>").color), (255, 0, 0));
+    }
+
+    #[test]
+    fn shorthands_set_their_parts() {
+        let st = |css: &str| of(&format!("div {{ {css} }}"), "<div id=t>");
+        let m = |css: &str| { let s = st(css); [0, 1, 2, 3].map(|i| s.margin[i]) };
+        let px = Size::Px;
+        // One to four values go round from the top: all; top and bottom, sides; top, sides, bottom; each.
+        assert_eq!((m("margin: 1px"), m("margin: 1px 2px"), m("margin: 1px 2px 3px"), m("margin: 1px 2px 3px 4px")), ([px(1.0); 4], [px(1.0), px(2.0), px(1.0), px(2.0)], [px(1.0), px(2.0), px(3.0), px(2.0)], [px(1.0), px(2.0), px(3.0), px(4.0)]));
+        assert_eq!((m("margin: 1px 2px 3px 4px 5px"), m("margin: 1px, 2px"), m("margin: auto 10%"), m("margin: 5px; margin-left: 9px"), m("margin-left: 9px; margin: 5px"), m("margin: -5px")), ([px(0.0); 4], [px(0.0); 4], [Size::Auto, Size::Pct(10.0), Size::Auto, Size::Pct(10.0)], [px(5.0), px(5.0), px(5.0), px(9.0)], [px(5.0); 4], [px(-5.0); 4]));
+        // By flow, in a page written left to right and top to bottom.
+        assert_eq!((m("margin-inline: 1px 2px"), m("margin-block: 3px"), m("margin-inline-start: 4px; margin-block-end: 5px")), ([px(0.0), px(2.0), px(0.0), px(1.0)], [px(3.0), px(0.0), px(3.0), px(0.0)], [px(0.0), px(0.0), px(5.0), px(4.0)]));
+        let p = |css: &str| { let s = st(css); [0, 1, 2, 3].map(|i| s.padding[i]) };
+        assert_eq!((p("padding: 1px 2px"), p("padding: 5px; padding: -1px"), p("padding: 5px; padding: auto"), p("padding-inline: 7px")), ([px(1.0), px(2.0), px(1.0), px(2.0)], [px(5.0); 4], [px(5.0); 4], [px(0.0), px(7.0), px(0.0), px(7.0)]));
+        // Borders: width, style and colour in any order; what is left out begins anew.
+        let b = |css: &str| { let s = st(css); [0, 1, 2, 3].map(|i| (s.bw(i), (s.bc(i).r, s.bc(i).g, s.bc(i).b))) };
+        assert_eq!((b("border: 2px solid #010203"), b("border: #010203 solid 2px"), b("border: solid"), b("color: #040506; border: 1px dashed"), b("border: 2px #010203"), b("border: 5px solid #010203; border: dotted")), ([(2.0, (1, 2, 3)); 4], [(2.0, (1, 2, 3)); 4], [(3.0, (0, 0, 0)); 4], [(1.0, (4, 5, 6)); 4], [(0.0, (1, 2, 3)); 4], [(3.0, (0, 0, 0)); 4]));
+        assert_eq!((b("border: 1px solid #010203; border-left: 4px double #040506"), b("border-style: solid; border-width: 1px 2px 3px 4px"), b("border: thin solid"), b("border: medium solid"), b("border: thick solid"), b("border-style: solid none; border-width: 6px")), ([(1.0, (1, 2, 3)), (1.0, (1, 2, 3)), (1.0, (1, 2, 3)), (4.0, (4, 5, 6))], [(1.0, (0, 0, 0)), (2.0, (0, 0, 0)), (3.0, (0, 0, 0)), (4.0, (0, 0, 0))], [(1.0, (0, 0, 0)); 4], [(3.0, (0, 0, 0)); 4], [(5.0, (0, 0, 0)); 4], [(6.0, (0, 0, 0)), (0.0, (0, 0, 0)), (6.0, (0, 0, 0)), (0.0, (0, 0, 0))]));
+        // The font shorthand: size and family are needed; the rest may come before the size; the line height after a slash.
+        let f = |css: &str| { let s = st(css); (s.font_size, s.font_weight, s.italic, s.font_family.first().cloned().unwrap_or_default()) };
+        assert_eq!((f("font: 20px serif"), f("font: italic bold 20px/2 serif"), f("font: bold italic 20px Arial, sans-serif"), f("font: 900 1.5em 'Some Font'"), f("font-weight: bold; font-style: italic; font: 20px serif")), ((20.0, 400, false, "serif".into()), (20.0, 700, true, "serif".into()), (20.0, 700, true, "arial".into()), (24.0, 900, false, "some font".into()), (20.0, 400, false, "serif".into())));
+        assert_eq!((f("font: 20px"), f("font: serif")), (f(""), f("")));
+        // The background shorthand sets the colour and clears the rest.
+        let s = st("background-image: linear-gradient(red, blue); background: #010203");
+        assert_eq!(((s.background_color.r, s.background_color.g, s.background_color.b), s.bg.has_gradient()), ((1, 2, 3), false));
+        let s = st("background-color: #010203; background: linear-gradient(red, blue)");
+        assert_eq!((s.background_color.a, s.bg.has_gradient()), (0, true));
+        // Places.
+        let s = st("position: absolute; inset: 1px 2px 3px 4px");
+        assert_eq!((format!("{:?}", s.position), s.offset), ("Absolute".into(), [px(1.0), px(2.0), px(3.0), px(4.0)]));
+        let s = st("inset: 5px; inset-inline: 7px; top: auto");
+        assert_eq!(s.offset, [Size::Auto, px(7.0), px(5.0), px(7.0)]);
+        // Flex.
+        let fl = |css: &str| { let s = st(css); (s.flex_grow, s.flex_shrink, s.flex_basis) };
+        assert_eq!((fl(""), fl("flex: 1"), fl("flex: 2 3"), fl("flex: 2 3 10px"), fl("flex: 10px"), fl("flex: none"), fl("flex: auto"), fl("flex: 0 auto"), fl("flex: 1 30%"), fl("flex: initial")), ((0.0, 1.0, Size::Auto), (1.0, 1.0, Size::Pct(0.0)), (2.0, 3.0, Size::Pct(0.0)), (2.0, 3.0, px(10.0)), (1.0, 1.0, px(10.0)), (0.0, 0.0, Size::Auto), (1.0, 1.0, Size::Auto), (0.0, 1.0, Size::Auto), (1.0, 1.0, Size::Pct(30.0)), (0.0, 1.0, Size::Auto)));
+        // overflow, gap and the like give one value to both.
+        let s = st("gap: 3px 7px; opacity: 50%; z-index: 5; visibility: hidden");
+        assert_eq!((s.gap.0, s.gap.1, s.opacity, s.z_index, format!("{:?}", s.visibility)), (px(3.0), px(7.0), 0.5, Some(5), "Hidden".into()));
+        let s = st("gap: 4px; opacity: 3; z-index: 1.5; z-index: auto");
+        assert_eq!((s.gap.0, s.gap.1, s.opacity, s.z_index), (px(4.0), px(4.0), 1.0, None));
+    }
+
+    #[test]
+    #[ignore = "the i flag of an attribute selector is read and not obeyed: see the report"]
+    fn attribute_values_may_be_compared_without_case() {
+        // Selectors 4, 6.3: with the flag i the value is compared ASCII case-insensitively.
+        assert_eq!((picks("[title='hello world' i]"), picks("[title*=WORLD i]"), picks("[title='hello world' I]")), ("a".into(), "a".into(), "a".into()));
+    }
+
+    #[test]
+    #[ignore = "an+b with spaces or signs in the wrong places is taken: see the report"]
+    fn child_numbers_must_be_well_formed() {
+        // CSS Syntax 3, 6: no white space between the number and n, and one sign only.
+        assert_eq!((picks("li:nth-child(2 n)"), picks("li:nth-child(2n + - 1)")), Default::default());
+    }
+
+    #[test]
+    #[ignore = "rules straight in a layer lose to those in a layer inside it: see the report"]
+    fn a_layers_own_rules_beat_its_inner_layers() {
+        // Cascade 5, 6.4.3: a layer's own rules come after those of all its nested layers.
+        assert_eq!(won("@layer a { @layer b { #t{1} } div{2} }", "<div id=t class=c>"), 2);
+    }
+
+    #[test]
+    #[ignore = "a rule left open at the end of the sheet is dropped: see the report"]
+    fn the_end_of_the_sheet_closes_what_is_open() {
+        // CSS Syntax 3, 5.4.8: at the end of the input a block is taken as closed.
+        assert_eq!(won("div{1} div{2", "<div id=t>"), 2);
+    }
+
+    #[test]
+    #[ignore = "important declarations do not turn the order of layers round: see the report"]
+    fn important_declarations_reverse_the_layers() {
+        // Cascade 5, 6.4.3: for important declarations the earliest layer wins, and any layer beats what is in none.
+        let t = "<div id=t class=c>";
+        assert_eq!((won("@layer a { div{1!} } @layer b { #t{2!} }", t), won("@layer a { div{1!} } #t{2!}", t)), (1, 1));
+    }
+
+    #[test]
+    #[ignore = "revert is taken as initial: see the report"]
+    fn revert_goes_back_to_the_browsers_own_style() {
+        // Cascade 4, 7.3.4: revert rolls the cascade back to the user-agent origin, where a p is a block.
+        let s = of("p { display: flex; font-weight: 900 } p { display: revert; font-weight: revert }", "<p id=t>x</p>");
+        assert_eq!((format!("{:?}", s.display), s.font_weight), ("Block".into(), 400));
+    }
+
+    #[test]
+    #[ignore = ":nth-child(... of selector) picks nothing: see the report"]
+    fn children_counted_among_those_that_match() {
+        // Selectors 4, 14.3.1.
+        assert_eq!((picks("li:nth-child(1 of .x)"), picks(":nth-child(2 of p)"), picks(":nth-last-child(1 of p, span)")), ("l2".into(), "p2".into(), "e1 p3".into()));
+    }
+
+    #[test]
+    #[ignore = "the all property is not known: see the report"]
+    fn all_sets_every_property_at_once() {
+        // Cascade 4, 3.2: all resets every property but the custom ones (and direction and unicode-bidi).
+        let s = of(".o { color: #010203 } p { background-color: #040506; float: left; --w: 7px; all: initial; width: var(--w) }", "<div class=o><p id=t>x</p></div>");
+        assert_eq!(((s.background_color.r, s.background_color.a), (s.color.r, s.color.g, s.color.b), format!("{:?}", s.float), s.width), ((0, 0), (0, 0, 0), "None".into(), Size::Px(7.0)));
+    }
+
+    #[test]
+    #[ignore = "a declaration whose var() comes to nothing falls back to the declaration before it: see the report"]
+    fn a_variable_that_comes_to_nothing_unsets_the_property() {
+        // CSS Variables 1, 3.1 and 2.3: such a declaration is invalid at computed-value time, and the property
+        // is then as if unset: inherited for colour, initial for the background. A cycle makes both variables invalid.
+        let s = of(".o { color: #010203 } p { --a: var(--b); --b: var(--a); color: #040506; color: var(--a); background-color: #070809; background-color: var(--nothing) }", "<div class=o><p id=t>x</p></div>");
+        assert_eq!(((s.color.r, s.color.g, s.color.b), s.background_color.a), ((1, 2, 3), 0));
+    }
+}
