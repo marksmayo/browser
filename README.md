@@ -37,9 +37,9 @@
 [![ES6: 98.1%](https://img.shields.io/badge/ES6-98.1%25-yellowgreen)](#brio-among-the-javascript-engines)
 [![ES2016+: 100%](https://img.shields.io/badge/ES2016%2B-100%25-brightgreen)](#brio-among-the-javascript-engines)
 
-[![lines of code: 104,239](https://img.shields.io/badge/lines%20of%20code-104%2C239-informational)](https://github.com/marksmayo/browser)
-[![Rust: 91,755](https://img.shields.io/badge/Rust-91%2C755-dea584?logo=rust&logoColor=white)](https://github.com/marksmayo/browser/search?l=Rust)
-[![JavaScript: 9,652](https://img.shields.io/badge/JavaScript-9%2C652-f1e05a?logo=javascript&logoColor=white)](https://github.com/marksmayo/browser/search?l=JavaScript)
+[![lines of code: 104,442](https://img.shields.io/badge/lines%20of%20code-104%2C442-informational)](https://github.com/marksmayo/browser)
+[![Rust: 91,951](https://img.shields.io/badge/Rust-91%2C951-dea584?logo=rust&logoColor=white)](https://github.com/marksmayo/browser/search?l=Rust)
+[![JavaScript: 9,659](https://img.shields.io/badge/JavaScript-9%2C659-f1e05a?logo=javascript&logoColor=white)](https://github.com/marksmayo/browser/search?l=JavaScript)
 [![Python: 2,477](https://img.shields.io/badge/Python-2%2C477-3572a5?logo=python&logoColor=white)](https://github.com/marksmayo/browser/search?l=Python)
 [![YAML: 352](https://img.shields.io/badge/YAML-352-cb171e?logo=yaml&logoColor=white)](https://github.com/marksmayo/browser/search?l=YAML)
 [![CSS: 3](https://img.shields.io/badge/CSS-3-663399?logo=css&logoColor=white)](https://github.com/marksmayo/browser/search?l=CSS)
@@ -58,16 +58,16 @@ repository. It runs on Windows, macOS and Linux as a single small executable.
 
 ## Podium
 
-<p align="center"><img alt="1. Chrome, 54 gold; 2. Edge, 47 gold; 3. Opera, 46 gold; 4. Safari, 45 gold; 5. Swish, 41 gold; 6. Firefox, 41 gold" src="docs/podium.svg" width="860"></p>
+<p align="center"><img alt="1. Chrome, 53 gold; 2. Edge, 46 gold; 3. Opera, 45 gold; 4. Safari, 44 gold; 5. Swish, 41 gold; 6. Firefox, 40 gold" src="docs/podium.svg" width="860"></p>
 
 | Place | Browser | 🥇 Gold | 🥈 Silver | 🥉 Bronze | Total |
 |---:|---|---:|---:|---:|---:|
-| 1 | <img src="docs/logos/chrome.png" width="20" alt=""> Chrome | 54 | 34 | 3 | 91 |
-| 2 | <img src="docs/logos/edge.png" width="20" alt=""> Edge | 47 | 12 | 3 | 62 |
-| 3 | <img src="docs/logos/opera.png" width="20" alt=""> Opera | 46 | 4 | 1 | 51 |
-| 4 | <img src="docs/logos/safari.png" width="20" alt=""> Safari | 45 | 2 | 0 | 47 |
-| 5 | <img src="docs/logos/ours.png" width="20" alt=""> Swish | 41 | 26 | 2 | 69 |
-| 6 | <img src="docs/logos/firefox.png" width="20" alt=""> Firefox | 41 | 12 | 33 | 86 |
+| 1 | <img src="docs/logos/chrome.png" width="20" alt=""> Chrome | 53 | 34 | 3 | 90 |
+| 2 | <img src="docs/logos/edge.png" width="20" alt=""> Edge | 46 | 12 | 3 | 61 |
+| 3 | <img src="docs/logos/opera.png" width="20" alt=""> Opera | 45 | 4 | 1 | 50 |
+| 4 | <img src="docs/logos/safari.png" width="20" alt=""> Safari | 44 | 2 | 0 | 46 |
+| 5 | <img src="docs/logos/ours.png" width="20" alt=""> Swish | 41 | 25 | 2 | 68 |
+| 6 | <img src="docs/logos/firefox.png" width="20" alt=""> Firefox | 40 | 12 | 33 | 85 |
 
 Placings count the medals of every event on this page, ordered by golds, then silvers, then bronzes. Where they come from (🥇 / 🥈 / 🥉):
 
@@ -78,8 +78,8 @@ Placings count the medals of every event on this page, ordered by golds, then si
 | Footprint | 0 / 2 / 1 | 0 / 0 / 2 | 0 / 0 / 1 | 0 / 0 / 0 | 4 / 0 / 0 | 0 / 2 / 0 |
 | Popular sites | 1 / 0 / 0 | 0 / 0 / 1 | 0 / 0 / 0 | 2 / 0 / 0 | 0 / 0 / 2 | 0 / 3 / 0 |
 | Conformance | 13 / 3 / 0 | 7 / 9 / 0 | 7 / 2 / 0 | 4 / 1 / 0 | 2 / 0 / 0 | 4 / 1 / 6 |
-| Features | 40 / 2 / 0 | 40 / 2 / 0 | 39 / 2 / 0 | 39 / 1 / 0 | 6 / 26 / 0 | 37 / 5 / 0 |
-| **All events** | **54 / 34 / 3** | **47 / 12 / 3** | **46 / 4 / 1** | **45 / 2 / 0** | **41 / 26 / 2** | **41 / 12 / 33** |
+| Features | 39 / 2 / 0 | 39 / 2 / 0 | 38 / 2 / 0 | 38 / 1 / 0 | 6 / 25 / 0 | 36 / 5 / 0 |
+| **All events** | **53 / 34 / 3** | **46 / 12 / 3** | **45 / 4 / 1** | **44 / 2 / 0** | **41 / 25 / 2** | **40 / 12 / 33** |
 
 ### Measured events
 
@@ -198,7 +198,7 @@ adobe.com (HTTP 403), epicgames.com (HTTP 403), chatgpt.com (crashed), reddit.co
 
 🥇 has the feature, 🥈 has it partly, blank means not at all. There is no bronze in a feature event.
 
-The 33 features that Swish and at least one other browser have in full are not events: they earn no medals and are left out of the table.
+The 34 features that Swish and at least one other browser have in full are not events: they earn no medals and are left out of the table.
 
 | Event | <img src="docs/logos/ours.png" width="20" alt=""> Swish | <img src="docs/logos/chrome.png" width="20" alt=""> Chrome | <img src="docs/logos/firefox.png" width="20" alt=""> Firefox | <img src="docs/logos/edge.png" width="20" alt=""> Edge | <img src="docs/logos/safari.png" width="20" alt=""> Safari | <img src="docs/logos/opera.png" width="20" alt=""> Opera | Notes |
 |---|:---:|:---:|:---:|:---:|:---:|:---:|---|
@@ -214,7 +214,6 @@ The 33 features that Swish and at least one other browser have in full are not e
 | Transforms, transitions, animations | 🥈 | 🥇 | 🥇 | 🥇 | 🥇 | 🥇 | Swish: transitions, @keyframes, element.animate() and 2D transforms; 3D ones are flattened |
 | CSS Object Model (styleSheets, insertRule, getComputedStyle) | 🥈 | 🥇 | 🥇 | 🥇 | 🥇 | 🥇 | Swish: rules can be read, inserted and deleted; computed values for the properties the engine supports |
 | Multi-column layout | 🥈 | 🥇 | 🥇 | 🥇 | 🥇 | 🥇 | Swish: columns by count and width, balanced, with gaps, rules, spanning boxes and breaks; the border of a box cut between columns is not carried on |
-| Sticky positioning | 🥈 | 🥇 | 🥇 | 🥇 | 🥇 | 🥇 | Swish: boxes stick to the top of the window; not to other edges or inside scrolling boxes |
 | Filters, blend modes and masks | 🥈 | 🥇 | 🥇 | 🥇 | 🥇 | 🥇 | Swish: every filter function, backdrop-filter, mix-blend-mode, one mask image or gradient; no SVG filters |
 | Print and paged media |  | 🥇 | 🥇 | 🥇 | 🥇 | 🥇 |  |
 | **Text** | | | | | | | |
