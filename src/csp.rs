@@ -1,0 +1,530 @@
+//! Content Security Policy: what a page says it may load and run, and the refusal of everything else.
+//! The policies of the page being shown are kept for its thread; what they refuse is noted, to be
+//! told to the page's scripts as `securitypolicyviolation` events.
+use std::cell::RefCell;
+use url::Url;
+
+/// What a request or a piece of code is for, which decides the directive that governs it.
+#[derive(Clone, Copy, PartialEq, Debug)]
+#[allow(dead_code)] // Some kinds have their directives known before anything asks about them.
+pub enum Kind {
+    Script,
+    /// An event handler written as an attribute, or a `javascript:` address.
+    ScriptAttr,
+    Style,
+    /// A `style` attribute.
+    StyleAttr,
+    Img,
+    Font,
+    Connect,
+    Media,
+    Object,
+    Frame,
+    Worker,
+    Form,
+    Base,
+}
+
+impl Kind {
+    /// The directives that speak for this kind, the first one present deciding.
+    fn directives(self) -> &'static [&'static str] {
+        match self {
+            Kind::Script => &["script-src-elem", "script-src", "default-src"],
+            Kind::ScriptAttr => &["script-src-attr", "script-src", "default-src"],
+            Kind::Style => &["style-src-elem", "style-src", "default-src"],
+            Kind::StyleAttr => &["style-src-attr", "style-src", "default-src"],
+            Kind::Img => &["img-src", "default-src"],
+            Kind::Font => &["font-src", "default-src"],
+            Kind::Connect => &["connect-src", "default-src"],
+            Kind::Media => &["media-src", "default-src"],
+            Kind::Object => &["object-src", "default-src"],
+            Kind::Frame => &["frame-src", "child-src", "default-src"],
+            Kind::Worker => &["worker-src", "child-src", "script-src", "default-src"],
+            Kind::Form => &["form-action"],
+            Kind::Base => &["base-uri"],
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+struct Policy {
+    text: String,
+    directives: Vec<(String, Vec<String>)>,
+    /// Only tells of what it would refuse.
+    report_only: bool,
+}
+
+/// Something a policy refused, or would have.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Violation {
+    /// The directive that would have had to allow it, such as `script-src-elem`.
+    pub effective: String,
+    /// The directive that did not, as the policy wrote it.
+    pub violated: String,
+    /// The address refused, or `inline` or `eval`.
+    pub blocked: String,
+    pub policy: String,
+    pub enforced: bool,
+    /// The line of the script refused, where it stood in the page.
+    pub line: u32,
+}
+
+#[derive(Default)]
+struct State {
+    own: Option<Url>,
+    policies: Vec<Policy>,
+    violations: Vec<Violation>,
+    /// Policies that came with the response for the page about to be built.
+    pending: Vec<Policy>,
+    /// What was answered for things asked about again at every restyle, so that they are told of once.
+    asked: std::collections::HashMap<u64, bool>,
+    /// The line of the script about to be asked about.
+    line: u32,
+}
+
+thread_local! {
+    static STATE: RefCell<State> = RefCell::new(State::default());
+}
+
+fn parse(text: &str, report_only: bool) -> Vec<Policy> {
+    // A header may hold several policies, with commas between.
+    text.split(',')
+        .filter(|p| !p.trim().is_empty())
+        .map(|p| {
+            let mut directives: Vec<(String, Vec<String>)> = Vec::new();
+            for d in p.split(';') {
+                let mut words = d.split_ascii_whitespace();
+                let Some(name) = words.next() else { continue };
+                let name = name.to_ascii_lowercase();
+                // A directive given twice counts the first time only.
+                if !directives.iter().any(|(n, _)| *n == name) {
+                    directives.push((name, words.map(str::to_string).collect()));
+                }
+            }
+            Policy { text: p.trim().to_string(), directives, report_only }
+        })
+        .collect()
+}
+
+/// The response for the next page to be built came with these headers.
+pub fn arriving(headers: &[(String, String)]) {
+    let mut found = Vec::new();
+    for (name, value) in headers {
+        match name.to_ascii_lowercase().as_str() {
+            "content-security-policy" => found.extend(parse(value, false)),
+            "content-security-policy-report-only" => found.extend(parse(value, true)),
+            _ => {}
+        }
+    }
+    STATE.with(|s| s.borrow_mut().pending = found);
+}
+
+/// A page is being built at this address: its policies are those its response came with.
+pub fn new_page(url: &Url) {
+    STATE.with(|s| {
+        let mut s = s.borrow_mut();
+        s.policies = std::mem::take(&mut s.pending);
+        s.own = Some(url.clone());
+        s.violations.clear();
+        s.asked.clear();
+    });
+}
+
+/// A `<meta http-equiv="Content-Security-Policy">` in the page adds a policy. It may not ask only for reports.
+pub fn add_meta(content: &str) {
+    let mut more = parse(content, false);
+    for p in &mut more {
+        p.directives.retain(|(n, _)| !matches!(n.as_str(), "report-uri" | "frame-ancestors" | "sandbox"));
+    }
+    STATE.with(|s| s.borrow_mut().policies.extend(more));
+}
+
+/// Is any policy in force? Pages without one pay nothing more.
+pub fn any() -> bool {
+    STATE.with(|s| !s.borrow().policies.is_empty())
+}
+
+pub fn take_violations() -> Vec<Violation> {
+    STATE.with(|s| std::mem::take(&mut s.borrow_mut().violations))
+}
+
+/// The violations noted since the last asking, for the page's scripts to be told of.
+pub fn take_json() -> Option<String> {
+    let found = take_violations();
+    if found.is_empty() {
+        return None;
+    }
+    let list: Vec<_> = found.iter().map(|v| serde_json::json!({"effective": v.effective, "violated": v.violated, "blocked": v.blocked, "policy": v.policy, "enforced": v.enforced, "line": v.line})).collect();
+    Some(serde_json::Value::Array(list).to_string())
+}
+
+/// An answer that is given once and remembered: styles and pictures are asked about at every restyle.
+fn once(key: (u8, &str, Option<&str>), ask: impl FnOnce() -> bool) -> bool {
+    if !any() {
+        return true;
+    }
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    std::hash::Hash::hash(&key, &mut h);
+    let k = std::hash::Hasher::finish(&h);
+    if let Some(known) = STATE.with(|s| s.borrow().asked.get(&k).copied()) {
+        return known;
+    }
+    let ok = ask();
+    STATE.with(|s| s.borrow_mut().asked.insert(k, ok));
+    ok
+}
+
+/// May the text of a `<style>` element be used?
+pub fn style_inline(text: &str, nonce: Option<&str>) -> bool {
+    once((0, text, nonce), || allows_inline(Kind::Style, text, nonce, false))
+}
+
+/// May a style sheet be fetched from this address?
+pub fn style_link(url: &Url, nonce: Option<&str>) -> bool {
+    once((1, url.as_str(), nonce), || allows_element(Kind::Style, url, nonce, false))
+}
+
+/// May a picture be fetched from this address?
+pub fn image(url: &Url) -> bool {
+    once((2, url.as_str(), None), || allows(Kind::Img, url))
+}
+
+/// The policies that `<meta>` elements of a document state.
+pub fn read_metas(dom: &crate::dom::Dom) {
+    for n in dom.descendants(crate::dom::Dom::ROOT) {
+        let Some(e) = dom.element(n) else { continue };
+        if e.tag == "body" {
+            break;
+        }
+        if e.tag == "meta" && e.attr("http-equiv").is_some_and(|v| v.trim().eq_ignore_ascii_case("content-security-policy")) {
+            add_meta(e.attr("content").unwrap_or(""));
+        }
+    }
+}
+
+fn default_port(scheme: &str) -> Option<u16> {
+    match scheme {
+        "http" | "ws" => Some(80),
+        "https" | "wss" => Some(443),
+        "ftp" => Some(21),
+        _ => None,
+    }
+}
+
+/// Does a scheme named in a policy cover the scheme of an address? The secure form of one is covered by it.
+fn scheme_covers(named: &str, has: &str) -> bool {
+    named == has || matches!((named, has), ("http", "https") | ("ws", "wss" | "http" | "https") | ("wss", "https"))
+}
+
+/// Does one source expression (not a keyword) cover an address?
+fn source_covers(source: &str, url: &Url, own: &Url) -> bool {
+    let lower = source.to_ascii_lowercase();
+    if lower == "*" {
+        return matches!(url.scheme(), "http" | "https" | "ws" | "wss") || url.scheme() == own.scheme();
+    }
+    // A scheme alone: "https:", "data:".
+    if let Some(scheme) = lower.strip_suffix(':').filter(|s| !s.contains('/') && !s.contains('.')) {
+        return scheme_covers(scheme, url.scheme());
+    }
+    let (scheme, rest) = match lower.split_once("://") {
+        Some((s, r)) => (Some(s), r),
+        None => (None, lower.as_str()),
+    };
+    match scheme {
+        Some(s) if !scheme_covers(s, url.scheme()) => return false,
+        // Without a scheme, the address must be reached as the page was, or more securely.
+        None if !scheme_covers(own.scheme(), url.scheme()) && !matches!(url.scheme(), "http" | "https" | "ws" | "wss") => return false,
+        None if own.scheme() == "https" && matches!(url.scheme(), "http" | "ws") => return false,
+        _ => {}
+    }
+    let (host_port, path) = match rest.find('/') {
+        Some(i) => (&rest[..i], Some(&source[source.len() - (rest.len() - i)..])),
+        None => (rest, None),
+    };
+    let (host, port) = match host_port.rsplit_once(':') {
+        Some((h, p)) if p == "*" || p.bytes().all(|b| b.is_ascii_digit()) => (h, Some(p)),
+        _ => (host_port, None),
+    };
+    let Some(has) = url.host_str().map(|h| h.to_ascii_lowercase()) else { return false };
+    let host_fits = match host.strip_prefix('*') {
+        Some("") => true,
+        Some(under) => under.starts_with('.') && has.ends_with(under) && has.len() > under.len(),
+        None => host == has,
+    };
+    if !host_fits {
+        return false;
+    }
+    let url_port = url.port_or_known_default();
+    let port_fits = match port {
+        Some("*") => true,
+        Some(p) => p.parse().ok() == url_port || (p == "80" && url_port == Some(443)),
+        None => url_port == default_port(url.scheme()),
+    };
+    if !port_fits {
+        return false;
+    }
+    match path {
+        None | Some("/") => true,
+        // A path that ends in a slash covers what is under it; another covers only itself.
+        Some(p) if p.ends_with('/') => url.path().starts_with(p),
+        Some(p) => url.path() == p,
+    }
+}
+
+fn same_origin_or_safer(url: &Url, own: &Url) -> bool {
+    if url.origin() == own.origin() {
+        return true;
+    }
+    let same_host = url.host_str() == own.host_str();
+    let ports = (own.port_or_known_default(), url.port_or_known_default());
+    let upgraded = scheme_covers(own.scheme(), url.scheme()) || matches!((own.scheme(), url.scheme()), ("http", "ws" | "wss") | ("https", "wss"));
+    same_host && upgraded && (ports.0 == ports.1 || (default_port(own.scheme()) == ports.0 && default_port(url.scheme()) == ports.1))
+}
+
+fn keyword(list: &[String], word: &str) -> bool {
+    list.iter().any(|s| s.eq_ignore_ascii_case(word))
+}
+
+fn has_nonce_or_hash(list: &[String]) -> bool {
+    list.iter().any(|s| {
+        let s = s.to_ascii_lowercase();
+        s.starts_with("'nonce-") || s.starts_with("'sha256-") || s.starts_with("'sha384-") || s.starts_with("'sha512-")
+    })
+}
+
+fn nonce_fits(list: &[String], nonce: Option<&str>) -> bool {
+    let Some(nonce) = nonce.filter(|n| !n.is_empty()) else { return false };
+    list.iter().any(|s| s.len() > 8 && s[..7].eq_ignore_ascii_case("'nonce-") && s.ends_with('\'') && &s[7..s.len() - 1] == nonce)
+}
+
+fn hash_fits(list: &[String], text: &str) -> bool {
+    list.iter().any(|s| {
+        let Some(inner) = s.strip_prefix('\'').and_then(|s| s.strip_suffix('\'')) else { return false };
+        let Some((kind, digest)) = inner.split_once('-') else { return false };
+        let kind = kind.to_ascii_lowercase();
+        matches!(kind.as_str(), "sha256" | "sha384" | "sha512") && crate::net::intact(&format!("{kind}-{}", digest.replace('-', "+").replace('_', "/")), text.as_bytes())
+    })
+}
+
+/// What is being asked of the policies.
+enum Ask<'a> {
+    /// Something from an address; a script or style element may carry a nonce, and a script may have been added by another script.
+    Load { url: &'a Url, nonce: Option<&'a str>, by_script: bool },
+    /// Code or style written in the page itself.
+    Inline { text: &'a str, nonce: Option<&'a str>, by_script: bool },
+    Eval,
+}
+
+fn list_allows(kind: Kind, list: &[String], ask: &Ask, own: &Url) -> bool {
+    let script = matches!(kind, Kind::Script | Kind::ScriptAttr);
+    let strict = script && keyword(list, "'strict-dynamic'");
+    match ask {
+        Ask::Eval => keyword(list, "'unsafe-eval'"),
+        Ask::Load { url, nonce, by_script } => {
+            if matches!(kind, Kind::Script | Kind::Style) && nonce_fits(list, *nonce) {
+                return true;
+            }
+            if strict {
+                return *by_script;
+            }
+            list.iter().any(|s| match s.to_ascii_lowercase().as_str() {
+                "'none'" => false,
+                "'self'" => same_origin_or_safer(url, own),
+                k if k.starts_with('\'') => false,
+                _ => source_covers(s, url, own),
+            })
+        }
+        Ask::Inline { text, nonce, by_script } => {
+            let attr = matches!(kind, Kind::ScriptAttr | Kind::StyleAttr);
+            if !attr && (nonce_fits(list, *nonce) || hash_fits(list, text)) {
+                return true;
+            }
+            if attr && keyword(list, "'unsafe-hashes'") && hash_fits(list, text) {
+                return true;
+            }
+            if strict {
+                return !attr && *by_script;
+            }
+            // Naming a nonce or a hash takes back the leave that 'unsafe-inline' gives.
+            keyword(list, "'unsafe-inline'") && !has_nonce_or_hash(list)
+        }
+    }
+}
+
+fn check(kind: Kind, ask: Ask) -> bool {
+    STATE.with(|s| {
+        let mut s = s.borrow_mut();
+        if s.policies.is_empty() {
+            return true;
+        }
+        let Some(own) = s.own.clone() else { return true };
+        let line = if matches!(ask, Ask::Inline { .. }) { std::mem::take(&mut s.line) } else { 0 };
+        let mut allowed = true;
+        let mut found = Vec::new();
+        for p in &s.policies {
+            let Some((name, list)) = kind.directives().iter().find_map(|d| p.directives.iter().find(|(n, _)| n == d)) else { continue };
+            if list_allows(kind, list, &ask, &own) {
+                continue;
+            }
+            let blocked = match &ask {
+                Ask::Load { url, .. } if matches!(url.scheme(), "http" | "https" | "ws" | "wss") => {
+                    let mut u = (*url).clone();
+                    u.set_fragment(None);
+                    u.to_string()
+                }
+                Ask::Load { url, .. } => url.scheme().to_string(),
+                Ask::Inline { .. } => "inline".to_string(),
+                Ask::Eval => "eval".to_string(),
+            };
+            let effective = if matches!(ask, Ask::Eval) { "script-src" } else { kind.directives()[0] };
+            found.push(Violation { effective: effective.to_string(), violated: name.clone(), blocked, policy: p.text.clone(), enforced: !p.report_only, line });
+            allowed &= p.report_only;
+        }
+        s.violations.extend(found);
+        allowed
+    })
+}
+
+/// The script asked about next stands on this line of the page.
+pub fn at_line(line: u32) {
+    STATE.with(|s| s.borrow_mut().line = line);
+}
+
+/// May the page load this address for this purpose?
+pub fn allows(kind: Kind, url: &Url) -> bool {
+    check(kind, Ask::Load { url, nonce: None, by_script: false })
+}
+
+/// May the page load a script or style sheet from this address? `by_script` says a script added the element.
+pub fn allows_element(kind: Kind, url: &Url, nonce: Option<&str>, by_script: bool) -> bool {
+    check(kind, Ask::Load { url, nonce, by_script })
+}
+
+/// May code or style written in the page itself be used?
+pub fn allows_inline(kind: Kind, text: &str, nonce: Option<&str>, by_script: bool) -> bool {
+    check(kind, Ask::Inline { text, nonce, by_script })
+}
+
+/// May text be turned into code (`eval`, `new Function`, a timer given text)?
+pub fn allows_eval() -> bool {
+    check(Kind::Script, Ask::Eval)
+}
+
+/// Would `eval` be refused? Asked without noting a violation, to decide whether to stand guard over it at all.
+pub fn guards_eval() -> bool {
+    STATE.with(|s| {
+        let s = s.borrow();
+        s.policies.iter().any(|p| Kind::Script.directives()[1..].iter().find_map(|d| p.directives.iter().find(|(n, _)| n == d)).is_some_and(|(_, list)| !keyword(list, "'unsafe-eval'")))
+    })
+}
+
+#[cfg(test)]
+pub fn set_for_test(url: &str, policy: &str) {
+    arriving(&[("Content-Security-Policy".to_string(), policy.to_string())]);
+    new_page(&Url::parse(url).unwrap());
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn u(s: &str) -> Url {
+        Url::parse(s).unwrap()
+    }
+
+    #[test]
+    fn sources_cover_what_they_name() {
+        let own = u("https://example.com/page");
+        for (source, url, wanted) in [
+            ("*", "https://other.test/a.js", true),
+            ("*", "data:text/plain,x", false),
+            ("https:", "https://other.test/a.js", true),
+            ("https:", "http://other.test/a.js", false),
+            ("data:", "data:image/png;base64,AAAA", true),
+            ("other.test", "https://other.test/a.js", true),
+            ("other.test", "http://other.test/a.js", false),
+            ("other.test", "https://sub.other.test/a.js", false),
+            ("*.other.test", "https://sub.other.test/a.js", true),
+            ("*.other.test", "https://other.test/a.js", false),
+            ("http://other.test", "https://other.test/a.js", true),
+            ("https://other.test:8443", "https://other.test/a.js", false),
+            ("https://other.test:*", "https://other.test:8443/a.js", true),
+            ("https://other.test/js/", "https://other.test/js/a.js", true),
+            ("https://other.test/js/", "https://other.test/css/a.js", false),
+            ("https://other.test/js/a.js", "https://other.test/js/a.js", true),
+            ("https://other.test/js/a.js", "https://other.test/js/b.js", false),
+        ] {
+            assert_eq!(source_covers(source, &u(url), &own), wanted, "{source} for {url}");
+        }
+    }
+
+    #[test]
+    fn a_policy_refuses_what_it_does_not_name() {
+        set_for_test("https://example.com/", "default-src 'self'; script-src 'nonce-abc' https://cdn.test; img-src *; style-src 'unsafe-inline'");
+        assert!(any());
+        // Scripts: the nonce, or the named host; not the page's own origin, which script-src leaves out.
+        assert!(allows_inline(Kind::Script, "x()", Some("abc"), false));
+        assert!(!allows_inline(Kind::Script, "x()", Some("xyz"), false));
+        assert!(!allows_inline(Kind::Script, "x()", None, false));
+        assert!(allows_element(Kind::Script, &u("https://cdn.test/a.js"), None, false));
+        assert!(!allows_element(Kind::Script, &u("https://example.com/a.js"), None, false));
+        assert!(allows_element(Kind::Script, &u("https://example.com/a.js"), Some("abc"), false));
+        assert!(!allows_inline(Kind::ScriptAttr, "x()", None, false));
+        assert!(!allows_eval());
+        assert!(guards_eval());
+        // The rest fall back on default-src, where they have no directive of their own.
+        assert!(allows(Kind::Img, &u("https://anywhere.test/p.png")));
+        assert!(allows_inline(Kind::Style, "p{}", None, false));
+        assert!(allows(Kind::Connect, &u("https://example.com/api")));
+        assert!(!allows(Kind::Connect, &u("https://other.test/api")));
+        let found = take_violations();
+        assert_eq!(found.len(), 6);
+        assert_eq!((found[0].effective.as_str(), found[0].violated.as_str(), found[0].blocked.as_str()), ("script-src-elem", "script-src", "inline"));
+        assert_eq!(found[2].blocked, "https://example.com/a.js");
+        assert_eq!((found[4].effective.as_str(), found[4].blocked.as_str()), ("script-src", "eval"));
+        assert_eq!((found[5].effective.as_str(), found[5].violated.as_str()), ("connect-src", "default-src"));
+        assert!(found.iter().all(|v| v.enforced));
+    }
+
+    #[test]
+    fn hashes_strict_dynamic_and_reports() {
+        // sha256 of "alert(1)".
+        set_for_test("https://example.com/", "script-src 'sha256-bhHHL3z2vDgxUt0W3dWQOrprscmda2Y5pLsLg4GF+pI=' 'unsafe-inline'");
+        assert!(allows_inline(Kind::Script, "alert(1)", None, false));
+        // Naming a hash takes back what 'unsafe-inline' gives.
+        assert!(!allows_inline(Kind::Script, "alert(2)", None, false));
+        set_for_test("https://example.com/", "script-src 'nonce-abc' 'strict-dynamic' https://cdn.test");
+        // Only what a trusted script adds is trusted; the named host counts for nothing.
+        assert!(!allows_element(Kind::Script, &u("https://cdn.test/a.js"), None, false));
+        assert!(allows_element(Kind::Script, &u("https://anywhere.test/a.js"), None, true));
+        take_violations();
+        // A policy that only reports refuses nothing, and two policies must both allow.
+        arriving(&[("content-security-policy-report-only".into(), "img-src 'none'".into()), ("content-security-policy".into(), "img-src 'self', img-src https:".into())]);
+        new_page(&u("http://example.com/"));
+        assert!(!allows(Kind::Img, &u("http://example.com/p.png")));
+        assert!(!allows(Kind::Img, &u("https://other.test/p.png")));
+        assert!(allows(Kind::Img, &u("https://example.com/p.png")));
+        let found = take_violations();
+        assert_eq!(found.iter().filter(|v| !v.enforced).count(), 3);
+        assert_eq!(found.iter().filter(|v| v.enforced).count(), 2);
+        // A page without a policy is asked nothing.
+        new_page(&u("http://example.com/"));
+        assert!(!any() && allows_eval() && take_violations().is_empty());
+    }
+
+    #[test]
+    fn a_page_is_held_to_its_policy() {
+        let html = "<!DOCTYPE html>\n<meta http-equiv=\"Content-Security-Policy\" content=\"script-src 'nonce-abc'\">\n<body>\n<script nonce=abc>document.body.setAttribute('a', 'ran')</script>\n<script>document.body.setAttribute('b', 'ran')</script>\n<script <script nonce=abc>document.body.setAttribute('c', 'ran')</script>\n<script nonce=abc>try { eval('1') } catch (e) { document.body.setAttribute('d', e.name) }</script>";
+        let mut fonts = crate::font::Fonts::new();
+        let mut net = crate::net::Net::default();
+        let page = crate::page::Page::from_html(&u("about:blank"), html, &mut net, &mut fonts, 800.0, 600.0);
+        let body = page.dom.find_tag("body").unwrap();
+        let got = |name: &str| page.dom.element(body).unwrap().attr(name).map(str::to_string);
+        assert_eq!(got("a").as_deref(), Some("ran"));
+        assert_eq!(got("b"), None, "a script without the nonce ran");
+        assert_eq!(got("c"), None, "a nonce in a tag that markup was slipped into was believed");
+        assert_eq!(got("d").as_deref(), Some("EvalError"));
+        assert_eq!(page.dom.scripts.values().map(|s| s.0).max(), Some(7));
+        new_page(&u("about:blank"));
+    }
+}

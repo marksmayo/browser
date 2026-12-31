@@ -159,7 +159,12 @@ password-manager content script) plus per-API unit tests.
   stream breaks off). Left: HTTP/2, then HTTP/3; zstd; the full public suffix list; `SameSite=Strict`
   on links followed from another site; compressed WebSocket messages.
 - Done: subresource integrity (`integrity` on scripts and style sheets, and as an option of `fetch`).
-  Left: Content Security Policy, the HSTS preload list, certificate error pages.
+- Done: Content Security Policy (`src/csp.rs`), from the response's headers and from `<meta>`: scripts
+  (addresses, nonces, hashes, `'strict-dynamic'`, handlers written as attributes, `eval`), style sheets,
+  pictures and `fetch`/`XMLHttpRequest`; policies that only report; `securitypolicyviolation` events.
+  Left: `style` attributes, fonts, media, frames, workers and sockets; `report-uri`/`report-to`;
+  `frame-ancestors`, `sandbox`, `form-action`, `base-uri`; the policies of documents in frames.
+  Left: the HSTS preload list, certificate error pages.
 - Proxy settings, custom certificates, downloads.
 - Device APIs (WebUSB, Web Serial, Web Bluetooth): last, and only behind a permission prompt.
 

@@ -4,10 +4,44 @@
   const native = new Set(Object.getOwnPropertyNames(g));
   const N = {};
   for (const k of ['type', 'name', 'parent', 'children', 'data', 'setData', 'text', 'getAttr', 'setAttr', 'removeAttr', 'attrNames',
-    'intact', 'formValue', 'states', 'create', 'insert', 'remove', 'clone', 'parse', 'serialize', 'query', 'matches', 'log', 'now', 'env', 'resolve', 'fetch', 'computed', 'loadDoc', 'checked', 'setChecked', 'doctype', 'ns', 'parseDoc', 'setSheet', 'navigate', 'scrollTo', 'extGet', 'extSet', 'value', 'setValue', 'resetValue', 'validity', 'custom', 'setCustom', 'rect', 'urlParse', 'random', 'digest', 'storeGet', 'storeSet', 'setUrl', 'historyGo', 'media', 'cssSupports', 'activation', 'submit', 'focus', 'selection', 'setSelection', 'selected', 'select', 'animate', 'send', 'arrived', 'busy', 'image', 'settleImages', 'module', 'socket', 'listen', 'say', 'cookies', 'setCookie', 'cv', 'cvs', 'cvDraw', 'cvPattern', 'cvRead', 'cvWrite', 'cvEncode', 'cvDecode', 'world', 'runIn', 'dropDoc', 'importMap', 'attachShadow', 'shadow', 'host', 'up', 'top', 'tpl', 'assigned', 'slotOf', 'allUnder', 'adopt', 'shadowed', 'textRects', 'utf8', 'fromUtf8', 'bytes', 'byteString', 'base64', 'unbase64', 'holds', 'pack', 'worker', 'tellWorker', 'endWorker', 'workerPost', 'workerError', 'workerClose', 'portPair', 'portHere', 'portLeaves', 'portSay', 'blobPut', 'blobGet', 'blobDrop', 'jobs', 'rest', 'dbOrigin', 'dbLock', 'dbClose', 'dbVersion', 'dbOthers', 'dbConnect', 'dbDestroy', 'dbList', 'dbSchema', 'dbBegin', 'dbReady', 'dbEnd', 'dbChange', 'dbNext', 'dbBump', 'dbPut', 'dbEntry', 'dbDelete', 'dbCount', 'dbWalk']) {
+    'intact', 'formValue', 'states', 'create', 'insert', 'remove', 'clone', 'parse', 'serialize', 'query', 'matches', 'log', 'now', 'env', 'resolve', 'fetch', 'computed', 'loadDoc', 'checked', 'setChecked', 'doctype', 'ns', 'parseDoc', 'setSheet', 'navigate', 'scrollTo', 'extGet', 'extSet', 'value', 'setValue', 'resetValue', 'validity', 'custom', 'setCustom', 'rect', 'urlParse', 'random', 'digest', 'storeGet', 'storeSet', 'setUrl', 'historyGo', 'media', 'cssSupports', 'activation', 'submit', 'focus', 'selection', 'setSelection', 'selected', 'select', 'animate', 'send', 'arrived', 'busy', 'csp', 'cspTake', 'image', 'settleImages', 'module', 'socket', 'listen', 'say', 'cookies', 'setCookie', 'cv', 'cvs', 'cvDraw', 'cvPattern', 'cvRead', 'cvWrite', 'cvEncode', 'cvDecode', 'world', 'runIn', 'dropDoc', 'importMap', 'attachShadow', 'shadow', 'host', 'up', 'top', 'tpl', 'assigned', 'slotOf', 'allUnder', 'adopt', 'shadowed', 'textRects', 'utf8', 'fromUtf8', 'bytes', 'byteString', 'base64', 'unbase64', 'holds', 'pack', 'worker', 'tellWorker', 'endWorker', 'workerPost', 'workerError', 'workerClose', 'portPair', 'portHere', 'portLeaves', 'portSay', 'blobPut', 'blobGet', 'blobDrop', 'jobs', 'rest', 'dbOrigin', 'dbLock', 'dbClose', 'dbVersion', 'dbOthers', 'dbConnect', 'dbDestroy', 'dbList', 'dbSchema', 'dbBegin', 'dbReady', 'dbEnd', 'dbChange', 'dbNext', 'dbBump', 'dbPut', 'dbEntry', 'dbDelete', 'dbCount', 'dbWalk']) {
     N[k] = g['__' + k];
     try { delete g['__' + k]; } catch (e) { /* stays as a harmless global */ }
   }
+  // ---------------------------------------------------------------- content security policy
+  // The platform's own use of these is not the page's, and is not held to the page's policy.
+  const realEval = g.eval, RealFunction = g.Function;
+  let cspOn = false, cspDue = false;
+  const ofThisPage = (el) => !frameDocs.size || !frameDocs.has(el.ownerDocument[ID]);
+  function cspAsk(kind, what, nonce, byScript) {
+    if (!cspOn) return true;
+    const ok = N.csp(kind, String(what), nonce === null || nonce === undefined ? null : String(nonce), byScript ? 1 : 0);
+    if (!cspDue) { cspDue = true; addTimer(cspFlush, 0, [], false); }
+    return ok;
+  }
+  // Tell the page of what its policy refused.
+  function cspFlush() {
+    cspDue = false;
+    const list = cspOn ? N.cspTake() : null;
+    if (!list) return;
+    for (const v of JSON.parse(list)) {
+      try {
+        dispatch(document, new SecurityPolicyViolationEvent('securitypolicyviolation', { bubbles: true, composed: true, documentURI: document.URL, referrer: document.referrer, blockedURI: v.blocked,
+          violatedDirective: v.effective, effectiveDirective: v.effective, originalPolicy: v.policy, disposition: v.enforced ? 'enforce' : 'report', statusCode: 200, lineNumber: v.line }));
+      } catch (e) { report(e); }
+    }
+  }
+  g.__cspOn = function () {
+    cspOn = true;
+    if (!N.csp('guards', '', null, 0)) return;
+    // Text is not turned into code where the policy does not allow it.
+    const refused = () => new EvalError("Refused to evaluate a string as JavaScript because 'unsafe-eval' is not an allowed source of script in the page's Content Security Policy");
+    g.eval = function (x) { if (typeof x !== 'string') return x; if (!cspAsk('eval', '')) throw refused(); return realEval(x); };
+    const F = function Function(...a) { if (!cspAsk('eval', '')) throw refused(); return RealFunction(...a); };
+    F.prototype = RealFunction.prototype;
+    try { Object.defineProperty(RealFunction.prototype, 'constructor', { value: F, writable: true, configurable: true }); } catch (e) { /* it stays */ }
+    g.Function = F;
+  };
   const ID = Symbol('node');
   const HTML_NS = 'http://www.w3.org/1999/xhtml';
   const SVG_NS = 'http://www.w3.org/2000/svg';
@@ -146,7 +180,8 @@
   // The function an on<event> attribute stands for, in the world of the document it is in.
   function compile(el, src) {
     const doc = frameDocs.size ? el.ownerDocument : document;
-    return doc === document || !frameDocs.has(doc[ID]) ? new Function('event', src) : new (viewOf(doc).Function)('event', src);
+    if (cspOn && ofThisPage(el) && !cspAsk('script-attr', src)) return function () {};
+    return doc === document || !frameDocs.has(doc[ID]) ? new RealFunction('event', src) : new (viewOf(doc).Function)('event', src);
   }
   function invoke(cur, ev, capturePhase) {
     const map = listeners.get(cur);
@@ -322,6 +357,13 @@
     if (kind && !mod && !/javascript|ecmascript/.test(kind)) return;
     if (!mod && el.hasAttribute('nomodule')) return;
     const src = el.getAttribute('src');
+    if (cspOn && ofThisPage(el)) {
+      const nonce = el.getAttribute('nonce');
+      if (src === null ? !cspAsk('script-inline', el.textContent, nonce, true) : !cspAsk('script-url', N.resolve(src, el[ID]), nonce, true)) {
+        if (src !== null) addTimer(() => dispatch(el, new Event('error')), 0, [], false);
+        return;
+      }
+    }
     const run = (code, url) => {
       if (code === null) { dispatch(el, new Event('error')); return; }
       if (mod) { runModule(el, code, url); return; }
@@ -344,7 +386,7 @@
   function runCode(el, code, url) {
     const doc = frameDocs.size ? el.ownerDocument : document, prev = currentScript;
     currentScript = el;
-    try { if (doc === document || !frameDocs.has(doc[ID])) (0, eval)(code); else N.runIn(viewOf(doc), code, url); } catch (e) { report(e); }
+    try { if (doc === document || !frameDocs.has(doc[ID])) realEval(code); else N.runIn(viewOf(doc), code, url); } catch (e) { report(e); }
     currentScript = prev;
   }
   function runModule(el, code, url) {
@@ -2794,6 +2836,7 @@
   g.__lastStep = () => String(lastStep).slice(0, 200);
   // Do the next thing there is to do; answers the time by the virtual clock, or false if there is nothing.
   g.__tick = function () {
+    if (cspOn && !cspDue) cspFlush();
     // The network takes no time at all by the virtual clock.
     const busy = N.busy();
     if (busy && (arrive(0) || (busy === 2 && !timers.some((t) => t.at <= vnow) && arrive(35000)))) return vnow;
@@ -2806,7 +2849,7 @@
     vnow = Math.max(vnow, t.at);
     if (t.every >= 0) { t.at = vnow + t.every; t.seq = seq++; } else timers.splice(best, 1);
     try {
-      if (typeof t.fn === 'function') t.fn.apply(g, t.args); else (0, eval)(String(t.fn));
+      if (typeof t.fn === 'function') t.fn.apply(g, t.args); else realEval(String(t.fn));
     } catch (e) { report(e); }
     N.jobs();
     ended();
@@ -2829,6 +2872,7 @@
     console.error('Uncaught (in promise) ' + (stack.includes(text) ? stack : text + (stack && '\n' + stack)));
   };
   g.__pump = function () {
+    if (cspOn && !cspDue) cspFlush();
     const began = N.now();
     for (;;) {
       // What promises have to do comes before the next thing to happen.
@@ -2843,7 +2887,7 @@
       vnow = now;
       if (t.every >= 0) { t.at = now + t.every; t.seq = seq++; } else timers.splice(best, 1);
       try {
-        if (typeof t.fn === 'function') t.fn.apply(g, t.args); else (0, eval)(String(t.fn));
+        if (typeof t.fn === 'function') t.fn.apply(g, t.args); else realEval(String(t.fn));
       } catch (e) { report(e); }
       N.jobs();
       ended();
@@ -3076,6 +3120,7 @@
   g.__scriptDone = function (id, ok) { dispatch(wrap(id), new Event(ok ? 'load' : 'error')); };
   g.__runModule = function (id, code, url) { runModule(wrap(id), code, url); };
   g.__documentRead = function () {
+    if (cspOn) cspFlush();
     if (document.readyState !== 'loading') return;
     document.readyState = 'interactive';
     dispatch(document, new Event('readystatechange'));
@@ -3098,7 +3143,7 @@
       const body = document.body;
       if (typeof g.onload !== 'function' && body) {
         const src = N.getAttr(body[ID], 'onload');
-        if (src !== null) { try { g.onload = new Function('event', src); } catch (e) { report(e); } }
+        if (src !== null) { try { g.onload = new RealFunction('event', src); } catch (e) { report(e); } }
       }
       dispatch(g, new Event('load'));
       dispatch(g, new Event('pageshow'));
@@ -3436,6 +3481,14 @@
   class ErrorEvent extends Event {
     constructor(type, init) { super(type, init); init = init || {}; this.message = init.message || ''; this.filename = init.filename || ''; this.lineno = init.lineno || 0; this.colno = init.colno || 0; this.error = init.error === undefined ? null : init.error; }
   }
+  class SecurityPolicyViolationEvent extends Event {
+    constructor(type, init) {
+      super(type, init); init = init || {};
+      for (const k of ['documentURI', 'referrer', 'blockedURI', 'violatedDirective', 'effectiveDirective', 'originalPolicy', 'sourceFile', 'sample']) this[k] = init[k] === undefined ? '' : String(init[k]);
+      this.disposition = init.disposition === 'report' ? 'report' : 'enforce';
+      this.statusCode = init.statusCode || 0; this.lineNumber = init.lineNumber || 0; this.columnNumber = init.columnNumber || 0;
+    }
+  }
   class PopStateEvent extends Event { constructor(type, init) { super(type, init); this.state = init && init.state !== undefined ? init.state : null; } }
   class HashChangeEvent extends Event { constructor(type, init) { super(type, init); this.oldURL = (init && init.oldURL) || ''; this.newURL = (init && init.newURL) || ''; } }
   class ProgressEvent extends Event { constructor(type, init) { super(type, init); init = init || {}; this.lengthComputable = !!init.lengthComputable; this.loaded = init.loaded || 0; this.total = init.total || 0; } }
@@ -3748,6 +3801,7 @@
   // The same without waiting for it: `then` gets the answer. Answers a function that calls it off.
   function transferLater(url, method, headers, body, mode, credentials, then) {
     if (/^blob:/i.test(url)) { const t = addTimer(() => then(transfer(url, method, headers, body, mode, credentials)), 0, [], false); return () => clearTimer(t); }
+    if (cspOn && mode !== 'script' && !cspAsk('connect', url)) { addTimer(() => then(null), 0, [], false); return () => {}; }
     const id = N.send(url, method, body ? toByteString(body) : null, JSON.stringify(headers), mode, credentials);
     if (!id) { addTimer(() => then(null), 0, [], false); return () => {}; }
     requests.set(id, (r) => then(answer(r)));
@@ -4557,7 +4611,7 @@
     const parts = N.urlParse(String(to), document.baseURI || href);
     if (parts === null) { N.navigate(String(to)); return; }
     const u = parts[0], bare = (s) => s.replace(/#.*$/, '');
-    if (/^javascript:/i.test(u)) { try { (0, eval)(decodeURIComponent(u.slice(11))); } catch (e) { report(e); } return; }
+    if (/^javascript:/i.test(u)) { try { realEval(decodeURIComponent(u.slice(11))); } catch (e) { report(e); } return; }
     if (u.indexOf('#') < 0 || bare(u) !== bare(href)) { N.navigate(u); return; }
     const old = href;
     pushEntry(null, u, replace || u === href);
@@ -4636,7 +4690,7 @@
     requestIdleCallback(fn, opts) { const start = N.now(); return addTimer(() => fn({ didTimeout: false, timeRemaining() { return Math.max(0, 50 - (N.now() - start)); } }), 1, [], false); },
     cancelIdleCallback: clearTimer,
     MutationObserver, URL, URLSearchParams, Blob, File, FileReader, FormData, ElementInternals, CustomStateSet, Headers, Request, Response, AbortController, AbortSignal,
-    TextEncoder, TextDecoder, Storage, Selection, DOMParser, XMLSerializer, MediaQueryList, MessageEvent, MessageChannel, MessagePort, ErrorEvent,
+    TextEncoder, TextDecoder, Storage, Selection, DOMParser, XMLSerializer, MediaQueryList, MessageEvent, MessageChannel, MessagePort, ErrorEvent, SecurityPolicyViolationEvent,
     PopStateEvent, HashChangeEvent, ProgressEvent, PointerEvent, XMLHttpRequestUpload, XMLHttpRequestEventTarget,
     CustomElementRegistry: function CustomElementRegistry() { throw new TypeError('Illegal constructor'); }, Crypto: function Crypto() { throw new TypeError('Illegal constructor'); },
     History: function History() { throw new TypeError('Illegal constructor'); },

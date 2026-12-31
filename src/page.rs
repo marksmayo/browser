@@ -223,6 +223,7 @@ impl Page {
             Err(e) => (0, Some(e.clone())),
         };
         net.sender = None;
+        crate::csp::arriving(got.as_ref().map_or(&[], |r| &r.headers));
         let (html, final_url) = match got {
             Ok(_) if url.as_str() == "about:help" => (crate::brand::help_page(), url.clone()),
             Ok(_) if url.as_str() == "about:extensions" => (crate::ext::about_page(), url.clone()),
@@ -271,6 +272,8 @@ impl Page {
         let t = Instant::now();
         let mut dom = crate::html::parse(html);
         timing.parse_ms = ms(t);
+        crate::csp::new_page(url);
+        crate::csp::read_metas(&dom);
         let injections = crate::ext::for_url(url);
         let mut ext_sheets = Vec::new();
         for inj in &injections {
@@ -612,7 +615,10 @@ impl Page {
                 "style" => {
                     media_attrs |= e.attr("media").is_some();
                     if crate::css::media_attr_matches(e.attr("media").unwrap_or("")) {
-                        load_sheet(&dom.sheet_text(n), &base, net, &mut sheets, 0);
+                        let text = dom.sheet_text(n);
+                        if crate::csp::style_inline(&text, e.attr("nonce")) {
+                            load_sheet(&text, &base, net, &mut sheets, 0);
+                        }
                     }
                 }
                 "link" => {
@@ -622,7 +628,7 @@ impl Page {
                     if let Some(css) = dom.sheet_override(n).filter(|_| media_ok) {
                         load_sheet(css, &base, net, &mut sheets, 0);
                     } else if rel.split_ascii_whitespace().any(|r| r == "stylesheet") && !rel.contains("alternate") && media_ok {
-                        if let Some(u) = e.attr("href").and_then(|h| base.join(h.trim()).ok()) {
+                        if let Some(u) = e.attr("href").and_then(|h| base.join(h.trim()).ok()).filter(|u| crate::csp::style_link(u, e.attr("nonce"))) {
                             // The same sheet may be asked for with a digest and without one.
                             let wanted = e.attr("integrity").unwrap_or("").trim();
                             let key = if wanted.is_empty() { u.to_string() } else { format!("{u} {wanted}") };
@@ -944,8 +950,19 @@ fn run_scripts(dom: &mut Dom, url: &Url, net: &mut Net, fonts: &mut Fonts, vw: f
         let src = e.attr("src").filter(|_| kind != ScriptKind::ImportMap);
         let waits = kind == ScriptKind::Module || (src.is_some() && (e.attr("defer").is_some() || e.attr("async").is_some()));
         let at = src.map_or(Some(url.clone()), |s| base.join(s.trim()).ok());
+        let (line, believed) = dom.scripts.get(&n).copied().unwrap_or((0, true));
+        let nonce = e.attr("nonce").filter(|_| believed);
+        crate::csp::at_line(line);
         let code = match (src, &at) {
-            (None, _) => Some(dom.text_content(n)),
+            (None, _) => {
+                let text = dom.text_content(n);
+                // What the page's policy refuses is as if it were not there.
+                if !crate::csp::allows_inline(crate::csp::Kind::Script, &text, nonce, false) {
+                    continue;
+                }
+                Some(text)
+            }
+            (Some(_), Some(u)) if !crate::csp::allows_element(crate::csp::Kind::Script, u, nonce, false) => None,
             (Some(_), Some(u)) => net.fetch(u).ok().filter(|r| r.status < 400 && crate::net::intact(e.attr("integrity").unwrap_or(""), &r.bytes)).map(|r| decode_text(&r.bytes, &r.content_type)),
             _ => None,
         };
@@ -961,6 +978,9 @@ fn run_scripts(dom: &mut Dom, url: &Url, net: &mut Net, fonts: &mut Fonts, vw: f
     let mut js = crate::js::Js::next();
     js.enter(dom, net, fonts, url, (vw, vh), |js| {
         js.boot();
+        if crate::csp::any() {
+            js.csp_on();
+        }
         for inj in injections {
             js.content_script(inj);
         }

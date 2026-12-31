@@ -10,6 +10,7 @@ mod cache;
 mod computed;
 mod canvas;
 mod cookies;
+mod csp;
 mod css;
 mod cssx;
 mod svg;

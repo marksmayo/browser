@@ -67,7 +67,7 @@ fn is_heading(t: &str) -> bool {
 }
 
 fn new_parser(src: &str) -> Parser<'_> {
-    Parser { s: src.as_bytes(), src, pos: 0, dom: Dom::new(), stack: Vec::new(), html: None, head: None, body: None, text: String::new(), saw_doctype: false, base: 2, afe: Vec::new() }
+    Parser { s: src.as_bytes(), src, pos: 0, dom: Dom::new(), stack: Vec::new(), html: None, head: None, body: None, text: String::new(), saw_doctype: false, base: 2, afe: Vec::new(), dup: false, lines: (0, 1) }
 }
 
 /// Newlines are normalised before parsing: CR and CRLF become LF.
@@ -134,6 +134,10 @@ struct Parser<'a> {
     s: &'a [u8],
     src: &'a str,
     pos: usize,
+    /// The tag just read gave an attribute twice.
+    dup: bool,
+    /// A place in the source and the line it is on, from which the lines of later places are counted.
+    lines: (usize, u32),
     dom: Dom,
     stack: Vec<NodeId>,
     html: Option<NodeId>,
@@ -229,10 +233,20 @@ impl<'a> Parser<'a> {
                 self.pos = (end + 1).min(n);
             } else if rest.len() > 1 && rest[1].is_ascii_alphabetic() {
                 self.flush_text();
+                let at = self.pos;
                 self.pos += 1;
                 let name = self.read_name();
                 let (attrs, self_closing) = self.read_attrs();
+                let script = name == "script";
+                let slipped = |t: &String| t.contains("<script") || t.contains("<style");
+                let believed = script && !self.dup && !attrs.iter().any(|(k, v)| slipped(k) || slipped(&v.to_ascii_lowercase()));
+                let before = self.dom.nodes.len();
                 self.start_tag(&name, attrs, self_closing);
+                let made = if script { (before..self.dom.nodes.len()).find(|&n| self.dom.element(n).is_some_and(|e| e.tag == "script")) } else { None };
+                if let Some(made) = made.filter(|_| at >= self.lines.0) {
+                    self.lines = (at, self.lines.1 + self.s[self.lines.0..at].iter().filter(|&&b| b == b'\n').count() as u32);
+                    self.dom.scripts.insert(made, (self.lines.1, believed));
+                }
             } else {
                 self.text.push('<');
                 self.pos += 1;
@@ -471,6 +485,7 @@ impl<'a> Parser<'a> {
         let mut attrs: Vec<(String, String)> = Vec::new();
         let n = self.s.len();
         let mut self_closing = false;
+        self.dup = false;
         loop {
             while self.pos < n && (self.s[self.pos].is_ascii_whitespace() || self.s[self.pos] == b'/') {
                 self_closing = self.s[self.pos] == b'/';
@@ -523,6 +538,8 @@ impl<'a> Parser<'a> {
             }
             if !attrs.iter().any(|(k, _)| *k == name) {
                 attrs.push((name, value));
+            } else {
+                self.dup = true;
             }
         }
         (attrs, self_closing)

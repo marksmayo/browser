@@ -86,6 +86,9 @@ pub struct Dom {
     pub ui: Ui,
     /// Animations started by scripts (`element.animate`), oldest first.
     pub animations: HashMap<NodeId, Vec<std::rc::Rc<crate::anim::Scripted>>>,
+    /// Of each script the parser made: the line its tag is on, and whether its nonce may be believed
+    /// (not when the tag looks as if markup had been slipped into it).
+    pub scripts: HashMap<NodeId, (u32, bool)>,
     /// Shadow trees and the contents of templates.
     pub shadows: crate::shadow::Shadows,
     /// The documents in frames, each with the element that shows it.
@@ -98,7 +101,7 @@ impl Dom {
     pub const ROOT: NodeId = 0;
 
     pub fn new() -> Dom {
-        Dom { nodes: vec![Node { parent: None, children: Vec::new(), data: NodeData::Document }], quirks: false, sheets: HashMap::default(), values: HashMap::default(), custom_errors: HashMap::default(), internals: HashMap::default(), states: HashMap::default(), ui: Ui::default(), animations: HashMap::default(), shadows: Default::default(), frames: HashMap::default(), addresses: HashMap::default() }
+        Dom { nodes: vec![Node { parent: None, children: Vec::new(), data: NodeData::Document }], quirks: false, sheets: HashMap::default(), values: HashMap::default(), custom_errors: HashMap::default(), internals: HashMap::default(), states: HashMap::default(), ui: Ui::default(), animations: HashMap::default(), scripts: HashMap::default(), shadows: Default::default(), frames: HashMap::default(), addresses: HashMap::default() }
     }
     pub fn create(&mut self, data: NodeData) -> NodeId {
         self.nodes.push(Node { parent: None, children: Vec::new(), data });

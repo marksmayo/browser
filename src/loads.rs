@@ -434,6 +434,10 @@ pub fn image(net: &mut Net, url: &Url, density: f32, cors: Option<Credentials>) 
         if let Some(known) = l.images.get(&key) {
             return known.clone();
         }
+        if matches!(url.scheme(), "http" | "https" | "data" | "blob") && !crate::csp::image(url) {
+            l.images.insert(key, Some(None));
+            return Some(None);
+        }
         l.images.insert(key.clone(), None);
         let warm = if cors.is_none() { net.warm.remove(url.as_str()) } else { None };
         l.give(Job { url: url.clone(), method: "GET".into(), headers: Vec::new(), body: None, warm, page: net.page.clone(), what: What::Image(key.clone(), density, cors) });

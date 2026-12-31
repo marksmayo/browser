@@ -393,7 +393,9 @@ impl Host {
                     if !self.linked.contains_key(&key) {
                         let mut out = Vec::new();
                         let base = home.clone();
-                        crate::page::load_sheet(&text, &base, self.net(), &mut out, 0);
+                        if crate::csp::style_inline(&text, el.attr("nonce")) {
+                            crate::page::load_sheet(&text, &base, self.net(), &mut out, 0);
+                        }
                         self.linked.insert(key.clone(), out);
                     }
                     sheets.extend(self.linked[&key].iter().cloned());
@@ -403,7 +405,7 @@ impl Host {
                         crate::page::load_sheet(&css, &base, self.net(), &mut sheets, 0);
                         continue;
                     }
-                    let Some(u) = el.attr("href").and_then(|h| home.join(h.trim()).ok()) else { continue };
+                    let Some(u) = el.attr("href").and_then(|h| home.join(h.trim()).ok()).filter(|u| crate::csp::style_link(u, el.attr("nonce"))) else { continue };
                     let wanted = el.attr("integrity").unwrap_or("").trim().to_string();
                     let key = if wanted.is_empty() { u.to_string() } else { format!("{u} {wanted}") };
                     if !self.linked.contains_key(&key) {
@@ -1971,6 +1973,24 @@ fn natives() -> Vec<(&'static str, NativeFn)> {
         host(|h| crate::cookies::set_by_script(&h.base, &text));
         Ok(UNDEFINED)
     }));
+    // __csp(kind, what, nonce, by script) -> whether the page's policy allows it
+    v.push(("__csp", |ctx, _, a| {
+        use crate::csp::Kind;
+        let (kind, what) = (str_arg(a, 0, ctx)?, str_arg(a, 1, ctx)?);
+        let nonce = if a.n > 2 && !a.get(2).is_nullish() { Some(str_arg(a, 2, ctx)?) } else { None };
+        let by_script = or_zero(a, 3, ctx)? != 0.0;
+        let at = |rel: &str| host(|h| h.base.join(rel.trim()).ok());
+        Ok(Value::from(match kind.as_str() {
+            "script-url" => at(&what).is_none_or(|u| crate::csp::allows_element(Kind::Script, &u, nonce.as_deref(), by_script)),
+            "script-inline" => crate::csp::allows_inline(Kind::Script, &what, nonce.as_deref(), by_script),
+            "script-attr" => crate::csp::allows_inline(Kind::ScriptAttr, &what, None, false),
+            "connect" => at(&what).is_none_or(|u| crate::csp::allows(Kind::Connect, &u)),
+            "eval" => crate::csp::allows_eval(),
+            "guards" => crate::csp::guards_eval(),
+            _ => true,
+        }))
+    }));
+    v.push(("__cspTake", |ctx, _, _| Ok(crate::csp::take_json().map_or(NULL, |t| s(&t, ctx)))));
     v.push(("__busy", |_, _, _| Ok(Value::int(crate::loads::busy() as i32))));
     // __image(id) -> [state, width, height, address]: 0 no image, 1 on its way, 2 here, 3 broken
     v.push(("__image", |ctx, _, a| {
@@ -2620,6 +2640,11 @@ impl Js {
 
     /// Fire DOMContentLoaded and load, then switch timers to the real clock: the page stays alive
     /// and `pump` runs whatever has come due.
+    /// The page has a content security policy: its scripts are held to it and told of what it refuses.
+    pub fn csp_on(&mut self) {
+        self.call("__cspOn", &[]);
+    }
+
     pub fn go_live(&mut self) {
         self.call("__fireLoad", &[]);
         self.call("__goLive", &[]);
