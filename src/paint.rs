@@ -184,6 +184,10 @@ impl Canvas {
     }
 
     pub fn text(&mut self, fonts: &mut Fonts, font: usize, size: f32, x: f32, baseline: f32, text: &str, c: Color, letter_spacing: f32) {
+        // Text that cannot be seen (the text over the pages of a PDF, for one) needs no glyphs made.
+        if c.a == 0 {
+            return;
+        }
         let (size, x, baseline, letter_spacing) = (size * self.scale, x * self.scale, baseline * self.scale, letter_spacing * self.scale);
         let mut pen = x;
         let by = baseline.round() as i32;

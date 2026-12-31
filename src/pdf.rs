@@ -17,3 +17,6 @@ pub mod sfnt;
 pub mod shade;
 pub mod type1;
 pub mod view;
+
+#[cfg(test)]
+mod tests;

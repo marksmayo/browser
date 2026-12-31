@@ -1914,7 +1914,7 @@ fn natives() -> Vec<(&'static str, NativeFn)> {
                 let ty = r.content_type.to_ascii_lowercase();
                 if pdf {
                     kind = "html";
-                    let parsed = crate::html::parse(&crate::pdf::view::page(&r, h.fonts()));
+                    let parsed = crate::html::parse(&crate::pdf::view::framed(&r, h.fonts()));
                     for &c in &parsed.nodes[Dom::ROOT].children {
                         let k = import(&parsed, c, &mut h.dom);
                         h.dom.append(doc, k);

@@ -218,8 +218,18 @@ const LOOK: &str = "<style>html{background:#525659}body{margin:0;font:13px sans-
 .page a{position:absolute;display:block}.d{position:absolute;left:0;width:1px;height:1px}\
 .say{max-width:520px;margin:15vh auto;text-align:center;font-size:15px;line-height:1.5}.say h1{font-size:20px;font-weight:600}</style>";
 
-/// The page that shows a PDF, and (when it could be read) the document, kept for its canvases.
+/// The page that shows a PDF a tab has gone to. The document is kept for its canvases, through
+/// the clearing that comes when the page is built.
 pub fn page(r: &Resource, fonts: &mut Fonts) -> String {
+    open(r, fonts, true)
+}
+
+/// The same for a PDF in a frame of a page that is there already: kept until that page goes.
+pub fn framed(r: &Resource, fonts: &mut Fonts) -> String {
+    open(r, fonts, false)
+}
+
+fn open(r: &Resource, fonts: &mut Fonts, fresh: bool) -> String {
     let name = file_name(r);
     // What was fetched can be kept as it came; a file on the disk is there already.
     let save = if matches!(r.url.scheme(), "http" | "https") { format!("<a href=\"{}\" download=\"{}\">Save</a>", esc(r.url.as_str()), esc(&name)) } else { String::new() };
@@ -234,7 +244,9 @@ pub fn page(r: &Resource, fonts: &mut Fonts) -> String {
         s.next += 1;
         let id = s.next;
         s.docs.insert(id, doc.clone());
-        s.fresh.push(id);
+        if fresh {
+            s.fresh.push(id);
+        }
         id
     });
     write_page(&doc, id, &name, &save, fonts)
