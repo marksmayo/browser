@@ -158,6 +158,67 @@ fn assigns(e: &Expr) -> bool {
     }
 }
 
+/// Could evaluating this change the variable called `n`? Only by assigning to that name: what
+/// closures change is in cells, never in a register.
+fn changes(e: &Expr, n: Key) -> bool {
+    let any = |l: &[Expr]| l.iter().any(|e| changes(e, n));
+    let target = |t: &Expr| match t {
+        Expr::Var(m, _) => *m == n,
+        t => changes(t, n),
+    };
+    match e {
+        Expr::Bin(_, a, b, _) | Expr::Log(_, a, b) | Expr::Index(a, b, _, _) => changes(a, n) || changes(b, n),
+        Expr::Unary(_, a, _) | Expr::Member(a, ..) | Expr::Private(a, ..) | Expr::Chain(a) | Expr::Spread(a) | Expr::SuperIndex(a, _) | Expr::PrivateIn(_, a, _) => changes(a, n),
+        Expr::Cond(a, b, c) => changes(a, n) || changes(b, n) || changes(c, n),
+        Expr::Call(f, l, ..) | Expr::New(f, l, _) => changes(f, n) || any(l),
+        Expr::Array(l) | Expr::Seq(l) | Expr::Template(_, l) => any(l),
+        Expr::Update(_, _, t, _) => target(t),
+        Expr::Assign(p, v, _) => match &**p {
+            Pat::Name(m, _) => *m == n || changes(v, n),
+            Pat::Expr(t) => target(t) || changes(v, n),
+            _ => true,
+        },
+        Expr::AssignOp(_, t, v, _) | Expr::AssignLog(_, t, v, _) => target(t) || changes(v, n),
+        e => assigns(e),
+    }
+}
+
+/// The variable whose own register may be what an expression gives as its value.
+fn var_of(e: &Expr) -> Option<Key> {
+    match e {
+        Expr::Var(n, _) => Some(*n),
+        Expr::Update(true, _, t, _) => var_of(t),
+        Expr::Seq(l) => l.last().and_then(var_of),
+        _ => None,
+    }
+}
+
+/// Is the value of `l` safe in the register it comes in while `later` is evaluated?
+fn stays(l: &Expr, later: &Expr) -> bool {
+    match var_of(l) {
+        Some(n) => !changes(later, n),
+        None => true,
+    }
+}
+
+/// What an assignment evaluates between its target and the store: all the target must outlast.
+#[derive(Clone, Copy)]
+enum Keep<'a> {
+    Always,
+    Over(&'a Expr),
+    Never,
+}
+
+impl Keep<'_> {
+    fn temp(self, e: &Expr) -> bool {
+        match self {
+            Keep::Always => true,
+            Keep::Over(later) => !stays(e, later),
+            Keep::Never => false,
+        }
+    }
+}
+
 /// A function or class without a name of its own takes that of what it is assigned to.
 fn nameless(e: &Expr) -> bool {
     match e {
@@ -989,6 +1050,11 @@ impl<'a> Compiler<'a> {
                     match (p, init) {
                         (Pat::Name(n, pos), Some(e)) => {
                             if *kind == VarKind::Var {
+                                if let Some(own) = self.own_reg(*n).filter(|_| !matches!(e, Expr::Class(_))) {
+                                    self.named(e, p, Some(own));
+                                    self.next = keep;
+                                    continue;
+                                }
                                 let r = self.named(e, p, None);
                                 let (v, asks) = self.find(*n);
                                 if asks.is_empty() && !matches!(v.loc, Loc::Global) { self.init_var(*n, r) } else { self.write(*n, *pos, r) }
@@ -1607,7 +1673,7 @@ impl<'a> Compiler<'a> {
             Expr::Bin(op, l, r, pos) if !self.plain => {
                 use BinOp::*;
                 if let (Lt | Le | Gt | Ge | SEq | SNe, Some(n)) = (*op, small(r)) {
-                    let a = self.expr(l, None);
+                    let a = self.operand(l);
                     self.place(*pos);
                     let j = match (*op, want) {
                         (Lt, true) => self::Op::JLtI(a, n, 0),
@@ -1658,9 +1724,108 @@ impl<'a> Compiler<'a> {
 
     /// Two operands. The first is put aside if the second could change it.
     fn pair(&mut self, l: &Expr, r: &Expr) -> (R, R) {
-        let a = if assigns(r) { self.expr_temp(l) } else { self.expr(l, None) };
-        let b = self.expr(r, None);
+        let a = if stays(l, r) { self.operand(l) } else { self.expr_temp(l) };
+        let b = self.operand(r);
         (a, b)
+    }
+
+    /// Evaluate what an instruction reads right away, or what `stays` has looked at: `++x` is
+    /// then just the register of the variable.
+    fn operand(&mut self, e: &Expr) -> R {
+        if let Expr::Update(true, by, t, pos) = e {
+            if let Expr::Var(n, _) = &**t {
+                if let Some(own) = self.own_reg(*n) {
+                    self.update(true, *by, t, *pos, None);
+                    return own;
+                }
+            }
+        }
+        self.expr(e, None)
+    }
+
+    /// The register of a variable that is simply written to: no cell, no check, nobody to ask.
+    fn own_reg(&mut self, n: Key) -> Option<R> {
+        let (v, asks) = self.find(n);
+        match v.loc {
+            Loc::Reg(r) if asks.is_empty() && !v.early && !matches!(v.kind, Kind::Const | Kind::FuncName | Kind::Import) => Some(r),
+            _ => None,
+        }
+    }
+
+    /// `name = e`. Every expression puts its value in place with its last instruction, so a
+    /// variable in a register can take it at once.
+    fn assign_name(&mut self, n: Key, npos: Pos, e: &Expr, p: &Pat, d: Option<R>) {
+        if let Some(own) = self.own_reg(n).filter(|_| !matches!(e, Expr::Class(_))) {
+            self.named(e, p, Some(own));
+            if let Some(d) = d.filter(|&d| d != own) {
+                self.emit(Op::Move(d, own));
+            }
+            return;
+        }
+        let r = self.named(e, p, None);
+        self.write(n, npos, r);
+        if let Some(d) = d.filter(|&d| d != r) {
+            self.emit(Op::Move(d, r));
+        }
+    }
+
+    /// `target = e` where the target is not a name.
+    fn assign_member(&mut self, t: &Expr, e: &Expr, pos: Pos, d: Option<R>) {
+        let target = self.target_for(t, Keep::Over(e));
+        let r = self.expr(e, None);
+        self.place(pos);
+        self.assign_to(t, &target, r);
+        if let Some(d) = d {
+            self.emit(Op::Move(d, r));
+        }
+    }
+
+    /// `target op= e`.
+    fn assign_op(&mut self, op: BinOp, t: &Expr, e: &Expr, pos: Pos, d: Option<R>) {
+        if let Expr::Var(n, npos) = t {
+            let l = self.read(*n, *npos, None, false);
+            let l = if changes(e, *n) {
+                let r = self.reg();
+                self.emit(Op::Move(r, l));
+                r
+            } else {
+                l
+            };
+            // Often it can be done in the register of the variable itself.
+            let (v, asks) = self.find(*n);
+            let own = match v.loc {
+                Loc::Reg(r) if asks.is_empty() && !matches!(v.kind, Kind::Const | Kind::FuncName) => Some(r),
+                _ => None,
+            };
+            let to = own.or(d).unwrap_or_else(|| self.reg());
+            match small(e).and_then(|i| imm(op, to, l, i)) {
+                Some(o) => {
+                    self.place(pos);
+                    self.emit(o);
+                }
+                None => {
+                    let r = self.expr(e, None);
+                    self.place(pos);
+                    self.emit(bin(op, to, l, r));
+                }
+            }
+            if own.is_none() {
+                self.write(*n, *npos, to);
+            } else if let Some(d) = d.filter(|&d| d != to) {
+                self.emit(Op::Move(d, to));
+            }
+            return;
+        }
+        let target = self.target_for(t, Keep::Over(e));
+        let l = self.reg();
+        self.get_target(t, &target, l);
+        let r = self.expr(e, None);
+        self.place(pos);
+        self.emit(bin(op, l, l, r));
+        self.assign_to(t, &target, l);
+        if let Some(d) = d {
+            self.emit(Op::Move(d, l));
+        }
     }
 
     /// Evaluate into a register that nothing else uses.
@@ -1679,6 +1844,14 @@ impl<'a> Compiler<'a> {
                 self.update(true, *by, t, *pos, None);
             }
             Expr::Seq(l) => l.iter().for_each(|e| self.effect(e)),
+            Expr::Assign(p, v, pos) => match &**p {
+                Pat::Name(n, npos) => self.assign_name(*n, *npos, v, p, None),
+                Pat::Expr(t) => self.assign_member(t, v, *pos, None),
+                _ => {
+                    self.expr(e, None);
+                }
+            },
+            Expr::AssignOp(op, t, v, pos) => self.assign_op(*op, t, v, *pos, None),
             _ => {
                 self.expr(e, None);
             }
@@ -1848,20 +2021,8 @@ impl<'a> Compiler<'a> {
                 self.patch(end);
             }
             Expr::Assign(p, e, pos) => match &**p {
-                Pat::Name(n, npos) => {
-                    let r = self.named(e, p, None);
-                    self.write(*n, *npos, r);
-                    if r != d {
-                        self.emit(Op::Move(d, r));
-                    }
-                }
-                Pat::Expr(t) => {
-                    let target = self.target_for(t, assigns(e));
-                    let r = self.expr(e, None);
-                    self.place(*pos);
-                    self.assign_to(t, &target, r);
-                    self.emit(Op::Move(d, r));
-                }
+                Pat::Name(n, npos) => self.assign_name(*n, *npos, e, p, Some(d)),
+                Pat::Expr(t) => self.assign_member(t, e, *pos, Some(d)),
                 p => {
                     let r = self.expr(e, None);
                     // A name in the pattern may be the very variable that is taken apart.
@@ -1871,50 +2032,7 @@ impl<'a> Compiler<'a> {
                     self.emit(Op::Move(d, t));
                 }
             },
-            Expr::AssignOp(op, t, e, pos) => {
-                if let Expr::Var(n, npos) = &**t {
-                    let l = self.read(*n, *npos, None, false);
-                    let l = if assigns(e) {
-                        let r = self.reg();
-                        self.emit(Op::Move(r, l));
-                        r
-                    } else {
-                        l
-                    };
-                    // Often it can be done in the register of the variable itself.
-                    let (v, asks) = self.find(*n);
-                    let own = match v.loc {
-                        Loc::Reg(r) if asks.is_empty() && !matches!(v.kind, Kind::Const | Kind::FuncName) => Some(r),
-                        _ => None,
-                    };
-                    let to = own.unwrap_or(d);
-                    match small(e).and_then(|i| imm(*op, to, l, i)) {
-                        Some(o) => {
-                            self.place(*pos);
-                            self.emit(o);
-                        }
-                        None => {
-                            let r = self.expr(e, None);
-                            self.place(*pos);
-                            self.emit(bin(*op, to, l, r));
-                        }
-                    }
-                    if own.is_none() {
-                        self.write(*n, *npos, d);
-                    } else if to != d {
-                        self.emit(Op::Move(d, to));
-                    }
-                    return;
-                }
-                let target = self.target(t);
-                let l = self.reg();
-                self.get_target(t, &target, l);
-                let r = self.expr(e, None);
-                self.place(*pos);
-                self.emit(bin(*op, l, l, r));
-                self.assign_to(t, &target, l);
-                self.emit(Op::Move(d, l));
-            }
+            Expr::AssignOp(op, t, e, pos) => self.assign_op(*op, t, e, *pos, Some(d)),
             Expr::AssignLog(op, t, e, pos) => {
                 let target = self.target(t);
                 let l = self.reg();
@@ -1967,9 +2085,9 @@ impl<'a> Compiler<'a> {
                 self.get_prop(d, r, *k);
             }
             Expr::Index(o, i, optional, pos) => {
-                let r = if assigns(i) { self.expr_temp(o) } else { self.expr(o, None) };
+                let r = if stays(o, i) { self.expr(o, None) } else { self.expr_temp(o) };
                 self.optional(*optional, r);
-                let i = self.expr(i, None);
+                let i = self.operand(i);
                 self.place(*pos);
                 self.emit(Op::GetElem(d, r, i));
             }
@@ -2156,7 +2274,7 @@ impl<'a> Compiler<'a> {
                 self.emit(Op::GetMethod(base, r, s));
             }
             Expr::Index(o, i, optional, pos) => {
-                let r = if assigns(i) { self.expr_temp(o) } else { self.expr(o, None) };
+                let r = if stays(o, i) { self.expr(o, None) } else { self.expr_temp(o) };
                 self.optional(*optional, r);
                 let i = self.expr(i, None);
                 self.place(*pos);
@@ -2278,7 +2396,7 @@ impl<'a> Compiler<'a> {
                 self.emit(Op::DelElem(d, r, i));
             }
             Expr::Index(o, i, optional, _) => {
-                let r = if assigns(i) { self.expr_temp(o) } else { self.expr(o, None) };
+                let r = if stays(o, i) { self.expr(o, None) } else { self.expr_temp(o) };
                 self.optional(*optional, r);
                 let i = self.expr(i, None);
                 self.place(pos);
@@ -2366,7 +2484,7 @@ impl<'a> Compiler<'a> {
             }
             return;
         }
-        let target = self.target(t);
+        let target = self.target_for(t, Keep::Never);
         let x = self.reg();
         self.place(pos);
         self.get_target(t, &target, x);
@@ -2402,14 +2520,14 @@ impl<'a> Compiler<'a> {
     // Targets of assignments that are not names.
 
     fn target(&mut self, e: &Expr) -> Target {
-        self.target_for(e, true)
+        self.target_for(e, Keep::Always)
     }
     /// Evaluate what an assignment needs before the value: the object and the key. `keep`: the
     /// value may change variables, so they are put aside.
-    fn target_for(&mut self, e: &Expr, keep: bool) -> Target {
+    fn target_for(&mut self, e: &Expr, keep: Keep) -> Target {
         match e {
             Expr::Member(o, k, _, pos) => {
-                let r = if keep { self.expr_temp(o) } else { self.expr(o, None) };
+                let r = if keep.temp(o) { self.expr_temp(o) } else { self.expr(o, None) };
                 if k.is_index() {
                     let i = self.reg();
                     self.load_key(*k, i);
@@ -2418,12 +2536,12 @@ impl<'a> Compiler<'a> {
                 Target::Prop(r, *k, *pos)
             }
             Expr::Index(o, i, _, pos) => {
-                let r = if keep || assigns(i) { self.expr_temp(o) } else { self.expr(o, None) };
-                let i = if keep { self.expr_temp(i) } else { self.expr(i, None) };
+                let r = if keep.temp(o) || !stays(o, i) { self.expr_temp(o) } else { self.expr(o, None) };
+                let i = if keep.temp(i) { self.expr_temp(i) } else { self.expr(i, None) };
                 Target::Elem(r, i, *pos)
             }
             Expr::Private(o, k, _, pos) => {
-                let r = if keep { self.expr_temp(o) } else { self.expr(o, None) };
+                let r = if keep.temp(o) { self.expr_temp(o) } else { self.expr(o, None) };
                 let k = self.read(*k, *pos, None, false);
                 Target::Private(r, k, *pos)
             }
