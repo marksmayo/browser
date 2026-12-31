@@ -365,7 +365,8 @@ fn has_nonce_or_hash(list: &[String]) -> bool {
 
 fn nonce_fits(list: &[String], nonce: Option<&str>) -> bool {
     let Some(nonce) = nonce.filter(|n| !n.is_empty()) else { return false };
-    list.iter().any(|s| s.len() > 8 && s[..7].eq_ignore_ascii_case("'nonce-") && s.ends_with('\'') && &s[7..s.len() - 1] == nonce)
+    // By bytes: a policy may hold any text, and a cut through a character of it is not to end the page.
+    list.iter().any(|s| s.len() > 8 && s.as_bytes()[..7].eq_ignore_ascii_case(b"'nonce-") && s.ends_with('\'') && &s.as_bytes()[7..s.len() - 1] == nonce.as_bytes())
 }
 
 fn hash_fits(list: &[String], text: &str) -> bool {
@@ -588,6 +589,16 @@ mod tests {
         // A page without a policy is asked nothing.
         new_page(&u("http://example.com/"));
         assert!(!any() && allows_eval() && take_violations().is_empty());
+    }
+
+    #[test]
+    fn a_policy_in_other_letters_is_read_without_harm() {
+        // A source that is not ASCII, of a length that had the nonce looked for in the middle of a character.
+        set_for_test("https://example.com/", "script-src 'nonc\u{20ac}x' 'abcde\u{e9}' 'nonce-\u{e9}t\u{e9}'");
+        assert!(!allows_inline(Kind::Script, "x()", Some("abc"), false));
+        assert!(allows_inline(Kind::Script, "x()", Some("\u{e9}t\u{e9}"), false));
+        take_violations();
+        new_page(&u("about:blank"));
     }
 
     #[test]
