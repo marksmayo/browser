@@ -1057,7 +1057,22 @@ impl<'a> Painter<'a> {
                 }
             }
             Kind::Replaced(Replaced::Empty) => {
-                let Some(f) = b.node.and_then(|n| self.frames.get(&n)) else { return };
+                let Some(f) = b.node.and_then(|n| self.frames.get(&n)) else {
+                    // A frame of another origin shows the picture that its own page last painted.
+                    if let Some(img) = b.node.and_then(crate::apart::picture) {
+                        let saved = if rounded { Some(self.canvas.save_corners(inside, inner)) } else { None };
+                        let (x, y) = (b.x + self.ox, b.y + self.oy);
+                        let old = self.canvas.set_clip(x, y, x + b.w, y + b.h);
+                        // Its own room, not stretched to another: a picture painted for the room it had a moment ago.
+                        let s = self.canvas.scale;
+                        self.canvas.image(&img, x, y, img.w as f32 / s, img.h as f32 / s);
+                        self.canvas.restore_clip(old);
+                        if let Some(saved) = &saved {
+                            self.canvas.round_corners(saved, inside, inner);
+                        }
+                    }
+                    return;
+                };
                 let saved = if rounded { Some(self.canvas.save_corners(inside, inner)) } else { None };
                 let (x, y) = (b.x + self.ox, b.y + self.oy);
                 let old = self.canvas.set_clip(x, y, x + b.w, y + b.h);

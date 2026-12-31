@@ -289,6 +289,9 @@ impl Page {
     /// The pointer moved. Answers the link under it and the shape it should take.
     pub fn pointer_move(&mut self, net: &mut Net, fonts: &mut Fonts, x: f32, y: f32) -> (Option<Url>, Cursor) {
         self.sync(net, fonts);
+        if let Some(far) = self.far_hover(x, y) {
+            return far;
+        }
         if let Some(p) = &mut self.input.popup {
             if let Some(i) = p.row(x, y) {
                 if p.at != Some(i) && p.items[i].2 {
@@ -347,6 +350,9 @@ impl Page {
 
     pub fn pointer_down(&mut self, net: &mut Net, fonts: &mut Fonts, x: f32, y: f32, clicks: u32) {
         self.sync(net, fonts);
+        if self.input.popup.is_none() && self.far_press(net, fonts, x, y, clicks) {
+            return;
+        }
         if let Some(p) = self.input.popup.take() {
             self.repaint = true;
             match p.row(x, y) {
@@ -444,6 +450,9 @@ impl Page {
 
     pub fn pointer_up(&mut self, net: &mut Net, fonts: &mut Fonts, x: f32, y: f32, clicks: u32) {
         self.sync(net, fonts);
+        if self.far_release(x, y, clicks) {
+            return;
+        }
         self.input.dragging = false;
         self.input.picking = None;
         if let Some((n, before)) = self.input.sliding.take() {
@@ -591,6 +600,9 @@ impl Page {
             return;
         }
         self.input.popup = None;
+        if to.is_some() {
+            crate::apart::unfocus();
+        }
         if let Some(f) = self.field() {
             self.commit(net, fonts, f);
         }
@@ -704,6 +716,9 @@ impl Page {
     /// A key went down or up. Answers whether the page made use of it.
     pub fn key(&mut self, net: &mut Net, fonts: &mut Fonts, name: &str, text: &str, mods: u32, down: bool) -> bool {
         self.input.mods = mods;
+        if self.input.popup.is_none() && self.far_key(name, text, mods, down) {
+            return true;
+        }
         if let (true, Some(p)) = (down, &mut self.input.popup) {
             self.repaint = true;
             let step = |p: &Popup, back: bool| {
@@ -1064,6 +1079,9 @@ impl Page {
             return true;
         }
         self.sync(net, fonts);
+        if self.far_wheel(x, y, dy) {
+            return true;
+        }
         let node = self.at(x, y);
         !self.send(net, fonts, "wheel", node, (x, y), &dy.to_string())
     }

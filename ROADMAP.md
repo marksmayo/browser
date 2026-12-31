@@ -84,7 +84,17 @@ password-manager content script) plus per-API unit tests.
 - A JIT compiler is a medal-table event we do not plan to win soon; see Speed above.
 - Frames: done are a world of its own for each frame of the page's origin (globals, modules, timers,
   location, history, messages), drawn and clickable, with links that go where their target says.
-  Left: frames of other origins (they stay blank), scrolling inside a frame, typing in one.
+  A frame of another origin is a page of its own (`src/apart.rs`): its own tree, script engine and
+  thread, as a tab has, sharing with the page around it only pictures, input and messages
+  (`postMessage` both ways, with the sender's origin and the origin it is meant for). It scrolls,
+  takes clicks and typing, follows its links, may refuse to be framed (`X-Frame-Options`,
+  `frame-ancestors`), and sends the page around it elsewhere only after the user acted on it.
+  Left: scrolling and typing inside a frame of the page's own origin; for frames of other origins,
+  `sandbox` beyond what it says of scripts and of sending the page elsewhere (a frame that may not
+  run scripts as its own origin stays empty), `allow` and other permission policies, storage kept
+  apart by the site of the outermost page (cookies are: `SameSite` holds there), `window.frames[n]`
+  and `length` of such a window, the history of a frame, finding text and the menu of the other
+  button in one, a see-through background, and `<frameset>`.
 - Forms (`src/interact.rs`): done are typing, selection, clipboard, undo, lists, focus by mouse and
   Tab, validation, and sending by GET and POST. Left: `contenteditable`, date, colour and file
   pickers, input methods for composed text, messages for invalid fields, a blinking caret.

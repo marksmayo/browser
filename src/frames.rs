@@ -89,6 +89,21 @@ impl Page {
         Some((n, at))
     }
 
+    /// The same, for what is drawn in a box that it fills: the point counts from the corner of that box.
+    pub(crate) fn find_in_box(&self, x: f32, y: f32) -> Option<(NodeId, (f32, f32))> {
+        let mut top = self.root.as_ref()?;
+        let mut n = layout::hit(top, x, y, self.view.0)?;
+        let mut at = (x, y);
+        while let Some(f) = self.frames.get(&n) {
+            let p = place(top, n)?;
+            let inner = (at.0 - p.0, at.1 - p.1 + f.scroll);
+            let hit = layout::hit(&f.root, inner.0, inner.1, f.scroll)?;
+            (top, n, at) = (&f.root, hit, inner);
+        }
+        let p = place(top, n)?;
+        Some((n, (at.0 - p.0, at.1 - p.1)))
+    }
+
     /// How far the document of a node in a frame is scrolled.
     pub(crate) fn scroll_around(&self, n: NodeId) -> f32 {
         self.dom.frames.get(&self.dom.top(n)).and_then(|el| self.frames.get(el)).map_or(0.0, |f| f.scroll)

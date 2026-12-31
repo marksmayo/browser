@@ -23,8 +23,9 @@ struct Job {
     body: Option<Vec<u8>>,
     /// Already fetched, for an image that only has to be decoded.
     warm: Option<Resource>,
-    /// The page it is for.
+    /// The page it is for, and the outermost one if that is in a frame of another origin.
     page: Option<Url>,
+    top: Option<Url>,
     /// How much of the page's address the server is told.
     refer: crate::net::Referrer,
     what: What,
@@ -43,6 +44,8 @@ pub enum Arrival {
     Image,
     /// From a worker, or to this one, or to a port: the number, what it is, and what it says.
     Message(f64, &'static str, Message),
+    /// A frame of another origin has something to tell (see `apart`).
+    Frame,
 }
 
 pub enum Sent {
@@ -55,6 +58,8 @@ pub enum Sent {
     Told(Message),
     Port(u64, Message),
     Stop,
+    /// The page in a frame of another origin has something to tell.
+    Frame,
 }
 
 /// What a worker says to the thread that made it.
@@ -109,11 +114,11 @@ thread_local! {
 }
 
 fn carry_out(job: Job) -> Sent {
-    let Job { url, method, headers, body, warm, page, refer, what } = job;
+    let Job { url, method, headers, body, warm, page, top, refer, what } = job;
     let got = match warm {
         Some(r) => Some(r),
         None => {
-            let mut net = Net { page: page.clone(), refer, ..Net::default() };
+            let mut net = Net { page: page.clone(), top, refer, ..Net::default() };
             match what {
                 What::Data(_, mode, credentials) => net.for_script(&url, &method, &headers, body.as_deref(), mode, credentials).ok(),
                 // Asked for so that scripts may look at it.
@@ -195,7 +200,7 @@ impl Loads {
     fn receive(&mut self, wait: Duration) -> Option<Sent> {
         let got = match self.stash.pop_front() {
             Some(s) => s,
-            None if wait.is_zero() || (self.out == 0 && self.sockets.is_empty() && !self.owed()) => self.rx.try_recv().ok()?,
+            None if wait.is_zero() || (self.out == 0 && self.sockets.is_empty() && !self.owed() && !crate::apart::busy()) => self.rx.try_recv().ok()?,
             None => match self.rx.recv_timeout(wait) {
                 Ok(s) => s,
                 Err(_) => {
@@ -226,7 +231,7 @@ impl Loads {
                     u.taken += 1;
                 }
             }
-            Sent::Worker(..) | Sent::Stop => {}
+            Sent::Worker(..) | Sent::Stop | Sent::Frame => {}
         }
         Some(got)
     }
@@ -347,6 +352,13 @@ pub fn blob_put(url: &str, kind: String, bytes: Vec<u8>) {
     LOADS.with(|l| l.borrow_mut().blobs.push(url.to_string()));
 }
 
+/// A way for the thread of a frame of another origin to say that it has something to tell: what
+/// waits here for the network then stops waiting.
+pub fn waker() -> impl Fn() + Send + 'static {
+    let tx = LOADS.with(|l| l.borrow().tx.clone());
+    move || drop(tx.send(Sent::Frame))
+}
+
 /// Wait for something to arrive, and leave it for `arrived`.
 pub fn wait(most: Duration) {
     LOADS.with(|l| {
@@ -371,7 +383,7 @@ pub fn send(net: &mut Net, url: Url, method: &str, headers: Vec<(String, String)
         let id = l.next;
         match warm {
             Some(r) => l.early.push_back((id, Some(r))),
-            None => l.give(Job { url, method: method.to_string(), headers, body, warm: None, page: net.page.clone(), refer: net.refer, what: What::Data(id, mode, credentials) }),
+            None => l.give(Job { url, method: method.to_string(), headers, body, warm: None, page: net.page.clone(), top: net.top.clone(), refer: net.refer, what: What::Data(id, mode, credentials) }),
         }
         id
     })
@@ -412,6 +424,7 @@ pub fn arrived(wait: Duration) -> Option<Arrival> {
                 Some(Arrival::Message(id as f64, kind, m))
             }
             Sent::Stop => Some(Arrival::Message(0.0, "stop", Message::default())),
+            Sent::Frame => Some(Arrival::Frame),
         }
     })
 }
@@ -446,7 +459,7 @@ pub fn image(net: &mut Net, url: &Url, density: f32, cors: Option<Credentials>) 
         }
         l.images.insert(key.clone(), None);
         let warm = if cors.is_none() { net.warm.remove(url.as_str()) } else { None };
-        l.give(Job { url: url.clone(), method: "GET".into(), headers: Vec::new(), body: None, warm, page: net.page.clone(), refer: net.refer, what: What::Image(key.clone(), density, cors) });
+        l.give(Job { url: url.clone(), method: "GET".into(), headers: Vec::new(), body: None, warm, page: net.page.clone(), top: net.top.clone(), refer: net.refer, what: What::Image(key.clone(), density, cors) });
         if !matches!(url.scheme(), "http" | "https") {
             // It is there already.
             drop(l);

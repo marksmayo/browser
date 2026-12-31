@@ -229,6 +229,11 @@ impl Page {
         // What is fetched already, or lies on the disk, is not worth another thread.
         let far = matches!(url.scheme(), "http" | "https") && !net.warm.contains_key(url.as_str());
         let got = if far { crate::js::meanwhile(|| net.fetch(url)) } else { net.fetch(url) };
+        // A document may refuse to be shown in a frame of somebody else's page: then nothing is shown there.
+        let got = match got {
+            Ok(r) if !crate::apart::may_show(&r.headers, &r.url) => Ok(crate::net::Resource { bytes: Vec::new(), content_type: "text/html".into(), headers: Vec::new(), ..r }),
+            other => other,
+        };
         let (status, failed) = match &got {
             Ok(r) => (r.status, None),
             Err(e) => (0, Some(e.clone())),
@@ -292,6 +297,7 @@ impl Page {
     pub(crate) fn build(url: &Url, html: &str, net: &mut Net, fonts: &mut Fonts, vw: f32, vh: f32, live: bool) -> Page {
         let mut timing = Timing::default();
         fonts.new_page();
+        crate::apart::new_page(live);
         crate::loads::new_page();
         crate::canvas::new_page();
         crate::idb::new_page();
@@ -394,6 +400,7 @@ impl Page {
     /// whether the document changed (it then needs `layout` and a repaint) and how long until the
     /// next timer.
     pub fn pump(&mut self, net: &mut Net, fonts: &mut Fonts, scroll: f32, vw: f32, vh: f32) -> (bool, Option<std::time::Duration>) {
+        self.far_news();
         let Some(js) = self.js.as_mut().filter(|_| self.lives) else { return (false, None) };
         let told = self.told;
         self.told = (scroll, vw, vh);
@@ -453,6 +460,27 @@ impl Page {
             self.ui_changed(&ui);
         }
         (go, dirty)
+    }
+
+    /// Tell scripts of a message from the page around this one, which is in a frame of it. A page
+    /// that keeps no time does at once all that comes of it.
+    pub(crate) fn hear(&mut self, net: &mut Net, fonts: &mut Fonts, data: &crate::workers::Message, origin: &str) {
+        let (_, vw, vh) = self.view;
+        let ui = self.dom.ui.clone();
+        let live = self.lives;
+        let Some(js) = self.js.as_mut() else { return };
+        let (_, dirty) = js.enter(&mut self.dom, net, fonts, &self.url, (vw, vh), |js| js.hear(data, origin, live));
+        self.repaint |= crate::canvas::take_changed();
+        self.take_requests();
+        if dirty && (self.js.as_ref().is_some_and(|js| js.outer) || !live) {
+            self.collect(net, vw, vh);
+        } else {
+            if dirty {
+                self.frames_changed(net);
+            }
+            self.ui_changed(&ui);
+        }
+        self.repaint |= dirty;
     }
 
     /// Style again what a change in the state of these elements affects.
@@ -802,6 +830,7 @@ impl Page {
             if self.frames_stale {
                 self.show_frames(net, fonts);
             }
+            self.far_rooms();
             return;
         }
         let t = Instant::now();
@@ -897,10 +926,15 @@ impl Page {
         self.laid_out_for = (vw, vh);
         self.view = (self.view.0, vw, vh);
         self.show_frames(net, fonts);
+        self.far_rooms();
     }
 
     /// Paint the page into `canvas`, offset `top` pixels down, scrolled by `scroll_y`.
     pub fn paint(&mut self, canvas: &mut Canvas, fonts: &mut Fonts, top: f32, scroll_y: f32) {
+        // A page that is drawn once is drawn with its frames of other origins as they come to be.
+        if !self.lives {
+            self.far_settle();
+        }
         let t = Instant::now();
         let (w, h) = canvas.size();
         let old = canvas.set_clip(0.0, top, w, h);
@@ -997,8 +1031,8 @@ fn run_scripts(dom: &mut Dom, url: &Url, net: &mut Net, fonts: &mut Fonts, vw: f
         if e.attrs.iter().any(|(name, _)| name.len() > 2 && name.starts_with("on")) {
             handlers = true;
         }
-        // The documents in frames are loaded by the script engine.
-        if e.tag == "iframe" && (e.attr("srcdoc").is_some() || e.attr("src").and_then(|s| base.join(s.trim()).ok()).is_some_and(|u| !matches!(u.scheme(), "http" | "https" | "about") || u.origin() == url.origin())) {
+        // The documents in frames are loaded by the script engine, and so are the pages of other origins there.
+        if e.tag == "iframe" && (e.attr("srcdoc").is_some() || e.attr("src").and_then(|s| base.join(s.trim()).ok()).is_some_and(|u| u.scheme() != "about")) {
             handlers = true;
         }
         if e.tag != "script" {
@@ -1076,7 +1110,7 @@ fn run_scripts(dom: &mut Dom, url: &Url, net: &mut Net, fonts: &mut Fonts, vw: f
             js.print_samples();
         }
     });
-    let keep = live || !dom.frames.is_empty();
+    let keep = live || !dom.frames.is_empty() || crate::apart::framed();
     (ms(t), keep.then_some(js))
 }
 

@@ -47,6 +47,12 @@ pub enum Cmd {
     Spot(f32, f32),
     /// Something the developer tools ask about the page.
     Dev(crate::devtools::Ask),
+    /// From the page around this one, which is in a frame of it (see `apart`).
+    Far(crate::apart::Down),
+    /// Nothing to do but look around: a frame of the page has something to tell.
+    Wake,
+    /// The window is done with the page: its thread ends.
+    Quit,
 }
 
 pub enum Note {
@@ -80,6 +86,8 @@ pub enum Note {
     Notice(String),
     /// The address asked for held a file to keep: the page on show stays.
     Stayed { id: u64 },
+    /// For the page around this one, which is in a frame of it (see `apart`).
+    Up(crate::apart::Up),
 }
 
 /// The page as painted for one view of it.
@@ -110,11 +118,19 @@ impl Remote {
     }
 }
 
+impl Drop for Remote {
+    fn drop(&mut self) {
+        // The thread can wake itself, so it does not see by the line going dead that nobody is left.
+        let _ = self.tx.send(Cmd::Quit);
+    }
+}
+
 /// Start a page thread. `wake` is called whenever there are notes to read.
 pub fn spawn(wake: impl Fn() + Send + 'static) -> Remote {
     let (tx, cmds) = std::sync::mpsc::channel();
     let (notes, rx) = std::sync::mpsc::channel();
-    let spawned = std::thread::Builder::new().name("page".into()).stack_size(64 << 20).spawn(move || run(cmds, notes, wake));
+    let own = tx.clone();
+    let spawned = std::thread::Builder::new().name("page".into()).stack_size(64 << 20).spawn(move || run(cmds, notes, wake, own));
     if let Err(e) = spawned {
         eprintln!("error: could not start a page thread: {e}");
     }
@@ -141,8 +157,16 @@ impl<W: Fn()> Host<W> {
         (self.wake)();
     }
 
+    /// Pass on what a page in a frame has for the page around it.
+    fn ups(&self) {
+        for up in crate::apart::take_ups() {
+            self.tell(Note::Up(up));
+        }
+    }
+
     /// Pass on what the page's scripts asked of the window.
     fn requests(&mut self) {
+        self.ups();
         let Some(page) = &mut self.page else { return };
         let mut out = Vec::new();
         if let Some(y) = page.pending_scroll.take() {
@@ -190,7 +214,8 @@ impl<W: Fn()> Host<W> {
                 self.net.post = self.post.take().filter(|(u, _)| *u == url).map(|p| p.1);
                 if matches!(url.scheme(), "http" | "https") {
                     self.tell(Note::Stage("Fetching"));
-                    if self.net.post.is_none() {
+                    // What is fetched ahead is fetched as for a page of its own, which one in a frame is not.
+                    if self.net.post.is_none() && self.net.top.is_none() {
                         self.net.warm = crate::net::prefetch(&url, self.net.again);
                     }
                 }
@@ -213,9 +238,29 @@ impl<W: Fn()> Host<W> {
             }
         };
         self.view.0 = 0.0;
+        // What its scripts said to the page around it while it loaded comes before the news that it is there.
+        self.ups();
         self.tell(Note::Loaded { id, url: page.url.clone(), push });
         self.page = Some(page);
         self.stale = true;
+    }
+
+    /// Take in what the pages in the frames of this one have sent, and hand on what is for the window.
+    fn frames(&mut self) {
+        let Some(page) = &mut self.page else { return };
+        page.far_news();
+        self.stale |= std::mem::take(&mut page.repaint);
+        for pass in crate::apart::passed() {
+            use crate::apart::Pass;
+            self.tell(match pass {
+                Pass::Wheel(dy) => Note::WheelUnhandled(dy),
+                Pass::Key(name) => Note::KeyUnhandled(name),
+                Pass::Link(link, cursor) => Note::Link(link, cursor),
+                Pass::Open(url) => Note::OpenTab(url),
+                Pass::Notice(text) => Note::Notice(text),
+            });
+        }
+        self.requests();
     }
 
     fn paint(&mut self) {
@@ -232,12 +277,14 @@ impl<W: Fn()> Host<W> {
         page.paint(&mut canvas, &mut self.fonts, 0.0, scroll);
         crate::devtools::overlay(&mut canvas, page, scroll);
         self.stale = false;
-        let frame = Frame { w: canvas.w, h: canvas.h, px: canvas.px, scale: canvas.scale, scroll, height: page.height, title: page.title.clone(), url: page.url.clone(), editable: page.editable() };
+        let editable = crate::apart::editable().unwrap_or_else(|| page.editable());
+        let frame = Frame { w: canvas.w, h: canvas.h, px: canvas.px, scale: canvas.scale, scroll, height: page.height, title: page.title.clone(), url: page.url.clone(), editable };
         self.tell(Note::Frame(frame));
     }
 }
 
-fn run(cmds: Receiver<Cmd>, notes: Sender<Note>, wake: impl Fn()) {
+fn run(cmds: Receiver<Cmd>, notes: Sender<Note>, wake: impl Fn(), own: Sender<Cmd>) {
+    crate::apart::set_waker(move || drop(own.send(Cmd::Wake)));
     let mut host = Host { notes, wake, net: Net::default(), fonts: Fonts::new(), page: None, view: (0.0, 1024.0, 768.0), visible: true, stale: false, post: None };
     // How long until the page's next timer is due.
     let mut wait: Option<Duration> = None;
@@ -254,10 +301,17 @@ fn run(cmds: Receiver<Cmd>, notes: Sender<Note>, wake: impl Fn()) {
             },
         };
         let mut batch: Vec<Cmd> = first.into_iter().chain(cmds.try_iter()).collect();
+        if batch.iter().any(|c| matches!(c, Cmd::Quit)) {
+            return;
+        }
         // Of several addresses asked for while the thread was busy, only the last matters, and
         // what came before it was meant for a page that is going away.
         if let Some(i) = batch.iter().rposition(|c| matches!(c, Cmd::Load { .. })) {
-            let keep: Vec<Cmd> = batch.drain(..i).filter(|c| matches!(c, Cmd::View { .. } | Cmd::Visible(_) | Cmd::Again | Cmd::Dev(_))).collect();
+            // Whoever sent a message to the page that is going away is told that it has been seen to.
+            for _ in batch[..i].iter().filter(|c| matches!(c, Cmd::Far(crate::apart::Down::Post { .. }))) {
+                host.tell(Note::Up(crate::apart::Up::Heard));
+            }
+            let keep: Vec<Cmd> = batch.drain(..i).filter(|c| matches!(c, Cmd::View { .. } | Cmd::Visible(_) | Cmd::Again | Cmd::Dev(_) | Cmd::Far(crate::apart::Down::Framed(..)))).collect();
             batch.splice(0..0, keep);
         }
         let mut hover = None;
@@ -275,7 +329,29 @@ fn run(cmds: Receiver<Cmd>, notes: Sender<Note>, wake: impl Fn()) {
                         host.stale = true;
                     }
                 }
-                Cmd::Visible(v) => host.visible = v,
+                Cmd::Visible(v) => {
+                    host.visible = v;
+                    crate::apart::visible(v);
+                }
+                Cmd::Wake | Cmd::Quit => {}
+                Cmd::Far(crate::apart::Down::Framed(above, away)) => {
+                    // What it asks for is asked for in a page of the outermost one's site.
+                    host.net.top = above.last().cloned();
+                    crate::apart::set_above(above, away);
+                }
+                Cmd::Far(crate::apart::Down::Post { data, origin, target }) => {
+                    // Only the origin it was meant for gets to see it.
+                    host.act(|p, net, fonts| {
+                        if target == "*" || target == crate::js::origin_text(&p.url) {
+                            p.hear(net, fonts, &data, &origin);
+                        }
+                    });
+                    host.tell(Note::Up(crate::apart::Up::Heard));
+                }
+                Cmd::Far(crate::apart::Down::Blur) => {
+                    host.act(|p, net, fonts| p.focus(net, fonts, None, false));
+                    crate::apart::unfocus();
+                }
                 Cmd::Press { x, y, clicks } => {
                     host.act(|p, net, fonts| p.pointer_down(net, fonts, x, y, clicks));
                 }
@@ -290,6 +366,7 @@ fn run(cmds: Receiver<Cmd>, notes: Sender<Note>, wake: impl Fn()) {
                 }
                 Cmd::Leave => {
                     hover = None;
+                    crate::apart::left();
                     host.act(|p, _, _| p.pointer_left());
                 }
                 Cmd::Wheel(x, y, dy) => {
@@ -319,6 +396,7 @@ fn run(cmds: Receiver<Cmd>, notes: Sender<Note>, wake: impl Fn()) {
                         None => host.tell(Note::Reader(false)),
                     }
                 }
+                Cmd::Edit(what) if crate::apart::edit(what) => {}
                 Cmd::Edit(what) => {
                     host.act(|p, net, fonts| {
                         p.sync(net, fonts);
@@ -344,6 +422,7 @@ fn run(cmds: Receiver<Cmd>, notes: Sender<Note>, wake: impl Fn()) {
                 }
             }
         }
+        host.frames();
         // Timers that have come due, and news of scrolling and resizing.
         wait = None;
         let (scroll, vw, vh) = host.view;
@@ -353,6 +432,7 @@ fn run(cmds: Receiver<Cmd>, notes: Sender<Note>, wake: impl Fn()) {
             let floor = Duration::from_millis(if host.visible { 1 } else { 1000 });
             wait = next.map(|d| d.max(floor));
             host.requests();
+            host.frames();
         }
         if host.visible {
             let due = host.act(|p, net, fonts| p.animate(net, fonts)).flatten();

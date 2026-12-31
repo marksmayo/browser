@@ -64,7 +64,7 @@
       "edge": "gold",
       "safari": "gold",
       "opera": "gold",
-      "note": "Swish: frames of the same origin load, run scripts, are drawn and take clicks; those of other origins are not isolated yet"
+      "note": "Swish: frames of the same origin load, run scripts, are drawn and take clicks; those of other origins are pages of their own, each on its own thread with its own script engine, that scroll, take clicks and typing and talk to the page by postMessage. Left: scrolling and typing in frames of the same origin, and most of sandbox"
     },
     {
       "category": "CSS",

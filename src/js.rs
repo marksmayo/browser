@@ -305,6 +305,20 @@ impl Host {
         self.layouts.clear();
     }
 
+    /// The room a frame element will probably have for what it shows, by its attributes and style.
+    fn room_of(&mut self, frame: NodeId) -> (f32, f32) {
+        let (pw, ph) = self.viewport;
+        let attr = |h: &Host, name: &str| h.dom.element(frame).and_then(|e| e.attr(name)).and_then(|v| v.trim().trim_end_matches("px").parse::<f32>().ok());
+        let (aw, ah) = (attr(self, "width").unwrap_or(300.0), attr(self, "height").unwrap_or(150.0));
+        let dim = |s: Size, auto: f32, of: f32| match s {
+            Size::Auto => auto,
+            Size::Px(v) => v,
+            Size::Pct(p) => of * p / 100.0,
+            Size::Calc(v, p) => v + of * p / 100.0,
+        };
+        self.style_of(frame).map_or((aw, ah), |st| (dim(st.width, aw, pw), dim(st.height, ah, ph)))
+    }
+
     /// The viewport of the document rooted at `root`: the window, or the frame that shows it.
     fn viewport_of(&mut self, root: NodeId) -> (f32, f32) {
         let Some(&frame) = self.dom.frames.get(&root) else { return self.viewport };
@@ -951,6 +965,97 @@ fn span_arg(a: Args, i: usize, ctx: &mut Vm) -> Res<crate::idb::Span> {
 }
 
 /// What `idb.js` needs: see `idb.rs`.
+/// The frames of other origins, which are pages of their own (see `apart`).
+fn frames_apart(v: &mut Vec<(&'static str, NativeFn)>) {
+    // __farOpen(frame, address, may it send the page elsewhere: "", "acted", "free" or "never") -> whether a page was started for the frame
+    v.push(("__farOpen", |ctx, _, a| {
+        let Some(el) = id_arg(a, 0) else { return Ok(Value::from(false)) };
+        let to = str_arg(a, 1, ctx)?;
+        let away = match str_arg(a, 2, ctx)?.as_str() {
+            "acted" => crate::apart::Away::Acted,
+            "free" => crate::apart::Away::Free,
+            "never" => crate::apart::Away::Never,
+            _ => crate::apart::Away::Usual,
+        };
+        Ok(Value::from(host(|h| {
+            let Some(url) = Url::parse(&to).ok().filter(|u| matches!(u.scheme(), "http" | "https")) else { return false };
+            // The page's policy says what its frames may show.
+            if !crate::csp::within(h.dom.top(el), || crate::csp::frame(&url)) {
+                return false;
+            }
+            // What follows people from site to site is not asked into a frame either.
+            if crate::trackers::refused(Some(&h.base), &url) {
+                return false;
+            }
+            // The documents that hold the frame, the nearest first: those of the page itself.
+            let (mut above, mut doc) = (Vec::new(), h.dom.top(el));
+            loop {
+                above.push(h.dom.addresses.get(&doc).cloned().unwrap_or_else(|| h.base.clone()));
+                match h.dom.frames.get(&doc) {
+                    Some(&f) if above.len() < 64 => doc = h.dom.top(f),
+                    _ => break,
+                }
+            }
+            let room = h.room_of(el);
+            crate::apart::open(el, url, above, room, away)
+        })))
+    }));
+    v.push(("__farClose", |_, _, a| {
+        if let Some(el) = id_arg(a, 0) {
+            crate::apart::close(el);
+            host(|h| h.dirty = true);
+        }
+        Ok(UNDEFINED)
+    }));
+    // __farGo(frame, address) -> whether the page in the frame was sent there
+    v.push(("__farGo", |ctx, _, a| {
+        let Some(el) = id_arg(a, 0) else { return Ok(Value::from(false)) };
+        let to = str_arg(a, 1, ctx)?;
+        Ok(Value::from(host(|h| {
+            let Some(url) = Url::parse(&to).ok().filter(|u| matches!(u.scheme(), "http" | "https")) else { return false };
+            crate::csp::within(h.dom.top(el), || crate::csp::frame(&url)) && !crate::trackers::refused(Some(&h.base), &url) && crate::apart::go(el, url)
+        })))
+    }));
+    // __farPost(frame, target origin, text, ...buffers): a message for the page in the frame
+    v.push(("__farPost", |ctx, _, a| {
+        let Some(el) = id_arg(a, 0) else { return Ok(UNDEFINED) };
+        let (target, data) = (str_arg(a, 1, ctx)?, message(a, 2, ctx)?);
+        // Where it comes from is for the browser to say, not for the script.
+        let origin = host(|h| origin_text(&h.base));
+        crate::apart::post(el, data, origin, target);
+        Ok(UNDEFINED)
+    }));
+    // __farNews() -> ["load", frame] or ["message", frame, text, buffers, origin, for the outermost, handed on], or null
+    v.push(("__farNews", |ctx, _, _| {
+        host(|h| {
+            if let Some(url) = crate::apart::gather(&h.dom, &h.base) {
+                h.nav = Some((url, None));
+            }
+        });
+        Ok(match crate::apart::next_news() {
+            None => NULL,
+            Some(crate::apart::News::Load(el)) => array([s("load", ctx), Value::from(el as f64)], ctx),
+            Some(crate::apart::News::Message { el, data: (text, buffers), origin, top, relayed }) => {
+                let items: Vec<Value> = buffers.into_iter().map(|b| buffer(b, ctx)).collect();
+                let buffers = array(items, ctx);
+                array([s("message", ctx), Value::from(el as f64), s(&text, ctx), buffers, s(&origin, ctx), Value::from(top), Value::from(relayed)], ctx)
+            }
+        })
+    }));
+    // From a page in a frame to those around it. __farUp("post", target origin, to the outermost, text, ...buffers);
+    // __farUp("go", address, of the outermost) -> whether it may send it there
+    v.push(("__farUp", |ctx, _, a| {
+        let (kind, what, top) = (str_arg(a, 0, ctx)?, str_arg(a, 1, ctx)?, ctx.truthy(a.get(2)));
+        if kind == "post" {
+            let data = message(a, 3, ctx)?;
+            let origin = host(|h| origin_text(&h.base));
+            crate::apart::say_up(data, origin, what, top);
+            return Ok(Value::from(true));
+        }
+        Ok(Value::from(host(|h| Url::parse(&what).is_ok_and(|url| crate::apart::go_up(url, top, &h.base)))))
+    }));
+}
+
 fn databases(v: &mut Vec<(&'static str, NativeFn)>) {
     use crate::idb::{self, Op};
     fn origin() -> Option<String> {
@@ -1431,6 +1536,11 @@ fn natives() -> Vec<(&'static str, NativeFn)> {
             "height" => Value::from(h.viewport.1 as f64),
             "agent" => s(crate::net::USER_AGENT, ctx),
             "quirks" => Value::from(h.dom.quirks),
+            // In a frame of another origin: the origins of the documents that hold this page, the nearest first.
+            "framed" => match crate::apart::above() {
+                Some(list) => s(&serde_json::Value::from(list.iter().map(origin_text).collect::<Vec<_>>()).to_string(), ctx),
+                None => s("", ctx),
+            },
             _ => UNDEFINED,
         }))
     }));
@@ -1783,6 +1893,13 @@ fn natives() -> Vec<(&'static str, NativeFn)> {
             // address) is the work of the document that holds the frame, and is held to that one's policy.
             let mut sent = false;
             let got = url.and_then(|u| h.net().fetch(&u).ok());
+            // What the page's own origin answers with may be a document of another, where it sends
+            // the asker on: that is no more for this page to see, and is shown as a page of its own.
+            let far = got.as_ref().is_some_and(|r| matches!(r.url.scheme(), "http" | "https") && r.url.origin() != h.base.origin());
+            let got = got.filter(|_| !far);
+            if far {
+                kind = "far";
+            }
             // A document may refuse to be shown in a frame, or in the frames of others.
             let got = got.filter(|r| frame.is_none() || crate::csp::may_be_framed(&r.headers, &r.url, &h.base));
             if let Some(r) = got {
@@ -1828,7 +1945,7 @@ fn natives() -> Vec<(&'static str, NativeFn)> {
                     crate::csp::read_metas(&h.dom, doc);
                 }
             }
-            if kind.is_empty() {
+            if kind.is_empty() || kind == "far" {
                 let html = h.dom.create(NodeData::Element(Element::new("html", Vec::new())));
                 h.dom.append(doc, html);
                 for tag in ["head", "body"] {
@@ -1912,6 +2029,7 @@ fn natives() -> Vec<(&'static str, NativeFn)> {
                 let answer = response(r, true, ctx);
                 array([Value::from(id), answer], ctx)
             }
+            Some(crate::loads::Arrival::Frame) => Value::from(0),
         })
     }));
     // __worker(url, module, name) -> its number, or 0 if the page may not
@@ -1965,6 +2083,7 @@ fn natives() -> Vec<(&'static str, NativeFn)> {
         Ok(UNDEFINED)
     }));
     databases(&mut v);
+    frames_apart(&mut v);
     // __jobs(): do what promises have to do now
     v.push(("__jobs", |ctx, _, _| {
         ctx.run_jobs();
@@ -2048,7 +2167,7 @@ fn natives() -> Vec<(&'static str, NativeFn)> {
         })))
     }));
     v.push(("__cspTake", |ctx, _, _| Ok(crate::csp::take_json().map_or(NULL, |t| s(&t, ctx)))));
-    v.push(("__busy", |_, _, _| Ok(Value::int(crate::loads::busy() as i32))));
+    v.push(("__busy", |_, _, _| Ok(Value::int(if crate::apart::busy() { 2 } else { crate::loads::busy() as i32 }))));
     // __image(id) -> [state, width, height, address]: 0 no image, 1 on its way, 2 here, 3 broken
     v.push(("__image", |ctx, _, a| {
         let Some(n) = id_arg(a, 0) else { return Ok(NULL) };
@@ -2729,9 +2848,24 @@ impl Js {
 
     /// Deliver an input event to a node. Returns false when the page cancelled the default action.
     pub fn input(&mut self, kind: &str, node: Option<NodeId>, x: f32, y: f32, detail: &str, mods: u32) -> bool {
+        // What the user does lets a page in a frame send the page around it elsewhere, for a moment.
+        if matches!(kind, "mousedown" | "mouseup" | "click" | "keydown") {
+            crate::apart::acted();
+        }
         let (kind, detail) = (self.s(kind), self.s(detail));
         let go = self.call("__input", &[kind, opt_id(node), Value::from(x as f64), Value::from(y as f64), detail, Value::from(mods)]);
         self.ctx.truthy(go)
+    }
+
+    /// Tell scripts of a message from the page around this one. Where time does not pass by itself,
+    /// what comes of it is done at once. Must be called inside `enter`.
+    pub fn hear(&mut self, data: &crate::workers::Message, origin: &str, live: bool) {
+        let items: Vec<Value> = data.1.iter().map(|b| buffer(b.clone(), &mut self.ctx)).collect();
+        let buffers = array(items, &mut self.ctx);
+        let (text, origin) = (self.s(&data.0), self.s(origin));
+        self.call("__farMessage", &[text, buffers, origin]);
+        let t = Instant::now();
+        while !live && t.elapsed().as_secs() < 5 && self.call("__tick", &[]).is_num() {}
     }
 
     /// Fire DOMContentLoaded and load, then run timers in virtual time until
@@ -2740,7 +2874,8 @@ impl Js {
         self.call("__fireLoad", &[]);
         // With an expression to evaluate, everything the page does may matter. For a picture it is
         // enough that nothing has changed for a while, whatever scripts go on polling.
-        let thorough = EVAL.lock().is_ok_and(|e| e.is_some());
+        let framed = crate::apart::framed();
+        let thorough = !framed && EVAL.lock().is_ok_and(|e| e.is_some());
         let wall_ms = if thorough { wall_ms } else { wall_ms.min(10000.0) };
         let t = Instant::now();
         let mut changed = host(|h| std::mem::take(&mut h.dirty));
@@ -2765,7 +2900,8 @@ impl Js {
             }
         }
         host(|h| h.dirty |= changed);
-        if let Some(code) = EVAL.lock().ok().and_then(|mut e| e.take()) {
+        // What was asked on the command line is asked of the page itself, not of a page in a frame of it.
+        if let Some(code) = EVAL.lock().ok().filter(|_| !framed).and_then(|mut e| e.take()) {
             println!("{}", self.ask(&code));
         }
     }
