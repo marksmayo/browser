@@ -553,7 +553,10 @@ impl Vm {
         unsafe {
             *at = f;
             *at.add(1) = this;
-            std::ptr::copy_nonoverlapping(args.as_ptr(), at.add(2), args.len());
+            // Few as they are, a call to copy them would take longer than this.
+            for (i, v) in args.iter().enumerate() {
+                *at.add(2 + i) = *v;
+            }
             self.top = at.add(2 + args.len());
         }
         let realm = self.realm;
