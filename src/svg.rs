@@ -417,9 +417,14 @@ fn diagonal(view: (f32, f32)) -> f32 {
     ((view.0 * view.0 + view.1 * view.1) / 2.0).sqrt()
 }
 
-/// The transform an element gives itself: its style's, or else its attribute's.
+/// The transform an element gives itself.
 pub(crate) fn own_matrix(cx: &mut Cx, node: NodeId, e: &Element, st: &Rc<Style>, parent: &Rc<Style>, copied: bool) -> Mat {
+    // SVG Animations 2, 2.14: the motion comes on top of the element's own transform.
     let moved = crate::smil::motion(cx, node);
+    if let Some(t) = crate::smil::attr(cx, node, e, "transform").filter(|t| Some(&**t) != e.attr("transform")) {
+        return moved.then(&transform(&t));
+    }
+    // What the attribute says is part of the style.
     if st.fx.moves() {
         // Lengths and the origin are measured in the viewport, or in the shape's own box.
         let r = if st.svg_own.fill_box { bounds_of(cx, node, parent, copied).unwrap_or((0.0, 0.0, 0.0, 0.0)) } else { (0.0, 0.0, cx.view.0, cx.view.1) };
@@ -427,11 +432,7 @@ pub(crate) fn own_matrix(cx: &mut Cx, node: NodeId, e: &Element, st: &Rc<Style>,
         let k = Mat { a: k[0], b: k[1], c: k[2], d: k[3], e: k[4], f: k[5] };
         return moved.then(&Mat::shift(r.0, r.1)).then(&k).then(&Mat::shift(-r.0, -r.1));
     }
-    // SVG Animations 2, 2.14: the motion comes on top of the element's own transform.
-    match crate::smil::attr(cx, node, e, "transform") {
-        Some(t) => moved.then(&transform(&t)),
-        None => moved,
-    }
+    moved
 }
 
 /// Do the conditions an element sets (`systemLanguage` and the like) hold?
@@ -686,7 +687,9 @@ pub(crate) fn walk(cx: &mut Cx, node: NodeId, m: Mat, parent: &Rc<Style>, copied
     let m = m.then(&own_matrix(cx, node, e, &st, parent, copied));
     if probe == Some(node) {
         cx.probed = Some(Probed { m, port: cx.port, parent: parent.clone(), view: cx.view });
-        return;
+        if tag != "svg" {
+            return;
+        }
     }
     if cx.mode == Mode::Bounds {
         return draw_element(cx, node, m, 1.0, &st, copied, depth);
@@ -754,6 +757,7 @@ fn viewport(cx: &mut Cx, node: NodeId, m: Mat, at: Pt, size: (f32, f32), st: &Rc
     if !(size.0 > 0.0 && size.1 > 0.0) {
         return;
     }
+    let port = std::mem::replace(&mut cx.port, m);
     let m = m.then(&Mat::shift(at.0, at.1));
     let outer = cx.clip.clone();
     if st.overflow != Overflow::Visible && cx.mode != Mode::Bounds {
@@ -761,8 +765,11 @@ fn viewport(cx: &mut Cx, node: NodeId, m: Mat, at: Pt, size: (f32, f32), st: &Rc
         cx.clip = Some(meet(cx.clip.take(), cov));
     }
     let view = std::mem::replace(&mut cx.view, view_box(e).map_or(size, |v| (v[2], v[3])));
-    let port = std::mem::replace(&mut cx.port, m);
     let inner = m.then(&view_matrix(e, size.0, size.1));
+    // Asked about, it answers in the units of its content.
+    if let Some(p) = cx.probed.as_mut().filter(|_| cx.probe == Some(node)) {
+        (p.m, p.view) = (inner, cx.view);
+    }
     for &c in &dom.nodes[node].children {
         walk(cx, c, inner, st, copied, depth + 1);
     }
@@ -1890,6 +1897,9 @@ mod tests {
         // 13.6: a marker may take the paint of the line that carries it.
         let s = draw("<marker id=m markerWidth=20 markerHeight=20 markerUnits=userSpaceOnUse><rect width=20 height=20 fill=context-stroke /></marker><path d='M50 50H150' stroke='#f00' marker-start='url(#m)' /><path d='M50 100H150' stroke='#00f' marker-start='url(#m)' />");
         s.is(&[(60, 60, RED), (60, 110, BLUE)]);
+        // CSS Transforms 1, 6: the transform attribute is a property like the others, which a style sheet may take away.
+        let s = page("<style>.n{transform:none}</style><svg width=200 height=200 style='display:block'><rect class=n width=20 height=20 fill='#f00' transform='translate(50 0)'/><rect width=20 height=20 fill='#00f' transform='translate(50 50)'/></svg>");
+        s.is(&[(10, 10, RED), (60, 10, WHITE), (60, 60, BLUE)]);
         // A class on the drawing colours what says currentColor in the sheet (the tag icons of GitHub).
         let s = page("<style>.octicon{fill:currentColor}.green{color:#0f0}</style><div class=green><svg class=octicon width=20 height=20 style='display:block'><path d='M0 0h20v20H0z'/></svg></div>");
         s.is(&[(10, 10, LIME)]);

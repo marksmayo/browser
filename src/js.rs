@@ -2843,7 +2843,11 @@ fn natives() -> Vec<(&'static str, NativeFn)> {
         Ok(Value::from(css::media_attr_matches(&query)))
     }));
     // __cssSupports(condition) -> whether an @supports condition holds
-    v.push(("__cssSupports", |ctx, _, a| Ok(Value::from(crate::cssx::supports(&css::tokenize(&str_arg(a, 0, ctx)?))))));
+    v.push(("__cssSupports", |ctx, _, a| {
+        let text = str_arg(a, 0, ctx)?;
+        // A bare declaration will do as well.
+        Ok(Value::from(crate::cssx::supports(&css::tokenize(&text)) || crate::cssx::supports(&css::tokenize(&format!("({text})")))))
+    }));
     // __cssExpand(property, value) -> [longhand, text, ...] for a shorthand that can be taken apart, else null
     v.push(("__cssExpand", |ctx, _, a| {
         let (name, value) = (str_arg(a, 0, ctx)?, str_arg(a, 1, ctx)?);

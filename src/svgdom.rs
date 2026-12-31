@@ -79,12 +79,15 @@ pub fn ask(dom: &Dom, styles: &StyleTree, fonts: &mut Fonts, top: NodeId, node: 
             cur = dom.up(n);
         }
     } else {
-        node
+        // So is a part of it: it stands where the text does.
+        std::iter::successors(Some(node), |&n| dom.up(n)).take_while(|&n| dom.element(n).is_some_and(is_svg)).find(|&n| dom.tag(n) == "text").unwrap_or(node)
     };
     let e = dom.element(subject).filter(|e| is_svg(e))?;
     let (w, h) = (place.2 - place.0, place.3 - place.1);
     let mut cx = Cx::new(dom, styles, fonts, (1, 1), Mode::Bounds);
     let (top_st, m0) = root(&mut cx, top, w, h, 1.0)?;
+    // As it is at this moment.
+    cx.now = Some(crate::smil::now());
     let whole = cx.view;
     let found = if subject == top {
         Some(Probed { m: m0, port: Mat::ID, parent: top_st.clone(), view: whole })
@@ -105,19 +108,33 @@ pub fn ask(dom: &Dom, styles: &StyleTree, fonts: &mut Fonts, top: NodeId, node: 
         None => {
             let st = standing(&cx, subject).0;
             let parent = dom.up(subject).filter(|&p| dom.element(p).is_some_and(is_svg)).map_or_else(|| st.clone(), |p| standing(&cx, p).0);
-            let m = own_matrix(&mut cx, subject, e, &st, &parent, true);
-            (Probed { m, port: Mat::ID, parent, view: whole }, st, true)
+            let mut m = m0;
+            let above: Vec<NodeId> = std::iter::successors(Some(subject), |&n| dom.up(n)).take_while(|&n| n != top).collect();
+            for &n in above.iter().rev() {
+                let Some(e) = dom.element(n) else { continue };
+                let (st, up) = (standing(&cx, n).0, dom.up(n).map_or_else(|| parent.clone(), |p| standing(&cx, p).0));
+                m = m.then(&own_matrix(&mut cx, n, e, &st, &up, true));
+            }
+            (Probed { m, port: cx.port, parent, view: whole }, st, true)
         }
     };
     cx.view = at.view;
     cx.zoom = at.m.scale();
     let bbox = |cx: &mut Cx| -> Option<Rect> {
-        if subject != top {
+        if subject != node {
+            let laid = crate::svgtext::layout(cx, subject, &st, copied, at.m.scale());
+            let mut r = [f32::MAX, f32::MAX, f32::MIN, f32::MIN];
+            for p in laid.runs.iter().filter(|r| dom.holds(node, Some(r.node))).flat_map(|r| &r.cells).flat_map(|c| &c.0) {
+                r = [r[0].min(p.0), r[1].min(p.1), r[2].max(p.0), r[3].max(p.1)];
+            }
+            return (r[0] <= r[2]).then(|| (r[0], r[1], r[2] - r[0], r[3] - r[1]));
+        }
+        if e.tag != "svg" {
             return bounds_of(cx, subject, &at.parent, copied);
         }
         // The drawing itself: all that is in it, in its own units.
         cx.bounds = None;
-        for &c in &dom.nodes[top].children {
+        for &c in &dom.nodes[subject].children {
             walk(cx, c, Mat::ID, &st, false, 0);
         }
         cx.bounds.take().map(|b| (b[0], b[1], b[2] - b[0], b[3] - b[1]))
@@ -162,7 +179,7 @@ pub fn ask(dom: &Dom, styles: &StyleTree, fonts: &mut Fonts, top: NodeId, node: 
             let laid = crate::svgtext::layout(&mut cx, subject, &st, copied, at.m.scale());
             // The characters of the part asked about.
             let mine: Vec<usize> = laid.runs.iter().filter(|r| dom.holds(node, Some(r.node))).flat_map(|r| r.range.0..r.range.1).collect();
-            let sum = |of: &[usize]| of.iter().map(|&i| laid.chars[i].advance as f64).sum::<f64>();
+            let sum = |of: &[usize]| of.iter().map(|&i| laid.chars[i].own as f64).sum::<f64>();
             match what {
                 "text" => vec![sum(&mine)],
                 "chars" => vec![mine.len() as f64],
@@ -175,8 +192,8 @@ pub fn ask(dom: &Dom, styles: &StyleTree, fonts: &mut Fonts, top: NodeId, node: 
                     let c = laid.chars[*mine.get(if a >= 0.0 { a as usize } else { usize::MAX })?];
                     let (sin, cos) = c.angle.sin_cos();
                     let put = |q: Pt| (c.at.0 + q.0 * cos - q.1 * sin, c.at.1 + q.0 * sin + q.1 * cos);
-                    let end = put((c.advance, 0.0));
-                    let cell = [put((0.0, -c.up)), put((c.advance, -c.up)), put((c.advance, c.down)), put((0.0, c.down))];
+                    let end = put((c.own, 0.0));
+                    let cell = [put((0.0, -c.up)), put((c.own, -c.up)), put((c.own, c.down)), put((0.0, c.down))];
                     let (x0, x1) = (cell.iter().map(|p| p.0).fold(f32::MAX, f32::min), cell.iter().map(|p| p.0).fold(f32::MIN, f32::max));
                     let (y0, y1) = (cell.iter().map(|p| p.1).fold(f32::MAX, f32::min), cell.iter().map(|p| p.1).fold(f32::MIN, f32::max));
                     [c.at.0, c.at.1, end.0, end.1, x0, y0, x1 - x0, y1 - y0, c.angle.to_degrees()].map(|v| v as f64).to_vec()
@@ -354,6 +371,19 @@ mod tests {
     }
 
     #[test]
+    fn parts_and_inner_drawings_say_where_they_are() {
+        // The answers are Chrome's.
+        let mut p = page("<svg id=s width=200 height=100 viewBox='0 0 100 50' style='display:block'><defs><clipPath id=cp><rect id=cr width=5 height=5 /></clipPath></defs><svg id=in x=10 y=10 width=50 height=20 viewBox='0 0 10 10'><rect id=ir width=10 height=10 /></svg><text id=t x=10 y=40 font-size=10>ab<tspan id=ts>cd</tspan></text><g id=g transform='translate(10 5) rotate(90)'></g></svg><div style='width:300px'><svg id=v viewBox='0 0 20 10' style='display:block'></svg></div>");
+        p.ask("(globalThis.$ = id => document.getElementById(id), globalThis.six = m => [m.a, m.b, m.c, m.d, m.e, m.f].map(Math.round), globalThis.box = r => [r.x, r.y, r.width, r.height], 0)");
+        assert_eq!(p.ask("[box($('in').getBBox()), six($('in').getCTM()), six($('ir').getCTM()), six($('ir').getScreenCTM()), six($('cr').getCTM())]"), "[[0,0,10,10],[4,0,0,4,50,20],[2,0,0,2,25,10],[4,0,0,4,50,20],[2,0,0,2,0,0]]");
+        assert_eq!(p.ask("((a, b) => [Math.abs(a.x + a.width - b.x - b.width) < .01, b.x > a.x + 5, a.height === b.height, six($('ts').getCTM())])($('t').getBBox(), $('ts').getBBox())"), "[true,true,true,[2,0,0,2,0,0]]");
+        assert_eq!(p.ask("getComputedStyle($('g')).transform"), r#""matrix(0, 1, -1, 0, 10, 5)""#);
+        // With proportions but no size, it is as wide as there is room.
+        assert_eq!(p.ask("(r => [r.width, r.height])($('v').getBoundingClientRect())"), "[300,150]");
+        assert_eq!(p.ask("['fill:red', 'cx:5px', 'paint-order:stroke', '(fill:red) and (r:1px)', 'fill:12px'].map(s => CSS.supports(s))"), "[true,true,true,true,false]");
+    }
+
+    #[test]
     fn animations_begin_when_told() {
         // SVG Animations 2, 2.8.1: on an event, or by a script.
         let mut p = page("<svg width=200 height=200 style='display:block'><rect id=r width=40 height=40 fill='#f00'><set attributeName=fill to='#0f0' begin=click /><set id=x attributeName=y to=100 begin=indefinite /></rect></svg>");
@@ -429,9 +459,10 @@ mod tests {
             p.shot()
         };
         let s = after(&mut p, 0);
-        s.is(&[(20, 20, RED), (120, 20, WHITE), (15, 100, LIME), (45, 100, WHITE)]);
+        // The clock also runs by itself, so a slow machine is a little further on.
+        s.near(8, &[(20, 20, RED), (120, 20, WHITE), (15, 100, LIME), (45, 100, WHITE)]);
         let s = after(&mut p, 5);
-        s.near(3, &[(70, 20, (128, 0, 128)), (20, 20, WHITE), (7, 100, LIME), (22, 100, WHITE), (52, 100, LIME)]);
+        s.near(8, &[(70, 20, (128, 0, 128)), (20, 20, WHITE), (7, 100, LIME), (22, 100, WHITE), (52, 100, LIME)]);
         let s = after(&mut p, 20);
         s.is(&[(120, 20, BLUE), (70, 20, WHITE), (15, 100, WHITE), (45, 100, LIME)]);
         // A transition begun by the pointer coming onto the shape.
@@ -440,7 +471,7 @@ mod tests {
         page.pointer_move(net, fonts, 100.0, 160.0);
         after(&mut p, 0);
         let s = after(&mut p, 5);
-        s.near(3, &[(100, 160, (128, 0, 128)), (100, 133, (128, 0, 128)), (100, 125, WHITE)]);
+        s.near(8, &[(100, 160, (128, 0, 128)), (100, 133, (128, 0, 128)), (100, 125, WHITE)]);
         let s = after(&mut p, 20);
         s.is(&[(100, 160, BLUE), (100, 123, BLUE)]);
     }

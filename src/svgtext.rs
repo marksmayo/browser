@@ -16,6 +16,8 @@ pub(crate) struct Placed {
     /// Where its baseline starts.
     pub at: Pt,
     pub advance: f32,
+    /// The same without the space `textLength` puts after it.
+    pub own: f32,
     /// How it is turned, in radians.
     pub angle: f32,
     /// Not drawn: it fell off the end of its path.
@@ -237,6 +239,7 @@ pub(crate) fn layout(cx: &mut Cx, node: NodeId, st: &Rc<Style>, copied: bool, sc
     }
     let mut advance: Vec<f32> = chars.iter().zip(&natural).map(|(&(ch, s), w)| w + if ch == ' ' { spans[s].style.word_spacing } else { 0.0 }).collect();
     let mut stretch = vec![1.0f32; n];
+    let mut gaps = vec![0.0f32; n];
     for s in &spans {
         let Some(e) = dom.element(s.node) else { continue };
         let (from, to) = s.range;
@@ -253,9 +256,10 @@ pub(crate) fn layout(cx: &mut Cx, node: NodeId, st: &Rc<Style>, copied: bool, sc
         } else if to - from > 1 {
             let more = (want - natural) / (to - from - 1) as f32;
             advance[from..to - 1].iter_mut().for_each(|a| *a += more);
+            gaps[from..to - 1].iter_mut().for_each(|a| *a += more);
         }
     }
-    let mut placed: Vec<Placed> = chars.iter().enumerate().map(|(i, &(_, s))| Placed { at: (0.0, 0.0), advance: advance[i], angle: turns[i], hidden: false, up: spans[s].up, down: spans[s].down }).collect();
+    let mut placed: Vec<Placed> = chars.iter().enumerate().map(|(i, &(_, s))| Placed { at: (0.0, 0.0), advance: advance[i], own: advance[i] - gaps[i], angle: turns[i], hidden: false, up: spans[s].up, down: spans[s].down }).collect();
     // Move what is anchored together to where its anchor wants it.
     let settle = |placed: &mut [Placed], from: usize, to: usize| {
         if from < to {
@@ -274,7 +278,8 @@ pub(crate) fn layout(cx: &mut Cx, node: NodeId, st: &Rc<Style>, copied: bool, sc
             let ps = &spans[pi];
             let start = dom.element(ps.node).and_then(|e| length(e.attr("startOffset"), total, ps.style.font_size)).unwrap_or(0.0);
             let sum: f32 = advance[from..to].iter().sum();
-            let mut off = start - sum * ps.style.svg.anchor as f32 / 2.0;
+            // Where the text was told to begin counts along the path.
+            let mut off = start + xs[from].unwrap_or(0.0) - sum * ps.style.svg.anchor as f32 / 2.0;
             let mut across = 0.0;
             for k in from..to {
                 off += dxs[k];

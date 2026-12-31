@@ -870,7 +870,7 @@ fn functions(cx: &mut Cx, list: &[Filter<f32>], m: Mat, st: &Style) {
                 q
             }
             Filter::Shadow(x, y, b, c) => {
-                let shade = composite(&flood(w, h, c.unwrap_or(st.color), 1.0, false), &blur(&offset(&p, w, h, x * k, y * k), w, h, b * k / 2.0, b * k / 2.0), "in", [0.0; 4]);
+                let shade = composite(&flood(w, h, c.unwrap_or(st.color), 1.0, false), &blur(&offset(&p, w, h, x * k, y * k), w, h, b * k, b * k), "in", [0.0; 4]);
                 composite(&p, &shade, "over", [0.0; 4])
             }
         };

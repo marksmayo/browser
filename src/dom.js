@@ -1561,7 +1561,7 @@
     get dataset() {
       const el = this;
       return new Proxy({}, {
-        get(t, k) { if (typeof k !== 'string') return undefined; const v = N.getAttr(el[ID], 'data-' + kebab(k)); return v === null ? undefined : v; },
+        get(t, k) { const v = typeof k === 'string' ? N.getAttr(el[ID], 'data-' + kebab(k)) : null; return v === null ? t[k] : v; },
         set(t, k, v) { el.setAttribute('data-' + kebab(k), v); return true; },
         has(t, k) { return typeof k === 'string' && N.getAttr(el[ID], 'data-' + kebab(k)) !== null; },
         deleteProperty(t, k) { el.removeAttribute('data-' + kebab(k)); return true; },

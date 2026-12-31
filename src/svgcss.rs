@@ -717,6 +717,12 @@ pub fn hint(name: &str, value: &str, out: &mut Vec<(Prop, Val)>) {
                 parse_declaration(name, &tokenize(v), out);
             }
         }
+        "transform" => {
+            let m = crate::svg::transform(value);
+            if m != crate::vector::Mat::ID {
+                out.push((Prop::Transform, Val::Transform([crate::effects::Step::Matrix([m.a, m.b, m.c, m.d, m.e, m.f])].into())));
+            }
+        }
         _ => {}
     }
 }
