@@ -7,40 +7,40 @@
 [![platforms: Windows | macOS | Linux](https://img.shields.io/badge/platforms-Windows%20%7C%20macOS%20%7C%20Linux-555)](https://github.com/marksmayo/browser/actions/workflows/ci.yml)
 [![Last commit](https://img.shields.io/github/last-commit/marksmayo/browser)](https://github.com/marksmayo/browser/commits/main)
 [![coverage: 92%](https://img.shields.io/badge/coverage-92%25-brightgreen)](#results)
-[![install size: 12.0 MB](https://img.shields.io/badge/install%20size-12.0%20MB-informational)](#podium)
+[![install size: 12.0 MB](https://img.shields.io/badge/install%20size-12.0%20MB-informational)](#rank-size)
 
 **Gliss**, the rendering engine<br>
 [![Gliss: from scratch](https://img.shields.io/badge/Gliss-from%20scratch-6a4be0)](ROADMAP.md)
-[![Acid1: pass](https://img.shields.io/badge/Acid1-pass-brightgreen)](#podium)
-[![Acid2: pass](https://img.shields.io/badge/Acid2-pass-brightgreen)](#podium)
-[![Acid3: 99/100](https://img.shields.io/badge/Acid3-99%2F100-yellowgreen)](#podium)
-[![HTML5test: 342/555](https://img.shields.io/badge/HTML5test-342%2F555-yellow)](#podium)
-[![CSS3 Test: 38% (best: 73%)](https://img.shields.io/badge/CSS3%20Test-38%25%20%28best%3A%2073%25%29-yellow)](#podium)
-[![WPT DOM: 12,039 (best: 13,763)](https://img.shields.io/badge/WPT%20DOM-12%2C039%20%28best%3A%2013%2C763%29-yellowgreen)](#podium)
-[![WPT CSS: 414 (best: 420)](https://img.shields.io/badge/WPT%20CSS-414%20%28best%3A%20420%29-yellowgreen)](#podium)
-[![WPT WebRTC: does not finish yet](https://img.shields.io/badge/WPT%20WebRTC-does%20not%20finish%20yet-lightgrey)](#podium)
-[![WPT CSP: 15 (best: 15)](https://img.shields.io/badge/WPT%20CSP-15%20%28best%3A%2015%29-brightgreen)](#podium)
-[![WPT IndexedDB: 172 (best: 173)](https://img.shields.io/badge/WPT%20IndexedDB-172%20%28best%3A%20173%29-yellowgreen)](#podium)
-[![BrowserAudit: 345 (best: 399)](https://img.shields.io/badge/BrowserAudit-345%20%28best%3A%20399%29-yellowgreen)](#podium)
-[![badssl.com: does not finish yet](https://img.shields.io/badge/badssl.com-does%20not%20finish%20yet-lightgrey)](#podium)
-[![Speedometer 3.1: does not finish yet](https://img.shields.io/badge/Speedometer%203.1-does%20not%20finish%20yet-lightgrey)](#podium)
-[![MotionMark 1.3.2: does not finish yet](https://img.shields.io/badge/MotionMark%201.3.2-does%20not%20finish%20yet-lightgrey)](#podium)
+[![Acid1: pass](https://img.shields.io/badge/Acid1-pass-brightgreen)](#rank-acid1)
+[![Acid2: pass](https://img.shields.io/badge/Acid2-pass-brightgreen)](#rank-acid2)
+[![Acid3: #1, 99/100](https://img.shields.io/badge/Acid3-%231%2C%2099%2F100-yellowgreen)](#rank-acid3)
+[![HTML5test: #6, 342/555](https://img.shields.io/badge/HTML5test-%236%2C%20342%2F555-yellow)](#rank-html5test)
+[![CSS3 Test: #6, 38% (best: 73%)](https://img.shields.io/badge/CSS3%20Test-%236%2C%2038%25%20%28best%3A%2073%25%29-yellow)](#rank-css3test)
+[![WPT DOM: #6, 12,039 (best: 13,763)](https://img.shields.io/badge/WPT%20DOM-%236%2C%2012%2C039%20%28best%3A%2013%2C763%29-yellowgreen)](#rank-wpt-dom)
+[![WPT CSS: #4, 414 (best: 420)](https://img.shields.io/badge/WPT%20CSS-%234%2C%20414%20%28best%3A%20420%29-yellowgreen)](#rank-wpt-css)
+[![WPT WebRTC: does not finish yet](https://img.shields.io/badge/WPT%20WebRTC-does%20not%20finish%20yet-lightgrey)](#rank-wpt-webrtc)
+[![WPT CSP: #1, 15 (best: 15)](https://img.shields.io/badge/WPT%20CSP-%231%2C%2015%20%28best%3A%2015%29-brightgreen)](#rank-wpt-csp)
+[![WPT IndexedDB: #6, 172 (best: 173)](https://img.shields.io/badge/WPT%20IndexedDB-%236%2C%20172%20%28best%3A%20173%29-yellowgreen)](#rank-wpt-idb)
+[![BrowserAudit: #6, 345 (best: 402)](https://img.shields.io/badge/BrowserAudit-%236%2C%20345%20%28best%3A%20402%29-yellowgreen)](#rank-browseraudit)
+[![badssl.com: does not finish yet](https://img.shields.io/badge/badssl.com-does%20not%20finish%20yet-lightgrey)](#rank-badssl)
+[![Speedometer 3.1: does not finish yet](https://img.shields.io/badge/Speedometer%203.1-does%20not%20finish%20yet-lightgrey)](#rank-speedometer)
+[![MotionMark 1.3.2: does not finish yet](https://img.shields.io/badge/MotionMark%201.3.2-does%20not%20finish%20yet-lightgrey)](#rank-motionmark)
 
 **Brio**, the JavaScript engine<br>
 [![Brio: from scratch](https://img.shields.io/badge/Brio-from%20scratch-f2664f)](#brio-among-the-javascript-engines)
-[![JetStream 3: does not finish yet](https://img.shields.io/badge/JetStream%203-does%20not%20finish%20yet-lightgrey)](#podium)
-[![Octane 2.0: 7,613 (best: 89,879)](https://img.shields.io/badge/Octane%202.0-7%2C613%20%28best%3A%2089%2C879%29-orange)](#podium)
-[![Kraken 1.1: does not finish yet](https://img.shields.io/badge/Kraken%201.1-does%20not%20finish%20yet-lightgrey)](#podium)
-[![ARES-6: 82.6 ms (best: 11.93 ms)](https://img.shields.io/badge/ARES--6-82.6%20ms%20%28best%3A%2011.93%20ms%29-orange)](#podium)
+[![JetStream 3: does not finish yet](https://img.shields.io/badge/JetStream%203-does%20not%20finish%20yet-lightgrey)](#rank-jetstream)
+[![Octane 2.0: #4, 7,613 (best: 89,879)](https://img.shields.io/badge/Octane%202.0-%234%2C%207%2C613%20%28best%3A%2089%2C879%29-orange)](#rank-octane)
+[![Kraken 1.1: does not finish yet](https://img.shields.io/badge/Kraken%201.1-does%20not%20finish%20yet-lightgrey)](#rank-kraken)
+[![ARES-6: #4, 82.6 ms (best: 11.93 ms)](https://img.shields.io/badge/ARES--6-%234%2C%2082.6%20ms%20%28best%3A%2011.93%20ms%29-orange)](#rank-ares6)
 [![JS engines zoo: #8, 3,673 (best: 47,285)](https://img.shields.io/badge/JS%20engines%20zoo-%238%2C%203%2C673%20%28best%3A%2047%2C285%29-orange)](#brio-among-the-javascript-engines)
 [![ES1 to ES5: 100%](https://img.shields.io/badge/ES1%20to%20ES5-100%25-brightgreen)](#brio-among-the-javascript-engines)
 [![ES6: 98.1%](https://img.shields.io/badge/ES6-98.1%25-yellowgreen)](#brio-among-the-javascript-engines)
 [![ES2016+: 100%](https://img.shields.io/badge/ES2016%2B-100%25-brightgreen)](#brio-among-the-javascript-engines)
 
-[![lines of code: 102,803](https://img.shields.io/badge/lines%20of%20code-102%2C803-informational)](https://github.com/marksmayo/browser)
+[![lines of code: 102,811](https://img.shields.io/badge/lines%20of%20code-102%2C811-informational)](https://github.com/marksmayo/browser)
 [![Rust: 90,369](https://img.shields.io/badge/Rust-90%2C369-dea584?logo=rust&logoColor=white)](https://github.com/marksmayo/browser/search?l=Rust)
 [![JavaScript: 9,610](https://img.shields.io/badge/JavaScript-9%2C610-f1e05a?logo=javascript&logoColor=white)](https://github.com/marksmayo/browser/search?l=JavaScript)
-[![Python: 2,469](https://img.shields.io/badge/Python-2%2C469-3572a5?logo=python&logoColor=white)](https://github.com/marksmayo/browser/search?l=Python)
+[![Python: 2,477](https://img.shields.io/badge/Python-2%2C477-3572a5?logo=python&logoColor=white)](https://github.com/marksmayo/browser/search?l=Python)
 [![YAML: 352](https://img.shields.io/badge/YAML-352-cb171e?logo=yaml&logoColor=white)](https://github.com/marksmayo/browser/search?l=YAML)
 [![CSS: 3](https://img.shields.io/badge/CSS-3-663399?logo=css&logoColor=white)](https://github.com/marksmayo/browser/search?l=CSS)
 <!-- badges:end -->
@@ -294,6 +294,8 @@ This is an early engine. The numbers below are measured anew by CI on every push
 <!-- stands:start -->
 ### Conformance
 
+<a id="rank-acid1"></a>
+
 **Acid1**
 
 | Place | Browser | Pixels as in Chrome's picture | Passes |
@@ -304,6 +306,8 @@ This is an early engine. The numbers below are measured anew by CI on every push
 | **4** | <img src="docs/logos/ours.png" width="20" alt=""> **Swish** | **98.98%** | **yes** |
 | 5 | <img src="docs/logos/firefox.png" width="20" alt=""> Firefox | 97.76% | yes |
 | 6 | <img src="docs/logos/safari.png" width="20" alt=""> Safari | 17.32% | no |
+
+<a id="rank-acid2"></a>
 
 **Acid2**
 
@@ -318,6 +322,8 @@ This is an early engine. The numbers below are measured anew by CI on every push
 
 Each browser's picture of the page is laid over Chrome's, which is why Chrome has all of its pixels. 95% and over passes: between engines, font anti-aliasing accounts for the last few.
 
+<a id="rank-acid3"></a>
+
 **Acid3**
 
 | Place | Browser | Score (of 100) |
@@ -328,6 +334,8 @@ Each browser's picture of the page is laid over Chrome's, which is why Chrome ha
 | 2 | <img src="docs/logos/edge.png" width="20" alt=""> Edge | 96 |
 | 2 | <img src="docs/logos/safari.png" width="20" alt=""> Safari | 96 |
 | 2 | <img src="docs/logos/opera.png" width="20" alt=""> Opera | 96 |
+
+<a id="rank-html5test"></a>
 
 **HTML5test**
 
@@ -340,7 +348,7 @@ Each browser's picture of the page is laid over Chrome's, which is why Chrome ha
 | 5 | <img src="docs/logos/firefox.png" width="20" alt=""> Firefox | 513 |
 | **6** | <img src="docs/logos/ours.png" width="20" alt=""> **Swish** | **342** |
 
-<details><summary>The other conformance suites: CSS3 Test, Web Platform Tests, BrowserAudit, badssl.com (8 tables)</summary>
+<a id="rank-css3test"></a>
 
 **CSS3 Test**
 
@@ -353,6 +361,8 @@ Each browser's picture of the page is laid over Chrome's, which is why Chrome ha
 | 4 | <img src="docs/logos/safari.png" width="20" alt=""> Safari | 68% |
 | **6** | <img src="docs/logos/ours.png" width="20" alt=""> **Swish** | **38%** |
 
+<a id="rank-wpt-dom"></a>
+
 **Web Platform Tests: DOM**
 
 | Place | Browser | Subtests passed |
@@ -363,6 +373,8 @@ Each browser's picture of the page is laid over Chrome's, which is why Chrome ha
 | 1 | <img src="docs/logos/opera.png" width="20" alt=""> Opera | 13763 |
 | 5 | <img src="docs/logos/safari.png" width="20" alt=""> Safari | 13616 |
 | **6** | <img src="docs/logos/ours.png" width="20" alt=""> **Swish** | **12039** |
+
+<a id="rank-wpt-css"></a>
 
 **Web Platform Tests: CSS**
 
@@ -375,6 +387,8 @@ Each browser's picture of the page is laid over Chrome's, which is why Chrome ha
 | 4 | <img src="docs/logos/firefox.png" width="20" alt=""> Firefox | 414 |
 | 6 | <img src="docs/logos/safari.png" width="20" alt=""> Safari | 413 |
 
+<a id="rank-wpt-csp"></a>
+
 **Web Platform Tests: CSP**
 
 | Place | Browser | Subtests passed |
@@ -385,6 +399,8 @@ Each browser's picture of the page is laid over Chrome's, which is why Chrome ha
 | 1 | <img src="docs/logos/edge.png" width="20" alt=""> Edge | 15 |
 | 1 | <img src="docs/logos/safari.png" width="20" alt=""> Safari | 15 |
 | 1 | <img src="docs/logos/opera.png" width="20" alt=""> Opera | 15 |
+
+<a id="rank-wpt-idb"></a>
 
 **Web Platform Tests: IndexedDB**
 
@@ -397,6 +413,8 @@ Each browser's picture of the page is laid over Chrome's, which is why Chrome ha
 | 1 | <img src="docs/logos/opera.png" width="20" alt=""> Opera | 173 |
 | **6** | <img src="docs/logos/ours.png" width="20" alt=""> **Swish** | **172** |
 
+<a id="rank-wpt-webrtc"></a>
+
 **Web Platform Tests: WebRTC**
 
 | Place | Browser | Subtests passed |
@@ -407,6 +425,8 @@ Each browser's picture of the page is laid over Chrome's, which is why Chrome ha
 | 4 | <img src="docs/logos/opera.png" width="20" alt=""> Opera | 204 |
 | 5 | <img src="docs/logos/safari.png" width="20" alt=""> Safari | 192 |
 | **–** | <img src="docs/logos/ours.png" width="20" alt=""> **Swish** | **no result** |
+
+<a id="rank-browseraudit"></a>
 
 **BrowserAudit**
 
@@ -419,6 +439,8 @@ Each browser's picture of the page is laid over Chrome's, which is why Chrome ha
 | 3 | <img src="docs/logos/opera.png" width="20" alt=""> Opera | 398 |
 | **6** | <img src="docs/logos/ours.png" width="20" alt=""> **Swish** | **345** |
 
+<a id="rank-badssl"></a>
+
 **badssl.com**
 
 | Place | Browser | Servers treated as they should be |
@@ -430,11 +452,11 @@ Each browser's picture of the page is laid over Chrome's, which is why Chrome ha
 | **–** | <img src="docs/logos/ours.png" width="20" alt=""> **Swish** | **no result** |
 | – | <img src="docs/logos/safari.png" width="20" alt=""> Safari | no result |
 
-</details>
-
 ### Benchmark suites
 
 These depend on how fast the machine is, so there is a table for each: Linux, and a Mac, which is the only place Safari runs. Each ranks the browsers that were run on that machine; a figure in one is not to be held against a figure in the other.
+
+<a id="rank-octane"></a>
 
 **Octane 2.0 on Linux**
 
@@ -454,6 +476,8 @@ These depend on how fast the machine is, so there is a table for each: Linux, an
 | 3 | <img src="docs/logos/chrome.png" width="20" alt=""> Chrome | 34458 |
 | **4** | <img src="docs/logos/ours.png" width="20" alt=""> **Swish** | **4232** |
 
+<a id="rank-speedometer"></a>
+
 **Speedometer 3.1 on Linux**
 
 | Place | Browser | Runs per minute |
@@ -471,6 +495,8 @@ These depend on how fast the machine is, so there is a table for each: Linux, an
 | 2 | <img src="docs/logos/chrome.png" width="20" alt=""> Chrome | 20.3 |
 | 3 | <img src="docs/logos/safari.png" width="20" alt=""> Safari | 15.4 |
 | **4** | <img src="docs/logos/ours.png" width="20" alt=""> **Swish** | **2.6** |
+
+<a id="rank-jetstream"></a>
 
 **JetStream 3 on Linux**
 
@@ -490,6 +516,8 @@ These depend on how fast the machine is, so there is a table for each: Linux, an
 | 3 | <img src="docs/logos/safari.png" width="20" alt=""> Safari | 159.9 |
 | **–** | <img src="docs/logos/ours.png" width="20" alt=""> **Swish** | **no result** |
 
+<a id="rank-motionmark"></a>
+
 **MotionMark 1.3.2 on Linux**
 
 | Place | Browser | Score |
@@ -508,6 +536,8 @@ These depend on how fast the machine is, so there is a table for each: Linux, an
 | **–** | <img src="docs/logos/ours.png" width="20" alt=""> **Swish** | **no result** |
 | – | <img src="docs/logos/safari.png" width="20" alt=""> Safari | no result |
 
+<a id="rank-kraken"></a>
+
 **Kraken 1.1 on Linux**
 
 | Place | Browser | Time |
@@ -525,6 +555,8 @@ These depend on how fast the machine is, so there is a table for each: Linux, an
 | 2 | <img src="docs/logos/opera.png" width="20" alt=""> Opera | 498 ms |
 | 3 | <img src="docs/logos/safari.png" width="20" alt=""> Safari | 543 ms |
 | **–** | <img src="docs/logos/ours.png" width="20" alt=""> **Swish** | **no result** |
+
+<a id="rank-ares6"></a>
 
 **ARES-6 on Linux**
 
@@ -584,6 +616,8 @@ The time from launching the browser as its user does, with a new profile, to its
 | – | <img src="docs/logos/safari.png" width="20" alt=""> Safari | not measured |  |  |
 
 The most memory unique to the process tree while showing each of the same pages.
+
+<a id="rank-size"></a>
 
 **Install size**
 

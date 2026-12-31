@@ -237,8 +237,15 @@ COLUMN = {"acid3": "Score (of 100)", "html5test": "Score (of 555)", "css3test": 
 DAGGER = "\u2020 Measured apart from the rest, so shown but not ranked: run on a Mac, which is another machine, or, for speed and memory, steered through WebDriver, whose own start is in the time."
 
 
-def ranking(title, columns, e, more=None, among=BROWSERS):
+def anchor(test):
+    """The name of the place in README.md where the table of a test is; its badge leads there."""
+    return f"rank-{test}"
+
+
+def ranking(title, columns, e, more=None, among=BROWSERS, at=None):
     """A table of the browsers in the order of their places in one event, ours in bold; `more` gives each browser its further cells.
+
+    `at` is the test whose badge leads here.
 
     Places are those of rank(): ties share one. A result from another machine comes after the ranked ones with its mark,
     and a browser without a result comes last; neither has a place."""
@@ -250,7 +257,8 @@ def ranking(title, columns, e, more=None, among=BROWSERS):
         if b in places:
             return (0, places[b])
         return (1, 0) if b in apart and values[b] is not None else (2, 0)
-    out = [f"**{title}**", "", "| Place | Browser | " + " | ".join(columns) + " |", "|---:|---|" + "---:|" * len(columns)]
+    out = [f'<a id="{anchor(at)}"></a>', ""] if at else []
+    out += [f"**{title}**", "", "| Place | Browser | " + " | ".join(columns) + " |", "|---:|---|" + "---:|" * len(columns)]
     for b in sorted(among, key=order):
         if b in places:
             place, value = str(places[b]), e["fmt"].format(values[b])
@@ -287,7 +295,7 @@ def where_it_stands(events, visual):
 
     def table(test):
         e = by_test.get(test)
-        return ranking(TESTS[test], [COLUMN[test]], e) if e else []
+        return ranking(TESTS[test], [COLUMN[test]], e, at=test) if e else []
 
     def by_system(test):
         """Two tables for a test that depends on the speed of the machine: the browsers run on Linux, and those run on a Mac."""
@@ -303,21 +311,22 @@ def where_it_stands(events, visual):
                 # Ours is always there; another browser only where it was run.
                 among = [b for b in BROWSERS if b in ran or b == "ours"]
                 own = {"values": {b: values.get(b) for b in BROWSERS}, "fmt": e["fmt"], "higher": e["higher"], "unmeasured": set(BROWSERS) - ran}
-                out += ranking(f"{TESTS[test]} on {system}", [COLUMN[test]], own, among=among)
+                out += ranking(f"{TESTS[test]} on {system}", [COLUMN[test]], own, among=among, at=None if out else test)
         return out
 
     # The pictures, then the scores.
     out += ["### Conformance", ""]
     for label, ok, row in visual:
         e = {"values": {b: row.get(b) for b in BROWSERS}, "fmt": "{:.2f}%", "higher": True}
-        out += ranking(label, ["Pixels as in Chrome's picture", "Passes"], e, lambda b, ok=ok, row=row: ["" if row.get(b) is None else "yes" if ok[b] else "no"])
+        out += ranking(label, ["Pixels as in Chrome's picture", "Passes"], e, lambda b, ok=ok, row=row: ["" if row.get(b) is None else "yes" if ok[b] else "no"], at=label.lower())
     if visual:
         out += ["Each browser's picture of the page is laid over Chrome's, which is why Chrome has all of its pixels. 95% and over passes: "
                 "between engines, font anti-aliasing accounts for the last few.", ""]
     out += table("acid3") + table("html5test")
     known = ("css3test", "wpt-dom", "wpt-css", "wpt-csp", "wpt-idb", "wpt-webrtc", "browseraudit", "badssl")
-    out += folded("The other conformance suites: CSS3 Test, Web Platform Tests, BrowserAudit, badssl.com",
-                  [t for t in (table(test) for test in known) if t])
+    out += [line for test in known for line in table(test)]
+    if marked(out):
+        out += [DAGGER, ""]
     timed = [t for t in (by_system(test) for test in TIMED) if t]
     if timed:
         out += ["### Benchmark suites", ""]
@@ -360,7 +369,7 @@ def where_it_stands(events, visual):
     size = next((e for e in events if e["event"] == "Install size"), None)
     if size:
         sizes = {b: [bench["browsers"][b]["install_bytes"] / 1048576 for bench in benches if (bench["browsers"].get(b) or {}).get("install_bytes")] for b in BROWSERS}
-        out += ranking("Install size", ["Mean", "Smallest", "Largest"], size, ends(sizes, "{:.0f} MB"))
+        out += ranking("Install size", ["Mean", "Smallest", "Largest"], size, ends(sizes, "{:.0f} MB"), at="size")
         out += [f"Over the systems ({systems}). Safari's engine is part of macOS, so its size cannot be told apart.", ""]
     rest = [ranking(e["event"], [e["column"]], e) for e in events if "column" in e and e is not size]
     out += folded("Footprint of one page, and the most popular sites", rest)
