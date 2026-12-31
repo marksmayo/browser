@@ -126,7 +126,7 @@ mod tests {
     #[test]
     fn what_the_page_was_busy_with_is_shown_in_lanes() {
         crate::devtools::watch_all();
-        let mut app = living("<!DOCTYPE html><title>Busy</title><p>text</p><script>let t = Date.now(); while (Date.now() - t < 30);</script>");
+        let mut app = living(&format!("<!DOCTYPE html><title>Busy</title>{}<script>let t = Date.now(); while (Date.now() - t < 30);</script>", "<p class=a>text <b>and</b> more</p>".repeat(400)));
         named(&mut app, NamedKey::F12);
         let g = show(&mut app, Pane::Timings);
         let t = panel(&app).timings.as_ref().unwrap();

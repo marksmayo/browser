@@ -1013,4 +1013,25 @@ mod tests {
         assert_eq!((p.pane, p.source, p.mark), (Pane::Sources, Some(0), Some(1)));
         app.render(900, 700);
     }
+
+    #[test]
+    fn the_lines_of_a_container_are_kept_on_the_page() {
+        crate::devtools::watch_all();
+        let mut app = living("<!DOCTYPE html><title>Lines</title><style>#g { display: grid; grid-template-columns: 100px 1fr 80px; gap: 10px 20px; margin: 20px } #f { display: flex; gap: 8px; justify-content: center } i { width: 60px; height: 30px; background: #ddd }</style><div id=g><i></i><i></i><i></i><i></i></div><div id=f><i></i><i></i></div>");
+        named(&mut app, NamedKey::F12);
+        let g = show(&mut app, Pane::Elements);
+        let row = |app: &App, id: &str| panel(app).rows.iter().position(|r| r.text().contains(id)).unwrap();
+        for (id, kind) in [("id=\"g\"", "grid"), ("id=\"f\"", "flex")] {
+            let i = row(&app, id);
+            press(&mut app, 300.0, g.body + (i as f32 + 0.5) * g.line);
+            app.dev_wait();
+            let at = toggles(&mut app.fonts, app.ui_font, &g, kind).into_iter().find(|t| t.0 == LINES).unwrap();
+            let d = panel(&app).detail.as_ref().unwrap();
+            assert_eq!((d.container, d.outlined), (kind, false));
+            press(&mut app, (at.2 + at.3) / 2.0, g.body + 1.5 * g.line);
+            app.dev_wait();
+            assert!(panel(&app).detail.as_ref().unwrap().outlined);
+            app.render(900, 700);
+        }
+    }
 }

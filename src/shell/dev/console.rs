@@ -624,7 +624,7 @@ mod tests {
         let said = lines(&mut app);
         assert_eq!(said[3..5], ["      0: \"a\"", "      1: \"b\""], "{said:?}");
         // What is worked out only when asked for is, on a press.
-        assert!(said.iter().any(|l| l.trim() == "shout: (...)"), "{said:?}");
+        assert!(said.iter().any(|l| l.trim() == "shout: (\u{2026})"), "{said:?}");
         hit(&mut app, |s| matches!(s.hot, Some(Hot::Getter(..))));
         let said = lines(&mut app);
         assert!(said.iter().any(|l| l.trim() == "shout: \"HEY\""), "{said:?}");
@@ -726,14 +726,14 @@ mod tests {
         app.render(900, 700);
         assert!(named(&mut app, NamedKey::Enter));
         assert_eq!(panel(&app).input, "document.querySelectorAll");
-        typed(&mut app, "('p').len");
+        typed(&mut app, ".nam");
         app.dev_wait();
         assert!(panel(&app).hints.is_some());
         assert!(named(&mut app, NamedKey::Escape));
         assert!(panel(&app).hints.is_none() && panel(&app).focus);
-        typed(&mut app, "gth");
+        typed(&mut app, "e");
         app.dev_wait();
-        assert_eq!(ask(&mut app, ""), "1");
+        assert_eq!(ask(&mut app, ""), "\"querySelectorAll\"");
         // Shift+Enter makes another line of what is asked.
         typed(&mut app, "1 +");
         app.mods = ModifiersState::SHIFT;

@@ -107,8 +107,8 @@ fn inks(lines: &[String], css: bool) -> Vec<Inks> {
                     i += 1;
                 }
                 let word: String = c[from..i].iter().collect();
-                // In a sheet: the names of properties, and what begins with `@`.
-                let key = if css { c[from] == '@' || (depth > 0 && c[i..].iter().find(|c| !c.is_whitespace()) == Some(&':') && !matches!(before, ':' | '.')) } else { before != '.' && KEYS.contains(&format!(" {word} ")) };
+                // In a sheet: the names of properties, and what begins with `@`. In `a:hover {` the `a` is none.
+                let key = if css { c[from] == '@' || (depth > 0 && c[i..].iter().find(|c| !c.is_whitespace()) == Some(&':') && !matches!(before, ':' | '.') && c[i..].iter().find(|c| matches!(c, ';' | '{' | '}')) != Some(&'{')) } else { before != '.' && KEYS.contains(&format!(" {word} ")) };
                 put(i, if key { Word::Key } else { Word::Plain });
                 // After `return` and its like a pattern may stand; after a name, only division.
                 before = if key && !css && !matches!(word.as_str(), "this" | "super" | "null" | "true" | "false") { ' ' } else { 'a' };

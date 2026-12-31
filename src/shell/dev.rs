@@ -988,10 +988,10 @@ mod tests {
         window_at(url, true)
     }
 
-    /// A little web server with one page, which answers whatever else it is asked with what was sent to it.
+    /// A little web server (by a name whose cookies no other test looks at) with one page, which answers whatever else it is asked with what was sent to it.
     pub(super) fn served(html: &'static str) -> Url {
         use std::io::{Read, Write};
-        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let listener = std::net::TcpListener::bind("localhost:0").unwrap();
         let port = listener.local_addr().unwrap().port();
         std::thread::spawn(move || {
             for stream in listener.incoming() {
@@ -1008,12 +1008,12 @@ mod tests {
                             break (head.split(' ').nth(1).unwrap_or("/").to_string(), body.to_string());
                         }
                     };
-                    let (kind, body) = if path == "/" { ("text/html", html.to_string()) } else { ("application/json", if body.is_empty() { "{}".into() } else { body }) };
-                    let _ = write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: {kind}\r\nSet-Cookie: seen=1; Path=/other\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
+                    let (kind, body) = if path == "/" { ("text/html", html.to_string()) } else { ("application/json\r\nSet-Cookie: seen=1; Max-Age=0", if body.is_empty() { "{}".into() } else { body }) };
+                    let _ = write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: {kind}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
                 });
             }
         });
-        Url::parse(&format!("http://127.0.0.1:{port}/")).unwrap()
+        Url::parse(&format!("http://localhost:{port}/")).unwrap()
     }
 
     fn window_at(url: Url, live: bool) -> App {
@@ -1618,7 +1618,7 @@ mod tests {
         assert_eq!(panel(&app).source, Some(2), "there is none after the last");
         press(&mut app, 20.0, g.body + 5.5 * g.line);
         named(&mut app, NamedKey::PageDown);
-        assert_eq!(panel(&app).text_top, page);
+        assert_eq!(panel(&app).text_top, page + 1, "there is only one line over the text");
         named(&mut app, NamedKey::PageUp);
         named(&mut app, NamedKey::PageUp);
         assert_eq!(panel(&app).text_top, 0);

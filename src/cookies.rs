@@ -603,8 +603,8 @@ mod tests {
         set(&safe, "__Host-ok=1; Secure; Path=/", false);
         assert_eq!(header(&safe, false, true), "a=2; b=3; __secure-ok=1; __Host-ok=1");
         // This machine is trusted without HTTPS.
-        set(&at("http://localhost:9/"), "l=1; Secure", false);
-        assert_eq!(header(&at("http://localhost:9/"), false, true), "l=1");
+        set(&at("http://[::1]:9/"), "l=1; Secure", false);
+        assert_eq!(header(&at("http://[::1]:9/"), false, true), "l=1");
     }
 
     #[test]

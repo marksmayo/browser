@@ -141,7 +141,8 @@ pub fn overlay(canvas: &mut Canvas, fonts: &mut Fonts, page: &Page, scroll: f32)
     let font = fonts.resolve(&["Segoe UI", "Helvetica Neue", "DejaVu Sans", "sans-serif"].map(str::to_string), 400, false);
     let mut over = Over { c: canvas, fonts, font, scroll };
     let there = |n: NodeId| n < page.dom.nodes.len();
-    for n in outlined.into_iter().chain(chosen).filter(|n| there(*n)) {
+    let more = chosen.filter(|n| !outlined.contains(n));
+    for n in outlined.into_iter().chain(more).filter(|n| there(*n)) {
         // Lines are drawn where the box was laid out: not for one that is turned or made larger.
         let Some(b) = crate::layout::box_of(root, n) else { continue };
         let shown = crate::layout::rect_of(root, &page.dom, n).map(|r| r[0]);

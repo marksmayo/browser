@@ -533,7 +533,7 @@ mod tests {
         assert_eq!(panel(&app).request, Some(1));
         let r = panel(&app).requests[1].clone();
         let lines = |tab| request_lines(&r, tab, 60);
-        assert!(lines(NetTab::Headers).contains(&Line::Pair("set-cookie".into(), "seen=1; Path=/other".into())), "{:?}", lines(NetTab::Headers));
+        assert!(lines(NetTab::Headers).contains(&Line::Pair("set-cookie".into(), "seen=1; Max-Age=0".into())), "{:?}", lines(NetTab::Headers));
         assert_eq!(lines(NetTab::Sent), [Line::Head("In the address".into()), Line::Pair("q".into(), "a b".into()), Line::Head("Body".into())].into_iter().chain(["{", "  \"n\": [", "    1,", "    2", "  ]", "}"].map(|t| Line::Text(t.into()))).collect::<Vec<_>>());
         assert_eq!(lines(NetTab::Response), lines(NetTab::Sent)[3..]);
         assert!(matches!(lines(NetTab::Timing)[0], Line::Bar("Waiting", 0.0, w, all) if w <= all));
@@ -546,7 +546,7 @@ mod tests {
         let at = net_tabs(&mut app.fonts, app.ui_font, &g)[4];
         press(&mut app, at.1 + 8.0, g.body + 1.5 * g.line);
         let said = panel(&app).copied.clone().unwrap();
-        assert!(said.starts_with("curl 'http://127.0.0.1:") && said.contains("--data-raw '{\"n\":[1,2]}'"), "{said}");
+        assert!(said.starts_with("curl 'http://localhost:") && said.contains("--data-raw '{\"n\":[1,2]}'"), "{said}");
         // The button in the bar empties the list.
         let [_, _, clear] = g.buttons();
         press(&mut app, clear.0, clear.1);
