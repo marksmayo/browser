@@ -90,6 +90,8 @@ struct Loads {
     opening: usize,
     /// Images by address and density; `None` while they are on their way.
     images: HashMap<String, Option<Option<Rc<Image>>>>,
+    /// How many images have come in.
+    came: usize,
     /// What arrived while waiting for just anything.
     stash: VecDeque<Sent>,
     /// The workers made here, with how many messages each has not seen to yet.
@@ -154,6 +156,7 @@ impl Loads {
             sockets: HashMap::default(),
             opening: 0,
             images: HashMap::default(),
+            came: 0,
             stash: VecDeque::new(),
             workers: HashMap::default(),
             up: None,
@@ -237,6 +240,7 @@ impl Loads {
     }
 
     fn keep(&mut self, key: String, img: Option<Image>) {
+        self.came += 1;
         self.images.insert(key, Some(img.map(Rc::new)));
     }
 }
@@ -437,17 +441,34 @@ pub fn new_page() {
     });
 }
 
-/// The image at this address, asking for it if nobody has yet: `None` while it is on its way,
-/// `Some(None)` if there is no such image.
-pub fn image(net: &mut Net, url: &Url, density: f32, cors: Option<Credentials>) -> Option<Option<Rc<Image>>> {
+/// What an image is kept under.
+fn image_key(url: &Url, density: f32, cors: Option<Credentials>, refer: crate::net::Referrer) -> String {
     let mut key = if density == 1.0 { url.to_string() } else { format!("{url} {density}") };
     if let Some(c) = cors {
         key += if c == Credentials::Include { " with" } else { " cors" };
     }
     // An image asked for under another policy is asked for again: its server is told something else.
-    if net.refer != crate::net::Referrer::default() {
-        key += &format!(" told {:?}", net.refer);
+    if refer != crate::net::Referrer::default() {
+        key += &format!(" told {refer:?}");
     }
+    key
+}
+
+/// The image at this address if it is here already. Nothing is asked for.
+pub fn image_here(url: &Url, density: f32, cors: Option<Credentials>, refer: crate::net::Referrer) -> Option<Rc<Image>> {
+    let key = image_key(url, density, cors, refer);
+    LOADS.with(|l| l.borrow().images.get(&key).cloned().flatten().flatten())
+}
+
+/// How many images have come in so far.
+pub fn images_came() -> usize {
+    LOADS.with(|l| l.borrow().came)
+}
+
+/// The image at this address, asking for it if nobody has yet: `None` while it is on its way,
+/// `Some(None)` if there is no such image.
+pub fn image(net: &mut Net, url: &Url, density: f32, cors: Option<Credentials>) -> Option<Option<Rc<Image>>> {
+    let key = image_key(url, density, cors, net.refer);
     LOADS.with(|l| {
         let mut l = l.borrow_mut();
         if let Some(known) = l.images.get(&key) {
@@ -515,7 +536,7 @@ fn px(l: Len, vw: f32, vh: f32) -> f32 {
             let c = crate::cssx::calc_get(i);
             c.px + (c.em + c.rem) * 16.0 + c.vw * vw / 100.0 + c.vh * vh / 100.0
         }
-        Len::Auto => vw,
+        Len::Auto | Len::Min | Len::Max | Len::Fit | Len::Content => vw,
     }
 }
 

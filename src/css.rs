@@ -405,6 +405,11 @@ pub enum Len {
     /// A calc() mixing units: an index into the expressions `cssx` keeps.
     Calc(u32),
     Auto,
+    /// `min-content`, `max-content`, `fit-content` and, of a flex basis, `content`.
+    Min,
+    Max,
+    Fit,
+    Content,
 }
 
 macro_rules! kw_enum {
@@ -437,7 +442,7 @@ kw_enum!(BorderStyle {
     None = "none", Hidden = "hidden", Dotted = "dotted", Dashed = "dashed", Solid = "solid", Double = "double",
     Groove = "groove", Ridge = "ridge", Inset = "inset", Outset = "outset",
 });
-kw_enum!(TextAlign { Left = "left", Right = "right", Center = "center", Justify = "justify" });
+kw_enum!(TextAlign { Start = "start", End = "end", Left = "left", Right = "right", Center = "center", Justify = "justify" });
 kw_enum!(TextTransform { None = "none", Uppercase = "uppercase", Lowercase = "lowercase", Capitalize = "capitalize" });
 kw_enum!(WhiteSpace { Normal = "normal", Nowrap = "nowrap", Pre = "pre", PreWrap = "pre-wrap", PreLine = "pre-line" });
 kw_enum!(Overflow { Visible = "visible", Hidden = "hidden", Scroll = "scroll", Auto = "auto" });
@@ -460,10 +465,15 @@ kw_enum!(BgRepeat { Repeat = "repeat", RepeatX = "repeat-x", RepeatY = "repeat-y
 
 kw_enum!(FlexDir { Row = "row", RowReverse = "row-reverse", Column = "column", ColumnReverse = "column-reverse" });
 kw_enum!(Justify {
-    Normal = "normal", Start = "flex-start", End = "flex-end", Center = "center", Between = "space-between",
-    Around = "space-around", Evenly = "space-evenly", Stretch = "stretch",
+    Normal = "normal", Start = "start", End = "end", FlexStart = "flex-start", FlexEnd = "flex-end", Left = "left", Right = "right",
+    Center = "center", Between = "space-between", Around = "space-around", Evenly = "space-evenly", Stretch = "stretch",
+    Baseline = "baseline", LastBaseline = "last baseline",
 });
-kw_enum!(Align { Normal = "normal", Stretch = "stretch", Start = "flex-start", End = "flex-end", Center = "center", Baseline = "baseline" });
+kw_enum!(Align {
+    Auto = "auto", Normal = "normal", Stretch = "stretch", Start = "start", End = "end", SelfStart = "self-start", SelfEnd = "self-end",
+    FlexStart = "flex-start", FlexEnd = "flex-end", Left = "left", Right = "right", Center = "center", Baseline = "baseline",
+    LastBaseline = "last baseline",
+});
 kw_enum!(ObjectFit { Fill = "fill", Contain = "contain", Cover = "cover", None = "none", ScaleDown = "scale-down" });
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -721,7 +731,7 @@ pub enum Prop {
     Top, Right, Bottom, Left,
     Color, BackgroundColor, BackgroundImage, BackgroundRepeat, BackgroundPosition, BackgroundAttachment,
     FontFamily, FontSize, FontWeight, FontStyle, LineHeight,
-    TextAlign, TextDecoration, TextIndent, TextTransform, WhiteSpace, VerticalAlign,
+    TextAlign, TextDecoration, TextIndent, TextTransform, WhiteSpace, VerticalAlign, Direction,
     ZIndex, Overflow, Visibility, ListStyleType, ListStyleInside, Content, CounterReset, CounterIncrement, CounterSet, Quotes,
     BorderCollapse, BorderSpacing, BorderSpacingDown, CaptionSide, TableLayout, EmptyCells, LetterSpacing, WordSpacing, BoxSizing, Opacity, Cursor,
     FlexDirection, FlexWrap, JustifyContent, AlignItems, AlignSelf, JustifyItems, JustifySelf, AlignContent,
@@ -779,8 +789,9 @@ pub enum Val {
     Int(Option<i32>),
     Num(f32),
     FlexDir(FlexDir),
-    Justify(Justify),
-    Align(Align),
+    /// An alignment, and whether it is safe (1), unsafe (2) or says nothing of that (0).
+    Justify(Justify, u8),
+    Align(Align, u8),
     ObjectFit(ObjectFit),
     GridTemplate(Rc<crate::gridcss::Template<Len>>),
     GridTracks(Rc<[crate::gridcss::Track<Len>]>),
@@ -859,6 +870,30 @@ fn len_pct_auto(t: &Tok) -> Option<Len> {
 }
 fn size(t: &Tok) -> Option<Len> {
     len_pct_auto(t).filter(|l| !is_neg(l))
+}
+/// A size, or one of the keywords for a size that comes from the content.
+fn size_or_content(t: &Tok) -> Option<Len> {
+    match t {
+        Tok::Ident(k) => match k.to_ascii_lowercase().as_str() {
+            "min-content" | "-webkit-min-content" | "-moz-min-content" => Some(Len::Min),
+            "max-content" | "-webkit-max-content" | "-moz-max-content" => Some(Len::Max),
+            "fit-content" | "-webkit-fit-content" | "-moz-fit-content" => Some(Len::Fit),
+            _ => size(t),
+        },
+        _ => size(t),
+    }
+}
+/// Take one alignment off a list of words: its name, and whether it is safe (1) or unsafe (2).
+fn alignment(words: &mut &[String]) -> Option<(String, u8)> {
+    let (first, rest) = words.split_first()?;
+    let (how, safety, rest) = match (first.as_str(), rest) {
+        ("first", [b, rest @ ..]) if b == "baseline" => (b.clone(), 0, rest),
+        ("last", [b, rest @ ..]) if b == "baseline" => ("last baseline".to_string(), 0, rest),
+        ("safe" | "unsafe", [how, rest @ ..]) => (how.clone(), if first == "safe" { 1 } else { 2 }, rest),
+        _ => (first.clone(), 0, rest),
+    };
+    *words = rest;
+    Some((how, safety))
 }
 pub fn ident(t: &Tok) -> Option<String> {
     match t {
@@ -1191,8 +1226,9 @@ pub fn longhands(name: &str) -> Option<Vec<Prop>> {
     use Prop::*;
     Some(match name {
         // Every property there is, but the custom ones.
+        // Cascade 4, 3.2: all but the direction of the text.
         // SAFETY: the properties are numbered one after the other from 0, and those below `Custom` are all of them.
-        "all" => (0..Custom as u8).map(|i| unsafe { std::mem::transmute::<u8, Prop>(i) }).collect(),
+        "all" => (0..Custom as u8).map(|i| unsafe { std::mem::transmute::<u8, Prop>(i) }).filter(|p| *p != Direction).collect(),
         "margin" => SIDES_MARGIN.to_vec(),
         "padding" => SIDES_PADDING.to_vec(),
         "border-width" => SIDES_BW.to_vec(),
@@ -1281,6 +1317,7 @@ fn longhand(name: &str) -> Option<Prop> {
         "font-style" => FontStyle,
         "line-height" => LineHeight,
         "text-align" => TextAlign,
+        "direction" => Direction,
         "text-decoration" | "text-decoration-line" => TextDecoration,
         "text-indent" => TextIndent,
         "text-transform" => TextTransform,
@@ -1392,6 +1429,7 @@ fn longhand(name: &str) -> Option<Prop> {
 /// Parse one declaration into longhand (property, value) pairs. Returns false
 /// (leaving `out` untouched) if the declaration is invalid or unsupported.
 pub fn parse_declaration(name: &str, toks: &[Tok], out: &mut Vec<(Prop, Val)>) -> bool {
+    let name = modern(name);
     let simplified = crate::cssx::simplify(toks);
     if parse_plain(name, simplified.as_deref().unwrap_or(toks), out) {
         return true;
@@ -1399,6 +1437,18 @@ pub fn parse_declaration(name: &str, toks: &[Tok], out: &mut Vec<(Prop, Val)>) -
     // Values 4, 10.12: what a math function comes to is never out of range when it is read, but is
     // brought to the nearest value the property takes.
     simplified.is_some() && crate::cssx::simplify_clamped(toks).is_some_and(|clamped| parse_plain(name, &clamped, out))
+}
+
+/// The name that goes for one of the flexbox properties written with the prefix they once had
+/// (Flexbox 1, appendix A).
+fn modern(name: &str) -> &str {
+    match name.strip_prefix("-webkit-") {
+        Some(
+            n @ ("align-content" | "align-items" | "align-self" | "flex" | "flex-basis" | "flex-direction" | "flex-flow" | "flex-grow" | "flex-shrink" | "flex-wrap" | "justify-content"
+            | "order"),
+        ) => n,
+        _ => name,
+    }
 }
 
 /// A declaration whose math functions have been worked out as far as they can be.
@@ -1444,7 +1494,7 @@ pub(crate) fn inherits(p: Prop) -> bool {
     use Prop::*;
     matches!(
         p,
-        Color | FontFamily | FontSize | FontWeight | FontStyle | LineHeight | TextAlign | TextDecoration | TextIndent | TextTransform | WhiteSpace | LetterSpacing | WordSpacing | Visibility | Cursor
+        Color | FontFamily | FontSize | FontWeight | FontStyle | LineHeight | TextAlign | Direction | TextDecoration | TextIndent | TextTransform | WhiteSpace | LetterSpacing | WordSpacing | Visibility | Cursor
             | ListStyleType | ListStyleInside | Quotes | BorderCollapse | BorderSpacing | BorderSpacingDown | CaptionSide | EmptyCells | PointerEvents | Fill | Stroke | StrokeWidth | FillRule
     )
 }
@@ -1548,6 +1598,7 @@ fn parse_value(name: &str, v: &[&Tok], raw: &[Tok], out: &mut Vec<(Prop, Val)>) 
         "display" => one!(P::Display, match kws {
             "run-in" | "-webkit-box" => Some(Val::Display(Display::Block)),
             "-webkit-flex" => Some(Val::Display(Display::Flex)),
+            "-webkit-inline-flex" => Some(Val::Display(Display::InlineFlex)),
             _ => Display::parse(kws).map(Val::Display),
         }),
         "flex-direction" => one!(P::FlexDirection, FlexDir::parse(kws).map(Val::FlexDir)),
@@ -1577,50 +1628,75 @@ fn parse_value(name: &str, v: &[&Tok], raw: &[Tok], out: &mut Vec<(Prop, Val)>) 
             any
         }
         "justify-content" | "align-content" | "justify-items" | "justify-self" | "align-items" | "align-self" | "place-items" | "place-content" | "place-self" => {
-            // "safe"/"unsafe" and "first"/"last" only qualify the keyword that follows.
-            let words: Vec<String> = v.iter().filter_map(|t| ident(t)).filter(|k| !matches!(k.as_str(), "safe" | "unsafe" | "first" | "last")).collect();
-            if words.is_empty() || words.len() > 2 {
-                return false;
-            }
-            let justify = |k: &str| match k {
-                "start" | "left" => Some(Justify::Start),
-                "end" | "right" => Some(Justify::End),
-                _ => Justify::parse(k),
+            let words: Vec<String> = v.iter().map(|t| ident(t).unwrap_or_default()).collect();
+            let mut words: &[String] = &words;
+            // Box Alignment 3, 4: which keywords each property takes, one value at a time.
+            let content = |words: &mut &[String], across: bool| -> Option<Val> {
+                let (how, safety) = alignment(words)?;
+                let j = Justify::parse(&how)?;
+                let fits = match j {
+                    Justify::Center | Justify::Start | Justify::End | Justify::FlexStart | Justify::FlexEnd => true,
+                    Justify::Left | Justify::Right => !across,
+                    Justify::Baseline | Justify::LastBaseline => across,
+                    _ => safety == 0,
+                };
+                fits.then_some(Val::Justify(j, safety))
             };
-            let align = |k: &str| match k {
-                "start" | "self-start" | "left" => Some(Align::Start),
-                "end" | "self-end" | "right" => Some(Align::End),
-                "auto" => Some(Align::Normal),
-                _ => Align::parse(k),
+            let item = |words: &mut &[String], across: bool, own: bool| -> Option<Val> {
+                let (how, safety) = alignment(words)?;
+                let a = Align::parse(&how)?;
+                let fits = match a {
+                    Align::Normal | Align::Stretch | Align::Baseline | Align::LastBaseline => safety == 0,
+                    Align::Auto => own && safety == 0,
+                    Align::Left | Align::Right => !across,
+                    _ => true,
+                };
+                fits.then_some(Val::Align(a, safety))
             };
-            let second = words.get(1).unwrap_or(&words[0]).as_str();
-            let first = words[0].as_str();
-            let vals: Option<Vec<(Prop, Val)>> = match name {
-                "justify-content" => justify(first).map(|j| vec![(P::JustifyContent, Val::Justify(j))]),
-                "align-content" => justify(first).map(|j| vec![(P::AlignContent, Val::Justify(j))]),
-                "place-content" => justify(first).zip(justify(second)).map(|(a, j)| vec![(P::AlignContent, Val::Justify(a)), (P::JustifyContent, Val::Justify(j))]),
-                "align-items" => align(first).map(|a| vec![(P::AlignItems, Val::Align(a))]),
-                "align-self" => align(first).map(|a| vec![(P::AlignSelf, Val::Align(a))]),
-                "justify-items" => align(first).map(|a| vec![(P::JustifyItems, Val::Align(a))]),
-                "justify-self" => align(first).map(|a| vec![(P::JustifySelf, Val::Align(a))]),
-                "place-items" => align(first).zip(align(second)).map(|(a, j)| vec![(P::AlignItems, Val::Align(a)), (P::JustifyItems, Val::Align(j))]),
-                _ => align(first).zip(align(second)).map(|(a, j)| vec![(P::AlignSelf, Val::Align(a)), (P::JustifySelf, Val::Align(j))]),
-            };
-            match vals {
-                Some(list) if name.starts_with("place") || words.len() == 1 => {
-                    out.extend(list);
-                    true
+            let had = out.len();
+            let read = (|| {
+                match name {
+                    "justify-content" => out.push((P::JustifyContent, content(&mut words, false)?)),
+                    "align-content" => out.push((P::AlignContent, content(&mut words, true)?)),
+                    "align-items" => out.push((P::AlignItems, item(&mut words, true, false)?)),
+                    "align-self" => out.push((P::AlignSelf, item(&mut words, true, true)?)),
+                    "justify-items" => out.push((P::JustifyItems, item(&mut words, false, false)?)),
+                    "justify-self" => out.push((P::JustifySelf, item(&mut words, false, true)?)),
+                    // One value stands for both; a baseline along the other axis is its start.
+                    "place-content" => {
+                        let first = content(&mut words, true)?;
+                        let second = if !words.is_empty() {
+                            content(&mut words, false)?
+                        } else if matches!(first, Val::Justify(Justify::Baseline | Justify::LastBaseline, _)) {
+                            Val::Justify(Justify::Start, 0)
+                        } else {
+                            first.clone()
+                        };
+                        out.extend([(P::AlignContent, first), (P::JustifyContent, second)]);
+                    }
+                    _ => {
+                        let own = name == "place-self";
+                        let first = item(&mut words, true, own)?;
+                        let second = if words.is_empty() { first.clone() } else { item(&mut words, false, own)? };
+                        out.extend(if own { [(P::AlignSelf, first), (P::JustifySelf, second)] } else { [(P::AlignItems, first), (P::JustifyItems, second)] });
+                    }
                 }
-                _ => false,
+                words.is_empty().then_some(())
+            })()
+            .is_some();
+            if !read {
+                out.truncate(had);
             }
+            read
         }
         "flex-grow" | "flex-shrink" => one!(longhand(name).unwrap(), match v[0] {
             Tok::Num(n, _) if *n >= 0.0 => Some(Val::Num(*n)),
             _ => None,
         }),
-        "flex-basis" => one!(P::FlexBasis, if matches!(kws, "content" | "max-content" | "min-content" | "fit-content") { Some(Val::Len(Len::Auto)) } else { size(v[0]).map(Val::Len) }),
+        "flex-basis" => one!(P::FlexBasis, if kws == "content" { Some(Val::Len(Len::Content)) } else { size_or_content(v[0]).map(Val::Len) }),
         "flex" => {
             let (mut grow, mut shrink, mut basis) = (None, None, None);
+            let mut split = false;
             match kws {
                 "none" if v.len() == 1 => (grow, shrink, basis) = (Some(0.0), Some(0.0), Some(Len::Auto)),
                 "auto" if v.len() == 1 => (grow, shrink, basis) = (Some(1.0), Some(1.0), Some(Len::Auto)),
@@ -1629,16 +1705,17 @@ fn parse_value(name: &str, v: &[&Tok], raw: &[Tok], out: &mut Vec<(Prop, Val)>) 
                         match t {
                             Tok::Num(n, _) if *n < 0.0 => return false,
                             Tok::Num(n, _) if grow.is_none() => grow = Some(*n),
-                            Tok::Num(n, _) if shrink.is_none() => shrink = Some(*n),
+                            // The two factors stand next to one another.
+                            Tok::Num(n, _) if shrink.is_none() && !split => shrink = Some(*n),
                             // A unitless zero after the numbers is the basis.
                             Tok::Num(n, _) if *n == 0.0 && basis.is_none() => basis = Some(Len::Px(0.0)),
-                            // Sizing 3, 5.1 and Flexbox 1, 7.2.1: the content decides, as "auto" does where no width is set.
-                            Tok::Ident(k) if basis.is_none() && matches!(k.to_ascii_lowercase().as_str(), "content" | "max-content" | "min-content" | "fit-content") => basis = Some(Len::Auto),
-                            other => match size(other) {
+                            Tok::Ident(k) if basis.is_none() && k.eq_ignore_ascii_case("content") => basis = Some(Len::Content),
+                            other => match size_or_content(other) {
                                 Some(l) if basis.is_none() => basis = Some(l),
                                 _ => return false,
                             },
                         }
+                        split = grow.is_some() && basis.is_some();
                     }
                     // With a number given, an omitted basis is zero: "flex: 1" shares space evenly.
                     if grow.is_some() && basis.is_none() {
@@ -1714,7 +1791,9 @@ fn parse_value(name: &str, v: &[&Tok], raw: &[Tok], out: &mut Vec<(Prop, Val)>) 
             };
             match ratio {
                 Some(r) if r > 0.0 => {
-                    out.push((P::AspectRatio, Val::Num(r)));
+                    // "auto 2 / 1": only for a box that has no shape of its own.
+                    let auto = v.iter().any(|t| ident(t).as_deref() == Some("auto"));
+                    out.push((P::AspectRatio, Val::Num(if auto { -r } else { r })));
                     true
                 }
                 _ if kws == "auto" && v.len() == 1 => {
@@ -1794,14 +1873,14 @@ fn parse_value(name: &str, v: &[&Tok], raw: &[Tok], out: &mut Vec<(Prop, Val)>) 
         "clear" => one!(P::Clear, Clear::parse(kws).map(Val::Clear)),
         "height" if v.len() == 1 => {
             // A height that fits the content is an automatic one that is not stretched.
-            let fit = matches!(kws, "fit-content" | "max-content" | "min-content");
+            let fit = matches!(size_or_content(v[0]), Some(Len::Min | Len::Max | Len::Fit));
             let Some(len) = (if fit { Some(Len::Auto) } else { size(v[0]) }) else { return false };
             out.push((P::Height, Val::Len(len)));
             out.push((P::HeightFit, Val::Bool(fit)));
             true
         }
-        "width" | "height" | "min-width" | "min-height" => one!(longhand(name).unwrap(), size(v[0]).map(Val::Len)),
-        "max-width" | "max-height" => one!(longhand(name).unwrap(), if kws == "none" { Some(Val::Len(Len::Auto)) } else { len_pct(v[0]).filter(|l| !is_neg(l)).map(Val::Len) }),
+        "width" | "height" | "min-width" | "min-height" => one!(longhand(name).unwrap(), size_or_content(v[0]).map(Val::Len)),
+        "max-width" | "max-height" => one!(longhand(name).unwrap(), if kws == "none" { Some(Val::Len(Len::Auto)) } else { size_or_content(v[0]).filter(|l| *l != Len::Auto).map(Val::Len) }),
         "margin-top" | "margin-right" | "margin-bottom" | "margin-left" | "top" | "right" | "bottom" | "left" => {
             one!(longhand(name).unwrap(), len_pct_auto(v[0]).map(Val::Len))
         }
@@ -2121,9 +2200,13 @@ fn parse_value(name: &str, v: &[&Tok], raw: &[Tok], out: &mut Vec<(Prop, Val)>) 
             true
         }
         "line-height" => one!(P::LineHeight, line_height_val(v[0])),
+        // Right to left?
+        "direction" => one!(P::Direction, match kws {
+            "ltr" => Some(Val::Bool(false)),
+            "rtl" => Some(Val::Bool(true)),
+            _ => None,
+        }),
         "text-align" => one!(P::TextAlign, match kws {
-            "start" => Some(Val::TextAlign(TextAlign::Left)),
-            "end" => Some(Val::TextAlign(TextAlign::Right)),
             "-webkit-center" | "-moz-center" => Some(Val::TextAlign(TextAlign::Center)),
             _ => TextAlign::parse(kws).map(Val::TextAlign),
         }),

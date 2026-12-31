@@ -28,7 +28,16 @@ fn size(s: Size, auto: &str) -> String {
         Size::Px(v) => px(v),
         Size::Pct(p) => format!("{p}%"),
         Size::Calc(v, p) => format!("calc({p}% + {})", px(v)),
+        Size::Min => "min-content".to_string(),
+        Size::Max => "max-content".to_string(),
+        Size::Fit => "fit-content".to_string(),
+        Size::Content => "content".to_string(),
     }
+}
+
+/// An alignment with the word that says whether it is safe, if any.
+fn safely(safety: u8, how: &str) -> String {
+    format!("{}{how}", ["", "safe ", "unsafe "][usize::from(safety.min(2))])
 }
 
 fn color(c: Color) -> String {
@@ -75,7 +84,7 @@ fn len(l: Len) -> String {
         Len::Pct(v) => format!("{v}%"),
         Len::Vw(v) => format!("{v}vw"),
         Len::Vh(v) => format!("{v}vh"),
-        Len::Calc(_) | Len::Auto => "auto".to_string(),
+        Len::Calc(_) | Len::Auto | Len::Min | Len::Max | Len::Fit | Len::Content => "auto".to_string(),
     }
 }
 
@@ -407,14 +416,12 @@ fn plain(st: &Style, prop: &str) -> Option<String> {
         "flex-shrink" => st.flex_shrink.to_string(),
         "flex-basis" => size(st.flex_basis, "auto"),
         "order" => st.order.to_string(),
-        "justify-content" => st.justify_content.name().to_string(),
-        "align-content" => st.align_content.name().to_string(),
-        "align-items" => st.align_items.name().to_string(),
-        "justify-items" => st.justify_items.name().to_string(),
-        "align-self" | "justify-self" => match if prop == "align-self" { st.align_self } else { st.justify_self } {
-            css::Align::Normal => "auto".to_string(),
-            a => a.name().to_string(),
-        },
+        "justify-content" => safely(st.safety[3], st.justify_content.name()),
+        "align-content" => safely(st.safety[0], st.align_content.name()),
+        "align-items" => safely(st.safety[1], st.align_items.name()),
+        "justify-items" => safely(st.safety[4], st.justify_items.name()),
+        "align-self" => safely(st.safety[2], st.align_self.name()),
+        "justify-self" => safely(st.safety[5], st.justify_self.name()),
         "row-gap" | "grid-row-gap" => size(st.gap.0, "normal"),
         "column-gap" | "grid-column-gap" => size(st.gap.1, "normal"),
         "column-count" => st.columns.0.map_or("auto".to_string(), |n| n.to_string()),
@@ -450,7 +457,7 @@ fn plain(st: &Style, prop: &str) -> Option<String> {
             }).collect::<Vec<_>>().join(" "),
         },
         "object-fit" => st.object_fit.name().to_string(),
-        "aspect-ratio" => if st.aspect_ratio > 0.0 { format!("{} / 1", st.aspect_ratio) } else { "auto".to_string() },
+        "aspect-ratio" => if st.aspect_ratio == 0.0 { "auto".to_string() } else { format!("{}{} / 1", if st.aspect_ratio < 0.0 { "auto " } else { "" }, st.aspect_ratio.abs()) },
         "appearance" | "-webkit-appearance" => if st.bare { "none" } else { "auto" }.to_string(),
         "text-overflow" => if st.text_ellipsis { "ellipsis" } else { "clip" }.to_string(),
         "text-decoration" | "text-decoration-line" => {
@@ -494,7 +501,7 @@ fn plain(st: &Style, prop: &str) -> Option<String> {
         "stroke" => if st.stroke.a == 0 { "none".to_string() } else { color(st.stroke) },
         "stroke-width" => px(st.stroke_width),
         // Text always runs from left to right and lines from top to bottom.
-        "direction" => "ltr".to_string(),
+        "direction" => if st.rtl { "rtl" } else { "ltr" }.to_string(),
         "writing-mode" => "horizontal-tb".to_string(),
         p if p.starts_with("border-") && p.ends_with("-radius") => size(st.radius[CORNERS.iter().position(|c| p.contains(c))?], "0px"),
         "font-size" => px(st.font_size),
@@ -744,7 +751,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "start and end are kept as flex-start and flex-end, so `justify-self: end` is told as flex-end; CSS Box Alignment keeps them apart (they differ in a flex container that runs backwards)"]
     fn the_end_is_not_the_end_of_the_flex_line() {
         assert_eq!(told("justify-self: end; align-self: end", &["justify-self", "align-self"]), ["end", "end"]);
         assert_eq!(told("justify-self: start; align-self: flex-end", &["justify-self", "align-self"]), ["start", "flex-end"]);

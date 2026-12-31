@@ -422,7 +422,7 @@ impl Canvas {
                 let c = crate::cssx::calc_get(i);
                 (c.px + (c.em + c.rem) * 16.0) * s + c.pct / 100.0 * of
             }
-            Len::Auto => 0.0,
+            Len::Auto | Len::Min | Len::Max | Len::Fit | Len::Content => 0.0,
         };
         // The direction of the gradient line and its length across the box.
         let (dx, dy) = match g.corner {
@@ -1501,7 +1501,8 @@ impl<'a> Painter<'a> {
             // A see-through box is painted whole, in one go, so that it can be faded as a unit.
             // So is a box that clips to rounded corners, which are cut out of everything painted inside it.
             let rounded_clip = c.style.overflow != Overflow::Visible && radii_of(c).iter().any(|r| *r > 0.25);
-            if c.style.clip.is_some() || rounded_clip {
+            // Flexbox 1, 4.3: flex and grid items are painted whole too, one after the other.
+            if c.style.clip.is_some() || rounded_clip || c.item() {
                 if phase == INLINE {
                     self.ctx(c, false);
                 }

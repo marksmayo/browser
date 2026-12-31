@@ -2,6 +2,8 @@
 //! collapsing, floats, inline formatting (line boxes), tables, and
 //! relative / absolute / fixed positioning.
 
+#[path = "flex.rs"]
+mod flex;
 #[path = "grid.rs"]
 mod grid;
 #[path = "table.rs"]
@@ -541,7 +543,13 @@ pub fn restyle(root: &mut LBox, swap: &HashMap<*const Style, Rc<Style>>, nodes: 
             true
         };
         let text = matches!(b.kind, Kind::Text(_));
-        if derived(&mut b.style, b.node, text) && b.style.anim.any() && !text {
+        let changed = derived(&mut b.style, b.node, text);
+        if changed && b.item && b.style.lifted != b.style.z_index.is_some() {
+            let mut c = (*b.style).clone();
+            c.lifted = !c.lifted;
+            b.style = Rc::new(c);
+        }
+        if changed && b.style.anim.any() && !text {
             let bb = b.border_box();
             b.matrix = b.style.fx.moves().then(|| Box::new(crate::effects::around(&b.style.fx.matrix(bb.2 - bb.0, bb.3 - bb.1), bb.0, bb.1)));
         }
@@ -660,9 +668,21 @@ pub struct LBox {
     /// What `::first-line` says of the first line of the text in here, if anything.
     pub first_line: Option<Rc<Style>>,
     pub baseline: Option<f32>,
+    /// Of a flex container: the baseline of its last line.
+    last_baseline: Option<f32>,
     mb: (f32, f32),
     static_pos: (f32, f32),
+    /// How a box placed absolutely in a flex or grid container is held to its static position.
+    anchor: flex::Anchor,
+    /// Tells a box from all others, and is the same for copies of it.
+    id: u32,
     forced_h: Option<f32>,
+    /// `forced_h` is the height it gets, but not one that shares of it can be taken of.
+    loose: bool,
+    /// Lay it out as tall as its content is, whatever the style says of its height.
+    natural: bool,
+    /// The style's width, and height, are what this browser gives the control, not the page.
+    own_size: (bool, bool),
     /// For a sticky box: how far below the top of the viewport it stays as the page scrolls,
     /// and the bottom edge (of its parent) it may not pass.
     pub stick: Option<(f32, f32)>,
@@ -690,6 +710,10 @@ pub struct LBox {
     pub rules: Vec<f32>,
 }
 
+thread_local! {
+    static NEXT_ID: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+}
+
 impl LBox {
     fn new(style: Rc<Style>, node: Option<NodeId>, kind: Kind) -> LBox {
         LBox {
@@ -710,9 +734,15 @@ impl LBox {
             first_line: None,
             field: None,
             baseline: None,
+            last_baseline: None,
             mb: (0.0, 0.0),
             static_pos: (0.0, 0.0),
+            anchor: flex::Anchor::default(),
+            id: NEXT_ID.with(|n| n.replace(n.get().wrapping_add(1))),
             forced_h: None,
+            loose: false,
+            natural: false,
+            own_size: (false, false),
             stick: None,
             matrix: None,
             warped: false,
@@ -726,6 +756,10 @@ impl LBox {
             tracks: None,
             rules: Vec::new(),
         }
+    }
+    /// Is it an item of a flex or grid container?
+    pub fn item(&self) -> bool {
+        self.item
     }
     fn is_flex(&self) -> bool {
         matches!(self.style.display, Display::Flex | Display::InlineFlex) && matches!(self.kind, Kind::Block)
@@ -1163,6 +1197,7 @@ impl<'a> Builder<'a> {
                             "file" => {
                                 let sized = if st.width.is_auto() { self.with_style(&st, |s| s.width = Size::Px((s.font_size * 19.0).round())) } else { st.clone() };
                                 let mut b = LBox::new(self.with_style(&sized, |s| s.overflow = Overflow::Hidden), Some(node), Kind::Block);
+                                b.own_size.0 = st.width.is_auto();
                                 let plain = Rc::new(Style::inherit(&st));
                                 let many = e.attr("multiple").is_some();
                                 let mut button = LBox::new(self.with_style(&plain, |s| {
@@ -1207,6 +1242,7 @@ impl<'a> Builder<'a> {
                                 };
                                 let sized = self.with_style(&sized, |s| s.overflow = Overflow::Hidden);
                                 let mut b = LBox::new(sized, Some(node), Kind::Block);
+                                b.own_size.0 = st.width.is_auto();
                                 let value = if dom.ui.focus == Some(node) { crate::forms::raw(dom, node) } else { crate::forms::value(dom, node) };
                                 let value = Some(value.as_str()).filter(|v| !v.is_empty() && !matches!(ty.as_str(), "range" | "color" | "file"));
                                 let mut inner = Style::inherit(&st);
@@ -1249,6 +1285,7 @@ impl<'a> Builder<'a> {
                             s.overflow = Overflow::Hidden;
                         });
                         let mut b = LBox::new(sized, Some(node), Kind::Block);
+                        b.own_size = (st.width.is_auto(), st.height.is_auto());
                         let value = if dom.ui.focus == Some(node) { crate::forms::raw(dom, node) } else { crate::forms::value(dom, node) };
                         let (inner, shown) = match e.attr("placeholder") {
                             Some(p) if value.is_empty() => (self.placeholder(node, &st), p.to_string()),
@@ -1467,10 +1504,12 @@ impl<'a> Builder<'a> {
                         Display::InlineGrid => Display::Grid,
                         other => other,
                     };
-                    if blockified != d || c.style.float != Float::None {
+                    let lifted = c.style.z_index.is_some();
+                    if blockified != d || c.style.float != Float::None || lifted {
                         c.style = self.with_style(&c.style, |s| {
                             s.display = blockified;
                             s.float = Float::None;
+                            s.lifted = lifted;
                         });
                     }
                     if matches!(c.kind, Kind::Inline) {
@@ -1481,6 +1520,10 @@ impl<'a> Builder<'a> {
                 out.push(c);
             }
             close(&mut run, &mut out, self, &b.style);
+            // They are painted in the order they are placed in, not only placed so (5.4).
+            if out.iter().any(|c| c.style.order != 0 && !matches!(c.kind, Kind::Text(_))) {
+                out.sort_by_key(|c| c.style.order);
+            }
             b.children = out;
             return;
         }
@@ -1617,10 +1660,15 @@ pub fn container_sizes(b: &LBox, out: &mut crate::map::HashMap<NodeId, (f32, f32
 /// Does the inside of this box depend on its height? True when it, or a box that takes its
 /// height from it, is a flex or grid container or has a percentage height.
 fn height_sensitive(b: &LBox) -> bool {
-    if b.is_flex() || b.is_grid() {
+    if b.is_flex() || b.is_grid() || b.is_table() {
         return true;
     }
-    b.children.iter().any(|c| !matches!(c.kind, Kind::Text(_) | Kind::Br) && matches!(c.style.height, Size::Pct(_) | Size::Calc(..)) || matches!(c.style.min_height, Size::Pct(_)))
+    let share = |s: Size| matches!(s, Size::Pct(_) | Size::Calc(..));
+    b.children.iter().any(|c| match c.kind {
+        Kind::Text(_) | Kind::Br => false,
+        Kind::Inline => height_sensitive(c),
+        _ => share(c.style.height) || share(c.style.min_height) || share(c.style.max_height),
+    })
 }
 
 // ───────────────────────────── floats ─────────────────────────────
@@ -1700,6 +1748,9 @@ pub fn shift(b: &mut LBox, dx: f32, dy: f32) {
         **m = crate::effects::around(m, dx, dy);
     }
     if let Some(bl) = &mut b.baseline {
+        *bl += dy;
+    }
+    if let Some(bl) = &mut b.last_baseline {
         *bl += dy;
     }
     for r in &mut b.rules {
@@ -2038,11 +2089,21 @@ pub struct Lay<'a> {
     subgrid: Option<(Vec<f32>, f32)>,
     /// The bottom of the table around what is being positioned.
     table_end: f32,
+    /// The container of the box about to be laid out runs right to left.
+    rtl: bool,
+    /// What copies of boxes were laid out to find out.
+    measured: HashMap<flex::MeasureKey, flex::Measured>,
+    /// What is being laid out is such a copy: only its height and its baselines matter.
+    measuring: bool,
+    /// The least and greatest widths of the content of boxes that have been asked.
+    widths: HashMap<(u32, u32), (f32, f32)>,
+    /// While widths are asked for: the height of the box they are of, or of what it is in, if known.
+    tall: Option<f32>,
 }
 
 impl<'a> Lay<'a> {
     pub fn new(fonts: &'a mut Fonts, vw: f32, vh: f32) -> Lay<'a> {
-        Lay { fonts, vw, vh, font_cache: HashMap::default(), warped: false, subgrid: None, table_end: 0.0 }
+        Lay { fonts, vw, vh, font_cache: HashMap::default(), warped: false, subgrid: None, table_end: 0.0, rtl: false, tall: None, measured: HashMap::default(), measuring: false, widths: HashMap::default() }
     }
 
     pub fn font_for(&mut self, st: &Style) -> usize {
@@ -2127,31 +2188,96 @@ impl<'a> Lay<'a> {
     fn intrinsic_outer(&mut self, b: &LBox) -> (f32, f32) {
         let st = b.style.clone();
         let extra = self.px_hextra(&st, 0.0) + st.margin[1].or0(0.0) + st.margin[3].or0(0.0);
+        let tall = self.known_height(b, 0.0, self.tall);
         let (mut mn, mut mx) = match st.width {
             Size::Px(w) if !b.is_table() => {
                 let w = if st.border_box { (w - self.px_hextra(&st, 0.0)).max(0.0) } else { w };
                 (w, w)
             }
-            _ => self.intrinsic_content(b),
+            _ => match self.shaped_width(b, 0.0, self.tall) {
+                Some(w) if st.width.is_auto() => (w, w),
+                _ => {
+                    let (mn, mx) = self.widths_at(b, tall);
+                    match st.width {
+                        Size::Min => (mn, mn),
+                        Size::Max => (mx, mx),
+                        _ => (mn, mx),
+                    }
+                }
+            },
         };
-        if let Size::Px(m) = st.max_width {
+        let adj = if st.border_box { self.px_hextra(&st, 0.0) } else { 0.0 };
+        let limit = |me: &mut Self, s: Size| match s {
+            Size::Px(m) => Some((m - adj).max(0.0)),
+            Size::Min => Some(me.widths_at(b, tall).0),
+            Size::Max => Some(me.widths_at(b, tall).1),
+            _ => None,
+        };
+        // Sizing 3, 5.2.2: a picture that is to be no wider than what it is in does not hold that apart.
+        let shares = |s: Size| matches!(s, Size::Pct(_) | Size::Calc(..));
+        if (b.is_replaced() || b.own_size.0) && (shares(st.width) || shares(st.max_width)) {
+            mn = 0.0;
+        }
+        if let Some(m) = limit(self, st.max_width) {
             mn = mn.min(m);
             mx = mx.min(m);
         }
-        if let Size::Px(m) = st.min_width {
+        if let Some(m) = limit(self, st.min_width) {
             mn = mn.max(m);
             mx = mx.max(m);
         }
         (mn + extra, mx + extra)
     }
 
+    /// The width of a box that keeps its shape and says how tall it is.
+    fn shaped_width(&mut self, b: &LBox, cb_w: f32, cb_h: Option<f32>) -> Option<f32> {
+        if b.is_replaced() || b.style.aspect_ratio == 0.0 || !b.style.width.is_auto() {
+            return None;
+        }
+        let h = b.style.height.known(cb_h)?;
+        let h = if b.style.border_box { (h - self.px_vextra(&b.style, cb_w)).max(0.0) } else { h };
+        let (lo, hi) = self.limits_h(&b.style, cb_w, cb_h);
+        Some(self.across(b, self.ratio(b)?, h.clamp(lo, hi), cb_w))
+    }
+
+    /// The height of a box's content, if it is known before anything is laid out.
+    fn known_height(&self, b: &LBox, cb_w: f32, cb_h: Option<f32>) -> Option<f32> {
+        if b.own_size.1 {
+            return None;
+        }
+        let h = b.style.height.known(cb_h)?;
+        let h = if b.style.border_box { (h - self.px_vextra(&b.style, cb_w)).max(0.0) } else { h };
+        let (lo, hi) = self.limits_h(&b.style, cb_w, cb_h);
+        Some(h.clamp(lo, hi))
+    }
+
+    /// The least and the greatest width of the content of a box whose content is `tall`, if that is known.
+    fn widths_at(&mut self, b: &LBox, tall: Option<f32>) -> (f32, f32) {
+        let was = std::mem::replace(&mut self.tall, tall);
+        let w = self.intrinsic_content(b);
+        self.tall = was;
+        w
+    }
+
+    /// The least and the greatest width of a box's content.
     fn intrinsic_content(&mut self, b: &LBox) -> (f32, f32) {
+        let key = (b.id, self.tall.map_or(u32::MAX, f32::to_bits));
+        if let Some(w) = self.widths.get(&key) {
+            return *w;
+        }
+        let w = self.find_widths(b);
+        self.widths.insert(key, w);
+        w
+    }
+
+    fn find_widths(&mut self, b: &LBox) -> (f32, f32) {
+        if let (true, Size::Px(w)) = (b.own_size.0, b.style.width) {
+            return (w, w);
+        }
         if b.is_replaced() {
-            let (w, h) = self.replaced_size(b);
-            let w = match (b.style.width, b.style.height) {
-                (Size::Px(w), _) => w,
-                (_, Size::Px(sh)) if h > 0.0 => sh * w / h,
-                _ => w,
+            let w = match b.style.width {
+                Size::Px(w) => w,
+                _ => self.natural_size(b, self.tall, 0.0, None).0,
             };
             return (w, w);
         }
@@ -2159,16 +2285,10 @@ impl<'a> Lay<'a> {
             return self.table_intrinsic(b);
         }
         if b.is_flex() && matches!(b.style.flex_direction, FlexDir::Row | FlexDir::RowReverse) {
-            let gap = b.style.gap.1.or0(0.0);
-            let (mut mn, mut mx, mut n) = (0.0f32, 0.0f32, 0);
-            for c in b.children.iter().filter(|c| !c.style.is_abs()) {
-                let (a, z) = self.intrinsic_outer(c);
-                mn = if b.style.flex_wrap { mn.max(a) } else { mn + a };
-                mx += z;
-                n += 1;
-            }
-            let gaps = gap * (n as f32 - 1.0).max(0.0);
-            return (if b.style.flex_wrap { mn } else { mn + gaps }, mx + gaps);
+            return self.row_widths(b);
+        }
+        if let (true, true, Some(h)) = (b.is_flex(), b.style.flex_wrap, self.tall) {
+            return self.columns_width(b, h);
         }
         if b.is_grid() {
             return self.grid_intrinsic(b);
@@ -2277,27 +2397,24 @@ impl<'a> Lay<'a> {
         let extras = b.hextra();
         let mut ml = st.margin[3].or0(cb_w);
         let mut mr = st.margin[1].or0(cb_w);
+        let from_right = std::mem::take(&mut self.rtl);
         let in_flow_block = forced_w.is_none() && !b.out_of_flow() && b.block_level();
         let replaced = b.is_replaced();
         let is_table = b.is_table();
 
-        let spec_h = b.forced_h.or_else(|| match st.height {
-            Size::Auto => None,
-            Size::Px(h) => Some(h),
-            Size::Pct(p) => cb_h.map(|c| c * p / 100.0),
-            Size::Calc(v, p) => cb_h.map(|c| v + c * p / 100.0),
-        }
-        .map(|h| if st.border_box { (h - self.px_vextra(&st, cb_w)).max(0.0) } else { h }));
-
+        let (mut least_h, mut most_h) = if b.forced_h.is_some() || b.natural { (0.0, f32::INFINITY) } else { self.limits_h(&st, cb_w, cb_h) };
+        let mut spec_h = b.forced_h.or_else(|| {
+            let h = st.height.known(cb_h).filter(|_| !b.natural)?;
+            let h = if st.border_box { (h - self.px_vextra(&st, cb_w)).max(0.0) } else { h };
+            Some(if replaced || is_table { h } else { h.clamp(least_h, most_h) })
+        });
         b.auto_h = spec_h.is_none();
         let mut tall = 0.0;
         let mut definite = true;
         let mut w = if replaced && forced_w.is_none() {
-            let (iw, ih) = self.replaced_size(b);
-            match (self.spec_width(b, cb_w), spec_h) {
-                (Some(w), _) => w,
-                (None, Some(h)) if ih > 0.0 => h * iw / ih,
-                _ => iw,
+            match self.spec_width(b, cb_w) {
+                Some(w) => w,
+                None => self.natural_size(b, spec_h, cb_w, cb_h).0,
             }
         } else if let Some(w) = forced_w {
             w
@@ -2311,14 +2428,17 @@ impl<'a> Lay<'a> {
         } else {
             match self.spec_width(b, cb_w) {
                 Some(w) => w,
-                None => {
-                    definite = false;
-                    cb_w - extras - ml - mr
-                }
+                None => match self.by_content(b, st.width, cb_w).or_else(|| self.shaped_width(b, cb_w, cb_h)) {
+                    Some(w) => w,
+                    None => {
+                        definite = false;
+                        cb_w - extras - ml - mr
+                    }
+                },
             }
         };
         if forced_w.is_none() || replaced {
-            w = self.clamp_w(&st, w, cb_w);
+            w = self.limit_w(b, w, cb_w);
         }
         if in_flow_block && (definite || w + extras + ml + mr != cb_w) {
             let rem = cb_w - w - extras;
@@ -2326,7 +2446,7 @@ impl<'a> Lay<'a> {
             if la && ra {
                 ml = (rem / 2.0).max(0.0);
                 mr = rem - ml;
-            } else if la {
+            } else if la || (from_right && !ra) {
                 ml = rem - mr;
             } else {
                 mr = rem - ml;
@@ -2338,9 +2458,21 @@ impl<'a> Lay<'a> {
         b.x = cb_x + ml + b.b[3] + b.p[3];
         b.y = y + b.b[0] + b.p[0];
 
+        // `min-height: min-content` and the like: as tall as it would be by itself.
+        if (st.min_height.by_content() || st.max_height.by_content()) && b.forced_h.is_none() && !b.natural && !replaced && !is_table {
+            let own = self.measure(b, cb_w, cb_h, w, true).h;
+            if st.max_height.by_content() {
+                most_h = own.max(least_h);
+            }
+            if st.min_height.by_content() {
+                least_h = own;
+                most_h = most_h.max(own);
+            }
+            spec_h = spec_h.map(|h| h.clamp(least_h, most_h));
+        }
+
         if replaced {
-            let (iw, ih) = self.replaced_size(b);
-            b.h = spec_h.unwrap_or(if iw > 0.0 { w * ih / iw } else { ih });
+            b.h = spec_h.unwrap_or_else(|| self.replaced_height(b, w, cb_w));
         } else if is_table {
             let least = match st.min_height {
                 Size::Px(m) => Some(if st.border_box { (m - self.px_vextra(&st, cb_w)).max(0.0) } else { m }),
@@ -2352,14 +2484,18 @@ impl<'a> Lay<'a> {
             let mut own = Floats::new();
             let flr: &mut Floats = if root { &mut own } else { fl };
             // A box with an aspect ratio and no height of its own takes its height from its width.
+            let mut shaped = false;
             let spec_h = match spec_h {
-                None if st.aspect_ratio > 0.0 => {
-                    let border_w = w + extras;
+                None if st.aspect_ratio != 0.0 && !b.natural => {
                     b.auto_h = false;
-                    Some(if st.border_box { (border_w / st.aspect_ratio - b.p[0] - b.p[2] - b.b[0] - b.b[2]).max(0.0) } else { w / st.aspect_ratio })
+                    shaped = true;
+                    let ratio = (st.aspect_ratio.abs(), st.border_box);
+                    Some(self.down(b, ratio, w, cb_w).clamp(least_h, most_h))
                 }
                 other => other,
             };
+            // What is inside may take shares of a height only if it is known.
+            let known_h = spec_h.filter(|_| !b.loose);
             // Content in columns is laid out as one column first, as wide as each will be.
             let cols = if b.is_flex() || b.is_grid() { None } else { columns(&st, w) };
             if let Some((_, wide, _)) = cols {
@@ -2370,9 +2506,9 @@ impl<'a> Lay<'a> {
             } else if b.is_grid() {
                 self.layout_grid(b, spec_h, cb_h)
             } else if b.inline_content() {
-                self.layout_inline(b, spec_h, flr)
+                self.layout_inline(b, known_h, flr)
             } else {
-                self.layout_block_children(b, spec_h, flr)
+                self.layout_block_children(b, known_h, flr)
             };
             let mut h = content_h;
             if root && own.any() {
@@ -2382,26 +2518,17 @@ impl<'a> Lay<'a> {
                 b.w = w;
                 h = flow_columns(b, cols, h, spec_h);
             }
-            b.h = spec_h.unwrap_or(h.max(0.0));
+            b.h = match spec_h {
+                // Sizing 4, 5.1.2: a box is not made to keep its shape at the cost of its content.
+                Some(s) if shaped && st.min_height.is_auto() && st.overflow == Overflow::Visible => s.max(h.min(most_h)),
+                Some(s) => s,
+                None => h.max(0.0),
+            };
             tall = h;
         }
         // min/max height
         let natural = if b.middle && !b.is_flex() && !b.is_grid() { Some(tall) } else { None };
-        let adj = if st.border_box { self.px_vextra(&st, cb_w) } else { 0.0 };
-        let res = |s: Size| match s {
-            Size::Px(v) => Some(v - adj),
-            Size::Pct(p) => cb_h.map(|c| c * p / 100.0 - adj),
-            Size::Calc(v, p) => cb_h.map(|c| v + c * p / 100.0 - adj),
-            Size::Auto => None,
-        };
-        if b.forced_h.is_none() {
-            if let Some(mx) = res(st.max_height) {
-                b.h = b.h.min(mx.max(0.0));
-            }
-            if let Some(mn) = res(st.min_height) {
-                b.h = b.h.max(mn);
-            }
-        }
+        b.h = b.h.clamp(least_h, most_h);
         if replaced {
             b.baseline = None;
         }
@@ -2421,7 +2548,9 @@ impl<'a> Lay<'a> {
         let mut children = std::mem::take(&mut b.children);
         for c in &mut children {
             if c.style.is_abs() {
-                c.static_pos = (cx, y + sum(pending));
+                // It starts at the right where the text does.
+                c.static_pos = (if st.rtl { cx + cw } else { cx }, y + sum(pending));
+                c.anchor.part[0] = if st.rtl { 1.0 } else { 0.0 };
                 continue;
             }
             if c.style.float != Float::None {
@@ -2430,6 +2559,7 @@ impl<'a> Lay<'a> {
                 continue;
             }
             let cmt = self.top_margin(c, cw);
+            self.rtl = st.rtl;
             let m = merge(pending, cmt);
             let mut top = if first && top_through { y } else { y + sum(m) };
             if c.style.clear != Clear::None {
@@ -2490,15 +2620,18 @@ impl<'a> Lay<'a> {
         }
     }
 
-    // ── flexbox ──
+    // ── flex and grid items ──
 
     /// Give an item that has been laid out a new height. Inline layout uses its boxes up, so a
     /// box whose insides depend on its height is laid out again from the copy made beforehand.
-    fn set_height(&mut self, c: &mut LBox, fresh: Option<LBox>, h: f32, cw: f32, cb_h: Option<f32>, fw: Option<f32>) {
+    /// If `loose`, shares of the height are not to be taken.
+    #[allow(clippy::too_many_arguments)]
+    fn set_height(&mut self, c: &mut LBox, fresh: Option<LBox>, h: f32, loose: bool, cw: f32, cb_h: Option<f32>, fw: Option<f32>) {
         match fresh {
             Some(mut fresh) => {
-                fresh.forced_h = Some(h);
+                (fresh.forced_h, fresh.loose) = (Some(h), loose);
                 self.layout_block(&mut fresh, 0.0, cw, cb_h, 0.0, &mut Floats::new(), fw);
+                (fresh.forced_h, fresh.loose) = (None, false);
                 *c = fresh;
             }
             None => {
@@ -2511,414 +2644,21 @@ impl<'a> Lay<'a> {
         }
     }
 
-    /// Lay out the items of a flex container. Returns the height of its content.
-    fn layout_flex(&mut self, b: &mut LBox, spec_h: Option<f32>, cb_h: Option<f32>) -> f32 {
-        let st = b.style.clone();
-        let (cx, cy, cw) = (b.x, b.y, b.w);
-        let row = matches!(st.flex_direction, FlexDir::Row | FlexDir::RowReverse);
-        let reverse = matches!(st.flex_direction, FlexDir::RowReverse | FlexDir::ColumnReverse);
-        let (row_gap, col_gap) = (st.gap.0.or0(spec_h.unwrap_or(0.0)), st.gap.1.or0(cw));
-        let mut children = std::mem::take(&mut b.children);
-        let mut order: Vec<usize> = (0..children.len()).filter(|&i| !children[i].style.is_abs()).collect();
-        order.sort_by_key(|&i| children[i].style.order);
-        for c in children.iter_mut().filter(|c| c.style.is_abs()) {
-            c.static_pos = (cx, cy);
-        }
-        // The smallest height the container may have: its content can grow into it.
-        let vextra = b.p[0] + b.p[2] + b.b[0] + b.b[2];
-        let min_h = st.min_height.resolve(cb_h.unwrap_or(0.0)).filter(|_| !matches!(st.min_height, Size::Pct(_) | Size::Calc(..)) || cb_h.is_some()).map(|m| if st.border_box { (m - vextra).max(0.0) } else { m });
-        let align_of = |c: &LBox| match c.style.align_self {
-            Align::Normal => match st.align_items {
-                Align::Normal => Align::Stretch,
-                a => a,
-            },
-            a => a,
-        };
-        let content_h = if row {
-            struct It {
-                i: usize,
-                base: f32,
-                main: f32,
-                min: f32,
-                max: f32,
-                extra: f32,
-                frozen: bool,
-            }
-            let mut items: Vec<It> = Vec::with_capacity(order.len());
-            for &i in &order {
-                let c = &children[i];
-                let s = c.style.clone();
-                let pad = self.px_hextra(&s, cw);
-                let adj = if s.border_box { pad } else { 0.0 };
-                let extra = pad + s.margin[1].or0(cw) + s.margin[3].or0(cw);
-                let spec = if s.flex_basis.is_auto() { s.width } else { s.flex_basis };
-                let content = if spec.resolve(cw).is_none() || matches!(s.min_width, Size::Auto) { self.intrinsic_content(c) } else { (0.0, 0.0) };
-                let base = match spec.resolve(cw) {
-                    Some(v) => (v - adj).max(0.0),
-                    None => content.1,
-                };
-                // min-width: auto keeps an item from shrinking below its content, unless it clips.
-                let min = match s.min_width {
-                    Size::Auto if s.overflow != Overflow::Visible => 0.0,
-                    // An <svg> gives way like anything else that has no content to protect.
-                    Size::Auto if matches!(&c.kind, Kind::Replaced(Replaced::Image(Some(img))) if img.inline_svg) => 0.0,
-                    Size::Auto => match s.width.resolve(cw) {
-                        Some(w) => content.0.min((w - adj).max(0.0)),
-                        None => content.0.min(base),
-                    },
-                    m => (m.or0(cw) - adj).max(0.0),
-                };
-                let max = s.max_width.resolve(cw).map_or(f32::INFINITY, |m| (m - adj).max(0.0)).max(min);
-                items.push(It { i, base, main: base.clamp(min, max), min, max, extra, frozen: false });
-            }
-            // Break into lines.
-            let mut lines: Vec<std::ops::Range<usize>> = Vec::new();
-            let mut start = 0;
-            let mut used = 0.0;
-            for k in 0..items.len() {
-                let size = items[k].main + items[k].extra;
-                if st.flex_wrap && k > start && used + col_gap + size > cw + 0.01 {
-                    lines.push(start..k);
-                    start = k;
-                    used = 0.0;
-                }
-                used += size + if k > start { col_gap } else { 0.0 };
-            }
-            lines.push(start..items.len());
-            let single = lines.len() == 1;
-            let mut first_baseline = None;
-            // First the lines are measured; then they share out the height, and their items are placed.
-            let mut crosses: Vec<f32> = Vec::with_capacity(lines.len());
-            let mut held: Vec<Vec<Option<LBox>>> = Vec::with_capacity(lines.len());
-            for line in lines.iter() {
-                let n = line.len();
-                if n == 0 {
-                    crosses.push(0.0);
-                    held.push(Vec::new());
-                    continue;
-                }
-                let gaps = col_gap * (n as f32 - 1.0);
-                // Resolve the flexible lengths: share out the free space, freezing items that hit a limit.
-                let hypothetical: f32 = items[line.clone()].iter().map(|it| it.main + it.extra).sum::<f32>() + gaps;
-                let growing = hypothetical < cw;
-                for it in &mut items[line.clone()] {
-                    let s = &children[it.i].style;
-                    let factor = if growing { s.flex_grow } else { s.flex_shrink };
-                    it.frozen = factor == 0.0 || (growing && it.base > it.main) || (!growing && it.base < it.main);
-                    if !it.frozen {
-                        it.main = it.base;
-                    }
-                }
-                for _ in 0..n + 1 {
-                    let used: f32 = items[line.clone()].iter().map(|it| it.main + it.extra).sum::<f32>() + gaps;
-                    let free = cw - used;
-                    let weight = |it: &It, ch: &Vec<LBox>| if growing { ch[it.i].style.flex_grow } else { ch[it.i].style.flex_shrink * it.base.max(0.01) };
-                    let total: f32 = items[line.clone()].iter().filter(|it| !it.frozen).map(|it| weight(it, &children)).sum();
-                    if total <= 0.0 || free.abs() < 0.01 {
-                        break;
-                    }
-                    // Grow factors that sum to less than one take only that share of the space.
-                    let share = if growing { free * total.min(1.0) / total } else { free / total };
-                    let mut violated = false;
-                    for it in &mut items[line.clone()] {
-                        if it.frozen {
-                            continue;
-                        }
-                        let target = it.base + share * weight(it, &children);
-                        let clamped = target.clamp(it.min, it.max);
-                        if (clamped - target).abs() > 0.001 {
-                            it.main = clamped;
-                            it.frozen = true;
-                            violated = true;
-                        }
-                    }
-                    if !violated {
-                        for it in &mut items[line.clone()] {
-                            if !it.frozen {
-                                it.main = (it.base + share * weight(it, &children)).max(0.0);
-                                it.frozen = true;
-                            }
-                        }
-                        break;
-                    }
-                }
-                // Lay the items out at their widths; the tallest sets the line's height.
-                let mut cross = 0.0f32;
-                let mut copies: Vec<Option<LBox>> = Vec::with_capacity(n);
-                for it in &items[line.clone()] {
-                    let c = &mut children[it.i];
-                    c.forced_h = None;
-                    let may_stretch = align_of(c) == Align::Stretch && c.style.height.is_auto() && !c.style.height_fit && !c.is_replaced();
-                    copies.push(if may_stretch && height_sensitive(c) { Some(c.clone()) } else { None });
-                    self.layout_block(c, 0.0, cw, spec_h, 0.0, &mut Floats::new(), Some(it.main));
-                    cross = cross.max(c.outer_h());
-                }
-                if single {
-                    if let Some(h) = spec_h {
-                        cross = h;
-                    } else if let Some(m) = min_h {
-                        cross = cross.max(m);
-                    }
-                }
-                crosses.push(cross);
-                held.push(copies);
-            }
-            // The height the lines do not need is given to them, or put around them, as align-content says.
-            let needed: f32 = crosses.iter().sum::<f32>() + row_gap * (lines.len() as f32 - 1.0);
-            let tall = spec_h.or(min_h.filter(|m| *m > needed));
-            let (mut lead, mut apart) = (0.0f32, 0.0f32);
-            if let (Some(tall), false) = (tall, single) {
-                let (free, count) = (tall - needed, lines.len() as f32);
-                match st.align_content {
-                    Justify::Normal | Justify::Stretch if free > 0.0 => crosses.iter_mut().for_each(|c| *c += free / count),
-                    Justify::End => lead = free,
-                    Justify::Center => lead = free / 2.0,
-                    Justify::Between if free > 0.0 => apart = free / (count - 1.0),
-                    Justify::Around if free > 0.0 => (lead, apart) = (free / count / 2.0, free / count),
-                    Justify::Evenly if free > 0.0 => (lead, apart) = (free / (count + 1.0), free / (count + 1.0)),
-                    _ => {}
-                }
-            }
-            let mut y = cy + lead;
-            for (li, line) in lines.iter().enumerate() {
-                let n = line.len();
-                if n == 0 {
-                    continue;
-                }
-                let gaps = col_gap * (n as f32 - 1.0);
-                let (cross, copies) = (crosses[li], std::mem::take(&mut held[li]));
-                // Main axis: automatic margins take the free space first, then justify-content.
-                let used: f32 = items[line.clone()].iter().map(|it| children[it.i].outer_w()).sum::<f32>() + gaps;
-                let free = (cw - used).max(0.0);
-                let autos: usize = items[line.clone()].iter().map(|it| {
-                    let s = &children[it.i].style;
-                    s.margin[3].is_auto() as usize + s.margin[1].is_auto() as usize
-                }).sum();
-                let (mut x, mut between) = (0.0, col_gap);
-                if autos == 0 {
-                    match st.justify_content {
-                        Justify::End => x = free,
-                        Justify::Center => x = free / 2.0,
-                        Justify::Between if n > 1 => between += free / (n as f32 - 1.0),
-                        Justify::Around => {
-                            between += free / n as f32;
-                            x = free / n as f32 / 2.0;
-                        }
-                        Justify::Evenly => {
-                            between += free / (n as f32 + 1.0);
-                            x = free / (n as f32 + 1.0);
-                        }
-                        _ => {}
-                    }
-                }
-                let auto_share = if autos > 0 { free / autos as f32 } else { 0.0 };
-                for (it, copy) in items[line.clone()].iter().zip(copies) {
-                    let c = &mut children[it.i];
-                    let s = c.style.clone();
-                    if s.margin[3].is_auto() {
-                        x += auto_share;
-                    }
-                    let outer_w = c.outer_w();
-                    // Cross axis.
-                    let align = align_of(c);
-                    let (top_auto, bottom_auto) = (s.margin[0].is_auto(), s.margin[2].is_auto());
-                    if align == Align::Stretch && s.height.is_auto() && !s.height_fit && !top_auto && !bottom_auto && !c.is_replaced() && s.aspect_ratio == 0.0 {
-                        let target = (cross - (c.outer_h() - c.h)).max(0.0);
-                        if (target - c.h).abs() > 0.5 {
-                            let adj = if s.border_box { c.p[0] + c.p[2] + c.b[0] + c.b[2] } else { 0.0 };
-                            let target = match s.max_height.resolve(spec_h.unwrap_or(0.0)) {
-                                Some(m) if !matches!(s.max_height, Size::Pct(_)) || spec_h.is_some() => target.min((m - adj).max(0.0)),
-                                _ => target,
-                            };
-                            self.set_height(c, copy, target, cw, spec_h, Some(it.main));
-                        }
-                    }
-                    let spare = cross - c.outer_h();
-                    let dy = match (top_auto, bottom_auto) {
-                        (true, true) => spare / 2.0,
-                        (true, false) => spare,
-                        (false, true) => 0.0,
-                        _ => match align {
-                            Align::Center => spare / 2.0,
-                            Align::End => spare,
-                            _ => 0.0,
-                        },
-                    };
-                    let left = if reverse { cw - x - outer_w } else { x };
-                    shift(c, cx + left, y + dy.max(if align == Align::Center { f32::NEG_INFINITY } else { 0.0 }) + c.m[0]);
-                    if first_baseline.is_none() {
-                        first_baseline = c.baseline.or(Some(c.y + c.h));
-                    }
-                    x += outer_w + between;
-                    if s.margin[1].is_auto() {
-                        x += auto_share;
-                    }
-                }
-                y += cross + if li + 1 < lines.len() { row_gap + apart } else { 0.0 };
-            }
-            let used = (y - cy).max(lead);
-            if st.flex_wrap_reverse {
-                // The lines are stacked from the bottom, and the items stand on the far side of their lines.
-                let whole = used.max(tall.unwrap_or(0.0));
-                first_baseline = None;
-                for it in &items {
-                    let c = &mut children[it.i];
-                    let top = c.y - c.b[0] - c.p[0] - c.m[0];
-                    shift(c, 0.0, 2.0 * cy + whole - c.outer_h() - 2.0 * top);
-                    if first_baseline.is_none() {
-                        first_baseline = c.baseline.or(Some(c.y + c.h));
-                    }
-                }
-            }
-            b.baseline = first_baseline;
-            used
-        } else {
-            // Column: lay each item out at its width, then share out any definite height.
-            let n = order.len();
-            let mut total = 0.0f32;
-            let mut widths: Vec<Option<f32>> = Vec::with_capacity(n);
-            let mut copies: Vec<Option<LBox>> = Vec::with_capacity(n);
-            for &i in &order {
-                let c = &mut children[i];
-                let s = c.style.clone();
-                let align = align_of(c);
-                let fw = if c.is_replaced() {
-                    None
-                } else if s.width.is_auto() && align == Align::Stretch && !s.margin[1].is_auto() && !s.margin[3].is_auto() {
-                    let w = cw - self.px_hextra(&s, cw) - s.margin[1].or0(cw) - s.margin[3].or0(cw);
-                    Some(self.clamp_w(&s, w.max(0.0), cw))
-                } else {
-                    self.shrink_width(c, cw)
-                };
-                c.forced_h = None;
-                let may_resize = s.flex_grow > 0.0 || s.overflow != Overflow::Visible || matches!(s.flex_basis, Size::Px(_));
-                let mut copy = if may_resize && height_sensitive(c) { Some(c.clone()) } else { None };
-                self.layout_block(c, 0.0, cw, spec_h, 0.0, &mut Floats::new(), fw);
-                // A definite flex-basis replaces the content height.
-                if let Size::Px(basis) = s.flex_basis {
-                    let adj = if s.border_box { c.p[0] + c.p[2] + c.b[0] + c.b[2] } else { 0.0 };
-                    if s.flex_grow == 0.0 && (basis - adj - c.h).abs() > 0.5 {
-                        self.set_height(c, copy.clone(), (basis - adj).max(0.0), cw, spec_h, fw);
-                    }
-                }
-                if !(s.flex_grow > 0.0 || s.overflow != Overflow::Visible) {
-                    copy = None;
-                }
-                copies.push(copy);
-                widths.push(fw);
-                total += c.outer_h();
-            }
-            let gaps = row_gap * (n as f32 - 1.0).max(0.0);
-            total += gaps;
-            let avail = spec_h.or(min_h.filter(|m| *m > total));
-            let (mut y, mut between) = (0.0, row_gap);
-            if let Some(avail) = avail {
-                let free = avail - total;
-                let grow: f32 = order.iter().map(|&i| children[i].style.flex_grow).sum();
-                let shrink: f32 = order.iter().filter(|&&i| children[i].style.overflow != Overflow::Visible).map(|&i| children[i].style.flex_shrink * children[i].h).sum();
-                if free > 0.5 && grow > 0.0 {
-                    for (k, &i) in order.iter().enumerate() {
-                        let c = &mut children[i];
-                        let g = c.style.flex_grow;
-                        if g > 0.0 {
-                            let h = c.h + free * g / grow.max(1.0);
-                            self.set_height(c, copies[k].take(), h, cw, spec_h, widths[k]);
-                        }
-                    }
-                } else if free < -0.5 && shrink > 0.0 {
-                    // Only items that clip their content may shrink below it.
-                    for (k, &i) in order.iter().enumerate() {
-                        let c = &mut children[i];
-                        if c.style.overflow != Overflow::Visible {
-                            let cut = -free * c.style.flex_shrink * c.h / shrink;
-                            let h = (c.h - cut).max(0.0);
-                            self.set_height(c, copies[k].take(), h, cw, spec_h, widths[k]);
-                        }
-                    }
-                } else if free > 0.0 {
-                    let autos: usize = order.iter().map(|&i| {
-                        let s = &children[i].style;
-                        s.margin[0].is_auto() as usize + s.margin[2].is_auto() as usize
-                    }).sum();
-                    if autos == 0 {
-                        // In a reversed column the start is at the bottom.
-                        match st.justify_content {
-                            Justify::End if reverse => {}
-                            Justify::End => y = free,
-                            Justify::Center => y = free / 2.0,
-                            Justify::Between if n > 1 => between += free / (n as f32 - 1.0),
-                            Justify::Around => {
-                                between += free / n as f32;
-                                y = free / n as f32 / 2.0;
-                            }
-                            Justify::Evenly => {
-                                between += free / (n as f32 + 1.0);
-                                y = free / (n as f32 + 1.0);
-                            }
-                            _ if reverse => y = free,
-                            _ => {}
-                        }
-                    } else {
-                        // Automatic margins: the first one found takes the space (enough for pushing a footer down).
-                        let mut left = free;
-                        for &i in &order {
-                            let s = children[i].style.clone();
-                            if s.margin[0].is_auto() && left > 0.0 {
-                                children[i].m[0] += left;
-                                left = 0.0;
-                            } else if s.margin[2].is_auto() && left > 0.0 {
-                                children[i].m[2] += left;
-                                left = 0.0;
-                            }
-                        }
-                    }
-                }
-            }
-            let mut first_baseline = None;
-            let mut bottom = 0.0f32;
-            let seq: Vec<usize> = if reverse { order.iter().rev().copied().collect() } else { order.clone() };
-            for &i in &seq {
-                let c = &mut children[i];
-                let s = c.style.clone();
-                let spare = cw - c.outer_w();
-                let dx = match (s.margin[3].is_auto(), s.margin[1].is_auto()) {
-                    (true, true) => spare / 2.0,
-                    (true, false) => spare,
-                    (false, true) => 0.0,
-                    _ => match align_of(c) {
-                        Align::Center => spare / 2.0,
-                        Align::End => spare,
-                        _ => 0.0,
-                    },
-                };
-                shift(c, cx + dx, cy + y + c.m[0]);
-                if first_baseline.is_none() {
-                    first_baseline = c.baseline;
-                }
-                y += c.outer_h();
-                bottom = y;
-                y += between;
-            }
-            b.baseline = first_baseline;
-            bottom
-        };
-        b.children = children;
-        content_h
-    }
-
     fn shrink_width(&mut self, c: &LBox, cw: f32) -> Option<f32> {
         if c.is_replaced() || c.is_table() {
             return None;
         }
-        Some(match self.spec_width(c, cw) {
-            Some(w) => self.clamp_w(&c.style, w, cw),
+        let w = match self.spec_width(c, cw).or_else(|| self.by_content(c, c.style.width, cw)).or_else(|| self.shaped_width(c, cw, None)) {
+            Some(w) => w,
             None => {
-                let (mn, mx) = self.intrinsic_content(c);
+                let tall = self.known_height(c, cw, None);
+                let (mn, mx) = self.widths_at(c, tall);
                 let st = &c.style;
                 let avail = cw - self.px_hextra(st, cw) - st.margin[1].or0(cw) - st.margin[3].or0(cw);
-                self.clamp_w(st, mx.min(avail.max(mn)), cw)
+                mx.min(avail.max(mn))
             }
-        })
+        };
+        Some(self.limit_w(c, w, cw))
     }
 
     fn layout_float(&mut self, c: &mut LBox, cx: f32, cw: f32, cb_h: Option<f32>, y_min: f32, fl: &mut Floats) {
@@ -3139,7 +2879,11 @@ impl<'a> Lay<'a> {
             bx: b.x,
             bw: b.w,
             strut: (sm.0, sm.1),
-            align: st.text_align,
+            align: match st.text_align {
+                TextAlign::Start | TextAlign::Justify if st.rtl => TextAlign::Right,
+                TextAlign::End if !st.rtl => TextAlign::Right,
+                a => a,
+            },
             deferred: Vec::new(),
             oof: Vec::new(),
             cb_h: spec_h,
@@ -3279,7 +3023,7 @@ impl<'a> Lay<'a> {
                     let wrap = !matches!(st.white_space, WhiteSpace::Nowrap | WhiteSpace::Pre);
                     self.make_room(&mut ifc, fl, mw, wrap);
                     // Baseline: last line box of an inline-block, else the bottom margin edge.
-                    let use_baseline = a.style.overflow == Overflow::Visible && !a.is_replaced();
+                    let use_baseline = (a.style.overflow == Overflow::Visible || a.is_flex() || a.is_grid()) && !a.is_replaced();
                     let mut asc = match a.baseline {
                         Some(bl) if use_baseline => bl + a.m[0],
                         _ => mh,
@@ -3485,17 +3229,18 @@ impl<'a> Lay<'a> {
 
         let mut fw = None;
         if !c.is_replaced() && !c.is_table() {
-            fw = Some(match self.spec_width(c, cbw) {
-                Some(w) => self.clamp_w(&st, w, cbw),
+            let w = match self.spec_width(c, cbw).or_else(|| self.by_content(c, st.width, cbw)).or_else(|| self.shaped_width(c, cbw, Some(cbh))) {
+                Some(w) => w,
                 None => match (left, right) {
-                    (Some(l), Some(r)) => self.clamp_w(&st, cbw - l - r - hx - ml - mr, cbw),
+                    (Some(l), Some(r)) => cbw - l - r - hx - ml - mr,
                     _ => {
                         let (mn, mx) = self.intrinsic_content(c);
                         let avail = cbw - left.unwrap_or(0.0) - right.unwrap_or(0.0) - hx - ml - mr;
-                        self.clamp_w(&st, mx.min(avail.max(mn)), cbw)
+                        mx.min(avail.max(mn))
                     }
                 },
-            });
+            };
+            fw = Some(self.limit_w(c, w, cbw));
         }
         if st.height.is_auto() && !c.is_replaced() {
             if let (Some(t), Some(bo)) = (top, bottom) {
@@ -3507,6 +3252,13 @@ impl<'a> Lay<'a> {
         self.layout_block(c, 0.0, cbw, Some(cbh), 0.0, &mut fl, fw);
         let bw = c.w + c.hextra();
         let bh = c.h + c.p[0] + c.p[2] + c.b[0] + c.b[2];
+        // How much of its margin box is before its static position. One that is not to stick out at
+        // the start of its room starts there if it is too large for it.
+        let anchor = c.anchor;
+        let held = |a: usize, size: f32| match anchor.room[a] {
+            Some(room) if size > room => anchor.part[a] * room,
+            _ => anchor.part[a] * size,
+        };
         // After layout the border box sits at (ml, 0).
         let x = match (left, right) {
             (Some(l), Some(r)) => {
@@ -3522,7 +3274,7 @@ impl<'a> Lay<'a> {
             }
             (Some(l), None) => cbx + l + ml,
             (None, Some(r)) => cbx + cbw - r - mr - bw,
-            (None, None) => static_pos.0 + ml,
+            (None, None) => static_pos.0 - held(0, bw + ml + mr) + ml,
         };
         let y = match (top, bottom) {
             (Some(t), Some(bo)) => {
@@ -3532,7 +3284,7 @@ impl<'a> Lay<'a> {
             }
             (Some(t), None) => cby + t + mt,
             (None, Some(bo)) => cby + cbh - bo - mb - bh,
-            (None, None) => static_pos.1 + mt,
+            (None, None) => static_pos.1 - held(1, bh + mt + mb) + mt,
         };
         shift(c, x - c.m[3], y);
         c.forced_h = None;

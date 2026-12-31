@@ -67,7 +67,7 @@ impl Axis {
         let spare = room.map_or(0.0, |r| r - self.total());
         let (first, between) = match how {
             Justify::Center => (spare / 2.0, 0.0),
-            Justify::End => (spare, 0.0),
+            Justify::End | Justify::FlexEnd | Justify::Right | Justify::LastBaseline => (spare, 0.0),
             Justify::Between if n > 1.0 && spare > 0.0 => (0.0, spare / (n - 1.0)),
             Justify::Around if spare > 0.0 => (spare / n / 2.0, spare / n),
             Justify::Evenly if spare > 0.0 => (spare / (n + 1.0), spare / (n + 1.0)),
@@ -559,9 +559,6 @@ impl Lay<'_> {
         let (cx, cy, cw) = (b.x, b.y, b.w);
         let given = self.subgrid.take();
         let mut children = std::mem::take(&mut b.children);
-        for c in children.iter_mut().filter(|c| c.style.is_abs()) {
-            c.static_pos = (cx, cy);
-        }
         let mut gaps = [st.gap.1.or0(cw), st.gap.0.or0(spec_h.unwrap_or(0.0))];
         let given = given.filter(|_| st.grid_columns.subgrid).map(|(widths, gap)| {
             gaps[0] = gap;
@@ -575,12 +572,14 @@ impl Lay<'_> {
         let mut forced: Vec<Option<f32>> = Vec::with_capacity(cells.len());
         let mut copies: Vec<Option<LBox>> = Vec::with_capacity(cells.len());
         let mut asks = Vec::with_capacity(cells.len());
+        // Items of which only a copy has been laid out.
+        let mut only_seen: Vec<usize> = Vec::new();
         for cell in &cells {
             let c = &mut children[cell.i];
             let s = c.style.clone();
             let area = cols.area(cell.at[0], cell.span[0]);
             let justify = match s.justify_self {
-                Align::Normal => st.justify_items,
+                Align::Auto => st.justify_items,
                 a => a,
             };
             let fw = if c.is_replaced() {
@@ -602,7 +601,17 @@ impl Lay<'_> {
                 (w, cols.gap)
             });
             self.subgrid = lend.clone();
-            self.layout_block(c, 0.0, area, None, 0.0, &mut Floats::new(), fw);
+            match (copies.last(), fw) {
+                // It is laid out again once its row is known: until then only its height is asked for,
+                // of a copy, so that grids inside one another do not take twice as long at every level.
+                (Some(Some(_)), Some(w)) if lend.is_none() => {
+                    let m = self.measure(c, area, None, w, false);
+                    (c.p, c.b, c.m) = ([0, 1, 2, 3].map(|i| s.padding[i].or0(area)), [0, 1, 2, 3].map(|i| s.bw(i)), [0, 1, 2, 3].map(|i| s.margin[i].or0(area)));
+                    (c.x, c.y, c.w, c.h, c.baseline) = (c.m[3] + c.b[3] + c.p[3], c.b[0] + c.p[0], w, m.h, m.first);
+                    only_seen.push(cell.i);
+                }
+                _ => self.layout_block(c, 0.0, area, None, 0.0, &mut Floats::new(), fw),
+            }
             self.subgrid = None;
             forced.push(fw);
             let h = c.outer_h();
@@ -636,20 +645,27 @@ impl Lay<'_> {
             let area_w = cols.area(cell.at[0], cell.span[0]);
             let area_h = rows.area(cell.at[1], cell.span[1]);
             let align = match s.align_self {
-                Align::Normal => st.align_items,
+                Align::Auto => st.align_items,
                 a => a,
             };
             if matches!(align, Align::Normal | Align::Stretch) && s.height.is_auto() && !s.height_fit && !c.is_replaced() && s.aspect_ratio == 0.0 && !s.margin[0].is_auto() && !s.margin[2].is_auto() {
                 let target = (area_h - (c.outer_h() - c.h)).max(0.0);
-                if (target - c.h).abs() > 0.5 {
-                    self.set_height(c, copies[k].take(), target, area_w, None, forced[k]);
+                if self.measuring && only_seen.contains(&cell.i) {
+                    c.h = target;
+                } else if (target - c.h).abs() > 0.5 || only_seen.contains(&cell.i) {
+                    self.set_height(c, copies[k].take(), target, false, area_w, None, forced[k]);
+                }
+            } else if only_seen.contains(&cell.i) {
+                if !self.measuring {
+                    let h = c.h;
+                    self.set_height(c, copies[k].take(), h, true, area_w, None, forced[k]);
                 }
             } else if matches!(s.height, Size::Pct(_) | Size::Calc(..)) {
                 // A share of the area, now that its height is known.
                 self.layout_block(c, 0.0, area_w, Some(area_h), 0.0, &mut Floats::new(), forced[k]);
             }
             let justify = match s.justify_self {
-                Align::Normal => st.justify_items,
+                Align::Auto => st.justify_items,
                 a => a,
             };
             let spare_w = area_w - c.outer_w();
@@ -659,7 +675,7 @@ impl Lay<'_> {
                 (false, true) => 0.0,
                 _ => match justify {
                     Align::Center => spare_w / 2.0,
-                    Align::End => spare_w,
+                    Align::End | Align::SelfEnd | Align::FlexEnd | Align::Right => spare_w,
                     _ => 0.0,
                 },
             };
@@ -670,12 +686,13 @@ impl Lay<'_> {
                 (false, true) => 0.0,
                 _ => match align {
                     Align::Center => spare_h / 2.0,
-                    Align::End => spare_h,
+                    Align::End | Align::SelfEnd | Align::FlexEnd | Align::LastBaseline => spare_h,
                     _ => 0.0,
                 },
             };
             let top = cy + ys[cell.at[1]];
-            shift(c, cx + xs[cell.at[0]] + dx, top + dy + c.m[0]);
+            let left = xs[cell.at[0]] + dx;
+            shift(c, cx + if st.rtl { cw - left - c.outer_w() } else { left }, top + dy + c.m[0]);
             if let (Align::Baseline, Some(line)) = (align, c.baseline) {
                 level.push((cell.at[1], cell.i, line - top));
             }
@@ -692,6 +709,21 @@ impl Lay<'_> {
             }
         }
         b.baseline = first_baseline;
+        // Grid 1, 9.2: one that is placed absolutely stands as if it were alone in the content box.
+        let height = tall.unwrap_or_else(|| rows.total());
+        for c in children.iter_mut().filter(|c| c.style.is_abs()) {
+            let s = &c.style;
+            let (across, a) = if s.justify_self == Align::Auto { (st.justify_items, st.safety[4]) } else { (s.justify_self, s.safety[5]) };
+            let (down, d) = if s.align_self == Align::Auto { (st.align_items, st.safety[1]) } else { (s.align_self, s.safety[2]) };
+            let part = [across, down].map(|how| match how {
+                Align::Center => 0.5,
+                Align::End | Align::SelfEnd | Align::FlexEnd | Align::Right | Align::LastBaseline => 1.0,
+                _ => 0.0,
+            });
+            let part = if st.rtl { [1.0 - part[0], part[1]] } else { part };
+            c.static_pos = (cx + part[0] * cw, cy + part[1] * height);
+            c.anchor = flex::Anchor { part, room: [(a == 1).then_some(cw), (d == 1).then_some(height)] };
+        }
         b.children = children;
         let shown = |a: &Axis| a.sizes.iter().zip(&a.gone).filter(|(_, gone)| !**gone).map(|(s, _)| *s).collect();
         b.tracks = Some(Box::new([shown(&cols), shown(&rows)]));

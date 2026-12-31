@@ -66,6 +66,8 @@ struct Host {
     scoped: crate::map::HashSet<NodeId>,
     /// The pictures of the page, for the sizes they give their boxes.
     images: Rc<HashMap<NodeId, Rc<crate::layout::Image>>>,
+    /// How many pictures had come in when documents were last laid out.
+    came: usize,
     /// The room that frames have for their documents, as last laid out.
     sizes: HashMap<NodeId, (f32, f32)>,
     /// Something changed in the page itself, not only in its frames.
@@ -311,7 +313,7 @@ impl Host {
         let attr = |h: &Host, name: &str| h.dom.element(frame).and_then(|e| e.attr(name)).and_then(|v| v.trim().trim_end_matches("px").parse::<f32>().ok());
         let (aw, ah) = (attr(self, "width").unwrap_or(300.0), attr(self, "height").unwrap_or(150.0));
         let dim = |s: Size, auto: f32, of: f32| match s {
-            Size::Auto => auto,
+            Size::Auto | Size::Min | Size::Max | Size::Fit | Size::Content => auto,
             Size::Px(v) => v,
             Size::Pct(p) => of * p / 100.0,
             Size::Calc(v, p) => v + of * p / 100.0,
@@ -331,7 +333,7 @@ impl Host {
         match self.style_of(frame) {
             Some(st) => {
                 let dim = |s: Size, auto: f32, of: f32| match s {
-                    Size::Auto => auto,
+                    Size::Auto | Size::Min | Size::Max | Size::Fit | Size::Content => auto,
                     Size::Px(v) => v,
                     Size::Pct(p) => of * p / 100.0,
                     Size::Calc(v, p) => v + of * p / 100.0,
@@ -357,17 +359,43 @@ impl Host {
         unsafe { &mut *self.net }
     }
 
+    /// The pictures a document is laid out with: those the page has, and those that have come in since.
+    fn pictures_of(&mut self, root: NodeId) -> Rc<HashMap<NodeId, Rc<crate::layout::Image>>> {
+        let mut images = self.images.clone();
+        for n in self.dom.descendants(root) {
+            if !matches!(self.dom.tag(n), "img" | "input" | "object" | "video") {
+                continue;
+            }
+            let Some((src, density)) = crate::loads::image_source(&self.dom, n) else { continue };
+            let Ok(u) = self.base_of(n).join(&src) else { continue };
+            let cors = crate::loads::image_cors(&self.dom, n);
+            let was = self.refer_as(n);
+            let refer = std::mem::replace(&mut self.net().refer, was);
+            match crate::loads::image_here(&u, density, cors, refer) {
+                Some(i) if images.get(&n).is_none_or(|o| !Rc::ptr_eq(o, &i)) => drop(Rc::make_mut(&mut images).insert(n, i)),
+                _ => {}
+            }
+        }
+        images
+    }
+
     /// Where an element is on the page: its border box and padding box, laying its document out if needed.
     fn rect_of(&mut self, n: NodeId) -> Option<[(f32, f32, f32, f32); 2]> {
         let mut root = n;
         while let Some(p) = self.dom.up(root) {
             root = p;
         }
+        // What was laid out while pictures were on their way did not know their sizes.
+        let came = crate::loads::images_came();
+        if self.came != came {
+            self.came = came;
+            self.layouts.clear();
+        }
         if !self.layouts.contains_key(&root) {
             self.style_all(root)?;
             let (vw, vh) = self.viewport_of(root);
             let t = Instant::now();
-            let images = self.images.clone();
+            let images = self.pictures_of(root);
             let tree = self.styles.get(&root)?;
             // SAFETY: the pointer is set by `Js::enter`, which holds the unique borrow for the whole call.
             let fonts = std::cell::RefCell::new(unsafe { &mut *self.fonts });
@@ -560,6 +588,7 @@ struct Kept {
     complete: crate::map::HashSet<NodeId>,
     scoped: crate::map::HashSet<NodeId>,
     sizes: HashMap<NodeId, (f32, f32)>,
+    came: usize,
 }
 
 /// How many seconds a script may run without a pause. Someone who asked for a page to be kept
@@ -2591,6 +2620,7 @@ impl Js {
             scoped: kept.scoped,
             sizes: kept.sizes,
             images: self.images.clone(),
+            came: kept.came,
             linked: std::mem::take(&mut self.linked),
             nav: None,
             keeps: Vec::new(),
@@ -2602,7 +2632,7 @@ impl Js {
         let out = f(self);
         let state = HOST.with(|h| h.borrow_mut().take()).expect("script host vanished");
         *dom = state.dom;
-        self.kept = Kept { styles: state.styles, layouts: state.layouts, complete: state.complete, scoped: state.scoped, sizes: state.sizes };
+        self.kept = Kept { styles: state.styles, layouts: state.layouts, complete: state.complete, scoped: state.scoped, sizes: state.sizes, came: state.came };
         self.outer = state.outer;
         self.linked = state.linked;
         self.engines = state.engines;
