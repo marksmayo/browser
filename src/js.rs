@@ -1752,9 +1752,13 @@ fn natives() -> Vec<(&'static str, NativeFn)> {
             let url = url.filter(|u| !matches!(u.scheme(), "http" | "https") || u.origin() == h.base.origin());
             // Nor those the page's policy keeps out of its frames.
             let url = url.filter(|u| frame.is_none_or(|f| crate::csp::within(h.dom.top(f), || crate::csp::frame(u))));
+            // A document that no server sent (one written into the frame, or carried whole in a data:
+            // address) is the work of the document that holds the frame, and is held to that one's policy.
+            let mut sent = false;
             if let Some(r) = url.and_then(|u| h.net().fetch(&u).ok()) {
-                if frame.is_some() {
+                if frame.is_some() && !matches!(r.url.scheme(), "data" | "blob" | "about") {
                     crate::csp::frame_doc(doc, &r.url, &r.headers);
+                    sent = true;
                 }
                 h.dom.addresses.insert(doc, r.url.clone());
                 let ty = r.content_type.to_ascii_lowercase();
@@ -1783,9 +1787,15 @@ fn natives() -> Vec<(&'static str, NativeFn)> {
                         let k = import(&parsed, c, &mut h.dom);
                         h.dom.append(doc, k);
                     }
-                    if frame.is_some() {
+                    if sent {
                         crate::csp::read_metas(&h.dom, doc);
                     }
+                }
+            }
+            if let Some(f) = frame.filter(|_| !sent) {
+                crate::csp::frame_doc_from(doc, h.dom.top(f));
+                if kind == "html" {
+                    crate::csp::read_metas(&h.dom, doc);
                 }
             }
             if kind.is_empty() {

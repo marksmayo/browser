@@ -167,6 +167,21 @@ pub fn frame_doc(doc: usize, url: &Url, headers: &[(String, String)]) {
     STATE.with(|s| s.borrow_mut().docs.insert(doc, (url.clone(), found)));
 }
 
+/// The document of a frame was not sent by any server: it is held to the policies of the document
+/// that holds the frame, as they are now, and to any it goes on to state itself.
+pub fn frame_doc_from(doc: usize, holder: usize) {
+    STATE.with(|s| {
+        let mut s = s.borrow_mut();
+        let held = match s.docs.get(&holder) {
+            Some(held) => Some(held.clone()),
+            None => s.own.clone().map(|own| (own, s.policies.clone())),
+        };
+        if let Some(held) = held {
+            s.docs.insert(doc, held);
+        }
+    });
+}
+
 /// Ask on behalf of a document: the page (0, or any document that is not in a frame) or the document of a frame.
 pub fn within<R>(doc: usize, f: impl FnOnce() -> R) -> R {
     let was = STATE.with(|s| {
@@ -771,5 +786,31 @@ mod tests {
         let got = noted(html);
         assert_eq!(got("written"), None, "markup written by a trusted script ran without a nonce");
         assert_eq!((got("written-with-nonce").as_deref(), got("made").as_deref()), (Some("ran"), Some("ran")));
+    }
+    #[test]
+    fn a_document_no_server_sent_is_held_to_the_policy_of_the_one_that_holds_it() {
+        // In the page: a frame whose document is carried in its address does not run what the page may not.
+        let page = |policy: &str| {
+            format!(
+                "<!DOCTYPE html>\n<meta http-equiv=\"Content-Security-Policy\" content=\"{policy}\">\n<body>\n\
+                 <iframe src=\"data:text/html,<script>parent.document.body.setAttribute('frame', 'ran')</script>\"></iframe>\n\
+                 <object data=\"data:text/html,<script>parent.document.body.setAttribute('object', 'ran')</script>\"></object>"
+            )
+        };
+        let got = noted(&page("script-src 'nonce-abc'"));
+        assert_eq!((got("frame"), got("object")), (None, None), "a data: document in a frame ran a script the page's policy forbids");
+        let got = noted(&page("script-src 'unsafe-inline'"));
+        assert_eq!((got("frame").as_deref(), got("object").as_deref()), (Some("ran"), Some("ran")));
+        // In a frame: the document of a frame within it takes the frame's policies, not the page's.
+        set_for_test("https://example.com/", "img-src 'none'");
+        frame_doc(5, &u("https://example.com/framed"), &[("content-security-policy".to_string(), "script-src 'none'".to_string())]);
+        frame_doc_from(6, 5);
+        frame_doc_from(7, 0);
+        assert!(!within(6, || allows_inline(Kind::Script, "x()", None, false)));
+        assert!(within(6, || allows(Kind::Img, &u("https://example.com/p.png"))));
+        assert!(within(7, || allows_inline(Kind::Script, "x()", None, false)));
+        assert!(!within(7, || allows(Kind::Img, &u("https://example.com/p.png"))));
+        take_violations();
+        new_page(&u("about:blank"));
     }
 }
