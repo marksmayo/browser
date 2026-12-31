@@ -201,7 +201,7 @@ impl Canvas {
         for (i, s) in steps.iter().enumerate() {
             // The space between letters comes after all that belongs to one.
             let adv = s.adv * size + if steps.get(i + 1).is_none_or(|n| n.chars > 0) { letter_spacing } else { 0.0 };
-            if pen + adv + size >= self.clip.0 as f32 && pen - size < self.clip.2 as f32 {
+            if !s.space && pen + adv + size >= self.clip.0 as f32 && pen - size < self.clip.2 as f32 {
                 let g = fonts.glyph_of(s, size, c);
                 let by_steps = s.moved(size);
                 let gx = (pen + by_steps.0).round() as i32 + g.left;

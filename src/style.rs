@@ -1280,8 +1280,7 @@ img, object, embed, video, canvas, svg, iframe { display: inline-block }
 input, button, select, textarea { display: inline-block; font-family: sans-serif; font-size: 13.3333px;
         color: black; line-height: normal; text-align: left; text-indent: 0; text-transform: none;
         letter-spacing: normal; word-spacing: normal; text-shadow: none;
-        white-space: pre; font-weight: normal; font-style: normal; font-variant: normal; font-kerning: auto;
-        font-feature-settings: normal }
+        white-space: pre; font-weight: normal; font-style: normal }
 input::placeholder, textarea::placeholder { color: #757575 }
 q::before { content: open-quote }
 q::after { content: close-quote }
@@ -2619,6 +2618,10 @@ impl Engine {
             tree.explicit.insert(node);
         }
         let mut st = Style::inherit(&parent);
+        // Controls start with a font of their own (the rest of it is in the sheet above): this is quicker than nine rules.
+        if matches!(e.tag.as_str(), "input" | "button" | "select" | "textarea") {
+            st.look = PLAIN_LOOK.with(|l| l.clone());
+        }
         st.local_vars = self.cx.local_init.clone();
         cascade(&mut st, &parent, &matched, &self.cx);
         let is_root = parent_el.is_none();

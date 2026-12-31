@@ -46,7 +46,17 @@ impl Face {
 
     /// How much further from one glyph than its advance the next stands, in em units. For ASCII
     /// characters it is asked for a whole row of pairs at a time.
+    #[inline]
     fn pair(&mut self, a: u16, b: u16, ascii: Option<(char, char)>) -> f32 {
+        if let (Some(k), Some((x, y))) = (&self.kern, ascii) {
+            if let Some(Some(row)) = k.rows.get(x as usize - 32) {
+                return row[y as usize - 32];
+            }
+        }
+        self.pair_of(a, b, ascii)
+    }
+
+    fn pair_of(&mut self, a: u16, b: u16, ascii: Option<(char, char)>) -> f32 {
         if self.kern.is_none() {
             let plan = self.tables().map(|t| crate::shape::plan(&t, &[b"latn"], &[], true)).unwrap_or_default();
             self.kern = Some(Kern { any: plan.kern || !plan.pos.is_empty(), plan, rows: Vec::new(), pairs: HashMap::default() });
@@ -123,11 +133,13 @@ pub struct Step {
     whole: bool,
     /// To be slanted, in a face that is not so by itself.
     lean: bool,
+    /// A space, of which there is nothing to draw.
+    pub space: bool,
 }
 
 impl Step {
     fn plain(hit: (u32, u16, f32)) -> Step {
-        Step { face: hit.0, gid: hit.1, chars: 1, adv: hit.2, dx: 0.0, dy: 0.0, size: 1.0, whole: false, lean: false }
+        Step { face: hit.0, gid: hit.1, chars: 1, adv: hit.2, dx: 0.0, dy: 0.0, size: 1.0, whole: false, lean: false, space: false }
     }
 
     /// How far from its place in the line a glyph is drawn, for text of `px` to the em.
@@ -151,6 +163,8 @@ struct Shaping {
     full: Plan,
     /// What small capitals are made from, in a face that has none.
     small: Option<Small>,
+    /// Which ASCII characters of the face `plain` can do something to, once somebody asked.
+    starts: std::cell::OnceCell<Box<[bool; 128]>>,
 }
 
 /// How many words a stack remembers the glyphs of.
@@ -185,6 +199,9 @@ struct Stack {
     joined: bool,
     shaping: HashMap<(u32, u8), Rc<Shaping>>,
     words: HashMap<Box<str>, Rc<[Step]>>,
+    /// How wide words are, in em units, and how many glyphs they have that room is put after: of those
+    /// that take more than adding up.
+    sums: HashMap<Box<str>, (f32, usize)>,
 }
 
 struct WebFace {
@@ -225,13 +242,16 @@ pub struct Fonts {
     by_key: HashMap<(String, bool, bool), Option<usize>>,
     by_path: HashMap<(PathBuf, u32), usize>,
     db: Option<fontdb::Database>,
-    /// By face, glyph and size; whether it is slanted, and the colour of the text if that shows in it.
-    glyphs: HashMap<(u32, u16, u32, bool, u32), Glyph>,
+    /// By face, glyph and whether it is slanted, and by size and the colour of the text if that shows in it.
+    glyphs: HashMap<(u64, u64), Glyph>,
     /// The glyphs in colour that have some of the colour of the text in them.
     tinted: crate::map::HashSet<(u32, u16)>,
     /// The font the system has for emoji, once one was needed.
     emoji: Option<Option<usize>>,
     fallback: Option<usize>,
+    /// What was worked out for a face, a script, a look and whether letters are apart: a font may have
+    /// many rules, and most pages want the same of it.
+    shapings: HashMap<(u32, u8, Rc<Look>, bool), Rc<Shaping>>,
     web: Vec<WebFace>,
     /// How many fonts scripts have given as bytes.
     pub given: usize,
@@ -389,6 +409,7 @@ impl Stack {
             joined: false,
             shaping: HashMap::default(),
             words: HashMap::default(),
+            sums: HashMap::default(),
         }
     }
 }
@@ -408,6 +429,7 @@ impl Fonts {
             tinted: Default::default(),
             emoji: None,
             fallback: None,
+            shapings: HashMap::default(),
             web: Vec::new(),
             given: 0,
             added: Vec::new(),
@@ -600,8 +622,9 @@ impl Fonts {
     pub fn new_page(&mut self) {
         let gone: Vec<usize> = self.web_faces.drain().map(|(_, i)| i).collect();
         if !gone.is_empty() {
-            self.glyphs.retain(|k, _| !gone.contains(&(k.0 as usize)));
+            self.glyphs.retain(|k, _| !gone.contains(&((k.0 >> 32) as usize)));
             self.tinted.retain(|k| !gone.contains(&(k.0 as usize)));
+            self.shapings.retain(|k, _| !gone.contains(&(k.0 as usize)));
             for i in gone {
                 self.faces[i] = None;
             }
@@ -940,7 +963,13 @@ impl Fonts {
         if let Some(s) = st.shaping.get(&(face, of)) {
             return s.clone();
         }
-        let mut sh = Shaping { plain: Plan::default(), full: Plan::default(), small: None };
+        // What the rule of a web font says is for this page only.
+        let known = st.own.is_empty().then(|| (face, of, st.look.clone(), st.spaced));
+        if let Some(s) = known.as_ref().and_then(|k| self.shapings.get(k)).cloned() {
+            self.stacks[stack].shaping.insert((face, of), s.clone());
+            return s;
+        }
+        let mut sh = Shaping { plain: Plan::default(), full: Plan::default(), small: None, starts: Default::default() };
         if let Some(t) = self.faces[face as usize].as_ref().and_then(|f| f.tables()) {
             let mut wanted = st.look.features(st.spaced, st.own.iter().find(|o| o.0 == face).map_or(&[], |o| &o.1));
             if let Some((tags, small)) = st.look.small() {
@@ -969,6 +998,12 @@ impl Fonts {
             sh.plain = crate::shape::plan(&t, SCRIPTS[of as usize], &wanted, st.kern);
         }
         let sh = Rc::new(sh);
+        if self.shapings.len() > 1000 {
+            self.shapings.clear();
+        }
+        if let Some(k) = known {
+            self.shapings.insert(k, sh.clone());
+        }
         self.stacks[stack].shaping.insert((face, of), sh.clone());
         sh
     }
@@ -988,10 +1023,14 @@ impl Fonts {
             if sh.plain.sub.is_empty() && !sh.plain.morx && sh.plain.pos.is_empty() && sh.small.is_none() {
                 continue;
             }
-            let Some(t) = self.faces[f as usize].as_ref().and_then(|f| f.tables()) else { continue };
+            let Some(face) = self.faces[f as usize].as_ref() else { continue };
+            let starts = sh.starts.get_or_init(|| {
+                let t = face.tables();
+                Box::new(std::array::from_fn(|c| face.ascii_gid[c] != 0 && t.as_ref().is_some_and(|t| sh.plain.starts(t, face.ascii_gid[c]))))
+            });
             for c in 33u8..127 {
                 let small = sh.small.is_some_and(|s| (s.lower && c.is_ascii_lowercase()) || (s.upper && c.is_ascii_uppercase()));
-                joins[c as usize] |= ascii[c as usize].0 == f && ascii[c as usize].1 != 0 && (small || sh.plain.starts(&t, ascii[c as usize].1));
+                joins[c as usize] |= ascii[c as usize].0 == f && ascii[c as usize].1 != 0 && (small || starts[c as usize]);
             }
         }
         self.stacks[stack].joined = joins.iter().any(|j| *j);
@@ -1172,7 +1211,7 @@ impl Fonts {
                 continue;
             }
             for c in word.chars() {
-                let s = Step::plain(self.find(stack, c));
+                let s = Step { space: matches!(c, ' ' | '\u{A0}'), ..Step::plain(self.find(stack, c)) };
                 if let Some((mut l, before)) = last {
                     if kern {
                         l.adv += self.close(&l, &s, before, c, true);
@@ -1380,6 +1419,7 @@ impl Fonts {
                     size,
                     whole,
                     lean,
+                    space: false,
                 });
             }
             at = end;
@@ -1398,13 +1438,61 @@ impl Fonts {
         w * px
     }
 
+    /// How wide a word of ASCII is, in em units, if all there is to know for that is known already.
+    fn quick(&self, stack: usize, text: &str) -> Option<f32> {
+        let st = &self.stacks[stack];
+        let joins = st.joins.as_ref()?;
+        let (mut w, mut at) = (0.0, u32::MAX);
+        let mut rows: &[Option<Box<[f32]>>] = &[];
+        // The advance of the character before and which it is; that of a missing one is not kerned.
+        let mut last = (0.0, 0);
+        for &b in text.as_bytes() {
+            if !(32..127).contains(&b) || joins[b as usize] {
+                return None;
+            }
+            let (face, gid, adv) = st.ascii[b as usize];
+            if face != at {
+                at = face;
+                last.1 = 0;
+                rows = &[];
+                if st.kern {
+                    let k = self.faces[face as usize].as_ref()?.kern.as_ref()?;
+                    rows = if k.any { &k.rows[..] } else { &[] };
+                    if k.any && rows.is_empty() {
+                        return None;
+                    }
+                }
+            }
+            if last.1 != 0 && gid != 0 && !rows.is_empty() {
+                last.0 += rows[last.1 as usize - 32].as_ref()?[b as usize - 32];
+            }
+            w += last.0;
+            last = (adv, if gid != 0 { b } else { 0 });
+        }
+        Some(w + last.0)
+    }
+
     /// How wide a line of text is whose letters are set apart by `spacing`.
     pub fn width(&mut self, stack: usize, px: f32, spacing: f32, text: &str) -> f32 {
+        if let Some(w) = self.quick(stack, text) {
+            return w * px + spacing * text.len() as f32;
+        }
         let (mut w, mut n) = (0.0, 0);
+        let word = !text.contains(' ');
+        if let Some(&(w, n)) = self.stacks[stack].sums.get(text).filter(|_| word) {
+            return w * px + spacing * n as f32;
+        }
         self.walk(stack, text, |s| {
             w += s.adv;
             n += (s.chars > 0) as usize;
         });
+        if word {
+            let sums = &mut self.stacks[stack].sums;
+            if sums.len() >= WORDS {
+                sums.clear();
+            }
+            sums.insert(text.into(), (w, n));
+        }
         w * px + spacing * n as f32
     }
 
@@ -1426,8 +1514,16 @@ impl Fonts {
 
     /// How much closer the first letter of a text stands to what is written before it.
     pub fn joint(&mut self, stack: usize, px: f32, before: char, first: char) -> f32 {
-        if !self.stacks[stack].kern {
+        let st = &self.stacks[stack];
+        if !st.kern {
             return 0.0;
+        }
+        if let (' '..='~', ' '..='~') = (before, first) {
+            let (a, b) = (st.ascii[before as usize], st.ascii[first as usize]);
+            if a.0 != b.0 || a.1 == 0 || b.1 == 0 {
+                return 0.0;
+            }
+            return self.faces[a.0 as usize].as_mut().map_or(0.0, |f| f.pair(a.1, b.1, Some((before, first)))) * px;
         }
         let (a, b) = (Step::plain(self.find(stack, before)), Step::plain(self.find(stack, first)));
         self.close(&a, &b, before, first, true) * px
@@ -1506,25 +1602,24 @@ impl Fonts {
         let (face, gid, px) = (s.face, s.gid, px * s.size);
         let rgb = (ink.r as u32) << 16 | (ink.g as u32) << 8 | ink.b as u32 | 0xFF00_0000;
         let tint = if !self.tinted.is_empty() && self.tinted.contains(&(face, gid)) { rgb } else { 0 };
-        let mut key = (face, gid, px.to_bits(), s.lean, tint);
-        if !self.glyphs.contains_key(&key) {
+        let key = ((face as u64) << 32 | (gid as u64) << 1 | s.lean as u64, (px.to_bits() as u64) << 32 | tint as u64);
+        let (faces, tinted) = (&self.faces, &mut self.tinted);
+        self.glyphs.entry(key).or_insert_with(|| {
             let blank = s.adv == 0.0 && gid == 0;
-            let f = self.faces[face as usize].as_ref().filter(|_| !blank);
+            let f = faces[face as usize].as_ref().filter(|_| !blank);
             let pic = f.filter(|f| f.colour).and_then(|f| in_colour(f, gid, px, Color { a: 255, ..ink }, f.slant || s.lean));
-            let g = match (pic, f) {
-                (Some((g, tinted)), _) => {
-                    if tinted {
-                        self.tinted.insert((face, gid));
-                        key.4 = rgb;
+            match (pic, f) {
+                (Some((g, mixed)), _) => {
+                    // From now on it is looked for by the colour of the text too, and not found here.
+                    if mixed {
+                        tinted.insert((face, gid));
                     }
                     g
                 }
                 (None, Some(f)) => outlined(f, gid, px, s.lean),
                 _ => Glyph::empty(),
-            };
-            self.glyphs.insert(key, g);
-        }
-        &self.glyphs[&key]
+            }
+        })
     }
 }
 
@@ -1899,6 +1994,25 @@ pub(crate) mod tests {
         assert_eq!(fonts.resolve(&names(&["serif"]), 450, false), plain);
         assert_ne!(fonts.resolve(&names(&["serif"]), 700, false), plain);
         assert_eq!(fonts.resolve(&names(&["serif"]), 700, false), fonts.resolve(&names(&["serif"]), 760, false));
+    }
+
+    #[test]
+    fn words_measured_the_short_way_are_as_wide_as_the_long_way_says() {
+        let mut fonts = Fonts::new();
+        for family in ["serif", "sans-serif", "monospace"] {
+            for css in ["normal", "none"] {
+                let s = fonts.resolve_as(&names(&[family]), 400, false, &look(css), false);
+                for word in ["AVAWATo.", "Typography,", "office", "x", "To AV fit", "r\u{E9}sum\u{E9}", ""] {
+                    let long = fonts.measure(s, 16.0, word);
+                    for _ in 0..2 {
+                        assert_eq!(fonts.width(s, 16.0, 0.0, word), long, "{word} in {family}, {css}");
+                    }
+                }
+                assert!(fonts.quick(s, "To").is_some());
+                assert_eq!(fonts.width(s, 16.0, 2.0, "To"), fonts.measure(s, 16.0, "To") + 4.0);
+                assert_eq!(fonts.width(s, 16.0, 2.0, "\u{E9}t\u{E9}"), fonts.measure(s, 16.0, "\u{E9}t\u{E9}") + 6.0);
+            }
+        }
     }
 
     /// Fonts with one of the page's own, "made", and what resolves it with a look.

@@ -3215,13 +3215,16 @@ impl<'a> Lay<'a> {
                             Seg::Word(w) => {
                                 let mut ww = self.text_width(&ts, font, w);
                                 let near = self.joint(&ifc, w, &ts, node, font);
+                                let mut lines = ifc.lines.len();
                                 self.make_room(&mut ifc, fl, ww + near, wrap);
                                 // A word that did not fit the first line is not part of it.
                                 if special.is_some() && !ifc.lines.is_empty() && !Rc::ptr_eq(&ts, &usual.0) {
                                     (ts, font, m, _) = usual.clone();
                                     ww = self.text_width(&ts, font, w);
+                                    lines = usize::MAX;
                                 }
-                                ww += self.joint(&ifc, w, &ts, node, font);
+                                // On a line of its own it stands next to nothing.
+                                ww += if ifc.lines.len() == lines { near } else { self.joint(&ifc, w, &ts, node, font) };
                                 self.push_text(&mut ifc, w, ww, &ts, node, font, m);
                                 ifc.last_space = false;
                                 ifc.trail_w = 0.0;
