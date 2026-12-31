@@ -328,6 +328,16 @@ impl Host {
         }
     }
 
+    /// Ask as an element says with `referrerpolicy`. Gives back the page's own policy, to be put back after.
+    fn refer_as(&mut self, n: NodeId) -> crate::net::Referrer {
+        let own = self.dom.element(n).and_then(|e| e.attr("referrerpolicy")).and_then(crate::net::Referrer::parse);
+        let was = self.net().refer;
+        if let Some(p) = own {
+            self.net().refer = p;
+        }
+        was
+    }
+
     fn net(&mut self) -> &mut Net {
         // SAFETY: the pointer is set by `Js::enter`, which holds the unique borrow for the whole call.
         unsafe { &mut *self.net }
@@ -631,7 +641,10 @@ fn picture(a: Args, i: usize, ctx: &mut Vm) -> Res<Option<Rc<crate::layout::Imag
         let (src, density) = crate::loads::image_source(&h.dom, n)?;
         let u = h.base_of(n).join(&src).ok()?;
         let cors = crate::loads::image_cors(&h.dom, n);
-        crate::csp::within(h.dom.top(n), || crate::loads::image(h.net(), &u, density, cors)).flatten()
+        let was = h.refer_as(n);
+        let got = crate::csp::within(h.dom.top(n), || crate::loads::image(h.net(), &u, density, cors)).flatten();
+        h.net().refer = was;
+        got
     }))
 }
 
@@ -1766,7 +1779,10 @@ fn natives() -> Vec<(&'static str, NativeFn)> {
             let url = url.filter(|u| !matches!(u.scheme(), "http" | "https") || u.origin() == h.base.origin());
             // Nor those the page's policy keeps out of its frames.
             let url = url.filter(|u| frame.is_none_or(|f| crate::csp::within(h.dom.top(f), || crate::csp::frame(u))));
-            if let Some(r) = url.and_then(|u| h.net().fetch(&u).ok()) {
+            let got = url.and_then(|u| h.net().fetch(&u).ok());
+            // A document may refuse to be shown in a frame, or in the frames of others.
+            let got = got.filter(|r| frame.is_none() || crate::csp::may_be_framed(&r.headers, &r.url, &h.base));
+            if let Some(r) = got {
                 if frame.is_some() {
                     crate::csp::frame_doc(doc, &r.url, &r.headers);
                 }
@@ -2031,7 +2047,10 @@ fn natives() -> Vec<(&'static str, NativeFn)> {
             let Some((src, density)) = crate::loads::image_source(&h.dom, n) else { return (0, (0.0, 0.0), String::new()) };
             let Ok(u) = h.base_of(n).join(&src) else { return (3, (0.0, 0.0), src) };
             let cors = crate::loads::image_cors(&h.dom, n);
-            match crate::csp::within(h.dom.top(n), || crate::loads::image(h.net(), &u, density, cors)) {
+            let was = h.refer_as(n);
+            let got = crate::csp::within(h.dom.top(n), || crate::loads::image(h.net(), &u, density, cors));
+            h.net().refer = was;
+            match got {
                 None => (1, (0.0, 0.0), u.into()),
                 Some(Some(i)) => (2, i.natural(), u.into()),
                 Some(None) => (3, (0.0, 0.0), u.into()),

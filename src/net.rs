@@ -20,10 +20,76 @@ impl Resource {
     }
 }
 
+/// How much of where a request comes from its server is told (Referrer Policy).
+#[derive(Clone, Copy, PartialEq, Debug, Default)]
+pub enum Referrer {
+    No,
+    NoWhenDowngrade,
+    Origin,
+    OriginWhenCross,
+    SameOrigin,
+    StrictOrigin,
+    /// What holds where nothing else is said.
+    #[default]
+    StrictOriginWhenCross,
+    Unsafe,
+}
+
+impl Referrer {
+    /// The policy a header, a `<meta name=referrer>` or a `referrerpolicy` attribute names: the
+    /// last of a list that is known, as newer names are put after older ones.
+    pub fn parse(text: &str) -> Option<Referrer> {
+        text.split(',').rev().find_map(|word| {
+            Some(match word.trim().to_ascii_lowercase().as_str() {
+                "no-referrer" => Referrer::No,
+                "no-referrer-when-downgrade" => Referrer::NoWhenDowngrade,
+                "origin" => Referrer::Origin,
+                "origin-when-cross-origin" => Referrer::OriginWhenCross,
+                "same-origin" => Referrer::SameOrigin,
+                "strict-origin" => Referrer::StrictOrigin,
+                "strict-origin-when-cross-origin" => Referrer::StrictOriginWhenCross,
+                "unsafe-url" => Referrer::Unsafe,
+                _ => return None,
+            })
+        })
+    }
+
+    /// What a server at `to` is told of a request that comes from the page at `from`.
+    pub fn told(self, from: &Url, to: &Url) -> Option<String> {
+        if !matches!(from.scheme(), "http" | "https") {
+            return None;
+        }
+        // The whole address, without what is only for the page itself or says who the user is.
+        let whole = || {
+            let mut from = from.clone();
+            from.set_fragment(None);
+            let _ = from.set_username("");
+            let _ = from.set_password(None);
+            from.to_string()
+        };
+        let origin = || format!("{}/", from.origin().ascii_serialization());
+        let same = from.origin() == to.origin();
+        // From a page that was fetched safely to something that is not.
+        let down = from.scheme() == "https" && to.scheme() != "https";
+        match self {
+            Referrer::No => None,
+            Referrer::NoWhenDowngrade => (!down).then(whole),
+            Referrer::Origin => Some(origin()),
+            Referrer::OriginWhenCross => Some(if same { whole() } else { origin() }),
+            Referrer::SameOrigin => same.then(whole),
+            Referrer::StrictOrigin => (!down).then(origin),
+            Referrer::StrictOriginWhenCross => if same { Some(whole()) } else { (!down).then(origin) },
+            Referrer::Unsafe => Some(whole()),
+        }
+    }
+}
+
 #[derive(Default)]
 pub struct Net {
     /// The page the requests are made for. `None` while fetching a page itself.
     pub page: Option<Url>,
+    /// How much of the page's address the servers asked are told.
+    pub refer: Referrer,
     /// Ask servers again even for what the cache holds: the user reloaded.
     pub again: bool,
     /// The page that sent a form, while going to where it leads.
@@ -445,13 +511,9 @@ impl Net {
         if let Some(o) = ask.origin {
             req = req.set("Origin", o);
         }
-        if let Some(p) = self.page.as_ref().filter(|p| matches!(p.scheme(), "http" | "https") && (p.scheme() == "http" || url.scheme() == "https")) {
-            // The whole address to its own origin, and to others only where it is from.
-            let mut from = p.clone();
-            from.set_fragment(None);
-            let _ = from.set_username("");
-            let _ = from.set_password(None);
-            req = req.set("Referer", &if p.origin() == url.origin() { from.to_string() } else { format!("{}/", p.origin().ascii_serialization()) });
+        // Unless the page says otherwise: the whole address to its own origin, and to others only where it is from.
+        if let Some(from) = self.page.as_ref().and_then(|p| self.refer.told(p, url)) {
+            req = req.set("Referer", &from);
         }
         if !bare {
             let cookies = crate::cookies::header(url, cross, ask.document && method == "GET");
@@ -682,6 +744,33 @@ pub const USER_AGENT: &str = if cfg!(windows) {
 mod tests {
     use super::*;
     use std::io::Write;
+
+    #[test]
+    fn a_page_says_how_much_of_its_address_is_told() {
+        // Referrer Policy, 3: the policies, and 8.3: what each one tells.
+        let from = Url::parse("https://user:secret@site.example/dir/page?q=1#part").unwrap();
+        let (same, cross, down) = (Url::parse("https://site.example/x").unwrap(), Url::parse("https://other.example/x").unwrap(), Url::parse("http://other.example/x").unwrap());
+        let told = |p: &str| {
+            let p = Referrer::parse(p).unwrap();
+            let short = |u: &Url| p.told(&from, u).map(|t| if t == "https://site.example/dir/page?q=1" { "whole" } else if t == "https://site.example/" { "origin" } else { "?" }).unwrap_or("-");
+            format!("{} {} {}", short(&same), short(&cross), short(&down))
+        };
+        assert_eq!(told("no-referrer"), "- - -");
+        assert_eq!(told("no-referrer-when-downgrade"), "whole whole -");
+        assert_eq!(told("origin"), "origin origin origin");
+        assert_eq!(told("origin-when-cross-origin"), "whole origin origin");
+        assert_eq!(told("same-origin"), "whole - -");
+        assert_eq!(told("strict-origin"), "origin origin -");
+        assert_eq!(told("strict-origin-when-cross-origin"), "whole origin -");
+        assert_eq!(told("unsafe-url"), "whole whole whole");
+        // The last name that is known counts; nothing known is no policy.
+        assert_eq!(Referrer::parse("no-referrer, something-new"), Some(Referrer::No));
+        assert_eq!(Referrer::parse("origin, Unsafe-URL "), Some(Referrer::Unsafe));
+        assert_eq!((Referrer::parse(""), Referrer::parse("never")), (None, None));
+        assert_eq!(Referrer::default(), Referrer::StrictOriginWhenCross);
+        // A page that was not fetched over the network tells nothing.
+        assert_eq!(Referrer::Unsafe.told(&Url::parse("file:///C:/a.html").unwrap(), &same), None);
+    }
 
     #[test]
     fn certificates_are_read_from_pem_and_local_addresses_go_direct() {

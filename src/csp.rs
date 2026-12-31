@@ -112,6 +112,35 @@ fn parse(text: &str, report_only: bool) -> Vec<Policy> {
         .collect()
 }
 
+/// May a document that came with these headers be shown in a frame of the page at `top`? Its
+/// `frame-ancestors` says, or, where there is none, the older `X-Frame-Options`.
+pub fn may_be_framed(headers: &[(String, String)], url: &Url, top: &Url) -> bool {
+    let named = |name: &'static str| headers.iter().filter(move |h| h.0.eq_ignore_ascii_case(name)).map(|h| h.1.as_str());
+    let policies: Vec<Policy> = named("content-security-policy").flat_map(|v| parse(v, false)).collect();
+    let mut said = false;
+    for p in &policies {
+        let Some((_, list)) = p.directives.iter().find(|d| d.0 == "frame-ancestors") else { continue };
+        said = true;
+        let fits = list.iter().any(|s| match s.to_ascii_lowercase().as_str() {
+            "'none'" => false,
+            "'self'" => top.origin() == url.origin(),
+            _ => source_covers(s, top, url),
+        });
+        if !fits {
+            return false;
+        }
+    }
+    if said {
+        return true;
+    }
+    // Several values, in one header or in many, must all agree to it.
+    named("x-frame-options").flat_map(|v| v.split(',')).all(|v| match v.trim().to_ascii_lowercase().as_str() {
+        "deny" => false,
+        "sameorigin" => top.origin() == url.origin(),
+        _ => true,
+    })
+}
+
 /// The response for the next page to be built came with these headers.
 pub fn arriving(headers: &[(String, String)]) {
     let mut found = Vec::new();
@@ -508,6 +537,26 @@ mod tests {
 
     fn u(s: &str) -> Url {
         Url::parse(s).unwrap()
+    }
+
+    #[test]
+    fn a_document_says_who_may_frame_it() {
+        let may = |headers: &[(&str, &str)], top: &str| may_be_framed(&headers.iter().map(|h| (h.0.to_string(), h.1.to_string())).collect::<Vec<_>>(), &u("https://site.example/framed"), &u(top));
+        let (own, other) = ("https://site.example/page", "https://other.example/page");
+        assert!(may(&[], own) && may(&[], other));
+        // X-Frame-Options (HTML, 7.4.6).
+        assert!(!may(&[("x-frame-options", "DENY")], own));
+        assert!(may(&[("X-Frame-Options", "sameorigin")], own) && !may(&[("X-Frame-Options", "sameorigin")], other));
+        assert!(!may(&[("x-frame-options", "SAMEORIGIN, DENY")], own) && !may(&[("x-frame-options", "SAMEORIGIN"), ("x-frame-options", "deny")], own));
+        assert!(may(&[("x-frame-options", "allow-from https://x.example")], other));
+        // frame-ancestors (CSP 3, 6.4.2) is heard first, and then the other is not.
+        assert!(!may(&[("content-security-policy", "frame-ancestors 'none'")], own));
+        assert!(may(&[("content-security-policy", "frame-ancestors 'self'")], own) && !may(&[("content-security-policy", "frame-ancestors 'self'")], other));
+        assert!(may(&[("content-security-policy", "frame-ancestors https:")], other) && !may(&[("content-security-policy", "frame-ancestors https://third.example")], other));
+        assert!(may(&[("content-security-policy", "default-src 'none'; frame-ancestors https://other.example"), ("x-frame-options", "DENY")], other));
+        // Every policy that speaks of it must allow it; default-src does not speak of it.
+        assert!(!may(&[("content-security-policy", "frame-ancestors 'self', frame-ancestors 'none'")], own));
+        assert!(may(&[("content-security-policy", "default-src 'none'")], other));
     }
 
     #[test]

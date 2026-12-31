@@ -238,6 +238,8 @@ impl Page {
             return Err(k.clone());
         }
         crate::csp::arriving(got.as_ref().map_or(&[], |r| &r.headers));
+        // What the page's own requests tell of it, if its server says.
+        net.refer = got.as_ref().ok().and_then(|r| r.headers.iter().rev().find(|h| h.0.eq_ignore_ascii_case("referrer-policy"))).and_then(|h| crate::net::Referrer::parse(&h.1)).unwrap_or_default();
         let (html, final_url) = match got {
             Ok(r) if kept.is_some() => match kept {
                 Some(Ok(k)) => (crate::downloads::kept_page(&k), r.url),
@@ -280,6 +282,7 @@ impl Page {
     }
 
     pub fn from_html(url: &Url, html: &str, net: &mut Net, fonts: &mut Fonts, vw: f32, vh: f32) -> Page {
+        net.refer = Default::default();
         Page::build(url, html, net, fonts, vw, vh, false)
     }
 
@@ -297,6 +300,11 @@ impl Page {
         timing.parse_ms = ms(t);
         crate::csp::new_page(url);
         crate::csp::read_metas(&dom, Dom::ROOT);
+        // <meta name=referrer> says the same as the header, for what is asked for after it.
+        let metas = dom.descendants(Dom::ROOT).into_iter().filter_map(|n| dom.element(n)).filter(|e| e.tag == "meta" && e.attr("name").is_some_and(|n| n.eq_ignore_ascii_case("referrer")));
+        if let Some(p) = metas.filter_map(|e| e.attr("content").and_then(crate::net::Referrer::parse)).last() {
+            net.refer = p;
+        }
         let injections = crate::ext::for_url(url);
         let mut ext_sheets = Vec::new();
         for inj in &injections {
