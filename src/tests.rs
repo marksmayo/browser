@@ -2164,6 +2164,18 @@ fn sticky_boxes_are_held_at_every_edge() {
         a8,-12 b-2,-192 c14,-183 d8,-12 e8,-107 f8,8 g8,18; a8,-12 b-42,-212 c14,-223 d8,-212 e8,-217 f8,8 g8,18");
 }
 
+/// What Chrome says of the same page.
+#[test]
+fn positioned_inline_boxes_move_and_place_what_is_in_them() {
+    let p = Hands::on("<!DOCTYPE html><style>body { margin: 0; font: 16px/20px Arial } .r { position: relative } p { margin: 0; width: 200px } i { font-style: normal }</style>\
+        <p><span class=r id=h style='left:10%;top:50%'>x</span><a class=r id=i style='right:3px'>y<span id=j style='position:absolute;left:0;top:0;width:8px'>z</span></a></p>\
+        <p><span class=r id=k style='left:7px;top:4px'><span id=l style='display:inline-block;width:9px'>x</span></span></p>\
+        <p><span class=r id=m style='padding:3px;border:2px solid'>two <i id=n style='position:absolute;right:0;bottom:0;width:5px;height:5px'></i>words that go on over many lines</span></p>\
+        <pre id=o></pre><script>const at = (e) => [...e.getClientRects()].map(r => [r.x, r.y].map(Math.round)).join('|');\
+        o.id = [h, i, j, k, l, n].map(e => e.id + at(e)).join(' ') + ' m' + m.getClientRects().length + ' ' + [...m.getClientRects()].map(r => r.height).join()</script>");
+    p.id("h20,1 i5,1 j5,1 k7,25 l7,24 n74,76 m2 27,27");
+}
+
 /// What Chrome says of the same page: scripts find the window scrolled at once, and as far as it goes.
 #[test]
 fn scripts_scroll_the_window() {
