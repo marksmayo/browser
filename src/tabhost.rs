@@ -51,6 +51,8 @@ pub enum Cmd {
     Far(crate::apart::Down),
     /// Nothing to do but look around: a frame of the page has something to tell.
     Wake,
+    /// The user was asked whether the page is to be kept as an app, and said yes or no.
+    Kept(bool),
     /// The window is done with the page: its thread ends.
     Quit,
 }
@@ -86,6 +88,10 @@ pub enum Note {
     Notice(String),
     /// The address asked for held a file to keep: the page on show stays.
     Stayed { id: u64 },
+    /// The page can be kept as an app.
+    App(Box<crate::apps::Offer>),
+    /// The page would have the user asked whether to keep it.
+    AskApp,
     /// For the page around this one, which is in a frame of it (see `apart`).
     Up(crate::apart::Up),
 }
@@ -102,6 +108,8 @@ pub struct Frame {
     pub height: f32,
     pub title: String,
     pub url: Url,
+    /// The colour the page asks for around it, in the window of an app.
+    pub theme: Option<crate::css::Color>,
     /// What the page has for the Edit menu to act on.
     pub editable: crate::interact::Editable,
 }
@@ -149,6 +157,10 @@ struct Host<W: Fn()> {
     stale: bool,
     /// What to send with the next request for this address.
     post: Option<(Url, (String, Vec<u8>))>,
+    /// Whether the page can be kept as an app is being found out.
+    offer: Option<Receiver<crate::apps::Offer>>,
+    /// To wake this thread with.
+    own: Sender<Cmd>,
 }
 
 impl<W: Fn()> Host<W> {
@@ -167,6 +179,9 @@ impl<W: Fn()> Host<W> {
     /// Pass on what the page's scripts asked of the window.
     fn requests(&mut self) {
         self.ups();
+        if crate::apps::wanted() {
+            self.tell(Note::AskApp);
+        }
         let Some(page) = &mut self.page else { return };
         let mut out = Vec::new();
         if let Some(y) = page.pending_scroll.take() {
@@ -202,6 +217,36 @@ impl<W: Fn()> Host<W> {
         self.stale |= std::mem::take(&mut page.repaint);
         self.requests();
         Some(out)
+    }
+
+    /// See, aside from everything else, whether the page can be kept as an app: only where there
+    /// is a window to ask the user in, and for a page that is not in a frame.
+    fn look(&mut self) {
+        self.offer = None;
+        if !crate::apps::WINDOW.load(std::sync::atomic::Ordering::Relaxed) || self.net.top.is_some() || crate::apps::open().is_some() {
+            return;
+        }
+        let Some(page) = self.page.as_ref().filter(|p| p.is_live() && crate::service::secure(&p.url)) else { return };
+        let Some(home) = crate::apps::home() else { return };
+        let Some((at, known)) = crate::apps::named(&page.dom, &page.base).filter(|n| crate::csp::manifest(&n.0)) else { return };
+        let (tx, rx) = std::sync::mpsc::channel();
+        let (url, own, client) = (page.url.clone(), self.own.clone(), crate::service::of_doc(0));
+        // An icon may be a drawing with a great deal in it.
+        let spawned = std::thread::Builder::new().name("manifest".into()).stack_size(16 << 20).spawn(move || {
+            let mut net = Net { client, ..Net::default() };
+            if let Some(offer) = crate::apps::look(&mut net, &url, &at, known, &home) {
+                let _ = tx.send(offer);
+                let _ = own.send(Cmd::Wake);
+            }
+        });
+        self.offer = spawned.is_ok().then_some(rx);
+    }
+
+    /// Something for the page's scripts to hear of its being kept as an app.
+    fn say(&mut self, what: serde_json::Value) {
+        if self.page.as_ref().is_some_and(|p| p.is_live()) {
+            let _ = crate::loads::sender().send(crate::loads::Sent::Service((what.to_string(), Vec::new())));
+        }
     }
 
     fn load(&mut self, id: u64, url: Url, push: bool, start_page: Option<&'static str>, live: bool) {
@@ -243,6 +288,7 @@ impl<W: Fn()> Host<W> {
         self.tell(Note::Loaded { id, url: page.url.clone(), push });
         self.page = Some(page);
         self.stale = true;
+        self.look();
     }
 
     /// Take in what the pages in the frames of this one have sent, and hand on what is for the window.
@@ -277,15 +323,17 @@ impl<W: Fn()> Host<W> {
         page.paint(&mut canvas, &mut self.fonts, 0.0, scroll);
         crate::devtools::overlay(&mut canvas, page, scroll);
         self.stale = false;
+        let theme = crate::apps::open().and_then(|_| crate::manifest::theme(&page.dom));
         let editable = crate::apart::editable().unwrap_or_else(|| page.editable());
-        let frame = Frame { w: canvas.w, h: canvas.h, px: canvas.px, scale: canvas.scale, scroll, height: page.height, title: page.title.clone(), url: page.url.clone(), editable };
+        let frame = Frame { w: canvas.w, h: canvas.h, px: canvas.px, scale: canvas.scale, scroll, height: page.height, title: page.title.clone(), url: page.url.clone(), theme, editable };
         self.tell(Note::Frame(frame));
     }
 }
 
 fn run(cmds: Receiver<Cmd>, notes: Sender<Note>, wake: impl Fn(), own: Sender<Cmd>) {
-    crate::apart::set_waker(move || drop(own.send(Cmd::Wake)));
-    let mut host = Host { notes, wake, net: Net::default(), fonts: Fonts::new(), page: None, view: (0.0, 1024.0, 768.0), visible: true, stale: false, post: None };
+    let waker = own.clone();
+    crate::apart::set_waker(move || drop(waker.send(Cmd::Wake)));
+    let mut host = Host { notes, wake, net: Net::default(), fonts: Fonts::new(), page: None, view: (0.0, 1024.0, 768.0), visible: true, stale: false, post: None, offer: None, own };
     // How long until the page's next timer is due.
     let mut wait: Option<Duration> = None;
     loop {
@@ -334,6 +382,7 @@ fn run(cmds: Receiver<Cmd>, notes: Sender<Note>, wake: impl Fn(), own: Sender<Cm
                     crate::apart::visible(v);
                 }
                 Cmd::Wake | Cmd::Quit => {}
+                Cmd::Kept(yes) => host.say(serde_json::json!({ "k": "app-answer", "yes": yes })),
                 Cmd::Far(crate::apart::Down::Framed(above, away)) => {
                     // What it asks for is asked for in a page of the outermost one's site.
                     host.net.top = above.last().cloned();
@@ -353,12 +402,15 @@ fn run(cmds: Receiver<Cmd>, notes: Sender<Note>, wake: impl Fn(), own: Sender<Cm
                     crate::apart::unfocus();
                 }
                 Cmd::Press { x, y, clicks } => {
+                    crate::apps::acted();
                     host.act(|p, net, fonts| p.pointer_down(net, fonts, x, y, clicks));
                 }
                 Cmd::Release { x, y, clicks } => {
+                    crate::apps::acted();
                     host.act(|p, net, fonts| p.pointer_up(net, fonts, x, y, clicks));
                 }
                 Cmd::Key { name, text, mods, down } => {
+                    crate::apps::acted();
                     let used = host.act(|p, net, fonts| p.key(net, fonts, &name, &text, mods, down));
                     if down && used == Some(false) {
                         host.tell(Note::KeyUnhandled(name));
@@ -421,6 +473,11 @@ fn run(cmds: Receiver<Cmd>, notes: Sender<Note>, wake: impl Fn(), own: Sender<Cm
                     }
                 }
             }
+        }
+        if let Some(offer) = host.offer.as_ref().and_then(|o| o.try_recv().ok()) {
+            host.offer = None;
+            host.tell(Note::App(offer.into()));
+            host.say(serde_json::json!({ "k": "app-offer" }));
         }
         host.frames();
         // Timers that have come due, and news of scrolling and resizing.

@@ -23,6 +23,7 @@ pub enum Kind {
     Worker,
     Form,
     Base,
+    Manifest,
 }
 
 impl Kind {
@@ -42,6 +43,7 @@ impl Kind {
             Kind::Worker => &["worker-src", "child-src", "script-src", "default-src"],
             Kind::Form => &["form-action"],
             Kind::Base => &["base-uri"],
+            Kind::Manifest => &["manifest-src", "default-src"],
         }
     }
 }
@@ -302,6 +304,11 @@ pub fn image(url: &Url) -> bool {
 /// May a font be fetched from this address?
 pub fn font(url: &Url) -> bool {
     once((3, url.as_str(), None), || allows(Kind::Font, url))
+}
+
+/// May the manifest of the page be fetched from this address?
+pub fn manifest(url: &Url) -> bool {
+    allows(Kind::Manifest, url)
 }
 
 /// May a document from this address be shown in a frame?

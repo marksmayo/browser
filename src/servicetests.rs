@@ -42,7 +42,7 @@ impl Tab {
 
     /// Run the body of an async function, and answer with the page's title once that is over.
     fn run(&mut self, code: &str) -> String {
-        self.page.js_eval(&format!("log=[];(async()=>{{{code}}})().then(()=>say('end'),e=>say('threw '+e+' end'))"), &mut self.net, &mut self.fonts);
+        self.page.js_eval(&format!("log=[];document.title='';(async()=>{{{code}}})().then(()=>say('end'),e=>say('threw '+e+' end'))"), &mut self.net, &mut self.fonts);
         self.until("end")
     }
 
@@ -101,7 +101,6 @@ fn a_worker_is_installed_and_answers_for_the_network() {
     assert_eq!(
         out,
         "201,Fine,default,c,made GET 1,|got abc|TypeError|TypeError|true,made GET null|404|plain|kept|kept|[{\"a\":1},\"made cors ,later cors ,fails cors ,error cors ,moved cors ,made cors ,missing cors ,kept.txt cors ,kept.txt cors \",\"part\",\"/app/\"]|end"
-            .replace("c,made GET 1,", &format!("c,made GET 1,{}", ""))
     );
     // It was fetched once, to be kept.
     assert_eq!(ASKED.load(Ordering::Relaxed), 1);
@@ -141,8 +140,8 @@ fn the_checks_of_the_specification_hold() {
     let mut t = Tab::at(&join(&base, "/a/"));
     let out = t.run(&format!("const go=(s,o)=>navigator.serviceWorker.register(s,o).then(r=>r.scope.replace(/.*:\\d+/,''),no);say(await go('ok.js',{{scope:'/'}}));say(await go('wide.js',{{scope:'/'}}));say(await go('{other}a/ok.js'));say(await go('ok.js',{{scope:'{other}'}}));\
         for(const s of ['text.js','broken.js','throws.js','none.js','sent.js','told.js','data:text/javascript,','a%2fok.js'])say(await go(s,{{scope:'/a/'+s.length+'/'}}));\
-        const r=await navigator.serviceWorker.register('refuses.js',{{scope:'/a/r/'}});const w=r.installing;await new Promise(d=>w.onstatechange=d);say(w.state+String(await navigator.serviceWorker.getRegistration('/a/r/')))"));
-    assert_eq!(out, "SecurityError|/|SecurityError|SecurityError|SecurityError|TypeError|TypeError|TypeError|TypeError|/a/7/|TypeError|TypeError|redundantundefined|end");
+        const r=await navigator.serviceWorker.register('refuses.js',{{scope:'/a/r/'}});const w=r.installing;await new Promise(d=>w.onstatechange=d);say(w.state+(await navigator.serviceWorker.getRegistration('/a/r/')).scope.replace(/.*:\\d+/,''))"));
+    assert_eq!(out, "SecurityError|/|SecurityError|SecurityError|SecurityError|TypeError|TypeError|TypeError|TypeError|/a/7/|TypeError|TypeError|redundant/|end");
     // Another origin knows nothing of it.
     let mut u = Tab::at(&join(&other, "/a/"));
     assert_eq!(u.run("say((await navigator.serviceWorker.getRegistrations()).length);say((await caches.keys()).length)"), "0|0|end");

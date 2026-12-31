@@ -35,6 +35,13 @@ pub enum Act {
     Bookmarks,
     Help,
     About,
+    /// Keep the site on show as an app.
+    Keep,
+    Apps,
+    /// Only in the menu of an app's window.
+    CopyAddress,
+    InBrowser,
+    RemoveApp,
     /// Only in the menu of a place on the page: the link there.
     OpenLink,
     CopyLink,
@@ -54,11 +61,13 @@ pub struct State {
     pub reader: bool,
     pub zoom: f32,
     pub link: bool,
+    /// The site on show can be kept as an app.
+    pub app: bool,
 }
 
 impl Default for State {
     fn default() -> State {
-        State { back: false, forward: false, page: false, cut: false, copy: false, paste: false, marked: false, reader: false, zoom: 1.0, link: false }
+        State { back: false, forward: false, page: false, cut: false, copy: false, paste: false, marked: false, reader: false, zoom: 1.0, link: false, app: false }
     }
 }
 
@@ -104,6 +113,11 @@ impl Act {
             Act::Bookmarks => "Show bookmarks",
             Act::Help => "Help and keyboard shortcuts",
             Act::About => "About Swish",
+            Act::Keep => "Install this site as an app\u{2026}",
+            Act::Apps => "Apps",
+            Act::CopyAddress => "Copy address",
+            Act::InBrowser => "Open in the browser",
+            Act::RemoveApp => "Remove this app",
             Act::OpenLink => "Open link in new tab",
             Act::CopyLink => "Copy link address",
         }
@@ -136,7 +150,7 @@ impl Act {
             Act::Mark => "Ctrl+D",
             Act::Bookmarks => "Ctrl+Shift+O",
             Act::Help => "F1",
-            Act::About | Act::OpenLink | Act::CopyLink => "",
+            Act::About | Act::OpenLink | Act::CopyLink | Act::Keep | Act::Apps | Act::CopyAddress | Act::InBrowser | Act::RemoveApp => "",
         }
     }
 
@@ -154,6 +168,7 @@ impl Act {
             Act::Reader => st.page || st.reader,
             Act::Mark => st.page,
             Act::OpenLink | Act::CopyLink => st.link,
+            Act::Keep => st.app,
             _ => true,
         }
     }
@@ -182,7 +197,7 @@ pub struct Menu {
 
 /// The menus of the bar, left to right.
 pub static BAR: [Menu; 6] = [
-    Menu { title: "File", letter: 'f', rows: &[Some(Act::NewTab), Some(Act::NewWindow), Some(Act::NewPrivate), None, Some(Act::OpenFile), None, Some(Act::CloseTab), Some(Act::Quit)] },
+    Menu { title: "File", letter: 'f', rows: &[Some(Act::NewTab), Some(Act::NewWindow), Some(Act::NewPrivate), None, Some(Act::OpenFile), None, Some(Act::Keep), Some(Act::Apps), None, Some(Act::CloseTab), Some(Act::Quit)] },
     Menu { title: "Edit", letter: 'e', rows: &[Some(Act::Cut), Some(Act::Copy), Some(Act::Paste), None, Some(Act::SelectAll), None, Some(Act::Find)] },
     Menu { title: "View", letter: 'v', rows: &[Some(Act::ZoomIn), Some(Act::ZoomOut), Some(Act::ZoomReset), None, Some(Act::Reload), Some(Act::Reader), None, Some(Act::DevTools)] },
     Menu { title: "History", letter: 's', rows: &[Some(Act::Back), Some(Act::Forward), None, Some(Act::History), Some(Act::ClearHistory)] },

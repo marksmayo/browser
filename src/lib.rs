@@ -3,6 +3,7 @@
 
 pub mod anim;
 pub mod apart;
+pub mod apps;
 pub mod brand;
 pub mod cache;
 pub mod computed;
@@ -30,6 +31,7 @@ pub mod js;
 pub mod jpeg;
 pub mod layout;
 pub mod loads;
+pub mod manifest;
 pub mod map;
 pub mod menu;
 pub mod modules;

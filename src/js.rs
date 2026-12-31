@@ -1103,6 +1103,10 @@ fn services(v: &mut Vec<(&'static str, NativeFn)>) {
     // __sw(what, json, ...buffers) -> json, or null
     v.push(("__sw", |ctx, _, a| {
         let what = str_arg(a, 0, ctx)?;
+        // A page that can be kept as an app would have the user asked.
+        if what == "app" {
+            return Ok(s(&json!(crate::apps::want()).to_string(), ctx));
+        }
         let (v, buffers) = asked(a, ctx)?;
         let (url, top) = host(|h| (h.net().page.clone().unwrap_or_else(|| h.base.clone()), h.net().top.clone()));
         let out = crate::service::op(&what, &v, buffers, &crate::service::Who { url: &url, top: top.as_ref() });

@@ -3137,6 +3137,15 @@ fn media_feature(body: &[Tok]) -> Option<bool> {
                 _ => None,
             };
         }
+        // How much of a browser is around the page: that of an app is its own.
+        "display-mode" if bound == 0 => {
+            return match value {
+                None => Some(true),
+                Some(Tok::Ident(v)) if v.eq_ignore_ascii_case("picture-in-picture") => Some(false),
+                Some(Tok::Ident(v)) => crate::manifest::Display::parse(v).map(|d| d == crate::apps::display()),
+                _ => None,
+            };
+        }
         "prefers-color-scheme" | "prefers-reduced-motion" | "hover" | "pointer" | "any-hover" | "any-pointer" | "grid" if bound == 0 => {
             let v = match value {
                 Some(Tok::Ident(v)) => v.to_ascii_lowercase(),

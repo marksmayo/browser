@@ -13,7 +13,6 @@ use crate::js::Js;
 use crate::loads::{self, Sent};
 use crate::map::HashMap;
 use crate::net::{Credentials, Mode, Net, Redirect, Resource};
-use crate::workers::Message;
 use serde_json::{Value, json};
 use std::cell::RefCell;
 use std::collections::{BTreeMap, VecDeque};
@@ -552,15 +551,20 @@ fn start(a: &mut All, id: u64, first: Option<Sender<Result<bool, String>>>) {
         impl Drop for Ends {
             fn drop(&mut self) {
                 let mut a = all();
-                let key = a.workers.get_mut(&self.0).map(|w| {
+                let of = a.workers.get_mut(&self.0).map(|w| {
                     if w.run.as_ref().is_some_and(|r| r.turn == self.1) {
                         w.run = None;
                     }
-                    w.key.clone()
+                    (w.key.clone(), w.reg)
                 });
                 a.events.retain(|_, e| !(e.worker == self.0 && e.turn == self.1));
                 a.ears.remove(&self.1);
-                key.iter().for_each(|k| a.rest(k));
+                if let Some((key, reg)) = of {
+                    // What its events held up may go ahead.
+                    try_activate(&mut a, reg);
+                    clear_if_unused(&mut a, reg);
+                    a.rest(&key);
+                }
             }
         }
         let _ends = Ends(id, turn);

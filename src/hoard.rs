@@ -395,7 +395,9 @@ pub fn remove(key: &str, id: u64, url: &str, method: &str, asked: &[(String, Str
 
 fn usage_in(a: &mut All, key: &str) -> u64 {
     let names: Vec<String> = a.shelf(key).names.iter().map(|n| n.0.clone()).collect();
-    names.iter().for_each(|n| drop(a.number(key, n)));
+    for n in &names {
+        a.number(key, n);
+    }
     a.caches.values().filter(|c| c.key == key).flat_map(|c| c.entries.values()).map(|k| k.size).sum()
 }
 
