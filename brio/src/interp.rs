@@ -5,6 +5,7 @@ use crate::atoms::*;
 use crate::builtins::promise::PromiseData;
 use crate::code::*;
 use crate::heap::Heap;
+use crate::jit::Back;
 use crate::number;
 use crate::object::Desc;
 use crate::realm::P;
@@ -114,6 +115,12 @@ impl Vm {
 
     // What sites remember.
 
+    /// A site of the function on top.
+    pub(crate) fn site(&self, s: u16) -> *mut Site {
+        // SAFETY: the compiler numbers the sites of a function, and the body lives with its frame.
+        unsafe { (*(*self.frames[self.frames.len() - 1].body).sites.get()).as_mut_ptr().add(s as usize) }
+    }
+
     /// Look up a property, and remember where it was.
     #[inline(never)]
     fn get_slow(&mut self, v: Value, site: *mut Site) -> Res {
@@ -198,7 +205,7 @@ impl Vm {
         Ok(UNDEFINED)
     }
     #[inline(always)]
-    fn get_site(&mut self, v: Value, is_obj: bool, site: *mut Site) -> Res {
+    pub(crate) fn get_site(&mut self, v: Value, is_obj: bool, site: *mut Site) -> Res {
         let s = unsafe { &*site };
         if is_obj {
             let o = v.as_obj();
@@ -227,7 +234,7 @@ impl Vm {
     }
 
     #[inline(always)]
-    fn set_site(&mut self, t: Value, is_obj: bool, v: Value, site: *mut Site, strict: bool) -> Res<()> {
+    pub(crate) fn set_site(&mut self, t: Value, is_obj: bool, v: Value, site: *mut Site, strict: bool) -> Res<()> {
         let s = unsafe { &*site };
         if is_obj {
             let mut o = t.as_obj();
@@ -394,7 +401,7 @@ impl Vm {
 
     /// The name of what was called, from the code before the call.
     #[cold]
-    fn not_a_function(&mut self, base: R, v: Value, what: &str) -> Value {
+    pub(crate) fn not_a_function(&mut self, base: R, v: Value, what: &str) -> Value {
         let f = self.frames.last().unwrap();
         let body = unsafe { &*f.body };
         let at = unsafe { f.ip.offset_from(body.ops.as_ptr()) } as usize;
@@ -695,7 +702,7 @@ impl Vm {
         let code: &Code = unsafe { &*Rc::as_ptr(&s.func.closure().unwrap().code) };
         let body = code.body.get().expect("a function that ran");
         let realm = self.realm;
-        self.frames.push(Frame { func: s.func, code, body, ip: s.ip, regs: at, env: s.env, new_target: s.new_target, realm: s.realm, ret: 0, flags: ENTRY, args: s.args.take(), coro: Some(g) });
+        self.frames.push(Frame { func: s.func, code, body, ip: s.ip, regs: at, env: s.env, new_target: s.new_target, realm: s.realm, ret: 0, flags: ENTRY, args: s.args.take(), coro: Some(g), native: self.jit.stub });
         self.realm = s.realm;
         self.top = unsafe { at.add(s.regs.len()) };
         s.regs = Vec::new();
@@ -779,6 +786,7 @@ impl Vm {
             if !self.stopping {
                 if let Some(h) = body.handlers.iter().find(|h| h.from <= at && at < h.to && (!h.user || err != FORCED)) {
                     f.ip = unsafe { body.ops.as_ptr().add(h.target as usize) };
+                    f.native = self.jit.stub;
                     unsafe { *f.regs.add(h.reg as usize) = err };
                     self.top = unsafe { f.regs.add(body.nregs as usize) };
                     self.realm = f.realm;
@@ -862,7 +870,7 @@ impl Vm {
     /// of a call lie. More arguments than that are written only below `limit`, the end of the
     /// stack less a margin, and what lies above the arguments of a call is in use by nobody.
     #[inline(never)]
-    unsafe fn forward(&mut self, at: *mut Value, n: usize, apply: bool) -> Option<usize> {
+    pub(crate) unsafe fn forward(&mut self, at: *mut Value, n: usize, apply: bool) -> Option<usize> {
         unsafe {
             let target = *at.add(1);
             if !matches!(target.to_obj()?.data, Data::Func(_)) {
@@ -972,7 +980,7 @@ impl Vm {
         Ok(())
     }
 
-    fn cross_check(&mut self, r: Value, this: Value) -> Res {
+    pub(crate) fn cross_check(&mut self, r: Value, this: Value) -> Res {
         if r.is_obj() {
             return Ok(r);
         }
@@ -988,12 +996,25 @@ impl Vm {
 
     /// Run the function on top until it is done.
     pub fn run(&mut self, start: Option<Value>) -> Res {
+        self.steps::<false>(start)
+    }
+    /// Do the one instruction that the function on top is at, for its machine code: one that does not
+    /// start another function in this loop, or leave this one.
+    pub(crate) fn run_one(&mut self) -> Res {
+        self.steps::<true>(None)
+    }
+
+    fn steps<const ONE: bool>(&mut self, start: Option<Value>) -> Res {
         let mut fp: *mut Frame;
         let mut regs: *mut Value;
         let mut ip: *const Op;
         let mut body: &'static Body;
         let mut sites: *mut Site;
         let mut pending = start;
+        // Machine code to go on in, and the value it waits for. Whoever goes on with a frame looks
+        // whether there is any: the interpreter must not run a frame that its machine code waits in.
+        let mut native: Option<(*const u8, Value)> = None;
+        let mut stepped = false;
 
         macro_rules! load {
             () => {
@@ -1013,10 +1034,31 @@ impl Vm {
             };
         }
         load!();
+        let mut entered = !ONE && start.is_none();
         loop {
             let err: Value = 'op: {
                 if let Some(e) = pending.take() {
                     break 'op e;
+                }
+                if native.is_some() {
+                    break 'op UNDEFINED;
+                }
+                // Go on in the machine code of the function, if it has some or has run hot. Else count.
+                macro_rules! warm {
+                    () => {{
+                        let h = body.heat.get();
+                        if h == 0 {
+                            native = self.hot(unsafe { &*(*fp).code }, body, ip).map(|at| (at, UNDEFINED));
+                            if native.is_some() {
+                                break 'op UNDEFINED;
+                            }
+                        } else {
+                            body.heat.set(h - 1);
+                        }
+                    }};
+                }
+                if std::mem::take(&mut entered) {
+                    warm!();
                 }
                 // Something that may throw, or look at where the machine is.
                 macro_rules! t {
@@ -1258,10 +1300,12 @@ impl Vm {
                                 ip = body.ops.as_ptr();
                                 sites = (*body.sites.get()).as_mut_ptr();
                             }
+                            warm!();
                             continue;
                         }
                         t!(self.push_frame($at, $n, UNDEFINED, $d, 0));
                         load!();
+                        warm!();
                         continue;
                     }};
                 }
@@ -1275,12 +1319,20 @@ impl Vm {
                                 t!(self.tick());
                             }
                             self.safepoint();
+                            if !ONE {
+                                warm!();
+                            }
                         }
                     };
                 }
                 macro_rules! reload {
                     () => {{
                         load!();
+                        // Is it the machine code of that function that waits?
+                        native = self.native_waiting();
+                        if native.is_some() {
+                            break 'op UNDEFINED;
+                        }
                         continue;
                     }};
                 }
@@ -1308,6 +1360,10 @@ impl Vm {
                                 self.realm = (*fp).realm;
                                 self.top = regs.add(body.nregs as usize);
                                 *regs.add(to as usize) = v;
+                                if (*fp).native != self.jit.stub {
+                                    native = Some(((*fp).native, v));
+                                    break 'op UNDEFINED;
+                                }
                             }
                             continue;
                         }
@@ -1325,6 +1381,10 @@ impl Vm {
                     }};
                 }
                 loop {
+                    if ONE && std::mem::replace(&mut stepped, true) {
+                        unsafe { (*fp).ip = ip };
+                        return Ok(UNDEFINED);
+                    }
                     let op = unsafe { *ip };
                     ip = unsafe { ip.add(1) };
                     match op {
@@ -1487,6 +1547,7 @@ impl Vm {
                                 t!(self.tick());
                             }
                             self.safepoint();
+                            warm!();
                         }
                         Op::LLt(x, y, o) => turn!(less!(x, reg y, <), o),
                         Op::LLe(x, y, o) => turn!(less!(x, reg y, <=), o),
@@ -1835,6 +1896,7 @@ impl Vm {
                                         ip = body.ops.as_ptr();
                                         sites = (*body.sites.get()).as_mut_ptr();
                                     }
+                                    warm!();
                                     continue;
                                 }
                                 if let Some(v) = t!(self.push_frame(at, n as usize, f, d, 0)) {
@@ -1842,6 +1904,7 @@ impl Vm {
                                     continue;
                                 }
                                 load!();
+                                warm!();
                                 continue;
                             }
                             let v = t!(self.call_native(regs.add(b as usize), n as usize, f));
@@ -2138,8 +2201,8 @@ impl Vm {
                                 self.signal = Signal::Return;
                                 return Ok(Value::obj(g));
                             }
-                            load!();
-                            r!(f.ret) = Value::obj(g);
+                            unsafe { *(*self.top_frame()).regs.add(f.ret as usize) = Value::obj(g) };
+                            reload!();
                         }
                         Op::Yield(_, x) => {
                             let v = r!(x);
@@ -2173,8 +2236,8 @@ impl Vm {
                                 self.signal = Signal::Return;
                                 return Ok(p);
                             }
-                            load!();
-                            r!(f.ret) = p;
+                            unsafe { *(*self.top_frame()).regs.add(f.ret as usize) = p };
+                            reload!();
                         }
                         Op::StarCall(b, o) => branch!(!t!(self.star_call(regs.add(b as usize))), o),
                         Op::StarResult(b, o) => {
@@ -2204,10 +2267,42 @@ impl Vm {
                     }
                 }
             };
-            match self.unwind(err)? {
-                Some(v) => return Ok(v),
-                None => {
-                    load!();
+            if ONE {
+                return Err(err);
+            }
+            let left = match native.take() {
+                Some((at, v)) => {
+                    // The interpreter may have this frame again after that, or another.
+                    match self.go_native(at, v) {
+                        Back::On => None,
+                        Back::Throw(e) => {
+                            pending = Some(e);
+                            None
+                        }
+                        Back::Return(v) => self.leave(v),
+                        Back::Result(v) => {
+                            // The frame that returned lies behind the last one, as it was.
+                            unsafe {
+                                let f = &*self.top_frame();
+                                let to = (*self.top_frame().add(1)).ret;
+                                *f.regs.add(to as usize) = v;
+                                self.realm = f.realm;
+                                self.top = f.regs.add((*f.body).nregs as usize);
+                            }
+                            None
+                        }
+                    }
+                }
+                None => self.unwind(err)?,
+            };
+            if left.is_some() {
+                return Ok(left.unwrap_or(UNDEFINED));
+            }
+            load!();
+            if pending.is_none() {
+                native = self.native_waiting();
+                if native.is_none() && body.native.get().is_some() {
+                    native = self.native_at(body, ip).map(|at| (at, UNDEFINED));
                 }
             }
         }

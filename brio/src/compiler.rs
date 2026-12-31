@@ -149,6 +149,8 @@ fn run(core: &mut Core, code: &Code, plain: bool) -> Option<Body> {
         coerce_this: c.coerce_this,
         mapped: c.mapped,
         templates: c.templates,
+        heat: Cell::new(u32::MAX),
+        native: OnceCell::new(),
     })
 }
 

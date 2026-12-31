@@ -14,7 +14,7 @@ use std::rc::Rc;
 
 /// How many values the stack holds, and how many calls deep it may get.
 const STACK: usize = 2 << 20;
-const DEPTH: usize = 12_000;
+pub(crate) const DEPTH: usize = 12_000;
 
 pub const ENTRY: u8 = 1;
 pub const NEW: u8 = 2;
@@ -38,6 +38,9 @@ pub struct Frame {
     pub args: Option<Box<[Value]>>,
     /// What this is a continuation of.
     pub coro: Option<Gc<Obj>>,
+    /// Where its machine code goes on when the function that it called returns, or `Jit::stub` if
+    /// the interpreter is to go on with it.
+    pub native: *const u8,
 }
 
 /// Why the interpreter came back.
@@ -115,6 +118,7 @@ pub struct Vm {
     pub last_match: (Value, Vec<u32>),
     /// Where properties were found that no site in the code remembers.
     pub found: Box<[Found; FOUND]>,
+    pub jit: crate::jit::Jit,
 }
 
 /// Counts where scripts are, now and then: `due` is set by a clock, and looked at when a script
@@ -255,6 +259,7 @@ impl Vm {
             joining: Vec::new(),
             last_match: (UNDEFINED, Vec::new()),
             found: Box::new([Found::NONE; FOUND]),
+            jit: crate::jit::Jit::new(),
         };
         // Nothing may be collected while the first objects refer to a realm that is not there yet.
         let realm = vm.new_realm();
@@ -651,6 +656,7 @@ impl Vm {
             Some(b) => b,
             None => {
                 let b = crate::compiler::compile(&mut self.core, code);
+                b.heat.set(self.jit.heat());
                 code.body.get_or_init(|| b)
             }
         };
@@ -689,6 +695,7 @@ impl Vm {
             flags,
             args,
             coro: None,
+            native: self.jit.stub,
         };
         unsafe {
             to.write(frame);
@@ -724,7 +731,7 @@ impl Vm {
             for i in n..code.nparams as usize {
                 *regs.add(1 + i) = UNDEFINED;
             }
-            let frame = Frame { func, code, body, ip: body.ops.as_ptr(), regs, env: c.env, new_target: UNDEFINED, realm: c.realm, ret, flags: 0, args: None, coro: None };
+            let frame = Frame { func, code, body, ip: body.ops.as_ptr(), regs, env: c.env, new_target: UNDEFINED, realm: c.realm, ret, flags: 0, args: None, coro: None, native: self.jit.stub };
             self.frames.as_mut_ptr().add(depth).write(frame);
             self.frames.set_len(depth + 1);
             self.realm = c.realm;
@@ -761,7 +768,7 @@ impl Vm {
             for i in n..code.nparams as usize {
                 *regs.add(1 + i) = UNDEFINED;
             }
-            let frame = Frame { func, code, body, ip: body.ops.as_ptr(), regs, env: c.env, new_target: Value::obj(func), realm: c.realm, ret, flags: NEW, args: None, coro: None };
+            let frame = Frame { func, code, body, ip: body.ops.as_ptr(), regs, env: c.env, new_target: Value::obj(func), realm: c.realm, ret, flags: NEW, args: None, coro: None, native: self.jit.stub };
             self.frames.as_mut_ptr().add(depth).write(frame);
             self.frames.set_len(depth + 1);
             self.realm = c.realm;
@@ -784,6 +791,13 @@ impl Vm {
             self.call(fields, o, &[])?;
         }
         Ok(o)
+    }
+
+    /// The frame of the function that runs, of which there is one.
+    #[inline(always)]
+    pub fn top_frame(&mut self) -> *mut Frame {
+        debug_assert!(!self.frames.is_empty());
+        unsafe { self.frames.as_mut_ptr().add(self.frames.len() - 1) }
     }
 
     /// Leave a function whose frame is of no more use.

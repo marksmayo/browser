@@ -128,6 +128,8 @@ pub struct Code {
     pub ctor: bool,
     pub body: OnceCell<Body>,
     pub name: Cell<Key>,
+    /// Where machine code that calls it enters its machine code; null if it cannot.
+    pub entry: Cell<*const u8>,
 }
 
 pub struct Body {
@@ -148,6 +150,10 @@ pub struct Body {
     /// The slots of parameters that `arguments` shares.
     pub mapped: Option<Vec<u32>>,
     pub templates: Vec<(Rc<Vec<Quasi>>, Cell<Value>)>,
+    /// How many calls and turns of loops are left before it is worth compiling.
+    pub heat: Cell<u32>,
+    /// Its machine code, once it was.
+    pub native: OnceCell<crate::jit::Native>,
 }
 
 impl Code {
@@ -163,6 +169,7 @@ impl Code {
             func,
             program,
             body: OnceCell::new(),
+            entry: Cell::new(std::ptr::null()),
         }
     }
     /// Are the parameters just names? If not, `arguments` does not follow them.

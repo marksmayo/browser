@@ -741,10 +741,11 @@ impl Drop for Obj {
     }
 }
 
-/// What an object is besides its properties.
+/// What an object is besides its properties. Laid out as in C, since machine code looks in here.
+#[repr(u8)]
 pub enum Data {
     None,
-    Func(Box<Closure>),
+    Func(Box<Closure>) = Data::FUNC,
     Native(Box<Native>),
     Bound(Box<Bound>),
     /// The value in a wrapper object, or whatever one value an object is about.
@@ -757,7 +758,7 @@ pub enum Data {
     Gen(Box<crate::interp::Suspended>),
     /// Target and handler; both null once revoked.
     Proxy(Box<(Value, Value)>),
-    Buffer(Box<crate::builtins::typed::BufferData>),
+    Buffer(Box<crate::builtins::typed::BufferData>) = Data::BUFFER,
     Typed(Box<crate::builtins::typed::TypedData>),
     Iter(Box<crate::builtins::iterator::IterData>),
     ForIn(Box<(Vec<Key>, usize, Gc<Obj>)>),
@@ -765,6 +766,11 @@ pub enum Data {
     Args(Box<(Gc<Env>, Vec<u32>)>),
     Namespace(Box<crate::module::Namespace>),
     Host(Box<dyn std::any::Any>),
+}
+
+impl Data {
+    pub const FUNC: u8 = 1;
+    pub const BUFFER: u8 = 12;
 }
 
 /// A function written in JavaScript.
