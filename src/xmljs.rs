@@ -63,7 +63,7 @@ fn scope_at(dom: &Dom, n: NodeId) -> Vec<(String, Rc<str>)> {
         for (k, v) in e.attrs.iter().filter(|(k, _)| e.ns_of_attr(k).is_some_and(|u| **u == *XMLNS_NS)) {
             // The element's own name is as it is, whatever its attributes say of the prefix.
             let p = k.strip_prefix("xmlns:").unwrap_or("");
-            if p != e.prefix.as_deref().unwrap_or("") {
+            if p != e.prefix.as_deref().unwrap_or("") || e.ns.as_deref() == Some("") {
                 out.push((p.to_string(), v.as_str().into()));
             }
         }
@@ -128,7 +128,8 @@ pub(super) fn natives(v: &mut Vec<(&'static str, NativeFn)>) {
     // __xmlPiece(text, context) -> a fragment read as what is in the context element, or why it cannot be
     v.push(("__xmlPiece", |ctx, _, a| {
         let text = str_arg(a, 0, ctx)?;
-        let (scope, xhtml) = host(|h| match id_arg(a, 1) {
+        let context = id_arg(a, 1);
+        let (scope, xhtml) = host(|h| match context {
             Some(n) => {
                 let top = h.dom.top(n);
                 (scope_at(&h.dom, n), h.dom.xml.get(&top).is_some_and(|d| &*d.kind == "application/xhtml+xml"))

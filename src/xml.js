@@ -64,7 +64,7 @@
           else if (typeof resolver.lookupNamespaceURI === 'function') ns = resolver.lookupNamespaceURI(p);
           else throw new TypeError('The resolver has no lookupNamespaceURI');
         } else if (p === 'xml') ns = 'http://www.w3.org/XML/1998/namespace';
-        if (ns === null || ns === undefined || ns === '') fail('NamespaceError', 'unknown prefix: ' + p);
+        if (ns === null || ns === undefined) fail('NamespaceError', 'unknown prefix: ' + p);
         spaces.push(p, String(ns));
       }
       return new XPathExpression(hidden, text, spaces);

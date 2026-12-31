@@ -118,7 +118,7 @@ fn is_space(c: char) -> bool {
 }
 
 /// The public identifiers whose documents may use the entities of XHTML and MathML without declaring them (HTML, 14.2).
-const XHTML_IDS: [&str; 9] = [
+const XHTML_IDS: [&str; 11] = [
     "-//W3C//DTD XHTML 1.0 Transitional//EN",
     "-//W3C//DTD XHTML 1.1//EN",
     "-//W3C//DTD XHTML 1.0 Strict//EN",
@@ -128,6 +128,8 @@ const XHTML_IDS: [&str; 9] = [
     "-//W3C//DTD XHTML 1.1 plus MathML 2.0 plus SVG 1.1//EN",
     "-//W3C//DTD MathML 2.0//EN",
     "-//WAPFORUM//DTD XHTML Mobile 1.0//EN",
+    "-//WAPFORUM//DTD XHTML Mobile 1.1//EN",
+    "-//WAPFORUM//DTD XHTML Mobile 1.2//EN",
 ];
 
 /// The value of a pseudo-attribute, as in an XML declaration or a style sheet instruction. `None` if

@@ -944,9 +944,13 @@ fn clone_node(dom: &mut Dom, n: NodeId, deep: bool) -> NodeId {
         NodeData::Text(t) => NodeData::Text(t.clone()),
         NodeData::Comment(t) => NodeData::Comment(t.clone()),
         NodeData::Doctype(t) => NodeData::Doctype(t.clone()),
+        NodeData::Document if dom.host_of(n).is_none() => NodeData::Document,
         NodeData::Document => NodeData::Element(Element::new("#document-fragment", Vec::new())),
     };
     let id = dom.create(data);
+    if let Some(d) = dom.xml.get(&n).cloned() {
+        dom.xml.insert(id, d);
+    }
     if dom.cdata.contains(&n) {
         dom.cdata.insert(id);
     }

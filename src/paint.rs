@@ -636,6 +636,8 @@ pub struct Painter<'a> {
     pub canvas: &'a mut Canvas,
     pub fonts: &'a mut Fonts,
     pub images: &'a dyn Fn(&str) -> Option<std::rc::Rc<Image>>,
+    /// Whether an element is the body of an HTML document, whose background goes to the canvas.
+    pub is_body: &'a dyn Fn(crate::dom::NodeId) -> bool,
     /// What the frames show, by element.
     pub frames: &'a crate::map::HashMap<crate::dom::NodeId, crate::frames::Shown>,
     /// Translation from document to canvas coordinates.
@@ -943,7 +945,7 @@ impl<'a> Painter<'a> {
         if b.node == Some(usize::MAX) {
             let shows = |b: &&LBox| b.style.background_color.a > 0 || !b.style.bg.images.is_empty();
             let html = b.children.first();
-            let from = html.filter(shows).or_else(|| html.and_then(|h| h.children.iter().find(|c| c.node.is_some())).filter(shows));
+            let from = html.filter(shows).or_else(|| html.and_then(|h| h.children.iter().find(|c| c.node.is_some_and(self.is_body))).filter(shows));
             self.canvas_from = from.map(|b| b as *const LBox);
             if let (Some(from), Some(html)) = (from.filter(|f| !f.style.bg.images.is_empty() && f.style.bg.clips[0] != 3), html) {
                 let (w, h) = self.canvas.size();

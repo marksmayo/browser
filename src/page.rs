@@ -978,7 +978,9 @@ impl Page {
         if let Some(root) = &self.root {
             let bg = &self.bg_images;
             let lookup = |u: &str| bg.get(u).cloned().flatten();
-            let mut p = Painter { canvas, fonts, images: &lookup, frames: &self.frames, ox: 0.0, oy: top - scroll_y, scroll: scroll_y, now, in_fixed: false, clipping: false, shadowed: None, in_sticky: false, canvas_from: None, fading: false, grouping: false, stencil: false };
+            let dom = &self.dom;
+            let is_body = |n: NodeId| dom.element(n).is_some_and(|e| e.tag == "body" && e.ns.is_none());
+            let mut p = Painter { canvas, fonts, images: &lookup, is_body: &is_body, frames: &self.frames, ox: 0.0, oy: top - scroll_y, scroll: scroll_y, now, in_fixed: false, clipping: false, shadowed: None, in_sticky: false, canvas_from: None, fading: false, grouping: false, stencil: false };
             p.paint(root);
         }
         if let (Some((a, b)), Some(root)) = (self.picked, &self.root) {

@@ -412,6 +412,17 @@ mod tests {
     }
 
     #[test]
+    fn copies_of_documents_are_documents_and_scripts_run_once() {
+        let mut p = xhtml("<script id='s'>window.ran = (window.ran || 0) + 1;</script>");
+        assert_eq!(p.ask("(d => [d.nodeType, d.contentType, d.URL, d.baseURI, d.querySelectorAll('script').length])(document.cloneNode(true))"), r#"[9,"application/xhtml+xml","https://site.example/dir/page.xml","https://site.example/dir/page.xml",1]"#);
+        assert_eq!(p.ask("(document.body.appendChild(document.querySelector('#s').cloneNode(true)), document.body.appendChild(new DOMParser().parseFromString(\"<script xmlns='http://www.w3.org/1999/xhtml'>window.ran = 9</script>\", 'text/xml').documentElement), window.ran)"), "1");
+        assert_eq!(p.ask("window.ran"), "1");
+        assert_eq!(p.ask("(d => { d.documentElement.innerHTML = \"<base xmlns='http://www.w3.org/1999/xhtml' href='/other/'/>\"; return [d.URL, d.baseURI]; })(new DOMParser().parseFromString('<a/>', 'text/xml'))"), r#"["https://site.example/dir/page.xml","https://site.example/other/"]"#);
+        assert_eq!(p.ask("[document.implementation.createDocument('urn:a', 'a').baseURI, new Text('t').data, new Comment().data, new DocumentFragment().nodeType]"), r#"["about:blank","t","",11]"#);
+        assert_eq!(p.ask("(r => { r.selectNodeContents(document.documentElement); return new XMLSerializer().serializeToString(r.createContextualFragment(\"<html><head><title>t</title></head><body><b>x</b>y</body></html>\")); })(document.createRange())"), r#""<title xmlns=\"http://www.w3.org/1999/xhtml\">t</title><b xmlns=\"http://www.w3.org/1999/xhtml\">x</b>y""#);
+    }
+
+    #[test]
     fn scripts_ask_with_xpath() {
         let mut p = show("application/xml", "<r xmlns:p='urn:p'><i n='2'>b</i><i n='1'>a</i><p:j/></r>");
         assert_eq!(p.ask("[document.evaluate('count(//i)', document, null, 1).numberValue, document.evaluate('//i[@n=1]', document, null, XPathResult.STRING_TYPE).stringValue, document.evaluate('//p:j', document, document.documentElement, 9).singleNodeValue.prefix]"), r#"[2,"a","p"]"#);
