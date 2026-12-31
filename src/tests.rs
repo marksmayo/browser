@@ -1330,6 +1330,28 @@ fn computed_styles_tell_all() {
 }
 
 #[test]
+fn a_style_block_keeps_shorthands_and_longhands_in_step() {
+    // CSSOM, 6.6 and 6.7: a block of declarations as scripts see it.
+    let mut p = Hands::on("<!DOCTYPE html><div id=a style='color: red; COLOR: /* no */ blue /* yes */ ; nonsense: 1; margin: var(--m); margin-top: 1px; background: url(\"a;b:c.png\")'></div>\
+        <div id=b></div><div id=g style='display:grid;width:300px;grid-template-rows:100%'><p style='height:20px;margin:0'></p><p style='height:20px;margin:0'></p></div><script>var a = document.getElementById('a').style, b = document.getElementById('b').style;</script>");
+    // Later declarations take the place of earlier ones, comments around a value go, and what is not understood is not there.
+    assert_eq!(p.eval("a.cssText"), "color: blue; margin-right: ; margin-bottom: ; margin-left: ; margin-top: 1px; background: url(\"a;b:c.png\");");
+    assert_eq!(p.eval("[a.color, a.marginTop, a.marginLeft, a.margin, a.length, a.item(1)].join('|')"), "blue|1px|||6|margin-right");
+    // A shorthand answers for its longhands, and comes apart when one of them is changed.
+    assert_eq!(p.eval("(() => { b.flex = '2 3'; return [b.flexGrow, b.flexShrink, b.flexBasis, b.length, b.item(2), b.cssText].join('|'); })()"), "2|3|0%|3|flex-basis|flex: 2 3;");
+    assert_eq!(p.eval("(() => { b.flexShrink = ''; return [b.flex, b.flexGrow, b.length, b.cssText].join('|'); })()"), "|2|2|flex-grow: 2; flex-basis: 0%;");
+    assert_eq!(p.eval("(() => { b.flexShrink = '4'; b.marginTop = b.marginBottom = '1px'; b.marginLeft = b.marginRight = 'auto'; return [b.flex, b.margin, b.padding].join('|'); })()"), "2 4 0%|1px auto|");
+    assert_eq!(p.eval("(() => { b.cssText = ''; b.flexFlow = 'wrap column'; b.flexDirection = 'row'; return b.cssText; })()"), "flex-wrap: wrap; flex-direction: row;");
+    assert_eq!(p.eval("b.flexFlow"), "wrap");
+    assert_eq!(p.eval("(() => { b.cssText = 'margin-top: 1px !important; margin: 2px; padding: 1px 2px; padding: 3px'; return [b.marginTop, b.marginLeft, b.paddingLeft, b.getPropertyPriority('margin-top'), b.removeProperty('padding-top'), b.length].join('|'); })()"), "1px|2px|3px|important|3px|7");
+    assert_eq!(p.eval("(() => { b.cssText = 'grid-area: a / 2'; b.gridRow = '3'; return [b.gridRowStart, b.gridColumnStart, b.gridColumnEnd, b.gridArea].join('|'); })()"), "3|2|auto|3 / 2");
+    assert_eq!(p.eval("(() => { b.cssText = 'margin: 1px !important'; b.setProperty('margin-left', '2px'); return [b.marginLeft, b.marginRight, b.getPropertyPriority('margin-right'), b.getPropertyPriority('margin-left')].join('|'); })()"), "2px|1px|important|");
+    // What comes out of the styles: the shortest way of saying a line, and rows that are a share of a height not set.
+    assert_eq!(p.eval("(() => { b.cssText = 'grid-row: span a / span 2 b; grid-auto-flow: row dense; flex: calc(-1) 1 calc(1px - 1em)'; var c = getComputedStyle(document.getElementById('b')); return [c.gridRow, c.gridAutoFlow, c.flex].join('|'); })()"), "span a / span 2 b|dense|0 1 0px");
+    assert_eq!(p.eval("(() => { var g = getComputedStyle(document.getElementById('g')); return [g.gridTemplateRows, g.gridTemplate, g.height].join('|'); })()"), "40px 20px|40px 20px / 300px|40px");
+}
+
+#[test]
 fn form_controls_look_and_work_as_expected() {
     let mut p = Hands::on("<!DOCTYPE html><style>body{margin:0}*{vertical-align:top}#i{display:block;height:60px;border:0;padding:0}.c{appearance:none;width:20px;height:20px;margin:0}.c::before{content:'';display:block;width:7px;height:7px}</style>\
         <input id=i value=abc><input type=range id=r><input type=color id=c value='#ff8800'><input type=checkbox class=c id=k><select id=s><option>One</select><input type=button id=b><pre id=log></pre>\

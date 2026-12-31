@@ -617,6 +617,15 @@ impl Lay<'_> {
             rows.size(&asks, Room::Px(m), stretch);
             tall = Some(m);
         }
+        // Grid 1, 7.2.1: a row that is a share of a height not yet known counts as "auto" while
+        // the height is found, and is then that share of it.
+        let shares = |t: &Track<Size>| [&t.min, &t.max].iter().any(|b| matches!(b, Bound::Len(Size::Pct(_) | Size::Calc(..)) | Bound::Fit(Size::Pct(_) | Size::Calc(..))));
+        let mut found = None;
+        if tall.is_none() && (st.grid_rows.tracks.iter().any(shares) || st.grid_rows.repeat.as_ref().is_some_and(|r| r.tracks.iter().any(shares)) || st.grid_auto[1].iter().any(shares)) {
+            let total = rows.total();
+            rows.size(&asks, Room::Px(total), stretch);
+            (tall, found) = (Some(total), Some(total));
+        }
         let ys = rows.starts(tall, st.align_content);
         let mut first_baseline = None;
         // Items on a shared baseline: row, item, and how far below the row's top it is.
@@ -686,6 +695,6 @@ impl Lay<'_> {
         b.children = children;
         let shown = |a: &Axis| a.sizes.iter().zip(&a.gone).filter(|(_, gone)| !**gone).map(|(s, _)| *s).collect();
         b.tracks = Some(Box::new([shown(&cols), shown(&rows)]));
-        rows.total()
+        found.unwrap_or_else(|| rows.total())
     }
 }

@@ -1393,7 +1393,16 @@ fn longhand(name: &str) -> Option<Prop> {
 /// (leaving `out` untouched) if the declaration is invalid or unsupported.
 pub fn parse_declaration(name: &str, toks: &[Tok], out: &mut Vec<(Prop, Val)>) -> bool {
     let simplified = crate::cssx::simplify(toks);
-    let toks = simplified.as_deref().unwrap_or(toks);
+    if parse_plain(name, simplified.as_deref().unwrap_or(toks), out) {
+        return true;
+    }
+    // Values 4, 10.12: what a math function comes to is never out of range when it is read, but is
+    // brought to the nearest value the property takes.
+    simplified.is_some() && crate::cssx::simplify_clamped(toks).is_some_and(|clamped| parse_plain(name, &clamped, out))
+}
+
+/// A declaration whose math functions have been worked out as far as they can be.
+fn parse_plain(name: &str, toks: &[Tok], out: &mut Vec<(Prop, Val)>) -> bool {
     let v: Vec<&Tok> = toks.iter().filter(|t| !matches!(t, Tok::Ws)).collect();
     if v.is_empty() {
         return false;
@@ -1618,10 +1627,13 @@ fn parse_value(name: &str, v: &[&Tok], raw: &[Tok], out: &mut Vec<(Prop, Val)>) 
                 _ => {
                     for t in v {
                         match t {
+                            Tok::Num(n, _) if *n < 0.0 => return false,
                             Tok::Num(n, _) if grow.is_none() => grow = Some(*n),
                             Tok::Num(n, _) if shrink.is_none() => shrink = Some(*n),
                             // A unitless zero after the numbers is the basis.
                             Tok::Num(n, _) if *n == 0.0 && basis.is_none() => basis = Some(Len::Px(0.0)),
+                            // Sizing 3, 5.1 and Flexbox 1, 7.2.1: the content decides, as "auto" does where no width is set.
+                            Tok::Ident(k) if basis.is_none() && matches!(k.to_ascii_lowercase().as_str(), "content" | "max-content" | "min-content" | "fit-content") => basis = Some(Len::Auto),
                             other => match size(other) {
                                 Some(l) if basis.is_none() => basis = Some(l),
                                 _ => return false,

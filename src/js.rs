@@ -2209,6 +2209,14 @@ fn natives() -> Vec<(&'static str, NativeFn)> {
     }));
     // __cssSupports(condition) -> whether an @supports condition holds
     v.push(("__cssSupports", |ctx, _, a| Ok(Value::from(crate::cssx::supports(&css::tokenize(&str_arg(a, 0, ctx)?))))));
+    // __cssExpand(property, value) -> [longhand, text, ...] for a shorthand that can be taken apart, else null
+    v.push(("__cssExpand", |ctx, _, a| {
+        let (name, value) = (str_arg(a, 0, ctx)?, str_arg(a, 1, ctx)?);
+        Ok(match crate::cssx::expand_shorthand(&name, &css::tokenize(&value)) {
+            Some(parts) => texts(&parts.into_iter().flat_map(|(n, v)| [n.to_string(), v]).collect::<Vec<_>>(), ctx),
+            None => NULL,
+        })
+    }));
     // __random(n) -> n random bytes as a byte string
     v.push(("__random", |ctx, _, a| {
         let n = or_zero(a, 0, ctx)?.clamp(0.0, 65536.0) as usize;

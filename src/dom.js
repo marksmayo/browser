@@ -4,7 +4,7 @@
   const native = new Set(Object.getOwnPropertyNames(g));
   const N = {};
   for (const k of ['type', 'name', 'parent', 'children', 'data', 'setData', 'text', 'getAttr', 'setAttr', 'removeAttr', 'attrNames',
-    'intact', 'formValue', 'states', 'create', 'insert', 'remove', 'clone', 'parse', 'serialize', 'query', 'matches', 'log', 'now', 'env', 'resolve', 'fetch', 'computed', 'loadDoc', 'checked', 'setChecked', 'doctype', 'ns', 'parseDoc', 'setSheet', 'navigate', 'keep', 'scrollTo', 'extGet', 'extSet', 'value', 'setValue', 'resetValue', 'validity', 'custom', 'setCustom', 'rect', 'urlParse', 'random', 'digest', 'storeGet', 'storeSet', 'setUrl', 'historyGo', 'media', 'cssSupports', 'activation', 'submit', 'focus', 'selection', 'setSelection', 'selected', 'select', 'animate', 'send', 'arrived', 'busy', 'csp', 'cspTake', 'image', 'settleImages', 'module', 'socket', 'listen', 'say', 'cookies', 'setCookie', 'cv', 'cvs', 'cvDraw', 'cvPattern', 'cvRead', 'cvWrite', 'cvEncode', 'cvDecode', 'world', 'runIn', 'dropDoc', 'importMap', 'attachShadow', 'shadow', 'host', 'up', 'top', 'tpl', 'assigned', 'slotOf', 'allUnder', 'adopt', 'shadowed', 'textRects', 'utf8', 'fromUtf8', 'bytes', 'byteString', 'base64', 'unbase64', 'holds', 'pack', 'worker', 'tellWorker', 'endWorker', 'workerPost', 'workerError', 'workerClose', 'portPair', 'portHere', 'portLeaves', 'portSay', 'blobPut', 'blobGet', 'blobDrop', 'jobs', 'rest', 'dbOrigin', 'dbLock', 'dbClose', 'dbVersion', 'dbOthers', 'dbConnect', 'dbDestroy', 'dbList', 'dbSchema', 'dbBegin', 'dbReady', 'dbEnd', 'dbChange', 'dbNext', 'dbBump', 'dbPut', 'dbEntry', 'dbDelete', 'dbCount', 'dbWalk']) {
+    'intact', 'formValue', 'states', 'create', 'insert', 'remove', 'clone', 'parse', 'serialize', 'query', 'matches', 'log', 'now', 'env', 'resolve', 'fetch', 'computed', 'loadDoc', 'checked', 'setChecked', 'doctype', 'ns', 'parseDoc', 'setSheet', 'navigate', 'keep', 'scrollTo', 'extGet', 'extSet', 'value', 'setValue', 'resetValue', 'validity', 'custom', 'setCustom', 'rect', 'urlParse', 'random', 'digest', 'storeGet', 'storeSet', 'setUrl', 'historyGo', 'media', 'cssSupports', 'cssExpand', 'activation', 'submit', 'focus', 'selection', 'setSelection', 'selected', 'select', 'animate', 'send', 'arrived', 'busy', 'csp', 'cspTake', 'image', 'settleImages', 'module', 'socket', 'listen', 'say', 'cookies', 'setCookie', 'cv', 'cvs', 'cvDraw', 'cvPattern', 'cvRead', 'cvWrite', 'cvEncode', 'cvDecode', 'world', 'runIn', 'dropDoc', 'importMap', 'attachShadow', 'shadow', 'host', 'up', 'top', 'tpl', 'assigned', 'slotOf', 'allUnder', 'adopt', 'shadowed', 'textRects', 'utf8', 'fromUtf8', 'bytes', 'byteString', 'base64', 'unbase64', 'holds', 'pack', 'worker', 'tellWorker', 'endWorker', 'workerPost', 'workerError', 'workerClose', 'portPair', 'portHere', 'portLeaves', 'portSay', 'blobPut', 'blobGet', 'blobDrop', 'jobs', 'rest', 'dbOrigin', 'dbLock', 'dbClose', 'dbVersion', 'dbOthers', 'dbConnect', 'dbDestroy', 'dbList', 'dbSchema', 'dbBegin', 'dbReady', 'dbEnd', 'dbChange', 'dbNext', 'dbBump', 'dbPut', 'dbEntry', 'dbDelete', 'dbCount', 'dbWalk']) {
     N[k] = g['__' + k];
     try { delete g['__' + k]; } catch (e) { /* stays as a harmless global */ }
   }
@@ -945,19 +945,39 @@
   const NAME_RE = /^[A-Za-z_:\u0080-\uffff][\w.:\u0080-\uffff-]*$/;
   const camel = (s) => s.replace(/-([a-z])/g, (m, c) => c.toUpperCase());
   const kebab = (s) => (s === 'cssFloat' ? 'float' : s.replace(/[A-Z]/g, (c) => '-' + c.toLowerCase()));
+  // The declarations of a block as [property, value, priority], in the order written.
   function parseStyle(text) {
     const out = [];
-    for (const part of String(text || '').split(';')) {
-      const i = part.indexOf(':');
-      if (i < 0) continue;
-      const k = lower(part.slice(0, i).trim());
-      let v = part.slice(i + 1).trim(), pri = '';
+    text = String(text || '');
+    const declare = (k, v) => {
+      k = k.trim(); v = v.trim();
+      if (!k.startsWith('--')) k = lower(k);
+      let pri = '';
       if (/!\s*important$/i.test(v)) { v = v.replace(/\s*!\s*important$/i, ''); pri = 'important'; }
-      if (!k || !v) continue;
-      const at = out.findIndex((d) => d[0] === k);
-      if (at >= 0) out.splice(at, 1);
-      out.push([k, v, pri]);
+      if (k && v) out.push([k, v, pri]);
+    };
+    if (!/["'\\]|\/\*|[(\[{][^)\]}]*[;:]/.test(text)) {
+      for (const part of text.split(';')) { const i = part.indexOf(':'); if (i >= 0) declare(part.slice(0, i), part.slice(i + 1)); }
+      return out;
     }
+    // Strings, brackets and comments may hold ";" and ":" of their own. Comments around a name
+    // or a value are no part of it; those inside a value stay.
+    const n = text.length;
+    let start = 0, colon = -1, from = -1, to = -1, depth = 0;
+    const end = () => { if (colon >= 0 && from >= 0) declare(text.slice(start, colon).replace(/\/\*[^]*?\*\//g, ''), text.slice(from, to)); colon = from = to = -1; };
+    for (let i = 0; i < n; i++) {
+      const c = text[i], first = i;
+      if (c === '/' && text[i + 1] === '*') { const e = text.indexOf('*/', i + 2); i = e < 0 ? n : e + 1; continue; }
+      if (c === ' ' || c === '\t' || c === '\n' || c === '\r' || c === '\f') continue;
+      if (c === '"' || c === "'") { for (i++; i < n && text[i] !== c; i++) if (text[i] === '\\') i++; }
+      else if (c === '\\') i++;
+      else if (c === '(' || c === '[' || c === '{') depth++;
+      else if (c === ')' || c === ']' || c === '}') depth = Math.max(0, depth - 1);
+      else if (c === ';' && depth === 0) { end(); start = i + 1; continue; }
+      else if (c === ':' && depth === 0 && colon < 0) { colon = i; continue; }
+      if (colon >= 0) { if (from < 0) from = first; to = Math.min(i, n - 1) + 1; }
+    }
+    end();
     return out;
   }
   // Only what the engine understands counts: other properties are not there, and other values are ignored.
@@ -982,37 +1002,116 @@
     return r;
   }
   const styleOf = (el) => declarations(() => N.getAttr(el[ID], 'style') || '', (text) => { N.setAttr(el[ID], 'style', text); ver++; });
+  // The longhands of a shorthand that can be taken apart, and what a value of it gives each of them.
+  const partsOf = new Map();
+  let expanded = new Map();
+  function longhandsOf(k) {
+    let r = partsOf.get(k);
+    if (r === undefined) { const l = k.startsWith('--') ? null : N.cssExpand(k, 'inherit'); r = l ? l.filter((x, i) => i % 2 === 0) : null; partsOf.set(k, r); }
+    return r;
+  }
+  // A value with var() in it is not known until it is used: its longhands have nothing to show.
+  function expand(k, v) {
+    if (/\b(var|env)\(/i.test(v)) return null;
+    const key = k + ':' + v;
+    let r = expanded.get(key);
+    if (r === undefined) {
+      if (expanded.size > 2000) expanded = new Map();
+      const l = N.cssExpand(k, v);
+      r = l ? new Map(l.filter((x, i) => i % 2 === 0).map((x, i) => [x, l[2 * i + 1]])) : null;
+      expanded.set(key, r);
+    }
+    return r;
+  }
+  // Take out of a block all that says anything of the properties `k` covers: a shorthand that
+  // covers more comes apart, and its other longhands stay. False if what is there is important and `pri` is not.
+  function clear(d, k, pri) {
+    const mine = longhandsOf(k) || [k];
+    const hits = (e) => e[0] === k || mine.includes(e[0]) || (longhandsOf(e[0]) || []).some((x) => mine.includes(x));
+    if (!pri && d.some((e) => e[2] && hits(e))) return false;
+    for (let i = d.length - 1; i >= 0; i--) {
+      const e = d[i];
+      if (!hits(e)) continue;
+      const theirs = e[0] === k ? null : longhandsOf(e[0]);
+      const rest = theirs ? theirs.filter((x) => !mine.includes(x)) : [];
+      const values = rest.length ? expand(e[0], e[1]) : null;
+      d.splice(i, 1, ...rest.map((x) => [x, values ? values.get(x) : '', e[2]]));
+    }
+    return true;
+  }
+  // CSSOM, 6.6.1: a later declaration takes the place of what earlier ones said of the same properties.
+  function settle(list) {
+    const d = [];
+    for (const e of list) {
+      if (clear(d, e[0], e[2])) { d.push(e); continue; }
+      // Held off by something important: a shorthand still sets the longhands that are free.
+      const parts = longhandsOf(e[0]), values = parts && expand(e[0], e[1]);
+      if (values) for (const k of parts) if (clear(d, k, e[2])) d.push([k, values.get(k), e[2]]);
+    }
+    return d;
+  }
+  // What a block says of one property: its own declaration, or its share of a shorthand's.
+  function lookUp(d, k) {
+    for (let i = d.length - 1; i >= 0; i--) {
+      const e = d[i];
+      if (e[0] === k) return e;
+      const theirs = longhandsOf(e[0]);
+      if (theirs && theirs.includes(k)) { const values = expand(e[0], e[1]); return [k, values ? values.get(k) : '', e[2]]; }
+    }
+    // A shorthand that was not written is told from its longhands, when all are there and agree on their weight.
+    const parts = longhandsOf(k);
+    if (!parts) return null;
+    const each = parts.map((x) => lookUp(d, x));
+    if (!each.every((e) => e && e[2] === each[0][2])) return null;
+    const v = together(k, each.map((e) => e[1]));
+    return v ? [k, v, each[0][2]] : null;
+  }
+  // The shortest value of a shorthand that gives its longhands these values (CSSOM, 6.7.2), or '' if none does.
+  function together(k, v) {
+    if (v.includes('')) return '';
+    if (v.some((x) => /^(inherit|initial|unset|revert|revert-layer)$/.test(x))) return v.every((x) => x === v[0]) ? v[0] : '';
+    if (k === 'flex') return v.join(' ');
+    if (k === 'flex-flow') return v[1] === 'nowrap' ? v[0] : v[0] === 'row' ? v[1] : v.join(' ');
+    if (k === 'gap') return v[0] === v[1] ? v[0] : v.join(' ');
+    if (k.startsWith('grid-')) { let n = v.length; while (n > 1 && v[n - 1] === 'auto') n--; return v.slice(0, n).join(' / '); }
+    const [t, r, b, l] = v;
+    return l !== r ? v.join(' ') : b !== t ? [t, r, b].join(' ') : r !== t ? t + ' ' + r : t;
+  }
+  const propName = (k) => { k = String(k); return k.startsWith('--') ? k : lower(k); };
   // A CSSStyleDeclaration over a block of declarations kept as text.
   function declarations(getText, setText) {
-    const read = () => parseStyle(getText()).filter((d) => good(d[0], d[1]));
-    const write = (d) => setText(d.map((p) => p[0] + ': ' + p[1] + (p[2] ? ' !important' : '')).join('; ') + (d.length ? ';' : ''));
+    const read = () => settle(parseStyle(getText()).filter((d) => good(d[0], d[1])));
+    const text = (d) => d.map((p) => p[0] + ': ' + p[1] + (p[2] ? ' !important' : '')).join('; ') + (d.length ? ';' : '');
+    const write = (d) => setText(text(d.filter((p) => p[1] !== '')));
+    const names = (d) => d.flatMap((p) => longhandsOf(p[0]) || [p[0]]);
     const api = {
-      getPropertyValue(k) { const p = read().find((d) => d[0] === lower(k)); return p ? p[1] : ''; },
-      getPropertyPriority(k) { const p = read().find((d) => d[0] === lower(k)); return p ? p[2] : ''; },
+      getPropertyValue(k) { const p = lookUp(read(), propName(k)); return p ? p[1] : ''; },
+      getPropertyPriority(k) { const p = lookUp(read(), propName(k)); return p ? p[2] : ''; },
       setProperty(k, v, pri) {
-        k = lower(k);
+        k = propName(k);
         v = v === null || v === undefined ? '' : String(v).trim();
         if (v !== '' && !good(k, v)) return;
-        const d = read().filter((p) => p[0] !== k);
+        const d = read();
+        clear(d, k, 'important');
         if (v !== '') d.push([k, v, pri ? 'important' : '']);
         write(d);
       },
-      removeProperty(k) { k = lower(k); const d = read(); const p = d.find((x) => x[0] === k); write(d.filter((x) => x[0] !== k)); return p ? p[1] : ''; },
-      item(i) { const d = read(); return i < d.length ? d[i][0] : ''; },
+      removeProperty(k) { k = propName(k); const d = read(); const p = lookUp(d, k); clear(d, k, 'important'); write(d); return p ? p[1] : ''; },
+      item(i) { const l = names(read()); return i < l.length ? l[i] : ''; },
     };
     return new Proxy(api, {
       get(t, k) {
         if (typeof k !== 'string') return undefined;
         if (k in t) return t[k];
-        if (k === 'cssText') return getText();
-        if (k === 'length') return read().length;
+        if (k === 'cssText') return text(read());
+        if (k === 'length') return names(read()).length;
         const i = index(k);
         if (i >= 0) return t.item(i);
         const name = kebab(k);
         return known(name) ? t.getPropertyValue(name) : undefined;
       },
       set(t, k, v) {
-        if (k === 'cssText') write(parseStyle(v).filter((d) => good(d[0], d[1])));
+        if (k === 'cssText') write(settle(parseStyle(v).filter((d) => good(d[0], d[1]))));
         else if (typeof k === 'string' && known(kebab(k))) t.setProperty(kebab(k), v);
         else t[k] = v;
         return true;

@@ -145,7 +145,18 @@ fn filters(list: &[Filter<f32>], text: Color) -> String {
 
 fn tracks(t: &Template<Size>, used: Option<&[f32]>) -> String {
     if let Some(sizes) = used.filter(|s| !s.is_empty()) {
-        return sizes.iter().map(|v| px(*v)).collect::<Vec<_>>().join(" ");
+        // Grid 1, 7.2.6: the tracks as they came out, with the names of the lines between them.
+        let named = |i: usize| {
+            let here: Vec<&str> = t.names.iter().filter(|(_, at)| *at == i).map(|(n, _)| &**n).collect();
+            (!here.is_empty() && t.repeat.is_none()).then(|| format!("[{}]", here.join(" ")))
+        };
+        let mut out: Vec<String> = Vec::new();
+        for (i, v) in sizes.iter().enumerate() {
+            out.extend(named(i));
+            out.push(px(*v));
+        }
+        out.extend(named(sizes.len()));
+        return out.join(" ");
     }
     if t.tracks.is_empty() && t.repeat.is_none() {
         return "none".to_string();
@@ -177,6 +188,8 @@ fn line(l: &GridLine) -> String {
         GridLine::Line(n) => n.to_string(),
         GridLine::Span(n) => format!("span {n}"),
         GridLine::Named(name, n) => format!("{n} {name}"),
+        // The shortest way of saying it: a span of one is not written.
+        GridLine::Until(name, 1) => format!("span {name}"),
         GridLine::Until(name, n) => format!("span {n} {name}"),
         GridLine::Area(name) => name.to_string(),
     }
@@ -282,6 +295,22 @@ pub fn value(st: &Style, prop: &str, used: &mut dyn FnMut() -> Option<Used>) -> 
         }
         "grid-column" | "grid-row" => return Some(lines(&["start", "end"].map(|k| part(&format!("{prop}-{k}"))))),
         "grid-area" => return Some(lines(&["grid-row-start", "grid-column-start", "grid-row-end", "grid-column-end"].map(&mut part))),
+        // Grid 1, 7.4: the rows, each after the areas it holds where areas are named, then the columns.
+        "grid-template" => {
+            let (rows, columns) = (part("grid-template-rows"), part("grid-template-columns"));
+            let sizes: Vec<&str> = rows.split(' ').collect();
+            let after = |s: String| if columns == "none" { s } else { format!("{s} / {columns}") };
+            return Some(match &st.grid_areas {
+                Some(_) if rows == "none" => after(part("grid-template-areas")),
+                Some(a) if sizes.len() == a.rows && !rows.contains(['[', '(']) => {
+                    let areas = part("grid-template-areas");
+                    let strings: Vec<&str> = areas.split("\" \"").collect();
+                    after(strings.iter().zip(&sizes).enumerate().map(|(i, (s, size))| format!("{}{s}{} {size}", if i == 0 { "" } else { "\"" }, if i + 1 == strings.len() { "" } else { "\"" })).collect::<Vec<_>>().join(" "))
+                }
+                _ if rows == "none" && columns == "none" => "none".to_string(),
+                _ => format!("{rows} / {columns}"),
+            });
+        }
         "list-style" => return Some(["list-style-position", "list-style-image", "list-style-type"].map(&mut part).join(" ")),
         "font" => return Some(format!("{} {} {} / {} {}", part("font-style"), part("font-weight"), part("font-size"), part("line-height"), part("font-family")).replacen("normal ", "", 1).replacen("400 ", "", 1).replace(" / normal", "")),
         "background" => return Some(format!("{} {} {} {} / {}", part("background-color"), part("background-image"), part("background-repeat"), part("background-position"), part("background-size"))),
@@ -401,7 +430,14 @@ fn plain(st: &Style, prop: &str) -> Option<String> {
         "grid-template-rows" => tracks(&st.grid_rows, None),
         "grid-auto-columns" => st.grid_auto[0].iter().map(track).collect::<Vec<_>>().join(" "),
         "grid-auto-rows" => st.grid_auto[1].iter().map(track).collect::<Vec<_>>().join(" "),
-        "grid-auto-flow" => format!("{}{}", if st.grid_flow.0 { "column" } else { "row" }, if st.grid_flow.1 { " dense" } else { "" }),
+        // Grid 1, 8.5: "row" goes without saying beside "dense".
+        "grid-auto-flow" => match st.grid_flow {
+            (false, false) => "row",
+            (false, true) => "dense",
+            (true, false) => "column",
+            (true, true) => "column dense",
+        }
+        .to_string(),
         "grid-column-start" => line(&st.grid_place[0]),
         "grid-column-end" => line(&st.grid_place[1]),
         "grid-row-start" => line(&st.grid_place[2]),

@@ -834,7 +834,11 @@ fn apply(st: &mut Style, parent: &Style, prop: Prop, val: &Val, cx: &Ctx) {
         (P::JustifySelf, Val::Align(a)) => st.justify_self = *a,
         (P::FlexGrow, Val::Num(n)) => st.flex_grow = *n,
         (P::FlexShrink, Val::Num(n)) => st.flex_shrink = *n,
-        (P::FlexBasis, Val::Len(l)) => st.flex_basis = size(l),
+        // A sum that comes to less than nothing is nothing (Values 4, 10.12).
+        (P::FlexBasis, Val::Len(l)) => st.flex_basis = match size(l) {
+            Size::Px(v) if v < 0.0 => Size::Px(0.0),
+            other => other,
+        },
         (P::Order, Val::Int(i)) => st.order = i.unwrap_or(0),
         (P::RowGap, Val::Len(l)) => st.gap.0 = size(l),
         (P::ColumnGap, Val::Len(l)) => st.gap.1 = size(l),
