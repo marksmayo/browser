@@ -110,6 +110,8 @@ pub struct Dom {
     pub shadows: crate::shadow::Shadows,
     /// The documents in frames, each with the element that shows it.
     pub frames: HashMap<NodeId, NodeId>,
+    /// Those of them that an `<object>` shows in place of what is written inside it.
+    pub held: crate::map::HashSet<NodeId>,
     /// The addresses of those documents, where they have one of their own.
     pub addresses: HashMap<NodeId, url::Url>,
     /// What was found by id or name since the last change, and the count of changes it was found at.
@@ -122,7 +124,7 @@ impl Dom {
     pub const ROOT: NodeId = 0;
 
     pub fn new() -> Dom {
-        Dom { nodes: vec![Node { parent: None, children: Vec::new(), data: NodeData::Document }], quirks: false, sheets: HashMap::default(), values: HashMap::default(), custom_errors: HashMap::default(), internals: HashMap::default(), states: HashMap::default(), ui: Ui::default(), animations: HashMap::default(), scripts: HashMap::default(), shadows: Default::default(), frames: HashMap::default(), addresses: HashMap::default(), found: Default::default(), place: Default::default() }
+        Dom { nodes: vec![Node { parent: None, children: Vec::new(), data: NodeData::Document }], quirks: false, sheets: HashMap::default(), values: HashMap::default(), custom_errors: HashMap::default(), internals: HashMap::default(), states: HashMap::default(), ui: Ui::default(), animations: HashMap::default(), scripts: HashMap::default(), shadows: Default::default(), frames: HashMap::default(), held: Default::default(), addresses: HashMap::default(), found: Default::default(), place: Default::default() }
     }
     /// The first element under `root`, in tree order, whose id is `key`; with `named`, or which the
     /// window names by its `name` (HTML, 7.2.2.3: frames, forms, images, embeds and objects).

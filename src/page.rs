@@ -1041,6 +1041,13 @@ fn run_scripts(dom: &mut Dom, url: &Url, net: &mut Net, fonts: &mut Fonts, vw: f
         if e.tag == "iframe" && (e.attr("srcdoc").is_some() || e.attr("src").and_then(|s| base.join(s.trim()).ok()).is_some_and(|u| u.scheme() != "about")) {
             handlers = true;
         }
+        // So are those in objects, which mostly hold pictures: these need no engine.
+        if e.tag == "object" && e.attr("data").and_then(|s| base.join(s.trim()).ok()).is_some_and(|u| {
+            let name = u.path().to_ascii_lowercase();
+            u.scheme() != "about" && ![".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg", ".bmp", ".ico", ".avif"].iter().any(|x| name.ends_with(x))
+        }) {
+            handlers = true;
+        }
         if e.tag != "script" {
             continue;
         }

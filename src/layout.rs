@@ -1121,6 +1121,7 @@ impl<'a> Builder<'a> {
                     "object" if self.images.contains_key(&node) => {
                         LBox::new(st, Some(node), Kind::Replaced(Replaced::Image(self.images.get(&node).cloned())))
                     }
+                    "object" if dom.frames.iter().any(|(d, &el)| el == node && dom.held.contains(d)) => LBox::new(st, Some(node), Kind::Replaced(Replaced::Empty)),
                     "svg" => {
                         // Drawn at the size the style gives it, else at its own.
                         let (nw, nh) = crate::svg::natural_size(e);

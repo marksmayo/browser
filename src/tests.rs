@@ -1689,6 +1689,34 @@ fn first_letters_and_first_lines_have_styles() {
 }
 
 #[test]
+fn an_object_shows_its_document_or_else_what_is_inside_it() {
+    // HTML, 4.8.7: what is inside is shown only where the address gives nothing that can be shown.
+    fn answer(_: &str, path: &str) -> String {
+        match path {
+            "/" => reply("200 OK", "Content-Type: text/html\r\n", "<!DOCTYPE html><style>body { margin: 0 } object { display: block; width: 100px; height: 50px } p { margin: 0; height: 50px; background: #f00 }</style>\
+                          <object data=/doc><p>x</p></object><object data=/none><p>x</p></object><a id=b href=/doc>b</a><a id=c href=/other>c</a>"),
+            "/doc" => reply("200 OK", "Content-Type: text/html\r\n", "<!DOCTYPE html><body style='background:#0f0'>"),
+            _ => reply("404 Not Found", "Content-Type: text/html\r\n", "<!DOCTYPE html><body style='background:#00f'>"),
+        }
+    }
+    let at = talk(answer);
+    let (mut net, mut fonts) = (Net::default(), Fonts::new());
+    let mut page = Page::load(&at, &mut net, &mut fonts, 400.0, 300.0);
+    page.layout(&mut net, &mut fonts, 400.0, 300.0);
+    let mut c = crate::paint::Canvas::new(400, 300);
+    page.paint(&mut c, &mut fonts, 0.0, 0.0);
+    let px = |x: usize, y: usize| c.px[y * 400 + x] & 0xFF_FFFF;
+    assert_eq!((px(80, 25), px(80, 75)), (0x00FF00, 0xFF0000));
+    // What a frame showed has been gone to.
+    let page = Page::load(&at, &mut net, &mut fonts, 400.0, 300.0);
+    let colour = |id: &str| {
+        let n = page.dom.by_name(Dom::ROOT, id, false).unwrap();
+        page.styles.as_ref().unwrap().styles[n].as_ref().unwrap().color
+    };
+    assert_eq!((colour("b"), colour("c")), (Color::rgb(0x55, 0x1A, 0x8B), Color::rgb(0, 0, 0xEE)));
+}
+
+#[test]
 fn links_gone_to_are_visited() {
     fn answer(_: &str, path: &str) -> String {
         match path {
