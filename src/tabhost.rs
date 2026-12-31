@@ -286,6 +286,8 @@ impl<W: Fn()> Host<W> {
 fn run(cmds: Receiver<Cmd>, notes: Sender<Note>, wake: impl Fn(), own: Sender<Cmd>) {
     crate::apart::set_waker(move || drop(own.send(Cmd::Wake)));
     let mut host = Host { notes, wake, net: Net::default(), fonts: Fonts::new(), page: None, view: (0.0, 1024.0, 768.0), visible: true, stale: false, post: None };
+    // In a window text shows before its fonts have come.
+    host.fonts.patient = false;
     // How long until the page's next timer is due.
     let mut wait: Option<Duration> = None;
     loop {
@@ -426,7 +428,9 @@ fn run(cmds: Receiver<Cmd>, notes: Sender<Note>, wake: impl Fn(), own: Sender<Cm
         // Timers that have come due, and news of scrolling and resizing.
         wait = None;
         let (scroll, vw, vh) = host.view;
-        if let Some(page) = host.page.as_mut().filter(|p| p.is_live()) {
+        // A page without scripts is waited on as well while fonts of it are on their way.
+        let fonts = host.fonts.next_change().is_some();
+        if let Some(page) = host.page.as_mut().filter(|p| p.is_live() || fonts) {
             let (dirty, next) = page.pump(&mut host.net, &mut host.fonts, scroll, vw, vh);
             host.stale |= dirty | std::mem::take(&mut page.repaint);
             let floor = Duration::from_millis(if host.visible { 1 } else { 1000 });

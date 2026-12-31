@@ -4,7 +4,7 @@
 //! The marks of scripts that stack them (`mark`, `mkmk`, `curs`) are not placed here, and glyphs
 //! stay in the order they are written.
 
-use ttf_parser::gpos::{PairAdjustment, PositioningSubtable, SingleAdjustment, ValueRecord};
+use ttf_parser::gpos::{Anchor, PairAdjustment, PositioningSubtable, SingleAdjustment, ValueRecord};
 use ttf_parser::gsub::{SingleSubstitution, SubstitutionSubtable};
 use ttf_parser::morx::SubtableKind;
 use ttf_parser::opentype_layout::{ChainedContextLookup, ContextLookup, LayoutTable, Lookup, SequenceLookupRecord};
@@ -31,6 +31,8 @@ pub struct Plan {
     pub kern: bool,
     /// Apple's table, in a font without GSUB.
     pub morx: bool,
+    /// Do marks stand where the glyphs before them have a place for them? That is asked for emoji only.
+    pub marks: bool,
 }
 
 /// A run that has grown this long is left as it is: no font does that to a word.
@@ -42,7 +44,7 @@ const DEPTH: usize = 6;
 /// where one is named twice, the last counts.
 pub fn plan(face: &Face, scripts: &[&[u8; 4]], wanted: &[([u8; 4], u32)], kerning: bool) -> Plan {
     let tables = face.tables();
-    let of = |table: &LayoutTable, out: &mut Vec<(u16, u32)>| -> bool {
+    let of = |table: &LayoutTable, out: &mut Vec<(u16, u32)>, sub: bool| -> bool {
         let system = scripts.iter().find_map(|s| table.scripts.find(Tag::from_bytes(s))).or_else(|| [b"DFLT", b"latn"].iter().find_map(|s| table.scripts.find(Tag::from_bytes(s))));
         let Some(system) = system.and_then(|s| s.default_language.or_else(|| s.languages.get(0))) else { return false };
         let mut kerned = false;
@@ -53,7 +55,8 @@ pub fn plan(face: &Face, scripts: &[&[u8; 4]], wanted: &[([u8; 4], u32)], kernin
             let value = match wanted.iter().rev().find(|w| w.0 == tag) {
                 Some(w) => w.1,
                 None if system.required_feature == Some(i) => 1,
-                None => (&tag == b"kern" && kerning) as u32,
+                // Marks may have other shapes in some places, which goes with having them at all.
+                None => (&tag == b"kern" && kerning || sub && matches!(&tag, b"mark" | b"mkmk")) as u32,
             };
             if value > 0 {
                 out.extend(f.lookup_indices.into_iter().map(|l| (l, value)));
@@ -65,19 +68,20 @@ pub fn plan(face: &Face, scripts: &[&[u8; 4]], wanted: &[([u8; 4], u32)], kernin
     };
     let mut plan = Plan::default();
     match &tables.gsub {
-        Some(t) => _ = of(t, &mut plan.sub),
+        Some(t) => _ = of(t, &mut plan.sub, true),
         None => plan.morx = tables.morx.is_some(),
     }
-    let kerned = tables.gpos.as_ref().is_some_and(|t| of(t, &mut plan.pos));
+    let kerned = tables.gpos.as_ref().is_some_and(|t| of(t, &mut plan.pos, false));
     let kerning = wanted.iter().rev().find(|w| &w.0 == b"kern").map_or(kerning, |w| w.1 > 0);
     plan.kern = kerning && !kerned && tables.kern.is_some();
+    plan.marks = wanted.iter().any(|w| &w.0 == b"mark" && w.1 > 0);
     plan
 }
 
 /// Has a font each of these features, for one of these scripts?
 pub fn has(face: &Face, scripts: &[&[u8; 4]], tags: &[&[u8; 4]]) -> bool {
     let Some(t) = &face.tables().gsub else { return false };
-    let system = scripts.iter().find_map(|s| t.scripts.find(Tag::from_bytes(s))).or_else(|| t.scripts.find(Tag::from_bytes(b"DFLT")));
+    let system = scripts.iter().find_map(|s| t.scripts.find(Tag::from_bytes(s))).or_else(|| [b"DFLT", b"latn"].iter().find_map(|s| t.scripts.find(Tag::from_bytes(s))));
     let Some(system) = system.and_then(|s| s.default_language.or_else(|| s.languages.get(0))) else { return false };
     tags.iter().all(|tag| system.feature_indices.into_iter().filter_map(|i| t.features.get(i)).any(|f| &&f.tag.to_bytes() == tag))
 }
@@ -125,7 +129,7 @@ impl Plan {
     pub fn run(&self, face: &Face, items: &mut Vec<Item>) {
         let tables = face.tables();
         // Enough for any word, and an end to a font that is made to have none.
-        let mut work = Work { face, budget: 2_000 + items.len() as u32 * 20_000 };
+        let mut work = Work { face, budget: 2_000 + items.len() as u32 * 20_000, held: Vec::new() };
         if self.morx {
             apple(face, items);
         }
@@ -143,6 +147,20 @@ impl Plan {
                 while at < items.len() {
                     at = work.place(t, l, items, at, 0).unwrap_or(at + 1).max(at + 1);
                 }
+            }
+        }
+        if self.marks {
+            // Marks take no room, and go where what they are held by has gone.
+            let advance = |i: &Item| face.glyph_hor_advance(GlyphId(i.gid)).unwrap_or(0) as i32;
+            for i in items.iter_mut().filter(|i| work.mark(i.gid)) {
+                i.more = -advance(i);
+            }
+            work.held.sort_unstable();
+            for &(at, by) in &work.held {
+                let back: i32 = items[by..at].iter().map(|i| advance(i) + i.more).sum();
+                let (dx, dy) = (items[by].dx, items[by].dy);
+                items[at].dx += dx - back;
+                items[at].dy += dy;
             }
         }
         if self.kern {
@@ -176,6 +194,8 @@ fn pair<'a>(s: &PairAdjustment<'a>, a: GlyphId, b: GlyphId) -> Option<(ValueReco
 struct Work<'a, 'b> {
     face: &'b Face<'a>,
     budget: u32,
+    /// Marks, each with the place of the glyph that holds it.
+    held: Vec<(usize, usize)>,
 }
 
 impl Work<'_, '_> {
@@ -196,6 +216,17 @@ impl Work<'_, '_> {
             }
             _ => false,
         }
+    }
+
+    fn mark(&self, gid: u16) -> bool {
+        self.face.tables().gdef.is_some_and(|d| d.glyph_class(GlyphId(gid)) == Some(GlyphClass::Mark))
+    }
+
+    /// Put a mark where the glyph that holds it has its place for it.
+    fn hold(&mut self, items: &mut [Item], at: usize, by: usize, to: Anchor, of: Anchor) {
+        (items[at].dx, items[at].dy) = (to.x as i32 - of.x as i32, to.y as i32 - of.y as i32);
+        self.held.retain(|h| h.0 != at);
+        self.held.push((at, by));
     }
 
     /// The next place from `at` on, or the one before it, that a lookup looks at.
@@ -397,6 +428,20 @@ impl Work<'_, '_> {
                         return Some(next);
                     }
                 }
+                PositioningSubtable::MarkToBase(s) => {
+                    let Some((class, of)) = s.mark_coverage.get(g).and_then(|c| s.marks.get(c)) else { continue };
+                    let Some(by) = (0..at).rev().find(|&i| !self.mark(items[i].gid)) else { continue };
+                    let Some(to) = s.base_coverage.get(GlyphId(items[by].gid)).and_then(|b| s.anchors.get(b, class)) else { continue };
+                    self.hold(items, at, by, to, of);
+                    return Some(at + 1);
+                }
+                PositioningSubtable::MarkToMark(s) => {
+                    let Some((class, of)) = s.mark1_coverage.get(g).and_then(|c| s.marks.get(c)) else { continue };
+                    let Some(by) = self.last(&l, items, at) else { continue };
+                    let Some(to) = s.mark2_coverage.get(GlyphId(items[by].gid)).and_then(|b| s.mark2_matrix.get(b, class)) else { continue };
+                    self.hold(items, at, by, to, of);
+                    return Some(at + 1);
+                }
                 PositioningSubtable::Context(ref c) => {
                     if let Some((places, then)) = self.context(&l, c, items, at) {
                         return self.placed(t, items, &places, then, depth);
@@ -539,6 +584,22 @@ mod tests {
         assert_eq!(run(&data, &on, &[1, 2, 3]), just(&[1, 5, 3]));
         assert_eq!(run(&data, &on, &[1, 2, 4]), just(&[1, 2, 4]));
         assert_eq!(run(&data, &on, &[2, 3]), just(&[2, 3]));
+    }
+
+    #[test]
+    fn marks_stand_where_they_are_held() {
+        // Glyph 2 has a point at 100, 0 which goes to the one glyph 1 has at 300, 500.
+        let at = |x: i32, y: i32| w().h(&[1, x, y]).0;
+        let held = w().h(&[1, 12, 18, 1, 24, 36]).b(&coverage(&[2])).b(&coverage(&[1])).h(&[1, 0, 6]).b(&at(100, 0)).h(&[1, 4]).b(&at(300, 500)).0;
+        let classes = w().h(&[1, 0, 12, 0, 0, 0]).h(&[1, 2, 1, 3]).0;
+        let data = made(&[(b"GDEF", classes), (b"GPOS", layout(&[(b"mark", 4, held)]))]);
+        let wide = Face::parse(&data, 0).unwrap().glyph_hor_advance(GlyphId(1)).unwrap() as i32;
+        let mark = Face::parse(&data, 0).unwrap().glyph_hor_advance(GlyphId(2)).unwrap() as i32;
+        let face = Face::parse(&data, 0).unwrap();
+        let mut got = vec![1u16, 2].into_iter().enumerate().map(|(i, gid)| Item { gid, from: i as u16, dx: 0, dy: 0, more: 0 }).collect::<Vec<_>>();
+        plan(&face, &[b"latn"], &[(*b"mark", 1)], false).run(&face, &mut got);
+        assert_eq!((got[1].dx, got[1].dy, got[1].more), (200 - wide, 500, -mark));
+        assert_eq!(run(&data, &[], &[1, 2]), just(&[1, 2]));
     }
 
     #[test]

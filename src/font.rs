@@ -7,11 +7,12 @@
 use crate::css::Color;
 use crate::look::{Look, Small};
 use crate::shape::{Item, Plan};
-use crate::webfont::{FontRule, Source};
+use crate::webfont::{Coming, FontRule, Source, Stage};
 use ab_glyph::{Font, FontVec, GlyphId, PxScale, VariableFont};
 use crate::map::HashMap;
 use std::path::PathBuf;
 use std::rc::Rc;
+use std::time::{Duration, Instant};
 
 pub struct Face {
     font: FontVec,
@@ -163,6 +164,10 @@ struct Stack {
     italic: bool,
     /// The faces found so far, each with the characters it is for (none: all).
     faces: Vec<(usize, Option<Rc<[(u32, u32)]>>)>,
+    /// What the rules of the page's own faces turn on and off in them.
+    own: Vec<(u32, Rc<[crate::look::Feature]>)>,
+    /// The page's own faces that had not come when they were looked for.
+    awaited: Vec<usize>,
     /// How many of the families have been looked up.
     looked: usize,
     /// The first face with a space: its metrics are the line's.
@@ -187,6 +192,21 @@ struct WebFace {
     /// Where its data came from, once it is loaded.
     loaded: Option<Loaded>,
     failed: bool,
+    /// Since when it is on its way, if the page goes on in the meantime.
+    since: Option<Instant>,
+    /// It has come, but after its time.
+    late: bool,
+}
+
+impl WebFace {
+    /// Is text that is to be in it not shown yet?
+    fn veils(&self) -> bool {
+        self.waiting().is_some_and(|t| t.elapsed() < self.rule.display.periods().0)
+    }
+
+    fn waiting(&self) -> Option<Instant> {
+        self.since.filter(|_| self.loaded.is_none() && !self.failed)
+    }
 }
 
 #[derive(Clone)]
@@ -213,6 +233,16 @@ pub struct Fonts {
     emoji: Option<Option<usize>>,
     fallback: Option<usize>,
     web: Vec<WebFace>,
+    /// How many fonts scripts have given as bytes.
+    pub given: usize,
+    /// Faces that scripts have added to the page's.
+    pub added: Vec<FontRule>,
+    /// Does layout wait for the fonts of a page? It does where the page is drawn once or its result is
+    /// to be the same from run to run; in a window text shows first, as `font-display` has it.
+    pub patient: bool,
+    pub coming: Coming,
+    /// How many faces had text waiting for them unseen, when that was last looked at.
+    veiled: usize,
     /// Unpacked font files by URL; `None` for one that could not be used.
     web_data: HashMap<String, Option<Vec<u8>>>,
     /// Faces made from them, by URL, weight (of a variable font) and synthetic bold and slant.
@@ -257,6 +287,8 @@ fn script(c: char) -> Option<u8> {
         0x370..=0x3FF | 0x1F00..=0x1FFF => 1,
         0x400..=0x52F | 0x1C80..=0x1C8F | 0x2DE0..=0x2DFF | 0xA640..=0xA69F => 2,
         0..=0x36F | 0x1AB0..=0x1AFF | 0x1DC0..=0x1DFF | 0x2000..=0x2BFF => return None,
+        // Those of private use are of whatever kind the font made them.
+        0xE000..=0xF8FF | 0xF0000.. => return None,
         0x2E80..=0x9FFF | 0xAC00..=0xD7AF | 0xF900..=0xFAFF | 0xFF00..=0xFFEF | 0x1B000..=0x1B16F | 0x20000..=0x3FFFF => EASTERN,
         _ => OTHER,
     })
@@ -268,7 +300,7 @@ const OTHER: u8 = 4;
 const SCRIPTS: [&[&[u8; 4]]; 5] = [&[b"latn"], &[b"grek"], &[b"cyrl"], &[b"hani", b"kana", b"hang"], &[]];
 
 /// Is a run of characters that can be an emoji to be shown as one, and is it because it was asked for?
-fn shown(seq: &[char], look: Option<bool>) -> Option<bool> {
+fn shown(seq: &[char], look: Option<bool>, by_kind: bool) -> Option<bool> {
     use crate::emoji::{able, picture, AS_PICTURE, AS_TEXT};
     let first = *seq.first()?;
     match seq.get(1) {
@@ -279,7 +311,7 @@ fn shown(seq: &[char], look: Option<bool>) -> Option<bool> {
     match look {
         Some(true) => Some(true),
         Some(false) => None,
-        None if picture(first) => Some(false),
+        None if picture(first) => Some(by_kind),
         None => (seq.len() > 1 && able(first)).then_some(true),
     }
 }
@@ -299,6 +331,7 @@ const KNOWN: &[(&str, [&str; 4])] = &[
     ("tahoma", ["tahoma.ttf", "tahomabd.ttf", "tahoma.ttf", "tahomabd.ttf"]),
     ("trebuchet ms", ["trebuc.ttf", "trebucbd.ttf", "trebucit.ttf", "trebucbi.ttf"]),
     ("segoe ui", ["segoeui.ttf", "segoeuib.ttf", "segoeuii.ttf", "segoeuiz.ttf"]),
+    ("segoe ui symbol", ["seguisym.ttf"; 4]),
     ("consolas", ["consola.ttf", "consolab.ttf", "consolai.ttf", "consolaz.ttf"]),
 ];
 #[cfg(target_os = "linux")]
@@ -343,6 +376,8 @@ impl Stack {
             weight,
             italic,
             faces: Vec::new(),
+            own: Vec::new(),
+            awaited: Vec::new(),
             looked: 0,
             primary: usize::MAX,
             ascii: [(u32::MAX, 0, 0.0); 128],
@@ -374,6 +409,11 @@ impl Fonts {
             emoji: None,
             fallback: None,
             web: Vec::new(),
+            given: 0,
+            added: Vec::new(),
+            patient: true,
+            coming: Coming::default(),
+            veiled: 0,
             web_data: HashMap::default(),
             web_faces: HashMap::default(),
             barren: Default::default(),
@@ -486,6 +526,11 @@ impl Fonts {
                 return Some(i);
             }
         }
+        // The font of the system for emoji, by its name.
+        let own = if cfg!(windows) { "segoe ui emoji" } else if cfg!(target_os = "macos") { "apple color emoji" } else { "noto color emoji" };
+        if fam == own {
+            return self.system_emoji();
+        }
         // Names that only mean something on a Mac: no need to search the system for them.
         #[cfg(not(target_os = "macos"))]
         if matches!(fam, "-apple-system" | "blinkmacsystemfont") {
@@ -562,6 +607,10 @@ impl Fonts {
             }
         }
         self.web.clear();
+        self.added.clear();
+        // What is still on its way comes back to nobody.
+        self.coming = Coming::default();
+        self.veiled = 0;
         self.web_data.clear();
         self.stacks.clear();
         self.by_stack.clear();
@@ -577,7 +626,7 @@ impl Fonts {
             .into_iter()
             .map(|rule| match old.iter().position(|w| w.rule == rule) {
                 Some(i) => old.swap_remove(i),
-                None => WebFace { rule, loaded: None, failed: false },
+                None => WebFace { rule, loaded: None, failed: false, since: None, late: false },
             })
             .collect();
         // Text laid out before keeps the stacks it refers to; new lookups make new ones.
@@ -650,9 +699,71 @@ impl Fonts {
 
     /// Settle a web face: its data came from `url`, or it cannot be loaded.
     pub fn provide(&mut self, i: usize, url: Option<String>) {
+        // One that comes too late is not used: the page has been read without it by now.
+        let w = &self.web[i];
+        let late = w.waiting().zip(w.rule.display.periods().1).is_some_and(|(t, most)| t.elapsed() > most);
+        let url = url.filter(|_| !late);
+        self.web[i].late = late;
         self.web[i].failed = url.is_none();
         self.web[i].loaded = url.map(Loaded::Data);
         self.by_stack.clear();
+    }
+
+    /// A face is on its way from now on.
+    pub fn await_web(&mut self, i: usize) {
+        self.web[i].since.get_or_insert_with(Instant::now);
+        self.veiled = self.web.iter().filter(|w| w.veils()).count();
+    }
+
+    /// Is the text of a stack not to be seen yet, because the font it is to be in may still come?
+    pub fn hidden(&self, stack: usize) -> bool {
+        // The families before the first that is there are awaited.
+        self.veiled > 0 && self.stacks[stack].awaited.iter().filter_map(|&i| self.web.get(i)).any(WebFace::veils)
+    }
+
+    /// See again which text waits unseen. Answers whether some is to be seen from now on.
+    pub fn unveil(&mut self) -> bool {
+        let now = self.web.iter().filter(|w| w.veils()).count();
+        std::mem::replace(&mut self.veiled, now) > now
+    }
+
+    /// How long until something changes for text whose fonts are on their way.
+    pub fn next_change(&self) -> Option<Duration> {
+        (!self.coming.out.is_empty()).then_some(Duration::from_millis(25))
+    }
+
+    /// Which of the page's faces, by number, text in these families is set in.
+    pub fn web_for(&self, families: &[String], weight: u16, italic: bool, text: &str) -> Vec<usize> {
+        let of = |i: &usize| {
+            let ranges = &self.web[*i].rule.ranges;
+            ranges.is_empty() || ranges.iter().any(|&(a, b)| text.chars().any(|c| (a..=b).contains(&(c as u32))))
+        };
+        families.iter().flat_map(|f| self.web_matches(f, weight, italic)).filter(of).collect()
+    }
+
+    /// Put a face behind the page's own for as long as it takes to see to it; answers its number.
+    pub fn lend(&mut self, rule: FontRule) -> usize {
+        self.web.push(WebFace { rule, loaded: None, failed: false, since: None, late: false });
+        self.web.len() - 1
+    }
+    /// Take it away again, and say how far it got.
+    pub fn give_back(&mut self) -> Stage {
+        let stage = self.stages().pop().map_or(Stage::Failed, |s| s.1);
+        self.web.pop();
+        self.veiled = self.web.iter().filter(|w| w.veils()).count();
+        stage
+    }
+
+    /// How far each of the page's faces has got.
+    pub fn stages(&self) -> Vec<(FontRule, Stage)> {
+        let stage = |w: &WebFace| match (&w.loaded, w.failed, w.since) {
+            _ if w.late => Stage::Loaded,
+            (Some(_), ..) => Stage::Loaded,
+            (_, true, _) => Stage::Failed,
+            (.., Some(_)) => Stage::Loading,
+            _ => Stage::Unloaded,
+        };
+        self.web.iter().map(|w| (w.rule.clone(), stage(w))).collect()
     }
 
     /// Settle a web face with a font installed on the system, if there is one of that name.
@@ -753,6 +864,11 @@ impl Fonts {
             if let Some(f) = self.web_face(i, stack.weight, stack.italic) {
                 let ranges = self.web[i].rule.ranges.clone();
                 stack.faces.push((f, (!ranges.is_empty()).then_some(ranges)));
+                if !self.web[i].rule.features.is_empty() {
+                    stack.own.push((f as u32, self.web[i].rule.features.clone()));
+                }
+            } else if !self.web[i].failed {
+                stack.awaited.push(i);
             }
         }
         true
@@ -826,13 +942,17 @@ impl Fonts {
         }
         let mut sh = Shaping { plain: Plan::default(), full: Plan::default(), small: None };
         if let Some(t) = self.faces[face as usize].as_ref().and_then(|f| f.tables()) {
-            let mut wanted = st.look.features(st.spaced);
+            let mut wanted = st.look.features(st.spaced, st.own.iter().find(|o| o.0 == face).map_or(&[], |o| &o.1));
             if let Some((tags, small)) = st.look.small() {
                 let has = |tags: &[&[u8; 4]]| crate::shape::has(&t, SCRIPTS[of as usize], tags);
                 // Petite capitals may be small ones, and small ones may be large ones made smaller.
                 if !has(tags) {
-                    let near: &[&[u8; 4]] = if small.upper && small.lower { &[b"smcp", b"c2sc"] } else { &[b"smcp"] };
-                    if small.lower && has(near) {
+                    let near: &[&[u8; 4]] = match (small.lower, small.upper) {
+                        (true, true) => &[b"smcp", b"c2sc"],
+                        (true, false) => &[b"smcp"],
+                        _ => &[b"c2sc"],
+                    };
+                    if has(near) {
                         wanted.extend(near.iter().map(|t| (**t, 1)));
                     } else {
                         sh.small = Some(small);
@@ -840,6 +960,11 @@ impl Fonts {
                 }
             }
             sh.full = crate::shape::plan(&t, SCRIPTS[of as usize], &wanted, st.kern);
+            if of == OTHER && self.faces[face as usize].as_ref().is_some_and(|f| f.colour) {
+                // The people of a family may be marks on each other.
+                wanted.extend([(*b"mark", 1), (*b"mkmk", 1)]);
+                sh.full = crate::shape::plan(&t, SCRIPTS[of as usize], &wanted, st.kern);
+            }
             wanted.extend([b"ccmp", b"locl", b"rlig", b"rclt"].iter().filter(|t| !st.look.settings.iter().any(|f| f.0 == ***t)).map(|t| (**t, 0)));
             sh.plain = crate::shape::plan(&t, SCRIPTS[of as usize], &wanted, st.kern);
         }
@@ -917,6 +1042,29 @@ impl Fonts {
         }
         let f = self.system_emoji()?;
         self.glyph_in(f, c).map(|h| h.0)
+    }
+
+    /// The first face that has all the characters of a sign that is to show as text, and not in colour.
+    fn text_face(&mut self, stack: usize, chars: &[char]) -> Option<u32> {
+        let has = |fonts: &mut Fonts, f: usize| {
+            let hits: Option<Vec<u16>> = chars.iter().filter(|c| !invisible(**c)).map(|&c| fonts.glyph_in(f, c).map(|h| h.1)).collect();
+            let face = fonts.faces[f].as_ref()?;
+            (hits.is_some() && !(face.colour && face.tables().is_some_and(|t| hits.iter().flatten().any(|&g| crate::colour::has(&t, g))))).then_some(f as u32)
+        };
+        let mut seen = 0;
+        loop {
+            while let Some((f, ranges)) = self.stacks[stack].faces.get(seen) {
+                seen += 1;
+                let (f, inside) = (*f, in_ranges(ranges, chars[0] as u32));
+                if let Some(f) = inside.then(|| has(self, f)).flatten() {
+                    return Some(f);
+                }
+            }
+            if !self.look_on(stack) {
+                break;
+            }
+        }
+        FALLBACK.iter().find_map(|(name, index)| self.load_path(font_dir().join(name), *index).and_then(|f| has(self, f)))
     }
 
     /// Add the faces of the next family of a stack.
@@ -1095,13 +1243,19 @@ impl Fonts {
         use crate::emoji::{sequence, AS_PICTURE, AS_TEXT};
         let chars: Vec<char> = word.chars().collect();
         let ascii = word.is_ascii();
-        let look = self.stacks[stack].look.emoji();
+        let (look, by_kind) = (self.stacks[stack].look.emoji(), self.stacks[stack].look.by_kind());
         let mut out: Vec<Step> = Vec::new();
         let mut at = 0;
         while at < chars.len() {
             let n = sequence(chars[at..].iter().copied());
-            if let Some(asked) = shown(&chars[at..at + n], look) {
+            if let Some(asked) = shown(&chars[at..at + n], look, by_kind) {
                 if let Some(f) = self.picture_face(stack, chars[at], asked) {
+                    self.picture(stack, f, &chars[at..at + n], &mut out);
+                    at += n;
+                    continue;
+                }
+            } else if chars[at..at + n].iter().any(|c| matches!(*c, AS_TEXT | '\u{20E3}')) {
+                if let Some(f) = self.text_face(stack, &chars[at..at + n]) {
                     self.picture(stack, f, &chars[at..at + n], &mut out);
                     at += n;
                     continue;
@@ -1125,7 +1279,7 @@ impl Fonts {
                 let c = chars[end];
                 let next = self.find(stack, c);
                 let s = script(c);
-                if next.0 != hit.0 || next.1 == 0 || (s.is_some() && of.is_some() && s != of) || shown(&chars[end..end + sequence(chars[end..].iter().copied())], look).is_some() {
+                if next.0 != hit.0 || next.1 == 0 || (s.is_some() && of.is_some() && s != of) || shown(&chars[end..end + sequence(chars[end..].iter().copied())], look, by_kind).is_some() {
                     break;
                 }
                 of = of.or(s);
@@ -1170,19 +1324,31 @@ impl Fonts {
         let sh = self.shaping(stack, face, OTHER);
         let italic = self.stacks[stack].italic;
         let Some(f) = self.faces[face as usize].as_ref() else { return };
-        let mut items: Vec<Item> = Vec::new();
-        for (i, &c) in chars.iter().enumerate() {
-            let gid = f.font.glyph_id(c).0;
-            if gid != 0 || !invisible(c) && !('\u{E0020}'..='\u{E007F}').contains(&c) {
-                items.push(Item { gid, from: i as u16, dx: 0, dy: 0, more: 0 });
+        let steers = |c: char| invisible(c) || ('\u{E0020}'..='\u{E007F}').contains(&c);
+        let glyphs = |chosen: bool| {
+            let mut items: Vec<Item> = Vec::new();
+            for (i, &c) in chars.iter().enumerate().filter(|(_, c)| chosen || **c != crate::emoji::AS_PICTURE) {
+                let gid = f.font.glyph_id(c).0;
+                if gid != 0 || !steers(c) {
+                    items.push(Item { gid, from: i as u16, dx: 0, dy: 0, more: 0 });
+                }
+            }
+            let before = items.clone();
+            if let Some(t) = f.tables() {
+                sh.full.run(&t, &mut items);
+            }
+            // What only joins or steers, and is left, is not drawn.
+            items.retain(|i| !(before.contains(&Item { dx: 0, dy: 0, more: 0, ..*i }) && steers(chars[i.from as usize])));
+            items
+        };
+        // Some fonts have the sign that asks for a picture in their rules, and some take it for granted.
+        let mut items = glyphs(true);
+        if items.len() > 1 && chars.contains(&crate::emoji::AS_PICTURE) {
+            let without = glyphs(false);
+            if without.len() < items.len() {
+                items = without;
             }
         }
-        let before = items.clone();
-        if let Some(t) = f.tables() {
-            sh.full.run(&t, &mut items);
-        }
-        // What only joins or steers, and is left, is not drawn.
-        items.retain(|i| !(before.contains(&Item { dx: 0, dy: 0, more: 0, ..*i }) && (invisible(chars[i.from as usize]) || matches!(chars[i.from as usize], '\u{E0020}'..='\u{E007F}'))));
         items.iter_mut().for_each(|i| i.from = 0);
         self.settle(face, &items, chars.len(), &[false], true, italic && !f.slant, out);
     }
@@ -1465,7 +1631,7 @@ pub(crate) mod tests {
     }
 
     fn rule(family: &str, weight: (u16, u16), italic: bool, ranges: &[(u32, u32)], url: &str) -> FontRule {
-        FontRule { family: family.into(), sources: vec![Source::Url(url.into())], weight, italic, ranges: ranges.into() }
+        FontRule { family: family.into(), sources: vec![Source::Url(url.into())], weight, italic, ranges: ranges.into(), display: Default::default(), features: Default::default() }
     }
 
     fn names(list: &[&str]) -> Vec<String> {
@@ -1799,6 +1965,15 @@ pub(crate) mod tests {
         }
         fonts.steps(s, "1x", &mut steps);
         assert_eq!(steps[0].gid, 4);
+        // The rule that brings a font may say it too.
+        let data = fonts.web_data["u:made"].clone();
+        let mut fonts = Fonts::new();
+        fonts.set_web(vec![FontRule { features: Rc::from([(*b"liga", 0), (*b"onum", 1)]), ..rule("own", (400, 400), false, &[], "u") }]);
+        fonts.remember("u".into(), data);
+        fonts.provide(0, Some("u".into()));
+        let s = fonts.resolve(&names(&["own"]), 400, false);
+        fonts.steps(s, "1fi", &mut steps);
+        assert_eq!(steps.iter().map(|s| s.gid).collect::<Vec<_>>(), [7, 1, 2]);
     }
 
     #[test]
@@ -1818,6 +1993,10 @@ pub(crate) mod tests {
         fonts.steps(s, "Aa", &mut steps);
         let high = |fonts: &mut Fonts, s: &Step| fonts.glyph_of(s, 100.0, Color::BLACK).h;
         assert_eq!((high(&mut fonts, &steps[0]), high(&mut fonts, &steps[1])), (70, 49));
+        // Characters of private use are of any script.
+        let mut fonts = with(font(&['\u{E001}', ' '], 1, |g| if g == 3 { 500 } else { 1000 }, &[(b"GSUB", layout(&[(b"smcp", 1, single(1, 3))]))]));
+        let s = fonts.resolve_as(&list, 400, false, &caps, false);
+        assert_eq!(fonts.measure(s, 10.0, "\u{E001}"), 5.0);
     }
 
     #[test]
@@ -1843,6 +2022,7 @@ pub(crate) mod tests {
 
     #[test]
     fn characters_that_are_one_emoji_are_one_glyph_and_one_step() {
+        use crate::emoji::AS_PICTURE;
         use crate::fontkit::{colr0, cpal, font, layout, ligature};
         let (man, join, girl) = ('\u{1F468}', '\u{200D}', '\u{1F467}');
         let data = font(&[man, join, girl, ' '], 1, |g| if g == 2 { 0 } else { 1200 }, &[
@@ -1863,15 +2043,25 @@ pub(crate) mod tests {
         assert_eq!(steps.iter().map(|s| (s.gid, s.chars)).collect::<Vec<_>>(), [(3, 3), (1, 0)], "the joiner itself is not drawn");
         assert_eq!(fonts.widths(s, 10.0, 0.0, &other), [24.0, 0.0, 0.0]);
         assert!(fonts.emoji.is_none(), "the system's large font is not read for what the page has");
+        // The sign that asks for a picture may stand among them where the font does not know of it.
+        let mut fonts = with(font(&[man, join, girl, AS_PICTURE, ' '], 1, |_| 1200, &[
+            (b"GSUB", layout(&[(b"ccmp", 4, ligature(&[1, 2, 3], 6))])),
+            (b"CPAL", cpal(&[[255, 0, 0, 255]])),
+            (b"COLR", colr0(1, &[(3, 0)])),
+        ]));
+        let s = fonts.resolve(&names(&["made"]), 400, false);
+        fonts.steps(s, &format!("{man}{AS_PICTURE}{join}{girl}"), &mut steps);
+        assert_eq!(steps.iter().map(|s| (s.gid, s.chars)).collect::<Vec<_>>(), [(6, 4)]);
     }
 
     #[test]
     fn a_sign_is_a_picture_when_it_is_asked_for() {
-        let of = |text: &str, look: Option<bool>| shown(&text.chars().collect::<Vec<_>>(), look);
+        let of = |text: &str, look: Option<bool>| shown(&text.chars().collect::<Vec<_>>(), look, false);
         assert_eq!((of("\u{1F600}", None), of("\u{2764}", None)), (Some(false), None));
         assert_eq!((of("\u{2764}\u{FE0F}", None), of("\u{1F600}\u{FE0E}", None)), (Some(true), None));
         assert_eq!((of("\u{2764}", Some(true)), of("\u{1F600}", Some(false))), (Some(true), None));
         assert_eq!((of("1\u{FE0F}\u{20E3}", None), of("1\u{20E3}", None), of("", None)), (Some(true), None, None));
+        assert_eq!(shown(&['\u{1F600}'], None, true), Some(true));
         assert_eq!((of("\u{261D}\u{1F3FD}", None), of("\u{2764}\u{FE0F}", Some(false))), (Some(true), Some(true)));
     }
 }

@@ -193,7 +193,7 @@ impl Canvas {
         let (size, x, baseline, letter_spacing) = (size * self.scale, x * self.scale, baseline * self.scale, letter_spacing * self.scale);
         let mut pen = x;
         let by = baseline.round() as i32;
-        if by < self.clip.1 - size as i32 * 2 || by > self.clip.3 + size as i32 * 2 {
+        if fonts.hidden(font) || by < self.clip.1 - size as i32 * 2 || by > self.clip.3 + size as i32 * 2 {
             return;
         }
         let mut steps = std::mem::take(&mut fonts.line);

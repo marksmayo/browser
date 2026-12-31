@@ -165,14 +165,22 @@ impl Look {
         }
     }
 
+    /// Does each character that can be either show as it is by itself, whichever font comes first?
+    pub fn by_kind(&self) -> bool {
+        self.has(EMOJI, "unicode")
+    }
+
     /// The features to be on and off. `spaced`: the letters are set apart, so that none of them join
-    /// that do not have to (CSS Text 3, 8.2).
-    pub fn features(&self, spaced: bool) -> Vec<Feature> {
-        let mut out: Vec<Feature> = [b"ccmp", b"locl", b"rlig", b"rclt"].map(|t| (*t, 1)).to_vec();
+    /// that do not have to (CSS Text 3, 8.2). `own`: what the rule of the font says, which counts
+    /// before what is usual, and after what the element says (CSS Fonts 4, 7.2).
+    pub fn features(&self, spaced: bool, own: &[Feature]) -> Vec<Feature> {
+        let mut out: Vec<Feature> = [b"ccmp", b"locl", b"rlig", b"rclt", b"dist"].map(|t| (*t, 1)).to_vec();
+        out.extend(own);
         let none = spaced || self.has(LIGATURES, "none");
         let mut join = |tags: &[&[u8; 4]], usual: bool, on: &str, off: &str| {
+            let said = none || self.has(LIGATURES, on) || self.has(LIGATURES, off);
             let on = !none && (usual || self.has(LIGATURES, on)) && !self.has(LIGATURES, off);
-            out.extend(tags.iter().map(|t| (**t, on as u32)));
+            out.extend(tags.iter().filter(|t| said || !own.iter().any(|f| f.0 == ***t)).map(|t| (**t, on as u32)));
         };
         join(&[b"liga", b"clig"], true, "common-ligatures", "no-common-ligatures");
         join(&[b"dlig"], false, "discretionary-ligatures", "no-discretionary-ligatures");
@@ -262,7 +270,7 @@ mod tests {
 
     #[test]
     fn what_is_asked_for_by_letters_counts_before_what_is_asked_for_by_name() {
-        let on = |look: &Look, spaced: bool, tag: &[u8; 4]| look.features(spaced).iter().rev().find(|f| &f.0 == tag).is_some_and(|f| f.1 > 0);
+        let on = |look: &Look, spaced: bool, tag: &[u8; 4]| look.features(spaced, &[]).iter().rev().find(|f| &f.0 == tag).is_some_and(|f| f.1 > 0);
         let mut look = Look::default();
         assert!(on(&look, false, b"liga") && on(&look, false, b"calt") && !on(&look, false, b"dlig") && !on(&look, false, b"smcp"));
         assert!(!on(&look, true, b"liga") && on(&look, true, b"ccmp"), "letters that are set apart do not join");
@@ -273,5 +281,17 @@ mod tests {
         look.sets[NUMERIC] = 1 << 3;
         look.settings = Rc::from([(*b"tnum", 0)]);
         assert!(!on(&look, false, b"tnum"));
+    }
+
+    #[test]
+    fn the_rule_of_a_font_is_asked_before_the_element() {
+        let on = |look: &Look, spaced: bool, tag: &[u8; 4], own: u32| look.features(spaced, &[(*tag, own)]).iter().rev().find(|f| &f.0 == tag).is_some_and(|f| f.1 > 0);
+        let mut look = Look::default();
+        assert!(!on(&look, false, b"liga", 0) && on(&look, false, b"dlig", 1) && on(&look, false, b"smcp", 1));
+        assert!(!on(&look, true, b"dlig", 1), "letters that are set apart do not join");
+        look.sets[LIGATURES] = 1 << 1 | 1 << 4;
+        assert!(on(&look, false, b"liga", 0) && !on(&look, false, b"dlig", 1));
+        look.settings = Rc::from([(*b"liga", 0)]);
+        assert!(!on(&look, false, b"liga", 1));
     }
 }

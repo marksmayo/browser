@@ -5287,26 +5287,158 @@
     def(Document.prototype, 'elementsFromPoint', function (x, y) { const top = this.documentElement; return top ? boxesAt([top], x, y) : []; });
     def(Document.prototype, 'elementFromPoint', function (x, y) { const all = this.elementsFromPoint(x, y); return all.length ? all[0] : null; });
   }
-  // Fonts: the faces the system provides are always ready.
+  // Fonts: what the page's @font-face rules and scripts have loaded, and what is still on its way.
+  const STAGES = ['unloaded', 'loading', 'loaded', 'error'];
+  const faceData = new WeakMap();
+  const readFace = (line) => { const p = line.split('\t'); return { family: p[0], weight: p[1], style: p[2], display: p[3], unicodeRange: p[4], stage: +p[5] }; };
+  const cssText = (d) => `font-family: ${JSON.stringify(d.family)}; src: ${d.source}; font-weight: ${d.weight}; font-style: ${d.style}; font-display: ${d.display}` + (d.unicodeRange && d.unicodeRange !== 'U+0-10FFFF' ? `; unicode-range: ${d.unicodeRange}` : '');
+  const reach = (f, stage) => {
+    const own = faceData.get(f);
+    if (own.stage >= stage && !own.rule) return;
+    if (stage > 1 && own.stage < 2) stage === 2 ? own.yes(f) : own.no(new DOMException('A network error occurred.', 'NetworkError'));
+    own.stage = stage;
+  };
+  const later = (fn) => g.setTimeout(fn, 25);
   class FontFace {
-    constructor(family, source, descriptors) { this.family = String(family); this.source = source; Object.assign(this, { style: 'normal', weight: 'normal', stretch: 'normal', display: 'auto' }, descriptors); this.status = 'unloaded'; this.loaded = Promise.resolve(this); }
-    load() { this.status = 'loaded'; return Promise.resolve(this); }
+    constructor(family, source, descriptors) {
+      if (arguments.length < 2) throw new TypeError("Failed to construct 'FontFace': 2 arguments required");
+      const d = Object.assign({ style: 'normal', weight: 'normal', stretch: 'normal', display: 'auto', unicodeRange: 'U+0-10FFFF', featureSettings: 'normal', variant: 'normal', ascentOverride: 'normal', descentOverride: 'normal', lineGapOverride: 'normal' }, descriptors);
+      for (const k in d) d[k] = String(d[k]);
+      d.family = String(family).replace(/^(["'])(.*)\1$/, '$2');
+      d.stage = 0;
+      d.promise = new Promise((yes, no) => { d.yes = yes; d.no = no; });
+      d.promise.catch(() => {});
+      faceData.set(this, d);
+      if (source instanceof ArrayBuffer || ArrayBuffer.isView(source)) {
+        const whole = source instanceof ArrayBuffer;
+        const name = __fontData(whole ? source : source.buffer, whole ? 0 : source.byteOffset, source.byteLength);
+        d.source = name ? `url("${name}")` : '';
+        if (name) d.stage = 2, d.yes(this);
+        else d.stage = 3, d.no(new DOMException('Invalid font data in ArrayBuffer.', 'SyntaxError'));
+        return;
+      }
+      d.source = String(source);
+      if (__fonts(1, cssText(d), '') == null) d.stage = 3, d.no(new DOMException(`The source provided ('${d.source}') could not be parsed as a value list.`, 'SyntaxError'));
+    }
+    get status() { return STAGES[faceData.get(this).stage]; }
+    get loaded() { return faceData.get(this).promise; }
+    load() {
+      const d = faceData.get(this);
+      if (d.stage || d.rule) return d.promise;
+      const see = () => {
+        d.stage = +(__fonts(2, cssText(d), '') || 3);
+        if (d.stage === 1) later(see);
+        else if (d.stage === 2) d.yes(this);
+        else d.stage = 3, d.no(new DOMException('A network error occurred.', 'NetworkError'));
+      };
+      d.stage = 1;
+      Promise.resolve().then(see);
+      return d.promise;
+    }
   }
+  for (const k of ['family', 'style', 'weight', 'stretch', 'unicodeRange', 'variant', 'featureSettings', 'display', 'ascentOverride', 'descentOverride', 'lineGapOverride'])
+    Object.defineProperty(FontFace.prototype, k, { get() { return faceData.get(this)[k]; }, set(v) { const d = faceData.get(this); if (!d.rule) d[k] = String(v); }, enumerable: true, configurable: true });
   class FontFaceSet extends EventTarget {
-    constructor() { super(); this._faces = new Set(); this.status = 'loaded'; this.ready = Promise.resolve(this); }
-    add(f) { this._faces.add(f); return this; }
-    delete(f) { return this._faces.delete(f); }
-    clear() { this._faces.clear(); }
-    has(f) { return this._faces.has(f); }
-    get size() { return this._faces.size; }
-    forEach(fn, self) { this._faces.forEach((f) => fn.call(self, f, f, this)); }
-    values() { return this._faces.values(); }
-    keys() { return this._faces.values(); }
-    entries() { return this._faces.entries(); }
-    [Symbol.iterator]() { return this._faces.values(); }
-    check() { return true; }
-    load() { return Promise.resolve([]); }
+    #added = new Set();
+    #rules = new Map();
+    #waiting = null;
+    /** The page's faces: those of its style sheets, then those of scripts. */
+    #all() {
+      const lines = (__fonts(0, '', '') || '').split('\n').filter(Boolean).map(readFace);
+      const listed = [...this.#added].filter((f) => faceData.get(f).listed), seen = new Map(), n = lines.length - listed.length;
+      const out = lines.slice(0, Math.max(n, 0)).map((d) => {
+        let key = [d.family, d.weight, d.style, d.display, d.unicodeRange].join('\t');
+        while (seen.has(key)) key += '\t';
+        let f = this.#rules.get(key);
+        if (!f) {
+          f = new FontFace(d.family, 'local(x)', { weight: d.weight, style: d.style, display: d.display, unicodeRange: d.unicodeRange });
+          faceData.get(f).rule = true;
+        }
+        reach(f, d.stage);
+        seen.set(key, f);
+        return f;
+      });
+      this.#rules = seen;
+      // Text loads those of scripts as well.
+      listed.forEach((f, i) => lines[n + i] && reach(f, lines[n + i].stage));
+      // Those without a source to read are nowhere but here.
+      return [...out, ...listed, ...[...this.#added].filter((f) => !listed.includes(f))];
+    }
+    get status() { return this.#all().some((f) => f.status === 'loading') ? 'loading' : 'loaded'; }
+    /** Kept once the page has loaded, been laid out and has no font on its way. */
+    get ready() {
+      return this.#waiting || (this.#waiting = new Promise((yes) => {
+        const see = () => {
+          if (document.readyState !== 'complete') return g.addEventListener('load', see, { once: true });
+          if (this.status === 'loading') { this.#told(); return later(see); }
+          yes(this);
+        };
+        see();
+      }));
+    }
+    /** Say that fonts are loading, and when they have. */
+    #telling = false;
+    #told() {
+      if (this.#telling) return;
+      const faces = this.#all().filter((f) => f.status === 'loading');
+      if (!faces.length) return;
+      this.#telling = true;
+      const say = (type, fontfaces) => this.dispatchEvent(new FontFaceSetLoadEvent(type, { fontfaces }));
+      later(() => say('loading', faces));
+      const see = () => {
+        this.#all();
+        if (faces.some((f) => f.status === 'loading')) return later(see);
+        this.#telling = false;
+        say('loadingdone', faces.filter((f) => f.status === 'loaded'));
+        const lost = faces.filter((f) => f.status === 'error');
+        if (lost.length) say('loadingerror', lost);
+      };
+      later(see);
+    }
+    add(f) {
+      if (!faceData.has(f)) throw new TypeError("parameter 1 is not of type 'FontFace'");
+      if (faceData.get(f).rule) throw new DOMException('Cannot add a CSS-connected FontFace.', 'InvalidModificationError');
+      if (!this.#added.has(f)) { this.#added.add(f); faceData.get(f).listed = __fonts(3, cssText(faceData.get(f)), '') != null; }
+      return this;
+    }
+    delete(f) {
+      if (!this.#added.delete(f)) return false;
+      if (faceData.get(f).listed) __fonts(4, cssText(faceData.get(f)), '');
+      return true;
+    }
+    clear() { for (const f of [...this.#added]) this.delete(f); }
+    has(f) { return this.#all().includes(f); }
+    get size() { return this.#all().length; }
+    forEach(fn, self) { for (const f of this.#all()) fn.call(self, f, f, this); }
+    values() { return this.#all().values(); }
+    keys() { return this.values(); }
+    *entries() { for (const f of this.#all()) yield [f, f]; }
+    [Symbol.iterator]() { return this.values(); }
+    #for(font, text) {
+      const all = this.#all(), got = __fonts(5, String(font), text === undefined ? ' ' : String(text));
+      if (got == null) throw new DOMException(`Could not resolve '${font}' as a font.`, 'SyntaxError');
+      return got.split(' ').filter(Boolean).map((i) => all[i]).filter(Boolean);
+    }
+    check(font, text) { return this.#for(font, text).every((f) => f.status === 'loaded'); }
+    load(font, text) {
+      let faces;
+      try { faces = this.#for(font, text); } catch (e) { return Promise.reject(e); }
+      return Promise.all(faces.map((f) => faceData.get(f).rule ? this.#fetch(f) : f.load()));
+    }
+    /** Load a face of a style sheet before any text needs it. */
+    #fetch(f) {
+      const at = this.#all().indexOf(f);
+      if (at >= 0 && f.status === 'unloaded') __fonts(6, String(at), '');
+      const see = () => { this.#all(); if (f.status === 'loading' || f.status === 'unloaded') later(see); };
+      see();
+      return f.loaded;
+    }
   }
+  handlerProp(FontFaceSet, ['loading', 'loadingdone', 'loadingerror']);
+  class FontFaceSetLoadEvent extends Event {
+    constructor(type, init) { super(type, init); Object.defineProperty(this, 'fontfaces', { value: Object.freeze([...(init && init.fontfaces || [])]), enumerable: true }); }
+  }
+  def(g, 'FontFaceSetLoadEvent', FontFaceSetLoadEvent);
   def(g, 'FontFace', FontFace);
   def(g, 'FontFaceSet', FontFaceSet);
   if (!('fonts' in Document.prototype)) { const set = new FontFaceSet(); Object.defineProperty(Document.prototype, 'fonts', { get() { return set; }, configurable: true }); }
