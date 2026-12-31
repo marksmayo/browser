@@ -762,6 +762,8 @@ impl<'a> Parser<'a> {
                     self.stack.pop();
                 }
             }
+            // A button that is open ends where another begins.
+            "button" if self.in_scope("button", &[]) => self.pop_to("button"),
             "optgroup" => {
                 if self.cur_tag() == "option" {
                     self.stack.pop();
