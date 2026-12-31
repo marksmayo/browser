@@ -500,7 +500,14 @@ impl Lay<'_> {
             None
         };
         let known = own.or(filled).or(plain).map(|h| h.clamp(lo, hi)).filter(|_| !c.is_table());
-        if known.is_none() || (matches!(it.align, Align::Baseline | Align::LastBaseline) && !c.is_replaced()) {
+        // An item that keeps the height it comes to by itself is laid out for good at once: no copy tells it another.
+        let kept = known.is_none() && !copy && !self.measuring && it.laid.is_none() && !it.stretch && !c.is_table() && self.ratio(c).is_none();
+        if kept && height_sensitive(c) {
+            self.layout_block(c, 0.0, cw, known_h, 0.0, &mut Floats::new(), Some(it.w));
+            it.laid = Some((it.w, c.h));
+            let (first, last) = baselines(c);
+            it.seen = Measured { h: c.h, first, last };
+        } else if known.is_none() || (matches!(it.align, Align::Baseline | Align::LastBaseline) && !c.is_replaced()) {
             self.look(c, it, cw, known_h, false, copy);
         }
         // A table is never less tall than its rows need.
