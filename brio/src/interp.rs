@@ -1018,7 +1018,9 @@ impl Vm {
                     }};
                     (@slow $d:ident, $a:expr, $b:expr, $op:tt, $slow:expr) => {{
                         let (x, y) = ($a, $b);
-                        if x.is_num() && y.is_num() {
+                        if x.is_double() && y.is_double() {
+                            r!($d) = Value::double(f64::from_bits(x.0) $op f64::from_bits(y.0));
+                        } else if x.is_num() && y.is_num() {
                             r!($d) = Value::double(x.as_num() $op y.as_num());
                         } else {
                             let v = t!($slow(self, x, y));
@@ -1151,23 +1153,33 @@ impl Vm {
                         }
                     }};
                 }
+                // `===` of two registers, or of a register and a small number in the instruction.
                 macro_rules! same {
-                    ($x:expr, $y:expr) => {{
-                        let (x, y) = ($x, $y);
-                        if x.is_int() && y.is_int() || x.is_obj() { x == y } else { self.strict_eq(x, y) }
+                    ($x:ident, reg $y:ident) => {{
+                        let k = kind!($x);
+                        if (k == KIND_INT && kind!($y) == KIND_INT) || k == KIND_OBJ { r!($x) == r!($y) } else { self.strict_eq(r!($x), r!($y)) }
+                    }};
+                    ($x:ident, int $n:ident) => {{
+                        if kind!($x) == KIND_INT { r!($x).as_int() == $n as i32 } else { self.strict_eq(r!($x), Value::int($n as i32)) }
                     }};
                 }
+                // `==`: two small integers are compared here, and two objects.
                 macro_rules! alike {
-                    ($x:expr, $y:expr) => {{
-                        let (x, y) = ($x, $y);
-                        if x.is_int() && y.is_int() {
-                            x == y
-                        } else if y.is_nullish() {
-                            x.is_nullish() || (x.is_obj() && x.as_obj().has(MASQUERADES))
-                        } else if x.is_obj() && y.is_obj() && x == y {
-                            true
+                    ($x:ident, $y:ident) => {{
+                        let (k, l) = (kind!($x), kind!($y));
+                        if k == KIND_INT && l == KIND_INT {
+                            r!($x) == r!($y)
+                        } else if k == KIND_OBJ && l == KIND_OBJ {
+                            // As `loose_eq` has it: the same object, or two that say they are undefined.
+                            let (x, y) = (r!($x), r!($y));
+                            x == y || (x.as_obj().has(MASQUERADES) && y.as_obj().has(MASQUERADES))
                         } else {
-                            t!(self.loose_eq(x, y))
+                            let (x, y) = (r!($x), r!($y));
+                            if y.is_nullish() {
+                                x.is_nullish() || (x.is_obj() && x.as_obj().has(MASQUERADES))
+                            } else {
+                                t!(self.loose_eq(x, y))
+                            }
                         }
                     }};
                 }
@@ -1313,14 +1325,14 @@ impl Vm {
                         Op::Le(d, x, y) => r!(d) = Value::bool(less!(x, reg y, <=)),
                         Op::Gt(d, x, y) => r!(d) = Value::bool(less!(x, reg y, >)),
                         Op::Ge(d, x, y) => r!(d) = Value::bool(less!(x, reg y, >=)),
-                        Op::SEq(d, x, y) => r!(d) = Value::bool(same!(r!(x), r!(y))),
-                        Op::SNe(d, x, y) => r!(d) = Value::bool(!same!(r!(x), r!(y))),
+                        Op::SEq(d, x, y) => r!(d) = Value::bool(same!(x, reg y)),
+                        Op::SNe(d, x, y) => r!(d) = Value::bool(!same!(x, reg y)),
                         Op::Eq(d, x, y) => {
-                            let b = alike!(r!(x), r!(y));
+                            let b = alike!(x, y);
                             r!(d) = Value::bool(b);
                         }
                         Op::Ne(d, x, y) => {
-                            let b = alike!(r!(x), r!(y));
+                            let b = alike!(x, y);
                             r!(d) = Value::bool(!b);
                         }
                         Op::In(d, x, y) => {
@@ -1405,8 +1417,8 @@ impl Vm {
                         Op::LLe(x, y, o) => turn!(less!(x, reg y, <=), o),
                         Op::LGt(x, y, o) => turn!(less!(x, reg y, >), o),
                         Op::LGe(x, y, o) => turn!(less!(x, reg y, >=), o),
-                        Op::LNe(x, y, o) => turn!(!alike!(r!(x), r!(y)), o),
-                        Op::LSNe(x, y, o) => turn!(!same!(r!(x), r!(y)), o),
+                        Op::LNe(x, y, o) => turn!(!alike!(x, y), o),
+                        Op::LSNe(x, y, o) => turn!(!same!(x, reg y), o),
                         Op::LLtI(x, n, o) => turn!(less!(x, int n, <), o),
                         Op::LLeI(x, n, o) => turn!(less!(x, int n, <=), o),
                         Op::LGtI(x, n, o) => turn!(less!(x, int n, >), o),
@@ -1455,12 +1467,12 @@ impl Vm {
                         Op::JNLeI(x, n, o) => branch!(!less!(x, int n, <=), o),
                         Op::JNGtI(x, n, o) => branch!(!less!(x, int n, >), o),
                         Op::JNGeI(x, n, o) => branch!(!less!(x, int n, >=), o),
-                        Op::JSEq(x, y, o) => branch!(same!(r!(x), r!(y)), o),
-                        Op::JSNe(x, y, o) => branch!(!same!(r!(x), r!(y)), o),
-                        Op::JSEqI(x, n, o) => branch!(same!(r!(x), Value::int(n as i32)), o),
-                        Op::JSNeI(x, n, o) => branch!(!same!(r!(x), Value::int(n as i32)), o),
-                        Op::JEq(x, y, o) => branch!(alike!(r!(x), r!(y)), o),
-                        Op::JNe(x, y, o) => branch!(!alike!(r!(x), r!(y)), o),
+                        Op::JSEq(x, y, o) => branch!(same!(x, reg y), o),
+                        Op::JSNe(x, y, o) => branch!(!same!(x, reg y), o),
+                        Op::JSEqI(x, n, o) => branch!(same!(x, int n), o),
+                        Op::JSNeI(x, n, o) => branch!(!same!(x, int n), o),
+                        Op::JEq(x, y, o) => branch!(alike!(x, y), o),
+                        Op::JNe(x, y, o) => branch!(!alike!(x, y), o),
 
                         Op::NewEnv(d, p, n) => {
                             let parent = if p == u16::MAX { UNDEFINED } else { r!(p) };

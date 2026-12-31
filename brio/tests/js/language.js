@@ -250,3 +250,30 @@ same(/[/]\/(?<n>a)/.exec('//a').groups.n, 'a');
   var count = 0; for (i = 0; i < 100000; i++) { count += i & 1; } same(count, 50000); function thrower() { for (var k = 0; k < { valueOf: function () { throw new RangeError('x'); } }; k++) { } } throws(RangeError, thrower);
   var c = 0; for (var a = 0; a < 3; a++) for (var b = 0; b < a; b++) c += b; same(c, 1); var u; i = 0; while (u != null) i++; same(i, 0); for (i = 0; i < u; i++) { } same(i, 0); for (i = 0; i < NaN; i++) { } same(i, 0);
 })();
+
+// Numbers that become 32-bit integers, and arithmetic on numbers with fractions.
+(function () {
+  var v = [2147483647.5, 2147483648, -2147483648.9, -2147483649, 4294967296.5, 4294967295, 9007199254740992, -9007199254740992, 9e18, -9e18, 8.9e18, 9.1e18, 1e19, -1e19, 1e300, -1.5, 0.9, -0.9, 1e21, 12345678901234567890, 3000000000.7, -3000000000.7, NaN, Infinity, -Infinity], out = [], i;
+  for (i = 0; i < v.length; i++) out.push(v[i] | 0);
+  same(out.join(), '2147483647,-2147483648,-2147483648,2147483647,0,-1,0,0,-494665728,494665728,-2063990784,1074659328,-1981284352,1981284352,0,-1,0,0,-559939584,-350287872,-1294967296,1294967296,0,0,0');
+  out = []; for (i = 0; i < v.length; i++) out.push(v[i] >> 1, v[i] & 0xffff, v[i] << 2, ~v[i], v[i] ^ 5);
+  var want = []; for (i = 0; i < v.length; i++) { var n = v[i] | 0; want.push(n >> 1, n & 0xffff, n << 2, ~n, n ^ 5); } same(out.join(), want.join());
+  same([3000000000.7 >>> 0, -1.5 >>> 0, 1e19 >>> 0, -3000000000.7 >>> 4], [3000000000, 4294967295, 2313682944, 80935456]);
+  var a = 0.5, b = 0.25, c = 3, d = 1e308, n = NaN, z = -0;
+  same([a + b, a - b, a * b, a + c, c + a, c - a, a * c, d + d, d * 10, -d - d, d - d, n + a, a * n, n - n, 1 / (z + z), 1 / (z * c), 1 / (z - z), 0.1 + 0.2, 1 / (a - a)],
+    [0.75, 0.25, 0.125, 3.5, 3.5, 2.5, 1.5, Infinity, Infinity, -Infinity, 0, NaN, NaN, NaN, -Infinity, -Infinity, Infinity, 0.30000000000000004, Infinity]);
+  var inf = d + d, nan = inf - inf, m = new Map([[nan, 1]]); same([nan !== nan, Object.is(nan, NaN), m.get(NaN), m.get(0 * inf), [nan].includes(NaN), isNaN(inf * 0), typeof (inf * 0)], [true, true, 1, 1, true, true, 'number']);
+  var x = 2147483647, y = -2147483648; same([x + 1, y - 1, x * 2, x * x, y * y, y * -1, x + 0.5, 0 * -1, 1 / (0 * -1), 46341 * 46341, -46341 * 46341], [2147483648, -2147483649, 4294967294, 4611686014132420609, 4611686018427387904, 2147483648, 2147483647.5, -0, -Infinity, 2147488281, -2147488281]);
+  x++; y--; same([x, y], [2147483648, -2147483649]); x = 2147483647; y = x++; same([x, y], [2147483648, 2147483647]); x = 1.5; x++; ++x; x--; same(x, 2.5); x = '5'; x++; same(x, 6); x = 10n; x++; same(x, 11n);
+})();
+
+// `==` and `===` of registers of every kind, in tests and as values.
+(function () {
+  var o = {}, p = {}, s = 'a', t = 'a', sym = Symbol(), u, n = null, vals = [0, 1, -0, 1.5, NaN, '1', '', 'a', true, false, null, undefined, o, p, sym, 1n, [1], { valueOf: function () { return 1; } }], out = '', i, j;
+  for (i = 0; i < vals.length; i++) for (j = 0; j < vals.length; j++) { var a = vals[i], b = vals[j]; out += (a == b ? 1 : 0) + (a != b ? 2 : 0) + (a === b ? 4 : 0) + (a !== b ? 8 : 0) + (a == b) + (a === b) * 2; if (a == b) out += 'e'; if (a === b) out += 's'; }
+  var h = 0; for (i = 0; i < out.length; i++) h = (h * 31 + out.charCodeAt(i)) | 0; same([out.length, h], [707, 1276051335]);
+  var eq = 0, seq = 0; for (i = 0; i < vals.length; i++) for (j = 0; j < vals.length; j++) { if (vals[i] == vals[j]) eq++; if (vals[i] === vals[j]) seq++; } same([eq, seq], [59, 19]);
+  same([o == o, o == p, o != p, o === o, o !== p, s == t, s === t, u == n, u === n, 1 == 1, 1 == 2, 1 === 1.0, 1 == '1', 1 === '1', 0 == -0, 0 === -0, NaN == NaN, sym == sym, 1n == 1, 1n === 1], [true, false, true, true, true, true, true, true, false, true, false, true, true, false, true, true, false, true, true, false]);
+  var k = 0; for (i = 0; i !== 5; i++) k += i; for (i = 0; i != 5; i++) k += i; i = 0; while (i !== 3) i++; do { i--; } while (i != 0); same([k, i], [20, 0]);
+  if (o === p) k = -1; if (o == p) k = -1; if (!(o !== p)) k = -1; if (i === 0) k++; if (i !== 0) k = -1; if (i === 0.5) k = -1; if (s === 0) k = -1; if (s !== 0) k++; same(k, 22);
+})();
