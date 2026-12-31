@@ -274,7 +274,7 @@ impl Page {
         let mut dom = crate::html::parse(html);
         timing.parse_ms = ms(t);
         crate::csp::new_page(url);
-        crate::csp::read_metas(&dom);
+        crate::csp::read_metas(&dom, Dom::ROOT);
         let injections = crate::ext::for_url(url);
         let mut ext_sheets = Vec::new();
         for inj in &injections {
@@ -737,7 +737,7 @@ impl Page {
                 let base = base.get_or_insert_with(|| crate::loads::base_of(&self.dom, doc, &self.url));
                 if let Ok(u) = base.join(&src) {
                     let cors = crate::loads::image_cors(&self.dom, n);
-                    crate::loads::image(net, &u, density, cors);
+                    crate::csp::within(doc, || crate::loads::image(net, &u, density, cors));
                     out.push((n, u, density, cors));
                 }
             }

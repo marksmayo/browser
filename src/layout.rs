@@ -783,6 +783,7 @@ impl LBox {
     fn bfc_root(&self) -> bool {
         let s = &self.style;
         s.float != Float::None
+            || s.flow_root
             || s.is_abs()
             || s.overflow != Overflow::Visible
             || s.columns != (None, None)
@@ -4211,7 +4212,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "display: flow-root is laid out as a plain block: see the report"]
     fn flow_roots_hold_their_floats_and_margins() {
         // CSS Display 3, 2.1: flow-root makes a block that is a root for floats and keeps its children's margins in.
         let s = shot("<div style='background:#0f0;display:flow-root'><div style='float:left;width:50px;height:50px'></div></div>");

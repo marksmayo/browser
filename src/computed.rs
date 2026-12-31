@@ -303,6 +303,7 @@ fn side(p: &str) -> Option<usize> {
 /// A property whose value is in the style as it is.
 fn plain(st: &Style, prop: &str) -> Option<String> {
     Some(match prop {
+        "display" if st.flow_root && st.display == Display::Block => "flow-root".to_string(),
         "display" => st.display.name().to_string(),
         "position" => st.position.name().to_string(),
         "float" | "css-float" => st.float.name().to_string(),

@@ -428,7 +428,7 @@ kw_enum!(Display {
     TableHeaderGroup = "table-header-group", TableFooterGroup = "table-footer-group", TableRow = "table-row",
     TableCell = "table-cell", TableColumn = "table-column", TableColumnGroup = "table-column-group",
     TableCaption = "table-caption", Flex = "flex", InlineFlex = "inline-flex", Grid = "grid", InlineGrid = "inline-grid",
-    Contents = "contents",
+    Contents = "contents", FlowRoot = "flow-root",
 });
 kw_enum!(Position { Static = "static", Relative = "relative", Absolute = "absolute", Fixed = "fixed", Sticky = "sticky" });
 kw_enum!(Float { None = "none", Left = "left", Right = "right" });
@@ -1531,7 +1531,7 @@ fn parse_value(name: &str, v: &[&Tok], raw: &[Tok], out: &mut Vec<(Prop, Val)>) 
             None => false,
         },
         "display" => one!(P::Display, match kws {
-            "flow-root" | "run-in" | "-webkit-box" => Some(Val::Display(Display::Block)),
+            "run-in" | "-webkit-box" => Some(Val::Display(Display::Block)),
             "-webkit-flex" => Some(Val::Display(Display::Flex)),
             _ => Display::parse(kws).map(Val::Display),
         }),

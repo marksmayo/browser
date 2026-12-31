@@ -67,6 +67,8 @@ pub enum VAlignC {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Style {
     pub display: Display,
+    /// `display: flow-root`: a block that holds its floats and its children's margins. `display` says block.
+    pub flow_root: bool,
     pub position: Position,
     pub float: Float,
     pub clear: Clear,
@@ -202,6 +204,7 @@ impl Style {
     pub fn initial() -> Style {
         Style {
             display: Display::Inline,
+            flow_root: false,
             position: Position::Static,
             float: Float::None,
             clear: Clear::None,
@@ -401,7 +404,7 @@ fn to_px(l: Len, em: f32, cx: &Ctx) -> f32 {
 pub fn copy_prop(st: &mut Style, from: &Style, prop: Prop) {
     use Prop::*;
     match prop {
-        Display => st.display = from.display,
+        Display => (st.display, st.flow_root) = (from.display, from.flow_root),
         Position => st.position = from.position,
         Float => st.float = from.float,
         Clear => st.clear = from.clear,
@@ -582,7 +585,10 @@ fn apply(st: &mut Style, parent: &Style, prop: Prop, val: &Val, cx: &Ctx) {
     let em = st.font_size;
     let size = |l: &Len| to_size(*l, em, cx);
     match (prop, val) {
-        (P::Display, Val::Display(d)) => st.display = *d,
+        (P::Display, Val::Display(d)) => {
+            st.flow_root = *d == Display::FlowRoot;
+            st.display = if st.flow_root { Display::Block } else { *d };
+        }
         (P::Position, Val::Position(p)) => st.position = *p,
         (P::Float, Val::Float(f)) => st.float = *f,
         (P::Clear, Val::Clear(c)) => st.clear = *c,

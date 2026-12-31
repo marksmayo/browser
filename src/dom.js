@@ -12,10 +12,11 @@
   // The platform's own use of these is not the page's, and is not held to the page's policy.
   const realEval = g.eval, RealFunction = g.Function;
   let cspOn = false, cspDue = false;
-  const ofThisPage = (el) => !frameDocs.size || !frameDocs.has(el.ownerDocument[ID]);
-  function cspAsk(kind, what, nonce, byScript) {
+  // The document an element's policy is that of: 0 is the page, else the document of a frame.
+  const cspDoc = (el) => (el && frameDocs.size && el.ownerDocument && frameDocs.has(el.ownerDocument[ID]) ? el.ownerDocument[ID] : 0);
+  function cspAsk(kind, what, nonce, byScript, el) {
     if (!cspOn) return true;
-    const ok = N.csp(kind, String(what), nonce === null || nonce === undefined ? null : String(nonce), byScript ? 1 : 0);
+    const ok = N.csp(kind, String(what), nonce === null || nonce === undefined ? null : String(nonce), byScript ? 1 : 0, cspDoc(el));
     if (!cspDue) { cspDue = true; addTimer(cspFlush, 0, [], false); }
     return ok;
   }
@@ -26,7 +27,7 @@
     if (!list) return;
     for (const v of JSON.parse(list)) {
       try {
-        dispatch(document, new SecurityPolicyViolationEvent('securitypolicyviolation', { bubbles: true, composed: true, documentURI: document.URL, referrer: document.referrer, blockedURI: v.blocked,
+        dispatch(v.doc ? wrap(v.doc) : document, new SecurityPolicyViolationEvent('securitypolicyviolation', { bubbles: true, composed: true, documentURI: document.URL, referrer: document.referrer, blockedURI: v.blocked,
           violatedDirective: v.effective, effectiveDirective: v.effective, originalPolicy: v.policy, disposition: v.enforced ? 'enforce' : 'report', statusCode: 200, lineNumber: v.line }));
       } catch (e) { report(e); }
     }
@@ -180,7 +181,7 @@
   // The function an on<event> attribute stands for, in the world of the document it is in.
   function compile(el, src) {
     const doc = frameDocs.size ? el.ownerDocument : document;
-    if (cspOn && ofThisPage(el) && !cspAsk('script-attr', src)) return function () {};
+    if (cspOn && !cspAsk('script-attr', src, null, false, el)) return function () {};
     return doc === document || !frameDocs.has(doc[ID]) ? new RealFunction('event', src) : new (viewOf(doc).Function)('event', src);
   }
   function invoke(cur, ev, capturePhase) {
@@ -357,9 +358,9 @@
     if (kind && !mod && !/javascript|ecmascript/.test(kind)) return;
     if (!mod && el.hasAttribute('nomodule')) return;
     const src = el.getAttribute('src');
-    if (cspOn && ofThisPage(el)) {
+    if (cspOn) {
       const nonce = el.getAttribute('nonce');
-      if (src === null ? !cspAsk('script-inline', el.textContent, nonce, true) : !cspAsk('script-url', N.resolve(src, el[ID]), nonce, true)) {
+      if (src === null ? !cspAsk('script-inline', el.textContent, nonce, true, el) : !cspAsk('script-url', N.resolve(src, el[ID]), nonce, true, el)) {
         if (src !== null) addTimer(() => dispatch(el, new Event('error')), 0, [], false);
         return;
       }
@@ -534,6 +535,13 @@
       if (kind && !mod && !/javascript|ecmascript/.test(kind)) continue;
       if (!mod && el.hasAttribute('nomodule')) continue;
       let code = el.textContent, url = el.baseURI;
+      if (cspOn) {
+        const nonce = el.getAttribute('nonce');
+        if (src === null ? !cspAsk('script-inline', code, nonce, false, el) : !cspAsk('script-url', N.resolve(src, id), nonce, false, el)) {
+          if (src !== null) dispatch(el, new Event('error'));
+          continue;
+        }
+      }
       if (src !== null) {
         const r = N.fetch(N.resolve(src, id));
         if (r === null || r[0] >= 400) { dispatch(el, new Event('error')); continue; }
@@ -2469,6 +2477,8 @@
       if (at !== null && /^https?:$/.test(at[1]) && at[9] !== N.urlParse(N.env('url'))[9]) { def(el, '_cdoc', null); return null; }
       const loaded = N.loadDoc(src || '', el[ID]);
       const doc = wrap(loaded[0]);
+      // The document may have come with a policy of its own.
+      if (!cspOn && N.csp('on', '', null, 0, 0)) cspOn = true;
       if (loaded[1] === 'xml') def(doc, '_xml', true);
       if (inline !== null && el._goto === undefined) N.parseDoc(doc[ID], inline);
       def(doc, '_frame', el);

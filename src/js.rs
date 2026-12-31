@@ -393,7 +393,7 @@ impl Host {
                     if !self.linked.contains_key(&key) {
                         let mut out = Vec::new();
                         let base = home.clone();
-                        if crate::csp::style_inline(&text, el.attr("nonce")) {
+                        if crate::csp::within(self.dom.top(e), || crate::csp::style_inline(&text, el.attr("nonce"))) {
                             crate::page::load_sheet(&text, &base, self.net(), &mut out, 0);
                         }
                         self.linked.insert(key.clone(), out);
@@ -405,7 +405,7 @@ impl Host {
                         crate::page::load_sheet(&css, &base, self.net(), &mut sheets, 0);
                         continue;
                     }
-                    let Some(u) = el.attr("href").and_then(|h| home.join(h.trim()).ok()).filter(|u| crate::csp::style_link(u, el.attr("nonce"))) else { continue };
+                    let Some(u) = el.attr("href").and_then(|h| home.join(h.trim()).ok()).filter(|u| crate::csp::within(self.dom.top(e), || crate::csp::style_link(u, el.attr("nonce")))) else { continue };
                     let wanted = el.attr("integrity").unwrap_or("").trim().to_string();
                     let key = if wanted.is_empty() { u.to_string() } else { format!("{u} {wanted}") };
                     if !self.linked.contains_key(&key) {
@@ -624,7 +624,7 @@ fn picture(a: Args, i: usize, ctx: &mut Vm) -> Res<Option<Rc<crate::layout::Imag
         let (src, density) = crate::loads::image_source(&h.dom, n)?;
         let u = h.base_of(n).join(&src).ok()?;
         let cors = crate::loads::image_cors(&h.dom, n);
-        crate::loads::image(h.net(), &u, density, cors).flatten()
+        crate::csp::within(h.dom.top(n), || crate::loads::image(h.net(), &u, density, cors)).flatten()
     }))
 }
 
@@ -1748,8 +1748,11 @@ fn natives() -> Vec<(&'static str, NativeFn)> {
             // The documents of other origins are not for this page to see.
             let url = url.filter(|u| !matches!(u.scheme(), "http" | "https") || u.origin() == h.base.origin());
             // Nor those the page's policy keeps out of its frames.
-            let url = url.filter(|u| frame.is_none() || crate::csp::frame(u));
+            let url = url.filter(|u| frame.is_none_or(|f| crate::csp::within(h.dom.top(f), || crate::csp::frame(u))));
             if let Some(r) = url.and_then(|u| h.net().fetch(&u).ok()) {
+                if frame.is_some() {
+                    crate::csp::frame_doc(doc, &r.url, &r.headers);
+                }
                 h.dom.addresses.insert(doc, r.url.clone());
                 let ty = r.content_type.to_ascii_lowercase();
                 if ty.contains("xml") && !ty.starts_with("text/html") {
@@ -1776,6 +1779,9 @@ fn natives() -> Vec<(&'static str, NativeFn)> {
                     for &c in &parsed.nodes[Dom::ROOT].children {
                         let k = import(&parsed, c, &mut h.dom);
                         h.dom.append(doc, k);
+                    }
+                    if frame.is_some() {
+                        crate::csp::read_metas(&h.dom, doc);
                     }
                 }
             }
@@ -1985,16 +1991,18 @@ fn natives() -> Vec<(&'static str, NativeFn)> {
         let (kind, what) = (str_arg(a, 0, ctx)?, str_arg(a, 1, ctx)?);
         let nonce = if a.n > 2 && !a.get(2).is_nullish() { Some(str_arg(a, 2, ctx)?) } else { None };
         let by_script = or_zero(a, 3, ctx)? != 0.0;
+        let doc = or_zero(a, 4, ctx)? as usize;
         let at = |rel: &str| host(|h| h.base.join(rel.trim()).ok());
-        Ok(Value::from(match kind.as_str() {
+        Ok(Value::from(crate::csp::within(doc, || match kind.as_str() {
             "script-url" => at(&what).is_none_or(|u| crate::csp::allows_element(Kind::Script, &u, nonce.as_deref(), by_script)),
             "script-inline" => crate::csp::allows_inline(Kind::Script, &what, nonce.as_deref(), by_script),
             "script-attr" => crate::csp::allows_inline(Kind::ScriptAttr, &what, None, false),
             "connect" => at(&what).is_none_or(|u| crate::csp::allows(Kind::Connect, &u)),
             "eval" => crate::csp::allows_eval(),
             "guards" => crate::csp::guards_eval(),
+            "on" => crate::csp::any(),
             _ => true,
-        }))
+        })))
     }));
     v.push(("__cspTake", |ctx, _, _| Ok(crate::csp::take_json().map_or(NULL, |t| s(&t, ctx)))));
     v.push(("__busy", |_, _, _| Ok(Value::int(crate::loads::busy() as i32))));
@@ -2006,7 +2014,7 @@ fn natives() -> Vec<(&'static str, NativeFn)> {
             let Some((src, density)) = crate::loads::image_source(&h.dom, n) else { return (0, (0.0, 0.0), String::new()) };
             let Ok(u) = h.base_of(n).join(&src) else { return (3, (0.0, 0.0), src) };
             let cors = crate::loads::image_cors(&h.dom, n);
-            match crate::loads::image(h.net(), &u, density, cors) {
+            match crate::csp::within(h.dom.top(n), || crate::loads::image(h.net(), &u, density, cors)) {
                 None => (1, (0.0, 0.0), u.into()),
                 Some(Some(i)) => (2, i.natural(), u.into()),
                 Some(None) => (3, (0.0, 0.0), u.into()),

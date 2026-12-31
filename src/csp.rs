@@ -67,6 +67,8 @@ pub struct Violation {
     pub enforced: bool,
     /// The line of the script refused, where it stood in the page.
     pub line: u32,
+    /// The document held to the policy: 0 for the page, else the document of a frame.
+    pub doc: usize,
 }
 
 #[derive(Default)]
@@ -80,6 +82,10 @@ struct State {
     asked: std::collections::HashMap<u64, bool>,
     /// The line of the script about to be asked about.
     line: u32,
+    /// The documents in frames that have policies of their own, with their addresses.
+    docs: std::collections::HashMap<usize, (Url, Vec<Policy>)>,
+    /// The document on whose behalf things are asked: 0 is the page.
+    cur: usize,
 }
 
 thread_local! {
@@ -127,21 +133,58 @@ pub fn new_page(url: &Url) {
         s.own = Some(url.clone());
         s.violations.clear();
         s.asked.clear();
+        s.docs.clear();
+        s.cur = 0;
     });
 }
 
-/// A `<meta http-equiv="Content-Security-Policy">` in the page adds a policy. It may not ask only for reports.
-pub fn add_meta(content: &str) {
+/// A `<meta http-equiv="Content-Security-Policy">` in a document adds a policy. It may not ask only for reports.
+fn add_meta(doc: usize, content: &str) {
     let mut more = parse(content, false);
     for p in &mut more {
         p.directives.retain(|(n, _)| !matches!(n.as_str(), "report-uri" | "frame-ancestors" | "sandbox"));
     }
-    STATE.with(|s| s.borrow_mut().policies.extend(more));
+    STATE.with(|s| {
+        let mut s = s.borrow_mut();
+        match s.docs.get_mut(&doc) {
+            _ if doc == 0 => s.policies.extend(more),
+            Some(d) => d.1.extend(more),
+            None => {}
+        }
+    });
+}
+
+/// The document of a frame came from this address with these headers: it has policies of its own.
+pub fn frame_doc(doc: usize, url: &Url, headers: &[(String, String)]) {
+    let mut found = Vec::new();
+    for (name, value) in headers {
+        match name.to_ascii_lowercase().as_str() {
+            "content-security-policy" => found.extend(parse(value, false)),
+            "content-security-policy-report-only" => found.extend(parse(value, true)),
+            _ => {}
+        }
+    }
+    STATE.with(|s| s.borrow_mut().docs.insert(doc, (url.clone(), found)));
+}
+
+/// Ask on behalf of a document: the page (0, or any document that is not in a frame) or the document of a frame.
+pub fn within<R>(doc: usize, f: impl FnOnce() -> R) -> R {
+    let was = STATE.with(|s| {
+        let mut s = s.borrow_mut();
+        let doc = if s.docs.contains_key(&doc) { doc } else { 0 };
+        std::mem::replace(&mut s.cur, doc)
+    });
+    let out = f();
+    STATE.with(|s| s.borrow_mut().cur = was);
+    out
 }
 
 /// Is any policy in force? Pages without one pay nothing more.
 pub fn any() -> bool {
-    STATE.with(|s| !s.borrow().policies.is_empty())
+    STATE.with(|s| {
+        let s = s.borrow();
+        !s.policies.is_empty() || s.docs.values().any(|d| !d.1.is_empty())
+    })
 }
 
 pub fn take_violations() -> Vec<Violation> {
@@ -154,7 +197,7 @@ pub fn take_json() -> Option<String> {
     if found.is_empty() {
         return None;
     }
-    let list: Vec<_> = found.iter().map(|v| serde_json::json!({"effective": v.effective, "violated": v.violated, "blocked": v.blocked, "policy": v.policy, "enforced": v.enforced, "line": v.line})).collect();
+    let list: Vec<_> = found.iter().map(|v| serde_json::json!({"effective": v.effective, "violated": v.violated, "blocked": v.blocked, "policy": v.policy, "enforced": v.enforced, "line": v.line, "doc": v.doc})).collect();
     Some(serde_json::Value::Array(list).to_string())
 }
 
@@ -164,7 +207,7 @@ fn once(key: (u8, &str, Option<&str>), ask: impl FnOnce() -> bool) -> bool {
         return true;
     }
     let mut h = std::collections::hash_map::DefaultHasher::new();
-    std::hash::Hash::hash(&key, &mut h);
+    std::hash::Hash::hash(&(key, STATE.with(|s| s.borrow().cur)), &mut h);
     let k = std::hash::Hasher::finish(&h);
     if let Some(known) = STATE.with(|s| s.borrow().asked.get(&k).copied()) {
         return known;
@@ -199,15 +242,15 @@ pub fn frame(url: &Url) -> bool {
     once((4, url.as_str(), None), || allows(Kind::Frame, url))
 }
 
-/// The policies that `<meta>` elements of a document state.
-pub fn read_metas(dom: &crate::dom::Dom) {
-    for n in dom.descendants(crate::dom::Dom::ROOT) {
+/// The policies that `<meta>` elements of a document state: the page's (root 0) or a frame's.
+pub fn read_metas(dom: &crate::dom::Dom, root: usize) {
+    for n in dom.descendants(root) {
         let Some(e) = dom.element(n) else { continue };
         if e.tag == "body" {
             break;
         }
         if e.tag == "meta" && e.attr("http-equiv").is_some_and(|v| v.trim().eq_ignore_ascii_case("content-security-policy")) {
-            add_meta(e.attr("content").unwrap_or(""));
+            add_meta(root, e.attr("content").unwrap_or(""));
         }
     }
 }
@@ -364,14 +407,19 @@ fn list_allows(kind: Kind, list: &[String], ask: &Ask, own: &Url) -> bool {
 fn check(kind: Kind, ask: Ask) -> bool {
     STATE.with(|s| {
         let mut s = s.borrow_mut();
-        if s.policies.is_empty() {
+        let doc = s.cur;
+        let (own, policies) = match s.docs.get(&doc) {
+            Some((own, policies)) => (Some(own.clone()), policies),
+            None => (s.own.clone(), &s.policies),
+        };
+        if policies.is_empty() {
             return true;
         }
-        let Some(own) = s.own.clone() else { return true };
-        let line = if matches!(ask, Ask::Inline { .. }) { std::mem::take(&mut s.line) } else { 0 };
+        let Some(own) = own else { return true };
+        let line = if matches!(ask, Ask::Inline { .. }) { s.line } else { 0 };
         let mut allowed = true;
         let mut found = Vec::new();
-        for p in &s.policies {
+        for p in policies {
             let Some((name, list)) = kind.directives().iter().find_map(|d| p.directives.iter().find(|(n, _)| n == d)) else { continue };
             if list_allows(kind, list, &ask, &own) {
                 continue;
@@ -387,9 +435,10 @@ fn check(kind: Kind, ask: Ask) -> bool {
                 Ask::Eval => "eval".to_string(),
             };
             let effective = if matches!(ask, Ask::Eval) { "script-src" } else { kind.directives()[0] };
-            found.push(Violation { effective: effective.to_string(), violated: name.clone(), blocked, policy: p.text.clone(), enforced: !p.report_only, line });
+            found.push(Violation { effective: effective.to_string(), violated: name.clone(), blocked, policy: p.text.clone(), enforced: !p.report_only, line, doc });
             allowed &= p.report_only;
         }
+        s.line = 0;
         s.violations.extend(found);
         allowed
     })
@@ -424,7 +473,8 @@ pub fn allows_eval() -> bool {
 pub fn guards_eval() -> bool {
     STATE.with(|s| {
         let s = s.borrow();
-        s.policies.iter().any(|p| Kind::Script.directives()[1..].iter().find_map(|d| p.directives.iter().find(|(n, _)| n == d)).is_some_and(|(_, list)| !keyword(list, "'unsafe-eval'")))
+        let policies = s.docs.get(&s.cur).map_or(&s.policies, |d| &d.1);
+        policies.iter().any(|p| Kind::Script.directives()[1..].iter().find_map(|d| p.directives.iter().find(|(n, _)| n == d)).is_some_and(|(_, list)| !keyword(list, "'unsafe-eval'")))
     })
 }
 
