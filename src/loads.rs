@@ -279,6 +279,61 @@ pub fn listen(net: &Net, url: Url, last: String, credentials: bool) -> u32 {
     })
 }
 
+/// Start the network side of a peer connection (see `rtc::peer`), as the page's scripts describe
+/// it; what it says arrives under the number returned, as from a WebSocket, and it is given orders
+/// with `say`. Zero if there is to be none. `secure` says the page is one that may be told (the
+/// name of) this machine's address.
+pub fn peer(spec: &str, secure: bool) -> u32 {
+    use crate::rtc::peer::{run, Input};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    /// How many there may be at a time, in all.
+    const MOST: usize = 64;
+    static OPEN: AtomicUsize = AtomicUsize::new(0);
+    // With a go-between set for the browser, datagrams would go around it: none are sent. Nor
+    // are any when the page's own policy says it is to have no such connections.
+    let udp = crate::net::proxy().is_none() && !crate::csp::blocks_webrtc();
+    let Some((setup, udp, servers)) = crate::rtc::api::setup(spec, secure, udp) else { return 0 };
+    if OPEN.fetch_add(1, Ordering::SeqCst) >= MOST {
+        OPEN.fetch_sub(1, Ordering::SeqCst);
+        return 0;
+    }
+    LOADS.with(|l| {
+        let mut l = l.borrow_mut();
+        l.next += 1;
+        let (id, tx) = (l.next, l.tx.clone());
+        let (say, orders) = channel::<Say>();
+        l.sockets.insert(id, say);
+        let (more, inputs) = channel();
+        let pass = more.clone();
+        // The page's orders, in the shape the thread takes them; when the page is gone, so is this.
+        std::thread::spawn(move || {
+            loop {
+                let next = match orders.recv() {
+                    Ok(Say::Text(t)) => Input::Order(t),
+                    Ok(Say::Bytes(b)) => Input::Message(b),
+                    Ok(Say::Close(..)) | Err(_) => Input::Gone,
+                };
+                let gone = matches!(next, Input::Gone);
+                if pass.send(next).is_err() || gone {
+                    break;
+                }
+            }
+        });
+        std::thread::spawn(move || {
+            run(setup, udp, servers, more, inputs, |s| {
+                let said = match s {
+                    crate::rtc::peer::Said::Text(t) => Said::Text(t),
+                    crate::rtc::peer::Said::Bytes(b) => Said::Bytes(b),
+                };
+                drop(tx.send(Sent::Socket(id, said)));
+            });
+            OPEN.fetch_sub(1, Ordering::SeqCst);
+            drop(tx.send(Sent::Socket(id, Said::Closed(1000, String::new(), true))));
+        });
+        id
+    })
+}
+
 /// Send on a WebSocket, or close it.
 pub fn say(id: u32, what: Say) {
     LOADS.with(|l| {

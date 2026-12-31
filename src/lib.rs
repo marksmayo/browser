@@ -37,6 +37,7 @@ pub mod page;
 pub mod paint;
 pub mod places;
 pub mod reader;
+pub mod rtc;
 pub mod shell;
 pub mod socket;
 pub mod shadow;
