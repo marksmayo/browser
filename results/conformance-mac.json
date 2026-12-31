@@ -66,9 +66,9 @@
   },
   "octane": {
     "ours": null,
-    "chrome": 36147,
-    "safari": 48323,
-    "opera": 48782,
+    "chrome": 36170,
+    "safari": 67046,
+    "opera": 55867,
     "versions": {
       "ours": null,
       "chrome": "Chrome 159.0.8154.59",
@@ -79,9 +79,9 @@
   },
   "speedometer": {
     "ours": null,
-    "chrome": 20,
-    "safari": 16.8,
-    "opera": 15.7,
+    "chrome": 20.6,
+    "safari": 13.1,
+    "opera": 19.9,
     "versions": {
       "ours": null,
       "chrome": "Chrome 159.0.8154.59",
@@ -92,9 +92,9 @@
   },
   "jetstream": {
     "ours": null,
-    "chrome": 168.4,
-    "safari": 131.12,
-    "opera": 137.36,
+    "chrome": 179.79,
+    "safari": 162.86,
+    "opera": 153.16,
     "versions": {
       "ours": null,
       "chrome": "Chrome 159.0.8154.59",
@@ -105,9 +105,9 @@
   },
   "motionmark": {
     "ours": null,
-    "chrome": 264.03,
+    "chrome": 408.35,
     "safari": null,
-    "opera": 415.32,
+    "opera": 288.88,
     "versions": {
       "ours": null,
       "chrome": "Chrome 159.0.8154.59",
@@ -118,7 +118,7 @@
   },
   "browseraudit": {
     "ours": null,
-    "chrome": 399,
+    "chrome": 397,
     "safari": 402,
     "opera": 398,
     "versions": {
@@ -131,9 +131,9 @@
   },
   "kraken": {
     "ours": null,
-    "chrome": 610.9,
-    "safari": 610.9,
-    "opera": 730.8,
+    "chrome": 476.9,
+    "safari": 511.3,
+    "opera": 572.1,
     "versions": {
       "ours": null,
       "chrome": "Chrome 159.0.8154.59",
@@ -144,9 +144,9 @@
   },
   "ares6": {
     "ours": null,
-    "chrome": 11.61,
-    "safari": 16.47,
-    "opera": 12.52,
+    "chrome": 8.9,
+    "safari": 11.87,
+    "opera": 9.19,
     "versions": {
       "ours": null,
       "chrome": "Chrome 159.0.8154.59",
@@ -157,9 +157,9 @@
   },
   "badssl": {
     "ours": null,
-    "chrome": 36,
+    "chrome": 35,
     "safari": null,
-    "opera": 37,
+    "opera": 36,
     "versions": {
       "ours": null,
       "chrome": "Chrome 159.0.8154.59",
