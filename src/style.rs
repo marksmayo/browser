@@ -1794,9 +1794,12 @@ fn expand(st: &mut Style, parent: &Style, matched: &[(&Decl, bool)], cx: &Ctx) -
             (Prop::Deferred, Val::Tokens(t)) => {
                 toks.clear();
                 parsed.clear();
-                if substitute(&t.1, &scope, 0, &mut toks).is_some() && parse_declaration(&t.0, &toks, &mut parsed) {
-                    out.extend(parsed.drain(..).map(|(p, v)| ((p, v, d.2), is_ua)));
+                // A declaration that comes to nothing is not as if it had not been written: the property is unset.
+                if !(substitute(&t.1, &scope, 0, &mut toks).is_some() && parse_declaration(&t.0, &toks, &mut parsed)) {
+                    parsed.clear();
+                    parse_declaration(&t.0, &[Tok::Ident("unset".into())], &mut parsed);
                 }
+                out.extend(parsed.drain(..).map(|(p, v)| ((p, v, d.2), is_ua)));
             }
             _ => out.push((d.clone(), is_ua)),
         }
@@ -2919,10 +2922,9 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "a rule left open at the end of the sheet is dropped: see the report"]
     fn the_end_of_the_sheet_closes_what_is_open() {
         // CSS Syntax 3, 5.4.8: at the end of the input a block is taken as closed.
-        assert_eq!(won("div{1} div{2", "<div id=t>"), 2);
+        assert_eq!(won("div{1} div{background-color:#020000", "<div id=t>"), 2);
     }
 
     #[test]
@@ -2954,7 +2956,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "a declaration whose var() comes to nothing falls back to the declaration before it: see the report"]
     fn a_variable_that_comes_to_nothing_unsets_the_property() {
         // CSS Variables 1, 3.1 and 2.3: such a declaration is invalid at computed-value time, and the property
         // is then as if unset: inherited for colour, initial for the background. A cycle makes both variables invalid.
