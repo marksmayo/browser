@@ -1163,7 +1163,7 @@ impl<'a> Painter<'a> {
         if let Some(m) = &b.marker {
             if let Some(baseline) = first_baseline(b) {
                 let ms = b.marker_style.as_deref().unwrap_or(st);
-                let font = self.fonts.resolve_as(&ms.font_family, ms.font_weight, ms.italic, &ms.look, false);
+                let font = self.fonts.resolve_as(&ms.font_family, ms.font_weight, ms.italic, &ms.look, false, ms.font_size);
                 let w = self.fonts.measure(font, ms.font_size, m);
                 let gap = st.font_size * 0.4;
                 self.canvas.text(self.fonts, font, ms.font_size, b.x + self.ox - w - gap, baseline + self.oy, m, ms.color, 0.0);

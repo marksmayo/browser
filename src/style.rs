@@ -4,6 +4,7 @@ use crate::gridcss::{Bound, GridLine, Template, Track};
 use crate::css::*;
 use crate::dom::{Dom, Element, NodeData, NodeId};
 use crate::effects::{Backgrounds, BgSize, Effects, Filter, Step};
+use crate::look::{Look, Part};
 use crate::map::HashMap;
 use std::rc::Rc;
 
@@ -550,7 +551,13 @@ pub fn copy_prop(st: &mut Style, from: &Style, prop: Prop) {
         TextShadow => st.text_shadow = from.text_shadow.clone(),
         FontFeatureSettings if st.look.settings != from.look.settings => Rc::make_mut(&mut st.look).settings = from.look.settings.clone(),
         FontFeatureSettings => {}
-        FontVariantLigatures | FontVariantCaps | FontVariantNumeric | FontVariantEastAsian | FontVariantPosition | FontVariantEmoji | FontVariantAlternates | FontKerning => {
+        FontVariantAlternates => Look::set(&mut st.look, &mut st.italic, &Part::Names(from.look.sets[6], from.look.names.clone())),
+        FontStretch => Look::set(&mut st.look, &mut st.italic, &Part::Wider(from.look.wider)),
+        FontVariationSettings => Look::set(&mut st.look, &mut st.italic, &Part::Places(from.look.places.clone())),
+        FontSizeAdjust => Look::set(&mut st.look, &mut st.italic, &Part::Adjust(from.look.adjust)),
+        FontPalette => Look::set(&mut st.look, &mut st.italic, &Part::Palette(from.look.palette.clone())),
+        FontVariantLigatures | FontVariantCaps | FontVariantNumeric | FontVariantEastAsian | FontVariantPosition | FontVariantEmoji | FontKerning | FontSynthesisWeight | FontSynthesisStyle | FontSynthesisSmallCaps
+        | FontOpticalSizing => {
             let i = prop as usize - FontVariantLigatures as usize;
             if st.look.sets[i] != from.look.sets[i] {
                 Rc::make_mut(&mut st.look).sets[i] = from.look.sets[i];
@@ -590,7 +597,7 @@ pub fn copy_prop(st: &mut Style, from: &Style, prop: Prop) {
         FontFamily => st.font_family = from.font_family.clone(),
         FontSize => (st.font_size, st.exact_size) = (from.font_size, from.exact_size),
         FontWeight => st.font_weight = from.font_weight,
-        FontStyle => st.italic = from.italic,
+        FontStyle => Look::set(&mut st.look, &mut st.italic, &Part::Lean(from.italic, from.look.lean)),
         LineHeight => st.line_height = from.line_height,
         TextAlign => st.text_align = from.text_align,
         Direction => st.rtl = from.rtl,
@@ -847,6 +854,7 @@ fn apply(st: &mut Style, parent: &Style, prop: Prop, val: &Val, cx: &Ctx) {
                 Rc::make_mut(&mut st.look).sets[i] = *w;
             }
         }
+        (_, Val::Look(part)) => Look::set(&mut st.look, &mut st.italic, part),
         (_, Val::Features(f)) => {
             if st.look.settings != *f {
                 Rc::make_mut(&mut st.look).settings = f.clone();
@@ -888,7 +896,6 @@ fn apply(st: &mut Style, parent: &Style, prop: Prop, val: &Val, cx: &Ctx) {
                 FontWeight::Lighter => if p < 600 { 100 } else if p < 800 { 400 } else { 700 },
             }
         }
-        (P::FontStyle, Val::Bool(b)) => st.italic = *b,
         (P::LineHeight, Val::LineHeight(l)) => {
             st.line_height = match l {
                 LineHeight::Normal => LineH::Normal,

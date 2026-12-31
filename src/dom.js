@@ -2918,7 +2918,7 @@
     'background-attachment background-clip background-color background-image background-origin background-position background-repeat background-size ' +
     'border-bottom-color border-bottom-left-radius border-bottom-right-radius border-bottom-style border-bottom-width border-collapse border-left-color border-left-style border-left-width ' +
     'border-right-color border-right-style border-right-width border-spacing border-top-color border-top-left-radius border-top-right-radius border-top-style border-top-width bottom box-shadow box-sizing ' +
-    'break-after break-before break-inside caption-side clear color column-count column-gap column-rule-color column-rule-style column-rule-width column-span column-width content counter-increment counter-reset counter-set cursor direction display empty-cells fill filter flex-basis flex-direction flex-grow flex-shrink flex-wrap float font-family font-feature-settings font-kerning font-size font-style font-variant font-variant-alternates font-variant-caps font-variant-east-asian font-variant-emoji font-variant-ligatures font-variant-numeric font-variant-position font-weight ' +
+    'break-after break-before break-inside caption-side clear color column-count column-gap column-rule-color column-rule-style column-rule-width column-span column-width content counter-increment counter-reset counter-set cursor direction display empty-cells fill filter flex-basis flex-direction flex-grow flex-shrink flex-wrap float font-family font-feature-settings font-kerning font-optical-sizing font-palette font-size font-size-adjust font-stretch font-style font-synthesis-small-caps font-synthesis-style font-synthesis-weight font-variant font-variant-alternates font-variant-caps font-variant-east-asian font-variant-emoji font-variant-ligatures font-variant-numeric font-variant-position font-variation-settings font-weight ' +
     'grid-auto-columns grid-auto-flow grid-auto-rows grid-column-end grid-column-start grid-row-end grid-row-start grid-template-areas grid-template-columns grid-template-rows height ' +
     'justify-content justify-items justify-self left letter-spacing line-height list-style-image list-style-position list-style-type margin-bottom margin-left margin-right margin-top ' +
     'max-height max-width min-height min-width mix-blend-mode object-fit opacity order outline-color outline-offset outline-style outline-width overflow-wrap overflow-x overflow-y ' +
@@ -5615,8 +5615,12 @@
   // Fonts: what the page's @font-face rules and scripts have loaded, and what is still on its way.
   const STAGES = ['unloaded', 'loading', 'loaded', 'error'];
   const faceData = new WeakMap();
-  const readFace = (line) => { const p = line.split('\t'); return { family: p[0], weight: p[1], style: p[2], display: p[3], unicodeRange: p[4], stage: +p[5] }; };
-  const cssText = (d) => `font-family: ${JSON.stringify(d.family)}; src: ${d.source}; font-weight: ${d.weight}; font-style: ${d.style}; font-display: ${d.display}` + (d.unicodeRange && d.unicodeRange !== 'U+0-10FFFF' ? `; unicode-range: ${d.unicodeRange}` : '');
+  // Each descriptor as scripts call it, what it is if it is not said, and what a rule calls it.
+  const TOLD = [['weight', 'normal', 'font-weight'], ['style', 'normal', 'font-style'], ['stretch', 'normal', 'font-stretch'], ['display', 'auto', 'font-display'], ['unicodeRange', 'U+0-10FFFF', 'unicode-range'],
+    ['featureSettings', 'normal', 'font-feature-settings'], ['variationSettings', 'normal', 'font-variation-settings'], ['sizeAdjust', '100%', 'size-adjust'],
+    ['ascentOverride', 'normal', 'ascent-override'], ['descentOverride', 'normal', 'descent-override'], ['lineGapOverride', 'normal', 'line-gap-override']];
+  const readFace = (line) => { const p = line.split('\t'), d = { family: p[0], stage: +p[p.length - 1] }; TOLD.forEach((t, i) => { d[t[0]] = p[i + 1]; }); return d; };
+  const cssText = (d) => `font-family: ${JSON.stringify(d.family)}; src: ${d.source}` + TOLD.filter((t) => d[t[0]] !== t[1]).map((t) => `; ${t[2]}: ${d[t[0]]}`).join('');
   const reach = (f, stage) => {
     const own = faceData.get(f);
     if (own.stage >= stage && !own.rule) return;
@@ -5627,13 +5631,19 @@
   class FontFace {
     constructor(family, source, descriptors) {
       if (arguments.length < 2) throw new TypeError("Failed to construct 'FontFace': 2 arguments required");
-      const d = Object.assign({ style: 'normal', weight: 'normal', stretch: 'normal', display: 'auto', unicodeRange: 'U+0-10FFFF', featureSettings: 'normal', variant: 'normal', ascentOverride: 'normal', descentOverride: 'normal', lineGapOverride: 'normal' }, descriptors);
-      for (const k in d) d[k] = String(d[k]);
-      d.family = String(family).replace(/^(["'])(.*)\1$/, '$2');
+      const d = { family: String(family), variant: 'normal' };
+      let bad = '';
+      for (const [k, usual, name] of TOLD) {
+        const given = descriptors && descriptors[k];
+        const v = given === undefined ? usual : __fonts(7, name, String(given));
+        d[k] = v === null ? usual : v;
+        if (v === null) bad = `Failed to set '${given}' as a property value.`;
+      }
       d.stage = 0;
       d.promise = new Promise((yes, no) => { d.yes = yes; d.no = no; });
       d.promise.catch(() => {});
       faceData.set(this, d);
+      if (bad) { d.stage = 3; d.no(new DOMException(bad, 'SyntaxError')); return; }
       if (source instanceof ArrayBuffer || ArrayBuffer.isView(source)) {
         const whole = source instanceof ArrayBuffer;
         const name = __fontData(whole ? source : source.buffer, whole ? 0 : source.byteOffset, source.byteLength);
@@ -5649,7 +5659,8 @@
     get loaded() { return faceData.get(this).promise; }
     load() {
       const d = faceData.get(this);
-      if (d.stage || d.rule) return d.promise;
+      if (d.rule) return document.fonts[FETCH](this);
+      if (d.stage) return d.promise;
       const see = () => {
         d.stage = +(__fonts(2, cssText(d), '') || 3);
         if (d.stage === 1) later(see);
@@ -5661,8 +5672,27 @@
       return d.promise;
     }
   }
-  for (const k of ['family', 'style', 'weight', 'stretch', 'unicodeRange', 'variant', 'featureSettings', 'display', 'ascentOverride', 'descentOverride', 'lineGapOverride'])
-    Object.defineProperty(FontFace.prototype, k, { get() { return faceData.get(this)[k]; }, set(v) { const d = faceData.get(this); if (!d.rule) d[k] = String(v); }, enumerable: true, configurable: true });
+  const FETCH = Symbol('fetch');
+  // A family is told as a style sheet would have it.
+  const GENERIC = /^(serif|sans-serif|monospace|cursive|fantasy|system-ui|math|emoji|fangsong|ui-(serif|sans-serif|monospace|rounded))$/i;
+  Object.defineProperty(FontFace.prototype, 'family', { get() {
+    const d = faceData.get(this);
+    return d.rule || (/^-?[a-z_\u0080-\uffff][\w\u0080-\uffff-]*$/i.test(d.family) && !GENERIC.test(d.family)) ? d.family : JSON.stringify(d.family);
+  }, set(v) { change(this, 'family', String(v)); }, enumerable: true, configurable: true });
+  Object.defineProperty(FontFace.prototype, 'variant', { get() { return 'normal'; }, set() {}, enumerable: true, configurable: true });
+  for (const [k, , name] of TOLD) Object.defineProperty(FontFace.prototype, k, { get() { return faceData.get(this)[k]; }, set(v) {
+    const said = __fonts(7, name, String(v));
+    if (said === null) throw new DOMException(`Failed to set the '${k}' property on 'FontFace': Failed to set '${v}' as a property value.`, 'SyntaxError');
+    change(this, k, said);
+  }, enumerable: true, configurable: true });
+  /** Give a face another descriptor, on the page too if it is one of its faces. Those of style sheets stay as these say. */
+  const change = (f, k, v) => {
+    const d = faceData.get(f);
+    if (d.rule || d[k] === v) return;
+    const was = cssText(d);
+    d[k] = v;
+    if (d.listed) __fonts(8, was, cssText(d));
+  };
   class FontFaceSet extends EventTarget {
     #added = new Set();
     #rules = new Map();
@@ -5672,12 +5702,12 @@
       const lines = (__fonts(0, '', '') || '').split('\n').filter(Boolean).map(readFace);
       const listed = [...this.#added].filter((f) => faceData.get(f).listed), seen = new Map(), n = lines.length - listed.length;
       const out = lines.slice(0, Math.max(n, 0)).map((d) => {
-        let key = [d.family, d.weight, d.style, d.display, d.unicodeRange].join('\t');
+        let key = [d.family, ...TOLD.map((t) => d[t[0]])].join('\t');
         while (seen.has(key)) key += '\t';
         let f = this.#rules.get(key);
         if (!f) {
-          f = new FontFace(d.family, 'local(x)', { weight: d.weight, style: d.style, display: d.display, unicodeRange: d.unicodeRange });
-          faceData.get(f).rule = true;
+          f = new FontFace(d.family, 'local(x)');
+          Object.assign(faceData.get(f), d, { rule: true, stage: 0 });
         }
         reach(f, d.stage);
         seen.set(key, f);
@@ -5722,7 +5752,8 @@
     }
     add(f) {
       if (!faceData.has(f)) throw new TypeError("parameter 1 is not of type 'FontFace'");
-      if (faceData.get(f).rule) throw new DOMException('Cannot add a CSS-connected FontFace.', 'InvalidModificationError');
+      // One of a style sheet is there already.
+      if (faceData.get(f).rule) return this;
       if (!this.#added.has(f)) { this.#added.add(f); faceData.get(f).listed = __fonts(3, cssText(faceData.get(f)), '') != null; }
       return this;
     }
@@ -5748,10 +5779,10 @@
     load(font, text) {
       let faces;
       try { faces = this.#for(font, text); } catch (e) { return Promise.reject(e); }
-      return Promise.all(faces.map((f) => faceData.get(f).rule ? this.#fetch(f) : f.load()));
+      return Promise.all(faces.map((f) => f.load()));
     }
     /** Load a face of a style sheet before any text needs it. */
-    #fetch(f) {
+    [FETCH](f) {
       const at = this.#all().indexOf(f);
       if (at >= 0 && f.status === 'unloaded') __fonts(6, String(at), '');
       const see = () => { this.#all(); if (f.status === 'loading' || f.status === 'unloaded') later(see); };

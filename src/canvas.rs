@@ -412,7 +412,7 @@ impl Surface {
     fn letters(&self, fonts: &mut Fonts, text: &str) -> (Vec<(Vec<Pt>, bool)>, Vec<crate::font::Pic>, f32, f32, (f32, f32)) {
         let st = &self.st;
         let text: String = text.chars().map(|c| if c.is_ascii_whitespace() { ' ' } else { c }).collect();
-        let stack = fonts.resolve_as(&st.families, st.weight, st.italic, &st.look, st.spacing != 0.0);
+        let stack = fonts.resolve_as(&st.families, st.weight, st.italic, &st.look, st.spacing != 0.0, st.size);
         let face = fonts.face(stack);
         let (up, down) = (face.ascent * st.size, face.descent * st.size);
         let drop = match st.baseline {
@@ -673,7 +673,7 @@ pub fn say(key: u64, code: u32, text: &str, n: &[f64], fonts: &mut Fonts) -> Opt
                                 crate::css::FontWeight::Lighter => 300,
                             }
                         }
-                        (Prop::FontStyle, Val::Bool(b)) => st.italic = b,
+                        (Prop::FontStyle | Prop::FontStretch, Val::Look(part)) => crate::look::Look::set(&mut st.look, &mut st.italic, &part),
                         (Prop::FontVariantCaps, Val::Words(w)) if w != 0 => Rc::make_mut(&mut st.look).sets[1] = w,
                         (Prop::FontFamily, Val::Families(f)) => st.families = f.to_vec(),
                         (_, Val::Inherit | Val::Initial) => return None,
@@ -682,14 +682,16 @@ pub fn say(key: u64, code: u32, text: &str, n: &[f64], fonts: &mut Fonts) -> Opt
                 }
                 s.st = st;
                 let st = &s.st;
-                let names: Vec<String> = st.families.iter().map(|f| if f.contains(' ') { format!("\"{f}\"") } else { f.clone() }).collect();
+                let names: Vec<String> = st.families.iter().map(|f| crate::computed::family(f)).collect();
                 let weight = match st.weight {
                     400 => String::new(),
                     700 => "bold ".into(),
                     w => format!("{w} "),
                 };
                 let caps = if st.look.sets[1] == 1 { "small-caps " } else { "" };
-                return Some(format!("{}{caps}{weight}{}px {}", if st.italic { "italic " } else { "" }, st.size, names.join(", ")));
+                let style = Some(st.look.style_written(st.italic)).filter(|s| s != "normal").map(|s| s + " ").unwrap_or_default();
+                let wide = crate::look::width_word(st.look.wider + 10000).filter(|w| *w != "normal").map(|w| format!("{w} ")).unwrap_or_default();
+                return Some(format!("{style}{caps}{weight}{wide}{}px {}", st.size, names.join(", ")));
             }
             // Text runs from left to right.
             7 => s.st.align = [0, 1, 2, 0, 1][place(&["left", "right", "center", "start", "end"])?],

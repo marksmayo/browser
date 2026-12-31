@@ -1,30 +1,42 @@
 //! Font loading, metrics and glyph rasterisation.
 //!
 //! Start-up cost matters: well-known families are loaded straight from their
-//! usual file locations, and the (slow) system font scan only happens the
-//! first time a page asks for a family we cannot find that way.
+//! usual file locations, and the fonts of the system are only looked through
+//! the first time a page asks for a family we cannot find that way.
 
 use crate::css::Color;
-use crate::look::{Look, Small};
+use crate::installed::{Axis, Entry};
+use crate::look::{Look, Palette, PaletteRule, Place, Small, Value};
 use crate::shape::{Item, Plan};
 use crate::webfont::{Coming, FontRule, Source, Stage};
-use ab_glyph::{Font, FontVec, GlyphId, PxScale, VariableFont};
+use ab_glyph::{Font, FontRef, GlyphId, PxScale, VariableFont};
 use crate::map::HashMap;
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 pub struct Face {
-    font: FontVec,
+    /// What is read from `data`, which is not let go before it.
+    font: FontRef<'static>,
+    data: Rc<Vec<u8>>,
+    /// Units to the em; fewer than the font says for one that is made larger.
     upm: f32,
     pub ascent: f32,  // in em units
     pub descent: f32, // positive, in em units
     pub line_gap: f32,
     ascii_adv: [f32; 128], // in em units
     ascii_gid: [u16; 128],
-    /// Its place in its file, and the weight a variable font was set to: what its tables are read with.
+    /// Its place in its file, and where on its axes a variable font was set to: what its tables are read with.
     index: u32,
-    wght: Option<f32>,
+    places: Vec<Place>,
+    axes: Vec<Axis>,
+    /// What it says of itself: how heavy it is, and whether it is slanted.
+    weight: u16,
+    italic: bool,
+    /// How much larger it is made than the font says.
+    scale: f32,
+    /// Which of its palettes its colours are of.
+    palette: u16,
     /// Has it glyphs in colours of their own?
     colour: bool,
     /// How much closer pairs of its letters stand, once somebody asked.
@@ -37,11 +49,27 @@ pub struct Face {
 impl Face {
     /// The tables of the font.
     fn tables(&self) -> Option<ttf_parser::Face<'_>> {
-        let mut t = ttf_parser::Face::parse(self.font.as_slice(), self.index).ok()?;
-        if let Some(w) = self.wght {
-            t.set_variation(ttf_parser::Tag::from_bytes(b"wght"), w);
+        let mut t = ttf_parser::Face::parse(&self.data, self.index).ok()?;
+        for p in &self.places {
+            t.set_variation(ttf_parser::Tag::from_bytes(&p.0), f32::from_bits(p.1));
         }
         Some(t)
+    }
+
+    /// One of `look::MEASURES`, in ems of the font as it is.
+    fn measure(&self, which: u8) -> f32 {
+        let Some(t) = self.tables() else { return 0.5 };
+        let em = t.units_per_em() as f32;
+        let glyph = |c: char| t.glyph_index(c);
+        let top = |c: char| glyph(c).and_then(|g| t.glyph_bounding_box(g)).map(|b| b.y_max as f32);
+        let of = match which {
+            0 => t.x_height().map(f32::from).filter(|h| *h > 0.0).or_else(|| top('x')).unwrap_or(em / 2.0),
+            1 => t.capital_height().map(f32::from).filter(|h| *h > 0.0).or_else(|| top('H')).unwrap_or(em * 0.7),
+            2 => glyph('0').and_then(|g| t.glyph_hor_advance(g)).map_or(em / 2.0, f32::from),
+            3 => glyph('\u{6C34}').and_then(|g| t.glyph_hor_advance(g)).map_or(em, f32::from),
+            _ => glyph('\u{6C34}').and_then(|g| t.glyph_ver_advance(g)).map_or(em, f32::from),
+        };
+        of / em
     }
 
     /// How much further from one glyph than its advance the next stands, in em units. For ASCII
@@ -95,6 +123,22 @@ impl Face {
         self.kern = Some(kern);
         by
     }
+}
+
+/// How a face is made from a font: nothing of it for most.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+struct Make {
+    /// Where on its axes, as far as that is not where it usually is.
+    places: Vec<Place>,
+    /// Heavier or slanted, for a family that has no such face of its own.
+    bold: bool,
+    slant: bool,
+    /// The bits of how much larger, and of the ascent, descent and line gap that are to be instead of its own, in ems.
+    scale: Option<u32>,
+    over: [Option<u32>; 3],
+    /// Which palette, and the colours that are other ones in it.
+    palette: u16,
+    colours: Rc<[(u16, u32)]>,
 }
 
 struct Kern {
@@ -194,6 +238,11 @@ struct Stack {
     /// The letters are set apart: none of them join.
     spaced: bool,
     kern: bool,
+    /// The size of the text, for fonts that have other shapes for other sizes, and whether one was found.
+    px: f32,
+    sized: bool,
+    /// `font-size-adjust`: which measure, and what it is to be.
+    adjust: Option<(u8, f32)>,
     /// Which ASCII characters are of that kind, once that is known, and whether any is.
     joins: Option<Box<[bool; 128]>>,
     joined: bool,
@@ -216,6 +265,10 @@ struct WebFace {
 }
 
 impl WebFace {
+    fn new(rule: FontRule) -> WebFace {
+        WebFace { rule, loaded: None, failed: false, since: None, late: false }
+    }
+
     /// Is text that is to be in it not shown yet?
     fn veils(&self) -> bool {
         self.waiting().is_some_and(|t| t.elapsed() < self.rule.display.periods().0)
@@ -235,13 +288,22 @@ enum Loaded {
 pub struct Fonts {
     faces: Vec<Option<Face>>,
     stacks: Vec<Stack>,
-    by_stack: HashMap<(Vec<String>, u16, bool, Rc<Look>, bool), usize>,
+    by_stack: HashMap<(Vec<String>, u16, bool, Rc<Look>, bool, u32), usize>,
+    /// Is there a font that has other shapes for other sizes, so that these are to be told apart?
+    pub sized: bool,
     plain: Rc<Look>,
     /// Room for the glyphs of a line, lent to whoever draws one.
     pub line: Vec<Step>,
-    by_key: HashMap<(String, bool, bool), Option<usize>>,
+    /// The faces of families of the system, by weight, slant and width, with what their name has fixed in them.
+    by_key: HashMap<(String, u16, i32, i32), Option<(usize, Rc<[Place]>)>>,
     by_path: HashMap<(PathBuf, u32), usize>,
+    #[cfg(not(windows))]
     db: Option<fontdb::Database>,
+    /// Faces made from others for this page.
+    made: HashMap<(usize, Make), usize>,
+    /// The page's `@font-palette-values` and `@font-feature-values`.
+    palettes: Vec<PaletteRule>,
+    values: Vec<Value>,
     /// By face, glyph and whether it is slanted, and by size and the colour of the text if that shows in it.
     glyphs: HashMap<(u64, u64), Glyph>,
     /// The glyphs in colour that have some of the colour of the text in them.
@@ -264,9 +326,9 @@ pub struct Fonts {
     /// How many faces had text waiting for them unseen, when that was last looked at.
     veiled: usize,
     /// Unpacked font files by URL; `None` for one that could not be used.
-    web_data: HashMap<String, Option<Vec<u8>>>,
-    /// Faces made from them, by URL, weight (of a variable font) and synthetic bold and slant.
-    web_faces: HashMap<(String, u16, bool, bool), usize>,
+    web_data: HashMap<String, Option<Rc<Vec<u8>>>>,
+    /// The faces they are, by URL.
+    web_faces: HashMap<String, usize>,
     /// Blocks of 128 characters that no system font covers.
     barren: crate::map::HashSet<u32>,
 }
@@ -353,6 +415,8 @@ const KNOWN: &[(&str, [&str; 4])] = &[
     ("segoe ui", ["segoeui.ttf", "segoeuib.ttf", "segoeuii.ttf", "segoeuiz.ttf"]),
     ("segoe ui symbol", ["seguisym.ttf"; 4]),
     ("consolas", ["consola.ttf", "consolab.ttf", "consolai.ttf", "consolaz.ttf"]),
+    ("comic sans ms", ["comic.ttf", "comicbd.ttf", "comici.ttf", "comicz.ttf"]),
+    ("impact", ["impact.ttf"; 4]),
 ];
 #[cfg(target_os = "linux")]
 const KNOWN: &[(&str, [&str; 4])] = &[
@@ -389,6 +453,61 @@ fn font_dir() -> PathBuf {
     }
 }
 
+/// What a name stands for that is not the name of a family.
+#[rustfmt::skip]
+fn stands_for(fam: &str) -> &'static [&'static str] {
+    match fam {
+        "serif" => SERIF,
+        "sans-serif" => SANS,
+        // The interface font: Segoe UI on Windows.
+        #[cfg(target_os = "macos")]
+        "-apple-system" | "blinkmacsystemfont" => SANS,
+        "system-ui" => &["segoe ui", "cantarell", "ubuntu", "arial", "liberation sans", "dejavu sans"],
+        "monospace" => MONO,
+        // Only a Mac has fonts for these.
+        #[cfg(target_os = "macos")]
+        "ui-monospace" => MONO,
+        #[cfg(target_os = "macos")]
+        "ui-sans-serif" => SANS,
+        #[cfg(target_os = "macos")]
+        "ui-serif" => SERIF,
+        #[cfg(windows)]
+        "cursive" => &["comic sans ms", "arial"],
+        #[cfg(windows)]
+        "fantasy" => &["impact", "arial"],
+        #[cfg(target_os = "macos")]
+        "cursive" => &["apple chancery", "snell roundhand", "helvetica", "arial"],
+        #[cfg(target_os = "macos")]
+        "fantasy" => &["papyrus", "helvetica", "arial"],
+        #[cfg(not(any(windows, target_os = "macos")))]
+        "cursive" | "fantasy" => SANS,
+        "math" => &["cambria math", "stix two math", "latin modern math", "dejavu math tex gyre"],
+        "helvetica" => &["helvetica", "arial", "liberation sans", "dejavu sans"],
+        "times" => &["times", "times new roman", "liberation serif", "dejavu serif"],
+        "courier" => &["courier new", "liberation mono", "dejavu sans mono", "courier"],
+        #[cfg(windows)]
+        "arial narrow" => &["arial narrow", "arial"],
+        #[cfg(windows)]
+        "ms sans serif" => &["microsoft sans serif"],
+        #[cfg(windows)]
+        "ms serif" => &["times new roman"],
+        _ => &[],
+    }
+}
+
+/// The fonts of this machine, found out once.
+fn installed() -> &'static [Entry] {
+    static ALL: std::sync::OnceLock<Vec<Entry>> = std::sync::OnceLock::new();
+    ALL.get_or_init(|| {
+        let t = Instant::now();
+        let all = crate::installed::read(crate::installed::files());
+        if std::env::var_os("BROWSER_TRACE").is_some() {
+            eprintln!("[trace] fonts: {} faces of this machine in {} ms", all.len(), t.elapsed().as_millis());
+        }
+        all
+    })
+}
+
 impl Stack {
     fn new(families: Vec<String>, weight: u16, italic: bool) -> Stack {
         Stack {
@@ -405,6 +524,9 @@ impl Stack {
             look: Rc::default(),
             spaced: false,
             kern: true,
+            px: 16.0,
+            sized: false,
+            adjust: None,
             joins: None,
             joined: false,
             shaping: HashMap::default(),
@@ -420,11 +542,16 @@ impl Fonts {
             faces: Vec::new(),
             stacks: Vec::new(),
             by_stack: HashMap::default(),
+            sized: false,
             plain: Rc::default(),
             line: Vec::new(),
             by_key: HashMap::default(),
             by_path: HashMap::default(),
+            #[cfg(not(windows))]
             db: None,
+            made: HashMap::default(),
+            palettes: Vec::new(),
+            values: Vec::new(),
             glyphs: HashMap::default(),
             tinted: Default::default(),
             emoji: None,
@@ -442,16 +569,25 @@ impl Fonts {
         }
     }
 
-    fn add_face(&mut self, data: Vec<u8>, index: u32) -> Option<usize> {
-        self.add_face_with(data, index, None, false, false)
+    /// Take in a font as it is.
+    fn add_face(&mut self, data: Rc<Vec<u8>>, index: u32) -> Option<usize> {
+        self.add_made(data, index, &Make::default())
     }
 
-    fn add_face_with(&mut self, data: Vec<u8>, index: u32, weight: Option<u16>, bold: bool, slant: bool) -> Option<usize> {
-        let mut font = FontVec::try_from_vec_and_index(data, index).ok()?;
-        if let Some(w) = weight {
-            font.set_variation(b"wght", w as f32);
+    fn add_made(&mut self, mut data: Rc<Vec<u8>>, index: u32, make: &Make) -> Option<usize> {
+        if !make.colours.is_empty() {
+            data = Rc::new(crate::colour::repaint(&data, index, make.palette, &make.colours)?);
         }
-        let upm = font.units_per_em().unwrap_or(1000.0);
+        // SAFETY: the bytes stay where they are for as long as `data` is held, which is as long as the face
+        // is; nothing changes them, and `font` is not handed out.
+        let bytes: &'static [u8] = unsafe { std::slice::from_raw_parts(data.as_ptr(), data.len()) };
+        let mut font = FontRef::try_from_slice_and_index(bytes, index).ok()?;
+        for p in &make.places {
+            font.set_variation(&p.0, f32::from_bits(p.1));
+        }
+        let scale = make.scale.map_or(1.0, f32::from_bits);
+        // Of a size of nothing nothing is seen.
+        let upm = font.units_per_em().unwrap_or(1000.0) / scale.max(1e-6);
         let mut ascii_adv = [0.0; 128];
         let mut ascii_gid = [0u16; 128];
         for c in 32u8..127 {
@@ -459,22 +595,33 @@ impl Fonts {
             ascii_gid[c as usize] = g.0;
             ascii_adv[c as usize] = font.h_advance_unscaled(g) / upm;
         }
+        let over = |i: usize, own: f32| make.over[i].map_or(own, |v| f32::from_bits(v) * scale);
         let mut face = Face {
-            ascent: font.ascent_unscaled() / upm,
-            descent: -font.descent_unscaled() / upm,
-            line_gap: font.line_gap_unscaled() / upm,
+            ascent: over(0, font.ascent_unscaled() / upm),
+            descent: over(1, -font.descent_unscaled() / upm),
+            line_gap: over(2, font.line_gap_unscaled() / upm),
             upm,
             font,
+            data,
             ascii_adv,
             ascii_gid,
             index,
-            wght: weight.map(f32::from),
+            places: make.places.clone(),
+            axes: Vec::new(),
+            weight: 400,
+            italic: false,
+            scale,
+            palette: make.palette,
             colour: false,
             kern: None,
-            bold,
-            slant,
+            bold: make.bold,
+            slant: make.slant,
         };
-        face.colour = face.tables().is_some_and(|t| crate::colour::any(&t));
+        if let Some(t) = face.tables() {
+            let axes = t.variation_axes().into_iter().map(|a| Axis { tag: a.tag.to_bytes(), min: a.min_value, usual: a.def_value, max: a.max_value }).collect();
+            let (colour, weight, italic) = (crate::colour::any(&t), t.weight().to_number(), t.is_italic() || t.is_oblique());
+            (face.axes, face.colour, face.weight, face.italic) = (axes, colour, weight, italic);
+        }
         // Reuse the place of a face an earlier page left behind.
         if let Some(i) = self.faces.iter().position(|f| f.is_none()) {
             self.faces[i] = Some(face);
@@ -484,133 +631,200 @@ impl Fonts {
         Some(self.faces.len() - 1)
     }
 
+    /// The face that is made from another.
+    fn made(&mut self, base: usize, make: Make) -> usize {
+        if make == Make::default() {
+            return base;
+        }
+        let key = (base, make);
+        if let Some(&f) = self.made.get(&key) {
+            return f;
+        }
+        let Some((data, index)) = self.faces[base].as_ref().map(|f| (f.data.clone(), f.index)) else { return base };
+        let f = self.add_made(data, index, &key.1).unwrap_or(base);
+        self.made.insert(key, f);
+        f
+    }
+
+    /// What is to be made of a face for the text of a stack. `rule`: it is one of the page's own;
+    /// `fixed`: what the name of its family says already.
+    fn fit(&self, base: usize, rule: Option<&FontRule>, fixed: &[Place], st: &Stack) -> Make {
+        let mut make = Make::default();
+        let Some(f) = self.faces[base].as_ref() else { return make };
+        let axis = |tag: &[u8; 4]| f.axes.iter().find(|a| &a.tag == tag);
+        // What the rule says a face is keeps it from being more; one that says nothing lets the font say it.
+        let within = |v: f32, said: Option<(f32, f32)>| said.map_or(v, |(lo, hi)| v.clamp(lo, hi));
+        let lean = st.look.slope(st.italic);
+        let slope = rule.filter(|r| !r.open[2]).map(|r| r.slope);
+        let mut places: Vec<([u8; 4], f32)> = Vec::new();
+        let mut slants = false;
+        if !f.axes.is_empty() {
+            if axis(b"wght").is_some() {
+                places.push((*b"wght", within(st.weight as f32, rule.filter(|r| !r.open[0]).map(|r| (r.weight.0 as f32, r.weight.1 as f32)))));
+            }
+            if axis(b"wdth").is_some() {
+                places.push((*b"wdth", within(st.look.width(), rule.filter(|r| !r.open[1]).map(|r| r.width))));
+            }
+            if axis(b"ital").is_some() && lean == crate::look::ITALIC {
+                places.push((*b"ital", 1.0));
+                slants = true;
+            } else if axis(b"slnt").is_some() {
+                places.push((*b"slnt", -within(lean, slope)));
+                slants = true;
+            }
+            if axis(b"opsz").is_some() && st.look.optical() {
+                places.push((*b"opsz", st.px));
+            }
+            let said = rule.map_or(&[][..], |r| &r.places).iter().chain(fixed).chain(st.look.places.iter());
+            for p in said {
+                places.retain(|q| q.0 != p.0);
+                places.push((p.0, f32::from_bits(p.1)));
+            }
+            make.places = places.iter().filter_map(|&(tag, v)| {
+                let a = axis(&tag)?;
+                let v = v.clamp(a.min.min(a.max), a.max);
+                (v != a.usual).then_some((tag, v.to_bits()))
+            }).collect();
+            make.places.sort_unstable();
+        }
+        let heaviest = match (axis(b"wght"), rule) {
+            (Some(a), r) => a.max.min(r.filter(|r| !r.open[0]).map_or(1000.0, |r| r.weight.1 as f32)),
+            (None, Some(r)) => r.weight.1 as f32,
+            _ => f.weight as f32,
+        };
+        let (bolder, slanted, _) = st.look.may_be_made();
+        make.bold = bolder && st.weight >= 600 && heaviest < 600.0;
+        make.slant = slanted && lean >= crate::look::ITALIC && !slants && !rule.map_or(f.italic, |r| r.slope.1 >= crate::look::ITALIC);
+        let scale = match st.adjust {
+            Some((m, v)) => match f.measure(m) {
+                own if own > 0.0 => v / own,
+                _ => 1.0,
+            },
+            None => rule.map_or(1.0, |r| r.size),
+        };
+        make.scale = (scale != 1.0).then(|| scale.to_bits());
+        make.over = rule.map_or([None; 3], |r| r.over.map(|o| o.map(f32::to_bits)));
+        if f.colour && st.look.palette != Palette::Normal {
+            if let Some(t) = f.tables() {
+                let of = |r: &&PaletteRule| matches!(&st.look.palette, Palette::Named(n) if *n == r.name) && r.families.iter().any(|f| rule.map_or(&st.families[st.looked - 1], |r| &r.family).eq_ignore_ascii_case(f));
+                (make.palette, make.colours) = crate::colour::palette(&t, &st.look.palette, self.palettes.iter().rev().find(of));
+            }
+        }
+        make
+    }
+
     fn load_path(&mut self, path: PathBuf, index: u32) -> Option<usize> {
         if let Some(&i) = self.by_path.get(&(path.clone(), index)) {
             return Some(i);
         }
         let data = std::fs::read(&path).ok()?;
-        let i = self.add_face(data, index)?;
+        let i = self.add_face(Rc::new(data), index)?;
         self.by_path.insert((path, index), i);
         Some(i)
     }
 
-    fn find_named(&mut self, family: &str, bold: bool, italic: bool) -> Option<usize> {
-        let key = (family.to_string(), bold, italic);
-        if let Some(&r) = self.by_key.get(&key) {
-            return r;
+    /// The face of a family of the system that is nearest to what a stack wants, and what the name has fixed in it.
+    fn find_named(&mut self, family: &str, st: &Stack) -> Option<(usize, Rc<[Place]>)> {
+        let lean = st.look.slope(st.italic);
+        let key = (family.to_string(), st.weight, (lean * 100.0) as i32, st.look.wider);
+        if let Some(r) = self.by_key.get(&key) {
+            return r.clone();
         }
         let mut found = None;
+        // Between two weights the heavier is taken for what is heavier than medium.
         if let Some((_, files)) = KNOWN.iter().find(|(n, _)| *n == family) {
-            let f = files[(bold as usize) | ((italic as usize) << 1)];
-            found = self.load_path(font_dir().join(f), 0);
+            let f = files[((st.weight > 500) as usize) | (((lean >= crate::look::ITALIC) as usize) << 1)];
+            found = self.load_path(font_dir().join(f), 0).map(|f| (f, Rc::from([])));
         }
-        if found.is_none() && !matches!(family, "serif" | "sans-serif" | "monospace" | "cursive" | "fantasy" | "system-ui") {
-            let db = self.db.get_or_insert_with(|| {
-                let mut db = fontdb::Database::new();
-                db.load_system_fonts();
-                db
-            });
-            let q = fontdb::Query {
-                families: &[fontdb::Family::Name(family)],
-                weight: if bold { fontdb::Weight::BOLD } else { fontdb::Weight::NORMAL },
-                stretch: fontdb::Stretch::Normal,
-                style: if italic { fontdb::Style::Italic } else { fontdb::Style::Normal },
-            };
-            if let Some(id) = db.query(&q) {
-                let src = db.face(id).map(|f| (f.source.clone(), f.index));
-                if let Some((fontdb::Source::File(p), index)) = src {
-                    found = self.load_path(p, index);
-                } else if let Some(data) = db.with_face_data(id, |d, i| (d.to_vec(), i)) {
-                    found = self.add_face(data.0, data.1);
-                }
+        if found.is_none() {
+            if let Some((e, fixed)) = crate::installed::find(installed(), family, (st.look.width(), lean, st.weight as f32)) {
+                found = self.load_path(e.path.clone(), e.index).map(|f| (f, fixed.iter().map(|p| (p.0, p.1.to_bits())).collect()));
             }
         }
-        self.by_key.insert(key, found);
+        self.by_key.insert(key, found.clone());
         found
     }
 
+    /// The face of the system that has this name for itself alone: that of a family, and of what it is in it.
+    fn find_own(&mut self, name: &str) -> Option<usize> {
+        // Of the best known families that is known without looking.
+        for (family, files) in KNOWN {
+            let kind = name.strip_prefix(family).and_then(|rest| ["", " bold", " italic", " bold italic"].iter().position(|k| *k == rest));
+            if let Some(k) = kind.filter(|&k| k == 0 || files[k] != files[0]) {
+                if let Some(f) = self.load_path(font_dir().join(files[k]), 0) {
+                    return Some(f);
+                }
+            }
+        }
+        let e = installed().iter().find(|e| e.own.iter().any(|n| n == name))?;
+        self.load_path(e.path.clone(), e.index)
+    }
+
     /// The system face for one CSS family name, generic families included.
-    fn system_face(&mut self, fam: &str, weight: u16, italic: bool) -> Option<usize> {
-        let bold = weight >= 600;
-        // Segoe UI has more weights than the usual two.
+    fn system_face(&mut self, fam: &str, st: &Stack) -> Option<usize> {
+        let (base, fixed) = self.system_base(&fam.to_ascii_lowercase(), st)?;
+        let make = self.fit(base, None, &fixed, st);
+        Some(self.made(base, make))
+    }
+
+    fn system_base(&mut self, fam: &str, st: &Stack) -> Option<(usize, Rc<[Place]>)> {
+        // In quotes it is the name of a family, whatever it means without them.
+        if let Some(name) = fam.strip_prefix('"').and_then(|f| f.strip_suffix('"')) {
+            return self.find_named(name, st);
+        }
+        // Segoe UI and Arial have more weights than the usual two.
         #[cfg(windows)]
-        if matches!(fam, "segoe ui" | "system-ui" | "ui-sans-serif") {
-            let file = match (weight, italic) {
-                (..=300, false) => "segoeuil.ttf",
-                (..=300, true) => "seguili.ttf",
-                (500..=650, false) => "seguisb.ttf",
-                (500..=650, true) => "seguisbi.ttf",
-                (800.., false) => "seguibl.ttf",
-                (800.., true) => "seguibli.ttf",
+        {
+            let italic = st.look.slope(st.italic) >= crate::look::ITALIC;
+            let file = match (fam, st.weight, italic) {
+                ("segoe ui" | "system-ui", ..=349, false) => "segoeuil.ttf",
+                ("segoe ui" | "system-ui", ..=349, true) => "seguili.ttf",
+                ("segoe ui" | "system-ui", 350..=399, false) => "segoeuisl.ttf",
+                ("segoe ui" | "system-ui", 350..=399, true) => "seguisli.ttf",
+                ("segoe ui" | "system-ui", 501..=600, false) => "seguisb.ttf",
+                ("segoe ui" | "system-ui", 501..=600, true) => "seguisbi.ttf",
+                ("segoe ui" | "system-ui", 701.., false) => "seguibl.ttf",
+                ("segoe ui" | "system-ui", 701.., true) => "seguibli.ttf",
+                ("arial" | "sans-serif" | "helvetica", 701.., false) => "ariblk.ttf",
                 _ => "",
             };
             if let Some(i) = Some(file).filter(|f| !f.is_empty()).and_then(|f| self.load_path(font_dir().join(f), 0)) {
-                return Some(i);
+                return Some((i, Rc::from([])));
             }
         }
         // The font of the system for emoji, by its name.
         let own = if cfg!(windows) { "segoe ui emoji" } else if cfg!(target_os = "macos") { "apple color emoji" } else { "noto color emoji" };
-        if fam == own {
-            return self.system_emoji();
+        if fam == own || fam == "emoji" {
+            return self.system_emoji().map(|f| (f, Rc::from([])));
         }
         // Names that only mean something on a Mac: no need to search the system for them.
         #[cfg(not(target_os = "macos"))]
         if matches!(fam, "-apple-system" | "blinkmacsystemfont") {
             return None;
         }
-        {
-            let list: &[&str] = match fam {
-                "serif" => SERIF,
-                "sans-serif" => SANS,
-                // The interface font: Segoe UI on Windows.
-                #[cfg(target_os = "macos")]
-                "-apple-system" | "blinkmacsystemfont" => SANS,
-                "system-ui" | "ui-sans-serif" => &["segoe ui", "cantarell", "ubuntu", "arial", "liberation sans", "dejavu sans"],
-                "monospace" | "ui-monospace" => MONO,
-                "cursive" | "fantasy" => SANS,
-                "helvetica" => &["helvetica", "arial", "liberation sans", "dejavu sans"],
-                "times" => &["times", "times new roman", "liberation serif", "dejavu serif"],
-                "courier" => &["courier new", "liberation mono", "dejavu sans mono", "courier"],
-                _ => &[],
-            };
-            if list.is_empty() {
-                if let Some(i) = self.find_named(fam, bold, italic) {
-                    return Some(i);
-                }
-            } else {
-                for cand in list {
-                    if let Some(i) = self.find_named(cand, bold, italic) {
-                        return Some(i);
-                    }
-                }
-            }
+        let list = stands_for(fam);
+        if list.is_empty() && !crate::webfont::generic(fam) {
+            return self.find_named(fam, st);
         }
-        None
+        list.iter().find_map(|cand| self.find_named(cand, st))
     }
 
     /// The face used when no family in the list exists.
-    fn default_face(&mut self, bold: bool, italic: bool) -> usize {
+    fn default_face(&mut self, st: &Stack) -> usize {
         for cand in SERIF.iter().chain(SANS) {
-            if let Some(i) = self.find_named(cand, bold, italic) {
-                return i;
+            if let Some((i, _)) = self.find_named(cand, st) {
+                let make = self.fit(i, None, &[], st);
+                return self.made(i, make);
             }
         }
         if let Some(f) = self.fallback {
             return f;
         }
         // Last resort: any font on the system.
-        let db = self.db.get_or_insert_with(|| {
-            let mut db = fontdb::Database::new();
-            db.load_system_fonts();
-            db
-        });
-        let any: Vec<(fontdb::Source, u32)> = db.faces().map(|f| (f.source.clone(), f.index)).collect();
-        for (src, index) in any {
-            if let fontdb::Source::File(p) = src {
-                if let Some(i) = self.load_path(p, index) {
-                    self.fallback = Some(i);
-                    return i;
-                }
+        for e in installed() {
+            if let Some(i) = self.load_path(e.path.clone(), e.index) {
+                self.fallback = Some(i);
+                return i;
             }
         }
         panic!("no usable fonts found on this system");
@@ -620,7 +834,7 @@ impl Fonts {
 
     /// Forget the last page's web fonts and everything resolved for it.
     pub fn new_page(&mut self) {
-        let gone: Vec<usize> = self.web_faces.drain().map(|(_, i)| i).collect();
+        let gone: Vec<usize> = self.web_faces.drain().map(|(_, i)| i).chain(self.made.drain().map(|(_, i)| i)).collect();
         if !gone.is_empty() {
             self.glyphs.retain(|k, _| !gone.contains(&((k.0 >> 32) as usize)));
             self.tinted.retain(|k| !gone.contains(&(k.0 as usize)));
@@ -637,6 +851,17 @@ impl Fonts {
         self.web_data.clear();
         self.stacks.clear();
         self.by_stack.clear();
+        self.sized = false;
+        self.palettes.clear();
+        self.values.clear();
+    }
+
+    /// Set the page's `@font-palette-values` and `@font-feature-values`.
+    pub fn set_values(&mut self, palettes: Vec<PaletteRule>, values: Vec<Value>) {
+        if self.palettes != palettes || self.values != values {
+            (self.palettes, self.values) = (palettes, values);
+            self.by_stack.clear();
+        }
     }
 
     /// Set the page's `@font-face` rules, keeping what is loaded.
@@ -649,42 +874,26 @@ impl Fonts {
             .into_iter()
             .map(|rule| match old.iter().position(|w| w.rule == rule) {
                 Some(i) => old.swap_remove(i),
-                None => WebFace { rule, loaded: None, failed: false, since: None, late: false },
+                None => WebFace::new(rule),
             })
             .collect();
         // Text laid out before keeps the stacks it refers to; new lookups make new ones.
         self.by_stack.clear();
     }
 
-    /// The `@font-face` rules of a family that best match a weight and slant.
-    fn web_matches(&self, family: &str, weight: u16, italic: bool) -> Vec<usize> {
-        let all: Vec<usize> = (0..self.web.len()).filter(|&i| self.web[i].rule.family == family).collect();
-        let slanted = all.iter().any(|&i| self.web[i].rule.italic == italic);
-        let styled = all.into_iter().filter(|&i| !slanted || self.web[i].rule.italic == italic);
-        // How far a face's weight is from the one asked for, in the order CSS prefers them.
-        let distance = |(lo, hi): (u16, u16)| -> u32 {
-            let (w, lo, hi) = (weight as u32, lo as u32, hi as u32);
-            if lo <= w && w <= hi {
-                return 0;
-            }
-            let (above, gap) = if lo > w { (true, lo - w) } else { (false, w - hi) };
-            let first = match w {
-                400..=500 => above && lo <= 500,
-                0..=399 => !above,
-                _ => above,
-            };
-            let second = (400..=500).contains(&w) && !above;
-            gap + if first { 0 } else if second { 1000 } else { 2000 }
-        };
-        let mut best = u32::MAX;
+    /// The `@font-face` rules of a family that best match a width, slant and weight.
+    fn web_matches(&self, family: &str, weight: u16, italic: bool, look: &Look) -> Vec<usize> {
+        let want = (look.width(), look.slope(italic), weight as f32);
+        let mut best = None;
         let mut out = Vec::new();
-        for i in styled {
-            let d = distance(self.web[i].rule.weight);
-            if d < best {
-                best = d;
+        for (i, w) in self.web.iter().enumerate().filter(|(_, w)| w.rule.family.eq_ignore_ascii_case(family)) {
+            let r = &w.rule;
+            let d = crate::installed::distance(want, r.width, r.slope, (r.weight.0 as f32, r.weight.1 as f32));
+            if best.is_none_or(|b| d < b) {
+                best = Some(d);
                 out.clear();
             }
-            if d == best {
+            if best == Some(d) {
                 out.push(i);
             }
         }
@@ -694,9 +903,9 @@ impl Fonts {
     }
 
     /// The faces still to be loaded for text in these families: ASCII, and the characters given.
-    pub fn web_needed(&self, families: &[String], weight: u16, italic: bool, chars: &crate::map::HashSet<char>, out: &mut Vec<usize>) {
+    pub fn web_needed(&self, families: &[String], weight: u16, italic: bool, look: &Look, chars: &crate::map::HashSet<char>, out: &mut Vec<usize>) {
         for fam in families {
-            for i in self.web_matches(fam, weight, italic) {
+            for i in self.web_matches(fam, weight, italic, look) {
                 let w = &self.web[i];
                 let needed = w.rule.ranges.is_empty() || w.rule.ranges.iter().any(|&(a, b)| (a <= 0x7E && b >= 0x21) || chars.iter().any(|&c| (a..=b).contains(&(c as u32))));
                 if needed && w.loaded.is_none() && !w.failed {
@@ -717,7 +926,7 @@ impl Fonts {
 
     pub fn remember(&mut self, url: String, data: Option<Vec<u8>>) {
         let good = data.filter(|d| ab_glyph::FontRef::try_from_slice_and_index(d, 0).is_ok());
-        self.web_data.insert(url, good);
+        self.web_data.insert(url, good.map(Rc::new));
     }
 
     /// Settle a web face: its data came from `url`, or it cannot be loaded.
@@ -756,17 +965,17 @@ impl Fonts {
     }
 
     /// Which of the page's faces, by number, text in these families is set in.
-    pub fn web_for(&self, families: &[String], weight: u16, italic: bool, text: &str) -> Vec<usize> {
+    pub fn web_for(&self, families: &[String], weight: u16, italic: bool, look: &Look, text: &str) -> Vec<usize> {
         let of = |i: &usize| {
             let ranges = &self.web[*i].rule.ranges;
             ranges.is_empty() || ranges.iter().any(|&(a, b)| text.chars().any(|c| (a..=b).contains(&(c as u32))))
         };
-        families.iter().flat_map(|f| self.web_matches(f, weight, italic)).filter(of).collect()
+        families.iter().flat_map(|f| self.web_matches(f, weight, italic, look)).filter(of).collect()
     }
 
     /// Put a face behind the page's own for as long as it takes to see to it; answers its number.
     pub fn lend(&mut self, rule: FontRule) -> usize {
-        self.web.push(WebFace { rule, loaded: None, failed: false, since: None, late: false });
+        self.web.push(WebFace::new(rule));
         self.web.len() - 1
     }
     /// Take it away again, and say how far it got.
@@ -791,9 +1000,7 @@ impl Fonts {
 
     /// Settle a web face with a font installed on the system, if there is one of that name.
     pub fn provide_local(&mut self, i: usize, name: &str) -> bool {
-        let rule = &self.web[i].rule;
-        let (bold, italic) = (rule.weight.0 >= 600, rule.italic);
-        let found = self.find_named(name, bold, italic);
+        let found = self.find_own(name);
         if let Some(f) = found {
             self.web[i].loaded = Some(Loaded::Face(f));
             self.by_stack.clear();
@@ -801,62 +1008,54 @@ impl Fonts {
         found.is_some()
     }
 
-    /// The face for a loaded web font at a weight and slant.
-    fn web_face(&mut self, i: usize, weight: u16, italic: bool) -> Option<usize> {
-        let w = &self.web[i];
-        let url = match w.loaded.clone()? {
-            Loaded::Face(f) => return Some(f),
-            Loaded::Data(url) => url,
+    /// The face for a loaded web font, as the text of a stack wants it.
+    fn web_face(&mut self, i: usize, st: &Stack) -> Option<usize> {
+        let base = match self.web[i].loaded.clone()? {
+            Loaded::Face(f) => f,
+            Loaded::Data(url) => match self.web_faces.get(&url) {
+                Some(&f) => f,
+                None => {
+                    let data = self.web_data.get(&url)?.clone()?;
+                    let f = self.add_face(data, 0)?;
+                    self.web_faces.insert(url, f);
+                    f
+                }
+            },
         };
-        let (lo, hi) = w.rule.weight;
-        let variation = (lo != hi).then(|| weight.clamp(lo, hi));
-        let bold = weight >= 600 && hi < 600;
-        let slant = italic && !w.rule.italic;
-        let key = (url, variation.unwrap_or(0), bold, slant);
-        if let Some(&f) = self.web_faces.get(&key) {
-            return Some(f);
-        }
-        let data = self.web_data.get(&key.0)?.clone()?;
-        let f = self.add_face_with(data, 0, variation, bold, slant)?;
-        self.web_faces.insert(key, f);
-        Some(f)
+        let make = self.fit(base, Some(&self.web[i].rule), &[], st);
+        Some(self.made(base, make))
     }
 
     // ── lookup ──
 
     /// Resolve a CSS font-family list to a stack of faces.
     pub fn resolve(&mut self, families: &[String], weight: u16, italic: bool) -> usize {
-        self.resolve_as(families, weight, italic, &self.plain.clone(), false)
+        self.resolve_as(families, weight, italic, &self.plain.clone(), false, 16.0)
     }
 
-    /// The same, for text that wants certain of the shapes a font has. `spaced`: its letters are set apart.
-    pub fn resolve_as(&mut self, families: &[String], weight: u16, italic: bool, look: &Rc<Look>, spaced: bool) -> usize {
-        // System families come in few weights, so there is no need to tell the others apart.
-        let weight = if !self.web.is_empty() {
-            weight
-        } else {
-            match weight {
-                0..=300 => 300,
-                301..=499 => 400,
-                500..=599 => 500,
-                600..=650 => 600,
-                651..=799 => 700,
-                _ => 900,
-            }
-        };
-        let key = (families.to_vec(), weight, italic, look.clone(), spaced);
+    /// The same, for text of `px` to the em that wants certain of the shapes a font has. `spaced`: its letters are set apart.
+    pub fn resolve_as(&mut self, families: &[String], weight: u16, italic: bool, look: &Rc<Look>, spaced: bool, px: f32) -> usize {
+        let key = (families.to_vec(), weight, italic, look.clone(), spaced, if self.sized { px.to_bits() } else { 0 });
         if let Some(&i) = self.by_stack.get(&key) {
             return i;
         }
+        let adjust = look.adjust.map(|(m, v)| match v {
+            Some(v) => (m, f32::from_bits(v)),
+            // As the first font has it.
+            None => {
+                let first = self.resolve_as(families, weight, italic, &Rc::new(Look { adjust: None, ..(**look).clone() }), spaced, px);
+                (m, self.face(first).measure(m))
+            }
+        });
         let kern = look.settings.iter().find(|f| &f.0 == b"kern").map_or(look.kerning(), |f| f.1 > 0);
-        let mut stack = Stack { look: look.clone(), spaced, kern, ..Stack::new(families.to_vec(), weight, italic) };
+        let mut stack = Stack { look: look.clone(), spaced, kern, px, adjust, ..Stack::new(families.to_vec(), weight, italic) };
         // Look through the families until every ASCII character has a glyph.
         let mut missing = 95;
         while missing > 0 && self.look_further(&mut stack) {
             missing = self.fill_ascii(&mut stack);
         }
         if stack.primary == usize::MAX || missing > 0 {
-            let f = self.default_face(weight >= 600, italic);
+            let f = self.default_face(&stack);
             stack.faces.push((f, None));
             self.fill_ascii(&mut stack);
             if stack.primary == usize::MAX {
@@ -868,6 +1067,7 @@ impl Fonts {
                 stack.ascii[c] = (stack.primary as u32, 0, self.faces[stack.primary].as_ref().map_or(0.0, |f| f.ascii_adv[c]));
             }
         }
+        self.sized |= stack.sized;
         self.stacks.push(stack);
         self.by_stack.insert(key, self.stacks.len() - 1);
         self.stacks.len() - 1
@@ -877,23 +1077,30 @@ impl Fonts {
     fn look_further(&mut self, stack: &mut Stack) -> bool {
         let Some(fam) = stack.families.get(stack.looked).cloned() else { return false };
         stack.looked += 1;
-        let web = self.web_matches(&fam, stack.weight, stack.italic);
+        let web = self.web_matches(&fam, stack.weight, stack.italic, &stack.look);
+        let named = if stack.look.names.is_empty() { Vec::new() } else { stack.look.named(&fam, &self.values) };
+        let had = stack.faces.len();
         if web.is_empty() {
-            if let Some(f) = self.system_face(&fam, stack.weight, stack.italic) {
+            if let Some(f) = self.system_face(&fam, stack) {
                 stack.faces.push((f, None));
+                if !named.is_empty() {
+                    stack.own.push((f as u32, named.clone().into()));
+                }
             }
         }
         for i in web {
-            if let Some(f) = self.web_face(i, stack.weight, stack.italic) {
+            if let Some(f) = self.web_face(i, stack) {
                 let ranges = self.web[i].rule.ranges.clone();
                 stack.faces.push((f, (!ranges.is_empty()).then_some(ranges)));
-                if !self.web[i].rule.features.is_empty() {
-                    stack.own.push((f as u32, self.web[i].rule.features.clone()));
+                let own = &self.web[i].rule.features;
+                if !own.is_empty() || !named.is_empty() {
+                    stack.own.push((f as u32, own.iter().chain(&named).copied().collect()));
                 }
             } else if !self.web[i].failed {
                 stack.awaited.push(i);
             }
         }
+        stack.sized |= stack.look.optical() && stack.faces[had..].iter().any(|(f, _)| self.faces[*f].as_ref().is_some_and(|f| f.axes.iter().any(|a| &a.tag == b"opsz")));
         true
     }
 
@@ -983,7 +1190,7 @@ impl Fonts {
                     };
                     if has(near) {
                         wanted.extend(near.iter().map(|t| (**t, 1)));
-                    } else {
+                    } else if st.look.may_be_made().2 {
                         sh.small = Some(small);
                     }
                 }
@@ -1044,15 +1251,8 @@ impl Fonts {
         }
         let mut found = EMOJI.iter().find_map(|name| self.load_path(font_dir().join(name), 0));
         if found.is_none() {
-            let db = self.db.get_or_insert_with(|| {
-                let mut db = fontdb::Database::new();
-                db.load_system_fonts();
-                db
-            });
-            let source = db.faces().find(|f| f.families.iter().any(|n| n.0.to_ascii_lowercase().contains("color emoji"))).map(|f| (f.source.clone(), f.index));
-            if let Some((fontdb::Source::File(p), index)) = source {
-                found = self.load_path(p, index);
-            }
+            let e = installed().iter().find(|e| e.families.iter().any(|n| n.contains("color emoji")));
+            found = e.and_then(|e| self.load_path(e.path.clone(), e.index));
         }
         self.emoji = Some(found);
         found
@@ -1145,7 +1345,11 @@ impl Fonts {
             }
             #[cfg(not(windows))]
             {
-                let db = self.db.get_or_insert_with(system_fonts);
+                let db = self.db.get_or_insert_with(|| {
+                    let mut db = fontdb::Database::new();
+                    db.load_system_fonts();
+                    db
+                });
                 let ids: Vec<fontdb::ID> = db.faces().map(|f| f.id).collect();
                 for id in ids {
                     let has = db.with_face_data(id, |d, i| ab_glyph::FontRef::try_from_slice_and_index(d, i).is_ok_and(|f| f.glyph_id(ch).0 != 0));
@@ -1635,7 +1839,7 @@ fn in_colour(f: &Face, gid: u16, px: f32, ink: Color, slant: bool) -> Option<(Gl
     if !crate::colour::has(&t, gid) {
         return None;
     }
-    let p = crate::colour::draw(&t, gid, px, ink, 0, if slant { 0.25 } else { 0.0 })?;
+    let p = crate::colour::draw(&t, gid, px * f.scale, ink, f.palette, if slant { 0.25 } else { 0.0 })?;
     let px: Vec<u32> = p.px.px.chunks_exact(4).map(|c| (c[3] as u32) << 24 | (c[0] as u32) << 16 | (c[1] as u32) << 8 | c[2] as u32).collect();
     let cov = px.iter().map(|p| (p >> 24) as u8).collect();
     Some((Glyph { w: p.px.w, h: p.px.h, left: p.left, top: p.top, cov, px }, p.tinted))
@@ -1727,7 +1931,8 @@ pub(crate) mod tests {
     }
 
     fn rule(family: &str, weight: (u16, u16), italic: bool, ranges: &[(u32, u32)], url: &str) -> FontRule {
-        FontRule { family: family.into(), sources: vec![Source::Url(url.into())], weight, italic, ranges: ranges.into(), display: Default::default(), features: Default::default() }
+        let slope = if italic { crate::look::ITALIC } else { 0.0 };
+        FontRule { family: family.into(), sources: vec![Source::Url(url.into())], weight, slope: (slope, slope), open: [false; 3], ranges: ranges.into(), ..FontRule::default() }
     }
 
     fn names(list: &[&str]) -> Vec<String> {
@@ -1751,7 +1956,7 @@ pub(crate) mod tests {
             rule("v", (350, 800), false, &[], "v350-800"),
         ]);
         let chosen = |family: &str, weight: u16| -> Vec<String> {
-            fonts.web_matches(family, weight, false).into_iter().map(|i| match &fonts.web[i].rule.sources[0] {
+            fonts.web_matches(family, weight, false, &Look::default()).into_iter().map(|i| match &fonts.web[i].rule.sources[0] {
                 Source::Url(u) => u.clone(),
                 Source::Local(n) => n.clone(),
             }).collect()
@@ -1792,11 +1997,11 @@ pub(crate) mod tests {
             rule("parts", (400, 400), false, &[(0, 0xFF)], "latin"),
             rule("parts", (400, 400), false, &[(0x370, 0x3FF)], "greek"),
         ]);
-        assert_eq!(fonts.web_matches("both", 400, true), [1]);
-        assert_eq!(fonts.web_matches("both", 400, false), [0]);
-        assert_eq!(fonts.web_matches("one", 400, true), [2], "to be slanted in the drawing");
+        assert_eq!(fonts.web_matches("both", 400, true, &Look::default()), [1]);
+        assert_eq!(fonts.web_matches("both", 400, false, &Look::default()), [0]);
+        assert_eq!(fonts.web_matches("one", 400, true, &Look::default()), [2], "to be slanted in the drawing");
         // Faces of one weight that are for different characters are all taken, the last first.
-        assert_eq!(fonts.web_matches("parts", 400, false), [4, 3]);
+        assert_eq!(fonts.web_matches("parts", 400, false, &Look::default()), [4, 3]);
     }
 
     #[test]
@@ -1810,7 +2015,7 @@ pub(crate) mod tests {
         ]);
         let needed = |fonts: &Fonts, families: &[&str], text: &str| {
             let mut out = Vec::new();
-            fonts.web_needed(&names(families), 400, false, &text.chars().collect::<HashSet<char>>(), &mut out);
+            fonts.web_needed(&names(families), 400, false, &Look::default(), &text.chars().collect::<HashSet<char>>(), &mut out);
             out.sort();
             out
         };

@@ -1,6 +1,7 @@
 //! Web fonts: `@font-face` rules, choosing the files a page needs, and fetching and unpacking them.
 
 use crate::css::{ContentItem, Stylesheet, Tok};
+use crate::look::{Look, Place, ITALIC};
 use crate::dom::{Dom, NodeData};
 use crate::font::Fonts;
 use crate::net::Net;
@@ -62,43 +63,219 @@ pub enum Stage {
 pub struct FontRule {
     pub family: String,
     pub sources: Vec<Source>,
-    /// The weights the face covers: a single one, or the range of a variable font.
+    /// The weights the face covers: a single one, or the range of a variable font. And its widths, in
+    /// percent, and how far it leans, in degrees.
     pub weight: (u16, u16),
-    pub italic: bool,
+    pub width: (f32, f32),
+    pub slope: (f32, f32),
+    /// Of which of these the rule says nothing, so that it is for a variable font to say.
+    pub open: [bool; 3],
     /// The characters the face is for; empty means all.
     pub ranges: Rc<[(u32, u32)]>,
     pub display: Display,
     /// What `font-feature-settings` in the rule turns on and off.
     pub features: Rc<[crate::look::Feature]>,
+    pub places: Rc<[Place]>,
+    /// `size-adjust`, and what is to be instead of the font's own ascent, descent and line gap, in ems.
+    pub size: f32,
+    pub over: [Option<f32>; 3],
+    /// The descriptors that `FontFace` tells, as they were given, in the order of `TOLD`.
+    said: [Option<Rc<str>>; TOLD.len()],
+}
+
+/// The descriptors that scripts can ask for, and what those are that the rule does not have.
+const TOLD: [(&str, &str); 11] = [
+    ("font-weight", "normal"), ("font-style", "normal"), ("font-stretch", "normal"), ("font-display", "auto"), ("unicode-range", "U+0-10FFFF"), ("font-feature-settings", "normal"),
+    ("font-variation-settings", "normal"), ("size-adjust", "100%"), ("ascent-override", "normal"), ("descent-override", "normal"), ("line-gap-override", "normal"),
+];
+
+/// The words that stand for a kind of font and not for one of that name.
+pub fn generic(name: &str) -> bool {
+    const WORDS: [&str; 13] = ["serif", "sans-serif", "monospace", "cursive", "fantasy", "system-ui", "math", "emoji", "fangsong", "ui-serif", "ui-sans-serif", "ui-monospace", "ui-rounded"];
+    WORDS.iter().any(|w| name.eq_ignore_ascii_case(w))
+}
+
+/// The name of a family. One in quotes that would mean a kind of font without them keeps them.
+pub fn name_of(part: &[&Tok]) -> String {
+    match part {
+        [Tok::Str(s)] if generic(s) => format!("\"{s}\""),
+        [Tok::Str(s)] => s.clone(),
+        [Tok::Ident(s)] if generic(s) => s.to_ascii_lowercase(),
+        _ if part.iter().all(|t| matches!(t, Tok::Ident(_))) => part.iter().filter_map(|t| if let Tok::Ident(s) = t { Some(s.as_str()) } else { None }).collect::<Vec<_>>().join(" "),
+        _ => String::new(),
+    }
 }
 
 impl FontRule {
-    /// Its descriptors as `FontFace` tells them.
-    pub fn weights(&self) -> String {
-        match self.weight {
-            (400, 400) => "normal".to_string(),
-            (700, 700) => "bold".to_string(),
-            (a, b) if a == b => a.to_string(),
-            (a, b) => format!("{a} {b}"),
-        }
+    /// Its family and descriptors as `FontFace` tells them, with a tab after each.
+    pub fn told(&self) -> String {
+        let family = self.family.trim_matches('"');
+        TOLD.iter().zip(&self.said).fold(format!("{family}\t"), |s, (t, said)| s + said.as_deref().unwrap_or(t.1) + "\t")
     }
 
     pub fn range(&self) -> String {
-        if self.ranges.is_empty() {
-            return "U+0-10FFFF".to_string();
-        }
         self.ranges.iter().map(|&(a, b)| if a == b { format!("U+{a:X}") } else { format!("U+{a:X}-{b:X}") }).collect::<Vec<_>>().join(", ")
+    }
+
+    /// Take in one descriptor. False if it is not one, or its value means nothing.
+    fn set(&mut self, name: &str, v: &[&Tok]) -> bool {
+        let pct = |t: &Tok| if let Tok::Pct(p) = t { (*p >= 0.0).then_some(p / 100.0) } else { None };
+        let word = |w: &str| matches!(v, [Tok::Ident(s)] if s.eq_ignore_ascii_case(w));
+        let of = |n: f32| if n == 0.0 { 0.0 } else { n };
+        let said = match name {
+            "font-weight" if word("auto") => {
+                (self.weight, self.open[0]) = ((400, 400), true);
+                "auto".to_string()
+            }
+            "font-weight" => {
+                let (Some(list), 1..=2) = (v.iter().map(|t| weight_of(t)).collect::<Option<Vec<u16>>>(), v.len()) else { return false };
+                let (a, b) = (list[0], list[list.len() - 1]);
+                (self.weight, self.open[0]) = ((a.min(b), a.max(b)), false);
+                v.iter().zip(&list).map(|(t, n)| if let Tok::Ident(w) = t { w.to_ascii_lowercase() } else { n.to_string() }).collect::<Vec<_>>().join(" ")
+            }
+            "font-stretch" | "font-width" if word("auto") => {
+                (self.width, self.open[1]) = ((100.0, 100.0), true);
+                "auto".to_string()
+            }
+            "font-stretch" | "font-width" => {
+                let (Some(list), 1..=2) = (v.iter().map(|t| crate::look::width(t, false).map(|w| w as f32 / 100.0)).collect::<Option<Vec<f32>>>(), v.len()) else { return false };
+                if v.len() == 2 && v.iter().any(|t| matches!(t, Tok::Ident(_))) {
+                    return false;
+                }
+                let (a, b) = (list[0], list[list.len() - 1]);
+                (self.width, self.open[1]) = ((a.min(b), a.max(b)), false);
+                v.iter().zip(&list).map(|(t, n)| if let Tok::Ident(w) = t { w.to_ascii_lowercase() } else { format!("{n}%") }).collect::<Vec<_>>().join(" ")
+            }
+            "font-style" => {
+                let Some(Tok::Ident(w)) = v.first() else { return false };
+                let angles = v[1..].iter().map(|t| crate::look::angle(t).map(|a| a as f32 / 100.0)).collect::<Option<Vec<f32>>>();
+                let (slope, open) = match (w.to_ascii_lowercase().as_str(), angles.as_deref()) {
+                    ("auto", Some([])) => ((0.0, 0.0), true),
+                    ("normal", Some([])) => ((0.0, 0.0), false),
+                    ("italic" | "oblique", Some([])) => ((ITALIC, ITALIC), false),
+                    ("oblique", Some([a])) => ((*a, *a), false),
+                    ("oblique", Some([a, b])) => ((a.min(*b), a.max(*b)), false),
+                    _ => return false,
+                };
+                (self.slope, self.open[2]) = (slope, open);
+                angles.unwrap_or_default().iter().fold(w.to_ascii_lowercase(), |s, a| format!("{s} {}deg", of(*a)))
+            }
+            "font-display" => {
+                let Some(d) = Display::NAMES.iter().find(|n| word(n.0)) else { return false };
+                self.display = d.1;
+                d.0.to_string()
+            }
+            "unicode-range" => {
+                let list = v.split(|t| matches!(t, Tok::Comma)).map(|part| if let [Tok::Ident(s)] = part { range_of(s) } else { None }).collect::<Option<Vec<_>>>();
+                let Some(list) = list.filter(|l| l.iter().all(|r| r.0 <= r.1 && r.1 <= 0x10FFFF)) else { return false };
+                self.ranges = list.into();
+                if self.ranges[..] == [(0, 0x10FFFF)] {
+                    self.ranges = Rc::from([]);
+                    TOLD[4].1.to_string()
+                } else {
+                    self.range()
+                }
+            }
+            "font-feature-settings" | "font-variation-settings" => {
+                let v: Vec<Tok> = v.iter().map(|t| (*t).clone()).collect();
+                if name == "font-feature-settings" {
+                    let Some(f) = crate::look::settings(&v) else { return false };
+                    self.features = f;
+                    crate::look::settings_written(&self.features)
+                } else {
+                    let Some(p) = crate::look::places(&v) else { return false };
+                    self.places = p;
+                    crate::look::places_written(&self.places)
+                }
+            }
+            "size-adjust" => {
+                let [t] = v else { return false };
+                let Some(p) = pct(t) else { return false };
+                self.size = p;
+                format!("{}%", p * 100.0)
+            }
+            "ascent-override" | "descent-override" | "line-gap-override" => {
+                let i = ["ascent-override", "descent-override", "line-gap-override"].iter().position(|n| *n == name).unwrap_or(0);
+                let [t] = v else { return false };
+                let p = pct(t);
+                if p.is_none() && !word("normal") {
+                    return false;
+                }
+                self.over[i] = p;
+                p.map_or("normal".to_string(), |p| format!("{}%", p * 100.0))
+            }
+            _ => return false,
+        };
+        let name = if name == "font-width" { "font-stretch" } else { name };
+        if let Some(i) = TOLD.iter().position(|t| t.0 == name) {
+            self.said[i] = Some(said.into());
+        }
+        true
+    }
+}
+
+/// What a descriptor of a `FontFace` is told as once it has been given this value, if it can have it.
+pub fn descriptor(name: &str, value: &str) -> Option<String> {
+    let mut rule = FontRule::default();
+    let mut toks = crate::css::tokenize(value);
+    if name == "unicode-range" {
+        // Only inside a rule are such ranges read as what they are.
+        rule = parse_rule(&crate::css::tokenize(&format!("font-family: x; src: local(x); unicode-range: {value}")))?;
+        toks.clear();
+    }
+    let i = TOLD.iter().position(|t| t.0 == name)?;
+    let ok = toks.is_empty() || rule.set(name, &toks.iter().filter(|t| !matches!(t, Tok::Ws)).collect::<Vec<_>>());
+    rule.said[i].as_deref().filter(|_| ok).map(String::from)
+}
+
+impl Default for FontRule {
+    fn default() -> FontRule {
+        FontRule {
+            family: String::new(),
+            sources: Vec::new(),
+            weight: (400, 400),
+            width: (100.0, 100.0),
+            slope: (0.0, 0.0),
+            open: [true; 3],
+            ranges: Rc::from([]),
+            display: Display::Auto,
+            features: Rc::from([]),
+            places: Rc::from([]),
+            size: 1.0,
+            over: [None; 3],
+            said: Default::default(),
+        }
     }
 }
 
 fn weight_of(t: &Tok) -> Option<u16> {
     match t {
-        Tok::Num(n, _) => Some(n.clamp(1.0, 1000.0) as u16),
+        Tok::Num(n, _) if (1.0..=1000.0).contains(n) => Some(*n as u16),
         Tok::Ident(s) if s.eq_ignore_ascii_case("normal") => Some(400),
         Tok::Ident(s) if s.eq_ignore_ascii_case("bold") => Some(700),
         _ => None,
     }
 }
+
+/// Can a file be used of which this is said, after its address? `format()` names one kind of file and
+/// `tech()` what is needed to show it, in this order (CSS Fonts 4, 4.3.1).
+fn usable(said: &[&Tok]) -> bool {
+    let format = |args: &[Tok]| match &args.iter().filter(|t| !matches!(t, Tok::Ws)).collect::<Vec<_>>()[..] {
+        [Tok::Ident(s)] => FORMATS.contains(&s.to_ascii_lowercase().as_str()),
+        [Tok::Str(s)] => FORMATS.contains(&s.to_ascii_lowercase().trim_end_matches("-variations")),
+        _ => false,
+    };
+    let tech = |args: &[Tok]| args.split(|t| matches!(t, Tok::Comma)).all(|part| matches!(&part.iter().filter(|t| !matches!(t, Tok::Ws)).collect::<Vec<_>>()[..], [Tok::Ident(s)] if TECHS.contains(&s.to_ascii_lowercase().as_str())));
+    match said {
+        [] => true,
+        [Tok::Function(f, args)] if f == "format" => format(args),
+        [Tok::Function(f, args)] if f == "tech" => tech(args),
+        [Tok::Function(f, a), Tok::Function(t, b)] if f == "format" && t == "tech" => format(a) && tech(b),
+        _ => false,
+    }
+}
+pub const FORMATS: [&str; 5] = ["woff2", "woff", "truetype", "opentype", "collection"];
+pub const TECHS: [&str; 9] = ["color-svg", "variations", "palettes", "color-colrv0", "color-colrv1", "color-sbix", "color-cbdt", "features-opentype", "features-aat"];
 
 /// "u+0025-00ff", "u+4??" or "u+a5".
 fn range_of(s: &str) -> Option<(u32, u32)> {
@@ -115,61 +292,37 @@ fn range_of(s: &str) -> Option<(u32, u32)> {
 
 /// The contents of an `@font-face` rule.
 pub fn parse_rule(body: &[Tok]) -> Option<FontRule> {
-    let mut rule = FontRule { family: String::new(), sources: Vec::new(), weight: (400, 400), italic: false, ranges: Rc::from([]), display: Display::Auto, features: Rc::from([]) };
+    let mut rule = FontRule::default();
     for d in body.split(|t| matches!(t, Tok::Semi)) {
         let mut toks = d.iter().filter(|t| !matches!(t, Tok::Ws));
         let (Some(Tok::Ident(name)), Some(Tok::Colon)) = (toks.next(), toks.next()) else { continue };
         let v: Vec<&Tok> = toks.collect();
         match name.to_ascii_lowercase().as_str() {
-            "font-family" => {
-                rule.family = v.iter().filter_map(|t| if let Tok::Str(s) | Tok::Ident(s) = t { Some(s.to_ascii_lowercase()) } else { None }).collect::<Vec<_>>().join(" ");
-            }
+            // A word for a kind of font is no name.
+            "font-family" => rule.family = Some(name_of(&v)).filter(|n| !generic(n)).unwrap_or_default(),
             "src" => {
-                // A later src descriptor replaces an earlier one.
                 let mut sources = Vec::new();
                 for part in v.split(|t| matches!(t, Tok::Comma)) {
-                    let known = part[1.min(part.len())..].iter().all(|t| match t {
-                        Tok::Function(f, args) if f == "format" => args.iter().all(|a| match a {
-                            Tok::Str(s) | Tok::Ident(s) => {
-                                let s = s.to_ascii_lowercase();
-                                ["woff2", "woff", "truetype", "opentype"].contains(&s.trim_end_matches("-variations"))
+                    match part {
+                        [Tok::Url(u), said @ ..] if usable(said) => sources.push(Source::Url(u.clone())),
+                        [Tok::Function(f, args), said @ ..] if f == "url" && usable(said) => {
+                            if let [Tok::Str(u)] = &args[..] {
+                                sources.push(Source::Url(u.clone()));
                             }
-                            _ => true,
-                        }),
-                        Tok::Function(f, args) if f == "tech" => args.iter().all(|a| !matches!(a, Tok::Ident(s) if s.eq_ignore_ascii_case("color-svg") || s.eq_ignore_ascii_case("palettes") || s.eq_ignore_ascii_case("incremental"))),
-                        _ => true,
-                    });
-                    match part.first() {
-                        Some(Tok::Url(u)) if known => sources.push(Source::Url(u.clone())),
-                        Some(Tok::Function(f, args)) if f == "local" => {
+                        }
+                        [Tok::Function(f, args)] if f == "local" => {
                             let name = args.iter().filter_map(|t| if let Tok::Str(s) | Tok::Ident(s) = t { Some(s.to_ascii_lowercase()) } else { None }).collect::<Vec<_>>().join(" ");
                             sources.push(Source::Local(name));
                         }
                         _ => {}
                     }
                 }
-                rule.sources = sources;
-            }
-            "font-weight" => {
-                if let Some(lo) = v.first().and_then(|t| weight_of(t)) {
-                    let hi = v.get(1).and_then(|t| weight_of(t)).unwrap_or(lo);
-                    rule.weight = (lo.min(hi), lo.max(hi));
+                // A later src descriptor replaces an earlier one, if there is anything in it that can be used.
+                if !sources.is_empty() {
+                    rule.sources = sources;
                 }
             }
-            "font-style" => rule.italic = matches!(v.first(), Some(Tok::Ident(s)) if !s.eq_ignore_ascii_case("normal")),
-            "font-display" => {
-                if let [Tok::Ident(w)] = v[..] {
-                    if let Some(d) = Display::NAMES.iter().find(|n| w.eq_ignore_ascii_case(n.0)) {
-                        rule.display = d.1;
-                    }
-                }
-            }
-            "font-feature-settings" => {
-                let v: Vec<Tok> = v.into_iter().cloned().collect();
-                rule.features = crate::look::settings(&v).unwrap_or_else(|| rule.features.clone());
-            }
-            "unicode-range" => rule.ranges = v.iter().filter_map(|t| if let Tok::Ident(s) = t { range_of(s) } else { None }).collect(),
-            _ => {}
+            name => _ = rule.set(name, &v),
         }
     }
     (!rule.family.is_empty() && !rule.sources.is_empty()).then_some(rule)
@@ -292,6 +445,8 @@ pub fn news(fonts: &mut Fonts) -> (bool, bool) {
 /// Make the web fonts the styled document uses available to layout. Only faces whose characters
 /// appear in text set in their family are fetched, several at a time.
 pub fn ensure(fonts: &mut Fonts, net: &mut Net, sheets: &[Rc<Stylesheet>], styles: &StyleTree, dom: &Dom) {
+    let (palettes, values) = (sheets.iter().flat_map(|s| s.palettes.iter().cloned()), sheets.iter().flat_map(|s| s.values.iter().cloned()));
+    fonts.set_values(palettes.collect(), values.collect());
     if sheets.iter().all(|s| s.fonts.is_empty()) && fonts.added.is_empty() {
         fonts.set_web(Vec::new());
         return;
@@ -299,11 +454,11 @@ pub fn ensure(fonts: &mut Fonts, net: &mut Net, sheets: &[Rc<Stylesheet>], style
     let scripts = fonts.added.clone();
     fonts.set_web(sheets.iter().flat_map(|s| s.fonts.iter().cloned()).chain(scripts).collect());
 
-    // The characters set in each combination of family list, weight and slant.
-    let mut used: HashMap<(usize, u16, bool), (Rc<[String]>, HashSet<char>)> = HashMap::default();
+    // The characters set in each combination of family list, weight, slant and look.
+    let mut used: HashMap<(usize, u16, bool, usize), (Rc<[String]>, Rc<Look>, HashSet<char>)> = HashMap::default();
     let mut add = |st: &crate::style::Style, texts: &mut dyn Iterator<Item = &str>| {
-        let key = (Rc::as_ptr(&st.font_family) as *const u8 as usize, st.font_weight, st.italic);
-        let (_, set) = used.entry(key).or_insert_with(|| (st.font_family.clone(), HashSet::default()));
+        let key = (Rc::as_ptr(&st.font_family) as *const u8 as usize, st.font_weight, st.italic, Rc::as_ptr(&st.look) as usize);
+        let (_, _, set) = used.entry(key).or_insert_with(|| (st.font_family.clone(), st.look.clone(), HashSet::default()));
         for text in texts {
             for c in text.chars().filter(|c| !c.is_ascii()) {
                 if set.insert(c) {
@@ -338,8 +493,8 @@ pub fn ensure(fonts: &mut Fonts, net: &mut Net, sheets: &[Rc<Stylesheet>], style
     }
 
     let mut wanted: Vec<usize> = Vec::new();
-    for ((_, weight, italic), (families, chars)) in &used {
-        fonts.web_needed(families, *weight, *italic, chars, &mut wanted);
+    for ((_, weight, italic, _), (families, look, chars)) in &used {
+        fonts.web_needed(families, *weight, *italic, look, chars, &mut wanted);
     }
     wanted.sort_unstable();
     wanted.dedup();
@@ -446,7 +601,7 @@ mod tests {
     fn a_face_says_which_weights_and_slant_it_is() {
         let of = |css: &str| {
             let r = rule(&format!("font-family: f; src: url(f.woff2); {css}")).unwrap();
-            (r.weight, r.italic)
+            (r.weight, r.slope == (ITALIC, ITALIC))
         };
         assert_eq!(of(""), ((400, 400), false));
         assert_eq!(of("font-weight: bold; font-style: italic"), ((700, 700), true));
@@ -473,11 +628,11 @@ mod tests {
     #[test]
     fn a_face_names_its_family_and_where_its_files_are() {
         let r = rule("font-family: \"Fira Sans\"; src: url(a.woff2) format(\"woff2\"), url(a.woff) format(\"woff\"), url(a.ttf) format(\"truetype\"), url(a.otf) format(opentype)").unwrap();
-        assert_eq!(r.family, "fira sans");
+        assert_eq!(r.family, "Fira Sans");
         assert_eq!(r.sources, ["a.woff2", "a.woff", "a.ttf", "a.otf"].map(|u| Source::Url(u.into())));
-        assert_eq!(rule("font-family: Fira   Sans; src: url(a.ttf)").unwrap().family, "fira sans");
+        assert_eq!(rule("font-family: Fira   Sans; src: url(a.ttf)").unwrap().family, "Fira Sans");
         // Kinds of file that cannot be read are passed over, so that the next is tried.
-        let r = rule("font-family: f; src: url(a.eot) format('embedded-opentype'), url(a.svg) format(svg), url(v.woff2) format('woff2-variations'), url(c.woff2) format(woff2) tech(color-COLRv1), url(s.woff2) tech(color-SVG), url(t.woff2) format(woff2) tech(variations), local(Some Font), local('Other')").unwrap();
+        let r = rule("font-family: f; src: url(a.eot) format('embedded-opentype'), url(a.svg) format(svg), url(v.woff2) format('woff2-variations'), url(c.woff2) format(woff2) tech(color-COLRv1), url(s.woff2) tech(incremental), url(t.woff2) format(woff2) tech(variations), local(Some Font), local('Other')").unwrap();
         assert_eq!(r.sources, [Source::Url("v.woff2".into()), Source::Url("c.woff2".into()), Source::Url("t.woff2".into()), Source::Local("some font".into()), Source::Local("other".into())]);
         // The last src is the one that counts.
         assert_eq!(rule("font-family: f; src: url(old.ttf); src: url(new.ttf)").unwrap().sources, [Source::Url("new.ttf".into())]);
@@ -485,6 +640,46 @@ mod tests {
         assert_eq!(rule("src: url(a.ttf)"), None);
         assert_eq!(rule("font-family: f"), None);
         assert_eq!(rule("font-family: f; src: url(a.eot) format('embedded-opentype')"), None);
+    }
+
+    /// The answers of Chrome 159.
+    #[test]
+    fn what_can_be_used_of_a_source_is_told_by_its_format_and_what_it_needs() {
+        let ok = |said: &str| rule(&format!("font-family: f; src: url(a) {said}")).is_some();
+        for said in ["", "format(woff2)", "format('woff')", "format('TrueType')", "format(opentype)", "format(collection)", "format('truetype-variations')", "tech(variations)", "tech(palettes, color-COLRv0)",
+            "format(woff2) tech(features-opentype)", "tech(features-aat)", "tech(color-sbix)", "tech(color-cbdt)"] {
+            assert!(ok(said), "{said}");
+        }
+        for said in ["format()", "format(woff2, woff)", "format('nonsense')", "format(woff2-variations)", "tech('variations')", "tech(nonsense)", "tech(variations, nonsense)", "tech(incremental)", "tech(features-graphite)",
+            "tech(variations) format(woff2)", "format(woff2) more", "more"] {
+            assert!(!ok(said), "{said}");
+        }
+        // One that has nothing in it that can be used leaves the one before as it was.
+        let of = |src: &str| rule(&format!("font-family: f; {src}")).unwrap().sources;
+        assert_eq!(of("src: url(a); src: url(b) format(nonsense)"), [Source::Url("a".into())]);
+        assert_eq!(of("src: nonsense, url(b)"), [Source::Url("b".into())]);
+    }
+
+    /// The answers of Chrome 159: a value that means nothing is as if it were not there.
+    #[test]
+    fn descriptors_are_told_as_they_were_given() {
+        let said = |name: &str, value: &str| descriptor(name, value);
+        for (name, value, told) in [("font-weight", "900 100", "900 100"), ("font-weight", "auto", "auto"), ("font-weight", "Bold", "bold"), ("font-stretch", "200% 50%", "200% 50%"), ("font-stretch", "condensed", "condensed"),
+            ("font-style", "oblique 20deg 0deg", "oblique 20deg 0deg"), ("font-style", "italic", "italic"), ("font-feature-settings", "'smcp' 1", "\"smcp\""), ("font-variation-settings", "'wght' 300", "\"wght\" 300"),
+            ("size-adjust", "50%", "50%"), ("line-gap-override", "20%", "20%"), ("ascent-override", "normal", "normal"), ("font-display", "Swap", "swap"), ("unicode-range", "u+0-ff", "U+0-FF")] {
+            assert_eq!(said(name, value).as_deref(), Some(told), "{name}: {value}");
+        }
+        for (name, value) in [("size-adjust", "-5%"), ("size-adjust", "50"), ("ascent-override", "-10%"), ("ascent-override", "3"), ("ascent-override", "10% 20%"), ("font-weight", "bolder"), ("font-weight", "0"),
+            ("font-weight", "foo"), ("font-stretch", "ultra-condensed expanded"), ("font-style", "oblique 5deg 95deg"), ("unicode-range", "U+41, foo"), ("font-display", "maybe")] {
+            assert_eq!(said(name, value), None, "{name}: {value}");
+        }
+    }
+
+    #[test]
+    fn a_family_called_like_a_kind_of_font_keeps_its_quotes() {
+        assert_eq!(rule("font-family: \"serif\"; src: url(a)").unwrap().family, "\"serif\"");
+        assert_eq!(rule("font-family: serif; src: url(a)"), None, "that is no name");
+        assert_eq!(rule("font-family: \"My Font\"; src: url(a)").unwrap().family, "My Font");
     }
 
     #[test]
