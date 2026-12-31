@@ -2,7 +2,7 @@
   "acid1": {
     "ours": 0.0,
     "chrome": 100.0,
-    "safari": 99.58,
+    "safari": 17.32,
     "opera": 100.0,
     "versions": {
       "ours": null,
@@ -15,7 +15,7 @@
   "acid2": {
     "ours": 0.0,
     "chrome": 100.0,
-    "safari": 99.98,
+    "safari": 98.28,
     "opera": 100.0,
     "versions": {
       "ours": null,
@@ -40,9 +40,9 @@
   },
   "html5test": {
     "ours": null,
-    "chrome": 523,
-    "safari": 520,
-    "opera": 523,
+    "chrome": 521,
+    "safari": 515,
+    "opera": 521,
     "versions": {
       "ours": null,
       "chrome": "Chrome 159.0.8154.59",
@@ -66,9 +66,9 @@
   },
   "octane": {
     "ours": null,
-    "chrome": 77995,
-    "safari": 78012,
-    "opera": 76398,
+    "chrome": 36147,
+    "safari": 48323,
+    "opera": 48782,
     "versions": {
       "ours": null,
       "chrome": "Chrome 159.0.8154.59",
@@ -79,9 +79,9 @@
   },
   "speedometer": {
     "ours": null,
-    "chrome": 23.8,
-    "safari": 28.8,
-    "opera": 28.5,
+    "chrome": 20,
+    "safari": 16.8,
+    "opera": 15.7,
     "versions": {
       "ours": null,
       "chrome": "Chrome 159.0.8154.59",
@@ -92,9 +92,9 @@
   },
   "jetstream": {
     "ours": null,
-    "chrome": 309.53,
-    "safari": 267.42,
-    "opera": 285.68,
+    "chrome": 168.4,
+    "safari": 131.12,
+    "opera": 137.36,
     "versions": {
       "ours": null,
       "chrome": "Chrome 159.0.8154.59",
@@ -105,9 +105,9 @@
   },
   "motionmark": {
     "ours": null,
-    "chrome": 212.07,
-    "safari": 6097.24,
-    "opera": 319.59,
+    "chrome": 264.03,
+    "safari": null,
+    "opera": 415.32,
     "versions": {
       "ours": null,
       "chrome": "Chrome 159.0.8154.59",
@@ -118,7 +118,7 @@
   },
   "browseraudit": {
     "ours": null,
-    "chrome": 398,
+    "chrome": 399,
     "safari": 402,
     "opera": 398,
     "versions": {
@@ -131,9 +131,9 @@
   },
   "kraken": {
     "ours": null,
-    "chrome": 422.5,
-    "safari": 400.9,
-    "opera": 397.2,
+    "chrome": 610.9,
+    "safari": 610.9,
+    "opera": 730.8,
     "versions": {
       "ours": null,
       "chrome": "Chrome 159.0.8154.59",
@@ -144,9 +144,9 @@
   },
   "ares6": {
     "ours": null,
-    "chrome": 7.24,
-    "safari": 7.31,
-    "opera": 6.57,
+    "chrome": 11.61,
+    "safari": 16.47,
+    "opera": 12.52,
     "versions": {
       "ours": null,
       "chrome": "Chrome 159.0.8154.59",
@@ -157,9 +157,9 @@
   },
   "badssl": {
     "ours": null,
-    "chrome": 37,
+    "chrome": 36,
     "safari": null,
-    "opera": 36,
+    "opera": 37,
     "versions": {
       "ours": null,
       "chrome": "Chrome 159.0.8154.59",
