@@ -371,7 +371,7 @@ pub fn insist_on_https(url: &Url, text: &str) {
     jar.open();
     let until = now().saturating_add(age);
     // Rewriting the file for every response would be a waste: a day's difference does not matter.
-    if jar.https.iter().any(|h| h.0 == host && h.2 == subs && (h.1 - until).abs() < 86400) {
+    if age > 0 && jar.https.iter().any(|h| h.0 == host && h.2 == subs && (h.1 - until).abs() < 86400) {
         return;
     }
     jar.https.retain(|h| h.0 != host);
