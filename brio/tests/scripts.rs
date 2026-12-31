@@ -91,6 +91,18 @@ fn regexp() {
 fn later() {
     script("later.js");
 }
+#[test]
+fn typed() {
+    script("typed.js");
+}
+#[test]
+fn collections() {
+    script("collections.js");
+}
+#[test]
+fn values() {
+    script("values.js");
+}
 
 #[test]
 fn a_script_that_never_ends_is_stopped() {
