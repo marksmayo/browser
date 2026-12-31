@@ -723,7 +723,7 @@ impl Font {
         }
         let stack = fonts.resolve(&self.family, self.weight, self.italic);
         let mut lines = Vec::new();
-        let wide = fonts.shape(stack, 1.0, &text, (0.0, 0.0), 0.0, 256.0, &mut lines);
+        let wide = fonts.shape(stack, 1.0, &text, (0.0, 0.0), 0.0, 256.0, &mut lines, &mut Vec::new());
         let squeeze = if ch.width > 0.0 && wide > ch.width * 1.02 { (ch.width / wide).max(0.5) } else { 1.0 };
         let mut segs = Vec::new();
         for (points, _) in &lines {

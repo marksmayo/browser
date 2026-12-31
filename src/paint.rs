@@ -184,6 +184,12 @@ impl Canvas {
     }
 
     pub fn text(&mut self, fonts: &mut Fonts, font: usize, size: f32, x: f32, baseline: f32, text: &str, c: Color, letter_spacing: f32) {
+        self.write(fonts, font, size, (x, baseline), text, c, letter_spacing, false);
+    }
+
+    /// Draw a line of text. `flat`: glyphs in colours of their own are drawn in that of the text, like the others.
+    #[allow(clippy::too_many_arguments)]
+    fn write(&mut self, fonts: &mut Fonts, font: usize, size: f32, (x, baseline): (f32, f32), text: &str, c: Color, letter_spacing: f32, flat: bool) {
         // Text that cannot be seen (the text over the pages of a PDF, for one) needs no glyphs made.
         if c.a == 0 {
             return;
@@ -191,15 +197,19 @@ impl Canvas {
         let (size, x, baseline, letter_spacing) = (size * self.scale, x * self.scale, baseline * self.scale, letter_spacing * self.scale);
         let mut pen = x;
         let by = baseline.round() as i32;
-        if by < self.clip.1 - size as i32 * 2 || by > self.clip.3 + size as i32 * 2 {
+        if fonts.hidden(font) || by < self.clip.1 - size as i32 * 2 || by > self.clip.3 + size as i32 * 2 {
             return;
         }
-        for ch in text.chars() {
-            let adv = fonts.advance(font, size, ch) + letter_spacing;
-            if ch != ' ' && ch != '\u{A0}' && pen + adv + size >= self.clip.0 as f32 && pen - size < self.clip.2 as f32 {
-                let g = fonts.glyph(font, size, ch);
-                let gx = pen.round() as i32 + g.left;
-                let gy = by + g.top;
+        let mut steps = std::mem::take(&mut fonts.line);
+        fonts.steps(font, text, &mut steps);
+        for (i, s) in steps.iter().enumerate() {
+            // The space between letters comes after all that belongs to one.
+            let adv = s.adv * size + if steps.get(i + 1).is_none_or(|n| n.chars > 0) { letter_spacing } else { 0.0 };
+            if !s.space && pen + adv + size >= self.clip.0 as f32 && pen - size < self.clip.2 as f32 {
+                let g = fonts.glyph_of(s, size, c);
+                let by_steps = s.moved(size);
+                let gx = (pen + by_steps.0).round() as i32 + g.left;
+                let gy = by + by_steps.1.round() as i32 + g.top;
                 for row in 0..g.h as i32 {
                     let y = gy + row;
                     if y < self.clip.1 || y >= self.clip.3 {
@@ -210,9 +220,19 @@ impl Canvas {
                     if x0 >= x1 {
                         continue;
                     }
-                    let src = &g.cov[row as usize * g.w + (x0 - gx) as usize..row as usize * g.w + (x1 - gx) as usize];
+                    let part = row as usize * g.w + (x0 - gx) as usize..row as usize * g.w + (x1 - gx) as usize;
                     let dst = &mut self.px[y as usize * self.w + x0 as usize..y as usize * self.w + x1 as usize];
-                    for (d, &s) in dst.iter_mut().zip(src) {
+                    if !g.px.is_empty() && !flat {
+                        // In its own colours, as see-through as the text is.
+                        for (d, &p) in dst.iter_mut().zip(&g.px[part]) {
+                            let a = (p >> 24) * c.a as u32;
+                            if a != 0 {
+                                *d = blend(*d, Color { r: (p >> 16) as u8, g: (p >> 8) as u8, b: p as u8, a: 255 }, (a + 127) / 255);
+                            }
+                        }
+                        continue;
+                    }
+                    for (d, &s) in dst.iter_mut().zip(&g.cov[part]) {
                         if s != 0 {
                             *d = blend(*d, c, (s as u32 * c.a as u32 + 127) / 255);
                         }
@@ -221,6 +241,7 @@ impl Canvas {
             }
             pen += adv;
         }
+        fonts.line = steps;
     }
 
     /// Draw `img` scaled into the destination rectangle, tiled across `area` if requested.
@@ -426,7 +447,7 @@ impl Canvas {
                 let c = crate::cssx::calc_get(i);
                 (c.px + (c.em + c.rem) * 16.0) * s + c.pct / 100.0 * of
             }
-            Len::Auto => 0.0,
+            Len::Auto | Len::Min | Len::Max | Len::Fit | Len::Content => 0.0,
         };
         // The direction of the gradient line and its length across the box.
         let (dx, dy) = match g.corner {
@@ -640,6 +661,8 @@ pub struct Painter<'a> {
     pub canvas: &'a mut Canvas,
     pub fonts: &'a mut Fonts,
     pub images: &'a dyn Fn(&str) -> Option<std::rc::Rc<Image>>,
+    /// Whether an element is the body of an HTML document, whose background goes to the canvas.
+    pub is_body: &'a dyn Fn(crate::dom::NodeId) -> bool,
     /// What the frames show, by element.
     pub frames: &'a crate::map::HashMap<crate::dom::NodeId, crate::frames::Shown>,
     /// Translation from document to canvas coordinates.
@@ -654,8 +677,6 @@ pub struct Painter<'a> {
     pub clipping: bool,
     /// The box whose shadows are already painted.
     pub shadowed: Option<*const LBox>,
-    /// Painting inside a sticky box that scrolling has moved.
-    pub in_sticky: bool,
     /// Set while the box whose opacity is being applied paints itself.
     pub fading: bool,
     /// Set while a box is painted on a canvas of its own (see `group`).
@@ -706,7 +727,7 @@ fn ink(b: &LBox) -> (f32, f32, f32, f32) {
         let bb = b.border_box();
         add((bb.0 - (m.chars().count() as f32 + 2.0) * b.marker_style.as_ref().map_or(b.style.font_size, |s| s.font_size.max(b.style.font_size)), bb.1, bb.2, bb.3));
     }
-    if b.style.overflow != Overflow::Visible {
+    if b.style.clips() && b.style.overflow_x != Overflow::Visible && b.style.overflow_y != Overflow::Visible {
         return r;
     }
     let mut inside = |c: &LBox| {
@@ -725,7 +746,7 @@ fn ink(b: &LBox) -> (f32, f32, f32, f32) {
     for l in &b.lines {
         for f in &l.frags {
             // Letters may stick out of their line a little.
-            let by = f.style.font_size * 0.3;
+            let by = f.style.font_size * 0.3 + f.style.text_shadow.iter().map(|(s, _)| s.x.abs().max(s.y.abs()) + s.blur * 1.5).fold(0.0, f32::max);
             r = (r.0.min(f.x - by), r.1.min(f.y - by), r.2.max(f.x + f.w + by), r.3.max(f.y + f.h + by));
         }
     }
@@ -869,7 +890,8 @@ impl<'a> Painter<'a> {
             let (pw, ph) = (place.2 - place.0, place.3 - place.1);
             // Never paint outside the visible canvas.
             area = (area.0.max(-self.ox), area.1.max(-self.oy), area.2.min(self.canvas.size().0 - self.ox), area.3.min(self.canvas.size().1 - self.oy));
-            if area.2 <= area.0 || area.3 <= area.1 || pw <= 0.0 || ph <= 0.0 {
+            // An image has a size of its own even where the area it is placed against has none.
+            if area.2 <= area.0 || area.3 <= area.1 {
                 continue;
             }
             let img = match image {
@@ -947,7 +969,7 @@ impl<'a> Painter<'a> {
         if b.node == Some(usize::MAX) {
             let shows = |b: &&LBox| b.style.background_color.a > 0 || !b.style.bg.images.is_empty();
             let html = b.children.first();
-            let from = html.filter(shows).or_else(|| html.and_then(|h| h.children.iter().find(|c| c.node.is_some())).filter(shows));
+            let from = html.filter(shows).or_else(|| html.and_then(|h| h.children.iter().find(|c| c.node.is_some_and(self.is_body))).filter(shows));
             self.canvas_from = from.map(|b| b as *const LBox);
             if let (Some(from), Some(html)) = (from.filter(|f| !f.style.bg.images.is_empty() && f.style.bg.clips[0] != 3), html) {
                 let (w, h) = self.canvas.size();
@@ -1084,28 +1106,31 @@ impl<'a> Painter<'a> {
                 self.canvas.fill_rect(x, y, x + b.w, y + b.h, f.bg);
                 // A document of its own, scrolled on its own.
                 let from = self.canvas_from;
-                let outer = (self.ox, self.oy, self.scroll, self.in_fixed, self.clipping, self.in_sticky, self.fading, self.grouping);
+                let outer = (self.ox, self.oy, self.scroll, self.in_fixed, self.clipping, self.fading, self.grouping);
                 (self.ox, self.oy, self.scroll) = (x, y - f.scroll, f.scroll);
-                (self.in_fixed, self.clipping, self.in_sticky, self.fading, self.grouping) = (false, false, false, false, false);
+                (self.in_fixed, self.clipping, self.fading, self.grouping) = (false, false, false, false);
                 self.paint(&f.root);
                 self.canvas_from = from;
-                (self.ox, self.oy, self.scroll, self.in_fixed, self.clipping, self.in_sticky, self.fading, self.grouping) = outer;
+                (self.ox, self.oy, self.scroll, self.in_fixed, self.clipping, self.fading, self.grouping) = outer;
                 self.canvas.restore_clip(old);
                 if let Some(saved) = &saved {
                     self.canvas.round_corners(saved, inside, inner);
                 }
             }
             Kind::Replaced(Replaced::Checkbox(on)) => {
-                let (x, y) = (b.x + self.ox, b.y + self.oy);
-                self.canvas.fill_rect(x, y, x + b.w, y + b.h, Color::rgb(118, 118, 118));
-                self.canvas.fill_rect(x + 1.0, y + 1.0, x + b.w - 1.0, y + b.h - 1.0, if *on { Color::rgb(0, 117, 255) } else { Color::WHITE });
+                // A square in the middle of its box, which may have been stretched.
+                let side = b.w.min(b.h);
+                let (x, y) = (b.x + self.ox + (b.w - side) / 2.0, b.y + self.oy + (b.h - side) / 2.0);
+                self.canvas.fill_rect(x, y, x + side, y + side, Color::rgb(118, 118, 118));
+                self.canvas.fill_rect(x + 1.0, y + 1.0, x + side - 1.0, y + side - 1.0, if *on { Color::rgb(0, 117, 255) } else { Color::WHITE });
                 if *on {
-                    self.canvas.fill_poly(&[(x + 3.0, y + 6.5), (x + 5.5, y + 9.0), (x + 5.5, y + 11.0), (x + 2.0, y + 7.5)], Color::WHITE);
-                    self.canvas.fill_poly(&[(x + 5.5, y + 9.0), (x + 10.0, y + 3.0), (x + 11.0, y + 4.0), (x + 5.5, y + 11.0)], Color::WHITE);
+                    let tick = |points: [(f32, f32); 4]| points.map(|(dx, dy)| (x + dx * side / 13.0, y + dy * side / 13.0));
+                    self.canvas.fill_poly(&tick([(3.0, 6.5), (5.5, 9.0), (5.5, 11.0), (2.0, 7.5)]), Color::WHITE);
+                    self.canvas.fill_poly(&tick([(5.5, 9.0), (10.0, 3.0), (11.0, 4.0), (5.5, 11.0)]), Color::WHITE);
                 }
             }
             Kind::Replaced(Replaced::Radio(on)) => {
-                let (cx, cy, r) = (b.x + self.ox + b.w / 2.0, b.y + self.oy + b.h / 2.0, b.w / 2.0);
+                let (cx, cy, r) = (b.x + self.ox + b.w / 2.0, b.y + self.oy + b.h / 2.0, b.w.min(b.h) / 2.0);
                 self.canvas.fill_circle(cx, cy, r, if *on { Color::rgb(0, 117, 255) } else { Color::rgb(118, 118, 118) });
                 self.canvas.fill_circle(cx, cy, r - 1.0, Color::WHITE);
                 if *on {
@@ -1143,7 +1168,7 @@ impl<'a> Painter<'a> {
         if let Some(m) = &b.marker {
             if let Some(baseline) = first_baseline(b) {
                 let ms = b.marker_style.as_deref().unwrap_or(st);
-                let font = self.fonts.resolve(&ms.font_family, ms.font_weight, ms.italic);
+                let font = self.fonts.resolve_as(&ms.font_family, ms.font_weight, ms.italic, &ms.look, false);
                 let w = self.fonts.measure(font, ms.font_size, m);
                 let gap = st.font_size * 0.4;
                 self.canvas.text(self.fonts, font, ms.font_size, b.x + self.ox - w - gap, baseline + self.oy, m, ms.color, 0.0);
@@ -1254,32 +1279,88 @@ impl<'a> Painter<'a> {
     }
 
     fn clip_for(&mut self, b: &LBox) -> Option<(i32, i32, i32, i32)> {
-        if b.style.overflow == Overflow::Visible || b.node == Some(usize::MAX) {
-            return None;
-        }
-        let pb = b.padding_box();
-        Some(self.canvas.set_clip(pb.0 + self.ox, pb.1 + self.oy, pb.2 + self.ox, pb.3 + self.oy))
+        clip_box(b).map(|r| self.cut_to(r))
     }
 
-    fn collect_positioned<'b>(&self, b: &'b LBox, out: &mut Vec<&'b LBox>) {
-        for c in &b.children {
-            if c.style.layered() {
-                out.push(c);
-            } else {
-                self.collect_positioned(c, out);
+    fn cut_to(&mut self, r: (f32, f32, f32, f32)) -> (i32, i32, i32, i32) {
+        self.canvas.set_clip(r.0 + self.ox, r.1 + self.oy, r.2 + self.ox, r.3 + self.oy)
+    }
+
+    /// Paint a layer that is in the box `b`, where `cut` is what the boxes between leave of it.
+    fn layer_in(&mut self, b: &LBox, p: &LBox, cut: Option<(f32, f32, f32, f32)>) {
+        let old = self.canvas.clip();
+        if cuts(b, p) {
+            self.clip_for(b);
+        }
+        if let Some(r) = cut {
+            self.cut_to(r);
+        }
+        self.ctx(p, true);
+        self.canvas.restore_clip(old);
+    }
+
+    /// The bars of a box that can be scrolled, over what is in it.
+    fn bars(&mut self, b: &LBox) {
+        for (_, r) in crate::scroll::bars(b).into_iter().flatten() {
+            let (x0, y0, x1, y1) = (r.0 + self.ox + 2.0, r.1 + self.oy + 2.0, r.2 + self.ox - 2.0, r.3 + self.oy - 2.0);
+            self.canvas.fill_rect(x0, y0, x1, y1, Color { r: 128, g: 128, b: 128, a: 150 });
+        }
+    }
+
+
+    /// A piece of text with the lines under, over and through it, in its own colours or all in one.
+    fn letters(&mut self, f: &Frag, text: &str, font: usize, one: Option<Color>) {
+        let st = &f.style;
+        let baseline = f.y + (self.fonts.face(font).ascent * st.font_size).round();
+        let color = one.unwrap_or(if self.stencil { Color::BLACK } else { st.color });
+        self.canvas.write(self.fonts, font, st.font_size, (f.x + self.ox, baseline + self.oy), text, color, st.letter_spacing, one.is_some() || self.stencil);
+        if st.text_decoration == 0 {
+            return;
+        }
+        // The line has the colour of the box that asked for it, not of the text it is under.
+        let deco = one.unwrap_or(st.deco_color.unwrap_or(st.color));
+        let t = self.canvas.snap(st.font_size / 16.0).max(1.0);
+        let (x0, x1) = (f.x + self.ox, f.x + f.w + self.ox);
+        for (bit, y) in [(1, baseline + self.oy + t.max(st.font_size * 0.1)), (2, f.y + self.oy), (4, baseline + self.oy - st.font_size * 0.28)] {
+            if st.text_decoration & bit != 0 {
+                let y = self.canvas.snap(y);
+                self.canvas.fill_rect(x0, y, x1, y + t, deco);
             }
         }
-        for l in &b.lines {
-            for f in &l.frags {
-                if let FragKind::Atomic(a) = &f.kind {
-                    if a.style.layered() {
-                        out.push(a);
-                    } else {
-                        self.collect_positioned(a, out);
-                    }
-                }
+    }
+
+    /// One shadow of a piece of text (CSS Text Decoration 3, 4).
+    fn text_shadow(&mut self, f: &Frag, text: &str, font: usize, sh: &crate::style::ShadowC, color: Color) {
+        if color.a == 0 {
+            return;
+        }
+        let (ox, oy) = (self.ox, self.oy);
+        (self.ox, self.oy) = (ox + sh.x, oy + sh.y);
+        let s = self.canvas.scale;
+        if sh.blur * s < 1.0 {
+            self.letters(f, text, font, Some(color));
+        } else {
+            // Drawn apart, blurred, and laid over: as much of it as can reach what is seen.
+            let clip = self.canvas.clip();
+            let (reach, out) = (sh.blur * 1.5 * s + 1.0, f.style.font_size * 0.5 * s);
+            let x0 = ((f.x + self.ox) * s - out - reach).max(clip.0 as f32 - reach).floor();
+            let y0 = ((f.y + self.oy) * s - out - reach).max(clip.1 as f32 - reach).floor();
+            let x1 = ((f.x + f.w + self.ox) * s + out + reach).min(clip.2 as f32 + reach).ceil();
+            let y1 = ((f.y + f.h + self.oy) * s + out + reach).min(clip.3 as f32 + reach).ceil();
+            if x1 > x0 && y1 > y0 {
+                let mut pic = Canvas::transparent((x1 - x0) as usize, (y1 - y0) as usize);
+                pic.scale = s;
+                (self.ox, self.oy) = (self.ox - x0 / s, self.oy - y0 / s);
+                std::mem::swap(self.canvas, &mut pic);
+                self.letters(f, text, font, Some(color));
+                std::mem::swap(self.canvas, &mut pic);
+                // The blur radius is twice the standard deviation.
+                let (w, h) = (pic.w, pic.h);
+                crate::effects::blur(&mut pic.px, w, h, sh.blur * s / 2.0);
+                crate::effects::composite(self.canvas, &pic, (x0, y0), &IDENTITY, 1.0, Blend::Normal);
             }
         }
+        (self.ox, self.oy) = (ox, oy);
     }
 
     /// The shadows a box casts outside itself.
@@ -1350,7 +1431,7 @@ impl<'a> Painter<'a> {
     /// Paint a box and its descendants as one layer. `real` is true for
     /// positioned boxes and the root, which also own positioned descendants.
     fn ctx(&mut self, b: &LBox, real: bool) {
-        // Sticky and fixed boxes are moved first, then transformed in place.
+        // Fixed boxes are moved first, then transformed in place.
         if b.style.position == Position::Fixed && !self.in_fixed {
             self.in_fixed = true;
             self.oy += self.scroll;
@@ -1358,19 +1439,6 @@ impl<'a> Painter<'a> {
             self.oy -= self.scroll;
             self.in_fixed = false;
             return;
-        }
-        if let (Some((top, limit)), false, false) = (b.stick, self.in_sticky, self.in_fixed) {
-            // A sticky box is held below the top of the viewport, but not past the end of its parent.
-            let bb = b.border_box();
-            let dy = (self.scroll + top).min(limit - (bb.3 - bb.1)) - bb.1;
-            if dy > 0.0 {
-                self.in_sticky = true;
-                self.oy += dy;
-                self.ctx(b, real);
-                self.oy -= dy;
-                self.in_sticky = false;
-                return;
-            }
         }
         let grouping = std::mem::replace(&mut self.grouping, false);
         if (b.matrix.as_ref().is_some_and(|m| **m != IDENTITY) || b.style.fx.grouped()) && !grouping {
@@ -1417,7 +1485,7 @@ impl<'a> Painter<'a> {
         let radii = radii_of(b);
         let bb = b.border_box();
         let on_canvas = (bb.0 + self.ox, bb.1 + self.oy, bb.2 + self.ox, bb.3 + self.oy);
-        if b.style.overflow != Overflow::Visible && radii.iter().any(|r| *r > 0.25) && !b.style.box_shadow.is_empty() && b.node != Some(usize::MAX) && self.visible(bb.1 - 200.0, bb.3 + 200.0) {
+        if b.style.clips() && radii.iter().any(|r| *r > 0.25) && !b.style.box_shadow.is_empty() && b.node != Some(usize::MAX) && self.visible(bb.1 - 200.0, bb.3 + 200.0) {
             // The shadow goes down before the corners are set aside, or cutting them would cut it too.
             self.shadows(b);
             self.shadowed = Some(b as *const LBox);
@@ -1425,36 +1493,28 @@ impl<'a> Painter<'a> {
         if !b.style.fx.backdrop.is_empty() {
             self.backdrop(on_canvas, radii, &b.style.fx.backdrop);
         }
-        let corners = if b.style.overflow != Overflow::Visible && radii.iter().any(|r| *r > 0.25) && self.visible(bb.1, bb.3) {
+        let corners = if b.style.clips() && radii.iter().any(|r| *r > 0.25) && self.visible(bb.1, bb.3) {
             Some(self.canvas.save_corners(on_canvas, radii))
         } else {
             None
         };
         self.decor(b);
-        let clip = self.clip_for(b);
-        let mut positioned = Vec::new();
-        if real {
-            self.collect_positioned(b, &mut positioned);
-            positioned.sort_by_key(|p| p.style.z_index.unwrap_or(0));
-            for p in positioned.iter().filter(|p| p.style.z_index.unwrap_or(0) < 0) {
-                self.ctx(p, true);
-            }
+        let positioned = if real { layers(b) } else { Vec::new() };
+        let under = positioned.partition_point(|p| p.0.style.z_index.unwrap_or(0) < 0);
+        for (p, cut) in &positioned[..under] {
+            self.layer_in(b, p, *cut);
         }
+        let clip = self.clip_for(b);
         self.layer(b, BG);
         self.layer(b, FLOATS);
         self.layer(b, INLINE);
         if let Some(c) = clip {
             self.canvas.restore_clip(c);
         }
-        // Positioned descendants escape this box's overflow clip only if it is not their containing block;
-        // approximating: clip applies when this box itself is positioned.
-        let clip2 = if b.style.is_positioned() { self.clip_for(b) } else { None };
-        for p in positioned.iter().filter(|p| p.style.z_index.unwrap_or(0) >= 0) {
-            self.ctx(p, true);
+        for (p, cut) in &positioned[under..] {
+            self.layer_in(b, p, *cut);
         }
-        if let Some(c) = clip2 {
-            self.canvas.restore_clip(c);
-        }
+        self.bars(b);
         if let Some(saved) = &corners {
             self.canvas.round_corners(saved, on_canvas, radii);
         }
@@ -1505,8 +1565,10 @@ impl<'a> Painter<'a> {
             }
             // A see-through box is painted whole, in one go, so that it can be faded as a unit.
             // So is a box that clips to rounded corners, which are cut out of everything painted inside it.
-            let rounded_clip = c.style.overflow != Overflow::Visible && radii_of(c).iter().any(|r| *r > 0.25);
-            if c.style.clip.is_some() || rounded_clip {
+            let rounded_clip = c.style.clips() && radii_of(c).iter().any(|r| *r > 0.25);
+            // Flexbox 1, 4.3: flex and grid items are painted whole too, one after the other.
+            // And one that scrolls, with its bars over what is in it.
+            if c.style.clip.is_some() || rounded_clip || c.item() || crate::scroll::by_hand(c) != (false, false) {
                 if phase == INLINE {
                     self.ctx(c, false);
                 }
@@ -1547,29 +1609,15 @@ impl<'a> Painter<'a> {
                         if st.visibility != Visibility::Visible {
                             continue;
                         }
-                        let face = self.fonts.face(*font);
-                        let asc = (face.ascent * st.font_size).round();
-                        let baseline = f.y + asc;
-                        let color = if self.stencil { Color::BLACK } else { st.color };
-                        self.canvas.text(self.fonts, *font, st.font_size, f.x + self.ox, baseline + self.oy, text, color, st.letter_spacing);
-                        if st.text_decoration != 0 {
-                            // The line has the colour of the box that asked for it, not of the text it is under.
-                            let deco = st.deco_color.unwrap_or(st.color);
-                            let t = self.canvas.snap(st.font_size / 16.0).max(1.0);
-                            let (x0, x1) = (f.x + self.ox, f.x + f.w + self.ox);
-                            if st.text_decoration & 1 != 0 {
-                                let y = self.canvas.snap(baseline + self.oy + t.max(st.font_size * 0.1));
-                                self.canvas.fill_rect(x0, y, x1, y + t, deco);
-                            }
-                            if st.text_decoration & 2 != 0 {
-                                let y = self.canvas.snap(f.y + self.oy);
-                                self.canvas.fill_rect(x0, y, x1, y + t, deco);
-                            }
-                            if st.text_decoration & 4 != 0 {
-                                let y = self.canvas.snap(baseline + self.oy - st.font_size * 0.28);
-                                self.canvas.fill_rect(x0, y, x1, y + t, deco);
+                        let hyphened = text.strip_suffix(crate::layout::SOFT).map(|t| format!("{t}-"));
+                        let text = hyphened.as_ref().unwrap_or(text);
+                        if !self.stencil {
+                            // The first shadow is the topmost, and all are under the text.
+                            for (s, own) in st.text_shadow.iter().rev() {
+                                self.text_shadow(f, text, *font, s, if *own { st.color } else { s.color });
                             }
                         }
+                        self.letters(f, text, *font, None);
                     }
                     FragKind::Atomic(a) => {
                         if !a.style.layered() {
@@ -1677,6 +1725,20 @@ mod tests {
     /// A box placed at (x, y) of a size, with more style.
     fn at(x: i32, y: i32, w: i32, h: i32, style: &str) -> String {
         format!("<div class=a style='left:{x}px;top:{y}px;width:{w}px;height:{h}px;{style}'></div>")
+    }
+
+    #[test]
+    fn boxes_that_scroll_cut_off_what_they_place_and_nothing_else() {
+        // A box moved from where the flow put it is cut; one that is placed by the page is not.
+        let s = shot("<style>body { margin: 0 }</style><div style='width:50px;height:50px;overflow:hidden'><div style='position:relative;width:100px;height:100px;background:#f00'></div><div style='position:absolute;left:60px;top:10px;width:20px;height:20px;background:#00f'></div></div>");
+        assert_eq!((s.bounds(RED), s.bounds(BLUE)), (Some((0, 0, 50, 50)), Some((60, 10, 20, 20))));
+        // In one direction only.
+        let s = shot("<style>body { margin: 0 }</style><div style='width:50px;height:50px;overflow-x:clip'><div style='width:100px;height:100px;background:#f00'></div></div>");
+        assert_eq!(s.bounds(RED), Some((0, 0, 50, 100)));
+        // Scrolled, with a bar at the side.
+        let s = shot("<style>body { margin: 0 }</style><div id=a style='width:50px;height:50px;overflow:auto'><div style='height:40px;background:#f00'></div><div style='height:100px;background:#00f'></div></div><script>a.scrollTop = 30</script>");
+        s.is(&[(10, 5, RED), (10, 20, BLUE), (45, 5, RED), (45, 45, BLUE)]);
+        assert_ne!(s.px(45, 25), BLUE);
     }
 
     #[test]
@@ -2289,5 +2351,63 @@ mod tests {
         s.is(&[(10, 5, RED), (390, 5, BLUE), (10, 290, RED), (390, 290, BLUE), (190, 150, RED), (210, 150, BLUE)]);
         let s = shot(&format!("<style>body {{ background: {DOT} no-repeat 20px 30px #00f; height: 10px }}</style><body>"));
         s.is(&[(25, 35, RED), (5, 5, BLUE), (35, 35, BLUE), (300, 250, BLUE)]);
+        // Also where neither it nor the root has any height to place the image against.
+        let s = shot(&format!("<style>body {{ margin: 0; height: 0; background: {DOT} no-repeat 20px 30px #00f }}</style><body>"));
+        s.is(&[(25, 35, RED), (5, 5, BLUE), (35, 35, BLUE), (300, 250, BLUE)]);
+    }
+
+    #[test]
+    fn text_casts_its_shadows_under_itself() {
+        // CSS Text Decoration 3, 4. The letters are hidden by being see-through; what is left is their shadows.
+        let count = |css: &str, c: (u8, u8, u8), rows: std::ops::Range<usize>| {
+            let s = shot(&format!("<body style='margin:0;font:40px monospace;{css}'>MMMM"));
+            rows.flat_map(|y| (0..200).map(move |x| (x, y))).filter(|&(x, y)| s.px(x, y) == c).count()
+        };
+        let red = (255, 0, 0);
+        assert_eq!(count("color:transparent", red, 0..300), 0);
+        let near = count("color:transparent;text-shadow:0 0 #f00", red, 0..60);
+        assert!(near > 100, "{near}");
+        // Moved down whole, and nothing left where it was.
+        assert_eq!(count("color:transparent;text-shadow:0 100px #f00", red, 100..160), near);
+        assert_eq!(count("color:transparent;text-shadow:0 100px #f00", red, 0..60), 0);
+        // The text is over its shadow, and the first shadow is over the second.
+        assert_eq!(count("color:#00f;text-shadow:0 0 #f00", red, 0..60), 0);
+        assert_eq!(count("color:transparent;text-shadow:0 0 #0f0, 0 0 #f00", red, 0..60), 0);
+        // Without a colour it has that of the text, also where the text is of a box inside.
+        let s = |inner: &str| shot(&format!("<body style='margin:0;font:40px monospace;color:#00f;text-shadow:0 100px'><span style='{inner}'>MMMM</span>"));
+        let has = |s: &Shot, c: (u8, u8, u8)| (100..160).any(|y| (0..200).any(|x| s.px(x, y) == c));
+        assert!(has(&s(""), (0, 0, 255)) && has(&s("color:#f00"), red) && !has(&s("color:#f00"), (0, 0, 255)));
+        // Blurred it is fainter and reaches further.
+        let soft = shot("<body style='margin:0;font:40px monospace;color:transparent;text-shadow:0 100px 12px #f00'>MMMM");
+        assert!(!has(&soft, red));
+        assert!((100..160).any(|y| { let p = soft.px(50, y); p.0 == 255 && p.1 < 230 }));
+    }
+
+    /// A page's text in a font whose A is a red square with the colour of the text on its left, and whose B is plain.
+    fn coloured(css: &str, body: &str) -> Shot {
+        use crate::fontkit::{colr0, cpal, font};
+        let data = font(&['A', 'B', ' '], 1, |g| if g == 4 { 500 } else { 1000 }, &[(b"CPAL", cpal(&[[255, 0, 0, 255]])), (b"COLR", colr0(1, &[(1, 0), (4, 0xFFFF)]))]);
+        shot(&format!("<style>@font-face {{ font-family: made; src: url(data:font/ttf;base64,{}) }} body {{ margin: 0; font: 40px/40px made; color: #00f }} {css}</style>{body}", crate::socket::base64(&data)))
+    }
+
+    #[test]
+    fn letters_in_colour_keep_it_where_the_text_is_not_only_a_shape() {
+        // Upwards from 4 to 32, from 2 to 38; the left part is to 18.
+        let s = coloured("", "<div>AB</div>");
+        s.is(&[(10, 20, BLUE), (30, 20, RED), (60, 20, BLUE), (1, 20, WHITE)]);
+        // As see-through as the text is, and not there at all if that is.
+        let s = coloured("div { color: rgb(0 0 255 / 0.5) }", "<div>A</div>");
+        s.near(2, &[(10, 20, (127, 127, 255)), (30, 20, (255, 127, 127))]);
+        coloured("div { color: transparent }", "<div>A</div>").is(&[(10, 20, WHITE), (30, 20, WHITE)]);
+        // A shadow is all of one colour, and so is what shows of a background.
+        let s = coloured("div { text-shadow: 0 50px #0f0 }", "<div>A</div>");
+        s.is(&[(30, 20, RED), (10, 70, LIME), (30, 70, LIME)]);
+        let s = coloured("div { background: #0f0; background-clip: text; color: transparent }", "<div>A</div>");
+        s.is(&[(10, 20, LIME), (30, 20, LIME), (1, 20, WHITE)]);
+        // In a drawing and on a canvas they are the same, whether filled or stroked.
+        let s = coloured("", "<svg width=100 height=100 style='display: block'><text x=0 y=32 fill=blue>A</text><text x=50 y=32 fill=none stroke=lime>A</text></svg>");
+        s.near(2, &[(30, 20, RED), (80, 20, RED)]);
+        let s = coloured("", "<canvas id=c width=100 height=100 style='display: block'></canvas><p style='position: absolute; top: 200px'>A</p><script>document.body.offsetWidth; const x = c.getContext('2d'); x.font = '40px made'; x.fillStyle = 'blue'; x.fillText('A', 0, 32)</script>");
+        s.near(2, &[(10, 20, BLUE), (30, 20, RED)]);
     }
 }

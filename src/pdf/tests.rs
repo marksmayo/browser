@@ -112,7 +112,7 @@ fn colours_are_told_in_every_kind_of_space() {
 #[test]
 fn what_is_see_through_lets_what_is_under_it_show() {
     // 11.3.5 blend modes and 11.6.4.4 constant alpha, from an ExtGState (8.4.5).
-    let states = "/ExtGState << /Half << /ca 0.5 /CA 0.5 >> /Mul << /BM /Multiply >> >>";
+    let states = "/ExtGState << /Half << /ca 0.5 /CA 0.5 >> /Mul << /BM /Multiply /ca 1 >> >>";
     let d = draw("1 0 0 rg 0 0 50 50 re f /Half gs 0 0 1 rg 0 0 20 20 re f 0 0 1 RG 10 w 0 40 m 50 40 l S  /Mul gs 1 1 0 rg 50 50 50 50 re f 0 1 1 rg 60 60 20 20 re f", states, &[]);
     d.near(2, &[(10, 10, [128, 0, 128]), (30, 30, RED), (25, 40, [128, 0, 128]), (70, 70, GREEN), (55, 55, [255, 255, 0])]);
 }
@@ -141,7 +141,7 @@ fn pictures_are_put_on_the_unit_square() {
     // A picture that cannot be read leaves a grey box where it would be, and the page goes on.
     let bad = stream("/Type /XObject /Subtype /Image /Width 2 /Height 2 /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /JPXDecode", b"not a picture");
     let d = draw("q 40 0 0 40 10 10 cm /Im Do Q 0 1 0 rg 60 60 10 10 re f", "/XObject << /Im 5 0 R >>", &[bad]);
-    d.near(0, &[(20, 40, [226, 226, 226]), (65, 65, GREEN)]);
+    d.near(0, &[(20, 30, [226, 226, 226]), (65, 65, GREEN)]);
 }
 
 #[test]
@@ -206,7 +206,7 @@ fn fonts_brought_by_the_file_draw_their_own_outlines() {
     let d = draw("BT /F 100 Tf (A) Tj ET", "/Font << /F 5 0 R >>", &[o(&font), file[0].clone()]);
     d.near(0, &[(20, 10, BLACK), (30, 30, BLACK), (55, 60, WHITE), (5, 30, WHITE)]);
     // 9.3: the text state. Stretched to half, raised, spaced out, and written on a matrix.
-    let d = draw("BT /F 100 Tf 50 Tz 10 Ts (A) Tj ET  BT /F 20 Tf 0 1 -1 0 90 10 Tm 10 Tc (AA) Tj ET", "/Font << /F 5 0 R >>", &[o(&font), file[0].clone()]);
+    let d = draw("BT /F 100 Tf 50 Tz 10 Ts (A) Tj ET  BT /F 20 Tf 100 Tz 0 Ts 0 1 -1 0 90 10 Tm 10 Tc (AA) Tj ET", "/Font << /F 5 0 R >>", &[o(&font), file[0].clone()]);
     d.near(0, &[(10, 20, BLACK), (28, 15, BLACK), (40, 20, WHITE), (85, 15, BLACK), (85, 28, WHITE), (85, 39, BLACK)]);
 }
 
@@ -401,14 +401,14 @@ fn the_viewer_page_holds_the_pages_their_text_and_their_links() {
     let file = build_with(&all, "/Info 5 0 R");
     let res = Resource { bytes: file.clone(), content_type: "application/pdf".into(), url: url::Url::parse("https://example.test/docs/report%20one.pdf").unwrap(), status: 200, headers: Vec::new() };
     let html = FONTS.with(|f| view::page(&res, &mut f.borrow_mut()));
-    assert!(html.contains("<title>Made by hand</title>") && html.contains("2 pages"), "{html}");
+    assert!(html.contains("<title>Made by hand</title>") && html.contains("/ 2 pages"), "{html}");
     assert!(html.contains("<a href=\"https://example.test/docs/report%20one.pdf\" download=\"report one.pdf\">Save</a>"));
-    // Each page is a box of its size in CSS pixels (four thirds of a point) with a canvas for the viewer to draw on.
-    assert!(html.contains("<div class=page id=p1 style=\"width:133px;height:133px\"><canvas data-swish-pdf=") && html.contains("<div class=page id=p2 style=\"width:400px;height:267px\">"));
+    // Each page is a box of its size (four thirds of a CSS pixel to a point, sixteen to a rem) with a canvas for the viewer to draw on.
+    assert!(html.contains("<div class=page id=p1 style=\"width:8.3125rem;height:8.3125rem\"><canvas data-swish-pdf=") && html.contains("<div class=page id=p2 style=\"width:25rem;height:16.6875rem\">"));
     assert!(html.contains(">Find &lt;me&gt; &amp; copy me</div>"));
-    assert!(html.contains("<a href=\"https://example.org/x?a=1&amp;b=2\" style=\"left:13.3px;top:93.3px;width:66.7px;height:26.7px\"></a>"));
+    assert!(html.contains("<a href=\"https://example.org/x?a=1&amp;b=2\" style=\"left:0.8333rem;top:5.8333rem;width:4.1667rem;height:1.6667rem\"></a>"));
     // A link into the document goes to a mark put where it leads: 50 points down the second page.
-    assert!(html.contains("<a href=\"#d0\"") && html.contains("<span class=d id=d0 style=\"top:23px\">"), "{html}");
+    assert!(html.contains("<a href=\"#d0\"") && html.contains("<span class=d id=d0 style=\"top:calc(4.1667rem - 44px)\">"), "{html}");
     // Shown as a page, the document is drawn where its canvas is, and its text is in the page to be found.
     let mut net = Net::default();
     let url = url::Url::parse("https://example.test/docs/report%20one.pdf").unwrap();
@@ -467,6 +467,94 @@ fn a_pdf_in_a_frame_is_shown_in_the_page() {
         for (top, what) in [(0, "embed"), (250, "object"), (500, "iframe")] {
             assert_eq!((px(150, top + 150), px(20, top + 150)), (BLUE, [0x52, 0x56, 0x59]), "{what}");
         }
+    });
+    view::new_page();
+}
+
+/// The viewer's page for a document, its scripts running, in a window 400 pixels by 300.
+fn viewer(file: Vec<u8>, address: &str, then: impl FnOnce(&mut dyn FnMut(&str) -> String)) {
+    use crate::net::{Net, Resource};
+    let url = url::Url::parse(address).unwrap();
+    FONTS.with(|f| {
+        let (fonts, mut net) = (&mut *f.borrow_mut(), Net::default());
+        let html = view::page(&Resource { bytes: file, content_type: "application/pdf".into(), url: url.clone(), status: 200, headers: Vec::new() }, fonts);
+        let mut page = crate::page::Page::live_from_html(&url, &html, &mut net, fonts, 400.0, 300.0);
+        page.layout(&mut net, fonts, 400.0, 300.0);
+        then(&mut |code| page.ask(code, &mut net, fonts));
+    });
+    view::new_page();
+}
+
+/// Three pages of 150 points by 300, which is 200 CSS pixels by 400.
+fn three() -> Vec<u8> {
+    build(&[o("<< /Type /Catalog /Pages 2 0 R >>"), o("<< /Type /Pages /Kids [3 0 R 4 0 R 5 0 R] /MediaBox [0 0 150 300] >>"), o("<< /Type /Page >>"), o("<< /Type /Page >>"), o("<< /Type /Page >>")])
+}
+
+#[test]
+fn the_tools_zoom_fit_and_go_to_a_page() {
+    const SEEN: &str = "[document.getElementById('size').textContent, document.getElementById('p1').offsetWidth, document.getElementById('number').value]";
+    viewer(three(), "https://example.test/a.pdf", |ask| {
+        ask("const press = (id) => document.getElementById(id).click(), type = (n) => { const box = document.getElementById('number'); box.focus(); box.value = n; box.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' })); }; 0");
+        assert_eq!(ask(SEEN), r#"["100%",200,"1"]"#);
+        // To a page by its number: its top is under the bar.
+        assert_eq!(ask("(type('3'), Math.round(document.getElementById('p3').getBoundingClientRect().top))"), "44");
+        assert_eq!(ask(SEEN), r#"["100%",200,"3"]"#);
+        // Larger and smaller, staying on the page.
+        ask("press('more')");
+        assert_eq!(ask(SEEN), r#"["110%",220,"3"]"#);
+        ask("(press('less'), press('less'))");
+        assert_eq!(ask(SEEN), r#"["90%",180,"3"]"#);
+        // To the width of the window, less a little at the sides; and the whole page in the window.
+        ask("press('wide')");
+        assert_eq!(ask("[document.getElementById('p1').offsetWidth, document.getElementById('wide').className]"), r#"[376,"on"]"#);
+        ask("press('whole')");
+        assert_eq!(ask("Math.round(document.getElementById('p1').offsetHeight)"), "248");
+        ask("press('size')");
+        assert_eq!(ask(SEEN), r#"["100%",200,"3"]"#);
+        // What is no page is passed over; past the end is the last.
+        ask("type('x')");
+        assert_eq!(ask(SEEN), r#"["100%",200,"3"]"#);
+        ask("(type('1'), type('99'))");
+        assert_eq!(ask(SEEN), r#"["100%",200,"3"]"#);
+    });
+    // The address may say where to open it (RFC 8118); a page too wide for the window is made to fit.
+    viewer(three(), "https://example.test/a.pdf#page=2&zoom=50", |ask| assert_eq!(ask(SEEN), r#"["50%",100,"2"]"#));
+    let wide = String::from_utf8_lossy(&three()).replace("[0 0 150 300]", "[0 0 600 300]").into_bytes();
+    viewer(wide, "https://example.test/a.pdf", |ask| assert_eq!(ask("document.getElementById('p1').offsetWidth"), "376"));
+}
+
+#[test]
+fn a_locked_document_asks_for_its_password() {
+    let locked = include_bytes!("../../tests/pdf/locked-password.pdf").to_vec();
+    viewer(locked, "https://example.test/a.pdf", |ask| {
+        let mut open = |word: &str| {
+            ask(&format!("(document.querySelector('input').value = '{word}', document.querySelector('button').click())"));
+            ask("document.body.textContent")
+        };
+        assert!(open("wrong").contains("That password does not open it."));
+        assert!(open("secret").contains("Locked text 123"));
+        assert_eq!(ask("[document.title, document.getElementById('number').value]"), r#"["A locked file","1"]"#);
+    });
+}
+
+#[test]
+fn text_is_found_selected_and_copied() {
+    use crate::net::{Net, Resource};
+    let fonts_of = "/Font << /F1 << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >> >>";
+    let file = build(&objects("BT /F1 10 Tf 10 80 Td (First words) Tj 0 -20 Td (Second line) Tj ET", fonts_of, &[]));
+    let url = url::Url::parse("https://example.test/a.pdf").unwrap();
+    FONTS.with(|f| {
+        let (fonts, mut net) = (&mut *f.borrow_mut(), Net::default());
+        let html = view::page(&Resource { bytes: file, content_type: "application/pdf".into(), url: url.clone(), status: 200, headers: Vec::new() }, fonts);
+        let mut page = crate::page::Page::live_from_html(&url, &html, &mut net, fonts, 400.0, 300.0);
+        page.layout(&mut net, fonts, 400.0, 300.0);
+        assert_eq!(page.seek(&mut net, fonts, "second line", 0).1, 1);
+        // The page is 133 pixels wide in the middle of 400; the first line is 20 points down it, the second 40.
+        let (x, y) = (200.0 - 66.5, 48.0);
+        page.pointer_down(&mut net, fonts, x + 14.0, y + 23.0, 1);
+        page.pointer_move(&mut net, fonts, x + 100.0, y + 49.0);
+        page.pointer_up(&mut net, fonts, x + 100.0, y + 49.0, 1);
+        assert_eq!(page.ask("getSelection().toString()", &mut net, fonts), r#""First words\nSecond line""#);
     });
     view::new_page();
 }

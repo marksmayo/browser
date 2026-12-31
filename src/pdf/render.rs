@@ -799,7 +799,6 @@ impl<'a> Run<'a> {
     /// 8.10: a form, which is content with a space, a box and resources of its own.
     pub(super) fn form(&mut self, s: &Rc<Stream>) {
         let doc = self.doc;
-        let file = &doc.file;
         if self.depth >= DEEPEST || self.gave_up || s.dict.get("OC").is_some_and(|oc| doc.hidden(oc)) {
             return;
         }

@@ -34,6 +34,8 @@ struct Drawn {
 #[derive(Default)]
 struct Shown {
     docs: HashMap<u32, Rc<Doc>>,
+    /// Documents that wait for a password.
+    locked: HashMap<u32, Closed>,
     /// Documents opened for a page that is not built yet: they outlive the next clearing.
     fresh: Vec<u32>,
     next: u32,
@@ -41,6 +43,17 @@ struct Shown {
     canvases: HashMap<usize, (u32, usize)>,
     drawn: Vec<Drawn>,
     clock: u64,
+}
+
+impl Shown {
+    /// A number for a document, and whether it is for a page that is not built yet.
+    fn number(&mut self, fresh: bool) -> u32 {
+        self.next += 1;
+        if fresh {
+            self.fresh.push(self.next);
+        }
+        self.next
+    }
 }
 
 thread_local! {
@@ -51,11 +64,12 @@ thread_local! {
 pub fn new_page() {
     SHOWN.with(|s| {
         let mut s = s.borrow_mut();
-        if s.docs.is_empty() {
+        if s.docs.is_empty() && s.locked.is_empty() {
             return;
         }
         let fresh = std::mem::take(&mut s.fresh);
         s.docs.retain(|id, _| fresh.contains(id));
+        s.locked.retain(|id, _| fresh.contains(id));
         s.drawn.retain(|d| fresh.contains(&d.doc));
         s.canvases.clear();
     });
@@ -206,67 +220,133 @@ pub fn lines(glyphs: &[Glyph]) -> Vec<Line> {
     kept
 }
 
+/// How the viewer looks. What is on the pages is measured in rem, sixteen CSS pixels until the
+/// script makes the root's letters larger or smaller: that is the zoom.
 const LOOK: &str = "<style>html{background:#525659}body{margin:0;font:13px sans-serif;color:#eee}\
-.bar{position:sticky;top:0;z-index:2;background:#323639;padding:7px 14px;display:flex;gap:18px;align-items:center}\
-.bar b{flex:1;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}.bar a,.toc a{color:#9cf;text-decoration:none}\
+#bar{position:sticky;top:0;z-index:2;background:#323639;height:36px;padding:0 14px;display:flex;gap:14px;align-items:center;white-space:nowrap}\
+#bar b{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis}#bar a,.toc a{color:#9cf;text-decoration:none}\
+.tools{display:none}.live .tools{display:flex;gap:4px;align-items:center}\
+#bar button{font:inherit;color:#eee;background:#474c50;border:0;border-radius:3px;height:24px;padding:0 9px;margin:0}#bar button.on{background:#1a73e8}\
+#size{min-width:52px}#number{font:inherit;width:42px;height:22px;box-sizing:border-box;padding:0 4px;text-align:right;color:#eee;background:#1e2022;border:1px solid #5f6368}\
 .toc{position:relative}.toc summary{cursor:pointer}.toc ul{list-style:none;margin:0;padding:0 0 0 14px}\
 .toc>ul{position:absolute;right:0;top:24px;width:340px;max-height:70vh;overflow:auto;background:#323639;padding:10px 14px;border:1px solid #1e2022}\
-.toc li{margin:3px 0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}\
+.toc li{margin:3px 0;overflow:hidden;text-overflow:ellipsis}\
+.in{position:absolute;left:0;top:0;right:0;bottom:0;overflow:hidden}.in #all{position:absolute;left:0;top:36px;right:0;bottom:0;overflow:auto}.in b{visibility:hidden}\
 .page{position:relative;margin:12px auto;background:#fff;overflow:hidden}\
 .page canvas{position:absolute;left:0;top:0;width:100%;height:100%}\
 .t{position:absolute;white-space:pre;color:transparent;line-height:1;cursor:text}\
 .page a{position:absolute;display:block}.d{position:absolute;left:0;width:1px;height:1px}\
-.say{max-width:520px;margin:15vh auto;text-align:center;font-size:15px;line-height:1.5}.say h1{font-size:20px;font-weight:600}</style>";
+.say{max-width:520px;margin:15vh auto;text-align:center;font-size:15px;line-height:1.5}.say h1{font-size:20px;font-weight:600}.say a{color:#9cf}.say input,.say button{font:inherit;padding:3px 8px;margin:0 3px}</style>";
+/// Its tools: zoom, fit and the number of the page.
+const TOOLS: &str = include_str!("view.js");
 
 /// The page that shows a PDF a tab has gone to. The document is kept for its canvases, through
 /// the clearing that comes when the page is built.
 pub fn page(r: &Resource, fonts: &mut Fonts) -> String {
-    open(r, fonts, true)
+    open(Closed::new(r, false), b"", fonts)
 }
 
 /// The same for a PDF in a frame of a page that is there already: kept until that page goes.
 pub fn framed(r: &Resource, fonts: &mut Fonts) -> String {
-    open(r, fonts, false)
+    open(Closed::new(r, true), b"", fonts)
 }
 
-fn open(r: &Resource, fonts: &mut Fonts, fresh: bool) -> String {
-    let name = file_name(r);
-    // What was fetched can be kept as it came; a file on the disk is there already.
-    let save = if matches!(r.url.scheme(), "http" | "https") { format!("<a href=\"{}\" download=\"{}\">Save</a>", esc(r.url.as_str()), esc(&name)) } else { String::new() };
-    let sorry = |title: &str, why: &str| format!("<!DOCTYPE html><meta charset=utf-8><title>{}</title>{LOOK}<div class=say><h1>{title}</h1><p>{}</p><p>{save}</p></div>", esc(&name), esc(why));
-    let doc = match Doc::open(r.bytes.clone()) {
+/// Try a password on a document that asked for one: the viewer's page, or the one that asks again.
+pub fn unlock(id: u32, password: &str, fonts: &mut Fonts) -> Option<String> {
+    let mut file = SHOWN.with(|s| s.borrow_mut().locked.remove(&id))?;
+    // The page that shows it is there by now.
+    (file.fresh, file.tried) = (false, true);
+    // Newer files take passwords in UTF-8, older ones a byte to a character.
+    let narrow: Option<Vec<u8>> = password.chars().map(|c| u8::try_from(c as u32).ok()).collect();
+    let password = narrow.filter(|n| n.len() != password.len() && Doc::open_with(file.bytes.clone(), n).is_ok()).unwrap_or_else(|| password.as_bytes().to_vec());
+    Some(open(file, &password, fonts))
+}
+
+/// A document not opened yet.
+struct Closed {
+    bytes: Vec<u8>,
+    name: String,
+    /// The link that keeps the file, if there is a use for one.
+    save: String,
+    framed: bool,
+    fresh: bool,
+    /// A password was tried already.
+    tried: bool,
+}
+
+impl Closed {
+    fn new(r: &Resource, framed: bool) -> Closed {
+        let name = file_name(r);
+        // What was fetched can be kept as it came; a file on the disk is there already.
+        let from = match r.url.scheme() {
+            "http" | "https" | "blob" => esc(r.url.as_str()),
+            "data" => "#".into(),
+            _ => String::new(),
+        };
+        let save = if from.is_empty() { from } else { format!("<a href=\"{from}\" download=\"{}\">Save</a>", esc(&name)) };
+        Closed { bytes: r.bytes.clone(), name, save, framed, fresh: !framed, tried: false }
+    }
+}
+
+fn open(file: Closed, password: &[u8], fonts: &mut Fonts) -> String {
+    let sorry = |title: &str, more: &str| format!("<!DOCTYPE html><meta charset=utf-8><title>{}</title>{LOOK}<div class=say><h1>{title}</h1>{more}<p>{}</p></div>", esc(&file.name), file.save);
+    let doc = match Doc::open_with(file.bytes.clone(), password) {
         Ok(doc) => Rc::new(doc),
-        Err(Problem::Locked) => return sorry("This PDF is locked", "It opens only with a password, and there is nowhere here to give one."),
-        Err(Problem::Broken(why)) => return sorry("This PDF cannot be shown", &format!("The file could not be read: {why}.")),
+        Err(Problem::Locked) => {
+            return SHOWN.with(|s| {
+                let id = s.borrow_mut().number(file.fresh);
+                let why = if file.tried { "That password does not open it." } else { "It opens only with a password." };
+                let html = sorry("This PDF is locked", &format!("<p>{why}</p><form data-swish-pdf={id}><input type=password autofocus aria-label=Password><button>Open</button></form>"));
+                s.borrow_mut().locked.insert(id, file);
+                html
+            });
+        }
+        Err(Problem::Broken(why)) => return sorry("This PDF cannot be shown", &format!("<p>The file could not be read: {}.</p>", esc(&why))),
     };
     let id = SHOWN.with(|s| {
         let mut s = s.borrow_mut();
-        s.next += 1;
-        let id = s.next;
+        let id = s.number(file.fresh);
         s.docs.insert(id, doc.clone());
-        if fresh {
-            s.fresh.push(id);
-        }
         id
     });
-    write_page(&doc, id, &name, &save, fonts)
+    write_page(&doc, id, &file, fonts)
 }
 
-fn write_page(doc: &Doc, id: u32, name: &str, save: &str, fonts: &mut Fonts) -> String {
-    let title = doc.title.clone().unwrap_or_else(|| name.to_string());
+/// CSS pixels as the rem the pages are measured in.
+fn rem(px: f32) -> String {
+    let v = format!("{:.4}", px / 16.0);
+    format!("{}rem", v.trim_end_matches('0').trim_end_matches('.'))
+}
+
+fn write_page(doc: &Doc, id: u32, file: &Closed, fonts: &mut Fonts) -> String {
+    let title = doc.title.clone().unwrap_or_else(|| file.name.clone());
     let count = doc.pages.len();
     let mut html = String::with_capacity(count * 256 + 4096);
-    let _ = write!(html, "<!DOCTYPE html><html><head><meta charset=utf-8><title>{}</title>{LOOK}</head><body><div class=bar><b>{}</b><span>{} {}</span>", esc(&title), esc(&title), count, if count == 1 { "page" } else { "pages" });
+    let _ = write!(
+        html,
+        "<!DOCTYPE html><html><head><meta charset=utf-8><title>{0}</title>{LOOK}</head><body{1}><div id=bar><b>{0}</b>\
+         <span class=tools><input id=number value=1 inputmode=numeric autocomplete=off aria-label=Page></span><span>{2}{count}{3}</span>\
+         <span class=tools><button id=less title=\"Zoom out\">\u{2212}</button><button id=size title=\"Actual size\">100%</button><button id=more title=\"Zoom in\">+</button></span>\
+         <span class=tools><button id=wide>Fit width</button><button id=whole>Fit page</button></span>",
+        esc(&title),
+        if file.framed { " class=in" } else { "" },
+        "/ ",
+        if count == 1 { " page" } else { " pages" },
+    );
     // Places within pages that links and the outline lead to: each gets a mark to go to.
     let mut marks: Vec<Vec<(usize, f32)>> = vec![Vec::new(); count];
+    let mut made = 0usize;
     let mut mark = |target: &Target| -> String {
         match target {
             Target::Uri(u) => esc(u),
-            Target::Page(p, None) => format!("#p{}", p + 1),
-            Target::Page(p, Some(down)) => {
-                let all: usize = marks.iter().map(|m| m.len()).sum();
-                marks[*p].push((all, *down));
-                format!("#d{all}")
+            Target::Page(p, down) => {
+                let down = down.unwrap_or(0.0);
+                if let Some((k, _)) = marks[*p].iter().find(|m| m.1 == down) {
+                    return format!("#d{k}");
+                }
+                marks[*p].push((made, down));
+                made += 1;
+                format!("#d{}", made - 1)
             }
         }
     };
@@ -295,7 +375,7 @@ fn write_page(doc: &Doc, id: u32, name: &str, save: &str, fonts: &mut Fonts) -> 
         (0..=depth).for_each(|_| html.push_str("</ul>"));
         html.push_str("</details>");
     }
-    let _ = write!(html, "{save}</div>");
+    let _ = write!(html, "{}</div><div id=all>", file.save);
     // The text of the pages, for as long and as much as is reasonable to read before showing anything.
     let stack = fonts.resolve(&["sans-serif".to_string()], 400, false);
     let face = fonts.face(stack);
@@ -315,15 +395,15 @@ fn write_page(doc: &Doc, id: u32, name: &str, save: &str, fonts: &mut Fonts) -> 
                 // The line box is as high as the letters' size, with the baseline this far down it.
                 let down = size * (0.5 + (rise - drop) / 2.0);
                 let (x, y) = (l.at.0 * PX, l.at.1 * PX - down);
-                let _ = write!(body, "<div class=t style=\"left:{x:.1}px;top:{y:.1}px;font-size:{size:.2}px;letter-spacing:{spacing:.3}px");
+                let _ = write!(body, "<div class=t style=\"left:{};top:{};font-size:{};letter-spacing:{}", rem(x), rem(y), rem(size), rem(spacing));
                 if l.way.0 < 0.999 {
-                    let _ = write!(body, ";transform-origin:0 {down:.1}px;transform:rotate({:.2}deg)", l.way.1.atan2(l.way.0).to_degrees());
+                    let _ = write!(body, ";transform-origin:0 {};transform:rotate({:.2}deg)", rem(down), l.way.1.atan2(l.way.0).to_degrees());
                 }
                 let _ = write!(body, "\">{}</div>", esc(&l.text));
             }
             for link in doc.links(i) {
                 let [x0, y0, x1, y1] = link.rect.map(|v| v * PX);
-                let _ = write!(body, "<a href=\"{}\" style=\"left:{x0:.1}px;top:{y0:.1}px;width:{:.1}px;height:{:.1}px\"></a>", mark(&link.target), x1 - x0, y1 - y0);
+                let _ = write!(body, "<a href=\"{}\" style=\"left:{};top:{};width:{};height:{}\"></a>", mark(&link.target), rem(x0), rem(y0), rem(x1 - x0), rem(y1 - y0));
             }
         }
         bodies.push(body);
@@ -331,15 +411,15 @@ fn write_page(doc: &Doc, id: u32, name: &str, save: &str, fonts: &mut Fonts) -> 
     for (i, body) in bodies.iter().enumerate() {
         let (w, h) = doc.pages[i].size();
         let (w, h) = ((w * PX).round().max(1.0), (h * PX).round().max(1.0));
-        let _ = write!(html, "<div class=page id=p{} style=\"width:{w}px;height:{h}px\"><canvas data-swish-pdf=\"{id}:{i}\" width={w} height={h}></canvas>", i + 1);
+        let _ = write!(html, "<div class=page id=p{} style=\"width:{};height:{}\"><canvas data-swish-pdf=\"{id}:{i}\" width={w} height={h}></canvas>", i + 1, rem(w), rem(h));
         for (k, down) in &marks[i] {
             // A little above the place itself, so that the bar at the top does not cover it.
-            let _ = write!(html, "<span class=d id=d{k} style=\"top:{:.0}px\"></span>", (down * PX - 44.0).max(0.0));
+            let _ = write!(html, "<span class=d id=d{k} style=\"top:calc({} - 44px)\"></span>", rem(down * PX));
         }
         html.push_str(body);
         html.push_str("</div>");
     }
-    html.push_str("</body></html>");
+    let _ = write!(html, "</div><script>{TOOLS}</script></body></html>");
     html
 }
 

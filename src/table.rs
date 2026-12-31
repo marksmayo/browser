@@ -615,6 +615,9 @@ impl Lay<'_> {
             } else {
                 (min, max) = (min.max(w), min.max(w));
             }
+        } else if b.style.table_fixed && matches!(b.style.width, Size::Pct(_)) {
+            // A share of whatever there is: its content does not say how much it would like, so it takes all it can get.
+            max = 1e6;
         }
         (min, max.max(min))
     }

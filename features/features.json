@@ -53,7 +53,7 @@
       "edge": "gold",
       "safari": "gold",
       "opera": "gold",
-      "note": "Swish: strict namespace-aware parser, used for documents in frames; no XSLT or DTD entities"
+      "note": "Swish: pages, frames and scripts; entities of the document's own DTD, style sheets, a folding tree, XPath; no XSLT, no Shift_JIS, EUC, Big5 or GBK"
     },
     {
       "category": "HTML",
@@ -148,7 +148,7 @@
       "edge": "gold",
       "safari": "gold",
       "opera": "gold",
-      "note": "Swish: rows, columns, wrapping, alignment, gaps and flexible sizes; not yet checked against the flexbox test suite"
+      "note": "Swish: rows, columns, wrapping, alignment, baselines, gaps, flexible and automatic least sizes, right to left; no vertical writing modes"
     },
     {
       "category": "CSS",
@@ -170,7 +170,7 @@
       "edge": "gold",
       "safari": "gold",
       "opera": "gold",
-      "note": "Swish: TrueType, OpenType, WOFF and WOFF2, variable weights, unicode-range; no font-feature-settings"
+      "note": "Swish: TrueType, OpenType, WOFF and WOFF2, variable weights, unicode-range, colour fonts, font-feature-settings, font-display; no font-palette"
     },
     {
       "category": "CSS",
@@ -286,7 +286,7 @@
       "edge": "gold",
       "safari": "gold",
       "opera": "gold",
-      "note": "Swish runs JavaScript in an interpreter, Brio"
+      "note": "Swish runs JavaScript in an interpreter; Brio has a compiler of one tier, which is off unless BRIO_JIT=on"
     },
     {
       "category": "Scripting",
@@ -380,7 +380,7 @@
       "firefox": "gold",
       "edge": "gold",
       "safari": "gold",
-      "opera": "gold", "note": "Swish: dedicated workers with ports, nested workers and modules; no shared or service workers"
+      "opera": "gold", "note": "Swish: dedicated workers with ports, nested workers and modules; service workers with the Cache API; no shared workers, and service workers cannot stream their answers"
     },
     {
       "category": "Scripting",
@@ -696,13 +696,13 @@
     {
       "category": "Browser",
       "event": "Installable web apps (PWA)",
-      "ours": "none",
+      "ours": "silver",
       "chrome": "gold",
       "firefox": "silver",
       "edge": "gold",
       "safari": "gold",
       "opera": "none",
-      "note": "Firefox: limited on desktop; Opera: not on desktop"
+      "note": "Swish: installs from a manifest, with a window of its own, offline by its service worker, and a shortcut in the system's menu (tried on Windows only); no push, badges or notifications; Firefox: limited on desktop; Opera: not on desktop"
     },
     {
       "category": "Browser",

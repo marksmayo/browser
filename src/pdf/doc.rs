@@ -96,7 +96,11 @@ fn rect(o: &Obj) -> Option<[f32; 4]> {
 
 impl Doc {
     pub fn open(data: Vec<u8>) -> Result<Doc, Problem> {
-        let file = File::open(data).map_err(Problem::Broken)?;
+        Doc::open_with(data, b"")
+    }
+
+    pub fn open_with(data: Vec<u8>, password: &[u8]) -> Result<Doc, Problem> {
+        let file = File::open_with(data, password).map_err(Problem::Broken)?;
         if file.locked {
             return Err(Problem::Locked);
         }

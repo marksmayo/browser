@@ -10,6 +10,7 @@ pub mod filter;
 pub mod font;
 pub mod function;
 pub mod image;
+pub mod jbig2;
 pub mod names;
 pub mod object;
 pub mod render;

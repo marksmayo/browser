@@ -168,3 +168,8 @@ throws(TypeError, function () { Atomics.wait(new Int32Array(4), 0, 0, 0); });
 var g = new SharedArrayBuffer(4, { maxByteLength: 8 }), gv = new Uint8Array(g);
 g.grow(8); same([g.growable, g.byteLength, g.maxByteLength, gv.length], [true, 8, 8, 8]);
 throws(RangeError, function () { g.grow(4); });
+// The buffer shrinks while the arguments of an operation are converted.
+['add', 'store', 'exchange', 'compareExchange'].forEach(function (op) {
+  var b = new ArrayBuffer(16, { maxByteLength: 16 }), v = new Int32Array(b), less = { valueOf: function () { b.resize(4); return 1; } };
+  throws(RangeError, function () { Atomics[op](v, 2, less, 1); });
+});

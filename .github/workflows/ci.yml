@@ -32,6 +32,12 @@ jobs:
         run: rustup update stable && rustup default stable
       - name: Test
         run: cargo test --release --workspace
+      # The compiler is off unless it is asked for, so nothing else here would run its code much.
+      - name: Test Brio with everything compiled to machine code
+        if: runner.os != 'macOS'
+        env:
+          BRIO_JIT: always
+        run: cargo test --release -p brio
       - name: Build
         run: cargo build --release
       - name: Smoke test (render a page to PNG)

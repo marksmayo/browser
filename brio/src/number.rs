@@ -331,8 +331,14 @@ pub fn to_precision(x: f64, p: usize) -> String {
 /// To a 32-bit integer, wrapping round.
 #[inline(always)]
 pub fn to_int32(x: f64) -> i32 {
-    let i = x as i64;
-    if i as f64 == x || (x.abs() < 9e18) { i as i32 } else { wrap(x) }
+    if x.abs() < 9e18 {
+        // SAFETY: the comparison holds for no NaN and no infinity, and what is left when the
+        // fraction is cut off lies well within what 64 bits hold. The low half of that is the
+        // answer, and the processor need not look out for numbers that do not fit.
+        unsafe { x.to_int_unchecked::<i64>() as i32 }
+    } else {
+        wrap(x)
+    }
 }
 #[cold]
 fn wrap(x: f64) -> i32 {

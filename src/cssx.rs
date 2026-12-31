@@ -73,7 +73,7 @@ pub fn from_end(l: Len) -> Len {
         Len::Vw(v) => Calc { vw: v, ..Calc::default() },
         Len::Vh(v) => Calc { vh: v, ..Calc::default() },
         Len::Calc(i) => calc_get(i),
-        Len::Auto => return Len::Pct(100.0),
+        Len::Auto | Len::Min | Len::Max | Len::Fit | Len::Content => return Len::Pct(100.0),
     }
     .scale(-1.0);
     c.pct += 100.0;

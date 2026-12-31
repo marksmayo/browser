@@ -66,7 +66,7 @@ fn unpack(src: &[u8], bpc: u32, out: &mut [u8]) {
 
 /// Read a picture. `spaces` is the list of colour spaces its names may be found in; `want` is
 /// about how many pixels wide and high it will be drawn.
-pub fn load(doc: &Doc, dict: &Dict, parts: Decoded, spaces: Option<&Dict>, want: (f32, f32), depth: usize) -> Option<Painted> {
+pub fn load(doc: &Doc, dict: &Dict, mut parts: Decoded, spaces: Option<&Dict>, want: (f32, f32), depth: usize) -> Option<Painted> {
     let file = &doc.file;
     let size = |key: &str, short: &str| file.at2(dict, key, short).int().filter(|v| (1..=65535).contains(v)).map(|v| v as usize);
     let (mut w, mut h) = (size("Width", "W")?, size("Height", "H")?);
@@ -74,6 +74,11 @@ pub fn load(doc: &Doc, dict: &Dict, parts: Decoded, spaces: Option<&Dict>, want:
     let decode = file.at2(dict, "Decode", "D").nums();
     if parts.unknown {
         return None;
+    }
+    if let Some((Codec::Jbig2, p)) = &parts.image {
+        let shared = file.at(p, "JBIG2Globals").stream().map(|s| file.stream_bytes(s)).unwrap_or_default();
+        let data = super::jbig2::decode(&parts.data, &shared, w, h)?;
+        parts = Decoded { data, image: None, unknown: false };
     }
     let named = file.at2(dict, "ColorSpace", "CS");
     let (space, n, bpc, data) = match &parts.image {
