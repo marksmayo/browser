@@ -2012,7 +2012,8 @@ fn transform(text: &str, t: TextTransform) -> std::borrow::Cow<'_, str> {
             let mut out = String::with_capacity(text.len());
             let mut start = true;
             for c in text.chars() {
-                if start && c.is_alphabetic() {
+                if start && c.is_alphanumeric() {
+                    // A word that begins with a digit has had its first letter: "2day" stays as it is.
                     out.extend(c.to_uppercase());
                     start = false;
                 } else {
