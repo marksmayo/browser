@@ -110,7 +110,7 @@ password-manager content script) plus per-API unit tests.
   `::first-line`, `:visited` (a site sees as visited only its own pages and what was gone to from them).
 - Styles for scripts are computed on demand and redone only where a change can reach. Left: the
   same for layout (a script that asks for a rectangle still lays the whole page out).
-- `::selection`; backgrounds and `text-transform` of `::first-line`; visits kept from one run to the next.
+- Backgrounds and `text-transform` of `::first-line`; visits kept from one run to the next.
 - Generated content: `@counter-style`, pictures as markers (`list-style-image`), pictures in content
   when a script asks for a size before the page is first drawn.
 - Transforms with real depth: 3D ones are flattened, with no `perspective`.
@@ -132,8 +132,10 @@ password-manager content script) plus per-API unit tests.
 - Colour fonts (emoji are drawn in one colour), `font-feature-settings`, `font-display`.
 - Shaping for complex scripts, bidirectional text, hyphenation, justification quality.
 - Done: find in page (`Ctrl+F`: every place is marked, whatever its case and across elements and line
-  ends; `Enter` and `Shift+Enter` go from one to the next). Left: selecting and copying page text
-  (text fields have it already), finding in frames and in text fields.
+  ends; `Enter` and `Shift+Enter` go from one to the next); picking text out of the page with the
+  mouse (a drag, two presses for a word, three for a paragraph, Shift to pick up to a press, `Ctrl+A`
+  for all) and copying it with `Ctrl+C`. Left: finding and picking in frames and in text fields;
+  `getSelection()` does not tell scripts what the user picked; `user-select`; `::selection`.
 
 ### Graphics and media
 - Done: PNG, JPEG, WebP, GIF (moving ones play, as pictures and as backgrounds), SVG (inline and as images; shapes, dashes, joins,

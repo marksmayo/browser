@@ -238,7 +238,7 @@ adobe.com (HTTP 403), epicgames.com (HTTP 403), chatgpt.com (crashed), reddit.co
 | Address bar, back/forward, reload, link navigation | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |  |
 | Tabs | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |  |
 | Bookmarks and history | 🥈 | 🥇 | 🥇 | 🥇 | 🥇 | 🥇 | Session history only |
-| Find in page, text selection, copy | 🥈 | 🥇 | 🥇 | 🥇 | 🥇 | 🥇 | Swish: find in page; text can be selected and copied in text fields only |
+| Find in page, text selection, copy | 🥈 | 🥇 | 🥇 | 🥇 | 🥇 | 🥇 | Swish: find in page, and text selected with the mouse and copied; scripts are not told of the selection, and neither reaches into frames |
 | Downloads and printing |  | 🥇 | 🥇 | 🥇 | 🥇 | 🥇 |  |
 | Developer tools |  | 🥇 | 🥇 | 🥇 | 🥇 | 🥇 |  |
 | Accessibility tree and screen-reader support |  | 🥇 | 🥇 | 🥇 | 🥇 | 🥇 |  |

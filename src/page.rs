@@ -74,6 +74,8 @@ pub struct Page {
     pub(crate) reel: Option<f64>,
     /// What is looked for in the page, and which of the places it shows at is the one in hand.
     pub(crate) sought: Option<(String, usize)>,
+    /// The text picked out of the page: from where to where, in characters of what it shows.
+    pub(crate) picked: Option<(usize, usize)>,
     /// `styles` is up to date with the document; only the layout has to be redone.
     pub(crate) styled: bool,
     engine: Option<style::Engine>,
@@ -309,6 +311,7 @@ impl Page {
             repaint: true,
             reel: None,
             sought: None,
+            picked: None,
             styled: false,
             engine: None,
             clock: Default::default(),
@@ -836,6 +839,11 @@ impl Page {
             let lookup = |u: &str| bg.get(u).cloned().flatten();
             let mut p = Painter { canvas, fonts, images: &lookup, frames: &self.frames, ox: 0.0, oy: top - scroll_y, scroll: scroll_y, now, in_fixed: false, clipping: false, shadowed: None, in_sticky: false, canvas_from: None, fading: false, grouping: false, stencil: false };
             p.paint(root);
+        }
+        if let (Some((a, b)), Some(root)) = (self.picked, &self.root) {
+            for r in layout::picked_rects(root, a, b, fonts) {
+                canvas.fill_rect(r.0, r.1 + top - scroll_y, r.2, r.3 + top - scroll_y, Color { r: 0, g: 110, b: 230, a: 80 });
+            }
         }
         // What is looked for is marked wherever it shows, the place in hand more strongly.
         if let (Some((text, at)), Some(root)) = (&self.sought, &self.root) {

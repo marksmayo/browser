@@ -354,6 +354,138 @@ pub fn find_text(root: &LBox, wanted: &str, fonts: &mut Fonts) -> Vec<Vec<(f32, 
     out
 }
 
+/// A piece of the page's text, in the order it reads: how many characters come before it, and
+/// the box and the line it is in.
+struct Piece<'a> {
+    frag: &'a Frag,
+    text: &'a str,
+    font: usize,
+    from: usize,
+    block: usize,
+    line: usize,
+}
+
+impl Piece<'_> {
+    fn len(&self) -> usize {
+        self.text.chars().count()
+    }
+    /// How far from its left edge its `n`th character starts.
+    fn wide(&self, n: usize, fonts: &mut Fonts) -> f32 {
+        self.text.chars().take(n).map(|c| fonts.advance(self.font, self.frag.style.font_size, c) + self.frag.style.letter_spacing).sum()
+    }
+}
+
+fn reading(root: &LBox) -> Vec<Piece<'_>> {
+    fn walk<'a>(b: &'a LBox, out: &mut Vec<Piece<'a>>, ids: &mut (usize, usize)) {
+        ids.0 += 1;
+        let block = ids.0;
+        let mut inner = Vec::new();
+        for l in &b.lines {
+            ids.1 += 1;
+            for f in &l.frags {
+                match &f.kind {
+                    FragKind::Text { text, font } if f.style.visibility == Visibility::Visible => {
+                        let from = out.last().map_or(0, |p| p.from + p.len());
+                        out.push(Piece { frag: f, text, font: *font, from, block, line: ids.1 });
+                    }
+                    FragKind::Atomic(a) => inner.push(a),
+                    _ => {}
+                }
+            }
+        }
+        inner.into_iter().for_each(|a| walk(a, out, ids));
+        b.children.iter().for_each(|c| walk(c, out, ids));
+    }
+    let mut out = Vec::new();
+    walk(root, &mut out, &mut (0, 0));
+    out
+}
+
+/// How many characters of text the page shows.
+pub fn text_len(root: &LBox) -> usize {
+    reading(root).last().map_or(0, |p| p.from + p.len())
+}
+
+/// The place in the page's text nearest a point, counted in characters, and whether the point is on text.
+pub fn text_at(root: &LBox, x: f32, y: f32, fonts: &mut Fonts) -> Option<(usize, bool)> {
+    let pieces = reading(root);
+    let off = |p: &Piece| {
+        let f = p.frag;
+        let dy = if y < f.y { f.y - y } else { (y - (f.y + f.h)).max(0.0) };
+        let dx = if x < f.x { f.x - x } else { (x - (f.x + f.w)).max(0.0) };
+        (dy, dx)
+    };
+    let near = pieces.iter().min_by(|a, b| off(a).partial_cmp(&off(b)).unwrap_or(std::cmp::Ordering::Equal))?;
+    let mut left = near.frag.x;
+    let mut at = near.len();
+    for (i, c) in near.text.chars().enumerate() {
+        let w = fonts.advance(near.font, near.frag.style.font_size, c) + near.frag.style.letter_spacing;
+        if x < left + w / 2.0 {
+            at = i;
+            break;
+        }
+        left += w;
+    }
+    Some((near.from + at, off(near) == (0.0, 0.0)))
+}
+
+/// Where the page's text from one place to another shows: a rectangle for each stretch of a line.
+pub fn picked_rects(root: &LBox, a: usize, b: usize, fonts: &mut Fonts) -> Vec<(f32, f32, f32, f32)> {
+    let (a, b) = (a.min(b), a.max(b));
+    let mut out = Vec::new();
+    for p in reading(root) {
+        let (from, to) = (a.max(p.from), b.min(p.from + p.len()));
+        if from < to {
+            let f = p.frag;
+            out.push((f.x + p.wide(from - p.from, fonts), f.y, f.x + p.wide(to - p.from, fonts), f.y + f.h));
+        }
+    }
+    out
+}
+
+/// The page's text from one place to another, a line for each box of it.
+pub fn picked_text(root: &LBox, a: usize, b: usize) -> String {
+    let (a, b) = (a.min(b), a.max(b));
+    let mut out = String::new();
+    let mut last: Option<(usize, usize)> = None;
+    for p in reading(root) {
+        let (from, to) = (a.max(p.from), b.min(p.from + p.len()));
+        if from >= to {
+            continue;
+        }
+        match last {
+            Some((block, _)) if block != p.block => out.push('\n'),
+            // Where a line was broken there was a space.
+            Some((_, line)) if line != p.line && !out.ends_with(char::is_whitespace) => out.push(' '),
+            _ => {}
+        }
+        out.extend(p.text.chars().skip(from - p.from).take(to - from));
+        last = Some((p.block, p.line));
+    }
+    out
+}
+
+/// The word around a place in the page's text or, with `all`, everything in the box it is in.
+pub fn text_around(root: &LBox, at: usize, all: bool) -> (usize, usize) {
+    let pieces = reading(root);
+    // Each character with what must stay the same for its neighbours to belong with it.
+    let chars: Vec<(char, usize)> = pieces.iter().flat_map(|p| p.text.chars().map(move |c| (c, if all { p.block } else { p.line }))).collect();
+    let Some(&(_, home)) = chars.get(at.min(chars.len().saturating_sub(1))) else { return (0, 0) };
+    let at = at.min(chars.len() - 1);
+    let part = |i: usize| chars[i].1 == home && (all || chars[i].0.is_alphanumeric() || chars[i].0 == '_');
+    if !part(at) {
+        return (at, at + 1);
+    }
+    let (mut from, mut to) = (at, at + 1);
+    while from > 0 && part(from - 1) {
+        from -= 1;
+    }
+    while to < chars.len() && part(to) {
+        to += 1;
+    }
+    (from, to)
+}
+
 /// The used width and height of an element's box, as its `box-sizing` counts them.
 pub fn used_size(root: &LBox, node: NodeId) -> Option<(f32, f32)> {
     let b = box_of(root, node)?;

@@ -123,6 +123,10 @@ pub struct Input {
     pressed: Option<NodeId>,
     /// Dragging selects text in the focused field.
     dragging: bool,
+    /// Dragging picks text out of the page, from this place in it.
+    picking: Option<usize>,
+    /// Where the last press on the page's text was: a press with Shift picks from there.
+    picked_from: Option<usize>,
     /// The slider being moved, and its value before.
     sliding: Option<(NodeId, String)>,
     /// What was in the field when it got the focus.
@@ -269,6 +273,12 @@ impl Page {
         if let Some((n, _)) = self.input.sliding {
             self.slide(net, fonts, n, x);
         }
+        if let (Some(from), true, Some(root)) = (self.input.picking, down, &self.root) {
+            let to = layout::text_at(root, x, y, fonts).map_or(from, |t| t.0);
+            let now = (from != to).then_some((from, to));
+            self.repaint |= now != self.picked;
+            self.picked = now;
+        }
         if self.is_live() {
             self.send(net, fonts, "mousemove", node, (x, y), if down { "down" } else { "" });
         }
@@ -330,6 +340,24 @@ impl Page {
             goal = self.dom.up(n);
         }
         self.focus(net, fonts, goal, false);
+        // A press on the page itself starts picking out its text: twice for a word, three times for all of a box.
+        if goal.is_none_or(|g| !matches!(self.dom.tag(g), "input" | "textarea" | "select" | "button")) {
+            self.sync(net, fonts);
+            let old = self.picked.take();
+            self.input.picking = None;
+            if let Some(root) = &self.root {
+                match (layout::text_at(root, x, y, fonts), clicks) {
+                    (Some((at, true)), 2..) => self.picked = Some(layout::text_around(root, at, clicks > 2)),
+                    (Some((at, _)), _) => {
+                        let from = self.input.picked_from.filter(|_| self.input.mods & SHIFT != 0).unwrap_or(at);
+                        (self.input.picking, self.input.picked_from) = (Some(from), Some(from));
+                        self.picked = (from != at).then_some((from, at));
+                    }
+                    _ => {}
+                }
+            }
+            self.repaint |= old != self.picked;
+        }
         let Some(n) = goal.filter(|_| self.dom.ui.focus == goal) else { return };
         if self.field() == Some(n) && self.dom.holds(n, node) {
             self.sync(net, fonts);
@@ -379,6 +407,7 @@ impl Page {
     pub fn pointer_up(&mut self, net: &mut Net, fonts: &mut Fonts, x: f32, y: f32, clicks: u32) {
         self.sync(net, fonts);
         self.input.dragging = false;
+        self.input.picking = None;
         if let Some((n, before)) = self.input.sliding.take() {
             if n < self.dom.nodes.len() && forms::value(&self.dom, n) != before {
                 self.send(net, fonts, "change", Some(n), (0.0, 0.0), "");
@@ -673,6 +702,22 @@ impl Page {
         if name == "Tab" && !ctrl {
             self.tab(net, fonts, shift);
             return true;
+        }
+        // Outside a text field, Ctrl+C copies what is picked out of the page and Ctrl+A picks all of it.
+        if let (true, None, Some(root)) = (ctrl, self.field(), &self.root) {
+            match (name, self.picked) {
+                ("c" | "C", Some((a, b))) => {
+                    copy(&mut self.input.clip, &layout::picked_text(root, a, b));
+                    return true;
+                }
+                ("a" | "A", _) => {
+                    let all = layout::text_len(root);
+                    self.picked = (all > 0).then_some((0, all));
+                    self.repaint = true;
+                    return true;
+                }
+                _ => {}
+            }
         }
         let Some(n) = self.dom.ui.focus.filter(|&n| self.dom.element(n).is_some()) else { return false };
         if (name.chars().count() == 1 || name == "Enter") && !ctrl && mods & ALT == 0 && self.is_live() && !self.send(net, fonts, "keypress", None, (0.0, 0.0), name) {

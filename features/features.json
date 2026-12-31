@@ -619,7 +619,7 @@
       "edge": "gold",
       "safari": "gold",
       "opera": "gold",
-      "note": "Swish: find in page; text can be selected and copied in text fields only"
+      "note": "Swish: find in page, and text selected with the mouse and copied; scripts are not told of the selection, and neither reaches into frames"
     },
     {
       "category": "Browser",

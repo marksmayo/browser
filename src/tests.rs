@@ -1965,3 +1965,48 @@ fn text_is_found_in_the_page() {
     p.page.paint(&mut c, &mut p.fonts, 0.0, 0.0);
     assert!(!marked(&c, 30, 10));
 }
+
+#[test]
+fn text_is_picked_out_of_the_page() {
+    let mut p = Hands::on("<!DOCTYPE html><body style='margin:0;font:10px/20px monospace'><p id=a style='margin:0;width:100px'>The quick <b>br</b>own fox jumps</p><p id=b style='margin:0'>Second one</p>");
+    // Characters are six wide: from the middle of "quick" in the first line to "fox" in the second.
+    let drag = |p: &mut Hands, from: (f32, f32), to: (f32, f32)| {
+        p.page.pointer_down(&mut p.net, &mut p.fonts, from.0, from.1, 1);
+        p.page.pointer_move(&mut p.net, &mut p.fonts, to.0, to.1);
+        p.page.pointer_up(&mut p.net, &mut p.fonts, to.0, to.1, 1);
+        p.key("c", crate::interact::CTRL);
+        p.page.input.clip.clone()
+    };
+    assert_eq!(drag(&mut p, (36.0, 10.0), (18.0, 30.0)), "ick brown fox");
+    // Backwards, and from one paragraph into the next: each box has a line of its own.
+    assert_eq!(drag(&mut p, (36.0, 50.0), (24.0, 30.0)), "jumps\nSecond");
+    // What is picked is marked where it shows.
+    p.page.layout(&mut p.net, &mut p.fonts, 800.0, 600.0);
+    let mut c = crate::paint::Canvas::new(800, 600);
+    p.page.paint(&mut c, &mut p.fonts, 0.0, 0.0);
+    let blue = |c: &crate::paint::Canvas, x: usize, y: usize| (c.px[y * 800 + x] >> 16 & 0xFF) < 0xC0 && c.px[y * 800 + x] & 0xFF > 0xE0;
+    assert!(blue(&c, 2, 44) && blue(&c, 40, 24) && !blue(&c, 2, 4) && !blue(&c, 50, 44));
+    // Twice for a word, though it is in two elements; three times for the paragraph; a plain press lets go.
+    p.page.pointer_down(&mut p.net, &mut p.fonts, 80.0, 10.0, 2);
+    p.page.pointer_up(&mut p.net, &mut p.fonts, 80.0, 10.0, 2);
+    p.key("c", crate::interact::CTRL);
+    assert_eq!(p.page.input.clip, "brown");
+    p.page.pointer_down(&mut p.net, &mut p.fonts, 80.0, 10.0, 3);
+    p.page.pointer_up(&mut p.net, &mut p.fonts, 80.0, 10.0, 3);
+    p.key("c", crate::interact::CTRL);
+    assert_eq!(p.page.input.clip, "The quick brown fox jumps");
+    p.page.pointer_down(&mut p.net, &mut p.fonts, 300.0, 300.0, 1);
+    p.page.pointer_up(&mut p.net, &mut p.fonts, 300.0, 300.0, 1);
+    assert_eq!(p.page.picked, None);
+    p.key("a", crate::interact::CTRL);
+    p.key("c", crate::interact::CTRL);
+    assert_eq!(p.page.input.clip, "The quick brown fox jumps\nSecond one");
+    // A press with Shift picks from the last press to this one.
+    p.page.pointer_down(&mut p.net, &mut p.fonts, 0.0, 10.0, 1);
+    p.page.pointer_up(&mut p.net, &mut p.fonts, 0.0, 10.0, 1);
+    p.page.input.mods = crate::interact::SHIFT;
+    p.page.pointer_down(&mut p.net, &mut p.fonts, 54.0, 10.0, 1);
+    p.page.pointer_up(&mut p.net, &mut p.fonts, 54.0, 10.0, 1);
+    p.key("c", crate::interact::CTRL);
+    assert_eq!(p.page.input.clip, "The quick");
+}

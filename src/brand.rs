@@ -35,6 +35,7 @@ const KEYS: &str = "<table>\
 <tr><td><b>Alt+Left</b> / <b>Alt+Right</b><td>Back and forward\
 <tr><td><b>F5</b><td>Reload\
 <tr><td><b>Ctrl+F</b><td>Find in the page: <b>Enter</b> for the next place, <b>Shift+Enter</b> for the last, <b>Esc</b> to stop\
+<tr><td><b>Ctrl+A</b> / <b>Ctrl+C</b><td>Pick all the text of the page; copy what is picked\
 <tr><td><b>F1</b><td>Help\
 </table>";
 
