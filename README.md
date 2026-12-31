@@ -172,15 +172,21 @@ adobe.com (HTTP 403), epicgames.com (HTTP 403), chatgpt.com (crashed), reddit.co
 | Acid3 | 0.1.0 (eee48ef) | 159.0.8154.58 | 162.0 | 159.0.4402.55 | 27.2 | 142.0.0.0 | 2026-12-31 |
 | HTML5test | 0.1.0 (eee48ef) | 159.0.8154.58 | 162.0 | 159.0.4402.55 | 27.2 | 142.0.0.0 | 2026-12-31 |
 | CSS3 Test | 0.1.0 (eee48ef) | 159.0.8154.58 | 162.0 | 159.0.4402.55 | 27.2 | 142.0.0.0 | 2026-12-31 |
-| Octane 2.0 | 0.1.0 (eee48ef) | 159.0.8154.58 | 162.0 | 159.0.4402.55 | 27.2 | 142.0.0.0 | 2026-12-31 |
-| Speedometer 3.1 | 0.1.0 (eee48ef) | 159.0.8154.112 | 162.0.1 | 159.0.4402.72 | 27.2 | 142.0.0.0 | 2026-12-31 |
+| Octane 2.0 (Linux) | 0.1.0 (eee48ef) | 159.0.8154.58 | 162.0 | 159.0.4402.55 | not recorded | not recorded | 2026-12-31 |
+| Octane 2.0 (macOS) | not recorded | 159.0.8154.59 | not recorded | not recorded | 27.2 | 142.0.0.0 | 2026-12-31 |
+| Speedometer 3.1 (Linux) | 0.1.0 (eee48ef) | 159.0.8154.112 | 162.0.1 | 159.0.4402.72 | not recorded | not recorded | 2026-12-31 |
+| Speedometer 3.1 (macOS) | not recorded | 159.0.8154.59 | not recorded | not recorded | 27.2 | 142.0.0.0 | 2026-12-31 |
 | Web Platform Tests: WebRTC | 0.1.0 (eee48ef) | 159.0.8154.58 | 162.0 | 159.0.4402.55 | 27.2 | 142.0.0.0 | 2026-12-31 |
 | Web Platform Tests: DOM | 0.1.0 (eee48ef) | 159.0.8154.58 | 162.0 | 159.0.4402.55 | 27.2 | 142.0.0.0 | 2026-12-31 |
 | BrowserAudit | 0.1.0 (eee48ef) | 159.0.8154.58 | 162.0 | 159.0.4402.55 | 27.2 | 142.0.0.0 | 2026-12-31 |
-| JetStream 3 | 0.1.0 (eee48ef) | 159.0.8154.112 | 162.0.1 | 159.0.4402.72 | 27.2 | 142.0.0.0 | 2026-12-31 |
-| MotionMark 1.3.2 | 0.1.0 (eee48ef) | 159.0.8154.58 | 162.0 | 159.0.4402.55 | not recorded | 142.0.0.0 | 2026-12-31 |
-| Kraken 1.1 | 0.1.0 (eee48ef) | 159.0.8154.58 | 162.0 | 159.0.4402.55 | 27.2 | 142.0.0.0 | 2026-12-31 |
-| ARES-6 | 0.1.0 (eee48ef) | 159.0.8154.58 | 162.0 | 159.0.4402.55 | 27.2 | 142.0.0.0 | 2026-12-31 |
+| JetStream 3 (Linux) | 0.1.0 (eee48ef) | 159.0.8154.112 | 162.0.1 | 159.0.4402.72 | not recorded | not recorded | 2026-12-31 |
+| JetStream 3 (macOS) | not recorded | 159.0.8154.59 | not recorded | not recorded | 27.2 | 142.0.0.0 | 2026-12-31 |
+| MotionMark 1.3.2 (Linux) | 0.1.0 (eee48ef) | 159.0.8154.58 | 162.0 | 159.0.4402.55 | not recorded | not recorded | 2026-12-31 |
+| MotionMark 1.3.2 (macOS) | not recorded | 159.0.8154.59 | not recorded | not recorded | 27.2 | 142.0.0.0 | 2026-12-31 |
+| Kraken 1.1 (Linux) | 0.1.0 (eee48ef) | 159.0.8154.58 | 162.0 | 159.0.4402.55 | not recorded | not recorded | 2026-12-31 |
+| Kraken 1.1 (macOS) | not recorded | 159.0.8154.59 | not recorded | not recorded | 27.2 | 142.0.0.0 | 2026-12-31 |
+| ARES-6 (Linux) | 0.1.0 (eee48ef) | 159.0.8154.58 | 162.0 | 159.0.4402.55 | not recorded | not recorded | 2026-12-31 |
+| ARES-6 (macOS) | not recorded | 159.0.8154.59 | not recorded | not recorded | 27.2 | 142.0.0.0 | 2026-12-31 |
 | badssl.com | 0.1.0 (eee48ef) | 159.0.8154.58 | 162.0 | 159.0.4402.55 | not recorded | 142.0.0.0 | 2026-12-31 |
 | Web Platform Tests: CSS | 0.1.0 (eee48ef) | 159.0.8154.58 | 162.0 | 159.0.4402.55 | 27.2 | 142.0.0.0 | 2026-12-31 |
 | Web Platform Tests: CSP | 0.1.0 (eee48ef) | 159.0.8154.58 | 162.0 | 159.0.4402.55 | 27.2 | 142.0.0.0 | 2026-12-31 |
@@ -428,7 +434,9 @@ Each browser's picture of the page is laid over Chrome's, which is why Chrome ha
 
 ### Benchmark suites
 
-**Octane 2.0**
+These depend on how fast the machine is, so there is a table for each: Linux, and a Mac, which is the only place Safari runs. Each ranks the browsers that were run on that machine; a figure in one is not to be held against a figure in the other.
+
+**Octane 2.0 on Linux**
 
 | Place | Browser | Score |
 |---:|---|---:|
@@ -436,10 +444,17 @@ Each browser's picture of the page is laid over Chrome's, which is why Chrome ha
 | 2 | <img src="docs/logos/edge.png" width="20" alt=""> Edge | 62246 |
 | 3 | <img src="docs/logos/firefox.png" width="20" alt=""> Firefox | 44419 |
 | **4** | <img src="docs/logos/ours.png" width="20" alt=""> **Swish** | **4129** |
-| – | <img src="docs/logos/safari.png" width="20" alt=""> Safari | 48323† |
-| – | <img src="docs/logos/opera.png" width="20" alt=""> Opera | 48782† |
 
-**Speedometer 3.1**
+**Octane 2.0 on a Mac**
+
+| Place | Browser | Score |
+|---:|---|---:|
+| 1 | <img src="docs/logos/opera.png" width="20" alt=""> Opera | 48782 |
+| 2 | <img src="docs/logos/safari.png" width="20" alt=""> Safari | 48323 |
+| 3 | <img src="docs/logos/chrome.png" width="20" alt=""> Chrome | 36147 |
+| **–** | <img src="docs/logos/ours.png" width="20" alt=""> **Swish** | **not measured** |
+
+**Speedometer 3.1 on Linux**
 
 | Place | Browser | Runs per minute |
 |---:|---|---:|
@@ -447,43 +462,71 @@ Each browser's picture of the page is laid over Chrome's, which is why Chrome ha
 | 2 | <img src="docs/logos/edge.png" width="20" alt=""> Edge | 19.1 |
 | 3 | <img src="docs/logos/firefox.png" width="20" alt=""> Firefox | 16.3 |
 | **4** | <img src="docs/logos/ours.png" width="20" alt=""> **Swish** | **2.9** |
-| – | <img src="docs/logos/safari.png" width="20" alt=""> Safari | 16.8† |
-| – | <img src="docs/logos/opera.png" width="20" alt=""> Opera | 15.7† |
 
-**JetStream 3**
+**Speedometer 3.1 on a Mac**
+
+| Place | Browser | Runs per minute |
+|---:|---|---:|
+| 1 | <img src="docs/logos/chrome.png" width="20" alt=""> Chrome | 20.0 |
+| 2 | <img src="docs/logos/safari.png" width="20" alt=""> Safari | 16.8 |
+| 3 | <img src="docs/logos/opera.png" width="20" alt=""> Opera | 15.7 |
+| **–** | <img src="docs/logos/ours.png" width="20" alt=""> **Swish** | **not measured** |
+
+**JetStream 3 on Linux**
 
 | Place | Browser | Score |
 |---:|---|---:|
 | 1 | <img src="docs/logos/chrome.png" width="20" alt=""> Chrome | 246.4 |
 | 2 | <img src="docs/logos/edge.png" width="20" alt=""> Edge | 236.2 |
 | 3 | <img src="docs/logos/firefox.png" width="20" alt=""> Firefox | 166.6 |
-| – | <img src="docs/logos/safari.png" width="20" alt=""> Safari | 131.1† |
-| – | <img src="docs/logos/opera.png" width="20" alt=""> Opera | 137.4† |
 | **–** | <img src="docs/logos/ours.png" width="20" alt=""> **Swish** | **no result** |
 
-**MotionMark 1.3.2**
+**JetStream 3 on a Mac**
+
+| Place | Browser | Score |
+|---:|---|---:|
+| 1 | <img src="docs/logos/chrome.png" width="20" alt=""> Chrome | 168.4 |
+| 2 | <img src="docs/logos/opera.png" width="20" alt=""> Opera | 137.4 |
+| 3 | <img src="docs/logos/safari.png" width="20" alt=""> Safari | 131.1 |
+| **–** | <img src="docs/logos/ours.png" width="20" alt=""> **Swish** | **not measured** |
+
+**MotionMark 1.3.2 on Linux**
 
 | Place | Browser | Score |
 |---:|---|---:|
 | 1 | <img src="docs/logos/chrome.png" width="20" alt=""> Chrome | 1067.8 |
 | 2 | <img src="docs/logos/edge.png" width="20" alt=""> Edge | 996.1 |
 | 3 | <img src="docs/logos/firefox.png" width="20" alt=""> Firefox | 711.9 |
-| – | <img src="docs/logos/opera.png" width="20" alt=""> Opera | 415.3† |
 | **–** | <img src="docs/logos/ours.png" width="20" alt=""> **Swish** | **no result** |
+
+**MotionMark 1.3.2 on a Mac**
+
+| Place | Browser | Score |
+|---:|---|---:|
+| 1 | <img src="docs/logos/opera.png" width="20" alt=""> Opera | 415.3 |
+| 2 | <img src="docs/logos/chrome.png" width="20" alt=""> Chrome | 264.0 |
+| **–** | <img src="docs/logos/ours.png" width="20" alt=""> **Swish** | **not measured** |
 | – | <img src="docs/logos/safari.png" width="20" alt=""> Safari | no result |
 
-**Kraken 1.1**
+**Kraken 1.1 on Linux**
 
 | Place | Browser | Time |
 |---:|---|---:|
 | 1 | <img src="docs/logos/edge.png" width="20" alt=""> Edge | 572 ms |
 | 2 | <img src="docs/logos/chrome.png" width="20" alt=""> Chrome | 582 ms |
 | 3 | <img src="docs/logos/firefox.png" width="20" alt=""> Firefox | 702 ms |
-| – | <img src="docs/logos/safari.png" width="20" alt=""> Safari | 611 ms† |
-| – | <img src="docs/logos/opera.png" width="20" alt=""> Opera | 731 ms† |
 | **–** | <img src="docs/logos/ours.png" width="20" alt=""> **Swish** | **no result** |
 
-**ARES-6**
+**Kraken 1.1 on a Mac**
+
+| Place | Browser | Time |
+|---:|---|---:|
+| 1 | <img src="docs/logos/chrome.png" width="20" alt=""> Chrome | 611 ms |
+| 1 | <img src="docs/logos/safari.png" width="20" alt=""> Safari | 611 ms |
+| 3 | <img src="docs/logos/opera.png" width="20" alt=""> Opera | 731 ms |
+| **–** | <img src="docs/logos/ours.png" width="20" alt=""> **Swish** | **not measured** |
+
+**ARES-6 on Linux**
 
 | Place | Browser | Time |
 |---:|---|---:|
@@ -491,10 +534,15 @@ Each browser's picture of the page is laid over Chrome's, which is why Chrome ha
 | 2 | <img src="docs/logos/edge.png" width="20" alt=""> Edge | 12.8 ms |
 | 3 | <img src="docs/logos/firefox.png" width="20" alt=""> Firefox | 18.5 ms |
 | **4** | <img src="docs/logos/ours.png" width="20" alt=""> **Swish** | **87.9 ms** |
-| – | <img src="docs/logos/safari.png" width="20" alt=""> Safari | 16.5 ms† |
-| – | <img src="docs/logos/opera.png" width="20" alt=""> Opera | 12.5 ms† |
 
-† Measured apart from the rest, so shown but not ranked: run on a Mac, which is another machine, or, for speed and memory, steered through WebDriver, whose own start is in the time.
+**ARES-6 on a Mac**
+
+| Place | Browser | Time |
+|---:|---|---:|
+| 1 | <img src="docs/logos/chrome.png" width="20" alt=""> Chrome | 11.6 ms |
+| 2 | <img src="docs/logos/opera.png" width="20" alt=""> Opera | 12.5 ms |
+| 3 | <img src="docs/logos/safari.png" width="20" alt=""> Safari | 16.5 ms |
+| **–** | <img src="docs/logos/ours.png" width="20" alt=""> **Swish** | **not measured** |
 
 ### Speed, memory and size
 

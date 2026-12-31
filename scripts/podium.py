@@ -76,11 +76,12 @@ def load_sites():
 
 
 def load_conformance():
-    """The conformance results, each with "apart": the browsers that were run on a Mac."""
+    """The conformance results, each with "apart": the browsers whose result here is from a Mac; and "mac": all that was measured there."""
     data = load(ROOT / "results" / "conformance.json") or {}
     mac = load(ROOT / "results" / "conformance-mac.json") or {}
     for test, row in data.items():
         row["apart"] = set()
+        row["mac"] = mac.get(test) or {}
         for b in ("safari", "opera"):
             if mac.get(test, {}).get(b) is not None and row.get(b) is None:
                 row[b] = mac[test][b]
@@ -209,7 +210,8 @@ def measured_events():
             row = conf.get(test)
             if row and any(row.get(b) for b in BROWSERS):
                 vals = {b: (row.get(b) or None) for b in BROWSERS}
-                events.append({"group": "Conformance", "event": label, "values": vals, "fmt": fmt, "higher": not fmt.endswith(" ms"), "apart": row["apart"] if test in TIMED else (), "test": test})
+                events.append({"group": "Conformance", "event": label, "values": vals, "fmt": fmt, "higher": not fmt.endswith(" ms"), "apart": row["apart"] if test in TIMED else (), "test": test, "mac": row["mac"],
+                               "ran": [b for b, v in (row.get("versions") or {}).items() if v and b not in row["apart"]]})
         for test, label in (("acid1", "Acid1"), ("acid2", "Acid2")):
             row = conf.get(test)
             if row:
@@ -235,7 +237,7 @@ COLUMN = {"acid3": "Score (of 100)", "html5test": "Score (of 555)", "css3test": 
 DAGGER = "\u2020 Measured apart from the rest, so shown but not ranked: run on a Mac, which is another machine, or, for speed and memory, steered through WebDriver, whose own start is in the time."
 
 
-def ranking(title, columns, e, more=None):
+def ranking(title, columns, e, more=None, among=BROWSERS):
     """A table of the browsers in the order of their places in one event, ours in bold; `more` gives each browser its further cells.
 
     Places are those of rank(): ties share one. A result from another machine comes after the ranked ones with its mark,
@@ -249,7 +251,7 @@ def ranking(title, columns, e, more=None):
             return (0, places[b])
         return (1, 0) if b in apart and values[b] is not None else (2, 0)
     out = [f"**{title}**", "", "| Place | Browser | " + " | ".join(columns) + " |", "|---:|---|" + "---:|" * len(columns)]
-    for b in sorted(BROWSERS, key=order):
+    for b in sorted(among, key=order):
         if b in places:
             place, value = str(places[b]), e["fmt"].format(values[b])
         elif b in apart and values[b] is not None:
@@ -287,6 +289,23 @@ def where_it_stands(events, visual):
         e = by_test.get(test)
         return ranking(TESTS[test], [COLUMN[test]], e) if e else []
 
+    def by_system(test):
+        """Two tables for a test that depends on the speed of the machine: the browsers run on Linux, and those run on a Mac."""
+        e = by_test.get(test)
+        if not e:
+            return []
+        out = []
+        mac = e["mac"]
+        here = {b: v for b, v in e["values"].items() if b not in e["apart"]}
+        there = {b: mac.get(b) or None for b in BROWSERS}
+        for system, values, ran in (("Linux", here, set(e["ran"])), ("a Mac", there, {b for b, v in (mac.get("versions") or {}).items() if v})):
+            if any(values.values()):
+                # Ours is always there; another browser only where it was run.
+                among = [b for b in BROWSERS if b in ran or b == "ours"]
+                own = {"values": {b: values.get(b) for b in BROWSERS}, "fmt": e["fmt"], "higher": e["higher"], "unmeasured": set(BROWSERS) - ran}
+                out += ranking(f"{TESTS[test]} on {system}", [COLUMN[test]], own, among=among)
+        return out
+
     # The pictures, then the scores.
     out += ["### Conformance", ""]
     for label, ok, row in visual:
@@ -299,12 +318,12 @@ def where_it_stands(events, visual):
     known = ("css3test", "wpt-dom", "wpt-css", "wpt-csp", "wpt-idb", "wpt-webrtc", "browseraudit", "badssl")
     out += folded("The other conformance suites: CSS3 Test, Web Platform Tests, BrowserAudit, badssl.com",
                   [t for t in (table(test) for test in known) if t])
-    timed = [t for t in (table(test) for test in TIMED) if t]
+    timed = [t for t in (by_system(test) for test in TIMED) if t]
     if timed:
         out += ["### Benchmark suites", ""]
+        out += ["These depend on how fast the machine is, so there is a table for each: Linux, and a Mac, which is the only place Safari runs. "
+                "Each ranks the browsers that were run on that machine; a figure in one is not to be held against a figure in the other.", ""]
         out += [line for t in timed for line in t]
-        if marked(out):
-            out += [DAGGER, ""]
 
     def spread(field, scale):
         """What each browser has in a field, over all pages and systems."""
@@ -373,7 +392,12 @@ def versions_tested():
         add("Popular sites", sites.get("versions"), sites.get("date"))
     conf = load_conformance()
     for test, row in conf.items():
-        add(TESTS.get(test, test), row.get("versions"), row.get("date"))
+        name, versions = TESTS.get(test, test), row.get("versions") or {}
+        if test in TIMED and row["mac"]:
+            add(f"{name} (Linux)", {b: v for b, v in versions.items() if b not in row["apart"]}, row.get("date"))
+            add(f"{name} (macOS)", row["mac"].get("versions"), row["mac"].get("date"))
+        else:
+            add(name, versions, row.get("date"))
     if not rows:
         return []
     return ["<details><summary>Browser versions tested, for each test</summary>", "", "| Test | " + " | ".join(LOGO[b] for b in BROWSERS) + " | Date |",
