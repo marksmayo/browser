@@ -294,6 +294,12 @@ impl Page {
         Page::build(url, html, net, fonts, vw, vh, false)
     }
 
+    /// As `from_html`, for a page that stays as a tab's does: its scripts are kept, to be run and asked things.
+    pub fn live_from_html(url: &Url, html: &str, net: &mut Net, fonts: &mut Fonts, vw: f32, vh: f32) -> Page {
+        net.refer = Default::default();
+        Page::build(url, html, net, fonts, vw, vh, true)
+    }
+
     pub(crate) fn build(url: &Url, html: &str, net: &mut Net, fonts: &mut Fonts, vw: f32, vh: f32, live: bool) -> Page {
         let mut timing = Timing::default();
         fonts.new_page();
