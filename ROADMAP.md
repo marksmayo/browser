@@ -140,7 +140,12 @@ password-manager content script) plus per-API unit tests.
   read; print styles.
 
 ### Text
-- Colour fonts (emoji are drawn in one colour), `font-feature-settings`, `font-display`.
+- Done: colour fonts (COLR 0 and 1, CBDT and `sbix`: `src/colour.rs`) in pages, drawings and on canvases,
+  with an emoji of several characters as one for the caret and for deleting; the features of fonts
+  (`font-feature-settings`, `font-variant-*`, `font-kerning`: `src/look.rs`, `src/shape.rs`), kerning and
+  common ligatures among them; `font-display`, `FontFace` and `document.fonts`.
+  Left: `font-palette`, SVG glyphs, `@font-feature-values`, `font-synthesis`, and accents placed by the font
+  (all but those of emoji stand where their own glyph puts them).
 - Shaping for complex scripts, bidirectional text, hyphenation, justification quality.
 - Done: find in page (`Ctrl+F`: every place is marked, whatever its case and across elements and line
   ends; `Enter` and `Shift+Enter` go from one to the next); picking text out of the page with the

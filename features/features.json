@@ -170,7 +170,7 @@
       "edge": "gold",
       "safari": "gold",
       "opera": "gold",
-      "note": "Swish: TrueType, OpenType, WOFF and WOFF2, variable weights, unicode-range; no font-feature-settings"
+      "note": "Swish: TrueType, OpenType, WOFF and WOFF2, variable weights, unicode-range, colour fonts, font-feature-settings, font-display; no font-palette"
     },
     {
       "category": "CSS",
