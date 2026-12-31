@@ -166,7 +166,9 @@ password-manager content script) plus per-API unit tests.
 - Done: pages drawn at the display's scale, page zoom (Ctrl and +, -, 0 or the wheel).
 - Session restore, persistent history, bookmarks bar, downloads list, settings page.
 - Context menus, drag and drop of tabs, pinned tabs, tab search, full screen, print to PDF.
-- Private windows; profiles; password store; sync across devices.
+- Done: private windows (`Ctrl+Shift+N` or `--private`: a browser of its own whose cookies, storage,
+  databases and cache stay in memory and go when it closes) and new windows (`Ctrl+N`).
+  Left: profiles; password store; sync across devices.
 - Done: tracker blocking on by default (`src/trackers.rs`: a page is refused what it would bring in
   from the hosts known to follow people from site to site; `--allow-trackers` lets them be).
   Left: a list that is kept up to date, a count of what was refused, a switch for one site.

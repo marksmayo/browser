@@ -712,14 +712,49 @@ fn byte_string(bytes: &[u8], ctx: &mut Vm) -> Value {
     Value::str(ctx.core.heap.str(Text::One(bytes.into()), bytes.len()))
 }
 
-/// Where an origin's localStorage is kept, or None for origins that keep nothing (data:, about:).
-fn storage_file(url: &Url) -> Option<std::path::PathBuf> {
-    let origin = match url.scheme() {
-        "http" | "https" => url.origin().ascii_serialization(),
-        "file" => "file://".to_string(),
-        _ => return None,
+/// The origin an address keeps its localStorage under, or None for those that keep nothing (data:, about:).
+fn storage_origin(url: &Url) -> Option<String> {
+    match url.scheme() {
+        "http" | "https" => Some(url.origin().ascii_serialization()),
+        "file" => Some("file://".to_string()),
+        _ => None,
+    }
+}
+
+/// Where an origin's localStorage is kept on the disk, if it is.
+fn storage_file(origin: &str) -> Option<std::path::PathBuf> {
+    Some(crate::ext::data_dir()?.join("storage").join(format!("{}.json", crate::ext::derive_id(origin))))
+}
+
+/// What origins stored in a private session, which the disk never sees.
+static UNKEPT: std::sync::Mutex<Option<std::collections::HashMap<String, String>>> = std::sync::Mutex::new(None);
+
+/// The JSON text an origin saved with localStorage.
+fn stored(url: &Url) -> String {
+    let Some(origin) = storage_origin(url) else { return "{}".into() };
+    let kept = match storage_file(&origin) {
+        Some(f) => std::fs::read_to_string(f).ok(),
+        None => UNKEPT.lock().ok().and_then(|m| m.as_ref()?.get(&origin).cloned()),
     };
-    Some(crate::ext::profile_dir()?.join("storage").join(format!("{}.json", crate::ext::derive_id(&origin))))
+    kept.unwrap_or_else(|| "{}".into())
+}
+
+fn store(url: &Url, json: String) {
+    let Some(origin) = storage_origin(url) else { return };
+    match storage_file(&origin) {
+        Some(f) => {
+            if let Some(dir) = f.parent() {
+                let _ = std::fs::create_dir_all(dir);
+            }
+            let _ = std::fs::write(f, json);
+        }
+        None if crate::ext::private() => {
+            if let Ok(mut m) = UNKEPT.lock() {
+                m.get_or_insert_with(Default::default).insert(origin, json);
+            }
+        }
+        None => {}
+    }
 }
 
 fn s(v: &str, ctx: &mut Vm) -> Value {
@@ -2207,15 +2242,10 @@ fn natives() -> Vec<(&'static str, NativeFn)> {
         Ok(pack(&data, &format, back).map_or(NULL, |b| buffer(b, ctx)))
     }));
     // __storeGet() -> the JSON text this origin saved with localStorage; __storeSet(json)
-    v.push(("__storeGet", |ctx, _, _| Ok(s(&host(|h| storage_file(&h.base)).and_then(|f| std::fs::read_to_string(f).ok()).unwrap_or_else(|| "{}".into()), ctx))));
+    v.push(("__storeGet", |ctx, _, _| Ok(s(&host(|h| stored(&h.base)), ctx))));
     v.push(("__storeSet", |ctx, _, a| {
         let json = str_arg(a, 0, ctx)?;
-        if let Some(f) = host(|h| storage_file(&h.base)) {
-            if let Some(dir) = f.parent() {
-                let _ = std::fs::create_dir_all(dir);
-            }
-            let _ = std::fs::write(f, json);
-        }
+        host(|h| store(&h.base, json));
         Ok(UNDEFINED)
     }));
     // __setUrl(url): the document's address changed without a load (history.pushState, a fragment change)

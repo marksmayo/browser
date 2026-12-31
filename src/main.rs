@@ -66,6 +66,7 @@ Options:
   --wait=SECONDS        With --eval: keep the page running and painted, in real time, until the
                         result is not empty and stays the same, for at most this long
   --no-script           Do not run the page's scripts
+  --private             Keep nothing of this session: cookies, storage and the cache stay in memory
   --allow-trackers      Let pages ask the hosts that follow people from site to site
   --console             Print console output and script errors to stderr
   --visit=FILE          Load every address in a file, one after another, and print a line of JSON for each
@@ -209,6 +210,8 @@ fn run() {
             *js::EVAL.lock().unwrap() = Some(v);
         } else if let Some(v) = value("--wait") {
             wait = v.parse::<f64>().ok().filter(|s| *s > 0.0);
+        } else if a == "--private" || a == "--incognito" {
+            ext::PRIVATE.store(true, std::sync::atomic::Ordering::Relaxed);
         } else if a == "--allow-trackers" {
             trackers::ALLOWED.store(true, std::sync::atomic::Ordering::Relaxed);
         } else if a == "--no-script" {
@@ -275,7 +278,8 @@ fn run() {
     }
     let has_eval = js::EVAL.lock().map(|e| e.is_some()).unwrap_or(false);
     if screenshot.is_none() && !dump_text && !dump_layout && query.is_none() && visit.is_none() && !has_eval {
-        cookies::PERSIST.store(true, std::sync::atomic::Ordering::Relaxed);
+        // A private session reads no cookies from the disk and writes none, nor anything to the cache.
+        cookies::PERSIST.store(!ext::private(), std::sync::atomic::Ordering::Relaxed);
         shell::run(url, size);
         cookies::flush();
         return;

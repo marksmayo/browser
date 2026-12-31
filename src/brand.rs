@@ -31,6 +31,7 @@ table{margin:0 auto;border-spacing:0;font-size:14px;color:#55565e;text-align:lef
 const KEYS: &str = "<table>\
 <tr><td><b>Ctrl+L</b><td>Type an address or a search\
 <tr><td><b>Ctrl+T</b> / <b>Ctrl+W</b><td>Open or close a tab\
+<tr><td><b>Ctrl+N</b> / <b>Ctrl+Shift+N</b><td>Open a new window, or a private one that keeps nothing\
 <tr><td><b>Ctrl+Tab</b> / <b>Ctrl+Shift+Tab</b><td>Next or previous tab\
 <tr><td><b>Alt+Left</b> / <b>Alt+Right</b><td>Back and forward\
 <tr><td><b>F5</b><td>Reload\

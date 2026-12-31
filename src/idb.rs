@@ -476,7 +476,7 @@ fn folder(origin: &str) -> Option<PathBuf> {
     if cfg!(test) {
         return None;
     }
-    Some(crate::ext::profile_dir()?.join("databases").join(crate::ext::derive_id(origin)))
+    Some(crate::ext::data_dir()?.join("databases").join(crate::ext::derive_id(origin)))
 }
 
 /// Read a database, if there is one, and see to it that nobody else writes to it.

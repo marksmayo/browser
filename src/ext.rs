@@ -371,6 +371,18 @@ pub fn resource(url: &Url) -> Option<Vec<u8>> {
 
 // ---------------------------------------------------------------- the profile folder
 
+/// A private session: what sites store is kept in memory, and is gone when the browser closes.
+pub static PRIVATE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub fn private() -> bool {
+    PRIVATE.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// Where what sites store is kept, unless the session is private.
+pub fn data_dir() -> Option<PathBuf> {
+    if private() { None } else { profile_dir() }
+}
+
 /// Where installed extensions, cookies and stored data live. `SWISH_PROFILE` overrides the default.
 pub fn profile_dir() -> Option<PathBuf> {
     static DIR: std::sync::OnceLock<Option<PathBuf>> = std::sync::OnceLock::new();
@@ -462,7 +474,7 @@ pub fn load_installed() {
 
 fn data_file(id: &str) -> Option<PathBuf> {
     let known = LOADED.read().ok()?.iter().any(|e| e.id == id);
-    known.then(|| profile_dir()).flatten().map(|p| p.join("extension-data").join(format!("{id}.json")))
+    known.then(|| data_dir()).flatten().map(|p| p.join("extension-data").join(format!("{id}.json")))
 }
 
 /// The JSON text an extension saved with `storage.local`, or `{}`.

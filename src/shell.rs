@@ -299,7 +299,7 @@ impl App {
         self.selected = false;
         let title = self.tabs[self.active].title.clone();
         if let Some(w) = &self.window {
-            w.set_title(&if title.is_empty() { "Swish".to_string() } else { format!("{title} - Swish") });
+            w.set_title(&window_title(&title));
         }
     }
 
@@ -397,7 +397,7 @@ impl App {
                 if active {
                     let title = self.tabs[i].title.clone();
                     if let Some(w) = &self.window {
-                        w.set_title(&if title.is_empty() { "Swish".to_string() } else { format!("{title} - Swish") });
+                        w.set_title(&window_title(&title));
                     }
                 }
             }
@@ -669,6 +669,14 @@ impl App {
         let tabs_h = TABS_H * s;
         let tw = self.tab_width();
         self.canvas.fill_rect(0.0, 0.0, vw, tabs_h, INK);
+        // A private session says so, at the end of the strip.
+        if crate::ext::private() {
+            let size_px = 11.5 * s;
+            let lw = self.fonts.measure(self.ui_bold, size_px, "Private");
+            let (x1, mid) = (vw - 10.0 * s, tabs_h / 2.0);
+            rrect(&mut self.canvas, x1 - lw - 18.0 * s, mid - 10.0 * s, x1, mid + 10.0 * s, 10.0 * s, EMBER);
+            self.canvas.text(&mut self.fonts, self.ui_bold, size_px, x1 - lw - 9.0 * s, mid + size_px * 0.36, "Private", INK, 0.0);
+        }
         for i in 0..self.tabs.len() {
             let (x0, x1) = (TAB_LEFT * s + i as f32 * tw, TAB_LEFT * s + (i + 1) as f32 * tw);
             let is_active = i == self.active;
@@ -865,7 +873,7 @@ impl ApplicationHandler for App {
             return;
         }
         let attrs = Window::default_attributes()
-            .with_title("Swish")
+            .with_title(window_title(""))
             .with_window_icon(crate::brand::icon().and_then(|(w, h, rgba)| winit::window::Icon::from_rgba(rgba, w, h).ok()))
             .with_inner_size(LogicalSize::new(self.size.0, self.size.1 + (TABS_H + TOOL_H) as u32))
             .with_min_inner_size(LogicalSize::new(420, 260));
@@ -1020,6 +1028,8 @@ impl ApplicationHandler for App {
                     Key::Named(NamedKey::ArrowLeft) | Key::Named(NamedKey::ArrowRight) | Key::Named(NamedKey::End) | Key::Named(NamedKey::Home) if self.editing && !alt => self.selected = false,
                     Key::Character(c) if ctrl && c.eq_ignore_ascii_case("l") => self.focus_address(),
                     Key::Character(c) if ctrl && c.eq_ignore_ascii_case("a") && self.editing => self.selected = !self.address.is_empty(),
+                    Key::Character(c) if ctrl && c.eq_ignore_ascii_case("n") => new_window(self.mods.shift_key() || crate::ext::private()),
+                    Key::Character(c) if ctrl && self.mods.shift_key() && c.eq_ignore_ascii_case("p") => new_window(true),
                     Key::Character(c) if ctrl && c.eq_ignore_ascii_case("t") => self.new_tab(),
                     Key::Character(c) if ctrl && c.eq_ignore_ascii_case("w") => self.close_tab(self.active, el),
                     Key::Character(c) if ctrl && c.eq_ignore_ascii_case("r") => self.reload(),
@@ -1082,6 +1092,25 @@ impl ApplicationHandler for App {
             el.set_control_flow(ControlFlow::WaitUntil(std::time::Instant::now() + std::time::Duration::from_millis(16)));
         } else {
             el.set_control_flow(ControlFlow::Wait);
+        }
+    }
+}
+
+/// What the window is called: the page's title, and whether the session is private.
+fn window_title(page: &str) -> String {
+    let name = if crate::ext::private() { "Swish (private)" } else { "Swish" };
+    if page.is_empty() { name.to_string() } else { format!("{page} - {name}") }
+}
+
+/// Open another window: a browser of its own, private if asked.
+fn new_window(private: bool) {
+    if let Ok(exe) = std::env::current_exe() {
+        let mut cmd = std::process::Command::new(exe);
+        if private {
+            cmd.arg("--private");
+        }
+        if let Err(e) = cmd.spawn() {
+            eprintln!("error: no new window: {e}");
         }
     }
 }

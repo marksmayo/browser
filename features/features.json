@@ -675,7 +675,7 @@
     {
       "category": "Browser",
       "event": "Private browsing mode",
-      "ours": "none",
+      "ours": "gold",
       "chrome": "gold",
       "firefox": "gold",
       "edge": "gold",

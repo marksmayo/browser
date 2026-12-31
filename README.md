@@ -54,15 +54,15 @@ repository. It runs on Windows, macOS and Linux as a single small executable.
 
 ## Podium
 
-<p align="center"><img alt="1. Chrome, 54 gold; 2. Edge, 49 gold; 3. Opera, 46 gold; 4. Safari, 46 gold; 5. Firefox, 42 gold; 6. Swish, 39 gold" src="docs/podium.svg" width="860"></p>
+<p align="center"><img alt="1. Chrome, 53 gold; 2. Edge, 48 gold; 3. Opera, 45 gold; 4. Safari, 45 gold; 5. Firefox, 41 gold; 6. Swish, 39 gold" src="docs/podium.svg" width="860"></p>
 
 | Place | Browser | 🥇 Gold | 🥈 Silver | 🥉 Bronze | Total |
 |---:|---|---:|---:|---:|---:|
-| 1 | <img src="docs/logos/chrome.png" width="20" alt=""> Chrome | 54 | 33 | 4 | 91 |
-| 2 | <img src="docs/logos/edge.png" width="20" alt=""> Edge | 49 | 11 | 1 | 61 |
-| 3 | <img src="docs/logos/opera.png" width="20" alt=""> Opera | 46 | 4 | 2 | 52 |
-| 4 | <img src="docs/logos/safari.png" width="20" alt=""> Safari | 46 | 2 | 0 | 48 |
-| 5 | <img src="docs/logos/firefox.png" width="20" alt=""> Firefox | 42 | 12 | 34 | 88 |
+| 1 | <img src="docs/logos/chrome.png" width="20" alt=""> Chrome | 53 | 33 | 4 | 90 |
+| 2 | <img src="docs/logos/edge.png" width="20" alt=""> Edge | 48 | 11 | 1 | 60 |
+| 3 | <img src="docs/logos/opera.png" width="20" alt=""> Opera | 45 | 4 | 2 | 51 |
+| 4 | <img src="docs/logos/safari.png" width="20" alt=""> Safari | 45 | 2 | 0 | 47 |
+| 5 | <img src="docs/logos/firefox.png" width="20" alt=""> Firefox | 41 | 12 | 34 | 87 |
 | 6 | <img src="docs/logos/ours.png" width="20" alt=""> Swish | 39 | 21 | 2 | 62 |
 
 Placings count the medals of every event on this page, ordered by golds, then silvers, then bronzes. Where they come from (🥇 / 🥈 / 🥉):
@@ -74,8 +74,8 @@ Placings count the medals of every event on this page, ordered by golds, then si
 | Footprint | 0 / 2 / 1 | 0 / 0 / 1 | 0 / 0 / 1 | 0 / 0 / 0 | 0 / 2 / 1 | 4 / 0 / 0 |
 | Popular sites | 1 / 0 / 0 | 0 / 1 / 0 | 0 / 0 / 0 | 2 / 0 / 0 | 0 / 2 / 1 | 0 / 0 / 2 |
 | Conformance | 12 / 3 / 1 | 8 / 8 / 0 | 7 / 1 / 1 | 4 / 1 / 0 | 4 / 1 / 6 | 1 / 0 / 0 |
-| Features | 41 / 2 / 0 | 41 / 2 / 0 | 39 / 3 / 0 | 40 / 1 / 0 | 38 / 5 / 0 | 6 / 21 / 0 |
-| **All events** | **54 / 33 / 4** | **49 / 11 / 1** | **46 / 4 / 2** | **46 / 2 / 0** | **42 / 12 / 34** | **39 / 21 / 2** |
+| Features | 40 / 2 / 0 | 40 / 2 / 0 | 38 / 3 / 0 | 39 / 1 / 0 | 37 / 5 / 0 | 6 / 21 / 0 |
+| **All events** | **53 / 33 / 4** | **48 / 11 / 1** | **45 / 4 / 2** | **45 / 2 / 0** | **41 / 12 / 34** | **39 / 21 / 2** |
 
 ### Measured events
 
@@ -187,7 +187,7 @@ adobe.com (HTTP 403), epicgames.com (HTTP 403), chatgpt.com (crashed), reddit.co
 
 🥇 has the feature, 🥈 has it partly, blank means not at all. There is no bronze in a feature event.
 
-✅ marks a feature that Swish and at least one other browser have in full. Those 31 are not events and earn no medals: the tick only shows who has them in full.
+✅ marks a feature that Swish and at least one other browser have in full. Those 32 are not events and earn no medals: the tick only shows who has them in full.
 
 | Event | <img src="docs/logos/ours.png" width="20" alt=""> Swish | <img src="docs/logos/chrome.png" width="20" alt=""> Chrome | <img src="docs/logos/firefox.png" width="20" alt=""> Firefox | <img src="docs/logos/edge.png" width="20" alt=""> Edge | <img src="docs/logos/safari.png" width="20" alt=""> Safari | <img src="docs/logos/opera.png" width="20" alt=""> Opera | Notes |
 |---|:---:|:---:|:---:|:---:|:---:|:---:|---|
@@ -244,7 +244,7 @@ adobe.com (HTTP 403), epicgames.com (HTTP 403), chatgpt.com (crashed), reddit.co
 | Accessibility tree and screen-reader support |  | 🥇 | 🥇 | 🥇 | 🥇 | 🥇 |  |
 | Process sandboxing and site isolation |  | 🥇 | 🥇 | 🥇 | 🥇 | 🥇 |  |
 | Headless screenshots from the command line | ✅ | ✅ | ✅ | ✅ |  | ✅ | Safari has no headless mode |
-| Private browsing mode |  | 🥇 | 🥇 | 🥇 | 🥇 | 🥇 |  |
+| Private browsing mode | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |  |
 | Password manager and sync across devices |  | 🥇 | 🥇 | 🥇 | 🥇 | 🥇 |  |
 | Installable web apps (PWA) |  | 🥇 | 🥈 | 🥇 | 🥇 |  | Firefox: limited on desktop; Opera: not on desktop |
 | Tracker blocking on by default | ✅ |  | ✅ | ✅ | ✅ |  | Chrome does not block trackers by default; Opera has a blocker that is off until switched on; Swish refuses requests to a built-in list of tracking hosts |
@@ -379,7 +379,7 @@ Chrome packages (`.crx`, `.zip` or an unpacked folder) and Firefox packages (`.x
 pages its match patterns cover, with `chrome.*` / `browser.*` `storage`, `i18n` and `runtime.getURL`;
 background scripts, toolbar buttons and request blocking are still to come (see [ROADMAP.md](ROADMAP.md)).
 
-In the window: `Ctrl+L` focuses the address bar, `Ctrl+T` / `Ctrl+W` open and close tabs, `Ctrl+Tab`
+In the window: `Ctrl+L` focuses the address bar, `Ctrl+T` / `Ctrl+W` open and close tabs, `Ctrl+N` opens a new window and `Ctrl+Shift+N` a private one, `Ctrl+Tab`
 switches between them, `Alt+Left` / `Alt+Right` go back and forward, `F5`
 reloads, `Ctrl+F` finds text in the page (`Enter` and `Shift+Enter` go from place to place), and the mouse wheel, arrow keys, `PageUp` / `PageDown`, `Home` and `End` scroll.
 
