@@ -455,9 +455,7 @@ impl App {
     /// See whether something the window heard of is for the tools. Answers whether it was.
     pub(super) fn dev_event(&mut self, event: &WindowEvent) -> bool {
         if let WindowEvent::KeyboardInput { event, .. } = event {
-            // A key that went down in the tools does not come up in the page.
-            let ours = !self.editing && self.tabs[self.active].dev.as_ref().is_some_and(|p| p.focus);
-            return if event.state == ElementState::Pressed { self.dev_key(&event.logical_key, event.text.as_deref()) } else { ours };
+            return self.dev_keys(&event.logical_key, event.text.as_deref(), event.state == ElementState::Pressed);
         }
         let Some(g) = self.dev_geom() else { return false };
         let s = g.s;
@@ -632,6 +630,13 @@ impl App {
         for a in asks {
             remote_ask(self, a);
         }
+    }
+
+    /// A key went down (which types `text`) or came up. Answers whether the tools took it.
+    pub(super) fn dev_keys(&mut self, key: &Key, text: Option<&str>, pressed: bool) -> bool {
+        // A key that went down in the tools does not come up in the page.
+        let ours = !self.editing && self.tabs[self.active].dev.as_ref().is_some_and(|p| p.focus);
+        if pressed { self.dev_key(key, text) } else { ours }
     }
 
     /// A key went down, which types `text`. Answers whether the tools took it.

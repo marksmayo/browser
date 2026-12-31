@@ -507,15 +507,16 @@ impl App {
         (true, chosen)
     }
 
-    /// Do what a menu entry, or the key named beside it, stands for.
-    fn run(&mut self, act: Act, el: &ActiveEventLoop) {
+    /// Do what a menu entry, or the key named beside it, stands for. Answers whether the
+    /// window is to close.
+    fn run(&mut self, act: Act) -> bool {
         match act {
             Act::NewTab => self.new_tab(),
             Act::NewWindow => new_window(crate::ext::private()),
             Act::NewPrivate => new_window(true),
             Act::OpenFile => self.open_file(),
-            Act::CloseTab => self.close_tab(self.active, el),
-            Act::Quit => el.exit(),
+            Act::CloseTab => return self.close_tab(self.active),
+            Act::Quit => return true,
             Act::Cut => self.edit(Edit::Cut),
             Act::Copy => self.edit(Edit::Copy),
             Act::Paste => self.edit(Edit::Paste),
@@ -547,6 +548,7 @@ impl App {
                 }
             }
         }
+        false
     }
 
     /// Cut, copy, paste or select all in whatever has the focus: the address, what is looked
@@ -930,10 +932,10 @@ impl App {
         self.focus_address();
     }
 
-    fn close_tab(&mut self, i: usize, el: &ActiveEventLoop) {
+    /// Answers whether it was the last tab: the window closes with it.
+    fn close_tab(&mut self, i: usize) -> bool {
         if self.tabs.len() == 1 {
-            el.exit();
-            return;
+            return true;
         }
         // Dropping the tab ends its page thread.
         self.tabs.remove(i);
@@ -943,6 +945,7 @@ impl App {
         self.show(self.active);
         self.sync_address();
         self.redraw();
+        false
     }
 
     fn switch_tab(&mut self, i: usize) {
@@ -1441,35 +1444,17 @@ fn choose_file() -> Chosen {
     None
 }
 
-impl ApplicationHandler for App {
-    fn resumed(&mut self, el: &ActiveEventLoop) {
-        if self.window.is_some() {
-            return;
-        }
-        let attrs = Window::default_attributes()
-            .with_title(window_title(""))
-            .with_window_icon(crate::brand::icon().and_then(|(w, h, rgba)| winit::window::Icon::from_rgba(rgba, w, h).ok()))
-            .with_inner_size(LogicalSize::new(self.size.0, self.size.1 + (menu::BAR_H + TABS_H + TOOL_H) as u32))
-            .with_min_inner_size(LogicalSize::new(420, 260));
-        let window = Rc::new(el.create_window(attrs).expect("failed to create window"));
-        let context = softbuffer::Context::new(window.clone()).expect("failed to create display context");
-        self.surface = Some(softbuffer::Surface::new(&context, window.clone()).expect("failed to create surface"));
-        let size = window.inner_size();
-        self.scale = window.scale_factor() as f32;
-        self.canvas = Canvas::new(size.width.max(1) as usize, size.height.max(1) as usize);
-        self.window = Some(window);
-        let url = self.initial.clone();
-        self.load(url, true);
-        self.dev_begin(false);
-    }
-
-    fn window_event(&mut self, el: &ActiveEventLoop, _id: WindowId, event: WindowEvent) {
+/// What the window does with what the system tells it of the pointer, the keys and itself.
+/// Each answers whether the window is to close.
+impl App {
+    /// Anything but a key.
+    fn event(&mut self, event: WindowEvent) -> bool {
         // The developer tools see what happens first, and keep what is theirs.
         if self.dev_event(&event) {
-            return;
+            return false;
         }
         match event {
-            WindowEvent::CloseRequested => el.exit(),
+            WindowEvent::CloseRequested => return true,
             WindowEvent::Resized(_) => self.redraw(),
             WindowEvent::ScaleFactorChanged { scale_factor, .. } => {
                 self.scale = scale_factor as f32;
@@ -1508,7 +1493,8 @@ impl ApplicationHandler for App {
             WindowEvent::CursorMoved { position, .. } => {
                 self.cursor = (position.x as f32, position.y as f32);
                 if self.menu.is_some() {
-                    return self.menu_hover();
+                    self.menu_hover();
+                    return false;
                 }
                 let hit = self.hit(self.cursor.0, self.cursor.1);
                 let at = self.on_page();
@@ -1539,15 +1525,12 @@ impl ApplicationHandler for App {
             WindowEvent::MouseInput { state: ElementState::Pressed, button, .. } => {
                 self.alt_alone = false;
                 if self.menu.is_some() {
-                    if let Some(act) = self.menu_press(button) {
-                        self.run(act, el);
-                    }
-                    return;
+                    return self.menu_press(button).is_some_and(|act| self.run(act));
                 }
                 let hit = self.hit(self.cursor.0, self.cursor.1);
                 match (button, hit) {
                     (MouseButton::Left, Hit::Menu(i)) => self.open_menu(i, false),
-                    (MouseButton::Left, Hit::Zoom) => self.run(Act::ZoomReset, el),
+                    (MouseButton::Left, Hit::Zoom) => return self.run(Act::ZoomReset),
                     // The other button opens a menu for the place: the page says what is there first.
                     (MouseButton::Right, Hit::Page) => {
                         if self.editing {
@@ -1565,7 +1548,7 @@ impl ApplicationHandler for App {
                         self.open_at(menu::line_context(), self.cursor, false);
                     }
                     (MouseButton::Left, Hit::Tab(i)) => self.switch_tab(i),
-                    (MouseButton::Left, Hit::TabClose(i)) | (MouseButton::Middle, Hit::Tab(i)) | (MouseButton::Middle, Hit::TabClose(i)) => self.close_tab(i, el),
+                    (MouseButton::Left, Hit::TabClose(i)) | (MouseButton::Middle, Hit::Tab(i)) | (MouseButton::Middle, Hit::TabClose(i)) => return self.close_tab(i),
                     (MouseButton::Left, Hit::NewTab) => self.new_tab(),
                     (MouseButton::Left, Hit::Back) | (MouseButton::Back, _) => self.go(-1),
                     (MouseButton::Left, Hit::Forward) | (MouseButton::Forward, _) => self.go(1),
@@ -1607,115 +1590,161 @@ impl ApplicationHandler for App {
                 let clicks = self.last_press.map_or(1, |p| p.2);
                 self.tabs[self.active].remote.send(Cmd::Release { x, y, clicks });
             }
-            WindowEvent::KeyboardInput { event, .. } if event.state == ElementState::Pressed => {
-                let ctrl = self.mods.control_key() || self.mods.super_key();
-                let alt = self.mods.alt_key();
-                let finding = !self.editing && self.tabs[self.active].find.is_some();
-                let shift = self.mods.shift_key();
-                let onward = if shift { -1 } else { 1 };
-                let (used, chosen) = self.menu_key(&event.logical_key, event.repeat);
-                if let Some(act) = chosen {
-                    self.run(act, el);
+            _ => {}
+        }
+        false
+    }
+
+    /// A key went down (which types `text`) or came up.
+    fn key_event(&mut self, key: &Key, text: Option<&str>, pressed: bool, repeat: bool) -> bool {
+        if self.dev_keys(key, text, pressed) {
+            return false;
+        }
+        if pressed {
+            return self.key_down(key, text, repeat);
+        }
+        if matches!(key, Key::Named(NamedKey::Alt)) {
+            self.alt_released();
+        } else if !self.editing && self.menu.is_none() {
+            self.tabs[self.active].remote.send(Cmd::Key { name: key_name(key), text: String::new(), mods: self.held(), down: false });
+        }
+        false
+    }
+
+    fn key_down(&mut self, key: &Key, text: Option<&str>, repeat: bool) -> bool {
+        let ctrl = self.mods.control_key() || self.mods.super_key();
+        let alt = self.mods.alt_key();
+        let finding = !self.editing && self.tabs[self.active].find.is_some();
+        let shift = self.mods.shift_key();
+        let onward = if shift { -1 } else { 1 };
+        let (used, chosen) = self.menu_key(key, repeat);
+        let mut quit = chosen.is_some_and(|act| self.run(act));
+        if used {
+            self.redraw();
+            return quit;
+        }
+        // What the keys do, the menus do too: both go by way of `run`.
+        match key {
+            Key::Character(c) if ctrl && c.eq_ignore_ascii_case("f") => quit |= self.run(Act::Find),
+            // In the address or the find bar; in the page, its own handling of the keys does the same.
+            Key::Character(c) if ctrl && !alt && !shift && (self.editing || finding) && Edit::of(c).is_some() => {
+                if let Some(what) = Edit::of(c) {
+                    self.edit(what);
                 }
-                if used {
+            }
+            Key::Named(NamedKey::Escape) if finding => {
+                self.tab().find = None;
+                self.seek(0);
+            }
+            Key::Named(NamedKey::Enter | NamedKey::F3) if finding => self.seek(onward),
+            Key::Character(c) if ctrl && finding && c.eq_ignore_ascii_case("g") => self.seek(onward),
+            Key::Named(NamedKey::Backspace) if finding => {
+                self.tab().find.as_mut().map(|t| t.pop());
+                self.seek(0);
+            }
+            Key::Named(NamedKey::Enter) if self.editing => self.submit_address(),
+            Key::Named(NamedKey::Escape) if self.editing => self.sync_address(),
+            Key::Named(NamedKey::Backspace) if self.editing => {
+                // The first press only turns down what was offered.
+                if self.hint.take().is_some() {
                     self.redraw();
-                    return;
+                    return quit;
                 }
-                // What the keys do, the menus do too: both go by way of `run`.
-                match &event.logical_key {
-                    Key::Character(c) if ctrl && c.eq_ignore_ascii_case("f") => self.run(Act::Find, el),
-                    // In the address or the find bar; in the page, its own handling of the keys does the same.
-                    Key::Character(c) if ctrl && !alt && !shift && (self.editing || finding) && Edit::of(c).is_some() => {
-                        if let Some(what) = Edit::of(c) {
-                            self.edit(what);
-                        }
-                    }
-                    Key::Named(NamedKey::Escape) if finding => {
-                        self.tab().find = None;
-                        self.seek(0);
-                    }
-                    Key::Named(NamedKey::Enter | NamedKey::F3) if finding => self.seek(onward),
-                    Key::Character(c) if ctrl && finding && c.eq_ignore_ascii_case("g") => self.seek(onward),
-                    Key::Named(NamedKey::Backspace) if finding => {
-                        self.tab().find.as_mut().map(|t| t.pop());
-                        self.seek(0);
-                    }
-                    Key::Named(NamedKey::Enter) if self.editing => self.submit_address(),
-                    Key::Named(NamedKey::Escape) if self.editing => self.sync_address(),
-                    Key::Named(NamedKey::Backspace) if self.editing => {
-                        // The first press only turns down what was offered.
-                        if self.hint.take().is_some() {
-                            self.redraw();
-                            return;
-                        }
+                if self.selected {
+                    self.address.clear();
+                } else {
+                    self.address.pop();
+                }
+                self.selected = false;
+            }
+            Key::Named(NamedKey::ArrowLeft) | Key::Named(NamedKey::ArrowRight) | Key::Named(NamedKey::End) | Key::Named(NamedKey::Home) if self.editing && !alt => self.selected = false,
+            Key::Character(c) if ctrl && c.eq_ignore_ascii_case("l") => self.focus_address(),
+            Key::Character(c) if ctrl && c.eq_ignore_ascii_case("n") => quit |= self.run(if shift { Act::NewPrivate } else { Act::NewWindow }),
+            Key::Character(c) if ctrl && shift && c.eq_ignore_ascii_case("p") => quit |= self.run(Act::NewPrivate),
+            Key::Character(c) if ctrl && c.eq_ignore_ascii_case("d") => quit |= self.run(Act::Mark),
+            Key::Character(c) if ctrl && c.eq_ignore_ascii_case("h") => quit |= self.run(Act::History),
+            Key::Character(c) if ctrl && shift && c.eq_ignore_ascii_case("o") => quit |= self.run(Act::Bookmarks),
+            Key::Character(c) if ctrl && c.eq_ignore_ascii_case("o") => quit |= self.run(Act::OpenFile),
+            Key::Named(NamedKey::Delete) if ctrl && shift => quit |= self.run(Act::ClearHistory),
+            Key::Character(c) if ctrl && c.eq_ignore_ascii_case("t") => quit |= self.run(Act::NewTab),
+            Key::Character(c) if ctrl && c.eq_ignore_ascii_case("w") => quit |= self.run(Act::CloseTab),
+            Key::Character(c) if ctrl && c.eq_ignore_ascii_case("r") => quit |= self.run(Act::Reload),
+            Key::Character(c) if ctrl && c.eq_ignore_ascii_case("q") => quit |= self.run(Act::Quit),
+            Key::Character(c) if ctrl && matches!(c.as_str(), "+" | "=") => quit |= self.run(Act::ZoomIn),
+            Key::Character(c) if ctrl && matches!(c.as_str(), "-" | "_") => quit |= self.run(Act::ZoomOut),
+            Key::Character(c) if ctrl && c == "0" => quit |= self.run(Act::ZoomReset),
+            Key::Named(NamedKey::Tab) if ctrl => {
+                let n = self.tabs.len();
+                self.switch_tab(if self.mods.shift_key() { (self.active + n - 1) % n } else { (self.active + 1) % n });
+            }
+            Key::Named(NamedKey::F5) => quit |= self.run(Act::Reload),
+            Key::Named(NamedKey::F9) => quit |= self.run(Act::Reader),
+            Key::Named(NamedKey::F1) => quit |= self.run(Act::Help),
+            Key::Named(NamedKey::ArrowLeft) if alt => quit |= self.run(Act::Back),
+            Key::Named(NamedKey::ArrowRight) if alt => quit |= self.run(Act::Forward),
+            _ if finding && !ctrl && !alt && text.is_some_and(|t| t.chars().any(|c| !c.is_control())) => {
+                let typed: String = text.unwrap().chars().filter(|c| !c.is_control()).collect();
+                self.tab().find.as_mut().unwrap().push_str(&typed);
+                self.seek(0);
+            }
+            _ if self.editing => {
+                if let Some(t) = text {
+                    let typed: String = t.chars().filter(|c| !c.is_control()).collect();
+                    if !ctrl && !typed.is_empty() {
                         if self.selected {
                             self.address.clear();
-                        } else {
-                            self.address.pop();
+                            self.selected = false;
                         }
-                        self.selected = false;
-                    }
-                    Key::Named(NamedKey::ArrowLeft) | Key::Named(NamedKey::ArrowRight) | Key::Named(NamedKey::End) | Key::Named(NamedKey::Home) if self.editing && !alt => self.selected = false,
-                    Key::Character(c) if ctrl && c.eq_ignore_ascii_case("l") => self.focus_address(),
-                    Key::Character(c) if ctrl && c.eq_ignore_ascii_case("n") => self.run(if shift { Act::NewPrivate } else { Act::NewWindow }, el),
-                    Key::Character(c) if ctrl && shift && c.eq_ignore_ascii_case("p") => self.run(Act::NewPrivate, el),
-                    Key::Character(c) if ctrl && c.eq_ignore_ascii_case("d") => self.run(Act::Mark, el),
-                    Key::Character(c) if ctrl && c.eq_ignore_ascii_case("h") => self.run(Act::History, el),
-                    Key::Character(c) if ctrl && shift && c.eq_ignore_ascii_case("o") => self.run(Act::Bookmarks, el),
-                    Key::Character(c) if ctrl && c.eq_ignore_ascii_case("o") => self.run(Act::OpenFile, el),
-                    Key::Named(NamedKey::Delete) if ctrl && shift => self.run(Act::ClearHistory, el),
-                    Key::Character(c) if ctrl && c.eq_ignore_ascii_case("t") => self.run(Act::NewTab, el),
-                    Key::Character(c) if ctrl && c.eq_ignore_ascii_case("w") => self.run(Act::CloseTab, el),
-                    Key::Character(c) if ctrl && c.eq_ignore_ascii_case("r") => self.run(Act::Reload, el),
-                    Key::Character(c) if ctrl && c.eq_ignore_ascii_case("q") => self.run(Act::Quit, el),
-                    Key::Character(c) if ctrl && matches!(c.as_str(), "+" | "=") => self.run(Act::ZoomIn, el),
-                    Key::Character(c) if ctrl && matches!(c.as_str(), "-" | "_") => self.run(Act::ZoomOut, el),
-                    Key::Character(c) if ctrl && c == "0" => self.run(Act::ZoomReset, el),
-                    Key::Named(NamedKey::Tab) if ctrl => {
-                        let n = self.tabs.len();
-                        self.switch_tab(if self.mods.shift_key() { (self.active + n - 1) % n } else { (self.active + 1) % n });
-                    }
-                    Key::Named(NamedKey::F5) => self.run(Act::Reload, el),
-                    Key::Named(NamedKey::F9) => self.run(Act::Reader, el),
-                    Key::Named(NamedKey::F1) => self.run(Act::Help, el),
-                    Key::Named(NamedKey::ArrowLeft) if alt => self.run(Act::Back, el),
-                    Key::Named(NamedKey::ArrowRight) if alt => self.run(Act::Forward, el),
-                    _ if finding && !ctrl && !alt && event.text.as_ref().is_some_and(|t| t.chars().any(|c| !c.is_control())) => {
-                        let typed: String = event.text.as_ref().unwrap().chars().filter(|c| !c.is_control()).collect();
-                        self.tab().find.as_mut().unwrap().push_str(&typed);
-                        self.seek(0);
-                    }
-                    _ if self.editing => {
-                        if let Some(t) = &event.text {
-                            let typed: String = t.chars().filter(|c| !c.is_control()).collect();
-                            if !ctrl && !typed.is_empty() {
-                                if self.selected {
-                                    self.address.clear();
-                                    self.selected = false;
-                                }
-                                self.address.push_str(&typed);
-                                // A place gone to before that begins so is offered: Enter takes it.
-                                self.hint = crate::places::complete(&self.address).and_then(|whole| {
-                                    let bare = self.address.trim_start_matches("https://").trim_start_matches("http://").trim_start_matches("www.");
-                                    whole.strip_prefix(bare).filter(|rest| !rest.is_empty()).map(str::to_string)
-                                });
-                            }
-                        }
-                    }
-                    // Keys go to the page first; what it leaves alone comes back for the window to act on.
-                    k => {
-                        let text = event.text.as_ref().map(|t| t.to_string()).unwrap_or_default();
-                        let mods = self.held();
-                        self.tabs[self.active].remote.send(Cmd::Key { name: key_name(k), text, mods, down: true });
+                        self.address.push_str(&typed);
+                        // A place gone to before that begins so is offered: Enter takes it.
+                        self.hint = crate::places::complete(&self.address).and_then(|whole| {
+                            let bare = self.address.trim_start_matches("https://").trim_start_matches("http://").trim_start_matches("www.");
+                            whole.strip_prefix(bare).filter(|rest| !rest.is_empty()).map(str::to_string)
+                        });
                     }
                 }
-                self.redraw();
             }
-            WindowEvent::KeyboardInput { event, .. } if matches!(event.logical_key, Key::Named(NamedKey::Alt)) => self.alt_released(),
-            WindowEvent::KeyboardInput { event, .. } if !self.editing && self.menu.is_none() => {
-                self.tabs[self.active].remote.send(Cmd::Key { name: key_name(&event.logical_key), text: String::new(), mods: self.held(), down: false });
+            // Keys go to the page first; what it leaves alone comes back for the window to act on.
+            k => {
+                let text = text.unwrap_or_default().to_string();
+                let mods = self.held();
+                self.tabs[self.active].remote.send(Cmd::Key { name: key_name(k), text, mods, down: true });
             }
-            _ => {}
+        }
+        self.redraw();
+        quit
+    }
+}
+
+impl ApplicationHandler for App {
+    fn resumed(&mut self, el: &ActiveEventLoop) {
+        if self.window.is_some() {
+            return;
+        }
+        let attrs = Window::default_attributes()
+            .with_title(window_title(""))
+            .with_window_icon(crate::brand::icon().and_then(|(w, h, rgba)| winit::window::Icon::from_rgba(rgba, w, h).ok()))
+            .with_inner_size(LogicalSize::new(self.size.0, self.size.1 + (menu::BAR_H + TABS_H + TOOL_H) as u32))
+            .with_min_inner_size(LogicalSize::new(420, 260));
+        let window = Rc::new(el.create_window(attrs).expect("failed to create window"));
+        let context = softbuffer::Context::new(window.clone()).expect("failed to create display context");
+        self.surface = Some(softbuffer::Surface::new(&context, window.clone()).expect("failed to create surface"));
+        let size = window.inner_size();
+        self.scale = window.scale_factor() as f32;
+        self.canvas = Canvas::new(size.width.max(1) as usize, size.height.max(1) as usize);
+        self.window = Some(window);
+        let url = self.initial.clone();
+        self.load(url, true);
+        self.dev_begin(false);
+    }
+
+    fn window_event(&mut self, el: &ActiveEventLoop, _id: WindowId, event: WindowEvent) {
+        let quit = match event {
+            WindowEvent::KeyboardInput { event, .. } => self.key_event(&event.logical_key, event.text.as_deref(), event.state == ElementState::Pressed, event.repeat),
+            event => self.event(event),
+        };
+        if quit {
+            el.exit();
         }
     }
 
@@ -1981,5 +2010,861 @@ impl Probe {
         tab.history = vec![Url::parse("https://a.example/").unwrap(), Url::parse("https://b.example/").unwrap()];
         tab.hist_pos = 0;
         tab.url = Some(tab.history[0].clone());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::{Duration, Instant};
+    use winit::dpi::PhysicalPosition;
+    use winit::event::{DeviceId, TouchPhase};
+
+    const P: &str = "This is a sentence of the article, which goes on for a while, and then goes on some more so that it says enough to count.";
+    const A: &str = "<!DOCTYPE html><title>A</title><body style='margin:0;background:rgb(200,0,0)'>\
+        <a href='b.html' style='display:block;height:30px'>to b</a>\
+        <button style='display:block;height:30px;width:200px' onclick=\"history.pushState(null,'','a.html?pushed')\">push</button>\
+        <input style='display:block;height:30px;width:200px;box-sizing:border-box' oninput=\"document.title='typed '+this.value\" onkeyup=\"document.title='up '+event.key\">\
+        <p style='height:30px;margin:0'>word another</p>\
+        <button style='display:block;height:30px;width:200px' onclick='window.scrollTo(0,300)'>down</button>\
+        <div style='height:3000px'></div><p style='margin:0'>needle</p>";
+    const B: &str = "<!DOCTYPE html><title>B</title><body style='margin:0'>\
+        <button style='display:block;height:30px;width:200px' onclick='history.back()'>back</button><p>findme one findme two findme</p>";
+
+    /// Pages in a folder of their own; answers the address of the first.
+    fn site(name: &str, files: &[(&str, &str)]) -> Url {
+        let dir = std::env::temp_dir().join(format!("swish-window-{}-{name}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        for (file, text) in files {
+            std::fs::write(dir.join(file), text).unwrap();
+        }
+        Url::from_file_path(dir.join(files[0].0)).unwrap()
+    }
+
+    fn data(html: &str) -> Url {
+        let text: String = url::form_urlencoded::byte_serialize(html.as_bytes()).collect();
+        Url::parse(&format!("data:text/html,{}", text.replace('+', "%20"))).unwrap()
+    }
+
+    /// Take in what the page threads send until something is so.
+    fn until(app: &mut App, what: &str, so: impl Fn(&App) -> bool) {
+        let begun = Instant::now();
+        loop {
+            app.read_notes();
+            if so(app) {
+                return;
+            }
+            let t = &app.tabs[app.active];
+            assert!(begun.elapsed() < Duration::from_secs(20), "waited in vain for {what}: title {:?}, scroll {}, found {:?}, status {:?}", t.title, t.scroll, t.found, app.status);
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
+
+    /// Wait for the page on its way in the tab on show, and for the first picture of it.
+    fn arrive(app: &mut App) {
+        let i = app.active;
+        assert!(app.tabs[i].loading.is_some(), "nothing is on its way");
+        let mut built = false;
+        loop {
+            let note = app.tabs[i].remote.rx.recv_timeout(Duration::from_secs(20)).expect("waited in vain for the page");
+            let picture = matches!(note, Note::Frame(_));
+            app.note(i, note);
+            built |= app.tabs[i].loading.is_none();
+            if built && picture {
+                return;
+            }
+        }
+    }
+
+    /// A window that is not on any screen, 900 wide with 600 of it for the page, showing a page.
+    fn window(url: Url) -> App {
+        let mut app = new_app(url.clone(), (900, 600), std::sync::Arc::new(|| {}), true);
+        app.canvas = Canvas::new(900, 600 + (menu::BAR_H + TABS_H + TOOL_H) as usize);
+        app.load(url, true);
+        arrive(&mut app);
+        app
+    }
+
+    /// Move the pointer to a place in the window.
+    fn point(app: &mut App, x: f32, y: f32) {
+        assert!(!app.event(WindowEvent::CursorMoved { device_id: DeviceId::dummy(), position: PhysicalPosition::new(x as f64, y as f64) }));
+    }
+
+    /// Move the pointer to a place on the page.
+    fn over(app: &mut App, x: f32, y: f32) {
+        let top = app.chrome();
+        point(app, x, top + y);
+    }
+
+    fn button(app: &mut App, state: ElementState, button: MouseButton) -> bool {
+        app.event(WindowEvent::MouseInput { device_id: DeviceId::dummy(), state, button })
+    }
+
+    /// Press a button where the pointer is, and let it go. Answers whether the window is to close.
+    fn click(app: &mut App, b: MouseButton) -> bool {
+        let quit = button(app, ElementState::Pressed, b);
+        button(app, ElementState::Released, b) || quit
+    }
+
+    fn wheel(app: &mut App, lines: f32) {
+        app.event(WindowEvent::MouseWheel { device_id: DeviceId::dummy(), delta: MouseScrollDelta::LineDelta(0.0, lines), phase: TouchPhase::Moved });
+    }
+
+    /// The key a name stands for, and what it types.
+    fn named(name: &str) -> (Key, Option<String>) {
+        let key = match name {
+            "Enter" => NamedKey::Enter,
+            "Escape" => NamedKey::Escape,
+            "Backspace" => NamedKey::Backspace,
+            "Delete" => NamedKey::Delete,
+            "Tab" => NamedKey::Tab,
+            "Space" => NamedKey::Space,
+            "Alt" => NamedKey::Alt,
+            "ArrowLeft" => NamedKey::ArrowLeft,
+            "ArrowRight" => NamedKey::ArrowRight,
+            "ArrowUp" => NamedKey::ArrowUp,
+            "ArrowDown" => NamedKey::ArrowDown,
+            "PageUp" => NamedKey::PageUp,
+            "PageDown" => NamedKey::PageDown,
+            "Home" => NamedKey::Home,
+            "End" => NamedKey::End,
+            "F1" => NamedKey::F1,
+            "F3" => NamedKey::F3,
+            "F5" => NamedKey::F5,
+            "F9" => NamedKey::F9,
+            "F10" => NamedKey::F10,
+            c => return (Key::Character(c.into()), Some(c.to_string())),
+        };
+        let text = match key {
+            NamedKey::Enter => Some("\r"),
+            NamedKey::Space => Some(" "),
+            NamedKey::Backspace => Some("\u{8}"),
+            NamedKey::Escape => Some("\u{1b}"),
+            _ => None,
+        };
+        (Key::Named(key), text.map(str::to_string))
+    }
+
+    /// Press a key and let it go: "a", "Enter", "Ctrl+Shift+o", "Alt+ArrowLeft". Answers whether the window is to close.
+    fn key(app: &mut App, spec: &str) -> bool {
+        let (held, name) = match spec.rfind('+') {
+            Some(i) if i + 1 < spec.len() => (&spec[..i], &spec[i + 1..]),
+            Some(i) if i > 0 => (&spec[..i - 1], "+"),
+            _ => ("", spec),
+        };
+        let mut mods = ModifiersState::empty();
+        for m in held.split('+').filter(|m| !m.is_empty()) {
+            mods |= match m {
+                "Ctrl" => ModifiersState::CONTROL,
+                "Shift" => ModifiersState::SHIFT,
+                "Alt" => ModifiersState::ALT,
+                other => panic!("no such key to hold: {other}"),
+            };
+        }
+        app.mods = mods;
+        let (key, text) = named(name);
+        // With Ctrl or Alt held a key types nothing.
+        let text = text.filter(|_| !mods.control_key() && !mods.alt_key());
+        let quit = app.key_event(&key, text.as_deref(), true, false);
+        let quit = app.key_event(&key, None, false, false) || quit;
+        app.mods = ModifiersState::empty();
+        quit
+    }
+
+    fn typed(app: &mut App, text: &str) {
+        for c in text.chars() {
+            assert!(!key(app, &c.to_string()));
+        }
+    }
+
+    /// The colour of a point of the window as last drawn.
+    fn seen(app: &mut App, x: f32, y: f32) -> Color {
+        let (w, h) = (app.canvas.w, app.canvas.h);
+        app.render(w as u32, h as u32);
+        let p = app.canvas.px[y as usize * w + x as usize];
+        Color { r: (p >> 16) as u8, g: (p >> 8) as u8, b: p as u8, a: 255 }
+    }
+
+    fn title(app: &App) -> &str {
+        &app.tabs[app.active].title
+    }
+
+    #[test]
+    fn every_part_of_the_window_knows_the_pointer() {
+        let mut app = window(data("<title>One</title>one"));
+        let top = menu::BAR_H;
+        let places = [
+            ((450.0, 300.0), Hit::Page),
+            ((100.0, top + 20.0), Hit::Tab(0)),
+            // One tab alone has no cross to close it with.
+            ((8.0 + 236.0 - 13.0, top + 20.0), Hit::Tab(0)),
+            ((8.0 + 236.0 + 20.0, top + 20.0), Hit::NewTab),
+            ((600.0, top + 20.0), Hit::None),
+            ((2.0, top + 20.0), Hit::None),
+            ((26.0, top + 60.0), Hit::Back),
+            ((62.0, top + 60.0), Hit::Forward),
+            ((98.0, top + 60.0), Hit::Reload),
+            ((400.0, top + 60.0), Hit::Address),
+            ((870.0, top + 60.0), Hit::Mark),
+            ((895.0, top + 60.0), Hit::None),
+            ((880.0, 5.0), Hit::None),
+        ];
+        for (at, want) in places {
+            assert_eq!(app.hit(at.0, at.1), want, "at {at:?}");
+        }
+        let file = app.titles()[0];
+        assert_eq!(app.hit((file.0 + file.1) / 2.0, 10.0), Hit::Menu(0));
+        // The zoom shows in the field only while the page is not its own size.
+        assert_eq!(app.hit(825.0, top + 60.0), Hit::Address);
+        app.tabs[0].zoom = 1.5;
+        assert_eq!(app.hit(825.0, top + 60.0), Hit::Zoom);
+        // With two tabs each has a cross; someone typing an address has the whole field for it.
+        app.tabs.push(Tab::new(&app.wake));
+        assert_eq!(app.hit(8.0 + 236.0 - 13.0, top + 20.0), Hit::TabClose(0));
+        assert_eq!(app.hit(8.0 + 236.0 + 100.0, top + 20.0), Hit::Tab(1));
+        assert_eq!(app.hit(8.0 + 2.0 * 236.0 + 20.0, top + 20.0), Hit::NewTab);
+        app.editing = true;
+        assert_eq!((app.hit(870.0, top + 60.0), app.hit(825.0, top + 60.0)), (Hit::Address, Hit::Address));
+        // A window on a denser screen has everything that much larger.
+        app.scale = 2.0;
+        app.editing = false;
+        assert_eq!(app.chrome(), 216.0);
+        assert_eq!((app.hit(52.0, 2.0 * (top + 60.0)), app.hit(52.0, top + 60.0)), (Hit::Back, Hit::Tab(0)));
+        app.tabs.truncate(1);
+        assert_eq!(app.viewport(), (300.0, 164.0), "and the page has fewer of its own pixels, the more so for being zoomed");
+    }
+
+    #[test]
+    fn the_address_field_takes_what_is_typed_and_goes_there() {
+        let mut app = window(data("<title>One</title>one"));
+        let shown = app.address.clone();
+        assert!(shown.starts_with("data:text/html,") && !app.editing);
+        // A press in the field selects the address; another lets go of the selection.
+        point(&mut app, 400.0, 86.0);
+        assert_eq!(app.hover, Hit::Address);
+        button(&mut app, ElementState::Pressed, MouseButton::Left);
+        assert!(app.editing && app.selected);
+        button(&mut app, ElementState::Pressed, MouseButton::Left);
+        assert!(app.editing && !app.selected);
+        assert_eq!(seen(&mut app, 400.0, 70.0), EMBER, "the field someone types in has a ring round it");
+        key(&mut app, "Escape");
+        assert!(!app.editing && app.address == shown);
+        assert_eq!(seen(&mut app, 400.0, 70.0), PAPER);
+        // What is typed takes the place of a selected address; the arrows keep it and let go.
+        key(&mut app, "Ctrl+l");
+        assert!(app.editing && app.selected);
+        typed(&mut app, "ab");
+        assert_eq!((app.address.as_str(), app.selected), ("ab", false));
+        key(&mut app, "Backspace");
+        assert_eq!(app.address, "a");
+        key(&mut app, "Ctrl+a");
+        assert!(app.selected);
+        key(&mut app, "ArrowLeft");
+        typed(&mut app, "b");
+        assert_eq!(app.address, "ab");
+        key(&mut app, "Ctrl+a");
+        key(&mut app, "Backspace");
+        assert_eq!((app.address.as_str(), app.selected), ("", false));
+        // Cut and paste work on it.
+        typed(&mut app, "xy");
+        key(&mut app, "Ctrl+x");
+        assert_eq!(app.address, "");
+        key(&mut app, "Ctrl+v");
+        key(&mut app, "Ctrl+v");
+        assert_eq!(app.address, "xyxy");
+        key(&mut app, "Ctrl+a");
+        key(&mut app, "Ctrl+c");
+        key(&mut app, "Ctrl+v");
+        assert_eq!(app.address, "xyxy", "what is pasted takes the place of what is selected");
+        // Enter with nothing typed goes nowhere.
+        key(&mut app, "Ctrl+a");
+        key(&mut app, "Backspace");
+        key(&mut app, "Enter");
+        assert!(app.editing && app.tabs[0].loading.is_none());
+        // One of the browser's own pages.
+        typed(&mut app, " about:swish");
+        key(&mut app, "Enter");
+        assert!(!app.editing);
+        assert_eq!(app.tabs[0].loading.as_ref().unwrap().url.as_str(), "about:swish");
+        arrive(&mut app);
+        assert_eq!((title(&app), app.address.as_str()), ("About Swish", "about:swish"));
+        assert_eq!(app.tabs[0].history.iter().map(Url::as_str).collect::<Vec<_>>(), [shown.as_str(), "about:swish"]);
+        assert!(app.state().back && !app.state().forward);
+        // The name of a file that is there is the file.
+        key(&mut app, "Ctrl+l");
+        typed(&mut app, "Cargo.toml");
+        key(&mut app, "Enter");
+        let going = app.tabs[0].loading.as_ref().unwrap().url.clone();
+        assert!(going.scheme() == "file" && going.path().ends_with("/Cargo.toml"), "{going}");
+        // Someone typing the next address while a page is on its way keeps what they typed.
+        key(&mut app, "Ctrl+l");
+        typed(&mut app, "next");
+        until(&mut app, "the file", |a| a.tabs[0].loading.is_none());
+        assert_eq!((app.address.as_str(), app.editing), ("next", true));
+        assert_eq!(app.tabs[0].url.as_ref(), Some(&going));
+        key(&mut app, "Escape");
+        assert_eq!(app.address, going.as_str());
+
+        // A place gone to before is offered to finish what is typed; Backspace turns it down first.
+        crate::places::visit(&Url::parse("https://example.org/docs").unwrap());
+        key(&mut app, "Ctrl+l");
+        typed(&mut app, "exa");
+        assert_eq!(app.hint.as_deref(), Some("mple.org"));
+        assert_eq!(seen(&mut app, 400.0, 70.0), EMBER);
+        key(&mut app, "Backspace");
+        assert_eq!((app.address.as_str(), app.hint.as_deref()), ("exa", None));
+        key(&mut app, "Backspace");
+        assert_eq!(app.address, "ex");
+        typed(&mut app, "q");
+        assert_eq!(app.hint, None, "nothing gone to begins so");
+        // The other button in the field opens the menu for a line of text.
+        key(&mut app, "Escape");
+        point(&mut app, 400.0, 86.0);
+        button(&mut app, ElementState::Pressed, MouseButton::Right);
+        assert!(app.editing && app.selected);
+        let m = app.menu.as_ref().unwrap();
+        assert_eq!((m.bar, m.page, m.rows.clone()), (None, false, menu::line_context()));
+        assert!(app.state().copy && app.state().paste);
+        assert_eq!(seen(&mut app, 410.0, 96.0), Color::WHITE, "the menu is over the field");
+        // Copy, by the keyboard, then Paste by the pointer.
+        key(&mut app, "ArrowDown");
+        key(&mut app, "ArrowDown");
+        key(&mut app, "Enter");
+        assert!(app.menu.is_none());
+        assert_eq!(app.clip, going.as_str());
+        button(&mut app, ElementState::Pressed, MouseButton::Right);
+        let p = app.panel().unwrap();
+        let row = p.rows[2];
+        point(&mut app, (p.x0 + p.x1) / 2.0, (row.0 + row.1) / 2.0);
+        assert_eq!(app.menu.as_ref().unwrap().at, Some(2));
+        button(&mut app, ElementState::Pressed, MouseButton::Left);
+        assert!(app.menu.is_none());
+        assert_eq!(app.address, going.as_str(), "pasted over the selected address");
+        assert!(!app.selected);
+    }
+
+    #[test]
+    fn tabs_open_close_and_take_turns() {
+        let first = site("tabs", &[("a.html", A), ("b.html", B)]);
+        let mut app = window(first.clone());
+        let y = menu::BAR_H + 20.0;
+        // Ctrl+T: a new tab on show, with the address field ready and empty.
+        assert!(!key(&mut app, "Ctrl+t"));
+        assert_eq!((app.tabs.len(), app.active), (2, 1));
+        assert!(app.editing && app.address.is_empty());
+        arrive(&mut app);
+        assert_eq!(title(&app), "New Tab");
+        assert_eq!(app.address, "", "the start page has no address to show");
+        assert!(!app.state().page);
+        // Ctrl+Tab goes round the tabs, and with Shift the other way.
+        key(&mut app, "Ctrl+Tab");
+        assert_eq!((app.active, app.address.as_str(), app.editing), (0, first.as_str(), false));
+        key(&mut app, "Ctrl+Tab");
+        assert_eq!(app.active, 1);
+        key(&mut app, "Ctrl+Shift+Tab");
+        key(&mut app, "Ctrl+Shift+Tab");
+        assert_eq!(app.active, 1);
+        // A press on a tab shows it; the tab on show has the ember cap.
+        point(&mut app, 100.0, y);
+        assert_eq!(app.hover, Hit::Tab(0));
+        assert_eq!(seen(&mut app, 8.0 + 236.0 + 118.0, menu::BAR_H + 7.0), EMBER);
+        assert_ne!(seen(&mut app, 8.0 + 118.0, menu::BAR_H + 7.0), EMBER);
+        click(&mut app, MouseButton::Left);
+        assert_eq!(app.active, 0);
+        assert_eq!(seen(&mut app, 8.0 + 118.0, menu::BAR_H + 7.0), EMBER);
+        assert_eq!(seen(&mut app, 450.0, 400.0), Color::rgb(200, 0, 0), "the page of the tab on show is what shows");
+        // The plus after the last tab opens another.
+        point(&mut app, 8.0 + 2.0 * 236.0 + 20.0, y);
+        assert_eq!(app.hover, Hit::NewTab);
+        click(&mut app, MouseButton::Left);
+        assert_eq!((app.tabs.len(), app.active), (3, 2));
+        arrive(&mut app);
+        // The cross of a tab closes it: the one before the tab on show, so that tab stays on show.
+        point(&mut app, 8.0 + 2.0 * 236.0 - 13.0, y);
+        assert_eq!(app.hover, Hit::TabClose(1));
+        assert!(!click(&mut app, MouseButton::Left));
+        assert_eq!((app.tabs.len(), app.active), (2, 1));
+        assert_eq!(title(&app), "New Tab");
+        // The middle button closes a tab wherever it is pressed on it.
+        point(&mut app, 100.0, y);
+        assert!(!click(&mut app, MouseButton::Middle));
+        assert_eq!((app.tabs.len(), app.active), (1, 0));
+        assert_eq!(app.tabs[0].url, None::<Url>.or(Url::parse("about:blank").ok()));
+        // A link opened aside, with Ctrl or the middle button, loads in a tab behind this one.
+        app.load(first.clone(), true);
+        arrive(&mut app);
+        over(&mut app, 50.0, 15.0);
+        app.mods = ModifiersState::CONTROL;
+        click(&mut app, MouseButton::Left);
+        app.mods = ModifiersState::empty();
+        until(&mut app, "the tab for the link", |a| a.tabs.len() == 2 && a.tabs[1].title == "B");
+        click(&mut app, MouseButton::Middle);
+        until(&mut app, "another tab for the link", |a| a.tabs.len() == 3 && a.tabs[2].title == "B");
+        assert_eq!((app.active, title(&app)), (0, "A"));
+        assert!(app.tabs[1].url.as_ref().unwrap().path().ends_with("/b.html"));
+        // Ctrl+W closes the tab on show; the last tab takes the window with it.
+        assert!(!key(&mut app, "Ctrl+w"));
+        assert_eq!((app.tabs.len(), app.active, title(&app)), (2, 0, "B"));
+        app.switch_tab(1);
+        app.switch_tab(7);
+        assert!(!key(&mut app, "Ctrl+w"));
+        assert_eq!((app.tabs.len(), app.active), (1, 0));
+        assert!(key(&mut app, "Ctrl+w"));
+        assert!(key(&mut app, "Ctrl+q"));
+        assert!(app.event(WindowEvent::CloseRequested));
+        assert!(!app.event(WindowEvent::Resized(winit::dpi::PhysicalSize::new(900, 708))));
+        assert!(!app.event(WindowEvent::RedrawRequested));
+    }
+
+    #[test]
+    fn pages_are_gone_to_and_come_back_to() {
+        let first = site("history", &[("a.html", A), ("b.html", B)]);
+        let second = first.join("b.html").unwrap();
+        let mut app = window(first.clone());
+        assert!(!app.state().back && !app.state().forward && app.state().page);
+        // The pointer over a link says where it goes.
+        over(&mut app, 50.0, 15.0);
+        assert_eq!(app.hover, Hit::Page);
+        until(&mut app, "the link under the pointer", |a| a.status.is_some());
+        assert_eq!(app.status.as_deref(), Some(second.as_str()));
+        assert_eq!(seen(&mut app, 4.0, 704.0), INK, "and the window says so at its foot");
+        // Off the link there is nothing to say; nor once the pointer has left the window.
+        over(&mut app, 50.0, 200.0);
+        until(&mut app, "the pointer to be off the link", |a| a.status.is_none());
+        over(&mut app, 50.0, 15.0);
+        until(&mut app, "the link under the pointer", |a| a.status.is_some());
+        app.event(WindowEvent::CursorLeft { device_id: DeviceId::dummy() });
+        assert_eq!((app.hover, app.status.clone()), (Hit::None, None));
+        // A press on the link goes there.
+        over(&mut app, 50.0, 15.0);
+        click(&mut app, MouseButton::Left);
+        until(&mut app, "the page the link goes to", |a| title(a) == "B");
+        assert_eq!(app.address, second.as_str());
+        assert_eq!(app.tabs[0].history, [first.clone(), second.clone()]);
+        assert!(app.state().back && !app.state().forward);
+        assert!(crate::places::history_page().contains("b.html"), "where the user has been is remembered");
+        // Back with the button of the toolbar, forward with the keys.
+        point(&mut app, 26.0, 86.0);
+        assert_eq!(app.hover, Hit::Back);
+        click(&mut app, MouseButton::Left);
+        arrive(&mut app);
+        assert_eq!((title(&app), app.tabs[0].hist_pos, app.tabs[0].history.len()), ("A", 0, 2));
+        assert!(!app.state().back && app.state().forward);
+        key(&mut app, "Alt+ArrowLeft");
+        assert!(app.tabs[0].loading.is_none(), "there is nowhere further back");
+        key(&mut app, "Alt+ArrowRight");
+        arrive(&mut app);
+        assert_eq!(title(&app), "B");
+        // The page itself may ask to go back.
+        over(&mut app, 50.0, 15.0);
+        click(&mut app, MouseButton::Left);
+        until(&mut app, "the page gone back to", |a| title(a) == "A" && a.tabs[0].loading.is_none());
+        assert_eq!(app.tabs[0].hist_pos, 0);
+        // The buttons some mice have at the side.
+        click(&mut app, MouseButton::Forward);
+        arrive(&mut app);
+        assert_eq!(title(&app), "B");
+        click(&mut app, MouseButton::Back);
+        arrive(&mut app);
+        point(&mut app, 62.0, 86.0);
+        click(&mut app, MouseButton::Left);
+        arrive(&mut app);
+        assert_eq!(title(&app), "B");
+        app.go(-1);
+        arrive(&mut app);
+        // A script gives the same document a new address: one more place to come back to.
+        over(&mut app, 50.0, 45.0);
+        click(&mut app, MouseButton::Left);
+        until(&mut app, "the new address", |a| a.tabs[0].history.len() == 2 && a.tabs[0].hist_pos == 1);
+        assert_eq!(app.address, format!("{first}?pushed"));
+        assert_eq!(app.tabs[0].history[0], first, "going on from here forgets what was ahead");
+        // Reload asks for the page again: what the file says now is what shows.
+        let path = first.to_file_path().unwrap();
+        std::fs::write(&path, A.replace("<title>A", "<title>Again")).unwrap();
+        key(&mut app, "F5");
+        assert_eq!(app.tabs[0].loading.as_ref().unwrap().url.as_str(), format!("{first}?pushed"));
+        arrive(&mut app);
+        assert_eq!((title(&app), app.tabs[0].history.len()), ("Again", 2));
+        std::fs::write(&path, A.replace("<title>A", "<title>Thrice")).unwrap();
+        point(&mut app, 98.0, 86.0);
+        click(&mut app, MouseButton::Left);
+        arrive(&mut app);
+        assert_eq!(title(&app), "Thrice");
+        std::fs::write(&path, A).unwrap();
+        key(&mut app, "Ctrl+r");
+        arrive(&mut app);
+        assert_eq!(title(&app), "A");
+        // What a page thread says of a load that another has overtaken is not taken for the latest.
+        let stale = app.tabs[0].load_id;
+        app.load(second.clone(), true);
+        app.note(0, Note::Loaded { id: stale, url: first.clone(), push: true });
+        assert!(app.tabs[0].loading.is_some());
+        app.note(0, Note::Stage("Fetching"));
+        assert_eq!(app.tabs[0].loading.as_ref().unwrap().stage, "Fetching");
+        assert_eq!(seen(&mut app, 4.0, 704.0), INK, "what is waited for shows at the foot of the window");
+        arrive(&mut app);
+        assert_eq!(title(&app), "B");
+        // History, bookmarks and help are pages of the browser's own, each in a new tab.
+        for (keys, address) in [("Ctrl+h", "about:history"), ("Ctrl+Shift+o", "about:bookmarks"), ("F1", "about:help")] {
+            key(&mut app, keys);
+            assert_eq!(app.tabs[app.active].loading.as_ref().unwrap().url.as_str(), address);
+            arrive(&mut app);
+            assert_eq!(app.address, address);
+        }
+        assert_eq!((app.tabs.len(), app.active), (4, 3));
+        // Clearing the history forgets where the user has been.
+        app.switch_tab(1);
+        key(&mut app, "Ctrl+Shift+Delete");
+        assert!(!crate::places::history_page().contains("b.html"));
+        arrive(&mut app);
+        assert_eq!(app.address, "about:history", "the page that lists it is read again");
+    }
+
+    #[test]
+    fn text_is_looked_for_in_the_page() {
+        let first = site("find", &[("a.html", A), ("b.html", B)]);
+        let mut app = window(first.join("b.html").unwrap());
+        key(&mut app, "Ctrl+f");
+        assert_eq!(app.tabs[0].find.as_deref(), Some(""));
+        assert_eq!(seen(&mut app, 870.0, 120.0), Color::WHITE, "the bar for it is at the top of the page");
+        typed(&mut app, "findme");
+        until(&mut app, "what was typed to be found", |a| a.tabs[0].found == (1, 3));
+        // Enter and F3 go on, Ctrl+G too; with Shift they go back; from the last it is on to the first.
+        for (keys, at) in [("Enter", 2), ("F3", 3), ("Shift+Enter", 2), ("Ctrl+g", 3), ("Enter", 1), ("Shift+F3", 3)] {
+            key(&mut app, keys);
+            until(&mut app, keys, |a| a.tabs[0].found == (at, 3));
+        }
+        key(&mut app, "Backspace");
+        assert_eq!(app.tabs[0].find.as_deref(), Some("findm"));
+        typed(&mut app, "x");
+        until(&mut app, "nothing to be found", |a| a.tabs[0].found == (0, 0));
+        // Copy and paste work on what is looked for.
+        key(&mut app, "Ctrl+a");
+        key(&mut app, "Backspace");
+        for _ in 0..5 {
+            key(&mut app, "Backspace");
+        }
+        typed(&mut app, "two");
+        key(&mut app, "Ctrl+c");
+        assert!(app.state().copy && app.state().paste);
+        key(&mut app, "Ctrl+v");
+        assert_eq!((app.tabs[0].find.as_deref(), app.clip.as_str()), (Some("twotwo"), "two"));
+        key(&mut app, "Ctrl+x");
+        assert_eq!(app.tabs[0].find.as_deref(), Some(""));
+        assert!(!app.state().copy);
+        // It is looked for in the next page gone to as well; far down a page, the page moves to show it.
+        typed(&mut app, "needle");
+        until(&mut app, "nothing to be found", |a| a.tabs[0].found == (0, 0));
+        app.load(first.clone(), true);
+        until(&mut app, "the needle", |a| a.tabs[0].found == (1, 1));
+        until(&mut app, "the page to move to it", |a| a.tabs[0].scroll > 2000.0);
+        // Typing the address leaves the bar be; Esc in the bar closes it.
+        key(&mut app, "Ctrl+l");
+        typed(&mut app, "z");
+        assert_eq!((app.address.as_str(), app.tabs[0].find.as_deref()), ("z", Some("needle")));
+        key(&mut app, "Ctrl+f");
+        assert!(!app.editing);
+        key(&mut app, "Escape");
+        assert_eq!(app.tabs[0].find, None);
+    }
+
+    #[test]
+    fn pages_scroll_and_zoom() {
+        let first = site("scroll", &[("a.html", A)]);
+        let mut app = window(first);
+        let whole = 30.0 * 5.0 + 3000.0;
+        until(&mut app, "the height of the page", |a| a.tabs[0].height > whole);
+        let most = app.tabs[0].height - 600.0;
+        assert_eq!(app.max_scroll(), most);
+        assert_eq!(seen(&mut app, 893.0, 128.0), Color::rgb(60, 62, 72), "a page longer than the window has a thumb at its side");
+        // The wheel over the page is the page's first; what it has no use for moves the page.
+        over(&mut app, 450.0, 300.0);
+        wheel(&mut app, -1.0);
+        until(&mut app, "the wheel", |a| a.tabs[0].scroll == 100.0);
+        // Over the window's own parts it moves the page at once.
+        point(&mut app, 450.0, 50.0);
+        wheel(&mut app, -1.0);
+        assert_eq!(app.tabs[0].scroll, 200.0);
+        app.event(WindowEvent::MouseWheel { device_id: DeviceId::dummy(), delta: MouseScrollDelta::PixelDelta(PhysicalPosition::new(0.0, 150.0)), phase: TouchPhase::Moved });
+        assert_eq!(app.tabs[0].scroll, 50.0);
+        wheel(&mut app, 5.0);
+        assert_eq!(app.tabs[0].scroll, 0.0);
+        // The keys the page leaves alone move it too.
+        for (keys, to) in [("ArrowDown", 40.0), ("PageDown", 580.0), ("Space", 1120.0), ("PageUp", 580.0), ("ArrowUp", 540.0), ("End", most), ("Home", 0.0)] {
+            key(&mut app, keys);
+            until(&mut app, keys, |a| a.tabs[0].scroll == to);
+        }
+        until(&mut app, "the page to be painted where it is", |a| a.tabs[0].frame.as_ref().is_some_and(|f| f.scroll == 0.0));
+        // A script may move it.
+        over(&mut app, 50.0, 135.0);
+        click(&mut app, MouseButton::Left);
+        until(&mut app, "the script to scroll", |a| a.tabs[0].scroll == 300.0);
+
+        // Zoom: the page has fewer of its own pixels to lay itself out in, and is painted larger.
+        key(&mut app, "Ctrl+=");
+        assert_eq!(app.tabs[0].zoom, 1.1);
+        assert!((app.viewport().0 - 900.0 / 1.1).abs() < 0.01);
+        until(&mut app, "the page to be painted larger", |a| a.tabs[0].frame.as_ref().is_some_and(|f| (f.scale - 1.1).abs() < 0.001 && f.w == 900));
+        assert_eq!(app.state().zoom, 1.1);
+        key(&mut app, "Ctrl++");
+        assert_eq!(app.tabs[0].zoom, 1.25);
+        key(&mut app, "Ctrl+-");
+        key(&mut app, "Ctrl+-");
+        key(&mut app, "Ctrl+_");
+        assert_eq!(app.tabs[0].zoom, 0.9);
+        key(&mut app, "Ctrl+0");
+        assert_eq!(app.tabs[0].zoom, 1.0);
+        // Ctrl and the wheel.
+        app.mods = ModifiersState::CONTROL;
+        wheel(&mut app, 1.0);
+        wheel(&mut app, 1.0);
+        assert_eq!(app.tabs[0].zoom, 1.25);
+        wheel(&mut app, -1.0);
+        app.mods = ModifiersState::empty();
+        assert_eq!(app.tabs[0].zoom, 1.1);
+        // How much shows in the field while it is not the page's own size; a press there undoes it.
+        assert_eq!(seen(&mut app, 825.0, 78.0), EMBER_TINT);
+        point(&mut app, 825.0, 86.0);
+        assert_eq!(app.hover, Hit::Zoom);
+        assert_eq!(seen(&mut app, 825.0, 78.0), EMBER);
+        click(&mut app, MouseButton::Left);
+        assert_eq!(app.tabs[0].zoom, 1.0);
+        assert_eq!(seen(&mut app, 825.0, 78.0), FIELD);
+        // The point of the document under the pointer allows for both zoom and scroll.
+        app.tabs[0].zoom = 2.0;
+        app.tabs[0].scroll = 300.0;
+        over(&mut app, 100.0, 50.0);
+        assert_eq!(app.on_page(), (50.0, 325.0));
+    }
+
+    #[test]
+    fn the_page_gets_the_keys_and_the_pointer() {
+        let first = site("input", &[("a.html", A), ("b.html", B)]);
+        let mut app = window(first.clone());
+        // A press in a field of the page, and what is typed goes there.
+        over(&mut app, 50.0, 75.0);
+        click(&mut app, MouseButton::Left);
+        typed(&mut app, "hi");
+        until(&mut app, "the page to hear the keys", |a| title(a) == "up i");
+        assert!(app.tabs[0].editable.field && app.state().paste && !app.state().copy);
+        key(&mut app, "Ctrl+a");
+        until(&mut app, "the text of the field to be selected", |a| a.tabs[0].editable.picked);
+        assert!(app.state().copy && app.state().cut);
+        // The Edit menu's entries go to the page when that is where the keys go.
+        assert!(!app.run(Act::Cut));
+        until(&mut app, "the field to be cut from", |a| title(a) == "typed");
+        assert!(!app.run(Act::Paste));
+        assert!(!app.run(Act::Paste));
+        until(&mut app, "the field to be pasted into", |a| title(a) == "typed hihi");
+        // Two presses close together pick a word out of the page.
+        over(&mut app, 20.0, 105.0);
+        click(&mut app, MouseButton::Left);
+        click(&mut app, MouseButton::Left);
+        assert_eq!(app.last_press.map(|p| p.2), Some(2));
+        until(&mut app, "the word to be picked", |a| a.tabs[0].editable.picked && !a.tabs[0].editable.field);
+        assert!(app.state().copy && !app.state().cut && !app.state().paste);
+        assert!(!app.run(Act::Copy));
+        // The other button asks the page what is at the place, and the menu for it opens there.
+        over(&mut app, 50.0, 15.0);
+        button(&mut app, ElementState::Pressed, MouseButton::Right);
+        until(&mut app, "the menu for the link", |a| a.menu.is_some());
+        let second = first.join("b.html").unwrap();
+        assert_eq!(app.spot_link.as_ref(), Some(&second));
+        let m = app.menu.as_ref().unwrap();
+        assert_eq!((m.bar, m.page, m.corner), (None, true, app.cursor));
+        assert_eq!(m.rows[..2], [Some(Act::OpenLink), Some(Act::CopyLink)]);
+        // Copy link, with the keys.
+        key(&mut app, "ArrowDown");
+        key(&mut app, "ArrowDown");
+        assert!(!key(&mut app, "Enter"));
+        assert_eq!((app.clip.as_str(), app.menu.is_none()), (second.as_str(), true));
+        // Open link in a new tab, with the pointer.
+        button(&mut app, ElementState::Pressed, MouseButton::Right);
+        until(&mut app, "the menu for the link", |a| a.menu.is_some());
+        let p = app.panel().unwrap();
+        point(&mut app, (p.x0 + p.x1) / 2.0, (p.rows[0].0 + p.rows[0].1) / 2.0);
+        button(&mut app, ElementState::Pressed, MouseButton::Left);
+        until(&mut app, "the tab for the link", |a| a.tabs.len() == 2 && a.tabs[1].title == "B");
+        assert_eq!(app.active, 0);
+        // A menu closes when the wheel turns or the window is no longer the one in front.
+        button(&mut app, ElementState::Pressed, MouseButton::Right);
+        until(&mut app, "the menu", |a| a.menu.is_some());
+        wheel(&mut app, -1.0);
+        assert!(app.menu.is_none());
+        point(&mut app, 400.0, 86.0);
+        button(&mut app, ElementState::Pressed, MouseButton::Right);
+        assert!(app.menu.is_some());
+        app.event(WindowEvent::Focused(false));
+        assert!(app.menu.is_none());
+        app.event(WindowEvent::ModifiersChanged(ModifiersState::SHIFT.into()));
+        assert_eq!(app.held(), crate::interact::SHIFT);
+        app.mods = ModifiersState::CONTROL | ModifiersState::ALT;
+        assert_eq!(app.held(), crate::interact::CTRL | crate::interact::ALT);
+    }
+
+    #[test]
+    fn the_menus_of_the_bar_do_what_the_keys_do() {
+        let first = site("menus", &[("a.html", A), ("b.html", B)]);
+        let mut app = window(first.clone());
+        // View, by the pointer: Zoom in.
+        let view = menu::BAR.iter().position(|m| m.title == "View").unwrap();
+        let t = app.titles()[view];
+        point(&mut app, (t.0 + t.1) / 2.0, 12.0);
+        assert_eq!(app.hover, Hit::Menu(view));
+        button(&mut app, ElementState::Pressed, MouseButton::Left);
+        assert_eq!(app.menu.as_ref().map(|m| m.bar), Some(Some(view)));
+        let p = app.panel().unwrap();
+        let i = app.menu.as_ref().unwrap().rows.iter().position(|r| *r == Some(Act::ZoomIn)).unwrap();
+        point(&mut app, (p.x0 + p.x1) / 2.0, (p.rows[i].0 + p.rows[i].1) / 2.0);
+        assert_eq!(seen(&mut app, p.x0 + 8.0, (p.rows[i].0 + p.rows[i].1) / 2.0), EMBER_TINT, "the entry under the pointer is in hand");
+        assert!(!button(&mut app, ElementState::Pressed, MouseButton::Left));
+        assert_eq!((app.tabs[0].zoom, app.menu.is_none()), (1.1, true));
+        // The same menu by the keys: Alt+V, then the letter of the one entry that begins so.
+        key(&mut app, "Alt+v");
+        assert_eq!(app.menu.as_ref().map(|m| m.bar), Some(Some(view)));
+        key(&mut app, "a");
+        assert_eq!((app.tabs[0].zoom, app.menu.is_none()), (1.0, true), "Actual size");
+        // Alt alone opens the first menu; its last entry closes the window.
+        app.key_event(&Key::Named(NamedKey::Alt), None, true, false);
+        app.key_event(&Key::Named(NamedKey::Alt), None, false, false);
+        assert_eq!(app.menu.as_ref().map(|m| m.bar), Some(Some(0)));
+        key(&mut app, "ArrowUp");
+        assert!(key(&mut app, "Enter"), "Quit");
+        // Every entry that the window answers by itself.
+        assert!(!app.run(Act::Find));
+        assert_eq!(app.tabs[0].find.as_deref(), Some(""));
+        app.tabs[0].find = None;
+        assert!(!app.run(Act::NewTab));
+        arrive(&mut app);
+        assert!(!app.run(Act::About));
+        arrive(&mut app);
+        assert_eq!((app.tabs.len(), title(&app)), (3, "About Swish"));
+        assert!(!app.run(Act::CloseTab));
+        assert!(!app.run(Act::CloseTab));
+        assert_eq!((app.tabs.len(), app.active), (1, 0));
+        app.address = "typed".into();
+        app.editing = true;
+        assert!(!app.run(Act::SelectAll));
+        assert!(app.selected);
+        assert!(!app.run(Act::Find), "looking for something ends the typing of an address");
+        assert_eq!((app.editing, app.address.as_str()), (false, first.as_str()));
+        app.tabs[0].find = None;
+    }
+
+    #[test]
+    fn pages_are_marked_and_read() {
+        let article = format!("<!DOCTYPE html><title>Piece</title><body style='margin:0'><nav>Somewhere else</nav><article><p>{P}</p><p>{P}</p><p>{P}</p></article>");
+        let first = site("read", &[("article.html", &article), ("b.html", B)]);
+        let mut app = window(first.clone());
+        // Ctrl+D marks the page as one to come back to; the ribbon in the field shows it, and a press there takes the mark off.
+        assert!(!app.state().marked);
+        key(&mut app, "Ctrl+d");
+        assert!(app.tabs[0].marked && app.state().marked && crate::places::marked(&first));
+        assert_eq!(seen(&mut app, 886.0 - 22.0, 86.0), EMBER);
+        point(&mut app, 870.0, 86.0);
+        assert_eq!(app.hover, Hit::Mark);
+        click(&mut app, MouseButton::Left);
+        assert!(!app.tabs[0].marked && !crate::places::marked(&first));
+        assert_ne!(seen(&mut app, 886.0 - 22.0, 86.0), EMBER);
+        key(&mut app, "Ctrl+d");
+        // A marked page is known for one when it is come back to.
+        app.load(first.join("b.html").unwrap(), true);
+        arrive(&mut app);
+        assert!(!app.tabs[0].marked);
+        app.go(-1);
+        arrive(&mut app);
+        assert!(app.tabs[0].marked);
+        // F9 shows the article by itself, under the same address, and again shows the whole page.
+        let text = |a: &App| a.tabs[0].frame.as_ref().map(|f| f.title.clone());
+        key(&mut app, "F9");
+        until(&mut app, "the article by itself", |a| a.tabs[0].reader && a.tabs[0].loading.is_none());
+        assert!(app.state().reader);
+        assert_eq!((app.address.as_str(), app.tabs[0].history.len()), (first.as_str(), 2));
+        until(&mut app, "the article to be painted", |a| text(a).as_deref() == Some("Piece"));
+        seen(&mut app, 0.0, 0.0);
+        key(&mut app, "F9");
+        arrive(&mut app);
+        assert!(!app.tabs[0].reader && !app.state().reader);
+        // A page with no article says so.
+        app.go(1);
+        arrive(&mut app);
+        key(&mut app, "F9");
+        until(&mut app, "word that there is no article", |a| a.status.is_some());
+        assert_eq!(app.status.as_deref(), Some("There is no article on this page to show by itself"));
+        assert!(!app.tabs[0].reader);
+        // The start page is not a place to mark.
+        key(&mut app, "Ctrl+t");
+        arrive(&mut app);
+        key(&mut app, "Escape");
+        key(&mut app, "Ctrl+d");
+        assert!(!app.tabs[1].marked);
+    }
+
+    #[test]
+    fn a_file_is_chosen_to_be_opened() {
+        let first = site("open", &[("a.html", A), ("b.html", B)]);
+        let mut app = window(data("<title>One</title>one"));
+        // The chooser answers off the window's thread: nothing chosen changes nothing.
+        app.choosing = true;
+        app.files.0.send(Some(None)).unwrap();
+        app.files_chosen();
+        assert!(!app.choosing && app.tabs[0].loading.is_none());
+        // A file chosen is gone to.
+        app.files.0.send(Some(Some(first.to_file_path().unwrap()))).unwrap();
+        app.files_chosen();
+        arrive(&mut app);
+        assert_eq!((title(&app), app.address.as_str()), ("A", first.as_str()));
+        // Where there is no chooser, the address field is where to say which file.
+        app.files.0.send(None).unwrap();
+        app.files_chosen();
+        assert!(app.editing && app.selected);
+        assert!(app.status.as_deref().is_some_and(|s| s.contains("no file chooser")));
+    }
+
+    #[test]
+    fn the_window_is_drawn_without_being_opened() {
+        let first = site("snapshot", &[("a.html", A), ("b.html", B)]);
+        let urls = [first.clone(), first.join("b.html").unwrap()];
+        let view = snapshot(&urls, (640, 400), 1.0, 1.0, Some("view"));
+        assert_eq!((view.w, view.h), (640, 400 + 108));
+        let at = |c: &Canvas, x: usize, y: usize| c.px[y * c.w + x] & 0xFF_FFFF;
+        assert_eq!(at(&view, 600, 300), 0xC8_0000, "the first page is the one on show");
+        // At twice the scale everything is twice the size; a menu of the page opens on the page.
+        let page = snapshot(&urls[1..], (640, 400), 2.0, 1.0, Some("page"));
+        assert_eq!((page.w, page.h), (640, 400 + 216));
+        assert_eq!(at(&page, 640 * 2 / 5 + 20, 216 + 120 + 20), 0xFF_FFFF);
+        let plain = snapshot(&urls, (640, 400), 1.0, 1.5, Some("no such menu"));
+        assert_eq!(at(&plain, 600, 300), 0xC8_0000);
+        assert_ne!(view.px, plain.px);
+    }
+
+    #[test]
+    fn small_things_have_their_names() {
+        use crate::css::Cursor as C;
+        assert_eq!(window_title(""), "Swish");
+        assert_eq!(window_title("A page"), "A page - Swish");
+        assert_eq!(key_name(&Key::Character("a".into())), "a");
+        assert_eq!(key_name(&Key::Named(NamedKey::Space)), " ");
+        assert_eq!(key_name(&Key::Named(NamedKey::ArrowDown)), "ArrowDown");
+        assert_eq!(key_name(&Key::Dead(None)), "Unidentified");
+        for (ours, theirs) in [
+            (C::Pointer, CursorIcon::Pointer),
+            (C::Text, CursorIcon::Text),
+            (C::Wait, CursorIcon::Wait),
+            (C::EResize, CursorIcon::EwResize),
+            (C::WResize, CursorIcon::EwResize),
+            (C::NResize, CursorIcon::NsResize),
+            (C::NeResize, CursorIcon::NeswResize),
+            (C::SeResize, CursorIcon::NwseResize),
+            (C::ColResize, CursorIcon::ColResize),
+            (C::ZoomOut, CursorIcon::ZoomOut),
+            (C::Auto, CursorIcon::Default),
+        ] {
+            assert_eq!(cursor_icon(ours), theirs);
+        }
+        // A site keeps its colour, and different sites mostly differ.
+        assert_eq!(site_color("example.org"), site_color("example.org"));
+        assert_ne!(site_color("example.org"), site_color("example.com"));
+        assert_eq!(page_view((900.0, 600.0), 2.0, 1.5), (300.0, 200.0, 3.0));
     }
 }
