@@ -709,6 +709,7 @@ pub enum ContentItem {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+#[repr(u8)]
 pub enum Prop {
     Display, Position, Float, Clear,
     Width, Height, MinWidth, MaxWidth, MinHeight, MaxHeight,
@@ -744,6 +745,8 @@ pub enum Val {
     Anim(Rc<crate::anim::Spec>),
     Inherit,
     Initial,
+    /// `revert`: what the browser's own sheet gives, as if the page's had said nothing.
+    Revert,
     Len(Len),
     /// `None` is currentcolor.
     Color(Option<Color>),
@@ -1187,6 +1190,9 @@ pub fn bg_position(v: &[&Tok]) -> Option<(Len, Len)> {
 pub fn longhands(name: &str) -> Option<Vec<Prop>> {
     use Prop::*;
     Some(match name {
+        // Every property there is, but the custom ones.
+        // SAFETY: the properties are numbered one after the other from 0, and those below `Custom` are all of them.
+        "all" => (0..Custom as u8).map(|i| unsafe { std::mem::transmute::<u8, Prop>(i) }).collect(),
         "margin" => SIDES_MARGIN.to_vec(),
         "padding" => SIDES_PADDING.to_vec(),
         "border-width" => SIDES_BW.to_vec(),
@@ -1404,7 +1410,7 @@ pub fn parse_declaration(name: &str, toks: &[Tok], out: &mut Vec<(Prop, Val)>) -
                 }
                 for p in props {
                     // "unset" is "inherit" for the properties that inherit by themselves.
-                    out.push((p, if kw == "inherit" || (kw == "unset" && inherits(p)) { Val::Inherit } else { Val::Initial }));
+                    out.push((p, if kw == "revert" { Val::Revert } else if kw == "inherit" || (kw == "unset" && inherits(p)) { Val::Inherit } else { Val::Initial }));
                 }
                 return true;
             }
@@ -1425,7 +1431,7 @@ pub fn parse_declaration(name: &str, toks: &[Tok], out: &mut Vec<(Prop, Val)>) -
 }
 
 /// Whether a property takes its parent's value when nothing sets it.
-fn inherits(p: Prop) -> bool {
+pub(crate) fn inherits(p: Prop) -> bool {
     use Prop::*;
     matches!(
         p,
@@ -2365,6 +2371,8 @@ pub struct AttrSel {
     pub name: String,
     pub op: AttrOp,
     pub value: String,
+    /// With the flag `i`: the value (kept in lower case here) is compared without regard to ASCII case.
+    pub fold: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -2412,6 +2420,8 @@ pub enum Pseudo {
     Has(Rc<Vec<(Comb, Selector)>>),
     /// (a, b, of_type, from_end)
     Nth(i32, i32, bool, bool),
+    /// `:nth-child(an+b of S)`: counted among the siblings that match one of the selectors. (a, b, from_end, S)
+    NthOf(i32, i32, bool, Rc<Vec<Selector>>),
     Lang(String),
     /// The host of the shadow tree the sheet is in; with a list, one that also matches that.
     Host(Option<Rc<Vec<Selector>>>),
@@ -2578,11 +2588,13 @@ fn parse_compound(toks: &[Tok], i: &mut usize, pseudo_el: &mut PseudoEl) -> Opti
                         _ => return None,
                     }
                 };
-                // A trailing case flag ("i" or "s") is accepted; matching stays case-sensitive.
+                // A case flag may follow: "i" compares without regard to case, "s" with.
+                let fold = op != AttrOp::Exists && matches!(v.get(vi + 1), Some(Tok::Ident(f)) if f.eq_ignore_ascii_case("i"));
+                let value = if fold { value.to_ascii_lowercase() } else { value };
                 if v.len() > vi + 2 || (v.len() == vi + 2 && !matches!(v[vi + 1], Tok::Ident(f) if f.eq_ignore_ascii_case("i") || f.eq_ignore_ascii_case("s"))) {
                     return None;
                 }
-                c.attrs.push(AttrSel { name, op, value });
+                c.attrs.push(AttrSel { name, op, value, fold });
             }
             Tok::Colon => {
                 *i += 1;
@@ -2707,8 +2719,12 @@ fn parse_compound(toks: &[Tok], i: &mut usize, pseudo_el: &mut PseudoEl) -> Opti
                             },
                             "dir" | "nth-col" | "nth-last-col" => Pseudo::Never,
                             "nth-child" | "nth-last-child" | "nth-of-type" | "nth-last-of-type" => {
-                                let (a, b) = nth(args)?;
-                                Pseudo::Nth(a, b, f.contains("of-type"), f.contains("last"))
+                                let of = args.iter().position(|t| matches!(t, Tok::Ident(w) if w.eq_ignore_ascii_case("of"))).filter(|_| !f.contains("of-type"));
+                                let (a, b) = nth(&args[..of.unwrap_or(args.len())])?;
+                                match of {
+                                    Some(at) => Pseudo::NthOf(a, b, f.contains("last"), Rc::new(parse_selector_list(&args[at + 1..])?)),
+                                    None => Pseudo::Nth(a, b, f.contains("of-type"), f.contains("last")),
+                                }
                             }
                             "lang" => match args.iter().find(|t| !matches!(t, Tok::Ws)) {
                                 Some(Tok::Ident(l)) | Some(Tok::Str(l)) => Pseudo::Lang(l.to_ascii_lowercase()),
@@ -2741,6 +2757,7 @@ fn compound_specificity(c: &Compound) -> u32 {
         match p {
             Pseudo::Not(inner) => s += compound_specificity(inner),
             Pseudo::Is(_, spec) | Pseudo::NotAny(_, spec) => s += spec,
+            Pseudo::NthOf(_, _, _, l) => s += (1 << 8) + l.iter().map(|s| s.specificity).max().unwrap_or(0),
             Pseudo::Host(Some(l)) | Pseudo::HostContext(l) => s += (1 << 8) + l.iter().map(|s| s.specificity).max().unwrap_or(0),
             Pseudo::Slotted(l) => s += l.iter().map(|s| s.specificity).max().unwrap_or(0),
             Pseudo::Part(_) => {}

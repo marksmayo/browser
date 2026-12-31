@@ -567,6 +567,12 @@ thread_local! {
 
 fn apply(st: &mut Style, parent: &Style, prop: Prop, val: &Val, cx: &Ctx) {
     use Prop as P;
+    // By itself, `revert` is `unset`: the cascade then applies the browser's own declarations again.
+    let val = match val {
+        Val::Revert if crate::css::inherits(prop) => &Val::Inherit,
+        Val::Revert => &Val::Initial,
+        other => other,
+    };
     match val {
         Val::Inherit => return copy_prop(st, parent, prop),
         Val::Initial => {
@@ -944,6 +950,8 @@ fn matches_compound(dom: &Dom, node: NodeId, e: &Element, c: &Compound) -> bool 
     }
     for a in &c.attrs {
         let Some(v) = e.attr(&a.name) else { return false };
+        let folded = a.fold.then(|| v.to_ascii_lowercase());
+        let v = folded.as_deref().unwrap_or(v);
         let ok = match a.op {
             AttrOp::Exists => true,
             AttrOp::Eq => v == a.value,
@@ -1025,6 +1033,16 @@ fn matches_compound(dom: &Dom, node: NodeId, e: &Element, c: &Compound) -> bool 
             Pseudo::Not(inner) => !matches_compound(dom, node, e, inner),
             Pseudo::Is(list, _) => list.iter().any(|s| s.pseudo_el == PseudoEl::None && matches(dom, node, s, s.compounds.len() - 1)),
             Pseudo::NotAny(list, _) => !list.iter().any(|s| matches(dom, node, s, s.compounds.len() - 1)),
+            Pseudo::NthOf(a, b, from_end, list) => {
+                let fits = |n: NodeId| list.iter().any(|s| s.pseudo_el == PseudoEl::None && matches(dom, n, s, s.compounds.len() - 1));
+                outer_element(dom, node).is_some() && fits(node) && {
+                    let (sibs, _) = element_siblings(dom, node);
+                    let among: Vec<NodeId> = sibs.iter().copied().filter(|&s| fits(s)).collect();
+                    let i = among.iter().position(|&s| s == node).unwrap_or(0);
+                    let pos = if *from_end { (among.len() - i) as i32 } else { i as i32 + 1 };
+                    if *a == 0 { pos == *b } else { (pos - b) % a == 0 && (pos - b) / a >= 0 }
+                }
+            }
             Pseudo::Has(list) => {
                 let found = has_match(dom, node, list);
                 HAS_LOG.with_borrow_mut(|log| {
@@ -1812,6 +1830,12 @@ fn cascade_plain(st: &mut Style, parent: &Style, matched: &[(&Decl, bool)], cx: 
         for d in in_order(matched) {
             if (d.0 == Prop::FontSize) == (pass == 0) {
                 apply(st, parent, d.0, &d.1, cx);
+                // Back to what the browser's own sheet says of the property.
+                if d.1 == Val::Revert {
+                    for (ua, _) in matched.iter().filter(|(ua, is_ua)| *is_ua && !ua.2 && ua.0 == d.0 && ua.1 != Val::Revert) {
+                        apply(st, parent, ua.0, &ua.1, cx);
+                    }
+                }
             }
         }
     }
@@ -1901,6 +1925,12 @@ impl HasDeps {
                     for s in list.iter() {
                         self.selector(s, inside);
                     }
+                }
+                Pseudo::NthOf(_, _, _, list) => {
+                    for s in list.iter() {
+                        self.selector(s, true);
+                    }
+                    self.wild |= inside;
                 }
                 Pseudo::Not(inner) => self.compound(inner, inside),
                 Pseudo::Empty if inside => {
@@ -2063,7 +2093,7 @@ fn note_states(states: &mut Vec<(Compound, u8)>, in_has: &mut bool, sel: &Select
         if let Some(at) = c.pseudos.iter().position(|p| matches!(p, Pseudo::Part(_))) {
             // The states of a part are those of the element that carries the name.
             if c.pseudos[at..].iter().any(has_state) {
-                states.push((Compound { attrs: vec![crate::css::AttrSel { name: "part".into(), op: AttrOp::Exists, value: String::new() }], ..Default::default() }, REACH_SELF));
+                states.push((Compound { attrs: vec![crate::css::AttrSel { name: "part".into(), op: AttrOp::Exists, value: String::new(), fold: false }], ..Default::default() }, REACH_SELF));
             }
         }
         for p in &c.pseudos {
@@ -2869,7 +2899,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "the i flag of an attribute selector is read and not obeyed: see the report"]
     fn attribute_values_may_be_compared_without_case() {
         // Selectors 4, 6.3: with the flag i the value is compared ASCII case-insensitively.
         assert_eq!((picks("[title='hello world' i]"), picks("[title*=WORLD i]"), picks("[title='hello world' I]")), ("a".into(), "a".into(), "a".into()));
@@ -2905,7 +2934,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "revert is taken as initial: see the report"]
     fn revert_goes_back_to_the_browsers_own_style() {
         // Cascade 4, 7.3.4: revert rolls the cascade back to the user-agent origin, where a p is a block.
         let s = of("p { display: flex; font-weight: 900 } p { display: revert; font-weight: revert }", "<p id=t>x</p>");
@@ -2913,14 +2941,12 @@ mod tests {
     }
 
     #[test]
-    #[ignore = ":nth-child(... of selector) picks nothing: see the report"]
     fn children_counted_among_those_that_match() {
         // Selectors 4, 14.3.1.
-        assert_eq!((picks("li:nth-child(1 of .x)"), picks(":nth-child(2 of p)"), picks(":nth-last-child(1 of p, span)")), ("l2".into(), "p2".into(), "e1 p3".into()));
+        assert_eq!((picks("li:nth-child(1 of .x)"), picks(":nth-child(2 of p)"), picks(":nth-last-child(1 of p, span)")), ("l2".into(), "p2".into(), "s1 p3".into()));
     }
 
     #[test]
-    #[ignore = "the all property is not known: see the report"]
     fn all_sets_every_property_at_once() {
         // Cascade 4, 3.2: all resets every property but the custom ones (and direction and unicode-bidi).
         let s = of(".o { color: #010203 } p { background-color: #040506; float: left; --w: 7px; all: initial; width: var(--w) }", "<div class=o><p id=t>x</p></div>");

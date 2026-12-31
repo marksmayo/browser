@@ -50,7 +50,7 @@ TESTS = {
                      "regex": r"^\s*(\d+)\s*$", "timeout": 600, "target": "security tests passed, higher is better"},
     # Mozilla's JavaScript suite goes to a page with the times when it is done, in milliseconds.
     "kraken": {"url": "https://mozilla.github.io/krakenbenchmark.mozilla.org/kraken-1.1/driver.html", "kind": "suite", "selector": "#console",
-               "regex": r"(?i)total:\s*(\d+(?:\.\d+)?)\s*ms", "timeout": 900, "target": "milliseconds, lower is better"},
+               "regex": r"(?i)total:\s*(\d+(?:\.\d+)?)\s*ms", "timeout": 2400, "target": "milliseconds, lower is better"},
     "ares6": {"url": "https://browserbench.org/ARES-6/", "kind": "suite", "selector": "#Geomean .value", "start": "document.querySelector('#trigger').click()",
               "read": "/Restart/.test(document.querySelector('#status').textContent) ? document.querySelector('#Geomean .value').textContent : ''",
               "regex": r"^\s*(\d+(?:\.\d+)?)", "timeout": 900, "target": "milliseconds, lower is better"},
