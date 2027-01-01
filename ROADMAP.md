@@ -25,11 +25,11 @@ Chrome in every page.
 |---|---:|---:|---:|---:|---:|---:|
 | 1. Targets | 2 | 2 | 0 | 0 | 0 | 1 |
 | 2. Extensions | 11 | 1 | 5 | 5 | 0 | 18 |
-| 3. Engine | 68 | 11 | 30 | 15 | 12 | 169 |
+| 3. Engine | 68 | 10 | 31 | 15 | 12 | 169 |
 | 4. Browser features | 25 | 6 | 9 | 6 | 4 | 59 |
 | 5. Benchmarks | 6 | 3 | 3 | 0 | 0 | 4.5 |
 | 6. Housekeeping | 4 | 1 | 3 | 0 | 0 | 3.5 |
-| **All** | **116** | **24** | **50** | **26** | **16** | **255** |
+| **All** | **116** | **23** | **51** | **26** | **16** | **255** |
 
 **Sizes** are working time for one coding agent, with its tests, builds and fixes:
 
@@ -124,6 +124,9 @@ Done:
   system's chooser (`src/shell/chooser.rs`) or are dropped on the page, which learns what is in them but not
   where they are (`src/files.rs`). A bubble at the first invalid field says what is wrong (`src/validity.rs`),
   and the caret blinks without the page being drawn again (`src/caret.rs`).
+- `alert`, `confirm` and `prompt` (`src/dialogs.rs`, `src/shell/dialogs.rs`): the script waits, the window and its
+  other tabs do not; a tab that is not on show asks when it is looked at. Not from frames of another origin or
+  in a sandbox without `allow-modals`, and a page that keeps asking can be told to stop.
 
 | # | Task | Size |
 |---|---|:---:|
@@ -142,7 +145,7 @@ Done:
 | 3.12 | `Intl` in the engine, and for locales other than English | L |
 | 3.13 | WebAssembly: an interpreter of our own behind a `WebAssembly` object | L |
 | 3.14 | WebAssembly compiled, once 3.8 is there | L |
-| 3.15 | Dialogs for `alert`, `confirm` and `prompt` | S |
+| 3.15 | `beforeunload` with its "leave this page?", and `pagehide` and `unload`, none of which a page hears yet: the window has to ask the page before it closes a tab, goes elsewhere or quits, and not wait for one that does not answer. Dialogs of a frame that is of the page's origin but stands inside one of another | M |
 | 3.16 | Frames of the page's own origin: scrolling and typing inside them | M |
 | 3.17 | Frames of other origins: the rest of `sandbox`, `allow` and permission policies, storage kept apart by the outermost site, `window.frames[n]` and `length`, history, the menu of the other button, a see-through background | L |
 | 3.18 | `contenteditable` | L |

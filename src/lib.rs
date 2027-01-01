@@ -16,6 +16,7 @@ pub mod csp;
 pub mod css;
 pub mod cssx;
 pub mod devtools;
+pub mod dialogs;
 pub mod downloads;
 pub mod smil;
 pub mod svg;

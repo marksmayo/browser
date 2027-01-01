@@ -140,6 +140,8 @@ pub enum Note {
     Dropped(Vec<std::path::PathBuf>),
     /// For the page around this one, which is in a frame of it (see `apart`).
     Up(crate::apart::Up),
+    /// A script of the page waits for what the user says to this.
+    Dialog(Box<crate::dialogs::Ask>),
 }
 
 /// The page as painted for one view of it.
@@ -338,6 +340,8 @@ impl<W: Fn()> Host<W> {
     fn load(&mut self, id: u64, url: Url, push: bool, start_page: Option<&'static str>, live: bool) {
         let (_, vw, vh) = self.view;
         self.typed(true);
+        crate::dialogs::load(id);
+        crate::dialogs::new_page(live);
         let resume = self.trail.take(id);
         crate::trail::arriving(resume.as_ref());
         crate::devtools::new_page(&url);
@@ -462,10 +466,16 @@ impl<W: Fn()> Host<W> {
     }
 }
 
-fn run(cmds: Receiver<Cmd>, notes: Sender<Note>, wake: impl Fn(), own: Sender<Cmd>) {
+fn run(cmds: Receiver<Cmd>, notes: Sender<Note>, wake: impl Fn() + 'static, own: Sender<Cmd>) {
     let waker = own.clone();
     crate::apart::set_waker(move || drop(waker.send(Cmd::Wake)));
-    let mut host = Host { notes, wake, net: Net::default(), fonts: Fonts::new(), page: None, view: (0.0, 1024.0, 768.0), visible: true, stale: false, post: None, offer: None, own, trail: Default::default() };
+    let wake = std::rc::Rc::new(wake);
+    let (to, ring) = (notes.clone(), wake.clone());
+    crate::dialogs::reach(move |ask| {
+        let _ = to.send(Note::Dialog(Box::new(ask)));
+        ring();
+    });
+    let mut host = Host { notes, wake: move || wake(), net: Net::default(), fonts: Fonts::new(), page: None, view: (0.0, 1024.0, 768.0), visible: true, stale: false, post: None, offer: None, own, trail: Default::default() };
     // In a window text shows before its fonts have come.
     host.fonts.patient = false;
     // How long until the page's next timer is due.
@@ -586,6 +596,7 @@ fn run(cmds: Receiver<Cmd>, notes: Sender<Note>, wake: impl Fn(), own: Sender<Cm
                 }
                 Cmd::Hover(x, y) => hover = Some((x, y)),
                 Cmd::Reader { id } => {
+                    crate::dialogs::load(id);
                     let made = host.page.as_ref().and_then(|p| crate::reader::page(&p.dom, &p.base, &p.title).map(|html| (html, p.url.clone())));
                     match made {
                         Some((html, url)) => {
