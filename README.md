@@ -65,8 +65,8 @@ repository. It runs on Windows, macOS and Linux as a single small executable.
 | Place | Browser | Score | 🥇 Gold | 🥈 Silver | 🥉 Bronze | No medal | Events |
 |---:|---|---:|---:|---:|---:|---:|---:|
 | 1 | <img src="docs/logos/safari.png" width="20" alt=""> Safari | **79%** | 42 | 2 | 0 | 9 | 53 |
-| 2 | <img src="docs/logos/opera.png" width="20" alt=""> Opera | **61%** | 46 | 8 | 4 | 18 | 76 |
-| 3 | <img src="docs/logos/chrome.png" width="20" alt=""> Chrome | **52%** | 48 | 28 | 12 | 4 | 92 |
+| 2 | <img src="docs/logos/opera.png" width="20" alt=""> Opera | **61%** | 46 | 7 | 5 | 18 | 76 |
+| 3 | <img src="docs/logos/chrome.png" width="20" alt=""> Chrome | **52%** | 48 | 29 | 11 | 4 | 92 |
 | 4 | <img src="docs/logos/edge.png" width="20" alt=""> Edge | **48%** | 44 | 5 | 9 | 34 | 92 |
 | 5 | <img src="docs/logos/firefox.png" width="20" alt=""> Firefox | **45%** | 41 | 16 | 20 | 15 | 92 |
 | 6 | <img src="docs/logos/ours.png" width="20" alt=""> Swish | **38%** | 35 | 28 | 2 | 27 | 92 |
@@ -78,10 +78,10 @@ The score is the share of golds in the events a browser could win, and places th
 | Speed | 0 / 0 / 0 | 0 / 1 / 0 | 0 / 7 / 8 | 0 / 0 / 1 | 0 / 7 / 6 | 15 / 0 / 0 |
 | Memory | 0 / 0 / 0 | 0 / 0 / 0 | 0 / 13 / 1 | 0 / 0 / 0 | 0 / 1 / 13 | 14 / 0 / 0 |
 | Footprint | 0 / 0 / 0 | 0 / 0 / 2 | 0 / 2 / 0 | 0 / 0 / 1 | 0 / 2 / 1 | 4 / 0 / 0 |
-| Popular sites | 2 / 0 / 0 | 0 / 1 / 0 | 0 / 0 / 1 | 0 / 0 / 0 | 1 / 2 / 0 | 0 / 0 / 2 |
+| Popular sites | 2 / 0 / 0 | 0 / 0 / 1 | 0 / 1 / 0 | 0 / 0 / 0 | 1 / 2 / 0 | 0 / 0 / 2 |
 | Conformance | 4 / 1 / 0 | 10 / 5 / 2 | 11 / 5 / 2 | 7 / 4 / 7 | 6 / 1 / 0 | 2 / 1 / 0 |
 | Features | 36 / 1 / 0 | 36 / 1 / 0 | 37 / 1 / 0 | 37 / 1 / 0 | 34 / 3 / 0 | 0 / 27 / 0 |
-| **All events** | **42 / 2 / 0** | **46 / 8 / 4** | **48 / 28 / 12** | **44 / 5 / 9** | **41 / 16 / 20** | **35 / 28 / 2** |
+| **All events** | **42 / 2 / 0** | **46 / 7 / 5** | **48 / 29 / 11** | **44 / 5 / 9** | **41 / 16 / 20** | **35 / 28 / 2** |
 
 ### Measured events
 
@@ -126,9 +126,9 @@ Ranked on results from the CI run (Linux, Windows, macOS; averaged where an even
 | CPU time to show the 55,000-node document | 🥇 99 ms | 🥈 1493 ms | 🥉 1542 ms | 2175 ms | 41898 ms† | 2033 ms† |
 | Disk written by a first run (new profile) | 🥇 0.0 MB | 🥈 2.9 MB | 14.0 MB | 🥉 5.6 MB | 0.0 MB† | 7.4 MB† |
 | **Popular sites** | | | | | | |
-| Sites loaded without an error (of the 100 most popular) | 🥉 78 | 68 | 🥈 82 | 68 | 🥇 91 | 69 |
-| Most sites in a row without an error | 🥉 16 | 8 | 🥈 30 | 8 | 🥇 91 | 12 |
-| Median time to load a site (60 that all of them loaded) | 1.7 s | 🥉 1.1 s | 🥇 1.0 s | 1.2 s | 0.0 s† | 🥈 1.1 s |
+| Sites loaded without an error (of the 100 most popular) | 🥉 79 | 71 | 🥈 87 | 70 | 🥇 91 | 71 |
+| Most sites in a row without an error | 🥉 20 | 13 | 🥈 36 | 13 | 🥇 91 | 16 |
+| Median time to load a site (62 that all of them loaded) | 1.7 s | 🥈 1.4 s | 🥇 1.3 s | 1.6 s | 0.0 s† | 🥉 1.5 s |
 | **Conformance** | | | | | | |
 | Acid3 score (out of 100) | 🥇 99 | 🥈 96 | 🥈 96 | 🥈 96 | 🥈 96 | 🥈 96 |
 | HTML5test score (out of 555) | 6th · 428 | 🥇 521 | 5th · 513 | 🥇 521 | 4th · 520 | 🥇 521 |
@@ -157,9 +157,9 @@ Ranked on results from the CI run (Linux, Windows, macOS; averaged where an even
 
 Each browser visits the sites of `bench/sites.txt` one after another in one session. A site has loaded without error if its server answered with a page rather than an error and something shows on it. These are live sites reached from a data centre, some of which turn robots away, so results move a little from run to run.
 
-<details><summary>Sites that failed in Swish (22)</summary>
+<details><summary>Sites that failed in Swish (21)</summary>
 
-microsoft.com (turned away), adobe.com (HTTP 403), epicgames.com (HTTP 403), reddit.com (HTTP 403), msn.com (crashed), webex.com (HTTP 403), paypal.com (HTTP 403), ebay.com (HTTP 403), medium.com (HTTP 403), sciencedirect.com (HTTP 403), oracle.com (HTTP 403), godaddy.com (HTTP 403), forbes.com (HTTP 403), cisco.com (HTTP 403), sourceforge.net (HTTP 403), researchgate.net (HTTP 403), namecheap.com (HTTP 403), canva.com (HTTP 403), ozon.ru (HTTP 403), reuters.com (HTTP 401), springer.com (HTTP 503), wsj.com (HTTP 401)
+linkedin.com (HTTP 429), adobe.com (HTTP 403), epicgames.com (HTTP 403), reddit.com (HTTP 403), msn.com (crashed), webex.com (HTTP 403), ebay.com (HTTP 403), medium.com (HTTP 403), sciencedirect.com (HTTP 403), oracle.com (HTTP 403), godaddy.com (HTTP 403), forbes.com (HTTP 403), cisco.com (HTTP 403), sourceforge.net (HTTP 403), researchgate.net (HTTP 403), namecheap.com (HTTP 403), canva.com (HTTP 403), ozon.ru (HTTP 403), reuters.com (HTTP 401), springer.com (HTTP 503), wsj.com (HTTP 401)
 
 </details>
 
@@ -170,7 +170,7 @@ microsoft.com (turned away), adobe.com (HTTP 403), epicgames.com (HTTP 403), red
 | Speed, memory and footprint (macOS) | 0.1.0 (cc917b6) | 159.0.8154.59 | 162.0 | 159.0.4402.55 | 27.2 | 142.0.6098.32 | 2027-01-01 |
 | Speed, memory and footprint (Linux) | 0.1.0 (3e86c80) | 159.0.8154.58 | 162.0 | 159.0.4402.55 | not recorded | 143.0.6115.8 | 2027-01-01 |
 | Speed, memory and footprint (Windows) | 0.1.0 (3e86c80) | 159.0.8154.59 | 162.0 | 159.0.4402.55 | not recorded | 142.0.6098.63 | 2027-01-01 |
-| Popular sites | 0.1.0 (39e0947) | 159.0.8154.58 | 162.0 | 159.0.4402.55 | 27.2 | 143.0.0.0 | 2027-01-01 |
+| Popular sites | 0.1.0 (b6dd2b2) | 159.0.8154.112 | 162.0.1 | 159.0.4402.72 | 27.2 | 143.0.0.0 | 2027-01-01 |
 | Acid1 | 0.1.0 (3e86c80) | 159.0.8154.112 | 162.0.1 | 159.0.4402.72 | 27.2 | 143.0.0.0 | 2027-01-01 |
 | Acid2 | 0.1.0 (3e86c80) | 159.0.8154.112 | 162.0.1 | 159.0.4402.72 | 27.2 | 143.0.0.0 | 2027-01-01 |
 | Acid3 | 0.1.0 (3e86c80) | 159.0.8154.112 | 162.0.1 | 159.0.4402.72 | 27.2 | 143.0.0.0 | 2027-01-01 |
@@ -711,31 +711,31 @@ Over the systems (Linux, Windows, macOS). Safari's engine is part of macOS, so i
 | Place | Browser | Sites |
 |---:|---|---:|
 | 1 | <img src="docs/logos/safari.png" width="20" alt=""> Safari | 91 |
-| 2 | <img src="docs/logos/firefox.png" width="20" alt=""> Firefox | 82 |
-| **3** | <img src="docs/logos/ours.png" width="20" alt=""> **Swish** | **78** |
-| 4 | <img src="docs/logos/opera.png" width="20" alt=""> Opera | 69 |
-| 5 | <img src="docs/logos/chrome.png" width="20" alt=""> Chrome | 68 |
-| 5 | <img src="docs/logos/edge.png" width="20" alt=""> Edge | 68 |
+| 2 | <img src="docs/logos/firefox.png" width="20" alt=""> Firefox | 87 |
+| **3** | <img src="docs/logos/ours.png" width="20" alt=""> **Swish** | **79** |
+| 4 | <img src="docs/logos/chrome.png" width="20" alt=""> Chrome | 71 |
+| 4 | <img src="docs/logos/opera.png" width="20" alt=""> Opera | 71 |
+| 6 | <img src="docs/logos/edge.png" width="20" alt=""> Edge | 70 |
 
 **Most sites in a row without an error**
 
 | Place | Browser | Sites in a row |
 |---:|---|---:|
 | 1 | <img src="docs/logos/safari.png" width="20" alt=""> Safari | 91 |
-| 2 | <img src="docs/logos/firefox.png" width="20" alt=""> Firefox | 30 |
-| **3** | <img src="docs/logos/ours.png" width="20" alt=""> **Swish** | **16** |
-| 4 | <img src="docs/logos/opera.png" width="20" alt=""> Opera | 12 |
-| 5 | <img src="docs/logos/chrome.png" width="20" alt=""> Chrome | 8 |
-| 5 | <img src="docs/logos/edge.png" width="20" alt=""> Edge | 8 |
+| 2 | <img src="docs/logos/firefox.png" width="20" alt=""> Firefox | 36 |
+| **3** | <img src="docs/logos/ours.png" width="20" alt=""> **Swish** | **20** |
+| 4 | <img src="docs/logos/opera.png" width="20" alt=""> Opera | 16 |
+| 5 | <img src="docs/logos/chrome.png" width="20" alt=""> Chrome | 13 |
+| 5 | <img src="docs/logos/edge.png" width="20" alt=""> Edge | 13 |
 
-**Median time to load a site (60 that all of them loaded)**
+**Median time to load a site (62 that all of them loaded)**
 
 | Place | Browser | Median time |
 |---:|---|---:|
-| 1 | <img src="docs/logos/firefox.png" width="20" alt=""> Firefox | 1.0 s |
-| 2 | <img src="docs/logos/opera.png" width="20" alt=""> Opera | 1.1 s |
-| 3 | <img src="docs/logos/chrome.png" width="20" alt=""> Chrome | 1.1 s |
-| 4 | <img src="docs/logos/edge.png" width="20" alt=""> Edge | 1.2 s |
+| 1 | <img src="docs/logos/firefox.png" width="20" alt=""> Firefox | 1.3 s |
+| 2 | <img src="docs/logos/chrome.png" width="20" alt=""> Chrome | 1.4 s |
+| 3 | <img src="docs/logos/opera.png" width="20" alt=""> Opera | 1.5 s |
+| 4 | <img src="docs/logos/edge.png" width="20" alt=""> Edge | 1.6 s |
 | **5** | <img src="docs/logos/ours.png" width="20" alt=""> **Swish** | **1.7 s** |
 | – | <img src="docs/logos/safari.png" width="20" alt=""> Safari | 0.0 s† |
 
