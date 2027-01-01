@@ -1163,6 +1163,7 @@ pub fn only_paint(a: &Style, b: &Style) -> bool {
     (c.outline, c.radius, c.visibility, c.pointer_events, c.cursor, c.z_index) = (b.outline, b.radius, b.visibility, b.pointer_events, b.cursor, b.z_index);
     c.text_decoration = b.text_decoration;
     c.text_shadow = b.text_shadow.clone();
+    (c.user_select, c.selection) = (b.user_select, b.selection.clone());
     c == *b
 }
 

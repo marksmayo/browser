@@ -17,6 +17,11 @@ pub fn changed() {
     CHANGES.fetch_add(1, Ordering::Relaxed);
 }
 
+/// The count itself, for those who keep what they made of a document.
+pub fn changes() -> u64 {
+    CHANGES.load(Ordering::Relaxed)
+}
+
 /// What elements with a name of their own are found by: whether also by the `name` of those that
 /// the window names, and the name.
 type Found = HashMap<(NodeId, bool), HashMap<Box<str>, Option<NodeId>>>;
@@ -162,6 +167,8 @@ pub struct Dom {
     pub cdata: crate::map::HashSet<NodeId>,
     /// What was found by id or name since the last change, and the count of changes it was found at.
     found: RefCell<(u64, Found)>,
+    /// What is selected in the page and in its frames.
+    pub chosen: crate::select::Chosen,
     /// The parent and the place in it of the node last arrived at by `beside`: only where to look first.
     place: Cell<(NodeId, usize)>,
 }
@@ -170,7 +177,7 @@ impl Dom {
     pub const ROOT: NodeId = 0;
 
     pub fn new() -> Dom {
-        Dom { nodes: vec![Node { parent: None, children: Vec::new(), data: NodeData::Document }], quirks: false, sheets: HashMap::default(), values: HashMap::default(), custom_errors: HashMap::default(), internals: HashMap::default(), states: HashMap::default(), ui: Ui::default(), scrolls: HashMap::default(), begun: HashMap::default(), animations: HashMap::default(), scripts: HashMap::default(), shadows: Default::default(), frames: HashMap::default(), addresses: HashMap::default(), xml: HashMap::default(), cdata: Default::default(), found: Default::default(), place: Default::default(), held: Default::default() }
+        Dom { nodes: vec![Node { parent: None, children: Vec::new(), data: NodeData::Document }], quirks: false, sheets: HashMap::default(), values: HashMap::default(), custom_errors: HashMap::default(), internals: HashMap::default(), states: HashMap::default(), ui: Ui::default(), scrolls: HashMap::default(), begun: HashMap::default(), animations: HashMap::default(), scripts: HashMap::default(), shadows: Default::default(), frames: HashMap::default(), addresses: HashMap::default(), xml: HashMap::default(), cdata: Default::default(), found: Default::default(), place: Default::default(), held: Default::default(), chosen: Default::default() }
     }
     /// The first element under `root`, in tree order, whose id is `key`; with `named`, or which the
     /// window names by its `name` (HTML, 7.2.2.3: frames, forms, images, embeds and objects).

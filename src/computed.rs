@@ -398,6 +398,7 @@ fn plain(st: &Style, prop: &str) -> Option<String> {
         "pointer-events" => if st.pointer_events { "auto" } else { "none" }.to_string(),
         "visibility" => st.visibility.name().to_string(),
         "cursor" => st.cursor.name().to_string(),
+        "user-select" | "-webkit-user-select" => st.user_select.name().to_string(),
         "overflow" if st.overflow_x != st.overflow_y => format!("{} {}", st.overflow_x.name(), st.overflow_y.name()),
         "overflow" | "overflow-x" => st.overflow_x.name().to_string(),
         "overflow-y" => st.overflow_y.name().to_string(),

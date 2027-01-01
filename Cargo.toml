@@ -38,6 +38,13 @@ harness = false
 name = "parts"
 harness = false
 
+# Pictures on the clipboard. Windows takes a PNG as it is, by way of the crate that `arboard` uses there anyway.
+[target.'cfg(windows)'.dependencies]
+clipboard-win = "5"
+
+[target.'cfg(not(windows))'.dependencies]
+arboard = { version = "3", default-features = false, features = ["image-data"] }
+
 [target.'cfg(windows)'.build-dependencies]
 winresource = "0.1"
 

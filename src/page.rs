@@ -77,9 +77,11 @@ pub struct Page {
     /// When the moving pictures last drawn next change, by the page's clock.
     pub(crate) reel: Option<f64>,
     /// What is looked for in the page, and which of the places it shows at is the one in hand.
-    pub(crate) sought: Option<(String, usize)>,
-    /// The text picked out of the page: from where to where, in characters of what it shows.
-    pub(crate) picked: Option<(usize, usize)>,
+    pub(crate) sought: Option<crate::find::Sought>,
+    pub(crate) hunt: Option<crate::find::Hunt>,
+    /// What is marked in the page, and what that was worked out from.
+    #[allow(clippy::type_complexity)]
+    pub(crate) marked: Option<((crate::select::Chosen, Vec<(NodeId, *const LBox, u32)>, u64, u64), Rc<crate::select::Marks>)>,
     /// `styles` is up to date with the document; only the layout has to be redone.
     pub(crate) styled: bool,
     engine: Option<style::Engine>,
@@ -395,7 +397,8 @@ impl Page {
             repaint: true,
             reel: None,
             sought: None,
-            picked: None,
+            hunt: None,
+            marked: None,
             styled: false,
             engine: None,
             clock: Default::default(),
@@ -628,30 +631,6 @@ impl Page {
         let changed = layout || pseudo > 0;
         self.repaint |= changed;
         changed
-    }
-
-    /// Look for text in the page, or with a `step` go on to the next or the last place it shows.
-    /// Answers which place is in hand (from one) of how many, and where to scroll to see it.
-    pub fn seek(&mut self, net: &mut Net, fonts: &mut Fonts, text: &str, step: i32) -> (usize, usize, Option<f32>) {
-        self.sync(net, fonts);
-        self.repaint = true;
-        let places = self.root.as_ref().map(|r| layout::find_text(r, text, fonts)).unwrap_or_default();
-        if places.is_empty() {
-            self.sought = (!text.is_empty()).then(|| (text.to_string(), 0));
-            return (0, 0, None);
-        }
-        let (scroll, _, vh) = self.view;
-        let n = places.len() as i32;
-        let at = match &self.sought {
-            Some((old, at)) if old == text && step != 0 => (*at as i32 + step).rem_euclid(n) as usize,
-            // The place in hand stays so while more of it is typed; else the first in view or below.
-            Some((old, at)) if text.starts_with(old.as_str()) && places.get(*at).is_some_and(|p| p[0].1 >= scroll) => *at,
-            _ => places.iter().position(|p| p[0].1 >= scroll).unwrap_or(0),
-        };
-        self.sought = Some((text.to_string(), at));
-        let (y0, y1) = (places[at][0].1, places[at][0].3);
-        let seen = y0 >= scroll && y1 <= scroll + vh;
-        (at + 1, places.len(), (!seen).then(|| (y0 - vh / 3.0).max(0.0)))
     }
 
     /// Move the animations on. Answers how soon the next frame is due, if anything moves.
@@ -1083,28 +1062,15 @@ impl Page {
         canvas.fill_rect(0.0, top, w, h, Color::WHITE);
         canvas.fill_rect(0.0, top, w, h, self.canvas_bg);
         let now = self.now();
+        let marks = self.marks();
         self.reel = self.images.values().chain(self.bg_images.values().flatten()).filter_map(|i| i.changes(now)).reduce(f64::min);
         if let Some(root) = &self.root {
             let bg = &self.bg_images;
             let lookup = |u: &str| bg.get(u).cloned().flatten();
             let dom = &self.dom;
             let is_body = |n: NodeId| dom.element(n).is_some_and(|e| e.tag == "body" && e.ns.is_none());
-            let mut p = Painter { canvas, fonts, images: &lookup, is_body: &is_body, frames: &self.frames, ox: 0.0, oy: top - scroll_y, scroll: scroll_y, now, in_fixed: false, clipping: false, shadowed: None, canvas_from: None, fading: false, grouping: false, stencil: false };
+            let mut p = Painter { canvas, fonts, images: &lookup, is_body: &is_body, frames: &self.frames, ox: 0.0, oy: top - scroll_y, scroll: scroll_y, now, in_fixed: false, clipping: false, shadowed: None, canvas_from: None, fading: false, grouping: false, stencil: false, marks: &marks };
             p.paint(root);
-        }
-        if let (Some((a, b)), Some(root)) = (self.picked, &self.root) {
-            for r in layout::picked_rects(root, a, b, fonts) {
-                canvas.fill_rect(r.0, r.1 + top - scroll_y, r.2, r.3 + top - scroll_y, Color { r: 0, g: 110, b: 230, a: 80 });
-            }
-        }
-        // What is looked for is marked wherever it shows, the place in hand more strongly.
-        if let (Some((text, at)), Some(root)) = (&self.sought, &self.root) {
-            for (i, place) in layout::find_text(root, text, fonts).iter().enumerate() {
-                let colour = if i == *at { Color { r: 255, g: 140, b: 0, a: 150 } } else { Color { r: 255, g: 225, b: 0, a: 110 } };
-                for r in place {
-                    canvas.fill_rect(r.0, r.1 + top - scroll_y, r.2, r.3 + top - scroll_y, colour);
-                }
-            }
         }
         self.paint_popup(canvas, fonts, top - scroll_y);
         canvas.restore_clip(old);
