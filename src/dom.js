@@ -4092,8 +4092,8 @@
     } catch (e) { console.error('[extension ' + name + ']'); report(e); }
   };
   g.__contentEnd = function () { for (const f of waiting.splice(0)) f(); };
-  // One that has run does not run again, and nor do its copies.
-  const begun = (id) => { const el = wrap(id); if (!el._ran) def(el, '_ran', true); return el; };
+  // One that has run does not run again, and nor do its copies. (A worker's module is in no element.)
+  const begun = (id) => { const el = wrap(id); if (el && !el._ran) def(el, '_ran', true); return el; };
   g.__setCurrentScript = function (id) { currentScript = id === null ? null : begun(id); };
   g.__scriptDone = function (id, ok) { dispatch(wrap(id), new Event(ok ? 'load' : 'error')); };
   g.__runModule = function (id, code, url) { runModule(begun(id), code, url); };
