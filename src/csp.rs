@@ -908,8 +908,9 @@ mod tests {
         let page = |policy: &str| {
             format!(
                 "<!DOCTYPE html>\n<meta http-equiv=\"Content-Security-Policy\" content=\"{policy}\">\n<body>\n\
-                 <iframe src=\"data:text/html,<script>parent.document.body.setAttribute('frame', 'ran')</script>\"></iframe>\n\
-                 <object data=\"data:text/html,<script>parent.document.body.setAttribute('object', 'ran')</script>\"></object>"
+                 <script nonce=abc>addEventListener('message', (e) => document.body.setAttribute(e.data, 'ran'))</script>\n\
+                 <iframe src=\"data:text/html,<script>parent.postMessage('frame', '*')</script>\"></iframe>\n\
+                 <object data=\"data:text/html,<script>parent.postMessage('object', '*')</script>\"></object>"
             )
         };
         let got = noted(&page("script-src 'nonce-abc'"));

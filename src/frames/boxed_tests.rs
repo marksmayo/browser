@@ -374,3 +374,22 @@ fn a_sandbox_without_scripts_plays_nothing_by_itself() {
     let mut h = live(&url);
     comes(&mut h, "s(a)+','+s(b)", "4 true,4 false");
 }
+
+#[test]
+fn a_frame_makes_a_noise_by_leave_of_the_page_only() {
+    crate::audio::device::PRETEND.set(true);
+    let sound: String = crate::audio::decode::wav(&[0.0; 800], 1, 8000).iter().map(|b| format!("%{b:02x}")).collect();
+    let url = serve(move |_, path| match path.split('?').next().unwrap() {
+        "/play" => html("", &format!("<!DOCTYPE html><script>new Audio('data:audio/wav,{sound}').play().then(()=>'plays',e=>e.name).then(r=>parent.postMessage(location.search+' '+r,'*'))</script>")),
+        "/shut" => html("Permissions-Policy: autoplay=()\r\n", "<!DOCTYPE html><script>addEventListener('message',e=>parent.postMessage(e.data,'*'))</script><iframe allow='autoplay *' src='/play?shut'></iframe>"),
+        _ => page("", "function add(allow,src){const f=document.createElement('iframe');f.allow=allow;f.src=src;document.body.append(f)}"),
+    });
+    let far = elsewhere(&url);
+    let mut h = live(&url);
+    // Nobody has done anything here yet.
+    h.eval(&format!("add('autoplay','{far}/play?early')"));
+    comes(&mut h, "log.join()", "far ?early NotAllowedError");
+    crate::audio::acted();
+    h.eval(&format!("log=[];add('','/play?own');add(\"autoplay 'none'\",'/play?none');add('','{far}/play?far');add('autoplay','{far}/play?given');add('autoplay','{far}/shut')"));
+    comes(&mut h, "log.sort().join()", "far ?far NotAllowedError,far ?given plays,far ?shut NotAllowedError,own ?none NotAllowedError,own ?own plays");
+}
