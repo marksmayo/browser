@@ -62,16 +62,16 @@ repository. It runs on Windows, macOS and Linux as a single small executable.
 
 <p align="center"><img alt="1. Chrome, 49 gold; 2. Edge, 45 gold; 3. Opera, 43 gold; 4. Safari, 43 gold; 5. Firefox, 38 gold; 6. Swish, 35 gold" src="docs/podium.svg" width="860"></p>
 
-| Place | Browser | 🥇 Gold | 🥈 Silver | 🥉 Bronze | Total |
-|---:|---|---:|---:|---:|---:|
-| 1 | <img src="docs/logos/chrome.png" width="20" alt=""> Chrome | 49 | 36 | 3 | 88 |
-| 2 | <img src="docs/logos/edge.png" width="20" alt=""> Edge | 45 | 10 | 5 | 60 |
-| 3 | <img src="docs/logos/opera.png" width="20" alt=""> Opera | 43 | 3 | 1 | 47 |
-| 4 | <img src="docs/logos/safari.png" width="20" alt=""> Safari | 43 | 2 | 0 | 45 |
-| 5 | <img src="docs/logos/firefox.png" width="20" alt=""> Firefox | 38 | 10 | 32 | 80 |
-| 6 | <img src="docs/logos/ours.png" width="20" alt=""> Swish | 35 | 26 | 2 | 63 |
+| Place | Browser | 🥇 Gold | 🥈 Silver | 🥉 Bronze | Total | No medal |
+|---:|---|---:|---:|---:|---:|---:|
+| 1 | <img src="docs/logos/chrome.png" width="20" alt=""> Chrome | 49 | 36 | 3 | 88 | 3 |
+| 2 | <img src="docs/logos/edge.png" width="20" alt=""> Edge | 45 | 10 | 5 | 60 | 31 |
+| 3 | <img src="docs/logos/opera.png" width="20" alt=""> Opera | 43 | 3 | 1 | 47 | 44 |
+| 4 | <img src="docs/logos/safari.png" width="20" alt=""> Safari | 43 | 2 | 0 | 45 | 46 |
+| 5 | <img src="docs/logos/firefox.png" width="20" alt=""> Firefox | 38 | 10 | 32 | 80 | 11 |
+| 6 | <img src="docs/logos/ours.png" width="20" alt=""> Swish | 35 | 26 | 2 | 63 | 28 |
 
-Placings count the medals of every event on this page, ordered by golds, then silvers, then bronzes. Where they come from (🥇 / 🥈 / 🥉):
+Placings count the medals of every event on this page, ordered by golds, then silvers, then bronzes. "No medal" is how many of the 91 events a browser won nothing in, those it was not measured in among them. Where the medals come from (🥇 / 🥈 / 🥉):
 
 | Events | <img src="docs/logos/chrome.png" width="20" alt=""> Chrome | <img src="docs/logos/edge.png" width="20" alt=""> Edge | <img src="docs/logos/opera.png" width="20" alt=""> Opera | <img src="docs/logos/safari.png" width="20" alt=""> Safari | <img src="docs/logos/firefox.png" width="20" alt=""> Firefox | <img src="docs/logos/ours.png" width="20" alt=""> Swish |
 |---|:---:|:---:|:---:|:---:|:---:|:---:|
@@ -229,7 +229,7 @@ The 35 features that Swish and at least one other browser have in full are not e
 | Installs both Chrome (.crx) and Firefox (.xpi) extension packages | 🥈 | 🥈 | 🥈 | 🥈 | 🥈 | 🥈 | Chrome, Edge and Opera take Chrome packages, Firefox takes its own and Safari its own converted form; Swish unpacks both but runs only the parts listed above |
 | Bookmarks and history | 🥈 | 🥇 | 🥇 | 🥇 | 🥇 | 🥇 | Swish: folders, a bookmarks bar, a page to search, edit and move bookmarks, import and export as HTML, history by day with search and deleting, suggestions from both in the address field, closed tabs opened again; no tags, bookmarklets or sync |
 | Find in page, text selection, copy | 🥈 | 🥇 | 🥇 | 🥇 | 🥇 | 🥇 | Swish: find in page, and text selected with the mouse and copied; scripts are not told of the selection, and neither reaches into frames |
-| Downloads and printing | 🥈 | 🥇 | 🥇 | 🥇 | 🥇 | 🥇 | Swish: files that are attachments or cannot be shown are kept in the Downloads folder under a name no file there has, as are links marked download; listed at about:downloads (Ctrl+J). Up to 64 MB, without progress or pausing; no printing |
+| Downloads and printing | 🥈 | 🥇 | 🥇 | 🥇 | 🥇 | 🥇 | Swish: files that are attachments or cannot be shown are kept in the Downloads folder under a name no file there has, as are links marked download; listed at about:downloads (Ctrl+J). Up to 64 MB, without progress or pausing. PDF files are printed, with a panel for pages, copies, size, colour, sides and paper, or saved as PDF; web pages are not |
 | Developer tools | 🥈 | 🥇 | 🥇 | 🥇 | 🥇 | 🥇 | Swish: a docked panel (F12) with a console that evaluates in the page, completes and opens objects; the DOM tree and the matched rules, both changed in place; forced :hover, :active and :focus; grid and flex overlays; requests with headers, what was sent and came back, a waterfall and copy as cURL; sources with colours and search; cookies and storage that can be edited; the page in a window of another size; and lanes of what its thread was busy with. No debugger with breakpoints, no profile by function, and nothing of WebSockets |
 | Accessibility tree and screen-reader support |  | 🥇 | 🥇 | 🥇 | 🥇 | 🥇 |  |
 | Process sandboxing and site isolation |  | 🥇 | 🥇 | 🥇 | 🥇 | 🥇 |  |
@@ -245,7 +245,7 @@ The 35 features that Swish and at least one other browser have in full are not e
 | WebRTC | 🥈 | 🥇 | 🥇 | 🥇 | 🥇 | 🥇 | Swish: data channels, tried against Chrome: text and binary, ordered or not, over IPv4 with STUN; no camera, microphone or calls, no TURN relays |
 | WebGPU |  | 🥇 | 🥈 | 🥇 | 🥇 | 🥇 | Firefox: shipped on some platforms only |
 | Web Audio |  | 🥇 | 🥇 | 🥇 | 🥇 | 🥇 |  |
-| Built-in PDF viewer | 🥈 | 🥇 | 🥇 | 🥇 | 🥇 | 🥇 | Swish: pages, zoom, links, the outline, passwords, finding and copying text, in tabs and in frames; forms cannot be filled in, and there is no printing |
+| Built-in PDF viewer | 🥈 | 🥇 | 🥇 | 🥇 | 🥇 | 🥇 | Swish: pages, zoom, links, the outline, passwords, finding and copying text, in tabs and in frames; forms are filled in, saved with the file and printed; scripts in a file are never run, so fields that are worked out by them stay as they are, and no form is sent |
 | **Networking** | | | | | | | |
 | HTTP/2 and HTTP/3 |  | 🥇 | 🥇 | 🥇 | 🥇 | 🥇 |  |
 | Device APIs (WebUSB, Web Serial, Web Bluetooth) |  | 🥇 |  | 🥇 |  | 🥇 | Firefox and Safari do not implement these |

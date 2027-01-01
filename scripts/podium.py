@@ -428,6 +428,7 @@ def main():
     features = load(ROOT / "features" / "features.json")["events"]
     # Medals by kind of event; the placings count them all.
     kinds = {}
+    held = 0
 
     def award(kind, b, place):
         kinds.setdefault(kind, {b: [0, 0, 0] for b in BROWSERS})[b][place] += 1
@@ -439,6 +440,7 @@ def main():
         # A time from another kind of machine is shown, but not ranked against the rest.
         apart = e.get("apart", ())
         places = rank({b: v for b, v in e["values"].items() if b not in apart}, e["higher"])
+        held += 1
         cells = []
         for b in BROWSERS:
             p = places.get(b)
@@ -476,6 +478,7 @@ def main():
             said += [f"partly so in {', '.join(partly[:-1])} and {partly[-1]}" if len(partly) > 1 else f"partly so in {partly[0]}"] if partly else []
             alone.append(f"- **{f['event']}**" + (f" ({'; '.join(said)})" if said else ""))
             continue
+        held += not tick
         for b in BROWSERS if not tick else []:
             if f[b] == "gold":
                 award("Features", b, 0)
@@ -495,6 +498,7 @@ def main():
         ticked += tick
         if tick:
             continue
+        held += 1
         for b in BROWSERS:
             if ok[b]:
                 award("Rendering tests", b, 0)
@@ -512,15 +516,16 @@ def main():
     out += [
         f'<p align="center"><img alt="{told}" src="docs/podium.svg" width="860"></p>',
         "",
-        f"| Place | Browser | {GOLD} Gold | {SILVER} Silver | {BRONZE} Bronze | Total |",
-        "|---:|---|---:|---:|---:|---:|",
+        f"| Place | Browser | {GOLD} Gold | {SILVER} Silver | {BRONZE} Bronze | Total | No medal |",
+        "|---:|---|---:|---:|---:|---:|---:|",
     ]
     for i, b in enumerate(standing):
         g, s, z = tally[b]
-        out.append(f"| {i + 1} | {LOGO[b]} | {g} | {s} | {z} | {g + s + z} |")
+        out.append(f"| {i + 1} | {LOGO[b]} | {g} | {s} | {z} | {g + s + z} | {held - g - s - z} |")
     out += [
         "",
-        "Placings count the medals of every event on this page, ordered by golds, then silvers, then bronzes. Where they come from "
+        f"Placings count the medals of every event on this page, ordered by golds, then silvers, then bronzes. \"No medal\" is how many of the {held} events "
+        "a browser won nothing in, those it was not measured in among them. Where the medals come from "
         f"({GOLD} / {SILVER} / {BRONZE}):",
         "",
         "| Events | " + " | ".join(LOGO[b] for b in standing) + " |",
