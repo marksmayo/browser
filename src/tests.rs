@@ -3386,3 +3386,10 @@ fn the_box_that_says_what_is_wrong_is_painted_in_its_colour() {
     // In the box, near its corner, and outside of it.
     assert_eq!((c.px[22 * 800 + 700] & 0xFF_FFFF, c.px[400 * 800 + 400] & 0xFF_FFFF), (0xFFDDDD, 0xFFFFFF));
 }
+
+#[test]
+fn dialogs_answer_by_themselves_where_there_is_nobody_to_ask() {
+    let script = "let odd; try { alert(Symbol()) } catch (e) { odd = e.name }
+        document.getElementById('out').textContent = [alert('a'), confirm('b'), prompt('c', 'd'), odd, alert.length + confirm.length + prompt.length].map(String).join()";
+    assert_eq!(run_script("<p id=out></p>", script), "undefined,false,null,TypeError,0");
+}

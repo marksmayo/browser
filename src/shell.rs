@@ -65,6 +65,7 @@ mod blink;
 mod chooser;
 pub(crate) use chooser::{choose_file, choose_folder};
 mod dev;
+mod dialogs;
 mod findbar;
 mod omnibox;
 mod session;
@@ -193,6 +194,8 @@ struct Tab {
     would_listen: Option<Url>,
     /// The microphone is on for the page.
     listening: bool,
+    /// What the page asks the user, and waits to hear.
+    dialog: Option<Box<dialogs::Dialog>>,
     /// What is kept of each place of `history` besides its address.
     trail: session::Trail,
 }
@@ -205,7 +208,7 @@ impl Tab {
 
     fn on(remote: Remote) -> Tab {
         Tab { remote, loading: None, load_id: 0, frame: None, title: String::new(), url: None, height: 0.0, link: None, scroll: 0.0, sent: (0.0, 0.0, 0.0, 0.0),
-            zoom: 1.0, history: Vec::new(), hist_pos: 0, find: None, sought: String::new(), found: (0, 0), marked: false, reader: false, editable: Editable::default(), prints: false, dev: None, offer: None, would_listen: None, listening: false, trail: Default::default() }
+            zoom: 1.0, history: Vec::new(), hist_pos: 0, find: None, sought: String::new(), found: (0, 0), marked: false, reader: false, editable: Editable::default(), prints: false, dev: None, offer: None, would_listen: None, listening: false, dialog: None, trail: Default::default() }
     }
 }
 
@@ -444,6 +447,8 @@ impl App {
             (picked, picked, true)
         } else if let (false, Some(b)) = (on_page, tab.find.as_ref().filter(|b| b.focus)) {
             (b.line.picked(), b.line.picked(), true)
+        } else if let (false, Some(picked)) = (on_page, self.dialog_typing()) {
+            (picked, picked, true)
         } else {
             (tab.editable.field && tab.editable.picked, tab.editable.picked, tab.editable.field)
         };
@@ -707,6 +712,7 @@ impl App {
             self.address_edit(what);
         } else if self.finding() {
             self.find_edit(what);
+        } else if self.dialog_edit(what) {
         } else {
             self.tabs[self.active].remote.send(Cmd::Edit(what));
         }
@@ -825,6 +831,8 @@ impl App {
         let live = self.live;
         let tab = &mut self.tabs[i];
         tab.load_id += 1;
+        // A page that waits for an answer is not to be waited for.
+        tab.dialog = None;
         if !push {
             tab.come_back(tab.load_id);
         }
@@ -938,6 +946,7 @@ impl App {
             }
             Note::App(offer) => self.tabs[i].offer = Some(Rc::from(offer)),
             Note::AskApp => self.page_asks(i),
+            Note::Dialog(ask) => self.page_says(i, *ask),
             Note::AskMicrophone(url) => {
                 self.tabs[i].would_listen = Some(url);
                 self.redraw();
@@ -1401,6 +1410,8 @@ impl App {
                 let lw = self.fonts.measure(self.ui_bold, 11.0 * s, &letter);
                 c.text(&mut self.fonts, self.ui_bold, 11.0 * s, x0 + 20.0 * s - lw / 2.0, cy + 4.0 * s, &letter, Color::WHITE, 0.0);
             }
+            self.dialog_mark(i, x0 + 20.0 * s, cy);
+            let c = &mut self.canvas;
             let closable = tw > 70.0 * s && (self.tabs.len() > 1 || i != 0);
             let text_end = if closable { x1 - 28.0 * s } else { x1 - 10.0 * s };
             let old = c.set_clip(x0 + 36.0 * s, bar_h, text_end, tabs_h);
@@ -1556,6 +1567,7 @@ impl App {
         self.find_draw();
         self.session_draw();
         self.dev_draw();
+        self.dialog_draw();
         self.places_draw();
         self.apps_draw();
 
@@ -1607,7 +1619,7 @@ pub(crate) fn page_view(px: (f32, f32), scale: f32, zoom: f32) -> (f32, f32, f32
 impl App {
     /// Anything but a key.
     fn event(&mut self, event: WindowEvent) -> bool {
-        if self.session_event(&event) || self.ask_event(&event) {
+        if self.session_event(&event) || self.ask_event(&event) || self.dialog_event(&event) {
             return false;
         }
         // The developer tools see what happens first, and keep what is theirs.
@@ -1808,7 +1820,7 @@ impl App {
         if pressed {
             self.steady();
         }
-        if self.ask_key(key, pressed, repeat) || self.session_key(key, pressed) || self.dev_keys(key, text, pressed) {
+        if self.ask_key(key, pressed, repeat) || self.dialog_key(key, text, pressed, repeat) || self.session_key(key, pressed) || self.dev_keys(key, text, pressed) {
             return false;
         }
         if let Some(quit) = self.places_keys(key, text, pressed) {
@@ -3261,4 +3273,6 @@ mod tests {
     include!("shell/places_tests.rs");
     // Bringing windows and tabs back.
     include!("shell/session_tests.rs");
+    // What pages ask with `alert`, `confirm` and `prompt`.
+    include!("shell/dialog_tests.rs");
 }
