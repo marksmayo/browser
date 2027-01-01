@@ -128,7 +128,7 @@ struct Open {
 }
 
 /// What came of asking the user for a file: `None` if there was no way to ask.
-type Chosen = Option<Option<std::path::PathBuf>>;
+pub(crate) type Chosen = Option<Option<std::path::PathBuf>>;
 
 /// A page on its way: the tab's page thread is fetching and building it.
 struct Loading {
@@ -693,7 +693,7 @@ impl App {
         self.choosing = true;
         let (tx, wake) = (self.files.0.clone(), self.wake.clone());
         let spawned = std::thread::Builder::new().name("file chooser".into()).spawn(move || {
-            let _ = tx.send(choose_file());
+            let _ = tx.send(choose_file("Open file", "Pages and pictures|*.html;*.htm;*.xhtml;*.svg;*.txt;*.png;*.jpg;*.jpeg;*.gif;*.webp"));
             wake();
         });
         if spawned.is_err() {
@@ -1598,20 +1598,26 @@ pub(crate) fn page_view(px: (f32, f32), scale: f32, zoom: f32) -> (f32, f32, f32
 }
 
 /// Ask the user for a file with the system's own chooser, by way of a helper every system has.
-/// `None` if there is no such helper; `Some(None)` if the user chose nothing.
-fn choose_file() -> Chosen {
+/// `None` if there is no such helper; `Some(None)` if the user chose nothing. `title` and `kinds`
+/// (what Windows lists first: a name and its patterns) are words of this program's own.
+pub(crate) fn choose_file(title: &str, kinds: &str) -> Chosen {
+    // No test opens a window on the screen of whoever runs it.
+    if cfg!(test) {
+        return None;
+    }
+    let _ = kinds;
     use std::process::{Command, Stdio};
     let mut tries: Vec<Command> = Vec::new();
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
-        let script = "[Console]::OutputEncoding = [Text.Encoding]::UTF8; Add-Type -AssemblyName System.Windows.Forms; \
-            $d = New-Object System.Windows.Forms.OpenFileDialog; $d.Title = 'Open file'; \
-            $d.Filter = 'Pages and pictures|*.html;*.htm;*.xhtml;*.svg;*.txt;*.png;*.jpg;*.jpeg;*.gif;*.webp|All files|*.*'; \
-            $f = New-Object System.Windows.Forms.Form -Property @{ TopMost = $true }; \
-            if ($d.ShowDialog($f) -eq 'OK') { [Console]::Out.Write($d.FileName) }";
+        let script = format!("[Console]::OutputEncoding = [Text.Encoding]::UTF8; Add-Type -AssemblyName System.Windows.Forms; \
+            $d = New-Object System.Windows.Forms.OpenFileDialog; $d.Title = '{title}'; \
+            $d.Filter = '{kinds}|All files|*.*'; \
+            $f = New-Object System.Windows.Forms.Form -Property @{{ TopMost = $true }}; \
+            if ($d.ShowDialog($f) -eq 'OK') {{ [Console]::Out.Write($d.FileName) }}");
         let mut c = Command::new("powershell");
-        c.args(["-NoProfile", "-NonInteractive", "-STA", "-Command", script]);
+        c.args(["-NoProfile", "-NonInteractive", "-STA", "-Command", &script]);
         // No console window of its own.
         c.creation_flags(0x0800_0000);
         tries.push(c);
@@ -1619,16 +1625,16 @@ fn choose_file() -> Chosen {
     #[cfg(target_os = "macos")]
     {
         let mut c = Command::new("osascript");
-        c.args(["-e", "POSIX path of (choose file with prompt \"Open file\")"]);
+        c.args(["-e", &format!("POSIX path of (choose file with prompt \"{title}\")")]);
         tries.push(c);
     }
     #[cfg(all(unix, not(target_os = "macos")))]
     {
         let mut c = Command::new("zenity");
-        c.args(["--file-selection", "--title=Open file"]);
+        c.args(["--file-selection", &format!("--title={title}")]);
         tries.push(c);
         let mut c = Command::new("kdialog");
-        c.args(["--getopenfilename"]);
+        c.args(["--title", title, "--getopenfilename"]);
         tries.push(c);
     }
     for mut c in tries {
@@ -2412,6 +2418,7 @@ mod tests {
             "F1" => NamedKey::F1,
             "F3" => NamedKey::F3,
             "F5" => NamedKey::F5,
+            "F6" => NamedKey::F6,
             "F9" => NamedKey::F9,
             "F10" => NamedKey::F10,
             c => return (Key::Character(c.into()), Some(c.to_string())),
@@ -3061,6 +3068,7 @@ mod tests {
         assert_eq!(app.hover, Hit::Mark);
         click(&mut app, MouseButton::Left);
         assert!(app.places.bubble.is_some() && app.tabs[0].marked);
+        key(&mut app, "Tab");
         key(&mut app, "Tab");
         key(&mut app, "Tab");
         key(&mut app, "Enter");
