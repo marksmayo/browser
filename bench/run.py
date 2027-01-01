@@ -270,7 +270,7 @@ def start_once(name, exe, workdir, env, timeout=60):
     since = time.time() - 0.5
     t0 = time.perf_counter()
     said = open(Path(workdir) / f"said-{name}.txt", "w+b")
-    proc = psutil.Popen(window_command(name, exe, profile), stdout=subprocess.DEVNULL, stderr=said, env=env)
+    proc = psutil.Popen(window_command(name, exe, profile), stdout=subprocess.DEVNULL, stderr=said, env=dict(env, SWISH_PROFILE=profile))
     took, owners = None, set()
     while time.perf_counter() - t0 < timeout:
         if gone(proc):
@@ -440,7 +440,7 @@ def run_once(name, exe, url, workdir, measure_memory, timeout=120):
         os.remove(png)
     profile = tempfile.mkdtemp(prefix=f"prof-{name}-", dir=workdir)
     cmd = command(name, exe, url, png, profile, hold_ms=400 if measure_memory else 0)
-    env = dict(os.environ, MOZ_HEADLESS="1")
+    env = dict(os.environ, MOZ_HEADLESS="1", SWISH_PROFILE=profile)
     t0 = time.perf_counter()
     proc = psutil.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=env)
     peak_rss = peak_uss = peak_procs = 0

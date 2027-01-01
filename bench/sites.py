@@ -134,6 +134,8 @@ def report(name, n, sites, r):
 
 
 def main():
+    # Swish is never run on the profile of whoever runs this.
+    os.environ.setdefault("SWISH_PROFILE", tempfile.mkdtemp(prefix="swish-profile-"))
     ap = argparse.ArgumentParser()
     ap.add_argument("--ours", default=str(ROOT / "target" / "release" / ("swish.exe" if os.name == "nt" else "swish")))
     ap.add_argument("--refs", default="chrome,firefox,edge")

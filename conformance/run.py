@@ -19,6 +19,7 @@ import os
 import re
 import subprocess
 import sys
+import tempfile
 import time
 from pathlib import Path
 
@@ -378,6 +379,8 @@ def reference(name, out):
 
 
 def main():
+    # Swish is never run on the profile of whoever runs this.
+    os.environ.setdefault("SWISH_PROFILE", tempfile.mkdtemp(prefix="swish-profile-"))
     ap = argparse.ArgumentParser()
     ap.add_argument("--ours", default=str(HERE.parent / "target" / "release" / ("swish.exe" if os.name == "nt" else "swish")))
     ap.add_argument("--out", default=str(HERE / "results"))
