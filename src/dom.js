@@ -4146,7 +4146,7 @@
   let href = N.env('url');
   const loc = urlParts(href);
   const location = Object.assign({}, loc, { assign(u) { goTo(String(u)); }, replace(u) { goTo(String(u), true); }, reload() { N.navigate(href); }, toString() { return href; } });
-  Object.defineProperty(location, 'href', { get() { return href; }, set(u) { goTo(String(u)); }, enumerable: true, configurable: true });
+  Object.defineProperty(location, 'href', { get() { return href; }, set(u) { if (!settling) goTo(String(u)); }, enumerable: true, configurable: true });
   location.ancestorOrigins = Object.assign(farAbove ? farAbove.origins.slice() : [], { item(i) { return i in this ? this[i] : null; }, contains(o) { return this.includes(o); } });
   // ---------------------------------------------------------------- MutationObserver
   const observers = new Set();
