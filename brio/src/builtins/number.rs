@@ -357,6 +357,20 @@ pub fn setup(vm: &mut Vm) {
                 }
                 Ok(Value::num(f64::sqrt(sum) * top))
             }),
+            ("sumPrecise", 1, |vm, _, args| {
+                if args.get(0).is_nullish() {
+                    return vm.type_err("Math.sumPrecise needs something to iterate over");
+                }
+                let mut sum = Exact::default();
+                vm.iterate(args.get(0), |vm, v| {
+                    if !v.is_num() {
+                        return vm.type_err("Math.sumPrecise adds only numbers");
+                    }
+                    sum.add(v.as_num());
+                    Ok(())
+                })?;
+                Ok(Value::num(sum.value()))
+            }),
             ("imul", 2, |vm, _, args| {
                 let x = vm.to_i32(args.get(0))?;
                 Ok(Value::int(x.wrapping_mul(vm.to_i32(args.get(1))?)))
@@ -393,4 +407,101 @@ pub fn setup(vm: &mut Vm) {
             ("random", 0, |vm, _, _| Ok(Value::double(vm.random()))),
         ],
     );
+}
+
+/// A sum of numbers without any rounding, until it is asked for.
+struct Exact {
+    /// In base 2^32, from the smallest a number can be (2^-1074) up; not carried over at once.
+    at: [i64; 70],
+    /// How many were added since the last carrying over.
+    since: u32,
+    /// What infinities and NaN come to. And have there been only noughts below nothing?
+    odd: f64,
+    least: bool,
+}
+
+impl Default for Exact {
+    fn default() -> Exact {
+        Exact { at: [0; 70], since: 0, odd: 0.0, least: true }
+    }
+}
+
+impl Exact {
+    fn add(&mut self, x: f64) {
+        if !x.is_finite() {
+            self.odd += x;
+            return;
+        }
+        self.least &= x == 0.0 && x.is_sign_negative();
+        let bits = x.to_bits();
+        let e = (bits >> 52 & 0x7FF) as usize;
+        let m = bits & ((1 << 52) - 1) | if e > 0 { 1 << 52 } else { 0 };
+        let e = e.max(1) - 1;
+        let m = (m as u128) << (e % 32);
+        for i in 0..3 {
+            let d = (m >> (32 * i) & 0xFFFF_FFFF) as i64;
+            self.at[e / 32 + i] += if x < 0.0 { -d } else { d };
+        }
+        self.since += 1;
+        if self.since == 1 << 30 {
+            self.carry();
+        }
+    }
+    fn carry(&mut self) {
+        self.since = 0;
+        for i in 0..self.at.len() - 1 {
+            self.at[i + 1] += self.at[i] >> 32;
+            self.at[i] &= 0xFFFF_FFFF;
+        }
+    }
+    fn value(mut self) -> f64 {
+        // (The sum of infinities is NaN if they are not all alike.)
+        if self.odd != 0.0 {
+            return self.odd;
+        }
+        if self.least {
+            return -0.0;
+        }
+        self.carry();
+        let neg = self.at[self.at.len() - 1] < 0;
+        if neg {
+            self.at.iter_mut().for_each(|d| *d = -*d);
+            self.carry();
+        }
+        let bit = |i: usize| (self.at[i / 32] >> (i % 32) & 1) as u64;
+        let Some(top) = (0..self.at.len() * 32).rev().find(|&i| bit(i) == 1) else { return 0.0 };
+        let low = top.saturating_sub(52);
+        let mut m = (low..=top).rev().fold(0, |m, i| m << 1 | bit(i));
+        if low > 0 && bit(low - 1) == 1 && (m & 1 == 1 || (0..low - 1).any(|i| bit(i) == 1)) {
+            m += 1;
+        }
+        // The bits of a number go on counting from the small ones without a whole to the others.
+        let bits = ((low as u64) << 52) + m;
+        let x = if bits >= 0x7FF << 52 { f64::INFINITY } else { f64::from_bits(bits) };
+        if neg { -x } else { x }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Exact;
+
+    fn sum(of: &[f64]) -> f64 {
+        let mut s = Exact::default();
+        of.iter().for_each(|&x| s.add(x));
+        s.value()
+    }
+
+    #[test]
+    fn sums_are_exact() {
+        assert_eq!(sum(&[1e20, 0.1, -1e20]), 0.1);
+        assert_eq!(sum(&[1e308, 1e308, 0.1, 0.1, 1e30, 0.1, -1e30, -1e308, -1e308]), 0.30000000000000004);
+        assert_eq!((sum(&[f64::MAX, f64::MAX]), sum(&[-f64::MAX, -1e300])), (f64::INFINITY, f64::NEG_INFINITY));
+        assert_eq!(sum(&[5e-324, 5e-324, -2.2250738585072014e-308]), -f64::from_bits((1 << 52) - 2));
+        assert_eq!(sum(&[1.0, f64::EPSILON / 2.0]), 1.0);
+        assert_eq!(sum(&[1.0, f64::EPSILON / 2.0, 5e-324]), 1.0 + f64::EPSILON);
+        assert_eq!(sum(&[9007199254740991.0, 0.5]), 9007199254740992.0);
+        assert!(sum(&[]).is_sign_negative() && sum(&[-0.0]).is_sign_negative() && !sum(&[-0.0, 0.0]).is_sign_negative() && !sum(&[1.0, -1.0]).is_sign_negative());
+        assert!(sum(&[f64::INFINITY, f64::NEG_INFINITY, 1.0]).is_nan() && sum(&[f64::NAN]).is_nan() && sum(&[f64::INFINITY, 1.0]) == f64::INFINITY);
+    }
 }

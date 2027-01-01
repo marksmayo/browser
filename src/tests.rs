@@ -1614,6 +1614,12 @@ fn properties_come_to_what_the_page_says() {
     page_says(include_str!("testpages/cssprops.html"), include_str!("testpages/cssprops.txt"));
 }
 
+/// And what some hundreds of pieces of JavaScript come to, right and wrong ones.
+#[test]
+fn the_language_comes_to_what_the_page_says() {
+    page_says(include_str!("testpages/language.html"), include_str!("testpages/language.txt"));
+}
+
 #[test]
 fn databases_do_as_the_page_says() {
     page_says(include_str!("testpages/idb.html"), include_str!("testpages/idb.txt"));

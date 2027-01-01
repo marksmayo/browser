@@ -273,6 +273,8 @@ impl Lexer {
                 return self.err("Invalid or unexpected token");
             }
             tok.num = crate::number::parse_radix(&s, radix);
+        } else if self.peek(0) == 48 && self.peek(1) == b'_' as u16 {
+            return self.err("Numeric separator can not be used after leading 0");
         } else if self.peek(0) == 48 && (48..58).contains(&self.peek(1)) {
             // 017 is octal, 018 and 019 are not.
             self.octal = Some(self.at as Pos);

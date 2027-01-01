@@ -295,6 +295,10 @@ fn loose(s: &str) -> Option<f64> {
     })
 }
 fn parse(s: &str) -> f64 {
+    // There is no year before the year 0 that is the year 0.
+    if s.trim_start().starts_with("-000000") {
+        return f64::NAN;
+    }
     clip(iso(s.trim()).or_else(|| loose(s)).unwrap_or(f64::NAN))
 }
 
