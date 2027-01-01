@@ -4,6 +4,7 @@
 use crate::css::{ident, longhands, parse_declarations, BorderStyle, Color, Decl, Prop, Tok, Visibility};
 use crate::dom::NodeId;
 use crate::effects::{mul, Backgrounds, BgSize, Effects, Filter, Matrix, Step, IDENTITY};
+use crate::look::{Look, Part};
 use crate::style::{copy_prop, LineH, ShadowC, Size, Style};
 use crate::map::HashMap;
 use std::rc::Rc;
@@ -652,6 +653,37 @@ fn blend(out: &mut Style, a: &Style, b: &Style, p: Prop, t: f32) -> bool {
             out.font_weight = mix(a.font_weight as f32, b.font_weight as f32, t).round().clamp(1.0, 1000.0) as u16;
             true
         }
+        // Slanted by so much: what is upright leans by nothing.
+        FontStyle => {
+            let lean = |s: &Style| (s.look.lean.is_some() || !s.italic).then(|| s.look.slope(s.italic));
+            let (Some(x), Some(y)) = (lean(a), lean(b)) else { return false };
+            let by = (mix(x, y, t).clamp(-90.0, 90.0) * 100.0).round() as i32;
+            Look::set(&mut out.look, &mut out.italic, &if by == 0 { Part::Lean(false, None) } else { Part::Lean(by >= 1400, Some(by)) });
+            true
+        }
+        FontStretch => {
+            let wide = mix(a.look.wider as f32, b.look.wider as f32, t).round().max(-10000.0) as i32;
+            Look::set(&mut out.look, &mut out.italic, &Part::Wider(wide));
+            true
+        }
+        // Only the same axes go together.
+        FontVariationSettings => {
+            let (x, y) = (&a.look.places, &b.look.places);
+            if x.is_empty() || x.len() != y.len() || x.iter().zip(y.iter()).any(|(x, y)| x.0 != y.0) {
+                return false;
+            }
+            let at = x.iter().zip(y.iter()).map(|(x, y)| (x.0, mix(f32::from_bits(x.1), f32::from_bits(y.1), t).to_bits())).collect();
+            Look::set(&mut out.look, &mut out.italic, &Part::Places(at));
+            true
+        }
+        FontSizeAdjust => match (a.look.adjust, b.look.adjust) {
+            (Some((m, Some(x))), Some((n, Some(y)))) if m == n => {
+                let to = mix(f32::from_bits(x), f32::from_bits(y), t).max(0.0);
+                Look::set(&mut out.look, &mut out.italic, &Part::Adjust(Some((m, Some(to.to_bits())))));
+                true
+            }
+            _ => false,
+        },
         LineHeight => match (a.line_height, b.line_height) {
             (LineH::Px(x), LineH::Px(y)) => {
                 out.line_height = LineH::Px(mix(x, y, t));
@@ -755,7 +787,7 @@ const SMOOTH: &[Prop] = {
         PaddingBottom, PaddingLeft, Top, Right, Bottom, Left, BorderTopWidth, BorderRightWidth, BorderBottomWidth, BorderLeftWidth,
         BorderTopColor, BorderRightColor, BorderBottomColor, BorderLeftColor, BorderTopLeftRadius, BorderTopRightRadius,
         BorderBottomRightRadius, BorderBottomLeftRadius, Color, BackgroundColor, Fill, Stroke, StrokeWidth, OutlineWidth, OutlineOffset,
-        OutlineColor, Opacity, FontSize, FontWeight, LineHeight, LetterSpacing, WordSpacing, TextShadow, TextIndent, FlexGrow, FlexShrink, FlexBasis, Order,
+        OutlineColor, Opacity, FontSize, FontWeight, FontStyle, FontStretch, FontVariationSettings, FontSizeAdjust, LineHeight, LetterSpacing, WordSpacing, TextShadow, TextIndent, FlexGrow, FlexShrink, FlexBasis, Order,
         RowGap, ColumnGap, ZIndex, Visibility, BoxShadow, Transform, Translate, Rotate, Scale, TransformOrigin, Filter, BackdropFilter,
         BackgroundPosition, BackgroundSize,
     ]

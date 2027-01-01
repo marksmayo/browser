@@ -165,9 +165,9 @@
   api.forget = () => { held = new Map(); };
   // ---------------------------------------------------------------- what is typed into the console
   let chosen = -1, last, armed = 0, skip = false;
-  const was = g.__inspect;
+  const was = H.told;
   const answer = (v) => '\u0001' + JSON.stringify({ p: [part(v, false)] });
-  g.__inspect = (v) => {
+  H.setTold((v) => {
     // Arming is itself something asked of the page, whose answer is not the one waited for.
     if (skip) { skip = false; return was(v); }
     if (!armed) return was(v);
@@ -179,7 +179,7 @@
     }
     last = v;
     return answer(v);
-  };
+  });
   // Before something typed is worked out: which element is in hand, and whether its answer is to be waited for.
   api.pre = (sel, waits) => { chosen = sel; armed = waits ? 2 : 1; skip = true; };
   api.post = () => { armed = 0; skip = false; };

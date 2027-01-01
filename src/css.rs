@@ -739,7 +739,9 @@ pub enum Prop {
     ZIndex, OverflowX, OverflowY, ScrollbarWidth, Visibility, ListStyleType, ListStyleInside, Content, CounterReset, CounterIncrement, CounterSet, Quotes,
     BorderCollapse, BorderSpacing, BorderSpacingDown, CaptionSide, TableLayout, EmptyCells, LetterSpacing, WordSpacing, TextShadow, BoxSizing, Opacity, Cursor,
     // In the order of `look::SETS`.
-    FontVariantLigatures, FontVariantCaps, FontVariantNumeric, FontVariantEastAsian, FontVariantPosition, FontVariantEmoji, FontVariantAlternates, FontKerning, FontFeatureSettings,
+    FontVariantLigatures, FontVariantCaps, FontVariantNumeric, FontVariantEastAsian, FontVariantPosition, FontVariantEmoji, FontVariantAlternates, FontKerning,
+    FontSynthesisWeight, FontSynthesisStyle, FontSynthesisSmallCaps, FontOpticalSizing,
+    FontFeatureSettings, FontStretch, FontVariationSettings, FontSizeAdjust, FontPalette,
     FlexDirection, FlexWrap, JustifyContent, AlignItems, AlignSelf, JustifyItems, JustifySelf, AlignContent,
     FlexGrow, FlexShrink, FlexBasis, Order, RowGap, ColumnGap,
     ColumnCount, ColumnWidth, ColumnRuleWidth, ColumnRuleStyle, ColumnRuleColor, ColumnSpan, BreakInside, BreakBefore, BreakAfter,
@@ -821,6 +823,8 @@ pub enum Val {
     /// Which words of a property of `look::SETS` are there.
     Words(u16),
     Features(Rc<[crate::look::Feature]>),
+    /// Another part of `look::Look`.
+    Look(crate::look::Part),
     /// What of a box shows: `clip: rect()` edges measured from its top left corner (true), or
     /// `clip-path: inset()` distances in from each edge (false). Top, right, bottom, left.
     Clip(Option<Rc<(bool, [Len; 4])>>),
@@ -1155,20 +1159,10 @@ fn families(toks: &[Tok]) -> Option<Val> {
         if part.is_empty() {
             return None;
         }
-        if part.len() == 1 {
-            if let Tok::Str(s) = part[0] {
-                out.push(s.to_ascii_lowercase());
-                continue;
-            }
+        if !matches!(part[..], [Tok::Str(_)]) && !part.iter().all(|t| matches!(t, Tok::Ident(_))) {
+            return None;
         }
-        let mut words = Vec::new();
-        for t in part {
-            match t {
-                Tok::Ident(s) => words.push(s.to_ascii_lowercase()),
-                _ => return None,
-            }
-        }
-        out.push(words.join(" "));
+        out.push(crate::webfont::name_of(&part));
     }
     if out.is_empty() {
         return None;
@@ -1255,7 +1249,8 @@ pub fn longhands(name: &str) -> Option<Vec<Prop>> {
         "border-bottom" => vec![BorderBottomWidth, BorderBottomStyle, BorderBottomColor],
         "border-left" => vec![BorderLeftWidth, BorderLeftStyle, BorderLeftColor],
         "background" => vec![BackgroundColor, BackgroundImage, BackgroundRepeat, BackgroundPosition, BackgroundAttachment, BackgroundSize, BackgroundClip, BackgroundOrigin],
-        "font" => [&[FontFamily, FontSize, FontWeight, FontStyle, LineHeight], &LOOKS[..]].concat(),
+        "font" => [&[FontFamily, FontSize, FontWeight, FontStyle, LineHeight, FontOpticalSizing, FontFeatureSettings, FontStretch, FontVariationSettings, FontSizeAdjust], &LOOKS[..8]].concat(),
+        "font-synthesis" => LOOKS[8..11].to_vec(),
         "font-variant" => LOOKS[..7].to_vec(),
         "list-style" => vec![ListStyleType, ListStyleInside],
         "overflow" => vec![OverflowX, OverflowY],
@@ -1448,6 +1443,10 @@ fn longhand(name: &str) -> Option<Prop> {
         "word-spacing" => WordSpacing,
         "text-shadow" => TextShadow,
         "font-feature-settings" => FontFeatureSettings,
+        "font-stretch" => FontStretch,
+        "font-variation-settings" => FontVariationSettings,
+        "font-size-adjust" => FontSizeAdjust,
+        "font-palette" => FontPalette,
         n if n.starts_with("font-") => LOOKS[crate::look::SETS.iter().position(|s| s.0 == n)?],
         "box-sizing" => BoxSizing,
         "opacity" => Opacity,
@@ -1518,11 +1517,14 @@ fn parse_plain(name: &str, toks: &[Tok], out: &mut Vec<(Prop, Val)>) -> bool {
     ok
 }
 
-/// The properties that choose among the shapes of a font: the parts of `font-variant`, and two that
-/// only `font` sets back.
-pub(crate) const LOOKS: [Prop; 9] = {
+/// The properties of `look::SETS`: the parts of `font-variant`, `font-kerning`, those of `font-synthesis`
+/// and `font-optical-sizing`.
+pub(crate) const LOOKS: [Prop; 12] = {
     use Prop::*;
-    [FontVariantLigatures, FontVariantCaps, FontVariantNumeric, FontVariantEastAsian, FontVariantPosition, FontVariantEmoji, FontVariantAlternates, FontKerning, FontFeatureSettings]
+    [
+        FontVariantLigatures, FontVariantCaps, FontVariantNumeric, FontVariantEastAsian, FontVariantPosition, FontVariantEmoji, FontVariantAlternates, FontKerning, FontSynthesisWeight, FontSynthesisStyle,
+        FontSynthesisSmallCaps, FontOpticalSizing,
+    ]
 };
 
 /// Whether a property takes its parent's value when nothing sets it.
@@ -1532,6 +1534,7 @@ pub(crate) fn inherits(p: Prop) -> bool {
         p,
         Color | FontFamily | FontSize | FontWeight | FontStyle | LineHeight | TextAlign | Direction | TextDecoration | TextIndent | TextTransform | WhiteSpace | WordBreak | OverflowWrap | LetterSpacing | WordSpacing | TextShadow | Visibility | Cursor
             | FontVariantLigatures | FontVariantCaps | FontVariantNumeric | FontVariantEastAsian | FontVariantPosition | FontVariantEmoji | FontVariantAlternates | FontKerning | FontFeatureSettings
+            | FontSynthesisWeight | FontSynthesisStyle | FontSynthesisSmallCaps | FontOpticalSizing | FontStretch | FontVariationSettings | FontSizeAdjust | FontPalette
             | ListStyleType | ListStyleInside | Quotes | BorderCollapse | BorderSpacing | BorderSpacingDown | CaptionSide | EmptyCells | PointerEvents | Fill | Stroke | StrokeWidth | FillRule
     )
 }
@@ -2221,20 +2224,24 @@ fn parse_value(name: &str, v: &[&Tok], raw: &[Tok], out: &mut Vec<(Prop, Val)>) 
             }
             None => false,
         },
-        "font-variant-ligatures" | "font-variant-caps" | "font-variant-numeric" | "font-variant-east-asian" | "font-variant-position" | "font-variant-emoji" | "font-variant-alternates" | "font-kerning" => {
+        "font-variant-ligatures" | "font-variant-caps" | "font-variant-numeric" | "font-variant-east-asian" | "font-variant-position" | "font-variant-emoji" | "font-kerning" | "font-synthesis-weight" | "font-synthesis-style"
+        | "font-synthesis-small-caps" | "font-optical-sizing" => {
             let set = crate::look::SETS.iter().position(|s| s.0 == name).unwrap_or(0);
             crate::look::words(set, v).map(|w| out.push((LOOKS[set], Val::Words(w)))).is_some()
         }
         "font-size" => one!(P::FontSize, font_size_val(v[0])),
         "font-weight" => one!(P::FontWeight, font_weight_val(v[0])),
-        "font-style" => one!(P::FontStyle, match kws {
-            "normal" => Some(Val::Bool(false)),
-            "italic" | "oblique" => Some(Val::Bool(true)),
-            _ => None,
-        }),
+        "font-style" => crate::look::style(v).filter(|s| s.0 == v.len()).map(|s| out.push((P::FontStyle, Val::Look(s.1)))).is_some(),
+        "font-stretch" => one!(P::FontStretch, crate::look::width(v[0], false).map(|w| Val::Look(crate::look::Part::Wider(w - 10000)))),
+        "font-variation-settings" => crate::look::places(raw).map(|p| out.push((P::FontVariationSettings, Val::Look(crate::look::Part::Places(p))))).is_some(),
+        "font-size-adjust" => crate::look::adjust(v).map(|a| out.push((P::FontSizeAdjust, Val::Look(crate::look::Part::Adjust(a))))).is_some(),
+        "font-palette" => crate::look::palette(v).map(|p| out.push((P::FontPalette, Val::Look(crate::look::Part::Palette(p))))).is_some(),
+        "font-variant-alternates" => crate::look::alternates(v).map(|n| out.push((P::FontVariantAlternates, Val::Look(n)))).is_some(),
+        "font-synthesis" => crate::look::synthesis(v).map(|s| out.extend(LOOKS[8..11].iter().zip(s).map(|(p, s)| (*p, Val::Words(s))))).is_some(),
         "font-variant" => match crate::look::variant(v) {
-            Some(sets) => {
-                out.extend(LOOKS.iter().zip(sets).map(|(p, s)| (*p, Val::Words(s))));
+            Some((sets, names)) => {
+                out.extend(LOOKS[..6].iter().zip(sets).map(|(p, s)| (*p, Val::Words(s))));
+                out.push((P::FontVariantAlternates, Val::Look(crate::look::Part::Names(sets[6], names))));
                 true
             }
             None => false,
@@ -2244,7 +2251,7 @@ fn parse_value(name: &str, v: &[&Tok], raw: &[Tok], out: &mut Vec<(Prop, Val)>) 
             if v.len() == 1 && matches!(kws, "caption" | "icon" | "menu" | "message-box" | "small-caption" | "status-bar") {
                 return true;
             }
-            let (mut style, mut weight, mut caps) = (Val::Bool(false), Val::FontWeight(FontWeight::Abs(400)), 0);
+            let (mut style, mut weight, mut caps, mut wide) = (crate::look::Part::Lean(false, None), Val::FontWeight(FontWeight::Abs(400)), 0, 10000);
             let mut i = 0;
             // Optional style / variant / weight in any order.
             while i < v.len() {
@@ -2253,8 +2260,12 @@ fn parse_value(name: &str, v: &[&Tok], raw: &[Tok], out: &mut Vec<(Prop, Val)>) 
                 if k == "normal" {
                 } else if k == "small-caps" {
                     caps = 1;
-                } else if k == "italic" || k == "oblique" {
-                    style = Val::Bool(true);
+                } else if let Some((n, s)) = crate::look::style(&v[i..]) {
+                    style = s;
+                    i += n;
+                    continue;
+                } else if let Some(w) = crate::look::width(v[i], true) {
+                    wide = w;
                 } else if let Some(w) = font_weight_val(v[i]) {
                     weight = w;
                 } else {
@@ -2294,12 +2305,16 @@ fn parse_value(name: &str, v: &[&Tok], raw: &[Tok], out: &mut Vec<(Prop, Val)>) 
                 }
             }
             let Some(fam) = families(&raw[fam_start..]) else { return false };
-            out.push((P::FontStyle, style));
+            out.push((P::FontStyle, Val::Look(style)));
+            out.push((P::FontStretch, Val::Look(crate::look::Part::Wider(wide - 10000))));
             out.push((P::FontWeight, weight));
             out.push((P::FontSize, size));
             out.push((P::LineHeight, lh));
             out.push((P::FontFamily, fam));
-            out.extend(LOOKS[..8].iter().map(|&p| (p, Val::Words(if p == P::FontVariantCaps { caps } else { 0 }))));
+            out.extend(LOOKS[..8].iter().chain(&LOOKS[11..]).filter(|p| **p != P::FontVariantAlternates).map(|&p| (p, Val::Words(if p == P::FontVariantCaps { caps } else { 0 }))));
+            out.push((P::FontVariantAlternates, Val::Look(crate::look::Part::Names(0, Rc::from([])))));
+            out.push((P::FontVariationSettings, Val::Look(crate::look::Part::Places(Rc::from([])))));
+            out.push((P::FontSizeAdjust, Val::Look(crate::look::Part::Adjust(None))));
             out.push((P::FontFeatureSettings, Val::Features(Rc::from([]))));
             true
         }
@@ -3250,6 +3265,9 @@ pub struct Stylesheet {
     pub properties: Vec<Property>,
     /// The `@font-face` rules.
     pub fonts: Vec<crate::webfont::FontRule>,
+    /// The `@font-palette-values` and `@font-feature-values` rules.
+    pub palettes: Vec<crate::look::PaletteRule>,
+    pub values: Vec<crate::look::Value>,
     /// The `@keyframes` rules, by name.
     pub keyframes: Vec<(String, Rc<crate::anim::Keyframes>)>,
 }
@@ -3716,7 +3734,15 @@ fn group_rule(name: &str, prelude: &[Tok], body: Option<&Vec<Tok>>, sheet: &mut 
             CONTAINERS.with(|c| *c.borrow_mut() = outer);
             return;
         }
-        "font-face" | "keyframes" | "-webkit-keyframes" if !medias_hold() => return,
+        "font-face" | "font-palette-values" | "font-feature-values" | "keyframes" | "-webkit-keyframes" if !medias_hold() => return,
+        "font-palette-values" => {
+            sheet.palettes.extend(body.and_then(|b| crate::look::palette_rule(prelude, b)));
+            return;
+        }
+        "font-feature-values" => {
+            sheet.values.extend(body.map(|b| crate::look::feature_values(prelude, b)).unwrap_or_default());
+            return;
+        }
         "font-face" => {
             sheet.fonts.extend(body.and_then(|b| crate::webfont::parse_rule(b)));
             return;

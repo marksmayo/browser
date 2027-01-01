@@ -1,111 +1,377 @@
 //! Where the user has been and what they marked to come back to: history and bookmarks, kept in
-//! the profile folder. Each change reads the file first, so that windows do not undo one another.
-use serde_json::{json, Value};
+//! the profile folder (see `store` for how). This is what the rest of the browser asks.
+//!
+//! The store is read the first time something is asked of it, and a window that has just opened
+//! asks nothing before its first page is drawn: visits are written down by a thread of their
+//! own, which needs nothing of the store, and the store is read meanwhile on another.
 use url::Url;
 
-/// No more visits are remembered than this.
-const MOST: usize = 2000;
+pub mod pages;
+pub mod port;
+pub mod store;
 
-#[derive(Default)]
-struct Places {
-    /// Address, title and when (seconds since 1970), oldest first.
-    history: Vec<(String, String, i64)>,
-    /// Address and title, in the order they were marked.
-    bookmarks: Vec<(String, String)>,
+pub use store::{How, Node, Offer, Store, Tree, BAR, OTHER};
+
+use std::sync::atomic::{AtomicU64, Ordering};
+
+/// Counts what happens to the places, so that windows know when to look again.
+static GEN: AtomicU64 = AtomicU64::new(0);
+
+/// A number that changes whenever the places do.
+pub fn generation() -> u64 {
+    GEN.load(Ordering::Relaxed)
 }
 
-#[cfg(test)]
-thread_local! {
-    /// Tests keep their places to themselves, and off the disk.
-    static KEPT: std::cell::RefCell<String> = const { std::cell::RefCell::new(String::new()) };
+fn touch() {
+    GEN.fetch_add(1, Ordering::Relaxed);
+    nudge();
+}
+
+/// Wake the window: there is something new for it to show.
+pub fn nudge() {
+    #[cfg(not(test))]
+    live::wake();
 }
 
 #[cfg(not(test))]
-fn file() -> Option<std::path::PathBuf> {
-    Some(crate::ext::profile_dir()?.join("places.json"))
-}
+mod live {
+    use super::*;
+    use std::sync::mpsc::{Receiver, Sender};
+    use std::sync::{Arc, Mutex, OnceLock};
 
-fn read() -> Places {
-    #[cfg(test)]
-    let text = Some(KEPT.with(|k| k.borrow().clone()));
-    #[cfg(not(test))]
-    let text = file().and_then(|f| std::fs::read_to_string(f).ok());
-    let v: Value = text.and_then(|t| serde_json::from_str(&t).ok()).unwrap_or(Value::Null);
-    let text = |v: &Value, k: &str| v[k].as_str().unwrap_or("").to_string();
-    let list = |k: &str| v[k].as_array().cloned().unwrap_or_default();
-    Places {
-        history: list("history").iter().map(|e| (text(e, "url"), text(e, "title"), e["at"].as_i64().unwrap_or(0))).collect(),
-        bookmarks: list("bookmarks").iter().map(|e| (text(e, "url"), text(e, "title"))).collect(),
+    pub static STORE: Mutex<Option<Store>> = Mutex::new(None);
+    /// The log has grown since the store last took it in.
+    pub static GROWN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    /// How many jobs the writer has yet to do.
+    static WAITING: AtomicU64 = AtomicU64::new(0);
+    static WAKE: Mutex<Option<Arc<dyn Fn() + Send + Sync>>> = Mutex::new(None);
+
+    pub enum Job {
+        Visit(String, How, i64),
+        Name(String, String),
+        Forgot,
+        /// Say when everything before this is done.
+        Sync(Sender<()>),
+    }
+
+    pub fn wake() {
+        let wake = WAKE.lock().ok().and_then(|w| w.clone());
+        if let Some(w) = wake {
+            w();
+        }
+    }
+
+    pub fn set_wake(wake: Arc<dyn Fn() + Send + Sync>) {
+        if let Ok(mut w) = WAKE.lock() {
+            *w = Some(wake);
+        }
+    }
+
+    fn writer() -> &'static Mutex<Sender<Job>> {
+        static TX: OnceLock<Mutex<Sender<Job>>> = OnceLock::new();
+        TX.get_or_init(|| {
+            let (tx, rx) = std::sync::mpsc::channel();
+            let _ = std::thread::Builder::new().name("places".into()).spawn(move || write(rx));
+            Mutex::new(tx)
+        })
+    }
+
+    /// The thread that writes visits down, one after another as they come.
+    fn write(jobs: Receiver<Job>) {
+        let mut w = store::Writer::default();
+        while let Ok(job) = jobs.recv() {
+            let line = match job {
+                Job::Visit(url, how, at) => w.visit(&url, how, at),
+                Job::Name(url, title) => w.name(&url, &title),
+                Job::Forgot => {
+                    w.forgot();
+                    None
+                }
+                Job::Sync(done) => {
+                    let _ = done.send(());
+                    None
+                }
+            };
+            if let (Some(line), Some(dir)) = (line, crate::ext::profile_dir()) {
+                if store::append(&dir, &line).is_ok() {
+                    GROWN.store(true, Ordering::Relaxed);
+                    touch();
+                }
+            }
+            WAITING.fetch_sub(1, Ordering::Relaxed);
+        }
+    }
+
+    pub fn send(job: Job) {
+        WAITING.fetch_add(1, Ordering::Relaxed);
+        let sent = writer().lock().is_ok_and(|tx| tx.send(job).is_ok());
+        if !sent {
+            WAITING.fetch_sub(1, Ordering::Relaxed);
+        }
+    }
+
+    /// Wait until the writer has done all it was given, but not for ever.
+    pub fn settle() {
+        if WAITING.load(Ordering::Relaxed) == 0 {
+            return;
+        }
+        let (tx, rx) = std::sync::mpsc::channel();
+        send(Job::Sync(tx));
+        let _ = rx.recv_timeout(std::time::Duration::from_secs(2));
     }
 }
 
-fn write(p: &Places) {
-    let v = json!({
-        "history": p.history.iter().map(|(url, title, at)| json!({ "url": url, "title": title, "at": at })).collect::<Vec<_>>(),
-        "bookmarks": p.bookmarks.iter().map(|(url, title)| json!({ "url": url, "title": title })).collect::<Vec<_>>(),
+#[cfg(test)]
+mod local {
+    use super::*;
+    use std::cell::RefCell;
+
+    /// Tests keep their places to themselves: each thread has a folder of its own, taken away with it.
+    pub struct Local {
+        pub store: Option<Store>,
+        pub writer: store::Writer,
+        dir: Option<std::path::PathBuf>,
+    }
+
+    impl Local {
+        pub fn dir(&mut self) -> std::path::PathBuf {
+            static N: AtomicU64 = AtomicU64::new(0);
+            self.dir.get_or_insert_with(|| std::env::temp_dir().join(format!("swish-places-thread-{}-{}", std::process::id(), N.fetch_add(1, Ordering::Relaxed)))).clone()
+        }
+
+        pub fn clear(&mut self) {
+            if let Some(dir) = self.dir.take() {
+                let _ = std::fs::remove_dir_all(dir);
+            }
+            self.store = None;
+            self.writer = store::Writer::default();
+        }
+    }
+
+    impl Drop for Local {
+        fn drop(&mut self) {
+            self.clear();
+        }
+    }
+
+    thread_local! {
+        pub static LOCAL: RefCell<Local> = RefCell::new(Local { store: None, writer: store::Writer::default(), dir: None });
+        /// This test's thread is a private window.
+        pub static PRIVATE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    }
+}
+
+/// Forget everything this test's thread has kept, and begin again with an empty folder.
+#[cfg(test)]
+pub fn reset() {
+    local::LOCAL.with(|l| l.borrow_mut().clear());
+}
+
+/// The folder this test's thread keeps its places in.
+#[cfg(test)]
+pub fn test_dir() -> std::path::PathBuf {
+    local::LOCAL.with(|l| l.borrow_mut().dir())
+}
+
+/// Ask something of the store, or change it. It is read first if it has not been.
+pub fn with<R>(f: impl FnOnce(&mut Store) -> R) -> R {
+    #[cfg(test)]
+    return local::LOCAL.with(|l| {
+        let mut l = l.borrow_mut();
+        let dir = l.dir();
+        f(l.store.get_or_insert_with(|| Store::open(Some(dir))))
     });
-    #[cfg(test)]
-    KEPT.with(|k| *k.borrow_mut() = v.to_string());
     #[cfg(not(test))]
-    if let Some(f) = file() {
-        if let Some(dir) = f.parent() {
-            let _ = std::fs::create_dir_all(dir);
+    {
+        live::settle();
+        let mut held = live::STORE.lock().unwrap_or_else(|e| e.into_inner());
+        let s = held.get_or_insert_with(|| Store::open(crate::ext::profile_dir()));
+        if live::GROWN.swap(false, Ordering::Relaxed) {
+            s.catch_up();
         }
-        let part = f.with_extension("json.part");
-        if std::fs::write(&part, v.to_string()).is_ok() {
-            let _ = std::fs::rename(&part, f);
-        }
+        f(s)
     }
+}
+
+/// Ask something of the store only if that takes no waiting: `None` while it is being read, or
+/// has not been yet. For what is asked on the way to a window's first picture.
+pub fn peek<R>(f: impl FnOnce(&Store) -> R) -> Option<R> {
+    #[cfg(test)]
+    return Some(with(|s| f(s)));
+    #[cfg(not(test))]
+    {
+        let held = live::STORE.try_lock().ok()?;
+        held.as_ref().map(f)
+    }
+}
+
+/// Read the store on a thread of its own, so that it is there when it is first wanted, and tidy
+/// the log if it has grown untidy. `wake` is called whenever the places change.
+pub fn warm(wake: std::sync::Arc<dyn Fn() + Send + Sync>) {
+    #[cfg(test)]
+    let _ = wake;
+    #[cfg(not(test))]
+    {
+        live::set_wake(wake);
+        let _ = std::thread::Builder::new().name("places reader".into()).spawn(|| {
+            with(|s| {
+                if s.untidy() {
+                    s.compact(true);
+                }
+            });
+            touch();
+        });
+    }
+}
+
+/// See that everything is written down: when the window closes.
+pub fn flush() {
+    #[cfg(not(test))]
+    live::settle();
+}
+
+/// See what other windows have written since.
+pub fn refresh() {
+    if with(|s| s.refresh()) {
+        touch();
+    }
+}
+
+/// What the store has to tell the user, once.
+pub fn said() -> Vec<String> {
+    peek(|s| !s.said.is_empty()).filter(|any| *any).map(|_| with(|s| std::mem::take(&mut s.said))).unwrap_or_default()
+}
+
+/// Is this window a private one, which writes no visit down?
+pub fn private() -> bool {
+    #[cfg(test)]
+    if local::PRIVATE.get() {
+        return true;
+    }
+    crate::ext::private()
+}
+
+/// Make this test's thread a private window, or an ordinary one again.
+#[cfg(test)]
+pub fn set_private(on: bool) {
+    local::PRIVATE.set(on);
+}
+
+fn kept(url: &Url) -> bool {
+    !private() && matches!(url.scheme(), "http" | "https" | "file")
 }
 
 /// A page was gone to. A private session leaves no trace of it, and the browser's own pages are not places.
 pub fn visit(url: &Url) {
-    if crate::ext::private() || !matches!(url.scheme(), "http" | "https" | "file") {
+    visit_as(url, How::Link);
+}
+
+/// A page was gone to, in this way.
+pub fn visit_as(url: &Url, how: How) {
+    if !kept(url) {
         return;
     }
-    let mut p = read();
-    // Going to the same page again and again is one visit.
-    if p.history.last().is_none_or(|last| last.0 != url.as_str()) {
-        p.history.push((url.to_string(), String::new(), crate::cookies::now()));
-        let over = p.history.len().saturating_sub(MOST);
-        p.history.drain(..over);
-        write(&p);
-    }
+    let at = crate::cookies::now();
+    #[cfg(not(test))]
+    live::send(live::Job::Visit(url.to_string(), how, at));
+    #[cfg(test)]
+    wrote(local::LOCAL.with(|l| l.borrow_mut().writer.visit(url.as_str(), how, at)));
 }
 
 /// The page last gone to turned out to be called this.
 pub fn name(url: &Url, title: &str) {
-    if crate::ext::private() || title.is_empty() {
+    if !kept(url) || title.is_empty() {
         return;
     }
-    let mut p = read();
-    if let Some(last) = p.history.last_mut().filter(|last| last.0 == url.as_str() && last.1 != title) {
-        last.1 = title.to_string();
-        write(&p);
+    #[cfg(not(test))]
+    live::send(live::Job::Name(url.to_string(), title.to_string()));
+    #[cfg(test)]
+    wrote(local::LOCAL.with(|l| l.borrow_mut().writer.name(url.as_str(), title)));
+}
+
+#[cfg(test)]
+fn wrote(line: Option<String>) {
+    if let Some(line) = line {
+        store::append(&test_dir(), &line).unwrap();
+        with(|s| s.catch_up());
+        touch();
     }
 }
 
+/// Forget where the user has been: all of it.
 pub fn forget() {
-    let mut p = read();
-    p.history.clear();
-    write(&p);
+    forget_between(0, i64::MAX);
 }
 
+/// Forget where the user was between two times.
+pub fn forget_between(from: i64, to: i64) {
+    with(|s| s.forget_between(from, to));
+    #[cfg(not(test))]
+    live::send(live::Job::Forgot);
+    #[cfg(test)]
+    local::LOCAL.with(|l| l.borrow_mut().writer.forgot());
+    touch();
+}
+
+/// Forget one place altogether: every visit to it.
+pub fn forget_place(url: &str) {
+    with(|s| s.forget_url(url));
+    #[cfg(not(test))]
+    live::send(live::Job::Forgot);
+    #[cfg(test)]
+    local::LOCAL.with(|l| l.borrow_mut().writer.forgot());
+    touch();
+}
+
+/// Take bookmarks or folders out (they can be put back from the bookmarks page). Answers how many went.
+pub fn remove(ids: &[u64]) -> usize {
+    let n = with(|s| s.remove(ids));
+    touch();
+    n
+}
+
+/// Read or change a small file kept beside the places (see `store::keep`). Nothing is kept for a private window.
+pub fn keep_file(name: &str, f: impl FnOnce(Option<String>) -> Option<String>) -> Option<String> {
+    #[cfg(test)]
+    let dir = Some(test_dir());
+    #[cfg(not(test))]
+    let dir = crate::ext::profile_dir();
+    store::keep(&dir?, name, f)
+}
+
+/// Is the page among the bookmarks? While the store is still being read the answer is no: the
+/// window asks again when it is told that the places changed.
 pub fn marked(url: &Url) -> bool {
-    read().bookmarks.iter().any(|b| b.0 == url.as_str())
+    peek(|s| s.marked(url.as_str())).unwrap_or(false)
 }
 
-/// Mark a page to come back to, or take the mark off. Answers whether it is marked now.
+/// Change the bookmarks, and let the windows know. `None` says that nothing could be changed; why is in `said`.
+pub fn change<R>(f: impl FnOnce(&mut Tree, i64) -> R) -> Option<R> {
+    let out = with(|s| match s.change(f) {
+        Ok(r) => Some(r),
+        Err(e) => {
+            s.said.push(e);
+            None
+        }
+    });
+    touch();
+    out
+}
+
+/// Mark a page to come back to (on the bookmarks bar), or take the mark off. Answers whether it is marked now.
 pub fn mark(url: &Url, title: &str) -> bool {
-    let mut p = read();
-    let before = p.bookmarks.len();
-    p.bookmarks.retain(|b| b.0 != url.as_str());
-    let now = p.bookmarks.len() == before;
-    if now {
-        p.bookmarks.push((url.to_string(), title.to_string()));
-    }
-    write(&p);
-    now
+    change(|t, now| {
+        let mut any = false;
+        while let Some(id) = t.by_url(url.as_str()).map(|n| n.id) {
+            t.remove(id);
+            any = true;
+        }
+        if !any {
+            t.add(BAR, None, title, Some(url.as_str()), now);
+        }
+        !any
+    })
+    .unwrap_or(false)
 }
 
 /// What to finish a typed address with: the place gone to most that begins so.
@@ -113,20 +379,12 @@ pub fn complete(typed: &str) -> Option<String> {
     if typed.len() < 2 || typed.contains(' ') {
         return None;
     }
-    let p = read();
-    let bare = |u: &str| u.trim_start_matches("https://").trim_start_matches("http://").trim_start_matches("www.").to_string();
-    let wanted = bare(typed);
-    let mut counts: Vec<(String, usize)> = Vec::new();
-    for u in p.bookmarks.iter().map(|b| &b.0).chain(p.history.iter().map(|h| &h.0)) {
-        let Some(host) = Url::parse(u).ok().and_then(|u| u.host_str().map(|h| h.trim_start_matches("www.").to_string())) else { continue };
-        if host.starts_with(&wanted) {
-            match counts.iter_mut().find(|c| c.0 == host) {
-                Some(c) => c.1 += 1,
-                None => counts.push((host, 1)),
-            }
-        }
-    }
-    counts.into_iter().max_by_key(|c| c.1).map(|c| c.0)
+    with(|s| s.complete(typed, crate::cookies::now()))
+}
+
+/// What to offer for what is typed in the address field.
+pub fn offers(typed: &str, n: usize) -> Vec<Offer> {
+    with(|s| s.offers(typed, n, crate::cookies::now()))
 }
 
 /// The day a time falls on, as "2026-12-31", and the time of day, as "09:05" (UTC).
@@ -143,44 +401,75 @@ pub(crate) fn day(at: i64) -> (String, String) {
     (format!("{y}-{m:02}-{d:02}"), format!("{:02}:{:02}", secs / 3600, secs % 3600 / 60))
 }
 
-const LOOK: &str = "<style>body{font-family:sans-serif;margin:0 auto;max-width:760px;padding:34px 24px;background:#f8f7f3;color:#1b1d26}\
-h1{font-size:30px;margin:0 0 22px}h2{font-size:14px;color:#7c7d84;margin:26px 0 8px;font-weight:normal}\
-.p{display:block;padding:8px 12px;border-radius:8px;text-decoration:none;color:#1b1d26;font-size:15px}.p:hover{background:#ebe9e3}\
-.p small{color:#7c7d84;margin-left:10px;font-size:12px}.p time{color:#7c7d84;font-size:12px;margin-right:12px}.none{color:#7c7d84}</style>";
-
-fn esc(s: &str) -> String {
-    s.replace('&', "&amp;").replace('<', "&lt;").replace('"', "&quot;")
+/// How many seconds the clocks here are ahead of UTC just now.
+pub fn zone() -> i64 {
+    #[cfg(test)]
+    return 0;
+    #[cfg(not(test))]
+    {
+        static ZONE: std::sync::OnceLock<i64> = std::sync::OnceLock::new();
+        *ZONE.get_or_init(zone_of_system)
+    }
 }
 
-fn row(url: &str, title: &str, when: &str) -> String {
-    let short: String = url.chars().take(90).collect();
-    let time = if when.is_empty() { String::new() } else { format!("<time>{when}</time>") };
-    format!("<a class=p href=\"{}\">{time}{}<small>{}</small></a>", esc(url), esc(if title.is_empty() { &short } else { title }), esc(&short))
+#[cfg(all(windows, not(test)))]
+fn zone_of_system() -> i64 {
+    #[repr(C)]
+    struct SystemTime([u16; 8]);
+    #[repr(C)]
+    struct TimeZone {
+        bias: i32,
+        standard_name: [u16; 32],
+        standard_date: SystemTime,
+        standard_bias: i32,
+        daylight_name: [u16; 32],
+        daylight_date: SystemTime,
+        daylight_bias: i32,
+    }
+    unsafe extern "system" {
+        fn GetTimeZoneInformation(info: *mut TimeZone) -> u32;
+    }
+    // SAFETY: the structure is the one the call fills in, and it is all plain numbers.
+    let mut tz: TimeZone = unsafe { std::mem::zeroed() };
+    let which = unsafe { GetTimeZoneInformation(&mut tz) };
+    let bias = tz.bias + match which {
+        1 => tz.standard_bias,
+        2 => tz.daylight_bias,
+        _ => 0,
+    };
+    -(bias as i64) * 60
+}
+
+#[cfg(all(unix, not(test)))]
+fn zone_of_system() -> i64 {
+    #[repr(C)]
+    struct Tm {
+        parts: [std::ffi::c_int; 9],
+        gmtoff: std::ffi::c_long,
+        zone: *const std::ffi::c_char,
+    }
+    unsafe extern "C" {
+        fn localtime_r(t: *const std::ffi::c_long, tm: *mut Tm) -> *mut Tm;
+    }
+    let t = crate::cookies::now() as std::ffi::c_long;
+    // SAFETY: the structure is the one the call fills in, as every system here lays it out.
+    let mut tm: Tm = unsafe { std::mem::zeroed() };
+    if unsafe { localtime_r(&t, &mut tm) }.is_null() { 0 } else { tm.gmtoff as i64 }
+}
+
+#[cfg(not(any(windows, unix, test)))]
+fn zone_of_system() -> i64 {
+    0
 }
 
 /// The `about:bookmarks` page.
 pub fn bookmarks_page() -> String {
-    let p = read();
-    let rows: String = p.bookmarks.iter().map(|(url, title)| row(url, title, "")).collect();
-    let none = "<p class=none>Nothing is marked yet. Ctrl+D marks the page you are on, or takes the mark off.</p>";
-    format!("<!DOCTYPE html><title>Bookmarks</title>{LOOK}<h1>Bookmarks</h1>{}", if rows.is_empty() { none.to_string() } else { rows })
+    pages::bookmarks()
 }
 
-/// The `about:history` page: the latest first, a heading for each day.
+/// The `about:history` page.
 pub fn history_page() -> String {
-    let p = read();
-    let mut out = String::new();
-    let mut last = String::new();
-    for (url, title, at) in p.history.iter().rev() {
-        let (date, time) = day(*at);
-        if date != last {
-            out.push_str(&format!("<h2>{date}</h2>"));
-            last = date;
-        }
-        out.push_str(&row(url, title, &time));
-    }
-    let note = if crate::ext::private() { "A private window adds nothing here." } else { "Nowhere yet. Ctrl+Shift+Delete forgets everything here." };
-    format!("<!DOCTYPE html><title>History</title>{LOOK}<h1>History</h1>{}", if out.is_empty() { format!("<p class=none>{note}</p>") } else { out })
+    pages::history()
 }
 
 #[cfg(test)]
@@ -219,8 +508,8 @@ mod tests {
 
     #[test]
     fn typed_addresses_are_finished_with_the_place_gone_to_most() {
-        KEPT.with(|k| k.borrow_mut().clear());
-        for u in ["https://www.example.com/a", "https://example.com/b", "http://example.org/", "https://example.org/x", "https://example.org/y", "https://exotic.test/", "file:///C:/page.html", "about:blank"] {
+        reset();
+        for u in ["https://www.example.com/a", "https://example.com/b", "http://example.org/", "https://example.org/x", "https://example.org/y", "https://exotic.test/", "file:///C:/page.html", "about:blank", "data:text/html,x"] {
             visit(&Url::parse(u).unwrap());
         }
         assert_eq!(complete("ex").as_deref(), Some("example.org"));
@@ -234,46 +523,57 @@ mod tests {
         assert_eq!(complete("nowhere"), None);
         assert_eq!(complete("xample"), None);
         // The browser's own pages are not places, and going to a page again at once is one visit.
-        let p = read();
-        assert_eq!(p.history.len(), 7);
+        let count = || with(|s| s.history.visits.len());
+        assert_eq!(count(), 7);
         visit(&Url::parse("file:///C:/page.html").unwrap());
-        assert_eq!(read().history.len(), 7);
+        assert_eq!(count(), 7);
         visit(&Url::parse("https://exotic.test/").unwrap());
-        assert_eq!(read().history.len(), 8);
+        assert_eq!(count(), 8);
         // A page is named once it is known what it is called, if it is still the last.
         name(&Url::parse("https://exotic.test/").unwrap(), "Exotic <things> & \"more\"");
         name(&Url::parse("https://example.org/y").unwrap(), "Too late");
         name(&Url::parse("https://exotic.test/").unwrap(), "");
-        let page = history_page();
-        assert!(page.contains("Exotic &lt;things> &amp; &quot;more&quot;"), "{page}");
-        assert!(!page.contains("Too late"));
-        // The latest is first.
-        assert!(page.find("exotic.test").unwrap() < page.find("example.com").unwrap());
+        let titles: Vec<String> = with(|s| s.visits("", 0, 99).0.iter().map(|r| r.title.to_string()).collect());
+        assert_eq!(titles[0], "Exotic <things> & \"more\"");
+        assert!(!titles.contains(&"Too late".to_string()));
+        let before = generation();
         forget();
-        assert!(history_page().contains("Nowhere yet"));
-        assert_eq!(complete("ex"), None);
+        assert!(generation() > before, "the windows are told");
+        assert_eq!((count(), complete("ex")), (0, None));
+        // And the place last gone to before that is a new visit after it.
+        visit(&Url::parse("https://exotic.test/").unwrap());
+        assert_eq!(count(), 1);
     }
 
     #[test]
     fn marks_are_put_on_and_taken_off() {
-        KEPT.with(|k| k.borrow_mut().clear());
+        reset();
         let (a, b) = (Url::parse("https://a.test/one?x=<1>&y=\"2\"").unwrap(), Url::parse("https://b.test/").unwrap());
-        assert!(bookmarks_page().contains("Nothing is marked yet"));
         assert!(!marked(&a));
         assert!(mark(&a, "One"));
         assert!(mark(&b, ""));
         assert!(marked(&a) && marked(&b));
-        let page = bookmarks_page();
-        // In the order they were marked, each a link, and one without a title under its address.
-        assert!(page.find("One").unwrap() < page.find("b.test").unwrap());
-        assert!(page.contains("href=\"https://a.test/one?x=%3C1%3E&amp;y=%222%22\""), "{page}");
-        assert!(page.contains("href=\"https://b.test/\">https://b.test/<small>"), "{page}");
+        // On the bar, in the order they were marked.
+        let bar: Vec<String> = with(|s| s.tree.roots[0].kids.iter().map(|k| k.label().to_string()).collect());
+        assert_eq!(bar, ["One", "b.test/"]);
         // A marked place finishes an address too, and forgetting where one has been leaves the marks.
         assert_eq!(complete("a.t").as_deref(), Some("a.test"));
         forget();
         assert!(marked(&a));
         assert!(!mark(&a, "One"));
         assert!(!marked(&a) && marked(&b));
-        assert!(!bookmarks_page().contains("a.test"));
+    }
+
+    #[test]
+    fn a_private_window_writes_no_visit_down() {
+        reset();
+        let u = Url::parse("https://secret.test/").unwrap();
+        set_private(true);
+        visit(&u);
+        name(&u, "Secret");
+        set_private(false);
+        assert_eq!(with(|s| s.history.visits.len()), 0);
+        assert!(offers("secret", 5).is_empty());
+        assert!(!test_dir().join("history.log").exists());
     }
 }

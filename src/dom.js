@@ -4,7 +4,7 @@
   const native = new Set(Object.getOwnPropertyNames(g));
   const N = {};
   for (const k of ['type', 'name', 'parent', 'children', 'data', 'setData', 'text', 'getAttr', 'setAttr', 'removeAttr', 'attrNames',
-    'intact', 'formValue', 'states', 'docKind', 'beXml', 'parseXml', 'xmlOf', 'xmlPiece', 'writeXml', 'prefix', 'createNs', 'createPi', 'cdata', 'attrNs', 'nameAttr', 'findAttr', 'byTag', 'byTagNs', 'nsOf', 'prefixOf', 'sheetPis', 'sheetPi', 'xpathNames', 'xpath', 'create', 'insert', 'remove', 'clone', 'parse', 'serialize', 'query', 'byId', 'beside', 'end', 'matches', 'log', 'now', 'env', 'resolve', 'fetch', 'computed', 'loadDoc', 'checked', 'setChecked', 'doctype', 'ns', 'parseDoc', 'setSheet', 'navigate', 'keep', 'scrollTo', 'port', 'scrollPart', 'scrolled', 'seen', 'hit', 'extGet', 'extSet', 'value', 'setValue', 'resetValue', 'validity', 'custom', 'setCustom', 'rect', 'rects', 'urlParse', 'random', 'digest', 'storeGet', 'storeSet', 'setUrl', 'historyGo', 'media', 'cssSupports', 'cssExpand', 'activation', 'submit', 'focus', 'selection', 'setSelection', 'selected', 'select', 'animate', 'send', 'arrived', 'busy', 'csp', 'cspTake', 'image', 'settleImages', 'module', 'socket', 'listen', 'say', 'cookies', 'setCookie', 'cv', 'cvs', 'cvDraw', 'cvPattern', 'cvRead', 'cvWrite', 'cvEncode', 'cvDecode', 'world', 'runIn', 'dropDoc', 'importMap', 'attachShadow', 'shadow', 'host', 'up', 'top', 'tpl', 'assigned', 'slotOf', 'allUnder', 'adopt', 'shadowed', 'textRects', 'utf8', 'fromUtf8', 'bytes', 'byteString', 'base64', 'unbase64', 'holds', 'pack', 'worker', 'tellWorker', 'endWorker', 'workerPost', 'workerError', 'workerClose', 'portPair', 'portHere', 'portLeaves', 'portSay', 'blobPut', 'blobGet', 'blobDrop', 'jobs', 'rest', 'dbOrigin', 'dbLock', 'dbClose', 'dbVersion', 'dbOthers', 'dbConnect', 'dbDestroy', 'dbList', 'dbSchema', 'dbBegin', 'dbReady', 'dbEnd', 'dbChange', 'dbNext', 'dbBump', 'dbPut', 'dbEntry', 'dbDelete', 'dbCount', 'dbWalk', 'farOpen', 'farClose', 'farGo', 'farPost', 'farNews', 'farUp', 'serviceFile', 'sw', 'hoard', 'rtc', 'rtcLoad']) {
+    'intact', 'formValue', 'states', 'docKind', 'beXml', 'parseXml', 'xmlOf', 'xmlPiece', 'writeXml', 'prefix', 'createNs', 'createPi', 'cdata', 'attrNs', 'nameAttr', 'findAttr', 'byTag', 'byTagNs', 'nsOf', 'prefixOf', 'sheetPis', 'sheetPi', 'xpathNames', 'xpath', 'create', 'insert', 'remove', 'clone', 'parse', 'serialize', 'query', 'byId', 'beside', 'end', 'matches', 'log', 'now', 'env', 'resolve', 'fetch', 'computed', 'loadDoc', 'checked', 'setChecked', 'doctype', 'ns', 'parseDoc', 'setSheet', 'navigate', 'keep', 'scrollTo', 'port', 'scrollPart', 'scrolled', 'seen', 'hit', 'extGet', 'extSet', 'value', 'setValue', 'resetValue', 'validity', 'custom', 'setCustom', 'rect', 'rects', 'urlParse', 'random', 'digest', 'storeGet', 'storeSet', 'setUrl', 'historyGo', 'media', 'cssSupports', 'cssExpand', 'activation', 'submit', 'focus', 'selection', 'setSelection', 'selected', 'select', 'animate', 'send', 'arrived', 'busy', 'csp', 'cspTake', 'image', 'settleImages', 'module', 'socket', 'listen', 'say', 'cookies', 'setCookie', 'cv', 'cvs', 'cvDraw', 'cvPattern', 'cvRead', 'cvWrite', 'cvEncode', 'cvDecode', 'world', 'runIn', 'dropDoc', 'importMap', 'attachShadow', 'shadow', 'host', 'up', 'top', 'tpl', 'assigned', 'slotOf', 'allUnder', 'adopt', 'shadowed', 'textRects', 'utf8', 'fromUtf8', 'bytes', 'byteString', 'base64', 'unbase64', 'holds', 'pack', 'worker', 'tellWorker', 'endWorker', 'workerPost', 'workerError', 'workerClose', 'portPair', 'portHere', 'portLeaves', 'portSay', 'blobPut', 'blobGet', 'blobDrop', 'jobs', 'rest', 'dbOrigin', 'dbLock', 'dbClose', 'dbVersion', 'dbOthers', 'dbConnect', 'dbDestroy', 'dbList', 'dbSchema', 'dbBegin', 'dbReady', 'dbEnd', 'dbChange', 'dbNext', 'dbBump', 'dbPut', 'dbEntry', 'dbDelete', 'dbCount', 'dbWalk', 'farOpen', 'farClose', 'farGo', 'farPost', 'farNews', 'farUp', 'serviceFile', 'sw', 'hoard', 'fonts', 'fontData', 'rtc', 'rtcLoad']) {
     N[k] = g['__' + k];
     try { delete g['__' + k]; } catch (e) { /* stays as a harmless global */ }
   }
@@ -1884,12 +1884,14 @@
   }
   // Scripts hear that a box was scrolled a moment later, once for however often it was.
   const partsDue = new Set();
+  // An element was scrolled: set by those who watch where things are.
+  let partMoved = () => {};
   function scrolledPart(el) {
     if (!partsDue.size) addTimer(() => {
       const due = [...partsDue];
       partsDue.clear();
       for (const type of ['scroll', 'scrollend']) for (const e of due) { const ev = new Event(type); ev.isTrusted = true; dispatch(e, ev); }
-      if (g.__partMoved) g.__partMoved();
+      partMoved();
     }, 16, [], false);
     partsDue.add(el);
   }
@@ -2924,7 +2926,7 @@
     'background-attachment background-clip background-color background-image background-origin background-position background-repeat background-size ' +
     'border-bottom-color border-bottom-left-radius border-bottom-right-radius border-bottom-style border-bottom-width border-collapse border-left-color border-left-style border-left-width ' +
     'border-right-color border-right-style border-right-width border-spacing border-top-color border-top-left-radius border-top-right-radius border-top-style border-top-width bottom box-shadow box-sizing ' +
-    'break-after break-before break-inside caption-side clear color column-count column-gap column-rule-color column-rule-style column-rule-width column-span column-width content counter-increment counter-reset counter-set cursor direction display empty-cells fill filter flex-basis flex-direction flex-grow flex-shrink flex-wrap float font-family font-feature-settings font-kerning font-size font-style font-variant font-variant-alternates font-variant-caps font-variant-east-asian font-variant-emoji font-variant-ligatures font-variant-numeric font-variant-position font-weight ' +
+    'break-after break-before break-inside caption-side clear color column-count column-gap column-rule-color column-rule-style column-rule-width column-span column-width content counter-increment counter-reset counter-set cursor direction display empty-cells fill filter flex-basis flex-direction flex-grow flex-shrink flex-wrap float font-family font-feature-settings font-kerning font-optical-sizing font-palette font-size font-size-adjust font-stretch font-style font-synthesis-small-caps font-synthesis-style font-synthesis-weight font-variant font-variant-alternates font-variant-caps font-variant-east-asian font-variant-emoji font-variant-ligatures font-variant-numeric font-variant-position font-variation-settings font-weight ' +
     'grid-auto-columns grid-auto-flow grid-auto-rows grid-column-end grid-column-start grid-row-end grid-row-start grid-template-areas grid-template-columns grid-template-rows height ' +
     'justify-content justify-items justify-self left letter-spacing line-height list-style-image list-style-position list-style-type margin-bottom margin-left margin-right margin-top ' +
     'max-height max-width min-height min-width mix-blend-mode object-fit opacity order outline-color outline-offset outline-style outline-width overflow-wrap overflow-x overflow-y ' +
@@ -3373,14 +3375,15 @@
   // what is said is then handed over as it is, to be opened, as well as in words.
   let dev;
   const devtools = g.__dev = () => {
-    if (dev === undefined) { const src = N.env('dev'); if (src) dev = realEval(src)({ wrap, isNode, ID, show, log: N.log, splitRules, eval: realEval }); }
+    if (dev === undefined) { const src = N.env('dev'); if (src) dev = realEval(src)({ wrap, isNode, ID, show, log: N.log, splitRules, eval: realEval, told, setTold: (f) => { told = f; } }); }
     return dev;
   };
   let groups = 0;
   const say = (k, a) => { const d = devtools(); N.log('  '.repeat(groups) + a.map((v) => show(v, 0)).join(' '), k, d ? d.said(a, groups) : undefined); };
   for (const k of ['log', 'info', 'warn', 'error', 'debug']) console[k] = (...a) => say(k, a);
-  // What the developer tools' console shows a value as.
-  g.__inspect = (v) => (typeof v === 'string' ? JSON.stringify(v) : show(v, 0));
+  // What the developer tools' console shows a value as, until the tools themselves say.
+  let told = (v) => (typeof v === 'string' ? JSON.stringify(v) : show(v, 0));
+  g.__inspect = (v) => told(v);
   const counts = new Map(), clocks = new Map();
   const label = (l) => (l === undefined ? 'default' : String(l));
   // A table in words: a row for each thing, a column for each of the names they have.
@@ -3741,14 +3744,14 @@
   g.__setCurrentScript = function (id) { currentScript = id === null ? null : wrap(id); };
   g.__scriptDone = function (id, ok) { dispatch(wrap(id), new Event(ok ? 'load' : 'error')); };
   g.__runModule = function (id, code, url) { runModule(wrap(id), code, url); };
-  g.__documentRead = function () {
+  const documentRead = g.__documentRead = function () {
     if (cspOn) cspFlush();
     if (document.readyState !== 'loading') return;
     document.readyState = 'interactive';
     dispatch(document, new Event('readystatechange'));
   };
   g.__fireLoad = function () {
-    g.__documentRead();
+    documentRead();
     booted = true;
     dispatch(document, new Event('DOMContentLoaded', { bubbles: true }));
     const pictures = (N.query(0, 'img', false) || []).map(wrap);
@@ -5655,8 +5658,12 @@
   // Fonts: what the page's @font-face rules and scripts have loaded, and what is still on its way.
   const STAGES = ['unloaded', 'loading', 'loaded', 'error'];
   const faceData = new WeakMap();
-  const readFace = (line) => { const p = line.split('\t'); return { family: p[0], weight: p[1], style: p[2], display: p[3], unicodeRange: p[4], stage: +p[5] }; };
-  const cssText = (d) => `font-family: ${JSON.stringify(d.family)}; src: ${d.source}; font-weight: ${d.weight}; font-style: ${d.style}; font-display: ${d.display}` + (d.unicodeRange && d.unicodeRange !== 'U+0-10FFFF' ? `; unicode-range: ${d.unicodeRange}` : '');
+  // Each descriptor as scripts call it, what it is if it is not said, and what a rule calls it.
+  const TOLD = [['weight', 'normal', 'font-weight'], ['style', 'normal', 'font-style'], ['stretch', 'normal', 'font-stretch'], ['display', 'auto', 'font-display'], ['unicodeRange', 'U+0-10FFFF', 'unicode-range'],
+    ['featureSettings', 'normal', 'font-feature-settings'], ['variationSettings', 'normal', 'font-variation-settings'], ['sizeAdjust', '100%', 'size-adjust'],
+    ['ascentOverride', 'normal', 'ascent-override'], ['descentOverride', 'normal', 'descent-override'], ['lineGapOverride', 'normal', 'line-gap-override']];
+  const readFace = (line) => { const p = line.split('\t'), d = { family: p[0], stage: +p[p.length - 1] }; TOLD.forEach((t, i) => { d[t[0]] = p[i + 1]; }); return d; };
+  const cssText = (d) => `font-family: ${JSON.stringify(d.family)}; src: ${d.source}` + TOLD.filter((t) => d[t[0]] !== t[1]).map((t) => `; ${t[2]}: ${d[t[0]]}`).join('');
   const reach = (f, stage) => {
     const own = faceData.get(f);
     if (own.stage >= stage && !own.rule) return;
@@ -5667,31 +5674,38 @@
   class FontFace {
     constructor(family, source, descriptors) {
       if (arguments.length < 2) throw new TypeError("Failed to construct 'FontFace': 2 arguments required");
-      const d = Object.assign({ style: 'normal', weight: 'normal', stretch: 'normal', display: 'auto', unicodeRange: 'U+0-10FFFF', featureSettings: 'normal', variant: 'normal', ascentOverride: 'normal', descentOverride: 'normal', lineGapOverride: 'normal' }, descriptors);
-      for (const k in d) d[k] = String(d[k]);
-      d.family = String(family).replace(/^(["'])(.*)\1$/, '$2');
+      const d = { family: String(family), variant: 'normal' };
+      let bad = '';
+      for (const [k, usual, name] of TOLD) {
+        const given = descriptors && descriptors[k];
+        const v = given === undefined ? usual : N.fonts(7, name, String(given));
+        d[k] = v === null ? usual : v;
+        if (v === null) bad = `Failed to set '${given}' as a property value.`;
+      }
       d.stage = 0;
       d.promise = new Promise((yes, no) => { d.yes = yes; d.no = no; });
       d.promise.catch(() => {});
       faceData.set(this, d);
+      if (bad) { d.stage = 3; d.no(new DOMException(bad, 'SyntaxError')); return; }
       if (source instanceof ArrayBuffer || ArrayBuffer.isView(source)) {
         const whole = source instanceof ArrayBuffer;
-        const name = __fontData(whole ? source : source.buffer, whole ? 0 : source.byteOffset, source.byteLength);
+        const name = N.fontData(whole ? source : source.buffer, whole ? 0 : source.byteOffset, source.byteLength);
         d.source = name ? `url("${name}")` : '';
         if (name) d.stage = 2, d.yes(this);
         else d.stage = 3, d.no(new DOMException('Invalid font data in ArrayBuffer.', 'SyntaxError'));
         return;
       }
       d.source = String(source);
-      if (__fonts(1, cssText(d), '') == null) d.stage = 3, d.no(new DOMException(`The source provided ('${d.source}') could not be parsed as a value list.`, 'SyntaxError'));
+      if (N.fonts(1, cssText(d), '') == null) d.stage = 3, d.no(new DOMException(`The source provided ('${d.source}') could not be parsed as a value list.`, 'SyntaxError'));
     }
     get status() { return STAGES[faceData.get(this).stage]; }
     get loaded() { return faceData.get(this).promise; }
     load() {
       const d = faceData.get(this);
-      if (d.stage || d.rule) return d.promise;
+      if (d.rule) return document.fonts[FETCH](this);
+      if (d.stage) return d.promise;
       const see = () => {
-        d.stage = +(__fonts(2, cssText(d), '') || 3);
+        d.stage = +(N.fonts(2, cssText(d), '') || 3);
         if (d.stage === 1) later(see);
         else if (d.stage === 2) d.yes(this);
         else d.stage = 3, d.no(new DOMException('A network error occurred.', 'NetworkError'));
@@ -5701,23 +5715,42 @@
       return d.promise;
     }
   }
-  for (const k of ['family', 'style', 'weight', 'stretch', 'unicodeRange', 'variant', 'featureSettings', 'display', 'ascentOverride', 'descentOverride', 'lineGapOverride'])
-    Object.defineProperty(FontFace.prototype, k, { get() { return faceData.get(this)[k]; }, set(v) { const d = faceData.get(this); if (!d.rule) d[k] = String(v); }, enumerable: true, configurable: true });
+  const FETCH = Symbol('fetch');
+  // A family is told as a style sheet would have it.
+  const GENERIC = /^(serif|sans-serif|monospace|cursive|fantasy|system-ui|math|emoji|fangsong|ui-(serif|sans-serif|monospace|rounded))$/i;
+  Object.defineProperty(FontFace.prototype, 'family', { get() {
+    const d = faceData.get(this);
+    return d.rule || (/^-?[a-z_\u0080-\uffff][\w\u0080-\uffff-]*$/i.test(d.family) && !GENERIC.test(d.family)) ? d.family : JSON.stringify(d.family);
+  }, set(v) { change(this, 'family', String(v)); }, enumerable: true, configurable: true });
+  Object.defineProperty(FontFace.prototype, 'variant', { get() { return 'normal'; }, set() {}, enumerable: true, configurable: true });
+  for (const [k, , name] of TOLD) Object.defineProperty(FontFace.prototype, k, { get() { return faceData.get(this)[k]; }, set(v) {
+    const said = N.fonts(7, name, String(v));
+    if (said === null) throw new DOMException(`Failed to set the '${k}' property on 'FontFace': Failed to set '${v}' as a property value.`, 'SyntaxError');
+    change(this, k, said);
+  }, enumerable: true, configurable: true });
+  /** Give a face another descriptor, on the page too if it is one of its faces. Those of style sheets stay as these say. */
+  const change = (f, k, v) => {
+    const d = faceData.get(f);
+    if (d.rule || d[k] === v) return;
+    const was = cssText(d);
+    d[k] = v;
+    if (d.listed) N.fonts(8, was, cssText(d));
+  };
   class FontFaceSet extends EventTarget {
     #added = new Set();
     #rules = new Map();
     #waiting = null;
     /** The page's faces: those of its style sheets, then those of scripts. */
     #all() {
-      const lines = (__fonts(0, '', '') || '').split('\n').filter(Boolean).map(readFace);
+      const lines = (N.fonts(0, '', '') || '').split('\n').filter(Boolean).map(readFace);
       const listed = [...this.#added].filter((f) => faceData.get(f).listed), seen = new Map(), n = lines.length - listed.length;
       const out = lines.slice(0, Math.max(n, 0)).map((d) => {
-        let key = [d.family, d.weight, d.style, d.display, d.unicodeRange].join('\t');
+        let key = [d.family, ...TOLD.map((t) => d[t[0]])].join('\t');
         while (seen.has(key)) key += '\t';
         let f = this.#rules.get(key);
         if (!f) {
-          f = new FontFace(d.family, 'local(x)', { weight: d.weight, style: d.style, display: d.display, unicodeRange: d.unicodeRange });
-          faceData.get(f).rule = true;
+          f = new FontFace(d.family, 'local(x)');
+          Object.assign(faceData.get(f), d, { rule: true, stage: 0 });
         }
         reach(f, d.stage);
         seen.set(key, f);
@@ -5762,13 +5795,14 @@
     }
     add(f) {
       if (!faceData.has(f)) throw new TypeError("parameter 1 is not of type 'FontFace'");
-      if (faceData.get(f).rule) throw new DOMException('Cannot add a CSS-connected FontFace.', 'InvalidModificationError');
-      if (!this.#added.has(f)) { this.#added.add(f); faceData.get(f).listed = __fonts(3, cssText(faceData.get(f)), '') != null; }
+      // One of a style sheet is there already.
+      if (faceData.get(f).rule) return this;
+      if (!this.#added.has(f)) { this.#added.add(f); faceData.get(f).listed = N.fonts(3, cssText(faceData.get(f)), '') != null; }
       return this;
     }
     delete(f) {
       if (!this.#added.delete(f)) return false;
-      if (faceData.get(f).listed) __fonts(4, cssText(faceData.get(f)), '');
+      if (faceData.get(f).listed) N.fonts(4, cssText(faceData.get(f)), '');
       return true;
     }
     clear() { for (const f of [...this.#added]) this.delete(f); }
@@ -5780,7 +5814,7 @@
     *entries() { for (const f of this.#all()) yield [f, f]; }
     [Symbol.iterator]() { return this.values(); }
     #for(font, text) {
-      const all = this.#all(), got = __fonts(5, String(font), text === undefined ? ' ' : String(text));
+      const all = this.#all(), got = N.fonts(5, String(font), text === undefined ? ' ' : String(text));
       if (got == null) throw new DOMException(`Could not resolve '${font}' as a font.`, 'SyntaxError');
       return got.split(' ').filter(Boolean).map((i) => all[i]).filter(Boolean);
     }
@@ -5788,12 +5822,12 @@
     load(font, text) {
       let faces;
       try { faces = this.#for(font, text); } catch (e) { return Promise.reject(e); }
-      return Promise.all(faces.map((f) => faceData.get(f).rule ? this.#fetch(f) : f.load()));
+      return Promise.all(faces.map((f) => f.load()));
     }
     /** Load a face of a style sheet before any text needs it. */
-    #fetch(f) {
+    [FETCH](f) {
       const at = this.#all().indexOf(f);
-      if (at >= 0 && f.status === 'unloaded') __fonts(6, String(at), '');
+      if (at >= 0 && f.status === 'unloaded') N.fonts(6, String(at), '');
       const see = () => { this.#all(); if (f.status === 'loading' || f.status === 'unloaded') later(see); };
       see();
       return f.loaded;
@@ -5961,7 +5995,7 @@
   const input0 = g.__input;
   g.__input = function (kind) { const r = input0.apply(this, arguments); if (kind === 'scroll' || kind === 'resize') geometryChanged(); return r; };
   g.addEventListener('load', geometryChanged);
-  Object.defineProperty(g, '__partMoved', { value: geometryChanged });
+  partMoved = geometryChanged;
   // ---- the window
   Object.assign(g.navigator, {
     hardwareConcurrency: 4, maxTouchPoints: 0, webdriver: false, doNotTrack: null, pdfViewerEnabled: false, plugins: [], mimeTypes: [],
