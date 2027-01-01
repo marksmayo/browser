@@ -39,9 +39,9 @@
 [![ES6: 98.1%](https://img.shields.io/badge/ES6-98.1%25-yellowgreen)](#brio-among-the-javascript-engines)
 [![ES2016+: 100%](https://img.shields.io/badge/ES2016%2B-100%25-brightgreen)](#brio-among-the-javascript-engines)
 
-[![lines of code: 173,330](https://img.shields.io/badge/lines%20of%20code-173%2C330-informational)](https://github.com/marksmayo/browser)
-[![Rust: 155,755](https://img.shields.io/badge/Rust-155%2C755-dea584?logo=rust&logoColor=white)](https://github.com/marksmayo/browser/search?l=Rust)
-[![JavaScript: 14,305](https://img.shields.io/badge/JavaScript-14%2C305-f1e05a?logo=javascript&logoColor=white)](https://github.com/marksmayo/browser/search?l=JavaScript)
+[![lines of code: 176,530](https://img.shields.io/badge/lines%20of%20code-176%2C530-informational)](https://github.com/marksmayo/browser)
+[![Rust: 158,796](https://img.shields.io/badge/Rust-158%2C796-dea584?logo=rust&logoColor=white)](https://github.com/marksmayo/browser/search?l=Rust)
+[![JavaScript: 14,464](https://img.shields.io/badge/JavaScript-14%2C464-f1e05a?logo=javascript&logoColor=white)](https://github.com/marksmayo/browser/search?l=JavaScript)
 [![Python: 2,905](https://img.shields.io/badge/Python-2%2C905-3572a5?logo=python&logoColor=white)](https://github.com/marksmayo/browser/search?l=Python)
 [![YAML: 362](https://img.shields.io/badge/YAML-362-cb171e?logo=yaml&logoColor=white)](https://github.com/marksmayo/browser/search?l=YAML)
 [![CSS: 3](https://img.shields.io/badge/CSS-3-663399?logo=css&logoColor=white)](https://github.com/marksmayo/browser/search?l=CSS)
@@ -204,7 +204,7 @@ microsoft.com (turned away), adobe.com (HTTP 403), epicgames.com (HTTP 403), red
 
 🥇 has the feature, 🥈 has it partly, blank means not at all. There is no bronze in a feature event.
 
-The 37 features that Swish and at least one other browser have in full are not events: they earn no medals and are left out of the table.
+The 38 features that Swish and at least one other browser have in full are not events: they earn no medals and are left out of the table.
 
 | Event | <img src="docs/logos/ours.png" width="20" alt=""> Swish | <img src="docs/logos/chrome.png" width="20" alt=""> Chrome | <img src="docs/logos/firefox.png" width="20" alt=""> Firefox | <img src="docs/logos/edge.png" width="20" alt=""> Edge | <img src="docs/logos/safari.png" width="20" alt=""> Safari | <img src="docs/logos/opera.png" width="20" alt=""> Opera | Notes |
 |---|:---:|:---:|:---:|:---:|:---:|:---:|---|
@@ -238,7 +238,7 @@ The 37 features that Swish and at least one other browser have in full are not e
 | Process sandboxing and site isolation |  | 🥇 | 🥇 | 🥇 | 🥇 | 🥇 |  |
 | Password manager and sync across devices |  | 🥇 | 🥇 | 🥇 | 🥇 | 🥇 |  |
 | Installable web apps (PWA) | 🥈 | 🥇 | 🥈 | 🥇 | 🥇 |  | Swish: installs from a manifest, with a window of its own, offline by its service worker, and a shortcut in the system's menu (tried on Windows only); no push, badges or notifications; Firefox: limited on desktop; Opera: not on desktop |
-| Menus, context menu and page zoom | 🥈 | 🥇 | 🥇 | 🥇 | 🥇 | 🥇 | Swish: a menu bar worked by mouse or keyboard, a menu for the place under the other mouse button, zoom that lays the page out anew; no submenus, pages are not told of contextmenu, nothing for images or saving |
+| Menus, context menu and page zoom | 🥈 | 🥇 | 🥇 | 🥇 | 🥇 | 🥇 | Swish: a menu bar worked by mouse or keyboard, a menu for the place under the other mouse button or in hand (links, pictures, frames, text and fields, with saving), which pages may replace with their own, zoom that lays the page out anew; no undo or spelling in the menus, and a page is saved without its pictures |
 | **Graphics and media** | | | | | | | |
 | JPEG, GIF, WebP, AVIF images | 🥈 | 🥇 | 🥇 | 🥇 | 🥇 | 🥇 | Swish: JPEG, WebP and GIF, moving ones too; no AVIF, and no moving WebP or PNG |
 | SVG | 🥈 | 🥇 | 🥇 | 🥇 | 🥇 | 🥇 | Swish: inline and as images, styled by style sheets, with gradients, patterns, clipping, masks, markers, filters, text on a path, foreignObject, animation elements and the script interfaces; no vertical text |
