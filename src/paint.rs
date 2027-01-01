@@ -33,17 +33,20 @@ fn blend(dst: u32, c: Color, a: u32) -> u32 {
     (o << 24) | (r << 16) | (g << 8) | b
 }
 
-/// Paint a colour over an opaque pixel, as much of its red, green and blue as `m` says.
-#[inline]
-fn blend_apart(dst: u32, c: Color, m: [u8; 3]) -> u32 {
-    // In steps of a 32nd, as Skia keeps them.
-    let part = |s: u8, d: u32, m: u8| {
-        let m = (m >> 3) as i32;
-        let m = (m + (m >> 4)) * (c.a as i32 + 1) >> 8;
-        let d = (d & 0xFF) as i32;
-        (d + ((s as i32 - d) * m >> 5)) as u32
-    };
-    dst & 0xFF00_0000 | part(c.r, dst >> 16, m[0]) << 16 | part(c.g, dst >> 8, m[1]) << 8 | part(c.b, dst, m[2])
+/// Paint a colour over opaque pixels, as much of its blue, green and red as `cov` says, in 32nds.
+fn blend_apart(dst: &mut [u32], c: Color, cov: &[u8]) {
+    let through = c.a as u32 + 1;
+    for (d, m) in dst.iter_mut().zip(cov.as_chunks::<4>().0) {
+        let m = u32::from_le_bytes(*m);
+        if m == 0 {
+            continue;
+        }
+        let part = |s: u8, at: u32| {
+            let m = (m >> at & 0xFF) * through >> 8;
+            ((*d >> at & 0xFF) * (32 - m) + s as u32 * m >> 5) << at
+        };
+        *d = *d & 0xFF00_0000 | part(c.r, 16) | part(c.g, 8) | part(c.b, 0);
+    }
 }
 
 /// Between two pixels: `a` (of 255) of the way from `old` to `new`.
@@ -219,7 +222,7 @@ impl Canvas {
         fonts.steps(font, text, &mut steps);
         // On pixels so small that single ones are not seen, colours need not be told apart.
         let lcd = self.lcd && self.scale < 1.5;
-        let (inks, ink) = (crate::raster::inks(c), crate::raster::ink(c));
+        let ink = crate::raster::ink(c);
         for (i, s) in steps.iter().enumerate() {
             // The space between letters comes after all that belongs to one.
             let adv = s.adv * size + if steps.get(i + 1).is_none_or(|n| n.chars > 0) { letter_spacing } else { 0.0 };
@@ -251,11 +254,7 @@ impl Canvas {
                         continue;
                     }
                     if g.lcd {
-                        for (d, m) in dst.iter_mut().zip(g.cov[part.start * 3..part.end * 3].as_chunks::<3>().0) {
-                            if *m != [0; 3] {
-                                *d = blend_apart(*d, c, std::array::from_fn(|k| inks[k][m[k] as usize]));
-                            }
-                        }
+                        blend_apart(dst, c, &g.cov[part.start * 4..part.end * 4]);
                         continue;
                     }
                     for (d, &s) in dst.iter_mut().zip(&g.cov[part]) {
@@ -2269,6 +2268,19 @@ mod tests {
         // The middle of a stroke has just the colour asked for.
         let s = squares("color:#00f", "a");
         assert_eq!(s.px(2, 10), BLUE);
+    }
+
+    #[test]
+    fn the_colours_of_pixels_are_mixed_each_by_its_own_part() {
+        let (c, paper) = (Color { r: 255, g: 0, b: 64, a: 255 }, 0xFF10_2030);
+        let cov: Vec<u8> = (0..6).flat_map(|i| [32, i * 5, 0, 0]).collect();
+        let mut px = vec![paper; 6];
+        blend_apart(&mut px, c, &cov);
+        for (i, p) in px.iter().enumerate() {
+            assert_eq!(*p, 0xFF10_0040 | (0x20 * (32 - i as u32 * 5) >> 5) << 8, "{i}");
+        }
+        blend_apart(&mut px, Color { a: 127, ..c }, &[0, 0, 32, 0].repeat(6));
+        assert_eq!(px[0] >> 16, 0xFF87, "half see-through");
     }
 
     #[test]

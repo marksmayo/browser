@@ -7,6 +7,7 @@
 
 use crate::css::Color;
 use crate::font::Glyph;
+use crate::map::HashMap;
 use crate::look::Place;
 use skrifa::instance::{Location, Size};
 use skrifa::outline::{DrawSettings, Engine, GlyphStyles, HintingInstance, HintingOptions, OutlineGlyphCollection, OutlineGlyphFormat, OutlinePen, SmoothMode, Target};
@@ -56,11 +57,49 @@ pub struct Ask {
 pub struct Fitter {
     styles: Option<GlyphStyles>,
     sizes: Vec<(u32, Option<HintingInstance>)>,
+    /// Outlines by size, glyph and whether they are to lean: fitting one takes longer than all the rest,
+    /// and a letter is wanted at each quarter of a pixel.
+    shapes: HashMap<(u32, u16, bool), Shape>,
+}
+
+/// An outline in pixels, and whether its edges are to be smoothed up and down too.
+struct Shape {
+    parts: Vec<Part>,
+    smooth: bool,
+}
+
+#[derive(Clone, Copy)]
+enum Part {
+    Move(f32, f32),
+    Line(f32, f32),
+    Quad(f32, f32, f32, f32),
+    Cubic(f32, f32, f32, f32, f32, f32),
+    Close,
+}
+
+impl OutlinePen for Shape {
+    fn move_to(&mut self, x: f32, y: f32) {
+        self.parts.push(Part::Move(x, y));
+    }
+    fn line_to(&mut self, x: f32, y: f32) {
+        self.parts.push(Part::Line(x, y));
+    }
+    fn quad_to(&mut self, cx: f32, cy: f32, x: f32, y: f32) {
+        self.parts.push(Part::Quad(cx, cy, x, y));
+    }
+    fn curve_to(&mut self, cx: f32, cy: f32, dx: f32, dy: f32, x: f32, y: f32) {
+        self.parts.push(Part::Cubic(cx, cy, dx, dy, x, y));
+    }
+    fn close(&mut self) {
+        self.parts.push(Part::Close);
+    }
 }
 
 impl Fitter {
     /// For how many sizes of a face that is kept.
     const SIZES: usize = 8;
+    /// How many outlines of a face are kept.
+    const SHAPES: usize = 1024;
 
     fn at(&mut self, way: Way, px: f32, outlines: &OutlineGlyphCollection, place: &Location) -> Option<&HintingInstance> {
         if let Some(i) = self.sizes.iter().position(|s| s.0 == px.to_bits()) {
@@ -86,13 +125,13 @@ impl Fitter {
 /// whether its edges are to be smoothed up and down too. One that says nothing of it gets that if it is
 /// large or has no instructions.
 fn wishes(font: &FontRef, px: f32) -> (bool, bool) {
-    let table = |tag: &[u8; 4]| font.table_data(Tag::new(tag)).map(|d| d.as_bytes().to_vec());
-    let gasp = table(b"gasp").unwrap_or_default();
+    let table = |tag: &[u8; 4]| font.table_data(Tag::new(tag)).map_or(&[][..], |d| d.as_bytes());
+    let gasp = table(b"gasp");
     let word = |i: usize| gasp.get(i * 2..i * 2 + 2).map_or(0, |b| u16::from_be_bytes([b[0], b[1]]));
     let told = (0..word(1) as usize).map(|i| (word(2 + i * 2), word(3 + i * 2))).find(|r| px.round() <= r.0 as f32);
     match told {
         Some((_, flags)) if word(0) >= 1 => (flags & 4 != 0, flags & 8 != 0),
-        _ => (true, px > 20.0 || [b"fpgm", b"prep"].iter().all(|t| table(t).is_none_or(|t| t.is_empty()))),
+        _ => (true, px > 20.0 || [b"fpgm", b"prep"].iter().all(|t| table(t).is_empty())),
     }
 }
 
@@ -214,24 +253,28 @@ fn covered(lines: &Lines, (x0, y0): (f32, f32), w: usize, h: usize) -> Vec<f32> 
 fn hit(lines: &Lines, (x0, y0): (f32, f32), w: usize, h: usize) -> Vec<f32> {
     // How far into a sample the point is: what the letters of DirectWrite fit best.
     const INTO: f32 = 0.25;
-    let mut out = vec![0.0; w * h];
+    let mut turns = vec![0i16; w * h];
     for &(a, b) in &lines.all {
-        let (top, end, way) = if a.1 < b.1 { (a, b, 1.0) } else { (b, a, -1.0) };
+        let (top, end, way) = if a.1 < b.1 { (a, b, 1) } else { (b, a, -1) };
         let slope = (end.0 - top.0) / (end.1 - top.1);
         let rows = (top.1 - y0 - 0.5).ceil().max(0.0) as usize..((end.1 - y0 - 0.5).ceil().max(0.0) as usize).min(h);
         for row in rows {
             let x = top.0 + (row as f32 + 0.5 + y0 - top.1) * slope - x0;
-            let first = (x - INTO).ceil().max(0.0) as usize;
+            // Rounded up, without the call that `ceil` is.
+            let past = (x - INTO).max(0.0);
+            let first = past as usize + (past as usize as f32 != past) as usize;
             if first < w {
-                out[row * w + first] += way;
+                let turn = &mut turns[row * w + first];
+                *turn = turn.wrapping_add(way);
             }
         }
     }
-    for row in out.chunks_exact_mut(w) {
-        let mut round = 0.0;
-        for v in row {
-            round += *v;
-            *v = if round != 0.0 { 1.0 } else { 0.0 };
+    let mut out = vec![0.0; w * h];
+    for (row, turns) in out.chunks_exact_mut(w).zip(turns.chunks_exact(w)) {
+        let mut round = 0i16;
+        for (v, t) in row.iter_mut().zip(turns) {
+            round = round.wrapping_add(*t);
+            *v = (round != 0) as u8 as f32;
         }
     }
     out
@@ -250,18 +293,42 @@ pub fn glyph(data: &[u8], index: u32, places: &[Place], fitter: &mut Fitter, gid
     drawn(WAY, data, index, places, fitter, gid, ask).unwrap_or_else(Glyph::empty)
 }
 
-fn drawn(way: Way, data: &[u8], index: u32, places: &[Place], fitter: &mut Fitter, gid: u16, ask: Ask) -> Option<Glyph> {
+/// The outline of a glyph at a size, fitted as the system does it.
+fn shape(way: Way, data: &[u8], index: u32, places: &[Place], fitter: &mut Fitter, gid: u16, px: f32, lean: bool) -> Option<Shape> {
     let font = FontRef::from_index(data, index).ok()?;
     let outlines = font.outline_glyphs();
     let outline = outlines.get(GlyphId::new(gid as u32))?;
     let place = font.axes().location(places.iter().map(|p| (Tag::new(&p.0), f32::from_bits(p.1))));
+    let (fits, smooth) = if way == Way::Told { wishes(&font, px) } else { (true, true) };
+    let mut out = Shape { parts: Vec::new(), smooth };
+    // A slanted letter has no stems to fit.
+    if let Some(f) = Some(()).filter(|_| fits && !(lean && way == Way::Fitted)).and_then(|_| fitter.at(way, px, &outlines, &place)) {
+        if outline.draw(DrawSettings::hinted(f, false), &mut out).is_ok() {
+            return Some(out);
+        }
+        out.parts.clear();
+    }
+    outline.draw(DrawSettings::unhinted(Size::new(px), &place), &mut out).ok()?;
+    Some(out)
+}
+
+fn drawn(way: Way, data: &[u8], index: u32, places: &[Place], fitter: &mut Fitter, gid: u16, ask: Ask) -> Option<Glyph> {
     let px = ask.px;
     if !(px > 0.0 && px < 16384.0) {
         return None;
     }
     let way = if px > LARGEST { Way::Plain } else { way };
+    let key = (px.to_bits(), gid, ask.lean);
+    if !fitter.shapes.contains_key(&key) {
+        let made = shape(way, data, index, places, fitter, gid, px, ask.lean)?;
+        if fitter.shapes.len() >= Fitter::SHAPES {
+            fitter.shapes.clear();
+        }
+        fitter.shapes.insert(key, made);
+    }
+    let Shape { parts, smooth } = &fitter.shapes[&key];
+    let smooth = *smooth;
     let lcd = ask.lcd && way != Way::Plain && px <= LARGEST_LCD;
-    let (fits, smooth) = if way == Way::Told { wishes(&font, px) } else { (true, true) };
     // Are samples tried at a point, or is it found how much of each is covered?
     let tried = way == Way::Told && (lcd || !smooth);
     // How many samples there are across a pixel, and how many rows down.
@@ -281,13 +348,14 @@ fn drawn(way: Way, data: &[u8], index: u32, places: &[Place], fitter: &mut Fitte
         start: (0.0, 0.0),
         at: (0.0, 0.0),
     };
-    // A slanted letter has no stems to fit.
-    let fitted = if fits && !(ask.lean && way == Way::Fitted) { fitter.at(way, px, &outlines, &place) } else { None };
-    let done = fitted.is_some_and(|f| outline.draw(DrawSettings::hinted(f, false), &mut lines).is_ok());
-    if !done {
-        lines.all.clear();
-        (lines.start, lines.at) = ((0.0, 0.0), (0.0, 0.0));
-        outline.draw(DrawSettings::unhinted(Size::new(px), &place), &mut lines).ok()?;
+    for part in parts {
+        match *part {
+            Part::Move(x, y) => lines.move_to(x, y),
+            Part::Line(x, y) => lines.line_to(x, y),
+            Part::Quad(cx, cy, x, y) => lines.quad_to(cx, cy, x, y),
+            Part::Cubic(cx, cy, dx, dy, x, y) => lines.curve_to(cx, cy, dx, dy, x, y),
+            Part::Close => lines.close(),
+        }
     }
     lines.close();
     let (mut x0, mut y0, mut x1, mut y1) = (f32::MAX, f32::MAX, f32::MIN, f32::MIN);
@@ -321,23 +389,29 @@ fn drawn(way: Way, data: &[u8], index: u32, places: &[Place], fitter: &mut Fitte
     let mut cov = vec![0u8; w * h * if lcd { 3 } else { 1 }];
     // The samples of a row of pixels, with a pixel of nothing on both sides.
     let mut line = vec![0.0f32; wide + 2 * across];
+    // For each of those, all before it together.
+    let mut sums = vec![0.0f32; line.len() + 1];
     for y in 0..h {
         line.fill(0.0);
         for row in dots[y * down * wide..(y + 1) * down * wide].chunks_exact(wide) {
             for (l, d) in line[across..].iter_mut().zip(row) {
-                *l += d / sy;
+                *l += d;
             }
         }
+        for i in 0..line.len() {
+            sums[i + 1] = sums[i] + line[i];
+        }
         for x in 0..w {
+            let sum = |from: usize, n: usize| sums[x * across + from + n] - sums[x * across + from];
             let near = &line[x * across..(x + 3) * across];
             if !lcd {
-                cov[y * w + x] = (near[across..2 * across].iter().sum::<f32>() / sx * 255.0 + 0.5) as u8;
+                cov[y * w + x] = (sum(across, across) / (sx * sy) * 255.0 + 0.5) as u8;
                 continue;
             }
             for k in 0..3 {
                 // For the one a pixel's width about the middle of the colour, for the other as `SPREAD` has it.
                 let of = if way == Way::Told {
-                    near[4 + k * 2..10 + k * 2].iter().sum::<f32>() * 255.0 / 6.0 + 0.01
+                    sum(4 + k * 2, 6) * 255.0 / (6.0 * sy) + 0.01
                 } else {
                     near.iter().zip(&SPREAD[k]).map(|(d, &s)| (d * 255.0).round() * s as f32).sum::<f32>() / 256.0
                 };
@@ -402,9 +476,21 @@ fn table(level: usize, contrast: f32, power: Option<f32>) -> [u8; 256] {
     })
 }
 
-/// The tables for the three colours of text in `c`.
-pub fn inks(c: Color) -> [&'static [u8; 256]; 3] {
-    [c.r, c.g, c.b].map(|v| &tables()[v as usize >> 5])
+/// How strong the colours of an ink are, which is all of it that matters to the edges of its letters.
+pub fn strength(c: Color) -> u32 {
+    (c.r as u32 >> 5) << 6 | (c.g as u32 >> 5) << 3 | c.b as u32 >> 5
+}
+
+/// Make the letter ready for an ink. That is done once, for the letter and the strength of the ink, so
+/// that to paint it takes no more than mixing.
+pub fn inked(mut g: Glyph, c: Color) -> Glyph {
+    if g.lcd {
+        // In steps of a 32nd, as Skia keeps them.
+        let table = |v: u8| tables()[v as usize >> 5].map(|m| (m >> 3) + (m >> 7));
+        let (r, green, b) = (table(c.r), table(c.g), table(c.b));
+        g.cov = g.cov.as_chunks::<3>().0.iter().flat_map(|m| [b[m[2] as usize], green[m[1] as usize], r[m[0] as usize], 0]).collect();
+    }
+    g
 }
 
 /// The table for grey text in `c`, on the system that has one for it.
@@ -481,6 +567,17 @@ mod tests {
         // Well before that their colours are not told apart any more.
         let lcd = |px: f32| square(Way::Told, &[], Ask { px, lcd: true, ..ASK }).lcd;
         assert_eq!((lcd(48.0), lcd(49.0)), (true, false));
+    }
+
+    #[test]
+    fn a_letter_is_made_ready_for_its_ink() {
+        let c = |v: u8| Color { r: v, g: 0, b: 255, a: 255 };
+        let g = square(Way::Told, &[], Ask { lcd: true, ..ASK });
+        let (n, ready) = (g.w * g.h, inked(g, c(0)));
+        assert_eq!(ready.cov.len(), n * 4);
+        // Nothing beside the letter, and all of the colour in its middle.
+        assert_eq!((&ready.cov[..4], &ready.cov[12..16]), (&[0; 4][..], &[32, 32, 32, 0][..]));
+        assert_eq!((strength(c(0)), strength(c(31)), strength(c(255))), (7, 7, 7 << 6 | 7));
     }
 
     #[test]

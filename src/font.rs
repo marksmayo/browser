@@ -157,7 +157,8 @@ pub struct Glyph {
     pub left: i32,
     pub top: i32,
     pub cov: Vec<u8>,
-    /// Has `cov` red, green and blue of each pixel apart?
+    /// Has `cov` the colours of each pixel apart? Then it has red, green and blue from `raster::glyph`, of
+    /// 255, and once it is ready for an ink four to a pixel, as they are in a picture, of 32.
     pub lcd: bool,
     /// The pixels of one in colour (0xAARRGGBB), which `cov` then has the shape of.
     pub px: Vec<u32>,
@@ -1825,7 +1826,7 @@ impl Fonts {
         let part = x - x.floor();
         let rgb = (ink.r as u32) << 16 | (ink.g as u32) << 8 | ink.b as u32 | 0xFF00_0000;
         let tint = if !self.tinted.is_empty() && self.tinted.contains(&(face, gid)) { rgb } else { 0 };
-        let key = ((face as u64) << 32 | (lcd as u64) << 19 | ((part * 4.0) as u64) << 17 | (gid as u64) << 1 | s.lean as u64, (px.to_bits() as u64) << 32 | tint as u64);
+        let key = ((face as u64) << 32 | (if lcd { crate::raster::strength(ink) as u64 } else { 0 }) << 20 | (lcd as u64) << 19 | ((part * 4.0) as u64) << 17 | (gid as u64) << 1 | s.lean as u64, (px.to_bits() as u64) << 32 | tint as u64);
         let (faces, tinted) = (&mut self.faces, &mut self.tinted);
         let g = self.glyphs.entry(key).or_insert_with(|| {
             let blank = s.adv == 0.0 && gid == 0;
@@ -1841,7 +1842,7 @@ impl Fonts {
                 }
                 (None, Some(f)) => {
                     let ask = crate::raster::Ask { px: px * f.scale, x: part, bold: f.bold, lean: f.slant || s.lean, lcd };
-                    crate::raster::glyph(&f.data, f.index, &f.places, &mut f.fitter, gid, ask)
+                    crate::raster::inked(crate::raster::glyph(&f.data, f.index, &f.places, &mut f.fitter, gid, ask), ink)
                 }
                 _ => Glyph::empty(),
             }
