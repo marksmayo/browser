@@ -759,7 +759,7 @@
       "edge": "gold",
       "safari": "gold",
       "opera": "gold",
-      "note": "Swish: a menu bar worked by mouse or keyboard, a menu for the place under the other mouse button, zoom that lays the page out anew; no submenus, pages are not told of contextmenu, nothing for images or saving"
+      "note": "Swish: a menu bar worked by mouse or keyboard, a menu for the place under the other mouse button or in hand (links, pictures, frames, text and fields, with saving), which pages may replace with their own, zoom that lays the page out anew; no undo or spelling in the menus, and a page is saved without its pictures"
     },
     {
       "category": "Browser",

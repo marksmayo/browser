@@ -185,6 +185,7 @@
       for (const k of ['screenX', 'screenY', 'clientX', 'clientY', 'button', 'buttons']) this[k] = init[k] || 0;
       for (const k of ['ctrlKey', 'shiftKey', 'altKey', 'metaKey']) this[k] = !!init[k];
       this.relatedTarget = init.relatedTarget || null;
+      this.which = /^(mouse|pointer)(move|over|out|enter|leave)$/.test(type) && !this.buttons ? 0 : this.button + 1;
     }
     initMouseEvent(type, bubbles, cancelable, view, detail, sx, sy, cx, cy, ctrl, alt, shift, meta, button, related) {
       this.initUIEvent(type, bubbles, cancelable, view, detail);
@@ -1951,7 +1952,7 @@
   }
   // ---------------------------------------------------------------- event handler properties
   // on<event> properties: a function set by script, else the element's on<event> attribute compiled on demand.
-  const HANDLERS = 'abort blur cancel change click close contextmenu dblclick error focus input invalid keydown keypress keyup load mousedown mouseenter mouseleave mousemove mouseout mouseover mouseup reset resize scroll select submit toggle wheel'.split(' ');
+  const HANDLERS = 'abort auxclick blur cancel change click close contextmenu dblclick error focus input invalid keydown keypress keyup load mousedown mouseenter mouseleave mousemove mouseout mouseover mouseup reset resize scroll select submit toggle wheel'.split(' ');
   const handlerProps = {};
   for (const type of HANDLERS) {
     const d = {
@@ -3965,7 +3966,7 @@
     }
   };
   Object.defineProperty(Document.prototype, 'adoptedStyleSheets', adopting);
-  const KEY_CODES = { Enter: 13, Escape: 27, ' ': 32, ArrowLeft: 37, ArrowUp: 38, ArrowRight: 39, ArrowDown: 40, Backspace: 8, Tab: 9, Delete: 46, PageUp: 33, PageDown: 34, End: 35, Home: 36 };
+  const KEY_CODES = { Enter: 13, Escape: 27, ' ': 32, ArrowLeft: 37, ArrowUp: 38, ArrowRight: 39, ArrowDown: 40, Backspace: 8, Tab: 9, Delete: 46, PageUp: 33, PageDown: 34, End: 35, Home: 36, ContextMenu: 93, F10: 121 };
   // Input from the window. Answers false when the page cancelled the default action.
   let overEl = null;
   const switchedOff = (el) => { for (let n = el; n && n.nodeType === 1; n = n.parentNode) if (/^(button|input|select|textarea)$/.test(n.localName) && n.disabled) return true; return false; };
@@ -4085,6 +4086,14 @@
     if (kind === 'pick') { selections.told(id, detail); return true; }
     if (kind === 'selectstart') return dispatch(id === null ? document : wrap(id), trusted(new Event('selectstart', { bubbles: true, cancelable: true, composed: true })));
     if (kind === 'copy' || kind === 'cut' || kind === 'paste') return selections.clip(kind, id);
+    if (kind === 'reframe') {
+      // Where it has gone since, not where its element would have it.
+      const frame = wrap(id), doc = frame._cdoc, at = doc && doc._url;
+      unloadFrame(frame);
+      if (at && !/^about:/.test(at)) def(frame, '_goto', at);
+      loadFrame(frame);
+      return true;
+    }
     if (kind === 'reveal') { selections.reveal(wrap(id)); return true; }
     if (kind === 'focus') { moveFocus(id === null ? null : wrap(id)); return true; }
     if (kind === 'beforeinput' || kind === 'input' || kind === 'change') {
@@ -4107,8 +4116,8 @@
     let on = target[ID];
     while (on !== null && N.type(on) !== 1) on = N.up(on);
     const el = on === null ? document.documentElement : wrap(on);
-    const down = kind === 'mousedown' || (kind === 'mousemove' && detail === 'down');
-    const init = Object.assign({ bubbles: true, cancelable: true, composed: true, view: g, clientX: x, clientY: y - g.scrollY, screenX: x, screenY: y - g.scrollY, detail: kind === 'mousemove' ? 0 : +detail || 1, buttons: down ? 1 : 0 }, held);
+    const other = /^(other|aux|contextmenu)/.test(kind), down = /^(mouse|other)down$/.test(kind) || (kind === 'mousemove' && detail === 'down');
+    const init = Object.assign({ bubbles: true, cancelable: true, composed: true, view: g, clientX: x, clientY: y - g.scrollY, screenX: x, screenY: y - g.scrollY, detail: kind === 'mousemove' ? 0 : +detail || 1, button: other && detail !== 'key' ? 2 : 0, buttons: !down ? 0 : other ? 2 : 1 }, held);
     const make = (C, type, more) => { const ev = trusted(new C(type, Object.assign({}, init, C === PointerEvent ? { pointerId: 1, pointerType: 'mouse', isPrimary: true, pressure: down ? 0.5 : 0 } : null, more))); ev.pageX = x; ev.pageY = y; ev.x = init.clientX; ev.y = init.clientY; return ev; };
     if (kind === 'mousemove') {
       const old = overEl && overEl.isConnected ? overEl : null;
@@ -4125,6 +4134,15 @@
       }
       dispatch(el, make(PointerEvent, 'pointermove'));
       return dispatch(el, make(MouseEvent, 'mousemove'));
+    }
+    if (kind === 'otherdown' || kind === 'otherup') {
+      dispatch(el, make(PointerEvent, 'pointer' + kind.slice(5)));
+      return dispatch(el, make(MouseEvent, 'mouse' + kind.slice(5)));
+    }
+    if (other) {
+      if (kind === 'auxclick' && switchedOff(el)) return false;
+      // As with a click, only what pointed is told of it, and nothing if that was a key.
+      return dispatch(el, make(PointerEvent, kind, Object.assign({ isPrimary: false, pressure: 0, detail: kind === 'auxclick' ? 1 : 0 }, detail === 'key' ? { pointerId: -1, pointerType: '' } : null)));
     }
     if (/^dr/.test(kind)) return selections.drag(kind === 'drop' ? JSON.parse(N.files(null, detail)).map(pickedFile) : null, (dataTransfer) => dispatch(el, make(g.DragEvent, kind, { cancelable: kind !== 'dragleave', detail: 0, dataTransfer })));
     if (kind === 'wheel') return dispatch(el, make(WheelEvent, 'wheel', { deltaY: +detail, detail: 0 }));

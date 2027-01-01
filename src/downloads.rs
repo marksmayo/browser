@@ -193,6 +193,17 @@ fn now() -> i64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64)
 }
 
+/// Write down that a file was made with what came from an address.
+fn noted(path: PathBuf, size: usize, from: &Url) -> Kept {
+    let mut from = from.clone();
+    let _ = from.set_username("");
+    let _ = from.set_password(None);
+    let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let kept = Kept { name, path, from: from.to_string(), at: now(), size: size as u64 };
+    note(&kept);
+    kept
+}
+
 /// Put bytes in the Downloads folder under a name no file there has yet, and write it down.
 pub fn save(name: &str, bytes: &[u8], from: &Url) -> Result<Kept, String> {
     use std::io::Write;
@@ -214,12 +225,7 @@ pub fn save(name: &str, bytes: &[u8], from: &Url) -> Result<Kept, String> {
                     let _ = std::fs::remove_file(&path);
                     return Err(format!("{}: {e}", path.display()));
                 }
-                let mut from = from.clone();
-                let _ = from.set_username("");
-                let _ = from.set_password(None);
-                let kept = Kept { name: called, path, from: from.to_string(), at: now(), size: bytes.len() as u64 };
-                note(&kept);
-                return Ok(kept);
+                return Ok(noted(path, bytes.len(), from));
             }
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
             Err(e) => return Err(format!("{}: {e}", path.display())),
@@ -228,28 +234,48 @@ pub fn save(name: &str, bytes: &[u8], from: &Url) -> Result<Kept, String> {
     Err(format!("{}: too many files of that name", dir.display()))
 }
 
-/// Keep what a server sent. A body that was cut short is not kept as if it were whole.
-pub fn keep(r: &Resource) -> Result<Kept, String> {
+/// A body that was cut short is not kept as if it were whole.
+fn whole(r: &Resource) -> Result<(), String> {
     let header = |n: &str| r.headers.iter().find(|h| h.0.eq_ignore_ascii_case(n)).map(|h| h.1.trim());
     let said: Option<u64> = header("content-length").and_then(|v| v.parse().ok());
     if header("content-encoding").is_none() && said.is_some_and(|n| n > r.bytes.len() as u64) {
         return Err(format!("Only {} of its {} arrived: it is larger than Swish fetches in one piece", size(r.bytes.len() as u64), size(said.unwrap_or(0))));
     }
+    Ok(())
+}
+
+/// Keep what a server sent.
+pub fn keep(r: &Resource) -> Result<Kept, String> {
+    whole(r)?;
     save(&name_for(&r.url, &r.headers, &r.content_type), &r.bytes, &r.url)
 }
 
 /// Fetch what a link marked `download` points at, and keep it under the name the link gives.
 pub fn fetch(net: &mut crate::net::Net, url: &Url, name: &str) -> Result<Kept, String> {
+    let (called, r) = get(net, url, name, false)?;
+    save(&called, &r.bytes, &r.url)
+}
+
+/// Fetch something to keep, and say what to call it: by the name given, or the one its server gives it.
+/// A server's word that it has no such thing is not kept, unless whatever it says is wanted (`any`).
+pub fn get(net: &mut crate::net::Net, url: &Url, name: &str, any: bool) -> Result<(String, Resource), String> {
     let r = net.fetch(url)?;
-    if !(200..300).contains(&r.status) {
+    if !any && !(200..300).contains(&r.status) {
         return Err(format!("{url}: the server answered {}", r.status));
     }
+    whole(&r)?;
     let mut called = if name.trim().is_empty() { name_for(&r.url, &r.headers, &r.content_type) } else { safe(name) };
     let ext = ending(&r.content_type);
     if !called.contains('.') && !ext.is_empty() {
         called = format!("{called}.{ext}");
     }
-    save(&called, &r.bytes, &r.url)
+    Ok((called, r))
+}
+
+/// Put bytes where the user chose to have them, in place of what is there, and write it down.
+pub fn put(path: &std::path::Path, bytes: &[u8], from: &Url) -> Result<Kept, String> {
+    std::fs::write(path, bytes).map_err(|e| format!("{}: {e}", path.display()))?;
+    Ok(noted(path.to_path_buf(), bytes.len(), from))
 }
 
 /// May a link marked `download` on a page keep what it points at? What is the page's own, or
