@@ -4,9 +4,7 @@
 use super::*;
 use std::f64::consts::TAU;
 
-const FILES: [(&str, &[u8]); 6] = [
-    ("aac", include_bytes!("testdata/tone.aac")),
-    ("m4a", include_bytes!("testdata/tone.m4a")),
+const FILES: [(&str, &[u8]); 4] = [
     ("mp3", include_bytes!("testdata/tone.mp3")),
     ("opus", include_bytes!("testdata/tone.opus")),
     ("webm", include_bytes!("testdata/tone-opus.webm")),
@@ -64,11 +62,18 @@ fn files_of_each_kind_are_read() {
         eprintln!("{name}: {} channels of {}", s.ch.len(), c.len());
     }
     // What was put in front and behind by what made it is left out.
-    let s = whole(FILES[3].1.to_vec(), 48000.0).unwrap();
+    let s = whole(FILES[1].1.to_vec(), 48000.0).unwrap();
     assert_eq!((s.ch.len(), s.len()), (2, 14400));
     assert!((level(&s.ch[1][4800..9600], 660.0, 48000.0) - 0.5).abs() < 0.05);
     let worst = s.ch[0][1000..13000].iter().zip(&tone(14400, 48000.0)[1000..]).fold(0.0f32, |m, (a, b)| m.max((a - b).abs()));
     assert!(worst < 0.05, "it is where it was: {worst}");
+}
+
+#[test]
+fn aac_is_not_played() {
+    // Frames of AAC as they come by themselves (ADTS: 44100 Hz, two channels, 64 bytes each).
+    let frame = [&[0xFF, 0xF1, 0x50, 0x80, 0x08, 0x1F, 0xFC][..], &[0x21; 57]].concat();
+    assert!(whole(frame.repeat(50), 48000.0).is_err());
 }
 
 #[test]

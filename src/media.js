@@ -61,14 +61,16 @@
   };
 
   // ---------------------------------------------------------------- getting a file
-  const TYPES = [[/^audio\/(wav|wave|x-wav|x-pn-wav|vnd\.wave)$/, /^\s*(1|3|)\s*$/, true], [/^audio\/(mpeg|mp3|x-mp3)$/, /^\s*(mp3|)\s*$/, false], [/^audio\/(mp4|x-m4a|m4a)$/, /^\s*(mp4a\.40\.(0?2)|mp4a\.6[79b]|mp3|flac|opus|)\s*$/i, true], [/^audio\/(aac|x-aac)$/, /^\s*$/, true],
+  const TYPES = [[/^audio\/(wav|wave|x-wav|x-pn-wav|vnd\.wave)$/, /^\s*(1|3|)\s*$/, true], [/^audio\/(mpeg|mp3|x-mp3)$/, /^\s*(mp3|)\s*$/, false], [/^audio\/(mp4|x-m4a|m4a)$/, /^\s*(mp4a\.6[9b]|mp3|flac|opus)\s*$/i, true],
     [/^audio\/(flac|x-flac)$/, /^\s*(flac|)\s*$/, true], [/^(audio|application)\/ogg$/, /^\s*(vorbis|opus|flac|)\s*$/, true], [/^audio\/webm$/, /^\s*(vorbis|opus|)\s*$/, true]];
   const can = (type) => {
     const [what, ...more] = `${type}`.split(';'), kind = TYPES.find((t) => t[0].test(what.trim().toLowerCase()));
     if (!kind) return '';
     const said = more.map((p) => /^\s*codecs\s*=\s*"?([^"]*)"?\s*$/i.exec(p)).find(Boolean);
     if (said) return said[1].split(',').every((c) => kind[1].test(c)) ? 'probably' : '';
-    return /mpeg|mp3|aac|flac|wav/i.test(what) && !/x-/.test(what) ? (/wav/.test(what) ? 'maybe' : 'probably') : 'maybe';
+    // (An MP4 that does not say what is in it has AAC in it, which is not played.)
+    if (!kind[1].test('')) return '';
+    return /mpeg|mp3|flac|wav/i.test(what) && !/x-/.test(what) ? (/wav/.test(what) ? 'maybe' : 'probably') : 'maybe';
   };
   const drop = (el, m) => { if (m.going) { m.going = false; going.delete(el); if (m.tell) { g.clearInterval(m.tell); m.tell = 0; } } if (m.num) { open.delete(m.num); gone.unregister(m); A('mediaEnd', m.num); m.num = 0; } };
   function load(el) {

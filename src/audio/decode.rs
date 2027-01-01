@@ -1,5 +1,5 @@
-//! Files of sound, made into sound: WAV, MP3, AAC (in MP4 or by itself), FLAC, and Vorbis and Opus
-//! in Ogg or WebM. Symphonia reads the files and most of what is in them, opus-decoder the Opus.
+//! Files of sound, made into sound: WAV, MP3, FLAC, and Vorbis and Opus in Ogg or WebM. AAC
+//! is left out on purpose: it is covered by patents, and needs a licence. Symphonia reads the files and most of what is in them, opus-decoder the Opus.
 //! Files are from anybody: what they say of themselves is checked before room is made for it.
 
 use super::graph::{MOST_CHANNELS, Sound};
@@ -86,30 +86,8 @@ fn voice(t: &Track) -> Result<(Voice, f64, usize), String> {
     Ok((Voice::Usual(dec), rate as f64, channels))
 }
 
-/// MP4 as Chrome records it leaves out a part (the SLConfigDescriptor) that Symphonia insists on.
-/// There is room for it if the length of the part before is written the short way.
-fn mend(b: &mut [u8]) {
-    if b.get(4..8) != Some(b"ftyp") {
-        return;
-    }
-    let Some(at) = b.windows(4).take(1 << 20).position(|w| w == b"esds") else { return };
-    // After the version: 3, a length, a number and flags; 4, a length, and what it is the length of.
-    let Some(e) = b.get_mut(at + 8..).filter(|e| e.len() > 64) else { return };
-    let long = |l: &[u8]| l.starts_with(&[0x80; 3]);
-    if e[0] != 3 || !long(&e[1..]) || e[7] != 0 || e[8] != 4 || !long(&e[9..]) {
-        return;
-    }
-    let (all, inner) = (e[4] as usize, e[12] as usize);
-    if all == inner + 8 && 5 + all <= e.len() {
-        e[9] = inner as u8;
-        e.copy_within(13..13 + inner, 10);
-        e[10 + inner..13 + inner].copy_from_slice(&[6, 1, 2]);
-    }
-}
-
 impl Reader {
-    pub fn new(mut bytes: Vec<u8>) -> Result<Reader, String> {
-        mend(&mut bytes);
+    pub fn new(bytes: Vec<u8>) -> Result<Reader, String> {
         let stream = MediaSourceStream::new(Box::new(Cursor::new(bytes)), Default::default());
         let format = symphonia::default::get_probe().probe(&Hint::new(), stream, Default::default(), Default::default()).map_err(|e| e.to_string())?;
         let t = format.default_track(TrackType::Audio).or_else(|| format.first_track_known_codec(TrackType::Audio)).ok_or("there is no sound in this file")?;

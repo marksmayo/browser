@@ -172,6 +172,8 @@ fn an_audio_element_plays_a_file_and_says_what_it_does() {
     let mut p = page("https://site.example/", "<audio id=a controls>none</audio><audio id=b><source type=audio/nothing src=x><source src='data:audio/wav,nonsense'></audio>");
     assert_eq!(p.ask("[a.paused, a.networkState, a.readyState, a.duration, a.canPlayType('audio/mpeg'), a.canPlayType('audio/ogg; codecs=\"opus\"'), a.canPlayType('audio/ogg; codecs=theora'), a.buffered.length, a.offsetWidth, a.offsetHeight, b.offsetWidth, a.shadowRoot, document.createElement('video').canPlayType('video/mp4')]"),
         r#"[true,0,0,null,"probably","probably","",0,300,54,0,null,""]"#);
+    // AAC is not played, and nobody is told that it is.
+    assert_eq!(p.ask("['audio/aac', 'audio/mp4', 'audio/x-m4a', 'audio/mp4; codecs=\"mp4a.40.2\"', 'audio/mp4; codecs=\"mp4a.67\"', 'audio/mp4; codecs=\"mp4a.6b\"', 'audio/mp4; codecs=opus', 'audio/flac'].map((t) => a.canPlayType(t))"), r#"["","","","","","probably","probably","probably"]"#);
     p.until("b.networkState === 3");
     p.ask("(['loadstart', 'durationchange', 'loadedmetadata', 'canplaythrough', 'play', 'playing', 'pause', 'seeking', 'seeked', 'ended', 'volumechange', 'ratechange', 'emptied', 'error'].forEach((k) => a.addEventListener(k, () => log.push(k))), globalThis.url = URL.createObjectURL(new Blob([tone(8000, 1, (t) => t)], { type: 'audio/wav' })), a.src = url, 0)");
     p.until("log.includes('canplaythrough')");
