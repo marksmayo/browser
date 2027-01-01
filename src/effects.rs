@@ -1,7 +1,7 @@
 //! Transforms, filters, blending and layered backgrounds: how they are written in CSS, what they
 //! compute to, and the pixel work behind them.
 
-use crate::css::{ident, len_pct, parse_color, parse_gradient, BgRepeat, Color, Gradient, Len, Tok};
+use crate::css::{ident, len_pct, parse_color, parse_gradient, BgRepeat, Color, Gradient, Len, Tile, Tok};
 use crate::paint::Canvas;
 use crate::style::Size;
 use std::rc::Rc;
@@ -172,64 +172,85 @@ pub fn parse_scale(v: &[&Tok]) -> Option<(f32, f32)> {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Filter<L> {
     Blur(L),
-    /// Rows of a 3×4 colour matrix over straight red, green, blue and one.
-    Colors([[f32; 4]; 3]),
+    /// What it is called, how much of it, and rows of a 3×4 colour matrix over straight red, green, blue and one.
+    Colors(&'static str, f32, [[f32; 4]; 3]),
     Opacity(f32),
     /// Offset, blur and colour (`None`: currentcolor).
     Shadow(L, L, L, Option<Color>),
 }
 
-pub fn parse_filters(v: &[&Tok]) -> Option<Vec<Filter<Len>>> {
-    let grey = |k: f32, r: [f32; 3]| -> [[f32; 4]; 3] {
-        // Between the identity and a matrix whose rows are all `r`.
-        std::array::from_fn(|i| std::array::from_fn(|j| if j == 3 { 0.0 } else { r[j] * k + if i == j { 1.0 - k } else { 0.0 } }))
+/// The filters that work on colours alone; the amount of the last is in degrees.
+pub const TINTS: [&str; 7] = ["brightness", "contrast", "invert", "grayscale", "saturate", "sepia", "hue-rotate"];
+
+/// One of `TINTS`, and how much of it: Filter Effects 1, 8.
+pub fn tint<L>(name: &'static str, k: f32) -> Filter<L> {
+    // Between the identity and a matrix whose rows are all `r`.
+    let grey = |k: f32| -> [[f32; 4]; 3] {
+        const LUMA: [f32; 3] = [0.2126, 0.7152, 0.0722];
+        std::array::from_fn(|i| std::array::from_fn(|j| if j == 3 { 0.0 } else { LUMA[j] * k + if i == j { 1.0 - k } else { 0.0 } }))
     };
-    const LUMA: [f32; 3] = [0.2126, 0.7152, 0.0722];
+    let scale = |k: f32, add: f32| -> [[f32; 4]; 3] { std::array::from_fn(|i| std::array::from_fn(|j| if j == 3 { add } else if i == j { k } else { 0.0 })) };
+    let rows = match name {
+        "brightness" => scale(k, 0.0),
+        "contrast" => scale(k, 0.5 - 0.5 * k),
+        "invert" => scale(1.0 - 2.0 * k, k),
+        "grayscale" => grey(k),
+        "saturate" => grey(1.0 - k),
+        "sepia" => {
+            let s = [[0.393, 0.769, 0.189], [0.349, 0.686, 0.168], [0.272, 0.534, 0.131]];
+            std::array::from_fn(|i| std::array::from_fn(|j| if j == 3 { 0.0 } else { s[i][j] * k + if i == j { 1.0 - k } else { 0.0 } }))
+        }
+        _ => {
+            let (s, c) = k.to_radians().sin_cos();
+            [
+                [0.213 + c * 0.787 - s * 0.213, 0.715 - c * 0.715 - s * 0.715, 0.072 - c * 0.072 + s * 0.928, 0.0],
+                [0.213 - c * 0.213 + s * 0.143, 0.715 + c * 0.285 + s * 0.140, 0.072 - c * 0.072 - s * 0.283, 0.0],
+                [0.213 - c * 0.213 - s * 0.787, 0.715 - c * 0.715 + s * 0.715, 0.072 + c * 0.928 + s * 0.072, 0.0],
+            ]
+        }
+    };
+    Filter::Colors(name, k, rows)
+}
+
+pub fn parse_filters(v: &[&Tok]) -> Option<Vec<Filter<Len>>> {
+    let length = |t: &Tok| crate::css::parse_len(t);
     let mut out = Vec::new();
     for t in v {
         let Tok::Function(f, args) = t else { return None };
         let args = crate::cssx::simplify(args).unwrap_or_else(|| args.clone());
         let a: Vec<&Tok> = args.iter().filter(|t| !matches!(t, Tok::Ws)).collect();
-        let amount = || a.first().map_or(Some(1.0), |t| number(t)).map(|n| n.max(0.0));
-        let scale = |k: f32, add: f32| -> [[f32; 4]; 3] { std::array::from_fn(|i| std::array::from_fn(|j| if j == 3 { add } else if i == j { k } else { 0.0 })) };
-        out.push(match f.to_ascii_lowercase().as_str() {
-            "blur" => Filter::Blur(a.first().map_or(Some(Len::Px(0.0)), |t| len_pct(t))?),
-            "brightness" => Filter::Colors(scale(amount()?, 0.0)),
-            "contrast" => {
-                let k = amount()?;
-                Filter::Colors(scale(k, 0.5 - 0.5 * k))
+        let name = f.to_ascii_lowercase();
+        if name == "drop-shadow" {
+            // Two or three lengths that stand together, and a colour before or after them.
+            let lens: Vec<Len> = a.iter().filter_map(|t| length(t)).collect();
+            let others: Vec<usize> = (0..a.len()).filter(|&i| length(a[i]).is_none()).collect();
+            let color = match others[..] {
+                [] => None,
+                [i] if i == 0 || i + 1 == a.len() => parse_color(a[i])?,
+                _ => return None,
+            };
+            if !(2..=3).contains(&lens.len()) || lens.get(2).is_some_and(crate::css::is_neg) {
+                return None;
             }
-            "invert" => {
-                let k = amount()?.min(1.0);
-                Filter::Colors(scale(1.0 - 2.0 * k, k))
-            }
-            "grayscale" => Filter::Colors(grey(amount()?.min(1.0), LUMA)),
-            "saturate" => Filter::Colors(grey(1.0 - amount()?, LUMA)),
-            "sepia" => {
-                let k = amount()?.min(1.0);
-                let s = [[0.393, 0.769, 0.189], [0.349, 0.686, 0.168], [0.272, 0.534, 0.131]];
-                Filter::Colors(std::array::from_fn(|i| std::array::from_fn(|j| if j == 3 { 0.0 } else { s[i][j] * k + if i == j { 1.0 - k } else { 0.0 } })))
-            }
-            "hue-rotate" => {
-                let (s, c) = a.first().map_or(Some(0.0), |t| angle(t))?.sin_cos();
-                let m = [
-                    [0.213 + c * 0.787 - s * 0.213, 0.715 - c * 0.715 - s * 0.715, 0.072 - c * 0.072 + s * 0.928, 0.0],
-                    [0.213 - c * 0.213 + s * 0.143, 0.715 + c * 0.285 + s * 0.140, 0.072 - c * 0.072 - s * 0.283, 0.0],
-                    [0.213 - c * 0.213 - s * 0.787, 0.715 - c * 0.715 + s * 0.715, 0.072 + c * 0.928 + s * 0.072, 0.0],
-                ];
-                Filter::Colors(m)
-            }
-            "opacity" => Filter::Opacity(amount()?.min(1.0)),
-            "drop-shadow" => {
-                let lens: Vec<Len> = a.iter().filter_map(|t| crate::css::parse_len(t)).collect();
-                let color = a.iter().filter(|t| crate::css::parse_len(t).is_none()).find_map(|t| parse_color(t)).flatten();
-                if lens.len() < 2 {
-                    return None;
-                }
-                Filter::Shadow(lens[0], lens[1], *lens.get(2).unwrap_or(&Len::Px(0.0)), color)
-            }
-            // An SVG filter by reference: the box shows without it.
+            out.push(Filter::Shadow(lens[0], lens[1], *lens.get(2).unwrap_or(&Len::Px(0.0)), color));
+            continue;
+        }
+        // The rest take one thing, which goes without saying.
+        let one = match a[..] {
+            [] => None,
+            [t] => Some(t),
             _ => return None,
+        };
+        // An SVG filter by reference: the box shows without it.
+        out.push(match (name.as_str(), TINTS.iter().find(|n| **n == name)) {
+            ("blur", _) => Filter::Blur(one.map_or(Some(Len::Px(0.0)), |t| length(t).filter(|l| !crate::css::is_neg(l)))?),
+            ("hue-rotate", Some(n)) => tint(n, one.map_or(Some(0.0), angle)?.to_degrees()),
+            (_, n) => {
+                let k = one.map_or(Some(1.0), number).filter(|k| *k >= 0.0)?;
+                // There can be no more than all of these.
+                let k = if matches!(name.as_str(), "invert" | "grayscale" | "sepia" | "opacity") { k.min(1.0) } else { k };
+                if name == "opacity" { Filter::Opacity(k) } else { tint(n?, k) }
+            }
         });
     }
     Some(out)
@@ -251,11 +272,19 @@ pub enum Blend {
     Exclusion,
     /// plus-lighter.
     Plus,
+    Hue,
+    Saturation,
+    Color,
+    Luminosity,
 }
 
 pub fn parse_blend(s: &str) -> Option<Blend> {
     Some(match s {
-        "normal" | "hue" | "saturation" | "color" | "luminosity" => Blend::Normal,
+        "normal" => Blend::Normal,
+        "hue" => Blend::Hue,
+        "saturation" => Blend::Saturation,
+        "color" => Blend::Color,
+        "luminosity" => Blend::Luminosity,
         "multiply" => Blend::Multiply,
         "screen" => Blend::Screen,
         "overlay" => Blend::Overlay,
@@ -294,6 +323,33 @@ fn blend_channel(mode: Blend, b: f32, s: f32) -> f32 {
         Blend::Difference => (b - s).abs(),
         Blend::Exclusion => b + s - 2.0 * b * s,
         Blend::Plus => (b + s).min(1.0),
+        // These go by the whole colour (see `blend_color`).
+        Blend::Hue | Blend::Saturation | Blend::Color | Blend::Luminosity => s,
+    }
+}
+
+/// The colour that `s` over `b` comes to. Compositing 1, 10.2: four of the modes take one thing from the one
+/// and the rest from the other.
+fn blend_color(mode: Blend, b: [f32; 3], s: [f32; 3]) -> [f32; 3] {
+    let lum = |c: [f32; 3]| 0.3 * c[0] + 0.59 * c[1] + 0.11 * c[2];
+    let sat = |c: [f32; 3]| c[0].max(c[1]).max(c[2]) - c[0].min(c[1]).min(c[2]);
+    let set_lum = |c: [f32; 3], l: f32| {
+        let d = l - lum(c);
+        let c = c.map(|v| v + d);
+        let (low, high) = (c[0].min(c[1]).min(c[2]), c[0].max(c[1]).max(c[2]));
+        let c = if low < 0.0 { c.map(|v| l + (v - l) * l / (l - low)) } else { c };
+        if high > 1.0 { c.map(|v| l + (v - l) * (1.0 - l) / (high - l)) } else { c }
+    };
+    let set_sat = |c: [f32; 3], s: f32| {
+        let (low, all) = (c[0].min(c[1]).min(c[2]), sat(c));
+        c.map(|v| if all > 0.0 { (v - low) * s / all } else { 0.0 })
+    };
+    match mode {
+        Blend::Hue => set_lum(set_sat(s, sat(b)), lum(b)),
+        Blend::Saturation => set_lum(set_sat(b, sat(s)), lum(b)),
+        Blend::Color => set_lum(s, lum(b)),
+        Blend::Luminosity => set_lum(b, lum(s)),
+        _ => std::array::from_fn(|i| blend_channel(mode, b[i], s[i])),
     }
 }
 
@@ -379,7 +435,15 @@ pub struct Backgrounds {
     /// 0 border box, 1 padding box, 2 content box, 3 the box's text.
     pub clips: Vec<u8>,
     pub origins: Vec<u8>,
-    pub fixed: bool,
+    /// See `ATTACHMENTS`.
+    pub attach: Vec<u8>,
+}
+
+/// What a background keeps still against: the box, the window, or what is in the box.
+pub const ATTACHMENTS: [&str; 3] = ["scroll", "fixed", "local"];
+
+pub fn parse_attachment(s: &str) -> Option<u8> {
+    ATTACHMENTS.iter().position(|a| *a == s).map(|i| i as u8)
 }
 
 impl Backgrounds {
@@ -388,10 +452,10 @@ impl Backgrounds {
             images: Vec::new(),
             sizes: vec![BgSize::Len(Size::Auto, Size::Auto)],
             positions: vec![(Size::Pct(0.0), Size::Pct(0.0))],
-            repeats: vec![BgRepeat::Repeat],
+            repeats: vec![(Tile::Repeat, Tile::Repeat)],
             clips: vec![0],
             origins: vec![1],
-            fixed: false,
+            attach: vec![0],
         }
     }
     pub fn urls(&self) -> impl Iterator<Item = &Rc<str>> {
@@ -410,7 +474,7 @@ pub struct Layer {
     pub repeat: BgRepeat,
     pub clip: u8,
     pub origin: u8,
-    pub fixed: bool,
+    pub attach: u8,
     pub color: Option<Option<Color>>,
 }
 
@@ -443,23 +507,20 @@ pub fn parse_size(v: &[&Tok]) -> Option<BgSize<Len>> {
 }
 
 pub fn parse_repeat(v: &[&Tok]) -> Option<BgRepeat> {
-    let word = |t: &Tok| ident(t).map(|s| if s == "space" || s == "round" { "repeat".to_string() } else { s });
     match v {
-        [t] => BgRepeat::parse(&word(t)?),
-        [x, y] => Some(match (word(x)?.as_str(), word(y)?.as_str()) {
-            ("repeat", "repeat") => BgRepeat::Repeat,
-            ("repeat", "no-repeat") => BgRepeat::RepeatX,
-            ("no-repeat", "repeat") => BgRepeat::RepeatY,
-            ("no-repeat", "no-repeat") => BgRepeat::NoRepeat,
-            _ => return None,
-        }),
+        [t] => match ident(t)?.as_str() {
+            "repeat-x" => Some((Tile::Repeat, Tile::No)),
+            "repeat-y" => Some((Tile::No, Tile::Repeat)),
+            k => Tile::parse(k).map(|t| (t, t)),
+        },
+        [x, y] => Some((Tile::parse(&ident(x)?)?, Tile::parse(&ident(y)?)?)),
         _ => None,
     }
 }
 
 /// Parse one comma-separated part of the `background` shorthand. Nothing may be given twice.
 pub fn parse_layer(v: &[&Tok]) -> Option<Layer> {
-    let (mut image, mut color, mut fixed, mut repeat): (Option<BgImage>, _, _, Vec<&Tok>) = (None, None, None, Vec::new());
+    let (mut image, mut color, mut attach, mut repeat): (Option<BgImage>, _, _, Vec<&Tok>) = (None, None, None, Vec::new());
     let (mut pos, mut size, mut boxes): (Vec<&Tok>, Vec<&Tok>, Vec<u8>) = (Vec::new(), Vec::new(), Vec::new());
     let mut i = 0;
     while i < v.len() {
@@ -480,8 +541,8 @@ pub fn parse_layer(v: &[&Tok]) -> Option<Layer> {
             }
         } else if parse_repeat(&[t]).is_some() {
             repeat.push(t);
-        } else if matches!(k.as_str(), "fixed" | "scroll" | "local") {
-            if fixed.replace(k == "fixed").is_some() {
+        } else if let Some(a) = parse_attachment(&k) {
+            if attach.replace(a).is_some() {
                 return None;
             }
         } else if let Some(b) = parse_box(&k) {
@@ -504,10 +565,10 @@ pub fn parse_layer(v: &[&Tok]) -> Option<Layer> {
         image: image.unwrap_or(BgImage::None),
         position: if pos.is_empty() { (Len::Pct(0.0), Len::Pct(0.0)) } else { crate::css::bg_position(&pos)? },
         size: if size.is_empty() { BgSize::Len(Len::Auto, Len::Auto) } else { parse_size(&size)? },
-        repeat: if repeat.is_empty() { BgRepeat::Repeat } else { parse_repeat(&repeat)? },
+        repeat: if repeat.is_empty() { (Tile::Repeat, Tile::Repeat) } else { parse_repeat(&repeat)? },
         origin: *boxes.first().unwrap_or(&1),
         clip: *boxes.last().unwrap_or(&0),
-        fixed: fixed.unwrap_or(false),
+        attach: attach.unwrap_or(0),
         color,
     })
 }
@@ -555,7 +616,7 @@ pub fn filter(px: &mut Vec<u32>, w: usize, h: usize, list: &[Filter<f32>]) {
         match f {
             Filter::Blur(s) => blur(px, w, h, *s),
             Filter::Opacity(k) => px.iter_mut().for_each(|p| *p = scale_px(*p, *k)),
-            Filter::Colors(m) => {
+            Filter::Colors(_, _, m) => {
                 let mut last = (0u32, 0u32);
                 for p in px.iter_mut() {
                     if *p == last.0 {
@@ -619,7 +680,7 @@ pub fn over(dst: u32, src: u32) -> u32 {
     })
 }
 
-fn over_blend(dst: u32, src: u32, mode: Blend) -> u32 {
+pub fn over_blend(dst: u32, src: u32, mode: Blend) -> u32 {
     if mode == Blend::Normal {
         return over(dst, src);
     }
@@ -629,11 +690,11 @@ fn over_blend(dst: u32, src: u32, mode: Blend) -> u32 {
     }
     let a = sa + da - sa * da;
     let mut out = (a * 255.0 + 0.5) as u32;
+    let parts = |p: u32| -> [f32; 3] { std::array::from_fn(|i| (p >> (16 - 8 * i) & 0xFF) as f32 / 255.0) };
+    let (sp, dp) = (parts(src), parts(dst));
+    let mixed = if da > 0.0 { blend_color(mode, dp.map(|v| (v / da).min(1.0)), sp.map(|v| (v / sa).min(1.0))) } else { [0.0; 3] };
     for i in 0..3 {
-        let s = 16 - 8 * i;
-        let (sp, dp) = ((src >> s & 0xFF) as f32 / 255.0, (dst >> s & 0xFF) as f32 / 255.0);
-        let mixed = if da > 0.0 { blend_channel(mode, (dp / da).min(1.0), (sp / sa).min(1.0)) } else { 0.0 };
-        let v = sp * (1.0 - da) + dp * (1.0 - sa) + sa * da * mixed;
+        let v = sp[i] * (1.0 - da) + dp[i] * (1.0 - sa) + sa * da * mixed[i];
         out = out << 8 | (v.clamp(0.0, 1.0) * 255.0 + 0.5) as u32;
     }
     out

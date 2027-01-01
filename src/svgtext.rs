@@ -143,7 +143,7 @@ fn span(cx: &mut Cx, node: NodeId, st: Rc<Style>, parent: Option<&Span>, path: O
     };
     let keep = match e.and_then(|e| e.attr("xml:space")) {
         Some(v) => v == "preserve",
-        None => matches!(st.white_space, WhiteSpace::Pre | WhiteSpace::PreWrap) || (st.white_space == WhiteSpace::Normal && parent.is_some_and(|p| p.keep)),
+        None => !st.white_space.joins() || (st.white_space == WhiteSpace::Normal && parent.is_some_and(|p| p.keep)),
     };
     Span { node, range: (at, at), path, drop: drop + parent.map_or(0.0, |p| p.drop_shift()), alpha: parent.map_or(1.0, |p| p.alpha * st.opacity.clamp(0.0, 1.0)), keep, stack, up: whole(ascent), down: whole(descent), style: st }
 }
@@ -363,7 +363,7 @@ pub(crate) fn layout(cx: &mut Cx, node: NodeId, st: &Rc<Style>, copied: bool, sc
     // Lines under, over and through the text of each element that asks for them.
     for run in &mut runs {
         let (from, at) = run.range;
-        let deco = run.style.text_decoration;
+        let deco = run.style.lines();
         if deco == 0 || from == at || placed[from..at].iter().any(|p| p.hidden || p.angle != 0.0) {
             continue;
         }

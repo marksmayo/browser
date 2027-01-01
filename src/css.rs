@@ -386,6 +386,11 @@ pub struct Color {
     pub a: u8,
 }
 impl Color {
+    /// This colour with another laid over it.
+    pub fn under(self, c: Color) -> Color {
+        let mix = |a: u8, b: u8| ((b as u32 * c.a as u32 + a as u32 * (255 - c.a as u32) + 127) / 255) as u8;
+        Color { r: mix(self.r, c.r), g: mix(self.g, c.g), b: mix(self.b, c.b), a: self.a.max(c.a) }
+    }
     pub const TRANSPARENT: Color = Color { r: 0, g: 0, b: 0, a: 0 };
     pub const BLACK: Color = Color { r: 0, g: 0, b: 0, a: 255 };
     pub const WHITE: Color = Color { r: 255, g: 255, b: 255, a: 255 };
@@ -446,7 +451,33 @@ kw_enum!(TextAlign { Start = "start", End = "end", Left = "left", Right = "right
 kw_enum!(TextTransform { None = "none", Uppercase = "uppercase", Lowercase = "lowercase", Capitalize = "capitalize" });
 kw_enum!(WordBreak { Normal = "normal", BreakAll = "break-all", KeepAll = "keep-all", BreakWord = "break-word" });
 kw_enum!(OverflowWrap { Normal = "normal", BreakWord = "break-word", Anywhere = "anywhere" });
-kw_enum!(WhiteSpace { Normal = "normal", Nowrap = "nowrap", Pre = "pre", PreWrap = "pre-wrap", PreLine = "pre-line" });
+kw_enum!(WhiteSpace {
+    Normal = "normal", Nowrap = "nowrap", Pre = "pre", PreWrap = "pre-wrap", PreLine = "pre-line", BreakSpaces = "break-spaces",
+    LineNowrap = "preserve-breaks nowrap", SpacesNowrap = "break-spaces nowrap",
+});
+/// What is kept of white space, by the number of its word in `white-space-collapse`.
+pub const KEPT: [&str; 4] = ["collapse", "preserve", "preserve-breaks", "break-spaces"];
+impl WhiteSpace {
+    const ALL: [[WhiteSpace; 2]; 4] = {
+        use WhiteSpace::*;
+        [[Nowrap, Normal], [Pre, PreWrap], [LineNowrap, PreLine], [SpacesNowrap, BreakSpaces]]
+    };
+    /// The place of its `white-space-collapse` in `KEPT`, and whether lines are broken.
+    pub fn parts(self) -> (usize, bool) {
+        let i = WhiteSpace::ALL.iter().position(|p| p.contains(&self)).unwrap_or(0);
+        (i, WhiteSpace::ALL[i][1] == self)
+    }
+    pub fn of(keeps: usize, wraps: bool) -> WhiteSpace {
+        WhiteSpace::ALL[keeps & 3][wraps as usize]
+    }
+    pub fn wraps(self) -> bool {
+        self.parts().1
+    }
+    /// Are runs of spaces made one?
+    pub fn joins(self) -> bool {
+        matches!(self, WhiteSpace::Normal | WhiteSpace::Nowrap | WhiteSpace::PreLine | WhiteSpace::LineNowrap)
+    }
+}
 kw_enum!(Overflow { Visible = "visible", Hidden = "hidden", Scroll = "scroll", Auto = "auto", Clip = "clip" });
 kw_enum!(Visibility { Visible = "visible", Hidden = "hidden", Collapse = "collapse" });
 kw_enum!(ListType {
@@ -464,7 +495,14 @@ kw_enum!(Cursor {
     AllScroll = "all-scroll", ZoomIn = "zoom-in", ZoomOut = "zoom-out",
 });
 kw_enum!(UserSelect { Auto = "auto", None = "none", Text = "text", All = "all" });
-kw_enum!(BgRepeat { Repeat = "repeat", RepeatX = "repeat-x", RepeatY = "repeat-y", NoRepeat = "no-repeat" });
+kw_enum!(Tile { Repeat = "repeat", No = "no-repeat", Space = "space", Round = "round" });
+/// How a picture is repeated across and down.
+pub type BgRepeat = (Tile, Tile);
+kw_enum!(Stroke { Solid = "solid", Double = "double", Dotted = "dotted", Dashed = "dashed", Wavy = "wavy" });
+kw_enum!(Break {
+    Auto = "auto", Avoid = "avoid", AvoidPage = "avoid-page", AvoidColumn = "avoid-column", Page = "page", Left = "left", Right = "right",
+    Recto = "recto", Verso = "verso", Column = "column",
+});
 
 kw_enum!(FlexDir { Row = "row", RowReverse = "row-reverse", Column = "column", ColumnReverse = "column-reverse" });
 kw_enum!(Justify {
@@ -724,7 +762,7 @@ pub enum ContentItem {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
-#[repr(u8)]
+#[repr(u16)]
 pub enum Prop {
     Display, Position, Float, Clear,
     Width, Height, MinWidth, MaxWidth, MinHeight, MaxHeight,
@@ -757,6 +795,14 @@ pub enum Prop {
     FillOpacity, StrokeOpacity, StrokeLinecap, StrokeLinejoin, StrokeMiterlimit, StrokeDasharray, StrokeDashoffset, TextAnchor, DominantBaseline, ClipRule,
     MarkerStart, MarkerMid, MarkerEnd, PaintOrder, ColorInterpolationFilters, StopColor, StopOpacity, FloodColor, FloodOpacity, LightingColor, VectorEffect, MaskType,
     AlignmentBaseline, BaselineShift, TransformBox, Cx, Cy, R, Rx, Ry, X, Y, D,
+    // Parts of `white-space` and `background-position`.
+    WhiteSpaceCollapse, TextWrapMode, BackgroundPositionX, BackgroundPositionY,
+    // In the order of the table in `rare`: first those that are not inherited.
+    ObjectPosition, RatioOf, DecorationStyle, DecorationColor, DecorationThickness, Resize, Contain, ContentVisibility, ContainWidth, ContainHeight, WillChange, Isolation,
+    BackgroundBlend,
+    TextAlignLast, UnderlineOffset, UnderlinePosition, SkipInk, TabSize, Hyphens, HyphenateCharacter, ListMark,
+    CaretColor, AccentColor, ColorScheme, ScrollbarColor, ImageRendering,
+    TextFillColor, TextStrokeWidth, TextStrokeColor,
     /// A custom property (`--name`): its value is `Val::Tokens`.
     Custom,
     /// A declaration that uses `var()`: parsed once the variables are known, at cascade time.
@@ -769,6 +815,9 @@ pub enum Val {
     Anim(Rc<crate::anim::Spec>),
     /// A value of one of SVG's own properties.
     Svg(crate::svgcss::V),
+    /// A value of one of the properties in `rare`.
+    Rare(crate::rare::R<Len>),
+    Break(Break),
     Inherit,
     Initial,
     /// `revert`: what the browser's own sheet gives, as if the page's had said nothing.
@@ -883,7 +932,7 @@ pub fn len_pct(t: &Tok) -> Option<Len> {
 pub fn media_viewport() -> (f32, f32) {
     MEDIA_VIEWPORT.with(|v| v.get())
 }
-fn is_neg(l: &Len) -> bool {
+pub fn is_neg(l: &Len) -> bool {
     matches!(l, Len::Px(v) | Len::Em(v) | Len::Rem(v) | Len::Pct(v) | Len::Vw(v) | Len::Vh(v) if *v < 0.0)
 }
 fn len_pct_auto(t: &Tok) -> Option<Len> {
@@ -1077,11 +1126,12 @@ fn named_color(name: &str) -> Option<Color> {
 
 const SIDES_MARGIN: [Prop; 4] = [Prop::MarginTop, Prop::MarginRight, Prop::MarginBottom, Prop::MarginLeft];
 const SIDES_PADDING: [Prop; 4] = [Prop::PaddingTop, Prop::PaddingRight, Prop::PaddingBottom, Prop::PaddingLeft];
+const CORNERS: [Prop; 4] = [Prop::BorderTopLeftRadius, Prop::BorderTopRightRadius, Prop::BorderBottomRightRadius, Prop::BorderBottomLeftRadius];
 const SIDES_BW: [Prop; 4] = [Prop::BorderTopWidth, Prop::BorderRightWidth, Prop::BorderBottomWidth, Prop::BorderLeftWidth];
 const SIDES_BS: [Prop; 4] = [Prop::BorderTopStyle, Prop::BorderRightStyle, Prop::BorderBottomStyle, Prop::BorderLeftStyle];
 const SIDES_BC: [Prop; 4] = [Prop::BorderTopColor, Prop::BorderRightColor, Prop::BorderBottomColor, Prop::BorderLeftColor];
 
-fn border_width(t: &Tok) -> Option<Val> {
+pub fn border_width(t: &Tok) -> Option<Val> {
     match ident(t).as_deref() {
         Some("thin") => Some(Val::Len(Len::Px(1.0))),
         Some("medium") => Some(Val::Len(Len::Px(3.0))),
@@ -1213,7 +1263,7 @@ pub fn bg_position(v: &[&Tok]) -> Option<(Len, Len)> {
         3 | 4 => {
             // "right 10px top 20%": offsets from the named edges.
             let (mut x, mut y) = (Len::Pct(50.0), Len::Pct(50.0));
-            let mut i = 0;
+            let (mut i, mut seen) = (0, 0);
             while i < v.len() {
                 let (edge, axis) = one(v[i]).filter(|_| ident(v[i]).is_some())?;
                 i += 1;
@@ -1231,6 +1281,11 @@ pub fn bg_position(v: &[&Tok]) -> Option<(Len, Len)> {
                     2 => y = place,
                     _ => {}
                 }
+                // Two offsets along one axis say nothing.
+                if axis != 0 && seen & axis != 0 {
+                    return None;
+                }
+                seen |= axis;
             }
             Some((x, y))
         }
@@ -1238,14 +1293,85 @@ pub fn bg_position(v: &[&Tok]) -> Option<(Len, Len)> {
     }
 }
 
+/// One of the two parts of a position: a place along the axis, or an offset from one of its ends.
+fn along(v: &[&Tok], ends: [&str; 2]) -> Option<Len> {
+    let end = |t: &Tok| ident(t).and_then(|k| ends.iter().position(|e| *e == k));
+    match v {
+        [t] => end(t).map(|i| Len::Pct(i as f32 * 100.0)).or_else(|| if ident(t).as_deref() == Some("center") { Some(Len::Pct(50.0)) } else { len_pct(t) }),
+        [e, off] => {
+            let off = len_pct(off)?;
+            Some(if end(e)? == 0 { off } else { crate::cssx::from_end(off) })
+        }
+        _ => None,
+    }
+}
+
+/// `white-space`, in the old words or in those of its two parts.
+fn white_space(v: &[&Tok]) -> Option<WhiteSpace> {
+    if let [t] = v {
+        if let Some(w) = WhiteSpace::parse(&ident(t)?) {
+            return Some(w);
+        }
+    }
+    let (mut keeps, mut wraps) = (None, None);
+    for t in v {
+        let k = ident(t)?;
+        if let (Some(i), None) = (KEPT.iter().position(|s| *s == k), keeps) {
+            keeps = Some(i);
+        } else if let ("wrap" | "nowrap", None) = (k.as_str(), wraps) {
+            wraps = Some(k == "wrap");
+        } else {
+            return None;
+        }
+    }
+    Some(WhiteSpace::of(keeps.unwrap_or(0), wraps.unwrap_or(true)))
+}
+
+/// `display`, in one word or in two (Display 3, 2).
+fn display(v: &[&Tok]) -> Option<Display> {
+    let words: Vec<String> = v.iter().map(|t| ident(t)).collect::<Option<_>>()?;
+    if let [k] = &words[..] {
+        return match k.as_str() {
+            "flow" => Some(Display::Block),
+            "-webkit-flex" => Some(Display::Flex),
+            "-webkit-inline-flex" => Some(Display::InlineFlex),
+            k => Display::parse(k),
+        };
+    }
+    let [a, b] = &words[..] else { return None };
+    let (out, within) = if a == "block" || a == "inline" { (a, b) } else { (b, a) };
+    let inline = match out.as_str() {
+        "inline" => true,
+        "block" => false,
+        _ => return None,
+    };
+    Some(match (within.as_str(), inline) {
+        ("flow", false) => Display::Block,
+        ("flow", true) => Display::Inline,
+        ("flow-root", false) => Display::FlowRoot,
+        ("flow-root", true) => Display::InlineBlock,
+        ("flex", false) => Display::Flex,
+        ("flex", true) => Display::InlineFlex,
+        ("grid", false) => Display::Grid,
+        ("grid", true) => Display::InlineGrid,
+        ("table", false) => Display::Table,
+        ("table", true) => Display::InlineTable,
+        ("list-item", false) => Display::ListItem,
+        _ => return None,
+    })
+}
+
 /// Longhands reset by a shorthand (used for `inherit` / `initial`).
 pub fn longhands(name: &str) -> Option<Vec<Prop>> {
     use Prop::*;
+    if let Some(l) = crate::rare::longhands(name) {
+        return Some(l);
+    }
     Some(match name {
         // Every property there is, but the custom ones.
         // Cascade 4, 3.2: all but the direction of the text.
         // SAFETY: the properties are numbered one after the other from 0, and those below `Custom` are all of them.
-        "all" => (0..Custom as u8).map(|i| unsafe { std::mem::transmute::<u8, Prop>(i) }).filter(|p| *p != Direction).collect(),
+        "all" => (0..Custom as u16).map(|i| unsafe { std::mem::transmute::<u16, Prop>(i) }).filter(|p| *p != Direction).collect(),
         "margin" => SIDES_MARGIN.to_vec(),
         "padding" => SIDES_PADDING.to_vec(),
         "border-width" => SIDES_BW.to_vec(),
@@ -1260,7 +1386,9 @@ pub fn longhands(name: &str) -> Option<Vec<Prop>> {
         "font" => [&[FontFamily, FontSize, FontWeight, FontStyle, LineHeight, FontOpticalSizing, FontFeatureSettings, FontStretch, FontVariationSettings, FontSizeAdjust], &LOOKS[..8]].concat(),
         "font-synthesis" => LOOKS[8..11].to_vec(),
         "font-variant" => LOOKS[..7].to_vec(),
-        "list-style" => vec![ListStyleType, ListStyleInside],
+        "list-style" => vec![ListStyleType, ListMark, ListStyleInside],
+        "list-style-type" => vec![ListStyleType, ListMark],
+        "aspect-ratio" => vec![AspectRatio, RatioOf],
         "overflow" => vec![OverflowX, OverflowY],
         "flex" => vec![FlexGrow, FlexShrink, FlexBasis],
         "flex-flow" => vec![FlexDirection, FlexWrap],
@@ -1337,10 +1465,14 @@ fn longhand(name: &str) -> Option<Prop> {
         "line-height" => LineHeight,
         "text-align" => TextAlign,
         "direction" => Direction,
-        "text-decoration" | "text-decoration-line" => TextDecoration,
+        "text-decoration-line" => TextDecoration,
         "text-indent" => TextIndent,
         "text-transform" => TextTransform,
         "white-space" => WhiteSpace,
+        "white-space-collapse" => WhiteSpaceCollapse,
+        "text-wrap-mode" => TextWrapMode,
+        "background-position-x" => BackgroundPositionX,
+        "background-position-y" => BackgroundPositionY,
         "word-break" => WordBreak,
         "overflow-wrap" | "word-wrap" => OverflowWrap,
         "vertical-align" => VerticalAlign,
@@ -1459,7 +1591,7 @@ fn longhand(name: &str) -> Option<Prop> {
         n if n.starts_with("font-") => LOOKS[crate::look::SETS.iter().position(|s| s.0 == n)?],
         "box-sizing" => BoxSizing,
         "opacity" => Opacity,
-        _ => return crate::svgcss::longhand(name),
+        _ => return crate::rare::longhand(name).or_else(|| crate::svgcss::longhand(name)),
     })
 }
 
@@ -1516,6 +1648,8 @@ fn parse_plain(name: &str, toks: &[Tok], out: &mut Vec<(Prop, Val)>) -> bool {
     let ok = match logical(name) {
         // A flow-relative border shorthand takes the whole value for each side it stands for.
         Some(physical) if matches!(name, "border-inline-start" | "border-inline-end" | "border-block-start" | "border-block-end" | "border-inline" | "border-block") => physical.iter().all(|n| parse_value(n, &v, toks, out)),
+        // Of a corner or a size, both values are for the one property.
+        Some([one]) if v.len() == 2 => parse_value(one, &v, toks, out),
         // A flow-relative property sets its physical counterparts: one value for both ends, or one each.
         Some(physical) => v.len() <= physical.len() && physical.iter().enumerate().all(|(i, n)| parse_value(n, &[v[i.min(v.len() - 1)]], toks, out)),
         None => parse_value(name, &v, toks, out),
@@ -1541,15 +1675,15 @@ pub(crate) fn inherits(p: Prop) -> bool {
     use Prop::*;
     matches!(
         p,
-        Color | FontFamily | FontSize | FontWeight | FontStyle | LineHeight | TextAlign | Direction | TextDecoration | TextIndent | TextTransform | WhiteSpace | WordBreak | OverflowWrap | LetterSpacing | WordSpacing | TextShadow | Visibility | Cursor | UserSelect
+        Color | FontFamily | FontSize | FontWeight | FontStyle | LineHeight | TextAlign | Direction | TextIndent | TextTransform | WhiteSpace | WhiteSpaceCollapse | TextWrapMode | WordBreak | OverflowWrap | LetterSpacing | WordSpacing | TextShadow | Visibility | Cursor | UserSelect
             | FontVariantLigatures | FontVariantCaps | FontVariantNumeric | FontVariantEastAsian | FontVariantPosition | FontVariantEmoji | FontVariantAlternates | FontKerning | FontFeatureSettings
             | FontSynthesisWeight | FontSynthesisStyle | FontSynthesisSmallCaps | FontOpticalSizing | FontStretch | FontVariationSettings | FontSizeAdjust | FontPalette
             | ListStyleType | ListStyleInside | Quotes | BorderCollapse | BorderSpacing | BorderSpacingDown | CaptionSide | EmptyCells | PointerEvents | Fill | Stroke | StrokeWidth | FillRule
-    ) || crate::svgcss::inherits(p)
+    ) || crate::rare::inherits(p) || crate::svgcss::inherits(p)
 }
 
 /// The physical properties a flow-relative one stands for, in a left-to-right horizontal document.
-fn logical(name: &str) -> Option<&'static [&'static str]> {
+pub fn logical(name: &str) -> Option<&'static [&'static str]> {
     Some(match name {
         "margin-inline" => &["margin-left", "margin-right"],
         "margin-block" => &["margin-top", "margin-bottom"],
@@ -1599,6 +1733,14 @@ fn logical(name: &str) -> Option<&'static [&'static str]> {
         "min-block-size" => &["min-height"],
         "max-inline-size" => &["max-width"],
         "max-block-size" => &["max-height"],
+        "border-start-start-radius" => &["border-top-left-radius"],
+        "border-start-end-radius" => &["border-top-right-radius"],
+        "border-end-end-radius" => &["border-bottom-right-radius"],
+        "border-end-start-radius" => &["border-bottom-left-radius"],
+        "overflow-inline" => &["overflow-x"],
+        "overflow-block" => &["overflow-y"],
+        "contain-intrinsic-inline-size" => &["contain-intrinsic-width"],
+        "contain-intrinsic-block-size" => &["contain-intrinsic-height"],
         _ => return None,
     })
 }
@@ -1633,7 +1775,7 @@ fn parse_value(name: &str, v: &[&Tok], raw: &[Tok], out: &mut Vec<(Prop, Val)>) 
         }};
     }
     use crate::effects::{parse_box, parse_image, parse_layer, parse_repeat, parse_size, Layer};
-    if let Some(ok) = crate::svgcss::parse(name, v, out) {
+    if let Some(ok) = crate::rare::parse(name, v, out).or_else(|| crate::svgcss::parse(name, v, out)) {
         return ok;
     }
     let kw = ident(v[0]);
@@ -1647,12 +1789,7 @@ fn parse_value(name: &str, v: &[&Tok], raw: &[Tok], out: &mut Vec<(Prop, Val)>) 
             }
             None => false,
         },
-        "display" => one!(P::Display, match kws {
-            "run-in" => Some(Val::Display(Display::Block)),
-            "-webkit-flex" => Some(Val::Display(Display::Flex)),
-            "-webkit-inline-flex" => Some(Val::Display(Display::InlineFlex)),
-            _ => Display::parse(kws).map(Val::Display),
-        }),
+        "display" => display(v).map(|d| out.push((P::Display, Val::Display(d)))).is_some(),
         // The flexible boxes of 2009 (Compatibility, 4.2): what each says in today's words.
         "-webkit-box-orient" => one!(P::BoxOrient, match kws {
             "horizontal" | "inline-axis" => Some(Val::Bool(false)),
@@ -1847,50 +1984,56 @@ fn parse_value(name: &str, v: &[&Tok], raw: &[Tok], out: &mut Vec<(Prop, Val)>) 
             }
             read
         }
-        "border-top-left-radius" | "border-top-right-radius" | "border-bottom-right-radius" | "border-bottom-left-radius"
-        | "border-start-start-radius" | "border-start-end-radius" | "border-end-end-radius" | "border-end-start-radius" => {
-            let prop = match name {
-                "border-top-left-radius" | "border-start-start-radius" => P::BorderTopLeftRadius,
-                "border-top-right-radius" | "border-start-end-radius" => P::BorderTopRightRadius,
-                "border-bottom-right-radius" | "border-end-end-radius" => P::BorderBottomRightRadius,
-                _ => P::BorderBottomLeftRadius,
-            };
-            match len_pct(v[0]).filter(|l| !is_neg(l)) {
-                Some(l) if v.len() <= 2 => {
-                    out.push((prop, Val::Len(l)));
+        // How far along the two sides that meet there a corner is round.
+        "border-top-left-radius" | "border-top-right-radius" | "border-bottom-right-radius" | "border-bottom-left-radius" => {
+            let one = |t: &Tok| len_pct(t).filter(|l| !is_neg(l));
+            match (one(v[0]), one(v[v.len() - 1])) {
+                (Some(x), Some(y)) if v.len() <= 2 => {
+                    out.push((longhand(name).unwrap(), Val::Pos(x, y)));
                     true
                 }
                 _ => false,
             }
         }
         "border-radius" => {
-            // Only the horizontal radii (before any "/") are used: corners are drawn round, not elliptical.
-            let h: Vec<&Tok> = v.iter().take_while(|t| !matches!(t, Tok::Delim('/'))).copied().collect();
-            box4(&h, [P::BorderTopLeftRadius, P::BorderTopRightRadius, P::BorderBottomRightRadius, P::BorderBottomLeftRadius], |t| len_pct(t).filter(|l| !is_neg(l)).map(Val::Len), out)
+            let sides: Vec<&[&Tok]> = v.split(|t| matches!(t, Tok::Delim('/'))).collect();
+            let corners = |v: &[&Tok]| {
+                let mut all = Vec::new();
+                box4(v, CORNERS, |t| len_pct(t).filter(|l| !is_neg(l)).map(Val::Len), &mut all).then_some(all)
+            };
+            let (across, down) = match sides[..] {
+                [a] => (corners(a), corners(a)),
+                [a, b] => (corners(a), corners(b)),
+                _ => return false,
+            };
+            let (Some(across), Some(down)) = (across, down) else { return false };
+            out.extend(across.into_iter().zip(down).filter_map(|p| if let ((c, Val::Len(x)), (_, Val::Len(y))) = p { Some((c, Val::Pos(x, y))) } else { None }));
+            true
         }
         "aspect-ratio" => {
-            let nums: Vec<f32> = v.iter().filter_map(|t| match t {
-                Tok::Num(n, _) => Some(*n),
-                _ => None,
-            }).collect();
-            let ratio = match nums.as_slice() {
-                [a] => Some(*a),
-                [a, b] if *b > 0.0 => Some(a / b),
-                _ => None,
+            // "auto 2 / 1": only for a box that has no shape of its own.
+            let is_auto = |t: &Tok| ident(t).as_deref() == Some("auto");
+            let (auto, rest) = match v {
+                [t, rest @ ..] if is_auto(t) => (true, rest),
+                [rest @ .., t] if is_auto(t) => (true, rest),
+                _ => (false, v),
             };
-            match ratio {
-                Some(r) if r > 0.0 => {
-                    // "auto 2 / 1": only for a box that has no shape of its own.
-                    let auto = v.iter().any(|t| ident(t).as_deref() == Some("auto"));
-                    out.push((P::AspectRatio, Val::Num(if auto { -r } else { r })));
-                    true
+            let (w, h) = match rest {
+                [] if auto => {
+                    out.extend([(P::AspectRatio, Val::Num(0.0)), (P::RatioOf, Val::Rare(crate::rare::R::Word("")))]);
+                    return true;
                 }
-                _ if kws == "auto" && v.len() == 1 => {
-                    out.push((P::AspectRatio, Val::Num(0.0)));
-                    true
-                }
-                _ => false,
+                [Tok::Num(w, _)] => (*w, 1.0),
+                [Tok::Num(w, _), Tok::Delim('/'), Tok::Num(h, _)] => (*w, *h),
+                _ => return false,
+            };
+            if w < 0.0 || h < 0.0 {
+                return false;
             }
+            // One that comes to nothing, or to no end, is as good as none.
+            let r = if w > 0.0 && h > 0.0 { w / h } else { 0.0 };
+            out.extend([(P::AspectRatio, Val::Num(if auto { -r } else { r })), (P::RatioOf, Val::Rare(crate::rare::R::Text(format!("{}{w} / {h}", if auto { "auto " } else { "" }).into())))]);
+            true
         }
         "object-fit" => one!(P::ObjectFit, ObjectFit::parse(kws).map(Val::ObjectFit)),
         "translate" => {
@@ -1955,7 +2098,6 @@ fn parse_value(name: &str, v: &[&Tok], raw: &[Tok], out: &mut Vec<(Prop, Val)>) 
             _ => None,
         }),
         "position" => one!(P::Position, match kws {
-            "-webkit-sticky" => Some(Val::Position(Position::Sticky)),
             _ => Position::parse(kws).map(Val::Position),
         }),
         "float" => one!(P::Float, Float::parse(kws).map(Val::Float)),
@@ -2025,19 +2167,22 @@ fn parse_value(name: &str, v: &[&Tok], raw: &[Tok], out: &mut Vec<(Prop, Val)>) 
             _ => None,
         }),
         "break-inside" | "page-break-inside" | "column-break-inside" => one!(P::BreakInside, match kws {
-            "avoid" | "avoid-column" | "avoid-page" => Some(Val::Bool(true)),
-            "auto" => Some(Val::Bool(false)),
+            "avoid-column" | "avoid-page" if name != "break-inside" => None,
+            "auto" | "avoid" | "avoid-column" | "avoid-page" => Break::parse(kws).map(Val::Break),
             _ => None,
         }),
         "break-before" | "page-break-before" | "column-break-before" | "break-after" | "page-break-after" | "column-break-after" => {
-            // Only a break between columns is one we make.
-            let forced = match kws {
-                "column" => true,
-                "always" => name.starts_with("column"),
-                "auto" | "avoid" | "avoid-column" | "avoid-page" | "page" | "left" | "right" | "recto" | "verso" | "all" => false,
-                _ => return false,
+            // The old names have fewer words, and one of their own (Fragmentation 3, 3.4).
+            let (page, column) = (name.starts_with("page"), name.starts_with("column"));
+            let kind = match kws {
+                "always" if page => Some(Break::Page),
+                "always" if column => Some(Break::Column),
+                "auto" | "avoid" => Break::parse(kws),
+                "left" | "right" if !column => Break::parse(kws),
+                _ if page || column => None,
+                _ => Break::parse(kws),
             };
-            one!(if name.ends_with("before") { P::BreakBefore } else { P::BreakAfter }, Some(Val::Bool(forced)))
+            one!(if name.ends_with("before") { P::BreakBefore } else { P::BreakAfter }, kind.map(Val::Break))
         }
         "border" | "border-top" | "border-right" | "border-bottom" | "border-left" | "outline" | "column-rule" => {
             if v.len() > 3 {
@@ -2206,11 +2351,9 @@ fn parse_value(name: &str, v: &[&Tok], raw: &[Tok], out: &mut Vec<(Prop, Val)>) 
         "background-position" => layers!(P::BackgroundPosition, Val::Positions, |p: &[&Tok]| bg_position(p)),
         "background-clip" | "-webkit-background-clip" => layers!(P::BackgroundClip, Val::Boxes, |p: &[&Tok]| if p.len() == 1 { ident(p[0]).and_then(|k| parse_box(&k)) } else { None }),
         "background-origin" => layers!(P::BackgroundOrigin, Val::Boxes, |p: &[&Tok]| if p.len() == 1 { ident(p[0]).and_then(|k| parse_box(&k)) } else { None }),
-        "background-attachment" => one!(P::BackgroundAttachment, match kws {
-            "fixed" => Some(Val::Bool(true)),
-            "scroll" | "local" => Some(Val::Bool(false)),
-            _ => None,
-        }),
+        "background-position-x" => layers!(P::BackgroundPositionX, Val::Positions, |p: &[&Tok]| along(p, ["left", "right"]).map(|x| (x, Len::Auto))),
+        "background-position-y" => layers!(P::BackgroundPositionY, Val::Positions, |p: &[&Tok]| along(p, ["top", "bottom"]).map(|y| (Len::Auto, y))),
+        "background-attachment" => layers!(P::BackgroundAttachment, Val::Boxes, |p: &[&Tok]| if p.len() == 1 { ident(p[0]).and_then(|k| crate::effects::parse_attachment(&k)) } else { None }),
         "background" => {
             let parts: Option<Vec<Layer>> = raw.split(|t| matches!(t, Tok::Comma)).map(|p| p.iter().filter(|t| !matches!(t, Tok::Ws)).collect::<Vec<_>>()).map(|p| if p.is_empty() { None } else { parse_layer(&p) }).collect();
             let Some(parts) = parts else { return false };
@@ -2221,7 +2364,7 @@ fn parse_value(name: &str, v: &[&Tok], raw: &[Tok], out: &mut Vec<(Prop, Val)>) 
             }
             out.push((P::BackgroundColor, Val::Color(parts[last].color.unwrap_or(Some(Color::TRANSPARENT)))));
             out.push((P::BackgroundRepeat, Val::Repeats(parts.iter().map(|l| l.repeat).collect())));
-            out.push((P::BackgroundAttachment, Val::Bool(parts.iter().any(|l| l.fixed))));
+            out.push((P::BackgroundAttachment, Val::Boxes(parts.iter().map(|l| l.attach).collect())));
             out.push((P::BackgroundPosition, Val::Positions(parts.iter().map(|l| l.position).collect())));
             out.push((P::BackgroundSize, Val::BgSizes(parts.iter().map(|l| l.size).collect())));
             out.push((P::BackgroundClip, Val::Boxes(parts.iter().map(|l| l.clip).collect())));
@@ -2341,24 +2484,16 @@ fn parse_value(name: &str, v: &[&Tok], raw: &[Tok], out: &mut Vec<(Prop, Val)>) 
             "-webkit-center" | "-moz-center" => Some(Val::TextAlign(TextAlign::Center)),
             _ => TextAlign::parse(kws).map(Val::TextAlign),
         }),
-        "text-decoration" | "text-decoration-line" => {
-            let mut bits = 0u8;
-            for t in v {
-                match ident(t).as_deref() {
-                    Some("none") if v.len() == 1 => {}
-                    Some("underline") => bits |= 1,
-                    Some("overline") => bits |= 2,
-                    Some("line-through") => bits |= 4,
-                    Some("blink") => {}
-                    _ => return false,
-                }
-            }
-            out.push((P::TextDecoration, Val::Bits(bits)));
-            true
-        }
+        "text-decoration-line" => crate::rare::decoration_lines(v).map(|bits| out.push((P::TextDecoration, Val::Bits(bits)))).is_some(),
         "text-indent" => one!(P::TextIndent, len_pct(v[0]).map(Val::Len)),
         "text-transform" => one!(P::TextTransform, TextTransform::parse(kws).map(Val::TextTransform)),
-        "white-space" => one!(P::WhiteSpace, WhiteSpace::parse(kws).map(Val::WhiteSpace)),
+        "white-space" => white_space(v).map(|w| out.push((P::WhiteSpace, Val::WhiteSpace(w)))).is_some(),
+        "white-space-collapse" => one!(P::WhiteSpaceCollapse, KEPT.iter().position(|s| *s == kws).map(|i| Val::Bits(i as u8))),
+        "text-wrap-mode" => one!(P::TextWrapMode, match kws {
+            "wrap" => Some(Val::Bool(true)),
+            "nowrap" => Some(Val::Bool(false)),
+            _ => None,
+        }),
         "word-break" => one!(P::WordBreak, WordBreak::parse(kws).map(Val::WordBreak)),
         "overflow-wrap" | "word-wrap" => one!(P::OverflowWrap, OverflowWrap::parse(kws).map(Val::OverflowWrap)),
         "vertical-align" => one!(P::VerticalAlign, match kws {
@@ -2406,36 +2541,54 @@ fn parse_value(name: &str, v: &[&Tok], raw: &[Tok], out: &mut Vec<(Prop, Val)>) 
             true
         }
         "scrollbar-width" => one!(P::ScrollbarWidth, match kws {
-            "none" => Some(Val::Bool(true)),
-            "auto" | "thin" => Some(Val::Bool(false)),
+            "auto" => Some(Val::Bits(0)),
+            "none" => Some(Val::Bits(1)),
+            "thin" => Some(Val::Bits(2)),
             _ => None,
         }),
         "pointer-events" => one!(P::PointerEvents, kw.as_ref().map(|k| Val::Bool(k != "none"))),
         "visibility" => one!(P::Visibility, Visibility::parse(kws).map(Val::Visibility)),
-        "cursor" => one!(P::Cursor, Cursor::parse(kws).map(Val::Cursor)),
+        // Pictures for it are not drawn: the one named after them stands in, as where they do not load.
+        "cursor" => match v {
+            [.., Tok::Comma, Tok::Ident(k)] if v[..v.len() - 1].split(|t| matches!(t, Tok::Comma)).all(|one| matches!(one, [] | [Tok::Url(_) | Tok::Function(..), ..])) => Cursor::parse(&k.to_ascii_lowercase()),
+            [_] => Cursor::parse(kws),
+            _ => None,
+        }
+        .map(|c| out.push((P::Cursor, Val::Cursor(c))))
+        .is_some(),
         "user-select" | "-webkit-user-select" => one!(P::UserSelect, UserSelect::parse(kws).map(Val::UserSelect)),
-        "list-style-type" => one!(P::ListStyleType, list_type(kws)),
+        "list-style-type" => match v {
+            [t] => mark(t).map(|m| out.extend(m)).is_some(),
+            _ => false,
+        },
         "list-style-position" => one!(P::ListStyleInside, match kws {
             "inside" => Some(Val::Bool(true)),
             "outside" => Some(Val::Bool(false)),
             _ => None,
         }),
         "list-style" => {
-            let mut ty = None;
-            let mut inside = None;
+            let (mut ty, mut inside, mut picture) = (None, None, false);
+            // A `none` may be for the picture or for the kind, or one each for both.
+            let mut nones = 0;
             for t in v {
                 let k = ident(t);
                 let k = k.as_deref().unwrap_or("");
-                if k == "inside" || k == "outside" {
+                if (k == "inside" || k == "outside") && inside.is_none() {
                     inside = Some(Val::Bool(k == "inside"));
-                } else if let Some(l) = list_type(k) {
-                    ty = Some(l);
-                } else if matches!(t, Tok::Url(_)) {
+                } else if k == "none" {
+                    nones += 1;
+                } else if matches!(t, Tok::Url(_)) && !picture {
+                    picture = true;
+                } else if let (None, Some(m)) = (&ty, mark(t)) {
+                    ty = Some(m);
                 } else {
                     return false;
                 }
             }
-            out.push((P::ListStyleType, ty.unwrap_or(Val::ListType(ListType::Disc))));
+            if nones + ty.is_some() as u8 + picture as u8 > 2 {
+                return false;
+            }
+            out.extend(ty.unwrap_or([(P::ListStyleType, Val::ListType(if nones > 0 { ListType::None } else { ListType::Disc })), (P::ListMark, Val::Rare(crate::rare::R::Word("")))]));
             out.push((P::ListStyleInside, inside.unwrap_or(Val::Bool(false))));
             true
         }
@@ -2588,7 +2741,19 @@ fn parse_value(name: &str, v: &[&Tok], raw: &[Tok], out: &mut Vec<(Prop, Val)>) 
     }
 }
 
-/// A grid track list: lengths, fractions, `auto`, `minmax()` and `repeat()`.
+/// A kind of list mark: one of those known, a string, or a name that stands for numbers until it is known.
+fn mark(t: &Tok) -> Option<[(Prop, Val); 2]> {
+    let said = |kind: Val, text: String| Some([(Prop::ListStyleType, kind), (Prop::ListMark, Val::Rare(crate::rare::R::Text(text.into())))]);
+    match t {
+        Tok::Str(s) => said(Val::ListType(ListType::Disc), format!("\"{s}")),
+        Tok::Ident(k) => match list_type(&k.to_ascii_lowercase()) {
+            Some(kind) => said(kind, String::new()),
+            None => said(Val::ListType(ListType::Decimal), k.clone()),
+        },
+        _ => None,
+    }
+}
+
 fn list_type(k: &str) -> Option<Val> {
     match k {
         "lower-latin" => Some(Val::ListType(ListType::LowerAlpha)),

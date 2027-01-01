@@ -192,6 +192,8 @@ def run(args, port, swish_offers, media):
 
 
 def main():
+    # Swish is never run on the profile of whoever runs this.
+    os.environ.setdefault("SWISH_PROFILE", tempfile.mkdtemp(prefix="swish-profile-"))
     here = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     exe = ".exe" if os.name == "nt" else ""
     ap = argparse.ArgumentParser()

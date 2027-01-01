@@ -3287,16 +3287,30 @@
     walk(root, /^(pre|pre-wrap|break-spaces)$/.test(css(root, 'white-space') || ''), css(root, 'visibility') !== 'hidden', css(root, 'text-transform'));
     return out.replace(/ +$/, '');
   }
-  const COMPUTED = ('align-content align-items align-self animation-delay animation-duration animation-iteration-count animation-name animation-play-state aspect-ratio backdrop-filter ' +
-    'background-attachment background-clip background-color background-image background-origin background-position background-repeat background-size ' +
-    'border-bottom-color border-bottom-left-radius border-bottom-right-radius border-bottom-style border-bottom-width border-collapse border-left-color border-left-style border-left-width ' +
-    'border-right-color border-right-style border-right-width border-spacing border-top-color border-top-left-radius border-top-right-radius border-top-style border-top-width bottom box-shadow box-sizing ' +
-    'break-after break-before break-inside caption-side clear color column-count column-gap column-rule-color column-rule-style column-rule-width column-span column-width content counter-increment counter-reset counter-set cursor direction display empty-cells fill filter flex-basis flex-direction flex-grow flex-shrink flex-wrap float font-family font-feature-settings font-kerning font-optical-sizing font-palette font-size font-size-adjust font-stretch font-style font-synthesis-small-caps font-synthesis-style font-synthesis-weight font-variant font-variant-alternates font-variant-caps font-variant-east-asian font-variant-emoji font-variant-ligatures font-variant-numeric font-variant-position font-variation-settings font-weight ' +
-    'grid-auto-columns grid-auto-flow grid-auto-rows grid-column-end grid-column-start grid-row-end grid-row-start grid-template-areas grid-template-columns grid-template-rows height ' +
-    'justify-content justify-items justify-self left letter-spacing line-height list-style-image list-style-position list-style-type margin-bottom margin-left margin-right margin-top ' +
-    'max-height max-width min-height min-width mix-blend-mode object-fit opacity order outline-color outline-offset outline-style outline-width overflow-wrap overflow-x overflow-y ' +
-    'padding-bottom padding-left padding-right padding-top pointer-events position quotes right rotate row-gap scale stroke stroke-width table-layout text-align text-decoration-line text-indent text-overflow text-shadow text-transform top ' +
-    'transform transform-origin transition-delay transition-duration transition-property translate user-select vertical-align visibility white-space width word-break word-spacing writing-mode z-index').split(' ');
+  const COMPUTED = ('accent-color align-content align-items align-self alignment-baseline animation-delay animation-direction animation-duration animation-fill-mode animation-iteration-count animation-name ' +
+    'animation-play-state animation-timing-function appearance aspect-ratio backdrop-filter background-attachment background-blend-mode background-clip background-color background-image ' +
+    'background-origin background-position background-repeat background-size baseline-shift block-size border-block-end-color border-block-end-style border-block-end-width ' +
+    'border-block-start-color border-block-start-style border-block-start-width border-bottom-color border-bottom-left-radius border-bottom-right-radius border-bottom-style border-bottom-width ' +
+    'border-collapse border-end-end-radius border-end-start-radius border-inline-end-color border-inline-end-style border-inline-end-width border-inline-start-color border-inline-start-style ' +
+    'border-inline-start-width border-left-color border-left-style border-left-width border-right-color border-right-style border-right-width border-spacing border-start-end-radius ' +
+    'border-start-start-radius border-top-color border-top-left-radius border-top-right-radius border-top-style border-top-width bottom box-shadow box-sizing break-after break-before break-inside ' +
+    'caption-side caret-color clear clip clip-path clip-rule color color-interpolation-filters color-scheme column-count column-gap column-rule-color column-rule-style column-rule-width ' +
+    'column-span column-width contain contain-intrinsic-block-size contain-intrinsic-height contain-intrinsic-inline-size contain-intrinsic-size contain-intrinsic-width container-name ' +
+    'container-type content content-visibility counter-increment counter-reset counter-set cursor cx cy d direction display dominant-baseline empty-cells fill fill-opacity fill-rule filter ' +
+    'flex-basis flex-direction flex-grow flex-shrink flex-wrap float flood-color flood-opacity font-family font-feature-settings font-kerning font-optical-sizing font-palette font-size ' +
+    'font-size-adjust font-stretch font-style font-synthesis-small-caps font-synthesis-style font-synthesis-weight font-variant font-variant-alternates font-variant-caps font-variant-east-asian ' +
+    'font-variant-emoji font-variant-ligatures font-variant-numeric font-variant-position font-variation-settings font-weight grid-auto-columns grid-auto-flow grid-auto-rows grid-column-end ' +
+    'grid-column-start grid-row-end grid-row-start grid-template-areas grid-template-columns grid-template-rows height hyphenate-character hyphens image-rendering inline-size inset-block-end ' +
+    'inset-block-start inset-inline-end inset-inline-start isolation justify-content justify-items justify-self left letter-spacing lighting-color line-height list-style-image list-style-position ' +
+    'list-style-type margin-block-end margin-block-start margin-bottom margin-inline-end margin-inline-start margin-left margin-right margin-top marker-end marker-mid marker-start mask-image ' +
+    'mask-type max-block-size max-height max-inline-size max-width min-block-size min-height min-inline-size min-width mix-blend-mode object-fit object-position opacity order outline-color ' +
+    'outline-offset outline-style outline-width overflow-block overflow-inline overflow-wrap overflow-x overflow-y padding-block-end padding-block-start padding-bottom padding-inline-end ' +
+    'padding-inline-start padding-left padding-right padding-top paint-order pointer-events position quotes r resize right rotate row-gap rx ry scale scrollbar-color scrollbar-width stop-color ' +
+    'stop-opacity stroke stroke-dasharray stroke-dashoffset stroke-linecap stroke-linejoin stroke-miterlimit stroke-opacity stroke-width tab-size table-layout text-align text-align-last ' +
+    'text-anchor text-decoration text-decoration-color text-decoration-line text-decoration-skip-ink text-decoration-style text-decoration-thickness text-indent text-overflow text-shadow ' +
+    'text-transform text-underline-offset text-underline-position text-wrap-mode top transform transform-box transform-origin transition-delay transition-duration transition-property ' +
+    'transition-timing-function translate user-select vector-effect vertical-align visibility white-space white-space-collapse width will-change word-break word-spacing writing-mode x y z-index ' +
+    '-webkit-line-clamp -webkit-text-fill-color -webkit-text-stroke-color -webkit-text-stroke-width').split(' ');
   function computedStyle(el, pseudo) {
     if (!isNode(el) || typeOf(el) !== 1) throw new TypeError('getComputedStyle needs an element');
     const m = pseudo ? /^(?:::?(before|after)|::(selection))$/i.exec(String(pseudo)) : null;

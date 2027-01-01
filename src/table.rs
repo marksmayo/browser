@@ -443,7 +443,7 @@ fn first_line(b: &LBox) -> Option<f32> {
 
 /// Has it a child whose height is a share of its own?
 fn shares_height(b: &LBox) -> bool {
-    b.children.iter().any(|c| matches!(c.style.height, Size::Pct(_) | Size::Calc(..)))
+    b.children.iter().any(|c| c.style.height.is_share())
 }
 
 /// Move what is inside a cell down.

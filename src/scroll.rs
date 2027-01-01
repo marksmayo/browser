@@ -245,7 +245,7 @@ fn move_to(b: &mut LBox, at: (f32, f32)) -> bool {
     b.port = Some(Port { at: to, ..port });
     let holds = b.style.contains_abs();
     nudge_lines(b, by.0, by.1);
-    slide(b, by, holds, false);
+    slide(b, by, holds, b.style.contains_fixed());
     if port.pins {
         hold_in(b);
     }
@@ -261,7 +261,7 @@ fn slide(b: &mut LBox, by: (f32, f32), holds: bool, fixed: bool) {
         }
         nudge(c, by.0, by.1);
         nudge_lines(c, by.0, by.1);
-        slide(c, by, holds || c.style.contains_abs(), fixed || c.style.fx.moves());
+        slide(c, by, holds || c.style.contains_abs(), fixed || c.style.contains_fixed());
     });
 }
 
@@ -331,6 +331,18 @@ pub fn bars(b: &LBox) -> [Option<Bar>; 2] {
     });
     [x, y]
 }
+
+/// The corner of a box that it is made larger and smaller by, if the page lets that be done: only
+/// of one that does not show what sticks out of it (UI 4, 5.1).
+pub fn grip(b: &LBox) -> Option<Rect> {
+    let st = &b.style;
+    if st.rare.is_empty() || st.word(crate::css::Prop::Resize).is_empty() || st.overflow == Overflow::Visible {
+        return None;
+    }
+    let p = b.padding_box();
+    (p.2 - p.0 >= GRIP && p.3 - p.1 >= GRIP).then_some((p.2 - GRIP, p.3 - GRIP, p.2, p.3))
+}
+pub const GRIP: f32 = 15.0;
 
 /// How far a box is scrolled when the handle of its bar is moved by `by` from where it is at `from`.
 pub fn dragged(b: &LBox, down: bool, from: f32, by: f32) -> f32 {

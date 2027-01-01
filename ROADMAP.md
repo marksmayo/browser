@@ -177,6 +177,11 @@ Done:
 - Boxes that scroll by themselves (`src/scroll.rs`): by the wheel, by their bars and by scripts, with sticky
   boxes in them, and lists that show several rows.
 - Styles for scripts are computed on demand and redone only where a change can reach.
+- Properties that few boxes have are kept apart (`src/rare.rs`: a table with a row for each), so that they take
+  eight bytes of a box's style. Done for real: `object-position`, `image-rendering`, backgrounds that are spaced,
+  rounded, blended and scrolled along, corners longer than high, borders of every style around them, `contain`,
+  `content-visibility: hidden`, `isolation` and `will-change`, `resize` with its handle, dark pages with
+  `color-scheme`, `accent-color`, `caret-color`, `scrollbar-color`, `min()`, `max()` and `clamp()` with percentages.
 
 | # | Task | Size |
 |---|---|:---:|
@@ -187,7 +192,7 @@ Done:
 | 3.29 | Transforms with real depth, and `perspective` | L |
 | 3.30 | Grid: baselines of tables, columns and fieldsets as items, limits in percent for `auto-fill` in a grid as wide as its content, `contain` on a subgrid | S |
 | 3.31 | `clip-path` shapes other than `inset()`; `border-image`; several mask layers | M |
-| 3.73 | Properties that are not read yet (`src/testpages/cssprops.html` holds them against Chrome): `object-position`, the style, colour, thickness and offset of underlines, `tab-size`, `break-spaces`, `user-select`, `isolation`, `resize`, `caret-color` and `accent-color`, `image-rendering`, `unicode-bidi`, `contain`, `content-visibility`, `hyphens: manual`, the logical ones and the shorthands of transitions in `getComputedStyle` | M |
+| 3.73 | Properties that are still unknown, so that `@supports` says no: `unicode-bidi`, `orphans` and `widows`, `column-fill`, `line-break`, `hyphens: auto`, `text-wrap: balance`, `text-justify`, `text-emphasis`, strings in `text-overflow`, `text-indent: hanging`, `box-decoration-break`, `scrollbar-gutter`, `overflow-anchor`, `touch-action`, `scroll-behavior`, `field-sizing`, `image-orientation`, `print-color-adjust`, `forced-color-adjust`, `zoom`, `mask-size` and the like; a row in `src/rare.rs` is all that reading one takes. Besides: pictures as cursors, disabled controls on dark pages, `content-visibility: auto` leaving out what is far away, declarations told back in Chrome's words by `element.style`. `src/testpages/cssprops.html` holds what is computed against Chrome, and names what differs | M |
 | 3.32 | Animations: custom properties, `@starting-style`, `animation-composition`, `getAnimations()` for CSS animations, `getComputedStyle` part way through | M |
 | 3.33 | Scroll-driven animations | M |
 | 3.34 | Columns: a box cut in two has its border and background in both, `column-fill`, `widows` and `orphans`, deeper spanning boxes | M |
@@ -211,7 +216,10 @@ presses and by blocks after three, past the edges of what scrolls) and with Shif
 canvases, with an emoji of several characters as one for the caret and for deleting; the features of fonts
 (`font-feature-settings`, `font-variant-*`, `font-kerning`: `src/look.rs`, `src/shape.rs`), kerning and common
 ligatures among them; `font-display`, `FontFace` and `document.fonts`. Lines end within words as in
-Chrome (`src/breaks.rs`): `word-break`, `overflow-wrap`, `<wbr>`, soft hyphens, Chinese, Japanese and Korean.
+Chrome (`src/breaks.rs`): `word-break`, `overflow-wrap`, `<wbr>`, soft hyphens, Chinese, Japanese and Korean. Lines
+under, over and through text with a style, colour, thickness and place of their own, which leave out the
+letters that reach through them; `tab-size`, `white-space: break-spaces`, `text-wrap-mode`, `text-align: justify`
+and `text-align-last`, `hyphens: none`, `hyphenate-character`, outlined letters.
 
 | # | Task | Size |
 |---|---|:---:|

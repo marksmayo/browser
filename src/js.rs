@@ -323,12 +323,7 @@ impl Host {
         let (pw, ph) = self.viewport;
         let attr = |h: &Host, name: &str| h.dom.element(frame).and_then(|e| e.attr(name)).and_then(|v| v.trim().trim_end_matches("px").parse::<f32>().ok());
         let (aw, ah) = (attr(self, "width").unwrap_or(300.0), attr(self, "height").unwrap_or(150.0));
-        let dim = |s: Size, auto: f32, of: f32| match s {
-            Size::Auto | Size::Min | Size::Max | Size::Fit | Size::Content => auto,
-            Size::Px(v) => v,
-            Size::Pct(p) => of * p / 100.0,
-            Size::Calc(v, p) => v + of * p / 100.0,
-        };
+        let dim = |s: Size, auto: f32, of: f32| s.resolve(of).unwrap_or(auto);
         self.style_of(frame).map_or((aw, ah), |st| (dim(st.width, aw, pw), dim(st.height, ah, ph)))
     }
 
@@ -343,12 +338,7 @@ impl Host {
         let (aw, ah) = (attr(self, "width").unwrap_or(300.0), attr(self, "height").unwrap_or(150.0));
         match self.style_of(frame) {
             Some(st) => {
-                let dim = |s: Size, auto: f32, of: f32| match s {
-                    Size::Auto | Size::Min | Size::Max | Size::Fit | Size::Content => auto,
-                    Size::Px(v) => v,
-                    Size::Pct(p) => of * p / 100.0,
-                    Size::Calc(v, p) => v + of * p / 100.0,
-                };
+                let dim = |s: Size, auto: f32, of: f32| s.resolve(of).unwrap_or(auto);
                 (dim(st.width, aw, pw), dim(st.height, ah, ph))
             }
             None => (aw, ah),
@@ -2407,7 +2397,9 @@ fn natives() -> Vec<(&'static str, NativeFn)> {
                     let mut st = Style::inherit(&own);
                     st.color = said.color.unwrap_or(st.color);
                     st.background_color = said.background.unwrap_or(st.background_color);
-                    (st.text_decoration, st.deco_color) = said.decoration.unwrap_or((0, None));
+                    let (lines, color) = said.decoration.unwrap_or_default();
+                    st.text_decoration = lines;
+                    st.say(css::Prop::DecorationColor, color.map(|c| crate::rare::R::Color(Some(c))));
                     st.text_shadow = said.shadow.unwrap_or_default();
                     Rc::new(st)
                 }

@@ -1327,7 +1327,7 @@ fn hash_style(st: &Style, h: &mut impl Hasher) {
     use std::fmt::Write;
     let c = |c: Color| u32::from_le_bytes([c.r, c.g, c.b, c.a]);
     (c(st.fill), c(st.stroke), c(st.color), &st.servers, st.stroke_width.to_bits(), st.fill_evenodd, st.opacity.to_bits()).hash(h);
-    (st.display == Display::None, st.visibility == Visibility::Visible, st.overflow == Overflow::Visible, &st.mask_image, st.text_decoration).hash(h);
+    (st.display == Display::None, st.visibility == Visibility::Visible, st.overflow == Overflow::Visible, &st.mask_image, st.lines()).hash(h);
     (&st.font_family, st.font_size.to_bits(), st.font_weight, st.italic, st.letter_spacing.to_bits(), st.word_spacing.to_bits(), st.white_space as u8).hash(h);
     let _ = write!(HashWriter(h), "{:?}{:?}", st.width, st.height);
     if st.fx.moves() || st.fx.grouped() {

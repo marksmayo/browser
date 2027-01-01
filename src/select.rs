@@ -222,7 +222,7 @@ impl Walk<'_> {
 
     fn text(&mut self, n: NodeId, text: &str, st: &Rc<Style>) {
         let show = st.visibility == Visibility::Visible && (self.what == What::Findable || st.user_select != UserSelect::None);
-        let collapse = matches!(st.white_space, WhiteSpace::Normal | WhiteSpace::Nowrap | WhiteSpace::PreLine);
+        let collapse = st.white_space.joins();
         let lines = !matches!(st.white_space, WhiteSpace::Normal | WhiteSpace::Nowrap);
         // `spell` runs a closure, which must not hold on to the walk while it is worked with.
         let mut all = Vec::with_capacity(text.len());
@@ -670,7 +670,7 @@ pub fn settle(dom: &Dom, styles: &StyleTree, p: Point, end: bool) -> Point {
         let of = if is_text(dom, n) { dom.shown_in(n) } else { Some(n) };
         let Some(st) = of.and_then(|p| styles.styles.get(p)?.as_ref()) else { return false };
         let NodeData::Text(t) = &dom.nodes[n].data else { return st.display != Display::None && st.visibility == Visibility::Visible };
-        st.display != Display::None && st.visibility == Visibility::Visible && (!t.trim_matches(|c: char| c.is_ascii_whitespace()).is_empty() || !matches!(st.white_space, WhiteSpace::Normal | WhiteSpace::Nowrap | WhiteSpace::PreLine) && !t.is_empty())
+        st.display != Display::None && st.visibility == Visibility::Visible && (!t.trim_matches(|c: char| c.is_ascii_whitespace()).is_empty() || !st.white_space.joins() && !t.is_empty())
     };
     /// The first text or picture, or the last.
     fn first(dom: &Dom, n: NodeId, shown: &dyn Fn(NodeId) -> bool, last: bool) -> Option<NodeId> {
@@ -687,7 +687,7 @@ pub fn settle(dom: &Dom, styles: &StyleTree, p: Point, end: bool) -> Point {
     let whole = |n: NodeId| if let NodeData::Text(t) = &dom.nodes[n].data { t.encode_utf16().count() } else { 0 };
     let start = |n: NodeId| {
         let NodeData::Text(t) = &dom.nodes[n].data else { return 0 };
-        let keep = styles.styles.get(dom.shown_in(n).unwrap_or(0)).and_then(|s| s.as_ref()).is_some_and(|s| !matches!(s.white_space, WhiteSpace::Normal | WhiteSpace::Nowrap | WhiteSpace::PreLine));
+        let keep = styles.styles.get(dom.shown_in(n).unwrap_or(0)).and_then(|s| s.as_ref()).is_some_and(|s| !s.white_space.joins());
         if keep { 0 } else { t.len() - t.trim_start_matches(|c: char| c.is_ascii_whitespace()).len() }
     };
     // Beside a picture is a place in what it stands in.
@@ -933,7 +933,8 @@ pub fn marked_rects(root: &LBox, marks: &Marks, fonts: &mut Fonts) -> Vec<(How, 
 /// From where to where a mark reaches in a piece of text.
 pub fn extent(f: &Frag, m: &Mark, fonts: &mut Fonts) -> (f32, f32) {
     let FragKind::Text { text, font } = &f.kind else { return (f.x, f.x) };
-    if m.from == 0 && m.to == usize::MAX {
+    // A tab is as wide as the line has it.
+    if m.from == 0 && (m.to == usize::MAX || text == "\t") {
         return (f.x, f.x + f.w);
     }
     let wide = fonts.widths(*font, f.style.font_size, f.style.letter_spacing, text);

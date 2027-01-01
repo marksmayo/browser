@@ -863,7 +863,7 @@ fn functions(cx: &mut Cx, list: &[Filter<f32>], m: Mat, st: &Style) {
     for f in list {
         p = match *f {
             Filter::Blur(r) => blur(&p, w, h, r * k, r * k),
-            Filter::Colors(rows) => recolour(&p, |c| [0, 1, 2, 3].map(|i| if i == 3 { c[3] } else { rows[i][0] * c[0] + rows[i][1] * c[1] + rows[i][2] * c[2] + rows[i][3] })),
+            Filter::Colors(_, _, rows) => recolour(&p, |c| [0, 1, 2, 3].map(|i| if i == 3 { c[3] } else { rows[i][0] * c[0] + rows[i][1] * c[1] + rows[i][2] * c[2] + rows[i][3] })),
             Filter::Opacity(o) => {
                 let mut q = p;
                 q.px.iter_mut().for_each(|v| *v *= o);

@@ -3,7 +3,7 @@
 
 use crate::css::{ident, longhands, parse_declarations, BorderStyle, Color, Decl, Prop, Tok, Visibility};
 use crate::dom::NodeId;
-use crate::effects::{mul, Backgrounds, BgSize, Effects, Filter, Matrix, Step, IDENTITY};
+use crate::effects::{mul, tint, Backgrounds, BgSize, Effects, Filter, Matrix, Step, IDENTITY};
 use crate::gridcss::{Bound, Part as Piece, Template, Track};
 use crate::look::{Look, Part};
 use crate::style::{copy_prop, LineH, ShadowC, Size, Style};
@@ -235,6 +235,8 @@ fn which(t: &Tok) -> Option<Which> {
         "background" => Which::Props(name.as_str().into(), vec![Prop::BackgroundColor, Prop::BackgroundPosition, Prop::BackgroundSize]),
         "inset" => Which::Props(name.as_str().into(), vec![Prop::Top, Prop::Right, Prop::Bottom, Prop::Left]),
         "-webkit-transform" => Which::Props("transform".into(), vec![Prop::Transform]),
+        // Those are names nothing may have.
+        "inherit" | "initial" | "unset" | "revert" | "revert-layer" | "default" => return None,
         "border-spacing" => Which::Props(name.as_str().into(), vec![Prop::BorderSpacing]),
         // A property we do not know has nothing to change.
         _ => Which::Props(name.as_str().into(), longhands(&name).unwrap_or_default()),
@@ -272,6 +274,10 @@ pub fn parse(name: &str, raw: &[Tok]) -> Option<(Vec<Prop>, Spec)> {
     if parts.iter().any(|p| p.is_empty()) {
         return None;
     }
+    // No time at all may pass, but not less than that; `none` is the only thing in its list.
+    let span = |t: &Tok| time(t).filter(|t| *t >= 0.0);
+    let alone = |l: &[Which]| l.len() < 2 || !l.contains(&Which::None);
+    let timed = |times: &[f32]| times.len() <= 2 && times.first().is_none_or(|t| *t >= 0.0);
     fn each<T>(parts: &[Vec<&Tok>], f: impl Fn(&Tok) -> Option<T>) -> Option<Vec<T>> {
         parts.iter().map(|p| if p.len() == 1 { f(p[0]) } else { None }).collect()
     }
@@ -293,12 +299,15 @@ pub fn parse(name: &str, raw: &[Tok]) -> Option<(Vec<Prop>, Spec)> {
                         return None;
                     }
                 }
+                if !timed(&times) {
+                    return None;
+                }
                 s.which.push(w.unwrap_or(Which::All));
                 s.t_time.push(times.first().copied().unwrap_or(0.0));
                 s.t_delay.push(times.get(1).copied().unwrap_or(0.0));
                 s.t_ease.push(e.unwrap_or(EASE));
             }
-            return Some((TRANSITION.to_vec(), s));
+            return alone(&s.which).then(|| (TRANSITION.to_vec(), s));
         }
         "animation" => {
             (s.names, s.time, s.ease, s.delay) = (vec![], vec![], vec![], vec![]);
@@ -325,6 +334,9 @@ pub fn parse(name: &str, raw: &[Tok]) -> Option<(Vec<Prop>, Spec)> {
                         return None;
                     }
                 }
+                if !timed(&times) {
+                    return None;
+                }
                 s.names.push(n.flatten());
                 s.time.push(times.first().copied().unwrap_or(0.0));
                 s.delay.push(times.get(1).copied().unwrap_or(0.0));
@@ -337,11 +349,11 @@ pub fn parse(name: &str, raw: &[Tok]) -> Option<(Vec<Prop>, Spec)> {
             return Some((ANIMATION.to_vec(), s));
         }
         "transition-property" => {
-            s.which = each(&parts, which)?;
+            s.which = each(&parts, which).filter(|l| alone(l))?;
             Prop::TransitionProperty
         }
         "transition-duration" => {
-            s.t_time = each(&parts, time)?;
+            s.t_time = each(&parts, span)?;
             Prop::TransitionDuration
         }
         "transition-delay" => {
@@ -357,7 +369,7 @@ pub fn parse(name: &str, raw: &[Tok]) -> Option<(Vec<Prop>, Spec)> {
             Prop::AnimationName
         }
         "animation-duration" => {
-            s.time = each(&parts, |t| if ident(t).as_deref() == Some("auto") { Some(0.0) } else { time(t) })?;
+            s.time = each(&parts, |t| if ident(t).as_deref() == Some("auto") { Some(0.0) } else { span(t) })?;
             Prop::AnimationDuration
         }
         "animation-delay" => {
@@ -424,11 +436,11 @@ pub fn parse_keyframes(body: &[Tok]) -> Keyframes {
 
 // ───────────────────────────── between two values ─────────────────────────────
 
-fn mix(a: f32, b: f32, t: f32) -> f32 {
+pub fn mix(a: f32, b: f32, t: f32) -> f32 {
     a + (b - a) * t
 }
 
-fn mix_size(a: Size, b: Size, t: f32) -> Option<Size> {
+pub fn mix_size(a: Size, b: Size, t: f32) -> Option<Size> {
     let parts = |s: Size| match s {
         Size::Px(v) => Some((v, 0.0)),
         Size::Pct(p) => Some((0.0, p)),
@@ -559,10 +571,10 @@ fn mix_steps(a: &[Step<Size>], b: &[Step<Size>], t: f32) -> Option<Vec<Step<Size
 }
 
 fn mix_filters(a: &[Filter<f32>], b: &[Filter<f32>], t: f32) -> Option<Vec<Filter<f32>>> {
-    const SAME: [[f32; 4]; 3] = [[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0]];
     let still = |f: &Filter<f32>| match f {
         Filter::Blur(_) => Filter::Blur(0.0),
-        Filter::Colors(_) => Filter::Colors(SAME),
+        Filter::Colors(n @ ("brightness" | "contrast" | "saturate"), ..) => tint(n, 1.0),
+        Filter::Colors(n, ..) => tint(n, 0.0),
         Filter::Opacity(_) => Filter::Opacity(1.0),
         Filter::Shadow(..) => Filter::Shadow(0.0, 0.0, 0.0, Some(Color::TRANSPARENT)),
     };
@@ -573,7 +585,11 @@ fn mix_filters(a: &[Filter<f32>], b: &[Filter<f32>], t: f32) -> Option<Vec<Filte
         Some(match (x, y) {
             (Filter::Blur(p), Filter::Blur(q)) => Filter::Blur(mix(p, q, t).max(0.0)),
             (Filter::Opacity(p), Filter::Opacity(q)) => Filter::Opacity(mix(p, q, t).clamp(0.0, 1.0)),
-            (Filter::Colors(p), Filter::Colors(q)) => Filter::Colors(std::array::from_fn(|i| std::array::from_fn(|j| mix(p[i][j], q[i][j], t)))),
+            (Filter::Colors(n, p, _), Filter::Colors(m, q, _)) if n == m => match (n, mix(p, q, t)) {
+                ("hue-rotate", k) => tint(n, k),
+                ("invert" | "grayscale" | "sepia", k) => tint(n, k.clamp(0.0, 1.0)),
+                (_, k) => tint(n, k.max(0.0)),
+            },
             (Filter::Shadow(ax, ay, ab, ac), Filter::Shadow(bx, by, bb, bc)) => {
                 Filter::Shadow(mix(ax, bx, t), mix(ay, by, t), mix(ab, bb, t).max(0.0), Some(mix_color(ac.unwrap_or(Color::BLACK), bc.unwrap_or(Color::BLACK), t)))
             }
@@ -662,10 +678,22 @@ fn blend(out: &mut Style, a: &Style, b: &Style, p: Prop, t: f32) -> bool {
             out.border_color[i] = Some(mix_color(a.bc(i), b.bc(i), t));
             true
         }
-        BorderTopLeftRadius => length!(radius[0]),
-        BorderTopRightRadius => length!(radius[1]),
-        BorderBottomRightRadius => length!(radius[2]),
-        BorderBottomLeftRadius => length!(radius[3]),
+        BorderTopLeftRadius | BorderTopRightRadius | BorderBottomRightRadius | BorderBottomLeftRadius => {
+            let i = p as usize - BorderTopLeftRadius as usize;
+            let ((ax, ay), (bx, by)) = (a.corner(i), b.corner(i));
+            let least = |s: Size| match s {
+                Size::Px(v) => Size::Px(v.max(0.0)),
+                Size::Pct(v) => Size::Pct(v.max(0.0)),
+                s => s,
+            };
+            match (mix_size(ax, bx, t), mix_size(ay, by, t)) {
+                (Some(x), Some(y)) => {
+                    out.round(i, (least(x), least(y)));
+                    true
+                }
+                _ => false,
+            }
+        }
         Color => {
             out.color = mix_color(a.color, b.color, t);
             true
@@ -818,6 +846,7 @@ fn blend(out: &mut Style, a: &Style, b: &Style, p: Prop, t: f32) -> bool {
             }).collect();
             v.map(|v| background(out).sizes = v).is_some()
         }
+        _ if crate::rare::known(p) => crate::rare::between(out, a, b, p, t),
         _ => crate::svgcss::between(a, b, t, p, out),
     }
 }
@@ -837,7 +866,7 @@ const SMOOTH: &[Prop] = {
         OutlineColor, Opacity, FontSize, FontWeight, FontStyle, FontStretch, FontVariationSettings, FontSizeAdjust, LineHeight, LetterSpacing, WordSpacing, TextShadow, TextIndent, FlexGrow, FlexShrink, FlexBasis, Order, GridTemplateColumns, GridTemplateRows,
         RowGap, ColumnGap, ZIndex, Visibility, BoxShadow, Transform, Translate, Rotate, Scale, TransformOrigin, Filter, BackdropFilter,
         BackgroundPosition, BackgroundSize, FillOpacity, StrokeOpacity, StrokeMiterlimit, StrokeDasharray, StrokeDashoffset, StopColor, StopOpacity, FloodColor, FloodOpacity,
-        Cx, Cy, R, Rx, Ry, X, Y, D,
+        Cx, Cy, R, Rx, Ry, X, Y, D, ObjectPosition, DecorationColor, DecorationThickness, UnderlineOffset, CaretColor, AccentColor, TextFillColor, TextStrokeWidth, TextStrokeColor,
     ]
 };
 
@@ -1161,7 +1190,11 @@ pub fn only_paint(a: &Style, b: &Style) -> bool {
     (c.fx, c.bg, c.box_shadow, c.vars, c.local_vars, c.anim) = (b.fx.clone(), b.bg.clone(), b.box_shadow.clone(), b.vars.clone(), b.local_vars.clone(), b.anim.clone());
     (c.color, c.background_color, c.border_color, c.border_style, c.opacity) = (b.color, b.background_color, b.border_color, b.border_style, b.opacity);
     (c.outline, c.radius, c.visibility, c.pointer_events, c.cursor, c.z_index) = (b.outline, b.radius, b.visibility, b.pointer_events, b.cursor, b.z_index);
-    c.text_decoration = b.text_decoration;
+    c.radius_down = b.radius_down.clone();
+    (c.text_decoration, c.decos) = (b.text_decoration, b.decos.clone());
+    if crate::rare::only_paint(a, b) {
+        (c.rare, c.rare_down) = (b.rare.clone(), b.rare_down.clone());
+    }
     c.text_shadow = b.text_shadow.clone();
     (c.user_select, c.selection) = (b.user_select, b.selection.clone());
     c == *b
@@ -1271,20 +1304,21 @@ mod tests {
         assert_eq!((s.t_time, s.t_delay, s.t_ease), (vec![1000.0], vec![-2000.0], vec![Ease::Linear]));
         assert_eq!(s.which, [Which::Props("margin-left".into(), vec![Prop::MarginLeft])]);
         // Shorthands stand for their longhands; what is not known has nothing to change.
-        let (_, s) = spec("transition", "margin 1s, inset 1s, background 1s, wibble 1s, none 1s, -webkit-transform 1s").unwrap();
+        let (_, s) = spec("transition", "margin 1s, inset 1s, background 1s, wibble 1s, -webkit-transform 1s").unwrap();
         let named = |w: &Which| match w {
             Which::Props(n, l) => (n.to_string(), l.len()),
             other => (format!("{other:?}"), 0),
         };
-        assert_eq!(s.which.iter().map(named).collect::<Vec<_>>(), [("margin".to_string(), 4), ("inset".to_string(), 4), ("background".to_string(), 3), ("wibble".to_string(), 0), ("None".to_string(), 0), ("transform".to_string(), 1)]);
+        assert_eq!(s.which.iter().map(named).collect::<Vec<_>>(), [("margin".to_string(), 4), ("inset".to_string(), 4), ("background".to_string(), 3), ("wibble".to_string(), 0), ("transform".to_string(), 1)]);
         assert_eq!(s.transition(Prop::MarginTop).map(|t| t.0), Some(1000.0));
         assert_eq!(s.transition(Prop::Opacity), None);
-        for bad in ["opacity transform 1s", "1s,, 2s", "", "opacity 1s 2s 3s 4s junk more"] {
+        // `none` stands alone.
+        for bad in ["opacity 1s, none 1s", "opacity transform 1s", "1s,, 2s", "", "opacity 1s 2s 3s 4s junk more"] {
             assert_eq!(spec("transition", bad).map(|s| s.1.which), None, "{bad}");
         }
         // The longhands, each a list.
-        let (props, s) = spec("transition-property", "opacity, all, none").unwrap();
-        assert_eq!((props, s.which.len(), &s.which[1], &s.which[2]), (vec![Prop::TransitionProperty], 3, &Which::All, &Which::None));
+        let (props, s) = spec("transition-property", "opacity, all").unwrap();
+        assert_eq!((props, s.which.len(), &s.which[1]), (vec![Prop::TransitionProperty], 2, &Which::All));
         assert_eq!(spec("transition-duration", "1s, 250ms").unwrap().1.t_time, [1000.0, 250.0]);
         assert_eq!(spec("transition-delay", "-1S, 0s").unwrap().1.t_delay, [-1000.0, 0.0]);
         assert_eq!(spec("transition-timing-function", "linear, steps(2)").unwrap().1.t_ease, [Ease::Linear, Ease::Steps(2.0, false, true)]);
@@ -1616,7 +1650,7 @@ mod tests {
             near(*got, want);
         }
         match &b.fx.filter[..] {
-            [Filter::Colors(m), Filter::Shadow(x, y, blur, Some(c))] => {
+            [Filter::Colors(_, _, m), Filter::Shadow(x, y, blur, Some(c))] => {
                 // Half way to grey: each colour is half itself and half its share of the light.
                 (near(m[0][0], 0.5 + 0.5 * 0.2126), near(m[0][1], 0.5 * 0.7152), near(m[1][1], 0.5 + 0.5 * 0.7152), near(m[2][2], 0.5 + 0.5 * 0.0722));
                 (near(*x, 5.0), near(*y, 10.0), near(*blur, 2.0));

@@ -244,7 +244,7 @@ impl Lay<'_> {
     /// one another are not laid out twice as often at every level.
     pub(super) fn measure(&mut self, c: &LBox, cw: f32, cb_h: Option<f32>, w: f32, natural: bool) -> Measured {
         let s = &c.style;
-        let shares = [s.height, s.min_height, s.max_height].iter().any(|s| matches!(s, Size::Pct(_) | Size::Calc(..)));
+        let shares = [s.height, s.min_height, s.max_height].iter().any(|s| s.is_share());
         let of = if shares { cb_h.map_or(u32::MAX, f32::to_bits) } else { u32::MAX };
         let key = (c.id, w.to_bits(), cw.to_bits(), of, natural, self.lease_mark(c, true));
         if let Some(m) = self.measured.get(&key) {
@@ -366,7 +366,7 @@ impl Lay<'_> {
             // Sizing 3, 5.2.2: one as wide as a share of its container can be squeezed.
             let least = match own {
                 Size::Pct(_) => 0.0,
-                Size::Calc(v, _) => (v - adj).max(0.0),
+                s if s.is_share() => (s.or0(0.0) - adj).max(0.0),
                 _ => w,
             };
             (least, w)

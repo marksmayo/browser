@@ -143,6 +143,7 @@ pub struct Input {
     picked_option: Option<NodeId>,
     /// The handle of a box's bar that the pointer holds.
     bar: Option<Held>,
+    corner: Option<Corner>,
     /// Used instead of the system's clipboard when there is none.
     pub clip: String,
 }
@@ -155,6 +156,15 @@ struct Held {
     down: bool,
     at: f32,
     from: f32,
+}
+
+/// The corner of a box that is made larger or smaller: where the pointer was when it was taken hold
+/// of, and how large the box was.
+#[derive(Clone, Copy)]
+struct Corner {
+    node: NodeId,
+    from: (f32, f32),
+    size: (f32, f32),
 }
 
 /// What the Edit menu and its keys do to whatever has the focus.
@@ -316,6 +326,9 @@ impl Page {
                 return (None, Cursor::Default);
             }
         }
+        if self.drag_corner(x, y) {
+            return (None, Cursor::NwseResize);
+        }
         if self.drag_bar(net, fonts, x, y) {
             return (None, Cursor::Default);
         }
@@ -353,6 +366,7 @@ impl Page {
         let over_text = node.is_some_and(|n| self.dom.element(n).is_none());
         let shape = node.and_then(|n| self.element_of(n)).and_then(|n| self.styles.as_ref()?.styles.get(n)?.as_ref().map(|s| s.cursor)).unwrap_or(Cursor::Auto);
         let shape = match shape {
+            _ if self.corner_at(x, y).is_some() => Cursor::NwseResize,
             Cursor::Auto if link.is_some() => Cursor::Pointer,
             Cursor::Auto if over_text => Cursor::Text,
             s => s,
@@ -389,7 +403,7 @@ impl Page {
                 None => {}
             }
         }
-        if self.press_bar(net, fonts, x, y) {
+        if self.press_corner(x, y) || self.press_bar(net, fonts, x, y) {
             return;
         }
         let node = self.at(x, y);
@@ -473,7 +487,7 @@ impl Page {
         if self.far_release(x, y, clicks) {
             return;
         }
-        if self.input.bar.take().is_some() {
+        if self.input.bar.take().is_some() || self.input.corner.take().is_some() {
             return;
         }
         self.input.dragging = false;
@@ -1264,6 +1278,49 @@ impl Page {
                     if let Some((_, handle)) = bar.filter(|b| within(b.0)) {
                         return Some((n, i == 1, within(handle)));
                     }
+                }
+            }
+            cur = self.dom.up(n);
+        }
+        None
+    }
+
+    /// The pointer moved with a corner held: the box gets a size in its own style, as in other browsers.
+    fn drag_corner(&mut self, x: f32, y: f32) -> bool {
+        let Some(c) = self.input.corner else { return false };
+        let Some(st) = self.styles.as_ref().and_then(|s| s.styles.get(c.node)?.clone()) else { return true };
+        let way = st.word(crate::css::Prop::Resize).to_string();
+        let mut said = self.dom.element(c.node).and_then(|e| e.attr("style")).unwrap_or("").trim().trim_end_matches(';').to_string();
+        for (name, on, to) in [("width", matches!(&*way, "both" | "horizontal" | "inline"), c.size.0 + x - c.from.0), ("height", matches!(&*way, "both" | "vertical" | "block"), c.size.1 + y - c.from.1)] {
+            if on {
+                let keep: Vec<&str> = said.split(';').filter(|d| !d.trim_start().to_ascii_lowercase().split(':').next().is_some_and(|n| n.trim() == name)).collect();
+                said = format!("{}{}{name}: {}px", keep.join(";"), if keep.iter().all(|k| k.trim().is_empty()) { "" } else { "; " }, to.max(crate::scroll::GRIP).round());
+            }
+        }
+        if let NodeData::Element(e) = &mut self.dom.nodes[c.node].data {
+            match e.attrs.iter_mut().find(|a| a.0 == "style") {
+                Some(a) => a.1 = said,
+                None => e.attrs.push(("style".into(), said)),
+            }
+        }
+        self.stale();
+        true
+    }
+
+    /// A press on the corner by which a box is made larger and smaller takes hold of it.
+    fn press_corner(&mut self, x: f32, y: f32) -> bool {
+        self.input.corner = self.corner_at(x, y);
+        self.input.corner.is_some()
+    }
+
+    fn corner_at(&mut self, x: f32, y: f32) -> Option<Corner> {
+        let (node, at) = self.find(x, y)?;
+        let mut cur = Some(node);
+        while let Some(n) = cur {
+            if let Some(b) = self.box_in(n) {
+                if crate::scroll::grip(b).is_some_and(|r| at.0 >= r.0 && at.0 < r.2 && at.1 >= r.1 && at.1 < r.3) {
+                    let edges = if b.style.border_box { (b.p[1] + b.p[3] + b.b[1] + b.b[3], b.p[0] + b.p[2] + b.b[0] + b.b[2]) } else { (0.0, 0.0) };
+                    return Some(Corner { node: n, from: (x, y), size: (b.w + edges.0, b.h + edges.1) });
                 }
             }
             cur = self.dom.up(n);
