@@ -265,9 +265,9 @@ impl Page {
             Ok(_) if url.as_str() == "about:help" => (crate::brand::help_page(), url.clone()),
             Ok(_) if url.as_str() == "about:swish" => (crate::brand::about_page(), url.clone()),
             Ok(_) if url.as_str() == "about:extensions" => (crate::ext::about_page(), url.clone()),
-            Ok(_) if url.as_str() == "about:bookmarks" => (crate::places::bookmarks_page(), url.clone()),
+            Ok(_) if url.scheme() == "about" && url.path() == "bookmarks" => (crate::places::bookmarks_page(), url.clone()),
             Ok(_) if url.scheme() == "about" && url.path() == "apps" => (crate::apps::page(url.query(), crate::apps::home().as_deref(), |a| crate::apps::launch(&format!("--app={}", a.start))), url.clone()),
-            Ok(_) if url.as_str() == "about:history" => (crate::places::history_page(), url.clone()),
+            Ok(_) if url.scheme() == "about" && url.path() == "history" => (crate::places::history_page(), url.clone()),
             Ok(r) if crate::xmldoc::is_xml(&r.content_type) => {
                 xml = Some(r.bytes);
                 (r.content_type, r.url)

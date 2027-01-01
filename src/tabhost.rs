@@ -64,6 +64,8 @@ pub enum Note {
     Stage(&'static str),
     /// The page is built. Its first frame follows.
     Loaded { id: u64, url: Url, push: bool },
+    /// The load about to be told of came to nothing: there was no such page, or no way to it.
+    Failed { id: u64 },
     Frame(Frame),
     Link(Option<Url>, crate::css::Cursor),
     /// Open this in a new tab.
@@ -287,6 +289,12 @@ impl<W: Fn()> Host<W> {
         self.view.0 = 0.0;
         // What its scripts said to the page around it while it loaded comes before the news that it is there.
         self.ups();
+        if live {
+            crate::favicon::wanted(&page);
+        }
+        if page.failed.is_some() || page.status >= 400 {
+            self.tell(Note::Failed { id });
+        }
         self.tell(Note::Loaded { id, url: page.url.clone(), push });
         self.page = Some(page);
         self.stale = true;

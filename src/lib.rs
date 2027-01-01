@@ -23,6 +23,7 @@ pub mod emoji;
 pub mod entities;
 pub mod events;
 pub mod ext;
+pub mod favicon;
 pub mod font;
 #[cfg(test)]
 pub(crate) mod fontkit;

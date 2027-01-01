@@ -609,7 +609,7 @@
       "edge": "gold",
       "safari": "gold",
       "opera": "gold",
-      "note": "Swish: bookmarks and a history kept between runs, with addresses completed from them; no folders, bookmarks bar or import"
+      "note": "Swish: folders, a bookmarks bar, a page to search, edit and move bookmarks, import and export as HTML, history by day with search and deleting, suggestions from both in the address field, closed tabs opened again; no tags, bookmarklets or sync"
     },
     {
       "category": "Browser",

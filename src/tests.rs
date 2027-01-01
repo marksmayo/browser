@@ -2534,20 +2534,23 @@ fn places_are_remembered() {
         places::name(&at(address), title);
     }
     // The latest first, a visit over again counted once, the browser's own pages left out.
-    let page = places::history_page();
-    let order: Vec<usize> = ["gitlab.com", "github.com/y", "github.com/x", "example.org/a"].iter().map(|t| page.find(t).unwrap_or(usize::MAX)).collect();
-    assert!(order.windows(2).all(|w| w[0] < w[1]) && !page.contains("about:help") && page.matches("href=\"https://github.com/x\"").count() == 1, "{page}");
+    let (mut net, mut fonts) = (Net::default(), Fonts::new());
+    let mut shown = |address: &str, code: &str| {
+        let mut page = Page::load_live(&at(address), &mut net, &mut fonts, 800.0, 600.0);
+        page.ask(code, &mut net, &mut fonts)
+    };
+    let links = "Array.prototype.map.call(document.querySelectorAll('.p a'),function(a){return a.getAttribute('href')+' '+a.innerHTML}).join('|')";
+    assert_eq!(shown("about:history", links), "https://gitlab.com/ https://gitlab.com/|https://github.com/y Y|https://github.com/x X|https://www.example.org/a A");
     // What is typed is finished with the place gone to most that begins so.
     assert_eq!((places::complete("gi").as_deref(), places::complete("www.ex").as_deref(), places::complete("nowhere"), places::complete("g")), (Some("github.com"), Some("example.org"), None, None));
     // A mark is put on and taken off, and a title is shown as text.
     let here = at("https://github.com/y");
     assert!(!places::marked(&here) && places::mark(&here, "Y <b>") && places::marked(&here));
-    assert!(places::bookmarks_page().contains("href=\"https://github.com/y\">Y &lt;b><small>"), "{}", places::bookmarks_page());
-    assert!(!places::mark(&here, "Y") && !places::marked(&here) && places::bookmarks_page().contains("Nothing is marked"));
+    assert_eq!(shown("about:bookmarks", links), "https://github.com/y Y &lt;b&gt;");
+    assert!(!places::mark(&here, "Y") && !places::marked(&here) && shown("about:bookmarks", "document.querySelector('#list .none').textContent").starts_with("This folder is empty"));
     places::forget();
-    assert!(places::history_page().contains("Nowhere yet"));
+    assert!(shown("about:history", "document.getElementById('none').textContent").starts_with("Nowhere yet"));
     // The pages are there to go to.
-    let (mut net, mut fonts) = (Net::default(), Fonts::new());
     assert_eq!(Page::load_live(&at("about:history"), &mut net, &mut fonts, 800.0, 600.0).title, "History");
     assert_eq!(Page::load_live(&at("about:bookmarks"), &mut net, &mut fonts, 800.0, 600.0).title, "Bookmarks");
 }
@@ -2605,8 +2608,9 @@ fn the_menus_hold_what_can_be_done() {
     for (i, a) in all.iter().enumerate() {
         assert!(!all[..i].contains(a), "{a:?} is there twice");
         assert!(!a.label(&st).is_empty());
-        assert!(matches!(a, Act::About | Act::Keep | Act::Apps) || !a.keys().is_empty(), "{a:?} has no key");
-        assert!(a.keys().is_empty() || all[..i].iter().all(|b| b.keys() != a.keys()), "{} is the key of two entries", a.keys());
+        assert!(matches!(a, Act::About | Act::Port | Act::Keep | Act::Apps) || !a.keys().is_empty(), "{a:?} has no key");
+        // (What opens a list beside the menu has a mark for that where the others name their keys.)
+        assert!(a.keys().is_empty() || a.sub() || all[..i].iter().all(|b| b.keys() != a.keys()), "{} is the key of two entries", a.keys());
     }
     for want in [Act::NewTab, Act::NewWindow, Act::NewPrivate, Act::OpenFile, Act::CloseTab, Act::Quit, Act::Cut, Act::Copy, Act::Paste, Act::SelectAll, Act::Find, Act::ZoomIn, Act::ZoomOut, Act::ZoomReset, Act::Reload, Act::Reader, Act::Back, Act::Forward, Act::History, Act::ClearHistory, Act::Mark, Act::Bookmarks, Act::Help, Act::About] {
         assert!(all.contains(&want), "{want:?} is in no menu");
@@ -2621,12 +2625,15 @@ fn the_menus_hold_what_can_be_done() {
     }
     assert!(!Act::Forward.enabled(&busy) && !Act::Cut.enabled(&busy));
     assert!(!Act::ZoomIn.enabled(&State { zoom: 5.0, ..st }) && !Act::ZoomOut.enabled(&State { zoom: 0.3, ..st }));
-    assert_eq!((Act::Mark.label(&st), Act::Mark.label(&busy)), ("Bookmark this page", "Remove bookmark"));
+    assert_eq!((Act::Mark.label(&st), Act::Mark.label(&busy)), ("Bookmark this page\u{2026}", "Edit this bookmark\u{2026}"));
+    assert_eq!((Act::MarksBar.label(&st), Act::MarksBar.label(&State { bar: true, ..st })), ("Show bookmarks bar", "Hide bookmarks bar"));
+    assert!(Act::Closed.sub() && Act::Recent.sub() && Act::MarksIn.sub() && Act::MarksOther.sub() && !Act::Reopen.sub());
     assert_eq!((Act::Reader.label(&st), Act::Reader.label(&busy)), ("Reader view", "Leave reader view"));
 
     // The arrow keys go from entry to entry, round and round, past the rules and what is greyed.
-    let history = BAR[3].rows;
-    assert_eq!(history, [Some(Act::Back), Some(Act::Forward), None, Some(Act::History), Some(Act::ClearHistory)]);
+    assert_eq!(BAR[3].rows, [Some(Act::Back), Some(Act::Forward), None, Some(Act::History), Some(Act::ClearHistory), None, Some(Act::Reopen), Some(Act::Closed), Some(Act::Recent)]);
+    assert_eq!(BAR[4].rows, [Some(Act::Mark), Some(Act::MarkAll), None, Some(Act::Bookmarks), Some(Act::Port), None, Some(Act::MarksIn), Some(Act::MarksOther)]);
+    let history = &BAR[3].rows[..5];
     assert_eq!(menu::step(history, &st, None, false), Some(3));
     assert_eq!(menu::step(history, &st, Some(3), false), Some(4));
     assert_eq!(menu::step(history, &st, Some(4), false), Some(3));
@@ -2909,7 +2916,9 @@ fn the_menus_answer_the_mouse_and_the_keyboard() {
 
     // In the address field the same commands work on the address.
     assert_eq!(w.address("example.org", &[Edit::SelectAll]), ("example.org".to_string(), true));
-    assert_eq!(w.address("example.org", &[Edit::Copy, Edit::Paste, Edit::SelectAll, Edit::Cut, Edit::Paste, Edit::Paste]).0, "example.orgexample.orgexample.orgexample.org");
+    assert_eq!(w.address("example.org", &[Edit::SelectAll, Edit::Copy, Edit::Paste, Edit::Paste, Edit::SelectAll, Edit::Cut, Edit::Paste, Edit::Paste]).0, "example.orgexample.orgexample.orgexample.org");
+    assert!(!w.state().copy && !w.state().cut && w.state().paste, "nothing of it is selected");
+    w.address("example.org", &[Edit::SelectAll]);
     assert!(w.state().copy && w.state().cut && w.state().paste);
 }
 
