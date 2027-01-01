@@ -89,6 +89,11 @@ pub fn size(b: &LBox) -> (f32, f32) {
             far.0 = far.0.max(f.x + f.w + b.p[1]);
         }
     }
+    // Grid 1, 5.1: the tracks count whether or not something is in them.
+    if let Some(t) = &b.tracks {
+        let end = |a: usize| t.at[a].iter().map(|t| t.0 + t.1).fold(0.0, f32::max);
+        far = (if b.style.rtl { far.0 } else { far.0.max(b.x + end(0) + b.p[1]) }, far.1.max(b.y + end(1) + b.p[2]));
+    }
     reach(b, &mut far, &mut loose);
     if b.style.contains_abs() {
         far = (far.0.max(loose.0), far.1.max(loose.1));

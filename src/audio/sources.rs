@@ -338,6 +338,8 @@ impl Proc for Stream {
                 f.clear();
             }
             out.clear(f.ch.len(), cx.q);
+            // It has only run dry, and there is silence until more comes.
+            out.live = !over && !self.mute;
             return;
         }
         self.flowing = true;

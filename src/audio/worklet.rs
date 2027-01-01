@@ -38,7 +38,9 @@ fn inside<R>(f: impl FnOnce(&mut Js) -> R) -> Option<R> {
 
 struct Here;
 impl Stage for Here {
-    fn pump(&mut self) {
+    fn pump(&mut self, frame: u64) {
+        let [_, rate, q] = NOW.get();
+        NOW.set([frame as f64, rate, q]);
         inside(|js| js.pump());
     }
     fn any(&mut self) -> &mut dyn Any {

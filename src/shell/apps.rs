@@ -10,15 +10,18 @@ const BAR: f32 = 34.0;
 /// of pressing is not an answer.
 const SOON: std::time::Duration = std::time::Duration::from_millis(500);
 
-/// What the user is being asked.
+/// What the user is asked.
 #[derive(Clone)]
 enum About {
-    /// Whether a site is to be kept as an app.
+    /// Is a site to be kept as an app?
     Keep(Rc<apps::Offer>),
-    /// Whether the page at an address may use the microphone.
+    /// May the page of this origin read the clipboard?
+    Clip(String),
+    /// May the page at this address use the microphone?
     Microphone(Url),
 }
 
+/// The user is being asked something about the page on show.
 pub(super) struct Asking {
     about: About,
     /// The page asked for it, and waits for the answer.
@@ -97,7 +100,7 @@ impl App {
                 }
             }
             Act::OpenLink if app.is_some() => {
-                if let Some(url) = self.spot_link.take() {
+                if let Some(url) = self.spot.link.take() {
                     self.in_browser(&url);
                 }
             }
@@ -137,13 +140,25 @@ impl App {
         }
     }
 
+    /// The page of a tab would read the clipboard: only what is on show may ask.
+    pub(super) fn page_asks_clip(&mut self, i: usize, from: String) {
+        if i == self.active && self.asking.is_none() {
+            self.close_menu();
+            self.asking = Some(Asking { about: About::Clip(from), since: std::time::Instant::now(), at: None });
+            self.redraw();
+        } else {
+            self.tabs[i].remote.send(Cmd::MayRead { from, yes: false });
+        }
+    }
+
     /// The user said yes or no, or the page is gone that this was about.
     pub(super) fn answer(&mut self, yes: bool) {
         let Some(asking) = self.asking.take() else { return };
         self.redraw();
         let offer = match asking.about {
-            About::Microphone(url) => return self.tabs[self.active].remote.send(Cmd::Microphone(url, yes)),
             About::Keep(offer) => offer,
+            About::Clip(from) => return self.tabs[self.active].remote.send(Cmd::MayRead { from, yes }),
+            About::Microphone(url) => return self.tabs[self.active].remote.send(Cmd::Microphone(url, yes)),
         };
         let mut done = false;
         if let (true, Some(home), Ok(exe)) = (yes, self.app_home(), std::env::current_exe()) {
@@ -247,25 +262,41 @@ impl App {
         rrect(c, p.0 - 1.0, p.1 - 1.0, p.2 + 1.0, p.3 + 1.0, 10.0 * s, FAINT);
         rrect(c, p.0, p.1, p.2, p.3, 9.0 * s, Color::WHITE);
         let x = p.0 + 16.0 * s;
-        // Who it is from is what the address says, not what the site does.
-        let (title, from, more, words) = match &about {
-            About::Keep(o) => ("Keep this site as an app?", o.manifest.start.clone(), "It gets a window of its own and a place in the menu.", ["Install", "Cancel"]),
-            About::Microphone(u) => ("May this site use the microphone?", u.clone(), "Until you leave the page. A red dot shows in its tab.", ["Allow", "Block"]),
+        let (title, labels) = match &about {
+            About::Keep(_) => ("Keep this site as an app?", ["Install", "Cancel"]),
+            About::Clip(_) => ("Let this site read the clipboard?", ["Allow", "Block"]),
+            About::Microphone(_) => ("Let this site use the microphone?", ["Allow", "Block"]),
         };
-        let from = if from.scheme() == "file" { "A file on this computer".to_string() } else { from.origin().ascii_serialization() };
         c.text(&mut self.fonts, bold, 15.0 * s, x, p.1 + 29.0 * s, title, TEXT, 0.0);
-        let old = c.set_clip(p.0, p.1, p.2 - 12.0 * s, p.3);
-        let tx = x + 62.0 * s;
-        if let About::Keep(offer) = &about {
-            c.image(&offer.icon, x, p.1 + 46.0 * s, 48.0 * s, 48.0 * s);
-            c.text(&mut self.fonts, bold, 13.5 * s, tx, p.1 + 65.0 * s, offer.manifest.title(), TEXT, 0.0);
-            c.text(&mut self.fonts, font, 12.5 * s, tx, p.1 + 85.0 * s, &from, MUTED, 0.0);
-        } else {
-            c.text(&mut self.fonts, bold, 13.5 * s, x, p.1 + 75.0 * s, &from, TEXT, 0.0);
+        match &about {
+            About::Keep(offer) => {
+                c.image(&offer.icon, x, p.1 + 46.0 * s, 48.0 * s, 48.0 * s);
+                let old = c.set_clip(p.0, p.1, p.2 - 12.0 * s, p.3);
+                let tx = x + 62.0 * s;
+                c.text(&mut self.fonts, bold, 13.5 * s, tx, p.1 + 65.0 * s, offer.manifest.title(), TEXT, 0.0);
+                // Who it is from is what the address says, not what the site does.
+                let from = offer.manifest.start.origin().ascii_serialization();
+                c.text(&mut self.fonts, font, 12.5 * s, tx, p.1 + 85.0 * s, &from, MUTED, 0.0);
+                c.restore_clip(old);
+                c.text(&mut self.fonts, font, 12.0 * s, x, p.1 + 114.0 * s, "It gets a window of its own and a place in the menu.", MUTED, 0.0);
+            }
+            // Who it is from is what the address says, not what the site does.
+            About::Clip(from) => {
+                let old = c.set_clip(p.0, p.1, p.2 - 12.0 * s, p.3);
+                c.text(&mut self.fonts, bold, 13.5 * s, x, p.1 + 62.0 * s, from, TEXT, 0.0);
+                c.text(&mut self.fonts, font, 12.5 * s, x, p.1 + 86.0 * s, "It would see whatever you copied last, in any program,", MUTED, 0.0);
+                c.text(&mut self.fonts, font, 12.5 * s, x, p.1 + 104.0 * s, "for as long as this page is open.", MUTED, 0.0);
+                c.restore_clip(old);
+            }
+            About::Microphone(url) => {
+                let old = c.set_clip(p.0, p.1, p.2 - 12.0 * s, p.3);
+                c.text(&mut self.fonts, bold, 13.5 * s, x, p.1 + 62.0 * s, &from_where(url), TEXT, 0.0);
+                c.text(&mut self.fonts, font, 12.5 * s, x, p.1 + 86.0 * s, "It would hear you until you leave the page.", MUTED, 0.0);
+                c.text(&mut self.fonts, font, 12.5 * s, x, p.1 + 104.0 * s, "A red sign shows in its tab while it does.", MUTED, 0.0);
+                c.restore_clip(old);
+            }
         }
-        c.restore_clip(old);
-        c.text(&mut self.fonts, font, 12.0 * s, x, p.1 + 114.0 * s, more, MUTED, 0.0);
-        for (r, label, first) in [(yes, words[0], true), (no, words[1], false)] {
+        for (r, label, first) in [(yes, labels[0], true), (no, labels[1], false)] {
             let hot = at == Some(first);
             rrect(c, r.0, r.1, r.2, r.3, 7.0 * s, if first { if hot { INK_HOVER } else { INK } } else if hot { PAPER_HOVER } else { FIELD });
             let w = self.fonts.measure(bold, 12.5 * s, label);
@@ -399,7 +430,7 @@ impl App {
             x += 28.0 * s;
         }
         // Away from the app, or with this much of a browser, the bar says where the page is from.
-        let from = at.filter(|u| !home || lesser && u.scheme() != "about").map(|u| u.origin().ascii_serialization());
+        let from = at.filter(|u| !home || lesser && u.scheme() != "about").map(|u| from_where(&u));
         let old = c.set_clip(x, 0.0, end - 44.0 * s, h);
         let base = mid + 4.6 * s;
         if let Some(from) = from {
@@ -441,6 +472,15 @@ impl App {
                 }
             }
         }
+    }
+}
+
+/// Where a page is from, as an app's window says it. A file is from no site, and has no name for one.
+fn from_where(u: &Url) -> String {
+    match u.origin() {
+        url::Origin::Tuple(..) => u.origin().ascii_serialization(),
+        _ if u.scheme() == "file" => "A file".to_string(),
+        _ => format!("{}:", u.scheme()),
     }
 }
 
@@ -549,6 +589,33 @@ mod tests {
         app.note(0, Note::Microphone(true));
         app.render(900, 600 + BAR as u32);
         assert!(app.canvas.px.iter().any(|p| *p & 0xFFFFFF == 0xD02020), "an app has no tabs to show it in");
+    }
+
+    #[test]
+    fn where_a_page_is_from_is_said_of_files_too() {
+        let said = |u: &str| from_where(&Url::parse(u).unwrap());
+        assert_eq!((said("https://a.example:8443/x"), said("file:///C:/app/index.html"), said("data:text/html,x")), ("https://a.example:8443".into(), "A file".into(), "data:".into()));
+    }
+
+    #[test]
+    fn a_page_reads_the_clipboard_only_when_the_user_says_so() {
+        let mut app = window(false);
+        app.note(0, Note::AskClip("https://a.example".into()));
+        assert!(app.asking.is_some());
+        app.render(900, 600 + chrome_h(false) as u32);
+        // Neither a press that comes too soon nor Enter alone says yes.
+        let yes = app.ask_places()[1];
+        app.asking.as_mut().unwrap().since = std::time::Instant::now();
+        press(&mut app, yes);
+        app.asking.as_mut().unwrap().since = std::time::Instant::now() - SOON;
+        app.key_event(&Key::Named(NamedKey::Enter), None, true, false);
+        assert!(app.asking.is_some());
+        press(&mut app, yes);
+        assert!(app.asking.is_none());
+        // A page that is not on show is not asked about.
+        app.run(Act::NewTab);
+        app.note(0, Note::AskClip("https://a.example".into()));
+        assert!(app.active != 0 && app.asking.is_none());
     }
 
     #[test]

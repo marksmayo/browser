@@ -705,19 +705,24 @@ impl<'a> Parser<'a> {
     /// With the flag `v`: nested sets, `--` and `&&`.
     fn class_sets(&mut self) -> P<Set> {
         let mut acc: Option<Set> = None;
-        let mut op = 0;
+        let (mut op, mut parts) = (0, 0);
         loop {
             if self.eat("]") {
                 return if op == 0 || acc.is_none() { Ok(acc.unwrap_or_default()) } else { Ok(acc.unwrap()) };
             }
-            if acc.is_some() && self.eat("--") {
-                op = 1;
-            } else if acc.is_some() && self.eat("&&") {
-                op = 2;
-            } else if op != 0 {
+            // What is between two operators is one thing, and the operators are all the same.
+            let next = if acc.is_none() { 0 } else if self.eat("--") { 1 } else if self.eat("&&") { 2 } else { 0 };
+            if parts > 0 && next != op && (parts > 1 || op != 0) || next != 0 && self.is(']') {
                 return Err("Invalid set operation in character class".into());
             }
+            op = next;
+            let from = self.at;
             let x = self.set_operand(op == 0)?;
+            parts += 1;
+            // A range is not one thing.
+            if x.strings.is_empty() && self.s[from] != b'[' as u16 && x.ranges.len() == 1 && x.ranges[0].0 < x.ranges[0].1 && self.s[from..self.at].contains(&(b'-' as u16)) && self.s[from] != b'\\' as u16 {
+                parts += 1;
+            }
             acc = Some(match (acc, op) {
                 (None, _) => x,
                 (Some(a), 0) => {

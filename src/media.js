@@ -180,8 +180,6 @@
     get networkState() { return of(this).net; }
     get readyState() { return of(this).ready; }
     get currentSrc() { return of(this).src; }
-    get srcObject() { return null; }
-    set srcObject(v) { if (v !== null) fail('NotSupportedError', 'a stream cannot be played by an element yet'); }
     get paused() { return of(this).paused; }
     get ended() { const m = of(this); return m.ended && !this.loop; }
     get seeking() { return of(this).seeking; }

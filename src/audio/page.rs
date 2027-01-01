@@ -847,7 +847,6 @@ fn call(ctx: &mut Vm, a: Args) -> Res {
 /// One of the platform's files that few pages need: what it is worth, a function.
 fn file(ctx: &mut Vm, name: &str, text: &str) -> Res {
     let how = brio::parser::Options { module: false, strict: false, outer: None, eval: false };
-    let other = std::env::var("SWISH_JS").ok().and_then(|d| std::fs::read_to_string(format!("{d}/{name}")).ok()); let text = other.as_deref().unwrap_or(text); // XXX
     let p = ctx.parse(text.encode_utf16().collect(), name, how)?;
     ctx.run_script(p)
 }

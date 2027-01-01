@@ -45,8 +45,8 @@ pub type Order = Box<dyn FnOnce(&mut Engine) + Send>;
 
 /// Where the processors of an AudioWorklet live.
 pub trait Stage {
-    /// Hear what was sent to it.
-    fn pump(&mut self);
+    /// Hear what was sent to it, at this frame.
+    fn pump(&mut self, frame: u64);
     fn any(&mut self) -> &mut dyn Any;
 }
 
@@ -171,7 +171,7 @@ impl Engine {
     fn block(&mut self) {
         // Messages to processors are heard between blocks.
         if let Some(s) = &mut self.stage {
-            s.pump();
+            s.pump(self.graph.cx.frame);
         }
         self.graph.block();
         self.say();
@@ -224,7 +224,7 @@ impl Engine {
             }
             if !self.running {
                 if let Some(s) = &mut self.stage {
-                    s.pump();
+                    s.pump(self.graph.cx.frame);
                 }
                 continue;
             }

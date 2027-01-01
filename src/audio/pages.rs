@@ -262,6 +262,9 @@ fn a_context_says_how_well_it_plays_and_worklets_have_a_port_for_all() {
     crate::audio::acted();
     assert_eq!(p.wait("globalThis.c = new AudioContext({ sampleRate: 8000 }); const s = c.playbackStats; return [s.totalDuration, s.minimumLatency, s.averageLatency, s.underrunEvents]"), "[0,0,0,0]");
     p.until("c.currentTime > 0.05");
+    assert_eq!(p.wait("c.onstatechange = () => log.push(c.state); c.onsinkchange = () => log.push(c.sinkId.type); await c.setSinkId({ type: 'none' }); while (log.length < 3) await new Promise((r) => setTimeout(r, 5)); return log"), r#"["suspended","none","running"]"#);
+    assert_eq!(p.wait("const t = c.createMediaStreamDestination().stream.getTracks()[0], n = c.createMediaStreamTrackSource(t); return [n.numberOfInputs, n instanceof MediaStreamTrackAudioSourceNode, await (async () => new MediaStreamTrackAudioSourceNode(c, {}))().catch((e) => e.name)]"), r#"[0,true,"TypeError"]"#);
+    assert_eq!(p.wait("const d = new AudioContext({ sinkId: 'none such' }); await new Promise((r) => { d.onerror = r; }); return d.state"), r#""suspended""#);
     assert_eq!(p.wait("const s = c.playbackStats, a = s.toJSON(), t = performance.now(); while (performance.now() - t < 20); const same = s.totalDuration === a.totalDuration; s.resetLatency(); return [a.totalDuration > 0.05, same, s.minimumLatency === s.averageLatency && s.maximumLatency === s.averageLatency]"), "[true,true,true]");
     assert_eq!(p.wait("const w = c.audioWorklet, got = []; const two = new Promise((r) => { w.port.onmessage = (e) => { got.push(e.data); if (got.length === 2) r(); }; }); w.port.postMessage('hi'); await w.addModule('none.js').catch(() => 0); await w.addModule('w.js'); await two; await c.close(); return got.sort()"), r#"["here",["hi",8000]]"#);
 }

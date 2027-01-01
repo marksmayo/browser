@@ -119,7 +119,7 @@ const kind = tag.slice(8, -1);
         case 'x': return keep(new RegExp(t[1], t[2]));
         case 'm': { const m = keep(new Map()); for (const [k, x] of t[1]) { const a = walk(k); m.set(a, walk(x)); } return m; }
         case 't': { const s = keep(new Set()); for (const x of t[1]) s.add(walk(x)); return s; }
-        case 'l': { const o = { type: t[1] }; return keep(t[3] === null ? new Blob([buffers[t[2]]], o) : new File([buffers[t[2]]], t[3], { type: t[1], lastModified: t[4] })); }
+        case 'l': { if (!g.Blob) fail('DataCloneError', 'there are no blobs here'); const o = { type: t[1] }; return keep(t[3] === null ? new Blob([buffers[t[2]]], o) : new File([buffers[t[2]]], t[3], { type: t[1], lastModified: t[4] })); }
         case 'q': return keep(new g.DOMException(t[2], t[1]));
         case 'e': { const e = keep(new g[t[1]](t[2])); if (t[3]) def(e, 'stack', t[3]); return e; }
         case 'y': return keep(new g[t[1]](...t[2].map((x) => (Array.isArray(x) && x[0] !== 'n' ? x.map(walk) : walk(x)))));

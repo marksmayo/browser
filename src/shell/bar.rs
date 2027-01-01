@@ -4,7 +4,15 @@
 //! The bar shows what is in the "Bookmarks bar" folder, in the user's order: a bookmark is gone
 //! to with a press (in a new tab with the middle button or with Ctrl), a folder opens as a list,
 //! and what does not fit is behind a chevron at the end, beside "Other bookmarks". The other
-//! button opens a menu for the bookmark there; one dragged along the bar is moved.
+//! button opens a menu for the bookmark there. F6 takes the keys to the bar.
+//!
+//! A bookmark or a folder is dragged (`Press`) along the bar, into and out of the lists that hang
+//! from it, and into folders, which open as the pointer comes to them; so are a link of the page
+//! and the address of the page on show, by the sign before it, which makes a new bookmark.
+//!
+//! A bookmark may be a script (`places::store::is_script`). It is never gone to: `run_mark` has
+//! it run in the page on show, if that is a page of the web, and nothing calls that but the
+//! user's choosing it here, from the bar, a list or its menu.
 //!
 //! A list (`Pop`) is a menu whose rows are made as it opens: the bookmarks of a folder (a folder
 //! in it opens another beside it), the places a tab has been, the tabs and windows closed lately,
@@ -50,6 +58,8 @@ pub(super) enum Does {
     /// Said, and not to be chosen.
     Nothing,
     Go(String),
+    /// Run the bookmark, which is a script, in the page on show.
+    Script(u64),
     /// Open the list of a folder beside this one.
     Folder(u64),
     /// Go so many places back (or on) in the tab.
@@ -70,6 +80,7 @@ pub(super) enum Does {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) enum Ctx {
     Open,
+    Run,
     NewTab,
     NewWindow,
     Private,
@@ -77,6 +88,10 @@ pub(super) enum Ctx {
     Edit,
     Delete,
     NewFolder,
+    Sort,
+    Cut,
+    Copy,
+    Paste,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -84,6 +99,7 @@ enum Icon {
     None,
     Folder,
     Site(String),
+    Script,
 }
 
 #[derive(Clone, Debug)]
@@ -113,6 +129,7 @@ impl Row {
 
     fn of(n: &Node) -> Row {
         match &n.url {
+            Some(_) if n.is_script() => Row { icon: Icon::Script, node: Some(n.id), ..Row::new(if n.title.trim().is_empty() { "A script" } else { &n.title }, Does::Script(n.id)) },
             Some(url) => Row { node: Some(n.id), ..Row::place(url, &n.title) },
             None => Row { icon: Icon::Folder, node: Some(n.id), ..Row::new(n.label(), Does::Folder(n.id)) },
         }
@@ -134,10 +151,12 @@ pub(super) struct Pop {
     y1: f32,
     /// The first row that shows: a long list is rolled with the wheel and the arrows.
     first: usize,
+    /// The folder whose bookmarks these are, and how many of them come before the first here.
+    folder: Option<(u64, usize)>,
 }
 
-/// The bubble under the ribbon: the name of a bookmark (and, edited from the bar, its address),
-/// the folder it is in, and buttons to take it out or be done.
+/// The bubble under the ribbon: the name of a bookmark and its tags (and, edited from the bar,
+/// its address and keyword), the folder it is in, and buttons to take it out or be done.
 pub(super) struct Bubble {
     pub id: u64,
     title: &'static str,
@@ -158,11 +177,52 @@ pub(super) struct Closed {
     pub index: usize,
 }
 
-/// A bookmark of the bar being pressed, or dragged along it.
+/// Something being pressed that can be dragged to a place among the bookmarks.
 struct Press {
-    item: usize,
-    from: f32,
+    what: Held,
+    by: By,
+    from: (f32, f32),
     dragging: bool,
+}
+
+#[derive(Clone)]
+enum Held {
+    /// A bookmark or folder that is there already.
+    Mark(Node),
+    /// A page to be put there: its address and its name.
+    Page(String, String),
+}
+
+/// What of the window was pressed.
+#[derive(Clone, Copy, PartialEq)]
+enum By {
+    Bar,
+    /// This row of this list.
+    List(usize, usize),
+    /// The sign at the beginning of the address field.
+    Field,
+    /// A link of the page, which has the press as well.
+    Link,
+}
+
+/// Where what is dragged would go if it were let go now.
+struct Spot {
+    folder: u64,
+    at: usize,
+    mark: Mark,
+}
+
+/// How that place is shown.
+#[derive(Clone, Copy, PartialEq)]
+enum Mark {
+    /// A part of the bar, into which it goes.
+    Into(At),
+    /// A line across the bar, here.
+    Bar(f32),
+    /// A row of a list, into which it goes.
+    Row(usize, usize),
+    /// A line across a list, here.
+    Line(usize, f32),
 }
 
 /// What the window keeps for its places.
@@ -188,6 +248,8 @@ pub(super) struct Places {
     /// The load of this tab with this number came to nothing: it is not a place been to.
     pub failed: Option<(usize, u64)>,
     press: Option<Press>,
+    /// The part of the bar that has the keys: a bookmark by its number, then the chevron and the other bookmarks.
+    pub keys: Option<usize>,
     last_click: Option<(std::time::Instant, (f32, f32), u32)>,
     /// The windows asked for, where none are opened (in tests).
     pub spawned: Vec<String>,
@@ -245,6 +307,13 @@ fn folder_icon(c: &mut Canvas, x: f32, y: f32, s: f32) {
     rrect(c, x + 1.0 * s, y + 4.0 * s, x + 15.0 * s, y + 14.0 * s, 2.0 * s, FOLDER);
 }
 
+/// The sign of a bookmark that is a script.
+fn script_icon(c: &mut Canvas, fonts: &mut Fonts, bold: usize, x: f32, y: f32, s: f32) {
+    rrect(c, x, y, x + 16.0 * s, y + 16.0 * s, 4.5 * s, INK);
+    let lw = fonts.measure(bold, 9.0 * s, "js");
+    c.text(fonts, bold, 9.0 * s, x + 8.0 * s - lw / 2.0, y + 11.0 * s, "js", Color::WHITE, 0.0);
+}
+
 /// The ribbon that stands for a bookmark.
 pub(super) fn ribbon(c: &mut Canvas, cx: f32, mid: f32, s: f32, col: Color) {
     let (w, t, b) = (4.0 * s, mid - 6.0 * s, mid + 6.0 * s);
@@ -292,6 +361,7 @@ impl App {
         let Some((items, other)) = places::peek(|s| (s.tree.roots[0].kids.clone(), !s.tree.roots[1].kids.is_empty())) else { return };
         self.places.seen = Some(now);
         (self.places.items, self.places.other) = (items, other);
+        self.pops_renew();
         for tab in &mut self.tabs {
             if let Some(url) = &tab.url {
                 tab.marked = places::marked(url);
@@ -329,11 +399,164 @@ impl App {
         Laid { items, more, other }
     }
 
-    /// The folder of the bar that a bookmark dragged there would go into: the pointer is well inside it.
-    fn drop_into(&self, laid: &Laid, dragged: usize) -> Option<usize> {
-        let x = self.cursor.0;
-        let i = laid.items.iter().position(|r| x > r.0 + (r.1 - r.0) * 0.25 && x < r.1 - (r.1 - r.0) * 0.25)?;
-        (i != dragged && self.places.items[i].is_folder()).then_some(i)
+    /// Where what is being dragged would go: into the folder the pointer is well inside of, or
+    /// else between the two bookmarks it is nearest to. Nothing goes into itself.
+    fn drop_spot(&mut self) -> Option<Spot> {
+        let what = self.places.press.as_ref().filter(|p| p.dragging)?.what.clone();
+        let fits = |folder: u64| match &what {
+            Held::Mark(n) => n.find(folder).is_none(),
+            Held::Page(..) => true,
+        };
+        let (x, y) = self.cursor;
+        let well_in = |a: f32, b: f32, at: f32| at > a + (b - a) * 0.25 && at < b - (b - a) * 0.25;
+        let into = |folder: u64, mark: Mark| fits(folder).then_some(Spot { folder, at: usize::MAX, mark });
+        match self.places_at(x, y)? {
+            At::Pop(level, _) => {
+                let (folder, from) = self.places.pops[level].folder.filter(|f| fits(f.0))?;
+                let shown = self.pop_rows(level);
+                let &(i, top, bottom) = shown.iter().find(|r| y < r.2).or(shown.last())?;
+                match self.places.pops[level].rows[i].does {
+                    Does::Nothing => into(folder, Mark::Row(level, i)),
+                    Does::Folder(id) if fits(id) && well_in(top, bottom, y) => into(id, Mark::Row(level, i)),
+                    _ => {
+                        let after = y > (top + bottom) / 2.0;
+                        Some(Spot { folder, at: from + i + after as usize, mark: Mark::Line(level, if after { bottom } else { top }) })
+                    }
+                }
+            }
+            At::Other => into(OTHER, Mark::Into(At::Other)),
+            At::More => into(BAR, Mark::Into(At::More)),
+            At::Item(_) | At::Strip => {
+                let laid = self.bar_laid();
+                if let Some(i) = laid.items.iter().position(|r| well_in(r.0, r.1, x)) {
+                    let node = &self.places.items[i];
+                    if node.is_folder() && fits(node.id) {
+                        return into(node.id, Mark::Into(At::Item(i)));
+                    }
+                }
+                let at = laid.items.iter().filter(|r| (r.0 + r.1) / 2.0 < x).count();
+                let s = self.scale;
+                let line = laid.items.get(at).map_or(laid.items.last().map_or(6.0 * s, |r| r.1 + 1.0 * s), |r| r.0 - 1.0 * s);
+                Some(Spot { folder: BAR, at, mark: Mark::Bar(line) })
+            }
+            _ => None,
+        }
+    }
+
+    /// Something is being dragged and the pointer moved: the folder it has come to opens.
+    /// Answers whether the pointer is the places' own just now.
+    fn drag_over(&mut self) -> bool {
+        let (x, y) = self.cursor;
+        let at = self.places_at(x, y);
+        let (rows, folder, x0) = match at {
+            Some(At::Pop(..)) => {
+                self.pops_hover();
+                return true;
+            }
+            Some(At::Item(_) | At::Strip | At::More | At::Other) => {
+                let (spot, laid) = (self.drop_spot(), self.bar_laid());
+                match spot.map(|s| s.mark) {
+                    Some(Mark::Into(At::Item(i))) => (App::folder_rows(self.places.items[i].id), (self.places.items[i].id, 0), laid.items[i].0),
+                    Some(Mark::Into(At::Other)) => (App::folder_rows(OTHER), (OTHER, 0), laid.other.map_or(x, |o| o.0)),
+                    Some(Mark::Into(At::More)) => (self.more_rows(&laid), (BAR, laid.items.len()), laid.more.map_or(x, |m| m.0)),
+                    _ => {
+                        self.pops_close();
+                        return true;
+                    }
+                }
+            }
+            // A link dragged over the page is the page's still; a bookmark is ours wherever it is.
+            _ => return self.places.press.as_ref().is_some_and(|p| p.by != By::Link),
+        };
+        if self.places.pops.first().and_then(|p| p.folder) != Some(folder) {
+            self.pops_close();
+            self.pop_open(rows, (x0, self.chrome()), false);
+            self.places.pops[0].folder = Some(folder);
+        }
+        true
+    }
+
+    /// What was dragged was let go: it goes to where the mark is.
+    fn drag_end(&mut self, press: Press) {
+        self.places.press = Some(press);
+        let spot = self.drop_spot();
+        let Some((press, spot)) = self.places.press.take().zip(spot) else { return };
+        if matches!(spot.mark, Mark::Into(_) | Mark::Bar(_)) {
+            self.pops_close();
+        }
+        match press.what {
+            Held::Mark(node) => {
+                places::change(|t, _| t.move_to(node.id, spot.folder, spot.at));
+            }
+            Held::Page(url, title) => {
+                let made = places::change(|t, now| t.add(spot.folder, Some(spot.at), &title, Some(&url), now)).flatten();
+                if let Some(id) = made {
+                    let corner = self.corner_here();
+                    self.bubble_open(id, "Bookmark added", false, corner);
+                }
+            }
+        }
+        self.places_tick();
+    }
+
+    fn more_rows(&self, laid: &Laid) -> Vec<Row> {
+        self.places.items[laid.items.len()..].iter().map(Row::of).collect()
+    }
+
+    /// The parts of the bar the keys go through, and where each begins.
+    fn bar_parts(&mut self) -> Vec<(At, f32)> {
+        let laid = self.bar_laid();
+        let items = laid.items.iter().enumerate().map(|(i, r)| (At::Item(i), r.0));
+        items.chain(laid.more.map(|r| (At::More, r.0))).chain(laid.other.map(|r| (At::Other, r.0))).collect()
+    }
+
+    /// A key went down while the bar has the keys. `None` if it is for the rest of the window,
+    /// which then has the keys again.
+    fn bar_key(&mut self, key: &Key) -> Option<bool> {
+        let parts = self.bar_parts();
+        let at = self.places.keys.unwrap_or(0).min(parts.len().saturating_sub(1));
+        let Some(&(part, x)) = parts.get(at) else {
+            self.places.keys = None;
+            return None;
+        };
+        let aside = self.mods.control_key();
+        let node = match part {
+            At::Item(i) => self.places.items.get(i).cloned(),
+            _ => None,
+        };
+        let below = (x, self.chrome());
+        match key {
+            Key::Named(NamedKey::ArrowRight) => self.places.keys = Some((at + 1) % parts.len()),
+            Key::Named(NamedKey::ArrowLeft) => self.places.keys = Some((at + parts.len() - 1) % parts.len()),
+            Key::Named(NamedKey::Home) => self.places.keys = Some(0),
+            Key::Named(NamedKey::End) => self.places.keys = Some(parts.len() - 1),
+            Key::Named(NamedKey::Enter | NamedKey::Space | NamedKey::ArrowDown) => {
+                let down = matches!(key, Key::Named(NamedKey::ArrowDown));
+                match node {
+                    Some(n) if n.is_folder() => self.pop_marks(n.id, below, true),
+                    Some(_) if down => {}
+                    Some(n) => {
+                        self.places.keys = None;
+                        self.go_node(&n, aside);
+                    }
+                    None if part == At::Other => self.pop_marks(OTHER, below, true),
+                    None => self.pop_more(below, true),
+                }
+            }
+            Key::Named(NamedKey::ContextMenu) => {
+                let rows = self.ctx_rows(node.as_ref());
+                self.pop_open(rows, below, true);
+            }
+            Key::Named(NamedKey::Escape | NamedKey::F6 | NamedKey::Tab) => self.places.keys = None,
+            Key::Named(NamedKey::Alt | NamedKey::Control | NamedKey::Shift) => {}
+            _ => {
+                self.places.keys = None;
+                self.redraw();
+                return None;
+            }
+        }
+        self.redraw();
+        Some(false)
     }
 
     /// The part of the places' own at a point of the window, if there is one.
@@ -379,7 +602,37 @@ impl App {
         let h = full.min(ch - 8.0 * s).max(POP_ROW * s);
         let x0 = if at.0 + w > cw - 2.0 * s { beside.map_or(cw - w - 2.0 * s, |b| b - w) } else { at.0 }.max(0.0).round();
         let y0 = if at.1 + h > ch { (ch - h - 2.0 * s).max(0.0) } else { at.1 }.round();
-        Pop { rows, at: None, x0, y0, x1: x0 + w, y1: y0 + h, first: 0 }
+        Pop { rows, at: None, x0, y0, x1: x0 + w, y1: y0 + h, first: 0, folder: None }
+    }
+
+    /// Open the list of a folder by itself.
+    fn pop_marks(&mut self, folder: u64, at: (f32, f32), first: bool) {
+        self.pop_open(App::folder_rows(folder), at, first);
+        self.places.pops[0].folder = Some((folder, 0));
+    }
+
+    /// Open the list of what does not fit on the bar.
+    fn pop_more(&mut self, at: (f32, f32), first: bool) {
+        let laid = self.bar_laid();
+        self.pop_open(self.more_rows(&laid), at, first);
+        self.places.pops[0].folder = Some((BAR, laid.items.len()));
+    }
+
+    /// The bookmarks have changed: the lists of them that are open show what there is now.
+    fn pops_renew(&mut self) {
+        for level in 0..self.places.pops.len() {
+            let Some((id, from)) = self.places.pops[level].folder else { continue };
+            if places::with(|s| s.tree.find(id).is_none()) {
+                self.places.pops.truncate(level);
+                break;
+            }
+            let mut rows = App::folder_rows(id);
+            rows.drain(..from.min(rows.len() - 1));
+            let (at, first, x0, y0) = { let p = &self.places.pops[level]; (p.at, p.first, p.x0, p.y0) };
+            let pop = self.pop_new(rows, (x0, y0), None);
+            let last = pop.rows.len() - 1;
+            self.places.pops[level] = Pop { at: at.filter(|&a| a <= last), first: first.min(last), folder: Some((id, from)), ..pop };
+        }
     }
 
     /// The rows of a list that show: which each is, and where its top and bottom are.
@@ -452,6 +705,7 @@ impl App {
         if first {
             pop.at = pop.rows.iter().position(Row::chosen);
         }
+        pop.folder = Some((id, 0));
         self.places.pops.push(pop);
         self.redraw();
     }
@@ -503,12 +757,18 @@ impl App {
         let Some(r) = self.places.pops.get(level).and_then(|p| p.rows.get(row)).cloned() else { return };
         match r.does {
             Does::Rule | Does::Nothing => return,
+            Does::Folder(id) if aside => {
+                self.pops_close();
+                return self.open_all(id);
+            }
             Does::Folder(id) => return self.pop_folder(level, row, id, true),
             _ => {}
         }
         self.pops_close();
         match r.does {
             Does::Go(url) => self.go_marked(&url, aside),
+            Does::Script(id) => self.run_mark(id),
+            Does::Hist(by) if aside => self.hist_aside(by),
             Does::Hist(by) => {
                 let i = self.active;
                 let to = self.tabs[i].hist_pos as isize + by;
@@ -531,9 +791,62 @@ impl App {
         self.redraw();
     }
 
-    /// Go to a bookmark: in this tab, or in a new one beside it.
+    /// Go to a bookmark that was pressed, or run it if it is a script.
+    fn go_node(&mut self, n: &Node, aside: bool) {
+        match &n.url {
+            Some(_) if n.is_script() => self.run_mark(n.id),
+            Some(url) => self.go_marked(url, aside),
+            None => {}
+        }
+    }
+
+    /// Run a bookmark that is a script in the page on show, which the user has just chosen it
+    /// for. One of the browser's own pages, or an app's window, is not for that; the page's
+    /// thread, which knows best what it has, looks once more (`Page::run_mark`).
+    fn run_mark(&mut self, id: u64) {
+        let Some(code) = places::with(|s| s.tree.find(id)?.url.as_deref().and_then(places::store::script)) else { return };
+        let tab = &self.tabs[self.active];
+        match tab.url.clone().filter(|u| places::runs_in(u) && tab.loading.is_none() && self.app.is_none()) {
+            Some(page) => tab.remote.send(Cmd::Mark { code, page }),
+            None => self.notice = Some((places::NO_PAGE.to_string(), std::time::Instant::now())),
+        }
+        self.redraw();
+    }
+
+    /// Open what is in a folder, each page in a tab of its own.
+    fn open_all(&mut self, id: u64) {
+        let pages = places::with(|s| places::pages::pages_of(&s.tree, &[id]));
+        for url in pages.iter().take(places::pages::AT_ONCE) {
+            self.go_marked(url, true);
+        }
+        if pages.len() > places::pages::AT_ONCE {
+            self.notice = Some((format!("The first {} of {} were opened", places::pages::AT_ONCE, pages.len()), std::time::Instant::now()));
+        }
+    }
+
+    /// Open a place the tab has been, so many back or on, in a tab of its own.
+    fn hist_aside(&mut self, by: isize) {
+        let tab = &self.tabs[self.active];
+        let Some(url) = tab.hist_pos.checked_add_signed(by).and_then(|i| tab.history.get(i)).cloned() else { return };
+        self.tabs.push(Tab::new(&self.wake));
+        self.load_tab(self.tabs.len() - 1, url, true);
+    }
+
+    /// Where a bubble hangs that is for something at the pointer.
+    fn corner_here(&self) -> (f32, f32) {
+        ((self.cursor.0 + BUBBLE_W * self.scale * 0.5).max(BUBBLE_W * self.scale + 8.0), self.chrome().min(self.cursor.1.max(self.bar_span().0)) + 4.0)
+    }
+
+    /// The page address that the clipboard holds, if that is what is on it.
+    fn clip_address(&self) -> Option<String> {
+        let text = crate::interact::paste(&self.clip);
+        let text = text.trim();
+        Url::parse(text).ok().filter(|u| places::runs_in(u) && !text.contains(char::is_whitespace)).map(|u| u.to_string())
+    }
+
+    /// Go to a bookmark that is a page: in this tab, or in a new one beside it.
     fn go_marked(&mut self, url: &str, aside: bool) {
-        let Ok(url) = Url::parse(url) else { return };
+        let Some(url) = Url::parse(url).ok().filter(|u| !places::store::is_script(u.as_str())) else { return };
         let i = if aside {
             self.tabs.push(Tab::new(&self.wake));
             self.tabs.len() - 1
@@ -568,10 +881,13 @@ impl App {
 
     /// The menu of a bookmark or a folder, or (with none) of the bar itself.
     fn ctx_rows(&mut self, node: Option<&Node>) -> Vec<Row> {
+        let paste = self.clip_address().is_some() || places::with(|s| !s.clip.0.is_empty());
+        let paste = |id: u64| Row::new("Paste", if paste { Does::Ctx(Ctx::Paste, id) } else { Does::Nothing });
         let Some(n) = node else {
             return vec![
                 Row::new("Bookmark this page\u{2026}", Does::Act(Act::Mark)),
                 Row::new("New folder\u{2026}", Does::Ctx(Ctx::NewFolder, BAR)),
+                paste(BAR),
                 Row::rule(),
                 Row::new("Show all bookmarks", Does::Act(Act::Bookmarks)),
                 Row::new("Hide bookmarks bar", Does::Act(Act::MarksBar)),
@@ -579,30 +895,61 @@ impl App {
         };
         let id = n.id;
         let mut rows = if n.is_folder() {
-            let count = n.kids.iter().filter(|k| !k.is_folder()).count();
+            let count = n.kids.iter().filter(|k| !k.is_folder() && !k.is_script()).count();
             vec![if count == 0 { Row::new("Open all", Does::Nothing) } else { Row::new(&format!("Open all ({count})"), Does::Ctx(Ctx::OpenAll, id)) }]
+        } else if n.is_script() {
+            vec![Row::new("Run in this page", Does::Ctx(Ctx::Run, id))]
         } else {
             vec![Row::new("Open", Does::Ctx(Ctx::Open, id)), Row::new("Open in new tab", Does::Ctx(Ctx::NewTab, id)), Row::new("Open in new window", Does::Ctx(Ctx::NewWindow, id)), Row::new("Open in private window", Does::Ctx(Ctx::Private, id))]
         };
         rows.extend([Row::rule(), Row::new("Edit\u{2026}", Does::Ctx(Ctx::Edit, id)), Row::new("Delete", Does::Ctx(Ctx::Delete, id)), Row::rule(), Row::new("New folder\u{2026}", Does::Ctx(Ctx::NewFolder, id))]);
+        if n.is_folder() {
+            rows.push(Row::new("Sort by name", if n.kids.len() > 1 { Does::Ctx(Ctx::Sort, id) } else { Does::Nothing }));
+        }
+        rows.extend([Row::rule(), Row::new("Cut", Does::Ctx(Ctx::Cut, id)), Row::new("Copy", Does::Ctx(Ctx::Copy, id)), paste(id)]);
         rows
     }
 
     fn ctx(&mut self, what: Ctx, id: u64) {
         let Some((node, parent)) = places::with(|s| s.tree.find(id).cloned().map(|n| (n, s.tree.parent_of(id).map_or(BAR, |p| p.0)))) else { return };
         let url = node.url.clone().unwrap_or_default();
+        // A script is not opened anywhere; its menu does not say so, and neither does this.
+        if node.is_script() && matches!(what, Ctx::Open | Ctx::NewTab | Ctx::NewWindow | Ctx::Private) {
+            return;
+        }
         match what {
+            Ctx::Run => self.run_mark(id),
             Ctx::Open => self.go_marked(&url, false),
             Ctx::NewTab => self.go_marked(&url, true),
             Ctx::NewWindow => self.open_window(&url, false, None),
             Ctx::Private => self.open_window(&url, true, None),
-            Ctx::OpenAll => {
-                for k in node.kids.iter().filter_map(|k| k.url.as_deref()).take(40) {
-                    self.go_marked(k, true);
+            Ctx::OpenAll => self.open_all(id),
+            Ctx::Sort => {
+                places::change(|t, _| t.sort(id, "name"));
+            }
+            Ctx::Cut | Ctx::Copy => {
+                let text = places::copy(&[id], what == Ctx::Cut);
+                crate::interact::copy(&mut self.clip, &text);
+            }
+            Ctx::Paste => {
+                // Into a folder, or after a bookmark. An address copied elsewhere since is what is meant.
+                let (into, at) = match places::with(|s| s.tree.parent_of(id)).filter(|_| !node.is_folder()) {
+                    Some((folder, at)) => (folder, Some(at + 1)),
+                    None => (id, None),
+                };
+                let ours = places::with(|s| !s.clip.0.is_empty() && s.clip.1 == crate::interact::paste(&self.clip));
+                match self.clip_address().filter(|_| !ours) {
+                    Some(url) => {
+                        let title = places::store::bare(&url).trim_end_matches('/').to_string();
+                        places::change(|t, now| t.add(into, at, &title, Some(&url), now));
+                    }
+                    None => {
+                        places::paste(into, at);
+                    }
                 }
             }
             Ctx::Edit => {
-                let corner = ((self.cursor.0 + BUBBLE_W * self.scale * 0.5).max(BUBBLE_W * self.scale + 8.0), self.chrome().min(self.cursor.1.max(self.bar_span().0)) + 4.0);
+                let corner = self.corner_here();
                 self.bubble_open(id, if node.is_folder() { "Edit folder" } else { "Edit bookmark" }, true, corner);
             }
             Ctx::Delete => {
@@ -612,7 +959,7 @@ impl App {
             Ctx::NewFolder => {
                 let into = if node.is_folder() { id } else { parent };
                 if let Some(new) = places::change(|t, now| t.add(into, None, "New folder", None, now)).flatten() {
-                    let corner = ((self.cursor.0 + BUBBLE_W * self.scale * 0.5).max(BUBBLE_W * self.scale + 8.0), self.chrome() + 4.0);
+                    let corner = (self.corner_here().0, self.chrome() + 4.0);
                     self.bubble_open(new, "New folder", false, corner);
                 }
             }
@@ -664,11 +1011,11 @@ impl App {
     /// An entry of the window's menu that opens a list was chosen, or pointed at: open it beside
     /// the entry. Answers whether the entry was one of those.
     pub(super) fn sub_open(&mut self, act: Act, first: bool) -> bool {
-        let rows = match act {
-            Act::Closed => self.closed_rows(),
-            Act::Recent => App::recent_rows(),
-            Act::MarksIn => App::folder_rows(BAR),
-            Act::MarksOther => App::folder_rows(OTHER),
+        let (rows, folder) = match act {
+            Act::Closed => (self.closed_rows(), None),
+            Act::Recent => (App::recent_rows(), None),
+            Act::MarksIn => (App::folder_rows(BAR), Some((BAR, 0))),
+            Act::MarksOther => (App::folder_rows(OTHER), Some((OTHER, 0))),
             _ => return false,
         };
         let Some(row) = self.menu.as_ref().and_then(|m| m.rows.iter().position(|r| *r == Some(act))) else { return false };
@@ -678,6 +1025,7 @@ impl App {
         if first {
             pop.at = pop.rows.iter().position(Row::chosen);
         }
+        pop.folder = folder;
         self.places.pops = vec![pop];
         self.places.sub_of = Some(row);
         if let Some(m) = &mut self.menu {
@@ -716,6 +1064,13 @@ impl App {
                     self.pop_choose(level, row, aside);
                 }
             }
+            Key::Named(NamedKey::ContextMenu) => {
+                if let Some((row, id)) = p.at.and_then(|a| Some((a, p.rows[a].node?))) {
+                    let (x, y) = (p.x0 + 40.0 * self.scale, self.pop_rows(level).iter().find(|r| r.0 == row).map_or(0.0, |r| r.2));
+                    self.pop_menu(id, (x, y), true);
+                }
+                return;
+            }
             // Back to the list, or the menu, this one was opened from; the first is put away.
             Key::Named(NamedKey::ArrowLeft | NamedKey::Escape) => {
                 if level > 0 || self.places.sub_of.is_some() {
@@ -742,9 +1097,18 @@ impl App {
         self.redraw();
     }
 
+    /// Open the menu of a bookmark in a list, in place of the lists.
+    fn pop_menu(&mut self, id: u64, at: (f32, f32), first: bool) {
+        if let Some(node) = places::with(|s| s.tree.find(id).cloned()) {
+            self.pops_close();
+            let rows = self.ctx_rows(Some(&node));
+            self.pop_open(rows, at, first);
+        }
+    }
+
     // ------------------------------------------------------------ the bubble
 
-    /// Open the bubble for a bookmark or folder. With `address`, a bookmark's address can be changed too.
+    /// Open the bubble for a bookmark or folder. With `address`, a bookmark's address and keyword can be changed too.
     fn bubble_open(&mut self, id: u64, title: &'static str, address: bool, corner: (f32, f32)) {
         let Some((node, folder)) = places::with(|s| {
             let node = s.tree.find(id).cloned()?;
@@ -754,8 +1118,14 @@ impl App {
             return;
         };
         let mut fields = vec![("Name", node.title.clone())];
-        if let Some(url) = node.url.clone().filter(|_| address) {
-            fields.push(("Address", url));
+        if let Some(url) = node.url.clone() {
+            if address {
+                fields.push(("Address", url));
+            }
+            fields.push(("Tags", node.tags.join(", ")));
+            if address && !node.is_script() {
+                fields.push(("Keyword", node.keyword.clone()));
+            }
         }
         let mut line = Line::default();
         line.sync(&fields[0].1, true);
@@ -842,9 +1212,16 @@ impl App {
     pub(super) fn bubble_close(&mut self, keep: bool) {
         let Some(b) = self.places.bubble.take() else { return };
         if keep {
-            let name = b.fields[0].1.trim().to_string();
-            let url = b.fields.get(1).map(|f| f.1.trim().to_string()).filter(|u| places::store::may_mark(u));
-            places::change(|t, _| t.edit(b.id, Some(&name), url.as_deref()));
+            let said = |label: &str| b.fields.iter().find(|f| f.0 == label).map(|f| f.1.trim());
+            places::change(|t, _| {
+                t.edit(b.id, said("Name"), said("Address").filter(|u| places::store::may_mark(u)));
+                if let Some(tags) = said("Tags") {
+                    t.tag(b.id, tags);
+                }
+                if let Some(word) = said("Keyword") {
+                    t.set_keyword(b.id, word);
+                }
+            });
         }
         self.places_tick();
         self.redraw();
@@ -1092,6 +1469,12 @@ impl App {
             return None;
         }
         self.places_tick();
+        // Escape leaves what is being dragged where it was.
+        if matches!(key, Key::Named(NamedKey::Escape)) && self.places.press.as_ref().is_some_and(|p| p.dragging) {
+            self.places.press = None;
+            self.redraw();
+            return Some(false);
+        }
         let ctrl = self.mods.control_key() || self.mods.super_key();
         let (shift, alt) = (self.mods.shift_key(), self.mods.alt_key());
         if !self.places.pops.is_empty() {
@@ -1130,8 +1513,23 @@ impl App {
                 return Some(quit);
             }
         }
+        if matches!(key, Key::Named(NamedKey::F6)) && self.places.keys.is_none() && self.app.is_none() && !ctrl && !alt {
+            // From the page to the address, to the bar, and back to the page.
+            if !self.editing {
+                self.focus_address();
+            } else {
+                self.sync_address();
+                self.places.keys = (self.bar_h() > 0.0 && !self.bar_parts().is_empty()).then_some(0);
+                self.places.drop = None;
+            }
+            self.redraw();
+            return Some(false);
+        }
         if self.editing {
             return self.address_key(key, text);
+        }
+        if self.places.keys.is_some() {
+            return self.bar_key(key);
         }
         None
     }
@@ -1147,13 +1545,12 @@ impl App {
                     return true;
                 }
                 if let Some(p) = &mut self.places.press {
-                    if (at.0 - p.from).abs() > 6.0 * self.scale {
-                        p.dragging = true;
-                    }
+                    let far = 6.0 * self.scale;
+                    p.dragging |= (at.0 - p.from.0).abs() > far || (at.1 - p.from.1).abs() > far;
                     if p.dragging {
                         self.cursor = at;
                         self.redraw();
-                        return true;
+                        return self.drag_over();
                     }
                 }
                 if !self.places.pops.is_empty() {
@@ -1175,22 +1572,28 @@ impl App {
                 // Whatever was being dragged was let go where the window did not hear of it.
                 self.places.line.dragging = false;
                 self.places.press = None;
+                self.places.keys = None;
                 let (x, y) = self.cursor;
                 let hit = self.hit(x, y);
                 let ctrl = self.mods.control_key();
                 if !self.places.pops.is_empty() {
                     return match (hit, *button) {
+                        // A bookmark in a list may be about to be dragged: it is chosen as the button comes up.
+                        (Hit::Place(At::Pop(level, Some(row))), MouseButton::Left) if self.places.pops[level].rows[row].node.is_some() => {
+                            let id = self.places.pops[level].rows[row].node.unwrap_or(0);
+                            if let Some(node) = places::with(|s| s.tree.find(id).cloned()) {
+                                self.places.press = Some(Press { what: Held::Mark(node), by: By::List(level, row), from: (x, y), dragging: false });
+                            }
+                            true
+                        }
                         (Hit::Place(At::Pop(level, Some(row))), MouseButton::Left | MouseButton::Middle) => {
                             self.pop_choose(level, row, ctrl || *button == MouseButton::Middle);
                             true
                         }
                         // The other button on a bookmark in a list: the menu for it, in place of the lists.
                         (Hit::Place(At::Pop(level, Some(row))), MouseButton::Right) => {
-                            let id = self.places.pops[level].rows[row].node;
-                            if let Some(node) = id.and_then(|id| places::with(|s| s.tree.find(id).cloned())) {
-                                self.pops_close();
-                                let rows = self.ctx_rows(Some(&node));
-                                self.pop_open(rows, (x, y), false);
+                            if let Some(id) = self.places.pops[level].rows[row].node {
+                                self.pop_menu(id, (x, y), false);
                             }
                             true
                         }
@@ -1216,26 +1619,18 @@ impl App {
             WindowEvent::MouseInput { state: ElementState::Released, button: MouseButton::Left, .. } => {
                 self.places.line.dragging = false;
                 let Some(press) = self.places.press.take() else { return false };
-                let Some(node) = self.places.items.get(press.item).cloned() else { return true };
-                if press.dragging {
-                    // Let go on a folder, the bookmark goes into it; else to where it was let go along the bar.
-                    let laid = self.bar_laid();
-                    if let Some(folder) = self.drop_into(&laid, press.item) {
-                        let folder = self.places.items[folder].id;
-                        places::change(|t, _| t.move_to(node.id, folder, usize::MAX));
-                        self.places_tick();
-                        self.redraw();
-                        return true;
-                    }
-                    let to = laid.items.iter().filter(|r| (r.0 + r.1) / 2.0 < self.cursor.0).count();
-                    places::change(|t, _| t.move_to(node.id, BAR, to));
-                    self.places_tick();
-                } else if let Some(url) = &node.url {
-                    let aside = self.mods.control_key();
-                    self.go_marked(url, aside);
+                let aside = self.mods.control_key();
+                // The page has the press of a link, so it hears of its end as well.
+                let ours = press.by != By::Link;
+                match (press.by, &press.what) {
+                    _ if press.dragging => self.drag_end(press),
+                    (By::Bar, Held::Mark(node)) => self.go_node(&node.clone(), aside),
+                    (By::List(level, row), _) => self.pop_choose(level, row, aside),
+                    (By::Field, _) => self.focus_address(),
+                    _ => {}
                 }
                 self.redraw();
-                true
+                ours
             }
             WindowEvent::MouseWheel { delta, .. } if !self.places.pops.is_empty() => {
                 let down = match delta {
@@ -1290,6 +1685,22 @@ impl App {
                 self.places.last_click = Some((now, (x, y), clicks));
                 self.address_press(clicks);
             }
+            // The sign before the address can be dragged to the bar; let go where it is, it is a press on the field.
+            (Hit::Address, MouseButton::Left) if x < self.field().0 + 32.0 * self.scale && self.tabs[self.active].url.as_ref().is_some_and(|u| u.as_str() != "about:blank") => {
+                let tab = &self.tabs[self.active];
+                let what = Held::Page(tab.url.as_ref().map_or(String::new(), Url::to_string), tab.title.clone());
+                self.places.press = Some(Press { what, by: By::Field, from: (x, y), dragging: false });
+            }
+            (Hit::Page, MouseButton::Left) if self.bar_h() > 0.0 => {
+                // A link of the page can be dragged to the bar. The page has the press all the same.
+                if let Some(url) = self.tabs[self.active].link.as_ref().filter(|u| u.as_str() != "about:blank") {
+                    let script = places::store::is_script(url.as_str());
+                    let name = if script { "A script".to_string() } else { places::store::bare(url.as_str()).trim_end_matches('/').to_string() };
+                    self.places.press = Some(Press { what: Held::Page(url.to_string(), name), by: By::Link, from: (x, y), dragging: false });
+                }
+                return false;
+            }
+            (Hit::Back | Hit::Forward, MouseButton::Middle) => self.hist_aside(if hit == Hit::Back { -1 } else { 1 }),
             (Hit::Back | Hit::Forward, MouseButton::Right) => {
                 let rows = self.hist_rows(hit == Hit::Back);
                 if !rows.is_empty() {
@@ -1306,21 +1717,25 @@ impl App {
                         let rows = self.ctx_rows(Some(&node));
                         self.pop_open(rows, (x, y), false);
                     }
-                    (MouseButton::Left, true) => self.pop_open(App::folder_rows(node.id), (x0, bottom), false),
-                    (MouseButton::Left, false) => self.places.press = Some(Press { item: i, from: x, dragging: false }),
+                    (MouseButton::Left, true) if self.mods.control_key() => self.open_all(node.id),
+                    (MouseButton::Left, folder) => {
+                        if folder {
+                            self.pop_marks(node.id, (x0, bottom), false);
+                        }
+                        self.places.press = Some(Press { what: Held::Mark(node), by: By::Bar, from: (x, y), dragging: false });
+                    }
+                    (MouseButton::Middle, true) => self.open_all(node.id),
                     (MouseButton::Middle, false) => self.go_marked(node.url.as_deref().unwrap_or_default(), true),
                     _ => {}
                 }
             }
             (Hit::Place(At::More), MouseButton::Left) => {
                 let laid = self.bar_laid();
-                let rows: Vec<Row> = self.places.items[laid.items.len()..].iter().map(Row::of).collect();
-                let at = (laid.more.map_or(x, |m| m.0), bottom);
-                self.pop_open(rows, at, false);
+                self.pop_more((laid.more.map_or(x, |m| m.0), bottom), false);
             }
             (Hit::Place(At::Other), MouseButton::Left) => {
                 let laid = self.bar_laid();
-                self.pop_open(App::folder_rows(OTHER), (laid.other.map_or(x, |o| o.0), bottom), false);
+                self.pop_marks(OTHER, (laid.other.map_or(x, |o| o.0), bottom), false);
             }
             (Hit::Place(At::Strip | At::More | At::Other), MouseButton::Right) => {
                 let rows = self.ctx_rows(None);
@@ -1350,9 +1765,7 @@ impl App {
             "folder" => {
                 let laid = self.bar_laid();
                 let Some(i) = self.places.items.iter().position(Node::is_folder).filter(|&i| i < laid.items.len()) else { return true };
-                let rows = App::folder_rows(self.places.items[i].id);
-                let at = (laid.items[i].0, self.chrome());
-                self.pop_open(rows, at, true);
+                self.pop_marks(self.places.items[i].id, (laid.items[i].0, self.chrome()), true);
             }
             "bookmark" => {
                 if self.tabs[self.active].url.as_ref().is_some_and(places::marked) {
@@ -1396,6 +1809,7 @@ impl App {
     fn draw_bar(&mut self) {
         let s = self.scale;
         let laid = self.bar_laid();
+        let spot = self.drop_spot().map(|s| s.mark);
         let (top, bottom) = self.bar_span();
         let mid = ((top + bottom) / 2.0).round();
         let (font, bold, size_px) = (self.ui_font, self.ui_bold, 12.5 * s);
@@ -1404,15 +1818,24 @@ impl App {
             Hit::Place(at) => Some(at),
             _ => None,
         };
-        let dragged = self.places.press.as_ref().filter(|p| p.dragging).map(|p| p.item);
-        let into = dragged.and_then(|d| self.drop_into(&laid, d));
+        let dragged = self.places.press.as_ref().filter(|p| p.dragging).and_then(|p| match &p.what {
+            Held::Mark(n) => Some(n.id),
+            Held::Page(..) => None,
+        });
+        let shown = laid.items.len();
+        let keys = self.places.keys.map(|k| if k < shown { At::Item(k) } else if k == shown && laid.more.is_some() { At::More } else { At::Other });
+        // What a part of the bar stands on: where the keys are and where something dragged would go, more strongly than under the pointer.
+        let under = |at: At, held: bool| {
+            if spot == Some(Mark::Into(at)) || keys == Some(at) { Some(EMBER_TINT) } else { (hover == Some(at) || held).then_some(PAPER_HOVER) }
+        };
         let c = &mut self.canvas;
         for (i, &(x0, x1)) in laid.items.iter().enumerate() {
             let node = &self.places.items[i];
-            if hover == Some(At::Item(i)) || dragged == Some(i) || into == Some(i) {
-                rrect(c, x0, top + 4.0 * s, x1, bottom - 4.0 * s, 6.0 * s, if into == Some(i) { EMBER_TINT } else { PAPER_HOVER });
+            if let Some(col) = under(At::Item(i), dragged == Some(node.id)) {
+                rrect(c, x0, top + 4.0 * s, x1, bottom - 4.0 * s, 6.0 * s, col);
             }
             match &node.url {
+                Some(_) if node.is_script() => script_icon(c, &mut self.fonts, bold, x0 + 8.0 * s, mid - 8.0 * s, s),
                 Some(url) => site_icon(c, &mut self.fonts, bold, url, x0 + 8.0 * s, mid - 8.0 * s, s),
                 None => folder_icon(c, x0 + 8.0 * s, mid - 8.0 * s, s),
             }
@@ -1422,8 +1845,8 @@ impl App {
             }
         }
         if let Some((x0, x1)) = laid.more {
-            if hover == Some(At::More) {
-                rrect(c, x0, top + 4.0 * s, x1, bottom - 4.0 * s, 6.0 * s, PAPER_HOVER);
+            if let Some(col) = under(At::More, false) {
+                rrect(c, x0, top + 4.0 * s, x1, bottom - 4.0 * s, 6.0 * s, col);
             }
             for dx in [-3.0, 3.0] {
                 let cx = (x0 + x1) / 2.0 + dx * s;
@@ -1432,8 +1855,8 @@ impl App {
             }
         }
         if let Some((x0, x1)) = laid.other {
-            if hover == Some(At::Other) {
-                rrect(c, x0, top + 4.0 * s, x1, bottom - 4.0 * s, 6.0 * s, PAPER_HOVER);
+            if let Some(col) = under(At::Other, false) {
+                rrect(c, x0, top + 4.0 * s, x1, bottom - 4.0 * s, 6.0 * s, col);
             }
             folder_icon(c, x0 + 8.0 * s, mid - 8.0 * s, s);
             c.text(&mut self.fonts, font, size_px, x0 + 30.0 * s, base, "Other bookmarks", TEXT, 0.0);
@@ -1443,10 +1866,7 @@ impl App {
             c.text(&mut self.fonts, font, size_px, 14.0 * s, base, "Bookmarks put here show under the toolbar: Ctrl+D adds this page", MUTED, 0.0);
         }
         // Where a bookmark being dragged would go.
-        if dragged.is_some() && into.is_none() {
-            let x = self.cursor.0;
-            let to = laid.items.iter().filter(|r| (r.0 + r.1) / 2.0 < x).count();
-            let at = laid.items.get(to).map_or(laid.items.last().map_or(6.0 * s, |r| r.1 + 1.0 * s), |r| r.0 - 1.0 * s);
+        if let Some(Mark::Bar(at)) = spot {
             c.fill_rect(at - 1.0 * s, top + 4.0 * s, at + 1.0 * s, bottom - 4.0 * s, EMBER);
         }
     }
@@ -1517,6 +1937,7 @@ impl App {
     pub(super) fn pops_draw(&mut self) {
         let s = self.scale;
         let (font, bold, size_px) = (self.ui_font, self.ui_bold, 13.0 * s);
+        let spot = self.drop_spot().map(|s| s.mark);
         for level in 0..self.places.pops.len() {
             let shown = self.pop_rows(level);
             let p = &self.places.pops[level];
@@ -1535,13 +1956,14 @@ impl App {
                     c.fill_rect(x0 + 10.0 * s, y, x1 - 10.0 * s, y + s.max(1.0), RULE);
                     continue;
                 }
-                if p.at == Some(i) {
+                if spot.map_or(p.at == Some(i), |m| m == Mark::Row(level, i)) {
                     rrect(c, x0 + 5.0 * s, top + 1.0 * s, x1 - 5.0 * s, bottom - 1.0 * s, 5.0 * s, EMBER_TINT);
                 }
                 let (mid, mut x) = ((top + bottom) / 2.0, x0 + (14.0 + row.indent) * s);
                 match &row.icon {
                     Icon::Site(url) => site_icon(c, &mut self.fonts, bold, url, x, mid - 8.0 * s, s),
                     Icon::Folder => folder_icon(c, x, mid - 8.0 * s, s),
+                    Icon::Script => script_icon(c, &mut self.fonts, bold, x, mid - 8.0 * s, s),
                     Icon::None => {}
                 }
                 if row.icon != Icon::None {
@@ -1557,6 +1979,9 @@ impl App {
                     line(c, (cx + 2.0 * s, mid), (cx - 2.0 * s, mid + 4.0 * s), 1.5 * s, MUTED);
                 }
             }
+            if let Some(Mark::Line(_, y)) = spot.filter(|m| matches!(m, Mark::Line(l, _) if *l == level)) {
+                c.fill_rect(x0 + 6.0 * s, y - 1.0 * s, x1 - 6.0 * s, y + 1.0 * s, EMBER);
+            }
             // More above or below than shows: a mark at that edge.
             let more_below = shown.last().is_some_and(|r| r.0 + 1 < p.rows.len());
             if p.first > 0 {
@@ -1565,6 +1990,19 @@ impl App {
             if more_below {
                 c.fill_poly(&[((x0 + x1) / 2.0 - 5.0 * s, y1 - 5.0 * s), ((x0 + x1) / 2.0 + 5.0 * s, y1 - 5.0 * s), ((x0 + x1) / 2.0, y1 - 1.0 * s)], MUTED);
             }
+        }
+        // What is being dragged goes along with the pointer.
+        let (x, y) = self.cursor;
+        let held = self.places.press.as_ref().filter(|p| p.dragging && (p.by != By::Link || spot.is_some())).map(|p| match &p.what {
+            Held::Mark(n) => n.label().to_string(),
+            Held::Page(_, title) => title.clone(),
+        });
+        if let Some(label) = held {
+            let label = fitted(&mut self.fonts, font, 12.0 * s, &label, 200.0 * s);
+            let w = self.fonts.measure(font, 12.0 * s, &label);
+            let (x, y) = (x + 14.0 * s, y + 12.0 * s);
+            rrect(&mut self.canvas, x, y, x + w + 18.0 * s, y + 22.0 * s, 6.0 * s, INK);
+            self.canvas.text(&mut self.fonts, font, 12.0 * s, x + 9.0 * s, y + 15.5 * s, &label, Color::WHITE, 0.0);
         }
     }
 }

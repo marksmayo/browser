@@ -31,8 +31,11 @@
 
   // Contexts that can still be heard of, by number.
   const contexts = new Map();
+  // The offline ones, which only have to be held on to while something is due, but may hear of
+  // errors and worklets for as long as scripts have them.
+  const known = new Map();
   // What goes with something that no script can reach any more is let go of.
-  const gone = new FinalizationRegistry((what) => A(...what));
+  const gone = new FinalizationRegistry((what) => { if (what[0] === 'end') known.delete(what[1]); A(...what); });
 
   // ---------------------------------------------------------------- sound in memory
   class AudioBuffer {
@@ -726,6 +729,7 @@
       super(...ready(false, 2, 0, rate, q, [latency, sink])); making = false;
       Object.assign(this._, { latency: Math.max(latency, 2 * q / this._.rate), sink, held: false, begun: 0 });
       contexts.set(this._.id, this);
+      if (sink && !A('sinks').includes(sink)) { this._.held = true; inner.addTimer(() => dispatch(this, new Event('error')), 0, [], false); return; }
       // It starts by itself, where pages may make a noise.
       if (A('allowed')) goOn(this).catch(() => {});
     }
@@ -744,13 +748,14 @@
     close() {
       if (this._.state === 'closed' || this._.closing) return Promise.reject(new DOMException('the context is closed', 'InvalidStateError'));
       this._.closing = true;
+      for (const [n, [, no, kind]] of this._.asked) if (kind === 'sink') { this._.asked.delete(n); no(new DOMException('the context is closed', 'InvalidStateError')); }
       return ask(this, (n) => A('close', this._.id, n)).then(() => {
         become(this, 'closed');
         this._.last = A('frame', this._.id);
         A('end', this._.id);
         this._.playing.clear(); this._.scripts.clear();
         for (const [, no] of (this._.hopes || []).splice(0)) no(new DOMException('the context is closed', 'InvalidStateError'));
-        for (const [n, [, no, stays]] of this._.asked) if (!stays) { this._.asked.delete(n); no(new DOMException('the context is closed', 'InvalidStateError')); }
+        for (const [n, [, no, stays]] of this._.asked) if (stays !== true) { this._.asked.delete(n); no(new DOMException('the context is closed', 'InvalidStateError')); }
         rest(this);
       });
     }
@@ -760,6 +765,7 @@
     }
     createMediaElementSource(mediaElement) { need(arguments, 1, 'createMediaElementSource'); return new MediaElementAudioSourceNode(this, { mediaElement }); }
     createMediaStreamSource(mediaStream) { need(arguments, 1, 'createMediaStreamSource'); return new MediaStreamAudioSourceNode(this, { mediaStream }); }
+    createMediaStreamTrackSource(mediaStreamTrack) { need(arguments, 1, 'createMediaStreamTrackSource'); return new MediaStreamTrackAudioSourceNode(this, { mediaStreamTrack }); }
     createMediaStreamDestination() { return new MediaStreamAudioDestinationNode(this); }
   }
   let warned = false;
@@ -783,7 +789,13 @@
         if (this._.state === 'closed') return Promise.reject(new DOMException('the context is closed', 'InvalidStateError'));
         if (sink === this._.sink) return Promise.resolve();
         if (sink && !A('sinks').includes(sink)) return Promise.reject(new DOMException('there is no such device', 'NotFoundError'));
-        return ask(this, (n) => A('sink', this._.id, n, sink)).then(() => { this._.sink = sink; this._.info = null; dispatch(this, new Event('sinkchange')); });
+        return ask(this, (n) => A('sink', this._.id, n, sink), 'sink').then(() => {
+          this._.sink = sink; this._.info = null;
+          // It stops for a moment to go over to the other.
+          const on = this._.state === 'running';
+          if (on) become(this, 'suspended');
+          inner.addTimer(() => { dispatch(this, new Event('sinkchange')); if (on && !this._.held) become(this, 'running'); }, 0, [], false);
+        });
       },
     }));
     handlerProp(AudioContext, ['sinkchange']);
@@ -838,6 +850,7 @@
       // `due` is what was asked for and is not there yet, `until` how far that goes in all.
       Object.assign(this._, { length, channels: n, due: [], until: 0, going: false, stops: new Map() });
       gone.register(this, ['end', this._.id]);
+      known.set(this._.id, new WeakRef(this));
     }
     startRendering(size) {
       const _ = this._, left = (_.length === null ? Infinity : _.length) - _.until;
@@ -923,7 +936,7 @@
     _.playing.clear(); _.scripts.clear();
   };
   inner.audioSays = (id, text, list) => {
-    const ctx = contexts.get(id), [kind, what] = JSON.parse(text);
+    const ctx = contexts.get(id) || known.get(id)?.deref(), [kind, what] = JSON.parse(text);
     if (ctx) HEARD[kind](ctx, what, list);
   };
 
@@ -953,13 +966,29 @@
       const track = s.getAudioTracks().sort((a, b) => (a.id < b.id ? -1 : 1))[0];
       if (!track) fail('InvalidStateError', 'the stream has no track with sound');
       super(...ready(ctx, 'stream', { inputs: 0 })); making = false;
-      Object.assign(this._, { mediaStream: s, track });
-      if (track._source) A('hear', ctx._.id, this._.id, track._source);
-      if (track._on) track._on((on) => act(this, 'mute', !on));
-      contexts.set(ctx._.id, ctx);
+      this._.mediaStream = s;
+      hears(this, track);
     }
   }
   own(MediaStreamAudioSourceNode, ['mediaStream']);
+  function hears(node, track) {
+    const ctx = node._.ctx;
+    node._.track = track;
+    if (track._source) A('hear', ctx._.id, node._.id, track._source);
+    if (track._on) track._on((on) => act(node, 'mute', !on));
+    contexts.set(ctx._.id, ctx);
+  }
+  class MediaStreamTrackAudioSourceNode extends AudioNode {
+    constructor(ctx, options) {
+      need(arguments, 2, 'MediaStreamTrackAudioSourceNode');
+      const [o] = begin(arguments, ctx, options, 'MediaStreamTrackAudioSourceNode'), track = o.mediaStreamTrack;
+      if (!(ctx instanceof AudioContext)) throw new TypeError('an AudioContext is needed');
+      if (!(track instanceof g.MediaStreamTrack)) throw new TypeError('mediaStreamTrack must be a MediaStreamTrack');
+      if (track.kind !== 'audio') fail('InvalidStateError', 'there is no sound in this track');
+      super(...ready(ctx, 'stream', { inputs: 0 })); making = false;
+      hears(this, track);
+    }
+  }
   class MediaStreamAudioDestinationNode extends AudioNode {
     constructor(ctx, options) {
       const [, ch] = begin(arguments, ctx, options, 'MediaStreamAudioDestinationNode');
@@ -975,7 +1004,7 @@
   shown(AudioBuffer, AudioParam, AudioNode, AudioScheduledSourceNode, AudioBufferSourceNode, OscillatorNode, BiquadFilterNode, IIRFilterNode, PannerNode, AnalyserNode, AudioListener, BaseAudioContext, AudioContext, OfflineAudioContext, AudioPlaybackStats, AudioSinkInfo);
   Object.assign(made, { BaseAudioContext, AudioContext, OfflineAudioContext, OfflineAudioCompletionEvent, AudioBuffer, AudioNode, AudioParam, AudioScheduledSourceNode, AnalyserNode, AudioBufferSourceNode, AudioDestinationNode, AudioListener,
     AudioProcessingEvent, BiquadFilterNode, ChannelMergerNode, ChannelSplitterNode, ConstantSourceNode, ConvolverNode, DelayNode, DynamicsCompressorNode, GainNode, IIRFilterNode, MediaElementAudioSourceNode, MediaStreamAudioDestinationNode,
-    MediaStreamAudioSourceNode, OscillatorNode, PannerNode, PeriodicWave, ScriptProcessorNode, StereoPannerNode, WaveShaperNode, AudioSinkInfo, AudioPlaybackStats });
+    MediaStreamAudioSourceNode, MediaStreamTrackAudioSourceNode, OscillatorNode, PannerNode, PeriodicWave, ScriptProcessorNode, StereoPannerNode, WaveShaperNode, AudioSinkInfo, AudioPlaybackStats });
   // AudioWorklet is a file of its own, which needs these.
   N.audioWorklet()(g, inner, made, { A, AudioNode, BaseAudioContext, ask, answer, begin, channels, ready, done() { making = false; }, make, dict, seq, float, double, ulong, oneOf, fail, need, attr, shown, paramOf, contexts, inRange });
 });

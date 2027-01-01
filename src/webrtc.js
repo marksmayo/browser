@@ -232,7 +232,7 @@
   class MediaDevices extends EventTarget {
     constructor() { if (!making) illegal(); super(); }
     enumerateDevices() { return Promise.resolve().then(devices); }
-    getSupportedConstraints() { return { deviceId: true, groupId: true, channelCount: true, sampleRate: true, sampleSize: true, latency: true, echoCancellation: true, noiseSuppression: true, autoGainControl: true }; }
+    getSupportedConstraints() { return { deviceId: true }; }
     getUserMedia(constraints) {
       return rejected(() => {
         const c = dict(constraints, 'constraints');

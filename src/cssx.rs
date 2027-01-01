@@ -532,10 +532,7 @@ pub fn expand_shorthand(name: &str, value: &[Tok]) -> Option<Vec<(&'static str, 
         "gap" => vec!["row-gap", "column-gap"],
         "flex" => vec!["flex-grow", "flex-shrink", "flex-basis"],
         "flex-flow" => vec!["flex-direction", "flex-wrap"],
-        "grid-row" => vec!["grid-row-start", "grid-row-end"],
-        "grid-column" => vec!["grid-column-start", "grid-column-end"],
-        "grid-area" => vec!["grid-row-start", "grid-column-start", "grid-row-end", "grid-column-end"],
-        _ => return None,
+        _ => crate::gridcss::longhands(name)?.to_vec(),
     };
     if !parse_declaration(name, value, &mut Vec::new()) {
         return None;
@@ -570,19 +567,7 @@ pub fn expand_shorthand(name: &str, value: &[Tok]) -> Option<Vec<(&'static str, 
             vec![way.unwrap_or_else(|| "row".into()), wrap.unwrap_or_else(|| "nowrap".into())]
         }
         ("gap", _) => vec![text(v[0]), text(v[v.len() - 1])],
-        ("grid-row" | "grid-column" | "grid-area", _) => {
-            // Grid 1, 8.4: a line left out is the same name as the one across from it, or "auto".
-            let given: Vec<Vec<&Tok>> = value.split(|t| matches!(t, Tok::Delim('/'))).map(|p| p.iter().filter(|t| !matches!(t, Tok::Ws)).collect()).collect();
-            let line = |i: usize| given.get(i).map(|p| p.iter().map(|t| crate::computed::text(std::slice::from_ref(*t))).collect::<Vec<_>>().join(" "));
-            let named = |i: usize| matches!(given.get(i).map(|p| p.as_slice()), Some([Tok::Ident(k)]) if !k.eq_ignore_ascii_case("auto") && !k.eq_ignore_ascii_case("span"));
-            let or_like = |i: usize, like: usize| line(i).unwrap_or_else(|| if named(like) { line(like).unwrap_or_default() } else { "auto".to_string() });
-            if name == "grid-area" {
-                let column_start = if given.len() > 1 { 1 } else { 0 };
-                vec![or_like(0, 0), or_like(1, 0), or_like(2, 0), or_like(3, column_start)]
-            } else {
-                vec![or_like(0, 0), or_like(1, 0)]
-            }
-        }
+        (n, _) if n.starts_with("grid") => return crate::gridcss::expand(n, &v),
         // One to four values go round the sides from the top.
         (_, [..]) if v.len() <= 4 => {
             let at = |i: usize| text(v[[0, if v.len() > 1 { 1 } else { 0 }, if v.len() > 2 { 2 } else { 0 }, if v.len() > 3 { 3 } else if v.len() > 1 { 1 } else { 0 }][i]]);
