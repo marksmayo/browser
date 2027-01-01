@@ -19,6 +19,7 @@ use crate::layout::{Image, Kind, LBox, Replaced};
 use crate::map::HashMap;
 use crate::net::{Net, Resource};
 use crate::page::Page;
+use crate::sandbox::Flags;
 use crate::tabhost::{Cmd, Note, Remote};
 use crate::workers::Message;
 use std::cell::{Cell, RefCell};
@@ -44,11 +45,16 @@ static ALIVE: AtomicUsize = AtomicUsize::new(0);
 
 /// What the page around a frame says to the page in it.
 pub enum Down {
-    /// It is in a frame: the addresses of the documents that hold it, the nearest first, and
-    /// whether it may send them elsewhere.
-    Framed(Vec<Url>, Away),
+    /// It is in a frame, and the page it is to load next is held to this.
+    Framed(Box<Framed>),
+    /// The user has done something in the page around it, for what that hands on (`allow="autoplay"`).
+    Acted,
+    /// To another part of the document it shows.
+    Part(Url),
     /// What it is about to be sent to is fetched already: here it is.
     Holds(Url, Box<Resource>),
+    /// This is to go along when it is sent there.
+    Sends(Url, (String, Vec<u8>)),
     /// A message for its scripts, from the origin given, for them only if theirs is `target`.
     Post { data: Message, origin: String, target: String },
     /// It has the keyboard now, or something else has.
@@ -58,6 +64,68 @@ pub enum Down {
     Tab(bool),
     /// Look for this in it, and have that one of the places in hand, if any.
     Find { ask: crate::find::Ask, at: Option<usize> },
+}
+
+/// What a page in a frame is told of its place.
+#[derive(Clone)]
+pub struct Framed {
+    /// The addresses of the documents that hold it, the nearest first.
+    pub above: Vec<Url>,
+    pub away: Away,
+    pub flags: Flags,
+    /// What relative addresses are taken against if the page has no address of its own.
+    pub base: Url,
+    /// What a page that no server sends is held to: what the one that made it is, which is the page
+    /// around it, or if that did not send it there, the page in the frame itself.
+    pub from: Option<crate::csp::Inherited>,
+    pub refer: crate::net::Referrer,
+    pub grants: crate::policy::Grants,
+    pub acted: bool,
+    /// There is a made-up microphone.
+    #[cfg(test)]
+    pub pretend: bool,
+}
+
+impl Framed {
+    /// What the frame of an element would tell a page at `to`. `by_page`: it is the page around the frame, at
+    /// `page`, that sends it there.
+    pub fn new(dom: &Dom, page: &Url, el: NodeId, to: &Url, refer: crate::net::Referrer, by_page: bool) -> Framed {
+        let holder = dom.top(el);
+        // The documents that hold the frame, the nearest first: those of the page itself, and those around that.
+        let (mut above, mut doc) = (Vec::new(), holder);
+        loop {
+            above.push(if crate::sandbox::opaque() { nowhere() } else { dom.addresses.get(&doc).cloned().unwrap_or_else(|| page.clone()) });
+            match dom.frames.get(&doc) {
+                Some(&f) if above.len() < 64 => doc = dom.top(f),
+                _ => break,
+            }
+        }
+        above.extend(self::above().iter().flat_map(|a| a.iter().cloned()));
+        let attr = |name: &str| dom.element(el).filter(|e| e.tag == "iframe").and_then(|e| e.attr(name));
+        let flags = denied(dom, el);
+        let away = match attr("sandbox").is_some() || flags != Flags::default() {
+            false => Away::Usual,
+            true if !flags.has(Flags::TOP) => Away::Free,
+            true if !flags.has(Flags::TOP_ACTED) => Away::Acted,
+            true => Away::Never,
+        };
+        let src = if flags.has(Flags::ORIGIN) || !matches!(to.scheme(), "http" | "https") { "null".to_string() } else { crate::js::origin_text(to) };
+        let grants = crate::policy::grants(holder, attr("allow").unwrap_or(""), &src);
+        let from = if by_page { crate::csp::handed_on(holder) } else { None };
+        Framed { above, away, flags, base: crate::loads::base_of(dom, el, page), from, refer, grants, acted: crate::audio::allowed(), #[cfg(test)] pretend: crate::audio::device::PRETEND.get() }
+    }
+}
+
+/// What the page in the frame of an element is denied: what the frame's own `sandbox` does, and all
+/// that the document it stands in is.
+pub fn denied(dom: &Dom, el: NodeId) -> Flags {
+    let said = dom.element(el).filter(|e| e.tag == "iframe").and_then(|e| e.attr("sandbox"));
+    crate::sandbox::of(dom.top(el)).and(said.map_or(Flags::default(), Flags::parse))
+}
+
+/// Stands for a document that is of no origin that others could be of.
+fn nowhere() -> Url {
+    Url::parse("data:,").expect("an address")
 }
 
 /// May the page in a frame send the pages around it elsewhere?
@@ -84,6 +152,8 @@ pub enum Up {
     Heard,
     /// The Tab key went past its last stop or, going back, past its first.
     Tab(bool),
+    /// A form in it is sent to where it says next that it goes: this goes along.
+    Sends(Url, (String, Vec<u8>)),
     /// What was looked for stands at so many places in it, of which that one is in hand.
     /// Only for the find bar: the scripts of the page around it do not hear of it.
     Found { at: Option<usize>, of: usize },
@@ -93,6 +163,8 @@ pub enum Up {
 pub enum News {
     /// The document in the frame of this element is there.
     Load(NodeId),
+    /// The page in it goes to an address of the page's own origin, and may be one of its own documents there.
+    Home(NodeId, Url, Option<(String, Vec<u8>)>),
     /// A message from it; with `top`, one meant for the outermost page.
     Message { el: NodeId, data: Message, origin: String, top: bool, relayed: bool },
 }
@@ -106,6 +178,10 @@ pub enum Pass {
     Notice(String),
     Choose(crate::files::Ask, std::sync::mpsc::Sender<Cmd>),
     Dropped(Vec<std::path::PathBuf>),
+    /// The user is to be asked whether it may: the microphone, for a page at this address, or the clipboard, for
+    /// this origin.
+    Microphone(Url),
+    Clip(String),
     /// What is at a place in the frame of this element, for the menu that opens there.
     Spot(NodeId, crate::interact::Spot),
     /// The Tab key left the frame of this element, going back or not.
@@ -132,6 +208,11 @@ struct Kid {
     editable: Editable,
     /// It has a box in the page.
     shown: bool,
+    /// What it was given to show that has no address to get it from again.
+    given: Option<Resource>,
+    /// What a form in it sends, until it says that it goes there.
+    sends: Option<(Url, (String, Vec<u8>))>,
+    listening: bool,
     /// Gone when its thread has ended.
     thread: Weak<()>,
 }
@@ -211,6 +292,10 @@ thread_local! {
     /// The documents that hold the page of this thread, if it is in a frame: the nearest first.
     static ABOVE: RefCell<Option<Rc<Vec<Url>>>> = const { RefCell::new(None) };
     static AWAY: Cell<Away> = const { Cell::new(Away::Usual) };
+    /// What the next page of no address is held to, if the page around this one made it.
+    static FROM: RefCell<Option<(Option<crate::csp::Inherited>, crate::net::Referrer)>> = const { RefCell::new(None) };
+    /// The user has done something in the page around this one.
+    static AROUND: Cell<bool> = const { Cell::new(false) };
     /// What the page of this thread has to say to the one around it.
     static UPS: RefCell<Vec<Up>> = const { RefCell::new(Vec::new()) };
     /// What was fetched for a frame of the page's own, and is to be a page apart all the same: a PDF,
@@ -227,10 +312,59 @@ thread_local! {
 
 // ───────────────────────────── the page in a frame ─────────────────────────────
 
-/// The page of this thread is in a frame, held by documents at these addresses.
-pub fn set_above(list: Vec<Url>, away: Away) {
-    AWAY.with(|a| a.set(away));
-    ABOVE.with(|a| *a.borrow_mut() = Some(Rc::new(list)));
+/// The pages of this thread are in a frame, which tells them this.
+pub fn place(f: Framed) {
+    AWAY.set(f.away);
+    ABOVE.set(Some(Rc::new(f.above)));
+    FROM.set(Some((f.from, f.refer)));
+    AROUND.set(f.acted);
+    #[cfg(test)]
+    crate::audio::device::PRETEND.set(f.pretend);
+    crate::sandbox::give(f.flags, Some(f.base));
+    crate::policy::give(f.grants);
+}
+
+/// As if the page of this thread were in a frame of these.
+#[cfg(test)]
+pub fn set_above(list: Vec<Url>) {
+    ABOVE.set(Some(Rc::new(list)));
+}
+
+/// What a page that no server sends is held to, if it is shown in a frame: the policies and the word on
+/// what servers are told of the document that made it. `last` is the page there is until now.
+pub fn handed_on(last: crate::net::Referrer) -> Option<(crate::csp::Inherited, crate::net::Referrer)> {
+    let (from, refer) = FROM.take()?;
+    match from {
+        Some(from) => Some((from, refer)),
+        None => Some((crate::csp::handed_on(0)?, last)),
+    }
+}
+
+/// Has the user done something in the page around this one?
+pub fn acted_around() -> bool {
+    AROUND.get()
+}
+
+/// They have: so the pages in the frames of this one hear.
+pub fn tell_acted() {
+    if AROUND.replace(true) && framed() {
+        return;
+    }
+    each(|k| k.remote.send(Cmd::Far(Down::Acted)));
+}
+
+/// Is a page in a frame listening to the microphone?
+pub fn listening() -> bool {
+    APART.with(|a| a.borrow().kids.values().any(|k| k.listening))
+}
+
+/// The user's answer to a question of some page in a frame here, or in one of those.
+pub fn answer(make: impl Fn() -> Cmd) {
+    each(|k| k.remote.send(make()));
+}
+
+fn each(f: impl Fn(&Kid)) {
+    APART.with(|a| a.borrow().kids.values().for_each(f));
 }
 
 /// The documents that hold the page of this thread, the nearest first, if it is in a frame.
@@ -305,9 +439,11 @@ pub fn say_up(data: Message, origin: String, target: String, top: bool) {
 pub fn go_up(url: Url, top: bool, from: &Url) -> bool {
     let Some(list) = above() else { return false };
     let holder = if top { list.last() } else { list.first() };
-    let own = holder.is_some_and(|h| h.origin() == from.origin());
+    let own = holder.is_some_and(|h| crate::sandbox::own(from, h));
     let lately = lately();
     let may = match AWAY.with(|a| a.get()) {
+        // A sandbox lets go of the outermost page at most, not of one between.
+        Away::Acted | Away::Free if !top && list.len() > 1 => false,
         Away::Usual => own || lately,
         Away::Acted => lately,
         Away::Free => true,
@@ -317,6 +453,16 @@ pub fn go_up(url: Url, top: bool, from: &Url) -> bool {
         return false;
     }
     UPS.with(|u| u.borrow_mut().push(Up::Go { url, top }));
+    true
+}
+
+/// A link in a page that is denied so much opens a tab. Answers whether it does: only just after the user did something.
+pub fn open_tab(url: Url, flags: Flags) -> bool {
+    if flags.has(Flags::POPUPS) || !lately() {
+        return false;
+    }
+    crate::sandbox::opens(&url, flags);
+    crate::places::pages::open(url);
     true
 }
 
@@ -368,17 +514,13 @@ pub fn holds(el: NodeId) -> bool {
 
 /// Start a page for the frame of an element, at an address of another origin than the page's, or
 /// with what is held for it.
-/// `above` are the documents that will hold it, the nearest first, and `room` what it will
-/// probably have. Answers false if there are too many already.
-pub fn open(el: NodeId, url: Url, mut above: Vec<Url>, room: (f32, f32), away: Away) -> bool {
-    if let Some(more) = self::above() {
-        above.extend(more.iter().cloned());
-    }
+/// `room` is what it will probably have. Answers false if there are too many already.
+pub fn open(el: NodeId, url: Url, framed: Framed, room: (f32, f32), sends: Option<(String, Vec<u8>)>) -> bool {
     let held = HELD.with(|h| h.borrow_mut().take()).filter(|h| h.0 == el);
     APART.with(|a| {
         let mut a = a.borrow_mut();
         a.end(el);
-        if above.len() >= DEEPEST || a.kids.len() >= MOST || ALIVE.load(Ordering::Relaxed) >= MOST_ALIVE {
+        if framed.above.len() >= DEEPEST || a.kids.len() >= MOST || ALIVE.load(Ordering::Relaxed) >= MOST_ALIVE {
             return false;
         }
         ALIVE.fetch_add(1, Ordering::Relaxed);
@@ -395,12 +537,16 @@ pub fn open(el: NodeId, url: Url, mut above: Vec<Url>, room: (f32, f32), away: A
         });
         a.loads += 1;
         let scale = crate::css::device_scale();
-        let kid = Kid { remote, url: url.clone(), room: (room.0.max(1.0), room.1.max(1.0), scale), scroll: 0.0, height: 0.0, picture: None, caret: None, drawn: (0, 0), loaded: false, owed: 0, load: a.loads, link: (None, Cursor::Auto), editable: Editable::default(), shown: true, thread };
-        kid.remote.send(Cmd::Far(Down::Framed(above, away)));
+        let mut kid = Kid { remote, url: url.clone(), room: (room.0.max(1.0), room.1.max(1.0), scale), scroll: 0.0, height: 0.0, picture: None, caret: None, drawn: (0, 0), loaded: false, owed: 0, load: a.loads, link: (None, Cursor::Auto), editable: Editable::default(), shown: true, given: None, sends: None, listening: false, thread };
+        kid.remote.send(Cmd::Far(Down::Framed(Box::new(framed))));
         kid.remote.send(Cmd::Visible(VISIBLE.with(|v| v.get())));
         kid.view();
         if let Some((_, r)) = held {
+            kid.given = (url.scheme() == "about").then(|| r.clone());
             kid.remote.send(Cmd::Far(Down::Holds(url.clone(), Box::new(r))));
+        }
+        if let Some(what) = sends {
+            kid.remote.send(Cmd::Far(Down::Sends(url.clone(), what)));
         }
         kid.remote.send(Cmd::Load { id: kid.load, url, push: false, start_page: None, live: a.live });
         a.kids.insert(el, kid);
@@ -413,14 +559,33 @@ pub fn close(el: NodeId) {
     APART.with(|a| a.borrow_mut().end(el));
 }
 
-/// Send the page in a frame somewhere else. Answers whether there is one.
-pub fn go(el: NodeId, url: Url) -> bool {
+/// To another part of the document that a frame shows, if that is all there is to an address. Answers whether it was.
+pub fn part(el: NodeId, url: &Url) -> bool {
+    APART.with(|a| {
+        let a = a.borrow();
+        let Some(kid) = a.kids.get(&el).filter(|k| k.loaded && url.fragment().is_some()) else { return false };
+        let bare = |u: &Url| u.as_str().split('#').next().unwrap_or("").to_string();
+        let same = bare(&kid.url) == bare(url);
+        if same {
+            kid.remote.send(Cmd::Far(Down::Part(url.clone())));
+        }
+        same
+    })
+}
+
+/// The page in a frame goes somewhere else. Answers whether there is one.
+fn go(el: NodeId, url: Url, framed: Framed) -> bool {
     APART.with(|a| {
         let mut a = a.borrow_mut();
         a.loads += 1;
         let (id, live) = (a.loads, a.live);
         let Some(kid) = a.kids.get_mut(&el) else { return false };
         (kid.load, kid.loaded) = (id, false);
+        kid.remote.send(Cmd::Far(Down::Framed(Box::new(framed))));
+        match &kid.given {
+            Some(r) if url.as_str().split('#').next() == Some(r.url.as_str()) => kid.remote.send(Cmd::Far(Down::Holds(url.clone(), Box::new(r.clone())))),
+            _ => {}
+        }
         kid.remote.send(Cmd::Load { id, url, push: true, start_page: None, live });
         true
     })
@@ -625,7 +790,7 @@ pub fn gather(dom: &Dom, at: &Url) -> Option<Url> {
     if count() == 0 {
         return None;
     }
-    let mine = crate::js::origin_text(at);
+    let mine = crate::sandbox::origin(at);
     let embedded = framed();
     let (mut goes, mut away) = (Vec::new(), None);
     APART.with(|a| {
@@ -661,7 +826,10 @@ pub fn gather(dom: &Dom, at: &Url) -> Option<Url> {
                         }
                     }
                     // The page in the frame goes elsewhere by itself: a link in it, or a script.
-                    Note::Navigate(url) => goes.push((el, url)),
+                    Note::Navigate(url) => {
+                        let sends = kid.sends.take().filter(|s| s.0 == url).map(|s| s.1);
+                        goes.push((el, url, sends));
+                    }
                     Note::UrlChanged(url) => kid.url = url,
                     Note::ScrollTo(y, height) => {
                         kid.height = height;
@@ -683,7 +851,11 @@ pub fn gather(dom: &Dom, at: &Url) -> Option<Url> {
                     Note::Choose(ask, to) => a.passed.push(Pass::Choose(ask, to)),
                     Note::Dropped(files) => a.passed.push(Pass::Dropped(files)),
                     Note::Spot(spot) => a.passed.push(Pass::Spot(el, spot)),
+                    Note::AskMicrophone(url) => a.passed.push(Pass::Microphone(url)),
+                    Note::Microphone(on) => kid.listening = on,
+                    Note::AskClip(origin) => a.passed.push(Pass::Clip(origin)),
                     Note::Up(Up::Found { of, .. }) => a.found.push((el, of)),
+                    Note::Up(Up::Sends(url, what)) => kid.sends = Some((url, what)),
                     Note::Up(Up::Tab(back)) => a.passed.push(Pass::Tab(el, back)),
                     Note::Up(Up::Heard) => kid.owed = kid.owed.saturating_sub(1),
                     // What is meant for the outermost page goes on up, if this is not it.
@@ -692,7 +864,7 @@ pub fn gather(dom: &Dom, at: &Url) -> Option<Url> {
                     }
                     Note::Up(Up::Post { data, origin, target, top, relayed }) => {
                         // Only the origin it was meant for gets to see it.
-                        if (target == "*" || target == mine) && a.news.len() < 4096 {
+                        if (target == "*" || (target == mine && mine != "null")) && a.news.len() < 4096 {
                             a.news.push_back(News::Message { el, data, origin, top, relayed });
                         }
                     }
@@ -703,16 +875,57 @@ pub fn gather(dom: &Dom, at: &Url) -> Option<Url> {
             }
         }
     });
-    for (el, url) in goes {
+    for (el, url, sends) in goes {
+        // The browser's own pages are not for frames.
+        if url.scheme() == "about" && !matches!(url.path(), "blank" | "srcdoc") {
+            continue;
+        }
         // The page's policy has a say in where its frames go, too; and no page takes itself to a file of the user's.
-        if matches!(url.scheme(), "http" | "https" | "about" | "data" | "blob") && crate::csp::within(dom.top(el), || crate::csp::frame(&url)) {
-            go(el, url);
+        if matches!(url.scheme(), "http" | "https" | "about" | "data" | "blob") && crate::csp::within(dom.top(el), || crate::csp::frame(&url)) && !crate::trackers::refused(Some(at), &url) {
+            if matches!(url.scheme(), "http" | "https") && crate::sandbox::own(at, &url) && !denied(dom, el).has(Flags::ORIGIN) {
+                APART.with(|a| a.borrow_mut().news.push_back(News::Home(el, url, sends)));
+                continue;
+            }
+            let framed = Framed::new(dom, at, el, &url, Default::default(), false);
+            go(el, url, framed);
         }
     }
     away
 }
 
 impl Page {
+    /// A link in a page without scripts that is in a frame goes where its target says: answers whether that is not
+    /// the frame itself.
+    pub(crate) fn far_link(&self, a: NodeId, url: &Url) -> bool {
+        if !framed() {
+            return false;
+        }
+        let of = |n: NodeId| self.dom.element(n).and_then(|e| e.attr("target")).map(|t| t.trim().to_ascii_lowercase());
+        let all = || self.dom.descendants(Dom::ROOT).into_iter().find(|&n| self.dom.tag(n) == "base" && of(n).is_some()).and_then(of);
+        match of(a).or_else(all).as_deref() {
+            None | Some("" | "_self") => false,
+            Some(up @ ("_top" | "_parent")) => {
+                go_up(url.clone(), up == "_top", &self.url);
+                true
+            }
+            Some(_) => {
+                if matches!(url.scheme(), "http" | "https") {
+                    open_tab(url.clone(), crate::sandbox::of(Dom::ROOT));
+                }
+                true
+            }
+        }
+    }
+
+    /// The page around this one shows another part of it.
+    pub(crate) fn to_part(&mut self, net: &mut Net, fonts: &mut Fonts, url: &Url) {
+        if self.is_live() {
+            self.have(net, fonts, |js| js.to_part(url));
+        } else {
+            self.show_part(net, fonts, url.clone());
+        }
+    }
+
     /// Take in what the pages in the frames have sent; the page is drawn again if their pictures changed.
     pub(crate) fn far_news(&mut self) {
         if let Some(url) = gather(&self.dom, &self.url) {
@@ -1412,13 +1625,13 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn a_sandbox_without_scripts_of_its_origin_stays_empty() {
+    fn a_sandbox_shows_what_is_in_it() {
         let other = serve(|_, _| html("", RED));
-        for (said, shown) in [("sandbox", false), ("sandbox=allow-scripts", false), ("sandbox='allow-same-origin allow-scripts allow-forms'", true)] {
+        for said in ["sandbox", "sandbox=allow-scripts", "sandbox='allow-same-origin allow-scripts allow-forms'"] {
             let url = around_as(&other, "/", said, "f.addEventListener('load',()=>say('load'))");
             let mut p = Shown::once(&url);
-            assert_eq!((p.title().as_str(), count()), ("load", shown as usize), "{said}");
-            assert_eq!(p.pixel(100, 50), if shown { 0xFF0000 } else { 0xFFFFFF }, "{said}");
+            assert_eq!((p.title().as_str(), count()), ("load", 1), "{said}");
+            assert_eq!(p.pixel(100, 50), 0xFF0000, "{said}");
         }
     }
 }

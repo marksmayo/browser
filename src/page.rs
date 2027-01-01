@@ -240,6 +240,8 @@ impl Page {
     fn fetch(url: &Url, net: &mut Net, fonts: &mut Fonts, vw: f32, vh: f32, live: bool, stay: bool) -> Result<Page, crate::downloads::Kept> {
         let t = Instant::now();
         let from = net.page.take();
+        // Who goes somewhere from a page that is in no frame is the user.
+        net.opaque &= crate::apart::framed();
         // What is fetched already, or lies on the disk, is not worth another thread.
         let far = matches!(url.scheme(), "http" | "https") && !net.warm.contains_key(url.as_str());
         let got = if far { crate::js::meanwhile(|| net.fetch(url)) } else { net.fetch(url) };
@@ -253,6 +255,11 @@ impl Page {
             Err(e) => (0, Some(e.clone())),
         };
         net.sender = None;
+        // A frame that may not keep files, or a tab that one opened, stays where it is.
+        if stay && crate::sandbox::given().has(crate::sandbox::Flags::DOWNLOADS) && got.as_ref().is_ok_and(crate::downloads::wanted) {
+            net.page = from;
+            return Err(crate::downloads::Kept::not());
+        }
         // A file to keep is no page: where there is one on show, it stays.
         let kept = got.as_ref().ok().filter(|r| crate::downloads::wanted(r)).map(crate::downloads::keep);
         if let (Some(Ok(k)), true) = (&kept, stay) {
@@ -262,11 +269,21 @@ impl Page {
         // A PDF is shown by the viewer built in: a page of the browser's own making, which the
         // policy sent with the file was not written for.
         let pdf = kept.is_none() && got.as_ref().is_ok_and(crate::pdf::view::shows);
+        // Its scripts would not run in a sandbox, and Chrome shows none there either.
+        let boxed = pdf && crate::sandbox::given() != Default::default();
         let own = pdf || kept.is_some() || got.is_err();
-        crate::csp::arriving(got.as_ref().ok().filter(|_| !pdf).map_or(&[], |r| &r.headers));
+        let headers: &[(String, String)] = got.as_ref().ok().filter(|_| !pdf).map_or(&[], |r| &r.headers);
+        crate::csp::arriving(headers);
+        crate::policy::arriving(headers);
         crate::service::arriving(got.as_ref().ok());
         // What the page's own requests tell of it, if its server says.
+        let last = net.refer;
         net.refer = got.as_ref().ok().and_then(|r| r.headers.iter().rev().find(|h| h.0.eq_ignore_ascii_case("referrer-policy"))).and_then(|h| crate::net::Referrer::parse(&h.1)).unwrap_or_default();
+        // What no server sent is held to what the one that made it is.
+        if let Some((held, refer)) = crate::apart::handed_on(last).filter(|_| got.as_ref().is_ok_and(|r| matches!(r.url.scheme(), "about" | "data" | "blob")) && !pdf) {
+            crate::csp::arriving_from(held);
+            net.refer = refer;
+        }
         let mut xml = None;
         let (html, final_url) = match got {
             Ok(r) if kept.is_some() => match kept {
@@ -274,6 +291,7 @@ impl Page {
                 Some(Err(e)) => (crate::downloads::failed_page(&r.url, &e), r.url),
                 None => unreachable!(),
             },
+            Ok(r) if boxed => ("<!DOCTYPE html><title>PDF</title><p style='font-family:sans-serif'>A PDF is not shown in a frame with a sandbox.".into(), r.url),
             Ok(r) if pdf => (crate::pdf::view::page(&r, fonts), r.url),
             Ok(_) if url.as_str() == "about:downloads" => (crate::downloads::page(), url.clone()),
             // A picture gone to by itself is shown in a page made for it.
@@ -340,6 +358,9 @@ impl Page {
     pub(crate) fn build_with(url: &Url, read: impl FnOnce() -> Dom, net: &mut Net, fonts: &mut Fonts, vw: f32, vh: f32, live: bool) -> Page {
         let mut timing = Timing::default();
         fonts.new_page();
+        crate::sandbox::new_page(url, net.top.as_ref(), crate::csp::arriving_sandbox());
+        net.opaque = crate::sandbox::opaque();
+        crate::policy::new_page(&crate::sandbox::origin(url));
         crate::apart::new_page(live);
         crate::loads::new_page();
         crate::canvas::new_page();
@@ -554,7 +575,7 @@ impl Page {
     }
 
     /// Have scripts do something, and see to what comes of it.
-    fn have(&mut self, net: &mut Net, fonts: &mut Fonts, what: impl FnOnce(&mut crate::js::Js)) {
+    pub(crate) fn have(&mut self, net: &mut Net, fonts: &mut Fonts, what: impl FnOnce(&mut crate::js::Js)) {
         let (_, vw, vh) = self.view;
         let ui = self.dom.ui.clone();
         let live = self.lives;
@@ -1213,14 +1234,16 @@ fn run_scripts(dom: &mut Dom, url: &Url, net: &mut Net, fonts: &mut Fonts, vw: f
     let mut handlers = false;
     let off = crate::js::NO_SCRIPT.load(std::sync::atomic::Ordering::Relaxed);
     let base = crate::loads::base(dom, url);
+    // In a sandbox that allows none, the frames in the page are seen to all the same.
+    let mute = crate::sandbox::of(Dom::ROOT).has(crate::sandbox::Flags::SCRIPTS);
     for n in dom.descendants(Dom::ROOT).into_iter().filter(|_| !off) {
         let Some(e) = dom.element(n) else { continue };
         // An element may say in an attribute what is to be done when something happens to it.
-        if e.attrs.iter().any(|(name, _)| name.len() > 2 && name.starts_with("on")) {
+        if !mute && e.attrs.iter().any(|(name, _)| name.len() > 2 && name.starts_with("on")) {
             handlers = true;
         }
         // The documents in frames are loaded by the script engine, and so are the pages of other origins there.
-        if e.tag == "iframe" && (e.attr("srcdoc").is_some() || e.attr("src").and_then(|s| base.join(s.trim()).ok()).is_some_and(|u| u.scheme() != "about")) {
+        if e.tag == "iframe" && (e.attr("srcdoc").is_some() || e.attr("src").and_then(|s| base.join(s.trim()).ok()).is_some_and(|u| u.scheme() != "about") || crate::apart::denied(dom, n).has(crate::sandbox::Flags::ORIGIN)) {
             handlers = true;
         }
         // So are those in objects, which mostly hold pictures: these need no engine.
@@ -1231,7 +1254,7 @@ fn run_scripts(dom: &mut Dom, url: &Url, net: &mut Net, fonts: &mut Fonts, vw: f
             handlers = true;
         }
         let drawing = e.ns.as_deref() == Some(crate::html::SVG_NS);
-        if e.tag != "script" || (e.ns.is_some() && !drawing) {
+        if mute || e.tag != "script" || (e.ns.is_some() && !drawing) {
             continue;
         }
         let kind = e.attr("type").or(e.attr("language")).unwrap_or("").trim().to_ascii_lowercase();

@@ -318,7 +318,7 @@ impl Page {
                 None => return tell(Err("there is no link there any more".into())),
             },
             Want::Picture => match self.input.place.picture.clone() {
-                Some((_, Some(url))) => (url, String::new(), Net { page: Some(home), top: net.top.clone(), refer: net.refer, client, dest: "image", ..Net::default() }),
+                Some((_, Some(url))) => (url, String::new(), Net { page: Some(home), top: net.top.clone(), opaque: net.opaque, refer: net.refer, client, dest: "image", ..Net::default() }),
                 Some((n, None)) => return tell(self.pixels(n).map(|bytes| Got { name: "image.png".into(), bytes, from: home }).ok_or("there is no picture there any more".into())),
                 None => return tell(Err("there is no picture there any more".into())),
             },

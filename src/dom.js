@@ -4,10 +4,20 @@
   const native = new Set(Object.getOwnPropertyNames(g));
   const N = {};
   for (const k of ['type', 'name', 'parent', 'children', 'data', 'setData', 'text', 'getAttr', 'setAttr', 'removeAttr', 'attrNames',
-    'cssGrid', 'intact', 'formValue', 'states', 'docKind', 'beXml', 'parseXml', 'xmlOf', 'xmlPiece', 'writeXml', 'prefix', 'createNs', 'createPi', 'cdata', 'attrNs', 'nameAttr', 'findAttr', 'byTag', 'byTagNs', 'nsOf', 'prefixOf', 'sheetPis', 'sheetPi', 'xpathNames', 'xpath', 'create', 'insert', 'remove', 'clone', 'parse', 'serialize', 'query', 'byId', 'beside', 'end', 'matches', 'log', 'now', 'env', 'resolve', 'fetch', 'computed', 'loadDoc', 'checked', 'setChecked', 'doctype', 'ns', 'parseDoc', 'setSheet', 'navigate', 'keep', 'scrollTo', 'port', 'scrollPart', 'scrolled', 'seen', 'hit', 'extGet', 'extSet', 'value', 'setValue', 'resetValue', 'validity', 'custom', 'setCustom', 'rect', 'rects', 'svg', 'urlParse', 'random', 'digest', 'storeGet', 'storeSet', 'setUrl', 'historyGo', 'media', 'cssSupports', 'cssExpand', 'activation', 'submit', 'focus', 'selection', 'setSelection', 'selected', 'select', 'animate', 'send', 'arrived', 'busy', 'csp', 'cspTake', 'image', 'settleImages', 'module', 'socket', 'listen', 'say', 'cookies', 'setCookie', 'cv', 'cvs', 'cvDraw', 'cvPattern', 'cvRead', 'cvWrite', 'cvEncode', 'cvDecode', 'world', 'runIn', 'dropDoc', 'importMap', 'attachShadow', 'shadow', 'host', 'up', 'top', 'tpl', 'assigned', 'slotOf', 'allUnder', 'adopt', 'shadowed', 'textRects', 'utf8', 'fromUtf8', 'bytes', 'byteString', 'base64', 'unbase64', 'holds', 'pack', 'worker', 'tellWorker', 'endWorker', 'workerPost', 'workerError', 'workerClose', 'portPair', 'portHere', 'portLeaves', 'portSay', 'blobPut', 'blobGet', 'blobDrop', 'jobs', 'rest', 'dbOrigin', 'dbLock', 'dbClose', 'dbVersion', 'dbOthers', 'dbConnect', 'dbDestroy', 'dbList', 'dbSchema', 'dbBegin', 'dbReady', 'dbEnd', 'dbChange', 'dbNext', 'dbBump', 'dbPut', 'dbEntry', 'dbDelete', 'dbCount', 'dbWalk', 'docScroll', 'docSize', 'aim', 'farOpen', 'farClose', 'farGo', 'farPost', 'farNews', 'farUp', 'serviceFile', 'sw', 'hoard', 'fonts', 'fontData', 'pdfOpen', 'picked', 'pick', 'pickedText', 'pickedHtml', 'pickedHand', 'pickMove', 'clipMay', 'clipPut', 'clipOffer', 'clipPasted', 'clipAsk', 'clipMayRead', 'clipRead', 'find', 'rtc', 'rtcLoad', 'audio', 'audioLoad', 'audioWorklet', 'audioWorld', 'mediaLoad', 'pdfAsk', 'entry', 'ticked', 'dateNumber', 'dateText', 'steps', 'fault', 'complain', 'openPicker', 'files', 'setFiles', 'keepFile', 'fileBytes', 'dialog']) {
+    'cssGrid', 'intact', 'formValue', 'states', 'docKind', 'beXml', 'parseXml', 'xmlOf', 'xmlPiece', 'writeXml', 'prefix', 'createNs', 'createPi', 'cdata', 'attrNs', 'nameAttr', 'findAttr', 'byTag', 'byTagNs', 'nsOf', 'prefixOf', 'sheetPis', 'sheetPi', 'xpathNames', 'xpath', 'create', 'insert', 'remove', 'clone', 'parse', 'serialize', 'query', 'byId', 'beside', 'end', 'matches', 'log', 'now', 'env', 'resolve', 'fetch', 'computed', 'loadDoc', 'checked', 'setChecked', 'doctype', 'ns', 'parseDoc', 'setSheet', 'navigate', 'keep', 'scrollTo', 'port', 'scrollPart', 'scrolled', 'seen', 'hit', 'extGet', 'extSet', 'value', 'setValue', 'resetValue', 'validity', 'custom', 'setCustom', 'rect', 'rects', 'svg', 'urlParse', 'random', 'digest', 'storeGet', 'storeSet', 'setUrl', 'historyGo', 'media', 'cssSupports', 'cssExpand', 'activation', 'submit', 'focus', 'selection', 'setSelection', 'selected', 'select', 'animate', 'send', 'arrived', 'busy', 'csp', 'cspTake', 'image', 'settleImages', 'module', 'socket', 'listen', 'say', 'cookies', 'setCookie', 'cv', 'cvs', 'cvDraw', 'cvPattern', 'cvRead', 'cvWrite', 'cvEncode', 'cvDecode', 'world', 'runIn', 'dropDoc', 'importMap', 'attachShadow', 'shadow', 'host', 'up', 'top', 'tpl', 'assigned', 'slotOf', 'allUnder', 'adopt', 'shadowed', 'textRects', 'utf8', 'fromUtf8', 'bytes', 'byteString', 'base64', 'unbase64', 'holds', 'pack', 'worker', 'tellWorker', 'endWorker', 'workerPost', 'workerError', 'workerClose', 'portPair', 'portHere', 'portLeaves', 'portSay', 'blobPut', 'blobGet', 'blobDrop', 'jobs', 'rest', 'dbOrigin', 'dbLock', 'dbClose', 'dbVersion', 'dbOthers', 'dbConnect', 'dbDestroy', 'dbList', 'dbSchema', 'dbBegin', 'dbReady', 'dbEnd', 'dbChange', 'dbNext', 'dbBump', 'dbPut', 'dbEntry', 'dbDelete', 'dbCount', 'dbWalk', 'docScroll', 'docSize', 'aim', 'farOpen', 'farClose', 'farGive', 'farPart', 'frameBox', 'box', 'viewOf', 'who', 'mayGo', 'permits', 'sendForm', 'openTab', 'stranger', 'farPost', 'farNews', 'farUp', 'serviceFile', 'sw', 'hoard', 'fonts', 'fontData', 'pdfOpen', 'picked', 'pick', 'pickedText', 'pickedHtml', 'pickedHand', 'pickMove', 'clipMay', 'clipPut', 'clipOffer', 'clipPasted', 'clipAsk', 'clipMayRead', 'clipRead', 'find', 'rtc', 'rtcLoad', 'audio', 'audioLoad', 'audioWorklet', 'audioWorld', 'mediaLoad', 'pdfAsk', 'entry', 'ticked', 'dateNumber', 'dateText', 'steps', 'fault', 'complain', 'openPicker', 'files', 'setFiles', 'keepFile', 'fileBytes', 'dialog']) {
     N[k] = g['__' + k];
     try { delete g['__' + k]; } catch (e) { /* stays as a harmless global */ }
   }
+  // ---------------------------------------------------------------- who the page is
+  // Its origin, which is 'null' if it is like no other: then the page keeps nothing, and is of the same origin as nobody.
+  const HOME = N.env('origin'), opaque = N.env('opaque');
+  // Is the page, or a document in a frame of it, denied anything by a `sandbox`? What is, by bits (sandbox.rs).
+  let boxed = N.env('box') !== 0;
+  const TOKENS = { popups: 2, forms: 32, scripts: 64, automatic: 128, modals: 512, downloads: 1024 };
+  const barred = (doc, what) => boxed && (N.box(frameDocs.has(doc[ID]) ? doc[ID] : 0) & TOKENS[what]) !== 0;
+  const notHere = (what) => { throw new DOMException(`${what} is not for a document without an origin of its own: it is in a sandbox without allow-same-origin, or came from a data: address`, 'SecurityError'); };
+  // What relative addresses are taken against where the page's own address is none.
+  const homeBase = () => { const u = N.env('url'); return /^about:/.test(u) ? document.baseURI : u; };
   // ---------------------------------------------------------------- content security policy
   // The platform's own use of these is not the page's, and is not held to the page's policy.
   const realEval = g.eval, RealFunction = g.Function;
@@ -216,6 +226,7 @@
   // The function an on<event> attribute stands for, in the world of the document it is in.
   function compile(el, src) {
     const doc = frameDocs.size ? el.ownerDocument : document;
+    if (barred(doc, 'scripts')) return null;
     if (cspOn && !cspAsk('script-attr', src, null, false, el)) return function () {};
     return doc === document || !frameDocs.has(doc[ID]) ? new RealFunction('event', src) : new (viewOf(doc).Function)('event', src);
   }
@@ -401,7 +412,7 @@
   // Take up a script that has come into a page. One that holds its code runs there and then, before
   // what put it in goes on; one without any waits for it.
   function prepare(el) {
-    if (el._ran) return;
+    if (el._ran || (boxed && barred(el.ownerDocument, 'scripts'))) return;
     const src = scriptSrc(el);
     if (src === null && !el.textContent) { if (!el._empty) def(el, '_empty', true); return; }
     def(el, '_ran', true);
@@ -670,11 +681,13 @@
   // The origin a message is meant for: any, the sender's own, or the one of an address.
   function farTarget(origin) {
     if (origin === '*') return '*';
-    if (origin === undefined || origin === '/') return N.urlParse(N.env('url'))[9];
+    if (origin === undefined || origin === '/') return HOME;
     const p = N.urlParse(String(origin), null);
     if (p === null) fail('SyntaxError', 'Invalid target origin');
     return p[9];
   }
+  // Is a message for that target one for the documents here?
+  const forHome = (origin) => { const to = farTarget(origin); return to === '*' || origin === undefined || origin === '/' || (to === HOME && to !== 'null'); };
   // A message leaves as a copy: text, and the bytes of what it holds.
   function farSay(send, data, target, moved) {
     const p = shared.pack(data, moved === undefined || moved === null ? [] : Array.from(moved));
@@ -687,20 +700,18 @@
   const pdfEmbed = (el) => /^application\/(x-)?pdf$/i.test((el.getAttribute('type') || '').trim()) || /\.pdf([?#]|$)/i.test(el.getAttribute('src') || '');
   const framed = (el) => { const tag = el.localName; return tag === 'iframe' || tag === 'object' || (tag === 'embed' && pdfEmbed(el)); };
   function farOpen(el, to) {
-    // Of what `sandbox` asks, this much is done: a frame that may not run scripts as the origin it is of
-    // stays empty, and one that may is held to what it says of sending the page elsewhere.
-    const box = el.localName === 'iframe' ? el.getAttribute('sandbox') : null, may = box === null ? [] : lower(box).split(/\s+/);
-    if (box !== null && !(may.includes('allow-scripts') && may.includes('allow-same-origin'))) return;
-    const away = box === null ? '' : may.includes('allow-top-navigation') ? 'free' : may.includes('allow-top-navigation-by-user-activation') ? 'acted' : 'never';
-    if (farEls.has(el) || !shown(el) || !farFits(el, to) || !N.farOpen(el[ID], to, away)) return;
+    if (farEls.has(el) || !shown(el) || !farFits(el, to) || !N.farOpen(el[ID], to)) return;
     farEls.add(el);
     // Those waiting for the page to be there; none once it is.
     def(el, '_farLoad', []);
   }
-  function farGo(el, to) {
-    // From a PDF it may go back to a page of this origin, which is no page apart.
-    if (el._pdf) { addTimer(() => { if (!farEls.has(el)) return; unloadFrame(el); def(el, '_goto', to); loadFrame(el); }, 0, [], false); return; }
-    if (farEls.has(el) && N.farGo(el[ID], to) && !el._farLoad) def(el, '_farLoad', []);
+  // Send a frame somewhere, whatever it shows now.
+  function reframe(el, to) { unloadFrame(el); def(el, '_goto', to); loadFrame(el); }
+  function farGo(el, to, by) {
+    if (boxed && !N.mayGo(el.ownerDocument[ID], true, by)) fail('SecurityError', 'This document is in a sandbox that keeps it from sending that frame elsewhere');
+    // Code is for the documents of one's own origin only.
+    if (!farEls.has(el) || /^javascript:/i.test(to) || N.farPart(el[ID], to)) return;
+    addTimer(() => { if (farEls.has(el)) reframe(el, to); }, 0, [], false);
   }
   function farView(el) {
     if (!el._far) {
@@ -717,6 +728,8 @@
     if (got === null) return false;
     const el = wrap(got[1]);
     if (!farEls.has(el)) return true;
+    // It goes to where the page's own documents are, and may be one of them there.
+    if (got[0] === 'home') { reframe(el, got[2]); return true; }
     if (got[0] === 'load') {
       const waiting = el._farLoad;
       def(el, '_farLoad', null);
@@ -743,8 +756,8 @@
     return { origins, parent: views.parent, top: views.top };
   })();
   // Send the page around this one elsewhere, or the outermost: only one of its own origin may, or one the user has just acted on.
-  function farAway(to, top) {
-    if (!N.farUp('go', to, top)) console.error('Refused to send the page around this frame to ' + to + ': the frame is of another origin, and the user has not just acted on it');
+  function farAway(to, top, by) {
+    if (!N.farUp('go', to, top, by)) console.error('Refused to send the page around this frame to ' + to + ': the frame is of another origin, and the user has not just acted on it, or its sandbox does not allow it');
   }
   g.__farMessage = function (text, buffers, origin) {
     if (!farAbove) return;
@@ -762,6 +775,7 @@
     if (!(((attr === 'src' || attr === 'srcdoc') && tag === 'iframe') || (attr === 'data' && tag === 'object') || ((attr === 'src' || attr === 'type') && tag === 'embed' && (el._ran || pdfEmbed(el))))) return;
     if (el._cdoc === undefined && !el._ran) return;
     unloadFrame(el);
+    delete el._goto;
     if (shown(el)) loadFrame(el);
   }
   // `new Audio(address)` makes an element of this document.
@@ -775,7 +789,7 @@
   // markup, then those that wait for the end; then it is told that it is there.
   function runFrameScripts(doc) {
     if (!frameDocs.has(doc[ID])) return;
-    const later = [], going = [];
+    const later = [], going = [], mute = barred(doc, 'scripts');
     const start = doc._waiting || [];
     def(doc, '_waiting', start);
     def(doc, 'readyState', 'loading');
@@ -785,6 +799,7 @@
       if (id === undefined) break;
       const el = wrap(id), src = scriptSrc(el), kind = lower(el.getAttribute('type') || '').trim();
       def(el, '_ran', true);
+      if (mute) continue;
       if (kind === 'importmap') { try { N.importMap(el.textContent, el.baseURI, viewOf(doc)); } catch (e) { report(e); } continue; }
       const mod = kind === 'module';
       if (kind && !mod && !/javascript|ecmascript/.test(kind)) continue;
@@ -1726,7 +1741,7 @@
     form: ['Form', { action: 'u', method: 's', name: 's', target: 's', enctype: 's', acceptCharset: 's:accept-charset', noValidate: 'b' }],
     h1: ['Heading', { align: 's' }], h2: ['Heading', {}], h3: ['Heading', {}], h4: ['Heading', {}], h5: ['Heading', {}], h6: ['Heading', {}],
     head: ['Head', {}], hr: ['HR', { align: 's', size: 's', width: 's', noShade: 'b' }], html: ['Html', { version: 's' }],
-    iframe: ['IFrame', { src: 'u', name: 's', width: 's', height: 's', frameBorder: 's', scrolling: 's' }],
+    iframe: ['IFrame', { src: 'u', srcdoc: 's', allow: 's', allowFullscreen: 'b', referrerPolicy: 's', loading: 's', name: 's', width: 's', height: 's', frameBorder: 's', scrolling: 's' }],
     img: ['Image', { srcset: 's', sizes: 's', loading: 's', decoding: 's', src: 'u', alt: 's', name: 's', width: 'i', height: 'i', useMap: 's', isMap: 'b', border: 's', align: 's', hspace: 'i', vspace: 'i', longDesc: 'u' }],
     input: ['Input', { name: 's', disabled: 'b', readOnly: 'b', required: 'b', multiple: 'b', webkitdirectory: 'b', placeholder: 's', src: 'u', alt: 's', accept: 's', maxLength: 'l', size: 'i', min: 's', max: 's', step: 's', pattern: 's', autofocus: 'b', defaultValue: 's:value', defaultChecked: 'b:checked',
       autocomplete: 's', dirName: 's', minLength: 'l', formAction: 'u', formEnctype: 's', formMethod: 's', formNoValidate: 'b', formTarget: 's' }],
@@ -1867,7 +1882,7 @@
     elements() { if (!this._elements) def(this, '_elements', live(() => within(this, 'input,button,select,textarea,fieldset,object' + customControls), HTMLCollection.prototype, byName)); return this._elements; },
     length() { return this.elements.length; },
   }, {
-    submit() { N.submit(this[ID], null); },
+    submit() { sendForm(this, null); },
     requestSubmit(by) { submitForm(this, by || null); },
     reset() {
       if (!dispatch(this, new Event('reset', { bubbles: true, cancelable: true }))) return;
@@ -3402,30 +3417,38 @@
   // The document held by an <iframe> or <object>, loaded on first use.
   function frameDocument(el) {
     if (el._cdoc === undefined) {
-      const attr = el.localName === 'object' ? 'data' : 'src';
+      const box = N.frameBox(el[ID]), attr = el.localName === 'object' ? 'data' : 'src';
       const inline = el.localName === 'iframe' ? el.getAttribute('srcdoc') : null;
       const src = el._goto !== undefined ? el._goto : inline !== null ? '' : el.getAttribute(attr);
       if (el.localName === 'object' && src === null) { def(el, '_cdoc', null); return null; }
       // What is of another origin stays out of reach.
       const at = src ? N.urlParse(src, el.baseURI) : null;
-      // It is shown, as a page of its own.
-      if (at !== null && /^https?:$/.test(at[1]) && at[9] !== N.urlParse(N.env('url'))[9]) { def(el, '_cdoc', null); farOpen(el, at[0]); return null; }
+      // It is shown, as a page of its own. So is all in a sandbox that takes its origin from it, and what came
+      // from a data: address; in an object that may be a picture.
+      const none = at === null || /^(about|javascript):$/.test(at[1]);
+      if (none ? box & 16 : box & 16 || at[1] === 'data:' || (/^https?:$/.test(at[1]) && (opaque || at[9] !== HOME))) {
+        def(el, '_cdoc', null);
+        if (none) { N.farGive(el[ID], inline); farOpen(el, inline !== null ? 'about:srcdoc' : 'about:blank'); }
+        else if (at[1] !== 'data:' || el.localName === 'iframe' || /^data:(text\/html|application\/(xhtml\+xml|(x-)?pdf))[;,]/i.test(at[0])) farOpen(el, at[0]);
+        return null;
+      }
       const loaded = N.loadDoc(src || '', el[ID]);
       // So is what the page's own origin sends on to another, and the viewer of a PDF from wherever.
-      def(el, '_pdf', loaded[1] === 'pdf');
       if (loaded[1] === 'far' || loaded[1] === 'pdf') { N.dropDoc(loaded[0]); def(el, '_cdoc', null); farOpen(el, at[0]); return null; }
       const doc = wrap(loaded[0]);
       // The document may have come with a policy of its own.
       if (!cspOn && N.csp('on', '', null, 0, 0)) cspOn = true;
       if (inline !== null && el._goto === undefined) N.parseDoc(doc[ID], inline);
       def(doc, '_frame', el);
-      if (loaded[2]) def(doc, '_apart', true);
+      if (!boxed && N.box(doc[ID])) boxed = true;
       // Where it was sent on to is where it is.
       const sent = loaded[3] && at !== null && loaded[3].replace(/#.*$/, '') !== at[0].replace(/#.*$/, '');
       def(doc, '_url', sent ? loaded[3] : at !== null ? at[0] : inline !== null ? 'about:srcdoc' : 'about:blank');
       def(el, '_cdoc', doc);
       frameDocs.set(doc[ID], doc);
       runFrameScripts(doc);
+      // Code for an address runs in the empty document that is there.
+      if (at !== null && at[1] === 'javascript:') frameGo(doc, viewOf(doc), at[0], document);
     }
     return el._cdoc || null;
   }
@@ -3435,11 +3458,8 @@
     // Why a document may not: it is of another origin than the page (as in a sandbox that takes its own
     // from it), or in a sandbox that does not allow it.
     const refused = (kind) => {
-      if (farAbove || doc._apart || (doc !== document && /^data:/i.test(doc._url))) return `A frame of another origin than the page called ${kind}(), which is not allowed`;
-      for (let d = doc; d._frame; d = d._frame.ownerDocument) {
-        const box = d._frame.localName === 'iframe' ? d._frame.getAttribute('sandbox') : null;
-        if (box !== null && !lower(box).split(/\s+/).includes('allow-modals')) return `Ignored call to '${kind}()'. The document is sandboxed, and the 'allow-modals' keyword is not set.`;
-      }
+      if (farAbove) return `A frame of another origin than the page called ${kind}(), which is not allowed`;
+      if (barred(doc, 'modals')) return `Ignored call to '${kind}()'. The document is sandboxed, and the 'allow-modals' keyword is not set.`;
       // The frame it was in is gone.
       return doc !== document && !frameDocs.has(doc[ID]) ? `${kind}() was called in a frame that is gone` : '';
     };
@@ -3463,11 +3483,13 @@
     if (doc._view || !frameDocs.has(doc[ID])) return doc._view || null;
     const view = N.world(), el = doc._frame;
     def(doc, '_view', view);
+    N.viewOf(view, doc[ID]);
     shared.frameView(doc, view);
     for (const [k, d] of platform) if (!Object.prototype.hasOwnProperty.call(view, k)) Object.defineProperty(view, k, d);
     if (cspOn) cspGuard(view, doc[ID]);
     const at = (u) => N.resolve(String(u), doc[ID]);
     const timer = (fn, ms, args, every) => {
+      if (typeof fn !== 'function' && barred(doc, 'scripts')) return 0;
       if (typeof fn !== 'function' && cspOn && !cspAsk('eval', '', null, false, { ownerDocument: doc })) return 0;
       const id = addTimer(typeof fn === 'function' ? () => fn.apply(view, args) : () => N.runIn(view, String(fn), doc._url), ms, [], every);
       timers[timers.length - 1].view = view;
@@ -3487,8 +3509,8 @@
       postMessage(data, origin) {
         const copy = structuredClone(data);
         if (typeof origin === 'object' && origin !== null) origin = origin.targetOrigin;
-        if (origin !== undefined && origin !== '*' && origin !== '/' && N.urlParse(String(origin), null) === null) fail('SyntaxError', 'Invalid target origin');
-        timer(() => dispatch(view, new MessageEvent('message', { data: copy, origin: g.location.origin, source: parent })), 0, [], false);
+        const source = N.who() || g;
+        if (forHome(origin)) timer(() => dispatch(view, new MessageEvent('message', { data: copy, origin: HOME, source })), 0, [], false);
       },
       scrollTo(x, y) { const to = typeof x === 'object' && x !== null ? x.top : y; if (to !== undefined && frameDocs.has(doc[ID])) frameTo(doc, to); },
       scrollBy(x, y) { if (frameDocs.has(doc[ID])) frameTo(doc, N.docScroll(doc[ID]) + (+(typeof x === 'object' && x !== null ? x.top : y) || 0)); },
@@ -3535,11 +3557,16 @@
     Object.defineProperty(view, 'location', { get() { return place; }, set(u) { place.href = u; }, configurable: true });
     return view;
   }
+  // An address and what it is taken against. A mere fragment in what was written into a frame is of that, and not
+  // of the page that it is otherwise taken to be at.
+  const partOf = (to, url, doc) => { to = String(to); return to[0] === '#' && /^about:srcdoc/.test(url) ? [url.replace(/#.*$/, '') + to, null] : [to, doc.baseURI]; };
   // Take a frame somewhere: within its page if only the fragment differs, or to another.
-  function frameGo(doc, view, to) {
-    const parts = N.urlParse(String(to), doc.baseURI);
+  function frameGo(doc, view, to, by) {
+    if (boxed && !N.mayGo(doc[ID], false, by && by[ID])) fail('SecurityError', 'This document is in a sandbox that keeps it from sending that window elsewhere');
+    const parts = N.urlParse(...partOf(to, doc._url, doc));
     if (parts === null) fail('SyntaxError', 'Invalid URL');
     if (parts[1] === 'javascript:') {
+      if (barred(doc, 'scripts')) return;
       // Code in an address is code written in the page: the policy of the frame's document has its say.
       try {
         const code = decodeURIComponent(parts[0].slice(11));
@@ -3550,7 +3577,7 @@
     const old = doc._url, bare = (u) => u.replace(/#.*$/, '');
     if (parts[0].indexOf('#') < 0 || bare(parts[0]) !== bare(old)) {
       const el = doc._frame;
-      addTimer(() => { if (el._cdoc !== doc) return; unloadFrame(el); def(el, '_goto', parts[0]); loadFrame(el); }, 0, [], false);
+      addTimer(() => { if (el._cdoc === doc) reframe(el, parts[0]); }, 0, [], false);
       return;
     }
     def(doc, '_url', parts[0]);
@@ -3559,9 +3586,9 @@
     addTimer(() => { dispatch(view, new PopStateEvent('popstate', { state: null })); dispatch(view, new HashChangeEvent('hashchange', { oldURL: old, newURL: parts[0] })); }, 0, [], false);
   }
   function frameLocation(doc, view) {
-    const place = { assign(u) { frameGo(doc, view, u); }, replace(u) { frameGo(doc, view, u); }, reload() { const el = doc._frame; addTimer(() => { if (el._cdoc === doc) { unloadFrame(el); loadFrame(el); } }, 0, [], false); }, toString() { return doc._url; } };
+    const place = { assign(u) { frameGo(doc, view, u); }, replace(u) { frameGo(doc, view, u); }, reload() { const el = doc._frame; if (boxed && !N.mayGo(doc[ID], false)) fail('SecurityError'); addTimer(() => { if (el._cdoc === doc) { unloadFrame(el); loadFrame(el); } }, 0, [], false); }, toString() { return doc._url; } };
     Object.defineProperty(place, 'href', { get() { return doc._url; }, set(u) { frameGo(doc, view, u); }, enumerable: true });
-    Object.defineProperty(place, 'origin', { get() { return /^about:/.test(doc._url) ? g.location.origin : urlParts(doc._url).origin; }, enumerable: true });
+    Object.defineProperty(place, 'origin', { get() { return urlParts(doc._url).origin; }, enumerable: true });
     for (const k of ['protocol', 'host', 'hostname', 'port', 'pathname', 'search', 'hash']) {
       Object.defineProperty(place, k, {
         get() { const v = urlParts(doc._url)[k]; return v === '#' || v === '?' ? '' : v; },
@@ -3681,9 +3708,17 @@
     get inputEncoding() { return this.characterSet; }
     get contentType() { return this._type || 'text/html'; }
     get referrer() { return ''; }
-    get domain() { return urlParts(this === document || !/^https?:/.test(this.URL) ? N.env('url') : this.URL).hostname; }
-    get cookie() { return this === document || frameDocs.has(this[ID]) ? N.cookies() : ''; }
-    set cookie(v) { if (this === document || frameDocs.has(this[ID])) N.setCookie(String(v)); }
+    get domain() { return opaque ? '' : urlParts(this === document || !/^https?:/.test(this.URL) ? N.env('url') : this.URL).hostname; }
+    // To be taken for another host of one's site is no longer to be had; but what could not have been is an error.
+    set domain(v) {
+      v = lower(String(v));
+      const is = this.domain;
+      if (opaque || (boxed && N.box(frameDocs.has(this[ID]) ? this[ID] : 0)) || v === '' || (v !== is && !(is.endsWith('.' + v) && v.includes('.')))) fail('SecurityError', 'This document may not take that domain');
+    }
+    hasStorageAccess() { return Promise.resolve(!N.stranger()); }
+    requestStorageAccess() { return N.stranger() ? Promise.reject(new DOMException('What a frame of another site keeps stays apart', 'NotAllowedError')) : Promise.resolve(); }
+    get cookie() { if (opaque) notHere('document.cookie'); return this === document || frameDocs.has(this[ID]) ? N.cookies() : ''; }
+    set cookie(v) { if (opaque) notHere('document.cookie'); if (this === document || frameDocs.has(this[ID])) N.setCookie(String(v)); }
     get currentScript() { return currentScript; }
     get activeElement() { const el = activeIn(this); return el ? retarget(el, this) : this.body; }
     getSelection() {
@@ -4082,8 +4117,21 @@
     activate(el);
     return true;
   }
+  // Send a form to where it says. In a frame of the page's own that is where the frame goes, unless it is to be the page.
+  function sendForm(form, by) {
+    const doc = form.ownerDocument;
+    if (barred(doc, 'forms')) { console.error("Blocked form submission: the form's frame is sandboxed, and the 'allow-forms' keyword is not set."); return; }
+    const el = frameDocs.has(doc[ID]) ? doc._frame : null, to = (by && by.getAttribute('formtarget')) || form.getAttribute('target') || '';
+    if (el === null || /^_top$/i.test(to) || (/^_parent$/i.test(to) && !frameDocs.has(el.ownerDocument[ID]))) {
+      if (el === null || !boxed || N.mayGo(0, false, doc[ID])) N.submit(form[ID], by ? by[ID] : null);
+      return;
+    }
+    const at = N.sendForm(form[ID], by ? by[ID] : null);
+    if (at !== null) addTimer(() => { if (el._cdoc === doc) reframe(el, at); }, 0, [], false);
+  }
   function submitForm(form, by) {
     if (!form.isConnected) return;
+    if (barred(form.ownerDocument, 'forms')) { sendForm(form, by); return; }
     // The PDF viewer asked for a password: what it opens takes the place of the page that asked.
     if (form.hasAttribute('data-swish-pdf')) {
       const word = form.querySelector('input'), html = word && N.pdfOpen(+form.getAttribute('data-swish-pdf'), word.value);
@@ -4096,7 +4144,7 @@
     if (!dispatch(form, new SubmitEvent('submit', { bubbles: true, cancelable: true, submitter: by }))) return;
     const how = lower((by && by.getAttribute('formmethod')) || form.getAttribute('method') || '');
     const box = how === 'dialog' ? up(form, 'dialog') : null;
-    if (box) box.close(by ? by.value : undefined); else N.submit(form[ID], by ? by[ID] : null);
+    if (box) box.close(by ? by.value : undefined); else sendForm(form, by);
   }
   // Links go where their target says: a frame, or the document they are in.
   function follow(a) {
@@ -4104,7 +4152,8 @@
     // A link marked download keeps what it points at, if that is the page's own or of its making.
     if (a.hasAttribute('download')) {
       const at = N.urlParse(a.href, null);
-      if (at !== null && (/^(blob|data):$/.test(at[1]) || at[9] === N.urlParse(N.env('url'))[9])) { N.keep(a.href, a.getAttribute('download')); return; }
+      if (at !== null && barred(doc, 'downloads')) { console.error("Download is disallowed: the frame is sandboxed, and the 'allow-downloads' keyword is not set."); return; }
+      if (at !== null && (/^(blob|data):$/.test(at[1]) || (!opaque && at[9] === HOME))) { N.keep(a.href, a.getAttribute('download')); return; }
     }
     let to = a.getAttribute('target');
     if (to === null) { const b = doc.querySelector('base[target]'); to = b ? b.getAttribute('target') : ''; }
@@ -4114,9 +4163,17 @@
     else if (to && to[0] !== '_') into = [...frameDocs.values()].find((d) => d._frame.getAttribute('name') === to) || null;
     // A frame of another origin is sent there by name too; and from inside one, the pages around it are.
     const far = !into && to && to[0] !== '_' ? [...farEls].find((f) => f.getAttribute('name') === to) : undefined;
-    if (far) { farGo(far, a.href); return; }
-    if (farAbove && (/^_top$/i.test(to) || (/^_parent$/i.test(to) && !own))) { farAway(a.href, /^_top$/i.test(to)); return; }
-    if (into) frameGo(into, viewOf(into), a.href); else goTo(a.href);
+    const href = /^about:srcdoc/.test(doc.URL) && /^\s*#/.test(a.getAttribute('href') || '') ? a.getAttribute('href').trim() : a.href;
+    try {
+      if (far) { farGo(far, href, doc[ID]); return; }
+      if (farAbove && (/^_top$/i.test(to) || (/^_parent$/i.test(to) && !own))) { farAway(href, /^_top$/i.test(to), doc[ID]); return; }
+      // What a frame would have in a window that there is not gets a tab, and not the place of the page.
+      if (!into && (own || farAbove) && to && !/^_(self|top|parent)$/i.test(to)) {
+        if (!N.openTab(href, doc[ID])) console.error('Refused to open ' + href + ' in a new tab: the user has not just acted on the frame, or its sandbox does not allow it');
+        return;
+      }
+      if (into) frameGo(into, viewOf(into), href, doc); else goTo(href, false, doc);
+    } catch (e) { report(e, viewOf(doc)); }
   }
   // What a click on an element does once its events have had their say.
   function activate(el) {
@@ -4376,7 +4433,9 @@
   };
   let href = N.env('url');
   const loc = urlParts(href);
-  const location = Object.assign({}, loc, { assign(u) { goTo(String(u)); }, replace(u) { goTo(String(u), true); }, reload() { N.navigate(href); }, toString() { return href; } });
+  // Is the page itself to go somewhere for a frame in it whose sandbox does not allow that?
+  function outward(by) { if (boxed && !N.mayGo(0, false, by && by[ID])) fail('SecurityError', 'This document is in a sandbox that keeps it from sending the page around it elsewhere'); }
+  const location = Object.assign({}, loc, { assign(u) { goTo(String(u)); }, replace(u) { goTo(String(u), true); }, reload() { outward(); N.navigate(href); }, toString() { return href; } });
   Object.defineProperty(location, 'href', { get() { return href; }, set(u) { if (!settling) goTo(String(u)); }, enumerable: true, configurable: true });
   location.ancestorOrigins = Object.assign(farAbove ? farAbove.origins.slice() : [], { item(i) { return i in this ? this[i] : null; }, contains(o) { return this.includes(o); } });
   // ---------------------------------------------------------------- MutationObserver
@@ -4748,7 +4807,7 @@
     }
     static canParse(url, base) { return N.urlParse(String(url), base === undefined ? null : String(base)) !== null; }
     static parse(url, base) { try { return new URL(url, base); } catch (e) { return null; } }
-    static createObjectURL(blob) { if (!(blob instanceof Blob)) throw new TypeError('not a Blob'); const u = 'blob:' + N.urlParse(N.env('url'))[9] + '/' + crypto.randomUUID(); N.blobPut(u, blob.type, blob._bytes.buffer, blob._bytes.byteOffset, blob._bytes.length); return u; }
+    static createObjectURL(blob) { if (!(blob instanceof Blob)) throw new TypeError('not a Blob'); const u = 'blob:' + HOME + '/' + crypto.randomUUID(); N.blobPut(u, blob.type, blob._bytes.buffer, blob._bytes.byteOffset, blob._bytes.length); return u; }
     static revokeObjectURL(u) { N.blobDrop(String(u)); }
     // Rebuild the address with one part replaced and parse it again, so every part stays consistent.
     _apply(field, value, fromParams) {
@@ -4935,7 +4994,7 @@
     constructor(input, init) {
       init = init || {};
       const from = input instanceof Request ? input : null;
-      const parts = N.urlParse(from ? from.url : String(input), N.env('url'));
+      const parts = N.urlParse(from ? from.url : String(input), homeBase());
       if (parts === null) throw new TypeError('Invalid URL: ' + input);
       if (!from && /^[a-z]+:\/\/[^/?#]*@/i.test(parts[0])) throw new TypeError('an address with a name or password in it cannot be asked for');
       def(this, '_url', parts[0]);
@@ -5072,7 +5131,7 @@
     const empty = !r.bytes.length && [204, 205, 304].includes(r.status);
     def(res, '_body', empty ? null : r.bytes); def(res, '_status', r.status); def(res, '_statusText', r.serviced ? r.statusText || '' : STATUS_TEXT[r.status] || ''); def(res, '_headers', new Headers(r.headers)._lock());
     const url = bare(r.serviced && r.from || r.url);
-    def(res, '_url', url); def(res, '_type', r.kind || (N.urlParse(r.url)[9] === N.urlParse(N.env('url'))[9] || /^(data|blob):/.test(r.url) ? 'basic' : 'cors')); def(res, '_redirected', r.redirected || (!r.from && url !== bare(asked)));
+    def(res, '_url', url); def(res, '_type', r.kind || ((!opaque && N.urlParse(r.url)[9] === HOME) || /^(data|blob):/.test(r.url) ? 'basic' : 'cors')); def(res, '_redirected', r.redirected || (!r.from && url !== bare(asked)));
     return res;
   }
   // ---------------------------------------------------------------- storage
@@ -5170,7 +5229,7 @@
     }
     get upload() { return this._upload; }
     open(method, url, async) {
-      const parts = N.urlParse(String(url), N.env('url'));
+      const parts = N.urlParse(String(url), homeBase());
       if (parts === null) fail('SyntaxError', 'Invalid URL');
       def(this, '_method', String(method).toUpperCase()); def(this, '_url', parts[0]); def(this, '_async', async !== false);
       this._req.length = 0; def(this, '_res', null); def(this, '_sent', false); this.status = 0; this.statusText = '';
@@ -5268,7 +5327,7 @@
   class WebSocket extends EventTarget {
     constructor(url, protocols) {
       super();
-      const u = N.urlParse(String(url), N.env('url'));
+      const u = N.urlParse(String(url), homeBase());
       if (u === null) fail('SyntaxError', 'Invalid URL');
       const at = u[0].replace(/^http/, 'ws');
       if (!/^wss?:/.test(at) || at.includes('#')) fail('SyntaxError', 'Not the address of a WebSocket: ' + url);
@@ -5320,7 +5379,7 @@
   class EventSource extends EventTarget {
     constructor(url, init) {
       super();
-      const u = N.urlParse(String(url), N.env('url'));
+      const u = N.urlParse(String(url), homeBase());
       if (u === null) fail('SyntaxError', 'Invalid URL');
       def(this, '_url', u[0]); def(this, '_cred', !!(init && init.withCredentials)); def(this, '_state', 0);
       def(this, '_last', ''); def(this, '_retry', 3000); def(this, '_n', 0); def(this, '_timer', 0); def(this, '_origin', u[9]);
@@ -5867,6 +5926,8 @@
     const to = entryAt + by;
     if (to < 0 || to >= entries.length) N.entry(3, by, '', 0); else walkTo(to);
   };
+  // The page around this one shows another part of it.
+  g.__part = function (to) { goTo(to); };
   let settling = false;
   function setLocation(u) { href = u; settling = true; try { Object.assign(location, urlParts(u)); } finally { settling = false; } }
   // Assigning to a part of the address goes to the changed address.
@@ -5879,11 +5940,13 @@
     }, enumerable: true, configurable: true });
   }
   // Go somewhere: to another part of this document if only the fragment differs, else away.
-  function goTo(to, replace) {
-    const parts = N.urlParse(String(to), document.baseURI || href);
+  function goTo(to, replace, by) {
+    outward(by);
+    const parts = N.urlParse(...partOf(to, href, { baseURI: document.baseURI || href }));
     if (parts === null) { N.navigate(String(to)); return; }
     const u = parts[0], bare = (s) => s.replace(/#.*$/, '');
     if (/^javascript:/i.test(u)) {
+      if (barred(document, 'scripts')) return;
       // Code in an address is code written in the page: its policy has its say.
       try {
         const code = decodeURIComponent(u.slice(11));
@@ -5903,7 +5966,8 @@
     let to = href;
     if (url !== undefined && url !== null) {
       const parts = N.urlParse(String(url), href);
-      if (parts === null || (parts[9] !== location.origin && !(location.protocol === 'file:' && parts[1] === 'file:'))) fail('SecurityError', 'history entries must stay in the same origin');
+      const own = parts !== null && parts[1] === location.protocol && (/^https?:$/.test(parts[1]) ? parts[9] === location.origin : parts[1] === 'file:' || parts[0].replace(/#.*$/, '') === href.replace(/#.*$/, ''));
+      if (!own) fail('SecurityError', 'history entries must stay in the same origin');
       to = parts[0];
     }
     const entry = { state: structuredClone(state === undefined ? null : state), url: to };
@@ -5958,8 +6022,8 @@
     postMessage(data, origin) {
       const copy = structuredClone(data);
       if (typeof origin === 'object' && origin !== null) origin = origin.targetOrigin;
-      if (origin !== undefined && origin !== '*' && origin !== '/' && N.urlParse(String(origin), null) === null) fail('SyntaxError', 'Invalid target origin');
-      addTimer(() => dispatch(g, new MessageEvent('message', { data: copy, origin: location.origin, source: g })), 0, [], false);
+      const source = (frameDocs.size && N.who()) || g;
+      if (forHome(origin)) addTimer(() => dispatch(g, new MessageEvent('message', { data: copy, origin: HOME, source })), 0, [], false);
     },
     requestIdleCallback(fn, opts) { const start = N.now(); return addTimer(() => fn({ didTimeout: false, timeRemaining() { return Math.max(0, 50 - (N.now() - start)); } }), 1, [], false); },
     cancelIdleCallback: clearTimer,
@@ -6598,8 +6662,9 @@
     sendBeacon(url, data) { try { fetch(String(url), { method: 'POST', body: data === undefined ? null : data, keepalive: true }).catch(() => {}); return true; } catch (e) { return false; } },
     vibrate() { return false; },
   });
-  Object.defineProperty(g, 'origin', { get() { return location.origin; }, configurable: true });
-  def(g, 'isSecureContext', /^(https:|file:)$/.test(location.protocol) || /^((.*\.)?localhost|127(\.\d+){3}|\[::1\])$/.test(location.hostname));
+  if (opaque) for (const k of ['localStorage', 'sessionStorage']) Object.defineProperty(g, k, { get() { notHere(k); }, configurable: true, enumerable: true });
+  Object.defineProperty(g, 'origin', { get() { return HOME; }, configurable: true });
+  def(g, 'isSecureContext', /^(https:|file:)$/.test(location.protocol) || (farAbove !== null && /^(about|data|blob):$/.test(location.protocol) && N.env('safe')) || /^((.*\.)?localhost|127(\.\d+){3}|\[::1\])$/.test(location.hostname));
   for (const [k, f] of Object.entries(dialogsOf(document))) def(g, k, f);
   def(g, 'print', () => {});
   def(g, 'open', () => null);
@@ -6631,7 +6696,7 @@
       const copy = structuredClone(data);
       for (const other of channels.get(this.name) || []) {
         if (other === this) continue;
-        addTimer(() => { if (!other._open) return; const ev = new MessageEvent('message', { data: copy, origin: location.origin }); if (typeof other.onmessage === 'function') try { other.onmessage(ev); } catch (e) { report(e); } dispatch(other, ev); }, 0, [], false);
+        addTimer(() => { if (!other._open) return; const ev = new MessageEvent('message', { data: copy, origin: HOME }); if (typeof other.onmessage === 'function') try { other.onmessage(ev); } catch (e) { report(e); } dispatch(other, ev); }, 0, [], false);
       }
     }
     close() { this._open = false; const set = channels.get(this.name); if (set) set.delete(this); }

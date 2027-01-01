@@ -90,13 +90,14 @@ pub(crate) fn dial(url: &Url, secure: bool) -> Result<Box<dyn Wire>, String> {
     })
 }
 
-fn connect(url: &Url, origin: &str, protocols: &str, cross: bool) -> Result<(Box<dyn Wire>, String, Vec<u8>), String> {
+fn connect(url: &Url, asker: &crate::net::Net, protocols: &str) -> Result<(Box<dyn Wire>, String, Vec<u8>), String> {
     let host = url.host_str().ok_or("no host")?;
     let secure = url.scheme() == "wss";
     let mut wire = dial(url, secure)?;
     // Cookies are kept by the addresses of pages.
     let mut page = url.clone();
     let _ = page.set_scheme(if secure { "https" } else { "http" });
+    let (origin, cross, part) = (asker.origin(), asker.crosses(&page), asker.among(&page));
     let key = base64(&random::<16>());
     let target = format!("{}{}", url.path(), url.query().map(|q| format!("?{q}")).unwrap_or_default());
     let place = url.port().map_or(host.to_string(), |p| format!("{host}:{p}"));
@@ -104,7 +105,7 @@ fn connect(url: &Url, origin: &str, protocols: &str, cross: bool) -> Result<(Box
     if !protocols.is_empty() {
         ask += &format!("Sec-WebSocket-Protocol: {protocols}\r\n");
     }
-    let cookies = crate::cookies::header(&page, cross, false);
+    let cookies = if asker.opaque { String::new() } else { crate::cookies::header_in(&page, cross, false, part.as_deref()) };
     if !cookies.is_empty() {
         ask += &format!("Cookie: {cookies}\r\n");
     }
@@ -132,7 +133,7 @@ fn connect(url: &Url, origin: &str, protocols: &str, cross: bool) -> Result<(Box
         match k.trim().to_ascii_lowercase().as_str() {
             "sec-websocket-accept" => accept = v.trim().to_string(),
             "sec-websocket-protocol" => protocol = v.trim().to_string(),
-            "set-cookie" => crate::cookies::set(&page, v.trim(), cross),
+            "set-cookie" if !asker.opaque => crate::cookies::set_in(&page, v.trim(), cross, part.as_deref()),
             _ => {}
         }
     }
@@ -193,8 +194,8 @@ fn frame(buf: &mut Vec<u8>) -> Result<Option<(bool, u8, Vec<u8>)>, u16> {
 }
 
 /// Hold a connection until either side is done with it.
-pub fn run(url: Url, origin: String, protocols: String, cross: bool, orders: Receiver<Say>, tell: impl Fn(Said)) {
-    let (mut wire, protocol, mut buf) = match connect(&url, &origin, &protocols, cross) {
+pub fn run(url: Url, asker: crate::net::Net, protocols: String, orders: Receiver<Say>, tell: impl Fn(Said)) {
+    let (mut wire, protocol, mut buf) = match connect(&url, &asker, &protocols) {
         Ok(c) => c,
         Err(e) => return tell(Said::Closed(1006, e, false)),
     };

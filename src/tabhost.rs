@@ -296,6 +296,10 @@ impl<W: Fn()> Host<W> {
         } else if let Some((u, body)) = page.pending_nav.take() {
             // The window will ask for this address in a moment: keep what a form sends with it.
             self.post = body.map(|b| (u.clone(), b));
+            // The page around this one may find that it is for it to do.
+            if let Some((u, b)) = self.post.as_ref().filter(|_| crate::apart::framed()) {
+                out.push(Note::Up(crate::apart::Up::Sends(u.clone(), b.clone())));
+            }
             out.push(Note::Navigate(u));
         }
         for n in out {
@@ -352,6 +356,9 @@ impl<W: Fn()> Host<W> {
         crate::trail::arriving(resume.as_ref());
         crate::devtools::new_page(&url);
         crate::clip::new_page();
+        if self.page.is_none() && !crate::apart::framed() {
+            crate::sandbox::first(&url);
+        }
         let posted = self.post.as_ref().is_some_and(|(u, _)| *u == url);
         let mut page = match start_page {
             Some(html) => Page::from_html(&url, html, &mut self.net, &mut self.fonts, vw, vh),
@@ -376,7 +383,9 @@ impl<W: Fn()> Host<W> {
                 match got {
                     Ok(page) => page,
                     Err(kept) => {
-                        self.tell(Note::Notice(format!("{} is kept in Downloads (Ctrl+J)", kept.name)));
+                        if !kept.name.is_empty() {
+                            self.tell(Note::Notice(format!("{} is kept in Downloads (Ctrl+J)", kept.name)));
+                        }
                         self.tell(Note::Stayed { id });
                         return;
                     }
@@ -424,6 +433,8 @@ impl<W: Fn()> Host<W> {
                 Pass::Notice(text) => Note::Notice(text),
                 Pass::Choose(ask, to) => Note::Choose(ask, to),
                 Pass::Dropped(files) => Note::Dropped(files),
+                Pass::Microphone(url) => Note::AskMicrophone(url),
+                Pass::Clip(from) => Note::AskClip(from),
                 Pass::Spot(el, spot) => match self.page.as_ref().and_then(|p| p.far_spot(el, spot)) {
                     Some(spot) => Note::Spot(spot),
                     None => continue,
@@ -520,7 +531,7 @@ fn run(cmds: Receiver<Cmd>, notes: Sender<Note>, wake: impl Fn() + 'static, own:
             for _ in batch[..i].iter().filter(|c| matches!(c, Cmd::Far(crate::apart::Down::Post { .. }))) {
                 host.tell(Note::Up(crate::apart::Up::Heard));
             }
-            let keep: Vec<Cmd> = batch.drain(..i).filter(|c| matches!(c, Cmd::View { .. } | Cmd::Visible(_) | Cmd::Again | Cmd::Resume(_) | Cmd::Dev(_) | Cmd::Far(crate::apart::Down::Framed(..) | crate::apart::Down::Holds(..)))).collect();
+            let keep: Vec<Cmd> = batch.drain(..i).filter(|c| matches!(c, Cmd::View { .. } | Cmd::Visible(_) | Cmd::Again | Cmd::Resume(_) | Cmd::Dev(_) | Cmd::Far(crate::apart::Down::Framed(..) | crate::apart::Down::Holds(..) | crate::apart::Down::Sends(..) | crate::apart::Down::Acted))).collect();
             batch.splice(0..0, keep);
         }
         let mut hover = None;
@@ -554,21 +565,26 @@ fn run(cmds: Receiver<Cmd>, notes: Sender<Note>, wake: impl Fn() + 'static, own:
                 }
                 Cmd::Wake | Cmd::Quit => {}
                 Cmd::Microphone(url, yes) => {
+                    crate::apart::answer(|| Cmd::Microphone(url.clone(), yes));
                     if host.page.as_ref().is_some_and(|p| p.url == url || p.url.origin() == url.origin()) {
                         crate::js::audiopage::answered(yes);
                     }
                 }
                 Cmd::Kept(yes) => host.say(serde_json::json!({ "k": "app-answer", "yes": yes })),
-                Cmd::Far(crate::apart::Down::Framed(above, away)) => {
+                Cmd::Far(crate::apart::Down::Framed(f)) => {
                     // What it asks for is asked for in a page of the outermost one's site.
-                    host.net.top = above.last().cloned();
-                    crate::apart::set_above(above, away);
+                    host.net.top = crate::sandbox::outermost(&f.above);
+                    crate::apart::place(*f);
                 }
+                Cmd::Far(crate::apart::Down::Sends(url, what)) => host.post = Some((url, what)),
+                Cmd::Far(crate::apart::Down::Acted) => crate::apart::tell_acted(),
+                Cmd::Far(crate::apart::Down::Part(url)) => drop(host.act(|p, net, fonts| p.to_part(net, fonts, &url))),
                 Cmd::Far(crate::apart::Down::Holds(url, r)) => drop(host.net.warm.insert(url.to_string(), *r)),
                 Cmd::Far(crate::apart::Down::Post { data, origin, target }) => {
                     // Only the origin it was meant for gets to see it.
                     host.act(|p, net, fonts| {
-                        if target == "*" || target == crate::js::origin_text(&p.url) {
+                        let mine = crate::sandbox::origin(&p.url);
+                        if target == "*" || (target == mine && mine != "null") {
                             p.hear(net, fonts, &data, &origin);
                         }
                     });
@@ -716,6 +732,7 @@ fn run(cmds: Receiver<Cmd>, notes: Sender<Note>, wake: impl Fn() + 'static, own:
                     host.act(|p, _, _| p.copy_picture());
                 }
                 Cmd::MayRead { from, yes } => {
+                    crate::apart::answer(|| Cmd::MayRead { from: from.clone(), yes });
                     // The page may have gone elsewhere since it asked.
                     if host.page.as_ref().is_some_and(|p| crate::js::origin_text(&p.url) == from) {
                         crate::clip::allow(yes);

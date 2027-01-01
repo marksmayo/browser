@@ -4,6 +4,7 @@ use std::io::Read;
 use std::time::Duration;
 use url::Url;
 
+#[derive(Clone)]
 pub struct Resource {
     pub bytes: Vec<u8>,
     pub content_type: String,
@@ -15,7 +16,7 @@ pub struct Resource {
 }
 
 impl Resource {
-    fn local(bytes: Vec<u8>, content_type: String, url: &Url) -> Resource {
+    pub(crate) fn local(bytes: Vec<u8>, content_type: String, url: &Url) -> Resource {
         Resource { bytes, content_type, url: url.clone(), status: 200, headers: Vec::new() }
     }
 }
@@ -90,6 +91,8 @@ pub struct Net {
     pub page: Option<Url>,
     /// The outermost page, if the requests are made for a page in a frame of another origin.
     pub top: Option<Url>,
+    /// The page is of an origin like no other (see `sandbox`): nobody is told whose it is, and it has no cookies.
+    pub opaque: bool,
     /// How much of the page's address the servers asked are told.
     pub refer: Referrer,
     /// Ask servers again even for what the cache holds: the user reloaded.
@@ -490,6 +493,37 @@ fn decompress(bytes: Vec<u8>, encoding: &str) -> Result<Vec<u8>, String> {
 static ALLOWED: std::sync::Mutex<Vec<(String, i64)>> = std::sync::Mutex::new(Vec::new());
 
 impl Net {
+    /// One that asks in the name of the same page.
+    pub fn like(&self) -> Net {
+        Net { page: self.page.clone(), top: self.top.clone(), opaque: self.opaque, refer: self.refer, client: self.client, ..Net::default() }
+    }
+
+    /// The origin of the page the requests are made for.
+    pub fn origin(&self) -> String {
+        self.page.as_ref().filter(|_| !self.opaque).map_or("null".to_string(), |p| p.origin().ascii_serialization())
+    }
+
+    /// Is an address of that page's own origin?
+    pub fn owns(&self, url: &Url) -> bool {
+        !self.opaque && self.page.as_ref().is_some_and(|p| p.origin() == url.origin())
+    }
+
+    /// Is a request one that another site's page makes? In a frame of another site's page, each is.
+    pub fn crosses(&self, url: &Url) -> bool {
+        self.opaque
+            || self.page.as_ref().or(self.sender.as_ref()).is_some_and(|p| matches!(p.scheme(), "http" | "https") && !crate::cookies::same_site(p, url))
+            || self.top.as_ref().is_some_and(|t| !crate::cookies::same_site(t, url))
+    }
+
+    /// The site among whose pages a request is made by another or to another: its cookies are kept for
+    /// there alone. None for what a site asks of itself, and for the pages a user goes to.
+    pub fn among(&self, url: &Url) -> Option<String> {
+        let web = |u: &&Url| u.scheme().starts_with("http");
+        let top = self.top.as_ref().or(self.page.as_ref().filter(web))?;
+        let strange = |u: &Url| !crate::cookies::same_site(u, top);
+        (strange(url) || self.page.as_ref().filter(web).is_some_and(strange)).then(|| crate::cookies::site(top))
+    }
+
     /// Carry out an HTTP request, following redirects.
     fn exchange(&mut self, url: &Url, method: &str, ask: &Ask) -> Result<Resource, String> {
         let (mut url, mut method, mut body) = (url.clone(), method.to_string(), ask.body);
@@ -499,7 +533,7 @@ impl Net {
         let mut client = None;
         for _ in 0..20 {
             // What a secure page brings in comes securely too, and some sites insist on it.
-            if url.scheme() == "http" && !matches!(url.host_str(), Some("localhost" | "127.0.0.1" | "[::1]")) && (self.page.as_ref().or(self.top.as_ref()).is_some_and(|p| p.scheme() == "https") || crate::cookies::https_only(&url)) {
+            if url.scheme() == "http" && !matches!(url.host_str(), Some("localhost" | "127.0.0.1" | "[::1]")) && (self.page.as_ref().or(self.top.as_ref()).is_some_and(|p| p.scheme().starts_with("https")) || crate::cookies::https_only(&url)) {
                 let _ = url.set_scheme("https");
             }
             if !ask.document && crate::trackers::refused(self.page.as_ref(), &url) {
@@ -556,12 +590,10 @@ impl Net {
 
     /// One request and its response, from the cache if that will do.
     fn once_unseen(&mut self, url: &Url, method: &str, body: Option<&[u8]>, ask: &Ask, watch: &mut Option<crate::devtools::Watch>) -> Result<Resource, String> {
-        let bare = ask.bare || ask.home.is_some_and(|h| h.origin() != url.origin());
-        let cross = self.page.as_ref().or(self.sender.as_ref()).is_some_and(|p| matches!(p.scheme(), "http" | "https") && !crate::cookies::same_site(p, url));
-        // In a frame of another site's page, every request is one that another site's page makes.
-        let cross = cross || self.top.as_ref().is_some_and(|t| !crate::cookies::same_site(t, url));
+        let bare = ask.bare || (self.opaque && !ask.document) || ask.home.is_some_and(|h| h.origin() != url.origin());
+        let (cross, part) = (self.crosses(url), self.among(url));
         let cacheable = method == "GET" && body.is_none() && !ask.headers.iter().any(|h| !harmless(h) || h.0.eq_ignore_ascii_case("range"));
-        let key = format!("{} {} {}", self.page.as_ref().map(crate::cookies::site).unwrap_or_default(), if bare { "-" } else { "" }.to_string() + ask.origin.unwrap_or(""), url);
+        let key = format!("{}{} {} {}", self.top.as_ref().map(|t| crate::cookies::site(t) + " / ").unwrap_or_default(), self.page.as_ref().map(crate::cookies::site).unwrap_or_default(), if bare { "-" } else { "" }.to_string() + ask.origin.unwrap_or(""), url);
         let mut known = if cacheable { crate::cache::get(&key) } else { None };
         if let Some(e) = known.take_if(|e| !self.again && e.fresh()) {
             watch.iter_mut().for_each(|w| w.cached = true);
@@ -593,7 +625,7 @@ impl Net {
             req = req.set("Referer", &from);
         }
         if !bare {
-            let cookies = crate::cookies::header(url, cross, ask.document && method == "GET" && self.top.is_none());
+            let cookies = crate::cookies::header_in(url, cross, ask.document && method == "GET" && self.top.is_none(), part.as_deref());
             if !cookies.is_empty() {
                 req = req.set("Cookie", &cookies);
             }
@@ -622,7 +654,7 @@ impl Net {
             if n == "set-cookie" {
                 watch.iter_mut().for_each(|w| resp.all(&n).iter().for_each(|v| w.hears(&n, v)));
                 if !bare {
-                    resp.all(&n).iter().for_each(|v| crate::cookies::set(url, v, cross));
+                    resp.all(&n).iter().for_each(|v| crate::cookies::set_in(url, v, cross, part.as_deref()));
                 }
             } else if !headers.iter().any(|h| h.0 == n) {
                 headers.push((n.clone(), resp.all(&n).join(", ")));
@@ -670,8 +702,7 @@ impl Net {
             });
         }
         let headers: Vec<(String, String)> = headers.iter().filter(|h| !forbidden(&h.0)).cloned().collect();
-        let origin = page.origin().ascii_serialization();
-        let own = page.origin() == url.origin();
+        let (origin, own) = (self.origin(), self.owns(url));
         let bare = credentials == Credentials::Omit || (credentials == Credentials::SameOrigin && !own);
         let mut ask = Ask { headers: &headers, body, bare, home: (credentials == Credentials::SameOrigin).then_some(&page), origin: (!own || !matches!(method, "GET" | "HEAD")).then_some(&origin), ..Ask::get() };
         if own {
@@ -860,7 +891,7 @@ impl Net {
                 Ok(Resource::local(bytes, if mime.is_empty() { "text/plain".into() } else { mime.to_ascii_lowercase() }, url))
             }
             "blob" => {
-                let known = crate::workers::blob(url.as_str()).filter(|_| method == "GET" && self.page.as_ref().is_none_or(|p| crate::workers::own_blob(url, p)));
+                let known = crate::workers::blob(url.as_str()).filter(|_| method == "GET" && self.page.as_ref().is_none_or(|p| crate::workers::own_blob(url, if self.opaque { "null".into() } else { crate::js::origin_text(p) })));
                 let (kind, bytes) = known.ok_or("no such blob")?;
                 Ok(Resource::local(bytes.to_vec(), kind, url))
             }

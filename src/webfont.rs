@@ -397,9 +397,9 @@ pub fn start(fonts: &mut Fonts, net: &mut Net, i: usize) {
                     (None, Some(url)) if matches!(url.scheme(), "http" | "https") => {
                         fonts.await_web(i);
                         if fonts.coming.out.insert(u.clone()) {
-                            let (tx, page, again, refer, client) = (fonts.coming.tx.clone(), net.page.clone(), net.again, net.refer, crate::service::here());
+                            let (tx, again, asker) = (fonts.coming.tx.clone(), net.again, Net { client: crate::service::here(), ..net.like() });
                             std::thread::spawn(move || {
-                                let mut net = Net { page, again, refer, client, ..Net::default() };
+                                let mut net = Net { again, ..asker };
                                 let _ = tx.send((u, fetch(&mut net, &url)));
                             });
                         }
@@ -541,12 +541,12 @@ pub fn settle(fonts: &mut Fonts, net: &mut Net, mut wanted: Vec<usize>) {
         if !web.is_empty() {
             let queue = std::sync::Mutex::new(web.into_iter());
             let done = std::sync::Mutex::new(Vec::new());
-            let (page, again, client) = (net.page.clone(), net.again, crate::service::here());
+            let (again, asker) = (net.again, Net { client: crate::service::here(), refer: Default::default(), ..net.like() });
             std::thread::scope(|scope| {
                 for _ in 0..6 {
                     scope.spawn(|| {
                         // Text should not wait long for a font: after this the next family is used.
-                        let mut net = Net { page: page.clone(), again, client, patience: Some(std::time::Duration::from_secs(4)), ..Net::default() };
+                        let mut net = Net { again, patience: Some(std::time::Duration::from_secs(4)), ..asker.like() };
                         loop {
                             let Some(u) = queue.lock().unwrap().next() else { break };
                             let data = fetch(&mut net, &u);

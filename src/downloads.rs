@@ -256,6 +256,13 @@ pub fn fetch(net: &mut crate::net::Net, url: &Url, name: &str) -> Result<Kept, S
     save(&called, &r.bytes, &r.url)
 }
 
+impl Kept {
+    /// Stands for a file that was not kept, as its frame may keep none.
+    pub fn not() -> Kept {
+        Kept { name: String::new(), path: PathBuf::new(), from: String::new(), at: 0, size: 0 }
+    }
+}
+
 /// Fetch something to keep, and say what to call it: by the name given, or the one its server gives it.
 /// A server's word that it has no such thing is not kept, unless whatever it says is wanted (`any`).
 pub fn get(net: &mut crate::net::Net, url: &Url, name: &str, any: bool) -> Result<(String, Resource), String> {

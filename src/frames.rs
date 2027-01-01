@@ -13,6 +13,8 @@ use url::Url;
 pub mod hands;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod boxed_tests;
 
 /// What a frame shows.
 pub struct Shown {

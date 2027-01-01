@@ -573,20 +573,16 @@ impl Page {
             Action::Link(a) => {
                 let Some(u) = self.link_of(a) else { return };
                 if let Some(name) = self.dom.element(a).and_then(|e| e.attr("download")).filter(|_| crate::downloads::allowed(&self.url, &u)) {
+                    if crate::sandbox::of(Dom::ROOT).has(crate::sandbox::Flags::DOWNLOADS) {
+                        return;
+                    }
                     self.pending_keep.push((u, name.to_string()));
                     return;
                 }
                 let bare = |u: &Url| u.as_str().split('#').next().unwrap_or("").to_string();
                 if u.fragment().is_some() && bare(&u) == bare(&self.url) {
-                    // Another part of this document.
-                    self.url = u;
-                    self.url_changed = true;
-                    self.dom.ui.target = self.target();
-                    self.stale();
-                    self.sync(net, fonts);
-                    self.uncover_fragment(net, fonts);
-                    self.pending_scroll = Some(self.fragment_scroll(self.view.2));
-                } else {
+                    self.show_part(net, fonts, u);
+                } else if !self.far_link(a, &u) {
                     self.pending_nav = Some((u, None));
                 }
             }
@@ -626,8 +622,22 @@ impl Page {
         self.value_changed(&changed);
     }
 
+    /// Another part of this document.
+    pub(crate) fn show_part(&mut self, net: &mut Net, fonts: &mut Fonts, url: Url) {
+        self.url = url;
+        self.url_changed = true;
+        self.dom.ui.target = self.target();
+        self.stale();
+        self.sync(net, fonts);
+        self.uncover_fragment(net, fonts);
+        self.pending_scroll = Some(self.fragment_scroll(self.view.2));
+    }
+
     /// Send a form without the help of scripts.
     fn submit(&mut self, net: &mut Net, fonts: &mut Fonts, form: NodeId, by: Option<NodeId>) {
+        if crate::sandbox::of(Dom::ROOT).has(crate::sandbox::Flags::FORMS) {
+            return;
+        }
         let has = |n: Option<NodeId>, a: &str| n.and_then(|n| self.dom.element(n)).is_some_and(|e| e.attr(a).is_some());
         if !has(Some(form), "novalidate") && !has(by, "formnovalidate") {
             let bad = forms::controls(&self.dom, form).into_iter().find(|&c| forms::validity(&self.dom, c).unwrap_or(0) != 0);

@@ -27,6 +27,9 @@ mod xmljs;
 pub mod audiopage;
 #[path = "audio/worklet.rs"]
 mod audioworklet;
+#[path = "frames/bonds.rs"]
+mod bonds;
+pub(crate) use bonds::permits;
 
 thread_local! {
     /// An engine that is ready for the next page.
@@ -972,12 +975,14 @@ fn byte_string(bytes: &[u8], ctx: &mut Vm) -> Value {
 }
 
 /// The origin an address keeps its localStorage under, or None for those that keep nothing (data:, about:).
+/// A page in a frame of another site's page keeps its own apart from what it keeps elsewhere.
 fn storage_origin(url: &Url) -> Option<String> {
-    match url.scheme() {
-        "http" | "https" => Some(url.origin().ascii_serialization()),
-        "file" => Some("file://".to_string()),
-        _ => None,
-    }
+    let origin = match url.scheme() {
+        "http" | "https" => url.origin().ascii_serialization(),
+        "file" => "file://".to_string(),
+        _ => return None,
+    };
+    crate::sandbox::place(url, origin)
 }
 
 /// Where an origin's localStorage is kept on the disk, if it is.
@@ -1259,20 +1264,19 @@ fn frames_apart(v: &mut Vec<(&'static str, NativeFn)>) {
         });
         Ok(UNDEFINED)
     }));
-    // __farOpen(frame, address, may it send the page elsewhere: "", "acted", "free" or "never") -> whether a page was started for the frame
+    // __farOpen(frame, address) -> whether a page was started for the frame
     v.push(("__farOpen", |ctx, _, a| {
         let Some(el) = id_arg(a, 0) else { return Ok(Value::from(false)) };
         let to = str_arg(a, 1, ctx)?;
-        let away = match str_arg(a, 2, ctx)?.as_str() {
-            "acted" => crate::apart::Away::Acted,
-            "free" => crate::apart::Away::Free,
-            "never" => crate::apart::Away::Never,
-            _ => crate::apart::Away::Usual,
-        };
         Ok(Value::from(host(|h| {
             // What was fetched for it already may have come from anywhere a frame of the page's own may.
             let held = crate::apart::holds(el);
-            let Some(url) = Url::parse(&to).ok().filter(|u| held || matches!(u.scheme(), "http" | "https")) else { return false };
+            let fits = |u: &Url| match u.scheme() {
+                "http" | "https" | "data" => true,
+                "blob" => crate::workers::own_blob(u, crate::sandbox::origin(&h.base)),
+                _ => false,
+            };
+            let Some(url) = Url::parse(&to).ok().filter(|u| held || fits(u)) else { return false };
             // The page's policy says what its frames may show.
             if !held && !crate::csp::within(h.dom.top(el), || crate::csp::frame(&url)) {
                 return false;
@@ -1281,17 +1285,10 @@ fn frames_apart(v: &mut Vec<(&'static str, NativeFn)>) {
             if crate::trackers::refused(Some(&h.base), &url) {
                 return false;
             }
-            // The documents that hold the frame, the nearest first: those of the page itself.
-            let (mut above, mut doc) = (Vec::new(), h.dom.top(el));
-            loop {
-                above.push(h.dom.addresses.get(&doc).cloned().unwrap_or_else(|| h.base.clone()));
-                match h.dom.frames.get(&doc) {
-                    Some(&f) if above.len() < 64 => doc = h.dom.top(f),
-                    _ => break,
-                }
-            }
-            let room = h.room_of(el);
-            crate::apart::open(el, url, above, room, away)
+            let refer = h.net().refer;
+            let framed = crate::apart::Framed::new(&h.dom, &h.base, el, &url, refer, true);
+            let (room, sends) = (h.room_of(el), bonds::posted(&url));
+            crate::apart::open(el, url, framed, room, sends)
         })))
     }));
     v.push(("__farClose", |_, _, a| {
@@ -1301,25 +1298,16 @@ fn frames_apart(v: &mut Vec<(&'static str, NativeFn)>) {
         }
         Ok(UNDEFINED)
     }));
-    // __farGo(frame, address) -> whether the page in the frame was sent there
-    v.push(("__farGo", |ctx, _, a| {
-        let Some(el) = id_arg(a, 0) else { return Ok(Value::from(false)) };
-        let to = str_arg(a, 1, ctx)?;
-        Ok(Value::from(host(|h| {
-            let Some(url) = Url::parse(&to).ok().filter(|u| matches!(u.scheme(), "http" | "https")) else { return false };
-            crate::csp::within(h.dom.top(el), || crate::csp::frame(&url)) && !crate::trackers::refused(Some(&h.base), &url) && crate::apart::go(el, url)
-        })))
-    }));
     // __farPost(frame, target origin, text, ...buffers): a message for the page in the frame
     v.push(("__farPost", |ctx, _, a| {
         let Some(el) = id_arg(a, 0) else { return Ok(UNDEFINED) };
         let (target, data) = (str_arg(a, 1, ctx)?, message(a, 2, ctx)?);
         // Where it comes from is for the browser to say, not for the script.
-        let origin = host(|h| origin_text(&h.base));
+        let origin = host(|h| crate::sandbox::origin(&h.base));
         crate::apart::post(el, data, origin, target);
         Ok(UNDEFINED)
     }));
-    // __farNews() -> ["load", frame] or ["message", frame, text, buffers, origin, for the outermost, handed on], or null
+    // __farNews() -> ["load", frame] or ["home", frame, address] or ["message", frame, text, buffers, origin, for the outermost, handed on], or null
     v.push(("__farNews", |ctx, _, _| {
         host(|h| {
             if let Some(url) = crate::apart::gather(&h.dom, &h.base) {
@@ -1329,6 +1317,11 @@ fn frames_apart(v: &mut Vec<(&'static str, NativeFn)>) {
         Ok(match crate::apart::next_news() {
             None => NULL,
             Some(crate::apart::News::Load(el)) => array([s("load", ctx), Value::from(el as f64)], ctx),
+            Some(crate::apart::News::Home(el, url, what)) => {
+                let to = s(url.as_str(), ctx);
+                bonds::post(url, what);
+                array([s("home", ctx), Value::from(el as f64), to], ctx)
+            }
             Some(crate::apart::News::Message { el, data: (text, buffers), origin, top, relayed }) => {
                 let items: Vec<Value> = buffers.into_iter().map(|b| buffer(b, ctx)).collect();
                 let buffers = array(items, ctx);
@@ -1342,11 +1335,12 @@ fn frames_apart(v: &mut Vec<(&'static str, NativeFn)>) {
         let (kind, what, top) = (str_arg(a, 0, ctx)?, str_arg(a, 1, ctx)?, ctx.truthy(a.get(2)));
         if kind == "post" {
             let data = message(a, 3, ctx)?;
-            let origin = host(|h| origin_text(&h.base));
+            let origin = host(|h| crate::sandbox::origin(&h.base));
             crate::apart::say_up(data, origin, what, top);
             return Ok(Value::from(true));
         }
-        Ok(Value::from(host(|h| Url::parse(&what).is_ok_and(|url| crate::apart::go_up(url, top, &h.base)))))
+        let may = bonds::may_leave(ctx, top, id_arg(a, 3));
+        Ok(Value::from(may && host(|h| Url::parse(&what).is_ok_and(|url| crate::apart::go_up(url, top, &h.base)))))
     }));
 }
 
@@ -1457,13 +1451,8 @@ fn services(v: &mut Vec<(&'static str, NativeFn)>) {
 fn databases(v: &mut Vec<(&'static str, NativeFn)>) {
     use crate::idb::{self, Op};
     fn origin() -> Option<String> {
-        let of = |u: &Url| match u.scheme() {
-            "http" | "https" => Some(origin_text(u)),
-            "file" => Some("file://".to_string()),
-            _ => None,
-        };
         // A worker's script may have come from a blob, of the page that made the worker.
-        host(|h| if h.base.scheme() == "blob" { h.net().page.as_ref().and_then(of) } else { of(&h.base) })
+        host(|h| if h.base.scheme() == "blob" { h.net().page.as_ref().and_then(storage_origin) } else { storage_origin(&h.base) })
     }
     fn id(a: Args, i: usize, ctx: &mut Vm) -> Res<u64> {
         Ok(or_zero(a, i, ctx)? as u64)
@@ -1973,6 +1962,11 @@ fn natives() -> Vec<(&'static str, NativeFn)> {
         let key = str_arg(a, 0, ctx)?;
         Ok(host(|h| match key.as_str() {
             "url" => s(h.base.as_str(), ctx),
+            "origin" => s(&crate::sandbox::origin(&h.base), ctx),
+            "opaque" => Value::from(crate::sandbox::opaque()),
+            "box" => Value::from(crate::sandbox::of(Dom::ROOT).0 as f64),
+            // Did all that is around it come safely? That is asked for what no server sent.
+            "safe" => Value::from(crate::apart::above().is_none_or(|l| l.iter().all(|u| crate::service::secure(u) || u.scheme() == "data"))),
             "scale" => Value::from(css::device_scale() as f64),
             // The developer tools' end in the page, if somebody is looking.
             "dev" => s(crate::devtools::script(), ctx),
@@ -2150,7 +2144,7 @@ fn natives() -> Vec<(&'static str, NativeFn)> {
     v.push(("__submit", |_, _, a| {
         if let Some(f) = id_arg(a, 0) {
             let by = id_arg(a, 1);
-            host(|h| h.nav = crate::forms::submission(&h.dom, f, by, &h.base).or(h.nav.take()));
+            host(|h| h.nav = crate::forms::submission(&h.dom, f, by, &h.base_of(f)).or(h.nav.take()));
         }
         Ok(UNDEFINED)
     }));
@@ -2273,12 +2267,12 @@ fn natives() -> Vec<(&'static str, NativeFn)> {
         let png = if a.get(2).is_nullish() { None } else { Some(bytes_arg(a, 2, ctx)?) };
         Ok(crate::clip::Clip { text: text(0, ctx)?, html: text(1, ctx)?, png })
     }
-    v.push(("__clipMay", |_, _, _| Ok(Value::from(crate::clip::just_acted()))));
+    v.push(("__clipMay", |ctx, _, _| Ok(Value::from(permits(ctx, "clipboard-write") && crate::clip::just_acted()))));
     // __clipPut(text, html, png) writes that, or without any of them what the page offered
     v.push(("__clipPut", |ctx, _, a| {
         let c = if a.n == 0 { crate::clip::offered().unwrap_or_default() } else { clip_arg(a, ctx)? };
         let fits = c.png.as_ref().is_none_or(|p| p.starts_with(b"\x89PNG") && crate::page::decode_image(p).is_some());
-        let may = crate::clip::just_acted() && fits && !c.is_empty();
+        let may = permits(ctx, "clipboard-write") && crate::clip::just_acted() && fits && !c.is_empty();
         if may {
             crate::clip::write(c);
         }
@@ -2290,9 +2284,9 @@ fn natives() -> Vec<(&'static str, NativeFn)> {
         Ok(UNDEFINED)
     }));
     v.push(("__clipPasted", |ctx, _, _| Ok(clip(crate::clip::pasted(), ctx))));
-    v.push(("__clipAsk", |_, _, _| Ok(Value::from(crate::clip::ask()))));
-    v.push(("__clipMayRead", |_, _, _| Ok(Value::from(crate::clip::may_read()))));
-    v.push(("__clipRead", |ctx, _, _| Ok(clip(crate::clip::may_read().then(crate::clip::read), ctx))));
+    v.push(("__clipAsk", |ctx, _, _| Ok(Value::from(permits(ctx, "clipboard-read") && crate::clip::ask()))));
+    v.push(("__clipMayRead", |ctx, _, _| Ok(Value::from(permits(ctx, "clipboard-read") && crate::clip::may_read()))));
+    v.push(("__clipRead", |ctx, _, _| Ok(clip((permits(ctx, "clipboard-read") && crate::clip::may_read()).then(crate::clip::read), ctx))));
     // __find(document, text, match case, backwards, go round, whole words) -> whether it was found, and selected
     v.push(("__find", |ctx, _, a| {
         let Some(doc) = id_arg(a, 0) else { return Ok(Value::from(false)) };
@@ -2586,7 +2580,11 @@ fn natives() -> Vec<(&'static str, NativeFn)> {
             let mut kind = "";
             let url = if rel.trim().is_empty() { None } else { frame.map_or_else(|| h.base.clone(), |f| h.base_of(f)).join(rel.trim()).ok().filter(|u| u.scheme() != "about") };
             // The documents of other origins are not for this page to see.
-            let url = url.filter(|u| !matches!(u.scheme(), "http" | "https") || u.origin() == h.base.origin());
+            let url = url.filter(|u| match u.scheme() {
+                "http" | "https" => crate::sandbox::own(&h.base, u),
+                "blob" => crate::workers::own_blob(u, crate::sandbox::origin(&h.base)),
+                _ => true,
+            });
             // Nor those the page's policy keeps out of its frames.
             let url = url.filter(|u| frame.is_none_or(|f| crate::csp::within(h.dom.top(f), || crate::csp::frame(u))));
             // A document that no server sent (one written into the frame, or carried whole in a data:
@@ -2597,22 +2595,27 @@ fn natives() -> Vec<(&'static str, NativeFn)> {
             let mut apart = frame.is_some_and(|f| crate::service::apart(&h.dom, f));
             let got = url.and_then(|u| {
                 let was = std::mem::replace(&mut h.net().bypass, apart);
+                // A form in the frame may have sent something along.
+                h.net().post = bonds::posted(&u);
                 let got = h.net().fetch_frame(&u).ok();
+                h.net().post = None;
                 h.net().bypass = was;
                 got
             });
-            apart |= frame.is_some() && got.as_ref().is_some_and(|r| crate::csp::holds_apart(&r.headers));
+            let boxed = got.as_ref().filter(|_| frame.is_some()).map_or(Default::default(), |r| crate::csp::sandbox(&r.headers));
+            apart |= boxed.has(crate::sandbox::Flags::ORIGIN);
             let client = got.as_ref().and_then(|r| crate::service::aside(r, ":client")).map(str::to_string);
             // What the page's own origin answers with may be a document of another, where it sends
             // the asker on: that is no more for this page to see, and is shown as a page of its own.
-            let far = got.as_ref().is_some_and(|r| matches!(r.url.scheme(), "http" | "https") && r.url.origin() != h.base.origin());
+            let far = got.as_ref().is_some_and(|r| matches!(r.url.scheme(), "http" | "https") && !crate::sandbox::own(&h.base, &r.url));
             let got = got.filter(|_| !far);
             // A document may refuse to be shown in a frame, or in the frames of others.
             let mut got = got.filter(|r| frame.is_none() || crate::csp::may_be_framed(&r.headers, &r.url, &h.base));
             // A PDF in a frame is shown by the viewer built in, a page of the browser's own making. The
             // page around it is not to read what is filled in there, nor to work its buttons: whatever
             // the PDF's origin, its viewer is a page apart.
-            let pdf = frame.filter(|_| got.as_ref().is_some_and(crate::pdf::view::shows));
+            // So is what asks to be held apart from its origin.
+            let pdf = frame.filter(|_| apart || got.as_ref().is_some_and(crate::pdf::view::shows));
             if let Some((f, r)) = pdf.and_then(|f| Some((f, got.take()?))) {
                 crate::style::visit(Some(&h.base), &r.url);
                 crate::apart::hold(f, r);
@@ -2620,6 +2623,7 @@ fn natives() -> Vec<(&'static str, NativeFn)> {
             if far || pdf.is_some() {
                 kind = if far { "far" } else { "pdf" };
             }
+            let headers = got.as_ref().map(|r| r.headers.clone()).unwrap_or_default();
             if let Some(r) = got {
                 if frame.is_some() && !matches!(r.url.scheme(), "data" | "blob" | "about") {
                     crate::csp::frame_doc(doc, &r.url, &r.headers);
@@ -2655,6 +2659,9 @@ fn natives() -> Vec<(&'static str, NativeFn)> {
                 }
             }
             if let Some(f) = frame {
+                let (flags, allow) = (crate::apart::denied(&h.dom, f).and(boxed), h.dom.element(f).filter(|e| e.tag == "iframe").and_then(|e| e.attr("allow")).unwrap_or(""));
+                crate::sandbox::frame_doc(doc, flags);
+                crate::policy::frame_doc(doc, h.dom.top(f), allow, &headers);
                 let at = h.dom.addresses.get(&doc).cloned().filter(|_| sent);
                 match apart {
                     true => crate::service::apart_doc(doc),
@@ -2776,7 +2783,7 @@ fn natives() -> Vec<(&'static str, NativeFn)> {
         let page = host(|h| h.net().page.clone().or_else(|| Some(h.base.clone())));
         let _by = or_zero(a, 3, ctx).map(|d| crate::csp::hold(d as usize))?;
         Ok(match Url::parse(&at) {
-            Ok(url) if crate::workers::allowed(&url, page.as_ref()) && crate::csp::allows(crate::csp::Kind::Worker, &url) => Value::from(crate::loads::worker(crate::workers::Order { url, module, name, page, holder: crate::service::holder() })),
+            Ok(url) if crate::workers::allowed(&url, page.as_ref()) && crate::csp::allows(crate::csp::Kind::Worker, &url) => Value::from(crate::loads::worker(crate::workers::Order { url, module, name, page, holder: crate::service::holder(), standing: crate::sandbox::standing() })),
             _ => Value::from(0),
         })
     }));
@@ -2824,6 +2831,7 @@ fn natives() -> Vec<(&'static str, NativeFn)> {
     databases(&mut v);
     xmljs::natives(&mut v);
     audiopage::natives(&mut v);
+    bonds::natives(&mut v);
     services(&mut v);
     frames_apart(&mut v);
     // __jobs(): do what promises have to do now
@@ -2912,7 +2920,7 @@ fn natives() -> Vec<(&'static str, NativeFn)> {
     }));
     v.push(("__blobGet", |ctx, _, a| {
         let url = str_arg(a, 0, ctx)?;
-        let own = |u: &Url| host(|h| crate::workers::own_blob(u, &h.net().page.clone().unwrap_or_else(|| h.base.clone())));
+        let own = |u: &Url| host(|h| crate::workers::own_blob(u, crate::sandbox::origin(&h.net().page.clone().unwrap_or_else(|| h.base.clone()))));
         let Some((kind, bytes)) = Url::parse(&url).ok().filter(own).and_then(|_| crate::workers::blob(&url)) else { return Ok(NULL) };
         let b = buffer(bytes.to_vec(), ctx);
         Ok(array([s(&kind, ctx), b], ctx))
@@ -2965,10 +2973,17 @@ fn natives() -> Vec<(&'static str, NativeFn)> {
         let p = ctx.parse(include_str!("webrtc.js").encode_utf16().collect(), "webrtc.js", how)?;
         ctx.run_script(p)
     }));
-    v.push(("__cookies", |ctx, _, _| Ok(s(&host(|h| crate::cookies::for_script(&h.base)), ctx))));
+    fn among(url: &Url) -> Option<String> {
+        crate::sandbox::stranger(url, crate::sandbox::standing().top.as_ref())
+    }
+    v.push(("__cookies", |ctx, _, _| Ok(s(&host(|h| if crate::sandbox::opaque() { String::new() } else { crate::cookies::for_script_in(&h.base, among(&h.base).as_deref()) }), ctx))));
+    // __stranger() -> is this a frame of another site than the page's, which keeps its things apart?
+    v.push(("__stranger", |_, _, _| Ok(Value::from(crate::sandbox::opaque() || host(|h| among(&h.base)).is_some()))));
     v.push(("__setCookie", |ctx, _, a| {
         let text = str_arg(a, 0, ctx)?;
-        host(|h| crate::cookies::set_by_script(&h.base, &text));
+        if !crate::sandbox::opaque() {
+            host(|h| crate::cookies::set_by_script_in(&h.base, &text, among(&h.base).as_deref()));
+        }
         Ok(UNDEFINED)
     }));
     // __csp(kind, what, nonce, by script) -> whether the page's policy allows it
@@ -3631,6 +3646,7 @@ impl Js {
     pub fn next() -> Js {
         let mut js = READY.with(|r| r.borrow_mut().take()).unwrap_or_else(Js::new);
         js.start = Instant::now();
+        bonds::new_page();
         js
     }
 
@@ -3844,6 +3860,7 @@ impl Js {
             crate::apart::acted();
             crate::audio::acted();
             crate::clip::acted();
+            crate::apart::tell_acted();
         }
         if (kind, node) == ("scroll", None) {
             host(|h| h.window = y);
@@ -3865,6 +3882,12 @@ impl Js {
     }
 
     /// Go so many places back or on among those the document made.
+    /// To another part of the page.
+    pub fn to_part(&mut self, url: &Url) {
+        let to = self.s(url.as_str());
+        self.call("__part", &[to]);
+    }
+
     pub fn hop(&mut self, by: i32) {
         self.call("__hop", &[Value::from(by as f64)]);
     }
