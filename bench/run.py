@@ -608,6 +608,8 @@ def report(res):
 
 
 def main():
+    # Swish is never run on the profile of whoever runs this.
+    os.environ.setdefault("SWISH_PROFILE", tempfile.mkdtemp(prefix="swish-profile-"))
     ap = argparse.ArgumentParser()
     ap.add_argument("--ours", default=str(HERE.parent / "target" / "release" / ("swish.exe" if os.name == "nt" else "swish")))
     ap.add_argument("--pages", default=str(HERE / "pages"))
