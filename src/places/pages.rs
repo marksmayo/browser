@@ -833,7 +833,7 @@ mod tests {
         p.click(".f:nth-of-type(1)");
         p.type_in("q", "two first");
         assert_eq!(p.text(".p a"), "First");
-        p.click(".p .tag:nth-of-type(3)");
+        p.click(".p .tag:nth-of-type(4)");
         assert_eq!((p.ask("$('q').value"), p.text(".p a")), ("two".to_string(), "First|Two".to_string()));
         p.click("[data-do=where]");
         assert_eq!((p.text(".f.on"), p.text(".p.hand a")), ("Other bookmarks3".to_string(), "First".to_string()));

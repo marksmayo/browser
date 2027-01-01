@@ -599,8 +599,7 @@ fn bookmarks_are_dragged_into_lists_and_out_of_them() {
     // A link of the page: the bubble opens to name the new bookmark, and the link is not followed.
     over_link(&mut app, &second);
     let from = app.cursor;
-    let end = place_of(&mut app, Hit::Place(At::Strip));
-    drag(&mut app, from, end);
+    drag(&mut app, from, (600.0, 122.0));
     button(&mut app, ElementState::Released, MouseButton::Left);
     assert!(!app.pressing, "the page has heard that the button came up");
     assert_eq!((app.places.items.len(), app.places.items[2].url.as_deref()), (3, Some(second.as_str())));
