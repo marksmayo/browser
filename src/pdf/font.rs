@@ -302,6 +302,8 @@ pub struct Font {
     maps: [Option<usize>; 4],
     outlines: RefCell<HashMap<u32, Option<Rc<Vec<Seg>>>>>,
     reverse: OnceCell<HashMap<u32, u32>>,
+    /// The code of each character, for writing with a simple font, and its width.
+    codes: OnceCell<HashMap<char, (u8, f32)>>,
 }
 
 fn table(name: &str) -> Option<&'static [&'static str; 256]> {
@@ -356,6 +358,7 @@ impl Font {
             maps: [None; 4],
             outlines: RefCell::new(HashMap::default()),
             reverse: OnceCell::new(),
+            codes: OnceCell::new(),
         };
         if let Some(s) = file.at(dict, "ToUnicode").stream() {
             let (mut none, mut uni) = (CMap::default(), ToUnicode::default());
@@ -697,7 +700,7 @@ impl Font {
         if let Some(known) = self.outlines.borrow().get(&ch.code) {
             return known.clone();
         }
-        let made = self.make(ch, fonts).filter(|s| !s.is_empty()).map(Rc::new);
+        let made = self.make(ch, Some(fonts)).filter(|s| !s.is_empty()).map(Rc::new);
         let mut all = self.outlines.borrow_mut();
         if all.len() < 20_000 {
             all.insert(ch.code, made.clone());
@@ -705,7 +708,7 @@ impl Font {
         made
     }
 
-    fn make(&self, ch: &Char, fonts: &mut Fonts) -> Option<Vec<Seg>> {
+    fn make(&self, ch: &Char, fonts: Option<&mut Fonts>) -> Option<Vec<Seg>> {
         let mut segs = Vec::new();
         let m = match &self.program {
             Program::TrueType(s) => {
@@ -721,7 +724,7 @@ impl Font {
                 t.outline(name, &mut segs);
                 t.matrix
             }
-            Program::None => return self.stand_in(ch, fonts),
+            Program::None => return self.stand_in(ch, fonts?),
         };
         let to = |p: P| (m[0] * p.0 + m[2] * p.1 + m[4], m[1] * p.0 + m[3] * p.1 + m[5]);
         for s in &mut segs {
@@ -734,6 +737,31 @@ impl Font {
             };
         }
         Some(segs)
+    }
+
+    /// The code that shows a character in a simple font, and how wide it is to an em; none if the
+    /// font has no such character, or the part of it that is in the file has not.
+    pub fn code(&self, c: char) -> Option<(u8, f32)> {
+        if self.composite || self.type3.is_some() {
+            return None;
+        }
+        let codes = self.codes.get_or_init(|| {
+            let mut out = HashMap::default();
+            for code in 0..=255u8 {
+                let ch = Char { code: code as u32, cid: code as u32, width: self.widths[code as usize], space: code == 32 };
+                let mut said = String::new();
+                self.unicode(&ch, &mut said);
+                let mut all = said.chars();
+                let (Some(c), None) = (all.next(), all.next()) else { continue };
+                let there = c == ' ' || matches!(self.program, Program::None) || self.make(&ch, None).is_some_and(|s| !s.is_empty());
+                if there && ch.width > 0.0 {
+                    out.entry(c).or_insert((code, ch.width));
+                }
+            }
+            out
+        });
+        // A space that does not break is as wide as one that does.
+        codes.get(&c).or_else(|| codes.get(&' ').filter(|_| c == '\u{A0}')).copied()
     }
 
     /// A glyph of one of the system's fonts for a font the file does not bring, made no wider

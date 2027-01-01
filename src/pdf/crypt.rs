@@ -259,6 +259,8 @@ pub struct Crypt {
     pub strings: Method,
     /// Is the document's metadata stream enciphered with the rest?
     pub metadata: bool,
+    /// What whoever opened it may do with it (7.6.3.2): every bit for its owner.
+    pub allowed: i64,
 }
 
 /// What the handler says of the file: its dictionary, as far as it is needed.
@@ -370,17 +372,17 @@ impl Said {
 
     /// Revisions 5 and 6 (ISO 32000-2, algorithm 2.A): the file's key lies enciphered in the
     /// dictionary, once under each password.
-    fn modern(&self, password: &[u8]) -> Option<Vec<u8>> {
+    fn modern(&self, password: &[u8], owner: bool) -> Option<Vec<u8>> {
         let pw = &password[..password.len().min(127)];
         if self.u.len() < 48 || self.o.len() < 48 {
             return None;
         }
         let none = [0u8; 16];
-        if hash(self.r, pw, &self.u[32..40], &[]) == self.u[..32] && self.ue.len() >= 32 {
+        if !owner && hash(self.r, pw, &self.u[32..40], &[]) == self.u[..32] && self.ue.len() >= 32 {
             let k = hash(self.r, pw, &self.u[40..48], &[]);
             return Some(Aes::new(&k)?.cbc_decrypt(&none, &self.ue[..32]));
         }
-        if hash(self.r, pw, &self.o[32..40], &self.u[..48]) == self.o[..32] && self.oe.len() >= 32 {
+        if owner && hash(self.r, pw, &self.o[32..40], &self.u[..48]) == self.o[..32] && self.oe.len() >= 32 {
             let k = hash(self.r, pw, &self.o[40..48], &self.u[..48]);
             return Some(Aes::new(&k)?.cbc_decrypt(&none, &self.oe[..32]));
         }
@@ -433,8 +435,14 @@ impl Crypt {
             }
         }
         let said = Said { r, bits, o: bytes("O"), u: bytes("U"), oe: bytes("OE"), ue: bytes("UE"), p: at(enc, "P").int().unwrap_or(0), metadata };
-        let key = if v == 5 { said.modern(password) } else { said.user(password, id).or_else(|| said.owner(password, id)) };
-        Ok(key.map(|key| Crypt { key, whole: v == 5, streams, strings, metadata }))
+        let owner = || if v == 5 { said.modern(password, true) } else { said.owner(password, id) };
+        let user = || if v == 5 { said.modern(password, false) } else { said.user(password, id) };
+        // No password at all opens it for anybody, whoever's it is.
+        let (key, allowed) = match if password.is_empty() { None } else { owner() } {
+            Some(key) => (Some(key), -1),
+            None => (user().or_else(owner), said.p),
+        };
+        Ok(key.map(|key| Crypt { key, whole: v == 5, streams, strings, metadata, allowed }))
     }
 
     /// Decipher the bytes of a stream or string of the object numbered so (algorithm 1).
@@ -442,7 +450,34 @@ impl Crypt {
         if method == Method::None {
             return data.to_vec();
         }
-        let key = if self.whole {
+        let key = self.key_of(method, num, generation);
+        match method {
+            Method::Aes => aes_data(&key, data),
+            _ => rc4(&key, data),
+        }
+    }
+
+    /// The other way round: encipher what is written into the object numbered so.
+    pub fn seal(&self, method: Method, data: &[u8], num: u32, generation: u16) -> Vec<u8> {
+        let key = self.key_of(method, num, generation);
+        match method {
+            Method::None => data.to_vec(),
+            Method::Rc4 => rc4(&key, data),
+            Method::Aes => {
+                let mut out = vec![0u8; 16];
+                let _ = ring::rand::SecureRandom::fill(&ring::rand::SystemRandom::new(), &mut out);
+                let pad = 16 - data.len() % 16;
+                let padded = [data, &vec![pad as u8; pad]].concat();
+                let sealed = Aes::new(&key).map(|aes| aes.cbc_encrypt(&out, &padded)).unwrap_or_default();
+                out.extend(sealed);
+                out
+            }
+        }
+    }
+
+    /// The key for one object (algorithm 1).
+    fn key_of(&self, method: Method, num: u32, generation: u16) -> Vec<u8> {
+        if self.whole {
             self.key.clone()
         } else {
             let mut k = self.key.clone();
@@ -454,10 +489,6 @@ impl Crypt {
             let mut d = md5(&k).to_vec();
             d.truncate((self.key.len() + 5).min(16));
             d
-        };
-        match method {
-            Method::Aes => aes_data(&key, data),
-            _ => rc4(&key, data),
         }
     }
 }
@@ -519,7 +550,7 @@ pub mod tests {
             o.extend_from_slice(&oks);
             let oe = Aes::new(&hash(r, b"owner", &oks, &u)).unwrap().cbc_encrypt(&[0; 16], &key);
             let dict = format!("<< /Filter /Standard /V 5 /R {r} /Length 256 /P -4 /O <{}> /U <{}> /OE <{}> /UE <{}> /CF << /StdCF << /CFM /AESV3 /Length 32 >> >> /StmF /StdCF /StrF /StdCF >>", h(&o), h(&u), h(&oe), h(&ue));
-            return (dict, Crypt { key: key.to_vec(), whole: true, streams: Method::Aes, strings: Method::Aes, metadata: true });
+            return (dict, Crypt { key: key.to_vec(), whole: true, streams: Method::Aes, strings: Method::Aes, metadata: true, allowed: -4 });
         }
         let bits = if r == 2 { 40 } else { 128 };
         let mut said = Said { r, bits, o: vec![0x33; 32], u: Vec::new(), oe: Vec::new(), ue: Vec::new(), p: -4, metadata: true };
@@ -559,29 +590,7 @@ pub mod tests {
             (_, true) => (4, "/CF << /StdCF << /CFM /AESV2 /Length 16 >> >> /StmF /StdCF /StrF /StdCF".to_string(), Method::Aes),
         };
         let dict = format!("<< /Filter /Standard /V {v} /R {r} /Length {bits} /P -4 /O <{}> /U <{}> {cf} >>", h(&said.o), h(&u));
-        (dict, Crypt { key, whole: false, streams: m, strings: m, metadata: true })
-    }
-
-    impl Crypt {
-        /// The other way, for making files to try: encipher as a writer would.
-        pub fn seal(&self, data: &[u8], num: u32, generation: u16) -> Vec<u8> {
-            if self.streams != Method::Aes {
-                return self.bytes(self.streams, data, num, generation);
-            }
-            let key = if self.whole {
-                self.key.clone()
-            } else {
-                let mut k = self.key.clone();
-                k.extend_from_slice(&num.to_le_bytes()[..3]);
-                k.extend_from_slice(&generation.to_le_bytes());
-                k.extend_from_slice(b"sAlT");
-                md5(&k)[..(self.key.len() + 5).min(16)].to_vec()
-            };
-            let pad = 16 - data.len() % 16;
-            let padded = [data, &vec![pad as u8; pad][..]].concat();
-            let iv = [0x11u8; 16];
-            [iv.to_vec(), Aes::new(&key).unwrap().cbc_encrypt(&iv, &padded)].concat()
-        }
+        (dict, Crypt { key, whole: false, streams: m, strings: m, metadata: true, allowed: -4 })
     }
 
     #[test]
@@ -593,7 +602,7 @@ pub mod tests {
             let enc = crate::pdf::object::Lexer::new(dict.as_bytes(), 0, true).object().unwrap();
             let get = |o: &Obj| o.clone();
             let opened = Crypt::open(enc.dict().unwrap(), &get, id, b"").unwrap().unwrap_or_else(|| panic!("revision {r} did not open"));
-            let sealed = sealer.seal(b"what the file says", 7, 0);
+            let sealed = sealer.seal(sealer.streams, b"what the file says", 7, 0);
             assert_eq!(opened.bytes(opened.streams, &sealed, 7, 0), b"what the file says", "revision {r}");
             // The owner's password opens it as well; another does not.
             assert!(Crypt::open(enc.dict().unwrap(), &get, id, b"owner").unwrap().is_some(), "revision {r} by its owner");
