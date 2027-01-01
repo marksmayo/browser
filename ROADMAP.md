@@ -127,8 +127,8 @@ Done:
 | 3.3 | Wrapper objects and removed nodes are never freed: collection for both | L |
 | 3.5 | Shared workers; in service workers, answers that stream, `WindowClient.navigate`, `openWindow` and `focus`, the static router; the page's policy held against where a worker's answer came from | M |
 | 3.6 | Live collections kept per collection, and undone only where a change reaches | S |
-| 3.7 | Brio: the interpreter made faster (zoo score 3,200 and more). *Under way* | L |
-| 3.8 | Brio: the baseline JIT compiler (`brio/src/jit/`) on by default: it is off unless `BRIO_JIT=on`. Needs 4.22, all tests run on Linux and on a real Mac, objects made without a call of Rust, and the cause of the small programs that it slows | L |
+| 3.7 | Brio: the interpreter made faster. The aim, a zoo score of 3,200, is reached; most of what is left is in reading properties and in calls, which Richards and DeltaBlue, the slowest two, consist of | M |
+| 3.8 | Brio: the baseline JIT compiler (`brio/src/jit/`) on by default: it is off unless `BRIO_JIT=on`. Needs 4.22, all tests run on Linux and on a real Mac, objects made without a call of Rust, and a look at small programs: most that end within milliseconds are 1 to 9% slower with it, though an empty one is not, so the time that compiling takes is the likely cause | L |
 | 3.9 | Brio: an optimising compiler, with what the baseline learns about types | XL |
 | 3.10 | Brio: test262 in CI (`brio/tests/test262.rs` runs it), and the 14% of it that fail, most of them `Temporal` | L |
 | 3.11 | Brio: proper tail calls, decorators, `using`, async iterator helpers | M |

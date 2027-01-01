@@ -1031,7 +1031,8 @@ impl Vm {
         if freeze && o.class == Class::Array {
             o.flags |= FIXED;
         }
-        if o.has(LAZY_PROTO) {
+        // One that was stored by way of a site leaves the flag as it is.
+        if o.has(LAZY_PROTO) && o.shape.find(a::PROTOTYPE).is_some_and(|x| o.slot(x.0).is_empty()) {
             self.lazy_proto(o);
         }
         let mut s = self.own_shape(o);

@@ -301,6 +301,7 @@ impl Vm {
     #[inline(never)]
     pub fn collect(&mut self) {
         let h = &mut self.core.heap;
+        h.settle();
         self.core.atoms.list.iter().for_each(|&v| h.mark(v));
         self.kept.iter().for_each(|&v| h.mark(v));
         self.uncaught.iter().for_each(|&(p, v)| {
@@ -675,7 +676,7 @@ impl Vm {
             }
         }
         let np = code.nparams as usize;
-        let args = if body.keeps_args { Some(Args { at: unsafe { regs.add(1) }, n }.all().into()) } else { None };
+        let args = if body.keeps_args { unsafe { Self::keep_args(regs.add(1), n) } } else { None };
         for i in n..np {
             unsafe { *regs.add(1 + i) = UNDEFINED };
         }
@@ -741,6 +742,16 @@ impl Vm {
         }
     }
 
+    /// The arguments of a call as they are now, for a function that uses `arguments` or has a rest
+    /// parameter.
+    ///
+    /// # Safety
+    /// `n` arguments lie at `at`.
+    #[inline(never)]
+    unsafe fn keep_args(at: *const Value, n: usize) -> Option<Box<[Value]>> {
+        Some(unsafe { std::slice::from_raw_parts(at, n) }.into())
+    }
+
     /// Start `new f(..)` for a function that needs nothing special, and that made objects
     /// before, so that the shape they start with is known: `this` is a new object of that shape.
     /// Gives the code of the function, or nothing if `push_frame` has to see to it.
@@ -754,7 +765,7 @@ impl Vm {
             let body = code.body.get()?;
             let regs = at.add(1);
             let depth = self.frames.len();
-            if !body.quick || func.flags & DERIVED != 0 || !c.fields.is_undef() || depth >= DEPTH || regs.wrapping_add(body.nregs as usize + n) > self.limit {
+            if func.flags & DERIVED != 0 || !c.fields.is_undef() || depth >= DEPTH || regs.wrapping_add(body.nregs as usize + n) > self.limit {
                 return None;
             }
             // Its `prototype` is still the object that those it made inherit from?
@@ -765,10 +776,13 @@ impl Vm {
             }
             let this = self.core.heap.obj(Class::Object, shape, Data::None);
             *regs = Value::obj(this);
+            // Constructors that hand their `arguments` on are what older class libraries make. No
+            // constructor is an async function, so nothing else of what `quick` tells matters.
+            let args = if body.keeps_args { Self::keep_args(regs.add(1), n) } else { None };
             for i in n..code.nparams as usize {
                 *regs.add(1 + i) = UNDEFINED;
             }
-            let frame = Frame { func, code, body, ip: body.ops.as_ptr(), regs, env: c.env, new_target: Value::obj(func), realm: c.realm, ret, flags: NEW, args: None, coro: None, native: self.jit.stub };
+            let frame = Frame { func, code, body, ip: body.ops.as_ptr(), regs, env: c.env, new_target: Value::obj(func), realm: c.realm, ret, flags: NEW, args, coro: None, native: self.jit.stub };
             self.frames.as_mut_ptr().add(depth).write(frame);
             self.frames.set_len(depth + 1);
             self.realm = c.realm;

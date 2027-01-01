@@ -3,8 +3,11 @@
 //! that could be one, so Rust code need not say what it holds.
 
 use crate::value::*;
-use std::cell::RefCell;
 use crate::atoms::QuickSet;
+use std::cell::{Cell, RefCell};
+use std::marker::PhantomData;
+use std::ptr::null_mut;
+use std::rc::Rc;
 
 const BLOCK: usize = 1 << 16;
 
@@ -12,11 +15,64 @@ const BLOCK: usize = 1 << 16;
 pub const LIVE: u8 = 1;
 const BLACK: u8 = 2;
 
+/// How many bytes are made between two collections at least.
+const YOUNG: usize = 24 << 20;
+
+/// Empty blocks, for whichever kind of cell needs one next. Memory that the system gives has to be
+/// made anew each time, which takes longer than all else about a new cell.
+struct Spare {
+    blocks: RefCell<Vec<*mut u8>>,
+    /// More than these go back to the system.
+    most: Cell<usize>,
+}
+
+impl Spare {
+    fn layout() -> std::alloc::Layout {
+        std::alloc::Layout::from_size_align(BLOCK, BLOCK).unwrap()
+    }
+    fn take(&self) -> *mut u8 {
+        if let Some(b) = self.blocks.borrow_mut().pop() {
+            return b;
+        }
+        // SAFETY: the size is not zero.
+        let b = unsafe { std::alloc::alloc(Self::layout()) };
+        assert!(!b.is_null(), "out of memory");
+        b
+    }
+    /// # Safety
+    /// The block came from `take`, and nobody looks at what was in it any more.
+    unsafe fn give(&self, b: *mut u8) {
+        let mut l = self.blocks.borrow_mut();
+        if l.len() < self.most.get() {
+            l.push(b);
+        } else {
+            unsafe { std::alloc::dealloc(b, Self::layout()) };
+        }
+    }
+}
+
+impl Drop for Spare {
+    fn drop(&mut self) {
+        for &b in self.blocks.get_mut().iter() {
+            // SAFETY: only `take` makes blocks, and those here are nobody else's.
+            unsafe { std::alloc::dealloc(b, Self::layout()) };
+        }
+    }
+}
+
 pub struct Arena<T> {
     blocks: Vec<*mut u8>,
-    free: Vec<*mut T>,
+    /// Free cells one after the other, of which the next is taken, and where they end. What lies in
+    /// them says nothing until `settle`.
+    next: *mut u8,
+    end: *mut u8,
+    /// More such stretches, from one address up to another. Their marks are clear.
+    free: Vec<(*mut u8, *mut u8)>,
     known: QuickSet<usize>,
-    pub live: usize,
+    spare: Rc<Spare>,
+    /// How many cells the last collection left.
+    live: usize,
+    kind: PhantomData<T>,
 }
 
 /// Where the first cell of a block is.
@@ -26,38 +82,50 @@ impl<T> Arena<T> {
     const SIZE: usize = size_of::<T>().next_multiple_of(16);
     const FIT: usize = (BLOCK - START) / Self::SIZE;
 
-    fn new() -> Self {
-        Arena { blocks: Vec::new(), free: Vec::new(), known: QuickSet::default(), live: 0 }
+    fn new(spare: &Rc<Spare>) -> Self {
+        Arena { blocks: Vec::new(), next: null_mut(), end: null_mut(), free: Vec::new(), known: QuickSet::default(), spare: spare.clone(), live: 0, kind: PhantomData }
     }
-    fn layout() -> std::alloc::Layout {
-        std::alloc::Layout::from_size_align(BLOCK, BLOCK).unwrap()
-    }
-    #[cold]
-    fn grow(&mut self) {
-        let b = unsafe { std::alloc::alloc(Self::layout()) };
-        assert!(!b.is_null(), "out of memory");
-        self.blocks.push(b);
-        self.known.insert(b as usize);
-        self.free.reserve(Self::FIT);
-        for i in (0..Self::FIT).rev() {
-            let p = unsafe { b.add(START + i * Self::SIZE) };
-            // Not in use. That byte is all that is ever read of a cell before something is
-            // written to it, so the rest of the block need not be cleared.
-            unsafe { *p = 0 };
-            self.free.push(p as *mut T);
-        }
+    /// Find a stretch of free cells.
+    #[inline(never)]
+    fn more(&mut self) {
+        (self.next, self.end) = match self.free.pop() {
+            Some(s) => s,
+            None => {
+                let b = self.spare.take();
+                self.blocks.push(b);
+                self.known.insert(b as usize);
+                // SAFETY: `FIT` cells after `START` fit into a block.
+                unsafe { (b.add(START), b.add(START + Self::FIT * Self::SIZE)) }
+            }
+        };
     }
     #[inline]
     pub fn alloc(&mut self, v: T) -> Gc<T> {
-        if self.free.is_empty() {
-            self.grow();
+        if self.next == self.end {
+            self.more();
         }
-        let p = unsafe { self.free.pop().unwrap_unchecked() };
-        self.live += 1;
-        unsafe { p.write(v) };
+        let p = self.next as *mut T;
+        // SAFETY: `next` is a free cell, as it is not `end`, and `more` never gives an empty stretch.
+        // Stretches are a whole number of cells, so the cell after it is another or `end`. Cells
+        // have room for a `T`, at addresses that are multiples of 16.
+        unsafe {
+            self.next = self.next.add(Self::SIZE);
+            p.write(v);
+        }
         Gc(p)
     }
-    /// The cell in use that an address is in, if there is one.
+    /// Clear the marks of the cells that `next` would go on with: from here on the mark of every cell
+    /// in a block tells whether it is in use. The cells are found again by `sweep`.
+    fn settle(&mut self) {
+        while self.next != self.end {
+            // SAFETY: as in `alloc`. The mark is the first byte of every kind of cell.
+            unsafe {
+                *self.next = 0;
+                self.next = self.next.add(Self::SIZE);
+            }
+        }
+    }
+    /// The cell in use that an address is in, if there is one. Only after `settle`.
     fn at(&self, addr: usize) -> Option<Gc<T>> {
         let b = addr & !(BLOCK - 1);
         if !self.known.contains(&b) || addr < b + START {
@@ -71,20 +139,25 @@ impl<T> Arena<T> {
         // The mark is the first byte of every kind of cell.
         (unsafe { *(p as *const u8) } & LIVE != 0).then_some(Gc(p))
     }
+    /// Free the cells that are not marked. Only after `settle`.
     fn sweep(&mut self) {
         self.free.clear();
         self.live = 0;
-        let mut keep = Vec::new();
-        // Empty blocks to have ready for what comes next.
-        let mut spare = 128.max(self.blocks.len() / 4);
-        for &b in &self.blocks {
-            let before = self.free.len();
-            for i in (0..Self::FIT).rev() {
-                let p = unsafe { b.add(START + i * Self::SIZE) };
+        let mut blocks = std::mem::take(&mut self.blocks);
+        blocks.retain(|&b| {
+            let start = unsafe { b.add(START) };
+            // Where the stretch of free cells began that this is in.
+            let mut from: *mut u8 = null_mut();
+            for i in 0..Self::FIT {
+                let p = unsafe { start.add(i * Self::SIZE) };
                 let m = unsafe { *p };
                 if m & BLACK != 0 {
                     unsafe { *p = LIVE };
                     self.live += 1;
+                    if !from.is_null() {
+                        self.free.push((from, p));
+                        from = null_mut();
+                    }
                     continue;
                 }
                 if m & LIVE != 0 {
@@ -93,25 +166,28 @@ impl<T> Arena<T> {
                         *p = 0;
                     }
                 }
-                self.free.push(p as *mut T);
+                if from.is_null() {
+                    from = p;
+                }
             }
-            let empty = self.free.len() - before == Self::FIT;
-            if empty && spare == 0 {
-                // Nothing left in it: back to the system.
-                self.free.truncate(before);
+            if from == start {
                 self.known.remove(&(b as usize));
-                unsafe { std::alloc::dealloc(b, Self::layout()) };
-            } else {
-                spare -= empty as usize;
-                keep.push(b);
+                // SAFETY: every cell in it is free, and it is in no list of this arena now.
+                unsafe { self.spare.give(b) };
+                return false;
             }
-        }
-        self.blocks = keep;
+            if !from.is_null() {
+                self.free.push((from, unsafe { start.add(Self::FIT * Self::SIZE) }));
+            }
+            true
+        });
+        self.blocks = blocks;
     }
 }
 
 impl<T> Drop for Arena<T> {
     fn drop(&mut self) {
+        self.settle();
         for &b in &self.blocks {
             for i in 0..Self::FIT {
                 let p = unsafe { b.add(START + i * Self::SIZE) };
@@ -119,7 +195,7 @@ impl<T> Drop for Arena<T> {
                     unsafe { std::ptr::drop_in_place(p as *mut T) };
                 }
             }
-            unsafe { std::alloc::dealloc(b, Self::layout()) };
+            unsafe { std::alloc::dealloc(b, Spare::layout()) };
         }
     }
 }
@@ -187,6 +263,7 @@ pub struct Heap {
     /// Bytes taken since the last collection, roughly, and how many make the next one due.
     pub since: usize,
     pub limit: usize,
+    spare: Rc<Spare>,
     /// What was found to be pointed to and is yet to be looked at.
     todo: Vec<Value>,
     /// Weak maps, sets and references, to be cleared of the dead.
@@ -195,16 +272,18 @@ pub struct Heap {
 
 impl Heap {
     pub fn new() -> Heap {
+        let spare = Rc::new(Spare { blocks: RefCell::default(), most: Cell::new(0) });
         Heap {
-            objs: Arena::new(),
-            strs: Arena::new(),
-            envs: Arena::new(),
-            shapes: Arena::new(),
-            syms: Arena::new(),
-            bigs: Arena::new(),
-            realms: Arena::new(),
+            objs: Arena::new(&spare),
+            strs: Arena::new(&spare),
+            envs: Arena::new(&spare),
+            shapes: Arena::new(&spare),
+            syms: Arena::new(&spare),
+            bigs: Arena::new(&spare),
+            realms: Arena::new(&spare),
             since: 0,
-            limit: 24 << 20,
+            limit: YOUNG,
+            spare,
             todo: Vec::new(),
             weak: Vec::new(),
         }
@@ -404,6 +483,17 @@ impl Heap {
         }
     }
 
+    /// A collection begins: nothing is made until it ends.
+    pub fn settle(&mut self) {
+        self.objs.settle();
+        self.strs.settle();
+        self.envs.settle();
+        self.shapes.settle();
+        self.syms.settle();
+        self.bigs.settle();
+        self.realms.settle();
+    }
+
     /// Look at everything that waits to be marked, and at what that leads to. Each cell is
     /// asked for from memory some steps before it is looked at, so that several are on their
     /// way at a time.
@@ -549,6 +639,9 @@ impl Heap {
         if self.todo.capacity() > 1 << 16 {
             self.todo = Vec::new();
         }
+        // Enough for all that is made until the next time, or for a good part of it.
+        let blocks = self.objs.blocks.len() + self.strs.blocks.len() + self.envs.blocks.len() + self.shapes.blocks.len();
+        self.spare.most.set((YOUNG / BLOCK).max(blocks / 4));
         self.realms.sweep();
         self.objs.sweep();
         self.strs.sweep();
@@ -558,7 +651,7 @@ impl Heap {
         self.bigs.sweep();
         let kept = self.objs.live * 128 + self.strs.live * 64 + self.envs.live * 64;
         self.since = 0;
-        self.limit = kept.max(24 << 20);
+        self.limit = kept.max(YOUNG);
     }
 }
 
