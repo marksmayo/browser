@@ -207,8 +207,12 @@ jobs:
           python-version: "3.12"
       - name: Python dependencies
         run: python -m pip install --quiet pillow selenium
+      - name: Opera
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash scripts/get_opera.sh
       - name: Run
-        run: python conformance/run.py --only ${{ matrix.tests }}
+        run: python conformance/run.py --refs chrome,firefox,edge,opera --only ${{ matrix.tests }}
       - uses: actions/upload-artifact@v4
         if: always()
         with:

@@ -4,7 +4,7 @@
   const native = new Set(Object.getOwnPropertyNames(g));
   const N = {};
   for (const k of ['type', 'name', 'parent', 'children', 'data', 'setData', 'text', 'getAttr', 'setAttr', 'removeAttr', 'attrNames',
-    'dateNumber', 'dateText', 'steps', 'fault', 'complain', 'openPicker', 'files', 'setFiles', 'keepFile', 'fileBytes', 'intact', 'formValue', 'states', 'docKind', 'beXml', 'parseXml', 'xmlOf', 'xmlPiece', 'writeXml', 'prefix', 'createNs', 'createPi', 'cdata', 'attrNs', 'nameAttr', 'findAttr', 'byTag', 'byTagNs', 'nsOf', 'prefixOf', 'sheetPis', 'sheetPi', 'xpathNames', 'xpath', 'create', 'insert', 'remove', 'clone', 'parse', 'serialize', 'query', 'byId', 'beside', 'end', 'matches', 'log', 'now', 'env', 'resolve', 'fetch', 'computed', 'loadDoc', 'checked', 'setChecked', 'doctype', 'ns', 'parseDoc', 'setSheet', 'navigate', 'keep', 'scrollTo', 'port', 'scrollPart', 'scrolled', 'seen', 'hit', 'extGet', 'extSet', 'value', 'setValue', 'resetValue', 'validity', 'custom', 'setCustom', 'rect', 'rects', 'svg', 'urlParse', 'random', 'digest', 'storeGet', 'storeSet', 'setUrl', 'historyGo', 'media', 'cssSupports', 'cssExpand', 'activation', 'submit', 'focus', 'selection', 'setSelection', 'selected', 'select', 'animate', 'send', 'arrived', 'busy', 'csp', 'cspTake', 'image', 'settleImages', 'module', 'socket', 'listen', 'say', 'cookies', 'setCookie', 'cv', 'cvs', 'cvDraw', 'cvPattern', 'cvRead', 'cvWrite', 'cvEncode', 'cvDecode', 'world', 'runIn', 'dropDoc', 'importMap', 'attachShadow', 'shadow', 'host', 'up', 'top', 'tpl', 'assigned', 'slotOf', 'allUnder', 'adopt', 'shadowed', 'textRects', 'utf8', 'fromUtf8', 'bytes', 'byteString', 'base64', 'unbase64', 'holds', 'pack', 'worker', 'tellWorker', 'endWorker', 'workerPost', 'workerError', 'workerClose', 'portPair', 'portHere', 'portLeaves', 'portSay', 'blobPut', 'blobGet', 'blobDrop', 'jobs', 'rest', 'dbOrigin', 'dbLock', 'dbClose', 'dbVersion', 'dbOthers', 'dbConnect', 'dbDestroy', 'dbList', 'dbSchema', 'dbBegin', 'dbReady', 'dbEnd', 'dbChange', 'dbNext', 'dbBump', 'dbPut', 'dbEntry', 'dbDelete', 'dbCount', 'dbWalk', 'farOpen', 'farClose', 'farGo', 'farPost', 'farNews', 'farUp', 'serviceFile', 'sw', 'hoard', 'fonts', 'fontData', 'pdfOpen', 'pdfAsk', 'rtc', 'rtcLoad']) {
+    'cssGrid', 'dateNumber', 'dateText', 'steps', 'fault', 'complain', 'openPicker', 'files', 'setFiles', 'keepFile', 'fileBytes', 'intact', 'formValue', 'states', 'docKind', 'beXml', 'parseXml', 'xmlOf', 'xmlPiece', 'writeXml', 'prefix', 'createNs', 'createPi', 'cdata', 'attrNs', 'nameAttr', 'findAttr', 'byTag', 'byTagNs', 'nsOf', 'prefixOf', 'sheetPis', 'sheetPi', 'xpathNames', 'xpath', 'create', 'insert', 'remove', 'clone', 'parse', 'serialize', 'query', 'byId', 'beside', 'end', 'matches', 'log', 'now', 'env', 'resolve', 'fetch', 'computed', 'loadDoc', 'checked', 'setChecked', 'doctype', 'ns', 'parseDoc', 'setSheet', 'navigate', 'keep', 'scrollTo', 'port', 'scrollPart', 'scrolled', 'seen', 'hit', 'extGet', 'extSet', 'value', 'setValue', 'resetValue', 'validity', 'custom', 'setCustom', 'rect', 'rects', 'svg', 'urlParse', 'random', 'digest', 'storeGet', 'storeSet', 'setUrl', 'historyGo', 'media', 'cssSupports', 'cssExpand', 'activation', 'submit', 'focus', 'selection', 'setSelection', 'selected', 'select', 'animate', 'send', 'arrived', 'busy', 'csp', 'cspTake', 'image', 'settleImages', 'module', 'socket', 'listen', 'say', 'cookies', 'setCookie', 'cv', 'cvs', 'cvDraw', 'cvPattern', 'cvRead', 'cvWrite', 'cvEncode', 'cvDecode', 'world', 'runIn', 'dropDoc', 'importMap', 'attachShadow', 'shadow', 'host', 'up', 'top', 'tpl', 'assigned', 'slotOf', 'allUnder', 'adopt', 'shadowed', 'textRects', 'utf8', 'fromUtf8', 'bytes', 'byteString', 'base64', 'unbase64', 'holds', 'pack', 'worker', 'tellWorker', 'endWorker', 'workerPost', 'workerError', 'workerClose', 'portPair', 'portHere', 'portLeaves', 'portSay', 'blobPut', 'blobGet', 'blobDrop', 'jobs', 'rest', 'dbOrigin', 'dbLock', 'dbClose', 'dbVersion', 'dbOthers', 'dbConnect', 'dbDestroy', 'dbList', 'dbSchema', 'dbBegin', 'dbReady', 'dbEnd', 'dbChange', 'dbNext', 'dbBump', 'dbPut', 'dbEntry', 'dbDelete', 'dbCount', 'dbWalk', 'farOpen', 'farClose', 'farGo', 'farPost', 'farNews', 'farUp', 'serviceFile', 'sw', 'hoard', 'fonts', 'fontData', 'pdfOpen', 'pdfAsk', 'rtc', 'rtcLoad']) {
     N[k] = g['__' + k];
     try { delete g['__' + k]; } catch (e) { /* stays as a harmless global */ }
   }
@@ -1362,7 +1362,7 @@
     if (k === 'flex') return v.join(' ');
     if (k === 'flex-flow') return v[1] === 'nowrap' ? v[0] : v[0] === 'row' ? v[1] : v.join(' ');
     if (k === 'gap') return v[0] === v[1] ? v[0] : v.join(' ');
-    if (k.startsWith('grid-')) { let n = v.length; while (n > 1 && v[n - 1] === 'auto') n--; return v.slice(0, n).join(' / '); }
+    if (k.startsWith('grid')) return N.cssGrid(k, ...v) || '';
     const [t, r, b, l] = v;
     return l !== r ? v.join(' ') : b !== t ? [t, r, b].join(' ') : r !== t ? t + ' ' + r : t;
   }
@@ -1370,8 +1370,8 @@
   const modern = (k) => (k.startsWith('-webkit-') || k.startsWith('webkit-') ? k.replace(/^-?webkit-(align-(content|items|self)|flex(-(basis|direction|flow|grow|shrink|wrap))?|justify-content|order)$/, '$1') : k);
   const propName = (k) => { k = String(k); return k.startsWith('--') ? k : modern(lower(k)); };
   const styleName = (k) => modern(kebab(k));
-  // How a value is told back: a shorthand of flexbox by what it stands for, not as it was written.
-  const canonical = (k, v) => { const e = k === 'flex' || k === 'flex-flow' ? expand(k, v) : null; const out = e && together(k, longhandsOf(k).map((x) => e.get(x))); return out && good(k, out) ? out : v; };
+  // How a value is told back: a shorthand of flexbox, and whatever is of a grid, by what it stands for, not as it was written.
+  const canonical = (k, v) => { if (k.startsWith('grid') && !/\b(var|env)\(/i.test(v)) return N.cssGrid(k, v) || v; const e = k === 'flex' || k === 'flex-flow' ? expand(k, v) : null; const out = e && together(k, longhandsOf(k).map((x) => e.get(x))); return out && good(k, out) ? out : v; };
   // A CSSStyleDeclaration over a block of declarations kept as text.
   function declarations(getText, setText) {
     const parsed = (text) => settle(parseStyle(text).filter((d) => { d[0] = modern(d[0]); if (!good(d[0], d[1])) return false; d[1] = canonical(d[0], d[1]); return true; }));
@@ -1633,6 +1633,10 @@
       } else if (kind === 'i') {
         d.get = function () { const v = parseInt(N.getAttr(this[ID], attr), 10); return isNaN(v) ? 0 : v; };
         d.set = function (v) { N.setAttr(this[ID], attr, String(v | 0)); ver++; };
+      } else if (kind === 'l') {
+        // A length there may be a limit to: -1 while there is none.
+        d.get = function () { const v = parseInt(N.getAttr(this[ID], attr), 10); return v >= 0 ? v : -1; };
+        d.set = function (v) { v |= 0; if (v < 0) fail('IndexSizeError', "Failed to set the '" + prop + "' property: The value provided (" + v + ') is not positive or 0.'); N.setAttr(this[ID], attr, String(v)); ver++; };
       } else if (kind === 'u') {
         d.get = function () { const v = N.getAttr(this[ID], attr); return v === null ? '' : N.resolve(v, this[ID]); };
         d.set = function (v) { N.setAttr(this[ID], attr, String(v)); ver++; attrChanged(this, attr); };
@@ -1677,8 +1681,8 @@
     head: ['Head', {}], hr: ['HR', { align: 's', size: 's', width: 's', noShade: 'b' }], html: ['Html', { version: 's' }],
     iframe: ['IFrame', { src: 'u', name: 's', width: 's', height: 's', frameBorder: 's', scrolling: 's' }],
     img: ['Image', { srcset: 's', sizes: 's', loading: 's', decoding: 's', src: 'u', alt: 's', name: 's', width: 'i', height: 'i', useMap: 's', isMap: 'b', border: 's', align: 's', hspace: 'i', vspace: 'i', longDesc: 'u' }],
-    input: ['Input', { name: 's', disabled: 'b', readOnly: 'b', required: 'b', multiple: 'b', webkitdirectory: 'b', placeholder: 's', src: 'u', alt: 's', accept: 's', maxLength: 'i', size: 'i', min: 's', max: 's', step: 's', pattern: 's', autofocus: 'b', defaultValue: 's:value', defaultChecked: 'b:checked',
-      autocomplete: 's', dirName: 's', minLength: 'i', formAction: 'u', formEnctype: 's', formMethod: 's', formNoValidate: 'b', formTarget: 's' }],
+    input: ['Input', { name: 's', disabled: 'b', readOnly: 'b', required: 'b', multiple: 'b', webkitdirectory: 'b', placeholder: 's', src: 'u', alt: 's', accept: 's', maxLength: 'l', size: 'i', min: 's', max: 's', step: 's', pattern: 's', autofocus: 'b', defaultValue: 's:value', defaultChecked: 'b:checked',
+      autocomplete: 's', dirName: 's', minLength: 'l', formAction: 'u', formEnctype: 's', formMethod: 's', formNoValidate: 'b', formTarget: 's' }],
     label: ['Label', { htmlFor: 's:for' }], legend: ['Legend', { align: 's' }], li: ['LI', { value: 'i', type: 's' }],
     link: ['Link', { href: 'u', rel: 's', media: 's', type: 's', hreflang: 's', charset: 's', rev: 's', target: 's', disabled: 'b' }],
     map: ['Map', { name: 's' }], meta: ['Meta', { name: 's', content: 's', httpEquiv: 's:http-equiv', scheme: 's' }],
@@ -1693,7 +1697,7 @@
     table: ['Table', { border: 's', cellPadding: 's', cellSpacing: 's', width: 's', summary: 's', align: 's', bgColor: 's', frame: 's', rules: 's' }],
     tbody: ['TableSection', { align: 's', vAlign: 's' }], thead: ['TableSection', {}], tfoot: ['TableSection', {}],
     td: ['TableCell', { colSpan: 'i', rowSpan: 'i', headers: 's', abbr: 's', align: 's', vAlign: 's', width: 's', height: 's', noWrap: 'b', bgColor: 's', scope: 's', axis: 's' }],
-    th: ['TableCell', {}], textarea: ['TextArea', { name: 's', disabled: 'b', readOnly: 'b', required: 'b', placeholder: 's', rows: 'i', cols: 'i', maxLength: 'i', minLength: 'i', wrap: 's', autocomplete: 's', dirName: 's', autofocus: 'b' }],
+    th: ['TableCell', {}], textarea: ['TextArea', { name: 's', disabled: 'b', readOnly: 'b', required: 'b', placeholder: 's', rows: 'i', cols: 'i', maxLength: 'l', minLength: 'l', wrap: 's', autocomplete: 's', dirName: 's', autofocus: 'b' }],
     title: ['Title', {}], tr: ['TableRow', { align: 's', vAlign: 's', bgColor: 's' }], ul: ['UList', { type: 's', compact: 'b' }],
     video: ['Video', { src: 'u', poster: 'u', width: 'i', height: 'i', autoplay: 'b', loop: 'b', controls: 'b', playsInline: 'b', preload: 's', crossOrigin: 's' }],
   };
@@ -6677,12 +6681,13 @@
     'afterprint beforeprint beforeunload hashchange languagechange message messageerror offline online pagehide pageshow popstate rejectionhandled storage unhandledrejection unload').split(' ')) if (!('on' + k in g)) g['on' + k] = null;
   // What `Object.prototype.toString` calls them.
   for (const k of Object.getOwnPropertyNames(g)) {
-    if (!/^[A-Z]/.test(k)) continue;
+    if (!/^[A-Z]/.test(k) || native.has(k)) continue;
     const c = g[k], p = typeof c === 'function' && c.prototype;
-    if (p && !native.has(k) && !Object.hasOwn(p, Symbol.toStringTag)) Object.defineProperty(p, Symbol.toStringTag, { value: k, configurable: true });
+    if (p && !Object.hasOwn(p, Symbol.toStringTag)) Object.defineProperty(p, Symbol.toStringTag, { value: k, configurable: true });
   }
   // What the window of a frame starts with: everything here that the language does not bring itself.
-  for (const k of Object.getOwnPropertyNames(g)) if (!k.startsWith('__')) platform.push([k, Object.getOwnPropertyDescriptor(g, k)]);
+  // `Temporal` is left alone, as it is made when first looked at.
+  for (const k of Object.getOwnPropertyNames(g)) if (!k.startsWith('__') && k !== 'Temporal') platform.push([k, Object.getOwnPropertyDescriptor(g, k)]);
   // Elements can be named as if they were variables: by id, or some by name. That is looked at last.
   function nameWindow(view, doc) {
     // Most names asked for are of nothing at all (`typeof feature`, the handler of an event passing by):

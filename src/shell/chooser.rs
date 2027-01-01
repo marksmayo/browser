@@ -3,29 +3,17 @@
 //! It is asked off the window's thread, and only for something the user did. What comes from a
 //! page (the endings of names) goes to the helper as a value, never as a part of what it runs.
 
-use super::{App, Chosen};
+use super::{App, Chosen, Given};
 use crate::files::Ask;
 use crate::tabhost::Cmd;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::sync::mpsc::Sender;
 
-/// Pages and pictures, which the window can show itself.
-const SHOWN: [&str; 10] = ["html", "htm", "xhtml", "svg", "txt", "png", "jpg", "jpeg", "gif", "webp"];
-
-/// What the window asks for when the user wants to open a file.
-pub(super) fn to_open() -> Ask {
-    Ask { ends: SHOWN.map(String::from).to_vec(), ..Ask::default() }
-}
-
 /// The ways there are to ask, the best first. Each writes the paths chosen, one to a line.
-fn commands(ask: &Ask) -> Vec<Command> {
-    let title = match (ask.folder, ask.many) {
-        (true, _) => "Choose a folder",
-        (_, true) => "Open files",
-        _ => "Open file",
-    };
-    let named: Vec<String> = ask.ends.iter().map(|e| format!("*.{e}")).collect();
+/// `kinds` is what is listed first: a name and its patterns, or nothing.
+fn commands(title: &str, kinds: &str, ask: &Ask) -> Vec<Command> {
+    let (name, patterns) = kinds.split_once('|').unwrap_or_default();
     if cfg!(windows) {
         let script = "[Console]::OutputEncoding = [Text.Encoding]::UTF8; Add-Type -AssemblyName System.Windows.Forms; \
             $f = New-Object System.Windows.Forms.Form -Property @{ TopMost = $true }; \
@@ -40,7 +28,7 @@ fn commands(ask: &Ask) -> Vec<Command> {
         let mut c = Command::new("powershell");
         c.args(["-NoProfile", "-NonInteractive", "-STA", "-Command", script]);
         let yes = |b: bool| if b { "1" } else { "" };
-        let filter = if named.is_empty() { "All files|*.*".to_string() } else { format!("Files asked for|{}|All files|*.*", named.join(";")) };
+        let filter = if patterns.is_empty() { "All files|*.*".to_string() } else { format!("{name}|{patterns}|All files|*.*") };
         c.env("SWISH_TITLE", title).env("SWISH_FILTER", filter).env("SWISH_MANY", yes(ask.many)).env("SWISH_FOLDER", yes(ask.folder));
         #[cfg(windows)]
         {
@@ -77,9 +65,10 @@ fn commands(ask: &Ask) -> Vec<Command> {
             k.args(["--multiple", "--separate-output"]);
         }
         k.args(["--getopenfilename", "."]);
-        if !named.is_empty() {
-            z.args([format!("--file-filter=Files asked for | {}", named.join(" ")), "--file-filter=All files | *".into()]);
-            k.arg(format!("{}|Files asked for", named.join(" ")));
+        if !patterns.is_empty() {
+            let patterns = patterns.replace(';', " ");
+            z.args([format!("--file-filter={name} | {patterns}"), "--file-filter=All files | *".into()]);
+            k.arg(format!("{patterns}|{name}"));
         }
     }
     vec![z, k]
@@ -91,12 +80,32 @@ fn paths(out: &[u8]) -> Vec<PathBuf> {
 }
 
 /// Ask the user. `None` if there is no way to; nothing in it if the user chose nothing.
-fn choose(ask: &Ask) -> Chosen {
+fn ask_for(title: &str, kinds: &str, ask: &Ask) -> Given {
     // No test ever opens one.
     if cfg!(test) {
         return None;
     }
-    commands(ask).into_iter().find_map(|mut c| c.stdin(Stdio::null()).stderr(Stdio::null()).output().ok()).map(|out| paths(&out.stdout))
+    commands(title, kinds, ask).into_iter().find_map(|mut c| c.stdin(Stdio::null()).stderr(Stdio::null()).output().ok()).map(|out| paths(&out.stdout))
+}
+
+/// The same for what a page asks for.
+fn choose(ask: &Ask) -> Given {
+    let title = match (ask.folder, ask.many) {
+        (true, _) => "Choose a folder",
+        (_, true) => "Open files",
+        _ => "Open file",
+    };
+    ask_for(title, &kinds_of(ask), ask)
+}
+
+fn kinds_of(ask: &Ask) -> String {
+    let named: Vec<String> = ask.ends.iter().map(|e| format!("*.{e}")).collect();
+    if named.is_empty() { String::new() } else { format!("Files asked for|{}", named.join(";")) }
+}
+
+/// The same for one file, for the browser itself: `title` and `kinds` are words of its own.
+pub(crate) fn choose_file(title: &str, kinds: &str) -> Chosen {
+    ask_for(title, kinds, &Ask::default()).map(|files| files.into_iter().next())
 }
 
 impl App {
@@ -108,7 +117,8 @@ impl App {
         self.choosing = true;
         let (tx, wake) = (self.files.0.clone(), self.wake.clone());
         let spawned = std::thread::Builder::new().name("file chooser".into()).spawn(move || {
-            let _ = tx.send((None, choose(&to_open())));
+            let got = choose_file("Open file", "Pages and pictures|*.html;*.htm;*.xhtml;*.svg;*.txt;*.png;*.jpg;*.jpeg;*.gif;*.webp");
+            let _ = tx.send((None, got.map(Vec::from_iter)));
             wake();
         });
         if spawned.is_err() {
@@ -236,7 +246,7 @@ mod tests {
     use super::*;
 
     fn told(ask: &Ask) -> (String, String) {
-        let c = commands(ask).remove(0);
+        let c = commands("Open file", &kinds_of(ask), ask).remove(0);
         let args: Vec<_> = c.get_args().map(|a| a.to_string_lossy().into_owned()).collect();
         let envs: Vec<_> = c.get_envs().map(|(k, v)| format!("{}={}", k.to_string_lossy(), v.unwrap_or_default().to_string_lossy())).collect();
         (args.join(" "), envs.join(" "))
@@ -255,13 +265,12 @@ mod tests {
             // What a page asks for is no part of what is run.
             assert_eq!(one.0, pictures.0);
         }
-        assert!(to_open().ends.contains(&"html".to_string()));
     }
 
     #[test]
     fn what_the_helper_answers() {
         assert_eq!(paths(b"C:\\a b.txt\r\nC:\\c.txt\n"), [PathBuf::from("C:\\a b.txt"), PathBuf::from("C:\\c.txt")]);
         assert!(paths(b"").is_empty() && paths(b"\r\n").is_empty());
-        assert!(choose(&Ask::default()).is_none(), "no test opens one");
+        assert!(choose(&Ask::default()).is_none() && choose_file("", "").is_none(), "no test opens one");
     }
 }

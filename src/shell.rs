@@ -63,6 +63,7 @@ mod apps;
 mod bar;
 mod blink;
 mod chooser;
+pub(crate) use chooser::choose_file;
 mod dev;
 mod omnibox;
 
@@ -130,7 +131,9 @@ struct Open {
 }
 
 /// What came of asking the user for a file: `None` if there was no way to ask.
-type Chosen = Option<Vec<std::path::PathBuf>>;
+pub(crate) type Chosen = Option<Option<std::path::PathBuf>>;
+/// The same of any number of files.
+type Given = Option<Vec<std::path::PathBuf>>;
 /// The page that asked, if one did, and whether for a folder.
 type Asker = Option<(std::sync::mpsc::Sender<Cmd>, bool)>;
 
@@ -237,7 +240,7 @@ struct App {
     clip: String,
     /// The user is being asked for a file to open; the answer comes here.
     choosing: bool,
-    files: (std::sync::mpsc::Sender<(Asker, Chosen)>, std::sync::mpsc::Receiver<(Asker, Chosen)>),
+    files: (std::sync::mpsc::Sender<(Asker, Given)>, std::sync::mpsc::Receiver<(Asker, Given)>),
     /// Files are held over the window; and those just let go over it.
     dragging: bool,
     dropped: Vec<std::path::PathBuf>,
@@ -2383,6 +2386,7 @@ mod tests {
             "F1" => NamedKey::F1,
             "F3" => NamedKey::F3,
             "F5" => NamedKey::F5,
+            "F6" => NamedKey::F6,
             "F9" => NamedKey::F9,
             "F10" => NamedKey::F10,
             c => return (Key::Character(c.into()), Some(c.to_string())),
@@ -3032,6 +3036,7 @@ mod tests {
         assert_eq!(app.hover, Hit::Mark);
         click(&mut app, MouseButton::Left);
         assert!(app.places.bubble.is_some() && app.tabs[0].marked);
+        key(&mut app, "Tab");
         key(&mut app, "Tab");
         key(&mut app, "Tab");
         key(&mut app, "Enter");

@@ -47,6 +47,9 @@ pub enum Cmd {
     Edit(crate::interact::Edit),
     /// The other button went down at a point of the document: what is there, for the menu that opens?
     Spot(f32, f32),
+    /// Run a bookmark that is a script in the page, if it is still the one that was on show when
+    /// the user chose it (see `Page::run_mark`).
+    Mark { code: String, page: Url },
     /// Something the developer tools ask about the page.
     Dev(crate::devtools::Ask),
     /// From the page around this one, which is in a frame of it (see `apart`).
@@ -200,6 +203,9 @@ impl<W: Fn()> Host<W> {
         self.ups();
         if crate::apps::wanted() {
             self.tell(Note::AskApp);
+        }
+        for url in crate::places::pages::opened() {
+            self.tell(Note::OpenTab(url));
         }
         let Some(page) = &mut self.page else { return };
         let mut out = Vec::new();
@@ -512,6 +518,12 @@ fn run(cmds: Receiver<Cmd>, notes: Sender<Note>, wake: impl Fn(), own: Sender<Cm
                 Cmd::Spot(x, y) => {
                     let spot = host.act(|p, net, fonts| p.spot(net, fonts, x, y)).unwrap_or_default();
                     host.tell(Note::Spot(spot));
+                }
+                Cmd::Mark { code, page } => {
+                    crate::apps::acted();
+                    if host.act(|p, net, fonts| p.run_mark(net, fonts, &page, &code)) != Some(true) {
+                        host.tell(Note::Notice(crate::places::NO_PAGE.to_string()));
+                    }
                 }
                 Cmd::Dev(ask) => {
                     let mut told = Vec::new();

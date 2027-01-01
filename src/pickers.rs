@@ -1493,6 +1493,7 @@ mod tests {
         // A field beyond its limits is not stepped further from them, and a copy of one holds the same.
         assert_eq!(h.eval("t.min = '11:00'; t.stepDown(); c.checked = c.indeterminate = true; x.value = 'kept'; [t.value, c.cloneNode().checked, c.cloneNode().indeterminate, x.cloneNode().value]"), "09:59:00,true,true,kept");
         h.eval("t.min = ''; 1");
+        assert_eq!(h.eval("const was = x.maxLength; x.maxLength = 5; try { x.minLength = -2 } catch (e) { [was, x.maxLength, x.minLength, e.name].join() }"), "-1,5,-1,IndexSizeError");
         assert_eq!(h.eval("x.style.colorScheme = 'dark light'; getComputedStyle(x).colorScheme"), "dark light");
         assert_eq!(h.eval("t.valueAsDate = new Date(Date.UTC(1970, 0, 1, 5, 6, 7)); t.value + t.valueAsNumber"), "05:06:0718367000");
     }

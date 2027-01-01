@@ -1,0 +1,378 @@
+1 /a.c/s.test('a\nc') => true
+2 /^b/m.exec('a\nb').index => 2
+3 /(?<y>\d{4})-(?<m>\d\d)/.exec('in 2027-01').groups.y => "2027"
+4 /(?<y>\d{4})-(?<m>\d\d)/d.exec('in 2027-01').indices.groups. => [8 10]
+5 /(?:(?<a>x)|(?<a>y))+/.exec('xy').groups.a => "y"
+6 /(a)|(b)/.exec('b') => ["b" undefined "b"]
+7 /(?<=\$)\d+(\.\d+)?/.exec('cost $42.50')[0] => "42.50"
+8 /(?<!\$)\b\d+/.exec('$42 17')[0] => "17"
+9 /(?<=(\d+)(\d+))$/.exec('1053').slice(1) => ["1" "053"]
+10 /a(?=b)/.exec('acab').index => 2
+11 /a(?!c)/.exec('acab').index => 2
+12 /(?=(a+))a*b\1/.exec('baaabac') => ["aba" "a"]
+13 /(z)((a+)?(b+)?(c))*/.exec('zaacbbbcac') => ["zaacbbbcac" "z" "ac" "a" undefined "c"]
+14 /(a*)*/.exec('b') => ["" undefined]
+15 /(?:a*?)*?b/.exec('aab')[0] => "aab"
+16 /a{2}/.exec('aaa')[0] + /a{2,}/.exec('aaaa')[0] + /a{1,2}?/. => "aaaaaaatrue"
+17 /\bfoo\b/.test('a foo b') && !/\bfoo\b/.test('afoo') && /\Bo => true
+18 /[\d-x]+/.exec('12-x')[0] + /[^\W_]+/.exec('__ab_')[0] => "12-xab"
+19 /[\b]/.test('\b') + ' ' + /\cA/.test('\x01') + ' ' + /\c/.te => "true true true true"
+20 /\x41\u0042\103/.test('ABC') + ' ' + /\8/.test('8') + ' ' +  => "true true true true"
+21 /\u{1F600}/u.test('😀') + ' ' + /^.$/.test('😀') + ' ' + /^. => "true false true 2"
+22 /\p{Lu}+/u.exec('abÀÉ')[0] => "ÀÉ"
+23 /\p{Script=Greek}+/u.exec('abc αβγ')[0] => "αβγ"
+24 /\p{Script_Extensions=Devanagari}/u.test('\u0964') + ' ' + / => "true false"
+25 /\P{L}/u.exec('ab1')[0] + /[^\p{L}\d]/u.exec('ab1_')[0] => "1_"
+26 /\p{Emoji_Presentation}/u.test('😀') + ' ' + /\p{ASCII_Hex_D => "true BEEF true"
+27 /^\p{RGI_Emoji}$/v.test('👨‍👩‍👧') + ' ' + /^\p{Emoji_Keyca => "true true"
+28 /[\p{L}--[a-z]]+/v.exec('abcDEF')[0] => "DEF"
+29 /[\w&&[^\d]]+/v.exec('123abc')[0] => "abc"
+30 /[\q{abc|d|}x]/v.exec('zabc')[0] === '' => true
+31 /^[\q{abc|d}]$/v.test('abc') => true
+32 /[^\p{L}]/v.exec('a1')[0] => "1"
+33 /straße/i.test('STRAßE') + ' ' + /ſ/i.test('s') + ' ' + /ſ/i => "true false true false true"
+34 /[a-z]+/i.exec('ABC')[0] + ' ' + /[^x]/i.test('X') + ' ' + / => "ABC false true true"
+35 /(?i:a)b/.test('Ab') + ' ' + /(?i:a)b/.test('AB') + ' ' + /( => "true false false true"
+36 /\k<a>(?<a>x)/.test('x') + ' ' + /\k/.test('k') + ' ' + /(?< => "true true bb"
+37 /(.)\1/i.exec('xAa')[0] + /(.)\1/iu.exec('xÀà')[0] => "AaÀà"
+38 /^(?:\d{3}|\(\d{3}\))([-/.])\d{3}\1\d{4}$/.exec('(555).123.4 => "."
+39 /./g[Symbol.replace]('abc', '-') => "---"
+40 /$^/.test('') + ' ' + /()/.exec('').length + ' ' + /[]/.test => "true 2 false true"
+41 new RegExp('/', 'g').source + ' ' + new RegExp('').source +  => "\\/ (?:) \\n [/]"
+42 String(new RegExp(/a/gi, 'm')) + String(RegExp(/b/g)) + (Reg => "/a/m/b/gtrue"
+43 new RegExp('a', 'gg') => throws SyntaxError
+44 new RegExp('a', 'uv') => throws SyntaxError
+45 new RegExp('a', 'q') => throws SyntaxError
+46 new RegExp('(') => throws SyntaxError
+47 new RegExp(')') => throws SyntaxError
+48 new RegExp('[b-a]') => throws SyntaxError
+49 new RegExp('a**') => throws SyntaxError
+50 new RegExp('*') => throws SyntaxError
+51 new RegExp('{1}') => throws SyntaxError
+52 new RegExp('a{2,1}') => throws SyntaxError
+53 new RegExp('\\') => throws SyntaxError
+54 new RegExp('(?<a>x)(?<a>y)') => throws SyntaxError
+55 new RegExp('(?<1a>x)') => throws SyntaxError
+56 new RegExp('(?<a>x)\\k<b>') => throws SyntaxError
+57 new RegExp('(?<a>x)\\k') => throws SyntaxError
+58 new RegExp('(?<a') => throws SyntaxError
+59 new RegExp('(?a)') => throws SyntaxError
+60 new RegExp('(?ii:a)') => throws SyntaxError
+61 new RegExp('(?i-i:a)') => throws SyntaxError
+62 new RegExp('(?-:a)') => throws SyntaxError
+63 new RegExp('\\u{110000}', 'u') => throws SyntaxError
+64 new RegExp('\\u{', 'u') => throws SyntaxError
+65 new RegExp('\\-', 'u') => throws SyntaxError
+66 new RegExp('\\1', 'u') => throws SyntaxError
+67 new RegExp('\\01', 'u') => throws SyntaxError
+68 new RegExp('\\c', 'u') => throws SyntaxError
+69 new RegExp('\\p{Nope}', 'u') => throws SyntaxError
+70 new RegExp('\\p{Script=Nope}', 'u') => throws SyntaxError
+71 new RegExp('\\p', 'u') => throws SyntaxError
+72 new RegExp('\\P{RGI_Emoji}', 'v') => throws SyntaxError
+73 new RegExp('[^\\p{RGI_Emoji}]', 'v') => throws SyntaxError
+74 new RegExp('[\\w-a]', 'u') => throws SyntaxError
+75 new RegExp('[a&&b--c]', 'v') => throws SyntaxError
+76 new RegExp('[(]', 'v') => throws SyntaxError
+77 new RegExp('[a--b&&c]', 'v') => throws SyntaxError
+78 new RegExp(']', 'u') => throws SyntaxError
+79 new RegExp('}', 'u') => throws SyntaxError
+80 new RegExp('(?=a)*', 'u') => throws SyntaxError
+81 new RegExp('(?=a)*').test('a') => true
+82 new RegExp('(?<=a)*') => throws SyntaxError
+83 new RegExp('a{99999999999}').test('a') => false
+84 '2027-01-02'.replace(/(\d+)-(\d+)-(\d+)/, '$3/$2/$1 $& $$ $` => "02/01/2027 2027-01-02 $   $4 $0 20270"
+85 'abc'.replace(/(?<x>b)/, '[$<x>]$<y>') + 'abc'.replace(/b/,  => "a[b]ca[$<x>]c"
+86 'aXbX'.replaceAll('X', (m, i, s) => i + s.length) + 'aXbX'.r => "a5b7aXXbXX"
+87 'aa'.replaceAll(/a/, 'b') => throws TypeError
+88 'abcabc'.replace(/(b)(c)/g, (...a) => JSON.stringify(a)) => "a[\"bc\",\"b\",\"c\",1,\"abcabc\"]a[\"bc\",\"b\",\"c\",4,\"abcabc\"]"
+89 'abc'.replace(/(?<k>b)/, (...a) => a.at(-1).k.toUpperCase()) => "aBc"
+90 '😀a'.replace(/(?:)/gu, '-') + ' ' + 'ab'.replace(/(?:)/g, ' => "-😀-a- -a-b-"
+91 'a1b2c3'.split(/\d/) + ' ' + 'a1b2c3'.split(/(\d)/) + ' ' +  => "a,b,c, a,1,b,2,c,3, a,b,c a,b"
+92 '😀b'.split(/(?:)/u).length + ' ' + '😀b'.split('').length + => "2 3 1 0"
+93 'aBc'.search(/[A-Z]/) + ' ' + 'abc'.search('z') + ' ' + 'a.c => "1 -1 0"
+94 'a1b22'.match(/\d+/g) + ' ' + 'ab'.match(/\d/g) + ' ' + 'ab' => "1,22 null 1 1"
+95 [...'a1b22'.matchAll(/([a-z])(\d+)/g)].map((m) => m.slice(1) => "a10,b222"
+96 'a'.matchAll(/a/) => throws TypeError
+97 (() => { const r = /a/y; r.lastIndex = 1; return [r.test('ba => [true 2 false 0]
+98 (() => { const r = /a/g; return [r.exec('aba').index, r.exec => [0 2 null 0]
+99 (() => { const r = /\udf06/u; return [r.exec('\ud834\udf06') => [null 1 true]
+100 (() => { class R extends RegExp { exec(s) { const m = super. => ["<b>" "az<b>" true]
+101 (() => { const r = /a/; r.exec = () => 5; return r.test('a') => throws TypeError
+102 (() => { const r = /a/g; Object.defineProperty(r, 'lastIndex => throws TypeError
+103 (() => { const r = /a/; r.compile('b', 'i'); return String(r => "/b/i"
+104 (() => { /(.)(.)/.exec('xyz'); return [RegExp.$1, RegExp.$2, => ["x" "y" "" "xy" "" "z" "y" "xyz"]
+105 RegExp.escape('a.b*c-1 \n/😀') + ' ' + RegExp.escape('1a') + => "\\x61\\.b\\*c\\x2d1\\x20\\n\\/😀 \\x31a _x\\x2c\\x3d"
+106 RegExp.escape(5) => throws TypeError
+107 RegExp.prototype.source + ' ' + RegExp.prototype.flags + ' ' => "(?:)  undefined /(?:)/"
+108 Object.getOwnPropertyDescriptor(RegExp.prototype, 'global'). => throws TypeError
+109 RegExp.prototype.exec.call({}, 'a') => throws TypeError
+110 RegExp.prototype.toString.call({ source: 'a', flags: 'b' })  => "/a/b [Symbol.split] RegExp"
+111 Object.getOwnPropertyDescriptor(RegExp.prototype, 'flags').g => "dgv"
+112 /a/dgimsuy.flags + ' ' + /a/v.unicodeSets + ' ' + /a/s.dotAl => "dgimsuy true true false"
+113 var 1a => throws SyntaxError
+114 let a; let a => throws SyntaxError
+115 const a => throws SyntaxError
+116 if (1) let => throws ReferenceError
+117 for (let x of [], []) ; => throws SyntaxError
+118 for (const i = 0, n = 2; i < n; ) break => undefined
+119 (() => { 'use strict'; with ({}) ; })() => throws SyntaxError
+120 'use strict'; 010 => throws SyntaxError
+121 'use strict'; delete x => throws SyntaxError
+122 'use strict'; eval = 1 => throws SyntaxError
+123 'use strict'; implements => throws SyntaxError
+124 010 + 0o10 + 0b11 + 0x1F + 1_000 => 1050
+125 1__0 => throws SyntaxError
+126 1_ => throws SyntaxError
+127 0_1 => throws SyntaxError
+128 3in [] => throws SyntaxError
+129 .5.toFixed() + 5..toFixed(1) + 1e3.toString() => "15.01000"
+130 '\u{41}\x41\101\ => throws SyntaxError
+131 b' => throws SyntaxError
+132 '\u{110000}' => throws SyntaxError
+133 '\x4' => throws SyntaxError
+134 `a${1}${`b${2}`}\u0041` => "a1b2A"
+135 `\u` => throws SyntaxError
+136 String.raw`\u${1}\n` => "\\u1\\n"
+137 ((a, ...b) => a + b.length)(1, 2, 3) => 3
+138 ((a, a) => 1) => throws SyntaxError
+139 (a = 1) => { 'use strict'; } => throws SyntaxError
+140 function f(a, a) { 'use strict'; } => throws SyntaxError
+141 ({ a: 1, b }) => 1 => throws SyntaxError
+142 ({ a = 1 }) => throws SyntaxError
+143 ({ __proto__: null, __proto__: null }) => throws SyntaxError
+144 ({ 'a b': 1, 2: 3, [`c${1}`]: 4, get x() { return 5; }, set  => 5
+145 JSON.stringify((({ a, b: { c = 5, ...d }, ...e }) => [a, c,  => "[1,5,{\"x\":2},{\"y\":3}]"
+146 JSON.stringify((() => { let a, b, c; [a, , b = 3, ...c] = [1 => "[3,1,[4,5]]"
+147 (() => { const o = {}; ({ a: o.x, b: [o.y] } = { a: 1, b: [2 => 3
+148 [a, b] += 1 => throws SyntaxError
+149 ({ a: 1 } = 1, 2) => throws SyntaxError
+150 (() => { a: for (const x of [1, 2]) { for (;;) { if (x === 1 => "out"
+151 break => throws SyntaxError
+152 continue => throws SyntaxError
+153 x: x: 1 => throws SyntaxError
+154 return 1 => throws SyntaxError
+155 (() => { switch (3) { case 1: return 'a'; default: case 2: r => "b"
+156 (() => { switch (1) { default: default: } })() => throws SyntaxError
+157 (() => { try { throw 1; } catch { return 'c'; } finally { re => "f"
+158 try { } => throws SyntaxError
+159 throw => throws SyntaxError
+160 1 => 1
+161 new.target => throws SyntaxError
+162 (function () { return new.target === undefined; })() => true
+163 super.x => throws SyntaxError
+164 class A { constructor() {} constructor() {} } => throws SyntaxError
+165 class A { #a; #a } => throws SyntaxError
+166 class A { m() { this.#b } } => throws SyntaxError
+167 class A extends B { constructor() { } }; new (class extends  => throws ReferenceError
+168 (() => { class A { #a = 1; static #n = 0; get v() { return t => [3 1 true false 7 "m"]
+169 (() => { class A { #a; static g(o) { return o.#a; } } return => throws TypeError
+170 (() => { class A { accessor = 1; static async *[Symbol.itera => ["3" "accessor" "x y" "get" "set" "static"]
+171 (() => { class A { constructor() { this.t = new.target.name; => ["B" "AB" "s!" true]
+172 new (class extends null { }) => throws TypeError
+173 class extends 5 { } => throws SyntaxError
+174 (class X extends 5 { }) => throws TypeError
+175 async () => { for await (const x of []) await x; } => function 
+176 for await (x of []) ; => throws SyntaxError
+177 () => { await 1 } => throws SyntaxError
+178 function* g() { yield* [1, 2]; const x = yield 3; return x;  => "[{\"value\":1,\"done\":false},{\"value\":2,\"done\":false},{\"value\":3,\"done\":false},{\"value\":9,\"done\":true},{\"done\":true}]"
+179 (() => { function* g() { try { yield 1; } finally { yield 2; => "[{\"value\":2,\"done\":false},{\"value\":5,\"done\":true},{\"done\":true}]"
+180 (() => { function* g() { try { yield 1; } catch (e) { yield  => "[{\"value\":7,\"done\":false},{\"done\":true}]"
+181 function* g() { yield => throws SyntaxError
+182 * 2 } => throws SyntaxError
+183 null ?? undefined ?? 1 => 1
+184 1 || 2 ?? 3 => throws SyntaxError
+185 -1 ** 2 => throws SyntaxError
+186 (-2) ** 3 + 2 ** 3 ** 0 => -6
+187 ({ a: { b() { return this.c; }, c: 4 } }).a?.b?.() => 4
+188 undefined?.x.y.z + ' ' + (void 0)?.[1] => "undefined undefined"
+189 new a?.b() => throws SyntaxError
+190 a?.b = 1 => throws SyntaxError
+191 (() => { const o = { n: null, z: 0, t: 1 }; o.n ??= 1; o.z | => [1 2 3]
+192 typeof undeclared + typeof null + typeof (() => 1) + typeof  => "undefinedobjectfunctionsymbolbigint"
+193 undeclared => throws ReferenceError
+194 (() => { x; let x = 1; })() => throws ReferenceError
+195 (() => { const c = 1; c = 2; })() => throws TypeError
+196 (() => { const c = 1; c++; })() => throws TypeError
+197 (() => { var f = function g() { g = 1; return typeof g; }; r => "function"
+198 (() => { { function inner() { return 1; } } return inner();  => 1
+199 (() => { return hoisted(); function hoisted() { return 'h';  => "h"
+200 (function () { arguments[0] = 9; return [arguments.length, [ => [2 [9 2] "function"]
+201 (function (a) { arguments[0] = 9; return a; })(1) => 9
+202 (function (a) { 'use strict'; arguments[0] = 9; return a; }) => 1
+203 (function () { 'use strict'; return arguments.callee; })() => throws TypeError
+204 (function (a, b = 2, ...c) { }).length + (function () { }).n => "1m"
+205 with ({ a: 5 }) a => 5
+206 var i = 0; do i++; while (i < 5) i => 5
+207 for (var k in { a: 1, b: 2 }) k => "b"
+208 <!-- a comment => undefined
+209 1 => 1
+210 /* a => throws SyntaxError
+211 */ --> another => throws SyntaxError
+212 2 => 2
+213 #!/no => undefined
+214 a => { } () => throws SyntaxError
+215 (a, b) => { }, 1 => 1
+216 let async = 1; async => 1
+217 async x => x => function 
+218 var yield = 1; yield => 1
+219 'use strict'; var yield => throws SyntaxError
+220 enum => throws SyntaxError
+221 import('x', )  instanceof Promise => true
+222 import x from 'y' => throws SyntaxError
+223 import.meta => throws SyntaxError
+224 export default 1 => throws SyntaxError
+225 if (0) ; else if (1) 'x'; else 'y' => "x"
+226 { ; } ;;; 4 => 4
+227 ({}) + [] + {} => "[object Object][object Object]"
+228 [, , 1].length + [1, , ].length => 5
+229 'a' in { a: 1 } && !('b' in {}) && [] instanceof Array => true
+230 1 in 1 => throws TypeError
+231 ({}) instanceof 5 => throws TypeError
+232 [] == false && null == undefined && NaN != NaN && '1' == 1 & => true
+233 1n + 1 => throws TypeError
+234 7n / 2n + ' ' + -7n % 3n + ' ' + 2n ** 64n + ' ' + (5n & 3n) => "3 -1 18446744073709551616 1 7 -8 -6 1180591620717411303424 -5"
+235 1n / 0n => throws RangeError
+236 2n ** -1n => throws RangeError
+237 1n >>> 0n => throws TypeError
+238 BigInt(1.5) => throws RangeError
+239 BigInt('0x1f') + BigInt(' 12 ') + BigInt(true) => 44
+240 BigInt('1x') => throws SyntaxError
+241 BigInt.asIntN(8, 255n) + ' ' + BigInt.asUintN(8, -1n) + ' '  => "-1 255 byw97um9s91dlz68tsi 590295810358705651711"
+242 123456789012345678901234567890n * 98765432109876543210987654 => 9876543210987655033197537352300110384032454
+243 +1n => throws TypeError
+244 1n < 2 && 2n > 1.5 && 1n < '2' && [3n, 1, 2n].sort().join() => "1,2,3"
+245 new Uint8Array([1, 2, 300, -1, 1.9]).join() + ' ' + new Uint => "1,2,44,255,1 1,255,0,2,2"
+246 new Int16Array(new Uint8Array([1, 2])).length + ' ' + new In => "2 513"
+247 new Int16Array(new ArrayBuffer(3)) => throws RangeError
+248 new Int16Array(new ArrayBuffer(4), 1) => throws RangeError
+249 new Uint8Array(new ArrayBuffer(4), 5) => throws RangeError
+250 new Uint8Array(-1) => throws RangeError
+251 new Float32Array([1.1, NaN, -0]).join() + ' ' + new Float16A => "1.100000023841858,NaN,0 1.099609375 Infinity"
+252 new BigInt64Array([1n, -1n]).join() + ' ' + new BigUint64Arr => "1,-1 18446744073709551615"
+253 new BigInt64Array([1]) => throws TypeError
+254 Uint8Array.from('123', (x) => x * 2).join() + ' ' + Uint8Arr => "2,4,6 1,2 1"
+255 Uint8Array(1) => throws TypeError
+256 (() => { const a = new Uint8Array([5, 1, 4, 2, 3]); return [ => "1,4|2,2|1,2,3,4,5|3,2,4,1,5|9,1,4,2,3|2|-1|true|3|5|3|4|15|-9|4,3,3,2,2|4,3,3,2,2|4,6,8,4,6|3,4,3|true|false|4,3,3,2,2|4,3,3,2,2"
+257 (() => { const a = new Uint8Array(4); a.set([1, 2], 1); a.se => "0,1,2,1"
+258 new Uint8Array(2).set([1, 2, 3]) => throws RangeError
+259 (() => { const d = new DataView(new ArrayBuffer(32), 2); d.s => [-2 65534 4000000000 1.5 3.141592653589793 -5 18446744073709551611 -56 200 0.5 2649070 30 2]
+260 new DataView(new ArrayBuffer(1)).getInt16(0) => throws RangeError
+261 new DataView({}) => throws TypeError
+262 (() => { const b = new ArrayBuffer(2, { maxByteLength: 8 }); => [6 1 true 8 1 true]
+263 new ArrayBuffer(2).resize(4) => throws TypeError
+264 (() => { const b = new ArrayBuffer(4); const c = b.transfer( => [true 0 8 8 false]
+265 Object.getOwnPropertyNames(new Uint8Array(2)).join() + ' ' + => "0,1 true false false"
+266 Object.defineProperty(new Uint8Array(2), '0', { value: 1, wr => throws TypeError
+267 Object.freeze(new Uint8Array(2)) => throws TypeError
+268 Object.entries({ b: 1, a: 2, 1: 3, 0: 4 }).join('|') + ' ' + => "0,4|1,3|b,1|a,2 0,b,Symbol(s)"
+269 JSON.stringify(Object.getOwnPropertyDescriptors({ get a() {  => "{\"a\":{\"enumerable\":true,\"configurable\":true},\"b\":{\"value\":2,\"writable\":true,\"enumerable\":true,\"configurable\":true}}"
+270 (() => { const o = Object.freeze({ a: 1 }); o.a = 2; delete  => [1 false true true false]
+271 (() => { 'use strict'; Object.freeze({ a: 1 }).a = 2; })() => throws TypeError
+272 (() => { 'use strict'; delete Object.freeze({ a: 1 }).a; })( => throws TypeError
+273 (() => { 'use strict'; Object.preventExtensions({}).a = 2; } => throws TypeError
+274 Object.defineProperty({}, 'a', { get() { }, value: 1 }) => throws TypeError
+275 Object.defineProperty(Object.defineProperty({}, 'a', { value => throws TypeError
+276 Object.setPrototypeOf(Object.preventExtensions({}), {}) => throws TypeError
+277 (() => { const a = {}; const b = { __proto__: a }; a.__proto => throws TypeError
+278 Object.fromEntries(new Map([['a', 1], ['b', 2]])).b + Object => "21,3"
+279 Object.assign({}, null, 'ab', { c: 1 })[1] + Object.is(-0, 0 => "bfalsetruetrue"
+280 (() => { const log = []; const p = new Proxy({ a: 1 }, { get => ["get a" "has b" "set b" "del b" "keys" "desc a" "def c" "proto" "ext" "prev" "keys" "desc a" "get a" "desc c"]
+281 (() => { const f = new Proxy(function () { return 1; }, { ap => [2 1 "function"]
+282 (() => { const { proxy, revoke } = Proxy.revocable({}, {});  => throws TypeError
+283 new Proxy({}, { ownKeys: () => ['a', 'a'] }).a; Object.keys( => throws TypeError
+284 new Proxy(Object.freeze({ a: 1 }), { get: () => 2 }).a => throws TypeError
+285 Reflect.construct(Date, [0], Array) instanceof Array => true
+286 Reflect.apply(Math.max, null, [1, 3, 2]) + ' ' + Reflect.has => "3 true false"
+287 Reflect.construct(() => 1, []) => throws TypeError
+288 JSON.stringify({ a: [1, , undefined, () => 1], b: undefined, => "{\n  \"a\": [\n    1,\n    null,\n    null,\n    null\n  ],\n  \"c\": \"1970-01-01T00:00:00.000Z\",\n  \"d\": \"é \\ud800\\\"\\n\",\n  \"e\": null,\n  \"f\": 1,\n  \"g\": \"g\"\n}"
+289 JSON.stringify({ a: 1, b: { a: 2, c: 3 } }, ['a', 'b']) + JS => "{\"a\":1,\"b\":{\"a\":2}}[\n--2,\n--{\n----\"a\": 3\n--}\n]"
+290 JSON.stringify(1n) => throws TypeError
+291 (() => { const a = {}; a.a = a; return JSON.stringify(a); }) => throws TypeError
+292 JSON.parse('{"a":[1,2,{"b":null}],"__proto__":5}', (k, v) => => "B"
+293 JSON.parse('{"a":1,}') => throws SyntaxError
+294 JSON.parse("{'a':1}") => throws SyntaxError
+295 JSON.parse('"\n"') => throws SyntaxError
+296 JSON.parse('01') => throws SyntaxError
+297 JSON.parse('[1e5, -0, 1.5E-2, "\\u0041\\/\\b", true]').join( => "100000,0,0.015,A/\b,true"
+298 JSON.parse('') => throws SyntaxError
+299 [3, 1, 10, 2].sort() + ' ' + [3, 1, 10, 2].sort((a, b) => a  => "1,10,2,3 1,2,3,10 4 a,b,"
+300 [1, [2, [3, [4]]]].flat(Infinity) + ' ' + [1, 2].flatMap((x) => "1,2,3,4 4 3,4,3,4 1,2,0"
+301 [1, 2, 3, 4, 5].splice(1, 2, 'a', 'b', 'c') + ' ' + [1, 2, 3 => "2,3 2,3 1,2,9 0,1,4"
+302 [1, 2, 3].with(5, 1) => throws RangeError
+303 [].reduce((a, b) => a) => throws TypeError
+304 new Array(-1) => throws RangeError
+305 [1, 2, 3].join(new Proxy({}, { get: () => () => '-' })) => "1-2-3"
+306 (() => { const a = [1, 2, 3]; a.length = 1; a[5] = 6; return => [6 false -1 true 1 ["0" "5"]]
+307 Array.isArray(new Proxy([], {})) + ' ' + Array.of(7).length  => "true 1 3 -1 0,1|1,2"
+308 Object.keys(Array.prototype[Symbol.unscopables]).length > 10 => true
+309 'abc'.at(-1) + 'abc'.padStart(5, '12') + 'abc'.padEnd(6, 'xy => "c12abcabcxyxababx  x|"
+310 'a'.repeat(-1) => throws RangeError
+311 '\u1E9B\u0323'.normalize('NFKC').length + ' ' + 'Å'.normaliz => "1 2 à 2"
+312 'a'.normalize('x') => throws RangeError
+313 'İ'.toLowerCase().length + 'ß'.toUpperCase() + 'ΑΣ'.toLowerC => "2SSας2FI"
+314 'abcdef'.substring(4, 1) + 'abcdef'.substr(-3, 2) + 'abcdef' => "bcddeef98😀A3truetrue"
+315 String.fromCodePoint(1.5) => throws RangeError
+316 'a\ud800'.isWellFormed() + ' ' + 'a\ud800b'.toWellFormed() + => "false a�b 1 x1null <a name=\"&quot;\">x</a>"
+317 'abc'.startsWith(/a/) => throws TypeError
+318 (25).toString(2) + ' ' + (-255.5).toString(16) + ' ' + (0.1) => "11001 -ff.8 0.0022002200 1e+21 1.5e-7"
+319 (1).toString(37) => throws RangeError
+320 (1.005).toFixed(2) + ' ' + (1e21).toFixed(2) + ' ' + (-1.5). => "1.00 1e+21 -2 123.5 0.00001 1.23e+3 0e+0 0.00000000010000000000"
+321 (1).toFixed(101) => throws RangeError
+322 Number('0b101') + ' ' + Number(' 12 ') + ' ' + Number('1_0') => "5 12 NaN 0 NaN Infinity 5 NaN Infinity"
+323 parseInt('0x1fg') + ' ' + parseInt('12', 3) + ' ' + parseInt => "31 5 35 NaN NaN -5 Infinity 123456789012345680000"
+324 Number.isSafeInteger(2 ** 53) + ' ' + Number.isInteger(5.0)  => "false true 2.220446049250313e-16 5e-324 1.7976931348623157e+308"
+325 Math.hypot(3, 4, 12) + ' ' + Math.sign(-0) + ' ' + Math.clz3 => "13 0 31 -5 5.050000190734863 -4 3 0 3 -Infinity NaN"
+326 Math.sumPrecise([1e20, 0.1, -1e20]) => 0.1
+327 new Date(2027, 0, 31, 12).getMonth() + ' ' + new Date('2027- => "0 1798761600000 1803859200000 2027-01-01T08:00:00.000Z NaN NaN null"
+328 new Date(NaN).toISOString() => throws RangeError
+329 Date.parse('Thu, 01 Jan 1970 00:00:10 GMT') + ' ' + Date.par => "10000 1798761600000 NaN NaN 317368281600000"
+330 (() => { const d = new Date(0); d.setUTCFullYear(2024, 1, 30 => ["2024-03-02T02:02:02.001Z" "Sat, 02 Mar 2024 02:02:02 GMT" 6 5 "1970-01-01T00:00:00.005Z"]
+331 new Date(0)[Symbol.toPrimitive]('number') + ' ' + typeof (ne => "0 string 4"
+332 (() => { const m = new Map([[NaN, 1], [0, 2]]); m.set(-0, 3) => [1 3 5 [NaN 0 2 3 4] true false]
+333 (() => { const a = new Set([1, 2, 3]), b = new Set([3, 4]);  => "1,2,3,4|3|1,2|1,2,4|false|true|true|false"
+334 new Set([1]).union([1]) => throws TypeError
+335 Map([]) => throws TypeError
+336 new Map([1]) => throws TypeError
+337 new WeakMap().set(1, 1) => throws TypeError
+338 new WeakSet([{}]).has({}) + ' ' + new WeakRef({ a: 1 }).dere => "false 1 2"
+339 Symbol.for('a') === Symbol.for('a') && Symbol.keyFor(Symbol. => "adSymbol(e)Symbol(Symbol.iterator)"
+340 Symbol() + '' => throws TypeError
+341 new Symbol => throws TypeError
+342 Object(Symbol.iterator) == Symbol.iterator => true
+343 [1, 2, 3].values().map((x) => x * 2).filter((x) => x > 2).ta => "4 0 10 truefalse5"
+344 [1].values().take(-1) => throws RangeError
+345 new Iterator => throws TypeError
+346 (() => { const closed = []; const it = { [Symbol.iterator]:  => 3
+347 [...5] => throws TypeError
+348 const [x] = {} => throws TypeError
+349 const { x } = null => throws TypeError
+350 new Error('m', { cause: 5 }).cause + ' ' + String(new TypeEr => "5 TypeError: t 2 x false"
+351 (() => { const e = new RangeError; return [Object.keys(e).le => [0 true true "string" true false]
+352 (() => { const f = () => f(); f(); })() => throws RangeError
+353 Function('a', 'b', 'return a + b')(1, 2) + ' ' + new Functio => "3 3 2"
+354 Function('a', '}, {') => throws SyntaxError
+355 Function('/*', '*/){') => throws SyntaxError
+356 (function f(a, b) { /* c */ return a; }).toString() + String => "function f(a, b) { /* c */ return a; }function max() { [native code] }class A { x = 1 }get a() { return 1; }"
+357 (function () { return this; }).call(5) instanceof Number &&  => true
+358 (function (a, b) { return [this.x, a, b]; }).bind({ x: 1 },  => "1,2,3 bound f 1"
+359 Function.prototype.call.call(1) => throws TypeError
+360 escape('ü a+😀') + ' ' + unescape('%u0041%41%zz') + ' ' + en => "%FC%20a+%uD83D%uDE00 AA%zz a%20b%26%C3%A9%F0%9F%98%80 a%20b&%C3%A9?# 😀 %23A"
+361 decodeURIComponent('%') => throws URIError
+362 decodeURIComponent('%C0%80') => throws URIError
+363 encodeURIComponent('\ud800') => throws URIError
+364 eval('var ev = 1; ev + 1') + ' ' + (0, eval)('typeof ev') +  => "2 number undefined"
+365 (() => { let x = 1; eval('x = 2'); { let x = 3; eval('x = 4' => 2
+366 (() => { let x; eval('var x'); })() => throws SyntaxError
+367 globalThis === this && delete globalThis.undefined => false
+368 NaN = 5; NaN => NaN
+369 'use strict'; NaN = 5 => throws TypeError
+370 Object.prototype.toString.call(null) + Object.prototype.toSt => "[object Null][object Array][object Function][object X][object Arguments]"
+371 [] + {} + [1, [2, 3]] + null + undefined + { toString: () => => "[object Object]1,2,3nullundefinedvt"
+372 ({ [Symbol.toPrimitive]: (h) => h }) + '' + `${({ [Symbol.to => "defaultstring1"
+373 +{ valueOf: () => ({}), toString: () => ({}) } => throws TypeError
+374 5 % 3 + ' ' + -5 % 3 + ' ' + 5.5 % 2 + ' ' + 1 / (-0 % 1) +  => "2 -2 1.5 -Infinity 2 4294967295 -1 -5 0 4"
+375 (() => { let s = ''; outer: for (var i = 0, j = 10; i < j; i => "0136"
+376 (() => { const fs = []; for (let i = 0; i < 3; i++) fs.push( => [0 1 2]
+377 (() => { const o = { a: 1, b: 2, __proto__: { c: 3, a: 4 } } => ["a" "c"]
+378 structuredClone(new Map([[1, { a: new Date(0) }]])).get(1).a => 0

@@ -357,7 +357,7 @@ impl App {
             x = 76.0 * s;
         }
         // Away from the app, or with this much of a browser, the bar says where the page is from.
-        let from = at.filter(|u| !home || lesser && u.scheme() != "about").map(|u| u.origin().ascii_serialization());
+        let from = at.filter(|u| !home || lesser && u.scheme() != "about").map(|u| from_where(&u));
         let old = c.set_clip(x, 0.0, end - 44.0 * s, h);
         let base = mid + 4.6 * s;
         if let Some(from) = from {
@@ -399,6 +399,15 @@ impl App {
                 }
             }
         }
+    }
+}
+
+/// Where a page is from, as an app's window says it. A file is from no site, and has no name for one.
+fn from_where(u: &Url) -> String {
+    match u.origin() {
+        url::Origin::Tuple(..) => u.origin().ascii_serialization(),
+        _ if u.scheme() == "file" => "A file".to_string(),
+        _ => format!("{}:", u.scheme()),
     }
 }
 
@@ -474,6 +483,12 @@ mod tests {
         app.note(0, Note::Loaded { id, url: Url::parse("https://b.example/").unwrap(), push: true });
         assert!(app.asking.is_none() && app.tabs[0].offer.is_none());
         let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn where_a_page_is_from_is_said_of_files_too() {
+        let said = |u: &str| from_where(&Url::parse(u).unwrap());
+        assert_eq!((said("https://a.example:8443/x"), said("file:///C:/app/index.html"), said("data:text/html,x")), ("https://a.example:8443".into(), "A file".into(), "data:".into()));
     }
 
     #[test]

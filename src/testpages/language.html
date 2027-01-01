@@ -1,0 +1,393 @@
+<!DOCTYPE html>
+<title>-</title>
+<script type="text/plain" id="asked">
+/a.c/s.test('a\nc')
+/^b/m.exec('a\nb').index
+/(?<y>\d{4})-(?<m>\d\d)/.exec('in 2027-01').groups.y
+/(?<y>\d{4})-(?<m>\d\d)/d.exec('in 2027-01').indices.groups.m
+/(?:(?<a>x)|(?<a>y))+/.exec('xy').groups.a
+/(a)|(b)/.exec('b')
+/(?<=\$)\d+(\.\d+)?/.exec('cost $42.50')[0]
+/(?<!\$)\b\d+/.exec('$42 17')[0]
+/(?<=(\d+)(\d+))$/.exec('1053').slice(1)
+/a(?=b)/.exec('acab').index
+/a(?!c)/.exec('acab').index
+/(?=(a+))a*b\1/.exec('baaabac')
+/(z)((a+)?(b+)?(c))*/.exec('zaacbbbcac')
+/(a*)*/.exec('b')
+/(?:a*?)*?b/.exec('aab')[0]
+/a{2}/.exec('aaa')[0] + /a{2,}/.exec('aaaa')[0] + /a{1,2}?/.exec('aaa')[0] + /a{,2}/.test('a{,2}')
+/\bfoo\b/.test('a foo b') && !/\bfoo\b/.test('afoo') && /\Boo\b/.test('foo')
+/[\d-x]+/.exec('12-x')[0] + /[^\W_]+/.exec('__ab_')[0]
+/[\b]/.test('\b') + ' ' + /\cA/.test('\x01') + ' ' + /\c/.test('\\c') + ' ' + /[\c_]/.test('\x1f')
+/\x41\u0042\103/.test('ABC') + ' ' + /\8/.test('8') + ' ' + /\x4/.test('x4') + ' ' + /\u41/.test('u41')
+/\u{1F600}/u.test('😀') + ' ' + /^.$/.test('😀') + ' ' + /^.$/u.test('😀') + ' ' + /[😀]/u.exec('😀')[0].length
+/\p{Lu}+/u.exec('abÀÉ')[0]
+/\p{Script=Greek}+/u.exec('abc αβγ')[0]
+/\p{Script_Extensions=Devanagari}/u.test('\u0964') + ' ' + /\p{sc=Deva}/u.test('\u0964')
+/\P{L}/u.exec('ab1')[0] + /[^\p{L}\d]/u.exec('ab1_')[0]
+/\p{Emoji_Presentation}/u.test('😀') + ' ' + /\p{ASCII_Hex_Digit}+/u.exec('xyzBEEF')[0] + ' ' + /\p{General_Category=Decimal_Number}/u.test('٣')
+/^\p{RGI_Emoji}$/v.test('👨‍👩‍👧') + ' ' + /^\p{Emoji_Keycap_Sequence}$/v.test('1️⃣')
+/[\p{L}--[a-z]]+/v.exec('abcDEF')[0]
+/[\w&&[^\d]]+/v.exec('123abc')[0]
+/[\q{abc|d|}x]/v.exec('zabc')[0] === ''
+/^[\q{abc|d}]$/v.test('abc')
+/[^\p{L}]/v.exec('a1')[0]
+/straße/i.test('STRAßE') + ' ' + /ſ/i.test('s') + ' ' + /ſ/iu.test('s') + ' ' + /\u212a/i.test('k') + ' ' + /\u212a/iu.test('k')
+/[a-z]+/i.exec('ABC')[0] + ' ' + /[^x]/i.test('X') + ' ' + /\w/iu.test('ſ') + ' ' + /Σ/i.test('ς')
+/(?i:a)b/.test('Ab') + ' ' + /(?i:a)b/.test('AB') + ' ' + /(?-i:a)b/i.test('AB') + ' ' + /(?s-m:.)/m.test('\n')
+/\k<a>(?<a>x)/.test('x') + ' ' + /\k/.test('k') + ' ' + /(?<a>.)\k<a>/.exec('abb')[0]
+/(.)\1/i.exec('xAa')[0] + /(.)\1/iu.exec('xÀà')[0]
+/^(?:\d{3}|\(\d{3}\))([-/.])\d{3}\1\d{4}$/.exec('(555).123.4567')[1]
+/./g[Symbol.replace]('abc', '-')
+/$^/.test('') + ' ' + /()/.exec('').length + ' ' + /[]/.test('a') + ' ' + /[^]/.test('\n')
+new RegExp('/', 'g').source + ' ' + new RegExp('').source + ' ' + new RegExp('\n').source + ' ' + new RegExp('[/]').source
+String(new RegExp(/a/gi, 'm')) + String(RegExp(/b/g)) + (RegExp(/b/).constructor === RegExp)
+new RegExp('a', 'gg')
+new RegExp('a', 'uv')
+new RegExp('a', 'q')
+new RegExp('(')
+new RegExp(')')
+new RegExp('[b-a]')
+new RegExp('a**')
+new RegExp('*')
+new RegExp('{1}')
+new RegExp('a{2,1}')
+new RegExp('\\')
+new RegExp('(?<a>x)(?<a>y)')
+new RegExp('(?<1a>x)')
+new RegExp('(?<a>x)\\k<b>')
+new RegExp('(?<a>x)\\k')
+new RegExp('(?<a')
+new RegExp('(?a)')
+new RegExp('(?ii:a)')
+new RegExp('(?i-i:a)')
+new RegExp('(?-:a)')
+new RegExp('\\u{110000}', 'u')
+new RegExp('\\u{', 'u')
+new RegExp('\\-', 'u')
+new RegExp('\\1', 'u')
+new RegExp('\\01', 'u')
+new RegExp('\\c', 'u')
+new RegExp('\\p{Nope}', 'u')
+new RegExp('\\p{Script=Nope}', 'u')
+new RegExp('\\p', 'u')
+new RegExp('\\P{RGI_Emoji}', 'v')
+new RegExp('[^\\p{RGI_Emoji}]', 'v')
+new RegExp('[\\w-a]', 'u')
+new RegExp('[a&&b--c]', 'v')
+new RegExp('[(]', 'v')
+new RegExp('[a--b&&c]', 'v')
+new RegExp(']', 'u')
+new RegExp('}', 'u')
+new RegExp('(?=a)*', 'u')
+new RegExp('(?=a)*').test('a')
+new RegExp('(?<=a)*')
+new RegExp('a{99999999999}').test('a')
+'2027-01-02'.replace(/(\d+)-(\d+)-(\d+)/, '$3/$2/$1 $& $$ $` $\' $4 $0 $10')
+'abc'.replace(/(?<x>b)/, '[$<x>]$<y>') + 'abc'.replace(/b/, '[$<x>]')
+'aXbX'.replaceAll('X', (m, i, s) => i + s.length) + 'aXbX'.replaceAll(/X/g, '$&$&')
+'aa'.replaceAll(/a/, 'b')
+'abcabc'.replace(/(b)(c)/g, (...a) => JSON.stringify(a))
+'abc'.replace(/(?<k>b)/, (...a) => a.at(-1).k.toUpperCase())
+'😀a'.replace(/(?:)/gu, '-') + ' ' + 'ab'.replace(/(?:)/g, '-')
+'a1b2c3'.split(/\d/) + ' ' + 'a1b2c3'.split(/(\d)/) + ' ' + 'abc'.split(/(?:)/) + ' ' + 'abc'.split(/(?:)/, 2)
+'😀b'.split(/(?:)/u).length + ' ' + '😀b'.split('').length + ' ' + ''.split(/a/).length + ' ' + ''.split(/(?:)/).length
+'aBc'.search(/[A-Z]/) + ' ' + 'abc'.search('z') + ' ' + 'a.c'.search('.')
+'a1b22'.match(/\d+/g) + ' ' + 'ab'.match(/\d/g) + ' ' + 'ab'.match(/b/).index + ' ' + 'x'.match().length
+[...'a1b22'.matchAll(/([a-z])(\d+)/g)].map((m) => m.slice(1).join('') + m.index).join()
+'a'.matchAll(/a/)
+(() => { const r = /a/y; r.lastIndex = 1; return [r.test('ba'), r.lastIndex, r.test('ba'), r.lastIndex]; })()
+(() => { const r = /a/g; return [r.exec('aba').index, r.exec('aba').index, r.exec('aba'), r.lastIndex]; })()
+(() => { const r = /\udf06/u; return [r.exec('\ud834\udf06'), /\udf06/.exec('\ud834\udf06').index, /^[^x]$/u.test('\ud834\udf06')]; })()
+(() => { class R extends RegExp { exec(s) { const m = super.exec(s); if (m) m[0] = '<' + m[0] + '>'; return m; } } return ['abc'.match(new R('b'))[0], 'abcb'.replace(new R('b', 'g'), 'z$&'), new R('b').test('b')]; })()
+(() => { const r = /a/; r.exec = () => 5; return r.test('a'); })()
+(() => { const r = /a/g; Object.defineProperty(r, 'lastIndex', { writable: false, value: 0 }); return r.exec('b'); })()
+(() => { const r = /a/; r.compile('b', 'i'); return String(r); })()
+(() => { /(.)(.)/.exec('xyz'); return [RegExp.$1, RegExp.$2, RegExp.$3, RegExp.lastMatch, RegExp['$`'], RegExp["$'"], RegExp.lastParen, RegExp.input]; })()
+RegExp.escape('a.b*c-1 \n/😀') + ' ' + RegExp.escape('1a') + ' ' + RegExp.escape('_x,=')
+RegExp.escape(5)
+RegExp.prototype.source + ' ' + RegExp.prototype.flags + ' ' + RegExp.prototype.global + ' ' + String(RegExp.prototype)
+Object.getOwnPropertyDescriptor(RegExp.prototype, 'global').get.call({})
+RegExp.prototype.exec.call({}, 'a')
+RegExp.prototype.toString.call({ source: 'a', flags: 'b' }) + ' ' + RegExp.prototype[Symbol.split].name + ' ' + RegExp[Symbol.species].name
+Object.getOwnPropertyDescriptor(RegExp.prototype, 'flags').get.call({ hasIndices: 1, global: 1, unicodeSets: 1 })
+/a/dgimsuy.flags + ' ' + /a/v.unicodeSets + ' ' + /a/s.dotAll + ' ' + /a/.hasIndices
+var 1a
+let a; let a
+const a
+if (1) let
+for (let x of [], []) ;
+for (const i = 0, n = 2; i < n; ) break
+(() => { 'use strict'; with ({}) ; })()
+'use strict'; 010
+'use strict'; delete x
+'use strict'; eval = 1
+'use strict'; implements
+010 + 0o10 + 0b11 + 0x1F + 1_000
+1__0
+1_
+0_1
+3in []
+.5.toFixed() + 5..toFixed(1) + 1e3.toString()
+'\u{41}\x41\101\
+b'
+'\u{110000}'
+'\x4'
+`a${1}${`b${2}`}\u0041`
+`\u`
+String.raw`\u${1}\n`
+((a, ...b) => a + b.length)(1, 2, 3)
+((a, a) => 1)
+(a = 1) => { 'use strict'; }
+function f(a, a) { 'use strict'; }
+({ a: 1, b }) => 1
+({ a = 1 })
+({ __proto__: null, __proto__: null })
+({ 'a b': 1, 2: 3, [`c${1}`]: 4, get x() { return 5; }, set x(v) {}, async *g() {}, async h() {}, *i() {} }).x
+JSON.stringify((({ a, b: { c = 5, ...d }, ...e }) => [a, c, d, e])({ a: 1, b: { x: 2 }, y: 3 }))
+JSON.stringify((() => { let a, b, c; [a, , b = 3, ...c] = [1, 2, undefined, 4, 5]; [a, b] = [b, a]; return [a, b, c]; })())
+(() => { const o = {}; ({ a: o.x, b: [o.y] } = { a: 1, b: [2] }); return o.x + o.y; })()
+[a, b] += 1
+({ a: 1 } = 1, 2)
+(() => { a: for (const x of [1, 2]) { for (;;) { if (x === 1) continue a; break a; } } return 'out'; })()
+break
+continue
+x: x: 1
+return 1
+(() => { switch (3) { case 1: return 'a'; default: case 2: return 'b'; } })()
+(() => { switch (1) { default: default: } })()
+(() => { try { throw 1; } catch { return 'c'; } finally { return 'f'; } })()
+try { }
+throw
+1
+new.target
+(function () { return new.target === undefined; })()
+super.x
+class A { constructor() {} constructor() {} }
+class A { #a; #a }
+class A { m() { this.#b } }
+class A extends B { constructor() { } }; new (class extends Object { constructor() { } })
+(() => { class A { #a = 1; static #n = 0; get v() { return this.#a; } set v(x) { this.#a = x; A.#n++; } static has(o) { return #a in o; } static { this.z = 7; } static get n() { return A.#n; } #m() { return 'm'; } m() { return this.#m(); } } const a = new A; a.v += 2; a.v ??= 9; return [a.v, A.n, A.has(a), A.has({}), A.z, a.m()]; })()
+(() => { class A { #a; static g(o) { return o.#a; } } return A.g({}); })()
+(() => { class A { accessor = 1; static async *[Symbol.iterator]() {} 'x y' = 2; 3 = 4; get = 5; set; static = 6; } const a = new A; return Object.keys(a); })()
+(() => { class A { constructor() { this.t = new.target.name; } who() { return 'A'; } static s() { return 's'; } } class B extends A { who() { return super.who() + 'B'; } static s() { return super.s() + '!'; } } return [new B().t, new B().who(), B.s(), Object.getPrototypeOf(B) === A]; })()
+new (class extends null { })
+class extends 5 { }
+(class X extends 5 { })
+async () => { for await (const x of []) await x; }
+for await (x of []) ;
+() => { await 1 }
+function* g() { yield* [1, 2]; const x = yield 3; return x; } (() => { const i = g(); return JSON.stringify([i.next(), i.next(), i.next(), i.next(9), i.next()]); })()
+(() => { function* g() { try { yield 1; } finally { yield 2; } } const i = g(); i.next(); return JSON.stringify([i.return(5), i.next(), i.next()]); })()
+(() => { function* g() { try { yield 1; } catch (e) { yield e; } } const i = g(); i.next(); return JSON.stringify([i.throw(7), i.next()]); })()
+function* g() { yield
+* 2 }
+null ?? undefined ?? 1
+1 || 2 ?? 3
+-1 ** 2
+(-2) ** 3 + 2 ** 3 ** 0
+({ a: { b() { return this.c; }, c: 4 } }).a?.b?.()
+undefined?.x.y.z + ' ' + (void 0)?.[1]
+new a?.b()
+a?.b = 1
+(() => { const o = { n: null, z: 0, t: 1 }; o.n ??= 1; o.z ||= 2; o.t &&= 3; return [o.n, o.z, o.t]; })()
+typeof undeclared + typeof null + typeof (() => 1) + typeof Symbol() + typeof 1n
+undeclared
+(() => { x; let x = 1; })()
+(() => { const c = 1; c = 2; })()
+(() => { const c = 1; c++; })()
+(() => { var f = function g() { g = 1; return typeof g; }; return f(); })()
+(() => { { function inner() { return 1; } } return inner(); })()
+(() => { return hoisted(); function hoisted() { return 'h'; } })()
+(function () { arguments[0] = 9; return [arguments.length, [].slice.call(arguments), typeof arguments.callee]; })(1, 2)
+(function (a) { arguments[0] = 9; return a; })(1)
+(function (a) { 'use strict'; arguments[0] = 9; return a; })(1)
+(function () { 'use strict'; return arguments.callee; })()
+(function (a, b = 2, ...c) { }).length + (function () { }).name + (() => { }).name + ({ m() { } }).m.name
+with ({ a: 5 }) a
+var i = 0; do i++; while (i < 5) i
+for (var k in { a: 1, b: 2 }) k
+<!-- a comment
+1
+/* a
+*/ --> another
+2
+#!/no
+a => { } ()
+(a, b) => { }, 1
+let async = 1; async
+async x => x
+var yield = 1; yield
+'use strict'; var yield
+enum
+import('x', )  instanceof Promise
+import x from 'y'
+import.meta
+export default 1
+if (0) ; else if (1) 'x'; else 'y'
+{ ; } ;;; 4
+({}) + [] + {}
+[, , 1].length + [1, , ].length
+'a' in { a: 1 } && !('b' in {}) && [] instanceof Array
+1 in 1
+({}) instanceof 5
+[] == false && null == undefined && NaN != NaN && '1' == 1 && !(null == 0) && 1n == 1
+1n + 1
+7n / 2n + ' ' + -7n % 3n + ' ' + 2n ** 64n + ' ' + (5n & 3n) + ' ' + (5n | 3n) + ' ' + (5n ^ -3n) + ' ' + ~5n + ' ' + (1n << 70n) + ' ' + (-9n >> 1n)
+1n / 0n
+2n ** -1n
+1n >>> 0n
+BigInt(1.5)
+BigInt('0x1f') + BigInt(' 12 ') + BigInt(true)
+BigInt('1x')
+BigInt.asIntN(8, 255n) + ' ' + BigInt.asUintN(8, -1n) + ' ' + (123456789012345678901234567890n).toString(36) + ' ' + 0x1fffffffffffffffffn
+123456789012345678901234567890n * 987654321098765432109876543210n / 12345678901234567n
++1n
+1n < 2 && 2n > 1.5 && 1n < '2' && [3n, 1, 2n].sort().join()
+new Uint8Array([1, 2, 300, -1, 1.9]).join() + ' ' + new Uint8ClampedArray([1, 300, -1, 1.5, 2.5]).join()
+new Int16Array(new Uint8Array([1, 2])).length + ' ' + new Int16Array(new Uint8Array([1, 2]).buffer)[0]
+new Int16Array(new ArrayBuffer(3))
+new Int16Array(new ArrayBuffer(4), 1)
+new Uint8Array(new ArrayBuffer(4), 5)
+new Uint8Array(-1)
+new Float32Array([1.1, NaN, -0]).join() + ' ' + new Float16Array([1.1])[0] + ' ' + Math.f16round(65520)
+new BigInt64Array([1n, -1n]).join() + ' ' + new BigUint64Array([-1n])[0]
+new BigInt64Array([1])
+Uint8Array.from('123', (x) => x * 2).join() + ' ' + Uint8Array.of(1, 2).join() + ' ' + Uint8Array.BYTES_PER_ELEMENT
+Uint8Array(1)
+(() => { const a = new Uint8Array([5, 1, 4, 2, 3]); return [a.slice(1, 3), a.subarray(-2), a.toSorted(), a.toReversed(), a.with(0, 9), a.indexOf(4), a.lastIndexOf(9), a.includes(2), a.at(-1), a.find((x) => x > 4), a.findLast((x) => x < 4), a.findLastIndex((x) => x < 4), a.reduce((x, y) => x + y), a.reduceRight((x, y) => x - y), a.fill(7, 1, 2), a.copyWithin(0, 3), a.map((x) => x * 2), a.filter((x) => x > 2), a.every((x) => x), a.some((x) => x > 8), a.reverse(), a.sort((x, y) => y - x)].join('|'); })()
+(() => { const a = new Uint8Array(4); a.set([1, 2], 1); a.set(new Uint16Array([513]), 3); return a.join(); })()
+new Uint8Array(2).set([1, 2, 3])
+(() => { const d = new DataView(new ArrayBuffer(32), 2); d.setInt16(0, -2); d.setUint32(2, 4e9, true); d.setFloat32(6, 1.5); d.setFloat64(10, Math.PI, true); d.setBigInt64(18, -5n); d.setInt8(26, 200); d.setFloat16(28, .5); return [d.getInt16(0), d.getUint16(0), d.getUint32(2, true), d.getFloat32(6), d.getFloat64(10, true), d.getBigInt64(18), d.getBigUint64(18), d.getInt8(26), d.getUint8(26), d.getFloat16(28), d.getInt32(2), d.byteLength, d.byteOffset]; })()
+new DataView(new ArrayBuffer(1)).getInt16(0)
+new DataView({})
+(() => { const b = new ArrayBuffer(2, { maxByteLength: 8 }); const u = new Uint8Array(b); b.resize(6); const n = u.length; b.resize(1); return [n, u.length, b.resizable, b.maxByteLength, b.slice(0, 1).byteLength, ArrayBuffer.isView(u)]; })()
+new ArrayBuffer(2).resize(4)
+(() => { const b = new ArrayBuffer(4); const c = b.transfer(8); return [b.detached, b.byteLength, c.byteLength, new Uint8Array(c).length, c.transferToFixedLength().resizable]; })()
+Object.getOwnPropertyNames(new Uint8Array(2)).join() + ' ' + ('1' in new Uint8Array(2)) + ' ' + ('2' in new Uint8Array(2)) + ' ' + ('-0' in new Uint8Array(2))
+Object.defineProperty(new Uint8Array(2), '0', { value: 1, writable: false })
+Object.freeze(new Uint8Array(2))
+Object.entries({ b: 1, a: 2, 1: 3, 0: 4 }).join('|') + ' ' + Reflect.ownKeys({ b: 1, [Symbol('s')]: 2, 0: 3 }).map(String)
+JSON.stringify(Object.getOwnPropertyDescriptors({ get a() { return 1; }, b: 2 }))
+(() => { const o = Object.freeze({ a: 1 }); o.a = 2; delete o.a; o.b = 1; return [o.a, 'b' in o, Object.isFrozen(o), Object.isSealed(o), Object.isExtensible(o)]; })()
+(() => { 'use strict'; Object.freeze({ a: 1 }).a = 2; })()
+(() => { 'use strict'; delete Object.freeze({ a: 1 }).a; })()
+(() => { 'use strict'; Object.preventExtensions({}).a = 2; })()
+Object.defineProperty({}, 'a', { get() { }, value: 1 })
+Object.defineProperty(Object.defineProperty({}, 'a', { value: 1 }), 'a', { value: 2 })
+Object.setPrototypeOf(Object.preventExtensions({}), {})
+(() => { const a = {}; const b = { __proto__: a }; a.__proto__ = b; })()
+Object.fromEntries(new Map([['a', 1], ['b', 2]])).b + Object.groupBy([1, 2, 3], (x) => x % 2 ? 'o' : 'e').o.join()
+Object.assign({}, null, 'ab', { c: 1 })[1] + Object.is(-0, 0) + Object.is(NaN, NaN) + Object.hasOwn({ a: 1 }, 'a')
+(() => { const log = []; const p = new Proxy({ a: 1 }, { get(t, k, r) { log.push('get ' + String(k)); return Reflect.get(t, k, r); }, has(t, k) { log.push('has ' + k); return k in t; }, set(t, k, v) { log.push('set ' + k); t[k] = v; return true; }, deleteProperty(t, k) { log.push('del ' + k); return delete t[k]; }, ownKeys(t) { log.push('keys'); return Reflect.ownKeys(t); }, getOwnPropertyDescriptor(t, k) { log.push('desc ' + k); return Reflect.getOwnPropertyDescriptor(t, k); }, defineProperty(t, k, d) { log.push('def ' + k); return Reflect.defineProperty(t, k, d); }, getPrototypeOf() { log.push('proto'); return Array.prototype; }, isExtensible(t) { log.push('ext'); return Reflect.isExtensible(t); }, preventExtensions(t) { log.push('prev'); return Reflect.preventExtensions(t); } }); p.a; 'b' in p; p.b = 2; delete p.b; Object.keys(p); Object.defineProperty(p, 'c', { value: 1, configurable: true }); p instanceof Array; Object.isExtensible(p); Object.preventExtensions(p); ({ ...p }); return log; })()
+(() => { const f = new Proxy(function () { return 1; }, { apply: (t, me, a) => a.length, construct: () => ({ made: 1 }) }); return [f(1, 2), new f().made, typeof f]; })()
+(() => { const { proxy, revoke } = Proxy.revocable({}, {}); revoke(); proxy.a; })()
+new Proxy({}, { ownKeys: () => ['a', 'a'] }).a; Object.keys(new Proxy({}, { ownKeys: () => ['a', 'a'] }))
+new Proxy(Object.freeze({ a: 1 }), { get: () => 2 }).a
+Reflect.construct(Date, [0], Array) instanceof Array
+Reflect.apply(Math.max, null, [1, 3, 2]) + ' ' + Reflect.has({ a: 1 }, 'a') + ' ' + Reflect.set(Object.freeze({ a: 1 }), 'a', 2)
+Reflect.construct(() => 1, [])
+JSON.stringify({ a: [1, , undefined, () => 1], b: undefined, c: new Date(0), d: 'é\u2028\ud800"\n', e: NaN, f: Object(1), g: { toJSON: (k) => k } }, null, 2)
+JSON.stringify({ a: 1, b: { a: 2, c: 3 } }, ['a', 'b']) + JSON.stringify([1, { a: 2 }], (k, v) => typeof v === 'number' ? v + 1 : v, '--')
+JSON.stringify(1n)
+(() => { const a = {}; a.a = a; return JSON.stringify(a); })()
+JSON.parse('{"a":[1,2,{"b":null}],"__proto__":5}', (k, v) => k === 'b' ? 'B' : v).a[2].b
+JSON.parse('{"a":1,}')
+JSON.parse("{'a':1}")
+JSON.parse('"\n"')
+JSON.parse('01')
+JSON.parse('[1e5, -0, 1.5E-2, "\\u0041\\/\\b", true]').join()
+JSON.parse('')
+[3, 1, 10, 2].sort() + ' ' + [3, 1, 10, 2].sort((a, b) => a - b) + ' ' + [3, , 1, undefined].sort().length + ' ' + ['b', , 'a'].toSorted()
+[1, [2, [3, [4]]]].flat(Infinity) + ' ' + [1, 2].flatMap((x) => [x, [x]]).length + ' ' + [1, 2, 3, 4].copyWithin(0, 2) + ' ' + [1, 2, 3].fill(0, -1)
+[1, 2, 3, 4, 5].splice(1, 2, 'a', 'b', 'c') + ' ' + [1, 2, 3].toSpliced(0, 1) + ' ' + [1, 2, 3].with(-1, 9) + ' ' + Array.from({ length: 3 }, (_, i) => i * i)
+[1, 2, 3].with(5, 1)
+[].reduce((a, b) => a)
+new Array(-1)
+[1, 2, 3].join(new Proxy({}, { get: () => () => '-' }))
+(() => { const a = [1, 2, 3]; a.length = 1; a[5] = 6; return [a.length, 3 in a, a.indexOf(undefined), a.includes(undefined), a.findIndex((x) => x === undefined), Object.keys(a)]; })()
+Array.isArray(new Proxy([], {})) + ' ' + Array.of(7).length + ' ' + [].concat([1], 2, [[3]]).length + ' ' + [1, 2, 3].lastIndexOf(3, -2) + ' ' + [...[1, 2].entries()].join('|')
+Object.keys(Array.prototype[Symbol.unscopables]).length > 10
+'abc'.at(-1) + 'abc'.padStart(5, '12') + 'abc'.padEnd(6, 'xy') + 'ab'.repeat(2) + ' x '.trimStart() + ' x '.trimEnd() + '|'
+'a'.repeat(-1)
+'\u1E9B\u0323'.normalize('NFKC').length + ' ' + 'Å'.normalize('NFD').length + ' ' + 'a\u0300'.normalize() + ' ' + '\uAC00'.normalize('NFD').length
+'a'.normalize('x')
+'İ'.toLowerCase().length + 'ß'.toUpperCase() + 'ΑΣ'.toLowerCase() + 'ŉ'.toUpperCase().length + 'ﬁ'.toUpperCase()
+'abcdef'.substring(4, 1) + 'abcdef'.substr(-3, 2) + 'abcdef'.slice(-2) + 'abc'.codePointAt(1) + String.fromCodePoint(128512, 65) + 'a-b-c'.lastIndexOf('-') + 'abc'.startsWith('b', 1) + 'abc'.endsWith('b', 2)
+String.fromCodePoint(1.5)
+'a\ud800'.isWellFormed() + ' ' + 'a\ud800b'.toWellFormed() + ' ' + 'b'.localeCompare('a') + ' ' + 'x'.concat(1, null) + ' ' + 'x'.anchor('"')
+'abc'.startsWith(/a/)
+(25).toString(2) + ' ' + (-255.5).toString(16) + ' ' + (0.1).toString(3).slice(0, 12) + ' ' + (1e21).toString() + ' ' + (1.5e-7).toString()
+(1).toString(37)
+(1.005).toFixed(2) + ' ' + (1e21).toFixed(2) + ' ' + (-1.5).toFixed(0) + ' ' + (123.456).toPrecision(4) + ' ' + (0.00001).toPrecision(1) + ' ' + (1234.5).toExponential(2) + ' ' + (0).toExponential() + ' ' + (1e-10).toFixed(20)
+(1).toFixed(101)
+Number('0b101') + ' ' + Number(' 12 ') + ' ' + Number('1_0') + ' ' + Number('') + ' ' + Number('-0x1') + ' ' + Number('Infinity') + ' ' + Number([5]) + ' ' + Number('.') + ' ' + Number('1e1000')
+parseInt('0x1fg') + ' ' + parseInt('12', 3) + ' ' + parseInt('z', 36) + ' ' + parseInt('') + ' ' + parseInt('9', 9) + ' ' + parseFloat('-.5e1x') + ' ' + parseFloat('Infinityx') + ' ' + parseInt('123456789012345678901')
+Number.isSafeInteger(2 ** 53) + ' ' + Number.isInteger(5.0) + ' ' + Number.EPSILON + ' ' + Number.MIN_VALUE + ' ' + Number.MAX_VALUE
+Math.hypot(3, 4, 12) + ' ' + Math.sign(-0) + ' ' + Math.clz32(1) + ' ' + Math.imul(4294967295, 5) + ' ' + Math.fround(5.05) + ' ' + Math.trunc(-4.7) + ' ' + Math.cbrt(27) + ' ' + Math.round(-0.5) + ' ' + Math.round(2.5) + ' ' + Math.max() + ' ' + Math.min(1, NaN)
+Math.sumPrecise([1e20, 0.1, -1e20])
+new Date(2027, 0, 31, 12).getMonth() + ' ' + new Date('2027-01-01').getTime() + ' ' + Date.UTC(2027, 1, 29) + ' ' + new Date('2027-01-01T10:00:00+02:00').toISOString() + ' ' + new Date(NaN).getTime() + ' ' + new Date(8.64e15 + 1).valueOf() + ' ' + JSON.stringify(new Date(NaN))
+new Date(NaN).toISOString()
+Date.parse('Thu, 01 Jan 1970 00:00:10 GMT') + ' ' + Date.parse('1 January 2027 00:00 UTC') + ' ' + Date.parse('nope') + ' ' + Date.parse('-000000-01-01T00:00:00Z') + ' ' + Date.parse('+012027-01-01T00:00:00Z')
+(() => { const d = new Date(0); d.setUTCFullYear(2024, 1, 30); d.setUTCHours(25, 61, 61, 1001); return [d.toISOString(), d.toUTCString(), d.getUTCDay(), d.setTime(5), d.toJSON()]; })()
+new Date(0)[Symbol.toPrimitive]('number') + ' ' + typeof (new Date(0) + 1) + ' ' + (new Date(5) - 1)
+(() => { const m = new Map([[NaN, 1], [0, 2]]); m.set(-0, 3); const seen = []; for (const [k] of m) { seen.push(k); if (m.size < 5) m.set(m.size, 1); } return [m.get(NaN), m.get(0), m.size, seen, m.delete(NaN), m.has(NaN)]; })()
+(() => { const a = new Set([1, 2, 3]), b = new Set([3, 4]); return [[...a.union(b)], [...a.intersection(b)], [...a.difference(b)], [...a.symmetricDifference(b)], a.isSubsetOf(b), new Set([3]).isSubsetOf(b), a.isSupersetOf(new Set([1])), a.isDisjointFrom(b)].join('|'); })()
+new Set([1]).union([1])
+Map([])
+new Map([1])
+new WeakMap().set(1, 1)
+new WeakSet([{}]).has({}) + ' ' + new WeakRef({ a: 1 }).deref().a + ' ' + Map.groupBy([1, 2, 3], (x) => x > 1).get(true).length
+Symbol.for('a') === Symbol.for('a') && Symbol.keyFor(Symbol.for('a')) + Symbol('d').description + String(Symbol('e')) + Symbol.iterator.toString()
+Symbol() + ''
+new Symbol
+Object(Symbol.iterator) == Symbol.iterator
+[1, 2, 3].values().map((x) => x * 2).filter((x) => x > 2).take(1).toArray() + ' ' + Iterator.from({ next: () => ({ done: true }) }).toArray().length + ' ' + [1, 2, 3].values().drop(1).flatMap((x) => [x, x]).reduce((a, b) => a + b) + ' ' + [1].values().some((x) => x) + [1].values().every((x) => !x) + [5].values().find((x) => x)
+[1].values().take(-1)
+new Iterator
+(() => { const closed = []; const it = { [Symbol.iterator]: () => ({ next: () => ({ value: 1, done: false }), return() { closed.push('r'); return {}; } }) }; for (const x of it) break; const [a] = it; try { for (const x of it) throw 1; } catch { } return closed.length; })()
+[...5]
+const [x] = {}
+const { x } = null
+new Error('m', { cause: 5 }).cause + ' ' + String(new TypeError('t')) + ' ' + new AggregateError([1, 2], 'x').errors.length + ' ' + Error.prototype.toString.call({ name: '', message: 'x' }) + ' ' + ('cause' in new Error('m'))
+(() => { const e = new RangeError; return [Object.keys(e).length, e instanceof Error, Object.getPrototypeOf(RangeError) === Error, typeof e.stack, Error.isError(e), Error.isError({})]; })()
+(() => { const f = () => f(); f(); })()
+Function('a', 'b', 'return a + b')(1, 2) + ' ' + new Function('...a', 'return a.length')(1, 2, 3) + ' ' + Function('a,b', 'return b')(1, 2)
+Function('a', '}, {')
+Function('/*', '*/){')
+(function f(a, b) { /* c */ return a; }).toString() + String(Math.max) + String(class A { x = 1 }) + String({ get a() { return 1; } }.__lookupGetter__('a'))
+(function () { return this; }).call(5) instanceof Number && (function () { 'use strict'; return this; }).call(5) === 5
+(function (a, b) { return [this.x, a, b]; }).bind({ x: 1 }, 2)(3) + ' ' + (function f(a, b) { }).bind().name + ' ' + (function f(a, b) { }).bind(null, 1).length
+Function.prototype.call.call(1)
+escape('ü a+😀') + ' ' + unescape('%u0041%41%zz') + ' ' + encodeURIComponent('a b&é😀') + ' ' + encodeURI('a b&é?#') + ' ' + decodeURIComponent('%F0%9F%98%80') + ' ' + decodeURI('%23%41')
+decodeURIComponent('%')
+decodeURIComponent('%C0%80')
+encodeURIComponent('\ud800')
+eval('var ev = 1; ev + 1') + ' ' + (0, eval)('typeof ev') + ' ' + (() => { 'use strict'; eval('var inner = 1'); return typeof inner; })()
+(() => { let x = 1; eval('x = 2'); { let x = 3; eval('x = 4'); } return x; })()
+(() => { let x; eval('var x'); })()
+globalThis === this && delete globalThis.undefined
+NaN = 5; NaN
+'use strict'; NaN = 5
+Object.prototype.toString.call(null) + Object.prototype.toString.call([]) + Object.prototype.toString.call(function () { }) + Object.prototype.toString.call({ [Symbol.toStringTag]: 'X' }) + Object.prototype.toString.call((function () { return arguments; })())
+[] + {} + [1, [2, 3]] + null + undefined + { toString: () => 't', valueOf: () => 'v' } + `${{ toString: () => 't', valueOf: () => 'v' }}`
+({ [Symbol.toPrimitive]: (h) => h }) + '' + `${({ [Symbol.toPrimitive]: (h) => h })}` + +({ [Symbol.toPrimitive]: (h) => h === 'number' ? 1 : 2 })
++{ valueOf: () => ({}), toString: () => ({}) }
+5 % 3 + ' ' + -5 % 3 + ' ' + 5.5 % 2 + ' ' + 1 / (-0 % 1) + ' ' + (1 << 33) + ' ' + (-1 >>> 0) + ' ' + (-1 >> 31) + ' ' + ~~-5.9 + ' ' + (2 ** 32 | 0) + ' ' + (5 ^ 1)
+(() => { let s = ''; outer: for (var i = 0, j = 10; i < j; i++, j--) { switch (i) { case 2: continue; case 4: break outer; } s += i; } return s + j; })()
+(() => { const fs = []; for (let i = 0; i < 3; i++) fs.push(() => i); return fs.map((f) => f()); })()
+(() => { const o = { a: 1, b: 2, __proto__: { c: 3, a: 4 } }; const s = []; for (const k in o) { s.push(k); delete o.b; } return s; })()
+structuredClone(new Map([[1, { a: new Date(0) }]])).get(1).a.getTime()
+</script>
+<script>
+// What expressions and whole scripts come to, or the kind of mistake they are: each line is a script.
+const said = [], lines = document.getElementById('asked').textContent.trim().split('\n');
+const show = (v) => typeof v === 'string' ? JSON.stringify(v) : v === null || v === undefined ? String(v) : Array.isArray(v) ? '[' + v.map(show).join(' ') + ']' : typeof v === 'function' ? 'function ' + v.name : typeof v === 'symbol' || typeof v === 'bigint' ? String(v) : typeof v === 'object' ? Object.prototype.toString.call(v) : Object.is(v, -0) ? '-0' : String(v);
+lines.forEach((code, i) => {
+  let got;
+  try { got = show((0, eval)(code)); } catch (e) { got = 'throws ' + (e && e.name || show(e)); }
+  said.push(`${i + 1} ${code.slice(0, 60)} => ${got.replaceAll('\n', '\\n')}`);
+});
+document.title = said.join('\n');
+</script>

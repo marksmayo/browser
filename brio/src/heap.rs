@@ -444,7 +444,7 @@ impl Heap {
             self.mark(v);
         }
         match unsafe { &(*o.0).data } {
-            Data::None | Data::Date(_) | Data::Host(_) => {}
+            Data::None | Data::Date(_) | Data::Temporal(_) | Data::Host(_) => {}
             Data::Func(f) => {
                 self.mark(f.env);
                 self.mark(f.home);

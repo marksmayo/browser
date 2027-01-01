@@ -1608,6 +1608,18 @@ fn drawing_properties_do_as_the_page_says() {
     page_says(include_str!("testpages/svgprops.html"), include_str!("testpages/svgprops.txt"));
 }
 
+/// So are these: what ordinary properties come to.
+#[test]
+fn properties_come_to_what_the_page_says() {
+    page_says(include_str!("testpages/cssprops.html"), include_str!("testpages/cssprops.txt"));
+}
+
+/// And what some hundreds of pieces of JavaScript come to, right and wrong ones.
+#[test]
+fn the_language_comes_to_what_the_page_says() {
+    page_says(include_str!("testpages/language.html"), include_str!("testpages/language.txt"));
+}
+
 #[test]
 fn databases_do_as_the_page_says() {
     page_says(include_str!("testpages/idb.html"), include_str!("testpages/idb.txt"));
@@ -1688,7 +1700,7 @@ fn a_style_block_keeps_shorthands_and_longhands_in_step() {
     assert_eq!(p.eval("(() => { b.cssText = 'margin: 1px !important'; b.setProperty('margin-left', '2px'); return [b.marginLeft, b.marginRight, b.getPropertyPriority('margin-right'), b.getPropertyPriority('margin-left')].join('|'); })()"), "2px|1px|important|");
     // What comes out of the styles: the shortest way of saying a line, and rows that are a share of a height not set.
     assert_eq!(p.eval("(() => { b.cssText = 'grid-row: span a / span 2 b; grid-auto-flow: row dense; flex: calc(-1) 1 calc(1px - 1em)'; var c = getComputedStyle(document.getElementById('b')); return [c.gridRow, c.gridAutoFlow, c.flex].join('|'); })()"), "span a / span 2 b|dense|0 1 0px");
-    assert_eq!(p.eval("(() => { var g = getComputedStyle(document.getElementById('g')); return [g.gridTemplateRows, g.gridTemplate, g.height].join('|'); })()"), "40px 20px|40px 20px / 300px|40px");
+    assert_eq!(p.eval("(() => { var g = getComputedStyle(document.getElementById('g')); return [g.gridTemplateRows, g.gridTemplate, g.height].join('|'); })()"), "40px 20px|100% / 300px|40px");
 }
 
 #[test]
@@ -2359,6 +2371,206 @@ fn text_in_monospace_alone_is_smaller() {
         <pre>x<code>x</code><b style='font-family:serif'>x</b></pre><code style='font-size:1em'>x</code><code style='font-size:1rem'>x</code><h2><code>x</code></h2><p id=o></p>\
         <script>o.id = [...document.querySelectorAll('code, span, pre, b')].map(e => parseFloat(getComputedStyle(e).fontSize)).join(' ')</script>");
     p.id("40 16 20 13 16 16 6.5 8 13 13 16 13 16 19.5");
+}
+
+#[test]
+fn grids_come_out_as_in_chrome() {
+    // Where Chrome puts the boxes in each of these grids, as left, top, width and height. None has
+    // text in it, so that no font has a say.
+    let cases = [
+        // The least a track may be, with an automatic least size of what is in it (CSS Grid 2, 6.6).
+        (r#"<g style="width:100px;grid:20px/auto auto"><i style="width:80px"></i><i><b style="width:70px"></b></i></g>"#, "0 0 80 20, 80 0 70 20"),
+        (r#"<g style="width:50px;grid:20px/minmax(auto,30px) 1fr"><i><b style="width:60px"></b></i><i></i></g>"#, "0 0 30 20, 30 0 20 20"),
+        (r#"<g style="width:50px;grid:20px/auto"><i style="overflow:hidden"><b style="width:90px"></b></i></g>"#, "0 0 50 20"),
+        (r#"<g style="width:50px;grid:20px/auto"><i style="min-width:0"><b style="width:90px"></b></i></g>"#, "0 0 50 20"),
+        // Tracks that grow (11.5 to 11.8).
+        (r#"<g style="width:200px;grid:20px/minmax(20px,60px) minmax(10px,1fr) auto"><i></i><i></i><i><b></b></i></g>"#, "0 0 60 20, 60 0 120 20, 180 0 20 20"),
+        (r#"<g style="width:200px;grid:20px/auto fit-content(40px) min-content max-content;justify-content:start"><i><b></b><b></b></i><i><b></b><b></b><b></b></i><i><b></b><b></b></i><i><b></b><b></b></i></g>"#, "0 0 40 20, 40 0 40 20, 80 0 20 20, 100 0 40 20"),
+        (r#"<g style="width:300px;grid:20px/auto auto 1fr"><i style="grid-column:span 2"><b style="width:100px"></b></i><i></i></g>"#, "0 0 100 20, 100 0 200 20"),
+        (r#"<g style="width:300px;grid:20px 20px/auto max-content 50px;justify-content:start"><i style="grid-column:span 2"><b style="width:100px"></b></i><i></i><i><b></b></i><i></i><i></i></g>"#, "0 0 100 20, 100 0 50 20, 0 20 60 20, 60 20 40 20, 100 20 50 20"),
+        (r#"<g style="width:200px;grid:20px/.2fr .3fr"><i></i><i></i></g>"#, "0 0 40 20, 40 0 60 20"),
+        (r#"<g style="display:inline-grid;grid:20px/1fr 2fr"><i><b style="width:30px"></b></i><i><b style="width:30px"></b></i></g>"#, "0 0 30 20, 30 0 60 20"),
+        (r#"<g style="display:inline-grid;min-width:150px;grid:20px/1fr 2fr"><i></i><i></i></g>"#, "0 0 50 20, 50 0 100 20"),
+        (r#"<g style="width:100px;grid-template-rows:repeat(2,minmax(0,.4fr))"><i style="grid-row:span 2;height:100px"></i><i></i><i></i></g>"#, "0 0 100 100, 0 64 100 8, 0 72 100 8"),
+        (r#"<g style="width:100px;min-height:90px;grid-template-rows:1fr 2fr"><i></i><i></i></g>"#, "0 0 100 30, 0 30 100 60"),
+        (r#"<g style="width:100px;max-height:60px;grid-template-rows:1fr 2fr"><i style="height:60px"></i><i></i></g>"#, "0 0 100 60, 0 60 100 0"),
+        (r#"<g style="width:100px;height:120px;grid-template-rows:auto 30px auto"><i style="height:10px"></i><i></i><i></i></g>"#, "0 0 100 10, 0 50 100 30, 0 80 100 40"),
+        // Shares of a size that is not known.
+        (r#"<g style="width:100px;grid-template-rows:50% 20px"><i style="height:30px"></i><i></i></g>"#, "0 0 100 30, 0 25 100 20"),
+        (r#"<g style="width:100px;gap:10%;grid-template-columns:1fr 1fr"><i style="height:20px"></i><i></i><i style="height:20px"></i></g>"#, "0 0 45 20, 55 0 45 20, 0 24 45 20"),
+        (r#"<g style="display:inline-grid;grid:30px/50% 50px"><i><b style="width:60px"></b></i><i></i></g>"#, "0 0 55 30, 55 0 50 30"),
+        // Repetitions made to fit.
+        (r#"<g style="width:230px;gap:10px;grid:20px/repeat(auto-fill,50px)"><i></i><i style="grid-column:-2"></i></g>"#, "0 0 50 20, 180 0 50 20"),
+        (r#"<g style="width:230px;gap:10px;grid:20px/repeat(auto-fit,minmax(50px,1fr))"><i></i><i></i></g>"#, "0 0 110 20, 120 0 110 20"),
+        (r#"<g style="width:230px;gap:10px;grid:20px/[a] 20px repeat(auto-fill,[b] 30px [c] 10px) [d] 20px"><i style="grid-column:b 2"></i><i style="grid-column:d"></i><i style="grid-column:c -1"></i></g>"#, "90 0 30 20, 210 0 20 20, 190 30 10 0"),
+        (r#"<g style="width:200px;min-height:95px;gap:5px;grid-template-rows:repeat(auto-fill,20px)"><i></i><i style="grid-row:-2"></i></g>"#, "0 0 200 20, 0 75 200 20"),
+        (r#"<g style="display:inline-grid;min-width:120px;grid:20px/repeat(auto-fill,50px)"><i style="grid-column:-2"></i></g>"#, "100 0 50 20"),
+        (r#"<g style="width:200px;gap:10px;justify-content:center;grid:20px/repeat(auto-fit,30px)"><i></i><i style="grid-column:4"></i></g>"#, "65 0 30 20, 105 0 30 20"),
+        // Tracks nobody described, and where things go.
+        (r#"<g style="width:200px;grid:10px/20px;grid-auto-columns:30px 40px;grid-auto-rows:15px 25px"><i style="grid-area:-4/-4"></i><i style="grid-area:3/3"></i><i style="grid-area:1/1"></i></g>"#, "0 0 30 15, 120 65 40 25, 70 40 20 10"),
+        (r#"<g style="width:100px;grid:20px 20px/repeat(4,20px);grid-auto-rows:20px"><i style="grid-column:span 3"></i><i style="grid-column:span 2"></i><i></i><i style="order:-1"></i><i></i></g>"#, "20 0 60 20, 0 20 40 20, 40 20 20 20, 0 0 20 20, 60 20 20 20"),
+        (r#"<g style="width:100px;grid:20px 20px/repeat(4,20px);grid-auto-flow:dense;grid-auto-rows:20px"><i style="grid-column:span 3"></i><i style="grid-column:span 2"></i><i></i><i></i></g>"#, "0 0 60 20, 0 20 40 20, 60 0 20 20, 40 20 20 20"),
+        (r#"<g style="width:100px;grid:repeat(3,20px)/auto-flow dense 20px"><i style="grid-row:span 2"></i><i style="grid-row:span 2"></i><i></i><i style="grid-row:3"></i></g>"#, "0 0 20 40, 20 0 20 40, 0 40 20 20, 20 40 20 20"),
+        (r#"<g style="width:90px;grid:'a a b' 20px 'a a c' 20px/1fr 1fr 1fr"><i style="grid-area:c"></i><i style="grid-area:a"></i><i style="grid-column:b-start;grid-row:1"></i><i style="grid-column:span a-end/b"></i></g>"#, "60 20 30 20, 0 0 60 40, 60 0 30 20, 60 40 30 0"),
+        // Where an item stands in its area.
+        (r#"<g style="width:100px;grid:60px/100px"><i style="justify-self:end;align-self:center"></i></g>"#, "100 30 0 0"),
+        (r#"<g style="width:100px;grid:60px/100px"><i style="justify-self:left;align-self:flex-end"></i></g>"#, "0 60 0 0"),
+        (r#"<g style="width:100px;grid:60px/100px;direction:rtl"><i style="justify-self:start"></i><i style="justify-self:left;grid-area:1/1"></i><i style="justify-self:self-start;direction:ltr;grid-area:1/1"></i></g>"#, "100 60 0 0, 0 0 0 60, 0 0 0 60"),
+        (r#"<g style="width:40px;grid:20px/40px"><i style="justify-self:center;width:60px"></i><i style="justify-self:safe center;width:60px;grid-area:1/1"></i><i style="justify-self:unsafe end;width:60px;grid-area:1/1"></i></g>"#, "-10 20 60 0, 0 0 60 20, -20 0 60 20"),
+        (r#"<g style="width:100px;grid:60px/100px"><i style="margin:auto 0 auto auto;width:20px;height:20px"></i></g>"#, "80 20 20 20"),
+        (r#"<g style="width:100px;grid:60px/100px"><i style="aspect-ratio:2"></i><i style="aspect-ratio:2;align-self:stretch;grid-area:1/1"></i><i style="aspect-ratio:2;justify-self:stretch;grid-area:1/1"></i></g>"#, "0 60 100 50, 0 0 120 60, 0 0 100 50"),
+        (r#"<g style="width:100px;grid:60px/100px"><canvas width=20 height=10></canvas><canvas width=20 height=10 style="justify-self:stretch;grid-area:1/1"></canvas><canvas width=20 height=10 style="place-self:stretch;grid-area:1/1"></canvas></g>"#, "0 60 20 10, 0 0 100 50, 0 0 100 60"),
+        (r#"<g style="width:100px;height:100px;grid:20px 20px/20px 20px;align-content:space-between;justify-content:space-evenly"><i></i><i></i><i style="grid-column:span 2"></i></g>"#, "20 0 20 20, 60 0 20 20, 20 80 60 20"),
+        (r#"<g style="width:30px;height:30px;grid:40px/40px;place-content:end"><i></i></g>"#, "-10 -10 40 40"),
+        (r#"<g style="width:30px;height:30px;grid:40px/40px;place-content:safe end"><i></i></g>"#, "0 0 40 40"),
+        // Baselines, the first and the last.
+        (r#"<g style="width:200px;grid:auto/auto-flow 40px;align-items:baseline"><i><b style="height:30px"></b></i><i style="padding-top:15px"><b></b></i><i style="align-self:start"></i></g>"#, "0 0 40 30, 40 5 40 25, 80 0 40 0"),
+        (r#"<g style="width:200px;grid:auto/auto-flow 40px;align-items:last baseline"><i><b style="height:30px"></b></i><i style="padding-bottom:15px"><b></b></i><i style="align-self:start"></i></g>"#, "0 0 40 30, 40 20 40 25, 80 0 40 0"),
+        (r#"<g style="width:200px;grid:70px/auto-flow 40px;align-items:last baseline"><i style="padding-bottom:5px"><b></b></i><i style="padding-bottom:15px"><b></b></i></g>"#, "0 45 40 15, 40 45 40 25"),
+        // Subgrids.
+        (r#"<g style="width:200px;gap:10px;grid:20px/20px 50px 30px 40px"><g style="grid-column:2/5;grid-template-columns:subgrid"><i></i><i></i><i></i></g></g>"#, "30 0 140 20, 30 0 50 20, 90 0 30 20, 130 0 40 20"),
+        (r#"<g style="width:100px;gap:10px;grid:20px 30px 40px/50px"><g style="grid-row:1/4;grid-template-rows:subgrid"><i></i><i></i><i></i></g></g>"#, "0 0 50 110, 0 0 50 20, 0 30 50 30, 0 70 50 40"),
+        (r#"<g style="width:200px;gap:10px;grid:auto auto/auto auto;justify-content:start"><g style="grid-area:1/1/3/3;grid-template:subgrid/subgrid;margin:1px;border:2px solid;padding:3px"><i><b style="width:30px;height:30px"></b></i><i><b style="width:50px"></b></i><i></i><i><b style="height:20px"></b></i></g></g>"#, "1 1 100 70, 6 6 30 30, 46 6 50 30, 6 46 30 20, 46 46 50 20"),
+        (r#"<g style="width:200px;gap:10px;grid:40px/50px 50px"><g style="grid-column:1/3;grid-template-columns:subgrid;gap:30px"><i></i><i></i></g></g>"#, "0 0 110 40, 0 0 40 40, 70 0 40 40"),
+        (r#"<g style="width:200px;grid:40px/50px 50px"><g style="grid-column:1/3;grid-template-columns:subgrid;gap:0;column-gap:20px"><i></i><i></i></g></g>"#, "0 0 100 40, 0 0 40 40, 60 0 40 40"),
+        (r#"<g style="width:200px;grid:21px 20px/[a] 20px [b] 30px [c] 40px [d]"><g style="grid-column:b/d;grid-template-columns:subgrid [x] [y] [z]"><i style="grid-column:c"></i><i style="grid-column:y/z"></i><i style="grid-column:x/d"></i></g></g>"#, "20 0 70 21, 50 0 40 7, 50 7 40 7, 20 14 70 7"),
+        (r#"<g style="width:200px;grid:20px/20px 30px 40px 50px"><g style="grid-column:2/5;grid-template-columns:subgrid;padding-left:5px"><g style="grid-column:2/4;grid-template-columns:subgrid"><i></i><i></i></g></g></g>"#, "20 0 120 20, 50 0 90 20, 50 0 40 20, 90 0 50 20"),
+        (r#"<g style="width:200px;grid:20px/20px 30px 40px"><g style="grid-column:1/4;grid-template-columns:subgrid;direction:rtl"><i></i><i></i></g></g>"#, "0 0 90 20, 50 0 40 20, 20 0 30 20"),
+        (r#"<g style="width:200px;gap:4px;grid:auto auto/50px 50px 50px"><g style="grid-row:span 2;grid-template-rows:subgrid"><i style="height:10px"></i><i></i></g><g style="grid-row:span 2;grid-template-rows:subgrid"><i style="height:30px"></i><i></i></g><g style="grid-row:span 2;grid-template-rows:subgrid"><i></i><i style="height:25px"></i></g></g>"#, "0 0 50 59, 0 0 50 10, 0 34 50 25, 54 0 50 59, 54 0 50 30, 54 34 50 25, 108 0 50 59, 108 0 50 30, 108 34 50 25"),
+        (r#"<g style="width:100px;grid:auto auto auto/50px;place-content:start"><g style="grid-row:1/4;grid-template-rows:subgrid;border-bottom:20px solid"><i style="height:10px"></i></g></g>"#, "0 0 50 30, 0 0 50 10"),
+        (r#"<g style="width:200px;grid:auto/40px 40px;align-items:baseline"><i style="padding-top:20px"><b></b></i><g style="grid-template-rows:subgrid;align-items:baseline;align-self:stretch"><i><b></b></i></g></g>"#, "0 0 40 30, 40 0 40 30, 40 20 40 10"),
+        // What is placed absolutely.
+        (r#"<g style="position:relative;width:100px;padding:5px;grid:20px 30px/40px 50px"><a style="grid-area:2/2;inset:0"></a><a style="grid-column:2;inset:0"></a><a style="inset:3px"></a><a style="grid-column:1/2;right:0;top:0"></a><a style="grid-column:7/9;inset:0"></a></g>"#, "45 25 65 35, 45 0 65 60, 3 3 104 54, 41 0 4 4, 0 0 110 60"),
+        (r#"<g style="position:relative;width:100px;padding:5px;grid:20px 30px/40px 50px"><a style="grid-area:2/2;place-self:center"></a><a style="grid-area:1/2;place-self:end"></a><a style="grid-area:2/2;inset:0;place-self:end"></a></g>"#, "75.5 40.5 4 4, 106 56 4 4, 106 56 4 4"),
+        (r#"<g style="position:relative;width:100px;grid:20px 30px/40px 50px"><i style="grid-area:1/1"><a style="grid-area:2/2;inset:0"></a><a style="grid-area:2/2"></a></i></g>"#, "0 0 40 20, 40 20 60 30, 0 0 4 4"),
+        (r#"<g style="position:relative;width:100px;grid:20px/40px 50px;direction:rtl"><a style="grid-column:1;inset:0"></a><a style="grid-column:1/3;inset:0;place-self:start"></a></g>"#, "0 0 100 20, 96 0 4 4"),
+        (r#"<g style="position:relative;width:200px;height:100px"><a style="inset:10px;place-self:center;width:190px;height:90px"><b style="display:block;width:30px"></b></a></g>"#, "5 5 190 90"),
+        (r#"<g style="position:relative;width:200px;height:100px"><a style="inset:10px;place-self:safe center;width:190px;height:90px"><b style="display:block;width:30px"></b></a></g>"#, "10 10 190 90"),
+        (r#"<g style="position:relative;width:200px;height:100px"><a style="inset:10px;place-self:center;width:250px;height:120px"><b style="display:block;width:30px"></b></a></g>"#, "0 0 250 120"),
+        (r#"<g style="position:relative;width:200px;height:100px"><a style="inset:10px;place-self:center;margin-left:auto"><b style="display:block;width:30px"></b></a></g>"#, "160 45 30 10"),
+        (r#"<g style="position:relative;width:200px;height:100px"><a style="inset:10px;place-self:last baseline"><b style="display:block;width:30px"></b></a></g>"#, "160 80 30 10"),
+        (r#"<g style="position:relative;width:200px;height:100px;direction:rtl"><a style="inset:10px;place-self:center;width:250px;height:120px"><b style="display:block;width:30px"></b></a></g>"#, "-50 0 250 120"),
+        (r#"<g style="position:relative;width:200px;height:100px;direction:rtl"><a style="inset:10px;place-self:end"><b style="display:block;width:30px"></b></a></g>"#, "10 80 30 10"),
+        (r#"<g style="position:relative;width:100px;height:100px;padding:5px"><a style="inset:0;width:100%;height:100%;grid-area:1/1/auto/auto"></a><a style="inset:0;width:100%;height:100%;grid-area:auto/auto/1/1"></a></g>"#, "5 5 105 105, 0 0 5 5"),
+        (r#"<g style="position:relative;width:100px;height:60px;direction:rtl"><a style="inset:10px;width:30px"></a><a style="inset:10px 20px 50px 0;min-height:30px"></a></g>"#, "60 10 30 40, 0 10 80 30"),
+        // Grids in other things and other things in grids.
+        (r#"<div style="float:left"><g style="grid:20px/auto"><i><b style="float:left;clear:both"></b><b style="float:left;clear:both;width:30px"></b><b style="float:left"></b></i></g></div>"#, "0 0 50 20, 0 0 50 20"),
+        (r#"<div style="display:flex;width:200px"><g style="flex:1;grid:20px/1fr 1fr"><i></i><i></i></g><g style="grid:20px/30px 40px"><i></i><i></i></g></div>"#, "0 0 130 20, 0 0 65 20, 65 0 65 20, 130 0 70 20, 130 0 30 20, 160 0 40 20"),
+        (r#"<g style="width:200px;grid:auto/1fr 1fr"><g style="grid:20px/1fr 1fr;gap:10px"><i></i><i></i></g><i></i></g>"#, "0 0 100 20, 0 0 45 20, 55 0 45 20, 100 0 100 20"),
+        (r#"<div style="display:table;width:150px"><div style="display:table-cell"><g style="grid:20px/auto auto"><i></i><i></i></g></div></div>"#, "0 0 150 20, 0 0 75 20, 75 0 75 20"),
+        (r#"<div style="float:left"><g style="grid:20px/auto 30px"><i><b></b><b></b></i><i></i></g></div>"#, "0 0 70 20, 0 0 40 20, 40 0 30 20"),
+        (r#"<g style="width:0;grid:auto/auto auto"><i><canvas width=10 height=10 style="height:100%"></canvas></i><i><b style="width:1px;height:50px"></b></i></g>"#, "0 0 50 50, 0 0 50 50, 50 0 1 50"),
+        (r#"<g style="width:100px;aspect-ratio:4;align-content:center"><i style="height:60px"></i></g>"#, "0 0 100 60"),
+    ];
+    let css = "section{width:300px;height:150px;position:relative;font-size:0;line-height:0}g{display:grid}i,a{display:block}a{position:absolute;min-width:4px;min-height:4px}b{display:inline-block;width:20px;height:10px}canvas{display:block}";
+    let sections: String = cases.iter().map(|c| format!("<section>{}</section>", c.0)).collect();
+    let mut p = Hands::on(&format!("<!DOCTYPE html><style>body{{margin:8px}}{css}</style>{sections}<script></script>"));
+    let got = p.eval(r#"[...document.querySelectorAll('section')].map(s=>{const p=s.getBoundingClientRect();return [...s.querySelectorAll('g,i,a,canvas')].slice(s.firstElementChild.tagName=='G'?1:0).map(e=>{const r=e.getBoundingClientRect();return [r.x-p.x,r.y-p.y,r.width,r.height].map(v=>Math.round(v*100)/100).join(' ')}).join(', ')}).join('\n')"#);
+    let wrong: Vec<String> = got.lines().zip(&cases).filter(|(got, c)| *got != c.1).map(|(got, c)| format!("{}\n   is {got}\n  not {}", c.0, c.1)).collect();
+    assert!(got.lines().count() == cases.len() && wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+#[test]
+fn grid_styles_read_as_in_chrome() {
+    // What scripts read back of what they wrote, then what the styles come to once the grid is laid out.
+    let mut p = Hands::on("<!DOCTYPE html><div id=b></div><div id=w style='position:relative;width:300px'></div><script>var b = document.getElementById('b'), w = document.getElementById('w');</script>");
+    let got = p.eval(r##"(() => {
+const said = (p, v, ...q) => { b.style.cssText = ''; b.style[p] = v; return q.map(q => b.style[q]).join(' | '); };
+const out = [
+ ...['none','1fr','[a] 10px [b c] repeat(2, [d] 1fr)','repeat(auto-fill, [x] 20px [y]) 1fr','repeat(auto-fill, 20px) auto','repeat(0, 1px)','minmax(1fr, 2px)','subgrid','subgrid [a] repeat(2, [b c]) []','10px [auto]','10px [span]','fit-content(20%) minmax(min-content, 1fr)','-1px'].map(v => v + ' => ' + said('gridTemplateColumns', v, 'gridTemplateColumns')),
+ ...['a','1 / 3','a / a','a / b','span 2 / 3','auto / auto','2 a / span b 3','1 / 2 / 3'].map(v => v + ' => ' + said('gridRow', v, 'gridRowStart', 'gridRowEnd', 'gridRow')),
+ ...['a','a / b','a / b / a','1 / 2 / 3 / 4','a / a / a / b'].map(v => v + ' => ' + said('gridArea', v, 'gridArea', 'gridColumnEnd')),
+ ...['none','10px / 1fr','"a b" 20px "c d" / 1fr 2fr','[x] "a" [y] 10px [z]','"a" / repeat(2, 1fr)','auto-flow / 1fr','dense auto-flow 10px / 1fr','1fr / auto-flow dense 10px 20px','auto-flow'].map(v => v + ' => ' + said('grid', v, 'grid', 'gridTemplate', 'gridAutoFlow', 'gridAutoRows', 'gridAutoColumns')),
+ ...['grid','inline-grid','grid-lanes'].map(v => 'display ' + v + ' ' + CSS.supports('display', v)),
+];
+const seen = (own, inner, ...q) => { w.innerHTML = `<div style="display:grid;${own}">${inner}</div>`; const c = getComputedStyle(w.firstChild); return q.map(q => c[q]).join(' | '); };
+const i = '<div style="height:10px"></div>';
+out.push(seen('grid-template-columns:[a] 1fr [b] repeat(2, 20px [c])', i, 'gridTemplateColumns', 'gridTemplateRows'),
+ seen('grid-template-columns:repeat(auto-fill, [a] 90px [b])', i, 'gridTemplateColumns'),
+ seen('grid-template-columns:repeat(auto-fit, [a] 90px [b])', i, 'gridTemplateColumns'),
+ seen('grid-template-columns:10px;grid-auto-columns:20px', '<div style="grid-column:-4/4"></div>', 'gridTemplateColumns'),
+ seen('grid-template-areas:"x y"', i, 'gridTemplateColumns', 'gridTemplateAreas'),
+ seen('', '', 'gridTemplateColumns', 'gridTemplateRows'),
+ seen('grid-template-columns:10px 20px', '<div style="display:grid;grid-column:1/3;grid-template-columns:subgrid [p] [q]"></div>', 'gridTemplateColumns') + ' > ' + getComputedStyle(w.firstChild.firstChild).gridTemplateColumns,
+ seen('grid-template-columns:10% 1fr;padding:5px', i, 'gridTemplateColumns'));
+return out.join('\n');
+})()"##);
+    let want = r#"none => none
+1fr => 1fr
+[a] 10px [b c] repeat(2, [d] 1fr) => [a] 10px [b c] repeat(2, [d] 1fr)
+repeat(auto-fill, [x] 20px [y]) 1fr =>
+repeat(auto-fill, 20px) auto =>
+repeat(0, 1px) =>
+minmax(1fr, 2px) =>
+subgrid => subgrid
+subgrid [a] repeat(2, [b c]) [] => subgrid [a] repeat(2, [b c]) []
+10px [auto] =>
+10px [span] =>
+fit-content(20%) minmax(min-content, 1fr) => fit-content(20%) minmax(min-content, 1fr)
+-1px =>
+a => a | a | a
+1 / 3 => 1 | 3 | 1 / 3
+a / a => a | a | a
+a / b => a | b | a / b
+span 2 / 3 => span 2 | 3 | span 2 / 3
+auto / auto => auto | auto | auto
+2 a / span b 3 => 2 a | span 3 b | 2 a / span 3 b
+1 / 2 / 3 =>  |  |
+a => a | a
+a / b => a / b | b
+a / b / a => a / b | b
+1 / 2 / 3 / 4 => 1 / 2 / 3 / 4 | 4
+a / a / a / b => a / a / a / b | b
+none => none | none | row | auto | auto
+10px / 1fr => 10px / 1fr | 10px / 1fr | row | auto | auto
+"a b" 20px "c d" / 1fr 2fr => "a b" 20px "c d" / 1fr 2fr | "a b" 20px "c d" / 1fr 2fr | row | auto | auto
+[x] "a" [y] 10px [z] =>  |  |  |  |
+"a" / repeat(2, 1fr) =>  |  |  |  |
+auto-flow / 1fr => none / 1fr | none / 1fr | row | auto | auto
+dense auto-flow 10px / 1fr => auto-flow dense 10px / 1fr | none / 1fr | dense | 10px | auto
+1fr / auto-flow dense 10px 20px => 1fr / auto-flow dense 10px 20px | 1fr / none | column dense | auto | 10px 20px
+auto-flow =>  |  |  |  |
+display grid true
+display inline-grid true
+display grid-lanes false
+[a] 260px [b] 20px [c] 20px [c] | 10px
+[a] 90px [b a] 90px [b a] 90px [b]
+[a] 90px [b a] 0px [b a] 0px [b]
+20px 20px 10px 20px 20px
+300px | none
+none | none
+10px 20px > subgrid [p] [q] []
+29px 261px"#;
+    for (got, want) in got.lines().zip(want.lines()) {
+        assert_eq!(got.trim_end(), want);
+    }
+    assert_eq!(got.lines().count(), want.lines().count());
+}
+
+#[test]
+fn tracks_change_bit_by_bit_and_scroll() {
+    // Chrome's answers, as above. Lists of another make change half way.
+    let mut p = Hands::on("<!DOCTYPE html><div id=w style='width:400px;display:grid'></div>\
+        <div id=s style='width:100px;height:50px;overflow:hidden'><div style='display:grid;grid:40px 40px/60px 90px'><i></i></div></div>\
+        <div id=t style='display:grid;width:100px;height:50px;overflow:hidden;padding:5px;grid:40px 40px/60px 90px'><i></i></div><script></script>");
+    for (from, to, at, want) in [
+        ("10px 1fr", "30px 1fr", 0.25, "15px 385px"),
+        ("10px", "30px 20px", 0.25, "10px"),
+        ("10px", "30px 20px", 0.75, "30px 20px"),
+        ("[a] 10px [b] 10px", "[c] 20px [b] 30px", 0.5, "[c] 15px [b] 20px"),
+        ("minmax(10px, 1fr) 10px", "minmax(30px, 200px) 50px", 0.25, "380px 20px"),
+        ("repeat(2, 10px 20px)", "repeat(2, 30px 40px)", 0.5, "20px 30px 20px 30px"),
+        ("repeat(2, 10px 20px)", "10px 20px 30px 40px", 0.25, "10px 20px 10px 20px"),
+        ("10px", "minmax(20px, 2fr)", 0.25, "10px"),
+        ("10px auto", "20px 50px", 0.5, "15px 50px"),
+        ("none", "10px", 0.25, "none"),
+    ] {
+        let got = p.eval(&format!("(() => {{ const w = document.getElementById('w'), a = w.animate([{{ gridTemplateColumns: '{from}' }}, {{ gridTemplateColumns: '{to}' }}], {{ duration: 1000, fill: 'both' }});\
+            a.pause(); a.currentTime = {at} * 1000; const now = getComputedStyle(w).gridTemplateColumns; a.cancel(); return now; }})()"));
+        assert_eq!(got, want, "{from} to {to}");
+    }
+    // A grid that scrolls reaches as far as its tracks do, be there anything in them or not.
+    assert_eq!(p.eval("['s', 't'].map((i) => { const e = document.getElementById(i); return [e.scrollWidth, e.scrollHeight].join(); }).join(' ')"), "100,80 160,90");
 }
 
 /// What Chrome says of the same page.

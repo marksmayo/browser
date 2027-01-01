@@ -560,6 +560,14 @@ pub fn setup(vm: &mut Vm) {
             vm.getter_on(c, k, f);
         }
     }
+    for n in ["lastParen", "$+"] {
+        let k = vm.core.intern_str(n);
+        vm.getter_on(c, k, |vm, _, _| {
+            let (s, m) = vm.last_match.clone();
+            let v = if m.len() > 2 { vm.group_value(s.as_str(), &m, m.len() / 2 - 1) } else { UNDEFINED };
+            Ok(if v.is_undef() { Value::str(vm.empty) } else { v })
+        });
+    }
 
     r.regexp_exec = vm.method_on(p, "exec", 1, |vm, this, args| {
         let Some(o) = this.to_obj().filter(|o| o.class == Class::RegExp) else { return vm.incompatible("RegExp.prototype.exec", this) };
