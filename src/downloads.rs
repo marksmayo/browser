@@ -63,7 +63,7 @@ fn disposition(headers: &[(String, String)]) -> Option<&str> {
 }
 
 /// The bytes that `%41` and the like stand for.
-fn unpercent(s: &str) -> String {
+pub(crate) fn unpercent(s: &str) -> String {
     let b = s.as_bytes();
     let mut out = Vec::with_capacity(b.len());
     let mut i = 0;

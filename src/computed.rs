@@ -2,8 +2,9 @@
 
 use crate::css::{self, Color, Display, GradientKind, Len, Reach, Tok};
 use crate::effects::{BgImage, BgSize, Blend, Effects, Filter};
-use crate::gridcss::{Bound, GridLine, Template, Track};
+use crate::gridcss::{Bound, GridLine, Part, Template, Times, Track};
 use crate::style::{LineH, Size, Style, VAlignC};
+use std::rc::Rc;
 
 const BOXES: [&str; 4] = ["border-box", "padding-box", "content-box", "text"];
 
@@ -67,7 +68,7 @@ pub struct Used {
     pub outer: (f32, f32),
     pub margin: [f32; 4],
     pub padding: [f32; 4],
-    pub tracks: Option<[Vec<f32>; 2]>,
+    pub tracks: Option<crate::layout::Tracks>,
 }
 
 /// One value for each side, as short as it can be said.
@@ -152,30 +153,60 @@ fn filters(list: &[Filter<f32>], text: Color) -> String {
     list.iter().map(one).collect::<Vec<_>>().join(" ")
 }
 
-fn tracks(t: &Template<Size>, used: Option<&[f32]>) -> String {
-    if let Some(sizes) = used.filter(|s| !s.is_empty()) {
-        // Grid 1, 7.2.6: the tracks as they came out, with the names of the lines between them.
-        let named = |i: usize| {
-            let here: Vec<&str> = t.names.iter().filter(|(_, at)| *at == i).map(|(n, _)| &**n).collect();
-            (!here.is_empty() && t.repeat.is_none()).then(|| format!("[{}]", here.join(" ")))
-        };
-        let mut out: Vec<String> = Vec::new();
-        for (i, v) in sizes.iter().enumerate() {
-            out.extend(named(i));
-            out.push(px(*v));
+/// A name as it is written in a style sheet (CSSOM 2.1).
+pub fn ident(name: &str) -> String {
+    let mut out = String::new();
+    for (i, c) in name.chars().enumerate() {
+        let early = i == 0 || (i == 1 && name.starts_with('-'));
+        if c.is_control() || (c.is_ascii_digit() && early) {
+            out.push_str(&format!("\\{:x} ", c as u32));
+        } else if !(c.is_ascii_alphanumeric() || matches!(c, '-' | '_') || !c.is_ascii()) || name == "-" {
+            out.extend(['\\', c]);
+        } else {
+            out.push(c);
         }
-        out.extend(named(sizes.len()));
-        return out.join(" ");
     }
-    if t.tracks.is_empty() && t.repeat.is_none() {
-        return "none".to_string();
+    out
+}
+
+fn names_at(names: &[(Rc<str>, i32)], line: i32) -> String {
+    format!("[{}]", names.iter().filter(|n| n.1 == line).map(|(n, _)| ident(n)).collect::<Vec<_>>().join(" "))
+}
+
+/// Grid 1, 7.2.6: the tracks as they came out, with the names of the lines between them.
+fn tracks_used(t: &Template<Size>, used: &crate::layout::Tracks, a: usize) -> String {
+    let (sizes, names) = (&used.at[a], t.names_for(used.repeats[a]));
+    if used.lent[a] {
+        return std::iter::once("subgrid".to_string()).chain((0..=sizes.len() as i32).map(|i| names_at(&names, i))).collect::<Vec<_>>().join(" ");
     }
-    let all = |l: &[Track<Size>]| l.iter().map(track).collect::<Vec<_>>();
-    let mut out = all(&t.tracks);
-    if let Some(r) = &t.repeat {
-        out.insert(r.at.min(out.len()), format!("repeat({}, {})", if r.fit { "auto-fit" } else { "auto-fill" }, all(&r.tracks).join(" ")));
+    let mut out: Vec<String> = Vec::new();
+    for i in 0..=sizes.len() {
+        let line = i as i32 - used.before[a] as i32;
+        if !t.subgrid && names.iter().any(|n| n.1 == line) {
+            out.push(names_at(&names, line));
+        }
+        out.extend(sizes.get(i).map(|s| px(s.1)));
     }
-    out.join(" ")
+    if sizes.is_empty() { "none".to_string() } else { out.join(" ") }
+}
+
+/// A track list as its style has it.
+fn tracks(t: &Template<Size>) -> String {
+    fn all(parts: &[Part], list: &[Track<Size>], t: &Template<Size>) -> String {
+        let one = |p: &Part| match p {
+            Part::Names(n) if n.is_empty() && !t.subgrid => None,
+            Part::Names(n) => Some(format!("[{}]", n.iter().map(|n| ident(n)).collect::<Vec<_>>().join(" "))),
+            Part::Track(i) => list.get(*i).map(track),
+            Part::Repeat(Times::N(n), inner) => Some(format!("repeat({n}, {})", all(inner, list, t))),
+            Part::Repeat(Times::Auto(fit), inner) => Some(format!("repeat({}, {})", if *fit { "auto-fit" } else { "auto-fill" }, all(inner, t.repeat.as_ref().map_or(&[], |r| &r.tracks), t))),
+        };
+        parts.iter().filter_map(one).collect::<Vec<_>>().join(" ")
+    }
+    match all(&t.parts, &t.tracks, t) {
+        list if t.subgrid => format!("subgrid {list}").trim_end().to_string(),
+        list if list.is_empty() => "none".to_string(),
+        list => list,
+    }
 }
 
 fn track(t: &Track<Size>) -> String {
@@ -191,16 +222,16 @@ fn track(t: &Track<Size>) -> String {
     if a == b || (a == "auto" && b.ends_with("fr")) || b.starts_with("fit-content") { b } else { format!("minmax({a}, {b})") }
 }
 
-fn line(l: &GridLine) -> String {
+pub fn line(l: &GridLine) -> String {
     match l {
         GridLine::Auto => "auto".to_string(),
         GridLine::Line(n) => n.to_string(),
         GridLine::Span(n) => format!("span {n}"),
-        GridLine::Named(name, n) => format!("{n} {name}"),
+        GridLine::Named(name, n) => format!("{n} {}", ident(name)),
         // The shortest way of saying it: a span of one is not written.
-        GridLine::Until(name, 1) => format!("span {name}"),
-        GridLine::Until(name, n) => format!("span {n} {name}"),
-        GridLine::Area(name) => name.to_string(),
+        GridLine::Until(name, 1) => format!("span {}", ident(name)),
+        GridLine::Until(name, n) => format!("span {n} {}", ident(name)),
+        GridLine::Area(name) => ident(name),
     }
 }
 
@@ -268,7 +299,7 @@ pub fn value(st: &Style, prop: &str, used: &mut dyn FnMut() -> Option<Used>) -> 
             let i = usize::from(prop.ends_with("rows"));
             let own = [&st.grid_columns, &st.grid_rows][i];
             let u = used().and_then(|u| u.tracks);
-            return Some(tracks(own, u.as_ref().map(|t| &t[i][..])));
+            return Some(u.map_or_else(|| tracks(own), |t| tracks_used(own, &t, i)));
         }
         "transform" if !st.fx.transform.is_empty() => {
             // The other transform properties and the origin have answers of their own.
@@ -308,23 +339,11 @@ pub fn value(st: &Style, prop: &str, used: &mut dyn FnMut() -> Option<Used>) -> 
             let (a, b) = (part("row-gap"), part("column-gap"));
             return Some(if a == b { a } else { format!("{a} {b}") });
         }
-        "grid-column" | "grid-row" => return Some(lines(&["start", "end"].map(|k| part(&format!("{prop}-{k}"))))),
-        "grid-area" => return Some(lines(&["grid-row-start", "grid-column-start", "grid-row-end", "grid-column-end"].map(&mut part))),
-        // Grid 1, 7.4: the rows, each after the areas it holds where areas are named, then the columns.
-        "grid-template" => {
-            let (rows, columns) = (part("grid-template-rows"), part("grid-template-columns"));
-            let sizes: Vec<&str> = rows.split(' ').collect();
-            let after = |s: String| if columns == "none" { s } else { format!("{s} / {columns}") };
-            return Some(match &st.grid_areas {
-                Some(_) if rows == "none" => after(part("grid-template-areas")),
-                Some(a) if sizes.len() == a.rows && !rows.contains(['[', '(']) => {
-                    let areas = part("grid-template-areas");
-                    let strings: Vec<&str> = areas.split("\" \"").collect();
-                    after(strings.iter().zip(&sizes).enumerate().map(|(i, (s, size))| format!("{}{s}{} {size}", if i == 0 { "" } else { "\"" }, if i + 1 == strings.len() { "" } else { "\"" })).collect::<Vec<_>>().join(" "))
-                }
-                _ if rows == "none" && columns == "none" => "none".to_string(),
-                _ => format!("{rows} / {columns}"),
-            });
+        // Nothing is said where no value of the shorthand does.
+        "grid" | "grid-template" | "grid-column" | "grid-row" | "grid-area" => {
+            // Tracks are told as they are written; those of a grid that has no template, as they came out.
+            let parts: Vec<String> = crate::gridcss::longhands(prop)?.iter().map(|p| value(st, p, &mut || None).filter(|v| v != "none").unwrap_or_else(|| part(p))).collect();
+            return Some(crate::gridcss::together(prop, &parts).unwrap_or_default());
         }
         "list-style" => return Some(["list-style-position", "list-style-image", "list-style-type"].map(&mut part).join(" ")),
         "font-variant" => return Some(crate::look::variant_written(&st.look)),
@@ -342,12 +361,6 @@ pub fn value(st: &Style, prop: &str, used: &mut dyn FnMut() -> Option<Used>) -> 
         _ => {}
     }
     plain(st, prop)
-}
-
-/// Grid lines, without the last ones that are automatic.
-fn lines(v: &[String]) -> String {
-    let n = v.iter().rposition(|l| l != "auto").map_or(1, |i| i + 1);
-    v[..n].join(" / ")
 }
 
 fn side(p: &str) -> Option<usize> {
@@ -385,6 +398,7 @@ fn plain(st: &Style, prop: &str) -> Option<String> {
         "pointer-events" => if st.pointer_events { "auto" } else { "none" }.to_string(),
         "visibility" => st.visibility.name().to_string(),
         "cursor" => st.cursor.name().to_string(),
+        "user-select" | "-webkit-user-select" => st.user_select.name().to_string(),
         "overflow" if st.overflow_x != st.overflow_y => format!("{} {}", st.overflow_x.name(), st.overflow_y.name()),
         "overflow" | "overflow-x" => st.overflow_x.name().to_string(),
         "overflow-y" => st.overflow_y.name().to_string(),
@@ -462,8 +476,8 @@ fn plain(st: &Style, prop: &str) -> Option<String> {
         "break-inside" => if st.breaks.0 { "avoid" } else { "auto" }.to_string(),
         "break-before" => if st.breaks.1 { "column" } else { "auto" }.to_string(),
         "break-after" => if st.breaks.2 { "column" } else { "auto" }.to_string(),
-        "grid-template-columns" => tracks(&st.grid_columns, None),
-        "grid-template-rows" => tracks(&st.grid_rows, None),
+        "grid-template-columns" => tracks(&st.grid_columns),
+        "grid-template-rows" => tracks(&st.grid_rows),
         "grid-auto-columns" => st.grid_auto[0].iter().map(track).collect::<Vec<_>>().join(" "),
         "grid-auto-rows" => st.grid_auto[1].iter().map(track).collect::<Vec<_>>().join(" "),
         // Grid 1, 8.5: "row" goes without saying beside "dense".
@@ -725,7 +739,7 @@ mod tests {
         assert_eq!(columns("grid-template-columns: 100px 1fr minmax(10px, 2fr) fit-content(50px) min-content max-content auto 25%"), "100px 1fr minmax(10px, 2fr) fit-content(50px) min-content max-content auto 25%");
         assert_eq!(columns("grid-template-columns: repeat(auto-fill, 100px)"), "repeat(auto-fill, 100px)");
         assert_eq!(columns("grid-template-columns: 10px repeat(auto-fit, minmax(50px, 1fr)) 20px"), "10px repeat(auto-fit, minmax(50px, 1fr)) 20px");
-        assert_eq!(columns("grid-template-columns: repeat(2, 10px 1fr)"), "10px 1fr 10px 1fr");
+        assert_eq!(columns("grid-template-columns: repeat(2, 10px 1fr)"), "repeat(2, 10px 1fr)");
         // One that is shown says how wide each track came out.
         assert_eq!(
             told_in("width: 400px", "display: grid; grid-template-columns: 100px 1fr 2fr; grid-template-rows: 30px 20px", &["grid-template-columns", "grid-template-rows"]),

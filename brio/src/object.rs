@@ -235,9 +235,12 @@ impl Vm {
         o
     }
 
-    /// The `prototype` of a function, made when first asked for.
+    /// The `prototype` of a function, made when first asked for, or the `Temporal` of a global object.
     #[cold]
     pub fn lazy_proto(&mut self, mut f: Gc<Obj>) -> Value {
+        if f.class != Class::Function {
+            return crate::builtins::temporal::for_global(self, f);
+        }
         f.flags &= !LAZY_PROTO;
         let i = f.shape.find(a::PROTOTYPE).map_or(0, |x| x.0);
         let kind = f.closure().map(|c| (c.code.is_gen, c.code.is_async, c.realm));

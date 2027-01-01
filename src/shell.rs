@@ -62,6 +62,7 @@ fn edge_at(x: f32, y: f32, w: f32, h: f32, reach: f32) -> Option<u8> {
 mod apps;
 mod bar;
 mod dev;
+mod findbar;
 mod omnibox;
 
 // Chrome metrics, in logical pixels (multiplied by the display scale when drawn).
@@ -128,7 +129,7 @@ struct Open {
 }
 
 /// What came of asking the user for a file: `None` if there was no way to ask.
-type Chosen = Option<Option<std::path::PathBuf>>;
+pub(crate) type Chosen = Option<Option<std::path::PathBuf>>;
 
 /// A page on its way: the tab's page thread is fetching and building it.
 struct Loading {
@@ -163,7 +164,9 @@ struct Tab {
     history: Vec<Url>,
     hist_pos: usize,
     /// What is being looked for in the page, while the bar for it is open.
-    find: Option<String>,
+    find: Option<findbar::Bar>,
+    /// What was last looked for in the tab.
+    sought: String,
     /// The page is among the bookmarks.
     marked: bool,
     /// Only the article of the page is shown.
@@ -184,7 +187,7 @@ impl Tab {
     fn new(wake: &Wake) -> Tab {
         let wake = wake.clone();
         Tab { remote: crate::tabhost::spawn(move || wake()), loading: None, load_id: 0, frame: None, title: String::new(), url: None, height: 0.0, link: None, scroll: 0.0, sent: (0.0, 0.0, 0.0, 0.0),
-            zoom: 1.0, history: Vec::new(), hist_pos: 0, find: None, found: (0, 0), marked: false, reader: false, editable: Editable::default(), prints: false, dev: None, offer: None }
+            zoom: 1.0, history: Vec::new(), hist_pos: 0, find: None, sought: String::new(), found: (0, 0), marked: false, reader: false, editable: Editable::default(), prints: false, dev: None, offer: None }
     }
 }
 
@@ -227,8 +230,8 @@ struct App {
     alt_alone: bool,
     /// Where in the window the other button went down on the page; its menu opens there once the page has said what is at the place.
     spot_at: Option<(f32, f32)>,
-    /// The link at that place.
-    spot_link: Option<Url>,
+    /// What the page said is there.
+    spot: crate::interact::Spot,
     /// What was last copied here, for when the system has no clipboard.
     clip: String,
     /// The user is being asked for a file to open; the answer comes here.
@@ -410,8 +413,8 @@ impl App {
         let (cut, copy, paste) = if !on_page && self.editing {
             let picked = self.address_picked();
             (picked, picked, true)
-        } else if let (false, Some(text)) = (on_page, &tab.find) {
-            (!text.is_empty(), !text.is_empty(), true)
+        } else if let (false, Some(b)) = (on_page, tab.find.as_ref().filter(|b| b.focus)) {
+            (b.line.picked(), b.line.picked(), true)
         } else {
             (tab.editable.field && tab.editable.picked, tab.editable.picked, tab.editable.field)
         };
@@ -425,7 +428,8 @@ impl App {
             marked: tab.marked,
             reader: tab.reader,
             zoom: tab.zoom,
-            link: self.spot_link.is_some(),
+            link: self.spot.link.is_some(),
+            picture: self.spot.picture.is_some(),
             bar: self.places.shown,
             app: tab.offer.is_some(),
             prints: tab.prints,
@@ -437,7 +441,7 @@ impl App {
             return self.open_app_menu();
         }
         let x = self.titles()[i].0;
-        self.spot_link = None;
+        self.spot = Default::default();
         self.menu = Some(Open { bar: Some(i), rows: menu::BAR[i].rows.to_vec(), at: None, corner: (x, (menu::BAR_H * self.scale).round()), page: false });
         self.menu_opened(first);
     }
@@ -637,13 +641,25 @@ impl App {
             Act::Help => self.open("about:help"),
             Act::About => self.open("about:swish"),
             Act::OpenLink => {
-                if let Some(url) = self.spot_link.take() {
+                if let Some(url) = self.spot.link.take() {
                     self.tabs.push(Tab::new(&self.wake));
                     self.load_tab(self.tabs.len() - 1, url, true);
                 }
             }
             Act::CopyLink => {
-                if let Some(url) = self.spot_link.take() {
+                if let Some(url) = self.spot.link.take() {
+                    crate::interact::copy(&mut self.clip, url.as_str());
+                }
+            }
+            Act::OpenPicture => {
+                if let Some(url) = self.spot.picture.take() {
+                    self.new_tab();
+                    self.load(url, true);
+                }
+            }
+            Act::CopyPicture => self.tabs[self.active].remote.send(Cmd::CopyPicture),
+            Act::CopyPictureAddress => {
+                if let Some(url) = self.spot.picture.take() {
                     crate::interact::copy(&mut self.clip, url.as_str());
                 }
             }
@@ -657,24 +673,11 @@ impl App {
     fn edit(&mut self, what: Edit) {
         if self.editing {
             self.address_edit(what);
-        } else if let Some(text) = &mut self.tabs[self.active].find {
-            let before = text.clone();
-            menu::edit_line(text, &mut false, what, &mut self.clip);
-            if *text != before {
-                self.seek(0);
-            }
+        } else if self.finding() {
+            self.find_edit(what);
         } else {
             self.tabs[self.active].remote.send(Cmd::Edit(what));
         }
-        self.redraw();
-    }
-
-    /// Open the bar for finding text in the page.
-    fn find(&mut self) {
-        if self.editing {
-            self.sync_address();
-        }
-        self.tab().find.get_or_insert_with(String::new);
         self.redraw();
     }
 
@@ -693,7 +696,7 @@ impl App {
         self.choosing = true;
         let (tx, wake) = (self.files.0.clone(), self.wake.clone());
         let spawned = std::thread::Builder::new().name("file chooser".into()).spawn(move || {
-            let _ = tx.send(choose_file());
+            let _ = tx.send(choose_file("Open file", "Pages and pictures|*.html;*.htm;*.xhtml;*.svg;*.txt;*.png;*.jpg;*.jpeg;*.gif;*.webp"));
             wake();
         });
         if spawned.is_err() {
@@ -857,9 +860,6 @@ impl App {
                 tab.loading = None;
                 // What was being looked for is looked for in the new page.
                 tab.found = (0, 0);
-                if let Some(text) = tab.find.clone().filter(|t| !t.is_empty()) {
-                    tab.remote.send(Cmd::Find { text, step: 0 });
-                }
                 if push {
                     tab.history.truncate(tab.hist_pos + 1);
                     if tab.history.last() != Some(&url) {
@@ -873,6 +873,9 @@ impl App {
                 tab.offer = None;
                 if active {
                     self.asking = None;
+                }
+                if self.tabs[i].find.as_ref().is_some_and(|b| !b.text.is_empty()) {
+                    self.seek_in(i, 0);
                 }
                 let tab = &mut self.tabs[i];
                 if self.live {
@@ -984,14 +987,19 @@ impl App {
                 self.redraw();
             }
             Note::Dev(tell) => self.dev_note(i, tell),
-            Note::Found(at, of) => {
+            Note::Found { at, of, marks } => {
                 self.tabs[i].found = (at, of);
+                if let (Some(b), Some(marks)) = (&mut self.tabs[i].find, marks) {
+                    b.marks = marks;
+                }
                 self.redraw();
             }
+            Note::Picked(text) => self.find_picked(i, text),
+            Note::AskClip(from) => self.page_asks_clip(i, from),
             Note::Spot(spot) => {
                 self.tabs[i].editable = spot.editable;
                 if let (true, Some(at)) = (active, self.spot_at.take()) {
-                    self.spot_link = spot.link;
+                    self.spot = spot.clone();
                     self.menu = None;
                     let st = menu::State { cut: spot.editable.field && spot.editable.picked, copy: spot.editable.picked, paste: spot.editable.field, ..self.state() };
                     self.open_at(menu::context(&st, spot.editable.field), at, true);
@@ -1130,16 +1138,6 @@ impl App {
         self.load(Url::parse(address).unwrap(), true);
     }
 
-    /// Look in the page for what the find bar holds, or go on to the next place or back to the last.
-    fn seek(&mut self, step: i32) {
-        let tab = self.tab();
-        let text = tab.find.clone().unwrap_or_default();
-        if text.is_empty() {
-            tab.found = (0, 0);
-        }
-        tab.remote.send(Cmd::Find { text, step });
-    }
-
     fn focus_address(&mut self) {
         if self.app.is_some() {
             return;
@@ -1245,9 +1243,11 @@ impl App {
                 self.canvas.fill_rect(vw, top, cw as f32, h as f32, FAINT);
                 self.canvas.fill_rect(0.0, top + vh, cw as f32, h as f32, FAINT);
             }
+            let scrolled = tab.scroll * ps;
+            self.find_marks(vw, top, vh);
             if height > vh + 1.0 {
                 let th = (vh * vh / height).max(28.0 * s);
-                let ty = top + (vh - th) * tab.scroll * ps / (height - vh);
+                let ty = top + (vh - th) * scrolled / (height - vh);
                 rrect(&mut self.canvas, vw - 10.0 * s, ty + 3.0 * s, vw - 4.0 * s, ty + th - 3.0 * s, 3.0 * s, Color { r: 60, g: 62, b: 72, a: 255 });
             }
         }
@@ -1522,34 +1522,7 @@ impl App {
             }
         }
 
-        // The find bar: what is looked for, and which of the places it shows at is in hand.
-        let tab = &self.tabs[self.active];
-        if let Some(text) = &tab.find {
-            let (x1, y0) = (vw - 16.0 * s, top + 8.0 * s);
-            let (x0, y1) = ((x1 - 320.0 * s).max(8.0 * s), y0 + 36.0 * s);
-            rrect(c, x0 - 1.0 * s, y0 - 1.0 * s, x1 + 1.0 * s, y1 + 1.0 * s, 9.0 * s, if self.editing { RULE } else { EMBER });
-            rrect(c, x0, y0, x1, y1, 8.0 * s, Color::WHITE);
-            let size_px = 13.5 * s;
-            let base = (y0 + y1) / 2.0 + size_px * 0.36;
-            let count = match tab.found {
-                _ if text.is_empty() => String::new(),
-                (_, 0) => "No matches".to_string(),
-                (at, of) => format!("{at} of {of}"),
-            };
-            let cw = self.fonts.measure(self.ui_font, size_px, &count);
-            c.text(&mut self.fonts, self.ui_font, size_px, x1 - 12.0 * s - cw, base, &count, if tab.found.1 == 0 { EMBER } else { MUTED }, 0.0);
-            let old = c.set_clip(x0, y0, x1 - 20.0 * s - cw, y1);
-            if text.is_empty() {
-                c.text(&mut self.fonts, self.ui_font, size_px, x0 + 12.0 * s, base, "Find in page", FAINT, 0.0);
-            } else {
-                c.text(&mut self.fonts, self.ui_font, size_px, x0 + 12.0 * s, base, text, TEXT, 0.0);
-            }
-            if !self.editing {
-                let tw = self.fonts.measure(self.ui_font, size_px, text);
-                c.fill_rect(x0 + 13.0 * s + tw, y0 + 9.0 * s, x0 + 13.0 * s + tw + (1.5 * s).max(1.0), y1 - 9.0 * s, EMBER);
-            }
-            c.restore_clip(old);
-        }
+        self.find_draw();
         self.dev_draw();
         self.places_draw();
         self.apps_draw();
@@ -1598,20 +1571,26 @@ pub(crate) fn page_view(px: (f32, f32), scale: f32, zoom: f32) -> (f32, f32, f32
 }
 
 /// Ask the user for a file with the system's own chooser, by way of a helper every system has.
-/// `None` if there is no such helper; `Some(None)` if the user chose nothing.
-fn choose_file() -> Chosen {
+/// `None` if there is no such helper; `Some(None)` if the user chose nothing. `title` and `kinds`
+/// (what Windows lists first: a name and its patterns) are words of this program's own.
+pub(crate) fn choose_file(title: &str, kinds: &str) -> Chosen {
+    // No test opens a window on the screen of whoever runs it.
+    if cfg!(test) {
+        return None;
+    }
+    let _ = kinds;
     use std::process::{Command, Stdio};
     let mut tries: Vec<Command> = Vec::new();
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
-        let script = "[Console]::OutputEncoding = [Text.Encoding]::UTF8; Add-Type -AssemblyName System.Windows.Forms; \
-            $d = New-Object System.Windows.Forms.OpenFileDialog; $d.Title = 'Open file'; \
-            $d.Filter = 'Pages and pictures|*.html;*.htm;*.xhtml;*.svg;*.txt;*.png;*.jpg;*.jpeg;*.gif;*.webp|All files|*.*'; \
-            $f = New-Object System.Windows.Forms.Form -Property @{ TopMost = $true }; \
-            if ($d.ShowDialog($f) -eq 'OK') { [Console]::Out.Write($d.FileName) }";
+        let script = format!("[Console]::OutputEncoding = [Text.Encoding]::UTF8; Add-Type -AssemblyName System.Windows.Forms; \
+            $d = New-Object System.Windows.Forms.OpenFileDialog; $d.Title = '{title}'; \
+            $d.Filter = '{kinds}|All files|*.*'; \
+            $f = New-Object System.Windows.Forms.Form -Property @{{ TopMost = $true }}; \
+            if ($d.ShowDialog($f) -eq 'OK') {{ [Console]::Out.Write($d.FileName) }}");
         let mut c = Command::new("powershell");
-        c.args(["-NoProfile", "-NonInteractive", "-STA", "-Command", script]);
+        c.args(["-NoProfile", "-NonInteractive", "-STA", "-Command", &script]);
         // No console window of its own.
         c.creation_flags(0x0800_0000);
         tries.push(c);
@@ -1619,16 +1598,16 @@ fn choose_file() -> Chosen {
     #[cfg(target_os = "macos")]
     {
         let mut c = Command::new("osascript");
-        c.args(["-e", "POSIX path of (choose file with prompt \"Open file\")"]);
+        c.args(["-e", &format!("POSIX path of (choose file with prompt \"{title}\")")]);
         tries.push(c);
     }
     #[cfg(all(unix, not(target_os = "macos")))]
     {
         let mut c = Command::new("zenity");
-        c.args(["--file-selection", "--title=Open file"]);
+        c.args(["--file-selection", &format!("--title={title}")]);
         tries.push(c);
         let mut c = Command::new("kdialog");
-        c.args(["--getopenfilename"]);
+        c.args(["--title", title, "--getopenfilename"]);
         tries.push(c);
     }
     for mut c in tries {
@@ -1650,6 +1629,9 @@ impl App {
         }
         // The developer tools see what happens first, and keep what is theirs.
         if self.dev_event(&event) {
+            return false;
+        }
+        if self.find_event(&event) {
             return false;
         }
         // Then the bookmarks bar, the lists and the bubble of the places, and the address being edited.
@@ -1781,7 +1763,7 @@ impl App {
                         if !self.editing {
                             self.focus_address();
                         }
-                        self.spot_link = None;
+                        self.spot = Default::default();
                         self.open_at(menu::line_context(), self.cursor, false);
                     }
                     (MouseButton::Left, Hit::Tab(i)) => self.switch_tab(i),
@@ -1854,9 +1836,8 @@ impl App {
     fn key_down(&mut self, key: &Key, text: Option<&str>, repeat: bool) -> bool {
         let ctrl = self.mods.control_key() || self.mods.super_key();
         let alt = self.mods.alt_key();
-        let finding = !self.editing && self.tabs[self.active].find.is_some();
+        let finding = self.finding();
         let shift = self.mods.shift_key();
-        let onward = if shift { -1 } else { 1 };
         let (used, chosen) = self.menu_key(key, repeat);
         let mut quit = chosen.is_some_and(|act| self.run(act));
         if used {
@@ -1872,16 +1853,7 @@ impl App {
                     self.edit(what);
                 }
             }
-            Key::Named(NamedKey::Escape) if finding => {
-                self.tab().find = None;
-                self.seek(0);
-            }
-            Key::Named(NamedKey::Enter | NamedKey::F3) if finding => self.seek(onward),
-            Key::Character(c) if ctrl && finding && c.eq_ignore_ascii_case("g") => self.seek(onward),
-            Key::Named(NamedKey::Backspace) if finding => {
-                self.tab().find.as_mut().map(|t| t.pop());
-                self.seek(0);
-            }
+            _ if self.find_key(key, text) => {}
             Key::Named(NamedKey::Enter) if self.editing => self.submit_address(),
             Key::Named(NamedKey::Escape) if self.editing => self.sync_address(),
             Key::Named(NamedKey::Backspace) if self.editing => {
@@ -1925,11 +1897,6 @@ impl App {
             Key::Named(NamedKey::F1) => quit |= self.run(Act::Help),
             Key::Named(NamedKey::ArrowLeft) if alt => quit |= self.run(Act::Back),
             Key::Named(NamedKey::ArrowRight) if alt => quit |= self.run(Act::Forward),
-            _ if finding && !ctrl && !alt && text.is_some_and(|t| t.chars().any(|c| !c.is_control())) => {
-                let typed: String = text.unwrap().chars().filter(|c| !c.is_control()).collect();
-                self.tab().find.as_mut().unwrap().push_str(&typed);
-                self.seek(0);
-            }
             _ if self.editing => {
                 if let Some(t) = text {
                     let typed: String = t.chars().filter(|c| !c.is_control()).collect();
@@ -2103,7 +2070,7 @@ fn new_app(url: Url, size: (u32, u32), wake: Wake, live: bool) -> App {
         menu: None,
         alt_alone: false,
         spot_at: None,
-        spot_link: None,
+        spot: Default::default(),
         clip: String::new(),
         choosing: false,
         files: std::sync::mpsc::channel(),
@@ -2119,6 +2086,7 @@ fn new_app(url: Url, size: (u32, u32), wake: Wake, live: bool) -> App {
 
 pub fn run(url: Url, size: (u32, u32), zoom: f32) {
     crate::apps::WINDOW.store(true, std::sync::atomic::Ordering::Relaxed);
+    crate::clip::open();
     let event_loop = EventLoop::<()>::with_user_event().build().expect("failed to create event loop");
     let proxy = event_loop.create_proxy();
     let wake: Wake = std::sync::Arc::new(move || {
@@ -2161,6 +2129,14 @@ pub fn snapshot(urls: &[Url], size: (u32, u32), scale: f32, zoom: f32, open: Opt
     app.dev_begin(true);
     match open.map(|name| (name, menu::BAR.iter().position(|m| m.title.eq_ignore_ascii_case(name)))) {
         Some((_, Some(i))) => app.open_menu(i, true),
+        Some((name, None)) if name.starts_with("find:") => {
+            app.find();
+            app.find_picked(0, name["find:".len()..].to_string());
+            // Until the page has not been painted anew for a while.
+            while let Ok(note) = app.tabs[0].remote.rx.recv_timeout(std::time::Duration::from_millis(1500)) {
+                app.note(0, note);
+            }
+        }
         Some((name, None)) if app.places_show(name) => {}
         Some((name, None)) if name.eq_ignore_ascii_case("page") => {
             let rows = menu::context(&app.state(), false);
@@ -2412,6 +2388,7 @@ mod tests {
             "F1" => NamedKey::F1,
             "F3" => NamedKey::F3,
             "F5" => NamedKey::F5,
+            "F6" => NamedKey::F6,
             "F9" => NamedKey::F9,
             "F10" => NamedKey::F10,
             c => return (Key::Character(c.into()), Some(c.to_string())),
@@ -2809,7 +2786,7 @@ mod tests {
         let first = site("find", &[("a.html", A), ("b.html", B)]);
         let mut app = window(first.join("b.html").unwrap());
         key(&mut app, "Ctrl+f");
-        assert_eq!(app.tabs[0].find.as_deref(), Some(""));
+        assert_eq!(app.tabs[0].find.as_ref().map(|b| b.text.as_str()), Some(""));
         assert_eq!(seen(&mut app, 870.0, 120.0), Color::WHITE, "the bar for it is at the top of the page");
         typed(&mut app, "findme");
         until(&mut app, "what was typed to be found", |a| a.tabs[0].found == (1, 3));
@@ -2819,7 +2796,7 @@ mod tests {
             until(&mut app, keys, |a| a.tabs[0].found == (at, 3));
         }
         key(&mut app, "Backspace");
-        assert_eq!(app.tabs[0].find.as_deref(), Some("findm"));
+        assert_eq!(app.tabs[0].find.as_ref().map(|b| b.text.as_str()), Some("findm"));
         typed(&mut app, "x");
         until(&mut app, "nothing to be found", |a| a.tabs[0].found == (0, 0));
         // Copy and paste work on what is looked for.
@@ -2829,12 +2806,16 @@ mod tests {
             key(&mut app, "Backspace");
         }
         typed(&mut app, "two");
+        key(&mut app, "Ctrl+a");
         key(&mut app, "Ctrl+c");
         assert!(app.state().copy && app.state().paste);
+        key(&mut app, "End");
+        assert!(!app.state().copy, "only what is selected can be copied");
         key(&mut app, "Ctrl+v");
-        assert_eq!((app.tabs[0].find.as_deref(), app.clip.as_str()), (Some("twotwo"), "two"));
+        assert_eq!((app.tabs[0].find.as_ref().map(|b| b.text.as_str()), app.clip.as_str()), (Some("twotwo"), "two"));
+        key(&mut app, "Ctrl+a");
         key(&mut app, "Ctrl+x");
-        assert_eq!(app.tabs[0].find.as_deref(), Some(""));
+        assert_eq!(app.tabs[0].find.as_ref().map(|b| b.text.as_str()), Some(""));
         assert!(!app.state().copy);
         // It is looked for in the next page gone to as well; far down a page, the page moves to show it.
         typed(&mut app, "needle");
@@ -2845,11 +2826,11 @@ mod tests {
         // Typing the address leaves the bar be; Esc in the bar closes it.
         key(&mut app, "Ctrl+l");
         typed(&mut app, "z");
-        assert_eq!((app.address.as_str(), app.tabs[0].find.as_deref()), ("z", Some("needle")));
+        assert_eq!((app.address.as_str(), app.tabs[0].find.as_ref().map(|b| b.text.as_str())), ("z", Some("needle")));
         key(&mut app, "Ctrl+f");
         assert!(!app.editing);
         key(&mut app, "Escape");
-        assert_eq!(app.tabs[0].find, None);
+        assert!(app.tabs[0].find.is_none());
     }
 
     #[test]
@@ -2961,7 +2942,7 @@ mod tests {
         button(&mut app, ElementState::Pressed, MouseButton::Right);
         until(&mut app, "the menu for the link", |a| a.menu.is_some());
         let second = first.join("b.html").unwrap();
-        assert_eq!(app.spot_link.as_ref(), Some(&second));
+        assert_eq!(app.spot.link.as_ref(), Some(&second));
         let m = app.menu.as_ref().unwrap();
         assert_eq!((m.bar, m.page, m.corner), (None, true, app.cursor));
         assert_eq!(m.rows[..2], [Some(Act::OpenLink), Some(Act::CopyLink)]);
@@ -3024,7 +3005,7 @@ mod tests {
         assert!(key(&mut app, "Enter"), "Quit");
         // Every entry that the window answers by itself.
         assert!(!app.run(Act::Find));
-        assert_eq!(app.tabs[0].find.as_deref(), Some(""));
+        assert_eq!(app.tabs[0].find.as_ref().map(|b| b.text.as_str()), Some(""));
         app.tabs[0].find = None;
         assert!(!app.run(Act::NewTab));
         arrive(&mut app);
@@ -3061,6 +3042,7 @@ mod tests {
         assert_eq!(app.hover, Hit::Mark);
         click(&mut app, MouseButton::Left);
         assert!(app.places.bubble.is_some() && app.tabs[0].marked);
+        key(&mut app, "Tab");
         key(&mut app, "Tab");
         key(&mut app, "Tab");
         key(&mut app, "Enter");

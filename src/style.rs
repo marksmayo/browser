@@ -139,6 +139,9 @@ pub struct Style {
     /// Width, style, colour (`None` is the text's) and distance from the border box.
     pub outline: (f32, BorderStyle, Option<Color>, f32),
     pub cursor: Cursor,
+    pub user_select: UserSelect,
+    /// What `::selection` says of this element, or of one it is in.
+    pub selection: Option<Rc<Selected>>,
     pub anim: Rc<crate::anim::Spec>,
     pub list_style_type: ListType,
     pub list_style_inside: bool,
@@ -298,6 +301,8 @@ impl Style {
             pointer_events: true,
             outline: (3.0, BorderStyle::None, None, 0.0),
             cursor: Cursor::Auto,
+            user_select: UserSelect::Auto,
+            selection: None,
             anim: STILL.with(|s| s.clone()),
             list_style_type: ListType::Disc,
             list_style_inside: false,
@@ -390,6 +395,8 @@ impl Style {
             visibility: parent.visibility,
             pointer_events: parent.pointer_events,
             cursor: parent.cursor,
+            user_select: parent.user_select,
+            selection: parent.selection.clone(),
             list_style_type: parent.list_style_type,
             list_style_inside: parent.list_style_inside,
             quotes: parent.quotes.clone(),
@@ -444,7 +451,7 @@ impl Style {
     pub fn set_overflow(&mut self, o: Overflow) {
         (self.overflow, self.overflow_x, self.overflow_y) = (o, o, o);
     }
-    /// Overflow 3, 3.1: a box that scrolls in one direction does so in the other.
+    /// Overflow 3, 3.1: a box that scrolls in one direction does so in the other, unless it cuts off there.
     fn join_overflow(&mut self) {
         let still = |o| matches!(o, Overflow::Visible | Overflow::Clip);
         if still(self.overflow_x) && still(self.overflow_y) {
@@ -452,13 +459,11 @@ impl Style {
             return;
         }
         for o in [&mut self.overflow_x, &mut self.overflow_y] {
-            *o = match *o {
-                Overflow::Visible => Overflow::Auto,
-                Overflow::Clip => Overflow::Hidden,
-                o => o,
-            };
+            if *o == Overflow::Visible {
+                *o = Overflow::Auto;
+            }
         }
-        self.overflow = if self.overflow_x == Overflow::Hidden { self.overflow_y } else { self.overflow_x };
+        self.overflow = if matches!(self.overflow_x, Overflow::Hidden | Overflow::Clip) { self.overflow_y } else { self.overflow_x };
     }
     pub fn is_abs(&self) -> bool {
         matches!(self.position, Position::Absolute | Position::Fixed)
@@ -646,6 +651,7 @@ pub fn copy_prop(st: &mut Style, from: &Style, prop: Prop) {
         OutlineColor => st.outline.2 = from.outline.2,
         OutlineOffset => st.outline.3 = from.outline.3,
         Cursor => st.cursor = from.cursor,
+        UserSelect => st.user_select = from.user_select,
         ListStyleType => st.list_style_type = from.list_style_type,
         ListStyleInside => st.list_style_inside = from.list_style_inside,
         Content => st.content = from.content.clone(),
@@ -733,6 +739,11 @@ fn apply(st: &mut Style, parent: &Style, prop: Prop, val: &Val, cx: &Ctx) {
     }
     let em = st.font_size;
     let size = |l: &Len| to_size(*l, em, cx);
+    // A sum that comes to less than nothing is nothing (Values 4, 10.12).
+    let least0 = |l: &Len| match size(l) {
+        Size::Px(v) if v < 0.0 => Size::Px(0.0),
+        other => other,
+    };
     match (prop, val) {
         (P::Display, Val::Display(d)) => {
             st.flow_root = *d == Display::FlowRoot;
@@ -991,6 +1002,7 @@ fn apply(st: &mut Style, parent: &Style, prop: Prop, val: &Val, cx: &Ctx) {
         }
         (P::Visibility, Val::Visibility(v)) => st.visibility = *v,
         (P::Cursor, Val::Cursor(v)) => st.cursor = *v,
+        (P::UserSelect, Val::UserSelect(v)) => st.user_select = *v,
         (P::ListStyleType, Val::ListType(l)) => st.list_style_type = *l,
         (P::ListStyleInside, Val::Bool(b)) => st.list_style_inside = *b,
         (P::Content, Val::Content(c)) => st.content = c.clone(),
@@ -1018,24 +1030,20 @@ fn apply(st: &mut Style, parent: &Style, prop: Prop, val: &Val, cx: &Ctx) {
         (P::JustifySelf, Val::Align(a, s)) => (st.justify_self, st.safety[5]) = (*a, *s),
         (P::FlexGrow, Val::Num(n)) => st.flex_grow = *n,
         (P::FlexShrink, Val::Num(n)) => st.flex_shrink = *n,
-        // A sum that comes to less than nothing is nothing (Values 4, 10.12).
-        (P::FlexBasis, Val::Len(l)) => st.flex_basis = match size(l) {
-            Size::Px(v) if v < 0.0 => Size::Px(0.0),
-            other => other,
-        },
+        (P::FlexBasis, Val::Len(l)) => st.flex_basis = least0(l),
         (P::Order, Val::Int(i)) => st.order = i.unwrap_or(0),
         (P::RowGap, Val::Len(l)) => st.gap.0 = size(l),
         (P::ColumnGap, Val::Len(l)) => st.gap.1 = size(l),
-        (P::GridTemplateColumns, Val::GridTemplate(t)) => st.grid_columns = Rc::new(t.map(&size)),
-        (P::GridTemplateRows, Val::GridTemplate(t)) => st.grid_rows = Rc::new(t.map(&size)),
+        (P::GridTemplateColumns, Val::GridTemplate(t)) => st.grid_columns = Rc::new(t.map(&least0)),
+        (P::GridTemplateRows, Val::GridTemplate(t)) => st.grid_rows = Rc::new(t.map(&least0)),
         (P::GridColumnStart, Val::GridLine(l)) => st.grid_place[0] = l.clone(),
         (P::GridColumnEnd, Val::GridLine(l)) => st.grid_place[1] = l.clone(),
         (P::GridRowStart, Val::GridLine(l)) => st.grid_place[2] = l.clone(),
         (P::GridRowEnd, Val::GridLine(l)) => st.grid_place[3] = l.clone(),
         (P::GridAutoFlow, Val::GridFlow(column, dense)) => st.grid_flow = (*column, *dense),
         (P::GridTemplateAreas, Val::GridAreas(a)) => st.grid_areas = a.clone(),
-        (P::GridAutoColumns, Val::GridTracks(t)) => st.grid_auto[0] = t.iter().map(|t| t.map(&size)).collect(),
-        (P::GridAutoRows, Val::GridTracks(t)) => st.grid_auto[1] = t.iter().map(|t| t.map(&size)).collect(),
+        (P::GridAutoColumns, Val::GridTracks(t)) => st.grid_auto[0] = t.iter().map(|t| t.map(&least0)).collect(),
+        (P::GridAutoRows, Val::GridTracks(t)) => st.grid_auto[1] = t.iter().map(|t| t.map(&least0)).collect(),
         (P::BorderTopLeftRadius, Val::Len(l)) => st.radius[0] = size(l),
         (P::BorderTopRightRadius, Val::Len(l)) => st.radius[1] = size(l),
         (P::BorderBottomRightRadius, Val::Len(l)) => st.radius[2] = size(l),
@@ -1458,6 +1466,7 @@ tr { display: table-row; vertical-align: inherit }
 col { display: table-column }
 colgroup { display: table-column-group }
 [hidden] { display: none }
+[hidden=until-found i] { display: block }
 td, th { display: table-cell; padding: 1px; vertical-align: inherit }
 th { text-align: center }
 img, object, embed, video, canvas, svg|svg, iframe { display: inline-block }
@@ -1798,6 +1807,16 @@ fn was_visited(href: &str) -> bool {
 }
 
 /// The pseudo-elements that `StyleTree::more` keeps.
+/// How selected text looks, as far as a page says so.
+#[derive(Clone, PartialEq, Debug, Default)]
+pub struct Selected {
+    pub color: Option<Color>,
+    pub background: Option<Color>,
+    /// The lines and their colour.
+    pub decoration: Option<(u8, Option<Color>)>,
+    pub shadow: Option<Rc<[(ShadowC, bool)]>>,
+}
+
 const MORE: [PseudoEl; 4] = [PseudoEl::Marker, PseudoEl::Placeholder, PseudoEl::FirstLetter, PseudoEl::FirstLine];
 
 pub struct StyleTree {
@@ -2971,7 +2990,7 @@ impl Engine {
             self.cx.root_font = st.font_size;
         }
         let scripted = dom.animations.get(&node).map_or(&[][..], |l| l);
-        let st = if st.anim.any() || !scripted.is_empty() || self.clock.knows(node, 0) {
+        let mut st = if st.anim.any() || !scripted.is_empty() || self.clock.knows(node, 0) {
             let frame = |base: &Style, decls: &[Decl]| keyframe(base, &parent, decls, &self.cx);
             self.clock.show(node, 0, Rc::new(st), &self.keyframes, scripted, &frame)
         } else {
@@ -3017,6 +3036,24 @@ impl Engine {
                 finish(&mut ps, false);
                 tree.more.insert((node, which), Rc::new(ps));
             }
+        }
+        // CSS Pseudo 4, 3.6: what is not said of the selection here is as in the parent.
+        if hit.iter().any(|en| en.sel.pseudo_el == PseudoEl::Selection) {
+            let m = build(&hit, PseudoEl::Selection, &[], &[]);
+            // Colours that nobody would ask for, to see which were.
+            const NONE: Color = Color { r: 1, g: 2, b: 3, a: 0 };
+            let mut ps = Style::inherit(&st);
+            ps.local_vars = self.cx.local_init.clone();
+            (ps.color, ps.background_color, ps.text_decoration, ps.text_shadow) = (NONE, NONE, 0x80, Default::default());
+            cascade(&mut ps, &st, &m, &self.cx);
+            let old = st.selection.as_deref().cloned().unwrap_or_default();
+            let new = Selected {
+                color: Some(ps.color).filter(|c| *c != NONE).or(old.color),
+                background: Some(ps.background_color).filter(|c| *c != NONE).or(old.background),
+                decoration: Some((ps.text_decoration, ps.deco_color)).filter(|d| d.0 != 0x80).or(old.decoration),
+                shadow: Some(ps.text_shadow).filter(|s| !s.is_empty()).or(old.shadow),
+            };
+            Rc::make_mut(&mut st).selection = Some(Rc::new(new));
         }
         tree.styles[node] = Some(st);
     }

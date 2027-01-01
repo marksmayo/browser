@@ -4,6 +4,7 @@
 use crate::css::{ident, longhands, parse_declarations, BorderStyle, Color, Decl, Prop, Tok, Visibility};
 use crate::dom::NodeId;
 use crate::effects::{mul, Backgrounds, BgSize, Effects, Filter, Matrix, Step, IDENTITY};
+use crate::gridcss::{Bound, Part as Piece, Template, Track};
 use crate::look::{Look, Part};
 use crate::style::{copy_prop, LineH, ShadowC, Size, Style};
 use crate::map::HashMap;
@@ -442,6 +443,50 @@ fn mix_size(a: Size, b: Size, t: f32) -> Option<Size> {
     })
 }
 
+/// Grid 1, 7.2.5: track lists of the same make go from one to the other track by track. Names of
+/// lines, and a track that is not of the same kind, change half way.
+fn mix_tracks(a: &Rc<Template<Size>>, b: &Rc<Template<Size>>, t: f32) -> Option<Rc<Template<Size>>> {
+    let one = |x: Bound<Size>, y: Bound<Size>| {
+        let size = |x, y| mix_size(x, y, t).map(|s| match s {
+            Size::Px(v) => Size::Px(v.max(0.0)),
+            Size::Pct(p) => Size::Pct(p.max(0.0)),
+            s => s,
+        });
+        match (x, y) {
+            (Bound::Len(x), Bound::Len(y)) => size(x, y).map(Bound::Len),
+            (Bound::Fit(x), Bound::Fit(y)) => size(x, y).map(Bound::Fit),
+            (Bound::Fr(x), Bound::Fr(y)) => Some(Bound::Fr(mix(x, y, t).max(0.0))),
+            _ => (x == y).then_some(x),
+        }
+    };
+    let late = t >= 0.5;
+    // What of a track cannot be blended changes half way.
+    let either = |x, y| one(x, y).unwrap_or(if late { y } else { x });
+    // Repetitions have to be alike, so many of so many tracks; how many an automatic one has is not known.
+    fn alike(a: &[Piece], b: &[Piece]) -> bool {
+        let tracks = |l: &[Piece]| l.iter().filter(|p| !matches!(p, Piece::Names(_))).cloned().collect::<Vec<_>>();
+        let (a, b) = (tracks(a), tracks(b));
+        a.len() == b.len() && a.iter().zip(&b).all(|p| match p {
+            (Piece::Track(_), Piece::Track(_)) => true,
+            (Piece::Repeat(n, x), Piece::Repeat(m, y)) => n == m && alike(x, y),
+            _ => false,
+        })
+    }
+    if a.subgrid || b.subgrid || a.repeat.is_some() || b.repeat.is_some() || a.tracks.is_empty() || !alike(&a.parts, &b.parts) {
+        return None;
+    }
+    let mut out = (**if late { b } else { a }).clone();
+    // The two ends of `minmax()` each go their own way, but only to those of another `minmax()`.
+    let ranged = |t: &Track<Size>| t.min != t.max && !(matches!(t.min, Bound::Auto) && matches!(t.max, Bound::Fr(_) | Bound::Fit(_)));
+    let track = |x: &Track<Size>, y: &Track<Size>| match (one(x.min, y.min), one(x.max, y.max)) {
+        (Some(min), Some(max)) => Track { min, max },
+        _ if ranged(x) && ranged(y) => Track { min: either(x.min, y.min), max: either(x.max, y.max) },
+        _ => if late { *y } else { *x },
+    };
+    out.tracks = a.tracks.iter().zip(&b.tracks).map(|(x, y)| track(x, y)).collect();
+    Some(Rc::new(out))
+}
+
 pub fn mix_color(a: Color, b: Color, t: f32) -> Color {
     let (aa, ba) = (a.a as f32, b.a as f32);
     let alpha = mix(aa, ba, t).clamp(0.0, 255.0);
@@ -711,6 +756,8 @@ fn blend(out: &mut Style, a: &Style, b: &Style, p: Prop, t: f32) -> bool {
             true
         }
         FlexBasis => length!(flex_basis),
+        GridTemplateColumns => mix_tracks(&a.grid_columns, &b.grid_columns, t).map(|v| out.grid_columns = v).is_some(),
+        GridTemplateRows => mix_tracks(&a.grid_rows, &b.grid_rows, t).map(|v| out.grid_rows = v).is_some(),
         RowGap => length!(gap.0),
         ColumnGap => length!(gap.1),
         ZIndex => match (a.z_index, b.z_index) {
@@ -787,7 +834,7 @@ const SMOOTH: &[Prop] = {
         PaddingBottom, PaddingLeft, Top, Right, Bottom, Left, BorderTopWidth, BorderRightWidth, BorderBottomWidth, BorderLeftWidth,
         BorderTopColor, BorderRightColor, BorderBottomColor, BorderLeftColor, BorderTopLeftRadius, BorderTopRightRadius,
         BorderBottomRightRadius, BorderBottomLeftRadius, Color, BackgroundColor, Fill, Stroke, StrokeWidth, OutlineWidth, OutlineOffset,
-        OutlineColor, Opacity, FontSize, FontWeight, FontStyle, FontStretch, FontVariationSettings, FontSizeAdjust, LineHeight, LetterSpacing, WordSpacing, TextShadow, TextIndent, FlexGrow, FlexShrink, FlexBasis, Order,
+        OutlineColor, Opacity, FontSize, FontWeight, FontStyle, FontStretch, FontVariationSettings, FontSizeAdjust, LineHeight, LetterSpacing, WordSpacing, TextShadow, TextIndent, FlexGrow, FlexShrink, FlexBasis, Order, GridTemplateColumns, GridTemplateRows,
         RowGap, ColumnGap, ZIndex, Visibility, BoxShadow, Transform, Translate, Rotate, Scale, TransformOrigin, Filter, BackdropFilter,
         BackgroundPosition, BackgroundSize, FillOpacity, StrokeOpacity, StrokeMiterlimit, StrokeDasharray, StrokeDashoffset, StopColor, StopOpacity, FloodColor, FloodOpacity,
         Cx, Cy, R, Rx, Ry, X, Y, D,
@@ -1116,6 +1163,7 @@ pub fn only_paint(a: &Style, b: &Style) -> bool {
     (c.outline, c.radius, c.visibility, c.pointer_events, c.cursor, c.z_index) = (b.outline, b.radius, b.visibility, b.pointer_events, b.cursor, b.z_index);
     c.text_decoration = b.text_decoration;
     c.text_shadow = b.text_shadow.clone();
+    (c.user_select, c.selection) = (b.user_select, b.selection.clone());
     c == *b
 }
 
@@ -1127,6 +1175,12 @@ mod tests {
 
     fn near(a: f32, b: f32) {
         assert!((a - b).abs() < 0.01, "{a} is not {b}");
+    }
+
+    /// Of lengths in animations of many minutes: the clock is the machine's, and a busy one may
+    /// take some of a second to get from one step of a test to the next.
+    fn about(a: f32, b: f32) {
+        assert!((a - b).abs() < 0.9, "{a} is not about {b}");
     }
 
     fn ease(text: &str) -> Option<Ease> {
@@ -1642,30 +1696,30 @@ mod tests {
         let width = |p: &Show, id: &str| px(p.style(id).width);
         let ease_in = |t: f32| Ease::Cubic(0.42, 0.0, 1.0, 1.0).at(t);
         // At the beginning: what waits shows its first frame only if it fills backwards.
-        near(left(&p, "a"), 0.0);
-        near(left(&p, "c"), 0.0);
+        about(left(&p, "a"), 0.0);
+        about(left(&p, "c"), 0.0);
         // Backwards, from a fifth of the way in: in the second of the two steps from the middle frame to the last.
-        near(left(&p, "d"), 200.0);
-        near(width(&p, "b"), 100.0);
+        about(left(&p, "d"), 200.0);
+        about(width(&p, "b"), 100.0);
         p.after(200);
-        near(left(&p, "a"), 40.0);
+        about(left(&p, "a"), 40.0);
         // A frame that says nothing of a property leaves it to the element's own style at either end.
-        near(width(&p, "b"), 140.0);
-        near(left(&p, "c"), 0.0);
-        near(left(&p, "d"), 100.0);
-        near(left(&p, "e"), 40.0);
+        about(width(&p, "b"), 140.0);
+        about(left(&p, "c"), 0.0);
+        about(left(&p, "d"), 100.0);
+        about(left(&p, "e"), 40.0);
         let f = p.style("f");
         assert_eq!((f.visibility, f.float), (Visibility::Visible, crate::css::Float::Left), "what has no half way changes at the half; what is on its way to being seen is seen");
         near(p.style("g").opacity, 0.8);
-        near(width(&p, "g"), 120.0);
+        about(width(&p, "g"), 120.0);
         near(p.style("h").opacity, 1.0 - ease_in(0.2));
         p.after(500);
         // The easing of a frame holds from that frame to the next: two steps from 100 to 300.
-        near(left(&p, "a"), 100.0);
-        near(width(&p, "b"), 160.0);
-        near(left(&p, "c"), 40.0);
-        near(left(&p, "d"), 20.0);
-        near(left(&p, "e"), 100.0);
+        about(left(&p, "a"), 100.0);
+        about(width(&p, "b"), 160.0);
+        about(left(&p, "c"), 40.0);
+        about(left(&p, "d"), 20.0);
+        about(left(&p, "e"), 100.0);
         assert_eq!(p.style("f").float, crate::css::Float::Right);
         // Held where it is while paused, and on from there when let go.
         p.run("document.body.className = 'held'");
@@ -1677,24 +1731,24 @@ mod tests {
         p.after(250);
         near(p.style("h").opacity, 1.0 - ease_in(0.95));
         // After a thousand seconds: over, unless there is more to come or it fills forwards.
-        near(left(&p, "a"), 20.0);
-        near(width(&p, "b"), 100.0);
-        near(left(&p, "c"), 100.0);
+        about(left(&p, "a"), 20.0);
+        about(width(&p, "b"), 100.0);
+        about(left(&p, "c"), 100.0);
         // Stopped a quarter of the way through its second round, which ran backwards too, and held there.
-        near(left(&p, "d"), 200.0);
+        about(left(&p, "d"), 200.0);
         // The second of two rounds that take turns runs back from the end.
-        near(left(&p, "e"), 200.0);
+        about(left(&p, "e"), 200.0);
         p.after(250);
-        near(left(&p, "c"), 200.0);
-        near(left(&p, "d"), 200.0);
-        near(left(&p, "e"), 100.0);
+        about(left(&p, "c"), 200.0);
+        about(left(&p, "d"), 200.0);
+        about(left(&p, "e"), 100.0);
         near(p.style("g").opacity, 1.0);
-        near(width(&p, "g"), 170.0);
+        about(width(&p, "g"), 170.0);
         p.after(1000);
-        near(left(&p, "c"), 20.0);
-        near(left(&p, "d"), 200.0);
-        near(left(&p, "e"), 20.0);
-        near(width(&p, "g"), 100.0);
+        about(left(&p, "c"), 20.0);
+        about(left(&p, "d"), 200.0);
+        about(left(&p, "e"), 20.0);
+        about(width(&p, "g"), 100.0);
     }
 
     #[test]

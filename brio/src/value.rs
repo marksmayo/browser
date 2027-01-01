@@ -644,6 +644,7 @@ pub enum Class {
     DataView,
     Namespace,
     ForIn,
+    Temporal,
     Host,
 }
 
@@ -765,6 +766,7 @@ pub enum Data {
     /// Parameters that go with the elements of `arguments`: the scope, and the variable for each.
     Args(Box<(Gc<Env>, Vec<u32>)>),
     Namespace(Box<crate::module::Namespace>),
+    Temporal(Box<crate::builtins::temporal::Temporal>),
     Host(Box<dyn std::any::Any>),
 }
 

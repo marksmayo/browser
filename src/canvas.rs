@@ -97,6 +97,11 @@ pub fn new_page() {
     SURFACES.with(|s| s.borrow_mut().clear());
 }
 
+/// Something else that scripts did shows in the window: it is to be painted again.
+pub fn changed() {
+    CHANGED.with(|c| c.set(true));
+}
+
 /// Has anything been drawn on an element since this was last asked?
 pub fn take_changed() -> bool {
     CHANGED.with(|c| c.replace(false))

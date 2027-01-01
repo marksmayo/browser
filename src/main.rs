@@ -18,7 +18,8 @@ Options:
   --window-size=W,H     Viewport size in CSS pixels (default 1024,768)
   --window-screenshot=FILE  Render the whole window, tabs and toolbar included, to a PNG (one tab per URL)
   --window-menu=NAME    With --window-screenshot: with this menu open (File, Edit, View, History,
-                        Bookmarks, Help, or Page for the one a press of the other button opens)
+                        Bookmarks, Help, or Page for the one a press of the other button opens);
+                        find:TEXT opens the bar for finding, with that looked for
   --device-scale-factor=N  Pixels per CSS pixel in screenshots (default 1)
   --zoom=PERCENT        In the window (and with --window-screenshot): show the page this much larger or smaller (30 to 500)
   --full-page           With --screenshot: capture the whole document height

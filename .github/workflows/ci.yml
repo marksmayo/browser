@@ -31,7 +31,7 @@ jobs:
       - name: Rust toolchain
         run: rustup update stable && rustup default stable
       - name: Test
-        run: cargo test --release --workspace
+        run: cargo test --release --workspace --no-fail-fast
       # The compiler is off unless it is asked for, so nothing else here would run its code much.
       - name: Test Brio with everything compiled to machine code
         if: runner.os != 'macOS'
@@ -86,7 +86,7 @@ jobs:
       - name: The conformance tests of the engines zoo
         run: python3 zoo/run.py --fetch
       - name: Measure
-        run: cargo llvm-cov --workspace --json --summary-only --ignore-filename-regex '/\.cargo/|src/tests' --output-path coverage-report.json
+        run: cargo llvm-cov --workspace --no-fail-fast --json --summary-only --ignore-filename-regex '/\.cargo/|src/tests' --output-path coverage-report.json
       - name: Compare with the floor
         run: |
           set -o pipefail
@@ -207,8 +207,12 @@ jobs:
           python-version: "3.12"
       - name: Python dependencies
         run: python -m pip install --quiet pillow selenium
+      - name: Opera
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash scripts/get_opera.sh
       - name: Run
-        run: python conformance/run.py --only ${{ matrix.tests }}
+        run: python conformance/run.py --refs chrome,firefox,edge,opera --only ${{ matrix.tests }}
       - uses: actions/upload-artifact@v4
         if: always()
         with:

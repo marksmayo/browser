@@ -6,7 +6,8 @@
 //! undone.
 //!
 //! While an address is typed, the places it might mean are listed under the field: what Enter
-//! would do with the text as it stands, the open tabs and the places gone to before whose names
+//! would do with the text as it stands (which may begin with the keyword of a bookmark: see
+//! `places::store::Store::keyed`), the open tabs and the places gone to before whose names
 //! or addresses have words beginning with what was typed (the likeliest first: see
 //! `places::store::Store::offers`), and a search of the web for it. The arrows and Tab go through
 //! them, Enter goes to the one in hand, Shift+Delete forgets it, and Escape puts the list away.
@@ -281,6 +282,8 @@ pub(super) enum Kind {
     Search,
     /// A place gone to before, or a bookmark.
     Place,
+    /// A bookmark whose keyword was typed, with the words after it filled in.
+    Keyword,
     /// A tab that is open: go to it rather than open the page again.
     Tab(usize),
 }
@@ -409,6 +412,9 @@ impl App {
             return self.drop_close();
         }
         let mut rows = Vec::new();
+        if let Some((title, url)) = crate::places::keyed(&typed) {
+            rows.push(Offered { kind: Kind::Keyword, url, title, marked: true });
+        }
         let search = Offered { kind: Kind::Search, url: search_url(&typed).to_string(), title: typed.clone(), marked: false };
         if is_search(&typed) {
             rows.push(search.clone());
@@ -429,7 +435,7 @@ impl App {
                 rows.push(Offered { kind: Kind::Place, url: o.url, title: o.title, marked: o.marked });
             }
         }
-        if rows[0].kind == Kind::Go {
+        if rows.iter().any(|r| r.kind == Kind::Go) {
             rows.push(search);
         }
         self.places.drop = Some(Offers { rows, at: None, typed: self.address.clone() });
@@ -506,7 +512,10 @@ impl App {
                     None => {
                         self.places.drop = None;
                         let before = self.tabs[self.active].load_id;
-                        self.submit_address();
+                        match crate::places::keyed(&self.address).and_then(|k| Url::parse(&k.1).ok()) {
+                            Some(url) => self.load(url, true),
+                            None => self.submit_address(),
+                        }
                         if self.tabs[self.active].load_id != before {
                             self.places.how = Some((self.active, self.tabs[self.active].load_id, How::Typed));
                         }
@@ -548,7 +557,7 @@ impl App {
                 if changed {
                     // A place gone to before that begins so is offered: Enter takes it.
                     let line = &self.places.line;
-                    if self.address.len() > before && line.caret == self.address.len() && !line.picked() {
+                    if crate::places::keyed(&self.address).is_none() && self.address.len() > before && line.caret == self.address.len() && !line.picked() {
                         self.hint = crate::places::complete(&self.address).and_then(|whole| {
                             let bare = self.address.trim_start_matches("https://").trim_start_matches("http://").trim_start_matches("www.");
                             whole.strip_prefix(bare).filter(|rest| !rest.is_empty()).map(str::to_string)

@@ -5,6 +5,9 @@
 //!   git clone --depth 1 https://github.com/tc39/test262
 //!   TEST262=path/to/test262 cargo test --release -p brio --test test262 -- --nocapture
 //!
+//! `TEST262` may also be a bare store of git's that has the tests (`conformance/test262.py` keeps one in the
+//! temporary folder): they are then read out of its `FETCH_HEAD`, as some 50,000 files take long to write.
+//!
 //! `TEST262_ONLY` picks the tests with that in their path, `TEST262_OUT` names a file for the list of
 //! those that failed, `TEST262_JOBS` says how many processes run at a time. Without TEST262 there is
 //! nothing to do.
@@ -59,17 +62,68 @@ unsafe impl std::alloc::GlobalAlloc for Limited {
 #[global_allocator]
 static MEMORY: Limited = Limited;
 
+/// Is this a bare store of git's?
+fn is_store(root: &Path) -> bool {
+    root.join("FETCH_HEAD").is_file()
+}
+
+/// Where the tests are.
+fn root() -> PathBuf {
+    std::env::var_os("TEST262").unwrap_or_default().into()
+}
+
+/// The running `git` that gives the files of a store.
+struct Store(std::process::Child, std::io::BufReader<std::process::ChildStdout>);
+
+impl Store {
+    fn open() -> Store {
+        let (one, two) = (std::process::Stdio::piped, std::process::Stdio::piped);
+        let mut c = std::process::Command::new("git").arg("-C").arg(root()).args(["cat-file", "--batch"]).stdin(one()).stdout(two()).spawn().unwrap();
+        let out = std::io::BufReader::new(c.stdout.take().unwrap());
+        Store(c, out)
+    }
+    fn file(&mut self, name: &str) -> std::io::Result<Vec<u8>> {
+        use std::io::{BufRead, Read, Write};
+        writeln!(self.0.stdin.as_mut().unwrap(), "FETCH_HEAD:{name}")?;
+        let mut head = String::new();
+        self.1.read_line(&mut head)?;
+        let Some(n) = head.split(" blob ").nth(1).and_then(|n| n.trim().parse::<usize>().ok()) else { return Err(std::io::ErrorKind::NotFound.into()) };
+        let mut text = vec![0; n + 1];
+        self.1.read_exact(&mut text)?;
+        text.pop();
+        Ok(text)
+    }
+}
+
+/// What is in a file of the tests, wherever they are.
+fn contents(path: &Path) -> std::io::Result<Vec<u8>> {
+    thread_local!(static STORE: RefCell<Option<Store>> = RefCell::default());
+    let Ok(name) = path.strip_prefix(root()) else { return std::fs::read(path) };
+    if !is_store(&root()) {
+        return std::fs::read(path);
+    }
+    let name = name.to_string_lossy().replace('\\', "/");
+    STORE.with_borrow_mut(|s| s.get_or_insert_with(Store::open).file(&name))
+}
+
 struct Files;
 
 impl Host for Files {
     fn resolve(&mut self, name: &str, from: &str, _: Gc<Realm>) -> Result<String, String> {
+        if is_store(&root()) {
+            let mut path = Path::new(from).parent().unwrap_or(Path::new("")).to_path_buf();
+            for part in name.split('/').filter(|p| *p != ".") {
+                if part == ".." { path.pop(); } else { path.push(part); }
+            }
+            return contents(&path).map(|_| path.to_string_lossy().into_owned()).map_err(|_| format!("Cannot find module '{name}'"));
+        }
         match Path::new(from).parent().unwrap_or(Path::new("")).join(name).canonicalize() {
             Ok(path) if path.is_file() => Ok(path.to_string_lossy().into_owned()),
             _ => Err(format!("Cannot find module '{name}'")),
         }
     }
     fn load(&mut self, full: &str) -> Result<(String, Vec<u16>), String> {
-        let text = std::fs::read(full).map_err(|e| e.to_string())?;
+        let text = contents(Path::new(full)).map_err(|e| e.to_string())?;
         Ok((full.to_string(), String::from_utf8_lossy(&text).encode_utf16().collect()))
     }
 }
@@ -135,7 +189,7 @@ fn list(meta: &str, name: &str) -> Vec<String> {
 }
 
 fn read(path: PathBuf) -> Option<Test> {
-    let text = String::from_utf8_lossy(&std::fs::read(&path).ok()?).into_owned();
+    let text = String::from_utf8_lossy(&contents(&path).ok()?).into_owned();
     let meta = text.split("/*---").nth(1)?.split("---*/").next()?.replace('\r', "");
     let negative = meta.find("\nnegative:").map(|i| {
         let part = &meta[i..];
@@ -151,7 +205,7 @@ fn helper(path: &Path) -> std::io::Result<Rc<str>> {
     if let Some(t) = READ.with_borrow(|r| r.get(path).cloned()) {
         return Ok(t);
     }
-    let text: Rc<str> = std::fs::read_to_string(path)?.into();
+    let text: Rc<str> = String::from_utf8_lossy(&contents(path)?).into();
     READ.with_borrow_mut(|r| r.insert(path.to_path_buf(), text.clone()));
     Ok(text)
 }
@@ -221,8 +275,8 @@ fn all(dir: &Path, only: &str, out: &mut Vec<PathBuf>) {
     for (p, folder) in l {
         let s = p.to_string_lossy().replace('\\', "/");
         if folder {
-            // Other proposals, and what is not part of the engine: `Intl`.
-            if !s.ends_with("/intl402") && !s.ends_with("/staging") {
+            // Other proposals, and what is not part of the engine: `Intl`. Its tests run if asked for by name.
+            if (!s.ends_with("/intl402") || only.contains("intl402")) && !s.ends_with("/staging") {
                 all(&p, only, out);
             }
         } else if s.ends_with(".js") && !s.contains("_FIXTURE") && s.contains(only) {
@@ -319,7 +373,15 @@ fn the_standard() {
         return;
     }
     let mut files = Vec::new();
-    all(&root.join("test"), &std::env::var("TEST262_ONLY").unwrap_or_default(), &mut files);
+    let only = std::env::var("TEST262_ONLY").unwrap_or_default();
+    if is_store(&root) {
+        let list = std::process::Command::new("git").arg("-C").arg(&root).args(["ls-tree", "-r", "--name-only", "FETCH_HEAD"]).output().unwrap().stdout;
+        let other = [if only.contains("intl402") { "/staging/" } else { "/intl402/" }, "/staging/", "_FIXTURE"];
+        let wanted = |l: &&str| l.starts_with("test/") && l.ends_with(".js") && l.contains(&only) && !other.iter().any(|o| l.contains(o));
+        files.extend(String::from_utf8_lossy(&list).lines().filter(wanted).map(|l| root.join(l)));
+    } else {
+        all(&root.join("test"), &only, &mut files);
+    }
     assert!(!files.is_empty(), "no tests in {}", root.display());
     let many = std::env::var("TEST262_JOBS").ok().and_then(|n| n.parse().ok());
     let many = many.unwrap_or(std::thread::available_parallelism().map_or(2, |n| n.get()));

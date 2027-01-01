@@ -159,7 +159,7 @@
       "edge": "gold",
       "safari": "gold",
       "opera": "gold",
-      "note": "Swish: named lines and areas, flexible and repeated tracks, dense packing; subgrid for columns only"
+      "note": "Swish: named lines and areas, flexible and repeated tracks, dense packing, subgrids both ways, first and last baselines, children placed absolutely on lines, animated tracks; no vertical writing modes"
     },
     {
       "category": "CSS",
@@ -605,24 +605,24 @@
     {
       "category": "Browser",
       "event": "Bookmarks and history",
-      "ours": "silver",
+      "ours": "gold",
       "chrome": "gold",
       "firefox": "gold",
       "edge": "gold",
       "safari": "gold",
       "opera": "gold",
-      "note": "Swish: folders, a bookmarks bar, a page to search, edit and move bookmarks, import and export as HTML, history by day with search and deleting, suggestions from both in the address field, closed tabs opened again; no tags, bookmarklets or sync"
+      "note": "Swish: folders, a bookmarks bar, dragging in it, its lists and the bookmarks page, tags, keywords, bookmarklets, import from other browsers and import and export as HTML, history by day with search and deleting, suggestions from both in the address field, closed tabs opened again. Sync is not counted here: it has an event of its own, \"Password manager and sync across devices\""
     },
     {
       "category": "Browser",
       "event": "Find in page, text selection, copy",
-      "ours": "silver",
+      "ours": "gold",
       "chrome": "gold",
       "firefox": "gold",
       "edge": "gold",
       "safari": "gold",
       "opera": "gold",
-      "note": "Swish: find in page, and text selected with the mouse and copied; scripts are not told of the selection, and neither reaches into frames"
+      "note": "Swish: find in the page, its text fields and its frames, with match case and whole words; text selected with the mouse and the keys, by words and blocks; scripts share the selection; user-select and ::selection; copied as text and HTML, with clipboard events and navigator.clipboard; selected text cannot be dragged"
     },
     {
       "category": "Browser",

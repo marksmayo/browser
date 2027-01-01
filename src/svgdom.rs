@@ -233,7 +233,7 @@ pub(crate) fn foreign(cx: &mut Cx, node: NodeId, r: Rect, m: Mat, alpha: f32, st
     let mut canvas = crate::paint::Canvas::transparent(pw, ph);
     canvas.scale = k;
     let frames = HashMap::default();
-    let mut painter = crate::paint::Painter { canvas: &mut canvas, fonts: cx.fonts, images: &|_| None, is_body: &|_| false, frames: &frames, ox: 0.0, oy: 0.0, scroll: 0.0, now: 0.0, in_fixed: false, clipping: false, shadowed: None, canvas_from: None, fading: false, grouping: false, stencil: false };
+    let mut painter = crate::paint::Painter { canvas: &mut canvas, fonts: cx.fonts, images: &|_| None, is_body: &|_| false, frames: &frames, ox: 0.0, oy: 0.0, scroll: 0.0, now: 0.0, in_fixed: false, clipping: false, shadowed: None, canvas_from: None, fading: false, grouping: false, stencil: false, marks: &Default::default() };
     painter.paint(&boxes);
     // The canvas holds colours multiplied by their alpha; a picture holds them plain.
     let mut rgba = Vec::with_capacity(pw * ph * 4);
