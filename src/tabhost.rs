@@ -25,8 +25,6 @@ pub enum Cmd {
     Again,
     /// What was under way has been stopped (see `Remote::stop`): the page is to hear of it.
     Stop,
-    /// Something for the user to know, found out by a thread that the page no longer waits for.
-    Say(String),
     /// Whether the tab is the one on show. A hidden tab paints nothing and checks its timers rarely.
     Visible(bool),
     /// The main button went down or up at a point of the document.
@@ -223,9 +221,13 @@ pub fn spawn(wake: impl Fn() + Send + 'static) -> Remote {
     let (notes, rx) = std::sync::mpsc::channel();
     let own = tx.clone();
     let line: Arc<crate::halt::Line> = Default::default();
-    let (theirs, say) = (line.clone(), tx.clone());
+    let theirs = line.clone();
+    #[cfg(test)]
+    let book = crate::downloads::book();
     let spawned = std::thread::Builder::new().name("page".into()).stack_size(64 << 20).spawn(move || {
-        crate::halt::attend(theirs, move |text| drop(say.send(Cmd::Say(text))));
+        crate::halt::attend(theirs);
+        #[cfg(test)]
+        crate::downloads::share(book);
         run(cmds, notes, wake, own);
     });
     if let Err(e) = spawned {
@@ -307,10 +309,7 @@ impl<W: Fn()> Host<W> {
             out.push(Note::ScrollTo(y, page.height));
         }
         for (url, name) in std::mem::take(&mut page.pending_keep) {
-            out.push(Note::Notice(match crate::halt::under(None, || crate::downloads::fetch(&mut self.net, &url, &name)) {
-                Ok(k) => format!("{} is kept in Downloads (Ctrl+J)", k.name),
-                Err(e) => format!("Not kept: {e}"),
-            }));
+            crate::halt::under(None, || crate::downloads::linked(&mut self.net, &url, &name));
         }
         if let Some(ask) = page.pending_ask.take() {
             out.push(Note::Choose(ask, self.own.clone()));
@@ -322,6 +321,7 @@ impl<W: Fn()> Host<W> {
         if let Some(d) = page.pending_history.take() {
             out.push(Note::History(d));
         } else if let Some((u, body)) = page.pending_nav.take() {
+            crate::downloads::sent(&u);
             // The window will ask for this address in a moment: keep what a form sends with it.
             self.post = body.map(|b| (u.clone(), b));
             out.push(Note::Navigate(u));
@@ -392,7 +392,7 @@ impl<W: Fn()> Host<W> {
                     self.tell(Note::Stage("Fetching"));
                     // What is fetched ahead is fetched as for a page of its own, which one in a frame is not.
                     if self.net.post.is_none() && self.net.top.is_none() {
-                        self.net.warm = crate::net::prefetch(&url, self.net.again);
+                        self.net.warm = crate::net::prefetch(&url, self.net.again, Some(crate::downloads::instead(&url, &self.net, self.page.as_ref().map(|p| &p.url))));
                         if halt.over() && !self.net.warm.contains_key(url.as_str()) && self.page.is_some() {
                             return self.unanswered(id, &halt);
                         }
@@ -411,7 +411,10 @@ impl<W: Fn()> Host<W> {
                     Err(None) => return self.unanswered(id, &halt),
                     Err(Some(kept)) => {
                         crate::halt::done(&halt);
-                        self.tell(Note::Notice(format!("{} is kept in Downloads (Ctrl+J)", kept.name)));
+                        // What becomes of one on its way is told by others.
+                        if !kept.coming {
+                            self.tell(Note::Notice(format!("{} is kept in Downloads (Ctrl+J)", kept.name)));
+                        }
                         self.tell(Note::Stayed { id });
                         return;
                     }
@@ -595,7 +598,7 @@ fn run(cmds: Receiver<Cmd>, notes: Sender<Note>, wake: impl Fn() + 'static, own:
             for _ in batch[..i].iter().filter(|c| matches!(c, Cmd::Far(crate::apart::Down::Post { .. }))) {
                 host.tell(Note::Up(crate::apart::Up::Heard));
             }
-            let keep: Vec<Cmd> = batch.drain(..i).filter(|c| matches!(c, Cmd::View { .. } | Cmd::Visible(_) | Cmd::Again | Cmd::Say(_) | Cmd::Resume(_) | Cmd::Dev(_) | Cmd::Far(crate::apart::Down::Framed(..) | crate::apart::Down::Holds(..)))).collect();
+            let keep: Vec<Cmd> = batch.drain(..i).filter(|c| matches!(c, Cmd::View { .. } | Cmd::Visible(_) | Cmd::Again | Cmd::Resume(_) | Cmd::Dev(_) | Cmd::Far(crate::apart::Down::Framed(..) | crate::apart::Down::Holds(..)))).collect();
             batch.splice(0..0, keep);
         }
         let mut hover = None;
@@ -610,7 +613,6 @@ fn run(cmds: Receiver<Cmd>, notes: Sender<Note>, wake: impl Fn() + 'static, own:
                 }
                 Cmd::Again => host.net.again = true,
                 Cmd::Stop => host.stop(),
-                Cmd::Say(text) => host.tell(Note::Notice(text)),
                 Cmd::Load { id, url, push, start_page, live } => host.load(id, url, push, start_page, live),
                 Cmd::View { scroll, vw, vh, scale } => {
                     if crate::css::device_scale() != scale {
@@ -667,7 +669,9 @@ fn run(cmds: Receiver<Cmd>, notes: Sender<Note>, wake: impl Fn() + 'static, own:
                     crate::apps::acted();
                     let used = host.act(|p, net, fonts| p.key(net, fonts, &name, &text, mods, down));
                     if down && used == Some(false) {
-                        host.tell(Note::KeyUnhandled(name));
+                        // The window has a use for this one, too.
+                        let save = mods == crate::interact::CTRL && name.eq_ignore_ascii_case("s");
+                        host.tell(Note::KeyUnhandled(if save { "Ctrl+s".into() } else { name }));
                     }
                 }
                 Cmd::Leave => {

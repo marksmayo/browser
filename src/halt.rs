@@ -180,8 +180,6 @@ struct Under {
     ended: bool,
     /// Since when the thread is waited for.
     since: Option<Instant>,
-    /// Tells the user something.
-    say: Option<Box<dyn Fn(String) + Send>>,
 }
 
 impl Line {
@@ -215,11 +213,9 @@ impl Line {
     }
 }
 
-/// This thread is a page's, and the window has the other end of this. What is found out when
-/// nobody here waits for it any longer is told through `say`.
-pub fn attend(line: Arc<Line>, say: impl Fn(String) + Send + 'static) {
-    let mut at = line.at.lock().unwrap();
-    at.say = Some(Box::new(say));
+/// This thread is a page's, and the window has the other end of this.
+pub fn attend(line: Arc<Line>) {
+    let at = line.at.lock().unwrap();
     MINE.with(|m| *m.borrow_mut() = Some(at.page.clone()));
     drop(at);
     PROMPT.set(true);
@@ -228,16 +224,6 @@ pub fn attend(line: Arc<Line>, say: impl Fn(String) + Send + 'static) {
 
 fn line() -> Option<Arc<Line>> {
     LINE.with(|l| l.borrow().clone())
-}
-
-/// A way for another thread to tell the user something.
-pub fn teller() -> impl Fn(String) + Send + 'static {
-    let line = line();
-    move |text| {
-        if let Some(at) = line.as_ref().map(|l| l.at.lock().unwrap()) {
-            at.say.iter().for_each(|say| say(text.clone()));
-        }
-    }
 }
 
 /// The thread has come to this load. Answers what it is to be done under, or nothing if another
@@ -422,6 +408,31 @@ fn broken_off() -> std::io::Error {
     std::io::Error::other("the load was stopped")
 }
 
+/// How long this thread waits for a connection that passes through here to bring something.
+#[derive(Clone, Copy)]
+pub enum Patience {
+    /// As long as whoever reads from it has said.
+    Any,
+    /// Until then, whatever comes.
+    Until(Instant),
+    /// So long each time.
+    Each(Duration),
+}
+
+thread_local!(static PATIENCE: Cell<Patience> = const { Cell::new(Patience::Any) });
+
+/// Do something with no more patience than this.
+pub fn patient<R>(how: Patience, f: impl FnOnce() -> R) -> R {
+    struct Back(Patience);
+    impl Drop for Back {
+        fn drop(&mut self) {
+            PATIENCE.set(self.0);
+        }
+    }
+    let _back = Back(PATIENCE.replace(how));
+    f()
+}
+
 /// A connection that the thread using it can be made to let go of.
 struct Wire(Box<dyn ureq::ReadWrite>);
 
@@ -477,6 +488,17 @@ impl Wire {
 
 impl Read for Wire {
     fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        let most = match PATIENCE.get() {
+            Patience::Any => None,
+            Patience::Each(t) => Some(t),
+            Patience::Until(t) => match t.saturating_duration_since(Instant::now()) {
+                Duration::ZERO => return Err(std::io::Error::new(std::io::ErrorKind::TimedOut, "timed out reading response")),
+                left => Some(left),
+            },
+        };
+        if let (Some(t), Some(tcp)) = (most, self.0.socket()) {
+            tcp.set_read_timeout(Some(t))?;
+        }
         self.using(|w| w.read(buf))
     }
 }

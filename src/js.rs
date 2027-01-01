@@ -2592,7 +2592,10 @@ fn natives() -> Vec<(&'static str, NativeFn)> {
             let mut apart = frame.is_some_and(|f| crate::service::apart(&h.dom, f));
             let got = url.and_then(|u| {
                 let was = std::mem::replace(&mut h.net().bypass, apart);
+                let base = h.base.clone();
+                h.net().into = frame.and_then(|f| crate::downloads::in_frame(&u, &base, h.dom.element(f).and_then(|e| e.attr("sandbox"))));
                 let got = h.net().fetch_frame(&u).ok();
+                h.net().into = None;
                 h.net().bypass = was;
                 got
             });

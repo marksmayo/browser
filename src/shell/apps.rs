@@ -19,6 +19,8 @@ enum About {
     Clip(String),
     /// May the page at this address use the microphone?
     Microphone(Url),
+    /// Is the window to close while so many files are on their way?
+    Leave(usize),
 }
 
 /// The user is being asked something about the page on show.
@@ -131,6 +133,15 @@ impl App {
         }
     }
 
+    /// The window is to close, and files are on their way.
+    pub(super) fn ask_to_leave(&mut self, n: usize) {
+        // Whatever a page waits to hear is no.
+        self.answer(false);
+        self.close_menu();
+        self.asking = Some(Asking { about: About::Leave(n), since: std::time::Instant::now(), at: None });
+        self.redraw();
+    }
+
     /// The page of a tab would have the user asked.
     pub(super) fn page_asks(&mut self, i: usize) {
         if i == self.active && self.asking.is_none() && self.tabs[i].offer.is_some() && self.app.is_none() {
@@ -159,6 +170,7 @@ impl App {
             About::Keep(offer) => offer,
             About::Clip(from) => return self.tabs[self.active].remote.send(Cmd::MayRead { from, yes }),
             About::Microphone(url) => return self.tabs[self.active].remote.send(Cmd::Microphone(url, yes)),
+            About::Leave(_) => return self.aside.leave = yes,
         };
         let mut done = false;
         if let (true, Some(home), Ok(exe)) = (yes, self.app_home(), std::env::current_exe()) {
@@ -266,6 +278,7 @@ impl App {
             About::Keep(_) => ("Keep this site as an app?", ["Install", "Cancel"]),
             About::Clip(_) => ("Let this site read the clipboard?", ["Allow", "Block"]),
             About::Microphone(_) => ("Let this site use the microphone?", ["Allow", "Block"]),
+            About::Leave(_) => ("Close while files are coming?", ["Close", "Stay"]),
         };
         c.text(&mut self.fonts, bold, 15.0 * s, x, p.1 + 29.0 * s, title, TEXT, 0.0);
         match &about {
@@ -294,6 +307,13 @@ impl App {
                 c.text(&mut self.fonts, font, 12.5 * s, x, p.1 + 86.0 * s, "It would hear you until you leave the page.", MUTED, 0.0);
                 c.text(&mut self.fonts, font, 12.5 * s, x, p.1 + 104.0 * s, "A red sign shows in its tab while it does.", MUTED, 0.0);
                 c.restore_clip(old);
+            }
+            About::Leave(n) => {
+                let head = if *n == 1 { "1 file is on its way.".to_string() } else { format!("{n} files are on their way.") };
+                let then = if crate::ext::private() { ["What came of it is thrown away, as this", "window is private."] } else { ["It stops now. You can go on with it later,", "on the page of downloads (Ctrl+J)."] };
+                c.text(&mut self.fonts, bold, 13.5 * s, x, p.1 + 62.0 * s, &head, TEXT, 0.0);
+                c.text(&mut self.fonts, font, 12.5 * s, x, p.1 + 86.0 * s, then[0], MUTED, 0.0);
+                c.text(&mut self.fonts, font, 12.5 * s, x, p.1 + 104.0 * s, then[1], MUTED, 0.0);
             }
         }
         for (r, label, first) in [(yes, labels[0], true), (no, labels[1], false)] {

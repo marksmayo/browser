@@ -71,7 +71,7 @@ pub fn run(list: &str, shots: Option<&str>, size: (u32, u32)) {
         hops = 0;
         loop {
             if matches!(url.scheme(), "http" | "https") {
-                net.warm = crate::net::prefetch(&url, false);
+                net.warm = crate::net::prefetch(&url, false, Some(crate::downloads::instead(&url, &net, None)));
             }
             page = Page::load_live(&url, &mut net, &mut fonts, vw, vh);
             net.warm.clear();

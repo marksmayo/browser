@@ -265,6 +265,11 @@ pub fn lately() -> bool {
     ACTED.with(|a| a.get()).is_some_and(|t| t.elapsed() < ACTING)
 }
 
+/// When the user last did something on the page of this thread.
+pub fn acted_at() -> Option<Instant> {
+    ACTED.with(|a| a.get())
+}
+
 /// What the user did has been answered, and allows no more.
 pub fn spend() {
     ACTED.with(|a| a.set(None));

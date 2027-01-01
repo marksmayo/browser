@@ -243,7 +243,9 @@ impl Page {
         let from = net.page.take();
         // What is fetched already, or lies on the disk, is not worth another thread.
         let far = matches!(url.scheme(), "http" | "https") && !net.warm.contains_key(url.as_str());
+        net.into = far.then(|| crate::downloads::instead(url, net, from.as_ref()));
         let got = if far { crate::js::meanwhile(|| net.fetch(url)) } else { net.fetch(url) };
+        net.into = None;
         if got.is_err() && stay && crate::halt::over() {
             net.page = from;
             return Err(None);
@@ -259,7 +261,7 @@ impl Page {
         };
         net.sender = None;
         // A file to keep is no page: where there is one on show, it stays.
-        let kept = got.as_ref().ok().filter(|r| crate::downloads::wanted(r)).map(crate::downloads::keep);
+        let kept = got.as_ref().ok().and_then(|r| crate::downloads::landed(r, !live));
         if let (Some(Ok(k)), true) = (&kept, stay) {
             net.page = from;
             return Err(Some(k.clone()));
@@ -282,7 +284,7 @@ impl Page {
                 None => unreachable!(),
             },
             Ok(r) if pdf => (crate::pdf::view::page(&r, fonts), r.url),
-            Ok(_) if url.as_str() == "about:downloads" => (crate::downloads::page(), url.clone()),
+            Ok(_) if url.as_str() == crate::downloads::page::ADDRESS => (crate::downloads::page::page(), url.clone()),
             // A picture gone to by itself is shown in a page made for it.
             Ok(r) if matches!(r.url.scheme(), "http" | "https" | "file") && r.content_type.to_ascii_lowercase().starts_with("image/") && !r.content_type.contains("svg") => (crate::downloads::picture_page(&r.url), r.url),
             Ok(_) if url.as_str() == "about:help" => (crate::brand::help_page(), url.clone()),
@@ -356,6 +358,7 @@ impl Page {
         crate::files::new_page();
         crate::pdf::view::new_page();
         crate::ext::page::new_page(url);
+        crate::downloads::page::new_page(url);
         crate::idb::new_page();
         crate::service::new_page(url, net.top.as_ref());
         net.page = Some(url.clone());

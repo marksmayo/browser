@@ -64,6 +64,7 @@ mod bar;
 mod blink;
 mod chooser;
 mod context;
+pub(crate) use context::ask as ask_where;
 pub(crate) use chooser::{choose_file, choose_folder};
 mod dev;
 mod dialogs;
@@ -1047,6 +1048,7 @@ impl App {
                         "Home" => self.scroll_by(-f32::MAX),
                         "End" => self.scroll_by(f32::MAX),
                         "Escape" => self.stop(),
+                        "Ctrl+s" => drop(self.run(Act::SavePage)),
                         _ => {}
                     }
                 }
@@ -1903,6 +1905,8 @@ impl App {
             Key::Named(NamedKey::F5) => quit |= self.run(Act::Reload),
             // With the keyboard in the page, the page gets it like any other key.
             Key::Character(c) if ctrl && !alt && !shift && self.editing && c.eq_ignore_ascii_case("p") && self.tabs[self.active].prints => quit |= self.run(Act::Print),
+            // So does this one, which comes back if the page has no use for it.
+            Key::Character(c) if ctrl && !alt && !shift && self.editing && c.eq_ignore_ascii_case("s") => quit |= self.run(Act::SavePage),
             Key::Named(NamedKey::F9) => quit |= self.run(Act::Reader),
             Key::Named(NamedKey::F1) => quit |= self.run(Act::Help),
             Key::Named(NamedKey::ArrowLeft) if alt => quit |= self.run(Act::Back),
@@ -1973,7 +1977,7 @@ impl ApplicationHandler for App {
             WindowEvent::KeyboardInput { event, .. } => self.key_event(&event.logical_key, event.text.as_deref(), event.state == ElementState::Pressed, event.repeat),
             event => self.event(event),
         };
-        if quit {
+        if quit && self.may_close() {
             el.exit();
         }
     }
@@ -1981,6 +1985,9 @@ impl ApplicationHandler for App {
     /// Between window events: take in what the page threads sent. They wake the window when
     /// they have something; while a page is on its way the progress bar keeps moving.
     fn about_to_wait(&mut self, el: &ActiveEventLoop) {
+        if self.aside.leave {
+            return el.exit();
+        }
         self.read_notes();
         self.files_chosen();
         self.places_tick();
@@ -2125,6 +2132,7 @@ pub fn run(url: Url, size: (u32, u32), zoom: f32) {
         let _ = proxy.send_event(());
     });
     let mut app = new_app(url, size, wake, true);
+    app.hear();
     app.tabs[0].zoom = zoom;
     app.session_prepare(std::env::var("SWISH_REOPEN").ok().as_deref());
     // The places are read meanwhile, on a thread of their own: the window does not wait for them.
@@ -2133,6 +2141,7 @@ pub fn run(url: Url, size: (u32, u32), zoom: f32) {
         eprintln!("error: {e}");
     }
     app.places_end();
+    crate::downloads::leave();
 }
 
 /// Render the window, chrome included, without opening it: one tab per URL, the first one active,
@@ -3287,6 +3296,7 @@ mod tests {
     include!("shell/session_tests.rs");
     // Stopping a load.
     include!("shell/stop_tests.rs");
+    include!("shell/download_tests.rs");
     // What pages ask with `alert`, `confirm` and `prompt`.
     include!("shell/dialog_tests.rs");
     // The menu for a place on the page.

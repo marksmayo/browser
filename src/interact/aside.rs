@@ -5,7 +5,6 @@
 //! about that, whatever the page has done since.
 
 use super::*;
-use crate::net::Resource;
 
 /// On Windows the event, and the menu, come as the button is let go; elsewhere as it goes down.
 pub const ON_RELEASE: bool = cfg!(windows);
@@ -73,6 +72,8 @@ pub struct Got {
     pub name: String,
     pub bytes: Vec<u8>,
     pub from: Url,
+    /// It comes from a server, and is on its way already: there are no bytes here.
+    pub job: Option<std::sync::Arc<crate::downloads::Job>>,
 }
 
 /// Who is told what came of it. That may be on any thread.
@@ -319,7 +320,7 @@ impl Page {
             },
             Want::Picture => match self.input.place.picture.clone() {
                 Some((_, Some(url))) => (url, String::new(), Net { page: Some(home), top: net.top.clone(), refer: net.refer, client, dest: "image", ..Net::default() }),
-                Some((n, None)) => return tell(self.pixels(n).map(|bytes| Got { name: "image.png".into(), bytes, from: home }).ok_or("there is no picture there any more".into())),
+                Some((n, None)) => return tell(self.pixels(n).map(|bytes| Got { name: "image.png".into(), bytes, from: home, job: None }).ok_or("there is no picture there any more".into())),
                 None => return tell(Err("there is no picture there any more".into())),
             },
             // What a form was sent for is not asked for again, nor is there anyone to ask for a page of the browser's own.
@@ -327,13 +328,14 @@ impl Page {
                 let mut html = String::new();
                 crate::js::serialize(&self.dom, Dom::ROOT, false, &mut html);
                 let name = crate::downloads::name_for(&self.url, &[], "text/html");
-                return tell(Ok(Got { name, bytes: html.into_bytes(), from: self.url.clone() }));
+                return tell(Ok(Got { name, bytes: html.into_bytes(), from: self.url.clone(), job: None }));
             }
             Want::Page => (self.url.clone(), String::new(), Net::default()),
         };
+        let book = crate::downloads::book();
         let fetch = move || {
-            let got = crate::downloads::get(&mut with, &url, &name, want == Want::Page);
-            tell(got.map(|(name, r): (String, Resource)| Got { name, bytes: r.bytes, from: r.url }));
+            let got = crate::downloads::get(&book, &mut with, &url, &name, want == Want::Page);
+            tell(got.map(|(name, r, job)| Got { name, bytes: r.bytes, from: r.url, job }));
         };
         if let Err(e) = std::thread::Builder::new().name("saving".into()).stack_size(8 << 20).spawn(fetch) {
             eprintln!("error: nothing was saved: {e}");
