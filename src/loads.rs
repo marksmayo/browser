@@ -8,7 +8,7 @@ use crate::net::{Credentials, Mode, Net, Resource};
 use crate::socket::{Said, Say};
 use crate::workers::{Handle, Message, Order, Up};
 use std::cell::RefCell;
-use crate::map::HashMap;
+use crate::map::{HashMap, HashSet};
 use std::collections::VecDeque;
 use std::rc::Rc;
 use std::sync::mpsc::{channel, Receiver, Sender};
@@ -32,6 +32,8 @@ struct Job {
     client: u64,
     how: How,
     what: What,
+    /// What it is broken off with. None for what outlives the page.
+    halt: Option<crate::halt::Halt>,
 }
 
 /// What else a script says of a request.
@@ -41,6 +43,8 @@ pub struct How {
     pub redirect: crate::net::Redirect,
     /// Ask the server even if the cache holds an answer.
     pub again: bool,
+    /// It is to reach the server even if the page is left (`keepalive`).
+    pub lasts: bool,
 }
 
 enum What {
@@ -110,6 +114,8 @@ struct Loads {
     came: usize,
     /// What arrived while waiting for just anything.
     stash: VecDeque<Sent>,
+    /// Images that are on their way and wait for no server.
+    near: HashSet<String>,
     /// The workers made here, with how many messages each has not seen to yet.
     workers: HashMap<u32, (Handle, usize)>,
     /// Set if this thread is a worker itself.
@@ -132,7 +138,7 @@ thread_local! {
 }
 
 fn carry_out(job: Job) -> Sent {
-    let Job { url, method, headers, body, warm, page, top, refer, client, how, what } = job;
+    let Job { url, method, headers, body, warm, page, top, refer, client, how, what, halt: _ } = job;
     let got = match warm {
         Some(r) => Some(r),
         None => {
@@ -176,6 +182,7 @@ impl Loads {
             images: HashMap::default(),
             came: 0,
             stash: VecDeque::new(),
+            near: HashSet::default(),
             workers: HashMap::default(),
             up: None,
             blobs: Vec::new(),
@@ -211,7 +218,9 @@ impl Loads {
                         }
                     }
                 };
-                if tx.send(carry_out(job)).is_err() {
+                let halt = job.halt.clone();
+                let lasts = halt.is_none();
+                if tx.send(crate::halt::under(halt, || carry_out(job))).is_err() && !lasts {
                     return;
                 }
             });
@@ -240,7 +249,8 @@ impl Loads {
                     self.sockets.remove(id);
                 }
             }
-            Sent::Data(..) | Sent::Image(..) => self.out -= 1,
+            // (Of what was stopped something may come in still.)
+            Sent::Data(..) | Sent::Image(..) => self.out = self.out.saturating_sub(1),
             Sent::Worker(id, Note::Idle(n)) => {
                 if let Some(w) = self.workers.get_mut(id) {
                     w.1 = w.1.saturating_sub(*n);
@@ -258,8 +268,29 @@ impl Loads {
         Some(got)
     }
 
+    /// Take in the images that are here but for being unpacked; there are no others.
+    fn give_up(&mut self) {
+        let waiting: Vec<Job> = self.queue.lock().unwrap().0.drain(..).collect();
+        for job in waiting.into_iter().filter(|j| j.warm.is_some()) {
+            if let Sent::Image(key, img) = carry_out(job) {
+                self.keep(key, img);
+            }
+        }
+        while !self.near.is_empty() {
+            match self.rx.recv_timeout(Duration::from_secs(10)) {
+                Ok(Sent::Image(key, img)) => self.keep(key, img),
+                Ok(other) => self.stash.push_back(other),
+                Err(_) => break,
+            }
+        }
+        for i in self.images.values_mut().filter(|i| i.is_none()) {
+            *i = Some(None);
+        }
+    }
+
     fn keep(&mut self, key: String, img: Option<Image>) {
         self.came += 1;
+        self.near.remove(&key);
         self.images.insert(key, Some(img.map(Rc::new)));
     }
 }
@@ -295,9 +326,9 @@ pub fn listen(net: &Net, url: Url, last: String, credentials: bool) -> u32 {
         let (say, orders) = channel();
         l.sockets.insert(id, say);
         l.opening += 1;
-        std::thread::spawn(move || {
+        std::thread::spawn(crate::halt::carried(false, move || {
             crate::events::run(url, origin, page, last, credentials, orders, |s| drop(tx.send(Sent::Socket(id, s))));
-        });
+        }));
         id
     })
 }
@@ -481,7 +512,7 @@ pub fn send(net: &mut Net, url: Url, method: &str, headers: Vec<(String, String)
         let id = l.next;
         match warm {
             Some(r) => l.early.push_back((id, Some(r))),
-            None => l.give(Job { url, method: method.to_string(), headers, body, warm: None, page: net.page.clone(), top: net.top.clone(), refer: net.refer, client, how, what: What::Data(id, mode, credentials) }),
+            None => l.give(Job { url, method: method.to_string(), headers, body, warm: None, page: net.page.clone(), top: net.top.clone(), refer: net.refer, client, how, what: What::Data(id, mode, credentials), halt: crate::halt::mine().filter(|_| !how.lasts) }),
         }
         id
     })
@@ -536,6 +567,45 @@ pub fn new_page() {
         let (tx, rx) = channel();
         Loads::new(tx, rx, l.borrow().next)
     });
+    wake_when_over();
+}
+
+/// Whoever waits here for something to come does not wait on once all is over.
+fn wake_when_over() {
+    if let Some(h) = crate::halt::mine() {
+        let tx = sender();
+        h.when(move || drop(tx.send(Sent::Frame)));
+    }
+}
+
+/// What the page has asked for and not been given is broken off: nothing more comes of it. (What
+/// scripts asked for, they tell of themselves.)
+pub fn stop() {
+    LOADS.with(|l| {
+        let mut l = l.borrow_mut();
+        l.give_up();
+        l.early.clear();
+        while let Ok(s) = l.rx.try_recv() {
+            l.stash.push_back(s);
+        }
+        let came = std::mem::take(&mut l.stash);
+        for s in came {
+            match s {
+                Sent::Data(..) => {}
+                Sent::Image(key, img) => l.keep(key, img),
+                other => l.stash.push_back(other),
+            }
+        }
+        // Those at work on what is over are left to themselves.
+        l.queue = Queue::default();
+        l.out = 0;
+    });
+}
+
+/// What was stopped has been seen to, and the page may ask for more.
+pub fn afresh() {
+    crate::halt::afresh();
+    wake_when_over();
 }
 
 /// What an image is kept under.
@@ -577,7 +647,10 @@ pub fn image(net: &mut Net, url: &Url, density: f32, cors: Option<Credentials>) 
         }
         l.images.insert(key.clone(), None);
         let warm = if cors.is_none() { net.warm.remove(url.as_str()) } else { None };
-        l.give(Job { url: url.clone(), method: "GET".into(), headers: Vec::new(), body: None, warm, page: net.page.clone(), top: net.top.clone(), refer: net.refer, client: crate::service::here(), how: How { dest: "image", ..How::default() }, what: What::Image(key.clone(), density, cors) });
+        if warm.is_some() {
+            l.near.insert(key.clone());
+        }
+        l.give(Job { url: url.clone(), method: "GET".into(), headers: Vec::new(), body: None, warm, page: net.page.clone(), top: net.top.clone(), refer: net.refer, client: crate::service::here(), how: How { dest: "image", ..How::default() }, what: What::Image(key.clone(), density, cors), halt: crate::halt::mine() });
         if !matches!(url.scheme(), "http" | "https") {
             // It is there already.
             drop(l);
@@ -594,6 +667,10 @@ pub fn settle_images() {
         let mut l = l.borrow_mut();
         let mut later = Vec::new();
         while l.images.values().any(|i| i.is_none()) {
+            if crate::halt::over() {
+                l.give_up();
+                break;
+            }
             match l.receive(Duration::from_secs(40)) {
                 Some(Sent::Image(key, img)) => l.keep(key, img),
                 Some(Sent::Data(id, r)) => l.early.push_back((id, r)),

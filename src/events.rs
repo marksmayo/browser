@@ -98,6 +98,8 @@ fn open(mut url: Url, origin: &str, page: Option<&Url>, last: &str, credentials:
             ask += &format!("Cookie: {cookies}\r\n");
         }
         ask += "\r\n";
+        // (The socket is asked for by itself: what is read from holds it.)
+        let tcp = wire.tcp().try_clone().ok();
         wire.write_all(ask.as_bytes()).and_then(|_| wire.flush()).map_err(|e| Refused::ForNow(e.to_string()))?;
         let mut got = Vec::new();
         let mut buf = [0u8; 2048];
@@ -105,7 +107,7 @@ fn open(mut url: Url, origin: &str, page: Option<&Url>, last: &str, credentials:
             if let Some(i) = got.windows(4).position(|w| w == b"\r\n\r\n") {
                 break i;
             }
-            let n = wire.read(&mut buf).map_err(|e| Refused::ForNow(e.to_string()))?;
+            let n = crate::halt::waiting(tcp.as_ref(), || wire.read(&mut buf)).map_err(|e| Refused::ForNow(e.to_string()))?;
             if n == 0 || got.len() > 65536 {
                 return Err(Refused::ForNow("the server did not answer".into()));
             }

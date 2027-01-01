@@ -398,10 +398,10 @@ pub fn start(fonts: &mut Fonts, net: &mut Net, i: usize) {
                         fonts.await_web(i);
                         if fonts.coming.out.insert(u.clone()) {
                             let (tx, page, again, refer, client) = (fonts.coming.tx.clone(), net.page.clone(), net.again, net.refer, crate::service::here());
-                            std::thread::spawn(move || {
+                            std::thread::spawn(crate::halt::carried(false, move || {
                                 let mut net = Net { page, again, refer, client, ..Net::default() };
                                 let _ = tx.send((u, fetch(&mut net, &url)));
-                            });
+                            }));
                         }
                         return;
                     }
@@ -440,6 +440,14 @@ pub fn news(fonts: &mut Fonts) -> (bool, bool) {
         fonts.remember(u, data);
     }
     (came, fonts.unveil())
+}
+
+/// The fonts that are on their way are not waited for any longer: text is set without them.
+pub fn stop(fonts: &mut Fonts) {
+    let _ = news(fonts);
+    for u in std::mem::take(&mut fonts.coming.out) {
+        fonts.remember(u, None);
+    }
 }
 
 /// Make the web fonts the styled document uses available to layout. Only faces whose characters
