@@ -55,17 +55,31 @@ pub enum Act {
     /// Keep the site on show as an app.
     Keep,
     Apps,
+    Extensions,
     /// Only in the menu of an app's window.
     CopyAddress,
     InBrowser,
     RemoveApp,
     /// Only in the menu of a place on the page: the link there.
     OpenLink,
+    OpenLinkWindow,
+    OpenLinkPrivate,
+    /// Fetch what it points at into a file.
+    SaveLink,
     CopyLink,
     /// The same of the picture there.
     OpenPicture,
+    SavePicture,
     CopyPicture,
     CopyPictureAddress,
+    /// Search for what is selected there.
+    LookUp,
+    SavePage,
+    /// The same of the frame that the place is in.
+    OpenFrame,
+    ReloadFrame,
+    /// Show what is there in the developer tools.
+    Inspect,
 }
 
 /// What the entries depend on: the tab on show and whatever has the focus.
@@ -82,7 +96,18 @@ pub struct State {
     pub reader: bool,
     pub zoom: f32,
     pub link: bool,
+    /// The link there goes to something that can be opened and saved.
+    pub goes: bool,
     pub picture: bool,
+    /// The picture there was drawn by a script, and has no address.
+    pub drawn: bool,
+    /// There is something selected to search for.
+    pub sought: bool,
+    /// The place is in a frame, and that has an address of its own.
+    pub framed: bool,
+    pub frame: bool,
+    /// The document of the page can be saved.
+    pub keeps: bool,
     /// The bookmarks bar is shown.
     pub bar: bool,
     /// The site on show can be kept as an app.
@@ -95,7 +120,7 @@ pub struct State {
 
 impl Default for State {
     fn default() -> State {
-        State { back: false, forward: false, page: false, cut: false, copy: false, paste: false, marked: false, reader: false, zoom: 1.0, link: false, picture: false, bar: false, app: false, prints: false, continues: false }
+        State { back: false, forward: false, page: false, cut: false, copy: false, paste: false, marked: false, reader: false, zoom: 1.0, link: false, goes: false, picture: false, drawn: false, sought: false, framed: false, frame: false, keeps: false, bar: false, app: false, prints: false, continues: false }
     }
 }
 
@@ -155,14 +180,24 @@ impl Act {
             Act::About => "About Swish",
             Act::Keep => "Install this site as an app\u{2026}",
             Act::Apps => "Apps",
+            Act::Extensions => "Extensions",
             Act::CopyAddress => "Copy address",
             Act::InBrowser => "Open in the browser",
             Act::RemoveApp => "Remove this app",
             Act::OpenLink => "Open link in new tab",
+            Act::OpenLinkWindow => "Open link in new window",
+            Act::OpenLinkPrivate => "Open link in private window",
+            Act::SaveLink => "Save link as\u{2026}",
             Act::CopyLink => "Copy link address",
             Act::OpenPicture => "Open image in new tab",
+            Act::SavePicture => "Save image as\u{2026}",
             Act::CopyPicture => "Copy image",
             Act::CopyPictureAddress => "Copy image address",
+            Act::LookUp => "Search the web for this",
+            Act::SavePage => "Save page as\u{2026}",
+            Act::OpenFrame => "Open frame in new tab",
+            Act::ReloadFrame => "Reload frame",
+            Act::Inspect => "Inspect",
         }
     }
 
@@ -199,7 +234,7 @@ impl Act {
             Act::Help => "F1",
             // What opens a list says so where the others name their keys.
             Act::Closed | Act::Recent | Act::MarksIn | Act::MarksOther => "\u{203a}",
-            Act::Continue | Act::About | Act::OpenLink | Act::CopyLink | Act::OpenPicture | Act::CopyPicture | Act::CopyPictureAddress | Act::Port | Act::Keep | Act::Apps | Act::CopyAddress | Act::InBrowser | Act::RemoveApp => "",
+            Act::Continue | Act::About | Act::OpenLink | Act::OpenLinkWindow | Act::OpenLinkPrivate | Act::SaveLink | Act::CopyLink | Act::OpenPicture | Act::SavePicture | Act::CopyPicture | Act::CopyPictureAddress | Act::Port | Act::Keep | Act::Apps | Act::Extensions | Act::CopyAddress | Act::InBrowser | Act::RemoveApp | Act::LookUp | Act::SavePage | Act::OpenFrame | Act::ReloadFrame | Act::Inspect => "",
         }
     }
 
@@ -217,8 +252,13 @@ impl Act {
             Act::Reader => st.page || st.reader,
             Act::Print => st.prints,
             Act::Mark => st.page,
-            Act::OpenLink | Act::CopyLink => st.link,
-            Act::OpenPicture | Act::CopyPicture | Act::CopyPictureAddress => st.picture,
+            Act::OpenLink | Act::OpenLinkWindow | Act::OpenLinkPrivate | Act::SaveLink => st.link && st.goes,
+            Act::CopyLink => st.link,
+            Act::OpenPicture | Act::CopyPictureAddress => st.picture,
+            Act::SavePicture | Act::CopyPicture => st.picture || st.drawn,
+            Act::LookUp => st.sought,
+            Act::SavePage => st.keeps,
+            Act::OpenFrame => st.frame,
             Act::Keep => st.app,
             _ => true,
         }
@@ -253,7 +293,7 @@ pub struct Menu {
 
 /// The menus of the bar, left to right.
 pub static BAR: [Menu; 6] = [
-    Menu { title: "File", letter: 'f', rows: &[Some(Act::NewTab), Some(Act::NewWindow), Some(Act::NewPrivate), None, Some(Act::OpenFile), Some(Act::Print), None, Some(Act::Keep), Some(Act::Apps), None, Some(Act::CloseTab), Some(Act::Quit)] },
+    Menu { title: "File", letter: 'f', rows: &[Some(Act::NewTab), Some(Act::NewWindow), Some(Act::NewPrivate), None, Some(Act::OpenFile), Some(Act::Print), None, Some(Act::Keep), Some(Act::Apps), Some(Act::Extensions), None, Some(Act::CloseTab), Some(Act::Quit)] },
     Menu { title: "Edit", letter: 'e', rows: &[Some(Act::Cut), Some(Act::Copy), Some(Act::Paste), None, Some(Act::SelectAll), None, Some(Act::Find)] },
     Menu { title: "View", letter: 'v', rows: &[Some(Act::ZoomIn), Some(Act::ZoomOut), Some(Act::ZoomReset), None, Some(Act::Reload), Some(Act::Reader), None, Some(Act::MarksBar), None, Some(Act::DevTools)] },
     Menu { title: "History", letter: 's', rows: &[Some(Act::Back), Some(Act::Forward), None, Some(Act::History), Some(Act::ClearHistory), None, Some(Act::Reopen), Some(Act::Closed), Some(Act::Recent), None, Some(Act::Continue)] },
@@ -268,27 +308,43 @@ pub fn lettered(key: &str) -> Option<usize> {
     BAR.iter().position(|m| m.letter == c)
 }
 
-/// The menu for a place on the page: the link there, getting about, and what can be done with
-/// what is selected or with the field in hand.
+/// The menu for a place on the page: what can be done with the link, the picture, the field or the
+/// selected text there, or with the page and its frame where there is none of these.
 pub fn context(st: &State, field: bool) -> Vec<Row> {
-    let mut rows = Vec::new();
+    let mut groups: Vec<Vec<Act>> = Vec::new();
     if st.link {
-        rows.extend([Some(Act::OpenLink), Some(Act::CopyLink), None]);
+        groups.push(vec![Act::OpenLink, Act::OpenLinkWindow, Act::OpenLinkPrivate]);
+        groups.push(vec![Act::SaveLink, Act::CopyLink]);
     }
     if st.picture {
-        rows.extend([Some(Act::OpenPicture), Some(Act::CopyPicture), Some(Act::CopyPictureAddress), None]);
-    }
-    rows.extend([Some(Act::Back), Some(Act::Forward), Some(Act::Reload), None]);
-    if field {
-        rows.push(Some(Act::Cut));
-    }
-    if st.copy || field {
-        rows.push(Some(Act::Copy));
+        groups.push(vec![Act::OpenPicture, Act::SavePicture, Act::CopyPicture, Act::CopyPictureAddress]);
+    } else if st.drawn {
+        groups.push(vec![Act::SavePicture, Act::CopyPicture]);
     }
     if field {
-        rows.push(Some(Act::Paste));
+        groups.push(vec![Act::Cut, Act::Copy, Act::Paste, Act::SelectAll]);
+    } else if st.copy {
+        groups.push(vec![Act::Copy, Act::SelectAll]);
     }
-    rows.push(Some(Act::SelectAll));
+    if st.copy && st.sought {
+        groups.push(vec![Act::LookUp]);
+    }
+    if groups.is_empty() {
+        groups.push(vec![Act::Back, Act::Forward, Act::Reload]);
+        groups.push(if st.prints { vec![Act::SavePage, Act::Print] } else { vec![Act::SavePage] });
+        groups.push(vec![Act::SelectAll]);
+        if st.framed {
+            groups.push(vec![Act::OpenFrame, Act::ReloadFrame]);
+        }
+    }
+    groups.push(vec![Act::Inspect]);
+    let mut rows = Vec::new();
+    for g in groups {
+        if !rows.is_empty() {
+            rows.push(None);
+        }
+        rows.extend(g.into_iter().map(Some));
+    }
     rows
 }
 

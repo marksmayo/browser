@@ -64,6 +64,8 @@ pub struct Page {
     pub view: (f32, f32, f32),
     /// Where a script asked the window to go.
     pub pending_nav: Option<crate::forms::Request>,
+    /// It is what a server answered to a form that was sent to it.
+    pub posted: bool,
     /// What links marked `download` asked to have kept: the address, and the name to keep it under.
     pub pending_keep: Vec<(Url, String)>,
     /// Where a script asked the window to scroll.
@@ -278,7 +280,7 @@ impl Page {
             Ok(r) if matches!(r.url.scheme(), "http" | "https" | "file") && r.content_type.to_ascii_lowercase().starts_with("image/") && !r.content_type.contains("svg") => (crate::downloads::picture_page(&r.url), r.url),
             Ok(_) if url.as_str() == "about:help" => (crate::brand::help_page(), url.clone()),
             Ok(_) if url.as_str() == "about:swish" => (crate::brand::about_page(), url.clone()),
-            Ok(_) if url.as_str() == "about:extensions" => (crate::ext::about_page(), url.clone()),
+            Ok(_) if url.as_str() == "about:extensions" => (crate::ext::page::page(), url.clone()),
             Ok(_) if url.scheme() == "about" && url.path() == "bookmarks" => (crate::places::bookmarks_page(), url.clone()),
             Ok(_) if url.scheme() == "about" && url.path() == "apps" => (crate::apps::page(url.query(), crate::apps::home().as_deref(), |a| crate::apps::launch(&format!("--app={}", a.start))), url.clone()),
             Ok(_) if url.scheme() == "about" && url.path() == "history" => (crate::places::history_page(), url.clone()),
@@ -343,6 +345,7 @@ impl Page {
         crate::canvas::new_page();
         crate::files::new_page();
         crate::pdf::view::new_page();
+        crate::ext::page::new_page(url);
         crate::idb::new_page();
         crate::service::new_page(url, net.top.as_ref());
         net.page = Some(url.clone());
@@ -396,6 +399,7 @@ impl Page {
             told: (0.0, vw, vh),
             view: (0.0, vw, vh),
             pending_nav: None,
+            posted: false,
             pending_keep: Vec::new(),
             pending_ask: None,
             choosing: None,

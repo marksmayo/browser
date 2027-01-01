@@ -83,7 +83,8 @@ impl Page {
         while let Some(f) = self.frames.get(&n) {
             let Some(p) = place(top, n) else { break };
             let inner = (at.0 - p.0, at.1 - p.1 + f.scroll);
-            let Some(hit) = layout::hit(&f.root, inner.0, inner.1, f.scroll) else { break };
+            // Beside all that is in the frame there is still its document.
+            let Some(hit) = layout::hit(&f.root, inner.0, inner.1, f.scroll).or_else(|| self.root_in(n)) else { break };
             (top, n, at) = (&f.root, hit, inner);
         }
         // In a drawing, what is under the point is the shape drawn there.
@@ -91,6 +92,12 @@ impl Page {
             n = shape;
         }
         Some((n, at))
+    }
+
+    /// The outermost element of the document in a frame.
+    fn root_in(&self, el: NodeId) -> Option<NodeId> {
+        let doc = *self.dom.frames.iter().find(|f| *f.1 == el)?.0;
+        self.dom.nodes[doc].children.iter().copied().find(|&c| self.dom.element(c).is_some())
     }
 
     /// The shape of a drawing in the page that is under a point, if `n` is such a drawing.

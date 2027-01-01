@@ -3763,7 +3763,7 @@ impl Js {
     /// Deliver an input event to a node. Returns false when the page cancelled the default action.
     pub fn input(&mut self, kind: &str, node: Option<NodeId>, x: f32, y: f32, detail: &str, mods: u32) -> bool {
         // What the user does lets a page in a frame send the page around it elsewhere, for a moment.
-        if matches!(kind, "mousedown" | "mouseup" | "click" | "keydown") {
+        if matches!(kind, "mousedown" | "mouseup" | "click" | "keydown" | "otherdown") {
             crate::apart::acted();
             crate::audio::acted();
             crate::clip::acted();
