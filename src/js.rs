@@ -1910,6 +1910,11 @@ fn natives() -> Vec<(&'static str, NativeFn)> {
             "height" => Value::from(h.viewport.1 as f64),
             "agent" => s(crate::net::USER_AGENT, ctx),
             "quirks" => Value::from(h.dom.quirks),
+            // What is kept with the place in the list of places that the page is at.
+            "state" => {
+                let (state, manual) = crate::trail::found();
+                s(&format!("{}{}", if manual { "m" } else { "a" }, state.unwrap_or_default()), ctx)
+            }
             // In a frame of another origin: the origins of the documents that hold this page, the nearest first.
             "framed" => match crate::apart::above() {
                 Some(list) => s(&serde_json::Value::from(list.iter().map(origin_text).collect::<Vec<_>>()).to_string(), ctx),
@@ -3045,6 +3050,15 @@ fn natives() -> Vec<(&'static str, NativeFn)> {
             _ => false,
         })))
     }));
+    // __entry(how, by, state, by hand): the scripts made a place in the list of places (0), changed the one
+    // they are at (1), went to another (2), or have no such place to go to (3)
+    v.push(("__entry", |ctx, _, a| {
+        let (how, by) = (or_zero(a, 0, ctx)? as i32, or_zero(a, 1, ctx)? as i32);
+        let state = str_arg(a, 2, ctx)?;
+        let manual = or_zero(a, 3, ctx)? != 0.0;
+        host(|h| crate::trail::moved(how, by, Some(state).filter(|s| !s.is_empty()), &h.base, manual));
+        Ok(UNDEFINED)
+    }));
     // __historyGo(delta): ask the window to move through its own history
     v.push(("__historyGo", |ctx, _, a| {
         let d = or_zero(a, 0, ctx)? as i32;
@@ -3496,6 +3510,11 @@ impl Js {
         self.call("__farMessage", &[text, buffers, origin]);
         let t = Instant::now();
         while !live && t.elapsed().as_secs() < 5 && self.call("__tick", &[]).is_num() {}
+    }
+
+    /// Go so many places back or on among those the document made.
+    pub fn hop(&mut self, by: i32) {
+        self.call("__hop", &[Value::from(by as f64)]);
     }
 
     /// Fire DOMContentLoaded and load, then run timers in virtual time until

@@ -521,11 +521,25 @@ impl Page {
     /// Tell scripts of a message from the page around this one, which is in a frame of it. A page
     /// that keeps no time does at once all that comes of it.
     pub(crate) fn hear(&mut self, net: &mut Net, fonts: &mut Fonts, data: &crate::workers::Message, origin: &str) {
+        let live = self.lives;
+        self.have(net, fonts, |js| js.hear(data, origin, live));
+    }
+
+    /// Have scripts go so many places back or on among those the document made.
+    pub(crate) fn hop(&mut self, net: &mut Net, fonts: &mut Fonts, by: i32) {
+        if self.js.is_none() {
+            crate::trail::moved(3, by, None, &self.url, false);
+        }
+        self.have(net, fonts, |js| js.hop(by));
+    }
+
+    /// Have scripts do something, and see to what comes of it.
+    fn have(&mut self, net: &mut Net, fonts: &mut Fonts, what: impl FnOnce(&mut crate::js::Js)) {
         let (_, vw, vh) = self.view;
         let ui = self.dom.ui.clone();
         let live = self.lives;
         let Some(js) = self.js.as_mut() else { return };
-        let (_, dirty) = js.enter(&mut self.dom, net, fonts, &self.url, (vw, vh), |js| js.hear(data, origin, live));
+        let (_, dirty) = js.enter(&mut self.dom, net, fonts, &self.url, (vw, vh), what);
         self.repaint |= crate::canvas::take_changed();
         self.take_requests();
         if dirty && (self.js.as_ref().is_some_and(|js| js.outer) || !live) {

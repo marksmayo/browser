@@ -171,6 +171,7 @@ pub fn ask(page: &Url, text: &str) -> String {
         ('h', "forget") => {
             let which: Vec<(String, i64)> = v["which"].as_array().map(|a| a.iter().filter_map(|w| Some((w[0].as_str()?.to_string(), w[1].as_i64()?))).collect()).unwrap_or_default();
             super::with(|s| s.forget_visits(&which));
+            super::forget_in_windows(super::session::Forget::Places(which.into_iter().map(|w| w.0).collect()));
             super::touch();
             json!({ "ok": true })
         }

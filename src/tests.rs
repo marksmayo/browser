@@ -2764,7 +2764,7 @@ fn the_menus_hold_what_can_be_done() {
     for (i, a) in all.iter().enumerate() {
         assert!(!all[..i].contains(a), "{a:?} is there twice");
         assert!(!a.label(&st).is_empty());
-        assert!(matches!(a, Act::About | Act::Port | Act::Keep | Act::Apps) || !a.keys().is_empty(), "{a:?} has no key");
+        assert!(matches!(a, Act::About | Act::Port | Act::Keep | Act::Apps | Act::Continue) || !a.keys().is_empty(), "{a:?} has no key");
         // (What opens a list beside the menu has a mark for that where the others name their keys.)
         assert!(a.keys().is_empty() || a.sub() || all[..i].iter().all(|b| b.keys() != a.keys()), "{} is the key of two entries", a.keys());
     }
@@ -2787,7 +2787,7 @@ fn the_menus_hold_what_can_be_done() {
     assert_eq!((Act::Reader.label(&st), Act::Reader.label(&busy)), ("Reader view", "Leave reader view"));
 
     // The arrow keys go from entry to entry, round and round, past the rules and what is greyed.
-    assert_eq!(BAR[3].rows, [Some(Act::Back), Some(Act::Forward), None, Some(Act::History), Some(Act::ClearHistory), None, Some(Act::Reopen), Some(Act::Closed), Some(Act::Recent)]);
+    assert_eq!(BAR[3].rows, [Some(Act::Back), Some(Act::Forward), None, Some(Act::History), Some(Act::ClearHistory), None, Some(Act::Reopen), Some(Act::Closed), Some(Act::Recent), None, Some(Act::Continue)]);
     assert_eq!(BAR[4].rows, [Some(Act::Mark), Some(Act::MarkAll), None, Some(Act::Bookmarks), Some(Act::Port), None, Some(Act::MarksIn), Some(Act::MarksOther)]);
     let history = &BAR[3].rows[..5];
     assert_eq!(menu::step(history, &st, None, false), Some(3));

@@ -63,6 +63,7 @@ mod apps;
 mod bar;
 mod dev;
 mod omnibox;
+mod session;
 
 // Chrome metrics, in logical pixels (multiplied by the display scale when drawn).
 const TABS_H: f32 = 38.0;
@@ -178,13 +179,19 @@ struct Tab {
     dev: Option<Box<dev::Panel>>,
     /// The page can be kept as an app.
     offer: Option<Rc<crate::apps::Offer>>,
+    /// What is kept of each place of `history` besides its address.
+    trail: session::Trail,
 }
 
 impl Tab {
     fn new(wake: &Wake) -> Tab {
         let wake = wake.clone();
-        Tab { remote: crate::tabhost::spawn(move || wake()), loading: None, load_id: 0, frame: None, title: String::new(), url: None, height: 0.0, link: None, scroll: 0.0, sent: (0.0, 0.0, 0.0, 0.0),
-            zoom: 1.0, history: Vec::new(), hist_pos: 0, find: None, found: (0, 0), marked: false, reader: false, editable: Editable::default(), prints: false, dev: None, offer: None }
+        Tab::on(crate::tabhost::spawn(move || wake()))
+    }
+
+    fn on(remote: Remote) -> Tab {
+        Tab { remote, loading: None, load_id: 0, frame: None, title: String::new(), url: None, height: 0.0, link: None, scroll: 0.0, sent: (0.0, 0.0, 0.0, 0.0),
+            zoom: 1.0, history: Vec::new(), hist_pos: 0, find: None, found: (0, 0), marked: false, reader: false, editable: Editable::default(), prints: false, dev: None, offer: None, trail: Default::default() }
     }
 }
 
@@ -236,6 +243,8 @@ struct App {
     files: (std::sync::mpsc::Sender<Chosen>, std::sync::mpsc::Receiver<Chosen>),
     /// The bookmarks bar, the lists and the bubble of the places, and the editing of the address.
     places: bar::Places,
+    /// The window written down as it changes, and brought back.
+    session: session::Session,
     /// The app whose window this is.
     app: Option<crate::apps::App>,
     /// The user is being asked whether to keep a site as an app.
@@ -429,6 +438,7 @@ impl App {
             bar: self.places.shown,
             app: tab.offer.is_some(),
             prints: tab.prints,
+            continues: self.session.continues,
         }
     }
 
@@ -634,6 +644,7 @@ impl App {
             Act::Mark => self.mark(),
             Act::Bookmarks => self.open("about:bookmarks"),
             Act::MarksBar | Act::MarkAll | Act::Reopen | Act::Port | Act::Closed | Act::Recent | Act::MarksIn | Act::MarksOther => self.places_run(act),
+            Act::Continue => self.session_choose(),
             Act::Help => self.open("about:help"),
             Act::About => self.open("about:swish"),
             Act::OpenLink => {
@@ -826,6 +837,9 @@ impl App {
         let live = self.live;
         let tab = &mut self.tabs[i];
         tab.load_id += 1;
+        if !push {
+            tab.come_back(tab.load_id);
+        }
         tab.remote.send(Cmd::Load { id: tab.load_id, url: url.clone(), push, start_page, live });
         tab.loading = Some(Loading { url: url.clone(), since: std::time::Instant::now(), stage: "Loading" });
         tab.link = None;
@@ -855,6 +869,7 @@ impl App {
                     return;
                 }
                 tab.loading = None;
+                tab.remember();
                 // What was being looked for is looked for in the new page.
                 tab.found = (0, 0);
                 if let Some(text) = tab.find.clone().filter(|t| !t.is_empty()) {
@@ -867,6 +882,7 @@ impl App {
                     }
                     tab.hist_pos = tab.history.len() - 1;
                 }
+                tab.arrived(id, push);
                 tab.scroll = 0.0;
                 tab.sent.0 = 0.0;
                 tab.reader = false;
@@ -963,6 +979,8 @@ impl App {
                 tab.scroll = y.clamp(0.0, (tab.height - vh).max(0.0));
                 self.send_view(i);
             }
+            Note::Entry(what) => self.entry(i, what),
+            Note::Typed { id, form } => self.typed_in(i, id, form),
             Note::UrlChanged(url) => {
                 // history.pushState: a new entry for the same document.
                 let tab = &mut self.tabs[i];
@@ -1037,11 +1055,7 @@ impl App {
     }
 
     fn go_tab(&mut self, i: usize, delta: isize) {
-        let tab = &mut self.tabs[i];
-        let target = tab.hist_pos as isize + delta;
-        if target >= 0 && (target as usize) < tab.history.len() {
-            tab.hist_pos = target as usize;
-            let url = tab.history[tab.hist_pos].clone();
+        if let Some(url) = self.tabs[i].walk(delta, self.live) {
             self.load_tab(i, url, false);
         }
     }
@@ -1060,6 +1074,7 @@ impl App {
             t.remote.send(Cmd::Visible(j == i));
         }
         self.active = i;
+        self.rouse(i);
         self.send_view(i);
     }
 
@@ -1550,6 +1565,7 @@ impl App {
             }
             c.restore_clip(old);
         }
+        self.session_draw();
         self.dev_draw();
         self.places_draw();
         self.apps_draw();
@@ -1645,7 +1661,7 @@ fn choose_file() -> Chosen {
 impl App {
     /// Anything but a key.
     fn event(&mut self, event: WindowEvent) -> bool {
-        if self.ask_event(&event) {
+        if self.session_event(&event) || self.ask_event(&event) {
             return false;
         }
         // The developer tools see what happens first, and keep what is theirs.
@@ -1834,7 +1850,7 @@ impl App {
 
     /// A key went down (which types `text`) or came up.
     fn key_event(&mut self, key: &Key, text: Option<&str>, pressed: bool, repeat: bool) -> bool {
-        if self.ask_key(key, pressed, repeat) || self.dev_keys(key, text, pressed) {
+        if self.ask_key(key, pressed, repeat) || self.session_key(key, pressed) || self.dev_keys(key, text, pressed) {
             return false;
         }
         if let Some(quit) = self.places_keys(key, text, pressed) {
@@ -1973,6 +1989,8 @@ impl ApplicationHandler for App {
         // Without a bar of the system's, the window still casts its shadow.
         #[cfg(windows)]
         let attrs = winit::platform::windows::WindowAttributesExtWindows::with_undecorated_shadow(attrs, true);
+        let screens: Vec<_> = el.available_monitors().map(|m| (m.position().x, m.position().y, m.size().width, m.size().height)).collect();
+        let attrs = self.session_place(&screens, attrs);
         let window = Rc::new(el.create_window(attrs).expect("failed to create window"));
         let context = softbuffer::Context::new(window.clone()).expect("failed to create display context");
         self.surface = Some(softbuffer::Surface::new(&context, window.clone()).expect("failed to create surface"));
@@ -1980,10 +1998,11 @@ impl ApplicationHandler for App {
         self.scale = window.scale_factor() as f32;
         self.canvas = Canvas::new(size.width.max(1) as usize, size.height.max(1) as usize);
         self.window = Some(window);
-        let url = self.initial.clone();
-        self.load(url, true);
+        if !self.session_begin() {
+            let url = self.initial.clone();
+            self.load(url, true);
+        }
         self.dev_begin(false);
-        self.places_begin();
     }
 
     fn window_event(&mut self, el: &ActiveEventLoop, _id: WindowId, event: WindowEvent) {
@@ -2002,13 +2021,14 @@ impl ApplicationHandler for App {
         self.read_notes();
         self.files_chosen();
         self.places_tick();
+        let due = self.session_tick();
         if self.tabs.iter().any(|t| t.loading.is_some()) {
             if self.tabs[self.active].loading.is_some() {
                 self.redraw();
             }
             el.set_control_flow(ControlFlow::WaitUntil(std::time::Instant::now() + std::time::Duration::from_millis(16)));
         } else {
-            el.set_control_flow(ControlFlow::Wait);
+            el.set_control_flow(due.map_or(ControlFlow::Wait, ControlFlow::WaitUntil));
         }
     }
 }
@@ -2026,6 +2046,8 @@ fn new_window(private: bool) {
         if private {
             cmd.arg("--private");
         }
+        // A window among others, not a start of the browser.
+        cmd.env("SWISH_REOPEN", "none");
         if let Err(e) = cmd.spawn() {
             eprintln!("error: no new window: {e}");
         }
@@ -2108,6 +2130,7 @@ fn new_app(url: Url, size: (u32, u32), wake: Wake, live: bool) -> App {
         choosing: false,
         files: std::sync::mpsc::channel(),
         places: bar::Places::new(),
+        session: session::Session::new(),
         app: crate::apps::open().cloned(),
         asking: None,
         #[cfg(test)]
@@ -2126,6 +2149,7 @@ pub fn run(url: Url, size: (u32, u32), zoom: f32) {
     });
     let mut app = new_app(url, size, wake, true);
     app.tabs[0].zoom = zoom;
+    app.session_prepare(std::env::var("SWISH_REOPEN").ok().as_deref());
     // The places are read meanwhile, on a thread of their own: the window does not wait for them.
     crate::places::warm(app.wake.clone());
     if let Err(e) = event_loop.run_app(&mut app) {
@@ -3172,4 +3196,6 @@ mod tests {
 
     // The bookmarks bar, the bubble, the lists and what the address field offers.
     include!("shell/places_tests.rs");
+    // Bringing windows and tabs back.
+    include!("shell/session_tests.rs");
 }

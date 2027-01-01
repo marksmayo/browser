@@ -457,11 +457,9 @@ fn closed_tabs_and_windows_are_opened_again() {
     key(&mut next, "Enter");
     assert_eq!(next.places.spawned, [format!("reopen {at}")]);
     // The window that is opened for it takes the tabs back, each with where it had been.
-    let mut again = window(Url::parse("about:blank").unwrap());
-    again.restore_window(at);
+    let mut again = started(Some(&at.to_string()));
     assert_eq!((again.tabs.len(), again.active), (2, 1));
     assert_eq!((again.tabs[1].history.clone(), again.tabs[1].hist_pos), (vec![first.clone(), second.clone()], 1));
-    arrive(&mut again);
     assert_eq!(title(&again), "B");
     // It can be opened once only.
     key(&mut again, "Alt+s");

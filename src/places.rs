@@ -8,6 +8,7 @@ use url::Url;
 
 pub mod pages;
 pub mod port;
+pub mod session;
 pub mod store;
 
 pub use store::{How, Node, Offer, Store, Tree, BAR, OTHER};
@@ -306,6 +307,7 @@ pub fn forget() {
 /// Forget where the user was between two times.
 pub fn forget_between(from: i64, to: i64) {
     with(|s| s.forget_between(from, to));
+    forget_in_windows(session::Forget::Between(from, to));
     #[cfg(not(test))]
     live::send(live::Job::Forgot);
     #[cfg(test)]
@@ -313,9 +315,21 @@ pub fn forget_between(from: i64, to: i64) {
     touch();
 }
 
+/// The same in the lists of the tabs that are open or were closed lately.
+pub(crate) fn forget_in_windows(what: session::Forget) {
+    #[cfg(test)]
+    let dir = Some(test_dir());
+    #[cfg(not(test))]
+    let dir = crate::ext::profile_dir();
+    if let Some(dir) = dir {
+        session::forget(&dir, &what);
+    }
+}
+
 /// Forget one place altogether: every visit to it.
 pub fn forget_place(url: &str) {
     with(|s| s.forget_url(url));
+    forget_in_windows(session::Forget::Places(vec![url.to_string()]));
     #[cfg(not(test))]
     live::send(live::Job::Forgot);
     #[cfg(test)]

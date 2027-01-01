@@ -4,7 +4,7 @@
   const native = new Set(Object.getOwnPropertyNames(g));
   const N = {};
   for (const k of ['type', 'name', 'parent', 'children', 'data', 'setData', 'text', 'getAttr', 'setAttr', 'removeAttr', 'attrNames',
-    'intact', 'formValue', 'states', 'docKind', 'beXml', 'parseXml', 'xmlOf', 'xmlPiece', 'writeXml', 'prefix', 'createNs', 'createPi', 'cdata', 'attrNs', 'nameAttr', 'findAttr', 'byTag', 'byTagNs', 'nsOf', 'prefixOf', 'sheetPis', 'sheetPi', 'xpathNames', 'xpath', 'create', 'insert', 'remove', 'clone', 'parse', 'serialize', 'query', 'byId', 'beside', 'end', 'matches', 'log', 'now', 'env', 'resolve', 'fetch', 'computed', 'loadDoc', 'checked', 'setChecked', 'doctype', 'ns', 'parseDoc', 'setSheet', 'navigate', 'keep', 'scrollTo', 'port', 'scrollPart', 'scrolled', 'seen', 'hit', 'extGet', 'extSet', 'value', 'setValue', 'resetValue', 'validity', 'custom', 'setCustom', 'rect', 'rects', 'svg', 'urlParse', 'random', 'digest', 'storeGet', 'storeSet', 'setUrl', 'historyGo', 'media', 'cssSupports', 'cssExpand', 'activation', 'submit', 'focus', 'selection', 'setSelection', 'selected', 'select', 'animate', 'send', 'arrived', 'busy', 'csp', 'cspTake', 'image', 'settleImages', 'module', 'socket', 'listen', 'say', 'cookies', 'setCookie', 'cv', 'cvs', 'cvDraw', 'cvPattern', 'cvRead', 'cvWrite', 'cvEncode', 'cvDecode', 'world', 'runIn', 'dropDoc', 'importMap', 'attachShadow', 'shadow', 'host', 'up', 'top', 'tpl', 'assigned', 'slotOf', 'allUnder', 'adopt', 'shadowed', 'textRects', 'utf8', 'fromUtf8', 'bytes', 'byteString', 'base64', 'unbase64', 'holds', 'pack', 'worker', 'tellWorker', 'endWorker', 'workerPost', 'workerError', 'workerClose', 'portPair', 'portHere', 'portLeaves', 'portSay', 'blobPut', 'blobGet', 'blobDrop', 'jobs', 'rest', 'dbOrigin', 'dbLock', 'dbClose', 'dbVersion', 'dbOthers', 'dbConnect', 'dbDestroy', 'dbList', 'dbSchema', 'dbBegin', 'dbReady', 'dbEnd', 'dbChange', 'dbNext', 'dbBump', 'dbPut', 'dbEntry', 'dbDelete', 'dbCount', 'dbWalk', 'farOpen', 'farClose', 'farGo', 'farPost', 'farNews', 'farUp', 'serviceFile', 'sw', 'hoard', 'fonts', 'fontData', 'pdfOpen', 'pdfAsk', 'rtc', 'rtcLoad']) {
+    'intact', 'formValue', 'states', 'docKind', 'beXml', 'parseXml', 'xmlOf', 'xmlPiece', 'writeXml', 'prefix', 'createNs', 'createPi', 'cdata', 'attrNs', 'nameAttr', 'findAttr', 'byTag', 'byTagNs', 'nsOf', 'prefixOf', 'sheetPis', 'sheetPi', 'xpathNames', 'xpath', 'create', 'insert', 'remove', 'clone', 'parse', 'serialize', 'query', 'byId', 'beside', 'end', 'matches', 'log', 'now', 'env', 'resolve', 'fetch', 'computed', 'loadDoc', 'checked', 'setChecked', 'doctype', 'ns', 'parseDoc', 'setSheet', 'navigate', 'keep', 'scrollTo', 'port', 'scrollPart', 'scrolled', 'seen', 'hit', 'extGet', 'extSet', 'value', 'setValue', 'resetValue', 'validity', 'custom', 'setCustom', 'rect', 'rects', 'svg', 'urlParse', 'random', 'digest', 'storeGet', 'storeSet', 'setUrl', 'historyGo', 'entry', 'media', 'cssSupports', 'cssExpand', 'activation', 'submit', 'focus', 'selection', 'setSelection', 'selected', 'select', 'animate', 'send', 'arrived', 'busy', 'csp', 'cspTake', 'image', 'settleImages', 'module', 'socket', 'listen', 'say', 'cookies', 'setCookie', 'cv', 'cvs', 'cvDraw', 'cvPattern', 'cvRead', 'cvWrite', 'cvEncode', 'cvDecode', 'world', 'runIn', 'dropDoc', 'importMap', 'attachShadow', 'shadow', 'host', 'up', 'top', 'tpl', 'assigned', 'slotOf', 'allUnder', 'adopt', 'shadowed', 'textRects', 'utf8', 'fromUtf8', 'bytes', 'byteString', 'base64', 'unbase64', 'holds', 'pack', 'worker', 'tellWorker', 'endWorker', 'workerPost', 'workerError', 'workerClose', 'portPair', 'portHere', 'portLeaves', 'portSay', 'blobPut', 'blobGet', 'blobDrop', 'jobs', 'rest', 'dbOrigin', 'dbLock', 'dbClose', 'dbVersion', 'dbOthers', 'dbConnect', 'dbDestroy', 'dbList', 'dbSchema', 'dbBegin', 'dbReady', 'dbEnd', 'dbChange', 'dbNext', 'dbBump', 'dbPut', 'dbEntry', 'dbDelete', 'dbCount', 'dbWalk', 'farOpen', 'farClose', 'farGo', 'farPost', 'farNews', 'farUp', 'serviceFile', 'sw', 'hoard', 'fonts', 'fontData', 'pdfOpen', 'pdfAsk', 'rtc', 'rtcLoad']) {
     N[k] = g['__' + k];
     try { delete g['__' + k]; } catch (e) { /* stays as a harmless global */ }
   }
@@ -5634,7 +5634,34 @@
   for (const [k, v] of Object.entries({ DOMPointReadOnly, DOMPoint, DOMMatrixReadOnly, DOMMatrix, WebKitCSSMatrix: DOMMatrix, SVGMatrix: DOMMatrix, SVGPoint: DOMPoint, SVGRect: DOMRect, ImageData, CanvasGradient, CanvasPattern, Path2D, TextMetrics, CanvasRenderingContext2D, OffscreenCanvasRenderingContext2D, ImageBitmapRenderingContext, OffscreenCanvas, ImageBitmap, createImageBitmap })) def(g, k, v);
   // ---------------------------------------------------------------- history
   const entries = [{ state: null, url: href }];
-  let entryAt = 0;
+  let entryAt = 0, byHand = false;
+  const toJson = JSON.stringify;
+  {
+    // A page that is come back to finds the state it left.
+    const was = N.env('state');
+    byHand = was[0] === 'm';
+    try { if (was.length > 1) entries[0].state = JSON.parse(was.slice(1)); } catch (e) { /* then there is none */ }
+  }
+  // Tell the window of the place the page is at: a new one (0), or this one changed (1).
+  function tellEntry(how) {
+    let state = '';
+    try { const s = entries[entryAt].state; state = s === null ? '' : toJson(s) || ''; } catch (e) { /* what cannot be written is not kept */ }
+    N.entry(how, 0, state, byHand ? 1 : 0);
+  }
+  // Go to another of the places this document made.
+  function walkTo(to) {
+    const old = href, e = entries[to], by = to - entryAt;
+    entryAt = to;
+    if (e.url !== href && N.setUrl(e.url)) setLocation(e.url);
+    N.entry(2, by, '', 0);
+    dispatch(g, new PopStateEvent('popstate', { state: e.state }));
+    if (old.replace(/#.*$/, '') === href.replace(/#.*$/, '') && old !== href) dispatch(g, new HashChangeEvent('hashchange', { oldURL: old, newURL: href }));
+  }
+  // The same when the window asks for it: it has the page loaded if there is no such place here.
+  g.__hop = function (by) {
+    const to = entryAt + by;
+    if (to < 0 || to >= entries.length) N.entry(3, by, '', 0); else walkTo(to);
+  };
   let settling = false;
   function setLocation(u) { href = u; settling = true; try { Object.assign(location, urlParts(u)); } finally { settling = false; } }
   // Assigning to a part of the address goes to the changed address.
@@ -5677,11 +5704,13 @@
     const entry = { state: structuredClone(state === undefined ? null : state), url: to };
     if (replace) entries[entryAt] = entry; else { entries.splice(entryAt + 1); entries.push(entry); entryAt++; }
     if (to !== href && N.setUrl(to)) setLocation(to);
+    tellEntry(replace ? 1 : 0);
   }
   const history = {
     get length() { return entries.length; },
     get state() { return entries[entryAt].state; },
-    scrollRestoration: 'auto',
+    get scrollRestoration() { return byHand ? 'manual' : 'auto'; },
+    set scrollRestoration(v) { if (v !== 'auto' && v !== 'manual') return; const was = byHand; byHand = v === 'manual'; if (was !== byHand) tellEntry(1); },
     pushState(state, title, url) { pushEntry(state, url, false); },
     replaceState(state, title, url) { pushEntry(state, url, true); },
     go(delta) {
@@ -5690,14 +5719,7 @@
       const to = entryAt + delta;
       // Entries this document made itself are walked here; anything further is the window's history.
       if (to < 0 || to >= entries.length) { N.historyGo(delta); return; }
-      addTimer(() => {
-        const old = href;
-        entryAt = to;
-        const e = entries[to];
-        if (e.url !== href && N.setUrl(e.url)) setLocation(e.url);
-        dispatch(g, new PopStateEvent('popstate', { state: e.state }));
-        if (old.replace(/#.*$/, '') === href.replace(/#.*$/, '') && old !== href) dispatch(g, new HashChangeEvent('hashchange', { oldURL: old, newURL: href }));
-      }, 0, [], false);
+      addTimer(() => { if (to < entries.length && to !== entryAt) walkTo(to); }, 0, [], false);
     },
     back() { this.go(-1); },
     forward() { this.go(1); },

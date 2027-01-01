@@ -48,6 +48,8 @@ pub enum Act {
     Recent,
     MarksIn,
     MarksOther,
+    /// Whether the browser starts with the tabs it was closed with.
+    Continue,
     Help,
     About,
     /// Keep the site on show as an app.
@@ -82,11 +84,13 @@ pub struct State {
     pub app: bool,
     /// The page on show can print itself.
     pub prints: bool,
+    /// The browser starts with the tabs it was closed with.
+    pub continues: bool,
 }
 
 impl Default for State {
     fn default() -> State {
-        State { back: false, forward: false, page: false, cut: false, copy: false, paste: false, marked: false, reader: false, zoom: 1.0, link: false, bar: false, app: false, prints: false }
+        State { back: false, forward: false, page: false, cut: false, copy: false, paste: false, marked: false, reader: false, zoom: 1.0, link: false, bar: false, app: false, prints: false, continues: false }
     }
 }
 
@@ -140,6 +144,8 @@ impl Act {
             Act::Recent => "Recently visited",
             Act::MarksIn => "Bookmarks bar",
             Act::MarksOther => "Other bookmarks",
+            Act::Continue if st.continues => "Start with a new tab",
+            Act::Continue => "Start where you left off",
             Act::Help => "Help and keyboard shortcuts",
             Act::About => "About Swish",
             Act::Keep => "Install this site as an app\u{2026}",
@@ -185,7 +191,7 @@ impl Act {
             Act::Help => "F1",
             // What opens a list says so where the others name their keys.
             Act::Closed | Act::Recent | Act::MarksIn | Act::MarksOther => "\u{203a}",
-            Act::About | Act::OpenLink | Act::CopyLink | Act::Port | Act::Keep | Act::Apps | Act::CopyAddress | Act::InBrowser | Act::RemoveApp => "",
+            Act::Continue | Act::About | Act::OpenLink | Act::CopyLink | Act::Port | Act::Keep | Act::Apps | Act::CopyAddress | Act::InBrowser | Act::RemoveApp => "",
         }
     }
 
@@ -241,7 +247,7 @@ pub static BAR: [Menu; 6] = [
     Menu { title: "File", letter: 'f', rows: &[Some(Act::NewTab), Some(Act::NewWindow), Some(Act::NewPrivate), None, Some(Act::OpenFile), Some(Act::Print), None, Some(Act::Keep), Some(Act::Apps), None, Some(Act::CloseTab), Some(Act::Quit)] },
     Menu { title: "Edit", letter: 'e', rows: &[Some(Act::Cut), Some(Act::Copy), Some(Act::Paste), None, Some(Act::SelectAll), None, Some(Act::Find)] },
     Menu { title: "View", letter: 'v', rows: &[Some(Act::ZoomIn), Some(Act::ZoomOut), Some(Act::ZoomReset), None, Some(Act::Reload), Some(Act::Reader), None, Some(Act::MarksBar), None, Some(Act::DevTools)] },
-    Menu { title: "History", letter: 's', rows: &[Some(Act::Back), Some(Act::Forward), None, Some(Act::History), Some(Act::ClearHistory), None, Some(Act::Reopen), Some(Act::Closed), Some(Act::Recent)] },
+    Menu { title: "History", letter: 's', rows: &[Some(Act::Back), Some(Act::Forward), None, Some(Act::History), Some(Act::ClearHistory), None, Some(Act::Reopen), Some(Act::Closed), Some(Act::Recent), None, Some(Act::Continue)] },
     Menu { title: "Bookmarks", letter: 'b', rows: &[Some(Act::Mark), Some(Act::MarkAll), None, Some(Act::Bookmarks), Some(Act::Port), None, Some(Act::MarksIn), Some(Act::MarksOther)] },
     Menu { title: "Help", letter: 'h', rows: &[Some(Act::Help), Some(Act::About)] },
 ];
