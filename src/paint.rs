@@ -1472,6 +1472,9 @@ impl<'a> Painter<'a> {
                 self.paint(&f.root);
                 self.canvas_from = from;
                 (self.ox, self.oy, self.scroll, self.in_fixed, self.clipping, self.fading, self.grouping) = outer;
+                if let Some((_, r)) = f.bar() {
+                    self.canvas.fill_rect(x + r.0 + 2.0, y + r.1 + 2.0, x + r.2 - 2.0, y + r.3 - 2.0, Color { r: 128, g: 128, b: 128, a: 150 });
+                }
                 self.canvas.restore_clip(old);
                 if let Some(saved) = &saved {
                     self.canvas.round_corners(saved, inside, inner);

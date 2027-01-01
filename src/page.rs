@@ -519,7 +519,7 @@ impl Page {
         let mods = self.input.mods;
         // In a frame, places count from the frame's corner.
         let at = match node.filter(|&n| !self.dom.frames.is_empty() && self.dom.top(n) != Dom::ROOT) {
-            Some(_) => self.find(at.0, at.1).map_or(at, |(n, p)| (p.0, p.1 + self.told.0 - self.scroll_around(n))),
+            Some(n) => self.within(self.dom.top(n), at.0, at.1).map_or(at, |p| (p.0, p.1 + self.told.0 - self.scroll_around(n))),
             None => at,
         };
         let Some(js) = self.js.as_mut().filter(|_| self.lives) else { return (true, false) };
@@ -579,6 +579,7 @@ impl Page {
             return;
         }
         let now = self.now();
+        self.restyle_frames(nodes);
         if let (Some(engine), Some(tree)) = (&mut self.engine, &mut self.styles) {
             crate::css::set_media_viewport(self.view.1, self.view.2);
             engine.clock.now = now;
@@ -1134,7 +1135,7 @@ impl Page {
         let mut up = self.dom.up(n);
         while let Some(p) = up {
             up = self.dom.up(p);
-            let Some(root) = self.root.as_ref() else { return };
+            let Some((root, _)) = self.laid(self.dom.top(p)) else { return };
             let Some(b) = layout::box_of(root, p) else { continue };
             let Some(port) = b.port.filter(|_| b.style.overflow != crate::css::Overflow::Visible) else { continue };
             let (o, Some([r, _])) = (b.padding_box(), layout::rect_of(root, &self.dom, n)) else { continue };

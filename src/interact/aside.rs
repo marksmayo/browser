@@ -128,7 +128,7 @@ impl Page {
             return;
         }
         let goal = self.takes_focus(node);
-        self.focus(net, fonts, goal, false);
+        self.focus_in(net, fonts, goal, false, node.map_or(crate::dom::Dom::ROOT, |n| self.dom.top(n)));
         self.sync(net, fonts);
         // What is selected stays so if the press is in it; anywhere else it is as with the main button.
         if goal.is_none_or(|g| !matches!(self.dom.tag(g), "input" | "textarea" | "select" | "button")) {
@@ -138,7 +138,7 @@ impl Page {
         }
         let Some(f) = self.field().filter(|&f| Some(f) == goal && self.dom.holds(f, node)) else { return };
         let text = self.shown(f);
-        if let Some(at) = self.root.as_mut().and_then(|r| layout::caret_at(r, f, &text, x, y, fonts)) {
+        if let Some(at) = self.caret_near(f, &text, x, y, fonts) {
             let old = self.caret();
             let (lo, hi) = (old.1.min(old.2), old.1.max(old.2));
             if lo == hi || at < lo || at > hi {

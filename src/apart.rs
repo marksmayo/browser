@@ -51,8 +51,11 @@ pub enum Down {
     Holds(Url, Box<Resource>),
     /// A message for its scripts, from the origin given, for them only if theirs is `target`.
     Post { data: Message, origin: String, target: String },
-    /// Something else has the keyboard now.
+    /// It has the keyboard now, or something else has.
+    Focus,
     Blur,
+    /// The Tab key came to it: to its first stop or, going `back`, to its last.
+    Tab(bool),
     /// Look for this in it, and have that one of the places in hand, if any.
     Find { ask: crate::find::Ask, at: Option<usize> },
 }
@@ -79,6 +82,8 @@ pub enum Up {
     Go { url: Url, top: bool },
     /// It has seen to a message it was sent.
     Heard,
+    /// The Tab key went past its last stop or, going back, past its first.
+    Tab(bool),
     /// What was looked for stands at so many places in it, of which that one is in hand.
     /// Only for the find bar: the scripts of the page around it do not hear of it.
     Found { at: Option<usize>, of: usize },
@@ -103,6 +108,8 @@ pub enum Pass {
     Dropped(Vec<std::path::PathBuf>),
     /// What is at a place in the frame of this element, for the menu that opens there.
     Spot(NodeId, crate::interact::Spot),
+    /// The Tab key left the frame of this element, going back or not.
+    Tab(NodeId, bool),
 }
 
 /// The page in a frame, as the page around it knows it.
@@ -212,6 +219,8 @@ thread_local! {
     /// Wakes this thread out of waiting for its window.
     static WAKER: RefCell<Option<Arc<dyn Fn() + Send + Sync>>> = const { RefCell::new(None) };
     static VISIBLE: Cell<bool> = const { Cell::new(true) };
+    /// The page of this thread, which is in a frame, has the keyboard.
+    static FOCUSED: Cell<bool> = const { Cell::new(false) };
     /// When the user last did something to the page of this thread.
     static ACTED: Cell<Option<Instant>> = const { Cell::new(None) };
 }
@@ -247,6 +256,16 @@ pub fn set_waker(wake: impl Fn() + Send + Sync + 'static) {
 /// The way to wake this thread, if it waits for its window.
 pub fn woken() -> Option<Arc<dyn Fn() + Send + Sync>> {
     WAKER.with(|w| w.borrow().clone())
+}
+
+/// Does the page of this thread have the keyboard? One that is not in a frame has, as far as it knows.
+pub fn focused() -> bool {
+    !framed() || FOCUSED.with(|f| f.get())
+}
+
+/// Answers whether that is news.
+pub fn set_focused(yes: bool) -> bool {
+    FOCUSED.with(|f| f.replace(yes)) != yes
 }
 
 pub fn is_visible() -> bool {
@@ -508,14 +527,55 @@ pub fn left() {
     });
 }
 
-/// Something of the page itself takes the keyboard.
-pub fn unfocus() {
+/// This element of the page has the keyboard now, or nothing of it has. If it is a frame of another
+/// origin the page in that has it.
+pub fn focus_on(el: Option<NodeId>) {
     APART.with(|a| {
         let mut a = a.borrow_mut();
-        if let Some(kid) = a.focus.take().and_then(|el| a.kids.get(&el)) {
+        let el = el.filter(|el| a.kids.contains_key(el));
+        let was = std::mem::replace(&mut a.focus, el);
+        if was == el {
+            return;
+        }
+        if let Some(kid) = was.and_then(|el| a.kids.get(&el)) {
             kid.remote.send(Cmd::Far(Down::Blur));
         }
+        if let Some(kid) = el.and_then(|el| a.kids.get(&el)) {
+            kid.remote.send(Cmd::Far(Down::Focus));
+        }
     });
+}
+
+/// Does a frame show a page of another origin?
+pub fn has(el: NodeId) -> bool {
+    APART.with(|a| a.borrow().kids.contains_key(&el))
+}
+
+/// The Tab key came to a frame, which hands it on to the page in it, if that is of another origin.
+pub fn tab_in(el: NodeId, back: bool) {
+    APART.with(|a| {
+        if let Some(kid) = a.borrow().kids.get(&el) {
+            kid.remote.send(Cmd::Far(Down::Tab(back)));
+        }
+    });
+}
+
+/// The Tab key went past the last of this page, which is in a frame, or past the first.
+pub fn tab_out(back: bool) {
+    UPS.with(|u| u.borrow_mut().push(Up::Tab(back)));
+}
+
+/// How far a key that nothing else is done with scrolls what is so high.
+pub fn key_scrolls(name: &str, high: f32) -> f32 {
+    match name {
+        "ArrowDown" => 40.0,
+        "ArrowUp" => -40.0,
+        "PageDown" | " " => high * 0.9,
+        "PageUp" => -high * 0.9,
+        "Home" => -f32::MAX,
+        "End" => f32::MAX,
+        _ => 0.0,
+    }
 }
 
 /// Is the element in the page, or in a document that a frame of the page shows?
@@ -613,16 +673,7 @@ pub fn gather(dom: &Dom, at: &Url) -> Option<Url> {
                         }
                     }
                     Note::KeyUnhandled(name) => {
-                        let page = kid.room.1 * 0.9;
-                        let by = match name.as_str() {
-                            "ArrowDown" => 40.0,
-                            "ArrowUp" => -40.0,
-                            "PageDown" | " " => page,
-                            "PageUp" => -page,
-                            "Home" => -f32::MAX,
-                            "End" => f32::MAX,
-                            _ => 0.0,
-                        };
+                        let by = key_scrolls(&name, kid.room.1);
                         if by == 0.0 || !kid.scroll_to(kid.scroll + by) {
                             a.passed.push(Pass::Key(name));
                         }
@@ -633,6 +684,7 @@ pub fn gather(dom: &Dom, at: &Url) -> Option<Url> {
                     Note::Dropped(files) => a.passed.push(Pass::Dropped(files)),
                     Note::Spot(spot) => a.passed.push(Pass::Spot(el, spot)),
                     Note::Up(Up::Found { of, .. }) => a.found.push((el, of)),
+                    Note::Up(Up::Tab(back)) => a.passed.push(Pass::Tab(el, back)),
                     Note::Up(Up::Heard) => kid.owed = kid.owed.saturating_sub(1),
                     // What is meant for the outermost page goes on up, if this is not it.
                     Note::Up(Up::Post { data, origin, target, top: true, .. }) if embedded => {
@@ -759,14 +811,9 @@ impl Page {
     fn far_hold(&mut self, net: &mut Net, fonts: &mut Fonts, x: f32, y: f32) -> Option<(NodeId, (f32, f32))> {
         let under = self.far_under(x, y);
         let el = under.map(|u| u.0);
-        if el.is_none() || APART.with(|a| a.borrow().focus) != el {
-            unfocus();
-        }
         if el.is_some() {
-            if self.dom.ui.focus.is_some() {
-                self.focus(net, fonts, None, false);
-            }
-            APART.with(|a| a.borrow_mut().focus = el);
+            self.focus(net, fonts, el, false);
+            focus_on(el);
         }
         under
     }
@@ -907,13 +954,13 @@ impl Page {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::paint::Canvas;
     use std::sync::Mutex;
 
     /// A little web server that answers by looking at the whole request.
-    fn serve(answer: impl Fn(&str, &str) -> String + Send + Sync + 'static) -> Url {
+    pub(crate) fn serve(answer: impl Fn(&str, &str) -> String + Send + Sync + 'static) -> Url {
         use std::io::{Read, Write};
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let port = listener.local_addr().unwrap().port();
@@ -946,8 +993,19 @@ mod tests {
         Url::parse(&format!("http://127.0.0.1:{port}/")).unwrap()
     }
 
-    fn html(headers: &str, body: &str) -> String {
+    pub(crate) fn html(headers: &str, body: &str) -> String {
         format!("HTTP/1.1 200 OK\r\nContent-Type: text/html\r\n{headers}Content-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len())
+    }
+
+    /// What the window would do with what the frames hand on.
+    pub(crate) fn pass_on(h: &mut crate::interact::tests::Hands) {
+        for p in passed() {
+            if let Pass::Tab(el, back) = p {
+                if h.page.dom.ui.focus == Some(el) {
+                    h.page.tab(&mut h.net, &mut h.fonts, back);
+                }
+            }
+        }
     }
 
     struct Shown {

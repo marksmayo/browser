@@ -507,7 +507,7 @@ impl Host {
             self.layouts.insert(root, lbox.map(Rc::new));
         }
         // The page's own window has scrolled since.
-        let at = (0.0, if root == Dom::ROOT { self.window } else { 0.0 });
+        let at = (0.0, if root == Dom::ROOT { self.window } else { self.dom.scrolls.get(&root).map_or(0.0, |s| s.1) });
         if self.layouts.get(&root).and_then(|l| l.as_deref()).is_some_and(|l| !crate::scroll::settled(l, at)) {
             let size = self.viewport_of(root);
             if let Some(Some(l)) = self.layouts.get_mut(&root) {
@@ -515,6 +515,14 @@ impl Host {
             }
         }
         crate::layout::rect_of(self.layouts.get(&root)?.as_deref()?, &self.dom, n)
+    }
+
+    /// The size of the frame that shows a document, and the height of all that is in it.
+    fn extent_of(&mut self, doc: NodeId) -> (f32, f32, f32) {
+        let (w, h) = self.viewport_of(doc);
+        let first = self.dom.nodes[doc].children.iter().copied().find(|&c| self.dom.element(c).is_some());
+        let tall = first.and_then(|f| self.rect_of(f)).and_then(|_| self.layouts.get(&doc)?.as_deref()).map_or(0.0, crate::layout::extent);
+        (w, h, tall.max(h))
     }
 
     /// What a drawing says of one of its elements: its box, its matrix, the length of its path and the like.
@@ -778,6 +786,10 @@ pub struct Js {
     /// The document's address, when a script changed it without loading (pushState).
     pub url_change: Option<Url>,
     pub history_go: Option<i32>,
+    /// The documents in frames whose room is another than before, until their scripts are told.
+    resized: Vec<NodeId>,
+    /// The room each of them had when it was last shown.
+    rooms: HashMap<NodeId, (f32, f32)>,
 }
 
 fn id_arg(a: Args, i: usize) -> Option<NodeId> {
@@ -1211,6 +1223,42 @@ fn span_arg(a: Args, i: usize, ctx: &mut Vm) -> Res<crate::idb::Span> {
 /// What `idb.js` needs: see `idb.rs`.
 /// The frames of other origins, which are pages of their own (see `apart`).
 fn frames_apart(v: &mut Vec<(&'static str, NativeFn)>) {
+    // __docScroll(document in a frame[, y]) -> how far it is scrolled, having been taken there
+    v.push(("__docScroll", |ctx, _, a| {
+        let Some(doc) = id_arg(a, 0) else { return Ok(Value::from(0.0)) };
+        let to = if a.get(1).is_nullish() { None } else { Some(or_zero(a, 1, ctx)?) };
+        Ok(Value::from(host(|h| {
+            let now = h.dom.scrolls.get(&doc).map_or(0.0, |s| s.1);
+            let Some(to) = to.filter(|_| h.dom.frames.contains_key(&doc)) else { return now as f64 };
+            let (_, vh, tall) = h.extent_of(doc);
+            let to = if to.is_finite() { (to.max(0.0) as f32).round().min((tall - vh).max(0.0).round()) } else { 0.0 };
+            if to != now {
+                h.dom.scrolls.insert(doc, (0.0, to));
+                h.parts.push(doc);
+            }
+            to as f64
+        })))
+    }));
+    // __docSize(document in a frame) -> [the width and height of its frame, the height of all that is in it]
+    v.push(("__docSize", |ctx, _, a| {
+        let Some(doc) = id_arg(a, 0) else { return Ok(NULL) };
+        let (w, h, tall) = host(|h| h.extent_of(doc));
+        Ok(array([w, h, tall].map(|v| Value::from(v as f64)), ctx))
+    }));
+    // __aim(document in a frame, id|null): what the fragment of its address names
+    v.push(("__aim", |_, _, a| {
+        let (Some(doc), at) = (id_arg(a, 0), id_arg(a, 1)) else { return Ok(UNDEFINED) };
+        host(|h| {
+            if h.dom.aims.get(&doc).copied() != at {
+                match at {
+                    Some(n) => h.dom.aims.insert(doc, n),
+                    None => h.dom.aims.remove(&doc),
+                };
+                h.changed_in(doc);
+            }
+        });
+        Ok(UNDEFINED)
+    }));
     // __farOpen(frame, address, may it send the page elsewhere: "", "acted", "free" or "never") -> whether a page was started for the frame
     v.push(("__farOpen", |ctx, _, a| {
         let Some(el) = id_arg(a, 0) else { return Ok(Value::from(false)) };
@@ -1942,6 +1990,7 @@ fn natives() -> Vec<(&'static str, NativeFn)> {
                 Some(list) => s(&serde_json::Value::from(list.iter().map(origin_text).collect::<Vec<_>>()).to_string(), ctx),
                 None => s("", ctx),
             },
+            "focused" => Value::from(crate::apart::focused()),
             _ => UNDEFINED,
         }))
     }));
@@ -2105,10 +2154,11 @@ fn natives() -> Vec<(&'static str, NativeFn)> {
         }
         Ok(UNDEFINED)
     }));
-    // __focus(id|null, fromScript)
+    // __focus(id|null, the document it is in)
     v.push(("__focus", |_, _, a| {
-        let n = id_arg(a, 0);
+        let (n, home) = (id_arg(a, 0), id_arg(a, 1).unwrap_or(Dom::ROOT));
         host(|h| {
+            h.dom.ui.home = home;
             if h.dom.ui.focus != n {
                 h.dom.ui.focus = n;
                 h.dom.ui.scroll = (0.0, 0.0);
@@ -3106,6 +3156,8 @@ fn natives() -> Vec<(&'static str, NativeFn)> {
                 h.forget_doc(n);
                 h.engines.remove(&n);
                 h.dom.addresses.remove(&n);
+                h.dom.scrolls.remove(&n);
+                h.dom.aims.remove(&n);
                 h.dom.frames.remove(&n);
             });
             crate::service::drop_frame(n);
@@ -3373,7 +3425,7 @@ impl Js {
             });
             ctx.sampler = Some(s);
         }
-        Js { ctx, prelude: Vec::new(), internals: None, stop: None, begun, loader, console, start: Instant::now(), kept: Default::default(), images: Default::default(), outer: false, linked: HashMap::default(), engines: HashMap::default(), nav: None, keeps: Vec::new(), parts: Vec::new(), scroll_to: None, url_change: None, history_go: None }
+        Js { ctx, prelude: Vec::new(), internals: None, stop: None, begun, loader, console, start: Instant::now(), kept: Default::default(), images: Default::default(), outer: false, linked: HashMap::default(), engines: HashMap::default(), nav: None, keeps: Vec::new(), parts: Vec::new(), scroll_to: None, url_change: None, history_go: None, resized: Vec::new(), rooms: HashMap::default() }
     }
 
     /// Print where scripts spent their time: the functions they were in, and how they got there.
@@ -3481,6 +3533,7 @@ impl Js {
     /// element. Must be called inside `enter`.
     pub fn frames(&mut self, top: &crate::layout::LBox) -> HashMap<NodeId, crate::frames::Shown> {
         let mut out = HashMap::default();
+        let mut rooms = HashMap::default();
         host(|h| {
             let docs: HashMap<NodeId, NodeId> = h.dom.frames.iter().map(|(d, f)| (*f, *d)).collect();
             let mut todo = Vec::new();
@@ -3490,6 +3543,7 @@ impl Js {
                     h.forget_doc(doc);
                 }
                 h.sizes.insert(doc, size);
+                rooms.insert(doc, size);
                 let first = h.dom.nodes[doc].children.iter().copied().find(|&c| h.dom.element(c).is_some());
                 let Some(first) = first else { continue };
                 h.rect_of(first);
@@ -3499,7 +3553,31 @@ impl Js {
                 out.insert(el, crate::frames::Shown::new(&h.dom, doc, root, tree, size, base));
             }
         });
+        let was = self.resized.len();
+        self.resized.extend(rooms.iter().filter(|(doc, size)| self.rooms.get(doc).is_some_and(|old| old != *size)).map(|r| *r.0));
+        self.rooms = rooms;
+        if self.resized.len() > was {
+            crate::loads::waker()();
+        }
         out
+    }
+
+    /// What is pointed at, pressed or has the focus in the document of a frame is another than before.
+    /// Answers whether that shows.
+    pub fn restyle_states(&mut self, dom: &Dom, doc: NodeId, nodes: &[NodeId]) -> bool {
+        let (Some(engine), Some(tree)) = (self.engines.get_mut(&doc), self.kept.styles.get_mut(&doc)) else { return false };
+        if tree.styles.len() != dom.nodes.len() || !self.kept.complete.contains(&doc) {
+            return false;
+        }
+        let size = self.kept.sizes.get(&doc).copied();
+        if let Some(s) = size {
+            crate::css::set_media_viewport(s.0, s.1);
+        }
+        let any = engine.state_changed(dom, tree, nodes);
+        if any {
+            self.kept.layouts.remove(&doc);
+        }
+        any
     }
 
     /// Work with the styles of a document in a frame. Must be called inside `enter`.
@@ -3753,6 +3831,9 @@ impl Js {
     /// Run the timers that are due, for at most a few milliseconds. Returns how long until the
     /// next one, in ms, or None when no timer is waiting.
     pub fn pump(&mut self) -> Option<f64> {
+        for doc in std::mem::take(&mut self.resized) {
+            self.input("resize", Some(doc), 0.0, 0.0, "", 0);
+        }
         Some(self.call("__pump", &[])).filter(|v| v.is_num()).map(|v| v.as_num()).filter(|d| *d >= 0.0)
     }
 

@@ -4,7 +4,7 @@
   const native = new Set(Object.getOwnPropertyNames(g));
   const N = {};
   for (const k of ['type', 'name', 'parent', 'children', 'data', 'setData', 'text', 'getAttr', 'setAttr', 'removeAttr', 'attrNames',
-    'cssGrid', 'intact', 'formValue', 'states', 'docKind', 'beXml', 'parseXml', 'xmlOf', 'xmlPiece', 'writeXml', 'prefix', 'createNs', 'createPi', 'cdata', 'attrNs', 'nameAttr', 'findAttr', 'byTag', 'byTagNs', 'nsOf', 'prefixOf', 'sheetPis', 'sheetPi', 'xpathNames', 'xpath', 'create', 'insert', 'remove', 'clone', 'parse', 'serialize', 'query', 'byId', 'beside', 'end', 'matches', 'log', 'now', 'env', 'resolve', 'fetch', 'computed', 'loadDoc', 'checked', 'setChecked', 'doctype', 'ns', 'parseDoc', 'setSheet', 'navigate', 'keep', 'scrollTo', 'port', 'scrollPart', 'scrolled', 'seen', 'hit', 'extGet', 'extSet', 'value', 'setValue', 'resetValue', 'validity', 'custom', 'setCustom', 'rect', 'rects', 'svg', 'urlParse', 'random', 'digest', 'storeGet', 'storeSet', 'setUrl', 'historyGo', 'media', 'cssSupports', 'cssExpand', 'activation', 'submit', 'focus', 'selection', 'setSelection', 'selected', 'select', 'animate', 'send', 'arrived', 'busy', 'csp', 'cspTake', 'image', 'settleImages', 'module', 'socket', 'listen', 'say', 'cookies', 'setCookie', 'cv', 'cvs', 'cvDraw', 'cvPattern', 'cvRead', 'cvWrite', 'cvEncode', 'cvDecode', 'world', 'runIn', 'dropDoc', 'importMap', 'attachShadow', 'shadow', 'host', 'up', 'top', 'tpl', 'assigned', 'slotOf', 'allUnder', 'adopt', 'shadowed', 'textRects', 'utf8', 'fromUtf8', 'bytes', 'byteString', 'base64', 'unbase64', 'holds', 'pack', 'worker', 'tellWorker', 'endWorker', 'workerPost', 'workerError', 'workerClose', 'portPair', 'portHere', 'portLeaves', 'portSay', 'blobPut', 'blobGet', 'blobDrop', 'jobs', 'rest', 'dbOrigin', 'dbLock', 'dbClose', 'dbVersion', 'dbOthers', 'dbConnect', 'dbDestroy', 'dbList', 'dbSchema', 'dbBegin', 'dbReady', 'dbEnd', 'dbChange', 'dbNext', 'dbBump', 'dbPut', 'dbEntry', 'dbDelete', 'dbCount', 'dbWalk', 'farOpen', 'farClose', 'farGo', 'farPost', 'farNews', 'farUp', 'serviceFile', 'sw', 'hoard', 'fonts', 'fontData', 'pdfOpen', 'picked', 'pick', 'pickedText', 'pickedHtml', 'pickedHand', 'pickMove', 'clipMay', 'clipPut', 'clipOffer', 'clipPasted', 'clipAsk', 'clipMayRead', 'clipRead', 'find', 'rtc', 'rtcLoad', 'audio', 'audioLoad', 'audioWorklet', 'audioWorld', 'mediaLoad', 'pdfAsk', 'entry', 'ticked', 'dateNumber', 'dateText', 'steps', 'fault', 'complain', 'openPicker', 'files', 'setFiles', 'keepFile', 'fileBytes', 'dialog']) {
+    'cssGrid', 'intact', 'formValue', 'states', 'docKind', 'beXml', 'parseXml', 'xmlOf', 'xmlPiece', 'writeXml', 'prefix', 'createNs', 'createPi', 'cdata', 'attrNs', 'nameAttr', 'findAttr', 'byTag', 'byTagNs', 'nsOf', 'prefixOf', 'sheetPis', 'sheetPi', 'xpathNames', 'xpath', 'create', 'insert', 'remove', 'clone', 'parse', 'serialize', 'query', 'byId', 'beside', 'end', 'matches', 'log', 'now', 'env', 'resolve', 'fetch', 'computed', 'loadDoc', 'checked', 'setChecked', 'doctype', 'ns', 'parseDoc', 'setSheet', 'navigate', 'keep', 'scrollTo', 'port', 'scrollPart', 'scrolled', 'seen', 'hit', 'extGet', 'extSet', 'value', 'setValue', 'resetValue', 'validity', 'custom', 'setCustom', 'rect', 'rects', 'svg', 'urlParse', 'random', 'digest', 'storeGet', 'storeSet', 'setUrl', 'historyGo', 'media', 'cssSupports', 'cssExpand', 'activation', 'submit', 'focus', 'selection', 'setSelection', 'selected', 'select', 'animate', 'send', 'arrived', 'busy', 'csp', 'cspTake', 'image', 'settleImages', 'module', 'socket', 'listen', 'say', 'cookies', 'setCookie', 'cv', 'cvs', 'cvDraw', 'cvPattern', 'cvRead', 'cvWrite', 'cvEncode', 'cvDecode', 'world', 'runIn', 'dropDoc', 'importMap', 'attachShadow', 'shadow', 'host', 'up', 'top', 'tpl', 'assigned', 'slotOf', 'allUnder', 'adopt', 'shadowed', 'textRects', 'utf8', 'fromUtf8', 'bytes', 'byteString', 'base64', 'unbase64', 'holds', 'pack', 'worker', 'tellWorker', 'endWorker', 'workerPost', 'workerError', 'workerClose', 'portPair', 'portHere', 'portLeaves', 'portSay', 'blobPut', 'blobGet', 'blobDrop', 'jobs', 'rest', 'dbOrigin', 'dbLock', 'dbClose', 'dbVersion', 'dbOthers', 'dbConnect', 'dbDestroy', 'dbList', 'dbSchema', 'dbBegin', 'dbReady', 'dbEnd', 'dbChange', 'dbNext', 'dbBump', 'dbPut', 'dbEntry', 'dbDelete', 'dbCount', 'dbWalk', 'docScroll', 'docSize', 'aim', 'farOpen', 'farClose', 'farGo', 'farPost', 'farNews', 'farUp', 'serviceFile', 'sw', 'hoard', 'fonts', 'fontData', 'pdfOpen', 'picked', 'pick', 'pickedText', 'pickedHtml', 'pickedHand', 'pickMove', 'clipMay', 'clipPut', 'clipOffer', 'clipPasted', 'clipAsk', 'clipMayRead', 'clipRead', 'find', 'rtc', 'rtcLoad', 'audio', 'audioLoad', 'audioWorklet', 'audioWorld', 'mediaLoad', 'pdfAsk', 'entry', 'ticked', 'dateNumber', 'dateText', 'steps', 'fault', 'complain', 'openPicker', 'files', 'setFiles', 'keepFile', 'fileBytes', 'dialog']) {
     N[k] = g['__' + k];
     try { delete g['__' + k]; } catch (e) { /* stays as a harmless global */ }
   }
@@ -560,7 +560,9 @@
     delete el._cdoc; delete el._ran;
     if (farEls.delete(el)) { N.farClose(el[ID]); delete el._farLoad; }
     if (!doc) return;
-    const view = doc._view;
+    const view = doc._view, held = document._active;
+    // What had the keys in it has them no more.
+    if (focusDoc === doc || (held && held.ownerDocument === doc)) { document._active = null; focusDoc = document; N.focus(null, document[ID]); }
     if (view) for (let i = timers.length - 1; i >= 0; i--) if (timers[i].view === view) timers.splice(i, 1);
     for (const c of doc._sounds || []) { const ctx = c.deref(); if (ctx) shared.endSound(ctx); }
     frameDocs.delete(doc[ID]);
@@ -568,6 +570,59 @@
     N.dropDoc(doc[ID]);
     for (const inner of [...frameDocs.values()]) if (inside(doc[ID], inner._frame[ID])) unloadFrame(inner._frame);
     for (const inner of [...farEls]) if (inside(doc[ID], inner[ID])) unloadFrame(inner);
+  }
+  // How far what a node is in is scrolled: the page by its window, and a document in a frame by itself.
+  const inFrame = (n) => { if (!frameDocs.size) return null; const d = n instanceof Document ? n : n.ownerDocument; return d && d !== document && frameDocs.has(d[ID]) ? d : null; };
+  const goneX = (n) => (inFrame(n) ? 0 : g.scrollX), goneY = (n) => { const d = inFrame(n); return d ? N.docScroll(d[ID]) : g.scrollY; };
+  const homeView = (n) => { const d = inFrame(n); return d ? viewOf(d) || g : g; };
+  function frameTo(doc, y) { const was = N.docScroll(doc[ID]); if (N.docScroll(doc[ID], +y || 0) !== was) scrolledPart(doc); }
+  // Show the part of a frame's document that its address names.
+  function frameFragment(doc, outward) {
+    const i = doc._url.indexOf('#');
+    let id = i < 0 ? '' : doc._url.slice(i + 1), at = null;
+    try { id = decodeURIComponent(id); } catch (e) { /* as it stands */ }
+    if (id) at = doc.getElementById(id) || doc.querySelector('a[name="' + CSS.escape(id) + '"]');
+    N.aim(doc[ID], at ? at[ID] : null);
+    if (at) bringUp(at, 'start', 'nearest', outward); else if (i >= 0 && /^(top)?$/i.test(id)) frameTo(doc, 0);
+  }
+  // How far to go for what is from a to b to be seen from c to d.
+  const need = (how, a, b, c, d) => how === 'start' ? a - c : how === 'end' ? b - d : how === 'center' ? (a + b - c - d) / 2 : a < c || b - a > d - c ? a - c : b > d ? b - d : 0;
+  // Scroll the boxes around an element, its document and, if `outward`, those the document is in, to show it.
+  function bringUp(el, way, across, outward) {
+    let rect = () => el.getBoundingClientRect();
+    for (let at = el; ;) {
+      for (let p = N.up(at[ID]); p !== null; p = N.up(p)) {
+        if (N.type(p) !== 1) continue;
+        const box = wrap(p);
+        if (isRootBox(box) || box === box.ownerDocument.body || N.computed(p, 'overflow') === 'visible') continue;
+        const a = rect(), b = box.getBoundingClientRect(), x = b.left + box.clientLeft, y = b.top + box.clientTop;
+        const dx = need(across, a.left, a.right, x, x + box.clientWidth), dy = need(way, a.top, a.bottom, y, y + box.clientHeight);
+        if (dx) box.scrollLeft += dx;
+        if (dy) box.scrollTop += dy;
+      }
+      const doc = inFrame(at), r = rect();
+      if (!doc) {
+        const by = need(way, r.top, r.bottom, 0, g.innerHeight);
+        if (by) windowTo(g.scrollY + by);
+        return;
+      }
+      const by = need(way, r.top, r.bottom, 0, N.docSize(doc[ID])[1]);
+      if (by) frameTo(doc, N.docScroll(doc[ID]) + by);
+      if (!outward) return;
+      const frame = doc._frame, inner = rect;
+      rect = () => { const o = outerPlace(frame), i = inner(); return new DOMRect(o[0] + i.left, o[1] + i.top, i.width, i.height); };
+      at = frame;
+    }
+  }
+  // Where the document in a frame begins, in the window of the document around it.
+  const outerPlace = (frame) => { const r = frame.getBoundingClientRect(), s = (k) => parseFloat(N.computed(frame[ID], k)) || 0; return [r.left + frame.clientLeft + s('padding-left'), r.top + frame.clientTop + s('padding-top')]; };
+  // What of a document in a frame can be seen, in its own window: no more than the documents around it show of it.
+  function seenOf(doc, root) {
+    if (doc === document) return root;
+    const size = N.docSize(doc[ID]), frame = doc._frame, outer = seenOf(inFrame(frame) || document, root), [x, y] = outerPlace(frame), cut = N.seen(frame[ID], null);
+    const all = { left: Math.max(0, outer.left - x), top: Math.max(0, outer.top - y), right: Math.min(size[0], outer.right - x), bottom: Math.min(size[1], outer.bottom - y) };
+    if (cut) { const sx = goneX(frame) + x, sy = goneY(frame) + y; all.left = Math.max(all.left, cut[0] - sx); all.top = Math.max(all.top, cut[1] - sy); all.right = Math.min(all.right, cut[2] - sx); all.bottom = Math.min(all.bottom, cut[3] - sy); }
+    return all;
   }
   function whenRead(doc, then) { if (doc._waiting) doc._waiting.push(then); else then(); }
   // ---------------------------------------------------------------- frames of other origins
@@ -770,6 +825,7 @@
       const waiting = doc._waiting;
       def(doc, '_waiting', null);
       for (const f of waiting) f();
+      if (doc._url && doc._url.indexOf('#') > 0 && frameDocs.has(doc[ID])) frameFragment(doc, false);
     };
     if (going.length) Promise.all(going).then(finish, finish); else finish();
   }
@@ -1099,7 +1155,7 @@
       if (!drawing) for (const c of el.children) visit(c);
       const r = el.getBoundingClientRect();
       if (x >= r.left && x < r.right && y >= r.top && y < r.bottom && cs.visibility === 'visible' && cs.pointerEvents !== 'none') {
-        if (drawing) { const hit = N.svg(el[ID], 'hit', x + g.scrollX, y + g.scrollY); for (let s = hit ? wrap(hit[0]) : null; s && s !== el; s = s.parentNode) out.push(s); }
+        if (drawing) { const hit = N.svg(el[ID], 'hit', x + goneX(el), y + goneY(el)); for (let s = hit ? wrap(hit[0]) : null; s && s !== el; s = s.parentNode) out.push(s); }
         out.push(el);
       }
     };
@@ -1118,7 +1174,7 @@
     setHTMLUnsafe(html) { this.innerHTML = html; }
     getHTML() { return this.innerHTML; }
     get activeElement() {
-      const el = document._active;
+      const el = activeIn(this.ownerDocument);
       if (!el) return null;
       const r = retarget(el, this);
       return treeRoot(r[ID]) === this[ID] ? r : null;
@@ -1607,25 +1663,9 @@
       if (switchedOff(this)) return;
       ticking(this, () => dispatch(this, new MouseEvent('click', { bubbles: true, cancelable: true, view: g })));
     }
-    focus(o) { if (focusable(this)) moveFocus(this); }
-    blur() { if (document._active === this) moveFocus(null); }
-    scrollIntoView(o) {
-      const way = (o && o.block) || (o === false ? 'end' : 'start'), across = (o && o.inline) || 'nearest';
-      // How far to go for what is from a to b to be seen from c to d.
-      const need = (how, a, b, c, d) => how === 'start' ? a - c : how === 'end' ? b - d : how === 'center' ? (a + b - c - d) / 2 : a < c || b - a > d - c ? a - c : b > d ? b - d : 0;
-      for (let p = N.up(this[ID]); p !== null; p = N.up(p)) {
-        if (N.type(p) !== 1) continue;
-        const box = wrap(p);
-        if (isRootBox(box) || box === document.body || N.computed(p, 'overflow') === 'visible') continue;
-        const a = this.getBoundingClientRect(), b = box.getBoundingClientRect(), x = b.left + box.clientLeft, y = b.top + box.clientTop;
-        const dx = need(across, a.left, a.right, x, x + box.clientWidth), dy = need(way, a.top, a.bottom, y, y + box.clientHeight);
-        if (dx) box.scrollLeft += dx;
-        if (dy) box.scrollTop += dy;
-      }
-      const r = this.getBoundingClientRect(), h = g.innerHeight, block = (o && o.block) || (o === false ? 'end' : 'start');
-      if (block === 'nearest' && r.top >= 0 && r.bottom <= h) return;
-      windowTo(g.scrollY + (block === 'center' ? r.top - (h - r.height) / 2 : block === 'end' || (block === 'nearest' && r.bottom > h) ? r.bottom - h : r.top));
-    }
+    focus(o) { if (focusable(this)) { moveFocus(this); if (inFrame(this) && !(o && o.preventScroll)) bringUp(this, 'nearest', 'nearest', true); } }
+    blur() { if (document._active === this) moveFocus(null, this.ownerDocument); else if (focusDoc !== document && activeIn(this.ownerDocument) === this) moveFocus(null, this.ownerDocument); }
+    scrollIntoView(o) { bringUp(this, (o && o.block) || (o === false ? 'end' : 'start'), (o && o.inline) || 'nearest', true); }
   }
   mixin(Element, Object.assign({}, ParentNode, SiblingGetters), Object.assign({}, ParentMethods, ChildMethods));
   Element.prototype.webkitMatchesSelector = Element.prototype.matches;
@@ -1875,7 +1915,7 @@
     set width(v) { this._r[2] = +v; } get width() { return this._r[2]; } set height(v) { this._r[3] = +v; } get height() { return this._r[3]; }
   }
   const rectOf = (el) => N.rect(el[ID]);
-  const isRootBox = (el) => el === document.documentElement || (el === document.body && N.env('quirks'));
+  const isRootBox = (el) => inFrame(el) ? el === el.ownerDocument.documentElement : el === document.documentElement || (el === document.body && N.env('quirks'));
   // The nearest ancestor that offsets are measured from: a positioned one, else the body.
   function offsetParentOf(el) {
     if (el === document.body || el === document.documentElement || !rectOf(el)) return null;
@@ -1906,7 +1946,7 @@
     if (!partsDue.size) addTimer(() => {
       const due = [...partsDue];
       partsDue.clear();
-      for (const type of ['scroll', 'scrollend']) for (const e of due) { const ev = new Event(type); ev.isTrusted = true; dispatch(e, ev); }
+      for (const type of ['scroll', 'scrollend']) for (const e of due) { const ev = new Event(type, { bubbles: e instanceof Document }); ev.isTrusted = true; dispatch(e, ev); }
       partMoved();
     }, 16, [], false);
     partsDue.add(el);
@@ -1917,23 +1957,25 @@
     offsetHeight() { const r = rectOf(this); return r ? Math.round(r[3] - r[1]) : 0; },
     offsetLeft() { const r = rectOf(this); if (!r) return 0; const pr = offsetOrigin(this); return Math.round(r[0] - (pr ? pr[4] : 0) + aroundOf(this, 0)); },
     offsetTop() { const r = rectOf(this); if (!r) return 0; const pr = offsetOrigin(this); return Math.round(r[1] - (pr ? pr[5] : 0) + aroundOf(this, 1)); },
-    clientWidth() { if (isRootBox(this)) return g.innerWidth; const r = rectOf(this); return r ? Math.round(r[6] - r[4]) : 0; },
-    clientHeight() { if (isRootBox(this)) return g.innerHeight; const r = rectOf(this); return r ? Math.round(r[7] - r[5]) : 0; },
+    clientWidth() { if (isRootBox(this)) { const d = inFrame(this); return d ? Math.round(N.docSize(d[ID])[0]) : g.innerWidth; } const r = rectOf(this); return r ? Math.round(r[6] - r[4]) : 0; },
+    clientHeight() { if (isRootBox(this)) { const d = inFrame(this); return d ? Math.round(N.docSize(d[ID])[1]) : g.innerHeight; } const r = rectOf(this); return r ? Math.round(r[7] - r[5]) : 0; },
     clientLeft() { const r = rectOf(this); return r ? Math.round(r[4] - r[0]) : 0; },
     clientTop() { const r = rectOf(this); return r ? Math.round(r[5] - r[1]) : 0; },
     scrollWidth() { if (isRootBox(this)) return this.clientWidth; const p = N.port(this[ID]); return p ? Math.round(p[2]) : 0; },
     scrollHeight() {
       if (!isRootBox(this)) { const p = N.port(this[ID]); return p ? Math.round(p[3]) : 0; }
+      const d = inFrame(this);
+      if (d) return Math.round(N.docSize(d[ID])[2]);
       const r = rectOf(document.documentElement);
       return Math.max(g.innerHeight, r ? Math.round(r[3]) : 0);
     },
   }, {
-    getBoundingClientRect() { const r = rectOf(this); return r ? new DOMRect(r[0] - g.scrollX, r[1] - g.scrollY, r[2] - r[0], r[3] - r[1]) : new DOMRect(0, 0, 0, 0); },
+    getBoundingClientRect() { const r = rectOf(this); return r ? new DOMRect(r[0] - goneX(this), r[1] - goneY(this), r[2] - r[0], r[3] - r[1]) : new DOMRect(0, 0, 0, 0); },
     getClientRects() {
       const r = rectOf(this), all = r && N.rects(this[ID]);
       if (!all || all.length < 8) return r ? [this.getBoundingClientRect()] : [];
-      const out = [];
-      for (let i = 0; i < all.length; i += 4) out.push(new DOMRect(all[i] - g.scrollX, all[i + 1] - g.scrollY, all[i + 2] - all[i], all[i + 3] - all[i + 1]));
+      const out = [], sx = goneX(this), sy = goneY(this);
+      for (let i = 0; i < all.length; i += 4) out.push(new DOMRect(all[i] - sx, all[i + 1] - sy, all[i + 2] - all[i], all[i + 3] - all[i + 1]));
       return out;
     },
   });
@@ -1941,10 +1983,10 @@
   const windowTo = (y) => { g.scrollY = g.pageYOffset = N.scrollTo(y); };
   for (const k of ['scrollTop', 'scrollLeft']) {
     Object.defineProperty(Element.prototype, k, {
-      get() { if (isRootBox(this)) return k === 'scrollTop' ? g.scrollY : g.scrollX; const p = N.port(this[ID]); return p ? p[k === 'scrollTop' ? 1 : 0] : 0; },
+      get() { if (isRootBox(this)) return k === 'scrollTop' ? goneY(this) : goneX(this); const p = N.port(this[ID]); return p ? p[k === 'scrollTop' ? 1 : 0] : 0; },
       set(v) {
         v = +v || 0;
-        if (isRootBox(this)) { if (k === 'scrollTop') windowTo(v); return; }
+        if (isRootBox(this)) { const d = inFrame(this); if (k === 'scrollTop') { if (d) frameTo(d, v); else windowTo(v); } return; }
         const p = N.port(this[ID]);
         if (p && N.scrollPart(this[ID], k === 'scrollTop' ? p[0] : v, k === 'scrollTop' ? v : p[1])) scrolledPart(this);
       }, configurable: true, enumerable: true,
@@ -2717,7 +2759,7 @@
     getBoundingClientRect() {
       if (this instanceof SVGSVGElement && !(this.parentNode instanceof SVGElement)) return Element.prototype.getBoundingClientRect.call(this);
       const r = svgAsk(this, 'rect');
-      return r ? new DOMRect(r[0] - g.scrollX, r[1] - g.scrollY, r[2] - r[0], r[3] - r[1]) : new DOMRect(0, 0, 0, 0);
+      return r ? new DOMRect(r[0] - goneX(this), r[1] - goneY(this), r[2] - r[0], r[3] - r[1]) : new DOMRect(0, 0, 0, 0);
     }
     getClientRects() {
       if (this instanceof SVGSVGElement && !(this.parentNode instanceof SVGElement)) return Element.prototype.getClientRects.call(this);
@@ -2732,7 +2774,7 @@
   class SVGGraphicsElement extends SVGElement {
     getBBox() { const r = svgAsk(this, 'bbox'); return r ? new DOMRect(r[0], r[1], r[2], r[3]) : new DOMRect(0, 0, 0, 0); }
     getCTM() { return svgMatrix(svgAsk(this, 'ctm')); }
-    getScreenCTM() { const v = svgAsk(this, 'screen'); return v ? new DOMMatrix([v[0], v[1], v[2], v[3], v[4] - g.scrollX, v[5] - g.scrollY]) : null; }
+    getScreenCTM() { const v = svgAsk(this, 'screen'); return v ? new DOMMatrix([v[0], v[1], v[2], v[3], v[4] - goneX(this), v[5] - goneY(this)]) : null; }
     get nearestViewportElement() { return this.ownerSVGElement; }
     get farthestViewportElement() { let top = null; for (let p = this.ownerSVGElement; p; p = p.ownerSVGElement) top = p; return top; }
     get requiredExtensions() { return new SVGStringList(this, 'requiredExtensions'); }
@@ -2744,7 +2786,7 @@
     if (!el.getBBox || el instanceof SVGSVGElement || !(el instanceof SVGGeometryElement || el instanceof SVGTextContentElement || /^(image|use|foreignObject)$/.test(el.localName))) return false;
     const b = svgAsk(el, 'rect'), m = top.getScreenCTM();
     if (!b || !m) return false;
-    const p = m.inverse().transformPoint({ x: b[0] - g.scrollX, y: b[1] - g.scrollY }), q = m.inverse().transformPoint({ x: b[2] - g.scrollX, y: b[3] - g.scrollY });
+    const sx = goneX(el), sy = goneY(el), p = m.inverse().transformPoint({ x: b[0] - sx, y: b[1] - sy }), q = m.inverse().transformPoint({ x: b[2] - sx, y: b[3] - sy });
     const [x0, y0, x1, y1] = [Math.min(p.x, q.x), Math.min(p.y, q.y), Math.max(p.x, q.x), Math.max(p.y, q.y)], [rx, ry] = [r.x + r.width, r.y + r.height];
     return whole ? x0 >= r.x && y0 >= r.y && x1 <= rx && y1 <= ry : x1 > r.x && y1 > r.y && x0 < rx && y0 < ry;
   };
@@ -3107,7 +3149,8 @@
     selectNode(n) { const p = n.parentNode; if (!p) fail('InvalidNodeTypeError'); const i = indexOf(n); this.sc = this.ec = p; this.so = i; this.eo = i + 1; }
     getClientRects() {
       const out = [];
-      const add = (a) => { for (let i = 0; i < a.length; i += 4) out.push(new DOMRect(a[i] - g.scrollX, a[i + 1] - g.scrollY, a[i + 2] - a[i], a[i + 3] - a[i + 1])); };
+      const gx = goneX(this.sc), gy = goneY(this.sc);
+      const add = (a) => { for (let i = 0; i < a.length; i += 4) out.push(new DOMRect(a[i] - gx, a[i + 1] - gy, a[i + 2] - a[i], a[i + 3] - a[i + 1])); };
       const { sc, so, ec, eo } = this;
       const text = (id, from, to) => add(N.textRects(id, from, to));
       if (sc === ec && isText(sc)) { text(sc[ID], so, eo); return out; }
@@ -3447,7 +3490,10 @@
         if (origin !== undefined && origin !== '*' && origin !== '/' && N.urlParse(String(origin), null) === null) fail('SyntaxError', 'Invalid target origin');
         timer(() => dispatch(view, new MessageEvent('message', { data: copy, origin: g.location.origin, source: parent })), 0, [], false);
       },
-      scrollTo() {}, scrollBy() {}, scroll() {},
+      scrollTo(x, y) { const to = typeof x === 'object' && x !== null ? x.top : y; if (to !== undefined && frameDocs.has(doc[ID])) frameTo(doc, to); },
+      scrollBy(x, y) { if (frameDocs.has(doc[ID])) frameTo(doc, N.docScroll(doc[ID]) + (+(typeof x === 'object' && x !== null ? x.top : y) || 0)); },
+      scroll(x, y) { view.scrollTo(x, y); },
+      focus() { takeFocus(doc); }, blur() {},
       getSelection() { return doc.getSelection(); },
       fetch: (input, init) => asking(doc, () => g.fetch(typeof input === 'string' || input instanceof URL ? at(input) : input, init)),
       XMLHttpRequest: class XMLHttpRequest extends g.XMLHttpRequest { open(method, url, ...rest) { super.open(method, at(url), ...rest); } send(body) { return asking(doc, () => super.send(body)); } },
@@ -3463,6 +3509,8 @@
     own.Image.prototype = g.Image.prototype;
     own.Audio.prototype = g.Audio.prototype;
     for (const k in own) def(view, k, own[k]);
+    for (const k of ['scrollX', 'pageXOffset']) Object.defineProperty(view, k, { get() { return 0; }, configurable: true });
+    for (const k of ['scrollY', 'pageYOffset']) Object.defineProperty(view, k, { get() { return frameDocs.has(doc[ID]) ? N.docScroll(doc[ID]) : 0; }, configurable: true });
     for (const [k, side] of [['innerWidth', 'clientWidth'], ['innerHeight', 'clientHeight'], ['outerWidth', 'clientWidth'], ['outerHeight', 'clientHeight']]) Object.defineProperty(view, k, { get() { return el[side]; }, configurable: true });
     // What is heard from a frame ends with it.
     for (const k of ['AudioContext', 'OfflineAudioContext']) {
@@ -3505,8 +3553,9 @@
       addTimer(() => { if (el._cdoc !== doc) return; unloadFrame(el); def(el, '_goto', parts[0]); loadFrame(el); }, 0, [], false);
       return;
     }
-    if (old === parts[0]) return;
     def(doc, '_url', parts[0]);
+    frameFragment(doc, true);
+    if (old === parts[0]) return;
     addTimer(() => { dispatch(view, new PopStateEvent('popstate', { state: null })); dispatch(view, new HashChangeEvent('hashchange', { oldURL: old, newURL: parts[0] })); }, 0, [], false);
   }
   function frameLocation(doc, view) {
@@ -3636,7 +3685,7 @@
     get cookie() { return this === document || frameDocs.has(this[ID]) ? N.cookies() : ''; }
     set cookie(v) { if (this === document || frameDocs.has(this[ID])) N.setCookie(String(v)); }
     get currentScript() { return currentScript; }
-    get activeElement() { return this._active ? retarget(this._active, this) : this.body; }
+    get activeElement() { const el = activeIn(this); return el ? retarget(el, this) : this.body; }
     getSelection() {
       return this === document || frameDocs.has(this[ID]) ? selections.of(this) : null;
     }
@@ -3739,7 +3788,7 @@
       if (n._doc !== (this === document ? undefined : this)) def(n, '_doc', this === document ? undefined : this);
       return n;
     }
-    hasFocus() { return true; }
+    hasFocus() { return N.env('focused') && (this === document || (frameDocs.has(this[ID]) && (focusDoc === this || activeIn(this) !== null))); }
     write(...parts) {
       if (this._xml) fail('InvalidStateError', 'a document of XML cannot be written to');
       // What a script in a frame writes while the frame is being read lands after the script.
@@ -3971,12 +4020,31 @@
   let overEl = null;
   const switchedOff = (el) => { for (let n = el; n && n.nodeType === 1; n = n.parentNode) if (/^(button|input|select|textarea)$/.test(n.localName) && n.disabled) return true; return false; };
   const focusable = (el) => el.isConnected && !el.disabled && (el.tabIndex >= 0 || el.hasAttribute('tabindex') || el.isContentEditable || el.localName === 'iframe') && !(el.localName === 'a' && !el.hasAttribute('href') && !el.hasAttribute('tabindex'));
-  // Move the focus, telling the element that loses it and the one that gets it.
-  function moveFocus(el) {
-    const old = document._active || null;
-    if (old === el) return;
-    document._active = el;
-    N.focus(el ? el[ID] : null);
+  // The document that the keys go to where no element of it has them. `document._active` is the one element
+  // that has them, in whichever document of the page that is.
+  let focusDoc = document;
+  // What has the focus as a document sees it: one of its elements, or its frame that holds the one that has it.
+  function activeIn(doc) {
+    let el = document._active || null, d = el ? el.ownerDocument : focusDoc;
+    while (d !== doc) {
+      if (d === document || !frameDocs.has(d[ID])) return null;
+      el = d._frame; d = el.ownerDocument;
+    }
+    return el;
+  }
+  // `focus()` of a window: its document gets the keys, unless they are in it already.
+  function takeFocus(doc) { if (frameDocs.has(doc[ID]) && focusDoc !== doc && activeIn(doc) === null) moveFocus(null, doc); }
+  // Move the focus, telling the element that loses it and the one that gets it, and their windows if
+  // those differ. Without an element it goes to the document `home`.
+  function moveFocus(el, home) {
+    let by = null;
+    // The frame itself has it when its document has.
+    if (el && el._cdoc && frameDocs.has(el._cdoc[ID])) { by = el; home = el._cdoc; el = null; }
+    home = el ? el.ownerDocument : home || document;
+    const old = document._active || null, was = focusDoc;
+    if (old === el && was === home) return;
+    document._active = el; focusDoc = home;
+    N.focus(el ? el[ID] : null, home[ID]);
     const field = el && activeField(el.ownerDocument);
     if (field) {
       // The selection of the document goes to where the field is, and what is selected in it counts.
@@ -3984,9 +4052,17 @@
       if (at !== null) { const i = N.children(at).indexOf(field[ID]); N.pick(doc[ID], at, i, at, i); }
       selections.field(field, false);
     }
-    const tell = (at, type, other, bubbles) => dispatch(at, new FocusEvent(type, { bubbles, composed: true, view: g, relatedTarget: other }));
+    const near = was === home, view = (d) => (d === document ? g : d._view || null);
+    const tell = (at, type, other, bubbles) => dispatch(at, new FocusEvent(type, { bubbles, composed: true, view: view(at.ownerDocument) || g, relatedTarget: near ? other : null }));
     if (old && old.isConnected) { tell(old, 'blur', el, false); tell(old, 'focusout', el, true); }
+    // A page of another origin in a frame has a window of its own, and this one has the keys no more.
+    const from = old && farEls.has(old) ? null : view(was), to = el && farEls.has(el) ? null : view(home);
+    if (from !== to) {
+      if (from) dispatch(from, new FocusEvent('blur', { view: from }));
+      if (to) dispatch(to, new FocusEvent('focus', { view: to }));
+    }
     if (el && document._active === el) { tell(el, 'focus', old, false); tell(el, 'focusin', old, true); }
+    else if (by && focusDoc === home) tell(by, 'focus', null, false);
   }
   // The user, or a click, changed a control.
   function changed(el) {
@@ -4059,6 +4135,7 @@
   g.__input = function (kind, id, x, y, detail, mods) {
     const trusted = (ev) => { ev.isTrusted = true; return ev; };
     if (kind === 'scroll' && id !== null) { scrolledPart(wrap(id)); return true; }
+    if (kind === 'resize' && id !== null) { const view = wrap(id)._view; if (view) dispatch(view, trusted(new Event('resize'))); return true; }
     if (kind === 'scroll') {
       g.scrollY = g.pageYOffset = y; g.scrollX = g.pageXOffset = x;
       dispatch(document, trusted(new Event('scroll', { bubbles: true })));
@@ -4078,10 +4155,11 @@
       const key = String(detail);
       const code = key.length === 1 ? (/[a-z]/i.test(key) ? 'Key' + key.toUpperCase() : /\d/.test(key) ? 'Digit' + key : key === ' ' ? 'Space' : '') : key;
       const keyCode = KEY_CODES[key] || (key.length === 1 ? (kind === 'keypress' ? key : key.toUpperCase()).charCodeAt(0) : 0);
-      const ev = trusted(new KeyboardEvent(kind, Object.assign({ bubbles: true, cancelable: true, view: g, key, code, keyCode }, held)));
+      const on = document._active || focusDoc.body || focusDoc;
+      const ev = trusted(new KeyboardEvent(kind, Object.assign({ bubbles: true, cancelable: true, view: homeView(on), key, code, keyCode }, held)));
       ev.which = ev.charCode = keyCode;
       if (kind !== 'keypress') ev.charCode = 0;
-      return dispatch(document._active || document.body || document, ev);
+      return dispatch(on, ev);
     }
     if (kind === 'pick') { selections.told(id, detail); return true; }
     if (kind === 'selectstart') return dispatch(id === null ? document : wrap(id), trusted(new Event('selectstart', { bubbles: true, cancelable: true, composed: true })));
@@ -4095,13 +4173,14 @@
       return true;
     }
     if (kind === 'reveal') { selections.reveal(wrap(id)); return true; }
-    if (kind === 'focus') { moveFocus(id === null ? null : wrap(id)); return true; }
+    if (kind === 'window') { dispatch(g, trusted(new FocusEvent(detail, { view: g }))); return true; }
+    if (kind === 'focus') { moveFocus(id === null ? null : wrap(id), detail ? wrap(+detail) : document); return true; }
     if (kind === 'beforeinput' || kind === 'input' || kind === 'change') {
       const at = detail.indexOf(':');
       ver++;
       // Only typing has more to tell than that there is another value.
       if (kind === 'input' && at < 0) return dispatch(wrap(id), trusted(new Event('input', { bubbles: true, composed: true })));
-      return dispatch(wrap(id), trusted(kind === 'change' ? new Event('change', { bubbles: true }) : new InputEvent(kind, { bubbles: true, cancelable: kind === 'beforeinput', view: g, inputType: at < 0 ? '' : detail.slice(0, at), data: at < 0 || at === detail.length - 1 ? null : detail.slice(at + 1) })));
+      return dispatch(wrap(id), trusted(kind === 'change' ? new Event('change', { bubbles: true }) : new InputEvent(kind, { bubbles: true, cancelable: kind === 'beforeinput', view: homeView(wrap(id)), inputType: at < 0 ? '' : detail.slice(0, at), data: at < 0 || at === detail.length - 1 ? null : detail.slice(at + 1) })));
     }
     if (kind === 'cancel') return dispatch(wrap(id), trusted(new Event('cancel', { bubbles: true })));
     if (kind === 'submit') { submitForm(wrap(id), null); return true; }
@@ -4117,8 +4196,8 @@
     while (on !== null && N.type(on) !== 1) on = N.up(on);
     const el = on === null ? document.documentElement : wrap(on);
     const other = /^(other|aux|contextmenu)/.test(kind), down = /^(mouse|other)down$/.test(kind) || (kind === 'mousemove' && detail === 'down');
-    const init = Object.assign({ bubbles: true, cancelable: true, composed: true, view: g, clientX: x, clientY: y - g.scrollY, screenX: x, screenY: y - g.scrollY, detail: kind === 'mousemove' ? 0 : +detail || 1, button: other && detail !== 'key' ? 2 : 0, buttons: !down ? 0 : other ? 2 : 1 }, held);
-    const make = (C, type, more) => { const ev = trusted(new C(type, Object.assign({}, init, C === PointerEvent ? { pointerId: 1, pointerType: 'mouse', isPrimary: true, pressure: down ? 0.5 : 0 } : null, more))); ev.pageX = x; ev.pageY = y; ev.x = init.clientX; ev.y = init.clientY; return ev; };
+    const init = Object.assign({ bubbles: true, cancelable: true, composed: true, view: homeView(el), clientX: x, clientY: y - g.scrollY, screenX: x, screenY: y - g.scrollY, detail: kind === 'mousemove' ? 0 : +detail || 1, button: other && detail !== 'key' ? 2 : 0, buttons: !down ? 0 : other ? 2 : 1 }, held);
+    const make = (C, type, more) => { const ev = trusted(new C(type, Object.assign({}, init, C === PointerEvent ? { pointerId: 1, pointerType: 'mouse', isPrimary: true, pressure: down ? 0.5 : 0 } : null, more))); ev.pageX = x; ev.pageY = init.clientY + goneY(el); ev.x = init.clientX; ev.y = init.clientY; return ev; };
     if (kind === 'mousemove') {
       const old = overEl && overEl.isConnected ? overEl : null;
       if (old !== el) {
@@ -5867,7 +5946,7 @@
     getComputedStyle: computedStyle,
     scrollTo(x, y) { const to = typeof x === 'object' && x !== null ? x.top : y; if (to !== undefined) windowTo(to); },
     scrollBy(x, y) { windowTo(g.scrollY + (+(typeof x === 'object' && x !== null ? x.top : y) || 0)); },
-    scroll(x, y) { g.scrollTo(x, y); }, focus() {}, blur() {}, close() {}, stop() {},
+    scroll(x, y) { g.scrollTo(x, y); }, focus() { if (focusDoc !== document) moveFocus(null, document); }, blur() {}, close() {}, stop() {},
     addEventListener: EventTarget.prototype.addEventListener, removeEventListener: EventTarget.prototype.removeEventListener,
     dispatchEvent: EventTarget.prototype.dispatchEvent,
     Node, Element, HTMLElement, HTMLUnknownElement, Document, HTMLDocument, XMLDocument, ProcessingInstruction, DocumentFragment, ShadowRoot, DocumentType, CharacterData, Text, CDATASection, Comment, Attr, HTMLAllCollection,
@@ -6153,8 +6232,9 @@
     def(Document.prototype, 'elementFromPoint', function (x, y) {
       const top = this.documentElement;
       x = +x; y = +y;
-      if (!top || !(x >= 0 && y >= 0) || (this === document && (x >= g.innerWidth || y >= g.innerHeight))) return null;
-      const by = this === document ? g.scrollY : 0;
+      const size = inFrame(top || this) ? N.docSize(this[ID]) : [g.innerWidth, g.innerHeight];
+      if (!top || !(x >= 0 && y >= 0) || ((this === document || inFrame(top)) && (x >= size[0] || y >= size[1]))) return null;
+      const by = this === document || inFrame(top) ? goneY(top) : 0;
       let n = wrap(N.hit(top[ID], x, y + by, by));
       // What is in a shadow tree is not told: its host is.
       for (let r = n && n.getRootNode(); r && r !== this && r.host; r = n.getRootNode()) n = r.host;
@@ -6477,11 +6557,11 @@
       const rr = this.root && this.root.nodeType === 1 ? this.root.getBoundingClientRect() : new DOMRect(0, 0, g.innerWidth, g.innerHeight);
       const len = (v, whole) => (/%$/.test(v) ? parseFloat(v) * whole / 100 : parseFloat(v)) || 0;
       const [mt, mr, mb, ml] = [len(this._margin[0], rr.height), len(this._margin[1], rr.width), len(this._margin[2], rr.height), len(this._margin[3], rr.width)];
-      const root = { left: rr.left - ml, top: rr.top - mt, right: rr.right + mr, bottom: rr.bottom + mb };
-      const entries = [];
+      const whole = { left: rr.left - ml, top: rr.top - mt, right: rr.right + mr, bottom: rr.bottom + mb };
+      const entries = [], own = this.root && this.root.nodeType === 1;
       for (const [el, old] of this._seen) {
-        const r = el.getBoundingClientRect();
-        const cut = N.seen(el[ID], this.root && this.root.nodeType === 1 ? this.root[ID] : null), sx = g.scrollX, sy = g.scrollY;
+        const r = el.getBoundingClientRect(), doc = own ? null : inFrame(el), root = doc ? seenOf(doc, whole) : whole;
+        const cut = N.seen(el[ID], own ? this.root[ID] : null), sx = goneX(el), sy = goneY(el);
         const shown = el.isConnected && !(r.width === 0 && r.height === 0 && r.left === 0 && r.top === 0);
         let left = Math.max(r.left, root.left), top = Math.max(r.top, root.top), right = Math.min(r.right, root.right), bottom = Math.min(r.bottom, root.bottom);
         if (cut) { left = Math.max(left, cut[0] - sx); top = Math.max(top, cut[1] - sy); right = Math.min(right, cut[2] - sx); bottom = Math.min(bottom, cut[3] - sy); }
@@ -6492,7 +6572,7 @@
         if (hit) for (let i = 0; i < this.thresholds.length; i++) if (ratio >= this.thresholds[i]) step = i;
         if (old !== null && old === step) continue;
         this._seen.set(el, step);
-        entries.push({ target: el, time: N.now(), isIntersecting: step >= 0, intersectionRatio: ratio, boundingClientRect: r, rootBounds: new DOMRect(root.left, root.top, root.right - root.left, root.bottom - root.top), intersectionRect: hit ? new DOMRect(left, top, right - left, bottom - top) : new DOMRect(0, 0, 0, 0), isVisible: false });
+        entries.push({ target: el, time: N.now(), isIntersecting: step >= 0, intersectionRatio: ratio, boundingClientRect: r, rootBounds: new DOMRect(whole.left, whole.top, whole.right - whole.left, whole.bottom - whole.top), intersectionRect: hit ? new DOMRect(left, top, right - left, bottom - top) : new DOMRect(0, 0, 0, 0), isVisible: false });
       }
       if (entries.length) try { this._fn(entries, this); } catch (err) { report(err); }
     }

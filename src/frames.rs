@@ -1,7 +1,7 @@
 //! The documents in the frames of a page. They live in the page's own tree of nodes, each under a
 //! document node of its own; the script host styles and lays them out (`Js::frames`).
 
-use crate::css::Color;
+use crate::css::{Color, Overflow};
 use crate::dom::{Dom, NodeId};
 use crate::layout::{self, FragKind, Kind, LBox, Replaced};
 use crate::page::Page;
@@ -9,6 +9,10 @@ use crate::style::StyleTree;
 use crate::map::HashMap;
 use std::rc::Rc;
 use url::Url;
+
+pub mod hands;
+#[cfg(test)]
+mod tests;
 
 /// What a frame shows.
 pub struct Shown {
@@ -19,6 +23,8 @@ pub struct Shown {
     pub height: f32,
     pub size: (f32, f32),
     pub scroll: f32,
+    /// The user cannot scroll it: it says so itself, or the frame does.
+    pub still: bool,
     pub base: Url,
     /// The background images its styles name.
     pub urls: Vec<String>,
@@ -38,7 +44,13 @@ impl Shown {
             }
         }
         let height = layout::extent(&root).max(size.1);
-        Shown { doc, root, bg: bg.unwrap_or(Color { r: 0, g: 0, b: 0, a: 0 }), height, size, scroll: 0.0, base, urls }
+        // The window takes what the root says of what sticks out, or what the body does if that says nothing.
+        let said = [html, html.and_then(|h| kid(h, "body"))].into_iter().flatten().filter_map(of).map(|s| s.overflow_y).find(|o| *o != Overflow::Visible);
+        let still = said.is_some_and(|o| !matches!(o, Overflow::Auto | Overflow::Scroll))
+            || dom.frames.get(&doc).and_then(|&el| dom.element(el)?.attr("scrolling")).is_some_and(|s| s.eq_ignore_ascii_case("no") || s.eq_ignore_ascii_case("off"));
+        let mut shown = Shown { doc, root, bg: bg.unwrap_or(Color { r: 0, g: 0, b: 0, a: 0 }), height, size, scroll: 0.0, still, base, urls };
+        shown.scroll = dom.scrolls.get(&doc).map_or(0.0, |s| s.1).min(shown.most());
+        shown
     }
 }
 
@@ -144,9 +156,10 @@ impl Page {
         }
         let (_, vw, vh) = self.view;
         let mut shown = js.enter(&mut self.dom, net, fonts, &self.url, (vw, vh), |js| js.frames(root)).0;
-        for (el, f) in &mut shown {
-            if let Some(old) = self.frames.get(el).filter(|o| o.doc == f.doc) {
-                f.scroll = old.scroll.min((f.height - f.size.1).max(0.0));
+        for f in shown.values_mut() {
+            // It may have grown shorter.
+            if let Some(at) = self.dom.scrolls.get_mut(&f.doc) {
+                at.1 = f.scroll;
             }
             for u in &f.urls {
                 if !self.bg_images.contains_key(u) {
@@ -156,5 +169,6 @@ impl Page {
             }
         }
         self.frames = shown;
+        self.caret_in_frames(fonts);
     }
 }

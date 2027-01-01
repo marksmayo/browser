@@ -428,6 +428,11 @@ impl<W: Fn()> Host<W> {
                     Some(spot) => Note::Spot(spot),
                     None => continue,
                 },
+                Pass::Tab(el, back) => {
+                    // Unless the focus has gone somewhere else since.
+                    self.act(|p, net, fonts| if p.dom.ui.focus == Some(el) { p.tab(net, fonts, back) });
+                    continue;
+                }
             });
         }
         // The frames looked through themselves for what the page is looked through for.
@@ -571,8 +576,17 @@ fn run(cmds: Receiver<Cmd>, notes: Sender<Note>, wake: impl Fn() + 'static, own:
                 }
                 Cmd::Far(crate::apart::Down::Blur) => {
                     host.act(|p, net, fonts| p.focus(net, fonts, None, false));
-                    crate::apart::unfocus();
+                    crate::apart::focus_on(None);
+                    if crate::apart::set_focused(false) {
+                        host.act(|p, net, fonts| p.send(net, fonts, "window", None, (0.0, 0.0), "blur"));
+                    }
                 }
+                Cmd::Far(crate::apart::Down::Focus) => {
+                    if crate::apart::set_focused(true) {
+                        host.act(|p, net, fonts| p.send(net, fonts, "window", None, (0.0, 0.0), "focus"));
+                    }
+                }
+                Cmd::Far(crate::apart::Down::Tab(back)) => drop(host.act(|p, net, fonts| p.tab_from_above(net, fonts, back))),
                 Cmd::Press { x, y, clicks } => {
                     crate::apps::acted();
                     host.act(|p, net, fonts| p.pointer_down(net, fonts, x, y, clicks));
