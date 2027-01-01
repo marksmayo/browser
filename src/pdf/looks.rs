@@ -479,7 +479,19 @@ fn made(doc: &Doc, w: &Widget, f: &Field, on: bool, fonts: Option<&mut Fonts>) -
                 }
                 (Kind::List, Value::Picked(on)) => listed(doc, &mut case, w, f, &on, &says, inside, &mut body),
                 (_, Value::Text(t)) => match f.comb() {
-                    Some(cells) => combed(&mut case, &t, cells, &says, inside, &mut body),
+                    Some(cells) => {
+                        // Its cells are parted by lines like those around it.
+                        if let (Some(c), true) = (colour(&line, true), b.width > 0.0 && matches!(b.style, b'S' | b'D')) {
+                            let dash = if b.style == b'D' { dashes(&b.dash) } else { String::new() };
+                            let _ = write!(body, "q {c} {dash}{} w ", n(b.width));
+                            for i in 1..cells.min(MOST_LINES) {
+                                let x = n(x0 + (x1 - x0) * i as f32 / cells as f32);
+                                let _ = write!(body, "{x} {} m {x} {} l ", n(y0), n(y1));
+                            }
+                            body.push_str("S Q\n");
+                        }
+                        combed(&mut case, &t, cells, &says, inside, &mut body);
+                    }
                     None => {
                         let t = if f.secret() { "*".repeat(t.chars().count()) } else if f.kind == Kind::Combo { f.shown(&t).to_string() } else { t };
                         written(&mut case, &t, &says, inside, w.align, f.multiline(), &mut body);

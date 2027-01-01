@@ -34,7 +34,7 @@ fn each() -> Vec<String> {
         "/FT /Ch /T (many) /Ff 2097152 /Opt [(red) (green) (blue)] /V [(red) (blue)] /Rect [10 30 110 80]",
         "/FT /Btn /Ff 65536 /T (clear) /MK << /CA (Clear) /BG [0.8] >> /A << /S /ResetForm >> /Rect [120 30 190 50]",
         "/FT /Tx /T (fixed) /Ff 1 /V (still) /Rect [120 90 190 110]",
-        "/FT /Tx /T (comb) /Ff 16777216 /MaxLen 5 /V (123) /Rect [120 60 170 80]",
+        "/FT /Tx /T (comb) /Ff 16777216 /MaxLen 5 /V (123) /MK << /BC [0 1 0] >> /Rect [120 60 170 80]",
     ]
     .map(String::from)
     .to_vec()
@@ -174,6 +174,9 @@ fn fields_that_bring_no_look_are_drawn() {
     assert_eq!(count(&doc, [123, 173, 137, 187], dark), 0, "not ticked");
     doc.tick(2);
     assert!(count(&doc, [123, 173, 137, 187], dark) > 100, "ticked");
+    // The cells of a comb are parted: four lines, each a point wide and eighteen high within the border.
+    let lines = count(&doc, [122, 62, 168, 78], |c| c == GREEN);
+    assert!((4 * 2 * 64..4 * 5 * 64).contains(&lines), "{lines}");
     // What is chosen in a list lies on a ground of its own.
     let chosen = |c: [u8; 3]| c[2] > 90 && c[0] < 40 && c[1] < 80;
     assert!(count(&doc, [12, 68, 108, 78], chosen) > 1000 && count(&doc, [12, 56, 108, 66], chosen) == 0);
