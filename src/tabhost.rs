@@ -64,6 +64,10 @@ pub enum Cmd {
     Far(crate::apart::Down),
     /// Nothing to do but look around: a frame of the page has something to tell.
     Wake,
+    /// The load that follows is of a page that is come back to: how it was left.
+    Resume(Box<crate::trail::Resume>),
+    /// Go so many places back or on among those of the page's own document.
+    Hop(i32),
     /// The user was asked whether the page is to be kept as an app, and said yes or no.
     Kept(bool),
     /// The user was asked whether the page may use the microphone.
@@ -93,6 +97,10 @@ pub enum Note {
     ScrollTo(f32, f32),
     /// history.pushState: the same document under a new address.
     UrlChanged(Url),
+    /// A script did something to the list of places.
+    Entry(crate::trail::Move),
+    /// What is in the forms of the page with this load, as far as it may be kept.
+    Typed { id: u64, form: crate::trail::Form },
     /// The page left a key alone; the window may act on it.
     KeyUnhandled(String),
     /// What was looked for shows at so many places, of which this one (from one) is in hand.
@@ -151,6 +159,11 @@ pub struct Remote {
 }
 
 impl Remote {
+    /// Of a tab that has no page yet: nobody hears what is sent.
+    pub fn none() -> Remote {
+        Remote { tx: std::sync::mpsc::channel().0, rx: std::sync::mpsc::channel().1 }
+    }
+
     pub fn send(&self, cmd: Cmd) {
         let _ = self.tx.send(cmd);
     }
@@ -191,6 +204,8 @@ struct Host<W: Fn()> {
     offer: Option<Receiver<crate::apps::Offer>>,
     /// To wake this thread with.
     own: Sender<Cmd>,
+    /// Coming back to pages as they were left.
+    trail: crate::trail::Keeper,
 }
 
 impl<W: Fn()> Host<W> {
@@ -214,6 +229,12 @@ impl<W: Fn()> Host<W> {
         }
         if let Some(on) = crate::audio::mic::turned() {
             self.tell(Note::Microphone(on));
+        }
+        // A page in a frame has no list of its own here.
+        for m in crate::trail::moves() {
+            if !crate::apart::framed() {
+                self.tell(Note::Entry(m));
+            }
         }
         for url in crate::places::pages::opened() {
             self.tell(Note::OpenTab(url));
@@ -301,9 +322,12 @@ impl<W: Fn()> Host<W> {
 
     fn load(&mut self, id: u64, url: Url, push: bool, start_page: Option<&'static str>, live: bool) {
         let (_, vw, vh) = self.view;
+        self.typed(true);
+        let resume = self.trail.take(id);
+        crate::trail::arriving(resume.as_ref());
         crate::devtools::new_page(&url);
         crate::clip::new_page();
-        let page = match start_page {
+        let mut page = match start_page {
             Some(html) => Page::from_html(&url, html, &mut self.net, &mut self.fonts, vw, vh),
             None => {
                 self.net.sender = self.page.as_ref().filter(|_| self.post.is_some()).map(|p| p.url.clone());
@@ -334,6 +358,7 @@ impl<W: Fn()> Host<W> {
             }
         };
         self.view.0 = 0.0;
+        self.trail.built(id, &mut page, resume);
         // What its scripts said to the page around it while it loaded comes before the news that it is there.
         self.ups();
         if live {
@@ -342,10 +367,19 @@ impl<W: Fn()> Host<W> {
         if page.failed.is_some() || page.status >= 400 {
             self.tell(Note::Failed { id });
         }
-        self.tell(Note::Loaded { id, url: page.url.clone(), push });
+        // Places its scripts have made already are told of after the one it was loaded at.
+        let at = crate::trail::loaded_at().unwrap_or_else(|| page.url.clone());
+        self.tell(Note::Loaded { id, url: at, push });
         self.page = Some(page);
         self.stale = true;
         self.look();
+    }
+
+    /// Tell the window what was typed into the page, if it is time to.
+    fn typed(&mut self, leaving: bool) {
+        if let Some((id, form)) = self.trail.look(self.page.as_ref(), leaving) {
+            self.tell(Note::Typed { id, form });
+        }
     }
 
     /// Take in what the pages in the frames of this one have sent, and hand on what is for the window.
@@ -412,7 +446,7 @@ impl<W: Fn()> Host<W> {
 fn run(cmds: Receiver<Cmd>, notes: Sender<Note>, wake: impl Fn(), own: Sender<Cmd>) {
     let waker = own.clone();
     crate::apart::set_waker(move || drop(waker.send(Cmd::Wake)));
-    let mut host = Host { notes, wake, net: Net::default(), fonts: Fonts::new(), page: None, view: (0.0, 1024.0, 768.0), visible: true, stale: false, post: None, offer: None, own };
+    let mut host = Host { notes, wake, net: Net::default(), fonts: Fonts::new(), page: None, view: (0.0, 1024.0, 768.0), visible: true, stale: false, post: None, offer: None, own, trail: Default::default() };
     // In a window text shows before its fonts have come.
     host.fonts.patient = false;
     // How long until the page's next timer is due.
@@ -440,18 +474,28 @@ fn run(cmds: Receiver<Cmd>, notes: Sender<Note>, wake: impl Fn(), own: Sender<Cm
             for _ in batch[..i].iter().filter(|c| matches!(c, Cmd::Far(crate::apart::Down::Post { .. }))) {
                 host.tell(Note::Up(crate::apart::Up::Heard));
             }
-            let keep: Vec<Cmd> = batch.drain(..i).filter(|c| matches!(c, Cmd::View { .. } | Cmd::Visible(_) | Cmd::Again | Cmd::Dev(_) | Cmd::Far(crate::apart::Down::Framed(..) | crate::apart::Down::Holds(..)))).collect();
+            let keep: Vec<Cmd> = batch.drain(..i).filter(|c| matches!(c, Cmd::View { .. } | Cmd::Visible(_) | Cmd::Again | Cmd::Resume(_) | Cmd::Dev(_) | Cmd::Far(crate::apart::Down::Framed(..) | crate::apart::Down::Holds(..)))).collect();
             batch.splice(0..0, keep);
         }
         let mut hover = None;
         for cmd in batch {
+            if matches!(cmd, Cmd::Press { .. } | Cmd::Release { .. } | Cmd::Key { .. } | Cmd::Edit(_)) {
+                host.trail.touched();
+            }
             match cmd {
+                Cmd::Resume(r) => host.trail.next = Some(*r),
+                Cmd::Hop(by) => {
+                    host.act(|p, net, fonts| p.hop(net, fonts, by));
+                }
                 Cmd::Again => host.net.again = true,
                 Cmd::Load { id, url, push, start_page, live } => host.load(id, url, push, start_page, live),
                 Cmd::View { scroll, vw, vh, scale } => {
                     if crate::css::device_scale() != scale {
                         crate::css::set_device_scale(scale);
                         host.stale = true;
+                    }
+                    if scroll != host.view.0 {
+                        host.trail.let_go();
                     }
                     if host.view != (scroll, vw, vh) {
                         host.view = (scroll, vw, vh);
@@ -529,7 +573,9 @@ fn run(cmds: Receiver<Cmd>, notes: Sender<Note>, wake: impl Fn(), own: Sender<Cm
                             let (_, vw, vh) = host.view;
                             crate::devtools::new_page(&url);
                             crate::clip::new_page();
-                            let page = Page::from_html(&url, &html, &mut host.net, &mut host.fonts, vw, vh);
+                            host.typed(true);
+                            let mut page = Page::from_html(&url, &html, &mut host.net, &mut host.fonts, vw, vh);
+                            host.trail.built(0, &mut page, None);
                             host.view.0 = 0.0;
                             host.tell(Note::Loaded { id, url, push: false });
                             host.tell(Note::Reader(true));
@@ -623,6 +669,19 @@ fn run(cmds: Receiver<Cmd>, notes: Sender<Note>, wake: impl Fn(), own: Sender<Cm
                 host.tell(Note::Link(link, cursor));
             }
         }
+        if host.trail.busy() {
+            // The page is put back as it was left, as far as it is there yet.
+            let to = host.page.as_mut().and_then(|p| host.trail.put_back(p, &mut host.net, &mut host.fonts, host.view).map(|y| (y, p.height)));
+            if let Some((y, height)) = to {
+                host.view.0 = y;
+                host.stale = true;
+                host.tell(Note::ScrollTo(y, height));
+            }
+            host.stale |= host.page.as_mut().is_some_and(|p| std::mem::take(&mut p.repaint));
+            host.requests();
+        }
+        host.typed(false);
+        wait = wait.into_iter().chain(host.trail.wait()).min();
         let changed = host.stale;
         if host.stale && host.visible {
             host.paint();

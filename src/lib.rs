@@ -71,6 +71,7 @@ pub mod picking;
 pub mod style;
 pub mod tabhost;
 pub mod trackers;
+pub mod trail;
 pub mod vector;
 pub mod visit;
 pub mod webfont;

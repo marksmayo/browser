@@ -44,7 +44,7 @@ const KEYS: &str = "<table>\
 <tr><td><b>Ctrl+D</b> / <b>Ctrl+Shift+D</b><td>Bookmark this page, or name, move or remove its bookmark; bookmark every tab in a new folder\
 <tr><td><b>Ctrl+Shift+B</b><td>Show the bookmarks bar under the toolbar, or put it away; <b>F6</b> takes the keys to the address, then to the bar, then back to the page\
 <tr><td><b>Ctrl+Shift+O</b> / <b>Ctrl+H</b><td>Bookmarks; history (<b>Ctrl+Shift+Delete</b> chooses what to clear, and from how long ago)\
-<tr><td><b>Ctrl+Shift+T</b><td>Open the tab closed last again, with where it had been\
+<tr><td><b>Ctrl+Shift+T</b><td>Open the tab or window closed last again, with where it had been, also after a restart\
 <tr><td><b>Down</b> / <b>Tab</b> in the address<td>Go through the places offered; <b>Shift+Delete</b> forgets the one in hand\
 <tr><td><b>F9</b><td>Show only the article of the page, or the whole page again\
 <tr><td><b>F12</b><td>Developer tools: the console, the elements, the requests (<b>Ctrl+Shift+C</b> picks an element out of the page)\

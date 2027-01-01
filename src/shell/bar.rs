@@ -18,8 +18,7 @@
 //! in it opens another beside it), the places a tab has been, the tabs and windows closed lately,
 //! the places gone to lately. The rows of the window's own menus that end in "›" open one.
 //!
-//! Here too are the tabs closed lately (Ctrl+Shift+T opens them again, each with the places it
-//! could go back to) and the windows, which are written down so that another window can open them.
+//! The tabs and windows closed lately, which Ctrl+Shift+T opens again, are seen to in `session`.
 
 use super::omnibox::{self, Line};
 use super::*;
@@ -66,6 +65,8 @@ pub(super) enum Does {
     Hist(isize),
     /// Open a closed tab again.
     Tab(usize),
+    /// The same of one that this window did not close: the time it was closed at names it.
+    TabBefore(i64),
     /// Open a closed window again: the time it was closed at names it.
     Window(i64),
     Ctx(Ctx, u64),
@@ -114,15 +115,24 @@ pub(super) struct Row {
 }
 
 impl Row {
-    fn new(label: &str, does: Does) -> Row {
+    pub(super) fn new(label: &str, does: Does) -> Row {
         Row { label: label.to_string(), does, icon: Icon::None, indent: 0.0, node: None }
     }
 
-    fn rule() -> Row {
+    pub(super) fn rule() -> Row {
         Row::new("", Does::Rule)
     }
 
-    fn place(url: &str, title: &str) -> Row {
+    /// A closed window, by the time it was closed at.
+    pub(super) fn window(label: &str, at: i64) -> Row {
+        Row { icon: Icon::Folder, ..Row::new(label, Does::Window(at)) }
+    }
+
+    pub(super) fn doing(self, does: Does) -> Row {
+        Row { does, ..self }
+    }
+
+    pub(super) fn place(url: &str, title: &str) -> Row {
         let label = if title.trim().is_empty() { places::store::bare(url).trim_end_matches('/') } else { title };
         Row { label: label.to_string(), does: Does::Go(url.to_string()), icon: Icon::Site(url.to_string()), indent: 0.0, node: None }
     }
@@ -172,9 +182,13 @@ pub(super) struct Bubble {
 /// A tab that was closed, to be opened again.
 pub(super) struct Closed {
     pub history: Vec<Url>,
+    pub spots: Vec<session::Spot>,
     pub pos: usize,
     pub title: String,
+    pub zoom: f32,
     pub index: usize,
+    /// When it was closed, by which it is known where it is written down.
+    pub at: i64,
 }
 
 /// Something being pressed that can be dragged to a place among the bookmarks.
@@ -769,16 +783,9 @@ impl App {
             Does::Go(url) => self.go_marked(&url, aside),
             Does::Script(id) => self.run_mark(id),
             Does::Hist(by) if aside => self.hist_aside(by),
-            Does::Hist(by) => {
-                let i = self.active;
-                let to = self.tabs[i].hist_pos as isize + by;
-                if to >= 0 && (to as usize) < self.tabs[i].history.len() {
-                    self.tabs[i].hist_pos = to as usize;
-                    let url = self.tabs[i].history[to as usize].clone();
-                    self.load_tab(i, url, false);
-                }
-            }
-            Does::Tab(i) => self.reopen(Some(i)),
+            Does::Hist(by) => self.go(by),
+            Does::Tab(i) => self.reopen(i),
+            Does::TabBefore(at) => self.reopen_before(at),
             Does::Window(at) => self.reopen_window(at),
             Does::Page(address) => self.open(address),
             Does::Pick(folder) => self.bubble_move(folder),
@@ -858,7 +865,7 @@ impl App {
     }
 
     /// Open an address in a window of its own.
-    fn open_window(&mut self, url: &str, private: bool, reopen: Option<i64>) {
+    pub(super) fn open_window(&mut self, url: &str, private: bool, reopen: Option<&str>) {
         if cfg!(test) {
             self.places.spawned.push(format!("{}{url}{}", if private { "private " } else { "" }, reopen.map(|at| format!("reopen {at}")).unwrap_or_default()));
             return;
@@ -871,9 +878,7 @@ impl App {
         if !url.is_empty() {
             cmd.arg(url);
         }
-        if let Some(at) = reopen {
-            cmd.env("SWISH_REOPEN", at.to_string());
-        }
+        cmd.env("SWISH_REOPEN", reopen.unwrap_or("none"));
         if let Err(e) = cmd.spawn() {
             eprintln!("error: no new window: {e}");
         }
@@ -980,23 +985,6 @@ impl App {
                 Row { does: Does::Hist(i as isize - tab.hist_pos as isize), ..Row::place(url, &title) }
             })
             .collect()
-    }
-
-    /// The tabs and windows closed lately, the latest first.
-    fn closed_rows(&self) -> Vec<Row> {
-        let mut rows: Vec<Row> = self.places.closed.iter().enumerate().rev().take(12).map(|(i, c)| Row { does: Does::Tab(i), ..Row::place(c.history[c.pos].as_str(), &c.title) }).collect();
-        let windows = closed_windows();
-        if !rows.is_empty() && !windows.is_empty() {
-            rows.push(Row::rule());
-        }
-        for (at, tabs, title) in windows.into_iter().rev().take(6) {
-            let label = if tabs == 1 { format!("Window: {title}") } else { format!("Window of {tabs} tabs: {title}") };
-            rows.push(Row { icon: Icon::Folder, ..Row::new(&label, Does::Window(at)) });
-        }
-        if rows.is_empty() {
-            rows.push(Row::new("Nothing was closed lately", Does::Nothing));
-        }
-        rows
     }
 
     fn recent_rows() -> Vec<Row> {
@@ -1322,120 +1310,6 @@ impl App {
         self.redraw();
     }
 
-    // ------------------------------------------------------------ what was closed
-
-    /// A tab is about to be closed: it is kept to be opened again.
-    pub(super) fn tab_closing(&mut self, i: usize) {
-        let tab = &self.tabs[i];
-        if tab.history.is_empty() || tab.history.iter().all(|u| u.as_str() == "about:blank") {
-            return;
-        }
-        self.places.closed.push(Closed { history: tab.history.clone(), pos: tab.hist_pos.min(tab.history.len() - 1), title: tab.title.clone(), index: i });
-        if self.places.closed.len() > 25 {
-            self.places.closed.remove(0);
-        }
-    }
-
-    /// Open a closed tab again where it was, with the places it could go back to: the one
-    /// asked for, or the last closed. With no tab to open, the window closed last is opened.
-    fn reopen(&mut self, which: Option<usize>) {
-        let closed = match which {
-            Some(i) if i < self.places.closed.len() => self.places.closed.remove(i),
-            Some(_) => return,
-            None => match self.places.closed.pop() {
-                Some(c) => c,
-                None => {
-                    if let Some((at, ..)) = closed_windows().pop() {
-                        self.reopen_window(at);
-                    }
-                    return;
-                }
-            },
-        };
-        let i = closed.index.min(self.tabs.len());
-        self.tabs.insert(i, Tab::new(&self.wake));
-        let url = closed.history[closed.pos].clone();
-        (self.tabs[i].history, self.tabs[i].hist_pos) = (closed.history, closed.pos);
-        self.show(i);
-        self.load_tab(i, url, false);
-        self.sync_address();
-        self.redraw();
-    }
-
-    fn reopen_window(&mut self, at: i64) {
-        self.open_window("", false, Some(at));
-    }
-
-    /// The window is closing: its tabs are written down, so that it can be opened again from
-    /// another. A private window leaves nothing.
-    pub(super) fn places_end(&mut self) {
-        places::flush();
-        if places::private() || self.app.is_some() {
-            return;
-        }
-        let blank = |t: &&Tab| t.history.iter().all(|u| u.as_str() == "about:blank");
-        let active = self.tabs[..self.active.min(self.tabs.len())].iter().filter(|t| !blank(t)).count();
-        let tabs: Vec<serde_json::Value> = self
-            .tabs
-            .iter()
-            .filter(|t| !blank(t))
-            .map(|t| {
-                let from = t.history.len().saturating_sub(50);
-                serde_json::json!({ "title": t.title, "pos": t.hist_pos.clamp(from, t.history.len() - 1) - from, "urls": t.history[from..].iter().map(Url::as_str).collect::<Vec<_>>() })
-            })
-            .collect();
-        if tabs.is_empty() {
-            return;
-        }
-        let window = serde_json::json!({ "at": crate::cookies::now(), "active": active.min(tabs.len() - 1), "tabs": tabs });
-        places::keep_file("closed.json", |old| {
-            let mut all = old.and_then(|t| serde_json::from_str::<Vec<serde_json::Value>>(&t).ok()).unwrap_or_default();
-            all.push(window);
-            let over = all.len().saturating_sub(8);
-            all.drain(..over);
-            Some(serde_json::Value::Array(all).to_string())
-        });
-    }
-
-    /// The window has opened: if it was asked to be one that was closed, its tabs come back.
-    pub(super) fn places_begin(&mut self) {
-        if let Some(at) = std::env::var("SWISH_REOPEN").ok().and_then(|v| v.parse().ok()) {
-            self.restore_window(at);
-        }
-    }
-
-    /// Bring back the tabs of a window that was closed at a time, each with the places it could go back to.
-    pub(super) fn restore_window(&mut self, at: i64) {
-        let mut found = None;
-        places::keep_file("closed.json", |old| {
-            let mut all = serde_json::from_str::<Vec<serde_json::Value>>(&old?).ok()?;
-            let i = all.iter().position(|w| w["at"].as_i64() == Some(at))?;
-            found = Some(all.remove(i));
-            Some(serde_json::Value::Array(all).to_string())
-        });
-        let Some(window) = found else { return };
-        let mut n = 0;
-        for tab in window["tabs"].as_array().into_iter().flatten() {
-            let urls: Vec<Url> = tab["urls"].as_array().into_iter().flatten().filter_map(|u| Url::parse(u.as_str()?).ok()).collect();
-            if urls.is_empty() {
-                continue;
-            }
-            if n >= self.tabs.len() {
-                self.tabs.push(Tab::new(&self.wake));
-            }
-            let pos = (tab["pos"].as_u64().unwrap_or(0) as usize).min(urls.len() - 1);
-            let url = urls[pos].clone();
-            (self.tabs[n].history, self.tabs[n].hist_pos) = (urls, pos);
-            self.load_tab(n, url, false);
-            n += 1;
-        }
-        if n > 0 {
-            self.show((window["active"].as_u64().unwrap_or(0) as usize).min(n - 1));
-            self.sync_address();
-        }
-        self.redraw();
-    }
-
     // ------------------------------------------------------------ menus, keys and the pointer
 
     /// Do what one of the places' entries of the menus stands for.
@@ -1452,7 +1326,7 @@ impl App {
                 }
             }
             Act::MarkAll => self.mark_all(),
-            Act::Reopen => self.reopen(None),
+            Act::Reopen => self.reopen_last(),
             Act::Port => {
                 self.new_tab();
                 self.load(Url::parse("about:bookmarks#port").unwrap(), true);
@@ -1750,7 +1624,7 @@ impl App {
 
     /// Show one of the places' things in a window that is only drawn, for a picture of it:
     /// "folder" (the first folder of the bar, open), "bookmark" (the bubble, if the page is a
-    /// bookmark), "back" (where the tab has been) or "address=" and what to type there.
+    /// bookmark), "restore" (asking whether to bring tabs back), "back" (where the tab has been) or "address=" and what to type there.
     pub(super) fn places_show(&mut self, name: &str) -> bool {
         places::with(|_| ());
         self.places_tick();
@@ -1767,6 +1641,7 @@ impl App {
                 let Some(i) = self.places.items.iter().position(Node::is_folder).filter(|&i| i < laid.items.len()) else { return true };
                 self.pop_marks(self.places.items[i].id, (laid.items[i].0, self.chrome()), true);
             }
+            "restore" => self.session_show(),
             "bookmark" => {
                 if self.tabs[self.active].url.as_ref().is_some_and(places::marked) {
                     self.mark_page();
@@ -2005,26 +1880,4 @@ impl App {
             self.canvas.text(&mut self.fonts, font, 12.0 * s, x + 9.0 * s, y + 15.5 * s, &label, Color::WHITE, 0.0);
         }
     }
-}
-
-/// The windows closed lately that can be opened again: when each was closed, how many tabs it
-/// had, and what its tab on show was called.
-fn closed_windows() -> Vec<(i64, usize, String)> {
-    if places::private() {
-        return Vec::new();
-    }
-    #[cfg(test)]
-    let dir = Some(places::test_dir());
-    #[cfg(not(test))]
-    let dir = crate::ext::profile_dir();
-    let Some(text) = dir.and_then(|d| std::fs::read_to_string(d.join("closed.json")).ok()) else { return Vec::new() };
-    let all: Vec<serde_json::Value> = serde_json::from_str(&text).unwrap_or_default();
-    all.iter()
-        .filter_map(|w| {
-            let tabs = w["tabs"].as_array()?;
-            let shown = &tabs.get(w["active"].as_u64().unwrap_or(0) as usize).or(tabs.first())?;
-            let title = shown["title"].as_str().filter(|t| !t.is_empty()).or_else(|| shown["urls"].as_array()?.last()?.as_str()).unwrap_or("").to_string();
-            Some((w["at"].as_i64()?, tabs.len(), title))
-        })
-        .collect()
 }

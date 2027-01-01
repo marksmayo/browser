@@ -684,7 +684,7 @@ fn lock_as(dir: &Path, name: &str) -> Option<std::fs::File> {
 }
 
 /// Write a file by way of another that then takes its place, so that it is never there half written.
-fn replace(path: &Path, text: &str, backup: Option<&Path>) -> std::io::Result<()> {
+pub(super) fn replace(path: &Path, text: &str, backup: Option<&Path>) -> std::io::Result<()> {
     let tmp = path.with_extension(format!("tmp-{}", std::process::id()));
     let done = (|| {
         let mut f = std::fs::File::create(&tmp)?;

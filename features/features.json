@@ -604,6 +604,17 @@
     },
     {
       "category": "Browser",
+      "event": "Session restore and reopening closed tabs",
+      "ours": "silver",
+      "chrome": "gold",
+      "firefox": "gold",
+      "edge": "gold",
+      "safari": "gold",
+      "opera": "gold",
+      "note": "Swish: offered after a crash, done at every start by choice, and closed tabs and windows opened again, also after a restart; with where each tab has been, scrolling, zoom, history.state and what was typed where it is no secret, and loaded when first looked at. When the system is shut down with windows open it asks, even with the choice made; state that JSON cannot hold is not kept"
+    },
+    {
+      "category": "Browser",
       "event": "Bookmarks and history",
       "ours": "gold",
       "chrome": "gold",

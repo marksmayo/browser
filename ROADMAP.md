@@ -322,7 +322,12 @@ Done:
 - A history by day (`about:history`, `Ctrl+H`) with searching, deleting one visit, those picked, a day or all,
   and "Clear browsing data" (`Ctrl+Shift+Delete`) since an hour, a day, a week, four weeks or ever.
 - The address field is edited at any place, and offers open tabs, bookmarks and places gone to, by how often and
-  how lately (`src/shell/omnibox.rs`). `Ctrl+Shift+T` opens a closed tab, or window, again with where it had been.
+  how lately (`src/shell/omnibox.rs`).
+- Windows and tabs are kept as they change, each window's in a file of its own in the profile (`src/shell/session.rs`,
+  `src/places/session.rs`, `src/trail.rs`): where each tab has been, scrolling, zoom, `history.state` and what was
+  typed, if it is no secret. After a crash the browser offers them again; the History menu has it go on where it was
+  at every start; `Ctrl+Shift+T` and a list open closed tabs and windows again, also after a restart. Tabs brought
+  back are loaded when they are first looked at. Nothing is kept of private windows.
 - Both are in the profile, `bookmarks.json` and `history.log` (`src/places/store.rs`), shared safely by
   several windows; the `places.json` of before is brought in once and kept as `places.json.migrated`.
 - Downloads: what a server calls an attachment, and what cannot be shown, is kept in the Downloads
@@ -348,7 +353,7 @@ Done:
 | 4.3 | The other button's menu: pages are sent `contextmenu`; entries for frames and saving; a key for it | S |
 | 4.4 | Bookmarks and history, what is left: the history of other browsers, separators, showing what a bookmarklet returns as a page, the list of the Back button after a long press | S |
 | 4.5 | Downloads: progress, pausing, files over 64 MB, "Save page" and "Save link", asking where, opening the folder | M |
-| 4.6 | Session restore, after a crash or by choice (a closed window can be opened again) | M |
+| 4.6 | Session restore: going on by itself after the system was shut down, state of pages that JSON cannot hold, the choice on the settings page | S |
 | 4.7 | A settings page | M |
 | 4.8 | Tabs: dragging, pinning, searching; full screen | M |
 | 4.9 | Printing web pages, `window.print()` and its events: pages laid out for paper (3.37) as a `Pages` of `src/print.rs`, which has the panel, the printers and the spooling; and writing them as PDF | L |
