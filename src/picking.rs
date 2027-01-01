@@ -416,6 +416,16 @@ mod tests {
     }
 
     #[test]
+    fn places_in_two_trees_select_nothing_between_them() {
+        let mut h = page("<div id=a></div><p id=b>bb</p>", "\
+            const c = a.attachShadow({ mode: 'open' }), s = getSelection(); c.innerHTML = '<i>x</i>';\
+            const tell = () => say([s.anchorNode, s.focusNode].map((n) => n === c ? 'root' : n.id).join(), s.anchorOffset, s.focusOffset);\
+            s.setBaseAndExtent(b, 0, c, 0); tell(); s.setBaseAndExtent(c, 0, b, 1); tell();\
+            s.collapse(b, 0); s.extend(c, 1); tell(); s.selectAllChildren(c); tell(); say(s.toString());");
+        assert_eq!(log(&mut h), "b,b 0 0\nb,b 1 1\nroot,root 1 1\nroot,root 0 1\nx");
+    }
+
+    #[test]
     fn what_scripts_select_is_the_users_too() {
         let mut h = page("<p id=a>alpha <b id=c>beta</b> gamma</p><p id=b>delta</p>", "\
             document.addEventListener('selectionchange', () => say('change'));\

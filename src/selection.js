@@ -234,7 +234,13 @@
       const i = at(this);
       anchorOffset >>>= 0; focusOffset >>>= 0;
       fits(anchor, anchorOffset, 'setBaseAndExtent'); fits(focus, focusOffset, 'setBaseAndExtent');
-      if (within(anchor, i.doc) && within(focus, i.doc)) select(i, anchor, anchorOffset, focus, focusOffset);
+      if (!within(anchor, i.doc) || !within(focus, i.doc)) return;
+      // Of two trees the place that comes later in the document is kept.
+      if (rootOf(anchor) !== rootOf(focus)) {
+        const [a, f] = [[anchor, anchorOffset], [focus, focusOffset]].map(([n, o]) => outside(i.doc, n[ID], o));
+        if (a && f && cmpPoints(a[0], a[1], f[0], f[1]) > 0) { focus = anchor; focusOffset = anchorOffset; }
+      }
+      select(i, anchor, anchorOffset, focus, focusOffset);
     }
     toString() {
       const i = at(this);
