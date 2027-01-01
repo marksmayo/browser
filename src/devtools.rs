@@ -1564,7 +1564,7 @@ pub fn answer(ask: Ask, page: Option<&mut Page>, net: &mut Net, fonts: &mut Font
 /// Ask the tools' end in the page (`dev.js`) to do something, and take its answer.
 fn call(page: &mut Page, net: &mut Net, fonts: &mut Fonts, name: &str, args: &[serde_json::Value]) -> Result<String, String> {
     let args: Vec<String> = args.iter().map(|a| a.to_string()).collect();
-    let out = page.evaluate(net, fonts, &format!("__dev().{name}({})", args.join(",")))?;
+    let out = page.ask_tools(net, fonts, &format!("(end) => end().{name}({})", args.join(",")))?;
     Ok(serde_json::from_str::<String>(&out).unwrap_or(out))
 }
 
@@ -2166,6 +2166,8 @@ mod tests {
         };
         assert_eq!(say("$0.id").1, "\"p\"");
         assert_eq!(say("$_ + '!'").1, "\"p!\"");
+        // The tools leave nothing in the page that lets it reach the engine.
+        assert_eq!(say("Object.getOwnPropertyNames(globalThis).filter((k) => k.startsWith('__')).length").1, "0");
         assert_eq!(say("$$('p').length + ($('#p') === $0 ? 1 : 0)").1, "2");
         assert_eq!(say("o").1, "{a: 1, b: (3) [\u{2026}], g: (\u{2026})}");
         assert_eq!(say("await Promise.resolve(6).then((v) => v + 1)").1, "7");

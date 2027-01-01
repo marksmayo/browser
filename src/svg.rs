@@ -1491,6 +1491,52 @@ pub fn sniff(bytes: &[u8]) -> bool {
     (t.starts_with("<?xml") || t.starts_with("<svg") || t.starts_with("<!--") || t.starts_with("<!DOCTYPE svg")) && text.contains("<svg")
 }
 
+/// The style sheets a document holds itself.
+fn own_sheets(dom: &Dom) -> Vec<Rc<crate::css::Stylesheet>> {
+    dom.descendants(Dom::ROOT).into_iter().filter(|&n| dom.tag(n) == "style").map(|n| Rc::new(crate::css::parse_stylesheet(&dom.text_content(n)))).collect()
+}
+
+thread_local!(static FONTS: std::cell::RefCell<Fonts> = std::cell::RefCell::new(Fonts::new()));
+
+/// Draw a glyph out of a document in a font, on a square of `size` pixels; `m` says how large and where.
+pub fn glyph(doc: &[u8], gid: u16, m: Mat, size: usize, ink: Color) -> Option<Raster> {
+    // Often all glyphs are in one document, so the last one is kept.
+    thread_local!(static LAST: std::cell::RefCell<Option<(u64, Rc<(Dom, StyleTree)>)>> = const { std::cell::RefCell::new(None) });
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    doc.hash(&mut h);
+    let key = h.finish();
+    let kept = match LAST.with(|l| l.borrow().as_ref().filter(|l| l.0 == key).map(|l| l.1.clone())) {
+        Some(d) => d,
+        None => {
+            let mut bytes = Vec::new();
+            if doc.starts_with(&[0x1F, 0x8B]) {
+                std::io::Read::read_to_end(&mut std::io::Read::take(flate2::read::GzDecoder::new(doc), 16 << 20), &mut bytes).ok()?;
+            } else {
+                bytes.extend(doc);
+            }
+            let text = String::from_utf8_lossy(&bytes);
+            let dom = crate::html::parse(&text[text.find("<svg")?..]);
+            let styles = crate::style::Engine::new(&own_sheets(&dom), 1000.0, 1000.0).compute_all(&dom, Dom::ROOT);
+            let d = Rc::new((dom, styles));
+            LAST.with(|l| *l.borrow_mut() = Some((key, d.clone())));
+            d
+        }
+    };
+    let (dom, styles) = &*kept;
+    let node = find_id(dom, &format!("glyph{gid}"))?;
+    let em = size as f32;
+    FONTS.with(|f| {
+        let fonts = &mut *f.try_borrow_mut().ok()?;
+        let mut cx = Cx::new(dom, styles, fonts, (size, size), Mode::Draw);
+        cx.view = (em, em);
+        // It stands by itself, in the colour of the text.
+        let mut st = Style::initial();
+        st.color = ink;
+        walk(&mut cx, node, m, &Rc::new(st), true, 0);
+        Some(cx.out)
+    })
+}
+
 /// The moment a drawing used as a picture is shown at: it stands still, and late enough that what
 /// its animation elements bring in once and leave there is there.
 const STILL: f64 = 86_400.0;
@@ -1504,9 +1550,7 @@ pub fn render_file(bytes: &[u8]) -> Option<Image> {
     let (w, h) = natural_size(dom.element(node)?);
     let density = if w.max(h) <= 256.0 { 4.0 } else if w.max(h) <= 1024.0 { 2.0 } else { 1.0 };
     // Its own style sheets count, and no others.
-    let sheets: Vec<_> = dom.descendants(Dom::ROOT).into_iter().filter(|&n| dom.tag(n) == "style").map(|n| Rc::new(crate::css::parse_stylesheet(&dom.text_content(n)))).collect();
-    let styles = crate::style::Engine::new(&sheets, w, h).compute_all(&dom, Dom::ROOT);
-    thread_local!(static FONTS: std::cell::RefCell<Fonts> = std::cell::RefCell::new(Fonts::new()));
+    let styles = crate::style::Engine::new(&own_sheets(&dom), w, h).compute_all(&dom, Dom::ROOT);
     // A picture may hold another one, which then draws with fonts of its own.
     FONTS.with(|f| match f.try_borrow_mut() {
         Ok(mut fonts) => draw(&dom, &styles, &mut fonts, node, w, h, density, None, Some(STILL)),

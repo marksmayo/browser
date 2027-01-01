@@ -206,9 +206,9 @@ Chrome (`src/breaks.rs`): `word-break`, `overflow-wrap`, `<wbr>`, soft hyphens, 
 
 | # | Task | Size |
 |---|---|:---:|
-| 3.68 | Fonts: `font-palette`, SVG glyphs, `@font-feature-values`, `font-synthesis`, all families installed on Windows by name, a face named like a generic family | M |
+| 3.68 | Fonts, what is left: `palette-mix()`, the number `font-size-adjust: from-font` comes to as a computed value, `ex` and `ch` by the font's own measures, changing a `FontFace` that a style sheet made | S |
 | 3.69 | `opacity` and `background-clip: text` on inline boxes; `document.write` before `<body>` | S |
-| 3.70 | Emoji and features of fonts checked on a Mac and on Linux with their own fonts | S |
+| 3.70 | Emoji, features and names of installed fonts checked on a Mac and on Linux with their own fonts | S |
 | 3.41 | Shaping for complex scripts | XL |
 | 3.42 | Bidirectional text, and logical properties that follow `direction` (blocks, lines and items do) | L |
 | 3.43 | Hyphenation; justification quality | M |
@@ -227,7 +227,7 @@ Done:
 | # | Task | Size |
 |---|---|:---:|
 | 3.45 | SVG, what is left: filters, clip paths and masks of a drawing on elements of HTML; `pauseAnimations` and `setCurrentTime`, `accumulate`, the values of animated attributes for scripts and the events of animations; positions and sizes given by attributes in computed styles; text that runs down or from the right | M |
-| 3.46 | Moving WebP and PNG; ICO; favicons in tabs | M |
+| 3.46 | Moving WebP and PNG; ICO in pages | M |
 | 3.47 | AVIF, which needs an AV1 decoder (shared with 3.54) | L |
 | 3.48 | Video posters, choosing a source again on resize, `loading=lazy` | S |
 | 3.49 | Canvas: `filter`, right-to-left text, web fonts only a canvas uses, drawing off the page's thread | M |
@@ -274,9 +274,17 @@ Done:
   greyed when it cannot be chosen. Cut, copy, paste and select all act on what has the focus. Open file
   asks with the system's file chooser, by way of a helper program (PowerShell, `zenity` or `kdialog`,
   `osascript`). A menu for the place under the other mouse button, and one for the address field.
-- Bookmarks (`Ctrl+D` or the ribbon in the address field; `about:bookmarks`) and a history that is kept
-  (`about:history`, `Ctrl+H`; `Ctrl+Shift+Delete` forgets it), both in `places.json` in the profile; a
-  typed address is finished with the place gone to most that begins so.
+- Bookmarks (`src/places.rs`, `src/shell/bar.rs`): `Ctrl+D` or the ribbon opens a bubble to name one, file it
+  or take it out; a bookmarks bar (`Ctrl+Shift+B`) and lists of folders, with dragging along the bar and into
+  a folder and a menu for each; `Ctrl+Shift+D` keeps every tab. `about:bookmarks` has the folders, searching,
+  editing, moving, sorting, undoing a delete, export to the usual HTML file, and import from one or from
+  Chrome, Edge, Opera, Brave, Vivaldi, Chromium and Firefox on the same machine.
+- A history by day (`about:history`, `Ctrl+H`) with searching, deleting one visit, those picked, a day or all,
+  and "Clear browsing data" (`Ctrl+Shift+Delete`) since an hour, a day, a week, four weeks or ever.
+- The address field is edited at any place, and offers open tabs, bookmarks and places gone to, by how often and
+  how lately (`src/shell/omnibox.rs`). `Ctrl+Shift+T` opens a closed tab, or window, again with where it had been.
+- Both are in the profile, `bookmarks.json` and `history.log` (`src/places/store.rs`), shared safely by
+  several windows; the `places.json` of before is brought in once and kept as `places.json.migrated`.
 - Downloads: what a server calls an attachment, and what cannot be shown, is kept in the Downloads
   folder (`SWISH_DOWNLOADS` names another) under a name no file there has. The list is at
   `about:downloads` (`Ctrl+J`), in `downloads.json` in the profile.
@@ -296,12 +304,12 @@ Done:
 
 | # | Task | Size |
 |---|---|:---:|
-| 4.1 | The address field and find bar edited at any place, with a caret and selection | M |
-| 4.2 | Menus: submenus, recently closed tabs, bookmarks, undo and redo, downloads | S |
+| 4.1 | The find bar edited at any place, with a caret and selection | S |
+| 4.2 | Menus: undo and redo, downloads | S |
 | 4.3 | The other button's menu: pages are sent `contextmenu`; entries for images, frames and saving; a key for it | S |
-| 4.4 | Bookmarks and history: folders, a bar, searching, importing from other browsers. *Under way* | L |
+| 4.4 | Bookmarks and history: dragging in the lists and on the bookmarks page, tags and keywords, bookmarklets, choosing the file to import with the system's chooser, Safari's bookmarks | M |
 | 4.5 | Downloads: progress, pausing, files over 64 MB, "Save page" and "Save link", asking where, opening the folder | M |
-| 4.6 | Session restore | M |
+| 4.6 | Session restore, after a crash or by choice (a closed window can be opened again) | M |
 | 4.7 | A settings page | M |
 | 4.8 | Tabs: dragging, pinning, searching; full screen | M |
 | 4.9 | Printing, and print to PDF. Needs 3.37 | L |

@@ -4,6 +4,7 @@ use crate::gridcss::{Bound, GridLine, Template, Track};
 use crate::css::*;
 use crate::dom::{Dom, Element, NodeData, NodeId};
 use crate::effects::{Backgrounds, BgSize, Effects, Filter, Step};
+use crate::look::{Look, Part};
 use crate::map::HashMap;
 use std::rc::Rc;
 
@@ -560,7 +561,13 @@ pub fn copy_prop(st: &mut Style, from: &Style, prop: Prop) {
         TextShadow => st.text_shadow = from.text_shadow.clone(),
         FontFeatureSettings if st.look.settings != from.look.settings => Rc::make_mut(&mut st.look).settings = from.look.settings.clone(),
         FontFeatureSettings => {}
-        FontVariantLigatures | FontVariantCaps | FontVariantNumeric | FontVariantEastAsian | FontVariantPosition | FontVariantEmoji | FontVariantAlternates | FontKerning => {
+        FontVariantAlternates => Look::set(&mut st.look, &mut st.italic, &Part::Names(from.look.sets[6], from.look.names.clone())),
+        FontStretch => Look::set(&mut st.look, &mut st.italic, &Part::Wider(from.look.wider)),
+        FontVariationSettings => Look::set(&mut st.look, &mut st.italic, &Part::Places(from.look.places.clone())),
+        FontSizeAdjust => Look::set(&mut st.look, &mut st.italic, &Part::Adjust(from.look.adjust)),
+        FontPalette => Look::set(&mut st.look, &mut st.italic, &Part::Palette(from.look.palette.clone())),
+        FontVariantLigatures | FontVariantCaps | FontVariantNumeric | FontVariantEastAsian | FontVariantPosition | FontVariantEmoji | FontKerning | FontSynthesisWeight | FontSynthesisStyle | FontSynthesisSmallCaps
+        | FontOpticalSizing => {
             let i = prop as usize - FontVariantLigatures as usize;
             if st.look.sets[i] != from.look.sets[i] {
                 Rc::make_mut(&mut st.look).sets[i] = from.look.sets[i];
@@ -603,7 +610,7 @@ pub fn copy_prop(st: &mut Style, from: &Style, prop: Prop) {
         FontFamily => st.font_family = from.font_family.clone(),
         FontSize => (st.font_size, st.exact_size) = (from.font_size, from.exact_size),
         FontWeight => st.font_weight = from.font_weight,
-        FontStyle => st.italic = from.italic,
+        FontStyle => Look::set(&mut st.look, &mut st.italic, &Part::Lean(from.italic, from.look.lean)),
         LineHeight => st.line_height = from.line_height,
         TextAlign => st.text_align = from.text_align,
         Direction => st.rtl = from.rtl,
@@ -871,6 +878,7 @@ fn apply(st: &mut Style, parent: &Style, prop: Prop, val: &Val, cx: &Ctx) {
                 Rc::make_mut(&mut st.look).sets[i] = *w;
             }
         }
+        (_, Val::Look(part)) => Look::set(&mut st.look, &mut st.italic, part),
         (_, Val::Features(f)) => {
             if st.look.settings != *f {
                 Rc::make_mut(&mut st.look).settings = f.clone();
@@ -918,7 +926,6 @@ fn apply(st: &mut Style, parent: &Style, prop: Prop, val: &Val, cx: &Ctx) {
                 FontWeight::Lighter => if p < 600 { 100 } else if p < 800 { 400 } else { 700 },
             }
         }
-        (P::FontStyle, Val::Bool(b)) => st.italic = *b,
         (P::LineHeight, Val::LineHeight(l)) => {
             st.line_height = match l {
                 LineHeight::Normal => LineH::Normal,
@@ -3376,7 +3383,7 @@ mod tests {
         assert_eq!((b("border: 1px solid #010203; border-left: 4px double #040506"), b("border-style: solid; border-width: 1px 2px 3px 4px"), b("border: thin solid"), b("border: medium solid"), b("border: thick solid"), b("border-style: solid none; border-width: 6px")), ([(1.0, (1, 2, 3)), (1.0, (1, 2, 3)), (1.0, (1, 2, 3)), (4.0, (4, 5, 6))], [(1.0, (0, 0, 0)), (2.0, (0, 0, 0)), (3.0, (0, 0, 0)), (4.0, (0, 0, 0))], [(1.0, (0, 0, 0)); 4], [(3.0, (0, 0, 0)); 4], [(5.0, (0, 0, 0)); 4], [(6.0, (0, 0, 0)), (0.0, (0, 0, 0)), (6.0, (0, 0, 0)), (0.0, (0, 0, 0))]));
         // The font shorthand: size and family are needed; the rest may come before the size; the line height after a slash.
         let f = |css: &str| { let s = st(css); (s.font_size, s.font_weight, s.italic, s.font_family.first().cloned().unwrap_or_default()) };
-        assert_eq!((f("font: 20px serif"), f("font: italic bold 20px/2 serif"), f("font: bold italic 20px Arial, sans-serif"), f("font: 900 1.5em 'Some Font'"), f("font-weight: bold; font-style: italic; font: 20px serif")), ((20.0, 400, false, "serif".into()), (20.0, 700, true, "serif".into()), (20.0, 700, true, "arial".into()), (24.0, 900, false, "some font".into()), (20.0, 400, false, "serif".into())));
+        assert_eq!((f("font: 20px serif"), f("font: italic bold 20px/2 serif"), f("font: bold italic 20px Arial, sans-serif"), f("font: 900 1.5em 'Some Font'"), f("font-weight: bold; font-style: italic; font: 20px serif")), ((20.0, 400, false, "serif".into()), (20.0, 700, true, "serif".into()), (20.0, 700, true, "Arial".into()), (24.0, 900, false, "Some Font".into()), (20.0, 400, false, "serif".into())));
         assert_eq!((f("font: 20px"), f("font: serif")), (f(""), f("")));
         // The background shorthand sets the colour and clears the rest.
         let s = st("background-image: linear-gradient(red, blue); background: #010203");

@@ -232,6 +232,12 @@ pub fn text(toks: &[Tok]) -> String {
     out
 }
 
+/// The name of a family: in quotes unless it can be one word without them, or has them already.
+pub fn family(f: &str) -> String {
+    let plain = !f.is_empty() && !f.starts_with(|c: char| c.is_ascii_digit()) && !f.starts_with("--") && f.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_') || !c.is_ascii());
+    if plain || (f.starts_with('"') && crate::webfont::generic(f.trim_matches('"'))) { f.to_string() } else { quoted(f) }
+}
+
 fn quoted(s: &str) -> String {
     format!("\"{}\"", s.replace('\\', "\\\\").replace('"', "\\\""))
 }
@@ -322,9 +328,16 @@ pub fn value(st: &Style, prop: &str, used: &mut dyn FnMut() -> Option<Used>) -> 
         }
         "list-style" => return Some(["list-style-position", "list-style-image", "list-style-type"].map(&mut part).join(" ")),
         "font-variant" => return Some(crate::look::variant_written(&st.look)),
+        "font-synthesis" => return Some(crate::look::synthesis_written(&st.look)),
         // There is no such value for what `font` cannot say.
-        "font" if *st.look != (crate::look::Look { sets: [0, st.look.sets[1] & 1, 0, 0, 0, 0, 0, 0], ..Default::default() }) => return Some(String::new()),
-        "font" => return Some(format!("{} {}{} {} / {} {}", part("font-style"), if st.look.sets[1] == 1 { "small-caps " } else { "" }, part("font-weight"), part("font-size"), part("line-height"), part("font-family")).replacen("normal ", "", 1).replacen("400 ", "", 1).replace(" / normal", "")),
+        "font" if *st.look != (crate::look::Look { sets: [0, st.look.sets[1] & 1, 0, 0, 0, 0, 0, 0, st.look.sets[8], st.look.sets[9], st.look.sets[10], 0], lean: st.look.lean, wider: st.look.wider, palette: st.look.palette.clone(), ..Default::default() })
+            || crate::look::width_word(st.look.wider + 10000).is_none() => return Some(String::new()),
+        "font" => {
+            let wide = crate::look::width_word(st.look.wider + 10000).unwrap_or("normal");
+            let parts = [part("font-style"), if st.look.sets[1] == 1 { "small-caps" } else { "normal" }.to_string(), part("font-weight"), wide.to_string(), part("font-size")];
+            let line = Some(part("line-height")).filter(|l| l != "normal").map(|l| format!(" / {l}")).unwrap_or_default();
+            return Some(format!("{}{line} {}", parts.iter().filter(|p| !matches!(p.as_str(), "normal" | "400")).cloned().collect::<Vec<_>>().join(" "), part("font-family")));
+        }
         "background" => return Some(format!("{} {} {} {} / {}", part("background-color"), part("background-image"), part("background-repeat"), part("background-position"), part("background-size"))),
         _ => {}
     }
@@ -518,8 +531,13 @@ fn plain(st: &Style, prop: &str) -> Option<String> {
         p if p.starts_with("border-") && p.ends_with("-radius") => size(st.radius[CORNERS.iter().position(|c| p.contains(c))?], "0px"),
         "font-size" => px(st.font_size),
         "font-weight" => st.font_weight.to_string(),
-        "font-style" => if st.italic { "italic" } else { "normal" }.to_string(),
-        "font-family" => list(&st.font_family, |f| if f.contains(' ') { quoted(f) } else { f.clone() }),
+        "font-style" => st.look.style_written(st.italic),
+        "font-stretch" => format!("{}%", st.look.width()),
+        "font-variation-settings" => crate::look::places_written(&st.look.places),
+        "font-size-adjust" => crate::look::adjust_written(st.look.adjust),
+        "font-palette" => st.look.palette.written(),
+        "font-variant-alternates" => crate::look::alternates_written(st.look.sets[6], &st.look.names),
+        "font-family" => list(&st.font_family, |f| family(f)),
         "line-height" => match st.line_height {
             LineH::Normal => "normal".to_string(),
             LineH::Number(n) => px(n * st.font_size),

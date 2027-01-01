@@ -117,7 +117,7 @@ fn gather(cx: &mut Cx, me: usize, copied: bool, spans: &mut Vec<Span>, chars: &m
 
 fn span(cx: &mut Cx, node: NodeId, st: Rc<Style>, parent: Option<&Span>, path: Option<usize>, at: usize, scale: f32) -> Span {
     let e = cx.dom.element(node);
-    let stack = cx.fonts.resolve_as(&st.font_family, st.font_weight, st.italic, &st.look, st.letter_spacing != 0.0);
+    let stack = cx.fonts.resolve_as(&st.font_family, st.font_weight, st.italic, &st.look, st.letter_spacing != 0.0, st.font_size);
     let face = cx.fonts.face(stack);
     let (ascent, descent, size) = (face.ascent, face.descent, st.font_size);
     // The reach is in whole pixels, as they are drawn.

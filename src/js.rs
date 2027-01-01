@@ -363,12 +363,14 @@ impl Host {
 
     /// What scripts ask of the page's web fonts. 0: list them, once the page has been laid out;
     /// 1: read the descriptors in `text`; 2: load the face they describe, 3: add it to the page's,
-    /// 4: take it away; 5: which faces text (`more`) in the font `text` is set in; 6: load one of the list.
+    /// 4: take it away; 5: which faces text (`more`) in the font `text` is set in; 6: load one of the list;
+    /// 7: what the descriptor `text` is told as with the value `more`;
+    /// 8: describe one that is already the page's by `more` from now on.
     fn web_fonts(&mut self, what: u32, text: &str, more: &str) -> Option<String> {
         use crate::webfont::{FontRule, Source, Stage};
         let stage = |s: Stage| s as u8;
         let at = self.base.clone();
-        let rule = || -> Option<FontRule> {
+        let rule_of = |text: &str| -> Option<FontRule> {
             let mut r = crate::webfont::parse_rule(&crate::css::tokenize(text))?;
             for src in &mut r.sources {
                 if let Source::Url(u) = src {
@@ -379,14 +381,15 @@ impl Host {
             }
             Some(r)
         };
+        let rule = || rule_of(text);
         match what {
             0 => {
                 let html = self.dom.find_tag("html")?;
                 self.rect_of(html);
-                let list: Vec<String> = self.fonts().stages().iter().map(|(r, s)| format!("{}\t{}\t{}\t{}\t{}\t{}", r.family, r.weights(), if r.italic { "italic" } else { "normal" }, r.display.name(), r.range(), stage(*s))).collect();
+                let list: Vec<String> = self.fonts().stages().iter().map(|(r, s)| format!("{}{}", r.told(), stage(*s))).collect();
                 Some(list.join("\n"))
             }
-            1 => rule().map(|r| format!("{}\t{}\t{}\t{}\t{}\t0", r.family, r.weights(), if r.italic { "italic" } else { "normal" }, r.display.name(), r.range())),
+            1 => rule().map(|r| format!("{}0", r.told())),
             2 => {
                 let r = rule()?;
                 // SAFETY: the pointers are set by `Js::enter`, which holds the unique borrow for the whole call.
@@ -414,21 +417,33 @@ impl Host {
                 }
                 Some(String::new())
             }
+            8 => {
+                let (was, now) = (rule()?, rule_of(more)?);
+                let fonts = self.fonts();
+                let i = fonts.added.iter().position(|f| *f == was)?;
+                fonts.added[i] = now;
+                self.layouts.clear();
+                (self.dirty, self.outer) = (true, true);
+                Some(String::new())
+            }
+            7 => crate::webfont::descriptor(text, more),
             _ => {
                 let mut found = Vec::new();
                 if !crate::css::parse_declaration("font", &crate::css::tokenize(text), &mut found) {
                     return None;
                 }
-                let (mut families, mut weight, mut italic) = (Vec::new(), 400, false);
+                let (mut families, mut weight, mut italic, mut look) = (Vec::new(), 400, false, Rc::default());
                 for (_, v) in found {
                     match v {
                         crate::css::Val::Families(f) => families = f.to_vec(),
                         crate::css::Val::FontWeight(crate::css::FontWeight::Abs(w)) => weight = w,
-                        crate::css::Val::Bool(b) => italic = b,
+                        crate::css::Val::Look(part) => crate::look::Look::set(&mut look, &mut italic, &part),
+                        // One of the words that every property takes is no font.
+                        crate::css::Val::Inherit | crate::css::Val::Initial | crate::css::Val::Revert => return None,
                         _ => {}
                     }
                 }
-                let list = self.fonts().web_for(&families, weight, italic, more);
+                let list = self.fonts().web_for(&families, weight, italic, &look, more);
                 Some(list.iter().map(|i| i.to_string()).collect::<Vec<_>>().join(" "))
             }
         }
@@ -743,6 +758,8 @@ pub struct Js {
     ctx: Vm,
     /// The scripts of the platform, once they are read.
     prelude: Vec<Rc<brio::ast::Program>>,
+    /// What holds the functions that the platform's scripts have for this file.
+    internals: Option<u32>,
     /// Set when a worker is to end.
     stop: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
     /// When the script that is running was started.
@@ -2958,6 +2975,11 @@ fn natives() -> Vec<(&'static str, NativeFn)> {
         let (format, back) = (str_arg(a, 3, ctx)?, ctx.truthy(a.get(4)));
         Ok(pack(&data, &format, back).map_or(NULL, |b| buffer(b, ctx)))
     }));
+    // __swish(json) -> json: what the browser's own pages about places ask of it; any other page gets "{}"
+    v.push(("__swish", |ctx, _, a| {
+        let ask = str_arg(a, 0, ctx)?;
+        Ok(s(&host(|h| crate::places::pages::ask(&h.base, &ask)), ctx))
+    }));
     // __storeGet() -> the JSON text this origin saved with localStorage; __storeSet(json)
     v.push(("__storeGet", |ctx, _, _| Ok(s(&host(|h| stored(&h.base)), ctx))));
     v.push(("__storeSet", |ctx, _, a| {
@@ -2969,12 +2991,13 @@ fn natives() -> Vec<(&'static str, NativeFn)> {
     v.push(("__setUrl", |ctx, _, a| {
         let to = str_arg(a, 0, ctx)?;
         Ok(Value::from(host(|h| match h.base.join(to.trim()) {
-            Ok(u) => {
+            // Never to another site, nor (from a page that is of none, as `data:` is) to one of the browser's own pages.
+            Ok(u) if u.origin() == h.base.origin() || (u.scheme() == h.base.scheme() && (u.scheme() == "file" || u.path() == h.base.path())) => {
                 h.base = u.clone();
                 h.url_change = Some(u);
                 true
             }
-            Err(_) => false,
+            _ => false,
         })))
     }));
     // __historyGo(delta): ask the window to move through its own history
@@ -3032,7 +3055,7 @@ impl Js {
             });
             ctx.sampler = Some(s);
         }
-        Js { ctx, prelude: Vec::new(), stop: None, begun, loader, console, start: Instant::now(), kept: Default::default(), images: Default::default(), outer: false, linked: HashMap::default(), engines: HashMap::default(), nav: None, keeps: Vec::new(), parts: Vec::new(), scroll_to: None, url_change: None, history_go: None }
+        Js { ctx, prelude: Vec::new(), internals: None, stop: None, begun, loader, console, start: Instant::now(), kept: Default::default(), images: Default::default(), outer: false, linked: HashMap::default(), engines: HashMap::default(), nav: None, keeps: Vec::new(), parts: Vec::new(), scroll_to: None, url_change: None, history_go: None }
     }
 
     /// Print where scripts spent their time: the functions they were in, and how they got there.
@@ -3171,6 +3194,19 @@ impl Js {
             }
             self.jobs();
         }
+        // What the platform's scripts leave for this file to call is not for pages: with it they could
+        // pass off as the user's what they do themselves.
+        // The browser's own pages keep the one they ask about places with.
+        if !host(|h| h.base.scheme() == "about") || crate::apart::framed() {
+            if let Err(e) = self.ctx.eval("delete globalThis.__swish", "the platform") {
+                self.uncaught("the platform", e);
+            }
+        }
+        let take = "(() => { const own = { __proto__: null }; for (const k of Object.getOwnPropertyNames(globalThis)) if (k.startsWith('__') && k !== '__swish') { own[k] = globalThis[k]; delete globalThis[k]; } return own; })()";
+        match self.ctx.eval(take, "the platform") {
+            Ok(own) => self.internals = Some(self.ctx.keep(own)),
+            Err(e) => self.uncaught("the platform", e),
+        }
     }
 
     fn read_prelude(&mut self) {
@@ -3223,7 +3259,13 @@ impl Js {
         }
         self.call("__goLive", &[]);
         let (code, at) = (self.s(code), self.s(url));
-        self.call("__runService", &[code, at, Value::from(module)]);
+        // It comes with a file that only service workers read, before any code of theirs.
+        let global = self.ctx.realm.global;
+        if let Ok(run) = self.ctx.get_name(global, "__runService") {
+            if let Err(e) = self.ctx.call(run, UNDEFINED, &[code, at, Value::from(module)]) {
+                self.uncaught("the platform", e);
+            }
+        }
     }
 
     pub fn exec(&mut self, src: &str, name: &str) {
@@ -3295,12 +3337,13 @@ impl Js {
         self.ctx.str(text)
     }
 
+    /// One of the functions that the platform's scripts have for this file.
     fn function(&mut self, name: &str) -> Option<Value> {
-        let global = self.ctx.realm.global;
-        self.ctx.get_name(global, name).ok().filter(|f| f.is_callable())
+        let own = self.ctx.kept(self.internals?).to_obj()?;
+        self.ctx.get_name(own, name).ok().filter(|f| f.is_callable())
     }
 
-    /// Call a function on the global object by name.
+    /// Call one of the functions of the platform's scripts.
     pub fn call(&mut self, name: &str, args: &[Value]) -> Value {
         self.begun.set(Instant::now());
         let _timed = crate::devtools::Timed::new("Scripts", "");
@@ -3450,8 +3493,22 @@ impl Js {
 
     /// What an expression comes to as the console shows it, or what went wrong working it out.
     pub fn inspect(&mut self, code: &str) -> Result<String, String> {
+        self.look(code, false)
+    }
+
+    /// The same of a function that is given the developer tools' end in the page.
+    pub fn ask_tools(&mut self, code: &str) -> Result<String, String> {
+        self.look(code, true)
+    }
+
+    fn look(&mut self, code: &str, tools: bool) -> Result<String, String> {
         self.begun.set(Instant::now());
-        let out = match self.ctx.eval(code, "console") {
+        let mut out = self.ctx.eval(code, "console");
+        if tools {
+            let end = self.function("__dev").ok_or("no tools in this page")?;
+            out = out.and_then(|f| self.ctx.call(f, UNDEFINED, &[end]));
+        }
+        let out = match out {
             Ok(v) => {
                 let handle = self.ctx.keep(v);
                 let shown = self.function("__inspect").and_then(|f| self.ctx.call(f, UNDEFINED, &[v]).ok()).unwrap_or(v);

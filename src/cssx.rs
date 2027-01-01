@@ -89,6 +89,15 @@ pub fn is_math(name: &str) -> bool {
     matches!(name, "calc" | "min" | "max" | "clamp" | "-webkit-calc")
 }
 
+/// A number, written as one or worked out.
+pub fn plain_number(t: &Tok) -> Option<f32> {
+    match t {
+        Tok::Num(n, _) => Some(*n),
+        Tok::Function(name, args) if is_math(name) => math(name, args).filter(Calc::is_num).map(|c| c.num),
+        _ => None,
+    }
+}
+
 fn unit(t: &Tok) -> Option<Calc> {
     let mut c = Calc::default();
     match t {
@@ -610,9 +619,9 @@ fn supports_test(t: &Tok) -> Option<bool> {
         }
         Tok::Function(name, args) if name == "selector" => Some(crate::css::parse_selector_list(args).is_some()),
         // Conditional 5, 2: the kinds of font file that can be read here, and the at-rules that are understood.
-        Tok::Function(name, args) if name == "font-format" => Some(matches!(trim(args), [Tok::Ident(f)] if matches!(f.to_ascii_lowercase().as_str(), "woff" | "woff2" | "truetype" | "opentype"))),
-        Tok::Function(name, args) if name == "font-tech" => Some(matches!(trim(args), [Tok::Ident(f)] if f.eq_ignore_ascii_case("variations"))),
-        Tok::Function(name, args) if name == "at-rule" => Some(matches!(trim(args), [Tok::At(r)] if matches!(r.to_ascii_lowercase().as_str(), "import" | "media" | "supports" | "layer" | "property" | "container" | "font-face" | "keyframes" | "charset"))),
+        Tok::Function(name, args) if name == "font-format" => Some(matches!(trim(args), [Tok::Ident(f)] if crate::webfont::FORMATS.contains(&f.to_ascii_lowercase().as_str()))),
+        Tok::Function(name, args) if name == "font-tech" => Some(matches!(trim(args), [Tok::Ident(f)] if crate::webfont::TECHS.contains(&f.to_ascii_lowercase().as_str()))),
+        Tok::Function(name, args) if name == "at-rule" => Some(matches!(trim(args), [Tok::At(r)] if matches!(r.to_ascii_lowercase().as_str(), "import" | "media" | "supports" | "layer" | "property" | "container" | "font-face" | "font-palette-values" | "font-feature-values" | "keyframes" | "charset"))),
         Tok::Function(..) => Some(false),
         _ => None,
     }
@@ -1022,11 +1031,11 @@ mod tests {
         assert!(!s("selector(a >)"));
         assert!(s("not selector(a >)"));
         // What is not understood is not supported, and what cannot be read is false.
-        assert!(!s("font-tech(color-COLRv1)"));
-        assert!(s("not font-tech(color-COLRv1)"));
+        assert!(!s("font-tech(incremental)"));
+        assert!(s("not font-tech(incremental)"));
         // The fonts that can be read, and the at-rules that are known.
         assert!(s("font-format(woff2)") && s("font-format(opentype)") && !s("font-format(svg)") && !s("font-format(woff, woff2)"));
-        assert!(s("font-tech(variations)"));
+        assert!(s("font-tech(variations)") && s("font-tech(color-COLRv1)") && s("font-format(collection)") && s("at-rule(@font-palette-values)"));
         assert!(s("at-rule(@media)") && s("at-rule(@import) and at-rule(@layer)") && !s("at-rule(@nonsense)") && !s("at-rule(media)"));
         assert!(s("(display: grid !important)") && !s("(display: nonsense !important)"));
         assert!(s("(flex: calc(-1) calc(-1) 0)") && s("(width: calc(-1px))") && !s("(width: -1px)"));
