@@ -51,6 +51,16 @@ fn node_json(n: &Node) -> Value {
     match &n.url {
         Some(u) => {
             v["u"] = json!(u);
+            // The page shows a script as text, and never as a link that would run it there.
+            if n.is_script() {
+                v["s"] = json!(true);
+            }
+            if !n.tags.is_empty() {
+                v["g"] = json!(n.tags);
+            }
+            if !n.keyword.is_empty() {
+                v["k"] = json!(n.keyword);
+            }
             let host = store::host_of(u);
             v["c"] = json!(badge(host));
             if let Some(i) = crate::favicon::data_url(u) {
@@ -62,9 +72,33 @@ fn node_json(n: &Node) -> Value {
     v
 }
 
-fn tree_json(t: &Tree, undo: usize, said: &str) -> Value {
+fn tree_json(said: &str) -> Value {
     let found: Vec<&str> = super::port::installed().iter().map(|f| f.name).collect();
-    json!({ "roots": [node_json(&t.roots[0]), node_json(&t.roots[1])], "undo": undo, "said": said, "found": found })
+    super::with(|s| json!({ "roots": [node_json(&s.tree.roots[0]), node_json(&s.tree.roots[1])], "undo": s.undo.len(), "clip": s.clip.0.len(), "said": said, "found": found }))
+}
+
+/// No more than this many pages are opened at once.
+pub const AT_ONCE: usize = 40;
+
+thread_local! {
+    /// What the bookmarks page of this thread would have opened in tabs of their own.
+    static OPENED: std::cell::RefCell<Vec<Url>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// Take what the page of this thread would have opened in new tabs.
+pub fn opened() -> Vec<Url> {
+    OPENED.with(|o| std::mem::take(&mut *o.borrow_mut()))
+}
+
+/// The pages to open for bookmarks and folders chosen together: what is in a folder, but not in
+/// the folders in it, and no scripts.
+pub fn pages_of(t: &Tree, ids: &[u64]) -> Vec<String> {
+    let mut out = Vec::new();
+    for n in ids.iter().filter_map(|&id| t.find(id)) {
+        let inside = n.kids.iter().filter(|k| !k.is_folder());
+        out.extend(inside.chain(Some(n)).filter(|k| !k.is_script()).filter_map(|k| k.url.clone()));
+    }
+    out
 }
 
 /// A place as a row or a tile shows it.
@@ -194,7 +228,7 @@ pub fn ask(page: &Url, text: &str) -> String {
         }
         ('b', "tree") => {
             super::refresh();
-            super::with(|s| tree_json(&s.tree, s.undo.len(), ""))
+            tree_json("")
         }
         ('b', "add" | "edit" | "move" | "sort") => {
             let (title, url) = (text_of("title"), text_of("url"));
@@ -204,13 +238,21 @@ pub fn ask(page: &Url, text: &str) -> String {
             let id = v["id"].as_u64().unwrap_or(0);
             let parent = v["parent"].as_u64().unwrap_or(super::OTHER);
             let which = ids(&v["ids"]);
+            let (tags, keyword) = (v["tags"].as_str(), v["keyword"].as_str());
+            let twice = url.as_deref().filter(|_| what == "add").and_then(|u| super::with(|s| s.tree.by_url(u).and_then(|n| s.tree.parent_of(n.id)).and_then(|p| s.tree.find(p.0)).map(|f| f.title.clone())));
             let done = if bad {
                 None
             } else {
                 super::change(|t, now| match what {
-                    "add" => t.add(parent, None, &title, url.as_deref(), now).is_some(),
-                    "edit" => t.edit(id, Some(&title), url.as_deref()),
-                    "sort" => t.sort(id),
+                    "add" | "edit" => {
+                        let id = if what == "add" { t.add(parent, None, &title, url.as_deref(), now) } else { t.edit(id, Some(&title), url.as_deref()).then_some(id) };
+                        if let (Some(id), Some(tags), Some(keyword)) = (id, tags, keyword) {
+                            t.tag(id, tags);
+                            t.set_keyword(id, keyword);
+                        }
+                        id.is_some()
+                    }
+                    "sort" => t.sort(id, v["by"].as_str().unwrap_or("name")),
                     _ => {
                         // Each after the one before it, from the place asked for.
                         let mut at = v["at"].as_u64().map_or(usize::MAX, |a| a as usize);
@@ -229,24 +271,60 @@ pub fn ask(page: &Url, text: &str) -> String {
                 })
             };
             let said = match done {
-                _ if bad => "That is not an address that can be a bookmark",
-                Some(true) => "",
-                Some(false) => "That could not be done",
-                None => "The bookmarks could not be changed",
+                _ if bad => "That is not an address that can be a bookmark".to_string(),
+                Some(true) if url.as_deref().is_some_and(store::is_script) && keyword.is_some_and(|k| !k.trim().is_empty()) => "A script is run by choosing it, so it has no keyword".to_string(),
+                Some(true) => twice.map(|f| format!("That address is in \u{201c}{f}\u{201d} already: there are two of it now")).unwrap_or_default(),
+                Some(false) => "That could not be done".to_string(),
+                None => "The bookmarks could not be changed".to_string(),
             };
-            super::with(|s| tree_json(&s.tree, s.undo.len(), said))
+            tree_json(&said)
         }
         ('b', "remove") => {
             let which = ids(&v["ids"]);
             let n = super::with(|s| s.remove(&which));
             super::touch();
-            super::with(|s| tree_json(&s.tree, s.undo.len(), &if n == 0 { String::new() } else { format!("{n} taken out: Undo puts back") }))
+            tree_json(&if n == 0 { String::new() } else { format!("{n} taken out: Undo puts back") })
         }
         ('b', "undo") => {
             super::with(|s| s.put_back());
             super::touch();
-            super::with(|s| tree_json(&s.tree, s.undo.len(), ""))
+            tree_json("")
         }
+        ('b', "copy" | "cut") => {
+            let text = super::copy(&ids(&v["ids"]), what == "cut");
+            crate::interact::copy(&mut String::new(), &text);
+            tree_json("")
+        }
+        ('b', "paste") => {
+            super::paste(v["parent"].as_u64().unwrap_or(super::OTHER), v["at"].as_u64().map(|a| a as usize));
+            tree_json("")
+        }
+        ('b', "open") => {
+            let urls = super::with(|s| pages_of(&s.tree, &ids(&v["ids"])));
+            let said = match urls.len() {
+                0 => "There is no page to open there".to_string(),
+                n if n > AT_ONCE => format!("The first {AT_ONCE} of {n} were opened"),
+                _ => String::new(),
+            };
+            OPENED.with(|o| o.borrow_mut().extend(urls.iter().take(AT_ONCE).filter_map(|u| Url::parse(u).ok())));
+            tree_json(&said)
+        }
+        ('b', "choose") => {
+            super::choose();
+            let mut out = tree_json("");
+            out["waiting"] = json!(true);
+            out
+        }
+        ('b', "chosen") => match super::chosen() {
+            None => json!({ "waiting": true }),
+            Some(Some(Some(path))) => tree_json(&bring_in(&path, "a file")),
+            Some(Some(None)) => tree_json(""),
+            Some(None) => {
+                let mut out = tree_json("There is no file chooser here: type the path of the file");
+                out["none"] = json!(true);
+                out
+            }
+        },
         ('b', "import") => {
             let from = text_of("from");
             let found = if from == "file" {
@@ -260,18 +338,18 @@ pub fn ask(page: &Url, text: &str) -> String {
                 Some((name, path)) => bring_in(&path, &name),
                 None => "Say which file: its whole path".to_string(),
             };
-            super::with(|s| tree_json(&s.tree, s.undo.len(), &said))
+            tree_json(&said)
         }
         ('b', "export") => {
             let said = match export() {
                 Ok(path) => format!("Written to {}", path.display()),
                 Err(e) => e,
             };
-            super::with(|s| tree_json(&s.tree, s.undo.len(), &said))
+            tree_json(&said)
         }
         ('n', "newtab") => match super::peek(|s| {
             let top: Vec<Value> = s.top(8, now).iter().map(|(u, t)| place_json(u, t)).collect();
-            let bar: Vec<Value> = s.tree.roots[0].kids.iter().filter(|k| !k.is_folder()).take(12).map(|k| place_json(k.url.as_deref().unwrap_or(""), k.label())).collect();
+            let bar: Vec<Value> = s.tree.roots[0].kids.iter().filter(|k| !k.is_folder() && !k.is_script()).take(12).map(|k| place_json(k.url.as_deref().unwrap_or(""), k.label())).collect();
             json!({ "ready": true, "top": top, "bar": bar })
         }) {
             Some(v) => v,
@@ -297,11 +375,13 @@ pub fn ask(page: &Url, text: &str) -> String {
 pub fn bring_in(path: &std::path::Path, from: &str) -> String {
     match super::port::read_file(path) {
         Ok(mut read) => {
+            let scripts = read.scripts();
             for (url, icon) in std::mem::take(&mut read.icons) {
                 crate::favicon::adopt(&url, &icon);
             }
             match super::change(|t, now| super::port::bring_in(t, read, from, now)) {
                 Some(0) => format!("There are no bookmarks in {}", path.display()),
+                Some(n) if scripts > 0 => format!("{n} bookmarks came in from {from}, {scripts} of them scripts: one runs only when you choose it, in the page on show"),
                 Some(n) => format!("{n} bookmarks came in from {from}"),
                 None => "The bookmarks could not be changed".to_string(),
             }
@@ -337,7 +417,9 @@ h2 button,.x,.acts button{border:none;background:none;color:#7c7d84;padding:3px 
 .tools{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:14px}.cols{display:flex;gap:18px;align-items:flex-start}\
 #tree{flex:none;width:230px}#list{flex:1;min-width:0}.f{display:flex;align-items:center;gap:8px;padding:6px 8px;border-radius:8px;cursor:pointer;white-space:nowrap;overflow:hidden}\
 .f:hover{background:#ebe9e3}.f.on{background:#1b1d26;color:#fff}.f i{font-style:normal;color:#7c7d84;font-size:12px;margin-left:auto}.f.on i{color:#acb1c0}\
-.acts{flex:none;display:flex}#said{color:#7c7d84;min-height:18px;margin:0 0 10px}\
+.acts{flex:none;display:flex}.js{background:#1b1d26}.tag,.key,.script{flex:none;font-size:11px;padding:1px 7px;border-radius:9px;background:#e4e8ec;color:#3d5a80;cursor:pointer}.key{border-radius:4px;background:#fff;border:1px solid #dddad2;cursor:default}\
+.script{background:#1b1d26;color:#fff;cursor:default}.p small.site{cursor:pointer}.p small.site:hover{text-decoration:underline}.hand{box-shadow:inset 0 0 0 1px #ff6b35}.into{background:#ffdfcf!important;color:#1b1d26!important}\
+#mark,#ghost{position:fixed;pointer-events:none}#mark{height:2px;background:#ff6b35}#ghost{background:#1b1d26;color:#fff;font-size:12px;padding:4px 9px;border-radius:7px;max-width:240px;overflow:hidden;white-space:nowrap}#list{min-height:120px}#said{color:#7c7d84;min-height:18px;margin:0 0 10px}\
 @media (max-width:640px){.cols{display:block}#tree{width:auto;margin-bottom:14px}.p small{display:none}.p a,.p .name{flex:1}}</style>";
 
 /// What both pages' scripts begin with: asking the browser, and writing text into markup.
@@ -374,7 +456,7 @@ function load(reset){if(reset){shown=0;lastDay='';list.innerHTML='';sel()}\
 var r=B({ask:'history',q:q.value,skip:shown,n:150}),h='';\
 for(var i=0;i<r.rows.length;i++){var v=r.rows[i];\
 if(v.day!=lastDay){lastDay=v.day;h+='<h2><span>'+esc(v.day)+'</span>'+(q.value?'':'<button data-do=day data-from='+v.from+' data-to='+v.to+'>Delete this day</button>')+'</h2>'}\
-h+='<div class=p data-u=\"'+esc(v.u)+'\" data-at='+v.at+'><input type=checkbox class=pick><time>'+v.time+'</time>'+icon(v)+'<a href=\"'+esc(v.u)+'\">'+esc(v.t||v.u)+'</a><small>'+esc(v.host)+'</small><button class=x data-do=del title=\"Remove from history\">&times;</button></div>'}\
+h+='<div class=p data-u=\"'+esc(v.u)+'\" data-at='+v.at+'><input type=checkbox class=pick><time>'+v.time+'</time>'+icon(v)+'<a href=\"'+esc(v.u)+'\">'+esc(v.t||v.u)+'</a><small class=site data-do=site title=\"More from this site\">'+esc(v.host)+'</small><button class=x data-do=del title=\"Remove from history\">&times;</button></div>'}\
 list.insertAdjacentHTML('beforeend',h);shown+=r.rows.length;more=r.more;show($('more'),more);\
 var none=$('none');show(none,shown==0);\
 none.textContent=q.value?'Nothing in the history matches.':r.private?'A private window adds nothing here.':'Nowhere yet. Pages you go to are listed here, for ninety days.'}\
@@ -384,6 +466,7 @@ window.addEventListener('scroll',near);\
 list.addEventListener('change',sel);\
 document.addEventListener('click',function(e){var t=doing(e);if(!t){if(e.target.className=='pick')reach(e.target,e.shiftKey);setTimeout(sel,0);return}var what=t.getAttribute('data-do'),row=rowOf(t);\
 if(what=='more')load(false);\
+else if(what=='site'){q.value=t.textContent;load(true)}\
 else if(what=='del'&&row){B({ask:'forget',which:[[row.getAttribute('data-u'),+row.getAttribute('data-at')]]});load(true)}\
 else if(what=='delsel'){var p=picks(),w=[];for(var i=0;i<p.length;i++)w.push([p[i].getAttribute('data-u'),+p[i].getAttribute('data-at')]);B({ask:'forget',which:w});load(true)}\
 else if(what=='nosel'){var p=picks();for(var i=0;i<p.length;i++)p[i].firstChild.checked=false;sel()}\
@@ -399,59 +482,20 @@ load(true);if(location.hash=='#clear')show($('clear'),true);";
 /// The `about:bookmarks` page: the folders at one side, what the chosen one holds at the other.
 pub fn bookmarks() -> String {
     const BODY: &str = "<div class=top><h1>Bookmarks</h1><input id=q type=search placeholder='Search bookmarks' autofocus></div>\
-<div class=tools><button data-do=newmark>Add bookmark</button><button data-do=newfolder>New folder</button><button data-do=sort>Sort by name</button>\
-<button data-do=undo id=undo class=off>Undo delete</button><button data-do=port>Import and export&hellip;</button></div>\
+<div class=tools><button data-do=newmark>Add bookmark</button><button data-do=newfolder>New folder</button><button data-do=sort>Sort by name</button><button data-do=sort data-by=date>Sort by date</button><button data-do=openall>Open all in tabs</button>\
+<button data-do=paste id=paste class=off>Paste</button><button data-do=undo id=undo class=off>Undo delete</button><button data-do=port>Import and export&hellip;</button></div>\
 <div id=port class='panel off'><b>Import and export</b><div id=found></div>\
-<div class=row><input type=text id=path placeholder='The path of a file of bookmarks: an exported .html, a Bookmarks file, a .jsonlz4 backup'><button data-do=importfile>Import the file</button></div>\
+<div class=row><button data-do=choose>Choose a file to import&hellip;</button></div>\
+<div class=row><input type=text id=path placeholder='Or the path of one: an exported .html, a Bookmarks file, a .jsonlz4 backup, a Bookmarks.plist'><button data-do=importfile>Import the file</button></div>\
 <div class=row><button data-do=export>Export to an HTML file in Downloads</button><button data-do=port>Close</button></div></div>\
-<div id=form class='panel off'><b id=formt></b><div class=row><input type=text id=ft placeholder=Name></div><div class=row id=fur><input type=text id=fu placeholder=Address></div>\
+<div id=form class='panel off'><b id=formt></b><div class=row><input type=text id=ft placeholder=Name></div><div class=row id=fur><input type=text id=fu placeholder='Address (with %s where words after the keyword go)'></div>\
+<div class=row id=fgr><input type=text id=fg placeholder='Tags, with commas between them'><input type=text id=fk placeholder='Keyword for the address field'></div>\
 <div class=row><button class=go data-do=save>Save</button><button data-do=nosave>Cancel</button></div></div>\
 <p id=said></p>\
-<div id=sel class='sel off'><span id=seln></span><button data-do=move id=moveb>Move to&hellip;</button><button data-do=delsel>Delete</button><button data-do=nosel>Cancel</button></div>\
-<div class=cols><div id=tree></div><div id=list></div></div>";
-    const SCRIPT: &str = "var q=$('q'),T=null,cur=1,moving=false,form=null;\
-function find(n,id){if(n.id==id)return n;if(n.kids)for(var i=0;i<n.kids.length;i++){var f=find(n.kids[i],id);if(f)return f}return null}\
-function node(id){return find(T.roots[0],id)||find(T.roots[1],id)}\
-function take(r){T=r;if(!node(cur)||!node(cur).kids)cur=1;$('said').textContent=r.said||'';render()}\
-function picks(){var a=[],c=$('list').querySelectorAll('.pick');for(var i=0;i<c.length;i++)if(c[i].checked)a.push(+c[i].parentNode.getAttribute('data-id'));return a}\
-function sel(){var n=picks().length;show($('sel'),n>0);$('seln').textContent=moving?'Choose the folder to move '+n+' to, at the left':n+' selected';$('moveb').className=moving?'on':''}\
-function count(n){var c=0;for(var i=0;i<n.kids.length;i++)c+=n.kids[i].kids?0:1;return c}\
-function folders(n,d){var h='<div class=\"f'+(n.id==cur&&!q.value?' on':'')+'\" data-do=open data-id='+n.id+' style=\"padding-left:'+(8+d*16)+'px\"><span class=fo></span>'+esc(n.t)+'<i>'+count(n)+'</i></div>';\
-for(var i=0;i<n.kids.length;i++)if(n.kids[i].kids)h+=folders(n.kids[i],d+1);return h}\
-function row(n,flat){var acts='<span class=acts>'+(flat?'':'<button data-do=up title=\"Move up\">&uarr;</button><button data-do=down title=\"Move down\">&darr;</button>')+'<button data-do=edit>Edit</button><button data-do=del>Delete</button></span>';\
-if(n.kids)return '<div class=p data-id='+n.id+'><input type=checkbox class=pick><span class=fo></span><span class=name data-do=open data-id='+n.id+'>'+esc(n.t)+'</span><small>'+n.kids.length+' inside</small><time class=date>'+n.d+'</time>'+acts+'</div>';\
-return '<div class=p data-id='+n.id+'><input type=checkbox class=pick>'+icon(n)+'<a href=\"'+esc(n.u)+'\">'+esc(n.t||n.u)+'</a><small>'+esc(n.u)+'</small><time class=date>'+n.d+'</time>'+acts+'</div>'}\
-function search(n,words,out){if(n.kids){for(var i=0;i<n.kids.length;i++)search(n.kids[i],words,out);return}var hay=(n.t+' '+n.u).toLowerCase();\
-for(var i=0;i<words.length;i++)if(hay.indexOf(words[i])<0)return;if(out.length<300)out.push(n)}\
-function render(){$('tree').innerHTML=folders(T.roots[0],0)+folders(T.roots[1],0);var h='',words=q.value.toLowerCase().split(/\\s+/).filter(function(w){return w});\
-if(words.length){var out=[];search(T.roots[0],words,out);search(T.roots[1],words,out);for(var i=0;i<out.length;i++)h+=row(out[i],true);if(!out.length)h='<p class=none>No bookmark matches.</p>'}\
-else{var k=node(cur).kids;for(var i=0;i<k.length;i++)h+=row(k[i],false);if(!k.length)h='<p class=none>This folder is empty. Ctrl+D bookmarks the page you are on.</p>'}\
-$('list').innerHTML=h;show($('undo'),T.undo>0);\
-var f='';for(var i=0;i<T.found.length;i++)f+='<button data-do=import data-from=\"'+esc(T.found[i])+'\">Import from '+esc(T.found[i])+'</button> ';$('found').innerHTML=f;sel()}\
-function ask(o){moving=false;take(B(o))}\
-function edit(what,n){form=what;show($('form'),true);show($('fur'),what=='newmark'||(n&&!n.kids));$('formt').textContent=what=='newmark'?'Add a bookmark':what=='newfolder'?'New folder':'Edit';\
-$('ft').value=n?n.t:'';$('fu').value=n&&n.u?n.u:'';$('ft').focus()}\
-q.addEventListener('input',render);$('list').addEventListener('change',sel);\
-document.addEventListener('click',function(e){var t=doing(e);if(!t){setTimeout(sel,0);return}var what=t.getAttribute('data-do'),r=rowOf(t),id=r?+r.getAttribute('data-id'):0;\
-if(what=='open'){var to=+t.getAttribute('data-id');if(moving){ask({ask:'move',ids:picks(),parent:to})}else{cur=to;q.value='';render()}}\
-else if(what=='newmark'||what=='newfolder')edit(what,null);\
-else if(what=='edit')edit(id,node(id));\
-else if(what=='nosave'){form=null;show($('form'),false)}\
-else if(what=='save'){var o=form=='newmark'?{ask:'add',parent:cur,title:$('ft').value,url:$('fu').value}:form=='newfolder'?{ask:'add',parent:cur,title:$('ft').value}:{ask:'edit',id:form,title:$('ft').value,url:$('fu').value};\
-if(form=='newmark'&&!$('fu').value){$('said').textContent='Say what address the bookmark is for';return}form=null;show($('form'),false);ask(o)}\
-else if(what=='del')ask({ask:'remove',ids:[id]});\
-else if(what=='delsel')ask({ask:'remove',ids:picks()});\
-else if(what=='nosel'){moving=false;var c=$('list').querySelectorAll('.pick');for(var i=0;i<c.length;i++)c[i].checked=false;sel()}\
-else if(what=='move'){moving=!moving;sel()}\
-else if(what=='up'||what=='down'){var k=node(cur).kids,at=0;for(var i=0;i<k.length;i++)if(k[i].id==id)at=i;ask({ask:'move',ids:[id],parent:cur,at:what=='up'?Math.max(0,at-1):at+2})}\
-else if(what=='sort')ask({ask:'sort',id:cur});\
-else if(what=='undo')ask({ask:'undo'});\
-else if(what=='port'){var p=$('port');show(p,/off/.test(p.className))}\
-else if(what=='import')ask({ask:'import',from:t.getAttribute('data-from')});\
-else if(what=='importfile')ask({ask:'import',from:'file',path:$('path').value});\
-else if(what=='export')ask({ask:'export'})});\
-take(B({ask:'tree'}));if(location.hash=='#port')show($('port'),true);";
-    format!("<!DOCTYPE html><title>Bookmarks</title>{LOOK}{BODY}<script>{COMMON}{SCRIPT}</script>")
+<div id=sel class='sel off'><span id=seln></span><button data-do=opensel>Open in tabs</button><button data-do=cutsel>Cut</button><button data-do=copysel>Copy</button><button data-do=move id=moveb>Move to&hellip;</button><button data-do=delsel>Delete</button><button data-do=nosel>Cancel</button></div>\
+<div class=cols><div id=tree></div><div id=list></div></div><div id=mark class=off></div><div id=ghost class=off></div>";
+    const SCRIPT: &str = include_str!("marks.js");
+    format!("<!DOCTYPE html><title>Bookmarks</title>{LOOK}{BODY}<script>{COMMON}\n{SCRIPT}</script>")
 }
 
 /// What a new tab adds to its page: the places gone to most, each to be taken off, and the
@@ -482,13 +526,16 @@ mod tests {
         page: Page,
         net: Net,
         fonts: Fonts,
+        at: (f32, f32),
     }
+
+    use crate::interact::{CTRL, SHIFT};
 
     impl Shown {
         fn of(address: &str, html: &str) -> Shown {
             let (mut net, mut fonts) = (Net::default(), Fonts::new());
             let page = Page::build(&Url::parse(address).unwrap(), html, &mut net, &mut fonts, 1000.0, 700.0, true);
-            Shown { page, net, fonts }
+            Shown { page, net, fonts, at: (0.0, 0.0) }
         }
 
         fn ask(&mut self, code: &str) -> String {
@@ -503,6 +550,42 @@ mod tests {
             let (x, y): (f32, f32) = (x.parse().unwrap(), y.parse().unwrap());
             self.page.pointer_down(&mut self.net, &mut self.fonts, x, y, 1);
             self.page.pointer_up(&mut self.net, &mut self.fonts, x, y, 1);
+        }
+
+        /// Move the button that is down, or the pointer, as far as the middle of another element, or as far down it as `part` says.
+        fn drag(&mut self, from: &str, to: &str, part: f32) {
+            self.page.layout(&mut self.net, &mut self.fonts, 1000.0, 700.0);
+            let mut place = |sel: &str, part: f32| {
+                let at = self.ask(&format!("(function(){{var r=document.querySelector({sel:?}).getBoundingClientRect();return (r.left+60)+','+(r.top+r.height*{part})}})()"));
+                let (x, y) = at.split_once(',').unwrap_or_else(|| panic!("nothing is shown for {sel}: {at}"));
+                (x.parse::<f32>().unwrap(), y.parse::<f32>().unwrap())
+            };
+            let (a, b) = (place(from, 0.5), place(to, part));
+            self.page.pointer_down(&mut self.net, &mut self.fonts, a.0, a.1, 1);
+            for (x, y) in [((a.0 + b.0) / 2.0, (a.1 + b.1) / 2.0), b] {
+                self.page.pointer_move(&mut self.net, &mut self.fonts, x, y);
+            }
+            self.at = b;
+        }
+
+        fn let_go(&mut self) {
+            let (x, y) = self.at;
+            self.page.pointer_up(&mut self.net, &mut self.fonts, x, y, 1);
+        }
+
+        fn run(&mut self, code: &str) {
+            self.page.js_eval(code, &mut self.net, &mut self.fonts);
+        }
+
+        /// The keys held from here on.
+        fn hold(&mut self, mods: u32) {
+            self.page.key(&mut self.net, &mut self.fonts, "Shift", "", mods, mods != 0);
+        }
+
+        /// Press a key with others held.
+        fn key(&mut self, name: &str, mods: u32) {
+            self.page.key(&mut self.net, &mut self.fonts, name, "", mods, true);
+            self.page.key(&mut self.net, &mut self.fonts, name, "", mods, false);
         }
 
         fn type_in(&mut self, id: &str, text: &str) {
@@ -558,6 +641,21 @@ mod tests {
         p.click("[data-do=delsel]");
         assert_eq!(p.text(".p a"), "Newest & best");
         assert_eq!(crate::places::with(|s| s.history.visits.len()), 1);
+        // With Shift a whole stretch is chosen, from the row pressed last, and let go of again.
+        visits(&[("https://r.example/1", "", 9), ("https://r.example/2", "", 8), ("https://r.example/3", "", 7), ("https://r.example/4", "", 6)]);
+        p.run("load(true)");
+        p.click(".p:nth-of-type(1) .pick");
+        p.hold(SHIFT);
+        p.click(".p:nth-of-type(3) .pick");
+        p.hold(0);
+        assert_eq!((p.text("#seln"), p.count(".pick:checked")), ("3 selected".to_string(), 3));
+        p.click("[data-do=delsel]");
+        assert_eq!(p.text(".p a"), "https://r.example/1|Newest & best");
+        // The name of a site looks for more from it.
+        p.click(".p:nth-of-type(1) small");
+        assert_eq!((p.ask("$('q').value"), p.text(".p a")), ("r.example".to_string(), "https://r.example/1".to_string()));
+        p.click(".p .x");
+        p.type_in("q", "");
         // Clearing: the kinds chosen, since the time chosen.
         visits(&[("https://week.example/", "A week ago", 6 * DAY)]);
         p.click("[data-do=clear]");
@@ -656,6 +754,176 @@ mod tests {
         p.click("#undo");
         assert_eq!(p.text(".p a, .p .name"), "Work|Zebras|Reading");
         assert_eq!((crate::places::with(|s| s.tree.count()), p.ask("document.getElementById('undo').className")), (5, " off".to_string()));
+    }
+
+    #[test]
+    fn the_bookmarks_page_drags_and_picks_and_takes_the_keys() {
+        use super::super::{BAR, OTHER};
+        crate::places::reset();
+        let folder = crate::places::change(|t, now| {
+            for name in ["One", "Two", "Three", "Four"] {
+                t.add(BAR, None, name, Some(&format!("https://{name}.example/")), now);
+            }
+            t.add(BAR, None, "Folder", None, now).unwrap()
+        })
+        .unwrap();
+        let inside = |id: u64| crate::places::with(|s| s.tree.find(id).unwrap().kids.iter().map(|k| k.title.clone()).collect::<Vec<_>>().join("|"));
+        let mut p = Shown::of("about:bookmarks", &bookmarks());
+        // Between two rows, where a line shows.
+        p.drag(".p:nth-of-type(3)", ".p:nth-of-type(1)", 0.1);
+        assert_eq!((p.ask("$('mark').className"), p.ask("$('ghost').className+$('ghost').textContent")), (String::new(), "Three".to_string()));
+        p.let_go();
+        assert_eq!((inside(BAR).as_str(), p.ask("$('mark').className")), ("Three|One|Two|Four|Folder", " off".to_string()));
+        // Several at once, in the order they stand in, into a folder in the list.
+        p.click(".p:nth-of-type(1) .pick");
+        p.click(".p:nth-of-type(3) .pick");
+        p.drag(".p:nth-of-type(3)", ".p:nth-of-type(5)", 0.5);
+        assert_eq!((p.count(".p.into"), p.text("#ghost")), (1, "2 together".to_string()));
+        p.let_go();
+        assert_eq!((inside(BAR).as_str(), inside(folder).as_str()), ("One|Four|Folder", "Three|Two"));
+        assert_eq!(p.text(".f.on"), "Bookmarks bar2", "the folder did not open as if it were pressed");
+        // Into a folder of the tree, and a folder from the tree into another; never into itself.
+        p.drag(".p:nth-of-type(1)", ".f:nth-of-type(3)", 0.5);
+        p.let_go();
+        assert_eq!((inside(BAR).as_str(), inside(OTHER).as_str()), ("Four|Folder", "One"));
+        p.drag(".f:nth-of-type(2)", ".f:nth-of-type(2)", 0.9);
+        p.let_go();
+        p.drag(".f:nth-of-type(2)", ".f:nth-of-type(3)", 0.5);
+        p.let_go();
+        assert_eq!((inside(BAR).as_str(), inside(OTHER).as_str()), ("Four", "One|Folder"));
+        // Escape lets go of it.
+        p.click(".f:nth-of-type(2)");
+        p.drag(".p:nth-of-type(1)", ".f:nth-of-type(1)", 0.5);
+        p.key("Escape", 0);
+        p.let_go();
+        assert_eq!(inside(OTHER), "One|Folder");
+
+        // The keys: down the rows, a stretch with Shift, Enter into a folder and Backspace out of it.
+        p.run("document.activeElement.blur()");
+        p.key("ArrowDown", 0);
+        p.key("ArrowUp", 0);
+        assert_eq!(p.text(".p.hand a, .p.hand .name"), "One");
+        p.key("ArrowDown", SHIFT);
+        assert_eq!(p.count(".pick:checked"), 2);
+        p.key("Escape", 0);
+        assert_eq!(p.count(".pick:checked"), 0);
+        p.key("Enter", 0);
+        assert_eq!(p.text(".p a"), "Three|Two");
+        // Cut and pasted elsewhere; copied too; taken out all together and put back all together.
+        p.key("a", CTRL);
+        p.key("x", CTRL);
+        assert_eq!((inside(folder).as_str(), p.count("#paste.off")), ("", 0));
+        p.key("Backspace", 0);
+        p.key("v", CTRL);
+        assert_eq!(inside(OTHER), "One|Folder|Three|Two", "after the folder that was come out of, which is in hand");
+        p.key("a", CTRL);
+        p.key("Delete", 0);
+        assert_eq!((inside(OTHER).as_str(), p.text("#said")), ("", "4 taken out: Undo puts back".to_string()));
+        p.key("z", CTRL);
+        assert_eq!(inside(OTHER), "One|Folder|Three|Two");
+        // F2 changes the one in hand, and Enter keeps it.
+        p.key("Home", 0);
+        p.key("F2", 0);
+        p.type_in("ft", "First");
+        p.type_in("fg", "a <b>, two");
+        p.type_in("fk", "F1");
+        p.key("Enter", 0);
+        assert_eq!((p.text(".p:nth-of-type(1) a"), p.text(".tag"), p.text(".key")), ("First".to_string(), "a <b>|two".to_string(), "f1".to_string()));
+        // A tag looks for what has it, wherever it is; from there the folder is gone to.
+        p.click(".f:nth-of-type(1)");
+        p.type_in("q", "two first");
+        assert_eq!(p.text(".p a"), "First");
+        p.click(".p .tag:nth-of-type(3)");
+        assert_eq!((p.ask("$('q').value"), p.text(".p a")), ("two".to_string(), "First|Two".to_string()));
+        p.click("[data-do=where]");
+        assert_eq!((p.text(".f.on"), p.text(".p.hand a")), ("Other bookmarks3".to_string(), "First".to_string()));
+        // An address that is there already is said to be, and all of a folder is opened in tabs.
+        p.click("[data-do=newmark]");
+        p.type_in("fu", "https://two.example/");
+        p.click("[data-do=save]");
+        assert!(p.text("#said").contains("in \u{201c}Other bookmarks\u{201d} already"), "{}", p.text("#said"));
+        opened();
+        p.click("[data-do=openall]");
+        assert_eq!(opened().len(), 4);
+    }
+
+    #[test]
+    fn scripts_are_shown_as_scripts_and_nothing_here_runs_them() {
+        use super::super::{BAR, OTHER};
+        crate::places::reset();
+        let code = "javascript:window.ran=1;document.title='Ran'";
+        crate::places::change(|t, now| {
+            t.add(BAR, None, "Gad<b>get</b>", Some(code), now);
+            t.add(BAR, None, "Page", Some("https://page.example/"), now);
+            t.add(OTHER, None, "", Some(code), now);
+        });
+        let mut p = Shown::of("about:bookmarks", &bookmarks());
+        assert_eq!((p.text(".p .name"), p.text(".script"), p.text(".p a")), ("Gad<b>get</b>".to_string(), "script".to_string(), "Page".to_string()));
+        // No link, button, key or "open" of the page leads to it, nor a link made from its address.
+        p.click(".p .name");
+        p.click(".p .js");
+        p.key("Enter", 0);
+        p.key("Enter", CTRL);
+        p.click(".p:nth-of-type(1) .pick");
+        p.click("[data-do=opensel]");
+        p.click("[data-do=openall]");
+        assert_eq!(p.ask("[].filter.call(document.querySelectorAll('*'),function(e){return /javascript:/i.test(e.getAttribute('href')||e.getAttribute('src')||'')}).length"), "0");
+        assert_eq!(opened().iter().map(Url::as_str).collect::<Vec<_>>(), ["https://page.example/"]);
+        assert_eq!((p.ask("typeof window.ran"), p.ask("document.title")), ("undefined".to_string(), "Bookmarks".to_string()));
+        // The new tab shows the bar's pages and not its scripts.
+        let bar = ask(&Url::parse("about:blank").unwrap(), "{\"ask\":\"newtab\"}");
+        assert!(bar.contains("page.example") && !bar.contains("javascript"), "{bar}");
+        // A keyword is refused for it, and words are found in its name.
+        p.type_in("q", "gad");
+        p.click("[data-do=edit]");
+        p.type_in("fk", "g");
+        p.click("[data-do=save]");
+        assert!(p.text("#said").contains("no keyword"), "{}", p.text("#said"));
+        // Asked to outright, a page that is not one of the web does not run it; one of the web does, if it is the one meant.
+        let at = |u: &str| Url::parse(u).unwrap();
+        let code = store::script(code).unwrap();
+        for own in ["about:bookmarks", "about:history", "about:blank", "data:text/html,x", "chrome-extension://abcdefghijklmnopabcdefghijklmnop/page.html"] {
+            let mut p = Shown::of(own, "<!DOCTYPE html><title>T</title><p>x<script>var here = 1</script>");
+            assert!(!p.page.run_mark(&mut p.net, &mut p.fonts, &at(own), &code), "{own}");
+            assert_eq!(p.ask("typeof window.ran"), "undefined", "{own}");
+        }
+        let mut p = Shown::of("https://page.example/a", "<!DOCTYPE html><meta http-equiv=Content-Security-Policy content=\"script-src 'none'\"><title>T</title><p>x");
+        assert!(!p.page.run_mark(&mut p.net, &mut p.fonts, &at("https://other.example/a"), &code), "the page on show was another");
+        assert!(!p.page.run_mark(&mut p.net, &mut p.fonts, &at("http://page.example/a"), &code));
+        assert!(p.ask("typeof window.ran") != "number");
+        assert!(p.page.run_mark(&mut p.net, &mut p.fonts, &at("https://page.example/b"), &code));
+        assert_eq!((p.ask("window.ran"), p.ask("document.title"), p.ask("typeof __swish")), ("1".to_string(), "Ran".to_string(), "undefined".to_string()));
+        // An error in one is the page's to bear.
+        assert!(p.page.run_mark(&mut p.net, &mut p.fonts, &at("https://page.example/b"), "nothing.such()"));
+        assert_eq!(p.ask("1+1"), "2");
+    }
+
+    #[test]
+    fn a_file_to_bring_in_is_chosen_with_the_systems_own_means() {
+        crate::places::reset();
+        let dir = std::env::temp_dir().join(format!("swish-places-choose-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("marks.html");
+        std::fs::write(&file, "<!DOCTYPE NETSCAPE-Bookmark-file-1><DL><p><DT><A HREF=\"https://in.example/\" TAGS=\"x,y\" SHORTCUTURL=\"in\">In</A><DT><A HREF=\"javascript:go()\">Go</A></DL>").unwrap();
+        let mut p = Shown::of("about:bookmarks", &bookmarks());
+        // (The chooser has answered before it is asked: no test opens one.)
+        crate::places::answer(Some(Some(file)));
+        p.click("[data-do=port]");
+        p.click("[data-do=choose]");
+        assert_eq!(p.ask("waiting"), "true");
+        p.run("wait()");
+        assert!(p.text("#said").starts_with("2 bookmarks came in from a file, 1 of them scripts"), "{}", p.text("#said"));
+        assert_eq!(crate::places::with(|s| s.tree.by_url("https://in.example/").map(|n| (n.tags.join("|"), n.keyword.clone()))), Some(("x|y".to_string(), "in".to_string())));
+        // Nothing chosen, nothing said; and with no chooser the path can be typed.
+        crate::places::answer(Some(None));
+        p.click("[data-do=choose]");
+        p.run("wait()");
+        assert_eq!((p.text("#said"), p.ask("waiting")), (String::new(), "false".to_string()));
+        crate::places::answer(None);
+        p.click("[data-do=choose]");
+        p.run("wait()");
+        assert!(p.text("#said").contains("type the path"));
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]

@@ -32,6 +32,8 @@ pub struct Page {
     /// What the server answered with, and why there was no answer.
     pub status: u16,
     pub failed: Option<String>,
+    /// The browser made it in place of what is at its address: the PDF viewer, word of an error.
+    own: bool,
     pub sheets: Vec<Rc<Stylesheet>>,
     pub images: Rc<HashMap<NodeId, Rc<Image>>>,
     pub bg_images: HashMap<String, Option<Rc<Image>>>,
@@ -251,6 +253,7 @@ impl Page {
         // A PDF is shown by the viewer built in: a page of the browser's own making, which the
         // policy sent with the file was not written for.
         let pdf = kept.is_none() && got.as_ref().is_ok_and(crate::pdf::view::shows);
+        let own = pdf || kept.is_some() || got.is_err();
         crate::csp::arriving(got.as_ref().ok().filter(|_| !pdf).map_or(&[], |r| &r.headers));
         crate::service::arriving(got.as_ref().ok());
         // What the page's own requests tell of it, if its server says.
@@ -305,7 +308,7 @@ impl Page {
             None => Page::build(&final_url, &html, net, fonts, vw, vh, live),
         };
         page.timing.fetch_ms += fetch_ms;
-        (page.status, page.failed) = (status, failed);
+        (page.status, page.failed, page.own) = (status, failed, own);
         Ok(page)
     }
 
@@ -364,6 +367,7 @@ impl Page {
             title: String::new(),
             status: 200,
             failed: None,
+            own: false,
             sheets: Vec::new(),
             images: Default::default(),
             frames: HashMap::default(),
@@ -719,6 +723,21 @@ impl Page {
             }
         }
         self.take_requests();
+    }
+
+    /// Run a bookmark that is a script, which the user chose while the page at `at` was on show.
+    /// It runs as the page's own scripts do, save that the page's policy has no say in what the
+    /// user brings. Only a page of the web is for that: answers whether this is one, and that one.
+    pub fn run_mark(&mut self, net: &mut Net, fonts: &mut Fonts, at: &Url, code: &str) -> bool {
+        let site = |u: &Url| (u.scheme().to_string(), u.host_str().map(str::to_string), u.port());
+        if !self.lives || self.own || !crate::places::runs_in(&self.url) || site(&self.url) != site(at) {
+            return false;
+        }
+        let _ = self.look(net, fonts, |js| {
+            js.exec(code, "bookmark");
+            Ok(String::new())
+        });
+        true
     }
 
     /// Work out an expression in the page, for the developer tools' console: what it comes to as

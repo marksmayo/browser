@@ -278,10 +278,15 @@ Done:
   asks with the system's file chooser, by way of a helper program (PowerShell, `zenity` or `kdialog`,
   `osascript`). A menu for the place under the other mouse button, and one for the address field.
 - Bookmarks (`src/places.rs`, `src/shell/bar.rs`): `Ctrl+D` or the ribbon opens a bubble to name one, file it
-  or take it out; a bookmarks bar (`Ctrl+Shift+B`) and lists of folders, with dragging along the bar and into
-  a folder and a menu for each; `Ctrl+Shift+D` keeps every tab. `about:bookmarks` has the folders, searching,
-  editing, moving, sorting, undoing a delete, export to the usual HTML file, and import from one or from
-  Chrome, Edge, Opera, Brave, Vivaldi, Chromium and Firefox on the same machine.
+  or take it out; a bookmarks bar (`Ctrl+Shift+B`, and `F6` for the keys) and lists of folders, with dragging
+  along the bar, into the lists and out of them, and of a link or the page's address to them, and a menu for each
+  (cut, copy and paste too); `Ctrl+Shift+D` keeps every tab. `about:bookmarks` has the folders, searching,
+  editing, dragging of one or several, sorting, undoing a delete, all of it from the keys as well, export to the
+  usual HTML file, and import from one, chosen with the system's chooser, or from Chrome, Edge, Opera, Brave,
+  Vivaldi, Chromium, Firefox and Safari on the same machine.
+- Tags, and keywords (`w cats` in the address field fills in the `%s` of a bookmark's address), kept through import
+  and export. Bookmarks that are scripts run in the page on show when the user chooses one from the bar or a list,
+  and never in the browser's own pages or an extension's (`Page::run_mark`).
 - A history by day (`about:history`, `Ctrl+H`) with searching, deleting one visit, those picked, a day or all,
   and "Clear browsing data" (`Ctrl+Shift+Delete`) since an hour, a day, a week, four weeks or ever.
 - The address field is edited at any place, and offers open tabs, bookmarks and places gone to, by how often and
@@ -310,7 +315,7 @@ Done:
 | 4.1 | The find bar edited at any place, with a caret and selection | S |
 | 4.2 | Menus: undo and redo, downloads | S |
 | 4.3 | The other button's menu: pages are sent `contextmenu`; entries for images, frames and saving; a key for it | S |
-| 4.4 | Bookmarks and history: dragging in the lists and on the bookmarks page, tags and keywords, bookmarklets, choosing the file to import with the system's chooser, Safari's bookmarks | M |
+| 4.4 | Bookmarks and history, what is left: the history of other browsers, separators, showing what a bookmarklet returns as a page, the list of the Back button after a long press | S |
 | 4.5 | Downloads: progress, pausing, files over 64 MB, "Save page" and "Save link", asking where, opening the folder | M |
 | 4.6 | Session restore, after a crash or by choice (a closed window can be opened again) | M |
 | 4.7 | A settings page | M |

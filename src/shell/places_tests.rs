@@ -109,7 +109,7 @@ fn the_bookmarks_bar_holds_bookmarks_and_folders() {
     // The other button on a bookmark opens a menu for it.
     point(&mut app, bee.0, bee.1);
     click(&mut app, MouseButton::Right);
-    assert_eq!(labels(&app, 0), ["Open", "Open in new tab", "Open in new window", "Open in private window", "", "Edit\u{2026}", "Delete", "", "New folder\u{2026}"]);
+    assert_eq!(labels(&app, 0), ["Open", "Open in new tab", "Open in new window", "Open in private window", "", "Edit\u{2026}", "Delete", "", "New folder\u{2026}", "", "Cut", "Copy", "Paste"]);
     point_at(&mut app, Hit::Place(At::Pop(0, Some(3))));
     click(&mut app, MouseButton::Left);
     assert_eq!(app.places.spawned, [format!("private {second}")]);
@@ -121,7 +121,7 @@ fn the_bookmarks_bar_holds_bookmarks_and_folders() {
     }
     key(&mut app, "Enter");
     let fields: Vec<(&str, String)> = app.places.bubble.as_ref().unwrap().fields.clone();
-    assert_eq!(fields, [("Name", "Bee".to_string()), ("Address", second.to_string())]);
+    assert_eq!(fields, [("Name", "Bee".to_string()), ("Address", second.to_string()), ("Tags", String::new()), ("Keyword", String::new())]);
     typed(&mut app, "Wasp");
     key(&mut app, "Enter");
     assert_eq!(on_bar(&app), ["Wasp", "Folder"]);
@@ -222,7 +222,9 @@ fn a_bookmark_is_named_and_filed_from_its_bubble() {
     typed(&mut app, "Alpha");
     key(&mut app, "Home");
     typed(&mut app, "The ");
-    // The folder is chosen from a list of them all.
+    // Its tags come next; the folder is chosen from a list of them all.
+    key(&mut app, "Tab");
+    typed(&mut app, "greek, first");
     key(&mut app, "Tab");
     key(&mut app, "Enter");
     assert_eq!(labels(&app, 0), ["Bookmarks bar", "Other bookmarks", "Work"]);
@@ -237,11 +239,12 @@ fn a_bookmark_is_named_and_filed_from_its_bubble() {
     assert!(app.places.bubble.is_none());
     let kept = places::with(|s| s.tree.find(work).unwrap().kids.iter().map(|k| (k.title.clone(), k.url.clone().unwrap())).collect::<Vec<_>>());
     assert_eq!(kept, [("The Alpha".to_string(), first.to_string())]);
+    assert_eq!(places::with(|s| s.tree.by_url(first.as_str()).unwrap().tags.clone()), ["greek", "first"]);
     assert!(app.tabs[0].marked && on_bar(&app).is_empty());
     // On a page that is a bookmark the bubble edits it; Remove, pressed, takes it out.
     assert_eq!(Act::Mark.label(&app.state()), "Edit this bookmark\u{2026}");
     key(&mut app, "Ctrl+d");
-    point_at(&mut app, Hit::Place(At::Bubble(2)));
+    point_at(&mut app, Hit::Place(At::Bubble(3)));
     click(&mut app, MouseButton::Left);
     assert!(app.places.bubble.is_none() && !places::marked(&first) && !app.tabs[0].marked);
 
@@ -508,4 +511,289 @@ fn only_pages_that_were_really_gone_to_are_remembered() {
     arrive(&mut app);
     places::set_private(false);
     assert_eq!(places::with(|s| s.history.visits.len()), 4);
+}
+
+/// Press the main button at one place and let it go at another, by way of a point between.
+fn drag(app: &mut App, from: (f32, f32), to: (f32, f32)) {
+    point(app, from.0, from.1);
+    button(app, ElementState::Pressed, MouseButton::Left);
+    point(app, (from.0 + to.0) / 2.0, (from.1 + to.1) / 2.0);
+    point(app, to.0, to.1);
+}
+
+/// Where a row of an open list is: its middle, and its top.
+fn row_of(app: &mut App, level: usize, row: usize) -> ((f32, f32), f32) {
+    let at = place_of(app, Hit::Place(At::Pop(level, Some(row))));
+    let mut y = at.1;
+    while app.hit(at.0, y - 1.0) == Hit::Place(At::Pop(level, Some(row))) {
+        y -= 1.0;
+    }
+    ((at.0, y + 14.0), y)
+}
+
+fn names_in(folder: u64) -> Vec<String> {
+    places::with(|s| s.tree.find(folder).unwrap().kids.iter().map(|k| k.title.clone()).collect())
+}
+
+#[test]
+fn bookmarks_are_dragged_into_lists_and_out_of_them() {
+    let first = site("drag", &[("a.html", "<!DOCTYPE html><title>A</title><body style='margin:0'><a href='b.html' style='display:block;height:200px'>to b</a>"), ("b.html", B)]);
+    let second = first.join("b.html").unwrap();
+    let mut app = window(first.clone());
+    let (folder, deep) = places::change(|t, now| {
+        let folder = t.add(BAR, None, "Folder", None, now).unwrap();
+        for name in ["One", "Two", "Three"] {
+            t.add(folder, None, name, Some(&format!("https://{name}.example/")), now);
+        }
+        let deep = t.add(folder, None, "Deep", None, now).unwrap();
+        t.add(BAR, None, "Loose", Some("https://loose.example/"), now);
+        (folder, deep)
+    })
+    .unwrap();
+    app.run(Act::MarksBar);
+    let open = |app: &mut App| {
+        point_at(app, Hit::Place(At::Item(0)));
+        click(app, MouseButton::Left);
+    };
+    // Within a list: let go in the upper half of a row, it goes before it. The list stays, in the new order.
+    open(&mut app);
+    let (three, one) = (row_of(&mut app, 0, 2).0, row_of(&mut app, 0, 0));
+    drag(&mut app, three, (one.0 .0, one.1 + 3.0));
+    assert_eq!(seen(&mut app, one.0 .0, one.1), EMBER, "a line shows where it will land");
+    button(&mut app, ElementState::Released, MouseButton::Left);
+    assert_eq!((names_in(folder), labels(&app, 0)), (vec!["Three".into(), "One".into(), "Two".into(), "Deep".into()], vec!["Three".into(), "One".into(), "Two".into(), "Deep".to_string()]));
+    assert!(app.tabs[0].loading.is_none(), "what was dragged is not gone to");
+    // Into a folder of the list, which opens beside it.
+    let (two, into) = (row_of(&mut app, 0, 2).0, row_of(&mut app, 0, 3).0);
+    drag(&mut app, two, into);
+    assert_eq!(app.places.pops.len(), 2);
+    button(&mut app, ElementState::Released, MouseButton::Left);
+    assert_eq!((names_in(folder).len(), names_in(deep)), (3, vec!["Two".to_string()]));
+    // A folder does not go into itself, and Escape leaves everything where it was.
+    let (from, at) = (row_of(&mut app, 0, 2).0, row_of(&mut app, 1, 0).0);
+    drag(&mut app, from, at);
+    button(&mut app, ElementState::Released, MouseButton::Left);
+    assert_eq!((names_in(folder).len(), names_in(deep).len()), (3, 1));
+    let one = row_of(&mut app, 0, 1).0;
+    drag(&mut app, one, (one.0, one.1 - 24.0));
+    key(&mut app, "Escape");
+    button(&mut app, ElementState::Released, MouseButton::Left);
+    assert_eq!(names_in(folder)[..2], ["Three", "One"]);
+    key(&mut app, "Escape");
+    key(&mut app, "Escape");
+    // Out of a list onto the bar; and from the bar into a folder, whose list opens on the way.
+    open(&mut app);
+    let (three, loose) = (row_of(&mut app, 0, 0).0, place_of(&mut app, Hit::Place(At::Item(1))));
+    drag(&mut app, three, (loose.0 + 200.0, loose.1));
+    button(&mut app, ElementState::Released, MouseButton::Left);
+    assert_eq!((on_bar(&app), app.places.pops.len()), (vec!["Folder".into(), "Loose".into(), "Three".to_string()], 0));
+    let (loose, over) = (place_of(&mut app, Hit::Place(At::Item(1))), place_of(&mut app, Hit::Place(At::Item(0))));
+    drag(&mut app, loose, over);
+    assert_eq!(labels(&app, 0), ["One", "Deep"]);
+    let last = row_of(&mut app, 0, 1);
+    point(&mut app, last.0 .0, last.1 + 26.0);
+    button(&mut app, ElementState::Released, MouseButton::Left);
+    assert_eq!((names_in(folder), on_bar(&app)), (vec!["One".into(), "Deep".into(), "Loose".into()], vec!["Folder".into(), "Three".to_string()]));
+    app.pops_close();
+
+    // A link of the page: the bubble opens to name the new bookmark, and the link is not followed.
+    over_link(&mut app, &second);
+    let from = app.cursor;
+    let end = place_of(&mut app, Hit::Place(At::Strip));
+    drag(&mut app, from, end);
+    button(&mut app, ElementState::Released, MouseButton::Left);
+    assert!(!app.pressing, "the page has heard that the button came up");
+    assert_eq!((app.places.items.len(), app.places.items[2].url.as_deref()), (3, Some(second.as_str())));
+    typed(&mut app, "Bee");
+    key(&mut app, "Enter");
+    assert_eq!(on_bar(&app), ["Folder", "Three", "Bee"]);
+    assert!(app.tabs[0].loading.is_none() && app.tabs[0].url.as_ref() == Some(&first));
+    // The page on show, by the sign before its address. A press there is still one on the field.
+    let f = app.field();
+    let first_place = place_of(&mut app, Hit::Place(At::Item(0))).0 - 30.0;
+    drag(&mut app, (f.0 + 16.0, 86.0), (first_place.max(8.0), 122.0));
+    button(&mut app, ElementState::Released, MouseButton::Left);
+    assert_eq!((on_bar(&app)[0].as_str(), app.places.items[0].url.as_deref(), app.tabs[0].marked, app.editing), ("A", Some(first.as_str()), true, false));
+    key(&mut app, "Escape");
+    point(&mut app, f.0 + 16.0, 86.0);
+    click(&mut app, MouseButton::Left);
+    assert!(app.editing);
+}
+
+/// Move the pointer onto the link at the top of the page, and wait for the page to say what it is.
+fn over_link(app: &mut App, to: &Url) {
+    over(app, 300.0, 100.0);
+    until(app, "the link under the pointer", |a| a.tabs[a.active].link.as_ref() == Some(to));
+}
+
+#[test]
+fn the_bar_is_used_from_the_keys_and_opens_things_aside() {
+    let first = site("barkeys", &[("a.html", A), ("b.html", B)]);
+    let second = first.join("b.html").unwrap();
+    let mut app = window(first.clone());
+    places::change(|t, now| {
+        let folder = t.add(BAR, None, "Folder", None, now).unwrap();
+        t.add(folder, None, "Zed", Some(second.as_str()), now);
+        t.add(folder, None, "Ada", Some(first.as_str()), now);
+        t.add(folder, None, "Run", Some("javascript:document.title='Ran'"), now);
+        t.add(BAR, None, "Bee", Some(second.as_str()), now);
+    });
+    app.run(Act::MarksBar);
+    // F6 goes to the address, to the bar, and back to the page.
+    key(&mut app, "F6");
+    assert!(app.editing && app.places.keys.is_none());
+    key(&mut app, "F6");
+    assert_eq!((app.editing, app.places.keys), (false, Some(0)));
+    key(&mut app, "F6");
+    assert_eq!((app.editing, app.places.keys), (false, None));
+    key(&mut app, "F6");
+    key(&mut app, "F6");
+    key(&mut app, "ArrowDown");
+    assert_eq!((labels(&app, 0), app.places.pops[0].at), (vec!["Zed".into(), "Ada".into(), "Run".to_string()], Some(0)));
+    key(&mut app, "Escape");
+    key(&mut app, "ArrowLeft");
+    assert_eq!(app.places.keys, Some(1), "round to the other end");
+    key(&mut app, "Enter");
+    assert_eq!(app.places.keys, None);
+    arrive(&mut app);
+    assert_eq!(title(&app), "B");
+    // The middle button on a folder opens what is in it, the script left out; its menu puts it in order.
+    let folder = point_at(&mut app, Hit::Place(At::Item(0)));
+    click(&mut app, MouseButton::Middle);
+    let opening: Vec<Url> = app.tabs[1..].iter().map(|t| t.loading.as_ref().unwrap().url.clone()).collect();
+    assert_eq!(opening, [second.clone(), first.clone()]);
+    until(&mut app, "the tabs behind", |a| a.tabs.iter().all(|t| t.loading.is_none()));
+    click(&mut app, MouseButton::Right);
+    assert_eq!(labels(&app, 0)[0], "Open all (2)");
+    let sort = labels(&app, 0).iter().position(|l| l == "Sort by name").unwrap();
+    point_at(&mut app, Hit::Place(At::Pop(0, Some(sort))));
+    click(&mut app, MouseButton::Left);
+    assert_eq!(names_in(app.places.items[0].id), ["Ada", "Run", "Zed"]);
+    // Copied from a menu and pasted into the folder; an address on the clipboard can be pasted too.
+    let menu = |app: &mut App, at: (f32, f32), what: &str| {
+        point(app, at.0, at.1);
+        click(app, MouseButton::Right);
+        let row = labels(app, 0).iter().position(|l| l == what).unwrap();
+        point_at(app, Hit::Place(At::Pop(0, Some(row))));
+        click(app, MouseButton::Left);
+    };
+    let bee = place_of(&mut app, Hit::Place(At::Item(1)));
+    menu(&mut app, bee, "Copy");
+    assert_eq!(app.clip, second.as_str());
+    menu(&mut app, folder, "Paste");
+    assert_eq!(names_in(app.places.items[0].id), ["Ada", "Run", "Zed", "Bee"]);
+    app.clip = "https://pasted.example/page".to_string();
+    menu(&mut app, folder, "Paste");
+    assert_eq!(names_in(app.places.items[0].id)[4], "pasted.example/page");
+    menu(&mut app, bee, "Cut");
+    assert_eq!(on_bar(&app), ["Folder"]);
+    // Back, with the middle button, opens where the tab was in another.
+    point(&mut app, 26.0, 86.0);
+    let n = app.tabs.len();
+    click(&mut app, MouseButton::Middle);
+    assert_eq!((app.tabs.len(), app.active, app.tabs[n].loading.as_ref().unwrap().url.clone()), (n + 1, 0, first.clone()));
+    assert_eq!(app.tabs[0].hist_pos, 1, "and this one stays where it is");
+}
+
+#[test]
+fn a_keyword_goes_to_its_bookmark_with_the_words_filled_in() {
+    use omnibox::Kind;
+    let first = site("keyword", &[("a.html", A)]);
+    let mut app = window(first.clone());
+    places::visit(&Url::parse("https://www.example.org/").unwrap());
+    places::change(|t, now| {
+        let id = t.add(OTHER, None, "Find a page", Some("https://find.example/?q=%s"), now).unwrap();
+        t.set_keyword(id, "w");
+        let js = t.add(OTHER, None, "Gadget", Some("javascript:document.title='Ran'"), now).unwrap();
+        t.set_keyword(js, "g");
+    });
+    key(&mut app, "Ctrl+l");
+    typed(&mut app, "w");
+    assert_eq!(app.hint, None, "the keyword is not finished to an address");
+    typed(&mut app, " cats & dogs");
+    let row = app.places.drop.as_ref().unwrap().rows[0].clone();
+    assert_eq!((row.kind, row.title.as_str(), row.url.as_str()), (Kind::Keyword, "Find a page", "https://find.example/?q=cats%20%26%20dogs"));
+    key(&mut app, "Enter");
+    assert_eq!(app.tabs[0].loading.as_ref().unwrap().url.as_str(), "https://find.example/?q=cats%20%26%20dogs");
+    // A script is not among what is offered, by its name, its address or a keyword.
+    for text in ["gadget", "g", "g x", "javascript", "document.title"] {
+        key(&mut app, "Ctrl+l");
+        typed(&mut app, text);
+        assert!(app.places.drop.as_ref().unwrap().rows.iter().all(|r| !r.url.starts_with("javascript:")), "{text}");
+        assert!(app.hint.is_none());
+        key(&mut app, "Escape");
+    }
+}
+
+#[test]
+fn a_script_runs_only_when_it_is_chosen_and_only_in_a_page_of_the_web() {
+    let first = site("script", &[("a.html", A), ("b.html", B)]);
+    let mut app = window(first.clone());
+    let code = "javascript:void(document.title='Ran%20'+location.pathname.slice(-6))";
+    places::change(|t, now| {
+        t.add(BAR, None, "Gadget", Some(code), now);
+        let folder = t.add(BAR, None, "Folder", None, now).unwrap();
+        t.add(folder, None, "Inside", Some(code), now);
+    });
+    app.run(Act::MarksBar);
+    let ran = |app: &mut App| {
+        // What was sent to the page before this question has been done once it is answered.
+        let end = std::time::Instant::now() + std::time::Duration::from_millis(400);
+        while std::time::Instant::now() < end {
+            app.read_notes();
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        app.tabs.iter().any(|t| t.title.starts_with("Ran"))
+    };
+    // Not with the middle button, by opening all, or by going to it like a page.
+    let gadget = point_at(&mut app, Hit::Place(At::Item(0)));
+    click(&mut app, MouseButton::Middle);
+    point_at(&mut app, Hit::Place(At::Item(1)));
+    click(&mut app, MouseButton::Middle);
+    assert_eq!((app.tabs.len(), ran(&mut app)), (1, false));
+    // Its menu offers to run it and to open it nowhere.
+    point(&mut app, gadget.0, gadget.1);
+    click(&mut app, MouseButton::Right);
+    assert_eq!(labels(&app, 0)[..3], ["Run in this page", "", "Edit\u{2026}"]);
+    key(&mut app, "Escape");
+    // Chosen from the bar, a list or the menu, it runs in the page on show, which stays.
+    click(&mut app, MouseButton::Left);
+    until(&mut app, "the script from the bar", |a| title(a) == "Ran a.html");
+    assert_eq!((app.tabs[0].url.as_ref(), app.tabs[0].history.len()), (Some(&first), 1));
+    app.load(first.join("b.html").unwrap(), true);
+    arrive(&mut app);
+    point_at(&mut app, Hit::Place(At::Item(1)));
+    click(&mut app, MouseButton::Left);
+    point_at(&mut app, Hit::Place(At::Pop(0, Some(0))));
+    click(&mut app, MouseButton::Left);
+    until(&mut app, "the script from a list", |a| title(a) == "Ran b.html");
+    // In the browser's own pages, a page that is all in its address and a page that did not come, it does not run.
+    for address in ["about:bookmarks", "about:history", "about:blank", "about:swish", "data:text/html,<title>D</title>d", first.join("gone.html").unwrap().as_str()] {
+        app.load(Url::parse(address).unwrap(), true);
+        arrive(&mut app);
+        app.notice = None;
+        point(&mut app, gadget.0, gadget.1);
+        click(&mut app, MouseButton::Left);
+        until(&mut app, "word that it does not run there", |a| a.notice.as_ref().is_some_and(|n| n.0 == places::NO_PAGE));
+        assert!(!ran(&mut app), "{address}");
+    }
+    // While another page is on its way it is not clear which page is meant.
+    app.load(first.clone(), true);
+    app.notice = None;
+    click(&mut app, MouseButton::Left);
+    assert!(app.notice.is_some());
+    arrive(&mut app);
+    assert!(!ran(&mut app) && title(&app) == "A");
+    // Loaded as an address, as at the start, in a tab, or from a window that was closed, it is no page and does nothing.
+    let js = Url::parse(code).unwrap();
+    app.load(js.clone(), true);
+    arrive(&mut app);
+    assert!(!ran(&mut app));
+    let mut fresh = window(js.clone());
+    assert!(!ran(&mut fresh));
+    app.load(first.clone(), true);
+    arrive(&mut app);
+    app.note(0, Note::OpenTab(js));
+    until(&mut app, "the other tab", |a| a.tabs.iter().all(|t| t.loading.is_none()));
+    assert!(!ran(&mut app) && title(&app) == "A");
 }
