@@ -190,6 +190,10 @@ impl Canvas {
     /// Draw a line of text. `flat`: glyphs in colours of their own are drawn in that of the text, like the others.
     #[allow(clippy::too_many_arguments)]
     fn write(&mut self, fonts: &mut Fonts, font: usize, size: f32, (x, baseline): (f32, f32), text: &str, c: Color, letter_spacing: f32, flat: bool) {
+        // Text that cannot be seen (the text over the pages of a PDF, for one) needs no glyphs made.
+        if c.a == 0 {
+            return;
+        }
         let (size, x, baseline, letter_spacing) = (size * self.scale, x * self.scale, baseline * self.scale, letter_spacing * self.scale);
         let mut pen = x;
         let by = baseline.round() as i32;
@@ -1049,7 +1053,8 @@ impl<'a> Painter<'a> {
                 let drawn;
                 let img = match &b.kind {
                     Kind::Replaced(Replaced::Image(Some(i))) => i,
-                    Kind::Replaced(Replaced::Canvas(n, ..)) => match crate::canvas::image(*n as u64) {
+                    // A canvas of the PDF viewer has its page drawn at the size it has on the screen.
+                    Kind::Replaced(Replaced::Canvas(n, ..)) => match crate::pdf::view::picture(*n, b.w, b.h, self.canvas.scale, self.fonts).or_else(|| crate::canvas::image(*n as u64)) {
                         Some(i) => {
                             drawn = i;
                             &drawn

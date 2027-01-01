@@ -127,8 +127,8 @@ Done:
 | 3.3 | Wrapper objects and removed nodes are never freed: collection for both | L |
 | 3.5 | Shared workers; in service workers, answers that stream, `WindowClient.navigate`, `openWindow` and `focus`, the static router; the page's policy held against where a worker's answer came from | M |
 | 3.6 | Live collections kept per collection, and undone only where a change reaches | S |
-| 3.7 | Brio: the interpreter made faster (zoo score 3,200 and more). *Under way* | L |
-| 3.8 | Brio: the baseline JIT compiler (`brio/src/jit/`) on by default: it is off unless `BRIO_JIT=on`. Needs 4.22, all tests run on Linux and on a real Mac, objects made without a call of Rust, and the cause of the small programs that it slows | L |
+| 3.7 | Brio: the interpreter made faster. The aim, a zoo score of 3,200, is reached; most of what is left is in reading properties and in calls, which Richards and DeltaBlue, the slowest two, consist of | M |
+| 3.8 | Brio: the baseline JIT compiler (`brio/src/jit/`) on by default: it is off unless `BRIO_JIT=on`. Needs 4.22, all tests run on Linux and on a real Mac, objects made without a call of Rust, and a look at small programs: most that end within milliseconds are 1 to 9% slower with it, though an empty one is not, so the time that compiling takes is the likely cause | L |
 | 3.9 | Brio: an optimising compiler, with what the baseline learns about types | XL |
 | 3.10 | Brio: test262 in CI (`brio/tests/test262.rs` runs it), and the 14% of it that fail, most of them `Temporal` | L |
 | 3.11 | Brio: proper tail calls, decorators, `using`, async iterator helpers | M |
@@ -223,6 +223,9 @@ Done:
 - `<picture>`, `srcset` and `sizes`.
 - Canvas 2D (`src/canvas.rs` over `src/vector.rs`), `Path2D`, `OffscreenCanvas`, `createImageBitmap`,
   export as PNG, JPEG and WebP.
+- PDF files (`src/pdf/`), in tabs and in frames: fonts, pictures, shadings, transparency and layers;
+  files with a password; zoom, fit, going to a page, links and the outline; text that can be found,
+  picked out and copied; saving the file.
 
 | # | Task | Size |
 |---|---|:---:|
@@ -238,7 +241,7 @@ Done:
 | 3.54 | AV1 and the machine's own video decoders; Media Source Extensions, which most streaming sites need | XL |
 | 3.55 | Web Audio | L |
 | 3.56 | WebRTC: data channels first, then camera, microphone and calls. *Under way* | XL |
-| 3.57 | Built-in PDF viewer. *Under way* | L |
+| 3.57 | PDF viewer: filling in forms and showing fields that bring no picture of themselves, notes without one, knockout groups, colour profiles, JBIG2 with Huffman codes, printing (with 4.9) | M |
 | 3.58 | Drawing by the GPU, smooth scrolling, and repainting only what changed | XL |
 
 ### Networking

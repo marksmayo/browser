@@ -248,7 +248,10 @@ impl Page {
             net.page = from;
             return Err(k.clone());
         }
-        crate::csp::arriving(got.as_ref().map_or(&[], |r| &r.headers));
+        // A PDF is shown by the viewer built in: a page of the browser's own making, which the
+        // policy sent with the file was not written for.
+        let pdf = kept.is_none() && got.as_ref().is_ok_and(crate::pdf::view::shows);
+        crate::csp::arriving(got.as_ref().ok().filter(|_| !pdf).map_or(&[], |r| &r.headers));
         crate::service::arriving(got.as_ref().ok());
         // What the page's own requests tell of it, if its server says.
         net.refer = got.as_ref().ok().and_then(|r| r.headers.iter().rev().find(|h| h.0.eq_ignore_ascii_case("referrer-policy"))).and_then(|h| crate::net::Referrer::parse(&h.1)).unwrap_or_default();
@@ -259,6 +262,7 @@ impl Page {
                 Some(Err(e)) => (crate::downloads::failed_page(&r.url, &e), r.url),
                 None => unreachable!(),
             },
+            Ok(r) if pdf => (crate::pdf::view::page(&r, fonts), r.url),
             Ok(_) if url.as_str() == "about:downloads" => (crate::downloads::page(), url.clone()),
             // A picture gone to by itself is shown in a page made for it.
             Ok(r) if matches!(r.url.scheme(), "http" | "https" | "file") && r.content_type.to_ascii_lowercase().starts_with("image/") && !r.content_type.contains("svg") => (crate::downloads::picture_page(&r.url), r.url),
@@ -327,6 +331,7 @@ impl Page {
         crate::apart::new_page(live);
         crate::loads::new_page();
         crate::canvas::new_page();
+        crate::pdf::view::new_page();
         crate::idb::new_page();
         crate::service::new_page(url, net.top.as_ref());
         net.page = Some(url.clone());
@@ -350,7 +355,7 @@ impl Page {
                 load_sheet(css, url, net, &mut ext_sheets, 0);
             }
         }
-        let (script_ms, js) = run_scripts(&mut dom, url, net, fonts, vw, vh, live, &injections);
+        let (script_ms, js, scrolled) = run_scripts(&mut dom, url, net, fonts, vw, vh, live, &injections);
         timing.script_ms = script_ms;
         let mut page = Page {
             url: url.clone(),
@@ -380,7 +385,7 @@ impl Page {
             view: (0.0, vw, vh),
             pending_nav: None,
             pending_keep: Vec::new(),
-            pending_scroll: None,
+            pending_scroll: scrolled,
             pending_history: None,
             url_changed: false,
             repaint: true,
@@ -1186,7 +1191,7 @@ pub struct PageScript {
 
 /// Run the document's scripts, then its load handlers and timers. Returns the time spent, in ms.
 /// Pages without scripts never start the JavaScript engine.
-fn run_scripts(dom: &mut Dom, url: &Url, net: &mut Net, fonts: &mut Fonts, vw: f32, vh: f32, live: bool, injections: &[crate::ext::Injection]) -> (f64, Option<crate::js::Js>) {
+fn run_scripts(dom: &mut Dom, url: &Url, net: &mut Net, fonts: &mut Fonts, vw: f32, vh: f32, live: bool, injections: &[crate::ext::Injection]) -> (f64, Option<crate::js::Js>, Option<f32>) {
     // Scripts that run where they stand, and those that wait until the page has been read.
     let (mut scripts, mut later) = (Vec::new(), Vec::new());
     let mut handlers = false;
@@ -1248,7 +1253,7 @@ fn run_scripts(dom: &mut Dom, url: &Url, net: &mut Net, fonts: &mut Fonts, vw: f
     let injected = injections.iter().any(|i| !(i.js_start.is_empty() && i.js_end.is_empty()));
     if scripts.is_empty() && later.is_empty() && !handlers && !injected && crate::js::EVAL.lock().map(|e| e.is_none()).unwrap_or(true) {
         crate::js::not_needed();
-        return (0.0, None);
+        return (0.0, None, None);
     }
     let t = Instant::now();
     let mut js = crate::js::Js::next();
@@ -1286,7 +1291,9 @@ fn run_scripts(dom: &mut Dom, url: &Url, net: &mut Net, fonts: &mut Fonts, vw: f
         }
     });
     let keep = live || !dom.frames.is_empty() || crate::apart::framed();
-    (ms(t), keep.then_some(js))
+    // Where they took the page stays so when they go.
+    let scrolled = js.scroll_to.take();
+    (ms(t), keep.then_some(js), scrolled)
 }
 
 pub(crate) fn load_sheet(src: &str, base: &Url, net: &mut Net, out: &mut Vec<Rc<Stylesheet>>, depth: usize) {

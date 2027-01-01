@@ -50,6 +50,7 @@ pub mod modules;
 pub mod net;
 pub mod page;
 pub mod paint;
+pub mod pdf;
 pub mod places;
 pub mod reader;
 pub mod scroll;

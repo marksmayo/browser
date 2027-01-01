@@ -326,6 +326,7 @@ fn guess_type(path: &str) -> &'static str {
         "svg" => "image/svg+xml",
         "js" => "text/javascript",
         "txt" => "text/plain",
+        "pdf" => "application/pdf",
         _ => "application/octet-stream",
     }
 }

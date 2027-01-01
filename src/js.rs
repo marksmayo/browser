@@ -1937,6 +1937,16 @@ fn natives() -> Vec<(&'static str, NativeFn)> {
         });
         Ok(UNDEFINED)
     }));
+    // __pdfOpen(number, password) -> the page for a PDF that waited for a password, or null when none does
+    v.push(("__pdfOpen", |ctx, _, a| {
+        let (id, word) = (or_zero(a, 0, ctx)?, str_arg(a, 1, ctx)?);
+        Ok(host(|h| crate::pdf::view::unlock(id as u64, &word, h.fonts())).map_or(NULL, |html| ctx.str(&html)))
+    }));
+    // __pdfText(what) -> the text and links of the page of a PDF that a canvas shows, for a page shown without them
+    v.push(("__pdfText", |ctx, _, a| {
+        let what = str_arg(a, 0, ctx)?;
+        Ok(host(|h| crate::pdf::view::late(&what, h.fonts())).map_or(NULL, |html| ctx.str(&html)))
+    }));
     v.push(("__scrollTo", |ctx, _, a| {
         let y = or_zero(a, 0, ctx)?;
         let y = if y.is_finite() { y.max(0.0) as f32 } else { 0.0 };
@@ -2384,8 +2394,11 @@ fn natives() -> Vec<(&'static str, NativeFn)> {
             // A document may refuse to be shown in a frame, or in the frames of others.
             let got = got.filter(|r| frame.is_none() || crate::csp::may_be_framed(&r.headers, &r.url, &h.base));
             if let Some(r) = got {
+                // A PDF in a frame is shown by the viewer built in, which is a document of the
+                // browser's own making: the policy sent with the file was not written for it.
+                let pdf = frame.is_some() && crate::pdf::view::shows(&r);
                 if frame.is_some() && !matches!(r.url.scheme(), "data" | "blob" | "about") {
-                    crate::csp::frame_doc(doc, &r.url, &r.headers);
+                    crate::csp::frame_doc(doc, &r.url, if pdf { &[] } else { &r.headers });
                     sent = true;
                 }
                 h.dom.addresses.insert(doc, r.url.clone());
@@ -2394,12 +2407,19 @@ fn natives() -> Vec<(&'static str, NativeFn)> {
                     // It has been gone to, as far as links to it are concerned.
                     crate::style::visit(Some(&h.base), &r.url);
                     // An object shows the document it was given, unless that is only the server's word that there is none.
-                    if h.dom.tag(f) == "object" && (200..300).contains(&r.status) && (ty.contains("html") || ty.contains("xml")) {
+                    if h.dom.tag(f) == "object" && (200..300).contains(&r.status) && (pdf || ty.contains("html") || ty.contains("xml")) {
                         h.dom.held.insert(doc);
                         h.invalidate(f);
                     }
                 }
-                if crate::xmldoc::is_xml(&ty) {
+                if pdf {
+                    kind = "html";
+                    let parsed = crate::html::parse(&crate::pdf::view::framed(&r, h.fonts()));
+                    for &c in &parsed.nodes[Dom::ROOT].children {
+                        let k = import(&parsed, c, &mut h.dom);
+                        h.dom.append(doc, k);
+                    }
+                } else if crate::xmldoc::is_xml(&ty) {
                     kind = "xml";
                     crate::xmldoc::into(&mut h.dom, doc, &r.bytes, &r.content_type);
                 } else if (ty.starts_with("text/") && !ty.contains("html")) || ty.contains("json") || ty.contains("javascript") {

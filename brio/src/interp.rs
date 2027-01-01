@@ -1386,9 +1386,11 @@ impl Vm {
                         unsafe { (*fp).ip = ip };
                         return Ok(UNDEFINED);
                     }
-                    let op = unsafe { *ip };
+                    // Looked at where it lies: each arm reads the operands it has, and what comes
+                    // before the jump to the arm, which is a good part of the work, stays short.
+                    let op = unsafe { &*ip };
                     ip = unsafe { ip.add(1) };
-                    match op {
+                    match *op {
                         Op::Move(d, s) => r!(d) = r!(s),
                         Op::Const(d, c) => r!(d) = *unsafe { body.consts.get_unchecked(c as usize) },
                         Op::Int(d, n) => r!(d) = Value::int(n),

@@ -4,7 +4,7 @@
   const native = new Set(Object.getOwnPropertyNames(g));
   const N = {};
   for (const k of ['type', 'name', 'parent', 'children', 'data', 'setData', 'text', 'getAttr', 'setAttr', 'removeAttr', 'attrNames',
-    'intact', 'formValue', 'states', 'docKind', 'beXml', 'parseXml', 'xmlOf', 'xmlPiece', 'writeXml', 'prefix', 'createNs', 'createPi', 'cdata', 'attrNs', 'nameAttr', 'findAttr', 'byTag', 'byTagNs', 'nsOf', 'prefixOf', 'sheetPis', 'sheetPi', 'xpathNames', 'xpath', 'create', 'insert', 'remove', 'clone', 'parse', 'serialize', 'query', 'byId', 'beside', 'end', 'matches', 'log', 'now', 'env', 'resolve', 'fetch', 'computed', 'loadDoc', 'checked', 'setChecked', 'doctype', 'ns', 'parseDoc', 'setSheet', 'navigate', 'keep', 'scrollTo', 'port', 'scrollPart', 'scrolled', 'seen', 'hit', 'extGet', 'extSet', 'value', 'setValue', 'resetValue', 'validity', 'custom', 'setCustom', 'rect', 'rects', 'svg', 'urlParse', 'random', 'digest', 'storeGet', 'storeSet', 'setUrl', 'historyGo', 'media', 'cssSupports', 'cssExpand', 'activation', 'submit', 'focus', 'selection', 'setSelection', 'selected', 'select', 'animate', 'send', 'arrived', 'busy', 'csp', 'cspTake', 'image', 'settleImages', 'module', 'socket', 'listen', 'say', 'cookies', 'setCookie', 'cv', 'cvs', 'cvDraw', 'cvPattern', 'cvRead', 'cvWrite', 'cvEncode', 'cvDecode', 'world', 'runIn', 'dropDoc', 'importMap', 'attachShadow', 'shadow', 'host', 'up', 'top', 'tpl', 'assigned', 'slotOf', 'allUnder', 'adopt', 'shadowed', 'textRects', 'utf8', 'fromUtf8', 'bytes', 'byteString', 'base64', 'unbase64', 'holds', 'pack', 'worker', 'tellWorker', 'endWorker', 'workerPost', 'workerError', 'workerClose', 'portPair', 'portHere', 'portLeaves', 'portSay', 'blobPut', 'blobGet', 'blobDrop', 'jobs', 'rest', 'dbOrigin', 'dbLock', 'dbClose', 'dbVersion', 'dbOthers', 'dbConnect', 'dbDestroy', 'dbList', 'dbSchema', 'dbBegin', 'dbReady', 'dbEnd', 'dbChange', 'dbNext', 'dbBump', 'dbPut', 'dbEntry', 'dbDelete', 'dbCount', 'dbWalk', 'farOpen', 'farClose', 'farGo', 'farPost', 'farNews', 'farUp', 'serviceFile', 'sw', 'hoard', 'fonts', 'fontData']) {
+    'intact', 'formValue', 'states', 'docKind', 'beXml', 'parseXml', 'xmlOf', 'xmlPiece', 'writeXml', 'prefix', 'createNs', 'createPi', 'cdata', 'attrNs', 'nameAttr', 'findAttr', 'byTag', 'byTagNs', 'nsOf', 'prefixOf', 'sheetPis', 'sheetPi', 'xpathNames', 'xpath', 'create', 'insert', 'remove', 'clone', 'parse', 'serialize', 'query', 'byId', 'beside', 'end', 'matches', 'log', 'now', 'env', 'resolve', 'fetch', 'computed', 'loadDoc', 'checked', 'setChecked', 'doctype', 'ns', 'parseDoc', 'setSheet', 'navigate', 'keep', 'scrollTo', 'port', 'scrollPart', 'scrolled', 'seen', 'hit', 'extGet', 'extSet', 'value', 'setValue', 'resetValue', 'validity', 'custom', 'setCustom', 'rect', 'rects', 'svg', 'urlParse', 'random', 'digest', 'storeGet', 'storeSet', 'setUrl', 'historyGo', 'media', 'cssSupports', 'cssExpand', 'activation', 'submit', 'focus', 'selection', 'setSelection', 'selected', 'select', 'animate', 'send', 'arrived', 'busy', 'csp', 'cspTake', 'image', 'settleImages', 'module', 'socket', 'listen', 'say', 'cookies', 'setCookie', 'cv', 'cvs', 'cvDraw', 'cvPattern', 'cvRead', 'cvWrite', 'cvEncode', 'cvDecode', 'world', 'runIn', 'dropDoc', 'importMap', 'attachShadow', 'shadow', 'host', 'up', 'top', 'tpl', 'assigned', 'slotOf', 'allUnder', 'adopt', 'shadowed', 'textRects', 'utf8', 'fromUtf8', 'bytes', 'byteString', 'base64', 'unbase64', 'holds', 'pack', 'worker', 'tellWorker', 'endWorker', 'workerPost', 'workerError', 'workerClose', 'portPair', 'portHere', 'portLeaves', 'portSay', 'blobPut', 'blobGet', 'blobDrop', 'jobs', 'rest', 'dbOrigin', 'dbLock', 'dbClose', 'dbVersion', 'dbOthers', 'dbConnect', 'dbDestroy', 'dbList', 'dbSchema', 'dbBegin', 'dbReady', 'dbEnd', 'dbChange', 'dbNext', 'dbBump', 'dbPut', 'dbEntry', 'dbDelete', 'dbCount', 'dbWalk', 'farOpen', 'farClose', 'farGo', 'farPost', 'farNews', 'farUp', 'serviceFile', 'sw', 'hoard', 'fonts', 'fontData', 'pdfOpen', 'pdfText']) {
     N[k] = g['__' + k];
     try { delete g['__' + k]; } catch (e) { /* stays as a harmless global */ }
   }
@@ -609,7 +609,10 @@
     if (p.after) p.after();
   }
   // May an <object> show a document from there? Not if it says, or its address does, that it holds a picture.
-  const farFits = (el, to) => el.localName !== 'object' || (/^(text\/html)?$/i.test((el.getAttribute('type') || '').trim()) && !/\.(png|jpe?g|gif|webp|svg|bmp|ico|avif)([?#]|$)/i.test(to));
+  const farFits = (el, to) => el.localName !== 'object' || (/^(text\/html|application\/(x-)?pdf)?$/i.test((el.getAttribute('type') || '').trim()) && !/\.(png|jpe?g|gif|webp|svg|bmp|ico|avif)([?#]|$)/i.test(to));
+  // An <embed> is a frame when it holds a PDF: the viewer built in shows it.
+  const pdfEmbed = (el) => /^application\/(x-)?pdf$/i.test((el.getAttribute('type') || '').trim()) || /\.pdf([?#]|$)/i.test(el.getAttribute('src') || '');
+  const framed = (el) => { const tag = el.localName; return tag === 'iframe' || tag === 'object' || (tag === 'embed' && pdfEmbed(el)); };
   function farOpen(el, to) {
     // Of what `sandbox` asks, this much is done: a frame that may not run scripts as the origin it is of
     // stays empty, and one that may is held to what it says of sending the page elsewhere.
@@ -679,7 +682,7 @@
     const tag = N.name(el[ID]);
     if (tag === 'img' && (attr === 'src' || attr === 'srcset')) { if (attr === 'src') def(el, '_img', undefined); imageChanged(el); return; }
     if (tag === 'canvas' && (attr === 'width' || attr === 'height')) { canvasResized(el); return; }
-    if (!(((attr === 'src' || attr === 'srcdoc') && tag === 'iframe') || (attr === 'data' && tag === 'object'))) return;
+    if (!(((attr === 'src' || attr === 'srcdoc') && tag === 'iframe') || (attr === 'data' && tag === 'object') || ((attr === 'src' || attr === 'type') && tag === 'embed' && (el._ran || pdfEmbed(el))))) return;
     if (el._cdoc === undefined && !el._ran) return;
     unloadFrame(el);
     if (shown(el)) loadFrame(el);
@@ -734,7 +737,7 @@
       dispatch(doc, new Event('DOMContentLoaded', { bubbles: true }));
       def(doc, 'readyState', 'complete');
       dispatch(doc, new Event('readystatechange'));
-      for (const id of N.query(doc[ID], 'iframe, object', false) || []) loadFrame(wrap(id));
+      for (const id of N.query(doc[ID], 'iframe, object, embed', false) || []) { const el = wrap(id); if (framed(el)) loadFrame(el); }
       for (const id of N.query(doc[ID], 'img', false) || []) imageChanged(wrap(id));
       const body = doc.body, src = body && body.getAttribute('onload');
       if (src) { const view = viewOf(doc); if (typeof view.onload !== 'function') try { view.onload = compile(body, src); } catch (e) { report(e); } }
@@ -765,7 +768,7 @@
         const inner = N.shadowed() ? N.allUnder(m).filter((k) => /^(script|iframe|object|img|style)$/.test(N.name(k))) : N.children(m).length ? N.query(m, 'script, iframe, object, img, style', false) || [] : [];
         for (const s of [m].concat(inner)) {
           const el = wrap(s), tag = N.name(s);
-          if (tag === 'script') { if (!el._ran) { def(el, '_ran', true); addTimer(() => runScript(el), 0, [], false); } } else if (tag === 'iframe' || tag === 'object') loadFrame(el); else if (tag === 'img') imageChanged(el);
+          if (tag === 'script') { if (!el._ran) { def(el, '_ran', true); addTimer(() => runScript(el), 0, [], false); } } else if (tag === 'iframe' || tag === 'object' || (tag === 'embed' && pdfEmbed(el))) loadFrame(el); else if (tag === 'img') imageChanged(el);
           // A style element says when its sheet, with all that it brings in, is there to be used.
           else if (tag === 'style' && N.ns(s) === null) addTimer(() => { if (el.isConnected) dispatch(el, new Event('load')); }, 0, [], false);
         }
@@ -3854,6 +3857,12 @@
   function changed(el) { dispatch(el, new Event('input', { bubbles: true, composed: true })); dispatch(el, new Event('change', { bubbles: true })); }
   function submitForm(form, by) {
     if (!form.isConnected) return;
+    // The PDF viewer asked for a password: what it opens takes the place of the page that asked.
+    if (form.hasAttribute('data-swish-pdf')) {
+      const word = form.querySelector('input'), html = word && N.pdfOpen(+form.getAttribute('data-swish-pdf'), word.value);
+      if (html) { const doc = form.ownerDocument; doc.open(); doc.write(html); doc.close(); }
+      return;
+    }
     if (!form.hasAttribute('novalidate') && !(by && by.hasAttribute('formnovalidate'))) {
       let first = null;
       for (const c of form.elements) if (unfit(c)) { if (dispatch(c, new Event('invalid', { cancelable: true })) && !first) first = c; }
@@ -4101,9 +4110,9 @@
       dispatch(g, new Event('pageshow'));
     };
     const one = () => { if (--left === 0) complete(); };
-    for (const f of N.query(0, 'iframe, object', false) || []) {
+    for (const f of N.query(0, 'iframe, object, embed', false) || []) {
       const el = wrap(f);
-      if (el._ran) continue;
+      if (el._ran || !framed(el)) continue;
       def(el, '_ran', true);
       left++;
       try {
@@ -5553,7 +5562,8 @@
   }
   for (const [name, or] of [['width', 300], ['height', 150]]) Object.defineProperty(ifaces.HTMLCanvasElement.prototype, name, { configurable: true, enumerable: true, get() { return sideOf(this, name, or); }, set(v) { v = v >>> 0; this.setAttribute(name, String(v > 2 ** 31 - 1 ? or : v)); } });
   own('HTMLCanvasElement', {}, {
-    getContext(kind, opts) { return /^(2d|bitmaprenderer)$/.test(kind) ? contextOf(this, surfaceOf(this), kind, opts, CanvasRenderingContext2D) : null; },
+    // The PDF viewer's own way to the text of the page a canvas shows.
+    getContext(kind, opts) { return kind === 'swish-pdf' ? N.pdfText(this.getAttribute('data-swish-pdf') || '') : /^(2d|bitmaprenderer)$/.test(kind) ? contextOf(this, surfaceOf(this), kind, opts, CanvasRenderingContext2D) : null; },
     toDataURL(type, quality) {
       const got = N.cvEncode(surfaceOf(this).id, lower(String(type === undefined ? 'image/png' : type)), typeof quality === 'number' ? quality : -1, true);
       if (got === false) fail('SecurityError', 'The canvas has been tainted by cross-origin data');
@@ -6324,8 +6334,18 @@
   g.addEventListener('load', geometryChanged);
   partMoved = geometryChanged;
   // ---- the window
+  // PDFs are shown by a viewer built in, and the lists say so in the one form pages look for (HTML, 8.9.1.6).
+  const pdfPlugins = [], pdfTypes = [];
+  {
+    const named = (list, key) => { for (const item of list) Object.defineProperty(list, item[key], { value: item, configurable: true }); list.item = (i) => list[i >>> 0] || null; list.namedItem = (n) => list.find((item) => item[key] === String(n)) || null; };
+    for (const name of ['PDF Viewer', 'Chrome PDF Viewer', 'Chromium PDF Viewer', 'Microsoft Edge PDF Viewer', 'WebKit built-in PDF']) pdfPlugins.push(Object.assign([], { name, description: 'Portable Document Format', filename: 'internal-pdf-viewer' }));
+    for (const type of ['application/pdf', 'text/pdf']) pdfTypes.push({ type, description: 'Portable Document Format', suffixes: 'pdf', enabledPlugin: pdfPlugins[0] });
+    for (const p of pdfPlugins) { p.push(...pdfTypes); named(p, 'type'); }
+    named(pdfPlugins, 'name'); named(pdfTypes, 'type');
+    pdfPlugins.refresh = () => {};
+  }
   Object.assign(g.navigator, {
-    hardwareConcurrency: 4, maxTouchPoints: 0, webdriver: false, doNotTrack: null, pdfViewerEnabled: false, plugins: [], mimeTypes: [],
+    hardwareConcurrency: 4, maxTouchPoints: 0, webdriver: false, doNotTrack: null, pdfViewerEnabled: true, plugins: pdfPlugins, mimeTypes: pdfTypes,
     sendBeacon(url, data) { try { fetch(String(url), { method: 'POST', body: data === undefined ? null : data, keepalive: true }).catch(() => {}); return true; } catch (e) { return false; } },
     vibrate() { return false; },
   });

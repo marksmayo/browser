@@ -50,6 +50,7 @@ fn shapes_and_prototypes_change() {
     check("globalThis.g = 1; function f() { return g } let s = 0; for (let i = 0; i < 1000; i++) s += f(); Object.defineProperty(globalThis, 'g', { get() { return 100 }, configurable: true }); s += f(); delete globalThis.g; s", "1100");
     check("globalThis.g = 1; function f() { return g } for (let i = 0; i < 1000; i++) f(); delete globalThis.g; let r; try { f() } catch (e) { r = e.name } r", "ReferenceError");
     check("const p = { get v() { return this.n } }; function f(o) { return o.v } let s = 0; for (let i = 0; i < 1000; i++) s += f({ n: 1, __proto__: p }); s", "1000");
+    check("function f(g, p) { g.prototype = p } for (let i = 0; i < 1000; i++) f(function () {}, {}); function A() {} f(A, { x: 1 }); Object.freeze(A); A.prototype.x", "1");
 }
 
 #[test]
@@ -78,6 +79,7 @@ fn between_the_two() {
     check("function f([a, b], { c } = {}) { return a + b + (c ?? 1) } function* g() { yield 1; yield 2 } let s = 0; for (let i = 0; i < 1000; i++) s += f(g()); s", "4000");
     check("function f(a) { let b = 1; eval('b = a + 1'); return b } let s = 0; for (let i = 0; i < 500; i++) s += f(i); s", "125250");
     check("function f(a, b) { arguments[0] = 9; return a + arguments.length } function g(...r) { return r.length + f.apply(null, arguments) + f.call(null, 1) } let s = 0; for (let i = 0; i < 600; i++) s += g(1, 2, 3); s", "15000");
+    check("function P(a) { this.n = arguments.length; a = 5; this.a = arguments[0]; this.i(...arguments) } P.prototype.i = function (x, ...r) { this.r = r.length; this.x = x }; let s = 0; for (let i = 0; i < 1000; i++) { const p = i % 2 ? new P(i, 1, 2) : new P; s += p.n + p.r + (p.a ?? 0) + (p.x ?? 0) } s", "7500");
     check("function f() { return this } let ok = true; for (let i = 0; i < 1000; i++) ok &&= f() === globalThis && typeof f.call(1) === 'object'; ok", "true");
     check("const l = []; function f(n) { for (let i = 0; i < n; i++) if (i % 300 == 0) l.push(() => i) } f(1000); l.map(g => g()).join()", "0,300,600,900");
     check("function f(n) { let s = 0; for (let i = 0; i < n; i++) { const o = { a: i, b: [i, { c: i }] }; s += o.b[1].c + `${i}`.length } return s } f(200000)", "20000988890");
