@@ -15,6 +15,8 @@ pub struct Canvas {
     clip: (i32, i32, i32, i32),
     /// Pixels per unit of the coordinates the drawing functions take.
     pub scale: f32,
+    /// Are letters drawn with the colours of a pixel apart? Not where what is behind them is not known yet.
+    lcd: bool,
 }
 
 /// Paint a colour over a pixel; `a` is its alpha.
@@ -31,6 +33,19 @@ fn blend(dst: u32, c: Color, a: u32) -> u32 {
     (o << 24) | (r << 16) | (g << 8) | b
 }
 
+/// Paint a colour over an opaque pixel, as much of its red, green and blue as `m` says.
+#[inline]
+fn blend_apart(dst: u32, c: Color, m: [u8; 3]) -> u32 {
+    // In steps of a 32nd, as Skia keeps them.
+    let part = |s: u8, d: u32, m: u8| {
+        let m = (m >> 3) as i32;
+        let m = (m + (m >> 4)) * (c.a as i32 + 1) >> 8;
+        let d = (d & 0xFF) as i32;
+        (d + ((s as i32 - d) * m >> 5)) as u32
+    };
+    dst & 0xFF00_0000 | part(c.r, dst >> 16, m[0]) << 16 | part(c.g, dst >> 8, m[1]) << 8 | part(c.b, dst, m[2])
+}
+
 /// Between two pixels: `a` (of 255) of the way from `old` to `new`.
 #[inline]
 fn mix(old: u32, new: u32, a: u32) -> u32 {
@@ -43,11 +58,11 @@ fn mix(old: u32, new: u32, a: u32) -> u32 {
 
 impl Canvas {
     pub fn new(w: usize, h: usize) -> Canvas {
-        Canvas { w, h, px: vec![0xFFFF_FFFF; w * h], clip: (0, 0, w as i32, h as i32), scale: 1.0 }
+        Canvas { w, h, px: vec![0xFFFF_FFFF; w * h], clip: (0, 0, w as i32, h as i32), scale: 1.0, lcd: true }
     }
     /// A canvas with nothing on it.
     pub fn transparent(w: usize, h: usize) -> Canvas {
-        Canvas { w, h, px: vec![0; w * h], clip: (0, 0, w as i32, h as i32), scale: 1.0 }
+        Canvas { w, h, px: vec![0; w * h], clip: (0, 0, w as i32, h as i32), scale: 1.0, lcd: false }
     }
     /// Its size in the units the drawing functions take.
     pub fn size(&self) -> (f32, f32) {
@@ -198,13 +213,16 @@ impl Canvas {
         }
         let mut steps = std::mem::take(&mut fonts.line);
         fonts.steps(font, text, &mut steps);
+        // On pixels so small that single ones are not seen, colours need not be told apart.
+        let lcd = self.lcd && self.scale < 1.5;
+        let (inks, ink) = (crate::raster::inks(c), crate::raster::ink(c));
         for (i, s) in steps.iter().enumerate() {
             // The space between letters comes after all that belongs to one.
             let adv = s.adv * size + if steps.get(i + 1).is_none_or(|n| n.chars > 0) { letter_spacing } else { 0.0 };
             if !s.space && pen + adv + size >= self.clip.0 as f32 && pen - size < self.clip.2 as f32 {
-                let g = fonts.glyph_of(s, size, c);
                 let by_steps = s.moved(size);
-                let gx = (pen + by_steps.0).round() as i32 + g.left;
+                let (gx, g) = fonts.glyph_at(s, size, c, pen + by_steps.0, lcd);
+                let gx = gx + g.left;
                 let gy = by + by_steps.1.round() as i32 + g.top;
                 for row in 0..g.h as i32 {
                     let y = gy + row;
@@ -228,8 +246,17 @@ impl Canvas {
                         }
                         continue;
                     }
+                    if g.lcd {
+                        for (d, m) in dst.iter_mut().zip(g.cov[part.start * 3..part.end * 3].as_chunks::<3>().0) {
+                            if *m != [0; 3] {
+                                *d = blend_apart(*d, c, std::array::from_fn(|k| inks[k][m[k] as usize]));
+                            }
+                        }
+                        continue;
+                    }
                     for (d, &s) in dst.iter_mut().zip(&g.cov[part]) {
                         if s != 0 {
+                            let s = ink.map_or(s, |t| t[s as usize]);
                             *d = blend(*d, c, (s as u32 * c.a as u32 + 127) / 255);
                         }
                     }
@@ -790,8 +817,10 @@ impl<'a> Painter<'a> {
             [(x1, y1), (x0, y1), (ix0, iy1), (ix1, iy1)],
             [(x0, y1), (x0, y0), (ix0, iy0), (ix0, iy1)],
         ];
-        let uniform = (0..4).all(|i| w[i] == 0.0 || (st.border_style[i] == BorderStyle::Solid && st.bc(i) == st.bc(0) && st.bc(i).a == 255))
-            && st.border_style[0] == BorderStyle::Solid;
+        // Sides of one colour that see nothing of each other need no seam between them.
+        let plain = |i: usize| w[i] > 0.0 && st.border_style[i] == BorderStyle::Solid;
+        let joins = |i: usize, j: usize| plain(i) && plain(j) && st.bc(i) == st.bc(j);
+        let uniform = (0..4).all(|i| w[i] == 0.0 || (0..4).all(|j| w[j] == 0.0 || joins(i, j)));
         for side in 0..4 {
             if w[side] <= 0.0 {
                 continue;
@@ -854,7 +883,18 @@ impl<'a> Painter<'a> {
                     self.canvas.fill_poly(&[q[0], q[1], lerp(q[1], q[2], 0.5), lerp(q[0], q[3], 0.5)], shade(base, outer_dark));
                     self.canvas.fill_poly(&[lerp(q[0], q[3], 0.5), lerp(q[1], q[2], 0.5), q[2], q[3]], shade(base, !outer_dark));
                 }
-                _ => self.canvas.fill_poly(&quads[side], color),
+                _ => {
+                    // Each has the whole of a corner it shares with one like it.
+                    let mut q = quads[side];
+                    let own = |p: (f32, f32), c: (f32, f32)| if side % 2 == 0 { (c.0, p.1) } else { (p.0, c.1) };
+                    if base.a == 255 && joins(side, (side + 3) % 4) {
+                        q[3] = own(q[3], q[0]);
+                    }
+                    if base.a == 255 && joins(side, (side + 1) % 4) {
+                        q[2] = own(q[2], q[1]);
+                    }
+                    self.canvas.fill_poly(&q, color)
+                }
             }
         }
     }
@@ -972,9 +1012,7 @@ impl<'a> Painter<'a> {
                 // Its colour is there already.
                 let mut st = (*from.style).clone();
                 st.background_color.a = 0;
-                // The margins of what is in the root element do not push the root itself down.
-                let r = html.border_box();
-                let place = (r.0, r.1.min(b.y + html.style.margin[0].or0(b.w)), r.2, r.3);
+                let place = html.border_box();
                 self.background(&st, (-self.ox, -self.oy, w - self.ox, h - self.oy), place, place);
             }
         } else {
@@ -1125,7 +1163,9 @@ impl<'a> Painter<'a> {
                 }
             }
             Kind::Replaced(Replaced::Radio(on)) => {
-                let (cx, cy, r) = (b.x + self.ox + b.w / 2.0, b.y + self.oy + b.h / 2.0, b.w.min(b.h) / 2.0);
+                // Its box is on whole pixels, as a square one's is, so that all are equally round.
+                let (x, y) = (self.canvas.snap(b.x + self.ox), self.canvas.snap(b.y + self.oy));
+                let (cx, cy, r) = (x + b.w / 2.0, y + b.h / 2.0, b.w.min(b.h) / 2.0);
                 self.canvas.fill_circle(cx, cy, r, if *on { Color::rgb(0, 117, 255) } else { Color::rgb(118, 118, 118) });
                 self.canvas.fill_circle(cx, cy, r - 1.0, Color::WHITE);
                 if *on {
@@ -1314,12 +1354,32 @@ impl<'a> Painter<'a> {
         }
         // The line has the colour of the box that asked for it, not of the text it is under.
         let deco = one.unwrap_or(st.deco_color.unwrap_or(st.color));
-        let t = self.canvas.snap(st.font_size / 16.0).max(1.0);
+        // All of it in pixels: the lines are as thick as whole ones, and start at one.
+        let s = self.canvas.scale;
+        let thick = (st.font_size * s / 10.0).max(1.0);
+        let (t, asc) = (thick.floor(), (baseline - f.y) * s);
         let (x0, x1) = (f.x + self.ox, f.x + f.w + self.ox);
-        for (bit, y) in [(1, baseline + self.oy + t.max(st.font_size * 0.1)), (2, f.y + self.oy), (4, baseline + self.oy - st.font_size * 0.28)] {
-            if st.text_decoration & bit != 0 {
-                let y = self.canvas.snap(y);
-                self.canvas.fill_rect(x0, y, x1, y + t, deco);
+        let top = (f.y + self.oy) * s;
+        let low = (thick / 2.0).ceil();
+        for (bit, y) in [(1, asc + low), (2, -t), (4, asc * 2.0 / 3.0 - thick / 2.0)] {
+            if st.text_decoration & bit == 0 {
+                continue;
+            }
+            let y = (top + y + 0.5).floor() / s;
+            let mut from = x0;
+            if bit == 1 {
+                // It stops short of what hangs down from the letters.
+                let band = ((low + 0.5) / s, (low + 0.5 + (thick - 1.0).max(0.0)) / s);
+                let clear = thick.min(13.0) / s;
+                for (a, b) in self.fonts.dips(font, st.font_size, st.letter_spacing, text, band) {
+                    if x0 + a - clear > from {
+                        self.canvas.fill_rect(from, y, x0 + a - clear, y + t / s, deco);
+                    }
+                    from = from.max(x0 + b + clear);
+                }
+            }
+            if from < x1 {
+                self.canvas.fill_rect(from, y, x1, y + t / s, deco);
             }
         }
     }
@@ -1470,7 +1530,9 @@ impl<'a> Painter<'a> {
             let bb = ink(b);
             let snap = self.canvas.snapshot((bb.0 + self.ox, bb.1 + self.oy, bb.2 + self.ox, bb.3 + self.oy));
             self.fading = true;
+            let lcd = std::mem::replace(&mut self.canvas.lcd, false);
             self.ctx(b, real);
+            self.canvas.lcd = lcd;
             self.fading = false;
             self.canvas.fade(&snap, b.style.opacity);
             return;
@@ -2121,7 +2183,7 @@ mod tests {
         assert_eq!(reddish(&line("visibility:hidden"), 0, 0, 400, 60), 0);
         // A line under, over or through the text runs the whole width of it.
         for deco in ["underline", "overline", "line-through"] {
-            let s = line(&format!("text-decoration:{deco}"));
+            let s = line(&format!("padding-top:10px;text-decoration:{deco}"));
             assert!(run(&s) > 100, "{deco}: {}", run(&s));
         }
         // Aligned to the right, the ink is at the right.
@@ -2182,6 +2244,63 @@ mod tests {
         // CSS 2.2, 16.3.1: the colour of the decoration stays that of the decorating box, whatever the colour of its descendants.
         let s = shot("<div style='font:40px sans-serif;color:#f00;text-decoration:underline'><span style='color:#00f'>HHHHHH</span></div>");
         assert!((0..100).any(|y| s.count(y, 0, 400, RED) > 100));
+    }
+
+    /// Text in a font whose letters are squares, half an em wide with a twentieth of one free on either side.
+    fn squares(style: &str, text: &str) -> Shot {
+        shot(&format!("<style>@font-face {{ font-family: even; src: url({}) }}</style><div style='font:10px/20px even;{style}'>{text}</div>", crate::fontkit::even()))
+    }
+
+    #[test]
+    fn the_colours_of_a_pixel_are_apart_only_over_what_is_known() {
+        use crate::raster::{WAY, Way};
+        let coloured = |s: &Shot| (0..20).any(|y| (0..40).any(|x| { let p = s.px(x, y); p.0 != p.1 || p.1 != p.2 }));
+        assert_eq!(coloured(&squares("", "aaa")), WAY != Way::Plain);
+        // What is faded, or painted on a canvas of its own, is mixed with what is behind it only later.
+        for style in ["opacity:.99", "transform:rotate(5deg)", "filter:blur(0)"] {
+            let s = squares(style, "aaa");
+            assert!(s.inked(0, 0, 40, 20) && !coloured(&s), "{style}");
+        }
+        // The middle of a stroke has just the colour asked for.
+        let s = squares("color:#00f", "a");
+        assert_eq!(s.px(2, 10), BLUE);
+    }
+
+    #[test]
+    fn letters_stand_at_quarters_of_a_pixel() {
+        // The first is where the line starts, the second half a pixel further than a whole one.
+        let s = squares("font-size:11px;color:#000", "aa");
+        let light = |x: usize| { let p = s.px(x, 10); p.0 as u32 + p.1 as u32 + p.2 as u32 };
+        assert_ne!((light(0), light(4)), (light(5), light(9)));
+        assert_ne!((light(0), light(4)), (light(6), light(10)));
+    }
+
+    #[test]
+    fn the_line_under_text_is_where_other_browsers_have_it() {
+        // A tenth of the size thick, and half of that, or a pixel, below the baseline, which is 16 of 20 down.
+        let s = squares("font-size:20px;line-height:20px;color:#f00;text-decoration:underline", "<span style=color:#00f>aa</span>");
+        assert_eq!(s.bounds(RED), Some((0, 17, 20, 2)));
+        let s = squares("font-size:16px;line-height:16px;color:#f00;text-decoration:underline", "<span style=color:#00f>aa</span>");
+        assert_eq!(s.bounds(RED).map(|b| (b.1, b.3)), Some((14, 1)));
+    }
+
+    #[test]
+    fn sides_of_a_border_in_one_colour_have_no_seam() {
+        let all = |s: &Shot, x0: usize, y0: usize, x1: usize, y1: usize| (y0..y1).all(|y| s.count(y, x0, x1, BLACK) == x1 - x0);
+        // Two sides of a box of nothing, over another colour.
+        let s = shot(&at(0, 0, 60, 60, "background:#ff0;border:solid #000;border-width:0 20px 20px 0"));
+        assert!(all(&s, 60, 0, 80, 80) && all(&s, 0, 60, 80, 80));
+        // Where one side is of another colour, the others still meet without one.
+        let s = shot(&at(0, 0, 60, 60, "background:#ff0;border:20px solid #000;border-bottom-color:#f00"));
+        assert!(all(&s, 0, 0, 100, 20) && all(&s, 0, 20, 20, 80) && all(&s, 80, 20, 100, 80));
+        s.is(&[(50, 90, RED), (2, 90, BLACK), (97, 90, BLACK), (18, 97, RED)]);
+    }
+
+    #[test]
+    fn margins_in_the_root_element_stay_in_it() {
+        // CSS 2.2, 8.3.1: margins of the root element's box do not collapse.
+        let s = shot("<style>html { margin: 20px 0 0; border-top: 0; background: #ff0 } body { margin: 40px 0 0 } p { margin: 0; height: 10px; background: #f00 }</style><p></p>");
+        assert_eq!(s.bounds(RED), Some((0, 60, 400, 10)));
     }
 
     #[test]

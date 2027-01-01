@@ -9,6 +9,7 @@ edition = "2024"
 
 [dependencies]
 ab_glyph = "0.2.33"
+ab_glyph_rasterizer = "0.1.10"
 ttf-parser = "0.25.1"
 arboard = { version = "3", default-features = false }
 brio = { path = "brio" }
@@ -19,6 +20,7 @@ miniz_oxide = "0.8"
 png = "0.18.1"
 ring = "0.17"
 serde_json = "1"
+skrifa = { version = "0.50.0", default-features = false, features = ["std"] }
 softbuffer = "0.4"
 ureq = "2"
 url = "2.5.9"

@@ -1033,6 +1033,10 @@ impl<'a> Builder<'a> {
         let html = self.dom.nodes[doc].children.iter().copied().find(|&c| self.dom.element(c).is_some())?;
         let mut v = self.build(html);
         let mut root = v.pop()?;
+        // The margins of what is in the root element stay in it (CSS 2.2, 8.3.1).
+        if root.style.display == Display::Block {
+            root.style = self.with_style(&root.style, |s| s.flow_root = true);
+        }
         // Mark the root so it establishes the initial block formatting context.
         let mut holder = LBox::new(Rc::new(Style { display: Display::Block, ..Style::initial() }), Some(usize::MAX), Kind::Block);
         std::mem::swap(&mut holder, &mut root);

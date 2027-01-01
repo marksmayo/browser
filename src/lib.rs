@@ -51,6 +51,7 @@ pub mod net;
 pub mod page;
 pub mod paint;
 pub mod places;
+pub mod raster;
 pub mod reader;
 pub mod scroll;
 pub mod service;

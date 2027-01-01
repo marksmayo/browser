@@ -9,7 +9,7 @@ use crate::installed::{Axis, Entry};
 use crate::look::{Look, Palette, PaletteRule, Place, Small, Value};
 use crate::shape::{Item, Plan};
 use crate::webfont::{Coming, FontRule, Source, Stage};
-use ab_glyph::{Font, FontRef, GlyphId, PxScale, VariableFont};
+use ab_glyph::{Font, FontRef, GlyphId, VariableFont};
 use crate::map::HashMap;
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -44,6 +44,7 @@ pub struct Face {
     /// Drawn heavier or slanted, for a family that has no such face of its own.
     bold: bool,
     slant: bool,
+    fitter: crate::raster::Fitter,
 }
 
 impl Face {
@@ -156,6 +157,8 @@ pub struct Glyph {
     pub left: i32,
     pub top: i32,
     pub cov: Vec<u8>,
+    /// Has `cov` red, green and blue of each pixel apart?
+    pub lcd: bool,
     /// The pixels of one in colour (0xAARRGGBB), which `cov` then has the shape of.
     pub px: Vec<u32>,
 }
@@ -304,8 +307,11 @@ pub struct Fonts {
     /// The page's `@font-palette-values` and `@font-feature-values`.
     palettes: Vec<PaletteRule>,
     values: Vec<Value>,
-    /// By face, glyph and whether it is slanted, and by size and the colour of the text if that shows in it.
+    /// By face, glyph, whether it is slanted, which quarter of a pixel it stands at and whether its colours
+    /// are apart, and by size and the colour of the text if that shows in it.
     glyphs: HashMap<(u64, u64), Glyph>,
+    /// From where to where glyphs cross the line under them: by face and glyph, and by size and how low the line is.
+    dips: HashMap<(u64, u64), Option<(f32, f32)>>,
     /// The glyphs in colour that have some of the colour of the text in them.
     tinted: crate::map::HashSet<(u32, u16)>,
     /// The font the system has for emoji, once one was needed.
@@ -552,6 +558,7 @@ impl Fonts {
             made: HashMap::default(),
             palettes: Vec::new(),
             values: Vec::new(),
+            dips: HashMap::default(),
             glyphs: HashMap::default(),
             tinted: Default::default(),
             emoji: None,
@@ -616,6 +623,7 @@ impl Fonts {
             kern: None,
             bold: make.bold,
             slant: make.slant,
+            fitter: Default::default(),
         };
         if let Some(t) = face.tables() {
             let axes = t.variation_axes().into_iter().map(|a| Axis { tag: a.tag.to_bytes(), min: a.min_value, usual: a.def_value, max: a.max_value }).collect();
@@ -841,6 +849,7 @@ impl Fonts {
         let gone: Vec<usize> = self.web_faces.drain().map(|(_, i)| i).chain(self.made.drain().map(|(_, i)| i)).collect();
         if !gone.is_empty() {
             self.glyphs.retain(|k, _| !gone.contains(&((k.0 >> 32) as usize)));
+            self.dips.retain(|k, _| !gone.contains(&((k.0 >> 32) as usize)));
             self.tinted.retain(|k| !gone.contains(&(k.0 as usize)));
             self.shapings.retain(|k, _| !gone.contains(&(k.0 as usize)));
             for i in gone {
@@ -1789,7 +1798,7 @@ impl Fonts {
         use crate::vector::Mat;
         // No larger than can be of use.
         let scale = scale.min(2048.0 / p.px.max(1e-3)).max(1e-3);
-        let g = self.glyph_of(&p.step, p.px / p.step.size * scale, ink);
+        let g = self.glyph_at(&p.step, p.px / p.step.size * scale, ink, 0.0, false).1;
         if g.w == 0 || g.h == 0 || g.px.is_empty() {
             return None;
         }
@@ -1802,20 +1811,25 @@ impl Fonts {
     #[cfg(test)]
     pub fn glyph(&mut self, stack: usize, px: f32, ch: char) -> &Glyph {
         let s = Step::plain(self.find(stack, ch));
-        self.glyph_of(&s, px, Color::BLACK)
+        self.glyph_at(&s, px, Color::BLACK, 0.0, false).1
     }
 
-    /// Rasterise (or fetch from cache) a glyph of text of `px` to the em, which is written in `ink`.
-    pub fn glyph_of(&mut self, s: &Step, px: f32, ink: Color) -> &Glyph {
+    /// Rasterise (or fetch from cache) a glyph of text of `px` to the em, which is written in `ink` and
+    /// stands at `x`; answers from which pixel it is drawn too. `lcd`: with the colours of a pixel apart.
+    pub fn glyph_at(&mut self, s: &Step, px: f32, ink: Color, x: f32, lcd: bool) -> (i32, &Glyph) {
         let (face, gid, px) = (s.face, s.gid, px * s.size);
+        // Letters stand at quarters of a pixel, and pictures at whole ones.
+        let pictures = self.faces[face as usize].as_ref().is_some_and(|f| f.colour);
+        let (x, lcd) = if pictures { (x.round(), false) } else { (((x + 0.125) * 4.0).floor() / 4.0, lcd) };
+        let part = x - x.floor();
         let rgb = (ink.r as u32) << 16 | (ink.g as u32) << 8 | ink.b as u32 | 0xFF00_0000;
         let tint = if !self.tinted.is_empty() && self.tinted.contains(&(face, gid)) { rgb } else { 0 };
-        let key = ((face as u64) << 32 | (gid as u64) << 1 | s.lean as u64, (px.to_bits() as u64) << 32 | tint as u64);
-        let (faces, tinted) = (&self.faces, &mut self.tinted);
-        self.glyphs.entry(key).or_insert_with(|| {
+        let key = ((face as u64) << 32 | (lcd as u64) << 19 | ((part * 4.0) as u64) << 17 | (gid as u64) << 1 | s.lean as u64, (px.to_bits() as u64) << 32 | tint as u64);
+        let (faces, tinted) = (&mut self.faces, &mut self.tinted);
+        let g = self.glyphs.entry(key).or_insert_with(|| {
             let blank = s.adv == 0.0 && gid == 0;
-            let f = faces[face as usize].as_ref().filter(|_| !blank);
-            let pic = f.filter(|f| f.colour).and_then(|f| in_colour(f, gid, px, Color { a: 255, ..ink }, f.slant || s.lean));
+            let f = faces[face as usize].as_mut().filter(|_| !blank);
+            let pic = f.as_ref().filter(|f| f.colour).and_then(|f| in_colour(f, gid, px, Color { a: 255, ..ink }, f.slant || s.lean));
             match (pic, f) {
                 (Some((g, mixed)), _) => {
                     // From now on it is looked for by the colour of the text too, and not found here.
@@ -1824,16 +1838,47 @@ impl Fonts {
                     }
                     g
                 }
-                (None, Some(f)) => outlined(f, gid, px, s.lean),
+                (None, Some(f)) => {
+                    let ask = crate::raster::Ask { px: px * f.scale, x: part, bold: f.bold, lean: f.slant || s.lean, lcd };
+                    crate::raster::glyph(&f.data, f.index, &f.places, &mut f.fitter, gid, ask)
+                }
                 _ => Glyph::empty(),
             }
-        })
+        });
+        (x.floor() as i32, g)
+    }
+
+    /// The stretches of a line of text, from where it starts, that reach into the line under it, which is
+    /// from `band.0` to `band.1` below the baseline.
+    pub fn dips(&mut self, stack: usize, px: f32, spacing: f32, text: &str, band: (f32, f32)) -> Vec<(f32, f32)> {
+        let mut steps = std::mem::take(&mut self.line);
+        self.steps(stack, text, &mut steps);
+        let (mut pen, mut out) = (0.0, Vec::new());
+        let mut chars = text.chars();
+        let mut skips = false;
+        for (i, s) in steps.iter().enumerate() {
+            for n in 0..s.chars {
+                let c = chars.next().unwrap_or(' ');
+                // Nothing is left out for these: they are lines themselves, or sit on the line.
+                skips = if n == 0 { !matches!(c, '/' | '\\' | '_' | '\u{1100}'..='\u{11FF}' | '\u{2E80}'..='\u{D7FF}' | '\u{F900}'..='\u{FAFF}' | '\u{FF00}'..='\u{FFEF}' | '\u{20000}'..='\u{3FFFF}') } else { skips };
+            }
+            if let Some(f) = self.faces[s.face as usize].as_ref().filter(|f| skips && !s.space && !f.colour) {
+                let size = px * s.size * f.scale;
+                let (dx, dy) = s.moved(px);
+                let key = ((s.face as u64) << 32 | (s.gid as u64) << 1 | s.lean as u64, (size.to_bits() as u64) << 32 | (band.0 - dy).to_bits() as u64);
+                let dip = *self.dips.entry(key).or_insert_with(|| crate::raster::crossing(&f.data, f.index, &f.places, s.gid, size, f.slant || s.lean, (band.0 - dy, band.1 - dy)));
+                out.extend(dip.map(|(a, b)| (pen + dx + a, pen + dx + b)));
+            }
+            pen += s.adv * px + if steps.get(i + 1).is_none_or(|n| n.chars > 0) { spacing } else { 0.0 };
+        }
+        self.line = steps;
+        out
     }
 }
 
 impl Glyph {
-    fn empty() -> Glyph {
-        Glyph { w: 0, h: 0, left: 0, top: 0, cov: Vec::new(), px: Vec::new() }
+    pub fn empty() -> Glyph {
+        Glyph { w: 0, h: 0, left: 0, top: 0, cov: Vec::new(), lcd: false, px: Vec::new() }
     }
 }
 
@@ -1846,68 +1891,7 @@ fn in_colour(f: &Face, gid: u16, px: f32, ink: Color, slant: bool) -> Option<(Gl
     let p = crate::colour::draw(&t, gid, px * f.scale, ink, f.palette, if slant { 0.25 } else { 0.0 })?;
     let px: Vec<u32> = p.px.px.chunks_exact(4).map(|c| (c[3] as u32) << 24 | (c[0] as u32) << 16 | (c[1] as u32) << 8 | c[2] as u32).collect();
     let cov = px.iter().map(|p| (p >> 24) as u8).collect();
-    Some((Glyph { w: p.px.w, h: p.px.h, left: p.left, top: p.top, cov, px }, p.tinted))
-}
-
-/// A glyph drawn from its outline.
-fn outlined(f: &Face, gid: u16, px: f32, lean: bool) -> Glyph {
-    let scale = PxScale::from(px * f.font.height_unscaled() / f.upm);
-    let g = GlyphId(gid).with_scale_and_position(scale, ab_glyph::point(0.0, 0.0));
-    let outlined = if f.slant || lean {
-        f.font.outline(GlyphId(gid)).map(|mut o| {
-            // Lean to the right by about 14 degrees, as browsers do.
-            let lean = |p: &mut ab_glyph::Point| p.x += p.y * 0.25;
-            for c in &mut o.curves {
-                match c {
-                    ab_glyph::OutlineCurve::Line(a, b) => [a, b].into_iter().for_each(lean),
-                    ab_glyph::OutlineCurve::Quad(a, b, c) => [a, b, c].into_iter().for_each(lean),
-                    ab_glyph::OutlineCurve::Cubic(a, b, c, d) => [a, b, c, d].into_iter().for_each(lean),
-                }
-            }
-            let h = (o.bounds.max.y.abs().max(o.bounds.min.y.abs())) * 0.25;
-            o.bounds.min.x -= h;
-            o.bounds.max.x += h;
-            let k = f.font.as_scaled(scale);
-            use ab_glyph::ScaleFont;
-            ab_glyph::OutlinedGlyph::new(g, o, ab_glyph::PxScaleFactor { horizontal: k.h_scale_factor(), vertical: k.v_scale_factor() })
-        })
-    } else {
-        f.font.outline_glyph(g)
-    };
-    let Some(o) = outlined else { return Glyph::empty() };
-    let b = o.px_bounds();
-    let (w, h) = (b.width().ceil() as usize, b.height().ceil() as usize);
-    let mut cov = vec![0u8; w * h];
-    o.draw(|x, y, c| {
-        let i = y as usize * w + x as usize;
-        if i < cov.len() {
-            cov[i] = (c.clamp(0.0, 1.0) * 255.0 + 0.5) as u8;
-        }
-    });
-    let (left, top) = (b.min.x.floor() as i32, b.min.y.floor() as i32);
-    if !f.bold || w == 0 {
-        return Glyph { w, h, left, top, cov, px: Vec::new() };
-    }
-    // Thicken the strokes sideways by about a twenty-fourth of the size.
-    let extra = (px / 24.0).max(0.5);
-    let (whole, part) = (extra.floor() as usize, extra.fract());
-    let wide = w + whole + 1;
-    let mut out = vec![0u8; wide * h];
-    for y in 0..h {
-        for x in 0..w {
-            let c = cov[y * w + x];
-            if c == 0 {
-                continue;
-            }
-            for k in 0..=whole + 1 {
-                let v = if k <= whole { c } else { (c as f32 * part) as u8 };
-                if let Some(d) = out[y * wide..(y + 1) * wide].get_mut(x + k) {
-                    *d = (*d).max(v);
-                }
-            }
-        }
-    }
-    Glyph { w: wide, h, left, top, cov: out, px: Vec::new() }
+    Some((Glyph { w: p.px.w, h: p.px.h, left: p.left, top: p.top, cov, lcd: false, px }, p.tinted))
 }
 
 fn in_ranges(ranges: &Option<Rc<[(u32, u32)]>>, c: u32) -> bool {
@@ -2093,7 +2077,7 @@ pub(crate) mod tests {
         let l = size(fonts.glyph(plain, 24.0, 'l'));
         let thick = size(fonts.glyph(bold, 24.0, 'l'));
         let slanted = size(fonts.glyph(leant, 24.0, 'l'));
-        assert_eq!(thick, (l.0 + 2, l.1, l.2, l.3), "a twenty-fourth of the size wider, and a pixel for the part of one");
+        assert!((l.0..=l.0 + 2).contains(&thick.0) && (thick.1, thick.3) == (l.1, l.3), "a little wider, to both sides: {thick:?} against {l:?}");
         assert!(slanted.0 > l.0 && slanted.1 == l.1, "{slanted:?} against {l:?}");
         let ink = |g: &Glyph| g.cov.iter().map(|&c| c as u32).sum::<u32>();
         assert!(ink(fonts.glyph(bold, 24.0, 'l')) > ink(fonts.glyph(plain, 24.0, 'l')));
@@ -2270,6 +2254,16 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn a_line_leaves_out_where_letters_cross_it() {
+        let mut fonts = with(crate::fontkit::font(&['a', '_', ' '], 0, |_| 500, &[]));
+        let s = fonts.resolve(&names(&["made"]), 400, false);
+        // Through the squares: from half a pixel to four and a half in each.
+        assert_eq!(fonts.dips(s, 10.0, 1.0, "a a", (-3.0, -2.0)), [(0.5, 4.5), (12.5, 16.5)]);
+        assert_eq!(fonts.dips(s, 10.0, 0.0, "a_", (-3.0, -2.0)), [(0.5, 4.5)], "what is a line itself is crossed");
+        assert_eq!(fonts.dips(s, 10.0, 0.0, "aa", (1.0, 2.0)), []);
+    }
+
+    #[test]
     fn letters_join_unless_they_are_set_apart_or_told_not_to() {
         use crate::fontkit::{font, layout, ligature, single};
         let mut fonts = with(font(&['f', 'i', 'x', '1', ' '], 2, |g| if g == 6 { 900 } else { 600 }, &[(b"GSUB", layout(&[(b"liga", 4, ligature(&[1, 2], 6)), (b"onum", 1, single(4, 7))]))]));
@@ -2318,7 +2312,7 @@ pub(crate) mod tests {
         assert_eq!(fonts.measure(all, 10.0, "Aa"), 14.0);
         let mut steps = Vec::new();
         fonts.steps(s, "Aa", &mut steps);
-        let high = |fonts: &mut Fonts, s: &Step| fonts.glyph_of(s, 100.0, Color::BLACK).h;
+        let high = |fonts: &mut Fonts, s: &Step| fonts.glyph_at(s, 100.0, Color::BLACK, 0.0, false).1.h;
         assert_eq!((high(&mut fonts, &steps[0]), high(&mut fonts, &steps[1])), (70, 49));
         // Characters of private use are of any script.
         let mut fonts = with(font(&['\u{E001}', ' '], 1, |g| if g == 3 { 500 } else { 1000 }, &[(b"GSUB", layout(&[(b"smcp", 1, single(1, 3))]))]));
@@ -2335,11 +2329,11 @@ pub(crate) mod tests {
         let mut steps = Vec::new();
         fonts.steps(s, "AB", &mut steps);
         let green = Color { r: 0, g: 128, b: 0, a: 100 };
-        let g = fonts.glyph_of(&steps[0], 10.0, green).clone();
+        let g = fonts.glyph_at(&steps[0], 10.0, green, 0.0, false).1.clone();
         assert_eq!((g.w, g.h, g.px.len()), (10, 7, 70));
         assert_eq!((g.px[35], g.cov[35]), (0xFF00_8000, 255), "how see-through the text is, is for all of it at once");
-        assert_eq!(fonts.glyph_of(&steps[0], 10.0, Color::rgb(0, 0, 255)).px[35], 0xFF00_00FF, "not kept from the last colour");
-        assert!(fonts.glyph_of(&steps[1], 10.0, green).px.is_empty(), "the others of such a font are like any");
+        assert_eq!(fonts.glyph_at(&steps[0], 10.0, Color::rgb(0, 0, 255), 0.0, false).1.px[35], 0xFF00_00FF, "not kept from the last colour");
+        assert!(fonts.glyph_at(&steps[1], 10.0, green, 0.0, false).1.px.is_empty(), "the others of such a font are like any");
         let (mut out, mut pics) = (Vec::new(), Vec::new());
         fonts.shape(s, 10.0, "BA", (5.0, 20.0), 0.0, 1.0, &mut out, &mut pics);
         assert_eq!((out.len(), pics.len(), pics[0].at), (1, 1, (15.0, 20.0)));
