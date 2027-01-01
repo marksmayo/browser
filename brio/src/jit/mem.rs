@@ -187,7 +187,6 @@ mod sys {
     unsafe extern "C" {
         fn mmap(at: *mut c_void, n: usize, protect: i32, flags: i32, file: i32, offset: i64) -> *mut c_void;
         fn munmap(at: *mut c_void, n: usize) -> i32;
-        #[cfg(not(all(target_os = "macos", target_arch = "aarch64")))]
         fn mprotect(at: *mut c_void, n: usize, protect: i32) -> i32;
     }
     const READ: i32 = 1;
@@ -209,42 +208,8 @@ mod sys {
         unsafe { munmap(at as *mut c_void, n) };
     }
 
-    // Macs with processors of their own have pages for code that each thread sees either as writable
-    // or as executable, never both, and switches between the two at once for all of them.
-    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
-    mod switch {
-        use super::*;
-        const JIT: i32 = 0x800;
-        unsafe extern "C" {
-            fn pthread_jit_write_protect_np(on: i32);
-            fn pthread_jit_write_protect_supported_np() -> i32;
-        }
-        pub fn reserve(n: usize) -> Option<*mut u8> {
-            // SAFETY: only asks.
-            if unsafe { pthread_jit_write_protect_supported_np() } == 0 {
-                return None;
-            }
-            let p = map(n, READ | WRITE | EXECUTE, JIT)?;
-            // SAFETY: threads begin with the pages executable; this makes sure of it.
-            unsafe { pthread_jit_write_protect_np(1) };
-            Some(p)
-        }
-        pub fn commit(_: *mut u8, _: usize) -> bool {
-            true
-        }
-        // SAFETY of both: what changes is only how this thread sees its pages for code, none of
-        // which it is running.
-        pub unsafe fn writable(_: *mut u8, _: usize) -> bool {
-            unsafe { pthread_jit_write_protect_np(0) };
-            true
-        }
-        pub unsafe fn executable(_: *mut u8, _: usize) -> bool {
-            unsafe { pthread_jit_write_protect_np(1) };
-            true
-        }
-    }
-    #[cfg(not(all(target_os = "macos", target_arch = "aarch64")))]
-    mod switch {
+    /// Pages that are changed as a whole, for all threads.
+    mod plain {
         use super::*;
         pub fn reserve(n: usize) -> Option<*mut u8> {
             map(n, 0, 0)
@@ -261,6 +226,61 @@ mod sys {
             unsafe { mprotect(at as *mut c_void, n, READ | EXECUTE) == 0 }
         }
     }
+
+    // Macs with processors of their own have pages for code that each thread sees either as writable
+    // or as executable, never both, and switches between the two at once for all of them. Where the
+    // system does not give such pages, as on some virtual machines, the usual ones may do.
+    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+    mod switch {
+        use super::*;
+        const JIT: i32 = 0x800;
+        unsafe extern "C" {
+            fn pthread_jit_write_protect_np(on: i32);
+            fn pthread_jit_write_protect_supported_np() -> i32;
+        }
+        /// Whether there are such pages, found out once by asking for one.
+        fn there() -> bool {
+            static THERE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+            *THERE.get_or_init(|| {
+                // SAFETY: only asks.
+                if unsafe { pthread_jit_write_protect_supported_np() } == 0 {
+                    return false;
+                }
+                let one = map(super::super::PAGE, READ | WRITE | EXECUTE, JIT);
+                one.map(|p| release(p, super::super::PAGE)).is_some()
+            })
+        }
+        pub fn reserve(n: usize) -> Option<*mut u8> {
+            if !there() {
+                return plain::reserve(n);
+            }
+            let p = map(n, READ | WRITE | EXECUTE, JIT)?;
+            // SAFETY: threads begin with the pages executable; this makes sure of it.
+            unsafe { pthread_jit_write_protect_np(1) };
+            Some(p)
+        }
+        pub fn commit(at: *mut u8, n: usize) -> bool {
+            there() || plain::commit(at, n)
+        }
+        // SAFETY of both: what changes is only how this thread sees its pages for code, none of
+        // which it is running; or else as in `plain`.
+        pub unsafe fn writable(at: *mut u8, n: usize) -> bool {
+            if !there() {
+                return unsafe { plain::writable(at, n) };
+            }
+            unsafe { pthread_jit_write_protect_np(0) };
+            true
+        }
+        pub unsafe fn executable(at: *mut u8, n: usize) -> bool {
+            if !there() {
+                return unsafe { plain::executable(at, n) };
+            }
+            unsafe { pthread_jit_write_protect_np(1) };
+            true
+        }
+    }
+    #[cfg(not(all(target_os = "macos", target_arch = "aarch64")))]
+    use plain as switch;
     pub use switch::*;
 
     /// Have the processor forget what it read of these addresses as instructions before.

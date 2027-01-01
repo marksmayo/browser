@@ -11,7 +11,7 @@ const REAL: [f64; 17] = [0.0, -0.0, 1.0, -1.0, 0.5, -2.5, 1e9, 2147483647.0, 214
 
 /// Run a piece of code. VM points to `words`; what is in T0 at the end comes back.
 fn run(words: &mut [u64], code: impl FnOnce(&mut Asm)) -> u64 {
-    let region = Rc::new(Region::new().expect("memory for code"));
+    let region = Rc::new(Region::new().unwrap_or_else(|| panic!("no memory for code: {}", std::io::Error::last_os_error())));
     let mut a = Asm::new();
     a.enter(TAG, 0, |_| {});
     let at = a.code.len();
