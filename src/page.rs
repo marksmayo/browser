@@ -714,6 +714,15 @@ impl Page {
     /// Work out an expression in the page, for the developer tools' console: what it comes to as
     /// the console shows it, or what went wrong. A page without scripts gets an engine for it.
     pub(crate) fn evaluate(&mut self, net: &mut Net, fonts: &mut Fonts, code: &str) -> Result<String, String> {
+        self.look(net, fonts, |js| js.inspect(code))
+    }
+
+    /// Ask something of the developer tools' end in the page: `code` is a function that is given it.
+    pub(crate) fn ask_tools(&mut self, net: &mut Net, fonts: &mut Fonts, code: &str) -> Result<String, String> {
+        self.look(net, fonts, |js| js.ask_tools(code))
+    }
+
+    fn look(&mut self, net: &mut Net, fonts: &mut Fonts, ask: impl FnOnce(&mut crate::js::Js) -> Result<String, String>) -> Result<String, String> {
         let (_, vw, vh) = self.view;
         if self.js.is_none() {
             let (mut js, live) = (crate::js::Js::next(), self.lives);
@@ -727,7 +736,7 @@ impl Page {
         }
         let ui = self.dom.ui.clone();
         let js = self.js.as_mut().ok_or("no script engine")?;
-        let (out, dirty) = js.enter(&mut self.dom, net, fonts, &self.url, (vw, vh), |js| js.inspect(code));
+        let (out, dirty) = js.enter(&mut self.dom, net, fonts, &self.url, (vw, vh), ask);
         self.repaint |= crate::canvas::take_changed();
         self.take_requests();
         if dirty && (self.js.as_ref().is_some_and(|js| js.outer) || !self.lives) {

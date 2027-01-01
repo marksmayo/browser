@@ -729,6 +729,8 @@ pub struct Js {
     ctx: Vm,
     /// The scripts of the platform, once they are read.
     prelude: Vec<Rc<brio::ast::Program>>,
+    /// What holds the functions that the platform's scripts have for this file.
+    internals: Option<u32>,
     /// Set when a worker is to end.
     stop: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
     /// When the script that is running was started.
@@ -3000,7 +3002,7 @@ impl Js {
             });
             ctx.sampler = Some(s);
         }
-        Js { ctx, prelude: Vec::new(), stop: None, begun, loader, console, start: Instant::now(), kept: Default::default(), images: Default::default(), outer: false, linked: HashMap::default(), engines: HashMap::default(), nav: None, keeps: Vec::new(), parts: Vec::new(), scroll_to: None, url_change: None, history_go: None }
+        Js { ctx, prelude: Vec::new(), internals: None, stop: None, begun, loader, console, start: Instant::now(), kept: Default::default(), images: Default::default(), outer: false, linked: HashMap::default(), engines: HashMap::default(), nav: None, keeps: Vec::new(), parts: Vec::new(), scroll_to: None, url_change: None, history_go: None }
     }
 
     /// Print where scripts spent their time: the functions they were in, and how they got there.
@@ -3139,6 +3141,13 @@ impl Js {
             }
             self.jobs();
         }
+        // What the platform's scripts leave for this file to call is not for pages: with it they could
+        // pass off as the user's what they do themselves.
+        let take = "(() => { const own = { __proto__: null }; for (const k of Object.getOwnPropertyNames(globalThis)) if (k.startsWith('__')) { own[k] = globalThis[k]; delete globalThis[k]; } return own; })()";
+        match self.ctx.eval(take, "the platform") {
+            Ok(own) => self.internals = Some(self.ctx.keep(own)),
+            Err(e) => self.uncaught("the platform", e),
+        }
     }
 
     fn read_prelude(&mut self) {
@@ -3191,7 +3200,13 @@ impl Js {
         }
         self.call("__goLive", &[]);
         let (code, at) = (self.s(code), self.s(url));
-        self.call("__runService", &[code, at, Value::from(module)]);
+        // It comes with a file that only service workers read, before any code of theirs.
+        let global = self.ctx.realm.global;
+        if let Ok(run) = self.ctx.get_name(global, "__runService") {
+            if let Err(e) = self.ctx.call(run, UNDEFINED, &[code, at, Value::from(module)]) {
+                self.uncaught("the platform", e);
+            }
+        }
     }
 
     pub fn exec(&mut self, src: &str, name: &str) {
@@ -3263,12 +3278,13 @@ impl Js {
         self.ctx.str(text)
     }
 
+    /// One of the functions that the platform's scripts have for this file.
     fn function(&mut self, name: &str) -> Option<Value> {
-        let global = self.ctx.realm.global;
-        self.ctx.get_name(global, name).ok().filter(|f| f.is_callable())
+        let own = self.ctx.kept(self.internals?).to_obj()?;
+        self.ctx.get_name(own, name).ok().filter(|f| f.is_callable())
     }
 
-    /// Call a function on the global object by name.
+    /// Call one of the functions of the platform's scripts.
     pub fn call(&mut self, name: &str, args: &[Value]) -> Value {
         self.begun.set(Instant::now());
         let _timed = crate::devtools::Timed::new("Scripts", "");
@@ -3418,8 +3434,22 @@ impl Js {
 
     /// What an expression comes to as the console shows it, or what went wrong working it out.
     pub fn inspect(&mut self, code: &str) -> Result<String, String> {
+        self.look(code, false)
+    }
+
+    /// The same of a function that is given the developer tools' end in the page.
+    pub fn ask_tools(&mut self, code: &str) -> Result<String, String> {
+        self.look(code, true)
+    }
+
+    fn look(&mut self, code: &str, tools: bool) -> Result<String, String> {
         self.begun.set(Instant::now());
-        let out = match self.ctx.eval(code, "console") {
+        let mut out = self.ctx.eval(code, "console");
+        if tools {
+            let end = self.function("__dev").ok_or("no tools in this page")?;
+            out = out.and_then(|f| self.ctx.call(f, UNDEFINED, &[end]));
+        }
+        let out = match out {
             Ok(v) => {
                 let handle = self.ctx.keep(v);
                 let shown = self.function("__inspect").and_then(|f| self.ctx.call(f, UNDEFINED, &[v]).ok()).unwrap_or(v);

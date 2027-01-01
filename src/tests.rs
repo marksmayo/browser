@@ -2177,6 +2177,15 @@ fn positioned_inline_boxes_move_and_place_what_is_in_them() {
     p.id("20 5 0 0 7 7 8 4 4 | 0+185 0+65 2 2");
 }
 
+/// What the engine's own scripts have for the engine would let a page pass its doings off as the user's.
+#[test]
+fn pages_do_not_reach_the_engine() {
+    let p = Hands::on("<!DOCTYPE html><p id=o></p><script>let seen = [];\
+        for (let t = globalThis; t; t = Object.getPrototypeOf(t)) seen.push(...Object.getOwnPropertyNames(t).filter(k => /^__(?!proto__|defineGetter__|defineSetter__|lookupGetter__|lookupSetter__)/.test(k)));\
+        o.id = 'none' + seen.join() + typeof globalThis.__input</script>");
+    p.id("noneundefined");
+}
+
 /// What Chrome says of the same page: scripts find the window scrolled at once, and as far as it goes.
 #[test]
 fn scripts_scroll_the_window() {
