@@ -108,6 +108,10 @@ fn values() {
     script("values.js");
 }
 #[test]
+fn temporal() {
+    script("temporal.js");
+}
+#[test]
 fn modules() {
     script("modules.js");
 }
