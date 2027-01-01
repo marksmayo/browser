@@ -15,6 +15,8 @@ pub enum Size {
     Pct(f32),
     /// calc(): pixels plus a percentage.
     Calc(f32, f32),
+    /// min(), max() or clamp() of lengths and shares: its number in a list (see `Share`).
+    Pick(u32),
     /// `min-content`, `max-content` and `fit-content`: the content decides.
     Min,
     Max,
@@ -29,7 +31,12 @@ impl Size {
             Size::Px(v) => Some(v),
             Size::Pct(p) => Some(base * p / 100.0),
             Size::Calc(px, p) => Some(px + base * p / 100.0),
+            Size::Pick(i) => Some(share(i).of(base)),
         }
+    }
+    /// Is it, or may it be, a share of something?
+    pub fn is_share(self) -> bool {
+        matches!(self, Size::Pct(_) | Size::Calc(..) | Size::Pick(_))
     }
     pub fn or0(self, base: f32) -> f32 {
         self.resolve(base).unwrap_or(0.0)
@@ -82,6 +89,22 @@ pub enum VAlignC {
     Pct(f32),
 }
 
+/// Lines under, over or through text, as the box that asked for them has them.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Deco {
+    /// 1 under, 2 over, 4 through.
+    pub lines: u8,
+    pub color: Color,
+    pub style: Stroke,
+    pub thick: f32,
+    /// The thickness was left to the browser.
+    pub auto: bool,
+    /// How far under the baseline the line under the text is to be; none leaves it to the browser.
+    pub offset: Option<f32>,
+    /// It goes under everything in the line.
+    pub under: bool,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Style {
     pub display: Display,
@@ -118,9 +141,10 @@ pub struct Style {
     pub text_align: TextAlign,
     /// `direction: rtl`: blocks, lines and flex containers start at the right. Letters are not reordered.
     pub rtl: bool,
+    /// The lines this box itself asks for, which is not inherited.
     pub text_decoration: u8,
-    /// The colour of the box that asked for the decoration; none while that is this box itself.
-    pub deco_color: Option<Color>,
+    /// Those its text has: its own, and those of the boxes around it, outermost first.
+    pub decos: Option<Rc<Vec<Deco>>>,
     pub text_indent: Size,
     pub text_transform: TextTransform,
     pub white_space: WhiteSpace,
@@ -134,6 +158,7 @@ pub struct Style {
     pub overflow_y: Overflow,
     /// It scrolls without showing a bar.
     pub no_bars: bool,
+    pub thin_bars: bool,
     pub visibility: Visibility,
     pub pointer_events: bool,
     /// Width, style, colour (`None` is the text's) and distance from the border box.
@@ -188,8 +213,8 @@ pub struct Style {
     pub column_rule: (f32, BorderStyle, Option<Color>),
     /// Does it reach across all the columns?
     pub column_span: bool,
-    /// Breaks between columns: none inside, one before, one after.
-    pub breaks: (bool, bool, bool),
+    /// Breaks between columns and pages: inside, before and after.
+    pub breaks: [Break; 3],
     pub grid_columns: Rc<Template<Size>>,
     pub grid_rows: Rc<Template<Size>>,
     pub grid_areas: Option<Rc<crate::gridcss::Areas>>,
@@ -201,6 +226,14 @@ pub struct Style {
     pub grid_flow: (bool, bool),
     /// Corner radii: top-left, top-right, bottom-right, bottom-left.
     pub radius: [Size; 4],
+    /// How far down the sides they reach, where that is said apart from how far along the top and bottom.
+    pub radius_down: Option<Rc<[Size; 4]>>,
+    /// What few boxes say: what is not inherited, and what is (see `rare`).
+    pub rare: crate::rare::Few,
+    pub rare_down: crate::rare::Few,
+    /// From those: it is a layer, and what boxes placed inside it, even fixed ones, are placed against.
+    pub stacks: bool,
+    pub holds: bool,
     /// The height is `fit-content` (or the like): automatic, and not stretched by a flex or grid container.
     pub height_fit: bool,
     /// `appearance: none`: a form control is a plain box.
@@ -285,7 +318,7 @@ impl Style {
             text_align: TextAlign::Start,
             rtl: false,
             text_decoration: 0,
-            deco_color: None,
+            decos: None,
             text_indent: Size::Px(0.0),
             text_transform: TextTransform::None,
             white_space: WhiteSpace::Normal,
@@ -297,6 +330,7 @@ impl Style {
             overflow_x: Overflow::Visible,
             overflow_y: Overflow::Visible,
             no_bars: false,
+            thin_bars: false,
             visibility: Visibility::Visible,
             pointer_events: true,
             outline: (3.0, BorderStyle::None, None, 0.0),
@@ -339,7 +373,7 @@ impl Style {
             columns: (None, None),
             column_rule: (3.0, BorderStyle::None, None),
             column_span: false,
-            breaks: (false, false, false),
+            breaks: [Break::Auto; 3],
             grid_columns: NO_TRACKS.with(|t| t.clone()),
             grid_rows: NO_TRACKS.with(|t| t.clone()),
             grid_areas: None,
@@ -347,11 +381,16 @@ impl Style {
             grid_place: [const { GridLine::Auto }; 4],
             grid_flow: (false, false),
             radius: [Size::Px(0.0); 4],
+            radius_down: None,
+            rare: Default::default(),
+            rare_down: Default::default(),
+            stacks: false,
+            holds: false,
             clip: None,
             line_clamp: None,
             old: OldBox::default(),
             height_fit: false,
-            bare: false,
+            bare: true,
             in_line: false,
             aspect_ratio: 0.0,
             object_fit: ObjectFit::Fill,
@@ -385,8 +424,8 @@ impl Style {
             line_height: parent.line_height,
             text_align: parent.text_align,
             rtl: parent.rtl,
-            text_decoration: parent.text_decoration,
-            deco_color: parent.deco_color,
+            decos: parent.decos.clone(),
+            rare_down: parent.rare_down.clone(),
             text_indent: parent.text_indent,
             text_transform: parent.text_transform,
             white_space: parent.white_space,
@@ -438,15 +477,32 @@ impl Style {
     }
     /// Whether the box is painted as a layer of its own, above the text around it.
     pub fn layered(&self) -> bool {
-        self.position != Position::Static || self.lifted || self.opacity < 0.999 || self.fx.grouped() || self.fx.moves() || !self.fx.backdrop.is_empty()
+        self.position != Position::Static || self.lifted || self.stacks || self.opacity < 0.999 || self.fx.grouped() || self.fx.moves() || !self.fx.backdrop.is_empty()
     }
     /// Whether it is what absolutely positioned boxes inside it are placed against.
     pub fn contains_abs(&self) -> bool {
-        self.position != Position::Static || self.fx.moves() || !self.fx.filter.is_empty() || !self.fx.backdrop.is_empty()
+        self.position != Position::Static || self.contains_fixed()
+    }
+    /// Whether fixed ones are, too.
+    pub fn contains_fixed(&self) -> bool {
+        self.holds || self.fx.moves() || !self.fx.filter.is_empty() || !self.fx.backdrop.is_empty()
+    }
+    /// All the lines its text has.
+    pub fn lines(&self) -> u8 {
+        self.decos.as_ref().map_or(0, |d| d.iter().fold(0, |all, d| all | d.lines))
+    }
+    /// The radii of a corner, across and down.
+    pub fn corner(&self, i: usize) -> (Size, Size) {
+        (self.radius[i], self.radius_down.as_ref().map_or(self.radius[i], |r| r[i]))
+    }
+    pub fn round(&mut self, i: usize, (x, y): (Size, Size)) {
+        let mut down = self.radius_down.as_deref().copied().unwrap_or(self.radius);
+        (self.radius[i], down[i]) = (x, y);
+        self.radius_down = (down != self.radius).then(|| Rc::new(down));
     }
     /// Whether it cuts off what sticks out of it, in one direction at least.
     pub fn clips(&self) -> bool {
-        (self.overflow_x, self.overflow_y) != (Overflow::Visible, Overflow::Visible)
+        (self.overflow_x, self.overflow_y) != (Overflow::Visible, Overflow::Visible) || self.holds && self.contains("paint")
     }
     pub fn set_overflow(&mut self, o: Overflow) {
         (self.overflow, self.overflow_x, self.overflow_y) = (o, o, o);
@@ -482,6 +538,30 @@ pub struct Ctx {
     pub local_names: crate::map::HashSet<Rc<str>>,
 }
 
+/// Pixels and a share, and what is chosen from several of the kind once it is known of what they are shares.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Share {
+    pub px: f32,
+    pub pct: f32,
+    pub pick: Option<(crate::cssx::Choice, f32, Vec<Share>)>,
+}
+
+impl Share {
+    fn of(&self, base: f32) -> f32 {
+        self.px + base * self.pct / 100.0 + self.pick.as_ref().map_or(0.0, |(how, by, list)| by * how.of(&list.iter().map(|s| s.of(base)).collect::<Vec<_>>()))
+    }
+    fn new(c: &crate::cssx::Calc, px: &dyn Fn(&crate::cssx::Calc) -> f32) -> Share {
+        Share { px: px(c), pct: c.pct, pick: c.choice().map(|(how, by, list)| (how, by, list.iter().map(|c| Share::new(c, px)).collect())) }
+    }
+}
+
+/// All there are, as a size is to stay small. Pages have few, and the same ones again and again.
+static SHARES: std::sync::Mutex<Vec<std::sync::Arc<Share>>> = std::sync::Mutex::new(Vec::new());
+
+pub fn share(i: u32) -> std::sync::Arc<Share> {
+    SHARES.lock().unwrap()[i as usize].clone()
+}
+
 fn to_size(l: Len, em: f32, cx: &Ctx) -> Size {
     match l {
         Len::Px(v) => Size::Px(v),
@@ -492,7 +572,20 @@ fn to_size(l: Len, em: f32, cx: &Ctx) -> Size {
         Len::Vh(v) => Size::Px(v * cx.vh / 100.0),
         Len::Calc(i) => {
             let c = crate::cssx::calc_get(i);
-            let px = c.px + c.em * em + c.rem * cx.root_font + c.vw * cx.vw / 100.0 + c.vh * cx.vh / 100.0;
+            let sum = |c: &crate::cssx::Calc| c.px + c.em * em + c.rem * cx.root_font + c.vw * cx.vw / 100.0 + c.vh * cx.vh / 100.0;
+            if c.choice().is_some() {
+                if !c.hangs_on_layout() {
+                    return Size::Px(c.come_to(&sum));
+                }
+                let new = Share::new(&c, &sum);
+                let mut all = SHARES.lock().unwrap();
+                let at = all.iter().rposition(|s| **s == new).unwrap_or_else(|| {
+                    all.push(new.into());
+                    all.len() - 1
+                });
+                return Size::Pick(at as u32);
+            }
+            let px = sum(&c);
             if c.pct == 0.0 { Size::Px(px) } else { Size::Calc(px, c.pct) }
         }
         Len::Auto => Size::Auto,
@@ -611,7 +704,8 @@ pub fn copy_prop(st: &mut Style, from: &Style, prop: Prop) {
         ContainerName => st.container_name = from.container_name.clone(),
         BackgroundRepeat => Rc::make_mut(&mut st.bg).repeats = from.bg.repeats.clone(),
         BackgroundPosition => Rc::make_mut(&mut st.bg).positions = from.bg.positions.clone(),
-        BackgroundAttachment => Rc::make_mut(&mut st.bg).fixed = from.bg.fixed,
+        BackgroundPositionX | BackgroundPositionY => positions(st, &from.bg.positions, prop == BackgroundPositionX),
+        BackgroundAttachment => Rc::make_mut(&mut st.bg).attach = from.bg.attach.clone(),
         FontFamily => st.font_family = from.font_family.clone(),
         FontSize => (st.font_size, st.exact_size) = (from.font_size, from.exact_size),
         FontWeight => st.font_weight = from.font_weight,
@@ -619,10 +713,12 @@ pub fn copy_prop(st: &mut Style, from: &Style, prop: Prop) {
         LineHeight => st.line_height = from.line_height,
         TextAlign => st.text_align = from.text_align,
         Direction => st.rtl = from.rtl,
-        TextDecoration => (st.text_decoration, st.deco_color) = (from.text_decoration, from.deco_color),
+        TextDecoration => st.text_decoration = from.text_decoration,
         TextIndent => st.text_indent = from.text_indent,
         TextTransform => st.text_transform = from.text_transform,
         WhiteSpace => st.white_space = from.white_space,
+        WhiteSpaceCollapse => st.white_space = crate::css::WhiteSpace::of(from.white_space.parts().0, st.white_space.wraps()),
+        TextWrapMode => st.white_space = crate::css::WhiteSpace::of(st.white_space.parts().0, from.white_space.wraps()),
         WordBreak => st.word_break = from.word_break,
         OverflowWrap => st.overflow_wrap = from.overflow_wrap,
         VerticalAlign => st.vertical_align = from.vertical_align,
@@ -633,12 +729,12 @@ pub fn copy_prop(st: &mut Style, from: &Style, prop: Prop) {
         ColumnRuleStyle => st.column_rule.1 = from.column_rule.1,
         ColumnRuleColor => st.column_rule.2 = from.column_rule.2,
         ColumnSpan => st.column_span = from.column_span,
-        BreakInside => st.breaks.0 = from.breaks.0,
-        BreakBefore => st.breaks.1 = from.breaks.1,
-        BreakAfter => st.breaks.2 = from.breaks.2,
+        BreakInside => st.breaks[0] = from.breaks[0],
+        BreakBefore => st.breaks[1] = from.breaks[1],
+        BreakAfter => st.breaks[2] = from.breaks[2],
         OverflowX => st.overflow_x = from.overflow_x,
         OverflowY => st.overflow_y = from.overflow_y,
-        ScrollbarWidth => st.no_bars = from.no_bars,
+        ScrollbarWidth => (st.no_bars, st.thin_bars) = (from.no_bars, from.thin_bars),
         Visibility => st.visibility = from.visibility,
         PointerEvents => {
             st.pointer_events = from.pointer_events;
@@ -693,10 +789,10 @@ pub fn copy_prop(st: &mut Style, from: &Style, prop: Prop) {
         GridTemplateAreas => st.grid_areas = from.grid_areas.clone(),
         GridAutoColumns => st.grid_auto[0] = from.grid_auto[0].clone(),
         GridAutoRows => st.grid_auto[1] = from.grid_auto[1].clone(),
-        BorderTopLeftRadius => st.radius[0] = from.radius[0],
-        BorderTopRightRadius => st.radius[1] = from.radius[1],
-        BorderBottomRightRadius => st.radius[2] = from.radius[2],
-        BorderBottomLeftRadius => st.radius[3] = from.radius[3],
+        BorderTopLeftRadius | BorderTopRightRadius | BorderBottomRightRadius | BorderBottomLeftRadius => {
+            let i = prop as usize - BorderTopLeftRadius as usize;
+            st.round(i, from.corner(i));
+        }
         AspectRatio => st.aspect_ratio = from.aspect_ratio,
         ObjectFit => st.object_fit = from.object_fit,
         Translate => Rc::make_mut(&mut st.fx).translate = from.fx.translate,
@@ -707,6 +803,19 @@ pub fn copy_prop(st: &mut Style, from: &Style, prop: Prop) {
         | MarkerEnd | PaintOrder | ColorInterpolationFilters | StopColor | StopOpacity | FloodColor | FloodOpacity | LightingColor | VectorEffect | MaskType | AlignmentBaseline | BaselineShift
         | TransformBox | Cx | Cy | R | Rx | Ry | X | Y | D => crate::svgcss::copy(st, from, prop),
         Custom | Deferred => {}
+        _ => crate::rare::copy(st, from, prop),
+    }
+}
+
+/// Set one part of the places of the background pictures, leaving the other as it was.
+fn positions(st: &mut Style, to: &[(Size, Size)], across: bool) {
+    let old = &st.bg.positions;
+    let list = (0..old.len().max(to.len())).map(|i| {
+        let (old, new) = (old[i % old.len()], to[i % to.len()]);
+        if across { (new.0, old.1) } else { (old.0, new.1) }
+    }).collect();
+    if *old != list {
+        Rc::make_mut(&mut st.bg).positions = list;
     }
 }
 
@@ -794,6 +903,10 @@ fn apply(st: &mut Style, parent: &Style, prop: Prop, val: &Val, cx: &Ctx) {
                 Rc::make_mut(&mut st.bg).positions = list;
             }
         }
+        (P::BackgroundPositionX | P::BackgroundPositionY, Val::Positions(list)) => {
+            let list: Vec<(Size, Size)> = list.iter().map(|(x, y)| (size(x), size(y))).collect();
+            positions(st, &list, prop == P::BackgroundPositionX);
+        }
         (P::BackgroundSize, Val::BgSizes(list)) => {
             let list: Vec<BgSize<Size>> = list
                 .iter()
@@ -817,11 +930,12 @@ fn apply(st: &mut Style, parent: &Style, prop: Prop, val: &Val, cx: &Ctx) {
                 Rc::make_mut(&mut st.bg).origins = b.to_vec();
             }
         }
-        (P::BackgroundAttachment, Val::Bool(b)) => {
-            if st.bg.fixed != *b {
-                Rc::make_mut(&mut st.bg).fixed = *b;
+        (P::BackgroundAttachment, Val::Boxes(b)) => {
+            if st.bg.attach[..] != b[..] {
+                Rc::make_mut(&mut st.bg).attach = b.to_vec();
             }
         }
+        (_, Val::Rare(v)) => crate::rare::apply(st, prop, v, &size),
         (P::Transform, Val::Transform(list)) => {
             if !(list.is_empty() && st.fx.transform.is_empty()) {
                 Rc::make_mut(&mut st.fx).transform = list
@@ -845,7 +959,7 @@ fn apply(st: &mut Style, parent: &Style, prop: Prop, val: &Val, cx: &Ctx) {
                 .iter()
                 .map(|f| match f {
                     Filter::Blur(l) => Filter::Blur(to_px(*l, em, cx)),
-                    Filter::Colors(m) => Filter::Colors(*m),
+                    Filter::Colors(n, k, m) => Filter::Colors(n, *k, *m),
                     Filter::Opacity(o) => Filter::Opacity(*o),
                     Filter::Shadow(x, y, b, c) => Filter::Shadow(to_px(*x, em, cx), to_px(*y, em, cx), to_px(*b, em, cx), Some(c.unwrap_or(color))),
                 })
@@ -947,10 +1061,12 @@ fn apply(st: &mut Style, parent: &Style, prop: Prop, val: &Val, cx: &Ctx) {
         }
         (P::TextAlign, Val::TextAlign(t)) => st.text_align = *t,
         (P::Direction, Val::Bool(rtl)) => st.rtl = *rtl,
-        (P::TextDecoration, Val::Bits(b)) => (st.text_decoration, st.deco_color) = (*b, None),
+        (P::TextDecoration, Val::Bits(b)) => st.text_decoration = *b,
         (P::TextIndent, Val::Len(l)) => st.text_indent = size(l),
         (P::TextTransform, Val::TextTransform(t)) => st.text_transform = *t,
         (P::WhiteSpace, Val::WhiteSpace(w)) => st.white_space = *w,
+        (P::WhiteSpaceCollapse, Val::Bits(b)) => st.white_space = WhiteSpace::of(usize::from(*b), st.white_space.wraps()),
+        (P::TextWrapMode, Val::Bool(wraps)) => st.white_space = WhiteSpace::of(st.white_space.parts().0, *wraps),
         (P::WordBreak, Val::WordBreak(w)) => st.word_break = *w,
         (P::OverflowWrap, Val::OverflowWrap(w)) => st.overflow_wrap = *w,
         (P::VerticalAlign, Val::VAlign(v)) => {
@@ -974,9 +1090,9 @@ fn apply(st: &mut Style, parent: &Style, prop: Prop, val: &Val, cx: &Ctx) {
         (P::ColumnRuleStyle, Val::BorderStyle(b)) => st.column_rule.1 = *b,
         (P::ColumnRuleColor, Val::Color(c)) => st.column_rule.2 = *c,
         (P::ColumnSpan, Val::Bool(b)) => st.column_span = *b,
-        (P::BreakInside, Val::Bool(b)) => st.breaks.0 = *b,
-        (P::BreakBefore, Val::Bool(b)) => st.breaks.1 = *b,
-        (P::BreakAfter, Val::Bool(b)) => st.breaks.2 = *b,
+        (P::BreakInside, Val::Break(b)) => st.breaks[0] = *b,
+        (P::BreakBefore, Val::Break(b)) => st.breaks[1] = *b,
+        (P::BreakAfter, Val::Break(b)) => st.breaks[2] = *b,
         (P::HeightFit, Val::Bool(b)) => st.height_fit = *b,
         (P::Appearance, Val::Bool(b)) => st.bare = *b,
         (P::BoxOrient, Val::Bool(b)) => st.old.down = *b,
@@ -988,7 +1104,7 @@ fn apply(st: &mut Style, parent: &Style, prop: Prop, val: &Val, cx: &Ctx) {
         (P::LineClamp, Val::Int(i)) => st.line_clamp = i.map(|n| n.max(0) as u32),
         (P::OverflowX, Val::Overflow(o)) => st.overflow_x = *o,
         (P::OverflowY, Val::Overflow(o)) => st.overflow_y = *o,
-        (P::ScrollbarWidth, Val::Bool(b)) => st.no_bars = *b,
+        (P::ScrollbarWidth, Val::Bits(b)) => (st.no_bars, st.thin_bars) = (*b == 1, *b == 2),
         (P::OutlineWidth, Val::Len(l)) => st.outline.0 = to_px(*l, em, cx),
         (P::OutlineStyle, Val::BorderStyle(b)) => st.outline.1 = *b,
         (P::OutlineColor, Val::Color(c)) => st.outline.2 = *c,
@@ -1044,10 +1160,7 @@ fn apply(st: &mut Style, parent: &Style, prop: Prop, val: &Val, cx: &Ctx) {
         (P::GridTemplateAreas, Val::GridAreas(a)) => st.grid_areas = a.clone(),
         (P::GridAutoColumns, Val::GridTracks(t)) => st.grid_auto[0] = t.iter().map(|t| t.map(&least0)).collect(),
         (P::GridAutoRows, Val::GridTracks(t)) => st.grid_auto[1] = t.iter().map(|t| t.map(&least0)).collect(),
-        (P::BorderTopLeftRadius, Val::Len(l)) => st.radius[0] = size(l),
-        (P::BorderTopRightRadius, Val::Len(l)) => st.radius[1] = size(l),
-        (P::BorderBottomRightRadius, Val::Len(l)) => st.radius[2] = size(l),
-        (P::BorderBottomLeftRadius, Val::Len(l)) => st.radius[3] = size(l),
+        (P::BorderTopLeftRadius | P::BorderTopRightRadius | P::BorderBottomRightRadius | P::BorderBottomLeftRadius, Val::Pos(x, y)) => st.round(prop as usize - P::BorderTopLeftRadius as usize, (size(x), size(y))),
         (P::AspectRatio, Val::Num(n)) => st.aspect_ratio = *n,
         (P::ObjectFit, Val::ObjectFit(o)) => st.object_fit = *o,
         (P::Translate, Val::Pos(x, y)) => Rc::make_mut(&mut st.fx).translate = (size(x), size(y)),
@@ -1472,13 +1585,14 @@ th { text-align: center }
 img, object, embed, video, canvas, svg|svg, iframe { display: inline-block }
 svg|script, svg|style, svg|title, svg|desc, svg|metadata { display: none }
 svg|svg svg|svg, svg|symbol, svg|marker, svg|pattern, svg|foreignObject { overflow: hidden }
-input, button, select, textarea { display: inline-block; font-family: sans-serif; font-size: 13.3333px;
+input, button, select, textarea { display: inline-block; appearance: auto; font-family: sans-serif; font-size: 13.3333px;
         color: black; line-height: normal; text-align: left; text-indent: 0; text-transform: none;
         letter-spacing: normal; word-spacing: normal; text-shadow: none;
         white-space: pre; font-weight: normal; font-style: normal }
 input::placeholder, textarea::placeholder { color: #757575 }
 q::before { content: open-quote }
 q::after { content: close-quote }
+meter, progress { appearance: auto }
 input, textarea, select { border: 2px inset #767676; background-color: white; padding: 1px 2px }
 button, select { white-space: normal }
 select { border: 1px solid #767676; padding: 0 }
@@ -1495,7 +1609,7 @@ input[type=color] { border: 1px solid #767676; padding: 1px 2px; background-colo
 input[type=search], input[type=text], input:not([type]) { cursor: text }
 summary, label { cursor: default }
 a:any-link, svg|a:any-link { cursor: pointer }
-textarea { white-space: pre-wrap; overflow-wrap: break-word; cursor: text; font-family: monospace; vertical-align: text-bottom; padding: 2px;
+textarea { resize: both; white-space: pre-wrap; overflow-wrap: break-word; cursor: text; font-family: monospace; vertical-align: text-bottom; padding: 2px;
         border: 1px solid #767676; border-radius: 3px }
 fieldset { border: 2px groove #c0c0c0; padding: .35em .75em .625em; margin: 0 2px }
 iframe { border: 2px inset #eee }
@@ -1877,7 +1991,7 @@ impl StyleTree {
         let mut st = Style::inherit(parent);
         st.local_vars = cx.local_init.clone();
         cascade(&mut st, parent, &matched, cx);
-        finish(&mut st, false);
+        finish(&mut st, parent, false);
         Some(st)
     }
 
@@ -2135,12 +2249,54 @@ impl Default for OldBox {
     }
 }
 
-fn finish(st: &mut Style, is_root: bool) {
-    st.join_overflow();
-    // A decoration keeps the colour of the box that set it, for all the text under that box.
-    if st.text_decoration != 0 && st.deco_color.is_none() {
-        st.deco_color = Some(st.color);
+/// What lines the text of a box has: those of the boxes around it, which reach into it unless it is
+/// out of the flow or stands in a line as a whole (Text Decoration 3, 2), and its own.
+fn decorate(st: &mut Style, parent: &Style) {
+    let alone = st.is_abs() || st.float != Float::None || matches!(st.display, Display::InlineBlock | Display::InlineTable | Display::InlineFlex | Display::InlineGrid);
+    let mut decos = if alone { None } else { parent.decos.clone() };
+    if st.text_decoration != 0 {
+        let px = |p: Prop| match st.said(p) {
+            Some(crate::rare::R::Len(l)) => Some(l.or0(st.font_size)),
+            _ => None,
+        };
+        let own = Deco {
+            lines: st.text_decoration,
+            color: st.tint(Prop::DecorationColor).unwrap_or(st.color),
+            style: Stroke::parse(st.word(Prop::DecorationStyle)).unwrap_or(Stroke::Solid),
+            thick: px(Prop::DecorationThickness).unwrap_or(st.font_size / 10.0).max(0.0),
+            auto: px(Prop::DecorationThickness).is_none(),
+            offset: px(Prop::UnderlineOffset),
+            under: st.word(Prop::UnderlinePosition).starts_with("under"),
+        };
+        decos.get_or_insert_with(Rc::default);
+        decos.as_mut().map(Rc::make_mut).unwrap().push(own);
     }
+    if st.decos != decos {
+        st.decos = decos;
+    }
+}
+
+/// What a box is for the boxes inside it by what it says it holds, or says is going to change.
+fn contain(st: &mut Style) {
+    if st.rare.is_empty() {
+        return;
+    }
+    // A box in a line of text has nothing to hold or to move.
+    let boxed = !matches!(st.display, Display::Inline | Display::Contents | Display::None);
+    let held = boxed && (st.contains("paint") || st.contains("layout"));
+    let will = |of: &[&str]| st.word(Prop::WillChange).split(", ").any(|w| of.contains(&w));
+    let moves = boxed && will(&["transform", "-webkit-transform", "translate", "rotate", "scale", "perspective"]);
+    let (holds, stacks) = (
+        held || moves || will(&["filter", "backdrop-filter", "-webkit-filter", "-webkit-backdrop-filter"]),
+        st.word(Prop::Isolation) == "isolate" || will(&["opacity", "mix-blend-mode", "isolation", "clip-path", "mask", "mask-image", "position"]),
+    );
+    (st.holds, st.stacks) = (holds, holds || stacks);
+}
+
+fn finish(st: &mut Style, parent: &Style, is_root: bool) {
+    st.join_overflow();
+    contain(st);
+    decorate(st, parent);
     if st.display == Display::None {
         return;
     }
@@ -2346,6 +2502,23 @@ fn cascade_plain(st: &mut Style, parent: &Style, matched: &[(&Decl, Tier)], cx: 
             }
         }
     }
+}
+
+/// A colour of the browser's own sheet as it is on a dark page.
+fn in_the_dark(d: &Decl) -> Option<Decl> {
+    let Val::Color(Some(c)) = d.1 else { return None };
+    let to = match (d.0, c.r, c.g, c.b) {
+        (Prop::Color, 0, 0, 0) => Color::WHITE,
+        (Prop::Color, 0, 0, 238) => Color::rgb(158, 158, 255),
+        (Prop::Color, 85, 26, 139) => Color::rgb(208, 173, 240),
+        (Prop::Color, 84, 84, 84) => Color::rgb(170, 170, 170),
+        (Prop::BackgroundColor, 255, 255, 255) => Color::rgb(59, 59, 59),
+        (Prop::BackgroundColor, 239, 239, 239) => Color::rgb(107, 107, 107),
+        (_, 118, 118, 118) => Color::rgb(133, 133, 133),
+        (_, 192, 192, 192) => Color::rgb(107, 107, 107),
+        _ => return None,
+    };
+    Some((d.0, Val::Color(Some(Color { a: c.a, ..to })), d.2))
 }
 
 /// The style a keyframe's declarations give an element.
@@ -2985,14 +3158,31 @@ impl Engine {
         st.local_vars = self.cx.local_init.clone();
         cascade(&mut st, &parent, &matched, &self.cx);
         let is_root = parent_el.is_none();
-        finish(&mut st, is_root);
+        // Dark pages are few, so they are styled twice where that says something else of the colours.
+        if st.dark() && (is_root || matches!(e.tag.as_str(), "input" | "button" | "select" | "textarea" | "a" | "fieldset")) {
+            let dark: Vec<Option<Decl>> = matched.iter().map(|(d, t)| if *t == UA { in_the_dark(d) } else { None }).collect();
+            let all: Vec<(&Decl, Tier)> = matched.iter().zip(&dark).map(|(m, dark)| (dark.as_ref().unwrap_or(m.0), m.1)).collect();
+            let mut again = Style::inherit(&parent);
+            (again.look, again.local_vars) = (st.look.clone(), self.cx.local_init.clone());
+            if is_root {
+                again.color = Color::WHITE;
+            }
+            cascade(&mut again, &parent, &all, &self.cx);
+            st = again;
+        }
+        finish(&mut st, &parent, is_root);
         if is_root {
             self.cx.root_font = st.font_size;
         }
         let scripted = dom.animations.get(&node).map_or(&[][..], |l| l);
         let mut st = if st.anim.any() || !scripted.is_empty() || self.clock.knows(node, 0) {
             let frame = |base: &Style, decls: &[Decl]| keyframe(base, &parent, decls, &self.cx);
-            self.clock.show(node, 0, Rc::new(st), &self.keyframes, scripted, &frame)
+            let mut st = self.clock.show(node, 0, Rc::new(st), &self.keyframes, scripted, &frame);
+            // What moves may be its lines, or the colour they have.
+            if st.text_decoration != 0 {
+                decorate(Rc::make_mut(&mut st), &parent);
+            }
+            st
         } else {
             Rc::new(st)
         };
@@ -3006,7 +3196,7 @@ impl Engine {
                     let mut ps = Style::inherit(&st);
                     ps.local_vars = self.cx.local_init.clone();
                     cascade(&mut ps, &st, &m, &self.cx);
-                    finish(&mut ps, false);
+                    finish(&mut ps, &st, false);
                     if ps.content.is_some() && ps.display != Display::None {
                         let nth = if which == PseudoEl::Before { 1 } else { 2 };
                         let shown = (ps.anim.any() || self.clock.knows(node, nth)).then(|| {
@@ -3033,7 +3223,7 @@ impl Engine {
                 let mut ps = Style::inherit(&st);
                 ps.local_vars = self.cx.local_init.clone();
                 cascade(&mut ps, &st, &m, &self.cx);
-                finish(&mut ps, false);
+                finish(&mut ps, &st, false);
                 tree.more.insert((node, which), Rc::new(ps));
             }
         }
@@ -3050,7 +3240,7 @@ impl Engine {
             let new = Selected {
                 color: Some(ps.color).filter(|c| *c != NONE).or(old.color),
                 background: Some(ps.background_color).filter(|c| *c != NONE).or(old.background),
-                decoration: Some((ps.text_decoration, ps.deco_color)).filter(|d| d.0 != 0x80).or(old.decoration),
+                decoration: Some((ps.text_decoration, ps.tint(Prop::DecorationColor))).filter(|d| d.0 != 0x80).or(old.decoration),
                 shadow: Some(ps.text_shadow).filter(|s| !s.is_empty()).or(old.shadow),
             };
             Rc::make_mut(&mut st).selection = Some(Rc::new(new));

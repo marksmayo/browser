@@ -1,7 +1,8 @@
 //! Styles as scripts see them: what `getComputedStyle` says of each property.
 
-use crate::css::{self, Color, Display, GradientKind, Len, Reach, Tok};
-use crate::effects::{BgImage, BgSize, Blend, Effects, Filter};
+use crate::anim::Ease;
+use crate::css::{self, Break, Color, Display, GradientKind, Len, Reach, Tile, Tok};
+use crate::effects::{BgImage, BgSize, Blend, Effects, Filter, ATTACHMENTS};
 use crate::gridcss::{Bound, GridLine, Part, Template, Times, Track};
 use crate::style::{LineH, Size, Style, VAlignC};
 use std::rc::Rc;
@@ -19,16 +20,56 @@ fn kebab(debug: String) -> String {
     out
 }
 
-fn px(v: f32) -> String {
-    if v == v.round() { format!("{}px", v as i64) } else { format!("{}px", (v * 1000.0).round() / 1000.0) }
+/// A number in six digits, as many as Chrome writes.
+pub fn num(v: f32) -> String {
+    if v == v.round() && v.abs() < 1e9 {
+        return (v as i64).to_string();
+    }
+    let after = (5 - v.abs().log10().floor() as i32).clamp(0, 12) as usize;
+    let s = format!("{v:.after$}");
+    if s.contains('.') { s.trim_end_matches('0').trim_end_matches('.').to_string() } else { s }
 }
 
-fn size(s: Size, auto: &str) -> String {
+fn px(v: f32) -> String {
+    format!("{}px", num(v))
+}
+
+/// A length the layout came to, which Chrome keeps in 64ths of a pixel.
+fn laid(v: f32) -> String {
+    px((v * 64.0 + 0.05).floor() / 64.0)
+}
+
+/// A share of something that is chosen from several, as it might have been written.
+fn chosen(s: &crate::style::Share, outside: bool) -> String {
+    use crate::cssx::Choice;
+    let plain = || match (s.px, s.pct) {
+        (v, 0.0) => px(v),
+        (0.0, p) => format!("{}%", num(p)),
+        (v, p) => format!("{}% {} {}", num(p), if v < 0.0 { '-' } else { '+' }, px(v.abs())),
+    };
+    let Some((how, by, of)) = &s.pick else { return plain() };
+    let list: Vec<String> = of.iter().map(|s| chosen(s, false)).collect();
+    let mut out = match how {
+        Choice::Sum => list.join(" + "),
+        how => format!("{}({})", match how { Choice::Min => "min", Choice::Max => "max", _ => "clamp" }, list.join(", ")),
+    };
+    let bare = *by == 1.0 && *how != Choice::Sum && s.px == 0.0 && s.pct == 0.0;
+    if *by != 1.0 {
+        out = format!("({} * {out})", num(*by));
+    }
+    if s.px != 0.0 || s.pct != 0.0 {
+        out = format!("{} + {out}", plain());
+    }
+    if outside && !bare { format!("calc({out})") } else { out }
+}
+
+pub fn size(s: Size, auto: &str) -> String {
     match s {
         Size::Auto => auto.to_string(),
         Size::Px(v) => px(v),
-        Size::Pct(p) => format!("{p}%"),
-        Size::Calc(v, p) => format!("calc({p}% + {})", px(v)),
+        Size::Pct(p) => format!("{}%", num(p)),
+        Size::Pick(i) => chosen(&crate::style::share(i), true),
+        Size::Calc(v, p) => format!("calc({}% {} {})", num(p), if v < 0.0 { '-' } else { '+' }, px(v.abs())),
         Size::Min => "min-content".to_string(),
         Size::Max => "max-content".to_string(),
         Size::Fit => "fit-content".to_string(),
@@ -72,7 +113,7 @@ pub struct Used {
 }
 
 /// One value for each side, as short as it can be said.
-fn sides(v: [String; 4]) -> String {
+pub fn sides(v: [String; 4]) -> String {
     let n = if v[3] != v[1] { 4 } else if v[2] != v[0] { 3 } else if v[1] != v[0] { 2 } else { 1 };
     v[..n].join(" ")
 }
@@ -142,13 +183,9 @@ fn filters(list: &[Filter<f32>], text: Color) -> String {
     }
     let one = |f: &Filter<f32>| match f {
         Filter::Blur(r) => format!("blur({})", px(*r)),
-        Filter::Opacity(o) => format!("opacity({o})"),
+        Filter::Opacity(o) => format!("opacity({})", num(*o)),
         Filter::Shadow(x, y, blur, c) => format!("drop-shadow({} {} {} {})", color(c.unwrap_or(text)), px(*x), px(*y), px(*blur)),
-        // Only the matrix is kept, so its amount is told and its kind guessed from its shape.
-        Filter::Colors(m) if m[0][1] == 0.0 && m[0][3] == 0.0 => format!("brightness({})", m[0][0]),
-        Filter::Colors(m) if m[0][1] == 0.0 && m[0][0] > 0.0 => format!("contrast({})", m[0][0]),
-        Filter::Colors(m) if m[0][1] == 0.0 => format!("invert({})", m[0][3]),
-        Filter::Colors(_) => "grayscale(1)".to_string(),
+        Filter::Colors(name, k, _) => format!("{name}({}{})", num(*k), if *name == "hue-rotate" { "deg" } else { "" }),
     };
     list.iter().map(one).collect::<Vec<_>>().join(" ")
 }
@@ -269,8 +306,115 @@ pub fn family(f: &str) -> String {
     if plain || (f.starts_with('"') && crate::webfont::generic(f.trim_matches('"'))) { f.to_string() } else { quoted(f) }
 }
 
-fn quoted(s: &str) -> String {
+/// The lines over, under and through text.
+pub fn decoration_lines(bits: u8) -> String {
+    let on: Vec<&str> = [(1, "underline"), (2, "overline"), (4, "line-through")].into_iter().filter(|(bit, _)| bits & bit != 0).map(|(_, n)| n).collect();
+    if on.is_empty() { "none".to_string() } else { on.join(" ") }
+}
+
+fn ease(e: &Ease) -> String {
+    match e {
+        e if *e == crate::anim::EASE => "ease".to_string(),
+        Ease::Linear => "linear".to_string(),
+        Ease::Cubic(a, b, c, d) => match (a, b, c, d) {
+            (0.42, 0.0, 1.0, 1.0) => "ease-in".to_string(),
+            (0.0, 0.0, 0.58, 1.0) => "ease-out".to_string(),
+            (0.42, 0.0, 0.58, 1.0) => "ease-in-out".to_string(),
+            _ => format!("cubic-bezier({}, {}, {}, {})", num(*a), num(*b), num(*c), num(*d)),
+        },
+        Ease::Steps(n, start, end) => format!("steps({n}{})", match (start, end) {
+            (true, false) => ", start",
+            (true, true) => ", jump-both",
+            (false, false) => ", jump-none",
+            (false, true) => "",
+        }),
+        Ease::Points(list) => format!("linear({})", self::list(list, |(x, y)| format!("{} {}%", num(*y), num(x * 100.0)))),
+    }
+}
+
+fn which(w: &crate::anim::Which) -> String {
+    match w {
+        crate::anim::Which::All => "all".to_string(),
+        crate::anim::Which::None => "none".to_string(),
+        crate::anim::Which::Props(n, _) => n.to_string(),
+    }
+}
+
+fn secs(t: &f32) -> String {
+    format!("{}s", num(t / 1000.0))
+}
+
+const WAYS: [&str; 4] = ["normal", "reverse", "alternate", "alternate-reverse"];
+const FILLS: [&str; 4] = ["none", "forwards", "backwards", "both"];
+
+/// The `transition` or `animation` shorthand: of each, what is not as it is at first. Lists that are
+/// not of a length cannot be said in one.
+fn moves(s: &crate::anim::Spec, transition: bool) -> String {
+    let n = if transition { s.which.len() } else { s.names.len() };
+    let even = if transition { [s.t_time.len(), s.t_ease.len(), s.t_delay.len()].iter().all(|l| *l == n) } else { [s.time.len(), s.ease.len(), s.delay.len(), s.count.len(), s.direction.len(), s.fill.len(), s.paused.len()].iter().all(|l| *l == n) };
+    if !even {
+        return String::new();
+    }
+    let one = |i: usize| {
+        let (time, e, delay) = if transition { (s.t_time[i], &s.t_ease[i], s.t_delay[i]) } else { (s.time[i], &s.ease[i], s.delay[i]) };
+        let mut parts = Vec::new();
+        if transition && s.which[i] != crate::anim::Which::All {
+            parts.push(which(&s.which[i]));
+        }
+        // With a delay the time is said too, or it would be taken for it.
+        if time != 0.0 || delay != 0.0 {
+            parts.push(secs(&time));
+        }
+        if *e != crate::anim::EASE {
+            parts.push(ease(e));
+        }
+        if delay != 0.0 {
+            parts.push(secs(&delay));
+        }
+        if !transition {
+            if s.count[i] != 1.0 {
+                parts.push(count(&s.count[i]));
+            }
+            parts.extend([(WAYS[usize::from(s.direction[i] & 3)], "normal"), (FILLS[usize::from(s.fill[i] & 3)], "none"), (if s.paused[i] { "paused" } else { "" }, "")].iter().filter(|p| p.0 != p.1).map(|p| p.0.to_string()));
+            parts.extend(s.names[i].as_deref().map(ident));
+        }
+        if parts.is_empty() { if transition { "all" } else { "none" }.to_string() } else { parts.join(" ") }
+    };
+    (0..n).map(one).collect::<Vec<_>>().join(", ")
+}
+
+fn count(c: &f32) -> String {
+    if c.is_finite() { num(*c) } else { "infinite".to_string() }
+}
+
+pub fn quoted(s: &str) -> String {
     format!("\"{}\"", s.replace('\\', "\\\\").replace('"', "\\\""))
+}
+
+fn image(i: &BgImage) -> String {
+    match i {
+        BgImage::None => "none".to_string(),
+        BgImage::Url(u) => format!("url({})", quoted(u)),
+        BgImage::Gradient(g) => gradient(g),
+    }
+}
+
+fn repeat(r: &css::BgRepeat) -> String {
+    match *r {
+        (Tile::Repeat, Tile::No) => "repeat-x".to_string(),
+        (Tile::No, Tile::Repeat) => "repeat-y".to_string(),
+        (x, y) if x == y => x.name().to_string(),
+        (x, y) => format!("{} {}", x.name(), y.name()),
+    }
+}
+
+fn bg_size(s: &BgSize<Size>) -> String {
+    match s {
+        BgSize::Cover => "cover".to_string(),
+        BgSize::Contain => "contain".to_string(),
+        BgSize::Len(Size::Auto, Size::Auto) => "auto".to_string(),
+        BgSize::Len(w, h) => format!("{} {}", size(*w, "auto"), size(*h, "auto")),
+    }
 }
 
 const CORNERS: [&str; 4] = ["top-left", "top-right", "bottom-right", "bottom-left"];
@@ -281,18 +425,32 @@ pub fn value(st: &Style, prop: &str, used: &mut dyn FnMut() -> Option<Used>) -> 
     if prop.starts_with("--") {
         return st.vars.get(prop).or_else(|| st.local_vars.get(prop)).map(|v| text(v).trim().to_string());
     }
+    // Those that go by the direction of the text stand for others.
+    match css::logical(prop) {
+        Some([one]) => return value(st, one, used),
+        Some(all) => {
+            let parts: Vec<String> = all.iter().map(|p| value(st, p, used).unwrap_or_default()).collect();
+            return Some(match &parts[..] {
+                [a, b] if a == b => a.clone(),
+                // Nothing says two different borders in one.
+                _ if matches!(prop, "border-inline" | "border-block") => String::new(),
+                all => all.join(" "),
+            });
+        }
+        None => {}
+    }
     let shown = !matches!(st.display, Display::None | Display::Contents);
     match prop {
         "width" | "height" if shown => {
             if let Some((w, h)) = used().and_then(|u| u.size) {
-                return Some(px(if prop == "width" { w } else { h }));
+                return Some(laid(if prop == "width" { w } else { h }));
             }
         }
         "margin-top" | "margin-right" | "margin-bottom" | "margin-left" | "padding-top" | "padding-right" | "padding-bottom" | "padding-left" => {
             let i = side(prop)?;
             let own = if prop.starts_with('m') { st.margin[i] } else { st.padding[i] };
             if let (false, true, Some(u)) = (matches!(own, Size::Px(_)), shown, if shown && !matches!(own, Size::Px(_)) { used() } else { None }) {
-                return Some(px(if prop.starts_with('m') { u.margin[i] } else { u.padding[i] }));
+                return Some(laid(if prop.starts_with('m') { u.margin[i] } else { u.padding[i] }));
             }
         }
         "grid-template-columns" | "grid-template-rows" if matches!(st.display, Display::Grid | Display::InlineGrid) => {
@@ -328,10 +486,16 @@ pub fn value(st: &Style, prop: &str, used: &mut dyn FnMut() -> Option<Used>) -> 
             return Some(if all.iter().any(|v| v.replace("rgb(", "").split(')').next().is_some_and(|v| v.contains(' ') && !v.contains(','))) { String::new() } else { all.join(" ") });
         }
         "border-top" | "border-right" | "border-bottom" | "border-left" => return Some(["width", "style", "color"].map(|k| part(&format!("{prop}-{k}"))).join(" ")),
-        "border-radius" => return Some(sides(CORNERS.map(|c| part(&format!("border-{c}-radius"))))),
+        "border-radius" => {
+            let along = |r: &[Size; 4]| sides(r.map(|r| size(r, "0px")));
+            return Some(match &st.radius_down {
+                Some(down) => format!("{} / {}", along(&st.radius), along(down)),
+                None => along(&st.radius),
+            });
+        }
         "inset" => return Some(sides(["top", "right", "bottom", "left"].map(&mut part))),
         "outline" => return Some(["outline-width", "outline-style", "outline-color"].map(&mut part).join(" ")),
-        "column-rule" => return Some(["column-rule-width", "column-rule-style", "column-rule-color"].map(&mut part).join(" ")),
+        "column-rule" => return Some(["column-rule-width", "column-rule-style", "column-rule-color"].map(&mut part).into_iter().filter(|p| p != "none").collect::<Vec<_>>().join(" ")),
         "columns" => return Some(format!("{} {}", part("column-width"), part("column-count")).replace("auto auto", "auto").replace("auto ", "").replace(" auto", "")),
         "flex" => return Some(["flex-grow", "flex-shrink", "flex-basis"].map(&mut part).join(" ")),
         "flex-flow" => return Some(["flex-direction", "flex-wrap"].map(&mut part).join(" ")),
@@ -357,7 +521,23 @@ pub fn value(st: &Style, prop: &str, used: &mut dyn FnMut() -> Option<Used>) -> 
             let line = Some(part("line-height")).filter(|l| l != "normal").map(|l| format!(" / {l}")).unwrap_or_default();
             return Some(format!("{}{line} {}", parts.iter().filter(|p| !matches!(p.as_str(), "normal" | "400")).cloned().collect::<Vec<_>>().join(" "), part("font-family")));
         }
-        "background" => return Some(format!("{} {} {} {} / {}", part("background-color"), part("background-image"), part("background-repeat"), part("background-position"), part("background-size"))),
+        "background" => {
+            let bg = &st.bg;
+            let n = bg.images.len().max(1);
+            let one = |i: usize| {
+                let of = |l: &[u8], names: &[&str]| names[usize::from(l[i % l.len()]) % names.len()].to_string();
+                let (at, by) = (bg.positions[i % bg.positions.len()], bg.sizes[i % bg.sizes.len()]);
+                let parts = [
+                    bg.images.get(i).map_or("none".to_string(), image), repeat(&bg.repeats[i % bg.repeats.len()]), of(&bg.attach, &ATTACHMENTS), format!("{} {} /", size(at.0, "0%"), size(at.1, "0%")),
+                    bg_size(&by), of(&bg.origins, &BOXES), of(&bg.clips, &BOXES),
+                ];
+                // The colour is that of the last one.
+                format!("{}{}", if i + 1 == n { format!("{} ", color(st.background_color)) } else { String::new() }, parts.join(" "))
+            };
+            return Some((0..n).map(one).collect::<Vec<_>>().join(", "));
+        }
+        "transition" => return Some(moves(&st.anim, true)),
+        "animation" => return Some(moves(&st.anim, false)),
         _ => {}
     }
     plain(st, prop)
@@ -378,22 +558,32 @@ fn plain(st: &Style, prop: &str) -> Option<String> {
             Some((false, by)) => format!("inset({})", sides(by.map(|s| size(s, "auto")))),
             _ => "none".to_string(),
         },
+        "clip" => match &st.clip {
+            Some((true, by)) => format!("rect({})", by.map(|s| size(s, "auto")).join(", ")),
+            _ => "auto".to_string(),
+        },
+        "container-type" => ["normal", "inline-size", "size"][st.container_type.min(2) as usize].to_string(),
+        "container-name" => st.container_name.as_deref().unwrap_or("none").to_string(),
+        "container" => match (st.container_name.as_deref().unwrap_or("none"), st.container_type) {
+            (name, 0) => name.to_string(),
+            (name, kind) => format!("{name} / {}", if kind == 1 { "inline-size" } else { "size" }),
+        },
         "display" if st.flow_root && st.display == Display::Block => "flow-root".to_string(),
         "display" => st.display.name().to_string(),
         "position" => st.position.name().to_string(),
         "float" | "css-float" => st.float.name().to_string(),
         "clear" => st.clear.name().to_string(),
-        "transition-duration" => list(&st.anim.t_time, |t| format!("{}s", t / 1000.0)),
-        "transition-delay" => list(&st.anim.t_delay, |t| format!("{}s", t / 1000.0)),
-        "transition-property" => list(&st.anim.which, |w| match w {
-            crate::anim::Which::All => "all".to_string(),
-            crate::anim::Which::None => "none".to_string(),
-            crate::anim::Which::Props(n, _) => n.to_string(),
-        }),
-        "animation-name" => list(&st.anim.names, |n| n.as_deref().unwrap_or("none").to_string()),
-        "animation-duration" => list(&st.anim.time, |t| format!("{}s", t / 1000.0)),
-        "animation-delay" => list(&st.anim.delay, |t| format!("{}s", t / 1000.0)),
-        "animation-iteration-count" => list(&st.anim.count, |c| if c.is_finite() { c.to_string() } else { "infinite".to_string() }),
+        "transition-duration" => list(&st.anim.t_time, secs),
+        "transition-delay" => list(&st.anim.t_delay, secs),
+        "transition-property" => list(&st.anim.which, which),
+        "transition-timing-function" => list(&st.anim.t_ease, ease),
+        "animation-timing-function" => list(&st.anim.ease, ease),
+        "animation-direction" => list(&st.anim.direction, |d| WAYS[usize::from(d & 3)].to_string()),
+        "animation-fill-mode" => list(&st.anim.fill, |f| FILLS[usize::from(f & 3)].to_string()),
+        "animation-name" => list(&st.anim.names, |n| n.as_deref().map_or("none".to_string(), ident)),
+        "animation-duration" => list(&st.anim.time, secs),
+        "animation-delay" => list(&st.anim.delay, secs),
+        "animation-iteration-count" => list(&st.anim.count, count),
         "animation-play-state" => list(&st.anim.paused, |p| if *p { "paused" } else { "running" }.to_string()),
         "pointer-events" => if st.pointer_events { "auto" } else { "none" }.to_string(),
         "visibility" => st.visibility.name().to_string(),
@@ -402,8 +592,10 @@ fn plain(st: &Style, prop: &str) -> Option<String> {
         "overflow" if st.overflow_x != st.overflow_y => format!("{} {}", st.overflow_x.name(), st.overflow_y.name()),
         "overflow" | "overflow-x" => st.overflow_x.name().to_string(),
         "overflow-y" => st.overflow_y.name().to_string(),
-        "scrollbar-width" => if st.no_bars { "none" } else { "auto" }.to_string(),
+        "scrollbar-width" => if st.no_bars { "none" } else if st.thin_bars { "thin" } else { "auto" }.to_string(),
         "white-space" => st.white_space.name().to_string(),
+        "white-space-collapse" => css::KEPT[st.white_space.parts().0].to_string(),
+        "text-wrap-mode" => if st.white_space.wraps() { "wrap" } else { "nowrap" }.to_string(),
         "word-break" => st.word_break.name().to_string(),
         "overflow-wrap" | "word-wrap" => st.overflow_wrap.name().to_string(),
         "text-align" => st.text_align.name().to_string(),
@@ -412,25 +604,15 @@ fn plain(st: &Style, prop: &str) -> Option<String> {
         "color" => color(st.color),
         "background-color" => color(st.background_color),
         "background-image" if st.bg.images.is_empty() => "none".to_string(),
-        "background-image" => list(&st.bg.images, |i| match i {
-            BgImage::None => "none".to_string(),
-            BgImage::Url(u) => format!("url({})", quoted(u)),
-            BgImage::Gradient(g) => gradient(g),
-        }),
-        "background-repeat" => list(&st.bg.repeats, |r| r.name().to_string()),
+        "background-image" => list(&st.bg.images, image),
+        "background-repeat" => list(&st.bg.repeats, repeat),
         "background-position" => list(&st.bg.positions, |p| format!("{} {}", size(p.0, "0%"), size(p.1, "0%"))),
         "background-position-x" => list(&st.bg.positions, |p| size(p.0, "0%")),
         "background-position-y" => list(&st.bg.positions, |p| size(p.1, "0%")),
-        "background-size" => list(&st.bg.sizes, |s| match s {
-            BgSize::Cover => "cover".to_string(),
-            BgSize::Contain => "contain".to_string(),
-            BgSize::Len(Size::Auto, Size::Auto) => "auto".to_string(),
-            BgSize::Len(w, Size::Auto) => size(*w, "auto"),
-            BgSize::Len(w, h) => format!("{} {}", size(*w, "auto"), size(*h, "auto")),
-        }),
+        "background-size" => list(&st.bg.sizes, bg_size),
         "background-clip" | "-webkit-background-clip" => list(&st.bg.clips, |c| BOXES[*c as usize & 3].to_string()),
         "background-origin" => list(&st.bg.origins, |c| BOXES[*c as usize & 3].to_string()),
-        "background-attachment" => if st.bg.fixed { "fixed" } else { "scroll" }.to_string(),
+        "background-attachment" => list(&st.bg.attach, |a| ATTACHMENTS[usize::from(*a) % 3].to_string()),
         "transform" | "list-style-image" => "none".to_string(),
         "translate" => match st.fx.translate {
             (Size::Px(x), Size::Px(y)) if x == 0.0 && y == 0.0 => "none".to_string(),
@@ -469,13 +651,20 @@ fn plain(st: &Style, prop: &str) -> Option<String> {
         "column-gap" | "grid-column-gap" => size(st.gap.1, "normal"),
         "column-count" => st.columns.0.map_or("auto".to_string(), |n| n.to_string()),
         "column-width" => st.columns.1.map_or("auto".to_string(), px),
-        "column-rule-width" => px(if matches!(st.column_rule.1, crate::css::BorderStyle::None | crate::css::BorderStyle::Hidden) { 0.0 } else { st.column_rule.0 }),
+        "column-rule-width" => px(st.column_rule.0),
         "column-rule-style" => st.column_rule.1.name().to_string(),
         "column-rule-color" => color(st.column_rule.2.unwrap_or(st.color)),
         "column-span" => if st.column_span { "all" } else { "none" }.to_string(),
-        "break-inside" => if st.breaks.0 { "avoid" } else { "auto" }.to_string(),
-        "break-before" => if st.breaks.1 { "column" } else { "auto" }.to_string(),
-        "break-after" => if st.breaks.2 { "column" } else { "auto" }.to_string(),
+        "break-inside" => st.breaks[0].name().to_string(),
+        "break-before" => st.breaks[1].name().to_string(),
+        "break-after" => st.breaks[2].name().to_string(),
+        // The old names know only the old words.
+        "page-break-inside" | "page-break-before" | "page-break-after" => match st.breaks[["inside", "before", "after"].iter().position(|w| prop.ends_with(w))?] {
+            Break::Page => "always",
+            b @ (Break::Avoid | Break::Left | Break::Right) => b.name(),
+            _ => "auto",
+        }
+        .to_string(),
         "grid-template-columns" => tracks(&st.grid_columns),
         "grid-template-rows" => tracks(&st.grid_rows),
         "grid-auto-columns" => st.grid_auto[0].iter().map(track).collect::<Vec<_>>().join(" "),
@@ -500,18 +689,18 @@ fn plain(st: &Style, prop: &str) -> Option<String> {
             }).collect::<Vec<_>>().join(" "),
         },
         "object-fit" => st.object_fit.name().to_string(),
-        "aspect-ratio" => if st.aspect_ratio == 0.0 { "auto".to_string() } else { format!("{}{} / 1", if st.aspect_ratio < 0.0 { "auto " } else { "" }, st.aspect_ratio.abs()) },
+        "aspect-ratio" => Some(st.word(css::Prop::RatioOf)).filter(|w| !w.is_empty()).unwrap_or("auto").to_string(),
         "appearance" | "-webkit-appearance" => if st.bare { "none" } else { "auto" }.to_string(),
         "text-overflow" => if st.text_ellipsis { "ellipsis" } else { "clip" }.to_string(),
-        "text-decoration" | "text-decoration-line" => {
-            let on: Vec<&str> = [(1, "underline"), (2, "overline"), (4, "line-through")].into_iter().filter(|(bit, _)| st.text_decoration & bit != 0).map(|(_, n)| n).collect();
-            if on.is_empty() { "none".to_string() } else { on.join(" ") }
-        }
+        "text-decoration-line" => decoration_lines(st.text_decoration),
         "outline-width" => px(st.outline.0),
         "outline-style" => st.outline.1.name().to_string(),
         "outline-color" => color(st.outline.2.unwrap_or(st.color)),
         "outline-offset" => px(st.outline.3),
-        "list-style-type" => st.list_style_type.name().to_string(),
+        "list-style-type" => match st.word(css::Prop::ListMark) {
+            "" => st.list_style_type.name().to_string(),
+            m => m.strip_prefix('"').map_or_else(|| ident(m), quoted),
+        },
         "counter-reset" | "counter-increment" | "counter-set" => {
             let which = ["counter-reset", "counter-increment", "counter-set"].iter().position(|n| *n == prop).unwrap_or(0);
             match &st.counters[which] {
@@ -546,7 +735,10 @@ fn plain(st: &Style, prop: &str) -> Option<String> {
         // Text always runs from left to right and lines from top to bottom.
         "direction" => if st.rtl { "rtl" } else { "ltr" }.to_string(),
         "writing-mode" => "horizontal-tb".to_string(),
-        p if p.starts_with("border-") && p.ends_with("-radius") => size(st.radius[CORNERS.iter().position(|c| p.contains(c))?], "0px"),
+        p if p.starts_with("border-") && p.ends_with("-radius") => match st.corner(CORNERS.iter().position(|c| p.contains(c))?) {
+            (x, y) if x == y => size(x, "0px"),
+            (x, y) => format!("{} {}", size(x, "0px"), size(y, "0px")),
+        },
         "font-size" => px(st.font_size),
         "font-weight" => st.font_weight.to_string(),
         "font-style" => st.look.style_written(st.italic),
@@ -568,7 +760,7 @@ fn plain(st: &Style, prop: &str) -> Option<String> {
         "max-width" => size(st.max_width, "none"),
         "max-height" => size(st.max_height, "none"),
         "top" | "right" | "bottom" | "left" => size(st.offset[side(prop)?], "auto"),
-        "opacity" => st.opacity.to_string(),
+        "opacity" => num(st.opacity),
         "text-indent" => size(st.text_indent, "0px"),
         "letter-spacing" => if st.letter_spacing == 0.0 { "normal".to_string() } else { px(st.letter_spacing) },
         "word-spacing" => px(st.word_spacing),
@@ -596,7 +788,7 @@ fn plain(st: &Style, prop: &str) -> Option<String> {
         p if p.starts_with("border-") && p.ends_with("-width") => px(st.bw(side(p)?)),
         p if p.starts_with("border-") && p.ends_with("-style") => st.border_style[side(p)?].name().to_string(),
         p if p.starts_with("border-") && p.ends_with("-color") => color(st.bc(side(p)?)),
-        _ => return None,
+        _ => return crate::rare::computed(st, prop),
     })
 }
 

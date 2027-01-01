@@ -359,7 +359,7 @@ pub fn box_of(root: &LBox, node: NodeId) -> Option<&LBox> {
 /// Does a form control have the border it gets when a page says nothing about it?
 fn left_alone(st: &Style) -> bool {
     use crate::css::BorderStyle::{Inset, Outset};
-    let grey = Some(Color::rgb(118, 118, 118));
+    let grey = Some(if st.dark() { Color::rgb(133, 133, 133) } else { Color::rgb(118, 118, 118) });
     !st.bare && st.border_width == [2.0; 4] && (st.border_style == [Inset; 4] || st.border_style == [Outset; 4]) && st.border_color == [grey; 4] && st.radius == [Size::Px(0.0); 4]
 }
 
@@ -377,11 +377,13 @@ pub fn restyle(root: &mut LBox, swap: &HashMap<*const Style, Rc<Style>>, nodes: 
             (c.color, c.visibility, c.pointer_events, c.cursor) = (new.color, new.visibility, new.pointer_events, new.cursor);
             c.text_shadow = new.text_shadow.clone();
             (c.user_select, c.selection) = (new.user_select, new.selection.clone());
+            (c.text_decoration, c.decos, c.rare_down) = (new.text_decoration, new.decos.clone(), new.rare_down.clone());
             if !text {
                 (c.fx, c.bg, c.box_shadow, c.outline) = (new.fx.clone(), new.bg.clone(), new.box_shadow.clone(), new.outline);
                 (c.background_color, c.opacity, c.z_index) = (new.background_color, new.opacity, new.z_index);
+                (c.rare, c.stacks, c.holds) = (new.rare.clone(), new.stacks, new.holds);
                 if !left_alone(new) {
-                    (c.border_color, c.border_style, c.radius) = (new.border_color, new.border_style, new.radius);
+                    (c.border_color, c.border_style, c.radius, c.radius_down) = (new.border_color, new.border_style, new.radius, new.radius_down.clone());
                 }
             }
             *st = Rc::new(c);
@@ -686,6 +688,7 @@ impl LBox {
         let s = &self.style;
         s.float != Float::None
             || s.flow_root
+            || s.holds && (s.contains("layout") || s.contains("paint"))
             || s.is_abs()
             || s.overflow != Overflow::Visible
             || s.columns != (None, None)
@@ -1053,6 +1056,9 @@ impl<'a> Builder<'a> {
         if let Some(items) = own.as_ref().and_then(|m| m.content.clone()) {
             return Some((self.content_text(node, own.as_deref().unwrap_or(st), &items), own));
         }
+        if let Some(text) = st.word(crate::css::Prop::ListMark).strip_prefix('"') {
+            return Some((text.to_string(), own));
+        }
         let n = self.counters.borrow().top("list-item");
         Some((match st.list_style_type {
             ListType::None => return None,
@@ -1175,7 +1181,7 @@ impl<'a> Builder<'a> {
                                 let many = e.attr("multiple").is_some();
                                 let mut button = LBox::new(self.with_style(&plain, |s| {
                                     s.display = Display::InlineBlock;
-                                    s.background_color = Color::rgb(239, 239, 239);
+                                    s.background_color = if s.dark() { Color::rgb(107, 107, 107) } else { Color::rgb(239, 239, 239) };
                                     s.border_width = [1.0; 4];
                                     s.border_style = [crate::css::BorderStyle::Solid; 4];
                                     s.border_color = [Some(Color::rgb(118, 118, 118)); 4];
@@ -1504,8 +1510,6 @@ impl<'a> Builder<'a> {
     fn anon(&self, parent: &Rc<Style>, display: Display) -> LBox {
         let mut s = Style::inherit(parent);
         s.display = display;
-        // Anonymous boxes must not repeat the decoration of their parent.
-        s.text_decoration = parent.text_decoration;
         LBox::new(Rc::new(s), None, Kind::Block)
     }
 
@@ -1713,7 +1717,7 @@ fn height_sensitive(b: &LBox) -> bool {
     if b.is_flex() || b.is_grid() || b.is_table() {
         return true;
     }
-    let share = |s: Size| matches!(s, Size::Pct(_) | Size::Calc(..));
+    let share = Size::is_share;
     b.children.iter().any(|c| match c.kind {
         Kind::Text(_) | Kind::Br => false,
         Kind::Inline => height_sensitive(c),
@@ -1843,10 +1847,11 @@ pub fn clip_box(b: &LBox) -> Option<Rect> {
         return None;
     }
     let mut r = b.padding_box();
-    if b.style.overflow_x == Overflow::Visible {
+    let all = b.style.overflow == Overflow::Visible && b.style.holds;
+    if b.style.overflow_x == Overflow::Visible && !all {
         (r.0, r.2) = (-1e6, 1e6);
     }
-    if b.style.overflow_y == Overflow::Visible {
+    if b.style.overflow_y == Overflow::Visible && !all {
         (r.1, r.3) = (-1e6, 1e8);
     }
     Some(r)
@@ -1860,13 +1865,16 @@ pub fn layers(b: &LBox) -> Vec<(&LBox, Option<Rect>)> {
             if c.style.layered() {
                 // The boxes between are not what one placed absolutely is placed by, or they would be layers.
                 out.push((c, cut.filter(|_| !c.style.is_abs())));
-            } else {
+            } else if !c.style.veils() {
                 let own = clip_box(c);
                 under(c, cut.zip(own).map(|(a, b)| (a.0.max(b.0), a.1.max(b.1), a.2.min(b.2), a.3.min(b.3))).or(cut).or(own), out);
             }
         }
     }
     let mut out = Vec::new();
+    if b.style.veils() {
+        return out;
+    }
     under(b, None, &mut out);
     out.sort_by_key(|p| p.0.style.z_index.unwrap_or(0));
     out
@@ -1875,7 +1883,7 @@ pub fn layers(b: &LBox) -> Vec<(&LBox, Option<Rect>)> {
 /// Does a box cut off what sticks out of it of this one, which is a layer in it?
 pub fn cuts(b: &LBox, layer: &LBox) -> bool {
     match layer.style.position {
-        Position::Fixed => b.style.fx.moves(),
+        Position::Fixed => b.style.contains_fixed(),
         Position::Absolute => b.style.contains_abs(),
         _ => true,
     }
@@ -1908,7 +1916,7 @@ fn breakable(c: &LBox) -> bool {
         && !c.is_flex()
         && !c.is_grid()
         && !c.bfc_root()
-        && !c.style.breaks.0
+        && !matches!(c.style.breaks[0], Break::Avoid | Break::AvoidColumn)
         && c.matrix.is_none()
         && (c.lines.len() > 1 || c.children.iter().any(|k| !k.out_of_flow()))
 }
@@ -1938,7 +1946,7 @@ impl Pieces {
                 continue;
             }
             let (top, bottom) = (c.y - c.p[0] - c.b[0], c.y + c.h + c.p[2] + c.b[2]);
-            self.forced |= c.style.breaks.1;
+            self.forced |= c.style.breaks[1] == Break::Column;
             let mark = self.out.len();
             if breakable(c) {
                 self.lead = Some(self.lead.map_or(top, |l| l.min(top)));
@@ -1950,7 +1958,7 @@ impl Pieces {
             } else {
                 self.push(top, bottom);
             }
-            self.forced |= c.style.breaks.2;
+            self.forced |= c.style.breaks[2] == Break::Column;
         }
     }
 }
@@ -2129,17 +2137,28 @@ struct Ifc {
     /// The last two characters on the line, if it may not end after them for another reason.
     last: Option<char>,
     older: Option<char>,
+    /// How the last line is aligned, and one that ends where the text says; whether this is one, and
+    /// whether there is no more text.
+    align_last: TextAlign,
+    ending: bool,
+    done: bool,
 }
 
 impl Ifc {
     /// How far the line is moved by the alignment of its text.
     fn off(&self) -> f32 {
         let free = (self.right - self.left - self.x).max(0.0);
-        match self.align {
+        match self.way() {
             TextAlign::Right => free,
             TextAlign::Center => free / 2.0,
+            TextAlign::End if !self.rtl => free,
+            TextAlign::Start | TextAlign::Justify if self.rtl => free,
             _ => 0.0,
         }
+    }
+    /// How the line that is being ended is aligned: one that the text does not run on from has a say of its own.
+    fn way(&self) -> TextAlign {
+        if self.ending { self.align_last } else { self.align }
     }
     /// May the line end before this character?
     fn ends_before(&self, c: char, wrap: bool, how: WordBreak) -> bool {
@@ -2158,7 +2177,7 @@ enum Seg<'a> {
 }
 
 fn segments(text: &str, ws: WhiteSpace) -> Vec<Seg<'_>> {
-    let collapse = matches!(ws, WhiteSpace::Normal | WhiteSpace::Nowrap | WhiteSpace::PreLine);
+    let collapse = ws.joins();
     let keep_nl = !matches!(ws, WhiteSpace::Normal | WhiteSpace::Nowrap);
     let mut out = Vec::new();
     let b = text.as_bytes();
@@ -2191,6 +2210,12 @@ fn segments(text: &str, ws: WhiteSpace) -> Vec<Seg<'_>> {
     out
 }
 
+/// The text as it is set: without the hyphens that might show, if none are to.
+fn worded<'t>(text: &'t str, st: &Style) -> std::borrow::Cow<'t, str> {
+    let text = transform(text, st.text_transform);
+    if !st.rare_down.is_empty() && st.word(crate::css::Prop::Hyphens) == "none" && text.contains(SOFT) { text.replace(SOFT, "").into() } else { text }
+}
+
 pub(crate) fn transform(text: &str, t: TextTransform) -> std::borrow::Cow<'_, str> {
     match t {
         TextTransform::None => text.into(),
@@ -2217,8 +2242,11 @@ pub(crate) fn transform(text: &str, t: TextTransform) -> std::borrow::Cow<'_, st
 }
 
 /// Is text at `x` more of the piece `f`, in the same style and from the same node?
+///
+/// Spaces that the letters of the font do not have the width of end a piece, as it is painted by those.
 fn goes_on(f: &Frag, ff: usize, x: f32, st: &Rc<Style>, node: Option<NodeId>, font: usize) -> bool {
-    ff == font && Rc::ptr_eq(&f.style, st) && f.node == node && (f.x + f.w - x).abs() < 0.01
+    let apart = |t: &str| t == "\t" || st.word_spacing != 0.0 && t.ends_with(' ');
+    !matches!(&f.kind, FragKind::Text { text, .. } if apart(text)) && ff == font && Rc::ptr_eq(&f.style, st) && f.node == node && (f.x + f.w - x).abs() < 0.01
 }
 
 pub struct Lay<'a> {
@@ -2233,6 +2261,8 @@ pub struct Lay<'a> {
     table_area: Rect,
     /// The grid that absolutely positioned boxes are placed against just now, and its padding.
     held: Option<(Rc<grid::Held>, [f32; 4])>,
+    /// What boxes placed in the window are placed against instead, in a box that holds even those.
+    window: Option<(f32, f32, f32, f32)>,
     /// The container of the box about to be laid out runs right to left.
     rtl: bool,
     /// What copies of boxes were laid out to find out.
@@ -2247,7 +2277,7 @@ pub struct Lay<'a> {
 
 impl<'a> Lay<'a> {
     pub fn new(fonts: &'a mut Fonts, vw: f32, vh: f32) -> Lay<'a> {
-        Lay { fonts, vw, vh, font_cache: HashMap::default(), warped: false, leases: HashMap::default(), held: None, table_area: (0.0, 0.0, 0.0, 0.0), rtl: false, tall: None, measured: HashMap::default(), measuring: false, widths: HashMap::default() }
+        Lay { fonts, vw, vh, font_cache: HashMap::default(), warped: false, leases: HashMap::default(), held: None, window: None, table_area: (0.0, 0.0, 0.0, 0.0), rtl: false, tall: None, measured: HashMap::default(), measuring: false, widths: HashMap::default() }
     }
 
     pub fn font_for(&mut self, st: &Style) -> usize {
@@ -2262,6 +2292,21 @@ impl<'a> Lay<'a> {
 
     fn text_width(&mut self, st: &Style, font: usize, text: &str) -> f32 {
         self.fonts.width(font, st.font_size, st.letter_spacing, text)
+    }
+
+    /// How far a tab goes from `at` on its line: to the next stop, if that is half a figure away or more
+    /// (Text 3, 4.2).
+    fn tab(&mut self, st: &Style, font: usize, at: f32) -> f32 {
+        let stop = match st.said(crate::css::Prop::TabSize) {
+            Some(crate::rare::R::Len(l)) => l.or0(0.0),
+            _ => st.count(crate::css::Prop::TabSize) * (self.fonts.advance(font, st.font_size, ' ') + st.letter_spacing + st.word_spacing),
+        };
+        if stop <= 0.0 {
+            return 0.0;
+        }
+        let to = (((at + 0.01) / stop).floor() + 1.0) * stop - at;
+        // One that is too near to be seen is passed by.
+        if to < self.fonts.advance(font, st.font_size, ' ') / 2.0 { to + stop } else { to }
     }
 
     /// How much closer text stands to the piece before it on the line, if it goes on from there.
@@ -2382,7 +2427,7 @@ impl<'a> Lay<'a> {
             _ => None,
         };
         // Sizing 3, 5.2.2: a picture that is to be no wider than what it is in does not hold that apart.
-        let shares = |s: Size| matches!(s, Size::Pct(_) | Size::Calc(..));
+        let shares = Size::is_share;
         if (b.is_replaced() || b.own_size.0) && (shares(st.width) || shares(st.max_width)) {
             mn = 0.0;
         }
@@ -2452,6 +2497,11 @@ impl<'a> Lay<'a> {
             };
             return (w, w);
         }
+        // Contain 2, 3.1: it is as wide as if nothing were in it, or as it says it is then.
+        if b.style.contains("size") || b.style.contains("inline-size") {
+            let w = b.style.instead(0).unwrap_or(0.0);
+            return (w, w);
+        }
         if b.is_table() {
             return self.table_intrinsic(b);
         }
@@ -2505,7 +2555,7 @@ impl<'a> Lay<'a> {
                     let (how, _) = splitting(&st);
                     let least = st.overflow_wrap == OverflowWrap::Anywhere || st.word_break == WordBreak::BreakWord;
                     let mut first = true;
-                    let text = transform(t, st.text_transform);
+                    let text = worded(t, &st);
                     let sw = self.fonts.advance(font, st.font_size, ' ') + st.word_spacing + st.letter_spacing;
                     // What was written last: letters stand closer to some than to others.
                     let mut before = None;
@@ -2544,8 +2594,22 @@ impl<'a> Lay<'a> {
                                 first = false;
                             }
                             Seg::Pre(p) => {
-                                let ww = self.text_width(&st, font, p) + joint(self, p);
-                                s.add(ww);
+                                for run in p.split_inclusive('\t') {
+                                    let spaces = run.trim_end_matches('\t');
+                                    if st.white_space == WhiteSpace::BreakSpaces {
+                                        for _ in spaces.chars() {
+                                            s.add(sw);
+                                            s.break_op();
+                                        }
+                                    } else {
+                                        let ww = self.text_width(&st, font, spaces) + st.word_spacing * spaces.len() as f32 + joint(self, spaces);
+                                        s.add(ww);
+                                    }
+                                    if run.len() > spaces.len() {
+                                        let to = self.tab(&st, font, s.line + s.pending_space);
+                                        s.add(to);
+                                    }
+                                }
                                 if wrap {
                                     s.break_op();
                                 }
@@ -2752,6 +2816,9 @@ impl<'a> Lay<'a> {
                 b.w = w;
                 h = flow_columns(b, cols, h, spec_h);
             }
+            if st.contains("size") {
+                h = st.instead(1).unwrap_or(0.0);
+            }
             b.h = match spec_h {
                 // Sizing 4, 5.1.2: a box is not made to keep its shape at the cost of its content.
                 Some(s) if shaped && st.min_height.is_auto() && st.overflow == Overflow::Visible => s.max(h.min(most_h)),
@@ -2943,11 +3010,52 @@ impl<'a> Lay<'a> {
         ifc.right = r;
     }
 
+    /// Share out the room left on a line among the spaces in it, each word becoming a piece of its own.
+    fn justify(&mut self, ifc: &mut Ifc) {
+        let free = ifc.right - ifc.left - ifc.x;
+        if free <= 0.0 || ifc.frags.iter().all(|f| !matches!(&f.kind, FragKind::Text { text, .. } if text.contains(' '))) {
+            return;
+        }
+        // Where the spaces end, by where things stand now.
+        let mut stops = Vec::new();
+        let mut words = Vec::with_capacity(ifc.frags.len() * 4);
+        for f in std::mem::take(&mut ifc.frags) {
+            let FragKind::Text { text, font } = &f.kind else {
+                words.push(f);
+                continue;
+            };
+            let wide = if text.contains(' ') { self.fonts.widths(*font, f.style.font_size, f.style.letter_spacing, text) } else { Vec::new() };
+            let (mut x, mut at, mut left) = (f.x, 0, text.len());
+            for word in text.split_inclusive(' ') {
+                left -= word.len();
+                let n = word.chars().count();
+                let w = if left == 0 { f.x + f.w - x } else { wide[at..at + n].iter().sum() };
+                words.push(Frag { x, w, kind: FragKind::Text { text: word.to_string(), font: *font }, ..f.clone() });
+                (x, at) = (x + w, at + n);
+                if word.ends_with(' ') {
+                    stops.push(x);
+                }
+            }
+        }
+        let each = free / stops.len() as f32;
+        let by = |x: f32| stops.partition_point(|s| *s <= x + 0.01) as f32 * each;
+        for f in &mut words {
+            let (a, z) = (by(f.x), by(f.x + f.w));
+            f.x += a;
+            if !matches!(f.kind, FragKind::Atomic(_)) {
+                f.w += z - a;
+            }
+        }
+        ifc.frags = words;
+        ifc.x = ifc.right - ifc.left;
+    }
+
     fn finish_line(&mut self, ifc: &mut Ifc, fl: &mut Floats, forced: bool) {
+        ifc.ending = forced || ifc.done;
         let cut = !forced && !ifc.last_space;
         if let Some(Frag { kind: FragKind::Text { text, font }, w, style, .. }) = ifc.frags.last_mut().filter(|_| cut) {
             if text.ends_with(SOFT) {
-                let more = self.fonts.advance(*font, style.font_size, '-');
+                let more = self.fonts.measure(*font, style.font_size, &style.hyphen());
                 *w += more;
                 ifc.x += more;
             }
@@ -2999,6 +3107,9 @@ impl<'a> Lay<'a> {
             o.frag_idx = 0;
             o.left_edge = false;
             ifc.frags.insert(idx, frag);
+        }
+        if ifc.way() == TextAlign::Justify {
+            self.justify(ifc);
         }
         let mut frags = std::mem::take(&mut ifc.frags);
         let (mut asc, mut desc) = ifc.strut;
@@ -3116,7 +3227,7 @@ impl<'a> Lay<'a> {
                     if wraps(within.white_space) && ends.0.is_some_and(|a| crate::breaks::between(ends.1, a, c, how)) {
                         break;
                     }
-                    let text = transform(t, st.text_transform);
+                    let text = worded(t, st);
                     let some = if wrap {
                         let word = text.split(|c: char| c.is_ascii_whitespace()).next().unwrap_or("");
                         &word[..crate::breaks::first(word, how)]
@@ -3197,7 +3308,7 @@ impl<'a> Lay<'a> {
 
     #[allow(clippy::too_many_arguments)]
     fn push_text(&mut self, ifc: &mut Ifc, s: &str, w: f32, st: &Rc<Style>, node: Option<NodeId>, font: usize, m: (f32, f32, f32, f32)) {
-        if let Some(f) = ifc.frags.last_mut() {
+        if let Some(f) = ifc.frags.last_mut().filter(|_| s != "\t") {
             let same = matches!(&f.kind, FragKind::Text { font: ff, .. } if goes_on(f, *ff, ifc.x, st, node, font));
             if let FragKind::Text { text, .. } = &mut f.kind {
                 if same {
@@ -3249,11 +3360,10 @@ impl<'a> Lay<'a> {
             bx: b.x,
             bw: b.w,
             strut: (sm.0, sm.1),
-            align: match st.text_align {
-                TextAlign::Start | TextAlign::Justify if st.rtl => TextAlign::Right,
-                TextAlign::End if !st.rtl => TextAlign::Right,
-                a => a,
-            },
+            align: st.text_align,
+            align_last: TextAlign::parse(st.word(crate::css::Prop::TextAlignLast)).unwrap_or(if st.text_align == TextAlign::Justify { TextAlign::Start } else { st.text_align }),
+            ending: false,
+            done: false,
             deferred: Vec::new(),
             oof: Vec::new(),
             hang: Vec::new(),
@@ -3300,7 +3410,7 @@ impl<'a> Lay<'a> {
                     let wrap = wraps(ws);
                     let (how, anywhere) = splitting(&plain);
                     let (mut first, mut led) = (true, false);
-                    let text = transform(&t, plain.text_transform);
+                    let text = worded(&t, &plain);
                     let dress = |me: &mut Self, ts: &Rc<Style>| {
                         let font = me.font_for(ts);
                         (ts.clone(), font, me.metrics(ts), me.fonts.advance(font, ts.font_size, ' ') + ts.word_spacing + ts.letter_spacing)
@@ -3314,7 +3424,7 @@ impl<'a> Lay<'a> {
                             macro_rules! take {
                                 ($($f:ident),*) => { $(if s.$f == st.$f { s.$f = fls.$f.clone(); })* };
                             }
-                            take!(color, font_family, font_size, font_weight, italic, line_height, letter_spacing, word_spacing, text_decoration, look);
+                            take!(color, font_family, font_size, font_weight, italic, line_height, letter_spacing, word_spacing, decos, look);
                             let s = Rc::new(s);
                             firsts.push((plain.clone(), s.clone()));
                             s
@@ -3332,6 +3442,8 @@ impl<'a> Lay<'a> {
                         }).sum::<f32>()
                     };
                     let count = segs.len();
+                    // White space that takes room takes its first space along with the word before it.
+                    let held: Vec<bool> = if ws == WhiteSpace::BreakSpaces { segs.iter().skip(1).map(|s| matches!(s, Seg::Pre(_))).collect() } else { Vec::new() };
                     for (nth, seg) in segs.into_iter().enumerate() {
                         let (mut ts, mut font, mut m, sw) = match &special {
                             Some(s) if ifc.lines.is_empty() => s.clone(),
@@ -3351,12 +3463,12 @@ impl<'a> Lay<'a> {
                                 let mut ww = self.text_width(&ts, font, w);
                                 let near = self.joint(&ifc, w, &ts, node, font);
                                 let mut lines = ifc.lines.len();
-                                let after = if nth + 1 == count { tail } else { 0.0 };
+                                let after = if nth + 1 == count { tail } else if held.get(nth) == Some(&true) { sw } else { 0.0 };
                                 let mut need = if whole > 0.0 && !std::mem::replace(&mut led, true) { whole + tail } else if rest.is_empty() { ww + near + after } else { ww + near };
                                 if w.ends_with(SOFT) {
                                     // The hyphen shows, unless all of the word fits.
                                     let all = self.text_width(&ts, font, left) + near + after;
-                                    need = if all <= ifc.room() { all } else { ww + near + self.fonts.advance(font, ts.font_size, '-') };
+                                    need = if all <= ifc.room() { all } else { ww + near + self.fonts.measure(font, ts.font_size, &ts.hyphen()) };
                                 }
                                 self.make_room(&mut ifc, fl, need, ends);
                                 // A word that did not fit the first line is not part of it.
@@ -3388,9 +3500,24 @@ impl<'a> Lay<'a> {
                                 (ifc.last, ifc.older) = (if wrap { None } else { ifc.last.map(|_| GLUE) }, None);
                             }
                             Seg::Pre(p) => {
-                                let expanded = p.replace('\t', "        ");
-                                let ww = self.text_width(&ts, font, &expanded) + self.joint(&ifc, &expanded, &ts, node, font);
-                                self.push_text(&mut ifc, &expanded, ww, &ts, node, font, m);
+                                for run in p.split_inclusive('\t') {
+                                    let spaces = run.trim_end_matches('\t');
+                                    if ws == WhiteSpace::BreakSpaces {
+                                        // Each takes room, and a line may end after any (Text 4, 3.1).
+                                        for (k, _) in spaces.char_indices() {
+                                            let ends = wrap && (k > 0 || ifc.last.is_none());
+                                            self.make_room(&mut ifc, fl, sw, ends);
+                                            self.push_text(&mut ifc, " ", sw, &ts, node, font, m);
+                                        }
+                                    } else if !spaces.is_empty() {
+                                        let ww = self.text_width(&ts, font, spaces) + ts.word_spacing * spaces.len() as f32 + self.joint(&ifc, spaces, &ts, node, font);
+                                        self.push_text(&mut ifc, spaces, ww, &ts, node, font, m);
+                                    }
+                                    if run.len() > spaces.len() {
+                                        let to = self.tab(&ts, font, ifc.x);
+                                        self.push_text(&mut ifc, "\t", to, &ts, node, font, m);
+                                    }
+                                }
                                 ifc.last_space = false;
                                 ifc.trail_w = 0.0;
                                 first = false;
@@ -3555,6 +3682,7 @@ impl<'a> Lay<'a> {
             }
         }
         Self::unhyphen(&mut ifc);
+        ifc.done = true;
         self.finish_line(&mut ifc, fl, false);
         let mut height = ifc.y - b.y;
         let edge = b.x + b.w;
@@ -3628,7 +3756,7 @@ impl<'a> Lay<'a> {
                 self.warped = true;
             }
         }
-        let outer_grid = self.held.clone();
+        let (outer_grid, outer_window) = (self.held.clone(), self.window);
         if st.contains_abs() || b.node == Some(usize::MAX) {
             self.held = b.held.clone().map(|g| (g, b.p));
             let pb = b.padding_box();
@@ -3636,6 +3764,8 @@ impl<'a> Lay<'a> {
             if b.node == Some(usize::MAX) {
                 cb = (0.0, 0.0, self.vw, self.vh.max(pb.3));
                 cb.3 = self.vh;
+            } else if st.contains_fixed() {
+                self.window = Some(cb);
             }
         }
         // CSS 2, 9.4.3: a share of a height that follows from the content is no offset.
@@ -3680,7 +3810,7 @@ impl<'a> Lay<'a> {
             }
             if c.style.is_abs() {
                 let ccb = match &self.held {
-                    _ if c.style.position == Position::Fixed => (0.0, 0.0, self.vw, self.vh),
+                    _ if c.style.position == Position::Fixed => self.window.unwrap_or((0.0, 0.0, self.vw, self.vh)),
                     // However deep it is in a grid, its lines are those of that grid (Grid 1, 9).
                     Some((g, p)) if by_lines => {
                         let [x, y] = g.area(&c.style.grid_place, p, [cb.2, cb.3]);
@@ -3706,7 +3836,7 @@ impl<'a> Lay<'a> {
             }
         }
         b.lines = lines;
-        self.held = outer_grid;
+        (self.held, self.window) = (outer_grid, outer_window);
     }
 
     fn layout_abs(&mut self, c: &mut LBox, cb: (f32, f32, f32, f32)) {
@@ -3825,7 +3955,7 @@ const THING: char = '\u{6F22}';
 const GLUE: char = '\u{2060}';
 
 fn wraps(ws: WhiteSpace) -> bool {
-    !matches!(ws, WhiteSpace::Nowrap | WhiteSpace::Pre)
+    ws.wraps()
 }
 
 /// How lines may end within the words of a text: by which rules, and whether anywhere if all else fails.
@@ -4063,6 +4193,7 @@ fn hit_layer(b: &LBox, x: f32, mut y: f32, scroll: f32, real: bool, fixed: bool)
         y -= scroll;
         fixed = true;
     }
+    fixed |= b.style.contains_fixed();
     let (mut x, mut y) = (x, y);
     if let Some(m) = &b.matrix {
         (x, y) = crate::effects::apply(&crate::effects::invert(m)?, x, y);
@@ -4085,6 +4216,9 @@ fn hit_layer(b: &LBox, x: f32, mut y: f32, scroll: f32, real: bool, fixed: bool)
 
 /// What a box holds in the normal flow: text first, then floats and blocks.
 fn hit_flow(b: &LBox, x: f32, y: f32, scroll: f32, fixed: bool) -> Option<NodeId> {
+    if b.style.veils() {
+        return None;
+    }
     for l in b.lines.iter().rev() {
         for f in l.frags.iter().rev() {
             if let FragKind::Atomic(a) = &f.kind {

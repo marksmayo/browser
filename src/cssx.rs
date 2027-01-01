@@ -18,6 +18,38 @@ pub struct Calc {
     pub pct: f32,
     pub vw: f32,
     pub vh: f32,
+    /// What is added besides, chosen from several that only the layout can tell apart: its number
+    /// in the list of those, and 0 for none.
+    pick: u32,
+}
+
+/// The least or largest of several lengths, times `by`.
+#[derive(Clone, Debug)]
+struct Pick {
+    how: Choice,
+    by: f32,
+    of: Rc<[Calc]>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Choice {
+    Min,
+    Max,
+    /// Three of them: the one in the middle between the two others.
+    Clamp,
+    /// All of them together.
+    Sum,
+}
+
+impl Choice {
+    pub fn of(self, v: &[f32]) -> f32 {
+        match (self, v) {
+            (Choice::Min, v) => v.iter().copied().fold(f32::INFINITY, f32::min),
+            (Choice::Clamp, [least, v, most]) => v.min(*most).max(*least),
+            (Choice::Sum, v) => v.iter().sum(),
+            (_, v) => v.iter().copied().fold(f32::NEG_INFINITY, f32::max),
+        }
+    }
 }
 
 impl Calc {
@@ -25,18 +57,39 @@ impl Calc {
         [self.num, self.px, self.em, self.rem, self.pct, self.vw, self.vh]
     }
     fn from_parts(p: [f32; 7]) -> Calc {
-        Calc { num: p[0], px: p[1], em: p[2], rem: p[3], pct: p[4], vw: p[5], vh: p[6] }
+        Calc { num: p[0], px: p[1], em: p[2], rem: p[3], pct: p[4], vw: p[5], vh: p[6], pick: 0 }
     }
     /// A plain number, with no unit anywhere.
     pub fn is_num(&self) -> bool {
-        self.parts()[1..].iter().all(|v| *v == 0.0)
+        self.pick == 0 && self.parts()[1..].iter().all(|v| *v == 0.0)
     }
     fn scale(&self, k: f32) -> Calc {
-        Calc::from_parts(self.parts().map(|v| v * k))
+        let pick = self.picked().map_or(0, |p| choose(Pick { by: p.by * k, ..p }));
+        Calc { pick, ..Calc::from_parts(self.parts().map(|v| v * k)) }
     }
     fn add(&self, o: &Calc, sign: f32) -> Calc {
-        let (a, b) = (self.parts(), o.parts());
-        Calc::from_parts(std::array::from_fn(|i| a[i] + sign * b[i]))
+        let (a, o) = (self.parts(), if sign == 1.0 { *o } else { o.scale(sign) });
+        let b = o.parts();
+        let pick = match (self.pick, o.pick) {
+            (a, 0) => a,
+            (0, b) => b,
+            (a, b) => choose(Pick { how: Choice::Sum, by: 1.0, of: [a, b].map(|pick| Calc { pick, ..Calc::default() }).into() }),
+        };
+        Calc { pick, ..Calc::from_parts(std::array::from_fn(|i| a[i] + b[i])) }
+    }
+    fn picked(&self) -> Option<Pick> {
+        PICKS.with(|p| p.borrow().get((self.pick as usize).wrapping_sub(1)).cloned())
+    }
+    /// How long it is, by how long its sum of units is.
+    pub fn come_to(&self, sum: &dyn Fn(&Calc) -> f32) -> f32 {
+        sum(self) + self.picked().map_or(0.0, |p| p.by * p.how.of(&p.of.iter().map(|c| c.come_to(sum)).collect::<Vec<_>>()))
+    }
+    /// What of it is a share of something, and what it is chosen from.
+    pub fn hangs_on_layout(&self) -> bool {
+        self.pct != 0.0 || self.picked().is_some_and(|p| p.of.iter().any(Calc::hangs_on_layout))
+    }
+    pub fn choice(&self) -> Option<(Choice, f32, Rc<[Calc]>)> {
+        self.picked().map(|p| (p.how, p.by, p.of))
     }
     /// A rough size in pixels, for comparing the arguments of min(), max() and clamp().
     fn estimate(&self) -> f32 {
@@ -46,13 +99,27 @@ impl Calc {
 }
 
 thread_local! {
-    static CALCS: RefCell<(Vec<Calc>, HashMap<[u32; 7], u32>)> = RefCell::new((Vec::new(), HashMap::default()));
+    static CALCS: RefCell<(Vec<Calc>, HashMap<[u32; 8], u32>)> = RefCell::new((Vec::new(), HashMap::default()));
+    static PICKS: RefCell<Vec<Pick>> = const { RefCell::new(Vec::new()) };
+}
+
+/// The number of a choice in the list of them, where it may be already.
+fn choose(p: Pick) -> u32 {
+    PICKS.with(|all| {
+        let mut all = all.borrow_mut();
+        let at = all.iter().position(|o| o.how == p.how && o.by == p.by && o.of == p.of).unwrap_or_else(|| {
+            all.push(p);
+            all.len() - 1
+        });
+        at as u32 + 1
+    })
 }
 
 fn intern(c: Calc) -> u32 {
     CALCS.with(|cell| {
         let mut cell = cell.borrow_mut();
-        let key = c.parts().map(f32::to_bits);
+        let p = c.parts().map(f32::to_bits);
+        let key = std::array::from_fn(|i| if i < 7 { p[i] } else { c.pick });
         if let Some(i) = cell.1.get(&key) {
             return *i;
         }
@@ -188,22 +255,27 @@ pub fn math(name: &str, args: &[Tok]) -> Option<Calc> {
         return sum(args);
     }
     let parts: Vec<Calc> = args.split(|t| matches!(t, Tok::Comma)).map(sum).collect::<Option<_>>()?;
-    // Percentages are unknown until layout: the comparison is made among the other arguments.
-    let pick = |list: &[Calc], smallest: bool| -> Option<Calc> {
-        let known: Vec<&Calc> = list.iter().filter(|c| c.pct == 0.0).collect();
-        let pool: Vec<&Calc> = if known.is_empty() { list.iter().collect() } else { known };
-        pool.into_iter()
-            .copied()
-            .reduce(|a, b| if (b.estimate() < a.estimate()) == smallest { b } else { a })
+    let how = match name.as_str() {
+        "min" => Choice::Min,
+        "max" => Choice::Max,
+        "clamp" if parts.len() == 3 => Choice::Clamp,
+        _ => return None,
     };
-    match name.as_str() {
-        "min" => pick(&parts, true),
-        "max" => pick(&parts, false),
-        "clamp" if parts.len() == 3 => {
-            let upper = pick(&[parts[1], parts[2]], true)?;
-            pick(&[parts[0], upper], false)
+    // Those all in one unit, or in any that are known already, can be compared here and now.
+    let only = |i: usize| parts.iter().all(|c| c.pick == 0 && c.parts().iter().enumerate().all(|(k, v)| k == i || *v == 0.0));
+    let sizes: Option<Vec<f32>> = if only(4) {
+        Some(parts.iter().map(|c| c.pct).collect())
+    } else if only(2) || only(3) || parts.iter().all(|c| c.pick == 0 && c.pct == 0.0 && c.em == 0.0 && c.rem == 0.0) {
+        Some(parts.iter().map(Calc::estimate).collect())
+    } else {
+        None
+    };
+    match sizes {
+        Some(sizes) => {
+            let size = how.of(&sizes);
+            sizes.iter().position(|s| *s == size).map(|i| parts[i])
         }
-        _ => None,
+        None => Some(Calc { pick: choose(Pick { how, by: 1.0, of: parts.into() }), ..Calc::default() }),
     }
 }
 
@@ -213,6 +285,7 @@ pub fn math_len(name: &str, args: &[Tok]) -> Option<Len> {
     let p = c.parts();
     let set: Vec<usize> = (1..7).filter(|&i| p[i] != 0.0).collect();
     Some(match set.as_slice() {
+        _ if c.pick != 0 => Len::Calc(intern(Calc { num: 0.0, ..c })),
         [] if c.num == 0.0 => Len::Px(0.0),
         [] => return None,
         [1] => Len::Px(c.px),
@@ -251,7 +324,7 @@ fn simplify_with(toks: &[Tok], clamp: bool) -> Option<Vec<Tok>> {
     for t in toks {
         match t {
             Tok::Function(name, args) if is_math(name) => match math(name, args) {
-                Some(c) if clamp && c.parts().iter().all(|v| *v <= 0.0) && c.parts().iter().any(|v| *v < 0.0) => out.push(if c.is_num() { Tok::Num(0.0, true) } else { Tok::Dim(0.0, "px".into()) }),
+                Some(c) if clamp && c.pick == 0 && c.parts().iter().all(|v| *v <= 0.0) && c.parts().iter().any(|v| *v < 0.0) => out.push(if c.is_num() { Tok::Num(0.0, true) } else { Tok::Dim(0.0, "px".into()) }),
                 Some(c) if c.is_num() => out.push(Tok::Num(c.num, c.num.fract() == 0.0)),
                 Some(c) if c == (Calc { px: c.px, ..Calc::default() }) => out.push(Tok::Dim(c.px, "px".into())),
                 Some(c) if c == (Calc { pct: c.pct, ..Calc::default() }) => out.push(Tok::Pct(c.pct)),
@@ -532,6 +605,11 @@ pub fn expand_shorthand(name: &str, value: &[Tok]) -> Option<Vec<(&'static str, 
         "gap" => vec!["row-gap", "column-gap"],
         "flex" => vec!["flex-grow", "flex-shrink", "flex-basis"],
         "flex-flow" => vec!["flex-direction", "flex-wrap"],
+        "text-decoration" => vec!["text-decoration-line", "text-decoration-thickness", "text-decoration-style", "text-decoration-color"],
+        "overscroll-behavior" => vec!["overscroll-behavior-x", "overscroll-behavior-y"],
+        "text-wrap" => vec!["text-wrap-mode", "text-wrap-style"],
+        "scroll-margin" => vec!["scroll-margin-top", "scroll-margin-right", "scroll-margin-bottom", "scroll-margin-left"],
+        "scroll-padding" => vec!["scroll-padding-top", "scroll-padding-right", "scroll-padding-bottom", "scroll-padding-left"],
         _ => crate::gridcss::longhands(name)?.to_vec(),
     };
     if !parse_declaration(name, value, &mut Vec::new()) {
@@ -566,6 +644,18 @@ pub fn expand_shorthand(name: &str, value: &[Tok]) -> Option<Vec<(&'static str, 
             let way = v.iter().map(|t| text(t)).find(|k| !k.contains("wrap"));
             vec![way.unwrap_or_else(|| "row".into()), wrap.unwrap_or_else(|| "nowrap".into())]
         }
+        ("text-decoration", _) => {
+            let said = |p: &str, or: &str| {
+                let own: Vec<String> = v.iter().filter(|t| parse_declaration(p, std::slice::from_ref(*t), &mut Vec::new())).map(|t| text(t)).collect();
+                if own.is_empty() { or.to_string() } else { own.join(" ") }
+            };
+            vec![said(parts[0], "none"), said(parts[1], "auto"), said(parts[2], "solid"), said(parts[3], "currentcolor")]
+        }
+        ("text-wrap", _) => {
+            let (mode, style): (Vec<String>, Vec<String>) = v.iter().map(|t| text(t)).partition(|k| matches!(k.as_str(), "wrap" | "nowrap"));
+            vec![mode.first().cloned().unwrap_or_else(|| "wrap".into()), style.first().cloned().unwrap_or_else(|| "auto".into())]
+        }
+        ("overscroll-behavior", _) => vec![text(v[0]), text(v[v.len() - 1])],
         ("gap", _) => vec![text(v[0]), text(v[v.len() - 1])],
         (n, _) if n.starts_with("grid") => return crate::gridcss::expand(n, &v),
         // One to four values go round the sides from the top.
@@ -735,7 +825,7 @@ mod tests {
         // The same sum is the same length.
         assert_eq!(len("calc(100% - 10px)"), len("calc(-10px + 50% * 2)"));
         let Some(Len::Calc(i)) = len("calc(1em + 2rem + 3vw + 4vh + 5px + 6%)") else { panic!() };
-        assert_eq!(calc_get(i), Calc { num: 0.0, px: 5.0, em: 1.0, rem: 2.0, pct: 6.0, vw: 3.0, vh: 4.0 });
+        assert_eq!(calc_get(i), Calc { px: 5.0, em: 1.0, rem: 2.0, pct: 6.0, vw: 3.0, vh: 4.0, ..Calc::default() });
         let Len::Calc(i) = from_end(Len::Px(10.0)) else { panic!() };
         assert_eq!(calc_get(i), Calc { pct: 100.0, px: -10.0, ..Calc::default() });
         let Len::Calc(j) = from_end(Len::Calc(i)) else { panic!() };

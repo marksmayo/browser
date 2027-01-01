@@ -977,7 +977,7 @@ impl Lay<'_> {
 
     /// Is there something in a box that keeps its shape and is as tall as a share of the box?
     fn leans(&self, b: &LBox) -> bool {
-        let share = |s: Size| matches!(s, Size::Pct(_) | Size::Calc(..));
+        let share = Size::is_share;
         b.children.iter().filter(|c| !matches!(c.kind, Kind::Text(_) | Kind::Br)).any(|c| match share(c.style.height) {
             true => c.style.width.is_auto() && self.ratio(c).is_some() || self.leans(c),
             false => (c.node.is_none() || matches!(c.kind, Kind::Inline)) && self.leans(c),
@@ -1195,7 +1195,7 @@ impl Lay<'_> {
         let mut children = std::mem::take(&mut b.children);
         let room_h = spec_h.or((top.is_finite()).then_some(top));
         let mut plan = self.grid_columns(b, &children, cw, room_h.filter(|_| st.grid_rows.repeat.is_some()).or(known_h), Some(low).filter(|l| *l > 0.0));
-        let share = |s: Size| matches!(s, Size::Pct(_) | Size::Calc(..));
+        let share = Size::is_share;
         if known_h.is_none() && share(st.gap.0) {
             plan.axes[1].gap = st.gap.0.or0(0.0);
         }

@@ -5,7 +5,7 @@ use crate::css::*;
 use crate::effects::{around, invert, map_rect, BgImage, BgSize, Blend, Filter, IDENTITY};
 use crate::font::Fonts;
 use crate::layout::*;
-use crate::style::Style;
+use crate::style::{Deco, Style};
 
 pub struct Canvas {
     pub w: usize,
@@ -187,6 +187,134 @@ impl Canvas {
         self.write(fonts, font, size, (x, baseline), text, c, letter_spacing, false);
     }
 
+    /// Where along a line of text there is ink between two heights.
+    #[allow(clippy::too_many_arguments)]
+    fn crossed(&self, fonts: &mut Fonts, font: usize, size: f32, (x, baseline): (f32, f32), text: &str, letter_spacing: f32, (y0, y1): (f32, f32)) -> Vec<(f32, f32)> {
+        let s = self.scale;
+        // No more of it than can be seen.
+        let x0 = (x * s).floor().max(self.clip.0 as f32 - size * s);
+        let wide = (self.clip.2 as f32 + size * s - x0).min(fonts.width(font, size, letter_spacing, text) * s + 2.0);
+        let (ya, yb) = ((y0 * s).round(), (y1 * s).round());
+        if wide < 1.0 || yb <= ya || yb < self.clip.1 as f32 || ya > self.clip.3 as f32 {
+            return Vec::new();
+        }
+        let mut band = Canvas::transparent(wide.ceil() as usize, (yb - ya) as usize);
+        band.scale = s;
+        band.write(fonts, font, size, (x - x0 / s, baseline - ya / s), text, Color::BLACK, letter_spacing, true);
+        let mut out: Vec<(f32, f32)> = Vec::new();
+        for i in 0..band.w {
+            if (0..band.h).any(|r| band.px[r * band.w + i] >> 24 > 40) {
+                let (a, z) = ((x0 + i as f32) / s, (x0 + i as f32 + 1.0) / s);
+                match out.last_mut() {
+                    Some(l) if a - l.1 < 0.01 => l.1 = z,
+                    _ => out.push((a, z)),
+                }
+            }
+        }
+        out
+    }
+
+    /// A line of dots or dashes, one at each end and the gaps between them alike.
+    fn dashes(&mut self, x0: f32, x1: f32, y: f32, t: f32, dots: bool, c: Color) {
+        let (on, off) = if dots { (t, t) } else if t >= 3.0 { (t * 2.0, t) } else { (t * 3.0, t * 2.0) };
+        let long = x1 - x0;
+        // As many as fit best: a gap less than there are dashes.
+        let n = ((long + off) / (on + off)).floor().max(1.0);
+        let gap = |n: f32| if n > 1.0 { (long - n * on) / (n - 1.0) } else { off };
+        let (few, many) = (gap(n), gap(n + 1.0));
+        let gap = if many <= 0.0 || (few - off).abs() < (many - off).abs() { few } else { many };
+        let mut x = x0;
+        while x < x1 - 0.01 {
+            if dots && t >= 3.0 {
+                self.fill_circle(x + t / 2.0, y + t / 2.0, t / 2.0, c);
+            } else {
+                let (a, z) = (x.max(x0), (x + on).min(x1));
+                self.fill_poly(&[(a, y), (z, y), (z, y + t), (a, y + t)], c);
+            }
+            x += on + gap;
+        }
+    }
+
+    /// The same along a box with round corners, whose line has its middle there.
+    fn dashes_around(&mut self, r: Rect, radii: &Radii, t: f32, dots: bool, c: Color) {
+        use std::f32::consts::{FRAC_PI_2, PI};
+        let middles = [(r.0 + radii[0].0, r.1 + radii[0].1), (r.2 - radii[1].0, r.1 + radii[1].1), (r.2 - radii[2].0, r.3 - radii[2].1), (r.0 + radii[3].0, r.3 - radii[3].1)];
+        let mut path: Vec<(f32, f32)> = Vec::new();
+        for (i, (m, by)) in middles.iter().zip(radii).enumerate() {
+            let steps = if by.0 > 0.0 && by.1 > 0.0 { 16 } else { 0 };
+            path.extend((0..=steps).map(|k| PI + FRAC_PI_2 * (i as f32 + k as f32 / 16.0)).map(|a| (m.0 + by.0 * a.cos(), m.1 + by.1 * a.sin())));
+        }
+        path.push(path[0]);
+        let mut far = vec![0.0f32];
+        for l in path.windows(2) {
+            far.push(far[far.len() - 1] + (l[1].0 - l[0].0).hypot(l[1].1 - l[0].1));
+        }
+        let long = far[far.len() - 1];
+        let (on, off) = if dots { (t, t) } else if t >= 3.0 { (t * 2.0, t) } else { (t * 3.0, t * 2.0) };
+        let n = (long / (on + off)).round().max(1.0);
+        // A place on the line, and the way across it there.
+        let at = |d: f32| {
+            let i = far.partition_point(|f| *f <= d).clamp(1, path.len() - 1);
+            let (a, b, one) = (path[i - 1], path[i], (far[i] - far[i - 1]).max(1e-6));
+            let u = (d - far[i - 1]) / one;
+            ((a.0 + (b.0 - a.0) * u, a.1 + (b.1 - a.1) * u), ((a.1 - b.1) / one * t / 2.0, (b.0 - a.0) / one * t / 2.0))
+        };
+        for k in 0..n as usize {
+            let from = k as f32 * long / n;
+            if dots {
+                let (p, _) = at(from);
+                self.fill_circle(p.0, p.1, t / 2.0, c);
+                continue;
+            }
+            let (mut one, mut other) = (Vec::new(), Vec::new());
+            for s in 0..=8 {
+                let (p, across) = at((from + on * s as f32 / 8.0).min(long));
+                one.push((p.0 - across.0, p.1 - across.1));
+                other.push((p.0 + across.0, p.1 + across.1));
+            }
+            one.extend(other.into_iter().rev());
+            self.fill_poly(&one, c);
+        }
+    }
+
+    /// A wavy line around a height.
+    fn wave(&mut self, x0: f32, x1: f32, y: f32, t: f32, c: Color) {
+        let s = self.scale;
+        // Half a wave of a curve whose two handles are both in the middle of it, one above and one below.
+        let (step, by) = (0.5 + (2.0 * t + 0.5).round(), bend(t));
+        const PARTS: usize = 24;
+        let curve: Vec<(f32, f32)> = (0..=PARTS).map(|i| {
+            let u = i as f32 / PARTS as f32;
+            let v = 1.0 - u;
+            ((3.0 * v * v * u * step + 3.0 * v * u * u * step + 2.0 * u * u * u * step) * s, 3.0 * v * u * (v - u) * by * s)
+        }).collect();
+        let (long, half) = (2.0 * step * s, t * s / 2.0);
+        let (x0, x1, y) = (x0 * s, x1 * s, y * s);
+        let high = 0.29 * by * s + half + 1.0;
+        for py in ((y - high).floor() as i32).max(self.clip.1)..((y + high).ceil() as i32).min(self.clip.3) {
+            for px in (x0.round() as i32).max(self.clip.0)..(x1.round() as i32).min(self.clip.2) {
+                let (x, y) = ((px as f32 + 0.5 - x0).rem_euclid(long), py as f32 + 0.5 - y);
+                let mut near = f32::MAX;
+                for l in curve.windows(2) {
+                    for shift in [-long, 0.0, long] {
+                        let (a, b) = ((l[0].0 + shift, l[0].1), (l[1].0 + shift, l[1].1));
+                        if a.0 > x + half + 1.5 || b.0 < x - half - 1.5 {
+                            continue;
+                        }
+                        let (dx, dy) = (b.0 - a.0, b.1 - a.1);
+                        let k = (((x - a.0) * dx + (y - a.1) * dy) / (dx * dx + dy * dy).max(1e-6)).clamp(0.0, 1.0);
+                        near = near.min((x - a.0 - k * dx).hypot(y - a.1 - k * dy));
+                    }
+                }
+                let a = ((half + 0.5 - near).clamp(0.0, 1.0) * c.a as f32 + 0.5) as u32;
+                if a > 0 {
+                    let i = py as usize * self.w + px as usize;
+                    self.px[i] = blend(self.px[i], c, a);
+                }
+            }
+        }
+    }
+
     /// Draw a line of text. `flat`: glyphs in colours of their own are drawn in that of the text, like the others.
     #[allow(clippy::too_many_arguments)]
     fn write(&mut self, fonts: &mut Fonts, font: usize, size: f32, (x, baseline): (f32, f32), text: &str, c: Color, letter_spacing: f32, flat: bool) {
@@ -244,22 +372,22 @@ impl Canvas {
         fonts.line = steps;
     }
 
-    /// Draw `img` scaled into the destination rectangle, tiled across `area` if requested.
     /// Fill a rectangle with rounded corners (radii: top-left, top-right, bottom-right, bottom-left).
-    pub fn fill_rrect(&mut self, r: (f32, f32, f32, f32), radii: [f32; 4], c: Color) {
+    pub fn fill_rrect(&mut self, r: (f32, f32, f32, f32), radii: Radii, c: Color) {
         if c.a == 0 || r.2 <= r.0 || r.3 <= r.1 {
             return;
         }
-        if radii.iter().all(|v| *v <= 0.25) {
+        if !round(&radii) {
             return self.fill_rect(r.0, r.1, r.2, r.3, c);
         }
-        let (r, radii, scale) = (self.rect(r), radii.map(|v| v * self.scale), self.scale);
-        let (top, bottom) = (radii[0].max(radii[1]), radii[2].max(radii[3]));
+        let (r, radii, scale) = (self.rect(r), grown(radii, |v| v * self.scale), self.scale);
+        let (top, bottom) = (radii[0].1.max(radii[1].1), radii[2].1.max(radii[3].1));
+        let (left, right) = (radii[0].0.max(radii[3].0), radii[1].0.max(radii[2].0));
         // The band between the corners is a plain rectangle.
         self.scale = 1.0;
         self.fill_rect(r.0, (r.1 + top).ceil(), r.2, (r.3 - bottom).floor().max((r.1 + top).ceil()), c);
         self.scale = scale;
-        for (y0, y1, left, right) in [(r.1, (r.1 + top).ceil(), radii[0], radii[1]), ((r.3 - bottom).floor().max((r.1 + top).ceil()), r.3, radii[3], radii[2])] {
+        for (y0, y1) in [(r.1, (r.1 + top).ceil()), ((r.3 - bottom).floor().max((r.1 + top).ceil()), r.3)] {
             let ya = (y0.floor() as i32).max(self.clip.1);
             let yb = (y1.ceil() as i32).min(self.clip.3);
             let xa = (r.0.floor() as i32).max(self.clip.0);
@@ -270,7 +398,7 @@ impl Canvas {
                     continue;
                 }
                 for x in xa..xb {
-                    let cov = if x >= in0 && x < in1 && y as f32 >= r.1.ceil() && (y as f32) < r.3.floor() { 1.0 } else { rr_cov(x as f32 + 0.5, y as f32 + 0.5, r, radii) };
+                    let cov = if x >= in0 && x < in1 && y as f32 >= r.1.ceil() && (y as f32) < r.3.floor() { 1.0 } else { rr_cov(x as f32 + 0.5, y as f32 + 0.5, r, &radii) };
                     if cov > 0.003 {
                         let i = y as usize * self.w + x as usize;
                         self.px[i] = blend(self.px[i], c, (cov * c.a as f32 + 0.5) as u32);
@@ -303,24 +431,19 @@ impl Canvas {
     }
 
     /// The outline between a rounded rectangle and the one inset by `widths` (top, right, bottom, left).
-    pub fn stroke_rrect(&mut self, r: (f32, f32, f32, f32), radii: [f32; 4], widths: [f32; 4], colors: [Color; 4]) {
+    pub fn stroke_rrect(&mut self, r: (f32, f32, f32, f32), radii: Radii, widths: [f32; 4], colors: [Color; 4]) {
         if colors.iter().all(|c| c.a == 0) {
             return;
         }
-        let (r, radii, widths) = (self.rect(r), radii.map(|v| v * self.scale), widths.map(|v| v * self.scale));
+        let (r, radii, widths) = (self.rect(r), grown(radii, |v| v * self.scale), widths.map(|v| v * self.scale));
         let same = colors.iter().all(|c| *c == colors[0]);
         let inner = (r.0 + widths[3], r.1 + widths[0], r.2 - widths[1], r.3 - widths[2]);
-        let inner_radii = [
-            (radii[0] - widths[3].max(widths[0])).max(0.0),
-            (radii[1] - widths[1].max(widths[0])).max(0.0),
-            (radii[2] - widths[1].max(widths[2])).max(0.0),
-            (radii[3] - widths[3].max(widths[2])).max(0.0),
-        ];
+        let inner_radii = within(radii, widths);
         let ya = (r.1.floor() as i32).max(self.clip.1);
         let yb = (r.3.ceil() as i32).min(self.clip.3);
         let xa = (r.0.floor() as i32).max(self.clip.0);
         let xb = (r.2.ceil() as i32).min(self.clip.2);
-        let reach = radii.iter().fold(0.0f32, |a, b| a.max(*b)) + widths.iter().fold(0.0f32, |a, b| a.max(*b)) + 1.0;
+        let reach = radii.iter().fold(0.0f32, |a, b| a.max(b.0).max(b.1)) + widths.iter().fold(0.0f32, |a, b| a.max(*b)) + 1.0;
         for y in ya..yb {
             let fy = y as f32 + 0.5;
             let edge_row = fy < r.1 + reach || fy > r.3 - reach;
@@ -332,7 +455,7 @@ impl Canvas {
                     x = ((r.2 - reach).floor() as i32).max(x + 1);
                     continue;
                 }
-                let cov = rr_cov(fx, fy, r, radii) - if inner.2 > inner.0 && inner.3 > inner.1 { rr_cov(fx, fy, inner, inner_radii) } else { 0.0 };
+                let cov = rr_cov(fx, fy, r, &radii) - if inner.2 > inner.0 && inner.3 > inner.1 { rr_cov(fx, fy, inner, &inner_radii) } else { 0.0 };
                 if cov > 0.003 {
                     // The colour changes where two sides meet, on the line from the outer to the inner corner.
                     let c = if same {
@@ -340,7 +463,7 @@ impl Canvas {
                     } else {
                         let far = |d: f32, w: f32| if w > 0.0 { d / w } else { f32::INFINITY };
                         let d = [far(fy - r.1, widths[0]), far(r.2 - fx, widths[1]), far(r.3 - fy, widths[2]), far(fx - r.0, widths[3])];
-                        let round = radii.iter().any(|v| *v > widths[0].max(widths[1]).max(widths[2]).max(widths[3]));
+                        let round = radii.iter().any(|v| v.0.min(v.1) > widths[0].max(widths[1]).max(widths[2]).max(widths[3]));
                         let side = if round {
                             // On a wide curve the sides meet at its middle.
                             let (dx, dy) = ((fx - (r.0 + r.2) / 2.0) / (r.2 - r.0), (fy - (r.1 + r.3) / 2.0) / (r.3 - r.1));
@@ -359,20 +482,27 @@ impl Canvas {
     }
 
     /// Remember the pixels in the corners of a rounded rectangle, to cut the corners off what is drawn next.
-    pub fn save_corners(&self, r: (f32, f32, f32, f32), radii: [f32; 4]) -> Vec<(u32, u32)> {
-        let (r, radii) = (self.rect(r), radii.map(|v| v * self.scale));
+    pub fn save_corners(&self, r: (f32, f32, f32, f32), radii: Radii) -> Vec<(u32, u32)> {
+        let (r, radii) = (self.rect(r), grown(radii, |v| v * self.scale));
         let mut saved = Vec::new();
-        let corners = [(r.0, r.1, radii[0]), (r.2 - radii[1], r.1, radii[1]), (r.2 - radii[2], r.3 - radii[2], radii[2]), (r.0, r.3 - radii[3], radii[3])];
+        let corners = [(r.0, r.1, radii[0]), (r.2 - radii[1].0, r.1, radii[1]), (r.2 - radii[2].0, r.3 - radii[2].1, radii[2]), (r.0, r.3 - radii[3].1, radii[3])];
+        let mut done: Vec<(i32, i32, i32, i32)> = Vec::with_capacity(4);
         for (x0, y0, rad) in corners {
-            if rad <= 0.25 {
+            if rad.0 <= 0.25 || rad.1 <= 0.25 {
                 continue;
             }
             let xa = (x0.floor() as i32).max(self.clip.0);
-            let xb = ((x0 + rad).ceil() as i32).min(self.clip.2);
+            let xb = ((x0 + rad.0).ceil() as i32).min(self.clip.2);
             let ya = (y0.floor() as i32).max(self.clip.1);
-            let yb = ((y0 + rad).ceil() as i32).min(self.clip.3);
+            let yb = ((y0 + rad.1).ceil() as i32).min(self.clip.3);
+            let before = done.clone();
+            done.push((xa, ya, xb, yb));
             for y in ya..yb {
                 for x in xa..xb {
+                    // Opposite corners may reach past each other.
+                    if before.iter().any(|b| x >= b.0 && x < b.2 && y >= b.1 && y < b.3) {
+                        continue;
+                    }
                     let i = y as usize * self.w + x as usize;
                     saved.push((i as u32, self.px[i]));
                 }
@@ -382,11 +512,11 @@ impl Canvas {
     }
 
     /// Put back what was outside the rounded rectangle when `save_corners` ran.
-    pub fn round_corners(&mut self, saved: &[(u32, u32)], r: (f32, f32, f32, f32), radii: [f32; 4]) {
-        let (r, radii) = (self.rect(r), radii.map(|v| v * self.scale));
+    pub fn round_corners(&mut self, saved: &[(u32, u32)], r: (f32, f32, f32, f32), radii: Radii) {
+        let (r, radii) = (self.rect(r), grown(radii, |v| v * self.scale));
         for &(i, old) in saved {
             let (x, y) = (i as usize % self.w, i as usize / self.w);
-            let cov = rr_cov(x as f32 + 0.5, y as f32 + 0.5, r, radii);
+            let cov = rr_cov(x as f32 + 0.5, y as f32 + 0.5, r, &radii);
             if cov < 0.997 {
                 self.px[i as usize] = mix(old, self.px[i as usize], (cov * 255.0 + 0.5) as u32);
             }
@@ -445,7 +575,7 @@ impl Canvas {
             Len::Vh(v) => v / 100.0 * media_viewport().1 * s,
             Len::Calc(i) => {
                 let c = crate::cssx::calc_get(i);
-                (c.px + (c.em + c.rem) * 16.0) * s + c.pct / 100.0 * of
+                c.come_to(&|c| (c.px + (c.em + c.rem) * 16.0) * s + c.pct / 100.0 * of)
             }
             Len::Auto | Len::Min | Len::Max | Len::Fit | Len::Content => 0.0,
         };
@@ -590,6 +720,25 @@ impl Canvas {
         }
     }
 
+    /// Draw an image scaled to a rectangle with its pixels as they are, each a square of its own.
+    fn blocky(&mut self, img: &Image, dx: f32, dy: f32, dw: f32, dh: f32) {
+        if img.w == 0 || img.h == 0 || dw <= 0.0 || dh <= 0.0 {
+            return;
+        }
+        let (dx, dy, dw, dh) = self.rect((dx, dy, dw, dh));
+        let (xa, ya) = ((dx.round() as i32).max(self.clip.0), (dy.round() as i32).max(self.clip.1));
+        let (xb, yb) = (((dx + dw).round() as i32).min(self.clip.2), ((dy + dh).round() as i32).min(self.clip.3));
+        let at = |v: i32, from: f32, by: f32, n: u32| (((v as f32 + 0.5 - from) / by * n as f32).max(0.0) as usize).min(n as usize - 1);
+        for y in ya..yb {
+            let v = at(y, dy, dh, img.h);
+            for x in xa..xb {
+                let i = (v * img.w as usize + at(x, dx, dw, img.w)) * 4;
+                let d = y as usize * self.w + x as usize;
+                self.px[d] = blend(self.px[d], Color { r: img.rgba[i], g: img.rgba[i + 1], b: img.rgba[i + 2], a: 255 }, img.rgba[i + 3] as u32);
+            }
+        }
+    }
+
     /// Draw an image scaled to a rectangle, smoothly: a half-size copy close to the target size, sampled bilinearly.
     pub fn image(&mut self, img: &Image, dx: f32, dy: f32, dw: f32, dh: f32) {
         if img.w == 0 || img.h == 0 || dw <= 0.0 || dh <= 0.0 {
@@ -647,6 +796,20 @@ impl Canvas {
     }
 }
 
+/// How far the handles of a wave of this thickness are from its middle.
+fn bend(t: f32) -> f32 {
+    0.5 + (3.0 * t + 0.5).round()
+}
+
+fn st_skips(st: &Style) -> bool {
+    st.word(Prop::SkipInk) != "none"
+}
+
+/// Could any letter of a text reach a line? Most reach none that is under the baseline.
+fn may_cross(text: &str, st: &Style, under: bool) -> bool {
+    !under || st.italic || text.bytes().any(|b| b >= 0x80 || b"gjpqyQJ,;()[]{}|/\\@$_&%#~".contains(&b))
+}
+
 fn shade(c: Color, dark: bool) -> Color {
     if dark {
         Color { r: (c.r as u32 * 2 / 3) as u8, g: (c.g as u32 * 2 / 3) as u8, b: (c.b as u32 * 2 / 3) as u8, a: c.a }
@@ -654,6 +817,43 @@ fn shade(c: Color, dark: bool) -> Color {
         // Lighten, keeping pure black visible.
         let f = |v: u8| (v as u32 + (255 - v as u32) / 3).min(255) as u8;
         Color { r: f(c.r), g: f(c.g), b: f(c.b), a: c.a }
+    }
+}
+
+/// `scrollbar-color`: of the handle, and of what it runs in.
+fn st_bars(st: &Style) -> Option<(Color, Color)> {
+    let mut words = crate::css::tokenize(st.word(Prop::ScrollbarColor));
+    words.retain(|t| !matches!(t, crate::css::Tok::Ws));
+    let [a, b] = &words[..] else { return None };
+    let color = |t| crate::css::parse_color(t).map(|c| c.unwrap_or(st.color));
+    Some((color(a)?, color(b)?))
+}
+
+/// The colours of form controls drawn by the browser.
+struct Look {
+    accent: Color,
+    /// What is drawn on the accent, so that it can be told from it.
+    ink: Color,
+    edge: Color,
+    field: Color,
+    rim: Color,
+    track: Color,
+}
+
+impl Look {
+    fn of(st: &Style) -> Look {
+        let dark = st.dark();
+        let accent = st.tint(Prop::AccentColor).unwrap_or(if dark { Color::rgb(153, 200, 255) } else { Color::rgb(0, 117, 255) });
+        let light = 0.299 * accent.r as f32 + 0.587 * accent.g as f32 + 0.114 * accent.b as f32 > 150.0;
+        let field = if dark { Color::rgb(59, 59, 59) } else { Color::WHITE };
+        Look {
+            accent,
+            ink: if light { Color::rgb(59, 59, 59) } else { Color::WHITE },
+            edge: if dark { Color::rgb(133, 133, 133) } else { Color::rgb(118, 118, 118) },
+            field,
+            rim: if dark { Color::rgb(133, 133, 133) } else { Color::rgb(178, 178, 178) },
+            track: if dark { field } else { Color::rgb(239, 239, 239) },
+        }
     }
 }
 
@@ -689,22 +889,38 @@ pub struct Painter<'a> {
     pub marks: &'a crate::select::Marks,
 }
 
+/// The radii of the corners of a box, each across and down: top left, top right, bottom right, bottom left.
+pub type Radii = [(f32, f32); 4];
+
+fn grown(radii: Radii, f: impl Fn(f32) -> f32) -> Radii {
+    radii.map(|(x, y)| (f(x), f(y)))
+}
+
+fn round(radii: &Radii) -> bool {
+    radii.iter().any(|r| r.0 > 0.25 && r.1 > 0.25)
+}
+
+/// What is left of the radii inside a border as wide as this on each side.
+fn within(radii: Radii, w: [f32; 4]) -> Radii {
+    let left = |(x, y): (f32, f32), by: (f32, f32)| ((x - by.0).max(0.0), (y - by.1).max(0.0));
+    [left(radii[0], (w[3], w[0])), left(radii[1], (w[1], w[0])), left(radii[2], (w[1], w[2])), left(radii[3], (w[3], w[2]))]
+}
+
 /// Coverage of the pixel centred at (x, y) by a rounded rectangle.
-fn rr_cov(x: f32, y: f32, r: (f32, f32, f32, f32), radii: [f32; 4]) -> f32 {
-    let (cx, cy) = ((r.0 + r.2) / 2.0, (r.1 + r.3) / 2.0);
-    let rad = match (x < cx, y < cy) {
-        (true, true) => radii[0],
-        (false, true) => radii[1],
-        (false, false) => radii[2],
-        (true, false) => radii[3],
-    };
-    let qx = (x - cx).abs() - ((r.2 - r.0) / 2.0 - rad);
-    let qy = (y - cy).abs() - ((r.3 - r.1) / 2.0 - rad);
-    let d = qx.max(0.0).hypot(qy.max(0.0)) + qx.max(qy).min(0.0) - rad;
+fn rr_cov(x: f32, y: f32, r: (f32, f32, f32, f32), radii: &Radii) -> f32 {
+    let (left, top, right, bottom) = (x - r.0, y - r.1, r.2 - x, r.3 - y);
+    let mut d = -left.min(top).min(right).min(bottom);
+    for ((rx, ry), h, v) in [(radii[0], left, top), (radii[1], right, top), (radii[2], right, bottom), (radii[3], left, bottom)] {
+        if h < rx && v < ry {
+            // How far from the ellipse, near enough where it is near: exactly so for a circle.
+            let (a, b) = ((rx - h) / rx, (ry - v) / ry);
+            let k = a.hypot(b);
+            d = d.max((k - 1.0) * k / (a / rx).hypot(b / ry).max(1e-6));
+        }
+    }
     (0.5 - d).clamp(0.0, 1.0)
 }
 
-/// The corner radii of a box in pixels, cut down so that neighbouring corners do not overlap.
 /// Filters with their lengths in pixels.
 fn scaled(list: &[Filter<f32>], s: f32) -> Vec<Filter<f32>> {
     list.iter()
@@ -755,11 +971,22 @@ fn ink(b: &LBox) -> (f32, f32, f32, f32) {
     r
 }
 
-fn radii_of(b: &LBox) -> [f32; 4] {
+/// The corner radii of a box in pixels, cut down so that neighbouring corners do not overlap (Backgrounds 3, 5.5).
+fn radii_of(b: &LBox) -> Radii {
+    let st = &b.style;
+    if st.radius_down.is_none() && st.radius == [crate::style::Size::Px(0.0); 4] {
+        return [(0.0, 0.0); 4];
+    }
     let bb = b.border_box();
-    let (w, h) = (bb.2 - bb.0, bb.3 - bb.1);
-    let limit = w.min(h) / 2.0;
-    b.style.radius.map(|r| r.or0(w).clamp(0.0, limit.max(0.0)))
+    let (w, h) = ((bb.2 - bb.0).max(0.0), (bb.3 - bb.1).max(0.0));
+    let r: Radii = std::array::from_fn(|i| {
+        let (x, y) = st.corner(i);
+        let (x, y) = (x.or0(w).max(0.0), y.or0(h).max(0.0));
+        if x == 0.0 || y == 0.0 { (0.0, 0.0) } else { (x, y) }
+    });
+    let sides = [(w, r[0].0 + r[1].0), (h, r[1].1 + r[2].1), (w, r[2].0 + r[3].0), (h, r[3].1 + r[0].1)];
+    let fit = sides.iter().filter(|s| s.1 > s.0).map(|s| s.0 / s.1).fold(1.0, f32::min);
+    grown(r, |v| v * fit)
 }
 
 const BG: u8 = 0;
@@ -769,6 +996,15 @@ const INLINE: u8 = 2;
 impl<'a> Painter<'a> {
     pub fn paint(&mut self, root: &LBox) {
         self.ctx(root, true);
+    }
+
+    /// Draw a picture as the box would have pictures drawn.
+    fn picture(&mut self, st: &Style, img: &Image, x: f32, y: f32, w: f32, h: f32) {
+        if matches!(st.word(Prop::ImageRendering), "pixelated" | "crisp-edges") && !img.shapeless {
+            self.canvas.blocky(img, x, y, w, h);
+        } else {
+            self.canvas.image(img, x, y, w, h);
+        }
     }
 
     fn visible(&self, y0: f32, y1: f32) -> bool {
@@ -865,7 +1101,39 @@ impl<'a> Painter<'a> {
         }
     }
 
-    fn background(&mut self, st: &Style, border: (f32, f32, f32, f32), padding: (f32, f32, f32, f32), content: (f32, f32, f32, f32)) {
+    /// Borders of one style that is not solid, around corners.
+    fn round_borders(&mut self, st: &Style, r: Rect, radii: Radii, w: [f32; 4]) {
+        let colors: [Color; 4] = std::array::from_fn(|i| st.bc(i));
+        // Where the line lies that so much of the border's width is outside of.
+        let inside = |part: f32| {
+            let by = w.map(|v| v * part);
+            ((r.0 + by[3], r.1 + by[0], r.2 - by[1], r.3 - by[2]), within(radii, by))
+        };
+        let carved = |inwards: bool| std::array::from_fn(|i| shade(colors[i], inwards == (i == 0 || i == 3)));
+        match st.border_style[0] {
+            BorderStyle::Dotted | BorderStyle::Dashed if w.iter().all(|v| *v == w[0]) && colors.iter().all(|c| *c == colors[0]) => {
+                let (r, radii) = inside(0.5);
+                self.canvas.dashes_around(r, &radii, w[0], st.border_style[0] == BorderStyle::Dotted, colors[0]);
+            }
+            BorderStyle::Double if w.iter().any(|v| *v >= 3.0) => {
+                let third = w.map(|v| v / 3.0);
+                self.canvas.stroke_rrect(r, radii, third, colors);
+                let (r, radii) = inside(2.0 / 3.0);
+                self.canvas.stroke_rrect(r, radii, third, colors);
+            }
+            s @ (BorderStyle::Groove | BorderStyle::Ridge) => {
+                let half = w.map(|v| v / 2.0);
+                self.canvas.stroke_rrect(r, radii, half, carved(s == BorderStyle::Groove));
+                let (r, radii) = inside(0.5);
+                self.canvas.stroke_rrect(r, radii, half, carved(s == BorderStyle::Ridge));
+            }
+            s @ (BorderStyle::Inset | BorderStyle::Outset) => self.canvas.stroke_rrect(r, radii, w, carved(s == BorderStyle::Inset)),
+            _ => self.canvas.stroke_rrect(r, radii, w, colors),
+        }
+    }
+
+    /// `port` is how far the box is scrolled, for what is scrolled along with what is in it.
+    fn background(&mut self, st: &Style, border: (f32, f32, f32, f32), padding: (f32, f32, f32, f32), content: (f32, f32, f32, f32), port: Option<&crate::scroll::Port>) {
         // A masked box shows its background colour only through the mask image, which is how
         // single-colour icons are drawn. The image is centred and scaled to fit.
         if let Some(url) = &st.mask_image {
@@ -884,32 +1152,86 @@ impl<'a> Painter<'a> {
         let boxes = [border, padding, content];
         let last = st.bg.images.len().max(1) - 1;
         let under = boxes[(st.bg.clips[last % st.bg.clips.len()] as usize).min(2)];
+        let modes = match st.word(Prop::BackgroundBlend) {
+            "" => Vec::new(),
+            all => all.split(", ").filter_map(crate::effects::parse_blend).collect(),
+        };
+        if !modes.is_empty() && st.bg.images.iter().any(|i| *i != BgImage::None) {
+            return self.blended(st, boxes, under, port, &modes);
+        }
         self.canvas.fill_rect(under.0 + self.ox, under.1 + self.oy, under.2 + self.ox, under.3 + self.oy, st.background_color);
-        for (k, image) in st.bg.images.iter().enumerate().rev() {
+        for k in (0..st.bg.images.len()).rev() {
+            self.bg_layer(st, k, boxes, port);
+        }
+    }
+
+    /// The layers of a background each blended with those under it, and with nothing behind the box.
+    fn blended(&mut self, st: &Style, boxes: [Rect; 3], under: Rect, port: Option<&crate::scroll::Port>, modes: &[Blend]) {
+        let (clip, s) = (self.canvas.clip(), self.canvas.scale);
+        let r = self.canvas.rect((boxes[0].0 + self.ox, boxes[0].1 + self.oy, boxes[0].2 + self.ox, boxes[0].3 + self.oy));
+        let (x0, y0) = (r.0.floor().max(clip.0 as f32), r.1.floor().max(clip.1 as f32));
+        let (x1, y1) = (r.2.ceil().min(clip.2 as f32), r.3.ceil().min(clip.3 as f32));
+        if x1 <= x0 || y1 <= y0 {
+            return;
+        }
+        let blank = || {
+            let mut c = Canvas::transparent((x1 - x0) as usize, (y1 - y0) as usize);
+            c.scale = s;
+            c
+        };
+        let (ox, oy) = (self.ox, self.oy);
+        (self.ox, self.oy) = (ox - x0 / s, oy - y0 / s);
+        let mut all = blank();
+        all.fill_rect(under.0 + self.ox, under.1 + self.oy, under.2 + self.ox, under.3 + self.oy, st.background_color);
+        for k in (0..st.bg.images.len()).rev() {
+            let mut one = blank();
+            std::mem::swap(self.canvas, &mut one);
+            self.bg_layer(st, k, boxes, port);
+            std::mem::swap(self.canvas, &mut one);
+            crate::effects::composite(&mut all, &one, (0.0, 0.0), &IDENTITY, 1.0, modes[k % modes.len()]);
+        }
+        (self.ox, self.oy) = (ox, oy);
+        crate::effects::composite(self.canvas, &all, (x0, y0), &IDENTITY, 1.0, Blend::Normal);
+    }
+
+    /// One picture of a background, over and over if need be.
+    fn bg_layer(&mut self, st: &Style, k: usize, boxes: [Rect; 3], port: Option<&crate::scroll::Port>) {
+        let image = &st.bg.images[k];
             // Where the layer shows, and the area its image is sized and placed against.
             let mut area = boxes[(st.bg.clips[k % st.bg.clips.len()] as usize).min(2)];
-            let place = if st.bg.fixed { (-self.ox, -self.oy, self.canvas.size().0 - self.ox, self.canvas.size().1 - self.oy) } else { boxes[(st.bg.origins[k % st.bg.origins.len()] as usize).min(2)] };
+            let mut place = boxes[(st.bg.origins[k % st.bg.origins.len()] as usize).min(2)];
+            match (st.bg.attach[k % st.bg.attach.len()], port) {
+                (1, _) => place = (-self.ox, -self.oy, self.canvas.size().0 - self.ox, self.canvas.size().1 - self.oy),
+                // It lies on what is scrolled, and is as large as that.
+                (2, Some(p)) => {
+                    let (own, inside) = ((boxes[1].2 - boxes[1].0, boxes[1].3 - boxes[1].1), boxes[1]);
+                    place = (place.0 - p.at.0, place.1 - p.at.1, place.2 - p.at.0 + p.size.0 - own.0, place.3 - p.at.1 + p.size.1 - own.1);
+                    area = (area.0.max(inside.0), area.1.max(inside.1), area.2.min(inside.2), area.3.min(inside.3));
+                }
+                _ => {}
+            }
             let (pw, ph) = (place.2 - place.0, place.3 - place.1);
             // Never paint outside the visible canvas.
             area = (area.0.max(-self.ox), area.1.max(-self.oy), area.2.min(self.canvas.size().0 - self.ox), area.3.min(self.canvas.size().1 - self.oy));
             // An image has a size of its own even where the area it is placed against has none.
             if area.2 <= area.0 || area.3 <= area.1 {
-                continue;
+                return;
             }
             let img = match image {
-                BgImage::None => continue,
+                BgImage::None => return,
                 BgImage::Url(u) => match (self.images)(u) {
                     Some(img) => Some(img),
-                    None => continue,
+                    None => return,
                 },
                 BgImage::Gradient(_) => None,
             };
             let natural = img.as_ref().map_or((pw, ph), |i| i.natural());
             if natural.0 <= 0.0 || natural.1 <= 0.0 {
-                continue;
+                return;
             }
             let ratio = natural.0 / natural.1;
-            let (iw, ih) = match st.bg.sizes[k % st.bg.sizes.len()] {
+            let size = st.bg.sizes[k % st.bg.sizes.len()];
+            let (mut iw, mut ih) = match size {
                 BgSize::Cover | BgSize::Contain if img.is_none() => (pw, ph),
                 BgSize::Cover => { let s = (pw / natural.0).max(ph / natural.1); (natural.0 * s, natural.1 * s) }
                 BgSize::Contain => { let s = (pw / natural.0).min(ph / natural.1); (natural.0 * s, natural.1 * s) }
@@ -921,40 +1243,54 @@ impl<'a> Painter<'a> {
                 },
             };
             if iw < 0.5 || ih < 0.5 {
-                continue;
+                return;
+            }
+            let (rx, ry) = st.bg.repeats[k % st.bg.repeats.len()];
+            // A whole number of them, made larger or smaller for it; a length left open goes along (Backgrounds 3, 3.4).
+            let whole = |all: f32, one: f32| all / (all / one).round().max(1.0);
+            let open = |size: BgSize<crate::style::Size>| if let BgSize::Len(w, h) = size { (w.is_auto(), h.is_auto()) } else { (false, false) };
+            let (was_w, was_h) = (iw, ih);
+            if rx == Tile::Round && pw > 0.0 {
+                iw = whole(pw, iw);
+                if open(size).1 && ry != Tile::Round && img.is_some() {
+                    ih = was_h * iw / was_w;
+                }
+            }
+            if ry == Tile::Round && ph > 0.0 {
+                ih = whole(ph, ih);
+                if open(size).0 && rx != Tile::Round && img.is_some() {
+                    iw = was_w * ih / was_h;
+                }
             }
             let (px, py) = st.bg.positions[k % st.bg.positions.len()];
-            let (bx, by) = (place.0 + px.or0(pw - iw), place.1 + py.or0(ph - ih));
-            let (rx, ry) = match st.bg.repeats[k % st.bg.repeats.len()] {
-                BgRepeat::Repeat => (true, true),
-                BgRepeat::RepeatX => (true, false),
-                BgRepeat::RepeatY => (false, true),
-                BgRepeat::NoRepeat => (false, false),
+            // Along one direction: where one of them is, and how far it is from that to the next, if there is one.
+            let along = |tile: Tile, from: f32, room: f32, one: f32, at: crate::style::Size| match tile {
+                Tile::No => (from + at.or0(room - one), None),
+                Tile::Space => match (room / one + 0.001).floor() {
+                    n if n >= 2.0 => (from, Some(one + (room - n * one) / (n - 1.0))),
+                    _ => (from + at.or0(room - one), None),
+                },
+                _ => (from + at.or0(room - one), Some(one)),
             };
+            let ((bx, step_x), (by, step_y)) = (along(rx, place.0, pw, iw, px), along(ry, place.1, ph, ih, py));
             let old = self.canvas.set_clip(area.0 + self.ox, area.1 + self.oy, area.2 + self.ox, area.3 + self.oy);
-            let x_start = if rx { bx - ((bx - area.0) / iw).ceil() * iw } else { bx };
-            let y_start = if ry { by - ((by - area.1) / ih).ceil() * ih } else { by };
-            let mut y = y_start;
+            let first = |at: f32, step: Option<f32>, from: f32| step.map_or(at, |s| at - ((at - from) / s).ceil() * s);
+            let mut y = first(by, step_y, area.1);
             while y < area.3 {
-                let mut x = x_start;
+                let mut x = first(bx, step_x, area.0);
                 while x < area.2 {
                     match (&img, image) {
-                        (Some(img), _) => self.canvas.image(img.shown(self.now), x + self.ox, y + self.oy, iw, ih),
+                        (Some(img), _) => self.picture(st, &img.shown(self.now), x + self.ox, y + self.oy, iw, ih),
                         (None, BgImage::Gradient(g)) => self.canvas.fill_gradient((x + self.ox, y + self.oy, x + self.ox + iw, y + self.oy + ih), g),
                         _ => {}
                     }
-                    if !rx {
-                        break;
-                    }
-                    x += iw;
+                    let Some(s) = step_x else { break };
+                    x += s;
                 }
-                if !ry {
-                    break;
-                }
-                y += ih;
+                let Some(s) = step_y else { break };
+                y += s;
             }
             self.canvas.restore_clip(old);
-        }
     }
 
     /// Background, borders and replaced content of one box.
@@ -965,7 +1301,7 @@ impl<'a> Painter<'a> {
             return;
         }
         let radii = radii_of(b);
-        let rounded = radii.iter().any(|r| *r > 0.25);
+        let rounded = round(&radii);
         let on_canvas = (bb.0 + self.ox, bb.1 + self.oy, bb.2 + self.ox, bb.3 + self.oy);
         // The root wrapper and the canvas-propagated background are painted separately.
         if b.node == Some(usize::MAX) {
@@ -981,7 +1317,7 @@ impl<'a> Painter<'a> {
                 // The margins of what is in the root element do not push the root itself down.
                 let r = html.border_box();
                 let place = (r.0, r.1.min(b.y + html.style.margin[0].or0(b.w)), r.2, r.3);
-                self.background(&st, (-self.ox, -self.oy, w - self.ox, h - self.oy), place, place);
+                self.background(&st, (-self.ox, -self.oy, w - self.ox, h - self.oy), place, place, None);
             }
         } else {
             let painted = (st.background_color.a > 0 || !st.bg.images.is_empty() || st.mask_image.is_some()) && self.canvas_from != Some(b as *const LBox);
@@ -994,7 +1330,7 @@ impl<'a> Painter<'a> {
                 self.text_background(b, content);
             } else if painted {
                 let padding = if b.table.is_some() { (bb.0 + b.b[3], bb.1 + b.b[0], bb.2 - b.b[1], bb.3 - b.b[2]) } else { b.padding_box() };
-                self.background(st, bb, padding, content);
+                self.background(st, bb, padding, content, b.port.as_ref());
             }
             if let Some(saved) = &saved {
                 self.canvas.round_corners(saved, on_canvas, radii);
@@ -1007,6 +1343,8 @@ impl<'a> Painter<'a> {
                     let first = (0..4).find(|&i| widths[i] > 0.0).unwrap();
                     self.canvas.stroke_rrect(on_canvas, radii, widths, std::array::from_fn(|i| st.bc(if widths[i] > 0.0 { i } else { first })));
                 }
+            } else if rounded && (1..4).all(|i| st.border_style[i] == st.border_style[0]) {
+                self.round_borders(st, on_canvas, radii, b.b);
             } else {
                 self.borders(st, bb, b.b, (true, true));
             }
@@ -1033,7 +1371,7 @@ impl<'a> Painter<'a> {
         if ow > 0.0 && !matches!(os, BorderStyle::None | BorderStyle::Hidden) {
             let by = off + ow;
             let r = (on_canvas.0 - by, on_canvas.1 - by, on_canvas.2 + by, on_canvas.3 + by);
-            self.canvas.stroke_rrect(r, radii.map(|v| if v > 0.0 { (v + by).max(0.0) } else { 0.0 }), [ow; 4], [oc.unwrap_or(st.color); 4]);
+            self.canvas.stroke_rrect(r, grown(radii, |v| if v > 0.0 { (v + by).max(0.0) } else { 0.0 }), [ow; 4], [oc.unwrap_or(st.color); 4]);
         }
         if let Some(f) = &b.field {
             let old = self.canvas.set_clip(on_canvas.0 + b.b[3], on_canvas.1 + b.b[0], on_canvas.2 - b.b[1], on_canvas.3 - b.b[2]);
@@ -1042,14 +1380,14 @@ impl<'a> Painter<'a> {
             }
             if f.selected.is_empty() {
                 let x = self.canvas.snap(f.caret.0 + self.ox);
-                self.canvas.fill_rect(x, f.caret.1 + self.oy, x + 1.0, f.caret.1 + f.caret.2 + self.oy, st.color);
+                self.canvas.fill_rect(x, f.caret.1 + self.oy, x + 1.0, f.caret.1 + f.caret.2 + self.oy, st.tint(Prop::CaretColor).unwrap_or(st.color));
             }
             self.canvas.restore_clip(old);
         }
         // Content is cut to the inner edge of a rounded border.
         let inside = (on_canvas.0 + b.b[3], on_canvas.1 + b.b[0], on_canvas.2 - b.b[1], on_canvas.3 - b.b[2]);
-        let edge = b.b.iter().copied().fold(0.0, f32::max);
-        let inner = radii.map(|r| (r - edge).max(0.0));
+        let inner = within(radii, b.b);
+        let look = Look::of(st);
         match &b.kind {
             Kind::Replaced(Replaced::Image(Some(_)) | Replaced::Canvas(..)) => {
                 let drawn;
@@ -1075,11 +1413,14 @@ impl<'a> Painter<'a> {
                     ObjectFit::ScaleDown => Some((bw / iw).min(bh / ih).min(1.0)),
                 };
                 let (dw, dh) = scale.map_or((bw, bh), |s| (iw * s, ih * s));
-                let (x, y) = (b.x + self.ox + (bw - dw) / 2.0, b.y + self.oy + (bh - dh) / 2.0);
+                let (x, y) = match st.said(Prop::ObjectPosition) {
+                    Some(crate::rare::R::Pair(x, y)) => (b.x + self.ox + x.or0(bw - dw), b.y + self.oy + y.or0(bh - dh)),
+                    _ => (b.x + self.ox + (bw - dw) / 2.0, b.y + self.oy + (bh - dh) / 2.0),
+                };
                 let content = (b.x + self.ox, b.y + self.oy, b.x + self.ox + bw, b.y + self.oy + bh);
                 let saved = if rounded { Some(self.canvas.save_corners(inside, inner)) } else { None };
                 let old = self.canvas.set_clip(content.0, content.1, content.2, content.3);
-                self.canvas.image(img.shown(self.now), x, y, dw, dh);
+                self.picture(st, &img.shown(self.now), x, y, dw, dh);
                 self.canvas.restore_clip(old);
                 if let Some(saved) = &saved {
                     self.canvas.round_corners(saved, inside, inner);
@@ -1127,34 +1468,32 @@ impl<'a> Painter<'a> {
                 // A square in the middle of its box, which may have been stretched.
                 let side = b.w.min(b.h);
                 let (x, y) = (b.x + self.ox + (b.w - side) / 2.0, b.y + self.oy + (b.h - side) / 2.0);
-                self.canvas.fill_rect(x, y, x + side, y + side, Color::rgb(118, 118, 118));
-                self.canvas.fill_rect(x + 1.0, y + 1.0, x + side - 1.0, y + side - 1.0, if *on { Color::rgb(0, 117, 255) } else { Color::WHITE });
+                self.canvas.fill_rect(x, y, x + side, y + side, if *on { look.accent } else { look.edge });
+                self.canvas.fill_rect(x + 1.0, y + 1.0, x + side - 1.0, y + side - 1.0, if *on { look.accent } else { look.field });
                 if *on {
                     let tick = |points: [(f32, f32); 4]| points.map(|(dx, dy)| (x + dx * side / 13.0, y + dy * side / 13.0));
-                    self.canvas.fill_poly(&tick([(3.0, 6.5), (5.5, 9.0), (5.5, 11.0), (2.0, 7.5)]), Color::WHITE);
-                    self.canvas.fill_poly(&tick([(5.5, 9.0), (10.0, 3.0), (11.0, 4.0), (5.5, 11.0)]), Color::WHITE);
+                    self.canvas.fill_poly(&tick([(3.0, 6.5), (5.5, 9.0), (5.5, 11.0), (2.0, 7.5)]), look.ink);
+                    self.canvas.fill_poly(&tick([(5.5, 9.0), (10.0, 3.0), (11.0, 4.0), (5.5, 11.0)]), look.ink);
                 }
             }
             Kind::Replaced(Replaced::Radio(on)) => {
                 let (cx, cy, r) = (b.x + self.ox + b.w / 2.0, b.y + self.oy + b.h / 2.0, b.w.min(b.h) / 2.0);
-                self.canvas.fill_circle(cx, cy, r, if *on { Color::rgb(0, 117, 255) } else { Color::rgb(118, 118, 118) });
-                self.canvas.fill_circle(cx, cy, r - 1.0, Color::WHITE);
+                self.canvas.fill_circle(cx, cy, r, if *on { look.accent } else { look.edge });
+                self.canvas.fill_circle(cx, cy, r - 1.0, look.field);
                 if *on {
-                    self.canvas.fill_circle(cx, cy, r - 3.0, Color::rgb(0, 117, 255));
+                    self.canvas.fill_circle(cx, cy, r - 3.0, look.accent);
                 }
             }
             Kind::Replaced(Replaced::Range(at)) => {
                 let (x, y) = (b.x + self.ox, b.y + self.oy + b.h / 2.0);
                 let r = (b.h / 2.0).min(8.0);
                 let thumb = x + r + (b.w - 2.0 * r).max(0.0) * at;
-                let blue = Color::rgb(0, 117, 255);
-                for (from, to, c) in [(x, x + b.w, Color::rgb(178, 178, 178)), (x + 0.5, x + b.w - 0.5, Color::rgb(239, 239, 239)), (x, thumb, blue)] {
-                    let half = if c == Color::rgb(239, 239, 239) { 2.5 } else { 3.0 };
+                for (from, to, c, half) in [(x, x + b.w, look.rim, 3.0), (x + 0.5, x + b.w - 0.5, look.track, 2.5), (x, thumb, look.accent, 3.0)] {
                     self.canvas.fill_circle(from + half, y, half, c);
                     self.canvas.fill_circle((to - half).max(from + half), y, half, c);
                     self.canvas.fill_rect(from + half, y - half, (to - half).max(from + half), y + half, c);
                 }
-                self.canvas.fill_circle(thumb, y, r, blue);
+                self.canvas.fill_circle(thumb, y, r, look.accent);
             }
             Kind::Replaced(Replaced::Color(c)) => {
                 let (x, y) = (b.x + self.ox, b.y + self.oy);
@@ -1176,7 +1515,8 @@ impl<'a> Painter<'a> {
                 let ms = b.marker_style.as_deref().unwrap_or(st);
                 let font = self.fonts.resolve_as(&ms.font_family, ms.font_weight, ms.italic, &ms.look, false, ms.font_size);
                 let w = self.fonts.measure(font, ms.font_size, m);
-                let gap = st.font_size * 0.4;
+                // A string stands right against the text.
+                let gap = if st.word(Prop::ListMark).starts_with('"') { 0.0 } else { st.font_size * 0.4 };
                 self.canvas.text(self.fonts, font, ms.font_size, b.x + self.ox - w - gap, baseline + self.oy, m, ms.color, 0.0);
             }
         }
@@ -1236,17 +1576,17 @@ impl<'a> Painter<'a> {
     }
 
     /// Filter what is already painted behind a box.
-    fn backdrop(&mut self, r: (f32, f32, f32, f32), radii: [f32; 4], list: &[Filter<f32>]) {
+    fn backdrop(&mut self, r: (f32, f32, f32, f32), radii: Radii, list: &[Filter<f32>]) {
         let ((xa, ya, xb, yb), mut px) = self.canvas.snapshot(r);
         if px.is_empty() {
             return;
         }
         let w = (xb - xa) as usize;
         crate::effects::filter(&mut px, w, (yb - ya) as usize, &scaled(list, self.canvas.scale));
-        let (r, radii) = (self.canvas.rect(r), radii.map(|v| v * self.canvas.scale));
+        let (r, radii) = (self.canvas.rect(r), grown(radii, |v| v * self.canvas.scale));
         for y in ya..yb {
             for x in xa..xb {
-                let cov = rr_cov(x as f32 + 0.5, y as f32 + 0.5, r, radii);
+                let cov = rr_cov(x as f32 + 0.5, y as f32 + 0.5, r, &radii);
                 let d = &mut self.canvas.px[y as usize * self.canvas.w + x as usize];
                 *d = mix(*d, px[(y - ya) as usize * w + (x - xa) as usize], (cov * 255.0 + 0.5) as u32);
             }
@@ -1270,7 +1610,7 @@ impl<'a> Painter<'a> {
         self.ox -= x0 / s;
         self.oy -= y0 / s;
         std::mem::swap(self.canvas, &mut pic);
-        self.background(&b.style, bb, b.padding_box(), content);
+        self.background(&b.style, bb, b.padding_box(), content, b.port.as_ref());
         std::mem::swap(self.canvas, &mut pic);
         std::mem::swap(self.canvas, &mut mask);
         let was = std::mem::replace(&mut self.stencil, true);
@@ -1307,9 +1647,22 @@ impl<'a> Painter<'a> {
 
     /// The bars of a box that can be scrolled, over what is in it.
     fn bars(&mut self, b: &LBox) {
-        for (_, r) in crate::scroll::bars(b).into_iter().flatten() {
-            let (x0, y0, x1, y1) = (r.0 + self.ox + 2.0, r.1 + self.oy + 2.0, r.2 + self.ox - 2.0, r.3 + self.oy - 2.0);
-            self.canvas.fill_rect(x0, y0, x1, y1, Color { r: 128, g: 128, b: 128, a: 150 });
+        for (whole, r) in crate::scroll::bars(b).into_iter().flatten() {
+            let by = if b.style.thin_bars { 3.5 } else { 2.0 };
+            let (x0, y0, x1, y1) = (r.0 + self.ox + by, r.1 + self.oy + by, r.2 + self.ox - by, r.3 + self.oy - by);
+            // What the page wants of the handle and of what it runs in.
+            let said = st_bars(&b.style);
+            if let Some((_, track)) = said {
+                self.canvas.fill_rect(whole.0 + self.ox, whole.1 + self.oy, whole.2 + self.ox, whole.3 + self.oy, track);
+            }
+            self.canvas.fill_rect(x0, y0, x1, y1, said.map_or(Color { r: 128, g: 128, b: 128, a: 150 }, |s| s.0));
+        }
+        // The corner that the box is made larger and smaller by.
+        if let Some(r) = crate::scroll::grip(b) {
+            let (x, y) = (r.2 + self.ox - 2.0, r.3 + self.oy - 2.0);
+            for d in [5.0, 10.0] {
+                self.canvas.fill_poly(&[(x - d - 1.0, y), (x - d, y), (x, y - d), (x, y - d - 1.0)], Color { r: 128, g: 128, b: 128, a: 200 });
+            }
         }
     }
 
@@ -1317,20 +1670,132 @@ impl<'a> Painter<'a> {
     /// A piece of text with the lines under, over and through it, in its own colours or all in one.
     fn letters(&mut self, f: &Frag, text: &str, font: usize, one: Option<Color>) {
         let st = &f.style;
-        let baseline = f.y + (self.fonts.face(font).ascent * st.font_size).round();
-        let color = one.unwrap_or(if self.stencil { Color::BLACK } else { st.color });
-        self.canvas.write(self.fonts, font, st.font_size, (f.x + self.ox, baseline + self.oy), text, color, st.letter_spacing, one.is_some() || self.stencil);
-        if st.text_decoration == 0 {
+        let ascent = (self.fonts.face(font).ascent * st.font_size).round();
+        let baseline = f.y + ascent;
+        let fill = st.tint(Prop::TextFillColor).unwrap_or(st.color);
+        let color = one.unwrap_or(if self.stencil { Color::BLACK } else { fill });
+        // The line has the colour of the box that asked for it, not of the text it is under.
+        let lines = st.decos.as_deref().map_or(&[][..], |d| d);
+        for d in lines {
+            self.line(f, text, font, d, 3, ascent, one);
+        }
+        if text != "\t" {
+            self.canvas.write(self.fonts, font, st.font_size, (f.x + self.ox, baseline + self.oy), text, color, st.letter_spacing, one.is_some() || self.stencil);
+            if let Some(crate::rare::R::Len(w)) = st.said(Prop::TextStrokeWidth) {
+                let c = one.unwrap_or(st.tint(Prop::TextStrokeColor).unwrap_or(st.color));
+                self.outline(f, text, font, baseline, w.or0(0.0), c);
+            }
+        }
+        for d in lines {
+            self.line(f, text, font, d, 4, ascent, one);
+        }
+    }
+
+    /// Lines along a piece of text: of those that one box asks for, the ones in `which`.
+    #[allow(clippy::too_many_arguments)]
+    fn line(&mut self, f: &Frag, text: &str, font: usize, d: &Deco, which: u8, ascent: f32, one: Option<Color>) {
+        let bits = d.lines & which;
+        if bits == 0 || f.w <= 0.0 {
             return;
         }
-        // The line has the colour of the box that asked for it, not of the text it is under.
-        let deco = one.unwrap_or(st.deco_color.unwrap_or(st.color));
-        let t = self.canvas.snap(st.font_size / 16.0).max(1.0);
+        let s = self.canvas.scale;
+        // In whole pixels of the screen: a thickness left to the browser is rounded down.
+        let t = if d.auto { (d.thick * s).floor() } else { (d.thick * s).round() }.max(1.0) / s;
+        let color = one.unwrap_or(if self.stencil { Color::BLACK } else { d.color });
         let (x0, x1) = (f.x + self.ox, f.x + f.w + self.ox);
-        for (bit, y) in [(1, baseline + self.oy + t.max(st.font_size * 0.1)), (2, f.y + self.oy), (4, baseline + self.oy - st.font_size * 0.28)] {
-            if st.text_decoration & bit != 0 {
-                let y = self.canvas.snap(y);
-                self.canvas.fill_rect(x0, y, x1, y + t, deco);
+        let (top, baseline) = (f.y + self.oy, f.y + ascent + self.oy);
+        // Where each begins, and which way from there the second of two lines lies, or a wave.
+        let gap = match d.offset {
+            Some(by) => by,
+            None => (t * s / 2.0).ceil().max(1.0) / s,
+        };
+        let under = if d.under { top + f.h + d.offset.unwrap_or(0.0) } else { baseline + gap };
+        for (bit, y, way) in [(1, under, 1.0), (2, top - t, -1.0), (4, top + ascent * 2.0 / 3.0 - t / 2.0, 0.0)] {
+            if bits & bit == 0 {
+                continue;
+            }
+            let y = self.canvas.snap(y);
+            let wave = d.style == Stroke::Wavy;
+            let high = match d.style {
+                Stroke::Double => (y.min(y + way * (t + 1.0)) - if way == 0.0 { (t + 1.0) / 2.0 } else { 0.0 }, 2.0 * t + 1.0),
+                Stroke::Wavy => (y + t / 2.0 + way * (t + 1.0) - t / 2.0 - 0.29 * bend(t) - 1.0, t + 0.58 * bend(t) + 2.0),
+                _ => (y, t),
+            };
+            // Ink in its way parts a line under or over text (Text Decoration 4, 2.8).
+            let skip = bit != 4 && st_skips(&f.style) && !text.chars().any(|c| ('\u{2E80}'..'\u{D7FF}').contains(&c)) && may_cross(text, &f.style, bit == 1 && high.0 > baseline);
+            let holes = if skip { self.canvas.crossed(self.fonts, font, f.style.font_size, (x0, baseline), text, f.style.letter_spacing, (high.0, high.0 + high.1)) } else { Vec::new() };
+            let old = self.canvas.clip();
+            let mut from = x0;
+            for (a, z) in holes.into_iter().map(|(a, z)| (a - t.min(13.0), z + t.min(13.0))).chain([(x1, x1)]) {
+                if a > from {
+                    if from > x0 || a < x1 {
+                        self.canvas.set_clip(from, high.0 - 1.0, a, high.0 + high.1 + 1.0);
+                    }
+                    match d.style {
+                        Stroke::Solid => self.canvas.fill_rect(x0, y, x1, y + t, color),
+                        Stroke::Double => {
+                            self.canvas.fill_rect(x0, high.0, x1, high.0 + t, color);
+                            self.canvas.fill_rect(x0, high.0 + t + 1.0, x1, high.0 + 2.0 * t + 1.0, color);
+                        }
+                        Stroke::Dotted | Stroke::Dashed => self.canvas.dashes(x0, x1, y, t, d.style == Stroke::Dotted, color),
+                        _ => {}
+                    }
+                    if wave {
+                        self.canvas.wave(x0, x1, y + t / 2.0 + way * (t + 1.0), t, color);
+                    }
+                    self.canvas.restore_clip(old);
+                }
+                from = from.max(z);
+            }
+        }
+    }
+
+    /// The edges of letters drawn with a pen, whose middle goes along them.
+    fn outline(&mut self, f: &Frag, text: &str, font: usize, baseline: f32, wide: f32, c: Color) {
+        let s = self.canvas.scale;
+        let (half, clip, st) = (wide * s / 2.0, self.canvas.clip(), &f.style);
+        let out = st.font_size * 0.3 * s + half + 1.0;
+        let x0 = ((f.x + self.ox) * s - out).floor().max(clip.0 as f32 - out.ceil());
+        let y0 = ((f.y + self.oy) * s - out).floor().max(clip.1 as f32 - out.ceil());
+        let x1 = ((f.x + f.w + self.ox) * s + out).ceil().min(clip.2 as f32 + out.ceil());
+        let y1 = ((f.y + f.h + self.oy) * s + out).ceil().min(clip.3 as f32 + out.ceil());
+        if wide <= 0.0 || x1 <= x0 || y1 <= y0 {
+            return;
+        }
+        // A thin line needs a closer look than one pixel at a time.
+        let q = if half < 2.5 { 4 } else if half < 6.0 { 2 } else { 1 };
+        let half = half * q as f32;
+        let mut mask = Canvas::transparent((x1 - x0) as usize * q, (y1 - y0) as usize * q);
+        mask.scale = s * q as f32;
+        mask.write(self.fonts, font, st.font_size, (f.x + self.ox - x0 / s, baseline + self.oy - y0 / s), text, Color::BLACK, st.letter_spacing, true);
+        let (w, h) = (mask.w as i32, mask.h as i32);
+        let reach = (half + 0.5).ceil() as i32;
+        // How much of each place the pen leaves dark, by how far it is from it.
+        let pen: Vec<(i32, i32, f32)> = (-reach..=reach).flat_map(|y| (-reach..=reach).map(move |x| (x, y))).map(|(x, y)| (x, y, (half + 0.5 - (x as f32).hypot(y as f32)).clamp(0.0, 1.0))).filter(|p| p.2 > 0.0).collect();
+        let at = |x: i32, y: i32| if x < 0 || y < 0 || x >= w || y >= h { 0.0 } else { (mask.px[(y * w + x) as usize] >> 24) as f32 / 255.0 };
+        let inked = |x: i32, y: i32| {
+            let here = at(x, y);
+            let (mut most, mut least) = (here, here);
+            for &(dx, dy, k) in &pen {
+                let v = at(x + dx, y + dy);
+                most = most.max(v * k);
+                least = least.min(1.0 - (1.0 - v) * k);
+            }
+            most - least
+        };
+        let q = q as i32;
+        for y in 0..h / q {
+            for x in 0..w / q {
+                let (px, py) = (x + x0 as i32, y + y0 as i32);
+                if px < clip.0 || px >= clip.2 || py < clip.1 || py >= clip.3 {
+                    continue;
+                }
+                let sum: f32 = (0..q * q).map(|i| inked(x * q + i % q, y * q + i / q)).sum();
+                let a = (sum / (q * q) as f32 * c.a as f32 + 0.5) as u32;
+                if a > 0 {
+                    let p = &mut self.canvas.px[py as usize * self.canvas.w + px as usize];
+                    *p = blend(*p, c, a);
+                }
             }
         }
     }
@@ -1360,9 +1825,12 @@ impl<'a> Painter<'a> {
                 // Shadows that the page asks for nowhere but on the selection, or that go with other colours.
                 own.text_shadow = s.shadow.clone().unwrap_or_default();
                 if let Some((lines, colour)) = s.decoration {
-                    (own.text_decoration, own.deco_color) = (own.text_decoration | lines, colour.or(own.deco_color).or(s.color));
-                } else if s.color.is_some() && own.text_decoration != 0 {
-                    own.deco_color = s.color;
+                    let mut all = own.decos.as_deref().cloned().unwrap_or_default();
+                    all.iter_mut().for_each(|d| d.color = colour.unwrap_or(d.color));
+                    all.push(Deco { lines, color: colour.unwrap_or(own.color), style: Stroke::Solid, thick: own.font_size / 10.0, auto: true, offset: None, under: false });
+                    own.decos = Some(std::rc::Rc::new(all));
+                } else if let (Some(c), Some(decos)) = (s.color, &mut own.decos) {
+                    std::rc::Rc::make_mut(decos).iter_mut().for_each(|d| d.color = c);
                 }
             } else {
                 continue;
@@ -1456,7 +1924,7 @@ impl<'a> Painter<'a> {
                 let grow = |r: (f32, f32, f32, f32), by: f32| (r.0 - by, r.1 - by, r.2 + by, r.3 + by);
                 let base = grow((on_canvas.0 + sh.x, on_canvas.1 + sh.y, on_canvas.2 + sh.x, on_canvas.3 + sh.y), sh.spread);
                 if sh.blur < 1.0 {
-                    self.canvas.fill_rrect(base, radii.map(|r| (r + sh.spread).max(0.0)), sh.color);
+                    self.canvas.fill_rrect(base, grown(radii, |r| if r > 0.0 { (r + sh.spread).max(0.0) } else { 0.0 }), sh.color);
                     continue;
                 }
                 // A blur is built from layers that step outwards and fade.
@@ -1466,7 +1934,7 @@ impl<'a> Painter<'a> {
                     let by = sh.blur / 2.0 - sh.blur * k as f32 / (steps - 1) as f32;
                     let r = grow(base, by);
                     if r.2 > r.0 && r.3 > r.1 {
-                        self.canvas.fill_rrect(r, radii.map(|v| (v + sh.spread + by).max(0.0)), Color { a: alpha, ..sh.color });
+                        self.canvas.fill_rrect(r, grown(radii, |v| (v + sh.spread + by).max(0.0)), Color { a: alpha, ..sh.color });
                     }
                 }
             }
@@ -1484,8 +1952,7 @@ impl<'a> Painter<'a> {
         }
         let pb = b.padding_box();
         let r = (pb.0 + self.ox, pb.1 + self.oy, pb.2 + self.ox, pb.3 + self.oy);
-        let outer = radii_of(b);
-        let radii = [outer[0] - b.b[0].max(b.b[3]), outer[1] - b.b[0].max(b.b[1]), outer[2] - b.b[2].max(b.b[1]), outer[3] - b.b[2].max(b.b[3])].map(|v| v.max(0.0));
+        let radii = within(radii_of(b), b.b);
         for sh in st.box_shadow.iter().rev().filter(|s| s.inset && s.color.a > 0) {
             // The shadow is what an opening, moved by the offset and narrowed by the spread, leaves covered.
             let widths = [sh.spread + sh.y, sh.spread - sh.x, sh.spread - sh.y, sh.spread + sh.x];
@@ -1514,6 +1981,13 @@ impl<'a> Painter<'a> {
             self.oy += self.scroll;
             self.ctx(b, real);
             self.oy -= self.scroll;
+            self.in_fixed = false;
+            return;
+        }
+        // What is placed in the window is placed in this box instead, and goes where it goes.
+        if b.style.contains_fixed() && !self.in_fixed {
+            self.in_fixed = true;
+            self.ctx(b, real);
             self.in_fixed = false;
             return;
         }
@@ -1562,7 +2036,7 @@ impl<'a> Painter<'a> {
         let radii = radii_of(b);
         let bb = b.border_box();
         let on_canvas = (bb.0 + self.ox, bb.1 + self.oy, bb.2 + self.ox, bb.3 + self.oy);
-        if b.style.clips() && radii.iter().any(|r| *r > 0.25) && !b.style.box_shadow.is_empty() && b.node != Some(usize::MAX) && self.visible(bb.1 - 200.0, bb.3 + 200.0) {
+        if b.style.clips() && round(&radii) && !b.style.box_shadow.is_empty() && b.node != Some(usize::MAX) && self.visible(bb.1 - 200.0, bb.3 + 200.0) {
             // The shadow goes down before the corners are set aside, or cutting them would cut it too.
             self.shadows(b);
             self.shadowed = Some(b as *const LBox);
@@ -1570,7 +2044,7 @@ impl<'a> Painter<'a> {
         if !b.style.fx.backdrop.is_empty() {
             self.backdrop(on_canvas, radii, &b.style.fx.backdrop);
         }
-        let corners = if b.style.clips() && radii.iter().any(|r| *r > 0.25) && self.visible(bb.1, bb.3) {
+        let corners = if b.style.clips() && round(&radii) && self.visible(bb.1, bb.3) {
             Some(self.canvas.save_corners(on_canvas, radii))
         } else {
             None
@@ -1630,6 +2104,9 @@ impl<'a> Painter<'a> {
     }
 
     fn layer(&mut self, b: &LBox, phase: u8) {
+        if b.style.veils() {
+            return;
+        }
         for c in &b.children {
             if c.style.layered() {
                 continue;
@@ -1642,10 +2119,10 @@ impl<'a> Painter<'a> {
             }
             // A see-through box is painted whole, in one go, so that it can be faded as a unit.
             // So is a box that clips to rounded corners, which are cut out of everything painted inside it.
-            let rounded_clip = c.style.clips() && radii_of(c).iter().any(|r| *r > 0.25);
+            let rounded_clip = c.style.clips() && round(&radii_of(c));
             // Flexbox 1, 4.3: flex and grid items are painted whole too, one after the other.
             // And one that scrolls, with its bars over what is in it.
-            if c.style.clip.is_some() || rounded_clip || c.item() || crate::scroll::by_hand(c) != (false, false) {
+            if c.style.clip.is_some() || rounded_clip || c.item() || crate::scroll::by_hand(c) != (false, false) || crate::scroll::grip(c).is_some() {
                 if phase == INLINE {
                     self.ctx(c, false);
                 }
@@ -1686,7 +2163,7 @@ impl<'a> Painter<'a> {
                         if st.visibility != Visibility::Visible {
                             continue;
                         }
-                        let hyphened = text.strip_suffix(crate::layout::SOFT).map(|t| format!("{t}-"));
+                        let hyphened = text.strip_suffix(crate::layout::SOFT).map(|t| format!("{t}{}", st.hyphen()));
                         let text = hyphened.as_ref().unwrap_or(text);
                         let marks = self.marks;
                         if let Some(marks) = marks.texts.get(&(f as *const Frag)).filter(|_| !self.stencil) {
@@ -1875,6 +2352,149 @@ mod tests {
         // What overflows a rounded box that hides its overflow is cut along the curve.
         let s = shot(&format!("<div class=a style='left:0;top:0;width:100px;height:100px;border-radius:50px;overflow:hidden'>{}</div>", at(0, 0, 100, 100, "background:#f00")));
         s.is(&[(4, 4, WHITE), (95, 95, WHITE), (50, 50, RED), (50, 3, RED)]);
+    }
+
+    #[test]
+    fn corners_may_be_longer_than_they_are_high() {
+        let s = shot(&at(0, 0, 100, 40, "background:#00f;border-radius:50px / 10px"));
+        s.is(&[(2, 2, WHITE), (20, 4, BLUE), (0, 20, BLUE), (97, 37, WHITE)]);
+        // One corner may take a whole side.
+        let s = shot(&at(0, 0, 100, 100, "background:#00f;border-radius:100% 0 0 0"));
+        s.is(&[(20, 20, WHITE), (40, 40, BLUE), (98, 98, BLUE), (98, 1, BLUE)]);
+        // And two that are opposite may reach past each other, of a border and of what is clipped too.
+        let s = shot(&at(0, 0, 100, 100, "overflow:hidden;border:5px solid #f00;background:#00f;border-radius:100% 0"));
+        s.is(&[(20, 20, WHITE), (90, 90, WHITE), (55, 55, BLUE), (107, 2, RED), (2, 107, RED)]);
+        let s = shot(&at(20, 20, 50, 50, "background:#00f;box-shadow:0 0 0 10px #f00"));
+        s.is(&[(11, 11, RED), (78, 78, RED), (8, 40, WHITE), (40, 40, BLUE)]);
+    }
+
+    #[test]
+    fn borders_of_every_style_go_around_corners() {
+        for style in ["dashed", "dotted", "double", "groove", "ridge", "inset", "outset"] {
+            let s = shot(&at(0, 0, 80, 80, &format!("border:10px {style} #f00;border-radius:50px")));
+            assert!(!s.inked(0, 0, 9, 9), "{style}");
+            assert!(s.inked(14, 14, 24, 24) && s.inked(0, 45, 10, 60) && !s.inked(30, 30, 70, 70), "{style}");
+        }
+        let s = shot(&at(0, 0, 80, 80, "border:10px dashed #f00;border-radius:50px"));
+        let red = (0..100).filter(|&i| s.px(5, i) == RED).count();
+        assert!(red > 5 && (0..100).any(|i| s.px(5, i) == WHITE && (30..70).contains(&i)), "{red}");
+    }
+
+    /// A picture four pixels wide and two high.
+    const DOTS: &str = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAQAAAACCAYAAAB/qH1jAAAAHklEQVR4nAXBAQEAAAiAIIc1rGH9I6iiUUunhJHFeQZXEsFY3TSEAAAAAElFTkSuQmCC";
+
+    #[test]
+    fn pictures_stand_where_they_are_put_and_keep_their_pixels() {
+        let s = shot(&format!("<img src='{DOTS}' style='display:block;width:100px;height:60px;object-fit:none;object-position:right 10px bottom'><img src='{DOTS}' style='display:block;width:100px;height:60px;image-rendering:pixelated'>"));
+        s.is(&[(84, 59, WHITE), (87, 59, (255, 255, 60)), (90, 59, WHITE), (50, 30, WHITE), (24, 62, BLACK), (26, 62, (255, 0, 60)), (26, 119, (255, 255, 60)), (74, 89, (0, 0, 120))]);
+        let s = shot(&at(0, 0, 80, 40, &format!("background:url({DOTS}) 0 0 / 40px 20px;image-rendering:pixelated")));
+        s.is(&[(9, 9, BLACK), (11, 9, (255, 0, 60)), (51, 29, (255, 0, 60))]);
+    }
+
+    #[test]
+    fn backgrounds_are_spaced_rounded_and_blended() {
+        let red = "background:linear-gradient(#f00,#f00) #fff;background-size:30px 30px;";
+        let s = shot(&at(0, 0, 100, 100, &format!("{red}background-repeat:space")));
+        s.is(&[(29, 1, RED), (32, 1, WHITE), (36, 1, RED), (64, 1, RED), (67, 1, WHITE), (71, 1, RED), (1, 32, WHITE), (99, 99, RED)]);
+        // Room for one is room for no space.
+        let s = shot(&at(0, 0, 50, 50, &format!("{red}background-repeat:space;background-position:right bottom")));
+        s.is(&[(10, 10, WHITE), (30, 30, RED), (49, 49, RED)]);
+        let s = shot(&at(0, 0, 100, 50, "background:linear-gradient(90deg,#f00 50%,#00f 50%);background-size:40px 50px;background-repeat:round"));
+        s.is(&[(10, 5, RED), (20, 5, BLUE), (45, 5, BLUE), (52, 5, RED), (90, 5, BLUE)]);
+        let s = shot(&at(0, 0, 50, 50, "background:linear-gradient(#ff0,#ff0) #0ff;background-blend-mode:multiply"));
+        s.is(&[(25, 25, LIME), (60, 25, WHITE)]);
+        // From the other edge.
+        let s = shot(&at(0, 0, 100, 100, &format!("{red}background-repeat:no-repeat;background-position:right 10px bottom 20px")));
+        s.is(&[(59, 60, WHITE), (61, 51, RED), (89, 79, RED), (91, 79, WHITE), (89, 81, WHITE)]);
+    }
+
+    #[test]
+    fn a_background_may_go_with_what_is_scrolled() {
+        let of = |how: &str| shot(&format!("<div id=b style='width:100px;height:100px;overflow:auto;scrollbar-width:none;background:linear-gradient(#f00 50%,#00f 50%) {how}'><div style='height:400px'></div></div><script>document.getElementById('b').scrollTop = 250</script>"));
+        of("local").is(&[(50, 10, BLUE), (50, 90, BLUE)]);
+        of("scroll").is(&[(50, 10, RED), (50, 90, BLUE)]);
+    }
+
+    /// The red rows of a column.
+    fn rows(s: &super::shots::Shot, x: usize) -> Vec<usize> {
+        (0..300).filter(|&y| s.px(x, y).0 > 200 && s.px(x, y).1 < 100).collect()
+    }
+
+    #[test]
+    fn lines_under_text_have_a_style_of_their_own() {
+        let of = |how: &str, text: &str| shot(&format!("<div style='font-size:50px;color:#00f;margin-top:40px;white-space:pre'><u style='text-decoration:underline #f00 {how}'>{text}</u></div>"));
+        let blank = "&nbsp;".repeat(12);
+        let solid = rows(&of("10px", &blank), 60);
+        assert_eq!((solid.len(), solid[9] - solid[0]), (10, 9));
+        let double = rows(&of("10px double", &blank), 60);
+        assert_eq!((double.len(), double[0], double[10] - double[9]), (20, solid[0], 2), "a pixel between the two");
+        // Dashes twice as long as they are thick, and dots, with gaps that fill the line evenly.
+        let s = of("10px dashed", &blank);
+        let red = (0..100).filter(|&x| s.px(x, solid[5]) == RED).count();
+        assert!((55..75).contains(&red), "{red}");
+        let s = of("10px dotted", &blank);
+        assert!(s.px(1, solid[0]) != RED && s.px(5, solid[5]) == RED, "dots are round");
+        let s = of("4px wavy", &blank);
+        let tops: std::collections::BTreeSet<_> = (10..60).map(|x| rows(&s, x)[0]).collect();
+        assert!(tops.len() > 4, "{tops:?}");
+        // Further down, and under everything.
+        let low = rows(&of("10px;text-underline-offset:30px", &blank), 60);
+        assert!(low[0] > solid[0] + 15);
+        assert!(rows(&of("10px;text-underline-position:under", &blank), 60)[0] > solid[0]);
+        // Letters that reach under the line part it, unless they are not to.
+        let red = |s: &super::shots::Shot| (0..300).filter(|&x| s.px(x, solid[1]) == RED).count();
+        let (parted, whole) = (of("3px;text-underline-offset:8px", "gjpqy"), of("3px;text-underline-offset:8px;text-decoration-skip-ink:none", "gjpqy"));
+        let count = |s: &super::shots::Shot| (0..300).filter(|&x| !rows(s, x).is_empty()).count();
+        assert!(count(&parted) + 10 < count(&whole), "{} {}", count(&parted), count(&whole));
+        assert!(red(&of("10px", &blank)) > 50);
+    }
+
+    #[test]
+    fn lines_go_through_boxes_in_the_text_but_not_into_those_that_stand_alone() {
+        let page = |how: &str| shot(&format!("<div style='font-size:50px;color:#f00;text-decoration:line-through 5px'><b style='color:#00f;{how}'>&nbsp;&nbsp;&nbsp;&nbsp;</b></div>"));
+        assert_eq!(rows(&page(""), 20).len(), 5);
+        assert!(rows(&page("display:inline-block"), 20).is_empty());
+        // Each box around the text has its own line, the inner one over the outer.
+        let s = shot("<div style='font-size:50px;text-decoration:underline #00f 9px'><u style='text-decoration:underline #f00 3px;text-underline-offset:0'>&nbsp;&nbsp;&nbsp;</u></div>");
+        assert!(!rows(&s, 20).is_empty() && (0..100).any(|y| s.px(20, y) == BLUE));
+    }
+
+    #[test]
+    fn letters_may_be_outlined_and_filled_apart_from_their_colour() {
+        let count = |s: &super::shots::Shot, c| (0..100).map(|y| s.count(y, 0, 200, c)).sum::<usize>();
+        let s = shot("<div style='font:bold 80px sans-serif;color:#00f;-webkit-text-fill-color:#f00'>HH</div>");
+        assert!(count(&s, RED) > 500 && count(&s, BLUE) == 0);
+        let s = shot("<div style='font:bold 80px sans-serif;-webkit-text-fill-color:transparent;-webkit-text-stroke:3px #f00'>HH</div>");
+        let edge = count(&s, RED);
+        let full = count(&shot("<div style='font:bold 80px sans-serif;color:#f00'>HH</div>"), RED);
+        assert!(edge > 200 && edge < full, "{edge} {full}");
+    }
+
+    #[test]
+    fn a_dark_page_is_dark_throughout() {
+        let s = shot("<style>:root{color-scheme:dark}</style><input type=checkbox checked style='display:block;margin:0;width:30px;height:30px'><input type=checkbox style='display:block;margin:0;width:30px;height:30px'>");
+        s.is(&[(200, 200, (18, 18, 18)), (2, 2, (153, 200, 255)), (15, 45, (59, 59, 59))]);
+        // One that can be both is light, as the browser is.
+        let s = shot("<style>:root{color-scheme:light dark}</style><input type=checkbox checked style='display:block;margin:0;width:30px;height:30px;accent-color:#f00'>");
+        s.is(&[(200, 200, WHITE), (2, 2, RED)]);
+    }
+
+    #[test]
+    fn a_box_may_hold_what_is_in_it() {
+        let of = |how: &str| shot(&format!("<div style='margin:50px;width:100px;height:100px;{how}'><div style='width:150px;height:20px;background:#00f'></div><i style='position:fixed;right:0;bottom:0;width:20px;height:20px;background:#f00'></i></div>"));
+        of("").is(&[(190, 60, BLUE), (395, 295, RED), (145, 145, WHITE)]);
+        of("contain:paint").is(&[(140, 60, BLUE), (190, 60, WHITE), (395, 295, WHITE), (145, 145, RED)]);
+        of("will-change:transform").is(&[(190, 60, BLUE), (395, 295, WHITE), (145, 145, RED)]);
+        of("content-visibility:hidden").is(&[(60, 60, WHITE), (145, 145, WHITE)]);
+        // A layer of its own keeps what is under everything over its background.
+        let under = |how: &str| shot(&format!("<div style='width:50px;height:50px;background:#f00;{how}'><div style='position:relative;z-index:-1;height:20px;background:#00f'></div></div>"));
+        under("").is(&[(10, 10, RED)]);
+        under("isolation:isolate").is(&[(10, 10, BLUE)]);
+        under("will-change:opacity").is(&[(10, 10, BLUE)]);
+        under("contain:layout").is(&[(10, 10, BLUE)]);
+        // Scrolled, a fixed box in one that holds it goes with the page.
+        let s = scrolled("<div style='transform:rotate(360deg);contain:paint;height:100px;width:100px;margin-top:100px'><i style='position:fixed;left:0;top:0;width:20px;height:20px;background:#f00'></i></div><div style='height:1000px'>", 50.0);
+        s.is(&[(10, 60, RED), (10, 40, WHITE), (10, 110, WHITE)]);
     }
 
     #[test]

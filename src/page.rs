@@ -1016,13 +1016,13 @@ impl Page {
         crate::devtools::took("Layout", "", t);
 
         // The canvas takes the root element's background, or the body's if the root has none.
-        self.canvas_bg = Color::WHITE;
         let html = self.dom.document_element(Dom::ROOT);
+        self.canvas_bg = if html.and_then(|h| styles.styles[h].as_ref()).is_some_and(|s| s.dark()) { Color::rgb(18, 18, 18) } else { Color::WHITE };
         let body = self.dom.find_tag("body").filter(|&b| self.dom.nodes[b].parent == html && self.dom.element(b).is_some_and(|e| e.ns.is_none()));
         for n in [html, body].into_iter().flatten() {
             if let Some(st) = &styles.styles[n] {
                 if st.background_color.a > 0 || !st.bg.images.is_empty() {
-                    self.canvas_bg = st.background_color;
+                    self.canvas_bg = self.canvas_bg.under(st.background_color);
                     break;
                 }
             }

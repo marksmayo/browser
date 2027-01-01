@@ -273,13 +273,10 @@ impl Write<'_> {
             if around.is_some_and(|a| a.italic) != st.italic && !own(&["i", "em", "cite", "var", "dfn", "address"]) {
                 looks.push_str(if st.italic { "font-style: italic; " } else { "font-style: normal; " });
             }
-            if around.map_or(0, |a| a.text_decoration) != st.text_decoration && !own(&["u", "ins", "s", "del", "strike", "a"]) {
-                let lines: Vec<&str> = [(1, "underline"), (2, "overline"), (4, "line-through")].into_iter().filter(|l| st.text_decoration & l.0 != 0).map(|l| l.1).collect();
-                if !lines.is_empty() {
-                    looks.push_str(&format!("text-decoration: {}; ", lines.join(" ")));
-                }
+            if st.text_decoration != 0 && !own(&["u", "ins", "s", "del", "strike", "a"]) {
+                looks.push_str(&format!("text-decoration: {}; ", crate::computed::decoration_lines(st.text_decoration)));
             }
-            if matches!(st.white_space, crate::css::WhiteSpace::Pre | crate::css::WhiteSpace::PreWrap) && !own(&["pre", "textarea"]) && around.is_none_or(|a| a.white_space != st.white_space) {
+            if !st.white_space.joins() && !own(&["pre", "textarea"]) && around.is_none_or(|a| a.white_space != st.white_space) {
                 looks.push_str("white-space: pre-wrap; ");
             }
         }

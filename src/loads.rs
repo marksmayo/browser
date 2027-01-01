@@ -617,7 +617,7 @@ fn px(l: Len, vw: f32, vh: f32) -> f32 {
         Len::Vh(v) => v * vh / 100.0,
         Len::Calc(i) => {
             let c = crate::cssx::calc_get(i);
-            c.px + (c.em + c.rem) * 16.0 + c.vw * vw / 100.0 + c.vh * vh / 100.0
+            c.come_to(&|c| c.px + (c.em + c.rem) * 16.0 + (c.vw + c.pct) * vw / 100.0 + c.vh * vh / 100.0)
         }
         Len::Auto | Len::Min | Len::Max | Len::Fit | Len::Content => vw,
     }

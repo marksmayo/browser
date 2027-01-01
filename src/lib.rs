@@ -18,6 +18,7 @@ pub mod devtools;
 pub mod downloads;
 pub mod smil;
 pub mod svg;
+pub mod rare;
 pub mod svgcss;
 pub mod svgdom;
 pub mod svgfilter;
