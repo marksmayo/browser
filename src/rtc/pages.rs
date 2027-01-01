@@ -69,6 +69,7 @@ fn a_peer_connection_says_what_it_was_told_and_refuses_what_makes_no_sense() {
     assert_eq!(p.ask("(globalThis.cand = new RTCIceCandidate({ candidate: 'candidate:1 1 udp 2113937151 192.0.2.1 5000 typ srflx raddr 10.0.0.1 rport 8 generation 0 ufrag abcd', sdpMid: 'a', usernameFragment: 'u' }), [cand.foundation, cand.component, cand.protocol, cand.priority, cand.address, cand.port, cand.type, cand.tcpType, cand.relatedAddress, cand.relatedPort, cand.usernameFragment, cand.sdpMLineIndex, Object.keys(cand.toJSON())])"),
         r#"["1","rtp","udp",2113937151,"192.0.2.1",5000,"srflx",null,"10.0.0.1",8,"u",null,["candidate","sdpMid","sdpMLineIndex","usernameFragment"]]"#);
     assert_eq!(p.ask("(globalThis.odd = new RTCIceCandidate({ candidate: 'nonsense', sdpMLineIndex: 0 }), [odd.candidate, odd.foundation, odd.port, odd.type])"), r#"["nonsense",null,null,null]"#);
+    assert_eq!(p.ask("new RTCIceCandidate({ candidate: 'a=candidate:1 1 udp 5 192.0.2.1 5000 typ host', sdpMLineIndex: 0 }).foundation"), "null");
     // An offer: data channels as a medium, the transceiver's as one that is turned down, since no codec is spoken.
     p.until("log.includes('needed')", 20);
     p.ask("(globalThis.tr = pc.addTransceiver('audio'), pc.onsignalingstatechange = () => log.push(pc.signalingState), pc.createOffer().then(o => { globalThis.offer = o; return pc.setLocalDescription(o) }).then(() => log.push('set'), e => log.push('failed ' + e)), 0)");
@@ -83,6 +84,9 @@ fn a_peer_connection_says_what_it_was_told_and_refuses_what_makes_no_sense() {
     p.ask("(pc.setLocalDescription({ type: 'offer', sdp: offer.sdp + 'a=x\\r\\n' }).catch(e => log.push(e.name)), pc.setRemoteDescription({ type: 'answer', sdp: 'v=0\\r\\nnonsense' }).catch(e => log.push([e.name, e.errorDetail, e.sdpLineNumber, e instanceof RTCError].join())), pc.setLocalDescription({ type: 'answer' }).catch(e => log.push(e.name)), pc.addIceCandidate({ candidate: 'candidate:1 1 udp 1 192.0.2.1 5000 typ host', sdpMid: '0' }).catch(e => log.push(e.name)), 0)");
     p.until("log.length >= 7", 20);
     assert_eq!(p.ask("log.slice(3, 7)"), r#"["InvalidModificationError","OperationError,sdp-syntax-error,2,true","InvalidStateError","InvalidStateError"]"#);
+    // Taken back, the offer may still be set by its text.
+    p.ask("(pc.setLocalDescription({ type: 'rollback' }).then(() => pc.setLocalDescription(offer)).then(() => log.push('once more'), e => log.push('not once more ' + e)), 0)");
+    p.until("log.includes('once more')", 20);
     // Taken back, it is as it was; closed, it says so and makes nothing more.
     p.ask("(pc.setLocalDescription({ type: 'rollback' }).then(() => log.push('back')), 0)");
     p.until("log.includes('back')", 20);

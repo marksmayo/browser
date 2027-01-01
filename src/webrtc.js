@@ -81,7 +81,7 @@
       const orNull = (v, f) => (v === undefined || v === null ? null : f(v));
       const c = { candidate: init.candidate === undefined ? '' : text(init.candidate), relayProtocol: orNull(init.relayProtocol, (v) => oneOf(v, ['udp', 'tcp', 'tls'], 'protocol of a relay')), sdpMLineIndex: orNull(init.sdpMLineIndex, short), sdpMid: orNull(init.sdpMid, text), url: orNull(init.url, text), usernameFragment: orNull(init.usernameFragment, text) };
       if (c.sdpMid === null && c.sdpMLineIndex === null) throw new TypeError('a candidate needs sdpMid or sdpMLineIndex');
-      const read = c.candidate === '' ? null : ask('candidate', bare(c.candidate));
+      const read = c.candidate === '' ? null : ask('candidate', c.candidate);
       for (const k of CANDIDATE) c[k] = read ? read[k] : null;
       def(this, '_c', c);
     }
@@ -594,7 +594,7 @@
         const last = type === 'offer' ? this._lastOffer : type === 'rollback' ? null : this._lastAnswer;
         if (type !== 'rollback' && sdp !== '' && (!last || sdp !== last.sdp)) fail('InvalidModificationError', 'the description is not the one that was made here');
         // What was made before is set if it still says how things are.
-        if (type === 'rollback' || sdp !== '' || (last && last.fresh === this._restart && (type !== 'offer' || last.asked === this._wanted.length))) return this._apply(true, type, last);
+        if (type === 'rollback' || sdp !== '' || (last && !last.old && last.fresh === this._restart && (type !== 'offer' || last.asked === this._wanted.length))) return this._apply(true, type, last);
         const made = type === 'offer' ? this._offerNow() : this._answerNow();
         return made.then(() => this._apply(true, type, type === 'offer' ? this._lastOffer : this._lastAnswer));
       });
@@ -672,7 +672,7 @@
         if (type === 'pranswer') this._meet(local, local ? theirs.pending : mine.pending, local ? mine.pending : theirs.pending);
         if (!local && type !== 'rollback') for (const m of what.media) { for (const c of m.candidates) this._their(c); if (m.ended && m.port !== 0) this._tell({ op: 'end' }); }
         if (this._signaling !== was) hear(this, 'signalingstatechange');
-        if (this._signaling === 'stable') { this._lastOffer = this._lastAnswer = null; this._needed = false; this._wonder(); }
+        if (this._signaling === 'stable') { for (const last of [this._lastOffer, this._lastAnswer]) if (last) last.old = true; this._needed = false; this._wonder(); }
       });
     }
     // An answer is set: what was agreed is what there is from now on.
