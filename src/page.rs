@@ -92,6 +92,11 @@ pub struct Page {
     #[cfg(test)]
     pub(crate) still: bool,
     pub input: crate::interact::Input,
+    /// The user is to be asked for files, for this input.
+    pub pending_ask: Option<crate::files::Ask>,
+    pub(crate) choosing: Option<NodeId>,
+    /// What files are held over.
+    pub(crate) dragged: Option<NodeId>,
 }
 
 /// A picture to load: its element, address, density and whether to ask with CORS.
@@ -331,6 +336,7 @@ impl Page {
         crate::apart::new_page(live);
         crate::loads::new_page();
         crate::canvas::new_page();
+        crate::files::new_page();
         crate::pdf::view::new_page();
         crate::idb::new_page();
         crate::service::new_page(url, net.top.as_ref());
@@ -385,6 +391,9 @@ impl Page {
             view: (0.0, vw, vh),
             pending_nav: None,
             pending_keep: Vec::new(),
+            pending_ask: None,
+            choosing: None,
+            dragged: None,
             pending_scroll: scrolled,
             pending_history: None,
             url_changed: false,
@@ -562,7 +571,7 @@ impl Page {
         self.still = true;
     }
 
-    fn now(&self) -> f64 {
+    pub(crate) fn now(&self) -> f64 {
         #[cfg(test)]
         if self.still {
             return self.ahead.as_secs_f64() * 1000.0;
@@ -670,7 +679,8 @@ impl Page {
             }
             wait
         });
-        [styles, pictures, drawings].into_iter().flatten().min()
+        self.answer(net, fonts);
+        [styles, pictures, drawings, self.bubble_wait()].into_iter().flatten().min()
     }
 
     fn animate_styles(&mut self, net: &mut Net, fonts: &mut Fonts) -> Option<std::time::Duration> {
@@ -1013,6 +1023,7 @@ impl Page {
                 layout::place_caret(r, f, &text, ui.caret, ui.anchor, &mut scroll, fonts);
                 self.dom.ui.scroll = scroll;
             }
+            crate::fields::mark(r, &self.dom, fonts);
         }
         self.timing.layout_ms = ms(t);
         crate::devtools::took("Layout", "", t);
@@ -1088,6 +1099,7 @@ impl Page {
             }
         }
         self.paint_popup(canvas, fonts, top - scroll_y);
+        self.paint_picker(canvas, fonts, top - scroll_y);
         canvas.restore_clip(old);
         self.timing.paint_ms = ms(t);
         crate::devtools::took("Painting", "", t);

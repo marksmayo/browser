@@ -139,6 +139,8 @@ pub struct Style {
     /// Width, style, colour (`None` is the text's) and distance from the border box.
     pub outline: (f32, BorderStyle, Option<Color>, f32),
     pub cursor: Cursor,
+    /// `color-scheme`, as `Val::Scheme` has it.
+    pub scheme: u8,
     pub anim: Rc<crate::anim::Spec>,
     pub list_style_type: ListType,
     pub list_style_inside: bool,
@@ -298,6 +300,7 @@ impl Style {
             pointer_events: true,
             outline: (3.0, BorderStyle::None, None, 0.0),
             cursor: Cursor::Auto,
+            scheme: 0,
             anim: STILL.with(|s| s.clone()),
             list_style_type: ListType::Disc,
             list_style_inside: false,
@@ -390,6 +393,7 @@ impl Style {
             visibility: parent.visibility,
             pointer_events: parent.pointer_events,
             cursor: parent.cursor,
+            scheme: parent.scheme,
             list_style_type: parent.list_style_type,
             list_style_inside: parent.list_style_inside,
             quotes: parent.quotes.clone(),
@@ -646,6 +650,7 @@ pub fn copy_prop(st: &mut Style, from: &Style, prop: Prop) {
         OutlineColor => st.outline.2 = from.outline.2,
         OutlineOffset => st.outline.3 = from.outline.3,
         Cursor => st.cursor = from.cursor,
+        ColorScheme => st.scheme = from.scheme,
         ListStyleType => st.list_style_type = from.list_style_type,
         ListStyleInside => st.list_style_inside = from.list_style_inside,
         Content => st.content = from.content.clone(),
@@ -991,6 +996,7 @@ fn apply(st: &mut Style, parent: &Style, prop: Prop, val: &Val, cx: &Ctx) {
         }
         (P::Visibility, Val::Visibility(v)) => st.visibility = *v,
         (P::Cursor, Val::Cursor(v)) => st.cursor = *v,
+        (P::ColorScheme, Val::Scheme(v)) => st.scheme = *v,
         (P::ListStyleType, Val::ListType(l)) => st.list_style_type = *l,
         (P::ListStyleInside, Val::Bool(b)) => st.list_style_inside = *b,
         (P::Content, Val::Content(c)) => st.content = c.clone(),
@@ -1291,7 +1297,7 @@ fn matches_compound(dom: &Dom, node: NodeId, e: &Element, c: &Compound) -> bool 
             Pseudo::FocusWithin => dom.ui.focus.is_some() && dom.holds(node, dom.ui.focus),
             Pseudo::Target => dom.ui.target == Some(node),
             Pseudo::PlaceholderShown => e.attr("placeholder").is_some() && crate::forms::value(dom, node).is_empty(),
-            Pseudo::Open => e.attr("open").is_some() && matches!(e.tag.as_str(), "details" | "dialog"),
+            Pseudo::Open => (e.attr("open").is_some() && matches!(e.tag.as_str(), "details" | "dialog")) || dom.ui.open == Some(node),
             Pseudo::Not(inner) => !matches_compound(dom, node, e, inner),
             Pseudo::Is(list, _) => list.iter().any(|s| s.pseudo_el == PseudoEl::None && matches(dom, node, s, s.compounds.len() - 1)),
             Pseudo::NotAny(list, _) => !list.iter().any(|s| matches(dom, node, s, s.compounds.len() - 1)),
@@ -1484,6 +1490,7 @@ input[type=search] { box-sizing: border-box }
 input[type=color] { border: 1px solid #767676; padding: 1px 2px; background-color: #efefef; cursor: default }
 *|*:focus-visible { outline: 2px solid #1a73e8 }
 input[type=search], input[type=text], input:not([type]) { cursor: text }
+input[type=date], input[type=time], input[type=datetime-local], input[type=month], input[type=week] { font-family: monospace; cursor: default }
 summary, label { cursor: default }
 a:any-link, svg|a:any-link { cursor: pointer }
 textarea { white-space: pre-wrap; overflow-wrap: break-word; cursor: text; font-family: monospace; vertical-align: text-bottom; padding: 2px;
@@ -2551,7 +2558,7 @@ pub struct Engine {
 fn has_state(p: &Pseudo) -> bool {
     match p {
         Pseudo::Hover | Pseudo::Active | Pseudo::Focus | Pseudo::FocusVisible | Pseudo::FocusWithin | Pseudo::PlaceholderShown
-        | Pseudo::Valid | Pseudo::Invalid | Pseudo::InRange | Pseudo::OutOfRange | Pseudo::Checked => true,
+        | Pseudo::Valid | Pseudo::Invalid | Pseudo::InRange | Pseudo::OutOfRange | Pseudo::Checked | Pseudo::Open => true,
         Pseudo::Not(c) => c.pseudos.iter().any(has_state),
         Pseudo::Is(l, _) | Pseudo::NotAny(l, _) => l.iter().any(|s| s.compounds.iter().any(|c| c.pseudos.iter().any(has_state))),
         Pseudo::Has(l) => l.iter().any(|(_, s)| s.compounds.iter().any(|c| c.pseudos.iter().any(has_state))),

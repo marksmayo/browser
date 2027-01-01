@@ -1040,7 +1040,7 @@ impl<'a> Painter<'a> {
             }
             if f.selected.is_empty() {
                 let x = self.canvas.snap(f.caret.0 + self.ox);
-                self.canvas.fill_rect(x, f.caret.1 + self.oy, x + 1.0, f.caret.1 + f.caret.2 + self.oy, st.color);
+                crate::caret::draw(self.canvas, (x, f.caret.1 + self.oy, x + 1.0, f.caret.1 + f.caret.2 + self.oy), st.color);
             }
             self.canvas.restore_clip(old);
         }
@@ -1093,6 +1093,9 @@ impl<'a> Painter<'a> {
                         // Its own room, not stretched to another: a picture painted for the room it had a moment ago.
                         let s = self.canvas.scale;
                         self.canvas.image(&img, x, y, img.w as f32 / s, img.h as f32 / s);
+                        if let Some(caret) = b.node.and_then(crate::apart::caret) {
+                            crate::caret::inside(self.canvas, x, y, &caret);
+                        }
                         self.canvas.restore_clip(old);
                         if let Some(saved) = &saved {
                             self.canvas.round_corners(saved, inside, inner);
@@ -1137,10 +1140,15 @@ impl<'a> Painter<'a> {
                     self.canvas.fill_circle(cx, cy, r - 3.0, Color::rgb(0, 117, 255));
                 }
             }
-            Kind::Replaced(Replaced::Range(at)) => {
+            Kind::Replaced(Replaced::Range(at, marks)) => {
                 let (x, y) = (b.x + self.ox, b.y + self.oy + b.h / 2.0);
                 let r = (b.h / 2.0).min(8.0);
-                let thumb = x + r + (b.w - 2.0 * r).max(0.0) * at;
+                let room = (b.w - 2.0 * r).max(0.0);
+                let thumb = x + r + room * at;
+                for m in marks {
+                    let x = self.canvas.snap(x + r + room * m);
+                    self.canvas.fill_rect(x, y + r - 1.0, x + 1.0, y + r + 4.0, Color::rgb(118, 118, 118));
+                }
                 let blue = Color::rgb(0, 117, 255);
                 for (from, to, c) in [(x, x + b.w, Color::rgb(178, 178, 178)), (x + 0.5, x + b.w - 0.5, Color::rgb(239, 239, 239)), (x, thumb, blue)] {
                     let half = if c == Color::rgb(239, 239, 239) { 2.5 } else { 3.0 };
@@ -1164,6 +1172,13 @@ impl<'a> Painter<'a> {
             for d in [-1.0, 1.0] {
                 self.canvas.fill_poly(&[(x + 4.0 * d, y - 2.5), (x + 5.0 * d, y - 1.5), (x, y + 3.5), (x, y + 1.5)], c);
             }
+        }
+        if let Some(o) = b.opener {
+            let (x, y) = (b.x + b.w + self.ox - crate::layout::OPENER / 2.0, b.y + self.oy + b.h / 2.0);
+            if o.ring {
+                self.canvas.stroke_rrect((x - 9.0, y - 9.0, x + 9.0, y + 9.0), [3.0; 4], [1.5; 4], [Color::rgb(26, 115, 232); 4]);
+            }
+            crate::pickers::paint_opener(self.canvas, o.calendar, x, y, st.color);
         }
         if let Some(m) = &b.marker {
             if let Some(baseline) = first_baseline(b) {

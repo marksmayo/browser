@@ -42,7 +42,7 @@
       "edge": "gold",
       "safari": "gold",
       "opera": "gold",
-      "note": "Swish: text editing with selection, clipboard and undo, lists, checkboxes, validation, keyboard focus, GET and POST; no date, colour or file pickers, no contenteditable"
+      "note": "Swish: text editing with selection, clipboard and undo, lists, checkboxes, validation, keyboard focus, fields and pickers for dates, times, colours and files, suggestions from a datalist, messages at invalid fields, GET and POST with files; no contenteditable, no spelling checker, and a picker in a frame of another origin is cut to the frame"
     },
     {
       "category": "HTML",

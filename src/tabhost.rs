@@ -51,6 +51,12 @@ pub enum Cmd {
     Dev(crate::devtools::Ask),
     /// From the page around this one, which is in a frame of it (see `apart`).
     Far(crate::apart::Down),
+    /// The files the user chose where the page asked for some, and where in a chosen folder each is; none for none.
+    Chosen(Vec<(std::path::PathBuf, String)>),
+    /// Files are held over a point of the document, or no longer over the page.
+    Drag(Option<(f32, f32)>),
+    /// They were let go there.
+    Drop((f32, f32), Vec<std::path::PathBuf>),
     /// Nothing to do but look around: a frame of the page has something to tell.
     Wake,
     /// The user was asked whether the page is to be kept as an app, and said yes or no.
@@ -97,6 +103,10 @@ pub enum Note {
     App(Box<crate::apps::Offer>),
     /// The page would have the user asked whether to keep it.
     AskApp,
+    /// Have the user asked for files. The answer goes to the page as `Cmd::Chosen`.
+    Choose(crate::files::Ask, Sender<Cmd>),
+    /// Files were dropped on the page, which has no use for them.
+    Dropped(Vec<std::path::PathBuf>),
     /// For the page around this one, which is in a frame of it (see `apart`).
     Up(crate::apart::Up),
 }
@@ -119,6 +129,8 @@ pub struct Frame {
     pub editable: crate::interact::Editable,
     /// The page has something of its own to do for Ctrl+P.
     pub prints: bool,
+    /// Where the caret is, for whoever shows this to have it blink.
+    pub caret: Option<crate::caret::Caret>,
 }
 
 /// The window's end of a tab's page thread. Dropping it ends the thread.
@@ -204,6 +216,9 @@ impl<W: Fn()> Host<W> {
                 Ok(k) => format!("{} is kept in Downloads (Ctrl+J)", k.name),
                 Err(e) => format!("Not kept: {e}"),
             }));
+        }
+        if let Some(ask) = page.pending_ask.take() {
+            out.push(Note::Choose(ask, self.own.clone()));
         }
         if page.url_changed {
             page.url_changed = false;
@@ -322,6 +337,8 @@ impl<W: Fn()> Host<W> {
                 Pass::Link(link, cursor) => Note::Link(link, cursor),
                 Pass::Open(url) => Note::OpenTab(url),
                 Pass::Notice(text) => Note::Notice(text),
+                Pass::Choose(ask, to) => Note::Choose(ask, to),
+                Pass::Dropped(files) => Note::Dropped(files),
             });
         }
         self.requests();
@@ -338,12 +355,14 @@ impl<W: Fn()> Host<W> {
             c.scale = s;
             c
         };
+        crate::caret::forget();
         page.paint(&mut canvas, &mut self.fonts, 0.0, scroll);
         crate::devtools::overlay(&mut canvas, &mut self.fonts, page, scroll);
+        let caret = crate::caret::take(&canvas);
         self.stale = false;
         let theme = crate::apps::open().and_then(|_| crate::manifest::theme(&page.dom));
         let editable = crate::apart::editable().unwrap_or_else(|| page.editable());
-        let frame = Frame { w: canvas.w, h: canvas.h, px: canvas.px, scale: canvas.scale, scroll, height: page.height, title: page.title.clone(), url: page.url.clone(), theme, editable, prints: crate::pdf::view::prints() };
+        let frame = Frame { w: canvas.w, h: canvas.h, px: canvas.px, scale: canvas.scale, scroll, height: page.height, title: page.title.clone(), url: page.url.clone(), theme, editable, prints: crate::pdf::view::prints(), caret };
         self.tell(Note::Frame(frame));
     }
 }
@@ -478,6 +497,17 @@ fn run(cmds: Receiver<Cmd>, notes: Sender<Note>, wake: impl Fn(), own: Sender<Cm
                         p.sync(net, fonts);
                         p.command(net, fonts, what)
                     });
+                }
+                Cmd::Chosen(files) => {
+                    host.act(|p, net, fonts| p.chosen(net, fonts, files));
+                }
+                Cmd::Drag(at) => {
+                    host.act(|p, net, fonts| p.drag_files(net, fonts, at));
+                }
+                Cmd::Drop(at, paths) => {
+                    if host.act(|p, net, fonts| p.drop_files(net, fonts, at, paths.clone())) != Some(true) {
+                        host.tell(Note::Dropped(paths));
+                    }
                 }
                 Cmd::Spot(x, y) => {
                     let spot = host.act(|p, net, fonts| p.spot(net, fonts, x, y)).unwrap_or_default();

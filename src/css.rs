@@ -737,7 +737,7 @@ pub enum Prop {
     FontFamily, FontSize, FontWeight, FontStyle, LineHeight,
     TextAlign, TextDecoration, TextIndent, TextTransform, WhiteSpace, WordBreak, OverflowWrap, VerticalAlign, Direction,
     ZIndex, OverflowX, OverflowY, ScrollbarWidth, Visibility, ListStyleType, ListStyleInside, Content, CounterReset, CounterIncrement, CounterSet, Quotes,
-    BorderCollapse, BorderSpacing, BorderSpacingDown, CaptionSide, TableLayout, EmptyCells, LetterSpacing, WordSpacing, TextShadow, BoxSizing, Opacity, Cursor,
+    BorderCollapse, BorderSpacing, BorderSpacingDown, CaptionSide, TableLayout, EmptyCells, LetterSpacing, WordSpacing, TextShadow, BoxSizing, Opacity, Cursor, ColorScheme,
     // In the order of `look::SETS`.
     FontVariantLigatures, FontVariantCaps, FontVariantNumeric, FontVariantEastAsian, FontVariantPosition, FontVariantEmoji, FontVariantAlternates, FontKerning,
     FontSynthesisWeight, FontSynthesisStyle, FontSynthesisSmallCaps, FontOpticalSizing,
@@ -788,6 +788,8 @@ pub enum Val {
     Overflow(Overflow),
     Visibility(Visibility),
     Cursor(Cursor),
+    /// Of `color-scheme`: 1 for light, 2 for dark and 4 for only, added up.
+    Scheme(u8),
     ListType(ListType),
     VAlign(VAlign),
     LineHeight(LineHeight),
@@ -1433,6 +1435,7 @@ fn longhand(name: &str) -> Option<Prop> {
         "outline-color" => OutlineColor,
         "outline-offset" => OutlineOffset,
         "cursor" => Cursor,
+        "color-scheme" => ColorScheme,
         "list-style-type" => ListStyleType,
         "list-style-position" => ListStyleInside,
         "content" => Content,
@@ -1538,7 +1541,7 @@ pub(crate) fn inherits(p: Prop) -> bool {
     use Prop::*;
     matches!(
         p,
-        Color | FontFamily | FontSize | FontWeight | FontStyle | LineHeight | TextAlign | Direction | TextDecoration | TextIndent | TextTransform | WhiteSpace | WordBreak | OverflowWrap | LetterSpacing | WordSpacing | TextShadow | Visibility | Cursor
+        Color | FontFamily | FontSize | FontWeight | FontStyle | LineHeight | TextAlign | Direction | TextDecoration | TextIndent | TextTransform | WhiteSpace | WordBreak | OverflowWrap | LetterSpacing | WordSpacing | TextShadow | Visibility | Cursor | ColorScheme
             | FontVariantLigatures | FontVariantCaps | FontVariantNumeric | FontVariantEastAsian | FontVariantPosition | FontVariantEmoji | FontVariantAlternates | FontKerning | FontFeatureSettings
             | FontSynthesisWeight | FontSynthesisStyle | FontSynthesisSmallCaps | FontOpticalSizing | FontStretch | FontVariationSettings | FontSizeAdjust | FontPalette
             | ListStyleType | ListStyleInside | Quotes | BorderCollapse | BorderSpacing | BorderSpacingDown | CaptionSide | EmptyCells | PointerEvents | Fill | Stroke | StrokeWidth | FillRule
@@ -2410,6 +2413,13 @@ fn parse_value(name: &str, v: &[&Tok], raw: &[Tok], out: &mut Vec<(Prop, Val)>) 
         "pointer-events" => one!(P::PointerEvents, kw.as_ref().map(|k| Val::Bool(k != "none"))),
         "visibility" => one!(P::Visibility, Visibility::parse(kws).map(Val::Visibility)),
         "cursor" => one!(P::Cursor, Cursor::parse(kws).map(Val::Cursor)),
+        "color-scheme" => {
+            let words: Option<Vec<String>> = v.iter().map(|t| ident(t)).collect();
+            let Some(words) = words.filter(|w| !w.is_empty() && (w.len() == 1 || w.iter().all(|w| w != "normal")) && *w != ["only"]) else { return false };
+            // Schemes nobody knows are allowed, and mean nothing.
+            out.push((P::ColorScheme, Val::Scheme(words.iter().fold(0, |all, w| all | match w.as_str() { "light" => 1, "dark" => 2, "only" => 4, _ => 0 }))));
+            true
+        }
         "list-style-type" => one!(P::ListStyleType, list_type(kws)),
         "list-style-position" => one!(P::ListStyleInside, match kws {
             "inside" => Some(Val::Bool(true)),

@@ -118,6 +118,10 @@ pub struct Ui {
     /// The caret in the focused text field and the other end of the selection, in characters.
     pub caret: usize,
     pub anchor: usize,
+    /// Which part of a field of a date is in hand; past the last of them, the button of its calendar.
+    pub part: usize,
+    /// The field whose picker or list is open.
+    pub open: Option<NodeId>,
     /// How far the focused field's text is scrolled.
     pub scroll: (f32, f32),
     /// The element the address's fragment names.
@@ -134,6 +138,12 @@ pub struct Dom {
     pub values: HashMap<NodeId, String>,
     /// Messages set with `setCustomValidity`.
     pub custom_errors: HashMap<NodeId, String>,
+    /// What was typed so far into the parts of the fields of dates that have no value (see `dates`).
+    pub parts: HashMap<NodeId, crate::dates::Parts>,
+    /// The controls whose text the user had a hand in since a script last set it.
+    pub typed: crate::map::HashSet<NodeId>,
+    /// The files in inputs that take them.
+    pub files: HashMap<NodeId, Vec<std::rc::Rc<crate::files::Picked>>>,
     /// What custom elements send with their form (`ElementInternals.setFormValue`): names and values.
     pub internals: HashMap<NodeId, Vec<(String, String)>>,
     /// The states custom elements say they are in, for `:state()`.
@@ -170,7 +180,13 @@ impl Dom {
     pub const ROOT: NodeId = 0;
 
     pub fn new() -> Dom {
-        Dom { nodes: vec![Node { parent: None, children: Vec::new(), data: NodeData::Document }], quirks: false, sheets: HashMap::default(), values: HashMap::default(), custom_errors: HashMap::default(), internals: HashMap::default(), states: HashMap::default(), ui: Ui::default(), scrolls: HashMap::default(), begun: HashMap::default(), animations: HashMap::default(), scripts: HashMap::default(), shadows: Default::default(), frames: HashMap::default(), addresses: HashMap::default(), xml: HashMap::default(), cdata: Default::default(), found: Default::default(), place: Default::default(), held: Default::default() }
+        Dom { nodes: vec![Node { parent: None, children: Vec::new(), data: NodeData::Document }], quirks: false, sheets: HashMap::default(), values: HashMap::default(), custom_errors: HashMap::default(), parts: HashMap::default(), typed: Default::default(), files: HashMap::default(), internals: HashMap::default(), states: HashMap::default(), ui: Ui::default(), scrolls: HashMap::default(), begun: HashMap::default(), animations: HashMap::default(), scripts: HashMap::default(), shadows: Default::default(), frames: HashMap::default(), addresses: HashMap::default(), xml: HashMap::default(), cdata: Default::default(), found: Default::default(), place: Default::default(), held: Default::default() }
+    }
+    /// What was typed into a control no longer counts: a script gave it a value, or its form was reset.
+    pub fn untyped(&mut self, n: NodeId) {
+        self.files.remove(&n);
+        self.parts.remove(&n);
+        self.typed.remove(&n);
     }
     /// The first element under `root`, in tree order, whose id is `key`; with `named`, or which the
     /// window names by its `name` (HTML, 7.2.2.3: frames, forms, images, embeds and objects).

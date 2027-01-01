@@ -268,7 +268,7 @@ pub(super) fn draw_line(c: &mut Canvas, fonts: &mut Fonts, font: usize, size_px:
     c.text(fonts, font, size_px, x, base, text, TEXT, 0.0);
     if a == b {
         let cx = at(fonts, caret);
-        c.fill_rect(cx + 1.0, top + 1.0 * s, cx + 1.0 + (1.5 * s).max(1.0), bottom - 1.0 * s, EMBER);
+        crate::caret::draw(c, (cx + 1.0, top + 1.0 * s, cx + 1.0 + (1.5 * s).max(1.0), bottom - 1.0 * s), EMBER);
     }
 }
 

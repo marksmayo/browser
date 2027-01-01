@@ -4,7 +4,7 @@
   const native = new Set(Object.getOwnPropertyNames(g));
   const N = {};
   for (const k of ['type', 'name', 'parent', 'children', 'data', 'setData', 'text', 'getAttr', 'setAttr', 'removeAttr', 'attrNames',
-    'intact', 'formValue', 'states', 'docKind', 'beXml', 'parseXml', 'xmlOf', 'xmlPiece', 'writeXml', 'prefix', 'createNs', 'createPi', 'cdata', 'attrNs', 'nameAttr', 'findAttr', 'byTag', 'byTagNs', 'nsOf', 'prefixOf', 'sheetPis', 'sheetPi', 'xpathNames', 'xpath', 'create', 'insert', 'remove', 'clone', 'parse', 'serialize', 'query', 'byId', 'beside', 'end', 'matches', 'log', 'now', 'env', 'resolve', 'fetch', 'computed', 'loadDoc', 'checked', 'setChecked', 'doctype', 'ns', 'parseDoc', 'setSheet', 'navigate', 'keep', 'scrollTo', 'port', 'scrollPart', 'scrolled', 'seen', 'hit', 'extGet', 'extSet', 'value', 'setValue', 'resetValue', 'validity', 'custom', 'setCustom', 'rect', 'rects', 'svg', 'urlParse', 'random', 'digest', 'storeGet', 'storeSet', 'setUrl', 'historyGo', 'media', 'cssSupports', 'cssExpand', 'activation', 'submit', 'focus', 'selection', 'setSelection', 'selected', 'select', 'animate', 'send', 'arrived', 'busy', 'csp', 'cspTake', 'image', 'settleImages', 'module', 'socket', 'listen', 'say', 'cookies', 'setCookie', 'cv', 'cvs', 'cvDraw', 'cvPattern', 'cvRead', 'cvWrite', 'cvEncode', 'cvDecode', 'world', 'runIn', 'dropDoc', 'importMap', 'attachShadow', 'shadow', 'host', 'up', 'top', 'tpl', 'assigned', 'slotOf', 'allUnder', 'adopt', 'shadowed', 'textRects', 'utf8', 'fromUtf8', 'bytes', 'byteString', 'base64', 'unbase64', 'holds', 'pack', 'worker', 'tellWorker', 'endWorker', 'workerPost', 'workerError', 'workerClose', 'portPair', 'portHere', 'portLeaves', 'portSay', 'blobPut', 'blobGet', 'blobDrop', 'jobs', 'rest', 'dbOrigin', 'dbLock', 'dbClose', 'dbVersion', 'dbOthers', 'dbConnect', 'dbDestroy', 'dbList', 'dbSchema', 'dbBegin', 'dbReady', 'dbEnd', 'dbChange', 'dbNext', 'dbBump', 'dbPut', 'dbEntry', 'dbDelete', 'dbCount', 'dbWalk', 'farOpen', 'farClose', 'farGo', 'farPost', 'farNews', 'farUp', 'serviceFile', 'sw', 'hoard', 'fonts', 'fontData', 'pdfOpen', 'pdfAsk', 'rtc', 'rtcLoad']) {
+    'dateNumber', 'dateText', 'steps', 'fault', 'complain', 'openPicker', 'files', 'setFiles', 'keepFile', 'fileBytes', 'intact', 'formValue', 'states', 'docKind', 'beXml', 'parseXml', 'xmlOf', 'xmlPiece', 'writeXml', 'prefix', 'createNs', 'createPi', 'cdata', 'attrNs', 'nameAttr', 'findAttr', 'byTag', 'byTagNs', 'nsOf', 'prefixOf', 'sheetPis', 'sheetPi', 'xpathNames', 'xpath', 'create', 'insert', 'remove', 'clone', 'parse', 'serialize', 'query', 'byId', 'beside', 'end', 'matches', 'log', 'now', 'env', 'resolve', 'fetch', 'computed', 'loadDoc', 'checked', 'setChecked', 'doctype', 'ns', 'parseDoc', 'setSheet', 'navigate', 'keep', 'scrollTo', 'port', 'scrollPart', 'scrolled', 'seen', 'hit', 'extGet', 'extSet', 'value', 'setValue', 'resetValue', 'validity', 'custom', 'setCustom', 'rect', 'rects', 'svg', 'urlParse', 'random', 'digest', 'storeGet', 'storeSet', 'setUrl', 'historyGo', 'media', 'cssSupports', 'cssExpand', 'activation', 'submit', 'focus', 'selection', 'setSelection', 'selected', 'select', 'animate', 'send', 'arrived', 'busy', 'csp', 'cspTake', 'image', 'settleImages', 'module', 'socket', 'listen', 'say', 'cookies', 'setCookie', 'cv', 'cvs', 'cvDraw', 'cvPattern', 'cvRead', 'cvWrite', 'cvEncode', 'cvDecode', 'world', 'runIn', 'dropDoc', 'importMap', 'attachShadow', 'shadow', 'host', 'up', 'top', 'tpl', 'assigned', 'slotOf', 'allUnder', 'adopt', 'shadowed', 'textRects', 'utf8', 'fromUtf8', 'bytes', 'byteString', 'base64', 'unbase64', 'holds', 'pack', 'worker', 'tellWorker', 'endWorker', 'workerPost', 'workerError', 'workerClose', 'portPair', 'portHere', 'portLeaves', 'portSay', 'blobPut', 'blobGet', 'blobDrop', 'jobs', 'rest', 'dbOrigin', 'dbLock', 'dbClose', 'dbVersion', 'dbOthers', 'dbConnect', 'dbDestroy', 'dbList', 'dbSchema', 'dbBegin', 'dbReady', 'dbEnd', 'dbChange', 'dbNext', 'dbBump', 'dbPut', 'dbEntry', 'dbDelete', 'dbCount', 'dbWalk', 'farOpen', 'farClose', 'farGo', 'farPost', 'farNews', 'farUp', 'serviceFile', 'sw', 'hoard', 'fonts', 'fontData', 'pdfOpen', 'pdfAsk', 'rtc', 'rtcLoad']) {
     N[k] = g['__' + k];
     try { delete g['__' + k]; } catch (e) { /* stays as a harmless global */ }
   }
@@ -1775,6 +1775,10 @@
       v = v === null ? '' : String(v);
       // The value of a control nobody types into is its attribute.
       if (/^(hidden|submit|image|reset|button|checkbox|radio)$/.test(this.type)) { this.setAttribute('value', v); return; }
+      if (this.type === 'file') {
+        if (v !== '') fail('InvalidStateError', "Failed to set the 'value' property on 'HTMLInputElement': This input element accepts a filename, which may only be programmatically set to the empty string.");
+        N.setFiles(this[ID], '[]'); ver++; return;
+      }
       N.setValue(this[ID], v); ver++;
     }, configurable: true, enumerable: true,
   };
@@ -1990,26 +1994,31 @@
     get valid() { return N.validity(this._el[ID]) <= 0; }
   }
   for (const k in FLAGS) Object.defineProperty(ValidityState.prototype, k, { get() { const f = N.validity(this._el[ID]); return f > 0 && (f & FLAGS[k]) !== 0; }, configurable: true, enumerable: true });
-  const MESSAGES = [[1, 'Please fill in this field.'], [2, 'Please enter a value of the right kind.'], [4, 'Please match the requested format.'], [16, 'The value is too low.'], [32, 'The value is too high.'], [64, 'Please enter a value on an allowed step.']];
   const validation = [{
     validity() { if (!this._validity) { const v = new ValidityState(); def(v, '_el', this); def(this, '_validity', v); } return this._validity; },
     willValidate() { return N.validity(this[ID]) >= 0; },
-    validationMessage() {
-      const f = N.validity(this[ID]);
-      if (f <= 0) return '';
-      if (f & 256) return N.custom(this[ID]);
-      const m = MESSAGES.find((m) => f & m[0]);
-      return m ? m[1] : 'The value is not valid.';
-    },
+    validationMessage() { return N.fault(this[ID]); },
   }, {
     setCustomValidity(msg) { N.setCustom(this[ID], String(msg)); ver++; },
     checkValidity() { if (N.validity(this[ID]) <= 0) return true; dispatch(this, new Event('invalid', { cancelable: true })); return false; },
-    reportValidity() { return this.checkValidity(); },
+    reportValidity() { return sound([this], true); },
   }];
   for (const c of ['HTMLInputElement', 'HTMLButtonElement', 'HTMLSelectElement', 'HTMLTextAreaElement', 'HTMLFieldSetElement', 'HTMLOutputElement', 'HTMLObjectElement']) own(c, validation[0], validation[1]);
   const formControls = (root) => within(root, 'input,button,select,textarea,fieldset,object,output' + customControls);
+  // Every control that is not as it should be hears of it; then the user does, at the first that left that to us.
+  function sound(controls, tell) {
+    let first = null, ok = true;
+    for (const c of controls) if (unfit(c)) { ok = false; if (dispatch(c, new Event('invalid', { cancelable: true })) && !first) first = c; }
+    if (tell && first) {
+      const held = first._internals, at = (held && held._anchor) || first;
+      first.focus();
+      first.scrollIntoView({ block: 'nearest' });
+      N.complain(at[ID], held ? held._message : first.validationMessage);
+    }
+    return ok;
+  }
   const checkAll = (root) => { let ok = true; for (const e of formControls(root)) if (e._internals ? !e._internals.checkValidity() : typeof e.checkValidity === 'function' && !e.checkValidity()) ok = false; return ok; };
-  own('HTMLFormElement', {}, { checkValidity() { return checkAll(this); }, reportValidity() { return checkAll(this); } });
+  own('HTMLFormElement', {}, { checkValidity() { return checkAll(this); }, reportValidity() { return sound(Array.from(this.elements), true); } });
   own('HTMLFieldSetElement', {
     type() { return 'fieldset'; },
     elements() { if (!this._elements) def(this, '_elements', live(() => formControls(this), HTMLCollection.prototype, byName)); return this._elements; },
@@ -2017,82 +2026,101 @@
   // Labels: the label elements whose control is this one.
   const labelable = { labels() { if (!this._labels) def(this, '_labels', live(() => { const me = this; return nodes(N.query(0, 'label', false) || []).filter((l) => l.control === me); }, NodeList.prototype)); return this._labels; } };
   for (const c of ['HTMLInputElement', 'HTMLButtonElement', 'HTMLSelectElement', 'HTMLTextAreaElement', 'HTMLOutputElement', 'HTMLProgressElement', 'HTMLMeterElement']) own(c, labelable);
-  // Dates and times as numbers: milliseconds since 1970, or months for type=month.
-  const DAY = 86400000;
-  const pad = (n, w) => String(n).padStart(w, '0');
-  function mondayOfWeek(year, week) {
-    const jan4 = Date.UTC(2000, 0, 4) + (new Date(Date.UTC(2000, 0, 4)).setUTCFullYear(year) - Date.UTC(2000, 0, 4));
-    return jan4 - ((new Date(jan4).getUTCDay() + 6) % 7) * DAY + (week - 1) * 7 * DAY;
-  }
-  function utc(y, mo, d, h, mi, s, ms) { const t = new Date(Date.UTC(2000, mo, d, h || 0, mi || 0, s || 0, ms || 0)); t.setUTCFullYear(y); return t.getTime(); }
-  function timeToMs(t) { const m = /^(\d\d):(\d\d)(?::(\d\d)(?:\.(\d{1,3}))?)?$/.exec(t); return m ? ((+m[1] * 60 + +m[2]) * 60 + +(m[3] || 0)) * 1000 + +((m[4] || '0').padEnd(3, '0')) : NaN; }
-  function msToTime(ms) {
-    const s = Math.floor(ms / 1000), frac = ms % 1000;
-    let out = pad(Math.floor(s / 3600) % 24, 2) + ':' + pad(Math.floor(s / 60) % 60, 2);
-    if (s % 60 || frac) out += ':' + pad(s % 60, 2);
-    if (frac) out += '.' + pad(frac, 3);
-    return out;
-  }
-  const msToDate = (ms) => { const d = new Date(ms); return pad(d.getUTCFullYear(), 4) + '-' + pad(d.getUTCMonth() + 1, 2) + '-' + pad(d.getUTCDate(), 2); };
-  function toNumber(type, v) {
-    if (v === '') return NaN;
-    let m;
-    switch (type) {
-      case 'number': case 'range': return parseFloat(v);
-      case 'date': m = /^(\d+)-(\d\d)-(\d\d)$/.exec(v); return m ? utc(+m[1], m[2] - 1, +m[3]) : NaN;
-      case 'month': m = /^(\d+)-(\d\d)$/.exec(v); return m ? (m[1] - 1970) * 12 + (m[2] - 1) : NaN;
-      case 'week': m = /^(\d+)-W(\d\d)$/.exec(v); return m ? mondayOfWeek(+m[1], +m[2]) : NaN;
-      case 'time': return timeToMs(v);
-      case 'datetime-local': m = /^(\d+)-(\d\d)-(\d\d)T(.+)$/.exec(v); return m ? utc(+m[1], m[2] - 1, +m[3]) + timeToMs(m[4]) : NaN;
-      default: return NaN;
-    }
-  }
-  function fromNumber(type, n) {
-    if (!isFinite(n)) return '';
-    switch (type) {
-      case 'number': case 'range': return String(n);
-      case 'date': return msToDate(n);
-      case 'month': return pad(1970 + Math.floor(n / 12), 4) + '-' + pad(((n % 12) + 12) % 12 + 1, 2);
-      case 'week': {
-        // The week's year is the year of its Thursday.
-        const thursday = new Date(n - ((new Date(n).getUTCDay() + 6) % 7) * DAY + 3 * DAY), year = thursday.getUTCFullYear();
-        return pad(year, 4) + '-W' + pad(Math.round((thursday.getTime() - mondayOfWeek(year, 1) - 3 * DAY) / (7 * DAY)) + 1, 2);
-      }
-      case 'time': return msToTime(((n % DAY) + DAY) % DAY);
-      case 'datetime-local': return msToDate(n) + 'T' + msToTime(((n % DAY) + DAY) % DAY);
-      default: return '';
-    }
-  }
-  // Default step and the factor from step units to the type's number: [default, scale].
-  const STEPS = { number: [1, 1], range: [1, 1], date: [1, DAY], month: [1, 1], week: [1, 7 * DAY], time: [60, 1000], 'datetime-local': [60, 1000] };
+  // The types whose values are numbers too: of dates milliseconds since 1970, or months for type=month.
+  const STEPS = { number: 1, range: 1, date: 1, month: 1, week: 1, time: 1, 'datetime-local': 1 };
+  const toNumber = (type, v) => (STEPS[type] ? N.dateNumber(type, v) : NaN);
+  const fromNumber = (type, n) => (type === 'number' || type === 'range' ? String(n) : N.dateText(type, n));
+  const cannot = (el, what, why) => fail('InvalidStateError', "Failed to " + what + "' on 'HTMLInputElement': " + why);
   const TEXT_TYPES = /^(text|search|tel|url|password|email)$/;
   function step(el, n, sign) {
-    const type = el.type, rule = STEPS[type];
-    const attr = N.getAttr(el[ID], 'step');
-    if (!rule || (attr !== null && lower(attr) === 'any')) fail('InvalidStateError');
-    const parsed = parseFloat(attr);
-    const size = (parsed > 0 ? parsed : rule[0]) * rule[1];
-    const min = toNumber(type, N.getAttr(el[ID], 'min') || ''), max = toNumber(type, N.getAttr(el[ID], 'max') || '');
+    const type = el.type, name = "execute 'step" + (sign > 0 ? 'Up' : 'Down');
+    if (!STEPS[type]) cannot(el, name, 'This form element is not steppable.');
+    const [size, base, min, max] = N.steps(el[ID]);
+    if (!size) cannot(el, name, 'This form element does not have an allowed value step.');
     if (min > max) return;
     let v = toNumber(type, el.value);
     if (isNaN(v)) v = 0;
-    // Weeks are counted from a Monday: the one that starts the week of 1 January 1970.
-    const base = isNaN(min) ? (type === 'week' ? -259200000 : 0) : min;
     // A value off the step grid first moves onto it, in the direction asked for.
     const off = (v - base) / size, onGrid = Math.abs(off - Math.round(off)) < 1e-9;
     n = n === undefined ? 1 : Math.trunc(n);
     if (!onGrid) { v = base + (sign > 0 ? Math.ceil(off) : Math.floor(off)) * size; n -= 1; }
     v += sign * n * size;
-    if (!isNaN(min) && v < min) v = min;
-    if (!isNaN(max) && v > max) v = base + Math.floor((max - base) / size) * size;
+    if (v < min) v = base + Math.ceil((min - base) / size) * size;
+    if (v > max) v = base + Math.floor((max - base) / size) * size;
     el.value = fromNumber(type, +v.toPrecision(15));
   }
   const setSel = (el, s) => { def(el, '_sel', s); N.setSelection(el[ID], s[0], s[1]); };
-  class FileList { constructor() { this.length = 0; } item() { return null; } *[Symbol.iterator]() {} }
+  // The files of inputs: each is made once, from what is told of it, and read when it is asked for.
+  const given = new Map(), OURS = {};
+  class FileList {
+    constructor(key, files) { if (key !== OURS) throw new TypeError('Illegal constructor'); def(this, '_all', files); files.forEach((f, i) => { this[i] = f; }); }
+    get length() { return this._all.length; }
+    item(i) { return this._all[i >>> 0] || null; }
+    [Symbol.iterator]() { return this._all[Symbol.iterator](); }
+  }
+  const late = (b, src) => {
+    def(b, '_src', src);
+    Object.defineProperty(b, '_bytes', { get() {
+      const got = N.fileBytes(...this._src);
+      if (got === null) fail('NotReadableError', 'The requested file could not be read, typically due to permission problems that have occurred after a reference to a file was acquired.');
+      return new Uint8Array(got);
+    }, configurable: true });
+    return b;
+  };
+  const pickedFile = ([key, name, type, size, modified, relative]) => {
+    let f = given.get(key);
+    if (!f) {
+      f = late(Object.create(File.prototype), [key, 0, size]);
+      for (const [k, v] of [['_type', type], ['_name', name], ['_modified', modified], ['_relative', relative], ['_key', key]]) def(f, k, v);
+      given.set(key, f);
+    }
+    return f;
+  };
+  const keyOf = (f) => {
+    if (f._key === undefined) { const b = f._bytes; def(f, '_key', N.keepFile(f.name, f.type, f.lastModified, b.buffer, b.byteOffset, b.length)); given.set(f._key, f); }
+    return f._key;
+  };
+  Object.defineProperty(ifaces.HTMLInputElement.prototype, 'files', {
+    get() {
+      if (this.type !== 'file') return null;
+      const told = N.files(this[ID]);
+      if (this._told !== told) { def(this, '_told', told); def(this, '_files', new FileList(OURS, JSON.parse(told).map(pickedFile))); }
+      return this._files;
+    },
+    set(l) {
+      if (l === null || l === undefined) return;
+      if (!(l instanceof FileList)) throw new TypeError("Failed to set the 'files' property on 'HTMLInputElement': Failed to convert value to 'FileList'.");
+      if (this.type === 'file') { N.setFiles(this[ID], JSON.stringify(Array.from(l, keyOf))); ver++; }
+    }, configurable: true, enumerable: true,
+  });
+  // What is dragged over a page or put together by a script: files, and text by type.
+  class DataTransfer {
+    constructor() { def(this, '_files', []); def(this, '_data', new Map()); def(this, '_kinds', null); this.dropEffect = 'none'; this.effectAllowed = 'none'; }
+    get types() { return this._kinds || [...this._data.keys(), ...(this._files.length ? ['Files'] : [])]; }
+    get files() { return new FileList(OURS, this._files); }
+    get items() {
+      const t = this, all = [...[...this._data].map(([type, v]) => ({ kind: 'string', type, getAsString(f) { addTimer(() => f(v), 0, [], false); }, getAsFile() { return null; } })),
+        ...this._files.map((f) => ({ kind: 'file', type: f.type, getAsFile() { return f; }, getAsString() {}, webkitGetAsEntry() { return null; } }))];
+      return Object.assign(all, { add(v, type) { if (v instanceof File) t._files.push(v); else t.setData(type, v); }, clear() { t._files.length = 0; t._data.clear(); }, remove(i) { i -= t._data.size; if (i >= 0) t._files.splice(i, 1); } });
+    }
+    getData(type) { type = lower(String(type)); return this._data.get(type === 'text' ? 'text/plain' : type) || ''; }
+    setData(type, v) { type = lower(String(type)); this._data.set(type === 'text' ? 'text/plain' : type, String(v)); }
+    clearData(type) { if (type === undefined) this._data.clear(); else this._data.delete(lower(String(type))); }
+    setDragImage() {}
+  }
+  const dragged = (kind, keys) => { const t = new DataTransfer(); if (kind === 'drop') t._files.push(...JSON.parse(N.files(null, keys)).map(pickedFile)); def(t, '_kinds', ['Files']); t.effectAllowed = 'all'; return t; };
+  // A script opens what an input has to choose from: only for the user, who has just done something.
+  function showPicker(el, fixed) {
+    const cls = el.constructor.name === 'HTMLSelectElement' ? 'HTMLSelectElement' : 'HTMLInputElement', why = "Failed to execute 'showPicker' on '" + cls + "': " + cls + '::showPicker() ';
+    if (fixed) fail('InvalidStateError', why + 'cannot be used on immutable controls.');
+    if (farAbove && !/^(file|color)$/.test(el.type)) fail('SecurityError', why + 'called from cross-origin iframe.');
+    if (!N.openPicker(el[ID])) fail('NotAllowedError', why + 'requires user activation.');
+  }
+  own('HTMLSelectElement', {}, { showPicker() { showPicker(this, this.matches(':disabled')); } });
   own('HTMLInputElement', {
     list() { const id = N.getAttr(this[ID], 'list'); const el = id === null ? null : document.getElementById(id); return el && el.localName === 'datalist' ? el : null; },
-    files() { if (this.type !== 'file') return null; if (!this._files) def(this, '_files', new FileList()); return this._files; },
   }, {
+    showPicker() { showPicker(this, this.matches(':disabled') || (this.hasAttribute('readonly') && (TEXT_TYPES.test(this.type) || this.type === 'number' || (STEPS[this.type] && this.type !== 'range')))); },
     stepUp(n) { step(this, n, 1); },
     stepDown(n) { step(this, n, -1); },
     select() { if (this.localName === 'textarea' || TEXT_TYPES.test(this.type)) { this.focus(); setSel(this, [0, this.value.length, 'none']); } },
@@ -2123,21 +2151,26 @@
   });
   Object.defineProperty(ifaces.HTMLInputElement.prototype, 'valueAsNumber', {
     get() { return toNumber(this.type, this.value); },
-    set(n) { if (!STEPS[this.type]) fail('InvalidStateError'); this.value = fromNumber(this.type, +n); }, configurable: true, enumerable: true,
+    set(n) {
+      n = +n;
+      if (Math.abs(n) === Infinity) throw new TypeError("Failed to set the 'valueAsNumber' property on 'HTMLInputElement': The value provided is infinite.");
+      if (!STEPS[this.type]) fail('InvalidStateError', "Failed to set the 'valueAsNumber' property on 'HTMLInputElement': This input element does not support Number values.");
+      this.value = isNaN(n) ? '' : fromNumber(this.type, n);
+    }, configurable: true, enumerable: true,
   });
   Object.defineProperty(ifaces.HTMLInputElement.prototype, 'valueAsDate', {
     get() {
       const type = this.type;
       if (!/^(date|month|week|time)$/.test(type)) return null;
-      const n = toNumber(type, this.value);
-      if (isNaN(n)) return null;
-      return new Date(type === 'month' ? utc(1970 + Math.floor(n / 12), ((n % 12) + 12) % 12, 1) : n);
+      const n = type === 'month' ? toNumber('date', this.value + '-01') : toNumber(type, this.value);
+      return isNaN(n) ? null : new Date(n);
     },
     set(d) {
       const type = this.type;
-      if (!/^(date|month|week|time)$/.test(type)) fail('InvalidStateError');
-      if (d === null) { this.value = ''; return; }
-      if (!(d instanceof Date)) throw new TypeError('not a Date');
+      const why = "Failed to set the 'valueAsDate' property on 'HTMLInputElement': ";
+      if (d !== null && !(d instanceof Date)) throw new TypeError(why + 'The provided value is not a Date.');
+      if (!/^(date|month|week|time)$/.test(type)) fail('InvalidStateError', why + 'This input element does not support Date values.');
+      if (d === null || isNaN(d)) { this.value = ''; return; }
       this.value = fromNumber(type, type === 'month' ? (d.getUTCFullYear() - 1970) * 12 + d.getUTCMonth() : d.getTime());
     }, configurable: true, enumerable: true,
   });
@@ -3273,7 +3306,7 @@
     'background-attachment background-clip background-color background-image background-origin background-position background-repeat background-size ' +
     'border-bottom-color border-bottom-left-radius border-bottom-right-radius border-bottom-style border-bottom-width border-collapse border-left-color border-left-style border-left-width ' +
     'border-right-color border-right-style border-right-width border-spacing border-top-color border-top-left-radius border-top-right-radius border-top-style border-top-width bottom box-shadow box-sizing ' +
-    'break-after break-before break-inside caption-side clear color column-count column-gap column-rule-color column-rule-style column-rule-width column-span column-width content counter-increment counter-reset counter-set cursor direction display empty-cells fill filter flex-basis flex-direction flex-grow flex-shrink flex-wrap float font-family font-feature-settings font-kerning font-optical-sizing font-palette font-size font-size-adjust font-stretch font-style font-synthesis-small-caps font-synthesis-style font-synthesis-weight font-variant font-variant-alternates font-variant-caps font-variant-east-asian font-variant-emoji font-variant-ligatures font-variant-numeric font-variant-position font-variation-settings font-weight ' +
+    'break-after break-before break-inside caption-side clear color color-scheme column-count column-gap column-rule-color column-rule-style column-rule-width column-span column-width content counter-increment counter-reset counter-set cursor direction display empty-cells fill filter flex-basis flex-direction flex-grow flex-shrink flex-wrap float font-family font-feature-settings font-kerning font-optical-sizing font-palette font-size font-size-adjust font-stretch font-style font-synthesis-small-caps font-synthesis-style font-synthesis-weight font-variant font-variant-alternates font-variant-caps font-variant-east-asian font-variant-emoji font-variant-ligatures font-variant-numeric font-variant-position font-variation-settings font-weight ' +
     'grid-auto-columns grid-auto-flow grid-auto-rows grid-column-end grid-column-start grid-row-end grid-row-start grid-template-areas grid-template-columns grid-template-rows height ' +
     'justify-content justify-items justify-self left letter-spacing line-height list-style-image list-style-position list-style-type margin-bottom margin-left margin-right margin-top ' +
     'max-height max-width min-height min-width mix-blend-mode object-fit opacity order outline-color outline-offset outline-style outline-width overflow-wrap overflow-x overflow-y ' +
@@ -3882,10 +3915,7 @@
       return;
     }
     if (!form.hasAttribute('novalidate') && !(by && by.hasAttribute('formnovalidate'))) {
-      let first = null;
-      for (const c of form.elements) if (unfit(c)) { if (dispatch(c, new Event('invalid', { cancelable: true })) && !first) first = c; }
-      if (first) { first.focus(); first.scrollIntoView({ block: 'nearest' }); return; }
-      if (Array.prototype.some.call(form.elements, unfit)) return;
+      if (!sound(Array.from(form.elements), true)) return;
     }
     if (!dispatch(form, new SubmitEvent('submit', { bubbles: true, cancelable: true, submitter: by }))) return;
     const how = lower((by && by.getAttribute('formmethod')) || form.getAttribute('method') || '');
@@ -3914,6 +3944,7 @@
   }
   // What a click on an element does once its events have had their say.
   function activate(el) {
+    if (el.localName === 'input' && /^(color|file)$/.test(el.type)) { if (!el.disabled) N.openPicker(el[ID]); return; }
     const act = N.activation(el[ID]);
     if (!act) return;
     const on = wrap(act[1]);
@@ -3954,8 +3985,11 @@
     if (kind === 'beforeinput' || kind === 'input' || kind === 'change') {
       const at = detail.indexOf(':');
       ver++;
+      // Only typing has more to tell than that there is another value.
+      if (kind === 'input' && at < 0) return dispatch(wrap(id), trusted(new Event('input', { bubbles: true, composed: true })));
       return dispatch(wrap(id), trusted(kind === 'change' ? new Event('change', { bubbles: true }) : new InputEvent(kind, { bubbles: true, cancelable: kind === 'beforeinput', view: g, inputType: at < 0 ? '' : detail.slice(0, at), data: at < 0 || at === detail.length - 1 ? null : detail.slice(at + 1) })));
     }
+    if (kind === 'cancel') return dispatch(wrap(id), trusted(new Event('cancel', { bubbles: true })));
     if (kind === 'submit') { submitForm(wrap(id), null); return true; }
     if (/^(transition|animation)/.test(kind)) {
       const at = detail.indexOf(':'), elapsedTime = +detail.slice(0, at), name = detail.slice(at + 1), el = wrap(id);
@@ -3987,6 +4021,7 @@
       dispatch(el, make(PointerEvent, 'pointermove'));
       return dispatch(el, make(MouseEvent, 'mousemove'));
     }
+    if (/^dr/.test(kind)) return dispatch(el, make(g.DragEvent, kind, { cancelable: kind !== 'dragleave', detail: 0, dataTransfer: dragged(kind, detail) }));
     if (kind === 'wheel') return dispatch(el, make(WheelEvent, 'wheel', { deltaY: +detail, detail: 0 }));
     if (kind !== 'click') {
       if (kind === 'mousedown') dispatch(el, make(PointerEvent, 'pointerdown'));
@@ -4314,7 +4349,7 @@
     }
     get validationMessage() { formy(this); return this._message; }
     checkValidity() { formy(this); if (!this.willValidate || !this._flags) return true; dispatch(this._el, new Event('invalid', { cancelable: true })); return false; }
-    reportValidity() { return this.checkValidity(); }
+    reportValidity() { formy(this); return sound([this._el], true); }
   }
   for (const k of ['_el', '_states', '_value', '_state', '_entries', '_flags', '_message', '_anchor', '_validity', '_form']) Object.defineProperty(ElementInternals.prototype, k, { value: null, writable: true, enumerable: false });
   for (const k of ARIA) Object.defineProperty(ElementInternals.prototype, k, { get() { const v = this._aria && this._aria[k]; return v === undefined ? null : v; }, set(v) { if (!this._aria) def(this, '_aria', {}); this._aria[k] = v === null ? null : String(v); }, configurable: true, enumerable: true });
@@ -4563,24 +4598,24 @@
       const type = opts && opts.type !== undefined ? String(opts.type) : '';
       def(this, '_type', /[^\x20-\x7E]/.test(type) ? '' : lower(type));
     }
-    get size() { return this._bytes.length; }
+    get size() { return this._src ? this._src[2] - this._src[1] : this._bytes.length; }
     get type() { return this._type; }
     slice(start, end, type) {
-      const n = this._bytes.length, at = (v, d) => (v === undefined ? d : v < 0 ? Math.max(n + v, 0) : Math.min(v, n));
+      const n = this.size, at = (v, d) => (v === undefined ? d : v < 0 ? Math.max(n + v, 0) : Math.min(v, n));
       const b = new Blob([], { type: type === undefined ? '' : type });
       const s = at(start, 0), e = Math.max(at(end, n), s);
-      def(b, '_bytes', this._bytes.slice(s, e));
+      if (this._src) late(b, [this._src[0], this._src[1] + s, this._src[1] + e]); else def(b, '_bytes', this._bytes.slice(s, e));
       return b;
     }
-    text() { return Promise.resolve(new TextDecoder().decode(this._bytes)); }
-    arrayBuffer() { return Promise.resolve(this._bytes.slice().buffer); }
-    bytes() { return Promise.resolve(this._bytes.slice()); }
+    text() { return new Promise((yes) => yes(new TextDecoder().decode(this._bytes))); }
+    arrayBuffer() { return new Promise((yes) => yes(this._bytes.slice().buffer)); }
+    bytes() { return new Promise((yes) => yes(this._bytes.slice())); }
   }
   class File extends Blob {
     constructor(parts, name, opts) { if (arguments.length < 2) throw new TypeError('File needs its parts and a name'); super(parts, opts); def(this, '_name', String(name)); def(this, '_modified', opts && opts.lastModified !== undefined ? +opts.lastModified : Date.now()); }
     get name() { return this._name; }
     get lastModified() { return this._modified; }
-    get webkitRelativePath() { return ''; }
+    get webkitRelativePath() { return this._relative || ''; }
   }
   class FileReader extends EventTarget {
     constructor() { super(); this.readyState = 0; this.result = null; this.error = null; }
@@ -4616,7 +4651,8 @@
       for (const el of within(form, 'input,select,textarea,button' + customControls)) {
         if (el._internals) { if (!el.hasAttribute('disabled')) for (const e of el._internals._entries) this._list.push(e.slice()); continue; }
         const name = el.getAttribute('name'), type = el.type;
-        if (!name || el.disabled || /^(button|reset|submit|image|file)$/.test(type) || el.localName === 'button') continue;
+        if (!name || el.disabled || /^(button|reset|submit|image)$/.test(type) || el.localName === 'button') continue;
+        if (type === 'file') { for (const f of el.files.length ? el.files : [new File([], '', { type: 'application/octet-stream' })]) this._list.push([name, f]); continue; }
         if ((type === 'checkbox' || type === 'radio') && !el.checked) continue;
         if (el.localName === 'select') { for (const o of within(el, 'option')) if (o.selected && !o.disabled) this._list.push([name, o.value]); continue; }
         this._list.push([name, el.value]);
@@ -5724,7 +5760,7 @@
     dispatchEvent: EventTarget.prototype.dispatchEvent,
     Node, Element, HTMLElement, HTMLUnknownElement, Document, HTMLDocument, XMLDocument, ProcessingInstruction, DocumentFragment, ShadowRoot, DocumentType, CharacterData, Text, CDATASection, Comment, Attr, HTMLAllCollection,
     NodeList, HTMLCollection, NamedNodeMap, DOMTokenList, DOMException, DOMImplementation, NodeFilter, NodeIterator, TreeWalker,
-    Event, CustomEvent, UIEvent, MouseEvent, KeyboardEvent, EventTarget, XMLHttpRequest, Range, DOMRect, DOMRectReadOnly, ValidityState, FileList,
+    Event, CustomEvent, UIEvent, MouseEvent, KeyboardEvent, EventTarget, XMLHttpRequest, Range, DOMRect, DOMRectReadOnly, ValidityState, FileList, DataTransfer,
     StyleSheet, CSSStyleSheet, CSSRule, CSSRuleList, StyleSheetList,
     history, localStorage, sessionStorage, crypto, customElements, fetch, atob, btoa, matchMedia,
     getSelection() { return theSelection; },

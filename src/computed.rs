@@ -385,6 +385,10 @@ fn plain(st: &Style, prop: &str) -> Option<String> {
         "pointer-events" => if st.pointer_events { "auto" } else { "none" }.to_string(),
         "visibility" => st.visibility.name().to_string(),
         "cursor" => st.cursor.name().to_string(),
+        "color-scheme" => {
+            let words: Vec<&str> = [(1, "light"), (2, "dark"), (4, "only")].into_iter().filter(|w| st.scheme & w.0 != 0).map(|w| w.1).collect();
+            if words.is_empty() { "normal".into() } else { words.join(" ") }
+        }
         "overflow" if st.overflow_x != st.overflow_y => format!("{} {}", st.overflow_x.name(), st.overflow_y.name()),
         "overflow" | "overflow-x" => st.overflow_x.name().to_string(),
         "overflow-y" => st.overflow_y.name().to_string(),
@@ -835,7 +839,7 @@ mod tests {
             // And those that are inherited anyway, when asked outright.
             ("color", "rgb(10, 20, 30)"), ("font-family", "monospace"), ("font-size", "31px"), ("font-weight", "700"), ("font-style", "italic"), ("line-height", "37px"),
             ("text-align", "center"), ("text-indent", "12px"), ("text-transform", "uppercase"), ("white-space", "pre"), ("word-break", "break-all"), ("overflow-wrap", "anywhere"), ("visibility", "hidden"), ("pointer-events", "none"),
-            ("cursor", "pointer"), ("list-style-type", "square"), ("list-style-position", "inside"), ("quotes", "\"<\" \">\""), ("border-collapse", "collapse"),
+            ("cursor", "pointer"), ("color-scheme", "light dark"), ("list-style-type", "square"), ("list-style-position", "inside"), ("quotes", "\"<\" \">\""), ("border-collapse", "collapse"),
             ("border-spacing", "3px 4px"), ("caption-side", "bottom"), ("empty-cells", "hide"), ("letter-spacing", "2px"), ("word-spacing", "3px"), ("text-shadow", "rgb(255, 0, 0) 1px 2px 3px"),
             ("font-variant-ligatures", "no-common-ligatures contextual"), ("font-variant-caps", "small-caps"), ("font-variant-numeric", "oldstyle-nums tabular-nums"), ("font-variant-east-asian", "ruby"),
             ("font-variant-position", "sub"), ("font-variant-emoji", "text"), ("font-variant-alternates", "historical-forms"), ("font-kerning", "none"), ("font-feature-settings", "\"cv02\" 3, \"ss01\""),

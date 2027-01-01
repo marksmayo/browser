@@ -74,7 +74,8 @@ fn system(t: f64) -> (f64, [i32; 16]) {
     let local = days(tm[5] as i64 + 1900, tm[4] as i64, tm[3] as i64) * 86400 + tm[2] as i64 * 3600 + tm[1] as i64 * 60 + tm[0] as i64;
     ((local - s) as f64 * 1000.0, tm)
 }
-fn offset(t: f64) -> f64 {
+/// How far the clock here is ahead of UTC at a time, in milliseconds.
+pub fn offset(t: f64) -> f64 {
     if t.is_finite() { system(t).0 } else { 0.0 }
 }
 fn local(t: f64) -> f64 {
