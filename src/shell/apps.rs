@@ -517,6 +517,26 @@ mod tests {
     }
 
     #[test]
+    fn a_page_reads_the_clipboard_only_when_the_user_says_so() {
+        let mut app = window(false);
+        app.note(0, Note::AskClip("https://a.example".into()));
+        assert!(app.asking.is_some());
+        app.render(900, 600 + chrome_h(false) as u32);
+        // Neither a press that comes too soon nor Enter alone says yes.
+        let yes = app.ask_places()[1];
+        press(&mut app, yes);
+        app.asking.as_mut().unwrap().since = std::time::Instant::now() - SOON;
+        app.key_event(&Key::Named(NamedKey::Enter), None, true, false);
+        assert!(app.asking.is_some());
+        press(&mut app, yes);
+        assert!(app.asking.is_none());
+        // A page that is not on show is not asked about.
+        app.run(Act::NewTab);
+        app.note(0, Note::AskClip("https://a.example".into()));
+        assert!(app.active != 0 && app.asking.is_none());
+    }
+
+    #[test]
     fn an_app_has_a_window_without_tabs_and_stays_in_its_scope() {
         let mut app = window(true);
         assert_eq!((app.chrome(), app.viewport()), (BAR, (900.0, 600.0)));
