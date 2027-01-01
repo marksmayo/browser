@@ -4,7 +4,7 @@
   const native = new Set(Object.getOwnPropertyNames(g));
   const N = {};
   for (const k of ['type', 'name', 'parent', 'children', 'data', 'setData', 'text', 'getAttr', 'setAttr', 'removeAttr', 'attrNames',
-    'cssGrid', 'intact', 'formValue', 'states', 'docKind', 'beXml', 'parseXml', 'xmlOf', 'xmlPiece', 'writeXml', 'prefix', 'createNs', 'createPi', 'cdata', 'attrNs', 'nameAttr', 'findAttr', 'byTag', 'byTagNs', 'nsOf', 'prefixOf', 'sheetPis', 'sheetPi', 'xpathNames', 'xpath', 'create', 'insert', 'remove', 'clone', 'parse', 'serialize', 'query', 'byId', 'beside', 'end', 'matches', 'log', 'now', 'env', 'resolve', 'fetch', 'computed', 'loadDoc', 'checked', 'setChecked', 'doctype', 'ns', 'parseDoc', 'setSheet', 'navigate', 'keep', 'scrollTo', 'port', 'scrollPart', 'scrolled', 'seen', 'hit', 'extGet', 'extSet', 'value', 'setValue', 'resetValue', 'validity', 'custom', 'setCustom', 'rect', 'rects', 'svg', 'urlParse', 'random', 'digest', 'storeGet', 'storeSet', 'setUrl', 'historyGo', 'media', 'cssSupports', 'cssExpand', 'activation', 'submit', 'focus', 'selection', 'setSelection', 'selected', 'select', 'animate', 'send', 'arrived', 'busy', 'csp', 'cspTake', 'image', 'settleImages', 'module', 'socket', 'listen', 'say', 'cookies', 'setCookie', 'cv', 'cvs', 'cvDraw', 'cvPattern', 'cvRead', 'cvWrite', 'cvEncode', 'cvDecode', 'world', 'runIn', 'dropDoc', 'importMap', 'attachShadow', 'shadow', 'host', 'up', 'top', 'tpl', 'assigned', 'slotOf', 'allUnder', 'adopt', 'shadowed', 'textRects', 'utf8', 'fromUtf8', 'bytes', 'byteString', 'base64', 'unbase64', 'holds', 'pack', 'worker', 'tellWorker', 'endWorker', 'workerPost', 'workerError', 'workerClose', 'portPair', 'portHere', 'portLeaves', 'portSay', 'blobPut', 'blobGet', 'blobDrop', 'jobs', 'rest', 'dbOrigin', 'dbLock', 'dbClose', 'dbVersion', 'dbOthers', 'dbConnect', 'dbDestroy', 'dbList', 'dbSchema', 'dbBegin', 'dbReady', 'dbEnd', 'dbChange', 'dbNext', 'dbBump', 'dbPut', 'dbEntry', 'dbDelete', 'dbCount', 'dbWalk', 'farOpen', 'farClose', 'farGo', 'farPost', 'farNews', 'farUp', 'serviceFile', 'sw', 'hoard', 'fonts', 'fontData', 'pdfOpen', 'picked', 'pick', 'pickedText', 'pickedHtml', 'pickedHand', 'pickMove', 'clipMay', 'clipPut', 'clipOffer', 'clipPasted', 'clipAsk', 'clipMayRead', 'clipRead', 'find', 'rtc', 'rtcLoad', 'audio', 'audioLoad', 'audioWorklet', 'audioWorld', 'mediaLoad', 'pdfAsk', 'entry', 'ticked', 'dateNumber', 'dateText', 'steps', 'fault', 'complain', 'openPicker', 'files', 'setFiles', 'keepFile', 'fileBytes', 'dialog']) {
+    'cssGrid', 'intact', 'formValue', 'states', 'docKind', 'beXml', 'parseXml', 'xmlOf', 'xmlPiece', 'writeXml', 'prefix', 'createNs', 'createPi', 'cdata', 'attrNs', 'nameAttr', 'findAttr', 'byTag', 'byTagNs', 'nsOf', 'prefixOf', 'sheetPis', 'sheetPi', 'xpathNames', 'xpath', 'create', 'insert', 'remove', 'clone', 'parse', 'serialize', 'query', 'byId', 'beside', 'end', 'matches', 'log', 'now', 'env', 'resolve', 'fetch', 'computed', 'loadDoc', 'checked', 'setChecked', 'doctype', 'ns', 'parseDoc', 'setSheet', 'navigate', 'keep', 'scrollTo', 'port', 'scrollPart', 'scrolled', 'seen', 'hit', 'extGet', 'extSet', 'value', 'setValue', 'resetValue', 'validity', 'custom', 'setCustom', 'rect', 'rects', 'svg', 'urlParse', 'random', 'digest', 'storeGet', 'storeSet', 'setUrl', 'historyGo', 'media', 'cssSupports', 'cssExpand', 'activation', 'submit', 'focus', 'selection', 'setSelection', 'selected', 'select', 'animate', 'send', 'arrived', 'busy', 'csp', 'cspTake', 'image', 'settleImages', 'module', 'socket', 'listen', 'say', 'cookies', 'setCookie', 'cv', 'cvs', 'cvDraw', 'cvPattern', 'cvRead', 'cvWrite', 'cvEncode', 'cvDecode', 'world', 'runIn', 'dropDoc', 'importMap', 'attachShadow', 'shadow', 'host', 'up', 'top', 'tpl', 'assigned', 'slotOf', 'allUnder', 'adopt', 'shadowed', 'textRects', 'utf8', 'fromUtf8', 'bytes', 'byteString', 'base64', 'unbase64', 'holds', 'pack', 'worker', 'tellWorker', 'endWorker', 'workerPost', 'workerError', 'workerClose', 'portPair', 'portHere', 'portLeaves', 'portSay', 'blobPut', 'blobGet', 'blobDrop', 'jobs', 'rest', 'dbOrigin', 'dbLock', 'dbClose', 'dbVersion', 'dbOthers', 'dbConnect', 'dbDestroy', 'dbList', 'dbSchema', 'dbBegin', 'dbReady', 'dbEnd', 'dbChange', 'dbNext', 'dbBump', 'dbPut', 'dbEntry', 'dbDelete', 'dbCount', 'dbWalk', 'farOpen', 'farClose', 'farGo', 'farPost', 'farNews', 'farUp', 'serviceFile', 'sw', 'hoard', 'fonts', 'fontData', 'pdfOpen', 'picked', 'pick', 'pickedText', 'pickedHtml', 'pickedHand', 'pickMove', 'clipMay', 'clipPut', 'clipOffer', 'clipPasted', 'clipAsk', 'clipMayRead', 'clipRead', 'find', 'rtc', 'rtcLoad', 'audio', 'audioLoad', 'audioWorklet', 'audioWorld', 'mediaLoad', 'pdfAsk', 'entry', 'ticked', 'dateNumber', 'dateText', 'steps', 'fault', 'complain', 'openPicker', 'files', 'setFiles', 'keepFile', 'fileBytes', 'stop', 'loaded', 'dialog']) {
     N[k] = g['__' + k];
     try { delete g['__' + k]; } catch (e) { /* stays as a harmless global */ }
   }
@@ -549,10 +549,10 @@
     addTimer(() => {
       if (!el.isConnected) return;
       const doc = frameDocument(el);
-      if (doc) whenRead(doc, () => { if (el._cdoc === doc) dispatch(el, new Event('load')); });
+      if (doc) whenRead(doc, () => { if (el._cdoc === doc && !hushed(doc)) dispatch(el, new Event('load')); });
       // The page of another origin says when it is there.
       else if (farEls.has(el)) return;
-      else if (el.localName === 'iframe') dispatch(el, new Event('load'));
+      else if (el.localName === 'iframe' && !N.env('halted')) dispatch(el, new Event('load'));
     }, 0, [], false);
   }
   function unloadFrame(el) {
@@ -726,6 +726,7 @@
     def(doc, 'readyState', 'loading');
     // A script may write more markup, or take some away.
     for (;;) {
+      if (hushed(doc)) break;
       const id = (N.query(doc[ID], 'script', false) || []).find((id) => isScript(id) && !wrap(id)._ran);
       if (id === undefined) break;
       const el = wrap(id), src = scriptSrc(el), kind = lower(el.getAttribute('type') || '').trim();
@@ -754,10 +755,17 @@
       };
       if (mod || (src !== null && el.hasAttribute('defer') && !el.hasAttribute('async'))) later.push(run); else run();
     }
+    const over = () => {
+      const waiting = doc._waiting || [];
+      def(doc, '_waiting', null);
+      for (const f of waiting) f();
+    };
+    if (hushed(doc)) { if (doc.readyState !== 'complete') { def(doc, 'readyState', 'complete'); dispatch(doc, new Event('readystatechange')); } over(); return; }
     def(doc, 'readyState', 'interactive');
     dispatch(doc, new Event('readystatechange'));
     for (const run of later) run();
     const finish = () => {
+      if (hushed(doc)) { over(); return; }
       dispatch(doc, new Event('DOMContentLoaded', { bubbles: true }));
       def(doc, 'readyState', 'complete');
       dispatch(doc, new Event('readystatechange'));
@@ -767,9 +775,7 @@
       const body = doc.body, src = body && body.getAttribute('onload');
       if (src) { const view = viewOf(doc); if (typeof view.onload !== 'function') try { view.onload = compile(body, src); } catch (e) { report(e); } }
       if (doc._view) { dispatch(doc._view, new Event('load')); dispatch(doc._view, new Event('pageshow')); }
-      const waiting = doc._waiting;
-      def(doc, '_waiting', null);
-      for (const f of waiting) f();
+      over();
     };
     if (going.length) Promise.all(going).then(finish, finish); else finish();
   }
@@ -3449,6 +3455,7 @@
       },
       scrollTo() {}, scrollBy() {}, scroll() {},
       getSelection() { return doc.getSelection(); },
+      stop() { stopLoading(doc); },
       fetch: (input, init) => asking(doc, () => g.fetch(typeof input === 'string' || input instanceof URL ? at(input) : input, init)),
       XMLHttpRequest: class XMLHttpRequest extends g.XMLHttpRequest { open(method, url, ...rest) { super.open(method, at(url), ...rest); } send(body) { return asking(doc, () => super.send(body)); } },
       Request: class Request extends g.Request { constructor(input, init) { super(typeof input === 'string' || input instanceof URL ? at(input) : input, init); } },
@@ -3742,6 +3749,7 @@
     hasFocus() { return true; }
     write(...parts) {
       if (this._xml) fail('InvalidStateError', 'a document of XML cannot be written to');
+      if (aborted && this === document) return;
       // What a script in a frame writes while the frame is being read lands after the script.
       const by = currentScript;
       if (this._buf === undefined && this._waiting && by && by.parentNode && by.ownerDocument === this) {
@@ -3783,7 +3791,7 @@
     writeln(...parts) { this.write(...parts, '\n'); }
     open() {
       if (this._xml) fail('InvalidStateError', 'a document of XML cannot be opened');
-      if (this === document && !booted) return this;
+      if (this === document && (!booted || aborted)) return this;
       def(this, '_buf', ''); def(this, '_seen', 0); def(this, '_idle', false); def(this, '_wrote', (this._wrote || 0) + 1);
       for (const c of N.children(this[ID])) { removing(c); N.remove(c); }
       ver++;
@@ -3891,6 +3899,8 @@
     return true;
   }
   const requests = new Map(), sockets = new Map();
+  // The XMLHttpRequests under way, each with the document it was made for, and the streams of events.
+  const sending = new Map(), sources = new Map();
   let hear = null;
   // Called when a task is over.
   let ended = () => {};
@@ -4258,9 +4268,11 @@
     dispatch(document, new Event('readystatechange'));
   };
   g.__fireLoad = function () {
+    if (unloaded) return;
     documentRead();
     booted = true;
     dispatch(document, new Event('DOMContentLoaded', { bubbles: true }));
+    if (unloaded) return;
     for (const id of N.query(0, 'audio', false) || []) mediaTouched(wrap(id));
     const pictures = (N.query(0, 'img', false) || []).map(wrap);
     for (const el of pictures) if (N.image(el[ID])[0]) awaited.add(el);
@@ -4269,8 +4281,9 @@
     // The page is there when its frames are; one that never ends does not hold it up for ever.
     let left = 1, done = false;
     const complete = () => {
-      if (done) return;
+      if (done || unloaded || N.env('halted')) return;
       done = true;
+      N.loaded();
       document.readyState = 'complete';
       dispatch(document, new Event('readystatechange'));
       const body = document.body;
@@ -4288,7 +4301,7 @@
       def(el, '_ran', true);
       left++;
       try {
-        const d = frameDocument(el), told = () => { if (d || el.localName === 'iframe') dispatch(el, new Event('load')); one(); };
+        const d = frameDocument(el), told = () => { if ((d || el.localName === 'iframe') && !unloaded && !hushed(d)) dispatch(el, new Event('load')); one(); };
         if (d) whenRead(d, told); else if (farEls.has(el) && el._farLoad) el._farLoad.push(told); else told();
       } catch (e) { report(e); one(); }
     }
@@ -4961,7 +4974,9 @@
     if (cspOn && mode !== 'script' && !cspAsk('connect', url, null, false, cspFrom)) { addTimer(() => then(null), 0, [], false); return () => {}; }
     const id = N.send(url, method, body ? toByteString(body) : null, JSON.stringify(headers), mode, credentials, how || '', askingFor());
     if (!id) { addTimer(() => then(null), 0, [], false); return () => {}; }
-    requests.set(id, (r) => then(answer(r)));
+    const told = (r) => then(answer(r));
+    told.doc = askingFor(); told.what = mode === 'script' ? 2 : then.own ? 1 : 0;
+    requests.set(id, told);
     return () => requests.delete(id);
   }
   function decodeText(r) {
@@ -4977,7 +4992,7 @@
       stop = transferLater(req.url, req.method, Array.from(req.headers), req._body, req.mode, req.credentials, (r) => {
         if (r === null || !intact(r, req.integrity)) { reject(new TypeError('Failed to fetch')); return; }
         resolve(fetched(r, req.url));
-      }, (req.redirect === 'follow' ? '' : req.redirect) + (/^(no-store|reload|no-cache)$/.test(req.cache) ? ' again' : ''));
+      }, (req.redirect === 'follow' ? '' : req.redirect) + (/^(no-store|reload|no-cache)$/.test(req.cache) ? ' again' : '') + (init && init.keepalive ? ' lasts' : ''));
     });
   }
   // The Response that an answer from the network, or from a service worker, is.
@@ -5099,7 +5114,9 @@
     }
     setRequestHeader(n, v) { if (this.readyState !== 1 || this._sent) fail('InvalidStateError'); this._req.push([String(n), String(v)]); }
     overrideMimeType(m) { if (this.readyState >= 3) fail('InvalidStateError'); def(this, '_mime', String(m)); }
-    abort() { if (this._job !== undefined) clearTimer(this._job); if (this._timer) { clearTimer(this._timer); this._timer = 0; } if (this._stop) this._stop(); const busy = this._sent && this.readyState !== 4; def(this, '_sent', false); def(this, '_res', null); this.status = 0; if (busy) { this._state(4); this._fire('abort'); this._fire('loadend'); } this.readyState = 0; }
+    abort() { sending.delete(this); if (this._job !== undefined) clearTimer(this._job); if (this._timer) { clearTimer(this._timer); this._timer = 0; } if (this._stop) this._stop(); const busy = this._sent && this.readyState !== 4; def(this, '_sent', false); def(this, '_res', null); this.status = 0; if (busy) { this._state(4); this._fire('abort'); this._fire('loadend'); } this.readyState = 0; }
+    // The page's load was stopped with this under way.
+    _broken() { if (!sending.delete(this)) return; clearTimer(this._job); if (this._timer) { clearTimer(this._timer); this._timer = 0; } def(this, '_sent', false); def(this, '_res', null); this.status = 0; this._state(4); this._fire('abort'); this._fire('loadend'); }
     getResponseHeader(n) { if (!this._res) return null; const k = lower(n), v = this._res.headers.filter((h) => h[0] === k).map((h) => h[1]); return v.length ? v.join(', ') : null; }
     getAllResponseHeaders() { return this._res ? this._res.headers.map((h) => h[0] + ': ' + h[1] + '\r\n').join('') : ''; }
     _state(s) { this.readyState = s; dispatch(this, new Event('readystatechange')); }
@@ -5161,6 +5178,7 @@
         if (this._async) this._stop = transferLater(this._url, this._method, headers, enc[0], 'cors', this.withCredentials ? 'include' : 'same-origin', done); else done(transfer(this._url, this._method, headers, enc[0], 'cors', this.withCredentials ? 'include' : 'same-origin'));
       };
       const done = (r) => {
+        sending.delete(this);
         if (this._timer) { clearTimer(this._timer); this._timer = 0; }
         if (r === null) { this._state(4); def(this, '_sent', false); this._fire('error'); this._fire('loadend'); if (!this._async) fail('NetworkError'); return; }
         def(this, '_res', r);
@@ -5169,11 +5187,14 @@
         def(this, '_sent', false);
         this._fire('load'); this._fire('loadend');
       };
+      done.own = true;
       if (this._async) {
+        sending.set(this, askingFor());
         def(this, '_job', addTimer(go, 0, [], false));
         if (+this.timeout > 0) this._timer = addTimer(() => {
           this._timer = 0;
           if (!this._sent) return;
+          sending.delete(this);
           if (this._stop) this._stop();
           this._state(4); def(this, '_sent', false); this._fire('timeout'); this._fire('loadend');
         }, +this.timeout, [], false);
@@ -5246,6 +5267,7 @@
       def(this, '_url', u[0]); def(this, '_cred', !!(init && init.withCredentials)); def(this, '_state', 0);
       def(this, '_last', ''); def(this, '_retry', 3000); def(this, '_n', 0); def(this, '_timer', 0); def(this, '_origin', u[9]);
       for (const k of ['_buf', '_data', '_type', '_id']) def(this, k, '');
+      sources.set(this, askingFor());
       def(this, '_cr', false); def(this, '_bom', true);
       const mixed = location.protocol === 'https:' && u[0].startsWith('http:') && !/^(localhost|127\.0\.0\.1)$/.test(u[4]);
       if (mixed || !/^https?:/.test(u[0]) || (cspOn && !cspAsk('connect', u[0]))) this._timer = addTimer(() => this._heard([0, 'close', 1006, '', false]), 0, [], false);
@@ -5260,6 +5282,7 @@
     close() {
       if (this._state === 2) return;
       this._state = 2;
+      sources.delete(this);
       clearTimer(this._timer);
       if (this._n) { sockets.delete(this._n); N.say(this._n, 'close', '1000', ''); this._n = 0; }
     }
@@ -5270,6 +5293,7 @@
         if (this._state === 2) return;
         // What the server refused stays refused; a stream that only broke off is asked for again.
         this._state = m[4] ? 0 : 2;
+        if (this._state === 2) sources.delete(this);
         dispatch(this, new Event('error'));
         if (this._state === 0) this._timer = addTimer(() => { if (this._state === 0) this._connect(); }, this._retry, [], false);
         return;
@@ -5867,7 +5891,7 @@
     getComputedStyle: computedStyle,
     scrollTo(x, y) { const to = typeof x === 'object' && x !== null ? x.top : y; if (to !== undefined) windowTo(to); },
     scrollBy(x, y) { windowTo(g.scrollY + (+(typeof x === 'object' && x !== null ? x.top : y) || 0)); },
-    scroll(x, y) { g.scrollTo(x, y); }, focus() {}, blur() {}, close() {}, stop() {},
+    scroll(x, y) { g.scrollTo(x, y); }, focus() {}, blur() {}, close() {}, stop() { stopLoading(document); },
     addEventListener: EventTarget.prototype.addEventListener, removeEventListener: EventTarget.prototype.removeEventListener,
     dispatchEvent: EventTarget.prototype.dispatchEvent,
     Node, Element, HTMLElement, HTMLUnknownElement, Document, HTMLDocument, XMLDocument, ProcessingInstruction, DocumentFragment, ShadowRoot, DocumentType, CharacterData, Text, CDATASection, Comment, Attr, HTMLAllCollection,
@@ -6806,6 +6830,58 @@
     }));
   }
   nameWindow(g, document);
+  // ---------------------------------------------------------------- stopping
+  // The page's load was stopped: there is no `load` event any more; and if its markup was still
+  // being read then, nothing can be written to it.
+  let unloaded = false, aborted = false;
+  // Was the document in a frame stopped while it was being read?
+  const hushed = (doc) => (!!doc && doc._hushed === true) || N.env('halted');
+  // HTML, "stop loading": what is under way for a document is broken off, in the order and with the
+  // events that Chrome has for it. A WebSocket is not part of a load, and goes on.
+  function stopLoading(doc) {
+    const page = doc === document, id = page ? 0 : doc[ID], of = (d) => page || d === id;
+    if (!page && !frameDocs.has(id)) return;
+    const reading = doc.readyState === 'loading';
+    if (page) {
+      if (!booted) for (const n of N.query(0, 'img', false) || []) if (N.image(n)[0]) awaited.add(wrap(n));
+      unloaded = true;
+      if (reading) aborted = true;
+      booted = true;
+      for (const d of frameDocs.values()) if (d._waiting) def(d, '_hushed', true);
+      // A frame that had not begun to load stays empty.
+      for (const n of N.query(0, 'iframe, object, embed', false) || []) {
+        const el = wrap(n);
+        if (framed(el) && !el._ran && el._cdoc === undefined && !farEls.has(el)) { def(el, '_ran', true); def(el, '_goto', 'about:blank'); }
+        if (el._farLoad) def(el, '_farLoad', null);
+      }
+      N.stop(reading && currentScript && currentScript.isConnected ? currentScript[ID] : null);
+      N.loaded();
+      ver++;
+    } else if (doc._waiting || reading) def(doc, '_hushed', true);
+    if (doc.readyState !== 'complete') {
+      if (page) doc.readyState = 'complete'; else def(doc, 'readyState', 'complete');
+      dispatch(doc, new Event('readystatechange'));
+    }
+    for (const [s, d] of [...sources]) if (of(d)) { s.close(); dispatch(s, new Event('error')); }
+    const gone = [[], [], []];
+    for (const [n, f] of [...requests]) if (of(f.doc)) { requests.delete(n); gone[f.what].push(() => f(null)); }
+    gone[1] = [...sending].filter(([, d]) => of(d)).map(([x]) => () => x._broken());
+    addTimer(() => {
+      for (const f of gone.flat()) { try { f(); } catch (e) { report(e); } N.jobs(); }
+      if (page) { checkImages(); return; }
+      for (const el of [...awaited]) if (el.ownerDocument === doc && N.image(el[ID])[0] === 1) { awaited.delete(el); dispatch(el, new Event('error')); }
+    }, 0, [], false);
+  }
+  // The user has stopped it. `read`: the markup was read to its end, and the page hears of that first.
+  g.__stopped = function (read) {
+    if (read && !booted) {
+      documentRead();
+      booted = true;
+      for (const n of N.query(0, 'img', false) || []) if (N.image(n)[0]) awaited.add(wrap(n));
+      dispatch(document, new Event('DOMContentLoaded', { bubbles: true }));
+    }
+    stopLoading(document);
+  };
   // For the parts of the platform that have files of their own.
   g.__inner = shared = { forSelections: Object.assign(selections, { Range, cmpPoints, nodeLen, indexOf, ranges, activeField, toggled, toByteString }), ID, wrap, isNode, attrNode, mixin, Attr, Document, version: () => ver, N, def, cspAsk, askingFor, addTimer, dispatch, handlerProp, EventTarget, Event, MessageEvent, ErrorEvent, MessagePort, Blob, File, fail, transfer, decodeText, Request, Response, Headers, fetched, sockets, platform,
     idOf(doc) { return doc[ID]; }, shade(el) { watching = true; const root = wrap(N.attachShadow(el[ID], false)); ver++; return root; }, listens(t, type) { const m = listeners.get(t), l = m && m.get(type); return !!l && l.length > 0; },

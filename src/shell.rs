@@ -70,6 +70,7 @@ mod dialogs;
 mod findbar;
 mod omnibox;
 mod session;
+mod stop;
 
 // Chrome metrics, in logical pixels (multiplied by the display scale when drawn).
 const TABS_H: f32 = 38.0;
@@ -156,6 +157,10 @@ struct Tab {
     /// The thread the tab's page lives on.
     remote: Remote,
     loading: Option<Loading>,
+    /// The page is there, but waits for more that belongs to it: pages in its frames, or fonts.
+    filling: bool,
+    /// When the last load was over, if the pointer was on the button that stopped it until then.
+    ended: Option<std::time::Instant>,
     /// Counts the loads asked for, so that the answer to an older one is not taken for the latest.
     load_id: u64,
     /// The page as the page thread last painted it.
@@ -208,7 +213,7 @@ impl Tab {
     }
 
     fn on(remote: Remote) -> Tab {
-        Tab { remote, loading: None, load_id: 0, frame: None, title: String::new(), url: None, height: 0.0, link: None, scroll: 0.0, sent: (0.0, 0.0, 0.0, 0.0),
+        Tab { remote, loading: None, filling: false, ended: None, load_id: 0, frame: None, title: String::new(), url: None, height: 0.0, link: None, scroll: 0.0, sent: (0.0, 0.0, 0.0, 0.0),
             zoom: 1.0, history: Vec::new(), hist_pos: 0, find: None, sought: String::new(), found: (0, 0), marked: false, reader: false, editable: Editable::default(), prints: false, dev: None, offer: None, would_listen: None, listening: false, dialog: None, trail: Default::default() }
     }
 }
@@ -467,6 +472,7 @@ impl App {
             bar: self.places.shown,
             app: tab.offer.is_some(),
             prints: tab.prints,
+            busy: tab.busy(),
             continues: self.session.continues,
             ..self.spot_state()
         }
@@ -665,6 +671,7 @@ impl App {
             Act::ZoomOut => self.zoom(-1),
             Act::ZoomReset => self.zoom(0),
             Act::Reload => self.reload(),
+            Act::Stop => self.stop(),
             Act::Reader => self.read(),
             Act::DevTools => self.toggle_devtools(),
             Act::Back => self.go(-1),
@@ -827,6 +834,7 @@ impl App {
         let live = self.live;
         let tab = &mut self.tabs[i];
         tab.load_id += 1;
+        tab.setting_out(tab.load_id);
         // A page that waits for an answer is not to be waited for.
         tab.dialog = None;
         if !push {
@@ -850,17 +858,19 @@ impl App {
         let vh = self.viewport().1;
         match note {
             Note::Stage(stage) => {
-                if let Some(l) = &mut self.tabs[i].loading {
-                    l.stage = stage;
-                }
+                self.tabs[i].doing(stage);
             }
             Note::Loaded { id, url, push } => {
                 let tab = &mut self.tabs[i];
                 if id != tab.load_id {
-                    // Another address was asked for since.
+                    // Another address was asked for since; unless that comes to nothing, this page is not seen.
+                    tab.passed(id, url, push);
                     return;
                 }
                 tab.loading = None;
+                tab.filling = false;
+                tab.ended = (self.hover == Hit::Reload).then(std::time::Instant::now);
+                tab.settled_in();
                 tab.remember();
                 // What was being looked for is looked for in the new page.
                 tab.found = (0, 0);
@@ -908,13 +918,15 @@ impl App {
             Note::Stayed { id } => {
                 let tab = &mut self.tabs[i];
                 if id == tab.load_id {
-                    tab.loading = None;
-                    if active && !self.editing {
-                        self.sync_address();
-                    }
-                    self.redraw();
+                    self.came_to_nothing(i);
                 }
             }
+            Note::Stopped { id } => {
+                if id == self.tabs[i].load_id {
+                    self.came_to_nothing(i);
+                }
+            }
+            Note::Filling(on) => self.tabs[i].filling = on,
             Note::Frame(frame) => {
                 let tab = &mut self.tabs[i];
                 tab.height = frame.height;
@@ -1034,6 +1046,7 @@ impl App {
                         "PageUp" => self.scroll_by(-page),
                         "Home" => self.scroll_by(-f32::MAX),
                         "End" => self.scroll_by(f32::MAX),
+                        "Escape" => self.stop(),
                         _ => {}
                     }
                 }
@@ -1432,6 +1445,7 @@ impl App {
         let (xs, cy, r) = self.buttons();
         let (fx0, fy0, fx1, fy1) = self.field();
         let (hover, keep_w) = (self.hover, self.keep_w());
+        let stops = self.tabs[self.active].busy();
         let c = &mut self.canvas;
         c.fill_rect(0.0, tabs_h, vw, top, PAPER);
         c.fill_rect(0.0, top - 1.0, vw, top, RULE);
@@ -1443,6 +1457,7 @@ impl App {
             match hit {
                 Hit::Back => chevron(c, xs[i] - 1.0 * s, cy, s, 1.0, col),
                 Hit::Forward => chevron(c, xs[i] + 1.0 * s, cy, s, -1.0, col),
+                _ if stops => cross(c, xs[i], cy, 5.0 * s, 1.8 * s, col),
                 _ => reload_icon(c, xs[i], cy, s, col),
             }
         }
@@ -1755,6 +1770,8 @@ impl App {
                     (MouseButton::Left, Hit::NewTab) => self.new_tab(),
                     (MouseButton::Left, Hit::Back) | (MouseButton::Back, _) => self.go(-1),
                     (MouseButton::Left, Hit::Forward) | (MouseButton::Forward, _) => self.go(1),
+                    (MouseButton::Left, Hit::Reload) if self.tabs[self.active].busy() => self.stop(),
+                    (MouseButton::Left, Hit::Reload) if self.tabs[self.active].just_there() => {}
                     (MouseButton::Left, Hit::Reload) => self.reload(),
                     (MouseButton::Left, Hit::Mark) => self.mark(),
                     (MouseButton::Left, Hit::Address) => {
@@ -1907,6 +1924,8 @@ impl App {
                     }
                 }
             }
+            // A page that is being fetched or built has no ear for keys.
+            Key::Named(NamedKey::Escape) if self.tabs[self.active].loading.is_some() => self.stop(),
             // Keys go to the page first; what it leaves alone comes back for the window to act on.
             k => {
                 let text = text.unwrap_or_default().to_string();
@@ -3266,6 +3285,8 @@ mod tests {
     include!("shell/places_tests.rs");
     // Bringing windows and tabs back.
     include!("shell/session_tests.rs");
+    // Stopping a load.
+    include!("shell/stop_tests.rs");
     // What pages ask with `alert`, `confirm` and `prompt`.
     include!("shell/dialog_tests.rs");
     // The menu for a place on the page.

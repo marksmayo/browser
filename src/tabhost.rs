@@ -10,6 +10,7 @@ use crate::net::Net;
 use crate::page::Page;
 use crate::paint::Canvas;
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender};
+use std::sync::Arc;
 use std::time::Duration;
 use url::Url;
 
@@ -22,6 +23,10 @@ pub enum Cmd {
     View { scroll: f32, vw: f32, vh: f32, scale: f32 },
     /// The load that follows is to ask servers afresh.
     Again,
+    /// What was under way has been stopped (see `Remote::stop`): the page is to hear of it.
+    Stop,
+    /// Something for the user to know, found out by a thread that the page no longer waits for.
+    Say(String),
     /// Whether the tab is the one on show. A hidden tab paints nothing and checks its timers rarely.
     Visible(bool),
     /// The main button went down or up at a point of the document.
@@ -132,6 +137,10 @@ pub enum Note {
     Notice(String),
     /// The address asked for held a file to keep: the page on show stays.
     Stayed { id: u64 },
+    /// The load was stopped before there was an answer: the page on show stays.
+    Stopped { id: u64 },
+    /// The page on show still waits for something that belongs to it, or no longer does.
+    Filling(bool),
     /// The page can be kept as an app.
     App(Box<crate::apps::Offer>),
     /// The page would have the user asked whether to keep it.
@@ -176,16 +185,27 @@ pub struct Frame {
 pub struct Remote {
     tx: Sender<Cmd>,
     pub rx: Receiver<Note>,
+    line: Arc<crate::halt::Line>,
 }
 
 impl Remote {
     /// Of a tab that has no page yet: nobody hears what is sent.
     pub fn none() -> Remote {
-        Remote { tx: std::sync::mpsc::channel().0, rx: std::sync::mpsc::channel().1 }
+        Remote { tx: std::sync::mpsc::channel().0, rx: std::sync::mpsc::channel().1, line: Default::default() }
     }
 
     pub fn send(&self, cmd: Cmd) {
+        if let Cmd::Load { id, .. } = &cmd {
+            self.line.load(*id);
+        }
         let _ = self.tx.send(cmd);
+    }
+
+    /// Stop the load that is under way, or whatever the page on show still waits for. Does not wait
+    /// for the thread: what that waits for comes to an end by itself.
+    pub fn stop(&self) {
+        self.line.stop();
+        let _ = self.tx.send(Cmd::Stop);
     }
 }
 
@@ -193,6 +213,7 @@ impl Drop for Remote {
     fn drop(&mut self) {
         // The thread can wake itself, so it does not see by the line going dead that nobody is left.
         let _ = self.tx.send(Cmd::Quit);
+        self.line.end();
     }
 }
 
@@ -201,11 +222,16 @@ pub fn spawn(wake: impl Fn() + Send + 'static) -> Remote {
     let (tx, cmds) = std::sync::mpsc::channel();
     let (notes, rx) = std::sync::mpsc::channel();
     let own = tx.clone();
-    let spawned = std::thread::Builder::new().name("page".into()).stack_size(64 << 20).spawn(move || run(cmds, notes, wake, own));
+    let line: Arc<crate::halt::Line> = Default::default();
+    let (theirs, say) = (line.clone(), tx.clone());
+    let spawned = std::thread::Builder::new().name("page".into()).stack_size(64 << 20).spawn(move || {
+        crate::halt::attend(theirs, move |text| drop(say.send(Cmd::Say(text))));
+        run(cmds, notes, wake, own);
+    });
     if let Err(e) = spawned {
         eprintln!("error: could not start a page thread: {e}");
     }
-    Remote { tx, rx }
+    Remote { tx, rx, line }
 }
 
 struct Host<W: Fn()> {
@@ -226,6 +252,8 @@ struct Host<W: Fn()> {
     own: Sender<Cmd>,
     /// Coming back to pages as they were left.
     trail: crate::trail::Keeper,
+    /// The window was told that the page still waits for something.
+    filling: bool,
 }
 
 impl<W: Fn()> Host<W> {
@@ -279,7 +307,7 @@ impl<W: Fn()> Host<W> {
             out.push(Note::ScrollTo(y, page.height));
         }
         for (url, name) in std::mem::take(&mut page.pending_keep) {
-            out.push(Note::Notice(match crate::downloads::fetch(&mut self.net, &url, &name) {
+            out.push(Note::Notice(match crate::halt::under(None, || crate::downloads::fetch(&mut self.net, &url, &name)) {
                 Ok(k) => format!("{} is kept in Downloads (Ctrl+J)", k.name),
                 Err(e) => format!("Not kept: {e}"),
             }));
@@ -345,6 +373,8 @@ impl<W: Fn()> Host<W> {
 
     fn load(&mut self, id: u64, url: Url, push: bool, start_page: Option<&'static str>, live: bool) {
         let (_, vw, vh) = self.view;
+        // Another address has been asked for since: this one is for nobody.
+        let Some(halt) = crate::halt::begin(id) else { return };
         self.typed(true);
         crate::dialogs::load(id);
         crate::dialogs::new_page(live);
@@ -363,6 +393,9 @@ impl<W: Fn()> Host<W> {
                     // What is fetched ahead is fetched as for a page of its own, which one in a frame is not.
                     if self.net.post.is_none() && self.net.top.is_none() {
                         self.net.warm = crate::net::prefetch(&url, self.net.again);
+                        if halt.over() && !self.net.warm.contains_key(url.as_str()) && self.page.is_some() {
+                            return self.unanswered(id, &halt);
+                        }
                     }
                 }
                 self.tell(Note::Stage("Building"));
@@ -375,7 +408,9 @@ impl<W: Fn()> Host<W> {
                 self.net.again = false;
                 match got {
                     Ok(page) => page,
-                    Err(kept) => {
+                    Err(None) => return self.unanswered(id, &halt),
+                    Err(Some(kept)) => {
+                        crate::halt::done(&halt);
                         self.tell(Note::Notice(format!("{} is kept in Downloads (Ctrl+J)", kept.name)));
                         self.tell(Note::Stayed { id });
                         return;
@@ -386,9 +421,14 @@ impl<W: Fn()> Host<W> {
         page.posted = posted;
         self.view.0 = 0.0;
         self.trail.built(id, &mut page, resume);
+        crate::halt::done(&halt);
+        if crate::halt::why() == Some(crate::halt::Why::Stop) {
+            page.stop(&mut self.net, &mut self.fonts);
+            crate::loads::afresh();
+        }
         // What its scripts said to the page around it while it loaded comes before the news that it is there.
         self.ups();
-        if live {
+        if live && !halt.over() {
             crate::favicon::wanted(&page);
         }
         if page.failed.is_some() || page.status >= 400 {
@@ -399,7 +439,47 @@ impl<W: Fn()> Host<W> {
         self.tell(Note::Loaded { id, url: at, push });
         self.page = Some(page);
         self.stale = true;
+        self.filling = false;
         self.look();
+    }
+
+    /// A load ended before there was an answer: the page that was there stays.
+    fn unanswered(&mut self, id: u64, halt: &crate::halt::Halt) {
+        self.net.warm.clear();
+        (self.net.again, self.net.post, self.net.sender) = (false, None, None);
+        crate::halt::done(halt);
+        crate::trail::arriving(None);
+        if let Some(p) = &self.page {
+            crate::devtools::stay(&p.url);
+        }
+        self.stop();
+        // (If it was given up for another load, that is what comes next.)
+        if halt.why() == Some(crate::halt::Why::Stop) {
+            self.tell(Note::Stopped { id });
+        }
+    }
+
+    /// See to what the page on show was still waiting for, if that has been stopped.
+    fn stop(&mut self) {
+        if !crate::halt::over() {
+            return;
+        }
+        if let Some(page) = &mut self.page {
+            page.view = self.view;
+            page.stop(&mut self.net, &mut self.fonts);
+            self.stale = true;
+        }
+        crate::loads::afresh();
+        self.requests();
+    }
+
+    /// Tell the window whether the page still waits for something that belongs to it.
+    fn fills(&mut self) {
+        let fills = self.page.as_ref().is_some_and(|p| p.is_live() && !crate::halt::there()) || !self.fonts.coming.out.is_empty();
+        if fills != self.filling {
+            self.filling = fills;
+            self.tell(Note::Filling(fills));
+        }
     }
 
     /// Tell the window what was typed into the page, if it is time to.
@@ -487,7 +567,7 @@ fn run(cmds: Receiver<Cmd>, notes: Sender<Note>, wake: impl Fn() + 'static, own:
         let _ = to.send(Note::Dialog(Box::new(ask)));
         ring();
     });
-    let mut host = Host { notes, wake: move || wake(), net: Net::default(), fonts: Fonts::new(), page: None, view: (0.0, 1024.0, 768.0), visible: true, stale: false, post: None, offer: None, own, trail: Default::default() };
+    let mut host = Host { notes, wake: move || wake(), net: Net::default(), fonts: Fonts::new(), page: None, view: (0.0, 1024.0, 768.0), visible: true, stale: false, post: None, offer: None, own, trail: Default::default(), filling: false };
     // In a window text shows before its fonts have come.
     host.fonts.patient = false;
     // How long until the page's next timer is due.
@@ -515,7 +595,7 @@ fn run(cmds: Receiver<Cmd>, notes: Sender<Note>, wake: impl Fn() + 'static, own:
             for _ in batch[..i].iter().filter(|c| matches!(c, Cmd::Far(crate::apart::Down::Post { .. }))) {
                 host.tell(Note::Up(crate::apart::Up::Heard));
             }
-            let keep: Vec<Cmd> = batch.drain(..i).filter(|c| matches!(c, Cmd::View { .. } | Cmd::Visible(_) | Cmd::Again | Cmd::Resume(_) | Cmd::Dev(_) | Cmd::Far(crate::apart::Down::Framed(..) | crate::apart::Down::Holds(..)))).collect();
+            let keep: Vec<Cmd> = batch.drain(..i).filter(|c| matches!(c, Cmd::View { .. } | Cmd::Visible(_) | Cmd::Again | Cmd::Say(_) | Cmd::Resume(_) | Cmd::Dev(_) | Cmd::Far(crate::apart::Down::Framed(..) | crate::apart::Down::Holds(..)))).collect();
             batch.splice(0..0, keep);
         }
         let mut hover = None;
@@ -529,6 +609,8 @@ fn run(cmds: Receiver<Cmd>, notes: Sender<Note>, wake: impl Fn() + 'static, own:
                     host.act(|p, net, fonts| p.hop(net, fonts, by));
                 }
                 Cmd::Again => host.net.again = true,
+                Cmd::Stop => host.stop(),
+                Cmd::Say(text) => host.tell(Note::Notice(text)),
                 Cmd::Load { id, url, push, start_page, live } => host.load(id, url, push, start_page, live),
                 Cmd::View { scroll, vw, vh, scale } => {
                     if crate::css::device_scale() != scale {
@@ -762,6 +844,7 @@ fn run(cmds: Receiver<Cmd>, notes: Sender<Note>, wake: impl Fn() + 'static, own:
         if host.stale && host.visible {
             host.paint();
         }
+        host.fills();
         // The developer tools hear of what is new, if they are showing.
         let mut told = Vec::new();
         crate::devtools::news(host.page.as_mut(), &mut host.net, &mut host.fonts, changed, &mut told);

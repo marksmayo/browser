@@ -131,7 +131,7 @@ Done:
 
 | # | Task | Size |
 |---|---|:---:|
-| 3.1 | Stopping a load that is under way; touch and drag events | M |
+| 3.1 | Touch and drag events | M |
 | 3.2 | A module's imports fetched together and off the page's thread; response bodies that arrive in pieces; `async` scripts in markup, CSS modules, an audit of top-level `await` | M |
 | 3.3 | Wrapper objects and removed nodes are never freed: collection for both | L |
 | 3.5 | Shared workers; in service workers, answers that stream, `WindowClient.navigate`, `openWindow` and `focus`, the static router; the page's policy held against where a worker's answer came from | M |
