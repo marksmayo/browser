@@ -6,70 +6,29 @@
 // What declarations come to, good and bad, one property a line: what it is at first, then value by value.
 const out = [], it = document.getElementById('it');
 // Not yet as Chrome has them (ROADMAP.md, 3.73), so not asked:
-// display: inline flow-root | block flow
-// position: -webkit-sticky
-// color-scheme: dark | light dark | normal
-// width: 10mm | 40q | max(10px, 5%)
-// border-radius: 5px / 10px | 1px 2px / 3px 4px
-// border-top-left-radius: 5px 10px
-// font-size: smaller
-// text-align-last: center | auto
-// text-decoration-style: wavy | dotted | double
-// text-decoration-color: red
-// text-decoration-thickness: 3px | from-font | auto
-// text-underline-offset: 3px | auto
-// text-wrap-mode: nowrap | wrap
-// white-space: break-spaces
-// hyphens: none | auto | manual
-// tab-size: 4 | 20px
+// hyphens: auto
 // unicode-bidi: embed | isolate | bidi-override | plaintext
 // writing-mode: vertical-rl | vertical-lr | horizontal-tb
-// list-style-type: "x"
-// user-select: none | text | all
 // justify-content: flex-end
 // align-items: flex-start
 // justify-items: legacy
-// aspect-ratio: 16 / 9 | auto 1 / 2
-// object-position: 10px 20px | left top | right 10px bottom 20px | center
-// background-repeat: space round
-// background-position: right 5px bottom 10px
-// background-size: 10px
-// background-attachment: local
-// background-blend-mode: multiply | normal
 // transform: translate3d(1px,2px,3px)
 // perspective: 100px | none
-// filter: contrast(2) saturate(3) | hue-rotate(90deg) | sepia(.5) | blur(-1px)
-// isolation: isolate | auto
-// transition: opacity 1s | all 2s ease-in 1s | none | width 1s linear, height 2s
-// transition-timing-function: ease | linear | ease-in-out | cubic-bezier(.1,.2,.3,.4) | steps(3, end) | steps(2, start) | cubic-bezier(2,0,0,0)
-// transition-duration: -1s
-// animation-direction: reverse | alternate | alternate-reverse
-// animation-fill-mode: both | forwards | backwards
-// column-rule: 1px solid red
 // column-fill: balance | auto
-// break-before: page | avoid
 // orphans: 3
 // widows: 4
-// content-visibility: hidden | auto | visible
-// contain: paint | layout size | strict | none
-// will-change: transform | auto
-// appearance: none | auto
-// resize: both | none
 // scroll-behavior: smooth | auto
 // scroll-snap-type: x mandatory | none
 // scroll-margin-top: 5px
 // scroll-padding-top: 5px
 // overscroll-behavior: contain | auto none
 // touch-action: none | pan-x | auto
-// accent-color: red | auto
-// caret-color: red | auto
-// image-rendering: pixelated | auto
-// inline-size: 50px
-// margin-inline: 1px 2px
-// padding-block: 3px 4px
-// border-inline-start: 1px solid red
-// inset-inline-start: 4px
 // text-rendering: optimizeLegibility | auto
+// cursor: url(a.cur), pointer
+// zoom: 2
+// text-emphasis: dot
+// text-overflow: "x"
+// mask-size: 10px
 const asked = `
 display: block | inline-block | flex | inline-flex | grid | inline-grid | table | inline-table | table-cell | table-row | list-item | flow-root | contents | none | nonsense
 position: relative | absolute | fixed | sticky | static | middle
@@ -189,6 +148,79 @@ quotes: none | auto | "a" "b"
 counter-reset: a | a 3 b | none
 counter-increment: a 2 | none
 --mine: a b | 3px
+display: inline flow-root | block flow
+position: -webkit-sticky
+color-scheme: dark | light dark | normal
+width: 10mm | 40q | max(10px, 5%)
+border-radius: 5px / 10px | 1px 2px / 3px 4px
+border-top-left-radius: 5px 10px
+font-size: smaller
+text-align-last: center | auto
+text-decoration-style: wavy | dotted | double
+text-decoration-color: red
+text-decoration-thickness: 3px | from-font | auto
+text-underline-offset: 3px | auto
+text-wrap-mode: nowrap | wrap
+white-space: break-spaces
+hyphens: none | manual
+tab-size: 4 | 20px
+list-style-type: "x"
+user-select: none | text | all
+aspect-ratio: 16 / 9 | auto 1 / 2
+object-position: 10px 20px | left top | right 10px bottom 20px | center
+background-repeat: space round
+background-position: right 5px bottom 10px
+background-size: 10px
+background-attachment: local
+background-blend-mode: multiply | normal
+filter: contrast(2) saturate(3) | hue-rotate(90deg) | sepia(.5) | blur(-1px)
+isolation: isolate | auto
+transition: opacity 1s | all 2s ease-in 1s | none | width 1s linear, height 2s
+transition-timing-function: ease | linear | ease-in-out | cubic-bezier(.1,.2,.3,.4) | steps(3, end) | steps(2, start) | cubic-bezier(2,0,0,0)
+transition-duration: -1s
+animation-direction: reverse | alternate | alternate-reverse
+animation-fill-mode: both | forwards | backwards
+column-rule: 1px solid red
+break-before: page | avoid
+content-visibility: hidden | auto | visible
+contain: paint | layout size | strict | none
+will-change: transform | auto
+appearance: none | auto
+resize: both | none
+accent-color: red | auto
+caret-color: red | auto
+image-rendering: pixelated | auto
+inline-size: 50px
+margin-inline: 1px 2px
+padding-block: 3px 4px
+border-inline-start: 1px solid red
+inset-inline-start: 4px
+text-decoration: underline | underline red | underline dotted red 3px | none | red | dotted
+text-underline-position: under | from-font | left | under right | auto | under under
+text-decoration-skip-ink: none | all | auto
+-webkit-text-stroke: 1px red
+-webkit-text-fill-color: red
+hyphenate-character: "=" | auto
+contain-intrinsic-size: 10px 20px | auto 5px | none
+color-scheme: only dark
+scrollbar-color: red blue | auto | red
+scrollbar-width: thin | none | auto
+background-repeat: round | space | repeat space | no-repeat repeat
+border-radius: 1px 2px 3px 4px / 5px | -1px
+max-width: min(50%, 100px) | clamp(10px, 50%, 300px)
+text-wrap: nowrap | wrap
+clip: rect(1px, 2px, 3px, 4px) | auto
+container-type: inline-size | normal
+container-name: a b | none
+margin-inline-start: 3px
+inset-block: 1px 2px
+border-block: 2px dotted red
+border-start-start-radius: 4px
+max-inline-size: 50%
+contain: inline-size layout | size size
+will-change: top, left | none
+background-blend-mode: screen, overlay | nope
+text-decoration-line: underline overline
 `;
 const values = (s) => { const parts = []; let deep = 0, quote = '', from = 0; for (let i = 0; i <= s.length; i++) { const c = s[i]; if (i === s.length || (c === '|' && !deep)) { parts.push(s.slice(from, i).trim()); from = i + 1; } else if (c === '(') deep++; else if (c === ')') deep--; } return parts; };
 for (const line of asked.trim().split('\n')) {

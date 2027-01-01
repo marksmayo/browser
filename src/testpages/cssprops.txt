@@ -116,3 +116,76 @@ quotes: auto ; none -> none ; auto -> auto ; "a" "b" -> "a" "b"
 counter-reset: none ; a -> a 0 ; a 3 b -> a 3 b 0 ; none -> none
 counter-increment: none ; a 2 -> a 2 ; none -> none
 --mine:  ; a b -> a b ; 3px -> 3px
+display: block ; inline flow-root -> inline-block ; block flow -> block
+position: static ; -webkit-sticky -> (no) static
+color-scheme: normal ; dark -> dark ; light dark -> light dark ; normal -> normal
+width: 400px ; 10mm -> 37.7812px ; 40q -> 37.7812px ; max(10px, 5%) -> 20px
+border-radius: 0px ; 5px / 10px -> 5px / 10px ; 1px 2px / 3px 4px -> 1px 2px / 3px 4px
+border-top-left-radius: 0px ; 5px 10px -> 5px 10px
+font-size: 20px ; smaller -> 16.6667px
+text-align-last: auto ; center -> center ; auto -> auto
+text-decoration-style: solid ; wavy -> wavy ; dotted -> dotted ; double -> double
+text-decoration-color: rgb(1, 2, 3) ; red -> rgb(255, 0, 0)
+text-decoration-thickness: auto ; 3px -> 3px ; from-font -> from-font ; auto -> auto
+text-underline-offset: auto ; 3px -> 3px ; auto -> auto
+text-wrap-mode: wrap ; nowrap -> nowrap ; wrap -> wrap
+white-space: normal ; break-spaces -> break-spaces
+hyphens: manual ; none -> none ; manual -> manual
+tab-size: 8 ; 4 -> 4 ; 20px -> 20px
+list-style-type: disc ; "x" -> "x"
+user-select: auto ; none -> none ; text -> text ; all -> all
+aspect-ratio: auto ; 16 / 9 -> 16 / 9 ; auto 1 / 2 -> auto 1 / 2
+object-position: 50% 50% ; 10px 20px -> 10px 20px ; left top -> 0% 0% ; right 10px bottom 20px -> calc(100% - 10px) calc(100% - 20px) ; center -> 50% 50%
+background-repeat: repeat ; space round -> space round
+background-position: 0% 0% ; right 5px bottom 10px -> calc(100% - 5px) calc(100% - 10px)
+background-size: auto ; 10px -> 10px auto
+background-attachment: scroll ; local -> local
+background-blend-mode: normal ; multiply -> multiply ; normal -> normal
+filter: none ; contrast(2) saturate(3) -> contrast(2) saturate(3) ; hue-rotate(90deg) -> hue-rotate(90deg) ; sepia(.5) -> sepia(0.5) ; blur(-1px) -> (no) none
+isolation: auto ; isolate -> isolate ; auto -> auto
+transition: all ; opacity 1s -> opacity 1s ; all 2s ease-in 1s -> 2s ease-in 1s ; none -> none ; width 1s linear, height 2s -> width 1s linear, height 2s
+transition-timing-function: ease ; ease -> ease ; linear -> linear ; ease-in-out -> ease-in-out ; cubic-bezier(.1,.2,.3,.4) -> cubic-bezier(0.1, 0.2, 0.3, 0.4) ; steps(3, end) -> steps(3) ; steps(2, start) -> steps(2, start) ; cubic-bezier(2,0,0,0) -> (no) ease
+transition-duration: 0s ; -1s -> (no) 0s
+animation-direction: normal ; reverse -> reverse ; alternate -> alternate ; alternate-reverse -> alternate-reverse
+animation-fill-mode: none ; both -> both ; forwards -> forwards ; backwards -> backwards
+column-rule: 3px rgb(1, 2, 3) ; 1px solid red -> 1px solid rgb(255, 0, 0)
+break-before: auto ; page -> page ; avoid -> avoid
+content-visibility: visible ; hidden -> hidden ; auto -> auto ; visible -> visible
+contain: none ; paint -> paint ; layout size -> size layout ; strict -> strict ; none -> none
+will-change: auto ; transform -> transform ; auto -> auto
+appearance: none ; none -> none ; auto -> auto
+resize: none ; both -> both ; none -> none
+accent-color: auto ; red -> rgb(255, 0, 0) ; auto -> auto
+caret-color: rgb(1, 2, 3) ; red -> rgb(255, 0, 0) ; auto -> rgb(1, 2, 3)
+image-rendering: auto ; pixelated -> pixelated ; auto -> auto
+inline-size: 400px ; 50px -> 50px
+margin-inline: 0px ; 1px 2px -> 1px 2px
+padding-block: 0px ; 3px 4px -> 3px 4px
+border-inline-start: 0px none rgb(1, 2, 3) ; 1px solid red -> 1px solid rgb(255, 0, 0)
+inset-inline-start: auto ; 4px -> 4px
+text-decoration: none ; underline -> underline ; underline red -> underline rgb(255, 0, 0) ; underline dotted red 3px -> underline 3px dotted rgb(255, 0, 0) ; none -> none ; red -> rgb(255, 0, 0) ; dotted -> dotted
+text-underline-position: auto ; under -> under ; from-font -> from-font ; left -> left ; under right -> under right ; auto -> auto ; under under -> (no) auto
+text-decoration-skip-ink: auto ; none -> none ; all -> all ; auto -> auto
+-webkit-text-stroke: 0px rgb(1, 2, 3) ; 1px red -> 1px rgb(255, 0, 0)
+-webkit-text-fill-color: rgb(1, 2, 3) ; red -> rgb(255, 0, 0)
+hyphenate-character: auto ; "=" -> "=" ; auto -> auto
+contain-intrinsic-size: none ; 10px 20px -> 10px 20px ; auto 5px -> auto 5px ; none -> none
+color-scheme: normal ; only dark -> dark only
+scrollbar-color: auto ; red blue -> rgb(255, 0, 0) rgb(0, 0, 255) ; auto -> auto ; red -> (no) auto
+scrollbar-width: auto ; thin -> thin ; none -> none ; auto -> auto
+background-repeat: repeat ; round -> round ; space -> space ; repeat space -> repeat space ; no-repeat repeat -> repeat-y
+border-radius: 0px ; 1px 2px 3px 4px / 5px -> 1px 2px 3px 4px / 5px ; -1px -> (no) 0px
+max-width: none ; min(50%, 100px) -> min(50%, 100px) ; clamp(10px, 50%, 300px) -> clamp(10px, 50%, 300px)
+text-wrap: wrap ; nowrap -> nowrap ; wrap -> wrap
+clip: auto ; rect(1px, 2px, 3px, 4px) -> rect(1px, 2px, 3px, 4px) ; auto -> auto
+container-type: normal ; inline-size -> inline-size ; normal -> normal
+container-name: none ; a b -> a b ; none -> none
+margin-inline-start: 0px ; 3px -> 3px
+inset-block: auto ; 1px 2px -> 1px 2px
+border-block: 0px none rgb(1, 2, 3) ; 2px dotted red -> 2px dotted rgb(255, 0, 0)
+border-start-start-radius: 0px ; 4px -> 4px
+max-inline-size: none ; 50% -> 50%
+contain: none ; inline-size layout -> inline-size layout ; size size -> (no) none
+will-change: auto ; top, left -> top, left ; none -> (no) auto
+background-blend-mode: normal ; screen, overlay -> screen, overlay ; nope -> (no) normal
+text-decoration-line: none ; underline overline -> underline overline

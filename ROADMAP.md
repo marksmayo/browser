@@ -182,8 +182,6 @@ Done:
   rounded, blended and scrolled along, corners longer than high, borders of every style around them, `contain`,
   `content-visibility: hidden`, `isolation` and `will-change`, `resize` with its handle, dark pages with
   `color-scheme`, `accent-color`, `caret-color`, `scrollbar-color`, `min()`, `max()` and `clamp()` with percentages.
-  Only read and told back: `touch-action`, `scroll-snap-*`, `scroll-margin`, `scroll-padding`,
-  `overscroll-behavior` (3.71), `orphans` and `widows` (3.34), `unicode-bidi` (3.42), `hyphens: auto` (3.43).
 
 | # | Task | Size |
 |---|---|:---:|
@@ -194,7 +192,7 @@ Done:
 | 3.29 | Transforms with real depth, and `perspective` | L |
 | 3.30 | Grid: baselines of tables, columns and fieldsets as items, limits in percent for `auto-fill` in a grid as wide as its content, `contain` on a subgrid | S |
 | 3.31 | `clip-path` shapes other than `inset()`; `border-image`; several mask layers | M |
-| 3.73 | Properties, what is left: `zoom`, `text-emphasis`, strings in `text-overflow`, `text-indent: hanging`, pictures as cursors, disabled controls on dark pages, `mask-size` and the like; `content-visibility: auto` leaving out what is far away; declarations told back in Chrome's words by `element.style` (`src/testpages/cssprops.html` holds what is computed against Chrome, and names what differs) | M |
+| 3.73 | Properties that are still unknown, so that `@supports` says no: `unicode-bidi`, `orphans` and `widows`, `column-fill`, `line-break`, `hyphens: auto`, `text-wrap: balance`, `text-justify`, `text-emphasis`, strings in `text-overflow`, `text-indent: hanging`, `box-decoration-break`, `scrollbar-gutter`, `overflow-anchor`, `touch-action`, `scroll-behavior`, `field-sizing`, `image-orientation`, `print-color-adjust`, `forced-color-adjust`, `zoom`, `mask-size` and the like; a row in `src/rare.rs` is all that reading one takes. Besides: pictures as cursors, disabled controls on dark pages, `content-visibility: auto` leaving out what is far away, declarations told back in Chrome's words by `element.style`. `src/testpages/cssprops.html` holds what is computed against Chrome, and names what differs | M |
 | 3.32 | Animations: custom properties, `@starting-style`, `animation-composition`, `getAnimations()` for CSS animations, `getComputedStyle` part way through | M |
 | 3.33 | Scroll-driven animations | M |
 | 3.34 | Columns: a box cut in two has its border and background in both, `column-fill`, `widows` and `orphans`, deeper spanning boxes | M |
