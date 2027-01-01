@@ -355,7 +355,7 @@ impl Page {
                 load_sheet(css, url, net, &mut ext_sheets, 0);
             }
         }
-        let (script_ms, js) = run_scripts(&mut dom, url, net, fonts, vw, vh, live, &injections);
+        let (script_ms, js, scrolled) = run_scripts(&mut dom, url, net, fonts, vw, vh, live, &injections);
         timing.script_ms = script_ms;
         let mut page = Page {
             url: url.clone(),
@@ -385,7 +385,7 @@ impl Page {
             view: (0.0, vw, vh),
             pending_nav: None,
             pending_keep: Vec::new(),
-            pending_scroll: None,
+            pending_scroll: scrolled,
             pending_history: None,
             url_changed: false,
             repaint: true,
@@ -1165,7 +1165,7 @@ pub struct PageScript {
 
 /// Run the document's scripts, then its load handlers and timers. Returns the time spent, in ms.
 /// Pages without scripts never start the JavaScript engine.
-fn run_scripts(dom: &mut Dom, url: &Url, net: &mut Net, fonts: &mut Fonts, vw: f32, vh: f32, live: bool, injections: &[crate::ext::Injection]) -> (f64, Option<crate::js::Js>) {
+fn run_scripts(dom: &mut Dom, url: &Url, net: &mut Net, fonts: &mut Fonts, vw: f32, vh: f32, live: bool, injections: &[crate::ext::Injection]) -> (f64, Option<crate::js::Js>, Option<f32>) {
     // Scripts that run where they stand, and those that wait until the page has been read.
     let (mut scripts, mut later) = (Vec::new(), Vec::new());
     let mut handlers = false;
@@ -1227,7 +1227,7 @@ fn run_scripts(dom: &mut Dom, url: &Url, net: &mut Net, fonts: &mut Fonts, vw: f
     let injected = injections.iter().any(|i| !(i.js_start.is_empty() && i.js_end.is_empty()));
     if scripts.is_empty() && later.is_empty() && !handlers && !injected && crate::js::EVAL.lock().map(|e| e.is_none()).unwrap_or(true) {
         crate::js::not_needed();
-        return (0.0, None);
+        return (0.0, None, None);
     }
     let t = Instant::now();
     let mut js = crate::js::Js::next();
@@ -1265,7 +1265,9 @@ fn run_scripts(dom: &mut Dom, url: &Url, net: &mut Net, fonts: &mut Fonts, vw: f
         }
     });
     let keep = live || !dom.frames.is_empty() || crate::apart::framed();
-    (ms(t), keep.then_some(js))
+    // Where they took the page stays so when they go.
+    let scrolled = js.scroll_to.take();
+    (ms(t), keep.then_some(js), scrolled)
 }
 
 pub(crate) fn load_sheet(src: &str, base: &Url, net: &mut Net, out: &mut Vec<Rc<Stylesheet>>, depth: usize) {
