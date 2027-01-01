@@ -147,7 +147,11 @@ class Relay(http.server.BaseHTTPRequestHandler):
 
 def stop(p):
     if p and p.poll() is None:
-        p.terminate()
+        # On Windows the processes that Chrome started do not end with it.
+        if os.name == "nt":
+            subprocess.run(["taskkill", "/PID", str(p.pid), "/T", "/F"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        else:
+            p.terminate()
         try:
             p.wait(10)
         except subprocess.TimeoutExpired:
