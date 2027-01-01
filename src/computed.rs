@@ -356,6 +356,10 @@ fn side(p: &str) -> Option<usize> {
 
 /// A property whose value is in the style as it is.
 fn plain(st: &Style, prop: &str) -> Option<String> {
+    // What drawings are styled with.
+    if let Some(v) = crate::svgcss::computed(st, prop) {
+        return Some(v);
+    }
     Some(match prop {
         "display" if st.flow_root && st.display == Display::Block => "flow-root".to_string(),
         "display" => st.display.name().to_string(),

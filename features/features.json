@@ -245,7 +245,7 @@
       "edge": "gold",
       "safari": "gold",
       "opera": "gold",
-      "note": "Swish: every filter function, backdrop-filter, mix-blend-mode, one mask image or gradient; no SVG filters"
+      "note": "Swish: every filter function, backdrop-filter, mix-blend-mode, one mask image or gradient; SVG filters, all their primitives, inside drawings but not on HTML elements"
     },
     {
       "category": "CSS",
@@ -443,7 +443,7 @@
       "edge": "gold",
       "safari": "gold",
       "opera": "gold",
-      "note": "Swish: inline and as images, with shapes, gradients, patterns, clipping, masks and text; no filters, markers or text on a path"
+      "note": "Swish: inline and as images, styled by style sheets, with gradients, patterns, clipping, masks, markers, filters, text on a path, foreignObject, animation elements and the script interfaces; no vertical text"
     },
     {
       "category": "Graphics and media",

@@ -141,6 +141,8 @@ pub struct Dom {
     pub ui: Ui,
     /// How far the boxes of elements are scrolled, those that are.
     pub scrolls: HashMap<NodeId, (f32, f32)>,
+    /// The animation elements of drawings that something has begun: when, and when they were ended (see `smil`).
+    pub begun: HashMap<NodeId, (f64, f64)>,
     /// Animations started by scripts (`element.animate`), oldest first.
     pub animations: HashMap<NodeId, Vec<std::rc::Rc<crate::anim::Scripted>>>,
     /// Of each script the parser made: the line its tag is on, and whether its nonce may be believed
@@ -168,7 +170,7 @@ impl Dom {
     pub const ROOT: NodeId = 0;
 
     pub fn new() -> Dom {
-        Dom { nodes: vec![Node { parent: None, children: Vec::new(), data: NodeData::Document }], quirks: false, sheets: HashMap::default(), values: HashMap::default(), custom_errors: HashMap::default(), internals: HashMap::default(), states: HashMap::default(), ui: Ui::default(), scrolls: HashMap::default(), animations: HashMap::default(), scripts: HashMap::default(), shadows: Default::default(), frames: HashMap::default(), addresses: HashMap::default(), xml: HashMap::default(), cdata: Default::default(), found: Default::default(), place: Default::default(), held: Default::default() }
+        Dom { nodes: vec![Node { parent: None, children: Vec::new(), data: NodeData::Document }], quirks: false, sheets: HashMap::default(), values: HashMap::default(), custom_errors: HashMap::default(), internals: HashMap::default(), states: HashMap::default(), ui: Ui::default(), scrolls: HashMap::default(), begun: HashMap::default(), animations: HashMap::default(), scripts: HashMap::default(), shadows: Default::default(), frames: HashMap::default(), addresses: HashMap::default(), xml: HashMap::default(), cdata: Default::default(), found: Default::default(), place: Default::default(), held: Default::default() }
     }
     /// The first element under `root`, in tree order, whose id is `key`; with `named`, or which the
     /// window names by its `name` (HTML, 7.2.2.3: frames, forms, images, embeds and objects).

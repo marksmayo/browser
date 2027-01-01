@@ -179,8 +179,12 @@ def run(args, port, swish_offers, media):
     finally:
         stop(swish)
         stop(chrome)
-        time.sleep(0.5)
-        shutil.rmtree(profile, ignore_errors=True)
+        # Chrome's other processes let go of its files a little later.
+        for _ in range(20):
+            time.sleep(0.5)
+            shutil.rmtree(profile, ignore_errors=True)
+            if not os.path.exists(profile):
+                break
 
 
 def main():
