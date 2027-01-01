@@ -53,7 +53,8 @@ pub fn activation(dom: &Dom, node: NodeId) -> Action {
                 }
             }
             "select" | "textarea" => return Action::None,
-            "a" | "area" if e.attr("href").is_some() => return Action::Link(n),
+            // A link that is being edited goes nowhere.
+            "a" | "area" if e.attr("href").is_some() => return if crate::editing::mode(dom, n).is_none() { Action::Link(n) } else { Action::None },
             "a" if e.attr("xlink:href").is_some() && crate::svg::is_svg(e) => return Action::Link(n),
             "summary" => {
                 if let Some(d) = cur.filter(|&d| dom.tag(d) == "details") {
@@ -85,11 +86,11 @@ fn focusable(dom: &Dom, n: NodeId) -> Option<bool> {
         return (!forms::disabled(dom, n)).then_some(i >= 0);
     }
     let own = match e.tag.as_str() {
-        "a" | "area" => e.attr("href").is_some(),
+        "a" | "area" => e.attr("href").is_some() && crate::editing::mode(dom, n).is_none(),
         "input" => forms::input_type(e) != "hidden" && !forms::disabled(dom, n),
         "button" | "select" | "textarea" => !forms::disabled(dom, n),
         "summary" => true,
-        _ => e.attr("contenteditable").is_some_and(|v| !v.eq_ignore_ascii_case("false")),
+        _ => crate::editing::is_host(dom, n),
     };
     own.then_some(true)
 }
@@ -134,11 +135,13 @@ pub struct Input {
     sliding: Option<(NodeId, String)>,
     /// What was in the field when it got the focus.
     before: String,
-    /// Earlier contents of the field, with the caret.
-    undo: Vec<(String, usize)>,
-    redo: Vec<(String, usize)>,
-    /// Kind of the last edit: letters typed in a row are undone together.
-    last_edit: &'static str,
+    /// Where a press in what is selected puts the caret, if what is there is edited.
+    pub(crate) spot: Option<crate::select::Point>,
+    /// The caret in what is edited in a frame, and what that was worked out from.
+    #[allow(clippy::type_complexity)]
+    pub(crate) held: Option<(((*const layout::LBox, u32, u64), crate::select::Range), crate::stops::Held)>,
+    /// Where the caret was put by going up or down, and how far along the line it is to be.
+    pub(crate) goal: Option<(crate::select::Point, f32)>,
     /// The option last pressed in a list with several rows: a press with Shift takes all from there.
     picked_option: Option<NodeId>,
     /// The handle of a box's bar that the pointer holds.
@@ -245,7 +248,7 @@ fn word(text: &[char], at: usize, back: bool) -> usize {
 
 impl Page {
     /// The text field that has the focus.
-    fn field(&self) -> Option<NodeId> {
+    pub(crate) fn field(&self) -> Option<NodeId> {
         self.dom.ui.focus.filter(|&n| self.dom.element(n).is_some_and(forms::is_text_field))
     }
 
@@ -697,9 +700,7 @@ impl Page {
                 ui.part = 0;
             });
         }
-        self.input.undo.clear();
-        self.input.redo.clear();
-        self.input.last_edit = "";
+        self.dom.editing.past.forget();
         self.input.before = self.field().map(|f| forms::raw(&self.dom, f)).unwrap_or_default();
         if let (true, Some(f)) = (ring, self.field()) {
             // Reached by keyboard, a one-line field is selected whole.
@@ -780,11 +781,12 @@ impl Page {
         if add.is_empty() && from == to {
             return;
         }
-        if self.input.last_edit != how || how != "insertText" || from != to {
-            self.input.undo.push((old.iter().collect(), self.dom.ui.caret));
+        let was = (old.iter().collect(), self.dom.ui.caret);
+        let past = &mut self.dom.editing.past;
+        if past.last != how || how != "insertText" || from != to {
+            past.keep(was);
         }
-        self.input.redo.clear();
-        self.input.last_edit = how;
+        past.go_on(how);
         let caret = from + add.len();
         let new: String = old[..from].iter().chain(&add).chain(&old[to..]).collect();
         self.put(net, fonts, f, new, caret, &format!("{how}:{data}"));
@@ -874,6 +876,17 @@ impl Page {
             if self.part_key(net, fonts, n, name, mods) {
                 return true;
             }
+        }
+        if let Some(top) = self.editing() {
+            if let Some(what) = Edit::of(name).filter(|_| ctrl && mods & ALT == 0) {
+                // With Shift, only the text of what is pasted.
+                return self.edit_command(net, fonts, what, shift) || self.command(net, fonts, what);
+            }
+            let typed = (name.chars().count() == 1 || name == "Enter") && Page::plain(mods);
+            if typed && self.is_live() && !self.send(net, fonts, "keypress", None, (0.0, 0.0), name) {
+                return true;
+            }
+            return self.edit_key(net, fonts, top, name, text, mods);
         }
         // Outside a text field, Ctrl+C copies what is picked out of the page and Ctrl+A picks all of it.
         if let (true, None, Some(what)) = (ctrl, self.field(), Edit::of(name)) {
@@ -1032,7 +1045,7 @@ impl Page {
                 _ => {}
             }
             if let Some(to) = to {
-                self.input.last_edit = "";
+                self.dom.editing.past.last = "";
                 self.set_ui(|ui| {
                     ui.caret = to;
                     if !shift {
@@ -1072,14 +1085,7 @@ impl Page {
                 true
             }
             k @ ("z" | "y") if ctrl => {
-                let undo = k == "z" && !shift;
-                let from = if undo { self.input.undo.pop() } else { self.input.redo.pop() };
-                if let Some((value, at)) = from {
-                    let other = if undo { &mut self.input.redo } else { &mut self.input.undo };
-                    other.push((raw, caret));
-                    self.input.last_edit = "";
-                    self.put(net, fonts, f, value, at, if undo { "historyUndo:" } else { "historyRedo:" });
-                }
+                self.field_undo(net, fonts, f, k == "y" || shift);
                 true
             }
             _ => {
@@ -1093,9 +1099,24 @@ impl Page {
         }
     }
 
+    /// Take back what was done last in a text field, or with `redo` do it again.
+    pub(crate) fn field_undo(&mut self, net: &mut Net, fonts: &mut Fonts, f: NodeId, redo: bool) {
+        let how = if redo { "historyRedo:" } else { "historyUndo:" };
+        if !self.writable(f) || !self.dom.editing.past.has(redo) || !self.send(net, fonts, "beforeinput", Some(f), (0.0, 0.0), how) {
+            return;
+        }
+        let now = (forms::raw(&self.dom, f), self.dom.ui.caret);
+        if let Some((value, at)) = self.dom.editing.past.turn(redo, now) {
+            self.put(net, fonts, f, value, at, how);
+        }
+    }
+
     /// Cut, copy, paste or select all, in the focused text field or else in the text of the page:
     /// what the keys for them and the Edit menu both do. Answers whether there was anything to do it to.
     pub fn command(&mut self, net: &mut Net, fonts: &mut Fonts, what: Edit) -> bool {
+        if self.edit_command(net, fonts, what, false) {
+            return true;
+        }
         let field = self.field();
         match what {
             Edit::SelectAll => {
@@ -1140,7 +1161,7 @@ impl Page {
                 true
             }
             Edit::Paste => {
-                let c = crate::clip::taken().unwrap_or_else(|| crate::clip::Clip { text: Some(self.input.clip.clone()).filter(|t| !t.is_empty()), ..Default::default() });
+                let c = crate::clip::taken().unwrap_or_else(|| self.own_clip());
                 let text = c.text.clone().unwrap_or_default();
                 crate::clip::pasting(Some(c));
                 let go = self.send(net, fonts, "paste", field, (0.0, 0.0), "");
@@ -1154,6 +1175,12 @@ impl Page {
                 true
             }
         }
+    }
+
+    /// What was last copied here, for when the system's clipboard cannot be had.
+    pub(crate) fn own_clip(&self) -> crate::clip::Clip {
+        let all = crate::clip::read();
+        if all.text.as_deref() == Some(self.input.clip.as_str()) { all } else { crate::clip::Clip { text: Some(self.input.clip.clone()).filter(|t| !t.is_empty()), ..Default::default() } }
     }
 
     pub(crate) fn put_clip(&mut self, c: crate::clip::Clip) {
@@ -1178,7 +1205,7 @@ impl Page {
     pub fn editable(&self) -> Editable {
         match self.field() {
             Some(f) => Editable { field: self.writable(f), picked: self.dom.ui.caret != self.dom.ui.anchor },
-            None => Editable { field: false, picked: self.range().is_some() },
+            None => Editable { field: self.editing().is_some(), picked: self.range().is_some() },
         }
     }
 

@@ -1394,6 +1394,7 @@ impl<'a> Painter<'a> {
             }
             self.canvas.restore_clip(old);
         }
+        self.edit_caret(b as *const LBox as *const (), st);
         // Content is cut to the inner edge of a rounded border.
         let inside = (on_canvas.0 + b.b[3], on_canvas.1 + b.b[0], on_canvas.2 - b.b[1], on_canvas.3 - b.b[2]);
         let inner = within(radii, b.b);
@@ -1837,6 +1838,13 @@ impl<'a> Painter<'a> {
         }
     }
 
+    /// The caret in what is edited, if it stands at this piece of the layout.
+    fn edit_caret(&mut self, at: *const (), st: &Style) {
+        let Some(((x, top, bottom), _)) = self.marks.caret.filter(|c| c.1.0 == at && !self.stencil) else { return };
+        let x = self.canvas.snap(x + self.ox);
+        crate::caret::draw(self.canvas, (x, top + self.oy, x + 1.0, bottom + self.oy), st.tint(Prop::CaretColor).unwrap_or(st.color));
+    }
+
     /// A piece of text of which something is selected or was found: that has a colour of its own behind
     /// it, and for selected text the page may say more of how it looks (`::selection`).
     fn marked(&mut self, f: &Frag, text: &str, font: usize, marks: &[crate::select::Mark]) {
@@ -2202,6 +2210,7 @@ impl<'a> Painter<'a> {
                         if st.visibility != Visibility::Visible {
                             continue;
                         }
+                        self.edit_caret(f as *const Frag as *const (), st);
                         let hyphened = text.strip_suffix(crate::layout::SOFT).map(|t| format!("{t}{}", st.hyphen()));
                         let text = hyphened.as_ref().unwrap_or(text);
                         let marks = self.marks;

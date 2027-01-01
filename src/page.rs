@@ -81,7 +81,7 @@ pub struct Page {
     pub(crate) hunt: Option<crate::find::Hunt>,
     /// What is marked in the page, and what that was worked out from.
     #[allow(clippy::type_complexity)]
-    pub(crate) marked: Option<((crate::select::Chosen, Vec<(NodeId, *const LBox, u32)>, u64, u64), Rc<crate::select::Marks>)>,
+    pub(crate) marked: Option<((crate::select::Chosen, Vec<(NodeId, *const LBox, u32)>, u64, u64, Option<NodeId>), Rc<crate::select::Marks>)>,
     /// `styles` is up to date with the document; only the layout has to be redone.
     pub(crate) styled: bool,
     engine: Option<style::Engine>,
@@ -754,7 +754,7 @@ impl Page {
         self.look(net, fonts, |js| js.ask_tools(code))
     }
 
-    fn look(&mut self, net: &mut Net, fonts: &mut Fonts, ask: impl FnOnce(&mut crate::js::Js) -> Result<String, String>) -> Result<String, String> {
+    pub(crate) fn look(&mut self, net: &mut Net, fonts: &mut Fonts, ask: impl FnOnce(&mut crate::js::Js) -> Result<String, String>) -> Result<String, String> {
         let (_, vw, vh) = self.view;
         if self.js.is_none() {
             let (mut js, live) = (crate::js::Js::next(), self.lives);
@@ -957,6 +957,7 @@ impl Page {
                 self.show_frames(net, fonts);
             }
             self.far_rooms();
+            self.hold_caret(net, fonts);
             return;
         }
         let t = Instant::now();
@@ -1061,6 +1062,7 @@ impl Page {
         self.show_frames(net, fonts);
         self.stick(self.view.0);
         self.far_rooms();
+        self.hold_caret(net, fonts);
     }
 
     /// Hold sticky boxes, those in frames too, in view in the window.
@@ -1087,7 +1089,7 @@ impl Page {
         canvas.fill_rect(0.0, top, w, h, Color::WHITE);
         canvas.fill_rect(0.0, top, w, h, self.canvas_bg);
         let now = self.now();
-        let marks = self.marks();
+        let marks = self.marks(fonts);
         self.reel = self.images.values().chain(self.bg_images.values().flatten()).filter_map(|i| i.changes(now)).reduce(f64::min);
         if let Some(root) = &self.root {
             let bg = &self.bg_images;

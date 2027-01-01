@@ -23,6 +23,8 @@ const PRELUDE: [(&str, &str); 9] = [("dom.js", include_str!("dom.js")), ("select
 
 #[path = "xmljs.rs"]
 mod xmljs;
+#[path = "editjs.rs"]
+mod editjs;
 #[path = "audio/page.rs"]
 pub mod audiopage;
 #[path = "audio/worklet.rs"]
@@ -2111,6 +2113,7 @@ fn natives() -> Vec<(&'static str, NativeFn)> {
         host(|h| {
             if h.dom.ui.focus != n {
                 h.dom.ui.focus = n;
+                h.dom.editing.past.forget();
                 h.dom.ui.scroll = (0.0, 0.0);
                 let len = n.map_or(0, |n| crate::forms::raw(&h.dom, n).chars().count());
                 (h.dom.ui.caret, h.dom.ui.anchor, h.dom.ui.part) = (len, len, 0);
@@ -2210,6 +2213,7 @@ fn natives() -> Vec<(&'static str, NativeFn)> {
     }));
     // __pickedHand() -> the document last worked in
     v.push(("__pickedHand", |_, _, _| Ok(Value::from(host(|h| if h.dom.frames.contains_key(&h.dom.chosen.hand) { h.dom.chosen.hand } else { Dom::ROOT }) as f64))));
+    editjs::natives(&mut v);
     // The clipboard. What may be done with it is for `clip` to say, whatever the scripts think.
     fn clip(c: Option<crate::clip::Clip>, ctx: &mut Vm) -> Value {
         let Some(c) = c else { return NULL };

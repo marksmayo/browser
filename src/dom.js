@@ -4,7 +4,7 @@
   const native = new Set(Object.getOwnPropertyNames(g));
   const N = {};
   for (const k of ['type', 'name', 'parent', 'children', 'data', 'setData', 'text', 'getAttr', 'setAttr', 'removeAttr', 'attrNames',
-    'cssGrid', 'intact', 'formValue', 'states', 'docKind', 'beXml', 'parseXml', 'xmlOf', 'xmlPiece', 'writeXml', 'prefix', 'createNs', 'createPi', 'cdata', 'attrNs', 'nameAttr', 'findAttr', 'byTag', 'byTagNs', 'nsOf', 'prefixOf', 'sheetPis', 'sheetPi', 'xpathNames', 'xpath', 'create', 'insert', 'remove', 'clone', 'parse', 'serialize', 'query', 'byId', 'beside', 'end', 'matches', 'log', 'now', 'env', 'resolve', 'fetch', 'computed', 'loadDoc', 'checked', 'setChecked', 'doctype', 'ns', 'parseDoc', 'setSheet', 'navigate', 'keep', 'scrollTo', 'port', 'scrollPart', 'scrolled', 'seen', 'hit', 'extGet', 'extSet', 'value', 'setValue', 'resetValue', 'validity', 'custom', 'setCustom', 'rect', 'rects', 'svg', 'urlParse', 'random', 'digest', 'storeGet', 'storeSet', 'setUrl', 'historyGo', 'media', 'cssSupports', 'cssExpand', 'activation', 'submit', 'focus', 'selection', 'setSelection', 'selected', 'select', 'animate', 'send', 'arrived', 'busy', 'csp', 'cspTake', 'image', 'settleImages', 'module', 'socket', 'listen', 'say', 'cookies', 'setCookie', 'cv', 'cvs', 'cvDraw', 'cvPattern', 'cvRead', 'cvWrite', 'cvEncode', 'cvDecode', 'world', 'runIn', 'dropDoc', 'importMap', 'attachShadow', 'shadow', 'host', 'up', 'top', 'tpl', 'assigned', 'slotOf', 'allUnder', 'adopt', 'shadowed', 'textRects', 'utf8', 'fromUtf8', 'bytes', 'byteString', 'base64', 'unbase64', 'holds', 'pack', 'worker', 'tellWorker', 'endWorker', 'workerPost', 'workerError', 'workerClose', 'portPair', 'portHere', 'portLeaves', 'portSay', 'blobPut', 'blobGet', 'blobDrop', 'jobs', 'rest', 'dbOrigin', 'dbLock', 'dbClose', 'dbVersion', 'dbOthers', 'dbConnect', 'dbDestroy', 'dbList', 'dbSchema', 'dbBegin', 'dbReady', 'dbEnd', 'dbChange', 'dbNext', 'dbBump', 'dbPut', 'dbEntry', 'dbDelete', 'dbCount', 'dbWalk', 'farOpen', 'farClose', 'farGo', 'farPost', 'farNews', 'farUp', 'serviceFile', 'sw', 'hoard', 'fonts', 'fontData', 'pdfOpen', 'picked', 'pick', 'pickedText', 'pickedHtml', 'pickedHand', 'pickMove', 'clipMay', 'clipPut', 'clipOffer', 'clipPasted', 'clipAsk', 'clipMayRead', 'clipRead', 'find', 'rtc', 'rtcLoad', 'audio', 'audioLoad', 'audioWorklet', 'audioWorld', 'mediaLoad', 'pdfAsk', 'entry', 'ticked', 'dateNumber', 'dateText', 'steps', 'fault', 'complain', 'openPicker', 'files', 'setFiles', 'keepFile', 'fileBytes', 'dialog']) {
+    'cssGrid', 'intact', 'formValue', 'states', 'docKind', 'beXml', 'parseXml', 'xmlOf', 'xmlPiece', 'writeXml', 'prefix', 'createNs', 'createPi', 'cdata', 'attrNs', 'nameAttr', 'findAttr', 'byTag', 'byTagNs', 'nsOf', 'prefixOf', 'sheetPis', 'sheetPi', 'xpathNames', 'xpath', 'create', 'insert', 'remove', 'clone', 'parse', 'serialize', 'query', 'byId', 'beside', 'end', 'matches', 'log', 'now', 'env', 'resolve', 'fetch', 'computed', 'loadDoc', 'checked', 'setChecked', 'doctype', 'ns', 'parseDoc', 'setSheet', 'navigate', 'keep', 'scrollTo', 'port', 'scrollPart', 'scrolled', 'seen', 'hit', 'extGet', 'extSet', 'value', 'setValue', 'resetValue', 'validity', 'custom', 'setCustom', 'rect', 'rects', 'svg', 'urlParse', 'random', 'digest', 'storeGet', 'storeSet', 'setUrl', 'historyGo', 'media', 'cssSupports', 'cssExpand', 'activation', 'submit', 'focus', 'selection', 'setSelection', 'selected', 'select', 'animate', 'send', 'arrived', 'busy', 'csp', 'cspTake', 'image', 'settleImages', 'module', 'socket', 'listen', 'say', 'cookies', 'setCookie', 'cv', 'cvs', 'cvDraw', 'cvPattern', 'cvRead', 'cvWrite', 'cvEncode', 'cvDecode', 'world', 'runIn', 'dropDoc', 'importMap', 'attachShadow', 'shadow', 'host', 'up', 'top', 'tpl', 'assigned', 'slotOf', 'allUnder', 'adopt', 'shadowed', 'textRects', 'utf8', 'fromUtf8', 'bytes', 'byteString', 'base64', 'unbase64', 'holds', 'pack', 'worker', 'tellWorker', 'endWorker', 'workerPost', 'workerError', 'workerClose', 'portPair', 'portHere', 'portLeaves', 'portSay', 'blobPut', 'blobGet', 'blobDrop', 'jobs', 'rest', 'dbOrigin', 'dbLock', 'dbClose', 'dbVersion', 'dbOthers', 'dbConnect', 'dbDestroy', 'dbList', 'dbSchema', 'dbBegin', 'dbReady', 'dbEnd', 'dbChange', 'dbNext', 'dbBump', 'dbPut', 'dbEntry', 'dbDelete', 'dbCount', 'dbWalk', 'farOpen', 'farClose', 'farGo', 'farPost', 'farNews', 'farUp', 'serviceFile', 'sw', 'hoard', 'fonts', 'fontData', 'pdfOpen', 'picked', 'edFile', 'edMode', 'edHost', 'edAt', 'edStep', 'edDesign', 'edColour', 'edFieldWas', 'edFieldPast', 'edFieldTurn', 'pick', 'pickedText', 'pickedHtml', 'pickedHand', 'pickMove', 'clipMay', 'clipPut', 'clipOffer', 'clipPasted', 'clipAsk', 'clipMayRead', 'clipRead', 'find', 'rtc', 'rtcLoad', 'audio', 'audioLoad', 'audioWorklet', 'audioWorld', 'mediaLoad', 'pdfAsk', 'entry', 'ticked', 'dateNumber', 'dateText', 'steps', 'fault', 'complain', 'openPicker', 'files', 'setFiles', 'keepFile', 'fileBytes', 'dialog']) {
     N[k] = g['__' + k];
     try { delete g['__' + k]; } catch (e) { /* stays as a harmless global */ }
   }
@@ -3969,7 +3969,7 @@
   // Input from the window. Answers false when the page cancelled the default action.
   let overEl = null;
   const switchedOff = (el) => { for (let n = el; n && n.nodeType === 1; n = n.parentNode) if (/^(button|input|select|textarea)$/.test(n.localName) && n.disabled) return true; return false; };
-  const focusable = (el) => el.isConnected && !el.disabled && (el.tabIndex >= 0 || el.hasAttribute('tabindex') || el.isContentEditable || el.localName === 'iframe') && !(el.localName === 'a' && !el.hasAttribute('href') && !el.hasAttribute('tabindex'));
+  const focusable = (el) => el.isConnected && !el.disabled && (el.tabIndex >= 0 || el.hasAttribute('tabindex') || N.edHost(el[ID]) === el[ID] || el.localName === 'iframe') && !(el.localName === 'a' && !el.hasAttribute('href') && !el.hasAttribute('tabindex'));
   // Move the focus, telling the element that loses it and the one that gets it.
   function moveFocus(el) {
     const old = document._active || null;
@@ -3982,7 +3982,7 @@
       const at = N.parent(field[ID]), doc = field.ownerDocument;
       if (at !== null) { const i = N.children(at).indexOf(field[ID]); N.pick(doc[ID], at, i, at, i); }
       selections.field(field, false);
-    }
+    } else if (el && N.edHost(el[ID]) === el[ID]) selections.enter(el);
     const tell = (at, type, other, bubbles) => dispatch(at, new FocusEvent(type, { bubbles, composed: true, view: g, relatedTarget: other }));
     if (old && old.isConnected) { tell(old, 'blur', el, false); tell(old, 'focusout', el, true); }
     if (el && document._active === el) { tell(el, 'focus', old, false); tell(el, 'focusin', old, true); }
@@ -4085,6 +4085,8 @@
     if (kind === 'pick') { selections.told(id, detail); return true; }
     if (kind === 'selectstart') return dispatch(id === null ? document : wrap(id), trusted(new Event('selectstart', { bubbles: true, cancelable: true, composed: true })));
     if (kind === 'copy' || kind === 'cut' || kind === 'paste') return selections.clip(kind, id);
+    if (kind === 'edit') { const at = detail.indexOf(':'); ver++; selections.edit(wrap(id), detail.slice(0, at), detail.slice(at + 1) || null); return true; }
+    if (kind === 'canundo') return selections.editor().canUndo(wrap(N.pickedHand()), detail === 'redo');
     if (kind === 'reveal') { selections.reveal(wrap(id)); return true; }
     if (kind === 'focus') { moveFocus(id === null ? null : wrap(id)); return true; }
     if (kind === 'beforeinput' || kind === 'input' || kind === 'change') {
@@ -5909,7 +5911,7 @@
   const reflectBool = (name, attr) => Object.defineProperty(HTMLElement.prototype, name, { get() { return this.hasAttribute(attr); }, set(v) { if (v) this.setAttribute(attr, ''); else this.removeAttribute(attr); }, configurable: true });
   const reflectText = (proto, name, attr, fallback) => Object.defineProperty(proto, name, { get() { const v = this.getAttribute(attr); return v === null ? fallback : v; }, set(v) { if (v === null || v === undefined) this.removeAttribute(attr); else this.setAttribute(attr, String(v)); }, configurable: true });
   for (const [name, attr] of [['inert', 'inert'], ['autofocus', 'autofocus']]) if (!(name in HTMLElement.prototype)) reflectBool(name, attr);
-  for (const [name, attr, fallback] of [['nonce', 'nonce', ''], ['contentEditable', 'contenteditable', 'inherit'], ['enterKeyHint', 'enterkeyhint', ''], ['inputMode', 'inputmode', ''], ['slot', 'slot', '']]) {
+  for (const [name, attr, fallback] of [['nonce', 'nonce', ''], ['enterKeyHint', 'enterkeyhint', ''], ['inputMode', 'inputmode', ''], ['slot', 'slot', '']]) {
     if (!(name in HTMLElement.prototype)) reflectText(HTMLElement.prototype, name, attr, fallback);
   }
   for (const [name, attr] of [['role', 'role'], ['ariaLabel', 'aria-label'], ['ariaHidden', 'aria-hidden'], ['ariaExpanded', 'aria-expanded'], ['ariaChecked', 'aria-checked'], ['ariaSelected', 'aria-selected'], ['ariaDisabled', 'aria-disabled'], ['ariaCurrent', 'aria-current'], ['ariaPressed', 'aria-pressed'], ['ariaLive', 'aria-live']]) {
@@ -5917,9 +5919,21 @@
   }
   const enumerated = (name, attr, dflt) => Object.defineProperty(HTMLElement.prototype, name, { get() { const v = this.getAttribute(attr); return v === null ? dflt : v !== 'false'; }, set(v) { this.setAttribute(attr, v ? 'true' : 'false'); }, configurable: true });
   if (!('draggable' in HTMLElement.prototype)) enumerated('draggable', 'draggable', false);
-  if (!('spellcheck' in HTMLElement.prototype)) enumerated('spellcheck', 'spellcheck', true);
+  Object.defineProperty(HTMLElement.prototype, 'spellcheck', {
+    get() { for (let n = this; n && n.nodeType === 1; n = n.parentNode) { const v = n.getAttribute('spellcheck'); if (v !== null && /^(|true|false)$/i.test(v)) return lower(v) !== 'false'; } return true; },
+    set(v) { this.setAttribute('spellcheck', v ? 'true' : 'false'); }, configurable: true,
+  });
+  const EDITABLE = /^(true|false|plaintext-only|inherit)$/;
+  Object.defineProperty(HTMLElement.prototype, 'contentEditable', {
+    get() { const v = this.getAttribute('contenteditable'), k = v === '' ? 'true' : lower(v || ''); return EDITABLE.test(k) ? k : 'inherit'; },
+    set(v) {
+      const k = lower(String(v));
+      if (!EDITABLE.test(k)) throw new DOMException(`Failed to set the 'contentEditable' property on 'HTMLElement': The value provided ('${v}') is not one of 'true', 'false', 'plaintext-only', or 'inherit'.`, 'SyntaxError');
+      if (k === 'inherit') this.removeAttribute('contenteditable'); else this.setAttribute('contenteditable', k);
+    }, configurable: true,
+  });
   if (!('isContentEditable' in HTMLElement.prototype)) {
-    Object.defineProperty(HTMLElement.prototype, 'isContentEditable', { get() { for (let n = this; n && n.nodeType === 1; n = n.parentNode) { const v = n.getAttribute('contenteditable'); if (v !== null) return v !== 'false'; } return false; }, configurable: true });
+    Object.defineProperty(HTMLElement.prototype, 'isContentEditable', { get() { return N.edMode(this[ID]) !== 0; }, configurable: true });
   }
   if (!('checkVisibility' in Element.prototype)) {
     def(Element.prototype, 'checkVisibility', function (o) {
@@ -6123,7 +6137,7 @@
     scrollingElement: { get() { return this.documentElement; } },
     fullscreenElement: { get() { return null; } }, fullscreenEnabled: { get() { return false; } }, pictureInPictureEnabled: { get() { return false; } },
     lastModified: { get() { const d = new Date(this._changed === undefined ? Date.now() : this._changed), p = (n) => (n < 10 ? '0' : '') + n; return p(d.getMonth() + 1) + '/' + p(d.getDate()) + '/' + d.getFullYear() + ' ' + p(d.getHours()) + ':' + p(d.getMinutes()) + ':' + p(d.getSeconds()); } },
-    designMode: { get() { return 'off'; }, set() {} },
+    designMode: { get() { return this._design ? 'on' : 'off'; }, set(v) { const k = lower(String(v)); if (k !== 'on' && k !== 'off') return; def(this, '_design', k === 'on'); N.edDesign(this[ID], k === 'on'); } },
     dir: { get() { const e = this.documentElement; return e ? e.getAttribute('dir') || '' : ''; }, set(v) { const e = this.documentElement; if (e) e.setAttribute('dir', v); } },
     prerendering: { get() { return false; } }, wasDiscarded: { get() { return false; } },
   };
@@ -6789,7 +6803,7 @@
   }
   nameWindow(g, document);
   // For the parts of the platform that have files of their own.
-  g.__inner = shared = { forSelections: Object.assign(selections, { Range, cmpPoints, nodeLen, indexOf, ranges, activeField, toggled, toByteString }), ID, wrap, isNode, attrNode, mixin, Attr, Document, version: () => ver, N, def, cspAsk, askingFor, addTimer, dispatch, handlerProp, EventTarget, Event, MessageEvent, ErrorEvent, MessagePort, Blob, File, fail, transfer, decodeText, Request, Response, Headers, fetched, sockets, platform,
+  g.__inner = shared = { forSelections: Object.assign(selections, { Range, cmpPoints, nodeLen, indexOf, ranges, activeField, toggled, toByteString, moveFocus: (el) => moveFocus(el), active: () => document._active || null, styleOf: (el) => computedStyle(el) }), ID, wrap, isNode, attrNode, mixin, Attr, Document, version: () => ver, N, def, cspAsk, askingFor, addTimer, dispatch, handlerProp, EventTarget, Event, MessageEvent, ErrorEvent, MessagePort, Blob, File, fail, transfer, decodeText, Request, Response, Headers, fetched, sockets, platform,
     idOf(doc) { return doc[ID]; }, shade(el) { watching = true; const root = wrap(N.attachShadow(el[ID], false)); ver++; return root; }, listens(t, type) { const m = listeners.get(t), l = m && m.get(type); return !!l && l.length > 0; },
     expose(k, v) { if (typeof v === 'function' && v.prototype && !Object.hasOwn(v.prototype, Symbol.toStringTag)) Object.defineProperty(v.prototype, Symbol.toStringTag, { value: k, configurable: true }); def(g, k, v); platform.push([k, Object.getOwnPropertyDescriptor(g, k)]); },
     heard(f) { hear = f; }, after(f) { ended = f; }, reported(f) { passOn = f; },

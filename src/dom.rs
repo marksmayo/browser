@@ -179,6 +179,7 @@ pub struct Dom {
     found: RefCell<(u64, Found)>,
     /// What is selected in the page and in its frames.
     pub chosen: crate::select::Chosen,
+    pub editing: crate::editing::State,
     /// The parent and the place in it of the node last arrived at by `beside`: only where to look first.
     place: Cell<(NodeId, usize)>,
 }
@@ -187,7 +188,7 @@ impl Dom {
     pub const ROOT: NodeId = 0;
 
     pub fn new() -> Dom {
-        Dom { nodes: vec![Node { parent: None, children: Vec::new(), data: NodeData::Document }], quirks: false, sheets: HashMap::default(), values: HashMap::default(), custom_errors: HashMap::default(), parts: HashMap::default(), typed: Default::default(), files: HashMap::default(), internals: HashMap::default(), states: HashMap::default(), ui: Ui::default(), scrolls: HashMap::default(), begun: HashMap::default(), animations: HashMap::default(), scripts: HashMap::default(), shadows: Default::default(), frames: HashMap::default(), addresses: HashMap::default(), xml: HashMap::default(), cdata: Default::default(), found: Default::default(), place: Default::default(), held: Default::default(), chosen: Default::default() }
+        Dom { nodes: vec![Node { parent: None, children: Vec::new(), data: NodeData::Document }], quirks: false, sheets: HashMap::default(), values: HashMap::default(), custom_errors: HashMap::default(), parts: HashMap::default(), typed: Default::default(), files: HashMap::default(), internals: HashMap::default(), states: HashMap::default(), ui: Ui::default(), scrolls: HashMap::default(), begun: HashMap::default(), animations: HashMap::default(), scripts: HashMap::default(), shadows: Default::default(), frames: HashMap::default(), addresses: HashMap::default(), xml: HashMap::default(), cdata: Default::default(), found: Default::default(), place: Default::default(), held: Default::default(), chosen: Default::default(), editing: Default::default() }
     }
     /// What was typed into a control no longer counts: a script gave it a value, or its form was reset.
     pub fn untyped(&mut self, n: NodeId) {

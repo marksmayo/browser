@@ -706,7 +706,7 @@ pub fn read_write(e: &Element) -> bool {
     let editable = match e.tag.as_str() {
         "input" => !matches!(input_type(e).as_str(), "hidden" | "checkbox" | "radio" | "file" | "submit" | "image" | "reset" | "button" | "range" | "color"),
         "textarea" => true,
-        _ => return e.attr("contenteditable").is_some_and(|v| !v.eq_ignore_ascii_case("false")),
+        _ => return e.attr("contenteditable").is_some_and(|v| ["", "true", "plaintext-only"].iter().any(|k| v.eq_ignore_ascii_case(k))),
     };
     editable && e.attr("readonly").is_none() && e.attr("disabled").is_none()
 }
