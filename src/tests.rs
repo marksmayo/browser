@@ -562,11 +562,141 @@ fn font_face_rules() {
     );
     assert_eq!(sheet.fonts.len(), 1);
     let f = &sheet.fonts[0];
-    assert_eq!((f.family.as_str(), f.weight, f.italic), ("my font", (100, 900), true));
+    assert_eq!((f.family.as_str(), f.weight, f.slope), ("My Font", (100, 900), (14.0, 14.0)));
     assert_eq!(f.sources, [Source::Local("arial".into()), Source::Url("a.woff2".into())]);
     assert_eq!(&f.ranges[..], [(0, 0xFF), (0x400, 0x4FF), (0x1E00, 0x1E9F)]);
     // The sibling selector after them is still a rule.
     assert_eq!(sheet.rules.len(), 1);
+}
+
+/// The answers of Chrome 159 for a font that shows by the widths of its letters where on its axes it is.
+#[test]
+fn a_variable_font_is_set_as_the_text_and_its_rule_say() {
+    let url = crate::fontkit::meter();
+    let rules = [("m", ""), ("clamped", "font-weight: 300 500; font-stretch: 80% 120%"), ("normal", "font-weight: normal; font-style: normal"), ("lean", "font-style: oblique 0deg 20deg"), ("said", "font-variation-settings: 'wght' 500")];
+    let css: String = rules.iter().map(|(n, d)| format!("@font-face {{ font-family: {n}; src: url({url}); {d} }}")).collect();
+    let cases: [(&str, &str, u32); 31] = [
+        // The weight, and as much of it as the rule lets through.
+        ("w", "font-family: m; font-weight: 400", 100), ("w", "font-family: m; font-weight: 700", 130), ("w", "font-family: m; font-weight: 250", 85), ("w", "font-family: m; font-weight: 850", 145),
+        ("w", "font-family: clamped; font-weight: 700", 110), ("w", "font-family: clamped; font-weight: 250", 90), ("w", "font-family: normal; font-weight: 700", 100),
+        // The width.
+        ("d", "font-family: m; font-stretch: 75%", 75), ("d", "font-family: m; font-stretch: extra-expanded", 150), ("d", "font-family: clamped; font-stretch: 75%", 80), ("d", "font-family: clamped; font-stretch: 150%", 120),
+        // Italic letters are an axis of their own if there is one, and lean if not.
+        ("i", "font-family: m; font-style: italic", 150), ("i", "font-family: m; font-style: oblique", 150), ("i", "font-family: m; font-style: oblique 14deg", 150), ("i", "font-family: m; font-style: oblique 10deg", 100),
+        ("s", "font-family: m; font-style: italic", 100), ("s", "font-family: m; font-style: oblique 10deg", 110), ("s", "font-family: m; font-style: oblique 25deg", 120), ("s", "font-family: m; font-style: oblique -5deg", 100),
+        ("s", "font-family: lean; font-style: oblique 10deg", 110), ("s", "font-family: normal; font-style: oblique 10deg", 100),
+        // The size of the text.
+        ("o", "font-family: m", 186), ("o", "font-family: m; font-optical-sizing: none", 100), ("o", "font-family: m; font-variation-settings: 'opsz' 24", 110),
+        // What is said of an axis counts before the rest, and that of the element before that of the rule.
+        ("w", "font-family: m; font-variation-settings: 'wght' 850", 145), ("w", "font-family: said; font-weight: 700", 110), ("w", "font-family: said; font-variation-settings: 'wght' 600", 120),
+        ("w", "font-family: m; font-variation-settings: 'wght' 9000", 150), ("w", "font-family: m; font-variation-settings: 'none' 5", 100), ("d", "font-family: m; font: condensed 100px m", 75),
+        ("w", "font-family: m; font-variation-settings: 'wght' 850; font: 100px m", 100),
+    ];
+    let html: String = cases.iter().map(|(c, st, _)| format!("<span style=\"position: absolute; font-size: 100px; {st}\">{c}</span>")).collect();
+    let got = run_script(&format!("<!DOCTYPE html><style>{css}</style>{html}<pre id=out></pre>"), "document.getElementById('out').textContent = [...document.querySelectorAll('span')].map((e) => Math.round(e.getBoundingClientRect().width)).join()");
+    for ((_, st, want), got) in cases.iter().zip(got.split(',')) {
+        assert_eq!(got, want.to_string(), "{st}");
+    }
+}
+
+/// The answers of Chrome 159: the width first, then the slant, then the weight.
+#[test]
+fn the_nearest_face_of_a_family_is_chosen() {
+    let face = |fam: &str, wide: u16, more: &str| {
+        let chars: Vec<char> = (' '..='~').collect();
+        let font = crate::fontkit::font(&chars, 0, |_| wide * 10, &[]);
+        format!("@font-face {{ font-family: {fam}; src: url(data:font/ttf;base64,{}); {more} }}", crate::socket::base64(&font))
+    };
+    let css = [face("s", 20, "font-stretch: 50%"), face("s", 30, "font-stretch: 75%"), face("s", 40, ""), face("s", 50, "font-stretch: 125% 150%"), face("c", 20, "font-stretch: 75%"), face("c", 30, "font-weight: 700"),
+        face("c", 40, "font-stretch: 80%; font-weight: 900"), face("o", 20, "font-style: oblique 10deg"), face("o", 30, "font-style: oblique 20deg 30deg"), face("o", 40, "font-style: italic")].concat();
+    let cases = [("s", "font-stretch: 50%", 20), ("s", "font-stretch: 60%", 20), ("s", "font-stretch: 80%", 30), ("s", "font-stretch: 90%", 30), ("s", "", 40), ("s", "font-stretch: 110%", 50), ("s", "font-stretch: 200%", 50),
+        ("c", "font-weight: 700", 30), ("c", "font-style: italic", 30), ("c", "font-stretch: 75%; font-style: italic", 20), ("c", "font-stretch: 80%; font-weight: 900", 40),
+        ("o", "", 20), ("o", "font-style: italic", 40), ("o", "font-style: oblique 5deg", 20), ("o", "font-style: oblique 14deg", 40), ("o", "font-style: oblique 25deg", 30), ("o", "font-style: oblique -10deg", 20),
+        ("o", "font-style: oblique 18deg", 30), ("o", "font-style: oblique 40deg", 30)];
+    let html: String = cases.iter().map(|(f, st, _)| format!("<span style=\"position: absolute; font-size: 100px; font-family: {f}; {st}\">x</span>")).collect();
+    let got = run_script(&format!("<!DOCTYPE html><style>{css}</style>{html}<pre id=out></pre>"), "document.getElementById('out').textContent = [...document.querySelectorAll('span')].map((e) => Math.round(e.getBoundingClientRect().width)).join()");
+    for ((f, st, want), got) in cases.iter().zip(got.split(',')) {
+        assert_eq!(got, want.to_string(), "{f}: {st}");
+    }
+}
+
+/// The answers of Chrome 159: a font that stands in for another is made to take the same room.
+#[test]
+fn a_font_can_be_made_larger_and_its_lines_higher() {
+    let url = crate::fontkit::even();
+    let css: String = [("a", "size-adjust: 200%"), ("b", "ascent-override: 150%; descent-override: 50%; line-gap-override: 20%"), ("c", "size-adjust: 200%; ascent-override: 100%"), ("d", "size-adjust: 0%"), ("e", "")].iter()
+        .map(|(n, d)| format!("@font-face {{ font-family: {n}; src: url({url}); {d} }}")).collect();
+    let cases = [("font-family: a", "100x200"), ("font-family: b", "50x220"), ("font-family: c", "100x240"), ("font-family: d", "0x0"), ("font-family: e", "50x100"),
+        ("font-family: e; font-size-adjust: ch-width 1", "100x200"), ("font-family: e; font-size-adjust: cap-height 0.35", "25x50"), ("font-family: a; font-size-adjust: ch-width 1", "100x200"), ("font-family: e; font-size-adjust: 0", "0x0"),
+        ("font-family: e; font-size-adjust: ch-width from-font", "50x100")];
+    let html: String = cases.iter().map(|(st, _)| format!("<div style=\"position: absolute; font-size: 100px; {st}\">x</div>")).collect();
+    let got = run_script(&format!("<!DOCTYPE html><style>{css}</style>{html}<pre id=out></pre>"), "document.getElementById('out').textContent = [...document.querySelectorAll('div')].map((e) => { const r = e.getBoundingClientRect(); return Math.round(r.width) + 'x' + Math.round(r.height); }).join()");
+    for ((st, want), got) in cases.iter().zip(got.split(',')) {
+        assert_eq!(got, *want, "{st}");
+    }
+}
+
+/// The answers of Chrome 159.
+#[test]
+fn what_is_said_of_a_font_is_told_again() {
+    let html = "<!DOCTYPE html><style>@font-face { font-family: 'My Font'; src: local(Arial); font-weight: 900 100; font-stretch: 50% 75%; size-adjust: 90% }</style><p id=p></p><pre id=out></pre>";
+    let script = r#"const p = document.getElementById('p'), out = [];
+        const say = (css, name) => { p.style.cssText = css; out.push(getComputedStyle(p).getPropertyValue(name)); };
+        say('font-stretch: condensed', 'font-stretch'); say('font-variation-settings: "wght" 5, "wdth" 7, "wght" 6', 'font-variation-settings'); say('font-style: oblique 5deg', 'font-style'); say('font-style: oblique 0deg', 'font-style');
+        say('font-size-adjust: ex-height 0.5', 'font-size-adjust'); say('font-synthesis: style', 'font-synthesis'); say('font-synthesis: none', 'font-synthesis-weight'); say('font-palette: --mine', 'font-palette');
+        say('font-stretch: 80%; font-variation-settings: "wght" 5; font: 20px serif', 'font-variation-settings'); say('font-stretch: 80%; font: 20px serif', 'font-stretch'); say('font-family: "serif", serif, My Font, Arial', 'font-family');
+        say('font-variant-alternates: stylistic(y) historical-forms', 'font-variant-alternates');
+        const f = [...document.fonts][0];
+        out.push(f.family, f.weight, f.stretch, f.sizeAdjust, f.variationSettings);
+        const g = new FontFace('x', 'url(x)', { variationSettings: "'wght' 5", stretch: '80%' });
+        out.push(g.variationSettings, g.stretch);
+        try { g.weight = 'foo'; } catch (e) { out.push(e.name); }
+        out.push(new FontFace('x', 'url(x)', { weight: 'foo' }).status, CSS.supports('font-variation-settings', '"a" 1'), CSS.supports('font-size-adjust', 'from-font'));
+        document.getElementById('out').textContent = out.join('|');"#;
+    assert_eq!(run_script(html, script), "75%|\"wdth\" 7, \"wght\" 6|oblique 5deg|normal|0.5|style|none|--mine|normal|100%|\"serif\", serif, \"My Font\", Arial|stylistic(y) historical-forms|My Font|900 100|50% 75%|90%|normal|\"wght\" 5|80%|SyntaxError|error|false|true");
+}
+
+/// A colour of a font's palette can be another one, and its palettes chosen from.
+#[test]
+fn a_page_chooses_the_colours_of_a_font() {
+    use crate::fontkit::{colr0, cpal, font};
+    use crate::paint::shots::*;
+    let data = font(&['x'], 1, |_| 1000, &[(b"COLR", colr0(1, &[(2, 0)])), (b"CPAL", cpal(&[[255, 0, 0, 255]]))]);
+    let url = format!("data:font/ttf;base64,{}", crate::socket::base64(&data));
+    let html = format!("<style>@font-face {{ font-family: c; src: url({url}) }} @font-palette-values --blue {{ font-family: c; override-colors: 0 #00f }} @font-palette-values --other {{ font-family: d; override-colors: 0 #0f0 }}
+        body {{ margin: 0; font: 100px/100px c }} div {{ height: 100px }}</style><div>x</div><div style='font-palette: --blue'>x</div><div style='font-palette: --other'>x</div>");
+    shot(&html).is(&[(50, 50, (255, 0, 0)), (50, 150, (0, 0, 255)), (50, 250, (255, 0, 0))]);
+}
+
+/// The glyphs of a font can be drawings.
+#[test]
+fn a_glyph_can_be_a_drawing() {
+    use crate::fontkit::{font, w};
+    use crate::paint::shots::*;
+    let doc = b"<svg xmlns='http://www.w3.org/2000/svg'><g id='glyph1'><rect x='100' y='-700' width='800' height='700' fill='#00f'/><rect x='300' y='-500' width='400' height='300' fill='currentColor'/></g></svg>";
+    let svg = w().h(&[0]).l(&[10, 0]).h(&[1, 1, 1]).l(&[14, doc.len() as u32]).b(doc).0;
+    let url = format!("data:font/ttf;base64,{}", crate::socket::base64(&font(&['x'], 0, |_| 1000, &[(b"SVG ", svg)])));
+    let html = format!("<style>@font-face {{ font-family: c; src: url({url}) }} body {{ margin: 0; color: #0f0; font: 100px/100px c }}</style><div>x</div>");
+    shot(&html).is(&[(15, 30, (0, 0, 255)), (50, 55, (0, 255, 0)), (5, 50, WHITE)]);
+}
+
+/// The names that `font-variant-alternates` uses are said for each family.
+#[test]
+fn shapes_can_be_asked_for_by_name() {
+    use crate::fontkit::{font, layout, single};
+    let data = font(&['x'], 1, |g| if g == 2 { 200 } else { 500 }, &[(b"GSUB", layout(&[(b"ss03", 1, single(1, 2))]))]);
+    let url = format!("data:font/ttf;base64,{}", crate::socket::base64(&data));
+    let html = format!("<!DOCTYPE html><style>@font-face {{ font-family: Named; src: url({url}) }} @font-feature-values named {{ @styleset {{ thin: 3 }} }} span {{ font: 100px Named; position: absolute }}</style>
+        <span>x</span><span style='font-variant-alternates: styleset(thin)'>x</span><span style='font-variant-alternates: styleset(other)'>x</span><pre id=out></pre>");
+    assert_eq!(run_script(&html, "document.getElementById('out').textContent = [...document.querySelectorAll('span')].map((e) => Math.round(e.getBoundingClientRect().width)).join()"), "50,20,50");
+}
+
+/// `load()` of a face of a style sheet that no text uses loads it.
+#[test]
+fn a_face_of_a_style_sheet_can_be_loaded_by_itself() {
+    let html = format!("<!DOCTYPE html><style>@font-face {{ font-family: lone; src: url({}) }}</style><pre id=out></pre>", crate::fontkit::even());
+    let script = "const f = [...document.fonts][0], was = f.status; f.load().then((g) => { document.getElementById('out').textContent = [was, f === g, f.status].join(); });";
+    assert_eq!(run_script(&html, script), "unloaded,true,loaded");
 }
 
 #[test]
@@ -1498,7 +1628,7 @@ fn computed_styles_tell_all() {
         ("c", "grid-column", "1 / span 2"),
         ("c", "grid-area", "auto / 1 / auto / span 2"),
         ("c", "flex", "1 0 auto"),
-        ("c", "font", "italic 700 16px / 32px arial, \"segoe ui\""),
+        ("c", "font", "italic 700 16px / 32px Arial, \"Segoe UI\""),
         ("d", "background-image", "linear-gradient(to right, rgb(255, 0, 0) 10%, rgb(0, 0, 255)), url(\"http://site.example/dir/x.png\")"),
         ("d", "background-size", "auto, cover"),
         ("d", "filter", "blur(2px) opacity(0.5)"),

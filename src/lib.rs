@@ -60,6 +60,7 @@ pub mod vector;
 pub mod visit;
 pub mod webfont;
 pub mod idb;
+mod installed;
 pub mod workers;
 #[cfg(test)]
 mod tests;

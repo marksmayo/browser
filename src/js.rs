@@ -363,12 +363,14 @@ impl Host {
 
     /// What scripts ask of the page's web fonts. 0: list them, once the page has been laid out;
     /// 1: read the descriptors in `text`; 2: load the face they describe, 3: add it to the page's,
-    /// 4: take it away; 5: which faces text (`more`) in the font `text` is set in; 6: load one of the list.
+    /// 4: take it away; 5: which faces text (`more`) in the font `text` is set in; 6: load one of the list;
+    /// 7: what the descriptor `text` is told as with the value `more`;
+    /// 8: describe one that is already the page's by `more` from now on.
     fn web_fonts(&mut self, what: u32, text: &str, more: &str) -> Option<String> {
         use crate::webfont::{FontRule, Source, Stage};
         let stage = |s: Stage| s as u8;
         let at = self.base.clone();
-        let rule = || -> Option<FontRule> {
+        let rule_of = |text: &str| -> Option<FontRule> {
             let mut r = crate::webfont::parse_rule(&crate::css::tokenize(text))?;
             for src in &mut r.sources {
                 if let Source::Url(u) = src {
@@ -379,14 +381,15 @@ impl Host {
             }
             Some(r)
         };
+        let rule = || rule_of(text);
         match what {
             0 => {
                 let html = self.dom.find_tag("html")?;
                 self.rect_of(html);
-                let list: Vec<String> = self.fonts().stages().iter().map(|(r, s)| format!("{}\t{}\t{}\t{}\t{}\t{}", r.family, r.weights(), if r.italic { "italic" } else { "normal" }, r.display.name(), r.range(), stage(*s))).collect();
+                let list: Vec<String> = self.fonts().stages().iter().map(|(r, s)| format!("{}{}", r.told(), stage(*s))).collect();
                 Some(list.join("\n"))
             }
-            1 => rule().map(|r| format!("{}\t{}\t{}\t{}\t{}\t0", r.family, r.weights(), if r.italic { "italic" } else { "normal" }, r.display.name(), r.range())),
+            1 => rule().map(|r| format!("{}0", r.told())),
             2 => {
                 let r = rule()?;
                 // SAFETY: the pointers are set by `Js::enter`, which holds the unique borrow for the whole call.
@@ -414,21 +417,33 @@ impl Host {
                 }
                 Some(String::new())
             }
+            8 => {
+                let (was, now) = (rule()?, rule_of(more)?);
+                let fonts = self.fonts();
+                let i = fonts.added.iter().position(|f| *f == was)?;
+                fonts.added[i] = now;
+                self.layouts.clear();
+                (self.dirty, self.outer) = (true, true);
+                Some(String::new())
+            }
+            7 => crate::webfont::descriptor(text, more),
             _ => {
                 let mut found = Vec::new();
                 if !crate::css::parse_declaration("font", &crate::css::tokenize(text), &mut found) {
                     return None;
                 }
-                let (mut families, mut weight, mut italic) = (Vec::new(), 400, false);
+                let (mut families, mut weight, mut italic, mut look) = (Vec::new(), 400, false, Rc::default());
                 for (_, v) in found {
                     match v {
                         crate::css::Val::Families(f) => families = f.to_vec(),
                         crate::css::Val::FontWeight(crate::css::FontWeight::Abs(w)) => weight = w,
-                        crate::css::Val::Bool(b) => italic = b,
+                        crate::css::Val::Look(part) => crate::look::Look::set(&mut look, &mut italic, &part),
+                        // One of the words that every property takes is no font.
+                        crate::css::Val::Inherit | crate::css::Val::Initial | crate::css::Val::Revert => return None,
                         _ => {}
                     }
                 }
-                let list = self.fonts().web_for(&families, weight, italic, more);
+                let list = self.fonts().web_for(&families, weight, italic, &look, more);
                 Some(list.iter().map(|i| i.to_string()).collect::<Vec<_>>().join(" "))
             }
         }
@@ -3149,7 +3164,13 @@ impl Js {
         }
         // What the platform's scripts leave for this file to call is not for pages: with it they could
         // pass off as the user's what they do themselves.
-        let take = "(() => { const own = { __proto__: null }; for (const k of Object.getOwnPropertyNames(globalThis)) if (k.startsWith('__')) { own[k] = globalThis[k]; delete globalThis[k]; } return own; })()";
+        // The browser's own pages keep the one they ask about places with.
+        if !host(|h| h.base.scheme() == "about") || crate::apart::framed() {
+            if let Err(e) = self.ctx.eval("delete globalThis.__swish", "the platform") {
+                self.uncaught("the platform", e);
+            }
+        }
+        let take = "(() => { const own = { __proto__: null }; for (const k of Object.getOwnPropertyNames(globalThis)) if (k.startsWith('__') && k !== '__swish') { own[k] = globalThis[k]; delete globalThis[k]; } return own; })()";
         match self.ctx.eval(take, "the platform") {
             Ok(own) => self.internals = Some(self.ctx.keep(own)),
             Err(e) => self.uncaught("the platform", e),

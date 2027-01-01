@@ -1,8 +1,9 @@
 //! Glyphs in colours of their own: layers of plain colours or gradients (COLR, versions 0 and 1, with
-//! the palettes of CPAL), and pictures of them (CBDT and `sbix`).
+//! the palettes of CPAL), pictures of them (CBDT and `sbix`), and drawings (SVG).
 
 use crate::css::Color;
 use crate::layout::Image;
+use crate::look::{Base, Palette, PaletteRule};
 use crate::vector::{cover, Along, Mask, Mat, Op, PathBuilder, Pt, Ramp, Raster, Source, Spread, Tile};
 use std::rc::Rc;
 use ttf_parser::colr::{ClipBox, CompositeMode, GradientExtend, Paint, Painter};
@@ -27,13 +28,61 @@ const ROOM: usize = 32 << 20;
 /// Does a font have glyphs in colour at all?
 pub fn any(face: &Face) -> bool {
     let t = face.tables();
-    t.colr.is_some() || t.cbdt.is_some() || t.sbix.is_some()
+    t.colr.is_some() || t.cbdt.is_some() || t.sbix.is_some() || t.svg.is_some()
+}
+
+/// Which palette `font-palette` means in a font, and the colours of it that are to be other ones.
+pub fn palette(face: &Face, want: &Palette, rule: Option<&PaletteRule>) -> (u16, Rc<[(u16, u32)]>) {
+    let none = || Rc::from([]);
+    let Some(count) = face.color_palettes().map(|n| n.get()) else { return (0, none()) };
+    // Version 1 says which are for a light and for a dark ground.
+    let made_for = |bit: u32| {
+        let t = face.raw_face().table(CPAL)?;
+        let u32_at = |at: usize| Some(u32::from_be_bytes(t.get(at..at.checked_add(4)?)?.try_into().ok()?));
+        let kinds = (t.get(1) == Some(&1)).then(|| u32_at(12 + 2 * count as usize))?.filter(|at| *at != 0)? as usize;
+        (0..count).find(|&i| u32_at(kinds + 4 * i as usize).is_some_and(|k| k & bit != 0))
+    };
+    let (light, dark) = (|| made_for(1).unwrap_or(0), || made_for(2).unwrap_or(0));
+    match (want, rule) {
+        (Palette::Light, _) => (light(), none()),
+        (Palette::Dark, _) => (dark(), none()),
+        (Palette::Named(_), Some(r)) => {
+            let nth = match r.base {
+                Base::Nth(n) if n < count => n,
+                Base::Nth(_) => 0,
+                Base::Light => light(),
+                Base::Dark => dark(),
+            };
+            (nth, r.colours.clone())
+        }
+        _ => (0, none()),
+    }
+}
+const CPAL: ttf_parser::Tag = ttf_parser::Tag::from_bytes(b"CPAL");
+
+/// A font with other colours (0xAARRGGBB) in a palette.
+pub fn repaint(data: &[u8], index: u32, palette: u16, colours: &[(u16, u32)]) -> Option<Vec<u8>> {
+    let face = Face::parse(data, index).ok()?;
+    let t = face.raw_face().table(CPAL)?;
+    let u16_at = |at: usize| Some(u16::from_be_bytes(t.get(at..at + 2)?.try_into().ok()?) as usize);
+    let records = u32::from_be_bytes(t.get(8..12)?.try_into().ok()?) as usize;
+    let first = u16_at(12 + 2 * palette as usize)?;
+    let start = t.as_ptr() as usize - data.as_ptr() as usize;
+    let mut out = data.to_vec();
+    for &(i, c) in colours.iter().filter(|c| u16_at(2).is_some_and(|n| (c.0 as usize) < n)) {
+        let at = records + 4 * (first + i as usize);
+        if at + 4 <= t.len() {
+            // Blue comes first.
+            out[start + at..start + at + 4].copy_from_slice(&c.to_le_bytes());
+        }
+    }
+    Some(out)
 }
 
 /// Is this glyph one of them?
 pub fn has(face: &Face, gid: u16) -> bool {
     let (g, t) = (GlyphId(gid), face.tables());
-    t.colr.is_some_and(|c| c.contains(g)) || ((t.cbdt.is_some() || t.sbix.is_some()) && face.glyph_raster_image(g, 64).is_some())
+    t.colr.is_some_and(|c| c.contains(g)) || ((t.cbdt.is_some() || t.sbix.is_some()) && face.glyph_raster_image(g, 64).is_some()) || face.glyph_svg_image(g).is_some()
 }
 
 /// Draw a glyph at `px` pixels to the em, with `ink` where it wants the colour of the text.
@@ -58,6 +107,27 @@ pub fn draw(face: &Face, gid: u16, px: f32, ink: Color, palette: u16, lean: f32)
     }
     if face.tables().colr.is_some_and(|c| c.contains(g)) {
         return layers(face, g, px, ink, palette, lean);
+    }
+    if let Some(d) = face.glyph_svg_image(g) {
+        // It may be anywhere around its origin, so there is room on all sides, which is then cut off.
+        let (left, up, size) = (px.ceil(), (px * 2.0).ceil(), (px * 3.0).ceil());
+        let k = px / face.units_per_em() as f32;
+        let all = crate::svg::glyph(d.data, gid, Mat { a: k, b: 0.0, c: -lean * k, d: k, e: left, f: up }, size as usize, ink)?;
+        let (mut x0, mut y0, mut x1, mut y1) = (all.w, all.h, 0, 0);
+        for (i, _) in all.px.chunks_exact(4).enumerate().filter(|(_, c)| c[3] != 0) {
+            let (x, y) = (i % all.w, i / all.w);
+            (x0, y0, x1, y1) = (x0.min(x), y0.min(y), x1.max(x + 1), y1.max(y + 1));
+        }
+        if x1 <= x0 {
+            return None;
+        }
+        let mut out = Raster::new(x1 - x0, y1 - y0);
+        for y in y0..y1 {
+            let (from, to) = ((y * all.w + x0) * 4, (y - y0) * (x1 - x0) * 4);
+            let n = (x1 - x0) * 4;
+            out.px[to..to + n].copy_from_slice(&all.px[from..from + n]);
+        }
+        return Some(Picture { left: x0 as i32 - left as i32, top: y0 as i32 - up as i32, px: out, tinted: true });
     }
     let img = face.glyph_raster_image(g, px.ceil() as u16)?;
     if img.format != RasterImageFormat::PNG || img.pixels_per_em == 0 {

@@ -712,7 +712,7 @@ mod tests {
         assert_eq!(p.ask("typeof __swish=='function'?__swish('{\"ask\":\"tree\"}'):'{}'"), "{}");
         // Nor by taking the address of one of the browser's own: only a page of no site could try.
         let mut p = Shown::of("data:text/html,x", "<!DOCTYPE html><p>x<script>try{history.pushState(0,'','about:bookmarks')}catch(e){}</script>");
-        assert_eq!(p.ask("__swish('{\"ask\":\"tree\"}')"), "{}");
+        assert_eq!(p.ask("typeof __swish"), "undefined");
     }
 
     #[test]
