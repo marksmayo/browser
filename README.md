@@ -39,9 +39,9 @@
 [![ES6: 98.1%](https://img.shields.io/badge/ES6-98.1%25-yellowgreen)](#brio-among-the-javascript-engines)
 [![ES2016+: 100%](https://img.shields.io/badge/ES2016%2B-100%25-brightgreen)](#brio-among-the-javascript-engines)
 
-[![lines of code: 153,982](https://img.shields.io/badge/lines%20of%20code-153%2C982-informational)](https://github.com/marksmayo/browser)
-[![Rust: 138,451](https://img.shields.io/badge/Rust-138%2C451-dea584?logo=rust&logoColor=white)](https://github.com/marksmayo/browser/search?l=Rust)
-[![JavaScript: 12,266](https://img.shields.io/badge/JavaScript-12%2C266-f1e05a?logo=javascript&logoColor=white)](https://github.com/marksmayo/browser/search?l=JavaScript)
+[![lines of code: 157,463](https://img.shields.io/badge/lines%20of%20code-157%2C463-informational)](https://github.com/marksmayo/browser)
+[![Rust: 141,465](https://img.shields.io/badge/Rust-141%2C465-dea584?logo=rust&logoColor=white)](https://github.com/marksmayo/browser/search?l=Rust)
+[![JavaScript: 12,733](https://img.shields.io/badge/JavaScript-12%2C733-f1e05a?logo=javascript&logoColor=white)](https://github.com/marksmayo/browser/search?l=JavaScript)
 [![Python: 2,900](https://img.shields.io/badge/Python-2%2C900-3572a5?logo=python&logoColor=white)](https://github.com/marksmayo/browser/search?l=Python)
 [![YAML: 362](https://img.shields.io/badge/YAML-362-cb171e?logo=yaml&logoColor=white)](https://github.com/marksmayo/browser/search?l=YAML)
 [![CSS: 3](https://img.shields.io/badge/CSS-3-663399?logo=css&logoColor=white)](https://github.com/marksmayo/browser/search?l=CSS)
@@ -60,16 +60,16 @@ repository. It runs on Windows, macOS and Linux as a single small executable.
 
 ## Podium
 
-<p align="center"><img alt="1. Safari, 42 gold of 51; 2. Opera, 46 gold of 75; 3. Chrome, 46 gold of 92; 4. Edge, 43 gold of 89; 5. Firefox, 41 gold of 92; 6. Swish, 35 gold of 92" src="docs/podium.svg" width="860"></p>
+<p align="center"><img alt="1. Safari, 41 gold of 50; 2. Opera, 45 gold of 74; 3. Chrome, 45 gold of 91; 4. Edge, 42 gold of 88; 5. Firefox, 40 gold of 91; 6. Swish, 35 gold of 91" src="docs/podium.svg" width="860"></p>
 
 | Place | Browser | Score | 🥇 Gold | 🥈 Silver | 🥉 Bronze | No medal | Events |
 |---:|---|---:|---:|---:|---:|---:|---:|
-| 1 | <img src="docs/logos/safari.png" width="20" alt=""> Safari | **82%** | 42 | 2 | 0 | 7 | 51 |
-| 2 | <img src="docs/logos/opera.png" width="20" alt=""> Opera | **61%** | 46 | 8 | 5 | 16 | 75 |
-| 3 | <img src="docs/logos/chrome.png" width="20" alt=""> Chrome | **50%** | 46 | 33 | 8 | 5 | 92 |
-| 4 | <img src="docs/logos/edge.png" width="20" alt=""> Edge | **48%** | 43 | 7 | 8 | 31 | 89 |
-| 5 | <img src="docs/logos/firefox.png" width="20" alt=""> Firefox | **45%** | 41 | 12 | 23 | 16 | 92 |
-| 6 | <img src="docs/logos/ours.png" width="20" alt=""> Swish | **38%** | 35 | 26 | 3 | 28 | 92 |
+| 1 | <img src="docs/logos/safari.png" width="20" alt=""> Safari | **82%** | 41 | 2 | 0 | 7 | 50 |
+| 2 | <img src="docs/logos/opera.png" width="20" alt=""> Opera | **61%** | 45 | 8 | 5 | 16 | 74 |
+| 3 | <img src="docs/logos/chrome.png" width="20" alt=""> Chrome | **49%** | 45 | 33 | 8 | 5 | 91 |
+| 4 | <img src="docs/logos/edge.png" width="20" alt=""> Edge | **48%** | 42 | 7 | 8 | 31 | 88 |
+| 5 | <img src="docs/logos/firefox.png" width="20" alt=""> Firefox | **44%** | 40 | 12 | 23 | 16 | 91 |
+| 6 | <img src="docs/logos/ours.png" width="20" alt=""> Swish | **38%** | 35 | 25 | 3 | 28 | 91 |
 
 The score is the share of golds in the events a browser could win, and places them; then silvers count, then bronzes. An event is open to a browser if it was ranked there, or was run and came to nothing. It is not if the browser could not be run or measured for it: Safari only exists on a Mac, and is not measured for speed and memory beside the rest, nor is Opera for speed. Where the medals come from (🥇 / 🥈 / 🥉):
 
@@ -80,8 +80,8 @@ The score is the share of golds in the events a browser could win, and places th
 | Footprint | 0 / 0 / 0 | 0 / 0 / 2 | 0 / 2 / 0 | 0 / 0 / 1 | 0 / 2 / 1 | 4 / 0 / 0 |
 | Popular sites | 2 / 0 / 0 | 0 / 0 / 0 | 0 / 1 / 0 | 0 / 0 / 0 | 1 / 2 / 0 | 0 / 0 / 3 |
 | Conformance | 4 / 1 / 0 | 10 / 6 / 2 | 9 / 5 / 3 | 6 / 6 / 6 | 6 / 1 / 0 | 2 / 1 / 0 |
-| Features | 36 / 1 / 0 | 36 / 1 / 0 | 37 / 1 / 0 | 37 / 1 / 0 | 34 / 3 / 0 | 0 / 25 / 0 |
-| **All events** | **42 / 2 / 0** | **46 / 8 / 5** | **46 / 33 / 8** | **43 / 7 / 8** | **41 / 12 / 23** | **35 / 26 / 3** |
+| Features | 35 / 1 / 0 | 35 / 1 / 0 | 36 / 1 / 0 | 36 / 1 / 0 | 33 / 3 / 0 | 0 / 24 / 0 |
+| **All events** | **41 / 2 / 0** | **45 / 8 / 5** | **45 / 33 / 8** | **42 / 7 / 8** | **40 / 12 / 23** | **35 / 25 / 3** |
 
 ### Measured events
 
@@ -204,7 +204,7 @@ adobe.com (HTTP 403), epicgames.com (HTTP 403), reddit.com (HTTP 403), msn.com (
 
 🥇 has the feature, 🥈 has it partly, blank means not at all. There is no bronze in a feature event.
 
-The 36 features that Swish and at least one other browser have in full are not events: they earn no medals and are left out of the table.
+The 37 features that Swish and at least one other browser have in full are not events: they earn no medals and are left out of the table.
 
 | Event | <img src="docs/logos/ours.png" width="20" alt=""> Swish | <img src="docs/logos/chrome.png" width="20" alt=""> Chrome | <img src="docs/logos/firefox.png" width="20" alt=""> Firefox | <img src="docs/logos/edge.png" width="20" alt=""> Edge | <img src="docs/logos/safari.png" width="20" alt=""> Safari | <img src="docs/logos/opera.png" width="20" alt=""> Opera | Notes |
 |---|:---:|:---:|:---:|:---:|:---:|:---:|---|
@@ -231,7 +231,6 @@ The 36 features that Swish and at least one other browser have in full are not e
 | **Browser** | | | | | | | |
 | Extensions (WebExtensions) | 🥈 | 🥇 | 🥇 | 🥇 | 🥇 | 🥇 | Swish: content scripts, injected styles, storage and i18n; no background scripts, toolbar buttons or request blocking yet |
 | Installs both Chrome (.crx) and Firefox (.xpi) extension packages | 🥈 | 🥈 | 🥈 | 🥈 | 🥈 | 🥈 | Chrome, Edge and Opera take Chrome packages, Firefox takes its own and Safari its own converted form; Swish unpacks both but runs only the parts listed above |
-| Find in page, text selection, copy | 🥈 | 🥇 | 🥇 | 🥇 | 🥇 | 🥇 | Swish: find in page, and text selected with the mouse and copied; scripts are not told of the selection, and neither reaches into frames |
 | Downloads and printing | 🥈 | 🥇 | 🥇 | 🥇 | 🥇 | 🥇 | Swish: files that are attachments or cannot be shown are kept in the Downloads folder under a name no file there has, as are links marked download; listed at about:downloads (Ctrl+J). Up to 64 MB, without progress or pausing. PDF files are printed, with a panel for pages, copies, size, colour, sides and paper, or saved as PDF; web pages are not |
 | Developer tools | 🥈 | 🥇 | 🥇 | 🥇 | 🥇 | 🥇 | Swish: a docked panel (F12) with a console that evaluates in the page, completes and opens objects; the DOM tree and the matched rules, both changed in place; forced :hover, :active and :focus; grid and flex overlays; requests with headers, what was sent and came back, a waterfall and copy as cURL; sources with colours and search; cookies and storage that can be edited; the page in a window of another size; and lanes of what its thread was busy with. No debugger with breakpoints, no profile by function, and nothing of WebSockets |
 | Accessibility tree and screen-reader support |  | 🥇 | 🥇 | 🥇 | 🥇 | 🥇 |  |
