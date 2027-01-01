@@ -1496,7 +1496,7 @@ mod tests {
         assert_eq!(h.eval("x.type = 'date'; x.value = '2024-02-30'; x.type = 'checkbox'; x.removeAttribute('value'); [x.value, x.type]"), "on,checkbox");
         // One of a group is ticked, in a page, a form of no page and a loose tree.
         assert_eq!(h.eval("[a.checked, b.checked]"), "false,true");
-        assert_eq!(h.eval("const d = document.createElement('div'); d.innerHTML = '<input type=radio name=r required><input type=radio name=r>'; const [p, q] = d.children; const before = p.validity.valueMissing; q.checked = true; [before, p.validity.valueMissing, b.checked]"), "true,false,true");
+        assert_eq!(h.eval("const d = document.createElement('div'); d.innerHTML = '<input type=radio name=r required><input type=radio name=r>'; [window.p, window.q] = d.children; const before = p.validity.valueMissing; q.checked = true; [before, p.validity.valueMissing, b.checked]"), "true,false,true");
         assert_eq!(h.eval("q.required = true; f.append(q); [a.checked, b.checked, q.checked, p.validity.valueMissing]"), "false,false,true,true");
         // A click that comes to nothing leaves all as it was, and what it does is told as from the browser.
         assert_eq!(h.eval("const told = []; f.oninput = f.onchange = (e) => told.push(e.type, e.isTrusted); a.onclick = (e) => e.preventDefault(); a.click(); const held = [a.checked, q.checked]; b.click(); [held, b.checked, told]"), "false,true,true,input,true,change,true");
