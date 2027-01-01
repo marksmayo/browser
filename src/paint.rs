@@ -685,6 +685,8 @@ pub struct Painter<'a> {
     pub canvas_from: Option<*const LBox>,
     /// Painting letters as a mask for `background-clip: text`.
     pub stencil: bool,
+    /// What is selected, and what was found.
+    pub marks: &'a crate::select::Marks,
 }
 
 /// Coverage of the pixel centred at (x, y) by a rounded rectangle.
@@ -1082,6 +1084,10 @@ impl<'a> Painter<'a> {
                 if let Some(saved) = &saved {
                     self.canvas.round_corners(saved, inside, inner);
                 }
+                if self.marks.things.contains(&(b as *const LBox)) {
+                    let back = st.selection.as_ref().and_then(|s| s.background).unwrap_or(Color { r: 0, g: 110, b: 230, a: 80 });
+                    self.canvas.fill_rect(content.0, content.1, content.2, content.3, Color { a: back.a.min(128), ..back });
+                }
             }
             Kind::Replaced(Replaced::Empty) => {
                 let Some(f) = b.node.and_then(|n| self.frames.get(&n)) else {
@@ -1341,6 +1347,77 @@ impl<'a> Painter<'a> {
                 let y = self.canvas.snap(y);
                 self.canvas.fill_rect(x0, y, x1, y + t, deco);
             }
+        }
+    }
+
+    /// A piece of text of which something is selected or was found: that has a colour of its own behind
+    /// it, and for selected text the page may say more of how it looks (`::selection`).
+    fn marked(&mut self, f: &Frag, text: &str, font: usize, marks: &[crate::select::Mark]) {
+        use crate::select::How;
+        let st = &f.style;
+        // Left to right, the stretches whose letters look otherwise, each with its style.
+        let mut parts: Vec<(f32, f32, Option<std::rc::Rc<Style>>)> = vec![(f32::MIN, f32::MAX, None)];
+        for m in marks {
+            let (x0, x1) = crate::select::extent(f, m, self.fonts);
+            let said = st.selection.as_deref().filter(|_| m.how == How::Selected);
+            let back = match (m.how, said) {
+                (How::Found, _) => Color::rgb(255, 255, 0),
+                (How::InHand, _) => Color::rgb(255, 150, 50),
+                (_, Some(s)) if s.background.is_some() || s.color.is_some() => s.background.unwrap_or(Color { r: 0, g: 0, b: 0, a: 0 }),
+                _ => Color { r: 0, g: 110, b: 230, a: 80 },
+            };
+            self.canvas.fill_rect(x0 + self.ox, f.y + self.oy, x1 + self.ox, f.y + f.h + self.oy, back);
+            let mut own = (**st).clone();
+            if m.how != How::Selected {
+                (own.color, own.text_shadow) = (Color::BLACK, Default::default());
+            } else if let Some(s) = said {
+                own.color = s.color.unwrap_or(own.color);
+                // Shadows that the page asks for nowhere but on the selection, or that go with other colours.
+                own.text_shadow = s.shadow.clone().unwrap_or_default();
+                if let Some((lines, colour)) = s.decoration {
+                    (own.text_decoration, own.deco_color) = (own.text_decoration | lines, colour.or(own.deco_color).or(s.color));
+                } else if s.color.is_some() && own.text_decoration != 0 {
+                    own.deco_color = s.color;
+                }
+            } else {
+                continue;
+            }
+            // What was found goes over what is selected.
+            let own = std::rc::Rc::new(own);
+            let mut next = Vec::with_capacity(parts.len() + 2);
+            for (a, z, look) in parts {
+                if z <= x0 || a >= x1 {
+                    next.push((a, z, look));
+                    continue;
+                }
+                if a < x0 {
+                    next.push((a, x0, look.clone()));
+                }
+                next.push((a.max(x0), z.min(x1), Some(own.clone())));
+                if z > x1 {
+                    next.push((x1, z, look));
+                }
+            }
+            parts = next;
+        }
+        let (wide, old) = (self.canvas.size().0, self.canvas.clip());
+        let many = parts.len() > 1;
+        for (a, z, look) in parts {
+            if many {
+                let z = if z == f32::MAX { wide } else { z + self.ox };
+                self.canvas.set_clip(if a == f32::MIN { 0.0 } else { a + self.ox }, 0.0, z, self.canvas.size().1);
+            }
+            let piece = look.map(|style| {
+                let mut piece = f.clone();
+                piece.style = style;
+                piece
+            });
+            let f = piece.as_ref().unwrap_or(f);
+            for (s, own) in f.style.text_shadow.iter().rev() {
+                self.text_shadow(f, text, font, s, if *own { f.style.color } else { s.color });
+            }
+            self.letters(f, text, font, None);
+            self.canvas.restore_clip(old);
         }
     }
 
@@ -1626,6 +1703,11 @@ impl<'a> Painter<'a> {
                         }
                         let hyphened = text.strip_suffix(crate::layout::SOFT).map(|t| format!("{t}-"));
                         let text = hyphened.as_ref().unwrap_or(text);
+                        let marks = self.marks;
+                        if let Some(marks) = marks.texts.get(&(f as *const Frag)).filter(|_| !self.stencil) {
+                            self.marked(f, text, *font, marks);
+                            continue;
+                        }
                         if !self.stencil {
                             // The first shadow is the topmost, and all are under the text.
                             for (s, own) in st.text_shadow.iter().rev() {

@@ -463,6 +463,7 @@ kw_enum!(Cursor {
     NeswResize = "nesw-resize", NwseResize = "nwse-resize", ColResize = "col-resize", RowResize = "row-resize",
     AllScroll = "all-scroll", ZoomIn = "zoom-in", ZoomOut = "zoom-out",
 });
+kw_enum!(UserSelect { Auto = "auto", None = "none", Text = "text", All = "all" });
 kw_enum!(BgRepeat { Repeat = "repeat", RepeatX = "repeat-x", RepeatY = "repeat-y", NoRepeat = "no-repeat" });
 
 kw_enum!(FlexDir { Row = "row", RowReverse = "row-reverse", Column = "column", ColumnReverse = "column-reverse" });
@@ -737,7 +738,7 @@ pub enum Prop {
     FontFamily, FontSize, FontWeight, FontStyle, LineHeight,
     TextAlign, TextDecoration, TextIndent, TextTransform, WhiteSpace, WordBreak, OverflowWrap, VerticalAlign, Direction,
     ZIndex, OverflowX, OverflowY, ScrollbarWidth, Visibility, ListStyleType, ListStyleInside, Content, CounterReset, CounterIncrement, CounterSet, Quotes,
-    BorderCollapse, BorderSpacing, BorderSpacingDown, CaptionSide, TableLayout, EmptyCells, LetterSpacing, WordSpacing, TextShadow, BoxSizing, Opacity, Cursor, ColorScheme,
+    BorderCollapse, BorderSpacing, BorderSpacingDown, CaptionSide, TableLayout, EmptyCells, LetterSpacing, WordSpacing, TextShadow, BoxSizing, Opacity, Cursor, ColorScheme, UserSelect,
     // In the order of `look::SETS`.
     FontVariantLigatures, FontVariantCaps, FontVariantNumeric, FontVariantEastAsian, FontVariantPosition, FontVariantEmoji, FontVariantAlternates, FontKerning,
     FontSynthesisWeight, FontSynthesisStyle, FontSynthesisSmallCaps, FontOpticalSizing,
@@ -790,6 +791,7 @@ pub enum Val {
     Cursor(Cursor),
     /// Of `color-scheme`: 1 for light, 2 for dark and 4 for only, added up.
     Scheme(u8),
+    UserSelect(UserSelect),
     ListType(ListType),
     VAlign(VAlign),
     LineHeight(LineHeight),
@@ -1436,6 +1438,7 @@ fn longhand(name: &str) -> Option<Prop> {
         "outline-offset" => OutlineOffset,
         "cursor" => Cursor,
         "color-scheme" => ColorScheme,
+        "user-select" | "-webkit-user-select" => UserSelect,
         "list-style-type" => ListStyleType,
         "list-style-position" => ListStyleInside,
         "content" => Content,
@@ -1541,7 +1544,7 @@ pub(crate) fn inherits(p: Prop) -> bool {
     use Prop::*;
     matches!(
         p,
-        Color | FontFamily | FontSize | FontWeight | FontStyle | LineHeight | TextAlign | Direction | TextDecoration | TextIndent | TextTransform | WhiteSpace | WordBreak | OverflowWrap | LetterSpacing | WordSpacing | TextShadow | Visibility | Cursor | ColorScheme
+        Color | FontFamily | FontSize | FontWeight | FontStyle | LineHeight | TextAlign | Direction | TextDecoration | TextIndent | TextTransform | WhiteSpace | WordBreak | OverflowWrap | LetterSpacing | WordSpacing | TextShadow | Visibility | Cursor | UserSelect | ColorScheme
             | FontVariantLigatures | FontVariantCaps | FontVariantNumeric | FontVariantEastAsian | FontVariantPosition | FontVariantEmoji | FontVariantAlternates | FontKerning | FontFeatureSettings
             | FontSynthesisWeight | FontSynthesisStyle | FontSynthesisSmallCaps | FontOpticalSizing | FontStretch | FontVariationSettings | FontSizeAdjust | FontPalette
             | ListStyleType | ListStyleInside | Quotes | BorderCollapse | BorderSpacing | BorderSpacingDown | CaptionSide | EmptyCells | PointerEvents | Fill | Stroke | StrokeWidth | FillRule
@@ -2421,6 +2424,7 @@ fn parse_value(name: &str, v: &[&Tok], raw: &[Tok], out: &mut Vec<(Prop, Val)>) 
             out.push((P::ColorScheme, Val::Scheme(of)));
             true
         }
+        "user-select" | "-webkit-user-select" => one!(P::UserSelect, UserSelect::parse(kws).map(Val::UserSelect)),
         "list-style-type" => one!(P::ListStyleType, list_type(kws)),
         "list-style-position" => one!(P::ListStyleInside, match kws {
             "inside" => Some(Val::Bool(true)),
@@ -2760,7 +2764,9 @@ pub enum PseudoEl {
     FirstLetter,
     /// The first line of a block, however long it comes out.
     FirstLine,
-    /// Parsed but not rendered (selection, ...).
+    /// What is selected in an element.
+    Selection,
+    /// Parsed but not rendered.
     Other,
 }
 
@@ -2976,6 +2982,7 @@ fn parse_compound(toks: &[Tok], i: &mut usize, pseudo_el: &mut PseudoEl) -> Opti
                             "first-letter" => Some(PseudoEl::FirstLetter),
                             "marker" if double => Some(PseudoEl::Marker),
                             "placeholder" | "-webkit-input-placeholder" | "-moz-placeholder" if double => Some(PseudoEl::Placeholder),
+                            "selection" if double => Some(PseudoEl::Selection),
                             _ if double => Some(PseudoEl::Other),
                             _ => None,
                         };

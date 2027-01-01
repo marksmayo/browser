@@ -343,207 +343,6 @@ pub fn text_rects(root: &LBox, node: NodeId, text: &str, from: usize, to: usize,
     out
 }
 
-/// Where a piece of text shows in the page, whatever its case and however its lines were broken:
-/// for each place, a rectangle for each stretch of a line.
-pub fn find_text(root: &LBox, wanted: &str, fonts: &mut Fonts) -> Vec<Vec<(f32, f32, f32, f32)>> {
-    fn plain(c: char) -> char {
-        if c.is_whitespace() { ' ' } else { c.to_lowercase().next().unwrap_or(c) }
-    }
-    fn walk(b: &LBox, wanted: &[char], fonts: &mut Fonts, out: &mut Vec<Vec<(f32, f32, f32, f32)>>) {
-        // The text of the lines in here, each character with the piece it is in and its place there.
-        let mut run: Vec<(char, Option<(&Frag, usize)>)> = Vec::new();
-        let mut inner = Vec::new();
-        for l in &b.lines {
-            for f in &l.frags {
-                match &f.kind {
-                    // What may be a hyphen or nothing is nothing here.
-                    FragKind::Text { text, .. } if f.style.visibility == Visibility::Visible => run.extend(text.chars().enumerate().filter(|c| c.1 != SOFT).map(|(i, c)| (plain(c), Some((f, i))))),
-                    FragKind::Atomic(a) => {
-                        run.push(('\0', None));
-                        inner.push(a);
-                    }
-                    _ => {}
-                }
-            }
-            // Where a line was broken there was a space, unless it was within a word.
-            if !l.cut && run.last().is_some_and(|c| c.0 != ' ') {
-                run.push((' ', None));
-            }
-        }
-        let mut at = 0;
-        while at + wanted.len() <= run.len() {
-            if !run[at..].iter().zip(wanted).all(|(a, b)| a.0 == *b) {
-                at += 1;
-                continue;
-            }
-            let mut rects: Vec<(f32, f32, f32, f32)> = Vec::new();
-            let mut last: Option<*const Frag> = None;
-            for &(_, place) in &run[at..at + wanted.len()] {
-                let Some((f, i)) = place else { continue };
-                let FragKind::Text { text, font } = &f.kind else { continue };
-                let wide = fonts.widths(*font, f.style.font_size, f.style.letter_spacing, text);
-                let x0 = f.x + wide[..i].iter().sum::<f32>();
-                let x1 = x0 + wide[i];
-                match rects.last_mut() {
-                    Some(r) if last == Some(f as *const Frag) => r.2 = x1,
-                    _ => rects.push((x0, f.y, x1, f.y + f.h)),
-                }
-                last = Some(f);
-            }
-            if !rects.is_empty() {
-                out.push(rects);
-            }
-            at += wanted.len();
-        }
-        inner.into_iter().for_each(|a| walk(a, wanted, fonts, out));
-        b.children.iter().for_each(|c| walk(c, wanted, fonts, out));
-    }
-    let wanted: Vec<char> = wanted.chars().map(plain).collect();
-    let mut out = Vec::new();
-    if !wanted.is_empty() {
-        walk(root, &wanted, fonts, &mut out);
-    }
-    out
-}
-
-/// A piece of the page's text, in the order it reads: how many characters come before it, and
-/// the box and the line it is in.
-struct Piece<'a> {
-    frag: &'a Frag,
-    text: &'a str,
-    font: usize,
-    from: usize,
-    block: usize,
-    line: usize,
-    /// The line before ends within a word that goes on here.
-    goes_on: bool,
-}
-
-impl Piece<'_> {
-    fn len(&self) -> usize {
-        self.text.chars().count()
-    }
-    /// How far from its left edge its `n`th character starts.
-    fn wide(&self, n: usize, fonts: &mut Fonts) -> f32 {
-        let st = &self.frag.style;
-        fonts.widths(self.font, st.font_size, st.letter_spacing, self.text).iter().take(n).sum()
-    }
-}
-
-fn reading(root: &LBox) -> Vec<Piece<'_>> {
-    fn walk<'a>(b: &'a LBox, out: &mut Vec<Piece<'a>>, ids: &mut (usize, usize)) {
-        ids.0 += 1;
-        let block = ids.0;
-        let mut inner = Vec::new();
-        let mut cut = false;
-        for l in &b.lines {
-            ids.1 += 1;
-            let goes_on = std::mem::replace(&mut cut, l.cut);
-            for f in &l.frags {
-                match &f.kind {
-                    FragKind::Text { text, font } if f.style.visibility == Visibility::Visible => {
-                        let from = out.last().map_or(0, |p| p.from + p.len());
-                        out.push(Piece { frag: f, text, font: *font, from, block, line: ids.1, goes_on });
-                    }
-                    FragKind::Atomic(a) => inner.push(a),
-                    _ => {}
-                }
-            }
-        }
-        inner.into_iter().for_each(|a| walk(a, out, ids));
-        b.children.iter().for_each(|c| walk(c, out, ids));
-    }
-    let mut out = Vec::new();
-    walk(root, &mut out, &mut (0, 0));
-    out
-}
-
-/// How many characters of text the page shows.
-pub fn text_len(root: &LBox) -> usize {
-    reading(root).last().map_or(0, |p| p.from + p.len())
-}
-
-/// The place in the page's text nearest a point, counted in characters, and whether the point is on text.
-pub fn text_at(root: &LBox, x: f32, y: f32, fonts: &mut Fonts) -> Option<(usize, bool)> {
-    let pieces = reading(root);
-    let off = |p: &Piece| {
-        let f = p.frag;
-        let dy = if y < f.y { f.y - y } else { (y - (f.y + f.h)).max(0.0) };
-        let dx = if x < f.x { f.x - x } else { (x - (f.x + f.w)).max(0.0) };
-        (dy, dx)
-    };
-    let near = pieces.iter().min_by(|a, b| off(a).partial_cmp(&off(b)).unwrap_or(std::cmp::Ordering::Equal))?;
-    let mut left = near.frag.x;
-    let mut at = near.len();
-    let st = &near.frag.style;
-    let wide = fonts.widths(near.font, st.font_size, st.letter_spacing, near.text);
-    for (i, (w, first)) in wide.into_iter().zip(crate::emoji::firsts(near.text)).enumerate() {
-        if first && x < left + w / 2.0 {
-            at = i;
-            break;
-        }
-        left += w;
-    }
-    Some((near.from + at, off(near) == (0.0, 0.0)))
-}
-
-/// Where the page's text from one place to another shows: a rectangle for each stretch of a line.
-pub fn picked_rects(root: &LBox, a: usize, b: usize, fonts: &mut Fonts) -> Vec<(f32, f32, f32, f32)> {
-    let (a, b) = (a.min(b), a.max(b));
-    let mut out = Vec::new();
-    for p in reading(root) {
-        let (from, to) = (a.max(p.from), b.min(p.from + p.len()));
-        if from < to {
-            let f = p.frag;
-            out.push((f.x + p.wide(from - p.from, fonts), f.y, f.x + p.wide(to - p.from, fonts), f.y + f.h));
-        }
-    }
-    out
-}
-
-/// The page's text from one place to another, a line for each box of it.
-pub fn picked_text(root: &LBox, a: usize, b: usize) -> String {
-    let (a, b) = (a.min(b), a.max(b));
-    let mut out = String::new();
-    let mut last: Option<(usize, usize)> = None;
-    for p in reading(root) {
-        let (from, to) = (a.max(p.from), b.min(p.from + p.len()));
-        if from >= to {
-            continue;
-        }
-        match last {
-            Some((block, _)) if block != p.block => out.push('\n'),
-            // Where a line was broken there was a space.
-            Some((_, line)) if line != p.line && !p.goes_on && !out.ends_with(char::is_whitespace) => out.push(' '),
-            _ => {}
-        }
-        out.extend(p.text.chars().skip(from - p.from).take(to - from));
-        last = Some((p.block, p.line));
-    }
-    out
-}
-
-/// The word around a place in the page's text or, with `all`, everything in the box it is in.
-pub fn text_around(root: &LBox, at: usize, all: bool) -> (usize, usize) {
-    let pieces = reading(root);
-    // Each character with what must stay the same for its neighbours to belong with it.
-    let chars: Vec<(char, usize)> = pieces.iter().flat_map(|p| p.text.chars().map(move |c| (c, if all { p.block } else { p.line }))).collect();
-    let Some(&(_, home)) = chars.get(at.min(chars.len().saturating_sub(1))) else { return (0, 0) };
-    let at = at.min(chars.len() - 1);
-    let part = |i: usize| chars[i].1 == home && (all || chars[i].0.is_alphanumeric() || chars[i].0 == '_');
-    if !part(at) {
-        return (at, at + 1);
-    }
-    let (mut from, mut to) = (at, at + 1);
-    while from > 0 && part(from - 1) {
-        from -= 1;
-    }
-    while to < chars.len() && part(to) {
-        to += 1;
-    }
-    (from, to)
-}
-
 /// The used width and height of an element's box, as its `box-sizing` counts them.
 pub fn used_size(root: &LBox, node: NodeId) -> Option<(f32, f32)> {
     let b = box_of(root, node)?;
@@ -589,6 +388,7 @@ pub fn restyle(root: &mut LBox, swap: &HashMap<*const Style, Rc<Style>>, nodes: 
             let mut c = (**st).clone();
             (c.color, c.visibility, c.pointer_events, c.cursor) = (new.color, new.visibility, new.pointer_events, new.cursor);
             c.text_shadow = new.text_shadow.clone();
+            (c.user_select, c.selection) = (new.user_select, new.selection.clone());
             if !text {
                 (c.fx, c.bg, c.box_shadow, c.outline) = (new.fx.clone(), new.bg.clone(), new.box_shadow.clone(), new.outline);
                 (c.background_color, c.opacity, c.z_index) = (new.background_color, new.opacity, new.z_index);
@@ -789,6 +589,10 @@ fn next_id() -> u32 {
 }
 
 impl LBox {
+    /// Tells a layout from any other.
+    pub fn stamp(&self) -> u32 {
+        self.id
+    }
     fn new(style: Rc<Style>, node: Option<NodeId>, kind: Kind) -> LBox {
         LBox {
             style,
@@ -1581,9 +1385,11 @@ impl<'a> Builder<'a> {
                         }
                         // A closed <details> shows only its summary.
                         let closed = tag == "details" && e.ns.is_none() && e.attr("open").is_none();
+                        // What waits to be looked for takes no room until it is found.
+                        let waits = crate::select::until_found(e);
                         let summary = dom.nodes[node].children.iter().copied().find(|&c| dom.tag(c) == "summary");
                         for &c in dom.shown(node).iter() {
-                            if closed && Some(c) != summary {
+                            if waits || closed && Some(c) != summary {
                                 continue;
                             }
                             b.children.extend(self.build(c));

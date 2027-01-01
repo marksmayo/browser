@@ -144,7 +144,7 @@ Done:
 | 3.14 | WebAssembly compiled, once 3.8 is there | L |
 | 3.15 | Dialogs for `alert`, `confirm` and `prompt` | S |
 | 3.16 | Frames of the page's own origin: scrolling and typing inside them | M |
-| 3.17 | Frames of other origins: the rest of `sandbox`, `allow` and permission policies, storage kept apart by the outermost site, `window.frames[n]` and `length`, history, finding text, the menu of the other button, a see-through background | L |
+| 3.17 | Frames of other origins: the rest of `sandbox`, `allow` and permission policies, storage kept apart by the outermost site, `window.frames[n]` and `length`, history, the menu of the other button, a see-through background | L |
 | 3.18 | `contenteditable` | L |
 | 3.19 | Pickers that reach outside of a small frame of another origin; an eyedropper; asking before a whole folder is given to a page; the files of a folder dropped on a page (`webkitGetAsEntry`) | S |
 | 3.20 | Input methods for composed text | M |
@@ -204,10 +204,15 @@ Done:
 
 ### Text
 
-Done: find in page (`Ctrl+F`: every place is marked, whatever its case and across elements and line
-ends; `Enter` and `Shift+Enter` go from one to the next); picking text out of the page with the mouse (a
-drag, two presses for a word, three for a paragraph, Shift to pick up to a press, `Ctrl+A` for all) and
-copying it with `Ctrl+C`. Colour fonts (COLR 0 and 1, CBDT and `sbix`: `src/colour.rs`) in pages, drawings and on
+Done: find in page (`Ctrl+F`, `src/find.rs`, `src/shell/findbar.rs`: every place is marked, in the page and
+along its scroll bar, whatever its case and accents and across elements, in text fields, in frames of any
+origin, and in a closed `<details>` or `hidden=until-found`, which opens; match case, whole words, `Enter`
+and `Shift+Enter` from one to the next, beginning with what is selected, which the last place is when the
+bar closes); picking text (`src/select.rs`, `src/picking.rs`) with the mouse (a drag, by words after two
+presses and by blocks after three, past the edges of what scrolls) and with Shift and the keys, in frames too;
+`getSelection()` with everything it can do and the events for it, one selection for scripts and the user;
+`user-select`, `::selection`; copying (`src/clip.rs`) as text and HTML, `copy`, `cut` and `paste` with their
+`clipboardData`, `execCommand('copy')`, `navigator.clipboard`, `window.find`. Colour fonts (COLR 0 and 1, CBDT and `sbix`: `src/colour.rs`) in pages, drawings and on
 canvases, with an emoji of several characters as one for the caret and for deleting; the features of fonts
 (`font-feature-settings`, `font-variant-*`, `font-kerning`: `src/look.rs`, `src/shape.rs`), kerning and common
 ligatures among them; `font-display`, `FontFace` and `document.fonts`. Lines end within words as in
@@ -221,7 +226,7 @@ Chrome (`src/breaks.rs`): `word-break`, `overflow-wrap`, `<wbr>`, soft hyphens, 
 | 3.41 | Shaping for complex scripts | XL |
 | 3.42 | Bidirectional text, and logical properties that follow `direction` (blocks, lines and items do) | L |
 | 3.43 | Hyphenation; justification quality | M |
-| 3.44 | Finding and picking in frames and text fields; `getSelection()` tells what the user picked; `user-select`; `::selection` | M |
+| 3.44 | Dragging selected text out of the page and into fields; `::highlight()` and what `::target-text` marks; picking across the edge of a shadow tree as `getComposedRanges` has it | M |
 
 ### Graphics and media
 
@@ -328,9 +333,8 @@ Done:
 
 | # | Task | Size |
 |---|---|:---:|
-| 4.1 | The find bar edited at any place, with a caret and selection | S |
 | 4.2 | Menus: undo and redo, downloads | S |
-| 4.3 | The other button's menu: pages are sent `contextmenu`; entries for images, frames and saving; a key for it | S |
+| 4.3 | The other button's menu: pages are sent `contextmenu`; entries for frames and saving; a key for it | S |
 | 4.4 | Bookmarks and history, what is left: the history of other browsers, separators, showing what a bookmarklet returns as a page, the list of the Back button after a long press | S |
 | 4.5 | Downloads: progress, pausing, files over 64 MB, "Save page" and "Save link", asking where, opening the folder | M |
 | 4.6 | Session restore, after a crash or by choice (a closed window can be opened again) | M |

@@ -406,6 +406,7 @@ fn plain(st: &Style, prop: &str) -> Option<String> {
             let words: Vec<&str> = all.into_iter().filter(|w| st.scheme & w.0 != 0).map(|w| w.1).collect();
             if words.is_empty() { "normal".into() } else { words.join(" ") }
         }
+        "user-select" | "-webkit-user-select" => st.user_select.name().to_string(),
         "overflow" if st.overflow_x != st.overflow_y => format!("{} {}", st.overflow_x.name(), st.overflow_y.name()),
         "overflow" | "overflow-x" => st.overflow_x.name().to_string(),
         "overflow-y" => st.overflow_y.name().to_string(),

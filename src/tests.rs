@@ -1889,12 +1889,12 @@ fn a_list_has_room_for_each_of_its_options() {
 #[test]
 fn a_word_on_two_lines_is_one() {
     let (mut fonts, mut net) = (Fonts::new(), Net::default());
-    let page = Page::from_html(&Url::parse("about:blank").unwrap(), "<p style='width: 1px'>well-known hy&shy;phen</p>", &mut net, &mut fonts, 800.0, 600.0);
+    let mut page = Page::from_html(&Url::parse("about:blank").unwrap(), "<p style='width: 1px'>well-known hy&shy;phen</p>", &mut net, &mut fonts, 800.0, 600.0);
     let root = page.root.as_ref().unwrap();
-    let mut find = |s: &str| crate::layout::find_text(root, s, &mut fonts);
-    assert_eq!(find("well-known").len(), 1);
-    assert_eq!(find("hyphen")[0].len(), 2);
-    assert_eq!(crate::layout::picked_text(root, 0, 100).replace('\u{AD}', ""), "well-known hyphen");
+    assert!(root.h > 50.0);
+    assert_eq!((page.seek(&mut net, &mut fonts, "well-known", 0).1, page.seek(&mut net, &mut fonts, "hyphen", 0).1), (1, 1));
+    page.pick_all(&mut net, &mut fonts);
+    assert_eq!(page.picked_text(&mut net, &mut fonts), "well-known hy\u{AD}phen");
 }
 
 fn tell(html: &str) -> String {
@@ -2861,7 +2861,7 @@ fn text_is_picked_out_of_the_page() {
     };
     assert_eq!(drag(&mut p, (36.0, 10.0), (18.0, 30.0)), "ick brown fox");
     // Backwards, and from one paragraph into the next: each box has a line of its own.
-    assert_eq!(drag(&mut p, (36.0, 50.0), (24.0, 30.0)), "jumps\nSecond");
+    assert_eq!(drag(&mut p, (36.0, 50.0), (24.0, 30.0)), "jumps\n\nSecond");
     // What is picked is marked where it shows.
     p.page.layout(&mut p.net, &mut p.fonts, 800.0, 600.0);
     let mut c = crate::paint::Canvas::new(800, 600);
@@ -2872,18 +2872,20 @@ fn text_is_picked_out_of_the_page() {
     p.page.pointer_down(&mut p.net, &mut p.fonts, 80.0, 10.0, 2);
     p.page.pointer_up(&mut p.net, &mut p.fonts, 80.0, 10.0, 2);
     p.key("c", crate::interact::CTRL);
-    assert_eq!(p.page.input.clip, "brown");
+    assert_eq!(p.page.input.clip, "brown ");
     p.page.pointer_down(&mut p.net, &mut p.fonts, 80.0, 10.0, 3);
     p.page.pointer_up(&mut p.net, &mut p.fonts, 80.0, 10.0, 3);
     p.key("c", crate::interact::CTRL);
-    assert_eq!(p.page.input.clip, "The quick brown fox jumps");
+    assert_eq!(p.page.input.clip, "The quick brown fox jumps\n\n");
     p.page.pointer_down(&mut p.net, &mut p.fonts, 300.0, 300.0, 1);
     p.page.pointer_up(&mut p.net, &mut p.fonts, 300.0, 300.0, 1);
-    assert_eq!(p.page.picked, None);
+    assert_eq!(p.page.range(), None);
     p.key("a", crate::interact::CTRL);
     p.key("c", crate::interact::CTRL);
-    assert_eq!(p.page.input.clip, "The quick brown fox jumps\nSecond one");
-    // A press with Shift picks from the last press to this one.
+    assert_eq!(p.page.input.clip, "The quick brown fox jumps\n\nSecond one");
+    // A press with Shift picks from the last press to this one. One on what is selected only lets go of it.
+    p.page.pointer_down(&mut p.net, &mut p.fonts, 300.0, 300.0, 1);
+    p.page.pointer_up(&mut p.net, &mut p.fonts, 300.0, 300.0, 1);
     p.page.pointer_down(&mut p.net, &mut p.fonts, 0.0, 10.0, 1);
     p.page.pointer_up(&mut p.net, &mut p.fonts, 0.0, 10.0, 1);
     p.page.input.mods = crate::interact::SHIFT;
@@ -3269,7 +3271,7 @@ fn the_menus_answer_the_mouse_and_the_keyboard() {
 
     // The menu for a place on the page: a link there, and a field with something selected.
     let link = Url::parse("https://b.example/x").ok();
-    w.spot((300.0, 300.0), Spot { link, editable: Editable { field: true, picked: true } });
+    w.spot((300.0, 300.0), Spot { link, picture: None, editable: Editable { field: true, picked: true } });
     assert_eq!(w.open(), Some((None, None)));
     assert!(w.state().link && w.state().cut && w.state().paste);
     let open = w.entry(Act::OpenLink);
