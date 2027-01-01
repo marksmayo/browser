@@ -108,6 +108,11 @@ pub(crate) fn choose_file(title: &str, kinds: &str) -> Chosen {
     ask_for(title, kinds, &Ask::default()).map(|files| files.into_iter().next())
 }
 
+/// The same for a folder.
+pub(crate) fn choose_folder(title: &str) -> Chosen {
+    ask_for(title, "", &Ask { folder: true, ..Ask::default() }).map(|files| files.into_iter().next())
+}
+
 impl App {
     /// Ask the user for a file and show it. The answer is taken in `files_chosen`.
     pub(super) fn open_file(&mut self) {

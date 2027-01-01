@@ -398,7 +398,7 @@ fn live_page_runs_timers_and_input() {
 }
 
 /// A zip archive with stored (uncompressed) entries.
-fn zip_of(files: &[(&str, &str)]) -> Vec<u8> {
+pub(crate) fn zip_of(files: &[(&str, &str)]) -> Vec<u8> {
     let (mut out, mut dir) = (Vec::new(), Vec::new());
     for (name, body) in files {
         let at = out.len() as u32;
@@ -3027,7 +3027,7 @@ fn the_menus_hold_what_can_be_done() {
     for (i, a) in all.iter().enumerate() {
         assert!(!all[..i].contains(a), "{a:?} is there twice");
         assert!(!a.label(&st).is_empty());
-        assert!(matches!(a, Act::About | Act::Port | Act::Keep | Act::Apps | Act::Continue) || !a.keys().is_empty(), "{a:?} has no key");
+        assert!(matches!(a, Act::About | Act::Port | Act::Keep | Act::Apps | Act::Extensions | Act::Continue) || !a.keys().is_empty(), "{a:?} has no key");
         // (What opens a list beside the menu has a mark for that where the others name their keys.)
         assert!(a.keys().is_empty() || a.sub() || all[..i].iter().all(|b| b.keys() != a.keys()), "{} is the key of two entries", a.keys());
     }
@@ -3065,7 +3065,7 @@ fn the_menus_hold_what_can_be_done() {
     // Letters: with Alt for a menu, and in an open menu for its entries.
     assert_eq!((menu::lettered("f"), menu::lettered("E"), menu::lettered("s"), menu::lettered("h"), menu::lettered("z"), menu::lettered("fe")), (Some(0), Some(1), Some(3), Some(5), None, None));
     assert_eq!(menu::beginning(BAR[0].rows, &st, "n"), [0, 1, 2]);
-    assert_eq!(menu::beginning(BAR[0].rows, &st, "Q"), [11]);
+    assert_eq!(menu::beginning(BAR[0].rows, &st, "Q"), [12]);
     assert_eq!(menu::beginning(history, &st, "b"), [] as [usize; 0]);
 
     // Where things are. Text is taken to be 7 pixels a letter.

@@ -55,6 +55,7 @@ pub enum Act {
     /// Keep the site on show as an app.
     Keep,
     Apps,
+    Extensions,
     /// Only in the menu of an app's window.
     CopyAddress,
     InBrowser,
@@ -155,6 +156,7 @@ impl Act {
             Act::About => "About Swish",
             Act::Keep => "Install this site as an app\u{2026}",
             Act::Apps => "Apps",
+            Act::Extensions => "Extensions",
             Act::CopyAddress => "Copy address",
             Act::InBrowser => "Open in the browser",
             Act::RemoveApp => "Remove this app",
@@ -199,7 +201,7 @@ impl Act {
             Act::Help => "F1",
             // What opens a list says so where the others name their keys.
             Act::Closed | Act::Recent | Act::MarksIn | Act::MarksOther => "\u{203a}",
-            Act::Continue | Act::About | Act::OpenLink | Act::CopyLink | Act::OpenPicture | Act::CopyPicture | Act::CopyPictureAddress | Act::Port | Act::Keep | Act::Apps | Act::CopyAddress | Act::InBrowser | Act::RemoveApp => "",
+            Act::Continue | Act::About | Act::OpenLink | Act::CopyLink | Act::OpenPicture | Act::CopyPicture | Act::CopyPictureAddress | Act::Port | Act::Keep | Act::Apps | Act::Extensions | Act::CopyAddress | Act::InBrowser | Act::RemoveApp => "",
         }
     }
 
@@ -253,7 +255,7 @@ pub struct Menu {
 
 /// The menus of the bar, left to right.
 pub static BAR: [Menu; 6] = [
-    Menu { title: "File", letter: 'f', rows: &[Some(Act::NewTab), Some(Act::NewWindow), Some(Act::NewPrivate), None, Some(Act::OpenFile), Some(Act::Print), None, Some(Act::Keep), Some(Act::Apps), None, Some(Act::CloseTab), Some(Act::Quit)] },
+    Menu { title: "File", letter: 'f', rows: &[Some(Act::NewTab), Some(Act::NewWindow), Some(Act::NewPrivate), None, Some(Act::OpenFile), Some(Act::Print), None, Some(Act::Keep), Some(Act::Apps), Some(Act::Extensions), None, Some(Act::CloseTab), Some(Act::Quit)] },
     Menu { title: "Edit", letter: 'e', rows: &[Some(Act::Cut), Some(Act::Copy), Some(Act::Paste), None, Some(Act::SelectAll), None, Some(Act::Find)] },
     Menu { title: "View", letter: 'v', rows: &[Some(Act::ZoomIn), Some(Act::ZoomOut), Some(Act::ZoomReset), None, Some(Act::Reload), Some(Act::Reader), None, Some(Act::MarksBar), None, Some(Act::DevTools)] },
     Menu { title: "History", letter: 's', rows: &[Some(Act::Back), Some(Act::Forward), None, Some(Act::History), Some(Act::ClearHistory), None, Some(Act::Reopen), Some(Act::Closed), Some(Act::Recent), None, Some(Act::Continue)] },

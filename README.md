@@ -800,7 +800,8 @@ Chrome packages (`.crx`, `.zip` or an unpacked folder) and Firefox packages (`.x
 ./target/release/swish --remove-extension=ID
 ```
 
-`about:extensions` lists what is loaded. So far an extension's content scripts and styles run on the
+`about:extensions` (File, Extensions) does the same by hand: it says what each may do, turns it on and off, adds
+and removes. So far an extension's content scripts and styles run on the
 pages its match patterns cover, with `chrome.*` / `browser.*` `storage`, `i18n` and `runtime.getURL`;
 background scripts, toolbar buttons and request blocking are still to come (see [ROADMAP.md](ROADMAP.md)).
 

@@ -166,6 +166,9 @@ fn newer(folders: &[&str], from: i64, nested: bool) -> usize {
 
 /// Answer what one of the browser's own pages asks. `page` is the page that asks: others get nothing.
 pub fn ask(page: &Url, text: &str) -> String {
+    if page.as_str() == crate::ext::page::ADDRESS {
+        return crate::ext::page::ask(page, text);
+    }
     let which = match page.as_str().split(['?', '#']).next().unwrap_or("") {
         "about:history" => 'h',
         "about:bookmarks" => 'b',
