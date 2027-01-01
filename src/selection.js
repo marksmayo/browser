@@ -7,8 +7,18 @@
   const { Range, cmpPoints, nodeLen, indexOf, ranges, activeField, toggled, toByteString } = I.forSelections;
   const { Promise, DOMException, TypeError, Object, String, Symbol, Map, Proxy, Reflect, Uint8Array, File, DOMParser, ClipboardEvent, InputEvent, getComputedStyle } = g;
   const { defineProperty } = Object;
+  // What a class of the platform has can be counted, unlike what a class of a script has.
+  const expose = (k, C) => {
+    for (const o of [C, C.prototype]) for (const m of Object.getOwnPropertyNames(o)) {
+      const d = Object.getOwnPropertyDescriptor(o, m);
+      if (d.configurable && !/^(constructor|length|name|prototype)$/.test(m)) { d.enumerable = true; defineProperty(o, m, d); }
+    }
+    I.expose(k, C);
+  };
   const KEY = {};
   const rootOf = (n) => n.getRootNode();
+  // In the document, or in a shadow tree of it.
+  const within = (n, doc) => { let r = rootOf(n); while (r.host) r = rootOf(r.host); return r === doc; };
   const soon = (f) => addTimer(f, 0, [], false);
 
   // ---------------------------------------------------------------- events
@@ -17,7 +27,7 @@
   function changed(target, type = 'selectionchange') {
     if (due[type].has(target)) return;
     due[type].add(target);
-    soon(() => { due[type].delete(target); dispatch(target, trusted(new Event(type, { bubbles: target.nodeType === 1 }))); });
+    soon(() => { due[type].delete(target); dispatch(target, trusted(new Event(type, { bubbles: target.nodeType === 1, composed: target.nodeType === 1 && type === 'selectionchange' }))); });
   }
   const trusted = (e) => { e.isTrusted = true; return e; };
   function fieldChanged(el, some) {
@@ -57,6 +67,8 @@
     place(i, a[0], a[1], f[0], f[1]);
   }
   function place(i, an, ao, fn, fo) {
+    // Of two trees only the last place counts.
+    if (rootOf(an) !== rootOf(fn)) { an = fn; ao = fo; }
     i.back = cmpPoints(an, ao, fn, fo) > 0;
     const r = new Range(i.doc);
     if (i.back) { r.sc = fn; r.so = fo; r.ec = an; r.eo = ao; } else { r.sc = an; r.so = ao; r.ec = fn; r.eo = fo; }
@@ -66,7 +78,7 @@
   function write(i) {
     const p = points(i);
     // A range that was taken out of the document selects nothing in it.
-    if (p && rootOf(p[0]) !== i.doc) { drop(i); return write(i); }
+    if (p && !within(p[0], i.doc)) { drop(i); return write(i); }
     const key = p ? [p[0][ID], p[1], p[2][ID], p[3]].join() : '';
     if (key === i.seen) return false;
     i.seen = key;
@@ -89,6 +101,17 @@
   const field = (i) => { const el = activeField(i.doc), r = i.range; return el && r && r.collapsed && r.sc === el.parentNode && r.so === indexOf(el) ? el : null; };
   const fieldText = (el) => { const a = el.selectionStart, z = el.selectionEnd; return a === null || el.type === 'password' ? '' : el.value.slice(a, z); };
 
+  // Whether the text at a place goes to the left: by the letters on both sides of it, or else by its block.
+  const LEFTWARD = /[\u0590-\u08FF\uFB1D-\uFDFF\uFE70-\uFEFC]/;
+  function leftward([, , n, o], letters) {
+    if (letters && n.nodeType === 3) {
+      const [a, z] = [n.data[o - 1], n.data[o]].map((c) => (c && /\p{L}/u.test(c) ? LEFTWARD.test(c) : null));
+      if (a !== null || z !== null) { if (a === z || z === null) return a; if (a === null) return z; }
+    }
+    const own = n.nodeType === 1 ? n : n.parentElement;
+    return !!own && getComputedStyle(own).direction === 'rtl';
+  }
+
   class StaticRange {
     constructor(init) {
       if (!init || !isNode(init.startContainer) || !isNode(init.endContainer)) throw new TypeError("parameter 1 is not of type 'StaticRangeInit'.");
@@ -101,7 +124,7 @@
     get endOffset() { return fixed.get(this)[3]; }
     get collapsed() { const [a, i, b, j] = fixed.get(this); return a === b && i === j; }
   }
-  I.expose('StaticRange', StaticRange);
+  expose('StaticRange', StaticRange);
 
   class Selection {
     constructor() {
@@ -136,7 +159,7 @@
       if (node === null || node === undefined) { clear(i); return; }
       offset >>>= 0;
       fits(node, offset, 'collapse');
-      if (rootOf(node) === i.doc) select(i, node, offset, node, offset);
+      if (within(node, i.doc)) select(i, node, offset, node, offset);
     }
     setPosition(node, offset = 0) { need(1, 'setPosition', arguments.length); this.collapse(node, offset); }
     collapseToEnd() { const i = at(this), r = i.range; if (!r) none(); select(i, r.ec, r.eo, r.ec, r.eo); }
@@ -148,6 +171,8 @@
       if (!r || rootOf(node) !== rootOf(r.sc)) return false;
       const p = node.parentNode;
       if (!p) return !!partly;
+      // What a host has but gives no place in its shadow tree does not show.
+      for (let n = node; n.parentNode; n = n.parentNode) if (n.parentNode.shadowRoot && !n.assignedSlot) return false;
       const k = indexOf(node);
       // A text is in it as soon as any of it is.
       if (partly || node.nodeType === 3) return cmpPoints(p, k, r.ec, r.eo) < 0 && cmpPoints(p, k + 1, r.sc, r.so) > 0;
@@ -160,7 +185,7 @@
       need(1, 'extend', arguments.length);
       const i = at(this), p = points(i);
       if (!isNode(node)) throw new TypeError("parameter 1 is not of type 'Node'.");
-      if (rootOf(node) !== i.doc) return;
+      if (!within(node, i.doc)) return;
       if (!p) throw new DOMException("Failed to execute 'extend' on 'Selection': This Selection object doesn't have any Ranges.", 'InvalidStateError');
       offset >>>= 0;
       fits(node, offset, 'extend');
@@ -185,8 +210,7 @@
       if (!/^(move|extend)$/.test(alter) || !/^(forward|backward|left|right)$/.test(direction)) return;
       const i = at(this);
       if (!i.range) return;
-      const own = i.range.sc.nodeType === 1 ? i.range.sc : i.range.sc.parentElement;
-      const rtl = /^(left|right)$/.test(direction) && own && getComputedStyle(own).direction === 'rtl';
+      const rtl = /^(left|right)$/.test(direction) && leftward(points(i), /^(character|word)$/.test(granularity));
       const back = direction === 'backward' || direction === (rtl ? 'right' : 'left'), was = i.seen;
       N.pickMove(i.doc[ID], alter === 'extend', back, granularity);
       read(i);
@@ -203,14 +227,14 @@
       need(1, 'selectAllChildren', arguments.length);
       fits(node, 0, 'selectAllChildren');
       const i = at(this);
-      if (rootOf(node) === i.doc) select(i, node, 0, node, node.nodeType === 1 || node.nodeType === 9 ? node.childNodes.length : nodeLen(node));
+      if (within(node, i.doc)) select(i, node, 0, node, node.nodeType === 1 || node.nodeType === 9 ? node.childNodes.length : nodeLen(node));
     }
     setBaseAndExtent(anchor, anchorOffset, focus, focusOffset) {
       need(4, 'setBaseAndExtent', arguments.length);
       const i = at(this);
       anchorOffset >>>= 0; focusOffset >>>= 0;
       fits(anchor, anchorOffset, 'setBaseAndExtent'); fits(focus, focusOffset, 'setBaseAndExtent');
-      if (rootOf(anchor) === i.doc && rootOf(focus) === i.doc) select(i, anchor, anchorOffset, focus, focusOffset);
+      if (within(anchor, i.doc) && within(focus, i.doc)) select(i, anchor, anchorOffset, focus, focusOffset);
     }
     toString() {
       const i = at(this);
@@ -220,7 +244,7 @@
     }
   }
   const selectionOf = (doc) => { let s = of.get(doc); if (!s) of.set(doc, s = new Selection(KEY, doc)); return s; };
-  I.expose('Selection', Selection);
+  expose('Selection', Selection);
   I.forSelections.of = selectionOf;
   I.forSelections.field = fieldChanged;
   // The user selected something: in a field, or else in the document told of.
@@ -321,7 +345,7 @@
     clearData(type) { const s = store(this); if (s.mode === 'write') s.list = s.items && Object.assign(s.list, { length: 0 }, s.list.filter((e) => e.file || (type !== undefined && e.type !== kind(type)))) || s.list; }
     setDragImage() {}
   }
-  for (const [k, v] of Object.entries({ DataTransfer, DataTransferItem, DataTransferItemList })) I.expose(k, v);
+  for (const [k, v] of Object.entries({ DataTransfer, DataTransferItem, DataTransferItemList })) expose(k, v);
 
   // ---------------------------------------------------------------- copy, cut and paste
   const bytesOf = async (b) => toByteString(new Uint8Array(await b.arrayBuffer()));
@@ -459,8 +483,8 @@
     }
   }
   if (g.isSecureContext) {
-    I.expose('Clipboard', Clipboard);
-    I.expose('ClipboardItem', ClipboardItem);
+    expose('Clipboard', Clipboard);
+    expose('ClipboardItem', ClipboardItem);
     const one = new Clipboard(KEY);
     defineProperty(g.navigator, 'clipboard', { get() { return one; }, enumerable: true, configurable: true });
   }

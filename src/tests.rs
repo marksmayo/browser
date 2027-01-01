@@ -1583,6 +1583,32 @@ fn workers_do_as_the_page_says() {
 }
 
 #[test]
+fn a_script_put_into_the_page_runs_before_what_put_it_there_goes_on() {
+    let p = Hands::on(
+        "<title>-</title><body><script>const log=[];window.onerror=(m,u,l,c,e)=>{log.push(e.name,m.startsWith('Uncaught'));return true};\
+         const put=(t,to)=>{const s=(to||document).createElement('script');s.textContent=t;(to||document).body.append(s);return s};\
+         put('log.push(1,document.currentScript!==null)');log.push(2);put('throw new TypeError(\"x\")');put('var a b');log.push(3);\
+         const late=document.createElement('script');document.body.append(late);log.push(4);late.textContent='log.push(5)';log.push(6);late.textContent='log.push(0)';\
+         const text=document.createElement('script');document.body.append(text);text.append('log.push(7)');log.push(8);\
+         const two=document.createDocumentFragment();for(const n of [9,10]){const s=document.createElement('script');s.textContent='log.push('+n+',document.querySelectorAll(\".t\").length)';s.className='t';two.append(s)}document.body.append(two);\
+         const data=document.createElement('script');data.type='application/json';data.textContent='log.push(0)';document.body.append(data);\
+         const away=document.createElement('div');away.innerHTML='<script>log.push(0)<\\/script>';document.body.append(away);\
+         const f=document.createElement('iframe');document.body.append(f);const w=f.contentWindow;w.onerror=(m,u,l,c,e)=>{log.push('frame',e instanceof w.Error);return true};put('null.x',w.document);log.push(11);\
+         document.title=log.join(' ')</script>",
+    );
+    assert_eq!(
+        p.page.dom.text_content(p.page.dom.find_tag("title").unwrap()),
+        "1 true 2 TypeError true SyntaxError true 3 4 5 6 7 8 9 2 10 2 frame true 11"
+    );
+}
+
+/// The answers are Chrome's.
+#[test]
+fn drawing_properties_do_as_the_page_says() {
+    page_says(include_str!("testpages/svgprops.html"), include_str!("testpages/svgprops.txt"));
+}
+
+#[test]
 fn databases_do_as_the_page_says() {
     page_says(include_str!("testpages/idb.html"), include_str!("testpages/idb.txt"));
 }
@@ -2744,11 +2770,11 @@ fn the_menus_hold_what_can_be_done() {
         // (What opens a list beside the menu has a mark for that where the others name their keys.)
         assert!(a.keys().is_empty() || a.sub() || all[..i].iter().all(|b| b.keys() != a.keys()), "{} is the key of two entries", a.keys());
     }
-    for want in [Act::NewTab, Act::NewWindow, Act::NewPrivate, Act::OpenFile, Act::CloseTab, Act::Quit, Act::Cut, Act::Copy, Act::Paste, Act::SelectAll, Act::Find, Act::ZoomIn, Act::ZoomOut, Act::ZoomReset, Act::Reload, Act::Reader, Act::Back, Act::Forward, Act::History, Act::ClearHistory, Act::Mark, Act::Bookmarks, Act::Help, Act::About] {
+    for want in [Act::NewTab, Act::NewWindow, Act::NewPrivate, Act::OpenFile, Act::Print, Act::CloseTab, Act::Quit, Act::Cut, Act::Copy, Act::Paste, Act::SelectAll, Act::Find, Act::ZoomIn, Act::ZoomOut, Act::ZoomReset, Act::Reload, Act::Reader, Act::Back, Act::Forward, Act::History, Act::ClearHistory, Act::Mark, Act::Bookmarks, Act::Help, Act::About] {
         assert!(all.contains(&want), "{want:?} is in no menu");
     }
     // What cannot be done is not to be chosen: nowhere to go back to, nothing to copy, a page at its own size.
-    for a in [Act::Back, Act::Forward, Act::Cut, Act::Copy, Act::Paste, Act::ZoomReset, Act::Mark, Act::Reader] {
+    for a in [Act::Back, Act::Forward, Act::Cut, Act::Copy, Act::Paste, Act::ZoomReset, Act::Mark, Act::Reader, Act::Print] {
         assert!(!a.enabled(&st), "{a:?}");
     }
     let busy = State { back: true, copy: true, paste: true, page: true, zoom: 1.5, marked: true, reader: true, ..st };
@@ -2778,7 +2804,7 @@ fn the_menus_hold_what_can_be_done() {
     // Letters: with Alt for a menu, and in an open menu for its entries.
     assert_eq!((menu::lettered("f"), menu::lettered("E"), menu::lettered("s"), menu::lettered("h"), menu::lettered("z"), menu::lettered("fe")), (Some(0), Some(1), Some(3), Some(5), None, None));
     assert_eq!(menu::beginning(BAR[0].rows, &st, "n"), [0, 1, 2]);
-    assert_eq!(menu::beginning(BAR[0].rows, &st, "Q"), [10]);
+    assert_eq!(menu::beginning(BAR[0].rows, &st, "Q"), [11]);
     assert_eq!(menu::beginning(history, &st, "b"), [] as [usize; 0]);
 
     // Where things are. Text is taken to be 7 pixels a letter.

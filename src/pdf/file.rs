@@ -40,6 +40,8 @@ pub struct File {
     busy: RefCell<Vec<u32>>,
     rebuilt: Cell<bool>,
     pub crypt: Option<Crypt>,
+    /// Where the newest of its tables is, and whether that is a stream.
+    newest: (usize, bool),
     /// It is locked, and an empty password does not open it.
     pub locked: bool,
 }
@@ -88,6 +90,7 @@ impl File {
             busy: Default::default(),
             rebuilt: Cell::new(false),
             crypt: None,
+            newest: (0, false),
             locked: false,
         };
         if !f.read_tables() || !f.has_root() {
@@ -118,6 +121,25 @@ impl File {
             }
         }
         Ok(f)
+    }
+
+    /// What an update written after the file has to go on from: where its newest table is, and whether that
+    /// is a stream. Nothing where the tables are wrong, and an update has to come with a whole one.
+    pub fn newest(&self) -> Option<(usize, bool)> {
+        (!self.rebuilt.get() && self.newest.0 > 0).then_some(self.newest)
+    }
+
+    /// Where every object is: its number, and the three fields a cross-reference stream has for it.
+    pub fn places(&self) -> Vec<(u32, [usize; 3])> {
+        let mut all: Vec<_> = self.xref.borrow().iter().map(|(n, e)| (*n, match *e { Entry::At(at) => [1, at, 0], Entry::In(stm, i) => [2, stm as usize, i as usize] })).collect();
+        all.sort_unstable();
+        all
+    }
+
+    /// The first number no object of the file has.
+    pub fn next_number(&self) -> u32 {
+        let said = self.trailer.get("Size").and_then(|o| o.int()).and_then(|n| u32::try_from(n).ok()).filter(|&n| n < 1 << 24).unwrap_or(1);
+        self.xref.borrow().keys().max().map_or(1, |n| n.saturating_add(1)).max(said).max(1)
     }
 
     fn has_root(&self) -> bool {
@@ -153,6 +175,7 @@ impl File {
             }
             next = d.get("Prev").and_then(|o| o.int()).filter(|&p| p > 0).map(|p| p as usize);
             if !any {
+                self.newest = (off, d.is("Type", "XRef"));
                 self.trailer = d;
                 any = true;
             } else {
@@ -381,7 +404,7 @@ impl File {
             }
         };
         let at = at.min(data.len());
-        Some((num, generation, Obj::Stream(Rc::new(Stream { dict: (**dict).clone(), at, len: len.min(data.len() - at), id: (num, generation) }))))
+        Some((num, generation, Obj::Stream(Rc::new(Stream { dict: (**dict).clone(), at, len: len.min(data.len() - at), id: (num, generation), own: None }))))
     }
 
     /// The object of a number; nothing if there is none, or if reading it needs itself.
@@ -495,7 +518,7 @@ impl File {
             Obj::Str(s) => Obj::Str(Rc::new(c.bytes(c.strings, &s, num, generation))),
             Obj::Array(a) if a.iter().any(|o| matches!(o, Obj::Str(_) | Obj::Array(_) | Obj::Dict(_))) => Obj::Array(Rc::new(a.iter().map(|o| self.deciphered(o.clone(), num, generation, depth + 1)).collect())),
             Obj::Dict(d) => Obj::Dict(Rc::new(self.deciphered_dict(&d, num, generation, depth))),
-            Obj::Stream(s) => Obj::Stream(Rc::new(Stream { dict: self.deciphered_dict(&s.dict, num, generation, depth), at: s.at, len: s.len, id: s.id })),
+            Obj::Stream(s) => Obj::Stream(Rc::new(Stream { dict: self.deciphered_dict(&s.dict, num, generation, depth), at: s.at, len: s.len, id: s.id, own: None })),
             other => other,
         }
     }
@@ -506,6 +529,9 @@ impl File {
 
     /// The bytes of a stream as the file holds them, deciphered.
     pub fn raw(&self, s: &Stream) -> Vec<u8> {
+        if let Some(own) = &s.own {
+            return own.to_vec();
+        }
         let bytes = &self.data[s.at..s.at + s.len];
         match &self.crypt {
             Some(c) if !s.dict.is("Type", "XRef") && !(s.dict.is("Type", "Metadata") && !c.metadata) => c.bytes(c.streams, bytes, s.id.0, s.id.1),

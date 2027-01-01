@@ -130,6 +130,8 @@ pub struct Frame {
     pub theme: Option<crate::css::Color>,
     /// What the page has for the Edit menu to act on.
     pub editable: crate::interact::Editable,
+    /// The page has something of its own to do for Ctrl+P.
+    pub prints: bool,
 }
 
 /// The window's end of a tab's page thread. Dropping it ends the thread.
@@ -382,7 +384,7 @@ impl<W: Fn()> Host<W> {
         self.stale = false;
         let theme = crate::apps::open().and_then(|_| crate::manifest::theme(&page.dom));
         let editable = crate::apart::editable().unwrap_or_else(|| page.editable());
-        let frame = Frame { w: canvas.w, h: canvas.h, px: canvas.px, scale: canvas.scale, scroll, height: page.height, title: page.title.clone(), url: page.url.clone(), theme, editable };
+        let frame = Frame { w: canvas.w, h: canvas.h, px: canvas.px, scale: canvas.scale, scroll, height: page.height, title: page.title.clone(), url: page.url.clone(), theme, editable, prints: crate::pdf::view::prints() };
         self.tell(Note::Frame(frame));
     }
 }
@@ -418,7 +420,7 @@ fn run(cmds: Receiver<Cmd>, notes: Sender<Note>, wake: impl Fn(), own: Sender<Cm
             for _ in batch[..i].iter().filter(|c| matches!(c, Cmd::Far(crate::apart::Down::Post { .. }))) {
                 host.tell(Note::Up(crate::apart::Up::Heard));
             }
-            let keep: Vec<Cmd> = batch.drain(..i).filter(|c| matches!(c, Cmd::View { .. } | Cmd::Visible(_) | Cmd::Again | Cmd::Dev(_) | Cmd::Far(crate::apart::Down::Framed(..)))).collect();
+            let keep: Vec<Cmd> = batch.drain(..i).filter(|c| matches!(c, Cmd::View { .. } | Cmd::Visible(_) | Cmd::Again | Cmd::Dev(_) | Cmd::Far(crate::apart::Down::Framed(..) | crate::apart::Down::Holds(..)))).collect();
             batch.splice(0..0, keep);
         }
         let mut hover = None;
@@ -447,6 +449,7 @@ fn run(cmds: Receiver<Cmd>, notes: Sender<Note>, wake: impl Fn(), own: Sender<Cm
                     host.net.top = above.last().cloned();
                     crate::apart::set_above(above, away);
                 }
+                Cmd::Far(crate::apart::Down::Holds(url, r)) => drop(host.net.warm.insert(url.to_string(), *r)),
                 Cmd::Far(crate::apart::Down::Post { data, origin, target }) => {
                     // Only the origin it was meant for gets to see it.
                     host.act(|p, net, fonts| {

@@ -235,6 +235,11 @@ impl Walk<'_> {
             }
             len = z;
             if !show {
+                // Text that cannot be selected parts the white space on both sides of it.
+                if let Some(g) = self.gap.take_if(|_| st.visibility == Visibility::Visible && !c.is_whitespace()) {
+                    self.push(' ', Some(g));
+                    self.last = Some('x');
+                }
                 continue;
             }
             if c == '\n' && lines {
@@ -307,7 +312,7 @@ impl Walk<'_> {
         match tag {
             "br" => {
                 self.pass(n, 0);
-                if !self.done && st.user_select != UserSelect::None {
+                if !self.done && st.user_select != UserSelect::None && st.visibility == Visibility::Visible {
                     self.cut();
                     if !self.done {
                         self.push('\n', None);

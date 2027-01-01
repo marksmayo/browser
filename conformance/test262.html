@@ -1,0 +1,88 @@
+<!DOCTYPE html>
+<meta charset="utf-8">
+<title>test262</title>
+<p id="summary">running</p>
+<script>
+// Runs the tests of ECMA-262 that the server (test262.py) hands out, each in a frame of its own, as
+// https://github.com/tc39/test262/blob/main/INTERPRETING.md says, and tells the server how they went.
+'use strict';
+const LONGEST = 10000;
+const where = (p) => p + location.search;
+let harness, frames = [];
+
+function frame(base) {
+  const f = document.createElement('iframe');
+  document.body.append(f);
+  frames.push(f);
+  const w = f.contentWindow, d = f.contentDocument;
+  if (base) { const b = d.createElement('base'); b.href = base; d.head.append(b); }
+  return w;
+}
+// Runs a script in a frame. Answers with the error it threw, in a list, or with an empty one.
+function run(w, code) {
+  const threw = [], d = w.document, s = d.createElement('script');
+  const hear = (e) => { threw.push(e.error); e.preventDefault(); e.stopImmediatePropagation(); };
+  w.addEventListener('error', hear, true);
+  s.textContent = code;
+  d.body.append(s);
+  w.removeEventListener('error', hear, true);
+  return threw;
+}
+// What the tests ask of the host.
+function host(w) {
+  return {
+    global: w,
+    createRealm() { const other = frame(); return other.$262 = host(other); },
+    evalScript(code) { const threw = run(w, code); if (threw.length) throw threw[0]; },
+    detachArrayBuffer(b) { new MessageChannel().port1.postMessage(null, [b]); return null; },
+    IsHTMLDDA: w.document.all,
+  };
+}
+function called(e) { try { return e.constructor.name; } catch (_) { return String(e); } }
+
+async function once(t, strict) {
+  const w = frame(location.origin + '/t/' + t.path), want = t.negative;
+  let done, threw = [];
+  const finished = new Promise((yes) => { done = yes; });
+  w.$262 = host(w);
+  w.print = (s) => { s = String(s); if (s === 'Test262:AsyncTestComplete') done(true); else if (s.startsWith('Test262:AsyncTestFailure')) done(false); };
+  const late = setTimeout(() => done(false), LONGEST);
+  try {
+    if (!t.raw) {
+      const needs = ['assert.js', 'sta.js', ...(t.async ? ['doneprintHandle.js'] : []), ...t.includes];
+      for (const n of needs) if (run(w, harness[n]).length) return false;
+    }
+    if (t.module) {
+      // A module is there once what it waits for is, and a promise tells of it, whatever went wrong.
+      w.__over = (e) => { threw = e; if (e.length || !t.async) done(!e.length); };
+      run(w, `import(${JSON.stringify('/t/' + t.path)}).then(() => __over([]), (e) => __over([e]))`);
+      const fine = await finished;
+      return want ? threw.length > 0 && called(threw[0]) === want : fine;
+    }
+    threw = run(w, (strict ? '"use strict";\n' : '') + t.code);
+    if (want) return threw.length > 0 && called(threw[0]) === want;
+    if (threw.length) return false;
+    return t.async ? await finished : true;
+  } catch (e) {
+    return false;
+  } finally {
+    clearTimeout(late);
+    for (const f of frames.splice(0)) f.remove();
+  }
+}
+
+(async () => {
+  harness = await (await fetch('/harness')).json();
+  for (;;) {
+    const some = await (await fetch(where('/next'))).json();
+    if (!some.length) break;
+    const went = {};
+    for (const t of some) {
+      went[t.path] = true;
+      for (const strict of t.modes) if (!await once(t, strict)) { went[t.path] = false; break; }
+    }
+    await fetch(where('/done'), { method: 'POST', body: JSON.stringify(went) });
+  }
+  document.getElementById('summary').textContent = 'finished';
+})();
+</script>

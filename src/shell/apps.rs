@@ -341,7 +341,7 @@ impl App {
     }
 
     pub(super) fn open_app_menu(&mut self) {
-        let mut rows = vec![Some(Act::Back), Some(Act::Forward), Some(Act::Reload), None, Some(Act::Find), Some(Act::ZoomIn), Some(Act::ZoomOut), Some(Act::ZoomReset), None, Some(Act::CopyAddress), Some(Act::InBrowser)];
+        let mut rows = vec![Some(Act::Back), Some(Act::Forward), Some(Act::Reload), None, Some(Act::Find), Some(Act::ZoomIn), Some(Act::ZoomOut), Some(Act::ZoomReset), Some(Act::Print), None, Some(Act::CopyAddress), Some(Act::InBrowser)];
         if self.app.as_ref().is_some_and(|a| apps::home().is_some_and(|h| h.join(&a.key).exists())) {
             rows.push(Some(Act::RemoveApp));
         }
@@ -524,6 +524,7 @@ mod tests {
         app.render(900, 600 + chrome_h(false) as u32);
         // Neither a press that comes too soon nor Enter alone says yes.
         let yes = app.ask_places()[1];
+        app.asking.as_mut().unwrap().since = std::time::Instant::now();
         press(&mut app, yes);
         app.asking.as_mut().unwrap().since = std::time::Instant::now() - SOON;
         app.key_event(&Key::Named(NamedKey::Enter), None, true, false);

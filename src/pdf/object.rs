@@ -8,8 +8,9 @@ const DEEPEST: usize = 64;
 /// The most things one array or dictionary is read to hold.
 const MOST: usize = 4 << 20;
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Default)]
 pub enum Obj {
+    #[default]
     Null,
     Bool(bool),
     Int(i64),
@@ -33,6 +34,15 @@ pub struct Stream {
     pub len: usize,
     /// The object it is: part of the key that deciphers it.
     pub id: (u32, u16),
+    /// The bytes themselves, where the stream was made here and is not in the file.
+    pub own: Option<Rc<Vec<u8>>>,
+}
+
+impl Stream {
+    /// A stream made here.
+    pub fn made(dict: Dict, data: Vec<u8>) -> Obj {
+        Obj::Stream(Rc::new(Stream { dict, at: 0, len: data.len(), id: (0, 0), own: Some(Rc::new(data)) }))
+    }
 }
 
 impl Dict {
@@ -49,6 +59,14 @@ impl Dict {
             None => self.0.push((key.into(), v)),
         }
     }
+    pub fn remove(&mut self, key: &str) {
+        self.0.retain(|e| &*e.0 != key);
+    }
+    /// The dictionary with a key set, for writing one out.
+    pub fn with(mut self, key: &str, v: Obj) -> Dict {
+        self.set(key, v);
+        self
+    }
     pub fn name(&self, key: &str) -> Option<&str> {
         self.get(key).and_then(|o| o.name())
     }
@@ -58,7 +76,22 @@ impl Dict {
     }
 }
 
+impl From<Dict> for Obj {
+    fn from(d: Dict) -> Obj {
+        Obj::Dict(Rc::new(d))
+    }
+}
+
 impl Obj {
+    pub fn of(name: &str) -> Obj {
+        Obj::Name(name.into())
+    }
+    pub fn list(items: Vec<Obj>) -> Obj {
+        Obj::Array(Rc::new(items))
+    }
+    pub fn numbers(n: &[f32]) -> Obj {
+        Obj::list(n.iter().map(|v| Obj::Real(*v as f64)).collect())
+    }
     pub fn name(&self) -> Option<&str> {
         match self {
             Obj::Name(n) => Some(n),
@@ -155,6 +188,13 @@ fn pdf_doc(b: u8) -> char {
         0xA0 => '\u{20AC}',
         _ => b as char,
     }
+}
+
+/// Text as a PDF writes it: a byte to a character where PDFDocEncoding has them all, else UTF-16.
+pub fn untext(s: &str) -> Vec<u8> {
+    let plain: Option<Vec<u8>> = s.chars().map(|c| if matches!(c, '\t' | '\n' | '\r' | ' '..='~') { Some(c as u8) } else { (0x18..=0xFFu8).filter(|b| !(0x20..0x80).contains(b)).find(|&b| pdf_doc(b) == c && c != '\u{FFFD}') }).collect();
+    // What would be taken for the mark of another encoding is written in the one that has a mark of its own.
+    plain.filter(|p| !p.starts_with(&[0xFE, 0xFF]) && !p.starts_with(&[0xFF, 0xFE]) && !p.starts_with(&[0xEF, 0xBB, 0xBF])).unwrap_or_else(|| [0xFE, 0xFF].into_iter().chain(s.encode_utf16().flat_map(u16::to_be_bytes)).collect())
 }
 
 pub fn is_space(b: u8) -> bool {
