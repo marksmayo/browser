@@ -2841,11 +2841,12 @@ fn text_is_found_in_the_page() {
     let mut c = crate::paint::Canvas::new(800, 600);
     p.page.paint(&mut c, &mut p.fonts, 0.0, 0.0);
     let marked = |c: &crate::paint::Canvas, x: usize, y: usize| (30..36).any(|x2| c.px[y * 800 + x + x2 - 30] & 0xFF < 0x90 && c.px[y * 800 + x + x2 - 30] >> 16 & 0xFF > 0xC0);
-    assert!(marked(&c, 30, 10) && !marked(&c, 70, 10) && !marked(&c, 30, 30));
+    // Just above the letters, whose own edges have colours.
+    assert!(marked(&c, 30, 5) && !marked(&c, 70, 5) && !marked(&c, 30, 25));
     seek(&mut p, "", 0);
     let mut c = crate::paint::Canvas::new(800, 600);
     p.page.paint(&mut c, &mut p.fonts, 0.0, 0.0);
-    assert!(!marked(&c, 30, 10));
+    assert!(!marked(&c, 30, 5));
 }
 
 #[test]
