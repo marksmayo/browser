@@ -6635,12 +6635,13 @@
     'afterprint beforeprint beforeunload hashchange languagechange message messageerror offline online pagehide pageshow popstate rejectionhandled storage unhandledrejection unload').split(' ')) if (!('on' + k in g)) g['on' + k] = null;
   // What `Object.prototype.toString` calls them.
   for (const k of Object.getOwnPropertyNames(g)) {
-    if (!/^[A-Z]/.test(k)) continue;
+    if (!/^[A-Z]/.test(k) || native.has(k)) continue;
     const c = g[k], p = typeof c === 'function' && c.prototype;
-    if (p && !native.has(k) && !Object.hasOwn(p, Symbol.toStringTag)) Object.defineProperty(p, Symbol.toStringTag, { value: k, configurable: true });
+    if (p && !Object.hasOwn(p, Symbol.toStringTag)) Object.defineProperty(p, Symbol.toStringTag, { value: k, configurable: true });
   }
   // What the window of a frame starts with: everything here that the language does not bring itself.
-  for (const k of Object.getOwnPropertyNames(g)) if (!k.startsWith('__')) platform.push([k, Object.getOwnPropertyDescriptor(g, k)]);
+  // `Temporal` is left alone, as it is made when first looked at.
+  for (const k of Object.getOwnPropertyNames(g)) if (!k.startsWith('__') && k !== 'Temporal') platform.push([k, Object.getOwnPropertyDescriptor(g, k)]);
   // Elements can be named as if they were variables: by id, or some by name. That is looked at last.
   function nameWindow(view, doc) {
     // Most names asked for are of nothing at all (`typeof feature`, the handler of an event passing by):

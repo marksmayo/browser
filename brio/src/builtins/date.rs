@@ -10,7 +10,7 @@ const DAYS: [&str; 7] = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday",
 const MONTHS: [&str; 12] = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
 
 /// Days since 1970 of a date.
-fn days(y: i64, m: i64, d: i64) -> i64 {
+pub fn days(y: i64, m: i64, d: i64) -> i64 {
     let y = y + m.div_euclid(12);
     let m = m.rem_euclid(12) + 1;
     let y = if m <= 2 { y - 1 } else { y };
@@ -19,19 +19,23 @@ fn days(y: i64, m: i64, d: i64) -> i64 {
     let doy = (153 * (m + if m > 2 { -3 } else { 9 }) + 2) / 5;
     era * 146097 + yoe * 365 + yoe / 4 - yoe / 100 + doy - 719468 + d - 1
 }
-/// Year, month from 0, day, hour, minute, second, millisecond, weekday.
-fn fields(t: f64) -> [i64; 8] {
-    let day = (t / DAY).floor();
-    let ms = (t - day * DAY) as i64;
-    let z = day as i64 + 719468;
+/// Year, month from 0 and day, so many days from 1970.
+pub fn date_of(day: i64) -> (i64, i64, i64) {
+    let z = day + 719468;
     let era = z.div_euclid(146097);
     let doe = z - era * 146097;
     let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
     let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
     let mp = (5 * doy + 2) / 153;
     let m = if mp < 10 { mp + 2 } else { mp - 10 };
-    let y = yoe + era * 400 + (m < 2) as i64;
-    [y, m, doy - (153 * mp + 2) / 5 + 1, ms / 3_600_000, ms / 60_000 % 60, ms / 1000 % 60, ms % 1000, (day as i64 + 4).rem_euclid(7)]
+    (yoe + era * 400 + (m < 2) as i64, m, doy - (153 * mp + 2) / 5 + 1)
+}
+/// Year, month from 0, day, hour, minute, second, millisecond, weekday.
+fn fields(t: f64) -> [i64; 8] {
+    let day = (t / DAY).floor();
+    let ms = (t - day * DAY) as i64;
+    let (y, m, d) = date_of(day as i64);
+    [y, m, d, ms / 3_600_000, ms / 60_000 % 60, ms / 1000 % 60, ms % 1000, (day as i64 + 4).rem_euclid(7)]
 }
 fn time(y: f64, mo: f64, d: f64, h: f64, mi: f64, s: f64, ms: f64) -> f64 {
     let all = [y, mo, d, h, mi, s, ms];
@@ -531,6 +535,10 @@ pub fn setup(vm: &mut Vm) {
             ("toISOString", 0, |vm, this, _| {
                 let t = this_time(vm, this)?;
                 if t.is_nan() { vm.range_err("Invalid time value") } else { Ok(vm.str(&iso_text(t))) }
+            }),
+            ("toTemporalInstant", 0, |vm, this, _| {
+                let t = this_time(vm, this)?;
+                super::temporal::from_date(vm, t)
             }),
             ("toJSON", 1, |vm, this, _| {
                 let o = Value::obj(vm.to_object(this)?);

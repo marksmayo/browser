@@ -312,7 +312,8 @@ impl Vm {
             if let Some((i, f)) = g.shape.find(k) {
                 if f & ACCESSOR == 0 {
                     *s = Site { kind: 1, slot: i as u32, epoch: self.epoch, shape: g.shape.0, ..Site::new(k) };
-                    return Ok(g.slot(i));
+                    let v = g.slot(i);
+                    return Ok(if v.is_empty() { self.lazy_proto(g) } else { v });
                 }
             }
         }
