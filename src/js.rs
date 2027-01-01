@@ -1912,7 +1912,7 @@ fn natives() -> Vec<(&'static str, NativeFn)> {
             "quirks" => Value::from(h.dom.quirks),
             // What is kept with the place in the list of places that the page is at.
             "state" => {
-                let (state, manual) = crate::trail::found();
+                let (state, manual) = crate::trail::found(&h.base);
                 s(&format!("{}{}", if manual { "m" } else { "a" }, state.unwrap_or_default()), ctx)
             }
             // In a frame of another origin: the origins of the documents that hold this page, the nearest first.

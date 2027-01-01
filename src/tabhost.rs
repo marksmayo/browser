@@ -353,7 +353,9 @@ impl<W: Fn()> Host<W> {
         if page.failed.is_some() || page.status >= 400 {
             self.tell(Note::Failed { id });
         }
-        self.tell(Note::Loaded { id, url: page.url.clone(), push });
+        // Places its scripts have made already are told of after the one it was loaded at.
+        let at = crate::trail::loaded_at().unwrap_or_else(|| page.url.clone());
+        self.tell(Note::Loaded { id, url: at, push });
         self.page = Some(page);
         self.stale = true;
         self.look();

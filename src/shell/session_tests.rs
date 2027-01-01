@@ -271,6 +271,14 @@ fn going_back_and_on_finds_pages_as_they_were_left() {
     app.go(-1);
     arrive(&mut app);
     assert_eq!((title(&app), app.tabs[0].hist_pos), ("Long", 0));
+    // A page that makes a place while it loads has been at the one before it too.
+    let eager = site("eager", &[("e.html", "<title>E</title><script>history.replaceState(1, '', '?one'); history.pushState(2, '', '?two')</script>")]);
+    app.new_tab();
+    app.load(eager.clone(), true);
+    arrive(&mut app);
+    until(&mut app, "both places", |a| a.tabs[1].history.len() == 2);
+    assert_eq!(app.tabs[1].history.iter().map(|u| u.query().unwrap()).collect::<Vec<_>>(), ["one", "two"]);
+    app.close_tab(1);
     // A page that has no such place has it loaded, rather than asked for it for ever.
     app.entry(0, Move::Lost(1));
     arrive(&mut app);

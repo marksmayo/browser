@@ -12,7 +12,7 @@ use crate::forms;
 use crate::map::HashMap;
 use crate::net::Net;
 use crate::page::Page;
-use std::cell::{Cell, RefCell};
+use std::cell::RefCell;
 use std::time::{Duration, Instant};
 use url::Url;
 
@@ -52,8 +52,8 @@ thread_local! {
     /// The state of the place whose page is about to be built, and whether its scripts see to the scrolling.
     static COMING: RefCell<Option<(Option<String>, bool)>> = const { RefCell::new(None) };
     static MOVES: RefCell<Vec<Move>> = const { RefCell::new(Vec::new()) };
-    /// The number of the page's load, by which the window knows the place that is meant.
-    static LOAD: Cell<u64> = const { Cell::new(0) };
+    /// The address the page had before its scripts began.
+    static FIRST: RefCell<Option<Url>> = const { RefCell::new(None) };
 }
 
 /// A page is about to be built for a load: what the one before it said of its places is over.
@@ -62,8 +62,17 @@ pub fn arriving(with: Option<&Resume>) {
     MOVES.with(|m| m.borrow_mut().clear());
 }
 
+/// The address of the place a page was loaded at, if its scripts have made others while it was being built.
+pub fn loaded_at() -> Option<Url> {
+    MOVES.with(|m| match m.borrow().first()? {
+        Move::Here { push: false, url, .. } => Some(url.clone()),
+        _ => FIRST.with(|f| f.borrow().clone()),
+    })
+}
+
 /// What the page's scripts find in `history.state` to begin with, as JSON, and whether they see to the scrolling.
-pub fn found() -> (Option<String>, bool) {
+pub fn found(url: &Url) -> (Option<String>, bool) {
+    FIRST.set(Some(url.clone()));
     COMING.take().unwrap_or_default()
 }
 
@@ -440,15 +449,20 @@ mod tests {
     fn moves_are_told_once() {
         let u = Url::parse("https://a.example/").unwrap();
         arriving(Some(&Resume { state: Some("1".into()), manual: true, ..Resume::default() }));
-        assert_eq!(found(), (Some("1".into()), true));
-        assert_eq!(found(), (None, false));
+        let first = Url::parse("https://a.example/first").unwrap();
+        assert_eq!(found(&first), (Some("1".into()), true));
+        assert_eq!(found(&first), (None, false));
+        assert_eq!(loaded_at(), None);
         moved(0, 0, Some("2".into()), &u, false);
         moved(1, 0, Some("3".into()), &u, true);
         moved(1, 0, Some("x".repeat(MOST_STATE + 1)), &u, true);
         moved(2, -1, None, &u, false);
         moved(3, -2, None, &u, false);
-        let here = Move::Here { push: true, url: u, state: None, manual: true };
+        assert_eq!(loaded_at(), Some(first));
+        let here = Move::Here { push: true, url: u.clone(), state: None, manual: true };
         assert_eq!(moves(), [here, Move::By(-1), Move::Lost(-2)]);
         assert!(moves().is_empty());
+        moved(1, 0, None, &u, false);
+        assert_eq!(loaded_at(), Some(u));
     }
 }
