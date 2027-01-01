@@ -2262,7 +2262,7 @@ mod tests {
         let coloured = |s: &Shot| (0..20).any(|y| (0..40).any(|x| { let p = s.px(x, y); p.0 != p.1 || p.1 != p.2 }));
         assert_eq!(coloured(&squares("", "aaa")), WAY != Way::Plain);
         // What is faded, or painted on a canvas of its own, is mixed with what is behind it only later.
-        for style in ["opacity:.99", "transform:rotate(5deg)", "filter:blur(0)"] {
+        for style in ["opacity:.99", "transform:rotate(5deg);transform-origin:0 0", "filter:blur(0)"] {
             let s = squares(style, "aaa");
             assert!(s.inked(0, 0, 40, 20) && !coloured(&s), "{style}");
         }
