@@ -360,7 +360,7 @@ fn plist(app: &App) -> String {
         "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n<plist version=\"1.0\"><dict>\n\
 <key>CFBundleName</key><string>{name}</string>\n<key>CFBundleDisplayName</key><string>{name}</string>\n<key>CFBundleIdentifier</key><string>swish.app.{}</string>\n\
 <key>CFBundleExecutable</key><string>app</string>\n<key>CFBundleIconFile</key><string>app</string>\n<key>CFBundlePackageType</key><string>APPL</string>\n\
-<key>CFBundleShortVersionString</key><string>1.0</string>\n<key>NSHighResolutionCapable</key><true/>\n</dict></plist>\n",
+<key>CFBundleShortVersionString</key><string>1.0</string>\n<key>NSHighResolutionCapable</key><true/>\n<key>NSMicrophoneUsageDescription</key><string>A page you said yes to would like to listen.</string>\n</dict></plist>\n",
         app.key
     )
 }

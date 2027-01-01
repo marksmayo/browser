@@ -225,6 +225,14 @@ Done:
 - WebRTC data channels (`src/rtc/`, `src/webrtc.js`): `RTCPeerConnection` with offers, answers, candidates,
   restarts and statistics; STUN, ICE, DTLS 1.2 and SCTP written here. The page is told a made-up name and
   not the machine's address. `conformance/webrtc_interop.py` tries it against Chrome.
+- Sound (`src/audio/`): out of the machine through WASAPI, CoreAudio and ALSA, which are opened when a page first
+  plays; WAV, MP3, AAC (LC), FLAC, Vorbis and Opus, in the files the web has them in; `<audio>` and `new Audio()` with
+  controls (`src/media.js`).
+- Web Audio (`src/audio.js`): every node, parameters and what is planned for them, `OfflineAudioContext`,
+  `decodeAudioData`, `AudioWorklet` with processors on the thread of the sound. Nothing plays before the user has done
+  something in the page.
+- The microphone: `getUserMedia({ audio })` and `enumerateDevices`; each page asks anew, and a red sign shows in its tab
+  while it is on.
 - Canvas 2D (`src/canvas.rs` over `src/vector.rs`), `Path2D`, `OffscreenCanvas`, `createImageBitmap`,
   export as PNG, JPEG and WebP.
 - PDF files (`src/pdf/`), in tabs and in frames: fonts, pictures, shadings, transparency and layers;
@@ -244,10 +252,10 @@ Done:
 | 3.49 | Canvas: `filter`, right-to-left text, web fonts only a canvas uses, drawing off the page's thread | M |
 | 3.50 | WebGL and WebGL 2, through `wgpu` | XL |
 | 3.51 | WebGPU | XL |
-| 3.52 | `<audio>`: sound out of the machine, MP3, AAC, Opus, Vorbis, FLAC and WAV | L |
+| 3.52 | `<audio>`, what is left: playing a file while it still comes (radio, long recordings), streams as `srcObject`, text tracks; HE-AAC; trying the sound out on a Mac and on Linux machines | M |
 | 3.53 | `<video>`: MP4 and WebM read, H.264 and VP9 decoded, sound and picture kept together, controls | XL |
 | 3.54 | AV1 and the machine's own video decoders; Media Source Extensions, which most streaming sites need | XL |
-| 3.55 | Web Audio: the graph and its nodes, offline rendering, `decodeAudioData`, `AudioWorklet`; the microphone (`getUserMedia` for sound, asking the user, a sign while it is on, `enumerateDevices`) as a source. Needs the sound out and the decoders of 3.52, which come first. *Next* | XL |
+| 3.55 | Web Audio and the microphone, what is left: echo cancelling, noise suppression and the other constraints, remembering what a site was allowed, `allow="microphone"` for frames of other origins; measured ears in place of the worked-out ones for `HRTF`; trying microphones of every kind | M |
 | 3.56 | WebRTC, beyond data channels: camera (capture on each system, asking the user), calls with the microphone and the sound out of 3.55, RTP, RTCP and SRTP, Opus, VP8 or H.264, an echo canceller; relays (TURN), IPv6, and announcing its made-up names on the network so that two that hide their addresses meet without a STUN server | XL |
 | 3.57 | PDF viewer: knockout groups, colour profiles, JBIG2 with Huffman codes; fields that are worked out or checked by the file's own scripts (none of them are run), forms that are XFA only | S |
 | 3.58 | Drawing by the GPU, smooth scrolling, and repainting only what changed | XL |

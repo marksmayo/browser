@@ -10,9 +10,17 @@ const BAR: f32 = 34.0;
 /// of pressing is not an answer.
 const SOON: std::time::Duration = std::time::Duration::from_millis(500);
 
-/// The user is being asked whether a site is to be kept as an app.
+/// What the user is being asked.
+#[derive(Clone)]
+enum About {
+    /// Whether a site is to be kept as an app.
+    Keep(Rc<apps::Offer>),
+    /// Whether the page at an address may use the microphone.
+    Microphone(Url),
+}
+
 pub(super) struct Asking {
-    offer: Rc<apps::Offer>,
+    about: About,
     /// The page asked for it, and waits for the answer.
     since: std::time::Instant,
     /// Which button is in hand: yes, or no.
@@ -22,6 +30,14 @@ pub(super) struct Asking {
 /// How high the rows above the page are, in logical pixels.
 pub(super) fn chrome_h(app: bool) -> f32 {
     if app { BAR } else { menu::BAR_H + TABS_H + TOOL_H }
+}
+
+/// The sign that the microphone is on: a white one on a red disc.
+pub(super) fn ear(c: &mut Canvas, x: f32, y: f32, s: f32) {
+    c.fill_circle(x, y, 9.0 * s, Color::rgb(208, 32, 32));
+    rrect(c, x - 1.9 * s, y - 5.6 * s, x + 1.9 * s, y + 1.2 * s, 1.9 * s, Color::WHITE);
+    arc(c, x, y - 0.6 * s, 3.6 * s, 0.0, 180.0, 1.1 * s, Color::WHITE);
+    line(c, (x, y + 3.0 * s), (x, y + 5.0 * s), 1.1 * s, Color::WHITE);
 }
 
 /// Is a colour a dark one, on which white can be read?
@@ -99,8 +115,17 @@ impl App {
     pub(super) fn ask_to_keep(&mut self) {
         let Some(offer) = self.tabs[self.active].offer.clone() else { return };
         self.close_menu();
-        self.asking = Some(Asking { offer, since: std::time::Instant::now(), at: None });
+        self.asking = Some(Asking { about: About::Keep(offer), since: std::time::Instant::now(), at: None });
         self.redraw();
+    }
+
+    /// A page that would listen to the microphone has to wait until its tab is on show, and
+    /// until nothing else is being asked.
+    fn ask_to_listen(&mut self) {
+        if self.asking.is_none() && let Some(url) = self.tabs[self.active].would_listen.take() {
+            self.close_menu();
+            self.asking = Some(Asking { about: About::Microphone(url), since: std::time::Instant::now(), at: None });
+        }
     }
 
     /// The page of a tab would have the user asked.
@@ -116,9 +141,13 @@ impl App {
     pub(super) fn answer(&mut self, yes: bool) {
         let Some(asking) = self.asking.take() else { return };
         self.redraw();
+        let offer = match asking.about {
+            About::Microphone(url) => return self.tabs[self.active].remote.send(Cmd::Microphone(url, yes)),
+            About::Keep(offer) => offer,
+        };
         let mut done = false;
         if let (true, Some(home), Ok(exe)) = (yes, self.app_home(), std::env::current_exe()) {
-            match apps::keep(&home, apps::menu().as_deref(), &exe, &asking.offer) {
+            match apps::keep(&home, apps::menu().as_deref(), &exe, &offer) {
                 Ok(app) => {
                     done = true;
                     self.tabs[self.active].offer = None;
@@ -206,7 +235,7 @@ impl App {
 
     fn ask_draw(&mut self) {
         let Some(a) = &self.asking else { return };
-        let (offer, at) = (a.offer.clone(), a.at);
+        let (about, at) = (a.about.clone(), a.at);
         let s = self.scale;
         let [p, yes, no] = self.ask_places();
         let (font, bold) = (self.ui_font, self.ui_bold);
@@ -218,17 +247,25 @@ impl App {
         rrect(c, p.0 - 1.0, p.1 - 1.0, p.2 + 1.0, p.3 + 1.0, 10.0 * s, FAINT);
         rrect(c, p.0, p.1, p.2, p.3, 9.0 * s, Color::WHITE);
         let x = p.0 + 16.0 * s;
-        c.text(&mut self.fonts, bold, 15.0 * s, x, p.1 + 29.0 * s, "Keep this site as an app?", TEXT, 0.0);
-        c.image(&offer.icon, x, p.1 + 46.0 * s, 48.0 * s, 48.0 * s);
+        // Who it is from is what the address says, not what the site does.
+        let (title, from, more, words) = match &about {
+            About::Keep(o) => ("Keep this site as an app?", o.manifest.start.clone(), "It gets a window of its own and a place in the menu.", ["Install", "Cancel"]),
+            About::Microphone(u) => ("May this site use the microphone?", u.clone(), "Until you leave the page. A red dot shows in its tab.", ["Allow", "Block"]),
+        };
+        let from = if from.scheme() == "file" { "A file on this computer".to_string() } else { from.origin().ascii_serialization() };
+        c.text(&mut self.fonts, bold, 15.0 * s, x, p.1 + 29.0 * s, title, TEXT, 0.0);
         let old = c.set_clip(p.0, p.1, p.2 - 12.0 * s, p.3);
         let tx = x + 62.0 * s;
-        c.text(&mut self.fonts, bold, 13.5 * s, tx, p.1 + 65.0 * s, offer.manifest.title(), TEXT, 0.0);
-        // Who it is from is what the address says, not what the site does.
-        let from = offer.manifest.start.origin().ascii_serialization();
-        c.text(&mut self.fonts, font, 12.5 * s, tx, p.1 + 85.0 * s, &from, MUTED, 0.0);
+        if let About::Keep(offer) = &about {
+            c.image(&offer.icon, x, p.1 + 46.0 * s, 48.0 * s, 48.0 * s);
+            c.text(&mut self.fonts, bold, 13.5 * s, tx, p.1 + 65.0 * s, offer.manifest.title(), TEXT, 0.0);
+            c.text(&mut self.fonts, font, 12.5 * s, tx, p.1 + 85.0 * s, &from, MUTED, 0.0);
+        } else {
+            c.text(&mut self.fonts, bold, 13.5 * s, x, p.1 + 75.0 * s, &from, TEXT, 0.0);
+        }
         c.restore_clip(old);
-        c.text(&mut self.fonts, font, 12.0 * s, x, p.1 + 114.0 * s, "It gets a window of its own and a place in the menu.", MUTED, 0.0);
-        for (r, label, first) in [(yes, "Install", true), (no, "Cancel", false)] {
+        c.text(&mut self.fonts, font, 12.0 * s, x, p.1 + 114.0 * s, more, MUTED, 0.0);
+        for (r, label, first) in [(yes, words[0], true), (no, words[1], false)] {
             let hot = at == Some(first);
             rrect(c, r.0, r.1, r.2, r.3, 7.0 * s, if first { if hot { INK_HOVER } else { INK } } else if hot { PAPER_HOVER } else { FIELD });
             let w = self.fonts.measure(bold, 12.5 * s, label);
@@ -271,6 +308,7 @@ impl App {
 
     /// What of all this lies over the rest of the window.
     pub(super) fn apps_draw(&mut self) {
+        self.ask_to_listen();
         if self.app.is_none() {
             self.keep_draw();
         }
@@ -332,7 +370,7 @@ impl App {
         let back = Color { a: 255, ..back };
         let ink = if dark(back) { Color::WHITE } else { TEXT };
         let soft = Color { a: 40, ..ink };
-        let (can_back, mid) = (tab.hist_pos > 0, h / 2.0);
+        let (can_back, listening, mid) = (tab.hist_pos > 0, tab.listening, h / 2.0);
         let title = self.title(&tab.title);
         let hover = self.hover;
         let lesser = app.display == crate::manifest::Display::MinimalUi;
@@ -355,6 +393,10 @@ impl App {
             let (ax, ay) = (55.0 * s + 5.0 * s, mid - 4.0 * s);
             c.fill_poly(&[(ax - 4.0 * s, ay), (ax + 1.5 * s, ay - 4.0 * s), (ax + 1.5 * s, ay + 1.5 * s)], ink);
             x = 76.0 * s;
+        }
+        if listening {
+            ear(c, x + 10.0 * s, mid, s);
+            x += 28.0 * s;
         }
         // Away from the app, or with this much of a browser, the bar says where the page is from.
         let from = at.filter(|u| !home || lesser && u.scheme() != "about").map(|u| u.origin().ascii_serialization());
@@ -474,6 +516,39 @@ mod tests {
         app.note(0, Note::Loaded { id, url: Url::parse("https://b.example/").unwrap(), push: true });
         assert!(app.asking.is_none() && app.tabs[0].offer.is_none());
         let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn the_microphone_is_asked_for_in_the_tab_on_show_and_a_sign_says_it_is_on() {
+        let mut app = window(false);
+        let size = (900, 600 + chrome_h(false) as u32);
+        let red = |app: &mut App| {
+            app.render(size.0, size.1);
+            app.canvas.px.iter().filter(|p| **p & 0xFFFFFF == 0xD02020).count()
+        };
+        assert_eq!(red(&mut app), 0);
+        app.note(0, Note::AskMicrophone(Url::parse("https://a.example/talk").unwrap()));
+        // While something else is being asked, this waits.
+        app.note(0, Note::App(offer()));
+        app.run(Act::Keep);
+        app.render(size.0, size.1);
+        assert!(matches!(app.asking.as_ref().unwrap().about, About::Keep(_)));
+        app.answer(false);
+        app.render(size.0, size.1);
+        assert!(matches!(&app.asking.as_ref().unwrap().about, About::Microphone(u) if u.path() == "/talk"));
+        let [_, yes, no] = app.ask_places();
+        press(&mut app, yes);
+        assert!(app.asking.is_some(), "too soon to be meant");
+        press(&mut app, no);
+        assert!(app.asking.is_none() && app.tabs[0].would_listen.is_none());
+        app.note(0, Note::Microphone(true));
+        assert!(red(&mut app) > 50);
+        app.note(0, Note::Microphone(false));
+        assert_eq!(red(&mut app), 0);
+        let mut app = window(true);
+        app.note(0, Note::Microphone(true));
+        app.render(900, 600 + BAR as u32);
+        assert!(app.canvas.px.iter().any(|p| *p & 0xFFFFFF == 0xD02020), "an app has no tabs to show it in");
     }
 
     #[test]

@@ -5,7 +5,7 @@
   const inner = g.__inner;
   const names = ['RTCPeerConnection', 'RTCSessionDescription', 'RTCIceCandidate', 'RTCDataChannel', 'RTCDataChannelEvent', 'RTCPeerConnectionIceEvent', 'RTCPeerConnectionIceErrorEvent',
     'RTCCertificate', 'RTCSctpTransport', 'RTCDtlsTransport', 'RTCIceTransport', 'RTCIceCandidatePair', 'RTCRtpTransceiver', 'RTCRtpSender', 'RTCRtpReceiver', 'RTCTrackEvent', 'RTCStatsReport', 'RTCError', 'RTCErrorEvent',
-    'MediaStream', 'MediaStreamTrack', 'MediaStreamTrackEvent', 'MediaDevices', 'MediaDeviceInfo'];
+    'MediaStream', 'MediaStreamTrack', 'MediaStreamTrackEvent', 'OverconstrainedError', ...(g.isSecureContext ? ['MediaDevices', 'MediaDeviceInfo', 'InputDeviceInfo'] : [])];
   let made = null;
   const all = () => {
     if (!made) {
@@ -20,5 +20,6 @@
     Object.defineProperty(g, k, d);
     inner.platform.push([k, d]);
   }
-  Object.defineProperty(g.navigator, 'mediaDevices', { configurable: true, enumerable: true, get() { return all().mediaDevices; } });
+  // Only pages nobody could have tampered with on the way may ask for a microphone.
+  if (g.isSecureContext) Object.defineProperty(g.navigator, 'mediaDevices', { configurable: true, enumerable: true, get() { return all().mediaDevices; } });
 })(globalThis);

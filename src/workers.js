@@ -202,6 +202,7 @@ const kind = tag.slice(8, -1);
   expose('Worker', Worker);
   heard((id, kind, text, buffers) => {
     if (kind === 'port') { const p = ports.get(id); if (p) deliver(p, text, buffers); return; }
+    if (kind === 'audio') { if (id) inner.audioSays(id, text, buffers); else { const m = JSON.parse(text); if (m[0] === 'opened' || m[0] === 'turn') inner.mediaSays(...m); else inner.micSays(id, text); }; return; }
     if (kind === 'service') { inner.serviceSays(text, buffers); return; }
     if (kind === 'told') { if (inWorker) arrived(g, text, buffers); return; }
     const w = workers.get(id);
@@ -261,4 +262,5 @@ const kind = tag.slice(8, -1);
   // What the language brings, which a worker keeps.
   const own = new Set(('Object Function Array String Number Boolean Symbol BigInt Math JSON Date RegExp Map Set WeakMap WeakSet WeakRef FinalizationRegistry Promise Proxy Reflect Error AggregateError EvalError RangeError ReferenceError SyntaxError TypeError URIError SuppressedError ' +
     'ArrayBuffer SharedArrayBuffer Atomics DataView Iterator AsyncIterator DisposableStack AsyncDisposableStack globalThis undefined NaN Infinity eval parseInt parseFloat isNaN isFinite encodeURI encodeURIComponent decodeURI decodeURIComponent escape unescape WebAssembly gc print').split(' ').concat(VIEWS));
+  inner.own = own;
 })(globalThis);

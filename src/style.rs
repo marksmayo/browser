@@ -1457,6 +1457,8 @@ tfoot { display: table-footer-group; vertical-align: middle }
 tr { display: table-row; vertical-align: inherit }
 col { display: table-column }
 colgroup { display: table-column-group }
+audio { display: none }
+audio[controls] { display: inline-block; width: 300px; height: 54px }
 [hidden] { display: none }
 td, th { display: table-cell; padding: 1px; vertical-align: inherit }
 th { text-align: center }

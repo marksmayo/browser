@@ -19,10 +19,14 @@ use std::time::Instant;
 use url::Url;
 
 /// What makes up the platform, in order.
-const PRELUDE: [(&str, &str); 7] = [("dom.js", include_str!("dom.js")), ("streams.js", include_str!("streams.js")), ("workers.js", include_str!("workers.js")), ("xml.js", include_str!("xml.js")), ("webrtc.js", include_str!("webrtc-lazy.js")), ("idb.js", include_str!("idb.js")), ("later.js", include_str!("later.js"))];
+const PRELUDE: [(&str, &str); 8] = [("dom.js", include_str!("dom.js")), ("streams.js", include_str!("streams.js")), ("workers.js", include_str!("workers.js")), ("xml.js", include_str!("xml.js")), ("webrtc.js", include_str!("webrtc-lazy.js")), ("audio.js", include_str!("audio-lazy.js")), ("idb.js", include_str!("idb.js")), ("later.js", include_str!("later.js"))];
 
 #[path = "xmljs.rs"]
 mod xmljs;
+#[path = "audio/page.rs"]
+pub mod audiopage;
+#[path = "audio/worklet.rs"]
+mod audioworklet;
 
 thread_local! {
     /// An engine that is ready for the next page.
@@ -2615,6 +2619,7 @@ fn natives() -> Vec<(&'static str, NativeFn)> {
     }));
     databases(&mut v);
     xmljs::natives(&mut v);
+    audiopage::natives(&mut v);
     services(&mut v);
     frames_apart(&mut v);
     // __jobs(): do what promises have to do now
@@ -2709,6 +2714,7 @@ fn natives() -> Vec<(&'static str, NativeFn)> {
             "script-inline" => crate::csp::allows_inline(Kind::Script, &what, nonce.as_deref(), by_script),
             "script-attr" => crate::csp::allows_inline(Kind::ScriptAttr, &what, None, false),
             "connect" => at(&what).is_none_or(|u| crate::csp::allows(Kind::Connect, &u)),
+            "media" => at(&what).is_none_or(|u| crate::csp::allows(Kind::Media, &u)),
             "eval" => crate::csp::allows_eval(),
             "guards" => crate::csp::guards_eval(),
             "on" => crate::csp::any(),
@@ -3478,6 +3484,7 @@ impl Js {
         // What the user does lets a page in a frame send the page around it elsewhere, for a moment.
         if matches!(kind, "mousedown" | "mouseup" | "click" | "keydown") {
             crate::apart::acted();
+            crate::audio::acted();
         }
         if (kind, node) == ("scroll", None) {
             host(|h| h.window = y);

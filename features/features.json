@@ -459,7 +459,7 @@
     {
       "category": "Graphics and media",
       "event": "Audio and video playback",
-      "ours": "none",
+      "ours": "silver",
       "chrome": "gold",
       "firefox": "gold",
       "edge": "gold",
@@ -502,7 +502,7 @@
     {
       "category": "Graphics and media",
       "event": "Web Audio",
-      "ours": "none",
+      "ours": "silver",
       "chrome": "gold",
       "firefox": "gold",
       "edge": "gold",

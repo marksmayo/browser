@@ -1340,7 +1340,7 @@ impl<'a> Builder<'a> {
                         }
                         LBox::new(st, Some(node), Kind::Replaced(Replaced::Canvas(node, size("width", 300.0), size("height", 150.0))))
                     }
-                    "iframe" | "video" | "embed" | "audio" => LBox::new(st, Some(node), Kind::Replaced(Replaced::Empty)),
+                    "iframe" | "video" | "embed" => LBox::new(st, Some(node), Kind::Replaced(Replaced::Empty)),
                     // An <object> that holds a PDF is a frame for the viewer, as an <embed> is: unless none came.
                     "object" if crate::pdf::view::object(e.attr("type"), e.attr("data")) && !dom.frames.values().any(|&el| el == node) => LBox::new(st, Some(node), Kind::Replaced(Replaced::Empty)),
                     "input" if !(st.bare && matches!(crate::forms::input_type(e).as_str(), "checkbox" | "radio")) => {

@@ -4,6 +4,7 @@
 pub mod anim;
 pub mod apart;
 pub mod apps;
+pub mod audio;
 pub mod brand;
 pub mod cache;
 pub mod computed;

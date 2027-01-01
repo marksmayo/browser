@@ -55,6 +55,9 @@ pub enum Cmd {
     Wake,
     /// The user was asked whether the page is to be kept as an app, and said yes or no.
     Kept(bool),
+    /// The user was asked whether the page may use the microphone.
+    /// (For a page at this address: another may have come in the meantime.)
+    Microphone(Url, bool),
     /// The window is done with the page: its thread ends.
     Quit,
 }
@@ -97,6 +100,10 @@ pub enum Note {
     App(Box<crate::apps::Offer>),
     /// The page would have the user asked whether to keep it.
     AskApp,
+    /// The page would like to use the microphone: the user is to be asked.
+    AskMicrophone(Url),
+    /// The page listens to the microphone, or no longer does.
+    Microphone(bool),
     /// For the page around this one, which is in a frame of it (see `apart`).
     Up(crate::apart::Up),
 }
@@ -189,7 +196,14 @@ impl<W: Fn()> Host<W> {
         if crate::apps::wanted() {
             self.tell(Note::AskApp);
         }
+        if let Some(on) = crate::audio::mic::turned() {
+            self.tell(Note::Microphone(on));
+        }
         let Some(page) = &mut self.page else { return };
+        if crate::audio::mic::wanted() {
+            let url = page.url.clone();
+            return self.tell(Note::AskMicrophone(url));
+        }
         let mut out = Vec::new();
         if let Some(y) = page.pending_scroll.take() {
             let (_, vw, vh) = self.view;
@@ -402,6 +416,11 @@ fn run(cmds: Receiver<Cmd>, notes: Sender<Note>, wake: impl Fn(), own: Sender<Cm
                     crate::apart::visible(v);
                 }
                 Cmd::Wake | Cmd::Quit => {}
+                Cmd::Microphone(url, yes) => {
+                    if host.page.as_ref().is_some_and(|p| p.url == url || p.url.origin() == url.origin()) {
+                        crate::js::audiopage::answered(yes);
+                    }
+                }
                 Cmd::Kept(yes) => host.say(serde_json::json!({ "k": "app-answer", "yes": yes })),
                 Cmd::Far(crate::apart::Down::Framed(above, away)) => {
                     // What it asks for is asked for in a page of the outermost one's site.

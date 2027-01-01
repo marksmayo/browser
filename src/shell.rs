@@ -178,13 +178,17 @@ struct Tab {
     dev: Option<Box<dev::Panel>>,
     /// The page can be kept as an app.
     offer: Option<Rc<crate::apps::Offer>>,
+    /// The page at this address waits for the user to say whether it may use the microphone.
+    would_listen: Option<Url>,
+    /// The microphone is on for the page.
+    listening: bool,
 }
 
 impl Tab {
     fn new(wake: &Wake) -> Tab {
         let wake = wake.clone();
         Tab { remote: crate::tabhost::spawn(move || wake()), loading: None, load_id: 0, frame: None, title: String::new(), url: None, height: 0.0, link: None, scroll: 0.0, sent: (0.0, 0.0, 0.0, 0.0),
-            zoom: 1.0, history: Vec::new(), hist_pos: 0, find: None, found: (0, 0), marked: false, reader: false, editable: Editable::default(), prints: false, dev: None, offer: None }
+            zoom: 1.0, history: Vec::new(), hist_pos: 0, find: None, found: (0, 0), marked: false, reader: false, editable: Editable::default(), prints: false, dev: None, offer: None, would_listen: None, listening: false }
     }
 }
 
@@ -871,6 +875,7 @@ impl App {
                 tab.sent.0 = 0.0;
                 tab.reader = false;
                 tab.offer = None;
+                tab.would_listen = None;
                 if active {
                     self.asking = None;
                 }
@@ -933,6 +938,14 @@ impl App {
             }
             Note::App(offer) => self.tabs[i].offer = Some(Rc::from(offer)),
             Note::AskApp => self.page_asks(i),
+            Note::AskMicrophone(url) => {
+                self.tabs[i].would_listen = Some(url);
+                self.redraw();
+            }
+            Note::Microphone(on) => {
+                self.tabs[i].listening = on;
+                self.redraw();
+            }
             Note::OpenTab(url) if self.app.is_some() => self.in_browser(&url),
             Note::OpenTab(url) => {
                 self.tabs.push(Tab::new(&self.wake));
@@ -1362,10 +1375,12 @@ impl App {
                 let from = t * 400.0;
                 arc(c, x0 + 20.0 * s, cy, 6.5 * s, 0.0, 360.0, 2.0 * s, if is_active { RULE } else { INK_HOVER });
                 arc(c, x0 + 20.0 * s, cy, 6.5 * s, from, from + 110.0, 2.0 * s, EMBER);
+            } else if self.tabs[i].listening {
+                apps::ear(c, x0 + 20.0 * s, cy, s);
             } else {
                 rrect(c, x0 + 12.0 * s, cy - 8.0 * s, x0 + 28.0 * s, cy + 8.0 * s, 4.5 * s, badge);
             }
-            if let Some(ch) = host.chars().next().filter(|_| spin.is_none()) {
+            if let Some(ch) = host.chars().next().filter(|_| spin.is_none() && !self.tabs[i].listening) {
                 let letter = ch.to_uppercase().to_string();
                 let lw = self.fonts.measure(self.ui_bold, 11.0 * s, &letter);
                 c.text(&mut self.fonts, self.ui_bold, 11.0 * s, x0 + 20.0 * s - lw / 2.0, cy + 4.0 * s, &letter, Color::WHITE, 0.0);
@@ -2119,6 +2134,7 @@ fn new_app(url: Url, size: (u32, u32), wake: Wake, live: bool) -> App {
 
 pub fn run(url: Url, size: (u32, u32), zoom: f32) {
     crate::apps::WINDOW.store(true, std::sync::atomic::Ordering::Relaxed);
+    crate::audio::device::WINDOW.store(true, std::sync::atomic::Ordering::Relaxed);
     let event_loop = EventLoop::<()>::with_user_event().build().expect("failed to create event loop");
     let proxy = event_loop.create_proxy();
     let wake: Wake = std::sync::Arc::new(move || {

@@ -138,17 +138,29 @@
   // ---------------------------------------------------------------- media: the objects, with nothing behind them
   const uuid = () => { const h = Array.from(random(16), (b) => (b + 256).toString(16).slice(1)).join(''); return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`; };
   class MediaStreamTrack extends EventTarget {
-    constructor(kind) { if (!making) illegal(); super(); def(this, '_kind', kind); def(this, '_id', uuid()); def(this, '_state', 'live'); def(this, '_muted', true); this.enabled = true; this.contentHint = ''; }
+    // `from` is where its sound comes from, which its copies share: the last to stop lets it go.
+    constructor(kind, from) { if (!making) illegal(); super(); def(this, '_kind', kind); def(this, '_id', uuid()); def(this, '_state', 'live'); def(this, '_muted', !from); def(this, '_from', from || null); def(this, '_enabled', true); def(this, '_ears', []); this.contentHint = ''; if (from) from.tracks.add(this); }
+    get enabled() { return this._enabled; }
+    set enabled(v) { this._enabled = !!v; this._tell(); }
+    get _source() { return this._from && this._state === 'live' ? this._from.id : 0; }
+    _on(f) { this._ears.push(f); f(this._enabled); }
+    _tell() { for (const f of this._ears) f(this._enabled && this._state === 'live'); }
     get kind() { return this._kind; }
     get id() { return this._id; }
-    get label() { return ''; }
+    get label() { return this._from ? this._from.label : ''; }
     get muted() { return this._muted; }
     get readyState() { return this._state; }
-    clone() { const t = make(MediaStreamTrack, this._kind); t._state = this._state; t._muted = this._muted; t.enabled = this.enabled; return t; }
-    stop() { this._state = 'ended'; }
-    getCapabilities() { return {}; }
-    getConstraints() { return {}; }
-    getSettings() { return {}; }
+    clone() { const t = make(MediaStreamTrack, this._kind, this._from); t._state = this._state; t._muted = this._muted; t.enabled = this.enabled; return t; }
+    stop() {
+      if (this._state === 'ended') return;
+      this._state = 'ended';
+      this._tell();
+      const from = this._from;
+      if (from) { from.tracks.delete(this); if (!from.tracks.size) { sources.delete(from.id); N.audio('drop', from.id); } }
+    }
+    getCapabilities() { return this._from && this._from.device !== undefined ? { deviceId: this._from.device, groupId: '', channelCount: { min: 1, max: 1 }, sampleRate: { min: 48000, max: 48000 }, sampleSize: { min: 16, max: 16 }, echoCancellation: [false], noiseSuppression: [false], autoGainControl: [false] } : {}; }
+    getConstraints() { return this._from && this._from.asked ? this._from.asked : {}; }
+    getSettings() { return this._from && this._from.device !== undefined ? { deviceId: this._from.device, groupId: '', channelCount: 1, sampleRate: 48000, sampleSize: 16, latency: 0.01, echoCancellation: false, noiseSuppression: false, autoGainControl: false } : {}; }
     applyConstraints() { return Promise.resolve(); }
   }
   handlerProp(MediaStreamTrack, ['mute', 'unmute', 'ended']);
@@ -180,18 +192,66 @@
     clone() { return new MediaStream(this._tracks.map((t) => t.clone())); }
   }
   handlerProp(MediaStream, ['addtrack', 'removetrack']);
-  class MediaDeviceInfo { constructor() { illegal(); } }
-  // There is no camera, microphone or screen to be had: asking says so, and nothing is made up.
+  // ---------------------------------------------------------------- the microphone
+  // Where the sound of tracks comes from, by number, and those who wait to be let listen.
+  const sources = new Map(), waiting = new Map();
+  let asked = 0;
+  inner.trackOf = (kind, id, more) => { const from = Object.assign({ id, label: 'MediaStreamAudioDestinationNode', tracks: new Set() }, more); sources.set(id, from); return make(MediaStreamTrack, kind, from); };
+  inner.micSays = (_, message) => {
+    const [kind, what] = JSON.parse(message);
+    if (kind === 'heard') { const f = waiting.get(what[0]); waiting.delete(what[0]); if (f) f(what); return; }
+    // The device is gone.
+    const from = sources.get(what);
+    if (from) for (const t of [...from.tracks]) { t.stop(); fire(t, 'ended'); }
+  };
+  class MediaDeviceInfo {
+    constructor(d) { if (!making) illegal(); def(this, '_d', d); }
+    get deviceId() { return this._d.id; }
+    get kind() { return this._d.kind; }
+    get label() { return this._d.label; }
+    get groupId() { return ''; }
+    toJSON() { return { deviceId: this.deviceId, kind: this.kind, label: this.label, groupId: '' }; }
+  }
+  class InputDeviceInfo extends MediaDeviceInfo { getCapabilities() { return {}; } }
+  class OverconstrainedError extends DOMException {
+    constructor(constraint, message) { if (arguments.length === 0) throw new TypeError('the name of a constraint is needed'); super(message === undefined ? '' : text(message), 'OverconstrainedError'); def(this, '_constraint', text(constraint)); }
+    get constraint() { return this._constraint; }
+  }
+  const devices = () => {
+    const [ins, outs] = JSON.parse(N.audio('devices'));
+    return [...ins.map(([id, label]) => make(InputDeviceInfo, { id, label, kind: 'audioinput' })), ...outs.map(([id, label]) => make(MediaDeviceInfo, { id, label, kind: 'audiooutput' }))];
+  };
+  // The device that constraints ask for, and whether no other will do.
+  const wished = (c) => {
+    const v = c && typeof c === 'object' ? c.deviceId : undefined;
+    if (v === undefined || v === null) return [[], false];
+    const strict = typeof v === 'object' && !Array.isArray(v) && v.exact !== undefined, list = typeof v === 'object' && !Array.isArray(v) ? (strict ? v.exact : v.ideal) : v;
+    return [list === undefined ? [] : [].concat(list).map(text), strict];
+  };
+  // There is no camera or screen to be had: asking says so, and nothing is made up.
   class MediaDevices extends EventTarget {
     constructor() { if (!making) illegal(); super(); }
-    enumerateDevices() { return Promise.resolve([]); }
-    getSupportedConstraints() { return {}; }
+    enumerateDevices() { return Promise.resolve().then(devices); }
+    getSupportedConstraints() { return { deviceId: true, groupId: true, channelCount: true, sampleRate: true, sampleSize: true, latency: true, echoCancellation: true, noiseSuppression: true, autoGainControl: true }; }
     getUserMedia(constraints) {
       return rejected(() => {
         const c = dict(constraints, 'constraints');
         const wants = (v) => v !== undefined && v !== false && v !== null;
         if (!wants(c.audio) && !wants(c.video)) throw new TypeError('at least one of audio and video must be asked for');
-        return Promise.reject(new DOMException('there is no device to capture from', 'NotFoundError'));
+        if (wants(c.video) || !JSON.parse(N.audio('devices'))[0].length) return Promise.reject(new DOMException('there is no device to capture from', 'NotFoundError'));
+        const [ids, strict] = wished(c.audio), known = devices().filter((d) => d.kind === 'audioinput' && d.deviceId).map((d) => d.deviceId);
+        const device = ids.find((d) => known.includes(d)) || '';
+        // (Without leave it is not told that there is no such device.)
+        if (strict && !device && !ids.includes('default') && known.length) return Promise.reject(new OverconstrainedError('deviceId', 'there is no such device'));
+        return new Promise((yes, no) => {
+          const n = ++asked;
+          waiting.set(n, ([, id, name, why]) => {
+            if (!id) { no(new DOMException(why, name)); return; }
+            const all = devices().filter((d) => d.kind === 'audioinput'), it = all.find((d) => d.deviceId === device) || all[0];
+            yes(new MediaStream([inner.trackOf('audio', id, { label: it ? it.label : '', device: it ? it.deviceId : '', asked: typeof c.audio === 'object' ? c.audio : {} })]));
+          });
+          N.audio('listen', n, device);
+        });
       })();
     }
     getDisplayMedia() { return Promise.reject(new DOMException('the screen cannot be captured', 'NotAllowedError')); }
@@ -1012,5 +1072,5 @@
   handlerProp(RTCPeerConnection, ['negotiationneeded', 'icecandidate', 'icecandidateerror', 'signalingstatechange', 'iceconnectionstatechange', 'icegatheringstatechange', 'connectionstatechange', 'track', 'datachannel']);
   Object.assign(made, { RTCPeerConnection, RTCSessionDescription, RTCIceCandidate, RTCDataChannel, RTCDataChannelEvent, RTCPeerConnectionIceEvent, RTCPeerConnectionIceErrorEvent, RTCCertificate,
     RTCSctpTransport, RTCDtlsTransport, RTCIceTransport, RTCIceCandidatePair, RTCRtpTransceiver, RTCRtpSender, RTCRtpReceiver, RTCTrackEvent, RTCStatsReport, RTCError, RTCErrorEvent,
-    MediaStream, MediaStreamTrack, MediaStreamTrackEvent, MediaDevices, MediaDeviceInfo, mediaDevices: make(MediaDevices) });
+    MediaStream, MediaStreamTrack, MediaStreamTrackEvent, MediaDevices, MediaDeviceInfo, InputDeviceInfo, OverconstrainedError, mediaDevices: make(MediaDevices) });
 });

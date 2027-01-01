@@ -74,6 +74,8 @@ pub enum Sent {
     Service(Message),
     /// The page in a frame of another origin has something to tell.
     Frame,
+    /// Of a context of Web Audio, by number.
+    Audio(u32, Message),
 }
 
 /// What a worker says to the thread that made it.
@@ -219,7 +221,7 @@ impl Loads {
     fn receive(&mut self, wait: Duration) -> Option<Sent> {
         let got = match self.stash.pop_front() {
             Some(s) => s,
-            None if wait.is_zero() || (self.out == 0 && self.sockets.is_empty() && !self.owed() && !crate::apart::busy() && !crate::service::busy()) => self.rx.try_recv().ok()?,
+            None if wait.is_zero() || (self.out == 0 && self.sockets.is_empty() && !self.owed() && !crate::audio::owed() && !crate::apart::busy() && !crate::service::busy()) => self.rx.try_recv().ok()?,
             None => match self.rx.recv_timeout(wait) {
                 Ok(s) => s,
                 Err(_) => {
@@ -250,6 +252,7 @@ impl Loads {
                     u.taken += 1;
                 }
             }
+            Sent::Audio(_, m) => crate::js::audiopage::came(m),
             Sent::Worker(..) | Sent::Stop | Sent::Frame | Sent::Service(_) => {}
         }
         Some(got)
@@ -382,6 +385,15 @@ pub fn sender() -> Sender<Sent> {
     LOADS.with(|l| l.borrow().tx.clone())
 }
 
+/// A number that nothing else here has, and the way to this thread.
+pub fn number() -> (u32, Sender<Sent>) {
+    LOADS.with(|l| {
+        let mut l = l.borrow_mut();
+        l.next += 1;
+        (l.next, l.tx.clone())
+    })
+}
+
 /// The way to the thread that made this worker, if this is one.
 pub fn up<R>(f: impl FnOnce(&mut Up) -> R) -> Option<R> {
     LOADS.with(|l| l.borrow_mut().up.as_mut().map(f))
@@ -480,7 +492,7 @@ pub fn send(net: &mut Net, url: Url, method: &str, headers: Vec<(String, String)
 pub fn busy() -> u8 {
     LOADS.with(|l| {
         let l = l.borrow();
-        if l.out > 0 || l.opening > 0 || !l.early.is_empty() || !l.stash.is_empty() || l.owed() || crate::service::busy() { 2 } else { if !(l.sockets.is_empty() && l.workers.is_empty()) || crate::service::talks() { 1 } else { crate::idb::in_use() as u8 * 3 } }
+        if l.out > 0 || l.opening > 0 || !l.early.is_empty() || !l.stash.is_empty() || l.owed() || crate::audio::owed() || crate::service::busy() { 2 } else { if !(l.sockets.is_empty() && l.workers.is_empty()) || crate::audio::playing() || crate::service::talks() { 1 } else { crate::idb::in_use() as u8 * 3 } }
     })
 }
 
@@ -511,6 +523,7 @@ pub fn arrived(wait: Duration) -> Option<Arrival> {
             }
             Sent::Stop => Some(Arrival::Message(0.0, "stop", Message::default())),
             Sent::Service(m) => Some(Arrival::Message(0.0, "service", m)),
+            Sent::Audio(id, m) => Some(Arrival::Message(id as f64, "audio", m)),
             Sent::Frame => Some(Arrival::Frame),
         }
     })
@@ -518,6 +531,7 @@ pub fn arrived(wait: Duration) -> Option<Arrival> {
 
 /// A new page: nothing of the old one is needed any more.
 pub fn new_page() {
+    crate::js::audiopage::forget();
     LOADS.with(|l| *l.borrow_mut() = {
         let (tx, rx) = channel();
         Loads::new(tx, rx, l.borrow().next)

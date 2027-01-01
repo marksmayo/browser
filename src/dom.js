@@ -4,7 +4,7 @@
   const native = new Set(Object.getOwnPropertyNames(g));
   const N = {};
   for (const k of ['type', 'name', 'parent', 'children', 'data', 'setData', 'text', 'getAttr', 'setAttr', 'removeAttr', 'attrNames',
-    'intact', 'formValue', 'states', 'docKind', 'beXml', 'parseXml', 'xmlOf', 'xmlPiece', 'writeXml', 'prefix', 'createNs', 'createPi', 'cdata', 'attrNs', 'nameAttr', 'findAttr', 'byTag', 'byTagNs', 'nsOf', 'prefixOf', 'sheetPis', 'sheetPi', 'xpathNames', 'xpath', 'create', 'insert', 'remove', 'clone', 'parse', 'serialize', 'query', 'byId', 'beside', 'end', 'matches', 'log', 'now', 'env', 'resolve', 'fetch', 'computed', 'loadDoc', 'checked', 'setChecked', 'doctype', 'ns', 'parseDoc', 'setSheet', 'navigate', 'keep', 'scrollTo', 'port', 'scrollPart', 'scrolled', 'seen', 'hit', 'extGet', 'extSet', 'value', 'setValue', 'resetValue', 'validity', 'custom', 'setCustom', 'rect', 'rects', 'svg', 'urlParse', 'random', 'digest', 'storeGet', 'storeSet', 'setUrl', 'historyGo', 'media', 'cssSupports', 'cssExpand', 'activation', 'submit', 'focus', 'selection', 'setSelection', 'selected', 'select', 'animate', 'send', 'arrived', 'busy', 'csp', 'cspTake', 'image', 'settleImages', 'module', 'socket', 'listen', 'say', 'cookies', 'setCookie', 'cv', 'cvs', 'cvDraw', 'cvPattern', 'cvRead', 'cvWrite', 'cvEncode', 'cvDecode', 'world', 'runIn', 'dropDoc', 'importMap', 'attachShadow', 'shadow', 'host', 'up', 'top', 'tpl', 'assigned', 'slotOf', 'allUnder', 'adopt', 'shadowed', 'textRects', 'utf8', 'fromUtf8', 'bytes', 'byteString', 'base64', 'unbase64', 'holds', 'pack', 'worker', 'tellWorker', 'endWorker', 'workerPost', 'workerError', 'workerClose', 'portPair', 'portHere', 'portLeaves', 'portSay', 'blobPut', 'blobGet', 'blobDrop', 'jobs', 'rest', 'dbOrigin', 'dbLock', 'dbClose', 'dbVersion', 'dbOthers', 'dbConnect', 'dbDestroy', 'dbList', 'dbSchema', 'dbBegin', 'dbReady', 'dbEnd', 'dbChange', 'dbNext', 'dbBump', 'dbPut', 'dbEntry', 'dbDelete', 'dbCount', 'dbWalk', 'farOpen', 'farClose', 'farGo', 'farPost', 'farNews', 'farUp', 'serviceFile', 'sw', 'hoard', 'fonts', 'fontData', 'pdfOpen', 'pdfAsk', 'rtc', 'rtcLoad']) {
+    'intact', 'formValue', 'states', 'docKind', 'beXml', 'parseXml', 'xmlOf', 'xmlPiece', 'writeXml', 'prefix', 'createNs', 'createPi', 'cdata', 'attrNs', 'nameAttr', 'findAttr', 'byTag', 'byTagNs', 'nsOf', 'prefixOf', 'sheetPis', 'sheetPi', 'xpathNames', 'xpath', 'create', 'insert', 'remove', 'clone', 'parse', 'serialize', 'query', 'byId', 'beside', 'end', 'matches', 'log', 'now', 'env', 'resolve', 'fetch', 'computed', 'loadDoc', 'checked', 'setChecked', 'doctype', 'ns', 'parseDoc', 'setSheet', 'navigate', 'keep', 'scrollTo', 'port', 'scrollPart', 'scrolled', 'seen', 'hit', 'extGet', 'extSet', 'value', 'setValue', 'resetValue', 'validity', 'custom', 'setCustom', 'rect', 'rects', 'svg', 'urlParse', 'random', 'digest', 'storeGet', 'storeSet', 'setUrl', 'historyGo', 'media', 'cssSupports', 'cssExpand', 'activation', 'submit', 'focus', 'selection', 'setSelection', 'selected', 'select', 'animate', 'send', 'arrived', 'busy', 'csp', 'cspTake', 'image', 'settleImages', 'module', 'socket', 'listen', 'say', 'cookies', 'setCookie', 'cv', 'cvs', 'cvDraw', 'cvPattern', 'cvRead', 'cvWrite', 'cvEncode', 'cvDecode', 'world', 'runIn', 'dropDoc', 'importMap', 'attachShadow', 'shadow', 'host', 'up', 'top', 'tpl', 'assigned', 'slotOf', 'allUnder', 'adopt', 'shadowed', 'textRects', 'utf8', 'fromUtf8', 'bytes', 'byteString', 'base64', 'unbase64', 'holds', 'pack', 'worker', 'tellWorker', 'endWorker', 'workerPost', 'workerError', 'workerClose', 'portPair', 'portHere', 'portLeaves', 'portSay', 'blobPut', 'blobGet', 'blobDrop', 'jobs', 'rest', 'dbOrigin', 'dbLock', 'dbClose', 'dbVersion', 'dbOthers', 'dbConnect', 'dbDestroy', 'dbList', 'dbSchema', 'dbBegin', 'dbReady', 'dbEnd', 'dbChange', 'dbNext', 'dbBump', 'dbPut', 'dbEntry', 'dbDelete', 'dbCount', 'dbWalk', 'farOpen', 'farClose', 'farGo', 'farPost', 'farNews', 'farUp', 'serviceFile', 'sw', 'hoard', 'fonts', 'fontData', 'pdfOpen', 'pdfAsk', 'rtc', 'rtcLoad', 'audio', 'audioLoad', 'audioWorklet', 'audioWorld', 'mediaLoad']) {
     N[k] = g['__' + k];
     try { delete g['__' + k]; } catch (e) { /* stays as a harmless global */ }
   }
@@ -503,6 +503,7 @@
   function removing(id) {
     for (const it of iterators) it._removing(id);
     if (frameDocs.size) for (const doc of [...frameDocs.values()]) { const el = doc._frame; if (el[ID] === id || inside(id, el[ID])) unloadFrame(el); }
+    if (mediaRead) shared.mediaLeft();
     if (farEls.size) for (const el of [...farEls]) if (el[ID] === id || inside(id, el[ID])) unloadFrame(el);
     if (!ranges.length) return;
     const node = wrap(id), parent = wrap(N.parent(id)), i = N.children(parent[ID]).indexOf(id);
@@ -694,12 +695,15 @@
     const tag = N.name(el[ID]);
     if (tag === 'img' && (attr === 'src' || attr === 'srcset')) { if (attr === 'src') def(el, '_img', undefined); imageChanged(el); return; }
     if (tag === 'canvas' && (attr === 'width' || attr === 'height')) { canvasResized(el); return; }
+    if (tag === 'audio') { if (/^(src|autoplay|loop|controls)$/.test(attr)) mediaTouched(el, attr); return; }
     if (tag === 'script') { if (el._empty && shown(el)) prepare(el); return; }
     if (!(((attr === 'src' || attr === 'srcdoc') && tag === 'iframe') || (attr === 'data' && tag === 'object') || ((attr === 'src' || attr === 'type') && tag === 'embed' && (el._ran || pdfEmbed(el))))) return;
     if (el._cdoc === undefined && !el._ran) return;
     unloadFrame(el);
     if (shown(el)) loadFrame(el);
   }
+  // `new Audio(address)` makes an element of this document.
+  function audioFor(doc) { return function Audio(src) { if (!new.target) throw new TypeError("Audio must be called with 'new'"); const a = doc.createElement('audio'); a.setAttribute('preload', 'auto'); if (src !== undefined) a.setAttribute('src', `${src}`); return a; }; }
   // Is a node in the page, or in the page of a frame?
   function shown(node) {
     const r = N.top(node[ID]);
@@ -752,6 +756,7 @@
       dispatch(doc, new Event('readystatechange'));
       for (const id of N.query(doc[ID], 'iframe, object, embed', false) || []) { const el = wrap(id); if (framed(el)) loadFrame(el); }
       for (const id of N.query(doc[ID], 'img', false) || []) imageChanged(wrap(id));
+      for (const id of N.query(doc[ID], 'audio', false) || []) mediaTouched(wrap(id));
       const body = doc.body, src = body && body.getAttribute('onload');
       if (src) { const view = viewOf(doc); if (typeof view.onload !== 'function') try { view.onload = compile(body, src); } catch (e) { report(e); } }
       if (doc._view) { dispatch(doc._view, new Event('load')); dispatch(doc._view, new Event('pageshow')); }
@@ -780,10 +785,10 @@
       const scripts = parent._empty ? [parent] : [];
       for (const m of moved) {
         if (N.type(m) !== 1) continue;
-        const inner = N.shadowed() ? N.allUnder(m).filter((k) => /^(script|iframe|object|img|style)$/.test(N.name(k))) : N.children(m).length ? N.query(m, 'script, iframe, object, img, style', false) || [] : [];
+        const inner = N.shadowed() ? N.allUnder(m).filter((k) => /^(script|iframe|object|img|style|audio)$/.test(N.name(k))) : N.children(m).length ? N.query(m, 'script, iframe, object, img, style, audio', false) || [] : [];
         for (const s of [m].concat(inner)) {
           const el = wrap(s), tag = N.name(s);
-          if (tag === 'script') scripts.push(el); else if (tag === 'iframe' || tag === 'object' || (tag === 'embed' && pdfEmbed(el))) loadFrame(el); else if (tag === 'img') imageChanged(el);
+          if (tag === 'script') scripts.push(el); else if (tag === 'iframe' || tag === 'object' || (tag === 'embed' && pdfEmbed(el))) loadFrame(el); else if (tag === 'img') imageChanged(el); else if (tag === 'audio') mediaTouched(el); else if (tag === 'source' && N.name(parent[ID]) === 'audio') mediaTouched(parent);
           // A style element says when its sheet, with all that it brings in, is there to be used.
           else if (tag === 'style' && N.ns(s) === null) addTimer(() => { if (el.isConnected) dispatch(el, new Event('load')); }, 0, [], false);
         }
@@ -1700,44 +1705,16 @@
   const ifaces = {};
   const protoFor = {};
   class HTMLUnknownElement extends HTMLElement {}
-  // Nothing can be played yet, and these say so the way they do for a format that is not known.
-  // `canPlayType` is left out until there is a type that can.
-  class HTMLMediaElement extends HTMLElement {
-    get error() { return this._error || null; }
-    get networkState() { return this._net || 0; } get readyState() { return 0; }
-    get currentSrc() { return this._current || ''; }
-    get paused() { return !this._wants; } get ended() { return false; } get seeking() { return false; }
-    get duration() { return NaN; } get currentTime() { return 0; } set currentTime(v) { /* nowhere to go */ }
-    get volume() { return this._volume === undefined ? 1 : this._volume; }
-    set volume(v) { v = +v; if (!(v >= 0 && v <= 1)) fail('IndexSizeError'); if (v !== this.volume) { def(this, '_volume', v); addTimer(() => dispatch(this, new Event('volumechange')), 0, [], false); } }
-    get muted() { return this._muted === undefined ? this.hasAttribute('muted') : this._muted; }
-    set muted(v) { if (!!v !== this.muted) { def(this, '_muted', !!v); addTimer(() => dispatch(this, new Event('volumechange')), 0, [], false); } }
-    get playbackRate() { return this._rate === undefined ? 1 : this._rate; } set playbackRate(v) { def(this, '_rate', +v); }
-    get defaultPlaybackRate() { return this._rate0 === undefined ? 1 : this._rate0; } set defaultPlaybackRate(v) { def(this, '_rate0', +v); }
-    load() {
-      const sources = this.hasAttribute('src') ? [this] : Array.from(this.querySelectorAll(':scope > source'));
-      def(this, '_error', null); def(this, '_wants', false); def(this, '_net', 0);
-      if (!sources.length) return;
-      def(this, '_net', 3); def(this, '_current', sources[sources.length - 1].src);
-      const no = () => new DOMException('no supported source was found', 'NotSupportedError');
-      addTimer(() => {
-        if (sources[0] === this) def(this, '_error', Object.assign(Object.create((g.MediaError || Object).prototype), { code: 4, message: 'the format is not supported' }));
-        for (const p of (this._plays || []).splice(0)) p(no());
-        def(this, '_wants', false);
-        for (const s of sources) dispatch(s, new Event('error'));
-      }, 0, [], false);
-    }
-    play() {
-      return new Promise((yes, no) => {
-        if (this._error) { no(new DOMException('no supported source was found', 'NotSupportedError')); return; }
-        if (!this._plays) def(this, '_plays', []);
-        this._plays.push(no);
-        if (this.networkState === 0) this.load();
-        def(this, '_wants', true);
-      });
-    }
-    pause() { if (!this._wants) return; def(this, '_wants', false); for (const p of (this._plays || []).splice(0)) p(new DOMException('interrupted by pause()', 'AbortError')); }
+  // What is behind media elements (media.js) is read when something is first asked of one.
+  class HTMLMediaElement extends HTMLElement {}
+  let mediaRead = false;
+  const media = () => { if (!mediaRead) { mediaRead = true; N.mediaLoad()(g, shared); } };
+  for (const k of 'error networkState readyState currentSrc srcObject paused ended seeking duration currentTime volume muted defaultMuted playbackRate defaultPlaybackRate preservesPitch buffered seekable played'.split(' ')) {
+    Object.defineProperty(HTMLMediaElement.prototype, k, { get() { media(); return this[k]; }, set(v) { media(); this[k] = v; }, enumerable: true, configurable: true });
   }
+  for (const k of 'canPlayType load play pause fastSeek'.split(' ')) Object.defineProperty(HTMLMediaElement.prototype, k, { value: function (...a) { media(); return this[k](...a); }, writable: true, enumerable: true, configurable: true });
+  // One came into the page, or an attribute of it was changed.
+  const mediaTouched = (el, attr) => { media(); shared.mediaTouched(el, attr); };
   Object.defineProperties(HTMLMediaElement, { HAVE_NOTHING: { value: 0 }, HAVE_METADATA: { value: 1 }, HAVE_CURRENT_DATA: { value: 2 }, HAVE_FUTURE_DATA: { value: 3 }, HAVE_ENOUGH_DATA: { value: 4 }, NETWORK_EMPTY: { value: 0 }, NETWORK_IDLE: { value: 1 }, NETWORK_LOADING: { value: 2 }, NETWORK_NO_SOURCE: { value: 3 } });
   g.HTMLMediaElement = HTMLMediaElement;
   for (const tag in TAGS) {
@@ -3372,10 +3349,12 @@
       // A worker made in a frame is of the frame: of its address, its policy and its service worker.
       Worker: g.Worker && class Worker extends g.Worker { constructor(address, opts) { if (!arguments.length) super(); else super(at(address), opts, { ownerDocument: doc }); } },
       Image: function Image(w, h) { const i = doc.createElement('img'); if (w !== undefined) i.width = w; if (h !== undefined) i.height = h; return i; },
+      Audio: audioFor(doc),
       onload: null, onmessage: null, onhashchange: null, onpopstate: null, onerror: null, onresize: null,
     };
     own.customElements = makeRegistry(doc[ID]);
     own.Image.prototype = g.Image.prototype;
+    own.Audio.prototype = g.Audio.prototype;
     for (const k in own) def(view, k, own[k]);
     for (const [k, side] of [['innerWidth', 'clientWidth'], ['innerHeight', 'clientHeight'], ['outerWidth', 'clientWidth'], ['outerHeight', 'clientHeight']]) Object.defineProperty(view, k, { get() { return el[side]; }, configurable: true });
     nameWindow(view, doc);
@@ -4110,6 +4089,7 @@
     documentRead();
     booted = true;
     dispatch(document, new Event('DOMContentLoaded', { bubbles: true }));
+    for (const id of N.query(0, 'audio', false) || []) mediaTouched(wrap(id));
     const pictures = (N.query(0, 'img', false) || []).map(wrap);
     for (const el of pictures) if (N.image(el[ID])[0]) awaited.add(el);
     N.settleImages();
@@ -5741,10 +5721,12 @@
     PopStateEvent, HashChangeEvent, ProgressEvent, PointerEvent, XMLHttpRequestUpload, XMLHttpRequestEventTarget,
     CustomElementRegistry: function CustomElementRegistry() { throw new TypeError('Illegal constructor'); }, Crypto: function Crypto() { throw new TypeError('Illegal constructor'); },
     History: function History() { throw new TypeError('Illegal constructor'); },
+    Audio: audioFor(document),
     Image: function Image(w, h) { const i = document.createElement('img'); if (w !== undefined) i.width = w; if (h !== undefined) i.height = h; return i; },
     Option: function Option(text, value, defaultSelected, selected) { const o = document.createElement('option'); if (text !== undefined) o.textContent = text; if (value !== undefined) o.value = value; if (defaultSelected) o.setAttribute('selected', ''); if (defaultSelected || selected) o.selected = !!selected; return o; },
   };
   win.Image.prototype = ifaces.HTMLImageElement.prototype;
+  win.Audio.prototype = ifaces.HTMLAudioElement.prototype;
   win.Option.prototype = ifaces.HTMLOptionElement.prototype;
   for (const k in win) def(g, k, win[k]);
   Object.defineProperty(g, 'location', { get() { return location; }, set(u) { goTo(String(u)); }, configurable: true });
@@ -6661,7 +6643,7 @@
   nameWindow(g, document);
   // For the parts of the platform that have files of their own.
   g.__inner = shared = { ID, wrap, isNode, attrNode, mixin, Attr, Document, version: () => ver, N, def, cspAsk, askingFor, addTimer, dispatch, handlerProp, EventTarget, Event, MessageEvent, ErrorEvent, MessagePort, Blob, File, fail, transfer, decodeText, Request, Response, Headers, fetched, sockets, platform,
-    idOf(doc) { return doc[ID]; }, listens(t, type) { const m = listeners.get(t), l = m && m.get(type); return !!l && l.length > 0; },
+    idOf(doc) { return doc[ID]; }, shade(el) { watching = true; const root = wrap(N.attachShadow(el[ID], false)); ver++; return root; }, listens(t, type) { const m = listeners.get(t), l = m && m.get(type); return !!l && l.length > 0; },
     expose(k, v) { def(g, k, v); platform.push([k, Object.getOwnPropertyDescriptor(g, k)]); },
     heard(f) { hear = f; }, after(f) { ended = f; }, reported(f) { passOn = f; },
     resolve(u) { const p = N.urlParse(u, document.baseURI); return p === null ? null : p[0]; } };
