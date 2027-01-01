@@ -5,13 +5,13 @@ README is the scoreboard: every item here should end up moving an event there.
 
 ## How long it will take
 
-**About 253 hours of work, which is likely to be one to two weeks** (estimated on 1 January 2027).
+**About 256 hours of work, which is likely to be one to two weeks** (estimated on 1 January 2027).
 That is with coding agents doing the work, about three at a time:
 
 - Three at a time without a pause would be under 4 days, and one at a time 11 days.
 - The rest is an allowance, not a measurement: for merging and review, waiting for CI, builds that slow each
   other down on one machine, limits on use, and work that has to be done again.
-- The fifteen largest tasks (XL) are close to half of the hours, and some wait for others, so more
+- The sixteen largest tasks (XL) are close to half of the hours, and some wait for others, so more
   agents do not help in proportion. If they go badly, it is three weeks or more.
 
 It covers building and testing, not what only people can do or decide: buying signing certificates (4.24),
@@ -25,11 +25,11 @@ Chrome in every page.
 |---|---:|---:|---:|---:|---:|---:|
 | 1. Targets | 2 | 2 | 0 | 0 | 0 | 1 |
 | 2. Extensions | 11 | 1 | 5 | 5 | 0 | 18 |
-| 3. Engine | 65 | 8 | 27 | 19 | 11 | 166.5 |
+| 3. Engine | 66 | 9 | 29 | 16 | 12 | 169.5 |
 | 4. Browser features | 25 | 5 | 10 | 6 | 4 | 59.5 |
 | 5. Benchmarks | 6 | 3 | 3 | 0 | 0 | 4.5 |
 | 6. Housekeeping | 4 | 1 | 3 | 0 | 0 | 3.5 |
-| **All** | **113** | **20** | **48** | **30** | **15** | **253** |
+| **All** | **114** | **21** | **50** | **27** | **16** | **256** |
 
 **Sizes** are working time for one coding agent, with its tests, builds and fixes:
 
@@ -184,6 +184,7 @@ Done:
 | 3.29 | Transforms with real depth, and `perspective` | L |
 | 3.30 | Grid: rows of a subgrid, `justify-self: end`, items aligned to the last baseline | M |
 | 3.31 | `clip-path` shapes other than `inset()`; `border-image`; several mask layers | M |
+| 3.73 | Properties that are not read yet (`src/testpages/cssprops.html` holds them against Chrome): `object-position`, the style, colour, thickness and offset of underlines, `tab-size`, `break-spaces`, `user-select`, `isolation`, `resize`, `caret-color` and `accent-color`, `image-rendering`, `unicode-bidi`, `contain`, `content-visibility`, `hyphens: manual`, the logical ones and the shorthands of transitions in `getComputedStyle` | M |
 | 3.32 | Animations: custom properties, `@starting-style`, `animation-composition`, `getAnimations()` for CSS animations, `getComputedStyle` part way through | M |
 | 3.33 | Scroll-driven animations | M |
 | 3.34 | Columns: a box cut in two has its border and background in both, `column-fill`, `widows` and `orphans`, deeper spanning boxes | M |
@@ -246,8 +247,8 @@ Done:
 | 3.52 | `<audio>`: sound out of the machine, MP3, AAC, Opus, Vorbis, FLAC and WAV | L |
 | 3.53 | `<video>`: MP4 and WebM read, H.264 and VP9 decoded, sound and picture kept together, controls | XL |
 | 3.54 | AV1 and the machine's own video decoders; Media Source Extensions, which most streaming sites need | XL |
-| 3.55 | Web Audio | L |
-| 3.56 | WebRTC, beyond data channels: camera and microphone (capture on each system, asking the user), sound out (3.52), RTP, RTCP and SRTP, Opus, VP8 or H.264, an echo canceller; relays (TURN), IPv6, and announcing its made-up names on the network so that two that hide their addresses meet without a STUN server | XL |
+| 3.55 | Web Audio: the graph and its nodes, offline rendering, `decodeAudioData`, `AudioWorklet`; the microphone (`getUserMedia` for sound, asking the user, a sign while it is on, `enumerateDevices`) as a source. Needs the sound out and the decoders of 3.52, which come first. *Next* | XL |
+| 3.56 | WebRTC, beyond data channels: camera (capture on each system, asking the user), calls with the microphone and the sound out of 3.55, RTP, RTCP and SRTP, Opus, VP8 or H.264, an echo canceller; relays (TURN), IPv6, and announcing its made-up names on the network so that two that hide their addresses meet without a STUN server | XL |
 | 3.57 | PDF viewer: knockout groups, colour profiles, JBIG2 with Huffman codes; fields that are worked out or checked by the file's own scripts (none of them are run), forms that are XFA only | S |
 | 3.58 | Drawing by the GPU, smooth scrolling, and repainting only what changed | XL |
 
