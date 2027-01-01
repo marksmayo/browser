@@ -226,7 +226,8 @@ impl Page {
 
     /// Go somewhere from a page that is on show. What is there may be a file to keep and not a
     /// page: then it is kept, nothing of the page on show is touched, and the file is the answer.
-    pub fn follow(url: &Url, net: &mut Net, fonts: &mut Fonts, vw: f32, vh: f32, live: bool) -> Result<Page, crate::downloads::Kept> {
+    /// Nor is anything touched if the load is stopped before there is an answer: then there is none here.
+    pub fn follow(url: &Url, net: &mut Net, fonts: &mut Fonts, vw: f32, vh: f32, live: bool) -> Result<Page, Option<crate::downloads::Kept>> {
         Page::fetch(url, net, fonts, vw, vh, live, true)
     }
 
@@ -235,12 +236,16 @@ impl Page {
         Page::fetch(url, net, fonts, vw, vh, true, false).ok().expect("a page is built when there is none to stay on")
     }
 
-    fn fetch(url: &Url, net: &mut Net, fonts: &mut Fonts, vw: f32, vh: f32, live: bool, stay: bool) -> Result<Page, crate::downloads::Kept> {
+    fn fetch(url: &Url, net: &mut Net, fonts: &mut Fonts, vw: f32, vh: f32, live: bool, stay: bool) -> Result<Page, Option<crate::downloads::Kept>> {
         let t = Instant::now();
         let from = net.page.take();
         // What is fetched already, or lies on the disk, is not worth another thread.
         let far = matches!(url.scheme(), "http" | "https") && !net.warm.contains_key(url.as_str());
         let got = if far { crate::js::meanwhile(|| net.fetch(url)) } else { net.fetch(url) };
+        if got.is_err() && stay && crate::halt::over() {
+            net.page = from;
+            return Err(None);
+        }
         // A document may refuse to be shown in a frame of somebody else's page: then nothing is shown there.
         let got = match got {
             Ok(r) if !crate::apart::may_show(&r.headers, &r.url) => Ok(crate::net::Resource { bytes: Vec::new(), content_type: "text/html".into(), headers: Vec::new(), ..r }),
@@ -255,7 +260,7 @@ impl Page {
         let kept = got.as_ref().ok().filter(|r| crate::downloads::wanted(r)).map(crate::downloads::keep);
         if let (Some(Ok(k)), true) = (&kept, stay) {
             net.page = from;
-            return Err(k.clone());
+            return Err(Some(k.clone()));
         }
         // A PDF is shown by the viewer built in: a page of the browser's own making, which the
         // policy sent with the file was not written for.
@@ -265,6 +270,8 @@ impl Page {
         crate::service::arriving(got.as_ref().ok());
         // What the page's own requests tell of it, if its server says.
         net.refer = got.as_ref().ok().and_then(|r| r.headers.iter().rev().find(|h| h.0.eq_ignore_ascii_case("referrer-policy"))).and_then(|h| crate::net::Referrer::parse(&h.1)).unwrap_or_default();
+        // Of a page whose load was stopped half-way, the markup that came is all there is.
+        crate::halt::set_short(got.as_ref().is_ok_and(|r| r.headers.iter().any(|h| h.0 == crate::net::CUT)));
         let mut xml = None;
         let (html, final_url) = match got {
             Ok(r) if kept.is_some() => match kept {
@@ -294,6 +301,8 @@ impl Page {
                     (text, r.url)
                 }
             }
+            // A page that was stopped before any of it came, in a tab that had none, is an empty one.
+            Err(_) if crate::halt::over() => (String::new(), url.clone()),
             Err(e) => (
                 format!(
                     "<!DOCTYPE html><title>Error</title><body style='font-family:sans-serif;margin:40px'><h1>This page can't be loaded</h1><p>{}</p><p style='color:gray'>{}</p>",
@@ -337,6 +346,7 @@ impl Page {
     /// Build a page of a document that is read here.
     pub(crate) fn build_with(url: &Url, read: impl FnOnce() -> Dom, net: &mut Net, fonts: &mut Fonts, vw: f32, vh: f32, live: bool) -> Page {
         let mut timing = Timing::default();
+        crate::halt::arrive();
         fonts.new_page();
         crate::apart::new_page(live);
         crate::loads::new_page();
@@ -539,6 +549,18 @@ impl Page {
     pub(crate) fn hear(&mut self, net: &mut Net, fonts: &mut Fonts, data: &crate::workers::Message, origin: &str) {
         let live = self.lives;
         self.have(net, fonts, |js| js.hear(data, origin, live));
+    }
+
+    /// The load was stopped, or whatever the page was still waiting for: nothing more comes of it.
+    pub(crate) fn stop(&mut self, net: &mut Net, fonts: &mut Fonts) {
+        crate::webfont::stop(fonts);
+        crate::loads::stop();
+        crate::apart::stop();
+        self.have(net, fonts, |js| js.stopped_loading(false));
+        crate::halt::set_there(true);
+        self.root = None;
+        self.frames_stale = true;
+        self.repaint = true;
     }
 
     /// Have scripts go so many places back or on among those the document made.
@@ -1198,6 +1220,8 @@ pub struct PageScript {
     pub url: Url,
     /// `None` if it could not be fetched.
     pub code: Option<String>,
+    /// What comes after it waits for it, and it is not there because the load was stopped.
+    pub missing: bool,
 }
 
 /// Run the document's scripts, then its load handlers and timers. Returns the time spent, in ms.
@@ -1208,8 +1232,20 @@ fn run_scripts(dom: &mut Dom, url: &Url, net: &mut Net, fonts: &mut Fonts, vw: f
     let mut handlers = false;
     let off = crate::js::NO_SCRIPT.load(std::sync::atomic::Ordering::Relaxed);
     let base = crate::loads::base(dom, url);
+    // A page whose load was stopped before this runs the scripts that are here, up to the first that
+    // is not: there the parser would have waited. It waits for the sheets before a script, too.
+    let short = crate::halt::take_short();
+    let mut bare = false;
     for n in dom.descendants(Dom::ROOT).into_iter().filter(|_| !off) {
         let Some(e) = dom.element(n) else { continue };
+        if e.tag == "link" && crate::halt::over() && e.attr("rel").is_some_and(|r| r.eq_ignore_ascii_case("stylesheet")) && crate::css::media_attr_matches(e.attr("media").unwrap_or("")) {
+            if let Some(u) = e.attr("href").and_then(|h| base.join(h.trim()).ok()) {
+                match net.fetch_for("style", &u) {
+                    Ok(r) => drop(net.warm.insert(u.to_string(), r)),
+                    Err(_) => bare = true,
+                }
+            }
+        }
         // An element may say in an attribute what is to be done when something happens to it.
         if e.attrs.iter().any(|(name, _)| name.len() > 2 && name.starts_with("on")) {
             handlers = true;
@@ -1245,6 +1281,7 @@ fn run_scripts(dom: &mut Dom, url: &Url, net: &mut Net, fonts: &mut Fonts, vw: f
         let (line, believed) = dom.scripts.get(&n).copied().unwrap_or((0, true));
         let nonce = e.attr("nonce").filter(|_| believed);
         crate::csp::at_line(line);
+        let mut missing = bare && !waits;
         let code = match (src, &at) {
             (None, _) => {
                 let text = dom.text_content(n);
@@ -1255,10 +1292,10 @@ fn run_scripts(dom: &mut Dom, url: &Url, net: &mut Net, fonts: &mut Fonts, vw: f
                 Some(text)
             }
             (Some(_), Some(u)) if !crate::csp::allows_element(crate::csp::Kind::Script, u, nonce, false) => None,
-            (Some(_), Some(u)) => net.fetch_for("script", u).ok().filter(|r| r.status < 400 && crate::net::intact(e.attr("integrity").unwrap_or(""), &r.bytes)).map(|r| decode_text(&r.bytes, &r.content_type)),
+            (Some(_), Some(u)) => net.fetch_for("script", u).map_err(|_| missing |= crate::halt::over() && e.attr("async").is_none()).ok().filter(|r| r.status < 400 && crate::net::intact(e.attr("integrity").unwrap_or(""), &r.bytes)).map(|r| decode_text(&r.bytes, &r.content_type)),
             _ => None,
         };
-        let s = PageScript { node: n, kind, external: src.is_some(), url: at.unwrap_or_else(|| url.clone()), code };
+        let s = PageScript { node: n, kind, external: src.is_some(), url: at.unwrap_or_else(|| url.clone()), code, missing };
         if waits { later.push(s) } else { scripts.push(s) }
     }
     let injected = injections.iter().any(|i| !(i.js_start.is_empty() && i.js_end.is_empty()));
@@ -1277,7 +1314,16 @@ fn run_scripts(dom: &mut Dom, url: &Url, net: &mut Net, fonts: &mut Fonts, vw: f
             js.content_script(inj);
         }
         let trace = std::env::var_os("BROWSER_TRACE").is_some();
+        let early = crate::halt::over();
+        // Is the load over, and were the scripts run as far as that only?
+        let (mut over, mut read) = (false, !short);
         for (i, s) in scripts.iter().chain(&later).enumerate() {
+            // Stopped while they run, no more of them do.
+            over = js.cut() || s.missing || crate::halt::over() && !early || crate::halt::why() == Some(crate::halt::Why::Gone) || i >= scripts.len() && short;
+            if over {
+                read = false;
+                break;
+            }
             if i == scripts.len() {
                 js.document_read();
             }
@@ -1287,11 +1333,21 @@ fn run_scripts(dom: &mut Dom, url: &Url, net: &mut Net, fonts: &mut Fonts, vw: f
                 eprintln!("[trace] {:.0} ms, {} bytes: {}", ms(t), s.code.as_ref().map_or(0, |c| c.len()), s.url.as_str().chars().take(120).collect::<String>());
             }
         }
-        js.content_scripts_end();
+        over |= js.cut();
+        if !over {
+            js.content_scripts_end();
+        }
+        let stopped = crate::halt::over();
+        if stopped {
+            js.stopped_loading(read);
+        }
         let t = Instant::now();
         if live {
             js.go_live();
-            js.pump();
+            // What else there is to do is done when the page is there.
+            if !stopped {
+                js.pump();
+            }
         } else {
             js.settle(30000.0);
         }

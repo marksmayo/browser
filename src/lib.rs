@@ -43,6 +43,7 @@ pub mod clip;
 pub mod find;
 pub mod forms;
 pub mod gridcss;
+pub mod halt;
 pub mod hoard;
 pub mod html;
 pub mod interact;
