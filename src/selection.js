@@ -391,15 +391,12 @@
   // ---------------------------------------------------------------- navigator.clipboard
   const KINDS = ['text/plain', 'text/html', 'image/png'];
   class ClipboardItem {
-    constructor(data, options) {
+    constructor(data) {
       if (data === null || typeof data !== 'object') throw new TypeError("parameter 1 is not of type 'object'.");
       const keys = Object.keys(data);
       if (!keys.length) throw new TypeError("Failed to construct 'ClipboardItem': Empty dictionary argument");
-      const how = (options && options.presentationStyle) || 'unspecified';
-      if (!/^(unspecified|inline|attachment)$/.test(how)) throw new TypeError(`The provided value '${how}' is not a valid enum value of type PresentationStyle.`);
-      stores.set(this, { data: new Map(keys.map((k) => { if (!/^(web )?[\w!#$&^.+-]+\/[\w!#$&^.+-]+$/.test(k)) throw new TypeError(`The type '${k}' is not valid`); return [k.toLowerCase(), data[k]]; })), how });
+      stores.set(this, { data: new Map(keys.map((k) => { if (!/^(web )?[\w!#$&^.+-]+\/[\w!#$&^.+-]+$/.test(k)) throw new TypeError(`The type '${k}' is not valid`); return [k.toLowerCase(), data[k]]; })) });
     }
-    get presentationStyle() { return store(this).how; }
     get types() { return Object.freeze([...store(this).data.keys()]); }
     async getType(type) {
       const d = store(this).data, k = String(type);
