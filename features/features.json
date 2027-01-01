@@ -159,7 +159,7 @@
       "edge": "gold",
       "safari": "gold",
       "opera": "gold",
-      "note": "Swish: named lines and areas, flexible and repeated tracks, dense packing; subgrid for columns only"
+      "note": "Swish: named lines and areas, flexible and repeated tracks, dense packing, subgrids both ways, first and last baselines, children placed absolutely on lines, animated tracks; no vertical writing modes"
     },
     {
       "category": "CSS",

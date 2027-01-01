@@ -192,7 +192,7 @@ Done:
 | 3.37 | Print styles and the layout of pages | L |
 | 3.71 | Scrolling in boxes: by the keys, smoothly, `scroll-snap`, `overscroll-behavior`, `scroll-margin` and `scroll-padding`, sticky boxes in lines of text, `scrollTop` of a `<textarea>`; `overflow: hidden` on the page holds the window still | M |
 | 3.72 | The window scrolled sideways, by the user and by scripts, where a page is wider than it | M |
-| 3.66 | `writing-mode`: text and boxes from top to bottom, flex containers among them | XL |
+| 3.66 | `writing-mode`: text and boxes from top to bottom, flex containers and grids among them | XL |
 
 ### Text
 
