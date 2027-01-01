@@ -4,7 +4,7 @@
   const native = new Set(Object.getOwnPropertyNames(g));
   const N = {};
   for (const k of ['type', 'name', 'parent', 'children', 'data', 'setData', 'text', 'getAttr', 'setAttr', 'removeAttr', 'attrNames',
-    'intact', 'formValue', 'states', 'docKind', 'beXml', 'parseXml', 'xmlOf', 'xmlPiece', 'writeXml', 'prefix', 'createNs', 'createPi', 'cdata', 'attrNs', 'nameAttr', 'findAttr', 'byTag', 'byTagNs', 'nsOf', 'prefixOf', 'sheetPis', 'sheetPi', 'xpathNames', 'xpath', 'create', 'insert', 'remove', 'clone', 'parse', 'serialize', 'query', 'byId', 'beside', 'end', 'matches', 'log', 'now', 'env', 'resolve', 'fetch', 'computed', 'loadDoc', 'checked', 'setChecked', 'doctype', 'ns', 'parseDoc', 'setSheet', 'navigate', 'keep', 'scrollTo', 'port', 'scrollPart', 'scrolled', 'seen', 'hit', 'extGet', 'extSet', 'value', 'setValue', 'resetValue', 'validity', 'custom', 'setCustom', 'rect', 'rects', 'svg', 'urlParse', 'random', 'digest', 'storeGet', 'storeSet', 'setUrl', 'historyGo', 'media', 'cssSupports', 'cssExpand', 'activation', 'submit', 'focus', 'selection', 'setSelection', 'selected', 'select', 'animate', 'send', 'arrived', 'busy', 'csp', 'cspTake', 'image', 'settleImages', 'module', 'socket', 'listen', 'say', 'cookies', 'setCookie', 'cv', 'cvs', 'cvDraw', 'cvPattern', 'cvRead', 'cvWrite', 'cvEncode', 'cvDecode', 'world', 'runIn', 'dropDoc', 'importMap', 'attachShadow', 'shadow', 'host', 'up', 'top', 'tpl', 'assigned', 'slotOf', 'allUnder', 'adopt', 'shadowed', 'textRects', 'utf8', 'fromUtf8', 'bytes', 'byteString', 'base64', 'unbase64', 'holds', 'pack', 'worker', 'tellWorker', 'endWorker', 'workerPost', 'workerError', 'workerClose', 'portPair', 'portHere', 'portLeaves', 'portSay', 'blobPut', 'blobGet', 'blobDrop', 'jobs', 'rest', 'dbOrigin', 'dbLock', 'dbClose', 'dbVersion', 'dbOthers', 'dbConnect', 'dbDestroy', 'dbList', 'dbSchema', 'dbBegin', 'dbReady', 'dbEnd', 'dbChange', 'dbNext', 'dbBump', 'dbPut', 'dbEntry', 'dbDelete', 'dbCount', 'dbWalk', 'farOpen', 'farClose', 'farGo', 'farPost', 'farNews', 'farUp', 'serviceFile', 'sw', 'hoard', 'fonts', 'fontData', 'pdfOpen', 'pdfText']) {
+    'intact', 'formValue', 'states', 'docKind', 'beXml', 'parseXml', 'xmlOf', 'xmlPiece', 'writeXml', 'prefix', 'createNs', 'createPi', 'cdata', 'attrNs', 'nameAttr', 'findAttr', 'byTag', 'byTagNs', 'nsOf', 'prefixOf', 'sheetPis', 'sheetPi', 'xpathNames', 'xpath', 'create', 'insert', 'remove', 'clone', 'parse', 'serialize', 'query', 'byId', 'beside', 'end', 'matches', 'log', 'now', 'env', 'resolve', 'fetch', 'computed', 'loadDoc', 'checked', 'setChecked', 'doctype', 'ns', 'parseDoc', 'setSheet', 'navigate', 'keep', 'scrollTo', 'port', 'scrollPart', 'scrolled', 'seen', 'hit', 'extGet', 'extSet', 'value', 'setValue', 'resetValue', 'validity', 'custom', 'setCustom', 'rect', 'rects', 'svg', 'urlParse', 'random', 'digest', 'storeGet', 'storeSet', 'setUrl', 'historyGo', 'media', 'cssSupports', 'cssExpand', 'activation', 'submit', 'focus', 'selection', 'setSelection', 'selected', 'select', 'animate', 'send', 'arrived', 'busy', 'csp', 'cspTake', 'image', 'settleImages', 'module', 'socket', 'listen', 'say', 'cookies', 'setCookie', 'cv', 'cvs', 'cvDraw', 'cvPattern', 'cvRead', 'cvWrite', 'cvEncode', 'cvDecode', 'world', 'runIn', 'dropDoc', 'importMap', 'attachShadow', 'shadow', 'host', 'up', 'top', 'tpl', 'assigned', 'slotOf', 'allUnder', 'adopt', 'shadowed', 'textRects', 'utf8', 'fromUtf8', 'bytes', 'byteString', 'base64', 'unbase64', 'holds', 'pack', 'worker', 'tellWorker', 'endWorker', 'workerPost', 'workerError', 'workerClose', 'portPair', 'portHere', 'portLeaves', 'portSay', 'blobPut', 'blobGet', 'blobDrop', 'jobs', 'rest', 'dbOrigin', 'dbLock', 'dbClose', 'dbVersion', 'dbOthers', 'dbConnect', 'dbDestroy', 'dbList', 'dbSchema', 'dbBegin', 'dbReady', 'dbEnd', 'dbChange', 'dbNext', 'dbBump', 'dbPut', 'dbEntry', 'dbDelete', 'dbCount', 'dbWalk', 'farOpen', 'farClose', 'farGo', 'farPost', 'farNews', 'farUp', 'serviceFile', 'sw', 'hoard', 'fonts', 'fontData', 'pdfOpen', 'pdfText', 'picked', 'pick', 'pickedText', 'pickedHtml', 'pickedHand', 'pickMove', 'clipMay', 'clipPut', 'clipOffer', 'clipPasted', 'clipAsk', 'clipMayRead', 'clipRead', 'find']) {
     N[k] = g['__' + k];
     try { delete g['__' + k]; } catch (e) { /* stays as a harmless global */ }
   }
@@ -486,7 +486,9 @@
       if (nt === 10 && kids.some((c) => N.type(c) === 10)) fail('HierarchyRequestError');
     } else if (nt === 10) fail('HierarchyRequestError');
   }
-  const ranges = [];
+  // `selections` is what selection.js makes: the selections of documents, which move with what is in them.
+  const ranges = [], selections = { moved() {} };
+  const stir = () => { for (const r of ranges) if (r._own) selections.moved(r._own, false); };
   const indexOf = (n) => siblings(n).indexOf(n[ID]);
   const nodeLen = (n) => { const t = typeOf(n); return t === 3 || t === 7 || t === 8 ? N.data(n[ID]).length : t === 10 ? 0 : N.children(n[ID]).length; };
   // Keep iterators and live ranges valid when a node is about to leave its parent.
@@ -501,11 +503,13 @@
         if (ancestorOrSelf(node, r[end + 'c'])) { r[end + 'c'] = parent; r[end + 'o'] = i; } else if (r[end + 'c'] === parent && r[end + 'o'] > i) r[end + 'o']--;
       }
     }
+    stir();
   }
   function inserting(parent, ref, count) {
     if (!ranges.length) return;
     const i = ref === null ? N.children(parent[ID]).length : N.children(parent[ID]).indexOf(ref);
     for (const r of ranges) for (const end of ['s', 'e']) if (r[end + 'c'] === parent && r[end + 'o'] > i) r[end + 'o'] += count;
+    stir();
   }
   // Replace `count` characters at `offset` in a text or comment node, keeping ranges in step.
   function replaceData(node, offset, count, data) {
@@ -521,6 +525,7 @@
         if (o > offset && o <= offset + count) r[end + 'o'] = offset; else if (o > offset + count) r[end + 'o'] = o + data.length - count;
       }
     }
+    stir();
   }
   // ---------------------------------------------------------------- frames
   // The documents in frames, by node id. Each has a window that is the global object of a world of
@@ -1017,6 +1022,7 @@
             if (r[end + 'c'] === this && r[end + 'o'] > o) { r[end + 'c'] = rest; r[end + 'o'] -= o; } else if (r[end + 'c'] === p && r[end + 'o'] === at + 1) r[end + 'o']++;
           }
         }
+        stir();
       }
       replaceData(this, o, d.length - o, '');
       return rest;
@@ -1349,7 +1355,7 @@
     return l !== r ? v.join(' ') : b !== t ? [t, r, b].join(' ') : r !== t ? t + ' ' + r : t;
   }
   // The flexbox properties go by their old names too.
-  const modern = (k) => (k.startsWith('-webkit-') || k.startsWith('webkit-') ? k.replace(/^-?webkit-(align-(content|items|self)|flex(-(basis|direction|flow|grow|shrink|wrap))?|justify-content|order)$/, '$1') : k);
+  const modern = (k) => (k.startsWith('-webkit-') || k.startsWith('webkit-') ? k.replace(/^-?webkit-(align-(content|items|self)|flex(-(basis|direction|flow|grow|shrink|wrap))?|justify-content|order|user-select)$/, '$1') : k);
   const propName = (k) => { k = String(k); return k.startsWith('--') ? k : modern(lower(k)); };
   const styleName = (k) => modern(kebab(k));
   // How a value is told back: a shorthand of flexbox by what it stands for, not as it was written.
@@ -2070,7 +2076,12 @@
     if (!isNaN(max) && v > max) v = base + Math.floor((max - base) / size) * size;
     el.value = fromNumber(type, +v.toPrecision(15));
   }
-  const setSel = (el, s) => { def(el, '_sel', s); N.setSelection(el[ID], s[0], s[1]); };
+  const setSel = (el, s) => {
+    const was = [el.selectionStart, el.selectionEnd];
+    def(el, '_sel', s); N.setSelection(el[ID], s[0], s[1]);
+    if (was[0] !== s[0] || was[1] !== s[1]) selections.field(el, s[0] !== s[1]);
+  };
+  const activeField = (doc) => { const el = document._active; return el && el.isConnected && el.ownerDocument === doc && (el.localName === 'textarea' || (el.localName === 'input' && TEXT_TYPES.test(el.type))) ? el : null; };
   class FileList { constructor() { this.length = 0; } item() { return null; } *[Symbol.iterator]() {} }
   own('HTMLInputElement', {
     list() { const id = N.getAttr(this[ID], 'list'); const el = id === null ? null : document.getElementById(id); return el && el.localName === 'datalist' ? el : null; },
@@ -3026,7 +3037,7 @@
   const rootOf = (n) => n.getRootNode();
   const isText = (n) => { const t = typeOf(n); return t === 3 || t === 7 || t === 8; };
   class Range {
-    constructor(doc) { def(this, 'sc', doc); def(this, 'so', 0); def(this, 'ec', doc); def(this, 'eo', 0); ranges.push(this); }
+    constructor(doc = document) { def(this, 'sc', doc); def(this, 'so', 0); def(this, 'ec', doc); def(this, 'eo', 0); ranges.push(this); }
     get startContainer() { return this.sc; }
     get startOffset() { return this.so; }
     get endContainer() { return this.ec; }
@@ -3208,6 +3219,13 @@
       return out;
     }
   }
+  // A range that is the selection takes it along when a script moves it.
+  for (const k of ['setStart', 'setEnd', 'setStartBefore', 'setStartAfter', 'setEndBefore', 'setEndAfter', 'collapse', 'selectNode', 'selectNodeContents', 'extractContents', 'deleteContents', 'insertNode', 'surroundContents']) {
+    const f = Range.prototype[k];
+    const own = { [k](...a) { const r = f.apply(this, a); if (this._own) selections.moved(this._own, true); return r; } }[k];
+    Object.defineProperty(own, 'length', { value: f.length, configurable: true });
+    def(Range.prototype, k, own);
+  }
   Object.assign(Range, { START_TO_START: 0, START_TO_END: 1, END_TO_END: 2, END_TO_START: 3 });
   Object.assign(Range.prototype, { START_TO_START: 0, START_TO_END: 1, END_TO_END: 2, END_TO_START: 3 });
   // ---------------------------------------------------------------- Document
@@ -3261,11 +3279,11 @@
     'justify-content justify-items justify-self left letter-spacing line-height list-style-image list-style-position list-style-type margin-bottom margin-left margin-right margin-top ' +
     'max-height max-width min-height min-width mix-blend-mode object-fit opacity order outline-color outline-offset outline-style outline-width overflow-wrap overflow-x overflow-y ' +
     'padding-bottom padding-left padding-right padding-top pointer-events position quotes right rotate row-gap scale stroke stroke-width table-layout text-align text-decoration-line text-indent text-overflow text-shadow text-transform top ' +
-    'transform transform-origin transition-delay transition-duration transition-property translate vertical-align visibility white-space width word-break word-spacing writing-mode z-index').split(' ');
+    'transform transform-origin transition-delay transition-duration transition-property translate user-select vertical-align visibility white-space width word-break word-spacing writing-mode z-index').split(' ');
   function computedStyle(el, pseudo) {
     if (!isNode(el) || typeOf(el) !== 1) throw new TypeError('getComputedStyle needs an element');
-    const m = pseudo ? /^::?(before|after)$/i.exec(String(pseudo)) : null;
-    const which = m ? (lower(m[1]) === 'before' ? 1 : 2) : 0;
+    const m = pseudo ? /^(?:::?(before|after)|::(selection))$/i.exec(String(pseudo)) : null;
+    const which = m ? (m[2] ? 3 : lower(m[1]) === 'before' ? 1 : 2) : 0;
     // Any other pseudo-element is one that has no style here.
     const none = !!pseudo && !m && String(pseudo)[0] === ':';
     const value = (k) => { k = String(k); const v = none ? undefined : N.computed(el[ID], propName(k), which); return v === undefined ? '' : v; };
@@ -3516,10 +3534,7 @@
     get currentScript() { return currentScript; }
     get activeElement() { return this._active ? retarget(this._active, this) : this.body; }
     getSelection() {
-      if (this === document) return theSelection;
-      if (!frameDocs.has(this[ID])) return null;
-      if (!this._chosen) def(this, '_chosen', new Selection());
-      return this._chosen;
+      return this === document || frameDocs.has(this[ID]) ? selections.of(this) : null;
     }
     get hidden() { return false; }
     get visibilityState() { return 'visible'; }
@@ -3849,6 +3864,13 @@
     if (old === el) return;
     document._active = el;
     N.focus(el ? el[ID] : null);
+    const field = el && activeField(el.ownerDocument);
+    if (field) {
+      // The selection of the document goes to where the field is, and what is selected in it counts.
+      const at = N.parent(field[ID]), doc = field.ownerDocument;
+      if (at !== null) { const i = N.children(at).indexOf(field[ID]); N.pick(doc[ID], at, i, at, i); }
+      selections.field(field, false);
+    }
     const tell = (at, type, other, bubbles) => dispatch(at, new FocusEvent(type, { bubbles, composed: true, view: g, relatedTarget: other }));
     if (old && old.isConnected) { tell(old, 'blur', el, false); tell(old, 'focusout', el, true); }
     if (el && document._active === el) { tell(el, 'focus', old, false); tell(el, 'focusin', old, true); }
@@ -3903,8 +3925,10 @@
     else if (act[0] === 'submit') submitForm(on, act[2] === null ? null : wrap(act[2]));
     else if (act[0] === 'reset') on.reset();
     else if (act[0] === 'control') on.click();
-    else if (act[0] === 'toggle') { const was = on.hasAttribute('open'); on.toggleAttribute('open'); const ev = new Event('toggle'); ev.oldState = was ? 'open' : 'closed'; ev.newState = was ? 'closed' : 'open'; addTimer(() => dispatch(on, ev), 0, [], false); }
+    else if (act[0] === 'toggle') { const was = on.hasAttribute('open'); on.toggleAttribute('open'); toggled(on, was); }
   }
+  // A <details> was opened or closed, and hears of it a moment later.
+  function toggled(el, was) { const ev = new Event('toggle'); ev.oldState = was ? 'open' : 'closed'; ev.newState = was ? 'closed' : 'open'; addTimer(() => dispatch(el, ev), 0, [], false); }
   g.__input = function (kind, id, x, y, detail, mods) {
     const trusted = (ev) => { ev.isTrusted = true; return ev; };
     if (kind === 'scroll' && id !== null) { scrolledPart(wrap(id)); return true; }
@@ -3932,6 +3956,10 @@
       if (kind !== 'keypress') ev.charCode = 0;
       return dispatch(document._active || document.body || document, ev);
     }
+    if (kind === 'pick') { selections.told(id, detail); return true; }
+    if (kind === 'selectstart') return dispatch(id === null ? document : wrap(id), trusted(new Event('selectstart', { bubbles: true, cancelable: true, composed: true })));
+    if (kind === 'copy' || kind === 'cut' || kind === 'paste') return selections.clip(kind, id);
+    if (kind === 'reveal') { selections.reveal(wrap(id)); return true; }
     if (kind === 'focus') { moveFocus(id === null ? null : wrap(id)); return true; }
     if (kind === 'beforeinput' || kind === 'input' || kind === 'change') {
       const at = detail.indexOf(':');
@@ -4873,33 +4901,6 @@
       },
     },
   };
-  // ---------------------------------------------------------------- selection
-  class Selection {
-    constructor() { def(this, '_ranges', []); def(this, '_back', false); }
-    get rangeCount() { return this._ranges.length; }
-    get isCollapsed() { return !this._ranges.length || this._ranges[0].collapsed; }
-    get type() { return !this._ranges.length ? 'None' : this._ranges[0].collapsed ? 'Caret' : 'Range'; }
-    get anchorNode() { const r = this._ranges[0]; return r ? (this._back ? r.endContainer : r.startContainer) : null; }
-    get anchorOffset() { const r = this._ranges[0]; return r ? (this._back ? r.endOffset : r.startOffset) : 0; }
-    get focusNode() { const r = this._ranges[0]; return r ? (this._back ? r.startContainer : r.endContainer) : null; }
-    get focusOffset() { const r = this._ranges[0]; return r ? (this._back ? r.startOffset : r.endOffset) : 0; }
-    getRangeAt(i) { const r = this._ranges[i]; if (!r) fail('IndexSizeError'); return r; }
-    addRange(r) { if (!(r instanceof Range)) throw new TypeError('not a Range'); if (!this._ranges.length) { this._ranges.push(r); this._back = false; } }
-    removeRange(r) { const i = this._ranges.indexOf(r); if (i < 0) fail('NotFoundError'); this._ranges.splice(i, 1); }
-    removeAllRanges() { this._ranges.length = 0; }
-    empty() { this._ranges.length = 0; }
-    collapse(node, offset) { if (node === null || node === undefined) { this._ranges.length = 0; return; } const r = document.createRange(); r.setStart(node, offset || 0); r.collapse(true); this._ranges.length = 0; this._ranges.push(r); this._back = false; }
-    setPosition(node, offset) { this.collapse(node, offset); }
-    collapseToStart() { const r = this._ranges[0]; if (!r) fail('InvalidStateError'); r.collapse(true); }
-    collapseToEnd() { const r = this._ranges[0]; if (!r) fail('InvalidStateError'); r.collapse(false); }
-    selectAllChildren(node) { const r = document.createRange(); r.selectNodeContents(node); this._ranges.length = 0; this._ranges.push(r); this._back = false; }
-    setBaseAndExtent(an, ao, fn, fo) { const r = document.createRange(); r.setStart(an, ao); r.setEnd(fn, fo); if (r.collapsed && (an !== fn || ao !== fo)) { r.setStart(fn, fo); r.setEnd(an, ao); this._back = true; } else this._back = false; this._ranges.length = 0; this._ranges.push(r); }
-    extend(node, offset) { const r = this._ranges[0]; if (!r) fail('InvalidStateError'); this.setBaseAndExtent(this.anchorNode, this.anchorOffset, node, offset || 0); }
-    containsNode(node, partly) { const r = this._ranges[0]; if (!r) return false; try { return partly ? r.intersectsNode(node) : r.comparePoint(node, 0) === 0 && r.comparePoint(node, node.nodeType === 3 ? node.length : node.childNodes.length) === 0; } catch (e) { return false; } }
-    deleteFromDocument() { const r = this._ranges[0]; if (r) r.deleteContents(); }
-    toString() { return this._ranges.length ? this._ranges[0].toString() : ''; }
-  }
-  const theSelection = new Selection();
   // ---------------------------------------------------------------- DOMParser, matchMedia
   class DOMParser {
     parseFromString(text, type) {
@@ -5707,7 +5708,7 @@
     Event, CustomEvent, UIEvent, MouseEvent, KeyboardEvent, EventTarget, XMLHttpRequest, Range, DOMRect, DOMRectReadOnly, ValidityState, FileList,
     StyleSheet, CSSStyleSheet, CSSRule, CSSRuleList, StyleSheetList,
     history, localStorage, sessionStorage, crypto, customElements, fetch, atob, btoa, matchMedia,
-    getSelection() { return theSelection; },
+    getSelection() { return document.getSelection(); },
     postMessage(data, origin) {
       const copy = structuredClone(data);
       if (typeof origin === 'object' && origin !== null) origin = origin.targetOrigin;
@@ -5717,7 +5718,7 @@
     requestIdleCallback(fn, opts) { const start = N.now(); return addTimer(() => fn({ didTimeout: false, timeRemaining() { return Math.max(0, 50 - (N.now() - start)); } }), 1, [], false); },
     cancelIdleCallback: clearTimer,
     MutationObserver, URL, URLSearchParams, Blob, File, FileReader, FormData, ElementInternals, CustomStateSet, Headers, Request, Response, AbortController, AbortSignal,
-    TextEncoder, TextDecoder, Storage, Selection, DOMParser, XMLSerializer, MediaQueryList, MessageEvent, MessageChannel, MessagePort, ErrorEvent, SecurityPolicyViolationEvent,
+    TextEncoder, TextDecoder, Storage, DOMParser, XMLSerializer, MediaQueryList, MessageEvent, MessageChannel, MessagePort, ErrorEvent, SecurityPolicyViolationEvent,
     PopStateEvent, HashChangeEvent, ProgressEvent, PointerEvent, XMLHttpRequestUpload, XMLHttpRequestEventTarget,
     CustomElementRegistry: function CustomElementRegistry() { throw new TypeError('Illegal constructor'); }, Crypto: function Crypto() { throw new TypeError('Illegal constructor'); },
     History: function History() { throw new TypeError('Illegal constructor'); },
@@ -5977,7 +5978,6 @@
   };
   for (const k in docProps) if (!(k in Document.prototype)) Object.defineProperty(Document.prototype, k, Object.assign({ configurable: true }, docProps[k]));
   if (!('getAnimations' in Document.prototype)) def(Document.prototype, 'getAnimations', function () { return under(this, true); });
-  if (!('execCommand' in Document.prototype)) def(Document.prototype, 'execCommand', function () { return false; });
   if (!('exitFullscreen' in Document.prototype)) def(Document.prototype, 'exitFullscreen', function () { return Promise.resolve(); });
   if (!('elementsFromPoint' in Document.prototype)) {
     def(Document.prototype, 'elementsFromPoint', function (x, y) { const top = this.documentElement; return top ? boxesAt([top], x, y) : []; });
@@ -6640,7 +6640,7 @@
   }
   nameWindow(g, document);
   // For the parts of the platform that have files of their own.
-  g.__inner = shared = { ID, wrap, isNode, attrNode, mixin, Attr, Document, version: () => ver, N, def, cspAsk, askingFor, addTimer, dispatch, handlerProp, EventTarget, Event, MessageEvent, ErrorEvent, MessagePort, Blob, File, fail, transfer, decodeText, Request, Response, Headers, fetched,
+  g.__inner = shared = { forSelections: Object.assign(selections, { Range, cmpPoints, nodeLen, indexOf, ranges, activeField, toggled, toByteString }), ID, wrap, isNode, attrNode, mixin, Attr, Document, version: () => ver, N, def, cspAsk, askingFor, addTimer, dispatch, handlerProp, EventTarget, Event, MessageEvent, ErrorEvent, MessagePort, Blob, File, fail, transfer, decodeText, Request, Response, Headers, fetched,
     idOf(doc) { return doc[ID]; }, listens(t, type) { const m = listeners.get(t), l = m && m.get(type); return !!l && l.length > 0; },
     expose(k, v) { def(g, k, v); platform.push([k, Object.getOwnPropertyDescriptor(g, k)]); },
     heard(f) { hear = f; }, after(f) { ended = f; }, reported(f) { passOn = f; },

@@ -43,6 +43,7 @@
   }
   let offer = null;
   const ofApps = (m) => {
+    if (m.k === 'app-clip') { I.clipAnswer(m.yes); return; }
     if (m.k === 'app-offer') {
       const e = new BeforeInstallPromptEvent('beforeinstallprompt', { cancelable: true });
       offer = offers.get(e);

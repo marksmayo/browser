@@ -10,9 +10,18 @@ const BAR: f32 = 34.0;
 /// of pressing is not an answer.
 const SOON: std::time::Duration = std::time::Duration::from_millis(500);
 
-/// The user is being asked whether a site is to be kept as an app.
+/// What the user is asked.
+#[derive(Clone)]
+enum About {
+    /// Is a site to be kept as an app?
+    Keep(Rc<apps::Offer>),
+    /// May the page of this origin read the clipboard?
+    Clip(String),
+}
+
+/// The user is being asked something about the page on show.
 pub(super) struct Asking {
-    offer: Rc<apps::Offer>,
+    about: About,
     /// The page asked for it, and waits for the answer.
     since: std::time::Instant,
     /// Which button is in hand: yes, or no.
@@ -81,7 +90,7 @@ impl App {
                 }
             }
             Act::OpenLink if app.is_some() => {
-                if let Some(url) = self.spot_link.take() {
+                if let Some(url) = self.spot.link.take() {
                     self.in_browser(&url);
                 }
             }
@@ -99,7 +108,7 @@ impl App {
     pub(super) fn ask_to_keep(&mut self) {
         let Some(offer) = self.tabs[self.active].offer.clone() else { return };
         self.close_menu();
-        self.asking = Some(Asking { offer, since: std::time::Instant::now(), at: None });
+        self.asking = Some(Asking { about: About::Keep(offer), since: std::time::Instant::now(), at: None });
         self.redraw();
     }
 
@@ -112,13 +121,28 @@ impl App {
         }
     }
 
+    /// The page of a tab would read the clipboard: only what is on show may ask.
+    pub(super) fn page_asks_clip(&mut self, i: usize, from: String) {
+        if i == self.active && self.asking.is_none() {
+            self.close_menu();
+            self.asking = Some(Asking { about: About::Clip(from), since: std::time::Instant::now(), at: None });
+            self.redraw();
+        } else {
+            self.tabs[i].remote.send(Cmd::MayRead { from, yes: false });
+        }
+    }
+
     /// The user said yes or no, or the page is gone that this was about.
     pub(super) fn answer(&mut self, yes: bool) {
         let Some(asking) = self.asking.take() else { return };
         self.redraw();
+        let offer = match asking.about {
+            About::Keep(offer) => offer,
+            About::Clip(from) => return self.tabs[self.active].remote.send(Cmd::MayRead { from, yes }),
+        };
         let mut done = false;
         if let (true, Some(home), Ok(exe)) = (yes, self.app_home(), std::env::current_exe()) {
-            match apps::keep(&home, apps::menu().as_deref(), &exe, &asking.offer) {
+            match apps::keep(&home, apps::menu().as_deref(), &exe, &offer) {
                 Ok(app) => {
                     done = true;
                     self.tabs[self.active].offer = None;
@@ -206,7 +230,7 @@ impl App {
 
     fn ask_draw(&mut self) {
         let Some(a) = &self.asking else { return };
-        let (offer, at) = (a.offer.clone(), a.at);
+        let (about, at) = (a.about.clone(), a.at);
         let s = self.scale;
         let [p, yes, no] = self.ask_places();
         let (font, bold) = (self.ui_font, self.ui_bold);
@@ -218,17 +242,33 @@ impl App {
         rrect(c, p.0 - 1.0, p.1 - 1.0, p.2 + 1.0, p.3 + 1.0, 10.0 * s, FAINT);
         rrect(c, p.0, p.1, p.2, p.3, 9.0 * s, Color::WHITE);
         let x = p.0 + 16.0 * s;
-        c.text(&mut self.fonts, bold, 15.0 * s, x, p.1 + 29.0 * s, "Keep this site as an app?", TEXT, 0.0);
-        c.image(&offer.icon, x, p.1 + 46.0 * s, 48.0 * s, 48.0 * s);
-        let old = c.set_clip(p.0, p.1, p.2 - 12.0 * s, p.3);
-        let tx = x + 62.0 * s;
-        c.text(&mut self.fonts, bold, 13.5 * s, tx, p.1 + 65.0 * s, offer.manifest.title(), TEXT, 0.0);
-        // Who it is from is what the address says, not what the site does.
-        let from = offer.manifest.start.origin().ascii_serialization();
-        c.text(&mut self.fonts, font, 12.5 * s, tx, p.1 + 85.0 * s, &from, MUTED, 0.0);
-        c.restore_clip(old);
-        c.text(&mut self.fonts, font, 12.0 * s, x, p.1 + 114.0 * s, "It gets a window of its own and a place in the menu.", MUTED, 0.0);
-        for (r, label, first) in [(yes, "Install", true), (no, "Cancel", false)] {
+        let (title, labels) = match &about {
+            About::Keep(_) => ("Keep this site as an app?", ["Install", "Cancel"]),
+            About::Clip(_) => ("Let this site read the clipboard?", ["Allow", "Block"]),
+        };
+        c.text(&mut self.fonts, bold, 15.0 * s, x, p.1 + 29.0 * s, title, TEXT, 0.0);
+        match &about {
+            About::Keep(offer) => {
+                c.image(&offer.icon, x, p.1 + 46.0 * s, 48.0 * s, 48.0 * s);
+                let old = c.set_clip(p.0, p.1, p.2 - 12.0 * s, p.3);
+                let tx = x + 62.0 * s;
+                c.text(&mut self.fonts, bold, 13.5 * s, tx, p.1 + 65.0 * s, offer.manifest.title(), TEXT, 0.0);
+                // Who it is from is what the address says, not what the site does.
+                let from = offer.manifest.start.origin().ascii_serialization();
+                c.text(&mut self.fonts, font, 12.5 * s, tx, p.1 + 85.0 * s, &from, MUTED, 0.0);
+                c.restore_clip(old);
+                c.text(&mut self.fonts, font, 12.0 * s, x, p.1 + 114.0 * s, "It gets a window of its own and a place in the menu.", MUTED, 0.0);
+            }
+            // Who it is from is what the address says, not what the site does.
+            About::Clip(from) => {
+                let old = c.set_clip(p.0, p.1, p.2 - 12.0 * s, p.3);
+                c.text(&mut self.fonts, bold, 13.5 * s, x, p.1 + 62.0 * s, from, TEXT, 0.0);
+                c.text(&mut self.fonts, font, 12.5 * s, x, p.1 + 86.0 * s, "It would see whatever you copied last, in any program,", MUTED, 0.0);
+                c.text(&mut self.fonts, font, 12.5 * s, x, p.1 + 104.0 * s, "for as long as this page is open.", MUTED, 0.0);
+                c.restore_clip(old);
+            }
+        }
+        for (r, label, first) in [(yes, labels[0], true), (no, labels[1], false)] {
             let hot = at == Some(first);
             rrect(c, r.0, r.1, r.2, r.3, 7.0 * s, if first { if hot { INK_HOVER } else { INK } } else if hot { PAPER_HOVER } else { FIELD });
             let w = self.fonts.measure(bold, 12.5 * s, label);

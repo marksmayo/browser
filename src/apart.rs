@@ -50,6 +50,8 @@ pub enum Down {
     Post { data: Message, origin: String, target: String },
     /// Something else has the keyboard now.
     Blur,
+    /// Look for this in it, and have that one of the places in hand, if any.
+    Find { ask: crate::find::Ask, at: Option<usize> },
 }
 
 /// May the page in a frame send the pages around it elsewhere?
@@ -74,6 +76,9 @@ pub enum Up {
     Go { url: Url, top: bool },
     /// It has seen to a message it was sent.
     Heard,
+    /// What was looked for stands at so many places in it, of which that one is in hand.
+    /// Only for the find bar: the scripts of the page around it do not hear of it.
+    Found { at: Option<usize>, of: usize },
 }
 
 /// What a page's scripts are told of its frames.
@@ -150,6 +155,8 @@ struct Apart {
     pressed: Option<NodeId>,
     hover: Option<NodeId>,
     passed: Vec<Pass>,
+    /// How many places were found in which frame.
+    found: Vec<(NodeId, usize)>,
     /// The pictures are others than when the page was last told.
     changed: bool,
     /// The pages in the frames keep time, as the page does.
@@ -162,7 +169,7 @@ struct Apart {
 impl Apart {
     fn new() -> Apart {
         let (tx, rx) = channel();
-        Apart { kids: HashMap::default(), news: VecDeque::new(), tx, rx, focus: None, pressed: None, hover: None, passed: Vec::new(), changed: false, live: false, loads: 0, ending: Vec::new() }
+        Apart { kids: HashMap::default(), news: VecDeque::new(), tx, rx, focus: None, pressed: None, hover: None, passed: Vec::new(), found: Vec::new(), changed: false, live: false, loads: 0, ending: Vec::new() }
     }
 
     fn end(&mut self, el: NodeId) {
@@ -387,6 +394,30 @@ pub fn picture(el: NodeId) -> Option<Rc<Image>> {
     APART.with(|a| a.borrow().kids.get(&el).and_then(|k| k.picture.clone()))
 }
 
+/// The frames of a page that are drawn, and have a page in them to look through.
+pub fn shown() -> Vec<NodeId> {
+    APART.with(|a| a.borrow().kids.iter().filter(|(_, k)| k.shown && k.loaded).map(|(&el, _)| el).collect())
+}
+
+/// Look for something in the page of a frame.
+pub fn find(el: NodeId, ask: &crate::find::Ask, at: Option<usize>) {
+    APART.with(|a| {
+        if let Some(kid) = a.borrow().kids.get(&el) {
+            kid.remote.send(Cmd::Far(Down::Find { ask: ask.clone(), at }));
+        }
+    });
+}
+
+/// The bar for finding was closed.
+pub fn find_done() {
+    APART.with(|a| a.borrow().kids.values().for_each(|k| k.remote.send(Cmd::FindDone)));
+}
+
+/// What the frames have found since this was last asked.
+pub fn found() -> Vec<(NodeId, usize)> {
+    APART.with(|a| std::mem::take(&mut a.borrow_mut().found))
+}
+
 /// Cut, copy or paste in the frame that has the keyboard, if one has.
 pub fn edit(what: crate::interact::Edit) -> bool {
     APART.with(|a| {
@@ -534,6 +565,7 @@ pub fn gather(dom: &Dom, at: &Url) -> Option<Url> {
                     }
                     Note::OpenTab(url) => a.passed.push(Pass::Open(url)),
                     Note::Notice(text) => a.passed.push(Pass::Notice(text)),
+                    Note::Up(Up::Found { of, .. }) => a.found.push((el, of)),
                     Note::Up(Up::Heard) => kid.owed = kid.owed.saturating_sub(1),
                     // What is meant for the outermost page goes on up, if this is not it.
                     Note::Up(Up::Post { data, origin, target, top: true, .. }) if embedded => {

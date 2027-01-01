@@ -124,10 +124,12 @@ pub struct Input {
     pressed: Option<NodeId>,
     /// Dragging selects text in the focused field.
     dragging: bool,
-    /// Dragging picks text out of the page, from this place in it.
-    picking: Option<usize>,
-    /// Where the last press on the page's text was: a press with Shift picks from there.
-    picked_from: Option<usize>,
+    /// Dragging selects in the page, from here.
+    pub(crate) picking: Option<crate::picking::Grab>,
+    /// The button went down in what is selected.
+    pub(crate) within: bool,
+    /// The picture that a menu was last opened at.
+    picture: Option<NodeId>,
     /// The slider being moved, and its value before.
     sliding: Option<(NodeId, String)>,
     /// What was in the field when it got the focus.
@@ -190,23 +192,18 @@ pub struct Editable {
 #[derive(Clone, PartialEq, Debug, Default)]
 pub struct Spot {
     pub link: Option<Url>,
+    /// The address of the picture there.
+    pub picture: Option<Url>,
     pub editable: Editable,
 }
 
 pub(crate) fn copy(clip: &mut String, text: &str) {
     *clip = text.to_string();
-    #[cfg(not(test))]
-    if let Ok(mut c) = arboard::Clipboard::new() {
-        let _ = c.set_text(text);
-    }
+    crate::clip::write(crate::clip::Clip { text: Some(text.to_string()), ..Default::default() });
 }
 
 pub(crate) fn paste(clip: &str) -> String {
-    #[cfg(not(test))]
-    if let Ok(t) = arboard::Clipboard::new().and_then(|mut c| c.get_text()) {
-        return t;
-    }
-    clip.to_string()
+    crate::clip::taken().map_or_else(|| clip.to_string(), |c| c.text.unwrap_or_default())
 }
 
 /// The start of the word before `at`, or the end of the one after.
@@ -242,7 +239,7 @@ impl Page {
     }
 
     /// Change what the user is pointing at or typing into, and restyle what that affects.
-    fn set_ui(&mut self, f: impl FnOnce(&mut crate::dom::Ui)) {
+    pub(crate) fn set_ui(&mut self, f: impl FnOnce(&mut crate::dom::Ui)) {
         let old = self.dom.ui.clone();
         f(&mut self.dom.ui);
         self.ui_changed(&old);
@@ -287,7 +284,7 @@ impl Page {
     }
 
     /// Tell scripts, and answer whether to carry on.
-    fn send(&mut self, net: &mut Net, fonts: &mut Fonts, kind: &str, node: Option<NodeId>, at: (f32, f32), detail: &str) -> bool {
+    pub(crate) fn send(&mut self, net: &mut Net, fonts: &mut Fonts, kind: &str, node: Option<NodeId>, at: (f32, f32), detail: &str) -> bool {
         let (_, vw, vh) = self.view;
         if let Some(n) = node.filter(|_| matches!(kind, "click" | "mousedown" | "mouseup")) {
             crate::smil::happened(&mut self.dom, n, kind);
@@ -336,20 +333,19 @@ impl Page {
             self.sync(net, fonts);
             let text = self.shown(f);
             if let Some(at) = self.root.as_mut().and_then(|r| layout::caret_at(r, f, &text, x, y, fonts)) {
+                let old = self.caret();
                 self.set_ui(|ui| ui.caret = at);
+                self.tell_caret(net, fonts, old);
             }
         }
         if let Some((n, _)) = self.input.sliding {
             self.slide(net, fonts, n, x);
         }
-        if let (Some(from), true, Some(root)) = (self.input.picking, down, &self.root) {
-            let to = layout::text_at(root, x, y, fonts).map_or(from, |t| t.0);
-            let now = (from != to).then_some((from, to));
-            self.repaint |= now != self.picked;
-            self.picked = now;
-        }
         if self.is_live() {
             self.send(net, fonts, "mousemove", node, (x, y), if down { "down" } else { "" });
+        }
+        if down {
+            self.pick_drag(net, fonts, x, y);
         }
         self.sync(net, fonts);
         let node = node.filter(|&n| n < self.dom.nodes.len());
@@ -418,20 +414,7 @@ impl Page {
         // A press on the page itself starts picking out its text: twice for a word, three times for all of a box.
         if goal.is_none_or(|g| !matches!(self.dom.tag(g), "input" | "textarea" | "select" | "button")) {
             self.sync(net, fonts);
-            let old = self.picked.take();
-            self.input.picking = None;
-            if let Some(root) = &self.root {
-                match (layout::text_at(root, x, y, fonts), clicks) {
-                    (Some((at, true)), 2..) => self.picked = Some(layout::text_around(root, at, clicks > 2)),
-                    (Some((at, _)), _) => {
-                        let from = self.input.picked_from.filter(|_| self.input.mods & SHIFT != 0).unwrap_or(at);
-                        (self.input.picking, self.input.picked_from) = (Some(from), Some(from));
-                        self.picked = (from != at).then_some((from, at));
-                    }
-                    _ => {}
-                }
-            }
-            self.repaint |= old != self.picked;
+            self.pick_press(net, fonts, x, y, clicks);
         }
         let Some(n) = goal.filter(|_| self.dom.ui.focus == goal) else { return };
         if self.field() == Some(n) && self.dom.holds(n, node) {
@@ -440,6 +423,7 @@ impl Page {
             if let Some(at) = self.root.as_mut().and_then(|r| layout::caret_at(r, n, &text, x, y, fonts)) {
                 let chars: Vec<char> = text.chars().collect();
                 let extend = self.input.mods & SHIFT != 0;
+                let old = self.caret();
                 self.set_ui(|ui| match clicks {
                     0 | 1 => {
                         ui.caret = at;
@@ -454,6 +438,7 @@ impl Page {
                     _ => (ui.anchor, ui.caret) = (0, chars.len()),
                 });
                 self.input.dragging = clicks < 2;
+                self.tell_caret(net, fonts, old);
             }
         } else if let (Some(node), true) = (node, self.dom.tag(n) == "select" && forms::rows(&self.dom, n).is_some()) {
             if let Some(o) = self.dom.closest(node, "option").filter(|&o| !forms::disabled(&self.dom, n) && self.able(o)) {
@@ -492,7 +477,7 @@ impl Page {
             return;
         }
         self.input.dragging = false;
-        self.input.picking = None;
+        self.pick_release(net, fonts);
         if let Some((n, before)) = self.input.sliding.take() {
             if n < self.dom.nodes.len() && forms::value(&self.dom, n) != before {
                 self.send(net, fonts, "change", Some(n), (0.0, 0.0), "");
@@ -608,7 +593,7 @@ impl Page {
     }
 
     /// Everything about the page's look may have changed.
-    fn stale(&mut self) {
+    pub(crate) fn stale(&mut self) {
         self.unstyle();
         self.root = None;
         self.repaint = true;
@@ -649,6 +634,14 @@ impl Page {
             self.dom.ui.ring = ring;
             self.send(net, fonts, "focus", to, (0.0, 0.0), "");
         } else {
+            // The selection of the document goes to where the field is, as `moveFocus` in dom.js has it.
+            if let Some(n) = to.filter(|&n| self.dom.element(n).is_some_and(forms::is_text_field)) {
+                if let Some(p) = self.dom.nodes[n].parent {
+                    let at = self.dom.nodes[p].children.iter().position(|&c| c == n).unwrap_or(0);
+                    self.dom.chosen.set(Dom::ROOT, Some(crate::select::Range::at(crate::select::Point { node: p, at })));
+                    self.repaint = true;
+                }
+            }
             let len = to.map_or(0, |n| forms::raw(&self.dom, n).chars().count());
             self.set_ui(|ui| {
                 (ui.focus, ui.ring, ui.caret, ui.anchor, ui.scroll) = (to, ring, len, len, (0.0, 0.0));
@@ -807,12 +800,20 @@ impl Page {
                 return true;
             }
         }
+        // With Shift, the keys that move a caret move the end of what is selected in the page.
+        let own = self.dom.ui.focus.is_some_and(|n| matches!(self.dom.tag(n), "input" | "textarea" | "select"));
+        if shift && !own && mods & ALT == 0 && self.pick_key(net, fonts, name, mods) {
+            return true;
+        }
         let Some(n) = self.dom.ui.focus.filter(|&n| self.dom.element(n).is_some()) else { return false };
         if (name.chars().count() == 1 || name == "Enter") && !ctrl && mods & ALT == 0 && self.is_live() && !self.send(net, fonts, "keypress", None, (0.0, 0.0), name) {
             return true;
         }
         if let Some(f) = self.field() {
-            return self.field_key(net, fonts, f, name, text, mods);
+            let old = self.caret();
+            let used = self.field_key(net, fonts, f, name, text, mods);
+            self.tell_caret(net, fonts, old);
+            return used;
         }
         let Some(e) = self.dom.element(n) else { return false };
         let kind = if e.tag == "input" { forms::input_type(e) } else { e.tag.clone() };
@@ -1002,43 +1003,81 @@ impl Page {
     /// Cut, copy, paste or select all, in the focused text field or else in the text of the page:
     /// what the keys for them and the Edit menu both do. Answers whether there was anything to do it to.
     pub fn command(&mut self, net: &mut Net, fonts: &mut Fonts, what: Edit) -> bool {
-        if let Some(f) = self.field() {
-            let chars: Vec<char> = forms::raw(&self.dom, f).chars().collect();
-            let len = chars.len();
-            let (caret, anchor) = (self.dom.ui.caret.min(len), self.dom.ui.anchor.min(len));
-            let (lo, hi) = (caret.min(anchor), caret.max(anchor));
-            let secret = self.dom.element(f).is_some_and(|e| e.tag == "input" && forms::input_type(e) == "password");
-            match what {
-                Edit::SelectAll => self.set_ui(|ui| (ui.anchor, ui.caret) = (0, len)),
-                Edit::Cut | Edit::Copy => {
-                    if lo != hi && !secret {
-                        let cut: String = chars[lo..hi].iter().collect();
-                        copy(&mut self.input.clip, &cut);
-                        if what == Edit::Cut {
-                            self.edit(net, fonts, f, lo, hi, "", "deleteByCut");
-                        }
+        let field = self.field();
+        match what {
+            Edit::SelectAll => {
+                let Some(f) = field else {
+                    self.pick_all(net, fonts);
+                    return true;
+                };
+                let len = forms::raw(&self.dom, f).chars().count();
+                let old = self.caret();
+                self.set_ui(|ui| (ui.anchor, ui.caret) = (0, len));
+                self.tell_caret(net, fonts, old);
+                true
+            }
+            Edit::Cut | Edit::Copy => {
+                // The page hears of it first, and may put something else there.
+                crate::clip::offered();
+                let go = self.send(net, fonts, if what == Edit::Cut { "cut" } else { "copy" }, field, (0.0, 0.0), "");
+                if !go {
+                    if let Some(c) = crate::clip::offered() {
+                        self.put_clip(c);
+                    }
+                    return true;
+                }
+                let Some(f) = self.field() else {
+                    let some = what == Edit::Copy && self.range().is_some();
+                    if some {
+                        let c = self.picked_clip(net, fonts);
+                        self.put_clip(c);
+                    }
+                    return some;
+                };
+                let chars: Vec<char> = forms::raw(&self.dom, f).chars().collect();
+                let (caret, anchor) = (self.dom.ui.caret.min(chars.len()), self.dom.ui.anchor.min(chars.len()));
+                let (lo, hi) = (caret.min(anchor), caret.max(anchor));
+                let secret = self.dom.element(f).is_some_and(|e| e.tag == "input" && forms::input_type(e) == "password");
+                if lo != hi && !secret {
+                    self.put_clip(crate::clip::Clip { text: Some(chars[lo..hi].iter().collect()), ..Default::default() });
+                    if what == Edit::Cut {
+                        self.edit(net, fonts, f, lo, hi, "", "deleteByCut");
                     }
                 }
-                Edit::Paste => {
-                    let t = paste(&self.input.clip);
-                    self.edit(net, fonts, f, lo, hi, &t, "insertFromPaste");
+                true
+            }
+            Edit::Paste => {
+                let c = crate::clip::taken().unwrap_or_else(|| crate::clip::Clip { text: Some(self.input.clip.clone()).filter(|t| !t.is_empty()), ..Default::default() });
+                let text = c.text.clone().unwrap_or_default();
+                crate::clip::pasting(Some(c));
+                let go = self.send(net, fonts, "paste", field, (0.0, 0.0), "");
+                crate::clip::pasting(None);
+                let Some(f) = self.field() else { return !go };
+                if go {
+                    let len = forms::raw(&self.dom, f).chars().count();
+                    let (caret, anchor) = (self.dom.ui.caret.min(len), self.dom.ui.anchor.min(len));
+                    self.edit(net, fonts, f, caret.min(anchor), caret.max(anchor), &text, "insertFromPaste");
                 }
+                true
             }
-            return true;
         }
-        let Some(root) = &self.root else { return false };
-        match (what, self.picked) {
-            (Edit::Copy, Some((a, b))) => {
-                copy(&mut self.input.clip, &layout::picked_text(root, a, b));
-                true
-            }
-            (Edit::SelectAll, _) => {
-                let all = layout::text_len(root);
-                self.picked = (all > 0).then_some((0, all));
-                self.repaint = true;
-                true
-            }
-            _ => false,
+    }
+
+    pub(crate) fn put_clip(&mut self, c: crate::clip::Clip) {
+        self.input.clip = c.text.clone().unwrap_or_default();
+        crate::clip::write(c);
+    }
+
+    /// Where the caret is, and in which field.
+    fn caret(&self) -> (Option<NodeId>, usize, usize) {
+        (self.field(), self.dom.ui.caret, self.dom.ui.anchor)
+    }
+
+    /// Tell scripts if the caret, or what is selected, moved within its field.
+    fn tell_caret(&mut self, net: &mut Net, fonts: &mut Fonts, old: (Option<NodeId>, usize, usize)) {
+        let now = self.caret();
+        if now != old && now.0 == old.0 && now.0.is_some() && self.is_live() {
+            self.send(net, fonts, "pick", now.0, (0.0, 0.0), "");
         }
     }
 
@@ -1046,7 +1085,7 @@ impl Page {
     pub fn editable(&self) -> Editable {
         match self.field() {
             Some(f) => Editable { field: self.writable(f), picked: self.dom.ui.caret != self.dom.ui.anchor },
-            None => Editable { field: false, picked: self.picked.is_some() },
+            None => Editable { field: false, picked: self.range().is_some() },
         }
     }
 
@@ -1066,7 +1105,19 @@ impl Page {
             cur = self.dom.up(n);
         }
         let link = node.filter(|&n| n < self.dom.nodes.len()).and_then(|n| self.link_of(n));
-        Spot { link, editable: self.editable() }
+        let img = node.filter(|&n| n < self.dom.nodes.len() && self.dom.tag(n) == "img" && self.images.contains_key(&n));
+        self.input.picture = img;
+        let src = img.and_then(|n| self.dom.element(n)).and_then(|e| e.attr("src")).unwrap_or_default();
+        let picture = img.and_then(|n| crate::loads::base_of(&self.dom, n, &self.url).join(src).ok());
+        Spot { link, picture, editable: self.editable() }
+    }
+
+    /// Copy the picture that a menu was last opened at.
+    pub fn copy_picture(&mut self) {
+        let Some(n) = self.input.picture.take() else { return };
+        if let Some(i) = self.images.get(&n).cloned() {
+            self.put_clip(crate::clip::Clip { png: crate::clip::png_of(i.w, i.h, &i.rgba), ..Default::default() });
+        }
     }
 
     /// Show the list of a `<select>`.
@@ -1282,106 +1333,106 @@ impl Page {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     /// A page with a pointer and a keyboard. Scripts on it write down what they hear in `heard`.
-    struct Hands {
-        net: Net,
-        fonts: Fonts,
-        page: Page,
+    pub(crate) struct Hands {
+        pub net: Net,
+        pub fonts: Fonts,
+        pub page: Page,
     }
 
     const EARS: &str = "<script>var heard = []; for (const kind of ['input', 'change', 'submit', 'click']) addEventListener(kind, e => heard.push(kind + ' ' + (e.target.id || e.target.tagName)), true);</script>";
 
     impl Hands {
         /// A page whose scripts go on living, and hear of what is done to it.
-        fn on(html: &str) -> Hands {
+        pub fn on(html: &str) -> Hands {
             Hands::of(&format!("<!DOCTYPE html><body style='margin:0'>{EARS}{html}"), true)
         }
 
         /// A page as it is when nothing of it is to run after it is built: what a press does is done without scripts.
-        fn still(html: &str) -> Hands {
+        pub fn still(html: &str) -> Hands {
             Hands::of(&format!("<!DOCTYPE html><body style='margin:0'>{html}"), false)
         }
 
-        fn of(html: &str, live: bool) -> Hands {
+        pub fn of(html: &str, live: bool) -> Hands {
             let (mut net, mut fonts) = (Net::default(), Fonts::new());
             let url = Url::parse("http://site.example/dir/page").unwrap();
             let page = Page::build(&url, html, &mut net, &mut fonts, 800.0, 600.0, live);
             Hands { net, fonts, page }
         }
 
-        fn id(&self, id: &str) -> NodeId {
+        pub fn id(&self, id: &str) -> NodeId {
             self.page.dom.descendants(Dom::ROOT).into_iter().find(|&n| self.page.dom.element(n).is_some_and(|e| e.id.as_deref() == Some(id))).unwrap_or_else(|| panic!("nothing is called {id}"))
         }
 
-        fn rect(&mut self, id: &str) -> (f32, f32, f32, f32) {
+        pub fn rect(&mut self, id: &str) -> (f32, f32, f32, f32) {
             self.page.layout(&mut self.net, &mut self.fonts, 800.0, 600.0);
             layout::rect_of(self.page.root.as_ref().unwrap(), &self.page.dom, self.id(id)).unwrap()[0]
         }
 
-        fn middle(&mut self, id: &str) -> (f32, f32) {
+        pub fn middle(&mut self, id: &str) -> (f32, f32) {
             let r = self.rect(id);
             ((r.0 + r.2) / 2.0, (r.1 + r.3) / 2.0)
         }
 
-        fn press(&mut self, x: f32, y: f32, clicks: u32) {
+        pub fn press(&mut self, x: f32, y: f32, clicks: u32) {
             self.page.pointer_down(&mut self.net, &mut self.fonts, x, y, clicks);
             self.page.pointer_up(&mut self.net, &mut self.fonts, x, y, clicks);
         }
 
-        fn click(&mut self, id: &str) {
+        pub fn click(&mut self, id: &str) {
             let (x, y) = self.middle(id);
             self.press(x, y, 1);
         }
 
-        fn key(&mut self, name: &str, mods: u32) -> bool {
+        pub fn key(&mut self, name: &str, mods: u32) -> bool {
             let text = if name.chars().count() == 1 { name } else { "" };
             let used = self.page.key(&mut self.net, &mut self.fonts, name, text, mods, true);
             self.page.key(&mut self.net, &mut self.fonts, name, "", mods, false);
             used
         }
 
-        fn keys(&mut self, names: &[&str]) {
+        pub fn keys(&mut self, names: &[&str]) {
             for name in names {
                 self.key(name, 0);
             }
         }
 
-        fn type_in(&mut self, text: &str) {
+        pub fn type_in(&mut self, text: &str) {
             for c in text.chars() {
                 self.key(&c.to_string(), 0);
             }
         }
 
-        fn value(&self, id: &str) -> String {
+        pub fn value(&self, id: &str) -> String {
             forms::value(&self.page.dom, self.id(id))
         }
 
-        fn checked(&self, id: &str) -> bool {
+        pub fn checked(&self, id: &str) -> bool {
             let e = self.page.dom.element(self.id(id)).unwrap();
             e.checked.unwrap_or(e.attr("checked").is_some())
         }
 
         /// The ends of what is selected in the field with the focus: where it began, and the caret.
-        fn span(&self) -> (usize, usize) {
+        pub fn span(&self) -> (usize, usize) {
             (self.page.dom.ui.anchor, self.page.dom.ui.caret)
         }
 
-        fn focused(&self) -> String {
+        pub fn focused(&self) -> String {
             self.page.dom.ui.focus.and_then(|n| self.page.dom.element(n)?.id.clone()).unwrap_or_default()
         }
 
         /// What the scripts heard since they were last asked.
-        fn heard(&mut self) -> String {
+        pub fn heard(&mut self) -> String {
             self.page.js_eval("document.documentElement.setAttribute('data-heard', heard.join(', ')); heard = []", &mut self.net, &mut self.fonts);
             let html = self.page.dom.find_tag("html").unwrap();
             self.page.dom.element(html).unwrap().attr("data-heard").unwrap_or("").to_string()
         }
 
         /// Where the form was sent, if it was.
-        fn sent(&mut self) -> Option<String> {
+        pub fn sent(&mut self) -> Option<String> {
             self.page.pending_nav.take().map(|r| r.0.to_string())
         }
     }

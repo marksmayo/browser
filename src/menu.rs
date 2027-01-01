@@ -58,6 +58,10 @@ pub enum Act {
     /// Only in the menu of a place on the page: the link there.
     OpenLink,
     CopyLink,
+    /// The same of the picture there.
+    OpenPicture,
+    CopyPicture,
+    CopyPictureAddress,
 }
 
 /// What the entries depend on: the tab on show and whatever has the focus.
@@ -74,6 +78,7 @@ pub struct State {
     pub reader: bool,
     pub zoom: f32,
     pub link: bool,
+    pub picture: bool,
     /// The bookmarks bar is shown.
     pub bar: bool,
     /// The site on show can be kept as an app.
@@ -82,7 +87,7 @@ pub struct State {
 
 impl Default for State {
     fn default() -> State {
-        State { back: false, forward: false, page: false, cut: false, copy: false, paste: false, marked: false, reader: false, zoom: 1.0, link: false, bar: false, app: false }
+        State { back: false, forward: false, page: false, cut: false, copy: false, paste: false, marked: false, reader: false, zoom: 1.0, link: false, picture: false, bar: false, app: false }
     }
 }
 
@@ -144,6 +149,9 @@ impl Act {
             Act::RemoveApp => "Remove this app",
             Act::OpenLink => "Open link in new tab",
             Act::CopyLink => "Copy link address",
+            Act::OpenPicture => "Open image in new tab",
+            Act::CopyPicture => "Copy image",
+            Act::CopyPictureAddress => "Copy image address",
         }
     }
 
@@ -179,7 +187,7 @@ impl Act {
             Act::Help => "F1",
             // What opens a list says so where the others name their keys.
             Act::Closed | Act::Recent | Act::MarksIn | Act::MarksOther => "\u{203a}",
-            Act::About | Act::OpenLink | Act::CopyLink | Act::Port | Act::Keep | Act::Apps | Act::CopyAddress | Act::InBrowser | Act::RemoveApp => "",
+            Act::About | Act::OpenLink | Act::CopyLink | Act::OpenPicture | Act::CopyPicture | Act::CopyPictureAddress | Act::Port | Act::Keep | Act::Apps | Act::CopyAddress | Act::InBrowser | Act::RemoveApp => "",
         }
     }
 
@@ -197,6 +205,7 @@ impl Act {
             Act::Reader => st.page || st.reader,
             Act::Mark => st.page,
             Act::OpenLink | Act::CopyLink => st.link,
+            Act::OpenPicture | Act::CopyPicture | Act::CopyPictureAddress => st.picture,
             Act::Keep => st.app,
             _ => true,
         }
@@ -252,6 +261,9 @@ pub fn context(st: &State, field: bool) -> Vec<Row> {
     let mut rows = Vec::new();
     if st.link {
         rows.extend([Some(Act::OpenLink), Some(Act::CopyLink), None]);
+    }
+    if st.picture {
+        rows.extend([Some(Act::OpenPicture), Some(Act::CopyPicture), Some(Act::CopyPictureAddress), None]);
     }
     rows.extend([Some(Act::Back), Some(Act::Forward), Some(Act::Reload), None]);
     if field {

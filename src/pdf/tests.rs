@@ -609,8 +609,7 @@ fn text_is_found_selected_and_copied() {
         page.pointer_down(&mut net, fonts, x + 14.0, y + 23.0, 1);
         page.pointer_move(&mut net, fonts, x + 100.0, y + 49.0);
         page.pointer_up(&mut net, fonts, x + 100.0, y + 49.0, 1);
-        let (from, to) = page.picked.unwrap();
-        assert_eq!(crate::layout::picked_text(page.root.as_ref().unwrap(), from, to), "First words\nSecond line");
+        assert_eq!(page.picked_text(&mut net, fonts), "First words\nSecond line");
     });
     view::new_page();
 }

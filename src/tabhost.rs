@@ -40,7 +40,15 @@ pub enum Cmd {
     /// Open the link at a point of the document in a new tab.
     OpenAside(f32, f32),
     /// Look for text in the page; with a step, go on to the next place it shows or back to the last.
-    Find { text: String, step: i32 },
+    Find { ask: crate::find::Ask, step: i32 },
+    /// The bar for finding text was closed.
+    FindDone,
+    /// What is selected, for the bar that looks for it?
+    Picked,
+    /// Copy the picture at the place last asked about with `Spot`.
+    CopyPicture,
+    /// The user was asked whether a page of this origin may read the clipboard, and said yes or no.
+    MayRead { from: String, yes: bool },
     /// Show only the article of the page, set to be read. `id` is handed back with `Note::Loaded`.
     Reader { id: u64 },
     /// Cut, copy, paste or select all, in whatever of the page has the focus: an entry of the Edit menu.
@@ -82,7 +90,12 @@ pub enum Note {
     /// The page left a key alone; the window may act on it.
     KeyUnhandled(String),
     /// What was looked for shows at so many places, of which this one (from one) is in hand.
-    Found(usize, usize),
+    /// The marks are the shares of the page's height at which they are, if those are others than before.
+    Found { at: usize, of: usize, marks: Option<Vec<f32>> },
+    /// What is selected in the page, asked for with `Cmd::Picked`.
+    Picked(String),
+    /// A page of this origin would read the clipboard: the user is to be asked.
+    AskClip(String),
     /// The page now shows only its article; or, with false, it has none to show.
     Reader(bool),
     /// What is at the place asked about with `Cmd::Spot`.
@@ -187,6 +200,11 @@ impl<W: Fn()> Host<W> {
         if crate::apps::wanted() {
             self.tell(Note::AskApp);
         }
+        if crate::clip::wanted() {
+            if let Some(p) = &self.page {
+                self.tell(Note::AskClip(crate::js::origin_text(&p.url)));
+            }
+        }
         let Some(page) = &mut self.page else { return };
         let mut out = Vec::new();
         if let Some(y) = page.pending_scroll.take() {
@@ -262,6 +280,7 @@ impl<W: Fn()> Host<W> {
     fn load(&mut self, id: u64, url: Url, push: bool, start_page: Option<&'static str>, live: bool) {
         let (_, vw, vh) = self.view;
         crate::devtools::new_page(&url);
+        crate::clip::new_page();
         let page = match start_page {
             Some(html) => Page::from_html(&url, html, &mut self.net, &mut self.fonts, vw, vh),
             None => {
@@ -322,7 +341,29 @@ impl<W: Fn()> Host<W> {
                 Pass::Notice(text) => Note::Notice(text),
             });
         }
+        // The frames looked through themselves for what the page is looked through for.
+        let told = crate::apart::found();
+        if !told.is_empty() {
+            let to = self.act(|p, net, fonts| p.far_found(net, fonts, told)).flatten();
+            self.found(to);
+        }
         self.requests();
+    }
+
+    /// Tell which place of what is looked for is in hand, and have the page moved to it.
+    fn found(&mut self, to: Option<f32>) {
+        let Some(page) = &mut self.page else { return };
+        let (at, of) = page.found();
+        let marks = page.new_marks(&mut self.fonts);
+        let height = page.height;
+        if self.net.top.is_some() {
+            self.tell(Note::Up(crate::apart::Up::Found { at, of }));
+        } else {
+            self.tell(Note::Found { at: at.map_or(0, |a| a + 1), of, marks });
+        }
+        if let Some(y) = to {
+            self.tell(Note::ScrollTo(y, height));
+        }
     }
 
     fn paint(&mut self) {
@@ -459,6 +500,7 @@ fn run(cmds: Receiver<Cmd>, notes: Sender<Note>, wake: impl Fn(), own: Sender<Cm
                         Some((html, url)) => {
                             let (_, vw, vh) = host.view;
                             crate::devtools::new_page(&url);
+                            crate::clip::new_page();
                             let page = Page::from_html(&url, &html, &mut host.net, &mut host.fonts, vw, vh);
                             host.view.0 = 0.0;
                             host.tell(Note::Loaded { id, url, push: false });
@@ -485,12 +527,29 @@ fn run(cmds: Receiver<Cmd>, notes: Sender<Note>, wake: impl Fn(), own: Sender<Cm
                     host.stale |= crate::devtools::answer(ask, host.page.as_mut(), &mut host.net, &mut host.fonts, &mut told);
                     told.into_iter().for_each(|t| host.tell(Note::Dev(t)));
                 }
-                Cmd::Find { text, step } => {
-                    if let Some((at, of, scroll)) = host.act(|p, net, fonts| p.seek(net, fonts, &text, step)) {
-                        host.tell(Note::Found(at, of));
-                        if let Some(y) = scroll {
-                            host.tell(Note::ScrollTo(y, host.page.as_ref().map_or(0.0, |p| p.height)));
-                        }
+                Cmd::Find { ask, step } => {
+                    let to = host.act(|p, net, fonts| p.hunt(net, fonts, ask, step)).flatten();
+                    host.found(to);
+                }
+                Cmd::Far(crate::apart::Down::Find { ask, at }) => {
+                    let to = host.act(|p, net, fonts| p.hunt_at(net, fonts, ask, at)).flatten();
+                    host.found(to);
+                }
+                Cmd::FindDone => {
+                    host.act(|p, net, fonts| p.found_done(net, fonts));
+                }
+                Cmd::Picked => {
+                    let text = host.act(|p, net, fonts| p.picked_text(net, fonts)).unwrap_or_default();
+                    host.tell(Note::Picked(text));
+                }
+                Cmd::CopyPicture => {
+                    host.act(|p, _, _| p.copy_picture());
+                }
+                Cmd::MayRead { from, yes } => {
+                    // The page may have gone elsewhere since it asked.
+                    if host.page.as_ref().is_some_and(|p| crate::js::origin_text(&p.url) == from) {
+                        crate::clip::allow(yes);
+                        host.say(serde_json::json!({ "k": "app-clip", "yes": yes }));
                     }
                 }
             }
@@ -516,10 +575,14 @@ fn run(cmds: Receiver<Cmd>, notes: Sender<Note>, wake: impl Fn(), own: Sender<Cm
         }
         if host.visible {
             let due = host.act(|p, net, fonts| p.animate(net, fonts)).flatten();
-            wait = match (wait, due) {
-                (Some(a), Some(b)) => Some(a.min(b)),
-                (a, b) => a.or(b),
-            };
+            // Text goes on being selected past the edge of the window for as long as the pointer is there.
+            let more = host.act(|p, net, fonts| p.pick_scroll(net, fonts)) == Some(true);
+            for due in [due, more.then_some(Duration::from_millis(40))] {
+                wait = match (wait, due) {
+                    (Some(a), Some(b)) => Some(a.min(b)),
+                    (a, b) => a.or(b),
+                };
+            }
         }
         if let Some((x, y)) = hover {
             if let Some((link, cursor)) = host.act(|p, net, fonts| p.pointer_move(net, fonts, x, y)) {
