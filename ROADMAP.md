@@ -5,7 +5,7 @@ README is the scoreboard: every item here should end up moving an event there.
 
 ## How long it will take
 
-**About 256 hours of work, which is likely to be one to two weeks** (estimated on 1 January 2027).
+**About 255 hours of work, which is likely to be one to two weeks** (estimated on 1 January 2027).
 That is with coding agents doing the work, about three at a time:
 
 - Three at a time without a pause would be under 4 days, and one at a time 11 days.
@@ -25,11 +25,11 @@ Chrome in every page.
 |---|---:|---:|---:|---:|---:|---:|
 | 1. Targets | 2 | 2 | 0 | 0 | 0 | 1 |
 | 2. Extensions | 11 | 1 | 5 | 5 | 0 | 18 |
-| 3. Engine | 66 | 9 | 29 | 16 | 12 | 169.5 |
-| 4. Browser features | 25 | 5 | 10 | 6 | 4 | 59.5 |
+| 3. Engine | 68 | 11 | 30 | 15 | 12 | 169 |
+| 4. Browser features | 25 | 6 | 9 | 6 | 4 | 59 |
 | 5. Benchmarks | 6 | 3 | 3 | 0 | 0 | 4.5 |
 | 6. Housekeeping | 4 | 1 | 3 | 0 | 0 | 3.5 |
-| **All** | **114** | **21** | **50** | **27** | **16** | **256** |
+| **All** | **116** | **24** | **50** | **26** | **16** | **255** |
 
 **Sizes** are working time for one coding agent, with its tests, builds and fixes:
 
@@ -131,6 +131,8 @@ Done:
 | 3.8 | Brio: the baseline JIT compiler (`brio/src/jit/`) on by default: it is off unless `BRIO_JIT=on`. Needs 4.22, all tests run on Linux and on a real Mac, objects made without a call of Rust, and a look at small programs: most that end within milliseconds are 1 to 9% slower with it, though an empty one is not, so the time that compiling takes is the likely cause | L |
 | 3.9 | Brio: an optimising compiler, with what the baseline learns about types | XL |
 | 3.10 | Brio: the 4% of test262 that fail (`brio/tests/test262.rs` runs all of it; CI ranks the browsers on a tenth, and on the proposals, with `conformance/test262.py`): iterator helpers such as `Iterator.zip`, direct `eval`, `import defer`, `Array.fromAsync`, `await using`, `Atomics.waitAsync`. For `Temporal`: the calendars with months of their own, `toLocaleString`, and newer time zone rules than Windows has (its ICU is at 2022g) | M |
+| 3.74 | `Temporal`: the rules of the time zones from a table of our own on Windows, whose own are years old (some 55 KB; `zone.rs` can read it already) | S |
+| 3.75 | `Temporal`: the Chinese, Korean, Hebrew, Islamic, Persian, Coptic, Ethiopian and Indian calendars, and `toLocaleString` | M |
 | 3.11 | Brio: proper tail calls, decorators, `using`, async iterator helpers | M |
 | 3.12 | `Intl` in the engine, and for locales other than English | L |
 | 3.13 | WebAssembly: an interpreter of our own behind a `WebAssembly` object | L |
