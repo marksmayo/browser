@@ -121,6 +121,8 @@ struct Kid {
     /// Messages sent to it that it has not seen to yet.
     owed: usize,
     load: u64,
+    /// The load that was stopped: that it is over is no news to scripts.
+    stopped: u64,
     link: (Option<Url>, Cursor),
     editable: Editable,
     /// It has a box in the page.
@@ -376,7 +378,7 @@ pub fn open(el: NodeId, url: Url, mut above: Vec<Url>, room: (f32, f32), away: A
         });
         a.loads += 1;
         let scale = crate::css::device_scale();
-        let kid = Kid { remote, url: url.clone(), room: (room.0.max(1.0), room.1.max(1.0), scale), scroll: 0.0, height: 0.0, picture: None, caret: None, drawn: (0, 0), loaded: false, owed: 0, load: a.loads, link: (None, Cursor::Auto), editable: Editable::default(), shown: true, thread };
+        let kid = Kid { remote, url: url.clone(), room: (room.0.max(1.0), room.1.max(1.0), scale), scroll: 0.0, height: 0.0, picture: None, caret: None, drawn: (0, 0), loaded: false, owed: 0, load: a.loads, stopped: 0, link: (None, Cursor::Auto), editable: Editable::default(), shown: true, thread };
         kid.remote.send(Cmd::Far(Down::Framed(above, away)));
         kid.remote.send(Cmd::Visible(VISIBLE.with(|v| v.get())));
         kid.view();
@@ -405,6 +407,18 @@ pub fn go(el: NodeId, url: Url) -> bool {
         kid.remote.send(Cmd::Load { id, url, push: true, start_page: None, live });
         true
     })
+}
+
+/// The load of the page is stopped, and with it those of the pages in its frames.
+pub fn stop() {
+    APART.with(|a| {
+        for kid in a.borrow_mut().kids.values_mut() {
+            if !kid.loaded {
+                kid.stopped = kid.load;
+            }
+            kid.remote.stop();
+        }
+    });
 }
 
 /// A script sends a message to the page in a frame.
@@ -582,8 +596,11 @@ pub fn gather(dom: &Dom, at: &Url) -> Option<Url> {
                 match note {
                     Note::Loaded { id, url, .. } if id == kid.load => {
                         (kid.loaded, kid.url, kid.scroll) = (true, url, 0.0);
-                        a.news.push_back(News::Load(el));
+                        if kid.stopped != id {
+                            a.news.push_back(News::Load(el));
+                        }
                     }
+                    Note::Stopped { id } if id == kid.load => kid.loaded = true,
                     Note::Stayed { id } if id == kid.load => {
                         kid.loaded = true;
                         a.news.push_back(News::Load(el));

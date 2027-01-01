@@ -1296,6 +1296,19 @@ pub fn intercept(client: u64, ask: &Ask) -> Got {
     }
 }
 
+/// What a worker says next, unless whoever waits for it is stopped.
+fn hear(rx: &Receiver<Told>, most: Duration) -> Result<Told, RecvTimeoutError> {
+    let until = Instant::now() + most;
+    loop {
+        let left = until.saturating_duration_since(Instant::now());
+        match rx.recv_timeout(left.min(Duration::from_millis(50))) {
+            Err(RecvTimeoutError::Timeout) if crate::halt::over() => return Ok(Told::Failed("the load was stopped".into())),
+            Err(RecvTimeoutError::Timeout) if !left.is_zero() => {}
+            got => return got,
+        }
+    }
+}
+
 fn ask_worker(worker: u64, client: u64, resulting: Option<&str>, ask: &Ask, preload: Option<String>, net: &Net) -> Got {
     let page = resulting.is_some();
     let (tx, rx) = channel();
@@ -1308,7 +1321,10 @@ fn ask_worker(worker: u64, client: u64, resulting: Option<&str>, ask: &Ask, prel
             if left.is_zero() {
                 return Got::Pass;
             }
-            a = CHANGED.wait_timeout(a, left).unwrap_or_else(|e| e.into_inner()).0;
+            if crate::halt::over() {
+                return Got::Failed("the load was stopped".into());
+            }
+            a = CHANGED.wait_timeout(a, left.min(Duration::from_millis(50))).unwrap_or_else(|e| e.into_inner()).0;
         }
         if !a.workers.get(&worker).is_some_and(|w| w.fetches && matches!(w.state, State::Activated | State::Redundant)) {
             return Got::Pass;
@@ -1328,7 +1344,7 @@ fn ask_worker(worker: u64, client: u64, resulting: Option<&str>, ask: &Ask, prel
     }
     // First it has to look at the event at all.
     let will = loop {
-        match rx.recv_timeout(HANG) {
+        match hear(&rx, HANG) {
             Ok(Told::Seen(will)) => break will,
             Ok(Told::Done(_)) => break false,
             Ok(Told::Response(r)) => return Got::Response(*r),
@@ -1354,7 +1370,7 @@ fn ask_worker(worker: u64, client: u64, resulting: Option<&str>, ask: &Ask, prel
     }
     let until = Instant::now() + PROMISE;
     loop {
-        match rx.recv_timeout(until.saturating_duration_since(Instant::now())) {
+        match hear(&rx, until.saturating_duration_since(Instant::now())) {
             Ok(Told::Response(r)) => return vet(*r, ask),
             Ok(Told::Failed(e)) => return Got::Failed(e),
             Ok(_) => {}

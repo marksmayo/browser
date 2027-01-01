@@ -167,22 +167,33 @@ pub fn prefetch(url: &Url, again: bool) -> crate::map::HashMap<String, Resource>
     // The page has a service worker, perhaps, which then answers for these too.
     let client = crate::service::aside(&main, ":client").map_or(0, crate::service::client_of);
     out.insert(url.to_string(), main);
-    let queue = std::sync::Mutex::new(wanted.into_iter());
-    let done = std::sync::Mutex::new(Vec::new());
-    std::thread::scope(|scope| {
-        for _ in 0..12 {
-            scope.spawn(|| {
-                let mut net = Net { page: Some(page.clone()), again, client, ..Net::default() };
-                loop {
-                    let Some((u, dest)) = queue.lock().unwrap().next() else { break };
-                    if let Ok(r) = net.fetch_for(dest, &u) {
-                        done.lock().unwrap().push((u.to_string(), r));
-                    }
+    let most = wanted.len().min(12);
+    let queue = std::sync::Arc::new(std::sync::Mutex::new(wanted.into_iter()));
+    let (tx, rx) = std::sync::mpsc::channel();
+    for _ in 0..most {
+        let (queue, tx, page) = (queue.clone(), tx.clone(), page.clone());
+        std::thread::spawn(crate::halt::carried(false, move || {
+            let mut net = Net { page: Some(page), again, client, ..Net::default() };
+            loop {
+                let Some((u, dest)) = queue.lock().unwrap().next() else { break };
+                if let Ok(r) = net.fetch_for(dest, &u) {
+                    let _ = tx.send(Ok((u.to_string(), r)));
                 }
-            });
+            }
+            let _ = tx.send(Err(1));
+        }));
+    }
+    // Whoever is still looking for a server when the load is stopped is not waited for.
+    let halt = crate::halt::mine().unwrap_or_default();
+    let _held = halt.hold(move || drop(tx.send(Err(most))));
+    let mut left = most;
+    while left > 0 {
+        match rx.recv() {
+            Ok(Ok((u, r))) => drop(out.insert(u, r)),
+            Ok(Err(n)) => left = left.saturating_sub(n),
+            Err(_) => break,
         }
-    });
-    out.extend(done.into_inner().unwrap());
+    }
     out
 }
 
@@ -259,10 +270,6 @@ pub fn roots() -> rustls::RootCertStore {
     roots
 }
 
-fn has_own_roots() -> bool {
-    CA_FILE.get().is_some() || std::env::var("SWISH_CA_FILE").is_ok_and(|f| !f.trim().is_empty())
-}
-
 /// Is this address on the machine itself? Nothing goes between a machine and itself.
 fn local(url: &Url) -> bool {
     match url.host() {
@@ -273,7 +280,7 @@ fn local(url: &Url) -> bool {
     }
 }
 
-fn build_agent(proxy: Option<String>) -> ureq::Agent {
+fn build_agent(proxy: Option<String>, plain: bool) -> ureq::Agent {
     let mut b = ureq::AgentBuilder::new()
         .timeout_connect(Duration::from_secs(10))
         .timeout(Duration::from_secs(30))
@@ -287,27 +294,136 @@ fn build_agent(proxy: Option<String>) -> ureq::Agent {
             Err(e) => eprintln!("--proxy: {p}: {e}"),
         }
     }
-    if has_own_roots() {
-        // Marked as old for its lack of post-quantum key exchange; the other provider needs a C compiler and NASM.
-        #[allow(deprecated)]
-        let config = rustls::ClientConfig::builder_with_provider(std::sync::Arc::new(rustls::crypto::ring::default_provider())).with_safe_default_protocol_versions().map(|c| c.with_root_certificates(roots()).with_no_client_auth());
-        match config {
-            Ok(c) => b = b.tls_config(std::sync::Arc::new(c)),
-            Err(e) => eprintln!("--ca-file: {e}"),
-        }
+    if plain {
+        return b.tls_connector(std::sync::Arc::new(crate::halt::Plain)).build();
+    }
+    // Marked as old for its lack of post-quantum key exchange; the other provider needs a C compiler and NASM.
+    #[allow(deprecated)]
+    let config = rustls::ClientConfig::builder_with_provider(std::sync::Arc::new(rustls::crypto::ring::default_provider())).with_safe_default_protocol_versions().map(|c| c.with_root_certificates(roots()).with_no_client_auth());
+    match config {
+        Ok(c) => b = b.tls_connector(std::sync::Arc::new(crate::halt::Secure(std::sync::Arc::new(c)))),
+        Err(e) => eprintln!("--ca-file: {e}"),
     }
     b.build()
 }
 
-/// The connections every page and worker shares. Made on first network use, so local pages pay no
-/// TLS set-up cost. Those to the machine itself never pass through a go-between.
-fn agent(url: &Url) -> &'static ureq::Agent {
+/// The beginning of a request, over the connections every page and worker shares. These are made on
+/// first network use, so local pages pay no TLS set-up cost. Those to the machine itself never pass
+/// through a go-between.
+fn begin(url: &Url, method: &str) -> ureq::Request {
     static AGENT: std::sync::OnceLock<ureq::Agent> = std::sync::OnceLock::new();
     static DIRECT: std::sync::OnceLock<ureq::Agent> = std::sync::OnceLock::new();
-    match proxy() {
-        Some(_) if local(url) => DIRECT.get_or_init(|| build_agent(None)),
-        p => AGENT.get_or_init(|| build_agent(p)),
+    static PLAIN: std::sync::OnceLock<ureq::Agent> = std::sync::OnceLock::new();
+    let between = proxy().filter(|_| !local(url));
+    // A connection that is not secured is made as if it were, by a connector that secures nothing:
+    // only so does it pass through our hands, to be broken off (see `halt`). A go-between has to
+    // know which it is.
+    if let (None, "http", Some(host)) = (&between, url.scheme(), url.host_str()) {
+        let port = url.port_or_known_default().unwrap_or(80);
+        let mut like = url.clone();
+        if like.set_scheme("https").and_then(|_| like.set_port(Some(port)).map_err(drop)).is_ok() {
+            let named = url.port().map_or(host.to_string(), |p| format!("{host}:{p}"));
+            return PLAIN.get_or_init(|| build_agent(None, true)).request(method, like.as_str()).set("Host", &named);
+        }
     }
+    match between {
+        None if proxy().is_some() => DIRECT.get_or_init(|| build_agent(None, false)),
+        p => AGENT.get_or_init(|| build_agent(p, false)),
+    }
+    .request(method, url.as_str())
+}
+
+/// What is said of a request that was broken off.
+const STOPPED: &str = "the load was stopped";
+/// Stands among the headers of a page of which only the beginning is there. No header is called that.
+pub const CUT: &str = ":cut";
+
+/// What went wrong, without the disguise that plain connections go in.
+fn plainly(e: String, url: &Url) -> String {
+    let mut like = url.clone();
+    if url.scheme() != "http" || like.set_scheme("https").is_err() || like.set_port(Some(url.port_or_known_default().unwrap_or(80))).is_err() {
+        return e;
+    }
+    e.replace(like.as_str(), url.as_str())
+}
+
+/// The answer to somebody who no longer waits for it: a file is kept all the same.
+fn keep_late(a: Result<Answer, String>, url: &Url, tell: impl Fn(String)) {
+    let Ok(mut a) = a else { return };
+    let outline = a.outline(url);
+    if !crate::downloads::wanted(&outline) {
+        return;
+    }
+    let kept = match a.short.take() {
+        Some(e) => Err(e.to_string()),
+        None => a.unpacked().and_then(|bytes| crate::downloads::keep(&Resource { bytes, ..outline })),
+    };
+    tell(match kept {
+        Ok(k) => format!("{} is kept in Downloads (Ctrl+J)", k.name),
+        Err(e) => format!("Not kept: {e}"),
+    });
+}
+
+/// An answer as it came over the network.
+struct Answer {
+    at: std::time::Instant,
+    status: u16,
+    /// Every header that came, by name, in small letters.
+    headers: Vec<(String, Vec<String>)>,
+    bytes: Vec<u8>,
+    /// What went wrong before the body was whole, if anything did.
+    short: Option<std::io::Error>,
+}
+
+impl Answer {
+    fn header(&self, name: &str) -> Option<&str> {
+        self.headers.iter().find(|h| h.0 == name).and_then(|h| h.1.first()).map(String::as_str)
+    }
+
+    /// As much of it as says what it is.
+    fn outline(&self, url: &Url) -> Resource {
+        let headers = self.headers.iter().filter(|h| h.0 != "set-cookie").map(|(n, v)| (n.clone(), v.join(", "))).collect();
+        Resource { bytes: Vec::new(), content_type: self.header("content-type").unwrap_or("").to_ascii_lowercase(), url: url.clone(), status: self.status, headers }
+    }
+
+    /// Unpack the body. Of one that was cut short there is as much as can be made out.
+    fn unpacked(&mut self) -> Result<Vec<u8>, String> {
+        let encoding = self.header("content-encoding").unwrap_or("").to_string();
+        let mut bytes = std::mem::take(&mut self.bytes);
+        if !bytes.is_empty() {
+            for e in encoding.rsplit(',') {
+                bytes = decompress(bytes, e, self.short.is_some())?;
+            }
+        }
+        Ok(bytes)
+    }
+}
+
+/// Send a request and wait for all of the answer. A file to be kept is fetched to its end, whatever
+/// becomes of the page: `file` says whether the headers of an answer are those of one.
+fn carry(req: ureq::Request, body: Option<&[u8]>, url: &Url, file: bool, progress: &crate::halt::Progress) -> Result<Answer, String> {
+    let sent = match body {
+        Some(b) => req.send_bytes(b),
+        None => req.call(),
+    };
+    let resp = match sent {
+        Ok(r) => r,
+        Err(ureq::Error::Status(_, r)) => r,
+        Err(e) => return Err(e.to_string()),
+    };
+    let mut a = Answer { at: std::time::Instant::now(), status: resp.status(), headers: Vec::new(), bytes: Vec::new(), short: None };
+    for n in resp.headers_names() {
+        let n = n.to_ascii_lowercase();
+        if !a.headers.iter().any(|h| h.0 == n) {
+            a.headers.push((n.clone(), resp.all(&n).into_iter().map(str::to_string).collect()));
+        }
+    }
+    let keep = file && crate::downloads::wanted(&a.outline(url));
+    progress.begun.store(!keep, std::sync::atomic::Ordering::SeqCst);
+    let whose = if keep { None } else { crate::halt::mine() };
+    let Answer { bytes, short, .. } = &mut a;
+    *short = crate::halt::under(whose, || resp.into_reader().take(MAX_BODY).read_to_end(bytes)).err();
+    Ok(a)
 }
 
 const MAX_BODY: u64 = 64 * 1024 * 1024;
@@ -471,11 +587,21 @@ fn harmless((name, value): &(String, String)) -> bool {
     }
 }
 
-fn decompress(bytes: Vec<u8>, encoding: &str) -> Result<Vec<u8>, String> {
+/// Unpack a body. Of one that is `short`, its end missing, what there is before that will do.
+fn decompress(bytes: Vec<u8>, encoding: &str, short: bool) -> Result<Vec<u8>, String> {
     let mut out = Vec::new();
+    let end = |r: std::io::Result<usize>| r.map(drop).or_else(|e| if short { Ok(()) } else { Err(e.to_string()) });
     match encoding.trim().to_ascii_lowercase().as_str() {
-        "br" => drop(brotli_decompressor::Decompressor::new(&bytes[..], 16384).take(MAX_BODY).read_to_end(&mut out).map_err(|e| e.to_string())?),
-        "gzip" | "x-gzip" => drop(flate2::read::MultiGzDecoder::new(&bytes[..]).take(MAX_BODY).read_to_end(&mut out).map_err(|e| e.to_string())?),
+        "br" => end(brotli_decompressor::Decompressor::new(&bytes[..], 16384).take(MAX_BODY).read_to_end(&mut out))?,
+        "gzip" | "x-gzip" => end(flate2::read::MultiGzDecoder::new(&bytes[..]).take(MAX_BODY).read_to_end(&mut out))?,
+        "deflate" if short => {
+            use miniz_oxide::inflate::{decompress_to_vec_with_limit as bare, decompress_to_vec_zlib_with_limit as wrapped};
+            let some = |r: Result<Vec<u8>, miniz_oxide::inflate::DecompressError>| r.unwrap_or_else(|e| e.output);
+            out = some(wrapped(&bytes, MAX_BODY as usize));
+            if out.is_empty() {
+                out = some(bare(&bytes, MAX_BODY as usize));
+            }
+        }
         "deflate" => {
             // With a zlib wrapper, or, from some servers, without.
             let limit = MAX_BODY as usize;
@@ -567,7 +693,7 @@ impl Net {
             watch.iter_mut().for_each(|w| w.cached = true);
             return Ok(Resource { bytes: e.bytes, content_type: e.content_type, url: e.url, status: 200, headers: e.headers });
         }
-        let mut req = agent(url).request(method, url.as_str());
+        let mut req = begin(url, method);
         if let Some(t) = self.patience {
             req = req.timeout(t);
         }
@@ -602,30 +728,26 @@ impl Net {
             req = req.set(k, v);
         }
         watch.iter_mut().for_each(|w| w.sends(&req, body));
-        let sent = match body {
-            Some(b) => req.send_bytes(b),
-            None => req.call(),
+        let (own, to, file) = (body.map(<[u8]>::to_vec), url.clone(), ask.document && self.top.is_none());
+        let tell = crate::halt::teller();
+        let late = {
+            let to = to.clone();
+            move |a| keep_late(a, &to, tell)
         };
-        let resp = match sent {
-            Ok(r) => r,
-            Err(ureq::Error::Status(_, r)) => r,
-            Err(e) => return Err(e.to_string()),
-        };
-        watch.iter_mut().for_each(|w| w.answered());
-        let content_type = resp.header("content-type").unwrap_or("").to_ascii_lowercase();
-        let length_known = resp.header("content-length").is_some();
-        let encoding = resp.header("content-encoding").unwrap_or("").to_string();
-        let status = resp.status();
+        let got = crate::halt::aside(move |p| carry(req, own.as_deref(), &to, file, p), late);
+        let mut a = got.unwrap_or_else(|| Err(STOPPED.into())).map_err(|e| plainly(e, url))?;
+        watch.iter_mut().for_each(|w| w.answered(a.at));
+        let length_known = a.header("content-length").is_some();
+        let (content_type, status) = (a.header("content-type").unwrap_or("").to_ascii_lowercase(), a.status);
         let mut headers: Vec<(String, String)> = Vec::new();
-        for n in resp.headers_names() {
-            let n = n.to_ascii_lowercase();
+        for (n, all) in &a.headers {
             if n == "set-cookie" {
-                watch.iter_mut().for_each(|w| resp.all(&n).iter().for_each(|v| w.hears(&n, v)));
+                watch.iter_mut().for_each(|w| all.iter().for_each(|v| w.hears(n, v)));
                 if !bare {
-                    resp.all(&n).iter().for_each(|v| crate::cookies::set(url, v, cross));
+                    all.iter().for_each(|v| crate::cookies::set(url, v, cross));
                 }
-            } else if !headers.iter().any(|h| h.0 == n) {
-                headers.push((n.clone(), resp.all(&n).join(", ")));
+            } else {
+                headers.push((n.clone(), all.join(", ")));
             }
         }
         if let Some(h) = headers.iter().find(|h| h.0 == "strict-transport-security") {
@@ -636,18 +758,25 @@ impl Net {
             e.renew(&key, &headers);
             return Ok(Resource { bytes: e.bytes, content_type: e.content_type, url: e.url, status: 200, headers: e.headers });
         }
-        let mut bytes = Vec::new();
-        if let Err(e) = resp.into_reader().take(MAX_BODY).read_to_end(&mut bytes) {
+        // Of a page that is stopped what has come is shown; nothing else is of use in part.
+        let cut = a.short.is_some() && crate::halt::over();
+        if cut && !ask.document {
+            return Err(STOPPED.into());
+        }
+        if let Some(e) = a.short.as_ref().filter(|_| !cut) {
             // A body with no declared length ends when the server closes the connection, and
             // many servers do that without a TLS close_notify: keep what arrived.
             if length_known || e.kind() != std::io::ErrorKind::UnexpectedEof {
                 return Err(e.to_string());
             }
         }
-        if !bytes.is_empty() {
-            for e in encoding.rsplit(',') {
-                bytes = decompress(bytes, e)?;
-            }
+        if !cut {
+            a.short = None;
+        }
+        let bytes = a.unpacked()?;
+        if cut {
+            headers.push((CUT.into(), String::new()));
+            return Ok(Resource { bytes, content_type, url: url.clone(), status, headers });
         }
         let r = Resource { bytes, content_type, url: url.clone(), status, headers };
         if cacheable {

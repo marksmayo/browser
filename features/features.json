@@ -584,7 +584,7 @@
     },
     {
       "category": "Browser",
-      "event": "Address bar, back/forward, reload, link navigation",
+      "event": "Address bar, back/forward, reload, stopping a load, link navigation",
       "ours": "gold",
       "chrome": "gold",
       "firefox": "gold",

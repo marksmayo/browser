@@ -370,7 +370,7 @@ impl App {
     }
 
     pub(super) fn open_app_menu(&mut self) {
-        let mut rows = vec![Some(Act::Back), Some(Act::Forward), Some(Act::Reload), None, Some(Act::Find), Some(Act::ZoomIn), Some(Act::ZoomOut), Some(Act::ZoomReset), Some(Act::Print), None, Some(Act::CopyAddress), Some(Act::InBrowser)];
+        let mut rows = vec![Some(Act::Back), Some(Act::Forward), Some(Act::Reload), Some(Act::Stop), None, Some(Act::Find), Some(Act::ZoomIn), Some(Act::ZoomOut), Some(Act::ZoomReset), Some(Act::Print), None, Some(Act::CopyAddress), Some(Act::InBrowser)];
         if self.app.as_ref().is_some_and(|a| apps::home().is_some_and(|h| h.join(&a.key).exists())) {
             rows.push(Some(Act::RemoveApp));
         }
@@ -401,7 +401,7 @@ impl App {
         let back = Color { a: 255, ..back };
         let ink = if dark(back) { Color::WHITE } else { TEXT };
         let soft = Color { a: 40, ..ink };
-        let (can_back, listening, mid) = (tab.hist_pos > 0, tab.listening, h / 2.0);
+        let (can_back, stops, listening, mid) = (tab.hist_pos > 0, tab.busy(), tab.listening, h / 2.0);
         let title = self.title(&tab.title);
         let hover = self.hover;
         let lesser = app.display == crate::manifest::Display::MinimalUi;
@@ -420,9 +420,13 @@ impl App {
             if hover == Hit::Reload {
                 c.fill_circle(55.0 * s, mid, 13.0 * s, soft);
             }
-            arc(c, 55.0 * s, mid, 5.5 * s, -50.0, 230.0, 1.6 * s, ink);
-            let (ax, ay) = (55.0 * s + 5.0 * s, mid - 4.0 * s);
-            c.fill_poly(&[(ax - 4.0 * s, ay), (ax + 1.5 * s, ay - 4.0 * s), (ax + 1.5 * s, ay + 1.5 * s)], ink);
+            if stops {
+                cross(c, 55.0 * s, mid, 4.5 * s, 1.6 * s, ink);
+            } else {
+                arc(c, 55.0 * s, mid, 5.5 * s, -50.0, 230.0, 1.6 * s, ink);
+                let (ax, ay) = (55.0 * s + 5.0 * s, mid - 4.0 * s);
+                c.fill_poly(&[(ax - 4.0 * s, ay), (ax + 1.5 * s, ay - 4.0 * s), (ax + 1.5 * s, ay + 1.5 * s)], ink);
+            }
             x = 76.0 * s;
         }
         if listening {
