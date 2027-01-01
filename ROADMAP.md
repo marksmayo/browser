@@ -144,7 +144,7 @@ Done:
 | 3.14 | WebAssembly compiled, once 3.8 is there | L |
 | 3.15 | Dialogs for `alert`, `confirm` and `prompt` | S |
 | 3.16 | Frames of the page's own origin: scrolling and typing inside them | M |
-| 3.17 | Frames of other origins: the rest of `sandbox`, `allow` and permission policies, storage kept apart by the outermost site, `window.frames[n]` and `length`, history, the menu of the other button, a see-through background | L |
+| 3.17 | Frames of other origins: the rest of `sandbox`, `allow` and permission policies, storage kept apart by the outermost site, `window.frames[n]` and `length`, history, a see-through background | L |
 | 3.18 | `contenteditable` | L |
 | 3.19 | Pickers that reach outside of a small frame of another origin; an eyedropper; asking before a whole folder is given to a page; the `formdata` event, and forms sent into a frame by `target`; the files of a folder dropped on a page (`webkitGetAsEntry`) | M |
 | 3.20 | Input methods for composed text | M |
@@ -314,6 +314,9 @@ Done:
   greyed when it cannot be chosen. Cut, copy, paste and select all act on what has the focus. Open file
   asks with the system's file chooser, by way of a helper program (PowerShell, `zenity` or `kdialog`,
   `osascript`). A menu for the place under the other mouse button, and one for the address field.
+  Pages are sent `contextmenu` first and may keep it away, in frames of any origin too; with `Shift` it opens all the
+  same, as in Firefox. `Shift+F10` and the Menu key open it at what is in hand. It saves links, pictures and the
+  page's document where the user says, and opens and reloads frames (`src/interact/aside.rs`, `src/shell/context.rs`).
 - Bookmarks (`src/places.rs`, `src/shell/bar.rs`): `Ctrl+D` or the ribbon opens a bubble to name one, file it
   or take it out; a bookmarks bar (`Ctrl+Shift+B`, and `F6` for the keys) and lists of folders, with dragging
   along the bar, into the lists and out of them, and of a link or the page's address to them, and a menu for each
@@ -355,9 +358,8 @@ Done:
 | # | Task | Size |
 |---|---|:---:|
 | 4.2 | Menus: undo and redo, downloads | S |
-| 4.3 | The other button's menu: pages are sent `contextmenu`; entries for frames and saving; a key for it | S |
 | 4.4 | Bookmarks and history, what is left: the history of other browsers, separators, showing what a bookmarklet returns as a page, the list of the Back button after a long press | S |
-| 4.5 | Downloads: progress, pausing, files over 64 MB, "Save page" and "Save link", asking where, opening the folder | M |
+| 4.5 | Downloads: progress, pausing, files over 64 MB, saving a page with all that it brings in, `Ctrl+S`, asking where for every file, opening the folder | M |
 | 4.6 | Session restore: going on by itself after the system was shut down, state of pages that JSON cannot hold, the choice on the settings page | S |
 | 4.7 | A settings page | M |
 | 4.8 | Tabs: dragging, pinning, searching; full screen | M |
