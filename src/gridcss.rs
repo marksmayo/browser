@@ -1,6 +1,6 @@
 //! The values of the grid properties: track lists with line names, areas, and where items go.
 
-use crate::css::{len_pct, Len, Prop, Tok, Val};
+use crate::css::{len_pct, tokenize, Len, Prop, Tok, Val};
 use std::rc::Rc;
 
 /// How large a track may be, on one side of `minmax()`. `L` is a length, computed or not.
@@ -20,6 +20,23 @@ pub struct Track<L> {
     pub max: Bound<L>,
 }
 
+/// How often tracks are repeated.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Times {
+    N(usize),
+    /// As often as they fit; `true` for `auto-fit`.
+    Auto(bool),
+}
+
+/// A piece of a track list as it was written.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Part {
+    Names(Vec<Rc<str>>),
+    /// The so-manieth track of the list, or of the automatic repetition if it is in that.
+    Track(usize),
+    Repeat(Times, Vec<Part>),
+}
+
 /// `repeat(auto-fill, ...)` or `repeat(auto-fit, ...)`: as many of these tracks as fit.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Repeat<L> {
@@ -27,9 +44,16 @@ pub struct Repeat<L> {
     pub at: usize,
     pub tracks: Vec<Track<L>>,
     pub names: Vec<(Rc<str>, usize)>,
+    /// How many of the other names are written before them.
+    pub after: usize,
+    /// Of a subgrid: how many lines each repetition has names for.
+    pub lists: usize,
     /// Do tracks that stay empty go away?
     pub fit: bool,
 }
+
+/// Lines further from the first than this do not count, so that no page asks for more tracks than can be kept.
+pub const MOST_LINES: i32 = 10_000;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Template<L> {
@@ -38,11 +62,15 @@ pub struct Template<L> {
     pub names: Vec<(Rc<str>, usize)>,
     pub repeat: Option<Repeat<L>>,
     pub subgrid: bool,
+    /// Of a subgrid: how many lines it has names for, those of a repetition aside.
+    pub lists: usize,
+    /// The list as it was written.
+    pub parts: Rc<[Part]>,
 }
 
 impl<L> Template<L> {
     pub fn none() -> Template<L> {
-        Template { tracks: Vec::new(), names: Vec::new(), repeat: None, subgrid: false }
+        Template { tracks: Vec::new(), names: Vec::new(), repeat: None, subgrid: false, lists: 0, parts: Rc::new([]) }
     }
     /// The same with every length turned into another kind.
     pub fn map<M>(&self, f: &impl Fn(&L) -> M) -> Template<M> {
@@ -50,9 +78,33 @@ impl<L> Template<L> {
         Template {
             tracks: list(&self.tracks),
             names: self.names.clone(),
-            repeat: self.repeat.as_ref().map(|r| Repeat { at: r.at, tracks: list(&r.tracks), names: r.names.clone(), fit: r.fit }),
+            repeat: self.repeat.as_ref().map(|r| Repeat { at: r.at, tracks: list(&r.tracks), names: r.names.clone(), after: r.after, lists: r.lists, fit: r.fit }),
             subgrid: self.subgrid,
+            lists: self.lists,
+            parts: self.parts.clone(),
         }
+    }
+
+    /// The names of the lines with the repetition written out `n` times.
+    pub fn names_for(&self, n: usize) -> Vec<(Rc<str>, i32)> {
+        let Some(r) = &self.repeat else { return self.names.iter().map(|(name, i)| (name.clone(), *i as i32)).collect() };
+        let each = if self.subgrid { r.lists } else { r.tracks.len() };
+        let mut out: Vec<(Rc<str>, i32)> = self.names[..r.after].iter().map(|(name, i)| (name.clone(), *i as i32)).collect();
+        for i in 0..n {
+            out.extend(r.names.iter().map(|(name, k)| (name.clone(), (r.at + i * each + k) as i32)));
+        }
+        out.extend(self.names[r.after..].iter().map(|(name, i)| (name.clone(), (i + n * each) as i32)));
+        out
+    }
+
+    /// How often a subgrid repeats names to have some for the lines of so many tracks.
+    pub fn line_repeats(&self, tracks: usize) -> usize {
+        self.repeat.as_ref().map_or(0, |r| (tracks + 1).saturating_sub(self.lists) / r.lists.max(1))
+    }
+
+    /// How many lines a subgrid has names for.
+    pub fn lines_named(&self) -> usize {
+        self.lists + self.repeat.as_ref().map_or(0, |r| r.lists)
     }
 }
 
@@ -93,17 +145,26 @@ pub enum GridLine {
     Area(Rc<str>),
 }
 
+/// Names that a line cannot have.
+fn reserved(k: &str) -> bool {
+    ["auto", "span", "inherit", "initial", "unset", "revert", "revert-layer", "default"].iter().any(|r| k.eq_ignore_ascii_case(r))
+}
+
 fn bound(t: &Tok) -> Option<Bound<Len>> {
     Some(match t {
-        Tok::Dim(n, u) if u.eq_ignore_ascii_case("fr") => Bound::Fr(n.max(0.0)),
+        Tok::Dim(n, u) if u.eq_ignore_ascii_case("fr") => Bound::Fr(Some(*n).filter(|n| *n >= 0.0)?),
         Tok::Ident(k) => match k.to_ascii_lowercase().as_str() {
             "auto" => Bound::Auto,
             "min-content" => Bound::Min,
             "max-content" => Bound::Max,
             _ => return None,
         },
-        other => Bound::Len(len_pct(other).filter(|l| !matches!(l, Len::Px(v) | Len::Pct(v) | Len::Em(v) | Len::Rem(v) if *v < 0.0))?),
+        other => Bound::Len(length(other)?),
     })
+}
+
+fn length(t: &Tok) -> Option<Len> {
+    len_pct(t).filter(|l| !matches!(l, Len::Px(v) | Len::Pct(v) | Len::Em(v) | Len::Rem(v) | Len::Vw(v) | Len::Vh(v) if *v < 0.0))
 }
 
 fn track(t: &Tok) -> Option<Track<Len>> {
@@ -116,68 +177,169 @@ fn track(t: &Tok) -> Option<Track<Len>> {
         }
         if f.eq_ignore_ascii_case("fit-content") {
             let [a] = args[..] else { return None };
-            return Some(Track { min: Bound::Auto, max: Bound::Fit(len_pct(a)?) });
+            return Some(Track { min: Bound::Auto, max: Bound::Fit(length(a)?) });
         }
     }
     let b = bound(t)?;
     Some(Track { min: if matches!(b, Bound::Fr(_)) { Bound::Auto } else { b }, max: b })
 }
 
-fn names(toks: &[Tok], at: usize, out: &mut Vec<(Rc<str>, usize)>) {
-    out.extend(toks.iter().filter_map(|t| match t {
-        Tok::Ident(n) => Some((Rc::from(n.as_str()), at)),
-        _ => None,
-    }));
+fn names(toks: &[Tok]) -> Option<Vec<Rc<str>>> {
+    let mut out = Vec::new();
+    for t in toks {
+        match t {
+            Tok::Ident(n) if !reserved(n) => out.push(Rc::from(n.as_str())),
+            Tok::Ws => {}
+            _ => return None,
+        }
+    }
+    Some(out)
+}
+
+/// A row of tracks, with no two sets of names side by side. They are numbered from `at`.
+fn run(toks: &[&Tok], at: usize) -> Option<(Vec<Part>, Vec<Track<Len>>)> {
+    let (mut parts, mut tracks) = (Vec::new(), Vec::new());
+    for t in toks {
+        match t {
+            Tok::Square(_) if matches!(parts.last(), Some(Part::Names(_))) => return None,
+            Tok::Square(n) => parts.push(Part::Names(names(n)?)),
+            t => {
+                parts.push(Part::Track(at + tracks.len()));
+                tracks.push(track(t)?);
+            }
+        }
+    }
+    Some((parts, tracks))
+}
+
+/// The names of the lines in a list, with the number of the line counted from `at`.
+fn lines_in(parts: &[Part], at: usize, out: &mut Vec<(Rc<str>, usize)>) {
+    let mut n = at;
+    for p in parts {
+        match p {
+            Part::Names(l) => out.extend(l.iter().map(|name| (name.clone(), n))),
+            _ => n += 1,
+        }
+    }
+}
+
+/// The parts of `repeat()`: how often, and what.
+fn repetition(args: &[Tok]) -> Option<(Times, Vec<&Tok>)> {
+    let comma = args.iter().position(|t| matches!(t, Tok::Comma))?;
+    let count: Vec<&Tok> = args[..comma].iter().filter(|t| !matches!(t, Tok::Ws)).collect();
+    let times = match count[..] {
+        [Tok::Num(n, true)] if *n >= 1.0 => Times::N(*n as usize),
+        [Tok::Ident(k)] if k.eq_ignore_ascii_case("auto-fill") => Times::Auto(false),
+        [Tok::Ident(k)] if k.eq_ignore_ascii_case("auto-fit") => Times::Auto(true),
+        _ => return None,
+    };
+    Some((times, args[comma + 1..].iter().filter(|t| !matches!(t, Tok::Ws)).collect()))
+}
+
+fn subgrid(rest: &[&Tok]) -> Option<Template<Len>> {
+    let mut out = Template { subgrid: true, ..Template::none() };
+    let mut parts = Vec::new();
+    for t in rest {
+        match t {
+            Tok::Square(n) => {
+                let l = names(n)?;
+                out.names.extend(l.iter().map(|n| (n.clone(), out.lists)));
+                out.lists += 1;
+                parts.push(Part::Names(l));
+            }
+            Tok::Function(f, args) if f.eq_ignore_ascii_case("repeat") => {
+                let (times, list) = repetition(args)?;
+                let lists: Vec<Vec<Rc<str>>> = list.iter().map(|t| if let Tok::Square(n) = t { names(n) } else { None }).collect::<Option<_>>()?;
+                let called = || lists.iter().enumerate().flat_map(|(i, l)| l.iter().map(move |n| (n.clone(), i)));
+                match times {
+                    _ if lists.is_empty() => return None,
+                    Times::N(n) => {
+                        for _ in 0..n.min((MOST_LINES as usize / lists.len()).max(1)) {
+                            out.names.extend(called().map(|(n, i)| (n, out.lists + i)));
+                            out.lists += lists.len();
+                        }
+                    }
+                    Times::Auto(false) if out.repeat.is_none() => {
+                        out.repeat = Some(Repeat { at: out.lists, tracks: Vec::new(), names: called().collect(), after: out.names.len(), lists: lists.len(), fit: false });
+                    }
+                    _ => return None,
+                }
+                parts.push(Part::Repeat(times, lists.into_iter().map(Part::Names).collect()));
+            }
+            _ => return None,
+        }
+    }
+    out.parts = parts.into();
+    Some(out)
 }
 
 pub fn template(v: &[&Tok]) -> Option<Template<Len>> {
     let mut out = Template::none();
     match v {
-        [Tok::Ident(k)] if k.eq_ignore_ascii_case("none") || k.eq_ignore_ascii_case("masonry") => return Some(out),
-        [Tok::Ident(k), rest @ ..] if k.eq_ignore_ascii_case("subgrid") => {
-            out.subgrid = true;
-            for (i, t) in rest.iter().enumerate() {
-                if let Tok::Square(n) = t {
-                    names(n, i, &mut out.names);
-                }
-            }
-            return Some(out);
-        }
-        [] => return None,
+        [Tok::Ident(k)] if k.eq_ignore_ascii_case("none") => return Some(out),
+        [Tok::Ident(k), rest @ ..] if k.eq_ignore_ascii_case("subgrid") => return subgrid(rest),
         _ => {}
     }
+    let mut parts: Vec<Part> = Vec::new();
     for t in v {
         match t {
-            Tok::Square(n) => names(n, out.tracks.len(), &mut out.names),
+            Tok::Square(_) if matches!(parts.last(), Some(Part::Names(_))) => return None,
+            Tok::Square(n) => {
+                let l = names(n)?;
+                out.names.extend(l.iter().map(|n| (n.clone(), out.tracks.len())));
+                parts.push(Part::Names(l));
+            }
             Tok::Function(f, args) if f.eq_ignore_ascii_case("repeat") => {
-                let comma = args.iter().position(|t| matches!(t, Tok::Comma))?;
-                let count = args[..comma].iter().find(|t| !matches!(t, Tok::Ws))?;
-                let (mut list, mut called) = (Vec::new(), Vec::new());
-                for t in args[comma + 1..].iter().filter(|t| !matches!(t, Tok::Ws)) {
-                    match t {
-                        Tok::Square(n) => names(n, list.len(), &mut called),
-                        t => list.push(track(t)?),
-                    }
-                }
+                let (times, list) = repetition(args)?;
+                let at = if let Times::N(_) = times { out.tracks.len() } else { 0 };
+                let (inner, list) = run(&list, at)?;
                 if list.is_empty() {
                     return None;
                 }
-                match count {
-                    Tok::Num(n, true) if *n >= 1.0 => {
-                        for _ in 0..(*n as usize).min(1000 / list.len()).max(1) {
-                            let at = out.tracks.len();
-                            out.names.extend(called.iter().map(|(n, i)| (n.clone(), at + i)));
+                match times {
+                    Times::N(n) => {
+                        for _ in 0..n.min((MOST_LINES as usize / list.len()).max(1)) {
+                            lines_in(&inner, out.tracks.len(), &mut out.names);
                             out.tracks.extend_from_slice(&list);
                         }
                     }
-                    Tok::Ident(k) if out.repeat.is_none() && (k.eq_ignore_ascii_case("auto-fill") || k.eq_ignore_ascii_case("auto-fit")) => {
-                        out.repeat = Some(Repeat { at: out.tracks.len(), tracks: list, names: called, fit: k.eq_ignore_ascii_case("auto-fit") });
+                    Times::Auto(fit) if out.repeat.is_none() => {
+                        let mut called = Vec::new();
+                        lines_in(&inner, 0, &mut called);
+                        out.repeat = Some(Repeat { at: out.tracks.len(), tracks: list, names: called, after: out.names.len(), lists: 0, fit });
                     }
                     _ => return None,
                 }
+                parts.push(Part::Repeat(times, inner));
             }
-            t => out.tracks.push(track(t)?),
+            t => {
+                parts.push(Part::Track(out.tracks.len()));
+                out.tracks.push(track(t)?);
+            }
         }
+    }
+    // Names alone are no list; and how many tracks fit can be told only if all have a size of their own.
+    let fixed = |t: &Track<Len>| matches!(t.min, Bound::Len(_)) || matches!(t.max, Bound::Len(_));
+    if out.tracks.is_empty() && out.repeat.is_none() || out.repeat.as_ref().is_some_and(|r| !out.tracks.iter().chain(&r.tracks).all(fixed)) {
+        return None;
+    }
+    out.parts = parts.into();
+    Some(out)
+}
+
+/// The names in one row of `grid-template-areas`; none for an empty cell.
+fn cells(row: &str) -> Option<Vec<Option<&str>>> {
+    let mut out = Vec::new();
+    let named = |c: char| c.is_alphanumeric() || matches!(c, '-' | '_') || !c.is_ascii();
+    let mut rest = row.trim_start();
+    while let Some(c) = rest.chars().next() {
+        let same: &dyn Fn(char) -> bool = if c == '.' { &|c| c == '.' } else { &named };
+        let end = rest.find(|c| !same(c)).unwrap_or(rest.len());
+        if end == 0 {
+            return None;
+        }
+        out.push((c != '.').then_some(&rest[..end]));
+        rest = rest[end..].trim_start();
     }
     Some(out)
 }
@@ -186,19 +348,19 @@ pub fn areas<'a>(rows: impl Iterator<Item = &'a str>) -> Option<Areas> {
     let mut out = Areas::default();
     let mut found: Vec<(Rc<str>, [usize; 4], usize)> = Vec::new();
     for row in rows {
-        let cells: Vec<&str> = row.split_ascii_whitespace().collect();
+        let cells = cells(row)?;
         if cells.is_empty() || (out.rows > 0 && cells.len() != out.cols) {
             return None;
         }
         out.cols = cells.len();
-        for (c, name) in cells.iter().enumerate().filter(|(_, n)| !n.chars().all(|c| c == '.')) {
+        for (c, name) in cells.iter().enumerate().filter_map(|(c, n)| n.map(|n| (c, n))) {
             let r = out.rows;
-            match found.iter_mut().find(|f| &*f.0 == *name) {
+            match found.iter_mut().find(|f| &*f.0 == name) {
                 Some((_, b, n)) => {
                     *b = [b[0].min(c), b[1].max(c + 1), b[2].min(r), b[3].max(r + 1)];
                     *n += 1;
                 }
-                None => found.push((Rc::from(*name), [c, c + 1, r, r + 1], 1)),
+                None => found.push((Rc::from(name), [c, c + 1, r, r + 1], 1)),
             }
         }
         out.rows += 1;
@@ -213,12 +375,16 @@ pub fn areas<'a>(rows: impl Iterator<Item = &'a str>) -> Option<Areas> {
 
 pub fn line(v: &[&Tok]) -> Option<GridLine> {
     let (mut span, mut num, mut name) = (false, None, None);
+    // "span" stands before or after the rest.
+    if v.len() == 3 && matches!(v[1], Tok::Ident(k) if k.eq_ignore_ascii_case("span")) {
+        return None;
+    }
     for t in v {
         match t {
             Tok::Ident(k) if k.eq_ignore_ascii_case("span") && !span => span = true,
             Tok::Ident(k) if k.eq_ignore_ascii_case("auto") && v.len() == 1 => return Some(GridLine::Auto),
-            Tok::Num(n, true) if *n != 0.0 && num.is_none() => num = Some((*n as i32).clamp(-10_000, 10_000)),
-            Tok::Ident(k) if name.is_none() => name = Some(Rc::from(k.as_str())),
+            Tok::Num(n, true) if *n != 0.0 && num.is_none() => num = Some((*n as i32).clamp(-MOST_LINES, MOST_LINES)),
+            Tok::Ident(k) if name.is_none() && !reserved(k) => name = Some(Rc::from(k.as_str())),
             _ => return None,
         }
     }
@@ -260,43 +426,97 @@ fn auto_tracks(v: &[&Tok]) -> Option<Vec<Track<Len>>> {
 
 type Out = Vec<(Prop, Val)>;
 
-/// `grid-template`: areas with their rows, or rows, then columns.
-fn whole(v: &[&Tok], out: &mut Out) -> Option<()> {
-    use Prop as P;
+/// `grid-template` taken apart into the values of the rows, the columns and the areas.
+fn whole(v: &[&Tok]) -> Option<[Vec<Tok>; 3]> {
     let parts = slashes(v);
-    let given = |t: Template<Len>| Val::GridTemplate(Rc::new(t));
-    if v.iter().any(|t| matches!(t, Tok::Str(_))) {
-        if parts.len() > 2 {
-            return None;
-        }
-        let mut rows = Template::none();
-        let mut open = false;
-        for t in parts[0] {
-            match t {
-                Tok::Square(n) => names(n, rows.tracks.len(), &mut rows.names),
-                Tok::Str(_) => {
-                    rows.tracks.push(Track { min: Bound::Auto, max: Bound::Auto });
-                    open = true;
-                }
-                t if open => {
-                    *rows.tracks.last_mut()? = track(t)?;
-                    open = false;
-                }
-                _ => return None,
-            }
-        }
-        let a = areas(parts[0].iter().filter_map(|t| if let Tok::Str(s) = t { Some(s.as_str()) } else { None }))?;
-        let cols = parts.get(1).map_or(Some(Template::none()), |c| template(c))?;
-        out.extend([(P::GridTemplateRows, given(rows)), (P::GridTemplateColumns, given(cols)), (P::GridTemplateAreas, Val::GridAreas(Some(Rc::new(a))))]);
-        return Some(());
+    let none = || vec![Tok::Ident("none".into())];
+    let own = |p: &[&Tok]| p.iter().map(|t| (*t).clone()).collect::<Vec<Tok>>();
+    if !v.iter().any(|t| matches!(t, Tok::Str(_))) {
+        return match parts[..] {
+            [[Tok::Ident(k)]] if k.eq_ignore_ascii_case("none") => Some([none(), none(), none()]),
+            [r, c] => Some([own(r), own(c), none()]),
+            _ => None,
+        };
     }
-    let (rows, cols) = match parts[..] {
-        [[Tok::Ident(k)]] if k.eq_ignore_ascii_case("none") => (Template::none(), Template::none()),
-        [r, c] => (template(r)?, template(c)?),
-        _ => return None,
+    if parts.len() > 2 || parts.get(1).is_some_and(|c| !c.iter().any(|t| track(t).is_some()) || c.iter().any(|t| track(t).is_none() && !matches!(t, Tok::Square(_)))) {
+        return None;
+    }
+    // [ <line-names>? <string> <track-size>? <line-names>? ]+
+    let (mut rows, mut strings): (Vec<Tok>, Vec<Tok>) = (Vec::new(), Vec::new());
+    let mut open = false;
+    let mut called = 0;
+    for t in parts[0] {
+        match t {
+            Tok::Square(n) => {
+                called += 1;
+                if called > if strings.is_empty() { 1 } else { 2 } {
+                    return None;
+                }
+                if std::mem::take(&mut open) {
+                    rows.push(Tok::Ident("auto".into()));
+                }
+                match rows.last_mut() {
+                    Some(Tok::Square(l)) => {
+                        l.push(Tok::Ws);
+                        l.extend_from_slice(n);
+                    }
+                    _ => rows.push((*t).clone()),
+                }
+            }
+            Tok::Str(_) => {
+                if std::mem::replace(&mut open, true) {
+                    rows.push(Tok::Ident("auto".into()));
+                }
+                called = 0;
+                strings.push((*t).clone());
+            }
+            t if open && track(t).is_some() => {
+                rows.push((*t).clone());
+                open = false;
+            }
+            _ => return None,
+        }
+    }
+    if open {
+        rows.push(Tok::Ident("auto".into()));
+    }
+    if called > 1 {
+        return None;
+    }
+    Some([rows, parts.get(1).map_or_else(none, |c| own(c)), strings])
+}
+
+fn is_word(t: &Tok, word: &str) -> bool {
+    matches!(t, Tok::Ident(k) if k.eq_ignore_ascii_case(word))
+}
+
+/// The longhands that `grid` sets, in the order of their values here.
+pub const WHOLE: [&str; 6] = ["grid-template-rows", "grid-template-columns", "grid-template-areas", "grid-auto-rows", "grid-auto-columns", "grid-auto-flow"];
+
+/// `grid` taken apart into the values of its longhands.
+fn all(v: &[&Tok]) -> Option<[Vec<Tok>; 6]> {
+    let parts = slashes(v);
+    let word = |k: &str| vec![Tok::Ident(k.into())];
+    let Some(side) = parts.iter().position(|p| p.iter().take(2).any(|t| is_word(t, "auto-flow"))) else {
+        let [rows, cols, areas] = whole(v)?;
+        return Some([rows, cols, areas, word("auto"), word("auto"), word("row")]);
     };
-    out.extend([(P::GridTemplateRows, given(rows)), (P::GridTemplateColumns, given(cols)), (P::GridTemplateAreas, Val::GridAreas(None))]);
-    Some(())
+    // One side is given; the other makes its tracks as items need them.
+    if parts.len() != 2 {
+        return None;
+    }
+    let dense = parts[side].iter().take(2).any(|t| is_word(t, "dense"));
+    if !dense && !is_word(parts[side][0], "auto-flow") {
+        return None;
+    }
+    let rest: Vec<Tok> = parts[side][if dense { 2 } else { 1 }..].iter().map(|t| (*t).clone()).collect();
+    let rest = if rest.is_empty() { word("auto") } else { rest };
+    let given: Vec<Tok> = parts[1 - side].iter().map(|t| (*t).clone()).collect();
+    let mut way = word(if side == 1 { "column" } else { "row" });
+    if dense {
+        way.extend(word("dense"));
+    }
+    Some(if side == 0 { [word("none"), given, word("none"), rest, word("auto"), way] } else { [given, word("none"), word("none"), word("auto"), rest, way] })
 }
 
 /// Read one of the grid properties; `None` if the value makes no sense.
@@ -347,37 +567,180 @@ pub fn declaration(name: &str, v: &[&Tok], out: &mut Out) -> Option<()> {
             let col_end = parts.get(3).cloned().unwrap_or_else(|| missing(&col));
             out.extend([(P::GridRowStart, row), (P::GridColumnStart, col), (P::GridRowEnd, row_end), (P::GridColumnEnd, col_end)].map(|(p, l)| (p, Val::GridLine(l))));
         }
-        "grid-template" => whole(v, out)?,
-        "grid" => {
-            let parts = slashes(v);
-            let auto = |p: &[&Tok]| p.iter().position(|t| matches!(t, Tok::Ident(k) if k.eq_ignore_ascii_case("auto-flow")));
-            let plain: Rc<[Track<Len>]> = Rc::from(vec![Track { min: Bound::Auto, max: Bound::Auto }]);
-            let (mut rows, mut cols, mut way) = (plain.clone(), plain, (false, false));
-            let side = parts.iter().position(|p| auto(p).is_some());
-            if let (Some(s), 2) = (side, parts.len()) {
-                // One side is given; the other makes its tracks as items need them.
-                let mut rest: Vec<&Tok> = parts[s].to_vec();
-                rest.remove(auto(parts[s])?);
-                let dense = rest.iter().position(|t| matches!(t, Tok::Ident(k) if k.eq_ignore_ascii_case("dense")));
-                if let Some(d) = dense {
-                    rest.remove(d);
-                }
-                way = (s == 1, dense.is_some());
-                if !rest.is_empty() {
-                    *(if s == 0 { &mut rows } else { &mut cols }) = auto_tracks(&rest)?.into();
-                }
-                let given = Val::GridTemplate(Rc::new(template(parts[1 - s])?));
-                let none = Val::GridTemplate(Rc::new(Template::none()));
-                let (r, c) = if s == 0 { (none, given) } else { (given, none) };
-                out.extend([(P::GridTemplateRows, r), (P::GridTemplateColumns, c), (P::GridTemplateAreas, Val::GridAreas(None))]);
-            } else {
-                whole(v, out)?;
+        "grid-template" | "grid" => {
+            let parts: Vec<Vec<Tok>> = if name == "grid" { all(v)?.into() } else { whole(v)?.into() };
+            for (p, v) in WHOLE.iter().zip(&parts) {
+                declaration(p, &v.iter().collect::<Vec<_>>(), out)?;
             }
-            out.extend([(P::GridAutoRows, Val::GridTracks(rows)), (P::GridAutoColumns, Val::GridTracks(cols)), (P::GridAutoFlow, Val::GridFlow(way.0, way.1))]);
         }
         _ => return None,
     }
     Some(())
+}
+
+// ───────────────────────────── as text ─────────────────────────────
+
+fn names_text(toks: &[Tok]) -> String {
+    format!("[{}]", toks.iter().filter_map(|t| if let Tok::Ident(n) = t { Some(crate::computed::ident(n)) } else { None }).collect::<Vec<_>>().join(" "))
+}
+
+fn track_text(t: &Tok) -> String {
+    match t {
+        Tok::Ident(k) => k.to_ascii_lowercase(),
+        Tok::Num(0.0, _) => "0px".to_string(),
+        Tok::Dim(n, u) => format!("{n}{}", u.to_ascii_lowercase()),
+        Tok::Function(f, args) if f.eq_ignore_ascii_case("minmax") || f.eq_ignore_ascii_case("fit-content") => {
+            format!("{}({})", f.to_ascii_lowercase(), args.iter().filter(|t| !matches!(t, Tok::Ws | Tok::Comma)).map(track_text).collect::<Vec<_>>().join(", "))
+        }
+        t => crate::computed::text(std::slice::from_ref(t)),
+    }
+}
+
+/// A track list as the style sheet has it, told in the usual way.
+fn list_text<'a>(v: impl IntoIterator<Item = &'a Tok>, lines_only: bool) -> String {
+    let mut out: Vec<String> = Vec::new();
+    for t in v {
+        match t {
+            Tok::Ws => {}
+            Tok::Square(n) if !lines_only && !n.iter().any(|t| matches!(t, Tok::Ident(_))) => {}
+            Tok::Square(n) => out.push(names_text(n)),
+            Tok::Function(f, args) if f.eq_ignore_ascii_case("repeat") => {
+                let comma = args.iter().position(|t| matches!(t, Tok::Comma)).unwrap_or(0);
+                out.push(format!("repeat({}, {})", crate::computed::text(&args[..comma]).trim().to_ascii_lowercase(), list_text(&args[(comma + 1).min(args.len())..], lines_only)));
+            }
+            t => out.push(track_text(t)),
+        }
+    }
+    out.join(" ")
+}
+
+/// The value of one grid longhand in the usual words, if it is one.
+fn long_text(name: &str, v: &[&Tok]) -> Option<String> {
+    declaration(name, v, &mut Vec::new())?;
+    Some(match name {
+        "grid-template-columns" | "grid-template-rows" => list_text(v.iter().copied(), is_word(v[0], "subgrid")),
+        "grid-auto-columns" | "grid-auto-rows" => v.iter().map(|t| track_text(t)).collect::<Vec<_>>().join(" "),
+        "grid-template-areas" if is_word(v[0], "none") => "none".to_string(),
+        "grid-template-areas" => {
+            let row = |t: &&Tok| if let Tok::Str(s) = t { cells(s).map(|c| format!("\"{}\"", c.iter().map(|n| n.unwrap_or(".")).collect::<Vec<_>>().join(" "))) } else { None };
+            v.iter().filter_map(row).collect::<Vec<_>>().join(" ")
+        }
+        "grid-auto-flow" => match flow(v)? {
+            (false, false) => "row",
+            (false, true) => "dense",
+            (true, false) => "column",
+            (true, true) => "column dense",
+        }
+        .to_string(),
+        _ => crate::computed::line(&line(v)?),
+    })
+}
+
+/// The longhands of a grid shorthand.
+pub fn longhands(name: &str) -> Option<&'static [&'static str]> {
+    Some(match name {
+        "grid" => &WHOLE,
+        "grid-template" => &WHOLE[..3],
+        "grid-row" => &["grid-row-start", "grid-row-end"],
+        "grid-column" => &["grid-column-start", "grid-column-end"],
+        "grid-area" => &["grid-row-start", "grid-column-start", "grid-row-end", "grid-column-end"],
+        _ => return None,
+    })
+}
+
+/// The longhands a shorthand sets, each with its value as text.
+pub fn expand(name: &str, v: &[&Tok]) -> Option<Vec<(&'static str, String)>> {
+    let parts = longhands(name)?;
+    let values: Vec<Vec<Tok>> = match name {
+        "grid" => all(v)?.into(),
+        "grid-template" => whole(v)?.into(),
+        _ => {
+            let given: Vec<Vec<Tok>> = slashes(v).into_iter().map(|p| p.iter().map(|t| (*t).clone()).collect()).collect();
+            if given.len() > parts.len() {
+                return None;
+            }
+            // 8.4: a line left out is the same name as the one across from it, or "auto".
+            let like = |i: usize| match &given.get(i).or(given.get(if i == 3 && given.len() > 1 { 1 } else { 0 })).unwrap_or(&given[0])[..] {
+                [Tok::Ident(k)] if i >= given.len() && reserved(k) => vec![Tok::Ident("auto".into())],
+                l @ [Tok::Ident(_)] => l.to_vec(),
+                l if i < given.len() => l.to_vec(),
+                _ => vec![Tok::Ident("auto".into())],
+            };
+            (0..parts.len()).map(like).collect()
+        }
+    };
+    parts.iter().zip(values).map(|(p, v)| Some((*p, long_text(p, &v.iter().collect::<Vec<_>>())?))).collect()
+}
+
+/// The shortest value of a shorthand that gives its longhands these values, if there is one.
+pub fn together(name: &str, v: &[String]) -> Option<String> {
+    let none = |s: &str| s == "none";
+    match name {
+        "grid-template" => {
+            let [rows, cols, areas] = v else { return None };
+            if none(areas) {
+                return Some(if none(rows) && none(cols) { "none".to_string() } else { format!("{rows} / {cols}") });
+            }
+            if none(rows) || rows.contains("repeat(") || cols.contains("repeat(") || cols.starts_with("subgrid") {
+                return None;
+            }
+            let strings: Vec<&str> = areas.split("\" \"").map(|s| s.trim_matches('"')).collect();
+            let (mut out, mut next) = (Vec::new(), strings.iter());
+            for t in tokenize(rows).iter().filter(|t| !matches!(t, Tok::Ws)) {
+                match t {
+                    Tok::Square(n) => out.push(names_text(n)),
+                    t => {
+                        out.push(format!("\"{}\"", next.next()?));
+                        out.extend(Some(track_text(t)).filter(|t| t != "auto"));
+                    }
+                }
+            }
+            if next.next().is_some() {
+                return None;
+            }
+            Some(format!("{}{}", out.join(" "), if none(cols) { String::new() } else { format!(" / {cols}") }))
+        }
+        "grid" => {
+            let [rows, cols, areas, auto_rows, auto_cols, flow] = v else { return None };
+            if auto_rows == "auto" && auto_cols == "auto" && flow == "row" {
+                return together("grid-template", &v[..3]);
+            }
+            let (column, dense) = (flow.starts_with("column"), flow.ends_with("dense"));
+            let (given, other, made, unmade) = if column { (rows, cols, auto_cols, auto_rows) } else { (cols, rows, auto_rows, auto_cols) };
+            if !none(areas) || !none(other) || unmade != "auto" {
+                return None;
+            }
+            let side = format!("auto-flow{}{}", if dense { " dense" } else { "" }, if made == "auto" { String::new() } else { format!(" {made}") });
+            Some(if column { format!("{given} / {side}") } else { format!("{side} / {given}") })
+        }
+        "grid-row" | "grid-column" | "grid-area" => {
+            // An end goes without saying if it is what would be taken for it.
+            let plain = |s: &str| !s.contains(' ') && !s.starts_with(|c: char| c.is_ascii_digit() || c == '-' && s[1..].starts_with(|c: char| c.is_ascii_digit())) && s != "auto";
+            let said = |i: usize, like: usize| v[i] == if plain(&v[like]) { v[like].as_str() } else { "auto" };
+            let mut n = v.len();
+            if n == 4 && said(3, 1) {
+                n = 3;
+                if said(2, 0) {
+                    n = if said(1, 0) { 1 } else { 2 };
+                }
+            } else if n == 2 && said(1, 0) {
+                n = 1;
+            }
+            Some(v[..n].join(" / "))
+        }
+        _ => None,
+    }
+}
+
+/// The value of any grid property in the usual words: `None` if it is not one of them, or says nothing that it takes.
+pub fn written(name: &str, v: &[&Tok]) -> Option<String> {
+    if !name.starts_with("grid") || name.ends_with("gap") || v.is_empty() {
+        return None;
+    }
+    match expand(name, v) {
+        Some(parts) => together(name, &parts.into_iter().map(|p| p.1).collect::<Vec<_>>()),
+        None => long_text(name, v),
+    }
 }
 
 #[cfg(test)]
@@ -443,7 +806,7 @@ mod tests {
     fn lines_have_names() {
         assert_eq!(list("[a] 1fr [b c] 2fr [d]"), Some(("auto..1fr auto..2fr".into(), "a@0 b@1 c@1 d@2".into())));
         assert_eq!(list("[] 10px [full-start] 10px"), Some(("10px 10px".into(), "full-start@1".into())));
-        assert_eq!(list("10px [a] [b] 20px"), Some(("10px 20px".into(), "a@1 b@1".into())));
+        assert_eq!(list("10px [a] [b] 20px"), None);
     }
 
     #[test]
@@ -514,8 +877,7 @@ mod tests {
         assert_eq!(place("-2 side"), Some(Named(n("side"), -2)));
         assert_eq!(place("span side"), Some(Until(n("side"), 1)));
         assert_eq!(place("span 2 side"), Some(Until(n("side"), 2)));
-        assert_eq!(place("side span 2"), Some(Until(n("side"), 2)));
-        for bad in ["", "0", "1.5", "span", "span 0", "span -1", "2 3", "side other", "2px", "span -1 side"] {
+        for bad in ["side span 2", "", "0", "1.5", "span", "span 0", "span -1", "2 3", "side other", "2px", "span -1 side"] {
             assert_eq!(place(bad), None, "{bad}");
         }
     }

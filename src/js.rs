@@ -19,7 +19,7 @@ use std::time::Instant;
 use url::Url;
 
 /// What makes up the platform, in order.
-const PRELUDE: [(&str, &str); 7] = [("dom.js", include_str!("dom.js")), ("streams.js", include_str!("streams.js")), ("workers.js", include_str!("workers.js")), ("xml.js", include_str!("xml.js")), ("webrtc.js", include_str!("webrtc-lazy.js")), ("idb.js", include_str!("idb.js")), ("later.js", include_str!("later.js"))];
+const PRELUDE: [(&str, &str); 8] = [("dom.js", include_str!("dom.js")), ("selection.js", include_str!("selection.js")), ("streams.js", include_str!("streams.js")), ("workers.js", include_str!("workers.js")), ("xml.js", include_str!("xml.js")), ("webrtc.js", include_str!("webrtc-lazy.js")), ("idb.js", include_str!("idb.js")), ("later.js", include_str!("later.js"))];
 
 #[path = "xmljs.rs"]
 mod xmljs;
@@ -2144,6 +2144,111 @@ fn natives() -> Vec<(&'static str, NativeFn)> {
         });
         Ok(UNDEFINED)
     }));
+    // __picked(document) -> [anchor node, offset, focus node, offset], or null when nothing is selected
+    v.push(("__picked", |ctx, _, a| {
+        let r = id_arg(a, 0).and_then(|doc| host(|h| h.dom.chosen.get(doc)));
+        Ok(match r {
+            Some(r) => array([r.anchor.node, r.anchor.at, r.focus.node, r.focus.at].map(|v| Value::from(v as f64)), ctx),
+            None => NULL,
+        })
+    }));
+    // __pick(document, anchor node, offset, focus node, offset), or only the document to select nothing
+    v.push(("__pick", |ctx, _, a| {
+        let Some(doc) = id_arg(a, 0) else { return Ok(UNDEFINED) };
+        let (x, y) = (or_zero(a, 2, ctx)? as usize, or_zero(a, 4, ctx)? as usize);
+        let r = id_arg(a, 1).zip(id_arg(a, 3)).map(|(m, n)| crate::select::Range { anchor: crate::select::Point { node: m, at: x }, focus: crate::select::Point { node: n, at: y } });
+        host(|h| h.dom.chosen.set(doc, r));
+        crate::canvas::changed();
+        Ok(UNDEFINED)
+    }));
+    // __pickedText(document) -> what is selected, as text
+    v.push(("__pickedText", |ctx, _, a| {
+        let Some(doc) = id_arg(a, 0) else { return Ok(NULL) };
+        let text = host(|h| {
+            let r = h.dom.chosen.get(doc)?;
+            h.style_all(doc)?;
+            Some(crate::select::plain(&h.dom, h.styles.get(&doc)?, &r))
+        });
+        Ok(s(&text.unwrap_or_default(), ctx))
+    }));
+    // __pickedHtml(document) -> the same as HTML
+    v.push(("__pickedHtml", |ctx, _, a| {
+        let Some(doc) = id_arg(a, 0) else { return Ok(NULL) };
+        let html = host(|h| {
+            let r = h.dom.chosen.get(doc)?;
+            h.style_all(doc)?;
+            let base = h.base_of(doc);
+            Some(crate::clip::html(&h.dom, h.styles.get(&doc)?, &base, &r))
+        });
+        Ok(s(&html.unwrap_or_default(), ctx))
+    }));
+    // __pickedHand() -> the document last worked in
+    v.push(("__pickedHand", |_, _, _| Ok(Value::from(host(|h| if h.dom.frames.contains_key(&h.dom.chosen.hand) { h.dom.chosen.hand } else { Dom::ROOT }) as f64))));
+    // The clipboard. What may be done with it is for `clip` to say, whatever the scripts think.
+    fn clip(c: Option<crate::clip::Clip>, ctx: &mut Vm) -> Value {
+        let Some(c) = c else { return NULL };
+        let text = c.text.map_or(NULL, |t| s(&t, ctx));
+        let html = c.html.map_or(NULL, |t| s(&t, ctx));
+        let png = c.png.map_or(NULL, |b| buffer(b, ctx));
+        array([text, html, png], ctx)
+    }
+    fn clip_arg(a: Args, ctx: &mut Vm) -> Res<crate::clip::Clip> {
+        let text = |i: usize, ctx: &mut Vm| if a.get(i).is_nullish() { Ok(None) } else { str_arg(a, i, ctx).map(Some) };
+        let png = if a.get(2).is_nullish() { None } else { Some(bytes_arg(a, 2, ctx)?) };
+        Ok(crate::clip::Clip { text: text(0, ctx)?, html: text(1, ctx)?, png })
+    }
+    v.push(("__clipMay", |_, _, _| Ok(Value::from(crate::clip::just_acted()))));
+    // __clipPut(text, html, png) writes that, or without any of them what the page offered
+    v.push(("__clipPut", |ctx, _, a| {
+        let c = if a.n == 0 { crate::clip::offered().unwrap_or_default() } else { clip_arg(a, ctx)? };
+        let fits = c.png.as_ref().is_none_or(|p| p.starts_with(b"\x89PNG") && crate::page::decode_image(p).is_some());
+        let may = crate::clip::just_acted() && fits && !c.is_empty();
+        if may {
+            crate::clip::write(c);
+        }
+        Ok(Value::from(may))
+    }));
+    v.push(("__clipOffer", |ctx, _, a| {
+        let c = clip_arg(a, ctx)?;
+        crate::clip::offer(c);
+        Ok(UNDEFINED)
+    }));
+    v.push(("__clipPasted", |ctx, _, _| Ok(clip(crate::clip::pasted(), ctx))));
+    v.push(("__clipAsk", |_, _, _| Ok(Value::from(crate::clip::ask()))));
+    v.push(("__clipMayRead", |_, _, _| Ok(Value::from(crate::clip::may_read()))));
+    v.push(("__clipRead", |ctx, _, _| Ok(clip(crate::clip::may_read().then(crate::clip::read), ctx))));
+    // __find(document, text, match case, backwards, go round, whole words) -> whether it was found, and selected
+    v.push(("__find", |ctx, _, a| {
+        let Some(doc) = id_arg(a, 0) else { return Ok(Value::from(false)) };
+        let ask = crate::find::Ask { text: str_arg(a, 1, ctx)?, case: ctx.truthy(a.get(2)), words: ctx.truthy(a.get(5)) };
+        let (back, round) = (ctx.truthy(a.get(3)), ctx.truthy(a.get(4)));
+        let r = host(|h| {
+            h.style_all(doc)?;
+            crate::find::next(&h.dom, h.styles.get(&doc)?, doc, &ask, h.dom.chosen.get(doc), back, round)
+        });
+        if r.is_some() {
+            host(|h| h.dom.chosen.set(doc, r));
+            crate::canvas::changed();
+        }
+        Ok(Value::from(r.is_some()))
+    }));
+    // __pickMove(document, extend, back, granularity) -> whether the selection was moved
+    v.push(("__pickMove", |ctx, _, a| {
+        let Some((doc, by)) = id_arg(a, 0).zip(crate::select::Grain::parse(&str_arg(a, 3, ctx)?)) else { return Ok(Value::from(false)) };
+        let (extend, back) = (ctx.truthy(a.get(1)), ctx.truthy(a.get(2)));
+        let done = host(|h| {
+            let r = h.dom.chosen.get(doc)?;
+            h.rect_of(r.focus.node);
+            h.style_all(doc)?;
+            let layout = h.layouts.get(&doc).cloned().flatten();
+            // SAFETY: the pointer is set by `Js::enter`, which holds the unique borrow for the whole call.
+            let new = crate::select::moved(&h.dom, h.styles.get(&doc)?, layout.as_deref(), unsafe { &mut *h.fonts }, r, extend, back, by);
+            h.dom.chosen.set(doc, Some(new));
+            Some(())
+        });
+        crate::canvas::changed();
+        Ok(Value::from(done.is_some()))
+    }));
     // __selection(id) -> [start, end] in UTF-16 units if the element is being typed into, else null
     v.push(("__selection", |ctx, _, a| {
         let Some(n) = id_arg(a, 0) else { return Ok(NULL) };
@@ -2295,9 +2400,18 @@ fn natives() -> Vec<(&'static str, NativeFn)> {
             while let Some(p) = h.dom.up(root) {
                 root = p;
             }
-            // `::before` or `::after`; one that makes no box says so.
+            // `::before` or `::after`; one that makes no box says so. And what `::selection` says.
             let st = match pseudo {
                 0 => own,
+                3 => {
+                    let said = own.selection.as_deref().cloned().unwrap_or_default();
+                    let mut st = Style::inherit(&own);
+                    st.color = said.color.unwrap_or(st.color);
+                    st.background_color = said.background.unwrap_or(st.background_color);
+                    (st.text_decoration, st.deco_color) = said.decoration.unwrap_or((0, None));
+                    st.text_shadow = said.shadow.unwrap_or_default();
+                    Rc::new(st)
+                }
                 _ => match h.styles.get(&root).and_then(|t| if pseudo == 1 { &t.before } else { &t.after }.get(&n)) {
                     Some(st) => st.clone(),
                     None if prop == "content" => return s("none", ctx),
@@ -2321,8 +2435,13 @@ fn natives() -> Vec<(&'static str, NativeFn)> {
             // Sizing 3, 5.4: only an item has an automatic least size.
             if (prop == "min-width" && st.min_width.is_auto() || prop == "min-height" && st.min_height.is_auto()) && pseudo == 0 {
                 use css::Display::*;
-                let above = h.dom.up(n).filter(|&p| h.dom.element(p).is_some()).and_then(|p| h.style_of(p)).map(|p| p.display);
-                if matches!(above, Some(Flex | InlineFlex | Grid | InlineGrid)) && !st.is_abs() {
+                let mut above = h.dom.up(n);
+                // A box that is not there leaves its children to the one around it.
+                while let Some(p) = above.filter(|&p| h.style_of(p).is_some_and(|s| s.display == Contents)) {
+                    above = h.dom.up(p);
+                }
+                let above = above.filter(|&p| h.dom.element(p).is_some()).and_then(|p| h.style_of(p)).map(|p| p.display);
+                if matches!(above, Some(Flex | InlineFlex | Grid | InlineGrid)) && !st.is_abs() && st.display != None {
                     return s("auto", ctx);
                 }
             }
@@ -2942,6 +3061,23 @@ fn natives() -> Vec<(&'static str, NativeFn)> {
             None => NULL,
         })
     }));
+    // __cssGrid(property, value...) -> the value of a grid property in the usual words, or null; of a
+    // shorthand, given the values of its longhands, the one that says as much
+    v.push(("__cssGrid", |ctx, _, a| {
+        let name = str_arg(a, 0, ctx)?;
+        let values = (1..a.n).map(|i| str_arg(a, i, ctx)).collect::<Result<Vec<_>, _>>()?;
+        let said = if let [value] = &values[..] {
+            let toks = css::tokenize(value);
+            let toks = crate::cssx::simplify(&toks).unwrap_or(toks);
+            crate::gridcss::written(&name, &toks.iter().filter(|t| !matches!(t, css::Tok::Ws)).collect::<Vec<_>>())
+        } else {
+            crate::gridcss::together(&name, &values)
+        };
+        Ok(match said {
+            Some(s) => ctx.str(&s),
+            None => NULL,
+        })
+    }));
     // __random(n) -> n random bytes as a byte string
     v.push(("__random", |ctx, _, a| {
         let n = or_zero(a, 0, ctx)?.clamp(0.0, 65536.0) as usize;
@@ -3243,6 +3379,15 @@ impl Js {
         out
     }
 
+    /// Work with the styles of a document in a frame. Must be called inside `enter`.
+    pub fn styled<R>(&mut self, doc: NodeId, f: impl FnOnce(&Dom, &StyleTree, &mut crate::font::Fonts) -> R) -> Option<R> {
+        host(|h| {
+            h.style_all(doc)?;
+            // SAFETY: the pointer is set by `Js::enter`, which holds the unique borrow for the whole call.
+            Some(f(&h.dom, h.styles.get(&doc)?, unsafe { &mut *h.fonts }))
+        })
+    }
+
     /// Install the DOM API. Must be called inside `enter`, once.
     pub fn boot(&mut self) {
         self.read_prelude();
@@ -3492,6 +3637,7 @@ impl Js {
         // What the user does lets a page in a frame send the page around it elsewhere, for a moment.
         if matches!(kind, "mousedown" | "mouseup" | "click" | "keydown") {
             crate::apart::acted();
+            crate::clip::acted();
         }
         if (kind, node) == ("scroll", None) {
             host(|h| h.window = y);

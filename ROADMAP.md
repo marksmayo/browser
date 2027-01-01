@@ -5,7 +5,7 @@ README is the scoreboard: every item here should end up moving an event there.
 
 ## How long it will take
 
-**About 256 hours of work, which is likely to be one to two weeks** (estimated on 1 January 2027).
+**About 255 hours of work, which is likely to be one to two weeks** (estimated on 1 January 2027).
 That is with coding agents doing the work, about three at a time:
 
 - Three at a time without a pause would be under 4 days, and one at a time 11 days.
@@ -25,11 +25,11 @@ Chrome in every page.
 |---|---:|---:|---:|---:|---:|---:|
 | 1. Targets | 2 | 2 | 0 | 0 | 0 | 1 |
 | 2. Extensions | 11 | 1 | 5 | 5 | 0 | 18 |
-| 3. Engine | 66 | 9 | 29 | 16 | 12 | 169.5 |
-| 4. Browser features | 25 | 5 | 10 | 6 | 4 | 59.5 |
+| 3. Engine | 68 | 11 | 30 | 15 | 12 | 169 |
+| 4. Browser features | 25 | 6 | 9 | 6 | 4 | 59 |
 | 5. Benchmarks | 6 | 3 | 3 | 0 | 0 | 4.5 |
 | 6. Housekeeping | 4 | 1 | 3 | 0 | 0 | 3.5 |
-| **All** | **114** | **21** | **50** | **27** | **16** | **256** |
+| **All** | **116** | **24** | **50** | **26** | **16** | **255** |
 
 **Sizes** are working time for one coding agent, with its tests, builds and fixes:
 
@@ -130,14 +130,16 @@ Done:
 | 3.7 | Brio: the interpreter made faster. The aim, a zoo score of 3,200, is reached; most of what is left is in reading properties and in calls, which Richards and DeltaBlue, the slowest two, consist of | M |
 | 3.8 | Brio: the baseline JIT compiler (`brio/src/jit/`) on by default: it is off unless `BRIO_JIT=on`. Needs 4.22, all tests run on Linux and on a real Mac, objects made without a call of Rust, and a look at small programs: most that end within milliseconds are 1 to 9% slower with it, though an empty one is not, so the time that compiling takes is the likely cause | L |
 | 3.9 | Brio: an optimising compiler, with what the baseline learns about types | XL |
-| 3.10 | Brio: the 14% of test262 that fail (`brio/tests/test262.rs` runs all of it; CI ranks the browsers on a tenth, and on the proposals, with `conformance/test262.py`), most of them `Temporal` | L |
+| 3.10 | Brio: the 4% of test262 that fail (`brio/tests/test262.rs` runs all of it; CI ranks the browsers on a tenth, and on the proposals, with `conformance/test262.py`): iterator helpers such as `Iterator.zip`, direct `eval`, `import defer`, `Array.fromAsync`, `await using`, `Atomics.waitAsync`. For `Temporal`: the calendars with months of their own, `toLocaleString`, and newer time zone rules than Windows has (its ICU is at 2022g) | M |
+| 3.74 | `Temporal`: the rules of the time zones from a table of our own on Windows, whose own are years old (some 55 KB; `zone.rs` can read it already) | S |
+| 3.75 | `Temporal`: the Chinese, Korean, Hebrew, Islamic, Persian, Coptic, Ethiopian and Indian calendars, and `toLocaleString` | M |
 | 3.11 | Brio: proper tail calls, decorators, `using`, async iterator helpers | M |
 | 3.12 | `Intl` in the engine, and for locales other than English | L |
 | 3.13 | WebAssembly: an interpreter of our own behind a `WebAssembly` object | L |
 | 3.14 | WebAssembly compiled, once 3.8 is there | L |
 | 3.15 | Dialogs for `alert`, `confirm` and `prompt` | S |
 | 3.16 | Frames of the page's own origin: scrolling and typing inside them | M |
-| 3.17 | Frames of other origins: the rest of `sandbox`, `allow` and permission policies, storage kept apart by the outermost site, `window.frames[n]` and `length`, history, finding text, the menu of the other button, a see-through background | L |
+| 3.17 | Frames of other origins: the rest of `sandbox`, `allow` and permission policies, storage kept apart by the outermost site, `window.frames[n]` and `length`, history, the menu of the other button, a see-through background | L |
 | 3.18 | `contenteditable` | L |
 | 3.19 | Date, colour and file pickers; messages for invalid fields; a blinking caret | M |
 | 3.20 | Input methods for composed text | M |
@@ -161,7 +163,8 @@ planned: Chrome 158 and later are without it, and the others mean to follow.
 
 Done:
 - Flexbox (`src/flex.rs`), tables (`src/table.rs`: automatic and fixed layout, shared borders, captions, column and row
-  groups), grid (`src/grid.rs`: named lines and areas, `minmax()`, `auto-fit`, dense packing), custom
+  groups), grid (`src/grid.rs`, `src/gridcss.rs`: named lines and areas, `minmax()`, `auto-fit`, dense packing,
+  subgrids both ways, baselines, lines that hold what is placed absolutely, tracks that are animated), custom
   properties, `calc()`, `@layer`, `@supports`, nesting, container queries, `:is()` / `:where()` / `:has()`,
   `@property`, rounded corners, outlines, box and text shadows, all gradient kinds, layered backgrounds,
   opacity, masks, 2D transforms, filters, `backdrop-filter`, blend modes, web fonts,
@@ -182,7 +185,7 @@ Done:
 | 3.27 | `::first-line` backgrounds and `text-transform`; visits kept from one run to the next | S |
 | 3.28 | `@counter-style`, `list-style-image`, the size of pictures in content before the first drawing | M |
 | 3.29 | Transforms with real depth, and `perspective` | L |
-| 3.30 | Grid: rows of a subgrid, `justify-self: end`, items aligned to the last baseline | M |
+| 3.30 | Grid: baselines of tables, columns and fieldsets as items, limits in percent for `auto-fill` in a grid as wide as its content, `contain` on a subgrid | S |
 | 3.31 | `clip-path` shapes other than `inset()`; `border-image`; several mask layers | M |
 | 3.73 | Properties that are not read yet (`src/testpages/cssprops.html` holds them against Chrome): `object-position`, the style, colour, thickness and offset of underlines, `tab-size`, `break-spaces`, `user-select`, `isolation`, `resize`, `caret-color` and `accent-color`, `image-rendering`, `unicode-bidi`, `contain`, `content-visibility`, `hyphens: manual`, the logical ones and the shorthands of transitions in `getComputedStyle` | M |
 | 3.32 | Animations: custom properties, `@starting-style`, `animation-composition`, `getAnimations()` for CSS animations, `getComputedStyle` part way through | M |
@@ -192,14 +195,19 @@ Done:
 | 3.37 | Print styles and the layout of pages | L |
 | 3.71 | Scrolling in boxes: by the keys, smoothly, `scroll-snap`, `overscroll-behavior`, `scroll-margin` and `scroll-padding`, sticky boxes in lines of text, `scrollTop` of a `<textarea>`; `overflow: hidden` on the page holds the window still | M |
 | 3.72 | The window scrolled sideways, by the user and by scripts, where a page is wider than it | M |
-| 3.66 | `writing-mode`: text and boxes from top to bottom, flex containers among them | XL |
+| 3.66 | `writing-mode`: text and boxes from top to bottom, flex containers and grids among them | XL |
 
 ### Text
 
-Done: find in page (`Ctrl+F`: every place is marked, whatever its case and across elements and line
-ends; `Enter` and `Shift+Enter` go from one to the next); picking text out of the page with the mouse (a
-drag, two presses for a word, three for a paragraph, Shift to pick up to a press, `Ctrl+A` for all) and
-copying it with `Ctrl+C`. Colour fonts (COLR 0 and 1, CBDT and `sbix`: `src/colour.rs`) in pages, drawings and on
+Done: find in page (`Ctrl+F`, `src/find.rs`, `src/shell/findbar.rs`: every place is marked, in the page and
+along its scroll bar, whatever its case and accents and across elements, in text fields, in frames of any
+origin, and in a closed `<details>` or `hidden=until-found`, which opens; match case, whole words, `Enter`
+and `Shift+Enter` from one to the next, beginning with what is selected, which the last place is when the
+bar closes); picking text (`src/select.rs`, `src/picking.rs`) with the mouse (a drag, by words after two
+presses and by blocks after three, past the edges of what scrolls) and with Shift and the keys, in frames too;
+`getSelection()` with everything it can do and the events for it, one selection for scripts and the user;
+`user-select`, `::selection`; copying (`src/clip.rs`) as text and HTML, `copy`, `cut` and `paste` with their
+`clipboardData`, `execCommand('copy')`, `navigator.clipboard`, `window.find`. Colour fonts (COLR 0 and 1, CBDT and `sbix`: `src/colour.rs`) in pages, drawings and on
 canvases, with an emoji of several characters as one for the caret and for deleting; the features of fonts
 (`font-feature-settings`, `font-variant-*`, `font-kerning`: `src/look.rs`, `src/shape.rs`), kerning and common
 ligatures among them; `font-display`, `FontFace` and `document.fonts`. Lines end within words as in
@@ -213,7 +221,7 @@ Chrome (`src/breaks.rs`): `word-break`, `overflow-wrap`, `<wbr>`, soft hyphens, 
 | 3.41 | Shaping for complex scripts | XL |
 | 3.42 | Bidirectional text, and logical properties that follow `direction` (blocks, lines and items do) | L |
 | 3.43 | Hyphenation; justification quality | M |
-| 3.44 | Finding and picking in frames and text fields; `getSelection()` tells what the user picked; `user-select`; `::selection` | M |
+| 3.44 | Dragging selected text out of the page and into fields; `::highlight()` and what `::target-text` marks; picking across the edge of a shadow tree as `getComposedRanges` has it | M |
 
 ### Graphics and media
 
@@ -286,14 +294,24 @@ Done:
   asks with the system's file chooser, by way of a helper program (PowerShell, `zenity` or `kdialog`,
   `osascript`). A menu for the place under the other mouse button, and one for the address field.
 - Bookmarks (`src/places.rs`, `src/shell/bar.rs`): `Ctrl+D` or the ribbon opens a bubble to name one, file it
-  or take it out; a bookmarks bar (`Ctrl+Shift+B`) and lists of folders, with dragging along the bar and into
-  a folder and a menu for each; `Ctrl+Shift+D` keeps every tab. `about:bookmarks` has the folders, searching,
-  editing, moving, sorting, undoing a delete, export to the usual HTML file, and import from one or from
-  Chrome, Edge, Opera, Brave, Vivaldi, Chromium and Firefox on the same machine.
+  or take it out; a bookmarks bar (`Ctrl+Shift+B`, and `F6` for the keys) and lists of folders, with dragging
+  along the bar, into the lists and out of them, and of a link or the page's address to them, and a menu for each
+  (cut, copy and paste too); `Ctrl+Shift+D` keeps every tab. `about:bookmarks` has the folders, searching,
+  editing, dragging of one or several, sorting, undoing a delete, all of it from the keys as well, export to the
+  usual HTML file, and import from one, chosen with the system's chooser, or from Chrome, Edge, Opera, Brave,
+  Vivaldi, Chromium, Firefox and Safari on the same machine.
+- Tags, and keywords (`w cats` in the address field fills in the `%s` of a bookmark's address), kept through import
+  and export. Bookmarks that are scripts run in the page on show when the user chooses one from the bar or a list,
+  and never in the browser's own pages or an extension's (`Page::run_mark`).
 - A history by day (`about:history`, `Ctrl+H`) with searching, deleting one visit, those picked, a day or all,
   and "Clear browsing data" (`Ctrl+Shift+Delete`) since an hour, a day, a week, four weeks or ever.
 - The address field is edited at any place, and offers open tabs, bookmarks and places gone to, by how often and
-  how lately (`src/shell/omnibox.rs`). `Ctrl+Shift+T` opens a closed tab, or window, again with where it had been.
+  how lately (`src/shell/omnibox.rs`).
+- Windows and tabs are kept as they change, each window's in a file of its own in the profile (`src/shell/session.rs`,
+  `src/places/session.rs`, `src/trail.rs`): where each tab has been, scrolling, zoom, `history.state` and what was
+  typed, if it is no secret. After a crash the browser offers them again; the History menu has it go on where it was
+  at every start; `Ctrl+Shift+T` and a list open closed tabs and windows again, also after a restart. Tabs brought
+  back are loaded when they are first looked at. Nothing is kept of private windows.
 - Both are in the profile, `bookmarks.json` and `history.log` (`src/places/store.rs`), shared safely by
   several windows; the `places.json` of before is brought in once and kept as `places.json.migrated`.
 - Downloads: what a server calls an attachment, and what cannot be shown, is kept in the Downloads
@@ -315,12 +333,11 @@ Done:
 
 | # | Task | Size |
 |---|---|:---:|
-| 4.1 | The find bar edited at any place, with a caret and selection | S |
 | 4.2 | Menus: undo and redo, downloads | S |
-| 4.3 | The other button's menu: pages are sent `contextmenu`; entries for images, frames and saving; a key for it | S |
-| 4.4 | Bookmarks and history: dragging in the lists and on the bookmarks page, tags and keywords, bookmarklets, choosing the file to import with the system's chooser, Safari's bookmarks | M |
+| 4.3 | The other button's menu: pages are sent `contextmenu`; entries for frames and saving; a key for it | S |
+| 4.4 | Bookmarks and history, what is left: the history of other browsers, separators, showing what a bookmarklet returns as a page, the list of the Back button after a long press | S |
 | 4.5 | Downloads: progress, pausing, files over 64 MB, "Save page" and "Save link", asking where, opening the folder | M |
-| 4.6 | Session restore, after a crash or by choice (a closed window can be opened again) | M |
+| 4.6 | Session restore: going on by itself after the system was shut down, state of pages that JSON cannot hold, the choice on the settings page | S |
 | 4.7 | A settings page | M |
 | 4.8 | Tabs: dragging, pinning, searching; full screen | M |
 | 4.9 | Printing web pages, `window.print()` and its events: pages laid out for paper (3.37) as a `Pages` of `src/print.rs`, which has the panel, the printers and the spooling; and writing them as PDF | L |

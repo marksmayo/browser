@@ -117,10 +117,51 @@ fn key_of(url: &str, title: &str) -> String {
     format!("{}\n{}", bare(url).to_lowercase(), title.to_lowercase())
 }
 
-/// Can an address be a bookmark? One that is a script cannot: it would run in the page it is
-/// chosen from, which may be one of the browser's own.
+/// Can an address be a bookmark? One that is a script can (see `is_script`): whoever shows it or
+/// goes to it has to treat it as what it is.
 pub fn may_mark(url: &str) -> bool {
-    url::Url::parse(url).is_ok_and(|u| u.scheme() != "javascript")
+    url::Url::parse(url).is_ok()
+}
+
+/// Is an address a script rather than a place? Such a bookmark is never gone to: it runs, when
+/// the user chooses it, in the web page on show and nowhere else (`shell::bar`, `Page::run_mark`).
+pub fn is_script(url: &str) -> bool {
+    // As the address is read, not as it is written: " JavaScript:" and "java\nscript:" are scripts too.
+    url::Url::parse(url).is_ok_and(|u| u.scheme() == "javascript")
+}
+
+/// The code of a bookmark that is a script.
+pub fn script(url: &str) -> Option<String> {
+    let u = url::Url::parse(url).ok().filter(|u| u.scheme() == "javascript")?;
+    Some(crate::downloads::unpercent(&u.as_str()["javascript:".len()..]))
+}
+
+/// The tags written in a line, with commas between them: each once, whatever the case of its letters.
+pub fn tags_of(text: &str) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for tag in text.split(',').map(flat).filter(|t| !t.is_empty()) {
+        if !out.iter().any(|o| o.to_lowercase() == tag.to_lowercase()) {
+            out.push(tag);
+        }
+    }
+    out
+}
+
+/// Words as they stand in an address, where nothing in them means anything but itself.
+fn encoded(words: &str) -> String {
+    words.bytes().map(|b| if b.is_ascii_alphanumeric() || b"-_.!~*'()".contains(&b) { (b as char).to_string() } else { format!("%{b:02X}") }).collect()
+}
+
+/// The address of a bookmark with words put where it says `%s` (and, just as they are, where it
+/// says `%S`). `None` if it has no place for them, or if they would make it an address of
+/// somewhere else.
+fn filled(url: &str, words: &str) -> Option<String> {
+    if !url.contains("%s") && !url.contains("%S") {
+        return words.is_empty().then(|| url.to_string());
+    }
+    let out = url.replace("%s", &encoded(words)).replace("%S", words);
+    let (from, to) = (url::Url::parse(url).ok()?, url::Url::parse(&out).ok()?);
+    (from.scheme() == to.scheme() && from.host_str() == to.host_str() && from.port() == to.port()).then_some(out)
 }
 
 /// Does `word` begin a word of `hay`? Both in small letters.
@@ -318,6 +359,10 @@ pub struct Node {
     /// When it was added, in seconds since 1970.
     pub added: i64,
     pub kids: Vec<Node>,
+    /// Words the user filed it under.
+    pub tags: Vec<String>,
+    /// What to type in the address field to go to it; empty for none.
+    pub keyword: String,
 }
 
 impl Node {
@@ -325,12 +370,17 @@ impl Node {
         self.url.is_none()
     }
 
+    /// Is it a script, to be run in the page on show rather than gone to?
+    pub fn is_script(&self) -> bool {
+        self.url.as_deref().is_some_and(is_script)
+    }
+
     /// What to call it where there is room for one line: its title, or failing that its address.
     pub fn label(&self) -> &str {
         if self.title.trim().is_empty() { self.url.as_deref().map(bare).unwrap_or("(no name)") } else { &self.title }
     }
 
-    fn find(&self, id: u64) -> Option<&Node> {
+    pub fn find(&self, id: u64) -> Option<&Node> {
         if self.id == id {
             return Some(self);
         }
@@ -357,6 +407,12 @@ impl Node {
             Some(u) => v["url"] = json!(u),
             None => v["children"] = Value::Array(self.kids.iter().map(Node::to_json).collect()),
         }
+        if !self.tags.is_empty() {
+            v["tags"] = json!(self.tags);
+        }
+        if !self.keyword.is_empty() {
+            v["keyword"] = json!(self.keyword);
+        }
         v
     }
 
@@ -369,7 +425,10 @@ impl Node {
         if url.is_none() && v.get("children").is_none() {
             return None;
         }
-        Some(Node { id: v["id"].as_u64()?, title: v["title"].as_str().unwrap_or("").to_string(), url, added: v["added"].as_i64().unwrap_or(0), kids })
+        // Files written before there were tags and keywords have neither.
+        let tags = v["tags"].as_array().map(|a| a.iter().filter_map(|t| t.as_str().map(str::to_string)).collect()).unwrap_or_default();
+        let keyword = v["keyword"].as_str().unwrap_or("").to_string();
+        Some(Node { id: v["id"].as_u64()?, title: v["title"].as_str().unwrap_or("").to_string(), url, added: v["added"].as_i64().unwrap_or(0), kids, tags, keyword })
     }
 }
 
@@ -387,7 +446,7 @@ pub struct Tree {
 
 impl Default for Tree {
     fn default() -> Tree {
-        let root = |id, title: &str| Node { id, title: title.to_string(), url: None, added: 0, kids: Vec::new() };
+        let root = |id, title: &str| Node { id, title: title.to_string(), ..Node::default() };
         Tree { roots: [root(BAR, "Bookmarks bar"), root(OTHER, "Other bookmarks")], next: 3, hidden: Vec::new() }
     }
 }
@@ -419,11 +478,35 @@ impl Tree {
         found
     }
 
-    /// The first bookmark of an address.
-    pub fn by_url(&self, url: &str) -> Option<&Node> {
+    /// Is a folder (or bookmark) the one named `outer`, or somewhere inside it?
+    pub fn holds(&self, outer: u64, inner: u64) -> bool {
+        self.find(outer).is_some_and(|n| n.find(inner).is_some())
+    }
+
+    /// The bookmark that has a keyword. A script has none: what is typed never runs one.
+    pub fn by_keyword(&self, word: &str) -> Option<&Node> {
+        let word = word.to_lowercase();
         let mut found = None;
         self.walk(|n, _, _| {
-            if found.is_none() && n.url.as_deref() == Some(url) {
+            if found.is_none() && !word.is_empty() && n.keyword == word && !n.is_folder() && !n.is_script() {
+                found = Some(n);
+            }
+        });
+        found
+    }
+
+    /// The first bookmark of an address, however that is written: one brought in from elsewhere may
+    /// have capitals in the name of its site, or no slash after it.
+    pub fn by_url(&self, url: &str) -> Option<&Node> {
+        let bare = |u: &str| u.trim_end_matches('/').len();
+        let read = std::cell::OnceCell::new();
+        let same = |u: &str| {
+            let (a, b) = (&u.as_bytes()[..bare(u)], &url.as_bytes()[..bare(url)]);
+            u == url || a.eq_ignore_ascii_case(b) && url::Url::parse(u).ok().is_some_and(|u| read.get_or_init(|| url::Url::parse(url).ok()).as_ref() == Some(&u))
+        };
+        let mut found = None;
+        self.walk(|n, _, _| {
+            if found.is_none() && n.url.as_deref().is_some_and(same) {
                 found = Some(n);
             }
         });
@@ -453,13 +536,14 @@ impl Tree {
         let id = self.next;
         let folder = self.find_mut(parent).filter(|p| p.is_folder())?;
         let at = at.unwrap_or(usize::MAX).min(folder.kids.len());
-        folder.kids.insert(at, Node { id, title: flat(title), url: url.map(str::to_string), added: now, kids: Vec::new() });
+        folder.kids.insert(at, Node { id, title: flat(title), url: url.map(str::to_string), added: now, ..Node::default() });
         self.next += 1;
         Some(id)
     }
 
-    /// Add a whole folder of bookmarks, as read from another browser: it is given numbers of its own.
-    pub fn graft(&mut self, parent: u64, mut node: Node) -> Option<u64> {
+    /// Add a bookmark or a whole folder of them, as read from another browser or copied here: it
+    /// is given numbers of its own. At a place in the folder, or at its end.
+    pub fn graft(&mut self, parent: u64, at: Option<usize>, mut node: Node) -> Option<u64> {
         fn number(n: &mut Node, next: &mut u64) {
             n.id = *next;
             *next += 1;
@@ -467,7 +551,8 @@ impl Tree {
         }
         number(&mut node, &mut self.next);
         let id = node.id;
-        self.find_mut(parent).filter(|p| p.is_folder())?.kids.push(node);
+        let kids = &mut self.find_mut(parent).filter(|p| p.is_folder())?.kids;
+        kids.insert(at.unwrap_or(usize::MAX).min(kids.len()), node);
         Some(id)
     }
 
@@ -490,8 +575,7 @@ impl Tree {
 
     /// Move a bookmark or folder into a folder, at a place in it. A folder does not go into itself.
     pub fn move_to(&mut self, id: u64, parent: u64, at: usize) -> bool {
-        let inside = self.find(id).is_some_and(|n| n.find(parent).is_some());
-        if inside || !self.find(parent).is_some_and(Node::is_folder) {
+        if self.holds(id, parent) || !self.find(parent).is_some_and(Node::is_folder) {
             return false;
         }
         let Some((from, i)) = self.parent_of(id) else { return false };
@@ -517,10 +601,38 @@ impl Tree {
         true
     }
 
-    /// Put what a folder holds in the order of the names: folders first.
-    pub fn sort(&mut self, folder: u64) -> bool {
+    /// Say what tags a bookmark has, written with commas between them.
+    pub fn tag(&mut self, id: u64, tags: &str) -> bool {
+        let Some(n) = self.find_mut(id).filter(|n| !n.is_folder()) else { return false };
+        n.tags = tags_of(tags);
+        true
+    }
+
+    /// Say what the keyword of a bookmark is. Another that had the same one loses it. A script gets none.
+    pub fn set_keyword(&mut self, id: u64, word: &str) -> bool {
+        let word: String = word.split_whitespace().collect::<String>().to_lowercase();
+        let Some(n) = self.find(id).filter(|n| !n.is_folder()) else { return false };
+        let word = if n.is_script() { String::new() } else { word };
+        while let Some(other) = self.by_keyword(&word).map(|n| n.id).filter(|&o| o != id) {
+            if let Some(o) = self.find_mut(other) {
+                o.keyword.clear();
+            }
+        }
+        if let Some(n) = self.find_mut(id) {
+            n.keyword = word;
+        }
+        true
+    }
+
+    /// Put what a folder holds in order, folders first: by the names, by "date" (the latest
+    /// first), or by the address ("url").
+    pub fn sort(&mut self, folder: u64, by: &str) -> bool {
         let Some(f) = self.find_mut(folder) else { return false };
-        f.kids.sort_by_key(|k| (!k.is_folder(), k.label().to_lowercase()));
+        match by {
+            "date" => f.kids.sort_by_key(|k| (!k.is_folder(), std::cmp::Reverse(k.added))),
+            "url" => f.kids.sort_by_key(|k| (!k.is_folder(), bare(k.url.as_deref().unwrap_or(&k.title)).to_lowercase())),
+            _ => f.kids.sort_by_key(|k| (!k.is_folder(), k.label().to_lowercase())),
+        }
         true
     }
 
@@ -640,22 +752,25 @@ pub struct Store {
     pub tree: Tree,
     /// The file of bookmarks as it was when read.
     tree_sign: Option<(u64, std::time::SystemTime)>,
-    /// The addresses that are bookmarked, each with the name its bookmark has.
-    marked: HashMap<String, String>,
+    /// The addresses that are bookmarked, each with the name its bookmark has, and its tags.
+    marked: HashMap<String, (String, String)>,
     /// The file of bookmarks is there but cannot be read: nothing is written over it.
     pub frozen: bool,
     /// The log is there but could not be read the last time: it is not written out afresh.
     unread: bool,
     /// What there is to tell the user: a file set aside, a copy fallen back on.
     pub said: Vec<String>,
-    /// Bookmarks taken out, to be put back: each with the folder it was in and where.
-    pub undo: Vec<(Node, u64, usize)>,
+    /// Bookmarks taken out, to be put back: each with the folder it was in and where, and the
+    /// number of the time it was taken out at, with whatever went with it.
+    pub undo: Vec<(Node, u64, usize, u64)>,
+    /// Bookmarks copied or cut, to be pasted, and the text that stood for them on the clipboard.
+    pub clip: (Vec<Node>, String),
 }
 
 impl Store {
     /// Read the places of a profile folder.
     pub fn open(dir: Option<PathBuf>) -> Store {
-        let mut s = Store { dir, history: History::default(), tree: Tree::default(), tree_sign: None, marked: HashMap::default(), frozen: false, unread: false, said: Vec::new(), undo: Vec::new() };
+        let mut s = Store { dir, history: History::default(), tree: Tree::default(), tree_sign: None, marked: HashMap::default(), frozen: false, unread: false, said: Vec::new(), undo: Vec::new(), clip: Default::default() };
         s.read_tree();
         s.read_log();
         s.adopt();
@@ -716,7 +831,7 @@ impl Store {
         let mut marked = HashMap::default();
         self.tree.walk(|n, _, _| {
             if let Some(u) = &n.url {
-                marked.entry(u.clone()).or_insert_with(|| n.title.clone());
+                marked.entry(u.clone()).or_insert_with(|| (n.title.clone(), n.tags.join(" ")));
             }
         });
         self.marked = marked;
@@ -757,16 +872,67 @@ impl Store {
     pub fn remove(&mut self, ids: &[u64]) -> usize {
         let taken = self.change(|t, _| ids.iter().filter_map(|&id| t.remove(id)).collect::<Vec<_>>()).unwrap_or_default();
         let n = taken.len();
-        self.undo.extend(taken);
+        let time = self.undo.last().map_or(0, |u| u.3) + 1;
+        self.undo.extend(taken.into_iter().map(|(node, parent, at)| (node, parent, at, time)));
         let over = self.undo.len().saturating_sub(200);
         self.undo.drain(..over);
         n
     }
 
-    /// Put back what was last taken out. Answers whether there was anything.
+    /// Put back what was last taken out, all that went together. Answers whether there was anything.
     pub fn put_back(&mut self) -> bool {
-        let Some((node, parent, at)) = self.undo.pop() else { return false };
-        self.change(|t, _| t.put_back(node, parent, at)).is_ok()
+        let Some(time) = self.undo.last().map(|u| u.3) else { return false };
+        let from = self.undo.iter().position(|u| u.3 == time).unwrap_or(0);
+        let back = self.undo.split_off(from);
+        let done = self.change(|t, _| {
+            // The last taken out first, so that each finds its place as it left it.
+            for (node, parent, at, _) in back.iter().rev() {
+                t.put_back(node.clone(), *parent, *at);
+            }
+        });
+        if done.is_err() {
+            self.undo.extend(back);
+        }
+        done.is_ok()
+    }
+
+    /// Keep copies of bookmarks and folders, to be pasted. Answers what stands for them as text:
+    /// their addresses, a line for each.
+    pub fn copy(&mut self, ids: &[u64]) -> String {
+        // What is inside a folder that is copied too goes with it.
+        let whole = |id: &&u64| !ids.iter().any(|o| o != *id && self.tree.holds(*o, **id));
+        let nodes: Vec<Node> = ids.iter().filter(whole).filter_map(|&id| self.tree.find(id).cloned()).collect();
+        let mut lines = Vec::new();
+        for n in &nodes {
+            n.walk(0, &mut |k, _, _| lines.extend(k.url.clone()), 0);
+        }
+        if lines.is_empty() {
+            lines.extend(nodes.iter().map(|n| n.title.clone()));
+        }
+        self.clip = (nodes, lines.join("\n"));
+        self.clip.1.clone()
+    }
+
+    /// Put what was copied or cut in a folder: at a place in it, or at its end. Answers how many
+    /// came, or why none could.
+    pub fn paste(&mut self, parent: u64, at: Option<usize>) -> Result<usize, String> {
+        let clip = self.clip.0.clone();
+        self.change(|t, _| {
+            let mut n = 0;
+            for node in clip {
+                n += t.graft(parent, at.map(|a| a + n), node).is_some() as usize;
+            }
+            n
+        })
+    }
+
+    /// Where typed text goes if its first word is the keyword of a bookmark: what the bookmark is
+    /// called, and its address with the rest of the words filled in.
+    pub fn keyed(&self, typed: &str) -> Option<(String, String)> {
+        let typed = typed.trim();
+        let (word, rest) = typed.split_once(char::is_whitespace).unwrap_or((typed, ""));
+        let node = self.tree.by_keyword(word)?;
+        Some((node.label().to_string(), filled(node.url.as_deref()?, rest.trim())?))
     }
 
     // ------------------------------------------------------------ history
@@ -1045,17 +1211,18 @@ impl Store {
         };
         let mut all: Vec<Offer> = Vec::new();
         for p in &h.places {
-            // A bookmarked place is found by the name its bookmark has as well.
+            // A bookmarked place is found by the name and the tags its bookmark has as well.
             let mark = self.marked.get(&p.url);
-            if (p.visits > 0 || mark.is_some()) && (fits(&p.key) || mark.is_some_and(|t| fits(&key_of(&p.url, t)))) {
-                let title = if p.title.is_empty() { mark.cloned().unwrap_or_default() } else { p.title.clone() };
+            if (p.visits > 0 || mark.is_some()) && (fits(&p.key) || mark.is_some_and(|(t, tags)| fits(&key_of(&p.url, &format!("{t} {tags}"))))) {
+                let title = if p.title.is_empty() { mark.map(|m| m.0.clone()).unwrap_or_default() } else { p.title.clone() };
                 all.push(Offer { url: p.url.clone(), title, marked: mark.is_some(), score: rank(&p.key, h.frecency(p, now), mark.is_some()) });
             }
         }
-        // Bookmarks never gone to, or not since their visits expired.
+        // Bookmarks never gone to, or not since their visits expired. Scripts are not offered: one
+        // is run by choosing it from the bookmarks, not while typing.
         self.tree.walk(|k, _, _| {
-            if let Some(url) = k.url.as_deref().filter(|u| h.find(u).is_none()) {
-                let key = key_of(url, &k.title);
+            if let Some(url) = k.url.as_deref().filter(|u| h.find(u).is_none() && !k.is_script()) {
+                let key = key_of(url, &format!("{} {}", k.title, k.tags.join(" ")));
                 if fits(&key) && !all.iter().any(|o| o.url == url) {
                     all.push(Offer { url: url.to_string(), title: k.title.clone(), marked: true, score: rank(&key, 0.0, true) });
                 }
@@ -1363,7 +1530,7 @@ pub(crate) mod tests {
         // By name: folders first.
         s.change(|tree, now| {
             tree.add(work, Some(0), "banana", Some("https://b.test/"), now);
-            tree.sort(work)
+            tree.sort(work, "name")
         })
         .unwrap();
         assert_eq!(names(&s, work), ["Deep", "apple", "banana"]);
@@ -1380,7 +1547,7 @@ pub(crate) mod tests {
         // A folder taken out goes with all it holds, and comes back where it was.
         assert_eq!(s.remove(&[deep, a]), 2);
         assert!(!s.marked("https://www.d.test/page") && !s.marked("https://z.test/"));
-        assert!(s.put_back() && s.put_back() && !s.put_back());
+        assert!(s.put_back() && !s.put_back(), "what was taken out together comes back together");
         assert_eq!(names(&s, work), ["Deeper", "Apple pie", "banana"]);
         assert!(s.marked("https://www.d.test/page"));
         // And all of it is the same when read again.
@@ -1524,7 +1691,91 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn a_bookmark_has_tags_and_a_keyword() {
+        let t = Temp::new("tags");
+        let mut s = t.open();
+        let n = now();
+        let (wiki, other, js) = s
+            .change(|tree, now| {
+                let wiki = tree.add(BAR, None, "Encyclopedia", Some("https://wiki.test/find?q=%s&go=1"), now).unwrap();
+                let other = tree.add(OTHER, None, "Plain", Some("https://plain.test/"), now).unwrap();
+                let js = tree.add(OTHER, None, "Gadget", Some("javascript:go('%s')"), now).unwrap();
+                assert!(tree.tag(wiki, " reading, Work ,,work,caf\u{e9}\ttables") && !tree.tag(BAR, "no"));
+                assert!(tree.set_keyword(wiki, " W ") && tree.set_keyword(other, "p") && tree.set_keyword(js, "j"));
+                (wiki, other, js)
+            })
+            .unwrap();
+        assert_eq!(s.tree.find(wiki).map(|k| (k.tags.join("|"), k.keyword.clone())), Some(("reading|Work|caf\u{e9} tables".to_string(), "w".to_string())));
+        // What follows the keyword is filled in, and means nothing but itself there.
+        let to = |s: &Store, typed: &str| s.keyed(typed).map(|k| k.1);
+        assert_eq!(to(&s, "w cats").as_deref(), Some("https://wiki.test/find?q=cats&go=1"));
+        assert_eq!(to(&s, " W  a&b=c #1 50% caf\u{e9}/../x").as_deref(), Some("https://wiki.test/find?q=a%26b%3Dc%20%231%2050%25%20caf%C3%A9%2F..%2Fx&go=1"));
+        assert_eq!(to(&s, "w").as_deref(), Some("https://wiki.test/find?q=&go=1"));
+        assert_eq!(s.keyed("w x").unwrap().0, "Encyclopedia");
+        // Without a place for words there is nothing to say after it; and a script is never reached by typing.
+        assert_eq!((to(&s, "p").as_deref(), to(&s, "p more"), to(&s, "j x"), to(&s, "nothing"), to(&s, "")), (Some("https://plain.test/"), None, None, None, None));
+        assert_eq!(s.tree.find(js).unwrap().keyword, "");
+        // A keyword belongs to one bookmark; words put in as they are do not lead elsewhere.
+        s.change(|tree, _| tree.set_keyword(other, "w")).unwrap();
+        assert_eq!((to(&s, "w").as_deref(), s.tree.find(wiki).unwrap().keyword.as_str()), (Some("https://plain.test/"), ""));
+        assert_eq!(filled("https://a.test/%S", "x/y?z").as_deref(), Some("https://a.test/x/y?z"));
+        assert_eq!((filled("mine:%S", "//evil.test/"), filled("https://a.test/", "x")), (None, None));
+        // Found by its tags in the address field; the script is not offered by its name or anything else.
+        let urls = |s: &Store, typed: &str| s.offers(typed, 6, n).into_iter().map(|o| o.url).collect::<Vec<_>>();
+        assert_eq!(urls(&s, "tabl"), ["https://wiki.test/find?q=%s&go=1"]);
+        append(&t.0, &format!("V\t{n}\tl\thttps://wiki.test/find?q=%s&go=1\n")).unwrap();
+        s.catch_up();
+        assert_eq!(urls(&s, "read work"), ["https://wiki.test/find?q=%s&go=1"]);
+        assert_eq!((urls(&s, "gadget"), urls(&s, "javascript"), s.complete("javascript", n)), (vec![], vec![], None));
+        // All of it is there when the file is read again; a file from before there were any reads as it did.
+        assert_eq!(t.open().tree, s.tree);
+        let old = r#"{"version":1,"next":9,"bar":{"id":1,"title":"Bookmarks bar","added":0,"children":[{"id":5,"title":"Old","added":7,"url":"https://old.test/"}]},"other":{"id":2,"title":"Other bookmarks","added":0,"children":[]},"hidden":[]}"#;
+        let tree = Tree::from_json(old).unwrap();
+        assert_eq!(tree.find(5).cloned(), Some(Node { id: 5, title: "Old".into(), url: Some("https://old.test/".into()), added: 7, ..Node::default() }));
+        assert_eq!(Tree::from_json(&tree.to_json()), Some(tree));
+    }
+
+    #[test]
+    fn bookmarks_are_copied_pasted_and_put_in_order() {
+        let mut s = Store::open(None);
+        let (folder, in_it, loose) = s
+            .change(|tree, _| {
+                let folder = tree.add(BAR, None, "Folder", None, 1).unwrap();
+                let in_it = tree.add(folder, None, "In it", Some("https://b.test/"), 2).unwrap();
+                tree.tag(in_it, "kept");
+                (folder, in_it, tree.add(OTHER, None, "Loose", Some("https://a.test/"), 9).unwrap())
+            })
+            .unwrap();
+        // A folder takes what is in it along, once, and the copies have numbers of their own.
+        assert_eq!(s.copy(&[in_it, folder, loose]), "https://b.test/\nhttps://a.test/");
+        assert_eq!(s.paste(OTHER, Some(0)), Ok(2));
+        let names = |s: &Store| s.tree.roots[1].kids.iter().map(|k| k.title.clone()).collect::<Vec<_>>();
+        assert_eq!(names(&s), ["Folder", "Loose", "Loose"]);
+        assert_eq!(s.tree.roots[1].kids[0].kids[0].tags, ["kept"]);
+        assert!(s.tree.roots[1].kids[0].id > loose && Tree::from_json(&s.tree.to_json()).is_some());
+        assert_eq!(s.paste(777, None), Ok(0), "there is no such folder");
+        // By date the latest is first, by address the site's name counts; folders stay first.
+        s.change(|tree, _| {
+            tree.add(OTHER, None, "Apple", Some("https://www.z.test/"), 5);
+            tree.sort(OTHER, "date");
+        })
+        .unwrap();
+        assert_eq!(names(&s), ["Folder", "Loose", "Loose", "Apple"]);
+        s.change(|tree, _| tree.sort(OTHER, "name")).unwrap();
+        assert_eq!(names(&s), ["Folder", "Apple", "Loose", "Loose"]);
+        s.change(|tree, _| tree.sort(OTHER, "url")).unwrap();
+        assert_eq!(names(&s), ["Folder", "Loose", "Loose", "Apple"]);
+    }
+
+    #[test]
     fn small_things_of_addresses() {
+        // A script is known for one however it is written, and its code is what the address says.
+        for bad in ["javascript:x()", " JavaScript:x()", "java\nscript:x()", "\u{1}javascript:x()"] {
+            assert!(is_script(bad) && script(bad).as_deref() == Some("x()"), "{bad:?}");
+        }
+        assert!(!is_script("https://a.test/javascript:x()") && !is_script("x()") && script("https://a.test/").is_none());
+        assert_eq!(script("javascript:a(%22%C3%A9 %25%22)?b:c#d").as_deref(), Some("a(\"\u{e9} %\")?b:c#d"));
+        assert!(may_mark("javascript:x()") && !may_mark("x y") && !may_mark("https://%s.test/"));
         assert_eq!((bare("https://www.a.test/x"), bare("http://a.test"), bare("file:///C:/x")), ("a.test/x", "a.test", "file:///C:/x"));
         assert_eq!((host_of("https://www.a.test/x?y"), host_of("https://user:pw@a.test:8080/x"), host_of("a.test#f")), ("a.test", "a.test", "a.test"));
         assert!(begins_word("the quick-brown fox", "bro") && begins_word("the quick", "the") && !begins_word("the quick", "uick"));

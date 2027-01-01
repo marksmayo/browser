@@ -24,6 +24,7 @@ protos! {
     ArrayBuffer, SharedArrayBuffer, DataView, TypedArray,
     Int8Array, Uint8Array, Uint8ClampedArray, Int16Array, Uint16Array, Int32Array, Uint32Array, BigInt64Array, BigUint64Array,
     Float16Array, Float32Array, Float64Array,
+    Instant, ZonedDateTime, PlainDateTime, PlainDate, PlainTime, PlainYearMonth, PlainMonthDay, Duration,
 }
 
 #[repr(C)]
@@ -56,6 +57,8 @@ pub struct Realm {
     pub eval: Value,
     pub promise_then: Value,
     pub regexp_exec: Value,
+    /// `Temporal`, once there is one.
+    pub temporal: Value,
     /// Of regular expressions, and of their prototype, as they are made.
     pub regexp_shape: Gc<Shape>,
     pub regexp_proto_shape: Gc<Shape>,
@@ -85,7 +88,7 @@ impl Realm {
         for l in [&self.protos[..], &self.ctors, &self.lex, &self.host] {
             l.iter().for_each(|&v| h.mark(v));
         }
-        for v in [self.this, self.has_instance, self.fn_apply, self.fn_call, self.array_values, self.array_next, self.thrower, self.eval, self.promise_then, self.regexp_exec] {
+        for v in [self.this, self.has_instance, self.fn_apply, self.fn_call, self.array_values, self.array_next, self.thrower, self.eval, self.promise_then, self.regexp_exec, self.temporal] {
             h.mark(v);
         }
         for s in [self.object_shape, self.array_shape, self.iter_shape, self.args_shape, self.args_callee_shape, self.match_shape, self.regexp_shape, self.regexp_proto_shape].iter().chain(&self.fn_shapes) {
@@ -123,6 +126,7 @@ impl Vm {
             eval: UNDEFINED,
             promise_then: UNDEFINED,
             regexp_exec: UNDEFINED,
+            temporal: UNDEFINED,
             regexp_shape: root,
             regexp_proto_shape: root,
             match_shape: root,

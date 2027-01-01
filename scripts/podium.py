@@ -162,6 +162,10 @@ def measured_events():
         e["unmeasured"] = ("safari",) if e["event"] == "Install size" else ("safari", "opera")
         if e["event"] != "Install size" and not e.get("startup"):
             e["apart"] = driven(benches)
+            # The driver is not counted in Opera's memory or processes: those are held against the rest's.
+            if e["group"] == "Memory" or e.get("column") == "Processes":
+                e["apart"] -= {"opera"}
+                e["unmeasured"] = ("safari",)
 
     sites, apart = load_sites()
     if sites:
@@ -355,8 +359,8 @@ def where_it_stands(events, visual):
     def ends(v, fmt):
         return lambda b: [fmt.format(min(v[b])), fmt.format(max(v[b]))] if v[b] else ["", ""]
 
-    def middle(v, fmt):
-        return {"values": {b: statistics.median(x) if x else None for b, x in v.items()}, "fmt": fmt, "higher": False, "unmeasured": ("safari", "opera"), "apart": driven(benches)}
+    def middle(v, fmt, fair=()):
+        return {"values": {b: statistics.median(x) if x else None for b, x in v.items()}, "fmt": fmt, "higher": False, "unmeasured": ("safari", "opera"), "apart": driven(benches) - set(fair)}
     pages = len({p for bench in benches for p in bench["pages"]})
     speed, memory = spread("median_ms", 1), spread("uss", 1048576)
     if speed["ours"] or memory["ours"]:
@@ -372,7 +376,7 @@ def where_it_stands(events, visual):
         out += [f"The time from launching the browser as its user does, with a new profile, to its window being on the screen, over the systems ({systems}). "
                 "No page is asked for and no picture is taken, so every browser is measured the same way.", ""]
     if memory["ours"]:
-        out += ranking("Memory", ["Median", "Least", "Most"], middle(memory, "{:.0f} MB"), ends(memory, "{:.0f} MB"))
+        out += ranking("Memory", ["Median", "Least", "Most"], middle(memory, "{:.0f} MB", ("opera",)), ends(memory, "{:.0f} MB"))
         out += ["The most memory unique to the process tree while showing each of the same pages.", ""]
     size = next((e for e in events if e["event"] == "Install size"), None)
     if size:
@@ -532,8 +536,8 @@ def main():
     out += [
         "",
         "The score is the share of golds in the events a browser could win, and places them; then silvers count, then bronzes. An event is open to a browser "
-        "if it was ranked there, or was run and came to nothing. It is not if the browser could not be run or measured for it: Safari only exists on a Mac, and it and "
-        "Opera are not measured for speed and memory beside the rest. Where the medals come from "
+        "if it was ranked there, or was run and came to nothing. It is not if the browser could not be run or measured for it: Safari only exists on a Mac, and is not "
+        "measured for speed and memory beside the rest, nor is Opera for speed. Where the medals come from "
         f"({GOLD} / {SILVER} / {BRONZE}):",
         "",
         "| Events | " + " | ".join(LOGO[b] for b in standing) + " |",
@@ -549,9 +553,9 @@ def main():
             f"Ranked on results from the CI run ({systems}; averaged where an event ran on more than one system). "
             "Lower is better for time, memory and size; higher is better for scores. In the conformance tests every browser with a score "
             "is ranked: a medal for the first three places, the place itself after that, and browsers with the same score share one. Popular sites and conformance run on Linux, "
-            "but Safari only exists on a Mac, and it and Opera are run there: \u2020 marks a result that depends on the speed of that other machine, "
+            "but Safari only exists on a Mac, and is run there, as Opera is where it cannot be had on Linux: \u2020 marks a result that depends on the speed of that other machine, "
             "which is shown but earns no medal. Safari and Opera cannot be told to load a page and write a picture of it from the command line, "
-            "which is how speed and memory are measured; Safari's engine is part of macOS, so its size cannot be told apart.",
+            "which is how speed and memory are measured: they are steered, and the time that takes keeps their speed out of the ranking, though not Opera's memory; Safari's engine is part of macOS, so its size cannot be told apart.",
             "",
             "| Event | " + " | ".join(LOGO[b] for b in BROWSERS) + " |",
             "|---|" + "---:|" * len(BROWSERS),

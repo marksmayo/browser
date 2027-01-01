@@ -11,6 +11,7 @@ pub mod promise;
 pub mod proxy;
 pub mod regexp;
 pub mod string;
+pub mod temporal;
 pub mod typed;
 
 use crate::atoms::*;
@@ -96,6 +97,10 @@ impl Vm {
     }
     /// Make the constructor for a prototype, and a global variable for it.
     pub fn constructor(&mut self, p: P, name: &str, len: u32, f: NativeFn) -> Gc<Obj> {
+        self.constructor_on(self.realm.global, p, name, len, f)
+    }
+    /// The same as a property of some object.
+    pub fn constructor_on(&mut self, holder: Gc<Obj>, p: P, name: &str, len: u32, f: NativeFn) -> Gc<Obj> {
         let n = self.str(name);
         let c = self.native_with(n, len, f, None, true);
         let mut r = self.realm;
@@ -103,7 +108,7 @@ impl Vm {
         self.put(c, a::PROTOTYPE, Value::obj(proto), 0);
         self.put(proto, a::CONSTRUCTOR, Value::obj(c), HIDDEN);
         r.ctors[p as usize] = Value::obj(c);
-        self.put_name(r.global, name, Value::obj(c), HIDDEN);
+        self.put_name(holder, name, Value::obj(c), HIDDEN);
         c
     }
     pub fn species_on(&mut self, c: Gc<Obj>) {
@@ -172,5 +177,7 @@ pub fn setup(vm: &mut Vm) {
     proxy::setup(vm);
     typed::setup(vm);
     json::setup(vm);
+    // Large and seldom used: see `Vm::lazy_proto`.
+    vm.put_name(r.global, "Temporal", EMPTY, HIDDEN);
     iterator::setup_generators(vm);
 }

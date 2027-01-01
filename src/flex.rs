@@ -12,12 +12,12 @@ use super::*;
 pub(super) struct Measured {
     pub(super) h: f32,
     pub(super) first: Option<f32>,
-    last: Option<f32>,
+    pub(super) last: Option<f32>,
 }
 
 /// What a measurement depends on: the box, its width, that of its container, the height that
-/// shares are taken of, and whether the box's own height counts.
-pub(super) type MeasureKey = (u32, u32, u32, u32, bool);
+/// shares are taken of, whether the box's own height counts, and the tracks a subgrid has.
+pub(super) type MeasureKey = (u32, u32, u32, u32, bool, u64);
 
 /// Where an absolutely positioned box stands if it does not say: as if it were the only item of
 /// its container. The point it is held to is its static position.
@@ -75,7 +75,7 @@ impl It {
 
 /// Room before the first of some things and between two of them, as an alignment shares out what
 /// is `free`. `turned`: they run against the direction of writing.
-fn distribute(how: Justify, safe: bool, free: f32, n: usize, turned: bool, left: f32) -> (f32, f32) {
+pub(super) fn distribute(how: Justify, safe: bool, free: f32, n: usize, turned: bool, left: f32) -> (f32, f32) {
     let start = if turned { free } else { 0.0 };
     let many = n as f32;
     if free < 0.0 && (safe || matches!(how, Justify::Around | Justify::Evenly)) {
@@ -185,7 +185,12 @@ impl Lay<'_> {
         if st.aspect_ratio > 0.0 {
             return Some(own);
         }
-        if matches!(b.kind, Kind::Replaced(Replaced::Image(Some(_)) | Replaced::Canvas(..))) {
+        let keeps = match &b.kind {
+            Kind::Replaced(Replaced::Image(Some(i))) => !i.shapeless,
+            Kind::Replaced(Replaced::Canvas(..)) => true,
+            _ => false,
+        };
+        if keeps {
             let (w, h) = self.replaced_size(b);
             if w > 0.0 && h > 0.0 {
                 return Some((w / h, false));
@@ -241,7 +246,7 @@ impl Lay<'_> {
         let s = &c.style;
         let shares = [s.height, s.min_height, s.max_height].iter().any(|s| matches!(s, Size::Pct(_) | Size::Calc(..)));
         let of = if shares { cb_h.map_or(u32::MAX, f32::to_bits) } else { u32::MAX };
-        let key = (c.id, w.to_bits(), cw.to_bits(), of, natural);
+        let key = (c.id, w.to_bits(), cw.to_bits(), of, natural, self.lease_mark(c, true));
         if let Some(m) = self.measured.get(&key) {
             return *m;
         }
@@ -305,6 +310,7 @@ impl Lay<'_> {
         let (w0, h0) = self.replaced_size(b);
         match self.ratio(b) {
             Some(r) => self.down(b, r, w, cw),
+            None if matches!(&b.kind, Kind::Replaced(Replaced::Image(Some(i))) if i.shapeless) => h0,
             None if w0 > 0.0 && matches!(b.kind, Kind::Replaced(Replaced::Image(_) | Replaced::Empty)) => w * h0 / w0,
             None => h0,
         }

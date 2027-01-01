@@ -7,6 +7,7 @@
 use url::Url;
 
 pub mod pages;
+pub mod plist;
 pub mod port;
 pub mod session;
 pub mod store;
@@ -337,11 +338,86 @@ pub fn forget_place(url: &str) {
     touch();
 }
 
+/// Copy bookmarks and folders, or cut them, to be pasted. Answers the text that stands for them.
+pub fn copy(ids: &[u64], cut: bool) -> String {
+    let text = with(|s| s.copy(ids));
+    if cut {
+        remove(ids);
+    }
+    text
+}
+
+/// Said when a bookmark that is a script was chosen with no page for it on show.
+pub const NO_PAGE: &str = "This bookmark is a script: it runs only in a web page, and there is none in this tab";
+
+/// May a bookmark that is a script run in the page at an address? Only in a page of the web (or a
+/// file of the user's): never in one of the browser's own, nor in an extension's.
+pub fn runs_in(url: &Url) -> bool {
+    matches!(url.scheme(), "http" | "https" | "file")
+}
+
+/// Put the bookmarks copied or cut in a folder, at a place in it or at its end. Answers how many came.
+pub fn paste(parent: u64, at: Option<usize>) -> usize {
+    let n = with(|s| {
+        s.paste(parent, at).unwrap_or_else(|e| {
+            s.said.push(e);
+            0
+        })
+    });
+    touch();
+    n
+}
+
 /// Take bookmarks or folders out (they can be put back from the bookmarks page). Answers how many went.
 pub fn remove(ids: &[u64]) -> usize {
     let n = with(|s| s.remove(ids));
     touch();
     n
+}
+
+/// What came of asking the user which file to bring bookmarks in from.
+enum Asked {
+    Nobody,
+    Waiting,
+    Chose(crate::shell::Chosen),
+}
+
+static ASKED: std::sync::Mutex<Asked> = std::sync::Mutex::new(Asked::Nobody);
+
+/// Ask the user for a file of bookmarks with the system's chooser, off this thread. `chosen` has the answer.
+pub fn choose() {
+    let mut asked = ASKED.lock().unwrap_or_else(|e| e.into_inner());
+    // (A test says beforehand what was chosen.)
+    if matches!(*asked, Asked::Waiting) || cfg!(test) && matches!(*asked, Asked::Chose(_)) {
+        return;
+    }
+    *asked = Asked::Waiting;
+    drop(asked);
+    let spawned = std::thread::Builder::new().name("file chooser".into()).spawn(|| {
+        let chose = crate::shell::choose_file("Import bookmarks", "Bookmarks|*.html;*.htm;*.json;*.jsonlz4;*.plist;Bookmarks;*.bak");
+        answer(chose);
+    });
+    if spawned.is_err() {
+        answer(None);
+    }
+}
+
+pub(crate) fn answer(chose: crate::shell::Chosen) {
+    *ASKED.lock().unwrap_or_else(|e| e.into_inner()) = Asked::Chose(chose);
+}
+
+/// What the user chose: `None` while they have yet to. (Inside: see `shell::Chosen`.)
+pub fn chosen() -> Option<crate::shell::Chosen> {
+    let mut asked = ASKED.lock().unwrap_or_else(|e| e.into_inner());
+    match std::mem::replace(&mut *asked, Asked::Nobody) {
+        Asked::Chose(c) => Some(c),
+        // Nobody was asked: nothing was chosen.
+        Asked::Nobody => Some(Some(None)),
+        Asked::Waiting => {
+            *asked = Asked::Waiting;
+            None
+        }
+    }
 }
 
 /// Read or change a small file kept beside the places (see `store::keep`). Nothing is kept for a private window.
@@ -394,6 +470,11 @@ pub fn complete(typed: &str) -> Option<String> {
         return None;
     }
     with(|s| s.complete(typed, crate::cookies::now()))
+}
+
+/// Where typed text goes if it begins with the keyword of a bookmark (see `store::Store::keyed`).
+pub fn keyed(typed: &str) -> Option<(String, String)> {
+    with(|s| s.keyed(typed))
 }
 
 /// What to offer for what is typed in the address field.
