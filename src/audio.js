@@ -139,7 +139,8 @@
     for (const e of p.events) if (e.d > 0 && now >= e.t && now < e.t + e.d) clash();
     p.v = Math.fround(Math.min(Math.max(v, p.min), p.max));
     p.sets++;
-    A('set', p.ctx._.id, p.node, p.i, p.v, now, p.sets);
+    // (What is added to it may bring it back into its range.)
+    A('set', p.ctx._.id, p.node, p.i, Math.fround(v), now, p.sets);
   }
   attr(AudioParam, {
     // What was set last counts until the other side has taken notice of it.
@@ -393,7 +394,7 @@
   }
   params(DelayNode, ['delayTime']);
   const FILTERS = ['lowpass', 'highpass', 'bandpass', 'lowshelf', 'highshelf', 'peaking', 'notch', 'allpass'];
-  const filter = (rate) => ({ frequency: [350, 0, rate / 2], Q: [1], gain: [0, -MOST, 1541.273681640625], detune: [0, -153600, 153600] });
+  const filter = (rate) => ({ frequency: [350, 0, rate / 2], detune: [0, -153600, 153600], Q: [1], gain: [0, -MOST, 1541.273681640625] });
   class BiquadFilterNode extends AudioNode {
     constructor(ctx, options) {
       const [o, ch] = begin(arguments, ctx, options, 'BiquadFilterNode');
@@ -552,7 +553,7 @@
       fits(size); smooths(smooth);
       if (low >= high) fail('IndexSizeError', 'minDecibels must be less than maxDecibels');
       super(...ready(ctx, 'analyser', {})); making = false;
-      Object.assign(this._, { size, low, high, smooth });
+      Object.assign(this._, { size, low, high, smooth }); keeps(this);
       channels(this, ch);
     }
     getFloatFrequencyData(to) { need(arguments, 1, 'getFloatFrequencyData'); isFloats(to); const d = spectrum(this); to.set(d.subarray(0, to.length)); }
@@ -573,9 +574,11 @@
   const fits = (n) => { if (n < 32 || n > 32768 || n & (n - 1)) fail('IndexSizeError', `fftSize (${n}) must be a power of two from 32 to 32768`); };
   const smooths = (v) => { if (!(v >= 0 && v <= 1)) fail('IndexSizeError', 'smoothingTimeConstant must be from 0 to 1'); };
   const spectrum = (n) => new Float32Array(A('spectrum', n._.ctx._.id, n._.id, n._.size, n._.smooth));
+  // More is kept than usual only for those who ask.
+  const keeps = (n) => { if (n._.size > 2048) lately(n); };
   const lately = (n) => new Float32Array(A('heard', n._.ctx._.id, n._.id, n._.size));
   attr(AnalyserNode, {
-    fftSize: [function () { return this._.size; }, function (v) { v = ulong(v); fits(v); this._.size = v; }],
+    fftSize: [function () { return this._.size; }, function (v) { v = ulong(v); fits(v); this._.size = v; keeps(this); }],
     frequencyBinCount() { return this._.size / 2; },
     minDecibels: [function () { return this._.low; }, function (v) { v = double(v); if (v >= this._.high) fail('IndexSizeError', 'minDecibels must be less than maxDecibels'); this._.low = v; }],
     maxDecibels: [function () { return this._.high; }, function (v) { v = double(v); if (v <= this._.low) fail('IndexSizeError', 'maxDecibels must be more than minDecibels'); this._.high = v; }],
@@ -584,7 +587,7 @@
   class AudioDestinationNode extends AudioNode {
     constructor(ctx, n) {
       const offline = ctx._.offline;
-      const rules = function (what, v) { if (offline) fail('InvalidStateError', 'the destination of an offline context stays as it is'); if (what === 'count' && v > n) fail('IndexSizeError', `there are only ${n} channels`); };
+      const rules = function (what, v) { if (offline && what !== 'means') fail('InvalidStateError', 'the destination of an offline context stays as it is'); if (what === 'count' && v > n) fail('IndexSizeError', `there are only ${n} channels`); };
       super(ctx, 'destination', { id: 1, count: n, mode: 2, outputs: 0, rules });
       this._.most = n;
     }
@@ -661,18 +664,23 @@
       if (size < 256 || size > 16384 || size & (size - 1)) fail('IndexSizeError', `the size of the buffer (${size}) must be 0 or a power of two from 256 to 16384`);
       if (ins === 0 && outs === 0) fail('IndexSizeError', 'there must be channels to come in or to go out');
       for (const n of [ins, outs]) inRange(n, 0, CHANNELS, 'the number of channels', 'IndexSizeError');
+      if (size % this._.q) fail('NotSupportedError', `the size of the buffer (${size}) is no multiple of that of a block (${this._.q})`);
       return make(ScriptProcessorNode, this, size, ins, outs);
     }
     createStereoPanner() { return new StereoPannerNode(this); }
     createWaveShaper() { return new WaveShaperNode(this); }
     decodeAudioData(bytes, ok, bad) {
       try {
+        if (this._.gone) fail('InvalidStateError', 'the document of the context is not shown');
         need(arguments, 1, 'decodeAudioData');
         if (!(bytes instanceof ArrayBuffer)) throw new TypeError('an ArrayBuffer is needed');
         for (const f of [ok, bad]) if (f !== undefined && f !== null && typeof f !== 'function') throw new TypeError('the callbacks must be functions');
         if (bytes.detached) fail('DataCloneError', 'the buffer is detached');
-      } catch (e) { return Promise.reject(e); }
-      return ask(this, (n) => A('decode', this._.id, n, this._.rate, bytes.transfer())).then((list) => {
+      } catch (e) {
+        if (e.name === 'DataCloneError' && bad) inner.addTimer(() => bad(e), 0, [], false);
+        return Promise.reject(e);
+      }
+      return ask(this, (n) => A('decode', this._.id, n, this._.rate, bytes.transfer()), true).then((list) => {
         const b = bufferOf(list, this._.rate);
         if (ok) inner.addTimer(() => ok(b), 0, [], false);
         return b;
@@ -689,7 +697,8 @@
   });
   handlerProp(BaseAudioContext, ['statechange']);
   // Ask for something that is answered later, under a number.
-  const ask = (ctx, f) => new Promise((yes, no) => { const n = ctx._.count++; contexts.set(ctx._.id, ctx); ctx._.asked.set(n, [yes, no]); f(n); });
+  // `stays` if it is answered even once the context is closed.
+  const ask = (ctx, f, stays) => new Promise((yes, no) => { const n = ctx._.count++; contexts.set(ctx._.id, ctx); ctx._.asked.set(n, [yes, no, stays]); f(n); });
   const answer = (ctx, n, ok, v) => { const p = ctx._.asked.get(n); ctx._.asked.delete(n); if (p) p[ok ? 0 : 1](v); };
   const become = (ctx, state) => {
     if (ctx._.state === state || ctx._.state === 'closed') return;
@@ -738,9 +747,11 @@
       return ask(this, (n) => A('close', this._.id, n)).then(() => {
         become(this, 'closed');
         this._.last = A('frame', this._.id);
-        A('end', this._.id); contexts.delete(this._.id);
+        A('end', this._.id);
         this._.playing.clear(); this._.scripts.clear();
         for (const [, no] of (this._.hopes || []).splice(0)) no(new DOMException('the context is closed', 'InvalidStateError'));
+        for (const [n, [, no, stays]] of this._.asked) if (!stays) { this._.asked.delete(n); no(new DOMException('the context is closed', 'InvalidStateError')); }
+        rest(this);
       });
     }
     getOutputTimestamp() {
@@ -779,13 +790,21 @@
   }
   class AudioPlaybackStats {
     constructor(ctx) { if (!making) illegal(); def(this, '_', { ctx, low: Infinity, high: 0, sum: 0, n: 0 }); }
-    resetLatency() { Object.assign(this._, { low: Infinity, high: 0, sum: 0, n: 0 }); }
+    resetLatency() { Object.assign(this._, { low: Infinity, high: 0, sum: 0, n: 0, last: null }); }
     toJSON() { const out = {}; for (const k of ['underrunDuration', 'underrunEvents', 'totalDuration', 'averageLatency', 'minimumLatency', 'maximumLatency']) out[k] = this[k]; return out; }
   }
-  const stats = (s) => { const _ = s._, [behind, gaps, lost] = A('behind', _.ctx._.id), v = behind / _.ctx._.rate; if (_.ctx._.state === 'running') { _.low = Math.min(_.low, v); _.high = Math.max(_.high, v); _.sum += v; _.n++; } return { gaps, lost: lost / _.ctx._.rate, v, ..._ }; };
+  // A script that looks twice without letting go sees the same.
+  const stats = (s) => {
+    const _ = s._, { id, rate, state } = _.ctx._;
+    if (_.last) return _.last;
+    const [behind, gaps, lost] = A('behind', id), v = behind / rate, t = _.ctx.currentTime;
+    if (state === 'running' && t > 0) { _.low = Math.min(_.low, v); _.high = Math.max(_.high, v); _.sum += v; _.n++; }
+    Promise.resolve().then(() => { _.last = null; });
+    return _.last = { gaps, lost: lost / rate, t: t + lost / rate, low: _.n ? _.low : 0, high: _.high, mean: _.n ? Math.min(Math.max(_.sum / _.n, _.low), _.high) : 0 };
+  };
   attr(AudioPlaybackStats, {
-    underrunDuration() { return stats(this).lost; }, underrunEvents() { return stats(this).gaps; }, totalDuration() { return this._.ctx.currentTime + stats(this).lost; },
-    averageLatency() { const s = stats(this); return s.n ? s.sum / s.n : 0; }, minimumLatency() { const s = stats(this); return s.n ? s.low : 0; }, maximumLatency() { return stats(this).high; },
+    underrunDuration() { return stats(this).lost; }, underrunEvents() { return stats(this).gaps; }, totalDuration() { return stats(this).t; },
+    averageLatency() { return stats(this).mean; }, minimumLatency() { return stats(this).low; }, maximumLatency() { return stats(this).high; },
   });
 
   class OfflineAudioCompletionEvent extends Event {
@@ -805,8 +824,8 @@
         need(arguments, 1, 'OfflineAudioContext');
         if (typeof options !== 'object' && options !== undefined) throw new TypeError('the options must be an object');
         const o = dict(options);
-        if (o.length === undefined || o.sampleRate === undefined) throw new TypeError('length and sampleRate are required');
-        n = o.numberOfChannels === undefined ? 1 : ulong(o.numberOfChannels); length = ulong(o.length); rate = float(o.sampleRate); hint = o.renderSizeHint;
+        if (o.sampleRate === undefined) throw new TypeError('sampleRate is required');
+        n = o.numberOfChannels === undefined ? 1 : ulong(o.numberOfChannels); length = o.length === undefined || o.length === null ? null : ulong(o.length); rate = float(o.sampleRate); hint = o.renderSizeHint;
       } else {
         need(arguments, 3, 'OfflineAudioContext');
         n = ulong(options); length = ulong(length); rate = float(rate);
@@ -816,13 +835,33 @@
       inRange(rate, ...RATES, 'the sample rate');
       const q = quantum(hint, rate);
       super(...ready(true, n, length, rate, q, [])); making = false;
-      Object.assign(this._, { length, started: false, stops: new Map() });
+      // `due` is what was asked for and is not there yet, `until` how far that goes in all.
+      Object.assign(this._, { length, channels: n, due: [], until: 0, going: false, stops: new Map() });
       gone.register(this, ['end', this._.id]);
     }
-    startRendering() {
-      if (this._.started) return Promise.reject(new DOMException('it was started before', 'InvalidStateError'));
-      this._.started = true;
-      return ask(this, (n) => { this._.end = n; become(this, 'running'); A('render', this._.id, this._.length); });
+    startRendering(size) {
+      const _ = this._, left = (_.length === null ? Infinity : _.length) - _.until;
+      try {
+        if (size !== undefined) size = Math.ceil(inRange(ulong(size), 1, 2 ** 32 - 1, 'the number of frames') / _.q) * _.q;
+        if (_.state === 'closed' || left <= 0) fail('InvalidStateError', 'there is nothing left to render');
+        size = Math.min(left, size || (_.length === null ? _.q : left));
+        if (size * _.channels > 1 << 28) fail('NotSupportedError', 'this is too long to be kept');
+      } catch (e) { return Promise.reject(e); }
+      _.until += size;
+      contexts.set(_.id, this);
+      return new Promise((yes, no) => { _.due.push({ until: _.until, yes, no }); render(this); });
+    }
+    close() {
+      const _ = this._, over = (what, kind) => new DOMException(what, kind);
+      if (_.state === 'closed') return Promise.reject(over('the context is closed', 'InvalidStateError'));
+      _.last = A('frame', _.id);
+      A('end', _.id);
+      become(this, 'closed');
+      for (const d of _.due.splice(0)) d.no(over('the context was closed', 'AbortError'));
+      for (const [, f] of _.stops) f.no(over('the context was closed', 'InvalidStateError'));
+      _.stops.clear(); _.playing.clear(); _.scripts.clear();
+      rest(this);
+      return Promise.resolve();
     }
     suspend(t) {
       const _ = this._;
@@ -832,20 +871,21 @@
         if (t < 0) fail('InvalidStateError', 'a time cannot be negative');
         const frame = Math.ceil(t * _.rate / _.q - 1e-9) * _.q;
         if (_.state === 'closed') fail('InvalidStateError', 'it is done');
-        if (frame >= _.length) fail('InvalidStateError', 'this is after the end');
-        if (frame < A('frame', _.id) || _.started && _.state === 'running' && frame === A('frame', _.id)) fail('InvalidStateError', 'this is over already');
+        if (_.length !== null && frame >= _.length) fail('InvalidStateError', 'this is after the end');
+        if (frame < A('frame', _.id) || _.going && _.state === 'running' && frame === A('frame', _.id)) fail('InvalidStateError', 'this is over already');
         if (_.stops.has(frame)) fail('InvalidStateError', 'it stops there already');
-        return new Promise((yes) => { _.stops.set(frame, yes); A('stopAt', _.id, frame); });
+        return new Promise((yes, no) => { _.stops.set(frame, { yes, no }); A('stopAt', _.id, frame); });
       } catch (e) { return Promise.reject(e); }
     }
     resume() {
       const _ = this._;
-      if (!_.started || _.state !== 'suspended') return Promise.reject(new DOMException(_.state === 'closed' ? 'it is done' : 'it is not stopped', 'InvalidStateError'));
+      if (!_.going || _.state !== 'suspended') return Promise.reject(new DOMException(_.state === 'closed' ? 'it is done' : 'it is not stopped', 'InvalidStateError'));
       become(this, 'running');
-      A('render', _.id, _.length);
+      A('render', _.id, _.due[0].until);
       return Promise.resolve();
     }
   }
+  const render = (ctx) => { const _ = ctx._; if (!_.going && _.due.length) { _.going = true; become(ctx, 'running'); A('render', _.id, _.due[0].until); } };
   own(OfflineAudioContext, ['length']);
   handlerProp(OfflineAudioContext, ['complete']);
 
@@ -855,19 +895,33 @@
     script(ctx, [id, when], list) { const n = ctx._.scripts.get(id); if (n) scripted(n, when, list); },
     done(ctx, n) { answer(ctx, n, true); },
     decoded(ctx, [n, ok], list) { answer(ctx, n, ok, list); rest(ctx); },
-    paused(ctx, frame) { const f = ctx._.stops.get(frame); ctx._.stops.delete(frame); become(ctx, 'suspended'); if (f) f(); },
-    rendered(ctx, _, list) {
-      const renderedBuffer = bufferOf(list, ctx._.rate);
+    paused(ctx, frame) { const f = ctx._.stops.get(frame); ctx._.stops.delete(frame); become(ctx, 'suspended'); if (f) f.yes(); },
+    rendered(ctx, n, list) {
+      const renderedBuffer = bufferOf(list, ctx._.rate), _ = ctx._;
+      _.going = false;
+      // (Which may ask for more.)
+      _.due.shift().yes(renderedBuffer);
+      render(ctx);
+      if (_.state === 'closed') return;
+      if (_.until !== _.length || _.due.length) return rest(ctx);
       become(ctx, 'closed');
-      answer(ctx, ctx._.end, true, renderedBuffer);
       inner.addTimer(() => { dispatch(ctx, new OfflineAudioCompletionEvent('complete', { renderedBuffer })); rest(ctx); }, 0, [], false);
     },
     failed(ctx, why) { console.warn('The sound device could not be used: ' + why); dispatch(ctx, new Event('error')); },
     broke(ctx, [id, text]) { const n = ctx._.worklets.get(id); if (n) n(text); },
     world(ctx, text, list) { if (made.worldSays) made.worldSays(ctx, text, list); },
   };
-  // An offline context that is done, or one that only decoded, needs nobody to hold on to it.
-  const rest = (ctx) => { if (ctx._.offline && !ctx._.asked.size) contexts.delete(ctx._.id); };
+  // An offline context that is done, a closed one, or one that only decoded, needs nobody to hold on to it.
+  const rest = (ctx) => { if ((ctx._.offline || ctx._.state === 'closed') && !ctx._.asked.size && !(ctx._.due || []).length) contexts.delete(ctx._.id); };
+  // The document it was made in is gone.
+  inner.endSound = (ctx) => {
+    const _ = ctx._;
+    _.gone = true;
+    if (_.state === 'closed') return;
+    _.last = A('frame', _.id); _.state = 'closed';
+    A('end', _.id); contexts.delete(_.id);
+    _.playing.clear(); _.scripts.clear();
+  };
   inner.audioSays = (id, text, list) => {
     const ctx = contexts.get(id), [kind, what] = JSON.parse(text);
     if (ctx) HEARD[kind](ctx, what, list);

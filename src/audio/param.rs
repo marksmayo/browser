@@ -104,6 +104,8 @@ pub struct Param {
     max: f32,
     default: f32,
     now: Now,
+    /// `now` is something that was scheduled, and not just what the value was set to.
+    planned: bool,
     next: VecDeque<Event>,
     vals: Vec<f32>,
     flat: bool,
@@ -112,7 +114,7 @@ pub struct Param {
 
 impl Param {
     pub fn new(value: f32, default: f32, min: f32, max: f32, slow: bool, told: Arc<Told>) -> Param {
-        Param { wires: Vec::new(), slow, min, max, default, now: Now { event: Event::Set { v: value as f64, t: 0.0 }, before: value as f64 }, next: VecDeque::new(), vals: vec![value.clamp(min, max); 1], flat: true, told }
+        Param { wires: Vec::new(), slow, min, max, default, now: Now { event: Event::Set { v: value as f64, t: 0.0 }, before: value as f64 }, planned: false, next: VecDeque::new(), vals: vec![value.clamp(min, max); 1], flat: true, told }
     }
 
     /// Its value in the block at hand.
@@ -143,10 +145,11 @@ impl Param {
     /// `assigned` counts the times scripts set something; `t` is when they did.
     pub fn assign(&mut self, v: f64, t: f64, assigned: u32) {
         if self.next.is_empty() && self.now.steady(t) {
-            self.now = Now { event: Event::Set { v, t: self.now.event.time().min(t) }, before: v };
+            self.now = Now { event: Event::Set { v, t: if self.planned { t } else { self.now.event.time().min(t) } }, before: v };
         } else {
             self.add(Event::Set { v, t }, t);
         }
+        self.told.value.store((v as f32).clamp(self.min, self.max).to_bits(), Ordering::Relaxed);
         self.told.seen.store(assigned, Ordering::Release);
     }
 
@@ -174,7 +177,7 @@ impl Param {
 
     /// The first ramp with nothing scheduled before it starts from here.
     pub fn begin(&mut self, now: f64) {
-        if self.next.is_empty() && self.now.steady(now) && self.now.done() < now {
+        if !self.planned && self.next.is_empty() && self.now.steady(now) && self.now.done() < now {
             let v = self.now.at(now);
             self.now = Now { event: Event::Set { v, t: now }, before: v };
         }
@@ -194,7 +197,13 @@ impl Param {
     }
 
     pub fn hold(&mut self, t: f64) {
-        let v = self.peek(t);
+        // A curve that would only start here does not.
+        let after = |e: &Event| e.time() > t || matches!(e, Event::Curve { .. }) && e.time() >= t;
+        if let Some(k) = self.next.iter().position(after).filter(|k| !self.next[*k].ramp()) {
+            self.next.truncate(k);
+        }
+        // (As scripts would give it back.)
+        let v = self.peek(t) as f32 as f64;
         let at = self.next.iter().position(|e| e.time() > t).unwrap_or(self.next.len());
         let ramp = self.next.get(at).cloned().filter(Event::ramp);
         self.next.truncate(at);
@@ -212,10 +221,20 @@ impl Param {
         }
     }
 
+    /// What is due by now is in force.
+    fn pass(&mut self, t: f64) {
+        while let Some(e) = self.next.pop_front_if(|e| e.time() <= t) {
+            let before = self.now.value(Some(&e), e.time());
+            self.now = Now { event: e, before };
+            self.planned = true;
+        }
+    }
+
     /// Work out the values of the block that starts at `frame`. `mixed` is what other nodes add.
     pub fn compute(&mut self, frame: u64, rate: f64, q: usize, mixed: Option<&[f32]>) {
         let start = frame as f64 / rate;
         let end = (frame + q as u64) as f64 / rate;
+        self.pass(start);
         let quiet = self.now.steady(start) && self.next.front().is_none_or(|e| !e.ramp() && e.time() >= end);
         let n = if self.slow { 1 } else { q };
         let last;
@@ -232,11 +251,7 @@ impl Param {
             let mut v = 0.0;
             while i < n {
                 let t = (frame + i as u64) as f64 / rate;
-                while self.next.front().is_some_and(|e| e.time() <= t) {
-                    let e = self.next.pop_front().unwrap();
-                    let before = self.now.value(Some(&e), e.time());
-                    self.now = Now { event: e, before };
-                }
+                self.pass(t);
                 let next = self.next.front();
                 v = self.now.value(next, t);
                 self.vals[i] = v as f32;
@@ -255,7 +270,7 @@ impl Param {
                 self.vals.truncate(1);
             }
         }
-        self.told.value.store((last as f32).to_bits(), Ordering::Release);
+        self.told.value.store((last as f32).clamp(self.min, self.max).to_bits(), Ordering::Release);
         if let Some(m) = mixed {
             if self.slow {
                 self.vals[0] += m[0];
@@ -328,6 +343,36 @@ mod tests {
         p.hold(0.25);
         let v = run(&mut p, 8);
         assert!((v[2] - (-0.5f32).exp()).abs() < 1e-6 && v[2..].iter().all(|x| *x == v[2]));
+    }
+
+    #[test]
+    fn a_ramp_asked_for_late_starts_where_the_event_before_it_was() {
+        let mut p = param(1.0);
+        p.add(Event::Set { v: 1.0, t: 0.25 }, 0.0);
+        assert_eq!(run(&mut p, 4), [1.0; 4]);
+        p.begin(0.5);
+        p.add(Event::Line { v: 3.0, t: 1.25 }, 0.5);
+        p.compute(4, 8.0, 4, None);
+        assert_eq!(p.vals(), [1.5, 1.75, 2.0, 2.25]);
+        // With nothing before it, from when it was asked for; and what is due as a block starts leaves that steady.
+        let mut p = param(1.0);
+        p.begin(0.5);
+        p.add(Event::Set { v: 1.0, t: 0.5 }, 0.5);
+        p.add(Event::Line { v: 3.0, t: 1.5 }, 0.5);
+        p.compute(4, 8.0, 4, None);
+        assert_eq!(p.vals(), [1.0, 1.25, 1.5, 1.75]);
+        let mut p = param(1.0);
+        p.add(Event::Set { v: 2.0, t: 0.5 }, 0.0);
+        p.compute(4, 8.0, 4, None);
+        assert_eq!(p.vals(), [2.0]);
+    }
+
+    #[test]
+    fn a_curve_held_where_it_starts_never_does() {
+        let mut p = param(0.5);
+        p.add(Event::Curve { of: [-1.0, 1.0].into(), t: 0.5, d: 1.0, cut: None }, 0.0);
+        p.hold(0.5);
+        assert_eq!(run(&mut p, 8), [0.5; 8]);
     }
 
     #[test]

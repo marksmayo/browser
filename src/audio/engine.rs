@@ -61,6 +61,8 @@ pub struct Engine {
     pub stops: BTreeSet<u64>,
     /// Frames an offline context has to make.
     length: u64,
+    /// Where the piece at hand starts.
+    from: u64,
     made: Vec<Vec<f32>>,
     line: Option<Line>,
     wanted: Option<Wanted>,
@@ -98,7 +100,7 @@ impl Remote {
                 Param::new(v, v, f32::MIN, f32::MAX, false, t)
             }).collect();
             let graph = Graph::new(rate, q, channels, offline, params);
-            let e = Engine { graph, stage: None, running: false, waits: 0, stops: BTreeSet::new(), length: 0, made: Vec::new(), line: None, wanted, answers: Vec::new(), closed: false, clock: inner, tell: Rc::new(tell) };
+            let e = Engine { graph, stage: None, running: false, waits: 0, stops: BTreeSet::new(), length: 0, from: 0, made: Vec::new(), line: None, wanted, answers: Vec::new(), closed: false, clock: inner, tell: Rc::new(tell) };
             // Only a device holds on to a way back in here, to wake it; the page going ends the thread.
             let weak = if offline { drop(own); None } else { Some(own) };
             e.run(rx, weak);
@@ -141,6 +143,10 @@ impl Engine {
     }
     pub fn suspend(&mut self, answer: u32) {
         self.running = false;
+        // Who asked for it to go on before this is answered first.
+        for a in std::mem::take(&mut self.answers) {
+            self.tell(News::Done(a));
+        }
         // Nothing is kept open that plays nothing.
         self.line = None;
         self.tell(News::Done(answer));
@@ -156,7 +162,7 @@ impl Engine {
         self.line = None;
         if self.running { self.answers.push(answer) } else { self.tell(News::Done(answer)) }
     }
-    /// Begin to render so many frames.
+    /// Go on to render until there are so many frames.
     pub fn render(&mut self, length: u64) {
         self.length = length;
         self.running = true;
@@ -235,20 +241,21 @@ impl Engine {
 
     fn offline(&mut self) {
         let frame = self.graph.cx.frame;
+        if frame >= self.length {
+            self.running = false;
+            let mut made = std::mem::take(&mut self.made);
+            made.iter_mut().for_each(|c| c.truncate((self.length - self.from) as usize));
+            self.from = self.length;
+            self.tell(News::Rendered(made));
+            return;
+        }
         if self.stops.remove(&frame) {
             self.running = false;
             self.tell(News::Paused(frame));
             return;
         }
-        if frame >= self.length {
-            self.running = false;
-            let mut made = std::mem::take(&mut self.made);
-            made.iter_mut().for_each(|c| c.truncate(self.length as usize));
-            self.tell(News::Rendered(made));
-            return;
-        }
         self.block();
-        let room = self.length as usize + self.graph.cx.q;
+        let room = (self.length - self.from) as usize + self.graph.cx.q;
         let b = &self.graph.node(super::graph::DESTINATION).unwrap().outs[0];
         if self.made.is_empty() {
             self.made = vec![Vec::with_capacity(room); b.ch.len()];

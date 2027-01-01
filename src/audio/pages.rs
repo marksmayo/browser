@@ -238,3 +238,30 @@ fn the_microphone_is_heard_only_with_leave() {
     assert_eq!(super::mic::turned(), Some(false));
     super::device::PRETEND.set(false);
 }
+
+#[test]
+fn an_offline_context_can_be_rendered_in_pieces_and_closed() {
+    let mut p = page("https://site.example/", "<iframe id=f srcdoc=''></iframe>");
+    assert_eq!(p.wait("const c = new OfflineAudioContext({ length: 300, sampleRate: 8000 }), k = new ConstantSourceNode(c); k.connect(c.destination); k.start(); c.oncomplete = () => log.push('complete');
+        const all = await Promise.all([c.startRendering(100), c.startRendering(128), c.startRendering()]).then((a) => a, (e) => e.name), late = await c.startRendering().catch((e) => e.name);
+        return [all.map((b) => b.length + ':' + b.getChannelData(0).every((v) => v === 1)), late, c.state, c.length]"), r#"[["128:true","128:true","44:true"],"InvalidStateError","closed",300]"#);
+    p.until("log[0] === 'complete'");
+    assert_eq!(p.wait("const c = new OfflineAudioContext({ sampleRate: 8000 }), stop = c.suspend(0), b = c.startRendering(), ahead = c.suspend(1); await stop; const was = c.state, end = [c.close(), b, ahead, c.close()].map((q) => q.then(() => 'done', (e) => e.name)); return [c.length, was, await Promise.all(end), c.state, await c.resume().catch((e) => e.name)]"),
+        r#"[null,"suspended",["done","AbortError","InvalidStateError","InvalidStateError"],"closed","InvalidStateError"]"#);
+    assert!(!crate::audio::owed());
+    assert_eq!(p.wait("const c = new OfflineAudioContext(32, 1e9, 48000); await c.startRendering()"), r#""NotSupportedError""#);
+    // What belongs to a frame ends with it.
+    assert_eq!(p.wait("const w = f.contentWindow, c = new w.OfflineAudioContext(1, 10, 8000), r = new w.AudioContext(); log = [c instanceof w.OfflineAudioContext, c.state, r.state]; f.remove(); log.push(c.state, r.state); for (const go of [() => c.startRendering(), () => r.resume(), () => r.suspend(), () => r.close(), () => r.decodeAudioData(new ArrayBuffer(1)), async () => new w.AudioContext()]) log.push(await go().catch((e) => e.name)); return log"),
+        format!(r#"[true,"suspended","suspended","closed","closed"{}]"#, r#","InvalidStateError""#.repeat(6)));
+}
+
+#[test]
+fn a_context_says_how_well_it_plays_and_worklets_have_a_port_for_all() {
+    let at = serve(&[("/w.js", "text/javascript", "port.onmessage = (e) => port.postMessage([e.data, sampleRate]); port.postMessage('here')")]);
+    let mut p = page(&format!("{at}/"), "");
+    crate::audio::acted();
+    assert_eq!(p.wait("globalThis.c = new AudioContext({ sampleRate: 8000 }); const s = c.playbackStats; return [s.totalDuration, s.minimumLatency, s.averageLatency, s.underrunEvents]"), "[0,0,0,0]");
+    p.until("c.currentTime > 0.05");
+    assert_eq!(p.wait("const s = c.playbackStats, a = s.toJSON(), t = performance.now(); while (performance.now() - t < 20); const same = s.totalDuration === a.totalDuration; s.resetLatency(); return [a.totalDuration > 0.05, same, s.minimumLatency === s.averageLatency && s.maximumLatency === s.averageLatency]"), "[true,true,true]");
+    assert_eq!(p.wait("const w = c.audioWorklet, got = []; const two = new Promise((r) => { w.port.onmessage = (e) => { got.push(e.data); if (got.length === 2) r(); }; }); w.port.postMessage('hi'); await w.addModule('none.js').catch(() => 0); await w.addModule('w.js'); await two; await c.close(); return got.sort()"), r#"["here",["hi",8000]]"#);
+}

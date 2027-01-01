@@ -16,11 +16,17 @@
         const url = inner.resolve(`${address}`);
         if (url === null) fail('SyntaxError', 'not an address: ' + address);
         if (!inner.cspAsk('script-url', url, null, true)) fail('AbortError', 'the policy of the page does not allow this script');
-        return ask(ctx, (n) => { A('world', ctx._.id, n, url, credentials); });
+        // Its end of the port goes along with the first module.
+        const other = this._.other, sent = other ? inner.pack([other], [other]) : [];
+        this._.other = null;
+        return ask(ctx, (n) => { A('world', ctx._.id, n, url, credentials, ...sent); });
       } catch (e) { return Promise.reject(e); }
     }
   }
-  class AudioWorklet extends Worklet {}
+  class AudioWorklet extends Worklet {
+    constructor(ctx) { super(ctx); const pair = new g.MessageChannel(); this._.port = pair.port1; this._.other = pair.port2; }
+  }
+  attr(AudioWorklet, { port() { return this._.port; } });
   Object.defineProperty(BaseAudioContext.prototype, 'audioWorklet', { get() { return this._.worklet || (this._.worklet = new AudioWorklet(this)); }, enumerable: true, configurable: true });
 
   class AudioParamMap {
@@ -64,7 +70,7 @@
       Object.assign(this._, { parameters: make(AudioParamMap, new Map(Object.entries(this._.params))), port: pair.port1 });
       // Whoever still listens hears of it if the processor breaks.
       const self = new WeakRef(this);
-      ctx._.worklets.set(this._.id, (message) => { const n = self.deref(); if (n) dispatch(n, new ErrorEvent('processorerror', { message })); });
+      ctx._.worklets.set(this._.id, (why) => { const n = self.deref(), [message, filename, lineno, colno] = why.split('\0'); if (n) dispatch(n, new ErrorEvent('processorerror', { message, filename, lineno: +lineno || 0, colno: +colno || 0 })); });
       A('processor', ctx._.id, this._.id, name, new Float64Array(counts || []).buffer, JSON.stringify(spec.map((s) => s[0])), ...sent);
       channels(this, ch);
     }

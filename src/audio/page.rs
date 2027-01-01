@@ -28,6 +28,10 @@ struct Context {
     rate: f64,
     offline: bool,
     playing: bool,
+    /// It has a worklet, which may say something at any time.
+    world: bool,
+    /// How much it was asked for and has not answered, which counts as work.
+    due: u32,
     /// How long after it is worked out sound is to be heard, in seconds.
     latency: f64,
     told: HashMap<(u32, usize), Arc<Told>>,
@@ -40,6 +44,10 @@ struct Context {
 impl Drop for Context {
     fn drop(&mut self) {
         self.live(false);
+        owe(-(self.due as isize));
+        if self.world {
+            play(-1);
+        }
     }
 }
 
@@ -237,7 +245,7 @@ fn open(offline: bool, channels: usize, rate: f64, q: usize, wanted: Option<Want
         ((2, i), t.clone())
     }).collect();
     let remote = Remote::new(rate, q, channels, wanted, listener, news(id, tx));
-    let c = Context { remote, rate, offline, playing: false, latency, told, analysers: HashMap::default(), reductions: HashMap::default(), feeds: HashMap::default() };
+    let c = Context { remote, rate, offline, playing: false, world: false, due: 0, latency, told, analysers: HashMap::default(), reductions: HashMap::default(), feeds: HashMap::default() };
     (id, c)
 }
 
@@ -279,8 +287,14 @@ fn news(id: u32, tx: Sender<Sent>) -> impl Fn(News) + Send + 'static {
 }
 
 /// Something has come for a context, which counts as work done if it was waited for.
-pub fn came(m: &Message) {
-    if ["[\"rendered\"", "[\"paused\"", "[\"decoded\"", "[\"heard\"", "[\"opened\""].iter().any(|k| m.0.starts_with(k)) {
+pub fn came(id: u32, m: &Message) {
+    let is = |all: &[&str]| all.iter().any(|k| m.0.starts_with(k));
+    if is(&["[\"rendered\"", "[\"paused\"", "[\"done\""]) && m.0 != "[\"done\",0]" {
+        // (Unless it was closed in the meantime.)
+        if page(|p| p.contexts.get_mut(&id).is_some_and(|c| c.due > 0 && { c.due -= 1; true })) {
+            owe(-1);
+        }
+    } else if is(&["[\"decoded\"", "[\"heard\"", "[\"opened\""]) {
         owe(-1);
     }
 }
@@ -301,6 +315,12 @@ impl Context {
             self.playing = on;
             play(if on { 1 } else { -1 });
         }
+    }
+
+    /// Something was asked for that will be answered.
+    fn owes(&mut self) {
+        self.due += 1;
+        owe(1);
     }
 
     fn add(&mut self, a: Args, ctx: &mut Vm) -> Res<()> {
@@ -483,6 +503,7 @@ fn call(ctx: &mut Vm, a: Args) -> Res {
             with!(|c, _p| {
                 c.live(true);
                 c.remote.go();
+                c.owes();
                 c.send(move |e| e.resume(answer));
             });
             UNDEFINED
@@ -492,6 +513,7 @@ fn call(ctx: &mut Vm, a: Args) -> Res {
             with!(|c, _p| {
                 c.live(false);
                 c.remote.go();
+                c.owes();
                 c.send(move |e| if close { e.close(answer) } else { e.suspend(answer) });
             });
             UNDEFINED
@@ -502,16 +524,17 @@ fn call(ctx: &mut Vm, a: Args) -> Res {
             with!(|c, _p| {
                 let wanted = Wanted { sink, channels: 2, latency: c.latency };
                 c.remote.go();
+                c.owes();
                 c.send(move |e| e.reroute(wanted, answer));
             });
             UNDEFINED
         }
         "render" => {
             let length = n(2, ctx)? as u64;
-            owe(1);
-            if with!(|c, _p| c.remote.go() && { c.send(move |e| e.render(length)); true }) != Some(true) {
-                owe(-1);
-            }
+            with!(|c, _p| if c.remote.go() {
+                c.send(move |e| e.render(length));
+                c.owes();
+            });
             UNDEFINED
         }
         "stopAt" => {
@@ -637,17 +660,22 @@ fn call(ctx: &mut Vm, a: Args) -> Res {
             }
             UNDEFINED
         }
-        // (context, answer, address, credentials)
+        // (context, answer, address, credentials, a port for the world: message ..)
         "world" => {
             let (answer, credentials) = (n(2, ctx)?, match str_arg(a, 4, ctx)?.as_str() { "omit" => Credentials::Omit, "include" => Credentials::Include, _ => Credentials::SameOrigin });
             let (url, from) = (str_arg(a, 3, ctx)?, host(|h| h.net().page.clone()));
+            let port = if a.n > 5 { Some(message(a, 5, ctx)?) } else { None };
             owe(1);
             with!(|c, _p| {
+                if crate::audio::allowed() && !c.world {
+                    c.world = true;
+                    play(1);
+                }
                 c.remote.go();
                 let back = c.remote.sender();
                 let fetch = move || {
                     let got = Url::parse(&url).ok().and_then(|u| audioworklet::fetch(&u, from.clone(), credentials));
-                    drop(back.send(Box::new(move |e: &mut Engine| audioworklet::load(e, answer, got, from))));
+                    drop(back.send(Box::new(move |e: &mut Engine| audioworklet::load(e, answer, got, from, port))));
                 };
                 drop(std::thread::Builder::new().name("fetching".into()).spawn(fetch));
             });

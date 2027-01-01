@@ -556,6 +556,7 @@
     if (!doc) return;
     const view = doc._view;
     if (view) for (let i = timers.length - 1; i >= 0; i--) if (timers[i].view === view) timers.splice(i, 1);
+    for (const c of doc._sounds || []) { const ctx = c.deref(); if (ctx) shared.endSound(ctx); }
     frameDocs.delete(doc[ID]);
     registries.delete(doc[ID]);
     N.dropDoc(doc[ID]);
@@ -3357,6 +3358,24 @@
     own.Audio.prototype = g.Audio.prototype;
     for (const k in own) def(view, k, own[k]);
     for (const [k, side] of [['innerWidth', 'clientWidth'], ['innerHeight', 'clientHeight'], ['outerWidth', 'clientWidth'], ['outerHeight', 'clientHeight']]) Object.defineProperty(view, k, { get() { return el[side]; }, configurable: true });
+    // What is heard from a frame ends with it.
+    for (const k of ['AudioContext', 'OfflineAudioContext']) {
+      const is = (value) => { Object.defineProperty(view, k, { value, writable: true, configurable: true }); return value; };
+      Object.defineProperty(view, k, {
+        get() {
+          const c = class extends g[k] {
+            constructor(...a) {
+              if (!frameDocs.has(doc[ID])) fail('InvalidStateError', 'the document of this window is not shown');
+              super(...a);
+              if (!doc._sounds) def(doc, '_sounds', []);
+              doc._sounds.push(new WeakRef(this));
+            }
+          };
+          Object.defineProperty(c, 'name', { value: k, configurable: true });
+          return is(c);
+        }, set: is, configurable: true,
+      });
+    }
     nameWindow(view, doc);
     const place = frameLocation(doc, view);
     Object.defineProperty(view, 'location', { get() { return place; }, set(u) { place.href = u; }, configurable: true });
@@ -3781,6 +3800,15 @@
     // The network takes no time at all by the virtual clock.
     const busy = N.busy();
     if (busy && (arrive(0) || (busy === 2 && !timers.some((t) => t.at <= vnow) && arrive(35000)))) return vnow;
+    // What is heard takes the time it takes.
+    if (busy === 4 && vnow < VIRTUAL_LIMIT) {
+      const next = timers.reduce((m, t) => Math.min(m, t.at), Infinity), was = N.now();
+      if (next > vnow) {
+        arrive(Math.min(next - vnow, 250));
+        vnow = Math.min(next, vnow + Math.max(1, N.now() - was));
+        return vnow;
+      }
+    }
     if (!timers.length) return false;
     let best = 0;
     for (let i = 1; i < timers.length; i++) if (timers[i].at < timers[best].at || (timers[i].at === timers[best].at && timers[i].seq < timers[best].seq)) best = i;
@@ -3818,7 +3846,7 @@
     for (;;) {
       // What promises have to do comes before the next thing to happen.
       while (N.now() - began <= 8 && arrive(0)) N.jobs();
-      const most = [-1, 25, 8, 200][N.busy()];
+      const most = [-1, 25, 8, 200, 25][N.busy()];
       if (!timers.length) return most;
       let best = 0;
       for (let i = 1; i < timers.length; i++) if (timers[i].at < timers[best].at || (timers[i].at === timers[best].at && timers[i].seq < timers[best].seq)) best = i;

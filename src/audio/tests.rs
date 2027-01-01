@@ -92,6 +92,12 @@ fn a_buffer_plays_from_where_it_is_told_round_and_round_and_at_other_speeds() {
     let round = Act::Loop { on: true, from: 4.0 / 8000.0, to: 7.0 / 8000.0 };
     let (out, ended) = play(from(2.0, None), Some(round), 1.0);
     assert_eq!((&out[..8], ended), (&[2.0, 3.0, 4.0, 5.0, 6.0, 4.0, 5.0, 6.0][..], 0));
+    // A place out of the buffer is its end, and a loop from before it starts with it.
+    assert_eq!(play(from(20.0, None), None, -1.0).0[..3], [0.0, 9.0, 8.0]);
+    let early = Act::Loop { on: true, from: -1.0, to: 2.0 / 8000.0 };
+    assert_eq!(play(from(1.0, None), Some(early), 1.0).0[..4], [1.0, 0.0, 1.0, 0.0]);
+    // With nothing to play it is over before it starts.
+    assert_eq!(play(Act::Start { at: 1.0, offset: 0.0, length: None }, Some(Act::Sound(None)), 1.0), (vec![0.0; 32], 1));
 }
 
 #[test]

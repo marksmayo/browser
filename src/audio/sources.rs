@@ -168,14 +168,14 @@ impl Player {
 impl Proc for Player {
     fn run(&mut self, cx: &mut Cx, _: &[Bus], params: &[Param], outs: &mut [Bus]) {
         let out = &mut outs[0];
+        // Started with nothing to play, it is over there and then.
+        if self.sound.is_none() && self.when.playing() {
+            self.when.end(cx);
+        }
         let Some(p) = self.when.part(cx) else { return out.clear(1, cx.q) };
         let Some(sound) = self.sound.clone().filter(|s| s.len() > 0) else {
             out.clear(1, cx.q);
-            // There is nothing to play, and there may be later.
-            if p.last || self.sound.is_some() {
-                self.when.end(cx);
-            }
-            return;
+            return self.when.end(cx);
         };
         out.clear(sound.ch.len(), cx.q);
         out.live = true;
@@ -184,12 +184,12 @@ impl Proc for Player {
         let speed = params[0].at(0) as f64 * if params[1].at(0) == 0.0 { 1.0 } else { 2f64.powf(params[1].at(0) as f64 / 1200.0) };
         let step = if speed.is_finite() { speed * sound.rate / cx.rate } else { 0.0 };
         let (on, l0, l1) = self.repeat;
-        let (l0, l1) = if l0 >= 0.0 && l1 > 0.0 && l0 < l1 { ((l0 * sound.rate).min(end), (l1 * sound.rate).min(end)) } else { (0.0, end) };
+        let (l0, l1) = if l1 > 0.0 && l0 < l1 { ((l0.max(0.0) * sound.rate).min(end), (l1 * sound.rate).min(end)) } else { (0.0, end) };
         let (l0, l1) = if l1 > l0 { (l0, l1) } else { (0.0, end) };
         let most = self.length.map_or(f64::INFINITY, |l| l * sound.rate);
         if !self.begun && p.from < p.to {
             self.begun = true;
-            self.place = self.offset * sound.rate;
+            self.place = (self.offset * sound.rate).min(end);
             if on && step >= 0.0 && self.place >= l1 {
                 self.place = l0;
             }

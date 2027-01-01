@@ -221,7 +221,7 @@ impl Loads {
     fn receive(&mut self, wait: Duration) -> Option<Sent> {
         let got = match self.stash.pop_front() {
             Some(s) => s,
-            None if wait.is_zero() || (self.out == 0 && self.sockets.is_empty() && !self.owed() && !crate::audio::owed() && !crate::apart::busy() && !crate::service::busy()) => self.rx.try_recv().ok()?,
+            None if wait.is_zero() || (self.out == 0 && self.sockets.is_empty() && !self.owed() && !crate::audio::owed() && !crate::audio::playing() && !crate::apart::busy() && !crate::service::busy()) => self.rx.try_recv().ok()?,
             None => match self.rx.recv_timeout(wait) {
                 Ok(s) => s,
                 Err(_) => {
@@ -252,7 +252,7 @@ impl Loads {
                     u.taken += 1;
                 }
             }
-            Sent::Audio(_, m) => crate::js::audiopage::came(m),
+            Sent::Audio(id, m) => crate::js::audiopage::came(*id, m),
             Sent::Worker(..) | Sent::Stop | Sent::Frame | Sent::Service(_) => {}
         }
         Some(got)
@@ -492,7 +492,7 @@ pub fn send(net: &mut Net, url: Url, method: &str, headers: Vec<(String, String)
 pub fn busy() -> u8 {
     LOADS.with(|l| {
         let l = l.borrow();
-        if l.out > 0 || l.opening > 0 || !l.early.is_empty() || !l.stash.is_empty() || l.owed() || crate::audio::owed() || crate::service::busy() { 2 } else { if !(l.sockets.is_empty() && l.workers.is_empty()) || crate::audio::playing() || crate::service::talks() { 1 } else { crate::idb::in_use() as u8 * 3 } }
+        if l.out > 0 || l.opening > 0 || !l.early.is_empty() || !l.stash.is_empty() || l.owed() || crate::audio::owed() || crate::service::busy() { 2 } else { if !(l.sockets.is_empty() && l.workers.is_empty()) || crate::service::talks() { 1 } else if crate::audio::playing() { 4 } else { crate::idb::in_use() as u8 * 3 } }
     })
 }
 

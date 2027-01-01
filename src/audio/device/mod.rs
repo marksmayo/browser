@@ -38,7 +38,6 @@ pub struct Device {
 /// A device in use. Dropping it lets it go.
 pub struct Open {
     stop: Arc<AtomicBool>,
-    thread: Option<std::thread::JoinHandle<()>>,
 }
 
 impl Open {
@@ -48,26 +47,20 @@ impl Open {
         let stop = Arc::new(AtomicBool::new(false));
         let (tx, rx) = std::sync::mpsc::channel();
         let seen = stop.clone();
-        let thread = std::thread::Builder::new().name("sound device".into()).spawn(move || f(&seen, &|r| drop(tx.send(r)))).map_err(|e| e.to_string())?;
-        let open = Open { stop, thread: Some(thread) };
+        std::thread::Builder::new().name("sound device".into()).spawn(move || f(&seen, &|r| drop(tx.send(r)))).map_err(|e| e.to_string())?;
+        let open = Open { stop };
         match rx.recv_timeout(Duration::from_secs(5)) {
             Ok(r) => r.map(|_| open),
-            Err(_) => {
-                // It hangs in the system's hands, and is left there.
-                let mut open = open;
-                open.thread = None;
-                Err("the sound device does not answer".into())
-            }
+            // It hangs in the system's hands, and is left there.
+            Err(_) => Err("the sound device does not answer".into()),
         }
     }
 }
 
 impl Drop for Open {
     fn drop(&mut self) {
+        // (Its thread is not waited for: as a program ends it may be gone without a word.)
         self.stop.store(true, Ordering::Relaxed);
-        if let Some(t) = self.thread.take() {
-            let _ = t.join();
-        }
     }
 }
 

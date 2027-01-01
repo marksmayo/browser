@@ -23,6 +23,8 @@ thread_local! {
     static HERE: RefCell<Option<Rc<dyn Fn(News)>>> = const { RefCell::new(None) };
     /// What audio-world.js handed over.
     static OWN: Cell<u32> = const { Cell::new(0) };
+    /// The world's end of AudioWorklet.port, while there is no world.
+    static PORT: Cell<Option<crate::workers::Message>> = const { Cell::new(None) };
     static NOW: Cell<[f64; 3]> = const { Cell::new([0.0; 3]) };
 }
 
@@ -72,8 +74,10 @@ pub fn fetch(url: &Url, page: Option<Url>, credentials: Credentials) -> Option<(
 }
 
 /// Run a module in the world of this context, which is made for the first one.
-pub fn load(e: &mut Engine, answer: f64, got: Option<(Url, String)>, page: Option<Url>) {
+pub fn load(e: &mut Engine, answer: f64, got: Option<(Url, String)>, page: Option<Url>, port: Option<crate::workers::Message>) {
+    let port = port.or_else(|| PORT.take());
     let Some((url, code)) = got else {
+        PORT.set(port);
         return e.tell(News::World(serde_json::json!(["failed", answer, ""]).to_string(), Vec::new()));
     };
     NOW.set([e.graph.cx.frame as f64, e.graph.cx.rate, e.graph.cx.q as f64]);
@@ -98,6 +102,11 @@ pub fn load(e: &mut Engine, answer: f64, got: Option<(Url, String)>, page: Optio
         e.stage = Some(Box::new(Here));
     }
     inside(|js| {
+        if let Some(m) = port {
+            let bufs: Vec<Value> = m.1.into_iter().map(|b| buffer(b, &mut js.ctx)).collect();
+            let (bufs, text) = (array(bufs, &mut js.ctx), js.s(&m.0));
+            js.globally("port", &[text, bufs]);
+        }
         let (code, at) = (js.s(&code), js.s(url.as_str()));
         js.globally("load", &[Value::from(answer), code, at]);
         js.jobs();

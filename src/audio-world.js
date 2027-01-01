@@ -55,6 +55,7 @@
 
   // For worklet.rs, and not for the scripts here.
   const own = {};
+  own.port = (text, buffers) => { def(g, 'port', unpack(text, buffers)[0][0]); };
   const loaded = new Map();
   own.load = (n, code, url) => {
     if (!loaded.has(url)) loaded.set(url, N.module(code, url, null));
@@ -64,7 +65,14 @@
       A('tell', JSON.stringify(['failed', n, p[0]]), ...p.slice(1));
     });
   };
-  const why = (e) => { try { return e instanceof Error ? `${e.name}: ${e.message}` : String(e); } catch (x) { return ''; } };
+  // What went wrong, and where: the address, the line and the column.
+  const why = (e) => {
+    try {
+      if (!(e instanceof Error)) return String(e);
+      const at = /((?:https?|file|data|blob):[^\s()]*):(\d+):(\d+)/.exec(e.stack) || [];
+      return [`${e.name}: ${e.message}`, at[1] || '', at[2] || 0, at[3] || 0].join('\0');
+    } catch (x) { return ''; }
+  };
   // Answers why it could not be made, if it could not.
   own.processor = (id, name, params, text, buffers) => {
     try {

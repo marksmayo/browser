@@ -21,7 +21,7 @@ png = "0.18.1"
 ring = "0.17"
 serde_json = "1"
 softbuffer = "0.4"
-symphonia = { version = "0.6.1", default-features = false, features = ["aac", "adpcm", "flac", "id3v2", "isomp4", "mkv", "mp3", "ogg", "opt-simd", "pcm", "vorbis", "wav"] }
+symphonia = { version = "0.6.1", default-features = false, features = ["aac", "adpcm", "flac", "id3v2", "isomp4", "mkv", "mp3", "ogg", "pcm", "vorbis", "wav"] }
 ureq = "2"
 url = "2.5.9"
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
@@ -63,6 +63,20 @@ lto = "fat"
 codegen-units = 1
 panic = "abort"
 strip = true
+
+# What takes files of sound apart has little to do, and need not be large.
+[profile.release.package.symphonia-format-isomp4]
+opt-level = "s"
+[profile.release.package.symphonia-format-mkv]
+opt-level = "s"
+[profile.release.package.symphonia-format-ogg]
+opt-level = "s"
+[profile.release.package.symphonia-format-riff]
+opt-level = "s"
+[profile.release.package.symphonia-metadata]
+opt-level = "s"
+[profile.release.package.symphonia-codec-adpcm]
+opt-level = "s"
 
 [dev-dependencies]
 divan = { version = "6.2.0", package = "codspeed-divan-compat" }
