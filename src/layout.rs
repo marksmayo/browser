@@ -140,11 +140,23 @@ pub enum Replaced {
     Checkbox(bool),
     Radio(bool),
     /// A slider, and how far along it stands (0 to 1).
-    Range(f32),
+    /// How far along it stands, and the marks a list of values makes on it.
+    Range(f32, Vec<f32>),
     /// A colour well.
     Color(Color),
     Empty,
 }
+
+/// The picture on the button that opens the picker of a field: a calendar, or else a clock.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Opener {
+    pub calendar: bool,
+    /// The Tab key has come as far as the button.
+    pub ring: bool,
+}
+
+/// How much of a field of a date its button takes up.
+pub const OPENER: f32 = 22.0;
 
 /// How much of a closed list its arrow takes up.
 pub const ARROW: f32 = 16.0;
@@ -560,6 +572,8 @@ pub struct LBox {
     middle: bool,
     /// A closed list: an arrow shows at its end.
     pub arrow: bool,
+    /// The button of a field of a date, at its end.
+    pub opener: Option<Opener>,
     /// Of a grid container: how wide its columns and how tall its rows came out.
     pub tracks: Option<Box<Tracks>>,
     /// Of a grid container that absolutely positioned boxes are placed against: its lines.
@@ -622,6 +636,7 @@ impl LBox {
             item: false,
             middle: false,
             arrow: false,
+            opener: None,
             tracks: None,
             held: None,
             rules: Vec::new(),
@@ -1172,7 +1187,7 @@ impl<'a> Builder<'a> {
                             "checkbox" => LBox::new(st, Some(node), Kind::Replaced(Replaced::Checkbox(e.checked.unwrap_or(e.attr("checked").is_some())))),
                             "radio" => LBox::new(st, Some(node), Kind::Replaced(Replaced::Radio(e.checked.unwrap_or(e.attr("checked").is_some())))),
                             "image" => LBox::new(st, Some(node), Kind::Replaced(Replaced::Image(self.images.get(&node).cloned()))),
-                            "range" => LBox::new(st, Some(node), Kind::Replaced(Replaced::Range(crate::forms::along(dom, node)))),
+                            "range" => LBox::new(st, Some(node), Kind::Replaced(Replaced::Range(crate::forms::along(dom, node), crate::forms::marks(dom, node)))),
                             "color" => {
                                 let c = u32::from_str_radix(crate::forms::value(dom, node).trim_start_matches('#'), 16).unwrap_or(0);
                                 LBox::new(st, Some(node), Kind::Replaced(Replaced::Color(Color::rgb((c >> 16) as u8, (c >> 8) as u8, c as u8))))
@@ -1195,7 +1210,25 @@ impl<'a> Builder<'a> {
                                 }), None, Kind::Block);
                                 button.children.push(self.text_box(&plain, Some(node), if many { "Choose Files" } else { "Choose File" }));
                                 b.children.push(button);
-                                b.children.push(self.text_box(&plain, Some(node), "No file chosen"));
+                                b.children.push(self.text_box(&plain, Some(node), &crate::files::shown(dom, node)));
+                                b
+                            }
+                            _ if crate::dates::is_date(&ty) => {
+                                let sized = if st.width.is_auto() {
+                                    let mut fonts = self.fonts.borrow_mut();
+                                    let font = fonts.resolve(&st.font_family, st.font_weight, st.italic);
+                                    let wide = crate::dates::widest(dom, node).iter().map(|t| fonts.measure(font, st.font_size, t)).fold(0.0, f32::max);
+                                    drop(fonts);
+                                    self.with_style(&st, |s| (s.width, s.border_box) = (Size::Px((wide + 14.0).ceil() + OPENER), false))
+                                } else {
+                                    st.clone()
+                                };
+                                let mut b = LBox::new(self.with_style(&sized, |s| s.set_overflow(Overflow::Hidden)), Some(node), Kind::Block);
+                                b.own_size.0 = st.width.is_auto();
+                                let (text, parts) = crate::dates::shown(dom, node);
+                                b.children.push(self.text_box(&Rc::new(Style::inherit(&st)), Some(node), &text));
+                                b.middle = true;
+                                b.opener = (!st.bare).then(|| Opener { calendar: ty != "time", ring: dom.ui.focus == Some(node) && dom.ui.ring && dom.ui.part >= parts.len() });
                                 b
                             }
                             "submit" | "button" | "reset" => {
@@ -2354,7 +2387,7 @@ impl<'a> Lay<'a> {
             Kind::Replaced(Replaced::Canvas(_, w, h)) => (*w, *h),
             Kind::Replaced(Replaced::Image(None)) => (0.0, 0.0),
             Kind::Replaced(Replaced::Checkbox(_)) | Kind::Replaced(Replaced::Radio(_)) => (13.0, 13.0),
-            Kind::Replaced(Replaced::Range(_)) => (129.0, 16.0),
+            Kind::Replaced(Replaced::Range(..)) => (129.0, 16.0),
             Kind::Replaced(Replaced::Color(_)) => (44.0, 23.0),
             Kind::Replaced(Replaced::Empty) => (300.0, 150.0),
             _ => (0.0, 0.0),

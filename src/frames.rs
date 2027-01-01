@@ -64,7 +64,7 @@ pub fn holes(top: &LBox, docs: &HashMap<NodeId, NodeId>, out: &mut Vec<(NodeId, 
 }
 
 /// Where the content of an element's box starts.
-fn place(top: &LBox, el: NodeId) -> Option<(f32, f32)> {
+pub(crate) fn place(top: &LBox, el: NodeId) -> Option<(f32, f32)> {
     let mut at = None;
     boxes(top, &mut |b| {
         if b.node == Some(el) && matches!(b.kind, Kind::Replaced(_)) {

@@ -4,15 +4,19 @@
 //! last set; that live value is kept in `Dom::values`. Validation here backs both the
 //! `validity` object scripts see and the `:valid` / `:invalid` / `:in-range` selectors.
 
+use crate::dates::{self, days_in_month};
 use crate::dom::{Dom, Element, NodeData, NodeId};
 
 pub const VALUE_MISSING: u32 = 1;
 pub const TYPE_MISMATCH: u32 = 2;
 pub const PATTERN_MISMATCH: u32 = 4;
+pub const TOO_LONG: u32 = 8;
 pub const RANGE_UNDERFLOW: u32 = 16;
 pub const RANGE_OVERFLOW: u32 = 32;
 pub const STEP_MISMATCH: u32 = 64;
+pub const BAD_INPUT: u32 = 128;
 pub const CUSTOM_ERROR: u32 = 256;
+pub const TOO_SHORT: u32 = 512;
 
 /// The input type an element behaves as: its `type` attribute if known, else `text`.
 pub fn input_type(e: &Element) -> String {
@@ -28,18 +32,15 @@ fn digits(s: &str, n: usize) -> bool {
     s.len() == n && s.bytes().all(|b| b.is_ascii_digit())
 }
 
-fn days_in_month(y: u32, m: u32) -> u32 {
-    match m {
-        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
-        4 | 6 | 9 | 11 => 30,
-        _ if (y % 4 == 0 && y % 100 != 0) || y % 400 == 0 => 29,
-        _ => 28,
-    }
+/// The year a text names, if it is one that dates reach to.
+fn year(y: &str) -> Option<u32> {
+    y.parse().ok().filter(|v| y.len() >= 4 && y.bytes().all(|b| b.is_ascii_digit()) && (1..=dates::LAST_YEAR).contains(v))
 }
 
 fn valid_month(s: &str) -> bool {
     let Some((y, m)) = s.split_once('-') else { return false };
-    y.len() >= 4 && y.bytes().all(|b| b.is_ascii_digit()) && y.parse::<u32>().is_ok_and(|y| y > 0) && digits(m, 2) && (1..=12).contains(&m.parse::<u32>().unwrap_or(0))
+    let most = if year(y) == Some(dates::LAST_YEAR) { 9 } else { 12 };
+    year(y).is_some() && digits(m, 2) && (1..=most).contains(&m.parse::<u32>().unwrap_or(0))
 }
 
 fn valid_date(s: &str) -> bool {
@@ -48,7 +49,8 @@ fn valid_date(s: &str) -> bool {
         return false;
     }
     let (y, m) = ym.split_once('-').unwrap();
-    (1..=days_in_month(y.parse().unwrap_or(1), m.parse().unwrap_or(1))).contains(&d.parse::<u32>().unwrap_or(0))
+    let most = if (y.parse(), m) == (Ok(dates::LAST_YEAR), "09") { 13 } else { days_in_month(y.parse().unwrap_or(1), m.parse().unwrap_or(1)) };
+    (1..=most).contains(&d.parse::<u32>().unwrap_or(0))
 }
 
 fn valid_time(s: &str) -> bool {
@@ -69,7 +71,7 @@ fn valid_time(s: &str) -> bool {
 
 fn valid_week(s: &str) -> bool {
     let Some((y, w)) = s.split_once("-W") else { return false };
-    y.len() >= 4 && y.bytes().all(|b| b.is_ascii_digit()) && y.parse::<u32>().is_ok_and(|y| y > 0) && digits(w, 2) && (1..=53).contains(&w.parse::<u32>().unwrap_or(0))
+    year(y).is_some_and(|y| digits(w, 2) && (1..=dates::weeks_in(y as i64)).contains(&w.parse::<u32>().unwrap_or(0)))
 }
 
 /// A valid floating-point number as HTML defines it (no leading `+`, no trailing dot, finite).
@@ -114,11 +116,22 @@ pub fn parse_number(s: &str) -> Option<f64> {
     s.parse::<f64>().ok().filter(|v| v.is_finite())
 }
 
-fn format_number(v: f64) -> String {
+pub fn format_number(v: f64) -> String {
     if v == v.trunc() && v.abs() < 1e15 { format!("{}", v as i64) } else { format!("{v}") }
 }
 
 /// Clean a value up the way its input type requires: a control never holds a value its type cannot represent.
+/// An address with its domain as the network has it: `a@bücher.example` is `a@xn--bcher-kva.example`.
+fn in_ascii(address: &str) -> String {
+    match address.split_once('@') {
+        Some((who, place)) if !place.is_ascii() => match url::Host::parse(place) {
+            Ok(url::Host::Domain(d)) => format!("{who}@{d}"),
+            _ => address.to_string(),
+        },
+        _ => address.to_string(),
+    }
+}
+
 pub fn sanitize(e: &Element, value: &str) -> String {
     let no_breaks = |v: &str| v.replace(['\n', '\r'], "");
     match input_type(e).as_str() {
@@ -126,7 +139,7 @@ pub fn sanitize(e: &Element, value: &str) -> String {
         "url" => no_breaks(value).trim().to_string(),
         "email" => {
             let v = no_breaks(value);
-            if e.attr("multiple").is_some() { v.split(',').map(|p| p.trim()).collect::<Vec<_>>().join(",") } else { v.trim().to_string() }
+            if e.attr("multiple").is_some() { v.split(',').map(|p| in_ascii(p.trim())).collect::<Vec<_>>().join(",") } else { in_ascii(v.trim()) }
         }
         "date" => if valid_date(value) { value.to_string() } else { String::new() },
         "month" => if valid_month(value) { value.to_string() } else { String::new() },
@@ -135,7 +148,10 @@ pub fn sanitize(e: &Element, value: &str) -> String {
         "datetime-local" => {
             let v = value.replace(' ', "T");
             match v.split_once('T') {
-                Some((d, t)) if valid_date(d) && valid_time(t) => v,
+                Some((d, t)) if valid_date(d) && valid_time(t) => {
+                    let v = dates::text("datetime-local", dates::number("datetime-local", &v).unwrap_or(0.0));
+                    if v.contains('.') { v.trim_end_matches('0').to_string() } else { v }
+                }
                 _ => String::new(),
             }
         }
@@ -152,29 +168,24 @@ pub fn sanitize(e: &Element, value: &str) -> String {
                 v = max;
             }
             // Snap to the nearest step.
-            if let Some(step) = step_of(e, "range") {
-                let snapped = min + ((v - min) / step).round() * step;
+            if let Some(step) = dates::step(e) {
+                // Fifteen digits, so that 0.1 three times is 0.3.
+                let snapped = format!("{:.14e}", min + ((v - min) / step).round() * step).parse().unwrap_or(v);
                 v = if snapped > max && max >= min { snapped - step } else { snapped };
             }
             format_number(v)
         }
         "color" => {
-            let v = value.to_ascii_lowercase();
-            if v.len() == 7 && v.starts_with('#') && v[1..].bytes().all(|b| b.is_ascii_hexdigit()) { v } else { "#000000".to_string() }
+            // Any colour of CSS will do, but one that cannot be seen or is whatever the text has.
+            let said = crate::css::tokenize(value.trim());
+            match &said[..] {
+                [one] => crate::css::parse_color(one).flatten().map(|c| if c.a == 0 { crate::css::Color::BLACK } else { c }),
+                _ => None,
+            }
+            .map_or("#000000".to_string(), |c| format!("#{:02x}{:02x}{:02x}", c.r, c.g, c.b))
         }
         _ => value.to_string(),
     }
-}
-
-/// The step of a numeric control, in its own units; `None` for `step=any`.
-fn step_of(e: &Element, kind: &str) -> Option<f64> {
-    let default = 1.0;
-    match e.attr("step") {
-        Some(s) if s.eq_ignore_ascii_case("any") => None,
-        Some(s) => Some(parse_number(s.trim()).filter(|v| *v > 0.0).unwrap_or(default)),
-        None => Some(default),
-    }
-    .filter(|_| matches!(kind, "number" | "range"))
 }
 
 /// The current value of a control.
@@ -186,6 +197,8 @@ pub fn value(dom: &Dom, n: NodeId) -> String {
             let chosen = chosen(dom, n);
             chosen.map(|o| option_value(dom, o)).unwrap_or_default()
         }
+        // Only the name of the first file, as if it were kept in a place of this name.
+        "input" if input_type(e) == "file" => dom.files.get(&n).and_then(|f| f.first()).map_or(String::new(), |f| format!("C:\\fakepath\\{}", f.name)),
         _ => {
             let kind = input_type(e);
             match dom.values.get(&n) {
@@ -208,6 +221,30 @@ pub fn along(dom: &Dom, n: NodeId) -> f32 {
 pub fn ends(dom: &Dom, n: NodeId) -> (f64, f64) {
     let attr = |a: &str, d: f64| dom.element(n).and_then(|e| e.attr(a)).and_then(parse_number).unwrap_or(d);
     (attr("min", 0.0), attr("max", 100.0))
+}
+
+/// The `<datalist>` of an input, if it names one and is of a type that has use for it.
+pub fn list(dom: &Dom, n: NodeId) -> Option<NodeId> {
+    let e = dom.element(n).filter(|e| e.tag == "input" && !matches!(input_type(e).as_str(), "hidden" | "password" | "checkbox" | "radio" | "file" | "submit" | "image" | "reset" | "button"))?;
+    let id = e.attr("list").filter(|id| !id.is_empty())?;
+    dom.by_name(dom.top(n), id, false).filter(|&l| dom.tag(l) == "datalist")
+}
+
+/// What the list of an input suggests: values its type can hold, and what they are called if that is something else.
+pub fn suggestions(dom: &Dom, n: NodeId) -> Vec<(String, String)> {
+    let (Some(l), Some(e)) = (list(dom, n), dom.element(n)) else { return Vec::new() };
+    let able = |&o: &NodeId| dom.element(o).is_some_and(|e| e.attr("disabled").is_none());
+    options(dom, l).into_iter().filter(able).filter_map(|o| {
+        let (v, name) = (option_value(dom, o), label(dom, o));
+        let holds = !v.is_empty() && (input_type(e) == "color" || sanitize(e, &v) == v);
+        holds.then(|| (v.clone(), if name == v { String::new() } else { name }))
+    }).collect()
+}
+
+/// Where on a slider its list makes marks, each from 0 to 1.
+pub fn marks(dom: &Dom, n: NodeId) -> Vec<f32> {
+    let (min, max) = ends(dom, n);
+    suggestions(dom, n).iter().filter_map(|s| parse_number(&s.0)).filter(|v| max > min && (min..=max).contains(v)).map(|v| ((v - min) / (max - min)) as f32).collect()
 }
 
 /// The options of a `<select>`.
@@ -266,11 +303,11 @@ pub fn select(dom: &mut Dom, option: NodeId, on: bool) {
     }
 }
 
-/// Is this a control the user types text into?
+/// Is this a control the user types text into? Into a date it is typed by its parts (see `fields`).
 pub fn is_text_field(e: &Element) -> bool {
     match e.tag.as_str() {
         "textarea" => true,
-        "input" => !matches!(input_type(e).as_str(), "hidden" | "checkbox" | "radio" | "file" | "submit" | "image" | "reset" | "button" | "range" | "color"),
+        "input" => matches!(input_type(e).as_str(), "text" | "search" | "tel" | "url" | "email" | "password" | "number"),
         _ => false,
     }
 }
@@ -279,7 +316,7 @@ pub fn is_text_field(e: &Element) -> bool {
 pub fn raw(dom: &Dom, n: NodeId) -> String {
     match (dom.values.get(&n), dom.element(n)) {
         (Some(v), _) => v.clone(),
-        (None, Some(e)) if e.tag == "input" => e.attr("value").unwrap_or("").to_string(),
+        (None, Some(e)) if e.tag == "input" && input_type(e) != "number" => e.attr("value").unwrap_or("").to_string(),
         _ => value(dom, n),
     }
 }
@@ -287,7 +324,7 @@ pub fn raw(dom: &Dom, n: NodeId) -> String {
 /// The form a control belongs to: the one its `form` attribute names, else the one it is inside.
 pub fn owner(dom: &Dom, n: NodeId) -> Option<NodeId> {
     if let Some(id) = dom.element(n).and_then(|e| e.attr("form")) {
-        return dom.descendants(Dom::ROOT).into_iter().find(|&f| dom.element(f).is_some_and(|e| e.tag == "form" && e.id.as_deref() == Some(id)));
+        return dom.descendants(dom.tree_root(n)).into_iter().find(|&f| dom.element(f).is_some_and(|e| e.tag == "form" && e.id.as_deref() == Some(id)));
     }
     dom.nodes[n].parent.and_then(|p| dom.closest(p, "form"))
 }
@@ -295,7 +332,7 @@ pub fn owner(dom: &Dom, n: NodeId) -> Option<NodeId> {
 /// The controls that belong to a form.
 pub fn controls(dom: &Dom, form: NodeId) -> Vec<NodeId> {
     let control = |&n: &NodeId| matches!(dom.tag(n), "input" | "button" | "select" | "textarea") || dom.internals.contains_key(&n);
-    dom.descendants(Dom::ROOT).into_iter().filter(control).filter(|&n| owner(dom, n) == Some(form)).collect()
+    dom.descendants(dom.tree_root(form)).into_iter().filter(control).filter(|&n| owner(dom, n) == Some(form)).collect()
 }
 
 /// Is a control switched off, by itself or by a fieldset around it?
@@ -323,22 +360,83 @@ fn fenced(dom: &Dom, n: NodeId) -> bool {
 }
 
 /// The radio buttons of which one is chosen: those of the same name in the same form, this one among them.
-fn radio_group(dom: &Dom, n: NodeId) -> Vec<NodeId> {
+pub fn radio_group(dom: &Dom, n: NodeId) -> Vec<NodeId> {
     let Some(name) = dom.element(n).and_then(|e| e.attr("name")).filter(|v| !v.is_empty()) else { return vec![n] };
     let form = owner(dom, n);
     let radio = |&r: &NodeId| dom.element(r).is_some_and(|e| e.tag == "input" && e.attr("name") == Some(name) && input_type(e) == "radio") && owner(dom, r) == form;
-    dom.descendants(Dom::ROOT).into_iter().filter(radio).collect()
+    let root = dom.tree_root(n);
+    [root].into_iter().chain(dom.descendants(root)).filter(radio).collect()
 }
 
-/// The names and values a form sends.
+/// Tick a box or a radio button, or not. Of radio buttons one is ticked at a time.
+pub fn check(dom: &mut Dom, n: NodeId, on: bool) {
+    let others = if on && dom.element(n).is_some_and(|e| e.tag == "input" && input_type(e) == "radio") { radio_group(dom, n) } else { Vec::new() };
+    for o in others.into_iter().filter(|&o| o != n).collect::<Vec<_>>() {
+        if let NodeData::Element(e) = &mut dom.nodes[o].data {
+            e.checked = Some(false);
+        }
+    }
+    if let NodeData::Element(e) = &mut dom.nodes[n].data {
+        e.checked = Some(on);
+    }
+}
+
+/// A radio button came into a group, by where it was put or by what it is now called: ticked, it puts out the others.
+/// (Not in a tree of no document and no form, as in Chrome.)
+pub fn joined(dom: &mut Dom, n: NodeId) {
+    let ticked = dom.element(n).is_some_and(|e| e.tag == "input" && e.checked.unwrap_or(e.attr("checked").is_some()) && input_type(e) == "radio");
+    if ticked && (owner(dom, n).is_some() || dom.top(n) == Dom::ROOT) {
+        check(dom, n, true);
+    }
+}
+
+/// An input became one of another type (HTML, 4.10.5): what it held goes into its attribute, is
+/// held to what the new type allows, or is gone. `was` is the type and the value it had.
+pub fn turned(dom: &mut Dom, n: NodeId, was: (String, String)) {
+    let Some(now) = dom.element(n).map(input_type).filter(|t| *t != was.0) else { return };
+    let plain = |t: &str| matches!(t, "hidden" | "submit" | "image" | "reset" | "button" | "checkbox" | "radio");
+    if was.0 == "file" || now == "file" || plain(&was.0) {
+        dom.untyped(n);
+        dom.values.remove(&n);
+    } else if plain(&now) {
+        dom.untyped(n);
+        dom.values.remove(&n);
+        if let (NodeData::Element(e), false) = (&mut dom.nodes[n].data, was.1.is_empty()) {
+            e.attrs.retain(|(k, _)| k != "value");
+            e.attrs.push(("value".into(), was.1));
+            e.refresh();
+        }
+    } else if dom.values.contains_key(&n) {
+        dom.parts.remove(&n);
+        let held = value(dom, n);
+        dom.values.insert(n, held);
+    }
+    joined(dom, n);
+}
+
+/// What goes under a name: text, or a file, of which there may be none.
+enum Sent {
+    Text(String),
+    File(Option<std::rc::Rc<crate::files::Picked>>),
+}
+
+/// The names and values a form sends. Of a file it is the name, where its contents have no place.
 pub fn entries(dom: &Dom, form: NodeId, submitter: Option<NodeId>) -> Vec<(String, String)> {
+    let plain = |s| match s {
+        Sent::Text(t) => t,
+        Sent::File(f) => f.map_or(String::new(), |f| f.name.clone()),
+    };
+    gather(dom, form, submitter).into_iter().map(|(k, v)| (k, plain(v))).collect()
+}
+
+fn gather(dom: &Dom, form: NodeId, submitter: Option<NodeId>) -> Vec<(String, Sent)> {
     let mut out = Vec::new();
     for n in controls(dom, form) {
         let Some(e) = dom.element(n) else { continue };
         // A custom element sends what it has said it sends.
         if let Some(own) = dom.internals.get(&n) {
             if e.attr("disabled").is_none() {
-                out.extend(own.iter().cloned());
+                out.extend(own.iter().cloned().map(|(k, v)| (k, Sent::Text(v))));
             }
             continue;
         }
@@ -350,25 +448,36 @@ pub fn entries(dom: &Dom, form: NodeId, submitter: Option<NodeId>) -> Vec<(Strin
         match kind.as_str() {
             "image" if submitter == Some(n) => {
                 let dot = if name.is_empty() { String::new() } else { format!("{name}.") };
-                out.push((format!("{dot}x"), "0".into()));
-                out.push((format!("{dot}y"), "0".into()));
+                out.push((format!("{dot}x"), Sent::Text("0".into())));
+                out.push((format!("{dot}y"), Sent::Text("0".into())));
             }
             "submit" | "button" | "reset" | "image" if submitter != Some(n) => {}
             _ if name.is_empty() => {}
-            "submit" | "button" => out.push((name, e.attr("value").unwrap_or("").to_string())),
+            "submit" | "button" => out.push((name, Sent::Text(e.attr("value").unwrap_or("").to_string()))),
             "checkbox" | "radio" if !e.checked.unwrap_or(e.attr("checked").is_some()) => {}
-            "file" => out.push((name, String::new())),
+            "file" => match dom.files.get(&n).filter(|f| !f.is_empty()) {
+                Some(files) => out.extend(files.iter().map(|f| (name.clone(), Sent::File(Some(f.clone()))))),
+                None => out.push((name, Sent::File(None))),
+            },
             "select" => {
                 for o in options(dom, n) {
                     if selected(dom, o) && dom.element(o).is_some_and(|e| e.attr("disabled").is_none()) {
-                        out.push((name.clone(), option_value(dom, o)));
+                        out.push((name.clone(), Sent::Text(option_value(dom, o))));
                     }
                 }
             }
-            _ => out.push((name, value(dom, n).replace("\r\n", "\n").replace('\n', "\r\n"))),
+            _ => out.push((name, Sent::Text(value(dom, n).replace("\r\n", "\n").replace('\n', "\r\n")))),
         }
     }
     out
+}
+
+/// What stands between the parts of a form that is sent in parts: nothing that is in them.
+fn boundary() -> String {
+    let mut bytes = [0u8; 16];
+    let _ = ring::rand::SecureRandom::fill(&ring::rand::SystemRandom::new(), &mut bytes);
+    let letters = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789AB";
+    "----WebKitFormBoundary".chars().chain(bytes.iter().map(|b| letters[*b as usize % 64] as char)).collect()
 }
 
 /// What following a link or sending a form asks for: an address and, for POST, a content type and body.
@@ -395,14 +504,24 @@ pub fn submission(dom: &Dom, form: NodeId, submitter: Option<NodeId>, base: &url
     }
     Some((url, Some(match own("formenctype", "enctype").to_ascii_lowercase().as_str() {
         "multipart/form-data" => {
-            let mark = "----browserformboundary7MA4YWxkTrZu0gW";
+            let mark = boundary();
             let safe = |s: &str| s.replace('"', "%22").replace('\r', "%0D").replace('\n', "%0A");
-            let mut body = String::new();
-            for (k, v) in &list {
-                body += &format!("--{mark}\r\nContent-Disposition: form-data; name=\"{}\"\r\n\r\n{v}\r\n", safe(k));
+            let mut body = Vec::new();
+            for (k, v) in gather(dom, form, submitter) {
+                body.extend(format!("--{mark}\r\nContent-Disposition: form-data; name=\"{}\"", safe(&k)).into_bytes());
+                match v {
+                    Sent::Text(v) => body.extend(format!("\r\n\r\n{v}").into_bytes()),
+                    Sent::File(f) => {
+                        let (name, kind) = f.as_ref().map_or(("", ""), |f| (&f.name, &f.kind));
+                        body.extend(format!("; filename=\"{}\"\r\nContent-Type: {}\r\n\r\n", safe(name), if kind.is_empty() { "application/octet-stream" } else { kind }).into_bytes());
+                        // Without a file that is no longer as it was the form would say something else than it shows.
+                        body.extend(f.map_or(Some(Vec::new()), |f| f.read(0, f.size))?);
+                    }
+                }
+                body.extend(b"\r\n");
             }
-            body += &format!("--{mark}--\r\n");
-            (format!("multipart/form-data; boundary={mark}"), body.into_bytes())
+            body.extend(format!("--{mark}--\r\n").into_bytes());
+            (format!("multipart/form-data; boundary={mark}"), body)
         }
         "text/plain" => ("text/plain".into(), list.iter().map(|(k, v)| format!("{k}={v}\r\n")).collect::<String>().into_bytes()),
         _ => ("application/x-www-form-urlencoded".into(), url::form_urlencoded::Serializer::new(String::new()).extend_pairs(&list).finish().into_bytes()),
@@ -412,6 +531,7 @@ pub fn submission(dom: &Dom, form: NodeId, submitter: Option<NodeId>, base: &url
 /// Put a form's controls back as the document has them.
 pub fn reset(dom: &mut Dom, form: NodeId) {
     for n in controls(dom, form) {
+        dom.untyped(n);
         dom.values.remove(&n);
         let options = if dom.tag(n) == "select" { options(dom, n) } else { Vec::new() };
         for k in options.into_iter().chain([n]) {
@@ -429,7 +549,7 @@ fn option_value(dom: &Dom, o: NodeId) -> String {
     }
 }
 
-fn valid_email(s: &str) -> bool {
+pub fn valid_email(s: &str) -> bool {
     let Some((local, domain)) = s.split_once('@') else { return false };
     let atext = |c: char| c.is_ascii_alphanumeric() || ".!#$%&'*+/=?^_`{|}~-".contains(c);
     !local.is_empty()
@@ -457,6 +577,14 @@ pub fn will_validate(dom: &Dom, n: NodeId) -> bool {
     }
 }
 
+/// Was something typed that is no value: letters into a number, or half a date?
+fn unread(dom: &Dom, n: NodeId, kind: &str, v: &str) -> bool {
+    match kind {
+        "number" => v.is_empty() && !raw(dom, n).is_empty(),
+        _ => dates::is_date(kind) && v.is_empty() && dom.parts.get(&n).is_some_and(dates::Parts::any),
+    }
+}
+
 /// How the value falls outside `min` / `max`, if it does: the range flags.
 fn range_flags(e: &Element, kind: &str, v: &str) -> u32 {
     let mut flags = 0;
@@ -473,15 +601,14 @@ fn range_flags(e: &Element, kind: &str, v: &str) -> u32 {
                 flags |= RANGE_OVERFLOW;
             }
         }
-        // The date and time formats sort as strings.
         "date" | "month" | "week" | "time" | "datetime-local" => {
-            let ok = |s: &str| sanitize(e, s) == s && !s.is_empty();
-            if e.attr("min").is_some_and(|m| ok(m) && v < m) {
-                flags |= RANGE_UNDERFLOW;
+            let (Some(x), min, max) = (dates::number(kind, v), dates::limit(e, "min"), dates::limit(e, "max")) else { return 0 };
+            let (under, over) = (min.is_some_and(|m| x < m), max.is_some_and(|m| x > m));
+            // From a time in the evening to one in the morning is the night: only what is between is wrong.
+            if kind == "time" && min.zip(max).is_some_and(|(a, b)| a > b) {
+                return if under && over { RANGE_UNDERFLOW | RANGE_OVERFLOW } else { 0 };
             }
-            if e.attr("max").is_some_and(|m| ok(m) && v > m) {
-                flags |= RANGE_OVERFLOW;
-            }
+            flags |= if under { RANGE_UNDERFLOW } else { 0 } | if over { RANGE_OVERFLOW } else { 0 };
         }
         _ => {}
     }
@@ -497,10 +624,12 @@ pub fn has_range(e: &Element) -> bool {
 
 /// The validity flags of a control (0 means valid), or `None` if it is not validated.
 pub fn validity(dom: &Dom, n: NodeId) -> Option<u32> {
-    if !will_validate(dom, n) {
-        return None;
-    }
-    let e = dom.element(n)?;
+    if will_validate(dom, n) { flaws(dom, n) } else { None }
+}
+
+/// The same whether it is validated or not: a script can ask it of a control that is switched off.
+pub fn flaws(dom: &Dom, n: NodeId) -> Option<u32> {
+    let e = dom.element(n).filter(|e| e.ns.is_none() && matches!(e.tag.as_str(), "input" | "textarea" | "select" | "button"))?;
     let mut flags = 0;
     if dom.custom_errors.get(&n).is_some_and(|m| !m.is_empty()) {
         flags |= CUSTOM_ERROR;
@@ -520,12 +649,23 @@ pub fn validity(dom: &Dom, n: NodeId) -> Option<u32> {
     } else if e.attr("required").is_some() {
         let missing = match kind.as_str() {
             "checkbox" => !on(e),
-            "range" | "color" | "submit" => false,
-            _ => v.is_empty(),
+            "range" | "color" | "submit" | "hidden" | "button" | "reset" | "image" => false,
+            "file" | "select" => v.is_empty(),
+            // Nothing is missing where nothing can be filled in.
+            _ => v.is_empty() && e.attr("readonly").is_none() && !disabled(dom, n),
         };
         if missing {
             flags |= VALUE_MISSING;
         }
+    }
+    if unread(dom, n, &kind, &v) {
+        flags |= BAD_INPUT;
+    }
+    // How long a text is counts once the user had a hand in it.
+    if dom.typed.contains(&n) && !v.is_empty() && matches!(kind.as_str(), "text" | "search" | "url" | "tel" | "email" | "password" | "textarea") {
+        let limit = |name: &str| e.attr(name).and_then(|m| m.trim().parse::<usize>().ok());
+        let long = v.encode_utf16().count();
+        flags |= if limit("maxlength").is_some_and(|m| long > m) { TOO_LONG } else { 0 } | if limit("minlength").is_some_and(|m| long < m) { TOO_SHORT } else { 0 };
     }
     if e.tag != "input" || v.is_empty() {
         return Some(flags);
@@ -555,12 +695,8 @@ pub fn validity(dom: &Dom, n: NodeId) -> Option<u32> {
         }
     }
     flags |= range_flags(e, &kind, &v);
-    if let (Some(step), Some(x)) = (step_of(e, &kind), parse_number(&v)) {
-        let base = e.attr("min").and_then(parse_number).or_else(|| e.attr("value").and_then(parse_number)).unwrap_or(0.0);
-        let r = ((x - base) / step).abs();
-        if (r - r.round()).abs() > 1e-7 * r.max(1.0) {
-            flags |= STEP_MISMATCH;
-        }
+    if dates::step(e).is_some() && dates::number(&kind, &v).is_some_and(|x| !dates::on_step(e, x)) {
+        flags |= STEP_MISMATCH;
     }
     Some(flags)
 }
@@ -640,8 +776,10 @@ mod tests {
         assert_eq!(held("type=checkbox"), "on");
         assert_eq!(held("type=radio value=yes"), "yes");
         assert_eq!(given("type=color", "#FFAA00"), "#ffaa00");
-        assert_eq!(given("type=color", "red"), "#000000");
-        assert_eq!(given("type=color", "#fa0"), "#000000");
+        // Any colour of CSS, but none that is not plain to see.
+        for (v, is) in [("red", "#ff0000"), ("#fa0", "#ffaa00"), ("rgb(1, 2, 3)", "#010203"), ("#11223380", "#112233"), ("transparent", "#000000"), ("currentcolor", "#000000"), ("red blue", "#000000"), ("reddish", "#000000")] {
+            assert_eq!(given("type=color", v), is, "{v}");
+        }
         assert_eq!(held("type=color"), "#000000");
     }
 
@@ -652,6 +790,10 @@ mod tests {
             assert_eq!(given("type=date", bad), "", "{bad}");
         }
         assert_eq!(given("type=date", "2000-02-29"), "2000-02-29");
+        // As far as dates go.
+        assert_eq!((given("type=date", "275760-09-13"), given("type=date", "275760-09-14"), given("type=month", "275760-10"), given("type=date", "275761-01-01")), ("275760-09-13".into(), String::new(), String::new(), String::new()));
+        assert_eq!((given("type=week", "2021-W53"), given("type=datetime-local", "2024-01-01 10:00:00.100")), (String::new(), "2024-01-01T10:00:00.1".into()));
+        assert_eq!((given("type=datetime-local", "2024-01-01T10:00:00.000"), given("type=datetime-local", "2024-01-01T10:20:30")), ("2024-01-01T10:00".into(), "2024-01-01T10:20:30".into()));
         assert_eq!(given("type=date", "12024-12-31"), "12024-12-31");
         assert_eq!(given("type=month", "2024-12"), "2024-12");
         assert_eq!(given("type=month", "2024-13"), "");

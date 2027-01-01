@@ -1148,6 +1148,19 @@ fn clone_node(dom: &mut Dom, n: NodeId, deep: bool) -> NodeId {
         NodeData::Document => NodeData::Element(Element::new("#document-fragment", Vec::new())),
     };
     let id = dom.create(data);
+    // A copy of a control holds what the control does.
+    if matches!(dom.tag(n), "input" | "textarea") {
+        let checked = dom.element(n).and_then(|e| e.checked);
+        if let NodeData::Element(e) = &mut dom.nodes[id].data {
+            e.checked = checked;
+        }
+        if let Some(v) = dom.values.get(&n).cloned() {
+            dom.values.insert(id, v);
+        }
+        if let Some(f) = dom.files.get(&n).cloned() {
+            dom.files.insert(id, f);
+        }
+    }
     if let Some(d) = dom.xml.get(&n).cloned() {
         dom.xml.insert(id, d);
     }
@@ -1706,6 +1719,8 @@ fn natives() -> Vec<(&'static str, NativeFn)> {
         let (name, value) = (str_arg(a, 1, ctx)?, str_arg(a, 2, ctx)?);
         if let Some(n) = id_arg(a, 0) {
             host(|h| {
+                let input = h.dom.tag(n) == "input";
+                let was = (input && name == "type").then(|| (h.dom.element(n).map(crate::forms::input_type).unwrap_or_default(), crate::forms::value(&h.dom, n)));
                 if let NodeData::Element(e) = &mut h.dom.nodes[n].data {
                     let mut had = true;
                     let old = match e.attrs.iter_mut().find(|(k, _)| *k == name) {
@@ -1720,6 +1735,11 @@ fn natives() -> Vec<(&'static str, NativeFn)> {
                     h.note("setAttr", n, &name);
                     h.attr_changed(n, &name, &old, &value, had);
                 }
+                match was {
+                    Some(was) => crate::forms::turned(&mut h.dom, n, was),
+                    None if input && matches!(name.as_str(), "name" | "form") => crate::forms::joined(&mut h.dom, n),
+                    None => {}
+                }
             });
         }
         Ok(UNDEFINED)
@@ -1728,6 +1748,8 @@ fn natives() -> Vec<(&'static str, NativeFn)> {
         let name = str_arg(a, 1, ctx)?;
         if let Some(n) = id_arg(a, 0) {
             host(|h| {
+                let input = h.dom.tag(n) == "input";
+                let was = (input && name == "type").then(|| (h.dom.element(n).map(crate::forms::input_type).unwrap_or_default(), crate::forms::value(&h.dom, n)));
                 if let NodeData::Element(e) = &mut h.dom.nodes[n].data {
                     let Some(old) = e.attr(&name).map(|v| v.to_string()) else { return };
                     e.attrs.retain(|(k, _)| *k != name);
@@ -1735,6 +1757,11 @@ fn natives() -> Vec<(&'static str, NativeFn)> {
                     e.refresh();
                     h.note("removeAttr", n, &name);
                     h.attr_changed(n, &name, &old, "", false);
+                }
+                match was {
+                    Some(was) => crate::forms::turned(&mut h.dom, n, was),
+                    None if input && matches!(name.as_str(), "name" | "form") => crate::forms::joined(&mut h.dom, n),
+                    None => {}
                 }
             });
         }
@@ -1783,6 +1810,7 @@ fn natives() -> Vec<(&'static str, NativeFn)> {
             h.dom.nodes[c].parent = Some(p);
             crate::dom::changed();
             h.note("insert", c, "");
+            crate::forms::joined(&mut h.dom, c);
             if h.tree_changed(c) {
                 h.has_seen(h.dom.up(c).unwrap_or(c));
             }
@@ -2039,14 +2067,18 @@ fn natives() -> Vec<(&'static str, NativeFn)> {
         let Some(n) = id_arg(a, 0) else { return Ok(NULL) };
         Ok(host(|h| h.dom.element(n).and_then(|e| e.checked).map(Value::from).unwrap_or(NULL)))
     }));
+    // __ticked(id) -> the button that is ticked in the group of a radio button, or null
+    v.push(("__ticked", |_, _, a| {
+        let Some(n) = id_arg(a, 0) else { return Ok(NULL) };
+        let on = |h: &Host, r: NodeId| h.dom.element(r).is_some_and(|e| e.checked.unwrap_or(e.attr("checked").is_some()));
+        Ok(host(|h| crate::forms::radio_group(&h.dom, n).into_iter().find(|&r| on(h, r))).map_or(NULL, |r| Value::from(r as i32)))
+    }));
     v.push(("__setChecked", |ctx, _, a| {
         let on = ctx.truthy(a.get(1));
         if let Some(n) = id_arg(a, 0) {
             host(|h| {
-                if let NodeData::Element(e) = &mut h.dom.nodes[n].data {
-                    e.checked = Some(on);
-                    h.touch_in(n);
-                }
+                crate::forms::check(&mut h.dom, n, on);
+                h.touch_in(n);
             });
         }
         Ok(UNDEFINED)
@@ -2081,7 +2113,7 @@ fn natives() -> Vec<(&'static str, NativeFn)> {
                 h.dom.ui.focus = n;
                 h.dom.ui.scroll = (0.0, 0.0);
                 let len = n.map_or(0, |n| crate::forms::raw(&h.dom, n).chars().count());
-                (h.dom.ui.caret, h.dom.ui.anchor) = (len, len);
+                (h.dom.ui.caret, h.dom.ui.anchor, h.dom.ui.part) = (len, len, 0);
                 h.styles.clear();
                 h.complete.clear();
                 h.layouts.clear();
@@ -2300,6 +2332,10 @@ fn natives() -> Vec<(&'static str, NativeFn)> {
                 if h.dom.ui.focus == Some(n) && crate::forms::raw(&h.dom, n) != text {
                     (h.dom.ui.caret, h.dom.ui.anchor) = (len, len);
                 }
+                h.dom.untyped(n);
+                // Only the user can leave something in a field that is no value of it.
+                let strict = h.dom.element(n).is_some_and(|e| e.tag == "input" && crate::dates::step_scale(&crate::forms::input_type(e)).is_some());
+                let text = if strict { h.dom.element(n).map(|e| crate::forms::sanitize(e, &text)).unwrap_or_default() } else { text };
                 h.dom.values.insert(n, text);
                 h.touch();
             });
@@ -2309,6 +2345,7 @@ fn natives() -> Vec<(&'static str, NativeFn)> {
     v.push(("__resetValue", |_, _, a| {
         if let Some(n) = id_arg(a, 0) {
             host(|h| {
+                h.dom.untyped(n);
                 h.dom.values.remove(&n);
                 h.dom.custom_errors.remove(&n);
                 if let NodeData::Element(e) = &mut h.dom.nodes[n].data {
@@ -2319,8 +2356,9 @@ fn natives() -> Vec<(&'static str, NativeFn)> {
         }
         Ok(UNDEFINED)
     }));
-    v.push(("__validity", |_, _, a| {
-        Ok(Value::from(id_arg(a, 0).and_then(|n| host(|h| crate::forms::validity(&h.dom, n))).map(|f| f as i32).unwrap_or(-1)))
+    v.push(("__validity", |ctx, _, a| {
+        let ask = if ctx.truthy(a.get(1)) { crate::forms::flaws } else { crate::forms::validity };
+        Ok(Value::from(id_arg(a, 0).and_then(|n| host(|h| ask(&h.dom, n))).map(|f| f as i32).unwrap_or(-1)))
     }));
     v.push(("__custom", |ctx, _, a| Ok(id_arg(a, 0).map(|n| s(host(|h| h.dom.custom_errors.get(&n).cloned().unwrap_or_default()).as_str(), ctx)).unwrap_or(s("", ctx)))));
     // __formValue(id, JSON of [name, value] pairs) and __states(id, JSON of names): what a custom element keeps to itself
@@ -2747,6 +2785,72 @@ fn natives() -> Vec<(&'static str, NativeFn)> {
     v.push(("__rest", |ctx, _, _| {
         ctx.rest(|name| PRELUDE.iter().any(|p| p.0 == name));
         Ok(UNDEFINED)
+    }));
+    // __dateNumber(type, value) -> number, __dateText(type, number) -> value, for the types `dates` knows
+    v.push(("__dateNumber", |ctx, _, a| {
+        let (kind, v) = (str_arg(a, 0, ctx)?, str_arg(a, 1, ctx)?);
+        Ok(Value::from(crate::dates::number(&kind, &v).filter(|_| !v.is_empty()).unwrap_or(f64::NAN)))
+    }));
+    v.push(("__dateText", |ctx, _, a| {
+        let (kind, n) = (str_arg(a, 0, ctx)?, ctx.to_num(a.get(1))?);
+        Ok(s(&crate::dates::text(&kind, n), ctx))
+    }));
+    // __steps(id) -> [step or 0, what steps are counted from, least, most]
+    v.push(("__steps", |ctx, _, a| {
+        let n = id_arg(a, 0);
+        let of = host(|h| {
+            let e = n.and_then(|n| h.dom.element(n))?;
+            let (least, most) = crate::dates::ends(&crate::forms::input_type(e));
+            use crate::dates::{limit, step, step_base};
+            Some([step(e).unwrap_or(0.0), step_base(e), limit(e, "min").unwrap_or(least), limit(e, "max").unwrap_or(most)])
+        });
+        Ok(array(of.unwrap_or_default().map(Value::from), ctx))
+    }));
+    // __fault(id) -> what is wrong with a control; __complain(id, text): say so to the user, at the control
+    v.push(("__fault", |ctx, _, a| Ok(id_arg(a, 0).map(|n| s(&host(|h| crate::validity::message(&h.dom, n)), ctx)).unwrap_or(s("", ctx)))));
+    v.push(("__complain", |ctx, _, a| {
+        let text = str_arg(a, 1, ctx)?;
+        if let Some(n) = id_arg(a, 0) {
+            crate::pickers::ask(n, Some(text));
+        }
+        Ok(UNDEFINED)
+    }));
+    // __openPicker(id) -> whether it will be: only just after the user did something
+    v.push(("__openPicker", |_, _, a| {
+        let Some(n) = id_arg(a, 0).filter(|_| crate::apart::lately()) else { return Ok(Value::from(false)) };
+        crate::pickers::ask(n, None);
+        Ok(Value::from(true))
+    }));
+    // __files(id, or null and numbers) -> JSON of [number, name, type, size, changed, place in the folder]; __setFiles(id, JSON of numbers)
+    v.push(("__files", |ctx, _, a| {
+        let list = match id_arg(a, 0) {
+            Some(n) => host(|h| h.dom.files.get(&n).cloned().unwrap_or_default()),
+            None => str_arg(a, 1, ctx)?.split(',').filter_map(|k| crate::files::by_key(k.parse().ok()?)).collect(),
+        };
+        let told: Vec<_> = list.iter().map(|f| serde_json::json!([f.key, f.name, f.kind, f.size, f.modified, f.relative])).collect();
+        Ok(s(&serde_json::Value::from(told).to_string(), ctx))
+    }));
+    v.push(("__setFiles", |ctx, _, a| {
+        let keys: Vec<usize> = serde_json::from_str(&str_arg(a, 1, ctx)?).unwrap_or_default();
+        if let Some(n) = id_arg(a, 0) {
+            host(|h| {
+                h.dom.files.insert(n, keys.into_iter().filter_map(crate::files::by_key).collect());
+                h.touch();
+            });
+        }
+        Ok(UNDEFINED)
+    }));
+    // __keepFile(name, type, changed, ArrayBuffer, from, length) -> its number; __fileBytes(number, from, to) -> ArrayBuffer, or null if it is not to be read
+    v.push(("__keepFile", |ctx, _, a| {
+        let (name, kind, modified) = (str_arg(a, 0, ctx)?, str_arg(a, 1, ctx)?, or_zero(a, 2, ctx)?);
+        let (from, n) = (or_zero(a, 4, ctx)? as usize, or_zero(a, 5, ctx)? as usize);
+        let bytes = a.get(3).to_obj().and_then(|o| o.buffer()).and_then(|d| d.bytes.get(from..from + n).map(<[u8]>::to_vec)).unwrap_or_default();
+        Ok(Value::from(crate::files::made(name, kind, modified, bytes).key as f64))
+    }));
+    v.push(("__fileBytes", |ctx, _, a| {
+        let (key, from, to) = (or_zero(a, 0, ctx)?, or_zero(a, 1, ctx)?, or_zero(a, 2, ctx)?);
+        let bytes = crate::files::by_key(key as usize).and_then(|f| f.read(from as u64, to as u64));
+        Ok(bytes.map_or(NULL, |b| buffer(b, ctx)))
     }));
     // __blobPut(url, type, ArrayBuffer, from, length), __blobGet(url) -> [type, ArrayBuffer] or null, __blobDrop(url)
     v.push(("__blobPut", |ctx, _, a| {

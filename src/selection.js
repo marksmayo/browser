@@ -289,7 +289,7 @@
     get kind() { const [s, e] = store(this); return s.mode === 'shut' ? '' : e.file ? 'file' : 'string'; }
     get type() { const [s, e] = store(this); return s.mode === 'shut' ? '' : e.type; }
     getAsString(f) { const [s, e] = store(this); if (typeof f === 'function' && s.mode !== 'shut' && !e.file) { const t = e.data; soon(() => f(t)); } }
-    getAsFile() { const [s, e] = store(this); return s.mode !== 'shut' && e.file ? e.file : null; }
+    getAsFile() { const [s, e] = store(this); return s.mode !== 'shut' && e.file instanceof Blob ? e.file : null; }
     webkitGetAsEntry() { return null; }
   }
   class DataTransferItemList {
@@ -320,7 +320,6 @@
     *[Symbol.iterator]() { for (let i = 0; i < this.length; i++) { const s = store(this); yield item(s, s.list[i]); } }
   }
   const item = (s, e) => e.item || (e.item = new DataTransferItem(KEY, s, e));
-  const listOfFiles = (files) => { const l = Object.create(g.FileList ? g.FileList.prototype : Object.prototype); files.forEach((f, i) => { l[i] = f; }); defineProperty(l, 'length', { value: files.length }); defineProperty(l, 'item', { value: (i) => files[i] || null }); return l; };
   class DataTransfer {
     constructor() {
       const s = { mode: 'write', list: [], items: null, drop: 'none', allowed: 'none' };
@@ -333,7 +332,7 @@
     set effectAllowed(v) { if (/^(none|copy|copyLink|copyMove|link|linkMove|move|all|uninitialized)$/.test(v) && store(this).mode === 'write') store(this).allowed = v; }
     get items() { return store(this).items; }
     get types() { const s = store(this), out = s.mode === 'shut' ? [] : s.list.filter((e) => !e.file).map((e) => e.type); if (s.mode !== 'shut' && s.list.some((e) => e.file)) out.push('Files'); return Object.freeze(out); }
-    get files() { const s = store(this); return listOfFiles(s.mode === 'shut' ? [] : s.list.filter((e) => e.file).map((e) => e.file)); }
+    get files() { const s = store(this); return I.forSelections.list(s.mode === 'shut' ? [] : s.list.filter((e) => e.file instanceof Blob).map((e) => e.file)); }
     getData(type) {
       if (!arguments.length) throw new TypeError('1 argument required');
       const s = store(this), k = kind(type), e = s.mode === 'shut' ? null : s.list.find((o) => !o.file && o.type === k);
@@ -352,6 +351,17 @@
     setDragImage() {}
   }
   for (const [k, v] of Object.entries({ DataTransfer, DataTransferItem, DataTransferItemList })) expose(k, v);
+
+  // Files of the user's are over the page, which learns what they are only once they are dropped.
+  I.forSelections.drag = (files, tell) => {
+    const d = new DataTransfer(), s = stores.get(d);
+    s.list.push(...(files ? files.map((file) => ({ type: file.type, file })) : [{ type: '', file: true }]));
+    s.mode = 'read';
+    s.allowed = 'all';
+    const go = tell(d);
+    s.mode = 'shut';
+    return go;
+  };
 
   // ---------------------------------------------------------------- copy, cut and paste
   const bytesOf = async (b) => toByteString(new Uint8Array(await b.arrayBuffer()));

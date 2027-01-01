@@ -661,7 +661,7 @@ fn is_sub(c: &LBox, a: usize) -> bool {
 fn fills(c: &LBox, how: Align) -> bool {
     match c.kind {
         Kind::Replaced(Replaced::Color(_)) => false,
-        Kind::Replaced(Replaced::Checkbox(_) | Replaced::Radio(_) | Replaced::Range(_)) => matches!(how, Align::Stretch | Align::Normal),
+        Kind::Replaced(Replaced::Checkbox(_) | Replaced::Radio(_) | Replaced::Range(..)) => matches!(how, Align::Stretch | Align::Normal),
         Kind::Replaced(_) => how == Align::Stretch,
         _ => matches!(how, Align::Stretch | Align::Normal),
     }

@@ -118,7 +118,12 @@ Done:
   typing, follows its links, may refuse to be framed (`X-Frame-Options`, `frame-ancestors`), and sends
   the page around it elsewhere only after the user acted on it. An `<object>` shows a document as a frame does.
 - Forms (`src/interact.rs`): typing, selection, clipboard, undo, lists, focus by mouse and Tab,
-  validation, and sending by GET and POST.
+  validation, and sending by GET and POST. Dates, times, months and weeks are typed part by part in the
+  order the system writes them (`src/fields.rs`, `src/dates.rs`) or taken from a calendar or clock; colours
+  are mixed or typed; text fields and sliders have their `<datalist>` (`src/pickers.rs`). Files come from the
+  system's chooser (`src/shell/chooser.rs`) or are dropped on the page, which learns what is in them but not
+  where they are (`src/files.rs`). A bubble at the first invalid field says what is wrong (`src/validity.rs`),
+  and the caret blinks without the page being drawn again (`src/caret.rs`).
 
 | # | Task | Size |
 |---|---|:---:|
@@ -141,7 +146,7 @@ Done:
 | 3.16 | Frames of the page's own origin: scrolling and typing inside them | M |
 | 3.17 | Frames of other origins: the rest of `sandbox`, `allow` and permission policies, storage kept apart by the outermost site, `window.frames[n]` and `length`, history, the menu of the other button, a see-through background | L |
 | 3.18 | `contenteditable` | L |
-| 3.19 | Date, colour and file pickers; messages for invalid fields; a blinking caret | M |
+| 3.19 | Pickers that reach outside of a small frame of another origin; an eyedropper; asking before a whole folder is given to a page; the `formdata` event, and forms sent into a frame by `target`; the files of a folder dropped on a page (`webkitGetAsEntry`) | M |
 | 3.20 | Input methods for composed text | M |
 
 ### HTML

@@ -1412,7 +1412,7 @@ fn matches_compound(dom: &Dom, node: NodeId, e: &Element, c: &Compound) -> bool 
             Pseudo::FocusWithin => dom.ui.focus.is_some() && dom.holds(node, dom.ui.focus),
             Pseudo::Target => dom.ui.target == Some(node),
             Pseudo::PlaceholderShown => e.attr("placeholder").is_some() && crate::forms::value(dom, node).is_empty(),
-            Pseudo::Open => e.attr("open").is_some() && matches!(e.tag.as_str(), "details" | "dialog"),
+            Pseudo::Open => (e.attr("open").is_some() && matches!(e.tag.as_str(), "details" | "dialog")) || dom.ui.open == Some(node),
             Pseudo::Not(inner) => !matches_compound(dom, node, e, inner),
             Pseudo::Is(list, _) => list.iter().any(|s| s.pseudo_el == PseudoEl::None && matches(dom, node, s, s.compounds.len() - 1)),
             Pseudo::NotAny(list, _) => !list.iter().any(|s| matches(dom, node, s, s.compounds.len() - 1)),
@@ -1609,6 +1609,7 @@ input[type=search] { box-sizing: border-box }
 input[type=color] { border: 1px solid #767676; padding: 1px 2px; background-color: #efefef; cursor: default }
 *|*:focus-visible { outline: 2px solid #1a73e8 }
 input[type=search], input[type=text], input:not([type]) { cursor: text }
+input[type=date], input[type=time], input[type=datetime-local], input[type=month], input[type=week] { font-family: monospace; cursor: default }
 summary, label { cursor: default }
 a:any-link, svg|a:any-link { cursor: pointer }
 textarea { resize: both; white-space: pre-wrap; overflow-wrap: break-word; cursor: text; font-family: monospace; vertical-align: text-bottom; padding: 2px;
@@ -2745,7 +2746,7 @@ pub struct Engine {
 fn has_state(p: &Pseudo) -> bool {
     match p {
         Pseudo::Hover | Pseudo::Active | Pseudo::Focus | Pseudo::FocusVisible | Pseudo::FocusWithin | Pseudo::PlaceholderShown
-        | Pseudo::Valid | Pseudo::Invalid | Pseudo::InRange | Pseudo::OutOfRange | Pseudo::Checked => true,
+        | Pseudo::Valid | Pseudo::Invalid | Pseudo::InRange | Pseudo::OutOfRange | Pseudo::Checked | Pseudo::Open => true,
         Pseudo::Not(c) => c.pseudos.iter().any(has_state),
         Pseudo::Is(l, _) | Pseudo::NotAny(l, _) => l.iter().any(|s| s.compounds.iter().any(|c| c.pseudos.iter().any(has_state))),
         Pseudo::Has(l) => l.iter().any(|(_, s)| s.compounds.iter().any(|c| c.pseudos.iter().any(has_state))),

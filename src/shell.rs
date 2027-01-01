@@ -61,6 +61,9 @@ fn edge_at(x: f32, y: f32, w: f32, h: f32, reach: f32) -> Option<u8> {
 
 mod apps;
 mod bar;
+mod blink;
+mod chooser;
+pub(crate) use chooser::choose_file;
 mod dev;
 mod findbar;
 mod omnibox;
@@ -131,6 +134,10 @@ struct Open {
 
 /// What came of asking the user for a file: `None` if there was no way to ask.
 pub(crate) type Chosen = Option<Option<std::path::PathBuf>>;
+/// The same of any number of files.
+type Given = Option<Vec<std::path::PathBuf>>;
+/// The page that asked, if one did, and whether for a folder.
+type Asker = Option<(std::sync::mpsc::Sender<Cmd>, bool)>;
 
 /// A page on its way: the tab's page thread is fetching and building it.
 struct Loading {
@@ -247,7 +254,16 @@ struct App {
     clip: String,
     /// The user is being asked for a file to open; the answer comes here.
     choosing: bool,
-    files: (std::sync::mpsc::Sender<Chosen>, std::sync::mpsc::Receiver<Chosen>),
+    files: (std::sync::mpsc::Sender<(Asker, Given)>, std::sync::mpsc::Receiver<(Asker, Given)>),
+    /// Files are held over the window; and those just let go over it.
+    dragging: bool,
+    dropped: Vec<std::path::PathBuf>,
+    /// The caret as the window shows it, when it last had reason to show, and whether it does now.
+    caret: Option<crate::caret::Caret>,
+    caret_from: std::time::Instant,
+    caret_on: bool,
+    /// The window is the one in front.
+    focused: bool,
     /// The bookmarks bar, the lists and the bubble of the places, and the editing of the address.
     places: bar::Places,
     /// The window written down as it changes, and brought back.
@@ -702,42 +718,6 @@ impl App {
         self.load(Url::parse("about:history#clear").unwrap(), true);
     }
 
-    /// Ask the user for a file and show it. The asking is done off this thread, by the
-    /// system's own file chooser; the answer is taken in `files_chosen`.
-    fn open_file(&mut self) {
-        if self.choosing {
-            return;
-        }
-        self.choosing = true;
-        let (tx, wake) = (self.files.0.clone(), self.wake.clone());
-        let spawned = std::thread::Builder::new().name("file chooser".into()).spawn(move || {
-            let _ = tx.send(choose_file("Open file", "Pages and pictures|*.html;*.htm;*.xhtml;*.svg;*.txt;*.png;*.jpg;*.jpeg;*.gif;*.webp"));
-            wake();
-        });
-        if spawned.is_err() {
-            let _ = self.files.0.send(None);
-        }
-    }
-
-    fn files_chosen(&mut self) {
-        while let Ok(chosen) = self.files.1.try_recv() {
-            self.choosing = false;
-            match chosen {
-                Some(Some(path)) => {
-                    if let Ok(url) = Url::from_file_path(&path) {
-                        self.load(url, true);
-                    }
-                }
-                Some(None) => {}
-                None => {
-                    self.focus_address();
-                    self.status = Some("There is no file chooser here: type the path of the file as the address".to_string());
-                }
-            }
-            self.redraw();
-        }
-    }
-
     fn hit(&mut self, x: f32, y: f32) -> Hit {
         let s = self.scale;
         // A window that does not fill the screen is sized by its edges.
@@ -974,6 +954,12 @@ impl App {
             Note::WheelUnhandled(dy) => {
                 if active {
                     self.scroll_by(dy);
+                }
+            }
+            Note::Choose(ask, to) => self.page_wants(i, ask, to),
+            Note::Dropped(files) => {
+                if active {
+                    self.show_dropped(files);
                 }
             }
             Note::Link(link, cursor) => {
@@ -1214,6 +1200,7 @@ impl App {
         let size = window.inner_size();
         let (w, h) = (size.width.max(1), size.height.max(1));
         self.render(w, h);
+        self.caret_drawn();
         let Some(surface) = &mut self.surface else { return };
         if surface.resize(NonZeroU32::new(w).unwrap(), NonZeroU32::new(h).unwrap()).is_err() {
             return;
@@ -1237,6 +1224,8 @@ impl App {
         let h = h - (self.dev_h() as u32).min(h);
         let (vw, vh) = (w as f32, (h as f32 - top).max(1.0));
 
+        self.caret = None;
+        crate::caret::forget();
         // Page: the frame its thread last painted. It may be for another scroll offset or size
         // (the thread is catching up, or busy): what overlaps is shown where it now belongs.
         self.send_view(self.active);
@@ -1263,6 +1252,15 @@ impl App {
                 }
                 let (dst, src) = (y as usize * cw, row as usize * f.w);
                 self.canvas.px[dst..dst + n].copy_from_slice(&f.px[src..src + n]);
+            }
+            // While the address is typed the page has no caret.
+            self.caret = f.caret.as_ref().and_then(|c| c.moved(first + dy));
+            if let Some(c) = self.caret.take() {
+                if self.editing {
+                    c.show(&mut self.canvas, false);
+                } else {
+                    self.caret = Some(c);
+                }
             }
             let height = tab.height * ps;
             // Around a page shown as in a smaller window there is nothing.
@@ -1601,55 +1599,6 @@ pub(crate) fn page_view(px: (f32, f32), scale: f32, zoom: f32) -> (f32, f32, f32
     (px.0 / s, px.1.max(1.0) / s, s)
 }
 
-/// Ask the user for a file with the system's own chooser, by way of a helper every system has.
-/// `None` if there is no such helper; `Some(None)` if the user chose nothing. `title` and `kinds`
-/// (what Windows lists first: a name and its patterns) are words of this program's own.
-pub(crate) fn choose_file(title: &str, kinds: &str) -> Chosen {
-    // No test opens a window on the screen of whoever runs it.
-    if cfg!(test) {
-        return None;
-    }
-    let _ = kinds;
-    use std::process::{Command, Stdio};
-    let mut tries: Vec<Command> = Vec::new();
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        let script = format!("[Console]::OutputEncoding = [Text.Encoding]::UTF8; Add-Type -AssemblyName System.Windows.Forms; \
-            $d = New-Object System.Windows.Forms.OpenFileDialog; $d.Title = '{title}'; \
-            $d.Filter = '{kinds}|All files|*.*'; \
-            $f = New-Object System.Windows.Forms.Form -Property @{{ TopMost = $true }}; \
-            if ($d.ShowDialog($f) -eq 'OK') {{ [Console]::Out.Write($d.FileName) }}");
-        let mut c = Command::new("powershell");
-        c.args(["-NoProfile", "-NonInteractive", "-STA", "-Command", &script]);
-        // No console window of its own.
-        c.creation_flags(0x0800_0000);
-        tries.push(c);
-    }
-    #[cfg(target_os = "macos")]
-    {
-        let mut c = Command::new("osascript");
-        c.args(["-e", &format!("POSIX path of (choose file with prompt \"{title}\")")]);
-        tries.push(c);
-    }
-    #[cfg(all(unix, not(target_os = "macos")))]
-    {
-        let mut c = Command::new("zenity");
-        c.args(["--file-selection", &format!("--title={title}")]);
-        tries.push(c);
-        let mut c = Command::new("kdialog");
-        c.args(["--title", title, "--getopenfilename"]);
-        tries.push(c);
-    }
-    for mut c in tries {
-        if let Ok(out) = c.stdin(Stdio::null()).stderr(Stdio::null()).output() {
-            let path = String::from_utf8_lossy(&out.stdout).trim().to_string();
-            return Some((!path.is_empty()).then(|| path.into()));
-        }
-    }
-    None
-}
-
 /// What the window does with what the system tells it of the pointer, the keys and itself.
 /// Each answers whether the window is to close.
 impl App {
@@ -1678,7 +1627,12 @@ impl App {
             }
             WindowEvent::RedrawRequested => self.draw(),
             WindowEvent::ModifiersChanged(m) => self.mods = m.state(),
+            WindowEvent::HoveredFile(_) => self.files_over(true),
+            WindowEvent::HoveredFileCancelled => self.files_over(false),
+            WindowEvent::DroppedFile(path) => self.dropped.push(path),
+            WindowEvent::Focused(true) => self.in_front(true),
             WindowEvent::Focused(false) => {
+                self.in_front(false);
                 self.alt_alone = false;
                 self.close_menu();
             }
@@ -1823,6 +1777,7 @@ impl App {
                         let clicks = if again { self.last_press.map_or(1, |p| p.2 + 1) } else { 1 };
                         self.last_press = Some((now, at, clicks));
                         self.pressing = true;
+                        self.steady();
                         let cmd = if self.mods.control_key() { Cmd::OpenAside(at.0, at.1) } else { Cmd::Press { x: at.0, y: at.1, clicks } };
                         self.tabs[self.active].remote.send(cmd);
                         self.redraw();
@@ -1847,6 +1802,9 @@ impl App {
 
     /// A key went down (which types `text`) or came up.
     fn key_event(&mut self, key: &Key, text: Option<&str>, pressed: bool, repeat: bool) -> bool {
+        if pressed {
+            self.steady();
+        }
         if self.ask_key(key, pressed, repeat) || self.session_key(key, pressed) || self.dev_keys(key, text, pressed) {
             return false;
         }
@@ -2004,13 +1962,18 @@ impl ApplicationHandler for App {
         self.files_chosen();
         self.places_tick();
         let due = self.session_tick();
+        let held = self.files_tick();
+        let blink = self.blink();
         if self.tabs.iter().any(|t| t.loading.is_some()) {
             if self.tabs[self.active].loading.is_some() {
                 self.redraw();
             }
             el.set_control_flow(ControlFlow::WaitUntil(std::time::Instant::now() + std::time::Duration::from_millis(16)));
+        } else if held {
+            el.set_control_flow(ControlFlow::WaitUntil(std::time::Instant::now() + std::time::Duration::from_millis(50)));
         } else {
-            el.set_control_flow(due.map_or(ControlFlow::Wait, ControlFlow::WaitUntil));
+            // Whichever is due first: the window to be written down, or the caret to come or go.
+            el.set_control_flow(due.into_iter().chain(blink).min().map_or(ControlFlow::Wait, ControlFlow::WaitUntil));
         }
     }
 }
@@ -2111,6 +2074,12 @@ fn new_app(url: Url, size: (u32, u32), wake: Wake, live: bool) -> App {
         clip: String::new(),
         choosing: false,
         files: std::sync::mpsc::channel(),
+        dragging: false,
+        dropped: Vec::new(),
+        caret: None,
+        caret_from: std::time::Instant::now(),
+        caret_on: true,
+        focused: true,
         places: bar::Places::new(),
         session: session::Session::new(),
         app: crate::apps::open().cloned(),
@@ -3125,21 +3094,106 @@ mod tests {
     }
 
     #[test]
+    fn a_page_is_given_the_files_the_user_chose() {
+        let at = site("given", &[("a.txt", "hello")]).to_file_path().unwrap();
+        let mut app = window(data("<title>none</title><body style=margin:0><input type=file id=i style='display:block;height:40px'><script>for (const k of ['change','cancel']) i.addEventListener(k, () => document.title = k + i.files.length)</script>"));
+        let until = |app: &mut App, holds: &dyn Fn(&App) -> bool| {
+            while !holds(app) {
+                let note = app.tabs[0].remote.rx.recv_timeout(Duration::from_secs(20)).expect("waited in vain for the page");
+                app.note(0, note);
+            }
+        };
+        over(&mut app, 30.0, 20.0);
+        click(&mut app, MouseButton::Left);
+        until(&mut app, &|app| app.choosing);
+        // Tests have no chooser, which comes to the same as choosing nothing.
+        while app.choosing {
+            app.files_chosen();
+        }
+        assert!(app.notice.is_some());
+        until(&mut app, &|app| app.tabs[0].title == "cancel0");
+        // Files dropped on it are its own; those dropped beside it are gone to.
+        over(&mut app, 30.0, 20.0);
+        app.event(WindowEvent::HoveredFile(at.clone()));
+        assert!(app.files_tick());
+        app.event(WindowEvent::DroppedFile(at.clone()));
+        assert!(!app.files_tick() && !app.files_tick());
+        until(&mut app, &|app| app.tabs[0].title == "change1");
+        over(&mut app, 30.0, 300.0);
+        app.event(WindowEvent::HoveredFile(at.clone()));
+        app.event(WindowEvent::HoveredFileCancelled);
+        assert!(!app.files_tick());
+        app.event(WindowEvent::DroppedFile(at.clone()));
+        app.files_tick();
+        until(&mut app, &|app| app.tabs[0].loading.is_some());
+        arrive(&mut app);
+        assert!(app.address.ends_with("a.txt"), "{}", app.address);
+        // On the window's own bars it is no page's.
+        point(&mut app, 5.0, 5.0);
+        app.event(WindowEvent::DroppedFile(at));
+        app.files_tick();
+        assert!(app.tabs[0].loading.is_some());
+    }
+
+    #[test]
+    fn the_caret_blinks_without_the_page_being_drawn_again() {
+        let mut app = window(data("<body style=margin:0><input id=i autofocus style='position:absolute;left:0;top:0;font-size:30px'>"));
+        over(&mut app, 50.0, 15.0);
+        click(&mut app, MouseButton::Left);
+        while app.tabs[0].frame.as_ref().is_none_or(|f| f.caret.is_none()) {
+            let note = app.tabs[0].remote.rx.recv_timeout(Duration::from_secs(20)).expect("waited in vain for the page");
+            app.note(0, note);
+        }
+        let (w, h) = (app.canvas.w as u32, app.canvas.h as u32);
+        let draw = |app: &mut App| {
+            app.render(w, h);
+            app.caret_drawn();
+            app.canvas.px.clone()
+        };
+        app.steady();
+        let with = draw(&mut app);
+        let next = app.blink().expect("it goes again");
+        assert!(next > std::time::Instant::now() && app.canvas.px == with);
+        // Its time over, it is gone, whether only it changes or all is drawn.
+        app.caret_from -= Duration::from_millis(600);
+        app.blink();
+        let without = app.canvas.px.clone();
+        let changed = with.iter().zip(&without).filter(|(a, b)| a != b).count();
+        assert!(changed > 10 && changed < 200, "{changed}");
+        assert!(draw(&mut app) == without);
+        // A key brings it back.
+        app.steady();
+        app.blink();
+        assert!(app.canvas.px == with);
+        // Behind another window there is none, and nothing to wake for.
+        app.event(WindowEvent::Focused(false));
+        assert!(draw(&mut app) == without && app.blink().is_none());
+        app.event(WindowEvent::Focused(true));
+        assert!(draw(&mut app) == with);
+        // While the address is typed the caret is there.
+        app.focus_address();
+        app.selected = false;
+        draw(&mut app);
+        let own = app.caret.as_ref().unwrap();
+        assert!((own.y as f32) < app.chrome());
+    }
+
+    #[test]
     fn a_file_is_chosen_to_be_opened() {
         let first = site("open", &[("a.html", A), ("b.html", B)]);
         let mut app = window(data("<title>One</title>one"));
         // The chooser answers off the window's thread: nothing chosen changes nothing.
         app.choosing = true;
-        app.files.0.send(Some(None)).unwrap();
+        app.files.0.send((None, Some(Vec::new()))).unwrap();
         app.files_chosen();
         assert!(!app.choosing && app.tabs[0].loading.is_none());
         // A file chosen is gone to.
-        app.files.0.send(Some(Some(first.to_file_path().unwrap()))).unwrap();
+        app.files.0.send((None, Some(vec![first.to_file_path().unwrap()]))).unwrap();
         app.files_chosen();
         arrive(&mut app);
         assert_eq!((title(&app), app.address.as_str()), ("A", first.as_str()));
         // Where there is no chooser, the address field is where to say which file.
-        app.files.0.send(None).unwrap();
+        app.files.0.send((None, None)).unwrap();
         app.files_chosen();
         assert!(app.editing && app.selected);
         assert!(app.status.as_deref().is_some_and(|s| s.contains("no file chooser")));

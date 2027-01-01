@@ -98,6 +98,8 @@ pub enum Pass {
     Link(Option<Url>, Cursor),
     Open(Url),
     Notice(String),
+    Choose(crate::files::Ask, std::sync::mpsc::Sender<Cmd>),
+    Dropped(Vec<std::path::PathBuf>),
 }
 
 /// The page in a frame, as the page around it knows it.
@@ -109,6 +111,7 @@ struct Kid {
     scroll: f32,
     height: f32,
     picture: Option<Rc<Image>>,
+    caret: Option<crate::caret::Caret>,
     /// The room the picture was painted for, in pixels of the screen.
     drawn: (usize, usize),
     loaded: bool,
@@ -156,6 +159,8 @@ struct Apart {
     focus: Option<NodeId>,
     pressed: Option<NodeId>,
     hover: Option<NodeId>,
+    /// The one files are held over.
+    dragged: Option<NodeId>,
     passed: Vec<Pass>,
     /// How many places were found in which frame.
     found: Vec<(NodeId, usize)>,
@@ -171,7 +176,7 @@ struct Apart {
 impl Apart {
     fn new() -> Apart {
         let (tx, rx) = channel();
-        Apart { kids: HashMap::default(), news: VecDeque::new(), tx, rx, focus: None, pressed: None, hover: None, passed: Vec::new(), found: Vec::new(), changed: false, live: false, loads: 0, ending: Vec::new() }
+        Apart { kids: HashMap::default(), news: VecDeque::new(), tx, rx, focus: None, pressed: None, hover: None, dragged: None, passed: Vec::new(), found: Vec::new(), changed: false, live: false, loads: 0, ending: Vec::new() }
     }
 
     fn end(&mut self, el: NodeId) {
@@ -180,7 +185,7 @@ impl Apart {
             self.ending.push(kid.thread.clone());
             self.changed = true;
         }
-        for held in [&mut self.focus, &mut self.pressed, &mut self.hover] {
+        for held in [&mut self.focus, &mut self.pressed, &mut self.hover, &mut self.dragged] {
             if *held == Some(el) {
                 *held = None;
             }
@@ -250,6 +255,11 @@ pub fn acted() {
 /// Has the user done something on the page of this thread, a moment ago?
 pub fn lately() -> bool {
     ACTED.with(|a| a.get()).is_some_and(|t| t.elapsed() < ACTING)
+}
+
+/// What the user did has been answered, and allows no more.
+pub fn spend() {
+    ACTED.with(|a| a.set(None));
 }
 
 /// As if nobody had touched the page for a while.
@@ -360,7 +370,7 @@ pub fn open(el: NodeId, url: Url, mut above: Vec<Url>, room: (f32, f32), away: A
         });
         a.loads += 1;
         let scale = crate::css::device_scale();
-        let kid = Kid { remote, url: url.clone(), room: (room.0.max(1.0), room.1.max(1.0), scale), scroll: 0.0, height: 0.0, picture: None, drawn: (0, 0), loaded: false, owed: 0, load: a.loads, link: (None, Cursor::Auto), editable: Editable::default(), shown: true, thread };
+        let kid = Kid { remote, url: url.clone(), room: (room.0.max(1.0), room.1.max(1.0), scale), scroll: 0.0, height: 0.0, picture: None, caret: None, drawn: (0, 0), loaded: false, owed: 0, load: a.loads, link: (None, Cursor::Auto), editable: Editable::default(), shown: true, thread };
         kid.remote.send(Cmd::Far(Down::Framed(above, away)));
         kid.remote.send(Cmd::Visible(VISIBLE.with(|v| v.get())));
         kid.view();
@@ -418,6 +428,11 @@ pub fn next_news() -> Option<News> {
 /// What the frames want of the window, since this was last asked.
 pub fn passed() -> Vec<Pass> {
     APART.with(|a| std::mem::take(&mut a.borrow_mut().passed))
+}
+
+/// The caret in that picture.
+pub fn caret(el: NodeId) -> Option<crate::caret::Caret> {
+    APART.with(|a| a.borrow().kids.get(&el).and_then(|k| k.caret.clone()))
 }
 
 /// The picture to draw in the frame of an element.
@@ -559,6 +574,7 @@ pub fn gather(dom: &Dom, at: &Url) -> Option<Url> {
                     Note::Frame(frame) => {
                         (kid.height, kid.scroll, kid.editable, kid.drawn) = (frame.height, frame.scroll, frame.editable, (frame.w, frame.h));
                         kid.picture = Some(Rc::new(pictured(&frame)));
+                        kid.caret = frame.caret;
                         a.changed = true;
                     }
                     Note::Link(link, cursor) => {
@@ -596,6 +612,8 @@ pub fn gather(dom: &Dom, at: &Url) -> Option<Url> {
                     }
                     Note::OpenTab(url) => a.passed.push(Pass::Open(url)),
                     Note::Notice(text) => a.passed.push(Pass::Notice(text)),
+                    Note::Choose(ask, to) => a.passed.push(Pass::Choose(ask, to)),
+                    Note::Dropped(files) => a.passed.push(Pass::Dropped(files)),
                     Note::Up(Up::Found { of, .. }) => a.found.push((el, of)),
                     Note::Up(Up::Heard) => kid.owed = kid.owed.saturating_sub(1),
                     // What is meant for the outermost page goes on up, if this is not it.
@@ -764,6 +782,27 @@ impl Page {
             self.pointer_left();
         }
         Some(link)
+    }
+
+    /// Files are held over the page, or were dropped on it, in a frame of another origin: the page in it is told.
+    pub(crate) fn far_files(&mut self, at: Option<(f32, f32)>, dropped: Option<&[std::path::PathBuf]>) -> bool {
+        if count() == 0 {
+            return false;
+        }
+        let under = at.and_then(|p| self.far_under(p.0, p.1));
+        APART.with(|a| {
+            let mut a = a.borrow_mut();
+            let was = std::mem::replace(&mut a.dragged, under.map(|u| u.0).filter(|_| dropped.is_none()));
+            if let Some(kid) = was.filter(|w| under.map(|u| u.0) != Some(*w)).and_then(|w| a.kids.get(&w)) {
+                kid.remote.send(Cmd::Drag(None));
+            }
+            let Some((kid, at)) = under.and_then(|u| Some((a.kids.get(&u.0)?, u.1))) else { return false };
+            kid.remote.send(match dropped {
+                Some(paths) => Cmd::Drop(at, paths.to_vec()),
+                None => Cmd::Drag(Some(at)),
+            });
+            true
+        })
     }
 
     /// The wheel turned over a frame of another origin: the page in it scrolls, if it can.
@@ -1138,6 +1177,45 @@ mod tests {
         tab.send(Cmd::Press { x: 100.0, y: 50.0, clicks: 1 });
         tab.send(Cmd::Release { x: 100.0, y: 50.0, clicks: 1 });
         assert!(shows(0xFF0000));
+    }
+
+    #[test]
+    fn files_and_the_caret_go_through_a_frame() {
+        let other = serve(|_, _| html("", "<!DOCTYPE html><body style='margin:0;background:#fff'><input type=file id=i style='display:block;height:30px;width:200px'><input autofocus id=t style='display:block;height:30px;width:200px;box-sizing:border-box'><div style='height:40px' id=d></div><script>i.onchange = () => d.style.background = i.files[0].name === 'apart.rs' ? '#0000ff' : '#ff0000'</script>"));
+        let url = around(&other, "/", "");
+        let tab = crate::tabhost::spawn(|| {});
+        tab.send(Cmd::View { scroll: 0.0, vw: 800.0, vh: 600.0, scale: 1.0 });
+        tab.send(Cmd::Load { id: 1, url, push: false, start_page: None, live: true });
+        let until = |wanted: &dyn Fn(&Note) -> bool| loop {
+            match tab.rx.recv_timeout(Duration::from_secs(20)) {
+                Ok(n) if wanted(&n) => break true,
+                Ok(_) => {}
+                Err(_) => break false,
+            }
+        };
+        let here = std::path::PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/src/apart.rs"));
+        let blue = |n: &Note| matches!(n, Note::Frame(f) if f.px[80 * f.w + 100] & 0xFF_FFFF == 0xFF);
+        // The caret is where the frame has it, in the picture of the page around.
+        assert!(until(&|n| matches!(n, Note::Frame(f) if f.px[3 * f.w + 3] & 0xFF_FFFF != 0xFF_FFFF)));
+        tab.send(Cmd::Press { x: 100.0, y: 45.0, clicks: 1 });
+        tab.send(Cmd::Release { x: 100.0, y: 45.0, clicks: 1 });
+        assert!(until(&|n| matches!(n, Note::Frame(f) if f.caret.as_ref().is_some_and(|c| c.y >= 30 && c.y < 60))));
+        // What the frame asks of the user goes up to the window, and the answer straight back.
+        tab.send(Cmd::Press { x: 30.0, y: 15.0, clicks: 1 });
+        tab.send(Cmd::Release { x: 30.0, y: 15.0, clicks: 1 });
+        assert!(until(&|n| match n {
+            Note::Choose(_, to) => to.send(Cmd::Chosen(vec![(here.clone(), String::new())])).is_ok(),
+            _ => false,
+        }));
+        assert!(until(&blue));
+        // Files dropped in it are the frame's too; those it has no use for come back.
+        tab.send(Cmd::Drag(Some((100.0, 80.0))));
+        tab.send(Cmd::Drop((100.0, 80.0), vec![here.clone()]));
+        assert!(until(&|n| matches!(n, Note::Dropped(f) if *f == [here.clone()])));
+        tab.send(Cmd::Drag(Some((100.0, 15.0))));
+        tab.send(Cmd::Drag(Some((500.0, 15.0))));
+        tab.send(Cmd::Drop((500.0, 15.0), vec![here.clone()]));
+        assert!(until(&|n| matches!(n, Note::Dropped(_))));
     }
 
     #[test]
