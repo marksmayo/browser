@@ -6,7 +6,7 @@
 mod flex;
 #[path = "grid.rs"]
 mod grid;
-pub use grid::shown_tracks;
+pub use grid::{shown_tracks, Tracks};
 #[path = "table.rs"]
 mod table;
 
@@ -27,6 +27,8 @@ pub struct Image {
     pub density: f32,
     /// Drawn from an <svg> element in the page, which has no size of its own to insist on.
     pub inline_svg: bool,
+    /// A drawing that does not say what shape it has: it does not keep one when it is made wider.
+    pub shapeless: bool,
     /// May scripts see its pixels? Not those of pictures from elsewhere.
     pub open: bool,
     /// Sent with word that there is no such thing: an `<img>` shows it all the same, an `<object>` does not.
@@ -45,7 +47,7 @@ pub struct Film {
 
 impl Image {
     pub fn new(w: u32, h: u32, rgba: Vec<u8>) -> Image {
-        Image { w, h, rgba, mips: std::cell::OnceCell::new(), density: 1.0, inline_svg: false, open: true, refused: false, film: None }
+        Image { w, h, rgba, mips: std::cell::OnceCell::new(), density: 1.0, inline_svg: false, shapeless: false, open: true, refused: false, film: None }
     }
 
     /// Where a moving picture is at a time: how far into a run, and whether it has stopped.
@@ -757,7 +759,9 @@ pub struct LBox {
     /// A closed list: an arrow shows at its end.
     pub arrow: bool,
     /// Of a grid container: how wide its columns and how tall its rows came out.
-    pub tracks: Option<Box<[Vec<f32>; 2]>>,
+    pub tracks: Option<Box<Tracks>>,
+    /// Of a grid container that absolutely positioned boxes are placed against: its lines.
+    held: Option<Rc<grid::Held>>,
     /// Of a box with columns: where the middle of each gap between two of them is.
     pub rules: Vec<f32>,
 }
@@ -813,6 +817,7 @@ impl LBox {
             middle: false,
             arrow: false,
             tracks: None,
+            held: None,
             rules: Vec::new(),
         }
     }
@@ -1314,6 +1319,8 @@ impl<'a> Builder<'a> {
                         let st = if filling { self.with_style(&st, |s| s.width = if pads > 0.0 { Size::Calc(-pads, 100.0) } else { Size::Pct(100.0) }) } else { st };
                         let (w, h) = match (st.width, st.height) {
                             (Size::Px(w), Size::Px(h)) => (w, h),
+                            (Size::Px(w), _) if crate::svg::shapeless(e) => (w, nh),
+                            (_, Size::Px(h)) if crate::svg::shapeless(e) => (nw, h),
                             (Size::Px(w), _) => (w, w * nh / nw),
                             (_, Size::Px(h)) => (h * nw / nh, h),
                             _ => (nw, nh),
@@ -1324,6 +1331,7 @@ impl<'a> Builder<'a> {
                                     // Its own size still decides the layout when the style leaves it open.
                                     let mut copy = Image::new(img.w, img.h, img.rgba.clone());
                                     copy.inline_svg = true;
+                                    copy.shapeless = img.shapeless;
                                     copy.density = img.w as f32 / nw.max(0.01);
                                     img = Rc::new(copy);
                                 }
@@ -1587,6 +1595,10 @@ impl<'a> Builder<'a> {
     /// Put the first letter of the text in `b` in a box of its own, styled by `::first-letter`.
     /// True once the search is over: the letter is found, or something else comes first.
     fn first_letter(&self, b: &mut LBox, node: NodeId, fl: &Rc<Style>) -> bool {
+        // Pseudo 4, 2.1: what lays its content out in other ways has no first line.
+        if b.is_flex() || b.is_grid() {
+            return true;
+        }
         for i in 0..b.children.len() {
             let c = &mut b.children[i];
             if c.out_of_flow() {
@@ -1648,6 +1660,9 @@ impl<'a> Builder<'a> {
 
     /// Tell the box whose lines come first in `b` what `::first-line` says.
     fn first_line(b: &mut LBox, fl: &Rc<Style>) {
+        if b.is_flex() || b.is_grid() {
+            return;
+        }
         if b.inline_content() {
             b.first_line.get_or_insert_with(|| fl.clone());
         } else if let Some(c) = b.children.iter_mut().find(|c| !c.out_of_flow()) {
@@ -2406,10 +2421,12 @@ pub struct Lay<'a> {
     pub vh: f32,
     font_cache: HashMap<(usize, u16, bool, usize, bool, u32), usize>,
     warped: bool,
-    /// The column widths and gap a subgrid that is about to be laid out takes over.
-    subgrid: Option<(Vec<f32>, f32)>,
+    /// What subgrids have from the grids they are in, by the number of their box.
+    leases: HashMap<u32, Rc<grid::Lease>>,
     /// The bottom of the table around what is being positioned.
     table_area: Rect,
+    /// The grid that absolutely positioned boxes are placed against just now, and its padding.
+    held: Option<(Rc<grid::Held>, [f32; 4])>,
     /// The container of the box about to be laid out runs right to left.
     rtl: bool,
     /// What copies of boxes were laid out to find out.
@@ -2417,14 +2434,14 @@ pub struct Lay<'a> {
     /// What is being laid out is such a copy: only its height and its baselines matter.
     measuring: bool,
     /// The least and greatest widths of the content of boxes that have been asked.
-    widths: HashMap<(u32, u32), (f32, f32)>,
+    widths: HashMap<(u32, u32, u64), (f32, f32)>,
     /// While widths are asked for: the height of the box they are of, or of what it is in, if known.
     tall: Option<f32>,
 }
 
 impl<'a> Lay<'a> {
     pub fn new(fonts: &'a mut Fonts, vw: f32, vh: f32) -> Lay<'a> {
-        Lay { fonts, vw, vh, font_cache: HashMap::default(), warped: false, subgrid: None, table_area: (0.0, 0.0, 0.0, 0.0), rtl: false, tall: None, measured: HashMap::default(), measuring: false, widths: HashMap::default() }
+        Lay { fonts, vw, vh, font_cache: HashMap::default(), warped: false, leases: HashMap::default(), held: None, table_area: (0.0, 0.0, 0.0, 0.0), rtl: false, tall: None, measured: HashMap::default(), measuring: false, widths: HashMap::default() }
     }
 
     pub fn font_for(&mut self, st: &Style) -> usize {
@@ -2609,7 +2626,7 @@ impl<'a> Lay<'a> {
 
     /// The least and the greatest width of a box's content.
     fn intrinsic_content(&mut self, b: &LBox) -> (f32, f32) {
-        let key = (b.id, self.tall.map_or(u32::MAX, f32::to_bits));
+        let key = (b.id, self.tall.map_or(u32::MAX, f32::to_bits), self.lease_mark(b, false));
         if let Some(w) = self.widths.get(&key) {
             return *w;
         }
@@ -2658,6 +2675,9 @@ impl<'a> Lay<'a> {
             let (a, z) = self.intrinsic_outer(c);
             mn = mn.max(a);
             if c.style.float != Float::None {
+                if c.style.clear != Clear::None {
+                    float_run = 0.0;
+                }
                 float_run += z;
                 mx = mx.max(float_run);
             } else {
@@ -2744,7 +2764,12 @@ impl<'a> Lay<'a> {
                     if c.style.float != Float::None {
                         // It stands beside the line: spaces around it are where they would be without it.
                         s.min = s.min.max(a);
+                        if c.style.clear != Clear::None {
+                            s.max = s.max.max(s.line);
+                            s.line -= std::mem::take(&mut s.floats);
+                        }
                         s.line += z;
+                        s.floats += z;
                         continue;
                     }
                     s.meet(THING, within, WordBreak::Normal);
@@ -2884,7 +2909,13 @@ impl<'a> Lay<'a> {
                     b.auto_h = false;
                     shaped = true;
                     let ratio = (st.aspect_ratio.abs(), st.border_box);
-                    Some(self.down(b, ratio, w, cb_w).clamp(least_h, most_h))
+                    let tall = self.down(b, ratio, w, cb_w).clamp(least_h, most_h);
+                    // Sizing 4, 5.1.2, below: the rows of a grid have to know that height.
+                    if b.is_grid() && st.min_height.is_auto() && st.overflow == Overflow::Visible {
+                        Some(tall.max(self.measure(b, cb_w, cb_h, w, true).h.min(most_h)))
+                    } else {
+                        Some(tall)
+                    }
                 }
                 other => other,
             };
@@ -3791,7 +3822,9 @@ impl<'a> Lay<'a> {
                 self.warped = true;
             }
         }
+        let outer_grid = self.held.clone();
         if st.contains_abs() || b.node == Some(usize::MAX) {
+            self.held = b.held.clone().map(|g| (g, b.p));
             let pb = b.padding_box();
             cb = (pb.0, pb.1, pb.2 - pb.0, pb.3 - pb.1);
             if b.node == Some(usize::MAX) {
@@ -3820,8 +3853,9 @@ impl<'a> Lay<'a> {
             }
         }
         for c in &mut children {
-            let mut cb = cb;
+            let (mut cb, mut by_lines) = (cb, true);
             if let Some(i) = &c.inside.clone() {
+                by_lines = false;
                 let (dx, dy) = i.moved(b.w, h.unwrap_or(0.0));
                 shift(c, dx, dy);
                 // CSS 2, 10.1: from where the inline box begins to where it ends.
@@ -3839,7 +3873,15 @@ impl<'a> Lay<'a> {
                 crate::scroll::pin(c, area);
             }
             if c.style.is_abs() {
-                let ccb = if c.style.position == Position::Fixed { (0.0, 0.0, self.vw, self.vh) } else { cb };
+                let ccb = match &self.held {
+                    _ if c.style.position == Position::Fixed => (0.0, 0.0, self.vw, self.vh),
+                    // However deep it is in a grid, its lines are those of that grid (Grid 1, 9).
+                    Some((g, p)) if by_lines => {
+                        let [x, y] = g.area(&c.style.grid_place, p, [cb.2, cb.3]);
+                        (cb.0 + x.0, cb.1 + y.0, x.1 - x.0, y.1 - y.0)
+                    }
+                    _ => cb,
+                };
                 self.layout_abs(c, ccb);
             }
             self.finalize(c, cb, h);
@@ -3858,6 +3900,7 @@ impl<'a> Lay<'a> {
             }
         }
         b.lines = lines;
+        self.held = outer_grid;
     }
 
     fn layout_abs(&mut self, c: &mut LBox, cb: (f32, f32, f32, f32)) {
@@ -3872,12 +3915,29 @@ impl<'a> Lay<'a> {
         let (ml, mr) = (st.margin[3].or0(cbw), st.margin[1].or0(cbw));
         let (mt, mb) = (st.margin[0].or0(cbw), st.margin[2].or0(cbw));
 
+        // Align 3, 4.1: between its edges it goes where it says, and is then no larger than what is in it.
+        let around = self.held.as_ref().is_some_and(|(h, _)| h.rtl);
+        let hows = [(st.justify_self, st.safety[5] == 1), (st.align_self, st.safety[2] == 1)];
+        let moved = hows.map(|(how, _)| !matches!(how, Align::Auto | Align::Normal | Align::Stretch));
+        // Where it starts, with so much room free between its edges and from there on in all: it
+        // keeps within what it is placed against, if it fits in that.
+        let put = |a: usize, free: f32, from: f32, most: f32| {
+            let (how, safe) = hows[a];
+            let flip = a == 0 && around;
+            let part = if safe && free < 0.0 { 0.0 } else { grid::lead(how, a, flip, st.rtl) };
+            let at = from + free * if flip { 1.0 - part } else { part };
+            match (safe, flip) {
+                (true, _) => at,
+                (_, false) => at.min(most).max(0.0),
+                _ => at.max(0.0).min(most),
+            }
+        };
         let mut fw = None;
         if !c.is_replaced() && !c.is_table() {
             let w = match self.spec_width(c, cbw).or_else(|| self.by_content(c, st.width, cbw)).or_else(|| self.shaped_width(c, cbw, Some(cbh))) {
                 Some(w) => w,
                 None => match (left, right) {
-                    (Some(l), Some(r)) => cbw - l - r - hx - ml - mr,
+                    (Some(l), Some(r)) if !moved[0] => cbw - l - r - hx - ml - mr,
                     _ => {
                         let (mn, mx) = self.intrinsic_content(c);
                         let avail = cbw - left.unwrap_or(0.0) - right.unwrap_or(0.0) - hx - ml - mr;
@@ -3887,9 +3947,10 @@ impl<'a> Lay<'a> {
             };
             fw = Some(self.limit_w(c, w, cbw));
         }
-        if st.height.is_auto() && !c.is_replaced() {
+        if st.height.is_auto() && !c.is_replaced() && !moved[1] {
             if let (Some(t), Some(bo)) = (top, bottom) {
-                c.forced_h = Some((cbh - t - bo - vx - mt - mb).max(0.0));
+                let (least, most) = self.limits_h(&st, cbw, Some(cbh));
+                c.forced_h = Some((cbh - t - bo - vx - mt - mb).max(0.0).clamp(least, most));
             }
         }
         let static_pos = c.static_pos;
@@ -3909,10 +3970,16 @@ impl<'a> Lay<'a> {
             (Some(l), Some(r)) => {
                 let (la, ra) = (st.margin[3].is_auto(), st.margin[1].is_auto());
                 let free = cbw - l - r - bw;
-                if la && ra && !st.width.is_auto() {
+                let sized = moved[0] || !st.width.is_auto();
+                if la && ra && sized {
                     cbx + l + (free / 2.0).max(0.0)
-                } else if la && !st.width.is_auto() {
+                } else if la && sized {
                     cbx + l + free - mr
+                } else if moved[0] && !la && !ra {
+                    cbx + ml + put(0, free - ml - mr, l, cbw - ml - mr - bw)
+                } else if around {
+                    // CSS 2, 10.3.7: of both edges the one at the end gives way.
+                    cbx + cbw - r - mr - bw
                 } else {
                     cbx + l + ml
                 }
@@ -3925,7 +3992,13 @@ impl<'a> Lay<'a> {
             (Some(t), Some(bo)) => {
                 let (ta, ba) = (st.margin[0].is_auto(), st.margin[2].is_auto());
                 let free = cbh - t - bo - bh;
-                if ta && ba && !st.height.is_auto() { cby + t + (free / 2.0).max(0.0) } else { cby + t + mt }
+                if ta && ba && (moved[1] || !st.height.is_auto()) {
+                    cby + t + (free / 2.0).max(0.0)
+                } else if moved[1] && !ta && !ba {
+                    cby + mt + put(1, free - mt - mb, t, cbh - mt - mb - bh)
+                } else {
+                    cby + t + mt
+                }
             }
             (Some(t), None) => cby + t + mt,
             (None, Some(bo)) => cby + cbh - bo - mb - bh,
@@ -3963,6 +4036,8 @@ struct Intr {
     min: f32,
     max: f32,
     line: f32,
+    /// How much of the line is floats.
+    floats: f32,
     word: f32,
     pending_space: f32,
     started: bool,
@@ -4021,7 +4096,7 @@ impl Intr {
     }
     fn end_line(&mut self) {
         self.max = self.max.max(self.line);
-        self.line = 0.0;
+        (self.line, self.floats) = (0.0, 0.0);
         self.word = 0.0;
         self.pending_space = 0.0;
         self.started = false;

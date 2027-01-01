@@ -161,7 +161,8 @@ planned: Chrome 158 and later are without it, and the others mean to follow.
 
 Done:
 - Flexbox (`src/flex.rs`), tables (`src/table.rs`: automatic and fixed layout, shared borders, captions, column and row
-  groups), grid (`src/grid.rs`: named lines and areas, `minmax()`, `auto-fit`, dense packing), custom
+  groups), grid (`src/grid.rs`, `src/gridcss.rs`: named lines and areas, `minmax()`, `auto-fit`, dense packing,
+  subgrids both ways, baselines, lines that hold what is placed absolutely, tracks that are animated), custom
   properties, `calc()`, `@layer`, `@supports`, nesting, container queries, `:is()` / `:where()` / `:has()`,
   `@property`, rounded corners, outlines, box and text shadows, all gradient kinds, layered backgrounds,
   opacity, masks, 2D transforms, filters, `backdrop-filter`, blend modes, web fonts,
@@ -182,7 +183,7 @@ Done:
 | 3.27 | `::first-line` backgrounds and `text-transform`; visits kept from one run to the next | S |
 | 3.28 | `@counter-style`, `list-style-image`, the size of pictures in content before the first drawing | M |
 | 3.29 | Transforms with real depth, and `perspective` | L |
-| 3.30 | Grid: rows of a subgrid, `justify-self: end`, items aligned to the last baseline | M |
+| 3.30 | Grid: baselines of tables, columns and fieldsets as items, limits in percent for `auto-fill` in a grid as wide as its content, `contain` on a subgrid | S |
 | 3.31 | `clip-path` shapes other than `inset()`; `border-image`; several mask layers | M |
 | 3.73 | Properties that are not read yet (`src/testpages/cssprops.html` holds them against Chrome): `object-position`, the style, colour, thickness and offset of underlines, `tab-size`, `break-spaces`, `user-select`, `isolation`, `resize`, `caret-color` and `accent-color`, `image-rendering`, `unicode-bidi`, `contain`, `content-visibility`, `hyphens: manual`, the logical ones and the shorthands of transitions in `getComputedStyle` | M |
 | 3.32 | Animations: custom properties, `@starting-style`, `animation-composition`, `getAnimations()` for CSS animations, `getComputedStyle` part way through | M |
@@ -192,7 +193,7 @@ Done:
 | 3.37 | Print styles and the layout of pages | L |
 | 3.71 | Scrolling in boxes: by the keys, smoothly, `scroll-snap`, `overscroll-behavior`, `scroll-margin` and `scroll-padding`, sticky boxes in lines of text, `scrollTop` of a `<textarea>`; `overflow: hidden` on the page holds the window still | M |
 | 3.72 | The window scrolled sideways, by the user and by scripts, where a page is wider than it | M |
-| 3.66 | `writing-mode`: text and boxes from top to bottom, flex containers among them | XL |
+| 3.66 | `writing-mode`: text and boxes from top to bottom, flex containers and grids among them | XL |
 
 ### Text
 
