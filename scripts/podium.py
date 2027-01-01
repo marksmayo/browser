@@ -206,6 +206,8 @@ def measured_events():
             ("wpt-css", "Web Platform Tests: CSS subset (subtests passed)", "{:.0f}"),
             ("wpt-csp", "Web Platform Tests: Content Security Policy subset (subtests passed)", "{:.0f}"),
             ("wpt-idb", "Web Platform Tests: IndexedDB subset (subtests passed)", "{:.0f}"),
+            ("es262", "ECMA-262, the ECMAScript standard (one in ten of the tests of test262)", "{:.2f}%"),
+            ("esnext", "ES.Next (test262's tests of proposals at stage 3)", "{:.2f}%"),
         ):
             row = conf.get(test)
             if row and any(row.get(b) for b in BROWSERS):
@@ -225,14 +227,16 @@ def measured_events():
 TESTS = {"acid1": "Acid1", "acid2": "Acid2", "acid3": "Acid3", "html5test": "HTML5test", "css3test": "CSS3 Test", "wpt-dom": "Web Platform Tests: DOM",
          "wpt-webrtc": "Web Platform Tests: WebRTC", "octane": "Octane 2.0", "speedometer": "Speedometer 3.1", "jetstream": "JetStream 3",
          "motionmark": "MotionMark 1.3.2", "browseraudit": "BrowserAudit", "kraken": "Kraken 1.1", "ares6": "ARES-6", "badssl": "badssl.com",
-         "wpt-css": "Web Platform Tests: CSS", "wpt-csp": "Web Platform Tests: CSP", "wpt-idb": "Web Platform Tests: IndexedDB"}
+         "wpt-css": "Web Platform Tests: CSS", "wpt-csp": "Web Platform Tests: CSP", "wpt-idb": "Web Platform Tests: IndexedDB",
+         "es262": "ECMA-262 (test262)", "esnext": "ES.Next (test262, proposals at stage 3)"}
 
 
 # What the figure of each test is, for the head of its column in a table of its own.
 COLUMN = {"acid3": "Score (of 100)", "html5test": "Score (of 555)", "css3test": "CSS features recognised", "wpt-dom": "Subtests passed",
           "wpt-webrtc": "Subtests passed", "wpt-css": "Subtests passed", "wpt-csp": "Subtests passed", "wpt-idb": "Subtests passed",
           "browseraudit": "Security tests passed", "badssl": "Servers treated as they should be", "octane": "Score", "speedometer": "Runs per minute",
-          "jetstream": "Score", "motionmark": "Score", "kraken": "Time", "ares6": "Time"}
+          "jetstream": "Score", "motionmark": "Score", "kraken": "Time", "ares6": "Time",
+          "es262": "Tests passed", "esnext": "Tests passed"}
 # Said under the tables in which a result has the mark.
 DAGGER = "\u2020 Measured apart from the rest, so shown but not ranked: run on a Mac, which is another machine, or, for speed and memory, steered through WebDriver, whose own start is in the time."
 
@@ -323,7 +327,7 @@ def where_it_stands(events, visual):
         out += ["Each browser's picture of the page is laid over Chrome's, which is why Chrome has all of its pixels. 95% and over passes: "
                 "between engines, font anti-aliasing accounts for the last few.", ""]
     out += table("acid3") + table("html5test")
-    known = ("css3test", "wpt-dom", "wpt-css", "wpt-csp", "wpt-idb", "wpt-webrtc", "browseraudit", "badssl")
+    known = ("css3test", "wpt-dom", "wpt-css", "wpt-csp", "wpt-idb", "wpt-webrtc", "browseraudit", "badssl", "es262", "esnext")
     out += [line for test in known for line in table(test)]
     if marked(out):
         out += [DAGGER, ""]

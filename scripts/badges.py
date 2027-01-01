@@ -29,13 +29,14 @@ LANGUAGES = {
 
 
 # The suites that measure the JavaScript engine alone; the rest measure the rendering engine, or both together.
-SCRIPT = ("jetstream", "octane", "kraken", "ares6")
+SCRIPT = ("jetstream", "octane", "kraken", "ares6", "es262", "esnext")
 # Tests that count the milliseconds.
 LOWER = ("kraken", "ares6")
 SUITES = {
     "css3test": "CSS3 Test", "wpt-dom": "WPT DOM", "wpt-css": "WPT CSS", "wpt-webrtc": "WPT WebRTC", "wpt-csp": "WPT CSP", "wpt-idb": "WPT IndexedDB",
     "browseraudit": "BrowserAudit", "badssl": "badssl.com", "speedometer": "Speedometer 3.1", "jetstream": "JetStream 3",
     "motionmark": "MotionMark 1.3.2", "octane": "Octane 2.0", "kraken": "Kraken 1.1", "ares6": "ARES-6",
+    "es262": "ECMA-262", "esnext": "ES.Next",
 }
 
 
@@ -116,7 +117,7 @@ def main():
             continue
         best = min(others) if key in LOWER else max(others)
         share = (best / score if score else 0) if key in LOWER else score / best
-        unit = "%" if key == "css3test" else " ms" if key in LOWER else ""
+        unit = "%" if key in ("css3test", "es262", "esnext") else " ms" if key in LOWER else ""
         tests.append(badge(name, f"#{placed(key, row)}, {score:,}{unit} (best: {best:,}{unit})", grade(share), table(key)))
     zoo = load("zoo.json")
     if zoo:
