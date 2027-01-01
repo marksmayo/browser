@@ -495,11 +495,18 @@ impl Tree {
         found
     }
 
-    /// The first bookmark of an address.
+    /// The first bookmark of an address, however that is written: one brought in from elsewhere may
+    /// have capitals in the name of its site, or no slash after it.
     pub fn by_url(&self, url: &str) -> Option<&Node> {
+        let bare = |u: &str| u.trim_end_matches('/').len();
+        let read = std::cell::OnceCell::new();
+        let same = |u: &str| {
+            let (a, b) = (&u.as_bytes()[..bare(u)], &url.as_bytes()[..bare(url)]);
+            u == url || a.eq_ignore_ascii_case(b) && url::Url::parse(u).ok().is_some_and(|u| read.get_or_init(|| url::Url::parse(url).ok()).as_ref() == Some(&u))
+        };
         let mut found = None;
         self.walk(|n, _, _| {
-            if found.is_none() && n.url.as_deref() == Some(url) {
+            if found.is_none() && n.url.as_deref().is_some_and(same) {
                 found = Some(n);
             }
         });

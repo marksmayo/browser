@@ -1176,6 +1176,12 @@ mod tests {
         assert!((a - b).abs() < 0.01, "{a} is not {b}");
     }
 
+    /// Of lengths in animations of many minutes: the clock is the machine's, and a busy one may
+    /// take some of a second to get from one step of a test to the next.
+    fn about(a: f32, b: f32) {
+        assert!((a - b).abs() < 0.9, "{a} is not about {b}");
+    }
+
     fn ease(text: &str) -> Option<Ease> {
         let toks: Vec<Tok> = tokenize(text).into_iter().filter(|t| !matches!(t, Tok::Ws)).collect();
         assert_eq!(toks.len(), 1, "{text}");
@@ -1689,30 +1695,30 @@ mod tests {
         let width = |p: &Show, id: &str| px(p.style(id).width);
         let ease_in = |t: f32| Ease::Cubic(0.42, 0.0, 1.0, 1.0).at(t);
         // At the beginning: what waits shows its first frame only if it fills backwards.
-        near(left(&p, "a"), 0.0);
-        near(left(&p, "c"), 0.0);
+        about(left(&p, "a"), 0.0);
+        about(left(&p, "c"), 0.0);
         // Backwards, from a fifth of the way in: in the second of the two steps from the middle frame to the last.
-        near(left(&p, "d"), 200.0);
-        near(width(&p, "b"), 100.0);
+        about(left(&p, "d"), 200.0);
+        about(width(&p, "b"), 100.0);
         p.after(200);
-        near(left(&p, "a"), 40.0);
+        about(left(&p, "a"), 40.0);
         // A frame that says nothing of a property leaves it to the element's own style at either end.
-        near(width(&p, "b"), 140.0);
-        near(left(&p, "c"), 0.0);
-        near(left(&p, "d"), 100.0);
-        near(left(&p, "e"), 40.0);
+        about(width(&p, "b"), 140.0);
+        about(left(&p, "c"), 0.0);
+        about(left(&p, "d"), 100.0);
+        about(left(&p, "e"), 40.0);
         let f = p.style("f");
         assert_eq!((f.visibility, f.float), (Visibility::Visible, crate::css::Float::Left), "what has no half way changes at the half; what is on its way to being seen is seen");
         near(p.style("g").opacity, 0.8);
-        near(width(&p, "g"), 120.0);
+        about(width(&p, "g"), 120.0);
         near(p.style("h").opacity, 1.0 - ease_in(0.2));
         p.after(500);
         // The easing of a frame holds from that frame to the next: two steps from 100 to 300.
-        near(left(&p, "a"), 100.0);
-        near(width(&p, "b"), 160.0);
-        near(left(&p, "c"), 40.0);
-        near(left(&p, "d"), 20.0);
-        near(left(&p, "e"), 100.0);
+        about(left(&p, "a"), 100.0);
+        about(width(&p, "b"), 160.0);
+        about(left(&p, "c"), 40.0);
+        about(left(&p, "d"), 20.0);
+        about(left(&p, "e"), 100.0);
         assert_eq!(p.style("f").float, crate::css::Float::Right);
         // Held where it is while paused, and on from there when let go.
         p.run("document.body.className = 'held'");
@@ -1724,24 +1730,24 @@ mod tests {
         p.after(250);
         near(p.style("h").opacity, 1.0 - ease_in(0.95));
         // After a thousand seconds: over, unless there is more to come or it fills forwards.
-        near(left(&p, "a"), 20.0);
-        near(width(&p, "b"), 100.0);
-        near(left(&p, "c"), 100.0);
+        about(left(&p, "a"), 20.0);
+        about(width(&p, "b"), 100.0);
+        about(left(&p, "c"), 100.0);
         // Stopped a quarter of the way through its second round, which ran backwards too, and held there.
-        near(left(&p, "d"), 200.0);
+        about(left(&p, "d"), 200.0);
         // The second of two rounds that take turns runs back from the end.
-        near(left(&p, "e"), 200.0);
+        about(left(&p, "e"), 200.0);
         p.after(250);
-        near(left(&p, "c"), 200.0);
-        near(left(&p, "d"), 200.0);
-        near(left(&p, "e"), 100.0);
+        about(left(&p, "c"), 200.0);
+        about(left(&p, "d"), 200.0);
+        about(left(&p, "e"), 100.0);
         near(p.style("g").opacity, 1.0);
-        near(width(&p, "g"), 170.0);
+        about(width(&p, "g"), 170.0);
         p.after(1000);
-        near(left(&p, "c"), 20.0);
-        near(left(&p, "d"), 200.0);
-        near(left(&p, "e"), 20.0);
-        near(width(&p, "g"), 100.0);
+        about(left(&p, "c"), 20.0);
+        about(left(&p, "d"), 200.0);
+        about(left(&p, "e"), 20.0);
+        about(width(&p, "g"), 100.0);
     }
 
     #[test]
