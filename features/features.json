@@ -604,6 +604,17 @@
     },
     {
       "category": "Browser",
+      "event": "Dialogs of pages: alert, confirm and prompt",
+      "ours": "gold",
+      "chrome": "gold",
+      "firefox": "gold",
+      "edge": "gold",
+      "safari": "gold",
+      "opera": "gold",
+      "note": "Swish: the script waits for the answer while the window and the other tabs go on; a tab in the background asks when it is looked at; none from frames of another origin or from a sandbox without allow-modals, and a page that keeps asking can be told to stop"
+    },
+    {
+      "category": "Browser",
       "event": "Session restore and reopening closed tabs",
       "ours": "silver",
       "chrome": "gold",

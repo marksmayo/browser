@@ -4,7 +4,7 @@
   const native = new Set(Object.getOwnPropertyNames(g));
   const N = {};
   for (const k of ['type', 'name', 'parent', 'children', 'data', 'setData', 'text', 'getAttr', 'setAttr', 'removeAttr', 'attrNames',
-    'cssGrid', 'intact', 'formValue', 'states', 'docKind', 'beXml', 'parseXml', 'xmlOf', 'xmlPiece', 'writeXml', 'prefix', 'createNs', 'createPi', 'cdata', 'attrNs', 'nameAttr', 'findAttr', 'byTag', 'byTagNs', 'nsOf', 'prefixOf', 'sheetPis', 'sheetPi', 'xpathNames', 'xpath', 'create', 'insert', 'remove', 'clone', 'parse', 'serialize', 'query', 'byId', 'beside', 'end', 'matches', 'log', 'now', 'env', 'resolve', 'fetch', 'computed', 'loadDoc', 'checked', 'setChecked', 'doctype', 'ns', 'parseDoc', 'setSheet', 'navigate', 'keep', 'scrollTo', 'port', 'scrollPart', 'scrolled', 'seen', 'hit', 'extGet', 'extSet', 'value', 'setValue', 'resetValue', 'validity', 'custom', 'setCustom', 'rect', 'rects', 'svg', 'urlParse', 'random', 'digest', 'storeGet', 'storeSet', 'setUrl', 'historyGo', 'media', 'cssSupports', 'cssExpand', 'activation', 'submit', 'focus', 'selection', 'setSelection', 'selected', 'select', 'animate', 'send', 'arrived', 'busy', 'csp', 'cspTake', 'image', 'settleImages', 'module', 'socket', 'listen', 'say', 'cookies', 'setCookie', 'cv', 'cvs', 'cvDraw', 'cvPattern', 'cvRead', 'cvWrite', 'cvEncode', 'cvDecode', 'world', 'runIn', 'dropDoc', 'importMap', 'attachShadow', 'shadow', 'host', 'up', 'top', 'tpl', 'assigned', 'slotOf', 'allUnder', 'adopt', 'shadowed', 'textRects', 'utf8', 'fromUtf8', 'bytes', 'byteString', 'base64', 'unbase64', 'holds', 'pack', 'worker', 'tellWorker', 'endWorker', 'workerPost', 'workerError', 'workerClose', 'portPair', 'portHere', 'portLeaves', 'portSay', 'blobPut', 'blobGet', 'blobDrop', 'jobs', 'rest', 'dbOrigin', 'dbLock', 'dbClose', 'dbVersion', 'dbOthers', 'dbConnect', 'dbDestroy', 'dbList', 'dbSchema', 'dbBegin', 'dbReady', 'dbEnd', 'dbChange', 'dbNext', 'dbBump', 'dbPut', 'dbEntry', 'dbDelete', 'dbCount', 'dbWalk', 'farOpen', 'farClose', 'farGo', 'farPost', 'farNews', 'farUp', 'serviceFile', 'sw', 'hoard', 'fonts', 'fontData', 'pdfOpen', 'picked', 'pick', 'pickedText', 'pickedHtml', 'pickedHand', 'pickMove', 'clipMay', 'clipPut', 'clipOffer', 'clipPasted', 'clipAsk', 'clipMayRead', 'clipRead', 'find', 'rtc', 'rtcLoad', 'audio', 'audioLoad', 'audioWorklet', 'audioWorld', 'mediaLoad', 'pdfAsk', 'entry', 'ticked', 'dateNumber', 'dateText', 'steps', 'fault', 'complain', 'openPicker', 'files', 'setFiles', 'keepFile', 'fileBytes']) {
+    'cssGrid', 'intact', 'formValue', 'states', 'docKind', 'beXml', 'parseXml', 'xmlOf', 'xmlPiece', 'writeXml', 'prefix', 'createNs', 'createPi', 'cdata', 'attrNs', 'nameAttr', 'findAttr', 'byTag', 'byTagNs', 'nsOf', 'prefixOf', 'sheetPis', 'sheetPi', 'xpathNames', 'xpath', 'create', 'insert', 'remove', 'clone', 'parse', 'serialize', 'query', 'byId', 'beside', 'end', 'matches', 'log', 'now', 'env', 'resolve', 'fetch', 'computed', 'loadDoc', 'checked', 'setChecked', 'doctype', 'ns', 'parseDoc', 'setSheet', 'navigate', 'keep', 'scrollTo', 'port', 'scrollPart', 'scrolled', 'seen', 'hit', 'extGet', 'extSet', 'value', 'setValue', 'resetValue', 'validity', 'custom', 'setCustom', 'rect', 'rects', 'svg', 'urlParse', 'random', 'digest', 'storeGet', 'storeSet', 'setUrl', 'historyGo', 'media', 'cssSupports', 'cssExpand', 'activation', 'submit', 'focus', 'selection', 'setSelection', 'selected', 'select', 'animate', 'send', 'arrived', 'busy', 'csp', 'cspTake', 'image', 'settleImages', 'module', 'socket', 'listen', 'say', 'cookies', 'setCookie', 'cv', 'cvs', 'cvDraw', 'cvPattern', 'cvRead', 'cvWrite', 'cvEncode', 'cvDecode', 'world', 'runIn', 'dropDoc', 'importMap', 'attachShadow', 'shadow', 'host', 'up', 'top', 'tpl', 'assigned', 'slotOf', 'allUnder', 'adopt', 'shadowed', 'textRects', 'utf8', 'fromUtf8', 'bytes', 'byteString', 'base64', 'unbase64', 'holds', 'pack', 'worker', 'tellWorker', 'endWorker', 'workerPost', 'workerError', 'workerClose', 'portPair', 'portHere', 'portLeaves', 'portSay', 'blobPut', 'blobGet', 'blobDrop', 'jobs', 'rest', 'dbOrigin', 'dbLock', 'dbClose', 'dbVersion', 'dbOthers', 'dbConnect', 'dbDestroy', 'dbList', 'dbSchema', 'dbBegin', 'dbReady', 'dbEnd', 'dbChange', 'dbNext', 'dbBump', 'dbPut', 'dbEntry', 'dbDelete', 'dbCount', 'dbWalk', 'farOpen', 'farClose', 'farGo', 'farPost', 'farNews', 'farUp', 'serviceFile', 'sw', 'hoard', 'fonts', 'fontData', 'pdfOpen', 'picked', 'pick', 'pickedText', 'pickedHtml', 'pickedHand', 'pickMove', 'clipMay', 'clipPut', 'clipOffer', 'clipPasted', 'clipAsk', 'clipMayRead', 'clipRead', 'find', 'rtc', 'rtcLoad', 'audio', 'audioLoad', 'audioWorklet', 'audioWorld', 'mediaLoad', 'pdfAsk', 'entry', 'ticked', 'dateNumber', 'dateText', 'steps', 'fault', 'complain', 'openPicker', 'files', 'setFiles', 'keepFile', 'fileBytes', 'dialog']) {
     N[k] = g['__' + k];
     try { delete g['__' + k]; } catch (e) { /* stays as a harmless global */ }
   }
@@ -3385,6 +3385,34 @@
     }
     return el._cdoc || null;
   }
+  // What a document asks the user with. The script waits for the answer; where there is nobody to give
+  // one, the message goes to the console and the page carries on.
+  function dialogsOf(doc) {
+    // Why a document may not: it is of another origin than the page (as in a sandbox that takes its own
+    // from it), or in a sandbox that does not allow it.
+    const refused = (kind) => {
+      if (farAbove || doc._apart || (doc !== document && /^data:/i.test(doc._url))) return `A frame of another origin than the page called ${kind}(), which is not allowed`;
+      for (let d = doc; d._frame; d = d._frame.ownerDocument) {
+        const box = d._frame.localName === 'iframe' ? d._frame.getAttribute('sandbox') : null;
+        if (box !== null && !lower(box).split(/\s+/).includes('allow-modals')) return `Ignored call to '${kind}()'. The document is sandboxed, and the 'allow-modals' keyword is not set.`;
+      }
+      // The frame it was in is gone.
+      return doc !== document && !frameDocs.has(doc[ID]) ? `${kind}() was called in a frame that is gone` : '';
+    };
+    const ask = (kind, message, value) => {
+      const why = refused(kind);
+      if (why) { N.log(why, 'error'); return false; }
+      const said = N.dialog(kind, message, value, doc !== document);
+      if (said === undefined) N.log(`[${kind}] ${message}`);
+      return said === undefined ? false : said;
+    };
+    const text = (v) => (v === undefined ? '' : `${v}`);
+    return {
+      alert(...a) { ask('alert', a.length ? `${a[0]}` : '', ''); },
+      confirm(...a) { return ask('confirm', text(a[0]), '') !== false; },
+      prompt(...a) { const said = ask('prompt', text(a[0]), text(a[1])); return said === false ? null : said; },
+    };
+  }
   // The window of a document in a frame.
   function viewOf(doc) {
     if (doc === document) return g;
@@ -3429,6 +3457,7 @@
       Audio: audioFor(doc),
       onload: null, onmessage: null, onhashchange: null, onpopstate: null, onerror: null, onresize: null,
     };
+    Object.assign(own, dialogsOf(doc));
     own.customElements = makeRegistry(doc[ID]);
     own.Image.prototype = g.Image.prototype;
     own.Audio.prototype = g.Audio.prototype;
@@ -6473,10 +6502,7 @@
   });
   Object.defineProperty(g, 'origin', { get() { return location.origin; }, configurable: true });
   def(g, 'isSecureContext', /^(https:|file:)$/.test(location.protocol) || /^((.*\.)?localhost|127(\.\d+){3}|\[::1\])$/.test(location.hostname));
-  // There is no dialog UI yet: the message goes to the console and the page carries on.
-  def(g, 'alert', (m) => { N.log('[alert] ' + (m === undefined ? '' : String(m))); });
-  def(g, 'confirm', (m) => { N.log('[confirm] ' + (m === undefined ? '' : String(m))); return false; });
-  def(g, 'prompt', (m) => { N.log('[prompt] ' + (m === undefined ? '' : String(m))); return null; });
+  for (const [k, f] of Object.entries(dialogsOf(document))) def(g, k, f);
   def(g, 'print', () => {});
   def(g, 'open', () => null);
   def(g, 'reportError', (e) => report(e));
