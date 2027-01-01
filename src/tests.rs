@@ -1608,6 +1608,12 @@ fn drawing_properties_do_as_the_page_says() {
     page_says(include_str!("testpages/svgprops.html"), include_str!("testpages/svgprops.txt"));
 }
 
+/// So are these: what ordinary properties come to.
+#[test]
+fn properties_come_to_what_the_page_says() {
+    page_says(include_str!("testpages/cssprops.html"), include_str!("testpages/cssprops.txt"));
+}
+
 #[test]
 fn databases_do_as_the_page_says() {
     page_says(include_str!("testpages/idb.html"), include_str!("testpages/idb.txt"));
