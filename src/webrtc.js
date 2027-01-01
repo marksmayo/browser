@@ -4,11 +4,12 @@
 // and hears from as a WebSocket does. Audio and video are not carried: a transceiver is offered
 // and answered as a medium that is turned down, and nothing here pretends to have a camera.
 // This file is read only when a page first asks for one of its names (see webrtc-lazy.js).
-(function (g) {
+// What it is worth is a function, which that file calls with what it needs of the platform.
+(function (g, inner, made) {
   'use strict';
-  const { N, def, addTimer, dispatch, handlerProp, EventTarget, Event, MessageEvent, Blob, sockets, rtc, made } = g.__inner;
+  const { N, def, addTimer, dispatch, handlerProp, EventTarget, Event, MessageEvent, Blob, sockets } = inner;
   const fail = (name, msg) => { throw new DOMException(msg || name, name); };
-  const ask = (op, a, b, c) => JSON.parse(rtc(op, a === undefined ? '' : a, b === undefined ? '' : String(b), c === undefined ? '' : c));
+  const ask = (op, a, b, c) => JSON.parse(N.rtc(op, a === undefined ? '' : a, b === undefined ? '' : String(b), c === undefined ? '' : c));
   const later = (f) => addTimer(f, 0, [], false);
   const fire = (target, type) => dispatch(target, new Event(type));
   const illegal = () => { throw new TypeError('Illegal constructor'); };
@@ -539,7 +540,7 @@
               plan.push({ kind: w._kind, mid: w._offered, accepted: false, proto: 'UDP/TLS/RTP/SAVPF', fmts: ['0'] });
             }
           }
-          this._lastOffer = { sdp: this._write(plan), plan, fresh: this._restart };
+          this._lastOffer = { sdp: this._write(plan), plan, fresh: this._restart, asked: this._wanted.length };
           return { type: 'offer', sdp: this._lastOffer.sdp };
         });
     }
@@ -592,8 +593,8 @@
         if (type === undefined) type = ['stable', 'have-local-offer', 'have-remote-pranswer'].includes(this._signaling) ? 'offer' : 'answer';
         const last = type === 'offer' ? this._lastOffer : type === 'rollback' ? null : this._lastAnswer;
         if (type !== 'rollback' && sdp !== '' && (!last || sdp !== last.sdp)) fail('InvalidModificationError', 'the description is not the one that was made here');
-        if (type === 'rollback' || sdp !== '' || last) return this._apply(true, type, last);
-        // Nothing was made yet: make it now.
+        // What was made before is set if it still says how things are.
+        if (type === 'rollback' || sdp !== '' || (last && last.fresh === this._restart && (type !== 'offer' || last.asked === this._wanted.length))) return this._apply(true, type, last);
         const made = type === 'offer' ? this._offerNow() : this._answerNow();
         return made.then(() => this._apply(true, type, type === 'offer' ? this._lastOffer : this._lastAnswer));
       });
@@ -671,7 +672,7 @@
         if (type === 'pranswer') this._meet(local, local ? theirs.pending : mine.pending, local ? mine.pending : theirs.pending);
         if (!local && type !== 'rollback') for (const m of what.media) { for (const c of m.candidates) this._their(c); if (m.ended && m.port !== 0) this._tell({ op: 'end' }); }
         if (this._signaling !== was) hear(this, 'signalingstatechange');
-        if (this._signaling === 'stable') { this._needed = false; this._wonder(); }
+        if (this._signaling === 'stable') { this._lastOffer = this._lastAnswer = null; this._needed = false; this._wonder(); }
       });
     }
     // An answer is set: what was agreed is what there is from now on.
@@ -733,7 +734,7 @@
       this._transports();
       const servers = [];
       for (const s of this._config.iceServers) for (const u of s.urls) { const at = ask('server', u); if (at && !at.turn && !at.secure) servers.push([at.host, at.port]); }
-      this._n = rtc('open', JSON.stringify({ ufrag: this._ufrag, pwd: this._pwd, cert: this._certificate().id, controlling: offering, relay: this._config.iceTransportPolicy === 'relay', servers }));
+      this._n = N.rtc('open', JSON.stringify({ ufrag: this._ufrag, pwd: this._pwd, cert: this._certificate().id, controlling: offering, relay: this._config.iceTransportPolicy === 'relay', servers }));
       if (!this._n) {
         // There is to be no network side: nothing is found, and nothing will connect.
         later(() => { if (!this._closed) { this._gather('gathering'); this._heard([0, 'text', '{"e":"gathered"}']); } });
@@ -1012,4 +1013,4 @@
   Object.assign(made, { RTCPeerConnection, RTCSessionDescription, RTCIceCandidate, RTCDataChannel, RTCDataChannelEvent, RTCPeerConnectionIceEvent, RTCPeerConnectionIceErrorEvent, RTCCertificate,
     RTCSctpTransport, RTCDtlsTransport, RTCIceTransport, RTCIceCandidatePair, RTCRtpTransceiver, RTCRtpSender, RTCRtpReceiver, RTCTrackEvent, RTCStatsReport, RTCError, RTCErrorEvent,
     MediaStream, MediaStreamTrack, MediaStreamTrackEvent, MediaDevices, MediaDeviceInfo, mediaDevices: make(MediaDevices) });
-})(globalThis);
+});

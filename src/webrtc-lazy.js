@@ -2,8 +2,7 @@
 // that pages that never do pay only for these few lines.
 (function (g) {
   'use strict';
-  const inner = g.__inner, rtc = g.__rtc, load = g.__rtcLoad;
-  delete g.__rtc; delete g.__rtcLoad;
+  const inner = g.__inner;
   const names = ['RTCPeerConnection', 'RTCSessionDescription', 'RTCIceCandidate', 'RTCDataChannel', 'RTCDataChannelEvent', 'RTCPeerConnectionIceEvent', 'RTCPeerConnectionIceErrorEvent',
     'RTCCertificate', 'RTCSctpTransport', 'RTCDtlsTransport', 'RTCIceTransport', 'RTCIceCandidatePair', 'RTCRtpTransceiver', 'RTCRtpSender', 'RTCRtpReceiver', 'RTCTrackEvent', 'RTCStatsReport', 'RTCError', 'RTCErrorEvent',
     'MediaStream', 'MediaStreamTrack', 'MediaStreamTrackEvent', 'MediaDevices', 'MediaDeviceInfo'];
@@ -11,8 +10,7 @@
   const all = () => {
     if (!made) {
       made = {};
-      g.__inner = Object.assign({ rtc, made }, inner);
-      try { load(); } finally { delete g.__inner; }
+      inner.N.rtcLoad()(g, inner, made);
       for (const k of names) if (Object.getOwnPropertyDescriptor(g, k) && Object.getOwnPropertyDescriptor(g, k).get) inner.def(g, k, made[k]);
     }
     return made;

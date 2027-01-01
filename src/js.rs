@@ -2610,7 +2610,7 @@ fn natives() -> Vec<(&'static str, NativeFn)> {
         }
         Ok(s(&crate::rtc::api::call(&op, &x, &y, &z), ctx))
     }));
-    // __rtcLoad(): WebRTC's part of the platform is read and run, the first time a page asks for it.
+    // __rtcLoad() -> function: WebRTC's part of the platform, read the first time a page asks for it.
     v.push(("__rtcLoad", |ctx, _, _| {
         let how = brio::parser::Options { module: false, strict: false, outer: None, eval: false };
         let p = ctx.parse(include_str!("webrtc.js").encode_utf16().collect(), "webrtc.js", how)?;

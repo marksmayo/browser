@@ -432,7 +432,7 @@ mod tests {
 
     #[test]
     fn two_agents_find_each_other_and_keep_asking() {
-        let (at_a, at_b) = (addr("10.0.0.1:5000"), addr("10.0.0.2:6000"));
+        let (at_a, at_b) = (addr("10.0.0.1:5000"), addr("10.0.0.2:5001"));
         let mut a = Agent::new("aaaa", "the password of a, long", true);
         let mut b = Agent::new("bbbb", "the password of b, long", false);
         let mut now = Instant::now();
@@ -467,7 +467,7 @@ mod tests {
 
     #[test]
     fn a_side_that_starts_over_is_followed_and_may_have_moved() {
-        let (at_a, at_b) = (addr("10.0.0.1:5000"), addr("10.0.0.2:6000"));
+        let (at_a, at_b) = (addr("10.0.0.1:5000"), addr("10.0.0.2:5001"));
         let (mut a, mut b) = (Agent::new("aaaa", "password-of-a-is-this-long", true), Agent::new("bbbb", "password-of-b-is-this-long", false));
         let mut now = Instant::now();
         a.set_remote("bbbb", "password-of-b-is-this-long", now);
@@ -508,7 +508,7 @@ mod tests {
 
     #[test]
     fn both_in_control_is_settled() {
-        let (at_a, at_b) = (addr("10.0.0.1:5000"), addr("10.0.0.2:6000"));
+        let (at_a, at_b) = (addr("10.0.0.1:5000"), addr("10.0.0.2:5001"));
         let mut a = Agent::new("aaaa", "the password of a, long", true);
         let mut b = Agent::new("bbbb", "the password of b, long", true);
         let mut now = Instant::now();
