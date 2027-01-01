@@ -107,6 +107,7 @@ pub(crate) enum Mode {
     Bounds,
 }
 
+const COPIES: usize = 50_000;
 const NOWHERE: [usize; 4] = [usize::MAX, usize::MAX, 0, 0];
 
 pub(crate) struct Cx<'a> {
@@ -137,6 +138,9 @@ pub(crate) struct Cx<'a> {
     pub now: Option<f64>,
     /// How deep in patterns, masks, markers and clip paths the drawing is: they may not go on for ever.
     nest: usize,
+    /// How many more copies (of `<use>`, and of what patterns, masks, markers and clip paths hold) may be
+    /// drawn: with copies of copies of copies a small file could ask for more than could ever be done.
+    copies: usize,
     /// The element a script asks about, and where the walk found it.
     pub probe: Option<NodeId>,
     pub probed: Option<Probed>,
@@ -218,7 +222,7 @@ pub(crate) fn href(e: &Element) -> &str {
 
 impl<'a> Cx<'a> {
     pub(crate) fn new(dom: &'a Dom, styles: &'a StyleTree, fonts: &'a mut Fonts, size: (usize, usize), mode: Mode) -> Cx<'a> {
-        Cx { dom, styles, fonts, view: (0.0, 0.0), out: Raster::new(size.0, size.1), clip: None, dirty: NOWHERE, layers: 0, spare: Vec::new(), mode, density: 1.0, ids: HashMap::default(), pictures: None, using: Vec::new(), hit: None, bounds: None, now: None, nest: 0, probe: None, probed: None, anims: None, port: Mat::ID, zoom: 1.0, context: [None, None] }
+        Cx { dom, styles, fonts, view: (0.0, 0.0), out: Raster::new(size.0, size.1), clip: None, dirty: NOWHERE, layers: 0, spare: Vec::new(), mode, density: 1.0, ids: HashMap::default(), pictures: None, using: Vec::new(), hit: None, bounds: None, now: None, nest: 0, copies: COPIES, probe: None, probed: None, anims: None, port: Mat::ID, zoom: 1.0, context: [None, None] }
     }
 
     pub(crate) fn by_id(&mut self, id: &str) -> Option<NodeId> {
@@ -663,6 +667,12 @@ fn is_shape(tag: &str) -> bool {
 pub(crate) fn walk(cx: &mut Cx, node: NodeId, m: Mat, parent: &Rc<Style>, copied: bool, depth: usize) {
     if depth > 40 {
         return;
+    }
+    if cx.nest > 0 || !cx.using.is_empty() {
+        if cx.copies == 0 {
+            return;
+        }
+        cx.copies -= 1;
     }
     let dom = cx.dom;
     let Some(e) = dom.element(node).filter(|e| is_svg(e)) else { return };
@@ -1561,6 +1571,14 @@ pub fn render_file(bytes: &[u8]) -> Option<Image> {
 #[cfg(test)]
 mod tests {
     use crate::paint::shots::*;
+
+    #[test]
+    fn copies_of_copies_come_to_an_end() {
+        let more = |of: &str| (1..13).map(|i| format!("<g id=a{i}>{}</g>", of.replace('#', &format!("#a{}", i - 1)).repeat(10))).collect::<String>();
+        let s = draw(&format!("<rect width=50 height=50 fill=red /><defs><g id=a0><rect width=5 height=5 /></g>{}</defs><use href='#a12'/><rect y=60 width=50 height=50 fill=lime />", more("<use href='#'/>")));
+        // What is no copy is drawn all the same.
+        s.is(&[(40, 40, RED), (20, 80, LIME)]);
+    }
 
     fn page(html: &str) -> Shot {
         shot(html)
