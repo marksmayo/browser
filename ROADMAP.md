@@ -5,7 +5,7 @@ README is the scoreboard: every item here should end up moving an event there.
 
 ## How long it will take
 
-**About 260 hours of work, which is likely to be one to two weeks** (estimated on 31 December 2026).
+**About 255 hours of work, which is likely to be one to two weeks** (estimated on 1 January 2027).
 That is with coding agents doing the work, about three at a time:
 
 - Three at a time without a pause would be under 4 days, and one at a time 11 days.
@@ -25,11 +25,11 @@ Chrome in every page.
 |---|---:|---:|---:|---:|---:|---:|
 | 1. Targets | 2 | 2 | 0 | 0 | 0 | 1 |
 | 2. Extensions | 11 | 1 | 5 | 5 | 0 | 18 |
-| 3. Engine | 65 | 7 | 27 | 20 | 11 | 168.5 |
-| 4. Browser features | 25 | 4 | 9 | 8 | 4 | 63 |
+| 3. Engine | 65 | 8 | 26 | 20 | 11 | 168 |
+| 4. Browser features | 25 | 5 | 10 | 6 | 4 | 59.5 |
 | 5. Benchmarks | 6 | 3 | 3 | 0 | 0 | 4.5 |
 | 6. Housekeeping | 4 | 1 | 3 | 0 | 0 | 3.5 |
-| **All** | **113** | **18** | **47** | **33** | **15** | **258.5** |
+| **All** | **113** | **20** | **47** | **31** | **15** | **254.5** |
 
 **Sizes** are working time for one coding agent, with its tests, builds and fixes:
 
@@ -218,7 +218,8 @@ Chrome (`src/breaks.rs`): `word-break`, `overflow-wrap`, `<wbr>`, soft hyphens, 
 
 Done:
 - PNG, JPEG, WebP, GIF (moving ones play, as pictures and as backgrounds), SVG (inline and as images;
-  shapes, dashes, joins, gradients, patterns, clipping, masks, text, `<use>`, `<style>`).
+  shapes, dashes, joins, gradients, patterns, clipping, masks, markers, filters, text and text on a path, `<use>`,
+  `<style>`, `<foreignObject>`, the animation elements, properties from style sheets, the script interfaces).
 - `<picture>`, `srcset` and `sizes`.
 - Canvas 2D (`src/canvas.rs` over `src/vector.rs`), `Path2D`, `OffscreenCanvas`, `createImageBitmap`,
   export as PNG, JPEG and WebP.
@@ -228,7 +229,7 @@ Done:
 
 | # | Task | Size |
 |---|---|:---:|
-| 3.45 | SVG: filters, markers, text on a path, properties from style sheets, elements in the script API. *Under way* | L |
+| 3.45 | SVG, what is left: filters, clip paths and masks of a drawing on elements of HTML; `pauseAnimations` and `setCurrentTime`, `accumulate`, the values of animated attributes for scripts and the events of animations; positions and sizes given by attributes in computed styles; text that runs down or from the right | M |
 | 3.46 | Moving WebP and PNG; ICO in pages | M |
 | 3.47 | AVIF, which needs an AV1 decoder (shared with 3.54) | L |
 | 3.48 | Video posters, choosing a source again on resize, `loading=lazy` | S |

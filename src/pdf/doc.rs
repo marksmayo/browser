@@ -44,6 +44,19 @@ impl PageInfo {
     }
 }
 
+/// The address of a link, if it is one to go to. The viewer's page is of the site the file came from,
+/// so a script in a link would act as that site. What is not written into the page is taken out before
+/// the address is judged: `java<tab>script:` is one too.
+fn safe(uri: &str) -> Option<String> {
+    let uri: String = uri.chars().filter(|&c| !c.is_control() && c != '\u{FFFD}' && c != '\u{FEFF}').collect();
+    let uri = uri.trim();
+    let may = match url::Url::parse(uri) {
+        Ok(u) => matches!(u.scheme(), "http" | "https" | "ftp" | "mailto" | "tel"),
+        Err(e) => e == url::ParseError::RelativeUrlWithoutBase,
+    };
+    (may && !uri.is_empty()).then(|| uri.to_string())
+}
+
 /// Where a link or an outline entry leads.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Target {
@@ -312,10 +325,7 @@ impl Doc {
         match self.file.at(action, "S").name()? {
             "URI" => {
                 let uri = text(self.file.at(action, "URI").bytes()?);
-                let uri = uri.trim();
-                // Never a script: addresses that are programs are dropped.
-                let scheme = uri.split(':').next().unwrap_or("").to_ascii_lowercase();
-                (!uri.is_empty() && !matches!(&scheme[..], "javascript" | "vbscript" | "data" | "file")).then(|| Target::Uri(uri.to_string()))
+                safe(&uri).map(Target::Uri)
             }
             "GoTo" => self.destination(action.get("D")?),
             _ => None,
@@ -405,6 +415,16 @@ pub mod tests {
 
     fn o(s: &str) -> Vec<u8> {
         s.as_bytes().to_vec()
+    }
+
+    #[test]
+    fn no_link_is_a_script() {
+        for bad in ["javascript:alert(1)", " JavaScript:alert(1)", "java\tscript:alert(1)", "\u{1}javascript:alert(1)", "java\u{FEFF}script:alert(1)", "java\u{FFFD}script:alert(1)", "data:text/html,x", "file:///c:/", "vbscript:x", "about:bookmarks", "blob:x", ""] {
+            assert_eq!(super::safe(bad), None, "{bad:?}");
+        }
+        for good in ["https://example.org/a?b=c#d", "mailto:a@example.org", "other.pdf", "../a/b.html"] {
+            assert_eq!(super::safe(good).as_deref(), Some(good));
+        }
     }
 
     #[test]
