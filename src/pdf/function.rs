@@ -408,4 +408,84 @@ mod tests {
         let sq = Function::Sampled { domain: vec![(0.0, 1.0); 2], range: vec![(0.0, 1.0)], size: vec![2, 2], encode: vec![(0.0, 1.0); 2], decode: vec![(0.0, 1.0)], samples: vec![0.0, 1.0, 1.0, 0.0], n: 1 };
         assert_eq!((sq.eval(&[0.0, 0.0]), sq.eval(&[1.0, 0.0]), sq.eval(&[0.5, 0.5]), sq.eval(&[1.0, 1.0])), (vec![0.0], vec![1.0], vec![0.5], vec![0.0]));
     }
+
+    #[test]
+    fn functions_are_read_as_files_have_them() {
+        use crate::pdf::doc::tests::{build, stream};
+        let o = |s: &str| s.as_bytes().to_vec();
+        let calc = |range: &str, code: &str| stream(&format!("/FunctionType 4 /Domain [-10 10 -10 10] /Range [{range}]"), code.as_bytes());
+        let objects = [
+            o("<< /Type /Catalog >>"),
+            // Three samples of two bits and two colours: 0 3, 1 2, 3 0.
+            stream("/FunctionType 0 /Domain [0 2] /Range [0 1 0 1] /Size [3] /BitsPerSample 2", &[0b0011_0110, 0b1100_0000]),
+            stream("/FunctionType 0 /Domain [0 1] /Range [0 9] /Size [2] /BitsPerSample 8 /Encode [1 0] /Decode [0 6]", &[0, 255]),
+            o("<< /FunctionType 2 /Domain [0 1] /N 2 >>"),
+            o("<< /FunctionType 3 /Domain [0 1] /Range [0 0.5] /Functions [4 0 R 3 0 R] /Bounds [0.5] /Encode [0 1 0 1] >>"),
+            calc("-100 100 -100 100", "{ 2 copy add 3 1 roll sub }"),
+            calc("0 1", "{ gt { true } { false 0.25 add } ifelse }"),
+            // What is no function, or not all there.
+            calc("0 1", "gt"),
+            calc("0 1", "{ nonsense }"),
+            calc("0 1", "{ { 1 }"),
+            calc("0 1", "{ (text) }"),
+            o("<< /FunctionType 2 /Domain [0 1] /C0 [0 0] /C1 [1] >>"),
+            o("<< /FunctionType 2 >>"),
+            o("<< /FunctionType 1 /Domain [0 1] >>"),
+            o("<< /FunctionType 3 /Domain [0 1] /Functions [4 0 R] /Bounds [0.5] /Encode [0 1] >>"),
+            o("<< /FunctionType 3 /Domain [0 1] /Functions [16 0 R] /Bounds [] /Encode [0 1] >>"),
+            stream("/FunctionType 0 /Domain [0 1] /Range [0 1] /Size [2 2] /BitsPerSample 8", &[0, 255]),
+            stream("/FunctionType 0 /Domain [0 1] /Range [0 1] /Size [99999999] /BitsPerSample 8", &[0, 255]),
+            o("/Identity"),
+        ];
+        let file = File::open(build(&objects)).unwrap();
+        let of = |n: u32| Function::load(&file, &file.get(n));
+        let near = |n: u32, input: &[f32], want: &[f32]| {
+            let f = of(n).unwrap();
+            let got = f.eval(input);
+            assert!(got.len() == want.len() && got.iter().zip(want).all(|(a, b)| (a - b).abs() < 1e-5), "{n} of {input:?}: {got:?}, not {want:?}");
+            assert_eq!(f.outputs().unwrap_or(want.len()), want.len());
+        };
+        near(2, &[0.0], &[0.0, 1.0]);
+        near(2, &[1.0], &[1.0 / 3.0, 2.0 / 3.0]);
+        near(2, &[1.5], &[2.0 / 3.0, 1.0 / 3.0]);
+        near(2, &[7.0], &[1.0, 0.0]);
+        near(3, &[0.25], &[4.5]);
+        near(4, &[0.5], &[0.25]);
+        // The first half is the square of twice as much, held to a half; the second runs backwards.
+        near(5, &[0.25], &[0.25]);
+        near(5, &[0.45], &[0.5]);
+        near(5, &[1.0], &[0.0]);
+        near(6, &[5.0, 3.0], &[8.0, 2.0]);
+        near(7, &[1.0, 0.0], &[1.0]);
+        near(7, &[0.0, 1.0], &[0.25]);
+        near(19, &[0.3, 0.4], &[0.3, 0.4]);
+        for n in 8..=18 {
+            assert!(of(n).is_none(), "{n}");
+        }
+    }
+
+    #[test]
+    fn the_calculator_knows_all_its_words() {
+        let calc = |code: &str| {
+            let mut lx = Lexer::new(code.as_bytes(), 0, false);
+            let code = block(&mut lx, 0).unwrap();
+            let mut st = Vec::new();
+            run(&code, &mut st, &mut 0);
+            st
+        };
+        for (code, want) in [
+            ("-2.5 abs 2 neg }", vec![2.5, -2.0]),
+            ("1.2 ceiling 1.8 floor 2.5 round -1.7 truncate 9 sqrt 3.9 cvi 3 cvr }", vec![2.0, 1.0, 3.0, -1.0, 3.0, 3.0, 3.0]),
+            ("90 sin 0 cos 1 ln 100 log true not 5 not }", vec![1.0, 1.0, 0.0, 2.0, 0.0, -6.0]),
+            ("7 2 idiv 7 0 idiv -7 3 mod 7 0 mod 1 0 div 6 4 div 2 5 exp }", vec![3.0, 0.0, -1.0, 0.0, 0.0, 1.5, 32.0]),
+            ("-1 0 atan 1 1 eq 1 1 ne 2 1 ge 1 2 lt 2 2 le }", vec![270.0, 1.0, 0.0, 1.0, 1.0, 1.0]),
+            ("12 10 and 12 10 or 12 10 xor 1 4 bitshift 16 -4 bitshift 3 4 mul }", vec![8.0, 14.0, 6.0, 16.0, 1.0, 12.0]),
+            ("1 2 3 pop dup exch 1 index 9 index }", vec![1.0, 2.0, 2.0, 2.0, 0.0]),
+            ("1 { 5 } if 0 { 6 } if -1 ln }", vec![5.0, 0.0]),
+            ("1 2 3 3 -1 roll 2 copy 9 1 roll }", vec![2.0, 3.0, 1.0, 3.0, 1.0]),
+        ] {
+            let got = calc(code);
+            assert!(got.len() == want.len() && got.iter().zip(&want).all(|(a, b)| (a - b).abs() < 1e-9), "{code}: {got:?}");
+        }
+    }
 }
