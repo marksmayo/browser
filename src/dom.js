@@ -4092,9 +4092,11 @@
     } catch (e) { console.error('[extension ' + name + ']'); report(e); }
   };
   g.__contentEnd = function () { for (const f of waiting.splice(0)) f(); };
-  g.__setCurrentScript = function (id) { currentScript = id === null ? null : wrap(id); };
+  // One that has run does not run again, and nor do its copies.
+  const begun = (id) => { const el = wrap(id); if (!el._ran) def(el, '_ran', true); return el; };
+  g.__setCurrentScript = function (id) { currentScript = id === null ? null : begun(id); };
   g.__scriptDone = function (id, ok) { dispatch(wrap(id), new Event(ok ? 'load' : 'error')); };
-  g.__runModule = function (id, code, url) { runModule(wrap(id), code, url); };
+  g.__runModule = function (id, code, url) { runModule(begun(id), code, url); };
   const documentRead = g.__documentRead = function () {
     if (cspOn) cspFlush();
     if (document.readyState !== 'loading') return;
