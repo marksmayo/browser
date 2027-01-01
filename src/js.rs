@@ -19,7 +19,7 @@ use std::time::Instant;
 use url::Url;
 
 /// What makes up the platform, in order.
-const PRELUDE: [(&str, &str); 7] = [("dom.js", include_str!("dom.js")), ("selection.js", include_str!("selection.js")), ("streams.js", include_str!("streams.js")), ("workers.js", include_str!("workers.js")), ("xml.js", include_str!("xml.js")), ("idb.js", include_str!("idb.js")), ("later.js", include_str!("later.js"))];
+const PRELUDE: [(&str, &str); 8] = [("dom.js", include_str!("dom.js")), ("selection.js", include_str!("selection.js")), ("streams.js", include_str!("streams.js")), ("workers.js", include_str!("workers.js")), ("xml.js", include_str!("xml.js")), ("webrtc.js", include_str!("webrtc-lazy.js")), ("idb.js", include_str!("idb.js")), ("later.js", include_str!("later.js"))];
 
 #[path = "xmljs.rs"]
 mod xmljs;
@@ -2778,6 +2778,22 @@ fn natives() -> Vec<(&'static str, NativeFn)> {
         };
         crate::loads::say(id, what);
         Ok(UNDEFINED)
+    }));
+    // __rtc(what, ..) -> JSON: what WebRTC asks of `rtc::api`; `open` starts a peer connection's
+    // network side and gives the number under which `__arrived` tells what comes of it.
+    v.push(("__rtc", |ctx, _, a| {
+        let (op, x, y, z) = (str_arg(a, 0, ctx)?, str_arg(a, 1, ctx)?, str_arg(a, 2, ctx)?, str_arg(a, 3, ctx)?);
+        if op == "open" {
+            let secure = host(|h| matches!(h.base.scheme(), "https" | "file") || matches!(h.base.host_str(), Some("localhost" | "127.0.0.1" | "[::1]")));
+            return Ok(Value::from(crate::loads::peer(&x, secure)));
+        }
+        Ok(s(&crate::rtc::api::call(&op, &x, &y, &z), ctx))
+    }));
+    // __rtcLoad() -> function: WebRTC's part of the platform, read the first time a page asks for it.
+    v.push(("__rtcLoad", |ctx, _, _| {
+        let how = brio::parser::Options { module: false, strict: false, outer: None, eval: false };
+        let p = ctx.parse(include_str!("webrtc.js").encode_utf16().collect(), "webrtc.js", how)?;
+        ctx.run_script(p)
     }));
     v.push(("__cookies", |ctx, _, _| Ok(s(&host(|h| crate::cookies::for_script(&h.base)), ctx))));
     v.push(("__setCookie", |ctx, _, a| {
