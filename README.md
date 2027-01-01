@@ -39,11 +39,11 @@
 [![ES6: 98.1%](https://img.shields.io/badge/ES6-98.1%25-yellowgreen)](#brio-among-the-javascript-engines)
 [![ES2016+: 100%](https://img.shields.io/badge/ES2016%2B-100%25-brightgreen)](#brio-among-the-javascript-engines)
 
-[![lines of code: 146,935](https://img.shields.io/badge/lines%20of%20code-146%2C935-informational)](https://github.com/marksmayo/browser)
-[![Rust: 132,014](https://img.shields.io/badge/Rust-132%2C014-dea584?logo=rust&logoColor=white)](https://github.com/marksmayo/browser/search?l=Rust)
-[![JavaScript: 11,667](https://img.shields.io/badge/JavaScript-11%2C667-f1e05a?logo=javascript&logoColor=white)](https://github.com/marksmayo/browser/search?l=JavaScript)
-[![Python: 2,897](https://img.shields.io/badge/Python-2%2C897-3572a5?logo=python&logoColor=white)](https://github.com/marksmayo/browser/search?l=Python)
-[![YAML: 354](https://img.shields.io/badge/YAML-354-cb171e?logo=yaml&logoColor=white)](https://github.com/marksmayo/browser/search?l=YAML)
+[![lines of code: 149,878](https://img.shields.io/badge/lines%20of%20code-149%2C878-informational)](https://github.com/marksmayo/browser)
+[![Rust: 134,699](https://img.shields.io/badge/Rust-134%2C699-dea584?logo=rust&logoColor=white)](https://github.com/marksmayo/browser/search?l=Rust)
+[![JavaScript: 11,914](https://img.shields.io/badge/JavaScript-11%2C914-f1e05a?logo=javascript&logoColor=white)](https://github.com/marksmayo/browser/search?l=JavaScript)
+[![Python: 2,900](https://img.shields.io/badge/Python-2%2C900-3572a5?logo=python&logoColor=white)](https://github.com/marksmayo/browser/search?l=Python)
+[![YAML: 362](https://img.shields.io/badge/YAML-362-cb171e?logo=yaml&logoColor=white)](https://github.com/marksmayo/browser/search?l=YAML)
 [![CSS: 3](https://img.shields.io/badge/CSS-3-663399?logo=css&logoColor=white)](https://github.com/marksmayo/browser/search?l=CSS)
 <!-- badges:end -->
 
@@ -60,32 +60,32 @@ repository. It runs on Windows, macOS and Linux as a single small executable.
 
 ## Podium
 
-<p align="center"><img alt="1. Safari, 43 gold of 52; 2. Opera, 43 gold of 53; 3. Chrome, 49 gold of 93; 4. Edge, 45 gold of 90; 5. Firefox, 41 gold of 93; 6. Swish, 35 gold of 93" src="docs/podium.svg" width="860"></p>
+<p align="center"><img alt="1. Safari, 42 gold of 51; 2. Opera, 42 gold of 67; 3. Chrome, 48 gold of 92; 4. Edge, 44 gold of 89; 5. Firefox, 40 gold of 92; 6. Swish, 35 gold of 92" src="docs/podium.svg" width="860"></p>
 
 | Place | Browser | Score | 🥇 Gold | 🥈 Silver | 🥉 Bronze | No medal | Events |
 |---:|---|---:|---:|---:|---:|---:|---:|
-| 1 | <img src="docs/logos/safari.png" width="20" alt=""> Safari | **83%** | 43 | 2 | 0 | 7 | 52 |
-| 2 | <img src="docs/logos/opera.png" width="20" alt=""> Opera | **81%** | 43 | 3 | 1 | 6 | 53 |
-| 3 | <img src="docs/logos/chrome.png" width="20" alt=""> Chrome | **53%** | 49 | 37 | 4 | 3 | 93 |
-| 4 | <img src="docs/logos/edge.png" width="20" alt=""> Edge | **50%** | 45 | 9 | 4 | 32 | 90 |
-| 5 | <img src="docs/logos/firefox.png" width="20" alt=""> Firefox | **44%** | 41 | 12 | 32 | 8 | 93 |
-| 6 | <img src="docs/logos/ours.png" width="20" alt=""> Swish | **38%** | 35 | 27 | 3 | 28 | 93 |
+| 1 | <img src="docs/logos/safari.png" width="20" alt=""> Safari | **82%** | 42 | 2 | 0 | 7 | 51 |
+| 2 | <img src="docs/logos/opera.png" width="20" alt=""> Opera | **63%** | 42 | 3 | 3 | 19 | 67 |
+| 3 | <img src="docs/logos/chrome.png" width="20" alt=""> Chrome | **52%** | 48 | 37 | 3 | 4 | 92 |
+| 4 | <img src="docs/logos/edge.png" width="20" alt=""> Edge | **49%** | 44 | 9 | 4 | 32 | 89 |
+| 5 | <img src="docs/logos/firefox.png" width="20" alt=""> Firefox | **43%** | 40 | 12 | 31 | 9 | 92 |
+| 6 | <img src="docs/logos/ours.png" width="20" alt=""> Swish | **38%** | 35 | 26 | 3 | 28 | 92 |
 
-The score is the share of golds in the events a browser could win, and places them; then silvers count, then bronzes. An event is open to a browser if it was ranked there, or was run and came to nothing. It is not if the browser could not be run or measured for it: Safari only exists on a Mac, and it and Opera are not measured for speed and memory beside the rest. Where the medals come from (🥇 / 🥈 / 🥉):
+The score is the share of golds in the events a browser could win, and places them; then silvers count, then bronzes. An event is open to a browser if it was ranked there, or was run and came to nothing. It is not if the browser could not be run or measured for it: Safari only exists on a Mac, and is not measured for speed and memory beside the rest, nor is Opera for speed. Where the medals come from (🥇 / 🥈 / 🥉):
 
 | Events | <img src="docs/logos/safari.png" width="20" alt=""> Safari | <img src="docs/logos/opera.png" width="20" alt=""> Opera | <img src="docs/logos/chrome.png" width="20" alt=""> Chrome | <img src="docs/logos/edge.png" width="20" alt=""> Edge | <img src="docs/logos/firefox.png" width="20" alt=""> Firefox | <img src="docs/logos/ours.png" width="20" alt=""> Swish |
 |---|:---:|:---:|:---:|:---:|:---:|:---:|
 | Speed | 0 / 0 / 0 | 0 / 0 / 0 | 0 / 14 / 1 | 0 / 0 / 2 | 0 / 1 / 12 | 15 / 0 / 0 |
-| Memory | 0 / 0 / 0 | 0 / 0 / 0 | 0 / 13 / 1 | 0 / 0 / 0 | 0 / 1 / 13 | 14 / 0 / 0 |
-| Footprint | 0 / 0 / 0 | 0 / 0 / 1 | 0 / 2 / 1 | 0 / 0 / 1 | 0 / 2 / 1 | 4 / 0 / 0 |
+| Memory | 0 / 0 / 0 | 0 / 0 / 1 | 0 / 13 / 1 | 0 / 0 / 0 | 0 / 1 / 12 | 14 / 0 / 0 |
+| Footprint | 0 / 0 / 0 | 0 / 0 / 2 | 0 / 2 / 0 | 0 / 0 / 1 | 0 / 2 / 1 | 4 / 0 / 0 |
 | Popular sites | 2 / 0 / 0 | 0 / 0 / 0 | 1 / 0 / 0 | 0 / 0 / 0 | 0 / 3 / 0 | 0 / 0 / 3 |
 | Conformance | 4 / 1 / 0 | 6 / 2 / 0 | 10 / 7 / 1 | 7 / 8 / 1 | 6 / 2 / 6 | 2 / 1 / 0 |
-| Features | 37 / 1 / 0 | 37 / 1 / 0 | 38 / 1 / 0 | 38 / 1 / 0 | 35 / 3 / 0 | 0 / 26 / 0 |
-| **All events** | **43 / 2 / 0** | **43 / 3 / 1** | **49 / 37 / 4** | **45 / 9 / 4** | **41 / 12 / 32** | **35 / 27 / 3** |
+| Features | 36 / 1 / 0 | 36 / 1 / 0 | 37 / 1 / 0 | 37 / 1 / 0 | 34 / 3 / 0 | 0 / 25 / 0 |
+| **All events** | **42 / 2 / 0** | **42 / 3 / 3** | **48 / 37 / 3** | **44 / 9 / 4** | **40 / 12 / 31** | **35 / 26 / 3** |
 
 ### Measured events
 
-Ranked on results from the CI run (Linux, Windows, macOS; averaged where an event ran on more than one system). Lower is better for time, memory and size; higher is better for scores. In the conformance tests every browser with a score is ranked: a medal for the first three places, the place itself after that, and browsers with the same score share one. Popular sites and conformance run on Linux, but Safari only exists on a Mac, and it and Opera are run there: † marks a result that depends on the speed of that other machine, which is shown but earns no medal. Safari and Opera cannot be told to load a page and write a picture of it from the command line, which is how speed and memory are measured; Safari's engine is part of macOS, so its size cannot be told apart.
+Ranked on results from the CI run (Linux, Windows, macOS; averaged where an event ran on more than one system). Lower is better for time, memory and size; higher is better for scores. In the conformance tests every browser with a score is ranked: a medal for the first three places, the place itself after that, and browsers with the same score share one. Popular sites and conformance run on Linux, but Safari only exists on a Mac, and is run there, as Opera is where it cannot be had on Linux: † marks a result that depends on the speed of that other machine, which is shown but earns no medal. Safari and Opera cannot be told to load a page and write a picture of it from the command line, which is how speed and memory are measured: they are steered, and the time that takes keeps their speed out of the ranking, though not Opera's memory; Safari's engine is part of macOS, so its size cannot be told apart.
 
 | Event | <img src="docs/logos/ours.png" width="20" alt=""> Swish | <img src="docs/logos/chrome.png" width="20" alt=""> Chrome | <img src="docs/logos/firefox.png" width="20" alt=""> Firefox | <img src="docs/logos/edge.png" width="20" alt=""> Edge | <img src="docs/logos/safari.png" width="20" alt=""> Safari | <img src="docs/logos/opera.png" width="20" alt=""> Opera |
 |---|---:|---:|---:|---:|---:|---:|
@@ -106,23 +106,23 @@ Ranked on results from the CI run (Linux, Windows, macOS; averaged where an even
 | Launch to pixels: JavaScript computation (sieve, sort, strings, JSON) | 🥇 117 ms | 🥈 973 ms | 🥉 1327 ms | 1489 ms | 10317 ms† | 1173 ms† |
 | Launch to pixels: DOM queries and updates from JavaScript | 🥇 122 ms | 🥈 1123 ms | 1561 ms | 🥉 1552 ms | 10369 ms† | 1277 ms† |
 | **Memory** | | | | | | |
-| Peak memory: blank page | 🥇 10 MB | 🥈 171 MB | 🥉 213 MB | 237 MB | not measured | 225 MB† |
-| Peak memory: long article | 🥇 26 MB | 🥈 183 MB | 🥉 209 MB | 261 MB | not measured | 232 MB† |
-| Peak memory: 1,500-row table | 🥇 51 MB | 🥉 288 MB | 🥈 230 MB | 380 MB | not measured | 300 MB† |
-| Peak memory: 600 floats | 🥇 20 MB | 🥈 173 MB | 🥉 233 MB | 252 MB | not measured | 227 MB† |
-| Peak memory: deeply nested boxes | 🥇 20 MB | 🥈 179 MB | 🥉 231 MB | 260 MB | not measured | 232 MB† |
-| Peak memory: 55,000-node document | 🥇 106 MB | 🥈 247 MB | 🥉 271 MB | 325 MB | not measured | 276 MB† |
-| Peak memory: 3,000 rows built by JavaScript | 🥇 72 MB | 🥈 214 MB | 🥉 222 MB | 292 MB | not measured | 258 MB† |
-| Peak memory: 1,500 style rules on 4,000 elements | 🥇 57 MB | 🥈 216 MB | 🥉 229 MB | 290 MB | not measured | 251 MB† |
-| Peak memory: 1,500 overlapping positioned boxes | 🥇 18 MB | 🥈 185 MB | 🥉 235 MB | 253 MB | not measured | 236 MB† |
-| Peak memory: 18,000 inline spans and links | 🥇 88 MB | 🥈 236 MB | 🥉 242 MB | 307 MB | not measured | 267 MB† |
-| Peak memory: 200 PNG images | 🥇 17 MB | 🥈 181 MB | 🥉 212 MB | 254 MB | not measured | 229 MB† |
-| Peak memory: 1,200 form controls | 🥇 23 MB | 🥈 189 MB | 🥉 232 MB | 270 MB | not measured | 247 MB† |
-| Peak memory: JavaScript computation (sieve, sort, strings, JSON) | 🥇 35 MB | 🥈 173 MB | 🥉 216 MB | 249 MB | not measured | 230 MB† |
-| Peak memory: DOM queries and updates from JavaScript | 🥇 44 MB | 🥈 198 MB | 🥉 230 MB | 270 MB | not measured | 236 MB† |
+| Peak memory: blank page | 🥇 10 MB | 🥈 171 MB | 🥉 213 MB | 237 MB | not measured | 225 MB |
+| Peak memory: long article | 🥇 26 MB | 🥈 183 MB | 🥉 209 MB | 261 MB | not measured | 232 MB |
+| Peak memory: 1,500-row table | 🥇 51 MB | 🥉 288 MB | 🥈 230 MB | 380 MB | not measured | 300 MB |
+| Peak memory: 600 floats | 🥇 20 MB | 🥈 173 MB | 233 MB | 252 MB | not measured | 🥉 227 MB |
+| Peak memory: deeply nested boxes | 🥇 20 MB | 🥈 179 MB | 🥉 231 MB | 260 MB | not measured | 232 MB |
+| Peak memory: 55,000-node document | 🥇 106 MB | 🥈 247 MB | 🥉 271 MB | 325 MB | not measured | 276 MB |
+| Peak memory: 3,000 rows built by JavaScript | 🥇 72 MB | 🥈 214 MB | 🥉 222 MB | 292 MB | not measured | 258 MB |
+| Peak memory: 1,500 style rules on 4,000 elements | 🥇 57 MB | 🥈 216 MB | 🥉 229 MB | 290 MB | not measured | 251 MB |
+| Peak memory: 1,500 overlapping positioned boxes | 🥇 18 MB | 🥈 185 MB | 🥉 235 MB | 253 MB | not measured | 236 MB |
+| Peak memory: 18,000 inline spans and links | 🥇 88 MB | 🥈 236 MB | 🥉 242 MB | 307 MB | not measured | 267 MB |
+| Peak memory: 200 PNG images | 🥇 17 MB | 🥈 181 MB | 🥉 212 MB | 254 MB | not measured | 229 MB |
+| Peak memory: 1,200 form controls | 🥇 23 MB | 🥈 189 MB | 🥉 232 MB | 270 MB | not measured | 247 MB |
+| Peak memory: JavaScript computation (sieve, sort, strings, JSON) | 🥇 35 MB | 🥈 173 MB | 🥉 216 MB | 249 MB | not measured | 230 MB |
+| Peak memory: DOM queries and updates from JavaScript | 🥇 44 MB | 🥈 198 MB | 🥉 230 MB | 270 MB | not measured | 236 MB |
 | **Footprint** | | | | | | |
 | Install size | 🥇 15.0 MB | 578.8 MB | 🥈 401.7 MB | 938.0 MB | not measured | 🥉 479.0 MB |
-| Processes started to show one page | 🥇 1 | 🥉 12 | 🥈 6 | 15 | 4† | 11† |
+| Processes started to show one page | 🥇 1 | 12 | 🥈 6 | 15 | 4† | 🥉 11 |
 | CPU time to show the 55,000-node document | 🥇 107 ms | 🥈 1820 ms | 🥉 2060 ms | 2436 ms | 64470 ms† | 2630 ms† |
 | Disk written by a first run (new profile) | 🥇 0.0 MB | 🥈 2.9 MB | 15.6 MB | 🥉 5.6 MB | 0.0 MB† | 7.4 MB† |
 | **Popular sites** | | | | | | |
@@ -204,7 +204,7 @@ adobe.com (HTTP 403), epicgames.com (HTTP 403), reddit.com (HTTP 403), msn.com (
 
 🥇 has the feature, 🥈 has it partly, blank means not at all. There is no bronze in a feature event.
 
-The 35 features that Swish and at least one other browser have in full are not events: they earn no medals and are left out of the table.
+The 36 features that Swish and at least one other browser have in full are not events: they earn no medals and are left out of the table.
 
 | Event | <img src="docs/logos/ours.png" width="20" alt=""> Swish | <img src="docs/logos/chrome.png" width="20" alt=""> Chrome | <img src="docs/logos/firefox.png" width="20" alt=""> Firefox | <img src="docs/logos/edge.png" width="20" alt=""> Edge | <img src="docs/logos/safari.png" width="20" alt=""> Safari | <img src="docs/logos/opera.png" width="20" alt=""> Opera | Notes |
 |---|:---:|:---:|:---:|:---:|:---:|:---:|---|
@@ -215,7 +215,7 @@ The 35 features that Swish and at least one other browser have in full are not e
 | Frames (iframe, object) | 🥈 | 🥇 | 🥇 | 🥇 | 🥇 | 🥇 | Swish: frames of the same origin load, run scripts, are drawn and take clicks; those of other origins are pages of their own, each on its own thread with its own script engine, that scroll, take clicks and typing and talk to the page by postMessage. Left: scrolling and typing in frames of the same origin, and most of sandbox |
 | **CSS** | | | | | | | |
 | Flexbox | 🥈 | 🥇 | 🥇 | 🥇 | 🥇 | 🥇 | Swish: rows, columns, wrapping, alignment, baselines, gaps, flexible and automatic least sizes, right to left; no vertical writing modes |
-| Grid | 🥈 | 🥇 | 🥇 | 🥇 | 🥇 | 🥇 | Swish: named lines and areas, flexible and repeated tracks, dense packing; subgrid for columns only |
+| Grid | 🥈 | 🥇 | 🥇 | 🥇 | 🥇 | 🥇 | Swish: named lines and areas, flexible and repeated tracks, dense packing, subgrids both ways, first and last baselines, children placed absolutely on lines, animated tracks; no vertical writing modes |
 | Transforms, transitions, animations | 🥈 | 🥇 | 🥇 | 🥇 | 🥇 | 🥇 | Swish: transitions, @keyframes, element.animate() and 2D transforms; 3D ones are flattened |
 | CSS Object Model (styleSheets, insertRule, getComputedStyle) | 🥈 | 🥇 | 🥇 | 🥇 | 🥇 | 🥇 | Swish: rules can be read, inserted and deleted; computed values for the properties the engine supports |
 | Multi-column layout | 🥈 | 🥇 | 🥇 | 🥇 | 🥇 | 🥇 | Swish: columns by count and width, balanced, with gaps, rules, spanning boxes and breaks; the border of a box cut between columns is not carried on |
@@ -231,7 +231,6 @@ The 35 features that Swish and at least one other browser have in full are not e
 | **Browser** | | | | | | | |
 | Extensions (WebExtensions) | 🥈 | 🥇 | 🥇 | 🥇 | 🥇 | 🥇 | Swish: content scripts, injected styles, storage and i18n; no background scripts, toolbar buttons or request blocking yet |
 | Installs both Chrome (.crx) and Firefox (.xpi) extension packages | 🥈 | 🥈 | 🥈 | 🥈 | 🥈 | 🥈 | Chrome, Edge and Opera take Chrome packages, Firefox takes its own and Safari its own converted form; Swish unpacks both but runs only the parts listed above |
-| Bookmarks and history | 🥈 | 🥇 | 🥇 | 🥇 | 🥇 | 🥇 | Swish: folders, a bookmarks bar, a page to search, edit and move bookmarks, import and export as HTML, history by day with search and deleting, suggestions from both in the address field, closed tabs opened again; no tags, bookmarklets or sync |
 | Find in page, text selection, copy | 🥈 | 🥇 | 🥇 | 🥇 | 🥇 | 🥇 | Swish: find in page, and text selected with the mouse and copied; scripts are not told of the selection, and neither reaches into frames |
 | Downloads and printing | 🥈 | 🥇 | 🥇 | 🥇 | 🥇 | 🥇 | Swish: files that are attachments or cannot be shown are kept in the Downloads folder under a name no file there has, as are links marked download; listed at about:downloads (Ctrl+J). Up to 64 MB, without progress or pausing. PDF files are printed, with a panel for pages, copies, size, colour, sides and paper, or saved as PDF; web pages are not |
 | Developer tools | 🥈 | 🥇 | 🥇 | 🥇 | 🥇 | 🥇 | Swish: a docked panel (F12) with a console that evaluates in the page, completes and opens objects; the DOM tree and the matched rules, both changed in place; forced :hover, :active and :focus; grid and flex overlays; requests with headers, what was sent and came back, a waterfall and copy as cURL; sources with colours and search; cookies and storage that can be edited; the page in a window of another size; and lanes of what its thread was busy with. No debugger with breakpoints, no profile by function, and nothing of WebSockets |
@@ -645,8 +644,8 @@ The time from launching the browser as its user does, with a new profile, to its
 | **1** | <img src="docs/logos/ours.png" width="20" alt=""> **Swish** | **30 MB** | **4 MB** | **115 MB** |
 | 2 | <img src="docs/logos/chrome.png" width="20" alt=""> Chrome | 201 MB | 143 MB | 293 MB |
 | 3 | <img src="docs/logos/firefox.png" width="20" alt=""> Firefox | 231 MB | 187 MB | 271 MB |
-| 4 | <img src="docs/logos/edge.png" width="20" alt=""> Edge | 296 MB | 182 MB | 430 MB |
-| – | <img src="docs/logos/opera.png" width="20" alt=""> Opera | 239 MB† | 215 MB | 334 MB |
+| 4 | <img src="docs/logos/opera.png" width="20" alt=""> Opera | 239 MB | 215 MB | 334 MB |
+| 5 | <img src="docs/logos/edge.png" width="20" alt=""> Edge | 296 MB | 182 MB | 430 MB |
 | – | <img src="docs/logos/safari.png" width="20" alt=""> Safari | not measured |  |  |
 
 The most memory unique to the process tree while showing each of the same pages.
@@ -674,10 +673,10 @@ Over the systems (Linux, Windows, macOS). Safari's engine is part of macOS, so i
 |---:|---|---:|
 | **1** | <img src="docs/logos/ours.png" width="20" alt=""> **Swish** | **1** |
 | 2 | <img src="docs/logos/firefox.png" width="20" alt=""> Firefox | 6 |
-| 3 | <img src="docs/logos/chrome.png" width="20" alt=""> Chrome | 12 |
-| 4 | <img src="docs/logos/edge.png" width="20" alt=""> Edge | 15 |
+| 3 | <img src="docs/logos/opera.png" width="20" alt=""> Opera | 11 |
+| 4 | <img src="docs/logos/chrome.png" width="20" alt=""> Chrome | 12 |
+| 5 | <img src="docs/logos/edge.png" width="20" alt=""> Edge | 15 |
 | – | <img src="docs/logos/safari.png" width="20" alt=""> Safari | 4† |
-| – | <img src="docs/logos/opera.png" width="20" alt=""> Opera | 11† |
 
 **CPU time to show the 55,000-node document**
 
