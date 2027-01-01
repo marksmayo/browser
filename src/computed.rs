@@ -876,9 +876,9 @@ mod tests {
         let css = "background: url(a.png) 10px 20px / cover no-repeat fixed content-box padding-box, linear-gradient(red, blue) right bottom / 10px 20px repeat-x";
         assert_eq!(
             told(css, &["background-repeat", "background-position", "background-position-x", "background-position-y", "background-size", "background-origin", "background-clip", "background-attachment"]),
-            ["no-repeat, repeat-x", "10px 20px, 100% 100%", "10px, 100%", "20px, 100%", "cover, 10px 20px", "content-box, padding-box", "padding-box, border-box", "fixed"]
+            ["no-repeat, repeat-x", "10px 20px, 100% 100%", "10px, 100%", "20px, 100%", "cover, 10px 20px", "content-box, padding-box", "padding-box, border-box", "fixed, scroll"]
         );
-        assert_eq!(told("background-size: contain, auto, 30px, 40% auto, auto 50px", &["background-size"]), ["contain, auto, 30px, 40%, auto 50px"]);
+        assert_eq!(told("background-size: contain, auto, 30px, 40% auto, auto 50px", &["background-size"]), ["contain, auto, 30px auto, 40% auto, auto 50px"]);
         assert_eq!(told("background-position: center; -webkit-background-clip: text", &["background-position", "-webkit-background-clip", "background-attachment"]), ["50% 50%", "text", "scroll"]);
         assert_eq!(one("", "background-image"), "none");
     }

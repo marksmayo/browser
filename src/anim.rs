@@ -1304,20 +1304,21 @@ mod tests {
         assert_eq!((s.t_time, s.t_delay, s.t_ease), (vec![1000.0], vec![-2000.0], vec![Ease::Linear]));
         assert_eq!(s.which, [Which::Props("margin-left".into(), vec![Prop::MarginLeft])]);
         // Shorthands stand for their longhands; what is not known has nothing to change.
-        let (_, s) = spec("transition", "margin 1s, inset 1s, background 1s, wibble 1s, none 1s, -webkit-transform 1s").unwrap();
+        let (_, s) = spec("transition", "margin 1s, inset 1s, background 1s, wibble 1s, -webkit-transform 1s").unwrap();
         let named = |w: &Which| match w {
             Which::Props(n, l) => (n.to_string(), l.len()),
             other => (format!("{other:?}"), 0),
         };
-        assert_eq!(s.which.iter().map(named).collect::<Vec<_>>(), [("margin".to_string(), 4), ("inset".to_string(), 4), ("background".to_string(), 3), ("wibble".to_string(), 0), ("None".to_string(), 0), ("transform".to_string(), 1)]);
+        assert_eq!(s.which.iter().map(named).collect::<Vec<_>>(), [("margin".to_string(), 4), ("inset".to_string(), 4), ("background".to_string(), 3), ("wibble".to_string(), 0), ("transform".to_string(), 1)]);
         assert_eq!(s.transition(Prop::MarginTop).map(|t| t.0), Some(1000.0));
         assert_eq!(s.transition(Prop::Opacity), None);
-        for bad in ["opacity transform 1s", "1s,, 2s", "", "opacity 1s 2s 3s 4s junk more"] {
+        // `none` stands alone.
+        for bad in ["opacity 1s, none 1s", "opacity transform 1s", "1s,, 2s", "", "opacity 1s 2s 3s 4s junk more"] {
             assert_eq!(spec("transition", bad).map(|s| s.1.which), None, "{bad}");
         }
         // The longhands, each a list.
-        let (props, s) = spec("transition-property", "opacity, all, none").unwrap();
-        assert_eq!((props, s.which.len(), &s.which[1], &s.which[2]), (vec![Prop::TransitionProperty], 3, &Which::All, &Which::None));
+        let (props, s) = spec("transition-property", "opacity, all").unwrap();
+        assert_eq!((props, s.which.len(), &s.which[1]), (vec![Prop::TransitionProperty], 2, &Which::All));
         assert_eq!(spec("transition-duration", "1s, 250ms").unwrap().1.t_time, [1000.0, 250.0]);
         assert_eq!(spec("transition-delay", "-1S, 0s").unwrap().1.t_delay, [-1000.0, 0.0]);
         assert_eq!(spec("transition-timing-function", "linear, steps(2)").unwrap().1.t_ease, [Ease::Linear, Ease::Steps(2.0, false, true)]);

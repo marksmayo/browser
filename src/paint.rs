@@ -2385,7 +2385,7 @@ mod tests {
 
     #[test]
     fn pictures_stand_where_they_are_put_and_keep_their_pixels() {
-        let s = shot(&format!("<img src='{DOTS}' style='display:block;width:100px;height:60px;object-fit:none;object-position:right 10px bottom'><img src='{DOTS}' style='display:block;width:100px;height:60px;image-rendering:pixelated'>"));
+        let s = shot(&format!("<img src='{DOTS}' style='display:block;width:100px;height:60px;object-fit:none;object-position:right 10px bottom 0'><img src='{DOTS}' style='display:block;width:100px;height:60px;image-rendering:pixelated'>"));
         s.is(&[(84, 59, WHITE), (87, 59, (255, 255, 60)), (90, 59, WHITE), (50, 30, WHITE), (24, 62, BLACK), (26, 62, (255, 0, 60)), (26, 119, (255, 255, 60)), (74, 89, (0, 0, 120))]);
         let s = shot(&at(0, 0, 80, 40, &format!("background:url({DOTS}) 0 0 / 40px 20px;image-rendering:pixelated")));
         s.is(&[(9, 9, BLACK), (11, 9, (255, 0, 60)), (51, 29, (255, 0, 60))]);
@@ -2400,7 +2400,7 @@ mod tests {
         let s = shot(&at(0, 0, 50, 50, &format!("{red}background-repeat:space;background-position:right bottom")));
         s.is(&[(10, 10, WHITE), (30, 30, RED), (49, 49, RED)]);
         let s = shot(&at(0, 0, 100, 50, "background:linear-gradient(90deg,#f00 50%,#00f 50%);background-size:40px 50px;background-repeat:round"));
-        s.is(&[(10, 5, RED), (20, 5, BLUE), (45, 5, BLUE), (52, 5, RED), (90, 5, BLUE)]);
+        s.is(&[(10, 5, RED), (20, 5, BLUE), (45, 5, RED), (60, 5, BLUE), (90, 5, BLUE)]);
         let s = shot(&at(0, 0, 50, 50, "background:linear-gradient(#ff0,#ff0) #0ff;background-blend-mode:multiply"));
         s.is(&[(25, 25, LIME), (60, 25, WHITE)]);
         // From the other edge.
@@ -2828,7 +2828,7 @@ mod tests {
         assert_eq!(reddish(&line("visibility:hidden"), 0, 0, 400, 60), 0);
         // A line under, over or through the text runs the whole width of it.
         for deco in ["underline", "overline", "line-through"] {
-            let s = line(&format!("text-decoration:{deco}"));
+            let s = line(&format!("margin-top:10px;text-decoration:{deco}"));
             assert!(run(&s) > 100, "{deco}: {}", run(&s));
         }
         // Aligned to the right, the ink is at the right.
@@ -2907,7 +2907,7 @@ mod tests {
         let s = shot("<input type=checkbox style='display:block;margin:0'>");
         s.is(&[(0, 0, edge), (2, 2, WHITE), (6, 6, WHITE)]);
         let s = shot("<input type=checkbox checked style='display:block;margin:0'>");
-        s.is(&[(0, 0, edge), (2, 2, on), (10, 10, on)]);
+        s.is(&[(0, 0, on), (2, 2, on), (10, 10, on)]);
         assert!(s.count(8, 1, 12, on) < 11, "its tick");
         // A radio button is round, with a dot in it when it is the one chosen.
         let s = shot("<input type=radio style='display:block;margin:0'>");

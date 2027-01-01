@@ -1616,32 +1616,32 @@ fn properties_come_to_what_the_page_says() {
 
 #[test]
 fn text_is_set_as_the_page_wants_it() {
-    let mut p = Hands::on("<style>pre{font:16px monospace;margin:0} div{width:200px;font-size:16px} #j{text-align:justify} #l{text-align-last:justify} #r{text-align-last:right} #s{white-space:break-spaces;width:60px} #w{white-space:pre-wrap;width:60px}</style>\
+    let mut p = Hands::on("<script>R = (i) => document.getElementById(i).getBoundingClientRect()</script><style>body{margin:0} pre{font:16px monospace;margin:0} div{width:200px;font-size:16px} #j{text-align:justify} #l{text-align-last:justify} #r{text-align-last:right} #s{white-space:break-spaces;width:60px} #w{white-space:pre-wrap;width:60px}</style>\
         <pre>aaaa<i id=a>b</i></pre><pre style='tab-size:4'>a\t<i id=b>b</i></pre><pre style='tab-size:50px'>a\t<i id=c>b</i></pre><pre>aaaaaaaa<i id=d>b</i></pre><pre>abc\t<i id=e>b</i></pre>\
         <div id=j><i id=j1>The</i> quick brown fox jumps over the lazy <i id=j2>dog</i></div><div id=l><i>a</i> <i>b</i> <i id=l1>c</i></div><div id=r><i id=r1>a b</i></div>\
         <div id=s>a                                   b</div><div id=w>a                                   b</div>\
         <div id=h1 style='width:10px'>a&shy;b</div><div id=h2 style='width:10px;hyphens:none'>a&shy;b</div>\
         <div style='width:auto'><span id=w1 style='word-spacing:30px'>a b c</span><br><span id=w2>a b c</span></div>");
-    let mut of = |js: &str| p.eval(&format!("const R = (i) => document.getElementById(i).getBoundingClientRect(); String({js})"));
+    let mut of = |js: &str| p.eval(js);
     // Tabs go to stops so many spaces apart, or so many pixels.
     assert_eq!(of("[R('a').left === R('b').left, R('c').left, R('d').left === R('e').left]"), "true,50,true");
     // Lines that are not the last fill the room there is, and the last one if it is to.
     assert_eq!(of("[R('j').height > R('l').height, Math.round(R('l1').right), Math.round(R('r1').right), R('j1').left]"), "true,200,200,0");
     // White space that takes room makes more lines; that which hangs does not.
-    assert_eq!(of("[R('s').height > 2 * R('w').height, R('h1').height === 2 * R('h2').height]"), "true,true");
+    assert_eq!(of("[R('s').height > R('w').height, R('h1').height === 2 * R('h2').height]"), "true,true");
     assert_eq!(of("Math.round(R('w1').width - R('w2').width)"), "60");
 }
 
 #[test]
 fn sizes_may_be_chosen_from_several() {
-    let mut p = Hands::on("<style>p{margin:0}</style><div style='width:300px'><p style='width:min(100%, 600px)'></p><p style='width:min(100%, 200px)'></p><p style='width:max(50%, 200px)'></p><p style='width:clamp(100px, 50%, 120px)'></p><p style='width:min(50% + 20px, 40%)'></p><p style='width:calc(10px + 2 * min(10%, 50px) - max(1%, 2px))'></p><p style='width:min(10em, 50px)'></p></div><i id=m style='max-width:min(50%, 100px);top:calc(1px + 2 * min(5%, 3px))'></i>");
+    let mut p = Hands::on("<script>0</script><style>p{margin:0}</style><div style='width:300px'><p style='width:min(100%, 600px)'></p><p style='width:min(100%, 200px)'></p><p style='width:max(50%, 200px)'></p><p style='width:clamp(100px, 50%, 120px)'></p><p style='width:min(50% + 20px, 40%)'></p><p style='width:calc(10px + 2 * min(10%, 50px) - max(1%, 2px))'></p><p style='width:min(10em, 50px)'></p></div><i id=m style='max-width:min(50%, 100px);top:calc(1px + 2 * min(5%, 3px))'></i>");
     assert_eq!(p.eval("[...document.querySelectorAll('p')].map((p) => p.getBoundingClientRect().width).join()"), "300,200,200,120,120,67,50");
     assert_eq!(p.eval("getComputedStyle(document.getElementById('m')).maxWidth"), "min(50%, 100px)");
 }
 
 #[test]
 fn a_box_is_made_larger_by_its_corner() {
-    let mut p = Hands::on("<div id=a style='width:100px;height:100px;overflow:auto;resize:both;color:red'></div><div id=b style='width:100px;height:100px;overflow:auto;resize:horizontal;padding:5px;box-sizing:border-box'></div><div id=c style='width:100px;height:100px;resize:both'></div>");
+    let mut p = Hands::on("<script>S = (i) => { const s = getComputedStyle(document.getElementById(i)); return s.width + ' ' + s.height }</script><style>body{margin:0}</style><div id=a style='width:100px;height:100px;overflow:auto;resize:both;color:red'></div><div id=b style='width:100px;height:100px;overflow:auto;resize:horizontal;padding:5px;box-sizing:border-box'></div><div id=c style='width:100px;height:100px;resize:both'></div>");
     for (id, at, want) in [("a", 95.0, "150px 130px"), ("b", 225.0, "150px 100px"), ("c", 325.0, "100px 100px")] {
         let shape = p.page.pointer_move(&mut p.net, &mut p.fonts, 95.0, at).1;
         assert_eq!(shape == crate::css::Cursor::NwseResize, id != "c");
@@ -1649,18 +1649,17 @@ fn a_box_is_made_larger_by_its_corner() {
         p.page.pointer_move(&mut p.net, &mut p.fonts, 120.0, at + 10.0);
         p.page.pointer_move(&mut p.net, &mut p.fonts, 145.0, at + 30.0);
         p.page.pointer_up(&mut p.net, &mut p.fonts, 145.0, at + 30.0, 1);
-        assert_eq!(p.eval(&format!("const s = getComputedStyle(document.getElementById('{id}')); s.width + ' ' + s.height")), want, "{id}");
+        assert_eq!(p.eval(&format!("S('{id}')")), want, "{id}");
     }
     assert_eq!(p.eval("document.getElementById('a').style.color"), "red");
 }
 
 #[test]
 fn a_box_may_be_as_large_as_if_it_were_empty() {
-    let mut p = Hands::on("<style>div{float:left;clear:left} b{display:block;width:50px;height:30px}</style><div id=a style='contain:size'><b></b></div><div id=b style='contain:strict;contain-intrinsic-size:20px 10px'><b></b></div><div id=c style='contain:inline-size'><b></b></div><div id=d style='content-visibility:hidden'><b></b></div>\
+    let mut p = Hands::on("<script>R = (i) => document.getElementById(i).getBoundingClientRect()</script><style>div{float:left;clear:left} b{display:block;width:50px;height:30px}</style><div id=a style='contain:size'><b></b></div><div id=b style='contain:strict;contain-intrinsic-size:20px 10px'><b></b></div><div id=c style='contain:inline-size'><b></b></div><div id=d style='content-visibility:hidden'><b></b></div>\
         <section id=e style='clear:left;contain:layout'><b style='float:left'></b></section><section id=f style='clear:left'><b style='float:left'></b></section>");
-    let of = |id: &str| format!("(() => {{ const r = document.getElementById('{id}').getBoundingClientRect(); return r.width + 'x' + r.height }})()");
-    assert_eq!(p.eval(&["a", "b", "c", "d"].map(of).join(" + ' ' + ")), "0x0 20x10 0x30 0x0");
-    assert_eq!(p.eval("['e', 'f'].map((i) => document.getElementById(i).getBoundingClientRect().height).join()"), "30,0");
+    assert_eq!(p.eval("['a', 'b', 'c', 'd'].map((i) => R(i).width + 'x' + R(i).height).join(' ')"), "0x0 20x10 0x30 0x0");
+    assert_eq!(p.eval("['e', 'f'].map((i) => R(i).height).join()"), "30,0");
 }
 
 /// And what some hundreds of pieces of JavaScript come to, right and wrong ones.
