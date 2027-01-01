@@ -218,14 +218,15 @@ Chrome (`src/breaks.rs`): `word-break`, `overflow-wrap`, `<wbr>`, soft hyphens, 
 
 Done:
 - PNG, JPEG, WebP, GIF (moving ones play, as pictures and as backgrounds), SVG (inline and as images;
-  shapes, dashes, joins, gradients, patterns, clipping, masks, text, `<use>`, `<style>`).
+  shapes, dashes, joins, gradients, patterns, clipping, masks, markers, filters, text and text on a path, `<use>`,
+  `<style>`, `<foreignObject>`, the animation elements, properties from style sheets, the script interfaces).
 - `<picture>`, `srcset` and `sizes`.
 - Canvas 2D (`src/canvas.rs` over `src/vector.rs`), `Path2D`, `OffscreenCanvas`, `createImageBitmap`,
   export as PNG, JPEG and WebP.
 
 | # | Task | Size |
 |---|---|:---:|
-| 3.45 | SVG: filters, markers, text on a path, properties from style sheets, elements in the script API. *Under way* | L |
+| 3.45 | SVG, what is left: filters, clip paths and masks of a drawing on elements of HTML; `pauseAnimations` and `setCurrentTime`, `accumulate`, the values of animated attributes for scripts and the events of animations; positions and sizes given by attributes in computed styles; text that runs down or from the right | M |
 | 3.46 | Moving WebP and PNG; ICO in pages | M |
 | 3.47 | AVIF, which needs an AV1 decoder (shared with 3.54) | L |
 | 3.48 | Video posters, choosing a source again on resize, `loading=lazy` | S |

@@ -523,6 +523,19 @@ impl Host {
         crate::layout::rect_of(self.layouts.get(&root)?.as_deref()?, &self.dom, n)
     }
 
+    /// What a drawing says of one of its elements: its box, its matrix, the length of its path and the like.
+    fn svg_ask(&mut self, n: NodeId, what: &str, a: f64, b: f64) -> Option<Vec<f64>> {
+        if matches!(what, "time" | "timing" | "begin" | "end") {
+            return crate::smil::ask(&mut self.dom, n, what, a);
+        }
+        let top = crate::svgdom::outermost(&self.dom, n)?;
+        let [_, place] = self.rect_of(top)?;
+        let tree = self.styles.get(&self.root_of(n))?;
+        // SAFETY: the pointer is set by `Js::enter`, which holds the unique borrow for the whole call.
+        let fonts = unsafe { &mut *self.fonts };
+        crate::svgdom::ask(&self.dom, tree, fonts, top, n, place, what, a, b)
+    }
+
     fn root_of(&self, n: NodeId) -> NodeId {
         let mut root = n;
         while let Some(p) = self.dom.up(root) {
@@ -577,6 +590,7 @@ impl Host {
                         None => continue,
                     },
                 };
+                // A style element in a drawing is a style sheet of the page, as one outside it is.
                 if (el.ns.is_some() && !(el.tag == "style" && el.ns.as_deref() == Some(crate::html::SVG_NS))) || !css::media_attr_matches(el.attr("media").unwrap_or("")) {
                     continue;
                 }
@@ -1970,6 +1984,10 @@ fn natives() -> Vec<(&'static str, NativeFn)> {
             while h.dom.element(n).is_none() {
                 n = h.dom.up(n)?;
             }
+            // In a drawing it is the shape drawn there.
+            if h.dom.tag(n) == "svg" {
+                n = h.svg_ask(n, "hit", at.0 as f64, at.1 as f64).map_or(n, |v| v[0] as NodeId);
+            }
             Some(n)
         })))
     }));
@@ -2210,6 +2228,16 @@ fn natives() -> Vec<(&'static str, NativeFn)> {
             });
         }
         Ok(UNDEFINED)
+    }));
+    // __svg(id, what, a, b) -> the numbers a drawing gives about one of its elements (see `svgdom::ask`), or null
+    v.push(("__svg", |ctx, _, a| {
+        let what = str_arg(a, 1, ctx)?;
+        let Some(n) = id_arg(a, 0) else { return Ok(NULL) };
+        let num = |i: usize| if a.get(i).is_num() { a.get(i).as_num() } else { 0.0 };
+        Ok(match host(|h| h.svg_ask(n, &what, num(2), num(3))) {
+            Some(v) => array(v.into_iter().map(Value::from), ctx),
+            None => NULL,
+        })
     }));
     // __rect(id) -> [left, top, right, bottom] of the border box then of the padding box, or null if the node has no box
     v.push(("__rect", |ctx, _, a| {
@@ -2851,7 +2879,11 @@ fn natives() -> Vec<(&'static str, NativeFn)> {
         Ok(Value::from(css::media_attr_matches(&query)))
     }));
     // __cssSupports(condition) -> whether an @supports condition holds
-    v.push(("__cssSupports", |ctx, _, a| Ok(Value::from(crate::cssx::supports(&css::tokenize(&str_arg(a, 0, ctx)?))))));
+    v.push(("__cssSupports", |ctx, _, a| {
+        let text = str_arg(a, 0, ctx)?;
+        // A bare declaration will do as well.
+        Ok(Value::from(crate::cssx::supports(&css::tokenize(&text)) || crate::cssx::supports(&css::tokenize(&format!("({text})")))))
+    }));
     // __cssExpand(property, value) -> [longhand, text, ...] for a shorthand that can be taken apart, else null
     v.push(("__cssExpand", |ctx, _, a| {
         let (name, value) = (str_arg(a, 0, ctx)?, str_arg(a, 1, ctx)?);

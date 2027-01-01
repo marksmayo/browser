@@ -54,6 +54,7 @@ pub fn activation(dom: &Dom, node: NodeId) -> Action {
             }
             "select" | "textarea" => return Action::None,
             "a" | "area" if e.attr("href").is_some() => return Action::Link(n),
+            "a" if e.attr("xlink:href").is_some() && crate::svg::is_svg(e) => return Action::Link(n),
             "summary" => {
                 if let Some(d) = cur.filter(|&d| dom.tag(d) == "details") {
                     if dom.nodes[d].children.iter().copied().find(|&c| dom.tag(c) == "summary") == Some(n) {
@@ -288,6 +289,9 @@ impl Page {
     /// Tell scripts, and answer whether to carry on.
     fn send(&mut self, net: &mut Net, fonts: &mut Fonts, kind: &str, node: Option<NodeId>, at: (f32, f32), detail: &str) -> bool {
         let (_, vw, vh) = self.view;
+        if let Some(n) = node.filter(|_| matches!(kind, "click" | "mousedown" | "mouseup")) {
+            crate::smil::happened(&mut self.dom, n, kind);
+        }
         self.deliver(net, fonts, kind, node, at, detail, vw, vh).0
     }
 
@@ -320,6 +324,13 @@ impl Page {
         }
         let node = self.at(x, y);
         let down = self.input.pressed.is_some();
+        if self.dom.ui.hover != node {
+            for (n, kind) in [(self.dom.ui.hover, "mouseout"), (node, "mouseover")] {
+                if let Some(n) = n.filter(|&n| n < self.dom.nodes.len()) {
+                    crate::smil::happened(&mut self.dom, n, kind);
+                }
+            }
+        }
         self.set_ui(|ui| ui.hover = node);
         if let (true, Some(f)) = (self.input.dragging, self.field()) {
             self.sync(net, fonts);

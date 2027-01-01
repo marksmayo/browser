@@ -192,13 +192,28 @@ pub fn dist(a: Pt, b: Pt) -> f32 {
     (a.0 - b.0).hypot(a.1 - b.1)
 }
 
-/// The contours of a path's `d` attribute, each with whether it is closed.
-pub fn path(d: &str, scale: f32) -> Vec<(Vec<Pt>, bool)> {
+/// One step of a path, with its points where they are and not relative to the one before.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Seg {
+    Move(Pt),
+    Line(Pt),
+    Cubic(Pt, Pt, Pt),
+    Quad(Pt, Pt),
+    /// Radii, turn in degrees, the long way round?, clockwise?, and where it ends.
+    Arc(f32, f32, f32, bool, bool, Pt),
+    Close,
+}
+
+/// The steps of a path's `d` attribute, up to the first mistake in it.
+pub fn segments(d: &str) -> Vec<Seg> {
     let b = d.as_bytes();
-    let mut pb = PathBuilder::new(scale);
+    let mut out = Vec::new();
     let mut i = 0;
     let mut cmd = b' ';
     let mut start = (0.0f32, 0.0f32);
+    let mut cur = (0.0f32, 0.0f32);
+    // Whether a contour is under way, as far as closing it goes.
+    let mut open = false;
     // The last control point, for the smooth curve commands.
     let mut ctrl: Option<(Pt, bool)> = None;
     let mut guard = 0usize;
@@ -257,17 +272,16 @@ pub fn path(d: &str, scale: f32) -> Vec<(Vec<Pt>, bool)> {
             break;
         }
         guard += 1;
-        if guard > 200_000 || pb.cur.len() > 4_000_000 {
+        if guard > 200_000 {
             break;
         }
         if b[i].is_ascii_alphabetic() {
             cmd = b[i];
             i += 1;
             if cmd == b'Z' || cmd == b'z' {
-                if !pb.cur.is_empty() {
-                    pb.cur.push(start);
-                    pb.finish(true);
-                    pb.cur.push(start);
+                if open {
+                    out.push(Seg::Close);
+                    cur = start;
                 }
                 ctrl = None;
                 continue;
@@ -276,7 +290,6 @@ pub fn path(d: &str, scale: f32) -> Vec<(Vec<Pt>, bool)> {
             break;
         }
         let rel = cmd.is_ascii_lowercase();
-        let cur = pb.last();
         let base = if rel { cur } else { (0.0, 0.0) };
         macro_rules! n {
             () => {
@@ -289,32 +302,36 @@ pub fn path(d: &str, scale: f32) -> Vec<(Vec<Pt>, bool)> {
         match cmd.to_ascii_uppercase() {
             b'M' => {
                 let p = (base.0 + n!(), base.1 + n!());
-                pb.move_to(p);
-                start = p;
+                out.push(Seg::Move(p));
+                (start, cur) = (p, p);
                 // Further pairs are implicit line-tos.
                 cmd = if rel { b'l' } else { b'L' };
                 ctrl = None;
             }
             b'L' => {
                 let p = (base.0 + n!(), base.1 + n!());
-                pb.line_to(p);
+                out.push(Seg::Line(p));
+                cur = p;
                 ctrl = None;
             }
             b'H' => {
                 let x = n!();
-                pb.line_to((if rel { cur.0 + x } else { x }, cur.1));
+                cur = (if rel { cur.0 + x } else { x }, cur.1);
+                out.push(Seg::Line(cur));
                 ctrl = None;
             }
             b'V' => {
                 let y = n!();
-                pb.line_to((cur.0, if rel { cur.1 + y } else { y }));
+                cur = (cur.0, if rel { cur.1 + y } else { y });
+                out.push(Seg::Line(cur));
                 ctrl = None;
             }
             b'C' => {
                 let c1 = (base.0 + n!(), base.1 + n!());
                 let c2 = (base.0 + n!(), base.1 + n!());
                 let p = (base.0 + n!(), base.1 + n!());
-                pb.cubic(c1, c2, p);
+                out.push(Seg::Cubic(c1, c2, p));
+                cur = p;
                 ctrl = Some((c2, true));
             }
             b'S' => {
@@ -324,13 +341,15 @@ pub fn path(d: &str, scale: f32) -> Vec<(Vec<Pt>, bool)> {
                 };
                 let c2 = (base.0 + n!(), base.1 + n!());
                 let p = (base.0 + n!(), base.1 + n!());
-                pb.cubic(c1, c2, p);
+                out.push(Seg::Cubic(c1, c2, p));
+                cur = p;
                 ctrl = Some((c2, true));
             }
             b'Q' => {
                 let c = (base.0 + n!(), base.1 + n!());
                 let p = (base.0 + n!(), base.1 + n!());
-                pb.quad(c, p);
+                out.push(Seg::Quad(c, p));
+                cur = p;
                 ctrl = Some((c, false));
             }
             b'T' => {
@@ -339,21 +358,163 @@ pub fn path(d: &str, scale: f32) -> Vec<(Vec<Pt>, bool)> {
                     _ => cur,
                 };
                 let p = (base.0 + n!(), base.1 + n!());
-                pb.quad(c, p);
+                out.push(Seg::Quad(c, p));
+                cur = p;
                 ctrl = Some((c, false));
             }
             b'A' => {
                 let (rx, ry, rot) = (n!(), n!(), n!());
                 let (Some(large), Some(sweep)) = (num(b, &mut i, true), num(b, &mut i, true)) else { break };
                 let p = (base.0 + n!(), base.1 + n!());
-                pb.arc(rx, ry, rot, large != 0.0, sweep != 0.0, p);
+                out.push(Seg::Arc(rx, ry, rot, large != 0.0, sweep != 0.0, p));
+                cur = p;
                 ctrl = None;
             }
             _ => break,
         }
+        open = true;
+    }
+    out
+}
+
+/// The contours that follow some steps, each with whether it is closed.
+pub fn flatten(segs: &[Seg], scale: f32) -> Vec<(Vec<Pt>, bool)> {
+    let mut pb = PathBuilder::new(scale);
+    let mut start = (0.0f32, 0.0f32);
+    for s in segs {
+        if pb.cur.len() > 4_000_000 {
+            break;
+        }
+        match *s {
+            Seg::Move(p) => {
+                pb.move_to(p);
+                start = p;
+            }
+            Seg::Line(p) => pb.line_to(p),
+            Seg::Cubic(c1, c2, p) => pb.cubic(c1, c2, p),
+            Seg::Quad(c, p) => pb.quad(c, p),
+            Seg::Arc(rx, ry, rot, large, sweep, p) => pb.arc(rx, ry, rot, large, sweep, p),
+            Seg::Close => {
+                if !pb.cur.is_empty() {
+                    pb.cur.push(start);
+                    pb.finish(true);
+                    pb.cur.push(start);
+                }
+            }
+        }
     }
     pb.finish(false);
     pb.contours
+}
+
+/// The contours of a path's `d` attribute, each with whether it is closed.
+pub fn path(d: &str, scale: f32) -> Vec<(Vec<Pt>, bool)> {
+    flatten(&segments(d), scale)
+}
+
+/// A point where the steps of a path meet, with the ways (in radians) the path comes into it and leaves it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Corner {
+    pub at: Pt,
+    pub into: Option<f32>,
+    pub out: Option<f32>,
+}
+
+impl Corner {
+    /// The way a marker here points: between the way in and the way out.
+    pub fn angle(&self) -> f32 {
+        match (self.into, self.out) {
+            (Some(a), Some(b)) => (a.sin() + b.sin()).atan2(a.cos() + b.cos()),
+            (Some(a), None) | (None, Some(a)) => a,
+            (None, None) => 0.0,
+        }
+    }
+}
+
+/// The corners of a path: where it starts, where each step ends, and where a closed part comes back to.
+pub fn corners(segs: &[Seg]) -> Vec<Corner> {
+    let mut out: Vec<Corner> = Vec::new();
+    let (mut cur, mut first) = ((0.0f32, 0.0f32), 0usize);
+    let way = |a: Pt, b: Pt| (dist(a, b) > 1e-6).then(|| (b.1 - a.1).atan2(b.0 - a.0));
+    for s in segs {
+        // The step as lines, for the ways it starts and ends.
+        let mut pb = PathBuilder::new(1.0);
+        pb.cur.push(cur);
+        let end = match *s {
+            Seg::Move(p) => {
+                first = out.len();
+                out.push(Corner { at: p, into: None, out: None });
+                cur = p;
+                continue;
+            }
+            Seg::Line(p) => {
+                pb.line_to(p);
+                p
+            }
+            Seg::Cubic(c1, c2, p) => {
+                pb.cubic(c1, c2, p);
+                p
+            }
+            Seg::Quad(c, p) => {
+                pb.quad(c, p);
+                p
+            }
+            Seg::Arc(rx, ry, rot, large, sweep, p) => {
+                pb.arc(rx, ry, rot, large, sweep, p);
+                p
+            }
+            Seg::Close => {
+                let Some(start) = out.get(first).map(|c| c.at) else { continue };
+                pb.line_to(start);
+                start
+            }
+        };
+        let pts = &pb.cur;
+        let leaving = pts.windows(2).find_map(|w| way(w[0], w[1]));
+        let arriving = pts.windows(2).rev().find_map(|w| way(w[0], w[1]));
+        if out.is_empty() {
+            out.push(Corner { at: cur, into: None, out: None });
+        }
+        if let Some(last) = out.last_mut() {
+            last.out = leaving.or(last.out);
+        }
+        if *s == Seg::Close {
+            // Where a closed part begins and ends, the path both arrives and leaves.
+            let into = arriving.or(out.last().and_then(|c| c.into));
+            let leaves = out[first].out;
+            out[first].into = into;
+            out.push(Corner { at: end, into, out: leaves });
+        } else {
+            out.push(Corner { at: end, into: arriving, out: None });
+        }
+        cur = end;
+    }
+    out
+}
+
+/// How long some lines are, all told.
+pub fn length(contours: &[(Vec<Pt>, bool)]) -> f32 {
+    contours.iter().flat_map(|c| c.0.windows(2)).map(|w| dist(w[0], w[1])).sum()
+}
+
+/// The point this far along some lines, and the way they run there. Past either end, the end itself.
+pub fn point_at(contours: &[(Vec<Pt>, bool)], far: f32) -> Option<(Pt, f32)> {
+    let mut left = far.max(0.0);
+    let mut last = None;
+    for w in contours.iter().flat_map(|c| c.0.windows(2)) {
+        let len = dist(w[0], w[1]);
+        if len <= 0.0 {
+            continue;
+        }
+        let angle = (w[1].1 - w[0].1).atan2(w[1].0 - w[0].0);
+        if left <= len {
+            let t = left / len;
+            return Some(((w[0].0 + (w[1].0 - w[0].0) * t, w[0].1 + (w[1].1 - w[0].1) * t), angle));
+        }
+        left -= len;
+        last = Some((w[1], angle));
+    }
+    last.or_else(|| contours.iter().find_map(|c| c.0.first().map(|p| (*p, 0.0))))
 }
 
 /// How many lines a turn by `angle` on a circle of this many pixels takes.
