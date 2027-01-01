@@ -5,7 +5,7 @@ README is the scoreboard: every item here should end up moving an event there.
 
 ## How long it will take
 
-**About 255 hours of work, which is likely to be one to two weeks** (estimated on 1 January 2027).
+**About 253 hours of work, which is likely to be one to two weeks** (estimated on 1 January 2027).
 That is with coding agents doing the work, about three at a time:
 
 - Three at a time without a pause would be under 4 days, and one at a time 11 days.
@@ -25,11 +25,11 @@ Chrome in every page.
 |---|---:|---:|---:|---:|---:|---:|
 | 1. Targets | 2 | 2 | 0 | 0 | 0 | 1 |
 | 2. Extensions | 11 | 1 | 5 | 5 | 0 | 18 |
-| 3. Engine | 65 | 8 | 26 | 20 | 11 | 168 |
+| 3. Engine | 65 | 8 | 27 | 19 | 11 | 166.5 |
 | 4. Browser features | 25 | 5 | 10 | 6 | 4 | 59.5 |
 | 5. Benchmarks | 6 | 3 | 3 | 0 | 0 | 4.5 |
 | 6. Housekeeping | 4 | 1 | 3 | 0 | 0 | 3.5 |
-| **All** | **113** | **20** | **47** | **31** | **15** | **254.5** |
+| **All** | **113** | **20** | **48** | **30** | **15** | **253** |
 
 **Sizes** are working time for one coding agent, with its tests, builds and fixes:
 
@@ -221,6 +221,9 @@ Done:
   shapes, dashes, joins, gradients, patterns, clipping, masks, markers, filters, text and text on a path, `<use>`,
   `<style>`, `<foreignObject>`, the animation elements, properties from style sheets, the script interfaces).
 - `<picture>`, `srcset` and `sizes`.
+- WebRTC data channels (`src/rtc/`, `src/webrtc.js`): `RTCPeerConnection` with offers, answers, candidates,
+  restarts and statistics; STUN, ICE, DTLS 1.2 and SCTP written here. The page is told a made-up name and
+  not the machine's address. `conformance/webrtc_interop.py` tries it against Chrome.
 - Canvas 2D (`src/canvas.rs` over `src/vector.rs`), `Path2D`, `OffscreenCanvas`, `createImageBitmap`,
   export as PNG, JPEG and WebP.
 - PDF files (`src/pdf/`), in tabs and in frames: fonts, pictures, shadings, transparency and layers;
@@ -244,7 +247,7 @@ Done:
 | 3.53 | `<video>`: MP4 and WebM read, H.264 and VP9 decoded, sound and picture kept together, controls | XL |
 | 3.54 | AV1 and the machine's own video decoders; Media Source Extensions, which most streaming sites need | XL |
 | 3.55 | Web Audio | L |
-| 3.56 | WebRTC: data channels first, then camera, microphone and calls. *Under way* | XL |
+| 3.56 | WebRTC, beyond data channels: camera and microphone (capture on each system, asking the user), sound out (3.52), RTP, RTCP and SRTP, Opus, VP8 or H.264, an echo canceller; relays (TURN), IPv6, and announcing its made-up names on the network so that two that hide their addresses meet without a STUN server | XL |
 | 3.57 | PDF viewer: knockout groups, colour profiles, JBIG2 with Huffman codes; fields that are worked out or checked by the file's own scripts (none of them are run), forms that are XFA only | S |
 | 3.58 | Drawing by the GPU, smooth scrolling, and repainting only what changed | XL |
 

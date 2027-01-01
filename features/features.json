@@ -480,12 +480,13 @@
     {
       "category": "Graphics and media",
       "event": "WebRTC",
-      "ours": "none",
+      "ours": "silver",
       "chrome": "gold",
       "firefox": "gold",
       "edge": "gold",
       "safari": "gold",
-      "opera": "gold"
+      "opera": "gold",
+      "note": "Swish: data channels, tried against Chrome: text and binary, ordered or not, over IPv4 with STUN; no camera, microphone or calls, no TURN relays"
     },
     {
       "category": "Graphics and media",
