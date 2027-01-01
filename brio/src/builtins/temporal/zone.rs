@@ -638,6 +638,8 @@ mod tests {
         assert_eq!(z.last(-LAST), None);
         assert!(Zone::named("US/Eastern").is_none_or(|e| e.same(&z)));
         assert!(Zone::named("Etc/GMT").is_none_or(|e| e.same(&Zone::named("UTC").unwrap())));
-        assert!(Zone::named("PST").is_none() && Zone::named("EST").is_some());
+        assert!(Zone::named("PST").is_none());
+        // (Some systems leave out the names that are only there for old programs, and this is one.)
+        assert!(Zone::named("EST").is_none_or(|e| e.offset(change) == -5 * hour));
     }
 }
