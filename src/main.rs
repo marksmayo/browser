@@ -38,7 +38,7 @@ Options:
   --allow-trackers      Let pages ask the hosts that follow people from site to site
   --console             Print console output and script errors to stderr
   --devtools[=PANE]     Open the window with the developer tools showing (console, elements, network,
-                        sources or storage); with --window-screenshot they are in the picture
+                        sources, storage or timings); with --window-screenshot they are in the picture
   --dump-dom            Print the document as the developer tools show it, as an indented tree, and exit
   --dump-network        Print the requests the page made (method, status, type, size, time, address) and exit
   --inspect=SELECTOR    Print the box, the matching style rules and the computed style of the first

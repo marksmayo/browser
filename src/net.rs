@@ -601,7 +601,7 @@ impl Net {
         for (k, v) in known.iter().flat_map(|e| e.questions()) {
             req = req.set(k, v);
         }
-        watch.iter_mut().for_each(|w| w.sends(&req));
+        watch.iter_mut().for_each(|w| w.sends(&req, body));
         let sent = match body {
             Some(b) => req.send_bytes(b),
             None => req.call(),
@@ -611,6 +611,7 @@ impl Net {
             Err(ureq::Error::Status(_, r)) => r,
             Err(e) => return Err(e.to_string()),
         };
+        watch.iter_mut().for_each(|w| w.answered());
         let content_type = resp.header("content-type").unwrap_or("").to_ascii_lowercase();
         let length_known = resp.header("content-length").is_some();
         let encoding = resp.header("content-encoding").unwrap_or("").to_string();
@@ -619,6 +620,7 @@ impl Net {
         for n in resp.headers_names() {
             let n = n.to_ascii_lowercase();
             if n == "set-cookie" {
+                watch.iter_mut().for_each(|w| resp.all(&n).iter().for_each(|v| w.hears(&n, v)));
                 if !bare {
                     resp.all(&n).iter().for_each(|v| crate::cookies::set(url, v, cross));
                 }
@@ -630,6 +632,7 @@ impl Net {
             crate::cookies::insist_on_https(url, &h.1);
         }
         if let (304, Some(mut e)) = (status, known) {
+            watch.iter_mut().for_each(|w| w.still_good = true);
             e.renew(&key, &headers);
             return Ok(Resource { bytes: e.bytes, content_type: e.content_type, url: e.url, status: 200, headers: e.headers });
         }

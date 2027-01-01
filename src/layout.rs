@@ -6,6 +6,7 @@
 mod flex;
 #[path = "grid.rs"]
 mod grid;
+pub use grid::shown_tracks;
 #[path = "table.rs"]
 mod table;
 

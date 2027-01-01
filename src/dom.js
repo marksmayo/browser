@@ -3372,10 +3372,44 @@
     }
     try { return String(v); } catch (e) { return '[object]'; }
   };
-  for (const k of ['log', 'info', 'warn', 'error', 'debug', 'trace']) console[k] = (...a) => N.log(a.map((v) => show(v, 0)).join(' '), k);
+  // The developer tools' end in the page (devtools/dev.js), brought in when somebody first looks:
+  // what is said is then handed over as it is, to be opened, as well as in words.
+  let dev;
+  const devtools = g.__dev = () => {
+    if (dev === undefined) { const src = N.env('dev'); if (src) dev = realEval(src)({ wrap, isNode, ID, show, log: N.log, splitRules, eval: realEval }); }
+    return dev;
+  };
+  let groups = 0;
+  const say = (k, a) => { const d = devtools(); N.log('  '.repeat(groups) + a.map((v) => show(v, 0)).join(' '), k, d ? d.said(a, groups) : undefined); };
+  for (const k of ['log', 'info', 'warn', 'error', 'debug']) console[k] = (...a) => say(k, a);
   // What the developer tools' console shows a value as.
   g.__inspect = (v) => (typeof v === 'string' ? JSON.stringify(v) : show(v, 0));
-  for (const k of ['group', 'groupCollapsed', 'groupEnd', 'time', 'timeEnd', 'table', 'count', 'dir']) console[k] = () => {};
+  const counts = new Map(), clocks = new Map();
+  const label = (l) => (l === undefined ? 'default' : String(l));
+  // A table in words: a row for each thing, a column for each of the names they have.
+  const table = (rows, cols) => {
+    if (rows === null || typeof rows !== 'object') return show(rows, 0);
+    const keys = Object.keys(rows), heads = [], cell = (v) => (typeof v === 'string' ? v : show(v, 1));
+    const whole = (r) => r !== null && typeof r === 'object';
+    for (const k of keys) if (whole(rows[k])) for (const c of Object.keys(rows[k])) if (!heads.includes(c) && (!cols || cols.includes(c))) heads.push(c);
+    const plain = keys.some((k) => !whole(rows[k]));
+    const grid = [['(index)', ...heads, ...(plain ? ['Value'] : [])]];
+    for (const k of keys) { const r = rows[k]; grid.push([k, ...heads.map((c) => (whole(r) && c in r ? cell(r[c]) : '')), ...(plain ? [whole(r) ? '' : cell(r)] : [])]); }
+    const w = grid[0].map((_, i) => Math.min(40, Math.max(...grid.map((r) => r[i].length))));
+    const row = (r) => r.map((c, i) => (c.length > w[i] ? c.slice(0, w[i] - 1) + '\u2026' : c.padEnd(w[i]))).join(' | ');
+    return [row(grid[0]), w.map((n) => '-'.repeat(n)).join('-+-'), ...grid.slice(1).map(row)].join('\n');
+  };
+  console.trace = (...a) => say('log', [...(a.length ? a : ['console.trace']), '\n' + String(new Error().stack || '').split('\n').filter((l) => /^\s*at /.test(l) && !/dom\.js:\d+/.test(l)).join('\n')]);
+  console.group = console.groupCollapsed = (...a) => { if (a.length) say('log', a); groups++; };
+  console.groupEnd = () => { if (groups) groups--; };
+  console.count = (l) => { l = label(l); counts.set(l, (counts.get(l) || 0) + 1); say('log', [l + ': ' + counts.get(l)]); };
+  console.countReset = (l) => { counts.delete(label(l)); };
+  console.time = (l) => { clocks.set(label(l), N.now()); };
+  console.timeLog = (l, ...a) => { const t = clocks.get(label(l)); if (t === undefined) say('warn', ["Timer '" + label(l) + "' does not exist"]); else say('log', [label(l) + ': ' + (N.now() - t).toFixed(1) + ' ms', ...a]); };
+  console.timeEnd = (l) => { console.timeLog(l); clocks.delete(label(l)); };
+  console.dir = console.dirxml = (v) => say('log', [v]);
+  console.table = (rows, cols) => say('log', [table(rows, cols)]);
+  console.clear = () => { N.log('', 'dev:clear'); };
   console.assert = (ok, ...a) => { if (!ok) console.error('Assertion failed:', ...a); };
   // Timers run in virtual time: the clock jumps to each timer as it comes due.
   const timers = [];

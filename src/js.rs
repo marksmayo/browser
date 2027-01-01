@@ -1860,7 +1860,9 @@ fn natives() -> Vec<(&'static str, NativeFn)> {
         }
         // The developer tools keep it, with where it was said if they are looking.
         let level = str_arg(a, 1, ctx)?;
-        crate::devtools::log(&level, text, || ctx.trace());
+        // With them looking, what was said comes also as it is (see devtools/dev.js), to be opened.
+        let more = if a.n > 2 && a.get(2).is_str() { Some(str_arg(a, 2, ctx)?) } else { None };
+        crate::devtools::said(&level, text, more, || ctx.trace());
         Ok(UNDEFINED)
     }));
     v.push(("__now", |_, _, _| Ok(Value::from(host(|h| h.start.elapsed().as_secs_f64() * 1000.0)))));
@@ -1869,6 +1871,8 @@ fn natives() -> Vec<(&'static str, NativeFn)> {
         Ok(host(|h| match key.as_str() {
             "url" => s(h.base.as_str(), ctx),
             "scale" => Value::from(css::device_scale() as f64),
+            // The developer tools' end in the page, if somebody is looking.
+            "dev" => s(crate::devtools::script(), ctx),
             "width" => Value::from(h.viewport.0 as f64),
             "height" => Value::from(h.viewport.1 as f64),
             "agent" => s(crate::net::USER_AGENT, ctx),
@@ -3212,6 +3216,7 @@ impl Js {
 
     pub fn exec(&mut self, src: &str, name: &str) {
         self.begun.set(Instant::now());
+        let _timed = crate::devtools::Timed::new("Scripts", name);
         if let Err(e) = self.ctx.eval(src, name) {
             self.ctx.stopping = false;
             if self.stopped() {
@@ -3286,6 +3291,7 @@ impl Js {
     /// Call a function on the global object by name.
     pub fn call(&mut self, name: &str, args: &[Value]) -> Value {
         self.begun.set(Instant::now());
+        let _timed = crate::devtools::Timed::new("Scripts", "");
         let Some(f) = self.function(name) else { return UNDEFINED };
         let out = self.ctx.call(f, UNDEFINED, args).unwrap_or_else(|e| {
             self.uncaught(name, e);

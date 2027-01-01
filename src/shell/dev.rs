@@ -5,9 +5,52 @@
 //! `Cmd::Dev` and told with `Note::Dev`. A tab whose tools were never opened has no panel.
 
 use super::*;
-use crate::devtools::{Ask, Detail, Kept, Level, Message, Pane, Request, Row, Tell, Tint};
+use crate::devtools::{Ask, Detail, Kept, Level, Message, Pane, Part, Request, Row, Target, Tell, Timings, Tint};
+use crate::map::{HashMap, HashSet};
 use crate::dom::NodeId;
 use std::sync::Arc;
+
+mod console;
+mod device;
+mod elements;
+mod field;
+mod network;
+mod sources;
+mod storage;
+mod timings;
+
+/// What is being typed into, when it is not the console's line.
+#[derive(Clone, PartialEq, Debug)]
+enum What {
+    /// A place of the tree: an attribute, text, markup.
+    Tree(Target),
+    /// The name of a declaration of a rule; of one the rule does not have yet, if `decl` is none.
+    DeclName { rule: usize, decl: Option<usize> },
+    DeclValue { rule: usize, decl: Option<usize>, name: String },
+    /// The selector of a rule to make.
+    NewRule,
+    /// The console's filter, and that of the requests.
+    Filter,
+    NetFilter,
+    /// What to look for in the sources, and the line to go to.
+    Seek,
+    GoLine,
+    /// The name or the value of something the page keeps; something new for it to keep, and where.
+    Kept { at: Kept, name: bool },
+    NewKept(&'static str),
+    /// The size of the window the page is to take itself to be in.
+    Room,
+    /// What to look for in the tree.
+    Search,
+}
+
+/// A field in use: what it is for, its text, and where in it the typing stands (in characters).
+#[derive(Clone, PartialEq, Debug)]
+struct Edit {
+    what: What,
+    text: String,
+    caret: usize,
+}
 
 // Metrics, in logical pixels.
 const BAR: f32 = 30.0;
@@ -47,6 +90,33 @@ pub(super) struct Panel {
     recall: Option<usize>,
     /// How many lines the console is scrolled back from its end.
     back: usize,
+    /// How many times running each message was said.
+    counts: Vec<u32>,
+    /// What is inside the held values that were looked into, and which of them are open.
+    props: HashMap<u32, Vec<Part>>,
+    opened: HashSet<u32>,
+    /// Only messages that hold this are shown; and of errors, warnings, what is said and what is said under the breath, those switched on.
+    filter: String,
+    levels: [bool; 4],
+    /// The size the page is to take its window to have, in its own pixels.
+    room: Option<(f32, f32)>,
+    /// What was said and asked for stays when the page goes elsewhere.
+    preserve: bool,
+    /// The page went elsewhere and the log is kept: the console and the requests are each still to be told so.
+    kept_over: (bool, bool),
+    hints: Option<console::Hints>,
+    /// A field of the tools that is being typed into.
+    edit: Option<Edit>,
+    /// What `copy()` last put on the clipboard.
+    copied: Option<String>,
+    /// What is looked for in the tree (the line for it shows), where it was found, and which of those is in hand.
+    search: Option<String>,
+    found: Vec<NodeId>,
+    found_at: usize,
+    /// A place in the sources to go to once they are there: which source if known, its name, the line.
+    goto: Option<(Option<usize>, String, u32)>,
+    /// The line of the source on show that was gone to.
+    mark: Option<u32>,
 
     rows: Vec<Row>,
     tree_top: usize,
@@ -63,14 +133,27 @@ pub(super) struct Panel {
     net_top: usize,
     request: Option<usize>,
     head_top: usize,
+    net_filter: String,
+    net_kind: usize,
+    net_tab: network::NetTab,
+    /// What is shown of a request, cut into lines, and the picture it brought.
+    net_lines: Option<((u64, network::NetTab, usize), Vec<network::Line>)>,
+    net_picture: Option<(u64, Option<crate::layout::Image>)>,
 
     sources: Vec<String>,
     source: Option<usize>,
     text: Vec<String>,
     text_top: usize,
+    shown: sources::Shown,
 
     kept: Vec<Kept>,
     kept_top: usize,
+    kept_place: usize,
+    kept_at: Option<usize>,
+
+    timings: Option<Box<Timings>>,
+    range: usize,
+    time_top: usize,
 }
 
 impl Panel {
@@ -78,15 +161,28 @@ impl Panel {
         Panel {
             pane: Pane::Console, height: 300.0, focus: false, dragging: false, picking: false, synced: false, mono,
             messages: Vec::new(), input: String::new(), caret: 0, history: Vec::new(), recall: None, back: 0,
+            counts: Vec::new(), props: HashMap::default(), opened: HashSet::default(), filter: String::new(), levels: [true; 4], room: None, preserve: false, kept_over: (false, false), hints: None, edit: None, copied: None,
+            search: None, found: Vec::new(), found_at: 0, goto: None, mark: None,
             rows: Vec::new(), tree_top: 0, selected: None, reveal: false, detail: None, computed: false, side_top: 0, last_click: None,
-            requests: Vec::new(), net_top: 0, request: None, head_top: 0,
-            sources: Vec::new(), source: None, text: Vec::new(), text_top: 0,
-            kept: Vec::new(), kept_top: 0,
+            requests: Vec::new(), net_top: 0, request: None, head_top: 0, net_filter: String::new(), net_kind: 0, net_tab: network::NetTab::Headers, net_lines: None, net_picture: None,
+            sources: Vec::new(), source: None, text: Vec::new(), text_top: 0, shown: Default::default(),
+            kept: Vec::new(), kept_top: 0, kept_place: 0, kept_at: None,
+            timings: None, range: 0, time_top: 0,
         }
     }
 
-    fn byte_at(&self, chars: usize) -> usize {
-        self.input.char_indices().nth(chars).map_or(self.input.len(), |c| c.0)
+    /// Which of the sources the place to go to is in.
+    fn goto_source(&self) -> Option<usize> {
+        let (source, file, _) = self.goto.as_ref()?;
+        let named = |n: &str| self.sources.iter().position(|s| s == n);
+        source.filter(|i| *i < self.sources.len()).or_else(|| named(file)).or_else(|| self.sources.iter().position(|s| file == "inline script" && s.starts_with("(inline script")))
+    }
+
+    /// Put text where it can be pasted from.
+    fn copy(&mut self, text: String) {
+        #[cfg(not(test))]
+        let _ = arboard::Clipboard::new().and_then(|mut c| c.set_text(text.clone()));
+        self.copied = Some(text);
     }
 
     fn row_of_selected(&self) -> Option<usize> {
@@ -152,88 +248,6 @@ fn wrap(text: &str, cols: usize, most: usize, out: &mut Vec<String>) {
     }
 }
 
-/// The console as lines: which message each is of, and whether it is that message's first.
-fn console_lines(messages: &[Message], cols: usize) -> Vec<(usize, String, bool)> {
-    let mut out = Vec::new();
-    let mut lines = Vec::new();
-    for (i, m) in messages.iter().enumerate() {
-        lines.clear();
-        wrap(&m.text, cols, 300, &mut lines);
-        out.extend(lines.drain(..).enumerate().map(|(k, l)| (i, l, k == 0)));
-    }
-    out
-}
-
-/// What is known of a request, as lines: a heading, or a name and a value.
-fn request_lines(r: &Request, cols: usize) -> Vec<(bool, String, String)> {
-    let mut out = Vec::new();
-    let head = |out: &mut Vec<(bool, String, String)>, t: &str| out.push((true, t.to_string(), String::new()));
-    let pair = |out: &mut Vec<(bool, String, String)>, k: &str, v: &str| {
-        let mut lines = Vec::new();
-        wrap(v, cols.saturating_sub(k.chars().count() + 2), 40, &mut lines);
-        for (i, l) in lines.into_iter().enumerate() {
-            out.push((false, if i == 0 { k.to_string() } else { String::new() }, l));
-        }
-    };
-    head(&mut out, "General");
-    pair(&mut out, "address", &r.url);
-    pair(&mut out, "method", &r.method);
-    pair(&mut out, "status", &format!("{}{}", r.status_text(), if r.cached { " (from the cache)" } else { "" }));
-    if let Some(e) = &r.error {
-        pair(&mut out, "error", e);
-    }
-    pair(&mut out, "type", if r.content_type.is_empty() { "-" } else { &r.content_type });
-    pair(&mut out, "size", &crate::devtools::size_text(r.size));
-    pair(&mut out, "time", &crate::devtools::time_text(r.ms));
-    if let Some(p) = &r.page {
-        pair(&mut out, "asked by", p);
-    }
-    head(&mut out, "Response headers");
-    if r.got.is_empty() {
-        pair(&mut out, "", "(none)");
-    }
-    for (k, v) in &r.got {
-        pair(&mut out, k, v);
-    }
-    head(&mut out, "Request headers");
-    if r.sent.is_empty() {
-        pair(&mut out, "", if r.cached { "(not sent: the cache had the answer)" } else { "(none)" });
-    }
-    for (k, v) in &r.sent {
-        pair(&mut out, &k.to_ascii_lowercase(), v);
-    }
-    out
-}
-
-/// What the side of the elements pane says, as lines.
-enum Side {
-    Head(String, String),
-    Decl(String, String, bool),
-    Plain(String),
-    Gap,
-}
-
-fn side_lines(d: &Detail, computed: bool) -> Vec<Side> {
-    let mut out = Vec::new();
-    if computed {
-        out.extend(d.computed.iter().map(|(k, v)| Side::Decl(k.clone(), v.clone(), false)));
-        if d.computed.is_empty() {
-            out.push(Side::Plain("Only elements have a style.".into()));
-        }
-        return out;
-    }
-    for r in &d.rules {
-        out.push(Side::Head(format!("{} {{", r.selector), r.from.clone()));
-        out.extend(r.decls.iter().map(|(k, v, over)| Side::Decl(k.clone(), v.clone(), *over)));
-        out.push(Side::Plain("}".into()));
-        out.push(Side::Gap);
-    }
-    if d.rules.is_empty() {
-        out.push(Side::Plain("No rule of the page speaks of this.".into()));
-    }
-    out
-}
-
 /// What draws the panel: the canvas, the fonts, and the sizes everything is drawn at.
 struct Pen<'a> {
     c: &'a mut Canvas,
@@ -260,6 +274,16 @@ impl Pen<'_> {
     }
     fn label_width(&mut self, text: &str) -> f32 {
         self.fonts.measure(self.ui, 11.5 * self.s, text)
+    }
+    /// A box, ticked if what it says is so.
+    fn tick(&mut self, x: f32, y: f32, name: &str, on: bool) {
+        let s = self.s;
+        let by = y + (LINE * s - 9.0 * s) / 2.0;
+        rrect(self.c, x, by, x + 9.0 * s, by + 9.0 * s, 2.0 * s, if on { EMBER } else { FAINT });
+        if !on {
+            rrect(self.c, x + s, by + s, x + 8.0 * s, by + 8.0 * s, 1.5 * s, PAPER);
+        }
+        self.label(x + 13.0 * s, y - 1.0, name, if on { TEXT } else { MUTED }, false);
     }
     /// How far down a list is scrolled, shown at its right edge.
     fn thumb(&mut self, x1: f32, y0: f32, y1: f32, top: usize, shown: usize, total: usize) {
@@ -397,13 +421,51 @@ impl App {
         let Some(p) = self.tabs[i].dev.as_mut() else { return };
         match tell {
             Tell::Console { reset, more } => {
-                if reset {
+                // With the log kept, a page gone elsewhere leaves what was said where it is.
+                if reset && !std::mem::take(&mut p.kept_over.0) {
                     p.messages.clear();
+                    p.counts.clear();
+                    p.props.clear();
+                    p.opened.clear();
                 }
-                p.messages.extend(more);
+                more.into_iter().for_each(|m| p.hear(m));
                 if p.messages.len() > 2000 {
                     let over = p.messages.len() - 2000;
                     p.messages.drain(..over);
+                    p.counts.drain(..over);
+                }
+            }
+            Tell::Props(h, list) => drop(p.props.insert(h, list)),
+            Tell::Got(h, part) => {
+                if let Some(at) = p.props.get_mut(&h).and_then(|l| l.iter_mut().find(|x| x.name == part.name && x.kind == crate::devtools::Kind::Getter)) {
+                    *at = part;
+                }
+            }
+            Tell::Completions(text, at, list) => {
+                let before: String = p.input.chars().take(p.caret).collect();
+                p.hints = (p.pane == Pane::Console && before == text && !list.is_empty()).then(|| console::Hints { at, list, chosen: 0, moved: false });
+            }
+            Tell::Begin(target, text) => p.edit = Some(Edit { what: What::Tree(target), caret: text.chars().count(), text }),
+            Tell::Found(q, nodes) => {
+                if p.search.as_deref() == Some(q.as_str()) {
+                    (p.found, p.found_at) = (nodes, 0);
+                    if let Some(&n) = p.found.first() {
+                        (p.selected, p.reveal) = (Some(n), true);
+                        self.tabs[i].remote.send(Cmd::Dev(Ask::Select(n)));
+                    }
+                }
+            }
+            Tell::Navigated(url) => {
+                if p.preserve {
+                    p.kept_over = (true, true);
+                    p.hear(Message::new(Level::Info, format!("Navigated to {url}")));
+                }
+            }
+            Tell::Copy(text) => p.copy(text),
+            Tell::Reveal => {
+                (p.pane, p.reveal) = (Pane::Elements, true);
+                if i == self.active {
+                    self.dev_open(Pane::Elements);
                 }
             }
             Tell::Tree(rows) => p.rows = rows,
@@ -415,11 +477,11 @@ impl App {
                 p.detail = d;
             }
             Tell::Requests { reset, more } => {
-                if reset {
+                if reset && !std::mem::take(&mut p.kept_over.1) {
                     p.requests.clear();
                     (p.request, p.net_top, p.head_top) = (None, 0, 0);
                 }
-                p.requests.extend(more);
+                more.into_iter().for_each(|r| p.net_hear(r));
                 // A page that keeps asking is not to fill the memory while the tools are open: the oldest go.
                 if p.requests.len() > MOST_REQUESTS {
                     let over = p.requests.len() - MOST_REQUESTS;
@@ -430,19 +492,144 @@ impl App {
             }
             Tell::Sources(list) => {
                 p.sources = list;
-                (p.source, p.text_top) = (None, 0);
-                p.text.clear();
+                (p.source, p.text_top, p.mark, p.shown.hits, p.shown.list_top) = (None, 0, None, None, 0);
+                p.source_text("");
+                // The first of them is shown, unless somewhere in them was to be gone to.
                 if !p.sources.is_empty() {
-                    self.tabs[i].remote.send(Cmd::Dev(Ask::Source(0)));
+                    let at = p.goto_source().unwrap_or(0);
+                    self.tabs[i].remote.send(Cmd::Dev(Ask::Source(at)));
                 }
             }
             Tell::Source(at, text) => {
-                (p.source, p.text_top) = (Some(at), 0);
-                p.text = text.split('\n').map(|l| l.trim_end_matches('\r').to_string()).collect();
+                (p.source, p.text_top, p.mark) = (Some(at), 0, None);
+                p.source_text(&text);
+                if let Some((.., line)) = p.goto.take().filter(|g| g.2 > 0) {
+                    (p.shown.to_line, p.mark) = (Some(line as usize - 1), Some(line));
+                }
             }
+            Tell::Sought(q, hits) => {
+                if p.shown.all && p.shown.seek.as_ref() == Some(&q) {
+                    p.text_top = 0;
+                    p.shown.hits = Some((q, hits.into_iter().map(|(source, line, text)| sources::Hit { source, line, text }).collect()));
+                }
+            }
+            Tell::Timings(t) => p.timings = Some(t),
             Tell::Storage(kept) => p.kept = kept,
             Tell::Picked => p.picking = false,
             Tell::Synced => p.synced = true,
+        }
+    }
+
+    /// Show a place of the page's sources (`file:line`); which of them it is in, if that is known.
+    fn dev_goto(&mut self, source: Option<usize>, place: &str) {
+        let (file, line) = place.rsplit_once(':').map_or((place, 0), |(f, l)| (f, l.parse().unwrap_or(0)));
+        let Some(p) = &mut self.tabs[self.active].dev else { return };
+        p.goto = Some((source, file.to_string(), line));
+        if p.pane == Pane::Sources && !p.sources.is_empty() {
+            if let Some(at) = p.goto_source() {
+                self.dev_ask(Ask::Source(at));
+            }
+        } else {
+            // Its sources are told when the pane shows, and the place is gone to then.
+            self.dev_open(Pane::Sources);
+        }
+    }
+
+    /// A key went down while something is being typed into a field of the tools. Answers whether it was the field's.
+    fn edit_key(&mut self, key: &Key, typed: &str, ctrl: bool) -> bool {
+        let shift = self.mods.shift_key();
+        let Some(p) = self.tabs[self.active].dev.as_mut() else { return false };
+        let Some(e) = p.edit.as_mut() else { return false };
+        let markup = matches!(e.what, What::Tree(Target::Html(_)));
+        let mut asks = Vec::new();
+        let took = match key {
+            Key::Named(NamedKey::Escape) => {
+                match p.edit.take().map(|e| e.what) {
+                    Some(What::Search) => {
+                        p.search = None;
+                        p.found.clear();
+                    }
+                    Some(What::Seek) => {
+                        (p.shown.seek, p.shown.hits) = (None, None);
+                        p.source_seek();
+                    }
+                    _ => {}
+                }
+                true
+            }
+            // Markup takes more lines than one: Ctrl+Enter writes it.
+            Key::Named(NamedKey::Enter) if markup && !ctrl => {
+                e.text.insert(field::byte_at(&e.text, e.caret), '\n');
+                e.caret += 1;
+                true
+            }
+            Key::Named(NamedKey::Enter | NamedKey::Tab) => {
+                match e.what {
+                    What::Filter | What::NetFilter => p.edit = None,
+                    What::Seek if p.shown.all => asks.extend(p.shown.seek.clone().filter(|q| !q.is_empty()).map(Ask::Seek)),
+                    What::Seek => p.source_step(shift),
+                    What::GoLine => {
+                        let line = e.text.trim().parse::<u32>().ok().filter(|l| *l > 0);
+                        p.edit = None;
+                        if let Some(l) = line {
+                            (p.shown.to_line, p.mark) = (Some(l as usize - 1), Some(l));
+                        }
+                    }
+                    // On to the next place it was found, or back to the one before.
+                    What::Search => {
+                        if !p.found.is_empty() {
+                            let n = p.found.len();
+                            p.found_at = if shift { (p.found_at + n - 1) % n } else { (p.found_at + 1) % n };
+                            (p.selected, p.reveal) = (Some(p.found[p.found_at]), true);
+                            asks.push(Ask::Select(p.found[p.found_at]));
+                        }
+                    }
+                    _ => {
+                        let e = p.edit.take().unwrap();
+                        self.edit_done(e, matches!(key, Key::Named(NamedKey::Tab)));
+                    }
+                }
+                true
+            }
+            Key::Named(NamedKey::ArrowUp | NamedKey::ArrowDown) if e.what == What::Room => {
+                device::step(e, matches!(key, Key::Named(NamedKey::ArrowDown)));
+                true
+            }
+            _ => match field::type_key(&mut e.text, &mut e.caret, key, typed, ctrl, markup) {
+                field::Typed::Changed => {
+                    // Filters and searches follow the typing.
+                    match e.what {
+                        What::Filter => p.filter = e.text.clone(),
+                        What::NetFilter => (p.net_filter, p.net_top) = (e.text.clone(), 0),
+                        What::Seek => {
+                            (p.shown.seek, p.shown.hits) = (Some(e.text.clone()), None);
+                            p.source_seek();
+                        }
+                        What::Search => {
+                            p.search = Some(e.text.clone());
+                            p.found.clear();
+                            asks.push(Ask::Search(e.text.clone()));
+                        }
+                        _ => {}
+                    }
+                    true
+                }
+                field::Typed::Moved => true,
+                field::Typed::No => false,
+            },
+        };
+        for a in asks {
+            self.dev_ask(a);
+        }
+        took
+    }
+
+    /// What was typed into a field is done with: write it where it belongs, and go `on` to the next if that is asked.
+    fn edit_done(&mut self, e: Edit, on: bool) {
+        match e.what {
+            What::Kept { .. } | What::NewKept(_) => self.storage_commit(e),
+            What::Room => self.device_commit(&e.text),
+            _ => self.elements_commit(e, on),
         }
     }
 
@@ -563,9 +750,10 @@ impl App {
             Pane::Elements => by(&mut p.side_top),
             Pane::Network if p.request.is_some() && x >= g.head() => by(&mut p.head_top),
             Pane::Network => by(&mut p.net_top),
-            Pane::Sources if x < g.list() => {}
+            Pane::Sources if x < g.list() => by(&mut p.shown.list_top),
             Pane::Sources => by(&mut p.text_top),
             Pane::Storage => by(&mut p.kept_top),
+            Pane::Timings => by(&mut p.time_top),
         }
     }
 
@@ -581,68 +769,37 @@ impl App {
         if y < g.body {
             let near = |c: (f32, f32)| (x - c.0).abs() <= 12.0 * s && (y - c.1).abs() <= 12.0 * s;
             let [close, pick, clear] = g.buttons();
+            let pane = self.tabs[self.active].dev.as_ref().map(|p| p.pane);
             if near(close) {
                 self.toggle_devtools();
             } else if near(pick) {
                 self.dev_pick();
-            } else if near(clear) && self.tabs[self.active].dev.as_ref().is_some_and(|p| p.pane == Pane::Console) {
+            } else if near(clear) && pane == Some(Pane::Console) {
                 self.dev_ask(Ask::ClearConsole);
+            } else if near(clear) && pane == Some(Pane::Network) {
+                if let Some(p) = &mut self.tabs[self.active].dev {
+                    p.requests.clear();
+                    (p.request, p.net_top) = (None, 0);
+                }
+            } else if self.device_press(&g, x) {
             } else if let Some((pane, ..)) = self.dev_panes(&g).into_iter().find(|t| x >= t.1 && x < t.2) {
                 self.dev_open(pane);
             }
             return;
         }
-        let remote_ask = |app: &App, ask: Ask| app.dev_ask(ask);
+        // A press elsewhere ends what was being typed into a field, and writes it.
+        if let Some(e) = self.tabs[self.active].dev.as_mut().and_then(|p| p.edit.take()) {
+            self.edit_done(e, false);
+        }
         let Some(p) = &mut self.tabs[self.active].dev else { return };
         p.focus = true;
-        let row = g.row_at(y, g.body).unwrap_or(0);
-        let mut asks = Vec::new();
         match p.pane {
-            Pane::Console => {}
-            Pane::Elements if x < g.side() => {
-                let at = p.tree_top + row;
-                if let Some(r) = p.rows.get(at) {
-                    let arrow = 6.0 * s + r.depth as f32 * 12.0 * s;
-                    let now = std::time::Instant::now();
-                    let twice = p.last_click.is_some_and(|(t, i)| i == at && now - t < std::time::Duration::from_millis(450));
-                    p.last_click = Some((now, at));
-                    if r.open.is_some() && (twice || (x >= arrow - 4.0 * s && x < arrow + 14.0 * s)) {
-                        asks.push(if self.mods.alt_key() { Ask::ToggleAll(r.node) } else { Ask::Toggle(r.node) });
-                    }
-                    if !r.closing || r.node != crate::dom::Dom::ROOT {
-                        p.selected = Some(r.node);
-                        asks.push(Ask::Select(r.node));
-                    }
-                }
-            }
-            Pane::Elements => {
-                // The two words over the side: the rules, or what they come to.
-                if row == 1 {
-                    p.computed = x >= g.side() + 76.0 * s;
-                    p.side_top = 0;
-                }
-            }
-            Pane::Network => {
-                if p.request.is_some() && x >= g.head() {
-                    // The cross at the corner of what is known of the request.
-                    if row == 0 && x >= g.w - 28.0 * s {
-                        p.request = None;
-                    }
-                } else if row >= 1 && row < g.rows.saturating_sub(1) {
-                    let at = p.net_top + row - 1;
-                    p.request = if at < p.requests.len() && p.request != Some(at) { Some(at) } else { None };
-                    p.head_top = 0;
-                }
-            }
-            Pane::Sources => {
-                if x < g.list() && row < p.sources.len() {
-                    asks.push(Ask::Source(row));
-                }
-            }
-            Pane::Storage => {}
-        }
-        for a in asks {
-            remote_ask(self, a);
+            Pane::Console => self.console_press(g, x, y),
+            Pane::Elements => self.elements_press(g, x, y),
+            Pane::Network => self.network_press(g, x, y),
+            Pane::Sources => self.sources_press(g, x, y),
+            Pane::Storage => self.storage_press(g, x, y),
+            Pane::Timings => self.timings_press(g, x, y),
         }
     }
 
@@ -688,194 +845,55 @@ impl App {
         if !p.focus || self.editing || finding || alt {
             return false;
         }
-        let mut asks = Vec::new();
         let typed: String = text.map(|t| t.chars().filter(|c| !c.is_control()).collect()).unwrap_or_default();
-        let page = g.rows.saturating_sub(2).max(1);
+        // Something is being typed into a field of the tools: the keys are its.
+        let escape = matches!(key, Key::Named(NamedKey::Escape));
+        let (pane, field, hints) = (p.pane, p.edit.is_some(), p.hints.is_some());
+        let theirs = if field {
+            Some(self.edit_key(key, &typed, ctrl))
+        } else if pane == Pane::Console && escape && hints {
+            p.hints = None;
+            Some(true)
+        } else if pane == Pane::Console && !escape {
+            Some(self.console_key(&g, key, &typed, ctrl, shift))
+        } else if pane == Pane::Elements && !escape {
+            Some(self.elements_key(&g, key, &typed, ctrl))
+        } else if pane == Pane::Sources && !escape {
+            Some(self.sources_key(&g, key, &typed, ctrl, shift))
+        } else if pane == Pane::Storage && !escape && !ctrl {
+            Some(self.storage_key(&g, key, &typed))
+        } else {
+            None
+        };
+        if let Some(took) = theirs {
+            if took {
+                self.redraw();
+            }
+            return took;
+        }
+        let Some(p) = self.tabs[self.active].dev.as_mut() else { return false };
         let took = match (p.pane, key) {
             (_, Key::Named(NamedKey::Escape)) => {
                 if p.pane == Pane::Network && p.request.is_some() {
                     p.request = None;
+                } else if p.pane == Pane::Elements && p.search.take().is_some() {
+                    p.found.clear();
+                } else if p.pane == Pane::Sources && p.shown.seek.take().is_some() {
+                    p.shown.hits = None;
+                    p.source_seek();
                 } else {
                     p.focus = false;
                 }
                 true
             }
-            (Pane::Console, Key::Character(c)) if ctrl && c.eq_ignore_ascii_case("v") => {
-                if let Ok(t) = arboard::Clipboard::new().and_then(|mut c| c.get_text()) {
-                    let t: String = t.chars().map(|c| if c.is_control() { ' ' } else { c }).collect();
-                    let at = p.byte_at(p.caret);
-                    p.input.insert_str(at, &t);
-                    p.caret += t.chars().count();
-                }
-                true
-            }
             (_, _) if ctrl => false,
-            (Pane::Console, Key::Named(named)) if !matches!(named, NamedKey::Space) => match named {
-                NamedKey::Enter => {
-                    let code = std::mem::take(&mut p.input);
-                    (p.caret, p.recall, p.back) = (0, None, 0);
-                    if !code.trim().is_empty() {
-                        if p.history.last() != Some(&code) {
-                            p.history.push(code.clone());
-                        }
-                        asks.push(Ask::Eval(code));
-                    }
-                    true
-                }
-                NamedKey::Backspace => {
-                    if p.caret > 0 {
-                        let at = p.byte_at(p.caret - 1);
-                        p.input.remove(at);
-                        p.caret -= 1;
-                    }
-                    true
-                }
-                NamedKey::Delete => {
-                    let at = p.byte_at(p.caret);
-                    if at < p.input.len() {
-                        p.input.remove(at);
-                    }
-                    true
-                }
-                NamedKey::ArrowLeft => {
-                    p.caret = p.caret.saturating_sub(1);
-                    true
-                }
-                NamedKey::ArrowRight => {
-                    p.caret = (p.caret + 1).min(p.input.chars().count());
-                    true
-                }
-                NamedKey::Home => {
-                    p.caret = 0;
-                    true
-                }
-                NamedKey::End => {
-                    p.caret = p.input.chars().count();
-                    true
-                }
-                // What was asked before comes back, the latest first.
-                NamedKey::ArrowUp | NamedKey::ArrowDown => {
-                    let up = matches!(named, NamedKey::ArrowUp);
-                    p.recall = match (p.recall, up) {
-                        (None, true) => p.history.len().checked_sub(1),
-                        (Some(i), true) => Some(i.saturating_sub(1)),
-                        (Some(i), false) if i + 1 < p.history.len() => Some(i + 1),
-                        _ => None,
-                    };
-                    p.input = p.recall.map(|i| p.history[i].clone()).unwrap_or_default();
-                    p.caret = p.input.chars().count();
-                    true
-                }
-                NamedKey::PageUp => {
-                    p.back += page;
-                    true
-                }
-                NamedKey::PageDown => {
-                    p.back = p.back.saturating_sub(page);
-                    true
-                }
-                _ => false,
-            },
-            (Pane::Console, _) if !typed.is_empty() => {
-                let at = p.byte_at(p.caret);
-                p.input.insert_str(at, &typed);
-                p.caret += typed.chars().count();
-                (p.recall, p.back) = (None, 0);
-                true
-            }
-            (Pane::Elements, Key::Named(named)) => {
-                let at = p.row_of_selected();
-                let step = |from: Option<usize>, down: bool, rows: &[Row]| -> Option<usize> {
-                    let mut i = from.map_or(Some(0), |i| if down { Some(i + 1) } else { i.checked_sub(1) })?;
-                    while rows.get(i)?.closing {
-                        i = if down { i + 1 } else { i.checked_sub(1)? };
-                    }
-                    Some(i)
-                };
-                let mut go = None;
-                let took = match named {
-                    NamedKey::ArrowDown => {
-                        go = step(at, true, &p.rows);
-                        true
-                    }
-                    NamedKey::ArrowUp => {
-                        go = step(at, false, &p.rows);
-                        true
-                    }
-                    NamedKey::ArrowRight => {
-                        match at.map(|i| &p.rows[i]) {
-                            Some(r) if r.open == Some(false) => asks.push(Ask::Toggle(r.node)),
-                            Some(_) => go = step(at, true, &p.rows),
-                            None => {}
-                        }
-                        true
-                    }
-                    NamedKey::ArrowLeft => {
-                        match at.map(|i| (i, &p.rows[i])) {
-                            Some((_, r)) if r.open == Some(true) => asks.push(Ask::Toggle(r.node)),
-                            // On to what it is in.
-                            Some((i, r)) => go = p.rows[..i].iter().rposition(|o| o.depth < r.depth && !o.closing),
-                            None => {}
-                        }
-                        true
-                    }
-                    NamedKey::PageDown => {
-                        p.tree_top += page;
-                        true
-                    }
-                    NamedKey::PageUp => {
-                        p.tree_top = p.tree_top.saturating_sub(page);
-                        true
-                    }
-                    _ => false,
-                };
-                if let Some(r) = go.and_then(|i| p.rows.get(i)) {
-                    (p.selected, p.reveal) = (Some(r.node), true);
-                    asks.push(Ask::Select(r.node));
-                }
-                took
-            }
             (Pane::Network, Key::Named(NamedKey::ArrowDown | NamedKey::ArrowUp)) => {
-                let down = matches!(key, Key::Named(NamedKey::ArrowDown));
-                let n = p.requests.len();
-                p.request = match p.request {
-                    _ if n == 0 => None,
-                    None => Some(0),
-                    Some(i) => Some(if down { (i + 1).min(n - 1) } else { i.saturating_sub(1) }),
-                };
-                if let Some(i) = p.request {
-                    let shown = g.rows.saturating_sub(2).max(1);
-                    p.net_top = p.net_top.min(i).max((i + 1).saturating_sub(shown));
-                    p.head_top = 0;
-                }
-                true
-            }
-            (Pane::Sources, Key::Named(NamedKey::ArrowDown | NamedKey::ArrowUp)) => {
-                let down = matches!(key, Key::Named(NamedKey::ArrowDown));
-                let next = match p.source {
-                    None => 0,
-                    Some(i) if down => i + 1,
-                    Some(i) => i.saturating_sub(1),
-                };
-                if next < p.sources.len() && Some(next) != p.source {
-                    asks.push(Ask::Source(next));
-                }
-                true
-            }
-            (Pane::Sources, Key::Named(NamedKey::PageDown)) => {
-                p.text_top += page;
-                true
-            }
-            (Pane::Sources, Key::Named(NamedKey::PageUp)) => {
-                p.text_top = p.text_top.saturating_sub(page);
+                p.net_step(&g, matches!(key, Key::Named(NamedKey::ArrowDown)));
                 true
             }
             // Typing while the tools have the keys does not go to the page behind them.
             _ => !typed.is_empty(),
         };
-        for a in asks {
-            self.dev_ask(a);
-        }
         if took {
             self.redraw();
         }
@@ -916,412 +934,32 @@ impl App {
         let ink = if p.picking { EMBER } else { MUTED };
         arc(pen.c, pick.0, pick.1, 5.6 * s, 0.0, 360.0, 1.4 * s, ink);
         pen.c.fill_circle(pick.0, pick.1, 1.9 * s, ink);
-        if p.pane == Pane::Console {
+        device::draw_device(&mut pen, &g, &p);
+        if matches!(p.pane, Pane::Console | Pane::Network) {
             arc(pen.c, clear.0, clear.1, 5.6 * s, 0.0, 360.0, 1.4 * s, MUTED);
             line(pen.c, (clear.0 - 3.8 * s, clear.1 + 3.8 * s), (clear.0 + 3.8 * s, clear.1 - 3.8 * s), 1.4 * s, MUTED);
         }
 
         match p.pane {
-            Pane::Console => draw_console(&mut pen, &g, &mut p),
-            Pane::Elements => draw_elements(&mut pen, &g, &mut p),
-            Pane::Network => draw_network(&mut pen, &g, &mut p),
-            Pane::Sources => draw_sources(&mut pen, &g, &mut p),
-            Pane::Storage => draw_storage(&mut pen, &g, &mut p),
+            Pane::Console => console::draw_console(&mut pen, &g, &mut p),
+            Pane::Elements => elements::draw_elements(&mut pen, &g, &mut p),
+            Pane::Network => network::draw_network(&mut pen, &g, &mut p),
+            Pane::Sources => sources::draw_sources(&mut pen, &g, &mut p),
+            Pane::Storage => storage::draw_storage(&mut pen, &g, &mut p),
+            Pane::Timings => timings::draw_timings(&mut pen, &g, &mut p),
         }
         pen.c.restore_clip(old);
         self.tabs[self.active].dev = Some(p);
     }
 }
 
-fn draw_console(pen: &mut Pen, g: &Geom, p: &mut Panel) {
-    let s = g.s;
-    let foot = g.bottom - (INPUT * s).round();
-    let rows = (((foot - g.body) / g.line) as usize).max(1);
-    let cols = (((g.w - (GUTTER + 14.0) * s) / pen.cw) as usize).max(20);
-    let lines = console_lines(&p.messages, cols);
-    p.back = p.back.min(lines.len().saturating_sub(rows));
-    let end = lines.len() - p.back;
-    let start = end.saturating_sub(rows);
-    let old = pen.c.set_clip(0.0, g.body, g.w, foot);
-    for (i, (at, text, first)) in lines[start..end].iter().enumerate() {
-        let m = &p.messages[*at];
-        let y = g.body + i as f32 * g.line;
-        let (ink, ground, mark) = match m.level {
-            Level::Error => (RED, Some(RED_BG), "×"),
-            Level::Warn => (AMBER, Some(AMBER_BG), "!"),
-            Level::Info => (TEXT, None, "i"),
-            Level::Debug => (MUTED, None, ""),
-            Level::Asked => (BLUE, None, ">"),
-            Level::Answer => (TEXT, None, "<"),
-            Level::Log => (TEXT, None, ""),
-        };
-        if let Some(bg) = ground {
-            pen.c.fill_rect(0.0, y, g.w, y + g.line, bg);
-        }
-        if *first {
-            if i > 0 {
-                pen.c.fill_rect(0.0, y, g.w, y + 1.0, Color { r: 240, g: 238, b: 232, a: 255 });
-            }
-            pen.code(9.0 * s, y, mark, if m.level == Level::Answer { FAINT } else if m.level == Level::Info { BLUE } else { ink });
-        }
-        pen.code(GUTTER * s, y, text, ink);
-        if *first && !m.source.is_empty() {
-            let w = pen.label_width(&m.source);
-            pen.c.fill_rect(g.w - w - 26.0 * s, y + 1.0, g.w, y + g.line, ground.unwrap_or(Color::WHITE));
-            pen.label(g.w - w - 16.0 * s, y, &m.source, MUTED, false);
-        }
-    }
-    pen.c.restore_clip(old);
-    pen.thumb(g.w, g.body, foot, start, rows, lines.len());
-    if p.messages.is_empty() {
-        pen.label(GUTTER * s, g.body + 4.0 * s, "What the page says with console.log, and what goes wrong in its scripts, shows here.", MUTED, false);
-    }
-
-    // The line to ask the page on.
-    pen.c.fill_rect(0.0, foot, g.w, foot + 1.0, RULE);
-    let y = foot + ((INPUT * s).round() - g.line) / 2.0;
-    pen.code(9.0 * s, y, ">", if p.focus { EMBER } else { BLUE });
-    let x = GUTTER * s;
-    let old = pen.c.set_clip(x, foot, g.w - 8.0 * s, g.bottom);
-    if p.input.is_empty() && !p.focus {
-        pen.label(x, y, "Ask the page: an expression in JavaScript, then Enter", FAINT, false);
-    }
-    // A long line shows its end, where the typing is.
-    let skip = p.caret.saturating_sub(cols.saturating_sub(2));
-    let shown: String = p.input.chars().skip(skip).take(cols + 1).collect();
-    pen.code(x, y, &shown, TEXT);
-    if p.focus {
-        let before: String = p.input.chars().skip(skip).take(p.caret - skip).collect();
-        let cx = x + pen.fonts.measure(pen.mono, SIZE * s, &before);
-        pen.c.fill_rect(cx, y + 2.0 * s, cx + (1.5 * s).max(1.0), y + g.line - 2.0 * s, EMBER);
-    }
-    pen.c.restore_clip(old);
-}
-
-fn draw_elements(pen: &mut Pen, g: &Geom, p: &mut Panel) {
-    let s = g.s;
-    let side = g.side();
-    // The tree.
-    p.tree_top = p.tree_top.min(p.rows.len().saturating_sub(g.rows.min(p.rows.len()).max(1)));
-    let chosen = p.row_of_selected();
-    if let (true, Some(i)) = (std::mem::take(&mut p.reveal), chosen) {
-        if i < p.tree_top || i >= p.tree_top + g.rows {
-            p.tree_top = i.saturating_sub(g.rows / 3);
-        }
-    }
-    let old = pen.c.set_clip(0.0, g.body, side, g.bottom);
-    for (i, r) in p.rows.iter().enumerate().skip(p.tree_top).take(g.rows + 1) {
-        let y = g.body + (i - p.tree_top) as f32 * g.line;
-        if Some(i) == chosen {
-            pen.c.fill_rect(0.0, y, side, y + g.line, EMBER_TINT);
-        }
-        let ax = 12.0 * s + r.depth as f32 * 12.0 * s;
-        let mid = y + g.line / 2.0;
-        match r.open {
-            Some(true) => pen.c.fill_poly(&[(ax - 4.0 * s, mid - 2.5 * s), (ax + 4.0 * s, mid - 2.5 * s), (ax, mid + 3.0 * s)], MUTED),
-            Some(false) => pen.c.fill_poly(&[(ax - 2.5 * s, mid - 4.0 * s), (ax + 3.0 * s, mid), (ax - 2.5 * s, mid + 4.0 * s)], MUTED),
-            None => {}
-        }
-        let mut x = ax + 9.0 * s;
-        for (tint, text) in &r.parts {
-            let ink = match tint {
-                Tint::Mark => MUTED,
-                Tint::Tag => PURPLE,
-                Tint::Name => BROWN,
-                Tint::Value => BLUE,
-                Tint::Text => TEXT,
-                Tint::Note => GREEN,
-            };
-            x += pen.code(x, y, text, ink);
-            if x > side {
-                break;
-            }
-        }
-    }
-    if p.rows.is_empty() {
-        pen.label(12.0 * s, g.body + 4.0 * s, "There is no document to show yet.", MUTED, false);
-    }
-    pen.c.restore_clip(old);
-    pen.thumb(side, g.body, g.bottom, p.tree_top, g.rows, p.rows.len());
-    pen.c.fill_rect(side, g.body, side + 1.0, g.bottom, RULE);
-
-    // The side: where the element is, and what its style is.
-    let x0 = side + 12.0 * s;
-    let old = pen.c.set_clip(side + 1.0, g.body, g.w, g.bottom);
-    let Some(d) = p.detail.as_deref() else {
-        pen.label(x0, g.body + 4.0 * s, "Choose an element of the tree to see its box and its styles.", MUTED, false);
-        pen.label(x0, g.body + 4.0 * s + g.line, "Ctrl+Shift+C, or the ring above, picks one out of the page.", MUTED, false);
-        pen.c.restore_clip(old);
-        return;
-    };
-    // The way down to it; of a long one, the end.
-    let room = ((g.w - x0 - 12.0 * s) / (pen.label_width("abcdefghij") / 10.0)).max(8.0) as usize;
-    let n = d.path.chars().count();
-    let path: String = if n > room { format!("…{}", d.path.chars().skip(n + 1 - room).collect::<String>()) } else { d.path.clone() };
-    pen.label(x0, g.body + 2.0 * s, &path, TEXT, true);
-    let y = g.body + g.line + 2.0 * s;
-    for (i, name) in ["Styles", "Computed"].into_iter().enumerate() {
-        let x = x0 + i as f32 * 64.0 * s;
-        let on = (i == 1) == p.computed;
-        let w = pen.label(x, y, name, if on { TEXT } else { MUTED }, on);
-        if on {
-            pen.c.fill_rect(x, y + g.line - 2.0 * s, x + w, y + g.line - 0.5 * s, EMBER);
-        }
-    }
-    let mut y = y + g.line + 4.0 * s;
-    pen.c.fill_rect(side + 1.0, y - 2.0 * s, g.w, y - 2.0 * s + 1.0, RULE);
-
-    // The box: margin, border, padding and content, each inside the one before.
-    if d.rect.is_some() && g.bottom - y > 210.0 * s {
-        let (bw, bh) = ((g.w - side - 24.0 * s).min(320.0 * s), 124.0 * s);
-        let bx = side + ((g.w - side) - bw) / 2.0;
-        // Each is this much inside the one before: more to the sides, where the numbers need room.
-        let (ring, wide) = (17.0 * s, (bw / 9.0).min(38.0 * s));
-        let num = |v: f32| if v == 0.0 { "-".to_string() } else { ((v * 10.0).round() / 10.0).to_string() };
-        let layers = [("margin", d.margin, Color { r: 249, g: 204, b: 157, a: 255 }), ("border", d.border, Color { r: 253, g: 221, b: 155, a: 255 }), ("padding", d.padding, Color { r: 195, g: 222, b: 183, a: 255 })];
-        let small = 10.0 * s;
-        for (k, (name, sides, col)) in layers.iter().enumerate() {
-            let (inset, across) = (k as f32 * ring, k as f32 * wide);
-            let (l, t, r, b) = (bx + across, y + inset, bx + bw - across, y + bh - inset);
-            pen.c.fill_rect(l, t, r, b, *col);
-            pen.c.text(pen.fonts, pen.ui, small, l + 4.0 * s, t + small * 1.15, name, MUTED, 0.0);
-            let centred = |pen: &mut Pen, cx: f32, base: f32, text: String| {
-                let w = pen.fonts.measure(pen.ui, small, &text);
-                pen.c.text(pen.fonts, pen.ui, small, cx - w / 2.0, base, &text, TEXT, 0.0);
-            };
-            let cx = (l + r) / 2.0;
-            centred(pen, cx, t + small * 1.15, num(sides[0]));
-            centred(pen, cx, b - small * 0.45, num(sides[2]));
-            centred(pen, l + wide / 2.0, (t + b) / 2.0 + small * 0.36, num(sides[3]));
-            centred(pen, r - wide / 2.0, (t + b) / 2.0 + small * 0.36, num(sides[1]));
-        }
-        let (l, t, r, b) = (bx + 3.0 * wide, y + 3.0 * ring, bx + bw - 3.0 * wide, y + bh - 3.0 * ring);
-        pen.c.fill_rect(l, t, r, b, Color { r: 160, g: 197, b: 232, a: 255 });
-        let size = format!("{} × {}", num(d.content.0), num(d.content.1));
-        let w = pen.fonts.measure(pen.ui, small, &size);
-        pen.c.text(pen.fonts, pen.ui, small, (l + r - w) / 2.0, (t + b) / 2.0 + small * 0.36, &size, TEXT, 0.0);
-        y += bh + 8.0 * s;
-    } else if let Some(r) = d.rect {
-        let f = |v: f32| ((v * 10.0).round() / 10.0).to_string();
-        pen.label(x0, y, &format!("box {} × {} at {}, {}", f(r.2 - r.0), f(r.3 - r.1), f(r.0), f(r.1)), MUTED, false);
-        y += g.line;
-    } else if !d.computed.is_empty() {
-        pen.label(x0, y, "It has no box: it is not shown.", MUTED, false);
-        y += g.line;
-    }
-
-    let lines = side_lines(d, p.computed);
-    let shown = (((g.bottom - y) / g.line) as usize).max(1);
-    p.side_top = p.side_top.min(lines.len().saturating_sub(shown));
-    let clip = pen.c.set_clip(side + 1.0, y, g.w, g.bottom);
-    for (i, l) in lines.iter().skip(p.side_top).take(shown + 1).enumerate() {
-        let ly = y + i as f32 * g.line;
-        match l {
-            Side::Head(sel, from) => {
-                pen.code(x0, ly, sel, PURPLE);
-                let w = pen.label_width(from);
-                pen.label(g.w - w - 14.0 * s, ly, from, MUTED, false);
-            }
-            Side::Decl(k, v, over) => {
-                let x = x0 + if p.computed { 0.0 } else { 14.0 * s };
-                let mut end = x + pen.code(x, ly, k, if *over { FAINT } else { RED });
-                end += pen.code(end, ly, ": ", MUTED);
-                end += pen.code(end, ly, v, if *over { FAINT } else { TEXT });
-                if !p.computed {
-                    end += pen.code(end, ly, ";", MUTED);
-                }
-                if *over {
-                    pen.c.fill_rect(x, ly + g.line * 0.52, end, ly + g.line * 0.52 + s.max(1.0), FAINT);
-                }
-            }
-            Side::Plain(t) => drop(pen.code(x0, ly, t, if t == "}" { PURPLE } else { MUTED })),
-            Side::Gap => {}
-        }
-    }
-    pen.c.restore_clip(clip);
-    pen.thumb(g.w, y, g.bottom, p.side_top, shown, lines.len());
-    pen.c.restore_clip(old);
-}
-
 /// A table's columns: each with its name and where it begins; the last runs to `x1`.
-fn columns(pen: &mut Pen, g: &Geom, x1: f32, cols: &[(&str, f32)]) {
-    pen.c.fill_rect(0.0, g.body, x1, g.body + g.line, PAPER);
-    pen.c.fill_rect(0.0, g.body + g.line - 1.0, x1, g.body + g.line, RULE);
+fn columns(pen: &mut Pen, y: f32, h: f32, x1: f32, cols: &[(&str, f32)]) {
+    pen.c.fill_rect(0.0, y, x1, y + h, PAPER);
+    pen.c.fill_rect(0.0, y + h - 1.0, x1, y + h, RULE);
     for (name, x) in cols {
-        pen.label(*x, g.body, name, MUTED, false);
+        pen.label(*x, y, name, MUTED, false);
     }
-}
-
-fn draw_network(pen: &mut Pen, g: &Geom, p: &mut Panel) {
-    let s = g.s;
-    p.request = p.request.filter(|&i| i < p.requests.len());
-    let x1 = if p.request.is_some() { g.head() } else { g.w };
-    // Name takes the room the others leave.
-    let widths: &[(&str, f32)] = if p.request.is_some() { &[("Status", 58.0)] } else { &[("Method", 64.0), ("Status", 62.0), ("Type", 96.0), ("Size", 84.0), ("Time", 78.0)] };
-    let mut cols = vec![("Name", 12.0 * s)];
-    let mut x = x1 - widths.iter().map(|w| w.1).sum::<f32>() * s - 8.0 * s;
-    let name_end = x;
-    for (name, w) in widths {
-        cols.push((*name, x));
-        x += w * s;
-    }
-    columns(pen, g, x1, &cols);
-    let shown = g.rows.saturating_sub(2).max(1);
-    p.net_top = p.net_top.min(p.requests.len().saturating_sub(shown));
-    let top = g.body + g.line;
-    let foot = g.bottom - g.line;
-    let old = pen.c.set_clip(0.0, top, x1, foot);
-    for (i, r) in p.requests.iter().enumerate().skip(p.net_top).take(shown + 1) {
-        let y = top + (i - p.net_top) as f32 * g.line;
-        if Some(i) == p.request {
-            pen.c.fill_rect(0.0, y, x1, y + g.line, EMBER_TINT);
-        } else if i % 2 == 1 {
-            pen.c.fill_rect(0.0, y, x1, y + g.line, Color { r: 250, g: 249, b: 246, a: 255 });
-        }
-        let bad = r.error.is_some() || r.status >= 400;
-        let ink = if bad { RED } else { TEXT };
-        let clip = pen.c.set_clip(0.0, y, name_end - 8.0 * s, y + g.line);
-        pen.code(12.0 * s, y, &r.name(), ink);
-        pen.c.restore_clip(clip);
-        let cells: Vec<String> = if p.request.is_some() {
-            vec![r.status_text()]
-        } else {
-            vec![r.method.clone(), r.status_text(), r.kind().to_string(), if r.cached { "(cache)".into() } else { crate::devtools::size_text(r.size) }, crate::devtools::time_text(r.ms)]
-        };
-        for (cell, (_, x)) in cells.iter().zip(&cols[1..]) {
-            pen.code(*x, y, cell, if bad { RED } else { MUTED });
-        }
-    }
-    pen.c.restore_clip(old);
-    pen.thumb(x1, top, foot, p.net_top, shown, p.requests.len());
-    if p.requests.is_empty() {
-        pen.label(12.0 * s, top + 4.0 * s, "Requests are written down from now on. Load the page again (F5) to see all of its requests.", MUTED, false);
-    }
-    // The foot: how many, and how much.
-    pen.c.fill_rect(0.0, foot, x1, g.bottom, PAPER);
-    pen.c.fill_rect(0.0, foot, x1, foot + 1.0, RULE);
-    let (bytes, failed) = (p.requests.iter().map(|r| r.size).sum::<usize>(), p.requests.iter().filter(|r| r.error.is_some() || r.status >= 400).count());
-    let sum = format!("{} requests   {} in all{}", p.requests.len(), crate::devtools::size_text(bytes), if failed > 0 { format!("   {failed} failed") } else { String::new() });
-    pen.label(12.0 * s, foot, &sum, MUTED, false);
-
-    // One request, looked into.
-    let Some(r) = p.request.map(|i| p.requests[i].clone()) else { return };
-    pen.c.fill_rect(x1, g.body, x1 + 1.0, g.bottom, RULE);
-    let x0 = x1 + 12.0 * s;
-    let cols = (((g.w - x0 - 16.0 * s) / pen.cw) as usize).max(24);
-    let lines = request_lines(&r, cols);
-    p.head_top = p.head_top.min(lines.len().saturating_sub(g.rows));
-    let old = pen.c.set_clip(x1 + 1.0, g.body, g.w, g.bottom);
-    for (i, (head, k, v)) in lines.iter().skip(p.head_top).take(g.rows + 1).enumerate() {
-        let y = g.body + i as f32 * g.line;
-        if *head {
-            pen.c.fill_rect(x1 + 1.0, y, g.w, y + g.line, PAPER);
-            pen.label(x0, y, k, TEXT, true);
-        } else {
-            let mut x = x0;
-            if !k.is_empty() {
-                x += pen.code(x, y, k, BROWN);
-                x += pen.code(x, y, ": ", MUTED);
-            } else {
-                x += 2.0 * pen.cw;
-            }
-            pen.code(x, y, v, TEXT);
-        }
-    }
-    if p.head_top == 0 {
-        cross(pen.c, g.w - 16.0 * s, g.body + g.line / 2.0, 3.2 * s, 1.4 * s, MUTED);
-    }
-    pen.c.restore_clip(old);
-    pen.thumb(g.w, g.body, g.bottom, p.head_top, g.rows, lines.len());
-}
-
-fn draw_sources(pen: &mut Pen, g: &Geom, p: &mut Panel) {
-    let s = g.s;
-    let list = g.list();
-    let old = pen.c.set_clip(0.0, g.body, list, g.bottom);
-    pen.c.fill_rect(0.0, g.body, list, g.bottom, Color { r: 250, g: 249, b: 246, a: 255 });
-    for (i, name) in p.sources.iter().enumerate().take(g.rows + 1) {
-        let y = g.body + i as f32 * g.line;
-        if Some(i) == p.source {
-            pen.c.fill_rect(0.0, y, list, y + g.line, EMBER_TINT);
-        }
-        pen.code(12.0 * s, y, name, TEXT);
-    }
-    pen.c.restore_clip(old);
-    pen.c.fill_rect(list, g.body, list + 1.0, g.bottom, RULE);
-    if p.sources.is_empty() {
-        pen.label(list + 12.0 * s, g.body + 4.0 * s, "The page has no scripts and no stylesheets.", MUTED, false);
-        return;
-    }
-    // The text, with its lines numbered; a long line goes on under its number.
-    let gutter = 6.0 * pen.cw;
-    let x0 = list + gutter + 14.0 * s;
-    let cols = (((g.w - x0 - 14.0 * s) / pen.cw) as usize).max(20);
-    let mut lines: Vec<(Option<usize>, String)> = Vec::new();
-    let mut pieces = Vec::new();
-    // Only what is on show is cut into lines, and a little before it to know where it begins.
-    let mut count = 0;
-    for (n, l) in p.text.iter().enumerate() {
-        let rows = (l.chars().count().max(1)).div_ceil(cols);
-        if count + rows > p.text_top && lines.len() <= g.rows {
-            pieces.clear();
-            wrap(l, cols, usize::MAX, &mut pieces);
-            for (k, piece) in pieces.drain(..).enumerate() {
-                if count + k >= p.text_top && lines.len() <= g.rows {
-                    lines.push(((k == 0).then_some(n + 1), piece));
-                }
-            }
-        }
-        count += rows;
-    }
-    if p.text_top + g.rows > count {
-        // Scrolled past the end: back to where the end is at the foot.
-        let top = count.saturating_sub(g.rows);
-        if top != p.text_top {
-            p.text_top = top;
-            return draw_sources(pen, g, p);
-        }
-    }
-    let old = pen.c.set_clip(list + 1.0, g.body, g.w, g.bottom);
-    for (i, (n, text)) in lines.iter().enumerate() {
-        let y = g.body + i as f32 * g.line;
-        if let Some(n) = n {
-            let label = n.to_string();
-            pen.code(list + gutter + 4.0 * s - label.len() as f32 * pen.cw, y, &label, FAINT);
-        }
-        pen.code(x0, y, text, TEXT);
-    }
-    pen.c.restore_clip(old);
-    pen.thumb(g.w, g.body, g.bottom, p.text_top, g.rows, count);
-}
-
-fn draw_storage(pen: &mut Pen, g: &Geom, p: &mut Panel) {
-    let s = g.s;
-    let more = (g.w - 300.0 * s).max(g.w * 0.62);
-    let value = (160.0 * s + (more - 160.0 * s) * 0.4).round();
-    let cols = [("Kept as", 12.0 * s), ("Name", 130.0 * s), ("Value", value), ("More", more)];
-    columns(pen, g, g.w, &cols);
-    let shown = g.rows.saturating_sub(1).max(1);
-    p.kept_top = p.kept_top.min(p.kept.len().saturating_sub(shown));
-    let top = g.body + g.line;
-    for (i, k) in p.kept.iter().enumerate().skip(p.kept_top).take(shown + 1) {
-        let y = top + (i - p.kept_top) as f32 * g.line;
-        if i % 2 == 1 {
-            pen.c.fill_rect(0.0, y, g.w, y + g.line, Color { r: 250, g: 249, b: 246, a: 255 });
-        }
-        let cells = [(k.place, MUTED), (k.name.as_str(), BROWN), (k.value.as_str(), TEXT), (k.more.as_str(), MUTED)];
-        for (j, (text, ink)) in cells.into_iter().enumerate() {
-            let end = cols.get(j + 1).map_or(g.w, |c| c.1) - 10.0 * s;
-            let clip = pen.c.set_clip(cols[j].1, y, end, y + g.line);
-            let text: String = text.chars().take(400).collect();
-            pen.code(cols[j].1, y, &text, ink);
-            pen.c.restore_clip(clip);
-        }
-    }
-    if p.kept.is_empty() {
-        pen.label(12.0 * s, top + 4.0 * s, "The page keeps nothing here: no cookies, and nothing in local storage.", MUTED, false);
-    }
-    pen.thumb(g.w, top, g.bottom, p.kept_top, shown, p.kept.len());
 }
 
 #[cfg(test)]
@@ -1329,20 +967,56 @@ mod tests {
     use super::*;
 
     /// A window that is not on any screen, with a page in its one tab.
-    fn window(html: &str) -> App {
+    pub(super) fn window(html: &str) -> App {
         window_of(html, false)
     }
 
     /// One whose page goes on living, as in a window that is on a screen. The requests a page is shown are those
     /// made for its address, of which no more than its beginning is kept when it is the page itself: so each
     /// test has a page with a title of its own.
-    fn living(html: &str) -> App {
+    pub(super) fn living(html: &str) -> App {
         window_of(html, true)
     }
 
     fn window_of(html: &str, live: bool) -> App {
         let text: String = url::form_urlencoded::byte_serialize(html.as_bytes()).collect();
-        let url = Url::parse(&format!("data:text/html,{}", text.replace('+', "%20"))).unwrap();
+        window_at(Url::parse(&format!("data:text/html,{}", text.replace('+', "%20"))).unwrap(), live)
+    }
+
+    /// One at an address, as of a page that is served: such a page keeps things, and its requests are a server's.
+    pub(super) fn living_at(url: Url) -> App {
+        window_at(url, true)
+    }
+
+    /// A little web server (by a name whose cookies no other test looks at) with one page, which answers whatever else it is asked with what was sent to it.
+    pub(super) fn served(html: &'static str) -> Url {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("localhost:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let Ok(mut stream) = stream else { return };
+                std::thread::spawn(move || {
+                    let (mut all, mut buf) = (Vec::new(), [0u8; 4096]);
+                    let (path, body) = loop {
+                        let n = stream.read(&mut buf).unwrap_or(0);
+                        all.extend_from_slice(&buf[..n]);
+                        let text = String::from_utf8_lossy(&all).to_string();
+                        let Some((head, body)) = text.split_once("\r\n\r\n").filter(|_| n > 0) else { return };
+                        let long = head.lines().find_map(|l| l.to_ascii_lowercase().strip_prefix("content-length:").and_then(|v| v.trim().parse().ok())).unwrap_or(0);
+                        if body.len() >= long {
+                            break (head.split(' ').nth(1).unwrap_or("/").to_string(), body.to_string());
+                        }
+                    };
+                    let (kind, body) = if path == "/" { ("text/html", html.to_string()) } else { ("application/json\r\nSet-Cookie: seen=1; Max-Age=0", if body.is_empty() { "{}".into() } else { body }) };
+                    let _ = write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: {kind}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
+                });
+            }
+        });
+        Url::parse(&format!("http://localhost:{port}/")).unwrap()
+    }
+
+    fn window_at(url: Url, live: bool) -> App {
         let mut app = new_app(url.clone(), (900, 618), std::sync::Arc::new(|| {}), live);
         app.canvas = Canvas::new(900, 700);
         app.load(url, true);
@@ -1353,11 +1027,11 @@ mod tests {
         app
     }
 
-    fn named(app: &mut App, key: NamedKey) -> bool {
+    pub(super) fn named(app: &mut App, key: NamedKey) -> bool {
         app.dev_key(&Key::Named(key), None)
     }
 
-    fn typed(app: &mut App, text: &str) {
+    pub(super) fn typed(app: &mut App, text: &str) {
         for c in text.chars() {
             let c = c.to_string();
             assert!(app.dev_key(&Key::Character(c.as_str().into()), Some(&c)), "the console takes what is typed");
@@ -1365,14 +1039,14 @@ mod tests {
     }
 
     /// Press the main button at a place in the window, as the pointer would.
-    fn press(app: &mut App, x: f32, y: f32) {
+    pub(super) fn press(app: &mut App, x: f32, y: f32) {
         app.cursor = (x, y);
         let g = app.dev_geom().unwrap();
         assert!(y >= g.top);
         app.dev_press(g, x, y);
     }
 
-    fn panel(app: &App) -> &Panel {
+    pub(super) fn panel(app: &App) -> &Panel {
         app.tabs[0].dev.as_ref().unwrap()
     }
 
@@ -1425,7 +1099,7 @@ mod tests {
         press(&mut app, 300.0, g.body + (i as f32 + 0.5) * g.line);
         app.dev_wait();
         let d = panel(&app).detail.as_ref().unwrap();
-        assert_eq!((d.path.as_str(), d.rules.iter().map(|r| r.selector.as_str()).collect::<Vec<_>>()), ("html > body > div#d > p#x", vec!["p"]));
+        assert_eq!((d.path.as_str(), d.rules.iter().filter(|r| !r.agent).map(|r| r.selector.as_str()).collect::<Vec<_>>()), ("html > body > div#d > p#x", vec!["element.style", "p"]));
         assert!(d.computed.contains(&("color".to_string(), "rgb(255, 0, 0)".to_string())));
         // The arrows move through the tree: up to the element it is in, which Left then closes.
         assert!(named(&mut app, NamedKey::ArrowUp));
@@ -1449,7 +1123,7 @@ mod tests {
         press(&mut app, x, g.top + 12.0);
         app.dev_wait();
         assert_eq!(panel(&app).requests.len(), 1);
-        press(&mut app, 100.0, g.body + 1.5 * g.line);
+        press(&mut app, 100.0, g.body + 2.5 * g.line);
         assert_eq!(panel(&app).request, Some(0));
         app.render(900, 700);
         assert!(named(&mut app, NamedKey::Escape) && panel(&app).request.is_none());
@@ -1500,7 +1174,7 @@ mod tests {
         assert!(named(&mut app, NamedKey::F12));
         app.dev_wait();
         let request = |seq: u64| {
-            let r = crate::devtools::Request { seq, page: None, url: format!("https://example.com/poll?{seq}"), method: "GET".into(), status: 200, content_type: String::new(), size: 0, ms: 1.0, sent: Vec::new(), got: Vec::new(), error: None, cached: false };
+            let r = crate::devtools::Request { seq, page: None, url: format!("https://example.com/poll?{seq}"), method: "GET".into(), status: 200, content_type: String::new(), size: 0, ms: 1.0, at: seq as f64, wait: 0.5, sent: Vec::new(), got: Vec::new(), body: None, error: None, cached: false, still_good: false };
             std::sync::Arc::new(r)
         };
         // A page that asks for something every second, left open with its tools for a day.
@@ -1515,27 +1189,54 @@ mod tests {
         assert_eq!(panel(&app).request, Some(3998), "the request in hand is still the same one");
     }
 
-    fn moved(app: &mut App, x: f32, y: f32) -> bool {
+    /// Ask the page something, as the console's line would, and answer with what it said.
+    pub(super) fn asked(app: &mut App, code: &str) -> String {
+        app.dev_ask(Ask::Eval(code.into()));
+        app.dev_wait();
+        panel(app).messages.last().unwrap().text.clone()
+    }
+
+    /// A key with Ctrl held.
+    pub(super) fn with_ctrl(app: &mut App, key: Key) -> bool {
+        app.mods = ModifiersState::CONTROL;
+        let took = app.dev_key(&key, None);
+        app.mods = ModifiersState::empty();
+        took
+    }
+
+    /// Go to another page, and wait until it is there.
+    pub(super) fn go(app: &mut App, html: &str) {
+        let text: String = url::form_urlencoded::byte_serialize(html.as_bytes()).collect();
+        let url = Url::parse(&format!("data:text/html,{}", text.replace('+', "%20"))).unwrap();
+        app.load(url, true);
+        while app.tabs[0].loading.is_some() {
+            let note = app.tabs[0].remote.rx.recv().unwrap();
+            app.note(0, note);
+        }
+        app.dev_wait();
+    }
+
+    pub(super) fn moved(app: &mut App, x: f32, y: f32) -> bool {
         app.dev_event(&WindowEvent::CursorMoved { device_id: winit::event::DeviceId::dummy(), position: winit::dpi::PhysicalPosition::new(x as f64, y as f64) })
     }
 
-    fn button(app: &mut App, state: ElementState) -> bool {
+    pub(super) fn button(app: &mut App, state: ElementState) -> bool {
         app.dev_event(&WindowEvent::MouseInput { device_id: winit::event::DeviceId::dummy(), state, button: MouseButton::Left })
     }
 
-    fn wheel(app: &mut App, delta: MouseScrollDelta) -> bool {
+    pub(super) fn wheel(app: &mut App, delta: MouseScrollDelta) -> bool {
         app.dev_event(&WindowEvent::MouseWheel { device_id: winit::event::DeviceId::dummy(), delta, phase: winit::event::TouchPhase::Moved })
     }
 
     /// Press a letter with Ctrl and Shift held.
-    fn chord(app: &mut App, letter: &str) -> bool {
+    pub(super) fn chord(app: &mut App, letter: &str) -> bool {
         app.mods = ModifiersState::CONTROL | ModifiersState::SHIFT;
         let took = app.dev_keys(&Key::Character(letter.into()), None, true);
         app.mods = ModifiersState::empty();
         took
     }
 
-    fn show(app: &mut App, pane: Pane) -> Geom {
+    pub(super) fn show(app: &mut App, pane: Pane) -> Geom {
         let g = app.dev_geom().unwrap();
         let x = app.dev_panes(&g).into_iter().find(|p| p.0 == pane).map(|p| (p.1 + p.2) / 2.0).unwrap();
         press(app, x, g.top + 12.0);
@@ -1544,7 +1245,7 @@ mod tests {
         g
     }
 
-    const PAGE: &str = "<!DOCTYPE html><title>T</title><style>p{color:red}</style><body style='margin:0'><div id=d><p id=x style='margin:0'>text</p><span id=s>more <b>bold</b></span></div>\
+    pub(super) const PAGE: &str = "<!DOCTYPE html><title>T</title><style>p{color:red}</style><body style='margin:0'><div id=d><p id=x style='margin:0'>text</p><span id=s>more <b>bold</b></span></div>\
         <script>console.log('one'); console.warn('two')</script><script>var a = 1;\nvar b = 2;\nvar c = 3;</script>";
 
     #[test]
@@ -1689,10 +1390,10 @@ mod tests {
         app.cursor = (g.w - 10.0, 600.0);
         wheel(&mut app, line(-1.0));
         assert_eq!((panel(&app).net_top, panel(&app).head_top), (3, 0), "one list, as wide as the window");
-        press(&mut app, 100.0, g.body + 1.5 * g.line);
+        press(&mut app, 100.0, g.body + 2.5 * g.line);
         assert_eq!(panel(&app).request, None, "a press under the last request chooses none");
         wheel(&mut app, line(1.0));
-        press(&mut app, 100.0, g.body + 1.5 * g.line);
+        press(&mut app, 100.0, g.body + 2.5 * g.line);
         assert_eq!(panel(&app).request, Some(0));
         app.cursor = (g.w - 10.0, 600.0);
         wheel(&mut app, line(-1.0));
@@ -1703,11 +1404,11 @@ mod tests {
         wheel(&mut app, line(1.0));
         app.render(900, 700);
         // The cross at its corner puts it away; so does a second press on the request.
-        press(&mut app, g.w - 14.0, g.body + 0.5 * g.line);
+        press(&mut app, g.w - 14.0, g.body + 1.5 * g.line);
         assert_eq!(panel(&app).request, None);
-        press(&mut app, 100.0, g.body + 1.5 * g.line);
+        press(&mut app, 100.0, g.body + 2.5 * g.line);
         assert_eq!(panel(&app).request, Some(0));
-        press(&mut app, 100.0, g.body + 1.5 * g.line);
+        press(&mut app, 100.0, g.body + 2.5 * g.line);
         assert_eq!(panel(&app).request, None);
 
         show(&mut app, Pane::Sources);
@@ -1810,7 +1511,7 @@ mod tests {
         app.dev_wait();
         assert_eq!(panel(&app).messages.iter().map(|m| m.text.as_str()).collect::<Vec<_>>(), ["1", "1"]);
         // Only the last two thousand things said are kept.
-        let more: Vec<Message> = (0..2500).map(|i| Message { level: Level::Log, text: i.to_string(), source: String::new() }).collect();
+        let more: Vec<Message> = (0..2500).map(|i| Message::new(Level::Log, i.to_string())).collect();
         app.dev_note(0, Tell::Console { reset: false, more });
         assert_eq!((panel(&app).messages.len(), panel(&app).messages[0].text.as_str(), panel(&app).messages[1999].text.as_str()), (2000, "500", "2499"));
         app.render(900, 700);
@@ -1847,8 +1548,9 @@ mod tests {
         assert_eq!(go(&mut app, NamedKey::ArrowLeft).as_deref(), Some("<head>"));
         assert_eq!(go(&mut app, NamedKey::ArrowLeft).as_deref(), Some("<head>\u{2026}</head>"));
         assert_eq!(go(&mut app, NamedKey::ArrowLeft).as_deref(), Some("<html>"));
-        assert!(!named(&mut app, NamedKey::Enter) && !named(&mut app, NamedKey::Home));
-        let page = g.rows - 2;
+        assert!(!named(&mut app, NamedKey::Home));
+        // Under the tree is a line for the way down to the element in hand.
+        let page = g.rows - 3;
         named(&mut app, NamedKey::PageDown);
         named(&mut app, NamedKey::PageDown);
         named(&mut app, NamedKey::PageUp);
@@ -1916,7 +1618,7 @@ mod tests {
         assert_eq!(panel(&app).source, Some(2), "there is none after the last");
         press(&mut app, 20.0, g.body + 5.5 * g.line);
         named(&mut app, NamedKey::PageDown);
-        assert_eq!(panel(&app).text_top, page);
+        assert_eq!(panel(&app).text_top, page + 1, "there is only one line over the text");
         named(&mut app, NamedKey::PageUp);
         named(&mut app, NamedKey::PageUp);
         assert_eq!(panel(&app).text_top, 0);

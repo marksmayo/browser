@@ -319,13 +319,23 @@ impl App {
     }
 
     fn viewport(&self) -> (f32, f32) {
-        let v = page_view((self.canvas.w as f32, (self.canvas.h as f32 - self.chrome() - self.dev_h()).max(1.0)), self.scale, self.tabs[self.active].zoom);
+        let v = self.view_of(self.active);
         (v.0, v.1)
+    }
+
+    /// The size a tab's page is shown at and its scale (see `page_view`), or those the developer tools give it:
+    /// then as large as asked for, and drawn smaller if there is not the room.
+    fn view_of(&self, i: usize) -> (f32, f32, f32) {
+        let px = (self.canvas.w as f32, (self.canvas.h as f32 - self.chrome() - if i == self.active { self.dev_h() } else { 0.0 }).max(1.0));
+        match self.dev_room(i) {
+            Some((w, h)) => (w, h, (self.scale * self.tabs[i].zoom).min(px.0 / w).min(px.1 / h)),
+            None => page_view(px, self.scale, self.tabs[i].zoom),
+        }
     }
 
     /// Window pixels per CSS pixel in a tab: the display's scale times the tab's zoom.
     fn page_scale(&self, i: usize) -> f32 {
-        self.scale * self.tabs[i].zoom
+        if self.dev_room(i).is_some() { self.view_of(i).2 } else { self.scale * self.tabs[i].zoom }
     }
 
     /// The point of the document under the pointer.
@@ -776,7 +786,7 @@ impl App {
 
     /// Tell a tab's page thread where the window is looking, if that changed.
     fn send_view(&mut self, i: usize) {
-        let (vw, vh, scale) = page_view((self.canvas.w as f32, (self.canvas.h as f32 - self.chrome() - if i == self.active { self.dev_h() } else { 0.0 }).max(1.0)), self.scale, self.tabs[i].zoom);
+        let (vw, vh, scale) = self.view_of(i);
         let tab = &mut self.tabs[i];
         let view = (tab.scroll, vw, vh, scale);
         if tab.sent != view {
@@ -1187,6 +1197,7 @@ impl App {
         // (the thread is catching up, or busy): what overlaps is shown where it now belongs.
         self.send_view(self.active);
         let ps = self.page_scale(self.active);
+        let room = self.dev_room(self.active).map(|(w, h)| (w * ps, h * ps));
         let tab = &self.tabs[self.active];
         self.canvas.fill_rect(0.0, top, vw, h as f32, if tab.frame.is_some() { Color::WHITE } else { PAPER });
         if tab.frame.is_none() {
@@ -1210,6 +1221,12 @@ impl App {
                 self.canvas.px[dst..dst + n].copy_from_slice(&f.px[src..src + n]);
             }
             let height = tab.height * ps;
+            // Around a page shown as in a smaller window there is nothing.
+            let (vw, vh) = room.unwrap_or((vw, vh));
+            if room.is_some() {
+                self.canvas.fill_rect(vw, top, cw as f32, h as f32, FAINT);
+                self.canvas.fill_rect(0.0, top + vh, cw as f32, h as f32, FAINT);
+            }
             if height > vh + 1.0 {
                 let th = (vh * vh / height).max(28.0 * s);
                 let ty = top + (vh - th) * tab.scroll * ps / (height - vh);
