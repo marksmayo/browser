@@ -16,6 +16,7 @@ thread_local! {
 /// A new page: the windows of the old one's frames are no more.
 pub(super) fn new_page() {
     VIEWS.with(|v| v.borrow_mut().clear());
+    SENT.with(|s| s.borrow_mut().clear());
 }
 
 /// The documents in frames that the calls under way are of, the innermost first.
@@ -32,6 +33,14 @@ fn actors(ctx: &Vm) -> Vec<NodeId> {
         }
         out
     })
+}
+
+/// The document whose script asks, if that is in a frame: not the one whose function it calls.
+pub(super) fn speaker(ctx: &Vm) -> Option<NodeId> {
+    let own = |name: &str| name.ends_with(".js") && !name.contains(':');
+    // SAFETY: the code of a call that is under way is there.
+    let asks = ctx.frames.iter().rev().find(|f| !own(unsafe { &(&*f.code).program.source.name })).map(|f| f.realm.global)?;
+    VIEWS.with(|v| v.borrow().iter().find(|d| d.0 == asks).map(|d| d.1))
 }
 
 /// Is a document in a frame of another, or that one itself?
@@ -70,16 +79,24 @@ pub(crate) fn permits(ctx: &Vm, feature: &str) -> bool {
     crate::policy::allows(Dom::ROOT, feature) && actors(ctx).into_iter().all(|d| crate::policy::allows(d, feature))
 }
 
+thread_local!(static SENT: RefCell<Vec<(Url, Vec<u8>, String)>> = const { RefCell::new(Vec::new()) });
+
 /// What a form in a frame sends, until the frame goes there.
 pub(super) fn posted(url: &Url) -> Option<(String, Vec<u8>)> {
-    SENT.take().filter(|s| s.0 == *url).map(|s| s.1)
+    SENT.with(|s| {
+        let mut s = s.borrow_mut();
+        let i = s.iter().position(|s| s.0 == *url)?;
+        let (_, body, kind) = s.remove(i);
+        Some((kind, body))
+    })
 }
 
 pub(super) fn post(url: Url, what: Option<(String, Vec<u8>)>) {
-    SENT.set(what.map(|w| (url, w)));
+    drop(posted(&url));
+    if let Some((kind, body)) = what {
+        SENT.with(|s| s.borrow_mut().push((url, body, kind)));
+    }
 }
-
-thread_local!(static SENT: RefCell<Option<(Url, (String, Vec<u8>))>> = const { RefCell::new(None) });
 
 pub(super) fn natives(v: &mut Vec<(&'static str, NativeFn)>) {
     // __frameBox(frame): what the document in a frame is denied, if it is loaded now; __box(document): what one is
@@ -98,11 +115,8 @@ pub(super) fn natives(v: &mut Vec<(&'static str, NativeFn)>) {
     }));
     // __who() -> the window whose script asks, or null for the page's
     v.push(("__who", |ctx, _, _| {
-        let own = |name: &str| name.ends_with(".js") && !name.contains(':');
-        // SAFETY: the code of a call that is under way is there.
-        let asks = ctx.frames.iter().rev().find(|f| !own(unsafe { &(&*f.code).program.source.name })).map(|f| f.realm.global);
-        let known = asks.filter(|g| VIEWS.with(|v| v.borrow().iter().any(|d| d.0 == *g)));
-        Ok(known.map_or(NULL, Value::obj))
+        let doc = speaker(ctx);
+        Ok(VIEWS.with(|v| v.borrow().iter().find(|d| Some(d.1) == doc).map_or(NULL, |d| Value::obj(d.0))))
     }));
     // __mayGo(document, a frame in it, the document of the link that says so)
     v.push(("__mayGo", |ctx, _, a| {

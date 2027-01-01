@@ -41,6 +41,8 @@ pub struct Page {
     pub root: Option<LBox>,
     pub height: f32,
     pub canvas_bg: Color,
+    /// What the page itself has for that, which may let through what is behind the frame it is in; and is it dark?
+    pub(crate) own_bg: (Color, bool),
     pub timing: Timing,
     laid_out_for: (f32, f32),
     /// The script engine of a page that stays alive in a window.
@@ -409,6 +411,7 @@ impl Page {
             root: None,
             height: 0.0,
             canvas_bg: Color::WHITE,
+            own_bg: (Color::TRANSPARENT, false),
             timing,
             laid_out_for: (0.0, 0.0),
             js,
@@ -561,9 +564,9 @@ impl Page {
 
     /// Tell scripts of a message from the page around this one, which is in a frame of it. A page
     /// that keeps no time does at once all that comes of it.
-    pub(crate) fn hear(&mut self, net: &mut Net, fonts: &mut Fonts, data: &crate::workers::Message, origin: &str) {
+    pub(crate) fn hear(&mut self, net: &mut Net, fonts: &mut Fonts, data: &crate::workers::Message, origin: &str, from: &crate::apart::ways::Way) {
         let live = self.lives;
-        self.have(net, fonts, |js| js.hear(data, origin, live));
+        self.have(net, fonts, |js| js.hear(data, origin, from, live));
     }
 
     /// Have scripts go so many places back or on among those the document made.
@@ -1068,11 +1071,13 @@ impl Page {
 
         // The canvas takes the root element's background, or the body's if the root has none.
         let html = self.dom.document_element(Dom::ROOT);
-        self.canvas_bg = if html.and_then(|h| styles.styles[h].as_ref()).is_some_and(|s| s.dark()) { Color::rgb(18, 18, 18) } else { Color::WHITE };
+        self.own_bg = (Color::TRANSPARENT, html.and_then(|h| styles.styles[h].as_ref()).is_some_and(|s| s.dark()));
+        self.canvas_bg = if self.own_bg.1 { Color::rgb(18, 18, 18) } else { Color::WHITE };
         let body = self.dom.find_tag("body").filter(|&b| self.dom.nodes[b].parent == html && self.dom.element(b).is_some_and(|e| e.ns.is_none()));
         for n in [html, body].into_iter().flatten() {
             if let Some(st) = &styles.styles[n] {
                 if st.background_color.a > 0 || !st.bg.images.is_empty() {
+                    self.own_bg.0 = st.background_color;
                     self.canvas_bg = self.canvas_bg.under(st.background_color);
                     break;
                 }
@@ -1110,8 +1115,12 @@ impl Page {
         let t = Instant::now();
         let (w, h) = canvas.size();
         let old = canvas.set_clip(0.0, top, w, h);
-        canvas.fill_rect(0.0, top, w, h, Color::WHITE);
-        canvas.fill_rect(0.0, top, w, h, self.canvas_bg);
+        if canvas.clear {
+            canvas.fill_rect(0.0, top, w, h, self.own_bg.0);
+        } else {
+            canvas.fill_rect(0.0, top, w, h, Color::WHITE);
+            canvas.fill_rect(0.0, top, w, h, self.canvas_bg);
+        }
         let now = self.now();
         let marks = self.marks();
         self.reel = self.images.values().chain(self.bg_images.values().flatten()).filter_map(|i| i.changes(now)).reduce(f64::min);

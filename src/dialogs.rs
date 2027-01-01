@@ -165,14 +165,14 @@ pub fn ask(kind: Kind, from: Url, framed: bool, message: &str, value: &str) -> S
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use super::*;
 
     fn here() -> Url {
         Url::parse("https://a.example/").unwrap()
     }
 
-    fn answered(yes: bool, text: &str, stop: bool) -> impl Fn(Ask) + 'static {
+    pub fn answered(yes: bool, text: &str, stop: bool) -> impl Fn(Ask) + 'static {
         let text = text.to_string();
         move |ask| drop(ask.answer.send(Answer { yes, text: text.clone(), stop }))
     }

@@ -489,7 +489,8 @@ fn call(ctx: &mut Vm, a: Args) -> Res {
             page(|p| p.contexts.insert(id, c));
             array([Value::from(id), Value::from(rate), Value::from(2)], ctx)
         }
-        "allowed" => Value::from(crate::audio::allowed()),
+        // For an element, its document has to be allowed it too.
+        "allowed" => Value::from(crate::audio::allowed() && (crate::apart::lately() || (crate::js::permits(ctx, "autoplay") && crate::policy::allows(a.get(1).as_num() as usize, "autoplay")))),
         "frame" => Value::from(page(|p| p.contexts.get(&id).map_or(0, |c| c.remote.clock.frame.load(Ordering::Acquire))) as f64),
         "behind" => {
             let [b, g, l] = page(|p| p.contexts.get(&id).map_or([0.0; 3], |c| {

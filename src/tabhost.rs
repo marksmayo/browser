@@ -170,6 +170,8 @@ pub struct Frame {
     pub prints: bool,
     /// Where the caret is, for whoever shows this to have it blink.
     pub caret: Option<crate::caret::Caret>,
+    /// The page may be seen through, as its background lets through what is behind it; and it is a dark one, or not.
+    pub clear: Option<bool>,
 }
 
 /// The window's end of a tab's page thread. Dropping it ends the thread.
@@ -236,6 +238,9 @@ impl<W: Fn()> Host<W> {
 
     /// Pass on what a page in a frame has for the page around it.
     fn ups(&self) {
+        if let Some(page) = self.page.as_ref().filter(|_| crate::apart::framed()) {
+            crate::apart::tell_ways(&page.dom);
+        }
         for up in crate::apart::take_ups() {
             self.tell(Note::Up(up));
         }
@@ -250,11 +255,8 @@ impl<W: Fn()> Host<W> {
         if let Some(on) = crate::audio::mic::turned() {
             self.tell(Note::Microphone(on));
         }
-        // A page in a frame has no list of its own here.
         for m in crate::trail::moves() {
-            if !crate::apart::framed() {
-                self.tell(Note::Entry(m));
-            }
+            self.tell(Note::Entry(m));
         }
         for url in crate::places::pages::opened() {
             self.tell(Note::OpenTab(url));
@@ -299,6 +301,9 @@ impl<W: Fn()> Host<W> {
             // The page around this one may find that it is for it to do.
             if let Some((u, b)) = self.post.as_ref().filter(|_| crate::apart::framed()) {
                 out.push(Note::Up(crate::apart::Up::Sends(u.clone(), b.clone())));
+            }
+            if crate::apart::ways::taken_replaces() && crate::apart::framed() {
+                out.push(Note::Up(crate::apart::Up::Replaces));
             }
             out.push(Note::Navigate(u));
         }
@@ -478,8 +483,11 @@ impl<W: Fn()> Host<W> {
         let scroll = scroll.clamp(0.0, (page.height - vh).max(0.0));
         let mut canvas = {
             let s = crate::css::device_scale();
-            let mut c = Canvas::new((vw * s).round().max(1.0) as usize, (vh * s).round().max(1.0) as usize);
-            c.scale = s;
+            let size = ((vw * s).round().max(1.0) as usize, (vh * s).round().max(1.0) as usize);
+            // What is behind a frame is seen through the page in it, where that has no background.
+            let clear = crate::apart::framed() && page.own_bg.0.a < 255;
+            let mut c = if clear { Canvas::transparent(size.0, size.1) } else { Canvas::new(size.0, size.1) };
+            (c.scale, c.clear) = (s, clear);
             c
         };
         crate::caret::forget();
@@ -489,7 +497,7 @@ impl<W: Fn()> Host<W> {
         self.stale = false;
         let theme = crate::apps::open().and_then(|_| crate::manifest::theme(&page.dom));
         let editable = crate::apart::editable().unwrap_or_else(|| page.editable());
-        let frame = Frame { w: canvas.w, h: canvas.h, px: canvas.px, scale: canvas.scale, scroll, height: page.height, title: page.title.clone(), url: page.url.clone(), theme, editable, prints: crate::pdf::view::prints(), caret };
+        let frame = Frame { w: canvas.w, h: canvas.h, px: canvas.px, scale: canvas.scale, scroll, height: page.height, title: page.title.clone(), url: page.url.clone(), theme, editable, prints: crate::pdf::view::prints(), caret, clear: canvas.clear.then_some(page.own_bg.1) };
         self.tell(Note::Frame(frame));
     }
 }
@@ -531,7 +539,7 @@ fn run(cmds: Receiver<Cmd>, notes: Sender<Note>, wake: impl Fn() + 'static, own:
             for _ in batch[..i].iter().filter(|c| matches!(c, Cmd::Far(crate::apart::Down::Post { .. }))) {
                 host.tell(Note::Up(crate::apart::Up::Heard));
             }
-            let keep: Vec<Cmd> = batch.drain(..i).filter(|c| matches!(c, Cmd::View { .. } | Cmd::Visible(_) | Cmd::Again | Cmd::Resume(_) | Cmd::Dev(_) | Cmd::Far(crate::apart::Down::Framed(..) | crate::apart::Down::Holds(..) | crate::apart::Down::Sends(..) | crate::apart::Down::Acted))).collect();
+            let keep: Vec<Cmd> = batch.drain(..i).filter(|c| matches!(c, Cmd::View { .. } | Cmd::Visible(_) | Cmd::Again | Cmd::Resume(_) | Cmd::Dev(_) | Cmd::Far(crate::apart::Down::Framed(..) | crate::apart::Down::Holds(..) | crate::apart::Down::Sends(..) | crate::apart::Down::Acted | crate::apart::Down::Around(..)))).collect();
             batch.splice(0..0, keep);
         }
         let mut hover = None;
@@ -579,13 +587,20 @@ fn run(cmds: Receiver<Cmd>, notes: Sender<Note>, wake: impl Fn() + 'static, own:
                 Cmd::Far(crate::apart::Down::Sends(url, what)) => host.post = Some((url, what)),
                 Cmd::Far(crate::apart::Down::Acted) => crate::apart::tell_acted(),
                 Cmd::Far(crate::apart::Down::Part(url)) => drop(host.act(|p, net, fonts| p.to_part(net, fonts, &url))),
+                Cmd::Far(crate::apart::Down::Place(by, url, state)) => drop(host.act(|p, net, fonts| p.to_place(net, fonts, by, &url, &state))),
                 Cmd::Far(crate::apart::Down::Holds(url, r)) => drop(host.net.warm.insert(url.to_string(), *r)),
-                Cmd::Far(crate::apart::Down::Post { data, origin, target }) => {
+                Cmd::Far(crate::apart::Down::Around(trees, places)) => crate::apart::ways::set_around(trees, places),
+                Cmd::Far(crate::apart::Down::Go(url, to)) => {
+                    host.act(|p, _, _| crate::apart::ways::pass_down(&p.dom, &crate::sandbox::origin(&p.url), &to, Err(url)));
+                }
+                Cmd::Far(crate::apart::Down::Post { data, origin, target, to, from }) => {
                     // Only the origin it was meant for gets to see it.
                     host.act(|p, net, fonts| {
                         let mine = crate::sandbox::origin(&p.url);
-                        if target == "*" || (target == mine && mine != "null") {
-                            p.hear(net, fonts, &data, &origin);
+                        if !to.is_empty() {
+                            crate::apart::ways::pass_down(&p.dom, &mine, &to, Ok((data, origin, target, from)));
+                        } else if crate::apart::ways::meant(&target, &mine) {
+                            p.hear(net, fonts, &data, &origin, &from);
                         }
                     });
                     host.tell(Note::Up(crate::apart::Up::Heard));

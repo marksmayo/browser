@@ -15,6 +15,8 @@ pub mod hands;
 mod tests;
 #[cfg(test)]
 mod boxed_tests;
+#[cfg(test)]
+mod ways_tests;
 
 /// What a frame shows.
 pub struct Shown {

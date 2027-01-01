@@ -10,6 +10,9 @@
 //! Everything here is kept by thread, as a page is: the frames a page holds, and what a page that
 //! is itself in a frame knows of those around it.
 
+pub mod ways;
+
+use self::ways::{Tree, Way};
 use crate::css::Cursor;
 use crate::dom::{Dom, NodeId};
 use crate::font::Fonts;
@@ -49,14 +52,20 @@ pub enum Down {
     Framed(Box<Framed>),
     /// The user has done something in the page around it, for what that hands on (`allow="autoplay"`).
     Acted,
+    /// To the place that is so many back or on, at that address and with that state.
+    Place(i32, String, String),
     /// To another part of the document it shows.
     Part(Url),
     /// What it is about to be sent to is fetched already: here it is.
     Holds(Url, Box<Resource>),
     /// This is to go along when it is sent there.
     Sends(Url, (String, Vec<u8>)),
-    /// A message for its scripts, from the origin given, for them only if theirs is `target`.
-    Post { data: Message, origin: String, target: String },
+    /// A message from the origin given, for the scripts of one of its windows, and for them only if theirs is `target`.
+    Post { data: Message, origin: String, target: String, to: Vec<NodeId>, from: Way },
+    /// That frame further in is to go somewhere.
+    Go(Url, Vec<NodeId>),
+    /// The frames in the documents around it, and how many places there are to go back and on among.
+    Around(Vec<Tree>, usize),
     /// It has the keyboard now, or something else has.
     Focus,
     Blur,
@@ -80,6 +89,11 @@ pub struct Framed {
     pub from: Option<crate::csp::Inherited>,
     pub refer: crate::net::Referrer,
     pub grants: crate::policy::Grants,
+    /// The frames around it, and how many places there are to go back and on among.
+    pub around: (Vec<Tree>, usize),
+    /// The elements of the frames it is in, from the outermost page down.
+    pub path: Vec<NodeId>,
+    pub name: String,
     pub acted: bool,
     /// There is a made-up microphone.
     #[cfg(test)]
@@ -112,7 +126,8 @@ impl Framed {
         let src = if flags.has(Flags::ORIGIN) || !matches!(to.scheme(), "http" | "https") { "null".to_string() } else { crate::js::origin_text(to) };
         let grants = crate::policy::grants(holder, attr("allow").unwrap_or(""), &src);
         let from = if by_page { crate::csp::handed_on(holder) } else { None };
-        Framed { above, away, flags, base: crate::loads::base_of(dom, el, page), from, refer, grants, acted: crate::audio::allowed(), #[cfg(test)] pretend: crate::audio::device::PRETEND.get() }
+        let name = dom.element(el).and_then(|e| e.attr("name")).unwrap_or("").to_string();
+        Framed { around: ways::around(dom, el), path: ways::path(dom, el), name, above, away, flags, base: crate::loads::base_of(dom, el, page), from, refer, grants, acted: crate::audio::allowed(), #[cfg(test)] pretend: crate::audio::device::PRETEND.get() }
     }
 }
 
@@ -143,11 +158,16 @@ pub enum Away {
 
 /// What the page in a frame says to the page around it.
 pub enum Up {
-    /// A message for the scripts of the page around it, or with `top` for those of the outermost.
-    /// It was `relayed` if a page between the two handed it on.
-    Post { data: Message, origin: String, target: String, top: bool, relayed: bool },
-    /// The page around it, or the outermost, is to go somewhere.
-    Go { url: Url, top: bool },
+    /// A message for the scripts of another window, from the one that is so far down in it.
+    Post { data: Message, origin: String, target: String, to: Way, from: Vec<NodeId> },
+    /// Another window is to go somewhere.
+    Go { url: Url, to: Way },
+    /// The frames in it are these now.
+    Frames(Tree),
+    /// Where it says next that it goes is to stand in place of where it is.
+    Replaces,
+    /// It goes so many places back or on, or `only` if they are its own.
+    Walk(i32, bool),
     /// It has seen to a message it was sent.
     Heard,
     /// The Tab key went past its last stop or, going back, past its first.
@@ -164,9 +184,18 @@ pub enum News {
     /// The document in the frame of this element is there.
     Load(NodeId),
     /// The page in it goes to an address of the page's own origin, and may be one of its own documents there.
-    Home(NodeId, Url, Option<(String, Vec<u8>)>),
-    /// A message from it; with `top`, one meant for the outermost page.
-    Message { el: NodeId, data: Message, origin: String, top: bool, relayed: bool },
+    /// That is a new place to go back from, unless it `replaces` the one before.
+    Home(NodeId, Url, Option<(String, Vec<u8>)>, bool),
+    /// It goes there by itself.
+    Went(NodeId, Url, bool),
+    /// Its scripts made a new place for the same document, or with `false` changed the one it is at.
+    Step(NodeId, Url, Option<String>, bool),
+    /// They go back or on.
+    Walk(NodeId, i32, bool),
+    /// It is to go somewhere, as another window says that may say so.
+    Go(NodeId, Url),
+    /// A message for the window of a document here, from another.
+    Message { doc: NodeId, data: Message, origin: String, from: Way },
 }
 
 /// What a page hands on to its window for a frame.
@@ -215,6 +244,10 @@ struct Kid {
     listening: bool,
     /// Gone when its thread has ended.
     thread: Weak<()>,
+    /// The frames in it.
+    tree: Tree,
+    /// Where it goes next is to stand in place of where it is.
+    replaces: bool,
 }
 
 impl Kid {
@@ -294,6 +327,8 @@ thread_local! {
     static AWAY: Cell<Away> = const { Cell::new(Away::Usual) };
     /// What the next page of no address is held to, if the page around this one made it.
     static FROM: RefCell<Option<(Option<crate::csp::Inherited>, crate::net::Referrer)>> = const { RefCell::new(None) };
+    /// The page of this thread is a dark one.
+    static DARK: Cell<bool> = const { Cell::new(false) };
     /// The user has done something in the page around this one.
     static AROUND: Cell<bool> = const { Cell::new(false) };
     /// What the page of this thread has to say to the one around it.
@@ -303,6 +338,8 @@ thread_local! {
     static HELD: RefCell<Option<(NodeId, Resource)>> = const { RefCell::new(None) };
     /// Wakes this thread out of waiting for its window.
     static WAKER: RefCell<Option<Arc<dyn Fn() + Send + Sync>>> = const { RefCell::new(None) };
+    /// What the frame the page of this thread is in is called.
+    static NAME: RefCell<String> = const { RefCell::new(String::new()) };
     static VISIBLE: Cell<bool> = const { Cell::new(true) };
     /// The page of this thread, which is in a frame, has the keyboard.
     static FOCUSED: Cell<bool> = const { Cell::new(false) };
@@ -322,6 +359,9 @@ pub fn place(f: Framed) {
     crate::audio::device::PRETEND.set(f.pretend);
     crate::sandbox::give(f.flags, Some(f.base));
     crate::policy::give(f.grants);
+    ways::set_around(f.around.0, f.around.1);
+    ways::set_path(f.path);
+    NAME.set(f.name);
 }
 
 /// As if the page of this thread were in a frame of these.
@@ -370,6 +410,10 @@ fn each(f: impl Fn(&Kid)) {
 /// The documents that hold the page of this thread, the nearest first, if it is in a frame.
 pub fn above() -> Option<Rc<Vec<Url>>> {
     ABOVE.with(|a| a.borrow().clone())
+}
+
+pub fn name() -> String {
+    NAME.with(|n| n.borrow().clone())
 }
 
 pub fn framed() -> bool {
@@ -427,10 +471,10 @@ pub fn unacted() {
     ACTED.with(|a| a.set(None));
 }
 
-/// A script of the page of this thread sends a message to the page around it, or to the outermost.
-pub fn say_up(data: Message, origin: String, target: String, top: bool) {
+/// A script of the page of this thread has the outermost page go back or on.
+pub fn walk_up(by: i32, only: bool) {
     if framed() {
-        UPS.with(|u| u.borrow_mut().push(Up::Post { data, origin, target, top, relayed: false }));
+        UPS.with(|u| u.borrow_mut().push(Up::Walk(by, only)));
     }
 }
 
@@ -438,22 +482,7 @@ pub fn say_up(data: Message, origin: String, target: String, top: bool) {
 /// outermost. That is for a page of the same origin to do, or for one the user has just acted on.
 pub fn go_up(url: Url, top: bool, from: &Url) -> bool {
     let Some(list) = above() else { return false };
-    let holder = if top { list.last() } else { list.first() };
-    let own = holder.is_some_and(|h| crate::sandbox::own(from, h));
-    let lately = lately();
-    let may = match AWAY.with(|a| a.get()) {
-        // A sandbox lets go of the outermost page at most, not of one between.
-        Away::Acted | Away::Free if !top && list.len() > 1 => false,
-        Away::Usual => own || lately,
-        Away::Acted => lately,
-        Away::Free => true,
-        Away::Never => false,
-    };
-    if !may || !matches!(url.scheme(), "http" | "https") {
-        return false;
-    }
-    UPS.with(|u| u.borrow_mut().push(Up::Go { url, top }));
-    true
+    ways::go(url, Way { up: if top { list.len() } else { 1 }, down: Vec::new() }, from)
 }
 
 /// A link in a page that is denied so much opens a tab. Answers whether it does: only just after the user did something.
@@ -464,6 +493,11 @@ pub fn open_tab(url: Url, flags: Flags) -> bool {
     crate::sandbox::opens(&url, flags);
     crate::places::pages::open(url);
     true
+}
+
+/// Tell the pages around of the frames in this one, if they are others than they were.
+pub fn tell_ways(dom: &Dom) {
+    APART.with(|a| ways::tell(dom, &mut a.borrow_mut()));
 }
 
 /// What the page of this thread has said to the one around it since this was last asked.
@@ -482,6 +516,7 @@ pub fn new_page(live: bool) {
         *a = Apart { live, loads, ending, ..Apart::new() };
     });
     UPS.with(|u| u.borrow_mut().clear());
+    ways::new_page();
 }
 
 /// Whether the page of this thread is on show: its frames paint only then.
@@ -537,7 +572,7 @@ pub fn open(el: NodeId, url: Url, framed: Framed, room: (f32, f32), sends: Optio
         });
         a.loads += 1;
         let scale = crate::css::device_scale();
-        let mut kid = Kid { remote, url: url.clone(), room: (room.0.max(1.0), room.1.max(1.0), scale), scroll: 0.0, height: 0.0, picture: None, caret: None, drawn: (0, 0), loaded: false, owed: 0, load: a.loads, link: (None, Cursor::Auto), editable: Editable::default(), shown: true, given: None, sends: None, listening: false, thread };
+        let mut kid = Kid { remote, url: url.clone(), room: (room.0.max(1.0), room.1.max(1.0), scale), scroll: 0.0, height: 0.0, picture: None, caret: None, drawn: (0, 0), loaded: false, owed: 0, load: a.loads, link: (None, Cursor::Auto), editable: Editable::default(), shown: true, given: None, sends: None, listening: false, thread, tree: Tree::default(), replaces: false };
         kid.remote.send(Cmd::Far(Down::Framed(Box::new(framed))));
         kid.remote.send(Cmd::Visible(VISIBLE.with(|v| v.get())));
         kid.view();
@@ -547,6 +582,9 @@ pub fn open(el: NodeId, url: Url, framed: Framed, room: (f32, f32), sends: Optio
         }
         if let Some(what) = sends {
             kid.remote.send(Cmd::Far(Down::Sends(url.clone(), what)));
+        }
+        if let Some(state) = ways::taken_left(el) {
+            kid.remote.send(Cmd::Resume(Box::new(crate::trail::Resume { id: kid.load, state: Some(state), ..Default::default() })));
         }
         kid.remote.send(Cmd::Load { id: kid.load, url, push: false, start_page: None, live: a.live });
         a.kids.insert(el, kid);
@@ -591,12 +629,11 @@ fn go(el: NodeId, url: Url, framed: Framed) -> bool {
     })
 }
 
-/// A script sends a message to the page in a frame.
-pub fn post(el: NodeId, data: Message, origin: String, target: String) {
+/// The page in a frame goes so many places back or on among those its document made.
+pub fn hop(el: NodeId, by: i32, url: String, state: String) {
     APART.with(|a| {
-        if let Some(kid) = a.borrow_mut().kids.get_mut(&el) {
-            kid.owed += 1;
-            kid.remote.send(Cmd::Far(Down::Post { data, origin, target }));
+        if let Some(kid) = a.borrow().kids.get(&el) {
+            kid.remote.send(Cmd::Far(Down::Place(by, url, state)));
         }
     });
 }
@@ -761,11 +798,29 @@ fn held(dom: &Dom, el: NodeId) -> bool {
     false
 }
 
-/// A page as its thread painted it, as a picture for the page around it to draw.
-fn pictured(frame: &crate::tabhost::Frame) -> Image {
+/// A page as its thread painted it, as a picture for the page around it to draw, which is `dark` or not. One of the
+/// other kind is not seen through: its letters may be of the colour of what is behind it.
+fn pictured(frame: &crate::tabhost::Frame, dark: bool) -> Image {
     let mut rgba = Vec::with_capacity(frame.px.len() * 4);
+    let behind = match frame.clear {
+        Some(its) if its != dark => if its { 18 } else { 255 },
+        _ => 0,
+    };
     for p in &frame.px {
-        rgba.extend_from_slice(&[(p >> 16) as u8, (p >> 8) as u8, *p as u8, 255]);
+        let a = p >> 24;
+        let c = [(p >> 16) & 0xFF, (p >> 8) & 0xFF, p & 0xFF];
+        rgba.extend_from_slice(&match a {
+            _ if frame.clear.is_none() || a == 255 => [c[0] as u8, c[1] as u8, c[2] as u8, 255],
+            _ if behind != 0 => {
+                let on = |c: u32| (c + behind * (255 - a) / 255).min(255) as u8;
+                [on(c[0]), on(c[1]), on(c[2]), 255]
+            }
+            0 => [0; 4],
+            _ => {
+                let of = |c: u32| ((c * 255 + a / 2) / a).min(255) as u8;
+                [of(c[0]), of(c[1]), of(c[2]), a as u8]
+            }
+        });
     }
     let mut img = Image::new(frame.w as u32, frame.h as u32, rgba);
     // Scripts of the page around it never see these pixels.
@@ -791,7 +846,6 @@ pub fn gather(dom: &Dom, at: &Url) -> Option<Url> {
         return None;
     }
     let mine = crate::sandbox::origin(at);
-    let embedded = framed();
     let (mut goes, mut away) = (Vec::new(), None);
     APART.with(|a| {
         let mut a = a.borrow_mut();
@@ -801,9 +855,12 @@ pub fn gather(dom: &Dom, at: &Url) -> Option<Url> {
         let gone: Vec<NodeId> = a.kids.keys().copied().filter(|&el| !held(dom, el)).collect();
         a.changed |= !gone.is_empty();
         gone.into_iter().for_each(|el| a.end(el));
-        for (&el, kid) in a.kids.iter_mut() {
-            let notes: Vec<Note> = kid.remote.rx.try_iter().collect();
+        ways::downs(dom, a, &mine);
+        ways::tell(dom, a);
+        let all: Vec<(NodeId, Vec<Note>)> = a.kids.iter().map(|(&el, k)| (el, k.remote.rx.try_iter().collect())).collect();
+        for (el, notes) in all {
             for note in notes {
+                let Some(kid) = a.kids.get_mut(&el) else { continue };
                 match note {
                     Note::Loaded { id, url, .. } if id == kid.load => {
                         (kid.loaded, kid.url, kid.scroll) = (true, url, 0.0);
@@ -815,7 +872,7 @@ pub fn gather(dom: &Dom, at: &Url) -> Option<Url> {
                     }
                     Note::Frame(frame) => {
                         (kid.height, kid.scroll, kid.editable, kid.drawn) = (frame.height, frame.scroll, frame.editable, (frame.w, frame.h));
-                        kid.picture = Some(Rc::new(pictured(&frame)));
+                        kid.picture = Some(Rc::new(pictured(&frame, DARK.get())));
                         kid.caret = frame.caret;
                         a.changed = true;
                     }
@@ -828,9 +885,16 @@ pub fn gather(dom: &Dom, at: &Url) -> Option<Url> {
                     // The page in the frame goes elsewhere by itself: a link in it, or a script.
                     Note::Navigate(url) => {
                         let sends = kid.sends.take().filter(|s| s.0 == url).map(|s| s.1);
-                        goes.push((el, url, sends));
+                        goes.push((el, url, sends, std::mem::take(&mut kid.replaces)));
                     }
                     Note::UrlChanged(url) => kid.url = url,
+                    Note::Entry(crate::trail::Move::Here { push, url, state, .. }) => a.news.push_back(News::Step(el, url, state, push)),
+                    Note::Up(Up::Replaces) => kid.replaces = true,
+                    Note::Up(Up::Walk(by, only)) => a.news.push_back(News::Walk(el, by, only || denied(dom, el).has(Flags::OTHERS))),
+                    Note::Up(Up::Frames(tree)) => {
+                        kid.tree = tree;
+                        ways::stale();
+                    }
                     Note::ScrollTo(y, height) => {
                         kid.height = height;
                         kid.scroll_to(y);
@@ -858,24 +922,21 @@ pub fn gather(dom: &Dom, at: &Url) -> Option<Url> {
                     Note::Up(Up::Sends(url, what)) => kid.sends = Some((url, what)),
                     Note::Up(Up::Tab(back)) => a.passed.push(Pass::Tab(el, back)),
                     Note::Up(Up::Heard) => kid.owed = kid.owed.saturating_sub(1),
-                    // What is meant for the outermost page goes on up, if this is not it.
-                    Note::Up(Up::Post { data, origin, target, top: true, .. }) if embedded => {
-                        UPS.with(|u| u.borrow_mut().push(Up::Post { data, origin, target, top: true, relayed: true }));
+                    Note::Up(Up::Post { data, origin, target, to, mut from }) => {
+                        from.insert(0, el);
+                        ways::up(dom, a, &mine, el, to, ways::Load::Post { data, origin, target, from: Way { up: 0, down: from } });
                     }
-                    Note::Up(Up::Post { data, origin, target, top, relayed }) => {
-                        // Only the origin it was meant for gets to see it.
-                        if (target == "*" || (target == mine && mine != "null")) && a.news.len() < 4096 {
-                            a.news.push_back(News::Message { el, data, origin, top, relayed });
+                    Note::Up(Up::Go { url, to }) => {
+                        if let Some(url) = ways::up(dom, a, &mine, el, to, ways::Load::Go(url)) {
+                            away = Some(url);
                         }
                     }
-                    Note::Up(Up::Go { url, top: true }) if embedded => UPS.with(|u| u.borrow_mut().push(Up::Go { url, top: true })),
-                    Note::Up(Up::Go { url, .. }) => away = Some(url),
                     _ => {}
                 }
             }
         }
     });
-    for (el, url, sends) in goes {
+    for (el, url, sends, replaces) in goes {
         // The browser's own pages are not for frames.
         if url.scheme() == "about" && !matches!(url.path(), "blank" | "srcdoc") {
             continue;
@@ -883,10 +944,11 @@ pub fn gather(dom: &Dom, at: &Url) -> Option<Url> {
         // The page's policy has a say in where its frames go, too; and no page takes itself to a file of the user's.
         if matches!(url.scheme(), "http" | "https" | "about" | "data" | "blob") && crate::csp::within(dom.top(el), || crate::csp::frame(&url)) && !crate::trackers::refused(Some(at), &url) {
             if matches!(url.scheme(), "http" | "https") && crate::sandbox::own(at, &url) && !denied(dom, el).has(Flags::ORIGIN) {
-                APART.with(|a| a.borrow_mut().news.push_back(News::Home(el, url, sends)));
+                APART.with(|a| a.borrow_mut().news.push_back(News::Home(el, url, sends, replaces)));
                 continue;
             }
             let framed = Framed::new(dom, at, el, &url, Default::default(), false);
+            APART.with(|a| a.borrow_mut().news.push_back(News::Went(el, url.clone(), replaces)));
             go(el, url, framed);
         }
     }
@@ -917,6 +979,11 @@ impl Page {
         }
     }
 
+    /// The page around this one goes back or on, and this one with it.
+    pub(crate) fn to_place(&mut self, net: &mut Net, fonts: &mut Fonts, by: i32, url: &str, state: &str) {
+        self.have(net, fonts, |js| js.to_place(by, url, state));
+    }
+
     /// The page around this one shows another part of it.
     pub(crate) fn to_part(&mut self, net: &mut Net, fonts: &mut Fonts, url: &Url) {
         if self.is_live() {
@@ -928,6 +995,7 @@ impl Page {
 
     /// Take in what the pages in the frames have sent; the page is drawn again if their pictures changed.
     pub(crate) fn far_news(&mut self) {
+        DARK.set(self.own_bg.1);
         if let Some(url) = gather(&self.dom, &self.url) {
             self.pending_nav = Some((url, None));
         }
@@ -1557,8 +1625,8 @@ pub(crate) mod tests {
         let p = Shown::once(&url);
         let mut said: Vec<String> = p.title().split('|').map(String::from).collect();
         said.sort();
-        // What was meant for the outermost page comes to it, but with nobody there to answer: the frame it came through is another's.
-        assert_eq!(said, ["between saw near true true false", "deep2 false true"]);
+        // What was meant for the outermost page comes to it from the one further in, not from the frame it came through.
+        assert_eq!(said, ["between saw near true true false", "deep2 false false"]);
     }
 
     #[test]

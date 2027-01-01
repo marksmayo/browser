@@ -29,6 +29,8 @@ pub mod audiopage;
 mod audioworklet;
 #[path = "frames/bonds.rs"]
 mod bonds;
+#[path = "frames/reach.rs"]
+mod reach;
 pub(crate) use bonds::permits;
 
 thread_local! {
@@ -1298,16 +1300,9 @@ fn frames_apart(v: &mut Vec<(&'static str, NativeFn)>) {
         }
         Ok(UNDEFINED)
     }));
-    // __farPost(frame, target origin, text, ...buffers): a message for the page in the frame
-    v.push(("__farPost", |ctx, _, a| {
-        let Some(el) = id_arg(a, 0) else { return Ok(UNDEFINED) };
-        let (target, data) = (str_arg(a, 1, ctx)?, message(a, 2, ctx)?);
-        // Where it comes from is for the browser to say, not for the script.
-        let origin = host(|h| crate::sandbox::origin(&h.base));
-        crate::apart::post(el, data, origin, target);
-        Ok(UNDEFINED)
-    }));
-    // __farNews() -> ["load", frame] or ["home", frame, address] or ["message", frame, text, buffers, origin, for the outermost, handed on], or null
+    // __farNews() -> null, or what is new: ["load", frame], ["home" or "went", frame, address, in place of where it was],
+    // ["step", frame, address, state, is it a new place?], ["walk", frame, by, only its own places?], ["go", frame, address]
+    // or ["message", document, text, buffers, origin, the way to who sent it]
     v.push(("__farNews", |ctx, _, _| {
         host(|h| {
             if let Some(url) = crate::apart::gather(&h.dom, &h.base) {
@@ -1317,30 +1312,23 @@ fn frames_apart(v: &mut Vec<(&'static str, NativeFn)>) {
         Ok(match crate::apart::next_news() {
             None => NULL,
             Some(crate::apart::News::Load(el)) => array([s("load", ctx), Value::from(el as f64)], ctx),
-            Some(crate::apart::News::Home(el, url, what)) => {
+            Some(crate::apart::News::Home(el, url, what, replaces)) => {
                 let to = s(url.as_str(), ctx);
                 bonds::post(url, what);
-                array([s("home", ctx), Value::from(el as f64), to], ctx)
+                array([s("home", ctx), Value::from(el as f64), to, Value::from(replaces)], ctx)
             }
-            Some(crate::apart::News::Message { el, data: (text, buffers), origin, top, relayed }) => {
+            Some(crate::apart::News::Went(el, url, replaces)) => array([s("went", ctx), Value::from(el as f64), s(url.as_str(), ctx), Value::from(replaces)], ctx),
+            Some(crate::apart::News::Step(el, url, state, push)) => {
+                array([s("step", ctx), Value::from(el as f64), s(url.as_str(), ctx), s(&state.unwrap_or_default(), ctx), Value::from(push)], ctx)
+            }
+            Some(crate::apart::News::Walk(el, by, only)) => array([s("walk", ctx), Value::from(el as f64), Value::from(by as f64), Value::from(only)], ctx),
+            Some(crate::apart::News::Go(el, url)) => array([s("go", ctx), Value::from(el as f64), s(url.as_str(), ctx)], ctx),
+            Some(crate::apart::News::Message { doc, data: (text, buffers), origin, from }) => {
                 let items: Vec<Value> = buffers.into_iter().map(|b| buffer(b, ctx)).collect();
                 let buffers = array(items, ctx);
-                array([s("message", ctx), Value::from(el as f64), s(&text, ctx), buffers, s(&origin, ctx), Value::from(top), Value::from(relayed)], ctx)
+                array([s("message", ctx), Value::from(doc as f64), s(&text, ctx), buffers, s(&origin, ctx), s(&reach::written(&from), ctx)], ctx)
             }
         })
-    }));
-    // From a page in a frame to those around it. __farUp("post", target origin, to the outermost, text, ...buffers);
-    // __farUp("go", address, of the outermost) -> whether it may send it there
-    v.push(("__farUp", |ctx, _, a| {
-        let (kind, what, top) = (str_arg(a, 0, ctx)?, str_arg(a, 1, ctx)?, ctx.truthy(a.get(2)));
-        if kind == "post" {
-            let data = message(a, 3, ctx)?;
-            let origin = host(|h| crate::sandbox::origin(&h.base));
-            crate::apart::say_up(data, origin, what, top);
-            return Ok(Value::from(true));
-        }
-        let may = bonds::may_leave(ctx, top, id_arg(a, 3));
-        Ok(Value::from(may && host(|h| Url::parse(&what).is_ok_and(|url| crate::apart::go_up(url, top, &h.base)))))
     }));
 }
 
@@ -1984,6 +1972,9 @@ fn natives() -> Vec<(&'static str, NativeFn)> {
                 Some(list) => s(&serde_json::Value::from(list.iter().map(origin_text).collect::<Vec<_>>()).to_string(), ctx),
                 None => s("", ctx),
             },
+            "path" => s(&crate::apart::ways::here().iter().map(|n| n.to_string()).collect::<Vec<_>>().join(","), ctx),
+            // What the frame it is in is called.
+            "name" => s(&if crate::apart::framed() { crate::apart::name() } else { String::new() }, ctx),
             "focused" => Value::from(crate::apart::focused()),
             _ => UNDEFINED,
         }))
@@ -1996,6 +1987,7 @@ fn natives() -> Vec<(&'static str, NativeFn)> {
     }));
     v.push(("__navigate", |ctx, _, a| {
         let to = str_arg(a, 0, ctx)?;
+        crate::apart::ways::replaces(ctx.truthy(a.get(1)));
         host(|h| h.nav = h.base.join(to.trim()).ok().map(|u| (u, None)));
         Ok(UNDEFINED)
     }));
@@ -2576,6 +2568,7 @@ fn natives() -> Vec<(&'static str, NativeFn)> {
             let doc = h.dom.create(NodeData::Document);
             if let Some(f) = frame {
                 h.dom.frames.insert(doc, f);
+                h.changed_in(doc);
             }
             let mut kind = "";
             let url = if rel.trim().is_empty() { None } else { frame.map_or_else(|| h.base.clone(), |f| h.base_of(f)).join(rel.trim()).ok().filter(|u| u.scheme() != "about") };
@@ -2832,6 +2825,7 @@ fn natives() -> Vec<(&'static str, NativeFn)> {
     xmljs::natives(&mut v);
     audiopage::natives(&mut v);
     bonds::natives(&mut v);
+    reach::natives(&mut v);
     services(&mut v);
     frames_apart(&mut v);
     // __jobs(): do what promises have to do now
@@ -3872,16 +3866,22 @@ impl Js {
 
     /// Tell scripts of a message from the page around this one. Where time does not pass by itself,
     /// what comes of it is done at once. Must be called inside `enter`.
-    pub fn hear(&mut self, data: &crate::workers::Message, origin: &str, live: bool) {
+    pub fn hear(&mut self, data: &crate::workers::Message, origin: &str, from: &crate::apart::ways::Way, live: bool) {
         let items: Vec<Value> = data.1.iter().map(|b| buffer(b.clone(), &mut self.ctx)).collect();
         let buffers = array(items, &mut self.ctx);
-        let (text, origin) = (self.s(&data.0), self.s(origin));
-        self.call("__farMessage", &[text, buffers, origin]);
+        let (text, origin, from) = (self.s(&data.0), self.s(origin), self.s(&reach::written(from)));
+        self.call("__farMessage", &[text, buffers, origin, from]);
         let t = Instant::now();
         while !live && t.elapsed().as_secs() < 5 && self.call("__tick", &[]).is_num() {}
     }
 
     /// Go so many places back or on among those the document made.
+    /// To a place that the page around this one knows of.
+    pub fn to_place(&mut self, by: i32, url: &str, state: &str) {
+        let (url, state) = (self.s(url), self.s(state));
+        self.call("__place", &[Value::from(by as f64), url, state]);
+    }
+
     /// To another part of the page.
     pub fn to_part(&mut self, url: &Url) {
         let to = self.s(url.as_str());

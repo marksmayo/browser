@@ -8,12 +8,12 @@ use std::sync::{Arc, Mutex};
 use url::Url;
 
 /// A page that keeps what it is sent, and an element `f` of it: a frame, of 200 by 100 at its corner.
-fn page(frames: &str, script: &str) -> String {
+pub(super) fn page(frames: &str, script: &str) -> String {
     html("", &format!("<!DOCTYPE html><body style='margin:0'><style>iframe{{border:0;display:block;width:200px;height:100px}}</style>{frames}<script>var log=[],heard=[];addEventListener('message',e=>{{heard.push(e);log.push(e.origin.replace(/http:.*/,o=>o===origin?'own':'far')+' '+e.data)}});{script}</script>"))
 }
 
 /// Let time pass until a script's expression is `wanted`, and compare.
-fn comes(h: &mut Hands, code: &str, wanted: &str) {
+pub(super) fn comes(h: &mut Hands, code: &str, wanted: &str) {
     for _ in 0..200 {
         if h.eval(code) == wanted {
             return;
@@ -24,7 +24,7 @@ fn comes(h: &mut Hands, code: &str, wanted: &str) {
 }
 
 /// The same server by another name, which is another site's.
-fn elsewhere(url: &Url) -> String {
+pub(super) fn elsewhere(url: &Url) -> String {
     format!("http://localhost:{}", url.port().unwrap())
 }
 
@@ -98,12 +98,12 @@ fn a_sandbox_without_scripts_shows_its_document_and_runs_nothing() {
         pass(&mut h);
     }
     assert_eq!(h.eval("log.sort().join()"), "load a,load b,load c");
-    for y in [50.0, 150.0] {
-        assert!((0..200).any(|_| pixel(&mut h, 150.0, y) == 0xFF0000), "at {y}");
+    for y in [5.0, 105.0] {
+        assert!((0..200).any(|_| pixel(&mut h, 100.0, y) == 0xFF0000), "at {y}");
     }
 }
 
-fn pixel(h: &mut Hands, x: f32, y: f32) -> u32 {
+pub(super) fn pixel(h: &mut Hands, x: f32, y: f32) -> u32 {
     pass(h);
     let mut canvas = crate::paint::Canvas::new(800, 600);
     h.page.paint(&mut canvas, &mut h.fonts, 0.0, 0.0);
@@ -235,7 +235,7 @@ const req=(r)=>new Promise((ok,no)=>{r.onsuccess=()=>ok(r.result);r.onerror=()=>
 const db=()=>new Promise((ok)=>{const r=indexedDB.open('d');r.onupgradeneeded=()=>r.result.createObjectStore('s');r.onsuccess=()=>ok(r.result)});
 async function put(v){localStorage.k=v;document.cookie='k='+v+'; SameSite=None; Secure';document.cookie='lax='+v;const d=await db();await req(d.transaction('s','readwrite').objectStore('s').put(v,'k'));d.close();if(self.caches){const c=await caches.open('c');await c.put('/k',new Response(v))}}
 async function get(){const d=await db();const v=await req(d.transaction('s').objectStore('s').get('k'));d.close();const c=self.caches&&await caches.match('/k');
-return [localStorage.k,document.cookie.split('; ').sort().join('&'),v,c?await c.text():undefined,await document.hasStorageAccess()].map(v=>v===undefined?'-':v).join()}
+return [localStorage.k,document.cookie.split('; ').filter(c=>/^(k|lax|served|strict)=/.test(c)).sort().join('&'),v,c?await c.text():undefined,await document.hasStorageAccess()].map(v=>v===undefined?'-':v).join()}
 const job=async()=>{const a=location.search.slice(1).split(',');if(a[1])await put(a[1]);return a[0]+': '+await get()};
 if(parent!==self){addEventListener('message',e=>parent.postMessage(e.data,'*'));job().then(t=>parent.postMessage(t,'*'),e=>parent.postMessage(e.name+e.message,'*'))}</script>";
 
@@ -245,11 +245,13 @@ fn what_a_frame_keeps_is_kept_apart_by_the_page_it_is_in() {
     let note = seen.clone();
     let url = serve(move |head, path| match path.split('?').next().unwrap() {
         "/keep" => {
-            let cookie = head.lines().find_map(|l| l.strip_prefix("Cookie: ")).unwrap_or("-");
+            // Other tests have things of their own at this host.
+            let cookie = head.lines().find_map(|l| l.strip_prefix("Cookie: ")).unwrap_or("").split("; ").filter(|c| ["k=", "lax=", "served=", "strict="].iter().any(|k| c.starts_with(k))).collect::<Vec<_>>().join("; ");
+            let cookie = if cookie.is_empty() { "-".to_string() } else { cookie };
             note.lock().unwrap().push(format!("{} {cookie}", path.split_once('?').map_or("", |p| p.1)));
             html("Set-Cookie: served=1; SameSite=None; Secure\r\nSet-Cookie: strict=1; SameSite=Strict\r\n", KEEP)
         }
-        "/around" => html("", &format!("{KEEP}<iframe src='{}'></iframe>", path.split_once('?').unwrap().1.replace("SELF", "//127.0.0.1:"))),
+        "/around" => html("", &format!("<!DOCTYPE html><script>addEventListener('message',e=>parent.postMessage(e.data,'*'))</script><iframe src='{}'></iframe>", path.split_once('?').unwrap().1)),
         _ => page("", "function st(s){const f=document.createElement('iframe');f.src=s;document.body.append(f)}"),
     });
     let (here, there) = (url.as_str().trim_end_matches('/').to_string(), elsewhere(&url));
@@ -307,4 +309,68 @@ fn a_frame_may_use_what_it_is_given() {
     comes(&mut h, "log.join()", "there");
     h.press(50.0, 50.0, 1);
     comes(&mut h, "log[1]||''", "?own NotAllowedError NotAllowedError");
+}
+
+/// What may only follow on something the user does: a tab, a file to keep, a question. Done so, and denied all the same.
+#[test]
+fn what_follows_a_click_is_denied_too() {
+    const LINKS: &str = "<!DOCTYPE html><style>*{margin:0}a,button{display:block;width:200px;height:20px;border:0}</style><a target=_blank href='/tab'>tab</a><a download=f.txt href='data:text/plain,x'>keep</a><button onclick=\"parent.postMessage(confirm('sure?'),'*')\">ask</button>";
+    let url = serve(|_, path| match path {
+        "/links" => html("", LINKS),
+        "/csp" => html("Content-Security-Policy: sandbox allow-scripts\r\n", LINKS),
+        _ => page(
+            "<iframe sandbox='allow-scripts allow-same-origin' src=/links></iframe><iframe sandbox='allow-scripts' src=/links></iframe><iframe src=/csp></iframe>\
+             <iframe sandbox='allow-scripts allow-same-origin allow-popups allow-downloads allow-modals' src=/links></iframe><iframe sandbox='allow-scripts allow-popups' src=/links></iframe>",
+            "document.querySelectorAll('iframe').forEach(f=>f.onload=()=>log.push('there'))",
+        ),
+    });
+    let mut h = live(&url);
+    comes(&mut h, "log.join()", "there,there,there,there,there");
+    crate::dialogs::new_page(true);
+    crate::dialogs::reach(crate::dialogs::tests::answered(true, "", false));
+    crate::apart::acted();
+    h.eval("log=[]");
+    let tabs = |h: &mut Hands| {
+        let mut out: Vec<Url> = crate::places::pages::opened();
+        for _ in 0..30 {
+            pass(h);
+            out.extend(crate::apart::passed().into_iter().filter_map(|p| match p {
+                crate::apart::Pass::Open(u) => Some(u),
+                crate::apart::Pass::Notice(n) => panic!("{n}"),
+                _ => None,
+            }));
+        }
+        out.extend(crate::places::pages::opened());
+        out.iter().map(|u| u.path().to_string()).collect::<Vec<_>>().join(" ")
+    };
+    for (n, tab) in [(0, ""), (1, ""), (2, ""), (3, "/tab"), (4, "/tab")] {
+        let top = n as f32 * 100.0;
+        h.press(100.0, top + 10.0, 1);
+        assert_eq!(tabs(&mut h), tab, "{n}");
+        if n < 4 {
+            h.press(100.0, top + 30.0, 1);
+            assert_eq!(tabs(&mut h), "", "{n}");
+            assert_eq!(std::mem::take(&mut h.page.pending_keep).len(), (n == 3) as usize, "{n}");
+        }
+        h.press(100.0, top + 50.0, 1);
+        comes(&mut h, "log.length", "1");
+        assert_eq!(h.eval("log.pop().split(' ')[1]"), if n == 3 { "true" } else { "false" }, "{n}");
+    }
+    // What is opened from a sandbox is in it too, if that does not say that it escapes.
+    let to = url.join("/tab").unwrap();
+    crate::sandbox::first(&to);
+    let _tab = live(&to);
+    assert!(crate::sandbox::of(0).has(crate::sandbox::Flags::ESCAPE));
+}
+
+#[test]
+fn a_sandbox_without_scripts_plays_nothing_by_itself() {
+    crate::audio::device::PRETEND.set(true);
+    let sound: String = crate::audio::decode::wav(&[0.0; 800], 1, 8000).iter().map(|b| format!("%{b:02x}")).collect();
+    let url = serve(move |_, path| match path {
+        "/play" => html("", &format!("<!DOCTYPE html><audio autoplay loop muted src='data:audio/wav,{sound}'></audio>")),
+        _ => page("<iframe id=a sandbox=allow-same-origin src=/play></iframe><iframe id=b src=/play></iframe>", "const s=f=>{const m=f.contentDocument&&f.contentDocument.querySelector('audio');return m?m.readyState+' '+m.paused:''}"),
+    });
+    let mut h = live(&url);
+    comes(&mut h, "s(a)+','+s(b)", "4 true,4 false");
 }

@@ -17,6 +17,8 @@ pub struct Canvas {
     pub scale: f32,
     /// Are letters drawn with the colours of a pixel apart? Not where what is behind them is not known yet.
     lcd: bool,
+    /// What is behind the page that is painted here shows where it has nothing.
+    pub clear: bool,
 }
 
 /// Paint a colour over a pixel; `a` is its alpha.
@@ -61,11 +63,11 @@ fn mix(old: u32, new: u32, a: u32) -> u32 {
 
 impl Canvas {
     pub fn new(w: usize, h: usize) -> Canvas {
-        Canvas { w, h, px: vec![0xFFFF_FFFF; w * h], clip: (0, 0, w as i32, h as i32), scale: 1.0, lcd: true }
+        Canvas { w, h, px: vec![0xFFFF_FFFF; w * h], clip: (0, 0, w as i32, h as i32), scale: 1.0, lcd: true, clear: false }
     }
     /// A canvas with nothing on it.
     pub fn transparent(w: usize, h: usize) -> Canvas {
-        Canvas { w, h, px: vec![0; w * h], clip: (0, 0, w as i32, h as i32), scale: 1.0, lcd: false }
+        Canvas { w, h, px: vec![0; w * h], clip: (0, 0, w as i32, h as i32), scale: 1.0, lcd: false, clear: false }
     }
     /// Its size in the units the drawing functions take.
     pub fn size(&self) -> (f32, f32) {
