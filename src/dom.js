@@ -200,13 +200,14 @@
   }
   // A worker's errors go on to the page.
   let passOn = null;
-  function report(e) {
+  function report(e, view) {
+    const w = view || g;
     try {
       const at = /([^\s()]+):(\d+):(\d+)\)?\s*$/m.exec(e && typeof e.stack === 'string' ? e.stack : '') || [];
       const ev = new ErrorEvent('error', { filename: at[1], lineno: +at[2] || 0, colno: +at[3] || 0, message: 'Uncaught ' + (e && e.message !== undefined ? (e.name || 'Error') + ': ' + e.message : String(e)), error: e, cancelable: true });
-      if (typeof g.onerror === 'function' && g.onerror(ev.message, ev.filename, ev.lineno, ev.colno, e) === true) return;
-      const map = listeners.get(g), list = map && map.get('error');
-      if (list && list.length) { dispatch(g, ev); if (ev.defaultPrevented) return; }
+      if (typeof w.onerror === 'function' && w.onerror(ev.message, ev.filename, ev.lineno, ev.colno, e) === true) return;
+      const map = listeners.get(w), list = map && map.get('error');
+      if (list && list.length) { dispatch(w, ev); if (ev.defaultPrevented) return; }
       if (passOn) passOn(ev);
     } catch (x) { /* fall through to the console */ }
     try { const stack = e && e.stack ? String(e.stack) : ''; console.error('Uncaught ' + (stack && stack.includes(e.message) ? '' : e && e.message !== undefined ? (e.name || 'Error') + ': ' + e.message + '\n' : stack ? '' : e) + stack); } catch (x) { /* nothing more to do */ }
@@ -396,6 +397,15 @@
   // Where the code of a script is, if not in it: a drawing's says so as its links do.
   const scriptSrc = (el) => { if (N.ns(el[ID]) !== SVG_NS) return el.getAttribute('src'); const v = el.getAttribute('href'); return v !== null ? v : el.getAttributeNS('http://www.w3.org/1999/xlink', 'href'); };
   const isScript = (id) => { const ns = N.ns(id); return ns === null || ns === SVG_NS; };
+  // Take up a script that has come into a page. One that holds its code runs there and then, before
+  // what put it in goes on; one without any waits for it.
+  function prepare(el) {
+    if (el._ran) return;
+    const src = scriptSrc(el);
+    if (src === null && !el.textContent) { if (!el._empty) def(el, '_empty', true); return; }
+    def(el, '_ran', true);
+    if (src !== null || lower(el.getAttribute('type') || '').trim() === 'module') addTimer(() => runScript(el), 0, [], false); else runScript(el);
+  }
   function runScript(el) {
     if (!isScript(el[ID])) return;
     const kind = lower(el.getAttribute('type') || '').trim(), mod = kind === 'module';
@@ -433,7 +443,7 @@
   function runCode(el, code, url) {
     const doc = frameDocs.size ? el.ownerDocument : document, prev = currentScript;
     currentScript = el;
-    try { if (doc === document || !frameDocs.has(doc[ID])) realEval(code); else N.runIn(viewOf(doc), code, url); } catch (e) { report(e); }
+    try { if (doc === document || !frameDocs.has(doc[ID])) realEval(code); else N.runIn(viewOf(doc), code, url); } catch (e) { report(e, viewOf(doc)); }
     currentScript = prev;
   }
   function runModule(el, code, url) {
@@ -682,6 +692,7 @@
     const tag = N.name(el[ID]);
     if (tag === 'img' && (attr === 'src' || attr === 'srcset')) { if (attr === 'src') def(el, '_img', undefined); imageChanged(el); return; }
     if (tag === 'canvas' && (attr === 'width' || attr === 'height')) { canvasResized(el); return; }
+    if (tag === 'script') { if (el._empty && shown(el)) prepare(el); return; }
     if (!(((attr === 'src' || attr === 'srcdoc') && tag === 'iframe') || (attr === 'data' && tag === 'object') || ((attr === 'src' || attr === 'type') && tag === 'embed' && (el._ran || pdfEmbed(el))))) return;
     if (el._cdoc === undefined && !el._ran) return;
     unloadFrame(el);
@@ -763,16 +774,20 @@
     }
     ver++;
     if (shown(parent)) {
+      // They run once all is in its place.
+      const scripts = parent._empty ? [parent] : [];
       for (const m of moved) {
         if (N.type(m) !== 1) continue;
         const inner = N.shadowed() ? N.allUnder(m).filter((k) => /^(script|iframe|object|img|style)$/.test(N.name(k))) : N.children(m).length ? N.query(m, 'script, iframe, object, img, style', false) || [] : [];
         for (const s of [m].concat(inner)) {
           const el = wrap(s), tag = N.name(s);
-          if (tag === 'script') { if (!el._ran) { def(el, '_ran', true); addTimer(() => runScript(el), 0, [], false); } } else if (tag === 'iframe' || tag === 'object' || (tag === 'embed' && pdfEmbed(el))) loadFrame(el); else if (tag === 'img') imageChanged(el);
+          if (tag === 'script') scripts.push(el); else if (tag === 'iframe' || tag === 'object' || (tag === 'embed' && pdfEmbed(el))) loadFrame(el); else if (tag === 'img') imageChanged(el);
           // A style element says when its sheet, with all that it brings in, is there to be used.
           else if (tag === 'style' && N.ns(s) === null) addTimer(() => { if (el.isConnected) dispatch(el, new Event('load')); }, 0, [], false);
         }
       }
+      // One may have taken the next out again.
+      for (const el of scripts) if (el.isConnected) prepare(el);
     }
     return node;
   }
@@ -816,7 +831,7 @@
       if (t !== 1 && t !== 11) return;
       for (const c of N.children(this[ID])) remove(wrap(c));
       // A new text node under an element needs none of the hierarchy checks.
-      if (v !== '') { inserting(this, null, 1); N.insert(this[ID], N.create(3, v), null); ver++; }
+      if (v !== '') { inserting(this, null, 1); N.insert(this[ID], N.create(3, v), null); ver++; if (this._empty && shown(this)) prepare(this); }
     }
     get parentNode() { return wrap(N.parent(this[ID])); }
     get parentElement() { const p = N.parent(this[ID]); return p !== null && N.type(p) === 1 ? wrap(p) : null; }
@@ -3794,7 +3809,7 @@
     if (t.every >= 0) { t.at = vnow + t.every; t.seq = seq++; } else timers.splice(best, 1);
     try {
       if (typeof t.fn === 'function') t.fn.apply(g, t.args); else realEval(String(t.fn));
-    } catch (e) { report(e); }
+    } catch (e) { report(e, t.view); }
     N.jobs();
     ended();
     return vnow;
