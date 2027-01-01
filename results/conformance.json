@@ -5,12 +5,12 @@
     "firefox": 97.76,
     "edge": 100.0,
     "versions": {
-      "ours": "Swish 0.1.0 (b41f5c5)",
-      "chrome": "Chrome 159.0.8154.58",
-      "firefox": "Firefox 162.0",
-      "edge": "Edge 159.0.4402.55"
+      "ours": "Swish 0.1.0 (16006bf)",
+      "chrome": "Chrome 159.0.8154.112",
+      "firefox": "Firefox 162.0.1",
+      "edge": "Edge 159.0.4402.72"
     },
-    "date": "2026-12-31"
+    "date": "2027-01-01"
   },
   "acid2": {
     "ours": 99.96,
@@ -18,12 +18,12 @@
     "firefox": 99.76,
     "edge": 100.0,
     "versions": {
-      "ours": "Swish 0.1.0 (b41f5c5)",
-      "chrome": "Chrome 159.0.8154.58",
-      "firefox": "Firefox 162.0",
-      "edge": "Edge 159.0.4402.55"
+      "ours": "Swish 0.1.0 (16006bf)",
+      "chrome": "Chrome 159.0.8154.112",
+      "firefox": "Firefox 162.0.1",
+      "edge": "Edge 159.0.4402.72"
     },
-    "date": "2026-12-31"
+    "date": "2027-01-01"
   },
   "acid3": {
     "ours": 99,
@@ -31,12 +31,12 @@
     "firefox": 96,
     "edge": 96,
     "versions": {
-      "ours": "Swish 0.1.0 (b41f5c5)",
-      "chrome": "Chrome 159.0.8154.58",
-      "firefox": "Firefox 162.0",
-      "edge": "Edge 159.0.4402.55"
+      "ours": "Swish 0.1.0 (16006bf)",
+      "chrome": "Chrome 159.0.8154.112",
+      "firefox": "Firefox 162.0.1",
+      "edge": "Edge 159.0.4402.72"
     },
-    "date": "2026-12-31"
+    "date": "2027-01-01"
   },
   "html5test": {
     "ours": 342,
@@ -44,51 +44,51 @@
     "firefox": 513,
     "edge": 521,
     "versions": {
-      "ours": "Swish 0.1.0 (b41f5c5)",
-      "chrome": "Chrome 159.0.8154.58",
-      "firefox": "Firefox 162.0",
-      "edge": "Edge 159.0.4402.55"
+      "ours": "Swish 0.1.0 (16006bf)",
+      "chrome": "Chrome 159.0.8154.112",
+      "firefox": "Firefox 162.0.1",
+      "edge": "Edge 159.0.4402.72"
     },
-    "date": "2026-12-31"
+    "date": "2027-01-01"
   },
   "css3test": {
-    "ours": 40,
+    "ours": 43,
     "chrome": 73,
     "firefox": 68,
     "edge": 73,
     "versions": {
-      "ours": "Swish 0.1.0 (b41f5c5)",
+      "ours": "Swish 0.1.0 (16006bf)",
+      "chrome": "Chrome 159.0.8154.112",
+      "firefox": "Firefox 162.0.1",
+      "edge": "Edge 159.0.4402.72"
+    },
+    "date": "2027-01-01"
+  },
+  "octane": {
+    "ours": 4915,
+    "chrome": 63463,
+    "firefox": 45421,
+    "edge": 60983,
+    "versions": {
+      "ours": "Swish 0.1.0 (16006bf)",
       "chrome": "Chrome 159.0.8154.58",
       "firefox": "Firefox 162.0",
       "edge": "Edge 159.0.4402.55"
     },
-    "date": "2026-12-31"
-  },
-  "octane": {
-    "ours": 7103,
-    "chrome": 83993,
-    "firefox": 55346,
-    "edge": 82122,
-    "versions": {
-      "ours": "Swish 0.1.0 (b41f5c5)",
-      "chrome": "Chrome 159.0.8154.112",
-      "firefox": "Firefox 162.0.1",
-      "edge": "Edge 159.0.4402.72"
-    },
-    "date": "2026-12-31"
+    "date": "2027-01-01"
   },
   "speedometer": {
-    "ours": null,
-    "chrome": 17.1,
-    "firefox": 9.97,
-    "edge": 11.9,
+    "ours": 1.2,
+    "chrome": 17.2,
+    "firefox": 10.5,
+    "edge": 12.4,
     "versions": {
-      "ours": "Swish 0.1.0 (b41f5c5)",
+      "ours": "Swish 0.1.0 (16006bf)",
       "chrome": "Chrome 159.0.8154.112",
       "firefox": "Firefox 162.0.1",
       "edge": "Edge 159.0.4402.72"
     },
-    "date": "2026-12-31"
+    "date": "2027-01-01"
   },
   "wpt-webrtc": {
     "ours": null,
@@ -96,12 +96,12 @@
     "firefox": 265,
     "edge": 220,
     "versions": {
-      "ours": "Swish 0.1.0 (b41f5c5)",
+      "ours": "Swish 0.1.0 (16006bf)",
       "chrome": "Chrome 159.0.8154.112",
       "firefox": "Firefox 162.0.1",
       "edge": "Edge 159.0.4402.72"
     },
-    "date": "2026-12-31"
+    "date": "2027-01-01"
   },
   "wpt-dom": {
     "ours": 12039,
@@ -109,103 +109,103 @@
     "firefox": 13763,
     "edge": 13763,
     "versions": {
-      "ours": "Swish 0.1.0 (b41f5c5)",
+      "ours": "Swish 0.1.0 (16006bf)",
       "chrome": "Chrome 159.0.8154.112",
       "firefox": "Firefox 162.0.1",
       "edge": "Edge 159.0.4402.72"
     },
-    "date": "2026-12-31"
+    "date": "2027-01-01"
   },
   "browseraudit": {
-    "ours": 351,
-    "chrome": 400,
-    "firefox": 396,
-    "edge": 398,
+    "ours": 349,
+    "chrome": 399,
+    "firefox": 397,
+    "edge": 399,
     "versions": {
-      "ours": "Swish 0.1.0 (b41f5c5)",
+      "ours": "Swish 0.1.0 (16006bf)",
       "chrome": "Chrome 159.0.8154.58",
       "firefox": "Firefox 162.0",
       "edge": "Edge 159.0.4402.55"
     },
-    "date": "2026-12-31"
+    "date": "2027-01-01"
   },
   "jetstream": {
     "ours": null,
-    "chrome": 150.65,
-    "firefox": 97.3,
-    "edge": 139.2,
+    "chrome": 195.77,
+    "firefox": 131.02,
+    "edge": 188.23,
     "versions": {
-      "ours": "Swish 0.1.0 (b41f5c5)",
+      "ours": "Swish 0.1.0 (16006bf)",
       "chrome": "Chrome 159.0.8154.112",
       "firefox": "Firefox 162.0.1",
       "edge": "Edge 159.0.4402.72"
     },
-    "date": "2026-12-31"
+    "date": "2027-01-01"
   },
   "motionmark": {
     "ours": null,
-    "chrome": 1106.39,
-    "firefox": 692.66,
-    "edge": 987.91,
+    "chrome": 1333.85,
+    "firefox": 868.41,
+    "edge": 1232.72,
     "versions": {
-      "ours": "Swish 0.1.0 (b41f5c5)",
-      "chrome": "Chrome 159.0.8154.58",
-      "firefox": "Firefox 162.0",
-      "edge": "Edge 159.0.4402.55"
+      "ours": "Swish 0.1.0 (16006bf)",
+      "chrome": "Chrome 159.0.8154.112",
+      "firefox": "Firefox 162.0.1",
+      "edge": "Edge 159.0.4402.72"
     },
-    "date": "2026-12-31"
+    "date": "2027-01-01"
   },
   "kraken": {
     "ours": null,
-    "chrome": 543.6,
-    "firefox": 709.5,
-    "edge": 553.1,
+    "chrome": 441.8,
+    "firefox": 537.8,
+    "edge": 440.4,
     "versions": {
-      "ours": "Swish 0.1.0 (b41f5c5)",
-      "chrome": "Chrome 159.0.8154.112",
-      "firefox": "Firefox 162.0.1",
-      "edge": "Edge 159.0.4402.72"
-    },
-    "date": "2026-12-31"
-  },
-  "ares6": {
-    "ours": 94.05,
-    "chrome": 12.08,
-    "firefox": 20.02,
-    "edge": 13.27,
-    "versions": {
-      "ours": "Swish 0.1.0 (b41f5c5)",
-      "chrome": "Chrome 159.0.8154.112",
-      "firefox": "Firefox 162.0.1",
-      "edge": "Edge 159.0.4402.72"
-    },
-    "date": "2026-12-31"
-  },
-  "badssl": {
-    "ours": null,
-    "chrome": 37,
-    "firefox": 29,
-    "edge": 37,
-    "versions": {
-      "ours": "Swish 0.1.0 (b41f5c5)",
+      "ours": "Swish 0.1.0 (16006bf)",
       "chrome": "Chrome 159.0.8154.58",
       "firefox": "Firefox 162.0",
       "edge": "Edge 159.0.4402.55"
     },
-    "date": "2026-12-31"
+    "date": "2027-01-01"
+  },
+  "ares6": {
+    "ours": 66.91,
+    "chrome": 8.89,
+    "firefox": 13.71,
+    "edge": 8.99,
+    "versions": {
+      "ours": "Swish 0.1.0 (16006bf)",
+      "chrome": "Chrome 159.0.8154.58",
+      "firefox": "Firefox 162.0",
+      "edge": "Edge 159.0.4402.55"
+    },
+    "date": "2027-01-01"
+  },
+  "badssl": {
+    "ours": null,
+    "chrome": 33,
+    "firefox": 29,
+    "edge": 37,
+    "versions": {
+      "ours": "Swish 0.1.0 (16006bf)",
+      "chrome": "Chrome 159.0.8154.112",
+      "firefox": "Firefox 162.0.1",
+      "edge": "Edge 159.0.4402.72"
+    },
+    "date": "2027-01-01"
   },
   "wpt-css": {
-    "ours": 414,
+    "ours": 415,
     "chrome": 420,
     "firefox": 414,
     "edge": 420,
     "versions": {
-      "ours": "Swish 0.1.0 (b41f5c5)",
+      "ours": "Swish 0.1.0 (16006bf)",
       "chrome": "Chrome 159.0.8154.112",
       "firefox": "Firefox 162.0.1",
       "edge": "Edge 159.0.4402.72"
     },
-    "date": "2026-12-31"
+    "date": "2027-01-01"
   },
   "wpt-csp": {
     "ours": 15,
@@ -213,24 +213,24 @@
     "firefox": 15,
     "edge": 15,
     "versions": {
-      "ours": "Swish 0.1.0 (b41f5c5)",
+      "ours": "Swish 0.1.0 (16006bf)",
       "chrome": "Chrome 159.0.8154.112",
       "firefox": "Firefox 162.0.1",
       "edge": "Edge 159.0.4402.72"
     },
-    "date": "2026-12-31"
+    "date": "2027-01-01"
   },
   "wpt-idb": {
     "ours": 172,
     "chrome": 173,
-    "firefox": 173,
+    "firefox": null,
     "edge": 173,
     "versions": {
-      "ours": "Swish 0.1.0 (b41f5c5)",
+      "ours": "Swish 0.1.0 (16006bf)",
       "chrome": "Chrome 159.0.8154.112",
       "firefox": "Firefox 162.0.1",
       "edge": "Edge 159.0.4402.72"
     },
-    "date": "2026-12-31"
+    "date": "2027-01-01"
   }
 }

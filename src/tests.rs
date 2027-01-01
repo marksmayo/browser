@@ -1583,6 +1583,32 @@ fn workers_do_as_the_page_says() {
 }
 
 #[test]
+fn a_script_put_into_the_page_runs_before_what_put_it_there_goes_on() {
+    let p = Hands::on(
+        "<title>-</title><body><script>const log=[];window.onerror=(m,u,l,c,e)=>{log.push(e.name,m.startsWith('Uncaught'));return true};\
+         const put=(t,to)=>{const s=(to||document).createElement('script');s.textContent=t;(to||document).body.append(s);return s};\
+         put('log.push(1,document.currentScript!==null)');log.push(2);put('throw new TypeError(\"x\")');put('var a b');log.push(3);\
+         const late=document.createElement('script');document.body.append(late);log.push(4);late.textContent='log.push(5)';log.push(6);late.textContent='log.push(0)';\
+         const text=document.createElement('script');document.body.append(text);text.append('log.push(7)');log.push(8);\
+         const two=document.createDocumentFragment();for(const n of [9,10]){const s=document.createElement('script');s.textContent='log.push('+n+',document.querySelectorAll(\".t\").length)';s.className='t';two.append(s)}document.body.append(two);\
+         const data=document.createElement('script');data.type='application/json';data.textContent='log.push(0)';document.body.append(data);\
+         const away=document.createElement('div');away.innerHTML='<script>log.push(0)<\\/script>';document.body.append(away);\
+         const f=document.createElement('iframe');document.body.append(f);const w=f.contentWindow;w.onerror=(m,u,l,c,e)=>{log.push('frame',e instanceof w.Error);return true};put('null.x',w.document);log.push(11);\
+         document.title=log.join(' ')</script>",
+    );
+    assert_eq!(
+        p.page.dom.text_content(p.page.dom.find_tag("title").unwrap()),
+        "1 true 2 TypeError true SyntaxError true 3 4 5 6 7 8 9 2 10 2 frame true 11"
+    );
+}
+
+/// The answers are Chrome's.
+#[test]
+fn drawing_properties_do_as_the_page_says() {
+    page_says(include_str!("testpages/svgprops.html"), include_str!("testpages/svgprops.txt"));
+}
+
+#[test]
 fn databases_do_as_the_page_says() {
     page_says(include_str!("testpages/idb.html"), include_str!("testpages/idb.txt"));
 }

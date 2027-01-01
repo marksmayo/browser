@@ -53,6 +53,7 @@ pub mod paint;
 pub mod pdf;
 pub mod places;
 pub mod reader;
+pub mod rtc;
 pub mod scroll;
 pub mod service;
 pub mod shape;

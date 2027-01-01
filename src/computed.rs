@@ -41,7 +41,7 @@ fn safely(safety: u8, how: &str) -> String {
     format!("{}{how}", ["", "safe ", "unsafe "][usize::from(safety.min(2))])
 }
 
-fn color(c: Color) -> String {
+pub fn color(c: Color) -> String {
     if c.a == 255 {
         format!("rgb({}, {}, {})", c.r, c.g, c.b)
     } else {
@@ -374,6 +374,10 @@ fn plain(st: &Style, prop: &str) -> Option<String> {
         return Some(v);
     }
     Some(match prop {
+        "clip-path" => match &st.clip {
+            Some((false, by)) => format!("inset({})", sides(by.map(|s| size(s, "auto")))),
+            _ => "none".to_string(),
+        },
         "display" if st.flow_root && st.display == Display::Block => "flow-root".to_string(),
         "display" => st.display.name().to_string(),
         "position" => st.position.name().to_string(),

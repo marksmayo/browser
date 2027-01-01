@@ -11,7 +11,8 @@ Measured events are ranked: gold, silver and bronze go to the best three
 browsers (ties share a medal). Feature events award gold for having the
 feature and silver for having it partly. A feature that we and at least one
 other browser have in full is not an event: it earns nobody a medal, and is
-counted but left out of the table.
+counted but left out of the table. Nor is one that only we have in full: those
+are a list of their own.
 
 The section between the podium markers in README.md is replaced, and so is
 that between the stands markers: a ranking table for every test and benchmark,
@@ -206,6 +207,8 @@ def measured_events():
             ("wpt-css", "Web Platform Tests: CSS subset (subtests passed)", "{:.0f}"),
             ("wpt-csp", "Web Platform Tests: Content Security Policy subset (subtests passed)", "{:.0f}"),
             ("wpt-idb", "Web Platform Tests: IndexedDB subset (subtests passed)", "{:.0f}"),
+            ("es262", "ECMA-262, the ECMAScript standard (one in ten of the tests of test262)", "{:.2f}%"),
+            ("esnext", "ES.Next (test262's tests of proposals at stage 3)", "{:.2f}%"),
         ):
             row = conf.get(test)
             if row and any(row.get(b) for b in BROWSERS):
@@ -225,14 +228,16 @@ def measured_events():
 TESTS = {"acid1": "Acid1", "acid2": "Acid2", "acid3": "Acid3", "html5test": "HTML5test", "css3test": "CSS3 Test", "wpt-dom": "Web Platform Tests: DOM",
          "wpt-webrtc": "Web Platform Tests: WebRTC", "octane": "Octane 2.0", "speedometer": "Speedometer 3.1", "jetstream": "JetStream 3",
          "motionmark": "MotionMark 1.3.2", "browseraudit": "BrowserAudit", "kraken": "Kraken 1.1", "ares6": "ARES-6", "badssl": "badssl.com",
-         "wpt-css": "Web Platform Tests: CSS", "wpt-csp": "Web Platform Tests: CSP", "wpt-idb": "Web Platform Tests: IndexedDB"}
+         "wpt-css": "Web Platform Tests: CSS", "wpt-csp": "Web Platform Tests: CSP", "wpt-idb": "Web Platform Tests: IndexedDB",
+         "es262": "ECMA-262 (test262)", "esnext": "ES.Next (test262, proposals at stage 3)"}
 
 
 # What the figure of each test is, for the head of its column in a table of its own.
 COLUMN = {"acid3": "Score (of 100)", "html5test": "Score (of 555)", "css3test": "CSS features recognised", "wpt-dom": "Subtests passed",
           "wpt-webrtc": "Subtests passed", "wpt-css": "Subtests passed", "wpt-csp": "Subtests passed", "wpt-idb": "Subtests passed",
           "browseraudit": "Security tests passed", "badssl": "Servers treated as they should be", "octane": "Score", "speedometer": "Runs per minute",
-          "jetstream": "Score", "motionmark": "Score", "kraken": "Time", "ares6": "Time"}
+          "jetstream": "Score", "motionmark": "Score", "kraken": "Time", "ares6": "Time",
+          "es262": "Tests passed", "esnext": "Tests passed"}
 # Said under the tables in which a result has the mark.
 DAGGER = "\u2020 Measured apart from the rest, so shown but not ranked: run on a Mac, which is another machine, or, for speed and memory, steered through WebDriver, whose own start is in the time."
 
@@ -323,7 +328,7 @@ def where_it_stands(events, visual):
         out += ["Each browser's picture of the page is laid over Chrome's, which is why Chrome has all of its pixels. 95% and over passes: "
                 "between engines, font anti-aliasing accounts for the last few.", ""]
     out += table("acid3") + table("html5test")
-    known = ("css3test", "wpt-dom", "wpt-css", "wpt-csp", "wpt-idb", "wpt-webrtc", "browseraudit", "badssl")
+    known = ("css3test", "wpt-dom", "wpt-css", "wpt-csp", "wpt-idb", "wpt-webrtc", "browseraudit", "badssl", "es262", "esnext")
     out += [line for test in known for line in table(test)]
     if marked(out):
         out += [DAGGER, ""]
@@ -457,12 +462,20 @@ def main():
         rows.append(f"| {e['event']} | " + " | ".join(cells) + " |")
 
     feature_rows = []
+    alone = []
     ticked = 0
     category = None
     categories = list(dict.fromkeys(f["category"] for f in features))
     for f in sorted(features, key=lambda f: categories.index(f["category"])):
         tick = shared({b: f[b] == "gold" for b in BROWSERS})
         ticked += tick
+        if f["ours"] == "gold" and not tick:
+            # Nor is what nobody else has in full a contest.
+            partly = [NAME[b] for b in BROWSERS if f[b] == "silver"]
+            said = [f["note"]] if f.get("note") else []
+            said += [f"partly so in {', '.join(partly[:-1])} and {partly[-1]}" if len(partly) > 1 else f"partly so in {partly[0]}"] if partly else []
+            alone.append(f"- **{f['event']}**" + (f" ({'; '.join(said)})" if said else ""))
+            continue
         for b in BROWSERS if not tick else []:
             if f[b] == "gold":
                 award("Features", b, 0)
@@ -560,6 +573,9 @@ def main():
         "|---|" + ":---:|" * len(BROWSERS) + "---|",
     ]
     out += feature_rows
+    if alone:
+        out += ["", "### Only in Swish", "", "None of the other browsers has these in full. With nobody to compete against they are not events, and earn no medals.", ""]
+        out += alone
     out += [
         "",
         "The Swish column is kept in step with the code by hand; the other feature columns are curated and may lag "

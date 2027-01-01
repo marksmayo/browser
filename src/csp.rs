@@ -574,6 +574,15 @@ pub fn allows_eval() -> bool {
     check(Kind::Script, Ask::Eval)
 }
 
+/// Does the page's policy say that it is to have no WebRTC connections (`webrtc 'block'`)?
+pub fn blocks_webrtc() -> bool {
+    STATE.with(|s| {
+        let s = s.borrow();
+        let policies = s.docs.get(&s.cur).map_or(&s.policies, |d| &d.1);
+        policies.iter().filter(|p| !p.report_only).any(|p| p.directives.iter().find(|(n, _)| n == "webrtc").is_some_and(|(_, list)| !keyword(list, "'allow'")))
+    })
+}
+
 /// Would `eval` be refused? Asked without noting a violation, to decide whether to stand guard over it at all.
 /// A policy that only reports does not count: standing guard makes every `eval` an indirect one, which
 /// no longer sees the variables around it, and a page is not to be broken for the sake of a report.
