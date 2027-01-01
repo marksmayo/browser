@@ -1100,7 +1100,7 @@ impl<'a> Builder<'a> {
             Kind::Text(t) => {
                 let st = &b.style;
                 let mut fonts = self.fonts.borrow_mut();
-                let font = fonts.resolve_as(&st.font_family, st.font_weight, st.italic, &st.look, false);
+                let font = fonts.resolve_as(&st.font_family, st.font_weight, st.italic, &st.look, false, st.font_size);
                 fonts.widths(font, st.font_size, st.letter_spacing, &transform(t, st.text_transform)).iter().sum()
             }
             _ => self.widest(&b.children) + b.style.padding[1].or0(0.0) + b.style.padding[3].or0(0.0),
@@ -1435,7 +1435,7 @@ impl<'a> Builder<'a> {
                         let inner = Rc::new(inner);
                         // As wide as the widest of what may be chosen.
                         let mut fonts = self.fonts.borrow_mut();
-                        let font = fonts.resolve_as(&inner.font_family, inner.font_weight, inner.italic, &inner.look, false);
+                        let font = fonts.resolve_as(&inner.font_family, inner.font_weight, inner.italic, &inner.look, false, inner.font_size);
                         let mut wide = 0.0f32;
                         for o in crate::forms::options(dom, node) {
                             let mut text = transform(crate::forms::label(dom, o).trim(), st.text_transform).to_string();
@@ -2379,7 +2379,7 @@ pub struct Lay<'a> {
     pub fonts: &'a mut Fonts,
     pub vw: f32,
     pub vh: f32,
-    font_cache: HashMap<(usize, u16, bool, usize, bool), usize>,
+    font_cache: HashMap<(usize, u16, bool, usize, bool, u32), usize>,
     warped: bool,
     /// The column widths and gap a subgrid that is about to be laid out takes over.
     subgrid: Option<(Vec<f32>, f32)>,
@@ -2403,11 +2403,11 @@ impl<'a> Lay<'a> {
     }
 
     pub fn font_for(&mut self, st: &Style) -> usize {
-        let key = (Rc::as_ptr(&st.font_family) as *const u8 as usize, st.font_weight, st.italic, Rc::as_ptr(&st.look) as usize, st.letter_spacing != 0.0);
+        let key = (Rc::as_ptr(&st.font_family) as *const u8 as usize, st.font_weight, st.italic, Rc::as_ptr(&st.look) as usize, st.letter_spacing != 0.0, if self.fonts.sized { st.font_size.to_bits() } else { 0 });
         if let Some(&f) = self.font_cache.get(&key) {
             return f;
         }
-        let f = self.fonts.resolve_as(&st.font_family, st.font_weight, st.italic, &st.look, st.letter_spacing != 0.0);
+        let f = self.fonts.resolve_as(&st.font_family, st.font_weight, st.italic, &st.look, st.letter_spacing != 0.0, st.font_size);
         self.font_cache.insert(key, f);
         f
     }

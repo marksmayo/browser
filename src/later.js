@@ -4,13 +4,15 @@
   'use strict';
   const I = g.__inner, { N, def } = I;
   delete g.__inner;
+  const { defineProperty } = Object, beWorker = g.__beWorker;
   // Only pages that came safely have them.
   const safe = g.isSecureContext && /^https?:$/.test(g.location.protocol);
   let made = null, mail = [];
   const make = () => {
     if (!made) {
       made = {};
-      g.__later = I;
+      // Nothing of the page's may be there to take it.
+      defineProperty(g, '__later', { value: I, configurable: true });
       try { N.serviceFile(); } finally { delete g.__later; }
       made = I.service;
       for (const m of mail.splice(0)) made.hear(...m);
@@ -80,5 +82,5 @@
     def(view, 'navigator', nav);
   };
   I.workerNavigator = (nav) => { if (safe) lazy(nav, 'storage', () => make().storage); };
-  g.__beService = (url) => { g.__beWorker('', url); make().become(url); };
+  g.__beService = (url) => { beWorker('', url); make().become(url); };
 })(globalThis);

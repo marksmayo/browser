@@ -73,6 +73,32 @@ pub fn even() -> String {
     format!("data:font/ttf;base64,{}", crate::socket::base64(&font(&chars, 0, |_| 500, &[])))
 }
 
+/// The address of a variable font that shows by the widths of some letters, a thousand units each, where
+/// on an axis it is: `w` for the weight, `d` for the width, `s` for the slant, `o` for the size and `i` for italic.
+pub fn meter() -> String {
+    // Each with its least, usual and greatest place, and how much wider the letter is at either end.
+    const AXES: [(&[u8; 4], char, [i32; 3], [i32; 2]); 5] =
+        [(b"wght", 'w', [100, 400, 900], [-300, 500]), (b"wdth", 'd', [50, 100, 200], [-500, 1000]), (b"slnt", 's', [-20, 0, 0], [200, 0]), (b"opsz", 'o', [8, 14, 144], [-60, 1300]), (b"ital", 'i', [0, 0, 1], [0, 500])];
+    let chars: Vec<char> = (' '..='~').collect();
+    let n = AXES.len() as i32;
+    let fvar = AXES.iter().fold(w().h(&[1, 0, 16, 2, n, 20, 0, 4 + 4 * n]), |t, a| t.b(a.0).l(&a.2.map(|v| (v as u32) << 16)).h(&[0, 256])).0;
+    // A region for each half of each axis: from the usual place to its end.
+    let mut regions = w().h(&[n, 2 * n]);
+    for r in 0..2 * n {
+        for a in 0..n {
+            regions = regions.h(&if a != r / 2 { [0, 0, 0] } else if r % 2 == 0 { [-0x4000, -0x4000, 0] } else { [0, 0x4000, 0x4000] });
+        }
+    }
+    let mut rows = w().h(&[chars.len() as i32 + 1, 2 * n, 2 * n]).h(&(0..2 * n).collect::<Vec<_>>()).h(&vec![0; 2 * n as usize]);
+    for c in &chars {
+        for a in &AXES {
+            rows = rows.h(&if a.1 == *c { a.3 } else { [0, 0] });
+        }
+    }
+    let hvar = w().h(&[1, 0]).l(&[20, 0, 0, 0]).h(&[1]).l(&[12]).h(&[1]).l(&[12 + regions.0.len() as u32]).b(&regions.0).b(&rows.0).0;
+    format!("data:font/ttf;base64,{}", crate::socket::base64(&font(&chars, 0, |_| 1000, &[(b"fvar", fvar), (b"HVAR", hvar)])))
+}
+
 /// GSUB or GPOS: for the script `latn`, each feature with its lookup's type and only subtable.
 pub fn layout(features: &[(&[u8; 4], i32, Vec<u8>)]) -> Vec<u8> {
     let n = features.len() as i32;

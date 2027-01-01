@@ -291,6 +291,20 @@ fn note(k: &Kept) {
     }
 }
 
+/// Take off the list what was fetched since a time (the files stay where they are). Answers how many went.
+pub fn forget_since(from: i64) -> usize {
+    let all = read();
+    let left: Vec<&Kept> = all.iter().filter(|k| k.at < from).collect();
+    let text = Value::Array(left.iter().map(|k| json!({ "name": k.name, "path": k.path.to_string_lossy(), "from": k.from, "at": k.at, "size": k.size })).collect()).to_string();
+    #[cfg(test)]
+    LIST.with(|l| *l.borrow_mut() = text);
+    #[cfg(not(test))]
+    if let Some(f) = file() {
+        let _ = std::fs::write(f, text);
+    }
+    all.len() - left.len()
+}
+
 /// A size as people say it: 532 bytes, 1.4 MB.
 pub fn size(n: u64) -> String {
     match n {

@@ -33,6 +33,19 @@ pub enum Act {
     ClearHistory,
     Mark,
     Bookmarks,
+    /// Show the bookmarks bar under the toolbar, or put it away.
+    MarksBar,
+    /// Bookmark every tab's page, in a new folder.
+    MarkAll,
+    /// Open the tab closed last again.
+    Reopen,
+    /// Bring bookmarks in from a file or another browser, or write them out.
+    Port,
+    /// These open a list beside the menu: what was closed lately, where the user was lately, and the bookmarks.
+    Closed,
+    Recent,
+    MarksIn,
+    MarksOther,
     Help,
     About,
     /// Keep the site on show as an app.
@@ -61,13 +74,15 @@ pub struct State {
     pub reader: bool,
     pub zoom: f32,
     pub link: bool,
+    /// The bookmarks bar is shown.
+    pub bar: bool,
     /// The site on show can be kept as an app.
     pub app: bool,
 }
 
 impl Default for State {
     fn default() -> State {
-        State { back: false, forward: false, page: false, cut: false, copy: false, paste: false, marked: false, reader: false, zoom: 1.0, link: false, app: false }
+        State { back: false, forward: false, page: false, cut: false, copy: false, paste: false, marked: false, reader: false, zoom: 1.0, link: false, bar: false, app: false }
     }
 }
 
@@ -107,10 +122,19 @@ impl Act {
             Act::Back => "Back",
             Act::Forward => "Forward",
             Act::History => "Show history",
-            Act::ClearHistory => "Clear history",
-            Act::Mark if st.marked => "Remove bookmark",
-            Act::Mark => "Bookmark this page",
+            Act::ClearHistory => "Clear browsing data\u{2026}",
+            Act::Mark if st.marked => "Edit this bookmark\u{2026}",
+            Act::Mark => "Bookmark this page\u{2026}",
             Act::Bookmarks => "Show bookmarks",
+            Act::MarksBar if st.bar => "Hide bookmarks bar",
+            Act::MarksBar => "Show bookmarks bar",
+            Act::MarkAll => "Bookmark all tabs\u{2026}",
+            Act::Reopen => "Reopen closed tab",
+            Act::Port => "Import and export\u{2026}",
+            Act::Closed => "Recently closed",
+            Act::Recent => "Recently visited",
+            Act::MarksIn => "Bookmarks bar",
+            Act::MarksOther => "Other bookmarks",
             Act::Help => "Help and keyboard shortcuts",
             Act::About => "About Swish",
             Act::Keep => "Install this site as an app\u{2026}",
@@ -149,8 +173,13 @@ impl Act {
             Act::ClearHistory => "Ctrl+Shift+Del",
             Act::Mark => "Ctrl+D",
             Act::Bookmarks => "Ctrl+Shift+O",
+            Act::MarksBar => "Ctrl+Shift+B",
+            Act::MarkAll => "Ctrl+Shift+D",
+            Act::Reopen => "Ctrl+Shift+T",
             Act::Help => "F1",
-            Act::About | Act::OpenLink | Act::CopyLink | Act::Keep | Act::Apps | Act::CopyAddress | Act::InBrowser | Act::RemoveApp => "",
+            // What opens a list says so where the others name their keys.
+            Act::Closed | Act::Recent | Act::MarksIn | Act::MarksOther => "\u{203a}",
+            Act::About | Act::OpenLink | Act::CopyLink | Act::Port | Act::Keep | Act::Apps | Act::CopyAddress | Act::InBrowser | Act::RemoveApp => "",
         }
     }
 
@@ -171,6 +200,11 @@ impl Act {
             Act::Keep => st.app,
             _ => true,
         }
+    }
+
+    /// Does the entry open a list beside the menu, rather than do something?
+    pub fn sub(self) -> bool {
+        matches!(self, Act::Closed | Act::Recent | Act::MarksIn | Act::MarksOther)
     }
 
     /// The editing command an entry stands for.
@@ -199,9 +233,9 @@ pub struct Menu {
 pub static BAR: [Menu; 6] = [
     Menu { title: "File", letter: 'f', rows: &[Some(Act::NewTab), Some(Act::NewWindow), Some(Act::NewPrivate), None, Some(Act::OpenFile), None, Some(Act::Keep), Some(Act::Apps), None, Some(Act::CloseTab), Some(Act::Quit)] },
     Menu { title: "Edit", letter: 'e', rows: &[Some(Act::Cut), Some(Act::Copy), Some(Act::Paste), None, Some(Act::SelectAll), None, Some(Act::Find)] },
-    Menu { title: "View", letter: 'v', rows: &[Some(Act::ZoomIn), Some(Act::ZoomOut), Some(Act::ZoomReset), None, Some(Act::Reload), Some(Act::Reader), None, Some(Act::DevTools)] },
-    Menu { title: "History", letter: 's', rows: &[Some(Act::Back), Some(Act::Forward), None, Some(Act::History), Some(Act::ClearHistory)] },
-    Menu { title: "Bookmarks", letter: 'b', rows: &[Some(Act::Mark), Some(Act::Bookmarks)] },
+    Menu { title: "View", letter: 'v', rows: &[Some(Act::ZoomIn), Some(Act::ZoomOut), Some(Act::ZoomReset), None, Some(Act::Reload), Some(Act::Reader), None, Some(Act::MarksBar), None, Some(Act::DevTools)] },
+    Menu { title: "History", letter: 's', rows: &[Some(Act::Back), Some(Act::Forward), None, Some(Act::History), Some(Act::ClearHistory), None, Some(Act::Reopen), Some(Act::Closed), Some(Act::Recent)] },
+    Menu { title: "Bookmarks", letter: 'b', rows: &[Some(Act::Mark), Some(Act::MarkAll), None, Some(Act::Bookmarks), Some(Act::Port), None, Some(Act::MarksIn), Some(Act::MarksOther)] },
     Menu { title: "Help", letter: 'h', rows: &[Some(Act::Help), Some(Act::About)] },
 ];
 

@@ -23,6 +23,7 @@ pub mod emoji;
 pub mod entities;
 pub mod events;
 pub mod ext;
+pub mod favicon;
 pub mod font;
 #[cfg(test)]
 pub(crate) mod fontkit;
@@ -60,6 +61,7 @@ pub mod vector;
 pub mod visit;
 pub mod webfont;
 pub mod idb;
+mod installed;
 pub mod workers;
 #[cfg(test)]
 mod tests;
