@@ -67,7 +67,7 @@ def draw(standing, names, tally, kinds):
     out.append(f'<ellipse class="glow" cx="{STEPS[0][0] + BLOCK / 2}" cy="{FLOOR - STEPS[0][1] - 70}" rx="150" ry="120" fill="url(#halo)"/>')
 
     under = STEPS[0][0] + BLOCK / 2
-    out.append(f'<text x="{under}" y="{FLOOR + 28}" font-size="15" font-weight="700">All events combined</text>')
+    out.append(f'<text x="{under}" y="{FLOOR + 28}" font-size="15" font-weight="700">By the share of golds in the events each could win</text>')
     out.append(f'<text x="{under}" y="{FLOOR + 48}" font-size="13" fill-opacity=".7">{escape("  ·  ".join(kinds))}</text>')
 
     # The outer steps first, so that the winner's stands in front.

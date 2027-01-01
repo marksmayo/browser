@@ -39,10 +39,10 @@
 [![ES6: 98.1%](https://img.shields.io/badge/ES6-98.1%25-yellowgreen)](#brio-among-the-javascript-engines)
 [![ES2016+: 100%](https://img.shields.io/badge/ES2016%2B-100%25-brightgreen)](#brio-among-the-javascript-engines)
 
-[![lines of code: 146,930](https://img.shields.io/badge/lines%20of%20code-146%2C930-informational)](https://github.com/marksmayo/browser)
+[![lines of code: 146,935](https://img.shields.io/badge/lines%20of%20code-146%2C935-informational)](https://github.com/marksmayo/browser)
 [![Rust: 132,014](https://img.shields.io/badge/Rust-132%2C014-dea584?logo=rust&logoColor=white)](https://github.com/marksmayo/browser/search?l=Rust)
 [![JavaScript: 11,667](https://img.shields.io/badge/JavaScript-11%2C667-f1e05a?logo=javascript&logoColor=white)](https://github.com/marksmayo/browser/search?l=JavaScript)
-[![Python: 2,892](https://img.shields.io/badge/Python-2%2C892-3572a5?logo=python&logoColor=white)](https://github.com/marksmayo/browser/search?l=Python)
+[![Python: 2,897](https://img.shields.io/badge/Python-2%2C897-3572a5?logo=python&logoColor=white)](https://github.com/marksmayo/browser/search?l=Python)
 [![YAML: 354](https://img.shields.io/badge/YAML-354-cb171e?logo=yaml&logoColor=white)](https://github.com/marksmayo/browser/search?l=YAML)
 [![CSS: 3](https://img.shields.io/badge/CSS-3-663399?logo=css&logoColor=white)](https://github.com/marksmayo/browser/search?l=CSS)
 <!-- badges:end -->
@@ -60,28 +60,28 @@ repository. It runs on Windows, macOS and Linux as a single small executable.
 
 ## Podium
 
-<p align="center"><img alt="1. Chrome, 49 gold; 2. Edge, 45 gold; 3. Opera, 43 gold; 4. Safari, 43 gold; 5. Firefox, 41 gold; 6. Swish, 35 gold" src="docs/podium.svg" width="860"></p>
+<p align="center"><img alt="1. Safari, 43 gold of 52; 2. Opera, 43 gold of 53; 3. Chrome, 49 gold of 93; 4. Edge, 45 gold of 90; 5. Firefox, 41 gold of 93; 6. Swish, 35 gold of 93" src="docs/podium.svg" width="860"></p>
 
-| Place | Browser | 🥇 Gold | 🥈 Silver | 🥉 Bronze | Total | No medal |
-|---:|---|---:|---:|---:|---:|---:|
-| 1 | <img src="docs/logos/chrome.png" width="20" alt=""> Chrome | 49 | 37 | 4 | 90 | 3 |
-| 2 | <img src="docs/logos/edge.png" width="20" alt=""> Edge | 45 | 9 | 4 | 58 | 35 |
-| 3 | <img src="docs/logos/opera.png" width="20" alt=""> Opera | 43 | 3 | 1 | 47 | 46 |
-| 4 | <img src="docs/logos/safari.png" width="20" alt=""> Safari | 43 | 2 | 0 | 45 | 48 |
-| 5 | <img src="docs/logos/firefox.png" width="20" alt=""> Firefox | 41 | 12 | 32 | 85 | 8 |
-| 6 | <img src="docs/logos/ours.png" width="20" alt=""> Swish | 35 | 27 | 3 | 65 | 28 |
+| Place | Browser | Score | 🥇 Gold | 🥈 Silver | 🥉 Bronze | No medal | Events |
+|---:|---|---:|---:|---:|---:|---:|---:|
+| 1 | <img src="docs/logos/safari.png" width="20" alt=""> Safari | **83%** | 43 | 2 | 0 | 7 | 52 |
+| 2 | <img src="docs/logos/opera.png" width="20" alt=""> Opera | **81%** | 43 | 3 | 1 | 6 | 53 |
+| 3 | <img src="docs/logos/chrome.png" width="20" alt=""> Chrome | **53%** | 49 | 37 | 4 | 3 | 93 |
+| 4 | <img src="docs/logos/edge.png" width="20" alt=""> Edge | **50%** | 45 | 9 | 4 | 32 | 90 |
+| 5 | <img src="docs/logos/firefox.png" width="20" alt=""> Firefox | **44%** | 41 | 12 | 32 | 8 | 93 |
+| 6 | <img src="docs/logos/ours.png" width="20" alt=""> Swish | **38%** | 35 | 27 | 3 | 28 | 93 |
 
-Placings count the medals of every event on this page, ordered by golds, then silvers, then bronzes. "No medal" is how many of the 93 events a browser won nothing in, those it was not measured in among them. Where the medals come from (🥇 / 🥈 / 🥉):
+The score is the share of golds in the events a browser could win, and places them; then silvers count, then bronzes. An event is open to a browser if it was ranked there, or was run and came to nothing. It is not if the browser could not be run or measured for it: Safari only exists on a Mac, and it and Opera are not measured for speed and memory beside the rest. Where the medals come from (🥇 / 🥈 / 🥉):
 
-| Events | <img src="docs/logos/chrome.png" width="20" alt=""> Chrome | <img src="docs/logos/edge.png" width="20" alt=""> Edge | <img src="docs/logos/opera.png" width="20" alt=""> Opera | <img src="docs/logos/safari.png" width="20" alt=""> Safari | <img src="docs/logos/firefox.png" width="20" alt=""> Firefox | <img src="docs/logos/ours.png" width="20" alt=""> Swish |
+| Events | <img src="docs/logos/safari.png" width="20" alt=""> Safari | <img src="docs/logos/opera.png" width="20" alt=""> Opera | <img src="docs/logos/chrome.png" width="20" alt=""> Chrome | <img src="docs/logos/edge.png" width="20" alt=""> Edge | <img src="docs/logos/firefox.png" width="20" alt=""> Firefox | <img src="docs/logos/ours.png" width="20" alt=""> Swish |
 |---|:---:|:---:|:---:|:---:|:---:|:---:|
-| Speed | 0 / 14 / 1 | 0 / 0 / 2 | 0 / 0 / 0 | 0 / 0 / 0 | 0 / 1 / 12 | 15 / 0 / 0 |
-| Memory | 0 / 13 / 1 | 0 / 0 / 0 | 0 / 0 / 0 | 0 / 0 / 0 | 0 / 1 / 13 | 14 / 0 / 0 |
-| Footprint | 0 / 2 / 1 | 0 / 0 / 1 | 0 / 0 / 1 | 0 / 0 / 0 | 0 / 2 / 1 | 4 / 0 / 0 |
-| Popular sites | 1 / 0 / 0 | 0 / 0 / 0 | 0 / 0 / 0 | 2 / 0 / 0 | 0 / 3 / 0 | 0 / 0 / 3 |
-| Conformance | 10 / 7 / 1 | 7 / 8 / 1 | 6 / 2 / 0 | 4 / 1 / 0 | 6 / 2 / 6 | 2 / 1 / 0 |
-| Features | 38 / 1 / 0 | 38 / 1 / 0 | 37 / 1 / 0 | 37 / 1 / 0 | 35 / 3 / 0 | 0 / 26 / 0 |
-| **All events** | **49 / 37 / 4** | **45 / 9 / 4** | **43 / 3 / 1** | **43 / 2 / 0** | **41 / 12 / 32** | **35 / 27 / 3** |
+| Speed | 0 / 0 / 0 | 0 / 0 / 0 | 0 / 14 / 1 | 0 / 0 / 2 | 0 / 1 / 12 | 15 / 0 / 0 |
+| Memory | 0 / 0 / 0 | 0 / 0 / 0 | 0 / 13 / 1 | 0 / 0 / 0 | 0 / 1 / 13 | 14 / 0 / 0 |
+| Footprint | 0 / 0 / 0 | 0 / 0 / 1 | 0 / 2 / 1 | 0 / 0 / 1 | 0 / 2 / 1 | 4 / 0 / 0 |
+| Popular sites | 2 / 0 / 0 | 0 / 0 / 0 | 1 / 0 / 0 | 0 / 0 / 0 | 0 / 3 / 0 | 0 / 0 / 3 |
+| Conformance | 4 / 1 / 0 | 6 / 2 / 0 | 10 / 7 / 1 | 7 / 8 / 1 | 6 / 2 / 6 | 2 / 1 / 0 |
+| Features | 37 / 1 / 0 | 37 / 1 / 0 | 38 / 1 / 0 | 38 / 1 / 0 | 35 / 3 / 0 | 0 / 26 / 0 |
+| **All events** | **43 / 2 / 0** | **43 / 3 / 1** | **49 / 37 / 4** | **45 / 9 / 4** | **41 / 12 / 32** | **35 / 27 / 3** |
 
 ### Measured events
 
