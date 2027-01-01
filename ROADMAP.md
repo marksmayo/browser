@@ -5,7 +5,7 @@ README is the scoreboard: every item here should end up moving an event there.
 
 ## How long it will take
 
-**About 255 hours of work, which is likely to be one to two weeks** (estimated on 1 January 2027).
+**About 253 hours of work, which is likely to be one to two weeks** (estimated on 1 January 2027).
 That is with coding agents doing the work, about three at a time:
 
 - Three at a time without a pause would be under 4 days, and one at a time 11 days.
@@ -25,11 +25,11 @@ Chrome in every page.
 |---|---:|---:|---:|---:|---:|---:|
 | 1. Targets | 2 | 2 | 0 | 0 | 0 | 1 |
 | 2. Extensions | 11 | 1 | 5 | 5 | 0 | 18 |
-| 3. Engine | 65 | 8 | 26 | 20 | 11 | 168 |
+| 3. Engine | 65 | 8 | 27 | 19 | 11 | 166.5 |
 | 4. Browser features | 25 | 5 | 10 | 6 | 4 | 59.5 |
 | 5. Benchmarks | 6 | 3 | 3 | 0 | 0 | 4.5 |
 | 6. Housekeeping | 4 | 1 | 3 | 0 | 0 | 3.5 |
-| **All** | **113** | **20** | **47** | **31** | **15** | **254.5** |
+| **All** | **113** | **20** | **48** | **30** | **15** | **253** |
 
 **Sizes** are working time for one coding agent, with its tests, builds and fixes:
 

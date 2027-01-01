@@ -37,9 +37,9 @@
 [![ES6: 98.1%](https://img.shields.io/badge/ES6-98.1%25-yellowgreen)](#brio-among-the-javascript-engines)
 [![ES2016+: 100%](https://img.shields.io/badge/ES2016%2B-100%25-brightgreen)](#brio-among-the-javascript-engines)
 
-[![lines of code: 116,055](https://img.shields.io/badge/lines%20of%20code-116%2C055-informational)](https://github.com/marksmayo/browser)
-[![Rust: 103,241](https://img.shields.io/badge/Rust-103%2C241-dea584?logo=rust&logoColor=white)](https://github.com/marksmayo/browser/search?l=Rust)
-[![JavaScript: 9,982](https://img.shields.io/badge/JavaScript-9%2C982-f1e05a?logo=javascript&logoColor=white)](https://github.com/marksmayo/browser/search?l=JavaScript)
+[![lines of code: 120,186](https://img.shields.io/badge/lines%20of%20code-120%2C186-informational)](https://github.com/marksmayo/browser)
+[![Rust: 107,064](https://img.shields.io/badge/Rust-107%2C064-dea584?logo=rust&logoColor=white)](https://github.com/marksmayo/browser/search?l=Rust)
+[![JavaScript: 10,290](https://img.shields.io/badge/JavaScript-10%2C290-f1e05a?logo=javascript&logoColor=white)](https://github.com/marksmayo/browser/search?l=JavaScript)
 [![Python: 2,477](https://img.shields.io/badge/Python-2%2C477-3572a5?logo=python&logoColor=white)](https://github.com/marksmayo/browser/search?l=Python)
 [![YAML: 352](https://img.shields.io/badge/YAML-352-cb171e?logo=yaml&logoColor=white)](https://github.com/marksmayo/browser/search?l=YAML)
 [![CSS: 3](https://img.shields.io/badge/CSS-3-663399?logo=css&logoColor=white)](https://github.com/marksmayo/browser/search?l=CSS)
@@ -213,7 +213,7 @@ The 35 features that Swish and at least one other browser have in full are not e
 | Transforms, transitions, animations | 🥈 | 🥇 | 🥇 | 🥇 | 🥇 | 🥇 | Swish: transitions, @keyframes, element.animate() and 2D transforms; 3D ones are flattened |
 | CSS Object Model (styleSheets, insertRule, getComputedStyle) | 🥈 | 🥇 | 🥇 | 🥇 | 🥇 | 🥇 | Swish: rules can be read, inserted and deleted; computed values for the properties the engine supports |
 | Multi-column layout | 🥈 | 🥇 | 🥇 | 🥇 | 🥇 | 🥇 | Swish: columns by count and width, balanced, with gaps, rules, spanning boxes and breaks; the border of a box cut between columns is not carried on |
-| Filters, blend modes and masks | 🥈 | 🥇 | 🥇 | 🥇 | 🥇 | 🥇 | Swish: every filter function, backdrop-filter, mix-blend-mode, one mask image or gradient; no SVG filters |
+| Filters, blend modes and masks | 🥈 | 🥇 | 🥇 | 🥇 | 🥇 | 🥇 | Swish: every filter function, backdrop-filter, mix-blend-mode, one mask image or gradient; SVG filters, all their primitives, inside drawings but not on HTML elements |
 | Print and paged media |  | 🥇 | 🥇 | 🥇 | 🥇 | 🥇 |  |
 | **Text** | | | | | | | |
 | Complex shaping, bidirectional text, font fallback |  | 🥇 | 🥇 | 🥇 | 🥇 | 🥇 |  |
@@ -236,7 +236,7 @@ The 35 features that Swish and at least one other browser have in full are not e
 | Menus, context menu and page zoom | 🥈 | 🥇 | 🥇 | 🥇 | 🥇 | 🥇 | Swish: a menu bar worked by mouse or keyboard, a menu for the place under the other mouse button, zoom that lays the page out anew; no submenus, pages are not told of contextmenu, nothing for images or saving |
 | **Graphics and media** | | | | | | | |
 | JPEG, GIF, WebP, AVIF images | 🥈 | 🥇 | 🥇 | 🥇 | 🥇 | 🥇 | Swish: JPEG, WebP and GIF, moving ones too; no AVIF, and no moving WebP or PNG |
-| SVG | 🥈 | 🥇 | 🥇 | 🥇 | 🥇 | 🥇 | Swish: inline and as images, with shapes, gradients, patterns, clipping, masks and text; no filters, markers or text on a path |
+| SVG | 🥈 | 🥇 | 🥇 | 🥇 | 🥇 | 🥇 | Swish: inline and as images, styled by style sheets, with gradients, patterns, clipping, masks, markers, filters, text on a path, foreignObject, animation elements and the script interfaces; no vertical text |
 | Canvas 2D and WebGL | 🥈 | 🥇 | 🥇 | 🥇 | 🥇 | 🥇 | Swish: canvas 2D; no WebGL |
 | Audio and video playback |  | 🥇 | 🥇 | 🥇 | 🥇 | 🥇 |  |
 | GPU-accelerated compositing |  | 🥇 | 🥇 | 🥇 | 🥇 | 🥇 | We rasterise on the CPU |
