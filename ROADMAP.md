@@ -161,7 +161,8 @@ planned: Chrome 158 and later are without it, and the others mean to follow.
 
 Done:
 - Flexbox (`src/flex.rs`), tables (`src/table.rs`: automatic and fixed layout, shared borders, captions, column and row
-  groups), grid (`src/grid.rs`: named lines and areas, `minmax()`, `auto-fit`, dense packing), custom
+  groups), grid (`src/grid.rs`, `src/gridcss.rs`: named lines and areas, `minmax()`, `auto-fit`, dense packing,
+  subgrids both ways, baselines, lines that hold what is placed absolutely, tracks that are animated), custom
   properties, `calc()`, `@layer`, `@supports`, nesting, container queries, `:is()` / `:where()` / `:has()`,
   `@property`, rounded corners, outlines, box and text shadows, all gradient kinds, layered backgrounds,
   opacity, masks, 2D transforms, filters, `backdrop-filter`, blend modes, web fonts,
@@ -182,7 +183,7 @@ Done:
 | 3.27 | `::first-line` backgrounds and `text-transform`; visits kept from one run to the next | S |
 | 3.28 | `@counter-style`, `list-style-image`, the size of pictures in content before the first drawing | M |
 | 3.29 | Transforms with real depth, and `perspective` | L |
-| 3.30 | Grid: rows of a subgrid, `justify-self: end`, items aligned to the last baseline | M |
+| 3.30 | Grid: baselines of tables, columns and fieldsets as items, limits in percent for `auto-fill` in a grid as wide as its content, `contain` on a subgrid | S |
 | 3.31 | `clip-path` shapes other than `inset()`; `border-image`; several mask layers | M |
 | 3.32 | Animations: custom properties, `@starting-style`, `animation-composition`, `getAnimations()` for CSS animations, `getComputedStyle` part way through | M |
 | 3.33 | Scroll-driven animations | M |
