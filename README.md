@@ -32,16 +32,18 @@
 [![Octane 2.0: #4, 4,835 (best: 61,778)](https://img.shields.io/badge/Octane%202.0-%234%2C%204%2C835%20%28best%3A%2061%2C778%29-orange)](#rank-octane)
 [![Kraken 1.1: does not finish yet](https://img.shields.io/badge/Kraken%201.1-does%20not%20finish%20yet-lightgrey)](#rank-kraken)
 [![ARES-6: #4, 84.92 ms (best: 12.86 ms)](https://img.shields.io/badge/ARES--6-%234%2C%2084.92%20ms%20%28best%3A%2012.86%20ms%29-orange)](#rank-ares6)
+[![ECMA-262: no result yet](https://img.shields.io/badge/ECMA--262-no%20result%20yet-lightgrey)](#podium)
+[![ES.Next: no result yet](https://img.shields.io/badge/ES.Next-no%20result%20yet-lightgrey)](#podium)
 [![JS engines zoo: #7, 4,205 (best: 47,285)](https://img.shields.io/badge/JS%20engines%20zoo-%237%2C%204%2C205%20%28best%3A%2047%2C285%29-orange)](#brio-among-the-javascript-engines)
 [![ES1 to ES5: 100%](https://img.shields.io/badge/ES1%20to%20ES5-100%25-brightgreen)](#brio-among-the-javascript-engines)
 [![ES6: 98.1%](https://img.shields.io/badge/ES6-98.1%25-yellowgreen)](#brio-among-the-javascript-engines)
 [![ES2016+: 100%](https://img.shields.io/badge/ES2016%2B-100%25-brightgreen)](#brio-among-the-javascript-engines)
 
-[![lines of code: 120,186](https://img.shields.io/badge/lines%20of%20code-120%2C186-informational)](https://github.com/marksmayo/browser)
-[![Rust: 107,064](https://img.shields.io/badge/Rust-107%2C064-dea584?logo=rust&logoColor=white)](https://github.com/marksmayo/browser/search?l=Rust)
-[![JavaScript: 10,290](https://img.shields.io/badge/JavaScript-10%2C290-f1e05a?logo=javascript&logoColor=white)](https://github.com/marksmayo/browser/search?l=JavaScript)
-[![Python: 2,477](https://img.shields.io/badge/Python-2%2C477-3572a5?logo=python&logoColor=white)](https://github.com/marksmayo/browser/search?l=Python)
-[![YAML: 352](https://img.shields.io/badge/YAML-352-cb171e?logo=yaml&logoColor=white)](https://github.com/marksmayo/browser/search?l=YAML)
+[![lines of code: 143,283](https://img.shields.io/badge/lines%20of%20code-143%2C283-informational)](https://github.com/marksmayo/browser)
+[![Rust: 128,655](https://img.shields.io/badge/Rust-128%2C655-dea584?logo=rust&logoColor=white)](https://github.com/marksmayo/browser/search?l=Rust)
+[![JavaScript: 11,384](https://img.shields.io/badge/JavaScript-11%2C384-f1e05a?logo=javascript&logoColor=white)](https://github.com/marksmayo/browser/search?l=JavaScript)
+[![Python: 2,887](https://img.shields.io/badge/Python-2%2C887-3572a5?logo=python&logoColor=white)](https://github.com/marksmayo/browser/search?l=Python)
+[![YAML: 354](https://img.shields.io/badge/YAML-354-cb171e?logo=yaml&logoColor=white)](https://github.com/marksmayo/browser/search?l=YAML)
 [![CSS: 3](https://img.shields.io/badge/CSS-3-663399?logo=css&logoColor=white)](https://github.com/marksmayo/browser/search?l=CSS)
 <!-- badges:end -->
 
@@ -58,28 +60,28 @@ repository. It runs on Windows, macOS and Linux as a single small executable.
 
 ## Podium
 
-<p align="center"><img alt="1. Chrome, 52 gold; 2. Edge, 45 gold; 3. Opera, 44 gold; 4. Safari, 43 gold; 5. Swish, 41 gold; 6. Firefox, 39 gold" src="docs/podium.svg" width="860"></p>
+<p align="center"><img alt="1. Chrome, 52 gold; 2. Edge, 45 gold; 3. Opera, 44 gold; 4. Safari, 43 gold; 5. Firefox, 39 gold; 6. Swish, 35 gold" src="docs/podium.svg" width="860"></p>
 
 | Place | Browser | 🥇 Gold | 🥈 Silver | 🥉 Bronze | Total |
 |---:|---|---:|---:|---:|---:|
-| 1 | <img src="docs/logos/chrome.png" width="20" alt=""> Chrome | 52 | 30 | 7 | 89 |
-| 2 | <img src="docs/logos/edge.png" width="20" alt=""> Edge | 45 | 11 | 2 | 58 |
-| 3 | <img src="docs/logos/opera.png" width="20" alt=""> Opera | 44 | 3 | 3 | 50 |
+| 1 | <img src="docs/logos/chrome.png" width="20" alt=""> Chrome | 52 | 29 | 7 | 88 |
+| 2 | <img src="docs/logos/edge.png" width="20" alt=""> Edge | 45 | 10 | 2 | 57 |
+| 3 | <img src="docs/logos/opera.png" width="20" alt=""> Opera | 44 | 2 | 3 | 49 |
 | 4 | <img src="docs/logos/safari.png" width="20" alt=""> Safari | 43 | 2 | 0 | 45 |
-| 5 | <img src="docs/logos/ours.png" width="20" alt=""> Swish | 41 | 24 | 2 | 67 |
-| 6 | <img src="docs/logos/firefox.png" width="20" alt=""> Firefox | 39 | 16 | 30 | 85 |
+| 5 | <img src="docs/logos/firefox.png" width="20" alt=""> Firefox | 39 | 14 | 30 | 83 |
+| 6 | <img src="docs/logos/ours.png" width="20" alt=""> Swish | 35 | 26 | 2 | 63 |
 
 Placings count the medals of every event on this page, ordered by golds, then silvers, then bronzes. Where they come from (🥇 / 🥈 / 🥉):
 
-| Events | <img src="docs/logos/chrome.png" width="20" alt=""> Chrome | <img src="docs/logos/edge.png" width="20" alt=""> Edge | <img src="docs/logos/opera.png" width="20" alt=""> Opera | <img src="docs/logos/safari.png" width="20" alt=""> Safari | <img src="docs/logos/ours.png" width="20" alt=""> Swish | <img src="docs/logos/firefox.png" width="20" alt=""> Firefox |
+| Events | <img src="docs/logos/chrome.png" width="20" alt=""> Chrome | <img src="docs/logos/edge.png" width="20" alt=""> Edge | <img src="docs/logos/opera.png" width="20" alt=""> Opera | <img src="docs/logos/safari.png" width="20" alt=""> Safari | <img src="docs/logos/firefox.png" width="20" alt=""> Firefox | <img src="docs/logos/ours.png" width="20" alt=""> Swish |
 |---|:---:|:---:|:---:|:---:|:---:|:---:|
-| Speed | 0 / 11 / 4 | 0 / 0 / 0 | 0 / 0 / 1 | 0 / 0 / 0 | 15 / 0 / 0 | 0 / 4 / 10 |
-| Memory | 0 / 13 / 1 | 0 / 0 / 0 | 0 / 0 / 0 | 0 / 0 / 0 | 14 / 0 / 0 | 0 / 1 / 13 |
-| Footprint | 0 / 2 / 1 | 0 / 0 / 1 | 0 / 0 / 1 | 0 / 0 / 0 | 4 / 0 / 0 | 0 / 2 / 1 |
-| Popular sites | 1 / 0 / 0 | 0 / 1 / 0 | 0 / 0 / 0 | 2 / 0 / 0 | 0 / 0 / 2 | 0 / 2 / 1 |
-| Conformance | 13 / 2 / 1 | 7 / 8 / 1 | 7 / 1 / 1 | 4 / 1 / 0 | 2 / 0 / 0 | 4 / 2 / 5 |
-| Features | 38 / 2 / 0 | 38 / 2 / 0 | 37 / 2 / 0 | 37 / 1 / 0 | 6 / 24 / 0 | 35 / 5 / 0 |
-| **All events** | **52 / 30 / 7** | **45 / 11 / 2** | **44 / 3 / 3** | **43 / 2 / 0** | **41 / 24 / 2** | **39 / 16 / 30** |
+| Speed | 0 / 11 / 4 | 0 / 0 / 0 | 0 / 0 / 1 | 0 / 0 / 0 | 0 / 4 / 10 | 15 / 0 / 0 |
+| Memory | 0 / 13 / 1 | 0 / 0 / 0 | 0 / 0 / 0 | 0 / 0 / 0 | 0 / 1 / 13 | 14 / 0 / 0 |
+| Footprint | 0 / 2 / 1 | 0 / 0 / 1 | 0 / 0 / 1 | 0 / 0 / 0 | 0 / 2 / 1 | 4 / 0 / 0 |
+| Popular sites | 1 / 0 / 0 | 0 / 1 / 0 | 0 / 0 / 0 | 2 / 0 / 0 | 0 / 2 / 1 | 0 / 0 / 2 |
+| Conformance | 13 / 2 / 1 | 7 / 8 / 1 | 7 / 1 / 1 | 4 / 1 / 0 | 4 / 2 / 5 | 2 / 0 / 0 |
+| Features | 38 / 1 / 0 | 38 / 1 / 0 | 37 / 1 / 0 | 37 / 1 / 0 | 35 / 3 / 0 | 0 / 26 / 0 |
+| **All events** | **52 / 29 / 7** | **45 / 10 / 2** | **44 / 2 / 3** | **43 / 2 / 0** | **39 / 14 / 30** | **35 / 26 / 2** |
 
 ### Measured events
 
@@ -240,21 +242,25 @@ The 35 features that Swish and at least one other browser have in full are not e
 | Canvas 2D and WebGL | 🥈 | 🥇 | 🥇 | 🥇 | 🥇 | 🥇 | Swish: canvas 2D; no WebGL |
 | Audio and video playback |  | 🥇 | 🥇 | 🥇 | 🥇 | 🥇 |  |
 | GPU-accelerated compositing |  | 🥇 | 🥇 | 🥇 | 🥇 | 🥇 | We rasterise on the CPU |
-| WebRTC |  | 🥇 | 🥇 | 🥇 | 🥇 | 🥇 |  |
+| WebRTC | 🥈 | 🥇 | 🥇 | 🥇 | 🥇 | 🥇 | Swish: data channels, tried against Chrome: text and binary, ordered or not, over IPv4 with STUN; no camera, microphone or calls, no TURN relays |
 | WebGPU |  | 🥇 | 🥈 | 🥇 | 🥇 | 🥇 | Firefox: shipped on some platforms only |
 | Web Audio |  | 🥇 | 🥇 | 🥇 | 🥇 | 🥇 |  |
-| Built-in PDF viewer |  | 🥇 | 🥇 | 🥇 | 🥇 | 🥇 |  |
+| Built-in PDF viewer | 🥈 | 🥇 | 🥇 | 🥇 | 🥇 | 🥇 | Swish: pages, zoom, links, the outline, passwords, finding and copying text, in tabs and in frames; forms cannot be filled in, and there is no printing |
 | **Networking** | | | | | | | |
 | HTTP/2 and HTTP/3 |  | 🥇 | 🥇 | 🥇 | 🥇 | 🥇 |  |
 | Device APIs (WebUSB, Web Serial, Web Bluetooth) |  | 🥇 |  | 🥇 |  | 🥇 | Firefox and Safari do not implement these |
 | Proxy and custom certificate settings | 🥈 | 🥇 | 🥇 | 🥇 | 🥇 | 🥇 | Swish: --proxy or the usual environment variables name an HTTP proxy (the machine itself is reached directly), --ca-file adds certificates to trust; no settings page, no SOCKS or automatic configuration, and WebSockets go direct |
-| **Footprint** | | | | | | | |
-| Single self-contained executable | 🥇 |  |  |  |  |  |  |
-| No telemetry, accounts or background services | 🥇 |  |  |  |  |  | The others collect telemetry by default |
-| Engine written in a memory-safe language | 🥇 | 🥈 | 🥈 | 🥈 |  | 🥈 | The others are mostly C++ with some Rust components |
-| Starts in under 100 ms | 🥇 |  |  |  |  |  | Measured in the launch benchmarks above |
-| Runs as a single process | 🥇 |  |  |  |  |  | The others start several helper processes |
-| Builds from source in minutes with one command | 🥇 |  | 🥈 |  |  |  | cargo build; the others need hours and a large toolchain |
+
+### Only in Swish
+
+None of the other browsers has these in full. With nobody to compete against they are not events, and earn no medals.
+
+- **Single self-contained executable**
+- **No telemetry, accounts or background services** (The others collect telemetry by default)
+- **Engine written in a memory-safe language** (The others are mostly C++ with some Rust components; partly so in Chrome, Firefox, Edge and Opera)
+- **Starts in under 100 ms** (Measured in the launch benchmarks above)
+- **Runs as a single process** (The others start several helper processes)
+- **Builds from source in minutes with one command** (cargo build; the others need hours and a large toolchain; partly so in Firefox)
 
 The Swish column is kept in step with the code by hand; the other feature columns are curated and may lag their latest releases. The others are complete browsers with JIT-compiling JavaScript engines, GPU compositors and sandboxes, so they do far more work at start-up than this engine does yet: the speed and memory medals will get harder to keep as features land. Generated by `scripts/podium.py`.
 

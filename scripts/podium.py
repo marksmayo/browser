@@ -11,7 +11,8 @@ Measured events are ranked: gold, silver and bronze go to the best three
 browsers (ties share a medal). Feature events award gold for having the
 feature and silver for having it partly. A feature that we and at least one
 other browser have in full is not an event: it earns nobody a medal, and is
-counted but left out of the table.
+counted but left out of the table. Nor is one that only we have in full: those
+are a list of their own.
 
 The section between the podium markers in README.md is replaced, and so is
 that between the stands markers: a ranking table for every test and benchmark,
@@ -461,12 +462,20 @@ def main():
         rows.append(f"| {e['event']} | " + " | ".join(cells) + " |")
 
     feature_rows = []
+    alone = []
     ticked = 0
     category = None
     categories = list(dict.fromkeys(f["category"] for f in features))
     for f in sorted(features, key=lambda f: categories.index(f["category"])):
         tick = shared({b: f[b] == "gold" for b in BROWSERS})
         ticked += tick
+        if f["ours"] == "gold" and not tick:
+            # Nor is what nobody else has in full a contest.
+            partly = [NAME[b] for b in BROWSERS if f[b] == "silver"]
+            said = [f["note"]] if f.get("note") else []
+            said += [f"partly so in {', '.join(partly[:-1])} and {partly[-1]}" if len(partly) > 1 else f"partly so in {partly[0]}"] if partly else []
+            alone.append(f"- **{f['event']}**" + (f" ({'; '.join(said)})" if said else ""))
+            continue
         for b in BROWSERS if not tick else []:
             if f[b] == "gold":
                 award("Features", b, 0)
@@ -564,6 +573,9 @@ def main():
         "|---|" + ":---:|" * len(BROWSERS) + "---|",
     ]
     out += feature_rows
+    if alone:
+        out += ["", "### Only in Swish", "", "None of the other browsers has these in full. With nobody to compete against they are not events, and earn no medals.", ""]
+        out += alone
     out += [
         "",
         "The Swish column is kept in step with the code by hand; the other feature columns are curated and may lag "
