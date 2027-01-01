@@ -81,6 +81,9 @@ TESTS = {
                     "key_valid", "key_invalid", "keypath", "keygenerator", "idbobjectstore_createIndex", "idbobjectstore_getAll",
                     "idbindex_openCursor", "idbcursor-continuePrimaryKey-exceptions", "transaction-abort-multiple-metadata-revert", "idbfactory_open")],
                 "kind": "suite", "selector": "#summary", "regex": r"(\d+)\s*Pass", "timeout": 60, "target": "subtests passed, higher is better"},
+    # The official tests of ECMAScript, in a page (see test262.py).
+    "es262": {"kind": "test262", "timeout": 3000, "target": "percent of a tenth of test262, higher is better"},
+    "esnext": {"kind": "test262", "timeout": 1200, "target": "percent of test262's tests of proposals, higher is better"},
 }
 
 
@@ -112,6 +115,39 @@ def ours_suite(exe, spec):
         if m:
             total = (total or 0) + number(m.group(1))
     return total
+
+
+SERVER = []
+
+
+def test262(name, test, spec, out, start, stop):
+    """The share of the tests of ECMAScript that a browser passes; the list of the others goes to a file."""
+    if not SERVER:
+        from test262 import Server
+        SERVER.append(Server())
+    got = SERVER[0].go(test, start, stop, spec["timeout"])
+    if got is None:
+        return None
+    (out / f"{test}-{name}-failed.txt").write_text("\n".join(got[1]) + "\n", encoding="utf-8")
+    return number(str(got[0]))
+
+
+def ours_test262(exe, test, spec, out):
+    going = []
+
+    def start(url):
+        going.append(subprocess.Popen([exe, "--eval=(document.querySelector('#summary').textContent==='finished'?'finished':'')", f"--wait={spec['timeout']}", f"--window-size={W},{H}", url],
+                                      stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL))
+
+    def stop():
+        going[-1].kill()
+        going.pop().wait()
+
+    try:
+        return test262("ours", test, spec, out, start, stop)
+    except Exception as e:
+        print(f"ours failed on {test}: {e}", file=sys.stderr)
+        return None
 
 
 def reference_suite(d, spec):
@@ -275,6 +311,22 @@ def reference(name, out):
                 if spec["kind"] == "suite":
                     res[test] = {"score": reference_suite(d, spec)}
                     continue
+                if spec["kind"] == "test262":
+                    def leave():
+                        # A page that hangs does not let go of its tab: then on with a new browser.
+                        nonlocal d
+                        try:
+                            d.set_page_load_timeout(20)
+                            d.get("about:blank")
+                        except Exception:
+                            try:
+                                d.quit()
+                            except Exception:
+                                pass
+                            d = make_driver(name)
+                        d.set_page_load_timeout(90)
+                    res[test] = {"score": test262(name, test, spec, out, lambda url: d.get(url), leave)}
+                    continue
                 d.get("about:blank")
                 d.get(spec["url"])
                 if spec["kind"] == "visual":
@@ -336,8 +388,8 @@ def main():
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
     if args.without_ours:
-        global ours_visual, ours_score, ours_suite, our_version
-        ours_visual = ours_score = ours_suite = our_version = lambda *a: None
+        global ours_visual, ours_score, ours_suite, ours_test262, our_version
+        ours_visual = ours_score = ours_suite = ours_test262 = our_version = lambda *a: None
     if args.only:
         for name in [t for t in TESTS if t not in args.only.split(",")]:
             del TESTS[name]
@@ -369,8 +421,8 @@ def main():
             for name, r in refs.items():
                 p = r.get(test, {}).get("png")
                 row[name] = round(similarity(p, base), 2) if p and base else None
-        elif spec["kind"] == "suite":
-            row["ours"] = ours_suite(args.ours, spec)
+        elif spec["kind"] in ("suite", "test262"):
+            row["ours"] = ours_suite(args.ours, spec) if spec["kind"] == "suite" else ours_test262(args.ours, test, spec, out)
             for name, r in refs.items():
                 row[name] = r.get(test, {}).get("score")
         else:
@@ -390,6 +442,8 @@ def main():
             return "n/a"
         if TESTS[test]["kind"] == "visual":
             return f"{v:.2f}%"
+        if TESTS[test]["kind"] == "test262":
+            return f"{v:.2f}%"
         if TESTS[test]["kind"] == "suite":
             return str(v)
         return f"{v}/{TESTS[test]['max']}"
@@ -402,7 +456,7 @@ def main():
         "Acid1 and Acid2 are scored as the share of pixels matching Chrome's rendering of the same page "
         "(so Chrome is 100% by definition; text anti-aliasing accounts for the last fraction of a percent). "
         "Acid3 and HTML5test report their own scores and need JavaScript. The other rows are public suites "
-        "(CSS3 Test, Octane 2.0, Speedometer 3.1, JetStream 3, MotionMark 1.3.2, BrowserAudit) and fixed sets of Web Platform Tests, read from the page; "
+        "(CSS3 Test, Octane 2.0, Speedometer 3.1, JetStream 3, MotionMark 1.3.2, BrowserAudit), fixed sets of Web Platform Tests, and test262, read from the page; "
         "n/a means the browser produced no result.",
         "",
     ]

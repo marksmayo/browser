@@ -11,7 +11,9 @@ Measured events are ranked: gold, silver and bronze go to the best three
 browsers (ties share a medal). Feature events award gold for having the
 feature and silver for having it partly. A feature that we and at least one
 other browser have in full is not an event: it earns nobody a medal, and is
-counted but left out of the table.
+counted but left out of the table. Nor is one that only we have in full: those
+are a list of their own. Browsers are placed by the share of golds in the events
+each could win, which leaves out those it could not be run or measured in.
 
 The section between the podium markers in README.md is replaced, and so is
 that between the stands markers: a ranking table for every test and benchmark,
@@ -206,12 +208,16 @@ def measured_events():
             ("wpt-css", "Web Platform Tests: CSS subset (subtests passed)", "{:.0f}"),
             ("wpt-csp", "Web Platform Tests: Content Security Policy subset (subtests passed)", "{:.0f}"),
             ("wpt-idb", "Web Platform Tests: IndexedDB subset (subtests passed)", "{:.0f}"),
+            ("es262", "ECMA-262, the ECMAScript standard (one in ten of the tests of test262)", "{:.2f}%"),
+            ("esnext", "ES.Next (test262's tests of proposals at stage 3)", "{:.2f}%"),
         ):
             row = conf.get(test)
             if row and any(row.get(b) for b in BROWSERS):
                 vals = {b: (row.get(b) or None) for b in BROWSERS}
                 events.append({"group": "Conformance", "event": label, "values": vals, "fmt": fmt, "higher": not fmt.endswith(" ms"), "apart": row["apart"] if test in TIMED else (), "test": test, "mac": row["mac"],
-                               "ran": [b for b, v in (row.get("versions") or {}).items() if v and b not in row["apart"]]})
+                               "ran": [b for b, v in (row.get("versions") or {}).items() if v and b not in row["apart"]],
+                               # Run, though on a Mac, where what is measured has nothing to do with the machine.
+                               "tried": [] if test in TIMED else [b for b, v in (row["mac"].get("versions") or {}).items() if v]})
         for test, label in (("acid1", "Acid1"), ("acid2", "Acid2")):
             row = conf.get(test)
             if row:
@@ -225,14 +231,16 @@ def measured_events():
 TESTS = {"acid1": "Acid1", "acid2": "Acid2", "acid3": "Acid3", "html5test": "HTML5test", "css3test": "CSS3 Test", "wpt-dom": "Web Platform Tests: DOM",
          "wpt-webrtc": "Web Platform Tests: WebRTC", "octane": "Octane 2.0", "speedometer": "Speedometer 3.1", "jetstream": "JetStream 3",
          "motionmark": "MotionMark 1.3.2", "browseraudit": "BrowserAudit", "kraken": "Kraken 1.1", "ares6": "ARES-6", "badssl": "badssl.com",
-         "wpt-css": "Web Platform Tests: CSS", "wpt-csp": "Web Platform Tests: CSP", "wpt-idb": "Web Platform Tests: IndexedDB"}
+         "wpt-css": "Web Platform Tests: CSS", "wpt-csp": "Web Platform Tests: CSP", "wpt-idb": "Web Platform Tests: IndexedDB",
+         "es262": "ECMA-262 (test262)", "esnext": "ES.Next (test262, proposals at stage 3)"}
 
 
 # What the figure of each test is, for the head of its column in a table of its own.
 COLUMN = {"acid3": "Score (of 100)", "html5test": "Score (of 555)", "css3test": "CSS features recognised", "wpt-dom": "Subtests passed",
           "wpt-webrtc": "Subtests passed", "wpt-css": "Subtests passed", "wpt-csp": "Subtests passed", "wpt-idb": "Subtests passed",
           "browseraudit": "Security tests passed", "badssl": "Servers treated as they should be", "octane": "Score", "speedometer": "Runs per minute",
-          "jetstream": "Score", "motionmark": "Score", "kraken": "Time", "ares6": "Time"}
+          "jetstream": "Score", "motionmark": "Score", "kraken": "Time", "ares6": "Time",
+          "es262": "Tests passed", "esnext": "Tests passed"}
 # Said under the tables in which a result has the mark.
 DAGGER = "\u2020 Measured apart from the rest, so shown but not ranked: run on a Mac, which is another machine, or, for speed and memory, steered through WebDriver, whose own start is in the time."
 
@@ -323,7 +331,7 @@ def where_it_stands(events, visual):
         out += ["Each browser's picture of the page is laid over Chrome's, which is why Chrome has all of its pixels. 95% and over passes: "
                 "between engines, font anti-aliasing accounts for the last few.", ""]
     out += table("acid3") + table("html5test")
-    known = ("css3test", "wpt-dom", "wpt-css", "wpt-csp", "wpt-idb", "wpt-webrtc", "browseraudit", "badssl")
+    known = ("css3test", "wpt-dom", "wpt-css", "wpt-csp", "wpt-idb", "wpt-webrtc", "browseraudit", "badssl", "es262", "esnext")
     out += [line for test in known for line in table(test)]
     if marked(out):
         out += [DAGGER, ""]
@@ -423,6 +431,8 @@ def main():
     features = load(ROOT / "features" / "features.json")["events"]
     # Medals by kind of event; the placings count them all.
     kinds = {}
+    # How many events there are for each to win: not those it could not be run or measured in.
+    open_to = dict.fromkeys(BROWSERS, 0)
 
     def award(kind, b, place):
         kinds.setdefault(kind, {b: [0, 0, 0] for b in BROWSERS})[b][place] += 1
@@ -436,6 +446,8 @@ def main():
         places = rank({b: v for b, v in e["values"].items() if b not in apart}, e["higher"])
         cells = []
         for b in BROWSERS:
+            # To be run and come to nothing is to lose.
+            open_to[b] += b == "ours" or b in places or (b not in apart and b in (*e.get("ran", ()), *e.get("tried", ())))
             p = places.get(b)
             if p is None and b in apart and e["values"][b] is not None:
                 cells.append(e["fmt"].format(e["values"][b]) + "\u2020")
@@ -457,13 +469,22 @@ def main():
         rows.append(f"| {e['event']} | " + " | ".join(cells) + " |")
 
     feature_rows = []
+    alone = []
     ticked = 0
     category = None
     categories = list(dict.fromkeys(f["category"] for f in features))
     for f in sorted(features, key=lambda f: categories.index(f["category"])):
         tick = shared({b: f[b] == "gold" for b in BROWSERS})
         ticked += tick
+        if f["ours"] == "gold" and not tick:
+            # Nor is what nobody else has in full a contest.
+            partly = [NAME[b] for b in BROWSERS if f[b] == "silver"]
+            said = [f["note"]] if f.get("note") else []
+            said += [f"partly so in {', '.join(partly[:-1])} and {partly[-1]}" if len(partly) > 1 else f"partly so in {partly[0]}"] if partly else []
+            alone.append(f"- **{f['event']}**" + (f" ({'; '.join(said)})" if said else ""))
+            continue
         for b in BROWSERS if not tick else []:
+            open_to[b] += 1
             if f[b] == "gold":
                 award("Features", b, 0)
             elif f[b] == "silver":
@@ -483,6 +504,7 @@ def main():
         if tick:
             continue
         for b in BROWSERS:
+            open_to[b] += 1
             if ok[b]:
                 award("Rendering tests", b, 0)
         if not headed:
@@ -491,23 +513,27 @@ def main():
         feature_rows.append(f"| {label} renders correctly | " + " | ".join(GOLD if ok[b] else "" for b in BROWSERS) + " | |")
 
     tally = {b: [sum(k[b][m] for k in kinds.values()) for m in range(3)] for b in BROWSERS}
-    standing = sorted(BROWSERS, key=lambda b: tally[b], reverse=True)
+    # Those that could enter fewer events are not to lose by it: the share of golds places them, then that of silvers and bronzes.
+    share = {b: [n / open_to[b] for n in tally[b]] for b in BROWSERS}
+    standing = sorted(BROWSERS, key=lambda b: share[b], reverse=True)
 
     (ROOT / "docs" / "podium.svg").write_text(stage.draw(standing, NAME, tally, kinds), encoding="utf-8", newline="\n")
-    told = "; ".join(f"{i + 1}. {NAME[b]}, {tally[b][0]} gold" for i, b in enumerate(standing))
+    told = "; ".join(f"{i + 1}. {NAME[b]}, {tally[b][0]} gold of {open_to[b]}" for i, b in enumerate(standing))
     out = [START, "", "## Podium", ""]
     out += [
         f'<p align="center"><img alt="{told}" src="docs/podium.svg" width="860"></p>',
         "",
-        f"| Place | Browser | {GOLD} Gold | {SILVER} Silver | {BRONZE} Bronze | Total |",
-        "|---:|---|---:|---:|---:|---:|",
+        f"| Place | Browser | Score | {GOLD} Gold | {SILVER} Silver | {BRONZE} Bronze | No medal | Events |",
+        "|---:|---|---:|---:|---:|---:|---:|---:|",
     ]
     for i, b in enumerate(standing):
         g, s, z = tally[b]
-        out.append(f"| {i + 1} | {LOGO[b]} | {g} | {s} | {z} | {g + s + z} |")
+        out.append(f"| {i + 1} | {LOGO[b]} | **{share[b][0]:.0%}** | {g} | {s} | {z} | {open_to[b] - g - s - z} | {open_to[b]} |")
     out += [
         "",
-        "Placings count the medals of every event on this page, ordered by golds, then silvers, then bronzes. Where they come from "
+        "The score is the share of golds in the events a browser could win, and places them; then silvers count, then bronzes. An event is open to a browser "
+        "if it was ranked there, or was run and came to nothing. It is not if the browser could not be run or measured for it: Safari only exists on a Mac, and it and "
+        "Opera are not measured for speed and memory beside the rest. Where the medals come from "
         f"({GOLD} / {SILVER} / {BRONZE}):",
         "",
         "| Events | " + " | ".join(LOGO[b] for b in standing) + " |",
@@ -560,6 +586,9 @@ def main():
         "|---|" + ":---:|" * len(BROWSERS) + "---|",
     ]
     out += feature_rows
+    if alone:
+        out += ["", "### Only in Swish", "", "None of the other browsers has these in full. With nobody to compete against they are not events, and earn no medals.", ""]
+        out += alone
     out += [
         "",
         "The Swish column is kept in step with the code by hand; the other feature columns are curated and may lag "

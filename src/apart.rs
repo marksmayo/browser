@@ -16,7 +16,7 @@ use crate::font::Fonts;
 use crate::interact::Editable;
 use crate::layout::{Image, Kind, LBox, Replaced};
 use crate::map::HashMap;
-use crate::net::Net;
+use crate::net::{Net, Resource};
 use crate::page::Page;
 use crate::tabhost::{Cmd, Note, Remote};
 use crate::workers::Message;
@@ -46,6 +46,8 @@ pub enum Down {
     /// It is in a frame: the addresses of the documents that hold it, the nearest first, and
     /// whether it may send them elsewhere.
     Framed(Vec<Url>, Away),
+    /// What it is about to be sent to is fetched already: here it is.
+    Holds(Url, Box<Resource>),
     /// A message for its scripts, from the origin given, for them only if theirs is `target`.
     Post { data: Message, origin: String, target: String },
     /// Something else has the keyboard now.
@@ -186,6 +188,9 @@ thread_local! {
     static AWAY: Cell<Away> = const { Cell::new(Away::Usual) };
     /// What the page of this thread has to say to the one around it.
     static UPS: RefCell<Vec<Up>> = const { RefCell::new(Vec::new()) };
+    /// What was fetched for a frame of the page's own, and is to be a page apart all the same: a PDF,
+    /// whose viewer no script of the page is to reach.
+    static HELD: RefCell<Option<(NodeId, Resource)>> = const { RefCell::new(None) };
     /// Wakes this thread out of waiting for its window.
     static WAKER: RefCell<Option<Arc<dyn Fn() + Send + Sync>>> = const { RefCell::new(None) };
     static VISIBLE: Cell<bool> = const { Cell::new(true) };
@@ -235,6 +240,17 @@ pub fn acted() {
     ACTED.with(|a| a.set(Some(Instant::now())));
 }
 
+/// Has the user done something on the page of this thread, a moment ago?
+pub fn lately() -> bool {
+    ACTED.with(|a| a.get()).is_some_and(|t| t.elapsed() < ACTING)
+}
+
+/// As if nobody had touched the page for a while.
+#[cfg(test)]
+pub fn unacted() {
+    ACTED.with(|a| a.set(None));
+}
+
 /// A script of the page of this thread sends a message to the page around it, or to the outermost.
 pub fn say_up(data: Message, origin: String, target: String, top: bool) {
     if framed() {
@@ -248,7 +264,7 @@ pub fn go_up(url: Url, top: bool, from: &Url) -> bool {
     let Some(list) = above() else { return false };
     let holder = if top { list.last() } else { list.first() };
     let own = holder.is_some_and(|h| h.origin() == from.origin());
-    let lately = ACTED.with(|a| a.get()).is_some_and(|t| t.elapsed() < ACTING);
+    let lately = lately();
     let may = match AWAY.with(|a| a.get()) {
         Away::Usual => own || lately,
         Away::Acted => lately,
@@ -298,13 +314,25 @@ pub fn ending() -> usize {
     APART.with(|a| a.borrow().ending.iter().filter(|t| t.strong_count() > 0).count())
 }
 
-/// Start a page for the frame of an element, at an address of another origin than the page's.
+/// Keep what was fetched for the frame of an element until a page is started for it.
+pub fn hold(el: NodeId, r: Resource) {
+    HELD.with(|h| *h.borrow_mut() = Some((el, r)));
+}
+
+/// Is there something kept for the frame of an element?
+pub fn holds(el: NodeId) -> bool {
+    HELD.with(|h| h.borrow().as_ref().is_some_and(|h| h.0 == el))
+}
+
+/// Start a page for the frame of an element, at an address of another origin than the page's, or
+/// with what is held for it.
 /// `above` are the documents that will hold it, the nearest first, and `room` what it will
 /// probably have. Answers false if there are too many already.
 pub fn open(el: NodeId, url: Url, mut above: Vec<Url>, room: (f32, f32), away: Away) -> bool {
     if let Some(more) = self::above() {
         above.extend(more.iter().cloned());
     }
+    let held = HELD.with(|h| h.borrow_mut().take()).filter(|h| h.0 == el);
     APART.with(|a| {
         let mut a = a.borrow_mut();
         a.end(el);
@@ -329,6 +357,9 @@ pub fn open(el: NodeId, url: Url, mut above: Vec<Url>, room: (f32, f32), away: A
         kid.remote.send(Cmd::Far(Down::Framed(above, away)));
         kid.remote.send(Cmd::Visible(VISIBLE.with(|v| v.get())));
         kid.view();
+        if let Some((_, r)) = held {
+            kid.remote.send(Cmd::Far(Down::Holds(url.clone(), Box::new(r))));
+        }
         kid.remote.send(Cmd::Load { id: kid.load, url, push: false, start_page: None, live: a.live });
         a.kids.insert(el, kid);
         true
@@ -508,7 +539,8 @@ pub fn gather(dom: &Dom, at: &Url) -> Option<Url> {
                     // The page in the frame goes elsewhere by itself: a link in it, or a script.
                     Note::Navigate(url) => goes.push((el, url)),
                     Note::UrlChanged(url) => kid.url = url,
-                    Note::ScrollTo(y) => {
+                    Note::ScrollTo(y, height) => {
+                        kid.height = height;
                         kid.scroll_to(y);
                     }
                     Note::WheelUnhandled(dy) => {

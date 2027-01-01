@@ -5,13 +5,13 @@ README is the scoreboard: every item here should end up moving an event there.
 
 ## How long it will take
 
-**About 253 hours of work, which is likely to be one to two weeks** (estimated on 1 January 2027).
+**About 256 hours of work, which is likely to be one to two weeks** (estimated on 1 January 2027).
 That is with coding agents doing the work, about three at a time:
 
 - Three at a time without a pause would be under 4 days, and one at a time 11 days.
 - The rest is an allowance, not a measurement: for merging and review, waiting for CI, builds that slow each
   other down on one machine, limits on use, and work that has to be done again.
-- The fifteen largest tasks (XL) are close to half of the hours, and some wait for others, so more
+- The sixteen largest tasks (XL) are close to half of the hours, and some wait for others, so more
   agents do not help in proportion. If they go badly, it is three weeks or more.
 
 It covers building and testing, not what only people can do or decide: buying signing certificates (4.24),
@@ -25,11 +25,11 @@ Chrome in every page.
 |---|---:|---:|---:|---:|---:|---:|
 | 1. Targets | 2 | 2 | 0 | 0 | 0 | 1 |
 | 2. Extensions | 11 | 1 | 5 | 5 | 0 | 18 |
-| 3. Engine | 65 | 8 | 27 | 19 | 11 | 166.5 |
+| 3. Engine | 66 | 9 | 29 | 16 | 12 | 169.5 |
 | 4. Browser features | 25 | 5 | 10 | 6 | 4 | 59.5 |
 | 5. Benchmarks | 6 | 3 | 3 | 0 | 0 | 4.5 |
 | 6. Housekeeping | 4 | 1 | 3 | 0 | 0 | 3.5 |
-| **All** | **113** | **20** | **48** | **30** | **15** | **253** |
+| **All** | **114** | **21** | **50** | **27** | **16** | **256** |
 
 **Sizes** are working time for one coding agent, with its tests, builds and fixes:
 
@@ -127,10 +127,10 @@ Done:
 | 3.3 | Wrapper objects and removed nodes are never freed: collection for both | L |
 | 3.5 | Shared workers; in service workers, answers that stream, `WindowClient.navigate`, `openWindow` and `focus`, the static router; the page's policy held against where a worker's answer came from | M |
 | 3.6 | Live collections kept per collection, and undone only where a change reaches | S |
-| 3.7 | Brio: the interpreter made faster (zoo score 3,200 and more). *Under way* | L |
-| 3.8 | Brio: the baseline JIT compiler (`brio/src/jit/`) on by default: it is off unless `BRIO_JIT=on`. Needs 4.22, all tests run on Linux and on a real Mac, objects made without a call of Rust, and the cause of the small programs that it slows | L |
+| 3.7 | Brio: the interpreter made faster. The aim, a zoo score of 3,200, is reached; most of what is left is in reading properties and in calls, which Richards and DeltaBlue, the slowest two, consist of | M |
+| 3.8 | Brio: the baseline JIT compiler (`brio/src/jit/`) on by default: it is off unless `BRIO_JIT=on`. Needs 4.22, all tests run on Linux and on a real Mac, objects made without a call of Rust, and a look at small programs: most that end within milliseconds are 1 to 9% slower with it, though an empty one is not, so the time that compiling takes is the likely cause | L |
 | 3.9 | Brio: an optimising compiler, with what the baseline learns about types | XL |
-| 3.10 | Brio: test262 in CI (`brio/tests/test262.rs` runs it), and the 14% of it that fail, most of them `Temporal` | L |
+| 3.10 | Brio: the 14% of test262 that fail (`brio/tests/test262.rs` runs all of it; CI ranks the browsers on a tenth, and on the proposals, with `conformance/test262.py`), most of them `Temporal` | L |
 | 3.11 | Brio: proper tail calls, decorators, `using`, async iterator helpers | M |
 | 3.12 | `Intl` in the engine, and for locales other than English | L |
 | 3.13 | WebAssembly: an interpreter of our own behind a `WebAssembly` object | L |
@@ -184,6 +184,7 @@ Done:
 | 3.29 | Transforms with real depth, and `perspective` | L |
 | 3.30 | Grid: rows of a subgrid, `justify-self: end`, items aligned to the last baseline | M |
 | 3.31 | `clip-path` shapes other than `inset()`; `border-image`; several mask layers | M |
+| 3.73 | Properties that are not read yet (`src/testpages/cssprops.html` holds them against Chrome): `object-position`, the style, colour, thickness and offset of underlines, `tab-size`, `break-spaces`, `user-select`, `isolation`, `resize`, `caret-color` and `accent-color`, `image-rendering`, `unicode-bidi`, `contain`, `content-visibility`, `hyphens: manual`, the logical ones and the shorthands of transitions in `getComputedStyle` | M |
 | 3.32 | Animations: custom properties, `@starting-style`, `animation-composition`, `getAnimations()` for CSS animations, `getComputedStyle` part way through | M |
 | 3.33 | Scroll-driven animations | M |
 | 3.34 | Columns: a box cut in two has its border and background in both, `column-fill`, `widows` and `orphans`, deeper spanning boxes | M |
@@ -221,8 +222,18 @@ Done:
   shapes, dashes, joins, gradients, patterns, clipping, masks, markers, filters, text and text on a path, `<use>`,
   `<style>`, `<foreignObject>`, the animation elements, properties from style sheets, the script interfaces).
 - `<picture>`, `srcset` and `sizes`.
+- WebRTC data channels (`src/rtc/`, `src/webrtc.js`): `RTCPeerConnection` with offers, answers, candidates,
+  restarts and statistics; STUN, ICE, DTLS 1.2 and SCTP written here. The page is told a made-up name and
+  not the machine's address. `conformance/webrtc_interop.py` tries it against Chrome.
 - Canvas 2D (`src/canvas.rs` over `src/vector.rs`), `Path2D`, `OffscreenCanvas`, `createImageBitmap`,
   export as PNG, JPEG and WebP.
+- PDF files (`src/pdf/`), in tabs and in frames: fonts, pictures, shadings, transparency and layers;
+  files with a password; zoom, fit, going to a page, links and the outline; text that can be found,
+  picked out and copied; filling in forms, and saving the file with or without what was filled in;
+  notes and fields that bring no picture of themselves.
+- Printing of PDF files (`src/print.rs`), by Ctrl+P: which pages, copies, size, layout, colour, both
+  sides and paper, with the sheets shown beside; through GDI on Windows and CUPS on a Mac and Linux;
+  or to a PDF file of the chosen pages.
 
 | # | Task | Size |
 |---|---|:---:|
@@ -236,9 +247,9 @@ Done:
 | 3.52 | `<audio>`: sound out of the machine, MP3, AAC, Opus, Vorbis, FLAC and WAV | L |
 | 3.53 | `<video>`: MP4 and WebM read, H.264 and VP9 decoded, sound and picture kept together, controls | XL |
 | 3.54 | AV1 and the machine's own video decoders; Media Source Extensions, which most streaming sites need | XL |
-| 3.55 | Web Audio | L |
-| 3.56 | WebRTC: data channels first, then camera, microphone and calls. *Under way* | XL |
-| 3.57 | Built-in PDF viewer. *Under way* | L |
+| 3.55 | Web Audio: the graph and its nodes, offline rendering, `decodeAudioData`, `AudioWorklet`; the microphone (`getUserMedia` for sound, asking the user, a sign while it is on, `enumerateDevices`) as a source. Needs the sound out and the decoders of 3.52, which come first. *Next* | XL |
+| 3.56 | WebRTC, beyond data channels: camera (capture on each system, asking the user), calls with the microphone and the sound out of 3.55, RTP, RTCP and SRTP, Opus, VP8 or H.264, an echo canceller; relays (TURN), IPv6, and announcing its made-up names on the network so that two that hide their addresses meet without a STUN server | XL |
+| 3.57 | PDF viewer: knockout groups, colour profiles, JBIG2 with Huffman codes; fields that are worked out or checked by the file's own scripts (none of them are run), forms that are XFA only | S |
 | 3.58 | Drawing by the GPU, smooth scrolling, and repainting only what changed | XL |
 
 ### Networking
@@ -312,7 +323,7 @@ Done:
 | 4.6 | Session restore, after a crash or by choice (a closed window can be opened again) | M |
 | 4.7 | A settings page | M |
 | 4.8 | Tabs: dragging, pinning, searching; full screen | M |
-| 4.9 | Printing, and print to PDF. Needs 3.37 | L |
+| 4.9 | Printing web pages, `window.print()` and its events: pages laid out for paper (3.37) as a `Pages` of `src/print.rs`, which has the panel, the printers and the spooling; and writing them as PDF | L |
 | 4.10 | Profiles | M |
 | 4.11 | A password store, kept safe by the system, with filling in | L |
 | 4.12 | Sync across devices, encrypted before it leaves the machine | XL |

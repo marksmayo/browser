@@ -1,13 +1,13 @@
 name: Popular sites
 
-# Visits a hundred live sites so it runs weekly rather than on every push.
+# Visits a hundred live sites one after another, which takes long, so it is no part of CI: it follows
+# each run of CI on main, whatever came of that. Of those that wait for one under way only the last is run.
 on:
-  schedule:
-    - cron: "17 3 * * 1"
-  workflow_dispatch:
-  push:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
     branches: [main]
-    paths: [bench/sites.py, bench/sites.txt, .github/workflows/sites.yml]
+  workflow_dispatch:
 
 permissions:
   contents: write
@@ -19,6 +19,7 @@ concurrency:
 jobs:
   tour:
     name: Visit 100 sites in a row
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.event == 'push'
     runs-on: ubuntu-latest
     timeout-minutes: 240
     steps:

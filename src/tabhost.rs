@@ -75,7 +75,8 @@ pub enum Note {
     /// The page wants to go somewhere: a link was followed, or a script said so.
     Navigate(Url),
     History(i32),
-    ScrollTo(f32),
+    /// How far down, and how tall the page is by now: its first frame may not have come yet.
+    ScrollTo(f32, f32),
     /// history.pushState: the same document under a new address.
     UrlChanged(Url),
     /// The page left a key alone; the window may act on it.
@@ -116,6 +117,8 @@ pub struct Frame {
     pub theme: Option<crate::css::Color>,
     /// What the page has for the Edit menu to act on.
     pub editable: crate::interact::Editable,
+    /// The page has something of its own to do for Ctrl+P.
+    pub prints: bool,
 }
 
 /// The window's end of a tab's page thread. Dropping it ends the thread.
@@ -189,7 +192,12 @@ impl<W: Fn()> Host<W> {
         let Some(page) = &mut self.page else { return };
         let mut out = Vec::new();
         if let Some(y) = page.pending_scroll.take() {
-            out.push(Note::ScrollTo(y));
+            let (_, vw, vh) = self.view;
+            page.layout(&mut self.net, &mut self.fonts, vw, vh);
+            // The next frame is of that place already.
+            self.view.0 = y.clamp(0.0, (page.height - vh).max(0.0));
+            self.stale = true;
+            out.push(Note::ScrollTo(y, page.height));
         }
         for (url, name) in std::mem::take(&mut page.pending_keep) {
             out.push(Note::Notice(match crate::downloads::fetch(&mut self.net, &url, &name) {
@@ -335,7 +343,7 @@ impl<W: Fn()> Host<W> {
         self.stale = false;
         let theme = crate::apps::open().and_then(|_| crate::manifest::theme(&page.dom));
         let editable = crate::apart::editable().unwrap_or_else(|| page.editable());
-        let frame = Frame { w: canvas.w, h: canvas.h, px: canvas.px, scale: canvas.scale, scroll, height: page.height, title: page.title.clone(), url: page.url.clone(), theme, editable };
+        let frame = Frame { w: canvas.w, h: canvas.h, px: canvas.px, scale: canvas.scale, scroll, height: page.height, title: page.title.clone(), url: page.url.clone(), theme, editable, prints: crate::pdf::view::prints() };
         self.tell(Note::Frame(frame));
     }
 }
@@ -371,7 +379,7 @@ fn run(cmds: Receiver<Cmd>, notes: Sender<Note>, wake: impl Fn(), own: Sender<Cm
             for _ in batch[..i].iter().filter(|c| matches!(c, Cmd::Far(crate::apart::Down::Post { .. }))) {
                 host.tell(Note::Up(crate::apart::Up::Heard));
             }
-            let keep: Vec<Cmd> = batch.drain(..i).filter(|c| matches!(c, Cmd::View { .. } | Cmd::Visible(_) | Cmd::Again | Cmd::Dev(_) | Cmd::Far(crate::apart::Down::Framed(..)))).collect();
+            let keep: Vec<Cmd> = batch.drain(..i).filter(|c| matches!(c, Cmd::View { .. } | Cmd::Visible(_) | Cmd::Again | Cmd::Dev(_) | Cmd::Far(crate::apart::Down::Framed(..) | crate::apart::Down::Holds(..)))).collect();
             batch.splice(0..0, keep);
         }
         let mut hover = None;
@@ -400,6 +408,7 @@ fn run(cmds: Receiver<Cmd>, notes: Sender<Note>, wake: impl Fn(), own: Sender<Cm
                     host.net.top = above.last().cloned();
                     crate::apart::set_above(above, away);
                 }
+                Cmd::Far(crate::apart::Down::Holds(url, r)) => drop(host.net.warm.insert(url.to_string(), *r)),
                 Cmd::Far(crate::apart::Down::Post { data, origin, target }) => {
                     // Only the origin it was meant for gets to see it.
                     host.act(|p, net, fonts| {
@@ -483,7 +492,7 @@ fn run(cmds: Receiver<Cmd>, notes: Sender<Note>, wake: impl Fn(), own: Sender<Cm
                     if let Some((at, of, scroll)) = host.act(|p, net, fonts| p.seek(net, fonts, &text, step)) {
                         host.tell(Note::Found(at, of));
                         if let Some(y) = scroll {
-                            host.tell(Note::ScrollTo(y));
+                            host.tell(Note::ScrollTo(y, host.page.as_ref().map_or(0.0, |p| p.height)));
                         }
                     }
                 }

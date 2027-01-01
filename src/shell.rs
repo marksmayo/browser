@@ -172,6 +172,8 @@ struct Tab {
     found: (usize, usize),
     /// What the page has for the Edit menu to act on, as of its last frame.
     editable: Editable,
+    /// The page can print itself.
+    prints: bool,
     /// The developer tools, while they show.
     dev: Option<Box<dev::Panel>>,
     /// The page can be kept as an app.
@@ -182,7 +184,7 @@ impl Tab {
     fn new(wake: &Wake) -> Tab {
         let wake = wake.clone();
         Tab { remote: crate::tabhost::spawn(move || wake()), loading: None, load_id: 0, frame: None, title: String::new(), url: None, height: 0.0, link: None, scroll: 0.0, sent: (0.0, 0.0, 0.0, 0.0),
-            zoom: 1.0, history: Vec::new(), hist_pos: 0, find: None, found: (0, 0), marked: false, reader: false, editable: Editable::default(), dev: None, offer: None }
+            zoom: 1.0, history: Vec::new(), hist_pos: 0, find: None, found: (0, 0), marked: false, reader: false, editable: Editable::default(), prints: false, dev: None, offer: None }
     }
 }
 
@@ -426,6 +428,7 @@ impl App {
             link: self.spot_link.is_some(),
             bar: self.places.shown,
             app: tab.offer.is_some(),
+            prints: tab.prints,
         }
     }
 
@@ -609,6 +612,8 @@ impl App {
             Act::NewWindow => new_window(crate::ext::private()),
             Act::NewPrivate => new_window(true),
             Act::OpenFile => self.open_file(),
+            // The page does it, as it does when it gets the keys.
+            Act::Print => self.tabs[self.active].remote.send(Cmd::Key { name: "p".into(), text: String::new(), mods: crate::interact::CTRL, down: true }),
             Act::CloseTab => return self.close_tab(self.active),
             Act::Quit => return true,
             Act::Cut => self.edit(Edit::Cut),
@@ -905,6 +910,7 @@ impl App {
                 let tab = &mut self.tabs[i];
                 tab.height = frame.height;
                 tab.editable = frame.editable;
+                tab.prints = frame.prints;
                 if tab.loading.is_none() {
                     if self.live && tab.title != frame.title {
                         crate::places::name(&frame.url, &frame.title);
@@ -951,8 +957,9 @@ impl App {
             Note::Navigate(url) if self.leaves(&url) => {}
             Note::Navigate(url) => self.load_tab(i, url, true),
             Note::History(d) => self.go_tab(i, d as isize),
-            Note::ScrollTo(y) => {
+            Note::ScrollTo(y, height) => {
                 let tab = &mut self.tabs[i];
+                tab.height = height;
                 tab.scroll = y.clamp(0.0, (tab.height - vh).max(0.0));
                 self.send_view(i);
             }
@@ -1912,6 +1919,8 @@ impl App {
                 self.switch_tab(if self.mods.shift_key() { (self.active + n - 1) % n } else { (self.active + 1) % n });
             }
             Key::Named(NamedKey::F5) => quit |= self.run(Act::Reload),
+            // With the keyboard in the page, the page gets it like any other key.
+            Key::Character(c) if ctrl && !alt && !shift && self.editing && c.eq_ignore_ascii_case("p") && self.tabs[self.active].prints => quit |= self.run(Act::Print),
             Key::Named(NamedKey::F9) => quit |= self.run(Act::Reader),
             Key::Named(NamedKey::F1) => quit |= self.run(Act::Help),
             Key::Named(NamedKey::ArrowLeft) if alt => quit |= self.run(Act::Back),
@@ -2841,6 +2850,14 @@ mod tests {
         assert!(!app.editing);
         key(&mut app, "Escape");
         assert_eq!(app.tabs[0].find, None);
+    }
+
+    #[test]
+    fn a_page_may_scroll_as_it_loads() {
+        // Before its first frame, when the window does not know yet how tall it is.
+        let first = site("scrolls", &[("a.html", "<!DOCTYPE html><title>A</title><body style='margin:0'><div style='height:3000px'></div><script>scrollTo(0,700)</script>")]);
+        let mut app = window(first);
+        until(&mut app, "the page to be painted where it went", |a| a.tabs[0].scroll == 700.0 && a.tabs[0].frame.as_ref().is_some_and(|f| f.scroll == 700.0));
     }
 
     #[test]

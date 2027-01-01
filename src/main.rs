@@ -376,7 +376,9 @@ fn run() {
         if !full_page {
             page.uncover_fragment(&mut net, &mut fonts);
         }
-        let scroll = if full_page { 0.0 } else { page.fragment_scroll(vh) };
+        // Where its scripts took it, or what the address names.
+        let to = page.pending_scroll.map(|y| y.clamp(0.0, (page.height - vh).max(0.0)));
+        let scroll = if full_page { 0.0 } else { to.unwrap_or_else(|| page.fragment_scroll(vh)) };
         page.paint(&mut canvas, &mut fonts, 0.0, scroll);
         let t = Instant::now();
         if let Err(e) = write_png(path, &canvas) {

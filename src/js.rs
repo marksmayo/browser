@@ -19,7 +19,7 @@ use std::time::Instant;
 use url::Url;
 
 /// What makes up the platform, in order.
-const PRELUDE: [(&str, &str); 6] = [("dom.js", include_str!("dom.js")), ("streams.js", include_str!("streams.js")), ("workers.js", include_str!("workers.js")), ("xml.js", include_str!("xml.js")), ("idb.js", include_str!("idb.js")), ("later.js", include_str!("later.js"))];
+const PRELUDE: [(&str, &str); 7] = [("dom.js", include_str!("dom.js")), ("streams.js", include_str!("streams.js")), ("workers.js", include_str!("workers.js")), ("xml.js", include_str!("xml.js")), ("webrtc.js", include_str!("webrtc-lazy.js")), ("idb.js", include_str!("idb.js")), ("later.js", include_str!("later.js"))];
 
 #[path = "xmljs.rs"]
 mod xmljs;
@@ -1215,9 +1215,11 @@ fn frames_apart(v: &mut Vec<(&'static str, NativeFn)>) {
             _ => crate::apart::Away::Usual,
         };
         Ok(Value::from(host(|h| {
-            let Some(url) = Url::parse(&to).ok().filter(|u| matches!(u.scheme(), "http" | "https")) else { return false };
+            // What was fetched for it already may have come from anywhere a frame of the page's own may.
+            let held = crate::apart::holds(el);
+            let Some(url) = Url::parse(&to).ok().filter(|u| held || matches!(u.scheme(), "http" | "https")) else { return false };
             // The page's policy says what its frames may show.
-            if !crate::csp::within(h.dom.top(el), || crate::csp::frame(&url)) {
+            if !held && !crate::csp::within(h.dom.top(el), || crate::csp::frame(&url)) {
                 return false;
             }
             // What follows people from site to site is not asked into a frame either.
@@ -1937,6 +1939,22 @@ fn natives() -> Vec<(&'static str, NativeFn)> {
         });
         Ok(UNDEFINED)
     }));
+    // __pdfOpen(number, password) -> the page for a PDF that waited for a password, or null when none does
+    v.push(("__pdfOpen", |ctx, _, a| {
+        let (id, word) = (or_zero(a, 0, ctx)?, str_arg(a, 1, ctx)?);
+        Ok(host(|h| crate::pdf::view::unlock(id as u64, &word, h.fonts())).map_or(NULL, |html| ctx.str(&html)))
+    }));
+    // __pdfAsk(what, request) -> what the viewer wants to know or have done about the PDF a canvas shows, both
+    // as JSON; null for anyone who does not know the document's number
+    v.push(("__pdfAsk", |ctx, _, a| {
+        let (what, want) = (str_arg(a, 0, ctx)?, str_arg(a, 1, ctx)?);
+        let got = host(|h| {
+            let (said, redraw) = crate::pdf::view::ask(&what, &want, h.fonts())?;
+            h.dirty |= redraw;
+            Some(said)
+        });
+        Ok(got.map_or(NULL, |said| ctx.str(&said)))
+    }));
     v.push(("__scrollTo", |ctx, _, a| {
         let y = or_zero(a, 0, ctx)?;
         let y = if y.is_finite() { y.max(0.0) as f32 } else { 0.0 };
@@ -2303,6 +2321,9 @@ fn natives() -> Vec<(&'static str, NativeFn)> {
                     return s("auto", ctx);
                 }
             }
+            if let Some(v) = h.dom.element(n).filter(|_| pseudo == 0).and_then(|e| crate::svgcss::by_attribute(&st, e, &prop)) {
+                return s(&v, ctx);
+            }
             let mut used = || {
                 if pseudo != 0 {
                     return None;
@@ -2378,11 +2399,19 @@ fn natives() -> Vec<(&'static str, NativeFn)> {
             // the asker on: that is no more for this page to see, and is shown as a page of its own.
             let far = got.as_ref().is_some_and(|r| matches!(r.url.scheme(), "http" | "https") && r.url.origin() != h.base.origin());
             let got = got.filter(|_| !far);
-            if far {
-                kind = "far";
-            }
             // A document may refuse to be shown in a frame, or in the frames of others.
-            let got = got.filter(|r| frame.is_none() || crate::csp::may_be_framed(&r.headers, &r.url, &h.base));
+            let mut got = got.filter(|r| frame.is_none() || crate::csp::may_be_framed(&r.headers, &r.url, &h.base));
+            // A PDF in a frame is shown by the viewer built in, a page of the browser's own making. The
+            // page around it is not to read what is filled in there, nor to work its buttons: whatever
+            // the PDF's origin, its viewer is a page apart.
+            let pdf = frame.filter(|_| got.as_ref().is_some_and(crate::pdf::view::shows));
+            if let Some((f, r)) = pdf.and_then(|f| Some((f, got.take()?))) {
+                crate::style::visit(Some(&h.base), &r.url);
+                crate::apart::hold(f, r);
+            }
+            if far || pdf.is_some() {
+                kind = if far { "far" } else { "pdf" };
+            }
             if let Some(r) = got {
                 if frame.is_some() && !matches!(r.url.scheme(), "data" | "blob" | "about") {
                     crate::csp::frame_doc(doc, &r.url, &r.headers);
@@ -2644,6 +2673,22 @@ fn natives() -> Vec<(&'static str, NativeFn)> {
         };
         crate::loads::say(id, what);
         Ok(UNDEFINED)
+    }));
+    // __rtc(what, ..) -> JSON: what WebRTC asks of `rtc::api`; `open` starts a peer connection's
+    // network side and gives the number under which `__arrived` tells what comes of it.
+    v.push(("__rtc", |ctx, _, a| {
+        let (op, x, y, z) = (str_arg(a, 0, ctx)?, str_arg(a, 1, ctx)?, str_arg(a, 2, ctx)?, str_arg(a, 3, ctx)?);
+        if op == "open" {
+            let secure = host(|h| matches!(h.base.scheme(), "https" | "file") || matches!(h.base.host_str(), Some("localhost" | "127.0.0.1" | "[::1]")));
+            return Ok(Value::from(crate::loads::peer(&x, secure)));
+        }
+        Ok(s(&crate::rtc::api::call(&op, &x, &y, &z), ctx))
+    }));
+    // __rtcLoad() -> function: WebRTC's part of the platform, read the first time a page asks for it.
+    v.push(("__rtcLoad", |ctx, _, _| {
+        let how = brio::parser::Options { module: false, strict: false, outer: None, eval: false };
+        let p = ctx.parse(include_str!("webrtc.js").encode_utf16().collect(), "webrtc.js", how)?;
+        ctx.run_script(p)
     }));
     v.push(("__cookies", |ctx, _, _| Ok(s(&host(|h| crate::cookies::for_script(&h.base)), ctx))));
     v.push(("__setCookie", |ctx, _, a| {
