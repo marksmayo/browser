@@ -778,6 +778,132 @@ pub mod tests {
         assert_eq!(out, [Move((0.0, 0.0)), Cubic((10.0, 0.0), (30.0, 30.0), (70.0, 30.0)), Cubic((120.0, 30.0), (180.0, 0.0), (250.0, 0.0)), Close]);
     }
 
+    /// A font put together from its parts, where the top dictionary has the place of each part
+    /// after the operators given; `head` is written before those.
+    fn assembled(head: Vec<u8>, parts: &[(&[u8], Vec<u8>)]) -> Vec<u8> {
+        let front = [vec![1u8, 0, 4, 2], index(&[b"Parts".to_vec()])].concat();
+        let (strings, global) = (index(&[b"odd".to_vec()]), index(&[[op(&[3, 4], &[5]), vec![11]].concat()]));
+        let top_len = head.len() + parts.iter().map(|p| 5 + p.0.len()).sum::<usize>();
+        let mut at = front.len() + 2 + 1 + 4 + top_len + strings.len() + global.len();
+        let mut top = head;
+        for (what, part) in parts {
+            top.push(29);
+            top.extend((at as u32).to_be_bytes());
+            top.extend(*what);
+            at += part.len();
+        }
+        let body: Vec<u8> = parts.iter().flat_map(|p| p.1.clone()).collect();
+        [front, index(&[top]), strings, global, body].concat()
+    }
+
+    /// A glyph that moves to the origin and then does as it is told.
+    fn glyph(steps: &[Vec<u8>]) -> Vec<u8> {
+        [op(&[0, 0], &[21]), steps.concat(), vec![14]].concat()
+    }
+
+    fn drawn(f: &Cff, g: u32) -> Vec<Seg> {
+        let mut out = Vec::new();
+        f.outline(g, &mut out);
+        out
+    }
+
+    #[test]
+    fn a_font_of_many_parts_finds_each_glyphs_own() {
+        // 0.5 and 0.002 as reals: a digit to half a byte, 10 for the point, 15 at the end; and with an exponent.
+        let (half, small, tenth) = (vec![30, 0x0A, 0x5F], vec![30, 0x2C, 0x3F], vec![30, 0xE1, 0xC1, 0xFF]);
+        let matrix = |k: &Vec<u8>| [k.clone(), num(0), num(0), k.clone(), num(0), num(0), vec![12, 7]].concat();
+        let chars = index(&[vec![14], glyph(&[op(&[10], &[6])]), glyph(&[op(&[20], &[6])]), glyph(&[op(&[-107], &[29])])]);
+        for (select, wide) in [(vec![0, 0, 0, 1, 1], [0, 0, 1, 1]), (vec![3, 0, 2, 0, 0, 0, 0, 2, 1, 0, 4], [0, 0, 1, 1]), (vec![9], [0; 4])] {
+            // Two parts, whose glyphs are 300 and 700 wide where they do not say; their private dictionaries come first.
+            let (one, two) = (op(&[300], &[20]), op(&[700], &[20]));
+            let head = [op(&[1, 1, 0], &[12, 30]), matrix(&half)].concat();
+            let build = |at: i32| {
+                let part = |size: &Vec<u8>, at: i32| [matrix(&small), num(size.len() as i32), vec![28], (at as i16).to_be_bytes().to_vec(), vec![18]].concat();
+                // The characters of the glyphs: 500 and the one after, then 9, as ranges of two kinds.
+                let sets = [vec![2u8, 1, 244, 0, 1, 0, 9, 0, 9], vec![1u8, 1, 244, 1, 0, 9, 9]];
+                let set = sets[(select[0] == 3) as usize].clone();
+                assembled(head.clone(), &[(&[12, 99], [one.clone(), two.clone()].concat()), (&[15], set), (&[17], chars.clone()), (&[12, 36], index(&[part(&one, at), part(&two, at + one.len() as i32)])), (&[12, 37], select.clone())])
+            };
+            // (Where they come to lie does not hang on the number written for it.)
+            let whole = build(1000);
+            let at = whole.windows(one.len() + two.len()).position(|w| w == [one.clone(), two.clone()].concat()).unwrap();
+            let f = Cff::parse(build(at as i32)).unwrap();
+            assert!(f.cid_keyed && f.name(1).is_empty() && f.by_name("A").is_none());
+            assert_eq!([500, 501, 9, 7, 1 << 20].map(|c| f.by_cid(c)), [1, 2, 3, 0, 0]);
+            assert!((f.matrix[0] - 0.001).abs() < 1e-9 && f.matrix[1] == 0.0, "half of two thousandths: {:?}", f.matrix);
+            assert_eq!([0, 1, 2, 3].map(|g| f.outline(g, &mut Vec::new()).unwrap()), wide.map(|w| [300.0, 700.0][w]));
+            assert_eq!(drawn(&f, 3), [Seg::Move((0.0, 0.0)), Seg::Line((3.0, 4.0)), Seg::Close], "a subroutine of the whole font");
+        }
+        assert_eq!(dict(&[tenth, vec![1], op(&[-1000, 3000], &[2])].concat()), [(1, vec![-0.1]), (2, vec![-1000.0, 3000.0])]);
+    }
+
+    #[test]
+    fn a_font_brings_its_own_encoding() {
+        let chars = index(&[vec![14], vec![14], vec![14], vec![14]]);
+        let set = vec![0u8, 0, 34, 0, 35, 0, 36];
+        let codes = |encoding: Vec<u8>| {
+            let f = Cff::parse(assembled(Vec::new(), &[(&[15], set.clone()), (&[17], chars.clone()), (&[16], encoding)])).unwrap();
+            [10, 11, 12, 20, 200].map(|c| f.encoding[c])
+        };
+        assert_eq!(codes(vec![0, 3, 10, 12, 20]), [1, 0, 2, 3, 0]);
+        assert_eq!(codes(vec![1, 2, 10, 1, 200, 0]), [1, 2, 0, 0, 3]);
+        // And codes besides, by the name of the glyph: B, and one that is not there.
+        assert_eq!(codes(vec![0x80, 1, 10, 2, 200, 0, 35, 12, 0, 99]), [1, 0, 0, 0, 2]);
+        assert_eq!(codes(vec![7, 3, 10, 11, 12]), [0; 5]);
+        // The sets that all readers know are only named.
+        for (which, name) in [(1, "exclamsmall"), (2, "dollaroldstyle")] {
+            let f = Cff::parse(assembled(op(&[which], &[15]), &[(&[17], chars.clone())])).unwrap();
+            assert!(f.by_name(name).is_some(), "{which}: {:?}", [1, 2, 3].map(|g| f.name(g)));
+        }
+    }
+
+    #[test]
+    fn every_operator_of_a_charstring_does_its_work() {
+        use Seg::*;
+        // What numbers a sum leaves, seen as how far a line goes along and up.
+        let sums: [(&[(&[i32], &[u8])], (f32, f32)); 18] = [
+            (&[(&[-5], &[12, 9]), (&[7], &[12, 14])], (5.0, -7.0)),
+            (&[(&[16], &[12, 26]), (&[0], &[12, 5])], (4.0, 1.0)),
+            (&[(&[2, 3], &[12, 10]), (&[2, 3], &[12, 11])], (5.0, -1.0)),
+            (&[(&[9, 2], &[12, 12]), (&[9, 2], &[12, 24])], (4.5, 18.0)),
+            (&[(&[1, 2], &[12, 3]), (&[1, 0], &[12, 3])], (1.0, 0.0)),
+            (&[(&[0, 2], &[12, 4]), (&[0, 0], &[12, 4])], (1.0, 0.0)),
+            (&[(&[2, 2], &[12, 15]), (&[2, 1], &[12, 15])], (1.0, 0.0)),
+            (&[(&[2, 3, 4], &[12, 18])], (2.0, 3.0)),
+            (&[(&[2], &[12, 23])], (2.0, 0.5)),
+            (&[(&[6], &[12, 27])], (6.0, 6.0)),
+            (&[(&[6, 8], &[12, 28])], (8.0, 6.0)),
+            (&[(&[6, 1], &[12, 29])], (6.0, 0.0)),
+            (&[(&[6, 0], &[12, 29])], (6.0, 6.0)),
+            (&[(&[1, 2, 3, 3, 1], &[12, 30]), (&[], &[12, 18])], (3.0, 1.0)),
+            (&[(&[8, 3], &[12, 20]), (&[1, 3], &[12, 21])], (1.0, 8.0)),
+            (&[(&[1, 99], &[12, 21])], (1.0, 0.0)),
+            (&[(&[5, 6, 1, 2], &[12, 22]), (&[5, 6, 2, 1], &[12, 22])], (5.0, 6.0)),
+            (&[(&[9, 0], &[12, 12]), (&[1000, -1000], &[12, 10])], (0.0, 0.0)),
+        ];
+        for (steps, (x, y)) in sums {
+            let code = glyph(&[steps.iter().flat_map(|s| op(s.0, s.1)).collect(), vec![5]]);
+            let f = Cff::parse(font(&[(34, code)], vec![11], &[])).unwrap();
+            assert_eq!(drawn(&f, 1), [Move((0.0, 0.0)), Line((x, y)), Close], "{steps:?}");
+        }
+        // Hints and the masks made of them draw nothing: four stems are one byte of mask, whatever is in it.
+        let hints = [op(&[-50, 1, 2], &[1]), op(&[1, 2], &[3]), op(&[1, 2], &[18]), op(&[1, 2], &[23]), op(&[], &[19, 21]), op(&[], &[20, 21]), op(&[5, 5], &[21]), op(&[1, 1], &[5]), vec![14]].concat();
+        let mixed = glyph(&[op(&[1, 1, 1, 1, 1, 1, 2, 3], &[24]), op(&[2, 3, 1, 1, 1, 1, 1, 1], &[25])]);
+        let bends = glyph(&[op(&[1, 0, 1, 1, 1, 0, 1, 0, 1, -1, 1, 0, 50], &[12, 35]), op(&[1, 1, 1, 1, 1, 1, 1, 1, 1], &[12, 36])]);
+        let turns = glyph(&[op(&[9, 1, 9, 1, 9, 1, 9, 1, 9, 1, 9], &[12, 37]), op(&[1, 9, 1, 9, 1, 9, 1, 9, 1, 9, 9], &[12, 37])]);
+        // A, with the accent at 193 of the standard encoding (grave) 10 along and 20 up.
+        let (letter, grave) = (glyph(&[op(&[4], &[6])]), glyph(&[op(&[5], &[7])]));
+        let both = op(&[10, 20, 65, 193], &[14]);
+        let f = Cff::parse(font(&[(35, hints), (36, mixed), (37, bends), (38, turns), (34, letter), (124, grave), (39, both), (40, vec![12, 99, 255, 0, 1, 128, 0, 22, 14])], vec![11], &[])).unwrap();
+        assert_eq!((f.outline(1, &mut Vec::new()), drawn(&f, 1)), (Some(550.0), vec![Move((5.0, 5.0)), Line((6.0, 6.0)), Close]));
+        assert_eq!(drawn(&f, 2), [Move((0.0, 0.0)), Cubic((1.0, 1.0), (2.0, 2.0), (3.0, 3.0)), Line((5.0, 6.0)), Line((7.0, 9.0)), Cubic((8.0, 10.0), (9.0, 11.0), (10.0, 12.0)), Close]);
+        assert_eq!(drawn(&f, 3), [Move((0.0, 0.0)), Cubic((1.0, 0.0), (2.0, 1.0), (3.0, 1.0)), Cubic((4.0, 1.0), (5.0, 0.0), (6.0, 0.0)), Cubic((7.0, 1.0), (8.0, 2.0), (9.0, 2.0)), Cubic((10.0, 2.0), (11.0, 3.0), (12.0, 0.0)), Close]);
+        let ends = |g: u32| drawn(&f, g).iter().filter_map(|s| if let Cubic(_, _, p) = s { Some(*p) } else { None }).collect::<Vec<_>>();
+        assert_eq!(ends(4), [(27.0, 3.0), (54.0, 0.0), (57.0, 27.0), (54.0, 54.0)], "the last comes back to the height, or the side, it began at");
+        assert_eq!(drawn(&f, 7), [Move((0.0, 0.0)), Line((4.0, 0.0)), Close, Move((10.0, 20.0)), Line((10.0, 25.0)), Close]);
+        assert_eq!(drawn(&f, 8), [Move((1.5, 0.0)), Close], "what is not known is passed over, and a number may have a fraction");
+    }
+
     #[test]
     fn a_damaged_font_is_refused_or_draws_what_it_can() {
         let whole = font(&[(34, [op(&[0, 0], &[21]), op(&[400], &[6]), op(&[-107], &[10]), op(&[], &[14])].concat())], [op(&[-107], &[10]), vec![11]].concat(), &[]);
