@@ -710,6 +710,17 @@ mod tests {
         assert_eq!((from_firefox(b"mozLz40\0\x05\0\0\0\xF0"), from_firefox(b"not one"), from_firefox_json("{\"type\":\"other\"}")), (None, None, None));
     }
 
+    /// How many bookmarks the browsers of this machine have, for a look by hand (`--ignored`).
+    /// It says numbers and nothing else, and keeps nothing.
+    #[test]
+    #[ignore]
+    fn count_what_is_installed_here() {
+        let dir = |v: &str| std::env::var_os(v).map(PathBuf::from);
+        for f in installed_in(dir("LOCALAPPDATA").as_deref(), dir("APPDATA").as_deref(), dir("USERPROFILE").or_else(|| dir("HOME")).as_deref()) {
+            println!("{}: {:?}", f.name, read_file(&f.path).map(|r| (r.bar.len(), r.other.len(), r.count(), r.scripts())).map_err(|_| "could not be read"));
+        }
+    }
+
     /// What Safari keeps in `Bookmarks.plist`.
     fn safari() -> Value {
         let leaf = |title: &str, url: &str| serde_json::json!({ "WebBookmarkType": "WebBookmarkTypeLeaf", "URLString": url, "URIDictionary": { "title": title }, "WebBookmarkUUID": "x" });
