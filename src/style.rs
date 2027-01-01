@@ -444,7 +444,7 @@ impl Style {
     pub fn set_overflow(&mut self, o: Overflow) {
         (self.overflow, self.overflow_x, self.overflow_y) = (o, o, o);
     }
-    /// Overflow 3, 3.1: a box that scrolls in one direction does so in the other.
+    /// Overflow 3, 3.1: a box that scrolls in one direction does so in the other, unless it cuts off there.
     fn join_overflow(&mut self) {
         let still = |o| matches!(o, Overflow::Visible | Overflow::Clip);
         if still(self.overflow_x) && still(self.overflow_y) {
@@ -452,13 +452,11 @@ impl Style {
             return;
         }
         for o in [&mut self.overflow_x, &mut self.overflow_y] {
-            *o = match *o {
-                Overflow::Visible => Overflow::Auto,
-                Overflow::Clip => Overflow::Hidden,
-                o => o,
-            };
+            if *o == Overflow::Visible {
+                *o = Overflow::Auto;
+            }
         }
-        self.overflow = if self.overflow_x == Overflow::Hidden { self.overflow_y } else { self.overflow_x };
+        self.overflow = if matches!(self.overflow_x, Overflow::Hidden | Overflow::Clip) { self.overflow_y } else { self.overflow_x };
     }
     pub fn is_abs(&self) -> bool {
         matches!(self.position, Position::Absolute | Position::Fixed)
@@ -733,6 +731,11 @@ fn apply(st: &mut Style, parent: &Style, prop: Prop, val: &Val, cx: &Ctx) {
     }
     let em = st.font_size;
     let size = |l: &Len| to_size(*l, em, cx);
+    // A sum that comes to less than nothing is nothing (Values 4, 10.12).
+    let least0 = |l: &Len| match size(l) {
+        Size::Px(v) if v < 0.0 => Size::Px(0.0),
+        other => other,
+    };
     match (prop, val) {
         (P::Display, Val::Display(d)) => {
             st.flow_root = *d == Display::FlowRoot;
@@ -1018,24 +1021,20 @@ fn apply(st: &mut Style, parent: &Style, prop: Prop, val: &Val, cx: &Ctx) {
         (P::JustifySelf, Val::Align(a, s)) => (st.justify_self, st.safety[5]) = (*a, *s),
         (P::FlexGrow, Val::Num(n)) => st.flex_grow = *n,
         (P::FlexShrink, Val::Num(n)) => st.flex_shrink = *n,
-        // A sum that comes to less than nothing is nothing (Values 4, 10.12).
-        (P::FlexBasis, Val::Len(l)) => st.flex_basis = match size(l) {
-            Size::Px(v) if v < 0.0 => Size::Px(0.0),
-            other => other,
-        },
+        (P::FlexBasis, Val::Len(l)) => st.flex_basis = least0(l),
         (P::Order, Val::Int(i)) => st.order = i.unwrap_or(0),
         (P::RowGap, Val::Len(l)) => st.gap.0 = size(l),
         (P::ColumnGap, Val::Len(l)) => st.gap.1 = size(l),
-        (P::GridTemplateColumns, Val::GridTemplate(t)) => st.grid_columns = Rc::new(t.map(&size)),
-        (P::GridTemplateRows, Val::GridTemplate(t)) => st.grid_rows = Rc::new(t.map(&size)),
+        (P::GridTemplateColumns, Val::GridTemplate(t)) => st.grid_columns = Rc::new(t.map(&least0)),
+        (P::GridTemplateRows, Val::GridTemplate(t)) => st.grid_rows = Rc::new(t.map(&least0)),
         (P::GridColumnStart, Val::GridLine(l)) => st.grid_place[0] = l.clone(),
         (P::GridColumnEnd, Val::GridLine(l)) => st.grid_place[1] = l.clone(),
         (P::GridRowStart, Val::GridLine(l)) => st.grid_place[2] = l.clone(),
         (P::GridRowEnd, Val::GridLine(l)) => st.grid_place[3] = l.clone(),
         (P::GridAutoFlow, Val::GridFlow(column, dense)) => st.grid_flow = (*column, *dense),
         (P::GridTemplateAreas, Val::GridAreas(a)) => st.grid_areas = a.clone(),
-        (P::GridAutoColumns, Val::GridTracks(t)) => st.grid_auto[0] = t.iter().map(|t| t.map(&size)).collect(),
-        (P::GridAutoRows, Val::GridTracks(t)) => st.grid_auto[1] = t.iter().map(|t| t.map(&size)).collect(),
+        (P::GridAutoColumns, Val::GridTracks(t)) => st.grid_auto[0] = t.iter().map(|t| t.map(&least0)).collect(),
+        (P::GridAutoRows, Val::GridTracks(t)) => st.grid_auto[1] = t.iter().map(|t| t.map(&least0)).collect(),
         (P::BorderTopLeftRadius, Val::Len(l)) => st.radius[0] = size(l),
         (P::BorderTopRightRadius, Val::Len(l)) => st.radius[1] = size(l),
         (P::BorderBottomRightRadius, Val::Len(l)) => st.radius[2] = size(l),

@@ -4,6 +4,7 @@
 use crate::css::{ident, longhands, parse_declarations, BorderStyle, Color, Decl, Prop, Tok, Visibility};
 use crate::dom::NodeId;
 use crate::effects::{mul, Backgrounds, BgSize, Effects, Filter, Matrix, Step, IDENTITY};
+use crate::gridcss::{Bound, Part as Piece, Template, Track};
 use crate::look::{Look, Part};
 use crate::style::{copy_prop, LineH, ShadowC, Size, Style};
 use crate::map::HashMap;
@@ -442,6 +443,50 @@ fn mix_size(a: Size, b: Size, t: f32) -> Option<Size> {
     })
 }
 
+/// Grid 1, 7.2.5: track lists of the same make go from one to the other track by track. Names of
+/// lines, and a track that is not of the same kind, change half way.
+fn mix_tracks(a: &Rc<Template<Size>>, b: &Rc<Template<Size>>, t: f32) -> Option<Rc<Template<Size>>> {
+    let one = |x: Bound<Size>, y: Bound<Size>| {
+        let size = |x, y| mix_size(x, y, t).map(|s| match s {
+            Size::Px(v) => Size::Px(v.max(0.0)),
+            Size::Pct(p) => Size::Pct(p.max(0.0)),
+            s => s,
+        });
+        match (x, y) {
+            (Bound::Len(x), Bound::Len(y)) => size(x, y).map(Bound::Len),
+            (Bound::Fit(x), Bound::Fit(y)) => size(x, y).map(Bound::Fit),
+            (Bound::Fr(x), Bound::Fr(y)) => Some(Bound::Fr(mix(x, y, t).max(0.0))),
+            _ => (x == y).then_some(x),
+        }
+    };
+    let late = t >= 0.5;
+    // What of a track cannot be blended changes half way.
+    let either = |x, y| one(x, y).unwrap_or(if late { y } else { x });
+    // Repetitions have to be alike, so many of so many tracks; how many an automatic one has is not known.
+    fn alike(a: &[Piece], b: &[Piece]) -> bool {
+        let tracks = |l: &[Piece]| l.iter().filter(|p| !matches!(p, Piece::Names(_))).cloned().collect::<Vec<_>>();
+        let (a, b) = (tracks(a), tracks(b));
+        a.len() == b.len() && a.iter().zip(&b).all(|p| match p {
+            (Piece::Track(_), Piece::Track(_)) => true,
+            (Piece::Repeat(n, x), Piece::Repeat(m, y)) => n == m && alike(x, y),
+            _ => false,
+        })
+    }
+    if a.subgrid || b.subgrid || a.repeat.is_some() || b.repeat.is_some() || a.tracks.is_empty() || !alike(&a.parts, &b.parts) {
+        return None;
+    }
+    let mut out = (**if late { b } else { a }).clone();
+    // The two ends of `minmax()` each go their own way, but only to those of another `minmax()`.
+    let ranged = |t: &Track<Size>| t.min != t.max && !(matches!(t.min, Bound::Auto) && matches!(t.max, Bound::Fr(_) | Bound::Fit(_)));
+    let track = |x: &Track<Size>, y: &Track<Size>| match (one(x.min, y.min), one(x.max, y.max)) {
+        (Some(min), Some(max)) => Track { min, max },
+        _ if ranged(x) && ranged(y) => Track { min: either(x.min, y.min), max: either(x.max, y.max) },
+        _ => if late { *y } else { *x },
+    };
+    out.tracks = a.tracks.iter().zip(&b.tracks).map(|(x, y)| track(x, y)).collect();
+    Some(Rc::new(out))
+}
+
 pub fn mix_color(a: Color, b: Color, t: f32) -> Color {
     let (aa, ba) = (a.a as f32, b.a as f32);
     let alpha = mix(aa, ba, t).clamp(0.0, 255.0);
@@ -711,6 +756,8 @@ fn blend(out: &mut Style, a: &Style, b: &Style, p: Prop, t: f32) -> bool {
             true
         }
         FlexBasis => length!(flex_basis),
+        GridTemplateColumns => mix_tracks(&a.grid_columns, &b.grid_columns, t).map(|v| out.grid_columns = v).is_some(),
+        GridTemplateRows => mix_tracks(&a.grid_rows, &b.grid_rows, t).map(|v| out.grid_rows = v).is_some(),
         RowGap => length!(gap.0),
         ColumnGap => length!(gap.1),
         ZIndex => match (a.z_index, b.z_index) {
@@ -787,7 +834,7 @@ const SMOOTH: &[Prop] = {
         PaddingBottom, PaddingLeft, Top, Right, Bottom, Left, BorderTopWidth, BorderRightWidth, BorderBottomWidth, BorderLeftWidth,
         BorderTopColor, BorderRightColor, BorderBottomColor, BorderLeftColor, BorderTopLeftRadius, BorderTopRightRadius,
         BorderBottomRightRadius, BorderBottomLeftRadius, Color, BackgroundColor, Fill, Stroke, StrokeWidth, OutlineWidth, OutlineOffset,
-        OutlineColor, Opacity, FontSize, FontWeight, FontStyle, FontStretch, FontVariationSettings, FontSizeAdjust, LineHeight, LetterSpacing, WordSpacing, TextShadow, TextIndent, FlexGrow, FlexShrink, FlexBasis, Order,
+        OutlineColor, Opacity, FontSize, FontWeight, FontStyle, FontStretch, FontVariationSettings, FontSizeAdjust, LineHeight, LetterSpacing, WordSpacing, TextShadow, TextIndent, FlexGrow, FlexShrink, FlexBasis, Order, GridTemplateColumns, GridTemplateRows,
         RowGap, ColumnGap, ZIndex, Visibility, BoxShadow, Transform, Translate, Rotate, Scale, TransformOrigin, Filter, BackdropFilter,
         BackgroundPosition, BackgroundSize, FillOpacity, StrokeOpacity, StrokeMiterlimit, StrokeDasharray, StrokeDashoffset, StopColor, StopOpacity, FloodColor, FloodOpacity,
         Cx, Cy, R, Rx, Ry, X, Y, D,

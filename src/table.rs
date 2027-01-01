@@ -598,7 +598,8 @@ impl Lay<'_> {
         if shares > 0.0 {
             let rest: f32 = cols.iter().filter(|c| c.share == 0.0).map(|c| c.max).sum();
             max = cols.iter().filter(|c| c.share > 0.0).map(|c| c.max * 100.0 / c.share).fold(max, f32::max);
-            if rest > 0.0 {
+            // Shares of all there is would ask for ever more room, which a grid or a flex box takes at its word.
+            if rest > 0.0 && !(b.item && shares >= 100.0) {
                 max = max.max(rest * 100.0 / (100.0 - shares).max(0.01));
             }
             max = max.min(1e6);

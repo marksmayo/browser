@@ -2308,8 +2308,13 @@ fn natives() -> Vec<(&'static str, NativeFn)> {
             // Sizing 3, 5.4: only an item has an automatic least size.
             if (prop == "min-width" && st.min_width.is_auto() || prop == "min-height" && st.min_height.is_auto()) && pseudo == 0 {
                 use css::Display::*;
-                let above = h.dom.up(n).filter(|&p| h.dom.element(p).is_some()).and_then(|p| h.style_of(p)).map(|p| p.display);
-                if matches!(above, Some(Flex | InlineFlex | Grid | InlineGrid)) && !st.is_abs() {
+                let mut above = h.dom.up(n);
+                // A box that is not there leaves its children to the one around it.
+                while let Some(p) = above.filter(|&p| h.style_of(p).is_some_and(|s| s.display == Contents)) {
+                    above = h.dom.up(p);
+                }
+                let above = above.filter(|&p| h.dom.element(p).is_some()).and_then(|p| h.style_of(p)).map(|p| p.display);
+                if matches!(above, Some(Flex | InlineFlex | Grid | InlineGrid)) && !st.is_abs() && st.display != None {
                     return s("auto", ctx);
                 }
             }
@@ -2909,6 +2914,23 @@ fn natives() -> Vec<(&'static str, NativeFn)> {
         let (name, value) = (str_arg(a, 0, ctx)?, str_arg(a, 1, ctx)?);
         Ok(match crate::cssx::expand_shorthand(&name, &css::tokenize(&value)) {
             Some(parts) => texts(&parts.into_iter().flat_map(|(n, v)| [n.to_string(), v]).collect::<Vec<_>>(), ctx),
+            None => NULL,
+        })
+    }));
+    // __cssGrid(property, value...) -> the value of a grid property in the usual words, or null; of a
+    // shorthand, given the values of its longhands, the one that says as much
+    v.push(("__cssGrid", |ctx, _, a| {
+        let name = str_arg(a, 0, ctx)?;
+        let values = (1..a.n).map(|i| str_arg(a, i, ctx)).collect::<Result<Vec<_>, _>>()?;
+        let said = if let [value] = &values[..] {
+            let toks = css::tokenize(value);
+            let toks = crate::cssx::simplify(&toks).unwrap_or(toks);
+            crate::gridcss::written(&name, &toks.iter().filter(|t| !matches!(t, css::Tok::Ws)).collect::<Vec<_>>())
+        } else {
+            crate::gridcss::together(&name, &values)
+        };
+        Ok(match said {
+            Some(s) => ctx.str(&s),
             None => NULL,
         })
     }));

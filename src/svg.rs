@@ -1265,6 +1265,12 @@ pub fn natural_size(e: &Element) -> (f32, f32) {
     }
 }
 
+/// Has it neither a view box nor both a width and a height? It fits any box then, without a shape of its own to keep.
+pub fn shapeless(e: &Element) -> bool {
+    let said = |name: &str| e.attr(name).is_some_and(|v| !v.trim().ends_with('%') && length(Some(v), 0.0, 16.0).is_some());
+    view_box(e).is_none() && !(said("width") && said("height"))
+}
+
 /// The box of an element's shapes in its own units, whatever strokes, clips and masks them.
 pub(crate) fn bounds_of(cx: &mut Cx, node: NodeId, parent: &Rc<Style>, copied: bool) -> Option<Rect> {
     let Some(st) = style(cx, node, parent, copied) else { return None };
@@ -1454,6 +1460,7 @@ pub fn render_node(dom: &Dom, styles: &StyleTree, fonts: &mut Fonts, node: NodeI
     let density = if w.max(h) <= 1024.0 { 2.0 } else { 1.0 };
     let mut img = draw(dom, styles, fonts, node, w, h, density, Some(pictures), now)?;
     img.inline_svg = true;
+    img.shapeless = dom.element(node).is_some_and(shapeless);
     let img = Rc::new(img);
     if now.is_none() {
         CACHE.with(|c| {
@@ -1562,10 +1569,12 @@ pub fn render_file(bytes: &[u8]) -> Option<Image> {
     // Its own style sheets count, and no others.
     let styles = crate::style::Engine::new(&own_sheets(&dom), w, h).compute_all(&dom, Dom::ROOT);
     // A picture may hold another one, which then draws with fonts of its own.
-    FONTS.with(|f| match f.try_borrow_mut() {
+    let mut img = FONTS.with(|f| match f.try_borrow_mut() {
         Ok(mut fonts) => draw(&dom, &styles, &mut fonts, node, w, h, density, None, Some(STILL)),
         Err(_) => draw(&dom, &styles, &mut Fonts::new(), node, w, h, density, None, Some(STILL)),
-    })
+    })?;
+    img.shapeless = dom.element(node).is_some_and(shapeless);
+    Some(img)
 }
 
 #[cfg(test)]
