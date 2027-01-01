@@ -2313,6 +2313,9 @@ fn natives() -> Vec<(&'static str, NativeFn)> {
                     return s("auto", ctx);
                 }
             }
+            if let Some(v) = h.dom.element(n).filter(|_| pseudo == 0).and_then(|e| crate::svgcss::by_attribute(&st, e, &prop)) {
+                return s(&v, ctx);
+            }
             let mut used = || {
                 if pseudo != 0 {
                     return None;

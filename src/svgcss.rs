@@ -636,8 +636,107 @@ fn length_text(s: Size) -> String {
     }
 }
 
-fn color_text(c: Color) -> String {
-    if c.a == 255 { format!("rgb({}, {}, {})", c.r, c.g, c.b) } else { format!("rgba({}, {}, {}, {})", c.r, c.g, c.b, number(c.a as f32 / 255.0)) }
+/// A path written the way `getComputedStyle` has it: every step named by a capital, with places
+/// counted from the drawing's corner, and every number apart from the next.
+fn path_text(d: &str) -> String {
+    let (b, mut i) = (d.as_bytes(), 0);
+    let mut out: Vec<String> = Vec::new();
+    let (mut step, mut nums): (u8, Vec<f32>) = (0, Vec::new());
+    // Where the pen is, and where the line it is drawing began.
+    let (mut at, mut start) = ([0.0f32; 2], [0.0f32; 2]);
+    while i < b.len() {
+        let from = i;
+        let digit = |k: usize| b.get(k).is_some_and(|c| c.is_ascii_digit());
+        i += 1;
+        if b[from].is_ascii_alphabetic() {
+            if !nums.is_empty() {
+                break;
+            }
+            step = b[from];
+            if step.eq_ignore_ascii_case(&b'z') {
+                out.push("Z".to_string());
+                at = start;
+            }
+            continue;
+        }
+        // The flags of an arc are one digit each, with nothing between them.
+        if !(step.eq_ignore_ascii_case(&b'a') && matches!(nums.len(), 3 | 4) && digit(from)) {
+            if !digit(from) && !matches!(b[from], b'.' | b'-' | b'+') {
+                continue;
+            }
+            let mut dot = b[from] == b'.';
+            while digit(i) || (b.get(i) == Some(&b'.') && !dot) {
+                dot |= b[i] == b'.';
+                i += 1;
+            }
+            if matches!(b.get(i), Some(b'e' | b'E')) && (digit(i + 1) || (matches!(b.get(i + 1), Some(b'-' | b'+')) && digit(i + 2))) {
+                i += 2;
+                while digit(i) {
+                    i += 1;
+                }
+            }
+        }
+        let Ok(n) = d[from..i].parse::<f32>() else { break };
+        nums.push(n);
+        let (kind, near) = (step.to_ascii_uppercase(), step.is_ascii_lowercase());
+        let wants = match kind {
+            b'M' | b'L' | b'T' => 2,
+            b'H' | b'V' => 1,
+            b'S' | b'Q' => 4,
+            b'C' => 6,
+            b'A' => 7,
+            _ => break,
+        };
+        if nums.len() < wants {
+            continue;
+        }
+        for (k, v) in nums.iter_mut().enumerate().filter(|(k, _)| near && (kind != b'A' || *k > 4)) {
+            *v += at[if kind == b'V' { 1 } else if kind == b'A' { k - 5 } else { k % 2 }];
+        }
+        match kind {
+            b'H' => at[0] = nums[0],
+            b'V' => at[1] = nums[0],
+            _ => at = [nums[wants - 2], nums[wants - 1]],
+        }
+        out.push((kind as char).to_string());
+        out.extend(nums.drain(..).map(number));
+        if kind == b'M' {
+            start = at;
+            // Further places after a move are lines.
+            step = if near { b'l' } else { b'L' };
+        }
+    }
+    format!("path(\"{}\")", out.join(" "))
+}
+
+/// What `getComputedStyle` says of the place or size of a shape whose attributes give it, where no
+/// style sheet says otherwise.
+pub fn by_attribute(st: &Style, e: &crate::dom::Element, prop: &str) -> Option<String> {
+    let of = match prop {
+        "cx" | "cy" => &["circle", "ellipse"][..],
+        "r" => &["circle"],
+        "rx" | "ry" => &["ellipse", "rect"],
+        "x" | "y" => &["svg", "rect", "image", "foreignObject", "use"],
+        "d" => &["path"],
+        _ => return None,
+    };
+    if !of.iter().any(|t| e.tag.eq_ignore_ascii_case(t)) {
+        return None;
+    }
+    let value = e.attr(prop)?;
+    if prop == "d" {
+        return (st.svg_own.path.is_none() && !value.trim().is_empty()).then(|| path_text(value));
+    }
+    let i = GEOM.iter().position(|g| longhand(prop) == Some(*g))?;
+    if st.svg_own.geom[i].is_some() {
+        return None;
+    }
+    match length(crate::css::tokenize(value.trim()).first()?)? {
+        Len::Px(v) => Some(length_text(Size::Px(v))),
+        Len::Pct(v) => Some(length_text(Size::Pct(v))),
+        Len::Em(v) => Some(length_text(Size::Px(v * st.font_size))),
+        _ => None,
+    }
 }
 
 fn url_text(u: &Option<Rc<str>>) -> String {
@@ -676,17 +775,21 @@ pub fn computed(st: &Style, name: &str) -> Option<String> {
         "marker-start" => url_text(&d.markers[0]),
         "marker-mid" => url_text(&d.markers[1]),
         "marker-end" => url_text(&d.markers[2]),
-        "paint-order" => if d.order == [0, 1, 2] { "normal".to_string() } else { d.order.iter().map(|i| ["fill", "stroke", "markers"][(*i as usize).min(2)]).collect::<Vec<_>>().join(" ") },
+        "paint-order" => if d.order == [0, 1, 2] { "normal".to_string() } else {
+            // As short as it can be: the last two need no mention if they are in their usual order.
+            let named = if d.order[1] < d.order[2] { 1 } else { 2 };
+            d.order[..named].iter().map(|i| ["fill", "stroke", "markers"][(*i as usize).min(2)]).collect::<Vec<_>>().join(" ")
+        },
         "color-interpolation-filters" => if d.linear { "linearrgb" } else { "srgb" }.to_string(),
-        "stop-color" => color_text(o.stop_color),
-        "flood-color" => color_text(o.flood_color),
-        "lighting-color" => color_text(o.lighting_color),
+        "stop-color" => crate::computed::color(o.stop_color),
+        "flood-color" => crate::computed::color(o.flood_color),
+        "lighting-color" => crate::computed::color(o.lighting_color),
         "stop-opacity" => number(o.stop_opacity),
         "flood-opacity" => number(o.flood_opacity),
         "vector-effect" => if o.non_scaling { "non-scaling-stroke" } else { "none" }.to_string(),
         "mask-type" => if o.mask_alpha { "alpha" } else { "luminance" }.to_string(),
         "transform-box" => if o.fill_box { "fill-box" } else { "view-box" }.to_string(),
-        "d" => o.path.as_ref().filter(|d| !d.is_empty()).map_or("none".to_string(), |d| format!("path(\"{d}\")")),
+        "d" => o.path.as_ref().filter(|d| !d.is_empty()).map_or("none".to_string(), |d| path_text(d)),
         "clip-path" if o.clip_path.is_some() => url_text(&o.clip_path),
         "filter" if o.filter.is_some() => url_text(&o.filter),
         "fill" if st.servers[0].is_some() => url_text(&st.servers[0]),

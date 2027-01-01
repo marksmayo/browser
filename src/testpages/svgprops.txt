@@ -1,0 +1,254 @@
+fill-opacity at first -> 1
+fill-opacity: .25 -> 0.25
+fill-opacity: 40% -> 0.4
+fill-opacity: 7 -> 1
+fill-opacity: -1 -> 0
+fill-opacity: red -> 1
+stroke-opacity at first -> 1
+stroke-opacity: .5 -> 0.5
+stroke-opacity: 150% -> 1
+stroke-linecap at first -> butt
+stroke-linecap: round -> round
+stroke-linecap: square -> square
+stroke-linecap: butt -> butt
+stroke-linecap: flat -> butt
+stroke-linejoin at first -> miter
+stroke-linejoin: round -> round
+stroke-linejoin: bevel -> bevel
+stroke-linejoin: miter -> miter
+stroke-linejoin: sharp -> miter
+stroke-miterlimit at first -> 4
+stroke-miterlimit: 7 -> 7
+stroke-miterlimit: 1.5 -> 1.5
+stroke-miterlimit: -2 -> 4
+stroke-dasharray at first -> none
+stroke-dasharray: 5 -> 5px
+stroke-dasharray: 5 3 -> 5px, 3px
+stroke-dasharray: 5, 3, 10% -> 5px, 3px, 10%
+stroke-dasharray: 2em 1px -> 32px, 1px
+stroke-dasharray: none -> none
+stroke-dasharray: 5 -3 -> none
+stroke-dasharray: dots -> none
+stroke-dashoffset at first -> 0px
+stroke-dashoffset: 4 -> 4px
+stroke-dashoffset: -3px -> -3px
+stroke-dashoffset: 10% -> 10%
+stroke-dashoffset: x -> 0px
+text-anchor at first -> start
+text-anchor: middle -> middle
+text-anchor: end -> end
+text-anchor: start -> start
+text-anchor: left -> start
+dominant-baseline at first -> auto
+dominant-baseline: alphabetic -> alphabetic
+dominant-baseline: middle -> middle
+dominant-baseline: central -> central
+dominant-baseline: hanging -> hanging
+dominant-baseline: text-before-edge -> text-before-edge
+dominant-baseline: text-after-edge -> text-after-edge
+dominant-baseline: ideographic -> ideographic
+dominant-baseline: mathematical -> mathematical
+dominant-baseline: auto -> auto
+dominant-baseline: low -> auto
+clip-rule at first -> nonzero
+clip-rule: evenodd -> evenodd
+clip-rule: nonzero -> nonzero
+clip-rule: odd -> nonzero
+fill-rule at first -> nonzero
+fill-rule: evenodd -> evenodd
+fill-rule: nonzero -> nonzero
+marker-start at first -> none
+marker-start: url(#m) -> url("#m")
+marker-start: none -> none
+marker-start: m -> none
+marker-mid at first -> none
+marker-mid: url(#m) -> url("#m")
+marker-end at first -> none
+marker-end: url(#m) -> url("#m")
+paint-order at first -> normal
+paint-order: stroke -> stroke
+paint-order: markers -> markers
+paint-order: stroke fill -> stroke
+paint-order: markers stroke -> markers stroke
+paint-order: normal -> normal
+paint-order: stroke stroke -> normal
+paint-order: stroke x -> normal
+color-interpolation-filters at first -> linearrgb
+color-interpolation-filters: srgb -> srgb
+color-interpolation-filters: linearrgb -> linearrgb
+color-interpolation-filters: rgb -> linearrgb
+pointer-events at first -> auto
+pointer-events: none -> none
+pointer-events: auto -> auto
+stop-color at first -> rgb(0, 0, 0)
+stop-color: red -> rgb(255, 0, 0)
+stop-color: currentColor -> rgb(1, 2, 3)
+stop-color: rgb(1 2 3 / .5) -> rgba(1, 2, 3, 0.5)
+stop-color: 5px -> rgb(0, 0, 0)
+stop-opacity at first -> 1
+stop-opacity: .5 -> 0.5
+stop-opacity: 30% -> 0.3
+stop-opacity: 3 -> 1
+flood-color at first -> rgb(0, 0, 0)
+flood-color: lime -> rgb(0, 255, 0)
+flood-color: currentColor -> rgb(1, 2, 3)
+flood-opacity at first -> 1
+flood-opacity: .5 -> 0.5
+flood-opacity: -4 -> 0
+lighting-color at first -> rgb(255, 255, 255)
+lighting-color: blue -> rgb(0, 0, 255)
+lighting-color: currentColor -> rgb(1, 2, 3)
+vector-effect at first -> none
+vector-effect: non-scaling-stroke -> non-scaling-stroke
+vector-effect: none -> none
+vector-effect: scaling -> none
+mask-type at first -> luminance
+mask-type: alpha -> alpha
+mask-type: luminance -> luminance
+mask-type: dark -> luminance
+alignment-baseline: middle -> middle
+alignment-baseline: central -> central
+alignment-baseline: hanging -> hanging
+alignment-baseline: baseline -> baseline
+alignment-baseline: alphabetic -> alphabetic
+baseline-shift at first -> 0px
+baseline-shift: sub -> sub
+baseline-shift: super -> super
+baseline-shift: 3px -> 3px
+baseline-shift: 20% -> 20%
+baseline-shift: baseline -> 0px
+baseline-shift: up -> 0px
+transform-box at first -> view-box
+transform-box: fill-box -> fill-box
+transform-box: view-box -> view-box
+transform-box: box -> view-box
+cx at first -> 0px
+cx: 5px -> 5px
+cx: 10% -> 10%
+cx: x -> 0px
+cy at first -> 0px
+cy: 5px -> 5px
+r at first -> 5px
+r: 7px -> 7px
+r: 1em -> 16px
+rx at first -> auto
+rx: 3px -> 3px
+rx: auto -> auto
+ry at first -> auto
+ry: 20% -> 20%
+x at first -> 0px
+x: -4px -> -4px
+y at first -> 0px
+y: 1px -> 1px
+d at first -> none
+d: none -> none
+d: path("M 1 2 L 3 4") -> path("M 1 2 L 3 4")
+d: path(3) -> path("M 0 0 L 9 9")
+d: M0 0 -> path("M 0 0 L 9 9")
+clip-path at first -> none
+clip-path: url(#p) -> url("#p")
+clip-path: none -> none
+filter at first -> none
+filter: url(#f) -> url("#f")
+filter: none -> none
+path("M 1 -2.5 A 0.5 2 0 0 1 16 -5.5 Z")
+path("M 1 2 L 4 6 H 9 V 5 H 2 V 9 Z L 2 3")
+path("M 1 1 C 2 3 4 5 6 7 S 7 9 9 11 Q 10 12 11 13 T 14 16")
+path("M 5 5")
+path("M 0 0 L 5 5")
+-- from the element around it
+fill-opacity: 0.25 | 0.25 | 1 | 0.25
+stroke-opacity: 0.5 | 0.5 | 1 | 0.5
+stroke-linecap: round | round | butt | round
+stroke-linejoin: round | round | miter | round
+stroke-miterlimit: 7 | 7 | 4 | 7
+stroke-dasharray: 5px | 5px | none | 5px
+stroke-dashoffset: 4px | 4px | 0px | 4px
+text-anchor: middle | middle | start | middle
+dominant-baseline: alphabetic | alphabetic | auto | alphabetic
+clip-rule: evenodd | evenodd | nonzero | evenodd
+fill-rule: evenodd | evenodd | nonzero | evenodd
+marker-start: url("#m") | url("#m") | none | url("#m")
+marker-mid: url("#m") | url("#m") | none | url("#m")
+marker-end: url("#m") | url("#m") | none | url("#m")
+paint-order: stroke | stroke | normal | stroke
+color-interpolation-filters: srgb | srgb | linearrgb | srgb
+pointer-events: none | none | auto | none
+stop-color: rgb(0, 0, 0) | rgb(255, 0, 0) | rgb(0, 0, 0) | rgb(0, 0, 0)
+stop-opacity: 1 | 0.5 | 1 | 1
+flood-color: rgb(0, 0, 0) | rgb(0, 255, 0) | rgb(0, 0, 0) | rgb(0, 0, 0)
+flood-opacity: 1 | 0.5 | 1 | 1
+lighting-color: rgb(255, 255, 255) | rgb(0, 0, 255) | rgb(255, 255, 255) | rgb(255, 255, 255)
+vector-effect: none | non-scaling-stroke | none | none
+mask-type: luminance | alpha | luminance | luminance
+alignment-baseline: middle
+baseline-shift: 0px | sub | 0px | 0px
+transform-box: view-box | fill-box | view-box | view-box
+cx: 0px | 5px | 0px | 0px
+cy: 0px | 5px | 0px | 0px
+r: 0px | 7px | 0px | 0px
+rx: auto | 3px | auto | auto
+ry: auto | 20% | auto | auto
+x: 0px | -4px | 0px | 0px
+y: 0px | 1px | 0px | 0px
+d: none | none | none | none
+clip-path: none | url("#p") | none | none
+filter: none | url("#f") | none | none
+-- as an attribute
+fill-opacity: 0.25
+stroke-opacity: 0.5
+stroke-linecap: round
+stroke-linejoin: round
+stroke-miterlimit: 7
+stroke-dasharray: 5px
+stroke-dashoffset: 4px
+text-anchor: middle
+dominant-baseline: alphabetic
+clip-rule: evenodd
+fill-rule: evenodd
+marker-start: url("#m")
+marker-mid: url("#m")
+marker-end: url("#m")
+paint-order: stroke
+color-interpolation-filters: srgb
+pointer-events: none
+stop-color: rgb(255, 0, 0)
+stop-opacity: 0.5
+flood-color: rgb(0, 255, 0)
+flood-opacity: 0.5
+lighting-color: rgb(0, 0, 255)
+vector-effect: non-scaling-stroke
+mask-type: alpha
+alignment-baseline: middle
+baseline-shift: sub
+clip-path: url("#p")
+filter: url("#f")
+-- paints
+fill: url(#g) none -> url("#g")
+fill: url(#g) red -> url("#g")
+fill: red blue -> rgb(0,
+fill: url(#g) 5px -> rgb(0,
+stroke: url(#g) none -> url("#g")
+stroke: url(#g) red -> url("#g")
+stroke: red blue -> none
+stroke: url(#g) 5px -> none
+-- half-way
+fill-opacity: 0.4
+stroke-opacity: 0.5
+stroke-miterlimit: 4
+stroke-dashoffset: 5px
+stroke-dasharray: 4px, 6px
+stop-color: rgb(50, 100, 25)
+flood-color: rgb(50, 100, 25)
+stop-opacity: 0.25
+flood-opacity: 0.75
+d: path("M 5 0 L 15 20")
+cx: 5px
+cy: 20%
+r: 1.5px
+rx: 6px
+ry: 6px
+x: 2px
+y: 6px
+stroke-linecap: round
+mask-type: alpha

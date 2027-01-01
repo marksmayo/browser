@@ -1,5 +1,5 @@
 {
-  "_comment": "One entry per 'event'. Values: gold (has it), silver (partly), none. Our column must describe what is actually implemented today. Entries for Chrome/Firefox/Edge/Safari/Opera are curated by hand and may lag their latest releases. A feature that we and at least one other browser have in full is not an event: the published table ticks who has it in full and gives no medals.",
+  "_comment": "One entry per 'event'. Values: gold (has it), silver (partly), none. Our column must describe what is actually implemented today. Entries for Chrome/Firefox/Edge/Safari/Opera are curated by hand and may lag their latest releases. A feature that we and at least one other browser have in full is not an event: it is counted, left out of the published table, and earns no medals. One that only we have in full is no event either: those are listed under the table.",
   "events": [
     {
       "category": "HTML",

@@ -731,9 +731,9 @@ impl Fonts {
             return r.clone();
         }
         let mut found = None;
-        // What is heavier than medium is bold. For other widths all there is of a family is looked at.
+        // What is nearer to bold is bold, as other browsers have it of the system's fonts. For other widths all there is of a family is looked at.
         if let Some((_, files)) = KNOWN.iter().find(|(n, _)| *n == family && st.look.wider == 0) {
-            let f = files[((st.weight > 500) as usize) | (((lean >= crate::look::ITALIC) as usize) << 1)];
+            let f = files[((st.weight >= 550) as usize) | (((lean >= crate::look::ITALIC) as usize) << 1)];
             found = self.load_path(font_dir().join(f), 0).map(|f| (f, Rc::from([])));
         }
         if found.is_none() {
@@ -776,20 +776,21 @@ impl Fonts {
         if let Some(name) = fam.strip_prefix('"').and_then(|f| f.strip_suffix('"')) {
             return self.find_named(name, st);
         }
-        // Segoe UI and Arial have more weights than the usual two.
+        // Segoe UI and Arial have more weights than the usual two. Which serves for what is as in
+        // Chrome, for which medium is semibold here.
         #[cfg(windows)]
         {
             let italic = st.look.slope(st.italic) >= crate::look::ITALIC;
             let file = match (fam, st.weight, italic) {
-                ("segoe ui" | "system-ui", ..=349, false) => "segoeuil.ttf",
-                ("segoe ui" | "system-ui", ..=349, true) => "seguili.ttf",
-                ("segoe ui" | "system-ui", 350..=399, false) => "segoeuisl.ttf",
-                ("segoe ui" | "system-ui", 350..=399, true) => "seguisli.ttf",
-                ("segoe ui" | "system-ui", 501..=600, false) => "seguisb.ttf",
-                ("segoe ui" | "system-ui", 501..=600, true) => "seguisbi.ttf",
-                ("segoe ui" | "system-ui", 701.., false) => "seguibl.ttf",
-                ("segoe ui" | "system-ui", 701.., true) => "seguibli.ttf",
-                ("arial" | "sans-serif" | "helvetica", 701.., false) => "ariblk.ttf",
+                ("segoe ui" | "system-ui", ..=325, false) => "segoeuil.ttf",
+                ("segoe ui" | "system-ui", ..=325, true) => "seguili.ttf",
+                ("segoe ui" | "system-ui", 326..=375, false) => "segoeuisl.ttf",
+                ("segoe ui" | "system-ui", 326..=375, true) => "seguisli.ttf",
+                ("segoe ui" | "system-ui", 500..=649, false) => "seguisb.ttf",
+                ("segoe ui" | "system-ui", 500..=649, true) => "seguisbi.ttf",
+                ("segoe ui" | "system-ui", 800.., false) => "seguibl.ttf",
+                ("segoe ui" | "system-ui", 800.., true) => "seguibli.ttf",
+                ("arial" | "sans-serif" | "helvetica", 800.., false) => "ariblk.ttf",
                 _ => "",
             };
             if let Some(i) = Some(file).filter(|f| !f.is_empty()).and_then(|f| self.load_path(font_dir().join(f), 0)) {
@@ -1989,6 +1990,23 @@ pub(crate) mod tests {
         assert_eq!(chosen("v", 300), ["v300"]);
         assert_eq!(chosen("v", 900), ["v350-800"]);
         assert_eq!(chosen("nothing", 400), [] as [&str; 0]);
+    }
+
+    /// The widths are as Chrome has them: where one weight's letters give way to the next's.
+    #[cfg(windows)]
+    #[test]
+    fn the_weights_of_the_systems_fonts_change_where_they_do_in_chrome() {
+        let mut fonts = Fonts::new();
+        let mut changes = |family: &str| {
+            let mut wide = |weight: u16| {
+                let st = fonts.resolve(&[family.to_string()], weight, false);
+                fonts.measure(st, 24.0, "Sign in Notifications")
+            };
+            (301..=900).filter(|&w| (wide(w) - wide(w - 1)).abs() > 0.5).collect::<Vec<u16>>()
+        };
+        assert_eq!(changes("segoe ui"), [326, 376, 500, 650, 800]);
+        assert_eq!(changes("arial"), [550, 800]);
+        assert_eq!(changes("times new roman"), [550]);
     }
 
     #[test]

@@ -1,0 +1,97 @@
+<!DOCTYPE html>
+<title>-</title>
+<svg width="200" height="200" color="rgb(1, 2, 3)" id="up">
+  <linearGradient id="g"><stop id="stop" offset="0" /></linearGradient>
+  <path id="it" d="M0 0L9 9" /><path id="arc" d="M1-2.5a.5,2 0 011.5e1-3z" />
+  <circle id="c" r="5" /><rect id="rect" />
+  <text id="t">x</text>
+</svg>
+<script>
+// What SVG's own properties come to: as declared, inherited, put back, as attributes, and half-way between two values.
+const out = [], $ = (id) => document.getElementById(id), it = $('it'), up = $('up');
+const of = (el, name) => getComputedStyle(el).getPropertyValue(name);
+const say = (el, name, value) => { el.style.setProperty(name, value); out.push(`${name}: ${value} -> ${of(el, name)}`); el.removeAttribute('style'); };
+const drawn = {
+  'fill-opacity': ['.25', '40%', '7', '-1', 'red'],
+  'stroke-opacity': ['.5', '150%'],
+  'stroke-linecap': ['round', 'square', 'butt', 'flat'],
+  'stroke-linejoin': ['round', 'bevel', 'miter', 'sharp'],
+  'stroke-miterlimit': ['7', '1.5', '-2'],
+  'stroke-dasharray': ['5', '5 3', '5, 3, 10%', '2em 1px', 'none', '5 -3', 'dots'],
+  'stroke-dashoffset': ['4', '-3px', '10%', 'x'],
+  'text-anchor': ['middle', 'end', 'start', 'left'],
+  'dominant-baseline': ['alphabetic', 'middle', 'central', 'hanging', 'text-before-edge', 'text-after-edge', 'ideographic', 'mathematical', 'auto', 'low'],
+  'clip-rule': ['evenodd', 'nonzero', 'odd'],
+  'fill-rule': ['evenodd', 'nonzero'],
+  'marker-start': ['url(#m)', 'none', 'm'],
+  'marker-mid': ['url(#m)'],
+  'marker-end': ['url(#m)'],
+  'paint-order': ['stroke', 'markers', 'stroke fill', 'markers stroke', 'normal', 'stroke stroke', 'stroke x'],
+  'color-interpolation-filters': ['srgb', 'linearrgb', 'rgb'],
+  'pointer-events': ['none', 'auto'],
+};
+const own = {
+  'stop-color': ['red', 'currentColor', 'rgb(1 2 3 / .5)', '5px'],
+  'stop-opacity': ['.5', '30%', '3'],
+  'flood-color': ['lime', 'currentColor'],
+  'flood-opacity': ['.5', '-4'],
+  'lighting-color': ['blue', 'currentColor'],
+  'vector-effect': ['non-scaling-stroke', 'none', 'scaling'],
+  'mask-type': ['alpha', 'luminance', 'dark'],
+  'alignment-baseline': ['middle', 'central', 'hanging', 'baseline', 'alphabetic'],
+  'baseline-shift': ['sub', 'super', '3px', '20%', 'baseline', 'up'],
+  'transform-box': ['fill-box', 'view-box', 'box'],
+  'cx': ['5px', '10%', 'x'], 'cy': ['5px'], 'r': ['7px', '1em'], 'rx': ['3px', 'auto'], 'ry': ['20%'], 'x': ['-4px'], 'y': ['1px'],
+  'd': ['none', 'path("M 1 2 L 3 4")', 'path(3)', 'M0 0'],
+  'clip-path': ['url(#p)', 'none'],
+  'filter': ['url(#f)', 'none'],
+};
+const all = { ...drawn, ...own };
+for (const [name, values] of Object.entries(all)) {
+  // (Chrome gives `alignment-baseline` the first value `auto`; the standard says `baseline`.)
+  if (name !== 'alignment-baseline') out.push(`${name} at first -> ${of(name === 'd' ? $('t') : $('c'), name)}`);
+  for (const v of values) say(it, name, v);
+}
+out.push(of($('arc'), 'd'));
+for (const v of ['m1 2 3 4h5v-1H2V9z l1 1', 'M1 1c1 2 3 4 5 6s1 2 3 4q1 1 2 2t3 3', 'M5 5L6', 'M0 0 5 5X1']) { $('arc').setAttribute('d', v); out.push(of($('arc'), 'd')); }
+out.push('-- from the element around it');
+for (const [name, values] of Object.entries(all)) {
+  up.style.setProperty(name, values[0]);
+  const plain = of($('rect'), name);
+  const then = ['inherit', 'initial', 'unset'].map((v) => { $('rect').style.setProperty(name, v); const got = of($('rect'), name); $('rect').removeAttribute('style'); return got; });
+  out.push(`${name}: ${(name === 'alignment-baseline' ? [then[0]] : [plain, ...then]).join(' | ')}`);
+  up.removeAttribute('style');
+}
+out.push('-- as an attribute');
+for (const [name, values] of Object.entries(all)) {
+  if (/^(c?[xy]|r[xy]?|d|transform-box)$/.test(name)) continue;
+  it.setAttribute(name, values[0]);
+  out.push(`${name}: ${of(it, name)}`);
+  it.removeAttribute(name);
+}
+out.push('-- paints');
+for (const name of ['fill', 'stroke']) {
+  for (const v of ['url(#g) none', 'url(#g) red', 'red blue', 'url(#g) 5px']) {
+    it.style.setProperty(name, v);
+    out.push(`${name}: ${v} -> ${of(it, name).replace(/ .*/, '')}`);
+    it.removeAttribute('style');
+  }
+}
+out.push('-- half-way');
+const between = {
+  'fill-opacity': ['.2', '.6'], 'stroke-opacity': ['0', '1'], 'stroke-miterlimit': ['2', '6'], 'stroke-dashoffset': ['2px', '8px'],
+  'stroke-dasharray': ['2px 4px', '6px 8px'], 'stop-color': ['rgb(0,0,0)', 'rgb(100,200,50)'], 'flood-color': ['rgb(0,0,0)', 'rgb(100,200,50)'],
+  'stop-opacity': ['0', '.5'], 'flood-opacity': ['1', '.5'], 'd': ['path("M 0 0 L 10 10")', 'path("M 10 0 L 20 30")'],
+  'cx': ['0px', '10px'], 'cy': ['10%', '30%'], 'r': ['1px', '2px'], 'rx': ['4px', '8px'], 'ry': ['4px', '8px'], 'x': ['-4px', '8px'], 'y': ['3px', '9px'],
+  'stroke-linecap': ['butt', 'round'], 'mask-type': ['luminance', 'alpha'],
+};
+const camel = (s) => s.replace(/-(.)/g, (_, c) => c.toUpperCase());
+for (const [name, [a, b]] of Object.entries(between)) {
+  const anim = it.animate([{ [camel(name)]: a }, { [camel(name)]: b }], { duration: 1000, fill: 'both' });
+  anim.pause();
+  anim.currentTime = 500;
+  out.push(`${name}: ${of(it, name)}`);
+  anim.cancel();
+}
+document.title = out.join('\n');
+</script>
