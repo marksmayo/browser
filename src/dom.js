@@ -887,6 +887,7 @@
       const c = wrap(id);
       if (docsMade && of && of !== document) def(c, '_doc', of);
       if (this instanceof Document) def(c, '_url', this.URL);
+      if (this._indeterminate) def(c, '_indeterminate', true);
       // A script that has run has run in its copies too.
       if (made < 0) {
         if (this._ran && this.localName === 'script') def(c, '_ran', true);
@@ -1676,7 +1677,7 @@
     head: ['Head', {}], hr: ['HR', { align: 's', size: 's', width: 's', noShade: 'b' }], html: ['Html', { version: 's' }],
     iframe: ['IFrame', { src: 'u', name: 's', width: 's', height: 's', frameBorder: 's', scrolling: 's' }],
     img: ['Image', { srcset: 's', sizes: 's', loading: 's', decoding: 's', src: 'u', alt: 's', name: 's', width: 'i', height: 'i', useMap: 's', isMap: 'b', border: 's', align: 's', hspace: 'i', vspace: 'i', longDesc: 'u' }],
-    input: ['Input', { name: 's', disabled: 'b', readOnly: 'b', required: 'b', multiple: 'b', placeholder: 's', src: 'u', alt: 's', accept: 's', maxLength: 'i', size: 'i', min: 's', max: 's', step: 's', pattern: 's', autofocus: 'b', defaultValue: 's:value', defaultChecked: 'b:checked',
+    input: ['Input', { name: 's', disabled: 'b', readOnly: 'b', required: 'b', multiple: 'b', webkitdirectory: 'b', placeholder: 's', src: 'u', alt: 's', accept: 's', maxLength: 'i', size: 'i', min: 's', max: 's', step: 's', pattern: 's', autofocus: 'b', defaultValue: 's:value', defaultChecked: 'b:checked',
       autocomplete: 's', dirName: 's', minLength: 'i', formAction: 'u', formEnctype: 's', formMethod: 's', formNoValidate: 'b', formTarget: 's' }],
     label: ['Label', { htmlFor: 's:for' }], legend: ['Legend', { align: 's' }], li: ['LI', { value: 'i', type: 's' }],
     link: ['Link', { href: 'u', rel: 's', media: 's', type: 's', hreflang: 's', charset: 's', rev: 's', target: 's', disabled: 'b' }],
@@ -1993,6 +1994,7 @@
   class ValidityState {
     get valid() { return N.validity(this._el[ID]) <= 0; }
   }
+  Object.defineProperty(ValidityState.prototype, 'valid', { enumerable: true });
   for (const k in FLAGS) Object.defineProperty(ValidityState.prototype, k, { get() { const f = N.validity(this._el[ID]); return f > 0 && (f & FLAGS[k]) !== 0; }, configurable: true, enumerable: true });
   const validation = [{
     validity() { if (!this._validity) { const v = new ValidityState(); def(v, '_el', this); def(this, '_validity', v); } return this._validity; },
@@ -2039,6 +2041,7 @@
     if (!size) cannot(el, name, 'This form element does not have an allowed value step.');
     if (min > max) return;
     let v = toNumber(type, el.value);
+    if (sign < 0 ? v < min : v > max) return;
     if (isNaN(v)) v = 0;
     // A value off the step grid first moves onto it, in the direction asked for.
     const off = (v - base) / size, onGrid = Math.abs(off - Math.round(off)) < 1e-9;
@@ -2047,13 +2050,16 @@
     v += sign * n * size;
     if (v < min) v = base + Math.ceil((min - base) / size) * size;
     if (v > max) v = base + Math.floor((max - base) / size) * size;
-    el.value = fromNumber(type, +v.toPrecision(15));
+    let text = fromNumber(type, +v.toPrecision(15));
+    // Where steps are of less than a minute, seconds are written even if there are none.
+    if (/time/.test(type) && text && size % 60000) { if (/(T|^)\d\d:\d\d$/.test(text)) text += ':00'; if (size % 1000 && !text.includes('.')) text += '.000'; }
+    el.value = text;
   }
   const setSel = (el, s) => { def(el, '_sel', s); N.setSelection(el[ID], s[0], s[1]); };
   // The files of inputs: each is made once, from what is told of it, and read when it is asked for.
   const given = new Map(), OURS = {};
   class FileList {
-    constructor(key, files) { if (key !== OURS) throw new TypeError('Illegal constructor'); def(this, '_all', files); files.forEach((f, i) => { this[i] = f; }); }
+    constructor(key, files) { if (key !== OURS) throw new TypeError("Failed to construct 'FileList': Illegal constructor"); def(this, '_all', files); files.forEach((f, i) => { this[i] = f; }); }
     get length() { return this._all.length; }
     item(i) { return this._all[i >>> 0] || null; }
     [Symbol.iterator]() { return this._all[Symbol.iterator](); }
@@ -2090,7 +2096,7 @@
     set(l) {
       if (l === null || l === undefined) return;
       if (!(l instanceof FileList)) throw new TypeError("Failed to set the 'files' property on 'HTMLInputElement': Failed to convert value to 'FileList'.");
-      if (this.type === 'file') { N.setFiles(this[ID], JSON.stringify(Array.from(l, keyOf))); ver++; }
+      if (this.type === 'file') { N.setFiles(this[ID], JSON.stringify(Array.from(l, keyOf))); def(this, '_told', N.files(this[ID])); def(this, '_files', l); ver++; }
     }, configurable: true, enumerable: true,
   });
   // What is dragged over a page or put together by a script: files, and text by type.
@@ -2118,7 +2124,7 @@
   }
   own('HTMLSelectElement', {}, { showPicker() { showPicker(this, this.matches(':disabled')); } });
   own('HTMLInputElement', {
-    list() { const id = N.getAttr(this[ID], 'list'); const el = id === null ? null : document.getElementById(id); return el && el.localName === 'datalist' ? el : null; },
+    list() { if (/^(hidden|password|checkbox|radio|file|submit|image|reset|button)$/.test(this.type)) return null; const id = N.getAttr(this[ID], 'list'); const el = id === null ? null : document.getElementById(id); return el && el.localName === 'datalist' ? el : null; },
   }, {
     showPicker() { showPicker(this, this.matches(':disabled') || (this.hasAttribute('readonly') && (TEXT_TYPES.test(this.type) || this.type === 'number' || (STEPS[this.type] && this.type !== 'range')))); },
     stepUp(n) { step(this, n, 1); },

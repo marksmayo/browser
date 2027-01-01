@@ -139,7 +139,7 @@ pub struct Style {
     /// Width, style, colour (`None` is the text's) and distance from the border box.
     pub outline: (f32, BorderStyle, Option<Color>, f32),
     pub cursor: Cursor,
-    /// `color-scheme`, as `Val::Scheme` has it.
+    /// `color-scheme`: 1 for light, 2 for dark, 4 for only, and 8 if dark was named first.
     pub scheme: u8,
     pub anim: Rc<crate::anim::Spec>,
     pub list_style_type: ListType,

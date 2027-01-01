@@ -1487,6 +1487,17 @@ mod tests {
     }
 
     #[test]
+    fn steps_and_lists_for_scripts() {
+        let mut h = page("<input type=time id=t step=1 value=10:00><input type=range id=r step=.1 value=.1><input type=checkbox id=c list=l><input id=x list=l><datalist id=l></datalist>");
+        assert_eq!(h.eval("t.stepDown(60); r.stepUp(2); [t.value, r.value, c.list, x.list === l]"), "09:59:00,0.3,,true");
+        // A field beyond its limits is not stepped further from them, and a copy of one holds the same.
+        assert_eq!(h.eval("t.min = '11:00'; t.stepDown(); c.checked = c.indeterminate = true; x.value = 'kept'; [t.value, c.cloneNode().checked, c.cloneNode().indeterminate, x.cloneNode().value]"), "09:59:00,true,true,kept");
+        h.eval("t.min = ''; 1");
+        assert_eq!(h.eval("x.style.colorScheme = 'dark light'; getComputedStyle(x).colorScheme"), "dark light");
+        assert_eq!(h.eval("t.valueAsDate = new Date(Date.UTC(1970, 0, 1, 5, 6, 7)); t.value + t.valueAsNumber"), "05:06:0718367000");
+    }
+
+    #[test]
     fn they_are_drawn_light_and_dark() {
         for scheme in ["light", "dark"] {
             let html = format!("<style>:root {{ color-scheme: {scheme} }}</style><input type=date id=d value=2024-02-10><input type=datetime-local id=l><input type=month id=m><input type=week id=w value=2024-W10><input type=color id=c><input id=t list=x required><datalist id=x><option>one</datalist>");

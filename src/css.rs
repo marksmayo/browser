@@ -2417,7 +2417,8 @@ fn parse_value(name: &str, v: &[&Tok], raw: &[Tok], out: &mut Vec<(Prop, Val)>) 
             let words: Option<Vec<String>> = v.iter().map(|t| ident(t)).collect();
             let Some(words) = words.filter(|w| !w.is_empty() && (w.len() == 1 || w.iter().all(|w| w != "normal")) && *w != ["only"]) else { return false };
             // Schemes nobody knows are allowed, and mean nothing.
-            out.push((P::ColorScheme, Val::Scheme(words.iter().fold(0, |all, w| all | match w.as_str() { "light" => 1, "dark" => 2, "only" => 4, _ => 0 }))));
+            let of = words.iter().fold(0, |all, w| all | match w.as_str() { "light" if all & 2 != 0 => 9, "light" => 1, "dark" => 2, "only" => 4, _ => 0 });
+            out.push((P::ColorScheme, Val::Scheme(of)));
             true
         }
         "list-style-type" => one!(P::ListStyleType, list_type(kws)),

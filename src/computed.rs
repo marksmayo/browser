@@ -386,7 +386,11 @@ fn plain(st: &Style, prop: &str) -> Option<String> {
         "visibility" => st.visibility.name().to_string(),
         "cursor" => st.cursor.name().to_string(),
         "color-scheme" => {
-            let words: Vec<&str> = [(1, "light"), (2, "dark"), (4, "only")].into_iter().filter(|w| st.scheme & w.0 != 0).map(|w| w.1).collect();
+            let mut all = [(1, "light"), (2, "dark"), (4, "only")];
+            if st.scheme & 8 != 0 {
+                all.swap(0, 1);
+            }
+            let words: Vec<&str> = all.into_iter().filter(|w| st.scheme & w.0 != 0).map(|w| w.1).collect();
             if words.is_empty() { "normal".into() } else { words.join(" ") }
         }
         "overflow" if st.overflow_x != st.overflow_y => format!("{} {}", st.overflow_x.name(), st.overflow_y.name()),

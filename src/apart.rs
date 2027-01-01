@@ -1123,6 +1123,45 @@ mod tests {
     }
 
     #[test]
+    fn files_and_the_caret_go_through_a_frame() {
+        let other = serve(|_, _| html("", "<!DOCTYPE html><body style='margin:0;background:#fff'><input type=file id=i style='display:block;height:30px;width:200px'><input autofocus id=t style='display:block;height:30px;width:200px;box-sizing:border-box'><div style='height:40px' id=d></div><script>i.onchange = () => d.style.background = i.files[0].name === 'apart.rs' ? '#0000ff' : '#ff0000'</script>"));
+        let url = around(&other, "/", "");
+        let tab = crate::tabhost::spawn(|| {});
+        tab.send(Cmd::View { scroll: 0.0, vw: 800.0, vh: 600.0, scale: 1.0 });
+        tab.send(Cmd::Load { id: 1, url, push: false, start_page: None, live: true });
+        let until = |wanted: &dyn Fn(&Note) -> bool| loop {
+            match tab.rx.recv_timeout(Duration::from_secs(20)) {
+                Ok(n) if wanted(&n) => break true,
+                Ok(_) => {}
+                Err(_) => break false,
+            }
+        };
+        let here = std::path::PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/src/apart.rs"));
+        let blue = |n: &Note| matches!(n, Note::Frame(f) if f.px[80 * f.w + 100] & 0xFF_FFFF == 0xFF);
+        // The caret is where the frame has it, in the picture of the page around.
+        assert!(until(&|n| matches!(n, Note::Frame(f) if f.px[3 * f.w + 3] & 0xFF_FFFF != 0xFF_FFFF)));
+        tab.send(Cmd::Press { x: 100.0, y: 45.0, clicks: 1 });
+        tab.send(Cmd::Release { x: 100.0, y: 45.0, clicks: 1 });
+        assert!(until(&|n| matches!(n, Note::Frame(f) if f.caret.as_ref().is_some_and(|c| c.y >= 30 && c.y < 60))));
+        // What the frame asks of the user goes up to the window, and the answer straight back.
+        tab.send(Cmd::Press { x: 30.0, y: 15.0, clicks: 1 });
+        tab.send(Cmd::Release { x: 30.0, y: 15.0, clicks: 1 });
+        assert!(until(&|n| match n {
+            Note::Choose(_, to) => to.send(Cmd::Chosen(vec![(here.clone(), String::new())])).is_ok(),
+            _ => false,
+        }));
+        assert!(until(&blue));
+        // Files dropped in it are the frame's too; those it has no use for come back.
+        tab.send(Cmd::Drag(Some((100.0, 80.0))));
+        tab.send(Cmd::Drop((100.0, 80.0), vec![here.clone()]));
+        assert!(until(&|n| matches!(n, Note::Dropped(f) if *f == [here.clone()])));
+        tab.send(Cmd::Drag(Some((100.0, 15.0))));
+        tab.send(Cmd::Drag(Some((500.0, 15.0))));
+        tab.send(Cmd::Drop((500.0, 15.0), vec![here.clone()]));
+        assert!(until(&|n| matches!(n, Note::Dropped(_))));
+    }
+
+    #[test]
     fn a_sandbox_without_scripts_of_its_origin_stays_empty() {
         let other = serve(|_, _| html("", RED));
         for (said, shown) in [("sandbox", false), ("sandbox=allow-scripts", false), ("sandbox='allow-same-origin allow-scripts allow-forms'", true)] {

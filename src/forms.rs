@@ -158,7 +158,8 @@ pub fn sanitize(e: &Element, value: &str) -> String {
             }
             // Snap to the nearest step.
             if let Some(step) = dates::step(e) {
-                let snapped = min + ((v - min) / step).round() * step;
+                // Fifteen digits, so that 0.1 three times is 0.3.
+                let snapped = format!("{:.14e}", min + ((v - min) / step).round() * step).parse().unwrap_or(v);
                 v = if snapped > max && max >= min { snapped - step } else { snapped };
             }
             format_number(v)

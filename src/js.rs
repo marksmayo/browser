@@ -1154,6 +1154,19 @@ fn clone_node(dom: &mut Dom, n: NodeId, deep: bool) -> NodeId {
         NodeData::Document => NodeData::Element(Element::new("#document-fragment", Vec::new())),
     };
     let id = dom.create(data);
+    // A copy of a control holds what the control does.
+    if matches!(dom.tag(n), "input" | "textarea") {
+        let checked = dom.element(n).and_then(|e| e.checked);
+        if let NodeData::Element(e) = &mut dom.nodes[id].data {
+            e.checked = checked;
+        }
+        if let Some(v) = dom.values.get(&n).cloned() {
+            dom.values.insert(id, v);
+        }
+        if let Some(f) = dom.files.get(&n).cloned() {
+            dom.files.insert(id, f);
+        }
+    }
     if let Some(d) = dom.xml.get(&n).cloned() {
         dom.xml.insert(id, d);
     }
