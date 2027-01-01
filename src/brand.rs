@@ -30,6 +30,7 @@ table{margin:0 auto;border-spacing:0;font-size:14px;color:#55565e;text-align:lef
 
 const KEYS: &str = "<table>\
 <tr><td><b>Alt</b> or <b>F10</b><td>Open the menus: arrows to move, <b>Enter</b> to choose, <b>Esc</b> to leave\
+<tr><td><b>Shift+F10</b> or the <b>Menu</b> key<td>Open the menu for what is in hand on the page, as the other mouse button does; with <b>Shift</b> that button opens it even where a page has a menu of its own\
 <tr><td><b>Ctrl+L</b><td>Type an address or a search\
 <tr><td><b>Ctrl+T</b> / <b>Ctrl+W</b><td>Open or close a tab\
 <tr><td><b>Ctrl+N</b> / <b>Ctrl+Shift+N</b><td>Open a new window, or a private one that keeps nothing\

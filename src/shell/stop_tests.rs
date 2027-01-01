@@ -374,3 +374,15 @@ fn escape_is_for_what_is_open_before_it_stops_a_load() {
     rests(&mut app);
     s.holds(&mut app, 0);
 }
+
+#[test]
+fn a_question_of_a_page_that_is_stopped_is_turned_down() {
+    let s = slow(&[("/asks", "<title>asks</title><script>document.title = 'said ' + confirm('?')</script><script>document.title += ' and more'</script>")]);
+    let mut app = window(data("<title>-</title>"));
+    app.load(s.url("asks"), true);
+    until(&mut app, "the question", |a| a.tabs[0].dialog.is_some());
+    app.stop();
+    assert!(app.tabs[0].dialog.is_none());
+    until(&mut app, "the page", |a| title(a) == "said false");
+    assert!(!app.tabs[0].busy());
+}

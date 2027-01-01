@@ -398,7 +398,7 @@ fn live_page_runs_timers_and_input() {
 }
 
 /// A zip archive with stored (uncompressed) entries.
-fn zip_of(files: &[(&str, &str)]) -> Vec<u8> {
+pub(crate) fn zip_of(files: &[(&str, &str)]) -> Vec<u8> {
     let (mut out, mut dir) = (Vec::new(), Vec::new());
     for (name, body) in files {
         let at = out.len() as u32;
@@ -3027,7 +3027,7 @@ fn the_menus_hold_what_can_be_done() {
     for (i, a) in all.iter().enumerate() {
         assert!(!all[..i].contains(a), "{a:?} is there twice");
         assert!(!a.label(&st).is_empty());
-        assert!(matches!(a, Act::About | Act::Port | Act::Keep | Act::Apps | Act::Continue) || !a.keys().is_empty(), "{a:?} has no key");
+        assert!(matches!(a, Act::About | Act::Port | Act::Keep | Act::Apps | Act::Extensions | Act::Continue) || !a.keys().is_empty(), "{a:?} has no key");
         // (What opens a list beside the menu has a mark for that where the others name their keys.)
         assert!(a.keys().is_empty() || a.sub() || all[..i].iter().all(|b| b.keys() != a.keys()), "{} is the key of two entries", a.keys());
     }
@@ -3065,7 +3065,7 @@ fn the_menus_hold_what_can_be_done() {
     // Letters: with Alt for a menu, and in an open menu for its entries.
     assert_eq!((menu::lettered("f"), menu::lettered("E"), menu::lettered("s"), menu::lettered("h"), menu::lettered("z"), menu::lettered("fe")), (Some(0), Some(1), Some(3), Some(5), None, None));
     assert_eq!(menu::beginning(BAR[0].rows, &st, "n"), [0, 1, 2]);
-    assert_eq!(menu::beginning(BAR[0].rows, &st, "Q"), [11]);
+    assert_eq!(menu::beginning(BAR[0].rows, &st, "Q"), [12]);
     assert_eq!(menu::beginning(history, &st, "b"), [] as [usize; 0]);
 
     // Where things are. Text is taken to be 7 pixels a letter.
@@ -3096,9 +3096,19 @@ fn the_menus_hold_what_can_be_done() {
     assert!(p.x1 <= 1024.0 && p.y1 <= 768.0 && p.x0 >= 0.0 && p.y0 >= 0.0, "{p:?}");
 
     // The menu for a place on the page.
-    assert_eq!(menu::context(&st, false), [Some(Act::Back), Some(Act::Forward), Some(Act::Reload), None, Some(Act::SelectAll)]);
-    assert_eq!(menu::context(&State { copy: true, ..st }, false)[4..], [Some(Act::Copy), Some(Act::SelectAll)]);
-    assert_eq!(menu::context(&State { link: true, ..st }, true), [Some(Act::OpenLink), Some(Act::CopyLink), None, Some(Act::Back), Some(Act::Forward), Some(Act::Reload), None, Some(Act::Cut), Some(Act::Copy), Some(Act::Paste), Some(Act::SelectAll)]);
+    let plain = |st: &State, field| menu::context(st, field).into_iter().flatten().collect::<Vec<_>>();
+    assert_eq!(menu::context(&st, false), [Some(Act::Back), Some(Act::Forward), Some(Act::Reload), None, Some(Act::SavePage), None, Some(Act::SelectAll), None, Some(Act::Inspect)]);
+    assert_eq!(plain(&State { framed: true, prints: true, ..st }, false)[3..], [Act::SavePage, Act::Print, Act::SelectAll, Act::OpenFrame, Act::ReloadFrame, Act::Inspect]);
+    // Where there is something to do with what is there, the page itself is left out.
+    let link = [Act::OpenLink, Act::OpenLinkWindow, Act::OpenLinkPrivate, Act::SaveLink, Act::CopyLink];
+    let picture = [Act::OpenPicture, Act::SavePicture, Act::CopyPicture, Act::CopyPictureAddress];
+    assert_eq!(plain(&State { copy: true, sought: true, ..st }, false), [Act::Copy, Act::SelectAll, Act::LookUp, Act::Inspect]);
+    assert_eq!(plain(&st, true), [Act::Cut, Act::Copy, Act::Paste, Act::SelectAll, Act::Inspect]);
+    assert_eq!(plain(&State { link: true, picture: true, framed: true, ..st }, false), [&link[..], &picture, &[Act::Inspect]].concat());
+    assert_eq!(plain(&State { drawn: true, ..st }, false), [Act::SavePicture, Act::CopyPicture, Act::Inspect]);
+    // A link to what runs in the page can only be copied.
+    let script = State { link: true, ..st };
+    assert!(link.iter().all(|a| a.enabled(&script) == (*a == Act::CopyLink)) && link.iter().all(|a| a.enabled(&State { goes: true, ..script })));
 }
 
 #[test]
@@ -3177,7 +3187,8 @@ fn the_edit_menu_acts_on_the_page() {
     let (x, y) = p.middle("t");
     assert_eq!(p.page.spot(&mut p.net, &mut p.fonts, x - 390.0, y).link, None);
     let (x, y) = p.middle("q");
-    let spot = p.page.spot(&mut p.net, &mut p.fonts, x, y);
+    let turn = crate::interact::aside::Turn { x, y, down: true, mods: 0, ask: Some(1) };
+    let spot = p.page.other_button(&mut p.net, &mut p.fonts, &turn).unwrap();
     assert_eq!((spot.link, spot.editable.field, p.page.dom.ui.focus), (None, true, Some(q)));
 }
 
@@ -3320,7 +3331,7 @@ fn the_menus_answer_the_mouse_and_the_keyboard() {
 
     // The menu for a place on the page: a link there, and a field with something selected.
     let link = Url::parse("https://b.example/x").ok();
-    w.spot((300.0, 300.0), Spot { link, picture: None, editable: Editable { field: true, picked: true } });
+    w.spot((300.0, 300.0), Spot { link, goes: true, editable: Editable { field: true, picked: true }, ..Spot::default() });
     assert_eq!(w.open(), Some((None, None)));
     assert!(w.state().link && w.state().cut && w.state().paste);
     let open = w.entry(Act::OpenLink);
@@ -3385,4 +3396,11 @@ fn the_box_that_says_what_is_wrong_is_painted_in_its_colour() {
     page.paint(&mut c, &mut fonts, 0.0, 0.0);
     // In the box, near its corner, and outside of it.
     assert_eq!((c.px[22 * 800 + 700] & 0xFF_FFFF, c.px[400 * 800 + 400] & 0xFF_FFFF), (0xFFDDDD, 0xFFFFFF));
+}
+
+#[test]
+fn dialogs_answer_by_themselves_where_there_is_nobody_to_ask() {
+    let script = "let odd; try { alert(Symbol()) } catch (e) { odd = e.name }
+        document.getElementById('out').textContent = [alert('a'), confirm('b'), prompt('c', 'd'), odd, alert.length + confirm.length + prompt.length].map(String).join()";
+    assert_eq!(run_script("<p id=out></p>", script), "undefined,false,null,TypeError,0");
 }

@@ -13,6 +13,7 @@
 use crate::css::Cursor;
 use crate::dom::{Dom, NodeId};
 use crate::font::Fonts;
+use crate::interact::aside::Turn;
 use crate::interact::Editable;
 use crate::layout::{Image, Kind, LBox, Replaced};
 use crate::map::HashMap;
@@ -100,6 +101,8 @@ pub enum Pass {
     Notice(String),
     Choose(crate::files::Ask, std::sync::mpsc::Sender<Cmd>),
     Dropped(Vec<std::path::PathBuf>),
+    /// What is at a place in the frame of this element, for the menu that opens there.
+    Spot(NodeId, crate::interact::Spot),
 }
 
 /// The page in a frame, as the page around it knows it.
@@ -160,6 +163,9 @@ struct Apart {
     /// The frame that has the keyboard, the one the button went down in, and the one under the pointer.
     focus: Option<NodeId>,
     pressed: Option<NodeId>,
+    /// The frame the other button went down in, and the one a menu was last asked for in.
+    other: Option<NodeId>,
+    asked: Option<NodeId>,
     hover: Option<NodeId>,
     /// The one files are held over.
     dragged: Option<NodeId>,
@@ -178,7 +184,7 @@ struct Apart {
 impl Apart {
     fn new() -> Apart {
         let (tx, rx) = channel();
-        Apart { kids: HashMap::default(), news: VecDeque::new(), tx, rx, focus: None, pressed: None, hover: None, dragged: None, passed: Vec::new(), found: Vec::new(), changed: false, live: false, loads: 0, ending: Vec::new() }
+        Apart { kids: HashMap::default(), news: VecDeque::new(), tx, rx, focus: None, pressed: None, other: None, asked: None, hover: None, dragged: None, passed: Vec::new(), found: Vec::new(), changed: false, live: false, loads: 0, ending: Vec::new() }
     }
 
     fn end(&mut self, el: NodeId) {
@@ -187,7 +193,7 @@ impl Apart {
             self.ending.push(kid.thread.clone());
             self.changed = true;
         }
-        for held in [&mut self.focus, &mut self.pressed, &mut self.hover, &mut self.dragged] {
+        for held in [&mut self.focus, &mut self.pressed, &mut self.other, &mut self.asked, &mut self.hover, &mut self.dragged] {
             if *held == Some(el) {
                 *held = None;
             }
@@ -495,6 +501,17 @@ pub fn editable() -> Option<Editable> {
     })
 }
 
+/// Something to be done about what a menu was last opened at: if that was in a frame, the page in it
+/// is told, and there is nothing left to do here.
+pub fn hand_on(cmd: Cmd) -> Option<Cmd> {
+    APART.with(|a| {
+        let a = a.borrow();
+        let Some(kid) = a.asked.and_then(|el| a.kids.get(&el)) else { return Some(cmd) };
+        kid.remote.send(cmd);
+        None
+    })
+}
+
 /// The pointer left the page.
 pub fn left() {
     APART.with(|a| {
@@ -631,6 +648,7 @@ pub fn gather(dom: &Dom, at: &Url) -> Option<Url> {
                     Note::Notice(text) => a.passed.push(Pass::Notice(text)),
                     Note::Choose(ask, to) => a.passed.push(Pass::Choose(ask, to)),
                     Note::Dropped(files) => a.passed.push(Pass::Dropped(files)),
+                    Note::Spot(spot) => a.passed.push(Pass::Spot(el, spot)),
                     Note::Up(Up::Found { of, .. }) => a.found.push((el, of)),
                     Note::Up(Up::Heard) => kid.owed = kid.owed.saturating_sub(1),
                     // What is meant for the outermost page goes on up, if this is not it.
@@ -742,25 +760,83 @@ impl Page {
         if count() == 0 {
             return false;
         }
-        let Some((el, at)) = self.far_under(x, y) else {
-            unfocus();
-            APART.with(|a| a.borrow_mut().pressed = None);
-            return false;
-        };
-        if APART.with(|a| a.borrow().focus) != Some(el) {
-            unfocus();
-        }
-        if self.dom.ui.focus.is_some() {
-            self.focus(net, fonts, None, false);
-        }
+        let under = self.far_hold(net, fonts, x, y);
+        APART.with(|a| a.borrow_mut().pressed = under.map(|u| u.0));
+        let Some((el, at)) = under else { return false };
         APART.with(|a| {
-            let mut a = a.borrow_mut();
-            (a.focus, a.pressed) = (Some(el), Some(el));
+            let a = a.borrow();
             if let Some(kid) = a.kids.get(&el) {
                 kid.remote.send(Cmd::Press { x: at.0, y: at.1, clicks });
             }
         });
         true
+    }
+
+    /// A button went down: a frame of another origin there has the keyboard from now on, and no other has.
+    fn far_hold(&mut self, net: &mut Net, fonts: &mut Fonts, x: f32, y: f32) -> Option<(NodeId, (f32, f32))> {
+        let under = self.far_under(x, y);
+        let el = under.map(|u| u.0);
+        if el.is_none() || APART.with(|a| a.borrow().focus) != el {
+            unfocus();
+        }
+        if el.is_some() {
+            if self.dom.ui.focus.is_some() {
+                self.focus(net, fonts, None, false);
+            }
+            APART.with(|a| a.borrow_mut().focus = el);
+        }
+        under
+    }
+
+    /// The other button went down or up: in a frame of another origin? Then the page in it sees to it.
+    pub(crate) fn far_other(&mut self, net: &mut Net, fonts: &mut Fonts, t: &Turn) -> bool {
+        if count() == 0 {
+            return false;
+        }
+        let (el, at) = if t.down {
+            let under = self.far_hold(net, fonts, t.x, t.y);
+            APART.with(|a| {
+                let mut a = a.borrow_mut();
+                (a.other, a.asked) = (under.map(|u| u.0), under.map(|u| u.0));
+            });
+            let Some(under) = under else { return false };
+            under
+        } else {
+            let Some(el) = APART.with(|a| a.borrow_mut().other.take()) else { return false };
+            (el, self.far_under(t.x, t.y).filter(|u| u.0 == el).map_or((-1.0, -1.0), |u| u.1))
+        };
+        APART.with(|a| {
+            if let Some(kid) = a.borrow().kids.get(&el) {
+                // Let go of outside the frame, it opens no menu.
+                kid.remote.send(Cmd::Other(Turn { x: at.0, y: at.1, ask: t.ask.filter(|_| at.0 >= 0.0), ..*t }));
+            }
+        });
+        true
+    }
+
+    /// The key for the menu, while a frame of another origin has the keyboard.
+    pub(crate) fn far_menu_key(&mut self, name: &str, mods: u32, down: bool, id: u64) -> bool {
+        APART.with(|a| {
+            let mut a = a.borrow_mut();
+            a.asked = a.focus.filter(|el| a.kids.contains_key(el));
+            let Some(kid) = a.asked.and_then(|el| a.kids.get(&el)) else { return false };
+            kid.remote.send(Cmd::MenuKey { name: name.to_string(), mods, down, id });
+            true
+        })
+    }
+
+    /// What is at a place in a frame, as the page around it has it.
+    pub(crate) fn far_spot(&self, el: NodeId, mut spot: crate::interact::Spot) -> Option<crate::interact::Spot> {
+        let (url, scroll) = APART.with(|a| a.borrow().kids.get(&el).map(|k| (k.url.clone(), k.scroll)))?;
+        if !spot.framed {
+            (spot.framed, spot.frame) = (true, crate::interact::aside::openable(&url));
+        }
+        if let Some(at) = &mut spot.at {
+            let doc = self.dom.top(el);
+            let (corner, place) = (self.corner(doc)?, crate::frames::place(self.laid(doc)?.0, el)?);
+            *at = (at.0 + place.0 + corner.0, at.1 - scroll + place.1 + corner.1);
+        }
+        Some(spot)
     }
 
     /// The button came up: the frame it went down in hears of it, wherever the pointer is now.
@@ -1001,6 +1077,65 @@ mod tests {
         assert!(p.until(|p| p.pixel(100, 50) == 0xFF0000));
         assert!(p.until(|p| p.title() == "load|load"), "{}", p.title());
         assert!(p.page.pending_nav.is_none());
+    }
+
+    #[test]
+    fn the_other_button_is_for_the_page_in_the_frame_too() {
+        let asked = Arc::new(AtomicUsize::new(0));
+        let count = asked.clone();
+        let other = serve(move |_, path| match path {
+            "/file" => html("", "kept"),
+            _ => {
+                count.fetch_add(1, Ordering::Relaxed);
+                html("", "<!DOCTYPE html><body style='margin:0'><a id=a href=/file style='display:block;height:50px'>on</a><p style='margin:0;height:50px' oncontextmenu=\"parent.postMessage([event.clientX,event.clientY].join(),'*');return false\">own</p>")
+            }
+        });
+        let url = around(&other, "/", "f.style.marginTop='30px';f.addEventListener('load',()=>say('load'));addEventListener('message',e=>say(e.data));addEventListener('contextmenu',()=>say('menu'))");
+        let mut p = Shown::live(&url);
+        assert!(p.until(|p| p.title() == "load" && !shown().is_empty()), "{}", p.title());
+        let press = |p: &mut Shown, x: f32, y: f32| {
+            for down in [true, false] {
+                let turn = Turn { x, y, down, mods: 0, ask: Some(5).filter(|_| !down) };
+                assert!(p.page.other_button(&mut p.net, &mut p.fonts, &turn).is_none());
+            }
+        };
+        let told = |p: &mut Shown| {
+            let mut spot = None;
+            p.until(|p| {
+                p.page.far_news();
+                spot = passed().into_iter().find_map(|n| if let Pass::Spot(el, s) = n { p.page.far_spot(el, s) } else { None });
+                spot.is_some()
+            });
+            spot.expect("the page in the frame said nothing")
+        };
+        // Its page has the event, with places counted from its corner, and may keep the menu away.
+        press(&mut p, 20.0, 90.0);
+        assert!(p.until(|p| p.title() == "load|20,60"), "{}", p.title());
+        press(&mut p, 20.0, 40.0);
+        let spot = told(&mut p);
+        assert_eq!((spot.id, spot.link, spot.framed, spot.frame.as_ref()), (5, other.join("/file").ok(), true, Some(&other)));
+        // With the keys, the place is told as one of the page.
+        assert!(p.page.menu_key(&mut p.net, &mut p.fonts, "F10", crate::interact::SHIFT, true, 6).is_none());
+        let spot = told(&mut p);
+        assert_eq!((spot.id, spot.at), (6, Some((100.0, 55.0))));
+        // What is done about the place is done by the page there.
+        let (tx, rx) = channel();
+        let save = Cmd::Save(crate::interact::aside::Want::Link, Box::new(move |got| tx.send(got.map(|g| g.bytes)).unwrap()));
+        assert!(hand_on(save).is_none());
+        assert_eq!(rx.recv_timeout(Duration::from_secs(20)).unwrap().unwrap(), b"kept");
+        let before = asked.load(Ordering::Relaxed);
+        assert!(hand_on(Cmd::ReloadFrame).is_none());
+        assert!(p.until(|p| p.title() == "load|20,60|load"), "{}", p.title());
+        assert_eq!(asked.load(Ordering::Relaxed), before + 1);
+        // A press in the page itself is the page's again.
+        press_out(&mut p);
+        assert!(hand_on(Cmd::CopyPicture).is_some());
+        assert!(p.title().ends_with("|menu"), "{}", p.title());
+    }
+
+    fn press_out(p: &mut Shown) {
+        let turn = Turn { x: 400.0, y: 300.0, down: true, mods: 0, ask: Some(8) };
+        assert!(p.page.other_button(&mut p.net, &mut p.fonts, &turn).is_some());
     }
 
     #[test]

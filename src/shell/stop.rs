@@ -37,6 +37,10 @@ impl App {
         tab.doing(STOPPING);
         tab.filling = false;
         tab.ended = (self.hover == Hit::Reload).then(Instant::now);
+        // A script that waits for the user is answered as if they had turned its question down.
+        if self.tabs[self.active].dialog.is_some() {
+            self.dialog_answer(false);
+        }
         self.redraw();
     }
 

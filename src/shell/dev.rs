@@ -352,6 +352,12 @@ impl App {
         }
     }
 
+    /// Show what is at a point of the document in the tree.
+    pub(super) fn dev_at(&mut self, at: (f32, f32)) {
+        self.dev_open(Pane::Elements);
+        self.dev_ask(Ask::Pick { x: at.0, y: at.1, done: true });
+    }
+
     /// Start or stop picking an element out of the page with the pointer.
     pub(super) fn dev_pick(&mut self) {
         if self.tabs[self.active].dev.as_ref().is_none_or(|p| p.pane != Pane::Elements) {
@@ -803,6 +809,18 @@ impl App {
         }
     }
 
+    /// The tools have the keyboard.
+    pub(super) fn dev_focused(&self) -> bool {
+        self.tabs[self.active].dev.as_ref().is_some_and(|p| p.focus)
+    }
+
+    /// They are to have it no longer.
+    pub(super) fn dev_leave(&mut self, i: usize) {
+        if let Some(p) = &mut self.tabs[i].dev {
+            p.focus = false;
+        }
+    }
+
     /// A key went down (which types `text`) or came up. Answers whether the tools took it.
     pub(super) fn dev_keys(&mut self, key: &Key, text: Option<&str>, pressed: bool) -> bool {
         // A key that went down in the tools does not come up in the page.
@@ -963,7 +981,7 @@ fn columns(pen: &mut Pen, y: f32, h: f32, x1: f32, cols: &[(&str, f32)]) {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
 
     /// A window that is not on any screen, with a page in its one tab.
@@ -989,7 +1007,7 @@ mod tests {
     }
 
     /// A little web server (by a name whose cookies no other test looks at) with one page, which answers whatever else it is asked with what was sent to it.
-    pub(super) fn served(html: &'static str) -> Url {
+    pub(in crate::shell) fn served(html: &'static str) -> Url {
         use std::io::{Read, Write};
         let listener = std::net::TcpListener::bind("localhost:0").unwrap();
         let port = listener.local_addr().unwrap().port();

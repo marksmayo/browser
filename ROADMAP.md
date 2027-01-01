@@ -5,7 +5,7 @@ README is the scoreboard: every item here should end up moving an event there.
 
 ## How long it will take
 
-**About 255 hours of work, which is likely to be one to two weeks** (estimated on 1 January 2027).
+**About 245 hours of work, which is likely to be one to two weeks** (estimated on 1 January 2027).
 That is with coding agents doing the work, about three at a time:
 
 - Three at a time without a pause would be under 4 days, and one at a time 11 days.
@@ -23,13 +23,13 @@ Chrome in every page.
 
 | Section | Tasks | S | M | L | XL | Hours |
 |---|---:|---:|---:|---:|---:|---:|
-| 1. Targets | 2 | 2 | 0 | 0 | 0 | 1 |
-| 2. Extensions | 11 | 1 | 5 | 5 | 0 | 18 |
-| 3. Engine | 68 | 11 | 30 | 15 | 12 | 169 |
-| 4. Browser features | 25 | 6 | 9 | 6 | 4 | 59 |
+| 1. Targets | 1 | 1 | 0 | 0 | 0 | 0.5 |
+| 2. Extensions | 10 | 0 | 5 | 5 | 0 | 17.5 |
+| 3. Engine | 68 | 10 | 33 | 14 | 11 | 161 |
+| 4. Browser features | 23 | 5 | 8 | 6 | 4 | 57.5 |
 | 5. Benchmarks | 6 | 3 | 3 | 0 | 0 | 4.5 |
 | 6. Housekeeping | 4 | 1 | 3 | 0 | 0 | 3.5 |
-| **All** | **116** | **24** | **50** | **26** | **16** | **255** |
+| **All** | **112** | **20** | **52** | **25** | **15** | **244.5** |
 
 **Sizes** are working time for one coding agent, with its tests, builds and fixes:
 
@@ -70,20 +70,21 @@ which share the WebExtensions model (see `src/ext.rs` and `examples/extensions/r
 
 Done: **package loading** (`.crx` with version 2 and 3 headers, `.xpi`, `.zip` and unpacked folders;
 `manifest.json` of Manifest V2 and V3, comments, `__MSG_` names, `browser_specific_settings`); the
-**store on disk** (`--install-extension`, `--remove-extension`, `--list-extensions`, `--load-extension`,
-a read-only `about:extensions`); **content scripts** in part (match patterns, `exclude_matches`, injected
+**store on disk** (`--install-extension`, `--remove-extension`, `--list-extensions`, `--load-extension`);
+**managing them** at `about:extensions` (what each may do in plain words, a switch, adding from a file, a folder
+or a drop after a question, removing with what was stored; `src/ext/page.rs` says how it is kept from
+web pages and extensions); **content scripts** in part (match patterns, `exclude_matches`, injected
 CSS, `document_start` and later, `storage` kept on disk, `i18n`, `runtime.getURL`, `getManifest`).
 
 | # | Task | Size |
 |---|---|:---:|
 | 2.1 | Checking package signatures | M |
-| 2.2 | `about:extensions`: enable, disable, add and remove | S |
 | 2.3 | Content scripts: an isolated world of their own, `document_start` before the document is read, `all_frames`, `include_globs` | M |
 | 2.4 | Background context: service worker (Chrome, V3), event page and background scripts (Firefox, V2), each with its own lifetime | L |
 | 2.5 | API, `chrome.*` and `browser.*`: `runtime` messaging, `storage`, `tabs`, `scripting`, `action`, `alarms`, `i18n`, `permissions` | L |
 | 2.6 | Request control: `declarativeNetRequest`, blocking `webRequest` | L |
 | 2.7 | Extension UI: toolbar buttons, popups, options pages, context-menu entries, badges | L |
-| 2.8 | Permissions: a prompt at install, host checks on every call, `web_accessible_resources`, content security policy of extension pages | M |
+| 2.8 | Permissions: host checks on every call, `web_accessible_resources`, content security policy of extension pages | M |
 | 2.9 | Further APIs: `cookies`, `downloads`, `history`, `bookmarks`, `commands`, side panels, native messaging, `devtools` | L |
 | 2.10 | Installing from the Chrome Web Store and addons.mozilla.org, with updates | M |
 | 2.11 | A test set of real extensions: a content blocker, a dark-mode styler, a password manager's content script | M |
@@ -124,6 +125,9 @@ Done:
   system's chooser (`src/shell/chooser.rs`) or are dropped on the page, which learns what is in them but not
   where they are (`src/files.rs`). A bubble at the first invalid field says what is wrong (`src/validity.rs`),
   and the caret blinks without the page being drawn again (`src/caret.rs`).
+- `alert`, `confirm` and `prompt` (`src/dialogs.rs`, `src/shell/dialogs.rs`): the script waits, the window and its
+  other tabs do not; a tab that is not on show asks when it is looked at. Not from frames of another origin or
+  in a sandbox without `allow-modals`, and a page that keeps asking can be told to stop.
 
 | # | Task | Size |
 |---|---|:---:|
@@ -142,9 +146,9 @@ Done:
 | 3.12 | `Intl` in the engine, and for locales other than English | L |
 | 3.13 | WebAssembly: an interpreter of our own behind a `WebAssembly` object | L |
 | 3.14 | WebAssembly compiled, once 3.8 is there | L |
-| 3.15 | Dialogs for `alert`, `confirm` and `prompt` | S |
+| 3.15 | `beforeunload` with its "leave this page?", and `pagehide` and `unload`, none of which a page hears yet: the window has to ask the page before it closes a tab, goes elsewhere or quits, and not wait for one that does not answer. Dialogs of a frame that is of the page's origin but stands inside one of another | M |
 | 3.16 | Frames of the page's own origin: scrolling and typing inside them | M |
-| 3.17 | Frames of other origins: the rest of `sandbox`, `allow` and permission policies, storage kept apart by the outermost site, `window.frames[n]` and `length`, history, the menu of the other button, a see-through background | L |
+| 3.17 | Frames of other origins: the rest of `sandbox`, `allow` and permission policies, storage kept apart by the outermost site, `window.frames[n]` and `length`, history, a see-through background | L |
 | 3.18 | `contenteditable` | L |
 | 3.19 | Pickers that reach outside of a small frame of another origin; an eyedropper; asking before a whole folder is given to a page; the `formdata` event, and forms sent into a frame by `target`; the files of a folder dropped on a page (`webkitGetAsEntry`) | M |
 | 3.20 | Input methods for composed text | M |
@@ -314,6 +318,9 @@ Done:
   greyed when it cannot be chosen. Cut, copy, paste and select all act on what has the focus. Open file
   asks with the system's file chooser, by way of a helper program (PowerShell, `zenity` or `kdialog`,
   `osascript`). A menu for the place under the other mouse button, and one for the address field.
+  Pages are sent `contextmenu` first and may keep it away, in frames of any origin too; with `Shift` it opens all the
+  same, as in Firefox. `Shift+F10` and the Menu key open it at what is in hand. It saves links, pictures and the
+  page's document where the user says, and opens and reloads frames (`src/interact/aside.rs`, `src/shell/context.rs`).
 - Bookmarks (`src/places.rs`, `src/shell/bar.rs`): `Ctrl+D` or the ribbon opens a bubble to name one, file it
   or take it out; a bookmarks bar (`Ctrl+Shift+B`, and `F6` for the keys) and lists of folders, with dragging
   along the bar, into the lists and out of them, and of a link or the page's address to them, and a menu for each
@@ -355,9 +362,8 @@ Done:
 | # | Task | Size |
 |---|---|:---:|
 | 4.2 | Menus: undo and redo, downloads | S |
-| 4.3 | The other button's menu: pages are sent `contextmenu`; entries for frames and saving; a key for it | S |
 | 4.4 | Bookmarks and history, what is left: the history of other browsers, separators, showing what a bookmarklet returns as a page, the list of the Back button after a long press | S |
-| 4.5 | Downloads: progress, pausing, files over 64 MB, "Save page" and "Save link", asking where, opening the folder | M |
+| 4.5 | Downloads: progress, pausing, files over 64 MB, saving a page with all that it brings in, `Ctrl+S`, asking where for every file, opening the folder | M |
 | 4.6 | Session restore: going on by itself after the system was shut down, state of pages that JSON cannot hold, the choice on the settings page | S |
 | 4.7 | A settings page | M |
 | 4.8 | Tabs: dragging, pinning, searching; full screen | M |

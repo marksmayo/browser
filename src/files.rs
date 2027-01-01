@@ -243,6 +243,7 @@ impl Page {
             self.drag_files(net, fonts, None);
             return true;
         }
+        crate::ext::page::dropped(&paths);
         let wanted = self.drag_files(net, fonts, Some((x, y)));
         let node = self.dragged.take();
         let Some(n) = node.filter(|_| wanted) else {

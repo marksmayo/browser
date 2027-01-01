@@ -3342,6 +3342,27 @@ fn natives() -> Vec<(&'static str, NativeFn)> {
         host(|h| crate::trail::moved(how, by, Some(state).filter(|s| !s.is_empty()), &h.base, manual));
         Ok(UNDEFINED)
     }));
+    // __dialog(kind, message, what the field holds, does a frame ask?) -> undefined if there is nobody to ask,
+    // false if the user turns it down, otherwise what is in the field
+    v.push(("__dialog", |ctx, _, a| {
+        use crate::dialogs::{Kind, Said};
+        let kind = match str_arg(a, 0, ctx)?.as_str() {
+            "alert" => Kind::Alert,
+            "confirm" => Kind::Confirm,
+            _ => Kind::Prompt,
+        };
+        let (message, value) = (str_arg(a, 1, ctx)?, str_arg(a, 2, ctx)?);
+        let from = host(|h| h.base.clone());
+        Ok(match crate::dialogs::ask(kind, from, ctx.truthy(a.get(3)), &message, &value) {
+            Said::Nobody => UNDEFINED,
+            Said::No => Value::from(false),
+            Said::Yes(text) => s(&text, ctx),
+            Said::Left => {
+                ctx.stopping = true;
+                return ctx.range_err("Script stopped: its page is left");
+            }
+        })
+    }));
     // __historyGo(delta): ask the window to move through its own history
     v.push(("__historyGo", |ctx, _, a| {
         let d = or_zero(a, 0, ctx)? as i32;
@@ -3361,7 +3382,10 @@ impl Js {
         // A page that never stops looping must not hang the browser.
         let begun = Rc::new(Cell::new(Instant::now()));
         let since = begun.clone();
-        ctx.interrupt = Some(Box::new(move || since.get().elapsed().as_secs() < PATIENCE.load(std::sync::atomic::Ordering::Relaxed) && !crate::halt::outrun(since.get())));
+        ctx.interrupt = Some(Box::new(move || {
+            let began = since.get();
+            crate::dialogs::may_run(began, PATIENCE.load(std::sync::atomic::Ordering::Relaxed)) && !crate::halt::outrun(crate::dialogs::awake(began))
+        }));
         let global = ctx.realm.global;
         let profile = std::env::var_os("BROWSER_TRACE").is_some();
         for (name, f) in natives() {
@@ -3666,8 +3690,9 @@ impl Js {
         }
     }
 
+    /// The worker is to end, or the page is being left: what scripts have to say matters no more.
     fn stopped(&self) -> bool {
-        self.stop.as_ref().is_some_and(|s| s.load(std::sync::atomic::Ordering::Relaxed))
+        crate::dialogs::left() || self.stop.as_ref().is_some_and(|s| s.load(std::sync::atomic::Ordering::Relaxed))
     }
 
     fn uncaught(&mut self, origin: &str, e: Value) {
@@ -3795,7 +3820,7 @@ impl Js {
     /// Deliver an input event to a node. Returns false when the page cancelled the default action.
     pub fn input(&mut self, kind: &str, node: Option<NodeId>, x: f32, y: f32, detail: &str, mods: u32) -> bool {
         // What the user does lets a page in a frame send the page around it elsewhere, for a moment.
-        if matches!(kind, "mousedown" | "mouseup" | "click" | "keydown") {
+        if matches!(kind, "mousedown" | "mouseup" | "click" | "keydown" | "otherdown") {
             crate::apart::acted();
             crate::audio::acted();
             crate::clip::acted();
