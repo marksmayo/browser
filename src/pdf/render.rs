@@ -3,10 +3,11 @@
 //! they write is gathered as text, or both.
 
 use super::color::Space;
-use super::doc::{Doc, PageInfo};
+use super::doc::Doc;
 use super::file::LARGEST;
 use super::font::{Font, Seg};
 use super::image::{self, Painted};
+use super::looks::{self, For};
 use super::object::{Dict, Lexer, Obj, Stream, Tok};
 use super::shade::{self, Shading};
 use crate::css::Color;
@@ -153,7 +154,7 @@ pub(super) struct Run<'a> {
     pub gave_up: bool,
 }
 
-fn mat(n: &[f32]) -> Option<Mat> {
+pub(super) fn mat(n: &[f32]) -> Option<Mat> {
     (n.len() >= 6 && n[..6].iter().all(|v| v.is_finite())).then(|| Mat { a: n[0], b: n[1], c: n[2], d: n[3], e: n[4], f: n[5] })
 }
 
@@ -239,7 +240,8 @@ impl<'a> Run<'a> {
     }
 
     /// Draw a page: its content, then what its annotations look like.
-    pub fn page(&mut self, page: &PageInfo) {
+    pub fn page(&mut self, index: usize, want: For) {
+        let page = &self.doc.pages[index];
         let file = &self.doc.file;
         let data = match file.at(&page.dict, "Contents") {
             Obj::Stream(s) => file.stream_bytes(&s),
@@ -261,46 +263,15 @@ impl<'a> Run<'a> {
         self.s = State::new(self.base, self.s.clip.x1.max(self.target.as_ref().map_or(0, |t| t.w)), self.target.as_ref().map_or(0, |t| t.h));
         (self.hidden, self.unsaved) = (0, 0);
         self.marks.clear();
-        self.annotations(page);
+        self.annotations(index, want);
     }
 
-    /// What annotations look like (12.5.5): each has a form, fitted to its rectangle.
-    fn annotations(&mut self, page: &PageInfo) {
-        let doc = self.doc;
-        let file = &doc.file;
-        let annots = file.at(&page.dict, "Annots");
-        for a in annots.array().unwrap_or(&[]).iter().take(5000) {
-            let Obj::Dict(a) = file.resolve(a) else { continue };
-            let flags = file.at(&a, "F").int().unwrap_or(0);
-            if flags & (2 | 32) != 0 || file.at(&a, "Subtype").name() == Some("Popup") || a.get("OC").is_some_and(|oc| doc.hidden(oc)) {
-                continue;
-            }
-            let looks = file.at(&a, "AP");
-            let Some(looks) = looks.dict() else { continue };
-            let form = match file.at(looks, "N") {
-                Obj::Stream(s) => s,
-                Obj::Dict(states) => match file.at(&a, "AS").name().map(|state| file.at(&states, state)) {
-                    Some(Obj::Stream(s)) => s,
-                    _ => continue,
-                },
-                _ => continue,
-            };
-            let (r, b) = (file.at(&a, "Rect").nums(), file.at(&form.dict, "BBox").nums());
-            if r.len() != 4 || b.len() != 4 {
-                continue;
-            }
-            let m = mat(&file.at(&form.dict, "Matrix").nums()).unwrap_or(Mat::ID);
-            let corners = [(b[0], b[1]), (b[2], b[1]), (b[2], b[3]), (b[0], b[3])].map(|p| m.apply(p));
-            let (x0, x1) = (corners.iter().map(|p| p.0).fold(f32::MAX, f32::min), corners.iter().map(|p| p.0).fold(f32::MIN, f32::max));
-            let (y0, y1) = (corners.iter().map(|p| p.1).fold(f32::MAX, f32::min), corners.iter().map(|p| p.1).fold(f32::MIN, f32::max));
-            if x1 - x0 < 1e-6 || y1 - y0 < 1e-6 {
-                continue;
-            }
-            let (rx, ry) = (r[0].min(r[2]), r[1].min(r[3]));
-            let (kx, ky) = ((r[2] - r[0]).abs() / (x1 - x0), (r[3] - r[1]).abs() / (y1 - y0));
+    /// What annotations look like (12.5.5).
+    fn annotations(&mut self, index: usize, want: For) {
+        for (look, m) in looks::shown(self.doc, index, want, self.fonts.as_deref_mut()) {
             let outer = self.s.ctm;
-            self.s.ctm = outer.then(&Mat { a: kx, b: 0.0, c: 0.0, d: ky, e: rx - x0 * kx, f: ry - y0 * ky });
-            self.form(&form);
+            self.s.ctm = outer.then(&m);
+            self.form(&look);
             self.s.ctm = outer;
         }
     }
@@ -1151,6 +1122,11 @@ const MOST_PIXELS: usize = 48 << 20;
 
 /// A page as a picture `w` pixels wide and `h` high.
 pub fn draw(doc: &Doc, index: usize, w: usize, h: usize, fonts: &mut Fonts) -> Option<Image> {
+    draw_for(doc, index, w, h, For::Screen, fonts)
+}
+
+/// The same as it is on paper, or as it is on the screen: a note may be for one of them only.
+pub fn draw_for(doc: &Doc, index: usize, w: usize, h: usize, want: For, fonts: &mut Fonts) -> Option<Image> {
     let page = doc.pages.get(index)?;
     if w == 0 || h == 0 || w.saturating_mul(h) > MOST_PIXELS {
         return None;
@@ -1158,7 +1134,7 @@ pub fn draw(doc: &Doc, index: usize, w: usize, h: usize, fonts: &mut Fonts) -> O
     let mut surface = Raster::new(w, h);
     surface.px.fill(255);
     let mut run = Run::new(doc, Some(fonts), page.matrix(w as f32 / page.size().0.max(1e-3)), Some(surface), false);
-    run.page(page);
+    run.page(index, want);
     let done = run.target.take()?;
     Some(Image::new(w as u32, h as u32, done.px))
 }
@@ -1167,6 +1143,6 @@ pub fn draw(doc: &Doc, index: usize, w: usize, h: usize, fonts: &mut Fonts) -> O
 pub fn text(doc: &Doc, index: usize) -> Vec<Glyph> {
     let Some(page) = doc.pages.get(index) else { return Vec::new() };
     let mut run = Run::new(doc, None, page.matrix(1.0), None, true);
-    run.page(page);
+    run.page(index, For::Text);
     run.text.take().unwrap_or_default()
 }

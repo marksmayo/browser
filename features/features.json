@@ -518,7 +518,7 @@
       "edge": "gold",
       "safari": "gold",
       "opera": "gold",
-      "note": "Swish: pages, zoom, links, the outline, passwords, finding and copying text, in tabs and in frames; forms cannot be filled in, and there is no printing"
+      "note": "Swish: pages, zoom, links, the outline, passwords, finding and copying text, in tabs and in frames; forms are filled in, saved with the file and printed; scripts in a file are never run, so fields that are worked out by them stay as they are, and no form is sent"
     },
     {
       "category": "Networking",
@@ -632,7 +632,7 @@
       "firefox": "gold",
       "edge": "gold",
       "safari": "gold",
-      "opera": "gold", "note": "Swish: files that are attachments or cannot be shown are kept in the Downloads folder under a name no file there has, as are links marked download; listed at about:downloads (Ctrl+J). Up to 64 MB, without progress or pausing; no printing"},
+      "opera": "gold", "note": "Swish: files that are attachments or cannot be shown are kept in the Downloads folder under a name no file there has, as are links marked download; listed at about:downloads (Ctrl+J). Up to 64 MB, without progress or pausing. PDF files are printed, with a panel for pages, copies, size, colour, sides and paper, or saved as PDF; web pages are not"},
     {
       "category": "Browser",
       "event": "Developer tools",

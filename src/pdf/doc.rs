@@ -3,10 +3,11 @@
 
 use super::file::File;
 use super::font::Font;
+use super::form::{Form, Value};
 use super::object::{text, Dict, Obj};
 use crate::map::{HashMap, HashSet};
 use crate::vector::Mat;
-use std::cell::RefCell;
+use std::cell::{OnceCell, RefCell};
 use std::rc::Rc;
 
 /// The most pages a document is taken to have.
@@ -92,6 +93,11 @@ pub struct Doc {
     /// The layers that are switched off.
     hidden: HashSet<u32>,
     fonts: RefCell<HashMap<u32, Rc<Font>>>,
+    pub(super) form: OnceCell<Form>,
+    /// What was filled into its fields, where that is not what the file says.
+    pub(super) filled: RefCell<HashMap<usize, Value>>,
+    /// The font for text whose own font is missing or cannot show it.
+    pub(super) plain: OnceCell<Rc<Font>>,
 }
 
 #[derive(Clone)]
@@ -102,7 +108,7 @@ struct Inherited {
     rotate: Obj,
 }
 
-fn rect(o: &Obj) -> Option<[f32; 4]> {
+pub(super) fn rect(o: &Obj) -> Option<[f32; 4]> {
     let n = o.nums();
     (n.len() == 4 && n.iter().all(|v| v.is_finite())).then(|| [n[0].min(n[2]), n[1].min(n[3]), n[0].max(n[2]), n[1].max(n[3])])
 }
@@ -119,7 +125,7 @@ impl Doc {
         }
         let root = file.root();
         let Some(root) = root.dict() else { return Err(Problem::Broken("it has no catalogue".into())) };
-        let mut doc = Doc { pages: Vec::new(), by_object: HashMap::default(), title: None, hidden: HashSet::default(), fonts: RefCell::new(HashMap::default()), file };
+        let mut doc = Doc { pages: Vec::new(), by_object: HashMap::default(), title: None, hidden: HashSet::default(), fonts: RefCell::new(HashMap::default()), form: OnceCell::new(), filled: RefCell::new(HashMap::default()), plain: OnceCell::new(), file };
         doc.read_pages(root);
         if doc.pages.is_empty() {
             return Err(Problem::Broken("it has no pages".into()));
@@ -128,6 +134,25 @@ impl Doc {
         doc.title = info.dict().and_then(|d| doc.file.at(d, "Title").bytes().map(text)).map(|t| t.split_whitespace().collect::<Vec<_>>().join(" ")).filter(|t| !t.is_empty());
         doc.read_layers(root);
         Ok(doc)
+    }
+
+    /// Printing it, and filling in its form.
+    pub const PRINT: i64 = 1 << 2;
+    pub const FILL: i64 = 1 << 3 | 1 << 5 | 1 << 8;
+
+    /// Does the file let whoever opened it do this (7.6.3.2)? Any of the bits given will do.
+    pub fn allows(&self, what: i64) -> bool {
+        self.file.crypt.as_ref().is_none_or(|c| c.allowed & what != 0)
+    }
+
+    /// The object a page is, if it is one.
+    pub fn page_object(&self, page: usize) -> Option<u32> {
+        self.by_object.iter().find(|p| *p.1 == page).map(|p| *p.0)
+    }
+
+    /// The objects all the pages are.
+    pub fn page_objects(&self) -> Vec<u32> {
+        self.by_object.keys().copied().collect()
     }
 
     /// Walk the tree of pages, handing down what its nodes leave to the pages under them.
@@ -316,7 +341,7 @@ impl Doc {
     }
 
     /// Where an action leads (12.6.4): to an address, or to a place in this document.
-    fn action(&self, d: &Dict) -> Option<Target> {
+    pub(super) fn action(&self, d: &Dict) -> Option<Target> {
         if let Some(dest) = d.get("Dest") {
             return self.destination(dest);
         }

@@ -2,11 +2,14 @@
 //! and files that are damaged or mean harm.
 
 use super::doc::tests::{build, build_with, stream};
-use super::doc::{Doc, Problem};
+use super::doc::{Doc, Problem, Target};
 use super::render;
 use super::view;
 use crate::font::Fonts;
 use crate::layout::Image;
+
+#[path = "formtests.rs"]
+mod forms;
 
 thread_local! {
     static FONTS: std::cell::RefCell<Fonts> = std::cell::RefCell::new(Fonts::new());
@@ -470,7 +473,9 @@ fn a_pdf_in_a_frame_is_shown_in_the_page() {
     use crate::net::Net;
     // HTML 4.8.6 and 4.8.7: <embed> and <object> hand what they hold to whatever shows its type;
     // 8.9.1.6: the page is told that PDFs are shown here.
-    let file = build(&objects("0 0 1 rg 0 0 100 100 re f BT /F1 10 Tf 10 80 Td (Framed words) Tj ET", "/Font << /F1 << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >> >>", &[]));
+    let mut all = objects("0 0 1 rg 0 200 100 200 re f 1 0 0 rg 0 0 100 200 re f", "", &[]);
+    all[2] = String::from_utf8(all[2].clone()).unwrap().replace("[0 0 100 100]", "[0 0 100 400]").into_bytes();
+    let file = build(&all);
     let address = format!("data:application/pdf,{}", file.iter().map(|b| format!("%{b:02X}")).collect::<String>());
     let html = format!(
         "<!DOCTYPE html><body style='margin:0'><embed id=e type='application/pdf' src='{address}' style='display:block;width:300px;height:250px'>\
@@ -483,26 +488,39 @@ fn a_pdf_in_a_frame_is_shown_in_the_page() {
     let mut net = Net::default();
     FONTS.with(|f| {
         let fonts = &mut *f.borrow_mut();
-        let mut page = crate::page::Page::from_html(&url, &html, &mut net, fonts, 400.0, 800.0);
+        let mut page = crate::page::Page::live_from_html(&url, &html, &mut net, fonts, 400.0, 800.0);
         page.layout(&mut net, fonts, 400.0, 800.0);
         let body = page.dom.find_tag("body").unwrap();
         assert_eq!(page.dom.element(body).unwrap().attr("says"), Some("true,5,PDF Viewer,true,pdf,true,2,application/pdf,text/pdf"));
-        let mut c = crate::paint::Canvas::new(400, 800);
-        page.paint(&mut c, fonts, 0.0, 0.0);
-        let px = |x: usize, y: usize| {
-            let p = c.px[y * c.w + x];
-            [(p >> 16) as u8, (p >> 8) as u8, p as u8]
+        const GREY: [u8; 3] = [0x52, 0x56, 0x59];
+        // What is at a place of each frame; each is a page of its own, which takes its time.
+        let mut until = |page: &mut crate::page::Page, at: (usize, usize), want: [[u8; 3]; 3], what: &str| {
+            let mut got = [WHITE; 3];
+            for _ in 0..3000 {
+                page.pump(&mut net, fonts, 0.0, 400.0, 800.0);
+                page.layout(&mut net, fonts, 400.0, 800.0);
+                let mut c = crate::paint::Canvas::new(400, 800);
+                page.paint(&mut c, fonts, 0.0, 0.0);
+                got = [0, 250, 500].map(|top| {
+                    let p = c.px[(top + at.1) * c.w + at.0];
+                    [(p >> 16) as u8, (p >> 8) as u8, p as u8]
+                });
+                if got == want {
+                    return;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            panic!("{what}: {got:?}, not {want:?}");
         };
-        // In each frame the page of the document, 133 pixels wide, is in the middle under the bar.
-        for (top, what) in [(0, "embed"), (250, "object"), (500, "iframe")] {
-            assert_eq!((px(150, top + 150), px(20, top + 150)), (BLUE, [0x52, 0x56, 0x59]), "{what}");
-        }
-        // A page of 145 pixels with its margins fits in the 214 there are; made larger, it moves under the wheel.
-        page.js_eval("for (const f of document.querySelectorAll('iframe, embed, object')) { const d = f.contentDocument; if (d) for (let i = 0; i < 6; i++) d.getElementById('more').click(); }", &mut net, fonts);
-        page.frames_stale = true;
-        page.layout(&mut net, fonts, 400.0, 800.0);
-        assert!(page.wheel(&mut net, fonts, 150.0, 650.0, 60.0));
-        assert_eq!(page.ask("Math.round(document.getElementById('i').contentDocument.getElementById('all').scrollTop)", &mut net, fonts), "60");
+        // In each, an <embed>, an <object> and an <iframe>, the page of the document is in the middle under the bar.
+        until(&mut page, (150, 150), [BLUE; 3], "the pages");
+        until(&mut page, (20, 150), [GREY; 3], "beside the pages");
+        // It moves under the wheel.
+        let mut other = Net::default();
+        assert!(page.wheel(&mut other, &mut Fonts::new(), 150.0, 650.0, 200.0));
+        until(&mut page, (150, 150), [BLUE, BLUE, RED], "moved by the wheel");
+        // The page around it does not get at the viewer, and so neither at what is filled in there.
+        assert_eq!(page.ask("Array.from(document.querySelectorAll('iframe, embed, object'), (f) => { try { return String(f.contentDocument) + (f.contentWindow ? typeof f.contentWindow.document : ''); } catch (e) { return e.name; } }).join()", &mut other, &mut Fonts::new()), "undefined,SecurityError,SecurityError");
     });
     view::new_page();
 }
@@ -516,7 +534,13 @@ fn viewer(file: Vec<u8>, address: &str, then: impl FnOnce(&mut dyn FnMut(&str) -
         let html = view::page(&Resource { bytes: file, content_type: "application/pdf".into(), url: url.clone(), status: 200, headers: Vec::new() }, fonts);
         let mut page = crate::page::Page::live_from_html(&url, &html, &mut net, fonts, 400.0, 300.0);
         page.layout(&mut net, fonts, 400.0, 300.0);
-        then(&mut |code| page.ask(code, &mut net, fonts));
+        // Nothing to ask: what waits in the page is done.
+        then(&mut |code| {
+            if code.is_empty() {
+                page.pump(&mut net, fonts, 0.0, 400.0, 300.0);
+            }
+            page.ask(code, &mut net, fonts)
+        });
     });
     view::new_page();
 }

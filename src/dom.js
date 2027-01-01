@@ -4,7 +4,7 @@
   const native = new Set(Object.getOwnPropertyNames(g));
   const N = {};
   for (const k of ['type', 'name', 'parent', 'children', 'data', 'setData', 'text', 'getAttr', 'setAttr', 'removeAttr', 'attrNames',
-    'intact', 'formValue', 'states', 'docKind', 'beXml', 'parseXml', 'xmlOf', 'xmlPiece', 'writeXml', 'prefix', 'createNs', 'createPi', 'cdata', 'attrNs', 'nameAttr', 'findAttr', 'byTag', 'byTagNs', 'nsOf', 'prefixOf', 'sheetPis', 'sheetPi', 'xpathNames', 'xpath', 'create', 'insert', 'remove', 'clone', 'parse', 'serialize', 'query', 'byId', 'beside', 'end', 'matches', 'log', 'now', 'env', 'resolve', 'fetch', 'computed', 'loadDoc', 'checked', 'setChecked', 'doctype', 'ns', 'parseDoc', 'setSheet', 'navigate', 'keep', 'scrollTo', 'port', 'scrollPart', 'scrolled', 'seen', 'hit', 'extGet', 'extSet', 'value', 'setValue', 'resetValue', 'validity', 'custom', 'setCustom', 'rect', 'rects', 'svg', 'urlParse', 'random', 'digest', 'storeGet', 'storeSet', 'setUrl', 'historyGo', 'media', 'cssSupports', 'cssExpand', 'activation', 'submit', 'focus', 'selection', 'setSelection', 'selected', 'select', 'animate', 'send', 'arrived', 'busy', 'csp', 'cspTake', 'image', 'settleImages', 'module', 'socket', 'listen', 'say', 'cookies', 'setCookie', 'cv', 'cvs', 'cvDraw', 'cvPattern', 'cvRead', 'cvWrite', 'cvEncode', 'cvDecode', 'world', 'runIn', 'dropDoc', 'importMap', 'attachShadow', 'shadow', 'host', 'up', 'top', 'tpl', 'assigned', 'slotOf', 'allUnder', 'adopt', 'shadowed', 'textRects', 'utf8', 'fromUtf8', 'bytes', 'byteString', 'base64', 'unbase64', 'holds', 'pack', 'worker', 'tellWorker', 'endWorker', 'workerPost', 'workerError', 'workerClose', 'portPair', 'portHere', 'portLeaves', 'portSay', 'blobPut', 'blobGet', 'blobDrop', 'jobs', 'rest', 'dbOrigin', 'dbLock', 'dbClose', 'dbVersion', 'dbOthers', 'dbConnect', 'dbDestroy', 'dbList', 'dbSchema', 'dbBegin', 'dbReady', 'dbEnd', 'dbChange', 'dbNext', 'dbBump', 'dbPut', 'dbEntry', 'dbDelete', 'dbCount', 'dbWalk', 'farOpen', 'farClose', 'farGo', 'farPost', 'farNews', 'farUp', 'serviceFile', 'sw', 'hoard', 'fonts', 'fontData', 'pdfOpen', 'pdfText', 'rtc', 'rtcLoad']) {
+    'intact', 'formValue', 'states', 'docKind', 'beXml', 'parseXml', 'xmlOf', 'xmlPiece', 'writeXml', 'prefix', 'createNs', 'createPi', 'cdata', 'attrNs', 'nameAttr', 'findAttr', 'byTag', 'byTagNs', 'nsOf', 'prefixOf', 'sheetPis', 'sheetPi', 'xpathNames', 'xpath', 'create', 'insert', 'remove', 'clone', 'parse', 'serialize', 'query', 'byId', 'beside', 'end', 'matches', 'log', 'now', 'env', 'resolve', 'fetch', 'computed', 'loadDoc', 'checked', 'setChecked', 'doctype', 'ns', 'parseDoc', 'setSheet', 'navigate', 'keep', 'scrollTo', 'port', 'scrollPart', 'scrolled', 'seen', 'hit', 'extGet', 'extSet', 'value', 'setValue', 'resetValue', 'validity', 'custom', 'setCustom', 'rect', 'rects', 'svg', 'urlParse', 'random', 'digest', 'storeGet', 'storeSet', 'setUrl', 'historyGo', 'media', 'cssSupports', 'cssExpand', 'activation', 'submit', 'focus', 'selection', 'setSelection', 'selected', 'select', 'animate', 'send', 'arrived', 'busy', 'csp', 'cspTake', 'image', 'settleImages', 'module', 'socket', 'listen', 'say', 'cookies', 'setCookie', 'cv', 'cvs', 'cvDraw', 'cvPattern', 'cvRead', 'cvWrite', 'cvEncode', 'cvDecode', 'world', 'runIn', 'dropDoc', 'importMap', 'attachShadow', 'shadow', 'host', 'up', 'top', 'tpl', 'assigned', 'slotOf', 'allUnder', 'adopt', 'shadowed', 'textRects', 'utf8', 'fromUtf8', 'bytes', 'byteString', 'base64', 'unbase64', 'holds', 'pack', 'worker', 'tellWorker', 'endWorker', 'workerPost', 'workerError', 'workerClose', 'portPair', 'portHere', 'portLeaves', 'portSay', 'blobPut', 'blobGet', 'blobDrop', 'jobs', 'rest', 'dbOrigin', 'dbLock', 'dbClose', 'dbVersion', 'dbOthers', 'dbConnect', 'dbDestroy', 'dbList', 'dbSchema', 'dbBegin', 'dbReady', 'dbEnd', 'dbChange', 'dbNext', 'dbBump', 'dbPut', 'dbEntry', 'dbDelete', 'dbCount', 'dbWalk', 'farOpen', 'farClose', 'farGo', 'farPost', 'farNews', 'farUp', 'serviceFile', 'sw', 'hoard', 'fonts', 'fontData', 'pdfOpen', 'pdfAsk', 'rtc', 'rtcLoad']) {
     N[k] = g['__' + k];
     try { delete g['__' + k]; } catch (e) { /* stays as a harmless global */ }
   }
@@ -635,6 +635,8 @@
     def(el, '_farLoad', []);
   }
   function farGo(el, to) {
+    // From a PDF it may go back to a page of this origin, which is no page apart.
+    if (el._pdf) { addTimer(() => { if (!farEls.has(el)) return; unloadFrame(el); def(el, '_goto', to); loadFrame(el); }, 0, [], false); return; }
     if (farEls.has(el) && N.farGo(el[ID], to) && !el._farLoad) def(el, '_farLoad', []);
   }
   function farView(el) {
@@ -3311,8 +3313,9 @@
       // It is shown, as a page of its own.
       if (at !== null && /^https?:$/.test(at[1]) && at[9] !== N.urlParse(N.env('url'))[9]) { def(el, '_cdoc', null); farOpen(el, at[0]); return null; }
       const loaded = N.loadDoc(src || '', el[ID]);
-      // So is what the page's own origin sends on to another.
-      if (loaded[1] === 'far') { N.dropDoc(loaded[0]); def(el, '_cdoc', null); farOpen(el, at[0]); return null; }
+      // So is what the page's own origin sends on to another, and the viewer of a PDF from wherever.
+      def(el, '_pdf', loaded[1] === 'pdf');
+      if (loaded[1] === 'far' || loaded[1] === 'pdf') { N.dropDoc(loaded[0]); def(el, '_cdoc', null); farOpen(el, at[0]); return null; }
       const doc = wrap(loaded[0]);
       // The document may have come with a policy of its own.
       if (!cspOn && N.csp('on', '', null, 0, 0)) cspOn = true;
@@ -5579,8 +5582,8 @@
   }
   for (const [name, or] of [['width', 300], ['height', 150]]) Object.defineProperty(ifaces.HTMLCanvasElement.prototype, name, { configurable: true, enumerable: true, get() { return sideOf(this, name, or); }, set(v) { v = v >>> 0; this.setAttribute(name, String(v > 2 ** 31 - 1 ? or : v)); } });
   own('HTMLCanvasElement', {}, {
-    // The PDF viewer's own way to the text of the page a canvas shows.
-    getContext(kind, opts) { return kind === 'swish-pdf' ? N.pdfText(this.getAttribute('data-swish-pdf') || '') : /^(2d|bitmaprenderer)$/.test(kind) ? contextOf(this, surfaceOf(this), kind, opts, CanvasRenderingContext2D) : null; },
+    // The PDF viewer's own way to the document a canvas shows a page of.
+    getContext(kind, opts) { return kind === 'swish-pdf' ? N.pdfAsk(this.getAttribute('data-swish-pdf') || '', String(opts)) : /^(2d|bitmaprenderer)$/.test(kind) ? contextOf(this, surfaceOf(this), kind, opts, CanvasRenderingContext2D) : null; },
     toDataURL(type, quality) {
       const got = N.cvEncode(surfaceOf(this).id, lower(String(type === undefined ? 'image/png' : type)), typeof quality === 'number' ? quality : -1, true);
       if (got === false) fail('SecurityError', 'The canvas has been tainted by cross-origin data');

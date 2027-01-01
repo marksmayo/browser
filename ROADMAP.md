@@ -228,7 +228,11 @@ Done:
   export as PNG, JPEG and WebP.
 - PDF files (`src/pdf/`), in tabs and in frames: fonts, pictures, shadings, transparency and layers;
   files with a password; zoom, fit, going to a page, links and the outline; text that can be found,
-  picked out and copied; saving the file.
+  picked out and copied; filling in forms, and saving the file with or without what was filled in;
+  notes and fields that bring no picture of themselves.
+- Printing of PDF files (`src/print.rs`), by Ctrl+P: which pages, copies, size, layout, colour, both
+  sides and paper, with the sheets shown beside; through GDI on Windows and CUPS on a Mac and Linux;
+  or to a PDF file of the chosen pages.
 
 | # | Task | Size |
 |---|---|:---:|
@@ -244,7 +248,7 @@ Done:
 | 3.54 | AV1 and the machine's own video decoders; Media Source Extensions, which most streaming sites need | XL |
 | 3.55 | Web Audio | L |
 | 3.56 | WebRTC, beyond data channels: camera and microphone (capture on each system, asking the user), sound out (3.52), RTP, RTCP and SRTP, Opus, VP8 or H.264, an echo canceller; relays (TURN), IPv6, and announcing its made-up names on the network so that two that hide their addresses meet without a STUN server | XL |
-| 3.57 | PDF viewer: filling in forms and showing fields that bring no picture of themselves, notes without one, knockout groups, colour profiles, JBIG2 with Huffman codes, printing (with 4.9) | M |
+| 3.57 | PDF viewer: knockout groups, colour profiles, JBIG2 with Huffman codes; fields that are worked out or checked by the file's own scripts (none of them are run), forms that are XFA only | S |
 | 3.58 | Drawing by the GPU, smooth scrolling, and repainting only what changed | XL |
 
 ### Networking
@@ -318,7 +322,7 @@ Done:
 | 4.6 | Session restore, after a crash or by choice (a closed window can be opened again) | M |
 | 4.7 | A settings page | M |
 | 4.8 | Tabs: dragging, pinning, searching; full screen | M |
-| 4.9 | Printing, and print to PDF. Needs 3.37 | L |
+| 4.9 | Printing web pages, `window.print()` and its events: pages laid out for paper (3.37) as a `Pages` of `src/print.rs`, which has the panel, the printers and the spooling; and writing them as PDF | L |
 | 4.10 | Profiles | M |
 | 4.11 | A password store, kept safe by the system, with filling in | L |
 | 4.12 | Sync across devices, encrypted before it leaves the machine | XL |

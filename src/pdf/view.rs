@@ -1,17 +1,26 @@
 //! The viewer: a PDF shown as a page of the browser's own. Each page of the document is a box
 //! holding a canvas that is drawn when it comes into view, under a layer of the page's text
-//! (there to be selected, copied and found, not seen) and its links.
+//! (there to be selected, copied and found, not seen), its links and the fields of its form.
+//!
+//! The page runs as the site the file came from, so what is in the file never becomes markup, and
+//! only a page that knows a document's number, which is not to be guessed, can ask about it.
 
 use super::doc::{Doc, Problem, Target};
+use super::form::{Kind, Press, Value};
+use super::looks::For;
 use super::render::{self, Glyph};
+use super::save;
 use crate::font::Fonts;
 use crate::layout::Image;
 use crate::map::HashMap;
 use crate::net::Resource;
+use crate::print::{self, Pages};
+use serde_json::json;
 use std::cell::RefCell;
 use std::fmt::Write;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
+use url::Url;
 
 /// CSS pixels to a point.
 const PX: f32 = 96.0 / 72.0;
@@ -23,24 +32,41 @@ const MOST_PIXELS: usize = 24 << 20;
 const TEXT_TIME: Duration = Duration::from_secs(2);
 const TEXT_RUNS: usize = if cfg!(test) { 3 } else { 40_000 };
 
-struct Drawn {
+/// A page of a document as a canvas shows it.
+#[derive(Clone, Copy, PartialEq)]
+struct Shows {
     doc: u64,
     page: usize,
+    want: For,
+    grey: bool,
+}
+
+struct Drawn {
+    what: Shows,
     w: usize,
     h: usize,
     img: Rc<Image>,
     used: u64,
 }
 
+/// A document that is shown, and what it takes to open it again elsewhere.
+#[derive(Clone)]
+struct Open {
+    doc: Rc<Doc>,
+    name: Rc<str>,
+    url: Url,
+    password: Rc<Vec<u8>>,
+}
+
 #[derive(Default)]
 struct Shown {
-    docs: HashMap<u64, Rc<Doc>>,
+    docs: HashMap<u64, Open>,
     /// Documents that wait for a password.
     locked: HashMap<u64, Closed>,
     /// Documents opened for a page that is not built yet: they outlive the next clearing.
     fresh: Vec<u64>,
     /// Which page of which document each canvas element shows.
-    canvases: HashMap<usize, (u64, usize)>,
+    canvases: HashMap<usize, Shows>,
     drawn: Vec<Drawn>,
     clock: u64,
 }
@@ -74,7 +100,7 @@ pub fn new_page() {
         let fresh = std::mem::take(&mut s.fresh);
         s.docs.retain(|id, _| fresh.contains(id));
         s.locked.retain(|id, _| fresh.contains(id));
-        s.drawn.retain(|d| fresh.contains(&d.doc));
+        s.drawn.retain(|d| fresh.contains(&d.what.doc));
         s.canvases.clear();
     });
 }
@@ -98,19 +124,22 @@ pub fn object(ty: Option<&str>, data: Option<&str>) -> bool {
     }
 }
 
-/// Which page of which document a canvas says it shows.
-fn said(what: &str) -> Option<(u64, usize)> {
-    let (doc, page) = what.split_once(':')?;
-    Some((doc.parse().ok()?, page.parse().ok()?))
+/// Which page of which document a canvas says it shows;
+/// and, after another colon, whether as it is on paper, in colour or in grey.
+fn said(what: &str) -> Option<Shows> {
+    let mut parts = what.split(':');
+    let (doc, page) = (parts.next()?.parse().ok()?, parts.next()?.parse().ok()?);
+    let paper = parts.next();
+    Some(Shows { doc, page, want: if paper.is_some() { For::Paper } else { For::Screen }, grey: paper == Some("grey") })
 }
 
 /// Layout tells which canvas shows which page.
 pub fn place(node: usize, what: &str) {
-    let Some((doc, page)) = said(what) else { return };
+    let Some(what) = said(what) else { return };
     SHOWN.with(|s| {
         let mut s = s.borrow_mut();
-        if s.docs.contains_key(&doc) {
-            s.canvases.insert(node, (doc, page));
+        if s.docs.contains_key(&what.doc) {
+            s.canvases.insert(node, what);
         }
     });
 }
@@ -120,7 +149,7 @@ pub fn place(node: usize, what: &str) {
 pub fn picture(node: usize, w: f32, h: f32, scale: f32, fonts: &mut Fonts) -> Option<Rc<Image>> {
     SHOWN.with(|s| {
         let mut s = s.borrow_mut();
-        let &(id, page) = s.canvases.get(&node)?;
+        let &what = s.canvases.get(&node)?;
         let (mut pw, mut ph) = ((w * scale).round().max(1.0) as usize, (h * scale).round().max(1.0) as usize);
         if pw.saturating_mul(ph) > MOST_PIXELS {
             // Larger than is drawn: drawn smaller, and stretched by whoever shows it.
@@ -129,14 +158,18 @@ pub fn picture(node: usize, w: f32, h: f32, scale: f32, fonts: &mut Fonts) -> Op
         }
         s.clock += 1;
         let now = s.clock;
-        if let Some(d) = s.drawn.iter_mut().find(|d| d.doc == id && d.page == page && d.w == pw && d.h == ph) {
+        if let Some(d) = s.drawn.iter_mut().find(|d| d.what == what && d.w == pw && d.h == ph) {
             d.used = now;
             return Some(d.img.clone());
         }
-        let doc = s.docs.get(&id)?.clone();
-        let img = Rc::new(render::draw(&doc, page, pw, ph, fonts)?);
-        s.drawn.retain(|d| !(d.doc == id && d.page == page));
-        s.drawn.push(Drawn { doc: id, page, w: pw, h: ph, img: img.clone(), used: now });
+        let doc = s.docs.get(&what.doc)?.doc.clone();
+        let mut img = render::draw_for(&doc, what.page, pw, ph, what.want, fonts)?;
+        if what.grey {
+            print::bleach(&mut img);
+        }
+        let img = Rc::new(img);
+        s.drawn.retain(|d| d.what != what);
+        s.drawn.push(Drawn { what, w: pw, h: ph, img: img.clone(), used: now });
         // The pages looked at longest ago make room.
         while s.drawn.len() > 2 && s.drawn.iter().map(|d| d.w * d.h * 4).sum::<usize>() > KEPT {
             let oldest = s.drawn.iter().enumerate().min_by_key(|d| d.1.used).map(|d| d.0).unwrap_or(0);
@@ -241,11 +274,17 @@ const LOOK: &str = "<style>html{background:#525659}body{margin:0;font:13px sans-
 .toc{position:relative}.toc summary{cursor:pointer}.toc ul{list-style:none;margin:0;padding:0 0 0 14px}\
 .toc>ul{position:absolute;right:0;top:24px;width:340px;max-height:70vh;overflow:auto;background:#323639;padding:10px 14px;border:1px solid #1e2022}\
 .toc li{margin:3px 0;overflow:hidden;text-overflow:ellipsis}\
-.in{position:absolute;left:0;top:0;right:0;bottom:0;overflow:hidden}.in #all{position:absolute;left:0;top:36px;right:0;bottom:0;overflow:auto}.in b{visibility:hidden}\
 .page{position:relative;margin:12px auto;background:#fff;overflow:hidden}\
 .page canvas{position:absolute;left:0;top:0;width:100%;height:100%}\
 .t{position:absolute;white-space:pre;color:transparent;line-height:1;cursor:text}\
 .page a{position:absolute;display:block}.d{position:absolute;left:0;width:1px;height:1px}\
+.f{position:absolute;box-sizing:border-box;margin:0;border:0;border-radius:0;padding:0 1px;appearance:none;background:rgba(120,160,255,.22);color:transparent;font-family:sans-serif;overflow:hidden;resize:none}\
+.f:hover{background:rgba(120,160,255,.32)}.f:focus{outline:2px solid #1a73e8;outline-offset:0}.f.must{box-shadow:inset 0 0 0 1px #d93025}\
+.f.x:focus{background:#fff;color:#000}.f.l{background:#fff;color:#000;overflow:auto;border:1px solid #777}.f.l:hover{background:#fff}.f.still:not(.l){background:none}.f.p{cursor:pointer;background:none}.f.p:hover{background:rgba(120,160,255,.2)}\
+.more{position:absolute;box-sizing:border-box;margin:0;border:0;padding:0;width:14px;background:#dde5f8;color:#333;font-size:9px}\
+.opts{position:absolute;z-index:1;max-height:200px;overflow:auto;background:#fff;color:#000;border:1px solid #777}.opts div{padding:2px 6px;cursor:pointer;white-space:nowrap}.opts div:hover{background:#d2e3fc}\
+#note{position:fixed;left:0;right:0;bottom:24px;text-align:center;z-index:5}#note span{display:inline-block;max-width:80%;background:#202124;color:#fff;padding:10px 16px;border-radius:4px;box-shadow:0 2px 8px #0008}\
+#pick{position:absolute;right:12px;top:34px;background:#323639;border:1px solid #1e2022;padding:6px;box-shadow:0 2px 8px #0008}#pick button{display:block;width:100%;text-align:left;margin:3px 0}\
 .say{max-width:520px;margin:15vh auto;text-align:center;font-size:15px;line-height:1.5}.say h1{font-size:20px;font-weight:600}.say a{color:#9cf}.say form{display:flex;justify-content:center;align-items:center}.say input,.say button{font:inherit;padding:3px 8px;margin:0 3px}</style>";
 /// Its tools: zoom, fit and the number of the page.
 const TOOLS: &str = include_str!("view.js");
@@ -253,12 +292,7 @@ const TOOLS: &str = include_str!("view.js");
 /// The page that shows a PDF a tab has gone to. The document is kept for its canvases, through
 /// the clearing that comes when the page is built.
 pub fn page(r: &Resource, fonts: &mut Fonts) -> String {
-    open(Closed::new(r, false), b"", fonts)
-}
-
-/// The same for a PDF in a frame of a page that is there already: kept until that page goes.
-pub fn framed(r: &Resource, fonts: &mut Fonts) -> String {
-    open(Closed::new(r, true), b"", fonts)
+    open(Closed::new(r), b"", fonts)
 }
 
 /// Try a password on a document that asked for one: the viewer's page, or the one that asks again.
@@ -276,25 +310,25 @@ pub fn unlock(id: u64, password: &str, fonts: &mut Fonts) -> Option<String> {
 struct Closed {
     bytes: Vec<u8>,
     name: String,
-    /// The link that keeps the file, if there is a use for one.
+    /// The link that keeps the file as it came.
     save: String,
-    framed: bool,
+    url: Url,
     fresh: bool,
     /// A password was tried already.
     tried: bool,
 }
 
 impl Closed {
-    fn new(r: &Resource, framed: bool) -> Closed {
+    fn new(r: &Resource) -> Closed {
         let name = file_name(r);
-        // What was fetched can be kept as it came; a file on the disk is there already.
         let from = match r.url.scheme() {
             "http" | "https" | "blob" => esc(r.url.as_str()),
             "data" => "#".into(),
             _ => String::new(),
         };
-        let save = if from.is_empty() { from } else { format!("<a href=\"{from}\" download=\"{}\">Save</a>", esc(&name)) };
-        Closed { bytes: r.bytes.clone(), name, save, framed, fresh: !framed, tried: false }
+        // A file on the disk is there already: there is something to keep once it was filled in.
+        let save = if from.is_empty() { "<a href=\"#\" id=keep hidden>Save</a>".into() } else { format!("<a href=\"{from}\" download=\"{}\">Save</a>", esc(&name)) };
+        Closed { bytes: r.bytes.clone(), name, save, url: r.url.clone(), fresh: true, tried: false }
     }
 }
 
@@ -318,7 +352,7 @@ fn open(file: Closed, password: &[u8], fonts: &mut Fonts) -> String {
     let id = SHOWN.with(|s| {
         let mut s = s.borrow_mut();
         let id = s.number(file.fresh);
-        s.docs.insert(id, doc.clone());
+        s.docs.insert(id, Open { doc: doc.clone(), name: file.name.as_str().into(), url: file.url.clone(), password: Rc::new(password.to_vec()) });
         id
     });
     write_page(&doc, id, &file, fonts)
@@ -361,19 +395,224 @@ fn links(doc: &Doc, page: usize, mark: &mut dyn FnMut(&Target) -> String, html: 
     }
 }
 
-/// The text and the links of the page a canvas shows, for a page that was shown without them.
-pub fn late(what: &str, fonts: &mut Fonts) -> Option<String> {
-    let (id, page) = said(what)?;
-    let doc = SHOWN.with(|s| s.borrow().docs.get(&id).cloned())?;
-    let mut html = String::new();
-    words(&doc, page, fonts, &mut html);
-    // No marks are made any more: these lead to the top of a page.
-    let mut mark = |t: &Target| match t {
-        Target::Uri(u) => esc(u),
-        Target::Page(p, _) => format!("#p{}", p + 1),
-    };
-    links(&doc, page, &mut mark, &mut html);
-    Some(html)
+/// How the fields of a page are to be filled in: a control of the page over each, clear as glass
+/// until it is used, for what it holds is drawn on the canvas under it.
+fn controls(doc: &Doc, page: usize, html: &mut String) {
+    let form = doc.form();
+    let to = doc.pages[page].matrix(1.0);
+    let many = |t: &str| t.split('\n').map(esc).collect::<Vec<_>>().join("&#10;");
+    for k in form.order(doc, page) {
+        let w = &form.widgets[k];
+        let f = &form.fields[w.field];
+        // Hidden, or not to be seen on a screen.
+        if w.flags & (2 | 32) != 0 || f.kind == Kind::Signature || w.dict.get("OC").is_some_and(|oc| doc.hidden(oc)) {
+            continue;
+        }
+        let corners = [(w.rect[0], w.rect[1]), (w.rect[2], w.rect[3])].map(|p| to.apply(p));
+        let (x, y) = (corners[0].0.min(corners[1].0) * PX, corners[0].1.min(corners[1].1) * PX);
+        let (wide, high) = ((corners[0].0 - corners[1].0).abs() * PX, (corners[0].1 - corners[1].1).abs() * PX);
+        if !(wide > 0.5 && high > 0.5 && x.is_finite() && y.is_finite()) {
+            continue;
+        }
+        let open = doc.open_to(w.field);
+        let size = match super::looks::size(&w.da) {
+            s if s > 0.0 => s * PX,
+            _ if f.multiline() || f.kind == Kind::List => 12.0 * PX,
+            _ => (high * 0.75).clamp(5.0, 144.0),
+        };
+        let class = |own: &str| format!("f {own}{}{}", if open { "" } else { " still" }, if f.required() && open { " must" } else { "" });
+        let mut style = format!("left:{};top:{};width:{};height:{};font-size:{}", rem(x), rem(y), rem(wide), rem(high), rem(size));
+        if f.kind != Kind::List {
+            style += match w.align {
+                1 => ";text-align:center",
+                2 => ";text-align:right",
+                _ => "",
+            };
+        }
+        let label = if f.tip.is_empty() { &f.name } else { &f.tip };
+        let all = format!(" data-w={k} aria-label=\"{0}\" title=\"{0}\"{1}", esc(label), if f.required() { " aria-required=true" } else { "" });
+        let stop = if open { "" } else { " disabled" };
+        match (f.kind, doc.value(w.field)) {
+            (Kind::Text, Value::Text(t)) => {
+                let still = if open { "" } else { " readonly tabindex=-1" };
+                let most = f.max.map(|m| format!(" maxlength={m}")).unwrap_or_default();
+                if let Some(cells) = f.comb() {
+                    // Each letter in the middle of its cell.
+                    let (cell, letter) = (wide / cells as f32, size * 0.6);
+                    let _ = write!(style, ";font-family:monospace;text-align:left;padding:0 0 0 {};letter-spacing:{}", rem(((cell - letter) / 2.0).max(0.0)), rem(cell - letter));
+                }
+                if f.multiline() {
+                    let _ = write!(html, "<textarea class=\"{}\" style=\"{style}\"{all}{most}{still}>\n{}</textarea>", class("x"), many(&t));
+                } else {
+                    let _ = write!(html, "<input type={} autocomplete=off class=\"{}\" style=\"{style}\"{all}{most}{still} value=\"{}\">", if f.secret() { "password" } else { "text" }, class("x"), esc(&t));
+                }
+            }
+            (Kind::Combo, Value::Text(t)) if f.typed() => {
+                let _ = write!(html, "<input type=text autocomplete=off class=\"{}\" style=\"{style}\"{all}{stop} value=\"{}\">", class("x"), esc(f.shown(&t)));
+                if open {
+                    let _ = write!(html, "<button type=button class=more tabindex=-1 data-more={k} aria-label=Options style=\"left:calc({} - 14px);top:{};height:{}\">\u{25BE}</button>", rem(x + wide), rem(y), rem(high));
+                }
+            }
+            (Kind::Combo, Value::Text(t)) => {
+                let _ = write!(html, "<select class=\"{}\" style=\"{style}\"{all}{stop}>", class("x"));
+                let at = f.options.iter().position(|o| o.0 == t);
+                if at.is_none() {
+                    let _ = write!(html, "<option value=-1 selected>{}</option>", esc(&t));
+                }
+                for (i, o) in f.options.iter().enumerate() {
+                    let _ = write!(html, "<option value={i}{}>{}</option>", if at == Some(i) { " selected" } else { "" }, esc(&o.1));
+                }
+                html.push_str("</select>");
+            }
+            (Kind::List, Value::Picked(on)) => {
+                let _ = write!(html, "<select size=2{} class=\"{}\" style=\"{style}\"{all}{stop}>", if f.many() { " multiple" } else { "" }, class("l"));
+                for (i, o) in f.options.iter().enumerate() {
+                    let _ = write!(html, "<option value={i}{}>{}</option>", if on.contains(&i) { " selected" } else { "" }, esc(&o.1));
+                }
+                html.push_str("</select>");
+            }
+            (Kind::Check | Kind::Radio, _) => {
+                let on = super::looks::is_on(doc, w, f);
+                let _ = write!(html, "<input type=checkbox autocomplete=off class=\"{}\" style=\"{style}\"{all}{stop}{}{}>", class("c"), if f.kind == Kind::Radio { " role=radio" } else { "" }, if on { " checked" } else { "" });
+            }
+            (Kind::Push, _) if doc.press(k) != Press::Nothing => {
+                let _ = write!(html, "<button type=button class=\"f p\" style=\"{style}\"{all}></button>");
+            }
+            _ => {}
+        }
+    }
+}
+
+/// The pages of a document that is printed, opened once more on the thread that prints it.
+pub(super) struct Paper {
+    pub(super) doc: Doc,
+    pub(super) fonts: Fonts,
+}
+
+impl Pages for Paper {
+    fn count(&self) -> usize {
+        self.doc.pages.len()
+    }
+    fn size(&self, page: usize) -> (f32, f32) {
+        self.doc.pages[page].size()
+    }
+    fn draw(&mut self, page: usize, w: usize, h: usize) -> Option<Image> {
+        render::draw_for(&self.doc, page, w, h, For::Paper, &mut self.fonts)
+    }
+    fn pdf(&mut self, pages: &[usize]) -> Result<Vec<u8>, String> {
+        save::pages(&self.doc, pages, &mut self.fonts)
+    }
+}
+
+/// Is the page of this thread a PDF that may be printed?
+pub fn prints() -> bool {
+    SHOWN.with(|s| s.borrow().docs.values().any(|o| o.doc.allows(Doc::PRINT)))
+}
+
+/// What a field holds, for the controls that show it.
+fn holds(doc: &Doc, k: usize) -> serde_json::Value {
+    let form = doc.form();
+    let (w, f) = (&form.widgets[k], &form.fields[form.widgets[k].field]);
+    match doc.value(w.field) {
+        Value::Text(t) if f.typed() => json!(f.shown(&t)),
+        // By its place in the list, as the options of the control have it.
+        Value::Text(t) if f.kind == Kind::Combo => json!(f.options.iter().position(|o| o.0 == t).map_or(-1, |i| i as i64)),
+        Value::Text(t) => json!(t),
+        Value::On(_) => json!(super::looks::is_on(doc, w, f)),
+        Value::Picked(p) => json!(p),
+    }
+}
+
+/// The viewer's page asks about the document of one of its canvases, or has something done with
+/// it. Both are JSON. Answers also whether the pages have to be drawn anew; and nothing at all to
+/// whoever names a document that is not shown by this page.
+pub fn ask(what: &str, want: &str, fonts: &mut Fonts) -> Option<(String, bool)> {
+    let Shows { doc: id, page, .. } = said(what)?;
+    let Open { doc, name, url, password } = SHOWN.with(|s| s.borrow().docs.get(&id).cloned())?;
+    let want: serde_json::Value = serde_json::from_str(want).ok()?;
+    let form = doc.form();
+    let widget = want["w"].as_u64().map(|w| w as usize).filter(|w| *w < form.widgets.len());
+    let wrong = |why: &str| Some((json!({ "error": why }).to_string(), false));
+    // Which fields hold something else now.
+    let mut changed: Vec<usize> = Vec::new();
+    let mut more = json!({});
+    match want["do"].as_str()? {
+        // The text, links and fields of the page, for one that was shown without them.
+        "text" => {
+            doc.pages.get(page)?;
+            let mut html = String::new();
+            words(&doc, page, fonts, &mut html);
+            // No marks are made any more: these lead to the top of a page.
+            let mut mark = |t: &Target| match t {
+                Target::Uri(u) => esc(u),
+                Target::Page(p, _) => format!("#p{}", p + 1),
+            };
+            links(&doc, page, &mut mark, &mut html);
+            controls(&doc, page, &mut html);
+            return Some((json!({ "html": html }).to_string(), false));
+        }
+        "write" => {
+            let f = form.widgets[widget?].field;
+            let t = want["text"].as_str()?;
+            // What is chosen or typed in a combo box is what is shown for an option, if it is one.
+            let t = form.fields[f].options.iter().find(|o| form.fields[f].typed() && o.1 == t).map_or(t, |o| &o.0);
+            changed.extend(doc.write(f, t).then_some(f));
+        }
+        "pick" => {
+            let f = form.widgets[widget?].field;
+            let picked: Vec<usize> = want["picked"].as_array()?.iter().filter_map(|p| Some(p.as_u64()? as usize)).collect();
+            let done = match form.fields[f].kind {
+                Kind::Combo => picked.first().and_then(|&p| form.fields[f].options.get(p)).is_some_and(|o| doc.write(f, &o.0)),
+                _ => doc.pick(f, picked),
+            };
+            changed.extend(done.then_some(f));
+        }
+        "tick" => changed.extend(doc.tick(widget?).then_some(form.widgets[widget?].field)),
+        "options" => {
+            let all: Vec<&str> = form.fields[form.widgets[widget?].field].options.iter().map(|o| o.1.as_str()).collect();
+            more = json!({ "options": all });
+        }
+        "press" => match doc.press(widget?) {
+            Press::Reset(fields) => changed = doc.reset(&fields),
+            Press::Go(Target::Page(p, _)) => more = json!({ "page": p }),
+            Press::Go(Target::Uri(u)) => more = json!({ "go": u }),
+            Press::Viewer(name) => more = json!({ "viewer": name }),
+            Press::Send => more = json!({ "send": true }),
+            Press::Nothing => {}
+        },
+        // Files are written only when the user has just asked for it.
+        "save" if !crate::apart::lately() => return wrong("Press Save to keep the file"),
+        "save" => {
+            let file = if want["filled"] == true { save::filled(&doc, fonts) } else { Ok(doc.file.data.to_vec()) };
+            let name = if name.to_ascii_lowercase().ends_with(".pdf") { name.to_string() } else { format!("{name}.pdf") };
+            return match file.and_then(|f| crate::downloads::save(&name, &f, &url)) {
+                Ok(k) => Some((json!({ "kept": k.name }).to_string(), false)),
+                Err(e) => wrong(&format!("Not kept: {e}")),
+            };
+        }
+        "print" | "printers" | "about" | "chosen" | "place" | "progress" | "stop" if !doc.allows(Doc::PRINT) => return wrong("This PDF may not be printed"),
+        "print" | "printers" | "about" | "chosen" | "place" | "progress" | "stop" => {
+            let size = |p: usize| doc.pages[p].size();
+            let title = doc.title.clone().unwrap_or_else(|| name.to_string());
+            let make = || -> print::Make {
+                let (bytes, password, edits) = (doc.file.data.to_vec(), password.to_vec(), doc.edits());
+                Box::new(move || {
+                    let doc = Doc::open_with(bytes, &password).map_err(|_| "The file cannot be read again".to_string())?;
+                    doc.refill(edits);
+                    Ok(Box::new(Paper { doc, fonts: Fonts::new() }))
+                })
+            };
+            return Some((print::ask(&want, &title, &url, doc.pages.len(), &size, crate::apart::lately(), make).to_string(), false));
+        }
+        _ => return None,
+    }
+    let places: Vec<usize> = changed.iter().flat_map(|&f| form.fields[f].widgets.iter().copied()).collect();
+    SHOWN.with(|s| s.borrow_mut().drawn.retain(|d| d.what.doc != id || !places.iter().any(|&w| form.widgets[w].page == d.what.page)));
+    // One that did not take what it was given shows again what it holds.
+    let tell: serde_json::Map<String, serde_json::Value> = places.iter().copied().chain(widget).map(|w| (w.to_string(), holds(&doc, w))).collect();
+    more["holds"] = tell.into();
+    more["filled"] = json!(!doc.edits().is_empty());
+    Some((more.to_string(), !places.is_empty()))
 }
 
 fn write_page(doc: &Doc, id: u64, file: &Closed, fonts: &mut Fonts) -> String {
@@ -382,12 +621,11 @@ fn write_page(doc: &Doc, id: u64, file: &Closed, fonts: &mut Fonts) -> String {
     let mut html = String::with_capacity(count * 256 + 4096);
     let _ = write!(
         html,
-        "<!DOCTYPE html><html><head><meta charset=utf-8><title>{0}</title>{LOOK}</head><body{1}><div id=bar><b>{0}</b>\
-         <span class=tools><input id=number value=1 inputmode=numeric autocomplete=off aria-label=Page></span><span>{2}{count}{3}</span>\
+        "<!DOCTYPE html><html><head><meta charset=utf-8><title>{0}</title>{LOOK}</head><body><div id=bar><b>{0}</b>\
+         <span class=tools><input id=number value=1 inputmode=numeric autocomplete=off aria-label=Page></span><span>{1}{count}{2}</span>\
          <span class=tools><button id=less title=\"Zoom out\">\u{2212}</button><button id=size title=\"Actual size\">100%</button><button id=more title=\"Zoom in\">+</button></span>\
          <span class=\"tools fits\"><button id=wide>Fit width</button><button id=whole>Fit page</button></span>",
         esc(&title),
-        if file.framed { " class=in" } else { "" },
         "/ ",
         if count == 1 { " page" } else { " pages" },
     );
@@ -433,7 +671,9 @@ fn write_page(doc: &Doc, id: u64, file: &Closed, fonts: &mut Fonts) -> String {
         (0..=depth).for_each(|_| html.push_str("</ul>"));
         html.push_str("</details>");
     }
-    let _ = write!(html, "{}</div><div id=all>", file.save);
+    // What the script of the page works, which is why it is not there without it.
+    let print = if doc.allows(Doc::PRINT) { "<span class=tools><button id=print title=\"Print (Ctrl+P)\">Print</button></span>" } else { "" };
+    let _ = write!(html, "{print}{}</div><div id=all>", file.save);
     // The text of the pages, for as long and as much as is reasonable to read before showing anything.
     let started = Instant::now();
     let mut runs = 0usize;
@@ -444,6 +684,7 @@ fn write_page(doc: &Doc, id: u64, file: &Closed, fonts: &mut Fonts) -> String {
         if runs < TEXT_RUNS && started.elapsed() < TEXT_TIME {
             runs += words(doc, i, fonts, &mut body);
             links(doc, i, &mut mark, &mut body);
+            controls(doc, i, &mut body);
         } else {
             late.push(i);
         }
@@ -460,7 +701,7 @@ fn write_page(doc: &Doc, id: u64, file: &Closed, fonts: &mut Fonts) -> String {
         html.push_str(body);
         html.push_str("</div>");
     }
-    let _ = write!(html, "</div><script>{TOOLS}</script></body></html>");
+    let _ = write!(html, "</div><script>{}\n{TOOLS}</script></body></html>", print::PANEL);
     html
 }
 
