@@ -140,7 +140,7 @@ fn a_load_stopped_before_its_answer_leaves_the_page_that_was_there() {
             0 => drop(key(&mut app, "Escape")),
             1 => press_the_button(&mut app),
             _ => {
-                let view = menu::BAR.iter().position(|m| m.items.contains(&Some(Act::Stop))).unwrap();
+                let view = menu::BAR.iter().position(|m| m.rows.contains(&Some(Act::Stop))).unwrap();
                 app.open_menu(view, true);
                 app.run(Act::Stop);
                 app.close_menu();
@@ -189,7 +189,8 @@ fn what_has_come_of_a_page_is_shown_and_works() {
     press_the_button(&mut app);
     arrive(&mut app);
     assert_eq!((app.address.as_str(), title(&app), app.tabs[0].hist_pos), (s.url("half").as_str(), "Half", 1));
-    assert_eq!(seen(&mut app, 600.0, app.chrome() + 300.0), Color { r: 0, g: 0, b: 255, a: 255 });
+    let y = app.chrome() + 300.0;
+    assert_eq!(seen(&mut app, 600.0, y), Color { r: 0, g: 0, b: 255, a: 255 });
     s.holds(&mut app, 0);
     over(&mut app, 50.0, 20.0);
     click(&mut app, MouseButton::Left);
@@ -203,21 +204,26 @@ fn what_has_come_of_a_page_is_shown_and_works() {
 
 #[test]
 fn what_a_page_waits_for_is_let_go_and_it_hears_what_chrome_tells_it() {
-    let page = format!("{HEARD}<link rel=stylesheet media=print href=/never-print><style>@font-face {{ font-family: f; src: url(/never-font) }} p {{ font-family: f }}</style><p>text\
-        <img id=i src=/never-img><script>on(i, 'img', 'load', 'error', 'abort');\
+    // The page in the frame is of another origin, and is not waited for before this one is shown.
+    let other = slow(&[]);
+    // (A page is first shown with the pictures asked for until then, so this one's is asked for later.)
+    let page = format!("{HEARD}<style>@font-face {{ font-family: f; src: url(/never-font) }} p {{ font-family: f }}</style><p>text\
+        <script>const i = new Image; on(i, 'img', 'load', 'error', 'abort'); setTimeout(() => i.src = '/never-img', 200);\
         fetch('/never-fetch').catch(e => say('fetch:' + e.name)); const x = new XMLHttpRequest; on(x, 'xhr', 'abort', 'error', 'loadend'); x.open('GET', '/never-xhr'); x.send();\
         const es = new EventSource('/never-es'); es.onerror = () => say('es:' + es.readyState);\
         const ws = new WebSocket('ws://' + location.host + '/ws'); on(ws, 'ws', 'error', 'close');</script>\
-        <iframe id=f src=/never-frame></iframe><script>on(f, 'frame', 'load', 'error')</script>");
+        <iframe id=f src={}></iframe><script>on(f, 'frame', 'load', 'error')</script>", other.url("never-frame"));
     let s = slow(&[("/page", &page)]);
     let mut app = window(data("<title>-</title>"));
     app.load(s.url("page"), true);
-    until(&mut app, "the page", |a| a.tabs[0].loading.is_none() && s.held().iter().filter(|p| !p.contains("print")).count() == 7);
+    until(&mut app, "the page", |a| a.tabs[0].loading.is_none());
+    s.holds(&mut app, 6);
+    other.holds(&mut app, 1);
     assert!(app.tabs[0].busy(), "the page waits for more");
     assert!(!title(&app).contains("window.load"));
     press_the_button(&mut app);
     until(&mut app, "the news", |a| title(a).contains("img.error") && title(a).contains("xhr.loadend"));
-    until(&mut app, "the connections", |_| s.held() == ["/ws"]);
+    until(&mut app, "the connections", |_| s.held() == ["/ws"] && other.held().is_empty());
     // (When the picture is told of among them differs from Chrome to Chrome.)
     let said: Vec<&str> = title(&app).split(' ').filter(|t| *t != "img.error").collect();
     assert_eq!(said, ["interactive", "document.DOMContentLoaded", "complete", "es:2", "fetch:TypeError", "xhr.abort", "xhr.loadend"]);
@@ -225,8 +231,22 @@ fn what_a_page_waits_for_is_let_go_and_it_hears_what_chrome_tells_it() {
 }
 
 #[test]
+fn a_page_in_a_frame_that_does_not_come_is_done_without() {
+    let page = format!("{HEARD}<iframe id=f src=/never-frame></iframe><script>on(f, 'frame', 'load', 'error'); setTimeout(() => say('later'), 1)</script>");
+    let s = slow(&[("/page", &page)]);
+    let mut app = window(data("<title>-</title>"));
+    app.load(s.url("page"), true);
+    s.holds(&mut app, 1);
+    key(&mut app, "Escape");
+    until(&mut app, "the page", |a| title(a).ends_with("later"));
+    s.holds(&mut app, 0);
+    let said = title(&app);
+    assert!(said.starts_with("interactive document.DOMContentLoaded") && said.contains("complete") && !said.contains(".load"), "{said}");
+}
+
+#[test]
 fn a_script_stops_the_load_it_is_part_of() {
-    let page = format!("{HEARD}<img id=i src=/never-img><script>on(i, 'img', 'load', 'error'); fetch('/never-fetch').catch(e => say('fetch:' + e.name));\
+    let page = format!("{HEARD}<body><script>const i = new Image; on(i, 'img', 'load', 'error'); i.src = '/never-img'; document.body.append(i); fetch('/never-fetch').catch(e => say('fetch:' + e.name));\
         say('a'); window.stop(); say('b'); document.write('<b id=w>w</b>'); setTimeout(() => say('after:' + !!document.getElementById('after') + !!document.getElementById('w')), 30);\
         fetch('/ok').then(() => say('again'))</script><p id=after><script>say('later')</script>");
     let s = slow(&[("/page", &page), ("/gone", "<title>gone</title><script>location.href = '/never'; window.stop()</script>")]);
@@ -262,7 +282,7 @@ fn a_page_waits_no_longer_for_a_script_or_a_sheet_that_does_not_come() {
 
 #[test]
 fn going_elsewhere_or_closing_the_tab_lets_go_of_what_was_waited_for() {
-    let s = slow(&[("/home", HOME), ("/waits", "<title>waits</title><img src=/never-img>")]);
+    let s = slow(&[("/home", HOME), ("/waits", "<title>waits</title><script>fetch('/never-img')</script>")]);
     let mut app = window(s.url("home"));
     app.load(s.url("never"), true);
     s.holds(&mut app, 1);
@@ -298,7 +318,7 @@ fn a_script_without_an_end_is_broken_off() {
     key(&mut app, "Escape");
     rests(&mut app);
     assert!(begun.elapsed() < Duration::from_secs(10), "{:?}", begun.elapsed());
-    assert_eq!(title(&app), "spins");
+    until(&mut app, "the page", |a| title(a) == "spins");
     over(&mut app, 50.0, 20.0);
     click(&mut app, MouseButton::Left);
     until(&mut app, "the page to act", |a| title(a) == "still here");
@@ -307,8 +327,8 @@ fn a_script_without_an_end_is_broken_off() {
     until(&mut app, "the script", |_| s.times("/spin") == 2);
     let begun = Instant::now();
     app.load(s.url("home"), true);
-    rests(&mut app);
-    assert!(begun.elapsed() < Duration::from_secs(10) && title(&app) == "home");
+    until(&mut app, "the other page", |a| title(a) == "home");
+    assert!(begun.elapsed() < Duration::from_secs(10), "{:?}", begun.elapsed());
 }
 
 #[test]

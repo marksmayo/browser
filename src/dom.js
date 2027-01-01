@@ -3870,7 +3870,7 @@
   }
   const requests = new Map(), sockets = new Map();
   // The XMLHttpRequests under way, each with the document it was made for, and the streams of events.
-  const sending = new Map(), streams = new Map();
+  const sending = new Map(), sources = new Map();
   let hear = null;
   // Called when a task is over.
   let ended = () => {};
@@ -5220,7 +5220,7 @@
       def(this, '_url', u[0]); def(this, '_cred', !!(init && init.withCredentials)); def(this, '_state', 0);
       def(this, '_last', ''); def(this, '_retry', 3000); def(this, '_n', 0); def(this, '_timer', 0); def(this, '_origin', u[9]);
       for (const k of ['_buf', '_data', '_type', '_id']) def(this, k, '');
-      streams.set(this, askingFor());
+      sources.set(this, askingFor());
       def(this, '_cr', false); def(this, '_bom', true);
       const mixed = location.protocol === 'https:' && u[0].startsWith('http:') && !/^(localhost|127\.0\.0\.1)$/.test(u[4]);
       if (mixed || !/^https?:/.test(u[0]) || (cspOn && !cspAsk('connect', u[0]))) this._timer = addTimer(() => this._heard([0, 'close', 1006, '', false]), 0, [], false);
@@ -5235,7 +5235,7 @@
     close() {
       if (this._state === 2) return;
       this._state = 2;
-      streams.delete(this);
+      sources.delete(this);
       clearTimer(this._timer);
       if (this._n) { sockets.delete(this._n); N.say(this._n, 'close', '1000', ''); this._n = 0; }
     }
@@ -5246,7 +5246,7 @@
         if (this._state === 2) return;
         // What the server refused stays refused; a stream that only broke off is asked for again.
         this._state = m[4] ? 0 : 2;
-        if (this._state === 2) streams.delete(this);
+        if (this._state === 2) sources.delete(this);
         dispatch(this, new Event('error'));
         if (this._state === 0) this._timer = addTimer(() => { if (this._state === 0) this._connect(); }, this._retry, [], false);
         return;
@@ -6818,12 +6818,12 @@
       if (page) doc.readyState = 'complete'; else def(doc, 'readyState', 'complete');
       dispatch(doc, new Event('readystatechange'));
     }
-    for (const [s, d] of [...streams]) if (of(d)) { s.close(); dispatch(s, new Event('error')); }
+    for (const [s, d] of [...sources]) if (of(d)) { s.close(); dispatch(s, new Event('error')); }
     const gone = [[], [], []];
     for (const [n, f] of [...requests]) if (of(f.doc)) { requests.delete(n); gone[f.what].push(() => f(null)); }
     gone[1] = [...sending].filter(([, d]) => of(d)).map(([x]) => () => x._broken());
     addTimer(() => {
-      for (const f of gone.flat()) { try { f(); } catch (e) { report(e); } }
+      for (const f of gone.flat()) { try { f(); } catch (e) { report(e); } N.jobs(); }
       if (page) { checkImages(); return; }
       for (const el of [...awaited]) if (el.ownerDocument === doc && N.image(el[ID])[0] === 1) { awaited.delete(el); dispatch(el, new Event('error')); }
     }, 0, [], false);
