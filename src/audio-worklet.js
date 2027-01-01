@@ -17,17 +17,17 @@
         if (url === null) fail('SyntaxError', 'not an address: ' + address);
         if (!inner.cspAsk('script-url', url, null, true)) fail('AbortError', 'the policy of the page does not allow this script');
         // Its end of the port goes along with the first module.
-        const other = this._.other, sent = other ? inner.pack([other], [other]) : [];
-        this._.other = null;
+        const sent = this._.sent;
+        this._.sent = [];
         return ask(ctx, (n) => { A('world', ctx._.id, n, url, credentials, ...sent); });
       } catch (e) { return Promise.reject(e); }
     }
   }
   class AudioWorklet extends Worklet {
-    constructor(ctx) { super(ctx); const pair = new g.MessageChannel(); this._.port = pair.port1; this._.other = pair.port2; }
+    constructor(ctx) { super(ctx); const pair = new g.MessageChannel(); this._.port = pair.port1; this._.sent = inner.pack([pair.port2], [pair.port2]); }
   }
   attr(AudioWorklet, { port() { return this._.port; } });
-  Object.defineProperty(BaseAudioContext.prototype, 'audioWorklet', { get() { return this._.worklet || (this._.worklet = new AudioWorklet(this)); }, enumerable: true, configurable: true });
+  if (g.isSecureContext) Object.defineProperty(BaseAudioContext.prototype, 'audioWorklet', { get() { return this._.worklet || (this._.worklet = new AudioWorklet(this)); }, enumerable: true, configurable: true });
 
   class AudioParamMap {
     constructor(map) { if (!(map instanceof Map)) throw new TypeError('Illegal constructor'); def(this, '_', map); }

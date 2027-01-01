@@ -131,7 +131,7 @@ fn a_context_waits_for_the_user_and_plays_on_from_there() {
     p.until("log.includes(1) && c.currentTime > 0.05");
     // What goes into a stream can be listened to again.
     assert_eq!(p.wait("const d = c.createMediaStreamDestination(), a = c.createAnalyser(), t = new Float32Array(2048); k.connect(d); c.createMediaStreamSource(d.stream).connect(a); for (let i = 0; i < 500; i++) { await new Promise((r) => setTimeout(r, 10)); a.getFloatTimeDomainData(t); if (t[2047] === 1) break; } return [d.stream.getAudioTracks()[0].readyState, t[2047]]"), r#"["live",1]"#);
-    assert_eq!(p.wait("await c.suspend(); const t = c.currentTime; await new Promise((r) => setTimeout(r, 30)); const same = t === c.currentTime; await c.close(); return [same, c.state, await c.resume().catch((e) => e.name), log.filter((l) => l !== 1)]"), r#"[true,"closed","InvalidStateError",["running","suspended","closed"]]"#);
+    assert_eq!(p.wait("await c.suspend(); const t = c.currentTime; await new Promise((r) => setTimeout(r, 30)); const same = t === c.currentTime; await c.close(); while (log[log.length - 1] !== 'closed') await new Promise((r) => setTimeout(r, 5)); return [same, c.state, await c.resume().catch((e) => e.name), log.filter((l) => l !== 1)]"), r#"[true,"closed","InvalidStateError",["running","suspended","closed"]]"#);
     assert!(!crate::audio::playing());
 }
 
