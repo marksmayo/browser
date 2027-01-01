@@ -146,7 +146,7 @@ Done:
 | 3.16 | Frames of the page's own origin: scrolling and typing inside them | M |
 | 3.17 | Frames of other origins: the rest of `sandbox`, `allow` and permission policies, storage kept apart by the outermost site, `window.frames[n]` and `length`, history, the menu of the other button, a see-through background | L |
 | 3.18 | `contenteditable` | L |
-| 3.19 | Pickers that reach outside of a small frame of another origin; an eyedropper; asking before a whole folder is given to a page; the `formdata` event, and forms sent into a frame by `target`; the files of a folder dropped on a page (`webkitGetAsEntry`) | S |
+| 3.19 | Pickers that reach outside of a small frame of another origin; an eyedropper; asking before a whole folder is given to a page; the `formdata` event, and forms sent into a frame by `target`; the files of a folder dropped on a page (`webkitGetAsEntry`) | M |
 | 3.20 | Input methods for composed text | M |
 
 ### HTML
