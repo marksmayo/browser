@@ -1388,10 +1388,11 @@ impl<'a> Painter<'a> {
             for r in &f.selected {
                 self.canvas.fill_rect(r.0 + self.ox, r.1 + self.oy, r.2 + self.ox, r.3 + self.oy, Color::rgb(173, 206, 250));
             }
-            if f.selected.is_empty() {
+            if f.selected.is_empty() && !f.bare {
                 let x = self.canvas.snap(f.caret.0 + self.ox);
                 crate::caret::draw(self.canvas, (x, f.caret.1 + self.oy, x + 1.0, f.caret.1 + f.caret.2 + self.oy), st.tint(Prop::CaretColor).unwrap_or(st.color));
             }
+            crate::ime::mark(self.canvas, f, (self.ox, self.oy), st.color);
             self.canvas.restore_clip(old);
         }
         // Content is cut to the inner edge of a rounded border.
@@ -1452,6 +1453,9 @@ impl<'a> Painter<'a> {
                         self.canvas.image(&img, x, y, img.w as f32 / s, img.h as f32 / s);
                         if let Some(caret) = b.node.and_then(crate::apart::caret) {
                             crate::caret::inside(self.canvas, x, y, &caret);
+                        }
+                        if let Some(r) = b.node.and_then(crate::apart::typing_at) {
+                            crate::ime::inside(self.canvas, x, y, r);
                         }
                         self.canvas.restore_clip(old);
                         if let Some(saved) = &saved {

@@ -101,6 +101,8 @@ pub enum Pass {
     Notice(String),
     Choose(crate::files::Ask, std::sync::mpsc::Sender<Cmd>),
     Dropped(Vec<std::path::PathBuf>),
+    /// What was being put together in the frame is over, and not by the input method.
+    Composed,
     /// What is at a place in the frame of this element, for the menu that opens there.
     Spot(NodeId, crate::interact::Spot),
 }
@@ -115,6 +117,8 @@ struct Kid {
     height: f32,
     picture: Option<Rc<Image>>,
     caret: Option<crate::caret::Caret>,
+    /// What has the keyboard in it takes text from an input method, and where.
+    place: Option<crate::ime::Place>,
     /// The room the picture was painted for, in pixels of the screen.
     drawn: (usize, usize),
     loaded: bool,
@@ -378,7 +382,7 @@ pub fn open(el: NodeId, url: Url, mut above: Vec<Url>, room: (f32, f32), away: A
         });
         a.loads += 1;
         let scale = crate::css::device_scale();
-        let kid = Kid { remote, url: url.clone(), room: (room.0.max(1.0), room.1.max(1.0), scale), scroll: 0.0, height: 0.0, picture: None, caret: None, drawn: (0, 0), loaded: false, owed: 0, load: a.loads, stopped: 0, link: (None, Cursor::Auto), editable: Editable::default(), shown: true, thread };
+        let kid = Kid { remote, url: url.clone(), room: (room.0.max(1.0), room.1.max(1.0), scale), scroll: 0.0, height: 0.0, picture: None, place: None, caret: None, drawn: (0, 0), loaded: false, owed: 0, load: a.loads, stopped: 0, link: (None, Cursor::Auto), editable: Editable::default(), shown: true, thread };
         kid.remote.send(Cmd::Far(Down::Framed(above, away)));
         kid.remote.send(Cmd::Visible(VISIBLE.with(|v| v.get())));
         kid.view();
@@ -453,6 +457,19 @@ pub fn passed() -> Vec<Pass> {
 /// The caret in that picture.
 pub fn caret(el: NodeId) -> Option<crate::caret::Caret> {
     APART.with(|a| a.borrow().kids.get(&el).and_then(|k| k.caret.clone()))
+}
+
+/// The same of a field that takes text from an input method, if the frame has the keyboard.
+pub fn typing_at(el: NodeId) -> Option<crate::ime::Rect> {
+    APART.with(|a| a.borrow().kids.get(&el).filter(|_| a.borrow().focus == Some(el)).and_then(|k| k.place?.0))
+}
+
+/// Whether what has the keyboard takes such text, if that is in a frame.
+pub fn takes_text() -> Option<bool> {
+    APART.with(|a| {
+        let a = a.borrow();
+        a.focus.and_then(|el| a.kids.get(&el)).map(|k| k.place.is_some())
+    })
 }
 
 /// The picture to draw in the frame of an element.
@@ -609,6 +626,7 @@ pub fn gather(dom: &Dom, at: &Url) -> Option<Url> {
                         (kid.height, kid.scroll, kid.editable, kid.drawn) = (frame.height, frame.scroll, frame.editable, (frame.w, frame.h));
                         kid.picture = Some(Rc::new(pictured(&frame)));
                         kid.caret = frame.caret;
+                        kid.place = frame.place;
                         a.changed = true;
                     }
                     Note::Link(link, cursor) => {
@@ -629,6 +647,7 @@ pub fn gather(dom: &Dom, at: &Url) -> Option<Url> {
                             a.passed.push(Pass::Wheel(dy));
                         }
                     }
+                    Note::Composed if a.focus == Some(el) => a.passed.push(Pass::Composed),
                     Note::KeyUnhandled(name) => {
                         let page = kid.room.1 * 0.9;
                         let by = match name.as_str() {
@@ -918,6 +937,16 @@ impl Page {
             let a = a.borrow();
             let Some(kid) = a.focus.and_then(|el| a.kids.get(&el)) else { return false };
             kid.remote.send(Cmd::Key { name: name.to_string(), text: text.to_string(), mods, down });
+            true
+        })
+    }
+
+    /// The same of what an input method has to say.
+    pub(crate) fn far_compose(&mut self, step: &crate::ime::Step) -> bool {
+        APART.with(|a| {
+            let a = a.borrow();
+            let Some(kid) = a.focus.and_then(|el| a.kids.get(&el)) else { return false };
+            kid.remote.send(Cmd::Compose(step.clone()));
             true
         })
     }

@@ -57,6 +57,11 @@ impl Dialog {
         Dialog { ask, text, line, at, hover: None, stop: false, since: None, lines: Vec::new(), made: (0.0, 0.0), top: 0 }
     }
 
+    /// What is in its field, and the line it is edited as.
+    pub fn typed(&mut self) -> (&mut String, &mut Line) {
+        (&mut self.text, &mut self.line)
+    }
+
     fn parts(&self) -> Vec<Part> {
         let all = [(Part::Field, self.ask.kind == Kind::Prompt), (Part::Stop, self.ask.stops), (Part::Ok, true), (Part::Cancel, self.ask.kind != Kind::Alert)];
         all.into_iter().filter(|p| p.1).map(|p| p.0).collect()

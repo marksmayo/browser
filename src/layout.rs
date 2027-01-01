@@ -228,6 +228,12 @@ pub struct Field {
     /// Left, top and height.
     pub caret: (f32, f32, f32),
     pub selected: Vec<(f32, f32, f32, f32)>,
+    /// What an input method is putting together, and whether that is the part being converted.
+    pub composed: Vec<((f32, f32, f32, f32), bool)>,
+    /// It wants no caret to show.
+    pub bare: bool,
+    /// Where its list belongs, if not at the caret.
+    pub spot: Option<(f32, f32, f32)>,
 }
 
 /// A place in a text field where the caret can stand: before character `at`.
@@ -240,7 +246,7 @@ pub struct Spot {
 }
 
 /// Where the caret can stand in a text field that shows `text`.
-fn spots(b: &LBox, text: &str, fonts: &mut Fonts) -> Vec<Spot> {
+pub(crate) fn spots(b: &LBox, text: &str, fonts: &mut Fonts) -> Vec<Spot> {
     let text: Vec<char> = text.chars().collect();
     let mut out = Vec::new();
     let mut at = 0;
@@ -437,7 +443,7 @@ pub fn restyle(root: &mut LBox, swap: &HashMap<*const Style, Rc<Style>>, nodes: 
 }
 
 /// The laid-out box of an element.
-fn box_mut(b: &mut LBox, node: NodeId) -> Option<&mut LBox> {
+pub(crate) fn box_mut(b: &mut LBox, node: NodeId) -> Option<&mut LBox> {
     if b.node == Some(node) && !matches!(b.kind, Kind::Text(_)) {
         return Some(b);
     }
@@ -460,7 +466,7 @@ pub fn place_caret(root: &mut LBox, node: NodeId, text: &str, caret: usize, anch
         scroll.1 = 0.0;
     }
     let (dx, dy) = *scroll;
-    let mut field = Field { caret: (c.x - dx, c.y - dy, c.h), selected: Vec::new() };
+    let mut field = Field { caret: (c.x - dx, c.y - dy, c.h), ..Field::default() };
     let (from, to) = (caret.min(anchor), caret.max(anchor));
     if from != to {
         for w in all.windows(2) {

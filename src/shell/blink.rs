@@ -29,6 +29,7 @@ impl App {
 
     /// The window was drawn anew, with the page's caret or one in a line of the window's own.
     pub(super) fn caret_drawn(&mut self) {
+        self.ime.spot = crate::ime::take();
         let own = crate::caret::take(&self.canvas);
         self.caret = own.or_else(|| self.caret.take());
         self.caret_on = self.caret_due().0;

@@ -3714,7 +3714,7 @@
     createEvent(kind) {
       const k = lower(kind);
       const map = { event: Event, events: Event, htmlevents: Event, customevent: CustomEvent, uievent: UIEvent, uievents: UIEvent,
-        mouseevent: MouseEvent, mouseevents: MouseEvent, keyboardevent: KeyboardEvent, keyevents: KeyboardEvent };
+        mouseevent: MouseEvent, mouseevents: MouseEvent, keyboardevent: KeyboardEvent, keyevents: KeyboardEvent, compositionevent: g.CompositionEvent };
       if (!map[k]) fail('NotSupportedError');
       const e = new map[k]('');
       e._init = false;
@@ -3976,7 +3976,12 @@
     }
   };
   Object.defineProperty(Document.prototype, 'adoptedStyleSheets', adopting);
-  const KEY_CODES = { Enter: 13, Escape: 27, ' ': 32, ArrowLeft: 37, ArrowUp: 38, ArrowRight: 39, ArrowDown: 40, Backspace: 8, Tab: 9, Delete: 46, PageUp: 33, PageDown: 34, End: 35, Home: 36, ContextMenu: 93, F10: 121 };
+  // What an input method is putting together: where, its words, and what the field holds with them.
+  let composing = null;
+  const composes = () => composing !== null && composing.el.isConnected && N.value(composing.el[ID]) === composing.value;
+  const composed = () => { const c = composing; composing = null; dispatch(c.el, composition('compositionend', c.data)); };
+  const composition = (type, data) => { const ev = new CompositionEvent(type, { bubbles: true, cancelable: true, composed: true, view: g, data }); ev.isTrusted = true; return ev; };
+  const KEY_CODES = { Enter: 13, Escape: 27, ' ': 32, ArrowLeft: 37, ArrowUp: 38, ArrowRight: 39, ArrowDown: 40, Backspace: 8, Tab: 9, Delete: 46, PageUp: 33, PageDown: 34, End: 35, Home: 36, ContextMenu: 93, F10: 121, Process: 229 };
   // Input from the window. Answers false when the page cancelled the default action.
   let overEl = null;
   const switchedOff = (el) => { for (let n = el; n && n.nodeType === 1; n = n.parentNode) if (/^(button|input|select|textarea)$/.test(n.localName) && n.disabled) return true; return false; };
@@ -3985,6 +3990,7 @@
   function moveFocus(el) {
     const old = document._active || null;
     if (old === el) return;
+    if (composing && composing.el === old) { if (composes()) composed(); else composing = null; }
     document._active = el;
     N.focus(el ? el[ID] : null);
     const field = el && activeField(el.ownerDocument);
@@ -4086,9 +4092,9 @@
     const held = { shiftKey: !!(mods & 1), ctrlKey: !!(mods & 2), altKey: !!(mods & 4), metaKey: false };
     if (kind === 'keydown' || kind === 'keyup' || kind === 'keypress') {
       const key = String(detail);
-      const code = key.length === 1 ? (/[a-z]/i.test(key) ? 'Key' + key.toUpperCase() : /\d/.test(key) ? 'Digit' + key : key === ' ' ? 'Space' : '') : key;
+      const code = key.length === 1 ? (/[a-z]/i.test(key) ? 'Key' + key.toUpperCase() : /\d/.test(key) ? 'Digit' + key : key === ' ' ? 'Space' : '') : key === 'Process' ? '' : key;
       const keyCode = KEY_CODES[key] || (key.length === 1 ? (kind === 'keypress' ? key : key.toUpperCase()).charCodeAt(0) : 0);
-      const ev = trusted(new KeyboardEvent(kind, Object.assign({ bubbles: true, cancelable: true, view: g, key, code, keyCode }, held)));
+      const ev = trusted(new KeyboardEvent(kind, Object.assign({ bubbles: true, cancelable: true, view: g, key, code, keyCode, isComposing: composes() }, held)));
       ev.which = ev.charCode = keyCode;
       if (kind !== 'keypress') ev.charCode = 0;
       return dispatch(document._active || document.body || document, ev);
@@ -4106,6 +4112,23 @@
     }
     if (kind === 'reveal') { selections.reveal(wrap(id)); return true; }
     if (kind === 'focus') { moveFocus(id === null ? null : wrap(id)); return true; }
+    if (kind.startsWith('composition')) {
+      const el = wrap(id);
+      ver++;
+      if (kind === 'compositiondrop') composing = null;
+      else if (kind !== 'compositionend') {
+        composing = { el, data: detail, value: N.value(id) };
+        dispatch(el, composition(kind, detail));
+      } else if (composing && composing.el === el) composed();
+      return true;
+    }
+    if ((kind === 'beforeinput' || kind === 'input') && detail.startsWith('insertCompositionText:')) {
+      const data = detail.slice(22);
+      ver++;
+      if (kind === 'input' && composing) composing.value = N.value(id);
+      dispatch(wrap(id), trusted(new InputEvent(kind, { bubbles: true, composed: true, view: g, inputType: 'insertCompositionText', data: data || (kind === 'input' ? null : ''), isComposing: true })));
+      return true;
+    }
     if (kind === 'beforeinput' || kind === 'input' || kind === 'change') {
       const at = detail.indexOf(':');
       ver++;
@@ -5934,6 +5957,12 @@
     return C;
   };
   eventClass('InputEvent', UIEvent, { data: null, inputType: '', isComposing: false, dataTransfer: null });
+  class CompositionEvent extends UIEvent {
+    constructor(type, init) { super(type, init); def(this, '_data', init && init.data !== undefined ? String(init.data) : ''); }
+    get data() { return this._data; }
+    initCompositionEvent(type, bubbles = false, cancelable = false, view = null, data = '') { this.initUIEvent(type, bubbles, cancelable, view, 0); def(this, '_data', String(data)); }
+  }
+  def(g, 'CompositionEvent', CompositionEvent);
   eventClass('FocusEvent', UIEvent, { relatedTarget: null });
   eventClass('WheelEvent', MouseEvent, { deltaX: 0, deltaY: 0, deltaZ: 0, deltaMode: 0 });
   eventClass('AnimationEvent', Event, { animationName: '', elapsedTime: 0, pseudoElement: '' });

@@ -1059,6 +1059,7 @@ impl Page {
                 let secret = self.dom.element(f).is_some_and(|e| e.tag == "input" && crate::forms::input_type(e) == "password");
                 let text = if secret { "\u{2022}".repeat(raw.chars().count()) } else { raw };
                 layout::place_caret(r, f, &text, ui.caret, ui.anchor, &mut scroll, fonts);
+                crate::interact::compose::mark(r, f, &text, self.input.composing.as_ref(), fonts);
                 self.dom.ui.scroll = scroll;
             }
             crate::fields::mark(r, &self.dom, fonts);

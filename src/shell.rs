@@ -68,6 +68,9 @@ pub(crate) use chooser::{choose_file, choose_folder};
 mod dev;
 mod dialogs;
 mod findbar;
+mod ime;
+#[cfg(test)]
+mod ime_tests;
 mod omnibox;
 mod session;
 mod stop;
@@ -272,6 +275,8 @@ struct App {
     caret: Option<crate::caret::Caret>,
     caret_from: std::time::Instant,
     caret_on: bool,
+    /// The system's input method, for text that is put together before it is typed.
+    ime: ime::Method,
     /// The window is the one in front.
     focused: bool,
     /// The bookmarks bar, the lists and the bubble of the places, and the editing of the address.
@@ -1036,6 +1041,7 @@ impl App {
             Note::Spot(spot) => self.spot_told(i, spot),
             // A tab's page is in no frame.
             Note::Up(_) => {}
+            Note::Composed => self.ime_ended(i),
             Note::KeyUnhandled(name) => {
                 if active {
                     let page = vh * 0.9;
@@ -1239,6 +1245,7 @@ impl App {
 
         self.caret = None;
         crate::caret::forget();
+        crate::ime::take();
         // Page: the frame its thread last painted. It may be for another scroll offset or size
         // (the thread is catching up, or busy): what overlaps is shown where it now belongs.
         self.send_view(self.active);
@@ -1622,7 +1629,7 @@ pub(crate) fn page_view(px: (f32, f32), scale: f32, zoom: f32) -> (f32, f32, f32
 impl App {
     /// Anything but a key.
     fn event(&mut self, event: WindowEvent) -> bool {
-        if self.session_event(&event) || self.ask_event(&event) || self.dialog_event(&event) {
+        if self.ime_event(&event) || self.session_event(&event) || self.ask_event(&event) || self.dialog_event(&event) {
             return false;
         }
         // The developer tools see what happens first, and keep what is theirs.
@@ -1821,6 +1828,9 @@ impl App {
     fn key_event(&mut self, key: &Key, text: Option<&str>, pressed: bool, repeat: bool) -> bool {
         if pressed {
             self.steady();
+            if self.ime_key(key) {
+                return false;
+            }
         }
         if self.ask_key(key, pressed, repeat) || self.dialog_key(key, text, pressed, repeat) || self.session_key(key, pressed) || self.dev_keys(key, text, pressed) {
             return false;
@@ -1987,6 +1997,7 @@ impl ApplicationHandler for App {
         let due = self.session_tick();
         let held = self.files_tick();
         let blink = self.blink();
+        self.ime_tick();
         if self.tabs.iter().any(|t| t.loading.is_some()) {
             if self.tabs[self.active].loading.is_some() {
                 self.redraw();
@@ -2103,6 +2114,7 @@ fn new_app(url: Url, size: (u32, u32), wake: Wake, live: bool) -> App {
         caret: None,
         caret_from: std::time::Instant::now(),
         caret_on: true,
+        ime: ime::Method::new(),
         focused: true,
         places: bar::Places::new(),
         session: session::Session::new(),

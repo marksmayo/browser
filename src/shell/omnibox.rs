@@ -28,6 +28,8 @@ pub(super) struct Line {
     was_all: bool,
     /// The button went down in the line and is still down: the pointer selects.
     pub dragging: bool,
+    /// What an input method is putting together at the caret, which is no part of the text yet.
+    pub preedit: Option<crate::ime::Preedit>,
 }
 
 fn is_word(c: char) -> bool {
@@ -252,6 +254,13 @@ pub(super) fn index_at(fonts: &mut Fonts, font: usize, size_px: f32, text: &str,
 /// The text begins at `x` and has `room` to show in; `top` and `bottom` bound the selection and the caret.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn draw_line(c: &mut Canvas, fonts: &mut Fonts, font: usize, size_px: f32, (x, base, top, bottom, room): (f32, f32, f32, f32, f32), s: f32, text: &str, line: &Line, hint: Option<&str>) {
+    let pre = line.preedit.as_ref().map(|p| {
+        // It shows in place of what is selected.
+        let (a, b) = (line.range().0.min(text.len()), line.range().1.min(text.len()));
+        (format!("{}{}{}", &text[..a], p.text, &text[b..]), a, p)
+    });
+    let (text, at) = pre.as_ref().map_or((text, None), |(t, a, p)| (t.as_str(), Some(a + p.caret())));
+    let line = &Line { caret: at.unwrap_or(line.caret), anchor: at.unwrap_or(line.anchor), ..Line::default() };
     let caret = line.caret.min(text.len());
     let (a, b) = (line.anchor.min(text.len()).min(caret), line.anchor.min(text.len()).max(caret));
     let x = x - slide(fonts, font, size_px, text, caret, room);
@@ -267,7 +276,21 @@ pub(super) fn draw_line(c: &mut Canvas, fonts: &mut Fonts, font: usize, size_px:
         c.text(fonts, font, size_px, x + width + 3.0 * s, base, rest, MUTED, 0.0);
     }
     c.text(fonts, font, size_px, x, base, text, TEXT, 0.0);
-    if a == b {
+    let mut spot = caret;
+    if let Some((_, from, p)) = &pre {
+        let mut under = |a: usize, b: usize, thick: f32| {
+            let (x0, x1) = (at(fonts, from + a), at(fonts, from + b));
+            c.fill_rect(x0, bottom - thick, x1, bottom, TEXT);
+        };
+        under(0, p.text.len(), s.max(1.0));
+        if let Some((a, b)) = p.part.filter(|p| p.0 != p.1) {
+            under(a, b, 2.0 * s.max(1.0));
+            spot = from + a;
+        }
+    }
+    let sx = at(fonts, spot);
+    crate::ime::at(c, (sx, top, sx + 1.0, bottom));
+    if a == b && pre.as_ref().is_none_or(|(.., p)| p.part.is_some()) {
         let cx = at(fonts, caret);
         crate::caret::draw(c, (cx + 1.0, top + 1.0 * s, cx + 1.0 + (1.5 * s).max(1.0), bottom - 1.0 * s), EMBER);
     }

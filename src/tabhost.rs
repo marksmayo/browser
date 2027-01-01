@@ -34,6 +34,8 @@ pub enum Cmd {
     Release { x: f32, y: f32, clicks: u32 },
     /// `text` is what the key types; `mods` says which of Shift, Ctrl and Alt are held (see `interact`).
     Key { name: String, text: String, mods: u32, down: bool },
+    /// What an input method has for whatever has the focus.
+    Compose(crate::ime::Step),
     /// The pointer is at a point of the document: what is there?
     Hover(f32, f32),
     /// The pointer left the page.
@@ -120,6 +122,8 @@ pub enum Note {
     Typed { id: u64, form: crate::trail::Form },
     /// The page left a key alone; the window may act on it.
     KeyUnhandled(String),
+    /// What an input method was putting together is over, but not by its doing: it is to let go of it.
+    Composed,
     /// What was looked for shows at so many places, of which this one (from one) is in hand.
     /// The marks are the shares of the page's height at which they are, if those are others than before.
     Found { at: usize, of: usize, marks: Option<Vec<f32>> },
@@ -179,6 +183,8 @@ pub struct Frame {
     pub prints: bool,
     /// Where the caret is, for whoever shows this to have it blink.
     pub caret: Option<crate::caret::Caret>,
+    /// What has the focus takes text from an input method, and where.
+    pub place: Option<crate::ime::Place>,
 }
 
 /// The window's end of a tab's page thread. Dropping it ends the thread.
@@ -484,6 +490,9 @@ impl<W: Fn()> Host<W> {
 
     /// Tell the window what was typed into the page, if it is time to.
     fn typed(&mut self, leaving: bool) {
+        if let Some(p) = self.page.as_mut().filter(|_| leaving) {
+            p.drop_composing();
+        }
         if let Some((id, form)) = self.trail.look(self.page.as_ref(), leaving) {
             self.tell(Note::Typed { id, form });
         }
@@ -499,6 +508,7 @@ impl<W: Fn()> Host<W> {
             self.tell(match pass {
                 Pass::Wheel(dy) => Note::WheelUnhandled(dy),
                 Pass::Key(name) => Note::KeyUnhandled(name),
+                Pass::Composed => Note::Composed,
                 Pass::Link(link, cursor) => Note::Link(link, cursor),
                 Pass::Open(url) => Note::OpenTab(url),
                 Pass::Notice(text) => Note::Notice(text),
@@ -535,9 +545,17 @@ impl<W: Fn()> Host<W> {
         }
     }
 
+    /// Have the input method let go, if what it was putting together was ended by something else.
+    fn composed(&mut self) {
+        if self.page.as_mut().is_some_and(|p| std::mem::take(&mut p.input.composed)) {
+            self.tell(Note::Composed);
+        }
+    }
+
     fn paint(&mut self) {
         let (scroll, vw, vh) = self.view;
         let Some(page) = &mut self.page else { return };
+        page.check_composing();
         page.layout(&mut self.net, &mut self.fonts, vw, vh);
         let scroll = scroll.clamp(0.0, (page.height - vh).max(0.0));
         let mut canvas = {
@@ -547,14 +565,18 @@ impl<W: Fn()> Host<W> {
             c
         };
         crate::caret::forget();
+        crate::ime::take();
         page.paint(&mut canvas, &mut self.fonts, 0.0, scroll);
         crate::devtools::overlay(&mut canvas, &mut self.fonts, page, scroll);
         let caret = crate::caret::take(&canvas);
+        let spot = crate::ime::take();
+        let place = crate::apart::takes_text().unwrap_or_else(|| page.takes_text()).then_some(crate::ime::Place(spot));
         self.stale = false;
         let theme = crate::apps::open().and_then(|_| crate::manifest::theme(&page.dom));
         let editable = crate::apart::editable().unwrap_or_else(|| page.editable());
-        let frame = Frame { w: canvas.w, h: canvas.h, px: canvas.px, scale: canvas.scale, scroll, height: page.height, title: page.title.clone(), url: page.url.clone(), theme, editable, prints: crate::pdf::view::prints(), caret };
+        let frame = Frame { w: canvas.w, h: canvas.h, px: canvas.px, scale: canvas.scale, scroll, height: page.height, title: page.title.clone(), url: page.url.clone(), theme, editable, prints: crate::pdf::view::prints(), caret, place };
         self.tell(Note::Frame(frame));
+        self.composed();
     }
 }
 
@@ -600,7 +622,7 @@ fn run(cmds: Receiver<Cmd>, notes: Sender<Note>, wake: impl Fn() + 'static, own:
         }
         let mut hover = None;
         for cmd in batch {
-            if matches!(cmd, Cmd::Press { .. } | Cmd::Release { .. } | Cmd::Key { .. } | Cmd::Edit(_) | Cmd::Other(_)) {
+            if matches!(cmd, Cmd::Press { .. } | Cmd::Release { .. } | Cmd::Key { .. } | Cmd::Compose(_) | Cmd::Edit(_) | Cmd::Other(_)) {
                 host.trail.touched();
             }
             match cmd {
@@ -627,6 +649,11 @@ fn run(cmds: Receiver<Cmd>, notes: Sender<Note>, wake: impl Fn() + 'static, own:
                 }
                 Cmd::Visible(v) => {
                     host.visible = v;
+                    if !v {
+                        // What was being put together stays as it is.
+                        host.act(|p, net, fonts| p.compose(net, fonts, crate::ime::Step::End));
+                        host.composed();
+                    }
                     crate::apart::visible(v);
                 }
                 Cmd::Wake | Cmd::Quit => {}
@@ -669,6 +696,10 @@ fn run(cmds: Receiver<Cmd>, notes: Sender<Note>, wake: impl Fn() + 'static, own:
                     if down && used == Some(false) {
                         host.tell(Note::KeyUnhandled(name));
                     }
+                }
+                Cmd::Compose(step) => {
+                    crate::apps::acted();
+                    host.act(|p, net, fonts| p.compose(net, fonts, step));
                 }
                 Cmd::Leave => {
                     hover = None;
