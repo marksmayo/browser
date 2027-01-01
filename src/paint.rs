@@ -2354,6 +2354,7 @@ mod tests {
 
     #[test]
     fn the_colours_of_pixels_are_mixed_each_by_its_own_part() {
+        use super::{Color, blend_apart};
         let (c, paper) = (Color { r: 255, g: 0, b: 64, a: 255 }, 0xFF10_2030);
         let cov: Vec<u8> = (0..6).flat_map(|i| [32, i * 5, 0, 0]).collect();
         let mut px = vec![paper; 6];
