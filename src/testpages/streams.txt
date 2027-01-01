@@ -19,7 +19,7 @@ cancel: ["x",{"done":true},true]
 release: ["TypeError",false]
 abort: "stop"
 backp: [0,{"value":1,"done":false}]
-media: [["error","NotSupportedError"],4,3,true,true]
+media: [["error","NotSupportedError"],4,3,false,true]
 pack: [true,100000,true,100000,true,100000,"TypeError"]
 bad: ["TypeError","a��b","�xé"]
 dec: ["","€",""]
