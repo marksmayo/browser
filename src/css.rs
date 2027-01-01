@@ -798,13 +798,11 @@ pub enum Prop {
     // Parts of `white-space` and `background-position`.
     WhiteSpaceCollapse, TextWrapMode, BackgroundPositionX, BackgroundPositionY,
     // In the order of the table in `rare`: first those that are not inherited.
-    ObjectPosition, RatioOf, DecorationStyle, DecorationColor, DecorationThickness, Resize, Contain, ContentVisibility, ContainWidth, ContainHeight, WillChange, Isolation, UnicodeBidi,
-    BackgroundBlend, ColumnFill, ScrollBehavior, SnapType, SnapAlign, SnapStop, ScrollMarginTop, ScrollMarginRight, ScrollMarginBottom, ScrollMarginLeft,
-    ScrollPaddingTop, ScrollPaddingRight, ScrollPaddingBottom, ScrollPaddingLeft, OverscrollX, OverscrollY, OverflowAnchor, ScrollbarGutter, TouchAction, DecorationBreak,
-    FieldSizing, UserModify, UserDrag,
-    TextAlignLast, TextJustify, UnderlineOffset, UnderlinePosition, SkipInk, TextWrapStyle, TabSize, Hyphens, HyphenateCharacter, LineBreak, ListMark,
-    CaretColor, AccentColor, ColorScheme, ScrollbarColor, ImageRendering, ImageOrientation, Orphans, Widows, TextRendering, TextSizeAdjust, FontSmoothing, TapHighlight,
-    TextFillColor, TextStrokeWidth, TextStrokeColor, PrintColorAdjust, ForcedColorAdjust, RubyPosition,
+    ObjectPosition, RatioOf, DecorationStyle, DecorationColor, DecorationThickness, Resize, Contain, ContentVisibility, ContainWidth, ContainHeight, WillChange, Isolation,
+    BackgroundBlend,
+    TextAlignLast, UnderlineOffset, UnderlinePosition, SkipInk, TabSize, Hyphens, HyphenateCharacter, ListMark,
+    CaretColor, AccentColor, ColorScheme, ScrollbarColor, ImageRendering,
+    TextFillColor, TextStrokeWidth, TextStrokeColor,
     /// A custom property (`--name`): its value is `Val::Tokens`.
     Custom,
     /// A declaration that uses `var()`: parsed once the variables are known, at cascade time.
@@ -1743,20 +1741,6 @@ pub fn logical(name: &str) -> Option<&'static [&'static str]> {
         "overflow-block" => &["overflow-y"],
         "contain-intrinsic-inline-size" => &["contain-intrinsic-width"],
         "contain-intrinsic-block-size" => &["contain-intrinsic-height"],
-        "overscroll-behavior-inline" => &["overscroll-behavior-x"],
-        "overscroll-behavior-block" => &["overscroll-behavior-y"],
-        "scroll-margin-inline" => &["scroll-margin-left", "scroll-margin-right"],
-        "scroll-margin-block" => &["scroll-margin-top", "scroll-margin-bottom"],
-        "scroll-margin-inline-start" => &["scroll-margin-left"],
-        "scroll-margin-inline-end" => &["scroll-margin-right"],
-        "scroll-margin-block-start" => &["scroll-margin-top"],
-        "scroll-margin-block-end" => &["scroll-margin-bottom"],
-        "scroll-padding-inline" => &["scroll-padding-left", "scroll-padding-right"],
-        "scroll-padding-block" => &["scroll-padding-top", "scroll-padding-bottom"],
-        "scroll-padding-inline-start" => &["scroll-padding-left"],
-        "scroll-padding-inline-end" => &["scroll-padding-right"],
-        "scroll-padding-block-start" => &["scroll-padding-top"],
-        "scroll-padding-block-end" => &["scroll-padding-bottom"],
         _ => return None,
     })
 }

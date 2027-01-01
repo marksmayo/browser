@@ -606,10 +606,6 @@ pub fn expand_shorthand(name: &str, value: &[Tok]) -> Option<Vec<(&'static str, 
         "flex" => vec!["flex-grow", "flex-shrink", "flex-basis"],
         "flex-flow" => vec!["flex-direction", "flex-wrap"],
         "text-decoration" => vec!["text-decoration-line", "text-decoration-thickness", "text-decoration-style", "text-decoration-color"],
-        "overscroll-behavior" => vec!["overscroll-behavior-x", "overscroll-behavior-y"],
-        "text-wrap" => vec!["text-wrap-mode", "text-wrap-style"],
-        "scroll-margin" => vec!["scroll-margin-top", "scroll-margin-right", "scroll-margin-bottom", "scroll-margin-left"],
-        "scroll-padding" => vec!["scroll-padding-top", "scroll-padding-right", "scroll-padding-bottom", "scroll-padding-left"],
         _ => crate::gridcss::longhands(name)?.to_vec(),
     };
     if !parse_declaration(name, value, &mut Vec::new()) {
@@ -651,11 +647,6 @@ pub fn expand_shorthand(name: &str, value: &[Tok]) -> Option<Vec<(&'static str, 
             };
             vec![said(parts[0], "none"), said(parts[1], "auto"), said(parts[2], "solid"), said(parts[3], "currentcolor")]
         }
-        ("text-wrap", _) => {
-            let (mode, style): (Vec<String>, Vec<String>) = v.iter().map(|t| text(t)).partition(|k| matches!(k.as_str(), "wrap" | "nowrap"));
-            vec![mode.first().cloned().unwrap_or_else(|| "wrap".into()), style.first().cloned().unwrap_or_else(|| "auto".into())]
-        }
-        ("overscroll-behavior", _) => vec![text(v[0]), text(v[v.len() - 1])],
         ("gap", _) => vec![text(v[0]), text(v[v.len() - 1])],
         (n, _) if n.starts_with("grid") => return crate::gridcss::expand(n, &v),
         // One to four values go round the sides from the top.
@@ -850,9 +841,12 @@ mod tests {
         assert_eq!(px("clamp(30px, 15px, 20px)"), 30.0);
         assert_eq!(px("calc(min(10px, 20px) + max(1px, 2px))"), 12.0);
         assert_eq!(px("MAX(1px, 2px)"), 2.0);
-        // An em is taken as sixteen pixels to compare by.
-        assert_eq!(px("min(10px, 1em)"), 10.0);
-        assert_eq!(len("max(10px, 1em)"), Some(Len::Em(1.0)));
+        // How long an em or a share is comes later, so the choice waits.
+        for s in ["min(10px, 1em)", "max(10px, 1em)"] {
+            let Some(Len::Calc(i)) = len(s) else { panic!("{s}") };
+            let of = |em: f32| calc_get(i).come_to(&|c| c.px + c.em * em);
+            assert_eq!((of(8.0), of(20.0)), if s.starts_with("min") { (8.0, 10.0) } else { (10.0, 20.0) });
+        }
         assert_eq!(len("min()"), None);
         assert_eq!(len("min(1px,)"), None);
         assert_eq!(len("clamp(1px, 2px)"), None);

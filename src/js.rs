@@ -2419,18 +2419,6 @@ fn natives() -> Vec<(&'static str, NativeFn)> {
                     return s(d.name(), ctx);
                 }
             }
-            // HTML, 15.3.5: what the browser's own sheet says for blocks and a few others, which would be there for every one of them.
-            if prop == "unicode-bidi" && pseudo == 0 && st.word(css::Prop::UnicodeBidi).is_empty() {
-                let said = h.dom.element(n).map_or("normal", |e| match e.tag.as_str() {
-                    "bdo" => "isolate-override",
-                    "bdi" | "output" | "address" | "blockquote" | "center" | "dialog" | "div" | "figure" | "figcaption" | "footer" | "form" | "header" | "hr" | "legend" | "listing" | "main" | "p" | "plaintext" | "pre" | "summary" | "xmp" | "article" | "aside"
-                    | "h1" | "h2" | "h3" | "h4" | "h5" | "h6" | "hgroup" | "nav" | "section" | "search" | "table" | "caption" | "colgroup" | "col" | "thead" | "tbody" | "tfoot" | "tr" | "td" | "th" | "dir" | "dd" | "dl" | "dt" | "menu" | "ol" | "ul" | "li" | "fieldset" | "details" | "optgroup" | "option" => "isolate",
-                    "textarea" if e.attr("dir").is_some_and(|d| d.eq_ignore_ascii_case("auto")) => "plaintext",
-                    _ if e.attr("dir").is_some() => "isolate",
-                    _ => "normal",
-                });
-                return s(said, ctx);
-            }
             // Sizing 3, 5.4: only an item has an automatic least size.
             if (prop == "min-width" && st.min_width.is_auto() || prop == "min-height" && st.min_height.is_auto()) && pseudo == 0 {
                 use css::Display::*;

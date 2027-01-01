@@ -26,21 +26,12 @@ enum How {
     L(&'static [&'static str], bool, bool),
     /// A colour, or this word.
     C(&'static str),
-    /// A whole number from 1.
-    N,
-    /// Words on their own, each at most once and told in this order, and words that go together.
-    S(&'static [&'static str], &'static [&'static str]),
     /// See `own`.
     Own,
 }
 use How::*;
 
 type Row = (Prop, &'static str, &'static str, How);
-
-const SNAP: &[&str] = &["none", "start", "end", "center"];
-const CHAIN: How = W(&["auto", "contain", "none"]);
-const MARGIN: How = L(&[], false, true);
-const PAD: How = L(&["auto"], true, false);
 
 /// In the order of `css::Prop`; those from `TextAlignLast` on are inherited.
 const ROWS: &[Row] = &[
@@ -57,41 +48,14 @@ const ROWS: &[Row] = &[
     (Prop::ContainHeight, "contain-intrinsic-height", "none", Own),
     (Prop::WillChange, "will-change", "auto", Own),
     (Prop::Isolation, "isolation", "auto", W(&["auto", "isolate"])),
-    // What it is at first is in the browser's own sheet (see `__computed`).
-    (Prop::UnicodeBidi, "unicode-bidi", "", W(&["normal", "embed", "isolate", "bidi-override", "isolate-override", "plaintext"])),
     (Prop::BackgroundBlend, "background-blend-mode", "normal", Own),
-    (Prop::ColumnFill, "column-fill", "balance", W(&["balance", "auto"])),
-    (Prop::ScrollBehavior, "scroll-behavior", "auto", W(&["auto", "smooth"])),
-    (Prop::SnapType, "scroll-snap-type", "none", Own),
-    (Prop::SnapAlign, "scroll-snap-align", "none", Own),
-    (Prop::SnapStop, "scroll-snap-stop", "normal", W(&["normal", "always"])),
-    (Prop::ScrollMarginTop, "scroll-margin-top", "0px", MARGIN),
-    (Prop::ScrollMarginRight, "scroll-margin-right", "0px", MARGIN),
-    (Prop::ScrollMarginBottom, "scroll-margin-bottom", "0px", MARGIN),
-    (Prop::ScrollMarginLeft, "scroll-margin-left", "0px", MARGIN),
-    (Prop::ScrollPaddingTop, "scroll-padding-top", "auto", PAD),
-    (Prop::ScrollPaddingRight, "scroll-padding-right", "auto", PAD),
-    (Prop::ScrollPaddingBottom, "scroll-padding-bottom", "auto", PAD),
-    (Prop::ScrollPaddingLeft, "scroll-padding-left", "auto", PAD),
-    (Prop::OverscrollX, "overscroll-behavior-x", "auto", CHAIN),
-    (Prop::OverscrollY, "overscroll-behavior-y", "auto", CHAIN),
-    (Prop::OverflowAnchor, "overflow-anchor", "auto", W(&["auto", "none"])),
-    (Prop::ScrollbarGutter, "scrollbar-gutter", "auto", S(&["auto"], &["stable", "both-edges"])),
-    (Prop::TouchAction, "touch-action", "auto", Own),
-    (Prop::DecorationBreak, "box-decoration-break", "slice", W(&["slice", "clone"])),
-    (Prop::FieldSizing, "field-sizing", "fixed", W(&["fixed", "content"])),
-    (Prop::UserModify, "-webkit-user-modify", "read-only", W(&["read-only", "read-write", "read-write-plaintext-only"])),
-    (Prop::UserDrag, "-webkit-user-drag", "auto", W(&["auto", "none", "element"])),
     (Prop::TextAlignLast, "text-align-last", "auto", W(&["auto", "start", "end", "left", "right", "center", "justify"])),
-    (Prop::TextJustify, "text-justify", "auto", W(&["auto", "none", "inter-word", "inter-character"])),
     (Prop::UnderlineOffset, "text-underline-offset", "auto", L(&["auto"], true, true)),
     (Prop::UnderlinePosition, "text-underline-position", "auto", Own),
     (Prop::SkipInk, "text-decoration-skip-ink", "auto", W(&["auto", "none", "all"])),
-    (Prop::TextWrapStyle, "text-wrap-style", "auto", W(&["auto", "balance", "pretty", "stable"])),
     (Prop::TabSize, "tab-size", "8", Own),
-    (Prop::Hyphens, "hyphens", "manual", W(&["manual", "none", "auto"])),
+    (Prop::Hyphens, "hyphens", "manual", W(&["manual", "none"])),
     (Prop::HyphenateCharacter, "hyphenate-character", "auto", Own),
-    (Prop::LineBreak, "line-break", "auto", W(&["auto", "loose", "normal", "strict", "anywhere"])),
     // A mark of a list that is a string, after a quotation mark, or the name of one that is not known.
     (Prop::ListMark, "", "", Own),
     (Prop::CaretColor, "caret-color", "auto", C("auto")),
@@ -99,19 +63,9 @@ const ROWS: &[Row] = &[
     (Prop::ColorScheme, "color-scheme", "normal", Own),
     (Prop::ScrollbarColor, "scrollbar-color", "auto", Own),
     (Prop::ImageRendering, "image-rendering", "auto", W(&["auto", "pixelated", "crisp-edges", "-webkit-optimize-contrast"])),
-    (Prop::ImageOrientation, "image-orientation", "from-image", W(&["from-image", "none"])),
-    (Prop::Orphans, "orphans", "2", N),
-    (Prop::Widows, "widows", "2", N),
-    (Prop::TextRendering, "text-rendering", "auto", W(&["auto", "optimizespeed", "optimizelegibility", "geometricprecision"])),
-    (Prop::TextSizeAdjust, "text-size-adjust", "auto", Own),
-    (Prop::FontSmoothing, "-webkit-font-smoothing", "auto", W(&["auto", "none", "antialiased", "subpixel-antialiased"])),
-    (Prop::TapHighlight, "-webkit-tap-highlight-color", "rgba(0, 0, 0, 0.18)", C("")),
     (Prop::TextFillColor, "-webkit-text-fill-color", "", C("")),
     (Prop::TextStrokeWidth, "-webkit-text-stroke-width", "0px", L(&[], false, false)),
     (Prop::TextStrokeColor, "-webkit-text-stroke-color", "", C("")),
-    (Prop::PrintColorAdjust, "print-color-adjust", "economy", W(&["economy", "exact"])),
-    (Prop::ForcedColorAdjust, "forced-color-adjust", "auto", W(&["auto", "none", "preserve-parent-color"])),
-    (Prop::RubyPosition, "ruby-position", "over", W(&["over", "under"])),
 ];
 
 pub fn known(p: Prop) -> bool {
@@ -167,16 +121,7 @@ pub fn inherits(p: Prop) -> bool {
     p as usize >= Prop::TextAlignLast as usize && row(p).is_some()
 }
 
-/// The names these have had.
-fn now(name: &str) -> &str {
-    match name {
-        "-webkit-text-size-adjust" | "-webkit-print-color-adjust" | "-webkit-box-decoration-break" => &name[8..],
-        _ => name,
-    }
-}
-
 pub fn longhand(name: &str) -> Option<Prop> {
-    let name = now(name);
     ROWS.iter().find(|r| r.1 == name && !name.is_empty()).map(|r| r.0)
 }
 
@@ -185,18 +130,13 @@ pub fn names() -> impl Iterator<Item = &'static str> {
     ROWS.iter().map(|r| r.1).filter(|n| !n.is_empty())
 }
 
-const SIDES: [&str; 4] = ["top", "right", "bottom", "left"];
-
 /// What a shorthand of these stands for.
 pub fn longhands(name: &str) -> Option<Vec<Prop>> {
     use Prop::*;
     Some(match name {
         "text-decoration" => vec![TextDecoration, DecorationThickness, DecorationStyle, DecorationColor],
         "contain-intrinsic-size" => vec![ContainWidth, ContainHeight],
-        "overscroll-behavior" => vec![OverscrollX, OverscrollY],
-        "scroll-margin" => vec![ScrollMarginTop, ScrollMarginRight, ScrollMarginBottom, ScrollMarginLeft],
-        "scroll-padding" => vec![ScrollPaddingTop, ScrollPaddingRight, ScrollPaddingBottom, ScrollPaddingLeft],
-        "text-wrap" => vec![TextWrapMode, TextWrapStyle],
+        "text-wrap" => vec![TextWrapMode],
         "-webkit-text-stroke" => vec![TextStrokeWidth, TextStrokeColor],
         _ => return None,
     })
@@ -233,11 +173,6 @@ fn read(row: &Row, v: &[&Tok]) -> Option<R<Len>> {
             (less || !crate::css::is_neg(&l)).then_some(R::Len(l))
         }),
         C(auto) => one_of(&[auto]).or_else(|| if let [t] = v { parse_color(t).map(R::Color) } else { None }),
-        N => match v {
-            [Tok::Num(n, true)] if *n >= 1.0 => Some(R::Num(*n)),
-            _ => None,
-        },
-        S(alone, joined) => one_of(alone).or_else(|| some(v, joined).filter(|at| at[0] == 0).map(|at| R::Text(together(&at, joined).into()))),
         Own => own(row.0, v, word.as_deref().unwrap_or("")),
     }
 }
@@ -284,36 +219,6 @@ fn own(p: Prop, v: &[&Tok], k: &str) -> Option<R<Len>> {
             let modes: Option<Vec<String>> = v.split(|t| matches!(t, Tok::Comma)).map(|p| if let [t] = p { ident(t).filter(|k| k != "plus-lighter" && crate::effects::parse_blend(k).is_some()) } else { None }).collect();
             modes.and_then(|m| text(m.join(", ")))
         }
-        Prop::SnapType => {
-            let axis = ["none", "x", "y", "block", "inline", "both"].into_iter().find(|w| ident(v[0]).as_deref() == Some(w))?;
-            match v.get(1).map(|t| ident(t)) {
-                None => Some(R::Word(axis)),
-                Some(Some(how)) if v.len() == 2 && axis != "none" => match how.as_str() {
-                    "mandatory" => text(format!("{axis} mandatory")),
-                    "proximity" => Some(R::Word(axis)),
-                    _ => None,
-                },
-                _ => None,
-            }
-        }
-        Prop::SnapAlign => {
-            let all: Option<Vec<&str>> = v.iter().map(|t| SNAP.iter().copied().find(|w| ident(t).as_deref() == Some(w))).collect();
-            match all?[..] {
-                [a] => Some(R::Word(a)),
-                [a, b] if a == b => Some(R::Word(a)),
-                [a, b] => text(format!("{a} {b}")),
-                _ => None,
-            }
-        }
-        Prop::TouchAction => {
-            const WAYS: [&str; 7] = ["pan-x", "pan-left", "pan-right", "pan-y", "pan-up", "pan-down", "pinch-zoom"];
-            if let Some(w) = ["auto", "none", "manipulation"].into_iter().find(|w| *w == k) {
-                return Some(R::Word(w));
-            }
-            let at = some(v, &WAYS)?;
-            let few = |from: usize| at.iter().filter(|i| (from..from + 3).contains(*i)).count() < 2;
-            if few(0) && few(3) { text(together(&at, &WAYS)) } else { None }
-        }
         Prop::UnderlinePosition => {
             const WHERE: [&str; 4] = ["from-font", "under", "left", "right"];
             if k == "auto" {
@@ -355,12 +260,6 @@ fn own(p: Prop, v: &[&Tok], k: &str) -> Option<R<Len>> {
             }
             _ => None,
         },
-        Prop::TextSizeAdjust => match v {
-            _ if k == "auto" => Some(R::Word("auto")),
-            _ if k == "none" => Some(R::Len(Len::Pct(100.0))),
-            [Tok::Pct(p)] if *p >= 0.0 => Some(R::Len(Len::Pct(*p))),
-            _ => None,
-        },
         _ => None,
     }
 }
@@ -377,17 +276,6 @@ pub fn parse(name: &str, v: &[&Tok], out: &mut Vec<(Prop, Val)>) -> Option<bool>
             let n = if ident(v[0]).as_deref() == Some("auto") { 2 } else { 1 };
             let (w, h) = if v.len() > n { v.split_at(n) } else { (v, v) };
             parse("contain-intrinsic-width", w, out) == Some(true) && parse("contain-intrinsic-height", h, out) == Some(true)
-        }
-        // One value for both, or one each.
-        "overscroll-behavior" => v.len() <= 2 && parse("overscroll-behavior-x", &v[..1], out) == Some(true) && parse("overscroll-behavior-y", &v[v.len() - 1..], out) == Some(true),
-        "scroll-margin" | "scroll-padding" => {
-            let at = |i: usize| match v.len() {
-                1 => 0,
-                2 => i % 2,
-                3 => [0, 1, 2, 1][i],
-                _ => i,
-            };
-            v.len() <= 4 && SIDES.iter().enumerate().all(|(i, s)| parse(&format!("{name}-{s}"), &[v[at(i)]], out) == Some(true))
         }
         "text-decoration" => {
             let mut lines = Vec::new();
@@ -417,22 +305,17 @@ pub fn parse(name: &str, v: &[&Tok], out: &mut Vec<(Prop, Val)>) -> Option<bool>
             out.extend([(P::TextDecoration, Val::Bits(bits)), (P::DecorationThickness, Val::Rare(thick)), (P::DecorationStyle, Val::Rare(style)), (P::DecorationColor, Val::Rare(color))]);
             true
         }
-        "text-wrap" => {
-            let (mut mode, mut style) = (None, None);
-            for t in v {
-                let k = ident(t);
-                match k.as_deref() {
-                    Some("wrap" | "nowrap") if mode.is_none() => mode = Some(k.as_deref() == Some("wrap")),
-                    _ if style.is_none() => match row(P::TextWrapStyle).and_then(|r| read(r, &[*t])) {
-                        Some(s) => style = Some(s),
-                        None => return Some(false),
-                    },
-                    _ => return Some(false),
+        // Lines of even length are not made, so only what wraps is read (ROADMAP.md, 3.73).
+        "text-wrap" => match v {
+            [t] => match ident(t).as_deref() {
+                Some(k @ ("wrap" | "nowrap")) => {
+                    out.push((P::TextWrapMode, Val::Bool(k == "wrap")));
+                    true
                 }
-            }
-            out.extend([(P::TextWrapMode, Val::Bool(mode.unwrap_or(true))), (P::TextWrapStyle, Val::Rare(style.unwrap_or(R::Word("auto"))))]);
-            true
-        }
+                _ => false,
+            },
+            _ => false,
+        },
         "-webkit-text-stroke" => {
             let (mut wide, mut color) = (None, None);
             for t in v {
@@ -615,7 +498,6 @@ pub fn computed(st: &Style, name: &str) -> Option<String> {
         return Some(match st.said(p) {
             Some(R::Word("auto")) | None if p == Prop::CaretColor => crate::computed::color(st.color),
             Some(v) => told(v, st),
-            None if p == Prop::UnicodeBidi => "normal".to_string(),
             None if first.is_empty() => crate::computed::color(st.color),
             None => first.to_string(),
         });
@@ -628,14 +510,7 @@ pub fn computed(st: &Style, name: &str) -> Option<String> {
             if said.is_empty() { "none".to_string() } else { said.join(" ") }
         }
         "contain-intrinsic-size" => pair(part("contain-intrinsic-width"), part("contain-intrinsic-height")),
-        "overscroll-behavior" => pair(part("overscroll-behavior-x"), part("overscroll-behavior-y")),
-        "scroll-margin" | "scroll-padding" => crate::computed::sides(SIDES.map(|s| part(&format!("{name}-{s}")))),
-        "text-wrap" => match (st.white_space.wraps(), part("text-wrap-style")) {
-            (true, s) if s == "auto" => "wrap".to_string(),
-            (true, s) => s,
-            (false, s) if s == "auto" => "nowrap".to_string(),
-            (false, s) => format!("nowrap {s}"),
-        },
+        "text-wrap" => if st.white_space.wraps() { "wrap" } else { "nowrap" }.to_string(),
         "-webkit-text-stroke" => format!("{} {}", part("-webkit-text-stroke-width"), part("-webkit-text-stroke-color")),
         _ => return None,
     })
@@ -660,11 +535,11 @@ mod tests {
         let mut st = Style::initial();
         let plain = |l: &Len| if let Len::Px(v) = l { Size::Px(*v) } else { Size::Auto };
         apply(&mut st, Prop::TabSize, &R::Num(8.0), &plain);
-        apply(&mut st, Prop::ScrollMarginTop, &R::Len(Len::Px(0.0)), &plain);
+        apply(&mut st, Prop::TextStrokeWidth, &R::Len(Len::Px(0.0)), &plain);
         assert!(st.rare.is_empty() && st.rare_down.is_empty());
         apply(&mut st, Prop::TabSize, &R::Num(4.0), &plain);
         apply(&mut st, Prop::Hyphens, &R::Word("none"), &plain);
-        assert_eq!((st.count(Prop::TabSize), st.word(Prop::Hyphens), st.count(Prop::Orphans)), (4.0, "none", 2.0));
+        assert_eq!((st.count(Prop::TabSize), st.word(Prop::Hyphens)), (4.0, "none"));
         let inside = Style::inherit(&st);
         assert_eq!(inside.count(Prop::TabSize), 4.0);
         apply(&mut st, Prop::TabSize, &R::Num(8.0), &plain);
