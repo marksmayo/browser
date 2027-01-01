@@ -121,6 +121,17 @@ pub fn format_number(v: f64) -> String {
 }
 
 /// Clean a value up the way its input type requires: a control never holds a value its type cannot represent.
+/// An address with its domain as the network has it: `a@bücher.example` is `a@xn--bcher-kva.example`.
+fn in_ascii(address: &str) -> String {
+    match address.split_once('@') {
+        Some((who, place)) if !place.is_ascii() => match url::Host::parse(place) {
+            Ok(url::Host::Domain(d)) => format!("{who}@{d}"),
+            _ => address.to_string(),
+        },
+        _ => address.to_string(),
+    }
+}
+
 pub fn sanitize(e: &Element, value: &str) -> String {
     let no_breaks = |v: &str| v.replace(['\n', '\r'], "");
     match input_type(e).as_str() {
@@ -128,7 +139,7 @@ pub fn sanitize(e: &Element, value: &str) -> String {
         "url" => no_breaks(value).trim().to_string(),
         "email" => {
             let v = no_breaks(value);
-            if e.attr("multiple").is_some() { v.split(',').map(|p| p.trim()).collect::<Vec<_>>().join(",") } else { v.trim().to_string() }
+            if e.attr("multiple").is_some() { v.split(',').map(|p| in_ascii(p.trim())).collect::<Vec<_>>().join(",") } else { in_ascii(v.trim()) }
         }
         "date" => if valid_date(value) { value.to_string() } else { String::new() },
         "month" => if valid_month(value) { value.to_string() } else { String::new() },
@@ -313,7 +324,7 @@ pub fn raw(dom: &Dom, n: NodeId) -> String {
 /// The form a control belongs to: the one its `form` attribute names, else the one it is inside.
 pub fn owner(dom: &Dom, n: NodeId) -> Option<NodeId> {
     if let Some(id) = dom.element(n).and_then(|e| e.attr("form")) {
-        return dom.descendants(Dom::ROOT).into_iter().find(|&f| dom.element(f).is_some_and(|e| e.tag == "form" && e.id.as_deref() == Some(id)));
+        return dom.descendants(dom.tree_root(n)).into_iter().find(|&f| dom.element(f).is_some_and(|e| e.tag == "form" && e.id.as_deref() == Some(id)));
     }
     dom.nodes[n].parent.and_then(|p| dom.closest(p, "form"))
 }
@@ -321,7 +332,7 @@ pub fn owner(dom: &Dom, n: NodeId) -> Option<NodeId> {
 /// The controls that belong to a form.
 pub fn controls(dom: &Dom, form: NodeId) -> Vec<NodeId> {
     let control = |&n: &NodeId| matches!(dom.tag(n), "input" | "button" | "select" | "textarea") || dom.internals.contains_key(&n);
-    dom.descendants(Dom::ROOT).into_iter().filter(control).filter(|&n| owner(dom, n) == Some(form)).collect()
+    dom.descendants(dom.tree_root(form)).into_iter().filter(control).filter(|&n| owner(dom, n) == Some(form)).collect()
 }
 
 /// Is a control switched off, by itself or by a fieldset around it?
@@ -349,11 +360,58 @@ fn fenced(dom: &Dom, n: NodeId) -> bool {
 }
 
 /// The radio buttons of which one is chosen: those of the same name in the same form, this one among them.
-fn radio_group(dom: &Dom, n: NodeId) -> Vec<NodeId> {
+pub fn radio_group(dom: &Dom, n: NodeId) -> Vec<NodeId> {
     let Some(name) = dom.element(n).and_then(|e| e.attr("name")).filter(|v| !v.is_empty()) else { return vec![n] };
     let form = owner(dom, n);
     let radio = |&r: &NodeId| dom.element(r).is_some_and(|e| e.tag == "input" && e.attr("name") == Some(name) && input_type(e) == "radio") && owner(dom, r) == form;
-    dom.descendants(Dom::ROOT).into_iter().filter(radio).collect()
+    let root = dom.tree_root(n);
+    [root].into_iter().chain(dom.descendants(root)).filter(radio).collect()
+}
+
+/// Tick a box or a radio button, or not. Of radio buttons one is ticked at a time.
+pub fn check(dom: &mut Dom, n: NodeId, on: bool) {
+    let others = if on && dom.element(n).is_some_and(|e| e.tag == "input" && input_type(e) == "radio") { radio_group(dom, n) } else { Vec::new() };
+    for o in others.into_iter().filter(|&o| o != n).collect::<Vec<_>>() {
+        if let NodeData::Element(e) = &mut dom.nodes[o].data {
+            e.checked = Some(false);
+        }
+    }
+    if let NodeData::Element(e) = &mut dom.nodes[n].data {
+        e.checked = Some(on);
+    }
+}
+
+/// A radio button came into a group, by where it was put or by what it is now called: ticked, it puts out the others.
+/// (Not in a tree of no document and no form, as in Chrome.)
+pub fn joined(dom: &mut Dom, n: NodeId) {
+    let ticked = dom.element(n).is_some_and(|e| e.tag == "input" && e.checked.unwrap_or(e.attr("checked").is_some()) && input_type(e) == "radio");
+    if ticked && (owner(dom, n).is_some() || dom.top(n) == Dom::ROOT) {
+        check(dom, n, true);
+    }
+}
+
+/// An input became one of another type (HTML, 4.10.5): what it held goes into its attribute, is
+/// held to what the new type allows, or is gone. `was` is the type and the value it had.
+pub fn turned(dom: &mut Dom, n: NodeId, was: (String, String)) {
+    let Some(now) = dom.element(n).map(input_type).filter(|t| *t != was.0) else { return };
+    let plain = |t: &str| matches!(t, "hidden" | "submit" | "image" | "reset" | "button" | "checkbox" | "radio");
+    if was.0 == "file" || now == "file" || plain(&was.0) {
+        dom.untyped(n);
+        dom.values.remove(&n);
+    } else if plain(&now) {
+        dom.untyped(n);
+        dom.values.remove(&n);
+        if let (NodeData::Element(e), false) = (&mut dom.nodes[n].data, was.1.is_empty()) {
+            e.attrs.retain(|(k, _)| k != "value");
+            e.attrs.push(("value".into(), was.1));
+            e.refresh();
+        }
+    } else if dom.values.contains_key(&n) {
+        dom.parts.remove(&n);
+        let held = value(dom, n);
+        dom.values.insert(n, held);
+    }
+    joined(dom, n);
 }
 
 /// What goes under a name: text, or a file, of which there may be none.
@@ -566,10 +624,12 @@ pub fn has_range(e: &Element) -> bool {
 
 /// The validity flags of a control (0 means valid), or `None` if it is not validated.
 pub fn validity(dom: &Dom, n: NodeId) -> Option<u32> {
-    if !will_validate(dom, n) {
-        return None;
-    }
-    let e = dom.element(n)?;
+    if will_validate(dom, n) { flaws(dom, n) } else { None }
+}
+
+/// The same whether it is validated or not: a script can ask it of a control that is switched off.
+pub fn flaws(dom: &Dom, n: NodeId) -> Option<u32> {
+    let e = dom.element(n).filter(|e| e.ns.is_none() && matches!(e.tag.as_str(), "input" | "textarea" | "select" | "button"))?;
     let mut flags = 0;
     if dom.custom_errors.get(&n).is_some_and(|m| !m.is_empty()) {
         flags |= CUSTOM_ERROR;
@@ -589,8 +649,10 @@ pub fn validity(dom: &Dom, n: NodeId) -> Option<u32> {
     } else if e.attr("required").is_some() {
         let missing = match kind.as_str() {
             "checkbox" => !on(e),
-            "range" | "color" | "submit" => false,
-            _ => v.is_empty(),
+            "range" | "color" | "submit" | "hidden" | "button" | "reset" | "image" => false,
+            "file" | "select" => v.is_empty(),
+            // Nothing is missing where nothing can be filled in.
+            _ => v.is_empty() && e.attr("readonly").is_none() && !disabled(dom, n),
         };
         if missing {
             flags |= VALUE_MISSING;

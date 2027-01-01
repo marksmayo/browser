@@ -1725,6 +1725,8 @@ fn natives() -> Vec<(&'static str, NativeFn)> {
         let (name, value) = (str_arg(a, 1, ctx)?, str_arg(a, 2, ctx)?);
         if let Some(n) = id_arg(a, 0) {
             host(|h| {
+                let input = h.dom.tag(n) == "input";
+                let was = (input && name == "type").then(|| (h.dom.element(n).map(crate::forms::input_type).unwrap_or_default(), crate::forms::value(&h.dom, n)));
                 if let NodeData::Element(e) = &mut h.dom.nodes[n].data {
                     let mut had = true;
                     let old = match e.attrs.iter_mut().find(|(k, _)| *k == name) {
@@ -1739,6 +1741,11 @@ fn natives() -> Vec<(&'static str, NativeFn)> {
                     h.note("setAttr", n, &name);
                     h.attr_changed(n, &name, &old, &value, had);
                 }
+                match was {
+                    Some(was) => crate::forms::turned(&mut h.dom, n, was),
+                    None if input && matches!(name.as_str(), "name" | "form") => crate::forms::joined(&mut h.dom, n),
+                    None => {}
+                }
             });
         }
         Ok(UNDEFINED)
@@ -1747,6 +1754,8 @@ fn natives() -> Vec<(&'static str, NativeFn)> {
         let name = str_arg(a, 1, ctx)?;
         if let Some(n) = id_arg(a, 0) {
             host(|h| {
+                let input = h.dom.tag(n) == "input";
+                let was = (input && name == "type").then(|| (h.dom.element(n).map(crate::forms::input_type).unwrap_or_default(), crate::forms::value(&h.dom, n)));
                 if let NodeData::Element(e) = &mut h.dom.nodes[n].data {
                     let Some(old) = e.attr(&name).map(|v| v.to_string()) else { return };
                     e.attrs.retain(|(k, _)| *k != name);
@@ -1754,6 +1763,11 @@ fn natives() -> Vec<(&'static str, NativeFn)> {
                     e.refresh();
                     h.note("removeAttr", n, &name);
                     h.attr_changed(n, &name, &old, "", false);
+                }
+                match was {
+                    Some(was) => crate::forms::turned(&mut h.dom, n, was),
+                    None if input && matches!(name.as_str(), "name" | "form") => crate::forms::joined(&mut h.dom, n),
+                    None => {}
                 }
             });
         }
@@ -1802,6 +1816,7 @@ fn natives() -> Vec<(&'static str, NativeFn)> {
             h.dom.nodes[c].parent = Some(p);
             crate::dom::changed();
             h.note("insert", c, "");
+            crate::forms::joined(&mut h.dom, c);
             if h.tree_changed(c) {
                 h.has_seen(h.dom.up(c).unwrap_or(c));
             }
@@ -2053,14 +2068,18 @@ fn natives() -> Vec<(&'static str, NativeFn)> {
         let Some(n) = id_arg(a, 0) else { return Ok(NULL) };
         Ok(host(|h| h.dom.element(n).and_then(|e| e.checked).map(Value::from).unwrap_or(NULL)))
     }));
+    // __ticked(id) -> the button that is ticked in the group of a radio button, or null
+    v.push(("__ticked", |_, _, a| {
+        let Some(n) = id_arg(a, 0) else { return Ok(NULL) };
+        let on = |h: &Host, r: NodeId| h.dom.element(r).is_some_and(|e| e.checked.unwrap_or(e.attr("checked").is_some()));
+        Ok(host(|h| crate::forms::radio_group(&h.dom, n).into_iter().find(|&r| on(h, r))).map_or(NULL, |r| Value::from(r as i32)))
+    }));
     v.push(("__setChecked", |ctx, _, a| {
         let on = ctx.truthy(a.get(1));
         if let Some(n) = id_arg(a, 0) {
             host(|h| {
-                if let NodeData::Element(e) = &mut h.dom.nodes[n].data {
-                    e.checked = Some(on);
-                    h.touch_in(n);
-                }
+                crate::forms::check(&mut h.dom, n, on);
+                h.touch_in(n);
             });
         }
         Ok(UNDEFINED)
@@ -2338,8 +2357,9 @@ fn natives() -> Vec<(&'static str, NativeFn)> {
         }
         Ok(UNDEFINED)
     }));
-    v.push(("__validity", |_, _, a| {
-        Ok(Value::from(id_arg(a, 0).and_then(|n| host(|h| crate::forms::validity(&h.dom, n))).map(|f| f as i32).unwrap_or(-1)))
+    v.push(("__validity", |ctx, _, a| {
+        let ask = if ctx.truthy(a.get(1)) { crate::forms::flaws } else { crate::forms::validity };
+        Ok(Value::from(id_arg(a, 0).and_then(|n| host(|h| ask(&h.dom, n))).map(|f| f as i32).unwrap_or(-1)))
     }));
     v.push(("__custom", |ctx, _, a| Ok(id_arg(a, 0).map(|n| s(host(|h| h.dom.custom_errors.get(&n).cloned().unwrap_or_default()).as_str(), ctx)).unwrap_or(s("", ctx)))));
     // __formValue(id, JSON of [name, value] pairs) and __states(id, JSON of names): what a custom element keeps to itself

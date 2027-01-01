@@ -84,6 +84,11 @@ pub fn parse(src: &str) -> Dom {
     if !p.saw_doctype {
         p.dom.quirks = true;
     }
+    // Of the radio buttons of a group that say they are ticked, the last is.
+    let ticked = |&n: &NodeId| p.dom.element(n).is_some_and(|e| e.tag == "input" && e.attr("checked").is_some());
+    for n in p.dom.descendants(Dom::ROOT).into_iter().rev().filter(ticked).collect::<Vec<_>>() {
+        crate::forms::joined(&mut p.dom, n);
+    }
     p.dom.set_templates_apart(true);
     p.dom
 }

@@ -4,7 +4,7 @@
   const native = new Set(Object.getOwnPropertyNames(g));
   const N = {};
   for (const k of ['type', 'name', 'parent', 'children', 'data', 'setData', 'text', 'getAttr', 'setAttr', 'removeAttr', 'attrNames',
-    'cssGrid', 'dateNumber', 'dateText', 'steps', 'fault', 'complain', 'openPicker', 'files', 'setFiles', 'keepFile', 'fileBytes', 'intact', 'formValue', 'states', 'docKind', 'beXml', 'parseXml', 'xmlOf', 'xmlPiece', 'writeXml', 'prefix', 'createNs', 'createPi', 'cdata', 'attrNs', 'nameAttr', 'findAttr', 'byTag', 'byTagNs', 'nsOf', 'prefixOf', 'sheetPis', 'sheetPi', 'xpathNames', 'xpath', 'create', 'insert', 'remove', 'clone', 'parse', 'serialize', 'query', 'byId', 'beside', 'end', 'matches', 'log', 'now', 'env', 'resolve', 'fetch', 'computed', 'loadDoc', 'checked', 'setChecked', 'doctype', 'ns', 'parseDoc', 'setSheet', 'navigate', 'keep', 'scrollTo', 'port', 'scrollPart', 'scrolled', 'seen', 'hit', 'extGet', 'extSet', 'value', 'setValue', 'resetValue', 'validity', 'custom', 'setCustom', 'rect', 'rects', 'svg', 'urlParse', 'random', 'digest', 'storeGet', 'storeSet', 'setUrl', 'historyGo', 'media', 'cssSupports', 'cssExpand', 'activation', 'submit', 'focus', 'selection', 'setSelection', 'selected', 'select', 'animate', 'send', 'arrived', 'busy', 'csp', 'cspTake', 'image', 'settleImages', 'module', 'socket', 'listen', 'say', 'cookies', 'setCookie', 'cv', 'cvs', 'cvDraw', 'cvPattern', 'cvRead', 'cvWrite', 'cvEncode', 'cvDecode', 'world', 'runIn', 'dropDoc', 'importMap', 'attachShadow', 'shadow', 'host', 'up', 'top', 'tpl', 'assigned', 'slotOf', 'allUnder', 'adopt', 'shadowed', 'textRects', 'utf8', 'fromUtf8', 'bytes', 'byteString', 'base64', 'unbase64', 'holds', 'pack', 'worker', 'tellWorker', 'endWorker', 'workerPost', 'workerError', 'workerClose', 'portPair', 'portHere', 'portLeaves', 'portSay', 'blobPut', 'blobGet', 'blobDrop', 'jobs', 'rest', 'dbOrigin', 'dbLock', 'dbClose', 'dbVersion', 'dbOthers', 'dbConnect', 'dbDestroy', 'dbList', 'dbSchema', 'dbBegin', 'dbReady', 'dbEnd', 'dbChange', 'dbNext', 'dbBump', 'dbPut', 'dbEntry', 'dbDelete', 'dbCount', 'dbWalk', 'farOpen', 'farClose', 'farGo', 'farPost', 'farNews', 'farUp', 'serviceFile', 'sw', 'hoard', 'fonts', 'fontData', 'pdfOpen', 'picked', 'pick', 'pickedText', 'pickedHtml', 'pickedHand', 'pickMove', 'clipMay', 'clipPut', 'clipOffer', 'clipPasted', 'clipAsk', 'clipMayRead', 'clipRead', 'find', 'rtc', 'rtcLoad', 'pdfAsk']) {
+    'cssGrid', 'ticked', 'dateNumber', 'dateText', 'steps', 'fault', 'complain', 'openPicker', 'files', 'setFiles', 'keepFile', 'fileBytes', 'intact', 'formValue', 'states', 'docKind', 'beXml', 'parseXml', 'xmlOf', 'xmlPiece', 'writeXml', 'prefix', 'createNs', 'createPi', 'cdata', 'attrNs', 'nameAttr', 'findAttr', 'byTag', 'byTagNs', 'nsOf', 'prefixOf', 'sheetPis', 'sheetPi', 'xpathNames', 'xpath', 'create', 'insert', 'remove', 'clone', 'parse', 'serialize', 'query', 'byId', 'beside', 'end', 'matches', 'log', 'now', 'env', 'resolve', 'fetch', 'computed', 'loadDoc', 'checked', 'setChecked', 'doctype', 'ns', 'parseDoc', 'setSheet', 'navigate', 'keep', 'scrollTo', 'port', 'scrollPart', 'scrolled', 'seen', 'hit', 'extGet', 'extSet', 'value', 'setValue', 'resetValue', 'validity', 'custom', 'setCustom', 'rect', 'rects', 'svg', 'urlParse', 'random', 'digest', 'storeGet', 'storeSet', 'setUrl', 'historyGo', 'media', 'cssSupports', 'cssExpand', 'activation', 'submit', 'focus', 'selection', 'setSelection', 'selected', 'select', 'animate', 'send', 'arrived', 'busy', 'csp', 'cspTake', 'image', 'settleImages', 'module', 'socket', 'listen', 'say', 'cookies', 'setCookie', 'cv', 'cvs', 'cvDraw', 'cvPattern', 'cvRead', 'cvWrite', 'cvEncode', 'cvDecode', 'world', 'runIn', 'dropDoc', 'importMap', 'attachShadow', 'shadow', 'host', 'up', 'top', 'tpl', 'assigned', 'slotOf', 'allUnder', 'adopt', 'shadowed', 'textRects', 'utf8', 'fromUtf8', 'bytes', 'byteString', 'base64', 'unbase64', 'holds', 'pack', 'worker', 'tellWorker', 'endWorker', 'workerPost', 'workerError', 'workerClose', 'portPair', 'portHere', 'portLeaves', 'portSay', 'blobPut', 'blobGet', 'blobDrop', 'jobs', 'rest', 'dbOrigin', 'dbLock', 'dbClose', 'dbVersion', 'dbOthers', 'dbConnect', 'dbDestroy', 'dbList', 'dbSchema', 'dbBegin', 'dbReady', 'dbEnd', 'dbChange', 'dbNext', 'dbBump', 'dbPut', 'dbEntry', 'dbDelete', 'dbCount', 'dbWalk', 'farOpen', 'farClose', 'farGo', 'farPost', 'farNews', 'farUp', 'serviceFile', 'sw', 'hoard', 'fonts', 'fontData', 'pdfOpen', 'picked', 'pick', 'pickedText', 'pickedHtml', 'pickedHand', 'pickMove', 'clipMay', 'clipPut', 'clipOffer', 'clipPasted', 'clipAsk', 'clipMayRead', 'clipRead', 'find', 'rtc', 'rtcLoad', 'pdfAsk']) {
     N[k] = g['__' + k];
     try { delete g['__' + k]; } catch (e) { /* stays as a harmless global */ }
   }
@@ -1597,14 +1597,8 @@
       });
     }
     click() {
-      // Checkboxes and radio buttons change state before the event and revert if it is cancelled.
-      const input = this.localName === 'input' ? this.type : '';
-      const was = input === 'checkbox' || input === 'radio' ? this.checked : null;
-      if (input === 'checkbox') this.checked = !was; else if (input === 'radio') this.checked = true;
-      const go = dispatch(this, new MouseEvent('click', { bubbles: true, cancelable: true, view: g }));
-      if (!go) { if (was !== null) this.checked = was; return; }
-      if (was !== null && was !== this.checked) changed(this);
-      activate(this);
+      if (switchedOff(this)) return;
+      ticking(this, () => dispatch(this, new MouseEvent('click', { bubbles: true, cancelable: true, view: g })));
     }
     focus(o) { if (focusable(this)) moveFocus(this); }
     blur() { if (document._active === this) moveFocus(null); }
@@ -1801,11 +1795,6 @@
     get() { const c = N.checked(this[ID]); return c === null ? this.hasAttribute('checked') : c; },
     set(v) {
       N.setChecked(this[ID], !!v); ver++;
-      if (v && lower(this.type) === 'radio' && this.name) {
-        let root = up(this, 'form');
-        if (!root) { root = this; while (root.parentNode) root = root.parentNode; }
-        for (const o of within(root, 'input')) if (o !== this && lower(o.type) === 'radio' && o.name === this.name) N.setChecked(o[ID], false);
-      }
     }, configurable: true, enumerable: true,
   });
   // A control belongs to the form its `form` attribute names, else to the form it is inside.
@@ -1885,7 +1874,12 @@
   const INPUT_TYPES = 'hidden text search tel url email password date month week time datetime-local number range color checkbox radio file submit image reset button'.split(' ');
   const typeProp = (known, missing) => ({
     get() { const t = lower(N.getAttr(this[ID], 'type') || ''); return known.includes(t) ? t : missing; },
-    set(v) { this.setAttribute('type', v); }, configurable: true, enumerable: true,
+    set(v) {
+      const was = this.type;
+      this.setAttribute('type', v);
+      // A field of text that was none before starts with the caret in front.
+      if (known === INPUT_TYPES && !TEXT_TYPES.test(was) && TEXT_TYPES.test(this.type)) def(this, '_sel', [0, 0, 'none']);
+    }, configurable: true, enumerable: true,
   });
   Object.defineProperty(ifaces.HTMLInputElement.prototype, 'type', typeProp(INPUT_TYPES, 'text'));
   Object.defineProperty(ifaces.HTMLButtonElement.prototype, 'type', typeProp(['submit', 'reset', 'button'], 'submit'));
@@ -2005,10 +1999,10 @@
   // ---------------------------------------------------------------- form controls
   const FLAGS = { valueMissing: 1, typeMismatch: 2, patternMismatch: 4, tooLong: 8, rangeUnderflow: 16, rangeOverflow: 32, stepMismatch: 64, badInput: 128, customError: 256, tooShort: 512 };
   class ValidityState {
-    get valid() { return N.validity(this._el[ID]) <= 0; }
+    get valid() { return N.validity(this._el[ID], true) <= 0; }
   }
   Object.defineProperty(ValidityState.prototype, 'valid', { enumerable: true });
-  for (const k in FLAGS) Object.defineProperty(ValidityState.prototype, k, { get() { const f = N.validity(this._el[ID]); return f > 0 && (f & FLAGS[k]) !== 0; }, configurable: true, enumerable: true });
+  for (const k in FLAGS) Object.defineProperty(ValidityState.prototype, k, { get() { const f = N.validity(this._el[ID], true); return f > 0 && (f & FLAGS[k]) !== 0; }, configurable: true, enumerable: true });
   const validation = [{
     validity() { if (!this._validity) { const v = new ValidityState(); def(v, '_el', this); def(this, '_validity', v); } return this._validity; },
     willValidate() { return N.validity(this[ID]) >= 0; },
@@ -3944,7 +3938,23 @@
     if (el && document._active === el) { tell(el, 'focus', old, false); tell(el, 'focusin', old, true); }
   }
   // The user, or a click, changed a control.
-  function changed(el) { dispatch(el, new Event('input', { bubbles: true, composed: true })); dispatch(el, new Event('change', { bubbles: true })); }
+  function changed(el) {
+    for (const e of [new Event('input', { bubbles: true, composed: true }), new Event('change', { bubbles: true })]) { e.isTrusted = true; dispatch(el, e); }
+  }
+  // A click: checkboxes and radio buttons change state before the event, and go back if it is cancelled.
+  function ticking(el, click) {
+    const kind = el.localName === 'input' ? el.type : '', box = kind === 'checkbox', was = box || kind === 'radio' ? el.checked : null, mixed = el._indeterminate;
+    const other = was === false && !box ? N.ticked(el[ID]) : null;
+    if (was !== null) { el.checked = !box || !was; if (box) def(el, '_indeterminate', false); }
+    if (!click()) {
+      if (was !== null) { el.checked = was; def(el, '_indeterminate', !!mixed); }
+      if (other !== null) wrap(other).checked = true;
+      return false;
+    }
+    if (was !== null && was !== el.checked && el.isConnected) changed(el);
+    activate(el);
+    return true;
+  }
   function submitForm(form, by) {
     if (!form.isConnected) return;
     // The PDF viewer asked for a password: what it opens takes the place of the page that asked.
@@ -4074,14 +4084,7 @@
       return dispatch(el, make(MouseEvent, kind));
     }
     if (switchedOff(el)) return false;
-    const input = el.localName === 'input' ? el.type : '';
-    const was = input === 'checkbox' || input === 'radio' ? el.checked : null;
-    if (input === 'checkbox') el.checked = !was; else if (input === 'radio') el.checked = true;
-    const go = dispatch(el, make(PointerEvent, 'click'));
-    if (!go) { if (was !== null) el.checked = was; return false; }
-    if (was !== null && was !== el.checked) changed(el);
-    activate(el);
-    return true;
+    return ticking(el, () => dispatch(el, make(PointerEvent, 'click')));
   };
   // ---------------------------------------------------------------- extensions
   // The `chrome` / `browser` object a content script sees, one per extension.

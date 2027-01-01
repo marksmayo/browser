@@ -1487,6 +1487,25 @@ mod tests {
     }
 
     #[test]
+    fn inputs_turn_into_others_and_radio_buttons_keep_company() {
+        let mut h = Hands::on("<form id=f><input type=radio name=r id=a checked><input type=radio name=r id=b checked></form><input id=x><input type=checkbox id=c disabled>");
+        // What an input held goes along, as far as the new type allows.
+        assert_eq!(h.eval("x.value = 'one'; x.type = 'hidden'; const was = x.getAttribute('value'); x.type = 'text'; [was, x.value, x.selectionStart]"), "one,one,0");
+        assert_eq!(h.eval("x.value = 'two'; x.type = 'file'; x.type = 'text'; x.value"), "one");
+        assert_eq!(h.eval("x.value = ' me@b\u{fc}cher.example '; x.type = 'email'; x.value"), "me@xn--bcher-kva.example");
+        assert_eq!(h.eval("x.type = 'date'; x.value = '2024-02-30'; x.type = 'checkbox'; x.removeAttribute('value'); [x.value, x.type]"), "on,checkbox");
+        // One of a group is ticked, in a page, a form of no page and a loose tree.
+        assert_eq!(h.eval("[a.checked, b.checked]"), "false,true");
+        assert_eq!(h.eval("const d = document.createElement('div'); d.innerHTML = '<input type=radio name=r required><input type=radio name=r>'; const [p, q] = d.children; const before = p.validity.valueMissing; q.checked = true; [before, p.validity.valueMissing, b.checked]"), "true,false,true");
+        assert_eq!(h.eval("q.required = true; f.append(q); [a.checked, b.checked, q.checked, p.validity.valueMissing]"), "false,false,true,true");
+        // A click that comes to nothing leaves all as it was, and what it does is told as from the browser.
+        assert_eq!(h.eval("const told = []; f.oninput = f.onchange = (e) => told.push(e.type, e.isTrusted); a.onclick = (e) => e.preventDefault(); a.click(); const held = [a.checked, q.checked]; b.click(); [held, b.checked, told]"), "false,true,true,input,true,change,true");
+        assert_eq!(h.eval("c.click(); const off = c.checked; c.disabled = false; c.indeterminate = true; c.onclick = (e) => { c.seen = c.indeterminate; e.preventDefault(); }; c.click(); [off, c.seen, c.indeterminate, c.checked]"), "false,false,true,false");
+        // Of what is switched off a script can still learn what is wrong with it.
+        assert_eq!(h.eval("const n = document.createElement('input'); n.type = 'number'; n.max = 3; n.value = 9; n.disabled = true; [n.validity.rangeOverflow, n.validity.valid, n.willValidate, n.checkValidity()]"), "true,false,false,true");
+    }
+
+    #[test]
     fn steps_and_lists_for_scripts() {
         let mut h = page("<input type=time id=t step=1 value=10:00><input type=range id=r step=.1 value=.1><input type=checkbox id=c list=l><input id=x list=l><datalist id=l></datalist>");
         assert_eq!(h.eval("t.stepDown(60); r.stepUp(2); [t.value, r.value, c.list, x.list === l]"), "09:59:00,0.3,,true");
