@@ -352,6 +352,12 @@ impl App {
         }
     }
 
+    /// Show what is at a point of the document in the tree.
+    pub(super) fn dev_at(&mut self, at: (f32, f32)) {
+        self.dev_open(Pane::Elements);
+        self.dev_ask(Ask::Pick { x: at.0, y: at.1, done: true });
+    }
+
     /// Start or stop picking an element out of the page with the pointer.
     pub(super) fn dev_pick(&mut self) {
         if self.tabs[self.active].dev.as_ref().is_none_or(|p| p.pane != Pane::Elements) {

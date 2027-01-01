@@ -13,6 +13,9 @@ use crate::page::Page;
 use crate::paint::Canvas;
 use url::Url;
 
+pub mod aside;
+pub use aside::Spot;
+
 pub const SHIFT: u32 = 1;
 pub const CTRL: u32 = 2;
 pub const ALT: u32 = 4;
@@ -128,8 +131,10 @@ pub struct Input {
     pub(crate) picking: Option<crate::picking::Grab>,
     /// The button went down in what is selected.
     pub(crate) within: bool,
-    /// The picture that a menu was last opened at.
-    picture: Option<NodeId>,
+    /// The other button went down here.
+    other: Option<NodeId>,
+    /// What a menu was last opened at.
+    place: aside::Place,
     /// The slider being moved, and its value before.
     sliding: Option<(NodeId, String)>,
     /// What was in the field when it got the focus.
@@ -201,15 +206,6 @@ pub struct Editable {
     pub field: bool,
     /// Something is selected: in the focused field, or in the text of the page.
     pub picked: bool,
-}
-
-/// What is under a place of the page, for the menu a press of the other button opens there.
-#[derive(Clone, PartialEq, Debug, Default)]
-pub struct Spot {
-    pub link: Option<Url>,
-    /// The address of the picture there.
-    pub picture: Option<Url>,
-    pub editable: Editable,
 }
 
 pub(crate) fn copy(clip: &mut String, text: &str) {
@@ -394,6 +390,21 @@ impl Page {
         if secret { "\u{2022}".repeat(raw.chars().count()) } else { raw }
     }
 
+    /// The nearest thing that takes the focus when a node is pressed.
+    fn takes_focus(&self, node: Option<NodeId>) -> Option<NodeId> {
+        let mut goal = node;
+        while let Some(n) = goal {
+            if focusable(&self.dom, n).is_some() {
+                break;
+            }
+            if self.dom.tag(n) == "label" {
+                return labelled(&self.dom, n);
+            }
+            goal = self.dom.up(n);
+        }
+        goal
+    }
+
     pub fn pointer_down(&mut self, net: &mut Net, fonts: &mut Fonts, x: f32, y: f32, clicks: u32) {
         self.sync(net, fonts);
         if self.picker_press(net, fonts, x, y) {
@@ -424,17 +435,7 @@ impl Page {
             return;
         }
         // The focus goes to the nearest thing that takes it.
-        let mut goal = node;
-        while let Some(n) = goal {
-            if focusable(&self.dom, n).is_some() {
-                break;
-            }
-            if self.dom.tag(n) == "label" {
-                goal = labelled(&self.dom, n);
-                break;
-            }
-            goal = self.dom.up(n);
-        }
+        let goal = self.takes_focus(node);
         self.focus(net, fonts, goal, false);
         // A press on the page itself starts picking out its text: twice for a word, three times for all of a box.
         if goal.is_none_or(|g| !matches!(self.dom.tag(g), "input" | "textarea" | "select" | "button")) {
@@ -1179,37 +1180,6 @@ impl Page {
         match self.field() {
             Some(f) => Editable { field: self.writable(f), picked: self.dom.ui.caret != self.dom.ui.anchor },
             None => Editable { field: false, picked: self.range().is_some() },
-        }
-    }
-
-    /// The other button went down at a place: what is there, for the menu that opens. A text
-    /// field pressed so takes the focus, so that Paste has somewhere to go.
-    pub fn spot(&mut self, net: &mut Net, fonts: &mut Fonts, x: f32, y: f32) -> Spot {
-        self.sync(net, fonts);
-        let node = self.at(x, y);
-        let mut cur = node;
-        while let Some(n) = cur {
-            if self.dom.element(n).is_some_and(forms::is_text_field) {
-                if self.dom.ui.focus != Some(n) && !forms::disabled(&self.dom, n) {
-                    self.focus(net, fonts, Some(n), false);
-                }
-                break;
-            }
-            cur = self.dom.up(n);
-        }
-        let link = node.filter(|&n| n < self.dom.nodes.len()).and_then(|n| self.link_of(n));
-        let img = node.filter(|&n| n < self.dom.nodes.len() && self.dom.tag(n) == "img" && self.images.contains_key(&n));
-        self.input.picture = img;
-        let src = img.and_then(|n| self.dom.element(n)).and_then(|e| e.attr("src")).unwrap_or_default();
-        let picture = img.and_then(|n| crate::loads::base_of(&self.dom, n, &self.url).join(src).ok());
-        Spot { link, picture, editable: self.editable() }
-    }
-
-    /// Copy the picture that a menu was last opened at.
-    pub fn copy_picture(&mut self) {
-        let Some(n) = self.input.picture.take() else { return };
-        if let Some(i) = self.images.get(&n).cloned() {
-            self.put_clip(crate::clip::Clip { png: crate::clip::png_of(i.w, i.h, &i.rgba), ..Default::default() });
         }
     }
 

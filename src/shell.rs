@@ -63,6 +63,7 @@ mod apps;
 mod bar;
 mod blink;
 mod chooser;
+mod context;
 pub(crate) use chooser::choose_file;
 mod dev;
 mod findbar;
@@ -246,10 +247,11 @@ struct App {
     menu: Option<Open>,
     /// Alt went down and nothing else has since: letting go of it opens the menus.
     alt_alone: bool,
-    /// Where in the window the other button went down on the page; its menu opens there once the page has said what is at the place.
+    /// Where in the window a menu was asked for on the page; it opens there once the page has said what is at the place.
     spot_at: Option<(f32, f32)>,
     /// What the page said is there.
     spot: crate::interact::Spot,
+    aside: context::Aside,
     /// What was last copied here, for when the system has no clipboard.
     clip: String,
     /// The user is being asked for a file to open; the answer comes here.
@@ -457,12 +459,11 @@ impl App {
             marked: tab.marked,
             reader: tab.reader,
             zoom: tab.zoom,
-            link: self.spot.link.is_some(),
-            picture: self.spot.picture.is_some(),
             bar: self.places.shown,
             app: tab.offer.is_some(),
             prints: tab.prints,
             continues: self.session.continues,
+            ..self.spot_state()
         }
     }
 
@@ -682,12 +683,7 @@ impl App {
                     crate::interact::copy(&mut self.clip, url.as_str());
                 }
             }
-            Act::OpenPicture => {
-                if let Some(url) = self.spot.picture.take() {
-                    self.new_tab();
-                    self.load(url, true);
-                }
-            }
+            Act::OpenPicture | Act::OpenFrame | Act::OpenLinkWindow | Act::OpenLinkPrivate | Act::LookUp | Act::SaveLink | Act::SavePicture | Act::SavePage | Act::ReloadFrame | Act::Inspect => self.aside_run(act),
             Act::CopyPicture => self.tabs[self.active].remote.send(Cmd::CopyPicture),
             Act::CopyPictureAddress => {
                 if let Some(url) = self.spot.picture.take() {
@@ -1013,15 +1009,7 @@ impl App {
             }
             Note::Picked(text) => self.find_picked(i, text),
             Note::AskClip(from) => self.page_asks_clip(i, from),
-            Note::Spot(spot) => {
-                self.tabs[i].editable = spot.editable;
-                if let (true, Some(at)) = (active, self.spot_at.take()) {
-                    self.spot = spot.clone();
-                    self.menu = None;
-                    let st = menu::State { cut: spot.editable.field && spot.editable.picked, copy: spot.editable.picked, paste: spot.editable.field, ..self.state() };
-                    self.open_at(menu::context(&st, spot.editable.field), at, true);
-                }
-            }
+            Note::Spot(spot) => self.spot_told(i, spot),
             // A tab's page is in no frame.
             Note::Up(_) => {}
             Note::KeyUnhandled(name) => {
@@ -1046,6 +1034,7 @@ impl App {
 
     /// Take in everything the page threads have sent. Returns whether there was anything.
     fn read_notes(&mut self) -> bool {
+        self.saved();
         let mut any = false;
         for i in 0..self.tabs.len() {
             let notes: Vec<Note> = self.tabs[i].remote.rx.try_iter().collect();
@@ -1187,8 +1176,7 @@ impl App {
             return;
         }
         let url = if text.contains(' ') || (!text.contains('.') && !text.contains(':') && !text.contains('/')) {
-            let q: String = url::form_urlencoded::byte_serialize(text.as_bytes()).collect();
-            Url::parse(&format!("https://html.duckduckgo.com/html/?q={q}")).unwrap()
+            context::search(&text)
         } else {
             crate::to_url(&text)
         };
@@ -1634,10 +1622,12 @@ impl App {
             WindowEvent::Focused(false) => {
                 self.in_front(false);
                 self.alt_alone = false;
+                self.aside_over();
                 self.close_menu();
             }
             WindowEvent::MouseWheel { delta, .. } => {
                 self.alt_alone = false;
+                self.aside_over();
                 self.close_menu();
                 let (dx, dy) = match delta {
                     MouseScrollDelta::LineDelta(x, y) => (-x * 100.0, -y * 100.0),
@@ -1703,7 +1693,8 @@ impl App {
             }
             WindowEvent::MouseInput { state: ElementState::Pressed, button, .. } => {
                 self.alt_alone = false;
-                if self.menu.is_some() {
+                self.aside_over();
+                if self.menu.is_some() && !(button == MouseButton::Right && self.aside_again()) {
                     return self.menu_press(button).is_some_and(|act| self.run(act));
                 }
                 let hit = self.hit(self.cursor.0, self.cursor.1);
@@ -1736,14 +1727,7 @@ impl App {
                     }
                     (MouseButton::Left, Hit::Zoom) => return self.run(Act::ZoomReset),
                     // The other button opens a menu for the place: the page says what is there first.
-                    (MouseButton::Right, Hit::Page) => {
-                        if self.editing {
-                            self.sync_address();
-                        }
-                        let at = self.on_page();
-                        self.spot_at = Some(self.cursor);
-                        self.tabs[self.active].remote.send(Cmd::Spot(at.0, at.1));
-                    }
+                    (MouseButton::Right, Hit::Page) => self.other_down(),
                     (MouseButton::Right, Hit::Address) => {
                         if !self.editing {
                             self.focus_address();
@@ -1795,6 +1779,7 @@ impl App {
                 let clicks = self.last_press.map_or(1, |p| p.2);
                 self.tabs[self.active].remote.send(Cmd::Release { x, y, clicks });
             }
+            WindowEvent::MouseInput { state: ElementState::Released, button: MouseButton::Right, .. } => self.other_up(),
             _ => {}
         }
         false
@@ -1810,6 +1795,10 @@ impl App {
         }
         if let Some(quit) = self.places_keys(key, text, pressed) {
             return quit;
+        }
+        if self.aside_key(key, pressed, repeat) {
+            self.redraw();
+            return false;
         }
         if pressed {
             return self.key_down(key, text, repeat);
@@ -2071,6 +2060,7 @@ fn new_app(url: Url, size: (u32, u32), wake: Wake, live: bool) -> App {
         alt_alone: false,
         spot_at: None,
         spot: Default::default(),
+        aside: context::Aside::new(),
         clip: String::new(),
         choosing: false,
         files: std::sync::mpsc::channel(),
@@ -2147,6 +2137,7 @@ pub fn snapshot(urls: &[Url], size: (u32, u32), scale: f32, zoom: f32, open: Opt
             }
         }
         Some((name, None)) if app.places_show(name) => {}
+        Some((name, None)) if app.aside_show(name) => {}
         Some((name, None)) if name.eq_ignore_ascii_case("page") => {
             let rows = menu::context(&app.state(), false);
             app.open_at(rows, (w as f32 * 0.4, app.chrome() + 60.0 * scale), true);
@@ -2400,6 +2391,7 @@ mod tests {
             "F6" => NamedKey::F6,
             "F9" => NamedKey::F9,
             "F10" => NamedKey::F10,
+            "Menu" => NamedKey::ContextMenu,
             c => return (Key::Character(c.into()), Some(c.to_string())),
         };
         let text = match key {
@@ -2948,20 +2940,21 @@ mod tests {
         assert!(!app.run(Act::Copy));
         // The other button asks the page what is at the place, and the menu for it opens there.
         over(&mut app, 50.0, 15.0);
-        button(&mut app, ElementState::Pressed, MouseButton::Right);
+        click(&mut app, MouseButton::Right);
         until(&mut app, "the menu for the link", |a| a.menu.is_some());
         let second = first.join("b.html").unwrap();
         assert_eq!(app.spot.link.as_ref(), Some(&second));
         let m = app.menu.as_ref().unwrap();
         assert_eq!((m.bar, m.page, m.corner), (None, true, app.cursor));
-        assert_eq!(m.rows[..2], [Some(Act::OpenLink), Some(Act::CopyLink)]);
+        assert_eq!(m.rows[..6], [Some(Act::OpenLink), Some(Act::OpenLinkWindow), Some(Act::OpenLinkPrivate), None, Some(Act::SaveLink), Some(Act::CopyLink)]);
         // Copy link, with the keys.
-        key(&mut app, "ArrowDown");
-        key(&mut app, "ArrowDown");
+        for _ in 0..5 {
+            key(&mut app, "ArrowDown");
+        }
         assert!(!key(&mut app, "Enter"));
         assert_eq!((app.clip.as_str(), app.menu.is_none()), (second.as_str(), true));
         // Open link in a new tab, with the pointer.
-        button(&mut app, ElementState::Pressed, MouseButton::Right);
+        click(&mut app, MouseButton::Right);
         until(&mut app, "the menu for the link", |a| a.menu.is_some());
         let p = app.panel().unwrap();
         point(&mut app, (p.x0 + p.x1) / 2.0, (p.rows[0].0 + p.rows[0].1) / 2.0);
@@ -2969,12 +2962,12 @@ mod tests {
         until(&mut app, "the tab for the link", |a| a.tabs.len() == 2 && a.tabs[1].title == "B");
         assert_eq!(app.active, 0);
         // A menu closes when the wheel turns or the window is no longer the one in front.
-        button(&mut app, ElementState::Pressed, MouseButton::Right);
+        click(&mut app, MouseButton::Right);
         until(&mut app, "the menu", |a| a.menu.is_some());
         wheel(&mut app, -1.0);
         assert!(app.menu.is_none());
         point(&mut app, 400.0, 86.0);
-        button(&mut app, ElementState::Pressed, MouseButton::Right);
+        click(&mut app, MouseButton::Right);
         assert!(app.menu.is_some());
         app.event(WindowEvent::Focused(false));
         assert!(app.menu.is_none());
@@ -3250,4 +3243,6 @@ mod tests {
     include!("shell/places_tests.rs");
     // Bringing windows and tabs back.
     include!("shell/session_tests.rs");
+    // The menu for a place on the page.
+    include!("shell/context_tests.rs");
 }

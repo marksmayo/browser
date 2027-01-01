@@ -158,7 +158,7 @@ impl App {
         true
     }
 
-    fn find_rect(&self) -> Option<Rect> {
+    pub(super) fn find_rect(&self) -> Option<Rect> {
         self.tabs[self.active].find.as_ref()?;
         let s = self.scale;
         let (x1, y0) = (self.canvas.w as f32 - 16.0 * s, self.chrome() + 8.0 * s);

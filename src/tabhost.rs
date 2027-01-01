@@ -45,7 +45,7 @@ pub enum Cmd {
     FindDone,
     /// What is selected, for the bar that looks for it?
     Picked,
-    /// Copy the picture at the place last asked about with `Spot`.
+    /// Copy the picture at the place a menu was last opened at.
     CopyPicture,
     /// The user was asked whether a page of this origin may read the clipboard, and said yes or no.
     MayRead { from: String, yes: bool },
@@ -53,8 +53,14 @@ pub enum Cmd {
     Reader { id: u64 },
     /// Cut, copy, paste or select all, in whatever of the page has the focus: an entry of the Edit menu.
     Edit(crate::interact::Edit),
-    /// The other button went down at a point of the document: what is there, for the menu that opens?
-    Spot(f32, f32),
+    /// The other button went down or up. What is there is told with `Note::Spot`, if the menu is to open.
+    Other(crate::interact::aside::Turn),
+    /// So did the key for that menu, whichever of the two asks for it: the same of the place in hand.
+    MenuKey { name: String, mods: u32, down: bool, id: u64 },
+    /// Load the frame that the menu was last opened in afresh.
+    ReloadFrame,
+    /// Get something to be kept in a file.
+    Save(crate::interact::aside::Want, crate::interact::aside::Tell),
     /// Run a bookmark that is a script in the page, if it is still the one that was on show when
     /// the user chose it (see `Page::run_mark`).
     Mark { code: String, page: Url },
@@ -118,7 +124,7 @@ pub enum Note {
     AskClip(String),
     /// The page now shows only its article; or, with false, it has none to show.
     Reader(bool),
-    /// What is at the place asked about with `Cmd::Spot`.
+    /// The menu for a place on the page is to open: what is there.
     Spot(crate::interact::Spot),
     /// Something for the developer tools.
     Dev(crate::devtools::Tell),
@@ -342,6 +348,7 @@ impl<W: Fn()> Host<W> {
         crate::trail::arriving(resume.as_ref());
         crate::devtools::new_page(&url);
         crate::clip::new_page();
+        let posted = self.post.as_ref().is_some_and(|(u, _)| *u == url);
         let mut page = match start_page {
             Some(html) => Page::from_html(&url, html, &mut self.net, &mut self.fonts, vw, vh),
             None => {
@@ -372,6 +379,7 @@ impl<W: Fn()> Host<W> {
                 }
             }
         };
+        page.posted = posted;
         self.view.0 = 0.0;
         self.trail.built(id, &mut page, resume);
         // What its scripts said to the page around it while it loaded comes before the news that it is there.
@@ -412,6 +420,10 @@ impl<W: Fn()> Host<W> {
                 Pass::Notice(text) => Note::Notice(text),
                 Pass::Choose(ask, to) => Note::Choose(ask, to),
                 Pass::Dropped(files) => Note::Dropped(files),
+                Pass::Spot(el, spot) => match self.page.as_ref().and_then(|p| p.far_spot(el, spot)) {
+                    Some(spot) => Note::Spot(spot),
+                    None => continue,
+                },
             });
         }
         // The frames looked through themselves for what the page is looked through for.
@@ -498,7 +510,7 @@ fn run(cmds: Receiver<Cmd>, notes: Sender<Note>, wake: impl Fn(), own: Sender<Cm
         }
         let mut hover = None;
         for cmd in batch {
-            if matches!(cmd, Cmd::Press { .. } | Cmd::Release { .. } | Cmd::Key { .. } | Cmd::Edit(_)) {
+            if matches!(cmd, Cmd::Press { .. } | Cmd::Release { .. } | Cmd::Key { .. } | Cmd::Edit(_) | Cmd::Other(_)) {
                 host.trail.touched();
             }
             match cmd {
@@ -622,9 +634,31 @@ fn run(cmds: Receiver<Cmd>, notes: Sender<Note>, wake: impl Fn(), own: Sender<Cm
                         host.tell(Note::Dropped(paths));
                     }
                 }
-                Cmd::Spot(x, y) => {
-                    let spot = host.act(|p, net, fonts| p.spot(net, fonts, x, y)).unwrap_or_default();
-                    host.tell(Note::Spot(spot));
+                Cmd::Other(turn) => {
+                    crate::apps::acted();
+                    let spot = host.act(|p, net, fonts| p.other_button(net, fonts, &turn)).flatten();
+                    spot.into_iter().for_each(|s| host.tell(Note::Spot(s)));
+                }
+                Cmd::MenuKey { name, mods, down, id } => {
+                    crate::apps::acted();
+                    let spot = host.act(|p, net, fonts| p.menu_key(net, fonts, &name, mods, down, id)).flatten();
+                    spot.into_iter().for_each(|s| host.tell(Note::Spot(s)));
+                }
+                Cmd::ReloadFrame => {
+                    if crate::apart::hand_on(Cmd::ReloadFrame).is_some() && host.act(|p, net, fonts| p.reload_frame(net, fonts)) == Some(false) && crate::apart::framed() {
+                        // It is this page that is in the frame: the one around it has it loaded.
+                        host.net.again = true;
+                        let url = host.page.as_ref().map(|p| p.url.clone());
+                        url.into_iter().for_each(|u| host.tell(Note::Navigate(u)));
+                    }
+                }
+                Cmd::Save(want, tell) => {
+                    let save = Cmd::Save(want, tell);
+                    // The page to be kept is the one the tab shows, wherever the menu was opened.
+                    let mine = if want == crate::interact::aside::Want::Page { Some(save) } else { crate::apart::hand_on(save) };
+                    if let (Some(Cmd::Save(want, tell)), Some(p)) = (mine, &mut host.page) {
+                        p.save(&host.net, want, tell);
+                    }
                 }
                 Cmd::Mark { code, page } => {
                     crate::apps::acted();
@@ -652,6 +686,7 @@ fn run(cmds: Receiver<Cmd>, notes: Sender<Note>, wake: impl Fn(), own: Sender<Cm
                     let text = host.act(|p, net, fonts| p.picked_text(net, fonts)).unwrap_or_default();
                     host.tell(Note::Picked(text));
                 }
+                Cmd::CopyPicture if crate::apart::hand_on(Cmd::CopyPicture).is_none() => {}
                 Cmd::CopyPicture => {
                     host.act(|p, _, _| p.copy_picture());
                 }

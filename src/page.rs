@@ -64,6 +64,8 @@ pub struct Page {
     pub view: (f32, f32, f32),
     /// Where a script asked the window to go.
     pub pending_nav: Option<crate::forms::Request>,
+    /// It is what a server answered to a form that was sent to it.
+    pub posted: bool,
     /// What links marked `download` asked to have kept: the address, and the name to keep it under.
     pub pending_keep: Vec<(Url, String)>,
     /// Where a script asked the window to scroll.
@@ -396,6 +398,7 @@ impl Page {
             told: (0.0, vw, vh),
             view: (0.0, vw, vh),
             pending_nav: None,
+            posted: false,
             pending_keep: Vec::new(),
             pending_ask: None,
             choosing: None,
