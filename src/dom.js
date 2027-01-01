@@ -487,7 +487,7 @@
     } else if (nt === 10) fail('HierarchyRequestError');
   }
   // `selections` is what selection.js makes: the selections of documents, which move with what is in them.
-  const ranges = [], selections = { moved() {} };
+  const ranges = [], selections = { moved() {}, field() {} };
   const stir = () => { for (const r of ranges) if (r._own) selections.moved(r._own, false); };
   const indexOf = (n) => siblings(n).indexOf(n[ID]);
   const nodeLen = (n) => { const t = typeOf(n); return t === 3 || t === 7 || t === 8 ? N.data(n[ID]).length : t === 10 ? 0 : N.children(n[ID]).length; };
@@ -1764,7 +1764,10 @@
       v = v === null ? '' : String(v);
       // The value of a control nobody types into is its attribute.
       if (/^(hidden|submit|image|reset|button|checkbox|radio)$/.test(this.type)) { this.setAttribute('value', v); return; }
+      const was = N.value(this[ID]);
       N.setValue(this[ID], v); ver++;
+      // The caret goes to the end of another text.
+      if (v !== was && (this.localName === 'textarea' || TEXT_TYPES.test(this.type))) { if (this._sel) def(this, '_sel', null); selections.field(this, false); }
     }, configurable: true, enumerable: true,
   };
   Object.defineProperty(ifaces.HTMLInputElement.prototype, 'value', valueProp);
@@ -6642,7 +6645,7 @@
   // For the parts of the platform that have files of their own.
   g.__inner = shared = { forSelections: Object.assign(selections, { Range, cmpPoints, nodeLen, indexOf, ranges, activeField, toggled, toByteString }), ID, wrap, isNode, attrNode, mixin, Attr, Document, version: () => ver, N, def, cspAsk, askingFor, addTimer, dispatch, handlerProp, EventTarget, Event, MessageEvent, ErrorEvent, MessagePort, Blob, File, fail, transfer, decodeText, Request, Response, Headers, fetched, sockets, platform,
     idOf(doc) { return doc[ID]; }, listens(t, type) { const m = listeners.get(t), l = m && m.get(type); return !!l && l.length > 0; },
-    expose(k, v) { def(g, k, v); platform.push([k, Object.getOwnPropertyDescriptor(g, k)]); },
+    expose(k, v) { if (typeof v === 'function' && v.prototype && !Object.hasOwn(v.prototype, Symbol.toStringTag)) Object.defineProperty(v.prototype, Symbol.toStringTag, { value: k, configurable: true }); def(g, k, v); platform.push([k, Object.getOwnPropertyDescriptor(g, k)]); },
     heard(f) { hear = f; }, after(f) { ended = f; }, reported(f) { passOn = f; },
     resolve(u) { const p = N.urlParse(u, document.baseURI); return p === null ? null : p[0]; } };
 })(globalThis);

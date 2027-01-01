@@ -76,12 +76,12 @@
   function select(i, an, ao, fn, fo) { place(i, an, ao, fn, fo); if (write(i)) changed(i.doc); }
   function clear(i) { drop(i); if (write(i)) changed(i.doc); }
   // A document that changes moves what is selected in it, of which nobody is told; a script that moves the range is.
-  I.forSelections.moved = (i, byScript) => { if (i.range && write(i) && byScript) changed(i.doc); };
+  I.forSelections.moved = (i, byScript) => { if (byScript) i.back = false; if (i.range && write(i) && byScript) changed(i.doc); };
 
-  const fits = (n, o) => {
+  const fits = (n, o, name) => {
     if (!isNode(n)) throw new TypeError("parameter 1 is not of type 'Node'");
     if (n.nodeType === 10) fail('InvalidNodeTypeError');
-    if (o > nodeLen(n)) throw new DOMException(`The offset ${o} is larger than the node's length (${nodeLen(n)}).`, 'IndexSizeError');
+    if (o > nodeLen(n)) throw new DOMException(`Failed to execute '${name}' on 'Selection': The offset ${o} is larger than the node's length (${nodeLen(n)}).`, 'IndexSizeError');
   };
   const need = (n, name, args) => { if (args < n) throw new TypeError(`Failed to execute '${name}' on 'Selection': ${n} argument${n > 1 ? 's' : ''} required, but only ${args} present.`); };
   const none = () => fail('InvalidStateError');
@@ -104,7 +104,8 @@
   I.expose('StaticRange', StaticRange);
 
   class Selection {
-    constructor(key, doc) {
+    constructor() {
+      const [key, doc] = arguments;
       if (key !== KEY) throw new TypeError('Illegal constructor');
       inner.set(this, { doc, range: null, out: false, back: false, seen: '' });
     }
@@ -134,7 +135,7 @@
       const i = at(this);
       if (node === null || node === undefined) { clear(i); return; }
       offset >>>= 0;
-      fits(node, offset);
+      fits(node, offset, 'collapse');
       if (rootOf(node) === i.doc) select(i, node, offset, node, offset);
     }
     setPosition(node, offset = 0) { need(1, 'setPosition', arguments.length); this.collapse(node, offset); }
@@ -162,7 +163,7 @@
       if (rootOf(node) !== i.doc) return;
       if (!p) throw new DOMException("Failed to execute 'extend' on 'Selection': This Selection object doesn't have any Ranges.", 'InvalidStateError');
       offset >>>= 0;
-      fits(node, offset);
+      fits(node, offset, 'extend');
       select(i, p[0], p[1], node, offset);
     }
     getComposedRanges() {
@@ -200,7 +201,7 @@
     }
     selectAllChildren(node) {
       need(1, 'selectAllChildren', arguments.length);
-      fits(node, 0);
+      fits(node, 0, 'selectAllChildren');
       const i = at(this);
       if (rootOf(node) === i.doc) select(i, node, 0, node, node.nodeType === 1 || node.nodeType === 9 ? node.childNodes.length : nodeLen(node));
     }
@@ -208,7 +209,7 @@
       need(4, 'setBaseAndExtent', arguments.length);
       const i = at(this);
       anchorOffset >>>= 0; focusOffset >>>= 0;
-      fits(anchor, anchorOffset); fits(focus, focusOffset);
+      fits(anchor, anchorOffset, 'setBaseAndExtent'); fits(focus, focusOffset, 'setBaseAndExtent');
       if (rootOf(anchor) === i.doc && rootOf(focus) === i.doc) select(i, anchor, anchorOffset, focus, focusOffset);
     }
     toString() {
@@ -356,8 +357,8 @@
   const picks = (doc) => { const i = at(selectionOf(doc)), el = activeField(doc); if (el && el.selectionStart !== null && el.selectionStart !== el.selectionEnd) return el; return i.range && !i.range.collapsed ? i.range : null; };
   const before = (doc) => { const n = doc.body || doc.documentElement; return !n || !dispatch(n, trusted(new ClipboardEvent('beforecopy', { bubbles: true, cancelable: true }))); };
   const commands = {
-    copy: { can: (doc) => !!picks(doc) || before(doc), run: (doc) => copy(doc, 'copy') },
-    cut: { can: (doc) => { const p = picks(doc); return (!!p && p.nodeType === 1 && !p.readOnly && !p.disabled) || before(doc); }, run: (doc) => copy(doc, 'cut') },
+    copy: { can: (doc) => N.clipMay() && (!!picks(doc) || before(doc)), run: (doc) => copy(doc, 'copy') },
+    cut: { can: (doc) => { if (!N.clipMay()) return false; const p = picks(doc); return (!!p && p.nodeType === 1 && !p.readOnly && !p.disabled) || before(doc); }, run: (doc) => copy(doc, 'cut') },
     paste: { can: () => false, run: () => false },
     selectall: { can: () => true, run: (doc) => { const el = activeField(doc); if (el) el.select(); else if (doc.body) selectionOf(doc).selectAllChildren(doc.body); return true; } },
     unselect: { can: (doc) => !!picks(doc), run: (doc) => { selectionOf(doc).removeAllRanges(); return true; } },
@@ -460,7 +461,7 @@
   if (g.isSecureContext) {
     I.expose('Clipboard', Clipboard);
     I.expose('ClipboardItem', ClipboardItem);
-    const one = new Clipboard(KEY), nav = g.Navigator ? g.Navigator.prototype : g.navigator;
-    defineProperty(nav, 'clipboard', { get() { return one; }, enumerable: true, configurable: true });
+    const one = new Clipboard(KEY);
+    defineProperty(g.navigator, 'clipboard', { get() { return one; }, enumerable: true, configurable: true });
   }
 })(globalThis);

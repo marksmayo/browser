@@ -160,8 +160,17 @@ fn places(dom: &Dom, doc: NodeId, read: &Reading, ask: &Ask) -> Vec<(usize, Plac
 
 /// For `window.find`: the next place after what is selected, or the last before it.
 pub fn next(dom: &Dom, styles: &StyleTree, doc: NodeId, ask: &Ask, from: Option<Range>, back: bool, round: bool) -> Option<Range> {
-    let read = Reading::new(dom, styles, doc, What::Selectable);
-    let all = matches(&read, ask);
+    let read = Reading::new(dom, styles, doc, What::Findable);
+    // Fields and what is folded away are for the user's own looking.
+    let folded = |n: NodeId| {
+        let Some(e) = dom.element(n) else { return false };
+        select::until_found(e) || e.tag == "details" && e.attr("open").is_none()
+    };
+    let open = |n: NodeId| dom.element(n).is_none() && {
+        let up: Vec<NodeId> = std::iter::successors(Some(n), |&n| dom.shown_in(n)).collect();
+        !up.iter().enumerate().any(|(i, &n)| folded(n) && !(i > 0 && dom.tag(up[i - 1]) == "summary"))
+    };
+    let all: Vec<_> = matches(&read, ask).into_iter().filter(|m| read.chars[m.0].start().is_some_and(|p| open(p.node))).collect();
     let range = |&(a, z): &(usize, usize)| Some(Range { anchor: read.chars[a].start()?, focus: read.chars[z - 1].end()? });
     let found = match from.map(|r| r.ends(dom)) {
         Some((_, to)) if !back => {

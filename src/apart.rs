@@ -917,6 +917,31 @@ mod tests {
     }
 
     #[test]
+    fn what_is_looked_for_is_found_in_frames_too() {
+        let other = serve(|_, _| html("", "<!DOCTYPE html><body style='margin:0'><p>needle</p><p>needle</p>"));
+        let url = around(&other, "/", "f.addEventListener('load',()=>say('load'));for(const k of ['message','selectionchange'])addEventListener(k,()=>say(k));document.body.append('one needle')");
+        let mut p = Shown::live(&url);
+        assert!(p.until(|p| p.title() == "load" && p.pixel(190, 95) == 0xFFFFFF), "{}", p.title());
+        assert!(p.until(|_| !shown().is_empty()));
+        p.page.hunt(&mut p.net, &mut p.fonts, "needle".into(), 0);
+        assert!(p.until(|p| {
+            p.page.far_news();
+            p.page.far_found(&mut p.net, &mut p.fonts, found());
+            p.page.found() == (Some(0), 3)
+        }));
+        // On from the page's own into the frame's, and round again; back from the first is the last.
+        for (step, at) in [(1, 1), (1, 2), (1, 0), (-1, 2)] {
+            p.page.hunt(&mut p.net, &mut p.fonts, "needle".into(), step);
+            assert_eq!(p.page.found(), (Some(at), 3));
+        }
+        p.page.found_done(&mut p.net, &mut p.fonts);
+        for _ in 0..50 {
+            p.until(|_| true);
+        }
+        assert_eq!(p.title(), "load", "the page hears nothing of it");
+    }
+
+    #[test]
     fn a_document_may_refuse_to_be_framed() {
         let other = serve(|_, path| match path {
             "/deny" => html("X-Frame-Options: DENY\r\n", RED),

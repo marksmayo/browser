@@ -200,7 +200,9 @@ impl Walk<'_> {
 
     fn begin(&mut self) {
         self.out.clear();
-        (self.last, self.gap, self.from, self.begun) = (None, None, None, true);
+        // In the midst of white space, what shows of it was before.
+        let last = self.gap.map(|_| ' ');
+        (self.last, self.gap, self.from, self.begun) = (last, None, None, true);
     }
 
     fn end(&mut self) {
@@ -242,11 +244,9 @@ impl Walk<'_> {
                 }
                 self.push('\n', Some((n, a, z)));
             } else if matches!(c, ' ' | '\t' | '\n' | '\r' | '\x0C') && collapse {
-                match &mut self.gap {
-                    Some(g) if g.0 == n => g.2 = z,
-                    Some(_) => {}
-                    None if self.line && !self.last.is_some_and(|c| c == ' ') => self.gap = Some((n, a, z)),
-                    None => {}
+                // The first of several is the one that shows.
+                if self.gap.is_none() && self.line && self.last != Some(' ') {
+                    self.gap = Some((n, a, z));
                 }
             } else if c != '\r' {
                 if !self.flow() {
@@ -339,7 +339,9 @@ impl Walk<'_> {
         if !finding && st.clips() && (st.height == crate::style::Size::Px(0.0) || st.width == crate::style::Size::Px(0.0)) && self.from.is_none() && self.to.is_none() {
             return;
         }
-        let apart = st.is_abs() || st.float != Float::None;
+        // The text of a page of a PDF is placed line by line over its picture.
+        let of_pdf = || dom.shown_in(n).and_then(|p| dom.shown(p).first().copied()).and_then(|c| dom.element(c)).is_some_and(|e| e.attr("data-swish-pdf").is_some());
+        let apart = (st.is_abs() || st.float != Float::None) && !of_pdf();
         let inner = matches!(st.display, Display::InlineBlock | Display::InlineFlex | Display::InlineGrid | Display::InlineTable | Display::InlineOldBox);
         // Items of flex boxes and grids are blocks, whatever they say.
         let item = self.dom.shown_in(n).and_then(|p| self.style(p)).is_some_and(|p| matches!(p.display, Display::Flex | Display::InlineFlex | Display::Grid | Display::InlineGrid));
@@ -660,15 +662,17 @@ pub fn settle(dom: &Dom, styles: &StyleTree, p: Point, end: bool) -> Point {
         return p;
     }
     let shown = |n: NodeId| -> bool {
-        let Some(st) = dom.shown_in(n).and_then(|p| styles.styles.get(p)?.as_ref()) else { return false };
-        let NodeData::Text(t) = &dom.nodes[n].data else { return false };
+        let of = if is_text(dom, n) { dom.shown_in(n) } else { Some(n) };
+        let Some(st) = of.and_then(|p| styles.styles.get(p)?.as_ref()) else { return false };
+        let NodeData::Text(t) = &dom.nodes[n].data else { return st.display != Display::None && st.visibility == Visibility::Visible };
         st.display != Display::None && st.visibility == Visibility::Visible && (!t.trim_matches(|c: char| c.is_ascii_whitespace()).is_empty() || !matches!(st.white_space, WhiteSpace::Normal | WhiteSpace::Nowrap | WhiteSpace::PreLine) && !t.is_empty())
     };
+    /// The first text or picture, or the last.
     fn first(dom: &Dom, n: NodeId, shown: &dyn Fn(NodeId) -> bool, last: bool) -> Option<NodeId> {
-        if is_text(dom, n) {
+        if is_text(dom, n) || matches!(dom.tag(n), "img" | "input" | "textarea" | "select" | "canvas" | "iframe") {
             return shown(n).then_some(n);
         }
-        if matches!(dom.tag(n), "img" | "br" | "input" | "textarea" | "select" | "canvas" | "iframe" | "script" | "style") {
+        if matches!(dom.tag(n), "br" | "script" | "style") {
             return None;
         }
         let kids = dom.shown(n);
@@ -681,16 +685,22 @@ pub fn settle(dom: &Dom, styles: &StyleTree, p: Point, end: bool) -> Point {
         let keep = styles.styles.get(dom.shown_in(n).unwrap_or(0)).and_then(|s| s.as_ref()).is_some_and(|s| !matches!(s.white_space, WhiteSpace::Normal | WhiteSpace::Nowrap | WhiteSpace::PreLine));
         if keep { 0 } else { t.len() - t.trim_start_matches(|c: char| c.is_ascii_whitespace()).len() }
     };
+    // Beside a picture is a place in what it stands in.
+    let beside = |(node, at): (NodeId, usize), after: bool| match dom.shown_in(node).filter(|_| !is_text(dom, node)) {
+        Some(p) => Point { node: p, at: dom.shown(p).iter().position(|&c| c == node).unwrap_or(0) + after as usize },
+        None => Point { node, at },
+    };
     if let Some(n) = kids.get(p.at).and_then(|&c| first(dom, c, &shown, false)) {
-        return Point { node: n, at: start(n) };
+        return beside((n, start(n)), false);
     }
     if kids.get(p.at).is_some_and(|&c| matches!(dom.tag(c), "img" | "input" | "canvas" | "br")) {
         return p;
     }
     let back = kids[..p.at.min(kids.len())].iter().rev().find_map(|&c| first(dom, c, &shown, true));
     let on = || kids.get(p.at..).unwrap_or_default().iter().find_map(|&c| first(dom, c, &shown, false));
-    let found = if end { back.map(|n| (n, whole(n))).or_else(|| on().map(|n| (n, start(n)))) } else { on().map(|n| (n, start(n))).or_else(|| back.map(|n| (n, whole(n)))) };
-    found.map_or(p, |(node, at)| Point { node, at })
+    let back = back.map(|n| beside((n, whole(n)), true));
+    let on = || on().map(|n| beside((n, start(n)), false));
+    if end { back.or_else(on) } else { on().or(back) }.unwrap_or(p)
 }
 
 /// The selected text, as it is to be written down.

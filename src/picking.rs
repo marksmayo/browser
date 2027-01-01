@@ -434,9 +434,9 @@ mod tests {
             "true 0 null:0 null:0 None none []\n\
             delta:2 alpha :1 Range backward [lpha beta gamma\n\nde]\n\
             true lpha beta gammade\n\
-            delta:2 alpha :3 Range backward [ha beta gamma\n\nde]\n\
-            5 5\n\
-            delta:2 BODY:0 Range backward [de]\n\
+            alpha :3 delta:2 Range forward [ha beta gamma\n\nde]\n\
+            2 5\n\
+            BODY:0 delta:2 Range forward [de]\n\
             b:0 b:1 Range forward [delta] true false true\n\
             delta:1 delta:2 Range forward [e]\n\
             IndexSizeError\nIndexSizeError\nNotFoundError\nTypeError\nchange"
