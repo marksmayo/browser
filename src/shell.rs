@@ -63,7 +63,7 @@ mod apps;
 mod bar;
 mod blink;
 mod chooser;
-pub(crate) use chooser::choose_file;
+pub(crate) use chooser::{choose_file, choose_folder};
 mod dev;
 mod findbar;
 mod omnibox;
@@ -669,6 +669,7 @@ impl App {
             Act::Bookmarks => self.open("about:bookmarks"),
             Act::MarksBar | Act::MarkAll | Act::Reopen | Act::Port | Act::Closed | Act::Recent | Act::MarksIn | Act::MarksOther => self.places_run(act),
             Act::Continue => self.session_choose(),
+            Act::Extensions => self.open(crate::ext::page::ADDRESS),
             Act::Help => self.open("about:help"),
             Act::About => self.open("about:swish"),
             Act::OpenLink => {
@@ -945,6 +946,8 @@ impl App {
                 self.tabs[i].listening = on;
                 self.redraw();
             }
+            // No web page leads to where extensions are managed.
+            Note::OpenTab(url) | Note::Navigate(url) if crate::ext::page::kept_from(self.tabs[i].url.as_ref(), &url) => {}
             Note::OpenTab(url) if self.app.is_some() => self.in_browser(&url),
             Note::OpenTab(url) => {
                 self.tabs.push(Tab::new(&self.wake));
@@ -2788,6 +2791,14 @@ mod tests {
         arrive(&mut app);
         assert_eq!((app.address.as_str(), app.tabs.len(), app.active), ("about:history#clear", 5, 4));
         assert!(!crate::places::with(|s| s.recent(9).is_empty()), "nothing is forgotten before the user says what");
+        // The menu leads to the extensions; a web page does not, neither in its own tab nor in a new one.
+        let to = Url::parse("about:extensions").unwrap();
+        app.note(0, Note::Navigate(to.clone()));
+        app.note(0, Note::OpenTab(to.clone()));
+        assert!(app.tabs.len() == 5 && app.tabs[0].loading.is_none());
+        app.run(Act::Extensions);
+        arrive(&mut app);
+        assert_eq!((app.address.as_str(), title(&app), app.tabs.len()), ("about:extensions", "Extensions", 6));
     }
 
     #[test]

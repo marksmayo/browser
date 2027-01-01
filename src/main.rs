@@ -261,7 +261,9 @@ fn run() {
     }
     if list_exts {
         for e in ext::all() {
-            println!("{}\t{}\t{}\tManifest V{}", e.id, e.name, e.version, e.manifest_version);
+            // (Those that are on, as most are, have nothing said of it.)
+            let (off, e) = (if e.on { "" } else { "\tOff" }, e.ext);
+            println!("{}\t{}\t{}\tManifest V{}{off}", e.id, e.name, e.version, e.manifest_version);
         }
         return;
     }

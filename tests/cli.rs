@@ -228,6 +228,19 @@ fn extensions_are_installed_listed_used_and_removed() {
     assert_eq!(said, format!("installed Titler 2.1 ({id})\n"));
     assert_eq!(out(&swish(&dir, &["--list-extensions"])), format!("{id}\tTitler\t2.1\tManifest V3\n"));
     assert_eq!(out(&swish(&dir, &["--eval=document.title", "page.html"])), "Titled\n");
+    // The page shows it, and where it came from; one that was turned off there does nothing, and is listed as off.
+    let page = out(&swish(&dir, &["--dump-text", "about:extensions"]));
+    assert!(page.contains("Titler 2.1") && page.contains("Added from") && page.contains("titler"), "{page}");
+    let marks = dir.join("profile/extensions.json");
+    let said: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&marks).unwrap()).unwrap();
+    let mut off = said.clone();
+    off["extensions"][&id]["off"] = true.into();
+    std::fs::write(&marks, off.to_string()).unwrap();
+    assert_eq!(out(&swish(&dir, &["--eval=document.title", "page.html"])), "Page\n");
+    assert_eq!(out(&swish(&dir, &["--list-extensions"])), format!("{id}\tTitler\t2.1\tManifest V3\tOff\n"));
+    // A profile from before there was such a file has every extension on.
+    std::fs::remove_file(&marks).unwrap();
+    assert_eq!(out(&swish(&dir, &["--eval=document.title", "page.html"])), "Titled\n");
     assert_eq!(out(&swish(&dir, &[&format!("--remove-extension={id}")])), format!("removed {id}\n"));
     assert_eq!(out(&swish(&dir, &["--list-extensions"])), "");
     // What is not there cannot be removed or installed.
@@ -269,7 +282,7 @@ fn an_extension_keeps_what_it_stores_and_reads_its_own_files() {
     assert_eq!(std::fs::read_to_string(kept[0].path()).unwrap(), r#"{"local":{"visits":2}}"#);
     // The page that lists the extensions says what each is, with what it says of itself made harmless.
     let listed = out(&swish(&dir, &["--load-extension=counter", "--dump-text", "about:extensions"]));
-    assert!(listed.contains("Counter 1.5") && listed.contains("Counts <visits> & greets") && listed.contains("Manifest V3 \u{b7} 1 content script group(s)"), "{listed}");
+    assert!(listed.contains("Counter 1.5") && listed.contains("Counts <visits> & greets") && listed.contains("what you see and type on every site") && listed.contains("For this run only"), "{listed}");
     let none = out(&swish(&dir, &["--dump-text", "about:extensions"]));
-    assert!(none.contains("No extensions are loaded.") && !none.contains("Counter"), "{none}");
+    assert!(none.contains("No extensions yet") && !none.contains("Counter"), "{none}");
 }

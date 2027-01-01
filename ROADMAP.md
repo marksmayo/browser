@@ -24,12 +24,12 @@ Chrome in every page.
 | Section | Tasks | S | M | L | XL | Hours |
 |---|---:|---:|---:|---:|---:|---:|
 | 1. Targets | 2 | 2 | 0 | 0 | 0 | 1 |
-| 2. Extensions | 11 | 1 | 5 | 5 | 0 | 18 |
+| 2. Extensions | 10 | 0 | 5 | 5 | 0 | 17.5 |
 | 3. Engine | 68 | 11 | 30 | 15 | 12 | 169 |
 | 4. Browser features | 25 | 6 | 9 | 6 | 4 | 59 |
 | 5. Benchmarks | 6 | 3 | 3 | 0 | 0 | 4.5 |
 | 6. Housekeeping | 4 | 1 | 3 | 0 | 0 | 3.5 |
-| **All** | **116** | **24** | **50** | **26** | **16** | **255** |
+| **All** | **115** | **23** | **50** | **26** | **16** | **254.5** |
 
 **Sizes** are working time for one coding agent, with its tests, builds and fixes:
 
@@ -70,20 +70,21 @@ which share the WebExtensions model (see `src/ext.rs` and `examples/extensions/r
 
 Done: **package loading** (`.crx` with version 2 and 3 headers, `.xpi`, `.zip` and unpacked folders;
 `manifest.json` of Manifest V2 and V3, comments, `__MSG_` names, `browser_specific_settings`); the
-**store on disk** (`--install-extension`, `--remove-extension`, `--list-extensions`, `--load-extension`,
-a read-only `about:extensions`); **content scripts** in part (match patterns, `exclude_matches`, injected
+**store on disk** (`--install-extension`, `--remove-extension`, `--list-extensions`, `--load-extension`);
+**managing them** at `about:extensions` (what each may do in plain words, a switch, adding from a file, a folder
+or a drop after a question, removing with what was stored; `src/ext/page.rs` says how it is kept from
+web pages and extensions); **content scripts** in part (match patterns, `exclude_matches`, injected
 CSS, `document_start` and later, `storage` kept on disk, `i18n`, `runtime.getURL`, `getManifest`).
 
 | # | Task | Size |
 |---|---|:---:|
 | 2.1 | Checking package signatures | M |
-| 2.2 | `about:extensions`: enable, disable, add and remove | S |
 | 2.3 | Content scripts: an isolated world of their own, `document_start` before the document is read, `all_frames`, `include_globs` | M |
 | 2.4 | Background context: service worker (Chrome, V3), event page and background scripts (Firefox, V2), each with its own lifetime | L |
 | 2.5 | API, `chrome.*` and `browser.*`: `runtime` messaging, `storage`, `tabs`, `scripting`, `action`, `alarms`, `i18n`, `permissions` | L |
 | 2.6 | Request control: `declarativeNetRequest`, blocking `webRequest` | L |
 | 2.7 | Extension UI: toolbar buttons, popups, options pages, context-menu entries, badges | L |
-| 2.8 | Permissions: a prompt at install, host checks on every call, `web_accessible_resources`, content security policy of extension pages | M |
+| 2.8 | Permissions: host checks on every call, `web_accessible_resources`, content security policy of extension pages | M |
 | 2.9 | Further APIs: `cookies`, `downloads`, `history`, `bookmarks`, `commands`, side panels, native messaging, `devtools` | L |
 | 2.10 | Installing from the Chrome Web Store and addons.mozilla.org, with updates | M |
 | 2.11 | A test set of real extensions: a content blocker, a dark-mode styler, a password manager's content script | M |

@@ -1,14 +1,21 @@
 //! Browser extensions: Chrome (`.crx`, `.zip`, unpacked folder) and Firefox (`.xpi`) packages.
 //!
 //! Both use the WebExtensions layout: a `manifest.json` plus scripts, styles and assets. This
-//! module unpacks a package, reads its manifest, keeps the installed set on disk in the profile
-//! folder, and answers which content scripts and styles apply to a page.
+//! module unpacks a package, reads its manifest and answers which content scripts and styles apply
+//! to a page. `held` keeps the installed set, in the profile folder and in hand; `says` puts what
+//! an extension may do in words, and `page` is `about:extensions`, where the user manages them.
 
 use serde_json::Value;
 use crate::map::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, RwLock};
+use std::sync::Arc;
 use url::Url;
+
+mod held;
+pub mod page;
+mod says;
+
+pub use held::{add, all, install, load_installed, remove, store, stored};
 
 pub struct ContentScript {
     pub matches: Vec<String>,
@@ -44,8 +51,6 @@ pub struct Injection {
     pub js_end: String,
 }
 
-static LOADED: RwLock<Vec<Arc<Extension>>> = RwLock::new(Vec::new());
-
 // ---------------------------------------------------------------- packages
 
 fn le(b: &[u8], at: usize, n: usize) -> Option<usize> {
@@ -68,6 +73,9 @@ fn zip_part(bytes: &[u8]) -> Result<&[u8], String> {
 
 const MAX_FILE: usize = 64 * 1024 * 1024;
 const MAX_TOTAL: usize = 512 * 1024 * 1024;
+/// No more files than this, which is as many as a zip archive can name, and no folders deeper in one another.
+const MAX_FILES: usize = 65535;
+const MAX_DEPTH: usize = 64;
 
 /// Read every file out of a zip archive (stored and deflated entries).
 pub fn unzip(bytes: &[u8]) -> Result<HashMap<String, Vec<u8>>, String> {
@@ -113,13 +121,27 @@ pub fn unzip(bytes: &[u8]) -> Result<HashMap<String, Vec<u8>>, String> {
     Ok(files)
 }
 
-fn read_dir(root: &Path, dir: &Path, out: &mut HashMap<String, Vec<u8>>) -> Result<(), String> {
+/// Read every file in a folder, held to what an archive is held to. What is only a way to somewhere
+/// else, out of the folder, is passed over.
+fn read_dir(root: &Path, dir: &Path, depth: usize, total: &mut usize, out: &mut HashMap<String, Vec<u8>>) -> Result<(), String> {
     for entry in std::fs::read_dir(dir).map_err(|e| format!("{}: {e}", dir.display()))? {
-        let path = entry.map_err(|e| e.to_string())?.path();
-        if path.is_dir() {
-            read_dir(root, &path, out)?;
+        let entry = entry.map_err(|e| e.to_string())?;
+        let (path, kind) = (entry.path(), entry.file_type().map_err(|e| e.to_string())?);
+        if kind.is_symlink() {
+            continue;
+        }
+        if kind.is_dir() {
+            if depth == MAX_DEPTH {
+                return Err("the folder goes too deep".to_string());
+            }
+            read_dir(root, &path, depth + 1, total, out)?;
         } else if let Ok(rel) = path.strip_prefix(root) {
+            let size = entry.metadata().map_or(0, |m| m.len()) as usize;
+            if size > MAX_FILE || *total + size > MAX_TOTAL || out.len() == MAX_FILES {
+                return Err("the folder is too large".to_string());
+            }
             let bytes = std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+            *total += bytes.len();
             out.insert(rel.to_string_lossy().replace('\\', "/"), bytes);
         }
     }
@@ -178,6 +200,41 @@ pub fn derive_id(seed: &str) -> String {
     h.iter().flat_map(|v| (0..16).map(move |i| (b'a' + ((v >> (i * 4)) & 15) as u8) as char)).collect()
 }
 
+/// Can an extension be kept under this id, as the name of a file on every system?
+fn good_id(id: &str) -> bool {
+    let stem = id.split('.').next().unwrap_or("").to_ascii_uppercase();
+    let device = matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL") || (stem.len() == 4 && (stem.starts_with("COM") || stem.starts_with("LPT")));
+    (1..=100).contains(&id.len()) && !id.starts_with('.') && !id.ends_with('.') && !device && id.bytes().all(|b| b.is_ascii_alphanumeric() || b"-._@".contains(&b))
+}
+
+/// A package as it was read: the extension, and the bytes of the file if it came as one.
+pub struct Package {
+    pub ext: Extension,
+    raw: Option<Vec<u8>>,
+}
+
+impl Package {
+    /// Read a package: a folder, or a `.crx`, `.xpi` or `.zip` file.
+    pub fn read(path: &Path) -> Result<Package, String> {
+        let told = |e: std::io::Error| format!("{}: {e}", path.display());
+        if path.is_dir() {
+            // (A folder chosen by mistake may be a whole disk.)
+            if !path.join("manifest.json").is_file() {
+                return Err("the folder has no manifest.json".to_string());
+            }
+            let mut files = HashMap::default();
+            read_dir(path, path, 0, &mut 0, &mut files)?;
+            return Ok(Package { ext: Extension::from_files(files, path)?, raw: None });
+        }
+        if std::fs::metadata(path).map_err(told)?.len() > MAX_TOTAL as u64 {
+            return Err("archive is too large".to_string());
+        }
+        let bytes = std::fs::read(path).map_err(told)?;
+        let ext = Extension::from_files(unzip(zip_part(&bytes)?)?, path)?;
+        Ok(Package { ext, raw: Some(bytes) })
+    }
+}
+
 impl Extension {
     /// Build an extension from its unpacked files.
     pub fn from_files(files: HashMap<String, Vec<u8>>, source: &Path) -> Result<Extension, String> {
@@ -216,7 +273,11 @@ impl Extension {
         }
         let gecko = |k: &str| m.get(k).and_then(|b| b.get("gecko")).and_then(|g| g.get("id")).and_then(|i| i.as_str());
         let id = match gecko("browser_specific_settings").or(gecko("applications")) {
-            Some(id) => id.chars().map(|c| if c.is_ascii_alphanumeric() || "-._@".contains(c) { c } else { '_' }).collect(),
+            Some(id) => {
+                let plain: String = id.chars().map(|c| if c.is_ascii_alphanumeric() || "-._@".contains(c) { c } else { '_' }).collect();
+                // The installed set is kept in files named so: an id like ".." would be another place.
+                if good_id(&plain) { plain } else { derive_id(id) }
+            }
             None => derive_id(m.get("key").and_then(|k| k.as_str()).unwrap_or(&name)),
         };
         let mut scripts = Vec::new();
@@ -245,15 +306,7 @@ impl Extension {
 
     /// Load a package: a folder, or a `.crx`, `.xpi` or `.zip` file.
     pub fn load(path: &Path) -> Result<Extension, String> {
-        let files = if path.is_dir() {
-            let mut files = HashMap::default();
-            read_dir(path, path, &mut files)?;
-            files
-        } else {
-            let bytes = std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
-            unzip(zip_part(&bytes)?)?
-        };
-        Extension::from_files(files, path)
+        Package::read(path).map(|p| p.ext)
     }
 
     pub fn text(&self, file: &str) -> Option<String> {
@@ -317,27 +370,17 @@ pub fn pattern_matches(pattern: &str, url: &Url) -> bool {
     host_ok && glob(pp, &path)
 }
 
-// ---------------------------------------------------------------- the loaded set
+// ---------------------------------------------------------------- what they add to pages
 
-/// Make an extension active for this run. A later one with the same id replaces the earlier.
-pub fn add(ext: Extension) -> Arc<Extension> {
-    let ext = Arc::new(ext);
-    if let Ok(mut all) = LOADED.write() {
-        all.retain(|e| e.id != ext.id);
-        all.push(ext.clone());
-    }
-    ext
-}
-
-pub fn all() -> Vec<Arc<Extension>> {
-    LOADED.read().map(|a| a.clone()).unwrap_or_default()
-}
-
-/// What the loaded extensions add to a page at this URL.
+/// What the extensions that are on add to a page at this URL. Whatever its patterns say, none has
+/// anything to do with the browser's own pages, or with those of another extension.
 pub fn for_url(url: &Url) -> Vec<Injection> {
-    let Ok(all) = LOADED.read() else { return Vec::new() };
+    if !matches!(url.scheme(), "http" | "https" | "file" | "ftp") {
+        return Vec::new();
+    }
+    held::refresh();
     let mut out = Vec::new();
-    for ext in all.iter() {
+    for ext in held::on() {
         let mut inj = Injection { ext: ext.clone(), css: Vec::new(), js_start: String::new(), js_end: String::new() };
         for cs in &ext.scripts {
             if !cs.matches.iter().any(|p| pattern_matches(p, url)) || cs.exclude.iter().any(|p| pattern_matches(p, url)) {
@@ -362,8 +405,7 @@ pub fn for_url(url: &Url) -> Vec<Injection> {
 /// A file addressed as `chrome-extension://<id>/<path>` or `moz-extension://<id>/<path>`.
 pub fn resource(url: &Url) -> Option<Vec<u8>> {
     let id = url.host_str()?;
-    let all = LOADED.read().ok()?;
-    let ext = all.iter().find(|e| e.id.eq_ignore_ascii_case(id))?;
+    let ext = held::on().into_iter().find(|e| e.id.eq_ignore_ascii_case(id))?;
     let path = url.path().trim_start_matches('/');
     let path = url::form_urlencoded::parse(format!("p={path}").as_bytes()).next().map(|(_, v)| v.into_owned()).unwrap_or_default();
     ext.files.get(&path).cloned()
@@ -408,125 +450,4 @@ pub fn profile_dir() -> Option<PathBuf> {
         Some(dir)
     })
     .clone()
-}
-
-fn copy_dir(from: &Path, to: &Path) -> std::io::Result<()> {
-    std::fs::create_dir_all(to)?;
-    for entry in std::fs::read_dir(from)? {
-        let entry = entry?;
-        let dest = to.join(entry.file_name());
-        if entry.path().is_dir() {
-            copy_dir(&entry.path(), &dest)?;
-        } else {
-            std::fs::copy(entry.path(), dest)?;
-        }
-    }
-    Ok(())
-}
-
-/// Copy a package into the profile so it loads on every start. Returns the installed extension.
-pub fn install(path: &Path) -> Result<Extension, String> {
-    let ext = Extension::load(path)?;
-    let dir = profile_dir().ok_or("no profile folder")?.join("extensions");
-    let dest = dir.join(&ext.id);
-    let _ = remove(&ext.id);
-    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-    if path.is_dir() {
-        copy_dir(path, &dest).map_err(|e| e.to_string())?;
-    } else {
-        std::fs::copy(path, &dest).map_err(|e| e.to_string())?;
-    }
-    Extension::load(&dest)
-}
-
-/// Remove an installed extension and its stored data. Returns whether it was installed.
-pub fn remove(id: &str) -> Result<bool, String> {
-    let Some(profile) = profile_dir() else { return Ok(false) };
-    if id.is_empty() || id.contains(['/', '\\']) || id.starts_with('.') {
-        return Err("not an extension id".to_string());
-    }
-    let dest = profile.join("extensions").join(id);
-    let found = dest.exists();
-    if dest.is_dir() {
-        std::fs::remove_dir_all(&dest).map_err(|e| e.to_string())?;
-    } else if found {
-        std::fs::remove_file(&dest).map_err(|e| e.to_string())?;
-    }
-    let _ = std::fs::remove_file(profile.join("extension-data").join(format!("{id}.json")));
-    Ok(found)
-}
-
-/// Load every installed extension. Does nothing, and creates nothing, when none is installed.
-pub fn load_installed() {
-    let Some(dir) = profile_dir().map(|p| p.join("extensions")) else { return };
-    let Ok(entries) = std::fs::read_dir(dir) else { return };
-    let mut paths: Vec<PathBuf> = entries.flatten().map(|e| e.path()).collect();
-    paths.sort();
-    for p in paths {
-        match Extension::load(&p) {
-            Ok(e) => {
-                add(e);
-            }
-            Err(e) => eprintln!("extension {}: {e}", p.display()),
-        }
-    }
-}
-
-fn data_file(id: &str) -> Option<PathBuf> {
-    let known = LOADED.read().ok()?.iter().any(|e| e.id == id);
-    known.then(|| data_dir()).flatten().map(|p| p.join("extension-data").join(format!("{id}.json")))
-}
-
-/// What extensions stored in a private session: kept for as long as it runs, and never written down.
-static UNWRITTEN: std::sync::Mutex<Vec<(String, String)>> = std::sync::Mutex::new(Vec::new());
-
-/// The JSON text an extension saved with `storage.local`, or `{}`.
-pub fn stored(id: &str) -> String {
-    if private() {
-        let kept = UNWRITTEN.lock().ok().and_then(|all| all.iter().find(|e| e.0 == id).map(|e| e.1.clone()));
-        return kept.unwrap_or_else(|| "{}".to_string());
-    }
-    data_file(id).and_then(|f| std::fs::read_to_string(f).ok()).unwrap_or_else(|| "{}".to_string())
-}
-
-pub fn store(id: &str, json: &str) {
-    if private() {
-        if let Ok(mut all) = UNWRITTEN.lock() {
-            all.retain(|e| e.0 != id);
-            all.push((id.to_string(), json.to_string()));
-        }
-        return;
-    }
-    if let Some(f) = data_file(id) {
-        if let Some(dir) = f.parent() {
-            let _ = std::fs::create_dir_all(dir);
-        }
-        let _ = std::fs::write(f, json);
-    }
-}
-
-/// The `about:extensions` page.
-pub fn about_page() -> String {
-    let esc = |s: &str| s.replace('&', "&amp;").replace('<', "&lt;");
-    let mut rows = String::new();
-    for e in all() {
-        rows.push_str(&format!(
-            "<div class=e><h2>{} <small>{}</small></h2><p>{}</p><p class=m>Manifest V{} &middot; {} content script group(s) &middot; id <code>{}</code><br>{}</p></div>",
-            esc(&e.name),
-            esc(&e.version),
-            esc(&e.description),
-            e.manifest_version,
-            e.scripts.len(),
-            esc(&e.id),
-            esc(&e.source.display().to_string())
-        ));
-    }
-    if rows.is_empty() {
-        rows = "<p>No extensions are loaded.</p>".to_string();
-    }
-    format!(
-        "<!DOCTYPE html><title>Extensions</title><style>body{{font-family:sans-serif;margin:40px;color:#1f2430}}h1{{font-size:26px}}h2{{font-size:17px;margin:0 0 6px}}small{{color:#6b7280;font-weight:normal}}.e{{border:1px solid #d9dde5;padding:14px 18px;margin:12px 0;background:#f7f8fb}}p{{margin:4px 0}}.m{{color:#6b7280;font-size:13px}}pre{{background:#f0f2f6;padding:10px}}</style>\
-<h1>Extensions</h1>{rows}<h2 style='margin-top:28px'>Add or remove</h2><p>Chrome packages (.crx, .zip or an unpacked folder) and Firefox packages (.xpi) are accepted.</p>\
-<pre>browser --install-extension=PATH\nbrowser --remove-extension=ID\nbrowser --load-extension=PATH   (this run only)</pre>"
-    )
 }
