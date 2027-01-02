@@ -141,8 +141,8 @@ struct Open {
 pub(crate) type Chosen = Option<Option<std::path::PathBuf>>;
 /// The same of any number of files.
 type Given = Option<Vec<std::path::PathBuf>>;
-/// The page that asked, if one did, and whether for a folder.
-type Asker = Option<(std::sync::mpsc::Sender<Cmd>, bool)>;
+/// The page that asked, if one did, and its address if it was for a folder.
+type Asker = Option<(std::sync::mpsc::Sender<Cmd>, Option<Url>)>;
 
 /// A page on its way: the tab's page thread is fetching and building it.
 struct Loading {
@@ -267,6 +267,8 @@ struct App {
     /// The user is being asked for a file to open; the answer comes here.
     choosing: bool,
     files: (std::sync::mpsc::Sender<(Asker, Given)>, std::sync::mpsc::Receiver<(Asker, Given)>),
+    /// Folders that were gone through, for the user to be asked about.
+    folders: (std::sync::mpsc::Sender<chooser::Folder>, std::sync::mpsc::Receiver<chooser::Folder>),
     /// Files are held over the window; and those just let go over it.
     dragging: bool,
     dropped: Vec<std::path::PathBuf>,
@@ -698,7 +700,7 @@ impl App {
                     crate::interact::copy(&mut self.clip, url.as_str());
                 }
             }
-            Act::OpenPicture | Act::OpenFrame | Act::OpenLinkWindow | Act::OpenLinkPrivate | Act::LookUp | Act::SaveLink | Act::SavePicture | Act::SavePage | Act::ReloadFrame | Act::Inspect => self.aside_run(act),
+            Act::OpenPicture | Act::OpenFrame | Act::OpenLinkWindow | Act::OpenLinkPrivate | Act::LookUp | Act::SaveLink | Act::SavePicture | Act::SavePage | Act::ReloadFrame | Act::Inspect | Act::Respell(_) | Act::Learn | Act::NoWords => self.aside_run(act),
             Act::CopyPicture => self.tabs[self.active].remote.send(Cmd::CopyPicture),
             Act::CopyPictureAddress => {
                 if let Some(url) = self.spot.picture.take() {
@@ -979,6 +981,7 @@ impl App {
                 }
             }
             Note::Choose(ask, to) => self.page_wants(i, ask, to),
+            Note::Folders(from, at, paths, to) => self.page_gets(i, from, at, paths, to),
             Note::Dropped(files) => {
                 if active {
                     self.show_dropped(files);
@@ -1037,7 +1040,7 @@ impl App {
             Note::AskClip(from) => self.page_asks_clip(i, from),
             Note::Spot(spot) => self.spot_told(i, spot),
             // A tab's page is in no frame.
-            Note::Up(_) => {}
+            Note::Up(_) | Note::Floats(_) => {}
             Note::KeyUnhandled(name) => {
                 if active {
                     let page = vh * 0.9;
@@ -2106,6 +2109,7 @@ fn new_app(url: Url, size: (u32, u32), wake: Wake, live: bool) -> App {
         clip: String::new(),
         choosing: false,
         files: std::sync::mpsc::channel(),
+        folders: std::sync::mpsc::channel(),
         dragging: false,
         dropped: Vec::new(),
         caret: None,
@@ -3255,7 +3259,8 @@ mod tests {
         // At twice the scale everything is twice the size; a menu of the page opens on the page.
         let page = snapshot(&urls[1..], (640, 400), 2.0, 1.0, Some("page"));
         assert_eq!((page.w, page.h), (640, 400 + 216));
-        assert_eq!(at(&page, 640 * 2 / 5 + 20, 216 + 120 + 20), 0xFF_FFFF);
+        // (Looked at beside its last entry, from below: without a printer it is an entry shorter.)
+        assert_eq!(at(&page, 640 * 2 / 5 + 20, page.h - 4 - 10 - 28), 0xFF_FFFF);
         let plain = snapshot(&urls, (640, 400), 1.0, 1.5, Some("no such menu"));
         assert_eq!(at(&plain, 600, 300), 0xC8_0000);
         assert_ne!(view.px, plain.px);

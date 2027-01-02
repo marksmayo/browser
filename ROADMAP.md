@@ -5,7 +5,7 @@ README is the scoreboard: every item here should end up moving an event there.
 
 ## How long it will take
 
-**About 245 hours of work, which is likely to be one to two weeks** (estimated on 1 January 2027).
+**About 241 hours of work, which is likely to be one to two weeks** (estimated on 1 January 2027).
 That is with coding agents doing the work, about three at a time:
 
 - Three at a time without a pause would be under 4 days, and one at a time 11 days.
@@ -25,11 +25,11 @@ Chrome in every page.
 |---|---:|---:|---:|---:|---:|---:|
 | 1. Targets | 1 | 1 | 0 | 0 | 0 | 0.5 |
 | 2. Extensions | 10 | 0 | 5 | 5 | 0 | 17.5 |
-| 3. Engine | 68 | 10 | 33 | 14 | 11 | 161 |
+| 3. Engine | 69 | 13 | 33 | 12 | 11 | 157.5 |
 | 4. Browser features | 23 | 6 | 7 | 6 | 4 | 57 |
 | 5. Benchmarks | 6 | 3 | 3 | 0 | 0 | 4.5 |
 | 6. Housekeeping | 4 | 1 | 3 | 0 | 0 | 3.5 |
-| **All** | **112** | **21** | **51** | **25** | **15** | **244** |
+| **All** | **113** | **24** | **51** | **23** | **15** | **240.5** |
 
 **Sizes** are working time for one coding agent, with its tests, builds and fixes:
 
@@ -113,18 +113,31 @@ Done:
   they load, navigation preload, messages, and registrations that last; the Cache API (`src/hoard.rs`), on
   disk for each origin and within a quota.
 - Frames: a world of its own for each frame of the page's origin (globals, modules, timers, location,
-  history, messages), drawn and clickable, with links that go where their target says. A frame of
+  history, messages), drawn, scrolled, typed and tabbed into (`src/frames.rs`, `src/frames/`), with links that
+  go where their target says. A frame of
   another origin is a page of its own (`src/apart.rs`): its own tree, script engine and thread, as a tab
   has, sharing with the page around it only pictures, input and messages. It scrolls, takes clicks and
   typing, follows its links, may refuse to be framed (`X-Frame-Options`, `frame-ancestors`), and sends
   the page around it elsewhere only after the user acted on it. An `<object>` shows a document as a frame does.
+  Every token of `sandbox` counts, in the attribute and in a policy (`src/sandbox.rs`): what is without
+  `allow-same-origin`, or came from a `data:` address, is of no origin and keeps nothing. `allow` and
+  `Permissions-Policy` are kept for the microphone, the clipboard and sound that begins by itself
+  (`src/policy.rs`). What a frame stores, cookies too, is kept apart by the site of the outermost page. Windows are
+  counted, named and reached however far off they are (`src/apart/ways.rs`), a page and its frames go back and on
+  together, and what is behind a frame without a background shows.
 - Forms (`src/interact.rs`): typing, selection, clipboard, undo, lists, focus by mouse and Tab,
-  validation, and sending by GET and POST. Dates, times, months and weeks are typed part by part in the
+  validation, and sending by GET and POST, into frames too. Dates, times, months and weeks are typed part by part in the
   order the system writes them (`src/fields.rs`, `src/dates.rs`) or taken from a calendar or clock; colours
   are mixed or typed; text fields and sliders have their `<datalist>` (`src/pickers.rs`). Files come from the
   system's chooser (`src/shell/chooser.rs`) or are dropped on the page, which learns what is in them but not
   where they are (`src/files.rs`). A bubble at the first invalid field says what is wrong (`src/validity.rs`),
-  and the caret blinks without the page being drawn again (`src/caret.rs`).
+  and the caret blinks without the page being drawn again (`src/caret.rs`). Lists and pickers reach out of the
+  frames they are in (`src/floats.rs`).
+- Editing (`src/editing.rs`, `src/edit.js`, `src/selection.js`): `contenteditable` and `designMode`, `execCommand` and
+  the questions that go with it, `beforeinput` with its ranges, an undo of its own, and pasting without scripts.
+  Words that are misspelt are underlined there and in fields, and the menu has others for them (`src/spell.rs`): by
+  the checker of Windows or macOS, or the Hunspell dictionaries that a Linux has. Nothing of it leaves the machine,
+  and the words a user adds are kept in Swish's own profile.
 - `alert`, `confirm` and `prompt` (`src/dialogs.rs`, `src/shell/dialogs.rs`): the script waits, the window and its
   other tabs do not; a tab that is not on show asks when it is looked at. Not from frames of another origin or
   in a sandbox without `allow-modals`, and a page that keeps asking can be told to stop.
@@ -142,15 +155,15 @@ Done:
 | 3.10 | Brio: the 4% of test262 that fail (`brio/tests/test262.rs` runs all of it; CI ranks the browsers on a tenth, and on the proposals, with `conformance/test262.py`): iterator helpers such as `Iterator.zip`, direct `eval`, `import defer`, `Array.fromAsync`, `await using`, `Atomics.waitAsync`. For `Temporal`: the calendars with months of their own, `toLocaleString`, and newer time zone rules than Windows has (its ICU is at 2022g) | M |
 | 3.74 | `Temporal`: the rules of the time zones from a table of our own: those of Windows are years old, and some Linux systems lack the older names, such as `US/Pacific` (some 55 KB; `zone.rs` can read it already) | S |
 | 3.75 | `Temporal`: the Chinese, Korean, Hebrew, Islamic, Persian, Coptic, Ethiopian and Indian calendars, and `toLocaleString` | M |
+| 3.76 | `window.open`: a script opens a tab or a window of its own after the user has acted, with its name, `opener` and `noopener`, and `close()` | M |
 | 3.11 | Brio: proper tail calls, decorators, `using`, async iterator helpers | M |
 | 3.12 | `Intl` in the engine, and for locales other than English | L |
 | 3.13 | WebAssembly: an interpreter of our own behind a `WebAssembly` object | L |
 | 3.14 | WebAssembly compiled, once 3.8 is there | L |
 | 3.15 | `beforeunload` with its "leave this page?", and `pagehide` and `unload`, none of which a page hears yet: the window has to ask the page before it closes a tab, goes elsewhere or quits, and not wait for one that does not answer. Dialogs of a frame that is of the page's origin but stands inside one of another | M |
-| 3.16 | Frames of the page's own origin: scrolling and typing inside them | M |
-| 3.17 | Frames of other origins: the rest of `sandbox`, `allow` and permission policies, storage kept apart by the outermost site, `window.frames[n]` and `length`, history, a see-through background | L |
-| 3.18 | `contenteditable` | L |
-| 3.19 | Pickers that reach outside of a small frame of another origin; an eyedropper; asking before a whole folder is given to a page; the `formdata` event, and forms sent into a frame by `target`; the files of a folder dropped on a page (`webkitGetAsEntry`) | M |
+| 3.17 | Frames, what is left: documents of one origin that are kept by different threads (one within a frame of another origin, or in two such frames) reaching into each other; scrolling a frame sideways, and `scrollIntoView` from a frame of another origin scrolling the page around it; frames where they were when a page is come back to from another; PDFs in a sandbox | M |
+| 3.18 | Editing, what is left: composed text (3.20) in editable content, not only in fields; lists made inside a `<p>` or a heading, and `formatBlock` on an item of a list, as Chrome has them; Delete before a table marking it; `insertHTML` of several paragraphs in the middle of a text. `src/testpages/editing/differs.txt` has each case | S |
+| 3.19 | Folders that are empty within one that is dropped on a page, which are left out, and `webkitEntries`; the spelling checker tried on a real Mac, and on Linux with its dictionaries; an eyedropper, which only browsers made from Chromium have | S |
 | 3.20 | Input methods for composed text | M |
 
 ### HTML
@@ -280,7 +293,7 @@ Done:
 | 3.52 | `<audio>`, what is left: playing a file while it still comes (radio, long recordings), streams as `srcObject`, `captureStream()`, text tracks; AAC, which is left out because of its patents; trying the sound out by ear: no loudspeaker has been opened in testing, on Windows, a Mac or Linux | M |
 | 3.53 | `<video>`: MP4 and WebM read, H.264 and VP9 decoded, sound and picture kept together, controls | XL |
 | 3.54 | AV1 and the machine's own video decoders; Media Source Extensions, which most streaming sites need | XL |
-| 3.55 | Web Audio and the microphone, what is left: echo cancelling, noise suppression and the other constraints, remembering what a site was allowed, `allow="microphone"` for frames of other origins; measured ears in place of the worked-out ones for `HRTF`; where in its script a processor went wrong if what it threw is no `Error`; trying a real microphone on each system, which has not been done | M |
+| 3.55 | Web Audio and the microphone, what is left: echo cancelling, noise suppression and the other constraints, remembering what a site was allowed; measured ears in place of the worked-out ones for `HRTF`; where in its script a processor went wrong if what it threw is no `Error`; trying a real microphone on each system, which has not been done | M |
 | 3.56 | WebRTC, beyond data channels: camera (capture on each system, asking the user), calls with the microphone and the sound out of 3.55, RTP, RTCP and SRTP, Opus, VP8 or H.264, an echo canceller; relays (TURN), IPv6, and announcing its made-up names on the network so that two that hide their addresses meet without a STUN server | XL |
 | 3.57 | PDF viewer: knockout groups, colour profiles, JBIG2 with Huffman codes; fields that are worked out or checked by the file's own scripts (none of them are run), forms that are XFA only | S |
 | 3.58 | Drawing by the GPU, smooth scrolling, and repainting only what changed | XL |
@@ -306,6 +319,7 @@ Done:
 | 3.62 | Content Security Policy: `style` attributes, `form-action`, `object-src`, `media-src`, `sandbox`, `report-uri` and `report-to` | M |
 | 3.63 | Certificate error pages, a way to look at a site's certificate, the HSTS preload list | M |
 | 3.64 | Proxies: the system's settings, SOCKS, automatic configuration, WebSockets through one | M |
+| 3.77 | A proper user agent, so that fewer sites answer 403. Decided by Mark on 2 January 2027: the usual names of Chrome with Swish at the end (`… AppleWebKit/537.36 (KHTML, like Gecko) Chrome/… Safari/537.36 Swish/0.1`), as Edge and Opera do, in place of `Gliss/0.1 Swish/0.1`. `navigator` and workers say the same, and `Sec-CH-UA` and `navigator.userAgentData` agree with it and name Swish. Measure before and after which popular sites refuse, and that none comes out worse for being sent Chrome's code | S |
 | 3.65 | Device APIs (WebUSB, Web Serial, Web Bluetooth): last, and only behind a permission prompt | XL |
 
 ## 4. Browser features
@@ -363,7 +377,7 @@ Done:
 |---|---|:---:|
 | 4.2 | Menus: undo and redo, downloads | S |
 | 4.4 | Bookmarks and history, what is left: the history of other browsers, separators, showing what a bookmarklet returns as a page, the list of the Back button after a long press | S |
-| 4.5 | Downloads, what is left: saving a page with all that it brings in (its pictures, styles and scripts), and `allow-downloads` in the `sandbox` of frames of other sites | S |
+| 4.5 | Downloads, what is left: saving a page with all that it brings in (its pictures, styles and scripts) | S |
 | 4.6 | Session restore: going on by itself after the system was shut down, state of pages that JSON cannot hold, the choice on the settings page | S |
 | 4.7 | A settings page | M |
 | 4.8 | Tabs: dragging, pinning, searching; full screen | M |

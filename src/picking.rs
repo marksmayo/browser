@@ -63,7 +63,7 @@ impl Page {
     }
 
     /// Where a point of the page is in the document of a frame, whether it is over the frame or not.
-    fn within(&self, doc: NodeId, x: f32, y: f32) -> Option<(f32, f32)> {
+    pub(crate) fn within(&self, doc: NodeId, x: f32, y: f32) -> Option<(f32, f32)> {
         if doc == Dom::ROOT {
             return Some((x, y));
         }
@@ -82,11 +82,20 @@ impl Page {
         let doc = hit.map_or(Dom::ROOT, |n| self.dom.top(n));
         let none = |dom: &Dom, styles: &StyleTree, _: &mut Fonts| hit.and_then(|n| if dom.element(n).is_some() { Some(n) } else { dom.shown_in(n) }).and_then(|n| styles.styles.get(n)?.as_ref()).is_some_and(|s| s.user_select == UserSelect::None);
         // What cannot be selected does not end a selection either.
-        if self.styled(net, fonts, doc, none).unwrap_or(false) {
+        if hit.is_none_or(|n| crate::editing::mode(&self.dom, n).is_none()) && self.styled(net, fonts, doc, none).unwrap_or(false) {
             return;
         }
         let old = self.dom.chosen.get(doc);
-        let Some((_, p, on)) = self.place(Some(doc), x, y, fonts) else {
+        // In what is edited there are places without text as well.
+        let top = hit.and_then(|n| crate::editing::host(&self.dom, n));
+        let edited = top.zip(self.within(doc, x, y)).and_then(|(t, at)| self.edit_place(net, fonts, t, hit, at));
+        if let (Some(_), Some(n), 1) = (edited, hit.filter(|&n| self.dom.tag(n) == "img"), clicks) {
+            if let Some(r) = self.around_thing(n) {
+                self.choose_range(net, fonts, doc, Some(r));
+                return;
+            }
+        }
+        let Some((_, p, on)) = edited.map(|p| (doc, p, true)).or_else(|| self.place(Some(doc), x, y, fonts)) else {
             self.choose_range(net, fonts, doc, None);
             return;
         };
@@ -96,6 +105,7 @@ impl Page {
             // A press in what is selected only ends the selection when it comes up again there.
             if from != to && select::order(&self.dom, from, p) != Ordering::Greater && select::order(&self.dom, p, to) == Ordering::Less {
                 self.input.within = true;
+                self.input.spot = edited;
                 return;
             }
         }
@@ -115,6 +125,8 @@ impl Page {
             return;
         }
         let (from, to, last) = self.styled(net, fonts, doc, |dom, styles, _| around(dom, styles, p, grain)).unwrap_or((p, p, p));
+        // What is edited is not selected together with what is not.
+        let last = if top.is_some_and(|t| !self.dom.holds(t, Some(last.node))) { to } else { last };
         self.input.picking = Some(Grab { doc, from, to, grain, at: now });
         self.choose_range(net, fonts, doc, Some(Range { anchor: from, focus: last }));
     }
@@ -124,7 +136,11 @@ impl Page {
         let Some(mut g) = self.input.picking else { return };
         g.at = (x, y - self.view.0);
         self.input.picking = Some(g);
-        let Some((_, p, _)) = self.place(Some(g.doc), x, y, fonts) else { return };
+        let edited = crate::editing::host(&self.dom, g.from.node).filter(|_| self.holds_range(&Range { anchor: g.from, focus: g.to })).zip(self.within(g.doc, x, y)).and_then(|(t, at)| {
+            let hit = self.find(x, y).map(|h| h.0);
+            self.edit_place(net, fonts, t, hit, at)
+        });
+        let Some(p) = edited.or_else(|| self.place(Some(g.doc), x, y, fonts).map(|r| r.1)) else { return };
         let (from, to) = match g.grain {
             Grain::Character => (p, p),
             grain => self.styled(net, fonts, g.doc, |dom, styles, _| around(dom, styles, p, grain)).map_or((p, p), |r| (r.0, r.1)),
@@ -151,6 +167,10 @@ impl Page {
                 }
                 return true;
             }
+        }
+        if self.pick_scroll_frame(net, fonts, g.doc, g.at) {
+            self.pick_drag(net, fonts, g.at.0, g.at.1 + scroll);
+            return true;
         }
         if past == 0.0 {
             return false;
@@ -182,7 +202,8 @@ impl Page {
         self.input.picking = None;
         if std::mem::take(&mut self.input.within) {
             let doc = self.dom.chosen.hand;
-            self.choose_range(net, fonts, doc, None);
+            let to = self.input.spot.take().map(Range::at).filter(|r| self.holds_range(r));
+            self.choose_range(net, fonts, doc, to);
         }
     }
 
@@ -214,9 +235,16 @@ impl Page {
     }
 
     /// Whether both ends are still in the same document.
-    fn holds_range(&self, r: &Range) -> bool {
+    pub(crate) fn holds_range(&self, r: &Range) -> bool {
         let n = self.dom.nodes.len();
         r.anchor.node < n && r.focus.node < n && self.dom.top(r.anchor.node) == self.dom.top(r.focus.node)
+    }
+
+    /// An element as the one thing that is selected.
+    fn around_thing(&self, n: NodeId) -> Option<Range> {
+        let node = self.dom.nodes[n].parent?;
+        let at = self.dom.nodes[node].children.iter().position(|&c| c == n)?;
+        Some(Range { anchor: Point { node, at }, focus: Point { node, at: at + 1 } })
     }
 
     /// Select everything in the document in hand.
@@ -280,6 +308,8 @@ impl Page {
             } else if bottom > scroll + vh {
                 self.pending_scroll = Some(bottom - vh + 10.0);
             }
+        } else {
+            self.show_in_frames(net, fonts, doc, (top, bottom), 10.0);
         }
     }
 
@@ -302,15 +332,15 @@ impl Page {
     }
 
     /// What is marked in the page and its frames, for the painter.
-    pub(crate) fn marks(&mut self) -> std::rc::Rc<Marks> {
+    pub(crate) fn marks(&mut self, fonts: &mut Fonts) -> std::rc::Rc<Marks> {
         let ids: Vec<(NodeId, *const LBox, u32)> = std::iter::once(Dom::ROOT).chain(self.dom.frames.keys().copied()).filter_map(|d| self.laid(d).map(|l| (d, l.0 as *const LBox, l.0.stamp()))).collect();
-        let key = (self.dom.chosen.clone(), ids, self.sought.as_ref().map_or(0, |s| s.stamp), crate::dom::changes());
+        let key = (self.dom.chosen.clone(), ids, self.sought.as_ref().map_or(0, |s| s.stamp), crate::dom::changes(), (self.dom.ui.focus, self.slips_key()));
         if let Some((old, marks)) = &self.marked {
             if *old == key {
                 return marks.clone();
             }
         }
-        let mut out = Marks::default();
+        let mut out = Marks { caret: self.edit_caret(fonts), ..Default::default() };
         for &(doc, ..) in &key.1 {
             let mut wanted: crate::map::HashMap<NodeId, Vec<(usize, usize, How)>> = Default::default();
             let mut things = Default::default();
@@ -321,6 +351,7 @@ impl Page {
                 things = all.things;
             }
             self.mark_found(doc, &mut wanted);
+            self.mark_slips(doc, &mut wanted);
             let Some((root, _)) = self.laid(doc) else { continue };
             select::mark(root, &self.dom, &wanted, &mut out);
             select::mark_things(root, &things, &mut out);

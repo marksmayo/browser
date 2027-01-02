@@ -48,11 +48,13 @@ pub struct Order {
     pub page: Option<Url>,
     /// The page or worker as service workers know it.
     pub holder: u64,
+    /// What it is held to, which the worker is too.
+    pub standing: crate::sandbox::Standing,
 }
 
 /// May a page start a worker from this address?
 pub fn allowed(url: &Url, page: Option<&Url>) -> bool {
-    url.scheme() == "data" || page.is_some_and(|p| p.origin() == url.origin() || (p.scheme() == "file" && url.scheme() == "file") || crate::workers::own_blob(url, p))
+    url.scheme() == "data" || page.is_some_and(|p| crate::sandbox::own(p, url) || (p.scheme() == "file" && url.scheme() == "file") || own_blob(url, crate::sandbox::origin(p)))
 }
 
 pub fn start(order: Order, up: Up, tx: Sender<Sent>, rx: Receiver<Sent>) -> Handle {
@@ -78,8 +80,9 @@ pub fn start(order: Order, up: Up, tx: Sender<Sent>, rx: Receiver<Sent>) -> Hand
 }
 
 fn run(order: Order, stop: Arc<AtomicBool>) {
-    let Order { url, module, name, page, holder } = order;
-    let mut net = Net { page, client: holder, dest: "worker", ..Net::default() };
+    let Order { url, module, name, page, holder, standing } = order;
+    crate::sandbox::stand(standing.clone());
+    let mut net = Net { page, top: standing.top, opaque: standing.opaque, client: holder, dest: "worker", ..Net::default() };
     let far = matches!(url.scheme(), "http" | "https");
     let mut ask = || net.for_script(&url, "GET", &[], None, Mode::SameOrigin, Credentials::SameOrigin);
     let got = if far { crate::js::meanwhile(ask) } else { ask() }.ok().filter(|r| r.status < 400);
@@ -192,7 +195,6 @@ pub fn blob(url: &str) -> Option<Held> {
 }
 
 /// Was the blob: address made by a page of this origin?
-pub fn own_blob(url: &Url, page: &Url) -> bool {
-    let of = |u: &Url| if u.scheme() == "blob" { u.path().rsplit_once('/').map_or(String::new(), |p| p.0.to_string()) } else { crate::js::origin_text(u) };
-    url.scheme() == "blob" && of(url) == of(page)
+pub fn own_blob(url: &Url, origin: String) -> bool {
+    url.scheme() == "blob" && url.path().rsplit_once('/').is_some_and(|p| p.0 == origin)
 }

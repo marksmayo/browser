@@ -120,7 +120,8 @@ fn two_connections_in_a_page_open_channels_and_talk() {
     p.until("log.includes('agreed')", 20);
     // The one that offered numbers its channels as the server of the handshake does; the address
     // of this machine is told to the page only as a name.
-    assert_eq!(p.ask("[chat.id, fast.id, a.sctp.state, a.sctp.maxMessageSize, a.canTrickleIceCandidates, b.canTrickleIceCandidates, a.signalingState, b.signalingState]"), r#"[1,3,"connecting",262144,true,true,"stable","stable"]"#);
+    // (On a quick machine the two may be joined by now.)
+    assert_eq!(p.ask("[chat.id, fast.id, ['connecting', 'connected'].includes(a.sctp.state), a.sctp.maxMessageSize, a.canTrickleIceCandidates, b.canTrickleIceCandidates, a.signalingState, b.signalingState]"), r#"[1,3,true,262144,true,true,"stable","stable"]"#);
     if crate::net::proxy().is_some() {
         // Through a go-between nothing is sent around it: nothing is found, and nothing connects.
         p.until("a.iceGatheringState === 'complete'", 20);

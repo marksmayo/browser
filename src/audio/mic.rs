@@ -29,8 +29,9 @@ thread_local! {
 }
 
 pub fn leave() -> Leave {
-    // A frame of another origin is not to have any. A made-up one harms nobody, if there is nobody to ask.
-    if crate::apart::framed() {
+    // A page that is held apart from its origin is not to have any, whatever it is given: nobody could say who
+    // asks. A made-up one harms nobody, if there is nobody to ask.
+    if crate::sandbox::opaque() || !crate::policy::allows(0, "microphone") {
         Leave::No
     } else if device::made_up() && !device::WINDOW.load(Relaxed) {
         Leave::Yes
@@ -75,11 +76,12 @@ pub fn count(more: isize) {
     ON.set((n.saturating_add_signed(more), told));
 }
 
-/// Whether the microphone is on, if that changed since this was last asked.
+/// Whether the microphone is on, here or in a frame of another origin, if that changed since this was last asked.
 pub fn turned() -> Option<bool> {
     let (n, told) = ON.get();
-    ON.set((n, n > 0));
-    (told != (n > 0)).then_some(n > 0)
+    let on = n > 0 || crate::apart::listening();
+    ON.set((n, on));
+    (told != on).then_some(on)
 }
 
 /// A new page, which has been told nothing.

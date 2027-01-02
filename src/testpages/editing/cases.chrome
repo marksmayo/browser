@@ -1,0 +1,450 @@
+foo|bar  insertText=x
+    foox|bar
+|foo  insertText=x
+    x|foo
+foo|  insertText=x
+    foox|
+|  insertText=x
+    x|
+<p>|</p>  insertText=x
+    <p>{|}</p>  # insertText false
+<p><br>|</p>  insertText=x
+    <p>x|</p>
+<p>|<br></p>  insertText=x
+    <p>x|</p>
+foo|  insertText= 
+    foo&nbsp;|
+foo|  insertText= ;insertText=b
+    foo b|
+foo|  insertText= ;insertText= ;insertText= ;insertText=b
+    foo&nbsp; &nbsp;b|
+foo| bar  insertText= 
+    foo&nbsp;| bar
+|foo  insertText= 
+    &nbsp;|foo
+foo| bar  insertText= ;insertText= 
+    foo&nbsp; |&nbsp;bar
+f[oo]bar  insertText=x
+    fx|bar
+<b>f[oo</b>b]ar  insertText=x
+    <b>fx|</b>ar
+f[oo<b>b]ar</b>  insertText=x
+    fx|<b>ar</b>
+<b>foo</b>|bar  insertText=x
+    <b>foox|</b>bar
+foo<b>|bar</b>  insertText=x
+    foox|<b>bar</b>
+<a href="x">foo|</a>  insertText=x
+    <a href="x">foo</a>x|
+<a href="x">foo</a>|  insertText=x
+    <a href="x">foo</a>x|
+<a href="x">|foo</a>  insertText=x
+    x|<a href="x">foo</a>
+<a href="x">fo|o</a>  insertText=x
+    <a href="x">fox|o</a>
+[foo]  insertText=x
+    x|
+<b>[foo]</b>  insertText=x
+    <b>x|</b>
+<p>[foo]</p>  insertText=x
+    <p>x|</p>
+<p><b>[foo]</b></p>  insertText=x
+    <p><b>x|</b></p>
+<p>a[foo</p><p>bar]b</p>  insertText=x
+    <p>ax|b</p>
+<p>[foo</p><p>bar]</p>  insertText=x
+    <p>x|</p>
+foo|  insertText=a~b
+    fooa<div>b|</div>
+foo|  insertText=x  {"events":1}
+    foox|  # input:insertText:x
+f[o]o  insertText=x  {"events":1}
+    fx|o  # input:insertText:x
+foo|  insertParagraph  {"events":1}
+    foo<div>{|}<br></div>  # input:insertParagraph:null
+foo|  insertLineBreak  {"events":1}
+    foo<br>{|}<br>  # input:insertLineBreak:null
+foo|  delete  {"events":1}
+    fo|  # input:deleteContentBackward:null
+|foo  forwardDelete  {"events":1}
+    |oo  # input:deleteContentForward:null
+f[o]o  delete  {"events":1}
+    f|o  # input:deleteContentBackward:null
+[foo]  bold  {"events":1}
+    <b>[foo]</b>  # input:formatBold:null
+[foo]  italic  {"events":1}
+    <i>[foo]</i>  # input:formatItalic:null
+[foo]  createLink=http://a/  {"events":1}
+    <a href="http://a/">[foo]</a>  # input:insertLink:http://a/
+[foo]  insertHTML=<b>x</b>  {"events":1}
+    <b>x|</b>  # input::null
+[foo]  insertUnorderedList  {"events":1}
+    <ul><li>[foo]</li></ul>  # input:insertUnorderedList:null
+[foo]  formatBlock=h1  {"events":1}
+    <h1>[foo]</h1>  # input::null
+[foo]  justifyCenter  {"events":1}
+    <div style="text-align: center;">[foo]</div>  # input:formatJustifyCenter:null
+[foo]  indent  {"events":1}
+    <blockquote style="margin: 0 0 0 40px; border: none; padding: 0px;">[foo]</blockquote>  # input:formatIndent:null
+[foo]  foreColor=red  {"events":1}
+    <font color="#ff0000">[foo]</font>  # input::null
+foo|  insertText=x;undo;redo  {"events":1}
+    foox|  # input:insertText:x input:historyUndo:null input:historyRedo:null
+[foo]  removeFormat  {"events":1}
+    [foo]  # input:formatRemove:null
+[foo]  fontSize=5  {"events":1}
+    <font size="5">[foo]</font>  # input::null
+[foo]  fontName=Arial  {"events":1}
+    <font face="Arial">[foo]</font>  # input::null
+[foo]  insertHorizontalRule  {"events":1}
+    <hr>{|}  # input::null
+[foo]  insertImage=x.png  {"events":1}
+    <img src="x.png">{|}  # input::null
+<a href=x>[foo]</a>  unlink  {"events":1}
+    [foo]  # input::null
+[foo]  hiliteColor=red  {"events":1}
+    <span style="background-color: red;">[foo]</span>  # input::null
+foo |  insertText=x
+    foox|
+foo&nbsp;|  insertText=x
+    foo x|
+foo&nbsp;|bar  insertText=x
+    foo x|bar
+foo |  insertText=x  {"style":"white-space:pre-wrap"}
+    foo x|
+foo|  insertText=   {"style":"white-space:pre-wrap"}
+    foo |
+foo|bar  insertParagraph
+    foo<div>|bar</div>
+foo|  insertParagraph
+    foo<div>{|}<br></div>
+|foo  insertParagraph
+    <div><br></div>|foo
+|  insertParagraph
+    <div><br></div><div>{|}<br></div>
+<p>foo|bar</p>  insertParagraph
+    <p>foo</p><p>|bar</p>
+<p>foo|</p>  insertParagraph
+    <p>foo</p><p>{|}<br></p>
+<p>|foo</p>  insertParagraph
+    <p><br></p><p>|foo</p>
+<p>|<br></p>  insertParagraph
+    <p><br></p><p>{|}<br></p>
+<div>foo|bar</div>  insertParagraph
+    <div>foo</div><div>|bar</div>
+<div>foo|</div>  insertParagraph
+    <div>foo</div><div>{|}<br></div>
+<h1>foo|bar</h1>  insertParagraph
+    <h1>foo</h1><h1>|bar</h1>
+<h1>foo|</h1>  insertParagraph
+    <h1>foo</h1><div>{|}<br></div>
+<h1>|foo</h1>  insertParagraph
+    <h1><br></h1><h1>|foo</h1>
+<p id=a class=b style="color:red">foo|bar</p>  insertParagraph
+    <p id="a" class="b" style="color:red">foo</p><p id="a" class="b" style="color:red">|bar</p>
+<p id=a class=b style="color:red">foo|</p>  insertParagraph
+    <p id="a" class="b" style="color:red">foo</p><p id="a" class="b" style="color:red">{|}<br></p>
+<p><b>foo|bar</b></p>  insertParagraph
+    <p><b>foo</b></p><p><b>|bar</b></p>
+<p><b>foo|</b></p>  insertParagraph
+    <p><b>foo</b></p><p><b>{|}<br></b></p>
+<p><b>foo|</b></p>  insertParagraph;insertText=x
+    <p><b>foo</b></p><p><b>x|</b></p>
+<p><b>|foo</b></p>  insertParagraph
+    <p><b><br></b></p><p><b>|foo</b></p>
+<p><b>foo</b>|bar</p>  insertParagraph
+    <p><b>foo</b></p><p>|bar</p>
+<p>foo |bar</p>  insertParagraph
+    <p>foo&nbsp;</p><p>|bar</p>
+<p>foo| bar</p>  insertParagraph
+    <p>foo</p><p>|&nbsp;bar</p>
+<p><a href="x">foo|</a></p>  insertParagraph
+    <p><a href="x">foo</a></p><p>{|}<br></p>
+<p><a href="x">fo|o</a></p>  insertParagraph
+    <p><a href="x">fo</a></p><p><a href="x">|o</a></p>
+<ul><li>foo|bar</li></ul>  insertParagraph
+    <ul><li>foo</li><li>|bar</li></ul>
+<ul><li>foo|</li></ul>  insertParagraph
+    <ul><li>foo</li><li>{|}<br></li></ul>
+<ul><li>|foo</li></ul>  insertParagraph
+    <ul><li><br></li><li>|foo</li></ul>
+<ul><li>foo</li><li>|<br></li></ul>  insertParagraph
+    <ul><li>foo</li></ul><div>{|}<br></div>
+<ul><li>|<br></li></ul>  insertParagraph
+    <div>{|}<br></div>
+<ul><li>a</li><li>|<br></li><li>b</li></ul>  insertParagraph
+    <ul><li>a</li></ul><div>{|}<br></div><ul><li>b</li></ul>
+<ul><li>a<ul><li>b</li><li>|<br></li></ul></li></ul>  insertParagraph
+    <ul><li>a</li><ul><li>b</li></ul><li>{|}<br></li></ul>
+<ul><li>|<br></li><li>b</li></ul>  insertParagraph
+    <div>{|}<br></div><ul><li>b</li></ul>
+<ul><li><p>foo|bar</p></li></ul>  insertParagraph
+    <ul><li><p>foo</p></li><li><p>|bar</p></li></ul>
+<ul><li><p>foo|</p></li></ul>  insertParagraph
+    <ul><li><p>foo</p></li><li><p>{|}<br></p></li></ul>
+<blockquote>foo|bar</blockquote>  insertParagraph
+    <blockquote>foo</blockquote><blockquote>|bar</blockquote>
+<blockquote><p>foo|</p></blockquote>  insertParagraph
+    <blockquote><p>foo</p><p>{|}<br></p></blockquote>
+<blockquote>foo|</blockquote>  insertParagraph
+    <blockquote>foo</blockquote><blockquote>{|}<br></blockquote>
+<table><tbody><tr><td>foo|bar</td></tr></tbody></table>  insertParagraph
+    <table><tbody><tr><td>foo<br>|bar</td></tr></tbody></table>
+<table><tbody><tr><td>foo|</td></tr></tbody></table>  insertParagraph
+    <table><tbody><tr><td>foo<br>{|}<br></td></tr></tbody></table>
+<pre>foo|bar</pre>  insertParagraph
+    <pre>foo<br>|bar</pre>
+<pre>foo|</pre>  insertParagraph
+    <pre>foo<br>{|}<br></pre>
+<dl><dt>foo|</dt></dl>  insertParagraph
+    <dl><dt>foo</dt><dt>{|}<br></dt></dl>
+<dl><dd>foo|bar</dd></dl>  insertParagraph
+    <dl><dd>foo</dd><dd>|bar</dd></dl>
+<p>f[oo</p><p>b]ar</p>  insertParagraph
+    <p>f</p><p>|ar</p>
+<p>f[o]o</p>  insertParagraph
+    <p>f</p><p>|o</p>
+foo|bar  defaultParagraphSeparator=p;insertParagraph
+    foo<p>|bar</p>
+foo<br>ba|r<br>baz  insertParagraph
+    foo<br>ba<div>|r<br>baz</div>
+<p>foo</p>ba|r<p>baz</p>  insertParagraph
+    <p>foo</p>ba<div>|r<p>baz</p></div>
+foo|  insertParagraph;insertParagraph;insertText=x
+    foo<div><br></div><div>x|</div>
+<address>foo|</address>  insertParagraph
+    <address>foo</address><address>{|}<br></address>
+<p>foo<br>|</p>  insertParagraph
+    <p>foo<br></p><p>{|}<br></p>
+<p>foo<br>|bar</p>  insertParagraph
+    <p>foo<br><br></p><p>|bar</p>
+foo|bar  insertParagraph  {"ce":"plaintext-only"}
+    foo<div>|bar</div>
+foo|  insertParagraph  {"ce":"plaintext-only"}
+    foo<div>{|}<br></div>
+foo|  insertParagraph;insertText=x  {"ce":"plaintext-only"}
+    foo<div>x|</div>
+[foo]  bold  {"ce":"plaintext-only"}
+    [foo]  # bold false
+f[oo]  ?=bold  {"ce":"plaintext-only"}
+    f[oo]  # bold=false/false/false/false
+foo|  insertHTML=<b>x</b>  {"ce":"plaintext-only"}
+    foox|
+foo|bar  insertParagraph  {"ce":"plaintext-only","style":"white-space:pre-wrap"}
+    foo<div>|bar</div>
+foo|  insertParagraph  {"ce":"plaintext-only","style":"white-space:pre-wrap"}
+    foo<div>{|}<br></div>
+foo|bar  insertLineBreak
+    foo<br>|bar
+foo|  insertLineBreak
+    foo<br>{|}<br>
+|foo  insertLineBreak
+    <br>|foo
+<p>foo|bar</p>  insertLineBreak
+    <p>foo<br>|bar</p>
+<p>foo|</p>  insertLineBreak
+    <p>foo<br>{|}<br></p>
+<p>foo|</p>  insertLineBreak;insertText=x
+    <p>foo<br>x|</p>
+<p><b>foo|</b></p>  insertLineBreak
+    <p><b>foo<br>{|}<br></b></p>
+<p>f[o]o</p>  insertLineBreak
+    <p>f<br>|o</p>
+<p>|<br></p>  insertLineBreak
+    <p><br>{|}<br></p>
+foo|  insertLineBreak  {"style":"white-space:pre-wrap"}
+    foo\n|\n
+fo|o  insertLineBreak  {"style":"white-space:pre-wrap"}
+    fo\n|o
+foo |bar  insertLineBreak
+    foo <br>|bar
+foo| bar  insertLineBreak
+    foo<br>|&nbsp;bar
+<pre>foo|</pre>  insertLineBreak
+    <pre>foo<br>{|}<br></pre>
+foo|<br>bar  insertLineBreak
+    foo<br>{|}<br>bar
+foo|bar  delete
+    fo|bar
+f|  delete
+    {|}<br>
+|foo  delete
+    |foo
+<p>f|</p>  delete
+    <p>{|}<br></p>
+<p><b>f|</b></p>  delete
+    <p>{|}<br></p>
+<p><b>f|</b></p>  delete;insertText=x
+    <p><b>x|</b></p>
+<p>a<b>f|</b></p>  delete
+    <p>a|</p>
+<p>a<b>f|</b></p>  delete;insertText=x
+    <p>a<b>x|</b></p>
+<p>a<b>f|</b>b</p>  delete
+    <p>a|b</p>
+a<b>|f</b>  delete
+    <b>|f</b>
+<p>foo</p><p>|bar</p>  delete
+    <p>foo|bar</p>
+<p>foo</p><p>|<br></p>  delete
+    <p>foo|</p>
+<p><br></p><p>|bar</p>  delete
+    <p>|bar</p>
+<p>foo</p><h1>|bar</h1>  delete
+    <p>foo|bar</p>
+<h1>foo</h1><p>|bar</p>  delete
+    <h1>foo|bar</h1>
+<h1>foo</h1><p>|<br></p>  delete
+    <h1>foo|</h1>
+<p>foo</p><p style="color:red">|bar</p>  delete
+    <p>foo|<span style="color: red;">bar</span></p>
+<p>foo</p><p><b>|bar</b></p>  delete
+    <p>foo|<b>bar</b></p>
+foo<p>|bar</p>  delete
+    foo|bar
+<p>foo</p>|bar  delete
+    <p>foo|bar</p>
+<p>foo</p>|bar<p>baz</p>  delete
+    <p>foo|bar</p><p>baz</p>
+foo<br>|bar  delete
+    foo|bar
+foo<br>|  delete
+    fo|<br>
+foo<br>|<br>  delete
+    foo|<br>
+foo<br><br>|bar  delete
+    foo<br>|bar
+<ul><li>|foo</li></ul>  delete
+    <ul><li>|foo</li></ul>
+<ul><li>a</li><li>|foo</li></ul>  delete
+    <ul><li>a|foo</li></ul>
+<ul><li>a</li><li>|<br></li></ul>  delete
+    <ul><li>a|</li></ul>
+<p>a</p><ul><li>|foo</li><li>b</li></ul>  delete
+    <p>a|foo</p><ul><li>b</li></ul>
+<ul><li>a</li></ul><p>|foo</p>  delete
+    <ul><li>a|foo</li></ul>
+<ul><li>a<ul><li>|b</li></ul></li></ul>  delete
+    <ul><li>a|b</li></ul>
+<p>x</p><ul><li>|<br></li></ul>  delete
+    <p>x|</p>
+<ul><li>a</li><li>b|</li></ul>  delete
+    <ul><li>a</li><li>{|}<br></li></ul>
+<blockquote>|foo</blockquote>  delete
+    <blockquote>|foo</blockquote>
+<p>a</p><blockquote>|foo</blockquote>  delete
+    <p>a|foo</p>
+<h1>|foo</h1>  delete
+    <h1>|foo</h1>
+<h1>|<br></h1>  delete
+    {|}
+<p>a</p><hr><p>|b</p>  delete
+    <p>a</p><p>|b</p>
+a<img>|b  delete
+    a|b
+<p>a</p><img>|  delete
+    <p>a|</p>
+<table><tbody><tr><td>a</td><td>|b</td></tr></tbody></table>  delete
+    <table><tbody><tr><td>a</td><td>|b</td></tr></tbody></table>
+<table><tbody><tr><td>a</td></tr></tbody></table><p>|b</p>  delete
+    <table><tbody><tr><td>a</td></tr></tbody></table>|b
+<p>a</p><table><tbody><tr><td>|b</td></tr></tbody></table>  delete
+    <p>a</p><table><tbody><tr><td>|b</td></tr></tbody></table>
+<table><tbody><tr><td>[a</td><td>b]</td></tr></tbody></table>  delete
+    {|}<br>
+a |b  delete
+    a|b
+a b|  delete
+    a&nbsp;|
+a b| c  delete
+    a&nbsp;| c
+a&nbsp;|b  delete
+    a|b
+a [b] c  delete
+    a&nbsp;| c
+[a] b  delete
+    |&nbsp;b
+a [b]  delete
+    a&nbsp;|
+a👩‍👧|b  delete
+    a|b
+aé|b  delete
+    ae|b
+a <b>b|</b> c  delete
+    a |&nbsp;c
+<p>f[oo</p><p>b]ar</p>  delete
+    <p>f|ar</p>
+<p>[foo</p><p>bar]</p>  delete
+    <p>{|}<br></p>
+<p>[foo</p><p>]bar</p>  delete
+    <p>|bar</p>
+<p>f[oo</p><p>]bar</p>  delete
+    <p>f|bar</p>
+<p>foo[</p><p>]bar</p>  delete
+    <p>foo|bar</p>
+<p>f[oo</p><p>x</p><h1>b]ar</h1>  delete
+    <p>f|ar</p>
+<h1>f[oo</h1><p>b]ar</p>  delete
+    <h1>f|ar</h1>
+<ul><li>f[oo</li><li>b]ar</li></ul>  delete
+    <ul><li>f|ar</li></ul>
+<p>f[oo</p><ul><li>b]ar</li><li>c</li></ul>  delete
+    <p>f|ar</p><ul><li>c</li></ul>
+<p><b>f[oo</b></p><p><i>b]ar</i></p>  delete
+    <p><b>f|</b><i>ar</i></p>
+<p>a</p><p>[foo]</p><p>b</p>  delete
+    <p>a</p><p>{|}<br></p><p>b</p>
+[foo]  delete
+    {|}<br>
+<b>[foo]</b>  delete
+    {|}<br>
+<b>[foo]</b>bar  delete
+    |bar
+a<b>[foo]</b>bar  delete
+    a|bar
+a[<b>foo</b>]bar  delete
+    a|bar
+a[<b>foo</b>]bar  delete;insertText=x
+    a<b>x|</b>bar
+a<b>[foo]</b>bar  delete;insertText=x
+    a<b>x|</b>bar
+{<p>foo</p>  selectAll;delete
+    {|}<br>
+<h1>foo</h1><p>b</p>  selectAll;delete
+    <h1>{|}<br></h1>
+<ul><li>foo</li></ul>  selectAll;delete
+    <ul><li>{|}<br></li></ul>
+<ul><li>[foo</li><li>bar]</li></ul>  delete
+    <ul><li>{|}<br></li></ul>
+<p>x</p><ul><li>[foo</li><li>bar]</li></ul><p>y</p>  delete
+    <p>x</p><ul><li>{|}<br></li></ul><p>y</p>
+|foo  forwardDelete
+    |oo
+foo|  forwardDelete
+    foo|
+<p>foo|</p><p>bar</p>  forwardDelete
+    <p>foo|bar</p>
+<p>|<br></p><p>bar</p>  forwardDelete
+    <p>|bar</p>
+<p>foo|</p><p><br></p>  forwardDelete
+    <p>foo|</p>
+<p>foo|</p><h1>bar</h1>  forwardDelete
+    <p>foo|bar</p>
+foo|<br>bar  forwardDelete
+    foo|bar
+<p>f|</p>  forwardDelete
+    <p>f|</p>
+a| b  forwardDelete
+    a|b
+<ul><li>a|</li><li>b</li></ul>  forwardDelete
+    <ul><li>a|b</li></ul>
+<p>a|</p><ul><li>b</li></ul>  forwardDelete
+    <p>a|b</p>
+<p>a|</p><hr><p>b</p>  forwardDelete
+    <p>a|</p><p>b</p>
+a|<img>b  forwardDelete
+    a|b
+<p>a|</p><table><tbody><tr><td>b</td></tr></tbody></table>  forwardDelete
+    <p>a[</p><table><tbody><tr><td>b</td></tr></tbody></table>{]}
+a|👩‍👧b  forwardDelete
+    a|b

@@ -48,6 +48,13 @@ impl From<Entry> for Kept {
     }
 }
 
+impl Kept {
+    /// Stands for a file that was not kept, as its frame may keep none.
+    pub fn not() -> Kept {
+        Kept { name: String::new(), path: PathBuf::new(), from: String::new(), size: 0, coming: false }
+    }
+}
+
 fn now() -> i64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64)
 }
@@ -271,20 +278,23 @@ pub fn went() {
 }
 
 /// Somebody to take the answer, should it be a file to keep, when a page is gone to. `from` is the
-/// page on show.
-pub fn instead(url: &Url, net: &Net, from: Option<&Url>) -> Taker {
+/// page on show. Nobody, where the `sandbox` of a frame, or what a tab was opened by, forbids it.
+pub fn instead(url: &Url, net: &Net, from: Option<&Url>) -> Option<Taker> {
+    if crate::sandbox::given().has(crate::sandbox::Flags::DOWNLOADS) {
+        return None;
+    }
     // (It may be asked for twice: a server that fails at first has not ended it.)
     let led = SENT.with(|s| s.borrow().clone()).filter(|s| s.0 == *url);
     // In a frame of another page nobody types an address.
     let free = led.as_ref().map_or(net.top.is_none(), |s| s.1);
     let page = net.top.clone().or_else(|| from.filter(|_| led.is_some()).cloned());
-    taker(url, page, free, net.post.is_some())
+    Some(taker(url, page, free, net.post.is_some()))
 }
 
 /// The same for the document of a frame in the page, unless its `sandbox` forbids it.
-pub fn in_frame(url: &Url, page: &Url, sandbox: Option<&str>) -> Option<Taker> {
+pub fn in_frame(url: &Url, page: &Url, sandbox: Option<&str>, posted: bool) -> Option<Taker> {
     let may = sandbox.is_none_or(|s| s.split_ascii_whitespace().any(|t| t.eq_ignore_ascii_case("allow-downloads")));
-    may.then(|| taker(url, Some(page.clone()), asked(), false))
+    may.then(|| taker(url, Some(page.clone()), asked(), posted))
 }
 
 fn taker(url: &Url, page: Option<Url>, free: bool, posted: bool) -> Taker {

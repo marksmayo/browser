@@ -201,7 +201,7 @@ fn until(what: &str, f: impl Fn() -> bool) {
 /// Go to an address as a page with no window does, and wait for the file.
 fn go(url: &Url) -> Result<Kept, String> {
     let mut net = Net::default();
-    net.into = Some(instead(url, &net, None));
+    net.into = instead(url, &net, None);
     let r = net.fetch(url)?;
     landed(&r, true).expect("a file")
 }
@@ -209,7 +209,7 @@ fn go(url: &Url) -> Result<Kept, String> {
 /// Go there as one with a window does, and have the file that is on its way.
 fn set_off(url: &Url) -> Arc<Job> {
     let mut net = Net::default();
-    net.into = Some(instead(url, &net, None));
+    net.into = instead(url, &net, None);
     let r = net.fetch(url).unwrap();
     assert!(landed(&r, false).unwrap().unwrap().coming && r.bytes.is_empty());
     let id = &r.headers.iter().find(|h| h.0 == COMING).unwrap().1;
@@ -509,7 +509,13 @@ fn a_page_fetches_one_file_unasked() {
     assert_eq!((b.over(&page, false), b.over(&page, false)), (0, 0));
     // A frame has to be let.
     let u = page.clone();
-    assert!(in_frame(&u, &page, None).is_some() && in_frame(&u, &page, Some("allow-scripts Allow-Downloads")).is_some() && in_frame(&u, &page, Some("allow-scripts")).is_none());
+    assert!(in_frame(&u, &page, None, false).is_some() && in_frame(&u, &page, Some("allow-scripts Allow-Downloads"), false).is_some() && in_frame(&u, &page, Some("allow-scripts"), false).is_none());
+    // So has one of another origin, and a tab that one opened.
+    let net = Net::default();
+    crate::sandbox::give(crate::sandbox::Flags::DOWNLOADS, None);
+    assert!(instead(&u, &net, None).is_none());
+    crate::sandbox::give(Default::default(), None);
+    assert!(instead(&u, &net, None).is_some());
 }
 
 #[test]
@@ -716,7 +722,7 @@ fn a_page_led_on_to_file_after_file_gets_one() {
     let led = |name: &str| {
         let (url, mut net) = (s.url(name), Net::default());
         sent(&url);
-        net.into = Some(instead(&url, &net, Some(&page)));
+        net.into = instead(&url, &net, Some(&page));
         let r = net.fetch(&url).unwrap();
         landed(&r, true).unwrap().unwrap()
     };

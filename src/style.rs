@@ -1397,8 +1397,8 @@ fn matches_compound(dom: &Dom, node: NodeId, e: &Element, c: &Compound) -> bool 
             Pseudo::Required | Pseudo::Optional => {
                 matches!(e.tag.as_str(), "input" | "select" | "textarea") && (e.attr("required").is_some() == matches!(p, Pseudo::Required))
             }
-            Pseudo::ReadWrite => crate::forms::read_write(e),
-            Pseudo::ReadOnly => !crate::forms::read_write(e),
+            Pseudo::ReadWrite => crate::forms::read_write(e) || crate::editing::mode(dom, node).is_some(),
+            Pseudo::ReadOnly => !crate::forms::read_write(e) && crate::editing::mode(dom, node).is_none(),
             Pseudo::Disabled => e.attr("disabled").is_some(),
             Pseudo::Enabled => {
                 matches!(e.tag.as_str(), "input" | "button" | "select" | "textarea" | "option") && e.attr("disabled").is_none()
@@ -1408,9 +1408,9 @@ fn matches_compound(dom: &Dom, node: NodeId, e: &Element, c: &Compound) -> bool 
             Pseudo::Hover => (dom.ui.hover.is_some() && dom.holds(node, dom.ui.hover)) || crate::devtools::forced(node, crate::devtools::HOVER),
             Pseudo::Active => (dom.ui.active.is_some() && dom.holds(node, dom.ui.active)) || crate::devtools::forced(node, crate::devtools::ACTIVE),
             Pseudo::Focus => dom.ui.focus == Some(node) || crate::devtools::forced(node, crate::devtools::FOCUS),
-            Pseudo::FocusVisible => dom.ui.focus == Some(node) && (dom.ui.ring || crate::forms::is_text_field(e)),
+            Pseudo::FocusVisible => dom.ui.focus == Some(node) && (dom.ui.ring || crate::forms::is_text_field(e) || crate::editing::is_host(dom, node)),
             Pseudo::FocusWithin => dom.ui.focus.is_some() && dom.holds(node, dom.ui.focus),
-            Pseudo::Target => dom.ui.target == Some(node),
+            Pseudo::Target => dom.ui.target == Some(node) || (!dom.aims.is_empty() && dom.aims.get(&dom.top(node)) == Some(&node)),
             Pseudo::PlaceholderShown => e.attr("placeholder").is_some() && crate::forms::value(dom, node).is_empty(),
             Pseudo::Open => (e.attr("open").is_some() && matches!(e.tag.as_str(), "details" | "dialog")) || dom.ui.open == Some(node),
             Pseudo::Not(inner) => !matches_compound(dom, node, e, inner),
@@ -1611,6 +1611,7 @@ input[type=color] { border: 1px solid #767676; padding: 1px 2px; background-colo
 input[type=search], input[type=text], input:not([type]) { cursor: text }
 input[type=date], input[type=time], input[type=datetime-local], input[type=month], input[type=week] { font-family: monospace; cursor: default }
 summary, label { cursor: default }
+[contenteditable='' i], [contenteditable=true i], [contenteditable=plaintext-only i] { overflow-wrap: break-word; cursor: text }
 a:any-link, svg|a:any-link { cursor: pointer }
 textarea { resize: both; white-space: pre-wrap; overflow-wrap: break-word; cursor: text; font-family: monospace; vertical-align: text-bottom; padding: 2px;
         border: 1px solid #767676; border-radius: 3px }

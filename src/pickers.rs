@@ -479,15 +479,15 @@ impl Page {
     /// Where something of a size goes that belongs to an element: below it, or above if there is more room.
     fn beside(&self, n: NodeId, (w, h): (f32, f32)) -> Option<Rect> {
         let r = self.seen_at(n)?;
-        let (scroll, vw, vh) = self.view;
-        let (below, above) = (scroll + vh - r.3, r.1 - scroll);
+        let room = self.room_around();
+        let (below, above) = (room.3 - r.3, r.1 - room.1);
         let y = if below < h + 2.0 && above > below { r.1 - h - 2.0 } else { r.3 + 2.0 };
-        let x = r.0.min(vw - w).max(0.0);
-        let y = y.min(scroll + vh - h).max(scroll);
+        let x = r.0.min(room.2 - w).max(room.0);
+        let y = y.min(room.3 - h).max(room.1);
         Some((x, y, x + w, y + h))
     }
 
-    fn picker_rect(&self) -> Option<Rect> {
+    pub(crate) fn picker_rect(&self) -> Option<Rect> {
         let p = self.input.picker.as_ref()?;
         let wide = self.seen_at(p.node).map_or(0.0, |r| r.2 - r.0);
         self.beside(p.node, p.size(&self.dom, wide))
@@ -1075,11 +1075,11 @@ impl Page {
     // ───────────────────────────── drawing ─────────────────────────────
 
     /// Draw what is open over the page.
-    pub(crate) fn paint_picker(&self, canvas: &mut Canvas, fonts: &mut Fonts, oy: f32) {
-        self.paint_bubble(canvas, fonts, oy);
+    pub(crate) fn paint_picker(&self, canvas: &mut Canvas, fonts: &mut Fonts, by: (f32, f32)) {
+        self.paint_bubble(canvas, fonts, by);
         let (Some(p), Some(r)) = (&self.input.picker, self.picker_rect()) else { return };
         let paints = if self.in_dark(p.node) { DARK } else { LIGHT };
-        let r = (r.0, r.1 + oy, r.2, r.3 + oy);
+        let r = moved(r, by);
         sheet(canvas, r, if p.items.is_empty() { 6.0 } else { 2.0 }, &paints);
         let (plain, bold) = (fonts.resolve(&["sans-serif".to_string()], 400, false), fonts.resolve(&["sans-serif".to_string()], 700, false));
         for c in p.cells(&self.dom, (r.2 - r.0, r.3 - r.1)) {
@@ -1162,17 +1162,24 @@ impl Page {
         ring(canvas, x, y, p.now(), p.place == 0);
     }
 
-    fn paint_bubble(&self, canvas: &mut Canvas, fonts: &mut Fonts, oy: f32) {
+    /// Where the message about a field is, its point and all.
+    pub(crate) fn bubble_rect(&self, fonts: &mut Fonts) -> Option<Rect> {
+        let b = self.input.bubble.as_ref()?;
+        let font = fonts.resolve(&["sans-serif".to_string()], 400, false);
+        let wide = b.lines.iter().map(|l| fonts.measure(font, 13.0, l)).fold(0.0, f32::max);
+        self.beside(b.node, (wide + 56.0, (b.lines.len() as f32 * 18.0 + 16.0).max(40.0) + 8.0))
+    }
+
+    fn paint_bubble(&self, canvas: &mut Canvas, fonts: &mut Fonts, by: (f32, f32)) {
         let Some(b) = &self.input.bubble else { return };
         let Some(at) = self.seen_at(b.node) else { return };
         let paints = if self.in_dark(b.node) { DARK } else { LIGHT };
         let font = fonts.resolve(&["sans-serif".to_string()], 400, false);
-        let wide = b.lines.iter().map(|l| fonts.measure(font, 13.0, l)).fold(0.0, f32::max);
-        let (w, h) = (wide + 56.0, (b.lines.len() as f32 * 18.0 + 16.0).max(40.0));
-        let Some(r) = self.beside(b.node, (w, h + 8.0)) else { return };
+        let Some(r) = self.bubble_rect(fonts) else { return };
+        let (at, r) = (moved(at, by), moved(r, by));
         // The point of the bubble is at the field, on the side it is on.
         let under = r.1 >= at.1;
-        let r = if under { (r.0, r.1 + 8.0 + oy, r.2, r.3 + oy) } else { (r.0, r.1 + oy, r.2, r.3 - 8.0 + oy) };
+        let r = if under { (r.0, r.1 + 8.0, r.2, r.3) } else { (r.0, r.1, r.2, r.3 - 8.0) };
         sheet(canvas, r, 4.0, &paints);
         let x = (at.0 + (at.2 - at.0).min(60.0) / 2.0).clamp(r.0 + 12.0, r.2 - 12.0);
         let (y, tip) = if under { (r.1, r.1 - 8.0) } else { (r.3, r.3 + 8.0) };
@@ -1187,6 +1194,10 @@ impl Page {
             canvas.text(fonts, font, 13.0, r.0 + 42.0, top + i as f32 * 18.0 + 13.5, l, if i < b.title { paints.ink } else { paints.faint }, 0.0);
         }
     }
+}
+
+fn moved(r: Rect, by: (f32, f32)) -> Rect {
+    (r.0 + by.0, r.1 + by.1, r.2 + by.0, r.3 + by.1)
 }
 
 /// The sheet something is drawn on, with its shadow.

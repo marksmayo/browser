@@ -65,8 +65,8 @@ pub fn here(i: usize) -> f64 {
 }
 
 /// Fetch a module. Not for the thread of the sound, which has no time for that.
-pub fn fetch(url: &Url, page: Option<Url>, credentials: Credentials) -> Option<(Url, String)> {
-    let mut net = Net { page, dest: "audioworklet", ..Net::default() };
+pub fn fetch(url: &Url, asker: &Net, credentials: Credentials) -> Option<(Url, String)> {
+    let mut net = Net { dest: "audioworklet", ..asker.like() };
     let r = net.for_script(url, "GET", &[], None, Mode::Cors, credentials).ok().filter(|r| (200..300).contains(&r.status) || r.status == 0)?;
     let kind = r.content_type.split(';').next().unwrap_or("").trim().to_ascii_lowercase();
     if !(kind.ends_with("javascript") || kind.ends_with("ecmascript")) {
@@ -76,7 +76,7 @@ pub fn fetch(url: &Url, page: Option<Url>, credentials: Credentials) -> Option<(
 }
 
 /// Run a module in the world of this context, which is made for the first one.
-pub fn load(e: &mut Engine, answer: f64, got: Option<(Url, String)>, page: Option<Url>, port: Option<crate::workers::Message>) {
+pub fn load(e: &mut Engine, answer: f64, got: Option<(Url, String)>, (page, standing): (Option<Url>, crate::sandbox::Standing), port: Option<crate::workers::Message>) {
     let port = port.or_else(|| PORT.take());
     let Some((url, code)) = got else {
         PORT.set(port);
@@ -89,7 +89,8 @@ pub fn load(e: &mut Engine, answer: f64, got: Option<(Url, String)>, page: Optio
         crate::loads::become_service(tx, rx);
         let mut js = Js::next();
         js.stop_when(e.stop_flag());
-        let net = Net { page: page.clone(), dest: "script", ..Net::default() };
+        let net = Net { page: page.clone(), top: standing.top.clone(), opaque: standing.opaque, dest: "script", ..Net::default() };
+        crate::sandbox::stand(standing);
         let base = page.unwrap_or_else(|| url.clone());
         WORLD.with(|w| *w.borrow_mut() = Some(World { js, dom: Dom::new(), net, fonts: crate::font::Fonts::new(), base }));
         inside(|js| {

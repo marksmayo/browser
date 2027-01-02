@@ -1,0 +1,90 @@
+<p>|</p>  insertText=x
+    x|<p></p>
+<ul><li>a<ul><li>b</li><li>|<br></li></ul></li></ul>  insertParagraph
+    <ul><li>a<ul><li>b</li></ul></li><li>{|}<br></li></ul>
+<p>foo<br>|</p>  insertParagraph
+    <p>foo</p><p>{|}<br></p>
+<table><tbody><tr><td>a</td></tr></tbody></table><p>|b</p>  delete
+    <table><tbody><tr><td>a</td></tr></tbody></table><p>|b</p>
+<p>a|</p><table><tbody><tr><td>b</td></tr></tbody></table>  forwardDelete
+    <p>a|</p><table><tbody><tr><td>b</td></tr></tbody></table>
+<b>a<i>[b]</i>c</b>  bold
+    <b>a</b><i>[b]</i><b>c</b>
+<b><i>[b]</i></b>  bold
+    <i>[b]</i>
+<p style="color:red">[foo]</p>  removeFormat
+    <p style="color:red">[foo]</p>
+<ul><li>f|oo</li></ul>  formatBlock=h1
+    <ul><li><h1>f|oo</h1></li></ul>
+<p>f[oo</p>x<h1>b]ar</h1>  formatBlock=p
+    <p>f[oo<br>x<br>b]ar</p>
+<p>f[oo</p><p>b]ar</p>  indent;outdent
+    <p>f[oo</p><p>b]ar</p>
+<ul><li>a<ul><li>b|</li></ul></li></ul>  outdent
+    <ul><li>a</li><li>b|</li></ul>
+<blockquote><p>a</p><p>f|oo</p><p>b</p></blockquote>  outdent
+    <blockquote><p>a</p></blockquote><p>f|oo</p><blockquote><p>b</p></blockquote>
+f|oo  insertUnorderedList
+    <ul><li>f|oo</li></ul>
+<p>f|oo</p>  insertUnorderedList
+    <ul><li>f|oo</li></ul>
+<p>f|oo</p>  insertOrderedList
+    <ol><li>f|oo</li></ol>
+<p>f[oo</p><p>b]ar</p>  insertUnorderedList
+    <ul><li>f[oo</li><li>b]ar</li></ul>
+<ul><li>a</li></ul><p>f|oo</p>  insertUnorderedList
+    <ul><li>a</li><li>f|oo</li></ul>
+<p>f|oo</p><ul><li>a</li></ul>  insertUnorderedList
+    <ul><li>f|oo</li><li>a</li></ul>
+<h1>f|oo</h1>  insertUnorderedList
+    <ul><li><h1>f|oo</h1></li></ul>
+foo<br>b|ar  insertUnorderedList
+    foo<br><ul><li>b|ar</li></ul>
+<p>f|oo</p>  insertUnorderedList;insertUnorderedList
+    f|oo
+<p>a</p><p>f[oo</p><p>b]ar</p><p>c</p>  insertOrderedList;insertOrderedList
+    <p>a</p>f[oo<br>b]ar<br><p>c</p>
+<p>|<br></p>  insertUnorderedList;insertText=x
+    <ul><li>x|</li></ul>
+<ul><li>a<ul><li>b|</li></ul></li></ul>  insertUnorderedList
+    <ul><li>a</li><li>b|</li></ul>
+<font color=red size=5 face=Arial>f[oo]</font>  ?=foreColor;?=fontSize;?=fontName;?=backColor;?=hiliteColor
+    <font color="red" size="5" face="Arial">f[oo]</font>  # foreColor=false/rgb(255, 0, 0)/false/true fontSize=false/5/false/true fontName=false/arial/false/true backColor=false/rgba(0, 0, 0, 0)/false/true hiliteColor=false//false/true
+<p>foo</p><p class="r">|bar</p>  delete
+    <p>foo|<span style="color: rgb(255, 0, 0);">bar</span></p>
+<p>foo</p><h1 class="r">|bar</h1>  delete
+    <p>foo|<span style="color: rgb(255, 0, 0);">bar</span></p>
+<p>f[oo</p><p class="r">b]ar</p>  delete
+    <p>f|<span style="color: rgb(255, 0, 0);">ar</span></p>
+<p>foo</p><p><span class="r">|bar</span></p>  delete
+    <p>foo|<span class="r">bar</span></p>
+<p>foo</p><p style="margin:3px"><span style="color:red">|bar</span></p>  delete
+    <p>foo|<span style="color:red">bar</span></p>
+<p>a</p><div contenteditable="false">x</div><p>|b</p>  delete
+    <p>a</p><p>|b</p>
+<div class="pre">foo|</div>  insertLineBreak;insertText=x
+    <div class="pre">foo\nx|\n</div>
+<b><i>a[b]c</i></b>  bold
+    <b><i>a</i></b><i>[b]</i><b><i>c</i></b>
+<b>[a</b><i>b</i><b>c]</b>  bold
+    <b>[a</b><i><b>b</b></i><b>c]</b>
+<u>a<b>[b]</b>c</u>  underline
+    <u>a</u><b>[b]</b><u>c</u>
+<p><u>[a</u></p><p>b]</p>  underline
+    <p><u>[a</u></p><p><u>b]</u></p>
+<p style="font-weight:bold">f[o]o</p>  bold
+    <p style="font-weight:bold">f<span style="font-weight: normal;">[o]</span>o</p>
+<h1>|<br></h1>  insertHTML=<p>x</p>
+    <h1>x|</h1>
+foo|bar  insertHTML=<p>x</p><p>y</p>
+    foox<p>y|bar</p>
+foo|bar  insertHTML=<div>x</div>
+    foox|bar
+<div><p>f|oo</p></div>  indent
+    <div><blockquote style="margin: 0 0 0 40px; border: none; padding: 0px;"><p>f|oo</p></blockquote></div>
+foo<br>b|ar<br>baz  insertOrderedList
+    foo<br><ol><li>b|ar</li></ol>baz
+<p>[a</p><p>b</p><p>c]</p>  insertOrderedList
+    <ol><li>[a</li><li>b</li><li>c]</li></ol>
+<ul><li>[a</li></ul><ol><li>b]</li></ol>  insertUnorderedList
+    <ul><li>[a</li><li>b]</li></ul>

@@ -85,6 +85,11 @@ thread_local! {
     static OPENED: std::cell::RefCell<Vec<Url>> = const { std::cell::RefCell::new(Vec::new()) };
 }
 
+/// The page of this thread would have this opened in a new tab.
+pub(crate) fn open(url: Url) {
+    OPENED.with(|o| o.borrow_mut().push(url));
+}
+
 /// Take what the page of this thread would have opened in new tabs.
 pub fn opened() -> Vec<Url> {
     OPENED.with(|o| std::mem::take(&mut *o.borrow_mut()))

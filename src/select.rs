@@ -126,6 +126,9 @@ pub struct Ch {
 }
 
 impl Ch {
+    pub fn new(c: char, at: Point, to: usize) -> Ch {
+        Ch { c, node: at.node as u32, at: at.at as u32, to: to as u32 }
+    }
     pub fn node(&self) -> Option<NodeId> {
         (self.node != NOWHERE).then_some(self.node as usize)
     }
@@ -808,6 +811,8 @@ pub enum How {
     /// A place that is looked for, and the one of them in hand.
     Found,
     InHand,
+    /// A word that is not in the dictionary: it has a line under it.
+    Misspelt,
 }
 
 /// The marks of a layout, by the pieces of it: they stay where they are while it lives.
@@ -815,22 +820,24 @@ pub enum How {
 pub struct Marks {
     pub texts: HashMap<*const Frag, Vec<Mark>>,
     pub things: HashSet<*const LBox>,
+    /// The caret in what is edited.
+    pub caret: crate::stops::Held,
 }
 
 /// Follows the pieces of a text through the layout, telling which character of the text each shown one is.
-struct Along {
+pub struct Along {
     list: Vec<(char, usize, usize)>,
     i: usize,
 }
 
 impl Along {
-    fn new(text: &str, how: TextTransform) -> Along {
+    pub fn new(text: &str, how: TextTransform) -> Along {
         let mut list = Vec::with_capacity(text.len());
         spell(text, how, |c, a, z| list.push((c, a, z)));
         Along { list, i: 0 }
     }
     /// The units that a shown character stands for; none if the layout put it there.
-    fn next(&mut self, c: char) -> (usize, usize) {
+    pub fn next(&mut self, c: char) -> (usize, usize) {
         let end = self.list.last().map_or(0, |l| l.2);
         let same = |a: char, b: char| a == b || (a.is_whitespace() && b.is_whitespace()) || (a == layout::SOFT && b == '\u{AD}');
         let mut k = self.i;
@@ -1178,6 +1185,9 @@ pub fn whole(dom: &Dom, styles: &StyleTree, n: NodeId) -> Option<NodeId> {
 /// What a selection becomes when it is moved, or one end of it is, as the keys and `Selection.modify` do.
 #[allow(clippy::too_many_arguments)]
 pub fn moved(dom: &Dom, styles: &StyleTree, root: Option<&LBox>, fonts: &mut Fonts, r: Range, extend: bool, back: bool, by: Grain) -> Range {
+    if let Some(top) = crate::editing::host(dom, r.focus.node) {
+        return crate::stops::moved(dom, styles, root, fonts, top, r, extend, back, by, None).0;
+    }
     let all = Reading::new(dom, styles, dom.top(r.focus.node), What::Selectable);
     if !extend && !r.empty() && by == Grain::Character {
         let (from, to) = r.ends(dom);

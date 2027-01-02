@@ -51,7 +51,7 @@ impl Page {
 
     /// The button of a field counts as the part after the last, unless the page did away with it.
     fn last_part(&self, n: NodeId) -> usize {
-        let bare = self.root.as_ref().and_then(|r| layout::box_of(r, n)).is_some_and(|b| b.opener.is_none());
+        let bare = self.laid(self.dom.top(n)).and_then(|(r, _)| layout::box_of(r, n)).is_some_and(|b| b.opener.is_none());
         dates::shown(&self.dom, n).1.len() - usize::from(bare)
     }
 
@@ -66,13 +66,15 @@ impl Page {
     /// The field of a date was pressed: its button opens the picker, and a part is taken in hand.
     pub(crate) fn press_part(&mut self, net: &mut Net, fonts: &mut Fonts, n: NodeId, x: f32, y: f32) {
         self.sync(net, fonts);
-        let Some(b) = self.root.as_ref().and_then(|r| layout::box_of(r, n)) else { return };
+        let doc = self.dom.top(n);
+        let (Some((root, _)), Some((x, y))) = (self.laid(doc), self.within(doc, x, y)) else { return };
+        let Some(b) = layout::box_of(root, n) else { return };
         if b.opener.is_some() && x >= b.x + b.w - layout::OPENER {
             self.open_picker(net, fonts, n);
             return;
         }
         let (text, parts) = dates::shown(&self.dom, n);
-        let Some(at) = self.root.as_mut().and_then(|r| layout::caret_at(r, n, &text, x, y, fonts)) else { return };
+        let Some(at) = self.laid_mut(doc).and_then(|r| layout::caret_at(r, n, &text, x, y, fonts)) else { return };
         let away = |p: &(Part, usize, usize)| p.1.saturating_sub(at).max(at.saturating_sub(p.2));
         if let Some(i) = (0..parts.len()).min_by_key(|&i| away(&parts[i])) {
             self.take_part(i);

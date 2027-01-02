@@ -38,9 +38,10 @@ thread_local! {
 pub fn acted() {
     ACTED.set(true);
 }
-/// May the page make a noise? Only once the user has done something there.
+/// May the page make a noise? Only once the user has done something there, or in the page around it if that
+/// hands this on.
 pub fn allowed() -> bool {
-    ACTED.get() || std::env::var_os("SWISH_AUTOPLAY").is_some()
+    ACTED.get() || (crate::apart::framed() && crate::apart::acted_around() && crate::policy::allows(0, "autoplay")) || std::env::var_os("SWISH_AUTOPLAY").is_some()
 }
 
 pub fn owed() -> bool {

@@ -56,7 +56,8 @@ pub fn activation(dom: &Dom, node: NodeId) -> Action {
                 }
             }
             "select" | "textarea" => return Action::None,
-            "a" | "area" if e.attr("href").is_some() => return Action::Link(n),
+            // A link that is being edited goes nowhere.
+            "a" | "area" if e.attr("href").is_some() => return if crate::editing::mode(dom, n).is_none() { Action::Link(n) } else { Action::None },
             "a" if e.attr("xlink:href").is_some() && crate::svg::is_svg(e) => return Action::Link(n),
             "summary" => {
                 if let Some(d) = cur.filter(|&d| dom.tag(d) == "details") {
@@ -76,23 +77,24 @@ pub fn activation(dom: &Dom, node: NodeId) -> Action {
 fn labelled(dom: &Dom, label: NodeId) -> Option<NodeId> {
     let control = |&n: &NodeId| matches!(dom.tag(n), "input" | "button" | "select" | "textarea") && dom.element(n).is_some_and(|e| e.attr("type") != Some("hidden"));
     match dom.element(label)?.attr("for") {
-        Some(id) => dom.descendants(Dom::ROOT).into_iter().find(|&n| dom.element(n).is_some_and(|e| e.id.as_deref() == Some(id))).filter(control),
+        Some(id) => dom.descendants(dom.top(label)).into_iter().find(|&n| dom.element(n).is_some_and(|e| e.id.as_deref() == Some(id))).filter(control),
         None => dom.descendants(label).into_iter().find(control),
     }
 }
 
 /// Can the element take the focus? `Some(true)` if the Tab key stops there too.
-fn focusable(dom: &Dom, n: NodeId) -> Option<bool> {
+pub(crate) fn focusable(dom: &Dom, n: NodeId) -> Option<bool> {
     let e = dom.element(n)?;
     if let Some(i) = e.attr("tabindex").and_then(|t| t.trim().parse::<i32>().ok()) {
         return (!forms::disabled(dom, n)).then_some(i >= 0);
     }
     let own = match e.tag.as_str() {
-        "a" | "area" => e.attr("href").is_some(),
+        "a" | "area" => e.attr("href").is_some() && crate::editing::mode(dom, n).is_none(),
         "input" => forms::input_type(e) != "hidden" && !forms::disabled(dom, n),
         "button" | "select" | "textarea" => !forms::disabled(dom, n),
         "summary" => true,
-        _ => e.attr("contenteditable").is_some_and(|v| !v.eq_ignore_ascii_case("false")),
+        "iframe" => true,
+        _ => crate::editing::is_host(dom, n),
     };
     own.then_some(true)
 }
@@ -104,10 +106,10 @@ pub struct Popup {
     items: Vec<(String, Option<NodeId>, bool)>,
     at: Option<usize>,
     /// Left, top, width and row height, in the document.
-    rect: (f32, f32, f32, f32),
+    pub(crate) rect: (f32, f32, f32, f32),
     /// Rows scrolled past, and rows shown.
     first: usize,
-    rows: usize,
+    pub(crate) rows: usize,
 }
 
 impl Popup {
@@ -135,19 +137,25 @@ pub struct Input {
     other: Option<NodeId>,
     /// What a menu was last opened at.
     place: aside::Place,
+    /// What of the spelling is looked at.
+    pub(crate) slips: crate::spell::Slips,
     /// The slider being moved, and its value before.
     sliding: Option<(NodeId, String)>,
     /// What was in the field when it got the focus.
     before: String,
-    /// Earlier contents of the field, with the caret.
-    undo: Vec<(String, usize)>,
-    redo: Vec<(String, usize)>,
-    /// Kind of the last edit: letters typed in a row are undone together.
-    last_edit: &'static str,
+    /// Where a press in what is selected puts the caret, if what is there is edited.
+    pub(crate) spot: Option<crate::select::Point>,
+    /// The caret in what is edited in a frame, and what that was worked out from.
+    #[allow(clippy::type_complexity)]
+    pub(crate) held: Option<(((*const layout::LBox, u32, u64), crate::select::Range), crate::stops::Held)>,
+    /// Where the caret was put by going up or down, and how far along the line it is to be.
+    pub(crate) goal: Option<(crate::select::Point, f32)>,
     /// The option last pressed in a list with several rows: a press with Shift takes all from there.
     picked_option: Option<NodeId>,
     /// The handle of a box's bar that the pointer holds.
     bar: Option<Held>,
+    /// The same of the bar of a frame.
+    pub(crate) frame_bar: Option<crate::frames::hands::Held>,
     corner: Option<Corner>,
     /// The open picker of a field, and the bubble that says what is wrong with one.
     pub(crate) picker: Option<crate::pickers::Picker>,
@@ -241,7 +249,7 @@ fn word(text: &[char], at: usize, back: bool) -> usize {
 
 impl Page {
     /// The text field that has the focus.
-    fn field(&self) -> Option<NodeId> {
+    pub(crate) fn field(&self) -> Option<NodeId> {
         self.dom.ui.focus.filter(|&n| self.dom.element(n).is_some_and(forms::is_text_field))
     }
 
@@ -283,6 +291,9 @@ impl Page {
         nodes.sort_unstable();
         nodes.dedup();
         self.restyle_states(&nodes);
+        if old.focus != new.focus {
+            crate::apart::focus_on(new.focus);
+        }
         if (old.focus, old.caret, old.anchor) != (new.focus, new.caret, new.anchor) {
             self.root = None;
             self.repaint = true;
@@ -333,7 +344,7 @@ impl Page {
         if self.drag_corner(x, y) {
             return (None, Cursor::NwseResize);
         }
-        if self.drag_bar(net, fonts, x, y) {
+        if self.drag_frame_bar(net, fonts, y) || self.drag_bar(net, fonts, x, y) {
             return (None, Cursor::Default);
         }
         let node = self.at(x, y);
@@ -349,7 +360,7 @@ impl Page {
         if let (true, Some(f)) = (self.input.dragging, self.field()) {
             self.sync(net, fonts);
             let text = self.shown(f);
-            if let Some(at) = self.root.as_mut().and_then(|r| layout::caret_at(r, f, &text, x, y, fonts)) {
+            if let Some(at) = self.caret_near(f, &text, x, y, fonts) {
                 let old = self.caret();
                 self.set_ui(|ui| ui.caret = at);
                 self.tell_caret(net, fonts, old);
@@ -384,7 +395,7 @@ impl Page {
     }
 
     /// The text of a field as it is drawn.
-    fn shown(&self, n: NodeId) -> String {
+    pub(crate) fn shown(&self, n: NodeId) -> String {
         let raw = forms::raw(&self.dom, n);
         let secret = self.dom.element(n).is_some_and(|e| e.tag == "input" && forms::input_type(e) == "password");
         if secret { "\u{2022}".repeat(raw.chars().count()) } else { raw }
@@ -425,7 +436,7 @@ impl Page {
                 None => {}
             }
         }
-        if self.press_corner(x, y) || self.press_bar(net, fonts, x, y) {
+        if self.press_corner(x, y) || self.press_bar(net, fonts, x, y) || self.press_frame_bar(net, fonts, x, y) {
             return;
         }
         let node = self.at(x, y);
@@ -436,7 +447,7 @@ impl Page {
         }
         // The focus goes to the nearest thing that takes it.
         let goal = self.takes_focus(node);
-        self.focus(net, fonts, goal, false);
+        self.focus_in(net, fonts, goal, false, node.map_or(Dom::ROOT, |n| self.dom.top(n)));
         // A press on the page itself starts picking out its text: twice for a word, three times for all of a box.
         if goal.is_none_or(|g| !matches!(self.dom.tag(g), "input" | "textarea" | "select" | "button")) {
             self.sync(net, fonts);
@@ -450,7 +461,7 @@ impl Page {
         if self.field() == Some(n) && self.dom.holds(n, node) {
             self.sync(net, fonts);
             let text = self.shown(n);
-            if let Some(at) = self.root.as_mut().and_then(|r| layout::caret_at(r, n, &text, x, y, fonts)) {
+            if let Some(at) = self.caret_near(n, &text, x, y, fonts) {
                 let chars: Vec<char> = text.chars().collect();
                 let extend = self.input.mods & SHIFT != 0;
                 let old = self.caret();
@@ -488,7 +499,9 @@ impl Page {
     /// Bring the thumb of a slider under the pointer.
     fn slide(&mut self, net: &mut Net, fonts: &mut Fonts, n: NodeId, x: f32) {
         self.sync(net, fonts);
-        let Some(b) = self.root.as_ref().and_then(|r| layout::box_of(r, n)) else { return };
+        let doc = self.dom.top(n);
+        let (Some((root, _)), Some((x, _))) = (self.laid(doc), self.within(doc, x, 0.0)) else { return };
+        let Some(b) = layout::box_of(root, n) else { return };
         let r = (b.h / 2.0).min(8.0);
         let part = ((x - b.x - r) / (b.w - 2.0 * r).max(1.0)).clamp(0.0, 1.0) as f64;
         let (min, max) = forms::ends(&self.dom, n);
@@ -511,7 +524,7 @@ impl Page {
         if self.far_release(x, y, clicks) {
             return;
         }
-        if self.input.bar.take().is_some() || self.input.corner.take().is_some() {
+        if self.input.bar.take().is_some() || self.input.frame_bar.take().is_some() || self.input.corner.take().is_some() {
             return;
         }
         self.input.dragging = false;
@@ -565,20 +578,16 @@ impl Page {
             Action::Link(a) => {
                 let Some(u) = self.link_of(a) else { return };
                 if let Some(name) = self.dom.element(a).and_then(|e| e.attr("download")).filter(|_| crate::downloads::allowed(&self.url, &u)) {
+                    if crate::sandbox::of(Dom::ROOT).has(crate::sandbox::Flags::DOWNLOADS) {
+                        return;
+                    }
                     self.pending_keep.push((u, name.to_string()));
                     return;
                 }
                 let bare = |u: &Url| u.as_str().split('#').next().unwrap_or("").to_string();
                 if u.fragment().is_some() && bare(&u) == bare(&self.url) {
-                    // Another part of this document.
-                    self.url = u;
-                    self.url_changed = true;
-                    self.dom.ui.target = self.target();
-                    self.stale();
-                    self.sync(net, fonts);
-                    self.uncover_fragment(net, fonts);
-                    self.pending_scroll = Some(self.fragment_scroll(self.view.2));
-                } else {
+                    self.show_part(net, fonts, u);
+                } else if !self.far_link(a, &u) {
                     self.pending_nav = Some((u, None));
                 }
             }
@@ -608,7 +617,7 @@ impl Page {
         };
         let mut changed = vec![n];
         if let Some(g) = group(&self.dom, n).filter(|g| on && !g.0.is_empty()) {
-            changed.extend(self.dom.descendants(Dom::ROOT).into_iter().filter(|&k| k != n && group(&self.dom, k).as_ref() == Some(&g)));
+            changed.extend(self.dom.descendants(self.dom.top(n)).into_iter().filter(|&k| k != n && group(&self.dom, k).as_ref() == Some(&g)));
         }
         for &k in &changed {
             if let NodeData::Element(e) = &mut self.dom.nodes[k].data {
@@ -618,8 +627,22 @@ impl Page {
         self.value_changed(&changed);
     }
 
+    /// Another part of this document.
+    pub(crate) fn show_part(&mut self, net: &mut Net, fonts: &mut Fonts, url: Url) {
+        self.url = url;
+        self.url_changed = true;
+        self.dom.ui.target = self.target();
+        self.stale();
+        self.sync(net, fonts);
+        self.uncover_fragment(net, fonts);
+        self.pending_scroll = Some(self.fragment_scroll(self.view.2));
+    }
+
     /// Send a form without the help of scripts.
     fn submit(&mut self, net: &mut Net, fonts: &mut Fonts, form: NodeId, by: Option<NodeId>) {
+        if crate::sandbox::of(Dom::ROOT).has(crate::sandbox::Flags::FORMS) {
+            return;
+        }
         let has = |n: Option<NodeId>, a: &str| n.and_then(|n| self.dom.element(n)).is_some_and(|e| e.attr(a).is_some());
         if !has(Some(form), "novalidate") && !has(by, "formnovalidate") {
             let bad = forms::controls(&self.dom, form).into_iter().find(|&c| forms::validity(&self.dom, c).unwrap_or(0) != 0);
@@ -631,7 +654,7 @@ impl Page {
                 return;
             }
         }
-        if let Some(r) = forms::submission(&self.dom, form, by, &self.base) {
+        if let Some(r) = forms::submission(&self.dom, form, by, &self.base).filter(|r| !self.far_form(form, by, r)) {
             self.pending_nav = Some(r);
         }
     }
@@ -665,8 +688,13 @@ impl Page {
 
     /// Move the focus.
     pub fn focus(&mut self, net: &mut Net, fonts: &mut Fonts, to: Option<NodeId>, ring: bool) {
+        self.focus_in(net, fonts, to, ring, to.map_or(Dom::ROOT, |n| self.dom.top(n)));
+    }
+
+    /// The same, or if nothing takes it, to the document `home`.
+    pub(crate) fn focus_in(&mut self, net: &mut Net, fonts: &mut Fonts, to: Option<NodeId>, ring: bool, home: NodeId) {
         let from = self.dom.ui.focus;
-        if from == to {
+        if from == to && (to.is_some() || self.home() == home) {
             self.set_ui(|ui| ui.ring |= ring);
             return;
         }
@@ -674,15 +702,12 @@ impl Page {
         self.input.bubble = None;
         self.input.typing.clear();
         self.close_picker(net, fonts);
-        if to.is_some() {
-            crate::apart::unfocus();
-        }
         if let Some(f) = self.field() {
             self.commit(net, fonts, f);
         }
         if self.is_live() {
             self.dom.ui.ring = ring;
-            self.send(net, fonts, "focus", to, (0.0, 0.0), "");
+            self.send(net, fonts, "focus", to, (0.0, 0.0), &home.to_string());
         } else {
             // The selection of the document goes to where the field is, as `moveFocus` in dom.js has it.
             if let Some(n) = to.filter(|&n| self.dom.element(n).is_some_and(forms::is_text_field)) {
@@ -694,13 +719,11 @@ impl Page {
             }
             let len = to.map_or(0, |n| forms::raw(&self.dom, n).chars().count());
             self.set_ui(|ui| {
-                (ui.focus, ui.ring, ui.caret, ui.anchor, ui.scroll) = (to, ring, len, len, (0.0, 0.0));
+                (ui.focus, ui.ring, ui.caret, ui.anchor, ui.scroll, ui.home) = (to, ring, len, len, (0.0, 0.0), home);
                 ui.part = 0;
             });
         }
-        self.input.undo.clear();
-        self.input.redo.clear();
-        self.input.last_edit = "";
+        self.dom.editing.past.forget();
         self.input.before = self.field().map(|f| forms::raw(&self.dom, f)).unwrap_or_default();
         if let (true, Some(f)) = (ring, self.field()) {
             // Reached by keyboard, a one-line field is selected whole.
@@ -724,12 +747,17 @@ impl Page {
     }
 
     /// Scroll so that an element can be seen.
-    fn show(&mut self, net: &mut Net, fonts: &mut Fonts, n: NodeId) {
+    pub(crate) fn show(&mut self, net: &mut Net, fonts: &mut Fonts, n: NodeId) {
         self.sync(net, fonts);
         self.uncover(net, fonts, n, false);
         self.sync(net, fonts);
         let (scroll, _, vh) = self.view;
-        let Some([r, _]) = self.root.as_ref().and_then(|b| layout::rect_of(b, &self.dom, n)) else { return };
+        let doc = self.dom.top(n);
+        let Some([r, _]) = self.laid(doc).and_then(|(b, _)| layout::rect_of(b, &self.dom, n)) else { return };
+        if doc != Dom::ROOT {
+            self.show_in_frames(net, fonts, doc, (r.1, r.3), 20.0);
+            return;
+        }
         if r.1 < scroll {
             self.pending_scroll = Some((r.1 - 20.0).max(0.0));
         } else if r.3 > scroll + vh {
@@ -737,36 +765,8 @@ impl Page {
         }
     }
 
-    /// Move the focus to the next thing the Tab key stops at.
-    fn tab(&mut self, net: &mut Net, fonts: &mut Fonts, back: bool) {
-        self.sync(net, fonts);
-        if self.tab_part(back) {
-            return;
-        }
-        let Some(styles) = &self.styles else { return };
-        let seen = |n: NodeId| {
-            styles.styles.get(n).and_then(|s| s.as_ref()).is_some_and(|s| s.display != crate::css::Display::None && s.visibility == crate::css::Visibility::Visible)
-        };
-        let order = |n: NodeId| self.dom.element(n).and_then(|e| e.attr("tabindex")).and_then(|t| t.trim().parse::<i32>().ok()).filter(|i| *i > 0).unwrap_or(i32::MAX);
-        let mut stops: Vec<NodeId> = self.dom.descendants(Dom::ROOT).into_iter().filter(|&n| focusable(&self.dom, n) == Some(true) && seen(n)).collect();
-        stops.sort_by_key(|&n| order(n));
-        if stops.is_empty() {
-            return;
-        }
-        let k = stops.len();
-        let next = match stops.iter().position(|&n| Some(n) == self.dom.ui.focus) {
-            Some(i) => stops[if back { (i + k - 1) % k } else { (i + 1) % k }],
-            None => stops[if back { k - 1 } else { 0 }],
-        };
-        self.focus(net, fonts, Some(next), true);
-        if back {
-            self.enter_last_part();
-        }
-        self.show(net, fonts, next);
-    }
-
     /// Replace characters `from..to` of a field with `text`.
-    fn edit(&mut self, net: &mut Net, fonts: &mut Fonts, f: NodeId, from: usize, to: usize, text: &str, how: &'static str) {
+    pub(crate) fn edit(&mut self, net: &mut Net, fonts: &mut Fonts, f: NodeId, from: usize, to: usize, text: &str, how: &'static str) {
         let data = if how.starts_with("insert") { text } else { "" };
         if !self.writable(f) || !self.send(net, fonts, "beforeinput", Some(f), (0.0, 0.0), &format!("{how}:{data}")) {
             return;
@@ -781,13 +781,15 @@ impl Page {
         if add.is_empty() && from == to {
             return;
         }
-        if self.input.last_edit != how || how != "insertText" || from != to {
-            self.input.undo.push((old.iter().collect(), self.dom.ui.caret));
+        let was = (old.iter().collect(), self.dom.ui.caret);
+        let past = &mut self.dom.editing.past;
+        if past.last != how || how != "insertText" || from != to {
+            past.keep(was);
         }
-        self.input.redo.clear();
-        self.input.last_edit = how;
+        past.go_on(how);
         let caret = from + add.len();
         let new: String = old[..from].iter().chain(&add).chain(&old[to..]).collect();
+        self.typed_at(Some(crate::select::Point { node: f, at: caret }));
         self.put(net, fonts, f, new, caret, &format!("{how}:{data}"));
     }
 
@@ -814,6 +816,10 @@ impl Page {
 
     /// A key went down or up. Answers whether the page made use of it.
     pub fn key(&mut self, net: &mut Net, fonts: &mut Fonts, name: &str, text: &str, mods: u32, down: bool) -> bool {
+        self.key_in(net, fonts, name, text, mods, down) || (down && self.key_rolls(net, fonts, name))
+    }
+
+    fn key_in(&mut self, net: &mut Net, fonts: &mut Fonts, name: &str, text: &str, mods: u32, down: bool) -> bool {
         self.input.mods = mods;
         if down && self.picker_key(net, fonts, name, mods) {
             return true;
@@ -876,6 +882,17 @@ impl Page {
                 return true;
             }
         }
+        if let Some(top) = self.editing() {
+            if let Some(what) = Edit::of(name).filter(|_| ctrl && mods & ALT == 0) {
+                // With Shift, only the text of what is pasted.
+                return self.edit_command(net, fonts, what, shift) || self.command(net, fonts, what);
+            }
+            let typed = (name.chars().count() == 1 || name == "Enter") && Page::plain(mods);
+            if typed && self.is_live() && !self.send(net, fonts, "keypress", None, (0.0, 0.0), name) {
+                return true;
+            }
+            return self.edit_key(net, fonts, top, name, text, mods);
+        }
         // Outside a text field, Ctrl+C copies what is picked out of the page and Ctrl+A picks all of it.
         if let (true, None, Some(what)) = (ctrl, self.field(), Edit::of(name)) {
             if self.command(net, fonts, what) {
@@ -935,7 +952,7 @@ impl Page {
             ("radio", "ArrowDown" | "ArrowRight" | "ArrowUp" | "ArrowLeft") => {
                 let key = |k: NodeId| self.dom.element(k).filter(|e| e.tag == "input" && forms::input_type(e) == "radio").map(|e| (e.attr("name").unwrap_or("").to_string(), forms::owner(&self.dom, k)));
                 let mine = key(n);
-                let group: Vec<NodeId> = self.dom.descendants(Dom::ROOT).into_iter().filter(|&k| key(k) == mine && !forms::disabled(&self.dom, k)).collect();
+                let group: Vec<NodeId> = self.dom.descendants(self.dom.top(n)).into_iter().filter(|&k| key(k) == mine && !forms::disabled(&self.dom, k)).collect();
                 let i = group.iter().position(|&k| k == n).unwrap_or(0);
                 let to = group[if matches!(name, "ArrowDown" | "ArrowRight") { (i + 1) % group.len() } else { (i + group.len() - 1) % group.len() }];
                 self.focus(net, fonts, Some(to), true);
@@ -1022,7 +1039,7 @@ impl Page {
                 "ArrowUp" | "ArrowDown" if area => {
                     self.sync(net, fonts);
                     let down = name == "ArrowDown";
-                    let next = self.root.as_mut().and_then(|r| layout::caret_line(r, f, &raw, caret, down, fonts));
+                    let next = self.laid_mut(self.dom.top(f)).and_then(|r| layout::caret_line(r, f, &raw, caret, down, fonts));
                     to = Some(next.unwrap_or(if down { len } else { 0 }));
                 }
                 "ArrowUp" | "ArrowDown" if self.dom.element(f).is_some_and(|e| forms::input_type(e) == "number") && self.writable(f) => {
@@ -1033,7 +1050,7 @@ impl Page {
                 _ => {}
             }
             if let Some(to) = to {
-                self.input.last_edit = "";
+                self.dom.editing.past.last = "";
                 self.set_ui(|ui| {
                     ui.caret = to;
                     if !shift {
@@ -1073,14 +1090,7 @@ impl Page {
                 true
             }
             k @ ("z" | "y") if ctrl => {
-                let undo = k == "z" && !shift;
-                let from = if undo { self.input.undo.pop() } else { self.input.redo.pop() };
-                if let Some((value, at)) = from {
-                    let other = if undo { &mut self.input.redo } else { &mut self.input.undo };
-                    other.push((raw, caret));
-                    self.input.last_edit = "";
-                    self.put(net, fonts, f, value, at, if undo { "historyUndo:" } else { "historyRedo:" });
-                }
+                self.field_undo(net, fonts, f, k == "y" || shift);
                 true
             }
             _ => {
@@ -1094,9 +1104,24 @@ impl Page {
         }
     }
 
+    /// Take back what was done last in a text field, or with `redo` do it again.
+    pub(crate) fn field_undo(&mut self, net: &mut Net, fonts: &mut Fonts, f: NodeId, redo: bool) {
+        let how = if redo { "historyRedo:" } else { "historyUndo:" };
+        if !self.writable(f) || !self.dom.editing.past.has(redo) || !self.send(net, fonts, "beforeinput", Some(f), (0.0, 0.0), how) {
+            return;
+        }
+        let now = (forms::raw(&self.dom, f), self.dom.ui.caret);
+        if let Some((value, at)) = self.dom.editing.past.turn(redo, now) {
+            self.put(net, fonts, f, value, at, how);
+        }
+    }
+
     /// Cut, copy, paste or select all, in the focused text field or else in the text of the page:
     /// what the keys for them and the Edit menu both do. Answers whether there was anything to do it to.
     pub fn command(&mut self, net: &mut Net, fonts: &mut Fonts, what: Edit) -> bool {
+        if self.edit_command(net, fonts, what, false) {
+            return true;
+        }
         let field = self.field();
         match what {
             Edit::SelectAll => {
@@ -1141,7 +1166,7 @@ impl Page {
                 true
             }
             Edit::Paste => {
-                let c = crate::clip::taken().unwrap_or_else(|| crate::clip::Clip { text: Some(self.input.clip.clone()).filter(|t| !t.is_empty()), ..Default::default() });
+                let c = crate::clip::taken().unwrap_or_else(|| self.own_clip());
                 let text = c.text.clone().unwrap_or_default();
                 crate::clip::pasting(Some(c));
                 let go = self.send(net, fonts, "paste", field, (0.0, 0.0), "");
@@ -1155,6 +1180,12 @@ impl Page {
                 true
             }
         }
+    }
+
+    /// What was last copied here, for when the system's clipboard cannot be had.
+    pub(crate) fn own_clip(&self) -> crate::clip::Clip {
+        let all = crate::clip::read();
+        if all.text.as_deref() == Some(self.input.clip.as_str()) { all } else { crate::clip::Clip { text: Some(self.input.clip.clone()).filter(|t| !t.is_empty()), ..Default::default() } }
     }
 
     pub(crate) fn put_clip(&mut self, c: crate::clip::Clip) {
@@ -1179,14 +1210,14 @@ impl Page {
     pub fn editable(&self) -> Editable {
         match self.field() {
             Some(f) => Editable { field: self.writable(f), picked: self.dom.ui.caret != self.dom.ui.anchor },
-            None => Editable { field: false, picked: self.range().is_some() },
+            None => Editable { field: self.editing().is_some(), picked: self.range().is_some() },
         }
     }
 
     /// Show the list of a `<select>`.
     pub(crate) fn open_list(&mut self, net: &mut Net, fonts: &mut Fonts, select: NodeId) {
         self.sync(net, fonts);
-        let Some([r, _]) = self.root.as_ref().and_then(|b| layout::rect_of(b, &self.dom, select)) else { return };
+        let Some(r) = self.seen_at(select) else { return };
         let mut items = Vec::new();
         for n in self.dom.descendants(select) {
             let Some(e) = self.dom.element(n) else { continue };
@@ -1204,15 +1235,15 @@ impl Page {
         if items.is_empty() {
             return;
         }
-        let (scroll, vw, vh) = self.view;
+        let room = self.room_around();
         let h = 24.0;
         let font = fonts.resolve(&["sans-serif".to_string()], 400, false);
         let wide = items.iter().map(|i| fonts.measure(font, 13.0, &i.0)).fold(0.0, f32::max) + 24.0;
-        let (below, above) = (scroll + vh - r.3, r.1 - scroll);
+        let (below, above) = (room.3 - r.3, r.1 - room.1);
         let up = below < (items.len() as f32 * h).min(200.0) && above > below;
         let rows = items.len().min((if up { above } else { below } / h).floor().clamp(1.0, 20.0) as usize);
-        let w = wide.max(r.2 - r.0).min(vw);
-        let x = r.0.min(vw - w).max(0.0);
+        let w = wide.max(r.2 - r.0).min(room.2 - room.0);
+        let x = r.0.min(room.2 - w).max(room.0);
         let y = if up { r.1 - rows as f32 * h - 2.0 } else { r.3 + 2.0 };
         let chosen = forms::chosen(&self.dom, select);
         let at = items.iter().position(|i| i.1.is_some() && i.1 == chosen);
@@ -1301,6 +1332,14 @@ impl Page {
         self.sync(net, fonts);
         let mut cur = self.at(x, y);
         while let Some(n) = cur {
+            // Out of a frame, if what it shows goes no further.
+            if let Some(&el) = self.dom.frames.get(&n) {
+                if self.roll_frame(net, fonts, n, by.1) {
+                    return true;
+                }
+                cur = Some(el);
+                continue;
+            }
             cur = self.dom.up(n);
             let Some(b) = self.box_in(n) else { continue };
             let (Some(port), able) = (b.port, crate::scroll::by_hand(b)) else { continue };
@@ -1409,10 +1448,10 @@ impl Page {
     }
 
     /// Draw the open list over the page.
-    pub(crate) fn paint_popup(&self, canvas: &mut Canvas, fonts: &mut Fonts, oy: f32) {
+    pub(crate) fn paint_popup(&self, canvas: &mut Canvas, fonts: &mut Fonts, (ox, oy): (f32, f32)) {
         let Some(p) = &self.input.popup else { return };
         let (x, y, w, h) = p.rect;
-        let (y, total) = (y + oy, p.rows as f32 * h);
+        let (x, y, total) = (x + ox, y + oy, p.rows as f32 * h);
         for i in 0..6 {
             let k = i as f32;
             canvas.fill_rect(x - k, y - k + 3.0, x + w + k, y + total + k + 3.0, Color { r: 0, g: 0, b: 0, a: 10 });
@@ -1698,7 +1737,7 @@ pub(crate) mod tests {
         // Drawn: the marked row in blue with white letters, the rest white, and a thumb at the right for how far along it is.
         let mut canvas = Canvas::new(800, 600);
         canvas.fill_rect(0.0, 0.0, 800.0, 600.0, Color::rgb(1, 2, 3));
-        h.page.paint_popup(&mut canvas, &mut h.fonts, 0.0);
+        h.page.paint_popup(&mut canvas, &mut h.fonts, (0.0, 0.0));
         let w = h.page.input.popup.as_ref().unwrap().rect.2;
         let px = |x: f32, y: f32| canvas.px[y as usize * 800 + x as usize];
         assert_eq!(px(w - 20.0, y + 3.0), 0xFF1A73E8);
