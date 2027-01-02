@@ -6,6 +6,7 @@ use super::color::Space;
 use super::doc::Doc;
 use super::file::LARGEST;
 use super::font::{Font, Seg};
+use super::group::{How, Layer};
 use super::image::{self, Painted};
 use super::looks::{self, For};
 use super::object::{Dict, Lexer, Obj, Stream, Tok};
@@ -72,6 +73,8 @@ pub(super) struct State {
     stroke_alpha: f32,
     blend: Op,
     soft: Option<Rc<Vec<u8>>>,
+    /// Alpha and the soft mask belong to the shape of things, which tells in knockout groups (11.6.4.3).
+    shaped: bool,
     width: f32,
     cap: Cap,
     join: Join,
@@ -101,6 +104,7 @@ impl State {
             stroke_alpha: 1.0,
             blend: Op::SourceOver,
             soft: None,
+            shaped: false,
             width: 1.0,
             cap: Cap::Butt,
             join: Join::Miter,
@@ -124,6 +128,8 @@ pub(super) struct Run<'a> {
     /// The system's fonts, for glyphs the file does not bring; none when only text is read.
     fonts: Option<&'a mut Fonts>,
     pub target: Option<Raster>,
+    /// What the surface keeps besides, if it is that of a group that needs it.
+    layer: Option<Layer>,
     text: Option<Vec<Glyph>>,
     pub s: State,
     saved: Vec<State>,
@@ -151,6 +157,8 @@ pub(super) struct Run<'a> {
     /// Inside a glyph or pattern cell that takes its colour from outside: colour operators do nothing.
     uncoloured: bool,
     tiles: HashMap<(usize, [u32; 3]), Option<Tile>>,
+    /// Which forms have things in them that mix with what is under them.
+    mixing: HashMap<u32, bool>,
     pub gave_up: bool,
 }
 
@@ -204,6 +212,7 @@ impl<'a> Run<'a> {
             doc,
             fonts,
             target,
+            layer: None,
             text: text.then(Vec::new),
             s: State::new(base, w, h),
             saved: Vec::new(),
@@ -224,6 +233,7 @@ impl<'a> Run<'a> {
             depth: 0,
             uncoloured: false,
             tiles: HashMap::default(),
+            mixing: HashMap::default(),
             gave_up: false,
         }
     }
@@ -494,6 +504,7 @@ impl<'a> Run<'a> {
                     let names: Vec<Obj> = v.array().map_or(vec![v.clone()], |a| a.to_vec());
                     self.s.blend = names.iter().find_map(|n| blend(file.resolve(n).name()?)).unwrap_or(Op::SourceOver);
                 }
+                "AIS" => self.s.shaped = v.bool() == Some(true),
                 "SMask" => match &v {
                     Obj::Dict(d) => self.s.soft = self.soft_mask(d),
                     _ => self.s.soft = None,
@@ -593,13 +604,14 @@ impl<'a> Run<'a> {
             return;
         }
         if self.hidden == 0 && !lines.is_empty() {
+            let pen = stroke.then(|| self.stroke_mask(&lines)).flatten();
             if let Some(evenodd) = fill {
                 let shape = self.on_surface(&lines);
                 let paint = self.s.fill.clone();
-                self.fill_shape(&shape, evenodd, &paint, self.s.fill_alpha);
+                self.fill_shape(&shape, evenodd, &paint, self.s.fill_alpha, pen.as_ref());
             }
-            if stroke {
-                self.stroke_lines(&lines);
+            if let Some(mask) = pen {
+                self.stroke_through(mask);
             }
         }
         if let Some(evenodd) = clip {
@@ -608,17 +620,26 @@ impl<'a> Run<'a> {
         }
     }
 
-    pub(super) fn fill_shape(&mut self, shape: &[Vec<Pt>], evenodd: bool, paint: &Paint, alpha: f32) {
+    pub(super) fn fill_shape(&mut self, shape: &[Vec<Pt>], evenodd: bool, paint: &Paint, alpha: f32, stroked: Option<&Mask>) {
         let Some((w, h)) = self.target.as_ref().map(|t| (t.w, t.h)) else { return };
-        let Some(mask) = cover(shape, w, h, evenodd) else { return };
+        let Some(mut mask) = cover(shape, w, h, evenodd) else { return };
+        // 11.7.4.4: the line round a shape takes the place of its inside, which would show through a faint one.
+        if let Some(s) = stroked.filter(|_| self.s.stroke_alpha < 0.999 || self.s.blend != Op::SourceOver || self.s.soft.is_some()) {
+            for y in mask.y.max(s.y)..(mask.y + mask.h).min(s.y + s.h) {
+                for x in mask.x.max(s.x)..(mask.x + mask.w).min(s.x + s.w) {
+                    let v = &mut mask.cov[(y - mask.y) * mask.w + x - mask.x];
+                    *v = (*v as u32 * (255 - s.cov[(y - s.y) * s.w + x - s.x] as u32) / 255) as u8;
+                }
+            }
+        }
         if let Some(src) = self.source(paint) {
             self.paint_mask(mask, &src, alpha);
         }
     }
 
-    /// The lines of a path made as wide as the pen (8.4.3), in the paint for strokes.
-    fn stroke_lines(&mut self, lines: &[(Vec<Pt>, bool)]) {
-        let Some((w, h)) = self.target.as_ref().map(|t| (t.w, t.h)) else { return };
+    /// The lines of a path made as wide as the pen (8.4.3).
+    fn stroke_mask(&self, lines: &[(Vec<Pt>, bool)]) -> Option<Mask> {
+        let (w, h) = self.target.as_ref().map(|t| (t.w, t.h))?;
         let m = self.s.ctm;
         let k = m.scale();
         let pen = |width: f32, by: f32| Pen { width, cap: self.s.cap, join: self.s.join, miter: self.s.miter, dash: self.s.dash.iter().map(|d| d * by).collect(), dash_offset: self.s.dash_phase * by };
@@ -632,7 +653,11 @@ impl<'a> Run<'a> {
         } else {
             vector::stroke(lines, &pen(self.s.width, 1.0), k).into_iter().map(|c| c.into_iter().map(|p| m.apply(p)).collect()).collect()
         };
-        let Some(mask) = cover(&shape, w, h, false) else { return };
+        cover(&shape, w, h, false)
+    }
+
+    /// Put the paint for strokes on through a mask.
+    fn stroke_through(&mut self, mask: Mask) {
         let paint = self.s.stroke.clone();
         if let Some(src) = self.source(&paint) {
             self.paint_mask(mask, &src, self.s.stroke_alpha);
@@ -659,12 +684,21 @@ impl<'a> Run<'a> {
 
     /// Put a source on the surface through a mask, the clip and the soft mask.
     pub(super) fn paint_mask(&mut self, mask: Mask, src: &Source, alpha: f32) {
+        self.paint_source(mask, src, alpha, false);
+    }
+
+    /// The same; `faint` if the source is see-through where it is not opaque, and not merely absent there.
+    fn paint_source(&mut self, mask: Mask, src: &Source, alpha: f32, faint: bool) {
         if self.hidden > 0 {
             return;
         }
         let Some(mut mask) = self.clipped(mask) else { return };
         let (clip, soft) = (self.s.clip.mask.clone(), self.s.soft.clone());
         let Some(t) = self.target.as_mut() else { return };
+        if let Some(layer) = &mut self.layer {
+            let how = How { alpha, clip: clip.as_ref().map(|c| &c[..]), soft: soft.as_ref().map(|s| &s[..]), blend: self.s.blend, faint, shaped: self.s.shaped };
+            return layer.paint(t, &mask, src, &how);
+        }
         let through = match (&clip, &soft) {
             (Some(c), Some(s)) => {
                 for y in 0..mask.h {
@@ -722,12 +756,12 @@ impl<'a> Run<'a> {
         }
         let outer = (self.target.replace(Raster::new(w, h)), std::mem::replace(&mut self.s, state), std::mem::take(&mut self.saved), self.floor, self.unsaved, self.base);
         let path = (std::mem::replace(&mut self.path, PathBuilder::new(1.0)), self.pending.take(), self.tm, self.tlm, std::mem::take(&mut self.text_clip), self.hidden, std::mem::take(&mut self.marks), self.uncoloured);
-        let text = self.text.take();
+        let (text, layer) = (self.text.take(), self.layer.take());
         (self.floor, self.unsaved, self.hidden) = (0, 0, 0);
         self.depth += 1;
         draw(self);
         self.depth -= 1;
-        self.text = text;
+        (self.text, self.layer) = (text, layer);
         (self.path, self.pending, self.tm, self.tlm, self.text_clip, self.hidden, self.marks, self.uncoloured) = path;
         let made;
         (made, self.s, self.saved, self.floor, self.unsaved, self.base) = (std::mem::replace(&mut self.target, outer.0), outer.1, outer.2, outer.3, outer.4, outer.5);
@@ -779,27 +813,81 @@ impl<'a> Run<'a> {
         if self.depth >= DEEPEST || self.gave_up || s.dict.get("OC").is_some_and(|oc| doc.hidden(oc)) {
             return;
         }
-        let grouped = s.dict.has("Group") && self.target.is_some() && (self.s.fill_alpha < 0.999 || self.s.blend != Op::SourceOver || self.s.soft.is_some());
-        if grouped {
-            // 11.4.7: a group is drawn whole, then put on the page as one thing.
-            let (w, h) = self.target.as_ref().map_or((0, 0), |t| (t.w, t.h));
-            let mut state = self.s.clone();
-            (state.fill_alpha, state.stroke_alpha, state.blend, state.soft) = (1.0, 1.0, Op::SourceOver, None);
-            let outer = self.base;
-            let made = self.aside(w, h, state, |run| {
-                run.base = outer;
-                run.form_content(s);
-            });
-            if let Some(made) = made {
-                let clip = &self.s.clip;
-                let all = Mask { x: clip.x0, y: clip.y0, w: clip.x1 - clip.x0, h: clip.y1 - clip.y0, cov: vec![255; (clip.x1 - clip.x0) * (clip.y1 - clip.y0)] };
-                if let Some(tile) = Tile::new(Rc::new(Image::new(made.w as u32, made.h as u32, made.px)), Mat::ID, (false, false), false) {
-                    self.paint_mask(all, &Source::Tile(tile), self.s.fill_alpha);
-                }
+        let file = &doc.file;
+        if let Some(group) = file.at(&s.dict, "Group").dict().filter(|_| self.target.is_some() && self.hidden == 0) {
+            let says = |key: &str| file.at(group, key).bool() == Some(true);
+            // What is behind a group matters only to what mixes with it: without that it can be drawn as if isolated.
+            let (mixes, knockout) = (self.mixes(s), says("K"));
+            let seen_through = self.s.fill_alpha < 0.999 || self.s.blend != Op::SourceOver || self.s.soft.is_some();
+            // Within a knockout group, a group is one thing and not as many as it holds.
+            if seen_through || knockout || (mixes && says("I")) || self.layer.as_ref().is_some_and(|l| l.knockout) {
+                return self.group(says("I") || !mixes, knockout, |run| run.form_content(s));
             }
-            return;
         }
         self.form_content(s);
+    }
+
+    /// Is there anything in a form that may be painted in another way than over what is there?
+    fn mixes(&mut self, s: &Stream) -> bool {
+        if let Some(known) = self.mixing.get(&s.id.0).filter(|_| s.id.0 != 0) {
+            return *known;
+        }
+        let file = &self.doc.file;
+        let (mut seen, mut found) = (vec![s.id.0], false);
+        let own = Some(file.at(&s.dict, "Resources")).filter(|r| r.dict().is_some());
+        let mut left: Vec<Obj> = own.or_else(|| self.res.last().cloned()).into_iter().collect();
+        while let (Some(res), false) = (left.pop(), found) {
+            let Some(res) = res.dict() else { continue };
+            found = file.at(res, "ExtGState").dict().is_some_and(|all| {
+                all.0.iter().any(|(_, g)| file.resolve(g).dict().is_some_and(|g| g.has("BM") && !matches!(file.at(g, "BM").name(), Some("Normal" | "Compatible"))))
+            });
+            for (_, form) in file.at(res, "XObject").dict().map_or(&[][..], |d| &d.0[..]) {
+                // Too many to go through: it is taken that there is.
+                found |= seen.len() > 500;
+                if let Some(form) = file.resolve(form).stream().filter(|f| !found && f.dict.has("Resources") && !seen.contains(&f.id.0)) {
+                    seen.push(form.id.0);
+                    left.push(file.at(&form.dict, "Resources"));
+                }
+            }
+        }
+        self.mixing.insert(s.id.0, found);
+        found
+    }
+
+    /// 11.4: a group is drawn whole on a surface of its own, then put on the page as one thing.
+    fn group(&mut self, isolated: bool, knockout: bool, draw: impl FnOnce(&mut Self)) {
+        let Some((w, h)) = self.target.as_ref().map(|t| (t.w, t.h)) else { return };
+        let mut state = self.s.clone();
+        (state.fill_alpha, state.stroke_alpha, state.blend, state.soft) = (1.0, 1.0, Op::SourceOver, None);
+        // The clip lets the whole through, once: not each thing in it, and then the whole again.
+        state.clip.mask = None;
+        let outer = self.base;
+        let behind = match &self.layer {
+            _ if isolated => None,
+            // In a knockout group all there is lies over the same.
+            Some(l) if l.knockout => l.behind.clone(),
+            _ => self.target.as_ref().map(|t| Rc::new(t.px.clone())),
+        };
+        let layered = knockout || !isolated || self.layer.is_some();
+        let mut shape = None;
+        let made = self.aside(w, h, state, |run| {
+            run.base = outer;
+            run.layer = run.target.as_mut().filter(|_| layered).map(|t| Layer::new(t, behind, knockout));
+            draw(run);
+            if let (Some(l), Some(t)) = (run.layer.take(), run.target.as_mut()) {
+                shape = Some(l.finish(&mut t.px));
+            }
+        });
+        let Some(made) = made else { return };
+        let c = &self.s.clip;
+        let (x, y, mw, mh) = (c.x0, c.y0, c.x1.saturating_sub(c.x0), c.y1.saturating_sub(c.y0));
+        let cov = match &shape {
+            Some(s) => (y..y + mh).flat_map(|y| s[y * w + x..][..mw].iter().copied()).collect(),
+            None => vec![255; mw * mh],
+        };
+        if let Some(tile) = Tile::new(Rc::new(Image::new(made.w as u32, made.h as u32, made.px)), Mat::ID, (false, false), false) {
+            self.paint_source(Mask { x, y, w: mw, h: mh, cov }, &Source::Tile(tile), self.s.fill_alpha, shape.is_some());
+        }
     }
 
     fn form_content(&mut self, s: &Rc<Stream>) {
@@ -846,7 +934,7 @@ impl<'a> Run<'a> {
                 let spaces = self.resources_of("ColorSpace");
                 let smooth = file.at(&s.dict, "Interpolate").bool() == Some(true);
                 let got = image::load(doc, &s.dict, file.stream_parts(&s, LARGEST), spaces.dict(), self.drawn_size(), 0);
-                self.picture(got, smooth);
+                self.picture(got, smooth, file.at(&s.dict, "SMask").stream().is_some());
             }
             _ => {}
         }
@@ -912,11 +1000,12 @@ impl<'a> Run<'a> {
         let parts = super::filter::decode(file, &d, data[from..end].to_vec(), LARGEST);
         let smooth = file.at2(&d, "Interpolate", "I").bool() == Some(true);
         let got = image::load(doc, &d, parts, spaces.dict(), self.drawn_size(), 0);
-        self.picture(got, smooth);
+        self.picture(got, smooth, false);
     }
 
     /// Put a picture on the unit square of the space of the moment (8.9.4).
-    fn picture(&mut self, got: Option<Painted>, smooth: bool) {
+    /// `faint` if its alpha is how opaque it is, and not where it is.
+    fn picture(&mut self, got: Option<Painted>, smooth: bool, faint: bool) {
         let Some((w, h)) = self.target.as_ref().map(|t| (t.w, t.h)) else { return };
         let ctm = self.s.ctm;
         let img = match got {
@@ -926,7 +1015,7 @@ impl<'a> Run<'a> {
                 let paint = self.s.fill.clone();
                 let Paint::Flat(c) = paint else {
                     let state = State::new(ctm, w, h);
-                    let Some(made) = self.aside(w, h, state, |run| run.picture(Some(Painted::Stencil(iw, ih, cov)), smooth)) else { return };
+                    let Some(made) = self.aside(w, h, state, |run| run.picture(Some(Painted::Stencil(iw, ih, cov)), smooth, false)) else { return };
                     if let Some(src) = self.source(&paint) {
                         let cov = made.px.chunks_exact(4).map(|p| p[3]).collect();
                         self.paint_mask(Mask { x: 0, y: 0, w, h, cov }, &src, self.s.fill_alpha);
@@ -970,7 +1059,7 @@ impl<'a> Run<'a> {
         // Made larger, a picture keeps its pixels unless it asks to be smoothed; made smaller, it is always smoothed.
         let grown = m.scale() >= 2.0;
         if let Some(tile) = Tile::new(Rc::new(img), m, (false, false), smooth || !grown) {
-            self.paint_mask(mask, &Source::Tile(tile), self.s.fill_alpha);
+            self.paint_source(mask, &Source::Tile(tile), self.s.fill_alpha, faint);
         }
     }
 
@@ -1026,20 +1115,19 @@ impl<'a> Run<'a> {
         if outlines.is_empty() || self.target.is_none() {
             return;
         }
-        if draws && matches!(mode, 0 | 2 | 4 | 6) {
-            let paint = self.s.fill.clone();
-            self.fill_shape(&outlines, false, &paint, self.s.fill_alpha);
-        }
+        let mut drawn = None;
         if draws && matches!(mode, 1 | 2 | 5 | 6) {
             let (w, h) = self.target.as_ref().map_or((0, 0), |t| (t.w, t.h));
             let lines: Vec<(Vec<Pt>, bool)> = outlines.iter().map(|c| (c.clone(), true)).collect();
             let pen = Pen { width: (self.s.width * self.s.ctm.scale()).max(0.6), cap: self.s.cap, join: self.s.join, miter: self.s.miter, dash: Vec::new(), dash_offset: 0.0 };
-            if let Some(mask) = cover(&vector::stroke(&lines, &pen, 1.0), w, h, false) {
-                let paint = self.s.stroke.clone();
-                if let Some(src) = self.source(&paint) {
-                    self.paint_mask(mask, &src, self.s.stroke_alpha);
-                }
-            }
+            drawn = cover(&vector::stroke(&lines, &pen, 1.0), w, h, false);
+        }
+        if draws && matches!(mode, 0 | 2 | 4 | 6) {
+            let paint = self.s.fill.clone();
+            self.fill_shape(&outlines, false, &paint, self.s.fill_alpha, drawn.as_ref());
+        }
+        if let Some(mask) = drawn {
+            self.stroke_through(mask);
         }
         if mode >= 4 {
             self.text_clip.extend(outlines);

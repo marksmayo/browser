@@ -905,7 +905,7 @@ pub enum Source {
 }
 
 /// Red, green and blue from 0 to 255, alpha from 0 to 1; not premultiplied.
-type Rgba = [f32; 4];
+pub type Rgba = [f32; 4];
 
 fn rgba(c: Color) -> Rgba {
     [c.r as f32, c.g as f32, c.b as f32, c.a as f32 / 255.0]
@@ -1125,7 +1125,7 @@ impl Op {
         matches!(self, Op::SourceIn | Op::SourceOut | Op::DestinationIn | Op::DestinationAtop | Op::Copy)
     }
     /// Mix a backdrop with a source, both opaque, from 0 to 1.
-    fn mix(self, b: [f32; 3], s: [f32; 3]) -> [f32; 3] {
+    pub fn mix(self, b: [f32; 3], s: [f32; 3]) -> [f32; 3] {
         fn hard(b: f32, s: f32) -> f32 {
             if s <= 0.5 { 2.0 * b * s } else { 1.0 - 2.0 * (1.0 - b) * (1.0 - s) }
         }
@@ -1167,6 +1167,24 @@ pub struct Raster {
     pub px: Vec<u8>,
 }
 
+/// What a source is at each pixel of the surface.
+pub fn colours(src: &Source) -> impl Fn(usize, usize) -> Rgba + '_ {
+    let fitted = match src {
+        Source::Tile(t) => Some((t, t.fitting())),
+        _ => None,
+    };
+    let flat = match src {
+        Source::Color(c) => Some(rgba(*c)),
+        _ => None,
+    };
+    move |x: usize, y: usize| match (&flat, src, &fitted) {
+        (Some(c), ..) => *c,
+        (_, Source::Ramp(r), _) => r.at(x as f32 + 0.5, y as f32 + 0.5),
+        (.., Some((t, (img, kx, ky)))) => t.at(img, *kx, *ky, x as f32 + 0.5, y as f32 + 0.5),
+        _ => [0.0; 4],
+    }
+}
+
 impl Raster {
     pub fn new(w: usize, h: usize) -> Raster {
         Raster { w, h, px: vec![0; w * h * 4] }
@@ -1182,20 +1200,7 @@ impl Raster {
 
     /// Put a source on the surface through a mask, within a clip (as large as the surface).
     pub fn apply(&mut self, m: &Mask, src: &Source, alpha: f32, clip: Option<&[u8]>, op: Op) {
-        let fitted = match src {
-            Source::Tile(t) => Some((t, t.fitting())),
-            _ => None,
-        };
-        let flat = match src {
-            Source::Color(c) => Some(rgba(*c)),
-            _ => None,
-        };
-        let color = |x: usize, y: usize| match (&flat, src, &fitted) {
-            (Some(c), ..) => *c,
-            (_, Source::Ramp(r), _) => r.at(x as f32 + 0.5, y as f32 + 0.5),
-            (.., Some((t, (img, kx, ky)))) => t.at(img, *kx, *ky, x as f32 + 0.5, y as f32 + 0.5),
-            _ => [0.0; 4],
-        };
+        let color = colours(src);
         if op == Op::SourceOver {
             for y in 0..m.h {
                 let row = (m.y + y) * self.w + m.x;

@@ -3,8 +3,10 @@
 //! are first asked for. Tables that are wrong are made again by looking through the file for
 //! objects, as every reader does: files with wrong tables are common.
 
+use super::color::{profiled, Space};
 use super::crypt::{Crypt, Method};
 use super::filter;
+use super::icc::{self, Profile};
 use super::object::{is_space, Dict, Lexer, Obj, Stream, Tok};
 use crate::map::{HashMap, HashSet};
 use std::cell::{Cell, RefCell};
@@ -14,6 +16,8 @@ use std::rc::Rc;
 pub const LARGEST: usize = 256 << 20;
 /// When what is kept of objects already read comes from more of the file than this, it is let go.
 const KEPT: usize = 192 << 20;
+/// The most bytes of colour profiles that are read from one file.
+const PROFILES: usize = 64 << 20;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Entry {
@@ -36,6 +40,9 @@ pub struct File {
     cache: RefCell<HashMap<u32, Obj>>,
     kept: Cell<usize>,
     packs: RefCell<HashMap<u32, Option<Rc<Pack>>>>,
+    /// The colour spaces of the profiles met, by their objects, and how many bytes those were.
+    profiles: RefCell<HashMap<u32, Option<Rc<Space>>>>,
+    profiled: Cell<usize>,
     /// The objects being read now: one that needs itself is nothing.
     busy: RefCell<Vec<u32>>,
     rebuilt: Cell<bool>,
@@ -87,6 +94,8 @@ impl File {
             cache: Default::default(),
             kept: Cell::new(0),
             packs: Default::default(),
+            profiles: Default::default(),
+            profiled: Cell::new(0),
             busy: Default::default(),
             rebuilt: Cell::new(false),
             crypt: None,
@@ -548,6 +557,19 @@ impl File {
     /// The same, with the filter that was left to do, if it is one that makes a picture.
     pub fn stream_parts(&self, s: &Stream, most: usize) -> filter::Decoded {
         filter::decode(self, &s.dict, self.raw(s), most)
+    }
+
+    /// The colour space of a profile for `n` numbers (8.6.5.5), read once; none if it is broken.
+    pub(super) fn profile(&self, s: &Stream, n: i64) -> Option<Rc<Space>> {
+        if let Some(known) = self.profiles.borrow().get(&s.id.0) {
+            return known.clone().filter(|k| k.n() as i64 == n);
+        }
+        let room = PROFILES.saturating_sub(self.profiled.get()).min(icc::LARGEST);
+        let data = if room > 0 && matches!(n, 1 | 3 | 4) { self.stream_parts(s, room).data } else { Vec::new() };
+        self.profiled.set(self.profiled.get() + data.len());
+        let made = Profile::read(&data, n as usize).map(profiled);
+        self.profiles.borrow_mut().insert(s.id.0, made.clone());
+        made
     }
 
     /// How many objects the tables know of.
