@@ -115,6 +115,8 @@ pub struct Ask {
     pub ends: Vec<String>,
     pub many: bool,
     pub folder: bool,
+    /// The page that asks.
+    pub from: Option<url::Url>,
 }
 
 /// The endings an `accept` attribute asks for. They go into what the system's chooser is told, so
@@ -176,7 +178,7 @@ impl Page {
         // The user is busy answering already.
         let Some(e) = self.dom.element(n).filter(|_| self.choosing.is_none() && !forms::disabled(&self.dom, n)) else { return };
         let folder = e.attr("webkitdirectory").is_some();
-        self.pending_ask = Some(Ask { ends: if folder { Vec::new() } else { endings(e.attr("accept").unwrap_or("")) }, many: e.attr("multiple").is_some(), folder });
+        self.pending_ask = Some(Ask { ends: if folder { Vec::new() } else { endings(e.attr("accept").unwrap_or("")) }, many: e.attr("multiple").is_some(), folder, from: Some(self.url.clone()) });
         self.choosing = Some(n);
         // One press opens one chooser.
         crate::apart::spend();
@@ -237,7 +239,17 @@ impl Page {
     }
 
     /// Files were dropped on a place of the page. Answers whether it had use for them.
-    pub fn drop_files(&mut self, net: &mut Net, fonts: &mut Fonts, (x, y): (f32, f32), paths: Vec<PathBuf>) -> bool {
+    /// A whole folder is only given to it once the user has said so: then this waits in `pending_folders`.
+    pub fn drop_files(&mut self, net: &mut Net, fonts: &mut Fonts, at: (f32, f32), paths: Vec<PathBuf>) -> bool {
+        self.dropping(net, fonts, at, paths, false)
+    }
+
+    /// The same once the user has agreed to what folders there are among them.
+    pub fn drop_folders(&mut self, net: &mut Net, fonts: &mut Fonts, at: (f32, f32), paths: Vec<PathBuf>) -> bool {
+        self.dropping(net, fonts, at, paths, true)
+    }
+
+    fn dropping(&mut self, net: &mut Net, fonts: &mut Fonts, (x, y): (f32, f32), paths: Vec<PathBuf>, agreed: bool) -> bool {
         self.sync(net, fonts);
         if self.far_files(Some((x, y)), Some(&paths)) {
             self.drag_files(net, fonts, None);
@@ -245,6 +257,10 @@ impl Page {
         }
         crate::ext::page::dropped(&paths);
         let wanted = self.drag_files(net, fonts, Some((x, y)));
+        if wanted && !agreed && !crate::ext::page::ours() && paths.iter().any(|p| p.is_dir()) {
+            self.pending_folders = Some(((x, y), paths));
+            return true;
+        }
         let node = self.dragged.take();
         let Some(n) = node.filter(|_| wanted) else {
             if let Some(n) = node {
@@ -252,9 +268,18 @@ impl Page {
             }
             return false;
         };
-        let files: Vec<Rc<Picked>> = paths.iter().filter_map(|p| from_disk(p.clone(), String::new())).collect();
-        let keys: Vec<String> = files.iter().map(|f| f.key.to_string()).collect();
-        if !self.send(net, fonts, "drop", Some(n), (x, y), &keys.join(",")) {
+        let key = |p: PathBuf| from_disk(p, String::new()).map(|f| f.key);
+        let all = paths.iter().filter_map(|p| {
+            if !p.is_dir() {
+                return key(p.clone()).map(|k| serde_json::json!(k));
+            }
+            let name = p.file_name()?.to_string_lossy().into_owned();
+            // Where each is from the folder on.
+            let inside: Vec<(String, usize)> = within(p).into_iter().filter_map(|(f, at)| Some((at.get(name.len() + 1..)?.to_string(), key(f)?))).collect();
+            Some(serde_json::json!([name, inside]))
+        });
+        let all = serde_json::Value::Array(all.collect()).to_string();
+        if !self.send(net, fonts, "drop", Some(n), (x, y), &all) {
             return true;
         }
         // Left to itself, an input takes what is dropped on it: one, or as many as it has room for.
@@ -321,7 +346,7 @@ mod tests {
         h.click("off");
         h.click("d");
         h.settle();
-        assert_eq!(h.page.pending_ask.take(), Some(Ask { ends: Vec::new(), many: false, folder: true }));
+        assert_eq!(h.page.pending_ask.take(), Some(Ask { folder: true, from: Some(h.page.url.clone()), ..Ask::default() }));
         give(&mut h, Vec::new());
         // By the keyboard too, but not by a script alone.
         h.key(" ", 0);
@@ -410,5 +435,41 @@ mod tests {
         assert_eq!(h.heard(), "dragenterFiles, dragoverFiles, dropFiles, a.txt");
         let (x, y) = h.middle("p");
         assert!(!h.page.drop_files(&mut h.net, &mut h.fonts, (x, y), files()));
+    }
+
+    #[test]
+    fn a_folder_is_dropped_only_once_the_user_agrees() {
+        let at = Folder::new("whole");
+        let mut h = Hands::on("<div id=t style='height:50px'></div><p id=p>text</p><script>var got = [];\
+            const walk = (e) => { if (e.isFile) { e.file((f) => f.text().then((x) => got.push(e.fullPath.split('/').slice(2).join('/') + '=' + x + ':' + f.webkitRelativePath))); return; }\
+              const r = e.createReader(), more = () => r.readEntries((l) => { got.push(l.length); if (l.length) { l.forEach(walk); more(); } }); more(); };\
+            t.ondragover = (e) => e.preventDefault(); t.ondragleave = () => heard.push('leave');\
+            t.ondrop = (e) => { e.preventDefault(); top.items = e.dataTransfer.items; top.entries = [...e.dataTransfer.items].map((i) => i.webkitGetAsEntry()); heard.push(entries.map((x) => x.isDirectory + ':' + x.fullPath.length).join()); entries.forEach(walk); }</script>");
+        let (x, y) = h.middle("t");
+        let paths = || vec![at.0.clone(), at.0.join("a.txt")];
+        // The page hears of nothing but that something is over it.
+        assert!(h.page.drop_files(&mut h.net, &mut h.fonts, (x, y), paths()));
+        assert_eq!((h.page.pending_folders.take().unwrap().1, h.heard()), (paths(), String::new()));
+        // The user said no.
+        h.page.drag_files(&mut h.net, &mut h.fonts, None);
+        assert_eq!(h.heard(), "leave");
+        assert!(h.page.drop_folders(&mut h.net, &mut h.fonts, (x, y), paths()));
+        let name = at.0.file_name().unwrap().to_string_lossy().into_owned();
+        assert_eq!(h.heard(), format!("true:{},false:6", name.len() + 1));
+        let wait = |h: &mut Hands| for _ in 0..40 {
+            h.page.pump(&mut h.net, &mut h.fonts, 0.0, 800.0, 600.0);
+            std::thread::sleep(std::time::Duration::from_millis(3));
+        };
+        wait(&mut h);
+        assert_eq!(h.eval("got.sort().join()"), "0,0,1,3,=one:,a.txt=one:,b.PNG=picture:,sub/c.unknown=deep:");
+        // What is not there, or is something else, is an error; and so is changing anything.
+        h.eval("got = []; var d = entries[0]; const no = (e) => got.push(e.name), ok = (e) => got.push(e.name + '!'); d.getFile('sub/c.unknown', {}, ok, no); d.getFile('sub', {}, ok, no); d.getDirectory('sub', {}, ok, no); d.getFile('../../../x', {}, ok, no); d.getFile('new', { create: true }, ok, no); d.getParent(ok); d.getFile('none'); 1");
+        wait(&mut h);
+        assert_eq!(h.eval("got.join()"), "c.unknown!,TypeMismatchError,sub!,NotFoundError,SecurityError,!");
+        assert_eq!(h.eval("[d.filesystem.root.isDirectory, d.filesystem === entries[1].filesystem, entries[0] === d, items.length, FileSystemEntry.name, (() => { try { new FileSystemEntry() } catch (e) { return e.name } })()]"), "true,true,true,0,FileSystemEntry,TypeError");
+        // A page that has no use for it is not asked about.
+        let (x, y) = h.middle("p");
+        assert!(!h.page.drop_files(&mut h.net, &mut h.fonts, (x, y), paths()));
+        assert!(h.page.pending_folders.is_none());
     }
 }

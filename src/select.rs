@@ -811,6 +811,8 @@ pub enum How {
     /// A place that is looked for, and the one of them in hand.
     Found,
     InHand,
+    /// A word that is not in the dictionary: it has a line under it.
+    Misspelt,
 }
 
 /// The marks of a layout, by the pieces of it: they stay where they are while it lives.

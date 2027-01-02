@@ -286,6 +286,73 @@
     return done;
   });
 
+  // ---------------------------------------------------------------- FileSystemEntry
+  // The files and folders that were dropped on the page, to be looked through and read. What is not
+  // among them is out of reach, and nothing can be changed.
+  const nodes = new WeakMap();
+  const nodeOf = (e) => nodes.get(e) || (() => { throw new TypeError('Illegal invocation'); })();
+  const later = (f, ...a) => { if (typeof f === 'function') soon(() => f(...a)); };
+  const made = (C, key, me, n) => { if (key !== KEY) throw new TypeError('Illegal constructor'); nodes.set(me, n); };
+  class FileSystem {
+    constructor(key, n) { made(FileSystem, key, this, n); }
+    get name() { return nodeOf(this).name; }
+    get root() { return shown(nodeOf(this).root); }
+  }
+  class FileSystemEntry {
+    constructor(key, n) { made(FileSystemEntry, key, this, n); }
+    get isFile() { return !nodeOf(this).kids; }
+    get isDirectory() { return !!nodeOf(this).kids; }
+    get name() { return nodeOf(this).name; }
+    get fullPath() { const n = nodeOf(this); return n.up ? (n.up.up ? shown(n.up).fullPath : '') + '/' + n.name : '/'; }
+    get filesystem() { let n = nodeOf(this); while (n.up) n = n.up; return n.system; }
+    getParent(ok) { const n = nodeOf(this); later(ok, shown(n.up || n)); }
+  }
+  class FileSystemFileEntry extends FileSystemEntry {
+    file(ok, no) { const n = nodeOf(this); let f; try { f = n.file(); } catch (e) { later(no, new DOMException('The file is gone.', 'NotFoundError')); return; } later(ok, f); }
+  }
+  // Something in a folder by its path from there, or from the top.
+  function look(me, path, options, ok, no, folder) {
+    let n = nodeOf(me);
+    path = String(path ?? '');
+    if (options && options.create) { later(no, new DOMException('It was not possible to change what the user dropped.', 'SecurityError')); return; }
+    if (path[0] === '/') while (n.up) n = n.up;
+    for (const part of path.split('/')) {
+      if (part === '' || part === '.' || !n) continue;
+      n = part === '..' ? n.up || n : n.kids ? n.kids.get(part) : undefined;
+    }
+    if (!n) later(no, new DOMException('A requested file or directory could not be found at the time an operation was processed.', 'NotFoundError'));
+    else if (!n.kids === folder) later(no, new DOMException('The path supplied exists, but was not an entry of requested type.', 'TypeMismatchError'));
+    else later(ok, shown(n));
+  }
+  class FileSystemDirectoryEntry extends FileSystemEntry {
+    createReader() { return new FileSystemDirectoryReader(KEY, { left: [...nodeOf(this).kids.values()] }); }
+    getFile(path, options, ok, no) { look(this, path, options, ok, no, false); }
+    getDirectory(path, options, ok, no) { look(this, path, options, ok, no, true); }
+  }
+  class FileSystemDirectoryReader {
+    constructor(key, n) { made(FileSystemDirectoryReader, key, this, n); }
+    // No more than a hundred at a time, and none when there are no more.
+    readEntries(ok) { later(ok, nodeOf(this).left.splice(0, 100).map(shown)); }
+  }
+  for (const [k, C] of Object.entries({ FileSystem, FileSystemEntry, FileSystemFileEntry, FileSystemDirectoryEntry, FileSystemDirectoryReader })) expose(k, C);
+  const shown = (n) => n.entry || (n.entry = new (n.kids ? FileSystemDirectoryEntry : FileSystemFileEntry)(KEY, n));
+  function dropped(files, all, fileOf) {
+    const root = { name: '', up: null, kids: new Map() };
+    root.system = new FileSystem(KEY, { name: 'dropped', root });
+    return files.map((f, i) => {
+      if (!Array.isArray(f)) { const n = { name: all[i].name, up: root, kids: null, file: () => all[i] }; root.kids.set(n.name, n); return shown(n); }
+      const top = { name: f[0], up: root, kids: new Map() };
+      root.kids.set(top.name, top);
+      for (const [path, key] of f[1]) {
+        const parts = path.split('/'), name = parts.pop();
+        let at = top;
+        for (const p of parts) { if (!at.kids.has(p)) at.kids.set(p, { name: p, up: at, kids: new Map() }); at = at.kids.get(p); }
+        at.kids.set(name, { name, up: at, kids: null, file: () => fileOf(key) });
+      }
+      return shown(top);
+    });
+  }
+
   // ---------------------------------------------------------------- DataTransfer
   // What a list of things says about itself: text by kind, and files. While an event goes on its
   // list can be read, or in `copy` and `cut` written; afterwards it is shut.
@@ -298,7 +365,7 @@
     get type() { const [s, e] = store(this); return s.mode === 'shut' ? '' : e.type; }
     getAsString(f) { const [s, e] = store(this); if (typeof f === 'function' && s.mode !== 'shut' && !e.file) { const t = e.data; soon(() => f(t)); } }
     getAsFile() { const [s, e] = store(this); return s.mode !== 'shut' && e.file instanceof Blob ? e.file : null; }
-    webkitGetAsEntry() { return null; }
+    webkitGetAsEntry() { const [s, e] = store(this); return s.mode !== 'shut' && e.entry ? e.entry() : null; }
   }
   class DataTransferItemList {
     constructor(key, s) {
@@ -361,9 +428,15 @@
   for (const [k, v] of Object.entries({ DataTransfer, DataTransferItem, DataTransferItemList })) expose(k, v);
 
   // Files of the user's are over the page, which learns what they are only once they are dropped.
-  I.forSelections.drag = (files, tell) => {
+  // Each of them is the number of a file, or the name of a folder with what is in it.
+  I.forSelections.drag = (files, fileOf, tell) => {
     const d = new DataTransfer(), s = stores.get(d);
-    s.list.push(...(files ? files.map((file) => ({ type: file.type, file })) : [{ type: '', file: true }]));
+    if (files) {
+      const all = files.map((f) => (Array.isArray(f) ? new File([], f[0]) : fileOf(f)));
+      let root = null;
+      const entry = (i) => () => { if (!root) root = dropped(files, all, fileOf); return root[i]; };
+      s.list.push(...all.map((file, i) => ({ type: file.type, file, entry: entry(i) })));
+    } else s.list.push({ type: '', file: true });
     s.mode = 'read';
     s.allowed = 'all';
     const go = tell(d);

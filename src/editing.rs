@@ -109,6 +109,14 @@ pub fn is_host(dom: &Dom, n: NodeId) -> bool {
     matches!(said(dom, n), Some(Some(_))) && dom.nodes[n].parent.is_none_or(|p| mode(dom, p).is_none())
 }
 
+/// Has an element nothing in it that shows, whatever styles put there?
+pub fn is_empty(dom: &Dom, n: NodeId) -> bool {
+    dom.shown(n).iter().all(|&c| match &dom.nodes[c].data {
+        NodeData::Text(t) => t.trim().is_empty(),
+        _ => dom.element(c).is_none(),
+    })
+}
+
 impl Page {
     /// What is edited and has the keyboard.
     pub(crate) fn editing(&self) -> Option<NodeId> {
@@ -144,6 +152,7 @@ impl Page {
         self.input.goal = None;
         if let Some(r) = self.edited_range(top) {
             self.show_place(net, fonts, r.focus);
+            self.typed_at(Some(r.focus));
         }
     }
 
@@ -318,6 +327,15 @@ mod tests {
 
     fn clip(h: &mut Hands, text: &str, html: Option<&str>) {
         h.page.put_clip(crate::clip::Clip { text: Some(text.into()), html: html.map(Into::into), png: None });
+    }
+
+    #[test]
+    fn what_is_empty_has_room_for_a_line() {
+        let mut h = page("<style>#a::before { content: '' }</style><div id=a contenteditable></div><div id=b contenteditable> <!-- --> </div><div id=c contenteditable=false></div>", "");
+        assert_eq!(h.eval("[a, b, c].map((e) => e.offsetHeight > 10).join()"), "true,true,false");
+        h.click("a");
+        h.type_in("x");
+        assert_eq!(h.eval("a.innerHTML"), "x");
     }
 
     /// Hundreds of pieces of markup and what commands make of them, as Chrome has it. Where it is not

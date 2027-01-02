@@ -9,6 +9,46 @@ use crate::tabhost::Cmd;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::sync::mpsc::Sender;
+use std::sync::Arc;
+use url::Url;
+
+/// A folder of the user's that a page would be given with all that is in it, if the user agrees.
+#[derive(Clone)]
+pub(super) struct Folder {
+    /// The page, by its address, and the load of the tab that it is in.
+    pub from: Url,
+    pub load: u64,
+    pub name: String,
+    pub count: usize,
+    pub to: Sender<Cmd>,
+    pub what: What,
+}
+
+#[derive(Clone)]
+pub(super) enum What {
+    /// It was chosen for an input.
+    Chosen(Arc<Vec<(PathBuf, String)>>),
+    /// It was let go of over the page, maybe with others.
+    Dropped((f32, f32), Vec<PathBuf>),
+}
+
+impl Folder {
+    /// The user said yes or no.
+    pub fn answer(self, yes: bool) {
+        let _ = self.to.send(match (self.what, yes) {
+            (What::Chosen(files), true) => Cmd::Chosen(files.to_vec()),
+            (What::Chosen(_), false) => Cmd::Chosen(Vec::new()),
+            (What::Dropped(at, paths), true) => Cmd::DropFolders(at, paths),
+            (What::Dropped(..), false) => Cmd::Drag(None),
+        });
+    }
+}
+
+/// What folders are called together.
+fn named(folders: &[PathBuf]) -> String {
+    let first = folders.first().map_or(String::new(), |f| f.file_name().unwrap_or(f.as_os_str()).to_string_lossy().into_owned());
+    if folders.len() > 1 { format!("{first} and {} more", folders.len() - 1) } else { first }
+}
 
 /// The ways there are to ask, the best first. Each writes the paths chosen, one to a line.
 /// `kinds` is what is listed first: a name and its patterns, or nothing.
@@ -142,15 +182,50 @@ impl App {
         let (tx, wake, back) = (self.files.0.clone(), self.wake.clone(), to.clone());
         let spawned = std::thread::Builder::new().name("file chooser".into()).spawn(move || {
             // A folder is gone through here, where nothing waits for it.
-            let _ = tx.send((Some((to, ask.folder)), choose(&ask)));
+            let _ = tx.send((Some((to, ask.from.clone().filter(|_| ask.folder))), choose(&ask)));
             wake();
         });
         if spawned.is_err() {
-            let _ = self.files.0.send((Some((back, false)), None));
+            let _ = self.files.0.send((Some((back, None)), None));
         }
     }
 
+    /// Folders were dropped on the page of a tab, which would take them.
+    pub(super) fn page_gets(&mut self, i: usize, from: Url, at: (f32, f32), paths: Vec<PathBuf>, to: Sender<Cmd>) {
+        if i != self.active {
+            let _ = to.send(Cmd::Drag(None));
+            return;
+        }
+        self.go_through(from, paths, to, Some(at));
+    }
+
+    /// See what is in folders, where nothing waits for it: there may be a great many files. Then the user is asked.
+    fn go_through(&mut self, from: Url, paths: Vec<PathBuf>, to: Sender<Cmd>, dropped: Option<(f32, f32)>) {
+        let (tx, wake, load) = (self.folders.0.clone(), self.wake.clone(), self.tabs[self.active].load_id);
+        std::thread::spawn(move || {
+            let folders: Vec<PathBuf> = paths.iter().filter(|p| p.is_dir()).cloned().collect();
+            let files: Vec<(PathBuf, String)> = folders.iter().flat_map(|f| crate::files::within(f)).collect();
+            let (name, count) = (named(&folders), files.len());
+            let what = match dropped {
+                Some(at) => What::Dropped(at, paths),
+                None => What::Chosen(Arc::new(files)),
+            };
+            let _ = tx.send(Folder { from, load, name, count, to, what });
+            wake();
+        });
+    }
+
     pub(super) fn files_chosen(&mut self) {
+        while let Ok(folder) = self.folders.1.try_recv() {
+            // Nothing is given away by a folder that is empty.
+            if folder.count == 0 {
+                folder.answer(true);
+            } else if folder.load == self.tabs[self.active].load_id && self.asking.is_none() {
+                self.ask_folder(folder);
+            } else {
+                folder.answer(false);
+            }
+        }
         while let Ok((to, chosen)) = self.files.1.try_recv() {
             self.choosing = false;
             match (to, chosen) {
@@ -159,9 +234,8 @@ impl App {
                         self.notice = Some(("There is nothing on this system to choose files with".into(), std::time::Instant::now()));
                     }
                     let got = chosen.unwrap_or_default();
-                    if folder {
-                        // A folder may have a great many files in it.
-                        std::thread::spawn(move || to.send(Cmd::Chosen(got.iter().flat_map(|f| crate::files::within(f)).collect())));
+                    if let Some(from) = folder.filter(|_| !got.is_empty()) {
+                        self.go_through(from, got, to, None);
                     } else {
                         let _ = to.send(Cmd::Chosen(got.into_iter().map(|p| (p, String::new())).collect()));
                     }
@@ -260,7 +334,7 @@ mod tests {
     #[test]
     fn what_the_helper_is_asked() {
         let one = told(&Ask::default());
-        let pictures = told(&Ask { ends: vec!["png".into(), "jpg".into()], many: true, folder: false });
+        let pictures = told(&Ask { ends: vec!["png".into(), "jpg".into()], many: true, ..Ask::default() });
         let folder = told(&Ask { folder: true, ..Ask::default() });
         assert!(one != pictures && one != folder);
         if cfg!(windows) {

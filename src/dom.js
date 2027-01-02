@@ -1827,7 +1827,7 @@
     elements() { if (!this._elements) def(this, '_elements', live(() => within(this, 'input,button,select,textarea,fieldset,object' + customControls), HTMLCollection.prototype, byName)); return this._elements; },
     length() { return this.elements.length; },
   }, {
-    submit() { N.submit(this[ID], null); },
+    submit() { sendForm(this, null); },
     requestSubmit(by) { submitForm(this, by || null); },
     reset() {
       if (!dispatch(this, new Event('reset', { bubbles: true, cancelable: true }))) return;
@@ -4020,7 +4020,37 @@
     if (!dispatch(form, new SubmitEvent('submit', { bubbles: true, cancelable: true, submitter: by }))) return;
     const how = lower((by && by.getAttribute('formmethod')) || form.getAttribute('method') || '');
     const box = how === 'dialog' ? up(form, 'dialog') : null;
-    if (box) box.close(by ? by.value : undefined); else N.submit(form[ID], by ? by[ID] : null);
+    if (box) box.close(by ? by.value : undefined); else sendForm(form, by);
+  }
+  // Send a form where its target says: a frame, the page around this one, or the document it is in.
+  function sendForm(form, by) {
+    if (!form.isConnected || gathering.has(form)) return;
+    const say = (name) => { const over = by ? by.getAttribute('form' + name) : null; return over !== null ? over : form.getAttribute(name); };
+    const data = new FormData();
+    let pairs = null, kind = null, whole = null;
+    if (data._from(form, by)) {
+      const line = (t) => t.replace(/\r\n|\r|\n/g, '\r\n');
+      pairs = new URLSearchParams(data._list.map(([k, v]) => [line(k), v instanceof Blob ? v.name : line(v)])).toString();
+      if (lower(say('enctype') || '') === 'multipart/form-data') { const [bytes, type] = encodeBody(data); kind = type; whole = toByteString(bytes); }
+    }
+    if (!form.isConnected) return;
+    const at = whither(form.ownerDocument, say('target')), el = at.into ? at.into._frame : at.far;
+    const to = N.submit(form[ID], by ? by[ID] : null, pairs, kind, whole === null ? '' : whole, el ? el[ID] : at.above ? true : null);
+    if (to === null) return;
+    if (at.into) frameGo(at.into, viewOf(at.into), to); else if (at.far) farGo(at.far, to); else farAway(to, at.top);
+  }
+  // What a target names, seen from a document: the document of a frame, a frame of another origin, or
+  // a page around this one. None of these is the page itself.
+  function whither(doc, to) {
+    if (to === null) { const b = doc.querySelector('base[target]'); to = b ? b.getAttribute('target') : ''; }
+    const own = frameDocs.has(doc[ID]) ? doc : null;
+    let into = !to || /^_self$/i.test(to) ? own : null;
+    if (/^_parent$/i.test(to) && own) { const p = own._frame.ownerDocument; into = frameDocs.has(p[ID]) ? p : null; }
+    else if (to && to[0] !== '_') into = [...frameDocs.values()].find((d) => d._frame.getAttribute('name') === to) || null;
+    // A frame of another origin is sent there by name too; and from inside one, the pages around it are.
+    const far = !into && to && to[0] !== '_' ? [...farEls].find((f) => f.getAttribute('name') === to) : undefined;
+    const top = /^_top$/i.test(to);
+    return { into, far, above: !into && !far && !!farAbove && (top || (/^_parent$/i.test(to) && !own)), top };
   }
   // Links go where their target says: a frame, or the document they are in.
   function follow(a) {
@@ -4030,16 +4060,9 @@
       const at = N.urlParse(a.href, null);
       if (at !== null && (/^(blob|data):$/.test(at[1]) || at[9] === N.urlParse(N.env('url'))[9])) { N.keep(a.href, a.getAttribute('download')); return; }
     }
-    let to = a.getAttribute('target');
-    if (to === null) { const b = doc.querySelector('base[target]'); to = b ? b.getAttribute('target') : ''; }
-    const own = frameDocs.has(doc[ID]) ? doc : null;
-    let into = !to || /^_self$/i.test(to) ? own : null;
-    if (/^_parent$/i.test(to) && own) { const p = own._frame.ownerDocument; into = frameDocs.has(p[ID]) ? p : null; }
-    else if (to && to[0] !== '_') into = [...frameDocs.values()].find((d) => d._frame.getAttribute('name') === to) || null;
-    // A frame of another origin is sent there by name too; and from inside one, the pages around it are.
-    const far = !into && to && to[0] !== '_' ? [...farEls].find((f) => f.getAttribute('name') === to) : undefined;
+    const { into, far, above, top } = whither(doc, a.getAttribute('target'));
     if (far) { farGo(far, a.href); return; }
-    if (farAbove && (/^_top$/i.test(to) || (/^_parent$/i.test(to) && !own))) { farAway(a.href, /^_top$/i.test(to)); return; }
+    if (above) { farAway(a.href, top); return; }
     if (into) frameGo(into, viewOf(into), a.href); else goTo(a.href);
   }
   // What a click on an element does once its events have had their say.
@@ -4146,7 +4169,7 @@
       // As with a click, only what pointed is told of it, and nothing if that was a key.
       return dispatch(el, make(PointerEvent, kind, Object.assign({ isPrimary: false, pressure: 0, detail: kind === 'auxclick' ? 1 : 0 }, detail === 'key' ? { pointerId: -1, pointerType: '' } : null)));
     }
-    if (/^dr/.test(kind)) return selections.drag(kind === 'drop' ? JSON.parse(N.files(null, detail)).map(pickedFile) : null, (dataTransfer) => dispatch(el, make(g.DragEvent, kind, { cancelable: kind !== 'dragleave', detail: 0, dataTransfer })));
+    if (/^dr/.test(kind)) return selections.drag(kind === 'drop' ? JSON.parse(detail) : null, (key) => pickedFile(JSON.parse(N.files(null, String(key)))[0]), (dataTransfer) => dispatch(el, make(g.DragEvent, kind, { cancelable: kind !== 'dragleave', detail: 0, dataTransfer })));
     if (kind === 'wheel') return dispatch(el, make(WheelEvent, 'wheel', { deltaY: +detail, detail: 0 }));
     if (kind !== 'click') {
       if (kind === 'mousedown') dispatch(el, make(PointerEvent, 'pointerdown'));
@@ -4761,21 +4784,40 @@
   Object.assign(FileReader.prototype, { EMPTY: 0, LOADING: 1, DONE: 2 });
   const handlerProp = (cls, names) => { for (const k of names) Object.defineProperty(cls.prototype, 'on' + k, { get() { return (this._h && this._h[k]) || null; }, set(f) { if (!this._h) def(this, '_h', {}); this._h[k] = typeof f === 'function' ? f : null; }, configurable: true, enumerable: true }); };
   handlerProp(FileReader, ['loadstart', 'progress', 'load', 'abort', 'error', 'loadend']);
+  // The forms that are being asked what they send.
+  const gathering = new WeakSet();
   class FormData {
-    constructor(form) {
+    constructor(form, by) {
       def(this, '_list', []);
       if (form === undefined || form === null) return;
       if (!isNode(form) || form.localName !== 'form') throw new TypeError('not a form');
-      // The form's successful controls, in tree order.
-      for (const el of within(form, 'input,select,textarea,button' + customControls)) {
-        if (el._internals) { if (!el.hasAttribute('disabled')) for (const e of el._internals._entries) this._list.push(e.slice()); continue; }
-        const name = el.getAttribute('name'), type = el.type;
-        if (!name || el.disabled || /^(button|reset|submit|image)$/.test(type) || el.localName === 'button') continue;
-        if (type === 'file') { for (const f of el.files.length ? el.files : [new File([], '', { type: 'application/octet-stream' })]) this._list.push([name, f]); continue; }
-        if ((type === 'checkbox' || type === 'radio') && !el.checked) continue;
-        if (el.localName === 'select') { for (const o of within(el, 'option')) if (o.selected && !o.disabled) this._list.push([name, o.value]); continue; }
-        this._list.push([name, el.value]);
+      if (by !== undefined && by !== null) {
+        if (!isNode(by) || !/^(submit|image)$/.test(by.type) || !/^(button|input)$/.test(by.localName)) throw new TypeError('The specified element is not a submit button.');
+        if (by.form !== form) fail('NotFoundError', 'The specified element is not owned by this form element.');
       }
+      if (gathering.has(form)) fail('InvalidStateError', 'The form is constructing its entry list already.');
+      this._from(form, by || null);
+    }
+    // What a form would send, in tree order; `formdata` may change it. Answers whether it did.
+    _from(form, by) {
+      const list = this._list;
+      for (const el of within(form, 'input,select,textarea,button' + customControls)) {
+        if (el._internals) { if (!el.hasAttribute('disabled')) for (const e of el._internals._entries) list.push(e.slice()); continue; }
+        const name = el.getAttribute('name'), type = el.type;
+        if (el === by && type === 'image' && !el.disabled) { const dot = name ? name + '.' : ''; list.push([dot + 'x', '0'], [dot + 'y', '0']); continue; }
+        if (!name || el.disabled || (el !== by && (/^(button|reset|submit|image)$/.test(type) || el.localName === 'button'))) continue;
+        if (type === 'file') { for (const f of el.files.length ? el.files : [new File([], '', { type: 'application/octet-stream' })]) list.push([name, f]); continue; }
+        if ((type === 'checkbox' || type === 'radio') && !el.checked) continue;
+        if (el.localName === 'select') { for (const o of within(el, 'option')) if (o.selected && !o.disabled) list.push([name, o.value]); continue; }
+        list.push([name, el.value]);
+      }
+      const was = list.slice(), e = new g.FormDataEvent('formdata', { bubbles: true, formData: this });
+      gathering.add(form);
+      e.isTrusted = true;
+      try { dispatch(form, e); } finally { gathering.delete(form); }
+      // Whoever keeps it may go on with it: what is sent is what it was now.
+      def(this, '_list', list.slice());
+      return was.length !== list.length || was.some((p, i) => p !== list[i]);
     }
     _entry(name, value, filename) {
       if (value instanceof Blob) { if (!(value instanceof File) || filename !== undefined) value = new File([value], filename !== undefined ? String(filename) : value instanceof File ? value.name : 'blob', { type: value.type }); return [String(name), value]; }
@@ -5924,6 +5966,7 @@
   eventClass('PromiseRejectionEvent', Event, { promise: null, reason: undefined });
   eventClass('CloseEvent', Event, { wasClean: false, code: 0, reason: '' });
   eventClass('SubmitEvent', Event, { submitter: null });
+  eventClass('FormDataEvent', Event, { formData: null });
   eventClass('MediaQueryListEvent', Event, { media: '', matches: false });
   // Reflected attributes and small element methods.
   const reflectBool = (name, attr) => Object.defineProperty(HTMLElement.prototype, name, { get() { return this.hasAttribute(attr); }, set(v) { if (v) this.setAttribute(attr, ''); else this.removeAttribute(attr); }, configurable: true });

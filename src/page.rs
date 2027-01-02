@@ -83,7 +83,7 @@ pub struct Page {
     pub(crate) hunt: Option<crate::find::Hunt>,
     /// What is marked in the page, and what that was worked out from.
     #[allow(clippy::type_complexity)]
-    pub(crate) marked: Option<((crate::select::Chosen, Vec<(NodeId, *const LBox, u32)>, u64, u64, Option<NodeId>), Rc<crate::select::Marks>)>,
+    pub(crate) marked: Option<((crate::select::Chosen, Vec<(NodeId, *const LBox, u32)>, u64, u64, (Option<NodeId>, (u64, bool))), Rc<crate::select::Marks>)>,
     /// `styles` is up to date with the document; only the layout has to be redone.
     pub(crate) styled: bool,
     engine: Option<style::Engine>,
@@ -101,6 +101,8 @@ pub struct Page {
     /// The user is to be asked for files, for this input.
     pub pending_ask: Option<crate::files::Ask>,
     pub(crate) choosing: Option<NodeId>,
+    /// Files and folders that were dropped at a place, which wait for the user to agree.
+    pub pending_folders: Option<((f32, f32), Vec<std::path::PathBuf>)>,
     /// What files are held over.
     pub(crate) dragged: Option<NodeId>,
 }
@@ -403,6 +405,7 @@ impl Page {
             pending_keep: Vec::new(),
             pending_ask: None,
             choosing: None,
+            pending_folders: None,
             dragged: None,
             pending_scroll: scrolled,
             pending_history: None,
@@ -468,6 +471,7 @@ impl Page {
         self.far_news();
         let (came, seen) = crate::webfont::news(fonts);
         self.repaint |= seen;
+        self.repaint |= self.slips_news();
         if came {
             self.root = None;
             self.frames_stale = true;
@@ -1103,8 +1107,7 @@ impl Page {
             let mut p = Painter { canvas, fonts, images: &lookup, is_body: &is_body, frames: &self.frames, ox: 0.0, oy: top - scroll_y, scroll: scroll_y, now, in_fixed: false, clipping: false, shadowed: None, canvas_from: None, fading: false, grouping: false, stencil: false, marks: &marks };
             p.paint(root);
         }
-        self.paint_popup(canvas, fonts, top - scroll_y);
-        self.paint_picker(canvas, fonts, top - scroll_y);
+        self.paint_floats(canvas, fonts, top - scroll_y);
         canvas.restore_clip(old);
         self.timing.paint_ms = ms(t);
         crate::devtools::took("Painting", "", t);

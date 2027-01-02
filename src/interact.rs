@@ -105,10 +105,10 @@ pub struct Popup {
     items: Vec<(String, Option<NodeId>, bool)>,
     at: Option<usize>,
     /// Left, top, width and row height, in the document.
-    rect: (f32, f32, f32, f32),
+    pub(crate) rect: (f32, f32, f32, f32),
     /// Rows scrolled past, and rows shown.
     first: usize,
-    rows: usize,
+    pub(crate) rows: usize,
 }
 
 impl Popup {
@@ -136,6 +136,8 @@ pub struct Input {
     other: Option<NodeId>,
     /// What a menu was last opened at.
     place: aside::Place,
+    /// What of the spelling is looked at.
+    pub(crate) slips: crate::spell::Slips,
     /// The slider being moved, and its value before.
     sliding: Option<(NodeId, String)>,
     /// What was in the field when it got the focus.
@@ -767,7 +769,7 @@ impl Page {
     }
 
     /// Replace characters `from..to` of a field with `text`.
-    fn edit(&mut self, net: &mut Net, fonts: &mut Fonts, f: NodeId, from: usize, to: usize, text: &str, how: &'static str) {
+    pub(crate) fn edit(&mut self, net: &mut Net, fonts: &mut Fonts, f: NodeId, from: usize, to: usize, text: &str, how: &'static str) {
         let data = if how.starts_with("insert") { text } else { "" };
         if !self.writable(f) || !self.send(net, fonts, "beforeinput", Some(f), (0.0, 0.0), &format!("{how}:{data}")) {
             return;
@@ -790,6 +792,7 @@ impl Page {
         past.go_on(how);
         let caret = from + add.len();
         let new: String = old[..from].iter().chain(&add).chain(&old[to..]).collect();
+        self.typed_at(Some(crate::select::Point { node: f, at: caret }));
         self.put(net, fonts, f, new, caret, &format!("{how}:{data}"));
     }
 
@@ -1231,15 +1234,15 @@ impl Page {
         if items.is_empty() {
             return;
         }
-        let (scroll, vw, vh) = self.view;
+        let room = self.room_around();
         let h = 24.0;
         let font = fonts.resolve(&["sans-serif".to_string()], 400, false);
         let wide = items.iter().map(|i| fonts.measure(font, 13.0, &i.0)).fold(0.0, f32::max) + 24.0;
-        let (below, above) = (scroll + vh - r.3, r.1 - scroll);
+        let (below, above) = (room.3 - r.3, r.1 - room.1);
         let up = below < (items.len() as f32 * h).min(200.0) && above > below;
         let rows = items.len().min((if up { above } else { below } / h).floor().clamp(1.0, 20.0) as usize);
-        let w = wide.max(r.2 - r.0).min(vw);
-        let x = r.0.min(vw - w).max(0.0);
+        let w = wide.max(r.2 - r.0).min(room.2 - room.0);
+        let x = r.0.min(room.2 - w).max(room.0);
         let y = if up { r.1 - rows as f32 * h - 2.0 } else { r.3 + 2.0 };
         let chosen = forms::chosen(&self.dom, select);
         let at = items.iter().position(|i| i.1.is_some() && i.1 == chosen);
@@ -1436,10 +1439,10 @@ impl Page {
     }
 
     /// Draw the open list over the page.
-    pub(crate) fn paint_popup(&self, canvas: &mut Canvas, fonts: &mut Fonts, oy: f32) {
+    pub(crate) fn paint_popup(&self, canvas: &mut Canvas, fonts: &mut Fonts, (ox, oy): (f32, f32)) {
         let Some(p) = &self.input.popup else { return };
         let (x, y, w, h) = p.rect;
-        let (y, total) = (y + oy, p.rows as f32 * h);
+        let (x, y, total) = (x + ox, y + oy, p.rows as f32 * h);
         for i in 0..6 {
             let k = i as f32;
             canvas.fill_rect(x - k, y - k + 3.0, x + w + k, y + total + k + 3.0, Color { r: 0, g: 0, b: 0, a: 10 });
@@ -1725,7 +1728,7 @@ pub(crate) mod tests {
         // Drawn: the marked row in blue with white letters, the rest white, and a thumb at the right for how far along it is.
         let mut canvas = Canvas::new(800, 600);
         canvas.fill_rect(0.0, 0.0, 800.0, 600.0, Color::rgb(1, 2, 3));
-        h.page.paint_popup(&mut canvas, &mut h.fonts, 0.0);
+        h.page.paint_popup(&mut canvas, &mut h.fonts, (0.0, 0.0));
         let w = h.page.input.popup.as_ref().unwrap().rect.2;
         let px = |x: f32, y: f32| canvas.px[y as usize * 800 + x as usize];
         assert_eq!(px(w - 20.0, y + 3.0), 0xFF1A73E8);

@@ -75,6 +75,8 @@ pub mod shell;
 pub mod socket;
 pub mod shadow;
 pub mod picking;
+pub mod floats;
+pub mod spell;
 pub mod stops;
 pub mod style;
 pub mod tabhost;

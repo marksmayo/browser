@@ -1277,7 +1277,7 @@ fn frames_apart(v: &mut Vec<(&'static str, NativeFn)>) {
     v.push(("__farNews", |ctx, _, _| {
         host(|h| {
             if let Some(url) = crate::apart::gather(&h.dom, &h.base) {
-                h.nav = Some((url, None));
+                h.nav = Some(url);
             }
         });
         Ok(match crate::apart::next_news() {
@@ -2100,12 +2100,28 @@ fn natives() -> Vec<(&'static str, NativeFn)> {
         Ok(array([s(kind, ctx), Value::from(node as f64), opt_id(extra)], ctx))
     }));
     // __submit(form, submitter): go where the form sends its data.
-    v.push(("__submit", |_, _, a| {
-        if let Some(f) = id_arg(a, 0) {
-            let by = id_arg(a, 1);
-            host(|h| h.nav = crate::forms::submission(&h.dom, f, by, &h.base).or(h.nav.take()));
-        }
-        Ok(UNDEFINED)
+    // __submit(form, by, names and values or null, type or null, bytes, frame element | true for the page around this one | null)
+    // -> where a frame, or the page around, is to go: what is sent is kept for it; null if the page itself goes there
+    v.push(("__submit", |ctx, _, a| {
+        let Some(f) = id_arg(a, 0) else { return Ok(NULL) };
+        let (by, into) = (id_arg(a, 1), id_arg(a, 5));
+        let up = into.is_none() && ctx.truthy(a.get(5));
+        let text = |i: usize, ctx: &mut Vm| -> Res<Option<String>> { if i < a.n && a.get(i) != NULL { str_arg(a, i, ctx).map(Some) } else { Ok(None) } };
+        let (pairs, kind, bytes) = (text(2, ctx)?, text(3, ctx)?, bytes_arg(a, 4, ctx)?);
+        let given = pairs.map(|p| crate::forms::Given { pairs: url::form_urlencoded::parse(p.as_bytes()).into_owned().collect(), whole: kind.map(|k| (k, bytes)) });
+        let to = host(|h| {
+            let r = crate::forms::submission_of(&h.dom, f, by, &h.base_of(f), given)?;
+            if into.is_none() && !up {
+                h.nav = Some(r);
+                return None;
+            }
+            crate::apart::send_with(into, &r.0, r.1, &h.base);
+            Some(r.0.to_string())
+        });
+        Ok(match to {
+            Some(to) => s(&to, ctx),
+            None => NULL,
+        })
     }));
     // __focus(id|null, fromScript)
     v.push(("__focus", |_, _, a| {
@@ -2551,7 +2567,10 @@ fn natives() -> Vec<(&'static str, NativeFn)> {
             let mut apart = frame.is_some_and(|f| crate::service::apart(&h.dom, f));
             let got = url.and_then(|u| {
                 let was = std::mem::replace(&mut h.net().bypass, apart);
+                // A form may have been sent into the frame.
+                h.net().post = frame.and_then(|f| crate::apart::sent_with(Some(f), &u));
                 let got = h.net().fetch_frame(&u).ok();
+                h.net().post = None;
                 h.net().bypass = was;
                 got
             });

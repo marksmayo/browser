@@ -1408,7 +1408,7 @@ impl<'a> Builder<'a> {
                             b.children.extend(self.pseudo(node, ps));
                         }
                         // What is edited has room for a line though there is nothing in it.
-                        if crate::editing::is_host(dom, node) && b.children.iter().all(|c| matches!(&c.kind, Kind::Text(t) if t.trim().is_empty())) {
+                        if crate::editing::is_host(dom, node) && crate::editing::is_empty(dom, node) {
                             b.children.push(LBox::new(Rc::new(Style::inherit(&st)), Some(node), Kind::Br));
                         }
                         if let Some((m, own)) = marker {

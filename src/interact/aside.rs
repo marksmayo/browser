@@ -39,6 +39,8 @@ pub struct Spot {
     /// There is a picture that was drawn by a script, and has no address.
     pub drawn: bool,
     pub editable: Editable,
+    /// The word there is not in the dictionary.
+    pub slip: Option<crate::spell::Slip>,
     /// What is selected, for looking it up.
     pub text: String,
     /// It is in a frame, and that shows what is at this address.
@@ -253,8 +255,10 @@ impl Page {
         let secret = field.and_then(|f| self.dom.element(f)).is_some_and(|e| e.tag == "input" && forms::input_type(e) == "password");
         let editable = match field {
             Some(_) => Editable { picked: self.editable().picked && !secret, ..self.editable() },
+            None if self.editing().is_some_and(|h| self.dom.holds(h, node)) => self.editable(),
             None => Editable { field: false, picked: self.range().is_some() },
         };
+        let slip = if editable.field { self.slip_here() } else { None };
         let text = match field {
             _ if !editable.picked => String::new(),
             Some(f) => {
@@ -272,6 +276,7 @@ impl Page {
             picture,
             drawn,
             editable,
+            slip,
             text: text.trim().chars().take(MOST).collect(),
             framed: frame.is_some(),
             frame: frame.and(self.input.place.home.as_ref()).and_then(openable),

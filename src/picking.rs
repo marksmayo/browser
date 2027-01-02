@@ -328,7 +328,7 @@ impl Page {
     /// What is marked in the page and its frames, for the painter.
     pub(crate) fn marks(&mut self, fonts: &mut Fonts) -> std::rc::Rc<Marks> {
         let ids: Vec<(NodeId, *const LBox, u32)> = std::iter::once(Dom::ROOT).chain(self.dom.frames.keys().copied()).filter_map(|d| self.laid(d).map(|l| (d, l.0 as *const LBox, l.0.stamp()))).collect();
-        let key = (self.dom.chosen.clone(), ids, self.sought.as_ref().map_or(0, |s| s.stamp), crate::dom::changes(), self.dom.ui.focus);
+        let key = (self.dom.chosen.clone(), ids, self.sought.as_ref().map_or(0, |s| s.stamp), crate::dom::changes(), (self.dom.ui.focus, self.slips_key()));
         if let Some((old, marks)) = &self.marked {
             if *old == key {
                 return marks.clone();
@@ -345,6 +345,7 @@ impl Page {
                 things = all.things;
             }
             self.mark_found(doc, &mut wanted);
+            self.mark_slips(doc, &mut wanted);
             let Some((root, _)) = self.laid(doc) else { continue };
             select::mark(root, &self.dom, &wanted, &mut out);
             select::mark_things(root, &things, &mut out);

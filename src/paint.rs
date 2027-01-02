@@ -1852,7 +1852,7 @@ impl<'a> Painter<'a> {
         let st = &f.style;
         // Left to right, the stretches whose letters look otherwise, each with its style.
         let mut parts: Vec<(f32, f32, Option<std::rc::Rc<Style>>)> = vec![(f32::MIN, f32::MAX, None)];
-        for m in marks {
+        for m in marks.iter().filter(|m| m.how != How::Misspelt) {
             let (x0, x1) = crate::select::extent(f, m, self.fonts);
             let said = st.selection.as_deref().filter(|_| m.how == How::Selected);
             let back = match (m.how, said) {
@@ -1916,6 +1916,11 @@ impl<'a> Painter<'a> {
             }
             self.letters(f, text, font, None);
             self.canvas.restore_clip(old);
+        }
+        let under = f.y + self.oy + (self.fonts.face(font).ascent * f.style.font_size).round();
+        for m in marks.iter().filter(|m| m.how == How::Misspelt) {
+            let (x0, x1) = crate::select::extent(f, m, self.fonts);
+            self.canvas.wave(x0 + self.ox, x1 + self.ox, under + 2.5, 1.0, Color::rgb(225, 25, 25));
         }
     }
 
