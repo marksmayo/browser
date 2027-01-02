@@ -1031,7 +1031,7 @@ pub fn new_page(url: &Url, top: Option<&Url>) {
     forget_hidden();
     TALKS.with(|t| t.set(false));
     let given = ARRIVING.with(|a| a.borrow_mut().take());
-    let Some(key) = key(url, top) else { return };
+    let Some(key) = key(url, top).filter(|_| !crate::sandbox::opaque()) else { return };
     let ear = number();
     let wake = crate::apart::woken();
     let woken = wake.is_some();
@@ -1053,7 +1053,7 @@ pub fn new_worker(url: &Url, page: Option<&Url>, holder: u64) {
     };
     // It keeps things where whoever made it does.
     let held = all().clients.get(&holder).map(|c| c.key.clone());
-    let Some(key) = held.or_else(|| key(from, None)) else { return };
+    let Some(key) = held.or_else(|| key(from, crate::sandbox::standing().top.as_ref())).filter(|_| !crate::sandbox::opaque()) else { return };
     let ear = number();
     let given = ARRIVING.with(|a| a.borrow_mut().take());
     all().ears.insert(ear, Ear { key: key.clone(), tx: loads::sender(), wake: None, visible: false });
@@ -1121,8 +1121,7 @@ pub fn frame_doc(doc: usize, url: Option<&Url>, given: Option<String>, holder: u
 /// Is a frame held apart from its origin, by itself or by one that it is in?
 pub fn apart(dom: &crate::dom::Dom, frame: usize) -> bool {
     let holder = HERE.with(|h| h.borrow().clients.get(&dom.top(frame)).copied());
-    let own = dom.element(frame).filter(|e| e.tag == "iframe").and_then(|e| e.attr("sandbox"));
-    own.is_some_and(|s| !s.split_ascii_whitespace().any(|w| w.eq_ignore_ascii_case("allow-same-origin"))) || holder.is_some_and(|c| all().clients.get(&c).is_some_and(|c| c.key.is_empty()))
+    crate::apart::denied(dom, frame).has(crate::sandbox::Flags::ORIGIN) || holder.is_some_and(|c| all().clients.get(&c).is_some_and(|c| c.key.is_empty()))
 }
 
 /// The document of a frame that is held apart: no service worker has to do with it.

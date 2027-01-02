@@ -97,7 +97,7 @@ pub fn answered(yes: bool) {
 }
 
 fn own_origin() -> String {
-    host(|h| origin_text(&h.base))
+    host(|h| crate::sandbox::place(&h.base, origin_text(&h.base))).unwrap_or_else(|| "null".into())
 }
 
 /// The file of a media element. It is heard through a context that all of them share, or through
@@ -142,18 +142,18 @@ impl crate::audio::graph::Proc for Hush {
 }
 
 /// Get the file of a media element, and find out what is in it. Not for the page's thread.
-fn open_media(url: &Url, page: Option<Url>, cors: Option<Credentials>, blob: Option<Vec<u8>>) -> Result<(decode::Reader, bool), &'static str> {
+fn open_media(url: &Url, asker: Net, cors: Option<Credentials>, blob: Option<Vec<u8>>) -> Result<(decode::Reader, bool), &'static str> {
     let (bytes, foreign) = match blob {
         Some(b) => (b, false),
         None => {
-            let mut net = Net { page: page.clone(), dest: "audio", ..Net::default() };
-            let own = page.as_ref().is_none_or(|p| p.origin() == url.origin() || matches!(url.scheme(), "data" | "file"));
+            let mut net = Net { dest: "audio", ..asker.like() };
+            let own = |u: &Url| asker.page.is_none() || asker.owns(u) || matches!(u.scheme(), "data" | "file");
             let r = match cors {
                 Some(c) => net.for_script(url, "GET", &[], None, crate::net::Mode::Cors, c),
                 None => net.request(url, "GET", &[], None),
             };
             let r = r.ok().filter(|r| (200..300).contains(&r.status) || r.status == 0).ok_or("network")?;
-            let foreign = cors.is_none() && !(own && page.as_ref().is_none_or(|p| p.origin() == r.url.origin() || matches!(r.url.scheme(), "data" | "file")));
+            let foreign = cors.is_none() && !(own(url) && own(&r.url));
             (r.bytes.to_vec(), foreign)
         }
     };
@@ -489,7 +489,8 @@ fn call(ctx: &mut Vm, a: Args) -> Res {
             page(|p| p.contexts.insert(id, c));
             array([Value::from(id), Value::from(rate), Value::from(2)], ctx)
         }
-        "allowed" => Value::from(crate::audio::allowed()),
+        // For an element, its document has to be allowed it too.
+        "allowed" => Value::from(crate::audio::allowed() && (crate::apart::lately() || (crate::js::permits(ctx, "autoplay") && crate::policy::allows(a.get(1).as_num() as usize, "autoplay")))),
         "frame" => Value::from(page(|p| p.contexts.get(&id).map_or(0, |c| c.remote.clock.frame.load(Ordering::Acquire))) as f64),
         "behind" => {
             let [b, g, l] = page(|p| p.contexts.get(&id).map_or([0.0; 3], |c| {
@@ -663,7 +664,8 @@ fn call(ctx: &mut Vm, a: Args) -> Res {
         // (context, answer, address, credentials, a port for the world: message ..)
         "world" => {
             let (answer, credentials) = (n(2, ctx)?, match str_arg(a, 4, ctx)?.as_str() { "omit" => Credentials::Omit, "include" => Credentials::Include, _ => Credentials::SameOrigin });
-            let (url, from) = (str_arg(a, 3, ctx)?, host(|h| h.net().page.clone()));
+            let (url, from) = (str_arg(a, 3, ctx)?, host(|h| h.net().like()));
+            let standing = crate::sandbox::standing();
             let port = if a.n > 5 { Some(message(a, 5, ctx)?) } else { None };
             owe(1);
             with!(|c, _p| {
@@ -674,8 +676,8 @@ fn call(ctx: &mut Vm, a: Args) -> Res {
                 c.remote.go();
                 let back = c.remote.sender();
                 let fetch = move || {
-                    let got = Url::parse(&url).ok().and_then(|u| audioworklet::fetch(&u, from.clone(), credentials));
-                    drop(back.send(Box::new(move |e: &mut Engine| audioworklet::load(e, answer, got, from, port))));
+                    let got = Url::parse(&url).ok().and_then(|u| audioworklet::fetch(&u, &from, credentials));
+                    drop(back.send(Box::new(move |e: &mut Engine| audioworklet::load(e, answer, got, (from.page, standing), port))));
                 };
                 drop(std::thread::Builder::new().name("fetching".into()).spawn(fetch));
             });
@@ -715,13 +717,13 @@ fn call(ctx: &mut Vm, a: Args) -> Res {
             };
             s(&serde_json::json!([list(true), list(false)]).to_string(), ctx)
         }
-        "leave" => s(match mic::leave() { mic::Leave::Yes => "granted", mic::Leave::No => "denied", _ => "prompt" }, ctx),
+        "leave" => s(match if crate::js::permits(ctx, "microphone") { mic::leave() } else { mic::Leave::No } { mic::Leave::Yes => "granted", mic::Leave::No => "denied", _ => "prompt" }, ctx),
         // (answer, device): what comes of it is told under number 0
         "listen" => {
             let (answer, device) = (n(1, ctx)? as u32, mic::meant(&str_arg(a, 2, ctx)?, &own_origin(), true));
             let device = device.unwrap_or_default();
             owe(1);
-            match mic::ask((answer, device.clone())) {
+            match if crate::js::permits(ctx, "microphone") { mic::ask((answer, device.clone())) } else { mic::Leave::No } {
                 mic::Leave::Yes => listen(answer, &device),
                 mic::Leave::No => refuse(answer),
                 _ => {}
@@ -733,7 +735,7 @@ fn call(ctx: &mut Vm, a: Args) -> Res {
             let Ok(url) = Url::parse(&str_arg(a, 1, ctx)?) else { return Ok(Value::from(0)) };
             let cors = match a.get(2).is_nullish() { true => None, _ => Some(if str_arg(a, 2, ctx)? == "include" { Credentials::Include } else { Credentials::SameOrigin }) };
             let blob = a.get(3).to_obj().and_then(|o| o.buffer()).map(|b| b.bytes.to_vec());
-            let (from, tx) = (host(|h| h.net().page.clone()), crate::loads::sender());
+            let (from, tx) = (host(|h| h.net().like()), crate::loads::sender());
             let (put, reader) = channel();
             let num = page(|p| {
                 p.next += 1;

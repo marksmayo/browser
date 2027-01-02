@@ -63,7 +63,7 @@ impl Page {
     }
 
     /// Where a point of the page is in the document of a frame, whether it is over the frame or not.
-    fn within(&self, doc: NodeId, x: f32, y: f32) -> Option<(f32, f32)> {
+    pub(crate) fn within(&self, doc: NodeId, x: f32, y: f32) -> Option<(f32, f32)> {
         if doc == Dom::ROOT {
             return Some((x, y));
         }
@@ -151,6 +151,10 @@ impl Page {
                 }
                 return true;
             }
+        }
+        if self.pick_scroll_frame(net, fonts, g.doc, g.at) {
+            self.pick_drag(net, fonts, g.at.0, g.at.1 + scroll);
+            return true;
         }
         if past == 0.0 {
             return false;
@@ -280,6 +284,8 @@ impl Page {
             } else if bottom > scroll + vh {
                 self.pending_scroll = Some(bottom - vh + 10.0);
             }
+        } else {
+            self.show_in_frames(net, fonts, doc, (top, bottom), 10.0);
         }
     }
 
