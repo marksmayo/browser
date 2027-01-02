@@ -83,7 +83,7 @@ pub(super) struct Panel {
     mono: usize,
 
     messages: Vec<Message>,
-    input: String,
+    pub(super) input: String,
     /// Where in the input typing goes, in characters.
     caret: usize,
     history: Vec<String>,

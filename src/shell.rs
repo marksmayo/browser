@@ -69,8 +69,6 @@ mod dev;
 mod dialogs;
 mod findbar;
 mod ime;
-#[cfg(test)]
-mod ime_tests;
 mod omnibox;
 mod session;
 mod stop;
@@ -3303,4 +3301,8 @@ mod tests {
     include!("shell/dialog_tests.rs");
     // The menu for a place on the page.
     include!("shell/context_tests.rs");
+    // Input methods.
+    mod ime_tests {
+        include!("shell/ime_tests.rs");
+    }
 }

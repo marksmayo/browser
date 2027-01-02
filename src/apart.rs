@@ -1325,6 +1325,23 @@ mod tests {
     }
 
     #[test]
+    fn an_input_method_goes_to_the_page_in_the_frame() {
+        use crate::ime::{Preedit, Step};
+        let other = serve(|_, _| html("", "<!DOCTYPE html><body style='margin:0'><input id=i style='margin:20px;width:100px'><script>i.addEventListener('compositionend',()=>parent.postMessage(i.value,'*'))</script>"));
+        let url = around(&other, "/", "addEventListener('message',e=>say(e.data));addEventListener('compositionupdate',()=>say('told'))");
+        let mut p = Shown::live(&url);
+        assert!(p.until(|p| p.pixel(30, 32) != 0) && takes_text().is_none());
+        p.page.pointer_down(&mut p.net, &mut p.fonts, 40.0, 32.0, 1);
+        p.page.pointer_up(&mut p.net, &mut p.fonts, 40.0, 32.0, 1);
+        // The caret is told of in the picture of the page around.
+        assert!(p.until(|p| { p.pixel(1, 1); takes_text() == Some(true) && crate::ime::take().is_some_and(|r| r.0 >= 20.0 && r.1 >= 20.0 && r.3 < 60.0) }));
+        p.page.compose(&mut p.net, &mut p.fonts, Step::Preedit(Preedit::new("に", None)));
+        p.page.compose(&mut p.net, &mut p.fonts, Step::Commit("日".into()));
+        assert!(p.until(|p| p.title().ends_with("日")), "{}", p.title());
+        assert!(!p.title().contains("told"), "the page around does not hear of it");
+    }
+
+    #[test]
     fn frames_in_frames_reach_the_outermost_page_through_those_between() {
         let inner = serve(|_, _| html("", "<!DOCTYPE html><script>top.postMessage('deep'+location.ancestorOrigins.length,'*');parent.postMessage('near','*')</script>"));
         let middle = serve(move |_, _| html("", &format!("<!DOCTYPE html><iframe id=f src='{inner}'></iframe><script>addEventListener('message',e=>parent.postMessage('between saw '+e.data+' '+(e.source===f.contentWindow),'*'))</script>")));

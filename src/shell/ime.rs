@@ -251,10 +251,14 @@ impl App {
     /// Have the input method forget what it was putting together.
     fn ime_let_go(&mut self) {
         self.ime.over = true;
-        let Some(w) = self.window.as_ref().filter(|_| self.ime.allowed) else { return };
-        cancel(w);
-        w.set_ime_allowed(false);
-        (self.ime.allowed, self.ime.area) = (false, None);
+        // Forbidding it for a moment (see `ime_tick`) has it start afresh.
+        if std::mem::take(&mut self.ime.allowed) {
+            self.ime.area = None;
+            if let Some(w) = &self.window {
+                cancel(w);
+                w.set_ime_allowed(false);
+            }
+        }
     }
 
     /// See whether the keyboard has gone elsewhere meanwhile.
