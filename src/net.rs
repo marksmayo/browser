@@ -549,11 +549,19 @@ struct Ask<'a> {
     home: Option<&'a Url>,
     /// The origin to name as the one asking.
     origin: Option<&'a str>,
+    /// What it is for, and how: see `told`.
+    dest: &'static str,
+    mode: &'static str,
+    /// How far from whoever asks the servers were that had it until now: the farthest counts.
+    far: std::cell::Cell<usize>,
 }
+
+/// How far an address is from the page that has it asked for.
+const SITES: [&str; 3] = ["same-origin", "same-site", "cross-site"];
 
 impl Ask<'_> {
     fn get() -> Ask<'static> {
-        Ask { headers: &[], body: None, document: false, bare: false, home: None, origin: None }
+        Ask { headers: &[], body: None, document: false, bare: false, home: None, origin: None, dest: "empty", mode: "no-cors", far: Default::default() }
     }
 }
 
@@ -565,6 +573,20 @@ pub enum Mode {
     Cors,
     NoCors,
     SameOrigin,
+}
+impl Mode {
+    fn name(self) -> &'static str {
+        match self {
+            Mode::SameOrigin => "same-origin",
+            Mode::Cors => "cors",
+            Mode::Script | Mode::NoCors => "no-cors",
+        }
+    }
+}
+
+/// What a request is for, as servers hear it: nothing in particular has a name, too.
+fn purpose(dest: &'static str) -> &'static str {
+    if dest.is_empty() { "empty" } else { dest }
 }
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Credentials {
@@ -684,6 +706,39 @@ impl Net {
         (strange(url) || self.page.as_ref().filter(web).is_some_and(strange)).then(|| crate::cookies::site(top))
     }
 
+    /// What a server hears of where a request comes from and what for (Fetch Metadata Request Headers), if
+    /// nobody on the way can read it. It can then refuse what other sites have no business asking for, and
+    /// some refuse whoever goes by Chrome's name without saying this.
+    fn told(&self, url: &Url, ask: &Ask) -> Vec<(&'static str, &'static str)> {
+        let going = ask.mode == "navigate";
+        let page = self.page.as_ref();
+        let from = if going { self.sender.as_ref().or(page).or(self.top.as_ref()) } else { page }.filter(|p| p.scheme() != "about");
+        let site = from.map_or("none", |p| {
+            let here = if self.opaque || !p.scheme().starts_with("http") {
+                2
+            } else if p.origin() == url.origin() {
+                0
+            } else {
+                2 - crate::cookies::same_site(p, url) as usize
+            };
+            ask.far.set(ask.far.get().max(here));
+            SITES[ask.far.get()]
+        });
+        if url.scheme() != "https" && !local(url) {
+            return Vec::new();
+        }
+        let mut out = vec![("Sec-Fetch-Site", site), ("Sec-Fetch-Mode", ask.mode), ("Sec-Fetch-Dest", ask.dest)];
+        if going && from.is_none() {
+            out.push(("Sec-Fetch-User", "?1"));
+        }
+        out
+    }
+
+    /// The same as for `Ask::get`, for a page to go to or the document of a frame.
+    fn going(&self) -> Ask<'static> {
+        Ask { document: self.page.is_none(), mode: "navigate", dest: if self.framed || self.top.is_some() { "iframe" } else { "document" }, ..Ask::get() }
+    }
+
     /// Carry out an HTTP request, following redirects.
     fn exchange(&mut self, url: &Url, method: &str, ask: &Ask) -> Result<Resource, String> {
         let (mut url, mut method, mut body) = (url.clone(), method.to_string(), ask.body);
@@ -788,6 +843,9 @@ impl Net {
         for (k, v) in hints(url) {
             req = req.set(k, &v);
         }
+        for (k, v) in self.told(url, ask) {
+            req = req.set(k, v);
+        }
         if let Some(o) = ask.origin {
             req = req.set("Origin", o);
         }
@@ -864,6 +922,7 @@ impl Net {
         if let Some(s) = self.scripts.clone().filter(|_| mode == Mode::Script) {
             return s.get(self, url);
         }
+        let dest = purpose(self.dest);
         let Some(page) = self.page.clone().filter(|_| matches!(url.scheme(), "http" | "https") && mode != Mode::Script) else { return self.request(url, method, headers, body) };
         if let Some(done) = self.served(url, method, headers, body, mode, credentials) {
             return done.map(|r| match crate::service::aside(&r, ":type") {
@@ -875,7 +934,7 @@ impl Net {
         let headers: Vec<(String, String)> = headers.iter().filter(|h| !forbidden(&h.0)).cloned().collect();
         let (origin, own) = (self.origin(), self.owns(url));
         let bare = credentials == Credentials::Omit || (credentials == Credentials::SameOrigin && !own);
-        let mut ask = Ask { headers: &headers, body, bare, home: (credentials == Credentials::SameOrigin).then_some(&page), origin: (!own || !matches!(method, "GET" | "HEAD")).then_some(&origin), ..Ask::get() };
+        let mut ask = Ask { headers: &headers, body, bare, home: (credentials == Credentials::SameOrigin).then_some(&page), origin: (!own || !matches!(method, "GET" | "HEAD")).then_some(&origin), dest, mode: mode.name(), ..Ask::get() };
         if own {
             let r = self.exchange(url, method, &ask)?;
             if self.redirect == Redirect::Manual && leads_on(&r) {
@@ -915,7 +974,7 @@ impl Net {
                 if !odd.is_empty() {
                     q.push(("Access-Control-Request-Headers".to_string(), odd.join(",")));
                 }
-                let r = self.once(url, "OPTIONS", None, &Ask { headers: &q, bare: true, origin: Some(&origin), ..Ask::get() })?;
+                let r = self.once(url, "OPTIONS", None, &Ask { headers: &q, bare: true, origin: Some(&origin), mode: "cors", ..Ask::get() })?;
                 let list = |n: &str| get_header(&r, n).unwrap_or("").split(',').map(|s| s.trim().to_ascii_lowercase()).collect::<Vec<_>>();
                 let (methods, names) = (list("access-control-allow-methods"), list("access-control-allow-headers"));
                 let any = |l: &[String]| bare && l.iter().any(|m| m == "*");
@@ -956,11 +1015,7 @@ impl Net {
             method,
             headers: &given,
             body,
-            mode: match mode {
-                Mode::SameOrigin => "same-origin",
-                Mode::Cors => "cors",
-                Mode::Script | Mode::NoCors => "no-cors",
-            },
+            mode: mode.name(),
             credentials: match credentials {
                 Credentials::Include => "include",
                 Credentials::SameOrigin => "same-origin",
@@ -1017,7 +1072,7 @@ impl Net {
     pub fn fetch(&mut self, url: &Url) -> Result<Resource, String> {
         if let Some((kind, body)) = self.post.take() {
             let headers = [("Content-Type".into(), kind)];
-            let ask = Ask { headers: &headers, body: Some(&body), document: true, ..Ask::get() };
+            let ask = Ask { headers: &headers, body: Some(&body), document: true, ..self.going() };
             return self.exchange(url, "POST", &ask);
         }
         self.request(url, "GET", &[], None)
@@ -1042,6 +1097,7 @@ impl Net {
     }
 
     fn local(&mut self, url: &Url, method: &str, headers: &[(String, String)], body: Option<&[u8]>) -> Result<Resource, String> {
+        let dest = purpose(self.dest);
         match url.scheme() {
             "about" => Ok(Resource::local(Vec::new(), "text/html".into(), url)),
             // Only a page from the disk may look at the disk.
@@ -1068,9 +1124,13 @@ impl Net {
             }
             "http" | "https" if self.page.is_some() && !self.framed => match self.served(url, method, headers, body, Mode::NoCors, Credentials::Include) {
                 Some(done) => done,
-                None => self.exchange(url, method, &Ask { headers, body, ..Ask::get() }),
+                // Fonts are for the page to read, and so only for those whom their server lets.
+                None => self.exchange(url, method, &Ask { headers, body, dest, mode: if dest == "font" { "cors" } else { "no-cors" }, ..Ask::get() }),
             },
-            "http" | "https" => self.exchange(url, method, &Ask { headers, body, document: self.page.is_none(), ..Ask::get() }),
+            "http" | "https" => {
+                let ask = Ask { headers, body, ..self.going() };
+                self.exchange(url, method, &ask)
+            }
             "chrome-extension" | "moz-extension" => match crate::ext::resource(url) {
                 Some(bytes) => Ok(Resource::local(bytes, guess_type(url.path()).into(), url)),
                 None => Err(format!("no such extension file: {url}")),
@@ -1415,6 +1475,40 @@ mod tests {
         // Over plain HTTP anybody on the way could read them.
         assert!(hints(&Url::parse("http://site.example/").unwrap()).is_empty());
         assert_eq!(hints(&Url::parse("https://site.example/").unwrap()).len(), 3);
+    }
+
+    #[test]
+    fn servers_hear_where_a_request_comes_from_and_what_for() {
+        fn heard(request: &str) -> Vec<u8> {
+            if let Some(to) = path(request).strip_prefix("/to?") {
+                return reply("302 Found", &format!("Location: {to}\r\n"), b"");
+            }
+            let all = ["site", "mode", "dest", "user"].map(|n| sent(request, &format!("sec-fetch-{n}")));
+            reply("200 OK", "Access-Control-Allow-Origin: *\r\n", all.join(" ").as_bytes())
+        }
+        let (at, other) = (serve(heard), serve(heard));
+        // Typed, and come to from a page of the same site or of another.
+        let mut net = Net::default();
+        assert_eq!(text(&net.fetch(&at).unwrap()), "none navigate document ?1");
+        net.sender = Some(other.clone());
+        assert_eq!(text(&net.fetch(&at).unwrap()), "same-site navigate document -");
+        net.sender = Some(Url::parse("https://elsewhere.example/").unwrap());
+        assert_eq!(text(&net.fetch(&at).unwrap()), "cross-site navigate document -");
+        net.top = net.sender.clone();
+        assert_eq!(text(&net.fetch(&at).unwrap()), "cross-site navigate iframe -");
+        // What a page brings in.
+        let mut net = Net { page: Some(at.clone()), ..Net::default() };
+        assert_eq!(text(&net.fetch_for("image", &at.join("/i").unwrap()).unwrap()), "same-origin no-cors image -");
+        assert_eq!(text(&net.fetch_for("font", &at.join("/f").unwrap()).unwrap()), "same-origin cors font -");
+        assert_eq!(text(&net.fetch_frame(&at.join("/d").unwrap()).unwrap()), "same-origin navigate iframe -");
+        let cors = |net: &mut Net, u: &Url| text(&net.for_script(u, "GET", &[], None, Mode::Cors, Credentials::Omit).unwrap());
+        assert_eq!(cors(&mut net, &at.join("/s").unwrap()), "same-origin cors empty -");
+        assert_eq!(cors(&mut net, &other), "same-site cors empty -");
+        // Sent there and back again, it has been elsewhere.
+        let back = other.join(&format!("/to?{}", at.join("/b").unwrap())).unwrap();
+        assert_eq!(text(&net.fetch_for("style", &back).unwrap()), "same-site no-cors style -");
+        // Over plain HTTP anybody on the way could read them.
+        assert!(net.told(&Url::parse("http://site.example/").unwrap(), &Ask::get()).is_empty());
     }
 
     #[test]
