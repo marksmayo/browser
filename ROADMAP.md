@@ -5,7 +5,7 @@ README is the scoreboard: every item here should end up moving an event there.
 
 ## How long it will take
 
-**About 241 hours of work, which is likely to be one to two weeks** (estimated on 1 January 2027).
+**About 240 hours of work, which is likely to be one to two weeks** (estimated on 1 January 2027).
 That is with coding agents doing the work, about three at a time:
 
 - Three at a time without a pause would be under 4 days, and one at a time 11 days.
@@ -26,10 +26,10 @@ Chrome in every page.
 | 1. Targets | 1 | 1 | 0 | 0 | 0 | 0.5 |
 | 2. Extensions | 10 | 0 | 5 | 5 | 0 | 17.5 |
 | 3. Engine | 70 | 15 | 32 | 12 | 11 | 157.5 |
-| 4. Browser features | 23 | 6 | 7 | 6 | 4 | 57 |
+| 4. Browser features | 22 | 6 | 6 | 6 | 4 | 56 |
 | 5. Benchmarks | 6 | 3 | 3 | 0 | 0 | 4.5 |
 | 6. Housekeeping | 4 | 1 | 3 | 0 | 0 | 3.5 |
-| **All** | **114** | **26** | **50** | **23** | **15** | **240.5** |
+| **All** | **113** | **26** | **49** | **23** | **15** | **239.5** |
 
 **Sizes** are working time for one coding agent, with its tests, builds and fixes:
 
@@ -327,7 +327,7 @@ Done:
 
 Done:
 - Pages drawn at the display's scale, page zoom (Ctrl and +, -, 0 or the wheel; `--zoom`; the address
-  field shows the percentage, and a press on it goes back to 100%).
+  field shows the percentage, and a press on it goes back to the size that is set).
 - A menu bar drawn by the window itself (`src/menu.rs` holds what is in it, `src/shell.rs` draws and
   answers it): File, Edit, View, History, Bookmarks, Help, by mouse or keyboard, each entry with its key,
   greyed when it cannot be chosen. Cut, copy, paste and select all act on what has the focus. Open file
@@ -363,6 +363,10 @@ Done:
 - Private windows (`Ctrl+Shift+N` or `--private`: a browser of its own whose cookies, storage, databases
   and cache stay in memory and go when it closes) and new windows (`Ctrl+N`).
 - Tracker blocking on by default (`src/trackers.rs`; `--allow-trackers` lets them be).
+- Settings (`about:settings`, File, Settings or `Ctrl+,`): what Swish starts with, the bookmarks bar, the size of pages,
+  whether they are asked for light or dark colours, where to search, trackers, JavaScript, a proxy and certificates to
+  trust, with searching among them. All of them are in one table, `src/settings.rs`, and in `settings.json` in the profile;
+  the command line goes before them for its run. `src/settings/page.rs` says how the page is kept from everybody else.
 - Reader mode (`F9`, `src/reader.rs`).
 - Sites kept as apps: the manifest (`src/manifest.rs`), `beforeinstallprompt`, asking the user, a window of the
   app's own (`--app=ADDRESS`), `about:apps`, and entries in the system's menu (`src/apps.rs`).
@@ -379,8 +383,7 @@ Done:
 | 4.2 | Menus: undo and redo, downloads | S |
 | 4.4 | Bookmarks and history, what is left: the history of other browsers, separators, showing what a bookmarklet returns as a page, the list of the Back button after a long press | S |
 | 4.5 | Downloads, what is left: saving a page with all that it brings in (its pictures, styles and scripts) | S |
-| 4.6 | Session restore: going on by itself after the system was shut down, state of pages that JSON cannot hold, the choice on the settings page | S |
-| 4.7 | A settings page | M |
+| 4.6 | Session restore: going on by itself after the system was shut down, state of pages that JSON cannot hold | S |
 | 4.8 | Tabs: dragging, pinning, searching; full screen | M |
 | 4.9 | Printing web pages, `window.print()` and its events: pages laid out for paper (3.37) as a `Pages` of `src/print.rs`, which has the panel, the printers and the spooling; and writing them as PDF | L |
 | 4.10 | Profiles | M |

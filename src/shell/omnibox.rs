@@ -338,8 +338,7 @@ pub(super) fn is_search(text: &str) -> bool {
 
 /// Where a search of the web for some words is.
 pub(super) fn search_url(text: &str) -> Url {
-    let q: String = url::form_urlencoded::byte_serialize(text.trim().as_bytes()).collect();
-    Url::parse(&format!("https://html.duckduckgo.com/html/?q={q}")).unwrap()
+    crate::settings::search(text)
 }
 
 impl App {

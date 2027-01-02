@@ -580,7 +580,7 @@
       "edge": "gold",
       "safari": "gold",
       "opera": "gold",
-      "note": "Swish: --proxy or the usual environment variables name an HTTP proxy (the machine itself is reached directly), --ca-file adds certificates to trust; no settings page, no SOCKS or automatic configuration, and WebSockets go direct"
+      "note": "Swish: --proxy or the usual environment variables name an HTTP proxy (the machine itself is reached directly), --ca-file adds certificates to trust, and both can be set on the settings page; no SOCKS or automatic configuration, and WebSockets go direct"
     },
     {
       "category": "Browser",

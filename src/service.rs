@@ -66,7 +66,8 @@ pub fn secure(url: &Url) -> bool {
 /// What a page's registrations and caches are kept under: its origin, and in a frame of another
 /// site's page also that site, so that nobody is recognized from site to site by them.
 pub fn key(url: &Url, top: Option<&Url>) -> Option<String> {
-    if !secure(url) {
+    // Where scripts are not to run, neither are those a site has left here.
+    if !secure(url) || !crate::settings::on("scripts") {
         return None;
     }
     let origin = url.origin().ascii_serialization();

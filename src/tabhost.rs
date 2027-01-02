@@ -83,6 +83,8 @@ pub enum Cmd {
     DropFolders((f32, f32), Vec<std::path::PathBuf>),
     /// They were let go there.
     Drop((f32, f32), Vec<std::path::PathBuf>),
+    /// The user would have pages in other colours than before.
+    Relight,
     /// Nothing to do but look around: a frame of the page has something to tell.
     Wake,
     /// The load that follows is of a page that is come back to: how it was left.
@@ -700,6 +702,13 @@ fn run(cmds: Receiver<Cmd>, notes: Sender<Note>, wake: impl Fn() + 'static, own:
                     crate::apart::visible(v);
                 }
                 Cmd::Wake | Cmd::Quit => {}
+                Cmd::Relight => {
+                    crate::apart::answer(|| Cmd::Relight);
+                    if let Some(page) = &mut host.page {
+                        page.relight(&mut host.net);
+                    }
+                    host.stale = true;
+                }
                 Cmd::Microphone(url, yes) => {
                     crate::apart::answer(|| Cmd::Microphone(url.clone(), yes));
                     if host.page.as_ref().is_some_and(|p| p.url == url || p.url.origin() == url.origin()) {

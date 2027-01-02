@@ -109,7 +109,7 @@ impl App {
                 }
             }
             // An app has one page, and what is the browser's is seen to there.
-            Act::NewTab | Act::NewWindow | Act::NewPrivate | Act::OpenFile | Act::Mark | Act::Bookmarks | Act::History | Act::ClearHistory | Act::Help | Act::About | Act::Apps | Act::Extensions | Act::MarksBar | Act::MarkAll | Act::Reopen | Act::Port if app.is_some() => {}
+            Act::NewTab | Act::NewWindow | Act::NewPrivate | Act::OpenFile | Act::Mark | Act::Bookmarks | Act::History | Act::ClearHistory | Act::Help | Act::About | Act::Apps | Act::Extensions | Act::Settings | Act::MarksBar | Act::MarkAll | Act::Reopen | Act::Port if app.is_some() => {}
             _ => return None,
         }
         self.redraw();

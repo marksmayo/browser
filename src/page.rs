@@ -319,6 +319,7 @@ impl Page {
             Ok(_) if url.as_str() == "about:help" => (crate::brand::help_page(), url.clone()),
             Ok(_) if url.as_str() == "about:swish" => (crate::brand::about_page(), url.clone()),
             Ok(_) if url.as_str() == "about:extensions" => (crate::ext::page::page(), url.clone()),
+            Ok(_) if url.as_str() == crate::settings::page::ADDRESS => (crate::settings::page::page(), url.clone()),
             Ok(_) if url.scheme() == "about" && url.path() == "bookmarks" => (crate::places::bookmarks_page(), url.clone()),
             Ok(_) if url.scheme() == "about" && url.path() == "apps" => (crate::apps::page(url.query(), crate::apps::home().as_deref(), |a| crate::apps::launch(&format!("--app={}", a.start))), url.clone()),
             Ok(_) if url.scheme() == "about" && url.path() == "history" => (crate::places::history_page(), url.clone()),
@@ -390,6 +391,7 @@ impl Page {
         crate::files::new_page();
         crate::pdf::view::new_page();
         crate::ext::page::new_page(url);
+        crate::settings::page::new_page(url);
         crate::downloads::page::new_page(url);
         crate::idb::new_page();
         crate::service::new_page(url, net.top.as_ref());
@@ -971,6 +973,17 @@ impl Page {
         self.repaint = true;
     }
 
+    /// The user would have pages in other colours: what was chosen by that is chosen again, and the
+    /// scripts hear of it as they do of a window of another size.
+    pub fn relight(&mut self, net: &mut Net) {
+        let (_, vw, vh) = self.view;
+        if let Some(js) = &mut self.js {
+            js.relight();
+        }
+        self.collect(net, vw, vh);
+        self.told.1 = -1.0;
+    }
+
     fn set_images(&mut self, images: HashMap<NodeId, Rc<Image>>) {
         self.images = Rc::new(images);
         if let Some(js) = &mut self.js {
@@ -1281,7 +1294,7 @@ fn run_scripts(dom: &mut Dom, url: &Url, net: &mut Net, fonts: &mut Fonts, vw: f
     // Scripts that run where they stand, and those that wait until the page has been read.
     let (mut scripts, mut later) = (Vec::new(), Vec::new());
     let mut handlers = false;
-    let off = crate::js::NO_SCRIPT.load(std::sync::atomic::Ordering::Relaxed);
+    let off = !crate::settings::scripts(url);
     let base = crate::loads::base(dom, url);
     // In a sandbox that allows none, the frames in the page are seen to all the same.
     let mute = crate::sandbox::of(Dom::ROOT).has(crate::sandbox::Flags::SCRIPTS);

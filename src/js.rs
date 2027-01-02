@@ -42,7 +42,7 @@ thread_local! {
 
 /// Do `f`, which waits for something, on another thread, and meanwhile get ready to run scripts here.
 pub fn meanwhile<R: Send>(f: impl FnOnce() -> R + Send) -> R {
-    if NO_SCRIPT.load(std::sync::atomic::Ordering::Relaxed) || READY.with(|r| r.borrow().is_some()) {
+    if !crate::settings::on("scripts") || READY.with(|r| r.borrow().is_some()) {
         return f();
     }
     std::thread::scope(|s| {
@@ -3610,6 +3610,13 @@ impl Js {
     /// Fonts have come: what is asked of the layout is worked out again.
     pub fn relayout(&mut self) {
         self.kept.layouts.clear();
+    }
+
+    /// The user would have pages in other colours: what was chosen by that is chosen again.
+    pub fn relight(&mut self) {
+        self.kept = Default::default();
+        self.engines.clear();
+        self.linked.clear();
     }
 
     /// The page's pictures have come in, or are others than before.

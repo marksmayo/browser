@@ -16,8 +16,6 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, Sender};
 use std::time::{Duration, Instant};
 
-/// The file whose being there says that the browser goes on where it was left.
-const CONTINUE: &str = "continue";
 /// How long after a change it is written down, and how long after the last time at the soonest.
 const SOON: (Duration, Duration) = (Duration::from_millis(1000), Duration::from_millis(3000));
 /// So many places are kept of a tab, addresses no longer than this, and so much of states and fields in a window.
@@ -436,7 +434,11 @@ impl App {
     pub(super) fn session_prepare(&mut self, asked: Option<&str>) {
         let Some(profile) = self.profile() else { return };
         let s = &mut self.session;
-        s.continues = profile.join(CONTINUE).exists();
+        s.continues = crate::settings::get("start") == "continue";
+        // A start of the browser with nowhere to go is one with the page the user has chosen, if there is one.
+        if let Some(page) = crate::settings::start_page().filter(|_| asked.is_none() && blank(&self.initial)) {
+            self.initial = page;
+        }
         let mut names = match asked {
             Some("none") => Vec::new(),
             Some(name) => match name.parse::<i64>() {
@@ -730,10 +732,7 @@ impl App {
     /// The user would have the browser go on where it was left when it starts, or not.
     pub(super) fn session_choose(&mut self) {
         self.session.continues = !self.session.continues;
-        if let Some(dir) = self.profile() {
-            let file = dir.join(CONTINUE);
-            let _ = if self.session.continues { std::fs::create_dir_all(&dir).and_then(|_| std::fs::write(&file, "yes\n")) } else { std::fs::remove_file(&file) };
-        }
+        let _ = crate::settings::set("start", if self.session.continues { "continue" } else { "new" });
         let said = if self.session.continues { "Swish will start with the tabs that were open when it was closed" } else { "Swish will start with a new tab" };
         self.notice = Some((said.to_string(), Instant::now()));
         self.redraw();

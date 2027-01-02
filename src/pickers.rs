@@ -473,7 +473,7 @@ impl Page {
             return st.dark();
         }
         let meta = self.dom.descendants(Dom::ROOT).into_iter().filter_map(|n| self.dom.element(n)).find(|e| e.tag == "meta" && e.attr("name").is_some_and(|n| n.eq_ignore_ascii_case("color-scheme")));
-        meta.and_then(|e| e.attr("content")).is_some_and(|c| c.contains("dark") && !c.contains("light"))
+        meta.and_then(|e| e.attr("content")).is_some_and(|c| c.contains("dark") && (!c.contains("light") || crate::settings::dark()))
     }
 
     /// Where something of a size goes that belongs to an element: below it, or above if there is more room.

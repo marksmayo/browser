@@ -73,6 +73,7 @@ pub mod sandbox;
 pub mod scroll;
 pub mod select;
 pub mod service;
+pub mod settings;
 pub mod shape;
 pub mod shell;
 pub mod socket;

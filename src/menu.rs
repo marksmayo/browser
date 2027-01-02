@@ -58,6 +58,7 @@ pub enum Act {
     Keep,
     Apps,
     Extensions,
+    Settings,
     /// Only in the menu of an app's window.
     CopyAddress,
     InBrowser,
@@ -229,6 +230,7 @@ impl Act {
             Act::Keep => "Install this site as an app\u{2026}",
             Act::Apps => "Apps",
             Act::Extensions => "Extensions",
+            Act::Settings => "Settings",
             Act::CopyAddress => "Copy address",
             Act::InBrowser => "Open in the browser",
             Act::RemoveApp => "Remove this app",
@@ -281,6 +283,7 @@ impl Act {
             Act::MarkAll => "Ctrl+Shift+D",
             Act::Reopen => "Ctrl+Shift+T",
             Act::Help => "F1",
+            Act::Settings => "Ctrl+,",
             // What opens a list says so where the others name their keys.
             Act::Closed | Act::Recent | Act::MarksIn | Act::MarksOther => "\u{203a}",
             Act::Continue | Act::About | Act::OpenLink | Act::OpenLinkWindow | Act::OpenLinkPrivate | Act::SaveLink | Act::CopyLink | Act::OpenPicture | Act::SavePicture | Act::CopyPicture | Act::CopyPictureAddress | Act::Port | Act::Keep | Act::Apps | Act::Extensions | Act::CopyAddress | Act::InBrowser | Act::RemoveApp | Act::LookUp | Act::SavePage | Act::OpenFrame | Act::ReloadFrame | Act::Inspect | Act::Respell(_) | Act::NoWords | Act::Learn => "",
@@ -297,7 +300,7 @@ impl Act {
             Act::Paste => st.paste,
             Act::ZoomIn => st.zoom < ZOOMS[ZOOMS.len() - 1] - 0.01,
             Act::ZoomOut => st.zoom > ZOOMS[0] + 0.01,
-            Act::ZoomReset => (st.zoom - 1.0).abs() > 0.001,
+            Act::ZoomReset => (st.zoom - crate::settings::zoom()).abs() > 0.001,
             Act::Reader => st.page || st.reader,
             Act::Print => st.prints,
             Act::Stop => st.busy,
@@ -344,7 +347,7 @@ pub struct Menu {
 
 /// The menus of the bar, left to right.
 pub static BAR: [Menu; 6] = [
-    Menu { title: "File", letter: 'f', rows: &[Some(Act::NewTab), Some(Act::NewWindow), Some(Act::NewPrivate), None, Some(Act::OpenFile), Some(Act::Print), None, Some(Act::Keep), Some(Act::Apps), Some(Act::Extensions), None, Some(Act::CloseTab), Some(Act::Quit)] },
+    Menu { title: "File", letter: 'f', rows: &[Some(Act::NewTab), Some(Act::NewWindow), Some(Act::NewPrivate), None, Some(Act::OpenFile), Some(Act::Print), None, Some(Act::Keep), Some(Act::Apps), Some(Act::Extensions), Some(Act::Settings), None, Some(Act::CloseTab), Some(Act::Quit)] },
     Menu { title: "Edit", letter: 'e', rows: &[Some(Act::Cut), Some(Act::Copy), Some(Act::Paste), None, Some(Act::SelectAll), None, Some(Act::Find)] },
     Menu { title: "View", letter: 'v', rows: &[Some(Act::ZoomIn), Some(Act::ZoomOut), Some(Act::ZoomReset), None, Some(Act::Reload), Some(Act::Stop), Some(Act::Reader), None, Some(Act::MarksBar), None, Some(Act::DevTools)] },
     Menu { title: "History", letter: 's', rows: &[Some(Act::Back), Some(Act::Forward), None, Some(Act::History), Some(Act::ClearHistory), None, Some(Act::Reopen), Some(Act::Closed), Some(Act::Recent), None, Some(Act::Continue)] },

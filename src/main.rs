@@ -125,7 +125,6 @@ fn run() {
     let mut visit: Option<String> = None;
     let mut window_shot: Option<String> = None;
     let mut window_menu: Option<String> = None;
-    let mut zoom = 1.0f32;
     let mut targets: Vec<String> = Vec::new();
     let mut session_exts: Vec<String> = Vec::new();
     let mut list_exts = false;
@@ -151,7 +150,7 @@ fn run() {
         } else if let Some(v) = value("--window-menu") {
             window_menu = Some(v);
         } else if let Some(v) = value("--zoom") {
-            zoom = v.trim_end_matches('%').parse::<f32>().ok().map(|p| (p / 100.0).clamp(0.3, 5.0)).unwrap_or(1.0);
+            let _ = settings::ZOOM.set(v.trim_end_matches('%').parse::<f32>().ok().map(|p| (p / 100.0).clamp(0.3, 5.0)).unwrap_or(1.0));
         } else if let Some(v) = value("--screenshot") {
             screenshot = Some(v);
         } else if let Some(v) = value("--device-scale-factor") {
@@ -276,7 +275,7 @@ fn run() {
 
     if let Some(path) = &window_shot {
         let urls: Vec<Url> = if targets.is_empty() { vec![url.clone()] } else { targets.iter().map(|t| to_url(t)).collect() };
-        let canvas = shell::snapshot(&urls, size, scale, zoom, window_menu.as_deref());
+        let canvas = shell::snapshot(&urls, size, scale, settings::zoom(), window_menu.as_deref());
         if let Err(e) = write_png(path, &canvas) {
             eprintln!("error: {e}");
             std::process::exit(1);
@@ -298,7 +297,7 @@ fn run() {
     if screenshot.is_none() && !dump_text && !dump_layout && query.is_none() && visit.is_none() && !has_eval && !dev {
         // A private session reads no cookies from the disk and writes none, nor anything to the cache.
         cookies::PERSIST.store(!ext::private(), std::sync::atomic::Ordering::Relaxed);
-        shell::run(url, size, zoom);
+        shell::run(url, size, settings::zoom());
         cookies::flush();
         return;
     }

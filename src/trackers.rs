@@ -1,9 +1,9 @@
 //! Trackers are not asked for anything: what a page of one site would bring in from a host
 //! known to follow people from site to site is refused before any request is made.
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::AtomicBool;
 use url::Url;
 
-/// Set by `--allow-trackers`.
+/// Set by `--allow-trackers`. (The user's own choice is one of the `settings`, which ask this too.)
 pub static ALLOWED: AtomicBool = AtomicBool::new(false);
 
 /// Hosts that follow people across sites, each with everything under it. Analytics, advertising
@@ -39,7 +39,7 @@ pub fn tracks(url: &Url) -> bool {
 /// May a page bring this in? Not from a tracker of another site than its own.
 pub fn refused(page: Option<&Url>, url: &Url) -> bool {
     let Some(page) = page.filter(|p| matches!(p.scheme(), "http" | "https")) else { return false };
-    !ALLOWED.load(Ordering::Relaxed) && tracks(url) && !crate::cookies::same_site(page, url)
+    tracks(url) && crate::settings::on("trackers") && !crate::cookies::same_site(page, url)
 }
 
 #[cfg(test)]

@@ -86,6 +86,19 @@ fn the_text_and_the_parts_of_a_page_are_printed() {
     assert_eq!(out(&text), "Headingfirst boldscripted\n");
     // Without scripts the page is as it was written; unknown options are let be.
     assert_eq!(out(&swish(&dir, &["--no-script", "--some-option-of-another-browser", "--dump-text", "page.html"])), "Headingfirst boldsecond\n");
+    // So it is when the user has set that in the profile; a damaged file of settings says nothing.
+    let set = |text: &str| std::fs::create_dir_all(dir.join("profile")).and_then(|_| std::fs::write(dir.join("profile/settings.json"), text)).unwrap();
+    set(r#"{"scripts": "off"}"#);
+    assert_eq!(out(&swish(&dir, &["--dump-text", "page.html"])), "Headingfirst boldsecond\n");
+    set(r#"{"scripts": "of"#);
+    assert_eq!(out(&swish(&dir, &["--dump-text", "page.html"])), "Headingfirst boldscripted\n");
+    std::fs::remove_dir_all(dir.join("profile")).unwrap();
+    // The page of the settings runs its scripts all the same, and says what this run was told, but no password.
+    let says = out(&swish(&dir, &["--no-script", "--zoom=120", "--allow-trackers", "--proxy=http://me:secret@proxy.example:1", "--ca-file=ca.pem", "--dump-text", "about:settings"]));
+    for flag in ["--no-script", "--zoom", "--allow-trackers", "--proxy", "--ca-file"] {
+        assert!(says.contains(&format!("Set by {flag} for this run")), "{flag}: {says}");
+    }
+    assert!(!says.contains("secret"));
     // The first element a selector matches.
     assert_eq!(out(&swish(&dir, &["--query=p.a b", "page.html"])), "bold\n");
     assert_eq!(out(&swish(&dir, &["--query", "body > p", "page.html"])), "first bold\n");

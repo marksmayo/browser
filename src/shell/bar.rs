@@ -252,7 +252,7 @@ pub(super) struct Places {
     /// The bookmarks bar is shown.
     pub shown: bool,
     /// The state of the places and of the sites' pictures that the window last took in.
-    seen: Option<(u64, u64)>,
+    pub seen: Option<(u64, u64)>,
     /// What is on the bar, and whether there are other bookmarks.
     pub items: Vec<Node>,
     other: bool,
@@ -279,7 +279,7 @@ pub(super) struct Places {
 
 impl Places {
     pub(super) fn new() -> Places {
-        let shown = !cfg!(test) && crate::ext::profile_dir().is_some_and(|d| d.join("bookmarks-bar").exists());
+        let shown = crate::settings::on("bar");
         Places { shown, ..Places::default() }
     }
 }
@@ -1323,14 +1323,8 @@ impl App {
     pub(super) fn places_run(&mut self, act: Act) {
         match act {
             Act::MarksBar => {
-                self.places.shown = !self.places.shown;
-                if let Some(file) = crate::ext::profile_dir().filter(|_| !cfg!(test)).map(|d| d.join("bookmarks-bar")) {
-                    let _ = if self.places.shown { std::fs::create_dir_all(file.parent().unwrap()).and_then(|_| std::fs::write(&file, "shown\n")) } else { std::fs::remove_file(&file) };
-                }
-                self.places.seen = None;
-                for i in 0..self.tabs.len() {
-                    self.send_view(i);
-                }
+                self.show_bar(!self.places.shown);
+                let _ = crate::settings::set("bar", if self.places.shown { "on" } else { "off" });
             }
             Act::MarkAll => self.mark_all(),
             Act::Reopen => self.reopen_last(),
