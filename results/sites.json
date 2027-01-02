@@ -6,7 +6,7 @@
   800
  ],
  "versions": {
-  "ours": "Swish 0.1.0 (635d360)",
+  "ours": "Swish 0.1.0 (abbc33f)",
   "chrome": "Chrome 159.0.8154.112",
   "firefox": "Firefox 162.0.1",
   "edge": "Edge 159.0.4402.72",
@@ -117,406 +117,406 @@
  "browsers": {
   "ours": [
    {
-    "ms": 496.0,
+    "ms": 289.0,
     "error": null,
     "title": "Google"
    },
    {
-    "ms": 2024.0,
+    "ms": 1096.0,
     "error": null,
     "title": "Facebook - log in or sign up"
    },
    {
-    "ms": 1179.0,
+    "ms": 1144.0,
     "error": null,
     "title": "YouTube"
    },
    {
-    "ms": 2174.0,
+    "ms": 1711.0,
     "error": null,
     "title": "Apple"
    },
    {
-    "ms": 2274.0,
+    "ms": 1179.0,
     "error": null,
     "title": "Instagram"
    },
    {
-    "ms": 49182.0,
+    "ms": 44848.0,
     "error": null,
     "title": "Microsoft – AI, Cloud, Productivity, Computing, Gaming & Apps"
    },
    {
-    "ms": 532.0,
+    "ms": 165.0,
     "error": "HTTP 429",
     "title": ""
    },
    {
-    "ms": 9681.0,
+    "ms": 7184.0,
     "error": null,
     "title": "Mail: Почта, Облако, Календарь, Заметки, Покупки — сервисы для работы и жизни"
    },
    {
-    "ms": 1801.0,
+    "ms": 518.0,
     "error": null,
-    "title": "Amazon.com. Spend less. Smile more."
+    "title": ""
    },
    {
-    "ms": 2906.0,
+    "ms": 3435.0,
     "error": null,
     "title": "GitHub · Change is constant. GitHub keeps you ahead. · GitHub · GitHub"
    },
    {
-    "ms": 549.0,
+    "ms": 239.0,
     "error": null,
     "title": "Wikipedia"
    },
    {
-    "ms": 1777.0,
+    "ms": 2266.0,
     "error": null,
     "title": "Netflix - Watch TV Shows Online, Watch Movies Online"
    },
    {
-    "ms": 16715.0,
+    "ms": 10370.0,
     "error": null,
     "title": "Дзен — главная новостная информационная платформа, которая помогает миллионам людей узнавать, что происходит в мире."
    },
    {
-    "ms": 263.0,
+    "ms": 283.0,
     "error": null,
     "title": "X"
    },
    {
-    "ms": 809.0,
+    "ms": 642.0,
     "error": null,
     "title": "Microsoft 365 - Sign into Copilot"
    },
    {
-    "ms": 338.0,
+    "ms": 287.0,
     "error": null,
     "title": "Search - Microsoft Bing"
    },
    {
-    "ms": 1686.0,
+    "ms": 1415.0,
     "error": null,
     "title": "Pinterest"
    },
    {
-    "ms": 2024.0,
+    "ms": 631.0,
     "error": null,
     "title": "WhatsApp | Secure and Reliable Free Private Messaging and Calling"
    },
    {
-    "ms": 726.0,
+    "ms": 690.0,
     "error": null,
     "title": "iCloud"
    },
    {
-    "ms": 2273.0,
+    "ms": 2413.0,
     "error": null,
     "title": "One platform to connect | Zoom"
    },
    {
-    "ms": 1722.0,
+    "ms": 5862.0,
     "error": null,
     "title": "TikTok - Make Your Day"
    },
    {
-    "ms": 2566.0,
+    "ms": 525.0,
     "error": null,
     "title": "Blog Tool, Publishing Platform, and CMS | WordPress.org"
    },
    {
-    "ms": 219.0,
+    "ms": 210.0,
     "error": "HTTP 403",
     "title": "Access Denied"
    },
    {
-    "ms": 1274.0,
+    "ms": 1136.0,
     "error": null,
     "title": "Yahoo | Mail, Weather, Search, Politics, News, Finance, Sports & Videos"
    },
    {
-    "ms": 1641.0,
+    "ms": 1121.0,
     "error": null,
     "title": "Opera Web Browser | Faster, Safer, Smarter | Opera"
    },
    {
-    "ms": 1863.0,
+    "ms": 1616.0,
     "error": null,
     "title": "Spotify - Web Player: Listen to Music, Podcasts, and Audiobooks Online"
    },
    {
-    "ms": 10396.0,
-    "error": "HTTP 504",
-    "title": ""
+    "ms": 5167.0,
+    "error": null,
+    "title": "Roblox: Play Free Online Games - Sign Up to Play!"
    },
    {
-    "ms": 9240.0,
+    "ms": 14906.0,
     "error": null,
     "title": "百度一下，你就知道"
    },
    {
-    "ms": 1349.0,
+    "ms": 1363.0,
     "error": null,
     "title": ""
    },
    {
-    "ms": 4386.0,
+    "ms": 4384.0,
     "error": null,
     "title": "腾讯网"
    },
    {
-    "ms": 366.0,
+    "ms": 214.0,
     "error": "HTTP 403",
     "title": ""
    },
    {
-    "ms": 1026.0,
+    "ms": 1119.0,
     "error": null,
     "title": "Mozilla - Internet for people, not profit (US)"
    },
    {
-    "ms": 6012.0,
+    "ms": 5824.0,
     "error": null,
     "title": "ChatGPT: Chat, Work, Create & Code with AI"
    },
    {
-    "ms": 4146.0,
+    "ms": 2843.0,
     "error": null,
     "title": "Intuit®: Outdo your financial goals—all in one place"
    },
    {
-    "ms": 3358.0,
+    "ms": 2094.0,
     "error": null,
     "title": "Your gateway to the EU, News, Highlights | European Union"
    },
    {
-    "ms": 5514.0,
+    "ms": 1213.0,
     "error": null,
     "title": "WordPress.com: Everything You Need to Build Your Website"
    },
    {
-    "ms": 157.0,
+    "ms": 225.0,
     "error": "HTTP 403",
     "title": ""
    },
    {
-    "ms": 14267.0,
+    "ms": 8107.0,
     "error": null,
     "title": "Дзен — главная новостная информационная платформа, которая помогает миллионам людей узнавать, что происходит в мире."
    },
    {
-    "ms": 3175.0,
+    "ms": 3039.0,
     "error": null,
     "title": "OpenAI | Research & Deployment"
    },
    {
-    "ms": 1976.0,
+    "ms": 5517.0,
     "error": null,
     "title": "Samsung US | Mobile | TV | Home Electronics | Home Appliances | Samsung US"
    },
    {
-    "ms": 7269,
+    "ms": 9037,
     "error": "crashed"
    },
    {
-    "ms": 374.0,
+    "ms": 651.0,
     "error": "HTTP 403",
     "title": "Access Denied"
    },
    {
-    "ms": 1999.0,
+    "ms": 779.0,
     "error": null,
     "title": "NIH"
    },
    {
-    "ms": 2229.0,
+    "ms": 2434.0,
     "error": null,
     "title": "Dropbox: Secure cloud storage, file sharing, and more"
    },
    {
-    "ms": 1195.0,
+    "ms": 762.0,
     "error": null,
     "title": "Welcome to The Apache Software Foundation | Apache Software Foundation"
    },
    {
-    "ms": 2195.0,
+    "ms": 1563.0,
     "error": null,
     "title": "Shopify: The All-in-One Commerce Platform for Businesses - Shopify"
    },
    {
-    "ms": 7966.0,
+    "ms": 8178.0,
     "error": null,
     "title": "Internet Archive: Digital Library of Free & Borrowable Texts, Movies, Music & Wayback Machine"
    },
    {
-    "ms": 739.0,
+    "ms": 270.0,
     "error": null,
     "title": "Tumblr"
    },
    {
-    "ms": 4987.0,
+    "ms": 6009.0,
     "error": null,
     "title": "Breaking News, Latest News and Videos | CNN"
    },
    {
-    "ms": 6601.0,
+    "ms": 4148.0,
     "error": null,
     "title": "Telegram Messenger"
    },
    {
-    "ms": 16754.0,
+    "ms": 11404.0,
     "error": null,
     "title": "VK | Welcome!"
    },
    {
-    "ms": 6873.0,
+    "ms": 2394.0,
     "error": null,
     "title": "The enterprise Linux for open source innovation | Ubuntu"
    },
    {
-    "ms": 1783.0,
+    "ms": 1008.0,
     "error": null,
     "title": "Building tools for shared knowledge - Creative Commons"
    },
    {
-    "ms": 10628.0,
+    "ms": 13974.0,
     "error": null,
     "title": "The New York Times - Breaking News, US News, World News and Videos"
    },
    {
-    "ms": 867.0,
+    "ms": 895.0,
     "error": null,
     "title": "Snapchat - Say It In A Snap"
    },
    {
-    "ms": 518.0,
+    "ms": 431.0,
     "error": null,
     "title": "W3C"
    },
    {
-    "ms": 2828.0,
+    "ms": 2577.0,
     "error": null,
     "title": "HBO Max | Stream Series and Movies"
    },
    {
-    "ms": 1396.0,
+    "ms": 2246.0,
     "error": null,
     "title": "Pay, Send and Save Money with PayPal | PayPal US"
    },
    {
-    "ms": 2291.0,
+    "ms": 2773.0,
     "error": null,
     "title": "Discord - Group Chat That’s All Fun & Games"
    },
    {
-    "ms": 1212.0,
+    "ms": 615.0,
     "error": null,
     "title": "Flickr | The best place to be a photographer online."
    },
    {
-    "ms": 2384.0,
+    "ms": 3022.0,
     "error": null,
     "title": "Latest news, sport and opinion from the Guardian"
    },
    {
-    "ms": 885.0,
+    "ms": 1131.0,
     "error": null,
     "title": "Stream and listen to music online for free with SoundCloud"
    },
    {
-    "ms": 568.0,
+    "ms": 548.0,
     "error": "HTTP 403",
     "title": "Error Page | eBay"
    },
    {
-    "ms": 52.0,
+    "ms": 84.0,
     "error": "HTTP 403",
     "title": "Just a moment..."
    },
    {
-    "ms": 2287.0,
+    "ms": 1601.0,
     "error": null,
     "title": "Roku – Streaming devices, smart TVs, smart home & audio products"
    },
    {
-    "ms": 7852.0,
+    "ms": 8328.0,
     "error": null,
     "title": "Kaspersky Cyber Security Solutions for Home and Business | Kaspersky"
    },
    {
-    "ms": 714.0,
+    "ms": 826.0,
     "error": null,
     "title": "Home \\ Anthropic"
    },
    {
-    "ms": 2078.0,
+    "ms": 2207.0,
     "error": null,
     "title": "National Institute of Standards and Technology"
    },
    {
-    "ms": 269.0,
+    "ms": 268.0,
     "error": "HTTP 403",
     "title": "ScienceDirect"
    },
    {
-    "ms": 512.0,
+    "ms": 474.0,
     "error": "HTTP 403",
     "title": "Technical Difficulties"
    },
    {
-    "ms": 1236.0,
+    "ms": 836.0,
     "error": null,
     "title": "National and Local Weather Radar, Daily Forecast, Hurricane and information from The Weather Channel and weather.com"
    },
    {
-    "ms": 181.0,
+    "ms": 184.0,
     "error": "HTTP 403",
     "title": "Access Denied"
    },
    {
-    "ms": 4266.0,
+    "ms": 17309.0,
     "error": null,
     "title": "Stripe | Financial Infrastructure to Grow Your Revenue"
    },
    {
-    "ms": 2024.0,
+    "ms": 1757.0,
     "error": null,
     "title": "BBC Home | Breaking News, World News, US News, Sports, Business, Innovation, Climate, Culture, Travel, Video & Audio"
    },
    {
-    "ms": 805.0,
+    "ms": 738.0,
     "error": null,
     "title": "MIT - Massachusetts Institute of Technology"
    },
    {
-    "ms": 4937.0,
+    "ms": 5495.0,
     "error": null,
     "title": "Xiaomi United States | Xiaomi Official Website"
    },
    {
-    "ms": 165.0,
+    "ms": 192.0,
     "error": "HTTP 403",
     "title": "forbes.com"
    },
    {
-    "ms": 1146.0,
+    "ms": 1334.0,
     "error": null,
     "title": "Twitch"
    },
    {
-    "ms": 304.0,
+    "ms": 207.0,
     "error": "HTTP 403",
     "title": "Access Denied"
    },
    {
-    "ms": 48.0,
+    "ms": 124.0,
     "error": "HTTP 403",
     "title": "Just a moment..."
    },
    {
-    "ms": 103.0,
+    "ms": 174.0,
     "error": "HTTP 403",
     "title": "ResearchGate - Temporarily Unavailable"
    },
@@ -526,671 +526,1173 @@
     "title": "Just a moment..."
    },
    {
-    "ms": 3036.0,
+    "ms": 2632.0,
     "error": null,
     "title": "World Health Organization (WHO)"
    },
    {
-    "ms": 905.0,
+    "ms": 1225.0,
     "error": null,
     "title": "The browser that puts you first | Brave"
    },
    {
-    "ms": 802.0,
+    "ms": 929.0,
     "error": null,
     "title": ""
    },
    {
-    "ms": 9712.0,
+    "ms": 8041.0,
     "error": null,
     "title": "Salesforce: The #1 AI CRM"
    },
    {
-    "ms": 8471.0,
+    "ms": 8185.0,
     "error": null,
     "title": "AI-Powered Customer Service Platform | Zendesk"
    },
    {
-    "ms": 2043.0,
+    "ms": 1262.0,
     "error": null,
     "title": "Nature"
    },
    {
-    "ms": 1767.0,
+    "ms": 1781.0,
     "error": null,
     "title": "IBM"
    },
    {
-    "ms": 218.0,
+    "ms": 246.0,
     "error": "HTTP 403",
     "title": "Canva"
    },
    {
-    "ms": 2850.0,
+    "ms": 2146.0,
     "error": "HTTP 403",
     "title": "It seems there is no connection"
    },
    {
-    "ms": 1776.0,
+    "ms": 2160.0,
     "error": null,
     "title": "Welcome to Steam"
    },
    {
-    "ms": 2230.0,
+    "ms": 1489.0,
     "error": null,
     "title": "Slack | AI Work Platform & Productivity Tools"
    },
    {
-    "ms": 2832.0,
+    "ms": 3487.0,
     "error": null,
     "title": "Laptop Computers, Desktops, Printers, Ink & Toner | HP® Official Site"
    },
    {
-    "ms": 492.0,
+    "ms": 417.0,
     "error": "HTTP 401",
     "title": "reuters.com"
    },
    {
-    "ms": 4367.0,
+    "ms": 4043.0,
     "error": null,
     "title": "Avast | Download Free Antivirus & VPN | 100% Free & Easy"
    },
    {
-    "ms": 584.0,
+    "ms": 524.0,
     "error": null,
     "title": ""
    },
    {
-    "ms": 2388.0,
+    "ms": 1375.0,
     "error": "HTTP 503",
     "title": "Page Unavailable | Springer Nature Link"
    },
    {
-    "ms": 237.0,
+    "ms": 265.0,
     "error": "HTTP 401",
     "title": "wsj.com"
    },
    {
-    "ms": 7746.0,
+    "ms": 7183.0,
     "error": null,
     "title": "HubSpot | Software & Tools for your Business - Homepage"
    }
   ],
   "chrome": [
    {
-    "ms": 749,
+    "ms": 1116,
     "error": null,
     "title": "Google"
    },
    {
-    "ms": 1582,
+    "ms": 1667,
     "error": null,
     "title": "Facebook - log in or sign up"
    },
    {
-    "ms": 1690,
+    "ms": 1687,
     "error": null,
     "title": "YouTube"
    },
    {
-    "ms": 776,
+    "ms": 950,
     "error": null,
     "title": "Apple"
    },
    {
-    "ms": 1101,
+    "ms": 586,
     "error": null,
     "title": "Instagram"
    },
    {
-    "ms": 3375,
+    "ms": 2867,
     "error": null,
     "title": "Microsoft – AI, Cloud, Productivity, Computing, Gaming & Apps"
    },
    {
-    "ms": 951,
+    "ms": 939,
     "error": null,
-    "title": "LinkedIn: Log In or Sign Up"
+    "title": "Log In or Sign Up | LinkedIn"
    },
    {
-    "ms": 18171,
+    "ms": 11261,
     "error": null,
     "title": "Mail: Почта, Облако, Календарь, Заметки, Покупки — сервисы для работы и жизни"
    },
    {
-    "ms": 1862,
+    "ms": 1696,
     "error": null,
     "title": "Amazon.com. Spend less. Smile more."
    },
    {
-    "ms": 744,
+    "ms": 976,
     "error": null,
     "title": "GitHub · Change is constant. GitHub keeps you ahead. · GitHub · GitHub"
    },
    {
-    "ms": 485,
+    "ms": 429,
     "error": null,
     "title": "Wikipedia"
    },
    {
-    "ms": 2609,
+    "ms": 1600,
     "error": null,
     "title": "Netflix - Watch TV Shows Online, Watch Movies Online"
    },
    {
-    "ms": 10274,
+    "ms": 6806,
     "error": null,
     "title": "Дзен — главная новостная информационная платформа, которая помогает миллионам людей узнавать, что происходит в мире."
    },
    {
-    "ms": 165,
+    "ms": 187,
     "error": "HTTP 403",
     "title": "x.com"
    },
    {
-    "ms": 936,
+    "ms": 804,
     "error": null,
     "title": "Microsoft 365 - Sign into Copilot"
    },
    {
-    "ms": 409,
+    "ms": 301,
     "error": null,
     "title": "Search - Microsoft Bing"
    },
    {
-    "ms": 836,
+    "ms": 1761,
     "error": null,
     "title": "Pinterest"
    },
    {
-    "ms": 1380,
+    "ms": 618,
     "error": null,
     "title": "WhatsApp | Secure and Reliable Free Private Messaging and Calling"
    },
    {
-    "ms": 842,
+    "ms": 604,
     "error": null,
     "title": "iCloud"
    },
    {
-    "ms": 1052,
+    "ms": 2480,
     "error": null,
     "title": "One platform to connect | Zoom"
    },
    {
-    "ms": 1526,
+    "ms": 3855,
     "error": null,
     "title": "Explore - Find your favorite videos on TikTok"
    },
    {
-    "ms": 710,
+    "ms": 479,
     "error": null,
     "title": "Blog Tool, Publishing Platform, and CMS | WordPress.org"
    },
    {
-    "ms": 183,
+    "ms": 176,
     "error": "HTTP 403",
     "title": "Access Denied"
    },
    {
-    "ms": 1045,
+    "ms": 1117,
     "error": null,
     "title": "Yahoo | Mail, Weather, Search, Politics, News, Finance, Sports & Videos"
    },
    {
-    "ms": 1834,
+    "ms": 1347,
     "error": null,
     "title": "Opera Web Browser | Faster, Safer, Smarter | Opera"
    },
    {
-    "ms": 1424,
+    "ms": 2688,
     "error": null,
     "title": "Spotify - Web Player: Listen to Music, Podcasts, and Audiobooks Online"
    },
    {
-    "ms": 2363,
-    "error": "HTTP 503",
-    "title": ""
+    "ms": 2734,
+    "error": null,
+    "title": "Roblox: Play Free Online Games - Sign Up to Play!"
    },
    {
-    "ms": 6333,
+    "ms": 8749,
     "error": null,
     "title": "百度一下，你就知道"
    },
    {
-    "ms": 1589,
+    "ms": 1684,
     "error": null,
     "title": ""
    },
    {
-    "ms": 6620,
+    "ms": 9350,
     "error": null,
     "title": "腾讯网"
    },
    {
-    "ms": 565,
+    "ms": 541,
     "error": "HTTP 403",
     "title": "Just a moment..."
    },
    {
-    "ms": 609,
+    "ms": 1459,
     "error": null,
     "title": "Mozilla - Internet for people, not profit (US)"
    },
    {
-    "ms": 390,
+    "ms": 599,
     "error": "HTTP 403",
     "title": "Just a moment..."
    },
    {
-    "ms": 2113,
+    "ms": 2192,
     "error": null,
     "title": "Intuit®: Outdo your financial goals—all in one place"
    },
    {
-    "ms": 2824,
+    "ms": 2330,
     "error": null,
     "title": "Your gateway to the EU, News, Highlights | European Union"
    },
    {
-    "ms": 1450,
+    "ms": 1573,
     "error": null,
     "title": "WordPress.com: Everything You Need to Build Your Website"
    },
    {
-    "ms": 150,
+    "ms": 162,
     "error": "HTTP 403",
     "title": ""
    },
    {
-    "ms": 4947,
+    "ms": 3756,
     "error": null,
     "title": "Дзен — главная новостная информационная платформа, которая помогает миллионам людей узнавать, что происходит в мире."
    },
    {
-    "ms": 398,
+    "ms": 478,
     "error": "HTTP 403",
     "title": "Just a moment..."
    },
    {
-    "ms": 1701,
+    "ms": 2008,
     "error": null,
     "title": "Samsung US | Mobile | TV | Home Electronics | Home Appliances | Samsung US"
    },
    {
-    "ms": 20023,
+    "ms": 20039,
     "error": "blank page",
     "title": "MSN | Personalized News, Top Headlines, Live Updates and more"
    },
    {
-    "ms": 215,
+    "ms": 433,
     "error": "HTTP 403",
     "title": "Access Denied"
    },
    {
-    "ms": 471,
+    "ms": 204,
     "error": "HTTP 403",
     "title": "ERROR: The request could not be satisfied"
    },
    {
-    "ms": 2517,
+    "ms": 2196,
     "error": null,
     "title": "Dropbox: Secure cloud storage, file sharing, and more"
    },
    {
-    "ms": 449,
+    "ms": 381,
     "error": null,
     "title": "Welcome to The Apache Software Foundation | Apache Software Foundation"
    },
    {
-    "ms": 424,
+    "ms": 468,
     "error": null,
     "title": "Shopify: The All-in-One Commerce Platform for Businesses - Shopify"
    },
    {
-    "ms": 20033,
+    "ms": 20029,
     "error": "blank page",
     "title": "Internet Archive: Digital Library of Free & Borrowable Texts, Movies, Music & Wayback Machine"
    },
    {
-    "ms": 879,
+    "ms": 896,
     "error": null,
     "title": "Tumblr"
    },
    {
-    "ms": 185,
+    "ms": 238,
     "error": null,
     "title": ""
    },
    {
-    "ms": 1623,
+    "ms": 1016,
     "error": null,
     "title": "Telegram Messenger"
    },
    {
-    "ms": 60008,
-    "error": "timed out",
-    "title": ""
+    "ms": 4876,
+    "error": null,
+    "title": "VK | Welcome!"
    },
    {
-    "ms": 5698,
+    "ms": 1072,
     "error": null,
     "title": "The enterprise Linux for open source innovation | Ubuntu"
    },
    {
-    "ms": 392,
+    "ms": 501,
     "error": null,
     "title": "Building tools for shared knowledge - Creative Commons"
    },
    {
-    "ms": 352,
+    "ms": 512,
     "error": "HTTP 403",
     "title": "nytimes.com"
    },
    {
-    "ms": 843,
+    "ms": 887,
     "error": null,
     "title": "Snapchat - Say It In A Snap"
    },
    {
-    "ms": 318,
+    "ms": 206,
     "error": null,
     "title": "W3C"
    },
    {
-    "ms": 214,
+    "ms": 203,
     "error": "HTTP 403",
     "title": "Access Denied"
    },
    {
-    "ms": 665,
+    "ms": 672,
     "error": "HTTP 403",
     "title": "paypal.com"
    },
    {
-    "ms": 1366,
+    "ms": 1564,
     "error": null,
     "title": "Discord - Group Chat That’s All Fun & Games"
    },
    {
-    "ms": 1171,
+    "ms": 928,
     "error": null,
     "title": "Flickr | The best place to be a photographer online."
    },
    {
-    "ms": 3201,
+    "ms": 2990,
     "error": null,
     "title": "Latest news, sport and opinion from the Guardian"
    },
    {
-    "ms": 743,
+    "ms": 808,
     "error": null,
     "title": "Stream and listen to music online for free with SoundCloud"
    },
    {
-    "ms": 374,
+    "ms": 324,
     "error": "HTTP 403",
     "title": "Error Page | eBay"
    },
    {
-    "ms": 161,
+    "ms": 173,
     "error": "HTTP 403",
     "title": "Attention Required! | Cloudflare"
    },
    {
-    "ms": 1084,
+    "ms": 1165,
     "error": null,
     "title": "Roku – Streaming devices, smart TVs, smart home & audio products"
    },
    {
-    "ms": 4624,
+    "ms": 3240,
     "error": null,
     "title": "Kaspersky Cyber Security Solutions for Home and Business | Kaspersky"
    },
    {
-    "ms": 472,
+    "ms": 595,
     "error": null,
     "title": "Home \\ Anthropic"
    },
    {
-    "ms": 687,
+    "ms": 847,
     "error": null,
     "title": "National Institute of Standards and Technology"
    },
    {
-    "ms": 166,
+    "ms": 220,
     "error": "HTTP 403",
     "title": "ScienceDirect"
    },
    {
-    "ms": 391,
+    "ms": 400,
     "error": "HTTP 403",
     "title": "Technical Difficulties"
    },
    {
-    "ms": 8555,
+    "ms": 7948,
     "error": null,
     "title": "National and Local Weather Radar, Daily Forecast, Hurricane and information from The Weather Channel and weather.com"
    },
    {
-    "ms": 831,
+    "ms": 352,
     "error": "HTTP 403",
     "title": "Access Denied"
    },
    {
-    "ms": 451,
+    "ms": 795,
     "error": null,
     "title": "Stripe | Financial Infrastructure to Grow Your Revenue"
    },
    {
-    "ms": 1120,
+    "ms": 526,
     "error": null,
     "title": "BBC Home | Breaking News, World News, US News, Sports, Business, Innovation, Climate, Culture, Travel, Video & Audio"
    },
    {
-    "ms": 671,
+    "ms": 727,
     "error": null,
     "title": "MIT - Massachusetts Institute of Technology"
    },
    {
-    "ms": 1049,
-    "error": "HTTP 403",
-    "title": "Access Denied"
+    "ms": 8782,
+    "error": null,
+    "title": "Xiaomi United States | Xiaomi Official Website"
    },
    {
-    "ms": 253,
+    "ms": 234,
     "error": "HTTP 403",
     "title": "forbes.com"
    },
    {
-    "ms": 869,
+    "ms": 1047,
     "error": null,
     "title": "Twitch"
    },
    {
-    "ms": 3453,
+    "ms": 1307,
     "error": null,
     "title": "AI Infrastructure, Secure Networking, and Software Solutions - Cisco"
    },
    {
-    "ms": 285,
+    "ms": 168,
     "error": "HTTP 403",
     "title": "Attention Required! | Cloudflare"
    },
    {
-    "ms": 109,
+    "ms": 98,
     "error": "HTTP 403",
     "title": "ResearchGate - Temporarily Unavailable"
    },
    {
-    "ms": 404,
+    "ms": 495,
     "error": "HTTP 403",
     "title": "Just a moment..."
    },
    {
-    "ms": 1471,
+    "ms": 1673,
     "error": null,
     "title": "World Health Organization (WHO)"
    },
    {
-    "ms": 340,
+    "ms": 430,
     "error": null,
     "title": "The browser that puts you first | Brave"
    },
    {
-    "ms": 517,
+    "ms": 169,
     "error": "HTTP 403",
     "title": "403 Forbidden"
    },
    {
-    "ms": 835,
+    "ms": 995,
     "error": "HTTP 403",
     "title": "Access Denied"
    },
    {
-    "ms": 2148,
+    "ms": 2540,
     "error": null,
     "title": "AI-Powered Customer Service Platform | Zendesk"
    },
    {
-    "ms": 2718,
+    "ms": 1758,
     "error": null,
     "title": "Nature"
    },
    {
-    "ms": 4023,
+    "ms": 5455,
     "error": null,
     "title": "IBM"
    },
    {
-    "ms": 664,
+    "ms": 659,
     "error": "HTTP 403",
     "title": "Just a moment..."
    },
    {
-    "ms": 2562,
+    "ms": 1759,
     "error": "HTTP 403",
     "title": "It seems there is no connection"
    },
    {
-    "ms": 869,
+    "ms": 1280,
     "error": null,
     "title": "Welcome to Steam"
    },
    {
-    "ms": 2315,
+    "ms": 3084,
     "error": null,
     "title": "Slack | AI Work Platform & Productivity Tools"
    },
    {
-    "ms": 1940,
+    "ms": 2911,
     "error": null,
     "title": "Laptop Computers, Desktops, Printers, Ink & Toner | HP® Official Site"
    },
    {
-    "ms": 682,
+    "ms": 622,
     "error": "HTTP 401",
     "title": "reuters.com"
    },
    {
-    "ms": 2925,
+    "ms": 2883,
     "error": null,
     "title": "Avast | Download Free Antivirus & VPN | 100% Free & Easy"
    },
    {
-    "ms": 1737,
+    "ms": 1797,
     "error": null,
     "title": "Booking.com | Official site | The best hotels, flights, car rentals & accommodations"
    },
    {
-    "ms": 2047,
+    "ms": 1363,
     "error": "HTTP 503",
     "title": "Page Unavailable | Springer Nature Link"
    },
    {
-    "ms": 790,
+    "ms": 540,
     "error": "HTTP 401",
     "title": "wsj.com"
    },
    {
-    "ms": 1414,
+    "ms": 1474,
     "error": null,
     "title": "HubSpot | Software & Tools for your Business - Homepage"
    }
   ],
   "firefox": [
    {
-    "ms": 2227,
+    "ms": 1164,
     "error": null,
     "title": "Google"
    },
    {
-    "ms": 1846,
+    "ms": 996,
     "error": null,
     "title": "Facebook - log in or sign up"
    },
    {
-    "ms": 1502,
+    "ms": 1650,
     "error": null,
     "title": "YouTube"
    },
    {
-    "ms": 819,
+    "ms": 1260,
     "error": null,
     "title": "Apple"
    },
    {
-    "ms": 1374,
+    "ms": 884,
     "error": null,
     "title": "Instagram"
    },
    {
-    "ms": 2609,
+    "ms": 3130,
     "error": null,
     "title": "Microsoft – AI, Cloud, Productivity, Computing, Gaming & Apps"
    },
    {
-    "ms": 1073,
+    "ms": 1121,
     "error": null,
-    "title": "LinkedIn: Log In or Sign Up"
+    "title": "Log In or Sign Up | LinkedIn"
    },
    {
-    "ms": 53034,
+    "ms": 14107,
     "error": null,
     "title": "Mail: Почта, Облако, Календарь, Заметки, Покупки — сервисы для работы и жизни"
    },
    {
-    "ms": 1825,
+    "ms": 742,
     "error": null,
-    "title": "Amazon.com. Spend less. Smile more."
+    "title": " "
    },
    {
-    "ms": 818,
+    "ms": 1086,
     "error": null,
     "title": "GitHub · Change is constant. GitHub keeps you ahead. · GitHub · GitHub"
    },
    {
-    "ms": 475,
+    "ms": 440,
     "error": null,
     "title": "Wikipedia"
    },
    {
-    "ms": 2232,
+    "ms": 2264,
     "error": null,
     "title": "Netflix - Watch TV Shows Online, Watch Movies Online"
    },
    {
-    "ms": 11692,
+    "ms": 6527,
     "error": null,
     "title": "Дзен — главная новостная информационная платформа, которая помогает миллионам людей узнавать, что происходит в мире."
    },
    {
-    "ms": 434,
+    "ms": 583,
     "error": null,
     "title": "X"
    },
    {
-    "ms": 936,
+    "ms": 1004,
+    "error": null,
+    "title": "Microsoft 365 - Sign into Copilot"
+   },
+   {
+    "ms": 556,
+    "error": null,
+    "title": "Search - Microsoft Bing"
+   },
+   {
+    "ms": 1095,
+    "error": null,
+    "title": "Pinterest"
+   },
+   {
+    "ms": 853,
+    "error": null,
+    "title": "WhatsApp | Secure and Reliable Free Private Messaging and Calling"
+   },
+   {
+    "ms": 938,
+    "error": null,
+    "title": "iCloud"
+   },
+   {
+    "ms": 3163,
+    "error": null,
+    "title": "One platform to connect | Zoom"
+   },
+   {
+    "ms": 1880,
+    "error": null,
+    "title": "Explore - Find your favorite videos on TikTok"
+   },
+   {
+    "ms": 392,
+    "error": null,
+    "title": "Blog Tool, Publishing Platform, and CMS | WordPress.org"
+   },
+   {
+    "ms": 955,
+    "error": null,
+    "title": "Adobe: Creative, marketing and document management solutions"
+   },
+   {
+    "ms": 2515,
+    "error": null,
+    "title": "Yahoo | Mail, Weather, Search, Politics, News, Finance, Sports & Videos"
+   },
+   {
+    "ms": 1384,
+    "error": null,
+    "title": "Opera Web Browser | Faster, Safer, Smarter | Opera"
+   },
+   {
+    "ms": 2182,
+    "error": null,
+    "title": "Spotify – Web Player"
+   },
+   {
+    "ms": 2958,
+    "error": null,
+    "title": "Roblox: Play Free Online Games - Sign Up to Play!"
+   },
+   {
+    "ms": 9283,
+    "error": null,
+    "title": "百度一下，你就知道"
+   },
+   {
+    "ms": 1042,
+    "error": null,
+    "title": ""
+   },
+   {
+    "ms": 7859,
+    "error": null,
+    "title": "腾讯网"
+   },
+   {
+    "ms": 749,
+    "error": "HTTP 403",
+    "title": "Just a moment..."
+   },
+   {
+    "ms": 1180,
+    "error": null,
+    "title": "Mozilla - Internet for people, not profit (US)"
+   },
+   {
+    "ms": 949,
+    "error": null,
+    "title": "ChatGPT: Chat, Work, Create & Code with AI"
+   },
+   {
+    "ms": 3189,
+    "error": null,
+    "title": "Intuit®: Outdo your financial goals—all in one place"
+   },
+   {
+    "ms": 1293,
+    "error": null,
+    "title": "Your gateway to the EU, News, Highlights | European Union"
+   },
+   {
+    "ms": 1166,
+    "error": null,
+    "title": "WordPress.com: Everything You Need to Build Your Website"
+   },
+   {
+    "ms": 207,
+    "error": "HTTP 403",
+    "title": ""
+   },
+   {
+    "ms": 4180,
+    "error": null,
+    "title": "Дзен — главная новостная информационная платформа, которая помогает миллионам людей узнавать, что происходит в мире."
+   },
+   {
+    "ms": 1043,
+    "error": null,
+    "title": "OpenAI | Research & Deployment"
+   },
+   {
+    "ms": 2165,
+    "error": null,
+    "title": "Samsung US | Mobile | TV | Home Electronics | Home Appliances | Samsung US"
+   },
+   {
+    "ms": 20026,
+    "error": "blank page",
+    "title": "MSN | Personalized News, Top Headlines, Live Updates and more"
+   },
+   {
+    "ms": 1697,
+    "error": null,
+    "title": "Webex by Cisco | AI-Powered Collaboration, Customer Experience & Devices"
+   },
+   {
+    "ms": 759,
+    "error": null,
+    "title": "NIH"
+   },
+   {
+    "ms": 2351,
+    "error": null,
+    "title": "Dropbox: Secure cloud storage, file sharing, and more"
+   },
+   {
+    "ms": 338,
+    "error": null,
+    "title": "Welcome to The Apache Software Foundation | Apache Software Foundation"
+   },
+   {
+    "ms": 768,
+    "error": null,
+    "title": "Shopify: The All-in-One Commerce Platform for Businesses - Shopify"
+   },
+   {
+    "ms": 4919,
+    "error": null,
+    "title": "Internet Archive: Digital Library of Free & Borrowable Texts, Movies, Music & Wayback Machine"
+   },
+   {
+    "ms": 893,
+    "error": null,
+    "title": "Tumblr"
+   },
+   {
+    "ms": 3268,
+    "error": null,
+    "title": "Breaking News, Latest News and Videos | CNN"
+   },
+   {
+    "ms": 1065,
+    "error": null,
+    "title": "Telegram Messenger"
+   },
+   {
+    "ms": 5591,
+    "error": null,
+    "title": "VK | Welcome!"
+   },
+   {
+    "ms": 2220,
+    "error": null,
+    "title": "The enterprise Linux for open source innovation | Ubuntu"
+   },
+   {
+    "ms": 550,
+    "error": null,
+    "title": "Building tools for shared knowledge - Creative Commons"
+   },
+   {
+    "ms": 3773,
+    "error": null,
+    "title": "The New York Times - Breaking News, US News, World News and Videos"
+   },
+   {
+    "ms": 884,
+    "error": null,
+    "title": "Snapchat - Say It In A Snap"
+   },
+   {
+    "ms": 281,
+    "error": null,
+    "title": "W3C"
+   },
+   {
+    "ms": 1332,
+    "error": null,
+    "title": "HBO Max | Stream Series and Movies"
+   },
+   {
+    "ms": 963,
+    "error": "HTTP 403",
+    "title": "paypal.com"
+   },
+   {
+    "ms": 1193,
+    "error": null,
+    "title": "Discord - Group Chat That’s All Fun & Games"
+   },
+   {
+    "ms": 712,
+    "error": null,
+    "title": "Flickr | The best place to be a photographer online."
+   },
+   {
+    "ms": 5474,
+    "error": null,
+    "title": "Latest news, sport and opinion from the Guardian"
+   },
+   {
+    "ms": 787,
+    "error": null,
+    "title": "Stream and listen to music online for free with SoundCloud"
+   },
+   {
+    "ms": 728,
+    "error": "HTTP 403",
+    "title": "Error Page | eBay"
+   },
+   {
+    "ms": 553,
+    "error": null,
+    "title": "Medium"
+   },
+   {
+    "ms": 1173,
+    "error": null,
+    "title": "Roku – Streaming devices, smart TVs, smart home & audio products"
+   },
+   {
+    "ms": 4004,
+    "error": null,
+    "title": "Kaspersky Cyber Security Solutions for Home and Business | Kaspersky"
+   },
+   {
+    "ms": 607,
+    "error": null,
+    "title": "Home \\ Anthropic"
+   },
+   {
+    "ms": 995,
+    "error": null,
+    "title": "National Institute of Standards and Technology"
+   },
+   {
+    "ms": 671,
+    "error": "HTTP 403",
+    "title": "Just a moment..."
+   },
+   {
+    "ms": 757,
+    "error": "HTTP 403",
+    "title": "Technical Difficulties"
+   },
+   {
+    "ms": 9936,
+    "error": null,
+    "title": "National and Local Weather Radar, Daily Forecast, Hurricane and information from The Weather Channel and weather.com"
+   },
+   {
+    "ms": 877,
+    "error": "HTTP 403",
+    "title": "Access Denied"
+   },
+   {
+    "ms": 901,
+    "error": null,
+    "title": "Stripe | Financial Infrastructure to Grow Your Revenue"
+   },
+   {
+    "ms": 1266,
+    "error": null,
+    "title": "BBC Home | Breaking News, World News, US News, Sports, Business, Innovation, Climate, Culture, Travel, Video & Audio"
+   },
+   {
+    "ms": 1002,
+    "error": null,
+    "title": "MIT - Massachusetts Institute of Technology"
+   },
+   {
+    "ms": 9389,
+    "error": null,
+    "title": "Xiaomi United States | Xiaomi Official Website"
+   },
+   {
+    "ms": 8688,
+    "error": null,
+    "title": "Forbes"
+   },
+   {
+    "ms": 1155,
+    "error": null,
+    "title": "Twitch"
+   },
+   {
+    "ms": 3096,
+    "error": null,
+    "title": "AI Infrastructure, Secure Networking, and Software Solutions - Cisco"
+   },
+   {
+    "ms": 778,
+    "error": "HTTP 403",
+    "title": "Just a moment..."
+   },
+   {
+    "ms": 631,
+    "error": "HTTP 403",
+    "title": "researchgate.net"
+   },
+   {
+    "ms": 603,
+    "error": "HTTP 403",
+    "title": "Just a moment..."
+   },
+   {
+    "ms": 1781,
+    "error": null,
+    "title": "World Health Organization (WHO)"
+   },
+   {
+    "ms": 468,
+    "error": null,
+    "title": "The browser that puts you first | Brave"
+   },
+   {
+    "ms": 889,
+    "error": "HTTP 405",
+    "title": "Let's confirm you are human"
+   },
+   {
+    "ms": 2234,
+    "error": null,
+    "title": "Salesforce: The #1 AI CRM"
+   },
+   {
+    "ms": 2544,
+    "error": null,
+    "title": "AI-Powered Customer Service Platform | Zendesk"
+   },
+   {
+    "ms": 2514,
+    "error": null,
+    "title": "Nature"
+   },
+   {
+    "ms": 5702,
+    "error": null,
+    "title": "IBM"
+   },
+   {
+    "ms": 1170,
+    "error": null,
+    "title": "Canva: Visual Suite for Everyone"
+   },
+   {
+    "ms": 1815,
+    "error": "HTTP 403",
+    "title": "It seems there is no connection"
+   },
+   {
+    "ms": 3369,
+    "error": null,
+    "title": "Welcome to Steam"
+   },
+   {
+    "ms": 3467,
+    "error": null,
+    "title": "Slack | AI Work Platform & Productivity Tools"
+   },
+   {
+    "ms": 2407,
+    "error": null,
+    "title": "Laptop Computers, Desktops, Printers, Ink & Toner | HP® Official Site"
+   },
+   {
+    "ms": 12270,
+    "error": null,
+    "title": "Reuters | Breaking International News & Views"
+   },
+   {
+    "ms": 1630,
+    "error": null,
+    "title": "Avast | Download Free Antivirus & VPN | 100% Free & Easy"
+   },
+   {
+    "ms": 1510,
+    "error": null,
+    "title": "Booking.com | Official site | The best hotels, flights, car rentals & accommodations"
+   },
+   {
+    "ms": 1533,
+    "error": "HTTP 503",
+    "title": "Page Unavailable | Springer Nature Link"
+   },
+   {
+    "ms": 574,
+    "error": "HTTP 401",
+    "title": "wsj.com"
+   },
+   {
+    "ms": 4106,
+    "error": null,
+    "title": "HubSpot | Software & Tools for your Business - Homepage"
+   }
+  ],
+  "edge": [
+   {
+    "ms": 1825,
+    "error": null,
+    "title": "Google"
+   },
+   {
+    "ms": 1117,
+    "error": null,
+    "title": "Facebook - log in or sign up"
+   },
+   {
+    "ms": 1666,
+    "error": null,
+    "title": "YouTube"
+   },
+   {
+    "ms": 1120,
+    "error": null,
+    "title": "Apple"
+   },
+   {
+    "ms": 736,
+    "error": null,
+    "title": "Instagram"
+   },
+   {
+    "ms": 3860,
+    "error": null,
+    "title": "Microsoft – AI, Cloud, Productivity, Computing, Gaming & Apps"
+   },
+   {
+    "ms": 1347,
+    "error": null,
+    "title": "LinkedIn: Log In or Sign Up"
+   },
+   {
+    "ms": 10822,
+    "error": null,
+    "title": "Mail: Почта, Облако, Календарь, Заметки, Покупки — сервисы для работы и жизни"
+   },
+   {
+    "ms": 504,
+    "error": null,
+    "title": "Amazon.com"
+   },
+   {
+    "ms": 1415,
+    "error": null,
+    "title": "GitHub · Change is constant. GitHub keeps you ahead. · GitHub · GitHub"
+   },
+   {
+    "ms": 575,
+    "error": null,
+    "title": "Wikipedia"
+   },
+   {
+    "ms": 2725,
+    "error": null,
+    "title": "Netflix - Watch TV Shows Online, Watch Movies Online"
+   },
+   {
+    "ms": 6017,
+    "error": null,
+    "title": "Дзен — главная новостная информационная платформа, которая помогает миллионам людей узнавать, что происходит в мире."
+   },
+   {
+    "ms": 263,
+    "error": "HTTP 403",
+    "title": "x.com"
+   },
+   {
+    "ms": 628,
     "error": null,
     "title": "Microsoft 365 - Sign into Copilot"
    },
@@ -1200,779 +1702,277 @@
     "title": "Search - Microsoft Bing"
    },
    {
-    "ms": 1005,
+    "ms": 856,
     "error": null,
     "title": "Pinterest"
    },
    {
-    "ms": 1453,
+    "ms": 816,
     "error": null,
     "title": "WhatsApp | Secure and Reliable Free Private Messaging and Calling"
    },
    {
-    "ms": 719,
+    "ms": 756,
     "error": null,
     "title": "iCloud"
    },
    {
-    "ms": 2883,
+    "ms": 2657,
     "error": null,
     "title": "One platform to connect | Zoom"
    },
    {
-    "ms": 1960,
+    "ms": 3010,
     "error": null,
     "title": "Explore - Find your favorite videos on TikTok"
    },
    {
-    "ms": 813,
+    "ms": 504,
     "error": null,
     "title": "Blog Tool, Publishing Platform, and CMS | WordPress.org"
    },
    {
-    "ms": 1052,
-    "error": null,
-    "title": "Adobe: Creative, marketing and document management solutions"
-   },
-   {
-    "ms": 1121,
-    "error": null,
-    "title": "Yahoo | Mail, Weather, Search, Politics, News, Finance, Sports & Videos"
-   },
-   {
-    "ms": 1925,
-    "error": null,
-    "title": "Opera Web Browser | Faster, Safer, Smarter | Opera"
-   },
-   {
-    "ms": 1987,
-    "error": null,
-    "title": "Spotify – Web Player"
-   },
-   {
-    "ms": 2378,
-    "error": "HTTP 503",
-    "title": ""
-   },
-   {
-    "ms": 5852,
-    "error": null,
-    "title": "百度一下，你就知道"
-   },
-   {
-    "ms": 843,
-    "error": null,
-    "title": ""
-   },
-   {
-    "ms": 7209,
-    "error": null,
-    "title": "腾讯网"
-   },
-   {
-    "ms": 1939,
-    "error": null,
-    "title": "Epic Games Store | Download & Play PC Games, Mods, DLC & More – Epic Games"
-   },
-   {
-    "ms": 1008,
-    "error": null,
-    "title": "Mozilla - Internet for people, not profit (US)"
-   },
-   {
-    "ms": 895,
-    "error": null,
-    "title": "ChatGPT: Chat, Work, Create & Code with AI"
-   },
-   {
-    "ms": 2780,
-    "error": null,
-    "title": "Intuit®: Outdo your financial goals—all in one place"
-   },
-   {
-    "ms": 1874,
-    "error": null,
-    "title": "Your gateway to the EU, News, Highlights | European Union"
-   },
-   {
-    "ms": 1321,
-    "error": null,
-    "title": "WordPress.com: Everything You Need to Build Your Website"
-   },
-   {
-    "ms": 203,
-    "error": "HTTP 403",
-    "title": ""
-   },
-   {
-    "ms": 4118,
-    "error": null,
-    "title": "Дзен — главная новостная информационная платформа, которая помогает миллионам людей узнавать, что происходит в мире."
-   },
-   {
-    "ms": 981,
-    "error": null,
-    "title": "OpenAI | Research & Deployment"
-   },
-   {
-    "ms": 1838,
-    "error": null,
-    "title": "Samsung US | Mobile | TV | Home Electronics | Home Appliances | Samsung US"
-   },
-   {
-    "ms": 20008,
-    "error": "blank page",
-    "title": "MSN | Personalized News, Top Headlines, Live Updates and more"
-   },
-   {
-    "ms": 3451,
-    "error": null,
-    "title": "Webex by Cisco | AI-Powered Collaboration, Customer Experience & Devices"
-   },
-   {
-    "ms": 2023,
-    "error": null,
-    "title": "NIH"
-   },
-   {
-    "ms": 2618,
-    "error": null,
-    "title": "Dropbox: Secure cloud storage, file sharing, and more"
-   },
-   {
-    "ms": 503,
-    "error": null,
-    "title": "Welcome to The Apache Software Foundation | Apache Software Foundation"
-   },
-   {
-    "ms": 647,
-    "error": null,
-    "title": "Shopify: The All-in-One Commerce Platform for Businesses - Shopify"
-   },
-   {
-    "ms": 4928,
-    "error": null,
-    "title": "Internet Archive: Digital Library of Free & Borrowable Texts, Movies, Music & Wayback Machine"
-   },
-   {
-    "ms": 2550,
-    "error": null,
-    "title": "Tumblr"
-   },
-   {
-    "ms": 3401,
-    "error": null,
-    "title": "Breaking News, Latest News and Videos | CNN"
-   },
-   {
-    "ms": 1617,
-    "error": null,
-    "title": "Telegram Messenger"
-   },
-   {
-    "ms": 60003,
-    "error": "timed out",
-    "title": ""
-   },
-   {
-    "ms": 1760,
-    "error": null,
-    "title": "The enterprise Linux for open source innovation | Ubuntu"
-   },
-   {
-    "ms": 586,
-    "error": null,
-    "title": "Building tools for shared knowledge - Creative Commons"
-   },
-   {
-    "ms": 6176,
-    "error": null,
-    "title": "The New York Times - Breaking News, US News, World News and Videos"
-   },
-   {
-    "ms": 921,
-    "error": null,
-    "title": "Snapchat - Say It In A Snap"
-   },
-   {
-    "ms": 276,
-    "error": null,
-    "title": "W3C"
-   },
-   {
-    "ms": 1670,
-    "error": null,
-    "title": "HBO Max | Stream Series and Movies"
-   },
-   {
-    "ms": 1097,
-    "error": "HTTP 403",
-    "title": "paypal.com"
-   },
-   {
-    "ms": 1053,
-    "error": null,
-    "title": "Discord - Group Chat That’s All Fun & Games"
-   },
-   {
-    "ms": 706,
-    "error": null,
-    "title": "Flickr | The best place to be a photographer online."
-   },
-   {
-    "ms": 10327,
-    "error": null,
-    "title": "Latest news, sport and opinion from the Guardian"
-   },
-   {
-    "ms": 1138,
-    "error": null,
-    "title": "Stream and listen to music online for free with SoundCloud"
-   },
-   {
-    "ms": 631,
-    "error": "HTTP 403",
-    "title": "Error Page | eBay"
-   },
-   {
-    "ms": 485,
-    "error": null,
-    "title": "Medium"
-   },
-   {
-    "ms": 1184,
-    "error": null,
-    "title": "Roku – Streaming devices, smart TVs, smart home & audio products"
-   },
-   {
-    "ms": 8028,
-    "error": null,
-    "title": "Kaspersky Cyber Security Solutions for Home and Business | Kaspersky"
-   },
-   {
-    "ms": 400,
-    "error": null,
-    "title": "Home \\ Anthropic"
-   },
-   {
-    "ms": 825,
-    "error": null,
-    "title": "National Institute of Standards and Technology"
-   },
-   {
-    "ms": 623,
-    "error": "HTTP 403",
-    "title": "Just a moment..."
-   },
-   {
-    "ms": 593,
-    "error": "HTTP 403",
-    "title": "Technical Difficulties"
-   },
-   {
-    "ms": 17310,
-    "error": null,
-    "title": "National and Local Weather Radar, Daily Forecast, Hurricane and information from The Weather Channel and weather.com"
-   },
-   {
-    "ms": 1514,
+    "ms": 137,
     "error": "HTTP 403",
     "title": "Access Denied"
    },
    {
-    "ms": 759,
-    "error": null,
-    "title": "Stripe | Financial Infrastructure to Grow Your Revenue"
-   },
-   {
-    "ms": 1357,
-    "error": null,
-    "title": "BBC Home | Breaking News, World News, US News, Sports, Business, Innovation, Climate, Culture, Travel, Video & Audio"
-   },
-   {
-    "ms": 767,
-    "error": null,
-    "title": "MIT - Massachusetts Institute of Technology"
-   },
-   {
-    "ms": 10556,
-    "error": null,
-    "title": "Xiaomi United States | Xiaomi Official Website"
-   },
-   {
-    "ms": 5603,
-    "error": null,
-    "title": "Forbes"
-   },
-   {
-    "ms": 1000,
-    "error": null,
-    "title": "Twitch"
-   },
-   {
-    "ms": 3661,
-    "error": null,
-    "title": "AI Infrastructure, Secure Networking, and Software Solutions - Cisco"
-   },
-   {
-    "ms": 413,
-    "error": "HTTP 403",
-    "title": "Just a moment..."
-   },
-   {
-    "ms": 435,
-    "error": "HTTP 403",
-    "title": "Just a moment..."
-   },
-   {
-    "ms": 858,
-    "error": null,
-    "title": "Buy a domain name - Register cheap domain names from $0.99 - Namecheap"
-   },
-   {
-    "ms": 1599,
-    "error": null,
-    "title": "World Health Organization (WHO)"
-   },
-   {
-    "ms": 456,
-    "error": null,
-    "title": "The browser that puts you first | Brave"
-   },
-   {
-    "ms": 1467,
-    "error": "HTTP 405",
-    "title": "Let's confirm you are human"
-   },
-   {
-    "ms": 2079,
-    "error": null,
-    "title": "Salesforce: The #1 AI CRM"
-   },
-   {
-    "ms": 2548,
-    "error": null,
-    "title": "AI-Powered Customer Service Platform | Zendesk"
-   },
-   {
-    "ms": 3005,
-    "error": null,
-    "title": "Nature"
-   },
-   {
-    "ms": 6060,
-    "error": null,
-    "title": "IBM"
-   },
-   {
-    "ms": 2138,
-    "error": null,
-    "title": "Canva: Visual Suite for Everyone"
-   },
-   {
-    "ms": 2260,
-    "error": "HTTP 403",
-    "title": "It seems there is no connection"
-   },
-   {
-    "ms": 1117,
-    "error": null,
-    "title": "Welcome to Steam"
-   },
-   {
-    "ms": 3129,
-    "error": null,
-    "title": "Slack | AI Work Platform & Productivity Tools"
-   },
-   {
-    "ms": 1854,
-    "error": null,
-    "title": "Laptop Computers, Desktops, Printers, Ink & Toner | HP® Official Site"
-   },
-   {
-    "ms": 41267,
-    "error": null,
-    "title": "Reuters | Breaking International News & Views"
-   },
-   {
-    "ms": 3477,
-    "error": null,
-    "title": "Avast | Download Free Antivirus & VPN | 100% Free & Easy"
-   },
-   {
-    "ms": 1646,
-    "error": null,
-    "title": "Booking.com | Official site | The best hotels, flights, car rentals & accommodations"
-   },
-   {
-    "ms": 2177,
-    "error": "HTTP 503",
-    "title": "Page Unavailable | Springer Nature Link"
-   },
-   {
-    "ms": 945,
-    "error": "HTTP 401",
-    "title": "wsj.com"
-   },
-   {
-    "ms": 3765,
-    "error": null,
-    "title": "HubSpot | Software & Tools for your Business - Homepage"
-   }
-  ],
-  "edge": [
-   {
-    "ms": 4464,
-    "error": null,
-    "title": "Google"
-   },
-   {
-    "ms": 2842,
-    "error": null,
-    "title": "Facebook - log in or sign up"
-   },
-   {
-    "ms": 2011,
-    "error": null,
-    "title": "YouTube"
-   },
-   {
-    "ms": 860,
-    "error": null,
-    "title": "Apple"
-   },
-   {
-    "ms": 1172,
-    "error": null,
-    "title": "Instagram"
-   },
-   {
-    "ms": 3734,
-    "error": null,
-    "title": "Microsoft – AI, Cloud, Productivity, Computing, Gaming & Apps"
-   },
-   {
-    "ms": 1511,
-    "error": null,
-    "title": "LinkedIn: Log In or Sign Up"
-   },
-   {
-    "ms": 17407,
-    "error": null,
-    "title": "Mail: Почта, Облако, Календарь, Заметки, Покупки — сервисы для работы и жизни"
-   },
-   {
-    "ms": 1789,
-    "error": null,
-    "title": "Amazon.com. Spend less. Smile more."
-   },
-   {
-    "ms": 953,
-    "error": null,
-    "title": "GitHub · Change is constant. GitHub keeps you ahead. · GitHub · GitHub"
-   },
-   {
-    "ms": 616,
-    "error": null,
-    "title": "Wikipedia"
-   },
-   {
-    "ms": 2786,
-    "error": null,
-    "title": "Netflix - Watch TV Shows Online, Watch Movies Online"
-   },
-   {
-    "ms": 13438,
-    "error": null,
-    "title": "Дзен — главная новостная информационная платформа, которая помогает миллионам людей узнавать, что происходит в мире."
-   },
-   {
-    "ms": 439,
-    "error": "HTTP 403",
-    "title": "x.com"
-   },
-   {
-    "ms": 866,
-    "error": null,
-    "title": "Microsoft 365 - Sign into Copilot"
-   },
-   {
-    "ms": 429,
-    "error": null,
-    "title": "Search - Microsoft Bing"
-   },
-   {
-    "ms": 1599,
-    "error": null,
-    "title": "Pinterest"
-   },
-   {
-    "ms": 1356,
-    "error": null,
-    "title": "WhatsApp | Secure and Reliable Free Private Messaging and Calling"
-   },
-   {
-    "ms": 707,
-    "error": null,
-    "title": "iCloud"
-   },
-   {
-    "ms": 2407,
-    "error": null,
-    "title": "One platform to connect | Zoom"
-   },
-   {
-    "ms": 2309,
-    "error": null,
-    "title": "Explore - Find your favorite videos on TikTok"
-   },
-   {
-    "ms": 806,
-    "error": null,
-    "title": "Blog Tool, Publishing Platform, and CMS | WordPress.org"
-   },
-   {
-    "ms": 220,
-    "error": "HTTP 403",
-    "title": "Access Denied"
-   },
-   {
-    "ms": 965,
+    "ms": 1107,
     "error": null,
     "title": "Yahoo | Mail, Weather, Search, Politics, News, Finance, Sports & Videos"
    },
    {
-    "ms": 1681,
+    "ms": 2399,
     "error": null,
     "title": "Opera Web Browser | Faster, Safer, Smarter | Opera"
    },
    {
-    "ms": 3453,
+    "ms": 2613,
     "error": null,
     "title": "Spotify - Web Player: Listen to Music, Podcasts, and Audiobooks Online"
    },
    {
-    "ms": 2457,
-    "error": "HTTP 503",
-    "title": ""
+    "ms": 3252,
+    "error": null,
+    "title": "Roblox: Play Free Online Games - Sign Up to Play!"
    },
    {
-    "ms": 5919,
+    "ms": 7874,
     "error": null,
     "title": "百度一下，你就知道"
    },
    {
-    "ms": 1575,
+    "ms": 1718,
     "error": null,
     "title": ""
    },
    {
-    "ms": 33476,
+    "ms": 8618,
     "error": null,
     "title": "腾讯网"
    },
    {
-    "ms": 690,
+    "ms": 577,
     "error": "HTTP 403",
     "title": "Just a moment..."
    },
    {
-    "ms": 963,
+    "ms": 538,
     "error": null,
     "title": "Mozilla - Internet for people, not profit (US)"
    },
    {
-    "ms": 415,
+    "ms": 513,
     "error": "HTTP 403",
     "title": "Just a moment..."
    },
    {
-    "ms": 2526,
+    "ms": 2340,
     "error": null,
     "title": "Intuit®: Outdo your financial goals—all in one place"
    },
    {
-    "ms": 2697,
+    "ms": 1624,
     "error": null,
     "title": "Your gateway to the EU, News, Highlights | European Union"
    },
    {
-    "ms": 1958,
+    "ms": 1706,
     "error": null,
     "title": "WordPress.com: Everything You Need to Build Your Website"
    },
    {
-    "ms": 240,
+    "ms": 185,
     "error": "HTTP 403",
     "title": ""
    },
    {
-    "ms": 5060,
+    "ms": 4838,
     "error": null,
     "title": "Дзен — главная новостная информационная платформа, которая помогает миллионам людей узнавать, что происходит в мире."
    },
    {
-    "ms": 536,
+    "ms": 500,
     "error": "HTTP 403",
     "title": "Just a moment..."
    },
    {
-    "ms": 2048,
+    "ms": 1661,
     "error": null,
     "title": "Samsung US | Mobile | TV | Home Electronics | Home Appliances | Samsung US"
    },
    {
-    "ms": 20001,
+    "ms": 20006,
     "error": "blank page",
     "title": "MSN | Personalized News, Top Headlines, Live Updates and more"
    },
    {
-    "ms": 263,
+    "ms": 455,
     "error": "HTTP 403",
     "title": "Access Denied"
    },
    {
-    "ms": 460,
+    "ms": 221,
     "error": "HTTP 403",
     "title": "ERROR: The request could not be satisfied"
    },
    {
-    "ms": 2467,
+    "ms": 2510,
     "error": null,
     "title": "Dropbox: Secure cloud storage, file sharing, and more"
    },
    {
-    "ms": 536,
+    "ms": 361,
     "error": null,
     "title": "Welcome to The Apache Software Foundation | Apache Software Foundation"
    },
    {
-    "ms": 518,
+    "ms": 522,
     "error": null,
     "title": "Shopify: The All-in-One Commerce Platform for Businesses - Shopify"
    },
    {
-    "ms": 20031,
+    "ms": 20022,
     "error": "blank page",
     "title": "Internet Archive: Digital Library of Free & Borrowable Texts, Movies, Music & Wayback Machine"
    },
    {
-    "ms": 955,
+    "ms": 1145,
     "error": null,
     "title": "Tumblr"
    },
    {
-    "ms": 214,
+    "ms": 225,
     "error": null,
     "title": ""
    },
    {
-    "ms": 1797,
+    "ms": 1055,
     "error": null,
     "title": "Telegram Messenger"
    },
    {
-    "ms": 60007,
-    "error": "timed out",
-    "title": ""
+    "ms": 5302,
+    "error": null,
+    "title": "VK | Welcome!"
    },
    {
-    "ms": 1728,
+    "ms": 1185,
     "error": null,
     "title": "The enterprise Linux for open source innovation | Ubuntu"
    },
    {
-    "ms": 483,
+    "ms": 515,
     "error": null,
     "title": "Building tools for shared knowledge - Creative Commons"
    },
    {
-    "ms": 476,
+    "ms": 473,
     "error": "HTTP 403",
     "title": "nytimes.com"
    },
    {
-    "ms": 905,
+    "ms": 903,
     "error": null,
     "title": "Snapchat - Say It In A Snap"
    },
    {
-    "ms": 252,
+    "ms": 243,
     "error": null,
     "title": "W3C"
    },
    {
-    "ms": 244,
+    "ms": 188,
     "error": "HTTP 403",
     "title": "Access Denied"
    },
    {
-    "ms": 1006,
+    "ms": 745,
     "error": "HTTP 403",
     "title": "paypal.com"
    },
    {
-    "ms": 1652,
+    "ms": 1775,
     "error": null,
     "title": "Discord - Group Chat That’s All Fun & Games"
    },
    {
-    "ms": 1444,
+    "ms": 1079,
     "error": null,
     "title": "Flickr | The best place to be a photographer online."
    },
    {
-    "ms": 2330,
+    "ms": 2091,
     "error": null,
     "title": "Latest news, sport and opinion from the Guardian"
    },
    {
-    "ms": 833,
+    "ms": 663,
     "error": null,
     "title": "Stream and listen to music online for free with SoundCloud"
    },
    {
-    "ms": 435,
+    "ms": 362,
     "error": "HTTP 403",
     "title": "Error Page | eBay"
    },
    {
-    "ms": 185,
+    "ms": 195,
     "error": "HTTP 403",
     "title": "Attention Required! | Cloudflare"
    },
    {
-    "ms": 1374,
+    "ms": 1275,
     "error": null,
     "title": "Roku – Streaming devices, smart TVs, smart home & audio products"
    },
    {
-    "ms": 4806,
+    "ms": 4158,
     "error": null,
     "title": "Kaspersky Cyber Security Solutions for Home and Business | Kaspersky"
    },
    {
-    "ms": 527,
+    "ms": 541,
     "error": null,
     "title": "Home \\ Anthropic"
    },
    {
-    "ms": 792,
+    "ms": 898,
     "error": null,
     "title": "National Institute of Standards and Technology"
    },
    {
-    "ms": 271,
+    "ms": 234,
     "error": "HTTP 403",
     "title": "ScienceDirect"
    },
    {
-    "ms": 444,
+    "ms": 387,
     "error": "HTTP 403",
     "title": "Technical Difficulties"
    },
    {
-    "ms": 20665,
+    "ms": 6763,
     "error": null,
     "title": "National and Local Weather Radar, Daily Forecast, Hurricane and information from The Weather Channel and weather.com"
    },
@@ -1982,344 +1982,344 @@
     "title": "Access Denied"
    },
    {
-    "ms": 498,
+    "ms": 624,
     "error": null,
     "title": "Stripe | Financial Infrastructure to Grow Your Revenue"
    },
    {
-    "ms": 2716,
+    "ms": 2969,
     "error": null,
     "title": "BBC Home | Breaking News, World News, US News, Sports, Business, Innovation, Climate, Culture, Travel, Video & Audio"
    },
    {
-    "ms": 852,
+    "ms": 835,
     "error": null,
     "title": "MIT - Massachusetts Institute of Technology"
    },
    {
-    "ms": 3568,
+    "ms": 8738,
     "error": null,
     "title": "Xiaomi United States | Xiaomi Official Website"
    },
    {
-    "ms": 421,
+    "ms": 561,
     "error": "HTTP 403",
     "title": "forbes.com"
    },
    {
-    "ms": 1053,
+    "ms": 1148,
     "error": null,
     "title": "Twitch"
    },
    {
-    "ms": 3936,
+    "ms": 3887,
     "error": null,
     "title": "AI Infrastructure, Secure Networking, and Software Solutions - Cisco"
    },
    {
-    "ms": 290,
+    "ms": 353,
     "error": "HTTP 403",
     "title": "Attention Required! | Cloudflare"
    },
    {
-    "ms": 146,
+    "ms": 136,
     "error": "HTTP 403",
     "title": "ResearchGate - Temporarily Unavailable"
    },
    {
-    "ms": 465,
+    "ms": 486,
     "error": "HTTP 403",
     "title": "Just a moment..."
    },
    {
-    "ms": 1774,
+    "ms": 1844,
     "error": null,
     "title": "World Health Organization (WHO)"
    },
    {
-    "ms": 393,
+    "ms": 515,
     "error": null,
     "title": "The browser that puts you first | Brave"
    },
    {
-    "ms": 421,
+    "ms": 167,
     "error": "HTTP 403",
     "title": "403 Forbidden"
    },
    {
-    "ms": 817,
+    "ms": 514,
     "error": "HTTP 403",
     "title": "Access Denied"
    },
    {
-    "ms": 3510,
+    "ms": 3001,
     "error": null,
     "title": "AI-Powered Customer Service Platform | Zendesk"
    },
    {
-    "ms": 2716,
+    "ms": 1901,
     "error": null,
     "title": "Nature"
    },
    {
-    "ms": 5253,
+    "ms": 6858,
     "error": null,
     "title": "IBM"
    },
    {
-    "ms": 859,
+    "ms": 761,
     "error": "HTTP 403",
     "title": "Just a moment..."
    },
    {
-    "ms": 2564,
+    "ms": 1696,
     "error": "HTTP 403",
     "title": "It seems there is no connection"
    },
    {
-    "ms": 1077,
+    "ms": 1285,
     "error": null,
     "title": "Welcome to Steam"
    },
    {
-    "ms": 2664,
+    "ms": 2992,
     "error": null,
     "title": "Slack | AI Work Platform & Productivity Tools"
    },
    {
-    "ms": 2853,
+    "ms": 2121,
     "error": null,
     "title": "Laptop Computers, Desktops, Printers, Ink & Toner | HP® Official Site"
    },
    {
-    "ms": 877,
+    "ms": 606,
     "error": "HTTP 401",
     "title": "reuters.com"
    },
    {
-    "ms": 3079,
+    "ms": 3085,
     "error": null,
     "title": "Avast | Download Free Antivirus & VPN | 100% Free & Easy"
    },
    {
-    "ms": 1976,
+    "ms": 1822,
     "error": null,
     "title": "Booking.com | Official site | The best hotels, flights, car rentals & accommodations"
    },
    {
-    "ms": 1846,
+    "ms": 1197,
     "error": "HTTP 503",
     "title": "Page Unavailable | Springer Nature Link"
    },
    {
-    "ms": 2482,
+    "ms": 562,
     "error": "HTTP 401",
     "title": "wsj.com"
    },
    {
-    "ms": 1912,
+    "ms": 2111,
     "error": null,
     "title": "HubSpot | Software & Tools for your Business - Homepage"
    }
   ],
   "opera": [
    {
-    "ms": 554,
+    "ms": 636,
     "error": null,
     "title": "Google"
    },
    {
-    "ms": 1339,
+    "ms": 1108,
     "error": null,
     "title": "Facebook - log in or sign up"
    },
    {
-    "ms": 1313,
+    "ms": 1496,
     "error": null,
     "title": "YouTube"
    },
    {
-    "ms": 730,
+    "ms": 682,
     "error": null,
     "title": "Apple"
    },
    {
-    "ms": 1129,
+    "ms": 673,
     "error": null,
     "title": "Instagram"
    },
    {
-    "ms": 3314,
+    "ms": 3027,
     "error": null,
     "title": "Microsoft – AI, Cloud, Productivity, Computing, Gaming & Apps"
    },
    {
-    "ms": 891,
+    "ms": 1128,
     "error": null,
-    "title": "Log In or Sign Up | LinkedIn"
+    "title": "LinkedIn: Log In or Sign Up"
    },
    {
-    "ms": 22299,
+    "ms": 11075,
     "error": null,
     "title": "Mail: Почта, Облако, Календарь, Заметки, Покупки — сервисы для работы и жизни"
    },
    {
-    "ms": 1299,
+    "ms": 1504,
     "error": null,
     "title": "Amazon.com. Spend less. Smile more."
    },
    {
-    "ms": 725,
+    "ms": 860,
     "error": null,
     "title": "GitHub · Change is constant. GitHub keeps you ahead. · GitHub · GitHub"
    },
    {
-    "ms": 422,
+    "ms": 341,
     "error": null,
     "title": "Wikipedia"
    },
    {
-    "ms": 2278,
+    "ms": 2855,
     "error": null,
     "title": "Netflix - Watch TV Shows Online, Watch Movies Online"
    },
    {
-    "ms": 11053,
+    "ms": 6609,
     "error": null,
     "title": "Дзен — главная новостная информационная платформа, которая помогает миллионам людей узнавать, что происходит в мире."
    },
    {
-    "ms": 235,
+    "ms": 261,
     "error": "HTTP 403",
     "title": "x.com"
    },
    {
-    "ms": 921,
+    "ms": 566,
     "error": null,
     "title": "Microsoft 365 - Sign into Copilot"
    },
    {
-    "ms": 314,
+    "ms": 275,
     "error": null,
     "title": "Search - Microsoft Bing"
    },
    {
-    "ms": 672,
+    "ms": 781,
     "error": null,
     "title": "Pinterest"
    },
    {
-    "ms": 1543,
+    "ms": 703,
     "error": null,
     "title": "WhatsApp | Secure and Reliable Free Private Messaging and Calling"
    },
    {
-    "ms": 573,
+    "ms": 780,
     "error": null,
     "title": "iCloud"
    },
    {
-    "ms": 1259,
+    "ms": 2460,
     "error": null,
     "title": "One platform to connect | Zoom"
    },
    {
-    "ms": 2186,
+    "ms": 1595,
     "error": null,
     "title": "Explore - Find your favorite videos on TikTok"
    },
    {
-    "ms": 724,
+    "ms": 505,
     "error": null,
     "title": "Blog Tool, Publishing Platform, and CMS | WordPress.org"
    },
    {
-    "ms": 961,
+    "ms": 781,
     "error": null,
     "title": "Adobe: Creative, marketing and document management solutions"
    },
    {
-    "ms": 16303,
+    "ms": 975,
     "error": null,
     "title": "Yahoo | Mail, Weather, Search, Politics, News, Finance, Sports & Videos"
    },
    {
-    "ms": 1850,
+    "ms": 1198,
     "error": null,
     "title": "Opera Web Browser | Faster, Safer, Smarter | Opera"
    },
    {
-    "ms": 1342,
+    "ms": 2649,
     "error": null,
-    "title": "Spotify – Web Player"
+    "title": "Spotify - Web Player: Listen to Music, Podcasts, and Audiobooks Online"
    },
    {
-    "ms": 2309,
-    "error": "HTTP 503",
-    "title": ""
+    "ms": 3007,
+    "error": null,
+    "title": "Roblox: Play Free Online Games - Sign Up to Play!"
    },
    {
-    "ms": 6579,
+    "ms": 6692,
     "error": null,
     "title": "百度一下，你就知道"
    },
    {
-    "ms": 1536,
+    "ms": 1639,
     "error": null,
     "title": ""
    },
    {
-    "ms": 6513,
+    "ms": 8853,
     "error": null,
     "title": "腾讯网"
    },
    {
-    "ms": 653,
+    "ms": 605,
     "error": "HTTP 403",
     "title": "Just a moment..."
    },
    {
-    "ms": 632,
+    "ms": 1198,
     "error": null,
     "title": "Mozilla - Internet for people, not profit (US)"
    },
    {
-    "ms": 403,
+    "ms": 650,
     "error": "HTTP 403",
     "title": "Just a moment..."
    },
    {
-    "ms": 2114,
+    "ms": 2132,
     "error": null,
     "title": "Intuit®: Outdo your financial goals—all in one place"
    },
    {
-    "ms": 2767,
+    "ms": 1411,
     "error": null,
     "title": "Your gateway to the EU, News, Highlights | European Union"
    },
    {
-    "ms": 1446,
+    "ms": 1634,
     "error": null,
     "title": "WordPress.com: Everything You Need to Build Your Website"
    },
    {
-    "ms": 188,
+    "ms": 240,
     "error": "HTTP 403",
     "title": ""
    },
    {
-    "ms": 4732,
+    "ms": 3363,
     "error": null,
     "title": "Дзен — главная новостная информационная платформа, которая помогает миллионам людей узнавать, что происходит в мире."
    },
    {
-    "ms": 471,
+    "ms": 510,
     "error": "HTTP 403",
     "title": "Just a moment..."
    },
    {
-    "ms": 1880,
+    "ms": 3344,
     "error": null,
     "title": "Samsung US | Mobile | TV | Home Electronics | Home Appliances | Samsung US"
    },
@@ -2329,297 +2329,297 @@
     "title": "MSN | Personalized News, Top Headlines, Live Updates and more"
    },
    {
-    "ms": 328,
+    "ms": 512,
     "error": "HTTP 403",
     "title": "Access Denied"
    },
    {
-    "ms": 482,
+    "ms": 172,
     "error": "HTTP 403",
     "title": "ERROR: The request could not be satisfied"
    },
    {
-    "ms": 2148,
+    "ms": 2286,
     "error": null,
     "title": "Dropbox: Secure cloud storage, file sharing, and more"
    },
    {
-    "ms": 483,
+    "ms": 284,
     "error": null,
     "title": "Welcome to The Apache Software Foundation | Apache Software Foundation"
    },
    {
-    "ms": 379,
+    "ms": 459,
     "error": null,
     "title": "Shopify: The All-in-One Commerce Platform for Businesses - Shopify"
    },
    {
-    "ms": 20014,
+    "ms": 20022,
     "error": "blank page",
     "title": "Internet Archive: Digital Library of Free & Borrowable Texts, Movies, Music & Wayback Machine"
    },
    {
-    "ms": 814,
+    "ms": 1456,
     "error": null,
     "title": "Tumblr"
    },
    {
-    "ms": 2827,
+    "ms": 3335,
     "error": null,
     "title": "Breaking News, Latest News and Videos | CNN"
    },
    {
-    "ms": 1823,
+    "ms": 1028,
     "error": null,
     "title": "Telegram Messenger"
    },
    {
-    "ms": 60006,
-    "error": "timed out",
-    "title": ""
+    "ms": 5828,
+    "error": null,
+    "title": "VK | Welcome!"
    },
    {
-    "ms": 1712,
+    "ms": 1103,
     "error": null,
     "title": "The enterprise Linux for open source innovation | Ubuntu"
    },
    {
-    "ms": 463,
+    "ms": 507,
     "error": null,
     "title": "Building tools for shared knowledge - Creative Commons"
    },
    {
-    "ms": 472,
-    "error": "HTTP 403",
-    "title": "nytimes.com"
+    "ms": 5856,
+    "error": null,
+    "title": "The New York Times - Breaking News, US News, World News and Videos"
    },
    {
-    "ms": 811,
+    "ms": 881,
     "error": null,
     "title": "Snapchat - Say It In A Snap"
    },
    {
-    "ms": 199,
+    "ms": 232,
     "error": null,
     "title": "W3C"
    },
    {
-    "ms": 250,
+    "ms": 223,
     "error": "HTTP 403",
     "title": "Access Denied"
    },
    {
-    "ms": 993,
+    "ms": 694,
     "error": "HTTP 403",
     "title": "paypal.com"
    },
    {
-    "ms": 1161,
+    "ms": 1323,
     "error": null,
     "title": "Discord - Group Chat That’s All Fun & Games"
    },
    {
-    "ms": 1296,
+    "ms": 951,
     "error": null,
     "title": "Flickr | The best place to be a photographer online."
    },
    {
-    "ms": 3499,
+    "ms": 3458,
     "error": null,
     "title": "Latest news, sport and opinion from the Guardian"
    },
    {
-    "ms": 806,
+    "ms": 662,
     "error": null,
     "title": "Stream and listen to music online for free with SoundCloud"
    },
    {
-    "ms": 560,
+    "ms": 653,
     "error": "HTTP 403",
     "title": "Error Page | eBay"
    },
    {
-    "ms": 175,
+    "ms": 195,
     "error": "HTTP 403",
     "title": "Attention Required! | Cloudflare"
    },
    {
-    "ms": 941,
+    "ms": 936,
     "error": null,
     "title": "Roku – Streaming devices, smart TVs, smart home & audio products"
    },
    {
-    "ms": 4202,
+    "ms": 3262,
     "error": null,
     "title": "Kaspersky Cyber Security Solutions for Home and Business | Kaspersky"
    },
    {
-    "ms": 529,
+    "ms": 557,
     "error": null,
     "title": "Home \\ Anthropic"
    },
    {
-    "ms": 897,
+    "ms": 872,
     "error": null,
     "title": "National Institute of Standards and Technology"
    },
    {
-    "ms": 208,
+    "ms": 260,
     "error": "HTTP 403",
     "title": "ScienceDirect"
    },
    {
-    "ms": 603,
-    "error": "HTTP 403",
-    "title": "Technical Difficulties"
-   },
-   {
-    "ms": 7281,
+    "ms": 967,
     "error": null,
-    "title": "National and Local Weather Radar, Daily Forecast, Hurricane and information from The Weather Channel and weather.com"
+    "title": "Oracle"
    },
    {
-    "ms": 595,
+    "ms": 60004,
+    "error": "timed out",
+    "title": ""
+   },
+   {
+    "ms": 501,
     "error": "HTTP 403",
     "title": "Access Denied"
    },
    {
-    "ms": 511,
+    "ms": 528,
     "error": null,
     "title": "Stripe | Financial Infrastructure to Grow Your Revenue"
    },
    {
-    "ms": 2396,
+    "ms": 2856,
     "error": null,
     "title": "BBC Home | Breaking News, World News, US News, Sports, Business, Innovation, Climate, Culture, Travel, Video & Audio"
    },
    {
-    "ms": 978,
+    "ms": 813,
     "error": null,
     "title": "MIT - Massachusetts Institute of Technology"
    },
    {
-    "ms": 7515,
+    "ms": 8510,
     "error": null,
     "title": "Xiaomi United States | Xiaomi Official Website"
    },
    {
-    "ms": 372,
+    "ms": 582,
     "error": "HTTP 403",
     "title": "forbes.com"
    },
    {
-    "ms": 954,
+    "ms": 1133,
     "error": null,
     "title": "Twitch"
    },
    {
-    "ms": 3355,
+    "ms": 1222,
     "error": null,
     "title": "AI Infrastructure, Secure Networking, and Software Solutions - Cisco"
    },
    {
-    "ms": 254,
+    "ms": 214,
     "error": "HTTP 403",
     "title": "Attention Required! | Cloudflare"
    },
    {
-    "ms": 142,
+    "ms": 171,
     "error": "HTTP 403",
     "title": "ResearchGate - Temporarily Unavailable"
    },
    {
-    "ms": 475,
+    "ms": 537,
     "error": "HTTP 403",
     "title": "Just a moment..."
    },
    {
-    "ms": 1372,
+    "ms": 1569,
     "error": null,
     "title": "World Health Organization (WHO)"
    },
    {
-    "ms": 361,
+    "ms": 547,
     "error": null,
     "title": "The browser that puts you first | Brave"
    },
    {
-    "ms": 1418,
+    "ms": 692,
     "error": "HTTP 405",
     "title": "Let's confirm you are human"
    },
    {
-    "ms": 197,
+    "ms": 208,
     "error": "HTTP 403",
     "title": "Access Denied"
    },
    {
-    "ms": 2269,
+    "ms": 2684,
     "error": null,
     "title": "AI-Powered Customer Service Platform | Zendesk"
    },
    {
-    "ms": 2631,
+    "ms": 1752,
     "error": null,
     "title": "Nature"
    },
    {
-    "ms": 4841,
+    "ms": 5428,
     "error": null,
     "title": "IBM"
    },
    {
-    "ms": 749,
+    "ms": 862,
     "error": "HTTP 403",
     "title": "Just a moment..."
    },
    {
-    "ms": 2239,
+    "ms": 1939,
     "error": "HTTP 403",
     "title": "It seems there is no connection"
    },
    {
-    "ms": 971,
+    "ms": 1134,
     "error": null,
     "title": "Welcome to Steam"
    },
    {
-    "ms": 2702,
+    "ms": 3084,
     "error": null,
     "title": "Slack | AI Work Platform & Productivity Tools"
    },
    {
-    "ms": 2325,
+    "ms": 1847,
     "error": null,
     "title": "Laptop Computers, Desktops, Printers, Ink & Toner | HP® Official Site"
    },
    {
-    "ms": 596,
+    "ms": 493,
     "error": "HTTP 401",
     "title": "reuters.com"
    },
    {
-    "ms": 3363,
+    "ms": 2882,
     "error": null,
     "title": "Avast | Download Free Antivirus & VPN | 100% Free & Easy"
    },
    {
-    "ms": 1632,
+    "ms": 1568,
     "error": null,
     "title": "Booking.com | Official site | The best hotels, flights, car rentals & accommodations"
    },
    {
-    "ms": 2062,
+    "ms": 1291,
     "error": "HTTP 503",
     "title": "Page Unavailable | Springer Nature Link"
    },
    {
-    "ms": 709,
+    "ms": 524,
     "error": "HTTP 401",
     "title": "wsj.com"
    },
    {
-    "ms": 1298,
+    "ms": 1316,
     "error": null,
     "title": "HubSpot | Software & Tools for your Business - Homepage"
    }
