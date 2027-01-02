@@ -573,7 +573,8 @@ mod tests {
         assert!(app.asking.is_some());
         app.render(900, 600 + chrome_h(false) as u32);
         let [_, yes, no] = app.ask_places();
-        // A press that comes too soon says nothing.
+        // A press that comes too soon says nothing (drawing may have taken a while).
+        app.asking.as_mut().unwrap().since = std::time::Instant::now();
         press(&mut app, yes);
         assert!(app.asking.is_some() && apps::list(&home).is_empty());
         press(&mut app, no);

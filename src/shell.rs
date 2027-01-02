@@ -3219,6 +3219,8 @@ mod tests {
         let without = app.canvas.px.clone();
         let changed = with.iter().zip(&without).filter(|(a, b)| a != b).count();
         assert!(changed > 10 && changed < 200, "{changed}");
+        // (On a busy machine its next turn may have come meanwhile.)
+        app.caret_from = std::time::Instant::now() - Duration::from_millis(600);
         assert!(draw(&mut app) == without);
         // A key brings it back.
         app.steady();
