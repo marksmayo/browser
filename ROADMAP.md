@@ -325,7 +325,7 @@ Done:
 
 Done:
 - Pages drawn at the display's scale, page zoom (Ctrl and +, -, 0 or the wheel; `--zoom`; the address
-  field shows the percentage, and a press on it goes back to 100%).
+  field shows the percentage, and a press on it goes back to the size that is set).
 - A menu bar drawn by the window itself (`src/menu.rs` holds what is in it, `src/shell.rs` draws and
   answers it): File, Edit, View, History, Bookmarks, Help, by mouse or keyboard, each entry with its key,
   greyed when it cannot be chosen. Cut, copy, paste and select all act on what has the focus. Open file
@@ -361,6 +361,10 @@ Done:
 - Private windows (`Ctrl+Shift+N` or `--private`: a browser of its own whose cookies, storage, databases
   and cache stay in memory and go when it closes) and new windows (`Ctrl+N`).
 - Tracker blocking on by default (`src/trackers.rs`; `--allow-trackers` lets them be).
+- Settings (`about:settings`, File, Settings or `Ctrl+,`): what Swish starts with, the bookmarks bar, the size of pages,
+  whether they are asked for light or dark colours, where to search, trackers, JavaScript, a proxy and certificates to
+  trust, with searching among them. All of them are in one table, `src/settings.rs`, and in `settings.json` in the profile;
+  the command line goes before them for its run. `src/settings/page.rs` says how the page is kept from everybody else.
 - Reader mode (`F9`, `src/reader.rs`).
 - Sites kept as apps: the manifest (`src/manifest.rs`), `beforeinstallprompt`, asking the user, a window of the
   app's own (`--app=ADDRESS`), `about:apps`, and entries in the system's menu (`src/apps.rs`).

@@ -10,7 +10,8 @@ button,.b{font-size:13px;padding:7px 13px;cursor:pointer;text-decoration:none;di
 button.go{background:var(--go);border-color:var(--go);color:var(--on)}
 input:focus-visible,select:focus-visible,button:focus-visible,a:focus-visible{outline:3px solid var(--go);outline-offset:2px}
 #q{width:280px}
-#said{min-height:20px;margin:0;color:var(--soft)}#said.bad,.why{color:var(--bad);font-weight:bold}
+::placeholder{color:var(--soft);opacity:1}
+#said{position:sticky;top:0;min-height:20px;margin:0;padding:8px 0;background:var(--back);color:var(--ink)}#said.bad,.why{color:var(--bad);font-weight:bold}
 .card{background:var(--card);border:1px solid var(--faint);border-radius:10px}
 .s{display:flex;flex-wrap:wrap;align-items:center;gap:8px 20px;padding:14px 18px;border-top:1px solid var(--faint)}.s.first{border-top:none}
 .t{flex:1 1 300px;min-width:0;overflow-wrap:anywhere}.t b{display:block}.t p{margin:2px 0;color:var(--soft)}.t .note{color:var(--ink);font-weight:bold}

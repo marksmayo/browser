@@ -11,7 +11,7 @@ let all = [];
 const LINKS = [
   ['Appearance', 'Extensions', 'What is added to Swish, and what each may do.', 'Manage extensions', 'about:extensions', 'add-ons addons plugins'],
   ['Privacy', 'Browsing data', 'History, cookies, what sites have stored, the cache and the list of downloads.', 'Choose what to clear', 'about:history#clear', 'delete forget clear cookies cache history storage'],
-  ['Privacy', 'Bookmarks', 'Bring them in from another browser or a file, or write them out.', 'Import and export', 'about:bookmarks#port', 'favourites favorites'],
+  ['Appearance', 'Bookmarks', 'Bring them in from another browser or a file, or write them out.', 'Import and export', 'about:bookmarks#port', 'favourites favorites'],
 ];
 // What there is nothing to set about, for those who look for it.
 const TOLD = [['Privacy', 'Microphone and clipboard', 'A page that wants to listen or to read what you copied has to ask you, each time anew. No answer is kept for a site.', 'permissions sites camera']];
