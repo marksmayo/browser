@@ -73,8 +73,11 @@ pub struct Composing {
 }
 
 impl Composing {
-    /// What is in its place now.
+    /// What is in its place now: nothing, if the text was taken out of what is edited.
     pub fn read(&self, dom: &Dom) -> Vec<u16> {
+        if !std::iter::successors(Some(self.node), |&n| dom.nodes.get(n)?.parent).any(|n| n == self.host) {
+            return Vec::new();
+        }
         match dom.nodes.get(self.node).map(|n| &n.data) {
             Some(NodeData::Text(t)) => t.encode_utf16().skip(self.from).take(self.to.saturating_sub(self.from)).collect(),
             _ => Vec::new(),

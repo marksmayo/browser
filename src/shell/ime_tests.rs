@@ -31,7 +31,8 @@ fn title(app: &App) -> String {
 
 /// A window with the page, its field having the keyboard.
 fn in_field() -> App {
-    let mut app = window(site("ime", &[("a.html", PAGE)]));
+    // A folder for each test: they run side by side, and each clears its own away.
+    let mut app = window(site(&format!("ime-{}", crate::hoard::random_name()), &[("a.html", PAGE)]));
     app.ime.silent = false;
     app.ime_tick();
     assert!(!app.ime.allowed, "nothing on the page takes text yet");

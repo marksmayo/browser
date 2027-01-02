@@ -36,13 +36,13 @@
     {
       "category": "HTML",
       "event": "Forms: typing and submission",
-      "ours": "silver",
+      "ours": "gold",
       "chrome": "gold",
       "firefox": "gold",
       "edge": "gold",
       "safari": "gold",
       "opera": "gold",
-      "note": "Swish: text editing with selection, clipboard and undo, lists, checkboxes, validation, keyboard focus, fields and pickers for dates, times, colours and files, suggestions from a datalist, messages at invalid fields, GET and POST with files; content that can be edited (contenteditable, designMode, execCommand) with an undo of its own, which Quill, ProseMirror, Lexical and Trix work in; misspelt words underlined, with suggestions, by the system's own checker or the dictionaries installed; lists and pickers that reach out of small frames; forms sent into frames; whole folders, which the user is asked about; no input methods for composed text yet, in fields or in editable content"
+      "note": "Swish: text editing with selection, clipboard and undo, lists, checkboxes, validation, keyboard focus, fields and pickers for dates, times, colours and files, suggestions from a datalist, messages at invalid fields, GET and POST with files; content that can be edited (contenteditable, designMode, execCommand) with an undo of its own, which Quill, ProseMirror, Lexical and Trix work in; misspelt words underlined, with suggestions, by the system's own checker or the dictionaries installed; lists and pickers that reach out of small frames; forms sent into frames; whole folders, which the user is asked about; text put together with the system's input methods, in fields, frames and editable content, told to scripts in Chrome's order"
     },
     {
       "category": "HTML",
