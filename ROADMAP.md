@@ -319,7 +319,7 @@ Done:
 | 3.62 | Content Security Policy: `style` attributes, `form-action`, `object-src`, `media-src`, `sandbox`, `report-uri` and `report-to` | M |
 | 3.63 | Certificate error pages, a way to look at a site's certificate, the HSTS preload list | M |
 | 3.64 | Proxies: the system's settings, SOCKS, automatic configuration, WebSockets through one | M |
-| 3.77 | The user agent: discuss and implement a proper one, so that fewer sites answer 403. Today it is `Mozilla/5.0 (…) Gliss/0.1 Swish/0.1`, which many do not know. To decide: which names of other browsers it carries, as theirs do (`AppleWebKit`, `Chrome`, `Safari`), and whether the `Sec-CH-UA` headers and `navigator.userAgentData` go with it; then compare which of the popular sites still refuse | S |
+| 3.77 | A proper user agent, so that fewer sites answer 403. Decided by Mark on 2 January 2027: the usual names of Chrome with Swish at the end (`… AppleWebKit/537.36 (KHTML, like Gecko) Chrome/… Safari/537.36 Swish/0.1`), as Edge and Opera do, in place of `Gliss/0.1 Swish/0.1`. `navigator` and workers say the same, and `Sec-CH-UA` and `navigator.userAgentData` agree with it and name Swish. Measure before and after which popular sites refuse, and that none comes out worse for being sent Chrome's code | S |
 | 3.65 | Device APIs (WebUSB, Web Serial, Web Bluetooth): last, and only behind a permission prompt | XL |
 
 ## 4. Browser features
