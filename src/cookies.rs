@@ -48,6 +48,16 @@ struct Jar {
 
 static JAR: LazyLock<Mutex<Jar>> = LazyLock::new(Default::default);
 
+/// For a test whose pages have cookies. The servers of all tests are on this machine, which is one
+/// host to cookies whatever the port: until this is dropped it is this test's, and has none yet.
+#[cfg(test)]
+pub(crate) fn alone() -> std::sync::MutexGuard<'static, ()> {
+    static ONE: Mutex<()> = Mutex::new(());
+    let one = ONE.lock().unwrap_or_else(|e| e.into_inner());
+    JAR.lock().unwrap().cookies.retain(|c| !matches!(c.domain.as_str(), "127.0.0.1" | "localhost"));
+    one
+}
+
 pub fn now() -> i64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64)
 }

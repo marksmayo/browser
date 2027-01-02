@@ -1277,6 +1277,7 @@ pub(crate) fn reply(status: &str, headers: &str, body: &str) -> String {
 
 #[test]
 fn requests_keep_to_the_rules_of_origins() {
+    let _alone = crate::cookies::alone();
     fn answer(head: &str, path: &str) -> String {
         let line = |n: &str| head.lines().find_map(|l| l.split_once(": ").filter(|h| h.0.eq_ignore_ascii_case(n))).map_or("-", |h| h.1).to_string();
         match path {

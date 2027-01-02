@@ -196,6 +196,7 @@ mod tests {
 
     #[test]
     fn what_a_page_keeps_is_changed_where_it_is_shown() {
+        let _alone = crate::cookies::alone();
         crate::devtools::watch_all();
         let base = served("<!DOCTYPE html><title>Keep</title><script>localStorage.a = '1'; sessionStorage.s = 'x'; document.cookie = 'c=2; path=/'</script>");
         let mut app = living_at(base);
