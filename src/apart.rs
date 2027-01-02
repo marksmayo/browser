@@ -1018,6 +1018,8 @@ impl Page {
         if !framed() {
             return false;
         }
+        // Without scripts nobody but the user sets these off.
+        acted();
         let named = |n: NodeId, name: &str| self.dom.element(n).and_then(|e| e.attr(name)).map(|t| t.trim().to_ascii_lowercase());
         let of = |n: NodeId| named(n, "target");
         let all = || self.dom.descendants(Dom::ROOT).into_iter().find(|&n| self.dom.tag(n) == "base" && of(n).is_some()).and_then(of);
@@ -1176,7 +1178,6 @@ impl Page {
         let under = self.far_hold(net, fonts, x, y);
         APART.with(|a| a.borrow_mut().pressed = under.map(|u| u.0));
         let Some((el, at)) = under else { return false };
-        self.far_around(el);
         APART.with(|a| {
             let a = a.borrow();
             if let Some(kid) = a.kids.get(&el) {
@@ -1190,7 +1191,9 @@ impl Page {
     fn far_hold(&mut self, net: &mut Net, fonts: &mut Fonts, x: f32, y: f32) -> Option<(NodeId, (f32, f32))> {
         let under = self.far_under(x, y);
         let el = under.map(|u| u.0);
-        if el.is_some() {
+        if let Some(at) = el {
+            // While the page is laid out, which the focus may be the end of.
+            self.far_around(at);
             self.focus(net, fonts, el, false);
             focus_on(el);
         }
