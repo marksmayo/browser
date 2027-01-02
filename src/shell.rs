@@ -64,6 +64,7 @@ mod bar;
 mod blink;
 mod chooser;
 mod context;
+#[cfg(not(test))]
 pub(crate) use context::ask as ask_where;
 pub(crate) use chooser::{choose_file, choose_folder};
 mod dev;

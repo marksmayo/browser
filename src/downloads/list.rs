@@ -198,7 +198,7 @@ fn write(path: &Path, text: &str) -> std::io::Result<()> {
     std::fs::rename(&new, path).inspect_err(|_| drop(std::fs::remove_file(&new)))
 }
 
-fn entries(text: &str) -> Vec<Entry> {
+pub(super) fn entries(text: &str) -> Vec<Entry> {
     let v: Value = serde_json::from_str(text).unwrap_or(Value::Null);
     v.as_array().map(|a| a.iter().map(Entry::read).collect()).unwrap_or_default()
 }
