@@ -42,7 +42,7 @@
       "edge": "gold",
       "safari": "gold",
       "opera": "gold",
-      "note": "Swish: text editing with selection, clipboard and undo, lists, checkboxes, validation, keyboard focus, fields and pickers for dates, times, colours and files, suggestions from a datalist, messages at invalid fields, GET and POST with files; no contenteditable, no spelling checker, and a picker in a frame of another origin is cut to the frame"
+      "note": "Swish: text editing with selection, clipboard and undo, lists, checkboxes, validation, keyboard focus, fields and pickers for dates, times, colours and files, suggestions from a datalist, messages at invalid fields, GET and POST with files; content that can be edited (contenteditable, designMode, execCommand) with an undo of its own, which Quill, ProseMirror, Lexical and Trix work in; misspelt words underlined, with suggestions, by the system's own checker or the dictionaries installed; lists and pickers that reach out of small frames; forms sent into frames; whole folders, which the user is asked about; no input methods for composed text yet, in fields or in editable content"
     },
     {
       "category": "HTML",

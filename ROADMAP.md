@@ -5,7 +5,7 @@ README is the scoreboard: every item here should end up moving an event there.
 
 ## How long it will take
 
-**About 245 hours of work, which is likely to be one to two weeks** (estimated on 1 January 2027).
+**About 242 hours of work, which is likely to be one to two weeks** (estimated on 1 January 2027).
 That is with coding agents doing the work, about three at a time:
 
 - Three at a time without a pause would be under 4 days, and one at a time 11 days.
@@ -25,11 +25,11 @@ Chrome in every page.
 |---|---:|---:|---:|---:|---:|---:|
 | 1. Targets | 1 | 1 | 0 | 0 | 0 | 0.5 |
 | 2. Extensions | 10 | 0 | 5 | 5 | 0 | 17.5 |
-| 3. Engine | 68 | 10 | 34 | 13 | 11 | 159.5 |
+| 3. Engine | 68 | 12 | 33 | 12 | 11 | 157 |
 | 4. Browser features | 23 | 5 | 8 | 6 | 4 | 57.5 |
 | 5. Benchmarks | 6 | 3 | 3 | 0 | 0 | 4.5 |
 | 6. Housekeeping | 4 | 1 | 3 | 0 | 0 | 3.5 |
-| **All** | **112** | **20** | **52** | **25** | **15** | **244.5** |
+| **All** | **112** | **22** | **51** | **24** | **15** | **242** |
 
 **Sizes** are working time for one coding agent, with its tests, builds and fixes:
 
@@ -126,12 +126,18 @@ Done:
   counted, named and reached however far off they are (`src/apart/ways.rs`), a page and its frames go back and on
   together, and what is behind a frame without a background shows.
 - Forms (`src/interact.rs`): typing, selection, clipboard, undo, lists, focus by mouse and Tab,
-  validation, and sending by GET and POST. Dates, times, months and weeks are typed part by part in the
+  validation, and sending by GET and POST, into frames too. Dates, times, months and weeks are typed part by part in the
   order the system writes them (`src/fields.rs`, `src/dates.rs`) or taken from a calendar or clock; colours
   are mixed or typed; text fields and sliders have their `<datalist>` (`src/pickers.rs`). Files come from the
   system's chooser (`src/shell/chooser.rs`) or are dropped on the page, which learns what is in them but not
   where they are (`src/files.rs`). A bubble at the first invalid field says what is wrong (`src/validity.rs`),
-  and the caret blinks without the page being drawn again (`src/caret.rs`).
+  and the caret blinks without the page being drawn again (`src/caret.rs`). Lists and pickers reach out of the
+  frames they are in (`src/floats.rs`).
+- Editing (`src/editing.rs`, `src/edit.js`, `src/selection.js`): `contenteditable` and `designMode`, `execCommand` and
+  the questions that go with it, `beforeinput` with its ranges, an undo of its own, and pasting without scripts.
+  Words that are misspelt are underlined there and in fields, and the menu has others for them (`src/spell.rs`): by
+  the checker of Windows or macOS, or the Hunspell dictionaries that a Linux has. Nothing of it leaves the machine,
+  and the words a user adds are kept in Swish's own profile.
 - `alert`, `confirm` and `prompt` (`src/dialogs.rs`, `src/shell/dialogs.rs`): the script waits, the window and its
   other tabs do not; a tab that is not on show asks when it is looked at. Not from frames of another origin or
   in a sandbox without `allow-modals`, and a page that keeps asking can be told to stop.
@@ -156,8 +162,8 @@ Done:
 | 3.14 | WebAssembly compiled, once 3.8 is there | L |
 | 3.15 | `beforeunload` with its "leave this page?", and `pagehide` and `unload`, none of which a page hears yet: the window has to ask the page before it closes a tab, goes elsewhere or quits, and not wait for one that does not answer. Dialogs of a frame that is of the page's origin but stands inside one of another | M |
 | 3.17 | Frames, what is left: documents of one origin that are kept by different threads (one within a frame of another origin, or in two such frames) reaching into each other; scrolling a frame sideways, and `scrollIntoView` from a frame of another origin scrolling the page around it; frames where they were when a page is come back to from another; PDFs in a sandbox | M |
-| 3.18 | `contenteditable` | L |
-| 3.19 | Pickers that reach outside of a small frame of another origin; an eyedropper; asking before a whole folder is given to a page; the `formdata` event, and forms sent into a frame by `target`; the files of a folder dropped on a page (`webkitGetAsEntry`) | M |
+| 3.18 | Editing, what is left: composed text (3.20) in editable content, not only in fields; lists made inside a `<p>` or a heading, and `formatBlock` on an item of a list, as Chrome has them; Delete before a table marking it; `insertHTML` of several paragraphs in the middle of a text. `src/testpages/editing/differs.txt` has each case | S |
+| 3.19 | Folders that are empty within one that is dropped on a page, which are left out, and `webkitEntries`; the spelling checker tried on a real Mac, and on Linux with its dictionaries; an eyedropper, which only browsers made from Chromium have | S |
 | 3.20 | Input methods for composed text | M |
 
 ### HTML
