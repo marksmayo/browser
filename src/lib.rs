@@ -81,6 +81,7 @@ pub mod picking;
 pub mod floats;
 pub mod spell;
 pub mod stops;
+pub mod suffixes;
 pub mod style;
 pub mod tabhost;
 pub mod trackers;
