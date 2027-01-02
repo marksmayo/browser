@@ -496,6 +496,10 @@ pub fn new_page(url: &Url) {
     SPANS.with(|s| *s.borrow_mut() = (std::time::Instant::now(), VecDeque::new()));
 }
 
+/// The load that `new_page` told of came to nothing: the page at this address is still there.
+pub fn stay(url: &Url) {
+    state(|s| (s.asked, s.went) = (Some(url.to_string()), Some(address(url.as_str()))));
+}
 
 // ------------------------------------------------------------------ network
 
@@ -665,8 +669,8 @@ pub fn watch(page: Option<&Url>, url: &Url, method: &str) -> Option<Watch> {
 
 impl Watch {
     /// The answer has begun; a header of it that is not handed on.
-    pub fn answered(&mut self) {
-        self.wait = Some(self.began.elapsed().as_secs_f64() * 1000.0);
+    pub fn answered(&mut self, at: std::time::Instant) {
+        self.wait = Some(at.saturating_duration_since(self.began).as_secs_f64() * 1000.0);
     }
     pub fn hears(&mut self, name: &str, value: &str) {
         self.more.push((name.to_string(), value.to_string()));
@@ -691,6 +695,7 @@ pub fn seen(watch: Option<Watch>, out: &Result<Resource, String>) {
         Ok(r) => (r.status, r.content_type.clone(), r.bytes.len(), r.headers.clone(), None),
         Err(e) => (0, String::new(), 0, Vec::new(), Some(e.clone())),
     };
+    got.retain(|h| h.0 != crate::net::CUT);
     got.extend(w.more);
     let mut all = REQUESTS.lock().unwrap();
     let seq = SEQ.fetch_add(1, Ordering::Relaxed);

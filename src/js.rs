@@ -44,7 +44,7 @@ pub fn meanwhile<R: Send>(f: impl FnOnce() -> R + Send) -> R {
         return f();
     }
     std::thread::scope(|s| {
-        let work = s.spawn(f);
+        let work = s.spawn(crate::halt::carried(true, f));
         let mut js = Js::new();
         js.read_prelude();
         READY.with(|r| *r.borrow_mut() = Some(js));
@@ -67,6 +67,10 @@ struct Host {
     viewport: (f32, f32),
     console: bool,
     dirty: bool,
+    /// How many nodes there were before the scripts that run now began, and whether one of them has
+    /// stopped the page's load.
+    parsed: usize,
+    cut: bool,
     start: Instant,
     /// Computed styles of the document rooted at the given node, valid until the next mutation.
     styles: HashMap<NodeId, StyleTree>,
@@ -308,6 +312,32 @@ impl Host {
         }
         self.invalidate(self.scope_of(n));
         self.seen_by_has(n)
+    }
+
+    fn stop(&mut self, at: Option<NodeId>) {
+        self.nav = None;
+        self.history_go = None;
+        self.cut = true;
+        if let Some(script) = at {
+            // The parser gives its nodes numbers in the order of the markup.
+            for n in script + 1..self.parsed {
+                if self.dom.nodes[n].parent.is_some() && !self.dom.holds(script, Some(n)) {
+                    self.dom.detach(n);
+                }
+            }
+            self.touch();
+        }
+        // When it is the user who stops it, the page's thread sees to what comes after.
+        let asked = !crate::halt::over();
+        if asked {
+            crate::halt::stop_page();
+        }
+        crate::loads::stop();
+        crate::apart::stop();
+        crate::webfont::stop(self.fonts());
+        if asked {
+            crate::loads::afresh();
+        }
     }
 
     fn touch(&mut self) {
@@ -812,6 +842,7 @@ fn how_of(s: &str) -> crate::loads::How {
             "manual" => how.redirect = Redirect::Manual,
             "error" => how.redirect = Redirect::Error,
             "again" => how.again = true,
+            "lasts" => how.lasts = true,
             _ => how.dest = ["script", "style", "image", "font", "manifest", "worker"].into_iter().find(|d| *d == w).unwrap_or(how.dest),
         }
     }
@@ -1962,6 +1993,8 @@ fn natives() -> Vec<(&'static str, NativeFn)> {
             "height" => Value::from(h.viewport.1 as f64),
             "agent" => s(crate::net::USER_AGENT, ctx),
             "quirks" => Value::from(h.dom.quirks),
+            // The load was stopped, or the page is being left.
+            "halted" => Value::from(crate::halt::over()),
             // What is kept with the place in the list of places that the page is at.
             "state" => {
                 let (state, manual) = crate::trail::found(&h.base);
@@ -1989,6 +2022,18 @@ fn natives() -> Vec<(&'static str, NativeFn)> {
         let to = str_arg(a, 0, ctx)?;
         crate::apart::ways::replaces(ctx.truthy(a.get(1)));
         host(|h| h.nav = h.base.join(to.trim()).ok().map(|u| (u, None)));
+        Ok(UNDEFINED)
+    }));
+    // __stop(script): what the page has asked for is broken off, and it goes nowhere. If a script
+    // of its markup stops it while the markup is read, what comes after that script is not read.
+    v.push(("__stop", |_, _, a| {
+        let at = id_arg(a, 0);
+        host(|h| h.stop(at));
+        Ok(UNDEFINED)
+    }));
+    // __loaded(): the page has all it waited for, or has given up on it
+    v.push(("__loaded", |_, _, _| {
+        crate::halt::set_there(true);
         Ok(UNDEFINED)
     }));
     // __keep(address, name): a link marked `download` was followed
@@ -3398,7 +3443,10 @@ impl Js {
         // A page that never stops looping must not hang the browser.
         let begun = Rc::new(Cell::new(Instant::now()));
         let since = begun.clone();
-        ctx.interrupt = Some(Box::new(move || crate::dialogs::may_run(since.get(), PATIENCE.load(std::sync::atomic::Ordering::Relaxed))));
+        ctx.interrupt = Some(Box::new(move || {
+            let began = since.get();
+            crate::dialogs::may_run(began, PATIENCE.load(std::sync::atomic::Ordering::Relaxed)) && !crate::halt::outrun(crate::dialogs::awake(began))
+        }));
         let global = ctx.realm.global;
         let profile = std::env::var_os("BROWSER_TRACE").is_some();
         for (name, f) in natives() {
@@ -3468,6 +3516,8 @@ impl Js {
         kept.complete.remove(&Dom::ROOT);
         kept.scoped.remove(&Dom::ROOT);
         let state = Host {
+            parsed: dom.nodes.len(),
+            cut: false,
             dom: std::mem::replace(dom, Dom::new()),
             net,
             fonts,
@@ -3804,6 +3854,17 @@ impl Js {
                 }
             }
         }
+    }
+
+    /// Has a script stopped the load of the page? Must be called inside `enter`.
+    pub fn cut(&self) -> bool {
+        host(|h| h.cut)
+    }
+
+    /// The load of the page was stopped: its scripts hear of what does not come. `read` says that
+    /// its markup was read to the end, as far as they know.
+    pub fn stopped_loading(&mut self, read: bool) {
+        self.call("__stopped", &[Value::from(read)]);
     }
 
     /// The document has been read to its end: what waited for that runs next.

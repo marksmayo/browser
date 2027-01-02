@@ -2097,7 +2097,8 @@ pub(crate) mod tests {
         let thick = size(fonts.glyph(bold, 24.0, 'l'));
         let slanted = size(fonts.glyph(leant, 24.0, 'l'));
         assert!((l.0..=l.0 + 2).contains(&thick.0) && (thick.1, thick.3) == (l.1, l.3), "a little wider, to both sides: {thick:?} against {l:?}");
-        assert!(slanted.0 > l.0 && slanted.1 == l.1, "{slanted:?} against {l:?}");
+        // (On Linux a letter that leans is not fitted to the rows, and may reach into one more.)
+        assert!(slanted.0 > l.0 && (l.1..=l.1 + 1).contains(&slanted.1), "{slanted:?} against {l:?}");
         let ink = |g: &Glyph| g.cov.iter().map(|&c| c as u32).sum::<u32>();
         assert!(ink(fonts.glyph(bold, 24.0, 'l')) > ink(fonts.glyph(plain, 24.0, 'l')));
         assert_eq!(size(fonts.glyph(plain, 24.0, ' ')), (0, 0, 0, 0));
