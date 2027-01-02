@@ -3,6 +3,7 @@
 //
 // Everything of the user's that is written into markup goes through `esc`. A bookmark that is a
 // script (`n.s`) is shown as text with a label, never as a link: this page must not be where it runs.
+// A separator (`n.r`) is a row with a line in it, which is picked, dragged and deleted as the others are.
 var q = $('q'), list = $('list'), tree = $('tree'), T = null, cur = 1, moving = false, form = null;
 // The row in hand, for the keys; the row a range is picked from; and whether the user is being asked for a file.
 var hand = 0, from = 0, waiting = false;
@@ -59,7 +60,7 @@ function pickTo(id, on) {
   if (a >= 0 && b >= 0) for (var i = Math.min(a, b); i <= Math.max(a, b); i++) all[i].firstChild.checked = on;
   sel();
 }
-function count(n) { var c = 0; for (var i = 0; i < n.kids.length; i++) c += n.kids[i].kids ? 0 : 1; return c; }
+function count(n) { var c = 0; for (var i = 0; i < n.kids.length; i++) c += n.kids[i].kids || n.kids[i].r ? 0 : 1; return c; }
 
 function folders(n, d) {
   var h = '<div class="f' + (n.id == cur && !q.value ? ' on' : '') + '" data-do=open data-id=' + n.id + ' style="padding-left:' + (8 + d * 16) + 'px"><span class=fo></span>' + esc(n.t) + '<i>' + count(n) + '</i></div>';
@@ -68,15 +69,17 @@ function folders(n, d) {
 }
 function row(n, flat) {
   var acts = '<span class=acts>' + (flat ? '<button data-do=where title="Show the folder it is in">Folder</button>' : '<button data-do=up title="Move up">&uarr;</button><button data-do=down title="Move down">&darr;</button>')
-    + '<button data-do=edit>Edit</button><button data-do=del>Delete</button></span>';
+    + (n.r ? '' : '<button data-do=edit>Edit</button>') + '<button data-do=del>Delete</button></span>';
   var head = '<div class="p' + (n.id == hand ? ' hand' : '') + '" data-id=' + n.id + '><input type=checkbox class=pick>', end = '<time class=date>' + n.d + '</time>' + acts + '</div>';
-  if (n.kids) return head + '<span class=fo></span><span class=name data-do=open data-id=' + n.id + '>' + esc(n.t) + '</span><small>' + n.kids.length + ' inside</small>' + end;
+  if (n.r) return head + '<span class=line></span>' + acts + '</div>';
+  if (n.kids) return head + '<span class=fo></span><span class=name data-do=open data-id=' + n.id + '>' + esc(n.t) + '</span><small>' + n.kids.filter(function (k) { return !k.r; }).length + ' inside</small>' + end;
   var more = (n.k ? '<span class=key title="Typed in the address field, this goes here">' + esc(n.k) + '</span>' : '');
   for (var i = 0; n.g && i < n.g.length; i++) more += '<span class=tag data-do=tag>' + esc(n.g[i]) + '</span>';
   if (n.s) return head + '<span class="ic js">js</span><span class=name>' + esc(n.t || 'A script') + '</span><span class=script title="It runs in the web page on show when you choose it from the bookmarks bar or a list of bookmarks, and not here">script</span>' + more + '<small>' + esc(n.u) + '</small>' + end;
   return head + icon(n) + '<a href="' + esc(n.u) + '">' + esc(n.t || n.u) + '</a>' + more + '<small>' + esc(n.u) + '</small>' + end;
 }
 function search(n, words, out) {
+  if (n.r) return;
   if (n.kids) { for (var i = 0; i < n.kids.length; i++) search(n.kids[i], words, out); return; }
   var hay = (n.t + ' ' + n.u + ' ' + (n.g || []).join(' ') + ' ' + (n.k || '')).toLowerCase();
   for (var i = 0; i < words.length; i++) if (hay.indexOf(words[i]) < 0) return;
@@ -152,7 +155,7 @@ function drift(e) {
   if (!drag.on && Math.abs(e.clientX - drag.x) + Math.abs(e.clientY - drag.y) > 6) {
     drag.on = dragged = true;
     var n = node(drag.ids[0]);
-    $('ghost').textContent = drag.ids.length > 1 ? drag.ids.length + ' together' : n.t || n.u;
+    $('ghost').textContent = drag.ids.length > 1 ? drag.ids.length + ' together' : n.r ? 'Separator' : n.t || n.u;
   }
   if (!drag.on) return;
   if (e.target != $('mark') && e.target != $('ghost')) drop = spot(e.target, e.clientY);
@@ -198,6 +201,8 @@ function step(to, extend) {
   var r = all[Math.max(0, Math.min(all.length - 1, to))];
   if (!extend) from = idOf(r); else if (!rowFor(from)) from = hand || idOf(r);
   inHand(idOf(r));
+  // Enter and the space bar are for the row now, and not for the button that was pressed before.
+  if (document.activeElement && document.activeElement.tagName == 'BUTTON') document.activeElement.blur();
   if (extend) { all.forEach(function (o) { o.firstChild.checked = false; }); pickTo(hand, true); }
   var b = r.getBoundingClientRect();
   if (b.top < 0) window.scrollBy(0, b.top - 8); else if (b.bottom > window.innerHeight) window.scrollBy(0, b.bottom - window.innerHeight + 8);
@@ -224,10 +229,10 @@ document.addEventListener('keydown', function (e) {
   else if (k == ' ' && n) { all[at].firstChild.checked = !all[at].firstChild.checked; from = hand; sel(); }
   else if ((k == 'Enter' || k == 'ArrowRight') && n && n.kids) open(hand);
   else if (k == 'Enter' && n && ctrl) ask({ ask: 'open', ids: [hand] });
-  else if (k == 'Enter' && n && !n.s) location.href = n.u;
+  else if (k == 'Enter' && n && !n.s && !n.r) location.href = n.u;
   else if ((k == 'ArrowLeft' || k == 'Backspace') && !words().length && parentOf(cur)) { var was = cur; open(parentOf(cur).id); from = was; inHand(was); }
   else if (k == 'Delete' && meant().length) { ask({ ask: 'remove', ids: meant() }); step(at); }
-  else if (k == 'F2' && n) edit(hand, n);
+  else if (k == 'F2' && n && !n.r) edit(hand, n);
   else if (ctrl && k.toLowerCase() == 'a') { all.forEach(function (r) { r.firstChild.checked = true; }); sel(); }
   else if (ctrl && k.toLowerCase() == 'c' && meant().length) ask({ ask: 'copy', ids: meant() });
   else if (ctrl && k.toLowerCase() == 'x' && meant().length) ask({ ask: 'cut', ids: meant() });
@@ -238,7 +243,8 @@ document.addEventListener('keydown', function (e) {
 });
 function unpick() { moving = false; rows().forEach(function (r) { r.firstChild.checked = false; }); sel(); }
 // After the row in hand, or at the end of the folder.
-function paste() { var at = words().length ? -1 : rows().indexOf(rowFor(hand)), o = { ask: 'paste', parent: cur }; if (at >= 0) o.at = at + 1; ask(o); }
+function put(what) { var at = words().length ? -1 : rows().indexOf(rowFor(hand)), o = { ask: what, parent: cur }; if (at >= 0) o.at = at + 1; ask(o); }
+function paste() { put('paste'); }
 
 // ---------------------------------------------------------------- pressing
 
@@ -256,6 +262,7 @@ document.addEventListener('click', function (e) {
   else if (what == 'where') { var up = parentOf(id); open(up.id); inHand(id); }
   else if (what == 'tag') { q.value = t.textContent; render(); }
   else if (what == 'newmark' || what == 'newfolder') edit(what, null);
+  else if (what == 'divide') { q.value = ''; render(); put(what); }
   else if (what == 'edit') edit(id, node(id));
   else if (what == 'nosave') { form = null; show($('form'), false); }
   else if (what == 'save') save();

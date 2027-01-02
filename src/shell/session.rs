@@ -37,6 +37,8 @@ pub(super) struct Spot {
     at: i64,
     /// The load its document came with: places with the same one are places of one document.
     doc: u64,
+    /// What its page was called. (This is not written down: the history knows it.)
+    title: String,
 }
 
 /// The places of a tab, as its history has them, and the document on show.
@@ -291,7 +293,7 @@ fn read(tab: &Value) -> Option<(Vec<Url>, Vec<Spot>, usize)> {
         }
         let form = p["f"].as_array().into_iter().flatten().filter_map(|f| Some((f[0].as_str()?.to_string(), f[1].as_str()?.to_string()))).collect();
         history.push(url);
-        spots.push(Spot { state: p["s"].as_str().map(str::to_string), scroll: p["y"].as_f64().map(|y| (y as f32).max(0.0)).filter(|y| y.is_finite()), manual: p["m"] == json!(true), form, at: p["t"].as_i64().unwrap_or(0), doc: 0 });
+        spots.push(Spot { state: p["s"].as_str().map(str::to_string), scroll: p["y"].as_f64().map(|y| (y as f32).max(0.0)).filter(|y| y.is_finite()), manual: p["m"] == json!(true), form, at: p["t"].as_i64().unwrap_or(0), doc: 0, title: String::new() });
     }
     (!history.is_empty()).then_some((history, spots, at))
 }
@@ -353,6 +355,26 @@ impl Tab {
         if let Some(b) = self.trail.before.as_mut().filter(|b| b.goals.iter().any(|g| g.0 == id)) {
             b.passed = Some((id, url, push));
         }
+    }
+
+    /// A script wrote another document in place of the one on show. It has the same place, but is not
+    /// what is there when the place is come back to, nor what the other places of the old one are of.
+    pub(super) fn rewritten(&mut self) {
+        self.remember();
+        self.trail.shown = 0;
+        self.trail.rev += 1;
+    }
+
+    /// The page on show is called this: so is its place, in the lists of where the tab has been.
+    pub(super) fn called(&mut self, title: &str) {
+        if !self.trail.asleep && self.spot().title != title {
+            self.spot().title = title.to_string();
+        }
+    }
+
+    /// What the page at one of the tab's places was called, if it has been on show since the window opened.
+    pub(super) fn title_at(&self, i: usize) -> Option<&str> {
+        self.trail.spots.get(i).map(|s| s.title.as_str()).filter(|t| !t.is_empty())
     }
 
     /// The load asked for last came to nothing: the tab is where it was. Answers the page that came
@@ -1011,7 +1033,7 @@ mod tests {
     fn a_tab_is_written_and_read_again() {
         let history: Vec<Url> = (0..120).map(|i| u(&format!("https://a.test/{i}"))).collect();
         let mut spots = vec![Spot { at: 5, ..Spot::default() }; 120];
-        spots[100] = Spot { state: Some("{\"a\":1}".into()), scroll: Some(40.4), manual: true, form: vec![("text q 0".into(), "x".into())], at: 9, doc: 3 };
+        spots[100] = Spot { title: String::new(), state: Some("{\"a\":1}".into()), scroll: Some(40.4), manual: true, form: vec![("text q 0".into(), "x".into())], at: 9, doc: 3 };
         let v = written("T", 1.5, &history, &spots, 100, &mut { 1000 }).unwrap();
         let (h, s, pos) = read(&v).unwrap();
         assert!(h.len() <= MOST_PLACES && h[pos] == history[100] && h.last() == history.last());

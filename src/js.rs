@@ -3774,12 +3774,19 @@ impl Js {
     }
 
     pub fn exec(&mut self, src: &str, name: &str) {
+        self.exec_for(src, name, false);
+    }
+
+    /// The same. Answers what it comes to if that is wanted and is a string.
+    pub fn exec_for(&mut self, src: &str, name: &str, want: bool) -> Option<String> {
         self.begun.set(Instant::now());
         let _timed = crate::devtools::Timed::new("Scripts", name);
-        if let Err(e) = self.ctx.eval(src, name) {
+        let out = self.ctx.eval(src, name);
+        let said = out.as_ref().ok().filter(|v| want && v.is_str()).and_then(|&v| self.ctx.to_text(v).ok());
+        if let Err(e) = out {
             self.ctx.stopping = false;
             if self.stopped() {
-                return;
+                return None;
             }
             // The page hears of it first, and has it shown if it does nothing about it.
             let e = self.ctx.keep(e);
@@ -3794,6 +3801,7 @@ impl Js {
             self.ctx.release(e);
         }
         self.jobs();
+        said
     }
 
     /// Do what promises have left to do, and tell of what went wrong unseen.

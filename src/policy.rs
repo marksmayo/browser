@@ -77,6 +77,8 @@ thread_local! {
     static GIVEN: RefCell<Option<Grants>> = const { RefCell::new(None) };
     /// What the page that is about to be built came with.
     static COMING: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
+    /// What those of the page there is now said.
+    static HERE: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
 }
 
 fn index(feature: &str) -> Option<usize> {
@@ -164,6 +166,11 @@ pub fn arriving(headers: &[(String, String)]) {
     COMING.set(told(headers));
 }
 
+/// A page is about to be built that no server sent, in place of the one there is: it is held to the same.
+pub fn staying() {
+    COMING.set(HERE.with(|h| h.borrow().clone()));
+}
+
 impl Grants {
     fn to(&self, origin: &str) -> [bool; N] {
         std::array::from_fn(|i| {
@@ -189,10 +196,12 @@ pub fn give(g: Grants) {
 /// A page is about to be built on this thread, of this origin.
 pub fn new_page(origin: &str) {
     let has = GIVEN.with(|g| g.borrow().as_ref().map_or([true; N], |g| g.to(origin)));
+    let coming = COMING.take();
+    HERE.set(coming.clone());
     DOCS.with(|d| {
         let mut d = d.borrow_mut();
         d.clear();
-        d.insert(0, Policy { has, said: said(COMING.take(), origin), origin: origin.to_string() });
+        d.insert(0, Policy { has, said: said(coming, origin), origin: origin.to_string() });
     });
 }
 

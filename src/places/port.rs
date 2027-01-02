@@ -4,8 +4,8 @@
 //! `<DL>` lists), so that is what is written, and read. Bookmarks are also read straight from
 //! the browsers installed here where that is only reading a file: the `Bookmarks` file (JSON) of
 //! Chrome, Edge, Opera, Brave and Vivaldi, the newest of Firefox's backups
-//! (`bookmarkbackups/*.jsonlz4`: JSON, packed with LZ4), and Safari's `Bookmarks.plist` (see
-//! `plist`). Their histories are SQLite databases, which nothing here reads.
+//! (`bookmarkbackups/*.jsonlz4`: JSON, packed with LZ4) or what it has now (`places.sqlite`, see
+//! `others`), and Safari's `Bookmarks.plist` (see `plist`). Where each has its history is said here too.
 //!
 //! Bookmarks that are scripts come in as well, and are shown for what they are (`store::is_script`).
 
@@ -26,7 +26,7 @@ impl Read {
     /// How many bookmarks there are (folders are not counted).
     pub fn count(&self) -> usize {
         fn count(n: &Node) -> usize {
-            if n.is_folder() { n.kids.iter().map(count).sum() } else { 1 }
+            n.is_mark() as usize + n.kids.iter().map(count).sum::<usize>()
         }
         self.bar.iter().chain(&self.other).map(count).sum()
     }
@@ -205,6 +205,13 @@ pub fn from_html(text: &str) -> Option<Read> {
                     open.last_mut()?.0.kids.push(mark);
                 }
             }
+            "hr" => {
+                // A folder that never got its list comes before it.
+                if let Some((empty, _)) = named.take() {
+                    open.last_mut()?.0.kids.push(empty);
+                }
+                open.last_mut()?.0.kids.push(Node::rule(date("add_date")));
+            }
             _ => {}
         }
     }
@@ -230,6 +237,7 @@ pub fn to_html(tree: &Tree, icon: &dyn Fn(&str) -> Option<String>) -> String {
         let pad = "    ".repeat(depth);
         for k in kids {
             match &k.url {
+                None if k.rule => out.push_str(&format!("{pad}<HR>\n")),
                 Some(url) => {
                     let pic = icon(url).map(|i| format!(" ICON=\"{}\"", escape(&i))).unwrap_or_default();
                     let word = if k.keyword.is_empty() { String::new() } else { format!(" SHORTCUTURL=\"{}\"", escape(&k.keyword)) };
@@ -362,6 +370,7 @@ pub fn from_firefox_json(json: &str) -> Option<Read> {
                 let keyword = v["keyword"].as_str().filter(|_| !v["postData"].is_string()).unwrap_or("").to_lowercase();
                 Some(Node { tags: tags_of(v["tags"].as_str().unwrap_or("")), keyword, ..mark(title, url, added) })
             }
+            "text/x-moz-place-separator" => Some(Node::rule(added)),
             "text/x-moz-place-container" => Some(folder(&title, added, v["children"].as_array().map(|c| c.iter().filter_map(node).collect()).unwrap_or_default())),
             _ => None,
         }
@@ -418,17 +427,21 @@ pub fn from_safari(v: &Value) -> Option<Read> {
 
 // ---------------------------------------------------------------- finding and bringing in
 
+/// A file longer than this is not one of bookmarks.
+const MOST: u64 = 64 << 20;
+
 /// Read bookmarks from a file, whichever of the kinds it is.
 pub fn read_file(path: &Path) -> Result<Read, String> {
-    let bytes = std::fs::read(path).map_err(|e| match e.kind() {
+    if path.extension().is_some_and(|e| e.eq_ignore_ascii_case("sqlite")) {
+        // Where Firefox lets nobody near what it has now, there is what it had last.
+        return super::others::firefox_marks(path).or_else(|e| latest(path.parent().unwrap_or(path)).ok_or(e).and_then(|f| read_file(&f.1)));
+    }
+    let bytes = std::fs::metadata(path).and_then(|m| if m.len() > MOST { Err(std::io::Error::other("too large to be a file of bookmarks")) } else { std::fs::read(path) }).map_err(|e| match e.kind() {
         std::io::ErrorKind::PermissionDenied if path.ends_with("Safari/Bookmarks.plist") => {
             "macOS keeps Safari's bookmarks from other programs: give Swish Full Disk Access in System Settings, or use Export in Safari's File menu and import that file".to_string()
         }
         _ => format!("{}: {e}", path.display()),
     })?;
-    if bytes.len() > (64 << 20) {
-        return Err(format!("{}: too large to be a file of bookmarks", path.display()));
-    }
     let read = if bytes.starts_with(b"mozLz40\0") {
         from_firefox(&bytes)
     } else if bytes.starts_with(b"bplist00") || head(&String::from_utf8_lossy(&bytes[..bytes.len().min(1024)]), 1024).contains("<plist") {
@@ -448,12 +461,29 @@ pub struct Found {
     pub path: PathBuf,
 }
 
-/// The browsers whose bookmarks can be read here, looked for where each keeps its profile:
+/// What of a browser is looked for.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Kept {
+    Bookmarks,
+    History,
+}
+
+/// The newest of the backups of bookmarks in a profile of Firefox, and when it was written.
+fn latest(profile: &Path) -> Option<(std::time::SystemTime, PathBuf)> {
+    let files = std::fs::read_dir(profile.join("bookmarkbackups")).ok()?.flatten().filter(|f| {
+        let name = f.file_name().to_string_lossy().to_ascii_lowercase();
+        name.ends_with(".jsonlz4") || name.ends_with(".json")
+    });
+    files.filter_map(|f| Some((f.metadata().ok()?.modified().ok()?, f.path()))).max()
+}
+
+/// The browsers whose bookmarks or history can be read here, looked for where each keeps its profile:
 /// under the folders for programs' own data (`local` and `roaming` on Windows) or the user's own (`home`).
-pub fn installed_in(local: Option<&Path>, roaming: Option<&Path>, home: Option<&Path>) -> Vec<Found> {
+pub fn installed_in(what: Kept, local: Option<&Path>, roaming: Option<&Path>, home: Option<&Path>) -> Vec<Found> {
     let mut out = Vec::new();
+    let (kin_file, safari_file) = if what == Kept::Bookmarks { ("Bookmarks", "Bookmarks.plist") } else { ("History", "History.db") };
     let at = |base: Option<&Path>, rel: &str| base.map(|b| rel.split('/').fold(b.to_path_buf(), |p, part| p.join(part)));
-    // Chrome and its kin: a `Bookmarks` file in the profile, which is `Default` unless the user made others.
+    // Chrome and its kin: a file in the profile, which is `Default` unless the user made others.
     let kin: [(&'static str, [Option<PathBuf>; 3]); 6] = [
         ("Chrome", [at(local, "Google/Chrome/User Data"), at(home, "Library/Application Support/Google/Chrome"), at(home, ".config/google-chrome")]),
         ("Edge", [at(local, "Microsoft/Edge/User Data"), at(home, "Library/Application Support/Microsoft Edge"), at(home, ".config/microsoft-edge")]),
@@ -463,35 +493,29 @@ pub fn installed_in(local: Option<&Path>, roaming: Option<&Path>, home: Option<&
         ("Chromium", [at(local, "Chromium/User Data"), at(home, "Library/Application Support/Chromium"), at(home, ".config/chromium")]),
     ];
     for (name, dirs) in kin {
-        let file = dirs.into_iter().flatten().flat_map(|d| [d.join("Default").join("Bookmarks"), d.join("Bookmarks"), d.join("Profile 1").join("Bookmarks")]).find(|f| f.is_file());
+        let file = dirs.into_iter().flatten().flat_map(|d| [d.join("Default").join(kin_file), d.join(kin_file), d.join("Profile 1").join(kin_file)]).find(|f| f.is_file());
         if let Some(path) = file {
             out.push(Found { name, path });
         }
     }
-    // Firefox: the newest backup of any of its profiles.
+    // Firefox: what was last written in any of its profiles, or else the newest backup there.
     let profiles = [at(roaming, "Mozilla/Firefox/Profiles"), at(home, "Library/Application Support/Firefox/Profiles"), at(home, ".mozilla/firefox")];
     let mut newest: Option<(std::time::SystemTime, PathBuf)> = None;
     for dir in profiles.into_iter().flatten() {
         for profile in std::fs::read_dir(dir).into_iter().flatten().flatten() {
-            for f in std::fs::read_dir(profile.path().join("bookmarkbackups")).into_iter().flatten().flatten() {
-                let path = f.path();
-                let name = path.file_name().map(|n| n.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
-                if !(name.ends_with(".jsonlz4") || name.ends_with(".json")) {
-                    continue;
-                }
-                if let Ok(when) = f.metadata().and_then(|m| m.modified()) {
-                    if newest.as_ref().is_none_or(|n| when > n.0) {
-                        newest = Some((when, path));
-                    }
-                }
-            }
+            let now = profile.path().join("places.sqlite");
+            // What was changed last may be only in the log beside it.
+            let when = |p: &Path| std::fs::metadata(p).ok().filter(|m| m.is_file()).and_then(|m| m.modified().ok());
+            let own = when(&now).map(|t| (t.max(when(&now.with_extension("sqlite-wal")).unwrap_or(t)), now));
+            let found = own.or_else(|| latest(&profile.path()).filter(|_| what == Kept::Bookmarks));
+            newest = newest.into_iter().chain(found).max();
         }
     }
     if let Some((_, path)) = newest {
         out.push(Found { name: "Firefox", path });
     }
     // Safari's file may be there without our being let near it: what to do is said when it is asked for.
-    if let Some(path) = at(home, "Library/Safari/Bookmarks.plist") {
+    if let Some(path) = at(home, &format!("Library/Safari/{safari_file}")) {
         if std::fs::metadata(&path).map_or_else(|e| e.kind() == std::io::ErrorKind::PermissionDenied, |m| m.is_file()) {
             out.push(Found { name: "Safari", path });
         }
@@ -499,17 +523,20 @@ pub fn installed_in(local: Option<&Path>, roaming: Option<&Path>, home: Option<&
     out
 }
 
-/// The browsers on this machine whose bookmarks can be read.
-pub fn installed() -> Vec<Found> {
+/// The browsers on this machine whose bookmarks or history can be read.
+pub fn installed(what: Kept) -> Vec<Found> {
     // Tests never look at the machine's own browsers.
     #[cfg(test)]
-    return Vec::new();
+    return {
+        let _ = what;
+        Vec::new()
+    };
     #[cfg(not(test))]
     {
         let env = |k: &str| std::env::var_os(k).filter(|v| !v.is_empty()).map(PathBuf::from);
         let (local, roaming) = if cfg!(windows) { (env("LOCALAPPDATA"), env("APPDATA")) } else { (None, None) };
         let home = if cfg!(windows) { None } else { env("HOME") };
-        installed_in(local.as_deref(), roaming.as_deref(), home.as_deref())
+        installed_in(what, local.as_deref(), roaming.as_deref(), home.as_deref())
     }
 }
 
@@ -559,14 +586,14 @@ mod tests {
         \x20   </DL><p>\n</DL><p>\n";
 
     fn names(kids: &[Node]) -> Vec<String> {
-        kids.iter().map(|k| if k.is_folder() { format!("[{}: {}]", k.title, names(&k.kids).join(", ")) } else { k.title.clone() }).collect()
+        kids.iter().map(|k| if k.rule { "---".to_string() } else if k.is_folder() { format!("[{}: {}]", k.title, names(&k.kids).join(", ")) } else { k.title.clone() }).collect()
     }
 
     #[test]
     fn the_file_every_browser_writes_is_read() {
         let read = from_html(EXPORTED).unwrap();
         assert_eq!(names(&read.bar), ["Example & <more>", "[Work: Tracker, [Empty: ]]", "A bookmarklet"]);
-        assert_eq!(names(&read.other), ["Café ☺", "[Reading: No date]"]);
+        assert_eq!(names(&read.other), ["Café ☺", "[Reading: No date, ---]"]);
         assert_eq!((read.count(), read.scripts(), read.bar[2].is_script()), (5, 1, true));
         assert_eq!((read.bar[0].url.as_deref(), read.bar[0].added), (Some("https://example.com/?a=1&b=2"), 1700000001));
         assert_eq!((read.bar[1].added, read.other[1].kids[0].added), (1700000002, 0));
@@ -602,7 +629,7 @@ mod tests {
         assert_eq!(back.bar[2].url.as_deref(), Some("javascript:alert(1)"));
         // Brought in a second time, it goes in a folder of its own, and every bookmark has a number of its own.
         assert_eq!(bring_in(&mut tree, back, "Chrome", 1700010000), 5);
-        assert_eq!(names(&tree.roots[1].kids)[2], "[Imported from Chrome: [Bookmarks bar: Example & <more>, [Work: Tracker, [Empty: ]], A bookmarklet], Café ☺, [Reading: No date]]");
+        assert_eq!(names(&tree.roots[1].kids)[2], "[Imported from Chrome: [Bookmarks bar: Example & <more>, [Work: Tracker, [Empty: ]], A bookmarklet], Café ☺, [Reading: No date, ---]]");
         let mut ids = Vec::new();
         tree.walk(|n, _, _| ids.push(n.id));
         let n = ids.len();
@@ -611,6 +638,23 @@ mod tests {
         assert_eq!((ids.len(), tree.count()), (n, 10));
         assert_eq!(Tree::from_json(&tree.to_json()), Some(tree));
         assert_eq!(bring_in(&mut Tree::default(), Read::default(), "nowhere", 0), 0);
+    }
+
+    #[test]
+    fn separators_go_out_and_come_in() {
+        let mut tree = Tree::default();
+        tree.add(BAR, None, "One", Some("https://one.example/"), 1);
+        tree.divide(BAR, None, 1);
+        let f = tree.add(BAR, None, "Folder", None, 1).unwrap();
+        tree.divide(f, None, 1);
+        let line = tree.divide(OTHER, Some(0), 1).unwrap();
+        assert_eq!((tree.count(), tree.find(line).unwrap().is_folder(), tree.add(line, None, "In it", None, 1)), (1, false, None));
+        assert!(!tree.edit(line, Some("Named"), None) && !tree.tag(line, "x") && !tree.set_keyword(line, "x") && !tree.move_to(f, line, 0));
+        let html = to_html(&tree, &|_| None);
+        assert_eq!(html.matches("<HR>").count(), 3);
+        let back = from_html(&html).unwrap();
+        assert_eq!((names(&back.bar), names(&back.other)), (vec!["One".to_string(), "---".to_string(), "[Folder: ---]".to_string()], vec!["---".to_string()]));
+        assert_eq!(Tree::from_json(&tree.to_json()), Some(tree));
     }
 
     const CHROME: &str = r#"{"checksum":"0","roots":{"bookmark_bar":{"children":[
@@ -704,7 +748,7 @@ mod tests {
         file.push(n as u8);
         file.extend_from_slice(json.as_bytes());
         let read = from_firefox(&file).unwrap();
-        assert_eq!((names(&read.bar), names(&read.other)), (vec!["[Folder: Deep]".to_string()], vec!["In the menu".to_string(), "Loose".to_string()]));
+        assert_eq!((names(&read.bar), names(&read.other)), (vec!["[Folder: Deep]".to_string()], vec!["In the menu".to_string(), "---".to_string(), "Loose".to_string()]));
         assert_eq!((read.other[0].added, read.bar[0].added), (1700000000, 1700000001));
         assert_eq!((read.other[0].tags.join("|"), read.other[0].keyword.as_str()), ("one|Two words".to_string(), "m"));
         assert_eq!((from_firefox(b"mozLz40\0\x05\0\0\0\xF0"), from_firefox(b"not one"), from_firefox_json("{\"type\":\"other\"}")), (None, None, None));
@@ -716,7 +760,7 @@ mod tests {
     #[ignore]
     fn count_what_is_installed_here() {
         let dir = |v: &str| std::env::var_os(v).map(PathBuf::from);
-        for f in installed_in(dir("LOCALAPPDATA").as_deref(), dir("APPDATA").as_deref(), dir("USERPROFILE").or_else(|| dir("HOME")).as_deref()) {
+        for f in installed_in(Kept::Bookmarks, dir("LOCALAPPDATA").as_deref(), dir("APPDATA").as_deref(), dir("USERPROFILE").or_else(|| dir("HOME")).as_deref()) {
             println!("{}: {:?}", f.name, read_file(&f.path).map(|r| (r.bar.len(), r.other.len(), r.count(), r.scripts())).map_err(|_| "could not be read"));
         }
     }
@@ -759,7 +803,7 @@ mod tests {
             std::fs::write(&path, bytes).unwrap();
             path
         };
-        assert_eq!(installed_in(Some(&local), Some(&roaming), Some(&home)), []);
+        assert_eq!(installed_in(Kept::Bookmarks, Some(&local), Some(&roaming), Some(&home)), []);
         let chrome = put(local.join("Google").join("Chrome").join("User Data").join("Default").join("Bookmarks"), CHROME.as_bytes());
         let opera = put(roaming.join("Opera Software").join("Opera Stable").join("Bookmarks"), CHROME.as_bytes());
         let edge = put(home.join(".config").join("microsoft-edge").join("Default").join("Bookmarks"), CHROME.as_bytes());
@@ -768,7 +812,7 @@ mod tests {
         std::thread::sleep(std::time::Duration::from_millis(30));
         let firefox = put(backups.join("bookmarks-2026-02-01_13_def.jsonlz4"), b"mozLz40\0");
         put(backups.join("notes.txt"), b"not a backup");
-        let found = installed_in(Some(&local), Some(&roaming), Some(&home));
+        let found = installed_in(Kept::Bookmarks, Some(&local), Some(&roaming), Some(&home));
         assert_eq!(found, [Found { name: "Chrome", path: chrome.clone() }, Found { name: "Edge", path: edge }, Found { name: "Opera", path: opera }, Found { name: "Firefox", path: firefox.clone() }]);
         // Each file is read as what it is; what cannot be read says so.
         assert_eq!(read_file(&chrome).unwrap().count(), 4);
@@ -777,8 +821,19 @@ mod tests {
         assert!(read_file(&firefox).unwrap_err().contains("not a file of bookmarks"));
         assert!(read_file(&t.0.join("missing.html")).is_err());
         let safari = put(home.join("Library").join("Safari").join("Bookmarks.plist"), &super::super::plist::tests::binary(&safari()));
-        assert_eq!(installed_in(None, None, Some(&home)).last(), Some(&Found { name: "Safari", path: safari.clone() }));
+        assert_eq!(installed_in(Kept::Bookmarks, None, None, Some(&home)).last(), Some(&Found { name: "Safari", path: safari.clone() }));
         assert_eq!(read_file(&safari).unwrap().count(), 4);
-        assert!(installed().is_empty(), "a test never looks at the machine's own browsers");
+        // With a database there, Firefox's bookmarks are those of now; and if it cannot be read, those of the backup.
+        let places = roaming.join("Mozilla").join("Firefox").join("Profiles").join("abcd1234.default-release").join("places.sqlite");
+        std::fs::copy(super::super::sqlite::tests::sample("firefox.db"), &places).unwrap();
+        assert_eq!(installed_in(Kept::Bookmarks, None, Some(&roaming), None).last(), Some(&Found { name: "Firefox", path: places.clone() }));
+        assert_eq!(read_file(&places).unwrap().count(), 5);
+        put(places.clone(), b"not a database");
+        put(backups.join("bookmarks-2026-03-01_13_ghi.json"), br#"{"type":"text/x-moz-place-container","children":[{"root":"toolbarFolder","type":"text/x-moz-place-container","children":[{"title":"Kept","type":"text/x-moz-place","uri":"https://kept.example/"}]}]}"#);
+        assert_eq!(names(&read_file(&places).unwrap().bar), ["Kept"]);
+        // Their histories are beside their bookmarks.
+        let (old, new) = (put(local.join("Google").join("Chrome").join("User Data").join("Default").join("History"), b"x"), put(home.join("Library").join("Safari").join("History.db"), b"x"));
+        assert_eq!(installed_in(Kept::History, Some(&local), Some(&roaming), Some(&home)), [Found { name: "Chrome", path: old }, Found { name: "Firefox", path: places }, Found { name: "Safari", path: new }]);
+        assert!(installed(Kept::Bookmarks).is_empty() && installed(Kept::History).is_empty(), "a test never looks at the machine's own browsers");
     }
 }

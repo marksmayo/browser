@@ -5,7 +5,7 @@ README is the scoreboard: every item here should end up moving an event there.
 
 ## How long it will take
 
-**About 239 hours of work, which is likely to be one to two weeks** (estimated on 1 January 2027).
+**About 238 hours of work, which is likely to be one to two weeks** (estimated on 1 January 2027).
 That is with coding agents doing the work, about three at a time:
 
 - Three at a time without a pause would be under 4 days, and one at a time 11 days.
@@ -26,10 +26,10 @@ Chrome in every page.
 | 1. Targets | 1 | 1 | 0 | 0 | 0 | 0.5 |
 | 2. Extensions | 10 | 0 | 5 | 5 | 0 | 17.5 |
 | 3. Engine | 69 | 15 | 31 | 12 | 11 | 156.5 |
-| 4. Browser features | 22 | 6 | 6 | 6 | 4 | 56 |
+| 4. Browser features | 21 | 5 | 6 | 6 | 4 | 55.5 |
 | 5. Benchmarks | 6 | 3 | 3 | 0 | 0 | 4.5 |
 | 6. Housekeeping | 4 | 1 | 3 | 0 | 0 | 3.5 |
-| **All** | **112** | **26** | **48** | **23** | **15** | **238.5** |
+| **All** | **111** | **25** | **48** | **23** | **15** | **238** |
 
 **Sizes** are working time for one coding agent, with its tests, builds and fixes:
 
@@ -382,7 +382,6 @@ Done:
 | # | Task | Size |
 |---|---|:---:|
 | 4.2 | Menus: undo and redo, downloads | S |
-| 4.4 | Bookmarks and history, what is left: the history of other browsers, separators, showing what a bookmarklet returns as a page, the list of the Back button after a long press | S |
 | 4.5 | Downloads, what is left: saving a page with all that it brings in (its pictures, styles and scripts) | S |
 | 4.6 | Session restore: going on by itself after the system was shut down, state of pages that JSON cannot hold | S |
 | 4.8 | Tabs: dragging, pinning, searching; full screen | M |

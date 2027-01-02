@@ -5,6 +5,7 @@
 //! tells it what to change. It does so through one function, `__swish`, which takes and gives
 //! JSON, and which answers only these pages (and none of them when shown in a frame).
 
+use super::port::{installed, Kept};
 use super::store::{self, Node, Tree, DAY};
 use serde_json::{json, Value};
 use url::Url;
@@ -67,13 +68,14 @@ fn node_json(n: &Node) -> Value {
                 v["i"] = json!(i);
             }
         }
+        None if n.rule => v["r"] = json!(true),
         None => v["kids"] = Value::Array(n.kids.iter().map(node_json).collect()),
     }
     v
 }
 
 fn tree_json(said: &str) -> Value {
-    let found: Vec<&str> = super::port::installed().iter().map(|f| f.name).collect();
+    let found: Vec<&str> = installed(Kept::Bookmarks).iter().map(|f| f.name).collect();
     super::with(|s| json!({ "roots": [node_json(&s.tree.roots[0]), node_json(&s.tree.roots[1])], "undo": s.undo.len(), "clip": s.clip.0.len(), "said": said, "found": found }))
 }
 
@@ -100,7 +102,7 @@ pub fn opened() -> Vec<Url> {
 pub fn pages_of(t: &Tree, ids: &[u64]) -> Vec<String> {
     let mut out = Vec::new();
     for n in ids.iter().filter_map(|&id| t.find(id)) {
-        let inside = n.kids.iter().filter(|k| !k.is_folder());
+        let inside = n.kids.iter().filter(|k| k.is_mark());
         out.extend(inside.chain(Some(n)).filter(|k| !k.is_script()).filter_map(|k| k.url.clone()));
     }
     out
@@ -169,6 +171,16 @@ fn newer(folders: &[&str], from: i64, nested: bool) -> usize {
     gone
 }
 
+/// What is to be brought in, as a page says it: the name of a browser or the path of a file.
+fn picked(v: &Value, what: Kept) -> Option<(String, std::path::PathBuf)> {
+    let from = v["from"].as_str().unwrap_or("");
+    if from != "file" {
+        return installed(what).into_iter().find(|f| f.name == from).map(|f| (f.name.to_string(), f.path));
+    }
+    let path = v["path"].as_str().unwrap_or("").trim().trim_matches('"');
+    (!path.is_empty()).then(|| ("a file".to_string(), std::path::PathBuf::from(path)))
+}
+
 /// Answer what one of the browser's own pages asks. `page` is the page that asks: others get nothing.
 pub fn ask(page: &Url, text: &str) -> String {
     if page.as_str() == crate::ext::page::ADDRESS {
@@ -228,6 +240,14 @@ pub fn ask(page: &Url, text: &str) -> String {
                 super::forget_between(from, to);
             }
             json!({ "ok": true })
+        }
+        ('h', "found") => json!({ "found": installed(Kept::History).iter().map(|f| f.name).collect::<Vec<_>>(), "private": super::private() }),
+        ('h', "import") => {
+            let said = match picked(&v, Kept::History) {
+                Some((name, path)) => super::bring_history(&path, &name),
+                None => "Say which file: its whole path".to_string(),
+            };
+            json!({ "said": said })
         }
         ('h', "clear") => {
             let from = match v["range"].as_str().unwrap_or("") {
@@ -294,6 +314,11 @@ pub fn ask(page: &Url, text: &str) -> String {
             };
             tree_json(&said)
         }
+        ('b', "divide") => {
+            let (parent, at) = (v["parent"].as_u64().unwrap_or(super::OTHER), v["at"].as_u64().map(|a| a as usize));
+            super::change(|t, now| t.divide(parent, at, now));
+            tree_json("")
+        }
         ('b', "remove") => {
             let which = ids(&v["ids"]);
             let n = super::with(|s| s.remove(&which));
@@ -341,15 +366,7 @@ pub fn ask(page: &Url, text: &str) -> String {
             }
         },
         ('b', "import") => {
-            let from = text_of("from");
-            let found = if from == "file" {
-                let path = text_of("path");
-                let path = path.trim().trim_matches('"');
-                (!path.is_empty()).then(|| ("a file".to_string(), std::path::PathBuf::from(path)))
-            } else {
-                super::port::installed().into_iter().find(|f| f.name == from).map(|f| (f.name.to_string(), f.path))
-            };
-            let said = match found {
+            let said = match picked(&v, Kept::Bookmarks) {
                 Some((name, path)) => bring_in(&path, &name),
                 None => "Say which file: its whole path".to_string(),
             };
@@ -364,7 +381,7 @@ pub fn ask(page: &Url, text: &str) -> String {
         }
         ('n', "newtab") => match super::peek(|s| {
             let top: Vec<Value> = s.top(8, now).iter().map(|(u, t)| place_json(u, t)).collect();
-            let bar: Vec<Value> = s.tree.roots[0].kids.iter().filter(|k| !k.is_folder() && !k.is_script()).take(12).map(|k| place_json(k.url.as_deref().unwrap_or(""), k.label())).collect();
+            let bar: Vec<Value> = s.tree.roots[0].kids.iter().filter(|k| k.is_mark() && !k.is_script()).take(12).map(|k| place_json(k.url.as_deref().unwrap_or(""), k.label())).collect();
             json!({ "ready": true, "top": top, "bar": bar })
         }) {
             Some(v) => v,
@@ -432,7 +449,7 @@ h2 button,.x,.acts button{border:none;background:none;color:#7c7d84;padding:3px 
 .tools{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:14px}.cols{display:flex;gap:18px;align-items:flex-start}\
 #tree{flex:none;width:230px}#list{flex:1;min-width:0}.f{display:flex;align-items:center;gap:8px;padding:6px 8px;border-radius:8px;cursor:pointer;white-space:nowrap;overflow:hidden}\
 .f:hover{background:#ebe9e3}.f.on{background:#1b1d26;color:#fff}.f i{font-style:normal;color:#7c7d84;font-size:12px;margin-left:auto}.f.on i{color:#acb1c0}\
-.acts{flex:none;display:flex}.js{background:#1b1d26}.tag,.key,.script{flex:none;font-size:11px;padding:1px 7px;border-radius:9px;background:#e4e8ec;color:#3d5a80;cursor:pointer}.key{border-radius:4px;background:#fff;border:1px solid #dddad2;cursor:default}\
+.acts{flex:none;display:flex}.line{flex:1;height:1px;background:#bab9b4}.js{background:#1b1d26}.tag,.key,.script{flex:none;font-size:11px;padding:1px 7px;border-radius:9px;background:#e4e8ec;color:#3d5a80;cursor:pointer}.key{border-radius:4px;background:#fff;border:1px solid #dddad2;cursor:default}\
 .script{background:#1b1d26;color:#fff;cursor:default}.p small.site{cursor:pointer}.p small.site:hover{text-decoration:underline}.hand{box-shadow:inset 0 0 0 1px #ff6b35}.into{background:#ffdfcf!important;color:#1b1d26!important}\
 #mark,#ghost{position:fixed;pointer-events:none}#mark{height:2px;background:#ff6b35}#ghost{background:#1b1d26;color:#fff;font-size:12px;padding:4px 9px;border-radius:7px;max-width:240px;overflow:hidden;white-space:nowrap}#list{min-height:120px}#said{color:#7c7d84;min-height:18px;margin:0 0 10px}\
 @media (max-width:640px){.cols{display:block}#tree{width:auto;margin-bottom:14px}.p small{display:none}.p a,.p .name{flex:1}}</style>";
@@ -449,7 +466,9 @@ function rowOf(t){while(t&&t.className!==undefined&&!/(^| )p( |$)/.test(t.classN
 
 /// The `about:history` page: a day at a time, the latest first, looked through as one types.
 pub fn history() -> String {
-    const BODY: &str = "<div class=top><h1>History</h1><input id=q type=search placeholder='Search history' autofocus><button data-do=clear>Clear browsing data&hellip;</button></div>\
+    const BODY: &str = "<div class=top><h1>History</h1><input id=q type=search placeholder='Search history' autofocus><button data-do=port>Import&hellip;</button><button data-do=clear>Clear browsing data&hellip;</button></div>\
+<div id=port class='panel off'><b>Import history</b><div id=found></div><div class=row><small>The other browser's history is read and not changed. Visits that are here already are not added twice.</small></div>\
+<div class=row><input type=text id=path placeholder='Or the path of a file: a History, a places.sqlite, a History.db'><button data-do=importfile>Import the file</button><button data-do=port>Close</button></div></div>\
 <div id=clear class='panel off'><b>Clear browsing data</b><div class=ranges id=ranges>\
 <button data-do=range data-range=hour class=on>Last hour</button><button data-do=range data-range=day>Last 24 hours</button><button data-do=range data-range=week>Last 7 days</button>\
 <button data-do=range data-range=month>Last 4 weeks</button><button data-do=range data-range=all>All time</button></div>\
@@ -475,6 +494,8 @@ h+='<div class=p data-u=\"'+esc(v.u)+'\" data-at='+v.at+'><input type=checkbox c
 list.insertAdjacentHTML('beforeend',h);shown+=r.rows.length;more=r.more;show($('more'),more);\
 var none=$('none');show(none,shown==0);\
 none.textContent=q.value?'Nothing in the history matches.':r.private?'A private window adds nothing here.':'Nowhere yet. Pages you go to are listed here, for ninety days.'}\
+function port(on){show($('port'),on);if(!on)return;var r=B({ask:'found'}),h='';for(var i=0;i<r.found.length;i++)h+='<button data-do=import data-from=\"'+esc(r.found[i])+'\">Import from '+esc(r.found[i])+'</button> ';$('found').innerHTML=h||'No browser was found here whose history can be read.'}\
+function bring(o){o.ask='import';$('said').textContent=B(o).said||'';load(true)}\
 function near(){if(more&&!busy&&window.innerHeight+window.scrollY>document.documentElement.scrollHeight-700){busy=true;load(false);busy=false}}\
 q.addEventListener('input',function(){load(true)});\
 window.addEventListener('scroll',near);\
@@ -486,22 +507,25 @@ else if(what=='del'&&row){B({ask:'forget',which:[[row.getAttribute('data-u'),+ro
 else if(what=='delsel'){var p=picks(),w=[];for(var i=0;i<p.length;i++)w.push([p[i].getAttribute('data-u'),+p[i].getAttribute('data-at')]);B({ask:'forget',which:w});load(true)}\
 else if(what=='nosel'){var p=picks();for(var i=0;i<p.length;i++)p[i].firstChild.checked=false;sel()}\
 else if(what=='day'){B({ask:'forget_between',from:+t.getAttribute('data-from'),to:+t.getAttribute('data-to')});load(true)}\
+else if(what=='port')port(/off/.test($('port').className));\
+else if(what=='import')bring({from:t.getAttribute('data-from')});\
+else if(what=='importfile')bring({from:'file',path:$('path').value});\
 else if(what=='clear'){var c=$('clear');show(c,/off/.test(c.className))}\
 else if(what=='range'){range=t.getAttribute('data-range');var b=$('ranges').childNodes;for(var i=0;i<b.length;i++)b[i].className=b[i]==t?'on':''}\
 else if(what=='doclear'){var k=[],all=['history','cookies','cache','storage','downloads'];for(var i=0;i<all.length;i++)if($('k_'+all[i]).checked)k.push(all[i]);\
 var r=B({ask:'clear',range:range,kinds:k});$('said').textContent=r.said||'';show($('clear'),false);load(true)}});\
-load(true);if(location.hash=='#clear')show($('clear'),true);";
+load(true);if(location.hash=='#clear')show($('clear'),true);if(location.hash=='#port')port(true);";
     format!("<!DOCTYPE html><title>History</title>{LOOK}{BODY}<script>{COMMON}{SCRIPT}</script>")
 }
 
 /// The `about:bookmarks` page: the folders at one side, what the chosen one holds at the other.
 pub fn bookmarks() -> String {
     const BODY: &str = "<div class=top><h1>Bookmarks</h1><input id=q type=search placeholder='Search bookmarks' autofocus></div>\
-<div class=tools><button data-do=newmark>Add bookmark</button><button data-do=newfolder>New folder</button><button data-do=sort>Sort by name</button><button data-do=sort data-by=date>Sort by date</button><button data-do=openall>Open all in tabs</button>\
+<div class=tools><button data-do=newmark>Add bookmark</button><button data-do=newfolder>New folder</button><button data-do=divide>Add separator</button><button data-do=sort>Sort by name</button><button data-do=sort data-by=date>Sort by date</button><button data-do=openall>Open all in tabs</button>\
 <button data-do=paste id=paste class=off>Paste</button><button data-do=undo id=undo class=off>Undo delete</button><button data-do=port>Import and export&hellip;</button></div>\
 <div id=port class='panel off'><b>Import and export</b><div id=found></div>\
 <div class=row><button data-do=choose>Choose a file to import&hellip;</button></div>\
-<div class=row><input type=text id=path placeholder='Or the path of one: an exported .html, a Bookmarks file, a .jsonlz4 backup, a Bookmarks.plist'><button data-do=importfile>Import the file</button></div>\
+<div class=row><input type=text id=path placeholder='Or the path of one: an exported .html, a Bookmarks file, a .jsonlz4 backup, a places.sqlite, a Bookmarks.plist'><button data-do=importfile>Import the file</button></div>\
 <div class=row><button data-do=export>Export to an HTML file in Downloads</button><button data-do=port>Close</button></div></div>\
 <div id=form class='panel off'><b id=formt></b><div class=row><input type=text id=ft placeholder=Name></div><div class=row id=fur><input type=text id=fu placeholder='Address (with %s where words after the keyword go)'></div>\
 <div class=row id=fgr><input type=text id=fg placeholder='Tags, with commas between them'><input type=text id=fk placeholder='Keyword for the address field'></div>\
@@ -899,18 +923,141 @@ mod tests {
         let code = store::script(code).unwrap();
         for own in ["about:bookmarks", "about:history", "about:blank", "data:text/html,x", "chrome-extension://abcdefghijklmnopabcdefghijklmnop/page.html"] {
             let mut p = Shown::of(own, "<!DOCTYPE html><title>T</title><p>x<script>var here = 1</script>");
-            assert!(!p.page.run_mark(&mut p.net, &mut p.fonts, &at(own), &code), "{own}");
+            assert!(p.page.run_mark(&mut p.net, &mut p.fonts, &at(own), &code).is_none(), "{own}");
             assert_eq!(p.ask("typeof window.ran"), "undefined", "{own}");
         }
         let mut p = Shown::of("https://page.example/a", "<!DOCTYPE html><meta http-equiv=Content-Security-Policy content=\"script-src 'none'\"><title>T</title><p>x");
-        assert!(!p.page.run_mark(&mut p.net, &mut p.fonts, &at("https://other.example/a"), &code), "the page on show was another");
-        assert!(!p.page.run_mark(&mut p.net, &mut p.fonts, &at("http://page.example/a"), &code));
+        assert!(p.page.run_mark(&mut p.net, &mut p.fonts, &at("https://other.example/a"), &code).is_none(), "the page on show was another");
+        assert!(p.page.run_mark(&mut p.net, &mut p.fonts, &at("http://page.example/a"), &code).is_none());
         assert!(p.ask("typeof window.ran") != "number");
-        assert!(p.page.run_mark(&mut p.net, &mut p.fonts, &at("https://page.example/b"), &code));
+        assert!(p.page.run_mark(&mut p.net, &mut p.fonts, &at("https://page.example/b"), &code).is_some());
         assert_eq!((p.ask("window.ran"), p.ask("document.title"), p.ask("typeof __swish")), ("1".to_string(), "Ran".to_string(), "undefined".to_string()));
         // An error in one is the page's to bear.
-        assert!(p.page.run_mark(&mut p.net, &mut p.fonts, &at("https://page.example/b"), "nothing.such()"));
+        assert!(p.page.run_mark(&mut p.net, &mut p.fonts, &at("https://page.example/b"), "nothing.such()").is_some());
         assert_eq!(p.ask("1+1"), "2");
+    }
+
+    #[test]
+    fn what_a_script_comes_to_is_a_page_if_it_is_a_string() {
+        let at = Url::parse("https://page.example/a?b").unwrap();
+        let of = || Shown::of(at.as_str(), "<!DOCTYPE html><meta http-equiv=Content-Security-Policy content=\"script-src 'nonce-a'; img-src 'none'\"><base href=https://base.example/><title>Old</title><p>x<script nonce=a>window.old = 1</script>");
+        let mut p = of();
+        let mut run = |code: &str| p.page.run_mark(&mut p.net, &mut p.fonts, &at, code);
+        for code in ["1", "void 'x'", "undefined", "null", "var a = 'x'", "new String('x')", "({})", "['x']", "nothing.such()", "(function(){ document.title = 'Still' })()"] {
+            assert_eq!(run(code), Some(None), "{code}");
+        }
+        assert_eq!((run("''"), run("var b = 'x'; b + 1")), (Some(Some(String::new())), Some(Some("x1".into()))));
+        assert_eq!((p.ask("document.title"), p.ask("typeof window.old")), ("Still".to_string(), "number".to_string()));
+        // One that went elsewhere wrote nothing.
+        let mut q = of();
+        assert_eq!(q.page.run_mark(&mut q.net, &mut q.fonts, &at, "location.href = 'https://else.example/'"), Some(None));
+        // What it wrote is a document of its own, at the same address and held to the same policy.
+        let code = "'<title>New &amp; own</title><p id=was>' + document.title + '</p><script>window.bad = 1</' + 'script><script nonce=a>window.good = 1</' + 'script>'";
+        let html = p.page.run_mark(&mut p.net, &mut p.fonts, &at, code).flatten().unwrap();
+        p.page = p.page.written(&html, &mut p.net, &mut p.fonts);
+        assert_eq!((p.ask("document.title"), p.text("#was")), ("New & own".to_string(), "Still".to_string()));
+        assert_eq!(p.ask("[location.href, origin, document.baseURI].join(' ')"), "https://page.example/a?b https://page.example https://page.example/a?b");
+        assert_eq!(p.ask("[typeof old, typeof bad, typeof good].join(' ')"), "undefined undefined number");
+        assert!(!crate::csp::image(&Url::parse("https://page.example/i.png").unwrap()));
+        // And what is written by that one again.
+        let html = p.page.run_mark(&mut p.net, &mut p.fonts, &at, "'<script>window.bad = 1</' + 'script><script nonce=a>window.good = 2</' + 'script>twice'").flatten().unwrap();
+        p.page = p.page.written(&html, &mut p.net, &mut p.fonts);
+        assert_eq!((p.ask("typeof bad + good"), p.text("body")), ("undefined2".to_string(), "twice".to_string()));
+    }
+
+    #[test]
+    fn separators_are_put_between_bookmarks_and_handled_like_them() {
+        use super::super::BAR;
+        crate::places::reset();
+        crate::places::change(|t, now| {
+            for name in ["c", "b", "a"] {
+                t.add(BAR, None, name, Some(&format!("https://{name}.example/")), now);
+            }
+        });
+        let bar = || crate::places::with(|s| s.tree.roots[0].kids.iter().map(|k| if k.rule { "-" } else { k.title.as_str() }).collect::<String>());
+        let mut p = Shown::of("about:bookmarks", &bookmarks());
+        // At the end; or after the row in hand.
+        p.click("[data-do=divide]");
+        assert_eq!(bar(), "cba-");
+        p.key("ArrowDown", 0);
+        p.click("[data-do=divide]");
+        assert_eq!((bar().as_str(), p.count(".p"), p.count(".p .line"), p.text(".f.on").as_str()), ("c-ba-", 5, 2, "Bookmarks bar3"));
+        // It is not edited nor gone to, and words do not find it.
+        assert_eq!((p.count("[data-do=edit]"), p.count("[data-do=del]")), (3, 5));
+        p.key("ArrowDown", 0);
+        p.key("F2", 0);
+        p.key("Enter", 0);
+        assert_eq!(p.ask("form+' '+location.href"), "null about:bookmarks");
+        p.type_in("q", "a");
+        assert_eq!(p.text(".p a"), "c|b|a", "(all have the letter in their addresses)");
+        p.type_in("q", "");
+        // What is between two of them is put in order by itself; it is moved, cut and deleted as the others are.
+        p.click("[data-do=sort]");
+        assert_eq!(bar(), "c-ab-");
+        p.click(".p:nth-of-type(2) [data-do=down]");
+        assert_eq!(bar(), "ca-b-");
+        p.click(".p:nth-of-type(5) [data-do=del]");
+        assert_eq!(bar(), "ca-b");
+        p.click("[data-do=undo]");
+        assert_eq!(bar(), "ca-b-");
+        p.drag(".p:nth-of-type(5)", ".p:nth-of-type(1)", 0.1);
+        p.let_go();
+        assert_eq!(bar(), "-ca-b");
+    }
+
+    #[test]
+    fn the_history_of_another_browser_comes_in_once() {
+        use super::super::sqlite::tests::make;
+        use super::super::sqlite::Val;
+        crate::places::reset();
+        let dir = std::env::temp_dir().join(format!("swish-places-history-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("History");
+        let now = crate::cookies::now();
+        let visit = |url: i64, ago: i64| vec![Val::Null, Val::Int(url), Val::Int((now - ago + 11_644_473_600) * 1_000_000 + 5), Val::Int(0x3000_0001)];
+        let url = |url: &str, title: &str, hidden: i64| vec![Val::Null, Val::Text(url.into()), Val::Text(title.into()), Val::Int(hidden)];
+        let urls = vec![url("https://here.example/", "Their name", 0), url("https://there.example/", "There <b>", 0), url("https://hidden.example/", "", 1)];
+        let history = make(&[
+            ("CREATE TABLE urls(id INTEGER PRIMARY KEY, url, title, hidden)", urls),
+            ("CREATE TABLE visits(id INTEGER PRIMARY KEY, url, visit_time, transition)", vec![visit(1, 50), visit(1, 50), visit(2, 40), visit(3, 30), visit(1, 20), visit(2, 100 * DAY)]),
+        ]);
+        std::fs::write(&file, &history).unwrap();
+        visits(&[("https://here.example/", "Our name", 50), ("https://own.example/", "Own", 30)]);
+        let mut p = Shown::of("about:history", &super::history());
+        p.click("[data-do=port]");
+        assert!(p.text("#found").contains("No browser was found"));
+        p.type_in("path", &file.to_string_lossy());
+        p.click("[data-do=importfile]");
+        assert_eq!(p.text("#said"), "2 visits came in from a file. 1 visit from more than 90 days ago left out: that is longer than visits are kept here");
+        assert_eq!(p.text(".p a"), "Our name|Own|There <b>|Our name", "in the order of their times; what was here keeps its name");
+        assert_eq!(crate::places::with(|s| s.history.find("https://there.example/").map(|p| (p.visits, p.typed))), Some((1, 1)));
+        // A second time nothing is new; and the file is as it was, with nothing beside it.
+        p.click("[data-do=importfile]");
+        assert!(p.text("#said").starts_with("Every visit in a file is here already"), "{}", p.text("#said"));
+        assert_eq!((p.count(".p"), std::fs::read(&file).unwrap() == history, std::fs::read_dir(&dir).unwrap().count()), (4, true, 1));
+        // They are there when the store is read again.
+        let again = store::Store::open(Some(crate::places::test_dir()));
+        assert_eq!((again.history.visits.len(), again.history.bad), (4, 0));
+        p.type_in("path", "");
+        p.click("[data-do=importfile]");
+        assert_eq!(p.text("#said"), "Say which file: its whole path");
+        p.type_in("path", &dir.join("none").to_string_lossy());
+        p.click("[data-do=importfile]");
+        assert!(p.text("#said").contains("none"));
+        // A private window adds nothing.
+        crate::places::forget();
+        crate::places::set_private(true);
+        p.type_in("path", &file.to_string_lossy());
+        p.click("[data-do=importfile]");
+        crate::places::set_private(false);
+        assert_eq!((p.text("#said").as_str(), crate::places::with(|s| s.history.visits.len())), ("A private window adds nothing to the history", 0));
+        // Nobody asks for it but the browser's own page.
+        let asked = json!({ "ask": "import", "from": "file", "path": file }).to_string();
+        for from in ["https://evil.example/", "about:blank"] {
+            assert_eq!(ask(&Url::parse(from).unwrap(), &asked), "{}", "{from}");
+        }
+        assert_eq!(crate::places::with(|s| s.history.visits.len()), 0);
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]

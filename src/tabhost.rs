@@ -145,6 +145,8 @@ pub enum Note {
     Notice(String),
     /// The address asked for held a file to keep: the page on show stays.
     Stayed { id: u64 },
+    /// A bookmark's script wrote another page in place of the one on show, at the same address.
+    Rewritten,
     /// The load was stopped before there was an answer: the page on show stays.
     Stopped { id: u64 },
     /// The page on show still waits for something that belongs to it, or no longer does.
@@ -502,6 +504,28 @@ impl<W: Fn()> Host<W> {
         self.stale = true;
         self.filling = false;
         self.look();
+    }
+
+    /// What a bookmark's script came to is shown in place of the page it ran in.
+    fn rewrite(&mut self, html: &str) {
+        self.typed(true);
+        let Some(mut old) = self.page.take() else { return };
+        old.view = (0.0, self.view.1, self.view.2);
+        crate::dialogs::new_page(old.is_live());
+        crate::trail::arriving(None);
+        crate::devtools::new_page(&old.url);
+        crate::clip::new_page();
+        let mut page = old.written(html, &mut self.net, &mut self.fonts);
+        self.view.0 = 0.0;
+        // What is typed here is no part of the page that its address leads to.
+        self.trail.built(0, &mut page, None);
+        self.ups();
+        self.tell(Note::Rewritten);
+        self.page = Some(page);
+        self.stale = true;
+        self.filling = false;
+        self.look();
+        self.requests();
     }
 
     /// A load ended before there was an answer: the page that was there stays.
@@ -895,8 +919,10 @@ fn run(cmds: Receiver<Cmd>, notes: Sender<Note>, wake: impl Fn() + 'static, own:
                 }
                 Cmd::Mark { code, page } => {
                     crate::apps::acted();
-                    if host.act(|p, net, fonts| p.run_mark(net, fonts, &page, &code)) != Some(true) {
-                        host.tell(Note::Notice(crate::places::NO_PAGE.to_string()));
+                    match host.act(|p, net, fonts| p.run_mark(net, fonts, &page, &code)).flatten() {
+                        Some(Some(html)) => host.rewrite(&html),
+                        Some(None) => {}
+                        None => host.tell(Note::Notice(crate::places::NO_PAGE.to_string())),
                     }
                 }
                 Cmd::Dev(ask) => {
