@@ -1,0 +1,339 @@
+foo|  insertText= ;insertText= 
+    foo&nbsp;&nbsp;|
+foo|  insertText= ;insertText= ;insertText= 
+    foo&nbsp; &nbsp;|
+foo|  insertText= ;insertText= ;insertText= ;insertText= 
+    foo&nbsp; &nbsp;&nbsp;|
+foo|bar  insertText= 
+    foo |bar
+foo|bar  insertText= ;insertText= 
+    foo&nbsp; |bar
+foo|bar  insertText= ;insertText= ;insertText= 
+    foo&nbsp; &nbsp;|bar
+|foo  insertText= ;insertText= 
+    &nbsp; |foo
+foo|  insertText=a  b
+    fooa  b|
+foo|  insertText= a 
+    foo a&nbsp;|
+foo|  insertText=a   b
+    fooa   b|
+foo <b>|bar</b>  insertText= 
+    foo&nbsp;&nbsp;|<b>bar</b>
+foo <b>b|ar</b>  delete
+    foo |<b>ar</b>
+a <b>x|</b>  delete
+    a&nbsp;|
+<b>a</b>| b  insertText= 
+    <b>a&nbsp;|</b> b
+<b>foo</b> |bar  insertText= 
+    <b>foo</b>&nbsp; |bar
+a	b|  insertText=c
+    a	bc|
+foo|  insertText=	
+    foo<span style="white-space:pre">	|</span>
+foo|  insertText=a~b~c
+    fooa<div>b</div><div>c|</div>
+<p>foo|bar</p>  insertText=a~b
+    <p>fooa</p><p>b|bar</p>
+foo|  insertText=a~b  {"ce":"plaintext-only"}
+    fooa<div>b|</div>
+foo|  insertText=a~b  {"ce":"plaintext-only","style":"white-space:pre-wrap"}
+    fooa<div>b|</div>
+<pre>foo|</pre>  insertText=a~b
+    <pre>fooa<br>b|</pre>
+<h1>[foo</h1><p>]bar</p>  delete
+    <h1>|bar</h1>
+<h1>[foo</h1><p>b]ar</p>  delete
+    <h1>|ar</h1>
+<p>[foo</p><h1>b]ar</h1>  delete
+    <p>|ar</p>
+<h1><br></h1><p>|bar</p>  delete
+    <h1>|bar</h1>
+<p><br></p><h1>|bar</h1>  delete
+    <p>|bar</p>
+<h1>|<br></h1><p>bar</p>  forwardDelete
+    <h1>|bar</h1>
+<p>x</p><h1>|<br></h1><p>bar</p>  delete
+    <p>x|</p><p>bar</p>
+<p>foo</p><p class="r">|bar</p>  delete
+    <p>foo|<span style="color: red;">bar</span></p>
+<p>foo</p><p class="big">|bar</p>  delete
+    <p>foo|<span style="font-size: 30px;">bar</span></p>
+<p>foo</p><h1 class="r">|bar</h1>  delete
+    <p>foo|<span style="color: red;">bar</span></p>
+<p class="r">foo</p><p>|bar</p>  delete
+    <p class="r">foo|bar</p>
+<p>foo</p><pre>|bar</pre>  delete
+    <p>foo|bar</p>
+<p>foo</p><p style="font-size:20px;text-align:center">|b<i>a</i>r</p>  delete
+    <p>foo|<span style="font-size: 20px; text-align: center;">b</span><i style="font-size: 20px; text-align: center;">a</i><span style="font-size: 20px; text-align: center;">r</span></p>
+<p>foo</p><p style="background-color:red">|bar</p>  delete
+    <p>foo|<span style="background-color: red;">bar</span></p>
+<p>f[oo</p><p class="r">b]ar</p>  delete
+    <p>f|<span style="color: red;">ar</span></p>
+<div class="r">foo</div><div class="r">|bar</div>  delete
+    <div class="r">foo|bar</div>
+<p>foo</p><p><span class="r">|bar</span></p>  delete
+    <p>foo|<span style="color: red;">bar</span></p>
+<p>foo</p><p style="margin:3px"><span style="color:red">|bar</span></p>  delete
+    <p>foo|<span style="color: red;">bar</span></p>
+<ul><li>|<br></li></ul>  delete
+    <div>{|}<br></div>
+<ul><li>|<br></li><li>b</li></ul>  delete
+    <div>{|}<br></div><ul><li>b</li></ul>
+<ul><li>|a</li><li>b</li></ul>  delete
+    <ul><li>|a</li><li>b</li></ul>
+<p>|<br></p>  delete
+    {|}
+<div>|<br></div>  delete
+    {|}
+<p>|<br></p><p>b</p>  delete
+    <p>{|}<br></p><p>b</p>
+<blockquote>|<br></blockquote>  delete
+    {|}
+<h1>|<br></h1><p>b</p>  delete
+    <h1>{|}<br></h1><p>b</p>
+<b>|<br></b>  delete
+    {|}
+|<br>  delete
+    {|}<br>
+<div><div>|a</div></div>  delete
+    <div><div>|a</div></div>
+<p>a</p><div><p>|b</p><p>c</p></div>  delete
+    <p>a|b</p><div><p>c</p></div>
+<div><p>a</p></div><p>|b</p>  delete
+    <div><p>a|b</p></div>
+<table><tbody><tr><td>[a]</td><td>b</td></tr></tbody></table>  delete
+    <table><tbody><tr><td>{|}<br></td><td>b</td></tr></tbody></table>
+<table><tbody><tr><td>[a</td><td>b]</td><td>c</td></tr></tbody></table>  delete
+    <table><tbody><tr><td>{|}<br></td><td></td><td>c</td></tr></tbody></table>
+<table><tbody><tr><td>a[b</td><td>c]d</td></tr></tbody></table>  delete
+    <table><tbody><tr><td>a|</td><td>d</td></tr></tbody></table>
+x[y<table><tbody><tr><td>a</td></tr></tbody></table>z]w  delete
+    x|w
+a <span contenteditable="false">x</span>|b  delete
+    a |b
+a|<span contenteditable="false">x</span>b  forwardDelete
+    a|b
+<p>a</p><div contenteditable="false">x</div><p>|b</p>  delete
+    <p>a|b</p>
+<p>a</p>
+<p>|b</p>  delete
+    <p>a|b</p>
+<p>a</p>
+<p>b|</p>
+<p>c</p>  insertParagraph
+    <p>a</p>\n<p>b</p><p>{|}<br></p>\n<p>c</p>
+<ul><li><p>a</p><p>b|</p></li></ul>  insertParagraph
+    <ul><li><p>a</p><p>b</p></li><li><p>{|}<br></p></li></ul>
+<ul><li>a|<ul><li>b</li></ul></li></ul>  insertParagraph
+    <ul><li>a</li><li>{|}<br><ul><li>b</li></ul></li></ul>
+<ul><li>a<ul><li>b|</li></ul></li></ul>  insertParagraph
+    <ul><li>a<ul><li>b</li><li>{|}<br></li></ul></li></ul>
+<ul><li>a</li><ul><li>|<br></li></ul></ul>  insertParagraph
+    <ul><li>a</li><li>{|}<br></li></ul>
+<ul><li>a</li><ul><li>b</li><li>|<br></li></ul></ul>  insertParagraph
+    <ul><li>a</li><ul><li>b</li></ul><li>{|}<br></li></ul>
+<ol><li>a</li><li>b|</li></ol>  insertParagraph;insertParagraph;insertText=x
+    <ol><li>a</li><li>b</li></ol><div>x|</div>
+<p>x</p><ul><li><b>|<br></b></li></ul>  insertParagraph
+    <p>x</p><div><b>{|}<br></b></div>
+<h1>|<br></h1>  insertParagraph
+    <h1><br></h1><div>{|}<br></div>
+<blockquote>a</blockquote><blockquote>|<br></blockquote>  insertParagraph
+    <blockquote>a</blockquote><blockquote><br></blockquote><blockquote>{|}<br></blockquote>
+foo|  insertLineBreak  {"style":"white-space:pre"}
+    foo\n|\n
+<div class="pre">fo|o</div>  insertLineBreak
+    <div class="pre">fo\n|o</div>
+<div class="pre">fo|o</div>  insertParagraph
+    <div class="pre">fo</div><div class="pre">|o</div>
+<div class="pre">foo|</div>  insertLineBreak;insertText=x
+    <div class="pre">foo\nx|</div>
+[f<i>o</i>o]  bold
+    <b>[f<i>o</i>o]</b>
+<i>f[oo</i>b]ar  bold
+    <i>f<b>[oo</b></i><b>b]</b>ar
+<p>[foo</p><p>bar]</p>  bold
+    <p><b>[foo</b></p><p><b>bar]</b></p>
+[foo<br>bar]  bold
+    <b>[foo<br>bar]</b>
+<b>a</b>[b]<b>c</b>  bold
+    <b>a[b]c</b>
+<b>a</b>[b]  bold
+    <b>a[b]</b>
+<i>a</i>[b]  bold
+    <i>a</i><b>[b]</b>
+<b><i>a[b]c</i></b>  italic
+    <b><i>a</i>[b]<i>c</i></b>
+<b><i>a[b]c</i></b>  bold
+    <i style=""><b>a</b>[b]<b>c</b></i>
+<b>[a</b>b<b>c]</b>  bold
+    <b>[abc]</b>
+<b>[a</b><i>b</i><b>c]</b>  bold
+    <b>[a<i>b</i>c]</b>
+[a<img>b]  bold
+    <b>[a<img>b]</b>
+<span style="font-weight:bold;color:red">[foo]</span>  bold
+    <span style="color: red;">[foo]</span>
+<span style="font-weight:bold;color:red">f[o]o</span>  bold
+    <span style="font-weight:bold;color:red">f</span><span style="color: red;">[o]</span><span style="font-weight:bold;color:red">o</span>
+<span class="r">f[o]o</span>  bold
+    <span class="r">f<b>[o]</b>o</span>
+<b class="r">f[o]o</b>  bold
+    <b class="r">f</b><span class="r">[o]</span><b class="r">o</b>
+<b style="color:red">[foo]</b>  bold
+    <span style="color:red">[foo]</span>
+<u>a<b>[b]</b>c</u>  underline
+    <u>a</u><b style="">[b]</b><u>c</u>
+<p><u>[a</u></p><p>b]</p>  underline
+    <p>[a</p><p>b]</p>
+<span style="text-decoration:underline">f[o]o</span>  underline
+    <span style="text-decoration:underline">f</span>[o]<span style="text-decoration:underline">o</span>
+<font color="red" size="5">[foo]</font>  foreColor=blue
+    <font size="5" color="#0000ff">[foo]</font>
+<span style="color:red">[foo]</span>  foreColor=blue
+    <font color="#0000ff">[foo]</font>
+<span style="color:red">[foo]</span>  styleWithCSS=true;foreColor=blue
+    <span style="color: blue;">[foo]</span>
+<span style="color:red">f[o]o</span>  styleWithCSS=true;foreColor=blue
+    <span style="color:red">f</span><span style="color: blue;">[o]</span><span style="color:red">o</span>
+f[oo]bar  styleWithCSS=true;foreColor=red;bold;fontSize=5
+    f<span style="color: red; font-weight: bold; font-size: x-large;">[oo]</span>bar
+<a href="x">[foo]</a>  foreColor=red
+    <a href="x"><font color="#ff0000">[foo]</font></a>
+<a href="x">[foo]</a>  bold
+    <a href="x"><b>[foo]</b></a>
+<a href="x">[foo]</a>  underline
+    <a href="x">[foo]</a>
+<ul><li>[a</li><li>b]</li></ul>  bold
+    <ul><li><b>[a</b></li><li><b>b]</b></li></ul>
+f|oo  foreColor=red;insertText=x
+    f<font color="#ff0000">x|</font>oo
+f|oo  styleWithCSS=true;foreColor=red;insertText=x
+    f<span style="color: red;">x|</span>oo
+f|oo  fontSize=5;insertText=x
+    f<font size="5">x|</font>oo
+f|oo  bold;bold;insertText=x
+    fx|oo
+f|oo  bold;insertParagraph;insertText=x
+    f<div><b>x|</b>oo</div>
+foo|  bold;insertParagraph;insertText=x
+    foo<div><b>x|</b></div>
+foo|  bold;insertLineBreak;insertText=x
+    foo<br><b>x|</b>
+f|oo  superscript;insertText=x
+    f<sup>x|</sup>oo
+<sup>f|oo</sup>  subscript;insertText=x
+    <sup>f</sup><sub>x|</sub><sup>oo</sup>
+<span style="font-weight:normal">[foo]</span>  bold
+    <b>[foo]</b>
+<p style="font-weight:bold">f[o]o</p>  bold
+    <p style=""><span style="font-weight: bold;">f</span>[o]<b>o</b></p>
+<b>f|oo</b>  removeFormat
+    <b>f|oo</b>  # removeFormat false
+<b>f|oo</b>  removeFormat;insertText=x
+    <b>fx|oo</b>  # removeFormat false
+<span class="r">[foo]</span>  removeFormat
+    <span class="r">[foo]</span>
+<u><i>f[o]o</i></u>  removeFormat
+    <u><i>f</i></u>[o]<u><i>o</i></u>
+<strike>[a]</strike><mark>b</mark>  removeFormat
+    [a]<mark>b</mark>
+[<mark>b</mark><kbd>x</kbd><small>y</small><q>z</q>]  removeFormat
+    <mark>[b</mark>xyz]
+<p><b>foo|bar</b></p>  insertHTML=<i>x</i>
+    <p><b>foo</b><i>x|</i><b>bar</b></p>
+<p><a href="x">foo|bar</a></p>  insertHTML=<i>x</i>
+    <p><a href="x">foo<i>x|</i>bar</a></p>
+<p><i>foo|bar</i></p>  insertHTML=<p>x</p><p>y</p>
+    <p><i>foo</i>x</p><p>y|<i>bar</i></p>
+<h1>foo|bar</h1>  insertHTML=<p>x</p>
+    <h1>foox|bar</h1>
+<h1>|<br></h1>  insertHTML=<p>x</p>
+    <h1><p>x|</p></h1>
+<ul><li>|<br></li></ul>  insertHTML=<ul><li>x</li></ul>
+    <ul><li>x|</li></ul>
+<ul><li>foo|</li></ul>  insertHTML=<ul><li>x</li></ul>
+    <ul><li>foo</li><li>x|</li></ul>
+<ul><li>|<br></li></ul>  insertHTML=<p>x</p><p>y</p>
+    <ul><li><p>x</p><p>y|</p></li></ul>
+<p>foo|</p>  insertHTML=<table><tbody><tr><td>x</td></tr></tbody></table>
+    <p>foo</p><table><tbody><tr><td>x|</td></tr></tbody></table>
+<p>foo|</p>  insertHTML=<p>x</p><p>y</p>
+    <p>foox</p><p>y|</p>
+<p>|foo</p>  insertHTML=<p>x</p><p>y</p>
+    <p>x</p><p>y|foo</p>
+<p>f[oo</p><p>b]ar</p>  insertHTML=<b>x</b>
+    <p>f<b>x|</b>ar</p>
+foo|bar  insertHTML=<p>x</p><p>y</p>
+    foox<br>y|bar
+foo|bar  insertHTML=<div>x</div>
+    foox|bar<br>
+foo|bar  insertHTML=<h1>x</h1>
+    foo<h1>x|</h1>bar
+<div>foo|bar</div>  insertHTML=<div>x</div><div>y</div>
+    <div>foox</div><div>y|bar</div>
+<p>foo|bar</p>  insertHTML=x<br>
+    <p>foox<br>|bar</p>
+<p>foo|bar</p>  insertHTML=<span style="color:red">x</span>
+    <p>foo<span style="color:red">x|</span>bar</p>
+<p>foo|bar</p>  insertHTML=x<p>y</p>z
+    <p>foox</p><p>y</p><p>z|bar</p>
+[foo]  insertHTML=
+    {|}<br>
+<p>foo|bar</p>  insertHTML=<hr>
+    <p>foo</p><hr>{|}<p>bar</p>
+<p>f|oo</p>  createLink=javascript:1
+    <p>f<a href="javascript:1">[javascript:1]</a>oo</p>
+<b>[foo]</b>  createLink=http://a/
+    <b><a href="http://a/">[foo]</a></b>
+f[o<i>o]</i>bar  createLink=http://a/;unlink
+    f[o<i>o]</i>bar
+<p><a href="http://b/">a[b]c</a></p>  removeFormat
+    <p><a href="http://b/">a[b]c</a></p>
+<p>a</p><ul><li>b|</li></ul><p>c</p>  outdent
+    <p>a</p>b|<br><p>c</p>
+<div><p>f|oo</p></div>  indent
+    <blockquote style="margin: 0 0 0 40px; border: none; padding: 0px;"><div><p>f|oo</p></div></blockquote>
+foo<br>b|ar<br>baz  indent
+    foo<br><blockquote style="margin: 0 0 0 40px; border: none; padding: 0px;">b|ar</blockquote>baz
+foo<br>b|ar<br>baz  justifyRight
+    foo<br><div style="text-align: right;">b|ar</div>baz
+foo<br>b|ar<br>baz  insertOrderedList
+    foo<br><ol><li>|bar</li></ol>baz
+foo<br>b|ar<br>baz  formatBlock=p
+    foo<br><p>b|ar</p>baz
+<ul><li>a</li><li>b|</li><li>c</li></ul>  indent
+    <ul><li>a</li><ul><li>b|</li></ul><li>c</li></ul>
+<ul><li>a</li><ul><li>x</li></ul><li>b|</li></ul>  indent
+    <ul><li>a</li><ul><li>x</li><li>b|</li></ul></ul>
+<ol><li>a</li><li>b|</li></ol>  indent
+    <ol><li>a</li><ol><li>b|</li></ol></ol>
+<div style="text-align:center">[foo</div><p>bar]</p>  justifyLeft
+    <div style="text-align: left;">[foo</div><p>bar]</p>
+<p>f|oo</p>  justifyNone
+    <p>f|oo</p>
+<h1>a|</h1>  formatBlock=p;insertText=x
+    <p>ax|</p>
+<p>[a</p><ul><li>b</li></ul><p>c]</p>  insertUnorderedList
+    <ul><li>[a</li><li>b</li><li>c]</li></ul>
+<ul><li><b>a|</b></li></ul>  insertUnorderedList
+    <b>a|</b>
+<p>[a</p><p>b</p><p>c]</p>  insertOrderedList
+    <p><ol><li>[a</li><li>b</li><li>c]</li></ol></p>
+<ul><li>[a</li></ul><ol><li>b]</li></ol>  insertUnorderedList
+    [a<br><ul><li>b]</li></ul>
+foo|  insertText=a;insertText=b;delete;delete;undo
+    fooab|
+foo|  insertText=a;delete;undo;undo;redo;redo
+    foo|
+foo|  forwardDelete;undo
+    foo|  # undo false
+f|oo  forwardDelete;forwardDelete;undo
+    f|oo
+foo|  insertText=a;bold;insertText=b;undo
+    foo|
+foo|  insertText=a;sel=move,backward,character;insertText=b;undo
+    foo|a

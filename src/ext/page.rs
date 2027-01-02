@@ -72,6 +72,11 @@ pub fn kept_from(from: Option<&Url>, to: &Url) -> bool {
     to.scheme() == "about" && matches!(to.path(), "extensions" | "settings") && from.is_none_or(|f| f.scheme() != "about" || matches!(f.path(), "blank" | "srcdoc"))
 }
 
+/// Is the page of this thread the one where extensions are added?
+pub fn ours() -> bool {
+    OURS.with(Cell::get)
+}
+
 /// Files were dropped on the page of this thread: if it is this one, they are packages to add.
 pub fn dropped(paths: &[PathBuf]) {
     if OURS.with(Cell::get) {

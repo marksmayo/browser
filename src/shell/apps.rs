@@ -19,6 +19,8 @@ enum About {
     Clip(String),
     /// May the page at this address use the microphone?
     Microphone(Url),
+    /// May a page have all that is in a folder?
+    Folder(super::chooser::Folder),
 }
 
 /// The user is being asked something about the page on show.
@@ -151,6 +153,13 @@ impl App {
         }
     }
 
+    /// A page would have a whole folder.
+    pub(super) fn ask_folder(&mut self, folder: super::chooser::Folder) {
+        self.close_menu();
+        self.asking = Some(Asking { about: About::Folder(folder), since: std::time::Instant::now(), at: None });
+        self.redraw();
+    }
+
     /// The user said yes or no, or the page is gone that this was about.
     pub(super) fn answer(&mut self, yes: bool) {
         let Some(asking) = self.asking.take() else { return };
@@ -159,6 +168,7 @@ impl App {
             About::Keep(offer) => offer,
             About::Clip(from) => return self.tabs[self.active].remote.send(Cmd::MayRead { from, yes }),
             About::Microphone(url) => return self.tabs[self.active].remote.send(Cmd::Microphone(url, yes)),
+            About::Folder(f) => return f.answer(yes),
         };
         let mut done = false;
         if let (true, Some(home), Ok(exe)) = (yes, self.app_home(), std::env::current_exe()) {
@@ -266,6 +276,7 @@ impl App {
             About::Keep(_) => ("Keep this site as an app?", ["Install", "Cancel"]),
             About::Clip(_) => ("Let this site read the clipboard?", ["Allow", "Block"]),
             About::Microphone(_) => ("Let this site use the microphone?", ["Allow", "Block"]),
+            About::Folder(_) => ("Give this site a whole folder?", ["Give", "Cancel"]),
         };
         c.text(&mut self.fonts, bold, 15.0 * s, x, p.1 + 29.0 * s, title, TEXT, 0.0);
         match &about {
@@ -286,6 +297,14 @@ impl App {
                 c.text(&mut self.fonts, bold, 13.5 * s, x, p.1 + 62.0 * s, from, TEXT, 0.0);
                 c.text(&mut self.fonts, font, 12.5 * s, x, p.1 + 86.0 * s, "It would see whatever you copied last, in any program,", MUTED, 0.0);
                 c.text(&mut self.fonts, font, 12.5 * s, x, p.1 + 104.0 * s, "for as long as this page is open.", MUTED, 0.0);
+                c.restore_clip(old);
+            }
+            About::Folder(f) => {
+                let old = c.set_clip(p.0, p.1, p.2 - 12.0 * s, p.3);
+                c.text(&mut self.fonts, bold, 13.5 * s, x, p.1 + 62.0 * s, &from_where(&f.from), TEXT, 0.0);
+                let what = if f.count == 1 { "The one file".to_string() } else { format!("All {} files", f.count) };
+                c.text(&mut self.fonts, font, 12.5 * s, x, p.1 + 86.0 * s, &format!("{what} in the folder, and in those within it:"), MUTED, 0.0);
+                c.text(&mut self.fonts, bold, 12.5 * s, x, p.1 + 106.0 * s, &f.name, TEXT, 0.0);
                 c.restore_clip(old);
             }
             About::Microphone(url) => {

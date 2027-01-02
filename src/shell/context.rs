@@ -257,6 +257,8 @@ impl App {
             sought: !s.text.is_empty(),
             framed: s.framed,
             frame: s.frame.is_some(),
+            slip: s.slip.is_some(),
+            words: std::array::from_fn(|i| s.slip.as_ref().and_then(|s| s.best.get(i)).map_or(menu::Word::default(), |w| menu::Word::new(w))),
             keeps: url.is_some_and(|u| u.as_str() != "about:blank"),
             ..State::default()
         }
@@ -335,6 +337,17 @@ impl App {
             Act::SavePage => self.save(Want::Page),
             Act::ReloadFrame => self.tabs[self.active].remote.send(Cmd::ReloadFrame),
             Act::Inspect => self.dev_at(self.aside.point),
+            Act::Respell(i) => {
+                if let Some(word) = self.spot.slip.take().and_then(|s| s.best.into_iter().nth(i as usize)) {
+                    self.tabs[self.active].remote.send(Cmd::Respell(word));
+                }
+            }
+            Act::Learn => {
+                if let Some(s) = self.spot.slip.take() {
+                    crate::spell::learn(&s.word);
+                    self.tabs[self.active].remote.send(Cmd::Respell(String::new()));
+                }
+            }
             _ => {}
         }
         if let Some(w) = &self.window {

@@ -483,8 +483,19 @@ fn boundary() -> String {
 /// What following a link or sending a form asks for: an address and, for POST, a content type and body.
 pub type Request = (url::Url, Option<(String, Vec<u8>)>);
 
+/// What a form is to send in place of what its controls hold, where a script had a say in it: names
+/// and values, and for `multipart/form-data` the whole of it, with its type.
+pub struct Given {
+    pub pairs: Vec<(String, String)>,
+    pub whole: Option<(String, Vec<u8>)>,
+}
+
 /// The request that submitting a form makes. `None` if the form does not go anywhere.
 pub fn submission(dom: &Dom, form: NodeId, submitter: Option<NodeId>, base: &url::Url) -> Option<Request> {
+    submission_of(dom, form, submitter, base, None)
+}
+
+pub fn submission_of(dom: &Dom, form: NodeId, submitter: Option<NodeId>, base: &url::Url, given: Option<Given>) -> Option<Request> {
     let own = |over: &str, name: &str| {
         submitter.and_then(|s| dom.element(s)).and_then(|e| e.attr(over)).or_else(|| dom.element(form)?.attr(name)).unwrap_or("").trim().to_string()
     };
@@ -493,7 +504,7 @@ pub fn submission(dom: &Dom, form: NodeId, submitter: Option<NodeId>, base: &url
         return None;
     }
     let mut url = base.join(&own("formaction", "action")).ok()?;
-    let list = entries(dom, form, submitter);
+    let (list, whole) = given.map_or_else(|| (entries(dom, form, submitter), None), |g| (g.pairs, g.whole));
     if !matches!(url.scheme(), "http" | "https" | "file" | "data") {
         return None;
     }
@@ -503,6 +514,7 @@ pub fn submission(dom: &Dom, form: NodeId, submitter: Option<NodeId>, base: &url
         return Some((url, None));
     }
     Some((url, Some(match own("formenctype", "enctype").to_ascii_lowercase().as_str() {
+        "multipart/form-data" if whole.is_some() => whole?,
         "multipart/form-data" => {
             let mark = boundary();
             let safe = |s: &str| s.replace('"', "%22").replace('\r', "%0D").replace('\n', "%0A");
@@ -706,7 +718,7 @@ pub fn read_write(e: &Element) -> bool {
     let editable = match e.tag.as_str() {
         "input" => !matches!(input_type(e).as_str(), "hidden" | "checkbox" | "radio" | "file" | "submit" | "image" | "reset" | "button" | "range" | "color"),
         "textarea" => true,
-        _ => return e.attr("contenteditable").is_some_and(|v| !v.eq_ignore_ascii_case("false")),
+        _ => return e.attr("contenteditable").is_some_and(|v| ["", "true", "plaintext-only"].iter().any(|k| v.eq_ignore_ascii_case(k))),
     };
     editable && e.attr("readonly").is_none() && e.attr("disabled").is_none()
 }
@@ -1158,5 +1170,32 @@ mod tests {
         assert_eq!((raw(&dom, i), raw(&dom, t)), ("5".to_string(), "text".to_string()));
         dom.values.insert(i, "5-".into());
         assert_eq!((raw(&dom, i), value(&dom, i)), ("5-".to_string(), String::new()));
+    }
+
+    #[test]
+    fn scripts_have_a_say_in_what_a_form_sends() {
+        use crate::interact::tests::Hands;
+        let mut h = Hands::on("<form id=f action=/go><input name=a value=1><input name=b value=2><button id=s name=by value=me>send</button><button id=o type=button>x</button></form><button id=w>w</button><script>var how = () => {};\
+            f.addEventListener('formdata', (e) => { heard.push([e.constructor.name, e.bubbles, e.cancelable, e.isTrusted, [...e.formData].join('&')].join()); how(e.formData); });</script>");
+        h.click("s");
+        assert!(h.heard().ends_with("FormDataEvent,true,false,true,a,1&b,2&by,me"));
+        assert_eq!(h.page.pending_nav.take().unwrap().0.query(), Some("a=1&b=2&by=me"));
+        h.eval("how = (d) => { d.delete('a'); d.append('more', '\u{E9}\\n'); d.append('file', new File(['x'], 'n.txt')); }; 1");
+        h.click("s");
+        assert_eq!(h.page.pending_nav.take().unwrap().0.query(), Some("b=2&by=me&more=%C3%A9%0D%0A&file=n.txt"));
+        h.eval("f.method = 'post'; f.submit(); 1");
+        assert_eq!(h.page.pending_nav.take().unwrap().1.unwrap(), ("application/x-www-form-urlencoded".to_string(), b"b=2&more=%C3%A9%0D%0A&file=n.txt".to_vec()));
+        h.eval("f.enctype = 'multipart/form-data'; f.submit(); 1");
+        let (kind, body) = h.page.pending_nav.take().unwrap().1.unwrap();
+        let text = String::from_utf8(body).unwrap();
+        let mark = kind.strip_prefix("multipart/form-data; boundary=").unwrap();
+        assert!(text.ends_with(&format!("name=\"file\"; filename=\"n.txt\"\r\nContent-Type: application/octet-stream\r\n\r\nx\r\n--{mark}--\r\n")), "{text}");
+        // Made by a script it is asked too, with the button or without; but not while it is being asked.
+        assert_eq!(h.eval("how = (d) => d.set('a', 7); [new FormData(f).get('a'), new FormData(f, s).get('by'), new FormData(f).get('by')]"), "7,me,");
+        assert_eq!(h.eval("var out = []; for (const b of [o, w, 1]) try { new FormData(f, b) } catch (e) { out.push(e.name) } how = () => { f.submit(); try { new FormData(f) } catch (e) { out.push(e.name) } }; new FormData(f); out.join()"), "TypeError,NotFoundError,TypeError,InvalidStateError");
+        assert!(h.page.pending_nav.is_none());
+        // One that is in no document goes nowhere.
+        h.eval("f.remove(); f.submit(); 1");
+        assert!(h.page.pending_nav.is_none());
     }
 }
