@@ -515,6 +515,10 @@
   S.colourOf = (text) => N.edColour(text);
   S.tame = (html) => tame(html);
   S.targets = (e, list) => { aims.set(e, list.map(([startContainer, startOffset, endContainer, endOffset]) => new StaticRange({ startContainer, startOffset, endContainer, endOffset }))); return e; };
+  // Editors look on the prototype for what an event of input can say, and do without such events if it is not there.
+  for (const k of ['data', 'inputType', 'isComposing', 'dataTransfer']) Object.defineProperty(InputEvent.prototype, k, {
+    get() { throw new TypeError('Illegal invocation'); }, set(value) { Object.defineProperty(this, k, { value, writable: true, enumerable: true, configurable: true }); }, enumerable: true, configurable: true,
+  });
   def(InputEvent.prototype, 'getTargetRanges', function getTargetRanges() { return (aims.get(this) || []).slice(); });
   // An element that is edited gets the focus: the caret goes to its start, unless it is in there already.
   S.enter = (el) => {
