@@ -528,6 +528,7 @@
     if (to) S.set(doc, wrap(to[2]), to[3], wrap(to[2]), to[3]);
   };
   S.edit = (top, how, data) => {
+    if (how.startsWith('compose')) { editor().compose(top, how.slice(7), data || ''); return; }
     if (how !== 'insertFromPaste') { editor().user(top, how, data); return; }
     const d = new DataTransfer(), s = stores.get(d);
     given(s);

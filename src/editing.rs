@@ -41,6 +41,10 @@ impl Past {
         self.last = "";
         Some(was)
     }
+    /// What was done last came to nothing, if this is how it was before.
+    pub fn same(&mut self, now: &str) {
+        self.undo.pop_if(|u| u.0 == now);
+    }
     pub fn forget(&mut self) {
         *self = Past::default();
     }
@@ -52,6 +56,33 @@ pub struct State {
     /// The documents all of which can be edited (`designMode`).
     pub design: crate::map::HashSet<NodeId>,
     pub past: Past,
+    /// What an input method is putting together, if that is not in a text field.
+    pub composing: Option<Composing>,
+}
+
+/// Text in what is edited that an input method is putting together.
+pub struct Composing {
+    pub host: NodeId,
+    pub node: NodeId,
+    /// From where to where in the text, and of that the part being converted.
+    pub from: usize,
+    pub to: usize,
+    pub part: Option<(usize, usize)>,
+    /// How it reads there.
+    pub text: Vec<u16>,
+}
+
+impl Composing {
+    /// What is in its place now: nothing, if the text was taken out of what is edited.
+    pub fn read(&self, dom: &Dom) -> Vec<u16> {
+        if !std::iter::successors(Some(self.node), |&n| dom.nodes.get(n)?.parent).any(|n| n == self.host) {
+            return Vec::new();
+        }
+        match dom.nodes.get(self.node).map(|n| &n.data) {
+            Some(NodeData::Text(t)) => t.encode_utf16().skip(self.from).take(self.to.saturating_sub(self.from)).collect(),
+            _ => Vec::new(),
+        }
+    }
 }
 
 /// How far a node can be edited.
@@ -304,6 +335,7 @@ impl Page {
     /// Take back what was done last where the keyboard is, or with `redo` do it again: what Ctrl+Z
     /// and the Edit menu do. Answers whether there is anything there that is edited.
     pub fn undo(&mut self, net: &mut Net, fonts: &mut Fonts, redo: bool) -> bool {
+        self.end_composing(net, fonts);
         if let Some(f) = self.field() {
             self.field_undo(net, fonts, f, redo);
             return true;

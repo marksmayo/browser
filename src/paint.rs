@@ -1390,10 +1390,11 @@ impl<'a> Painter<'a> {
             for r in &f.selected {
                 self.canvas.fill_rect(r.0 + self.ox, r.1 + self.oy, r.2 + self.ox, r.3 + self.oy, Color::rgb(173, 206, 250));
             }
-            if f.selected.is_empty() {
+            if f.selected.is_empty() && !f.bare {
                 let x = self.canvas.snap(f.caret.0 + self.ox);
                 crate::caret::draw(self.canvas, (x, f.caret.1 + self.oy, x + 1.0, f.caret.1 + f.caret.2 + self.oy), st.tint(Prop::CaretColor).unwrap_or(st.color));
             }
+            crate::ime::mark(self.canvas, f, (self.ox, self.oy), st.color);
             self.canvas.restore_clip(old);
         }
         self.edit_caret(b as *const LBox as *const (), st);
@@ -1455,6 +1456,9 @@ impl<'a> Painter<'a> {
                         self.canvas.image(&img, x, y, img.w as f32 / s, img.h as f32 / s);
                         if let Some(caret) = b.node.and_then(crate::apart::caret) {
                             crate::caret::inside(self.canvas, x, y, &caret);
+                        }
+                        if let Some(r) = b.node.and_then(crate::apart::typing_at) {
+                            crate::ime::inside(self.canvas, x, y, r);
                         }
                         self.canvas.restore_clip(old);
                         if let Some(saved) = &saved {
@@ -1848,6 +1852,7 @@ impl<'a> Painter<'a> {
         let Some(((x, top, bottom), _)) = self.marks.caret.filter(|c| c.1.0 == at && !self.stencil) else { return };
         let x = self.canvas.snap(x + self.ox);
         crate::caret::draw(self.canvas, (x, top + self.oy, x + 1.0, bottom + self.oy), st.tint(Prop::CaretColor).unwrap_or(st.color));
+        crate::ime::at(self.canvas, (x, top + self.oy, x + 1.0, bottom + self.oy));
     }
 
     /// A piece of text of which something is selected or was found: that has a colour of its own behind
@@ -1857,7 +1862,7 @@ impl<'a> Painter<'a> {
         let st = &f.style;
         // Left to right, the stretches whose letters look otherwise, each with its style.
         let mut parts: Vec<(f32, f32, Option<std::rc::Rc<Style>>)> = vec![(f32::MIN, f32::MAX, None)];
-        for m in marks.iter().filter(|m| m.how != How::Misspelt) {
+        for m in marks.iter().filter(|m| !m.how.line()) {
             let (x0, x1) = crate::select::extent(f, m, self.fonts);
             let said = st.selection.as_deref().filter(|_| m.how == How::Selected);
             let back = match (m.how, said) {
@@ -1926,6 +1931,10 @@ impl<'a> Painter<'a> {
         for m in marks.iter().filter(|m| m.how == How::Misspelt) {
             let (x0, x1) = crate::select::extent(f, m, self.fonts);
             self.canvas.wave(x0 + self.ox, x1 + self.ox, under + 2.5, 1.0, Color::rgb(225, 25, 25));
+        }
+        for m in marks.iter().filter(|m| matches!(m.how, How::Composed | How::Converted)) {
+            let (x0, x1) = crate::select::extent(f, m, self.fonts);
+            crate::ime::under(self.canvas, (x0 + self.ox, f.y + self.oy, x1 + self.ox, f.y + f.h + self.oy), m.how == How::Converted, st.color);
         }
     }
 

@@ -90,6 +90,7 @@ pub mod vector;
 pub mod visit;
 pub mod webfont;
 pub mod idb;
+pub mod ime;
 mod installed;
 pub mod workers;
 #[cfg(test)]

@@ -162,9 +162,9 @@ Done:
 | 3.14 | WebAssembly compiled, once 3.8 is there | L |
 | 3.15 | `beforeunload` with its "leave this page?", and `pagehide` and `unload`, none of which a page hears yet: the window has to ask the page before it closes a tab, goes elsewhere or quits, and not wait for one that does not answer. Dialogs of a frame that is of the page's origin but stands inside one of another | M |
 | 3.17 | Frames, what is left: documents of one origin that are kept by different threads (one within a frame of another origin, or in two such frames) reaching into each other; scrolling a frame sideways, and `scrollIntoView` from a frame of another origin scrolling the page around it; frames where they were when a page is come back to from another; PDFs in a sandbox | M |
-| 3.18 | Editing, what is left: composed text (3.20) in editable content, not only in fields; lists made inside a `<p>` or a heading, and `formatBlock` on an item of a list, as Chrome has them; Delete before a table marking it; `insertHTML` of several paragraphs in the middle of a text. `src/testpages/editing/differs.txt` has each case | S |
+| 3.18 | Editing, what is left: lists made inside a `<p>` or a heading, and `formatBlock` on an item of a list, as Chrome has them; Delete before a table marking it; `insertHTML` of several paragraphs in the middle of a text. `src/testpages/editing/differs.txt` has each case | S |
 | 3.19 | Folders that are empty within one that is dropped on a page, which are left out, and `webkitEntries`; the spelling checker tried on a real Mac, and on Linux with its dictionaries; an eyedropper, which only browsers made from Chromium have | S |
-| 3.20 | Input methods for composed text | M |
+| 3.20 | Input methods, what is left: trying them by hand, as tests only play their events (Chinese, Japanese and Korean, dead keys, the emoji panel, where the list of candidates stands; on Windows, macOS and Linux); a press inside what is being put together, which ends it here and not in Chrome; the physical key in `code` of a `Process` key | S |
 
 ### HTML
 

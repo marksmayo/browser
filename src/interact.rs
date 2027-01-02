@@ -14,6 +14,9 @@ use crate::paint::Canvas;
 use url::Url;
 
 pub mod aside;
+pub(crate) mod compose;
+#[cfg(test)]
+mod compose_tests;
 pub use aside::Spot;
 
 pub const SHIFT: u32 = 1;
@@ -162,6 +165,11 @@ pub struct Input {
     pub(crate) bubble: Option<crate::pickers::Bubble>,
     /// What was typed so far into the part of a date that is in hand.
     pub(crate) typing: String,
+    /// What an input method is putting together; and it was ended by something else, which the window is to hear.
+    pub(crate) composing: Option<compose::Composing>,
+    /// The element that is edited, if it does so there.
+    pub(crate) rich: Option<NodeId>,
+    pub(crate) composed: bool,
     /// Used instead of the system's clipboard when there is none.
     pub clip: String,
 }
@@ -450,6 +458,7 @@ impl Page {
         self.focus_in(net, fonts, goal, false, node.map_or(Dom::ROOT, |n| self.dom.top(n)));
         // A press on the page itself starts picking out its text: twice for a word, three times for all of a box.
         if goal.is_none_or(|g| !matches!(self.dom.tag(g), "input" | "textarea" | "select" | "button")) {
+            self.end_composing(net, fonts);
             self.sync(net, fonts);
             self.pick_press(net, fonts, x, y, clicks);
         }
@@ -459,6 +468,7 @@ impl Page {
             return;
         }
         if self.field() == Some(n) && self.dom.holds(n, node) {
+            self.end_composing(net, fonts);
             self.sync(net, fonts);
             let text = self.shown(n);
             if let Some(at) = self.caret_near(n, &text, x, y, fonts) {
@@ -698,6 +708,7 @@ impl Page {
             self.set_ui(|ui| ui.ring |= ring);
             return;
         }
+        self.end_composing(net, fonts);
         self.input.popup = None;
         self.input.bubble = None;
         self.input.typing.clear();
@@ -821,6 +832,18 @@ impl Page {
 
     fn key_in(&mut self, net: &mut Net, fonts: &mut Fonts, name: &str, text: &str, mods: u32, down: bool) -> bool {
         self.input.mods = mods;
+        // While text is put together the plain keys are the input method's, and do nothing here. Others end it.
+        let other = down && self.composes() && !matches!(name, "Process" | "Shift" | "Control" | "Alt" | "AltGraph" | "Super" | "CapsLock");
+        let plain = mods & (CTRL | ALT) == 0;
+        if other && !plain {
+            self.end_composing(net, fonts);
+        }
+        if name == "Process" || other && plain {
+            if !self.far_key("Process", "", mods, down) {
+                self.send(net, fonts, if down { "keydown" } else { "keyup" }, None, (0.0, 0.0), "Process");
+            }
+            return true;
+        }
         if down && self.picker_key(net, fonts, name, mods) {
             return true;
         }
@@ -1119,6 +1142,7 @@ impl Page {
     /// Cut, copy, paste or select all, in the focused text field or else in the text of the page:
     /// what the keys for them and the Edit menu both do. Answers whether there was anything to do it to.
     pub fn command(&mut self, net: &mut Net, fonts: &mut Fonts, what: Edit) -> bool {
+        self.end_composing(net, fonts);
         if self.edit_command(net, fonts, what, false) {
             return true;
         }

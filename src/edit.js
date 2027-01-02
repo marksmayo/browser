@@ -1010,6 +1010,10 @@
   }
   const hostFor = (doc) => { const p = S.get(doc); return p && hostOf(p[0]) && hostOf(p[0]) === hostOf(p[2]) ? hostOf(p[0]) : null; };
   const blockNow = (doc, host, test) => { const p = S.get(doc); return closest(isText(p[0]) ? p[0].parentNode : p[0], host, test); };
+  // What an input method is putting together: in which text, from where to where, and how it reads there.
+  let now = null;
+  const holds = () => now !== null && now.host.isConnected && now.node.isConnected && hostOf(now.node) === now.host && now.node.data.slice(now.from, now.to) === now.went;
+  const letGo = () => { if (now) now.entry.kind = ''; now = null; N.edComposing(null); };
   const editor = I.editor = {
     names: [...Object.keys(COMMANDS), 'undo', 'redo', 'stylewithcss', 'defaultparagraphseparator', 'usecss', 'justifynone'],
     enabled(doc, k) {
@@ -1067,6 +1071,54 @@
     },
     cut(doc) { const host = hostFor(doc); if (host && act(doc, '', (s, h) => remove(s, h, true, 'character'))) heard(host, 'deleteByCut'); },
     all(doc, host) { const a = go({ n: host, o: 0 }, true, 'documentboundary'), z = go({ n: host, o: 0 }, false, 'documentboundary'); if (a && z) S.set(doc, a.n, a.o, z.n, z.o); },
+    // The input method has other text, for good if `how` is '!', or is no longer heard ('.'). Otherwise `how`
+    // says which part of the text is being converted; the caret is at its end. None of it can be stopped.
+    compose(host, how, text) {
+      const doc = host.ownerDocument, done = how === '!' || !text, before = S.get(doc), lives = () => now === null || holds();
+      if (now && (now.host !== host || !holds() || !S.composes())) { letGo(); S.composition('compositiondrop', host); }
+      if (how === '.') {
+        if (!now) return;
+        const said = now.said;
+        letGo();
+        S.composition('compositionend', host, said);
+        return;
+      }
+      if (now) S.set(doc, now.node, now.from, now.node, now.to); else {
+        if (!text || !before || hostOf(before[0]) !== host || hostOf(before[2]) !== host) return;
+        if (how === '!') { this.user(host, 'insertText', text); return; }
+        S.composition('compositionstart', host, String(S.of(doc)), lives);
+      }
+      let entry = now && now.entry;
+      S.composition('compositionupdate', host, text, lives);
+      const tells = (type, data) => { if (host.isConnected) { const e = tell(host, type, { inputType: 'insertCompositionText', data, isComposing: true, cancelable: false }); dispatch(host, e); } };
+      tells('beforeinput', text);
+      // The page may have done anything by now.
+      if (!S.composes() || !host.isConnected || hostFor(doc) !== host) { letGo(); S.composition('compositiondrop', host); return; }
+      const st = stateOf(doc), last = st.undo[st.undo.length - 1];
+      // All of it is undone as one.
+      if (entry && entry === last) entry.key = keyOf(doc);
+      const part = /^ (\d+),(\d+)$/.exec(how);
+      let at = null;
+      now = null;
+      act(doc, 'compose', (s, h) => {
+        if (!text) return s.empty ? false : remove(s, h, true, 'character');
+        if (done) return insertText(s, h, text);
+        const [a, z] = type(s, h, text), o = part ? Math.min(a.o + +part[2], z.o) : z.o;
+        at = [a, z];
+        S.set(doc, a.n, o, a.n, o);
+      });
+      entry = st.undo[st.undo.length - 1];
+      if (at) {
+        const [a, z] = at;
+        now = { host, node: a.n, from: a.o, to: z.o, went: a.n.data.slice(a.o, z.o), said: text, entry };
+        N.edComposing(host[ID], a.n[ID], a.o, z.o, part ? a.o + +part[1] : -1, part ? a.o + +part[2] : -1);
+      } else {
+        N.edComposing(null);
+        if (entry) entry.kind = '';
+      }
+      tells('input', text || null);
+      if (done) S.composition('compositionend', host, text);
+    },
     canUndo(doc, redo) { return past(doc, redo ? 'redo' : 'undo'); },
     // Something the user does. The page hears of it first, with the places it is about, and may see to it itself.
     user(host, type, data, transfer = null) {

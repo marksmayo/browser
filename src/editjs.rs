@@ -98,6 +98,25 @@ pub fn natives(v: &mut Vec<(&'static str, NativeFn)>) {
         }
         Ok(UNDEFINED)
     }));
+    // __edComposing(host|null, text node, from, to, and the part being converted or -1): what an input method is putting together
+    v.push(("__edComposing", |ctx, _, a| {
+        let (node, mut at) = (id_arg(a, 1), [0.0; 4]);
+        for (i, v) in at.iter_mut().enumerate() {
+            *v = or_zero(a, i + 2, ctx)?;
+        }
+        let new = id_arg(a, 0).zip(node).map(|(host, node)| {
+            let part = (at[2] >= 0.0).then_some((at[2] as usize, at[3] as usize));
+            crate::editing::Composing { host, node, from: at[0] as usize, to: at[1] as usize, part, text: Vec::new() }
+        });
+        host(|h| {
+            h.dom.editing.composing = new.map(|mut c| {
+                c.text = c.read(&h.dom);
+                c
+            });
+            h.touch();
+        });
+        Ok(UNDEFINED)
+    }));
     // __edFieldPast(id, redo) -> whether there is anything to undo or redo in it
     v.push(("__edFieldPast", |ctx, _, a| {
         let redo = ctx.truthy(a.get(1));
