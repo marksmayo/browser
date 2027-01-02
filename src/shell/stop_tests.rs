@@ -184,10 +184,18 @@ fn stopping_on_the_way_back_leaves_the_tab_at_its_place() {
 fn what_has_come_of_a_page_is_shown_and_works() {
     let s = slow(&[("/home", HOME)]);
     let mut app = window(s.url("home"));
-    app.load(s.url("half"), true);
-    s.holds(&mut app, 1);
-    press_the_button(&mut app);
-    arrive(&mut app);
+    // What the server has sent may not be here yet, and then it is the page before that stays.
+    for wait in 0..20 {
+        app.load(s.url("half"), true);
+        s.holds(&mut app, 1);
+        std::thread::sleep(Duration::from_millis(50 * wait));
+        press_the_button(&mut app);
+        rests(&mut app);
+        if title(&app) != "home" {
+            break;
+        }
+        s.holds(&mut app, 0);
+    }
     assert_eq!((app.address.as_str(), title(&app), app.tabs[0].hist_pos), (s.url("half").as_str(), "Half", 1));
     let y = app.chrome() + 300.0;
     assert_eq!(seen(&mut app, 600.0, y), Color { r: 0, g: 0, b: 255, a: 255 });

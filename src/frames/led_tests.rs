@@ -62,7 +62,7 @@ impl Window {
     /// on before the answer is there stops it.
     fn kept(&self, name: &str, there: bool) {
         let start = Instant::now();
-        while crate::cookies::for_script(&self.a).split("; ").any(|c| c.split('=').next() == Some(name)) != there {
+        while crate::cookies::for_script(&self.a.join("/led/").unwrap()).split("; ").any(|c| c.split('=').next() == Some(name)) != there {
             assert!(start.elapsed() < Duration::from_secs(180), "the cookie {name} did not change");
             std::thread::sleep(Duration::from_millis(5));
         }
