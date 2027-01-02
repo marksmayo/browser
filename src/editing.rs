@@ -499,6 +499,16 @@ mod tests {
     }
 
     #[test]
+    fn a_link_that_runs_something_is_known_in_disguise() {
+        for to in ["java&#9;script:evil()", "&#1; javascript:evil()", "JaVa&#10;Script&#13;:evil()"] {
+            let mut h = page("<div id=e contenteditable>ab</div>", "e.focus(); s.collapse(e.firstChild, 1);");
+            clip(&mut h, "y", Some(&format!("<a href='{to}'>y</a>")));
+            h.key("v", CTRL);
+            assert_eq!(h.eval("e.innerHTML"), "a<a>y</a>b", "{to}");
+        }
+    }
+
+    #[test]
     fn cutting_and_selecting_all_stay_in_what_is_edited() {
         // A script cannot cut what the user did nothing to have cut.
         let mut h = page("<div id=e contenteditable>word</div>", "e.focus(); s.selectAllChildren(e); log.push(document.execCommand('cut'), e.innerHTML);");

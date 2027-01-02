@@ -581,8 +581,10 @@
   function tame(html) {
     const d = new DOMParser().parseFromString(html, 'text/html');
     for (const el of d.querySelectorAll('*')) {
-      if (/^(script|style|link|meta|base|iframe|object|embed|template|noscript)$/.test(el.localName)) { el.remove(); continue; }
-      for (const a of [...el.attributes]) if (/^on/i.test(a.name) || (/^(href|src|action|formaction|xlink:href)$/i.test(a.name) && /^\s*javascript:/i.test(a.value))) el.removeAttribute(a.name);
+      // (An animation could set a link once it is in the page.)
+      if (/^(script|style|link|meta|base|iframe|object|embed|template|noscript|set|animate\w*)$/i.test(el.localName)) { el.remove(); continue; }
+      // What an address begins with, and tabs and ends of lines within it, count for nothing when it is gone to.
+      for (const a of [...el.attributes]) if (/^on/i.test(a.name) || a.name === 'srcdoc' || (/^(href|src|action|formaction|xlink:href)$/i.test(a.name) && /^javascript:/i.test(a.value.replace(/[\x00-\x20]+/g, '')))) el.removeAttribute(a.name);
     }
     return d.body ? d.body.innerHTML : '';
   }
