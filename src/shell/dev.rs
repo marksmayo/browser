@@ -83,7 +83,7 @@ pub(super) struct Panel {
     mono: usize,
 
     messages: Vec<Message>,
-    input: String,
+    pub(super) input: String,
     /// Where in the input typing goes, in characters.
     caret: usize,
     history: Vec<String>,
@@ -828,6 +828,13 @@ impl App {
         if pressed { self.dev_key(key, text) } else { ours }
     }
 
+    /// Whether the tools have the keys, and if so whether there is something to type into.
+    pub(super) fn dev_typing(&self) -> Option<bool> {
+        let tab = &self.tabs[self.active];
+        let p = tab.dev.as_ref().filter(|p| p.focus && !self.editing && tab.find.is_none())?;
+        Some(p.edit.is_some() || p.pane == Pane::Console)
+    }
+
     /// A key went down, which types `text`. Answers whether the tools took it.
     fn dev_key(&mut self, key: &Key, text: Option<&str>) -> bool {
         let ctrl = self.mods.control_key() || self.mods.super_key();
@@ -925,6 +932,12 @@ impl App {
         let Some(g) = self.dev_geom() else { return };
         let panes = self.dev_panes(&g);
         let Some(mut p) = self.tabs[self.active].dev.take() else { return };
+        // What an input method is putting together is in the text only to be drawn.
+        let kept = (p.edit.as_ref().map(|e| (e.text.clone(), e.caret)), (p.input.clone(), p.caret));
+        match &mut p.edit {
+            Some(e) => self.ime_tools(&mut e.text, &mut e.caret),
+            None => self.ime_tools(&mut p.input, &mut p.caret),
+        }
         let s = g.s;
         let cw = self.fonts.measure(p.mono, SIZE * s, "0").max(1.0);
         let mut pen = Pen { c: &mut self.canvas, fonts: &mut self.fonts, ui: self.ui_font, bold: self.ui_bold, mono: p.mono, s, cw };
@@ -967,6 +980,11 @@ impl App {
             Pane::Timings => timings::draw_timings(&mut pen, &g, &mut p),
         }
         pen.c.restore_clip(old);
+        self.ime_tools_line(cw);
+        (p.input, p.caret) = kept.1;
+        if let (Some(e), Some(was)) = (&mut p.edit, kept.0) {
+            (e.text, e.caret) = was;
+        }
         self.tabs[self.active].dev = Some(p);
     }
 }

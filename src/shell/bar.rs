@@ -173,10 +173,17 @@ pub(super) struct Bubble {
     pub fields: Vec<(&'static str, String)>,
     /// Which part has the keys: a field, then the folder, Remove, Done.
     pub focus: usize,
-    line: Line,
+    pub line: Line,
     pub folder: (u64, String),
     /// Where its top right corner is.
     corner: (f32, f32),
+}
+
+impl Bubble {
+    /// The text of a field and the line it is edited as.
+    pub fn typed(&mut self, i: usize) -> Option<(&mut String, &mut Line)> {
+        Some((&mut self.fields.get_mut(i)?.1, &mut self.line))
+    }
 }
 
 /// A tab that was closed, to be opened again.

@@ -249,7 +249,10 @@ impl Page {
         net.opaque &= crate::apart::framed();
         // What is fetched already, or lies on the disk, is not worth another thread.
         let far = matches!(url.scheme(), "http" | "https") && !net.warm.contains_key(url.as_str());
+        net.into = if far { crate::downloads::instead(url, net, from.as_ref()) } else { None };
         let got = if far { crate::js::meanwhile(|| net.fetch(url)) } else { net.fetch(url) };
+        net.into = None;
+        crate::downloads::went();
         if got.is_err() && stay && crate::halt::over() {
             net.page = from;
             return Err(None);
@@ -265,12 +268,18 @@ impl Page {
         };
         net.sender = None;
         // A frame that may not keep files, or a tab that one opened, stays where it is.
-        if stay && crate::sandbox::given().has(crate::sandbox::Flags::DOWNLOADS) && got.as_ref().is_ok_and(crate::downloads::wanted) {
+        let barred = crate::sandbox::given().has(crate::sandbox::Flags::DOWNLOADS) && got.as_ref().is_ok_and(crate::downloads::wanted);
+        if stay && barred {
             net.page = from;
             return Err(Some(crate::downloads::Kept::not()));
         }
+        // With none to stay at there is nothing to show.
+        let got = match got {
+            Ok(r) if barred => Ok(crate::net::Resource { bytes: Vec::new(), content_type: "text/html".into(), headers: Vec::new(), ..r }),
+            other => other,
+        };
         // A file to keep is no page: where there is one on show, it stays.
-        let kept = got.as_ref().ok().filter(|r| crate::downloads::wanted(r)).map(crate::downloads::keep);
+        let kept = got.as_ref().ok().and_then(|r| crate::downloads::landed(r, !live));
         if let (Some(Ok(k)), true) = (&kept, stay) {
             net.page = from;
             return Err(Some(k.clone()));
@@ -304,7 +313,7 @@ impl Page {
             },
             Ok(r) if boxed => ("<!DOCTYPE html><title>PDF</title><p style='font-family:sans-serif'>A PDF is not shown in a frame with a sandbox.".into(), r.url),
             Ok(r) if pdf => (crate::pdf::view::page(&r, fonts), r.url),
-            Ok(_) if url.as_str() == "about:downloads" => (crate::downloads::page(), url.clone()),
+            Ok(_) if url.as_str() == crate::downloads::page::ADDRESS => (crate::downloads::page::page(), url.clone()),
             // A picture gone to by itself is shown in a page made for it.
             Ok(r) if matches!(r.url.scheme(), "http" | "https" | "file") && r.content_type.to_ascii_lowercase().starts_with("image/") && !r.content_type.contains("svg") => (crate::downloads::picture_page(&r.url), r.url),
             Ok(_) if url.as_str() == "about:help" => (crate::brand::help_page(), url.clone()),
@@ -383,6 +392,7 @@ impl Page {
         crate::pdf::view::new_page();
         crate::ext::page::new_page(url);
         crate::settings::page::new_page(url);
+        crate::downloads::page::new_page(url);
         crate::idb::new_page();
         crate::service::new_page(url, net.top.as_ref());
         net.page = Some(url.clone());
@@ -1102,6 +1112,7 @@ impl Page {
                 let secret = self.dom.element(f).is_some_and(|e| e.tag == "input" && crate::forms::input_type(e) == "password");
                 let text = if secret { "\u{2022}".repeat(raw.chars().count()) } else { raw };
                 layout::place_caret(r, f, &text, ui.caret, ui.anchor, &mut scroll, fonts);
+                crate::interact::compose::mark(r, f, &text, self.input.composing.as_ref(), fonts);
                 self.dom.ui.scroll = scroll;
             }
             crate::fields::mark(r, &self.dom, fonts);

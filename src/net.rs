@@ -119,6 +119,8 @@ pub struct Net {
     pub framed: bool,
     /// How often a service worker has led on from one address to another.
     pub hops: u8,
+    /// Who takes the answer of the next fetch as it comes, if it is a file to keep (see `downloads`).
+    pub into: Option<crate::downloads::Taker>,
     /// The scripts of the service worker that this thread is.
     pub scripts: Option<std::sync::Arc<crate::service::Scripts>>,
 }
@@ -144,9 +146,9 @@ impl Redirect {
 
 /// Fetch a page and the stylesheets, scripts and images its markup names, several at a time.
 /// Runs on a worker thread so a window stays responsive; the result goes into `Net::warm`.
-pub fn prefetch(url: &Url, again: bool) -> crate::map::HashMap<String, Resource> {
+pub fn prefetch(url: &Url, again: bool, into: Option<crate::downloads::Taker>) -> crate::map::HashMap<String, Resource> {
     let mut out = crate::map::HashMap::default();
-    let Ok(main) = crate::js::meanwhile(|| Net { again, ..Net::default() }.fetch(url)) else { return out };
+    let Ok(main) = crate::js::meanwhile(|| Net { again, into, ..Net::default() }.fetch(url)) else { return out };
     let mut wanted: Vec<(Url, &'static str)> = Vec::new();
     if main.content_type.is_empty() || main.content_type.contains("html") {
         let dom = crate::html::parse(&decode_text(&main.bytes, &main.content_type));
@@ -286,10 +288,15 @@ fn local(url: &Url) -> bool {
     }
 }
 
+/// How long a request and its answer may take, and how long those of a file to keep: systems do not
+/// take just any number for it.
+const PATIENCE: Duration = Duration::from_secs(30);
+const FOR_FILES: Duration = Duration::from_secs(7 * 24 * 3600);
+
 fn build_agent(proxy: Option<String>, plain: bool) -> ureq::Agent {
     let mut b = ureq::AgentBuilder::new()
         .timeout_connect(Duration::from_secs(10))
-        .timeout(Duration::from_secs(30))
+        .timeout(PATIENCE)
         .max_idle_connections(64)
         .max_idle_connections_per_host(12)
         .user_agent(USER_AGENT)
@@ -370,23 +377,6 @@ fn plainly(e: String, url: &Url) -> String {
     e.replace(like.as_str(), url.as_str())
 }
 
-/// The answer to somebody who no longer waits for it: a file is kept all the same.
-fn keep_late(a: Result<Answer, String>, url: &Url, tell: impl Fn(String)) {
-    let Ok(mut a) = a else { return };
-    let outline = a.outline(url);
-    if !crate::downloads::wanted(&outline) {
-        return;
-    }
-    let kept = match a.short.take() {
-        Some(e) => Err(e.to_string()),
-        None => a.unpacked().and_then(|bytes| crate::downloads::keep(&Resource { bytes, ..outline })),
-    };
-    tell(match kept {
-        Ok(k) => format!("{} is kept in Downloads (Ctrl+J)", k.name),
-        Err(e) => format!("Not kept: {e}"),
-    });
-}
-
 /// An answer as it came over the network.
 struct Answer {
     at: std::time::Instant,
@@ -422,9 +412,10 @@ impl Answer {
     }
 }
 
-/// Send a request and wait for all of the answer. A file to be kept is fetched to its end, whatever
-/// becomes of the page: `file` says whether the headers of an answer are those of one.
-fn carry(req: ureq::Request, body: Option<&[u8]>, url: &Url, file: bool, progress: &crate::halt::Progress) -> Result<Answer, String> {
+/// Send a request and wait for all of the answer. That of a file to be kept goes to `into` as it
+/// comes, whatever becomes of the page.
+fn carry(req: ureq::Request, body: Option<&[u8]>, url: &Url, into: Option<crate::downloads::Taker>, progress: &crate::halt::Progress) -> Result<Answer, String> {
+    let get = req.method() == "GET";
     let sent = match body {
         Some(b) => req.send_bytes(b),
         None => req.call(),
@@ -441,11 +432,15 @@ fn carry(req: ureq::Request, body: Option<&[u8]>, url: &Url, file: bool, progres
             a.headers.push((n.clone(), resp.all(&n).into_iter().map(str::to_string).collect()));
         }
     }
-    let keep = file && crate::downloads::wanted(&a.outline(url));
-    progress.begun.store(!keep, std::sync::atomic::Ordering::SeqCst);
-    let whose = if keep { None } else { crate::halt::mine() };
+    progress.begun.store(true, std::sync::atomic::Ordering::SeqCst);
+    let outline = a.outline(url);
+    if let Some(into) = into.filter(|i| i.wants(&outline)) {
+        let id = into.take(outline, resp.into_reader(), get);
+        a.headers.push((crate::downloads::COMING.into(), vec![id]));
+        return Ok(a);
+    }
     let Answer { bytes, short, .. } = &mut a;
-    *short = crate::halt::under(whose, || resp.into_reader().take(MAX_BODY).read_to_end(bytes)).err();
+    *short = resp.into_reader().take(MAX_BODY).read_to_end(bytes).err();
     Ok(a)
 }
 
@@ -746,8 +741,12 @@ impl Net {
             return Ok(Resource { bytes: e.bytes, content_type: e.content_type, url: e.url, status: 200, headers: e.headers });
         }
         let mut req = begin(url, method);
-        if let Some(t) = self.patience {
-            req = req.timeout(t);
+        // A file may take longer than anything else: how long is then up to us, where the connection
+        // passes through our hands.
+        let long = self.into.is_some() && (url.scheme() == "https" || proxy().is_none() || local(url));
+        let patience = self.patience.unwrap_or(PATIENCE);
+        if long || self.patience.is_some() {
+            req = req.timeout(if long { FOR_FILES } else { patience });
         }
         let given = |n: &str| ask.headers.iter().any(|h| h.0.eq_ignore_ascii_case(n));
         for (k, v) in ask.headers {
@@ -762,7 +761,9 @@ impl Net {
         if !given("accept-language") {
             req = req.set("Accept-Language", "en-US,en;q=0.9");
         }
-        req = req.set("Accept-Encoding", "gzip, deflate, br");
+        if !given("accept-encoding") {
+            req = req.set("Accept-Encoding", "gzip, deflate, br");
+        }
         if let Some(o) = ask.origin {
             req = req.set("Origin", o);
         }
@@ -780,13 +781,9 @@ impl Net {
             req = req.set(k, v);
         }
         watch.iter_mut().for_each(|w| w.sends(&req, body));
-        let (own, to, file) = (body.map(<[u8]>::to_vec), url.clone(), ask.document && self.top.is_none());
-        let tell = crate::halt::teller();
-        let late = {
-            let to = to.clone();
-            move |a| keep_late(a, &to, tell)
-        };
-        let got = crate::halt::aside(move |p| carry(req, own.as_deref(), &to, file, p), late);
+        let (own, to, into) = (body.map(<[u8]>::to_vec), url.clone(), self.into.clone());
+        let most = if long { crate::halt::Patience::Until(std::time::Instant::now() + patience) } else { crate::halt::Patience::Any };
+        let got = crate::halt::aside(move |p| crate::halt::patient(most, || carry(req, own.as_deref(), &to, into, p)), drop);
         let mut a = got.unwrap_or_else(|| Err(STOPPED.into())).map_err(|e| plainly(e, url))?;
         watch.iter_mut().for_each(|w| w.answered(a.at));
         let length_known = a.header("content-length").is_some();
@@ -831,7 +828,7 @@ impl Net {
             return Ok(Resource { bytes, content_type, url: url.clone(), status, headers });
         }
         let r = Resource { bytes, content_type, url: url.clone(), status, headers };
-        if cacheable {
+        if cacheable && !r.headers.iter().any(|h| h.0 == crate::downloads::COMING) {
             crate::cache::put(&key, &r);
         }
         Ok(r)

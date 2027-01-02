@@ -318,6 +318,11 @@ impl Keeper {
         }
         self.due = None;
         let page = page?;
+        // What an input method is still putting together is no part of the form yet.
+        if page.input.composing.is_some() {
+            self.due = Some(Instant::now() + Duration::from_secs(1));
+            return None;
+        }
         let now = form(&page.dom);
         if now == self.told {
             return None;

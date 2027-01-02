@@ -5,7 +5,7 @@ README is the scoreboard: every item here should end up moving an event there.
 
 ## How long it will take
 
-**About 242 hours of work, which is likely to be one to two weeks** (estimated on 1 January 2027).
+**About 239 hours of work, which is likely to be one to two weeks** (estimated on 1 January 2027).
 That is with coding agents doing the work, about three at a time:
 
 - Three at a time without a pause would be under 4 days, and one at a time 11 days.
@@ -25,11 +25,11 @@ Chrome in every page.
 |---|---:|---:|---:|---:|---:|---:|
 | 1. Targets | 1 | 1 | 0 | 0 | 0 | 0.5 |
 | 2. Extensions | 10 | 0 | 5 | 5 | 0 | 17.5 |
-| 3. Engine | 68 | 12 | 33 | 12 | 11 | 157 |
-| 4. Browser features | 23 | 5 | 8 | 6 | 4 | 57.5 |
+| 3. Engine | 69 | 14 | 32 | 12 | 11 | 157 |
+| 4. Browser features | 22 | 6 | 6 | 6 | 4 | 56 |
 | 5. Benchmarks | 6 | 3 | 3 | 0 | 0 | 4.5 |
 | 6. Housekeeping | 4 | 1 | 3 | 0 | 0 | 3.5 |
-| **All** | **112** | **22** | **51** | **24** | **15** | **242** |
+| **All** | **112** | **25** | **49** | **23** | **15** | **239** |
 
 **Sizes** are working time for one coding agent, with its tests, builds and fixes:
 
@@ -162,9 +162,9 @@ Done:
 | 3.14 | WebAssembly compiled, once 3.8 is there | L |
 | 3.15 | `beforeunload` with its "leave this page?", and `pagehide` and `unload`, none of which a page hears yet: the window has to ask the page before it closes a tab, goes elsewhere or quits, and not wait for one that does not answer. Dialogs of a frame that is of the page's origin but stands inside one of another | M |
 | 3.17 | Frames, what is left: documents of one origin that are kept by different threads (one within a frame of another origin, or in two such frames) reaching into each other; scrolling a frame sideways, and `scrollIntoView` from a frame of another origin scrolling the page around it; frames where they were when a page is come back to from another; PDFs in a sandbox | M |
-| 3.18 | Editing, what is left: composed text (3.20) in editable content, not only in fields; lists made inside a `<p>` or a heading, and `formatBlock` on an item of a list, as Chrome has them; Delete before a table marking it; `insertHTML` of several paragraphs in the middle of a text. `src/testpages/editing/differs.txt` has each case | S |
+| 3.18 | Editing, what is left: lists made inside a `<p>` or a heading, and `formatBlock` on an item of a list, as Chrome has them; Delete before a table marking it; `insertHTML` of several paragraphs in the middle of a text. `src/testpages/editing/differs.txt` has each case | S |
 | 3.19 | Folders that are empty within one that is dropped on a page, which are left out, and `webkitEntries`; the spelling checker tried on a real Mac, and on Linux with its dictionaries; an eyedropper, which only browsers made from Chromium have | S |
-| 3.20 | Input methods for composed text | M |
+| 3.20 | Input methods, what is left: trying them by hand, as tests only play their events (Chinese, Japanese and Korean, dead keys, the emoji panel, where the list of candidates stands; on Windows, macOS and Linux); a press inside what is being put together, which ends it here and not in Chrome; the physical key in `code` of a `Process` key | S |
 
 ### HTML
 
@@ -319,6 +319,7 @@ Done:
 | 3.62 | Content Security Policy: `style` attributes, `form-action`, `object-src`, `media-src`, `sandbox`, `report-uri` and `report-to` | M |
 | 3.63 | Certificate error pages, a way to look at a site's certificate, the HSTS preload list | M |
 | 3.64 | Proxies: the system's settings, SOCKS, automatic configuration, WebSockets through one | M |
+| 3.77 | A proper user agent, so that fewer sites answer 403. Decided by Mark on 2 January 2027: the usual names of Chrome with Swish at the end (`… AppleWebKit/537.36 (KHTML, like Gecko) Chrome/… Safari/537.36 Swish/0.1`), as Edge and Opera do, in place of `Gliss/0.1 Swish/0.1`. `navigator` and workers say the same, and `Sec-CH-UA` and `navigator.userAgentData` agree with it and name Swish. Measure before and after which popular sites refuse, and that none comes out worse for being sent Chrome's code | S |
 | 3.65 | Device APIs (WebUSB, Web Serial, Web Bluetooth): last, and only behind a permission prompt | XL |
 
 ## 4. Browser features
@@ -380,7 +381,7 @@ Done:
 |---|---|:---:|
 | 4.2 | Menus: undo and redo, downloads | S |
 | 4.4 | Bookmarks and history, what is left: the history of other browsers, separators, showing what a bookmarklet returns as a page, the list of the Back button after a long press | S |
-| 4.5 | Downloads: progress, pausing, files over 64 MB, saving a page with all that it brings in, `Ctrl+S`, asking where for every file, opening the folder | M |
+| 4.5 | Downloads, what is left: saving a page with all that it brings in (its pictures, styles and scripts) | S |
 | 4.6 | Session restore: going on by itself after the system was shut down, state of pages that JSON cannot hold | S |
 | 4.8 | Tabs: dragging, pinning, searching; full screen | M |
 | 4.9 | Printing web pages, `window.print()` and its events: pages laid out for paper (3.37) as a `Pages` of `src/print.rs`, which has the panel, the printers and the spooling; and writing them as PDF | L |

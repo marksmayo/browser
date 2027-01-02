@@ -36,13 +36,13 @@
     {
       "category": "HTML",
       "event": "Forms: typing and submission",
-      "ours": "silver",
+      "ours": "gold",
       "chrome": "gold",
       "firefox": "gold",
       "edge": "gold",
       "safari": "gold",
       "opera": "gold",
-      "note": "Swish: text editing with selection, clipboard and undo, lists, checkboxes, validation, keyboard focus, fields and pickers for dates, times, colours and files, suggestions from a datalist, messages at invalid fields, GET and POST with files; content that can be edited (contenteditable, designMode, execCommand) with an undo of its own, which Quill, ProseMirror, Lexical and Trix work in; misspelt words underlined, with suggestions, by the system's own checker or the dictionaries installed; lists and pickers that reach out of small frames; forms sent into frames; whole folders, which the user is asked about; no input methods for composed text yet, in fields or in editable content"
+      "note": "Swish: text editing with selection, clipboard and undo, lists, checkboxes, validation, keyboard focus, fields and pickers for dates, times, colours and files, suggestions from a datalist, messages at invalid fields, GET and POST with files; content that can be edited (contenteditable, designMode, execCommand) with an undo of its own, which Quill, ProseMirror, Lexical and Trix work in; misspelt words underlined, with suggestions, by the system's own checker or the dictionaries installed; lists and pickers that reach out of small frames; forms sent into frames; whole folders, which the user is asked about; text put together with the system's input methods, in fields, frames and editable content, told to scripts in Chrome's order (tested by playing its events, not yet by hand)"
     },
     {
       "category": "HTML",
@@ -58,7 +58,7 @@
     {
       "category": "HTML",
       "event": "Frames (iframe, object)",
-      "ours": "gold",
+      "ours": "silver",
       "chrome": "gold",
       "firefox": "gold",
       "edge": "gold",
@@ -654,7 +654,7 @@
       "firefox": "gold",
       "edge": "gold",
       "safari": "gold",
-      "opera": "gold", "note": "Swish: files that are attachments or cannot be shown are kept in the Downloads folder under a name no file there has, as are links marked download; listed at about:downloads (Ctrl+J). Up to 64 MB, without progress or pausing. PDF files are printed, with a panel for pages, copies, size, colour, sides and paper, or saved as PDF; web pages are not"},
+      "opera": "gold", "note": "Swish: files that are attachments or cannot be shown are kept in the Downloads folder under a name no file there has, as are links marked download; written to the disk as they come, of any size, with progress, pausing, resuming, cancelling and trying again at about:downloads (Ctrl+J), which opens files and their folders; the rest of one that was cut off is asked for where the server shows that it is the same; the folder can be chosen, or asked for each time; Ctrl+S saves the page, without what it brings in. PDF files are printed, with a panel for pages, copies, size, colour, sides and paper, or saved as PDF; web pages are not"},
     {
       "category": "Browser",
       "event": "Developer tools",

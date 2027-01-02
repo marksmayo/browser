@@ -213,6 +213,8 @@ pub enum Pass {
     Choose(crate::files::Ask, std::sync::mpsc::Sender<Cmd>),
     Folders(Url, (f32, f32), Vec<std::path::PathBuf>, std::sync::mpsc::Sender<Cmd>),
     Dropped(Vec<std::path::PathBuf>),
+    /// What was being put together in the frame is over, and not by the input method.
+    Composed,
     /// The user is to be asked whether it may: the microphone, for a page at this address, or the clipboard, for
     /// this origin.
     Microphone(Url),
@@ -236,6 +238,8 @@ struct Kid {
     height: f32,
     picture: Option<Rc<Image>>,
     caret: Option<crate::caret::Caret>,
+    /// What has the keyboard in it takes text from an input method, and where.
+    place: Option<crate::ime::Place>,
     /// The room the picture was painted for, in pixels of the screen.
     drawn: (usize, usize),
     loaded: bool,
@@ -473,6 +477,11 @@ pub fn lately() -> bool {
     ACTED.with(|a| a.get()).is_some_and(|t| t.elapsed() < ACTING)
 }
 
+/// When the user last did something on the page of this thread.
+pub fn acted_at() -> Option<Instant> {
+    ACTED.with(|a| a.get())
+}
+
 /// What the user did has been answered, and allows no more.
 pub fn spend() {
     ACTED.with(|a| a.set(None));
@@ -597,7 +606,7 @@ pub fn open(el: NodeId, url: Url, framed: Framed, room: (f32, f32), sends: Optio
         });
         a.loads += 1;
         let scale = crate::css::device_scale();
-        let mut kid = Kid { remote, url: url.clone(), room: (room.0.max(1.0), room.1.max(1.0), scale), scroll: 0.0, height: 0.0, picture: None, caret: None, drawn: (0, 0), floats: Vec::new(), around: None, loaded: false, owed: 0, load: a.loads, stopped: 0, link: (None, Cursor::Auto), editable: Editable::default(), shown: true, given: None, sends: None, listening: false, thread, tree: Tree::default(), replaces: false };
+        let mut kid = Kid { remote, url: url.clone(), room: (room.0.max(1.0), room.1.max(1.0), scale), scroll: 0.0, height: 0.0, picture: None, place: None, caret: None, drawn: (0, 0), floats: Vec::new(), around: None, loaded: false, owed: 0, load: a.loads, stopped: 0, link: (None, Cursor::Auto), editable: Editable::default(), shown: true, given: None, sends: None, listening: false, thread, tree: Tree::default(), replaces: false };
         kid.remote.send(Cmd::Far(Down::Framed(Box::new(framed))));
         kid.remote.send(Cmd::Visible(VISIBLE.with(|v| v.get())));
         kid.view();
@@ -697,6 +706,19 @@ pub fn passed() -> Vec<Pass> {
 /// The caret in that picture.
 pub fn caret(el: NodeId) -> Option<crate::caret::Caret> {
     APART.with(|a| a.borrow().kids.get(&el).and_then(|k| k.caret.clone()))
+}
+
+/// The same of a field that takes text from an input method, if the frame has the keyboard.
+pub fn typing_at(el: NodeId) -> Option<crate::ime::Rect> {
+    APART.with(|a| a.borrow().kids.get(&el).filter(|_| a.borrow().focus == Some(el)).and_then(|k| k.place?.0))
+}
+
+/// Whether what has the keyboard takes such text, if that is in a frame.
+pub fn takes_text() -> Option<bool> {
+    APART.with(|a| {
+        let a = a.borrow();
+        a.focus.and_then(|el| a.kids.get(&el)).map(|k| k.place.is_some())
+    })
 }
 
 /// The picture to draw in the frame of an element.
@@ -914,6 +936,7 @@ pub fn gather(dom: &Dom, at: &Url) -> Option<(Url, Option<Along>)> {
                         (kid.height, kid.scroll, kid.editable, kid.drawn) = (frame.height, frame.scroll, frame.editable, (frame.w, frame.h));
                         kid.picture = Some(Rc::new(pictured(&frame, DARK.get())));
                         kid.caret = frame.caret;
+                        kid.place = frame.place;
                         a.changed = true;
                     }
                     Note::Link(link, cursor) => {
@@ -944,6 +967,7 @@ pub fn gather(dom: &Dom, at: &Url) -> Option<(Url, Option<Along>)> {
                             a.passed.push(Pass::Wheel(dy));
                         }
                     }
+                    Note::Composed if a.focus == Some(el) => a.passed.push(Pass::Composed),
                     Note::KeyUnhandled(name) => {
                         let by = key_scrolls(&name, kid.room.1);
                         if by == 0.0 || !kid.scroll_to(kid.scroll + by) {
@@ -1336,6 +1360,16 @@ impl Page {
             true
         })
     }
+
+    /// The same of what an input method has to say.
+    pub(crate) fn far_compose(&mut self, step: &crate::ime::Step) -> bool {
+        APART.with(|a| {
+            let a = a.borrow();
+            let Some(kid) = a.focus.and_then(|el| a.kids.get(&el)) else { return false };
+            kid.remote.send(Cmd::Compose(step.clone()));
+            true
+        })
+    }
 }
 
 #[cfg(test)]
@@ -1546,9 +1580,14 @@ pub(crate) mod tests {
         assert_eq!((spot.id, spot.at), (6, Some((100.0, 55.0))));
         // What is done about the place is done by the page there.
         let (tx, rx) = channel();
-        let save = Cmd::Save(crate::interact::aside::Want::Link, Box::new(move |got| tx.send(got.map(|g| g.bytes)).unwrap()));
+        let save = Cmd::Save(crate::interact::aside::Want::Link, Box::new(move |got| tx.send(got.map(|g| g.job)).unwrap()));
         assert!(hand_on(save).is_none());
-        assert_eq!(rx.recv_timeout(Duration::from_secs(20)).unwrap().unwrap(), b"kept");
+        // It is on its way when the answer comes, and goes where the user says.
+        let job = rx.recv_timeout(Duration::from_secs(20)).unwrap().unwrap().expect("a file on its way");
+        let to = std::env::temp_dir().join(format!("swish-far-{}", crate::hoard::random_name()));
+        job.put(crate::downloads::Place::At(to.clone()));
+        assert_eq!((job.wait().path, std::fs::read(&to).unwrap()), (to.clone(), b"kept".to_vec()));
+        std::fs::remove_file(to).unwrap();
         let before = asked.load(Ordering::Relaxed);
         assert!(hand_on(Cmd::ReloadFrame).is_none());
         assert!(p.until(|p| p.title() == "load|20,60|load"), "{}", p.title());
@@ -1719,6 +1758,23 @@ pub(crate) mod tests {
             assert!(p.page.key(&mut p.net, &mut p.fonts, key, key, 0, false));
         }
         assert!(p.until(|p| p.title() == "h|hi"), "{}", p.title());
+    }
+
+    #[test]
+    fn an_input_method_goes_to_the_page_in_the_frame() {
+        use crate::ime::{Preedit, Step};
+        let other = serve(|_, _| html("", "<!DOCTYPE html><body style='margin:0'><input id=i style='margin:20px;width:100px'><script>i.addEventListener('compositionend',()=>parent.postMessage(i.value,'*'))</script>"));
+        let url = around(&other, "/", "addEventListener('message',e=>say(e.data));addEventListener('compositionupdate',()=>say('told'))");
+        let mut p = Shown::live(&url);
+        assert!(p.until(|p| p.pixel(30, 32) != 0) && takes_text().is_none());
+        p.page.pointer_down(&mut p.net, &mut p.fonts, 40.0, 32.0, 1);
+        p.page.pointer_up(&mut p.net, &mut p.fonts, 40.0, 32.0, 1);
+        // The caret is told of in the picture of the page around.
+        assert!(p.until(|p| { p.pixel(1, 1); takes_text() == Some(true) && crate::ime::take().is_some_and(|r| r.0 >= 20.0 && r.1 >= 20.0 && r.3 < 60.0) }));
+        p.page.compose(&mut p.net, &mut p.fonts, Step::Preedit(Preedit::new("に", None)));
+        p.page.compose(&mut p.net, &mut p.fonts, Step::Commit("日".into()));
+        assert!(p.until(|p| p.title().ends_with("日")), "{}", p.title());
+        assert!(!p.title().contains("told"), "the page around does not hear of it");
     }
 
     #[test]

@@ -64,10 +64,13 @@ mod bar;
 mod blink;
 mod chooser;
 mod context;
+#[cfg(not(test))]
+pub(crate) use context::ask as ask_where;
 pub(crate) use chooser::{choose_file, choose_folder};
 mod dev;
 mod dialogs;
 mod findbar;
+mod ime;
 mod omnibox;
 mod prefs;
 mod session;
@@ -275,6 +278,8 @@ struct App {
     caret: Option<crate::caret::Caret>,
     caret_from: std::time::Instant,
     caret_on: bool,
+    /// The system's input method, for text that is put together before it is typed.
+    ime: ime::Method,
     /// The window is the one in front.
     focused: bool,
     /// The bookmarks bar, the lists and the bubble of the places, and the editing of the address.
@@ -1043,6 +1048,7 @@ impl App {
             Note::Spot(spot) => self.spot_told(i, spot),
             // A tab's page is in no frame.
             Note::Up(_) | Note::Floats(_) => {}
+            Note::Composed => self.ime_ended(i),
             Note::KeyUnhandled(name) => {
                 if active {
                     let page = vh * 0.9;
@@ -1054,6 +1060,7 @@ impl App {
                         "Home" => self.scroll_by(-f32::MAX),
                         "End" => self.scroll_by(f32::MAX),
                         "Escape" => self.stop(),
+                        "Ctrl+s" => drop(self.run(Act::SavePage)),
                         _ => {}
                     }
                 }
@@ -1246,6 +1253,7 @@ impl App {
 
         self.caret = None;
         crate::caret::forget();
+        crate::ime::take();
         // Page: the frame its thread last painted. It may be for another scroll offset or size
         // (the thread is catching up, or busy): what overlaps is shown where it now belongs.
         self.send_view(self.active);
@@ -1629,7 +1637,7 @@ pub(crate) fn page_view(px: (f32, f32), scale: f32, zoom: f32) -> (f32, f32, f32
 impl App {
     /// Anything but a key.
     fn event(&mut self, event: WindowEvent) -> bool {
-        if self.session_event(&event) || self.ask_event(&event) || self.dialog_event(&event) {
+        if self.ime_event(&event) || self.session_event(&event) || self.ask_event(&event) || self.dialog_event(&event) {
             return false;
         }
         // The developer tools see what happens first, and keep what is theirs.
@@ -1828,6 +1836,9 @@ impl App {
     fn key_event(&mut self, key: &Key, text: Option<&str>, pressed: bool, repeat: bool) -> bool {
         if pressed {
             self.steady();
+            if self.ime_key(key) {
+                return false;
+            }
         }
         if self.ask_key(key, pressed, repeat) || self.dialog_key(key, text, pressed, repeat) || self.session_key(key, pressed) || self.dev_keys(key, text, pressed) {
             return false;
@@ -1911,6 +1922,8 @@ impl App {
             Key::Named(NamedKey::F5) => quit |= self.run(Act::Reload),
             // With the keyboard in the page, the page gets it like any other key.
             Key::Character(c) if ctrl && !alt && !shift && self.editing && c.eq_ignore_ascii_case("p") && self.tabs[self.active].prints => quit |= self.run(Act::Print),
+            // So does this one, which comes back if the page has no use for it.
+            Key::Character(c) if ctrl && !alt && !shift && self.editing && c.eq_ignore_ascii_case("s") => quit |= self.run(Act::SavePage),
             Key::Named(NamedKey::F9) => quit |= self.run(Act::Reader),
             Key::Named(NamedKey::F1) => quit |= self.run(Act::Help),
             Key::Named(NamedKey::ArrowLeft) if alt => quit |= self.run(Act::Back),
@@ -1981,7 +1994,7 @@ impl ApplicationHandler for App {
             WindowEvent::KeyboardInput { event, .. } => self.key_event(&event.logical_key, event.text.as_deref(), event.state == ElementState::Pressed, event.repeat),
             event => self.event(event),
         };
-        if quit {
+        if quit && self.may_close() {
             el.exit();
         }
     }
@@ -1989,6 +2002,9 @@ impl ApplicationHandler for App {
     /// Between window events: take in what the page threads sent. They wake the window when
     /// they have something; while a page is on its way the progress bar keeps moving.
     fn about_to_wait(&mut self, el: &ActiveEventLoop) {
+        if self.aside.leave {
+            return el.exit();
+        }
         self.read_notes();
         self.files_chosen();
         self.places_tick();
@@ -1996,6 +2012,7 @@ impl ApplicationHandler for App {
         let due = self.session_tick();
         let held = self.files_tick();
         let blink = self.blink();
+        self.ime_tick();
         if self.tabs.iter().any(|t| t.loading.is_some()) {
             if self.tabs[self.active].loading.is_some() {
                 self.redraw();
@@ -2113,6 +2130,7 @@ fn new_app(url: Url, size: (u32, u32), wake: Wake, live: bool) -> App {
         caret: None,
         caret_from: std::time::Instant::now(),
         caret_on: true,
+        ime: ime::Method::new(),
         focused: true,
         places: bar::Places::new(),
         session: session::Session::new(),
@@ -2136,6 +2154,7 @@ pub fn run(url: Url, size: (u32, u32), zoom: f32) {
         let _ = proxy.send_event(());
     });
     let mut app = new_app(url, size, wake, true);
+    app.hear();
     app.tabs[0].zoom = zoom;
     app.session_prepare(std::env::var("SWISH_REOPEN").ok().as_deref());
     // The places are read meanwhile, on a thread of their own: the window does not wait for them.
@@ -2144,6 +2163,7 @@ pub fn run(url: Url, size: (u32, u32), zoom: f32) {
         eprintln!("error: {e}");
     }
     app.places_end();
+    crate::downloads::leave();
 }
 
 /// Render the window, chrome included, without opening it: one tab per URL, the first one active,
@@ -3206,6 +3226,8 @@ mod tests {
         let without = app.canvas.px.clone();
         let changed = with.iter().zip(&without).filter(|(a, b)| a != b).count();
         assert!(changed > 10 && changed < 200, "{changed}");
+        // (On a busy machine its next turn may have come meanwhile.)
+        app.caret_from = std::time::Instant::now() - Duration::from_millis(600);
         assert!(draw(&mut app) == without);
         // A key brings it back.
         app.steady();
@@ -3256,7 +3278,8 @@ mod tests {
         // At twice the scale everything is twice the size; a menu of the page opens on the page.
         let page = snapshot(&urls[1..], (640, 400), 2.0, 1.0, Some("page"));
         assert_eq!((page.w, page.h), (640, 400 + 216));
-        assert_eq!(at(&page, 640 * 2 / 5 + 20, 216 + 120 + 20), 0xFF_FFFF);
+        // (Looked at beside its last entry, from below: without a printer it is an entry shorter.)
+        assert_eq!(at(&page, 640 * 2 / 5 + 20, page.h - 4 - 10 - 28), 0xFF_FFFF);
         let plain = snapshot(&urls, (640, 400), 1.0, 1.5, Some("no such menu"));
         assert_eq!(at(&plain, 600, 300), 0xC8_0000);
         assert_ne!(view.px, plain.px);
@@ -3300,8 +3323,13 @@ mod tests {
     include!("shell/stop_tests.rs");
     // What the window does when a setting changes.
     include!("shell/prefs_tests.rs");
+    include!("shell/download_tests.rs");
     // What pages ask with `alert`, `confirm` and `prompt`.
     include!("shell/dialog_tests.rs");
     // The menu for a place on the page.
     include!("shell/context_tests.rs");
+    // Input methods.
+    mod ime_tests {
+        include!("shell/ime_tests.rs");
+    }
 }

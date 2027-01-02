@@ -177,6 +177,9 @@ pub fn ask(page: &Url, text: &str) -> String {
     if page.as_str() == crate::settings::page::ADDRESS {
         return crate::settings::page::ask(page, text);
     }
+    if page.as_str() == crate::downloads::page::ADDRESS {
+        return crate::downloads::page::ask(page, text);
+    }
     let which = match page.as_str().split(['?', '#']).next().unwrap_or("") {
         "about:history" => 'h',
         "about:bookmarks" => 'b',

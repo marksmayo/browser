@@ -522,6 +522,7 @@ pub(super) fn draw_console(pen: &mut Pen, g: &Geom, p: &mut Panel) {
             caret_x = x + (left - skip) as f32 * pen.cw;
             if typing {
                 pen.c.fill_rect(caret_x, y + 2.0 * s, caret_x + (1.5 * s).max(1.0), y + g.line - 2.0 * s, EMBER);
+                crate::ime::at(pen.c, (caret_x, y + 2.0 * s, caret_x + 1.0, y + g.line - 2.0 * s));
             }
             // The first of what could come next, after the typing.
             if let Some(h) = p.hints.as_ref().filter(|_| p.caret == p.input.chars().count()) {

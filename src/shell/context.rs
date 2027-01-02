@@ -27,6 +27,8 @@ pub(super) struct Aside {
     point: (f32, f32),
     /// What came of saving, for the user to be told.
     told: (Sender<String>, Receiver<String>),
+    /// The user has said that the window may close, though files are on their way.
+    pub(super) leave: bool,
     /// Where a test would have a file put, and what the user would have been asked.
     #[cfg(test)]
     pub answer: Option<PathBuf>,
@@ -42,6 +44,7 @@ impl Aside {
             key: false,
             point: (0.0, 0.0),
             told: channel(),
+            leave: false,
             #[cfg(test)]
             answer: None,
             #[cfg(test)]
@@ -99,7 +102,7 @@ fn commands(name: &str, folder: Option<&Path>) -> Vec<Command> {
 }
 
 /// Ask the user where to save a file. `None` if there is no way to; nothing in it if they would rather not.
-fn ask(name: &str) -> super::Chosen {
+pub(crate) fn ask(name: &str) -> super::Chosen {
     // No test ever opens one.
     if cfg!(test) {
         return None;
@@ -115,6 +118,15 @@ fn ask(name: &str) -> super::Chosen {
 /// Save what was fetched where the user says. Answers what to tell them, if anything.
 fn keep(got: Result<Got, String>, ask: impl FnOnce(&str) -> super::Chosen) -> String {
     let done = got.and_then(|g| match ask(&g.name) {
+        // What is on its way goes on meanwhile, and tells by itself how it ends.
+        said if g.job.is_some() => {
+            let job = g.job.unwrap();
+            match &said {
+                Some(Some(path)) => job.put(crate::downloads::Place::At(path.clone())),
+                _ => job.cancel(),
+            }
+            said.map(|_| String::new()).ok_or("there is nothing on this system to ask where with".to_string())
+        }
         None => Err("there is nothing on this system to ask where with".to_string()),
         Some(None) => Ok(String::new()),
         Some(Some(path)) => crate::downloads::put(&path, &g.bytes, &g.from).map(|k| format!("{} is saved in {}", k.name, path.parent().unwrap_or(&path).display())),
@@ -123,6 +135,24 @@ fn keep(got: Result<Got, String>, ask: impl FnOnce(&str) -> super::Chosen) -> St
 }
 
 impl App {
+    /// Have it told here what becomes of downloads.
+    pub(super) fn hear(&self) {
+        let (told, wake) = (self.aside.told.0.clone(), self.wake.clone());
+        crate::downloads::listen(move |text| {
+            let _ = told.send(text);
+            wake();
+        });
+    }
+
+    /// May the window close? If files are on their way, the user is asked first.
+    pub(super) fn may_close(&mut self) -> bool {
+        let n = crate::downloads::under_way();
+        if n > 0 && !self.aside.leave {
+            self.ask_to_leave(n);
+        }
+        n == 0 || self.aside.leave
+    }
+
     /// Whatever the user does, a menu that was asked for and has not come is not wanted any more.
     pub(super) fn aside_over(&mut self) {
         self.spot_at = None;

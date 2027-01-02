@@ -25,8 +25,6 @@ pub enum Cmd {
     Again,
     /// What was under way has been stopped (see `Remote::stop`): the page is to hear of it.
     Stop,
-    /// Something for the user to know, found out by a thread that the page no longer waits for.
-    Say(String),
     /// Whether the tab is the one on show. A hidden tab paints nothing and checks its timers rarely.
     Visible(bool),
     /// The main button went down or up at a point of the document.
@@ -34,6 +32,8 @@ pub enum Cmd {
     Release { x: f32, y: f32, clicks: u32 },
     /// `text` is what the key types; `mods` says which of Shift, Ctrl and Alt are held (see `interact`).
     Key { name: String, text: String, mods: u32, down: bool },
+    /// What an input method has for whatever has the focus.
+    Compose(crate::ime::Step),
     /// The pointer is at a point of the document: what is there?
     Hover(f32, f32),
     /// The pointer left the page.
@@ -126,6 +126,8 @@ pub enum Note {
     Typed { id: u64, form: crate::trail::Form },
     /// The page left a key alone; the window may act on it.
     KeyUnhandled(String),
+    /// What an input method was putting together is over, but not by its doing: it is to let go of it.
+    Composed,
     /// What was looked for shows at so many places, of which this one (from one) is in hand.
     /// The marks are the shares of the page's height at which they are, if those are others than before.
     Found { at: usize, of: usize, marks: Option<Vec<f32>> },
@@ -190,6 +192,8 @@ pub struct Frame {
     pub prints: bool,
     /// Where the caret is, for whoever shows this to have it blink.
     pub caret: Option<crate::caret::Caret>,
+    /// What has the focus takes text from an input method, and where.
+    pub place: Option<crate::ime::Place>,
     /// The page may be seen through, as its background lets through what is behind it; and it is a dark one, or not.
     pub clear: Option<bool>,
 }
@@ -236,9 +240,13 @@ pub fn spawn(wake: impl Fn() + Send + 'static) -> Remote {
     let (notes, rx) = std::sync::mpsc::channel();
     let own = tx.clone();
     let line: Arc<crate::halt::Line> = Default::default();
-    let (theirs, say) = (line.clone(), tx.clone());
+    let theirs = line.clone();
+    #[cfg(test)]
+    let book = crate::downloads::book();
     let spawned = std::thread::Builder::new().name("page".into()).stack_size(64 << 20).spawn(move || {
-        crate::halt::attend(theirs, move |text| drop(say.send(Cmd::Say(text))));
+        crate::halt::attend(theirs);
+        #[cfg(test)]
+        crate::downloads::share(book);
         run(cmds, notes, wake, own);
     });
     if let Err(e) = spawned {
@@ -322,10 +330,7 @@ impl<W: Fn()> Host<W> {
             out.push(Note::ScrollTo(y, page.height));
         }
         for (url, name) in std::mem::take(&mut page.pending_keep) {
-            out.push(Note::Notice(match crate::halt::under(None, || crate::downloads::fetch(&mut self.net, &url, &name)) {
-                Ok(k) => format!("{} is kept in Downloads (Ctrl+J)", k.name),
-                Err(e) => format!("Not kept: {e}"),
-            }));
+            crate::halt::under(None, || crate::downloads::linked(&mut self.net, &url, &name));
         }
         if let Some(ask) = page.pending_ask.take() {
             out.push(Note::Choose(ask, self.own.clone()));
@@ -340,6 +345,7 @@ impl<W: Fn()> Host<W> {
         if let Some(d) = page.pending_history.take() {
             out.push(Note::History(d));
         } else if let Some((u, body)) = page.pending_nav.take() {
+            crate::downloads::sent(&u);
             // The window will ask for this address in a moment: keep what a form sends with it.
             self.post = body.map(|b| (u.clone(), b));
             self.sender = crate::apart::blame(&u);
@@ -421,7 +427,7 @@ impl<W: Fn()> Host<W> {
                     self.tell(Note::Stage("Fetching"));
                     // What is fetched ahead is fetched as for a page of its own, which one in a frame is not.
                     if self.net.post.is_none() && self.net.top.is_none() {
-                        self.net.warm = crate::net::prefetch(&url, self.net.again);
+                        self.net.warm = crate::net::prefetch(&url, self.net.again, crate::downloads::instead(&url, &self.net, self.page.as_ref().map(|p| &p.url)));
                         if halt.over() && !self.net.warm.contains_key(url.as_str()) && self.page.is_some() {
                             return self.unanswered(id, &halt);
                         }
@@ -440,7 +446,8 @@ impl<W: Fn()> Host<W> {
                     Err(None) => return self.unanswered(id, &halt),
                     Err(Some(kept)) => {
                         crate::halt::done(&halt);
-                        if !kept.name.is_empty() {
+                        // What becomes of one on its way is told by others, and of one that was not let nothing.
+                        if !kept.coming && !kept.name.is_empty() {
                             self.tell(Note::Notice(format!("{} is kept in Downloads (Ctrl+J)", kept.name)));
                         }
                         self.tell(Note::Stayed { id });
@@ -515,6 +522,9 @@ impl<W: Fn()> Host<W> {
 
     /// Tell the window what was typed into the page, if it is time to.
     fn typed(&mut self, leaving: bool) {
+        if let Some(p) = self.page.as_mut().filter(|_| leaving) {
+            p.drop_composing();
+        }
         if let Some((id, form)) = self.trail.look(self.page.as_ref(), leaving) {
             self.tell(Note::Typed { id, form });
         }
@@ -530,6 +540,7 @@ impl<W: Fn()> Host<W> {
             self.tell(match pass {
                 Pass::Wheel(dy) => Note::WheelUnhandled(dy),
                 Pass::Key(name) => Note::KeyUnhandled(name),
+                Pass::Composed => Note::Composed,
                 Pass::Link(link, cursor) => Note::Link(link, cursor),
                 Pass::Open(url) => Note::OpenTab(url),
                 Pass::Notice(text) => Note::Notice(text),
@@ -574,9 +585,17 @@ impl<W: Fn()> Host<W> {
         }
     }
 
+    /// Have the input method let go, if what it was putting together was ended by something else.
+    fn composed(&mut self) {
+        if self.page.as_mut().is_some_and(|p| std::mem::take(&mut p.input.composed)) {
+            self.tell(Note::Composed);
+        }
+    }
+
     fn paint(&mut self) {
         let (scroll, vw, vh) = self.view;
         let Some(page) = &mut self.page else { return };
+        page.check_composing();
         page.layout(&mut self.net, &mut self.fonts, vw, vh);
         let scroll = scroll.clamp(0.0, (page.height - vh).max(0.0));
         let mut canvas = {
@@ -589,17 +608,21 @@ impl<W: Fn()> Host<W> {
             c
         };
         crate::caret::forget();
+        crate::ime::take();
         page.paint(&mut canvas, &mut self.fonts, 0.0, scroll);
         crate::devtools::overlay(&mut canvas, &mut self.fonts, page, scroll);
         let caret = crate::caret::take(&canvas);
+        let spot = crate::ime::take();
+        let place = crate::apart::takes_text().unwrap_or_else(|| page.takes_text()).then_some(crate::ime::Place(spot));
         self.stale = false;
         let theme = crate::apps::open().and_then(|_| crate::manifest::theme(&page.dom));
         let editable = crate::apart::editable().unwrap_or_else(|| page.editable());
-        let frame = Frame { w: canvas.w, h: canvas.h, px: canvas.px, scale: canvas.scale, scroll, height: page.height, title: page.title.clone(), url: page.url.clone(), theme, editable, prints: crate::pdf::view::prints(), caret, clear: canvas.clear.then_some(page.own_bg.1) };
+        let frame = Frame { w: canvas.w, h: canvas.h, px: canvas.px, scale: canvas.scale, scroll, height: page.height, title: page.title.clone(), url: page.url.clone(), theme, editable, prints: crate::pdf::view::prints(), caret, place, clear: canvas.clear.then_some(page.own_bg.1) };
         self.tell(Note::Frame(frame));
         if let Some(all) = crate::floats::news() {
             self.tell(Note::Floats(all));
         }
+        self.composed();
     }
 }
 
@@ -640,12 +663,12 @@ fn run(cmds: Receiver<Cmd>, notes: Sender<Note>, wake: impl Fn() + 'static, own:
             for _ in batch[..i].iter().filter(|c| matches!(c, Cmd::Far(crate::apart::Down::Post { .. }))) {
                 host.tell(Note::Up(crate::apart::Up::Heard));
             }
-            let keep: Vec<Cmd> = batch.drain(..i).filter(|c| matches!(c, Cmd::View { .. } | Cmd::Visible(_) | Cmd::Again | Cmd::Say(_) | Cmd::Resume(_) | Cmd::Dev(_) | Cmd::Far(crate::apart::Down::Framed(..) | crate::apart::Down::Holds(..) | crate::apart::Down::Sends(..) | crate::apart::Down::Acted | crate::apart::Down::Around(..) | crate::apart::Down::Window(..)))).collect();
+            let keep: Vec<Cmd> = batch.drain(..i).filter(|c| matches!(c, Cmd::View { .. } | Cmd::Visible(_) | Cmd::Again | Cmd::Resume(_) | Cmd::Dev(_) | Cmd::Far(crate::apart::Down::Framed(..) | crate::apart::Down::Holds(..) | crate::apart::Down::Sends(..) | crate::apart::Down::Acted | crate::apart::Down::Around(..) | crate::apart::Down::Window(..)))).collect();
             batch.splice(0..0, keep);
         }
         let mut hover = None;
         for cmd in batch {
-            if matches!(cmd, Cmd::Press { .. } | Cmd::Release { .. } | Cmd::Key { .. } | Cmd::Edit(_) | Cmd::Other(_)) {
+            if matches!(cmd, Cmd::Press { .. } | Cmd::Release { .. } | Cmd::Key { .. } | Cmd::Compose(_) | Cmd::Edit(_) | Cmd::Other(_)) {
                 host.trail.touched();
             }
             match cmd {
@@ -655,7 +678,6 @@ fn run(cmds: Receiver<Cmd>, notes: Sender<Note>, wake: impl Fn() + 'static, own:
                 }
                 Cmd::Again => host.net.again = true,
                 Cmd::Stop => host.stop(),
-                Cmd::Say(text) => host.tell(Note::Notice(text)),
                 Cmd::Load { id, url, push, start_page, live } => host.load(id, url, push, start_page, live),
                 Cmd::View { scroll, vw, vh, scale } => {
                     if crate::css::device_scale() != scale {
@@ -672,6 +694,11 @@ fn run(cmds: Receiver<Cmd>, notes: Sender<Note>, wake: impl Fn() + 'static, own:
                 }
                 Cmd::Visible(v) => {
                     host.visible = v;
+                    if !v {
+                        // What was being put together stays as it is.
+                        host.act(|p, net, fonts| p.compose(net, fonts, crate::ime::Step::End));
+                        host.composed();
+                    }
                     crate::apart::visible(v);
                 }
                 Cmd::Wake | Cmd::Quit => {}
@@ -741,8 +768,14 @@ fn run(cmds: Receiver<Cmd>, notes: Sender<Note>, wake: impl Fn() + 'static, own:
                     crate::apps::acted();
                     let used = host.act(|p, net, fonts| p.key(net, fonts, &name, &text, mods, down));
                     if down && used == Some(false) {
-                        host.tell(Note::KeyUnhandled(name));
+                        // The window has a use for this one, too.
+                        let save = mods == crate::interact::CTRL && name.eq_ignore_ascii_case("s");
+                        host.tell(Note::KeyUnhandled(if save { "Ctrl+s".into() } else { name }));
                     }
+                }
+                Cmd::Compose(step) => {
+                    crate::apps::acted();
+                    host.act(|p, net, fonts| p.compose(net, fonts, step));
                 }
                 Cmd::Leave => {
                     hover = None;

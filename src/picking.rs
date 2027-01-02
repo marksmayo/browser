@@ -340,7 +340,7 @@ impl Page {
                 return marks.clone();
             }
         }
-        let mut out = Marks { caret: self.edit_caret(fonts), ..Default::default() };
+        let mut out = Marks { caret: self.edit_caret(fonts).filter(|_| self.dom.editing.composing.as_ref().is_none_or(|c| c.part.is_some())), ..Default::default() };
         for &(doc, ..) in &key.1 {
             let mut wanted: crate::map::HashMap<NodeId, Vec<(usize, usize, How)>> = Default::default();
             let mut things = Default::default();
@@ -352,6 +352,7 @@ impl Page {
             }
             self.mark_found(doc, &mut wanted);
             self.mark_slips(doc, &mut wanted);
+            self.mark_composing(doc, &mut wanted);
             let Some((root, _)) = self.laid(doc) else { continue };
             select::mark(root, &self.dom, &wanted, &mut out);
             select::mark_things(root, &things, &mut out);

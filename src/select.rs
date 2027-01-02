@@ -813,6 +813,16 @@ pub enum How {
     InHand,
     /// A word that is not in the dictionary: it has a line under it.
     Misspelt,
+    /// What an input method is putting together, and the part of it being converted: a line, and a strong one.
+    Composed,
+    Converted,
+}
+
+impl How {
+    /// It is a line under the text, and changes nothing else.
+    pub fn line(self) -> bool {
+        matches!(self, How::Misspelt | How::Composed | How::Converted)
+    }
 }
 
 /// The marks of a layout, by the pieces of it: they stay where they are while it lives.

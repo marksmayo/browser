@@ -4,7 +4,7 @@
   const native = new Set(Object.getOwnPropertyNames(g));
   const N = {};
   for (const k of ['type', 'name', 'parent', 'children', 'data', 'setData', 'text', 'getAttr', 'setAttr', 'removeAttr', 'attrNames',
-    'stop', 'loaded', 'cssGrid', 'intact', 'formValue', 'states', 'docKind', 'beXml', 'parseXml', 'xmlOf', 'xmlPiece', 'writeXml', 'prefix', 'createNs', 'createPi', 'cdata', 'attrNs', 'nameAttr', 'findAttr', 'byTag', 'byTagNs', 'nsOf', 'prefixOf', 'sheetPis', 'sheetPi', 'xpathNames', 'xpath', 'create', 'insert', 'remove', 'clone', 'parse', 'serialize', 'query', 'byId', 'beside', 'end', 'matches', 'log', 'now', 'env', 'resolve', 'fetch', 'computed', 'loadDoc', 'checked', 'setChecked', 'doctype', 'ns', 'parseDoc', 'setSheet', 'navigate', 'keep', 'scrollTo', 'port', 'scrollPart', 'scrolled', 'seen', 'hit', 'extGet', 'extSet', 'value', 'setValue', 'resetValue', 'validity', 'custom', 'setCustom', 'rect', 'rects', 'svg', 'urlParse', 'random', 'digest', 'storeGet', 'storeSet', 'setUrl', 'historyGo', 'media', 'cssSupports', 'cssExpand', 'activation', 'submit', 'focus', 'selection', 'setSelection', 'selected', 'select', 'animate', 'send', 'arrived', 'busy', 'csp', 'cspTake', 'image', 'settleImages', 'module', 'socket', 'listen', 'say', 'cookies', 'setCookie', 'cv', 'cvs', 'cvDraw', 'cvPattern', 'cvRead', 'cvWrite', 'cvEncode', 'cvDecode', 'world', 'runIn', 'dropDoc', 'importMap', 'attachShadow', 'shadow', 'host', 'up', 'top', 'tpl', 'assigned', 'slotOf', 'allUnder', 'adopt', 'shadowed', 'textRects', 'utf8', 'fromUtf8', 'bytes', 'byteString', 'base64', 'unbase64', 'holds', 'pack', 'worker', 'tellWorker', 'endWorker', 'workerPost', 'workerError', 'workerClose', 'portPair', 'portHere', 'portLeaves', 'portSay', 'blobPut', 'blobGet', 'blobDrop', 'jobs', 'rest', 'dbOrigin', 'dbLock', 'dbClose', 'dbVersion', 'dbOthers', 'dbConnect', 'dbDestroy', 'dbList', 'dbSchema', 'dbBegin', 'dbReady', 'dbEnd', 'dbChange', 'dbNext', 'dbBump', 'dbPut', 'dbEntry', 'dbDelete', 'dbCount', 'dbWalk', 'docScroll', 'docSize', 'aim', 'farOpen', 'farClose', 'farGive', 'farPart', 'frameBox', 'box', 'viewOf', 'who', 'mayGo', 'permits', 'openTab', 'stranger', 'farNews', 'serviceFile', 'sw', 'hoard', 'fonts', 'fontData', 'pdfOpen', 'picked', 'pick', 'pickedText', 'pickedHtml', 'pickedHand', 'pickMove', 'clipMay', 'clipPut', 'clipOffer', 'clipPasted', 'clipAsk', 'clipMayRead', 'clipRead', 'find', 'rtc', 'rtcLoad', 'audio', 'audioLoad', 'audioWorklet', 'audioWorld', 'mediaLoad', 'pdfAsk', 'entry', 'ticked', 'dateNumber', 'dateText', 'steps', 'fault', 'complain', 'openPicker', 'files', 'setFiles', 'keepFile', 'fileBytes', 'dialog', 'farSay', 'farAway', 'farIn', 'framesIn', 'framesNew', 'places', 'walkUp', 'farHop', 'farState', 'edFile', 'edMode', 'edHost', 'edAt', 'edStep', 'edDesign', 'edColour', 'edFieldWas', 'edFieldPast', 'edFieldTurn']) {
+    'stop', 'loaded', 'cssGrid', 'intact', 'formValue', 'states', 'docKind', 'beXml', 'parseXml', 'xmlOf', 'xmlPiece', 'writeXml', 'prefix', 'createNs', 'createPi', 'cdata', 'attrNs', 'nameAttr', 'findAttr', 'byTag', 'byTagNs', 'nsOf', 'prefixOf', 'sheetPis', 'sheetPi', 'xpathNames', 'xpath', 'create', 'insert', 'remove', 'clone', 'parse', 'serialize', 'query', 'byId', 'beside', 'end', 'matches', 'log', 'now', 'env', 'resolve', 'fetch', 'computed', 'loadDoc', 'checked', 'setChecked', 'doctype', 'ns', 'parseDoc', 'setSheet', 'navigate', 'keep', 'scrollTo', 'port', 'scrollPart', 'scrolled', 'seen', 'hit', 'extGet', 'extSet', 'value', 'setValue', 'resetValue', 'validity', 'custom', 'setCustom', 'rect', 'rects', 'svg', 'urlParse', 'random', 'digest', 'storeGet', 'storeSet', 'setUrl', 'historyGo', 'media', 'cssSupports', 'cssExpand', 'activation', 'submit', 'focus', 'selection', 'setSelection', 'selected', 'select', 'animate', 'send', 'arrived', 'busy', 'csp', 'cspTake', 'image', 'settleImages', 'module', 'socket', 'listen', 'say', 'cookies', 'setCookie', 'cv', 'cvs', 'cvDraw', 'cvPattern', 'cvRead', 'cvWrite', 'cvEncode', 'cvDecode', 'world', 'runIn', 'dropDoc', 'importMap', 'attachShadow', 'shadow', 'host', 'up', 'top', 'tpl', 'assigned', 'slotOf', 'allUnder', 'adopt', 'shadowed', 'textRects', 'utf8', 'fromUtf8', 'bytes', 'byteString', 'base64', 'unbase64', 'holds', 'pack', 'worker', 'tellWorker', 'endWorker', 'workerPost', 'workerError', 'workerClose', 'portPair', 'portHere', 'portLeaves', 'portSay', 'blobPut', 'blobGet', 'blobDrop', 'jobs', 'rest', 'dbOrigin', 'dbLock', 'dbClose', 'dbVersion', 'dbOthers', 'dbConnect', 'dbDestroy', 'dbList', 'dbSchema', 'dbBegin', 'dbReady', 'dbEnd', 'dbChange', 'dbNext', 'dbBump', 'dbPut', 'dbEntry', 'dbDelete', 'dbCount', 'dbWalk', 'docScroll', 'docSize', 'aim', 'farOpen', 'farClose', 'farGive', 'farPart', 'frameBox', 'box', 'viewOf', 'who', 'mayGo', 'permits', 'openTab', 'stranger', 'farNews', 'serviceFile', 'sw', 'hoard', 'fonts', 'fontData', 'pdfOpen', 'picked', 'pick', 'pickedText', 'pickedHtml', 'pickedHand', 'pickMove', 'clipMay', 'clipPut', 'clipOffer', 'clipPasted', 'clipAsk', 'clipMayRead', 'clipRead', 'find', 'rtc', 'rtcLoad', 'audio', 'audioLoad', 'audioWorklet', 'audioWorld', 'mediaLoad', 'pdfAsk', 'entry', 'ticked', 'dateNumber', 'dateText', 'steps', 'fault', 'complain', 'openPicker', 'files', 'setFiles', 'keepFile', 'fileBytes', 'dialog', 'farSay', 'farAway', 'farIn', 'framesIn', 'framesNew', 'places', 'walkUp', 'farHop', 'farState', 'edFile', 'edMode', 'edHost', 'edAt', 'edStep', 'edDesign', 'edColour', 'edFieldWas', 'edFieldPast', 'edComposing', 'edFieldTurn']) {
     N[k] = g['__' + k];
     try { delete g['__' + k]; } catch (e) { /* stays as a harmless global */ }
   }
@@ -3897,7 +3897,7 @@
     createEvent(kind) {
       const k = lower(kind);
       const map = { event: Event, events: Event, htmlevents: Event, customevent: CustomEvent, uievent: UIEvent, uievents: UIEvent,
-        mouseevent: MouseEvent, mouseevents: MouseEvent, keyboardevent: KeyboardEvent, keyevents: KeyboardEvent };
+        mouseevent: MouseEvent, mouseevents: MouseEvent, keyboardevent: KeyboardEvent, keyevents: KeyboardEvent, compositionevent: g.CompositionEvent };
       if (!map[k]) fail('NotSupportedError');
       const e = new map[k]('');
       e._init = false;
@@ -4159,7 +4159,19 @@
     }
   };
   Object.defineProperty(Document.prototype, 'adoptedStyleSheets', adopting);
-  const KEY_CODES = { Enter: 13, Escape: 27, ' ': 32, ArrowLeft: 37, ArrowUp: 38, ArrowRight: 39, ArrowDown: 40, Backspace: 8, Tab: 9, Delete: 46, PageUp: 33, PageDown: 34, End: 35, Home: 36, ContextMenu: 93, F10: 121 };
+  // What an input method is putting together: where, its words, and what the field holds with them.
+  let composing = null;
+  const composes = () => composing !== null && (composing.lives ? composing.lives() : composing.el.isConnected && N.value(composing.el[ID]) === composing.value);
+  const composed = () => composition('compositionend', composing.el, composing.data);
+  // Tell of it. In what is edited, `lives` says whether it is still there.
+  function composition(kind, el, data, lives = null) {
+    if (kind === 'compositiondrop') { composing = null; return; }
+    if (kind === 'compositionend') { if (!composing || composing.el !== el) return; composing = null; } else composing = { el, data, lives, value: lives ? '' : N.value(el[ID]) };
+    const ev = new CompositionEvent(kind, { bubbles: true, cancelable: true, composed: true, view: homeView(el), data });
+    ev.isTrusted = true;
+    dispatch(el, ev);
+  }
+  const KEY_CODES = { Enter: 13, Escape: 27, ' ': 32, ArrowLeft: 37, ArrowUp: 38, ArrowRight: 39, ArrowDown: 40, Backspace: 8, Tab: 9, Delete: 46, PageUp: 33, PageDown: 34, End: 35, Home: 36, ContextMenu: 93, F10: 121, Process: 229 };
   // Input from the window. Answers false when the page cancelled the default action.
   let overEl = null;
   const switchedOff = (el) => { for (let n = el; n && n.nodeType === 1; n = n.parentNode) if (/^(button|input|select|textarea)$/.test(n.localName) && n.disabled) return true; return false; };
@@ -4187,6 +4199,7 @@
     home = el ? el.ownerDocument : home || document;
     const old = document._active || null, was = focusDoc;
     if (old === el && was === home) return;
+    if (composing && old !== el && composing.el === old) { if (composes()) composed(); else composing = null; }
     document._active = el; focusDoc = home;
     N.focus(el ? el[ID] : null, home[ID]);
     const field = el && activeField(el.ownerDocument);
@@ -4337,10 +4350,10 @@
     const held = { shiftKey: !!(mods & 1), ctrlKey: !!(mods & 2), altKey: !!(mods & 4), metaKey: false };
     if (kind === 'keydown' || kind === 'keyup' || kind === 'keypress') {
       const key = String(detail);
-      const code = key.length === 1 ? (/[a-z]/i.test(key) ? 'Key' + key.toUpperCase() : /\d/.test(key) ? 'Digit' + key : key === ' ' ? 'Space' : '') : key;
+      const code = key.length === 1 ? (/[a-z]/i.test(key) ? 'Key' + key.toUpperCase() : /\d/.test(key) ? 'Digit' + key : key === ' ' ? 'Space' : '') : key === 'Process' ? '' : key;
       const keyCode = KEY_CODES[key] || (key.length === 1 ? (kind === 'keypress' ? key : key.toUpperCase()).charCodeAt(0) : 0);
       const on = document._active || focusDoc.body || focusDoc;
-      const ev = trusted(new KeyboardEvent(kind, Object.assign({ bubbles: true, cancelable: true, view: homeView(on), key, code, keyCode }, held)));
+      const ev = trusted(new KeyboardEvent(kind, Object.assign({ bubbles: true, cancelable: true, view: homeView(on), key, code, keyCode, isComposing: composes() }, held)));
       ev.which = ev.charCode = keyCode;
       if (kind !== 'keypress') ev.charCode = 0;
       return dispatch(on, ev);
@@ -4361,6 +4374,14 @@
     if (kind === 'reveal') { selections.reveal(wrap(id)); return true; }
     if (kind === 'window') { dispatch(g, trusted(new FocusEvent(detail, { view: g }))); return true; }
     if (kind === 'focus') { moveFocus(id === null ? null : wrap(id), detail ? wrap(+detail) : document); return true; }
+    if (kind.startsWith('composition')) { ver++; composition(kind, wrap(id), detail); return true; }
+    if ((kind === 'beforeinput' || kind === 'input') && detail.startsWith('insertCompositionText:')) {
+      const data = detail.slice(22);
+      ver++;
+      if (kind === 'input' && composing) composing.value = N.value(id);
+      dispatch(wrap(id), trusted(new InputEvent(kind, { bubbles: true, composed: true, view: homeView(wrap(id)), inputType: 'insertCompositionText', data: data || (kind === 'input' ? null : ''), isComposing: true })));
+      return true;
+    }
     if (kind === 'beforeinput' || kind === 'input' || kind === 'change') {
       const at = detail.indexOf(':');
       ver++;
@@ -6249,6 +6270,12 @@
     return C;
   };
   eventClass('InputEvent', UIEvent, { data: null, inputType: '', isComposing: false, dataTransfer: null });
+  class CompositionEvent extends UIEvent {
+    constructor(type, init) { super(type, init); def(this, '_data', init && init.data !== undefined ? String(init.data) : ''); }
+    get data() { return this._data; }
+    initCompositionEvent(type, bubbles = false, cancelable = false, view = null, data = '') { this.initUIEvent(type, bubbles, cancelable, view, 0); def(this, '_data', String(data)); }
+  }
+  def(g, 'CompositionEvent', CompositionEvent);
   eventClass('FocusEvent', UIEvent, { relatedTarget: null });
   eventClass('WheelEvent', MouseEvent, { deltaX: 0, deltaY: 0, deltaZ: 0, deltaMode: 0 });
   eventClass('AnimationEvent', Event, { animationName: '', elapsedTime: 0, pseudoElement: '' });
@@ -7220,7 +7247,7 @@
     stopLoading(document);
   };
   // For the parts of the platform that have files of their own.
-  g.__inner = shared = { forSelections: Object.assign(selections, { Range, cmpPoints, nodeLen, indexOf, ranges, activeField, toggled, toByteString, moveFocus: (el) => moveFocus(el), active: () => document._active || null, styleOf: (el) => computedStyle(el) }), ID, wrap, isNode, attrNode, mixin, Attr, Document, version: () => ver, N, def, cspAsk, askingFor, addTimer, dispatch, handlerProp, EventTarget, Event, MessageEvent, ErrorEvent, MessagePort, Blob, File, fail, barred, transfer, decodeText, Request, Response, Headers, fetched, sockets, platform,
+  g.__inner = shared = { forSelections: Object.assign(selections, { Range, cmpPoints, nodeLen, indexOf, ranges, activeField, toggled, toByteString, composition, composes, moveFocus: (el) => moveFocus(el), active: () => document._active || null, styleOf: (el) => computedStyle(el) }), ID, wrap, isNode, attrNode, mixin, Attr, Document, version: () => ver, N, def, cspAsk, askingFor, addTimer, dispatch, handlerProp, EventTarget, Event, MessageEvent, ErrorEvent, MessagePort, Blob, File, fail, barred, transfer, decodeText, Request, Response, Headers, fetched, sockets, platform,
     idOf(doc) { return doc[ID]; }, shade(el) { watching = true; const root = wrap(N.attachShadow(el[ID], false)); ver++; return root; }, listens(t, type) { const m = listeners.get(t), l = m && m.get(type); return !!l && l.length > 0; },
     expose(k, v) { if (typeof v === 'function' && v.prototype && !Object.hasOwn(v.prototype, Symbol.toStringTag)) Object.defineProperty(v.prototype, Symbol.toStringTag, { value: k, configurable: true }); def(g, k, v); platform.push([k, Object.getOwnPropertyDescriptor(g, k)]); },
     heard(f) { hear = f; }, after(f) { ended = f; }, reported(f) { passOn = f; },

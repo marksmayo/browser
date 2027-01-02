@@ -336,11 +336,10 @@ fn a_file_to_keep_comes_to_its_end_though_the_load_is_stopped() {
     let s = slow(&[("/home", HOME)]);
     let mut app = window(s.url("home"));
     let name = format!("file{}", std::process::id());
-    let kept = || std::fs::read_dir(crate::downloads::folder().unwrap()).map(|d| d.flatten().map(|f| f.path()).filter(|p| p.to_string_lossy().contains(&name)).collect::<Vec<_>>()).unwrap_or_default();
+    let kept = || std::fs::read_dir(crate::downloads::folder().unwrap()).map(|d| d.flatten().map(|f| f.path()).filter(|p| p.to_string_lossy().contains(&name) && !p.to_string_lossy().ends_with(".part")).collect::<Vec<_>>()).unwrap_or_default();
     app.load(s.url(&name), true);
-    until(&mut app, "the request", |_| s.times(&format!("/{name}")) == 1);
-    // (So that the first half is there.)
-    std::thread::sleep(Duration::from_millis(100));
+    // Once the first half is there.
+    until(&mut app, "the file on its way", |_| crate::downloads::under_way() == 1);
     key(&mut app, "Escape");
     rests(&mut app);
     assert_eq!((app.address.as_str(), title(&app)), (s.url("home").as_str(), "home"));

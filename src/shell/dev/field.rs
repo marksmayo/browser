@@ -150,6 +150,7 @@ impl Pen<'_> {
         if caret.is_some() {
             let cx = x0 + (at - skip) as f32 * self.cw;
             self.c.fill_rect(cx, ty + 2.0 * s, cx + (1.5 * s).max(1.0), ty + LINE * s - 2.0 * s, EMBER);
+            crate::ime::at(self.c, (cx, ty + 2.0 * s, cx + 1.0, ty + LINE * s - 2.0 * s));
         }
         self.c.restore_clip(old);
     }
@@ -175,6 +176,7 @@ impl Pen<'_> {
             if i == at {
                 let cx = x0 + (col - skip) as f32 * self.cw;
                 self.c.fill_rect(cx, y + 2.0 * s, cx + (1.5 * s).max(1.0), y + line - 2.0 * s, EMBER);
+                crate::ime::at(self.c, (cx, y + 2.0 * s, cx + 1.0, y + line - 2.0 * s));
             }
         }
         self.c.restore_clip(old);

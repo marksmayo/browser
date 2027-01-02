@@ -2659,11 +2659,14 @@ fn natives() -> Vec<(&'static str, NativeFn)> {
                 let was = std::mem::replace(&mut h.net().bypass, apart);
                 // A form in the frame may have sent something along.
                 let (what, from) = bonds::posted(&u).unzip();
+                let base = h.base.clone();
+                let may = frame.filter(|&f| !crate::sandbox::of(h.dom.top(f)).has(crate::sandbox::Flags::DOWNLOADS));
+                h.net().into = may.and_then(|f| crate::downloads::in_frame(&u, &base, h.dom.element(f).and_then(|e| e.attr("sandbox")), what.is_some()));
                 h.net().post = what;
                 // One of another origin is who sends it then, and not the page.
                 let page = from.filter(|f| !crate::sandbox::own(f, &h.base)).map(|f| h.net().page.replace(f));
                 let got = h.net().fetch_frame(&u).ok();
-                h.net().post = None;
+                (h.net().post, h.net().into) = (None, None);
                 if let Some(page) = page {
                     h.net().page = page;
                 }
