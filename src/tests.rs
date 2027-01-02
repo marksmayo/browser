@@ -786,9 +786,9 @@ const FORM: &str = "<!DOCTYPE html><style>#h{color:rgb(1,1,1)} #w:hover #h{color
 #[test]
 fn scripts_hear_the_same_names_as_servers() {
     // Only pages that came safely are told in parts.
-    assert_eq!(Hands::on("<!DOCTYPE html><p>x</p>").eval("[isSecureContext, 'userAgentData' in navigator]"), "false,false");
+    assert_eq!(Hands::on("<!DOCTYPE html><script>0</script>").eval("[isSecureContext, 'userAgentData' in navigator]"), "false,false");
     let (mut net, mut fonts) = (crate::net::Net::default(), crate::font::Fonts::new());
-    let page = Page::build(&Url::parse("https://site.example/").unwrap(), "<!DOCTYPE html><p>x</p>", &mut net, &mut fonts, 800.0, 600.0, true);
+    let page = Page::build(&Url::parse("https://site.example/").unwrap(), "<!DOCTYPE html><script>0</script>", &mut net, &mut fonts, 800.0, 600.0, true);
     let mut p = Hands { net, fonts, page };
     assert_eq!(p.eval("navigator.userAgent + '|' + navigator.appVersion"), format!("{}|{}", crate::net::USER_AGENT, &crate::net::USER_AGENT[8..]));
     let system = match crate::net::SYSTEM {
