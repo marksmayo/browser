@@ -654,7 +654,7 @@ impl Page {
                 return;
             }
         }
-        if let Some(r) = forms::submission(&self.dom, form, by, &self.base) {
+        if let Some(r) = forms::submission(&self.dom, form, by, &self.base).filter(|r| !self.far_form(form, by, r)) {
             self.pending_nav = Some(r);
         }
     }

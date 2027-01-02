@@ -493,9 +493,9 @@ pub fn walk_up(by: i32, only: bool) {
 
 /// A script of the page of this thread, or a link in it, sends the page around it somewhere, or the
 /// outermost. That is for a page of the same origin to do, or for one the user has just acted on.
-pub fn go_up(url: Url, top: bool, from: &Url) -> bool {
+pub fn go_up(url: Url, top: bool, from: &Url, body: Option<Along>) -> bool {
     let Some(list) = above() else { return false };
-    ways::go(url, Way { up: if top { list.len() } else { 1 }, down: Vec::new() }, from, None)
+    ways::go(url, Way { up: if top { list.len() } else { 1 }, down: Vec::new() }, from, body)
 }
 
 /// A link in a page that is denied so much opens a tab. Answers whether it does: only just after the user did something.
@@ -1004,17 +1004,31 @@ impl Page {
     /// A link in a page without scripts that is in a frame goes where its target says: answers whether that is not
     /// the frame itself.
     pub(crate) fn far_link(&self, a: NodeId, url: &Url) -> bool {
+        self.far_target(a, "target", url, None)
+    }
+
+    /// The same of a form, and what it sends, which the button `by` may have a target of its own for.
+    pub(crate) fn far_form(&self, form: NodeId, by: Option<NodeId>, (url, body): &crate::forms::Request) -> bool {
+        let over = by.filter(|&b| self.dom.element(b).is_some_and(|e| e.attr("formtarget").is_some()));
+        let body = body.clone().map(|b| (b, self.url.clone()));
+        self.far_target(over.unwrap_or(form), if over.is_some() { "formtarget" } else { "target" }, url, body)
+    }
+
+    fn far_target(&self, at: NodeId, name: &str, url: &Url, body: Option<Along>) -> bool {
         if !framed() {
             return false;
         }
-        let of = |n: NodeId| self.dom.element(n).and_then(|e| e.attr("target")).map(|t| t.trim().to_ascii_lowercase());
+        let named = |n: NodeId, name: &str| self.dom.element(n).and_then(|e| e.attr(name)).map(|t| t.trim().to_ascii_lowercase());
+        let of = |n: NodeId| named(n, "target");
         let all = || self.dom.descendants(Dom::ROOT).into_iter().find(|&n| self.dom.tag(n) == "base" && of(n).is_some()).and_then(of);
-        match of(a).or_else(all).as_deref() {
+        match named(at, name).or_else(all).as_deref() {
             None | Some("" | "_self") => false,
             Some(up @ ("_top" | "_parent")) => {
-                go_up(url.clone(), up == "_top", &self.url);
+                go_up(url.clone(), up == "_top", &self.url, body);
                 true
             }
+            // A tab of its own has no way to be told what is sent.
+            Some(_) if body.is_some() => false,
             Some(_) => {
                 if matches!(url.scheme(), "http" | "https") {
                     open_tab(url.clone(), crate::sandbox::of(Dom::ROOT));
@@ -1744,7 +1758,7 @@ pub(crate) mod tests {
     fn a_form_is_sent_into_the_frame_that_its_target_names() {
         let other = serve(|request, path| html("", if path == "/in" && request.starts_with("POST") && request.ends_with("a=1&b=two+words") { BLUE } else { RED }));
         let to = other.join("/in").unwrap();
-        let here = serve(move |request, path| match path {
+        let here = serve(move |request, path| match path.split('?').next().unwrap() {
             "/own" => html("", &format!("<!DOCTYPE html><title>{}</title>", request.lines().next().unwrap().split(' ').next().unwrap().to_string() + " " + request.lines().last().unwrap_or(""))),
             "/up" => html("", "<!DOCTYPE html><form id=k method=post action=/own target=_parent><input name=z value=9></form><form id=s method=post action=/own><input name=s value=self></form>"),
             _ => html("", &format!("<!DOCTYPE html><title>-</title><body style='margin:0'><iframe name=far id=far src='{to}' width=200 height=100 style='border:0;display:block'></iframe><iframe name=own id=inner src=/up></iframe>\
@@ -1766,7 +1780,7 @@ pub(crate) mod tests {
         run(&mut p, "y.requestSubmit(go)");
         assert!(p.until(|p| inside(p) == "POST c=3"), "{}", inside(&mut p));
         run(&mut p, "g.submit()");
-        assert!(p.until(|p| inside(p) == "GET "), "{}", inside(&mut p));
+        assert!(p.until(|p| inside(p) == "GET"), "{}", inside(&mut p));
         assert!(p.page.pending_nav.is_none());
         // From a frame to the page around it, which is this one.
         run(&mut p, "inner.src = '/up?2'");
