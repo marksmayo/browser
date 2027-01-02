@@ -518,7 +518,7 @@
       "edge": "gold",
       "safari": "gold",
       "opera": "gold",
-      "note": "Swish: pages, zoom, links, the outline, passwords, finding and copying text, in tabs and in frames; forms are filled in, saved with the file and printed; scripts in a file are never run, so fields that are worked out by them stay as they are, and no form is sent"
+      "note": "Swish: pages, zoom, links, the outline, passwords, finding and copying text, in tabs and in frames; colours follow the profiles in the file; forms are filled in, saved with the file and printed, but one that is XFA only is said to need another program; scripts in a file are never run, so fields that are worked out by them stay as they are, and no form is sent"
     },
     {
       "category": "Networking",
