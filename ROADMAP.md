@@ -5,7 +5,7 @@ README is the scoreboard: every item here should end up moving an event there.
 
 ## How long it will take
 
-**About 240 hours of work, which is likely to be one to two weeks** (estimated on 1 January 2027).
+**About 241 hours of work, which is likely to be one to two weeks** (estimated on 1 January 2027).
 That is with coding agents doing the work, about three at a time:
 
 - Three at a time without a pause would be under 4 days, and one at a time 11 days.
@@ -25,11 +25,11 @@ Chrome in every page.
 |---|---:|---:|---:|---:|---:|---:|
 | 1. Targets | 1 | 1 | 0 | 0 | 0 | 0.5 |
 | 2. Extensions | 10 | 0 | 5 | 5 | 0 | 17.5 |
-| 3. Engine | 69 | 14 | 32 | 12 | 11 | 157 |
+| 3. Engine | 70 | 15 | 32 | 12 | 11 | 157.5 |
 | 4. Browser features | 23 | 6 | 7 | 6 | 4 | 57 |
 | 5. Benchmarks | 6 | 3 | 3 | 0 | 0 | 4.5 |
 | 6. Housekeeping | 4 | 1 | 3 | 0 | 0 | 3.5 |
-| **All** | **113** | **25** | **50** | **23** | **15** | **240** |
+| **All** | **114** | **26** | **50** | **23** | **15** | **240.5** |
 
 **Sizes** are working time for one coding agent, with its tests, builds and fixes:
 
@@ -156,6 +156,7 @@ Done:
 | 3.74 | `Temporal`: the rules of the time zones from a table of our own: those of Windows are years old, and some Linux systems lack the older names, such as `US/Pacific` (some 55 KB; `zone.rs` can read it already) | S |
 | 3.75 | `Temporal`: the Chinese, Korean, Hebrew, Islamic, Persian, Coptic, Ethiopian and Indian calendars, and `toLocaleString` | M |
 | 3.76 | `window.open`: a script opens a tab or a window of its own after the user has acted, with its name, `opener` and `noopener`, and `close()` | M |
+| 3.78 | Pages nested too deep: between 10,000 and 20,000 elements within one another use up the stack, and the browser ends. Chrome's parser puts what is deeper than 512 side by side; what scripts nest needs a limit as well, in layout, style and painting | S |
 | 3.11 | Brio: proper tail calls, decorators, `using`, async iterator helpers | M |
 | 3.12 | `Intl` in the engine, and for locales other than English | L |
 | 3.13 | WebAssembly: an interpreter of our own behind a `WebAssembly` object | L |
