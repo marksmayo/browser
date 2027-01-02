@@ -30,6 +30,7 @@ rustls = { version = "0.23", default-features = false, features = ["ring", "std"
 webpki-roots = "1"
 flate2 = "1"
 brotli-decompressor = "6"
+ruzstd = { version = "0.9.1", default-features = false, features = ["std"] }
 winit = "0.30"
 wuff = "0.2.10"
 zune-jpeg = "0.5.19"

@@ -585,11 +585,26 @@ fn harmless((name, value): &(String, String)) -> bool {
     }
 }
 
+/// How a server may pack what it answers. What is between browsers and servers that are not reached securely
+/// does not always know the newer ways, so that there, as Chrome has it, they are not offered.
+fn encodings(url: &Url) -> &'static str {
+    if url.scheme() == "https" || local(url) { "gzip, deflate, br, zstd" } else { "gzip, deflate" }
+}
+
 /// Unpack a body. Of one that is `short`, its end missing, what there is before that will do.
 fn decompress(bytes: Vec<u8>, encoding: &str, short: bool) -> Result<Vec<u8>, String> {
     let mut out = Vec::new();
     let end = |r: std::io::Result<usize>| r.map(drop).or_else(|e| if short { Ok(()) } else { Err(e.to_string()) });
     match encoding.trim().to_ascii_lowercase().as_str() {
+        "zstd" => {
+            let mut from = crate::zstd::Unpack::new(&bytes[..]);
+            let got = from.by_ref().take(MAX_BODY).read_to_end(&mut out);
+            if got.is_err() && short {
+                out.extend(from.rest());
+                out.truncate(MAX_BODY as usize);
+            }
+            end(got)?;
+        }
         "br" => end(brotli_decompressor::Decompressor::new(&bytes[..], 16384).take(MAX_BODY).read_to_end(&mut out))?,
         "gzip" | "x-gzip" => end(flate2::read::MultiGzDecoder::new(&bytes[..]).take(MAX_BODY).read_to_end(&mut out))?,
         "deflate" if short => {
@@ -742,7 +757,7 @@ impl Net {
             req = req.set("Accept-Language", "en-US,en;q=0.9");
         }
         if !given("accept-encoding") {
-            req = req.set("Accept-Encoding", "gzip, deflate, br");
+            req = req.set("Accept-Encoding", encodings(url));
         }
         if let Some(o) = ask.origin {
             req = req.set("Origin", o);
@@ -1238,6 +1253,7 @@ mod tests {
             e.write_all(b).unwrap();
             e.finish().unwrap()
         };
+        let zstd = |b: &[u8]| ruzstd::encoding::compress_to_vec(b, ruzstd::encoding::CompressionLevel::Fastest);
         let coded = |how: &str, b: &[u8]| reply("200 OK", &format!("Content-Encoding: {how}\r\n"), b);
         match path(request) {
             "/gzip" => coded("gzip", &gzip(plain)),
@@ -1245,7 +1261,11 @@ mod tests {
             "/zlib" => coded("deflate", &miniz_oxide::deflate::compress_to_vec_zlib(plain, 6)),
             "/raw" => coded("deflate", &miniz_oxide::deflate::compress_to_vec(plain, 6)),
             "/twice" => coded("deflate, gzip", &gzip(&miniz_oxide::deflate::compress_to_vec_zlib(plain, 6))),
+            "/zstd" => coded("zstd", &zstd(plain)),
+            "/zstds" => coded("ZSTD", &[zstd(&plain[..10]), zstd(&plain[10..])].concat()),
+            "/layers" => coded("zstd, gzip", &gzip(&zstd(plain))),
             "/identity" => coded("identity", plain),
+            "/torn" => coded("zstd", &zstd(plain)[..12]),
             "/broken" => coded("gzip", plain),
             "/empty" => coded("gzip", b""),
             "/asked" => reply("200 OK", "", sent(request, "accept-encoding").as_bytes()),
@@ -1258,16 +1278,35 @@ mod tests {
         let at = serve(packed);
         let mut net = Net::default();
         let mut go = |p: &str| net.fetch(&at.join(p).unwrap());
-        for p in ["/gzip", "/x-gzip", "/zlib", "/raw", "/twice", "/identity"] {
+        for p in ["/gzip", "/x-gzip", "/zlib", "/raw", "/twice", "/zstd", "/zstds", "/layers", "/identity"] {
             assert_eq!(text(&go(p).unwrap()), "plain text, plain text, plain text", "{p}");
         }
-        assert!(go("/broken").is_err());
+        assert!(go("/broken").is_err() && go("/torn").is_err());
         assert_eq!(text(&go("/empty").unwrap()), "");
-        assert_eq!(text(&go("/asked").unwrap()), "gzip, deflate, br");
+        assert_eq!(text(&go("/asked").unwrap()), "gzip, deflate, br, zstd");
+        for (at, offered) in [("https://a.test/", "gzip, deflate, br, zstd"), ("http://localhost:1/", "gzip, deflate, br, zstd"), ("http://a.test/", "gzip, deflate")] {
+            assert_eq!(encodings(&Url::parse(at).unwrap()), offered);
+        }
         // A status that says no is still an answer, with its headers under lower-case names.
         let r = go("/missing").unwrap();
         assert_eq!((r.status, text(&r).as_str(), r.content_type.as_str()), (404, "none", "text/plain; charset=utf-8"));
         assert_eq!(get_header(&r, "x-twice"), Some("a, b"));
+    }
+
+    #[test]
+    fn a_little_that_is_packed_does_not_become_too_much() {
+        use ruzstd::encoding::{CompressionLevel, compress};
+        let mut bomb = Vec::new();
+        compress(std::io::repeat(0).take(MAX_BODY + (1 << 20)), &mut bomb, CompressionLevel::Fastest);
+        assert!(bomb.len() < 1 << 20);
+        assert_eq!(decompress(bomb, "zstd", false).unwrap().len(), MAX_BODY as usize);
+        // Of a page that was stopped there is what came, also of what its frame kept back.
+        let mut page = Vec::new();
+        compress(&(0..50_000).map(|i| format!("line {i}\n")).collect::<String>().into_bytes()[..], &mut page, CompressionLevel::Fastest);
+        let half = page[..page.len() / 2].to_vec();
+        assert!(decompress(half.clone(), "zstd", false).is_err());
+        let text = String::from_utf8(decompress(half, "zstd", true).unwrap()).unwrap();
+        assert!(text.starts_with("line 0\nline 1\n") && text.len() > 100_000, "{}", text.len());
     }
 
     fn telling(request: &str) -> Vec<u8> {

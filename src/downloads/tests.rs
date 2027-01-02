@@ -482,16 +482,19 @@ fn what_was_packed_for_the_journey_is_unpacked() {
         let (how, body) = match head.split(' ').nth(1).unwrap() {
             "/z.bin" => ("deflate", z.finish().unwrap()),
             "/raw.bin" => ("deflate", raw.finish().unwrap()),
+            "/zstd.bin" => ("zstd", ruzstd::encoding::compress_to_vec(&b[..], ruzstd::encoding::CompressionLevel::Fastest)),
+            "/torn.bin" => ("zstd", ruzstd::encoding::compress_to_vec(&b[..], ruzstd::encoding::CompressionLevel::Fastest)[..20_000].to_vec()),
             "/short.bin" => ("gzip", gz.finish().unwrap()[..20_000].to_vec()),
             _ => ("gzip", gz.finish().unwrap()),
         };
         say(s, &format!("200 OK\r\n{ZIP}\r\nETag: \"p\"\r\nContent-Encoding: {how}\r\nContent-Length: {}", body.len()), &body);
     });
-    for name in ["g.bin", "z.bin", "raw.bin"] {
+    for name in ["g.bin", "z.bin", "raw.bin", "zstd.bin"] {
         assert!(std::fs::read(go(&s.url(name)).unwrap().path).unwrap() == whole, "{name}");
     }
     // One that ends too soon is not whole, though nothing says how long it was to be.
     assert!(go(&s.url("short.bin")).is_err());
+    assert!(go(&s.url("torn.bin")).is_err());
     // Where it is in the packed file nobody knows: there is no going on.
     assert!(book().read().iter().all(|e| e.tag.is_empty()));
     let _ = std::fs::remove_dir_all(dir);

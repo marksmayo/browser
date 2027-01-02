@@ -101,6 +101,7 @@ pub mod xml;
 pub mod xmldoc;
 pub mod xmlout;
 pub mod xpath;
+pub mod zstd;
 pub mod charsets;
 
 use url::Url;
