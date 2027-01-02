@@ -35,8 +35,7 @@ impl Window {
         let a = serve(move |head, path| {
             let line = |name: &str| head.lines().find_map(|l| l.split_once(": ").filter(|h| h.0.eq_ignore_ascii_case(name))).map_or("", |h| h.1);
             let (what, with) = path.split_once('?').unwrap_or((path, ""));
-            // (The cookies of all tests are in one place: one of them has one of its own, and asks for it.)
-            let mut names: Vec<&str> = line("cookie").split("; ").filter_map(|c| c.split('=').next()).filter(|c| ["lax", "strict"].contains(c) || (*c == "late" && with == "late")).collect();
+            let mut names: Vec<&str> = line("cookie").split("; ").filter_map(|c| c.split('=').next()).filter(|c| ["lax", "strict", "late"].contains(c)).collect();
             names.sort();
             log.lock().unwrap().push(format!("{} {what} {}", head.split(' ').next().unwrap(), names.join(" ")).trim().to_string());
             let port = line("host").rsplit(':').next().unwrap();
@@ -44,6 +43,7 @@ impl Window {
             let script = |s: &str| html("Cache-Control: no-store\r\n", &format!("<!DOCTYPE html><body><script>{}</script>", s.replace("$A", &a).replace("$B", &b)));
             match what {
                 "/led/set" => html("Set-Cookie: strict=1; SameSite=Strict\r\nSet-Cookie: lax=1; SameSite=Lax\r\n", "x"),
+                "/led/unset" => html("Set-Cookie: late=; Max-Age=0\r\n", "x"),
                 "/led/late" => html("Set-Cookie: late=1; SameSite=Strict\r\nCache-Control: no-store\r\n", "x"),
                 "/led/on" => format!("HTTP/1.1 302 Found\r\nLocation: {}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n", with.replace("$A", &a).replace("$B", &b)),
                 "/led/do" => script(&unescaped(with)),
@@ -114,6 +114,7 @@ const CLICK: &str = "const a=document.createElement('a');a.href='$A/x';document.
 
 #[test]
 fn a_page_come_to_from_another_site_gets_no_strict_cookies() {
+    let _alone = crate::cookies::alone();
     let mut w = Window::new();
     w.types("$A/x");
     assert_eq!(w.until("/led/x"), "GET /led/x lax strict", "an address typed");
@@ -134,6 +135,7 @@ fn a_page_come_to_from_another_site_gets_no_strict_cookies() {
 
 #[test]
 fn forms_and_redirects_of_other_sites_have_their_own_rules() {
+    let _alone = crate::cookies::alone();
     let mut w = Window::new();
     let form = |how: &str, to: &str| format!("const f=document.createElement('form');f.method='{how}';f.action='{to}';document.body.append(f);f.submit()");
     assert_eq!(w.script("$B", &form("get", "$A/x")), "GET /led/x lax");
@@ -142,8 +144,10 @@ fn forms_and_redirects_of_other_sites_have_their_own_rules() {
     // What the page come to so sets is its own, whoever led there.
     w.runs("$B", &form("post", "$A/late"));
     assert_eq!(w.until("/led/late"), "POST /led/late");
-    w.types("$A/x?late");
+    w.types("$A/x");
     assert_eq!(w.until("/led/x"), "GET /led/x late lax strict");
+    w.types("$A/unset");
+    w.until("/led/unset");
     // Who began counts, and not by way of whom it went.
     w.types("$B/on?$A/x");
     assert_eq!(w.until("/led/x"), "GET /led/x lax strict");
@@ -154,6 +158,7 @@ fn forms_and_redirects_of_other_sites_have_their_own_rules() {
 
 #[test]
 fn frames_get_the_cookies_that_all_around_them_and_who_led_there_allow() {
+    let _alone = crate::cookies::alone();
     let mut w = Window::new();
     let frame = |src: &str| format!("const f=document.createElement('iframe');f.src=`{src}`;document.body.append(f)");
     let doing = |on: &str, script: &str| format!("{on}/do?${{encodeURIComponent({})}}", serde_json::to_string(script).unwrap());
@@ -173,6 +178,7 @@ fn frames_get_the_cookies_that_all_around_them_and_who_led_there_allow() {
 
 #[test]
 fn a_tab_opened_from_another_site_knows_who_led_there() {
+    let _alone = crate::cookies::alone();
     let mut w = Window::new();
     for (on, want) in [("$B", "GET /led/x lax"), ("$A", "GET /led/x lax strict")] {
         w.types(&format!("{on}/do?document.body.innerHTML='<a%20style=%22display:block;height:300px%22%20href=$A/x>x</a>'"));
