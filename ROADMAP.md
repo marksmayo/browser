@@ -25,11 +25,11 @@ Chrome in every page.
 |---|---:|---:|---:|---:|---:|---:|
 | 1. Targets | 1 | 1 | 0 | 0 | 0 | 0.5 |
 | 2. Extensions | 10 | 0 | 5 | 5 | 0 | 17.5 |
-| 3. Engine | 69 | 14 | 32 | 12 | 11 | 157 |
+| 3. Engine | 68 | 14 | 31 | 12 | 11 | 156 |
 | 4. Browser features | 23 | 6 | 7 | 6 | 4 | 57 |
 | 5. Benchmarks | 6 | 3 | 3 | 0 | 0 | 4.5 |
 | 6. Housekeeping | 4 | 1 | 3 | 0 | 0 | 3.5 |
-| **All** | **113** | **25** | **50** | **23** | **15** | **240** |
+| **All** | **112** | **25** | **49** | **23** | **15** | **239** |
 
 **Sizes** are working time for one coding agent, with its tests, builds and fixes:
 
@@ -301,9 +301,11 @@ Done:
 ### Networking
 
 Done:
-- Cookies (`src/cookies.rs`), a disk cache kept apart per site (`src/cache.rs`), gzip, brotli and
-  deflate, CORS with preflights, HTTPS upgrades on secure pages, HSTS, WebSocket (`src/socket.rs`),
-  server-sent events (`src/events.rs`), subresource integrity.
+- Cookies (`src/cookies.rs`), with `SameSite` by who led to a page; what is one site by the whole public
+  suffix list (`src/suffixes.rs`; `scripts/suffixes.py` makes it anew); a disk cache kept apart per site
+  (`src/cache.rs`), gzip, brotli, zstd (`src/zstd.rs`) and deflate, CORS with preflights, HTTPS upgrades on
+  secure pages, HSTS, WebSocket with packed messages (`src/socket.rs`), server-sent events
+  (`src/events.rs`), subresource integrity.
 - Content Security Policy (`src/csp.rs`), from headers and from `<meta>`: scripts, style sheets, pictures,
   connections, frames and `base-uri`; policies that only report; `securitypolicyviolation` events; a
   policy of its own for each document in a frame; fonts and workers.
@@ -315,7 +317,6 @@ Done:
 |---|---|:---:|
 | 3.59 | HTTP/2 | L |
 | 3.60 | HTTP/3, over a QUIC of our own | XL |
-| 3.61 | zstd; the full public suffix list; `SameSite=Strict` on links from another site; compressed WebSocket messages | M |
 | 3.62 | Content Security Policy: `style` attributes, `form-action`, `object-src`, `media-src`, `sandbox`, `report-uri` and `report-to` | M |
 | 3.63 | Certificate error pages, a way to look at a site's certificate, the HSTS preload list | M |
 | 3.64 | Proxies: the system's settings, SOCKS, automatic configuration, WebSockets through one | M |
