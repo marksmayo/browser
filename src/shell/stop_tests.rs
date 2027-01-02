@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex};
 
 /// A server whose addresses say how it answers: `/never…` says nothing, `/half…` gives the
 /// beginning of a page and no more, `/file…` a file to keep in two halves, `/ws` is a WebSocket;
-/// the others are pages it was given, and an empty answer if it was given none.
+/// the others are pages it was given, and an empty answer if it was given none, `/late…` after a while.
 struct Slow {
     at: Url,
     seen: Arc<Mutex<Seen>>,
@@ -80,6 +80,9 @@ fn serve_slowly(mut stream: std::net::TcpStream, seen: &Mutex<Seen>, pages: &[(S
     } else if let Some((_, text)) = pages.iter().find(|p| p.0 == path) {
         give(&mut stream, "text/html", "", text);
     } else if !held {
+        if path.starts_with("/late") {
+            std::thread::sleep(Duration::from_millis(500));
+        }
         give(&mut stream, "text/plain", "Access-Control-Allow-Origin: *\r\n", "");
     }
     if held {
@@ -184,13 +187,19 @@ fn stopping_on_the_way_back_leaves_the_tab_at_its_place() {
 fn what_has_come_of_a_page_is_shown_and_works() {
     let s = slow(&[("/home", HOME)]);
     let mut app = window(s.url("home"));
-    // What the server has sent may not be here yet, or only its headers: then it is stopped later.
+    // What the server has sent may not be here yet: then the page before it stays, and this is stopped later.
     for wait in 1..20 {
         app.load(s.url("half"), true);
         s.holds(&mut app, 1);
         std::thread::sleep(Duration::from_millis(50 * wait));
         press_the_button(&mut app);
         rests(&mut app);
+        // (Its title is told of a moment after its address.)
+        let begun = Instant::now();
+        while app.address.ends_with("/half") && title(&app) != "Half" && begun.elapsed() < Duration::from_secs(3) {
+            app.read_notes();
+            std::thread::sleep(Duration::from_millis(1));
+        }
         if title(&app) == "Half" {
             break;
         }
@@ -271,6 +280,15 @@ fn a_script_stops_the_load_it_is_part_of() {
     app.load(s.url("gone"), true);
     arrive(&mut app);
     assert!(app.tabs[0].loading.is_none() && app.address.ends_with("/gone") && s.times("/never") == 0);
+}
+
+#[test]
+fn what_is_asked_for_after_a_stop_is_waited_for_though_the_rest_is_told_of_meanwhile() {
+    let page = "<title>-</title><script>for (let i = 0; i < 6; i++) fetch('/never-' + i).catch(() => {});\
+        setTimeout(() => { window.stop(); fetch('/late').then(() => document.title = 'came') }, 300)</script>";
+    let s = slow(&[("/page", page)]);
+    let mut app = window(s.url("page"));
+    until(&mut app, "the answer", |a| title(a) == "came");
 }
 
 #[test]

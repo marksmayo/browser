@@ -93,7 +93,8 @@ pub enum Note {
 }
 
 /// Jobs waiting, and how many workers there are.
-type Queue = Arc<Mutex<(VecDeque<Job>, usize)>>;
+/// What is to be fetched, how many threads are at it, and whether the page has given up on all of it.
+type Queue = Arc<Mutex<(VecDeque<Job>, usize, bool)>>;
 const WORKERS: usize = 12;
 
 struct Loads {
@@ -224,7 +225,10 @@ impl Loads {
                 };
                 let halt = job.halt.clone();
                 let lasts = halt.is_none();
-                if tx.send(crate::halt::under(halt, || carry_out(job))).is_err() && !lasts {
+                let got = crate::halt::under(halt, || carry_out(job));
+                // An answer nobody counts on any longer would be taken for one that is still to come.
+                let q = queue.lock().unwrap();
+                if (q.2 || tx.send(got).is_err()) && !lasts {
                     return;
                 }
             });
@@ -253,7 +257,6 @@ impl Loads {
                     self.sockets.remove(id);
                 }
             }
-            // (Of what was stopped something may come in still.)
             Sent::Data(..) | Sent::Image(..) => self.out = self.out.saturating_sub(1),
             Sent::Worker(id, Note::Idle(n)) => {
                 if let Some(w) = self.workers.get_mut(id) {
@@ -594,6 +597,8 @@ pub fn stop() {
     LOADS.with(|l| {
         let mut l = l.borrow_mut();
         l.give_up();
+        // From here on those at work on it keep what they have to themselves.
+        std::mem::take(&mut l.queue).lock().unwrap().2 = true;
         l.early.clear();
         while let Ok(s) = l.rx.try_recv() {
             l.stash.push_back(s);
@@ -606,8 +611,6 @@ pub fn stop() {
                 other => l.stash.push_back(other),
             }
         }
-        // Those at work on what is over are left to themselves.
-        l.queue = Queue::default();
         l.out = 0;
     });
 }
