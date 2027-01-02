@@ -246,6 +246,7 @@ impl Page {
         net.into = far.then(|| crate::downloads::instead(url, net, from.as_ref()));
         let got = if far { crate::js::meanwhile(|| net.fetch(url)) } else { net.fetch(url) };
         net.into = None;
+        crate::downloads::went();
         if got.is_err() && stay && crate::halt::over() {
             net.page = from;
             return Err(None);

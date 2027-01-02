@@ -266,10 +266,16 @@ pub fn sent(url: &Url) {
     SENT.with(|s| *s.borrow_mut() = Some((url.clone(), asked())));
 }
 
+/// The window has gone where it was sent, or elsewhere.
+pub fn went() {
+    SENT.with(|s| *s.borrow_mut() = None);
+}
+
 /// Somebody to take the answer, should it be a file to keep, when a page is gone to. `from` is the
 /// page on show.
 pub fn instead(url: &Url, net: &Net, from: Option<&Url>) -> Taker {
-    let led = SENT.with(|s| s.borrow_mut().take()).filter(|s| s.0 == *url);
+    // (It may be asked for twice: a server that fails at first has not ended it.)
+    let led = SENT.with(|s| s.borrow().clone()).filter(|s| s.0 == *url);
     // In a frame of another page nobody types an address.
     let free = led.as_ref().map_or(net.top.is_none(), |s| s.1);
     let page = net.top.clone().or_else(|| from.filter(|_| led.is_some()).cloned());
