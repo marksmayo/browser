@@ -25,7 +25,7 @@ Chrome in every page.
 |---|---:|---:|---:|---:|---:|---:|
 | 1. Targets | 1 | 1 | 0 | 0 | 0 | 0.5 |
 | 2. Extensions | 10 | 0 | 5 | 5 | 0 | 17.5 |
-| 3. Engine | 68 | 10 | 33 | 14 | 11 | 161 |
+| 3. Engine | 68 | 10 | 34 | 13 | 11 | 159.5 |
 | 4. Browser features | 23 | 5 | 8 | 6 | 4 | 57.5 |
 | 5. Benchmarks | 6 | 3 | 3 | 0 | 0 | 4.5 |
 | 6. Housekeeping | 4 | 1 | 3 | 0 | 0 | 3.5 |
@@ -149,6 +149,7 @@ Done:
 | 3.10 | Brio: the 4% of test262 that fail (`brio/tests/test262.rs` runs all of it; CI ranks the browsers on a tenth, and on the proposals, with `conformance/test262.py`): iterator helpers such as `Iterator.zip`, direct `eval`, `import defer`, `Array.fromAsync`, `await using`, `Atomics.waitAsync`. For `Temporal`: the calendars with months of their own, `toLocaleString`, and newer time zone rules than Windows has (its ICU is at 2022g) | M |
 | 3.74 | `Temporal`: the rules of the time zones from a table of our own: those of Windows are years old, and some Linux systems lack the older names, such as `US/Pacific` (some 55 KB; `zone.rs` can read it already) | S |
 | 3.75 | `Temporal`: the Chinese, Korean, Hebrew, Islamic, Persian, Coptic, Ethiopian and Indian calendars, and `toLocaleString` | M |
+| 3.76 | `window.open`: a script opens a tab or a window of its own after the user has acted, with its name, `opener` and `noopener`, and `close()` | M |
 | 3.11 | Brio: proper tail calls, decorators, `using`, async iterator helpers | M |
 | 3.12 | `Intl` in the engine, and for locales other than English | L |
 | 3.13 | WebAssembly: an interpreter of our own behind a `WebAssembly` object | L |
