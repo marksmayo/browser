@@ -54,7 +54,18 @@ impl Window {
         let mut w = Window { tabs: vec![tab()], heard, a, b };
         w.types("$A/set");
         w.until("/led/set");
+        w.kept("strict", true);
         w
+    }
+
+    /// Wait until a cookie is there, or is gone. That its page was asked for is not enough: whoever goes
+    /// on before the answer is there stops it.
+    fn kept(&self, name: &str, there: bool) {
+        let start = Instant::now();
+        while crate::cookies::for_script(&self.a).split("; ").any(|c| c.split('=').next() == Some(name)) != there {
+            assert!(start.elapsed() < Duration::from_secs(180), "the cookie {name} did not change");
+            std::thread::sleep(Duration::from_millis(5));
+        }
     }
 
     fn load(&mut self, i: usize, url: Url, push: bool) {
@@ -144,10 +155,12 @@ fn forms_and_redirects_of_other_sites_have_their_own_rules() {
     // What the page come to so sets is its own, whoever led there.
     w.runs("$B", &form("post", "$A/late"));
     assert_eq!(w.until("/led/late"), "POST /led/late");
+    w.kept("late", true);
     w.types("$A/x");
     assert_eq!(w.until("/led/x"), "GET /led/x late lax strict");
     w.types("$A/unset");
     w.until("/led/unset");
+    w.kept("late", false);
     // Who began counts, and not by way of whom it went.
     w.types("$B/on?$A/x");
     assert_eq!(w.until("/led/x"), "GET /led/x lax strict");
