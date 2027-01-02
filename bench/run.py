@@ -647,7 +647,7 @@ def main():
             print(f"{name}: no driver to steer it with, so it is not timed", flush=True)
             browsers.pop(name)
 
-    with tempfile.TemporaryDirectory(prefix="bench-") as work:
+    with tempfile.TemporaryDirectory(prefix="bench-", ignore_cleanup_errors=True) as work:
         for name, exe in list(browsers.items()):
             # Warm the OS file cache so the first measured run is not penalised.
             warm = run_once(name, exe, pages[0].as_uri(), work, False)
