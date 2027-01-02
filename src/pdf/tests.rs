@@ -207,6 +207,72 @@ fn soft_masks_let_part_of_what_is_drawn_through() {
     d.near(2, &[(25, 50, RED), (60, 50, [255, 127, 127]), (90, 50, WHITE), (90, 5, BLUE)]);
 }
 
+#[test]
+fn groups_are_isolated_or_not_and_knock_out_or_not() {
+    // 11.4.5 and 11.4.6. Every number here is what MuPDF makes of it, and PDFium too where the group does not
+    // knock out (it takes no notice of `K`). A yellow lower half; a group of two that overlap in the middle.
+    const STATES: &str = "/ExtGState << /H << /ca 0.5 /CA 0.5 >> /M << /BM /Multiply >> /MH << /BM /Multiply /ca 0.5 >> >>";
+    const OVER: &str = "/H gs 1 0 0 rg 10 10 50 80 re f 0 0 1 rg 40 20 50 60 re f";
+    const MIXED: &str = "1 0 0 rg 10 10 50 80 re f /MH gs 0 1 1 rg 40 20 50 60 re f";
+    let form = |group: &str, content: &str| stream(&format!("/Type /XObject /Subtype /Form /BBox [0 0 100 100] {group} /Resources << {STATES} /XObject << /B 6 0 R >> >>"), content.as_bytes());
+    let all = |before: &str, more: &[Vec<u8>], want: [u32; 6]| {
+        let d = draw(&format!("1 1 0 rg 0 0 100 50 re f {before} /A Do"), &format!("{STATES} /XObject << /A 5 0 R >>"), more);
+        let at = [(20, 30), (50, 30), (75, 30), (20, 70), (50, 70), (75, 70)];
+        d.near(3, &std::array::from_fn::<_, 6, _>(|i| (at[i].0, at[i].1, [(want[i] >> 16) as u8, (want[i] >> 8) as u8, want[i] as u8])));
+    };
+    for (isolated, knockout, before, content, want) in [
+        (false, false, "", MIXED, [0xff0000, 0x810000, 0x81ff00, 0xff0000, 0x810000, 0x81ffff]),
+        (false, false, "/H gs", MIXED, [0xff8000, 0xc08000, 0xc0ff00, 0xff8080, 0xc08080, 0xc0ffff]),
+        (true, false, "", MIXED, [0xff0000, 0x810000, 0x81ff7e, 0xff0000, 0x810000, 0x81ffff]),
+        (true, false, "/H gs", MIXED, [0xff8100, 0xc08100, 0xc1ff3e, 0xff8181, 0xc08181, 0xc1ffff]),
+        (false, true, "", OVER, [0xff8100, 0x81817e, 0x81817e, 0xff8181, 0x8181ff, 0x8181ff]),
+        (false, true, "/H gs", OVER, [0xffc000, 0xc0c03f, 0xc0c03f, 0xffc0c0, 0xc0c0ff, 0xc0c0ff]),
+        (false, true, "/M gs", OVER, [0xff8100, 0x818100, 0x818100, 0xff8181, 0x8181ff, 0x8181ff]),
+        (false, true, "", MIXED, [0xff0000, 0x81ff00, 0x81ff00, 0xff0000, 0x81ffff, 0x81ffff]),
+        (false, true, "/H gs", MIXED, [0xff8000, 0xc0ff00, 0xc0ff00, 0xff8080, 0xc0ffff, 0xc0ffff]),
+        (true, true, "", MIXED, [0xff0000, 0x81ff7e, 0x81ff7e, 0xff0000, 0x81ffff, 0x81ffff]),
+        (true, true, "/H gs", MIXED, [0xff8100, 0xc1ff3e, 0xc1ff3e, 0xff8181, 0xc1ffff, 0xc1ffff]),
+    ] {
+        all(before, &[form(&format!("/Group << /S /Transparency /I {isolated} /K {knockout} >>"), content)], want);
+    }
+    // Within a knockout group another group is one thing, and a form that is none is as many as it holds.
+    const KNOCKS: &str = "/Group << /S /Transparency /K true >>";
+    const BESIDE: &str = "0 1 0 rg 10 10 80 30 re f /B Do";
+    all("", &[form(KNOCKS, BESIDE), form("/Group << /S /Transparency >>", OVER)], [0xff8100, 0x80427d, 0x81817e, 0xff8181, 0x7f41be, 0x8181ff]);
+    all("", &[form(KNOCKS, BESIDE), form("/Group << /S /Transparency /I false >>", MIXED)], [0xff0000, 0x810000, 0x81ff00, 0xff0000, 0x810000, 0x81ffff]);
+    all("", &[form(KNOCKS, BESIDE), form("", OVER)], [0xff8100, 0x81817e, 0x81817e, 0xff8181, 0x8181ff, 0x8181ff]);
+    all("", &[form("/Group << /S /Transparency /I false >>", "0 1 0 rg 10 10 80 30 re f /M gs /B Do"), form(KNOCKS, OVER)], [0x008000, 0x008000, 0x008000, 0xff8181, 0x8181ff, 0x8181ff]);
+    // 11.6.5.3: a picture that is half see-through takes the place of what was there; what it leaves out does not.
+    let picture = stream("/Type /XObject /Subtype /Image /Width 2 /Height 1 /BitsPerComponent 8 /ColorSpace /DeviceRGB /SMask 7 0 R", &[0, 0, 255, 0, 255, 0]);
+    let mask = stream("/Width 2 /Height 1 /BitsPerComponent 8 /ColorSpace /DeviceGray", &[128, 255]);
+    all("", &[form(KNOCKS, "1 0 0 rg 10 10 80 80 re f q 60 0 0 60 20 20 cm /B Do Q"), picture, mask], [0x80807f, 0x00ff00, 0x00ff00, 0x8080ff, 0x00ff00, 0x00ff00]);
+    // 11.7.4.4: a faint line round a shape does not show the shape under it.
+    let d = draw("1 1 0 rg 0 0 100 50 re f /H gs 1 0 0 rg 0 0 1 RG 20 w 30 30 40 40 re B", STATES, &[]);
+    d.near(3, &[(25, 30, [0x81, 0x81, 0x7e]), (35, 30, [0x81, 0x81, 0x7e]), (35, 70, [0x81, 0x81, 255]), (50, 55, [255, 0x81, 0x81])]);
+}
+
+#[test]
+fn colours_follow_the_profile_of_the_file() {
+    // 8.6.5.5, for what is filled and for pictures, which are of enough pixels here to have a table made.
+    let profile = stream("/N 4 /Alternate /DeviceCMYK", include_bytes!("../../tests/pdf/cmyk.icc"));
+    let picture = stream("/Type /XObject /Subtype /Image /Width 300 /Height 300 /BitsPerComponent 8 /ColorSpace [/ICCBased 5 0 R]", &[255, 0, 0, 0].repeat(300 * 300));
+    let turned = stream("/Type /XObject /Subtype /Image /Width 300 /Height 300 /BitsPerComponent 8 /ColorSpace [/ICCBased 5 0 R] /Decode [1 0 1 0 1 0 1 0]", &[0, 255, 255, 255].repeat(300 * 300));
+    let spaces = "/ColorSpace << /C [/ICCBased 5 0 R] >> /XObject << /P 6 0 R /Q 7 0 R >>";
+    let content = "/C cs 1 0 0 0 sc 0 0 20 20 re f 0 0 0 1 sc 20 0 20 20 re f /C cs 40 0 20 20 re f q 20 0 0 20 0 50 cm /P Do Q q 20 0 0 20 50 50 cm /Q Do Q";
+    let d = draw(content, spaces, &[profile, picture.clone(), turned.clone()]);
+    d.near(2, &[(10, 10, [0, 186, 233]), (30, 10, [24, 24, 27]), (50, 10, WHITE), (10, 60, [0, 186, 233]), (60, 60, [0, 186, 233])]);
+    // A profile that is broken, or is for something else: the space named as its stand-in, or the device's.
+    for (dict, data) in [("/N 4 /Alternate /DeviceCMYK", &b"broken"[..]), ("/N 4", include_bytes!("../../tests/pdf/rgb.icc")), ("/N 4", include_bytes!("../../tests/pdf/cmyk.icc").split_at(500).0)] {
+        let d = draw(content, spaces, &[stream(dict, data), picture.clone(), turned.clone()]);
+        let plain = super::color::cmyk(1.0, 0.0, 0.0, 0.0).map(|v| (v * 255.0 + 0.5) as u8);
+        d.near(1, &[(10, 10, plain), (10, 60, plain), (60, 60, plain)]);
+    }
+    // 8.6.5.2 to 8.6.5.4: spaces that say themselves what their colours are.
+    let cal = "/ColorSpace << /Grey [/CalGray << /WhitePoint [0.9505 1 1.089] /Gamma 1 >>] /R [/CalRGB << /WhitePoint [0.9505 1 1.089] /Gamma [1 1 1] /Matrix [0.4124 0.2126 0.0193 0.3576 0.7152 0.1192 0.1805 0.0722 0.9505] >>] /L [/Lab << /WhitePoint [0.9505 1 1.089] >>] /X [/CalRGB << >>] >>";
+    let d = draw("/Grey cs 0.5 sc 0 0 20 20 re f /R cs 0.5 0 1 sc 20 0 20 20 re f /L cs 53.4 0 0 sc 40 0 20 20 re f /X cs 0.5 0 1 sc 60 0 20 20 re f", cal, &[]);
+    d.near(3, &[(10, 10, [188, 188, 188]), (30, 10, [188, 0, 255]), (50, 10, [128, 128, 128]), (70, 10, [128, 0, 255])]);
+}
+
 /// A font of the kind named whose letter A is a box from (100, 0) to (600, 700) of a thousand.
 fn boxed(kind: &str) -> (String, Vec<Vec<u8>>) {
     let font = |subtype: &str, file: &str| format!("<< /Type /Font /Subtype /{subtype} /BaseFont /Tiny /FirstChar 65 /LastChar 65 /Widths [700] /FontDescriptor << /Type /FontDescriptor /FontName /Tiny /Flags 32 /{file} 6 0 R >> >>");

@@ -158,6 +158,14 @@ pub fn load(doc: &Doc, dict: &Dict, mut parts: Decoded, spaces: Option<&Dict>, w
     let mut sums = vec![[0u32; 5]; ow];
     let mut last: (Vec<u8>, [u8; 3]) = (Vec::new(), [0; 3]);
     let mut numbers = vec![0.0f32; n];
+    // A profile works out a table for a large picture; `Decode` comes before it.
+    let profile = match &*space {
+        Space::Profiled(p) if p.prepare(w * h) => {
+            let turned: Vec<Vec<u8>> = (0..n).map(|i| (0..=top as usize).map(|v| (value(v as u8, i).clamp(0.0, 1.0) * 255.0 + 0.5) as u8).collect()).collect();
+            Some((p, turned))
+        }
+        _ => None,
+    };
     for y in 0..h {
         unpack(line(y), bpc, &mut samples);
         for x in 0..w {
@@ -173,8 +181,16 @@ pub fn load(doc: &Doc, dict: &Dict, mut parts: Decoded, spaces: Option<&Dict>, w
                 (_, Space::Cmyk) if plain && bpc >= 8 => to8(cmyk(px[0] as f32 / 255.0, px[1] as f32 / 255.0, px[2] as f32 / 255.0, px[3] as f32 / 255.0)),
                 _ => {
                     if last.0 != px {
-                        numbers.iter_mut().enumerate().for_each(|(i, v)| *v = value(px[i], i));
-                        last = (px.to_vec(), to8(space.rgb(&numbers)));
+                        last.0.clear();
+                        last.0.extend(px);
+                        last.1 = if let Some((p, turned)) = &profile {
+                            let mut c = [0u8; 4];
+                            c.iter_mut().zip(px).zip(turned).for_each(|((c, v), t)| *c = t[*v as usize]);
+                            p.quick(&c)
+                        } else {
+                            numbers.iter_mut().enumerate().for_each(|(i, v)| *v = value(px[i], i));
+                            to8(space.rgb(&numbers))
+                        };
                     }
                     last.1
                 }

@@ -1,8 +1,9 @@
 //! JBIG2 pictures (ITU-T T.88, as PDF 32000-1, 7.4.7 has them): black and white, mostly scans,
-//! told as marks that come again and again, or pixel by pixel with an arithmetic code. What is
-//! told with Huffman codes is not read.
+//! told as marks that come again and again, or pixel by pixel, with an arithmetic code or with
+//! Huffman codes.
 
 use super::ccitt;
+use super::jbig2huff::{standard, Bits, Huffman, Line};
 
 /// The most pixels a picture, or all the symbols of a dictionary, may have.
 const MOST: usize = 1 << 27;
@@ -26,12 +27,11 @@ impl Map {
 
     /// Put another on this one, by one of the ways to combine them (7.4.1.5).
     fn put(&mut self, m: &Map, x: i64, y: i64, how: u8) {
-        for j in 0..m.h as i64 {
+        let (from, until) = ((-x).clamp(0, m.w as i64), (self.w as i64 - x).clamp(0, m.w as i64));
+        // Nothing of it may be as wide as nothing and as high as anything.
+        let rows = if from < until { (-y).clamp(0, m.h as i64)..(self.h as i64 - y).clamp(0, m.h as i64) } else { 0..0 };
+        for j in rows {
             let to = y + j;
-            if to < 0 || to >= self.h as i64 {
-                continue;
-            }
-            let (from, until) = ((-x).clamp(0, m.w as i64), (self.w as i64 - x).clamp(0, m.w as i64));
             for i in from..until {
                 let (s, d) = (m.px[j as usize * m.w + i as usize], &mut self.px[to as usize * self.w + (x + i) as usize]);
                 *d = match how {
@@ -46,6 +46,9 @@ impl Map {
     }
 
     fn cut(&self, x: usize, w: usize) -> Map {
+        if w == 0 {
+            return Map { w, h: self.h, px: Vec::new() };
+        }
         Map { w, h: self.h, px: (0..self.h).flat_map(|y| self.px[y * self.w + x..][..w].iter().copied()).collect() }
     }
 }
@@ -234,6 +237,9 @@ fn generic(d: &mut Arith, cx: &mut [Cx], w: usize, h: usize, how: &Generic) -> O
         return None;
     }
     let mut m = Map::new(w, h, 0)?;
+    if w == 0 {
+        return Some(m);
+    }
     // Where the near ones stand side by side, the context of a pixel is that of the last one moved on
     // by one, with a new pixel at the right of each row; those that stand alone are looked up.
     let ends: Vec<(usize, i64, i64)> = near.iter().enumerate().filter(|(i, p)| near.get(i + 1).is_none_or(|n| *n != (p.0 + 1, p.1))).map(|(i, p)| (near.len() - 1 - i, p.0, p.1)).collect();
@@ -282,6 +288,9 @@ fn refined(d: &mut Arith, cx: &mut [Cx], w: usize, h: usize, from: &Map, (dx, dy
         return None;
     }
     let mut m = Map::new(w, h, 0)?;
+    if w == 0 {
+        return Some(m);
+    }
     let mut same = false;
     for y in 0..h as i64 {
         if d.spent() {
@@ -356,30 +365,116 @@ struct Layout<'a> {
     moved: &'a [(i64, i64)],
 }
 
-fn text(d: &mut Arith, n: &mut Text, gr: &mut [Cx], symbols: &[&Map], l: &Layout) -> Option<Map> {
+/// The Huffman codes a text region is told with.
+struct Codes<'t> {
+    first: &'t Huffman,
+    step: &'t Huffman,
+    strip: &'t Huffman,
+    /// Of a refined symbol: how much wider and higher, how far moved, and how many bytes it takes.
+    by: [&'t Huffman; 4],
+    size: &'t Huffman,
+    id: &'t Huffman,
+}
+
+/// What a text region is told with.
+enum Told<'a, 't> {
+    Arith(&'t mut Arith<'a>, &'t mut Text),
+    Huffman(&'t mut Bits<'a>, Codes<'t>),
+}
+
+impl Told<'_, '_> {
+    fn strip(&mut self) -> Option<i64> {
+        match self {
+            Told::Arith(d, n) => n.dt.read(d),
+            Told::Huffman(b, c) => c.strip.read(b),
+        }
+    }
+
+    fn first(&mut self) -> Option<i64> {
+        match self {
+            Told::Arith(d, n) => n.fs.read(d),
+            Told::Huffman(b, c) => c.first.read(b),
+        }
+    }
+
+    /// None at the end of a strip.
+    fn step(&mut self) -> Option<i64> {
+        match self {
+            Told::Arith(d, n) => n.ds.read(d),
+            Told::Huffman(b, c) => c.step.read(b),
+        }
+    }
+
+    fn within(&mut self, strips: i64) -> Option<i64> {
+        match self {
+            _ if strips == 1 => Some(0),
+            Told::Arith(d, n) => n.it.read(d),
+            Told::Huffman(b, _) => b.read(strips.trailing_zeros()),
+        }
+    }
+
+    fn id(&mut self) -> Option<usize> {
+        match self {
+            Told::Arith(d, n) => Some(read_id(&mut n.id, n.id_bits, d)),
+            Told::Huffman(b, c) => usize::try_from(c.id.read(b)?).ok(),
+        }
+    }
+
+    fn changed(&mut self) -> Option<bool> {
+        match self {
+            Told::Arith(d, n) => Some(n.ri.read(d)? != 0),
+            Told::Huffman(b, _) => Some(b.read(1)? != 0),
+        }
+    }
+
+    fn by(&mut self, k: usize) -> Option<i64> {
+        match self {
+            Told::Arith(d, n) => n.r[k].read(d),
+            Told::Huffman(b, c) => c.by[k].read(b),
+        }
+    }
+
+    /// A symbol told by how it differs from another. Among Huffman codes it is a piece of
+    /// arithmetic code by itself, which goes on with what the ones before it taught.
+    fn refined(&mut self, gr: &mut [Cx], w: usize, h: usize, from: &Map, moved: (i64, i64), l: &Layout) -> Option<Map> {
+        match self {
+            Told::Arith(d, _) => refined(d, gr, w, h, from, moved, l.template, false, l.moved),
+            Told::Huffman(b, c) => {
+                let size = c.size.read(b)?;
+                refined(&mut Arith::new(b.take(size)?), gr, w, h, from, moved, l.template, false, l.moved)
+            }
+        }
+    }
+
+    fn spent(&self) -> bool {
+        matches!(self, Told::Arith(d, _) if d.spent())
+    }
+}
+
+fn text(d: &mut Told, gr: &mut [Cx], symbols: &[&Map], l: &Layout) -> Option<Map> {
     let mut m = Map::new(l.w, l.h, l.fill)?;
-    let mut t = -(n.dt.read(d)?.checked_mul(l.strips)?);
+    let mut t = -(d.strip()?.checked_mul(l.strips)?);
     let (mut first, mut done) = (0i64, 0usize);
     let sane = |v: i64| (v.abs() < 1 << 32).then_some(v);
     // The work of putting symbols down is bounded too.
     let mut painted = 0usize;
     while done < l.count && !d.spent() {
-        t = sane(t + n.dt.read(d)? * l.strips)?;
-        first = sane(first + n.fs.read(d)?)?;
+        t = sane(t + d.strip()? * l.strips)?;
+        first = sane(first + d.first()?)?;
         let mut s = first;
         loop {
-            let at = t + if l.strips == 1 { 0 } else { n.it.read(d)? };
-            let id = read_id(&mut n.id, n.id_bits, d);
-            let changed = l.refine && n.ri.read(d)? != 0;
+            let at = t + d.within(l.strips)?;
+            let id = d.id()?;
+            let changed = l.refine && d.changed()?;
             let symbol: &Map = symbols.get(id)?;
             let made;
             let symbol = if changed {
                 let mut by = [0i64; 4];
-                for (v, num) in by.iter_mut().zip(&mut n.r) {
-                    *v = sane(num.read(d)?)?;
+                for (k, v) in by.iter_mut().enumerate() {
+                    *v = sane(d.by(k)?)?;
                 }
                 let (w, h) = (usize::try_from(symbol.w as i64 + by[0]).ok()?, usize::try_from(symbol.h as i64 + by[1]).ok()?);
-                made = refined(d, gr, w, h, symbol, ((by[0] >> 1) + by[2], (by[1] >> 1) + by[3]), l.template, false, l.moved)?;
+                made = d.refined(gr, w, h, symbol, ((by[0] >> 1) + by[2], (by[1] >> 1) + by[3]), l)?;
                 &made
             } else {
                 symbol
@@ -405,7 +500,7 @@ fn text(d: &mut Arith, n: &mut Text, gr: &mut [Cx], symbols: &[&Map], l: &Layout
             if d.spent() {
                 break;
             }
-            match n.ds.read(d) {
+            match d.step() {
                 Some(step) if done < l.count => s = sane(s + step + l.gap)?,
                 _ => break,
             }
@@ -443,53 +538,76 @@ impl<'a> Reader<'a> {
     }
 }
 
-/// 7.4.2 and 6.5: a dictionary of symbols, given those of the dictionaries it refers to.
-fn symbol_dict(data: &[u8], before: &[&Symbols]) -> Option<Symbols> {
+/// The Huffman table a region asks for: one of the standard's, by a number, or, for 3, the next
+/// of those the file brings for it.
+fn chosen<'t>(which: u32, of: &[usize], own: &mut std::slice::Iter<&'t Huffman>) -> Option<&'t Huffman> {
+    match which {
+        3 => own.next().copied(),
+        _ => of.get(which as usize).map(|t| standard(*t)),
+    }
+}
+
+/// 7.4.2 and 6.5: a dictionary of symbols, given those of the dictionaries it refers to, and the tables.
+fn symbol_dict(data: &[u8], before: &[&Symbols], own: &[&Huffman]) -> Option<Symbols> {
     let mut r = Reader { data, at: 0 };
     let flags = r.number(2)?;
-    if flags & 1 != 0 {
-        return None;
-    }
-    let (refine, template, r_template) = (flags & 2 != 0, (flags >> 10 & 3) as usize, (flags >> 12 & 1) as usize);
-    let moved = r.places(if template == 0 { 4 } else { 1 })?;
+    let (huffman, refine, template, r_template) = (flags & 1 != 0, flags & 2 != 0, (flags >> 10 & 3) as usize, (flags >> 12 & 1) as usize);
+    let moved = r.places(if huffman { 0 } else if template == 0 { 4 } else { 1 })?;
     let r_moved = r.places(if refine && r_template == 0 { 2 } else { 0 })?;
     let (out, new) = (r.number(4)? as usize, r.number(4)? as usize);
     let old: Vec<&Map> = before.iter().flat_map(|s| &s.all).collect();
     if new > 1 << 20 || out > old.len() + new {
         return None;
     }
-    let (mut gb, mut gr) = match before.last().and_then(|s| s.kept.clone()).filter(|k| flags & 0x100 != 0 && k.0.len() == contexts(template).len()) {
+    let (mut gb, mut gr) = match before.last().and_then(|s| s.kept.clone()).filter(|k| flags & 0x100 != 0 && (huffman || k.0.len() == contexts(template).len())) {
         Some(kept) => kept,
         None => (contexts(template), vec![0; 1 << 13]),
     };
-    let mut d = Arith::new(r.rest());
+    // Of the two readers only one is used.
+    let (mut d, mut b) = (Arith::new(r.rest()), Bits::new(r.rest()));
+    let mut own = own.iter();
+    // Heights, widths, the sizes of pictures of all symbols of a height, and of how many a symbol is made.
+    let tables = match huffman {
+        true => Some((chosen(flags >> 2 & 3, &[4, 5], &mut own)?, chosen(flags >> 4 & 3, &[2, 3], &mut own)?, chosen((flags >> 6 & 1) * 3, &[1], &mut own)?, chosen((flags >> 7 & 1) * 3, &[1], &mut own)?)),
+        false => None,
+    };
     let (mut dh, mut dw, mut ex, mut ai) = (Num::new(), Num::new(), Num::new(), Num::new());
     let mut words = Text::new(old.len() + new);
+    // By Huffman codes, the symbols of a symbol are told by numbers of one length.
+    let ids = if huffman && refine { Huffman::even(old.len() + new, words.id_bits.max(1))? } else { Huffman::even(0, 1)? };
+    let codes = || Codes { first: standard(6), step: standard(8), strip: standard(11), by: [standard(15); 4], size: standard(1), id: &ids };
     let mut made: Vec<Map> = Vec::with_capacity(new.min(4096));
     let (mut high, mut pixels) = (0i64, 0usize);
     while made.len() < new {
-        high += dh.read(&mut d)?;
+        high += tables.map_or_else(|| dh.read(&mut d), |t| t.0.read(&mut b))?;
         let h = usize::try_from(high).ok()?;
         let mut wide = 0i64;
-        while let Some(more) = dw.read(&mut d) {
-            if made.len() >= new || d.spent() {
+        // Symbols whose pixels come after the widths of all of this height.
+        let mut widths: Vec<usize> = Vec::new();
+        while let Some(more) = tables.map_or_else(|| dw.read(&mut d), |t| t.1.read(&mut b)) {
+            if made.len() + widths.len() >= new || d.spent() {
                 return None;
             }
             wide += more;
             let w = usize::try_from(wide).ok()?;
             pixels = pixels.checked_add(w.checked_mul(h)?).filter(|p| *p <= MOST)?;
             let map = if !refine {
+                if huffman {
+                    widths.push(w);
+                    continue;
+                }
                 generic(&mut d, &mut gb, w, h, &Generic { template, typical: false, moved: &moved, skip: None })?
             } else {
-                let count = ai.read(&mut d)?;
+                let count = tables.map_or_else(|| ai.read(&mut d), |t| t.3.read(&mut b))?;
                 let known: Vec<&Map> = old.iter().copied().chain(&made).collect();
+                let mut told = if huffman { Told::Huffman(&mut b, codes()) } else { Told::Arith(&mut d, &mut words) };
+                let l = Layout { w, h, count: usize::try_from(count).ok()?, refine: true, strips: 1, corner: 1, turned: false, how: 0, fill: 0, gap: 0, template: r_template, moved: &r_moved };
                 if count == 1 {
-                    let id = read_id(&mut words.id, words.id_bits, &mut d);
-                    let by = (words.r[2].read(&mut d)?, words.r[3].read(&mut d)?);
-                    refined(&mut d, &mut gr, w, h, known.get(id)?, by, r_template, false, &r_moved)?
+                    let id = told.id()?;
+                    let by = (told.by(2)?, told.by(3)?);
+                    told.refined(&mut gr, w, h, known.get(id)?, by, &l)?
                 } else {
-                    let l = Layout { w, h, count: usize::try_from(count).ok()?, refine: true, strips: 1, corner: 1, turned: false, how: 0, fill: 0, gap: 0, template: r_template, moved: &r_moved };
-                    text(&mut d, &mut words, &mut gr, &known, &l)?
+                    text(&mut told, &mut gr, &known, &l)?
                 }
             };
             made.push(map);
@@ -497,12 +615,31 @@ fn symbol_dict(data: &[u8], before: &[&Symbols]) -> Option<Symbols> {
         if d.spent() {
             return None;
         }
+        if let Some(t) = tables.filter(|_| !refine) {
+            // 6.5.9: all of a height side by side, as a fax packs them, or as they are.
+            let size = t.2.read(&mut b)?;
+            let all: usize = widths.iter().sum();
+            let side_by_side = if size == 0 {
+                let long = all.div_ceil(8);
+                let rows = b.take(long.checked_mul(h)? as i64)?;
+                let mut m = Map::new(all, h, 0)?;
+                m.px.iter_mut().enumerate().for_each(|(i, p)| *p = rows.get(i / all * long + i % all / 8).map_or(0, |b| b >> (7 - i % all % 8) & 1));
+                m
+            } else {
+                fax(b.take(size)?, all, h)?.0
+            };
+            let mut x = 0;
+            for w in widths {
+                made.push(side_by_side.cut(x, w));
+                x += w;
+            }
+        }
     }
     // Which of them all are handed on: runs of those that are not, and those that are.
     let (mut i, mut on, mut runs) = (0usize, false, 0);
     let mut all = Vec::with_capacity(out);
     while i < old.len() + new {
-        let run = usize::try_from(ex.read(&mut d)?).ok()?;
+        let run = usize::try_from(if huffman { standard(1).read(&mut b) } else { ex.read(&mut d) }?).ok()?;
         let until = i.checked_add(run).filter(|u| *u <= old.len() + new)?;
         if on {
             all.extend((i..until).map(|k| if k < old.len() { old[k].clone() } else { made[k - old.len()].clone() }));
@@ -516,13 +653,33 @@ fn symbol_dict(data: &[u8], before: &[&Symbols]) -> Option<Symbols> {
     Some(Symbols { all, kept: (flags & 0x200 != 0).then_some((gb, gr)) })
 }
 
+/// 7.4.3.1.7: the codes of the symbols of a text region, told by how long each is.
+fn symbol_codes(b: &mut Bits, symbols: usize) -> Option<Huffman> {
+    let lengths: Vec<(u32, Line)> = (0..35).map(|i| Some((b.read(4)? as u32, Line::Up(0, i)))).collect::<Option<_>>()?;
+    let runs = Huffman::new(&lengths)?;
+    let mut all: Vec<(u32, Line)> = Vec::with_capacity(symbols);
+    while all.len() < symbols {
+        let (len, times) = match runs.read(b)? {
+            32 => (all.last()?.0, b.read(2)? + 3),
+            33 => (0, b.read(3)? + 3),
+            34 => (0, b.read(7)? + 11),
+            len => (len as u32, 1),
+        };
+        for _ in 0..times {
+            all.push((len, Line::Up(0, all.len() as i64)));
+        }
+    }
+    all.truncate(symbols);
+    b.align();
+    Huffman::new(&all)
+}
+
 /// 7.4.3: a text region, after what it says of its place.
-fn text_region(data: &[u8], w: usize, h: usize, symbols: &[&Map]) -> Option<Map> {
+fn text_region(data: &[u8], w: usize, h: usize, symbols: &[&Map], own: &[&Huffman]) -> Option<Map> {
     let mut r = Reader { data, at: 0 };
     let flags = r.number(2)?;
-    if flags & 1 != 0 {
-        return None;
-    }
+    let huffman = flags & 1 != 0;
+    let which = if huffman { r.number(2)? } else { 0 };
     let (refine, template) = (flags & 2 != 0, (flags >> 15 & 1) as usize);
     let moved = r.places(if refine && template == 0 { 2 } else { 0 })?;
     let gap = (flags >> 10 & 31) as i64;
@@ -540,7 +697,19 @@ fn text_region(data: &[u8], w: usize, h: usize, symbols: &[&Map]) -> Option<Map>
         template,
         moved: &moved,
     };
-    text(&mut Arith::new(r.rest()), &mut Text::new(symbols.len()), &mut vec![0; 1 << 13], symbols, &l)
+    let mut gr = vec![0; 1 << 13];
+    if !huffman {
+        return text(&mut Told::Arith(&mut Arith::new(r.rest()), &mut Text::new(symbols.len())), &mut gr, symbols, &l);
+    }
+    // In this order those the file brings are taken.
+    let mut own = own.iter();
+    let mut next = |shift: u32, of: &[usize]| chosen(which >> shift & 3, of, &mut own);
+    let (first, step, strip) = (next(0, &[6, 7])?, next(2, &[8, 9, 10])?, next(4, &[11, 12, 13])?);
+    let by = [next(6, &[14, 15])?, next(8, &[14, 15])?, next(10, &[14, 15])?, next(12, &[14, 15])?];
+    let size = chosen((which >> 14 & 1) * 3, &[1], &mut own)?;
+    let mut b = Bits::new(r.rest());
+    let id = symbol_codes(&mut b, symbols.len())?;
+    text(&mut Told::Huffman(&mut b, Codes { first, step, strip, by, size, id: &id }), &mut gr, symbols, &l)
 }
 
 // ───────────────────────── greys made of patterns (6.6 and 6.7) ─────────────────────────
@@ -617,6 +786,7 @@ fn halftone(data: &[u8], w: usize, h: usize, patterns: &[Map]) -> Option<Map> {
 enum Kept {
     Symbols(Symbols),
     Patterns(Vec<Map>),
+    Table(Huffman),
     Region(Map),
 }
 
@@ -666,15 +836,21 @@ fn header(r: &mut Reader) -> Option<(u32, u8, Vec<u32>, u32)> {
     Some((number, flags as u8 & 63, refers, r.number(4)?))
 }
 
+/// The Huffman tables among what a segment refers to, in that order.
+fn tables<'k>(kept: &'k [(u32, Kept)], refers: &[u32]) -> Vec<&'k Huffman> {
+    refers.iter().filter_map(|n| kept.iter().find(|k| k.0 == *n)).filter_map(|k| if let Kept::Table(t) = &k.1 { Some(t) } else { None }).collect()
+}
+
 fn segment(number: u32, kind: u8, refers: &[u32], body: &[u8], page: &mut Map, kept: &mut Vec<(u32, Kept)>) -> Option<()> {
     let named = |kept: &Vec<(u32, Kept)>| -> Vec<usize> { refers.iter().filter_map(|n| kept.iter().position(|k| k.0 == *n)).collect() };
     let made = match kind {
         0 => {
             let before = named(kept);
             let before: Vec<&Symbols> = before.iter().filter_map(|&i| if let Kept::Symbols(s) = &kept[i].1 { Some(s) } else { None }).collect();
-            Kept::Symbols(symbol_dict(body, &before)?)
+            Kept::Symbols(symbol_dict(body, &before, &tables(kept, refers))?)
         }
         16 => Kept::Patterns(pattern_dict(body)?),
+        53 => Kept::Table(Huffman::segment(body)?),
         // The page itself: what it is filled with.
         48 => {
             if body.get(16)? & 4 != 0 {
@@ -691,7 +867,7 @@ fn segment(number: u32, kind: u8, refers: &[u32], body: &[u8], page: &mut Map, k
             let made = match kind {
                 4..=7 => {
                     let symbols: Vec<&Map> = near.iter().filter_map(|&i| if let Kept::Symbols(s) = &kept[i].1 { Some(&s.all) } else { None }).flatten().collect();
-                    text_region(r.rest(), w, h, &symbols)?
+                    text_region(r.rest(), w, h, &symbols, &tables(kept, refers))?
                 }
                 20..=23 => halftone(r.rest(), w, h, near.iter().find_map(|&i| if let Kept::Patterns(p) = &kept[i].1 { Some(p) } else { None })?)?,
                 36..=39 => {
@@ -735,7 +911,7 @@ mod tests {
     const H: usize = 33;
     /// The sum of the picture that most of these hold: a disc with lines over it.
     const SAME: u64 = 0x702de5c32dcddd43;
-    /// Pictures of 61 by 33 written by an encoder made for this, what they have in common, and the
+    /// Pictures of 61 by 33 written by encoders made for this, what they have in common, and the
     /// sums (FNV) of the rows that MuPDF makes of them. (Of "refined 1 1" it makes something else: it
     /// starts from another context than the standard has it.)
     #[rustfmt::skip]
@@ -767,6 +943,23 @@ mod tests {
         ("symbols of symbols", "00000001300001000000130000003d000000210000000000000000000000000000030020020100000028000203fffdff02fefefeffffffff00000005000000024fe9c259c90cb8771a547396abbb4513ffac00000004062003010000001e0000003d000000210000000000000000000010000000039fae1ea09dffac", "0000000200000100000024000003fffdff02fefefe0000000300000003554793223fc2e6daf54ef007d625237fffac", 0x2611ff58dec6b209),
         ("greys 0", "00000001300001000000130000003d0000002100000000000000000000000000000210000100000019000404000000085728fcdcb2809f6f340d3528afaa174fffac0000000316200201000000450000003d00000021000000000000000000000000000c00000007000002000000010004000080754a5cf13fd13c6ae516151d7e6233c4bf8cc2d0b7da9db12389c8c28bffac", "", 0xfe3e352f87bc0aa6),
         ("greys 2", "00000001300001000000130000003d0000002100000000000000000000000000000210000100000019040404000000085556d4186cc57a7a042c057f716b7dcfffac00000003162002010000003e0000003d00000021000000000000000000040000000c00000007000002000000010004000080755c73a164b4e8875b9d322da55efed3c6b2e984ac9fffac", "", 0xfe3e352f87bc0aa6),
+        // By Huffman codes. PDFium makes the same of every one of these, and MuPDF of those with neither
+        // refined symbols nor tables of their own: the others it does not read.
+        ("huffman fax", "00000000300001000000130000003d0000002100000000000000000000000000000306200201000000390000003d00000021000000000000000000001115400000000800110000000000000000000000000000000180401109d50b3e17ff04ef3c0114", "000000020000000000005900010000000500000005ebcb5fc16026a6616547365f4e77fe111d24dc6b7f2a34ffc4591f4bcf98f1e3dcf8ff0c002e8c22e8ba5c52492e924942237492d249250c124925d24925c52492e9249749249714924b8422c00140", 0x2bba912a6bb48c73),
+        ("huffman plain 0 0", "00000000300001000000130000003d00000021000000000000000000000000000003062002010000003b0000003d0000002100000000000000000000091555000000080202000000000000000000000000000020018065897563b7ab8cafdfa48ea9591800", "000000020000000000004700150000000500000005ebcb5f00f880008887e089c660894c30fb6c308a2c308ff6608c17e0fc1000dcf8fc00224920922124fe49fc9221242249209221242249209223ff0140", 0x8795d8ce0255c58d),
+        ("huffman plain 0 1", "00000000300001000000130000003d0000002100000000000000000000000000000306200201000000390000003d0000002100000000000000000001491569000000070202000000000000000000000000000020018065856dccd6e580d97dcaf97e72", "000000020000000000004700150000000500000005ebcb5f00f880008887e089c660894c30fb6c308a2c308ff6608c17e0fc1000dcf8fc00224920922124fe49fc9221242249209221242249209223ff0140", 0x123b8b61ea81358),
+        ("huffman plain 1 0", "00000000300001000000130000003d00000021000000000000000000000000000003062002010000003a0000003d000000210000000000000000000019155500000008020200000000000000000000000000002001802c4bab1dbd5c657efd24754ac8c0", "000000020000000000004700150000000500000005ebcb5f00f880008887e089c660894c30fb6c308a2c308ff6608c17e0fc1000dcf8fc00224920922124fe49fc9221242249209221242249209223ff0140", 0x2bba912a6bb48c73),
+        ("huffman plain 1 1", "00000000300001000000130000003d0000002100000000000000000000000000000306200201000000390000003d0000002100000000000000000001591569000000070202000000000000000000000000000020018065856dccd6e580d97dcaf97e72", "000000020000000000004700150000000500000005ebcb5f00f880008887e089c660894c30fb6c308a2c308ff6608c17e0fc1000dcf8fc00224920922124fe49fc9221242249209221242249209223ff0140", 0x123b8b61ea81358),
+        ("huffman plain 2 0", "00000000300001000000130000003d00000021000000000000000000000000000003062002010000003b0000003d0000002100000000000000000000291555000000080202000000000000000000000000000020018065897563b7ab8cafdfa48ea9591800", "000000020000000000004700150000000500000005ebcb5f00f880008887e089c660894c30fb6c308a2c308ff6608c17e0fc1000dcf8fc00224920922124fe49fc9221242249209221242249209223ff0140", 0x8795d8ce0255c58d),
+        ("huffman plain 2 1", "00000000300001000000130000003d0000002100000000000000000000000000000306200201000000390000003d0000002100000000000000000001691569000000070202000000000000000000000000000020018065856dccd6e580d97dcaf97e72", "000000020000000000004700150000000500000005ebcb5f00f880008887e089c660894c30fb6c308a2c308ff6608c17e0fc1000dcf8fc00224920922124fe49fc9221242249209221242249209223ff0140", 0x879d6bf36ead8c60),
+        ("huffman plain 3 0", "00000000300001000000130000003d00000021000000000000000000000000000003062002010000003a0000003d000000210000000000000000000039155500000008020200000000000000000000000000002001802c4bab1dbd5c657efd24754ac8c0", "000000020000000000004700150000000500000005ebcb5f00f880008887e089c660894c30fb6c308a2c308ff6608c17e0fc1000dcf8fc00224920922124fe49fc9221242249209221242249209223ff0140", 0x2bba912a6bb48c73),
+        ("huffman plain 3 1", "00000000300001000000130000003d0000002100000000000000000000000000000306200201000000390000003d0000002100000000000000000001791569000000070202000000000000000000000000000020018065856dccd6e580d97dcaf97e72", "000000020000000000004700150000000500000005ebcb5f00f880008887e089c660894c30fb6c308a2c308ff6608c17e0fc1000dcf8fc00224920922124fe49fc9221242249209221242249209223ff0140", 0x879d6bf36ead8c60),
+        ("huffman own tables", "00000000300001000000130000003d00000021000000000000000000000000000009068008070504010000003b0000003d000000210000000000000000007711157f000000080011000000000000000000000000000000018028ca2ad476b8f40f00000000b4605c", "000000043500000000000e37000000000000000e2122230330000000053500000000000e37fffffff8000000183313344430000000063500000000000c360000000000000040152533000000073500000000000c36ffffffff000000431226330000000800600405060000000056007d00000005000000059a90e6c026a6616547365f4e77fe111d24dc6b7f2a34ffc4591f4bcf98f1e3564d202e8c22e8ba5c52492e924942237492d249250c124925d24925c52492e9249749249714924b8422c00140", 0x5cde2d04bdf92114),
+        ("huffman text refined 0", "00000000300001000000130000003d0000002100000000000000000000000000000306200201000000610000003d0000002100000000000000000000130000ffffffff0000000800110000000000000000000000000000000180401084f6d940b5641619c0df7642ffac32163e17ff050094d34efbf61bb87fffac823bd9440000865ff3da7fffac780224", "000000020000000000006400010000000500000005ebcbf48026a72a3ff1ca8ffc6074fd6030bd3c205ade9e85cacf8b75fd4091cb3be937feda58e3c073fd002ebf840f0c17ffff77fe1226a8ba2e9452492a492549249452492a492549249452492a4925492494524928422f0140", 0x779eecb973266cff),
+        ("huffman text refined 1", "00000000300001000000130000003d00000021000000000000000000000000000003062002010000005c0000003d00000021000000000000000000801315400000000800110000000000000000000000000000000180401084edb540b81a1d93bbc00cc3ffac32163e17ff05008a80a1132729cf7fffac823bdc81c00da46bd127ffac780224", "000000020000000000006400010000000500000005ebcbf48026a72a3ff1ca8ffc6074fd6030bd3c205ade9e85cacf8b75fd4091cb3be937feda58e3c073fd002ebf840f0c17ffff77fe1226a8ba2e9452492a492549249452492a492549249452492a4925492494524928422f0140", 0x779eecb973266cff),
+        ("huffman refined own tables", "00000000300001000000130000003d00000021000000000000000000000000000009068008050506010000004b0000003d00000021000000000000000000001375c0ffffffff0000000800110000000000000000000000000000000180401084b5449ca0fd3dbf5ffeaef9fbffac838f85ffa08ef1e00890", "000000043500000000000e37000000000000000e2122230330000000053500000000000e37fffffff8000000183313344430000000063500000000000c360000000000000040152533000000073500000000000c36ffffffff00000043122633000000080000000000006400010000000500000005ebcbf48026a72a3ff1ca8ffc6074fd6030bd3c205ade9e85cacf8b75fd4091cb3be937feda58e3c073fd002ebf840f0c17ffff77fe1226a8ba2e9452492a492549249452492a492549249452492a4925492494524928422f0140", 0xe808a219a29e6c36),
+        ("huffman symbols of symbols 0", "00000000300001000000130000003d00000021000000000000000000000000000004002002010000003a0003ffffffff0000000400000003edd42294fde413e34b9a577fffacea20001d1d5a901162bc7db52f7fffac7f760d0c44faa4cfffacfc2118c00000000506200401000000350000003d0000002100000000000000000000111540000000060010000000000000000000000000000010044009d30642bdf3f5e84a", "000000020000000000006400010000000500000005ebcbf48026a72a3ff1ca8ffc6074fd6030bd3c205ade9e85cacf8b75fd4091cb3be937feda58e3c073fd002ebf840f0c17ffff77fe1226a8ba2e9452492a492549249452492a492549249452492a4925492494524928422f0140", 0xd27325227488dbb6),
+        ("huffman symbols of symbols 1", "00000000300001000000130000003d00000021000000000000000000000000000004002002010000003310030000000400000003edd42292f5852843c9b807ffacea20001d1d5a8025cd165d3d87ffac7f760d0a55daafffacfc2118c00000000506200401000000350000003d0000002100000000000000000000111540000000060010000000000000000000000000000010044009d30642bdf3f5e84a", "000000020000000000006400010000000500000005ebcbf48026a72a3ff1ca8ffc6074fd6030bd3c205ade9e85cacf8b75fd4091cb3be937feda58e3c073fd002ebf840f0c17ffff77fe1226a8ba2e9452492a492549249452492a492549249452492a4925492494524928422f0140", 0xd27325227488dbb6),
     ];
 
     fn unhex(s: &str) -> Vec<u8> {
@@ -808,6 +1001,11 @@ mod tests {
                 decode(&data, &bad, W, H);
             }
         }
+        // Five symbols that are nothing wide and two thousand million high, put down again and again.
+        let tall = unhex("000000020000000000005900010000000500000005ffcb5fc160ffa6616547365f4e77fe111d24dc6b7f2a34ffc4591f4bcf98f1e3dcf8ff0c002e8c22e8ba5c52492e924942237492d249250c124925d24925c52492e9249749249714924b8422c00140");
+        let started = std::time::Instant::now();
+        decode(&unhex("00000000300001000000130000003d0000002100000000000000000000000000000306200201000000390000003d00000021000000000000000000001115400000000800110000000000000000000000000000000180401109d50b3e17ff04ef3c0114"), &tall, W, H);
+        assert!(started.elapsed().as_secs() < 20);
         assert!(decode(b"nothing of the kind", b"", W, H).is_none());
     }
 }

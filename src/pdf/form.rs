@@ -401,6 +401,50 @@ impl Form {
 }
 
 impl Doc {
+    /// Is it a form of the other kind only (XFA), whose pages are made by a program that knows
+    /// those? What is in the file as pages then is empty, or says to wait or to get that program.
+    pub fn foreign(&self) -> bool {
+        let file = &self.file;
+        let root = file.root();
+        let Some(root) = root.dict() else { return false };
+        let acro = file.at(root, "AcroForm");
+        let Some(acro) = acro.dict() else { return false };
+        let parts: Vec<Obj> = match file.at(acro, "XFA") {
+            one @ Obj::Stream(_) => vec![one],
+            // Names and pieces by turns.
+            Obj::Array(a) => a.iter().skip(1).step_by(2).take(32).map(|o| file.resolve(o)).collect(),
+            _ => return false,
+        };
+        // With fields of the kind known here it can be used, whatever else is in it.
+        if !self.form().widgets.is_empty() {
+            return false;
+        }
+        // 7.7.2: the file says that its pages are still to be made; or the form says it in its settings.
+        if file.at(root, "NeedsRendering").bool() == Some(true) {
+            return true;
+        }
+        const LONGEST: usize = 4 << 20;
+        let dynamic = |o: &Obj| {
+            let Some(s) = o.stream() else { return false };
+            let data = file.stream_parts(s, LONGEST).data;
+            let key = b"dynamicRender";
+            super::file::find(&data, key).and_then(|at| data.get(at + key.len()..)).is_some_and(|rest| {
+                let rest = rest.strip_prefix(b">").unwrap_or(&[]);
+                rest.trim_ascii_start().starts_with(b"required")
+            })
+        };
+        if parts.iter().any(dynamic) {
+            return true;
+        }
+        // Or there is nothing at all to be seen or filled in.
+        let empty = |o: Obj| match o {
+            Obj::Stream(s) => file.stream_parts(&s, 1 << 16).data.trim_ascii().is_empty(),
+            Obj::Array(a) => a.iter().all(|o| file.resolve(o).stream().is_none_or(|s| file.stream_parts(s, 1 << 16).data.trim_ascii().is_empty())),
+            _ => true,
+        };
+        self.pages.iter().take(50).all(|p| file.at(&p.dict, "Annots").array().is_none_or(|a| a.is_empty()) && empty(file.at(&p.dict, "Contents")))
+    }
+
     pub fn form(&self) -> &Form {
         self.form.get_or_init(|| read(self))
     }

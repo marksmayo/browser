@@ -1,9 +1,10 @@
 //! Colour spaces (PDF 32000-1, 8.6). Everything ends as red, green and blue from 0 to 1.
-//! Calibrated and profiled spaces are taken for the device space with as many components: no
-//! profile is read.
+//! Where a profile cannot be read, the space it names as its stand-in is taken, or the device
+//! space with as many numbers.
 
 use super::file::File;
 use super::function::Function;
+use super::icc::{self, Profile};
 use super::object::{Dict, Obj};
 use std::rc::Rc;
 
@@ -11,7 +12,9 @@ pub enum Space {
     Gray,
     Rgb,
     Cmyk,
-    Lab { white: [f32; 3], range: [f32; 4] },
+    /// As a profile has it, or a white and powers the file gives.
+    Profiled(Box<Profile>),
+    Lab { range: [f32; 4] },
     /// A palette, already as red, green and blue.
     Indexed(Vec<[f32; 3]>),
     /// Separation and DeviceN: inks, turned into another space by a function.
@@ -42,17 +45,17 @@ pub fn cmyk(c: f32, m: f32, y: f32, k: f32) -> [f32; 3] {
     [(r / 255.0).clamp(0.0, 1.0), (g / 255.0).clamp(0.0, 1.0), (b / 255.0).clamp(0.0, 1.0)]
 }
 
-fn lab(white: &[f32; 3], l: f32, a: f32, b: f32) -> [f32; 3] {
-    let fy = (l + 16.0) / 116.0;
-    let (fx, fz) = (fy + a / 500.0, fy - b / 200.0);
-    let g = |t: f32| if t > 6.0 / 29.0 { t * t * t } else { 3.0 * (6.0f32 / 29.0).powi(2) * (t - 4.0 / 29.0) };
-    // Whatever white it was measured against, it is shown against that of the screen.
-    let _ = white;
-    let (x, y, z) = (g(fx) * 0.9642, g(fy), g(fz) * 0.8249);
-    let lin = [3.133_856 * x - 1.616_866_7 * y - 0.490_614_6 * z, -0.978_768_4 * x + 1.916_141_5 * y + 0.033_454 * z, 0.071_945_3 * x - 0.228_991_4 * y + 1.405_242_7 * z];
-    lin.map(|v| {
-        let v = v.clamp(0.0, 1.0);
-        if v <= 0.003_130_8 { 12.92 * v } else { 1.055 * v.powf(1.0 / 2.4) - 0.055 }
+/// Whatever white it was measured against, it is shown against that of the screen.
+fn lab(l: f32, a: f32, b: f32) -> [f32; 3] {
+    icc::screen(icc::from_lab(l, a, b))
+}
+
+/// A profile as a space; one that says what the device space says anyway is that, which is quicker.
+pub(super) fn profiled(p: Profile) -> Rc<Space> {
+    Rc::new(match p.as_the_screen() {
+        true if p.n == 1 => Space::Gray,
+        true => Space::Rgb,
+        false => Space::Profiled(Box::new(p)),
     })
 }
 
@@ -85,25 +88,42 @@ impl Space {
         let a = o.array()?;
         let at = |i: usize| a.get(i).map(|o| file.resolve(o)).unwrap_or(Obj::Null);
         match at(0).name()? {
-            "DeviceGray" | "G" | "CalGray" => Some(Rc::new(Space::Gray)),
-            "DeviceRGB" | "RGB" | "CalRGB" => Some(Rc::new(Space::Rgb)),
+            "DeviceGray" | "G" => Some(Rc::new(Space::Gray)),
+            "DeviceRGB" | "RGB" => Some(Rc::new(Space::Rgb)),
             "DeviceCMYK" | "CMYK" | "CalCMYK" => Some(Rc::new(Space::Cmyk)),
+            kind @ ("CalGray" | "CalRGB") => {
+                let d = at(1);
+                let empty = Dict::default();
+                let d = d.dict().unwrap_or(&empty);
+                let n = if kind == "CalGray" { 1 } else { 3 };
+                let (white, mut powers, mut colours) = (file.at(d, "WhitePoint").nums(), file.at(d, "Gamma").nums(), file.at(d, "Matrix").nums());
+                if n == 1 {
+                    powers.extend(file.at(d, "Gamma").num());
+                }
+                if powers.len() != n {
+                    powers = vec![1.0; n];
+                }
+                if colours.len() != 9 {
+                    colours = vec![1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0];
+                }
+                let space = <[f32; 3]>::try_from(white).ok().and_then(|white| Profile::calibrated(white, &powers, &colours)).map(profiled);
+                space.or_else(|| by_count(n as i64))
+            }
             "Lab" => {
                 let d = at(1);
                 let d = d.dict()?;
-                let white = file.at(d, "WhitePoint").nums();
                 let range = file.at(d, "Range").nums();
                 Some(Rc::new(Space::Lab {
-                    white: if white.len() == 3 { [white[0], white[1], white[2]] } else { [0.9642, 1.0, 0.8249] },
                     range: if range.len() == 4 { [range[0], range[1], range[2], range[3]] } else { [-100.0, 100.0, -100.0, 100.0] },
                 }))
             }
             "ICCBased" => {
                 let s = at(1);
                 let d = s.dict()?;
-                // The profile is not read: the device space with as many components stands in,
-                // or the one the stream itself names as its stand-in.
                 let n = file.at(d, "N").int().unwrap_or(0);
+                if let Some(space) = s.stream().and_then(|s| file.profile(s, n)) {
+                    return Some(space);
+                }
                 let alt = d.get("Alternate").and_then(|alt| Space::load_at(file, alt, named, depth + 1)).filter(|s| s.n() as i64 == n && !matches!(**s, Space::Pattern(_)));
                 alt.or_else(|| by_count(n))
             }
@@ -156,6 +176,7 @@ impl Space {
             Space::Gray | Space::Indexed(_) => 1,
             Space::Rgb | Space::Lab { .. } => 3,
             Space::Cmyk => 4,
+            Space::Profiled(p) => p.n,
             Space::Tint { n, .. } => *n,
             Space::Pattern(under) => under.as_ref().map_or(0, |u| u.n()),
         }
@@ -184,8 +205,9 @@ impl Space {
         match self {
             Space::Gray => [at(0).clamp(0.0, 1.0); 3],
             Space::Rgb => [at(0).clamp(0.0, 1.0), at(1).clamp(0.0, 1.0), at(2).clamp(0.0, 1.0)],
+            Space::Profiled(p) => p.rgb(c),
             Space::Cmyk => cmyk(at(0), at(1), at(2), at(3)),
-            Space::Lab { white, range } => lab(white, at(0).clamp(0.0, 100.0), at(1).clamp(range[0], range[1]), at(2).clamp(range[2], range[3])),
+            Space::Lab { range } => lab(at(0).clamp(0.0, 100.0), at(1).clamp(range[0], range[1]), at(2).clamp(range[2], range[3])),
             Space::Indexed(table) => table.get(at(0).max(0.0) as usize).or(table.last()).copied().unwrap_or([0.0; 3]),
             Space::Tint { n, alt, func, .. } => {
                 let input: Vec<f32> = (0..*n).map(|i| at(i).clamp(0.0, 1.0)).collect();
@@ -215,11 +237,10 @@ mod tests {
         assert!(near(cmyk(1.0, 0.0, 0.0, 0.0), [0.0, 0.7, 0.93], 0.08), "{:?}", cmyk(1.0, 0.0, 0.0, 0.0));
         assert!(near(cmyk(0.0, 1.0, 1.0, 0.0), [0.93, 0.11, 0.14], 0.08), "{:?}", cmyk(0.0, 1.0, 1.0, 0.0));
         // 8.6.5.4: Lab. White, black and a grey between; a red.
-        let white = [0.9642, 1.0, 0.8249];
-        assert!(near(lab(&white, 100.0, 0.0, 0.0), [1.0; 3], 0.02));
-        assert!(near(lab(&white, 0.0, 0.0, 0.0), [0.0; 3], 0.02));
-        assert!(near(lab(&white, 53.4, 0.0, 0.0), [0.5; 3], 0.02), "{:?}", lab(&white, 53.4, 0.0, 0.0));
-        let red = lab(&white, 54.0, 81.0, 70.0);
+        assert!(near(lab(100.0, 0.0, 0.0), [1.0; 3], 0.02));
+        assert!(near(lab(0.0, 0.0, 0.0), [0.0; 3], 0.02));
+        assert!(near(lab(53.4, 0.0, 0.0), [0.5; 3], 0.02), "{:?}", lab(53.4, 0.0, 0.0));
+        let red = lab(54.0, 81.0, 70.0);
         assert!(red[0] > 0.95 && red[1] < 0.2 && red[2] < 0.2, "{red:?}");
         // What a space starts with.
         assert_eq!((Space::Cmyk.initial(), Space::Rgb.initial(), Space::Gray.n()), (vec![0.0, 0.0, 0.0, 1.0], vec![0.0; 3], 1));
