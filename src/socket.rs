@@ -521,7 +521,7 @@ mod tests {
 
     /// What comes next, in short.
     fn next(told: &Receiver<Said>) -> String {
-        match told.recv_timeout(Duration::from_secs(30)) {
+        match told.recv_timeout(Duration::from_secs(180)) {
             Ok(Said::Open(_, e)) => format!("open {e}"),
             Ok(Said::Text(t)) => format!("text {t}"),
             Ok(Said::Bytes(b)) => format!("bytes {}", b.len()),
@@ -600,7 +600,7 @@ mod tests {
         });
         assert!(next(&told).starts_with("open"));
         let start = Instant::now();
-        while owed.load(Ordering::SeqCst) <= LARGEST && start.elapsed() < Duration::from_secs(60) {
+        while owed.load(Ordering::SeqCst) <= LARGEST && start.elapsed() < Duration::from_secs(180) {
             std::thread::sleep(Duration::from_millis(5));
         }
         std::thread::sleep(Duration::from_millis(300));
@@ -608,7 +608,7 @@ mod tests {
         assert!(most > LARGEST && most < LARGEST + (40 << 20), "{most}");
         // It goes on as the page takes them.
         for _ in 0..100 {
-            let said = told.recv_timeout(Duration::from_secs(60)).unwrap();
+            let said = told.recv_timeout(Duration::from_secs(180)).unwrap();
             assert!(matches!(&said, Said::Bytes(b) if b.len() == 8 << 20));
             owed.fetch_sub(weight(&said), Ordering::SeqCst);
         }

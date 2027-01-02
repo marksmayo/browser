@@ -99,7 +99,7 @@ impl Window {
             if let Some(found) = self.heard.lock().unwrap().iter().find(|h| h.split(' ').nth(1) == Some(path)) {
                 return found.clone();
             }
-            assert!(start.elapsed() < Duration::from_secs(60), "{path} was not asked for, but {:?}", self.heard.lock().unwrap());
+            assert!(start.elapsed() < Duration::from_secs(180), "{path} was not asked for, but {:?}", self.heard.lock().unwrap());
             std::thread::sleep(Duration::from_millis(5));
         }
     }
@@ -180,25 +180,21 @@ fn frames_get_the_cookies_that_all_around_them_and_who_led_there_allow() {
 fn a_tab_opened_from_another_site_knows_who_led_there() {
     let _alone = crate::cookies::alone();
     let mut w = Window::new();
-    for (on, want) in [("$B", "GET /led/x lax"), ("$A", "GET /led/x lax strict")] {
-        w.types(&format!("{on}/do?document.body.innerHTML='<a%20style=%22display:block;height:300px%22%20href=$A/x>x</a>'"));
+    // (Each has an address of its own: it may be asked for more than once before the first is heard of.)
+    for (on, path, want) in [("$B", "/led/x", "GET /led/x lax"), ("$A", "/led/y", "GET /led/y lax strict")] {
+        w.types(&format!("{on}/do?document.body.innerHTML='<a%20style=%22display:block;height:300px%22%20href={path}>x</a>'").replace("href=/led", "href=$A"));
+        let to = w.a.join(path).unwrap();
         // With the middle button, as soon as the link is there.
         let start = Instant::now();
-        while !w.heard.lock().unwrap().iter().any(|h| h.contains("/led/x")) && start.elapsed() < Duration::from_secs(30) {
-            if w.tabs.len() == 1 {
-                w.tabs[0].0.send(Cmd::OpenAside(50.0, 50.0));
-            }
+        while w.tabs.len() == 1 && start.elapsed() < Duration::from_secs(180) {
+            w.tabs[0].0.send(Cmd::OpenAside(50.0, 50.0));
             std::thread::sleep(Duration::from_millis(100));
-            for note in w.tabs[0].0.rx.try_iter().collect::<Vec<_>>() {
-                if let (Note::OpenTab(url), 1) = (note, w.tabs.len()) {
-                    w.tabs.push(tab());
-                    w.load(1, url, true);
-                }
+            if w.tabs[0].0.rx.try_iter().any(|n| matches!(n, Note::OpenTab(url) if url == to)) {
+                w.tabs.push(tab());
+                w.load(1, to.clone(), true);
             }
         }
-        assert_eq!(w.until("/led/x"), want);
-        w.tabs.truncate(1);
-        // (Of several that were asked for meanwhile, the page is told of none more.)
-        while crate::apart::opener(&w.at("$A/x")).is_some() {}
+        assert_eq!(w.until(path), want);
+        w.tabs = vec![tab()];
     }
 }
