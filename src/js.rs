@@ -1322,7 +1322,8 @@ fn frames_apart(v: &mut Vec<(&'static str, NativeFn)>) {
             }
             let refer = h.net().refer;
             let framed = crate::apart::Framed::new(&h.dom, &h.base, el, &url, refer, true);
-            let (room, sends) = (h.room_of(el), bonds::posted(&url));
+            // Whoever sent it there: it is this page, if not another.
+            let (room, sends) = (h.room_of(el), bonds::posted(&url).or_else(|| Some((None, crate::apart::asker(&h.base)))));
             crate::apart::open(el, url, framed, room, sends)
         })))
     }));
@@ -2201,7 +2202,7 @@ fn natives() -> Vec<(&'static str, NativeFn)> {
                 return None;
             }
             let to = url.to_string();
-            bonds::post(url, body.map(|b| (b, h.base.clone())));
+            bonds::post(url, Some((body, crate::apart::asker(&h.base))));
             Some(to)
         });
         Ok(match to {
@@ -2660,18 +2661,15 @@ fn natives() -> Vec<(&'static str, NativeFn)> {
             let got = url.and_then(|u| {
                 let was = std::mem::replace(&mut h.net().bypass, apart);
                 // A form in the frame may have sent something along.
-                let (what, from) = bonds::posted(&u).unzip();
+                let (what, from) = bonds::posted(&u).map_or((None, None), |(what, from)| (what, Some(from)));
                 let base = h.base.clone();
                 let may = frame.filter(|&f| !crate::sandbox::of(h.dom.top(f)).has(crate::sandbox::Flags::DOWNLOADS));
                 h.net().into = may.and_then(|f| crate::downloads::in_frame(&u, &base, h.dom.element(f).and_then(|e| e.attr("sandbox")), what.is_some()));
                 h.net().post = what;
-                // One of another origin is who sends it then, and not the page.
-                let page = from.filter(|f| !crate::sandbox::own(f, &h.base)).map(|f| h.net().page.replace(f));
+                // One of another origin may be who sends it there, and not the page.
+                h.net().sender = from.filter(|f| !crate::sandbox::own(f, &base));
                 let got = h.net().fetch_frame(&u).ok();
-                (h.net().post, h.net().into) = (None, None);
-                if let Some(page) = page {
-                    h.net().page = page;
-                }
+                (h.net().post, h.net().into, h.net().sender) = (None, None, None);
                 h.net().bypass = was;
                 got
             });
@@ -2831,7 +2829,7 @@ fn natives() -> Vec<(&'static str, NativeFn)> {
             Some(crate::loads::Arrival::Socket(id, what)) => {
                 use crate::socket::Said;
                 let (kind, data, more, clean) = match what {
-                    Said::Open(p) => ("open", s(&p, ctx), NULL, true),
+                    Said::Open(p, ext) => ("open", s(&p, ctx), s(&ext, ctx), true),
                     Said::Text(t) => ("text", s(&t, ctx), NULL, true),
                     Said::Bytes(b) => ("bytes", byte_string(&b, ctx), NULL, true),
                     Said::Closed(code, why, clean) => ("close", Value::from(code as i32), s(&why, ctx), clean),

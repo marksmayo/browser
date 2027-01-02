@@ -1250,10 +1250,10 @@ pub(crate) fn talk(answer: fn(&str, &str) -> String) -> Url {
                 if let Some(key) = head.lines().find_map(|l| l.strip_prefix("Sec-WebSocket-Key: ")).filter(|_| path == "/ws") {
                     let accept = crate::socket::base64(ring::digest::digest(&ring::digest::SHA1_FOR_LEGACY_USE_ONLY, format!("{key}258EAFA5-E914-47DA-95CA-C5AB0DC85B11").as_bytes()).as_ref());
                     // A greeting in two parts with a ping between them, together with the handshake.
-                    let _ = stream.write_all(format!("HTTP/1.1 101 Switching\r\nUpgrade: websocket\r\nSec-WebSocket-Accept: {accept}\r\nSec-WebSocket-Protocol: b\r\n\r\n\x01\x02he").as_bytes());
+                    let _ = stream.write_all(format!("HTTP/1.1 101 Switching\r\nUpgrade: websocket\r\nSec-WebSocket-Accept: {accept}\r\nSec-WebSocket-Protocol: b\r\nSec-WebSocket-Extensions: permessage-deflate\r\n\r\n\x01\x02he").as_bytes());
                     let _ = stream.write_all(&[0x89, 0]);
                     let _ = stream.write_all(b"\x80\x03llo");
-                    // Then everything comes back as it was sent.
+                    // Then everything comes back as it was sent, which is packed: either side looks back at the same then.
                     loop {
                         let mut h = [0u8; 2];
                         if stream.read_exact(&mut h).is_err() {
@@ -1321,7 +1321,7 @@ fn requests_keep_to_the_rules_of_origins() {
             say(await fetch(o+'open',{{credentials:'include'}}).then(t,no));const n=await fetch(o+'echo',{{mode:'no-cors'}});say(n.type+n.status+await n.text());\
             say(await fetch(o+'asked',{{method:'PUT',headers:{{'X-A':'1'}}}}).then(t,no));say(await fetch(o+'asked',{{method:'DELETE'}}).then(t,no));\
             say(await fetch('file:///C:/Windows/win.ini').then(t,no));document.getElementById('f').src=o;say(String(document.getElementById('f').contentDocument));\
-            const w=new WebSocket(o.replace('http','ws')+'ws',['a','b']);w.binaryType='arraybuffer';w.onopen=()=>{{say('open '+w.protocol);w.send('x'.repeat(300));w.send(new Uint8Array([1,2,250]))}};\
+            const w=new WebSocket(o.replace('http','ws')+'ws',['a','b']);w.binaryType='arraybuffer';w.onopen=()=>{{say('open '+w.protocol+' '+w.extensions);w.send('x'.repeat(300));w.send(new Uint8Array([1,2,250]))}};\
             w.onmessage=e=>{{say(typeof e.data==='string'?e.data.length>9?e.data.length:e.data:new Uint8Array(e.data).join());if(typeof e.data!=='string')w.close(3001,'bye')}};\
             w.onclose=e=>say(['closed',e.code,e.wasClean].join())}})()"
         ),
@@ -1338,7 +1338,7 @@ fn requests_keep_to_the_rules_of_origins() {
     }
     assert_eq!(
         title(&p),
-        "t=1; s=4|t=1; h=2; s=4; r=3 - http://...:/ b|- - http://...:/ -|TypeError|corsnullopen -|TypeError|opaque0|PUT 1|TypeError|TypeError|null|open b|hello|300|1,2,250|closed,3001,true"
+        "t=1; s=4|t=1; h=2; s=4; r=3 - http://...:/ b|- - http://...:/ -|TypeError|corsnullopen -|TypeError|opaque0|PUT 1|TypeError|TypeError|null|open b permessage-deflate|hello|300|1,2,250|closed,3001,true"
     );
 }
 

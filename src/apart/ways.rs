@@ -282,6 +282,7 @@ pub fn go(url: Url, to: Way, from: &Url, body: Option<Along>) -> bool {
     if !matches!(url.scheme(), "http" | "https") {
         return false;
     }
+    let body = body.or_else(|| Some((None, asker(from))));
     if to.up == 0 {
         UPS_DOWN.with(|d| d.borrow_mut().push((url, to.down, body)));
         return true;

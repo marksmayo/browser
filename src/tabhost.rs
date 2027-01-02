@@ -267,8 +267,10 @@ struct Host<W: Fn()> {
     stale: bool,
     /// What to send with the next request for this address.
     post: Option<(Url, (String, Vec<u8>))>,
-    /// The page that has it sent, if that is not the one here.
-    sender: Option<Url>,
+    /// Addresses that the window is about to ask for, and the pages whose doing that is.
+    senders: Vec<(Url, Url)>,
+    /// Pages come to from other sites, and which: who goes back to one or reloads it still comes from there.
+    led: Vec<(Url, Url)>,
     /// Whether the page can be kept as an app is being found out.
     offer: Option<Receiver<crate::apps::Offer>>,
     /// To wake this thread with.
@@ -308,6 +310,9 @@ impl<W: Fn()> Host<W> {
             self.tell(Note::Entry(m));
         }
         for url in crate::places::pages::opened() {
+            if let Some(p) = &self.page {
+                crate::apart::opens(&url, crate::apart::asker(&p.url));
+            }
             self.tell(Note::OpenTab(url));
         }
         if crate::clip::wanted() {
@@ -348,10 +353,11 @@ impl<W: Fn()> Host<W> {
             crate::downloads::sent(&u);
             // The window will ask for this address in a moment: keep what a form sends with it.
             self.post = body.map(|b| (u.clone(), b));
-            self.sender = crate::apart::blame(&u);
+            let from = crate::apart::blame(&u).unwrap_or_else(|| crate::apart::asker(&page.url));
+            crate::apart::led(&mut self.senders, &u, from.clone());
             // The page around this one may find that it is for it to do.
-            if let Some((u, b)) = self.post.as_ref().filter(|_| crate::apart::framed()) {
-                out.push(Note::Up(crate::apart::Up::Sends(u.clone(), (b.clone(), self.sender.clone().unwrap_or_else(|| page.url.clone())))));
+            if crate::apart::framed() {
+                out.push(Note::Up(crate::apart::Up::Sends(u.clone(), (self.post.as_ref().map(|p| p.1.clone()), from))));
             }
             if crate::apart::ways::taken_replaces() && crate::apart::framed() {
                 out.push(Note::Up(crate::apart::Up::Replaces));
@@ -403,6 +409,22 @@ impl<W: Fn()> Host<W> {
         }
     }
 
+    /// The page whose doing it is that an address is asked for. None if it is the user who goes there, by more
+    /// than going back to it or reloading it (then it is not `push`).
+    fn led_by(&mut self, url: &Url, push: bool) -> Option<Url> {
+        let sent = crate::apart::leader(&mut self.senders, url);
+        let sent = sent.or_else(|| crate::apart::opener(url).filter(|_| self.page.is_none() && !crate::apart::framed()));
+        let was = self.led.iter().position(|l| l.0 == *url).map(|i| self.led.remove(i).1).filter(|_| !push);
+        let from = sent.or(was);
+        if let Some(f) = from.as_ref().filter(|f| !crate::cookies::same_site(f, url)) {
+            if self.led.len() >= 256 {
+                self.led.remove(0);
+            }
+            self.led.push((url.clone(), f.clone()));
+        }
+        from
+    }
+
     fn load(&mut self, id: u64, url: Url, push: bool, start_page: Option<&'static str>, live: bool) {
         let (_, vw, vh) = self.view;
         // Another address has been asked for since: this one is for nobody.
@@ -418,16 +440,17 @@ impl<W: Fn()> Host<W> {
             crate::sandbox::first(&url);
         }
         let posted = self.post.as_ref().is_some_and(|(u, _)| *u == url);
+        let from = self.led_by(&url, push);
         let mut page = match start_page {
             Some(html) => Page::from_html(&url, html, &mut self.net, &mut self.fonts, vw, vh),
             None => {
-                self.net.sender = self.sender.take().or_else(|| self.page.as_ref().map(|p| p.url.clone())).filter(|_| self.post.is_some());
+                self.net.sender = from;
                 self.net.post = self.post.take().filter(|(u, _)| *u == url).map(|p| p.1);
                 if matches!(url.scheme(), "http" | "https") {
                     self.tell(Note::Stage("Fetching"));
                     // What is fetched ahead is fetched as for a page of its own, which one in a frame is not.
                     if self.net.post.is_none() && self.net.top.is_none() {
-                        self.net.warm = crate::net::prefetch(&url, self.net.again, crate::downloads::instead(&url, &self.net, self.page.as_ref().map(|p| &p.url)));
+                        self.net.warm = crate::net::prefetch(&url, self.net.again, self.net.sender.clone(), crate::downloads::instead(&url, &self.net, self.page.as_ref().map(|p| &p.url)));
                         if halt.over() && !self.net.warm.contains_key(url.as_str()) && self.page.is_some() {
                             return self.unanswered(id, &halt);
                         }
@@ -635,7 +658,7 @@ fn run(cmds: Receiver<Cmd>, notes: Sender<Note>, wake: impl Fn() + 'static, own:
         let _ = to.send(Note::Dialog(Box::new(ask)));
         ring();
     });
-    let mut host = Host { notes, wake: move || wake(), net: Net::default(), fonts: Fonts::new(), page: None, view: (0.0, 1024.0, 768.0), visible: true, stale: false, post: None, sender: None, offer: None, own, trail: Default::default(), filling: false };
+    let mut host = Host { notes, wake: move || wake(), net: Net::default(), fonts: Fonts::new(), page: None, view: (0.0, 1024.0, 768.0), visible: true, stale: false, post: None, senders: Vec::new(), led: Vec::new(), offer: None, own, trail: Default::default(), filling: false };
     // In a window text shows before its fonts have come.
     host.fonts.patient = false;
     // How long until the page's next timer is due.
@@ -721,7 +744,10 @@ fn run(cmds: Receiver<Cmd>, notes: Sender<Note>, wake: impl Fn() + 'static, own:
                     host.net.top = crate::sandbox::outermost(&f.above);
                     crate::apart::place(*f);
                 }
-                Cmd::Far(crate::apart::Down::Sends(url, (what, from))) => (host.post, host.sender) = (Some((url, what)), Some(from)),
+                Cmd::Far(crate::apart::Down::Sends(url, (what, from))) => {
+                    crate::apart::led(&mut host.senders, &url, from);
+                    host.post = what.map(|w| (url, w));
+                }
                 Cmd::Far(crate::apart::Down::Window(r)) => crate::floats::set_around(r),
                 Cmd::Far(crate::apart::Down::Acted) => crate::apart::tell_acted(),
                 Cmd::Far(crate::apart::Down::Part(url)) => drop(host.act(|p, net, fonts| p.to_part(net, fonts, &url))),
@@ -791,7 +817,8 @@ fn run(cmds: Receiver<Cmd>, notes: Sender<Note>, wake: impl Fn() + 'static, own:
                     host.act(|p, net, fonts| p.wheel_across(net, fonts, x, y, dx));
                 }
                 Cmd::OpenAside(x, y) => {
-                    if let Some(u) = host.page.as_ref().and_then(|p| p.link_at(x, y)) {
+                    if let Some((u, from)) = host.page.as_ref().and_then(|p| Some((p.link_at(x, y)?, crate::apart::asker(&p.url)))) {
+                        crate::apart::opens(&u, from);
                         host.tell(Note::OpenTab(u));
                     }
                 }
@@ -851,8 +878,11 @@ fn run(cmds: Receiver<Cmd>, notes: Sender<Note>, wake: impl Fn() + 'static, own:
                     if crate::apart::hand_on(Cmd::ReloadFrame).is_some() && host.act(|p, net, fonts| p.reload_frame(net, fonts)) == Some(false) && crate::apart::framed() {
                         // It is this page that is in the frame: the one around it has it loaded.
                         host.net.again = true;
-                        let url = host.page.as_ref().map(|p| p.url.clone());
-                        url.into_iter().for_each(|u| host.tell(Note::Navigate(u)));
+                        if let Some(u) = host.page.as_ref().map(|p| p.url.clone()) {
+                            let from = host.led.iter().find(|l| l.0 == u).map_or_else(|| crate::apart::asker(&u), |l| l.1.clone());
+                            crate::apart::led(&mut host.senders, &u, from);
+                            host.tell(Note::Navigate(u));
+                        }
                     }
                 }
                 Cmd::Save(want, tell) => {

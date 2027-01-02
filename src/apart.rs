@@ -46,8 +46,8 @@ const ACTING: Duration = Duration::from_secs(5);
 
 static ALIVE: AtomicUsize = AtomicUsize::new(0);
 
-/// What a form sends along, with its type, and the page that the form is in.
-pub type Along = ((String, Vec<u8>), Url);
+/// What a form sends along, with its type, if it is one that sends a window somewhere; and the page that does.
+pub type Along = (Option<(String, Vec<u8>)>, Url);
 
 /// What the page around a frame says to the page in it.
 pub enum Down {
@@ -61,7 +61,7 @@ pub enum Down {
     Part(Url),
     /// What it is about to be sent to is fetched already: here it is.
     Holds(Url, Box<Resource>),
-    /// This is to go along when it is sent there.
+    /// It is sent there by that page, and this is to go along.
     Sends(Url, Along),
     /// A message from the origin given, for the scripts of one of its windows, and for them only if theirs is `target`.
     Post { data: Message, origin: String, target: String, to: Vec<NodeId>, from: Way },
@@ -177,7 +177,7 @@ pub enum Up {
     Heard,
     /// The Tab key went past its last stop or, going back, past its first.
     Tab(bool),
-    /// A form in it is sent to where it says next that it goes: this goes along.
+    /// Where it says next that it goes, by whose doing, and what a form sends along.
     Sends(Url, Along),
     /// What was looked for stands at so many places in it, of which that one is in hand.
     /// Only for the find bar: the scripts of the page around it do not hear of it.
@@ -254,7 +254,7 @@ struct Kid {
     shown: bool,
     /// What it was given to show that has no address to get it from again.
     given: Option<Resource>,
-    /// What a form in it sends, until it says that it goes there.
+    /// By whose doing it goes somewhere, and what a form sends along, until it says that it goes there.
     sends: Option<(Url, Along)>,
     listening: bool,
     /// Gone when its thread has ended.
@@ -356,7 +356,7 @@ thread_local! {
     /// What the frame the page of this thread is in is called.
     static NAME: RefCell<String> = const { RefCell::new(String::new()) };
     static VISIBLE: Cell<bool> = const { Cell::new(true) };
-    /// What the page is sent to by a form in a frame, and the page that form is in.
+    /// What the page is sent to by one in a frame, and that page.
     static BLAMED: Cell<Option<(Url, Url)>> = const { Cell::new(None) };
     /// The page of this thread, which is in a frame, has the keyboard.
     static FOCUSED: Cell<bool> = const { Cell::new(false) };
@@ -529,16 +529,51 @@ pub fn take_ups() -> Vec<Up> {
 
 // ───────────────────────────── the frames of a page ─────────────────────────────
 
-/// The page is sent somewhere with what a form in a frame sends: that one's page is who asks, whatever it comes to.
+/// The page is sent somewhere by one in a frame: that one is who asks, whatever it comes to. Answers what goes along.
 pub fn blamed(url: &Url, body: Option<Along>) -> Option<(String, Vec<u8>)> {
     let (what, from) = body?;
     BLAMED.set(Some((url.clone(), from)));
-    Some(what)
+    what
 }
 
-/// Who sends the page to an address with something along, if that is not the page itself.
+/// Who sends the page to an address, if that is not the page itself.
 pub fn blame(url: &Url) -> Option<Url> {
     BLAMED.take().filter(|b| b.0 == *url).map(|b| b.1)
+}
+
+/// The page of this thread, which is at `url`, as the one that sends a window somewhere: of no site, if it is held
+/// apart from its origin or is one in a frame that no server sent.
+pub fn asker(url: &Url) -> Url {
+    if crate::sandbox::opaque() || (framed() && url.scheme() == "about") { nowhere() } else { url.clone() }
+}
+
+/// Addresses that are to be shown in tabs of their own, and the pages that led to them: for the tabs to find.
+static OPENERS: std::sync::Mutex<Vec<(Url, Url)>> = std::sync::Mutex::new(Vec::new());
+
+/// A tab is about to be opened for a link in the page at `from`, or by a script there.
+pub fn opens(url: &Url, from: Url) {
+    led(&mut OPENERS.lock().unwrap_or_else(|e| e.into_inner()), url, from);
+}
+
+/// Note that an address is about to be asked for, and the page whose doing that is.
+pub fn led(all: &mut Vec<(Url, Url)>, url: &Url, from: Url) {
+    if all.len() >= 1024 {
+        all.remove(0);
+    }
+    all.push((url.clone(), from));
+}
+
+/// Take one such note for an address. It may have been asked for more often than it came to be fetched: of
+/// several notes the one of another site counts, or a page that asks twice would pass for the user.
+pub fn leader(all: &mut Vec<(Url, Url)>, url: &Url) -> Option<Url> {
+    let other = |o: &(Url, Url)| o.0 == *url && !crate::cookies::same_site(&o.1, url);
+    let i = all.iter().position(other).or_else(|| all.iter().position(|o| o.0 == *url))?;
+    Some(all.remove(i).1)
+}
+
+/// The page that led to the address a new tab begins with, if one did.
+pub fn opener(url: &Url) -> Option<Url> {
+    leader(&mut OPENERS.lock().unwrap_or_else(|e| e.into_inner()), url)
 }
 
 /// A new page on this thread: the frames of the old one end.
@@ -1034,11 +1069,10 @@ impl Page {
     /// The same of a form, and what it sends, which the button `by` may have a target of its own for.
     pub(crate) fn far_form(&self, form: NodeId, by: Option<NodeId>, (url, body): &crate::forms::Request) -> bool {
         let over = by.filter(|&b| self.dom.element(b).is_some_and(|e| e.attr("formtarget").is_some()));
-        let body = body.clone().map(|b| (b, self.url.clone()));
-        self.far_target(over.unwrap_or(form), if over.is_some() { "formtarget" } else { "target" }, url, body)
+        self.far_target(over.unwrap_or(form), if over.is_some() { "formtarget" } else { "target" }, url, body.clone())
     }
 
-    fn far_target(&self, at: NodeId, name: &str, url: &Url, body: Option<Along>) -> bool {
+    fn far_target(&self, at: NodeId, name: &str, url: &Url, body: Option<(String, Vec<u8>)>) -> bool {
         if !framed() {
             return false;
         }
@@ -1050,7 +1084,7 @@ impl Page {
         match named(at, name).or_else(all).as_deref() {
             None | Some("" | "_self") => false,
             Some(up @ ("_top" | "_parent")) => {
-                go_up(url.clone(), up == "_top", &self.url, body);
+                go_up(url.clone(), up == "_top", &self.url, Some((body, asker(&self.url))));
                 true
             }
             // A tab of its own has no way to be told what is sent.

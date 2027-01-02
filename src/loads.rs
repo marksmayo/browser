@@ -107,6 +107,8 @@ struct Loads {
     early: VecDeque<(u32, Option<Resource>)>,
     /// Open connections, by number.
     sockets: HashMap<u32, Sender<Say>>,
+    /// Of WebSockets, how much of what they said the page has not been given yet.
+    owed: HashMap<u32, crate::socket::Owed>,
     /// How many of those have not been answered yet.
     opening: usize,
     /// Images by address and density; `None` while they are on their way.
@@ -179,6 +181,7 @@ impl Loads {
             next,
             early: VecDeque::new(),
             sockets: HashMap::default(),
+            owed: HashMap::default(),
             opening: 0,
             images: HashMap::default(),
             came: 0,
@@ -243,7 +246,7 @@ impl Loads {
         };
         match &got {
             Sent::Socket(id, said) => {
-                if matches!(said, Said::Open(_) | Said::Closed(1006, ..)) {
+                if matches!(said, Said::Open(..) | Said::Closed(1006, ..)) {
                     self.opening = self.opening.saturating_sub(1);
                 }
                 if matches!(said, Said::Closed(..)) {
@@ -306,8 +309,10 @@ pub fn connect(net: &Net, url: Url, protocols: String) -> u32 {
         let (say, orders) = channel();
         l.sockets.insert(id, say);
         l.opening += 1;
+        let owed = crate::socket::Owed::default();
+        l.owed.insert(id, owed.clone());
         std::thread::spawn(move || {
-            crate::socket::run(url, asker, protocols, orders, |s| drop(tx.send(Sent::Socket(id, s))));
+            crate::socket::run(url, asker, protocols, orders, owed, |s| drop(tx.send(Sent::Socket(id, s))));
         });
         id
     })
@@ -533,7 +538,15 @@ pub fn arrived(wait: Duration) -> Option<Arrival> {
         }
         match l.receive(wait)? {
             Sent::Data(id, r) => Some(Arrival::Data(id, r)),
-            Sent::Socket(id, s) => Some(Arrival::Socket(id, s)),
+            Sent::Socket(id, s) => {
+                if let Some(o) = l.owed.get(&id) {
+                    o.fetch_sub(crate::socket::weight(&s), std::sync::atomic::Ordering::SeqCst);
+                }
+                if matches!(s, Said::Closed(..)) {
+                    l.owed.remove(&id);
+                }
+                Some(Arrival::Socket(id, s))
+            }
             Sent::Image(key, img) => {
                 l.keep(key, img);
                 Some(Arrival::Image)

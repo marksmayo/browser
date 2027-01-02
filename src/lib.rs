@@ -82,6 +82,7 @@ pub mod picking;
 pub mod floats;
 pub mod spell;
 pub mod stops;
+pub mod suffixes;
 pub mod style;
 pub mod tabhost;
 pub mod trackers;
@@ -102,6 +103,7 @@ pub mod xml;
 pub mod xmldoc;
 pub mod xmlout;
 pub mod xpath;
+pub mod zstd;
 pub mod charsets;
 
 use url::Url;

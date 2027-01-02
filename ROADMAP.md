@@ -5,7 +5,7 @@ README is the scoreboard: every item here should end up moving an event there.
 
 ## How long it will take
 
-**About 240 hours of work, which is likely to be one to two weeks** (estimated on 1 January 2027).
+**About 239 hours of work, which is likely to be one to two weeks** (estimated on 1 January 2027).
 That is with coding agents doing the work, about three at a time:
 
 - Three at a time without a pause would be under 4 days, and one at a time 11 days.
@@ -25,11 +25,11 @@ Chrome in every page.
 |---|---:|---:|---:|---:|---:|---:|
 | 1. Targets | 1 | 1 | 0 | 0 | 0 | 0.5 |
 | 2. Extensions | 10 | 0 | 5 | 5 | 0 | 17.5 |
-| 3. Engine | 70 | 15 | 32 | 12 | 11 | 157.5 |
+| 3. Engine | 69 | 15 | 31 | 12 | 11 | 156.5 |
 | 4. Browser features | 22 | 6 | 6 | 6 | 4 | 56 |
 | 5. Benchmarks | 6 | 3 | 3 | 0 | 0 | 4.5 |
 | 6. Housekeeping | 4 | 1 | 3 | 0 | 0 | 3.5 |
-| **All** | **113** | **26** | **49** | **23** | **15** | **239.5** |
+| **All** | **112** | **26** | **48** | **23** | **15** | **238.5** |
 
 **Sizes** are working time for one coding agent, with its tests, builds and fixes:
 
@@ -157,6 +157,7 @@ Done:
 | 3.75 | `Temporal`: the Chinese, Korean, Hebrew, Islamic, Persian, Coptic, Ethiopian and Indian calendars, and `toLocaleString` | M |
 | 3.76 | `window.open`: a script opens a tab or a window of its own after the user has acted, with its name, `opener` and `noopener`, and `close()` | M |
 | 3.78 | Pages nested too deep: between 10,000 and 20,000 elements within one another use up the stack, and the browser ends. Chrome's parser puts what is deeper than 512 side by side; what scripts nest needs a limit as well, in layout, style and painting | S |
+| 3.79 | `<meta http-equiv=refresh>` and the `Refresh` header: a page that sends the user on, or loads itself again, after a time. Nothing of it is there | S |
 | 3.11 | Brio: proper tail calls, decorators, `using`, async iterator helpers | M |
 | 3.12 | `Intl` in the engine, and for locales other than English | L |
 | 3.13 | WebAssembly: an interpreter of our own behind a `WebAssembly` object | L |
@@ -302,9 +303,11 @@ Done:
 ### Networking
 
 Done:
-- Cookies (`src/cookies.rs`), a disk cache kept apart per site (`src/cache.rs`), gzip, brotli and
-  deflate, CORS with preflights, HTTPS upgrades on secure pages, HSTS, WebSocket (`src/socket.rs`),
-  server-sent events (`src/events.rs`), subresource integrity.
+- Cookies (`src/cookies.rs`), with `SameSite` by who led to a page; what is one site by the whole public
+  suffix list (`src/suffixes.rs`; `scripts/suffixes.py` makes it anew); a disk cache kept apart per site
+  (`src/cache.rs`), gzip, brotli, zstd (`src/zstd.rs`) and deflate, CORS with preflights, HTTPS upgrades on
+  secure pages, HSTS, WebSocket with packed messages (`src/socket.rs`), server-sent events
+  (`src/events.rs`), subresource integrity.
 - Content Security Policy (`src/csp.rs`), from headers and from `<meta>`: scripts, style sheets, pictures,
   connections, frames and `base-uri`; policies that only report; `securitypolicyviolation` events; a
   policy of its own for each document in a frame; fonts and workers.
@@ -316,11 +319,9 @@ Done:
 |---|---|:---:|
 | 3.59 | HTTP/2 | L |
 | 3.60 | HTTP/3, over a QUIC of our own | XL |
-| 3.61 | zstd; the full public suffix list; `SameSite=Strict` on links from another site; compressed WebSocket messages | M |
 | 3.62 | Content Security Policy: `style` attributes, `form-action`, `object-src`, `media-src`, `sandbox`, `report-uri` and `report-to` | M |
 | 3.63 | Certificate error pages, a way to look at a site's certificate, the HSTS preload list | M |
 | 3.64 | Proxies: the system's settings, SOCKS, automatic configuration, WebSockets through one | M |
-| 3.77 | A proper user agent, so that fewer sites answer 403. Decided by Mark on 2 January 2027: the usual names of Chrome with Swish at the end (`… AppleWebKit/537.36 (KHTML, like Gecko) Chrome/… Safari/537.36 Swish/0.1`), as Edge and Opera do, in place of `Gliss/0.1 Swish/0.1`. `navigator` and workers say the same, and `Sec-CH-UA` and `navigator.userAgentData` agree with it and name Swish. Measure before and after which popular sites refuse, and that none comes out worse for being sent Chrome's code | S |
 | 3.65 | Device APIs (WebUSB, Web Serial, Web Bluetooth): last, and only behind a permission prompt | XL |
 
 ## 4. Browser features

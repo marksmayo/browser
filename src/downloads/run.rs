@@ -139,6 +139,7 @@ impl Body {
         for e in encoding.rsplit(',').map(str::trim) {
             from = match e {
                 "gzip" | "x-gzip" => Box::new(flate2::read::MultiGzDecoder::new(from)),
+                "zstd" => Box::new(crate::zstd::Unpack::new(from)),
                 "br" => Box::new(brotli_decompressor::Decompressor::new(from, 16384)),
                 "deflate" => Box::new(Deflated::Yet(from)),
                 _ => continue,

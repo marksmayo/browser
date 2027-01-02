@@ -101,35 +101,9 @@ pub fn parse_date(s: &str) -> Option<i64> {
     Some((era * 146097 + doe - 719468) * 86400 + time?)
 }
 
-/// Is this a name under which anyone can register, such as "co.uk"? A list of the common ones
-/// rather than the full public suffix list.
-fn is_suffix(domain: &str) -> bool {
-    const SHARED: &[&str] = &[
-        "github.io", "gitlab.io", "vercel.app", "netlify.app", "herokuapp.com", "pages.dev", "workers.dev", "web.app", "firebaseapp.com", "appspot.com",
-        "blogspot.com", "cloudfront.net", "azurewebsites.net", "onrender.com", "fly.dev", "surge.sh", "glitch.me", "repl.co", "ngrok.io", "ngrok-free.app",
-        "myshopify.com", "wordpress.com", "tumblr.com", "translate.goog", "s3.amazonaws.com", "neocities.org", "readthedocs.io", "deno.dev", "r2.dev",
-    ];
-    let mut parts = domain.rsplit('.');
-    let (last, second, third) = (parts.next().unwrap_or(""), parts.next(), parts.next());
-    let Some(second) = second else { return true };
-    if SHARED.contains(&domain) {
-        return true;
-    }
-    third.is_none()
-        && last.len() == 2
-        && matches!(second, "co" | "com" | "net" | "org" | "gov" | "edu" | "ac" | "ne" | "or" | "go" | "gob" | "gouv" | "nom" | "id" | "asn" | "mil" | "sch" | "ltd" | "plc" | "me" | "nhs" | "police" | "info" | "biz" | "geek" | "gen" | "iwi" | "kiwi" | "maori" | "school" | "govt" | "in" | "web" | "ind" | "firm" | "res" | "nic" | "lg" | "ed" | "ad" | "gr" | "re" | "pe" | "art" | "blog" | "eco" | "k12" | "idf" | "muni" | "bel" | "pol" | "av" | "bbs" | "tel" | "gv")
-}
-
 /// The part of a host that belongs to one owner: "example.co.uk" for "www.example.co.uk".
 fn owner(host: &str) -> &str {
-    let mut at = host.len();
-    while let Some(dot) = host[..at].rfind('.') {
-        if !is_suffix(&host[dot + 1..]) {
-            return &host[dot + 1..];
-        }
-        at = dot;
-    }
-    host
+    crate::suffixes::registered(host).unwrap_or(host)
 }
 
 /// Do two addresses belong to the same site?
@@ -347,7 +321,7 @@ fn parse(url: &Url, text: &str) -> Option<Cookie> {
                 if d.is_empty() {
                     continue;
                 }
-                if !matches!(url.host(), Some(Host::Domain(_))) || is_suffix(&d) {
+                if !matches!(url.host(), Some(Host::Domain(_))) || crate::suffixes::registered(&d).is_none() {
                     // Only for the host itself, if it names itself, and not at all otherwise.
                     if d != host {
                         return None;
@@ -389,7 +363,8 @@ fn parse(url: &Url, text: &str) -> Option<Cookie> {
     Some(c)
 }
 
-/// Take a `Set-Cookie` header from a response. `cross` if another site's page asked for it.
+/// Take a `Set-Cookie` header from a response. `cross` if another site's page asked for it, other than
+/// by sending the user there.
 pub fn set(url: &Url, text: &str, cross: bool) {
     set_in(url, text, cross, None);
 }
@@ -441,7 +416,7 @@ fn list(url: &Url, part: Option<&str>, take: impl Fn(&Cookie) -> bool) -> String
 }
 
 /// The `Cookie` header for a request. `cross` if another site's page makes it, and `safe` if it
-/// only takes the user to a page.
+/// only takes the user to a page: then all but the strict ones go along.
 pub fn header(url: &Url, cross: bool, safe: bool) -> String {
     header_in(url, cross, safe, None)
 }
@@ -570,6 +545,8 @@ mod tests {
         // Anyone can have a name under these, so each is a site of its own.
         assert!(!same_site(&at("https://one.github.io/"), &at("https://two.github.io/")));
         assert!(same_site(&at("https://x.one.github.io/"), &at("https://one.github.io/")));
+        assert!(!same_site(&at("https://a.c.kobe.jp/"), &at("https://b.c.kobe.jp/")) && same_site(&at("https://a.city.kobe.jp/"), &at("https://city.kobe.jp/")));
+        assert!(!same_site(&at("https://eins.公司.cn/"), &at("https://zwei.公司.cn/")) && same_site(&at("https://a.食狮.公司.cn/"), &at("https://xn--85x722f.xn--55qx5d.cn/")));
         // The scheme is part of the site.
         assert!(!same_site(&at("http://example.com/"), &at("https://example.com/")));
         assert!(same_site(&at("http://127.0.0.1:1/"), &at("http://127.0.0.1:2/")));
@@ -618,6 +595,8 @@ mod tests {
         // Nor for everyone under a name anyone can register under.
         set(&at("http://www.wide.co.uk/"), "all=1; Domain=co.uk", false);
         set(&at("http://www.wide.co.uk/"), "all=1; Domain=uk", false);
+        set(&at("http://one.kyoto.jp/"), "all=1; Domain=kyoto.jp", false);
+        assert_eq!(header(&at("http://two.kyoto.jp/"), false, true), "");
         assert_eq!(header(&at("http://www.wide.co.uk/"), false, true), "");
         assert_eq!(header(&at("http://other.co.uk/"), false, true), "");
         // An address in numbers has no domain above it, but may name itself.

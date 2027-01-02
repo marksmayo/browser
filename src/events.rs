@@ -161,7 +161,7 @@ pub fn run(url: Url, asker: crate::net::Net, last: String, credentials: bool, or
     };
     // Between looking for the order to stop, wait this long for something to arrive.
     let _ = wire.tcp().set_read_timeout(Some(Duration::from_millis(15)));
-    tell(Said::Open(url.to_string()));
+    tell(Said::Open(url.to_string(), String::new()));
     let mut text: Vec<u8> = Vec::new();
     let mut chunk = vec![0u8; 16384];
     loop {

@@ -5515,13 +5515,13 @@
       if (new Set(list).size !== list.length || list.some((p) => !/^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/.test(p))) fail('SyntaxError', 'Invalid protocol');
       if (location.protocol === 'https:' && at.startsWith('ws:') && !/^(localhost|127\.0\.0\.1)$/.test(u[4])) fail('SecurityError', 'A secure page needs a secure WebSocket');
       this.binaryType = 'blob';
-      def(this, '_url', at); def(this, '_state', 0); def(this, '_protocol', '');
+      def(this, '_url', at); def(this, '_state', 0); def(this, '_protocol', ''); def(this, '_ext', '');
       // Where the policy does not let the page connect, the socket fails as one that reached nobody.
       if (cspOn && !cspAsk('connect', at)) { def(this, '_n', 0); addTimer(() => this._heard([0, 'close', 1006, '', false]), 0, [], false); return; }
       def(this, '_n', N.socket(at, list.join(', ')));
       sockets.set(this._n, this);
     }
-    get url() { return this._url; } get readyState() { return this._state; } get protocol() { return this._protocol; } get extensions() { return ''; } get bufferedAmount() { return 0; }
+    get url() { return this._url; } get readyState() { return this._state; } get protocol() { return this._protocol; } get extensions() { return this._ext; } get bufferedAmount() { return 0; }
     send(data) {
       if (this._state === 0) fail('InvalidStateError');
       if (this._state !== 1) return;
@@ -5538,7 +5538,7 @@
       N.say(this._n, 'close', code === undefined ? (reason ? '1000' : '1005') : String(code), reason);
     }
     _heard(m) {
-      if (m[1] === 'open') { if (this._state === 0) { this._state = 1; this._protocol = m[2]; dispatch(this, new Event('open')); } return; }
+      if (m[1] === 'open') { if (this._state === 0) { this._state = 1; this._protocol = m[2]; this._ext = m[3]; dispatch(this, new Event('open')); } return; }
       if (m[1] === 'close') {
         sockets.delete(this._n);
         this._state = 3;

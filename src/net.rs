@@ -97,7 +97,8 @@ pub struct Net {
     pub refer: Referrer,
     /// Ask servers again even for what the cache holds: the user reloaded.
     pub again: bool,
-    /// The page that sent a form, while going to where it leads.
+    /// The page whose link, form or script has the document that is fetched asked for. None if that is the
+    /// user's own doing: an address typed, or a bookmark.
     pub sender: Option<Url>,
     /// The next fetch is a page asked for by sending a form: its content type and body.
     pub post: Option<(String, Vec<u8>)>,
@@ -146,9 +147,9 @@ impl Redirect {
 
 /// Fetch a page and the stylesheets, scripts and images its markup names, several at a time.
 /// Runs on a worker thread so a window stays responsive; the result goes into `Net::warm`.
-pub fn prefetch(url: &Url, again: bool, into: Option<crate::downloads::Taker>) -> crate::map::HashMap<String, Resource> {
+pub fn prefetch(url: &Url, again: bool, sender: Option<Url>, into: Option<crate::downloads::Taker>) -> crate::map::HashMap<String, Resource> {
     let mut out = crate::map::HashMap::default();
-    let Ok(main) = crate::js::meanwhile(|| Net { again, into, ..Net::default() }.fetch(url)) else { return out };
+    let Ok(main) = crate::js::meanwhile(|| Net { again, sender, into, ..Net::default() }.fetch(url)) else { return out };
     let mut wanted: Vec<(Url, &'static str)> = Vec::new();
     if main.content_type.is_empty() || main.content_type.contains("html") {
         let dom = crate::html::parse(&decode_text(&main.bytes, &main.content_type));
@@ -605,11 +606,26 @@ fn harmless((name, value): &(String, String)) -> bool {
     }
 }
 
+/// How a server may pack what it answers. What is between browsers and servers that are not reached securely
+/// does not always know the newer ways, so that there, as Chrome has it, they are not offered.
+fn encodings(url: &Url) -> &'static str {
+    if url.scheme() == "https" || local(url) { "gzip, deflate, br, zstd" } else { "gzip, deflate" }
+}
+
 /// Unpack a body. Of one that is `short`, its end missing, what there is before that will do.
 fn decompress(bytes: Vec<u8>, encoding: &str, short: bool) -> Result<Vec<u8>, String> {
     let mut out = Vec::new();
     let end = |r: std::io::Result<usize>| r.map(drop).or_else(|e| if short { Ok(()) } else { Err(e.to_string()) });
     match encoding.trim().to_ascii_lowercase().as_str() {
+        "zstd" => {
+            let mut from = crate::zstd::Unpack::new(&bytes[..]);
+            let got = from.by_ref().take(MAX_BODY).read_to_end(&mut out);
+            if got.is_err() && short {
+                out.extend(from.rest());
+                out.truncate(MAX_BODY as usize);
+            }
+            end(got)?;
+        }
         "br" => end(brotli_decompressor::Decompressor::new(&bytes[..], 16384).take(MAX_BODY).read_to_end(&mut out))?,
         "gzip" | "x-gzip" => end(flate2::read::MultiGzDecoder::new(&bytes[..]).take(MAX_BODY).read_to_end(&mut out))?,
         "deflate" if short => {
@@ -649,10 +665,13 @@ impl Net {
         !self.opaque && self.page.as_ref().is_some_and(|p| p.origin() == url.origin())
     }
 
-    /// Is a request one that another site's page makes? In a frame of another site's page, each is.
+    /// Is a request one that another site's page makes, or has the user make? In a frame of another site's
+    /// page, each is. Where the servers asked on the way lead from and to does not count, as in Chrome.
     pub fn crosses(&self, url: &Url) -> bool {
         self.opaque
-            || self.page.as_ref().or(self.sender.as_ref()).is_some_and(|p| matches!(p.scheme(), "http" | "https") && !crate::cookies::same_site(p, url))
+            || self.page.as_ref().is_some_and(|p| matches!(p.scheme(), "http" | "https") && !crate::cookies::same_site(p, url))
+            // (In one of the browser's own pages, the history say, it is the user who goes somewhere.)
+            || self.sender.as_ref().is_some_and(|p| p.scheme() != "about" && !crate::cookies::same_site(p, url))
             || self.top.as_ref().is_some_and(|t| !crate::cookies::same_site(t, url))
     }
 
@@ -733,6 +752,8 @@ impl Net {
     fn once_unseen(&mut self, url: &Url, method: &str, body: Option<&[u8]>, ask: &Ask, watch: &mut Option<crate::devtools::Watch>) -> Result<Resource, String> {
         let bare = ask.bare || (self.opaque && !ask.document) || ask.home.is_some_and(|h| h.origin() != url.origin());
         let (cross, part) = (self.crosses(url), self.among(url));
+        // The user is taken there, and sees in the address whose page it is.
+        let gone = ask.document && self.top.is_none();
         let cacheable = method == "GET" && body.is_none() && !ask.headers.iter().any(|h| !harmless(h) || h.0.eq_ignore_ascii_case("range"));
         let key = format!("{}{} {} {}", self.top.as_ref().map(|t| crate::cookies::site(t) + " / ").unwrap_or_default(), self.page.as_ref().map(crate::cookies::site).unwrap_or_default(), if bare { "-" } else { "" }.to_string() + ask.origin.unwrap_or(""), url);
         let mut known = if cacheable { crate::cache::get(&key) } else { None };
@@ -762,7 +783,7 @@ impl Net {
             req = req.set("Accept-Language", "en-US,en;q=0.9");
         }
         if !given("accept-encoding") {
-            req = req.set("Accept-Encoding", "gzip, deflate, br");
+            req = req.set("Accept-Encoding", encodings(url));
         }
         for (k, v) in hints(url) {
             req = req.set(k, &v);
@@ -771,11 +792,12 @@ impl Net {
             req = req.set("Origin", o);
         }
         // Unless the page says otherwise: the whole address to its own origin, and to others only where it is from.
-        if let Some(from) = self.page.as_ref().and_then(|p| self.refer.told(p, url)) {
+        // The document of a frame may have been asked for by another page than the one around it.
+        if let Some(from) = self.page.as_ref().and_then(|p| self.refer.told(self.sender.as_ref().unwrap_or(p), url)) {
             req = req.set("Referer", &from);
         }
         if !bare {
-            let cookies = crate::cookies::header_in(url, cross, ask.document && method == "GET" && self.top.is_none(), part.as_deref());
+            let cookies = crate::cookies::header_in(url, cross, gone && matches!(method, "GET" | "HEAD"), part.as_deref());
             if !cookies.is_empty() {
                 req = req.set("Cookie", &cookies);
             }
@@ -796,7 +818,7 @@ impl Net {
             if n == "set-cookie" {
                 watch.iter_mut().for_each(|w| all.iter().for_each(|v| w.hears(n, v)));
                 if !bare {
-                    all.iter().for_each(|v| crate::cookies::set_in(url, v, cross, part.as_deref()));
+                    all.iter().for_each(|v| crate::cookies::set_in(url, v, cross && !gone, part.as_deref()));
                 }
             } else {
                 headers.push((n.clone(), all.join(", ")));
@@ -1296,6 +1318,7 @@ mod tests {
             e.write_all(b).unwrap();
             e.finish().unwrap()
         };
+        let zstd = |b: &[u8]| ruzstd::encoding::compress_to_vec(b, ruzstd::encoding::CompressionLevel::Fastest);
         let coded = |how: &str, b: &[u8]| reply("200 OK", &format!("Content-Encoding: {how}\r\n"), b);
         match path(request) {
             "/gzip" => coded("gzip", &gzip(plain)),
@@ -1303,7 +1326,11 @@ mod tests {
             "/zlib" => coded("deflate", &miniz_oxide::deflate::compress_to_vec_zlib(plain, 6)),
             "/raw" => coded("deflate", &miniz_oxide::deflate::compress_to_vec(plain, 6)),
             "/twice" => coded("deflate, gzip", &gzip(&miniz_oxide::deflate::compress_to_vec_zlib(plain, 6))),
+            "/zstd" => coded("zstd", &zstd(plain)),
+            "/zstds" => coded("ZSTD", &[zstd(&plain[..10]), zstd(&plain[10..])].concat()),
+            "/layers" => coded("zstd, gzip", &gzip(&zstd(plain))),
             "/identity" => coded("identity", plain),
+            "/torn" => coded("zstd", &zstd(plain)[..12]),
             "/broken" => coded("gzip", plain),
             "/empty" => coded("gzip", b""),
             "/asked" => reply("200 OK", "", sent(request, "accept-encoding").as_bytes()),
@@ -1316,16 +1343,35 @@ mod tests {
         let at = serve(packed);
         let mut net = Net::default();
         let mut go = |p: &str| net.fetch(&at.join(p).unwrap());
-        for p in ["/gzip", "/x-gzip", "/zlib", "/raw", "/twice", "/identity"] {
+        for p in ["/gzip", "/x-gzip", "/zlib", "/raw", "/twice", "/zstd", "/zstds", "/layers", "/identity"] {
             assert_eq!(text(&go(p).unwrap()), "plain text, plain text, plain text", "{p}");
         }
-        assert!(go("/broken").is_err());
+        assert!(go("/broken").is_err() && go("/torn").is_err());
         assert_eq!(text(&go("/empty").unwrap()), "");
-        assert_eq!(text(&go("/asked").unwrap()), "gzip, deflate, br");
+        assert_eq!(text(&go("/asked").unwrap()), "gzip, deflate, br, zstd");
+        for (at, offered) in [("https://a.test/", "gzip, deflate, br, zstd"), ("http://localhost:1/", "gzip, deflate, br, zstd"), ("http://a.test/", "gzip, deflate")] {
+            assert_eq!(encodings(&Url::parse(at).unwrap()), offered);
+        }
         // A status that says no is still an answer, with its headers under lower-case names.
         let r = go("/missing").unwrap();
         assert_eq!((r.status, text(&r).as_str(), r.content_type.as_str()), (404, "none", "text/plain; charset=utf-8"));
         assert_eq!(get_header(&r, "x-twice"), Some("a, b"));
+    }
+
+    #[test]
+    fn a_little_that_is_packed_does_not_become_too_much() {
+        use ruzstd::encoding::{CompressionLevel, compress};
+        let mut bomb = Vec::new();
+        compress(std::io::repeat(0).take(MAX_BODY + (1 << 20)), &mut bomb, CompressionLevel::Fastest);
+        assert!(bomb.len() < 1 << 20);
+        assert_eq!(decompress(bomb, "zstd", false).unwrap().len(), MAX_BODY as usize);
+        // Of a page that was stopped there is what came, also of what its frame kept back.
+        let mut page = Vec::new();
+        compress(&(0..50_000).map(|i| format!("line {i}\n")).collect::<String>().into_bytes()[..], &mut page, CompressionLevel::Fastest);
+        let half = page[..page.len() / 2].to_vec();
+        assert!(decompress(half.clone(), "zstd", false).is_err());
+        let text = String::from_utf8(decompress(half, "zstd", true).unwrap()).unwrap();
+        assert!(text.starts_with("line 0\nline 1\n") && text.len() > 100_000, "{}", text.len());
     }
 
     fn telling(request: &str) -> Vec<u8> {
