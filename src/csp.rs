@@ -1,6 +1,7 @@
 //! Content Security Policy: what a page says it may load and run, and the refusal of everything else.
 //! The policies of the page being shown are kept for its thread; what they refuse is noted, to be
 //! told to the page's scripts as `securitypolicyviolation` events.
+use crate::sandbox::Flags;
 use std::cell::RefCell;
 use url::Url;
 
@@ -49,7 +50,7 @@ impl Kind {
 }
 
 #[derive(Clone, Debug)]
-struct Policy {
+pub(crate) struct Policy {
     text: String,
     directives: Vec<(String, Vec<String>)>,
     /// Only tells of what it would refuse.
@@ -80,6 +81,8 @@ struct State {
     violations: Vec<Violation>,
     /// Policies that came with the response for the page about to be built.
     pending: Vec<Policy>,
+    /// The address those go by, if it is not the page's.
+    pending_own: Option<Url>,
     /// What was answered for things asked about again at every restyle, so that they are told of once.
     asked: std::collections::HashMap<u64, bool>,
     /// The line of the script about to be asked about.
@@ -143,10 +146,43 @@ pub fn may_be_framed(headers: &[(String, String)], url: &Url, top: &Url) -> bool
     })
 }
 
-/// Does a document that came with these headers ask to be held apart from its own origin (`sandbox`)?
-pub fn holds_apart(headers: &[(String, String)]) -> bool {
-    let policies = headers.iter().filter(|h| h.0.eq_ignore_ascii_case("content-security-policy")).flat_map(|h| parse(&h.1, false));
-    policies.into_iter().any(|p| p.directives.iter().any(|(n, l)| n == "sandbox" && !l.iter().any(|w| w.eq_ignore_ascii_case("allow-same-origin"))))
+fn denies<'a>(policies: impl Iterator<Item = &'a Policy>) -> Flags {
+    let said = policies.filter(|p| !p.report_only).flat_map(|p| p.directives.iter().filter(|d| d.0 == "sandbox"));
+    said.fold(Flags::default(), |all, d| all.and(Flags::parse(&d.1.join(" "))))
+}
+
+/// What the policies that a document came with deny it (`sandbox`).
+pub fn sandbox(headers: &[(String, String)]) -> Flags {
+    let policies: Vec<Policy> = headers.iter().filter(|h| h.0.eq_ignore_ascii_case("content-security-policy")).flat_map(|h| parse(&h.1, false)).collect();
+    denies(policies.iter())
+}
+
+/// The policies of a document, for one that no server sent to be held to them too.
+#[derive(Clone, Debug)]
+pub struct Inherited(Url, Vec<Policy>);
+
+/// What a document made by this one is held to: 0 is the page.
+pub fn handed_on(doc: usize) -> Option<Inherited> {
+    STATE.with(|s| {
+        let s = s.borrow();
+        match s.docs.get(&doc) {
+            Some(d) => Some(Inherited(d.0.clone(), d.1.clone())),
+            None => s.own.clone().map(|own| Inherited(own, s.policies.clone())),
+        }
+    })
+}
+
+/// The next page to be built was not sent by any server, and is held to what another is.
+pub fn arriving_from(i: Inherited) {
+    STATE.with(|s| {
+        let mut s = s.borrow_mut();
+        (s.pending_own, s.pending) = (Some(i.0), i.1);
+    });
+}
+
+/// What the policies of the page about to be built deny it.
+pub fn arriving_sandbox() -> Flags {
+    STATE.with(|s| denies(s.borrow().pending.iter()))
 }
 
 /// The response for the next page to be built came with these headers.
@@ -159,7 +195,10 @@ pub fn arriving(headers: &[(String, String)]) {
             _ => {}
         }
     }
-    STATE.with(|s| s.borrow_mut().pending = found);
+    STATE.with(|s| {
+        let mut s = s.borrow_mut();
+        (s.pending, s.pending_own) = (found, None);
+    });
 }
 
 /// A page is being built at this address: its policies are those its response came with.
@@ -167,7 +206,7 @@ pub fn new_page(url: &Url) {
     STATE.with(|s| {
         let mut s = s.borrow_mut();
         s.policies = std::mem::take(&mut s.pending);
-        s.own = Some(url.clone());
+        s.own = Some(s.pending_own.take().unwrap_or_else(|| url.clone()));
         s.violations.clear();
         s.asked.clear();
         s.docs.clear();
@@ -869,8 +908,9 @@ mod tests {
         let page = |policy: &str| {
             format!(
                 "<!DOCTYPE html>\n<meta http-equiv=\"Content-Security-Policy\" content=\"{policy}\">\n<body>\n\
-                 <iframe src=\"data:text/html,<script>parent.document.body.setAttribute('frame', 'ran')</script>\"></iframe>\n\
-                 <object data=\"data:text/html,<script>parent.document.body.setAttribute('object', 'ran')</script>\"></object>"
+                 <script nonce=abc>addEventListener('message', (e) => document.body.setAttribute(e.data, 'ran'))</script>\n\
+                 <iframe src=\"data:text/html,<script>parent.postMessage('frame', '*')</script>\"></iframe>\n\
+                 <object data=\"data:text/html,<script>parent.postMessage('object', '*')</script>\"></object>"
             )
         };
         let got = noted(&page("script-src 'nonce-abc'"));

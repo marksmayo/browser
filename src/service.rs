@@ -1031,7 +1031,7 @@ pub fn new_page(url: &Url, top: Option<&Url>) {
     forget_hidden();
     TALKS.with(|t| t.set(false));
     let given = ARRIVING.with(|a| a.borrow_mut().take());
-    let Some(key) = key(url, top) else { return };
+    let Some(key) = key(url, top).filter(|_| !crate::sandbox::opaque()) else { return };
     let ear = number();
     let wake = crate::apart::woken();
     let woken = wake.is_some();
@@ -1053,7 +1053,7 @@ pub fn new_worker(url: &Url, page: Option<&Url>, holder: u64) {
     };
     // It keeps things where whoever made it does.
     let held = all().clients.get(&holder).map(|c| c.key.clone());
-    let Some(key) = held.or_else(|| key(from, None)) else { return };
+    let Some(key) = held.or_else(|| key(from, crate::sandbox::standing().top.as_ref())).filter(|_| !crate::sandbox::opaque()) else { return };
     let ear = number();
     let given = ARRIVING.with(|a| a.borrow_mut().take());
     all().ears.insert(ear, Ear { key: key.clone(), tx: loads::sender(), wake: None, visible: false });
@@ -1121,8 +1121,7 @@ pub fn frame_doc(doc: usize, url: Option<&Url>, given: Option<String>, holder: u
 /// Is a frame held apart from its origin, by itself or by one that it is in?
 pub fn apart(dom: &crate::dom::Dom, frame: usize) -> bool {
     let holder = HERE.with(|h| h.borrow().clients.get(&dom.top(frame)).copied());
-    let own = dom.element(frame).filter(|e| e.tag == "iframe").and_then(|e| e.attr("sandbox"));
-    own.is_some_and(|s| !s.split_ascii_whitespace().any(|w| w.eq_ignore_ascii_case("allow-same-origin"))) || holder.is_some_and(|c| all().clients.get(&c).is_some_and(|c| c.key.is_empty()))
+    crate::apart::denied(dom, frame).has(crate::sandbox::Flags::ORIGIN) || holder.is_some_and(|c| all().clients.get(&c).is_some_and(|c| c.key.is_empty()))
 }
 
 /// The document of a frame that is held apart: no service worker has to do with it.
@@ -1296,6 +1295,19 @@ pub fn intercept(client: u64, ask: &Ask) -> Got {
     }
 }
 
+/// What a worker says next, unless whoever waits for it is stopped.
+fn hear(rx: &Receiver<Told>, most: Duration) -> Result<Told, RecvTimeoutError> {
+    let until = Instant::now() + most;
+    loop {
+        let left = until.saturating_duration_since(Instant::now());
+        match rx.recv_timeout(left.min(Duration::from_millis(50))) {
+            Err(RecvTimeoutError::Timeout) if crate::halt::over() => return Ok(Told::Failed("the load was stopped".into())),
+            Err(RecvTimeoutError::Timeout) if !left.is_zero() => {}
+            got => return got,
+        }
+    }
+}
+
 fn ask_worker(worker: u64, client: u64, resulting: Option<&str>, ask: &Ask, preload: Option<String>, net: &Net) -> Got {
     let page = resulting.is_some();
     let (tx, rx) = channel();
@@ -1308,7 +1320,10 @@ fn ask_worker(worker: u64, client: u64, resulting: Option<&str>, ask: &Ask, prel
             if left.is_zero() {
                 return Got::Pass;
             }
-            a = CHANGED.wait_timeout(a, left).unwrap_or_else(|e| e.into_inner()).0;
+            if crate::halt::over() {
+                return Got::Failed("the load was stopped".into());
+            }
+            a = CHANGED.wait_timeout(a, left.min(Duration::from_millis(50))).unwrap_or_else(|e| e.into_inner()).0;
         }
         if !a.workers.get(&worker).is_some_and(|w| w.fetches && matches!(w.state, State::Activated | State::Redundant)) {
             return Got::Pass;
@@ -1328,7 +1343,7 @@ fn ask_worker(worker: u64, client: u64, resulting: Option<&str>, ask: &Ask, prel
     }
     // First it has to look at the event at all.
     let will = loop {
-        match rx.recv_timeout(HANG) {
+        match hear(&rx, HANG) {
             Ok(Told::Seen(will)) => break will,
             Ok(Told::Done(_)) => break false,
             Ok(Told::Response(r)) => return Got::Response(*r),
@@ -1354,7 +1369,7 @@ fn ask_worker(worker: u64, client: u64, resulting: Option<&str>, ask: &Ask, prel
     }
     let until = Instant::now() + PROMISE;
     loop {
-        match rx.recv_timeout(until.saturating_duration_since(Instant::now())) {
+        match hear(&rx, until.saturating_duration_since(Instant::now())) {
             Ok(Told::Response(r)) => return vet(*r, ask),
             Ok(Told::Failed(e)) => return Got::Failed(e),
             Ok(_) => {}

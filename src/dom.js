@@ -4,10 +4,20 @@
   const native = new Set(Object.getOwnPropertyNames(g));
   const N = {};
   for (const k of ['type', 'name', 'parent', 'children', 'data', 'setData', 'text', 'getAttr', 'setAttr', 'removeAttr', 'attrNames',
-    'cssGrid', 'intact', 'formValue', 'states', 'docKind', 'beXml', 'parseXml', 'xmlOf', 'xmlPiece', 'writeXml', 'prefix', 'createNs', 'createPi', 'cdata', 'attrNs', 'nameAttr', 'findAttr', 'byTag', 'byTagNs', 'nsOf', 'prefixOf', 'sheetPis', 'sheetPi', 'xpathNames', 'xpath', 'create', 'insert', 'remove', 'clone', 'parse', 'serialize', 'query', 'byId', 'beside', 'end', 'matches', 'log', 'now', 'env', 'resolve', 'fetch', 'computed', 'loadDoc', 'checked', 'setChecked', 'doctype', 'ns', 'parseDoc', 'setSheet', 'navigate', 'keep', 'scrollTo', 'port', 'scrollPart', 'scrolled', 'seen', 'hit', 'extGet', 'extSet', 'value', 'setValue', 'resetValue', 'validity', 'custom', 'setCustom', 'rect', 'rects', 'svg', 'urlParse', 'random', 'digest', 'storeGet', 'storeSet', 'setUrl', 'historyGo', 'media', 'cssSupports', 'cssExpand', 'activation', 'submit', 'focus', 'selection', 'setSelection', 'selected', 'select', 'animate', 'send', 'arrived', 'busy', 'csp', 'cspTake', 'image', 'settleImages', 'module', 'socket', 'listen', 'say', 'cookies', 'setCookie', 'cv', 'cvs', 'cvDraw', 'cvPattern', 'cvRead', 'cvWrite', 'cvEncode', 'cvDecode', 'world', 'runIn', 'dropDoc', 'importMap', 'attachShadow', 'shadow', 'host', 'up', 'top', 'tpl', 'assigned', 'slotOf', 'allUnder', 'adopt', 'shadowed', 'textRects', 'utf8', 'fromUtf8', 'bytes', 'byteString', 'base64', 'unbase64', 'holds', 'pack', 'worker', 'tellWorker', 'endWorker', 'workerPost', 'workerError', 'workerClose', 'portPair', 'portHere', 'portLeaves', 'portSay', 'blobPut', 'blobGet', 'blobDrop', 'jobs', 'rest', 'dbOrigin', 'dbLock', 'dbClose', 'dbVersion', 'dbOthers', 'dbConnect', 'dbDestroy', 'dbList', 'dbSchema', 'dbBegin', 'dbReady', 'dbEnd', 'dbChange', 'dbNext', 'dbBump', 'dbPut', 'dbEntry', 'dbDelete', 'dbCount', 'dbWalk', 'farOpen', 'farClose', 'farGo', 'farPost', 'farNews', 'farUp', 'serviceFile', 'sw', 'hoard', 'fonts', 'fontData', 'pdfOpen', 'picked', 'edFile', 'edMode', 'edHost', 'edAt', 'edStep', 'edDesign', 'edColour', 'edFieldWas', 'edFieldPast', 'edFieldTurn', 'pick', 'pickedText', 'pickedHtml', 'pickedHand', 'pickMove', 'clipMay', 'clipPut', 'clipOffer', 'clipPasted', 'clipAsk', 'clipMayRead', 'clipRead', 'find', 'rtc', 'rtcLoad', 'audio', 'audioLoad', 'audioWorklet', 'audioWorld', 'mediaLoad', 'pdfAsk', 'entry', 'ticked', 'dateNumber', 'dateText', 'steps', 'fault', 'complain', 'openPicker', 'files', 'setFiles', 'keepFile', 'fileBytes', 'dialog']) {
+    'stop', 'loaded', 'cssGrid', 'intact', 'formValue', 'states', 'docKind', 'beXml', 'parseXml', 'xmlOf', 'xmlPiece', 'writeXml', 'prefix', 'createNs', 'createPi', 'cdata', 'attrNs', 'nameAttr', 'findAttr', 'byTag', 'byTagNs', 'nsOf', 'prefixOf', 'sheetPis', 'sheetPi', 'xpathNames', 'xpath', 'create', 'insert', 'remove', 'clone', 'parse', 'serialize', 'query', 'byId', 'beside', 'end', 'matches', 'log', 'now', 'env', 'resolve', 'fetch', 'computed', 'loadDoc', 'checked', 'setChecked', 'doctype', 'ns', 'parseDoc', 'setSheet', 'navigate', 'keep', 'scrollTo', 'port', 'scrollPart', 'scrolled', 'seen', 'hit', 'extGet', 'extSet', 'value', 'setValue', 'resetValue', 'validity', 'custom', 'setCustom', 'rect', 'rects', 'svg', 'urlParse', 'random', 'digest', 'storeGet', 'storeSet', 'setUrl', 'historyGo', 'media', 'cssSupports', 'cssExpand', 'activation', 'submit', 'focus', 'selection', 'setSelection', 'selected', 'select', 'animate', 'send', 'arrived', 'busy', 'csp', 'cspTake', 'image', 'settleImages', 'module', 'socket', 'listen', 'say', 'cookies', 'setCookie', 'cv', 'cvs', 'cvDraw', 'cvPattern', 'cvRead', 'cvWrite', 'cvEncode', 'cvDecode', 'world', 'runIn', 'dropDoc', 'importMap', 'attachShadow', 'shadow', 'host', 'up', 'top', 'tpl', 'assigned', 'slotOf', 'allUnder', 'adopt', 'shadowed', 'textRects', 'utf8', 'fromUtf8', 'bytes', 'byteString', 'base64', 'unbase64', 'holds', 'pack', 'worker', 'tellWorker', 'endWorker', 'workerPost', 'workerError', 'workerClose', 'portPair', 'portHere', 'portLeaves', 'portSay', 'blobPut', 'blobGet', 'blobDrop', 'jobs', 'rest', 'dbOrigin', 'dbLock', 'dbClose', 'dbVersion', 'dbOthers', 'dbConnect', 'dbDestroy', 'dbList', 'dbSchema', 'dbBegin', 'dbReady', 'dbEnd', 'dbChange', 'dbNext', 'dbBump', 'dbPut', 'dbEntry', 'dbDelete', 'dbCount', 'dbWalk', 'docScroll', 'docSize', 'aim', 'farOpen', 'farClose', 'farGive', 'farPart', 'frameBox', 'box', 'viewOf', 'who', 'mayGo', 'permits', 'openTab', 'stranger', 'farNews', 'serviceFile', 'sw', 'hoard', 'fonts', 'fontData', 'pdfOpen', 'picked', 'pick', 'pickedText', 'pickedHtml', 'pickedHand', 'pickMove', 'clipMay', 'clipPut', 'clipOffer', 'clipPasted', 'clipAsk', 'clipMayRead', 'clipRead', 'find', 'rtc', 'rtcLoad', 'audio', 'audioLoad', 'audioWorklet', 'audioWorld', 'mediaLoad', 'pdfAsk', 'entry', 'ticked', 'dateNumber', 'dateText', 'steps', 'fault', 'complain', 'openPicker', 'files', 'setFiles', 'keepFile', 'fileBytes', 'dialog', 'farSay', 'farAway', 'farIn', 'framesIn', 'framesNew', 'places', 'walkUp', 'farHop', 'farState', 'edFile', 'edMode', 'edHost', 'edAt', 'edStep', 'edDesign', 'edColour', 'edFieldWas', 'edFieldPast', 'edFieldTurn']) {
     N[k] = g['__' + k];
     try { delete g['__' + k]; } catch (e) { /* stays as a harmless global */ }
   }
+  // ---------------------------------------------------------------- who the page is
+  // Its origin, which is 'null' if it is like no other: then the page keeps nothing, and is of the same origin as nobody.
+  const HOME = N.env('origin'), opaque = N.env('opaque');
+  // Is the page, or a document in a frame of it, denied anything by a `sandbox`? What is, by bits (sandbox.rs).
+  let boxed = N.env('box') !== 0;
+  const TOKENS = { popups: 2, forms: 32, scripts: 64, automatic: 128, modals: 512, downloads: 1024 };
+  const barred = (doc, what) => boxed && (N.box(frameDocs.has(doc[ID]) ? doc[ID] : 0) & TOKENS[what]) !== 0;
+  const notHere = (what) => { throw new DOMException(`${what} is not for a document without an origin of its own: it is in a sandbox without allow-same-origin, or came from a data: address`, 'SecurityError'); };
+  // What relative addresses are taken against where the page's own address is none.
+  const homeBase = () => { const u = N.env('url'); return /^about:/.test(u) ? document.baseURI : u; };
   // ---------------------------------------------------------------- content security policy
   // The platform's own use of these is not the page's, and is not held to the page's policy.
   const realEval = g.eval, RealFunction = g.Function;
@@ -216,6 +226,7 @@
   // The function an on<event> attribute stands for, in the world of the document it is in.
   function compile(el, src) {
     const doc = frameDocs.size ? el.ownerDocument : document;
+    if (barred(doc, 'scripts')) return null;
     if (cspOn && !cspAsk('script-attr', src, null, false, el)) return function () {};
     return doc === document || !frameDocs.has(doc[ID]) ? new RealFunction('event', src) : new (viewOf(doc).Function)('event', src);
   }
@@ -401,7 +412,7 @@
   // Take up a script that has come into a page. One that holds its code runs there and then, before
   // what put it in goes on; one without any waits for it.
   function prepare(el) {
-    if (el._ran) return;
+    if (el._ran || (boxed && barred(el.ownerDocument, 'scripts'))) return;
     const src = scriptSrc(el);
     if (src === null && !el.textContent) { if (!el._empty) def(el, '_empty', true); return; }
     def(el, '_ran', true);
@@ -549,18 +560,21 @@
     addTimer(() => {
       if (!el.isConnected) return;
       const doc = frameDocument(el);
-      if (doc) whenRead(doc, () => { if (el._cdoc === doc) dispatch(el, new Event('load')); });
+      if (doc) whenRead(doc, () => { if (el._cdoc === doc && !hushed(doc)) { def(el, '_there', true); dispatch(el, new Event('load')); } });
       // The page of another origin says when it is there.
       else if (farEls.has(el)) return;
-      else if (el.localName === 'iframe') dispatch(el, new Event('load'));
+      else if (el.localName === 'iframe' && !N.env('halted')) dispatch(el, new Event('load'));
     }, 0, [], false);
   }
   function unloadFrame(el) {
     const doc = el._cdoc;
-    delete el._cdoc; delete el._ran;
+    delete el._cdoc; delete el._ran; delete el._there;
+    N.framesNew();
     if (farEls.delete(el)) { N.farClose(el[ID]); delete el._farLoad; }
     if (!doc) return;
-    const view = doc._view;
+    const view = doc._view, held = document._active;
+    // What had the keys in it has them no more.
+    if (focusDoc === doc || (held && held.ownerDocument === doc)) { document._active = null; focusDoc = document; N.focus(null, document[ID]); }
     if (view) for (let i = timers.length - 1; i >= 0; i--) if (timers[i].view === view) timers.splice(i, 1);
     for (const c of doc._sounds || []) { const ctx = c.deref(); if (ctx) shared.endSound(ctx); }
     frameDocs.delete(doc[ID]);
@@ -568,6 +582,59 @@
     N.dropDoc(doc[ID]);
     for (const inner of [...frameDocs.values()]) if (inside(doc[ID], inner._frame[ID])) unloadFrame(inner._frame);
     for (const inner of [...farEls]) if (inside(doc[ID], inner[ID])) unloadFrame(inner);
+  }
+  // How far what a node is in is scrolled: the page by its window, and a document in a frame by itself.
+  const inFrame = (n) => { if (!frameDocs.size) return null; const d = n instanceof Document ? n : n.ownerDocument; return d && d !== document && frameDocs.has(d[ID]) ? d : null; };
+  const goneX = (n) => (inFrame(n) ? 0 : g.scrollX), goneY = (n) => { const d = inFrame(n); return d ? N.docScroll(d[ID]) : g.scrollY; };
+  const homeView = (n) => { const d = inFrame(n); return d ? viewOf(d) || g : g; };
+  function frameTo(doc, y) { const was = N.docScroll(doc[ID]); if (N.docScroll(doc[ID], +y || 0) !== was) scrolledPart(doc); }
+  // Show the part of a frame's document that its address names.
+  function frameFragment(doc, outward) {
+    const i = doc._url.indexOf('#');
+    let id = i < 0 ? '' : doc._url.slice(i + 1), at = null;
+    try { id = decodeURIComponent(id); } catch (e) { /* as it stands */ }
+    if (id) at = doc.getElementById(id) || doc.querySelector('a[name="' + CSS.escape(id) + '"]');
+    N.aim(doc[ID], at ? at[ID] : null);
+    if (at) bringUp(at, 'start', 'nearest', outward); else if (i >= 0 && /^(top)?$/i.test(id)) frameTo(doc, 0);
+  }
+  // How far to go for what is from a to b to be seen from c to d.
+  const need = (how, a, b, c, d) => how === 'start' ? a - c : how === 'end' ? b - d : how === 'center' ? (a + b - c - d) / 2 : a < c || b - a > d - c ? a - c : b > d ? b - d : 0;
+  // Scroll the boxes around an element, its document and, if `outward`, those the document is in, to show it.
+  function bringUp(el, way, across, outward) {
+    let rect = () => el.getBoundingClientRect();
+    for (let at = el; ;) {
+      for (let p = N.up(at[ID]); p !== null; p = N.up(p)) {
+        if (N.type(p) !== 1) continue;
+        const box = wrap(p);
+        if (isRootBox(box) || box === box.ownerDocument.body || N.computed(p, 'overflow') === 'visible') continue;
+        const a = rect(), b = box.getBoundingClientRect(), x = b.left + box.clientLeft, y = b.top + box.clientTop;
+        const dx = need(across, a.left, a.right, x, x + box.clientWidth), dy = need(way, a.top, a.bottom, y, y + box.clientHeight);
+        if (dx) box.scrollLeft += dx;
+        if (dy) box.scrollTop += dy;
+      }
+      const doc = inFrame(at), r = rect();
+      if (!doc) {
+        const by = need(way, r.top, r.bottom, 0, g.innerHeight);
+        if (by) windowTo(g.scrollY + by);
+        return;
+      }
+      const by = need(way, r.top, r.bottom, 0, N.docSize(doc[ID])[1]);
+      if (by) frameTo(doc, N.docScroll(doc[ID]) + by);
+      if (!outward) return;
+      const frame = doc._frame, inner = rect;
+      rect = () => { const o = outerPlace(frame), i = inner(); return new DOMRect(o[0] + i.left, o[1] + i.top, i.width, i.height); };
+      at = frame;
+    }
+  }
+  // Where the document in a frame begins, in the window of the document around it.
+  const outerPlace = (frame) => { const r = frame.getBoundingClientRect(), s = (k) => parseFloat(N.computed(frame[ID], k)) || 0; return [r.left + frame.clientLeft + s('padding-left'), r.top + frame.clientTop + s('padding-top')]; };
+  // What of a document in a frame can be seen, in its own window: no more than the documents around it show of it.
+  function seenOf(doc, root) {
+    if (doc === document) return root;
+    const size = N.docSize(doc[ID]), frame = doc._frame, outer = seenOf(inFrame(frame) || document, root), [x, y] = outerPlace(frame), cut = N.seen(frame[ID], null);
+    const all = { left: Math.max(0, outer.left - x), top: Math.max(0, outer.top - y), right: Math.min(size[0], outer.right - x), bottom: Math.min(size[1], outer.bottom - y) };
+    if (cut) { const sx = goneX(frame) + x, sy = goneY(frame) + y; all.left = Math.max(all.left, cut[0] - sx); all.top = Math.max(all.top, cut[1] - sy); all.right = Math.min(all.right, cut[2] - sx); all.bottom = Math.min(all.bottom, cut[3] - sy); }
+    return all;
   }
   function whenRead(doc, then) { if (doc._waiting) doc._waiting.push(then); else then(); }
   // ---------------------------------------------------------------- frames of other origins
@@ -579,16 +646,17 @@
   let shared = null;
   const denied = () => fail('SecurityError', 'Blocked a frame from accessing a cross-origin frame');
   // A window of another origin, seen from outside. `say` sends it a message and `go` sends it elsewhere;
-  // `around` knows the windows that hold it.
-  function outsideView(say, go, around) {
+  // `around` knows the windows that hold it, and `inner` those in it, each with its name.
+  const SEEN = ['window', 'self', 'location', 'closed', 'frames', 'length', 'top', 'opener', 'parent', 'blur', 'close', 'focus', 'postMessage'];
+  function outsideView(say, go, around, inner) {
     const place = new Proxy(Object.create(null), {
-      get(t, k) { if (k === 'replace') return (u) => { go(String(u)); }; return typeof k === 'symbol' || k === 'then' ? undefined : denied(); },
+      get(t, k) { if (k === 'replace') return (u) => { go(String(u), true); }; return typeof k === 'symbol' || k === 'then' ? undefined : denied(); },
       set(t, k, v) { if (k !== 'href') denied(); go(String(v)); return true; },
       has() { return false; }, ownKeys() { return []; }, getOwnPropertyDescriptor() { return undefined; },
       defineProperty() { return denied(); }, deleteProperty() { return denied(); }, getPrototypeOf() { return null; }, setPrototypeOf() { return denied(); },
     });
     const own = {
-      length: 0, opener: null,
+      opener: null,
       postMessage(data, origin, moved) {
         if (!arguments.length) throw new TypeError('postMessage needs a message');
         if (typeof origin === 'object' && origin !== null) { moved = origin.transfer; origin = origin.targetOrigin; }
@@ -596,30 +664,43 @@
       },
       focus() {}, blur() {}, close() {},
     };
+    const isIndex = (k) => typeof k === 'string' && /^(0|[1-9]\d*)$/.test(k);
+    const find = (k) => { const all = inner(); return isIndex(k) ? all[k] && all[k][1]() : typeof k === 'string' ? (all.find((f) => f[0] === k && k !== '') || [0, () => undefined])[1]() : undefined; };
+    const read = (k) => {
+      if (k === 'window' || k === 'self' || k === 'frames') return view;
+      if (k === 'location') return place;
+      if (k === 'parent') return around.parent();
+      if (k === 'top') return around.top();
+      if (k === 'closed') return around.closed();
+      if (k === 'length') return inner().length;
+      return own[k];
+    };
+    const quiet = (k) => k === 'then' || k === Symbol.toStringTag || k === Symbol.hasInstance || k === Symbol.isConcatSpreadable;
+    const get = (k) => { if (SEEN.includes(k)) return read(k); const f = find(k); return f !== undefined ? f : quiet(k) ? undefined : denied(); };
     const view = new Proxy(Object.create(null), {
-      get(t, k) {
-        if (k === 'window' || k === 'self' || k === 'frames') return view;
-        if (k === 'location') return place;
-        if (k === 'parent') return around.parent();
-        if (k === 'top') return around.top();
-        if (k === 'closed') return around.closed();
-        if (Object.prototype.hasOwnProperty.call(own, k)) return own[k];
-        return typeof k === 'symbol' || k === 'then' ? undefined : denied();
-      },
+      get(t, k) { return get(k); },
       set(t, k, v) { if (k !== 'location') denied(); go(String(v)); return true; },
-      has() { return false; }, ownKeys() { return []; }, getOwnPropertyDescriptor() { return undefined; },
-      defineProperty() { return denied(); }, deleteProperty() { return denied(); }, getPrototypeOf() { return null; }, setPrototypeOf() { return denied(); },
+      has(t, k) { get(k); return true; },
+      ownKeys() { return [...inner().map((f, i) => String(i)), ...SEEN, 'then', Symbol.toStringTag, Symbol.hasInstance, Symbol.isConcatSpreadable]; },
+      getOwnPropertyDescriptor(t, k) {
+        const value = get(k);
+        if (k === 'location') return { get: undefined, set(v) { go(String(v)); }, enumerable: false, configurable: true };
+        return { value, writable: false, enumerable: isIndex(k), configurable: true };
+      },
+      defineProperty() { return denied(); }, deleteProperty() { return denied(); }, getPrototypeOf() { return null; }, setPrototypeOf(t, p) { return p === null; }, preventExtensions() { return false; },
     });
     return view;
   }
   // The origin a message is meant for: any, the sender's own, or the one of an address.
   function farTarget(origin) {
     if (origin === '*') return '*';
-    if (origin === undefined || origin === '/') return N.urlParse(N.env('url'))[9];
+    if (origin === undefined || origin === '/') return HOME;
     const p = N.urlParse(String(origin), null);
     if (p === null) fail('SyntaxError', 'Invalid target origin');
     return p[9];
   }
+  // Is a message for that target one for the documents here?
+  const forHome = (origin) => { const to = farTarget(origin); return to === '*' || origin === undefined || origin === '/' || (to === HOME && to !== 'null'); };
   // A message leaves as a copy: text, and the bytes of what it holds.
   function farSay(send, data, target, moved) {
     const p = shared.pack(data, moved === undefined || moved === null ? [] : Array.from(moved));
@@ -632,81 +713,127 @@
   const pdfEmbed = (el) => /^application\/(x-)?pdf$/i.test((el.getAttribute('type') || '').trim()) || /\.pdf([?#]|$)/i.test(el.getAttribute('src') || '');
   const framed = (el) => { const tag = el.localName; return tag === 'iframe' || tag === 'object' || (tag === 'embed' && pdfEmbed(el)); };
   function farOpen(el, to) {
-    // Of what `sandbox` asks, this much is done: a frame that may not run scripts as the origin it is of
-    // stays empty, and one that may is held to what it says of sending the page elsewhere.
-    const box = el.localName === 'iframe' ? el.getAttribute('sandbox') : null, may = box === null ? [] : lower(box).split(/\s+/);
-    if (box !== null && !(may.includes('allow-scripts') && may.includes('allow-same-origin'))) return;
-    const away = box === null ? '' : may.includes('allow-top-navigation') ? 'free' : may.includes('allow-top-navigation-by-user-activation') ? 'acted' : 'never';
-    if (farEls.has(el) || !shown(el) || !farFits(el, to) || !N.farOpen(el[ID], to, away)) return;
+    if (farEls.has(el) || !shown(el) || !farFits(el, to) || !N.farOpen(el[ID], to)) return;
     farEls.add(el);
+    N.framesNew();
+    if (!el._trail) trailOf(el, to);
     // Those waiting for the page to be there; none once it is.
     def(el, '_farLoad', []);
   }
-  function farGo(el, to) {
-    // From a PDF it may go back to a page of this origin, which is no page apart.
-    if (el._pdf) { addTimer(() => { if (!farEls.has(el)) return; unloadFrame(el); def(el, '_goto', to); loadFrame(el); }, 0, [], false); return; }
-    if (farEls.has(el) && N.farGo(el[ID], to) && !el._farLoad) def(el, '_farLoad', []);
+  // Send a frame somewhere, whatever it shows now: a new place to go back from, unless it is to `replace` the one before.
+  function reframe(el, to, replace) { stepped(el, to, replace); unloadFrame(el); def(el, '_goto', to); loadFrame(el); }
+  function farGo(el, to, by, replace) {
+    if (boxed && !N.mayGo(el.ownerDocument[ID], true, by)) fail('SecurityError', 'This document is in a sandbox that keeps it from sending that frame elsewhere');
+    sendFar(el, to, replace);
   }
+  function sendFar(el, to, replace) {
+    // Code is for the documents of one's own origin only.
+    if (!farEls.has(el) || /^javascript:/i.test(to) || N.farPart(el[ID], to)) return;
+    addTimer(() => { if (farEls.has(el)) reframe(el, to, replace); }, 0, [], false);
+  }
+  const farHref = (to) => { const p = N.urlParse(to, document.baseURI); if (p === null) fail('SyntaxError', 'Invalid URL'); return p[0]; };
   function farView(el) {
     if (!el._far) {
+      const way = `0:${el[ID]}`;
       def(el, '_far', outsideView(
-        (data, target, moved) => { if (farEls.has(el)) farSay((...a) => N.farPost(el[ID], ...a), data, target, moved); },
-        (to) => { const p = N.urlParse(to, document.baseURI); if (p === null) fail('SyntaxError', 'Invalid URL'); farGo(el, p[0]); },
-        { parent: () => viewOf(el.ownerDocument) || g, top: () => g.top, closed: () => !farEls.has(el) }));
+        (data, target, moved) => { if (farEls.has(el)) farSay((...a) => N.farSay(way, ...a), data, target, moved); },
+        (to, replace) => farGo(el, farHref(to), undefined, replace),
+        { parent: () => viewOf(el.ownerDocument) || g, top: () => g.top, closed: () => !farEls.has(el) }, () => (farEls.has(el) ? inWay(way) : [])));
     }
     return el._far;
+  }
+  // The windows further off than that, each by the way there from the page (`apart/ways.rs`).
+  const ways = new Map();
+  const inWay = (way) => {
+    const got = N.farIn(way), out = [];
+    for (let i = 0; i < got.length; i += 2) out.push([got[i + 1], () => viewAt(way + (way.endsWith(':') ? '' : ',') + got[i])]);
+    return out;
+  };
+  function viewAt(way) {
+    const [up, path] = way.split(':'), down = path ? path.split(',').map(Number) : [], n = +up;
+    if (n === 0) {
+      if (!down.length) return g;
+      if (down.length === 1) { const el = wrap(down[0]); return farEls.has(el) ? farView(el) : el.contentWindow; }
+    }
+    const above = farAbove ? farAbove.origins.length : 0;
+    if (n > above) return null;
+    // What leads back to here, or to what is around here, is that.
+    let j = 0;
+    while (j < n && j < down.length && down[j] === farAbove.path[above - n + j]) j++;
+    if (j) return viewAt(`${n - j}:${down.slice(j).join()}`);
+    let view = ways.get(way);
+    if (view) return view;
+    const top = !down.length && n === above, last = down[down.length - 1], over = `${n}:${down.slice(0, -1).join()}`;
+    view = outsideView(
+      (data, target, moved) => farSay((...a) => N.farSay(way, ...a), data, target, moved),
+      (to) => { if (n === 0 && boxed && !N.mayGo(wrap(down[0]).ownerDocument[ID], true)) fail('SecurityError', 'This document is in a sandbox that keeps it from sending that frame elsewhere'); farAway(farHref(to), way); },
+      { parent: () => (down.length ? viewAt(over) : top ? view : viewAt(`${n + 1}:`)), top: () => g.top, closed: () => down.length > 0 && !N.farIn(over).includes(last) }, () => inWay(way));
+    ways.set(way, view);
+    return view;
   }
   // Take in one thing the pages in the frames have to tell; answers whether there was any.
   function farTake() {
     const got = N.farNews();
     if (got === null) return false;
-    const el = wrap(got[1]);
+    const el = wrap(got[1]), kind = got[0];
+    if (kind === 'message') {
+      let data, ports;
+      try { [data, ports] = shared.unpack(got[2], got[3]); } catch (e) { return true; }
+      const doc = frameDocs.get(got[1]);
+      if (doc || el === document) dispatch(doc ? viewOf(doc) : g, new MessageEvent('message', { data, origin: got[4], source: viewAt(got[5]), ports }));
+      return true;
+    }
+    if (kind === 'go') { if (farEls.has(el)) sendFar(el, got[2]); else if (el._cdoc) reframe(el, got[2]); return true; }
     if (!farEls.has(el)) return true;
-    if (got[0] === 'load') {
+    // It goes to where the page's own documents are, and may be one of them there.
+    if (kind === 'home') { reframe(el, got[2], got[3]); return true; }
+    if (kind === 'went') { stepped(el, got[2], got[3]); def(el, '_there', false); return true; }
+    if (kind === 'walk') { if (farAbove) { if (!got[3] || onlyOf(el, got[2])) N.walkUp(got[2], got[3]); } else goBy(got[2], got[3] ? el : null); return true; }
+    if (kind === 'step') {
+      const t = trailOf(el), was = t.at, e = { url: got[2], state: got[3], far: true, group: t.list[was].group };
+      if (got[4]) { t.list.splice(++t.at); t.list.push(e); addPlace(el, was, t.at); } else t.list[was] = e;
+      return true;
+    }
+    if (kind === 'load') {
       const waiting = el._farLoad;
+      def(el, '_there', true);
       def(el, '_farLoad', null);
       if (waiting && waiting.length) for (const f of waiting) { try { f(); } catch (e) { report(e); } } else dispatch(el, new Event('load'));
       return true;
     }
-    let data, ports;
-    try { [data, ports] = shared.unpack(got[2], got[3]); } catch (e) { return true; }
-    // One meant for the outermost page that came through another has no window here to answer to.
-    dispatch(got[5] ? g : viewOf(el.ownerDocument) || g, new MessageEvent('message', { data, origin: got[4], source: got[6] ? null : farView(el), ports }));
     return true;
   }
   // The page is itself in a frame of another origin: the windows around it, seen from here.
   const farAbove = (() => {
     const list = N.env('framed');
     if (!list) return null;
-    const origins = JSON.parse(list), views = {};
-    const up = (top) => outsideView(
-      (data, target, moved) => farSay((t, ...p) => N.farUp('post', t, top, ...p), data, target, moved),
-      (to) => { const p = N.urlParse(to, document.baseURI); if (p === null) fail('SyntaxError', 'Invalid URL'); farAway(p[0], top); },
-      { parent: () => views.top, top: () => views.top, closed: () => false });
-    views.top = up(true);
-    views.parent = origins.length === 1 ? views.top : up(false);
-    return { origins, parent: views.parent, top: views.top };
+    return { origins: JSON.parse(list), path: N.env('path').split(',').map(Number), get parent() { return viewAt('1:'); }, get top() { return viewAt(`${this.origins.length}:`); } };
   })();
-  // Send the page around this one elsewhere, or the outermost: only one of its own origin may, or one the user has just acted on.
-  function farAway(to, top) {
-    if (!N.farUp('go', to, top)) console.error('Refused to send the page around this frame to ' + to + ': the frame is of another origin, and the user has not just acted on it');
+  // Send the page around this one elsewhere, or another window out there.
+  function farAway(to, way, by) {
+    if (!N.farAway(way, to, by)) console.error('Refused to send another window to ' + to + ': the frame is of another origin than what is around that, and the user has not just acted on it, or its sandbox does not allow it');
   }
-  g.__farMessage = function (text, buffers, origin) {
+  const wayUp = (top) => `${top ? farAbove.origins.length : 1}:`;
+  g.__farMessage = function (text, buffers, origin, from) {
     if (!farAbove) return;
     let data, ports;
     try { [data, ports] = shared.unpack(text, buffers); } catch (e) { return; }
-    dispatch(g, new MessageEvent('message', { data, origin, source: farAbove.parent, ports }));
+    dispatch(g, new MessageEvent('message', { data, origin, source: viewAt(from), ports }));
   };
   // An attribute changed: a frame whose address changes after it has loaded loads again.
   function attrChanged(el, attr) {
     const tag = N.name(el[ID]);
+    if (attr === 'name' && (tag === 'iframe' || tag === 'object')) { N.framesNew(); return; }
     if (tag === 'img' && (attr === 'src' || attr === 'srcset')) { if (attr === 'src') def(el, '_img', undefined); imageChanged(el); return; }
     if (tag === 'canvas' && (attr === 'width' || attr === 'height')) { canvasResized(el); return; }
     if (tag === 'audio') { if (/^(src|autoplay|loop|controls)$/.test(attr)) mediaTouched(el, attr); return; }
     if (tag === 'script') { if (el._empty && shown(el)) prepare(el); return; }
     if (!(((attr === 'src' || attr === 'srcdoc') && tag === 'iframe') || (attr === 'data' && tag === 'object') || ((attr === 'src' || attr === 'type') && tag === 'embed' && (el._ran || pdfEmbed(el))))) return;
     if (el._cdoc === undefined && !el._ran) return;
+    const to = el.hasAttribute('srcdoc') ? null : N.urlParse(el.getAttribute(attr) || 'about:blank', el.baseURI);
+    stepped(el, to && to[0], to !== null && to[0] === trailOf(el).list[trailOf(el).at].url);
     unloadFrame(el);
+    delete el._goto;
     if (shown(el)) loadFrame(el);
   }
   // `new Audio(address)` makes an element of this document.
@@ -720,16 +847,18 @@
   // markup, then those that wait for the end; then it is told that it is there.
   function runFrameScripts(doc) {
     if (!frameDocs.has(doc[ID])) return;
-    const later = [], going = [];
+    const later = [], going = [], mute = barred(doc, 'scripts');
     const start = doc._waiting || [];
     def(doc, '_waiting', start);
     def(doc, 'readyState', 'loading');
     // A script may write more markup, or take some away.
     for (;;) {
+      if (hushed(doc)) break;
       const id = (N.query(doc[ID], 'script', false) || []).find((id) => isScript(id) && !wrap(id)._ran);
       if (id === undefined) break;
       const el = wrap(id), src = scriptSrc(el), kind = lower(el.getAttribute('type') || '').trim();
       def(el, '_ran', true);
+      if (mute) continue;
       if (kind === 'importmap') { try { N.importMap(el.textContent, el.baseURI, viewOf(doc)); } catch (e) { report(e); } continue; }
       const mod = kind === 'module';
       if (kind && !mod && !/javascript|ecmascript/.test(kind)) continue;
@@ -754,10 +883,17 @@
       };
       if (mod || (src !== null && el.hasAttribute('defer') && !el.hasAttribute('async'))) later.push(run); else run();
     }
+    const over = () => {
+      const waiting = doc._waiting || [];
+      def(doc, '_waiting', null);
+      for (const f of waiting) f();
+    };
+    if (hushed(doc)) { if (doc.readyState !== 'complete') { def(doc, 'readyState', 'complete'); dispatch(doc, new Event('readystatechange')); } over(); return; }
     def(doc, 'readyState', 'interactive');
     dispatch(doc, new Event('readystatechange'));
     for (const run of later) run();
     const finish = () => {
+      if (hushed(doc)) { over(); return; }
       dispatch(doc, new Event('DOMContentLoaded', { bubbles: true }));
       def(doc, 'readyState', 'complete');
       dispatch(doc, new Event('readystatechange'));
@@ -767,9 +903,8 @@
       const body = doc.body, src = body && body.getAttribute('onload');
       if (src) { const view = viewOf(doc); if (typeof view.onload !== 'function') try { view.onload = compile(body, src); } catch (e) { report(e); } }
       if (doc._view) { dispatch(doc._view, new Event('load')); dispatch(doc._view, new Event('pageshow')); }
-      const waiting = doc._waiting;
-      def(doc, '_waiting', null);
-      for (const f of waiting) f();
+      over();
+      if (doc._url && doc._url.indexOf('#') > 0 && frameDocs.has(doc[ID])) frameFragment(doc, false);
     };
     if (going.length) Promise.all(going).then(finish, finish); else finish();
   }
@@ -1099,7 +1234,7 @@
       if (!drawing) for (const c of el.children) visit(c);
       const r = el.getBoundingClientRect();
       if (x >= r.left && x < r.right && y >= r.top && y < r.bottom && cs.visibility === 'visible' && cs.pointerEvents !== 'none') {
-        if (drawing) { const hit = N.svg(el[ID], 'hit', x + g.scrollX, y + g.scrollY); for (let s = hit ? wrap(hit[0]) : null; s && s !== el; s = s.parentNode) out.push(s); }
+        if (drawing) { const hit = N.svg(el[ID], 'hit', x + goneX(el), y + goneY(el)); for (let s = hit ? wrap(hit[0]) : null; s && s !== el; s = s.parentNode) out.push(s); }
         out.push(el);
       }
     };
@@ -1118,7 +1253,7 @@
     setHTMLUnsafe(html) { this.innerHTML = html; }
     getHTML() { return this.innerHTML; }
     get activeElement() {
-      const el = document._active;
+      const el = activeIn(this.ownerDocument);
       if (!el) return null;
       const r = retarget(el, this);
       return treeRoot(r[ID]) === this[ID] ? r : null;
@@ -1607,25 +1742,9 @@
       if (switchedOff(this)) return;
       ticking(this, () => dispatch(this, new MouseEvent('click', { bubbles: true, cancelable: true, view: g })));
     }
-    focus(o) { if (focusable(this)) moveFocus(this); }
-    blur() { if (document._active === this) moveFocus(null); }
-    scrollIntoView(o) {
-      const way = (o && o.block) || (o === false ? 'end' : 'start'), across = (o && o.inline) || 'nearest';
-      // How far to go for what is from a to b to be seen from c to d.
-      const need = (how, a, b, c, d) => how === 'start' ? a - c : how === 'end' ? b - d : how === 'center' ? (a + b - c - d) / 2 : a < c || b - a > d - c ? a - c : b > d ? b - d : 0;
-      for (let p = N.up(this[ID]); p !== null; p = N.up(p)) {
-        if (N.type(p) !== 1) continue;
-        const box = wrap(p);
-        if (isRootBox(box) || box === document.body || N.computed(p, 'overflow') === 'visible') continue;
-        const a = this.getBoundingClientRect(), b = box.getBoundingClientRect(), x = b.left + box.clientLeft, y = b.top + box.clientTop;
-        const dx = need(across, a.left, a.right, x, x + box.clientWidth), dy = need(way, a.top, a.bottom, y, y + box.clientHeight);
-        if (dx) box.scrollLeft += dx;
-        if (dy) box.scrollTop += dy;
-      }
-      const r = this.getBoundingClientRect(), h = g.innerHeight, block = (o && o.block) || (o === false ? 'end' : 'start');
-      if (block === 'nearest' && r.top >= 0 && r.bottom <= h) return;
-      windowTo(g.scrollY + (block === 'center' ? r.top - (h - r.height) / 2 : block === 'end' || (block === 'nearest' && r.bottom > h) ? r.bottom - h : r.top));
-    }
+    focus(o) { if (focusable(this)) { moveFocus(this); if (inFrame(this) && !(o && o.preventScroll)) bringUp(this, 'nearest', 'nearest', true); } }
+    blur() { if (document._active === this) moveFocus(null, this.ownerDocument); else if (focusDoc !== document && activeIn(this.ownerDocument) === this) moveFocus(null, this.ownerDocument); }
+    scrollIntoView(o) { bringUp(this, (o && o.block) || (o === false ? 'end' : 'start'), (o && o.inline) || 'nearest', true); }
   }
   mixin(Element, Object.assign({}, ParentNode, SiblingGetters), Object.assign({}, ParentMethods, ChildMethods));
   Element.prototype.webkitMatchesSelector = Element.prototype.matches;
@@ -1649,7 +1768,7 @@
         d.set = function (v) { N.setAttr(this[ID], attr, String(v)); ver++; attrChanged(this, attr); };
       } else {
         d.get = function () { return N.getAttr(this[ID], attr) || ''; };
-        d.set = function (v) { N.setAttr(this[ID], attr, String(v)); ver++; };
+        d.set = function (v) { N.setAttr(this[ID], attr, String(v)); ver++; if (attr === 'srcdoc' || attr === 'name') attrChanged(this, attr); };
       }
       Object.defineProperty(cls.prototype, prop, d);
     }
@@ -1686,7 +1805,7 @@
     form: ['Form', { action: 'u', method: 's', name: 's', target: 's', enctype: 's', acceptCharset: 's:accept-charset', noValidate: 'b' }],
     h1: ['Heading', { align: 's' }], h2: ['Heading', {}], h3: ['Heading', {}], h4: ['Heading', {}], h5: ['Heading', {}], h6: ['Heading', {}],
     head: ['Head', {}], hr: ['HR', { align: 's', size: 's', width: 's', noShade: 'b' }], html: ['Html', { version: 's' }],
-    iframe: ['IFrame', { src: 'u', name: 's', width: 's', height: 's', frameBorder: 's', scrolling: 's' }],
+    iframe: ['IFrame', { src: 'u', srcdoc: 's', allow: 's', allowFullscreen: 'b', referrerPolicy: 's', loading: 's', name: 's', width: 's', height: 's', frameBorder: 's', scrolling: 's' }],
     img: ['Image', { srcset: 's', sizes: 's', loading: 's', decoding: 's', src: 'u', alt: 's', name: 's', width: 'i', height: 'i', useMap: 's', isMap: 'b', border: 's', align: 's', hspace: 'i', vspace: 'i', longDesc: 'u' }],
     input: ['Input', { name: 's', disabled: 'b', readOnly: 'b', required: 'b', multiple: 'b', webkitdirectory: 'b', placeholder: 's', src: 'u', alt: 's', accept: 's', maxLength: 'l', size: 'i', min: 's', max: 's', step: 's', pattern: 's', autofocus: 'b', defaultValue: 's:value', defaultChecked: 'b:checked',
       autocomplete: 's', dirName: 's', minLength: 'l', formAction: 'u', formEnctype: 's', formMethod: 's', formNoValidate: 'b', formTarget: 's' }],
@@ -1875,7 +1994,7 @@
     set width(v) { this._r[2] = +v; } get width() { return this._r[2]; } set height(v) { this._r[3] = +v; } get height() { return this._r[3]; }
   }
   const rectOf = (el) => N.rect(el[ID]);
-  const isRootBox = (el) => el === document.documentElement || (el === document.body && N.env('quirks'));
+  const isRootBox = (el) => inFrame(el) ? el === el.ownerDocument.documentElement : el === document.documentElement || (el === document.body && N.env('quirks'));
   // The nearest ancestor that offsets are measured from: a positioned one, else the body.
   function offsetParentOf(el) {
     if (el === document.body || el === document.documentElement || !rectOf(el)) return null;
@@ -1906,7 +2025,7 @@
     if (!partsDue.size) addTimer(() => {
       const due = [...partsDue];
       partsDue.clear();
-      for (const type of ['scroll', 'scrollend']) for (const e of due) { const ev = new Event(type); ev.isTrusted = true; dispatch(e, ev); }
+      for (const type of ['scroll', 'scrollend']) for (const e of due) { const ev = new Event(type, { bubbles: e instanceof Document }); ev.isTrusted = true; dispatch(e, ev); }
       partMoved();
     }, 16, [], false);
     partsDue.add(el);
@@ -1917,23 +2036,25 @@
     offsetHeight() { const r = rectOf(this); return r ? Math.round(r[3] - r[1]) : 0; },
     offsetLeft() { const r = rectOf(this); if (!r) return 0; const pr = offsetOrigin(this); return Math.round(r[0] - (pr ? pr[4] : 0) + aroundOf(this, 0)); },
     offsetTop() { const r = rectOf(this); if (!r) return 0; const pr = offsetOrigin(this); return Math.round(r[1] - (pr ? pr[5] : 0) + aroundOf(this, 1)); },
-    clientWidth() { if (isRootBox(this)) return g.innerWidth; const r = rectOf(this); return r ? Math.round(r[6] - r[4]) : 0; },
-    clientHeight() { if (isRootBox(this)) return g.innerHeight; const r = rectOf(this); return r ? Math.round(r[7] - r[5]) : 0; },
+    clientWidth() { if (isRootBox(this)) { const d = inFrame(this); return d ? Math.round(N.docSize(d[ID])[0]) : g.innerWidth; } const r = rectOf(this); return r ? Math.round(r[6] - r[4]) : 0; },
+    clientHeight() { if (isRootBox(this)) { const d = inFrame(this); return d ? Math.round(N.docSize(d[ID])[1]) : g.innerHeight; } const r = rectOf(this); return r ? Math.round(r[7] - r[5]) : 0; },
     clientLeft() { const r = rectOf(this); return r ? Math.round(r[4] - r[0]) : 0; },
     clientTop() { const r = rectOf(this); return r ? Math.round(r[5] - r[1]) : 0; },
     scrollWidth() { if (isRootBox(this)) return this.clientWidth; const p = N.port(this[ID]); return p ? Math.round(p[2]) : 0; },
     scrollHeight() {
       if (!isRootBox(this)) { const p = N.port(this[ID]); return p ? Math.round(p[3]) : 0; }
+      const d = inFrame(this);
+      if (d) return Math.round(N.docSize(d[ID])[2]);
       const r = rectOf(document.documentElement);
       return Math.max(g.innerHeight, r ? Math.round(r[3]) : 0);
     },
   }, {
-    getBoundingClientRect() { const r = rectOf(this); return r ? new DOMRect(r[0] - g.scrollX, r[1] - g.scrollY, r[2] - r[0], r[3] - r[1]) : new DOMRect(0, 0, 0, 0); },
+    getBoundingClientRect() { const r = rectOf(this); return r ? new DOMRect(r[0] - goneX(this), r[1] - goneY(this), r[2] - r[0], r[3] - r[1]) : new DOMRect(0, 0, 0, 0); },
     getClientRects() {
       const r = rectOf(this), all = r && N.rects(this[ID]);
       if (!all || all.length < 8) return r ? [this.getBoundingClientRect()] : [];
-      const out = [];
-      for (let i = 0; i < all.length; i += 4) out.push(new DOMRect(all[i] - g.scrollX, all[i + 1] - g.scrollY, all[i + 2] - all[i], all[i + 3] - all[i + 1]));
+      const out = [], sx = goneX(this), sy = goneY(this);
+      for (let i = 0; i < all.length; i += 4) out.push(new DOMRect(all[i] - sx, all[i + 1] - sy, all[i + 2] - all[i], all[i + 3] - all[i + 1]));
       return out;
     },
   });
@@ -1941,10 +2062,10 @@
   const windowTo = (y) => { g.scrollY = g.pageYOffset = N.scrollTo(y); };
   for (const k of ['scrollTop', 'scrollLeft']) {
     Object.defineProperty(Element.prototype, k, {
-      get() { if (isRootBox(this)) return k === 'scrollTop' ? g.scrollY : g.scrollX; const p = N.port(this[ID]); return p ? p[k === 'scrollTop' ? 1 : 0] : 0; },
+      get() { if (isRootBox(this)) return k === 'scrollTop' ? goneY(this) : goneX(this); const p = N.port(this[ID]); return p ? p[k === 'scrollTop' ? 1 : 0] : 0; },
       set(v) {
         v = +v || 0;
-        if (isRootBox(this)) { if (k === 'scrollTop') windowTo(v); return; }
+        if (isRootBox(this)) { const d = inFrame(this); if (k === 'scrollTop') { if (d) frameTo(d, v); else windowTo(v); } return; }
         const p = N.port(this[ID]);
         if (p && N.scrollPart(this[ID], k === 'scrollTop' ? p[0] : v, k === 'scrollTop' ? v : p[1])) scrolledPart(this);
       }, configurable: true, enumerable: true,
@@ -2717,7 +2838,7 @@
     getBoundingClientRect() {
       if (this instanceof SVGSVGElement && !(this.parentNode instanceof SVGElement)) return Element.prototype.getBoundingClientRect.call(this);
       const r = svgAsk(this, 'rect');
-      return r ? new DOMRect(r[0] - g.scrollX, r[1] - g.scrollY, r[2] - r[0], r[3] - r[1]) : new DOMRect(0, 0, 0, 0);
+      return r ? new DOMRect(r[0] - goneX(this), r[1] - goneY(this), r[2] - r[0], r[3] - r[1]) : new DOMRect(0, 0, 0, 0);
     }
     getClientRects() {
       if (this instanceof SVGSVGElement && !(this.parentNode instanceof SVGElement)) return Element.prototype.getClientRects.call(this);
@@ -2732,7 +2853,7 @@
   class SVGGraphicsElement extends SVGElement {
     getBBox() { const r = svgAsk(this, 'bbox'); return r ? new DOMRect(r[0], r[1], r[2], r[3]) : new DOMRect(0, 0, 0, 0); }
     getCTM() { return svgMatrix(svgAsk(this, 'ctm')); }
-    getScreenCTM() { const v = svgAsk(this, 'screen'); return v ? new DOMMatrix([v[0], v[1], v[2], v[3], v[4] - g.scrollX, v[5] - g.scrollY]) : null; }
+    getScreenCTM() { const v = svgAsk(this, 'screen'); return v ? new DOMMatrix([v[0], v[1], v[2], v[3], v[4] - goneX(this), v[5] - goneY(this)]) : null; }
     get nearestViewportElement() { return this.ownerSVGElement; }
     get farthestViewportElement() { let top = null; for (let p = this.ownerSVGElement; p; p = p.ownerSVGElement) top = p; return top; }
     get requiredExtensions() { return new SVGStringList(this, 'requiredExtensions'); }
@@ -2744,7 +2865,7 @@
     if (!el.getBBox || el instanceof SVGSVGElement || !(el instanceof SVGGeometryElement || el instanceof SVGTextContentElement || /^(image|use|foreignObject)$/.test(el.localName))) return false;
     const b = svgAsk(el, 'rect'), m = top.getScreenCTM();
     if (!b || !m) return false;
-    const p = m.inverse().transformPoint({ x: b[0] - g.scrollX, y: b[1] - g.scrollY }), q = m.inverse().transformPoint({ x: b[2] - g.scrollX, y: b[3] - g.scrollY });
+    const sx = goneX(el), sy = goneY(el), p = m.inverse().transformPoint({ x: b[0] - sx, y: b[1] - sy }), q = m.inverse().transformPoint({ x: b[2] - sx, y: b[3] - sy });
     const [x0, y0, x1, y1] = [Math.min(p.x, q.x), Math.min(p.y, q.y), Math.max(p.x, q.x), Math.max(p.y, q.y)], [rx, ry] = [r.x + r.width, r.y + r.height];
     return whole ? x0 >= r.x && y0 >= r.y && x1 <= rx && y1 <= ry : x1 > r.x && y1 > r.y && x0 < rx && y0 < ry;
   };
@@ -3107,7 +3228,8 @@
     selectNode(n) { const p = n.parentNode; if (!p) fail('InvalidNodeTypeError'); const i = indexOf(n); this.sc = this.ec = p; this.so = i; this.eo = i + 1; }
     getClientRects() {
       const out = [];
-      const add = (a) => { for (let i = 0; i < a.length; i += 4) out.push(new DOMRect(a[i] - g.scrollX, a[i + 1] - g.scrollY, a[i + 2] - a[i], a[i + 3] - a[i + 1])); };
+      const gx = goneX(this.sc), gy = goneY(this.sc);
+      const add = (a) => { for (let i = 0; i < a.length; i += 4) out.push(new DOMRect(a[i] - gx, a[i + 1] - gy, a[i + 2] - a[i], a[i + 3] - a[i + 1])); };
       const { sc, so, ec, eo } = this;
       const text = (id, from, to) => add(N.textRects(id, from, to));
       if (sc === ec && isText(sc)) { text(sc[ID], so, eo); return out; }
@@ -3359,30 +3481,39 @@
   // The document held by an <iframe> or <object>, loaded on first use.
   function frameDocument(el) {
     if (el._cdoc === undefined) {
-      const attr = el.localName === 'object' ? 'data' : 'src';
+      const box = N.frameBox(el[ID]), attr = el.localName === 'object' ? 'data' : 'src';
       const inline = el.localName === 'iframe' ? el.getAttribute('srcdoc') : null;
       const src = el._goto !== undefined ? el._goto : inline !== null ? '' : el.getAttribute(attr);
       if (el.localName === 'object' && src === null) { def(el, '_cdoc', null); return null; }
       // What is of another origin stays out of reach.
       const at = src ? N.urlParse(src, el.baseURI) : null;
-      // It is shown, as a page of its own.
-      if (at !== null && /^https?:$/.test(at[1]) && at[9] !== N.urlParse(N.env('url'))[9]) { def(el, '_cdoc', null); farOpen(el, at[0]); return null; }
+      // It is shown, as a page of its own. So is all in a sandbox that takes its origin from it, and what came
+      // from a data: address; in an object that may be a picture.
+      const none = at === null || /^(about|javascript):$/.test(at[1]);
+      if (none ? box & 16 : box & 16 || at[1] === 'data:' || (/^https?:$/.test(at[1]) && (opaque || at[9] !== HOME))) {
+        def(el, '_cdoc', null);
+        if (none) { N.farGive(el[ID], inline); farOpen(el, inline !== null ? 'about:srcdoc' : 'about:blank'); }
+        else if (at[1] !== 'data:' || el.localName === 'iframe' || /^data:(text\/html|application\/(xhtml\+xml|(x-)?pdf))[;,]/i.test(at[0])) farOpen(el, at[0]);
+        return null;
+      }
       const loaded = N.loadDoc(src || '', el[ID]);
       // So is what the page's own origin sends on to another, and the viewer of a PDF from wherever.
-      def(el, '_pdf', loaded[1] === 'pdf');
       if (loaded[1] === 'far' || loaded[1] === 'pdf') { N.dropDoc(loaded[0]); def(el, '_cdoc', null); farOpen(el, at[0]); return null; }
       const doc = wrap(loaded[0]);
       // The document may have come with a policy of its own.
       if (!cspOn && N.csp('on', '', null, 0, 0)) cspOn = true;
       if (inline !== null && el._goto === undefined) N.parseDoc(doc[ID], inline);
       def(doc, '_frame', el);
-      if (loaded[2]) def(doc, '_apart', true);
+      if (!boxed && N.box(doc[ID])) boxed = true;
       // Where it was sent on to is where it is.
       const sent = loaded[3] && at !== null && loaded[3].replace(/#.*$/, '') !== at[0].replace(/#.*$/, '');
       def(doc, '_url', sent ? loaded[3] : at !== null ? at[0] : inline !== null ? 'about:srcdoc' : 'about:blank');
       def(el, '_cdoc', doc);
       frameDocs.set(doc[ID], doc);
+      N.framesNew();
       runFrameScripts(doc);
+      // Code for an address runs in the empty document that is there.
+      if (at !== null && at[1] === 'javascript:') frameGo(doc, viewOf(doc), at[0], document);
     }
     return el._cdoc || null;
   }
@@ -3392,11 +3523,8 @@
     // Why a document may not: it is of another origin than the page (as in a sandbox that takes its own
     // from it), or in a sandbox that does not allow it.
     const refused = (kind) => {
-      if (farAbove || doc._apart || (doc !== document && /^data:/i.test(doc._url))) return `A frame of another origin than the page called ${kind}(), which is not allowed`;
-      for (let d = doc; d._frame; d = d._frame.ownerDocument) {
-        const box = d._frame.localName === 'iframe' ? d._frame.getAttribute('sandbox') : null;
-        if (box !== null && !lower(box).split(/\s+/).includes('allow-modals')) return `Ignored call to '${kind}()'. The document is sandboxed, and the 'allow-modals' keyword is not set.`;
-      }
+      if (farAbove) return `A frame of another origin than the page called ${kind}(), which is not allowed`;
+      if (barred(doc, 'modals')) return `Ignored call to '${kind}()'. The document is sandboxed, and the 'allow-modals' keyword is not set.`;
       // The frame it was in is gone.
       return doc !== document && !frameDocs.has(doc[ID]) ? `${kind}() was called in a frame that is gone` : '';
     };
@@ -3420,11 +3548,13 @@
     if (doc._view || !frameDocs.has(doc[ID])) return doc._view || null;
     const view = N.world(), el = doc._frame;
     def(doc, '_view', view);
+    N.viewOf(view, doc[ID]);
     shared.frameView(doc, view);
     for (const [k, d] of platform) if (!Object.prototype.hasOwnProperty.call(view, k)) Object.defineProperty(view, k, d);
     if (cspOn) cspGuard(view, doc[ID]);
     const at = (u) => N.resolve(String(u), doc[ID]);
     const timer = (fn, ms, args, every) => {
+      if (typeof fn !== 'function' && barred(doc, 'scripts')) return 0;
       if (typeof fn !== 'function' && cspOn && !cspAsk('eval', '', null, false, { ownerDocument: doc })) return 0;
       const id = addTimer(typeof fn === 'function' ? () => fn.apply(view, args) : () => N.runIn(view, String(fn), doc._url), ms, [], every);
       timers[timers.length - 1].view = view;
@@ -3432,7 +3562,7 @@
     };
     const parent = viewOf(el.ownerDocument) || g;
     const own = {
-      window: view, self: view, frames: view, document: doc, parent, top: g.top, frameElement: el, name: el.getAttribute('name') || '', length: 0, closed: false,
+      window: view, self: view, frames: view, document: doc, parent, top: g.top, frameElement: el, name: el.getAttribute('name') || '', closed: false,
       history: frameHistory(doc, view),
       setTimeout(fn, ms, ...args) { return timer(fn, ms, args, false); },
       setInterval(fn, ms, ...args) { return timer(fn, ms, args, true); },
@@ -3444,11 +3574,15 @@
       postMessage(data, origin) {
         const copy = structuredClone(data);
         if (typeof origin === 'object' && origin !== null) origin = origin.targetOrigin;
-        if (origin !== undefined && origin !== '*' && origin !== '/' && N.urlParse(String(origin), null) === null) fail('SyntaxError', 'Invalid target origin');
-        timer(() => dispatch(view, new MessageEvent('message', { data: copy, origin: g.location.origin, source: parent })), 0, [], false);
+        const source = N.who() || g;
+        if (forHome(origin)) timer(() => dispatch(view, new MessageEvent('message', { data: copy, origin: HOME, source })), 0, [], false);
       },
-      scrollTo() {}, scrollBy() {}, scroll() {},
+      scrollTo(x, y) { const to = typeof x === 'object' && x !== null ? x.top : y; if (to !== undefined && frameDocs.has(doc[ID])) frameTo(doc, to); },
+      scrollBy(x, y) { if (frameDocs.has(doc[ID])) frameTo(doc, N.docScroll(doc[ID]) + (+(typeof x === 'object' && x !== null ? x.top : y) || 0)); },
+      scroll(x, y) { view.scrollTo(x, y); },
+      focus() { takeFocus(doc); }, blur() {},
       getSelection() { return doc.getSelection(); },
+      stop() { stopLoading(doc); },
       fetch: (input, init) => asking(doc, () => g.fetch(typeof input === 'string' || input instanceof URL ? at(input) : input, init)),
       XMLHttpRequest: class XMLHttpRequest extends g.XMLHttpRequest { open(method, url, ...rest) { super.open(method, at(url), ...rest); } send(body) { return asking(doc, () => super.send(body)); } },
       Request: class Request extends g.Request { constructor(input, init) { super(typeof input === 'string' || input instanceof URL ? at(input) : input, init); } },
@@ -3463,6 +3597,9 @@
     own.Image.prototype = g.Image.prototype;
     own.Audio.prototype = g.Audio.prototype;
     for (const k in own) def(view, k, own[k]);
+    countFrames(view, doc);
+    for (const k of ['scrollX', 'pageXOffset']) Object.defineProperty(view, k, { get() { return 0; }, configurable: true });
+    for (const k of ['scrollY', 'pageYOffset']) Object.defineProperty(view, k, { get() { return frameDocs.has(doc[ID]) ? N.docScroll(doc[ID]) : 0; }, configurable: true });
     for (const [k, side] of [['innerWidth', 'clientWidth'], ['innerHeight', 'clientHeight'], ['outerWidth', 'clientWidth'], ['outerHeight', 'clientHeight']]) Object.defineProperty(view, k, { get() { return el[side]; }, configurable: true });
     // What is heard from a frame ends with it.
     for (const k of ['AudioContext', 'OfflineAudioContext']) {
@@ -3487,11 +3624,16 @@
     Object.defineProperty(view, 'location', { get() { return place; }, set(u) { place.href = u; }, configurable: true });
     return view;
   }
+  // An address and what it is taken against. A mere fragment in what was written into a frame is of that, and not
+  // of the page that it is otherwise taken to be at.
+  const partOf = (to, url, doc) => { to = String(to); return to[0] === '#' && /^about:srcdoc/.test(url) ? [url.replace(/#.*$/, '') + to, null] : [to, doc.baseURI]; };
   // Take a frame somewhere: within its page if only the fragment differs, or to another.
-  function frameGo(doc, view, to) {
-    const parts = N.urlParse(String(to), doc.baseURI);
+  function frameGo(doc, view, to, by, replace) {
+    if (boxed && !N.mayGo(doc[ID], false, by && by[ID])) fail('SecurityError', 'This document is in a sandbox that keeps it from sending that window elsewhere');
+    const parts = N.urlParse(...partOf(to, doc._url, doc));
     if (parts === null) fail('SyntaxError', 'Invalid URL');
     if (parts[1] === 'javascript:') {
+      if (barred(doc, 'scripts')) return;
       // Code in an address is code written in the page: the policy of the frame's document has its say.
       try {
         const code = decodeURIComponent(parts[0].slice(11));
@@ -3502,17 +3644,18 @@
     const old = doc._url, bare = (u) => u.replace(/#.*$/, '');
     if (parts[0].indexOf('#') < 0 || bare(parts[0]) !== bare(old)) {
       const el = doc._frame;
-      addTimer(() => { if (el._cdoc !== doc) return; unloadFrame(el); def(el, '_goto', parts[0]); loadFrame(el); }, 0, [], false);
+      addTimer(() => { if (el._cdoc === doc) reframe(el, parts[0], replace); }, 0, [], false);
       return;
     }
+    placeIn(doc, null, parts[0], replace || old === parts[0]);
+    frameFragment(doc, true);
     if (old === parts[0]) return;
-    def(doc, '_url', parts[0]);
     addTimer(() => { dispatch(view, new PopStateEvent('popstate', { state: null })); dispatch(view, new HashChangeEvent('hashchange', { oldURL: old, newURL: parts[0] })); }, 0, [], false);
   }
   function frameLocation(doc, view) {
-    const place = { assign(u) { frameGo(doc, view, u); }, replace(u) { frameGo(doc, view, u); }, reload() { const el = doc._frame; addTimer(() => { if (el._cdoc === doc) { unloadFrame(el); loadFrame(el); } }, 0, [], false); }, toString() { return doc._url; } };
+    const place = { assign(u) { frameGo(doc, view, u); }, replace(u) { frameGo(doc, view, u, undefined, true); }, reload() { const el = doc._frame; if (boxed && !N.mayGo(doc[ID], false)) fail('SecurityError'); addTimer(() => { if (el._cdoc === doc) { unloadFrame(el); loadFrame(el); } }, 0, [], false); }, toString() { return doc._url; } };
     Object.defineProperty(place, 'href', { get() { return doc._url; }, set(u) { frameGo(doc, view, u); }, enumerable: true });
-    Object.defineProperty(place, 'origin', { get() { return /^about:/.test(doc._url) ? g.location.origin : urlParts(doc._url).origin; }, enumerable: true });
+    Object.defineProperty(place, 'origin', { get() { return urlParts(doc._url).origin; }, enumerable: true });
     for (const k of ['protocol', 'host', 'hostname', 'port', 'pathname', 'search', 'hash']) {
       Object.defineProperty(place, k, {
         get() { const v = urlParts(doc._url)[k]; return v === '#' || v === '?' ? '' : v; },
@@ -3523,8 +3666,7 @@
     return place;
   }
   function frameHistory(doc, view) {
-    const entries = [[null, doc._url]];
-    let i = 0;
+    const el = doc._frame, t = trailOf(el), group = t.list[t.at].group;
     const put = (state, url, replace) => {
       let to = doc._url;
       if (url !== undefined && url !== null) {
@@ -3532,26 +3674,66 @@
         if (parts === null || (!/^about:/.test(doc._url) && parts[9] !== urlParts(doc._url).origin)) fail('SecurityError');
         to = parts[0];
       }
-      if (!replace) entries.length = ++i;
-      entries[i] = [structuredClone(state), to];
-      def(doc, '_url', to);
+      placeIn(doc, structuredClone(state), to, replace);
     };
     return {
-      get length() { return entries.length; }, get state() { return entries[i][0]; }, scrollRestoration: 'auto',
+      get length() { return history.length; }, get state() { const e = t.list[t.at]; return e.group === group && !e.far && e.state !== undefined ? e.state : null; }, scrollRestoration: 'auto',
       pushState(state, title, url) { put(state, url, false); },
       replaceState(state, title, url) { put(state, url, true); },
       go(n) {
-        timerOf(view, () => {
-          const e = entries[i + (n | 0)];
-          if (!n || !e) return;
-          const old = doc._url;
-          i += n | 0; def(doc, '_url', e[1]);
-          dispatch(view, new PopStateEvent('popstate', { state: e[0] }));
-          if (old !== e[1] && old.replace(/#.*$/, '') === e[1].replace(/#.*$/, '')) dispatch(view, new HashChangeEvent('hashchange', { oldURL: old, newURL: e[1] }));
-        });
+        n |= 0;
+        if (!n) { view.location.reload(); return; }
+        timerOf(view, () => { if (el._cdoc === doc) goBy(n, N.box(doc[ID]) & 1 ? el : null); });
       },
       back() { this.go(-1); }, forward() { this.go(1); },
     };
+  }
+  // The places a frame has been to. Those of one document are of one group; what is there again has made none yet.
+  // An address of null stands for what the frame's element says.
+  function trailOf(el, to) {
+    if (!el._trail) {
+      const at = to !== undefined ? to : el._cdoc ? el._cdoc._url : null;
+      def(el, '_trail', { at: 0, list: [{ url: at === null || /^about:srcdoc/.test(at) ? null : at, state: null, group: {} }] });
+    }
+    return el._trail;
+  }
+  // A frame is about to go somewhere. Until what it shows is there, that is no place to come back to.
+  function stepped(el, to, replace) {
+    const t = trailOf(el), e = { url: to !== null && /^about:srcdoc/.test(to) ? null : to, state: null, group: {} };
+    if (replace || !el._there || (t.at === 0 && t.list[0].url === 'about:blank')) { t.list[t.at] = e; return; }
+    const was = t.at++;
+    t.list.splice(t.at); t.list.push(e);
+    addPlace(el, was, t.at);
+  }
+  // A document in a frame is at another address of its own, or has another state there.
+  function placeIn(doc, state, to, replace) {
+    def(doc, '_url', to);
+    const el = doc._frame;
+    if (el._cdoc !== doc) return;
+    const t = trailOf(el), was = t.at, e = { url: to, state, group: t.list[was].group };
+    if (replace) { t.list[was] = e; return; }
+    t.list.splice(++t.at); t.list.push(e);
+    addPlace(el, was, t.at);
+  }
+  // Back or on to another place of a frame, as all the page and its frames go.
+  function walkFrame(el, to) {
+    const t = el._trail, e = t && t.list[to];
+    if (!e || to === t.at || !shown(el)) return;
+    const from = t.list[t.at], by = to - t.at, doc = el._cdoc;
+    t.at = to;
+    if (e.group === from.group && farEls.has(el)) { N.farHop(el[ID], by, e.url || '', e.far && e.state || ''); return; }
+    if (e.group === from.group && doc) {
+      const view = viewOf(doc), old = doc._url;
+      def(doc, '_url', e.url === null ? old : e.url);
+      dispatch(view, new PopStateEvent('popstate', { state: e.state }));
+      if (old !== doc._url && old.replace(/#.*$/, '') === doc._url.replace(/#.*$/, '')) { frameFragment(doc, false); dispatch(view, new HashChangeEvent('hashchange', { oldURL: old, newURL: doc._url })); }
+      return;
+    }
+    // That document is gone: it is loaded again.
+    if (e.far && e.state) N.farState(el[ID], e.state);
+    unloadFrame(el);
+    if (e.url === null) delete el._goto; else def(el, '_goto', e.url);
+    loadFrame(el);
   }
   function timerOf(view, fn) { addTimer(fn, 0, [], false); timers[timers.length - 1].view = view; }
   function urlParts(href) {
@@ -3632,11 +3814,19 @@
     get inputEncoding() { return this.characterSet; }
     get contentType() { return this._type || 'text/html'; }
     get referrer() { return ''; }
-    get domain() { return urlParts(this === document || !/^https?:/.test(this.URL) ? N.env('url') : this.URL).hostname; }
-    get cookie() { return this === document || frameDocs.has(this[ID]) ? N.cookies() : ''; }
-    set cookie(v) { if (this === document || frameDocs.has(this[ID])) N.setCookie(String(v)); }
+    get domain() { return opaque ? '' : urlParts(this === document || !/^https?:/.test(this.URL) ? N.env('url') : this.URL).hostname; }
+    // To be taken for another host of one's site is no longer to be had; but what could not have been is an error.
+    set domain(v) {
+      v = lower(String(v));
+      const is = this.domain;
+      if (opaque || (boxed && N.box(frameDocs.has(this[ID]) ? this[ID] : 0)) || v === '' || (v !== is && !(is.endsWith('.' + v) && v.includes('.')))) fail('SecurityError', 'This document may not take that domain');
+    }
+    hasStorageAccess() { return Promise.resolve(!N.stranger()); }
+    requestStorageAccess() { return N.stranger() ? Promise.reject(new DOMException('What a frame of another site keeps stays apart', 'NotAllowedError')) : Promise.resolve(); }
+    get cookie() { if (opaque) notHere('document.cookie'); return this === document || frameDocs.has(this[ID]) ? N.cookies() : ''; }
+    set cookie(v) { if (opaque) notHere('document.cookie'); if (this === document || frameDocs.has(this[ID])) N.setCookie(String(v)); }
     get currentScript() { return currentScript; }
-    get activeElement() { return this._active ? retarget(this._active, this) : this.body; }
+    get activeElement() { const el = activeIn(this); return el ? retarget(el, this) : this.body; }
     getSelection() {
       return this === document || frameDocs.has(this[ID]) ? selections.of(this) : null;
     }
@@ -3739,9 +3929,10 @@
       if (n._doc !== (this === document ? undefined : this)) def(n, '_doc', this === document ? undefined : this);
       return n;
     }
-    hasFocus() { return true; }
+    hasFocus() { return N.env('focused') && (this === document || (frameDocs.has(this[ID]) && (focusDoc === this || activeIn(this) !== null))); }
     write(...parts) {
       if (this._xml) fail('InvalidStateError', 'a document of XML cannot be written to');
+      if (aborted && this === document) return;
       // What a script in a frame writes while the frame is being read lands after the script.
       const by = currentScript;
       if (this._buf === undefined && this._waiting && by && by.parentNode && by.ownerDocument === this) {
@@ -3783,7 +3974,7 @@
     writeln(...parts) { this.write(...parts, '\n'); }
     open() {
       if (this._xml) fail('InvalidStateError', 'a document of XML cannot be opened');
-      if (this === document && !booted) return this;
+      if (this === document && (!booted || aborted)) return this;
       def(this, '_buf', ''); def(this, '_seen', 0); def(this, '_idle', false); def(this, '_wrote', (this._wrote || 0) + 1);
       for (const c of N.children(this[ID])) { removing(c); N.remove(c); }
       ver++;
@@ -3891,6 +4082,8 @@
     return true;
   }
   const requests = new Map(), sockets = new Map();
+  // The XMLHttpRequests under way, each with the document it was made for, and the streams of events.
+  const sending = new Map(), sources = new Map();
   let hear = null;
   // Called when a task is over.
   let ended = () => {};
@@ -3971,12 +4164,31 @@
   let overEl = null;
   const switchedOff = (el) => { for (let n = el; n && n.nodeType === 1; n = n.parentNode) if (/^(button|input|select|textarea)$/.test(n.localName) && n.disabled) return true; return false; };
   const focusable = (el) => el.isConnected && !el.disabled && (el.tabIndex >= 0 || el.hasAttribute('tabindex') || N.edHost(el[ID]) === el[ID] || el.localName === 'iframe') && !(el.localName === 'a' && !el.hasAttribute('href') && !el.hasAttribute('tabindex'));
-  // Move the focus, telling the element that loses it and the one that gets it.
-  function moveFocus(el) {
-    const old = document._active || null;
-    if (old === el) return;
-    document._active = el;
-    N.focus(el ? el[ID] : null);
+  // The document that the keys go to where no element of it has them. `document._active` is the one element
+  // that has them, in whichever document of the page that is.
+  let focusDoc = document;
+  // What has the focus as a document sees it: one of its elements, or its frame that holds the one that has it.
+  function activeIn(doc) {
+    let el = document._active || null, d = el ? el.ownerDocument : focusDoc;
+    while (d !== doc) {
+      if (d === document || !frameDocs.has(d[ID])) return null;
+      el = d._frame; d = el.ownerDocument;
+    }
+    return el;
+  }
+  // `focus()` of a window: its document gets the keys, unless they are in it already.
+  function takeFocus(doc) { if (frameDocs.has(doc[ID]) && focusDoc !== doc && activeIn(doc) === null) moveFocus(null, doc); }
+  // Move the focus, telling the element that loses it and the one that gets it, and their windows if
+  // those differ. Without an element it goes to the document `home`.
+  function moveFocus(el, home) {
+    let by = null;
+    // The frame itself has it when its document has.
+    if (el && el._cdoc && frameDocs.has(el._cdoc[ID])) { by = el; home = el._cdoc; el = null; }
+    home = el ? el.ownerDocument : home || document;
+    const old = document._active || null, was = focusDoc;
+    if (old === el && was === home) return;
+    document._active = el; focusDoc = home;
+    N.focus(el ? el[ID] : null, home[ID]);
     const field = el && activeField(el.ownerDocument);
     if (field) {
       // The selection of the document goes to where the field is, and what is selected in it counts.
@@ -3984,9 +4196,17 @@
       if (at !== null) { const i = N.children(at).indexOf(field[ID]); N.pick(doc[ID], at, i, at, i); }
       selections.field(field, false);
     } else if (el && N.edHost(el[ID]) === el[ID]) selections.enter(el);
-    const tell = (at, type, other, bubbles) => dispatch(at, new FocusEvent(type, { bubbles, composed: true, view: g, relatedTarget: other }));
+    const near = was === home, view = (d) => (d === document ? g : d._view || null);
+    const tell = (at, type, other, bubbles) => dispatch(at, new FocusEvent(type, { bubbles, composed: true, view: view(at.ownerDocument) || g, relatedTarget: near ? other : null }));
     if (old && old.isConnected) { tell(old, 'blur', el, false); tell(old, 'focusout', el, true); }
+    // A page of another origin in a frame has a window of its own, and this one has the keys no more.
+    const from = old && farEls.has(old) ? null : view(was), to = el && farEls.has(el) ? null : view(home);
+    if (from !== to) {
+      if (from) dispatch(from, new FocusEvent('blur', { view: from }));
+      if (to) dispatch(to, new FocusEvent('focus', { view: to }));
+    }
     if (el && document._active === el) { tell(el, 'focus', old, false); tell(el, 'focusin', old, true); }
+    else if (by && focusDoc === home) tell(by, 'focus', null, false);
   }
   // The user, or a click, changed a control.
   function changed(el) {
@@ -4008,6 +4228,7 @@
   }
   function submitForm(form, by) {
     if (!form.isConnected) return;
+    if (barred(form.ownerDocument, 'forms')) { sendForm(form, by); return; }
     // The PDF viewer asked for a password: what it opens takes the place of the page that asked.
     if (form.hasAttribute('data-swish-pdf')) {
       const word = form.querySelector('input'), html = word && N.pdfOpen(+form.getAttribute('data-swish-pdf'), word.value);
@@ -4025,19 +4246,26 @@
   // Send a form where its target says: a frame, the page around this one, or the document it is in.
   function sendForm(form, by) {
     if (!form.isConnected || gathering.has(form)) return;
+    const doc = form.ownerDocument;
+    if (barred(doc, 'forms')) { console.error("Blocked form submission: the form's frame is sandboxed, and the 'allow-forms' keyword is not set."); return; }
     const say = (name) => { const over = by ? by.getAttribute('form' + name) : null; return over !== null ? over : form.getAttribute(name); };
     const data = new FormData();
-    let pairs = null, kind = null, whole = null;
+    let pairs = null, kind = null, whole = '';
     if (data._from(form, by)) {
       const line = (t) => t.replace(/\r\n|\r|\n/g, '\r\n');
       pairs = new URLSearchParams(data._list.map(([k, v]) => [line(k), v instanceof Blob ? v.name : line(v)])).toString();
       if (lower(say('enctype') || '') === 'multipart/form-data') { const [bytes, type] = encodeBody(data); kind = type; whole = toByteString(bytes); }
     }
     if (!form.isConnected) return;
-    const at = whither(form.ownerDocument, say('target')), el = at.into ? at.into._frame : at.far;
-    const to = N.submit(form[ID], by ? by[ID] : null, pairs, kind, whole === null ? '' : whole, el ? el[ID] : at.above ? true : null);
+    const { into, far, above, top } = whither(doc, say('target'));
+    if (!into && !far && !above && frameDocs.has(doc[ID]) && boxed && !N.mayGo(0, false, doc[ID])) return;
+    const to = N.submit(form[ID], by ? by[ID] : null, pairs, kind, whole, !!(into || far || above));
     if (to === null) return;
-    if (at.into) frameGo(at.into, viewOf(at.into), to); else if (at.far) farGo(at.far, to); else farAway(to, at.top);
+    try {
+      if (far) farGo(far, to, doc[ID]); else if (above) farAway(to, wayUp(top), doc[ID]);
+      else if (into !== doc) frameGo(into, viewOf(into), to, doc);
+      else { const el = doc._frame; addTimer(() => { if (el._cdoc === doc) reframe(el, to); }, 0, [], false); }
+    } catch (e) { report(e, viewOf(doc)); }
   }
   // What a target names, seen from a document: the document of a frame, a frame of another origin, or
   // a page around this one. None of these is the page itself.
@@ -4050,7 +4278,7 @@
     // A frame of another origin is sent there by name too; and from inside one, the pages around it are.
     const far = !into && to && to[0] !== '_' ? [...farEls].find((f) => f.getAttribute('name') === to) : undefined;
     const top = /^_top$/i.test(to);
-    return { into, far, above: !into && !far && !!farAbove && (top || (/^_parent$/i.test(to) && !own)), top };
+    return { into, far, above: !into && !far && !!farAbove && (top || (/^_parent$/i.test(to) && !own)), top, other: !into && !far && (own || farAbove) && to && !/^_(self|top|parent)$/i.test(to) };
   }
   // Links go where their target says: a frame, or the document they are in.
   function follow(a) {
@@ -4058,12 +4286,21 @@
     // A link marked download keeps what it points at, if that is the page's own or of its making.
     if (a.hasAttribute('download')) {
       const at = N.urlParse(a.href, null);
-      if (at !== null && (/^(blob|data):$/.test(at[1]) || at[9] === N.urlParse(N.env('url'))[9])) { N.keep(a.href, a.getAttribute('download')); return; }
+      if (at !== null && barred(doc, 'downloads')) { console.error("Download is disallowed: the frame is sandboxed, and the 'allow-downloads' keyword is not set."); return; }
+      if (at !== null && (/^(blob|data):$/.test(at[1]) || (!opaque && at[9] === HOME))) { N.keep(a.href, a.getAttribute('download')); return; }
     }
-    const { into, far, above, top } = whither(doc, a.getAttribute('target'));
-    if (far) { farGo(far, a.href); return; }
-    if (above) { farAway(a.href, top); return; }
-    if (into) frameGo(into, viewOf(into), a.href); else goTo(a.href);
+    const { into, far, above, top, other } = whither(doc, a.getAttribute('target'));
+    const href = /^about:srcdoc/.test(doc.URL) && /^\s*#/.test(a.getAttribute('href') || '') ? a.getAttribute('href').trim() : a.href;
+    try {
+      if (far) { farGo(far, href, doc[ID]); return; }
+      if (above) { farAway(href, wayUp(top), doc[ID]); return; }
+      // What a frame would have in a window that there is not gets a tab, and not the place of the page.
+      if (other) {
+        if (!N.openTab(href, doc[ID])) console.error('Refused to open ' + href + ' in a new tab: the user has not just acted on the frame, or its sandbox does not allow it');
+        return;
+      }
+      if (into) frameGo(into, viewOf(into), href, doc); else goTo(href, false, doc);
+    } catch (e) { report(e, viewOf(doc)); }
   }
   // What a click on an element does once its events have had their say.
   function activate(el) {
@@ -4082,6 +4319,7 @@
   g.__input = function (kind, id, x, y, detail, mods) {
     const trusted = (ev) => { ev.isTrusted = true; return ev; };
     if (kind === 'scroll' && id !== null) { scrolledPart(wrap(id)); return true; }
+    if (kind === 'resize' && id !== null) { const view = wrap(id)._view; if (view) dispatch(view, trusted(new Event('resize'))); return true; }
     if (kind === 'scroll') {
       g.scrollY = g.pageYOffset = y; g.scrollX = g.pageXOffset = x;
       dispatch(document, trusted(new Event('scroll', { bubbles: true })));
@@ -4101,10 +4339,11 @@
       const key = String(detail);
       const code = key.length === 1 ? (/[a-z]/i.test(key) ? 'Key' + key.toUpperCase() : /\d/.test(key) ? 'Digit' + key : key === ' ' ? 'Space' : '') : key;
       const keyCode = KEY_CODES[key] || (key.length === 1 ? (kind === 'keypress' ? key : key.toUpperCase()).charCodeAt(0) : 0);
-      const ev = trusted(new KeyboardEvent(kind, Object.assign({ bubbles: true, cancelable: true, view: g, key, code, keyCode }, held)));
+      const on = document._active || focusDoc.body || focusDoc;
+      const ev = trusted(new KeyboardEvent(kind, Object.assign({ bubbles: true, cancelable: true, view: homeView(on), key, code, keyCode }, held)));
       ev.which = ev.charCode = keyCode;
       if (kind !== 'keypress') ev.charCode = 0;
-      return dispatch(document._active || document.body || document, ev);
+      return dispatch(on, ev);
     }
     if (kind === 'pick') { selections.told(id, detail); return true; }
     if (kind === 'selectstart') return dispatch(id === null ? document : wrap(id), trusted(new Event('selectstart', { bubbles: true, cancelable: true, composed: true })));
@@ -4120,13 +4359,14 @@
       return true;
     }
     if (kind === 'reveal') { selections.reveal(wrap(id)); return true; }
-    if (kind === 'focus') { moveFocus(id === null ? null : wrap(id)); return true; }
+    if (kind === 'window') { dispatch(g, trusted(new FocusEvent(detail, { view: g }))); return true; }
+    if (kind === 'focus') { moveFocus(id === null ? null : wrap(id), detail ? wrap(+detail) : document); return true; }
     if (kind === 'beforeinput' || kind === 'input' || kind === 'change') {
       const at = detail.indexOf(':');
       ver++;
       // Only typing has more to tell than that there is another value.
       if (kind === 'input' && at < 0) return dispatch(wrap(id), trusted(new Event('input', { bubbles: true, composed: true })));
-      return dispatch(wrap(id), trusted(kind === 'change' ? new Event('change', { bubbles: true }) : new InputEvent(kind, { bubbles: true, cancelable: kind === 'beforeinput', view: g, inputType: at < 0 ? '' : detail.slice(0, at), data: at < 0 || at === detail.length - 1 ? null : detail.slice(at + 1) })));
+      return dispatch(wrap(id), trusted(kind === 'change' ? new Event('change', { bubbles: true }) : new InputEvent(kind, { bubbles: true, cancelable: kind === 'beforeinput', view: homeView(wrap(id)), inputType: at < 0 ? '' : detail.slice(0, at), data: at < 0 || at === detail.length - 1 ? null : detail.slice(at + 1) })));
     }
     if (kind === 'cancel') return dispatch(wrap(id), trusted(new Event('cancel', { bubbles: true })));
     if (kind === 'submit') { submitForm(wrap(id), null); return true; }
@@ -4142,8 +4382,8 @@
     while (on !== null && N.type(on) !== 1) on = N.up(on);
     const el = on === null ? document.documentElement : wrap(on);
     const other = /^(other|aux|contextmenu)/.test(kind), down = /^(mouse|other)down$/.test(kind) || (kind === 'mousemove' && detail === 'down');
-    const init = Object.assign({ bubbles: true, cancelable: true, composed: true, view: g, clientX: x, clientY: y - g.scrollY, screenX: x, screenY: y - g.scrollY, detail: kind === 'mousemove' ? 0 : +detail || 1, button: other && detail !== 'key' ? 2 : 0, buttons: !down ? 0 : other ? 2 : 1 }, held);
-    const make = (C, type, more) => { const ev = trusted(new C(type, Object.assign({}, init, C === PointerEvent ? { pointerId: 1, pointerType: 'mouse', isPrimary: true, pressure: down ? 0.5 : 0 } : null, more))); ev.pageX = x; ev.pageY = y; ev.x = init.clientX; ev.y = init.clientY; return ev; };
+    const init = Object.assign({ bubbles: true, cancelable: true, composed: true, view: homeView(el), clientX: x, clientY: y - g.scrollY, screenX: x, screenY: y - g.scrollY, detail: kind === 'mousemove' ? 0 : +detail || 1, button: other && detail !== 'key' ? 2 : 0, buttons: !down ? 0 : other ? 2 : 1 }, held);
+    const make = (C, type, more) => { const ev = trusted(new C(type, Object.assign({}, init, C === PointerEvent ? { pointerId: 1, pointerType: 'mouse', isPrimary: true, pressure: down ? 0.5 : 0 } : null, more))); ev.pageX = x; ev.pageY = init.clientY + goneY(el); ev.x = init.clientX; ev.y = init.clientY; return ev; };
     if (kind === 'mousemove') {
       const old = overEl && overEl.isConnected ? overEl : null;
       if (old !== el) {
@@ -4283,9 +4523,11 @@
     dispatch(document, new Event('readystatechange'));
   };
   g.__fireLoad = function () {
+    if (unloaded) return;
     documentRead();
     booted = true;
     dispatch(document, new Event('DOMContentLoaded', { bubbles: true }));
+    if (unloaded) return;
     for (const id of N.query(0, 'audio', false) || []) mediaTouched(wrap(id));
     const pictures = (N.query(0, 'img', false) || []).map(wrap);
     for (const el of pictures) if (N.image(el[ID])[0]) awaited.add(el);
@@ -4294,8 +4536,9 @@
     // The page is there when its frames are; one that never ends does not hold it up for ever.
     let left = 1, done = false;
     const complete = () => {
-      if (done) return;
+      if (done || unloaded || N.env('halted')) return;
       done = true;
+      N.loaded();
       document.readyState = 'complete';
       dispatch(document, new Event('readystatechange'));
       const body = document.body;
@@ -4313,7 +4556,7 @@
       def(el, '_ran', true);
       left++;
       try {
-        const d = frameDocument(el), told = () => { if (d || el.localName === 'iframe') dispatch(el, new Event('load')); one(); };
+        const d = frameDocument(el), told = () => { def(el, '_there', true); if ((d || el.localName === 'iframe') && !unloaded && !hushed(d)) dispatch(el, new Event('load')); one(); };
         if (d) whenRead(d, told); else if (farEls.has(el) && el._farLoad) el._farLoad.push(told); else told();
       } catch (e) { report(e); one(); }
     }
@@ -4322,7 +4565,9 @@
   };
   let href = N.env('url');
   const loc = urlParts(href);
-  const location = Object.assign({}, loc, { assign(u) { goTo(String(u)); }, replace(u) { goTo(String(u), true); }, reload() { N.navigate(href); }, toString() { return href; } });
+  // Is the page itself to go somewhere for a frame in it whose sandbox does not allow that?
+  function outward(by) { if (boxed && !N.mayGo(0, false, by && by[ID])) fail('SecurityError', 'This document is in a sandbox that keeps it from sending the page around it elsewhere'); }
+  const location = Object.assign({}, loc, { assign(u) { goTo(String(u)); }, replace(u) { goTo(String(u), true); }, reload() { outward(); N.navigate(href, true); }, toString() { return href; } });
   Object.defineProperty(location, 'href', { get() { return href; }, set(u) { if (!settling) goTo(String(u)); }, enumerable: true, configurable: true });
   location.ancestorOrigins = Object.assign(farAbove ? farAbove.origins.slice() : [], { item(i) { return i in this ? this[i] : null; }, contains(o) { return this.includes(o); } });
   // ---------------------------------------------------------------- MutationObserver
@@ -4694,7 +4939,7 @@
     }
     static canParse(url, base) { return N.urlParse(String(url), base === undefined ? null : String(base)) !== null; }
     static parse(url, base) { try { return new URL(url, base); } catch (e) { return null; } }
-    static createObjectURL(blob) { if (!(blob instanceof Blob)) throw new TypeError('not a Blob'); const u = 'blob:' + N.urlParse(N.env('url'))[9] + '/' + crypto.randomUUID(); N.blobPut(u, blob.type, blob._bytes.buffer, blob._bytes.byteOffset, blob._bytes.length); return u; }
+    static createObjectURL(blob) { if (!(blob instanceof Blob)) throw new TypeError('not a Blob'); const u = 'blob:' + HOME + '/' + crypto.randomUUID(); N.blobPut(u, blob.type, blob._bytes.buffer, blob._bytes.byteOffset, blob._bytes.length); return u; }
     static revokeObjectURL(u) { N.blobDrop(String(u)); }
     // Rebuild the address with one part replaced and parse it again, so every part stays consistent.
     _apply(field, value, fromParams) {
@@ -4900,7 +5145,7 @@
     constructor(input, init) {
       init = init || {};
       const from = input instanceof Request ? input : null;
-      const parts = N.urlParse(from ? from.url : String(input), N.env('url'));
+      const parts = N.urlParse(from ? from.url : String(input), homeBase());
       if (parts === null) throw new TypeError('Invalid URL: ' + input);
       if (!from && /^[a-z]+:\/\/[^/?#]*@/i.test(parts[0])) throw new TypeError('an address with a name or password in it cannot be asked for');
       def(this, '_url', parts[0]);
@@ -5005,7 +5250,9 @@
     if (cspOn && mode !== 'script' && !cspAsk('connect', url, null, false, cspFrom)) { addTimer(() => then(null), 0, [], false); return () => {}; }
     const id = N.send(url, method, body ? toByteString(body) : null, JSON.stringify(headers), mode, credentials, how || '', askingFor());
     if (!id) { addTimer(() => then(null), 0, [], false); return () => {}; }
-    requests.set(id, (r) => then(answer(r)));
+    const told = (r) => then(answer(r));
+    told.doc = askingFor(); told.what = mode === 'script' ? 2 : then.own ? 1 : 0;
+    requests.set(id, told);
     return () => requests.delete(id);
   }
   function decodeText(r) {
@@ -5021,7 +5268,7 @@
       stop = transferLater(req.url, req.method, Array.from(req.headers), req._body, req.mode, req.credentials, (r) => {
         if (r === null || !intact(r, req.integrity)) { reject(new TypeError('Failed to fetch')); return; }
         resolve(fetched(r, req.url));
-      }, (req.redirect === 'follow' ? '' : req.redirect) + (/^(no-store|reload|no-cache)$/.test(req.cache) ? ' again' : ''));
+      }, (req.redirect === 'follow' ? '' : req.redirect) + (/^(no-store|reload|no-cache)$/.test(req.cache) ? ' again' : '') + (init && init.keepalive ? ' lasts' : ''));
     });
   }
   // The Response that an answer from the network, or from a service worker, is.
@@ -5037,7 +5284,7 @@
     const empty = !r.bytes.length && [204, 205, 304].includes(r.status);
     def(res, '_body', empty ? null : r.bytes); def(res, '_status', r.status); def(res, '_statusText', r.serviced ? r.statusText || '' : STATUS_TEXT[r.status] || ''); def(res, '_headers', new Headers(r.headers)._lock());
     const url = bare(r.serviced && r.from || r.url);
-    def(res, '_url', url); def(res, '_type', r.kind || (N.urlParse(r.url)[9] === N.urlParse(N.env('url'))[9] || /^(data|blob):/.test(r.url) ? 'basic' : 'cors')); def(res, '_redirected', r.redirected || (!r.from && url !== bare(asked)));
+    def(res, '_url', url); def(res, '_type', r.kind || ((!opaque && N.urlParse(r.url)[9] === HOME) || /^(data|blob):/.test(r.url) ? 'basic' : 'cors')); def(res, '_redirected', r.redirected || (!r.from && url !== bare(asked)));
     return res;
   }
   // ---------------------------------------------------------------- storage
@@ -5135,7 +5382,7 @@
     }
     get upload() { return this._upload; }
     open(method, url, async) {
-      const parts = N.urlParse(String(url), N.env('url'));
+      const parts = N.urlParse(String(url), homeBase());
       if (parts === null) fail('SyntaxError', 'Invalid URL');
       def(this, '_method', String(method).toUpperCase()); def(this, '_url', parts[0]); def(this, '_async', async !== false);
       this._req.length = 0; def(this, '_res', null); def(this, '_sent', false); this.status = 0; this.statusText = '';
@@ -5143,7 +5390,9 @@
     }
     setRequestHeader(n, v) { if (this.readyState !== 1 || this._sent) fail('InvalidStateError'); this._req.push([String(n), String(v)]); }
     overrideMimeType(m) { if (this.readyState >= 3) fail('InvalidStateError'); def(this, '_mime', String(m)); }
-    abort() { if (this._job !== undefined) clearTimer(this._job); if (this._timer) { clearTimer(this._timer); this._timer = 0; } if (this._stop) this._stop(); const busy = this._sent && this.readyState !== 4; def(this, '_sent', false); def(this, '_res', null); this.status = 0; if (busy) { this._state(4); this._fire('abort'); this._fire('loadend'); } this.readyState = 0; }
+    abort() { sending.delete(this); if (this._job !== undefined) clearTimer(this._job); if (this._timer) { clearTimer(this._timer); this._timer = 0; } if (this._stop) this._stop(); const busy = this._sent && this.readyState !== 4; def(this, '_sent', false); def(this, '_res', null); this.status = 0; if (busy) { this._state(4); this._fire('abort'); this._fire('loadend'); } this.readyState = 0; }
+    // The page's load was stopped with this under way.
+    _broken() { if (!sending.delete(this)) return; clearTimer(this._job); if (this._timer) { clearTimer(this._timer); this._timer = 0; } def(this, '_sent', false); def(this, '_res', null); this.status = 0; this._state(4); this._fire('abort'); this._fire('loadend'); }
     getResponseHeader(n) { if (!this._res) return null; const k = lower(n), v = this._res.headers.filter((h) => h[0] === k).map((h) => h[1]); return v.length ? v.join(', ') : null; }
     getAllResponseHeaders() { return this._res ? this._res.headers.map((h) => h[0] + ': ' + h[1] + '\r\n').join('') : ''; }
     _state(s) { this.readyState = s; dispatch(this, new Event('readystatechange')); }
@@ -5205,6 +5454,7 @@
         if (this._async) this._stop = transferLater(this._url, this._method, headers, enc[0], 'cors', this.withCredentials ? 'include' : 'same-origin', done); else done(transfer(this._url, this._method, headers, enc[0], 'cors', this.withCredentials ? 'include' : 'same-origin'));
       };
       const done = (r) => {
+        sending.delete(this);
         if (this._timer) { clearTimer(this._timer); this._timer = 0; }
         if (r === null) { this._state(4); def(this, '_sent', false); this._fire('error'); this._fire('loadend'); if (!this._async) fail('NetworkError'); return; }
         def(this, '_res', r);
@@ -5213,11 +5463,14 @@
         def(this, '_sent', false);
         this._fire('load'); this._fire('loadend');
       };
+      done.own = true;
       if (this._async) {
+        sending.set(this, askingFor());
         def(this, '_job', addTimer(go, 0, [], false));
         if (+this.timeout > 0) this._timer = addTimer(() => {
           this._timer = 0;
           if (!this._sent) return;
+          sending.delete(this);
           if (this._stop) this._stop();
           this._state(4); def(this, '_sent', false); this._fire('timeout'); this._fire('loadend');
         }, +this.timeout, [], false);
@@ -5233,7 +5486,7 @@
   class WebSocket extends EventTarget {
     constructor(url, protocols) {
       super();
-      const u = N.urlParse(String(url), N.env('url'));
+      const u = N.urlParse(String(url), homeBase());
       if (u === null) fail('SyntaxError', 'Invalid URL');
       const at = u[0].replace(/^http/, 'ws');
       if (!/^wss?:/.test(at) || at.includes('#')) fail('SyntaxError', 'Not the address of a WebSocket: ' + url);
@@ -5285,11 +5538,12 @@
   class EventSource extends EventTarget {
     constructor(url, init) {
       super();
-      const u = N.urlParse(String(url), N.env('url'));
+      const u = N.urlParse(String(url), homeBase());
       if (u === null) fail('SyntaxError', 'Invalid URL');
       def(this, '_url', u[0]); def(this, '_cred', !!(init && init.withCredentials)); def(this, '_state', 0);
       def(this, '_last', ''); def(this, '_retry', 3000); def(this, '_n', 0); def(this, '_timer', 0); def(this, '_origin', u[9]);
       for (const k of ['_buf', '_data', '_type', '_id']) def(this, k, '');
+      sources.set(this, askingFor());
       def(this, '_cr', false); def(this, '_bom', true);
       const mixed = location.protocol === 'https:' && u[0].startsWith('http:') && !/^(localhost|127\.0\.0\.1)$/.test(u[4]);
       if (mixed || !/^https?:/.test(u[0]) || (cspOn && !cspAsk('connect', u[0]))) this._timer = addTimer(() => this._heard([0, 'close', 1006, '', false]), 0, [], false);
@@ -5304,6 +5558,7 @@
     close() {
       if (this._state === 2) return;
       this._state = 2;
+      sources.delete(this);
       clearTimer(this._timer);
       if (this._n) { sockets.delete(this._n); N.say(this._n, 'close', '1000', ''); this._n = 0; }
     }
@@ -5314,6 +5569,7 @@
         if (this._state === 2) return;
         // What the server refused stays refused; a stream that only broke off is asked for again.
         this._state = m[4] ? 0 : 2;
+        if (this._state === 2) sources.delete(this);
         dispatch(this, new Event('error'));
         if (this._state === 0) this._timer = addTimer(() => { if (this._state === 0) this._connect(); }, this._retry, [], false);
         return;
@@ -5803,27 +6059,53 @@
   }
   for (const [k, v] of Object.entries({ DOMPointReadOnly, DOMPoint, DOMMatrixReadOnly, DOMMatrix, WebKitCSSMatrix: DOMMatrix, SVGMatrix: DOMMatrix, SVGPoint: DOMPoint, SVGRect: DOMRect, ImageData, CanvasGradient, CanvasPattern, Path2D, TextMetrics, CanvasRenderingContext2D, OffscreenCanvasRenderingContext2D, ImageBitmapRenderingContext, OffscreenCanvas, ImageBitmap, createImageBitmap })) def(g, k, v);
   // ---------------------------------------------------------------- history
-  const entries = [{ state: null, url: href }];
+  // The places of the page and of all its frames, in the order they came to be. Those a frame made have the page
+  // stay where it is: they say which of its own places (`trailOf`) the frame was at before, and is at then.
+  const entries = [{ own: { state: null, url: href } }];
   let entryAt = 0, byHand = false;
   const toJson = JSON.stringify;
   {
     // A page that is come back to finds the state it left.
     const was = N.env('state');
     byHand = was[0] === 'm';
-    try { if (was.length > 1) entries[0].state = JSON.parse(was.slice(1)); } catch (e) { /* then there is none */ }
+    try { if (was.length > 1) entries[0].own.state = JSON.parse(was.slice(1)); } catch (e) { /* then there is none */ }
   }
   // Tell the window of the place the page is at: a new one (0), or this one changed (1).
   function tellEntry(how) {
     let state = '';
-    try { const s = entries[entryAt].state; state = s === null ? '' : toJson(s) || ''; } catch (e) { /* what cannot be written is not kept */ }
+    try { const s = entries[entryAt].own.state; state = s === null ? '' : toJson(s) || ''; } catch (e) { /* what cannot be written is not kept */ }
     N.entry(how, 0, state, byHand ? 1 : 0);
+    if (how === 0) N.places(farAbove ? N.places() + 1 : entries.length);
+  }
+  function addPlace(el, was, now) {
+    entries.splice(entryAt + 1);
+    entries.push({ own: entries[entryAt].own, el, was, now });
+    entryAt++;
+    tellEntry(0);
+  }
+  // Is there nothing so far back or on but places of one frame?
+  function onlyOf(el, by) {
+    const to = entryAt + by, some = entries.slice(Math.min(to, entryAt) + 1, Math.max(to, entryAt) + 1);
+    return to >= 0 && to < entries.length && some.every((e) => e.el === el);
+  }
+  // Go back or on, for the page itself or a frame; for one that may move no other, `only` if that is all that moves.
+  function goBy(by, only) {
+    if (only && !onlyOf(only, by)) return;
+    if (farAbove) { N.walkUp(by, !!only); return; }
+    const to = entryAt + by;
+    // Entries this document made itself are walked here; anything further is the window's history.
+    if (to < 0 || to >= entries.length) N.historyGo(by); else if (by) walkTo(to);
   }
   // Go to another of the places this document made.
   function walkTo(to) {
-    const old = href, e = entries[to], by = to - entryAt;
+    const old = href, e = entries[to].own, by = to - entryAt, own = e !== entries[entryAt].own, moved = new Map();
+    for (let i = entryAt + 1; i <= to; i++) if (entries[i].el) moved.set(entries[i].el, entries[i].now);
+    for (let i = entryAt; i > to; i--) if (entries[i].el) moved.set(entries[i].el, entries[i].was);
     entryAt = to;
-    if (e.url !== href && N.setUrl(e.url)) setLocation(e.url);
+    if (own && e.url !== href && N.setUrl(e.url)) setLocation(e.url);
     N.entry(2, by, '', 0);
+    for (const [el, at] of moved) walkFrame(el, at);
+    if (!own) return;
     dispatch(g, new PopStateEvent('popstate', { state: e.state }));
     if (old.replace(/#.*$/, '') === href.replace(/#.*$/, '') && old !== href) dispatch(g, new HashChangeEvent('hashchange', { oldURL: old, newURL: href }));
   }
@@ -5832,6 +6114,19 @@
     const to = entryAt + by;
     if (to < 0 || to >= entries.length) N.entry(3, by, '', 0); else walkTo(to);
   };
+  // The page around this one has it go to a place its document made, or the same document made before it was loaded again.
+  g.__place = function (by, url, state) {
+    const e = entries[entryAt + by], own = entries[entryAt].own, old = href;
+    if (e && (url === '' || e.own.url === url)) { walkTo(entryAt + by); return; }
+    if (url === '' || N.urlParse(url, null)[9] !== N.urlParse(href, null)[9]) return;
+    own.url = url; own.state = null;
+    try { if (state) own.state = JSON.parse(state); } catch (e) { /* then there is none */ }
+    if (url !== href && N.setUrl(url)) setLocation(url);
+    dispatch(g, new PopStateEvent('popstate', { state: own.state }));
+    if (old.replace(/#.*$/, '') === href.replace(/#.*$/, '') && old !== href) dispatch(g, new HashChangeEvent('hashchange', { oldURL: old, newURL: href }));
+  };
+  // The page around this one shows another part of it.
+  g.__part = function (to) { goTo(to); };
   let settling = false;
   function setLocation(u) { href = u; settling = true; try { Object.assign(location, urlParts(u)); } finally { settling = false; } }
   // Assigning to a part of the address goes to the changed address.
@@ -5844,11 +6139,13 @@
     }, enumerable: true, configurable: true });
   }
   // Go somewhere: to another part of this document if only the fragment differs, else away.
-  function goTo(to, replace) {
-    const parts = N.urlParse(String(to), document.baseURI || href);
+  function goTo(to, replace, by) {
+    outward(by);
+    const parts = N.urlParse(...partOf(to, href, { baseURI: document.baseURI || href }));
     if (parts === null) { N.navigate(String(to)); return; }
     const u = parts[0], bare = (s) => s.replace(/#.*$/, '');
     if (/^javascript:/i.test(u)) {
+      if (barred(document, 'scripts')) return;
       // Code in an address is code written in the page: its policy has its say.
       try {
         const code = decodeURIComponent(u.slice(11));
@@ -5856,7 +6153,7 @@
       } catch (e) { report(e); }
       return;
     }
-    if (u.indexOf('#') < 0 || bare(u) !== bare(href)) { N.navigate(u); return; }
+    if (u.indexOf('#') < 0 || bare(u) !== bare(href)) { N.navigate(u, !!replace); return; }
     const old = href;
     pushEntry(null, u, replace || u === href);
     const id = decodeURIComponent(u.slice(u.indexOf('#') + 1));
@@ -5868,28 +6165,26 @@
     let to = href;
     if (url !== undefined && url !== null) {
       const parts = N.urlParse(String(url), href);
-      if (parts === null || (parts[9] !== location.origin && !(location.protocol === 'file:' && parts[1] === 'file:'))) fail('SecurityError', 'history entries must stay in the same origin');
+      const own = parts !== null && parts[1] === location.protocol && (/^https?:$/.test(parts[1]) ? parts[9] === location.origin : parts[1] === 'file:' || parts[0].replace(/#.*$/, '') === href.replace(/#.*$/, ''));
+      if (!own) fail('SecurityError', 'history entries must stay in the same origin');
       to = parts[0];
     }
     const entry = { state: structuredClone(state === undefined ? null : state), url: to };
-    if (replace) entries[entryAt] = entry; else { entries.splice(entryAt + 1); entries.push(entry); entryAt++; }
+    if (replace) Object.assign(entries[entryAt].own, entry); else { entries.splice(entryAt + 1); entries.push({ own: entry }); entryAt++; }
     if (to !== href && N.setUrl(to)) setLocation(to);
     tellEntry(replace ? 1 : 0);
   }
   const history = {
-    get length() { return entries.length; },
-    get state() { return entries[entryAt].state; },
+    get length() { return farAbove ? N.places() : entries.length; },
+    get state() { return entries[entryAt].own.state; },
     get scrollRestoration() { return byHand ? 'manual' : 'auto'; },
     set scrollRestoration(v) { if (v !== 'auto' && v !== 'manual') return; const was = byHand; byHand = v === 'manual'; if (was !== byHand) tellEntry(1); },
     pushState(state, title, url) { pushEntry(state, url, false); },
     replaceState(state, title, url) { pushEntry(state, url, true); },
     go(delta) {
       delta = delta | 0;
-      if (delta === 0) { N.navigate(href); return; }
-      const to = entryAt + delta;
-      // Entries this document made itself are walked here; anything further is the window's history.
-      if (to < 0 || to >= entries.length) { N.historyGo(delta); return; }
-      addTimer(() => { if (to < entries.length && to !== entryAt) walkTo(to); }, 0, [], false);
+      if (delta === 0) { N.navigate(href, true); return; }
+      addTimer(() => goBy(delta, null), 0, [], false);
     },
     back() { this.go(-1); },
     forward() { this.go(1); },
@@ -5900,7 +6195,7 @@
       platform: '', vendor: '', language: 'en-US', languages: ['en-US', 'en'], onLine: true, cookieEnabled: true, javaEnabled() { return false; } },
     screen: { width: N.env('width'), height: N.env('height'), availWidth: N.env('width'), availHeight: N.env('height'), colorDepth: 24, pixelDepth: 24 },
     innerWidth: N.env('width'), innerHeight: N.env('height'), outerWidth: N.env('width'), outerHeight: N.env('height'),
-    devicePixelRatio: N.env('scale'), scrollX: 0, scrollY: 0, pageXOffset: 0, pageYOffset: 0, name: '', closed: false, length: 0, frameElement: null, opener: null,
+    devicePixelRatio: N.env('scale'), scrollX: 0, scrollY: 0, pageXOffset: 0, pageYOffset: 0, name: N.env('name'), closed: false, frameElement: null, opener: null,
     performance: { now() { return N.now(); }, timeOrigin: Date.now() },
     setTimeout(fn, ms, ...args) { return typeof fn !== 'function' && cspOn && !cspAsk('eval', '') ? 0 : addTimer(fn, ms, args, false); },
     setInterval(fn, ms, ...args) { return typeof fn !== 'function' && cspOn && !cspAsk('eval', '') ? 0 : addTimer(fn, ms, args, true); },
@@ -5911,7 +6206,7 @@
     getComputedStyle: computedStyle,
     scrollTo(x, y) { const to = typeof x === 'object' && x !== null ? x.top : y; if (to !== undefined) windowTo(to); },
     scrollBy(x, y) { windowTo(g.scrollY + (+(typeof x === 'object' && x !== null ? x.top : y) || 0)); },
-    scroll(x, y) { g.scrollTo(x, y); }, focus() {}, blur() {}, close() {}, stop() {},
+    scroll(x, y) { g.scrollTo(x, y); }, focus() { if (focusDoc !== document) moveFocus(null, document); }, blur() {}, close() {}, stop() { stopLoading(document); },
     addEventListener: EventTarget.prototype.addEventListener, removeEventListener: EventTarget.prototype.removeEventListener,
     dispatchEvent: EventTarget.prototype.dispatchEvent,
     Node, Element, HTMLElement, HTMLUnknownElement, Document, HTMLDocument, XMLDocument, ProcessingInstruction, DocumentFragment, ShadowRoot, DocumentType, CharacterData, Text, CDATASection, Comment, Attr, HTMLAllCollection,
@@ -5923,8 +6218,8 @@
     postMessage(data, origin) {
       const copy = structuredClone(data);
       if (typeof origin === 'object' && origin !== null) origin = origin.targetOrigin;
-      if (origin !== undefined && origin !== '*' && origin !== '/' && N.urlParse(String(origin), null) === null) fail('SyntaxError', 'Invalid target origin');
-      addTimer(() => dispatch(g, new MessageEvent('message', { data: copy, origin: location.origin, source: g })), 0, [], false);
+      const source = (frameDocs.size && N.who()) || g;
+      if (forHome(origin)) addTimer(() => dispatch(g, new MessageEvent('message', { data: copy, origin: HOME, source })), 0, [], false);
     },
     requestIdleCallback(fn, opts) { const start = N.now(); return addTimer(() => fn({ didTimeout: false, timeRemaining() { return Math.max(0, 50 - (N.now() - start)); } }), 1, [], false); },
     cancelIdleCallback: clearTimer,
@@ -6210,8 +6505,9 @@
     def(Document.prototype, 'elementFromPoint', function (x, y) {
       const top = this.documentElement;
       x = +x; y = +y;
-      if (!top || !(x >= 0 && y >= 0) || (this === document && (x >= g.innerWidth || y >= g.innerHeight))) return null;
-      const by = this === document ? g.scrollY : 0;
+      const size = inFrame(top || this) ? N.docSize(this[ID]) : [g.innerWidth, g.innerHeight];
+      if (!top || !(x >= 0 && y >= 0) || ((this === document || inFrame(top)) && (x >= size[0] || y >= size[1]))) return null;
+      const by = this === document || inFrame(top) ? goneY(top) : 0;
       let n = wrap(N.hit(top[ID], x, y + by, by));
       // What is in a shadow tree is not told: its host is.
       for (let r = n && n.getRootNode(); r && r !== this && r.host; r = n.getRootNode()) n = r.host;
@@ -6534,11 +6830,11 @@
       const rr = this.root && this.root.nodeType === 1 ? this.root.getBoundingClientRect() : new DOMRect(0, 0, g.innerWidth, g.innerHeight);
       const len = (v, whole) => (/%$/.test(v) ? parseFloat(v) * whole / 100 : parseFloat(v)) || 0;
       const [mt, mr, mb, ml] = [len(this._margin[0], rr.height), len(this._margin[1], rr.width), len(this._margin[2], rr.height), len(this._margin[3], rr.width)];
-      const root = { left: rr.left - ml, top: rr.top - mt, right: rr.right + mr, bottom: rr.bottom + mb };
-      const entries = [];
+      const whole = { left: rr.left - ml, top: rr.top - mt, right: rr.right + mr, bottom: rr.bottom + mb };
+      const entries = [], own = this.root && this.root.nodeType === 1;
       for (const [el, old] of this._seen) {
-        const r = el.getBoundingClientRect();
-        const cut = N.seen(el[ID], this.root && this.root.nodeType === 1 ? this.root[ID] : null), sx = g.scrollX, sy = g.scrollY;
+        const r = el.getBoundingClientRect(), doc = own ? null : inFrame(el), root = doc ? seenOf(doc, whole) : whole;
+        const cut = N.seen(el[ID], own ? this.root[ID] : null), sx = goneX(el), sy = goneY(el);
         const shown = el.isConnected && !(r.width === 0 && r.height === 0 && r.left === 0 && r.top === 0);
         let left = Math.max(r.left, root.left), top = Math.max(r.top, root.top), right = Math.min(r.right, root.right), bottom = Math.min(r.bottom, root.bottom);
         if (cut) { left = Math.max(left, cut[0] - sx); top = Math.max(top, cut[1] - sy); right = Math.min(right, cut[2] - sx); bottom = Math.min(bottom, cut[3] - sy); }
@@ -6549,7 +6845,7 @@
         if (hit) for (let i = 0; i < this.thresholds.length; i++) if (ratio >= this.thresholds[i]) step = i;
         if (old !== null && old === step) continue;
         this._seen.set(el, step);
-        entries.push({ target: el, time: N.now(), isIntersecting: step >= 0, intersectionRatio: ratio, boundingClientRect: r, rootBounds: new DOMRect(root.left, root.top, root.right - root.left, root.bottom - root.top), intersectionRect: hit ? new DOMRect(left, top, right - left, bottom - top) : new DOMRect(0, 0, 0, 0), isVisible: false });
+        entries.push({ target: el, time: N.now(), isIntersecting: step >= 0, intersectionRatio: ratio, boundingClientRect: r, rootBounds: new DOMRect(whole.left, whole.top, whole.right - whole.left, whole.bottom - whole.top), intersectionRect: hit ? new DOMRect(left, top, right - left, bottom - top) : new DOMRect(0, 0, 0, 0), isVisible: false });
       }
       if (entries.length) try { this._fn(entries, this); } catch (err) { report(err); }
     }
@@ -6575,8 +6871,9 @@
     sendBeacon(url, data) { try { fetch(String(url), { method: 'POST', body: data === undefined ? null : data, keepalive: true }).catch(() => {}); return true; } catch (e) { return false; } },
     vibrate() { return false; },
   });
-  Object.defineProperty(g, 'origin', { get() { return location.origin; }, configurable: true });
-  def(g, 'isSecureContext', /^(https:|file:)$/.test(location.protocol) || /^((.*\.)?localhost|127(\.\d+){3}|\[::1\])$/.test(location.hostname));
+  if (opaque) for (const k of ['localStorage', 'sessionStorage']) Object.defineProperty(g, k, { get() { notHere(k); }, configurable: true, enumerable: true });
+  Object.defineProperty(g, 'origin', { get() { return HOME; }, configurable: true });
+  def(g, 'isSecureContext', /^(https:|file:)$/.test(location.protocol) || (farAbove !== null && /^(about|data|blob):$/.test(location.protocol) && N.env('safe')) || /^((.*\.)?localhost|127(\.\d+){3}|\[::1\])$/.test(location.hostname));
   for (const [k, f] of Object.entries(dialogsOf(document))) def(g, k, f);
   def(g, 'print', () => {});
   def(g, 'open', () => null);
@@ -6608,7 +6905,7 @@
       const copy = structuredClone(data);
       for (const other of channels.get(this.name) || []) {
         if (other === this) continue;
-        addTimer(() => { if (!other._open) return; const ev = new MessageEvent('message', { data: copy, origin: location.origin }); if (typeof other.onmessage === 'function') try { other.onmessage(ev); } catch (e) { report(e); } dispatch(other, ev); }, 0, [], false);
+        addTimer(() => { if (!other._open) return; const ev = new MessageEvent('message', { data: copy, origin: HOME }); if (typeof other.onmessage === 'function') try { other.onmessage(ev); } catch (e) { report(e); } dispatch(other, ev); }, 0, [], false);
       }
     }
     close() { this._open = false; const set = channels.get(this.name); if (set) set.delete(this); }
@@ -6846,11 +7143,17 @@
   // `Temporal` is left alone, as it is made when first looked at.
   for (const k of Object.getOwnPropertyNames(g)) if (!k.startsWith('__') && k !== 'Temporal') platform.push([k, Object.getOwnPropertyDescriptor(g, k)]);
   // Elements can be named as if they were variables: by id, or some by name. That is looked at last.
+  // How many frames there are in a document; a script may have something of its own by that name.
+  function countFrames(view, doc) {
+    Object.defineProperty(view, 'length', { get() { return doc === document || frameDocs.has(doc[ID]) ? N.framesIn(doc[ID]).length / 2 : 0; }, set(value) { Object.defineProperty(view, 'length', { value, writable: true, enumerable: true, configurable: true }); }, enumerable: true, configurable: true });
+  }
   function nameWindow(view, doc) {
     // Most names asked for are of nothing at all (`typeof feature`, the handler of an event passing by):
     // the native side keeps what it found, and did not find, until the document changes.
     const find = (k) => {
       if (typeof k !== 'string' || k === '' || k.startsWith('__')) return undefined;
+      const c = k.charCodeAt(0);
+      if (c > 47 && c < 58 && /^(0|[1-9]\d{0,8})$/.test(k)) { const id = doc === document || frameDocs.has(doc[ID]) ? N.framesIn(doc[ID])[k * 2] : undefined; return id === undefined ? undefined : wrap(id).contentWindow; }
       const r = N.byId(doc[ID], k, true);
       if (r === null) return undefined;
       const el = wrap(r);
@@ -6862,9 +7165,62 @@
       get(t, k, r) { return k in t ? Reflect.get(t, k, r) : find(k); },
     }));
   }
+  countFrames(g, document);
   nameWindow(g, document);
+  // ---------------------------------------------------------------- stopping
+  // The page's load was stopped: there is no `load` event any more; and if its markup was still
+  // being read then, nothing can be written to it.
+  let unloaded = false, aborted = false;
+  // Was the document in a frame stopped while it was being read?
+  const hushed = (doc) => (!!doc && doc._hushed === true) || N.env('halted');
+  // HTML, "stop loading": what is under way for a document is broken off, in the order and with the
+  // events that Chrome has for it. A WebSocket is not part of a load, and goes on.
+  function stopLoading(doc) {
+    const page = doc === document, id = page ? 0 : doc[ID], of = (d) => page || d === id;
+    if (!page && !frameDocs.has(id)) return;
+    const reading = doc.readyState === 'loading';
+    if (page) {
+      if (!booted) for (const n of N.query(0, 'img', false) || []) if (N.image(n)[0]) awaited.add(wrap(n));
+      unloaded = true;
+      if (reading) aborted = true;
+      booted = true;
+      for (const d of frameDocs.values()) if (d._waiting) def(d, '_hushed', true);
+      // A frame that had not begun to load stays empty.
+      for (const n of N.query(0, 'iframe, object, embed', false) || []) {
+        const el = wrap(n);
+        if (framed(el) && !el._ran && el._cdoc === undefined && !farEls.has(el)) { def(el, '_ran', true); def(el, '_goto', 'about:blank'); }
+        if (el._farLoad) def(el, '_farLoad', null);
+      }
+      N.stop(reading && currentScript && currentScript.isConnected ? currentScript[ID] : null);
+      N.loaded();
+      ver++;
+    } else if (doc._waiting || reading) def(doc, '_hushed', true);
+    if (doc.readyState !== 'complete') {
+      if (page) doc.readyState = 'complete'; else def(doc, 'readyState', 'complete');
+      dispatch(doc, new Event('readystatechange'));
+    }
+    for (const [s, d] of [...sources]) if (of(d)) { s.close(); dispatch(s, new Event('error')); }
+    const gone = [[], [], []];
+    for (const [n, f] of [...requests]) if (of(f.doc)) { requests.delete(n); gone[f.what].push(() => f(null)); }
+    gone[1] = [...sending].filter(([, d]) => of(d)).map(([x]) => () => x._broken());
+    addTimer(() => {
+      for (const f of gone.flat()) { try { f(); } catch (e) { report(e); } N.jobs(); }
+      if (page) { checkImages(); return; }
+      for (const el of [...awaited]) if (el.ownerDocument === doc && N.image(el[ID])[0] === 1) { awaited.delete(el); dispatch(el, new Event('error')); }
+    }, 0, [], false);
+  }
+  // The user has stopped it. `read`: the markup was read to its end, and the page hears of that first.
+  g.__stopped = function (read) {
+    if (read && !booted) {
+      documentRead();
+      booted = true;
+      for (const n of N.query(0, 'img', false) || []) if (N.image(n)[0]) awaited.add(wrap(n));
+      dispatch(document, new Event('DOMContentLoaded', { bubbles: true }));
+    }
+    stopLoading(document);
+  };
   // For the parts of the platform that have files of their own.
-  g.__inner = shared = { forSelections: Object.assign(selections, { Range, cmpPoints, nodeLen, indexOf, ranges, activeField, toggled, toByteString, moveFocus: (el) => moveFocus(el), active: () => document._active || null, styleOf: (el) => computedStyle(el) }), ID, wrap, isNode, attrNode, mixin, Attr, Document, version: () => ver, N, def, cspAsk, askingFor, addTimer, dispatch, handlerProp, EventTarget, Event, MessageEvent, ErrorEvent, MessagePort, Blob, File, fail, transfer, decodeText, Request, Response, Headers, fetched, sockets, platform,
+  g.__inner = shared = { forSelections: Object.assign(selections, { Range, cmpPoints, nodeLen, indexOf, ranges, activeField, toggled, toByteString, moveFocus: (el) => moveFocus(el), active: () => document._active || null, styleOf: (el) => computedStyle(el) }), ID, wrap, isNode, attrNode, mixin, Attr, Document, version: () => ver, N, def, cspAsk, askingFor, addTimer, dispatch, handlerProp, EventTarget, Event, MessageEvent, ErrorEvent, MessagePort, Blob, File, fail, barred, transfer, decodeText, Request, Response, Headers, fetched, sockets, platform,
     idOf(doc) { return doc[ID]; }, shade(el) { watching = true; const root = wrap(N.attachShadow(el[ID], false)); ver++; return root; }, listens(t, type) { const m = listeners.get(t), l = m && m.get(type); return !!l && l.length > 0; },
     expose(k, v) { if (typeof v === 'function' && v.prototype && !Object.hasOwn(v.prototype, Symbol.toStringTag)) Object.defineProperty(v.prototype, Symbol.toStringTag, { value: k, configurable: true }); def(g, k, v); platform.push([k, Object.getOwnPropertyDescriptor(g, k)]); },
     heard(f) { hear = f; }, after(f) { ended = f; }, reported(f) { passOn = f; },

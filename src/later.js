@@ -6,7 +6,7 @@
   delete g.__inner;
   const { defineProperty } = Object, beWorker = g.__beWorker;
   // Only pages that came safely have them.
-  const safe = g.isSecureContext && /^https?:$/.test(g.location.protocol);
+  const shut = N.env('opaque'), safe = g.isSecureContext && (shut || /^https?:$/.test(g.location.protocol));
   let made = null, mail = [];
   const make = () => {
     if (!made) {
@@ -69,24 +69,21 @@
   const lazy = (o, k, get) => Object.defineProperty(o, k, { get, set(v) { Object.defineProperty(o, k, { value: v, writable: true, enumerable: true, configurable: true }); }, enumerable: false, configurable: true });
   const NAMES = ['caches', 'Cache', 'CacheStorage', 'ServiceWorker', 'ServiceWorkerContainer', 'ServiceWorkerRegistration', 'NavigationPreloadManager', 'StorageManager'];
   const names = (o) => { for (const k of NAMES) lazy(o, k, () => make().names[k]); };
-  if (safe) {
-    names(g);
+  if (safe) names(g);
+  // A page that is held apart from its own origin (`sandbox`) may have none of it.
+  if (safe && shut) {
+    const no = () => { throw new DOMException('This document is held apart from its origin', 'SecurityError'); };
+    lazy(g, 'caches', () => make().closed);
+    for (const k of ['serviceWorker', 'storage']) lazy(g.navigator, k, no);
+  } else if (safe) {
     lazy(g.navigator, 'serviceWorker', () => make().container(null));
     lazy(g.navigator, 'storage', () => make().storage);
   }
   // The window of a frame has a container of its own.
-  // One that is held apart from its own origin (`sandbox`), or is in such a one, may have none of it.
   I.frameView = (doc, view) => {
-    if (!safe) return;
+    if (!safe || shut) return;
     names(view);
     const nav = Object.create(g.navigator);
-    if (doc._apart) {
-      const no = () => { throw new DOMException('This frame is held apart from its origin', 'SecurityError'); };
-      lazy(view, 'caches', () => make().closed);
-      for (const k of ['serviceWorker', 'storage']) lazy(nav, k, no);
-      def(view, 'navigator', nav);
-      return;
-    }
     lazy(nav, 'serviceWorker', () => make().container(doc));
     def(view, 'navigator', nav);
   };

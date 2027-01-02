@@ -58,13 +58,13 @@
     {
       "category": "HTML",
       "event": "Frames (iframe, object)",
-      "ours": "silver",
+      "ours": "gold",
       "chrome": "gold",
       "firefox": "gold",
       "edge": "gold",
       "safari": "gold",
       "opera": "gold",
-      "note": "Swish: frames of the same origin load, run scripts, are drawn and take clicks; those of other origins are pages of their own, each on its own thread with its own script engine, that scroll, take clicks and typing and talk to the page by postMessage. Left: scrolling and typing in frames of the same origin, and most of sandbox"
+      "note": "Swish: frames of the same origin load, run scripts, scroll and are typed into; those of other origins are pages of their own, each on its own thread with its own script engine. sandbox, allow and Permissions-Policy, storage kept apart by the outermost site, window.frames and names, history shared with the page, see-through backgrounds. Left: documents of one origin on different threads cannot reach into each other, and frames do not scroll sideways"
     },
     {
       "category": "CSS",
@@ -584,7 +584,7 @@
     },
     {
       "category": "Browser",
-      "event": "Address bar, back/forward, reload, link navigation",
+      "event": "Address bar, back/forward, reload, stopping a load, link navigation",
       "ours": "gold",
       "chrome": "gold",
       "firefox": "gold",

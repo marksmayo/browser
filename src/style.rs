@@ -1410,7 +1410,7 @@ fn matches_compound(dom: &Dom, node: NodeId, e: &Element, c: &Compound) -> bool 
             Pseudo::Focus => dom.ui.focus == Some(node) || crate::devtools::forced(node, crate::devtools::FOCUS),
             Pseudo::FocusVisible => dom.ui.focus == Some(node) && (dom.ui.ring || crate::forms::is_text_field(e) || crate::editing::is_host(dom, node)),
             Pseudo::FocusWithin => dom.ui.focus.is_some() && dom.holds(node, dom.ui.focus),
-            Pseudo::Target => dom.ui.target == Some(node),
+            Pseudo::Target => dom.ui.target == Some(node) || (!dom.aims.is_empty() && dom.aims.get(&dom.top(node)) == Some(&node)),
             Pseudo::PlaceholderShown => e.attr("placeholder").is_some() && crate::forms::value(dom, node).is_empty(),
             Pseudo::Open => (e.attr("open").is_some() && matches!(e.tag.as_str(), "details" | "dialog")) || dom.ui.open == Some(node),
             Pseudo::Not(inner) => !matches_compound(dom, node, e, inner),

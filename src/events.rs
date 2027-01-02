@@ -72,16 +72,16 @@ impl Body {
 }
 
 /// Ask for the stream, following the server to where it is, and read the head of the answer.
-fn open(mut url: Url, origin: &str, page: Option<&Url>, last: &str, credentials: bool) -> Result<(Box<dyn Wire>, Body, Url), Refused> {
-    let mut same = true;
+fn open(mut url: Url, asker: &crate::net::Net, last: &str, credentials: bool) -> Result<(Box<dyn Wire>, Body, Url), Refused> {
+    let (mut same, origin) = (true, asker.origin());
     for _ in 0..20 {
         let secure = url.scheme() == "https";
         if !secure && url.scheme() != "http" {
             return Err(Refused::Final("not an address of the web".into()));
         }
         let host = url.host_str().ok_or_else(|| Refused::Final("no host".into()))?.to_string();
-        same &= url.origin().ascii_serialization() == origin;
-        let cross = page.is_some_and(|p| !crate::cookies::same_site(p, &url));
+        same &= asker.owns(&url);
+        let (cross, part) = (asker.crosses(&url), asker.among(&url));
         let mut wire = dial(&url, secure).map_err(Refused::ForNow)?;
         let target = format!("{}{}", url.path(), url.query().map(|q| format!("?{q}")).unwrap_or_default());
         let place = url.port().map_or(host.clone(), |p| format!("{host}:{p}"));
@@ -92,12 +92,14 @@ fn open(mut url: Url, origin: &str, page: Option<&Url>, last: &str, credentials:
         if !last.is_empty() {
             ask += &format!("Last-Event-ID: {last}\r\n");
         }
-        let with_cookies = same || credentials;
-        let cookies = if with_cookies { crate::cookies::header(&url, cross, false) } else { String::new() };
+        let with_cookies = same || (credentials && !asker.opaque);
+        let cookies = if with_cookies { crate::cookies::header_in(&url, cross, false, part.as_deref()) } else { String::new() };
         if !cookies.is_empty() {
             ask += &format!("Cookie: {cookies}\r\n");
         }
         ask += "\r\n";
+        // (The socket is asked for by itself: what is read from holds it.)
+        let tcp = wire.tcp().try_clone().ok();
         wire.write_all(ask.as_bytes()).and_then(|_| wire.flush()).map_err(|e| Refused::ForNow(e.to_string()))?;
         let mut got = Vec::new();
         let mut buf = [0u8; 2048];
@@ -105,7 +107,7 @@ fn open(mut url: Url, origin: &str, page: Option<&Url>, last: &str, credentials:
             if let Some(i) = got.windows(4).position(|w| w == b"\r\n\r\n") {
                 break i;
             }
-            let n = wire.read(&mut buf).map_err(|e| Refused::ForNow(e.to_string()))?;
+            let n = crate::halt::waiting(tcp.as_ref(), || wire.read(&mut buf)).map_err(|e| Refused::ForNow(e.to_string()))?;
             if n == 0 || got.len() > 65536 {
                 return Err(Refused::ForNow("the server did not answer".into()));
             }
@@ -125,7 +127,7 @@ fn open(mut url: Url, origin: &str, page: Option<&Url>, last: &str, credentials:
                 "content-length" => body.length = v.parse().ok(),
                 "access-control-allow-origin" => allowed = v.to_string(),
                 "access-control-allow-credentials" => allows_credentials = v == "true",
-                "set-cookie" if with_cookies => crate::cookies::set(&url, v, cross),
+                "set-cookie" if with_cookies => crate::cookies::set_in(&url, v, cross, part.as_deref()),
                 _ => {}
             }
         }
@@ -151,8 +153,8 @@ fn open(mut url: Url, origin: &str, page: Option<&Url>, last: &str, credentials:
 
 /// Hold a stream until either side is done with it. Before it opens, an end with the code 1006
 /// says there is none, for good if not `clean`; after, any end may be followed by another try.
-pub fn run(url: Url, origin: String, page: Option<Url>, last: String, credentials: bool, orders: Receiver<Say>, tell: impl Fn(Said)) {
-    let (mut wire, mut body, url) = match open(url, &origin, page.as_ref(), &last, credentials) {
+pub fn run(url: Url, asker: crate::net::Net, last: String, credentials: bool, orders: Receiver<Say>, tell: impl Fn(Said)) {
+    let (mut wire, mut body, url) = match open(url, &asker, &last, credentials) {
         Ok(o) => o,
         Err(Refused::Final(why)) => return tell(Said::Closed(1006, why, false)),
         Err(Refused::ForNow(why)) => return tell(Said::Closed(1006, why, true)),

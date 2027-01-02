@@ -131,6 +131,8 @@ pub struct Ui {
     pub scroll: (f32, f32),
     /// The element the address's fragment names.
     pub target: Option<NodeId>,
+    /// The document that has the focus, if that is one in a frame.
+    pub home: NodeId,
 }
 
 pub struct Dom {
@@ -171,6 +173,8 @@ pub struct Dom {
     pub held: crate::map::HashSet<NodeId>,
     /// The addresses of those documents, where they have one of their own.
     pub addresses: HashMap<NodeId, url::Url>,
+    /// What in those documents the fragments of their addresses name.
+    pub aims: HashMap<NodeId, NodeId>,
     /// The documents that are XML, the page itself among them if it is.
     pub xml: HashMap<NodeId, XmlDoc>,
     /// The text nodes that are CDATA sections.
@@ -188,7 +192,7 @@ impl Dom {
     pub const ROOT: NodeId = 0;
 
     pub fn new() -> Dom {
-        Dom { nodes: vec![Node { parent: None, children: Vec::new(), data: NodeData::Document }], quirks: false, sheets: HashMap::default(), values: HashMap::default(), custom_errors: HashMap::default(), parts: HashMap::default(), typed: Default::default(), files: HashMap::default(), internals: HashMap::default(), states: HashMap::default(), ui: Ui::default(), scrolls: HashMap::default(), begun: HashMap::default(), animations: HashMap::default(), scripts: HashMap::default(), shadows: Default::default(), frames: HashMap::default(), addresses: HashMap::default(), xml: HashMap::default(), cdata: Default::default(), found: Default::default(), place: Default::default(), held: Default::default(), chosen: Default::default(), editing: Default::default() }
+        Dom { nodes: vec![Node { parent: None, children: Vec::new(), data: NodeData::Document }], quirks: false, sheets: HashMap::default(), values: HashMap::default(), custom_errors: HashMap::default(), parts: HashMap::default(), typed: Default::default(), files: HashMap::default(), internals: HashMap::default(), states: HashMap::default(), ui: Ui::default(), scrolls: HashMap::default(), begun: HashMap::default(), animations: HashMap::default(), scripts: HashMap::default(), shadows: Default::default(), frames: HashMap::default(), addresses: HashMap::default(), aims: HashMap::default(), xml: HashMap::default(), cdata: Default::default(), found: Default::default(), place: Default::default(), held: Default::default(), chosen: Default::default(), editing: Default::default() }
     }
     /// What was typed into a control no longer counts: a script gave it a value, or its form was reset.
     pub fn untyped(&mut self, n: NodeId) {

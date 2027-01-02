@@ -25,7 +25,7 @@ Chrome in every page.
 |---|---:|---:|---:|---:|---:|---:|
 | 1. Targets | 1 | 1 | 0 | 0 | 0 | 0.5 |
 | 2. Extensions | 10 | 0 | 5 | 5 | 0 | 17.5 |
-| 3. Engine | 68 | 10 | 33 | 14 | 11 | 161 |
+| 3. Engine | 68 | 10 | 34 | 13 | 11 | 159.5 |
 | 4. Browser features | 23 | 5 | 8 | 6 | 4 | 57.5 |
 | 5. Benchmarks | 6 | 3 | 3 | 0 | 0 | 4.5 |
 | 6. Housekeeping | 4 | 1 | 3 | 0 | 0 | 3.5 |
@@ -113,11 +113,18 @@ Done:
   they load, navigation preload, messages, and registrations that last; the Cache API (`src/hoard.rs`), on
   disk for each origin and within a quota.
 - Frames: a world of its own for each frame of the page's origin (globals, modules, timers, location,
-  history, messages), drawn and clickable, with links that go where their target says. A frame of
+  history, messages), drawn, scrolled, typed and tabbed into (`src/frames.rs`, `src/frames/`), with links that
+  go where their target says. A frame of
   another origin is a page of its own (`src/apart.rs`): its own tree, script engine and thread, as a tab
   has, sharing with the page around it only pictures, input and messages. It scrolls, takes clicks and
   typing, follows its links, may refuse to be framed (`X-Frame-Options`, `frame-ancestors`), and sends
   the page around it elsewhere only after the user acted on it. An `<object>` shows a document as a frame does.
+  Every token of `sandbox` counts, in the attribute and in a policy (`src/sandbox.rs`): what is without
+  `allow-same-origin`, or came from a `data:` address, is of no origin and keeps nothing. `allow` and
+  `Permissions-Policy` are kept for the microphone, the clipboard and sound that begins by itself
+  (`src/policy.rs`). What a frame stores, cookies too, is kept apart by the site of the outermost page. Windows are
+  counted, named and reached however far off they are (`src/apart/ways.rs`), a page and its frames go back and on
+  together, and what is behind a frame without a background shows.
 - Forms (`src/interact.rs`): typing, selection, clipboard, undo, lists, focus by mouse and Tab,
   validation, and sending by GET and POST. Dates, times, months and weeks are typed part by part in the
   order the system writes them (`src/fields.rs`, `src/dates.rs`) or taken from a calendar or clock; colours
@@ -131,7 +138,7 @@ Done:
 
 | # | Task | Size |
 |---|---|:---:|
-| 3.1 | Stopping a load that is under way; touch and drag events | M |
+| 3.1 | Touch and drag events | M |
 | 3.2 | A module's imports fetched together and off the page's thread; response bodies that arrive in pieces; `async` scripts in markup, CSS modules, an audit of top-level `await` | M |
 | 3.3 | Wrapper objects and removed nodes are never freed: collection for both | L |
 | 3.5 | Shared workers; in service workers, answers that stream, `WindowClient.navigate`, `openWindow` and `focus`, the static router; the page's policy held against where a worker's answer came from | M |
@@ -142,13 +149,13 @@ Done:
 | 3.10 | Brio: the 4% of test262 that fail (`brio/tests/test262.rs` runs all of it; CI ranks the browsers on a tenth, and on the proposals, with `conformance/test262.py`): iterator helpers such as `Iterator.zip`, direct `eval`, `import defer`, `Array.fromAsync`, `await using`, `Atomics.waitAsync`. For `Temporal`: the calendars with months of their own, `toLocaleString`, and newer time zone rules than Windows has (its ICU is at 2022g) | M |
 | 3.74 | `Temporal`: the rules of the time zones from a table of our own: those of Windows are years old, and some Linux systems lack the older names, such as `US/Pacific` (some 55 KB; `zone.rs` can read it already) | S |
 | 3.75 | `Temporal`: the Chinese, Korean, Hebrew, Islamic, Persian, Coptic, Ethiopian and Indian calendars, and `toLocaleString` | M |
+| 3.76 | `window.open`: a script opens a tab or a window of its own after the user has acted, with its name, `opener` and `noopener`, and `close()` | M |
 | 3.11 | Brio: proper tail calls, decorators, `using`, async iterator helpers | M |
 | 3.12 | `Intl` in the engine, and for locales other than English | L |
 | 3.13 | WebAssembly: an interpreter of our own behind a `WebAssembly` object | L |
 | 3.14 | WebAssembly compiled, once 3.8 is there | L |
 | 3.15 | `beforeunload` with its "leave this page?", and `pagehide` and `unload`, none of which a page hears yet: the window has to ask the page before it closes a tab, goes elsewhere or quits, and not wait for one that does not answer. Dialogs of a frame that is of the page's origin but stands inside one of another | M |
-| 3.16 | Frames of the page's own origin: scrolling and typing inside them | M |
-| 3.17 | Frames of other origins: the rest of `sandbox`, `allow` and permission policies, storage kept apart by the outermost site, `window.frames[n]` and `length`, history, a see-through background | L |
+| 3.17 | Frames, what is left: documents of one origin that are kept by different threads (one within a frame of another origin, or in two such frames) reaching into each other; scrolling a frame sideways, and `scrollIntoView` from a frame of another origin scrolling the page around it; frames where they were when a page is come back to from another; PDFs in a sandbox | M |
 | 3.18 | `contenteditable` | L |
 | 3.19 | Pickers that reach outside of a small frame of another origin; an eyedropper; asking before a whole folder is given to a page; the `formdata` event, and forms sent into a frame by `target`; the files of a folder dropped on a page (`webkitGetAsEntry`) | M |
 | 3.20 | Input methods for composed text | M |
@@ -280,7 +287,7 @@ Done:
 | 3.52 | `<audio>`, what is left: playing a file while it still comes (radio, long recordings), streams as `srcObject`, `captureStream()`, text tracks; AAC, which is left out because of its patents; trying the sound out by ear: no loudspeaker has been opened in testing, on Windows, a Mac or Linux | M |
 | 3.53 | `<video>`: MP4 and WebM read, H.264 and VP9 decoded, sound and picture kept together, controls | XL |
 | 3.54 | AV1 and the machine's own video decoders; Media Source Extensions, which most streaming sites need | XL |
-| 3.55 | Web Audio and the microphone, what is left: echo cancelling, noise suppression and the other constraints, remembering what a site was allowed, `allow="microphone"` for frames of other origins; measured ears in place of the worked-out ones for `HRTF`; where in its script a processor went wrong if what it threw is no `Error`; trying a real microphone on each system, which has not been done | M |
+| 3.55 | Web Audio and the microphone, what is left: echo cancelling, noise suppression and the other constraints, remembering what a site was allowed; measured ears in place of the worked-out ones for `HRTF`; where in its script a processor went wrong if what it threw is no `Error`; trying a real microphone on each system, which has not been done | M |
 | 3.56 | WebRTC, beyond data channels: camera (capture on each system, asking the user), calls with the microphone and the sound out of 3.55, RTP, RTCP and SRTP, Opus, VP8 or H.264, an echo canceller; relays (TURN), IPv6, and announcing its made-up names on the network so that two that hide their addresses meet without a STUN server | XL |
 | 3.57 | PDF viewer: knockout groups, colour profiles, JBIG2 with Huffman codes; fields that are worked out or checked by the file's own scripts (none of them are run), forms that are XFA only | S |
 | 3.58 | Drawing by the GPU, smooth scrolling, and repainting only what changed | XL |

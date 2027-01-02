@@ -51,6 +51,19 @@ pub(super) struct Trail {
     rev: u64,
     /// The tab was brought back and has not been looked at: it has no page, nor a thread for one.
     asleep: bool,
+    /// Where the tab was before the loads that are under way.
+    before: Option<Before>,
+}
+
+/// Where a tab was when a load was asked for, to be there again if it comes to nothing.
+struct Before {
+    pos: usize,
+    shown: u64,
+    spot: Spot,
+    /// The loads asked for since, each with the place it is for.
+    goals: Vec<(u64, usize)>,
+    /// A page whose turn was over when it came: another had been asked for.
+    passed: Option<(u64, Url, bool)>,
 }
 
 /// The user is asked whether to bring back what did not close properly.
@@ -317,6 +330,51 @@ impl Tab {
         self.trail.shown = id;
     }
 
+    /// The tab is about to go somewhere.
+    fn leaving(&mut self) -> &mut Before {
+        self.remember();
+        if self.trail.before.is_none() {
+            self.trail.before = Some(Before { pos: self.hist_pos, shown: self.trail.shown, spot: self.spot().clone(), goals: Vec::new(), passed: None });
+        }
+        self.trail.before.as_mut().expect("it was just put there")
+    }
+
+    /// The load with this number has been asked for, for the place the tab is at.
+    pub(super) fn setting_out(&mut self, id: u64) {
+        let pos = self.hist_pos;
+        self.leaving().goals.push((id, pos));
+    }
+
+    /// It has come to a page.
+    pub(super) fn settled_in(&mut self) {
+        self.trail.before = None;
+    }
+
+    /// The page for an earlier load has come after another was asked for.
+    pub(super) fn passed(&mut self, id: u64, url: Url, push: bool) {
+        if let Some(b) = self.trail.before.as_mut().filter(|b| b.goals.iter().any(|g| g.0 == id)) {
+            b.passed = Some((id, url, push));
+        }
+    }
+
+    /// The load asked for last came to nothing: the tab is where it was. Answers the page that came
+    /// meanwhile for an earlier one, with its place, if there is one: it is that which is on show.
+    pub(super) fn back_again(&mut self) -> Option<(u64, Url, bool)> {
+        let b = self.trail.before.take()?;
+        self.hist_pos = b.pos.min(self.history.len().saturating_sub(1));
+        self.trail.shown = b.shown;
+        self.trail.rev += 1;
+        let now = self.spot();
+        // What was typed is told of when a page is left, which may have been after that.
+        let form = if now.form.is_empty() { b.spot.form } else { std::mem::take(&mut now.form) };
+        *now = Spot { form, ..b.spot };
+        let goal = b.passed.as_ref().and_then(|p| b.goals.iter().find(|g| g.0 == p.0));
+        if let (Some(&(_, pos)), Some((_, _, false))) = (goal, &b.passed) {
+            self.hist_pos = pos.min(self.history.len().saturating_sub(1));
+        }
+        b.passed
+    }
+
     /// The load that follows is of the place the tab is at: tell the page how it was left.
     pub(super) fn come_back(&mut self, id: u64) {
         self.remember();
@@ -339,6 +397,7 @@ impl Tab {
             self.remote.send(Cmd::Hop(delta as i32));
             return None;
         }
+        self.leaving();
         self.hist_pos = target;
         self.trail.shown = 0;
         Some(self.history[target].clone())

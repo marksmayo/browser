@@ -118,6 +118,11 @@ pub fn may_run(begun: Instant, patience: u64) -> bool {
     })
 }
 
+/// Since when a script begun at `begun` has been running, without the time it waited for the user.
+pub fn awake(begun: Instant) -> Instant {
+    state(|s| s.last.map_or(begun, |l| l.max(begun)))
+}
+
 /// Text in lines, all of them ended alike, and no longer than `most` characters.
 fn plain(text: &str, most: usize) -> String {
     let text = text.replace("\r\n", "\n").replace('\r', "\n");
@@ -165,14 +170,14 @@ pub fn ask(kind: Kind, from: Url, framed: bool, message: &str, value: &str) -> S
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use super::*;
 
     fn here() -> Url {
         Url::parse("https://a.example/").unwrap()
     }
 
-    fn answered(yes: bool, text: &str, stop: bool) -> impl Fn(Ask) + 'static {
+    pub fn answered(yes: bool, text: &str, stop: bool) -> impl Fn(Ask) + 'static {
         let text = text.to_string();
         move |ask| drop(ask.answer.send(Answer { yes, text: text.clone(), stop }))
     }

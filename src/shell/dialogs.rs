@@ -175,7 +175,7 @@ impl App {
         self.redraw();
     }
 
-    fn dialog_answer(&mut self, yes: bool) {
+    pub(super) fn dialog_answer(&mut self, yes: bool) {
         let Some(d) = self.tab().dialog.take() else { return };
         let _ = d.ask.answer.send(Answer { yes, text: d.text, stop: d.stop });
         self.redraw();

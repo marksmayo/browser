@@ -26,6 +26,8 @@ pub enum Act {
     ZoomOut,
     ZoomReset,
     Reload,
+    /// Stop the load that is under way.
+    Stop,
     Reader,
     /// Open or close the developer tools.
     DevTools,
@@ -156,11 +158,13 @@ pub struct State {
     /// The word there is not in the dictionary, and these may have been meant.
     pub slip: bool,
     pub words: [Word; crate::spell::BEST],
+    /// The page is being loaded, or waits for more that belongs to it.
+    pub busy: bool,
 }
 
 impl Default for State {
     fn default() -> State {
-        State { back: false, forward: false, page: false, cut: false, copy: false, paste: false, marked: false, reader: false, zoom: 1.0, link: false, goes: false, picture: false, drawn: false, sought: false, framed: false, frame: false, keeps: false, bar: false, app: false, prints: false, continues: false, slip: false, words: Default::default() }
+        State { back: false, forward: false, page: false, cut: false, copy: false, paste: false, marked: false, reader: false, zoom: 1.0, link: false, goes: false, picture: false, drawn: false, sought: false, framed: false, frame: false, keeps: false, bar: false, app: false, prints: false, continues: false, slip: false, words: Default::default(), busy: false }
     }
 }
 
@@ -198,6 +202,7 @@ impl Act {
             Act::ZoomOut => "Zoom out",
             Act::ZoomReset => "Actual size",
             Act::Reload => "Reload",
+            Act::Stop => "Stop",
             Act::Reader if st.reader => "Leave reader view",
             Act::Reader => "Reader view",
             Act::DevTools => "Developer tools",
@@ -263,6 +268,7 @@ impl Act {
             Act::ZoomOut => "Ctrl+-",
             Act::ZoomReset => "Ctrl+0",
             Act::Reload => "F5",
+            Act::Stop => "Esc",
             Act::Reader => "F9",
             Act::DevTools => "F12",
             Act::Back => "Alt+Left",
@@ -294,6 +300,7 @@ impl Act {
             Act::ZoomReset => (st.zoom - 1.0).abs() > 0.001,
             Act::Reader => st.page || st.reader,
             Act::Print => st.prints,
+            Act::Stop => st.busy,
             Act::Mark => st.page,
             Act::OpenLink | Act::OpenLinkWindow | Act::OpenLinkPrivate | Act::SaveLink => st.link && st.goes,
             Act::CopyLink => st.link,
@@ -339,7 +346,7 @@ pub struct Menu {
 pub static BAR: [Menu; 6] = [
     Menu { title: "File", letter: 'f', rows: &[Some(Act::NewTab), Some(Act::NewWindow), Some(Act::NewPrivate), None, Some(Act::OpenFile), Some(Act::Print), None, Some(Act::Keep), Some(Act::Apps), Some(Act::Extensions), None, Some(Act::CloseTab), Some(Act::Quit)] },
     Menu { title: "Edit", letter: 'e', rows: &[Some(Act::Cut), Some(Act::Copy), Some(Act::Paste), None, Some(Act::SelectAll), None, Some(Act::Find)] },
-    Menu { title: "View", letter: 'v', rows: &[Some(Act::ZoomIn), Some(Act::ZoomOut), Some(Act::ZoomReset), None, Some(Act::Reload), Some(Act::Reader), None, Some(Act::MarksBar), None, Some(Act::DevTools)] },
+    Menu { title: "View", letter: 'v', rows: &[Some(Act::ZoomIn), Some(Act::ZoomOut), Some(Act::ZoomReset), None, Some(Act::Reload), Some(Act::Stop), Some(Act::Reader), None, Some(Act::MarksBar), None, Some(Act::DevTools)] },
     Menu { title: "History", letter: 's', rows: &[Some(Act::Back), Some(Act::Forward), None, Some(Act::History), Some(Act::ClearHistory), None, Some(Act::Reopen), Some(Act::Closed), Some(Act::Recent), None, Some(Act::Continue)] },
     Menu { title: "Bookmarks", letter: 'b', rows: &[Some(Act::Mark), Some(Act::MarkAll), None, Some(Act::Bookmarks), Some(Act::Port), None, Some(Act::MarksIn), Some(Act::MarksOther)] },
     Menu { title: "Help", letter: 'h', rows: &[Some(Act::Help), Some(Act::About)] },
