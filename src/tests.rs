@@ -3065,7 +3065,7 @@ fn the_menus_hold_what_can_be_done() {
     // Letters: with Alt for a menu, and in an open menu for its entries.
     assert_eq!((menu::lettered("f"), menu::lettered("E"), menu::lettered("s"), menu::lettered("h"), menu::lettered("z"), menu::lettered("fe")), (Some(0), Some(1), Some(3), Some(5), None, None));
     assert_eq!(menu::beginning(BAR[0].rows, &st, "n"), [0, 1, 2]);
-    assert_eq!(menu::beginning(BAR[0].rows, &st, "Q"), [12]);
+    assert_eq!(menu::beginning(BAR[0].rows, &st, "Q"), [13]);
     assert_eq!(menu::beginning(history, &st, "b"), [] as [usize; 0]);
 
     // Where things are. Text is taken to be 7 pixels a letter.
