@@ -8,7 +8,7 @@ use crate::settings;
 pub(super) struct Prefs {
     stamp: u64,
     zoom: f32,
-    dark: bool,
+    pub dark: bool,
 }
 
 impl Prefs {

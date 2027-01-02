@@ -245,7 +245,7 @@ pub(super) struct Places {
     /// The bookmarks bar is shown.
     pub shown: bool,
     /// The state of the places and of the sites' pictures that the window last took in.
-    seen: Option<(u64, u64)>,
+    pub seen: Option<(u64, u64)>,
     /// What is on the bar, and whether there are other bookmarks.
     pub items: Vec<Node>,
     other: bool,
