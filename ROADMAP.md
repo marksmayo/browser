@@ -26,10 +26,10 @@ Chrome in every page.
 | 1. Targets | 1 | 1 | 0 | 0 | 0 | 0.5 |
 | 2. Extensions | 10 | 0 | 5 | 5 | 0 | 17.5 |
 | 3. Engine | 68 | 10 | 33 | 14 | 11 | 161 |
-| 4. Browser features | 23 | 5 | 8 | 6 | 4 | 57.5 |
+| 4. Browser features | 23 | 6 | 7 | 6 | 4 | 57 |
 | 5. Benchmarks | 6 | 3 | 3 | 0 | 0 | 4.5 |
 | 6. Housekeeping | 4 | 1 | 3 | 0 | 0 | 3.5 |
-| **All** | **112** | **20** | **52** | **25** | **15** | **244.5** |
+| **All** | **112** | **21** | **51** | **25** | **15** | **244** |
 
 **Sizes** are working time for one coding agent, with its tests, builds and fixes:
 
@@ -363,7 +363,7 @@ Done:
 |---|---|:---:|
 | 4.2 | Menus: undo and redo, downloads | S |
 | 4.4 | Bookmarks and history, what is left: the history of other browsers, separators, showing what a bookmarklet returns as a page, the list of the Back button after a long press | S |
-| 4.5 | Downloads: progress, pausing, files over 64 MB, saving a page with all that it brings in, `Ctrl+S`, asking where for every file, opening the folder | M |
+| 4.5 | Downloads, what is left: saving a page with all that it brings in (its pictures, styles and scripts), and `allow-downloads` in the `sandbox` of frames of other sites | S |
 | 4.6 | Session restore: going on by itself after the system was shut down, state of pages that JSON cannot hold, the choice on the settings page | S |
 | 4.7 | A settings page | M |
 | 4.8 | Tabs: dragging, pinning, searching; full screen | M |
