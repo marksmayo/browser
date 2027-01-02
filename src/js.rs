@@ -23,6 +23,8 @@ const PRELUDE: [(&str, &str); 9] = [("dom.js", include_str!("dom.js")), ("select
 
 #[path = "xmljs.rs"]
 mod xmljs;
+#[path = "editjs.rs"]
+mod editjs;
 #[path = "audio/page.rs"]
 pub mod audiopage;
 #[path = "audio/worklet.rs"]
@@ -1336,8 +1338,8 @@ fn frames_apart(v: &mut Vec<(&'static str, NativeFn)>) {
     // or ["message", document, text, buffers, origin, the way to who sent it]
     v.push(("__farNews", |ctx, _, _| {
         host(|h| {
-            if let Some(url) = crate::apart::gather(&h.dom, &h.base) {
-                h.nav = Some((url, None));
+            if let Some((url, body)) = crate::apart::gather(&h.dom, &h.base) {
+                h.nav = Some((url.clone(), crate::apart::blamed(&url, body)));
             }
         });
         Ok(match crate::apart::next_news() {
@@ -1353,7 +1355,11 @@ fn frames_apart(v: &mut Vec<(&'static str, NativeFn)>) {
                 array([s("step", ctx), Value::from(el as f64), s(url.as_str(), ctx), s(&state.unwrap_or_default(), ctx), Value::from(push)], ctx)
             }
             Some(crate::apart::News::Walk(el, by, only)) => array([s("walk", ctx), Value::from(el as f64), Value::from(by as f64), Value::from(only)], ctx),
-            Some(crate::apart::News::Go(el, url)) => array([s("go", ctx), Value::from(el as f64), s(url.as_str(), ctx)], ctx),
+            Some(crate::apart::News::Go(el, url, body)) => {
+                let to = s(url.as_str(), ctx);
+                bonds::post(url, body);
+                array([s("go", ctx), Value::from(el as f64), to], ctx)
+            }
             Some(crate::apart::News::Message { doc, data: (text, buffers), origin, from }) => {
                 let items: Vec<Value> = buffers.into_iter().map(|b| buffer(b, ctx)).collect();
                 let buffers = array(items, ctx);
@@ -2178,12 +2184,28 @@ fn natives() -> Vec<(&'static str, NativeFn)> {
         Ok(array([s(kind, ctx), Value::from(node as f64), opt_id(extra)], ctx))
     }));
     // __submit(form, submitter): go where the form sends its data.
-    v.push(("__submit", |_, _, a| {
-        if let Some(f) = id_arg(a, 0) {
-            let by = id_arg(a, 1);
-            host(|h| h.nav = crate::forms::submission(&h.dom, f, by, &h.base_of(f)).or(h.nav.take()));
-        }
-        Ok(UNDEFINED)
+    // __submit(form, by, names and values or null, type or null, bytes, is it for another window than the page's?)
+    // -> where that window is to go: what is sent is kept for when it does; null if the page itself goes there
+    v.push(("__submit", |ctx, _, a| {
+        let Some(f) = id_arg(a, 0) else { return Ok(NULL) };
+        let (by, other) = (id_arg(a, 1), ctx.truthy(a.get(5)));
+        let text = |i: usize, ctx: &mut Vm| -> Res<Option<String>> { if i < a.n && a.get(i) != NULL { str_arg(a, i, ctx).map(Some) } else { Ok(None) } };
+        let (pairs, kind, bytes) = (text(2, ctx)?, text(3, ctx)?, bytes_arg(a, 4, ctx)?);
+        let given = pairs.map(|p| crate::forms::Given { pairs: url::form_urlencoded::parse(p.as_bytes()).into_owned().collect(), whole: kind.map(|k| (k, bytes)) });
+        let to = host(|h| {
+            let (url, body) = crate::forms::submission_of(&h.dom, f, by, &h.base_of(f), given)?;
+            if !other {
+                h.nav = Some((url, body));
+                return None;
+            }
+            let to = url.to_string();
+            bonds::post(url, body.map(|b| (b, h.base.clone())));
+            Some(to)
+        });
+        Ok(match to {
+            Some(to) => s(&to, ctx),
+            None => NULL,
+        })
     }));
     // __focus(id|null, the document it is in)
     v.push(("__focus", |_, _, a| {
@@ -2192,6 +2214,7 @@ fn natives() -> Vec<(&'static str, NativeFn)> {
             h.dom.ui.home = home;
             if h.dom.ui.focus != n {
                 h.dom.ui.focus = n;
+                h.dom.editing.past.forget();
                 h.dom.ui.scroll = (0.0, 0.0);
                 let len = n.map_or(0, |n| crate::forms::raw(&h.dom, n).chars().count());
                 (h.dom.ui.caret, h.dom.ui.anchor, h.dom.ui.part) = (len, len, 0);
@@ -2291,6 +2314,7 @@ fn natives() -> Vec<(&'static str, NativeFn)> {
     }));
     // __pickedHand() -> the document last worked in
     v.push(("__pickedHand", |_, _, _| Ok(Value::from(host(|h| if h.dom.frames.contains_key(&h.dom.chosen.hand) { h.dom.chosen.hand } else { Dom::ROOT }) as f64))));
+    editjs::natives(&mut v);
     // The clipboard. What may be done with it is for `clip` to say, whatever the scripts think.
     fn clip(c: Option<crate::clip::Clip>, ctx: &mut Vm) -> Value {
         let Some(c) = c else { return NULL };
@@ -2634,9 +2658,15 @@ fn natives() -> Vec<(&'static str, NativeFn)> {
             let got = url.and_then(|u| {
                 let was = std::mem::replace(&mut h.net().bypass, apart);
                 // A form in the frame may have sent something along.
-                h.net().post = bonds::posted(&u);
+                let (what, from) = bonds::posted(&u).unzip();
+                h.net().post = what;
+                // One of another origin is who sends it then, and not the page.
+                let page = from.filter(|f| !crate::sandbox::own(f, &h.base)).map(|f| h.net().page.replace(f));
                 let got = h.net().fetch_frame(&u).ok();
                 h.net().post = None;
+                if let Some(page) = page {
+                    h.net().page = page;
+                }
                 h.net().bypass = was;
                 got
             });

@@ -167,3 +167,78 @@ fn a_frame_has_entries_of_its_own() {
         std::thread::sleep(Duration::from_millis(5));
     }
 }
+
+#[test]
+fn the_menu_has_what_a_wrong_word_may_have_been() {
+    let page = "<!DOCTYPE html><title>S</title><body style='margin:0' lang=xx-test><textarea oninput='document.title=this.value' style='display:block;height:60px;width:300px;border:0;padding:0;margin:0;font-size:40px'>helo qqqqq</textarea>";
+    let mut app = window(site("spelling", &[("c.html", page)]));
+    aside(&mut app, 30.0, 20.0);
+    assert_eq!(rows(&app)[..4], [Act::Respell(0), Act::Respell(1), Act::Learn, Act::Cut]);
+    assert_eq!((Act::Respell(0).label(&app.state()), Act::Respell(1).label(&app.state())), ("hello", "help"));
+    choose(&mut app, Act::Respell(0));
+    until(&mut app, "the word", |a| title(a) == "hello qqqqq");
+    aside(&mut app, 30.0, 20.0);
+    assert_eq!(rows(&app)[0], Act::Cut);
+    key(&mut app, "Escape");
+    aside(&mut app, 180.0, 20.0);
+    assert_eq!(rows(&app)[..2], [Act::NoWords, Act::Learn]);
+    assert!(!Act::NoWords.enabled(&app.state()));
+    key(&mut app, "Escape");
+}
+
+#[test]
+fn a_page_gets_a_whole_folder_only_if_the_user_says_so() {
+    let at = std::env::temp_dir().join(format!("swish-folder-{}", std::process::id()));
+    std::fs::create_dir_all(at.join("photos/more")).unwrap();
+    for f in ["photos/a.txt", "photos/more/b.txt"] {
+        std::fs::write(at.join(f), "x").unwrap();
+    }
+    std::fs::create_dir_all(at.join("empty")).unwrap();
+    let page = "<!DOCTYPE html><title>F</title><body style='margin:0'><div style='height:100px' ondragover='event.preventDefault()' ondragleave='document.title=\"no\"' ondrop='event.preventDefault(); const e = event.dataTransfer.items[0].webkitGetAsEntry(); document.title = e.name + e.isDirectory'></div>";
+    let mut app = window(site("folder", &[("c.html", page)]));
+    let answer = |app: &mut App, yes: bool| {
+        let begun = Instant::now();
+        while app.asking.is_none() {
+            app.read_notes();
+            app.files_chosen();
+            assert!(begun.elapsed() < Duration::from_secs(20), "nobody was asked");
+        }
+        app.render(900, 600);
+        std::thread::sleep(Duration::from_millis(600));
+        key(app, "Tab");
+        if !yes {
+            key(app, "Tab");
+        }
+        key(app, "Enter");
+        assert!(app.asking.is_none());
+    };
+    let drop = |app: &App, name: &str| app.tabs[app.active].remote.send(Cmd::Drop((50.0, 50.0), vec![at.join(name)]));
+    drop(&app, "photos");
+    answer(&mut app, false);
+    until(&mut app, "the page to hear", |a| title(a) == "no");
+    drop(&app, "photos");
+    answer(&mut app, true);
+    until(&mut app, "the folder", |a| title(a) == "photostrue");
+    // There is nothing to ask about one that is empty.
+    drop(&app, "empty");
+    let begun = Instant::now();
+    while title(&app) != "emptytrue" {
+        app.read_notes();
+        app.files_chosen();
+        assert!(app.asking.is_none() && begun.elapsed() < Duration::from_secs(20));
+    }
+    // A page that has been left gets none.
+    let (to, heard) = std::sync::mpsc::channel();
+    app.page_gets(app.active, Url::parse("https://a.example/").unwrap(), (1.0, 1.0), vec![at.join("photos")], to);
+    app.tabs[app.active].load_id += 1;
+    let begun = Instant::now();
+    let said = loop {
+        app.files_chosen();
+        match heard.try_recv() {
+            Ok(c) => break c,
+            Err(_) => assert!(begun.elapsed() < Duration::from_secs(20)),
+        }
+    };
+    assert!(matches!(said, Cmd::Drag(None)) && app.asking.is_none());
+    std::fs::remove_dir_all(&at).unwrap();
+}

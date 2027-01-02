@@ -178,7 +178,7 @@ pub fn inner(way: &Way) -> Vec<(NodeId, String)> {
 /// What is sent on its way down.
 pub(super) enum Load {
     Post { data: Message, origin: String, target: String, from: Way },
-    Go(Url),
+    Go(Url, Option<Along>),
 }
 
 /// Is a message for that target one for documents of this origin?
@@ -190,9 +190,9 @@ pub fn meant(target: &str, origin: &str) -> bool {
 pub(super) fn down(dom: &Dom, a: &mut Apart, mine: &str, way: &[NodeId], what: Load) {
     for (i, el) in way.iter().enumerate() {
         let last = i + 1 == way.len();
-        if let Load::Go(url) = &what {
+        if let Load::Go(url, body) = &what {
             if last {
-                return a.news.push_back(News::Go(*el, url.clone()));
+                return a.news.push_back(News::Go(*el, url.clone(), body.clone()));
             }
         }
         if let Some(kid) = a.kids.get_mut(el) {
@@ -203,7 +203,7 @@ pub(super) fn down(dom: &Dom, a: &mut Apart, mine: &str, way: &[NodeId], what: L
                     from.up += holders(dom, *el).len();
                     Down::Post { data, origin, target, to, from }
                 }
-                Load::Go(url) => Down::Go(url, to),
+                Load::Go(url, body) => Down::Go(url, to, body),
             }));
             return;
         }
@@ -221,14 +221,14 @@ pub(super) fn down(dom: &Dom, a: &mut Apart, mine: &str, way: &[NodeId], what: L
 
 /// Something from the page in the frame of `el` is for a window that is so many documents up from it. Answers
 /// where the page itself is to go, if that is what is asked.
-pub(super) fn up(dom: &Dom, a: &mut Apart, mine: &str, el: NodeId, mut to: Way, what: Load) -> Option<Url> {
+pub(super) fn up(dom: &Dom, a: &mut Apart, mine: &str, el: NodeId, mut to: Way, what: Load) -> Option<(Url, Option<Along>)> {
     let around = holders(dom, el);
     if to.up > around.len() {
         to.up -= around.len();
         if framed() {
             UPS.with(|u| u.borrow_mut().push(match what {
                 Load::Post { data, origin, target, from } => Up::Post { data, origin, target, to, from: from.down },
-                Load::Go(url) => Up::Go { url, to },
+                Load::Go(url, body) => Up::Go { url, to, body },
             }));
         }
         return None;
@@ -245,12 +245,12 @@ pub(super) fn up(dom: &Dom, a: &mut Apart, mine: &str, el: NodeId, mut to: Way, 
             }
             None
         }
-        Load::Go(url) => match dom.frames.get(&doc) {
+        Load::Go(url, body) => match dom.frames.get(&doc) {
             Some(&f) => {
-                a.news.push_back(News::Go(f, url));
+                a.news.push_back(News::Go(f, url, body));
                 None
             }
-            None => Some(url),
+            None => Some((url, body)),
         },
     }
 }
@@ -267,10 +267,10 @@ pub fn post(dom: &Dom, mine: &str, by: Option<NodeId>, to: Way, data: Message, t
 }
 
 /// A message from around this page, or something to go to, is for a frame in it.
-pub fn pass_down(dom: &Dom, mine: &str, to: &[NodeId], what: Result<(Message, String, String, Way), Url>) {
+pub fn pass_down(dom: &Dom, mine: &str, to: &[NodeId], what: Result<(Message, String, String, Way), (Url, Option<Along>)>) {
     let what = match what {
         Ok((data, origin, target, from)) => Load::Post { data, origin, target, from },
-        Err(url) => Load::Go(url),
+        Err((url, body)) => Load::Go(url, body),
     };
     APART.with(|a| down(dom, &mut a.borrow_mut(), mine, to, what));
 }
@@ -278,12 +278,12 @@ pub fn pass_down(dom: &Dom, mine: &str, to: &[NodeId], what: Result<(Message, St
 /// A script or a link of this page, which is at `from`, sends a window elsewhere that is neither the page's own nor in
 /// a frame of its own. May it? The outermost window goes for one of its origin, and for one that the user has just acted
 /// on; any other only for one of the origin of something around it, or of its own if it is around this page.
-pub fn go(url: Url, to: Way, from: &Url) -> bool {
+pub fn go(url: Url, to: Way, from: &Url, body: Option<Along>) -> bool {
     if !matches!(url.scheme(), "http" | "https") {
         return false;
     }
     if to.up == 0 {
-        UPS_DOWN.with(|d| d.borrow_mut().push((url, to.down)));
+        UPS_DOWN.with(|d| d.borrow_mut().push((url, to.down, body)));
         return true;
     }
     let Some(list) = above().filter(|l| to.up <= l.len()) else { return false };
@@ -298,16 +298,16 @@ pub fn go(url: Url, to: Way, from: &Url) -> bool {
         Away::Never => false,
     };
     if may {
-        UPS.with(|u| u.borrow_mut().push(Up::Go { url, to }));
+        UPS.with(|u| u.borrow_mut().push(Up::Go { url, to, body }));
     }
     may
 }
 
-thread_local!(static UPS_DOWN: RefCell<Vec<(Url, Vec<NodeId>)>> = const { RefCell::new(Vec::new()) });
+thread_local!(static UPS_DOWN: RefCell<Vec<(Url, Vec<NodeId>, Option<Along>)>> = const { RefCell::new(Vec::new()) });
 
 /// See to what scripts here sent to go in frames of frames.
 pub(super) fn downs(dom: &Dom, a: &mut Apart, mine: &str) {
-    for (url, way) in UPS_DOWN.take() {
-        down(dom, a, mine, &way, Load::Go(url));
+    for (url, way, body) in UPS_DOWN.take() {
+        down(dom, a, mine, &way, Load::Go(url, body));
     }
 }

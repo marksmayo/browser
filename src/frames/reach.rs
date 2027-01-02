@@ -28,7 +28,10 @@ pub(super) fn natives(v: &mut Vec<(&'static str, NativeFn)>) {
         let (to, url) = (way(a, 0, ctx)?, str_arg(a, 1, ctx)?);
         let top = crate::apart::above().is_some_and(|l| l.len() == to.up) && to.down.is_empty();
         let may = bonds::may_leave(ctx, top, id_arg(a, 2));
-        Ok(Value::from(may && host(|h| Url::parse(&url).is_ok_and(|url| ways::go(url, to, &h.base)))))
+        Ok(Value::from(may && host(|h| Url::parse(&url).is_ok_and(|url| {
+            let body = bonds::posted(&url);
+            ways::go(url, to, &h.base, body)
+        }))))
     }));
     // __farIn(way) -> the frames in the window there: element, name, and so on; __framesIn(document): in one here
     v.push(("__farIn", |ctx, _, a| {

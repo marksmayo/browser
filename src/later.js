@@ -58,6 +58,14 @@
     def(g, 'BeforeInstallPromptEvent', BeforeInstallPromptEvent);
     g.onbeforeinstallprompt = g.onappinstalled = null;
   }
+  // Editing is read when something is first edited.
+  I.forSelections.editor = () => {
+    if (!I.editor) {
+      defineProperty(g, '__later', { value: I, configurable: true });
+      try { N.edFile(); } finally { delete g.__later; }
+    }
+    return I.editor;
+  };
   const lazy = (o, k, get) => Object.defineProperty(o, k, { get, set(v) { Object.defineProperty(o, k, { value: v, writable: true, enumerable: true, configurable: true }); }, enumerable: false, configurable: true });
   const NAMES = ['caches', 'Cache', 'CacheStorage', 'ServiceWorker', 'ServiceWorkerContainer', 'ServiceWorkerRegistration', 'NavigationPreloadManager', 'StorageManager'];
   const names = (o) => { for (const k of NAMES) lazy(o, k, () => make().names[k]); };

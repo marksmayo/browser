@@ -4,7 +4,7 @@
   const native = new Set(Object.getOwnPropertyNames(g));
   const N = {};
   for (const k of ['type', 'name', 'parent', 'children', 'data', 'setData', 'text', 'getAttr', 'setAttr', 'removeAttr', 'attrNames',
-    'stop', 'loaded', 'cssGrid', 'intact', 'formValue', 'states', 'docKind', 'beXml', 'parseXml', 'xmlOf', 'xmlPiece', 'writeXml', 'prefix', 'createNs', 'createPi', 'cdata', 'attrNs', 'nameAttr', 'findAttr', 'byTag', 'byTagNs', 'nsOf', 'prefixOf', 'sheetPis', 'sheetPi', 'xpathNames', 'xpath', 'create', 'insert', 'remove', 'clone', 'parse', 'serialize', 'query', 'byId', 'beside', 'end', 'matches', 'log', 'now', 'env', 'resolve', 'fetch', 'computed', 'loadDoc', 'checked', 'setChecked', 'doctype', 'ns', 'parseDoc', 'setSheet', 'navigate', 'keep', 'scrollTo', 'port', 'scrollPart', 'scrolled', 'seen', 'hit', 'extGet', 'extSet', 'value', 'setValue', 'resetValue', 'validity', 'custom', 'setCustom', 'rect', 'rects', 'svg', 'urlParse', 'random', 'digest', 'storeGet', 'storeSet', 'setUrl', 'historyGo', 'media', 'cssSupports', 'cssExpand', 'activation', 'submit', 'focus', 'selection', 'setSelection', 'selected', 'select', 'animate', 'send', 'arrived', 'busy', 'csp', 'cspTake', 'image', 'settleImages', 'module', 'socket', 'listen', 'say', 'cookies', 'setCookie', 'cv', 'cvs', 'cvDraw', 'cvPattern', 'cvRead', 'cvWrite', 'cvEncode', 'cvDecode', 'world', 'runIn', 'dropDoc', 'importMap', 'attachShadow', 'shadow', 'host', 'up', 'top', 'tpl', 'assigned', 'slotOf', 'allUnder', 'adopt', 'shadowed', 'textRects', 'utf8', 'fromUtf8', 'bytes', 'byteString', 'base64', 'unbase64', 'holds', 'pack', 'worker', 'tellWorker', 'endWorker', 'workerPost', 'workerError', 'workerClose', 'portPair', 'portHere', 'portLeaves', 'portSay', 'blobPut', 'blobGet', 'blobDrop', 'jobs', 'rest', 'dbOrigin', 'dbLock', 'dbClose', 'dbVersion', 'dbOthers', 'dbConnect', 'dbDestroy', 'dbList', 'dbSchema', 'dbBegin', 'dbReady', 'dbEnd', 'dbChange', 'dbNext', 'dbBump', 'dbPut', 'dbEntry', 'dbDelete', 'dbCount', 'dbWalk', 'docScroll', 'docSize', 'aim', 'farOpen', 'farClose', 'farGive', 'farPart', 'frameBox', 'box', 'viewOf', 'who', 'mayGo', 'permits', 'sendForm', 'openTab', 'stranger', 'farNews', 'serviceFile', 'sw', 'hoard', 'fonts', 'fontData', 'pdfOpen', 'picked', 'pick', 'pickedText', 'pickedHtml', 'pickedHand', 'pickMove', 'clipMay', 'clipPut', 'clipOffer', 'clipPasted', 'clipAsk', 'clipMayRead', 'clipRead', 'find', 'rtc', 'rtcLoad', 'audio', 'audioLoad', 'audioWorklet', 'audioWorld', 'mediaLoad', 'pdfAsk', 'entry', 'ticked', 'dateNumber', 'dateText', 'steps', 'fault', 'complain', 'openPicker', 'files', 'setFiles', 'keepFile', 'fileBytes', 'dialog', 'farSay', 'farAway', 'farIn', 'framesIn', 'framesNew', 'places', 'walkUp', 'farHop', 'farState']) {
+    'stop', 'loaded', 'cssGrid', 'intact', 'formValue', 'states', 'docKind', 'beXml', 'parseXml', 'xmlOf', 'xmlPiece', 'writeXml', 'prefix', 'createNs', 'createPi', 'cdata', 'attrNs', 'nameAttr', 'findAttr', 'byTag', 'byTagNs', 'nsOf', 'prefixOf', 'sheetPis', 'sheetPi', 'xpathNames', 'xpath', 'create', 'insert', 'remove', 'clone', 'parse', 'serialize', 'query', 'byId', 'beside', 'end', 'matches', 'log', 'now', 'env', 'resolve', 'fetch', 'computed', 'loadDoc', 'checked', 'setChecked', 'doctype', 'ns', 'parseDoc', 'setSheet', 'navigate', 'keep', 'scrollTo', 'port', 'scrollPart', 'scrolled', 'seen', 'hit', 'extGet', 'extSet', 'value', 'setValue', 'resetValue', 'validity', 'custom', 'setCustom', 'rect', 'rects', 'svg', 'urlParse', 'random', 'digest', 'storeGet', 'storeSet', 'setUrl', 'historyGo', 'media', 'cssSupports', 'cssExpand', 'activation', 'submit', 'focus', 'selection', 'setSelection', 'selected', 'select', 'animate', 'send', 'arrived', 'busy', 'csp', 'cspTake', 'image', 'settleImages', 'module', 'socket', 'listen', 'say', 'cookies', 'setCookie', 'cv', 'cvs', 'cvDraw', 'cvPattern', 'cvRead', 'cvWrite', 'cvEncode', 'cvDecode', 'world', 'runIn', 'dropDoc', 'importMap', 'attachShadow', 'shadow', 'host', 'up', 'top', 'tpl', 'assigned', 'slotOf', 'allUnder', 'adopt', 'shadowed', 'textRects', 'utf8', 'fromUtf8', 'bytes', 'byteString', 'base64', 'unbase64', 'holds', 'pack', 'worker', 'tellWorker', 'endWorker', 'workerPost', 'workerError', 'workerClose', 'portPair', 'portHere', 'portLeaves', 'portSay', 'blobPut', 'blobGet', 'blobDrop', 'jobs', 'rest', 'dbOrigin', 'dbLock', 'dbClose', 'dbVersion', 'dbOthers', 'dbConnect', 'dbDestroy', 'dbList', 'dbSchema', 'dbBegin', 'dbReady', 'dbEnd', 'dbChange', 'dbNext', 'dbBump', 'dbPut', 'dbEntry', 'dbDelete', 'dbCount', 'dbWalk', 'docScroll', 'docSize', 'aim', 'farOpen', 'farClose', 'farGive', 'farPart', 'frameBox', 'box', 'viewOf', 'who', 'mayGo', 'permits', 'openTab', 'stranger', 'farNews', 'serviceFile', 'sw', 'hoard', 'fonts', 'fontData', 'pdfOpen', 'picked', 'pick', 'pickedText', 'pickedHtml', 'pickedHand', 'pickMove', 'clipMay', 'clipPut', 'clipOffer', 'clipPasted', 'clipAsk', 'clipMayRead', 'clipRead', 'find', 'rtc', 'rtcLoad', 'audio', 'audioLoad', 'audioWorklet', 'audioWorld', 'mediaLoad', 'pdfAsk', 'entry', 'ticked', 'dateNumber', 'dateText', 'steps', 'fault', 'complain', 'openPicker', 'files', 'setFiles', 'keepFile', 'fileBytes', 'dialog', 'farSay', 'farAway', 'farIn', 'framesIn', 'framesNew', 'places', 'walkUp', 'farHop', 'farState', 'edFile', 'edMode', 'edHost', 'edAt', 'edStep', 'edDesign', 'edColour', 'edFieldWas', 'edFieldPast', 'edFieldTurn']) {
     N[k] = g['__' + k];
     try { delete g['__' + k]; } catch (e) { /* stays as a harmless global */ }
   }
@@ -4163,7 +4163,7 @@
   // Input from the window. Answers false when the page cancelled the default action.
   let overEl = null;
   const switchedOff = (el) => { for (let n = el; n && n.nodeType === 1; n = n.parentNode) if (/^(button|input|select|textarea)$/.test(n.localName) && n.disabled) return true; return false; };
-  const focusable = (el) => el.isConnected && !el.disabled && (el.tabIndex >= 0 || el.hasAttribute('tabindex') || el.isContentEditable || el.localName === 'iframe') && !(el.localName === 'a' && !el.hasAttribute('href') && !el.hasAttribute('tabindex'));
+  const focusable = (el) => el.isConnected && !el.disabled && (el.tabIndex >= 0 || el.hasAttribute('tabindex') || N.edHost(el[ID]) === el[ID] || el.localName === 'iframe') && !(el.localName === 'a' && !el.hasAttribute('href') && !el.hasAttribute('tabindex'));
   // The document that the keys go to where no element of it has them. `document._active` is the one element
   // that has them, in whichever document of the page that is.
   let focusDoc = document;
@@ -4195,7 +4195,7 @@
       const at = N.parent(field[ID]), doc = field.ownerDocument;
       if (at !== null) { const i = N.children(at).indexOf(field[ID]); N.pick(doc[ID], at, i, at, i); }
       selections.field(field, false);
-    }
+    } else if (el && N.edHost(el[ID]) === el[ID]) selections.enter(el);
     const near = was === home, view = (d) => (d === document ? g : d._view || null);
     const tell = (at, type, other, bubbles) => dispatch(at, new FocusEvent(type, { bubbles, composed: true, view: view(at.ownerDocument) || g, relatedTarget: near ? other : null }));
     if (old && old.isConnected) { tell(old, 'blur', el, false); tell(old, 'focusout', el, true); }
@@ -4226,18 +4226,6 @@
     activate(el);
     return true;
   }
-  // Send a form to where it says. In a frame of the page's own that is where the frame goes, unless it is to be the page.
-  function sendForm(form, by) {
-    const doc = form.ownerDocument;
-    if (barred(doc, 'forms')) { console.error("Blocked form submission: the form's frame is sandboxed, and the 'allow-forms' keyword is not set."); return; }
-    const el = frameDocs.has(doc[ID]) ? doc._frame : null, to = (by && by.getAttribute('formtarget')) || form.getAttribute('target') || '';
-    if (el === null || /^_top$/i.test(to) || (/^_parent$/i.test(to) && !frameDocs.has(el.ownerDocument[ID]))) {
-      if (el === null || !boxed || N.mayGo(0, false, doc[ID])) N.submit(form[ID], by ? by[ID] : null);
-      return;
-    }
-    const at = N.sendForm(form[ID], by ? by[ID] : null);
-    if (at !== null) addTimer(() => { if (el._cdoc === doc) reframe(el, at); }, 0, [], false);
-  }
   function submitForm(form, by) {
     if (!form.isConnected) return;
     if (barred(form.ownerDocument, 'forms')) { sendForm(form, by); return; }
@@ -4255,6 +4243,43 @@
     const box = how === 'dialog' ? up(form, 'dialog') : null;
     if (box) box.close(by ? by.value : undefined); else sendForm(form, by);
   }
+  // Send a form where its target says: a frame, the page around this one, or the document it is in.
+  function sendForm(form, by) {
+    if (!form.isConnected || gathering.has(form)) return;
+    const doc = form.ownerDocument;
+    if (barred(doc, 'forms')) { console.error("Blocked form submission: the form's frame is sandboxed, and the 'allow-forms' keyword is not set."); return; }
+    const say = (name) => { const over = by ? by.getAttribute('form' + name) : null; return over !== null ? over : form.getAttribute(name); };
+    const data = new FormData();
+    let pairs = null, kind = null, whole = '';
+    if (data._from(form, by)) {
+      const line = (t) => t.replace(/\r\n|\r|\n/g, '\r\n');
+      pairs = new URLSearchParams(data._list.map(([k, v]) => [line(k), v instanceof Blob ? v.name : line(v)])).toString();
+      if (lower(say('enctype') || '') === 'multipart/form-data') { const [bytes, type] = encodeBody(data); kind = type; whole = toByteString(bytes); }
+    }
+    if (!form.isConnected) return;
+    const { into, far, above, top } = whither(doc, say('target'));
+    if (!into && !far && !above && frameDocs.has(doc[ID]) && boxed && !N.mayGo(0, false, doc[ID])) return;
+    const to = N.submit(form[ID], by ? by[ID] : null, pairs, kind, whole, !!(into || far || above));
+    if (to === null) return;
+    try {
+      if (far) farGo(far, to, doc[ID]); else if (above) farAway(to, wayUp(top), doc[ID]);
+      else if (into !== doc) frameGo(into, viewOf(into), to, doc);
+      else { const el = doc._frame; addTimer(() => { if (el._cdoc === doc) reframe(el, to); }, 0, [], false); }
+    } catch (e) { report(e, viewOf(doc)); }
+  }
+  // What a target names, seen from a document: the document of a frame, a frame of another origin, or
+  // a page around this one. None of these is the page itself.
+  function whither(doc, to) {
+    if (to === null) { const b = doc.querySelector('base[target]'); to = b ? b.getAttribute('target') : ''; }
+    const own = frameDocs.has(doc[ID]) ? doc : null;
+    let into = !to || /^_self$/i.test(to) ? own : null;
+    if (/^_parent$/i.test(to) && own) { const p = own._frame.ownerDocument; into = frameDocs.has(p[ID]) ? p : null; }
+    else if (to && to[0] !== '_') into = [...frameDocs.values()].find((d) => d._frame.getAttribute('name') === to) || null;
+    // A frame of another origin is sent there by name too; and from inside one, the pages around it are.
+    const far = !into && to && to[0] !== '_' ? [...farEls].find((f) => f.getAttribute('name') === to) : undefined;
+    const top = /^_top$/i.test(to);
+    return { into, far, above: !into && !far && !!farAbove && (top || (/^_parent$/i.test(to) && !own)), top, other: !into && !far && (own || farAbove) && to && !/^_(self|top|parent)$/i.test(to) };
+  }
   // Links go where their target says: a frame, or the document they are in.
   function follow(a) {
     const doc = a.ownerDocument;
@@ -4264,20 +4289,13 @@
       if (at !== null && barred(doc, 'downloads')) { console.error("Download is disallowed: the frame is sandboxed, and the 'allow-downloads' keyword is not set."); return; }
       if (at !== null && (/^(blob|data):$/.test(at[1]) || (!opaque && at[9] === HOME))) { N.keep(a.href, a.getAttribute('download')); return; }
     }
-    let to = a.getAttribute('target');
-    if (to === null) { const b = doc.querySelector('base[target]'); to = b ? b.getAttribute('target') : ''; }
-    const own = frameDocs.has(doc[ID]) ? doc : null;
-    let into = !to || /^_self$/i.test(to) ? own : null;
-    if (/^_parent$/i.test(to) && own) { const p = own._frame.ownerDocument; into = frameDocs.has(p[ID]) ? p : null; }
-    else if (to && to[0] !== '_') into = [...frameDocs.values()].find((d) => d._frame.getAttribute('name') === to) || null;
-    // A frame of another origin is sent there by name too; and from inside one, the pages around it are.
-    const far = !into && to && to[0] !== '_' ? [...farEls].find((f) => f.getAttribute('name') === to) : undefined;
+    const { into, far, above, top, other } = whither(doc, a.getAttribute('target'));
     const href = /^about:srcdoc/.test(doc.URL) && /^\s*#/.test(a.getAttribute('href') || '') ? a.getAttribute('href').trim() : a.href;
     try {
       if (far) { farGo(far, href, doc[ID]); return; }
-      if (farAbove && (/^_top$/i.test(to) || (/^_parent$/i.test(to) && !own))) { farAway(href, wayUp(/^_top$/i.test(to)), doc[ID]); return; }
+      if (above) { farAway(href, wayUp(top), doc[ID]); return; }
       // What a frame would have in a window that there is not gets a tab, and not the place of the page.
-      if (!into && (own || farAbove) && to && !/^_(self|top|parent)$/i.test(to)) {
+      if (other) {
         if (!N.openTab(href, doc[ID])) console.error('Refused to open ' + href + ' in a new tab: the user has not just acted on the frame, or its sandbox does not allow it');
         return;
       }
@@ -4330,6 +4348,8 @@
     if (kind === 'pick') { selections.told(id, detail); return true; }
     if (kind === 'selectstart') return dispatch(id === null ? document : wrap(id), trusted(new Event('selectstart', { bubbles: true, cancelable: true, composed: true })));
     if (kind === 'copy' || kind === 'cut' || kind === 'paste') return selections.clip(kind, id);
+    if (kind === 'edit') { const at = detail.indexOf(':'); ver++; selections.edit(wrap(id), detail.slice(0, at), detail.slice(at + 1) || null); return true; }
+    if (kind === 'canundo') return selections.editor().canUndo(wrap(N.pickedHand()), detail === 'redo');
     if (kind === 'reframe') {
       // Where it has gone since, not where its element would have it.
       const frame = wrap(id), doc = frame._cdoc, at = doc && doc._url;
@@ -4389,7 +4409,7 @@
       // As with a click, only what pointed is told of it, and nothing if that was a key.
       return dispatch(el, make(PointerEvent, kind, Object.assign({ isPrimary: false, pressure: 0, detail: kind === 'auxclick' ? 1 : 0 }, detail === 'key' ? { pointerId: -1, pointerType: '' } : null)));
     }
-    if (/^dr/.test(kind)) return selections.drag(kind === 'drop' ? JSON.parse(N.files(null, detail)).map(pickedFile) : null, (dataTransfer) => dispatch(el, make(g.DragEvent, kind, { cancelable: kind !== 'dragleave', detail: 0, dataTransfer })));
+    if (/^dr/.test(kind)) return selections.drag(kind === 'drop' ? JSON.parse(detail) : null, (key) => pickedFile(JSON.parse(N.files(null, String(key)))[0]), (dataTransfer) => dispatch(el, make(g.DragEvent, kind, { cancelable: kind !== 'dragleave', detail: 0, dataTransfer })));
     if (kind === 'wheel') return dispatch(el, make(WheelEvent, 'wheel', { deltaY: +detail, detail: 0 }));
     if (kind !== 'click') {
       if (kind === 'mousedown') dispatch(el, make(PointerEvent, 'pointerdown'));
@@ -5009,21 +5029,40 @@
   Object.assign(FileReader.prototype, { EMPTY: 0, LOADING: 1, DONE: 2 });
   const handlerProp = (cls, names) => { for (const k of names) Object.defineProperty(cls.prototype, 'on' + k, { get() { return (this._h && this._h[k]) || null; }, set(f) { if (!this._h) def(this, '_h', {}); this._h[k] = typeof f === 'function' ? f : null; }, configurable: true, enumerable: true }); };
   handlerProp(FileReader, ['loadstart', 'progress', 'load', 'abort', 'error', 'loadend']);
+  // The forms that are being asked what they send.
+  const gathering = new WeakSet();
   class FormData {
-    constructor(form) {
+    constructor(form, by) {
       def(this, '_list', []);
       if (form === undefined || form === null) return;
       if (!isNode(form) || form.localName !== 'form') throw new TypeError('not a form');
-      // The form's successful controls, in tree order.
-      for (const el of within(form, 'input,select,textarea,button' + customControls)) {
-        if (el._internals) { if (!el.hasAttribute('disabled')) for (const e of el._internals._entries) this._list.push(e.slice()); continue; }
-        const name = el.getAttribute('name'), type = el.type;
-        if (!name || el.disabled || /^(button|reset|submit|image)$/.test(type) || el.localName === 'button') continue;
-        if (type === 'file') { for (const f of el.files.length ? el.files : [new File([], '', { type: 'application/octet-stream' })]) this._list.push([name, f]); continue; }
-        if ((type === 'checkbox' || type === 'radio') && !el.checked) continue;
-        if (el.localName === 'select') { for (const o of within(el, 'option')) if (o.selected && !o.disabled) this._list.push([name, o.value]); continue; }
-        this._list.push([name, el.value]);
+      if (by !== undefined && by !== null) {
+        if (!isNode(by) || !/^(submit|image)$/.test(by.type) || !/^(button|input)$/.test(by.localName)) throw new TypeError('The specified element is not a submit button.');
+        if (by.form !== form) fail('NotFoundError', 'The specified element is not owned by this form element.');
       }
+      if (gathering.has(form)) fail('InvalidStateError', 'The form is constructing its entry list already.');
+      this._from(form, by || null);
+    }
+    // What a form would send, in tree order; `formdata` may change it. Answers whether it did.
+    _from(form, by) {
+      const list = this._list;
+      for (const el of within(form, 'input,select,textarea,button' + customControls)) {
+        if (el._internals) { if (!el.hasAttribute('disabled')) for (const e of el._internals._entries) list.push(e.slice()); continue; }
+        const name = el.getAttribute('name'), type = el.type;
+        if (el === by && type === 'image' && !el.disabled) { const dot = name ? name + '.' : ''; list.push([dot + 'x', '0'], [dot + 'y', '0']); continue; }
+        if (!name || el.disabled || (el !== by && (/^(button|reset|submit|image)$/.test(type) || el.localName === 'button'))) continue;
+        if (type === 'file') { for (const f of el.files.length ? el.files : [new File([], '', { type: 'application/octet-stream' })]) list.push([name, f]); continue; }
+        if ((type === 'checkbox' || type === 'radio') && !el.checked) continue;
+        if (el.localName === 'select') { for (const o of within(el, 'option')) if (o.selected && !o.disabled) list.push([name, o.value]); continue; }
+        list.push([name, el.value]);
+      }
+      const was = list.slice(), e = new g.FormDataEvent('formdata', { bubbles: true, formData: this });
+      gathering.add(form);
+      e.isTrusted = true;
+      try { dispatch(form, e); } finally { gathering.delete(form); }
+      // Whoever keeps it may go on with it: what is sent is what it was now.
+      def(this, '_list', list.slice());
+      return was.length !== list.length || was.some((p, i) => p !== list[i]);
     }
     _entry(name, value, filename) {
       if (value instanceof Blob) { if (!(value instanceof File) || filename !== undefined) value = new File([value], filename !== undefined ? String(filename) : value instanceof File ? value.name : 'blob', { type: value.type }); return [String(name), value]; }
@@ -6222,12 +6261,13 @@
   eventClass('PromiseRejectionEvent', Event, { promise: null, reason: undefined });
   eventClass('CloseEvent', Event, { wasClean: false, code: 0, reason: '' });
   eventClass('SubmitEvent', Event, { submitter: null });
+  eventClass('FormDataEvent', Event, { formData: null });
   eventClass('MediaQueryListEvent', Event, { media: '', matches: false });
   // Reflected attributes and small element methods.
   const reflectBool = (name, attr) => Object.defineProperty(HTMLElement.prototype, name, { get() { return this.hasAttribute(attr); }, set(v) { if (v) this.setAttribute(attr, ''); else this.removeAttribute(attr); }, configurable: true });
   const reflectText = (proto, name, attr, fallback) => Object.defineProperty(proto, name, { get() { const v = this.getAttribute(attr); return v === null ? fallback : v; }, set(v) { if (v === null || v === undefined) this.removeAttribute(attr); else this.setAttribute(attr, String(v)); }, configurable: true });
   for (const [name, attr] of [['inert', 'inert'], ['autofocus', 'autofocus']]) if (!(name in HTMLElement.prototype)) reflectBool(name, attr);
-  for (const [name, attr, fallback] of [['nonce', 'nonce', ''], ['contentEditable', 'contenteditable', 'inherit'], ['enterKeyHint', 'enterkeyhint', ''], ['inputMode', 'inputmode', ''], ['slot', 'slot', '']]) {
+  for (const [name, attr, fallback] of [['nonce', 'nonce', ''], ['enterKeyHint', 'enterkeyhint', ''], ['inputMode', 'inputmode', ''], ['slot', 'slot', '']]) {
     if (!(name in HTMLElement.prototype)) reflectText(HTMLElement.prototype, name, attr, fallback);
   }
   for (const [name, attr] of [['role', 'role'], ['ariaLabel', 'aria-label'], ['ariaHidden', 'aria-hidden'], ['ariaExpanded', 'aria-expanded'], ['ariaChecked', 'aria-checked'], ['ariaSelected', 'aria-selected'], ['ariaDisabled', 'aria-disabled'], ['ariaCurrent', 'aria-current'], ['ariaPressed', 'aria-pressed'], ['ariaLive', 'aria-live']]) {
@@ -6235,9 +6275,21 @@
   }
   const enumerated = (name, attr, dflt) => Object.defineProperty(HTMLElement.prototype, name, { get() { const v = this.getAttribute(attr); return v === null ? dflt : v !== 'false'; }, set(v) { this.setAttribute(attr, v ? 'true' : 'false'); }, configurable: true });
   if (!('draggable' in HTMLElement.prototype)) enumerated('draggable', 'draggable', false);
-  if (!('spellcheck' in HTMLElement.prototype)) enumerated('spellcheck', 'spellcheck', true);
+  Object.defineProperty(HTMLElement.prototype, 'spellcheck', {
+    get() { for (let n = this; n && n.nodeType === 1; n = n.parentNode) { const v = n.getAttribute('spellcheck'); if (v !== null && /^(|true|false)$/i.test(v)) return lower(v) !== 'false'; } return true; },
+    set(v) { this.setAttribute('spellcheck', v ? 'true' : 'false'); }, configurable: true,
+  });
+  const EDITABLE = /^(true|false|plaintext-only|inherit)$/;
+  Object.defineProperty(HTMLElement.prototype, 'contentEditable', {
+    get() { const v = this.getAttribute('contenteditable'), k = v === '' ? 'true' : lower(v || ''); return EDITABLE.test(k) ? k : 'inherit'; },
+    set(v) {
+      const k = lower(String(v));
+      if (!EDITABLE.test(k)) throw new DOMException(`Failed to set the 'contentEditable' property on 'HTMLElement': The value provided ('${v}') is not one of 'true', 'false', 'plaintext-only', or 'inherit'.`, 'SyntaxError');
+      if (k === 'inherit') this.removeAttribute('contenteditable'); else this.setAttribute('contenteditable', k);
+    }, configurable: true,
+  });
   if (!('isContentEditable' in HTMLElement.prototype)) {
-    Object.defineProperty(HTMLElement.prototype, 'isContentEditable', { get() { for (let n = this; n && n.nodeType === 1; n = n.parentNode) { const v = n.getAttribute('contenteditable'); if (v !== null) return v !== 'false'; } return false; }, configurable: true });
+    Object.defineProperty(HTMLElement.prototype, 'isContentEditable', { get() { return N.edMode(this[ID]) !== 0; }, configurable: true });
   }
   if (!('checkVisibility' in Element.prototype)) {
     def(Element.prototype, 'checkVisibility', function (o) {
@@ -6441,7 +6493,7 @@
     scrollingElement: { get() { return this.documentElement; } },
     fullscreenElement: { get() { return null; } }, fullscreenEnabled: { get() { return false; } }, pictureInPictureEnabled: { get() { return false; } },
     lastModified: { get() { const d = new Date(this._changed === undefined ? Date.now() : this._changed), p = (n) => (n < 10 ? '0' : '') + n; return p(d.getMonth() + 1) + '/' + p(d.getDate()) + '/' + d.getFullYear() + ' ' + p(d.getHours()) + ':' + p(d.getMinutes()) + ':' + p(d.getSeconds()); } },
-    designMode: { get() { return 'off'; }, set() {} },
+    designMode: { get() { return this._design ? 'on' : 'off'; }, set(v) { const k = lower(String(v)); if (k !== 'on' && k !== 'off') return; def(this, '_design', k === 'on'); N.edDesign(this[ID], k === 'on'); } },
     dir: { get() { const e = this.documentElement; return e ? e.getAttribute('dir') || '' : ''; }, set(v) { const e = this.documentElement; if (e) e.setAttribute('dir', v); } },
     prerendering: { get() { return false; } }, wasDiscarded: { get() { return false; } },
   };
@@ -7168,7 +7220,7 @@
     stopLoading(document);
   };
   // For the parts of the platform that have files of their own.
-  g.__inner = shared = { forSelections: Object.assign(selections, { Range, cmpPoints, nodeLen, indexOf, ranges, activeField, toggled, toByteString }), ID, wrap, isNode, attrNode, mixin, Attr, Document, version: () => ver, N, def, cspAsk, askingFor, addTimer, dispatch, handlerProp, EventTarget, Event, MessageEvent, ErrorEvent, MessagePort, Blob, File, fail, barred, transfer, decodeText, Request, Response, Headers, fetched, sockets, platform,
+  g.__inner = shared = { forSelections: Object.assign(selections, { Range, cmpPoints, nodeLen, indexOf, ranges, activeField, toggled, toByteString, moveFocus: (el) => moveFocus(el), active: () => document._active || null, styleOf: (el) => computedStyle(el) }), ID, wrap, isNode, attrNode, mixin, Attr, Document, version: () => ver, N, def, cspAsk, askingFor, addTimer, dispatch, handlerProp, EventTarget, Event, MessageEvent, ErrorEvent, MessagePort, Blob, File, fail, barred, transfer, decodeText, Request, Response, Headers, fetched, sockets, platform,
     idOf(doc) { return doc[ID]; }, shade(el) { watching = true; const root = wrap(N.attachShadow(el[ID], false)); ver++; return root; }, listens(t, type) { const m = listeners.get(t), l = m && m.get(type); return !!l && l.length > 0; },
     expose(k, v) { if (typeof v === 'function' && v.prototype && !Object.hasOwn(v.prototype, Symbol.toStringTag)) Object.defineProperty(v.prototype, Symbol.toStringTag, { value: k, configurable: true }); def(g, k, v); platform.push([k, Object.getOwnPropertyDescriptor(g, k)]); },
     heard(f) { hear = f; }, after(f) { ended = f; }, reported(f) { passOn = f; },

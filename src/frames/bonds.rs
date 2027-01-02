@@ -5,6 +5,7 @@
 //! is read off the calls that are under way: whatever a document among them is denied, is denied.
 
 use super::*;
+use crate::apart::Along;
 use crate::sandbox::{self, Flags};
 
 thread_local! {
@@ -79,22 +80,21 @@ pub(crate) fn permits(ctx: &Vm, feature: &str) -> bool {
     crate::policy::allows(Dom::ROOT, feature) && actors(ctx).into_iter().all(|d| crate::policy::allows(d, feature))
 }
 
-thread_local!(static SENT: RefCell<Vec<(Url, Vec<u8>, String)>> = const { RefCell::new(Vec::new()) });
+thread_local!(static SENT: RefCell<Vec<(Url, Along)>> = const { RefCell::new(Vec::new()) });
 
-/// What a form in a frame sends, until the frame goes there.
-pub(super) fn posted(url: &Url) -> Option<(String, Vec<u8>)> {
+/// What a form sends into another window, until that goes there.
+pub(super) fn posted(url: &Url) -> Option<Along> {
     SENT.with(|s| {
         let mut s = s.borrow_mut();
         let i = s.iter().position(|s| s.0 == *url)?;
-        let (_, body, kind) = s.remove(i);
-        Some((kind, body))
+        Some(s.remove(i).1)
     })
 }
 
-pub(super) fn post(url: Url, what: Option<(String, Vec<u8>)>) {
+pub(super) fn post(url: Url, what: Option<Along>) {
     drop(posted(&url));
-    if let Some((kind, body)) = what {
-        SENT.with(|s| s.borrow_mut().push((url, body, kind)));
+    if let Some(what) = what {
+        SENT.with(|s| s.borrow_mut().push((url, what)));
     }
 }
 
@@ -140,17 +140,6 @@ pub(super) fn natives(v: &mut Vec<(&'static str, NativeFn)>) {
     v.push(("__farPart", |ctx, _, a| {
         let to = str_arg(a, 1, ctx)?;
         Ok(Value::from(id_arg(a, 0).zip(Url::parse(&to).ok()).is_some_and(|(el, url)| crate::apart::part(el, &url))))
-    }));
-    // __sendForm(form, by) -> where a form in a frame goes, or null; what it sends is kept for when the frame goes there
-    v.push(("__sendForm", |ctx, _, a| {
-        let Some(f) = id_arg(a, 0) else { return Ok(NULL) };
-        let by = id_arg(a, 1);
-        let sent = host(|h| crate::forms::submission(&h.dom, f, by, &h.base_of(f)));
-        Ok(sent.map_or(NULL, |(url, what)| {
-            let to = s(url.as_str(), ctx);
-            post(url, what);
-            to
-        }))
     }));
     // __openTab(address, the document of the link) -> whether a tab of its own is opened for it: only just after the
     // user did something, and not in a sandbox that does not allow it

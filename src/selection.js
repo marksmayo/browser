@@ -85,10 +85,18 @@
     if (p) N.pick(i.doc[ID], p[0][ID], p[1], p[2][ID], p[3]); else N.pick(i.doc[ID]);
     return true;
   }
-  function select(i, an, ao, fn, fo) { place(i, an, ao, fn, fo); if (write(i)) changed(i.doc); }
+  function select(i, an, ao, fn, fo) { place(i, an, ao, fn, fo); if (write(i)) { changed(i.doc); follow(i); } }
+  // Where a script selects something that is edited, the focus goes.
+  function follow(i) {
+    const p = points(i), top = p && N.edHost(p[2][ID]);
+    if (top === null || top === undefined || N.edHost(p[0][ID]) !== top) return;
+    const el = wrap(top), { active, moveFocus } = I.forSelections, now = active();
+    if (!el.hasAttribute('contenteditable')) moveFocus(null);
+    else if (now !== el && !(now && el.contains(now) && !activeField(i.doc))) moveFocus(el);
+  }
   function clear(i) { drop(i); if (write(i)) changed(i.doc); }
   // A document that changes moves what is selected in it, of which nobody is told; a script that moves the range is.
-  I.forSelections.moved = (i, byScript) => { if (byScript) i.back = false; if (i.range && write(i) && byScript) changed(i.doc); };
+  I.forSelections.moved = (i, byScript) => { if (byScript) i.back = false; if (i.range && write(i) && byScript) { changed(i.doc); follow(i); } };
 
   const fits = (n, o, name) => {
     if (!isNode(n)) throw new TypeError("parameter 1 is not of type 'Node'");
@@ -278,6 +286,73 @@
     return done;
   });
 
+  // ---------------------------------------------------------------- FileSystemEntry
+  // The files and folders that were dropped on the page, to be looked through and read. What is not
+  // among them is out of reach, and nothing can be changed.
+  const nodes = new WeakMap();
+  const nodeOf = (e) => nodes.get(e) || (() => { throw new TypeError('Illegal invocation'); })();
+  const later = (f, ...a) => { if (typeof f === 'function') soon(() => f(...a)); };
+  const made = (C, key, me, n) => { if (key !== KEY) throw new TypeError('Illegal constructor'); nodes.set(me, n); };
+  class FileSystem {
+    constructor(key, n) { made(FileSystem, key, this, n); }
+    get name() { return nodeOf(this).name; }
+    get root() { return shown(nodeOf(this).root); }
+  }
+  class FileSystemEntry {
+    constructor(key, n) { made(FileSystemEntry, key, this, n); }
+    get isFile() { return !nodeOf(this).kids; }
+    get isDirectory() { return !!nodeOf(this).kids; }
+    get name() { return nodeOf(this).name; }
+    get fullPath() { const n = nodeOf(this); return n.up ? (n.up.up ? shown(n.up).fullPath : '') + '/' + n.name : '/'; }
+    get filesystem() { let n = nodeOf(this); while (n.up) n = n.up; return n.system; }
+    getParent(ok) { const n = nodeOf(this); later(ok, shown(n.up || n)); }
+  }
+  class FileSystemFileEntry extends FileSystemEntry {
+    file(ok, no) { const n = nodeOf(this); let f; try { f = n.file(); } catch (e) { later(no, new DOMException('The file is gone.', 'NotFoundError')); return; } later(ok, f); }
+  }
+  // Something in a folder by its path from there, or from the top.
+  function look(me, path, options, ok, no, folder) {
+    let n = nodeOf(me);
+    path = String(path ?? '');
+    if (options && options.create) { later(no, new DOMException('It was not possible to change what the user dropped.', 'SecurityError')); return; }
+    if (path[0] === '/') while (n.up) n = n.up;
+    for (const part of path.split('/')) {
+      if (part === '' || part === '.' || !n) continue;
+      n = part === '..' ? n.up || n : n.kids ? n.kids.get(part) : undefined;
+    }
+    if (!n) later(no, new DOMException('A requested file or directory could not be found at the time an operation was processed.', 'NotFoundError'));
+    else if (!n.kids === folder) later(no, new DOMException('The path supplied exists, but was not an entry of requested type.', 'TypeMismatchError'));
+    else later(ok, shown(n));
+  }
+  class FileSystemDirectoryEntry extends FileSystemEntry {
+    createReader() { return new FileSystemDirectoryReader(KEY, { left: [...nodeOf(this).kids.values()] }); }
+    getFile(path, options, ok, no) { look(this, path, options, ok, no, false); }
+    getDirectory(path, options, ok, no) { look(this, path, options, ok, no, true); }
+  }
+  class FileSystemDirectoryReader {
+    constructor(key, n) { made(FileSystemDirectoryReader, key, this, n); }
+    // No more than a hundred at a time, and none when there are no more.
+    readEntries(ok) { later(ok, nodeOf(this).left.splice(0, 100).map(shown)); }
+  }
+  for (const [k, C] of Object.entries({ FileSystem, FileSystemEntry, FileSystemFileEntry, FileSystemDirectoryEntry, FileSystemDirectoryReader })) expose(k, C);
+  const shown = (n) => n.entry || (n.entry = new (n.kids ? FileSystemDirectoryEntry : FileSystemFileEntry)(KEY, n));
+  function dropped(files, all, fileOf) {
+    const root = { name: '', up: null, kids: new Map() };
+    root.system = new FileSystem(KEY, { name: 'dropped', root });
+    return files.map((f, i) => {
+      if (!Array.isArray(f)) { const n = { name: all[i].name, up: root, kids: null, file: () => all[i] }; root.kids.set(n.name, n); return shown(n); }
+      const top = { name: f[0], up: root, kids: new Map() };
+      root.kids.set(top.name, top);
+      for (const [path, key] of f[1]) {
+        const parts = path.split('/'), name = parts.pop();
+        let at = top;
+        for (const p of parts) { if (!at.kids.has(p)) at.kids.set(p, { name: p, up: at, kids: new Map() }); at = at.kids.get(p); }
+        at.kids.set(name, { name, up: at, kids: null, file: () => fileOf(key) });
+      }
+      return shown(top);
+    });
+  }
+
   // ---------------------------------------------------------------- DataTransfer
   // What a list of things says about itself: text by kind, and files. While an event goes on its
   // list can be read, or in `copy` and `cut` written; afterwards it is shut.
@@ -290,7 +365,7 @@
     get type() { const [s, e] = store(this); return s.mode === 'shut' ? '' : e.type; }
     getAsString(f) { const [s, e] = store(this); if (typeof f === 'function' && s.mode !== 'shut' && !e.file) { const t = e.data; soon(() => f(t)); } }
     getAsFile() { const [s, e] = store(this); return s.mode !== 'shut' && e.file instanceof Blob ? e.file : null; }
-    webkitGetAsEntry() { return null; }
+    webkitGetAsEntry() { const [s, e] = store(this); return s.mode !== 'shut' && e.entry ? e.entry() : null; }
   }
   class DataTransferItemList {
     constructor(key, s) {
@@ -353,9 +428,15 @@
   for (const [k, v] of Object.entries({ DataTransfer, DataTransferItem, DataTransferItemList })) expose(k, v);
 
   // Files of the user's are over the page, which learns what they are only once they are dropped.
-  I.forSelections.drag = (files, tell) => {
+  // Each of them is the number of a file, or the name of a folder with what is in it.
+  I.forSelections.drag = (files, fileOf, tell) => {
     const d = new DataTransfer(), s = stores.get(d);
-    s.list.push(...(files ? files.map((file) => ({ type: file.type, file })) : [{ type: '', file: true }]));
+    if (files) {
+      const all = files.map((f) => (Array.isArray(f) ? new File([], f[0]) : fileOf(f)));
+      let root = null;
+      const entry = (i) => () => { if (!root) root = dropped(files, all, fileOf); return root[i]; };
+      s.list.push(...all.map((file, i) => ({ type: file.type, file, entry: entry(i) })));
+    } else s.list.push({ type: '', file: true });
     s.mode = 'read';
     s.allowed = 'all';
     const go = tell(d);
@@ -366,18 +447,18 @@
   // ---------------------------------------------------------------- copy, cut and paste
   const bytesOf = async (b) => toByteString(new Uint8Array(await b.arrayBuffer()));
   const ofPng = (png) => new File([png], 'image.png', { type: 'image/png' });
+  // What is being pasted, which is only to be had while it is.
+  function given(s) {
+    const now = N.clipPasted();
+    if (!now) return;
+    if (now[0] !== null) s.list.push({ type: 'text/plain', data: now[0] });
+    if (now[1] !== null) s.list.push({ type: 'text/html', data: now[1] });
+    if (now[2] !== null) s.list.push({ type: 'image/png', file: ofPng(now[2]) });
+  }
   // Tell the page that something is copied, cut or pasted. Answers whether the browser is to see to it itself.
   function clipEvent(type, id) {
     const d = new DataTransfer(), s = stores.get(d);
-    if (type === 'paste') {
-      const now = N.clipPasted();
-      if (now) {
-        if (now[0] !== null) s.list.push({ type: 'text/plain', data: now[0] });
-        if (now[1] !== null) s.list.push({ type: 'text/html', data: now[1] });
-        if (now[2] !== null) s.list.push({ type: 'image/png', file: ofPng(now[2]) });
-      }
-      s.mode = 'read';
-    }
+    if (type === 'paste') { given(s); s.mode = 'read'; }
     s.allowed = 'uninitialized';
     let target = id === null ? null : wrap(id);
     const doc = target ? target.ownerDocument : wrap(N.pickedHand());
@@ -398,9 +479,9 @@
   const before = (doc) => { const n = doc.body || doc.documentElement; return !n || !dispatch(n, trusted(new ClipboardEvent('beforecopy', { bubbles: true, cancelable: true }))); };
   const commands = {
     copy: { can: (doc) => N.clipMay() && (!!picks(doc) || before(doc)), run: (doc) => copy(doc, 'copy') },
-    cut: { can: (doc) => { if (!N.clipMay()) return false; const p = picks(doc); return (!!p && p.nodeType === 1 && !p.readOnly && !p.disabled) || before(doc); }, run: (doc) => copy(doc, 'cut') },
+    cut: { can: (doc) => { if (!N.clipMay()) return false; const p = picks(doc); return (!!p && (p.nodeType === 1 ? !p.readOnly && !p.disabled : !!edited(doc))) || before(doc); }, run: (doc) => copy(doc, 'cut') },
     paste: { can: () => false, run: () => false },
-    selectall: { can: () => true, run: (doc) => { const el = activeField(doc); if (el) el.select(); else if (doc.body) selectionOf(doc).selectAllChildren(doc.body); return true; } },
+    selectall: { can: () => true, run: (doc) => { const el = activeField(doc); if (el) el.select(); else if (edited(doc)) editor().all(doc, edited(doc)); else if (doc.body) selectionOf(doc).selectAllChildren(doc.body); return true; } },
     unselect: { can: (doc) => !!picks(doc), run: (doc) => { selectionOf(doc).removeAllRanges(); return true; } },
   };
   // Only what the user has just done lets a page write to the clipboard.
@@ -409,7 +490,13 @@
     if (!clipEvent(type, null)) return N.clipPut();
     const p = picks(doc);
     if (!p) return false;
-    if (p.nodeType !== 1) return type === 'copy' && N.clipPut(N.pickedText(doc[ID]), N.pickedHtml(doc[ID]));
+    if (p.nodeType !== 1) {
+      const top = type === 'cut' ? edited(doc) : null;
+      if (type === 'cut' && !top) return false;
+      if (!N.clipPut(N.pickedText(doc[ID]), N.pickedHtml(doc[ID]))) return false;
+      if (top) editor().cut(doc);
+      return true;
+    }
     if (p.type === 'password' || !N.clipPut(fieldText(p), null)) return false;
     if (type === 'cut' && !p.readOnly && !p.disabled) {
       const a = p.selectionStart, v = p.value;
@@ -419,14 +506,48 @@
     }
     return true;
   }
+  // What is typed, or done by a command, where something is edited is for edit.js.
+  const S = I.forSelections, aims = new WeakMap(), editor = () => S.editor();
+  S.hostOf = (n) => { const h = N.edHost(n[ID]); return h === null ? null : wrap(h); };
+  S.modeOf = (n) => [null, 'plain', 'rich'][N.edMode(n[ID])];
+  S.get = (doc) => { const p = N.picked(doc[ID]); return p ? [wrap(p[0]), p[1], wrap(p[2]), p[3]] : null; };
+  S.set = (doc, an, ao, fn, fo) => select(at(selectionOf(doc)), an, ao, fn, fo);
+  S.colourOf = (text) => N.edColour(text);
+  S.tame = (html) => tame(html);
+  S.targets = (e, list) => { aims.set(e, list.map(([startContainer, startOffset, endContainer, endOffset]) => new StaticRange({ startContainer, startOffset, endContainer, endOffset }))); return e; };
+  // Editors look on the prototype for what an event of input can say, and do without such events if it is not there.
+  for (const k of ['data', 'inputType', 'isComposing', 'dataTransfer']) Object.defineProperty(InputEvent.prototype, k, {
+    get() { throw new TypeError('Illegal invocation'); }, set(value) { Object.defineProperty(this, k, { value, writable: true, enumerable: true, configurable: true }); }, enumerable: true, configurable: true,
+  });
+  def(InputEvent.prototype, 'getTargetRanges', function getTargetRanges() { return (aims.get(this) || []).slice(); });
+  // An element that is edited gets the focus: the caret goes to its start, unless it is in there already.
+  S.enter = (el) => {
+    const doc = el.ownerDocument, p = S.get(doc);
+    if (p && N.edHost(p[0][ID]) === el[ID] && N.edHost(p[2][ID]) === el[ID]) return;
+    const to = N.edAt(el[ID], 0);
+    if (to) S.set(doc, wrap(to[2]), to[3], wrap(to[2]), to[3]);
+  };
+  S.edit = (top, how, data) => {
+    if (how !== 'insertFromPaste') { editor().user(top, how, data); return; }
+    const d = new DataTransfer(), s = stores.get(d);
+    given(s);
+    s.mode = 'read';
+    editor().user(top, how, s.list.some((e) => e.type === 'text/plain') ? d.getData('text/plain') : null, d);
+    s.mode = 'shut';
+  };
+  // The place that is edited which the selection is in, unless a text field has the keyboard.
+  const edited = (doc) => { const p = activeField(doc) ? null : S.get(doc), h = p && N.edHost(p[0][ID]); return p && h !== null && h === N.edHost(p[2][ID]) ? wrap(h) : null; };
+  const EDITS = new Set(('backcolor bold createlink defaultparagraphseparator delete fontname fontsize forecolor formatblock forwarddelete hilitecolor indent inserthorizontalrule inserthtml insertimage insertlinebreak ' +
+    'insertorderedlist insertparagraph inserttext insertunorderedlist italic justifycenter justifyfull justifyleft justifynone justifyright outdent redo removeformat strikethrough stylewithcss subscript superscript underline undo unlink usecss').split(' '));
+  const named = (name) => { const k = String(name).toLowerCase(); return EDITS.has(k) ? k : null; };
   const command = (name) => { name = String(name).toLowerCase(); return Object.hasOwn(commands, name) ? commands[name] : null; };
   Object.entries({
-    execCommand(name) { if (!arguments.length) throw new TypeError('1 argument required'); const c = command(name); return !!c && c.can(this) && !!c.run(this); },
-    queryCommandEnabled(name) { const c = command(name); return !!c && c.can(this); },
-    queryCommandSupported(name) { const c = command(name); return !!c && c !== commands.paste; },
-    queryCommandIndeterm() { return false; },
-    queryCommandState() { return false; },
-    queryCommandValue() { return ''; },
+    execCommand(name, ui, value) { if (!arguments.length) throw new TypeError('1 argument required'); const c = command(name), k = named(name); return k ? editor().run(this, k, value) : !!c && c.can(this) && !!c.run(this); },
+    queryCommandEnabled(name) { const c = command(name), k = named(name); return k ? editor().enabled(this, k) : !!c && c.can(this); },
+    queryCommandSupported(name) { const c = command(name); return !!named(name) || (!!c && c !== commands.paste); },
+    queryCommandIndeterm(name) { const k = named(name); return !!k && editor().mixed(this, k); },
+    queryCommandState(name) { const k = named(name); return !!k && editor().state(this, k); },
+    queryCommandValue(name) { const k = named(name); return k ? editor().value(this, k) : ''; },
   }).forEach(([k, f]) => def(Document.prototype, k, f));
 
   // ---------------------------------------------------------------- navigator.clipboard

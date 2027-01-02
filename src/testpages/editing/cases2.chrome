@@ -1,0 +1,388 @@
+f[oo]bar  bold
+    f<b>[oo]</b>bar
+f[oo]bar  bold;bold
+    f[oo]bar
+<b>f[oo]bar</b>  bold
+    <b>f</b>[oo]<b>bar</b>
+<b>[foo]</b>  bold
+    [foo]
+<strong>[foo]</strong>  bold
+    [foo]
+f[oo<b>b]ar</b>  bold
+    f<b>[oob]ar</b>
+<b>f[oo</b>b]ar  bold
+    <b>f[oob]</b>ar
+<p>f[oo</p><p>b]ar</p>  bold
+    <p>f<b>[oo</b></p><p><b>b]</b>ar</p>
+<p>f[oo</p><p>b]ar</p>  bold;bold
+    <p>f[oo</p><p>b]ar</p>
+foo|  bold;insertText=x
+    foo<b>x|</b>
+foo|  bold;insertText=x;bold;insertText=y
+    foo<b>x</b>y|
+<b>foo|</b>  bold;insertText=x
+    <b>foo</b>x|
+<b>fo|o</b>  bold;insertText=x
+    <b>fo</b>x|<b>o</b>
+foo|  bold;italic;insertText=x
+    foo<b><i>x|</i></b>
+<span style="font-weight:bold">[foo]</span>  bold
+    [foo]
+<h1>[foo]</h1>  bold
+    <h1><span style="font-weight: normal;">[foo]</span></h1>
+<h1>f[o]o</h1>  bold;bold
+    <h1>f[o]o</h1>
+f[oo]bar  italic
+    f<i>[oo]</i>bar
+<em>f[oo]bar</em>  italic
+    <em>f</em>[oo]<em>bar</em>
+f[oo]bar  underline
+    f<u>[oo]</u>bar
+<u>f[oo]bar</u>  underline
+    <u>f</u>[oo]<u>bar</u>
+f[oo]bar  strikethrough
+    f<strike>[oo]</strike>bar
+<s>[foo]</s>  strikethrough
+    [foo]
+<u>[foo]</u>  strikethrough
+    <u><strike>[foo]</strike></u>
+f[oo]bar  subscript
+    f<sub>[oo]</sub>bar
+f[oo]bar  superscript
+    f<sup>[oo]</sup>bar
+<sub>[foo]</sub>  superscript
+    <sup>[foo]</sup>
+<sub>[foo]</sub>  subscript
+    [foo]
+f[oo]bar  bold;italic;underline
+    f<b><i><u>[oo]</u></i></b>bar
+<b>a<i>[b]</i>c</b>  bold
+    <b>a</b><i style="">[b]</i><b>c</b>
+<b><i>[b]</i></b>  bold
+    <i style="">[b]</i>
+f[oo]bar  styleWithCSS=true;bold
+    f<span style="font-weight: bold;">[oo]</span>bar
+f[oo]bar  styleWithCSS=true;bold;italic;underline
+    f<span style="font-weight: bold; font-style: italic; text-decoration-line: underline;">[oo]</span>bar
+<b>f[oo]bar</b>  styleWithCSS=true;bold
+    <b>f</b>[oo]<b>bar</b>
+f[oo]bar  styleWithCSS=true;foreColor=red
+    f<span style="color: red;">[oo]</span>bar
+f[oo]bar  styleWithCSS=true;fontSize=5
+    f<span style="font-size: x-large;">[oo]</span>bar
+f[oo]bar  styleWithCSS=true;fontName=Arial
+    f<span style="font-family: Arial;">[oo]</span>bar
+f[oo]bar  styleWithCSS=true;subscript
+    f<span style="vertical-align: sub;">[oo]</span>bar
+f[oo]bar  styleWithCSS=true;strikethrough
+    f<span style="text-decoration-line: line-through;">[oo]</span>bar
+f[oo]bar  foreColor=red
+    f<font color="#ff0000">[oo]</font>bar
+f[oo]bar  foreColor=#123456
+    f<font color="#123456">[oo]</font>bar
+f[oo]bar  foreColor=rgba(1,2,3,0.5)
+    f<font color="rgba(1, 2, 3, 0.5)">[oo]</font>bar
+f[oo]bar  foreColor=nonsense
+    f[oo]bar
+f[oo]bar  foreColor=red;foreColor=blue
+    f<font color="#0000ff">[oo]</font>bar
+<font color="red">f[oo]bar</font>  foreColor=blue
+    <font color="red">f</font><font color="#0000ff">[oo]</font><font color="red">bar</font>
+f[oo]bar  backColor=yellow
+    f<span style="background-color: yellow;">[oo]</span>bar
+f[oo]bar  hiliteColor=yellow
+    f<span style="background-color: yellow;">[oo]</span>bar
+f[oo]bar  hiliteColor=yellow;hiliteColor=transparent
+    f[oo]bar
+f[oo]bar  fontSize=5
+    f<font size="5">[oo]</font>bar
+f[oo]bar  fontSize=9
+    f<font size="7">[oo]</font>bar
+f[oo]bar  fontSize=x
+    f[oo]bar  # fontSize false
+f[oo]bar  fontSize=+1
+    f<font size="4">[oo]</font>bar
+f[oo]bar  fontName=Arial
+    f<font face="Arial">[oo]</font>bar
+f[oo]bar  fontName=Arial;fontSize=5;foreColor=red
+    f<font face="Arial" size="5" color="#ff0000">[oo]</font>bar
+<p>f[oo</p><p>b]ar</p>  foreColor=red
+    <p>f<font color="#ff0000">[oo</font></p><p><font color="#ff0000">b]</font>ar</p>
+f[oo]bar  backColor=yellow;foreColor=red
+    f<span style="background-color: yellow;"><font color="#ff0000">[oo]</font></span>bar
+<b>f[oo]</b><i>bar</i>  removeFormat
+    <b>f</b>[oo]<i>bar</i>
+<b><i>f[oo</i></b><u>b]ar</u>  removeFormat
+    <b><i>f</i></b>[oob]<u>ar</u>
+<span style="color:red">[foo]</span>  removeFormat
+    [foo]
+<a href="x"><b>[foo]</b></a>  removeFormat
+    <a href="x">[foo]</a>
+<p style="color:red">[foo]</p>  removeFormat
+    <p style="">[foo]</p>
+<h1>[foo]</h1>  removeFormat
+    <h1>[foo]</h1>
+<font color="red" size="5">[foo]</font>  removeFormat
+    [foo]
+<code>[foo]</code>  removeFormat
+    [foo]
+f[oo]bar  createLink=http://a/
+    f<a href="http://a/">[oo]</a>bar
+<b>f[oo]bar</b>  createLink=http://a/
+    <b>f<a href="http://a/">[oo]</a>bar</b>
+f[oo<b>b]ar</b>  createLink=http://a/
+    f<a href="http://a/">[oo</a><b><a href="http://a/">b]</a>ar</b>
+<a href="http://b/">f[oo]bar</a>  createLink=http://a/
+    <a href="http://b/">f</a><a href="http://a/">[oo]</a><a href="http://b/">bar</a>
+<a href="http://b/">[foo]</a>  createLink=http://a/
+    <a href="http://a/">[foo]</a>
+<p>f[oo</p><p>b]ar</p>  createLink=http://a/
+    <p>f<a href="http://a/">[oo</a></p><p><a href="http://a/">b]</a>ar</p>
+foo|  createLink=http://a/
+    foo<a href="http://a/">[http://a/]</a>
+f[oo]  createLink
+    f[oo]  # createLink false
+<a href="http://b/">f[oo]bar</a>  unlink
+    <a href="http://b/">f</a>[oo]<a href="http://b/">bar</a>
+<a href="http://b/">foo|bar</a>  unlink
+    <a href="http://b/">foo|bar</a>  # unlink false
+<a href="http://b/">[foobar]</a>  unlink
+    [foobar]
+<a href="http://b/">f[oo</a>b]ar  unlink
+    <a href="http://b/">f</a>[oob]ar
+<b><a href="http://b/">[foo]</a></b>  unlink
+    <b>[foo]</b>
+f|oo  formatBlock=h1
+    <h1>f|oo</h1>
+<p>f|oo</p>  formatBlock=h1
+    <h1>f|oo</h1>
+<p>f|oo</p>  formatBlock=<h1>
+    <h1>f|oo</h1>
+<p>f[oo</p><p>b]ar</p>  formatBlock=h2
+    <h2>f[oo<br>b]ar</h2>
+<h1>f|oo</h1>  formatBlock=p
+    <p>f|oo</p>
+<p>f|oo</p>  formatBlock=blockquote
+    <blockquote>f|oo</blockquote>
+<p>f|oo</p>  formatBlock=span
+    <p>f|oo</p>  # formatBlock false
+<p>f|oo</p>  formatBlock=pre
+    <pre>f|oo</pre>
+<ul><li>f|oo</li></ul>  formatBlock=h1
+    <h1><ul><li>f|oo</li></ul></h1>
+<p id=a class=b>f|oo</p>  formatBlock=h1
+    <h1>f|oo</h1>
+foo<br>b|ar  formatBlock=h1
+    foo<br><h1>b|ar</h1>
+<div>f|oo</div>  formatBlock=p
+    <p>f|oo</p>
+<h1>f|oo</h1>  formatBlock=div
+    <div>f|oo</div>
+f|oo  formatBlock=div
+    <div>f|oo</div>
+<blockquote><p>f|oo</p></blockquote>  formatBlock=h1
+    <blockquote><h1>f|oo</h1></blockquote>
+|  formatBlock=h1
+    <h1>{|}<br></h1>
+<p>f[oo</p>x<h1>b]ar</h1>  formatBlock=p
+    <p>f[oo</p><p>x<br>b]ar</p>
+f|oo  justifyCenter
+    <div style="text-align: center;">f|oo</div>
+<p>f|oo</p>  justifyCenter
+    <p style="text-align: center;">f|oo</p>
+<p>f|oo</p>  justifyRight;justifyLeft
+    <p style="text-align: left;">f|oo</p>
+<p>f[oo</p><p>b]ar</p>  justifyFull
+    <p style="text-align: justify;">f[oo</p><p style="text-align: justify;">b]ar</p>
+<p align="left">f|oo</p>  justifyCenter
+    <p align="left" style="text-align: center;">f|oo</p>
+<ul><li>f|oo</li></ul>  justifyCenter
+    <ul><li style="text-align: center;">f|oo</li></ul>
+f|oo  indent
+    <blockquote style="margin: 0 0 0 40px; border: none; padding: 0px;">f|oo</blockquote>
+<p>f|oo</p>  indent
+    <blockquote style="margin: 0 0 0 40px; border: none; padding: 0px;"><p>f|oo</p></blockquote>
+<p>f|oo</p>  indent;indent
+    <blockquote style="margin: 0 0 0 40px; border: none; padding: 0px;"><blockquote style="margin: 0 0 0 40px; border: none; padding: 0px;"><p>f|oo</p></blockquote></blockquote>
+<p>f|oo</p>  indent;outdent
+    <p>f|oo</p>
+<p>f|oo</p>  indent;indent;outdent
+    <blockquote style="margin: 0 0 0 40px; border: none; padding: 0px;"><p>f|oo</p></blockquote>
+<p>f[oo</p><p>b]ar</p>  indent
+    <blockquote style="margin: 0 0 0 40px; border: none; padding: 0px;"><p>f[oo</p><p>b]ar</p></blockquote>
+<p>f[oo</p><p>b]ar</p>  indent;outdent
+    f[oo<br><p>b]ar</p>
+<ul><li>a</li><li>b|</li></ul>  indent
+    <ul><li>a</li><ul><li>b|</li></ul></ul>
+<ul><li>a</li><li>b|</li></ul>  indent;outdent
+    <ul><li>a</li><li>b|</li></ul>
+<ul><li>a|</li></ul>  outdent
+    a|
+<ul><li>a</li><li>b|</li><li>c</li></ul>  outdent
+    <ul><li>a</li></ul>b|<br><ul><li>c</li></ul>
+<ul><li>a<ul><li>b|</li></ul></li></ul>  outdent
+    <ul><li>a<li>b|</li></li></ul>
+<ul><li>a[b</li><li>c]d</li></ul>  indent
+    <ul><ul><li>a[b</li><li>c]d</li></ul></ul>
+<blockquote><p>f|oo</p></blockquote>  outdent
+    <p>f|oo</p>
+<p>f|oo</p>  outdent
+    <p>f|oo</p>
+<blockquote><p>a</p><p>f|oo</p><p>b</p></blockquote>  outdent
+    <blockquote><p>a</p></blockquote>f|oo<br><blockquote><p>b</p></blockquote>
+<ul><li>a</li><ul><li>b|</li></ul></ul>  outdent
+    <ul><li>a</li><li>b|</li></ul>
+f|oo  insertUnorderedList
+    <ul><li>|foo</li></ul>
+<p>f|oo</p>  insertUnorderedList
+    <p><ul><li>|foo</li></ul></p>
+<p>f|oo</p>  insertOrderedList
+    <p><ol><li>|foo</li></ol></p>
+<p>f[oo</p><p>b]ar</p>  insertUnorderedList
+    <p><ul><li>f[oo</li><li>b]ar</li></ul></p>
+<ul><li>f|oo</li></ul>  insertUnorderedList
+    f|oo
+<ul><li>f|oo</li></ul>  insertOrderedList
+    <ol><li>f|oo</li></ol>
+<ul><li>a</li><li>f|oo</li><li>b</li></ul>  insertUnorderedList
+    <ul><li>a</li></ul>f|oo<br><ul><li>b</li></ul>
+<ul><li>a</li><li>f|oo</li><li>b</li></ul>  insertOrderedList
+    <ul><li>a</li></ul><ol><li>f|oo</li></ol><ul><li>b</li></ul>
+<ul><li>[a</li><li>b]</li></ul>  insertUnorderedList
+    [a<br>b]
+<ul><li>a</li></ul><p>f|oo</p>  insertUnorderedList
+    <ul><li>a</li><li>|foo</li></ul>
+<p>f|oo</p><ul><li>a</li></ul>  insertUnorderedList
+    <ul><li>|foo</li><li>a</li></ul>
+|  insertUnorderedList
+    {|}<ul><li><br></li></ul>
+<h1>f|oo</h1>  insertUnorderedList
+    <h1><ul><li>|foo</li></ul></h1>
+foo<br>b|ar  insertUnorderedList
+    foo<br><ul><li>|bar</li></ul>
+<p>f|oo</p>  insertUnorderedList;insertUnorderedList
+    <p>|foo</p>
+<p>a</p><p>f[oo</p><p>b]ar</p><p>c</p>  insertOrderedList;insertOrderedList
+    <p>a</p><p>f[oo<br>b]ar</p><p>c</p>
+<p>|<br></p>  insertUnorderedList;insertText=x
+    <p><ul><li>x|</li></ul></p>
+<ol><li>f|oo</li></ol>  insertUnorderedList
+    <ul><li>f|oo</li></ul>
+<ul><li>a<ul><li>b|</li></ul></li></ul>  insertUnorderedList
+    <ul><li>a<li>b|</li></li></ul>
+foo|bar  insertHTML=<b>x</b>
+    foo<b>x|</b>bar
+<p>foo|bar</p>  insertHTML=<p>x</p>
+    <p>foox|bar</p>
+<p>foo|bar</p>  insertHTML=<p>x</p><p>y</p>
+    <p>foox</p><p>y|bar</p>
+<p>|<br></p>  insertHTML=<p>x</p>
+    <p>x|</p>
+<p>foo|</p>  insertHTML=<p>x</p>
+    <p>foox|</p>
+<p>|foo</p>  insertHTML=<p>x</p>
+    <p>x|foo</p>
+<p>foo|bar</p>  insertHTML=x
+    <p>foox|bar</p>
+<p>foo|bar</p>  insertHTML=<ul><li>x</li></ul>
+    <p>foo</p><ul><li>x|</li></ul><p>bar</p>
+<ul><li>foo|bar</li></ul>  insertHTML=<ul><li>x</li><li>y</li></ul>
+    <ul><li>foo</li><li>x</li><li>y|</li><li>bar</li></ul>
+<p>f[oo]bar</p>  insertHTML=x<br>y
+    <p>fx<br>y|bar</p>
+<p>foo|bar</p>  insertHTML=<h1>x</h1>
+    <p>foo</p><h1>x|</h1><p>bar</p>
+<p>foo|bar</p>  insertHTML=<script>1</script>x
+    <p>foo<script>1</script>x|bar</p>
+<p>foo|bar</p>  insertHTML=<img src="x" onerror="1">
+    <p>foo<img src="x" onerror="1">{|}bar</p>
+<b>foo|bar</b>  insertHTML=x<i>y</i>
+    <b>foo</b>x<i>y|</i><b>bar</b>
+<p>foo|bar</p>  insertHTML= x 
+    <p>foo x |bar</p>
+|  insertHTML=<p>x</p>
+    <p>x|</p>
+foo|  insertHTML=<p>x</p>
+    foox|
+<p>foo|bar</p>  insertHTML=<div>x</div>y
+    <p>foox</p><p>y|bar</p>
+<p>foo|bar</p>  insertHTML
+    <p>foo|bar</p>
+foo|bar  insertImage=x.png
+    foo<img src="x.png">{|}bar
+foo|bar  insertHorizontalRule
+    foo<hr>{|}bar
+<p>foo|bar</p>  insertHorizontalRule
+    <p>foo</p><hr>{|}<p>bar</p>
+<p>foo|</p>  insertHorizontalRule
+    <p>foo</p><hr>{|}
+<p>|foo</p>  insertHorizontalRule
+    <hr>{|}<p>foo</p>
+foo|bar  insertHorizontalRule=x
+    foo<hr id="x">{|}bar
+foo|bar  insertImage
+    foo<img>{|}bar
+foo|  insertText=x;undo
+    foo|
+foo|  insertText=x;insertText=y;undo
+    foo|
+foo|  insertText=x;undo;redo
+    foox|
+foo|  insertText=x;insertParagraph;insertText=y;undo
+    foo|
+foo|  insertText=x;insertParagraph;insertText=y;undo;undo
+    foo|  # undo false
+f[oo]  bold;undo
+    f[oo]
+f[oo]  bold;undo;redo
+    f<b>[oo]</b>
+foo|  delete;delete;undo
+    foo|
+foo|  insertText=x;delete;undo
+    foox|
+<p>f[oo</p><p>b]ar</p>  delete;undo
+    <p>f[oo</p><p>b]ar</p>
+<p>f|oo</p>  insertUnorderedList;undo
+    <p>f|oo</p>
+foo|  undo
+    foo|  # undo false
+foo|  insertText=x;undo;undo;redo;redo
+    foox|  # undo false redo false
+f[oo]  insertText=x;undo
+    f[oo]
+f[oo]  ?=bold
+    f[oo]  # bold=false/false/false/true
+<b>f[oo]</b>  ?=bold
+    <b>f[oo]</b>  # bold=true/true/false/true
+<b>f[oo</b>b]ar  ?=bold
+    <b>f[oo</b>b]ar  # bold=false/false/true/true
+<b>f|oo</b>  ?=bold
+    <b>f|oo</b>  # bold=true/true/false/true
+f|oo  bold;?=bold
+    f|oo  # bold=true/true/false/true
+<h1>f|oo</h1>  ?=bold;?=formatBlock
+    <h1>f|oo</h1>  # bold=true/true/false/true formatBlock=false/h1/false/true
+<p>f|oo</p>  ?=formatBlock;?=justifyLeft;?=justifyCenter;?=insertUnorderedList
+    <p>f|oo</p>  # formatBlock=false/p/false/true justifyLeft=true/left/false/true justifyCenter=false/left/false/true insertUnorderedList=false/false/false/true
+<ul><li>f|oo</li></ul>  ?=insertUnorderedList;?=insertOrderedList;?=formatBlock
+    <ul><li>f|oo</li></ul>  # insertUnorderedList=true/true/false/true insertOrderedList=false/false/false/true formatBlock=false//false/true
+<p style="text-align:center">f|oo</p>  ?=justifyLeft;?=justifyCenter
+    <p style="text-align:center">f|oo</p>  # justifyLeft=false/center/false/true justifyCenter=true/center/false/true
+<font color=red size=5 face=Arial>f[oo]</font>  ?=foreColor;?=fontSize;?=fontName;?=backColor;?=hiliteColor
+    <font color="red" size="5" face="Arial">f[oo]</font>  # foreColor=false/rgb(255, 0, 0)/false/true fontSize=false/5/false/true fontName=false/Arial/false/true backColor=false/rgba(0, 0, 0, 0)/false/true hiliteColor=false//false/true
+f|oo  ?=foreColor;?=fontSize;?=backColor
+    f|oo  # foreColor=false/rgb(0, 0, 0)/false/true fontSize=false/3/false/true backColor=false/rgba(0, 0, 0, 0)/false/true
+f|oo  ?=undo;?=redo;?=copy;?=cut;?=paste;?=delete;?=selectAll;?=createLink;?=unlink;?=insertText;?=insertHTML;?=styleWithCSS;?=defaultParagraphSeparator;?=nonsense;?=removeFormat;?=indent;?=outdent
+    f|oo  # undo=false//false/false redo=false//false/false copy=false//false/false cut=false//false/false paste=false//false/false delete=false//false/true selectAll=false//false/true createLink=false//false/true unlink=false//false/false insertText=false//false/true insertHTML=false//false/true styleWithCSS=false//false/true defaultParagraphSeparator=false/div/false/true nonsense=false//false/false removeFormat=false//false/false indent=false//false/true outdent=false//false/true
+<a href=x>f[oo]</a>  ?=createLink;?=unlink;?=underline;?=cut
+    <a href="x">f[oo]</a>  # createLink=false//false/true unlink=false//false/true underline=true/true/false/true cut=false//false/false
+f[oo]  styleWithCSS=true;?=styleWithCSS;defaultParagraphSeparator=p;?=defaultParagraphSeparator
+    f[oo]  # styleWithCSS=true//false/true defaultParagraphSeparator=false/p/false/true
+<u>f|oo</u>  ?=underline;?=strikethrough
+    <u>f|oo</u>  # underline=true/true/false/true strikethrough=false/false/false/true
+<sub>f|oo</sub>  ?=subscript;?=superscript
+    <sub>f|oo</sub>  # subscript=true/true/false/true superscript=false/false/false/true
+<i>f|oo</i>  ?=italic
+    <i>f|oo</i>  # italic=true/true/false/true
+<blockquote>f|oo</blockquote>  ?=formatBlock;?=outdent
+    <blockquote>f|oo</blockquote>  # formatBlock=false/blockquote/false/true outdent=false//false/true
