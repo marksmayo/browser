@@ -179,8 +179,7 @@ struct Errand {
 
 impl Errand {
     fn entry(&self, r: &Resource) -> Entry {
-        let encoded = r.headers.iter().any(|h| h.0.eq_ignore_ascii_case("content-encoding"));
-        Entry { url: self.url.clone(), page: self.page.clone(), tag: if encoded { String::new() } else { run::tag_of(r) }, ..entry(called(&self.name, r), &r.url) }
+        Entry { url: self.url.clone(), page: self.page.clone(), tag: run::tag_of(r), ..entry(called(&self.name, r), &r.url) }
     }
 
     /// Begin to keep an answer. The user is asked where, if that is how they have it.
@@ -201,7 +200,7 @@ impl Errand {
 
     fn start(&self, r: &Resource, body: Reader, place: Place) -> Result<Arc<Job>, String> {
         let mut e = self.entry(r);
-        let (body, size) = Body::of(r, body, &e.name);
+        let (body, size) = Body::of(r, body);
         e.size = size;
         run::begin(&self.book, e, place, body)
     }

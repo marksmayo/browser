@@ -317,7 +317,9 @@ fn the_rest_is_asked_for_only_where_it_is_the_same_file() {
 
 #[test]
 fn a_state_of_a_file_has_to_have_a_good_name() {
-    let tag = |h: &[(&str, &str)]| run::tag_of(&res("https://a.test/x", "", h, b""));
+    let tag = |h: &[(&str, &str)]| run::tag_of(&res("https://a.test/x", "", &[h, &[("content-length", "5")]].concat(), b""));
+    // Without its length it may have been packed for the journey.
+    assert_eq!(run::tag_of(&res("https://a.test/x", "", &[("etag", "\"a\"")], b"")), "");
     let (then, later) = ("Sat, 02 Jan 2027 10:00:00 GMT", "Sat, 02 Jan 2027 10:00:05 GMT");
     assert_eq!(tag(&[("etag", "\"a\""), ("last-modified", then), ("date", later)]), "\"a\"");
     assert_eq!(tag(&[("etag", "W/\"a\""), ("last-modified", then), ("date", later)]), "");
@@ -480,6 +482,7 @@ fn what_was_packed_for_the_journey_is_unpacked() {
         let (how, body) = match head.split(' ').nth(1).unwrap() {
             "/z.bin" => ("deflate", z.finish().unwrap()),
             "/raw.bin" => ("deflate", raw.finish().unwrap()),
+            "/short.bin" => ("gzip", gz.finish().unwrap()[..20_000].to_vec()),
             _ => ("gzip", gz.finish().unwrap()),
         };
         say(s, &format!("200 OK\r\n{ZIP}\r\nETag: \"p\"\r\nContent-Encoding: {how}\r\nContent-Length: {}", body.len()), &body);
@@ -487,8 +490,8 @@ fn what_was_packed_for_the_journey_is_unpacked() {
     for name in ["g.bin", "z.bin", "raw.bin"] {
         assert!(std::fs::read(go(&s.url(name)).unwrap().path).unwrap() == whole, "{name}");
     }
-    // An archive whose server says so twice stays one.
-    assert!(std::fs::read(go(&s.url("a.tar.gz")).unwrap().path).unwrap().starts_with(&[0x1f, 0x8b]));
+    // One that ends too soon is not whole, though nothing says how long it was to be.
+    assert!(go(&s.url("short.bin")).is_err());
     // Where it is in the packed file nobody knows: there is no going on.
     assert!(book().read().iter().all(|e| e.tag.is_empty()));
     let _ = std::fs::remove_dir_all(dir);
@@ -661,7 +664,7 @@ fn the_page_shows_files_coming_and_sees_to_them() {
     p.click("#clear");
     assert!(book().read().is_empty());
     // Nobody else is answered.
-    let mut other = Open::at("data:text/html,x");
+    let mut other = Open::at("data:text/html,<script></script>x");
     crate::apart::acted();
     assert_eq!(other.ask("String(globalThis.__swish ? __swish('{\"ask\":\"list\"}') : '{}')"), "{}");
     let _ = std::fs::remove_dir_all(dir);

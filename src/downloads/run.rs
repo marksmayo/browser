@@ -89,7 +89,13 @@ fn header<'a>(r: &'a Resource, name: &str) -> &'a str {
 
 /// What the server calls this very state of the file, if it is a name to go on from: a strong
 /// `ETag`, or a time of its last change that is over, so that it cannot have changed again within it.
+///
+/// What was packed for the journey has no such name: a place in it is none in the file. `ureq`
+/// unpacks some of it by itself and takes away the headers that say so, the length among them.
 pub fn tag_of(r: &Resource) -> String {
+    if header(r, "content-length").is_empty() || !header(r, "content-encoding").is_empty() {
+        return String::new();
+    }
     let tag = header(r, "etag");
     if !tag.is_empty() {
         return if tag.starts_with('"') { tag.to_string() } else { String::new() };
@@ -113,7 +119,7 @@ fn part(r: &Resource) -> Option<(u64, Option<u64>)> {
 /// Does this answer hold the rest of the very file there is `got` of?
 pub fn goes_on(r: &Resource, e: &Entry) -> bool {
     let same = if e.tag.starts_with('"') { header(r, "etag") == e.tag } else { header(r, "last-modified") == e.tag && header(r, "etag").is_empty() };
-    let encoded = !matches!(header(r, "content-encoding").to_ascii_lowercase().as_str(), "" | "identity");
+    let encoded = header(r, "content-length").is_empty() || !matches!(header(r, "content-encoding").to_ascii_lowercase().as_str(), "" | "identity");
     r.status == 206 && same && !encoded && !e.tag.is_empty() && part(r).is_some_and(|(from, all)| from == e.got && (all.is_none() || e.size.is_none() || all == e.size))
 }
 
@@ -126,15 +132,13 @@ pub struct Body {
 
 impl Body {
     /// Unpacks what was packed for the journey. Answers how large the file is as well, if that is said.
-    pub fn of(r: &Resource, reader: Reader, name: &str) -> (Body, Option<u64>) {
+    pub fn of(r: &Resource, reader: Reader) -> (Body, Option<u64>) {
         let encoding = header(r, "content-encoding").to_ascii_lowercase();
         let mut packed = false;
         let mut from = reader;
-        // A file that is an archive by itself, and is said to be packed once more, is not.
-        let archive = matches!(name.rsplit('.').next().unwrap_or("").to_ascii_lowercase().as_str(), "gz" | "tgz" | "svgz");
         for e in encoding.rsplit(',').map(str::trim) {
             from = match e {
-                "gzip" | "x-gzip" if !archive => Box::new(flate2::read::MultiGzDecoder::new(from)),
+                "gzip" | "x-gzip" => Box::new(flate2::read::MultiGzDecoder::new(from)),
                 "br" => Box::new(brotli_decompressor::Decompressor::new(from, 16384)),
                 "deflate" => Box::new(Deflated::Yet(from)),
                 _ => continue,
@@ -511,7 +515,8 @@ impl Job {
             let n = match body.from.read(&mut buf) {
                 Ok(n) => n,
                 Err(e) if e.kind() == ErrorKind::Interrupted => continue,
-                Err(e) if body.open && e.kind() == ErrorKind::UnexpectedEof => 0,
+                // (The other way to end too soon is in the middle of what was packed.)
+                Err(e) if body.open && e.kind() == ErrorKind::UnexpectedEof && e.to_string().contains("close_notify") => 0,
                 Err(e) => return Err(End::Lost(lost(&e))),
             };
             if n == 0 {
@@ -582,9 +587,9 @@ impl Job {
     fn afresh(&self, file: &mut File, r: Resource, body: Reader) -> Result<Body, End> {
         file.set_len(0).and_then(|_| file.seek(SeekFrom::Start(0))).map_err(|x| End::Disk(disk(&x)))?;
         let mut l = self.live();
-        let (body, size) = Body::of(&r, body, &l.e.name);
+        let (body, size) = Body::of(&r, body);
         (l.e.got, l.e.size) = (0, size);
-        l.e.tag = if header(&r, "content-encoding").is_empty() { tag_of(&r) } else { String::new() };
+        l.e.tag = tag_of(&r);
         l.since = (Instant::now(), 0);
         let e = l.e.clone();
         drop(l);
